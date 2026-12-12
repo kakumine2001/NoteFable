@@ -1,8 +1,7 @@
-import { getDialogCacheEpoch } from "@/lib/dialog-cache";
+import { subscribeDialogCacheClear } from "@/lib/dialog-cache";
 import { isDataSaverConnection } from "@/lib/idle-preload";
-import { NATIVE_CACHE_SCOPE_EVENT, subscribePersistentCacheWipe } from "@/lib/persistent-cache";
+import { subscribeNativeCacheScopeChange, subscribePersistentCacheWipe } from "@/lib/persistent-cache";
 import { NOTE_CHAT_DELETED_EVENT } from "@/lib/page-assistant-events";
-import { subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import type { Message } from "@/types/chat";
 
 // ページの AI アシスタント（page-assistant-panel.tsx）が読むサーバーの応答の、メモリだけの控え（#310）。
@@ -38,43 +37,19 @@ type Inflight<T> = { generation: number; promise: Promise<T> };
 const chatLists = new Map<string, Entry<NoteChat[]>>();
 const sessionMessages = new Map<string, Entry<Message[]>>();
 let messageChars = 0;
-// 項目ごとの書き換え番号。消した（送信で古くなった）あとに、消す前に始めた取得の応答を書かないために使う。
-const versions = new Map<string, number>();
 const inflight = new Map<string, Inflight<unknown>>();
 // 先読みで最後に取りに行った時刻（成否を問わない）。読めない一覧・会話を、ポインターを乗せるたびに取りに行かない。
 const prefetchedAt = new Map<string, number>();
 let prefetching = 0;
 // 識別子の世代。変わったら控えを全部捨て、取得中の応答は書かない（呼び出し側には新しい識別子で取り直した結果を返す）。
 let generation = 0;
-let dialogEpoch: number | null = null;
-// アプリの WebView で最後に見た cacheScope() の値（ブラウザでは null）。
-let nativeScope: string | null = null;
+const identityListeners = new Set<() => void>();
 let bound = false;
 let unbind: (() => void) | null = null;
 
 const listKey = (pageId: string) => `list:${pageId}`;
 const messagesKey = (sessionId: string) => `messages:${sessionId}`;
 const now = () => Date.now();
-
-function readNativeScope(): string | null {
-  const native = (window as unknown as { NoteFableNative?: { cacheScope?: unknown } }).NoteFableNative;
-  if (!native || typeof native.cacheScope !== "function") return null;
-  try {
-    const value = (native.cacheScope as () => unknown)();
-    return typeof value === "string" ? value : "";
-  } catch {
-    return "";
-  }
-}
-
-// /note-embed：アプリが自分のキャッシュを消した・cacheScope() を替えた。iOS はページを切り替えるたびに同じ値でも
-// 知らせてくるので、値が変わったときだけ捨てる。
-function onNativeScope() {
-  const scope = readNativeScope();
-  if (scope === nativeScope) return;
-  nativeScope = scope;
-  clearPageAssistantCache();
-}
 
 function onChatDeleted(event: Event) {
   const id = (event as CustomEvent<{ id?: unknown }>).detail?.id;
@@ -84,39 +59,34 @@ function onChatDeleted(event: Event) {
 function bindIdentitySources() {
   if (bound || typeof window === "undefined") return;
   bound = true;
-  // 別のタブでのログイン・ログアウト・アカウント削除。
-  const offCrossTab = subscribeCrossTabIdentityChange(clearPageAssistantCache);
+  // ダイアログと同じ識別子の変更（別のタブでのログイン・ログアウト・アカウント削除を含む）。
+  const offDialog = subscribeDialogCacheClear(clearPageAssistantCache);
   // このタブでのログイン・ログアウト、GET /api/account のアカウント違い、アプリが範囲を替えたとき（persistent-cache.ts）。
   const offWipe = subscribePersistentCacheWipe(clearPageAssistantCache);
   const hasEvents = typeof window.addEventListener === "function";
-  nativeScope = readNativeScope();
+  const offScope = hasEvents ? subscribeNativeCacheScopeChange(clearPageAssistantCache) : null;
   if (hasEvents) {
-    window.addEventListener(NATIVE_CACHE_SCOPE_EVENT, onNativeScope);
     window.addEventListener(NOTE_CHAT_DELETED_EVENT, onChatDeleted);
   }
   unbind = () => {
-    offCrossTab();
+    offDialog();
     offWipe();
     if (hasEvents) {
-      window.removeEventListener(NATIVE_CACHE_SCOPE_EVENT, onNativeScope);
+      offScope?.();
       window.removeEventListener(NOTE_CHAT_DELETED_EVENT, onChatDeleted);
     }
   };
 }
 
-// 読み書きの前に必ず呼ぶ。ダイアログの控え（dialog-cache.ts）が識別子の変更で世代を進めていたら、こちらも捨てる
-// （ログイン・ログアウトの画面や GET /api/account のアカウント違いは clearDialogCaches で知らせてくる）。
-function syncIdentity() {
+export function getPageAssistantGeneration() {
   bindIdentitySources();
-  const epoch = getDialogCacheEpoch();
-  if (dialogEpoch === null) {
-    dialogEpoch = epoch;
-    return;
-  }
-  if (epoch !== dialogEpoch) {
-    dialogEpoch = epoch;
-    clearPageAssistantCache();
-  }
+  return generation;
+}
+
+export function subscribePageAssistantReset(listener: () => void) {
+  bindIdentitySources();
+  identityListeners.add(listener);
+  return () => { identityListeners.delete(listener); };
 }
 
 // 識別子が変わった：控えも、取得中の応答の行き先もすべて捨てる。
@@ -126,18 +96,8 @@ export function clearPageAssistantCache() {
   sessionMessages.clear();
   messageChars = 0;
   inflight.clear();
-  // 世代が進んだので、前の取得の応答はどの番号でも書かれない。
-  versions.clear();
   prefetchedAt.clear();
-}
-
-function versionOf(key: string) {
-  return versions.get(key) ?? 0;
-}
-
-function bump(key: string) {
-  versions.set(key, versionOf(key) + 1);
-  inflight.delete(key);
+  for (const listener of identityListeners) listener();
 }
 
 function touch<T>(map: Map<string, Entry<T>>, key: string): Entry<T> | undefined {
@@ -188,26 +148,26 @@ function writeMessages(sessionId: string, messages: Message[]) {
 
 // 控えている一覧（新しい順）。無ければ null。
 export function getCachedNoteChats(pageId: string): NoteChat[] | null {
-  syncIdentity();
+  bindIdentitySources();
   return touch(chatLists, pageId)?.value ?? null;
 }
 
 // 控えている会話の発言（サーバーの応答のまま）。無ければ null。
 export function getCachedSessionMessages(sessionId: string): Message[] | null {
-  syncIdentity();
+  bindIdentitySources();
   return touch(sessionMessages, sessionId)?.value ?? null;
 }
 
 // 送信が受け付けられた：このページの一覧と、その会話の発言の控えは古い。消して、消す前に始めた取得の応答も書かない
 // （手元の画面の状態は控えない。次に読んだときにサーバーから取り直す）。
 export function invalidatePageAssistantCache(pageId: string, sessionId?: string) {
-  syncIdentity();
+  bindIdentitySources();
   chatLists.delete(pageId);
-  bump(listKey(pageId));
+  inflight.delete(listKey(pageId));
   prefetchedAt.delete(listKey(pageId));
   if (sessionId) {
     dropMessages(sessionId);
-    bump(messagesKey(sessionId));
+    inflight.delete(messagesKey(sessionId));
     prefetchedAt.delete(messagesKey(sessionId));
   }
 }
@@ -215,23 +175,24 @@ export function invalidatePageAssistantCache(pageId: string, sessionId?: string)
 // 会話が消された（Chats で削除）：発言の控えを消し、控えている一覧からも外す。消す前に始めた取得の応答は書かない。
 function forgetSession(sessionId: string) {
   dropMessages(sessionId);
-  bump(messagesKey(sessionId));
+  inflight.delete(messagesKey(sessionId));
   for (const [pageId, entry] of chatLists) {
     if (!entry.value.some((chat) => chat.id === sessionId)) continue;
     chatLists.set(pageId, { ...entry, value: entry.value.filter((chat) => chat.id !== sessionId) });
   }
-  for (const key of [...inflight.keys()]) if (key.startsWith("list:")) bump(key);
+  for (const key of [...inflight.keys()]) if (key.startsWith("list:")) inflight.delete(key);
 }
 
 // 同じ項目を取りに行っている途中なら、その応答を一緒に待つ（同じ識別子の世代のものだけ）。
 // 取得中に識別子が変わったら、その応答は使わず新しい識別子で 1 回だけ取り直す。
-function shared<T extends NoteChatsResult | SessionMessagesResult>(key: string, run: () => Promise<T | "stale">, attempt = 0): Promise<T> {
-  syncIdentity();
+function shared<T extends NoteChatsResult | SessionMessagesResult>(key: string, run: (isCurrent: () => boolean) => Promise<T | "stale">, attempt = 0): Promise<T> {
+  bindIdentitySources();
   const existing = inflight.get(key) as Inflight<T> | undefined;
   if (existing && existing.generation === generation) return existing.promise;
   const entry: Inflight<T> = {
     generation,
-    promise: run().then((result) => {
+    // 一覧の更新・削除・送信で取り消された取得は、控えにも送信先の確認にも使わない。
+    promise: run(() => inflight.get(key) === entry).then((result) => {
       if (result !== "stale") return result;
       if (inflight.get(key) === entry) inflight.delete(key);
       return attempt < 1 ? shared(key, run, attempt + 1) : ({ status: "failed" } as T);
@@ -247,25 +208,24 @@ function shared<T extends NoteChatsResult | SessionMessagesResult>(key: string, 
 // このページの会話一覧をサーバーから読む（控えも新しくする）。
 export function fetchNoteChats(pageId: string): Promise<NoteChatsResult> {
   const key = listKey(pageId);
-  return shared<NoteChatsResult>(key, async () => {
+  return shared<NoteChatsResult>(key, async (isCurrent) => {
     const startGeneration = generation;
-    const startVersion = versionOf(key);
     try {
       const response = await fetch(`/api/sessions?noteId=${encodeURIComponent(pageId)}`, { cache: "no-store" });
       const data = response.ok ? await response.json().catch(() => null) : null;
-      syncIdentity();
       if (generation !== startGeneration) return "stale";
-      if (!data || !Array.isArray(data.sessions)) return { status: "failed" };
+      if (!isCurrent() || !data || !Array.isArray(data.sessions)) return { status: "failed" };
       const chats = (data.sessions as NoteChat[]).map(({ id, title, updatedAt }) => ({ id, title, updatedAt }));
-      if (versionOf(key) === startVersion) {
-        // 前の一覧にあって今は無い会話（別の場所で消された）の発言は、もう見せない。
-        const listed = new Set(chats.map((chat) => chat.id));
-        for (const chat of chatLists.get(pageId)?.value ?? []) if (!listed.has(chat.id)) dropMessages(chat.id);
-        writeList(pageId, chats);
+      // 一覧から消えた会話は、同時に届く発言も含めて捨てる。
+      const listed = new Set(chats.map((chat) => chat.id));
+      for (const chat of chatLists.get(pageId)?.value ?? []) {
+        if (listed.has(chat.id)) continue;
+        dropMessages(chat.id);
+        inflight.delete(messagesKey(chat.id));
       }
+      writeList(pageId, chats);
       return { status: "ok", chats };
     } catch {
-      syncIdentity();
       return generation !== startGeneration ? "stale" : { status: "failed" };
     }
   });
@@ -274,26 +234,22 @@ export function fetchNoteChats(pageId: string): Promise<NoteChatsResult> {
 // 会話の発言をサーバーから読む（控えも新しくする）。消えた会話（404）は一時的な失敗と区別し、控えも消す。
 export function fetchSessionMessages(sessionId: string): Promise<SessionMessagesResult> {
   const key = messagesKey(sessionId);
-  return shared<SessionMessagesResult>(key, async () => {
+  return shared<SessionMessagesResult>(key, async (isCurrent) => {
     const startGeneration = generation;
-    const startVersion = versionOf(key);
     try {
       const response = await fetch(`/api/sessions/${sessionId}/messages`, { cache: "no-store" });
+      const data = response.ok ? await response.json().catch(() => null) : null;
+      if (generation !== startGeneration) return "stale";
+      if (!isCurrent()) return { status: "failed" };
       if (response.status === 404) {
-        syncIdentity();
-        if (generation !== startGeneration) return "stale";
-        if (versionOf(key) === startVersion) dropMessages(sessionId);
+        dropMessages(sessionId);
         return { status: "missing" };
       }
-      const data = response.ok ? await response.json().catch(() => null) : null;
-      syncIdentity();
-      if (generation !== startGeneration) return "stale";
       if (!data || !Array.isArray(data.messages)) return { status: "failed" };
       const messages = data.messages as Message[];
-      if (versionOf(key) === startVersion) writeMessages(sessionId, messages);
+      writeMessages(sessionId, messages);
       return { status: "ok", messages };
     } catch {
-      syncIdentity();
       return generation !== startGeneration ? "stale" : { status: "failed" };
     }
   });
@@ -322,7 +278,7 @@ function markPrefetched(key: string) {
 // 会話の発言を先読みする（画面には触れない）。新しい控えがある・取得中・同時の先読みが多いときは何もしない。
 export function prefetchSessionMessages(sessionId: string) {
   if (!sessionId || !canPrefetch()) return;
-  syncIdentity();
+  bindIdentitySources();
   const key = messagesKey(sessionId);
   if (isFresh(sessionMessages.get(sessionId)) || inflight.has(key) || recentlyPrefetched(key)) return;
   if (prefetching >= MAX_CONCURRENT_PAGE_ASSISTANT_PREFETCHES) return;
@@ -336,7 +292,7 @@ export function prefetchSessionMessages(sessionId: string) {
 // このページの会話一覧と、その一番新しい会話の発言を先読みする（画面には触れない）。
 export function prefetchPageAssistant(pageId: string) {
   if (!pageId || !canPrefetch()) return;
-  syncIdentity();
+  bindIdentitySources();
   const listed = chatLists.get(pageId);
   const key = listKey(pageId);
   let list: Promise<NoteChatsResult>;
@@ -352,12 +308,9 @@ export function prefetchPageAssistant(pageId: string) {
 
 export function resetPageAssistantCacheForTests() {
   clearPageAssistantCache();
-  versions.clear();
-  prefetchedAt.clear();
+  identityListeners.clear();
   prefetching = 0;
   generation = 0;
-  dialogEpoch = null;
-  nativeScope = null;
   unbind?.();
   unbind = null;
   bound = false;

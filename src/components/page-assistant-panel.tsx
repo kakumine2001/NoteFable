@@ -45,13 +45,15 @@ import { loadAutoApply, saveAutoApply } from "@/lib/ai-auto-apply";
 import { drawNoteDiagram } from "@/lib/draw-diagram-jobs";
 import { openSlidesWizard } from "@/lib/slides-wizard-jobs";
 import { AI_CREATION_INTENT_HANDLERS, LazyAttachPageDialog } from "@/lib/lazy-dialogs";
-import { NOTE_CHAT_SAVED_EVENT } from "@/lib/page-assistant-events";
+import { NOTE_CHAT_DELETED_EVENT, NOTE_CHAT_SAVED_EVENT } from "@/lib/page-assistant-events";
 import { isTouchPrimaryDevice } from "@/lib/idle-preload";
 import {
   fetchNoteChats,
   fetchSessionMessages,
   getCachedNoteChats,
   getCachedSessionMessages,
+  getPageAssistantGeneration,
+  subscribePageAssistantReset,
   invalidatePageAssistantCache,
   PAGE_ASSISTANT_HOVER_PREFETCH_DELAY_MS,
   prefetchSessionMessages,
@@ -631,9 +633,11 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
 
   async function loadChats() {
     const patchMark = chatsPatchRef.current;
+    const generation = getPageAssistantGeneration();
     const result = await fetchNoteChats(noteId);
-    if (result.status !== "ok") { setChatsFailed(true); return null; }
+    if (generation !== getPageAssistantGeneration()) return null;
     if (chatsPatchRef.current !== patchMark && chatsRef.current) return chatsRef.current;
+    if (result.status !== "ok") { setChatsFailed(true); return null; }
     const list = result.chats;
     chatsRef.current = list;
     setChats(list);
@@ -759,14 +763,29 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   // 送り先は替えない（消えていたら新しい会話にするだけ）。確かめている途中（控えから見せている間）は、そちらが新しい内容を出す。
   async function syncChat() {
     if (!restored.current || sending.current || loadingRef.current || !confirmedRef.current) return;
-    void loadChats();
+    const listRequest = loadChats();
     const id = sessionId.current;
     if (!id) return;
-    const seq = loadSeq.current;
+    const seq = ++loadSeq.current;
+    confirmedRef.current = false;
+    setConfirmedView(false);
     const loaded = await fetchChat(id);
-    if (seq !== loadSeq.current || sending.current || sessionId.current !== id || !loaded) return;
-    if (loaded === "missing") resetChat();
-    else setMessages(loaded);
+    if (seq !== loadSeq.current || sending.current || sessionId.current !== id) return;
+    if (loaded === "missing") { resetChat(); return; }
+    // 発言が先に届いても、一覧から消えていれば既に削除済み。両方が揃うまで送信は預かる。
+    if (loaded) setMessages(loaded);
+    const list = await listRequest;
+    if (seq !== loadSeq.current || sending.current || sessionId.current !== id) return;
+    if (list && !list.some((chat) => chat.id === id)) { resetChat(); return; }
+    if (!list || !loaded) {
+      dropHeld();
+      setError(msg("Failed to load conversation."));
+      // 通信に失敗した場合、前に確認済みの会話は残す。送信にはもう一度操作が必要。
+      confirmedRef.current = true;
+      setConfirmedView(true);
+      return;
+    }
+    confirmChat(loaded);
   }
   const syncChatRef = useRef(syncChat);
   useEffect(() => { syncChatRef.current = syncChat; });
@@ -875,6 +894,44 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   // タッチ主体の端末とアプリの中では先読みしない（押せばすぐ開く）。今の会話・送信中は読まない。
   const historyWarmTimer = useRef(0);
   useEffect(() => () => window.clearTimeout(historyWarmTimer.current), []);
+
+  // 控えを捨てるだけでは、開いたままのパネルに前の利用者の会話や送信予約が残る。
+  // 新しい会話どうしはどちらも ID が空なので、送り先の一致だけでは区別できない。
+  useEffect(() => {
+    const unsubscribe = subscribePageAssistantReset(() => {
+      window.clearTimeout(historyWarmTimer.current);
+      chatsRef.current = null;
+      setChats(null);
+      setChatsFailed(false);
+      setHistoryOpen(false);
+      setError("");
+      resetChat();
+      restored.current = false;
+      if (!open) return;
+      setLoading(true);
+      const seq = loadSeq.current;
+      queueMicrotask(() => {
+        if (!composerMountedRef.current || loadSeq.current !== seq) return;
+        restored.current = true;
+        void firstOpenRef.current();
+      });
+    });
+    function onDeleted(event: Event) {
+      const id = (event as CustomEvent<{ id?: string }>).detail?.id;
+      if (!id) return;
+      if (chatsRef.current?.some((chat) => chat.id === id)) {
+        chatsRef.current = chatsRef.current.filter((chat) => chat.id !== id);
+        setChats(chatsRef.current);
+      }
+      if (sessionId.current === id) resetChat();
+    }
+    window.addEventListener(NOTE_CHAT_DELETED_EVENT, onDeleted);
+    return () => {
+      unsubscribe();
+      window.removeEventListener(NOTE_CHAT_DELETED_EVENT, onDeleted);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- resetChat は ref と状態の setter だけを使う。
+  }, [open]);
   function warmHistoryChat(id: string, delay: number) {
     window.clearTimeout(historyWarmTimer.current);
     if (embedded || isTouchPrimaryDevice() || sending.current || id === sessionId.current) return;
@@ -936,6 +993,9 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     if (!content || sending.current || loadingRef.current) return;
     // 送り先は、押したときに画面に出ている会話（"" は新しい会話）。ここで決めて、あとで読み直さない。
     const target = sessionId.current;
+    const generation = getPageAssistantGeneration();
+    const sameIdentity = () => generation === getPageAssistantGeneration();
+    const sameTarget = () => sameIdentity() && sessionId.current === target && confirmedRef.current;
     // 控えから先に見せている会話は、サーバーが確かめるまで送らずに預かる（確かめた会話が同じなら、そのとき送る）。
     if (!confirmedRef.current) {
       heldRef.current = { text, display, target };
@@ -952,7 +1012,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       } finally {
         sending.current = false;
       }
-      if (!composerMountedRef.current || sending.current || loadingRef.current || sessionId.current !== target || !confirmedRef.current) return;
+      if (!composerMountedRef.current || sending.current || loadingRef.current || !sameTarget()) return;
     }
     // 選んだ範囲があれば、引用として発言の先頭に付けて送る。要素・スライドの ID は別の欄で送る。
     const submittedSelection = selection;
@@ -986,7 +1046,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     if (target && chatsTurns.has(target)) { setError(msg("Wait for the current reply to finish.")); flashOutcome("error"); return; }
     if (!(await ensureNativeAiConsent())) return;
     // 待つ間に画面の会話が替わった（消えていて新しい会話になったなど）ら送らない（本文は入力欄に残る）。
-    if (!composerMountedRef.current || sending.current || loadingRef.current || sessionId.current !== target || !confirmedRef.current) return;
+    if (!composerMountedRef.current || sending.current || loadingRef.current || !sameTarget()) return;
     const assistantId = crypto.randomUUID();
     const continued = target;
     if (continued) notePanelTurns.add(continued);
@@ -998,8 +1058,9 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     setError("");
     setNotice("");
     flashOutcome(null);
-    if (!(await flush())) {
-      setError(msg("Resolve the page's unsaved changes first, then ask again."));
+    const saved = await flush();
+    if (!saved || !sameTarget()) {
+      if (!saved) setError(msg("Resolve the page's unsaved changes first, then ask again."));
       setActiveTurnAssistantId(null);
       flashOutcome("error");
       if (continued) notePanelTurns.delete(continued);
@@ -1024,10 +1085,10 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     if (uploads.needsWait(sentIdList)) setUploadProgress({ key: msg("Preparing attachments…") });
     const prepared = await uploads.prepareSend(sentIdList);
     if (!willCapture) setUploadProgress(null);
-    if (!prepared.ok) {
+    if (!prepared.ok || !sameTarget()) {
       setUploadProgress(null);
       // 容量不足（413 storage_limit）は onStorageLimit が案内を出しているので、一般の失敗文を重ねない。
-      if (prepared.reason === "failed" && !failedStorageLimit(sentIdList.map((id) => uploads.get(id)))) {
+      if (!prepared.ok && prepared.reason === "failed" && !failedStorageLimit(sentIdList.map((id) => uploads.get(id)))) {
         setError(failedUploadMessage(sentIdList.map((id) => uploads.get(id))));
       }
       setActiveTurnAssistantId(null);
@@ -1072,6 +1133,17 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       }
       setUploadProgress(null);
     }
+    if (!sameTarget()) {
+      if (tickets.length) void cleanupClientUploads(tickets);
+      releaseSelectionPreview();
+      uploads.release(sentIdList);
+      uploads.sync(filesRef.current, uploadEligible);
+      setActiveTurnAssistantId(null);
+      if (continued) notePanelTurns.delete(continued);
+      sending.current = false;
+      setBusy(false);
+      return;
+    }
     stick.current = true;
 
     const allSentFiles = selectionUpload ? [...sentFiles, selectionUpload] : sentFiles;
@@ -1113,6 +1185,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       const { streamFailed, done } = await streamChat(
         body,
         (id) => {
+          if (!sameTarget()) return;
           sessionId.current = id;
           setChatId(id);
           savedId = id;
@@ -1132,6 +1205,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
         (chunk, activity, elapsedMs) => chatStream.store.update(PANEL_STREAM_KEY, assistantId, (current) =>
           appendLiveReply(current ?? liveReplyOf(undefined), chunk, activity, elapsedMs)),
       ).finally(() => commitLiveReply(assistantId));
+      if (!sameIdentity()) return;
       flashOutcome(streamFailed ? "error" : "completed");
       if (done && !streamFailed && done.sessionId === savedId) {
         turnDone = done;
@@ -1148,6 +1222,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
         if (tickets.length) void cleanupClientUploads(tickets);
         releaseSelectionPreview();
       }
+      if (!sameIdentity()) return;
       if (storageRefused) showStorageLimit(caught);
       if (caught instanceof UsageLimitError) showUsageLimit(caught);
       // 上限で断られた本文は保存されていない。入力欄から送ったものなら戻す（待つ間に書き足した文は後ろに残す）。
@@ -1194,7 +1269,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       if (savedId) notePanelTurns.delete(savedId);
       // 会話ができた・進んだので、パネルの履歴と Chats の一覧を合わせる（題名は回答のあとに付く）。
       // 完了イベントがあれば、その題名と更新日時で一覧を直し、読み直さない。
-      if (accepted) {
+      if (accepted && sameIdentity()) {
         // 控えの一覧とこの会話の発言は古くなった（手元の画面の状態は控えず、次に読むときにサーバーから取り直す）。
         invalidatePageAssistantCache(noteId, savedId);
         const done = turnDone;

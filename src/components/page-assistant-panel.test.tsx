@@ -302,6 +302,55 @@ describe("page assistant conversations", { timeout: 30_000 }, () => {
     await mounted.unmount();
   });
 
+  it.each(["list", "messages"])("does not release a held send when Chats deletes the destination after the %s arrives", async (first) => {
+    const { PageAssistant, cache } = await setup();
+    await seed(cache, [chat("s1")], { s1: conversation("cached") });
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    await typeAndEnter("still here");
+    const list = () => answer("?noteId=", { sessions: [chat("s1")] });
+    const messages = () => answer("/s1/messages", { messages: conversation("stale") });
+    await (first === "list" ? list() : messages());
+    const event = makeEvent("notefable:note-chat-deleted");
+    Object.defineProperty(event, "detail", { value: { id: "s1" } });
+    await act(async () => { win.dispatchEvent(event); });
+    await (first === "list" ? messages() : list());
+    expect(chatRequests()).toEqual([]);
+    expect(messageTexts()).toEqual([]);
+    expect(textarea().value).toBe("still here");
+    expect(sendButton().disabled).toBe(false);
+    await mounted.unmount();
+  });
+
+  it("does not release a held new conversation send into another account even if both lists are empty", async () => {
+    const { PageAssistant, cache, dialogCache } = await setup();
+    await seed(cache, [], {});
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    await typeAndEnter("not for the new account");
+    await act(async () => { dialogCache.clearDialogCaches(); });
+    await answer("?noteId=", { sessions: [] });
+    if (pendingUrls().some((url) => url.includes("?noteId="))) await answer("?noteId=", { sessions: [] });
+    expect(chatRequests()).toEqual([]);
+    expect(textarea().value).toBe("not for the new account");
+    expect(sendButton().disabled).toBe(false);
+    await mounted.unmount();
+  });
+
+  it("removes already displayed content immediately on identity change", async () => {
+    const { PageAssistant, cache } = await setup();
+    await seed(cache, [chat("s1", "Old user")], { s1: conversation("old user text") });
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    await answer("?noteId=", { sessions: [chat("s1", "Old user")] });
+    await answer("/s1/messages", { messages: conversation("private") });
+    expect(messageTexts()).toContain("private");
+    await act(async () => { cache.clearPageAssistantCache(); });
+    expect(messageTexts()).toEqual([]);
+    expect(title()).not.toBe("Old user");
+    await mounted.unmount();
+  });
+
   it("switches to the server's latest conversation before any send when the cached latest is stale, and keeps the typed text", async () => {
     const { PageAssistant, cache } = await setup();
     await seed(cache, [chat("s1", "Old")], { s1: conversation("old latest") });
@@ -524,6 +573,28 @@ describe("page assistant conversations", { timeout: 30_000 }, () => {
     expect(messageTexts()).toEqual([]);
     expect(doc.body.textContent).toContain("Loading…");
     expect(pendingUrls()).toEqual(["/api/sessions?noteId=page-1"]);
+    await mounted.unmount();
+  });
+
+  it.each(["list", "messages"])("holds a send on reopen if a different tab deleted the conversation (%s first)", async (first) => {
+    const { PageAssistant } = await setup();
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    await answer("?noteId=", { sessions: [chat("s1")] });
+    await answer("/s1/messages", { messages: conversation("old") });
+    await click(fab(mounted.container));
+    await click(fab(mounted.container));
+    await typeAndEnter("do not send on delete");
+    expect(chatRequests()).toEqual([]);
+    const list = () => answer("?noteId=", { sessions: [] });
+    const messages = () => answer("/s1/messages", { messages: conversation("before delete") });
+    await (first === "list" ? list() : messages());
+    expect(chatRequests()).toEqual([]);
+    await (first === "list" ? messages() : list());
+    expect(messageTexts()).toEqual([]);
+    expect(chatRequests()).toEqual([]);
+    expect(textarea().value).toBe("do not send on delete");
+    expect(sendButton().disabled).toBe(false);
     await mounted.unmount();
   });
 

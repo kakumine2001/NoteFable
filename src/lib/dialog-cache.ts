@@ -48,6 +48,7 @@ type WorkspacePageSource = Pick<NotePageSummary, "id" | "title"> & {
 
 let identityKey: string | null = null;
 let identityEpoch = 0;
+const identityListeners = new Set<() => void>();
 
 let workspacePages: readonly WorkspacePageSource[] | null = null;
 const projectDetails = new Map<string, ChatProjectDetail>();
@@ -147,6 +148,13 @@ export function getDialogCacheEpoch(): number {
   return identityEpoch;
 }
 
+// 開いている画面も、次の読み込みを待たずに前の利用者のデータを外す。
+export function subscribeDialogCacheClear(listener: () => void) {
+  ensureWindowEvents();
+  identityListeners.add(listener);
+  return () => { identityListeners.delete(listener); };
+}
+
 export function clearDialogCaches() {
   identityEpoch += 1;
   workspacePages = null;
@@ -162,6 +170,7 @@ export function clearDialogCaches() {
   noteRevisions.clear();
   noteRevisionDetails.clear();
   noteRevisionDetailsChars = 0;
+  for (const listener of identityListeners) listener();
 }
 
 export function syncDialogCacheIdentity(nextKey: string) {

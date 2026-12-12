@@ -152,9 +152,9 @@ describe("page assistant cache", () => {
 
     net.answer(2, { sessions: [chat("s1", "stale")] });
     net.answer(3, { messages: messages("stale") });
-    // 呼び出し側には応答を返す（画面はサーバーの応答で動く）が、控えには書かない。
-    expect(await listBefore).toEqual({ status: "ok", chats: [chat("s1", "stale")] });
-    expect(await messagesBefore).toEqual({ status: "ok", messages: messages("stale") });
+    // 古い応答を、画面で送り先を確かめるのにも使わせない。
+    expect(await listBefore).toEqual({ status: "failed" });
+    expect(await messagesBefore).toEqual({ status: "failed" });
     expect(getCachedNoteChats("page-1")).toBeNull();
     expect(getCachedSessionMessages("s1")).toBeNull();
     net.answer(4, { sessions: [chat("s1", "fresh")] });
@@ -213,7 +213,7 @@ describe("page assistant cache", () => {
     expect(getCachedNoteChats("page-1")).toEqual([chat("s2")]);
     // 消す前に出した一覧の応答は書かない（消した会話を戻さない）。
     net.answer(2, { sessions: [chat("s2"), chat("s1")] });
-    await listAgain;
+    expect(await listAgain).toEqual({ status: "failed" });
     expect(getCachedNoteChats("page-1")).toEqual([chat("s2")]);
   });
 
@@ -226,9 +226,24 @@ describe("page assistant cache", () => {
     net.answer(1, { messages: messages("old") });
     await loaded;
     const fresh = fetchNoteChats("page-1");
+    const delayed = fetchSessionMessages("s1");
     net.answer(2, { sessions: [chat("s2")] });
     await fresh;
+    net.answer(3, { messages: messages("deleted") });
+    expect(await delayed).toEqual({ status: "failed" });
     expect(getCachedSessionMessages("s1")).toBeNull();
+  });
+
+  it("ignores an obsolete 404 after a newer request confirmed the conversation", async () => {
+    const net = installFetch();
+    const old = fetchSessionMessages("s1");
+    invalidatePageAssistantCache("page-1", "s1");
+    const fresh = fetchSessionMessages("s1");
+    net.answer(1, { messages: messages("fresh") });
+    await fresh;
+    net.answer(0, {}, 404);
+    expect(await old).toEqual({ status: "failed" });
+    expect(getCachedSessionMessages("s1")).toEqual(messages("fresh"));
   });
 
   it("never uses an answer that arrives after the identity changed: it asks again once under the new identity", async () => {
