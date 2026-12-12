@@ -5,8 +5,19 @@ import type { Message } from "@/types/chat";
 const NEW_SESSION_MESSAGES_KEY = "__new_session__";
 type ErrorText = string | ((t: Translate) => string);
 
-function getMessagesKey(sessionId: string | null) {
-  return sessionId ?? NEW_SESSION_MESSAGES_KEY;
+// 会話の発言を置くキー。会話 ID が無い新しいチャット（下書き）は draftKey（下書きを開き直すたびに替わる。new-chat-draft.ts）。
+function getMessagesKey(sessionId: string | null, draftKey = NEW_SESSION_MESSAGES_KEY) {
+  return sessionId ?? draftKey;
+}
+
+// 下書きのキー。0 番は今までと同じ NEW_SESSION_MESSAGES_KEY、それ以降は番号を付ける。
+function draftMessagesKey(sequence: number) {
+  return sequence === 0 ? NEW_SESSION_MESSAGES_KEY : `${NEW_SESSION_MESSAGES_KEY}:${sequence}`;
+}
+
+// まだ会話 ID の無い下書きのキーか（サーバーの会話 ID はこの形にならない）。
+function isDraftMessagesKey(key: string) {
+  return key === NEW_SESSION_MESSAGES_KEY || key.startsWith(`${NEW_SESSION_MESSAGES_KEY}:`);
 }
 
 function stripAttachmentPreviewUrls(message: Message): Message {
@@ -48,6 +59,8 @@ function hasDraggedFiles(event: React.DragEvent) {
 export {
   NEW_SESSION_MESSAGES_KEY,
   getMessagesKey,
+  draftMessagesKey,
+  isDraftMessagesKey,
   stripAttachmentPreviewUrls,
   readJsonObject,
   readErrorMessage,

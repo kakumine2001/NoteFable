@@ -123,12 +123,14 @@ import { isSlidesCommandHostReady, subscribeSlidesCommandHost } from "@/lib/slid
 import { resolveImportTargetDecision, type NewPageRequest } from "@/lib/workspace-sections";
 import {
   getMessagesKey,
+  isDraftMessagesKey,
   NEW_SESSION_MESSAGES_KEY,
   readErrorMessage,
   readJsonObject,
   stripAttachmentPreviewUrls,
   type ErrorText,
 } from "@/lib/workspace-page/helpers";
+import { acceptedDraftSession, appendChatTarget, DraftKeys } from "@/lib/workspace-page/new-chat-draft";
 import { useWorkspaceSidebar } from "@/lib/workspace-page/use-workspace-sidebar";
 import { useModelSelection } from "@/lib/workspace-page/use-model-selection";
 import { useCharacterOutcomes } from "@/lib/workspace-page/use-character-outcomes";
@@ -173,7 +175,7 @@ const iconSync = new SessionIconSync(saveSessionIcon);
 
 // 会話の発言を端末に残す（persistent-cache.ts）。手元だけの仮の発言・生成中のものが混じっていれば残さない。
 function persistSessionMessages(sessionId: string, messages: readonly Message[], token: CacheToken) {
-  if (!sessionId || sessionId === NEW_SESSION_MESSAGES_KEY) return;
+  if (!sessionId || isDraftMessagesKey(sessionId)) return;
   const clean = persistableMessages(messages);
   if (clean) void writeCached(messagesCacheKey(sessionId), clean, token);
 }
@@ -668,7 +670,7 @@ export default function Home() {
     uploads.activate();
     setUploadsEpoch((current) => current + 1);
     sessionMessagesRef.current = pruneCachedMessagesOnIdentityChange(sessionMessagesRef.current, {
-      activeSessionKey: getMessagesKey(activeSessionIdRef.current),
+      activeSessionKey: activeMessagesKey(),
       isBusy: (key) => Boolean(
         streamingSessionsRef.current[key] ||
         submittingSessionKeysRef.current.has(key) ||
@@ -784,6 +786,13 @@ export default function Home() {
   useChatProjectsSyncListener(refreshChatProjects);
   // 現在表示しているセッション ID。未保存の新規チャットでは null になる。
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  // 新しいチャット（下書き）の発言のキー。会話は最初の送信でサーバーが発言と一緒に作るので、ID が届くまではこのキーで
+  // 表示・停止・裏での続行を扱う。最初の送信を待っている間に「New chat」を押したら、次の下書きは新しいキーにする（new-chat-draft.ts）。
+  const draftKeysRef = useRef(new DraftKeys());
+  const [draftKey, setDraftKey] = useState(NEW_SESSION_MESSAGES_KEY);
+  // 下書きを入れるプロジェクト（プロジェクトのページから送った下書き）。null はプロジェクトの外。最初の送信で projectId として送る。
+  const [draftProjectId, setDraftProjectIdState] = useState<string | null>(null);
+  const draftProjectIdRef = useRef<string | null>(null);
   // 画面中央に表示する会話メッセージ。送信直後の楽観表示もここに入る。
   const [messages, setMessages] = useState<Message[]>([]);
   // 履歴をまだ読んでいる会話の ID。そのあいだは空の会話の絵と書き出しの候補を出さない（読み終わると消えて、ちらつくため）。
@@ -901,6 +910,32 @@ export default function Home() {
   // 停止ボタンの状態。ready は止められる、stopping は止めてサーバーの保存を待っている。
   const [stopStates, setStopStates] = useState<Record<string, "ready" | "stopping">>({});
   const stopRequestedRef = useRef<Set<string>>(new Set());
+
+  // 表示中の会話の発言のキー（下書きなら今の下書きのキー）。
+  function activeMessagesKey() {
+    return getMessagesKey(activeSessionIdRef.current, draftKeysRef.current.current);
+  }
+
+  // 下書きのキーが使用中か：最初の送信を待っている・返答を受け取っている・発言が残っている。
+  function draftKeyInUse(key: string) {
+    return submittingSessionKeysRef.current.has(key) || Boolean(streamingSessionsRef.current[key]) ||
+      Boolean(streamAbortsRef.current[key]) || (sessionMessagesRef.current[key]?.length ?? 0) > 0;
+  }
+
+  function setDraftProjectId(projectId: string | null) {
+    draftProjectIdRef.current = projectId;
+    setDraftProjectIdState(projectId);
+  }
+
+  // 新しいチャット（下書き）を表示する。今の下書きのキーが使用中（最初の送信を待っている）なら新しいキーに替え、
+  // 待っている送信はそのまま裏で続ける（会話 ID が届いたら一覧に出る）。projectId は下書きを入れるプロジェクト。
+  function enterDraft(projectId: string | null = null) {
+    if (draftKeysRef.current.renew(draftKeyInUse)) setDraftKey(draftKeysRef.current.current);
+    setDraftProjectId(projectId);
+    activeSessionIdRef.current = null;
+    setActiveSessionId(null);
+    setMessages(sessionMessagesRef.current[draftKeysRef.current.current] ?? []);
+  }
   // AI キャラクターの入力フォーカス・完了・エラーの一時状態（会話ごとに独立したタイマーで管理）。
   const docHidden = useDocumentHidden();
   const { characterOutcomes, flashCharacterOutcome, migrateCharacterOutcome } = useCharacterOutcomes();
@@ -914,7 +949,7 @@ export default function Home() {
     expiresAt: number;
   } | null>(null);
 
-  const activeSessionKey = getMessagesKey(activeSessionId);
+  const activeSessionKey = getMessagesKey(activeSessionId, draftKey);
   const activeStreamStartedAt = streamingSessions[activeSessionKey] ?? null;
   const isActiveSessionStreaming = activeStreamStartedAt !== null;
   // 表示中の会話で生成中の回答（最後の発言）。届いた分は入れ物にあり、messages には無い。
@@ -961,7 +996,7 @@ export default function Home() {
       [sessionKey]: nextMessages,
     };
 
-    if (getMessagesKey(activeSessionIdRef.current) === sessionKey) {
+    if (activeMessagesKey() === sessionKey) {
       setMessages(nextMessages);
     }
   }
@@ -1045,7 +1080,7 @@ export default function Home() {
     }
     migrateCharacterOutcome(fromKey, toSessionId);
 
-    if (getMessagesKey(activeSessionIdRef.current) === fromKey) {
+    if (activeMessagesKey() === fromKey) {
       activeSessionIdRef.current = toSessionId;
       setActiveSessionId(toSessionId);
       setMessages(cachedMessages);
@@ -1122,19 +1157,30 @@ export default function Home() {
   // 返答を止める。サーバーに「停止」を伝えると、応答の側がそこまでの回答を保存してストリームを閉じる（通常の完了と同じ経路で終わる）。
   // 接続を切るだけではサーバーに伝わるとは限らないので、伝えられなかった・閉じてこないときだけ、こちらから切る。
   async function stopGenerating() {
-    const sessionKey = getMessagesKey(activeSessionIdRef.current);
+    const sessionKey = activeMessagesKey();
     const controller = streamAbortsRef.current[sessionKey];
     if (!controller || controller.signal.aborted || stopStates[sessionKey] === "stopping") return;
     stopRequestedRef.current.add(sessionKey);
     setStopStates((current) => ({ ...current, [sessionKey]: "stopping" }));
+    if (isDraftMessagesKey(sessionKey)) {
+      // 新しいチャットの最初の送信で、まだ会話 ID が届いていない。届いたらサーバーに止めてもらう（streamChatInto）。
+      // しばらく待っても届かなければ切る。
+      window.setTimeout(() => {
+        if (streamAbortsRef.current[sessionKey] === controller) controller.abort();
+      }, 8000);
+      return;
+    }
+    await requestServerStop(sessionKey, controller);
+  }
+
+  // サーバーに「停止」を伝える。伝えられなかったら、こちらから切る。
+  async function requestServerStop(sessionId: string, controller: AbortController) {
     let acknowledged = false;
-    if (sessionKey !== NEW_SESSION_MESSAGES_KEY) {
-      try {
-        const response = await fetch(`/api/sessions/${encodeURIComponent(sessionKey)}/stop`, { method: "POST", signal: AbortSignal.timeout(5000) });
-        acknowledged = response.ok;
-      } catch {
-        acknowledged = false;
-      }
+    try {
+      const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/stop`, { method: "POST", signal: AbortSignal.timeout(5000) });
+      acknowledged = response.ok;
+    } catch {
+      acknowledged = false;
     }
     if (!acknowledged) {
       controller.abort();
@@ -1142,7 +1188,7 @@ export default function Home() {
     }
     // 応答は 1 秒おきに停止を見に行く。しばらく待っても閉じなければ切る。
     window.setTimeout(() => {
-      if (streamAbortsRef.current[sessionKey] === controller) controller.abort();
+      if (streamAbortsRef.current[sessionId] === controller) controller.abort();
     }, 8000);
   }
 
@@ -1154,7 +1200,7 @@ export default function Home() {
     assistantMessageId: string;
     startedAt: number;
     controller: AbortController;
-    // 新規チャットで会話 ID が決まり、表示のキーが変わったときに呼ぶ。
+    // 新規チャットで会話 ID が決まり、表示のキーが変わるときに呼ぶ（発言を会話 ID へ移す直前）。
     onSessionKey?: (sessionKey: string) => void;
   }) {
     const { assistantMessageId, startedAt, controller } = options;
@@ -1176,11 +1222,16 @@ export default function Home() {
     const nextSessionId = response.headers.get("X-Session-Id");
     const resolvedSessionId = nextSessionId ?? options.sessionId;
     if (nextSessionId && sessionKey !== nextSessionId) {
+      options.onSessionKey?.(nextSessionId);
       migrateCachedMessages(sessionKey, nextSessionId);
       registerStop(sessionKey, null);
       registerStop(nextSessionId, controller);
       sessionKey = nextSessionId;
-      options.onSessionKey?.(nextSessionId);
+      // 会話 ID が届く前に停止が押されていた：いまサーバーに止めてもらう（届いた分までが回答として保存される）。
+      if (stopRequestedRef.current.has(nextSessionId)) {
+        setStopStates((current) => ({ ...current, [nextSessionId]: "stopping" }));
+        void requestServerStop(nextSessionId, controller);
+      }
       void loadSessions();
     }
 
@@ -1210,7 +1261,7 @@ export default function Home() {
     if (!live) return;
     const commit = () => updateCachedMessages(sessionKey, (current) =>
       current.map((message) => (message.id === messageId ? withLiveReply(message, live) : message)));
-    if (getMessagesKey(activeSessionIdRef.current) === sessionKey) flushSync(commit);
+    if (activeMessagesKey() === sessionKey) flushSync(commit);
     else commit();
     chatStream.store.remove(sessionKey, messageId);
   }
@@ -1225,8 +1276,9 @@ export default function Home() {
     const hasAnswer = !!partial && (partial.content.trim().length > 0
       || !!partial.activity?.some((step) => step.kind === "proposal" || step.kind === "create_proposal"));
     if (!hasAnswer) updateCachedMessages(sessionKey, (current) => current.filter((message) => message.id !== assistantMessageId));
-    if (sessionKey === NEW_SESSION_MESSAGES_KEY) return false;
+    // 会話 ID が届く前に切った最初の送信でも、サーバーが受け付けていれば一覧に出す。
     void loadSessions();
+    if (isDraftMessagesKey(sessionKey)) return false;
     if (!hasAnswer) return false;
     const known = new Set([...(sessionMessagesRef.current[sessionKey] ?? []), ...knownBefore].map((message) => message.id));
     for (const delay of [500, 1000, 2000]) {
@@ -1315,33 +1367,6 @@ export default function Home() {
     }
   }
 
-  async function createEmptySession(projectId: string | null = null) {
-    try {
-      // プロジェクトがあるときだけ本文に入れる（無ければ本文なしの従来の呼び出し）。
-      const response = await identityFetch("/api/sessions", {
-        method: "POST",
-        ...(projectId ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectId }) } : {}),
-      });
-      const data = await readJsonObject(response);
-      if (!response.ok) {
-        return {
-          error: readErrorMessage(data, msg("Database is unavailable. Start local PostgreSQL and try again.")),
-          session: null,
-        };
-      }
-
-      return {
-        error: "",
-        session: (data.session as Session | undefined) ?? null,
-      };
-    } catch {
-      return {
-        error: msg("Database is unavailable. Start local PostgreSQL and try again."),
-        session: null,
-      };
-    }
-  }
-
   async function loadMessages(sessionId: string) {
     cancelReveal();
     updateProjectSurface(null);
@@ -1416,9 +1441,7 @@ export default function Home() {
         delete next[sessionId];
         sessionMessagesRef.current = next;
       }
-      activeSessionIdRef.current = null;
-      setActiveSessionId(null);
-      setMessages([]);
+      enterDraft();
       setSendError(msg("Failed to load conversation."));
       return;
     }
@@ -1450,49 +1473,23 @@ export default function Home() {
     }
   }
 
-  // projectId を渡すと、そのプロジェクトの中に新しいチャットを作る（プロジェクト行の「＋」）。
-  async function createSession(projectId: string | null = null) {
+  // 「New chat」：入力欄だけの新しいチャット（下書き）を開く。会話は最初の発言を送ったときにサーバーで作られ、そのとき一覧に出る
+  // （開いただけ・送らずに離れた・受け付けられる前に断られたときは、一覧に何も残らない）。サーバーへは何も送らない。
+  // すでに下書きを開いていて、まだ何も送っていなければ、そのまま使う（入れ先のプロジェクトだけ外す）。
+  function createSession() {
     cancelReveal();
     updateProjectSurface(null);
-    // 空の新規チャットがすでに表示されている場合は、DB 上に同じ空セッションを増やさない。
-    // 実際にユーザーが送信した時点で、その会話にタイトルが付き履歴として意味を持つ。
-    const activeSession = sessions.find((session) => session.id === activeSessionId);
-    if ((!activeSessionId || activeSession?.title === "New chat") && messages.length === 0) {
-      // 同じプロジェクト（または両方なし）の空チャットなら、そのまま使う。
-      if ((activeSession?.projectId ?? null) === projectId) {
-        setSidebarOpen(false);
-        return;
-      }
-      // 別のプロジェクトにある空チャットは、増やさずに目的の場所へ移す（ピン留め中のものは動かさず、新しく作る）。
-      if (activeSession && !activeSession.pinned) {
-        try {
-          await updateSession(activeSession.id, { projectId });
-          setSendError("");
-        } catch (error) {
-          setSendError(error instanceof Error ? error.message : msg("Could not save the chat. Please try again."));
-        }
-        setSidebarOpen(false);
-        return;
-      }
-    }
-
-    const intent = sessionNavigationIntentRef.current + 1;
-    sessionNavigationIntentRef.current = intent;
-    sessionLoadAbortRef.current?.abort();
-    const { error, session } = await createEmptySession(projectId);
-    if (!session) {
-      setSendError(error || msg("Database is unavailable. Start local PostgreSQL and try again."));
+    setSidebarOpen(false);
+    if (!activeSessionIdRef.current && !draftKeyInUse(draftKeysRef.current.current)) {
+      setDraftProjectId(null);
       return;
     }
+    sessionNavigationIntentRef.current += 1;
+    sessionLoadAbortRef.current?.abort();
+    enterDraft();
+    setHistoryPendingId(null);
+    setHistoryFailedId(null);
     setSendError("");
-    setSessions((current) => [session, ...current]);
-    replaceCachedMessages(session.id, []);
-    if (sessionNavigationIntentRef.current !== intent) return;
-
-    activeSessionIdRef.current = session.id;
-    setActiveSessionId(session.id);
-    setMessages([]);
-    setSidebarOpen(false);
   }
 
   function changeSessionIcon(sessionId: string, icon: string | null) {
@@ -1526,9 +1523,7 @@ export default function Home() {
     cancelReveal();
     sessionNavigationIntentRef.current += 1;
     sessionLoadAbortRef.current?.abort();
-    activeSessionIdRef.current = null;
-    setActiveSessionId(null);
-    setMessages([]);
+    enterDraft();
     setHistoryPendingId(null);
     setHistoryFailedId(null);
     setSendError("");
@@ -1557,9 +1552,7 @@ export default function Home() {
     cancelReveal();
     sessionNavigationIntentRef.current += 1;
     sessionLoadAbortRef.current?.abort();
-    activeSessionIdRef.current = null;
-    setActiveSessionId(null);
-    setMessages([]);
+    enterDraft();
     setHistoryPendingId(null);
     setHistoryFailedId(null);
     setSendError("");
@@ -1602,9 +1595,7 @@ export default function Home() {
       // 表示中のセッションを削除した場合は、新規チャット状態へ戻す。
       sessionNavigationIntentRef.current += 1;
       sessionLoadAbortRef.current?.abort();
-      activeSessionIdRef.current = null;
-      setActiveSessionId(null);
-      setMessages([]);
+      enterDraft();
     }
     return true;
   }
@@ -1642,7 +1633,7 @@ export default function Home() {
     const userContent = composeQuotedMessage(submittedQuote, submittedInputValue);
     const submittedPages = attachedPages;
     let requestSessionId = activeSessionIdRef.current;
-    let requestSessionKey = getMessagesKey(requestSessionId);
+    let requestSessionKey = getMessagesKey(requestSessionId, draftKeysRef.current.current);
     const initialRequestSessionKey = requestSessionKey;
     // 送信の始めに取った initialRequestSessionKey のロックをまだ持っているか（新規チャットは会話ができた時点で手放す）。
     let holdsInitialKey = true;
@@ -1814,45 +1805,33 @@ export default function Home() {
       setSendPreparing(false);
     }
 
-    // 会話を作るのを待つ間に、利用者が別の会話へ移ったか。移っていたら、送信は裏で続けるが（返答中の会話から移ったときと同じ）、
-    // 移った先から作った会話へ引き戻さず、入力欄からは送った分だけを外す（移った先で書き始めた本文や添付は消さない）。
-    let navigatedAway = false;
+    // 新しいチャット（下書き）の最初の送信。会話はここでは作らない：サーバーが最初の発言と一緒に作り、受け付けたら会話 ID が届く
+    // （/api/chat の X-Session-Id、/api/images の sessionId）。受け付けられる前に断られた送信は何も残さない（一覧に空の会話が出ない）。
+    // ID が届くまでは下書きのキー（requestSessionKey）で表示・停止・裏での続行を扱い、届いたら会話 ID へ移す（adoptSessionKey）。
+    // プロジェクトのページから送ったとき・プロジェクトの下書きなら、そのプロジェクトの中に作ってもらう。
+    let newChatProjectId: string | null = null;
     if (!requestSessionId) {
-      // 未保存の新規チャットは送信開始前に実セッション化する。
-      // 画像生成も完了待ちにならず、他セッションと同じ単位で並行管理できる。
       const hubProjectId = projectSurfaceRef.current?.kind === "hub" ? projectSurfaceRef.current.projectId : null;
-      const { error, session } = await createEmptySession(hubProjectId);
-      navigatedAway = navigationIntent !== sessionNavigationIntentRef.current;
-      if (!session) {
-        releaseSelectionPreview();
-        // 何も送っていないので、上がった凭证は入力欄に残っている添付へ戻す（外された分と選区画像は片付ける）。
-        if (selectionTicket) void cleanupClientUploads([selectionTicket]);
-        uploads.reattach(detachedUploads, (id) => filesRef.current.some((item) => item.id === id));
-        // 何も送っていないので、本文と添付は入力欄に残っている。別の会話を見ているなら、そこへ失敗を出さない。
-        if (!navigatedAway) {
-          setSendError(error || msg("Database is unavailable. Start local PostgreSQL and try again."));
-          flashCharacterOutcome(requestSessionKey, "error");
-        }
-        submittingSessionKeysRef.current.delete(initialRequestSessionKey);
-        return;
-      }
-
-      requestSessionId = session.id;
-      requestSessionKey = session.id;
-      submittingSessionKeysRef.current.add(requestSessionKey);
-      // 送信は作った会話のものになった。未保存の新規チャットのロックは外し、裏で返答を待つ間も新しいチャットから送れるようにする。
-      submittingSessionKeysRef.current.delete(initialRequestSessionKey);
-      holdsInitialKey = false;
-      setSessions((current) =>
-        current.some((item) => item.id === session.id) ? current : [session, ...current],
-      );
-      // 別の会話へ移っていたら、作った会話は一覧に足すだけで開かない（返答は裏で届き、一覧から開ける）。
-      if (!navigatedAway) {
+      newChatProjectId = hubProjectId ?? draftProjectIdRef.current;
+      if (hubProjectId) {
+        // プロジェクトのページを閉じ、この下書きの会話を表示する（入れ先のプロジェクトは上の帯に出る）。
         updateProjectSurface(null);
-        activeSessionIdRef.current = session.id;
-        setActiveSessionId(session.id);
+        setDraftProjectId(hubProjectId);
       }
     }
+    // 最初の送信が受け付けられ、会話 ID が届いた：一覧に会話を出し、送信のロックを会話 ID へ移す
+    // （下書きのキーは手放し、裏で返答を待つ間も新しいチャットから送れるようにする）。発言を会話 ID へ移す直前に呼ぶ。
+    const adoptSessionKey = (sessionId: string) => {
+      if (isDraftMessagesKey(requestSessionKey)) {
+        const accepted = acceptedDraftSession(sessionId, userContent, newChatProjectId);
+        setSessions((current) => (current.some((item) => item.id === sessionId) ? current : [accepted, ...current]));
+        submittingSessionKeysRef.current.add(sessionId);
+        submittingSessionKeysRef.current.delete(initialRequestSessionKey);
+        holdsInitialKey = false;
+      }
+      requestSessionId = sessionId;
+      requestSessionKey = sessionId;
+    };
 
     // 送信後すぐにユーザー発言と空のアシスタント枠を追加する。
     // API の応答を待ってから描画すると体感が遅くなるため、先に表示してストリーム差分で埋めていく。
@@ -1879,7 +1858,7 @@ export default function Home() {
     const assistantMessageId = crypto.randomUUID();
 
     // 送った発言と回答の出だしが見えるよう、表示中の会話なら最下部へ寄せて、以後の回答に付いていく。
-    if (getMessagesKey(activeSessionIdRef.current) === requestSessionKey) followBottomRef.current = true;
+    if (activeMessagesKey() === requestSessionKey) followBottomRef.current = true;
     updateCachedMessages(requestSessionKey, (current) => [
       ...current,
       localUserMessage,
@@ -1922,7 +1901,7 @@ export default function Home() {
     body.append("message", userContent);
     body.append("model", model);
     body.append("reasoning", reasoning);
-    if (requestSessionId) body.append("sessionId", requestSessionId);
+    appendChatTarget(body, { sessionId: requestSessionId, projectId: newChatProjectId });
     body.append("uploads", JSON.stringify(uploadedTickets));
     if (submittedPages.length) body.append("pages", JSON.stringify(submittedPages.map((page) => page.id)));
     if (activeSplitSelection?.ids.length) {
@@ -1948,7 +1927,7 @@ export default function Home() {
         imageBody.append("prompt", userContent);
         imageBody.append("model", model);
         imageBody.append("reasoning", reasoning);
-        if (requestSessionId) imageBody.append("sessionId", requestSessionId);
+        appendChatTarget(imageBody, { sessionId: requestSessionId, projectId: newChatProjectId });
         imageBody.append("uploads", JSON.stringify(uploadedTickets));
         // 画像生成 API は完成画像だけを JSON で返す。
         const response = await fetch("/api/images", {
@@ -1975,9 +1954,10 @@ export default function Home() {
         if (event.sessionId) {
           completedSessionId = event.sessionId;
           if (requestSessionKey !== event.sessionId) {
-            // 新規チャットから画像生成した場合、完成時のセッション ID へローカル表示を移す。
-            migrateCachedMessages(requestSessionKey, event.sessionId);
-            requestSessionKey = event.sessionId;
+            // 新規チャットから画像生成した場合、完成時のセッション ID へローカル表示を移す（このとき一覧にも出る）。
+            const draftKey = requestSessionKey;
+            adoptSessionKey(event.sessionId);
+            migrateCachedMessages(draftKey, event.sessionId);
           }
         }
 
@@ -2019,7 +1999,7 @@ export default function Home() {
         assistantMessageId,
         startedAt: streamStartedAt,
         controller: chatController,
-        onSessionKey: (sessionKey) => { requestSessionKey = sessionKey; },
+        onSessionKey: adoptSessionKey,
       });
 
       const stopped = stopRequestedRef.current.has(requestSessionKey);
@@ -2049,6 +2029,9 @@ export default function Home() {
       const detail = error instanceof Error ? error.message : msg("Unknown error.");
       const storageRefused = error instanceof StorageLimitError;
       const limited = error instanceof UsageLimitError || storageRefused;
+      // 新しいチャットの最初の送信が、受け付けられる前（会話 ID が届く前）に断られた：会話は作られていない。
+      // 一覧にも画面にも何も残さず、上限のときと同じく本文と添付を入力欄に戻す（下書きのまま）。
+      const refusedDraft = isDraftMessagesKey(requestSessionKey);
       if (limited) {
         if (storageRefused) {
           if (error.tier !== "pro") guestLimitHitRef.current = true;
@@ -2060,7 +2043,9 @@ export default function Home() {
           guestLimitHitRef.current = true;
           showLimitPrompt({ upgrade: error.kind });
         }
-        // 上限で断られた送信はどこにも保存されていない。本文と添付を入力欄に戻す。
+      }
+      if (limited || refusedDraft) {
+        // 上限で断られた送信や、断られた最初の送信はどこにも保存されていない。本文と添付を入力欄に戻す。
         // 待っている間に書き足した本文や添付があれば消さず、断られた分を前に足す。
         // 添付のプレビューは入力欄側が持ち続けるので、画面上の送信済み発言からは外す。
         submittedInputRestoreGuardRef.current = null;
@@ -2086,8 +2071,17 @@ export default function Home() {
       }
       // 上限で断られた送信はどこにも保存されていないので、選区画像は発言から外して片付ける（次の送信で撮り直す）。
       // それ以外の失敗では、ほかの添付と同じく発言に残す（サーバーが保存済みのこともあり、プレビューも表示中）。
-      const droppedSelectionId = limited ? selectionUpload?.id : undefined;
+      const droppedSelectionId = limited || refusedDraft ? selectionUpload?.id : undefined;
       if (droppedSelectionId) releaseSelectionPreview();
+      if (refusedDraft) {
+        // 下書きの画面から送った発言と回答の枠を外し、理由は入力欄の上に出す（上限なら上限の案内が出ている）。
+        updateCachedMessages(requestSessionKey, (current) =>
+          current.filter((message) => message.id !== localUserMessage.id && message.id !== assistantMessageId));
+        if (!limited && activeMessagesKey() === requestSessionKey) setSendError(detail);
+        // ごくまれに、受け付けたあとで応答が切れていたら、作られた会話は一覧の読み直しで出る。
+        void loadSessions();
+        return;
+      }
       updateCachedMessages(requestSessionKey, (current) =>
         current.map((message) =>
           message.id === localUserMessage.id && (limited || droppedSelectionId)
@@ -2462,9 +2456,7 @@ export default function Home() {
       const shareIntent = sessionNavigationIntentRef.current + 1;
       sessionNavigationIntentRef.current = shareIntent;
       sessionLoadAbortRef.current?.abort();
-      activeSessionIdRef.current = null;
-      setActiveSessionId(null);
-      setMessages([]);
+      enterDraft();
       setSendError("");
       setSendNotice("");
       quoteRef.current = null;
@@ -2527,7 +2519,7 @@ export default function Home() {
       activeSessionId={activeSessionId}
       activeProjectId={activeHubProject?.id ?? null}
       projectsOverviewActive={projectSurface?.kind === "overview"}
-      onCreate={() => void createSession()}
+      onCreate={() => createSession()}
       onSearch={() => setSearchOpen(true)}
       onOpenProject={(projectId) => openProjectHub(projectId)}
       onOpenProjectsOverview={openProjectsOverview}
@@ -2573,8 +2565,10 @@ export default function Home() {
   const onProjectsOverview = workspaceView === "chat" && projectSurface?.kind === "overview";
   const onProjectHub = workspaceView === "chat" && Boolean(activeHubProject);
   const onProjectSurface = onProjectsOverview || onProjectHub;
-  const activeSessionProject = !projectSurface && activeSession?.projectId
-    ? (chatProjects.find((project) => project.id === activeSession.projectId) as ChatProjectSummary | undefined) ?? null
+  // 下書き（まだ会話 ID が無い）は、入れ先のプロジェクトを出す。
+  const activeProjectId = activeSession ? activeSession.projectId : activeSessionId === null ? draftProjectId : null;
+  const activeSessionProject = !projectSurface && activeProjectId
+    ? (chatProjects.find((project) => project.id === activeProjectId) as ChatProjectSummary | undefined) ?? null
     : null;
   // メッセージがない時は中央を空け、入力フォームを下部に大きく見せる。
   const emptyState = messages.length === 0 && !onProjectSurface;
@@ -2779,7 +2773,7 @@ export default function Home() {
               </button>
             )}
             {workspaceView === "chat" && !emptyState && (
-              <button type="button" className="notion-icon-button grid lg:hidden" onClick={() => void createSession()}
+              <button type="button" className="notion-icon-button grid lg:hidden" onClick={() => createSession()}
                 aria-label={t("New chat")} title={t("New chat")}>
                 <Plus size={19} />
               </button>
