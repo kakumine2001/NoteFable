@@ -1,6 +1,6 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { CHUNK_RETRY_DELAYS_MS, CHUNK_RETRY_SCRIPT } from "./chunk-retry";
+import { CHUNK_FAILED_FLAG, CHUNK_RETRY_DELAYS_MS, CHUNK_RETRY_SCRIPT } from "./chunk-retry";
 
 // HTML に埋め込むスクリプトを、ブラウザの代わりの小さな入れ物で動かす。
 // 要素のイベントは、DOM につながっている間だけ window の捕捉段階を通ってから要素自身（on〜 と addEventListener）に届く。
@@ -570,6 +570,48 @@ describe("chunk retry script", () => {
     }
     expect(errors).toHaveLength(1);
     expect(page.head.children).toEqual([]);
+  });
+
+  // 入力欄はこの印を見て、再読み込みの間だけ本文を預ける（pending-draft.ts）。描画中の失敗で画面ごと外れる場合にも効くよう、
+  // 実行時に error を届ける前に立てる。やり直しが成功したときや、やり直しを待っている間は立てない。
+  it("marks the page when it gives up (after the retries or on a 404), and only then", async () => {
+    const flagged = (page: ReturnType<typeof createPage>) => (page.win as unknown as Record<string, unknown>)[CHUNK_FAILED_FLAG];
+    expect(CHUNK_FAILED_FLAG).toBe("__notefableChunkFailed");
+
+    const recovered = createPage();
+    const first = recovered.runtimeScript(CHUNK);
+    fail(first.el);
+    recovered.probes[0].resolve({ status: 503 });
+    await settle();
+    recovered.advance(D1);
+    expect(flagged(recovered)).toBeUndefined();
+    load(recovered.withAttr("src", CHUNK)[0]);
+    recovered.advance(60_000);
+    expect(flagged(recovered)).toBeUndefined();
+
+    const gone = createPage();
+    const missing = gone.runtimeScript(CHUNK);
+    let flaggedAtError: unknown = "not delivered";
+    missing.el.addEventListener("error", () => { flaggedAtError = flagged(gone); });
+    fail(missing.el);
+    expect(flagged(gone)).toBeUndefined();
+    gone.probes[0].resolve({ status: 404 });
+    await settle();
+    expect(missing.errors).toHaveLength(1);
+    expect(flaggedAtError).toBe(1);
+
+    const down = createPage();
+    const offline = down.runtimeScript(CHUNK);
+    fail(offline.el);
+    down.probes[0].reject(new TypeError("Failed to fetch"));
+    await settle();
+    for (const delay of [D1, D2, D3, D4]) {
+      expect(flagged(down)).toBeUndefined();
+      down.advance(delay);
+      fail(down.withAttr("src", CHUNK)[0]);
+    }
+    expect(offline.errors).toHaveLength(1);
+    expect(flagged(down)).toBe(1);
   });
 
   it("still retries when the probe itself cannot be made", () => {

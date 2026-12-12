@@ -2483,7 +2483,10 @@ describe("useNotePages lazy canvas draft recovery", () => {
     expect(hook.current.active?.latest).toEqual(wbV2);
   });
 
-  it("(b) keeps the raw localStorage draft untouched and enters the page-load error path when the parser fails to load, then recovers on retry", async () => {
+  it.each([
+    [new Error("Failed to fetch dynamically imported module"), "Failed to open page."],
+    [Object.assign(new Error("Failed to load chunk /_next/static/chunks/parser.js"), { name: "ChunkLoadError" }), "Check your connection, then reload the page."],
+  ])("(b) keeps a draft on a cold open when the parser rejects with %s and recovers on retry", async (failure, message) => {
     const { storage } = createFakeBrowser();
     const wb = makeWhiteboard("w1", "Server Board", 1);
     const rawDraft = JSON.stringify({
@@ -2504,7 +2507,7 @@ describe("useNotePages lazy canvas draft recovery", () => {
     }));
 
     const parserLoader = vi.fn<() => Promise<typeof realCanvasDraftParser>>()
-      .mockRejectedValueOnce(new Error("Failed to fetch dynamically imported module"))
+      .mockRejectedValueOnce(failure)
       .mockResolvedValueOnce(realCanvasDraftParser);
     setCanvasDraftParserLoaderForTests(parserLoader);
 
@@ -2518,7 +2521,7 @@ describe("useNotePages lazy canvas draft recovery", () => {
     expect(storage.get(CANVAS_DRAFT_PREFIX + "w1")).toBe(rawDraft);
     expect(hook.current.activeId).toBeNull();
     expect(hook.current.active).toBeUndefined();
-    expect(hook.current.error).toContain("Failed to fetch dynamically imported module");
+    expect(hook.current.error).toBe(message);
     expect(hook.current.openingId).toBeNull();
 
     // 2 回目（再試行）: 失敗した Promise を記憶していないので再読み込みし、残っていた下書きを復元する。

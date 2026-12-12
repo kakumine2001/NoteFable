@@ -812,7 +812,10 @@ export function useNotePages(
         if (isCanvasKind(kind) && (!existingNow || existingNow.gone) && !hasGoneDirty) {
           const rawDraft = readRawCanvasDraft(id);
           if (rawDraft !== null) {
-            const parser = loadedCanvasDraftParser ?? await startDraftParser();
+            // 先読みのないページでも、パーサーの読み込み失敗とページ取得のエラーを区別する。
+            const parser = loadedCanvasDraftParser ?? await startDraftParser().catch((error) => {
+              throw new Error(chunkLoadErrorMessage(error, msg("Failed to open page.")));
+            });
             if (intent !== navigation.current) {
               cachePrefetched(id, fetched.page, seq, fetched.startedMeta);
               return true;

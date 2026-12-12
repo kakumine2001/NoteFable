@@ -2,6 +2,8 @@
 
 工作区的第二种页面类型（`NotePage.kind = "whiteboard"`，#152）：打开就是全屏的无限画布，可以自由地画、摆、连。数据怎么存、怎么校验、历史怎么留见 [notes-flow.md](notes-flow.md) 的“页面类型”；这里写编辑器和它周边的做法。
 
+导入 PDF、插入公式和刷新幻灯片里的白板快照时，所需代码分块最终下载失败会提示重新加载页面。公式窗口里编辑文字或按快捷键也不会再尝试加载同一个失败的分块。
+
 ## 引擎：Excalidraw 开发版快照
 
 - 用 MIT 授权的 `@excalidraw/excalidraw`，**版本钉死**在 `package.json` 的 `0.18.0-2c3dcc0`（2026-11-21 的开发版快照，`npm install --save-exact`）。选它是因为稳定版 0.18.1 没有便签、小地图和可替换的界面；动手前实测过这个快照有 `stickynote` 工具、小地图、`ui` / `activeTool` 属性、手写笔压感（`strokeOptions.variability`）和 `exportScene`（含按框导出）。开发版的 API 还会变：**升级前要重测**下面“依赖内部的地方”。

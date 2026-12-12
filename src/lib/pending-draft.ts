@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { CHUNK_FAILED_FLAG } from "@/lib/chunk-retry";
 
 // 上限でログインを勧めたとき、送れなかった本文をログインの往復（ページ遷移・再読み込み）の間だけ預かる。
 // 通常のウェブは同じタブの sessionStorage に置き、次に読み込んだ入力欄が 1 回だけ取り出す。
@@ -218,7 +219,6 @@ export function keepRejectedDraft(scope: string, text: string, options?: Pending
 // （再読み込みのために残す）。ウェブは同じタブの sessionStorage、アプリの WebView（/note-embed）は persistent で localStorage。添付ファイルは預からない。
 const RELOAD_PREFIX = "notefable-reload-draft:";
 export const RELOAD_DRAFT_TTL_MS = 10 * 60 * 1000;
-const CHUNK_FAILED_FLAG = "__notefableChunkFailed";
 
 let keepingForReload = false;
 
@@ -255,11 +255,12 @@ function isReloadNavigation() {
   }
 }
 
+const fallbackDocumentStart = Date.now();
 function documentStartedAt() {
   try {
-    return typeof performance.timeOrigin === "number" ? performance.timeOrigin : Date.now();
+    return typeof performance.timeOrigin === "number" ? performance.timeOrigin : fallbackDocumentStart;
   } catch {
-    return Date.now();
+    return fallbackDocumentStart;
   }
 }
 
@@ -274,7 +275,7 @@ export function saveReloadDraft(scope: string, text: string, options?: { persist
   }
   let value: string;
   try {
-    value = JSON.stringify({ text, page: currentPage(), savedAt: Date.now() });
+    value = JSON.stringify({ text, page: currentPage(), savedAt: Date.now(), origin: documentStartedAt() });
   } catch {
     return;
   }
@@ -306,7 +307,7 @@ export function takeReloadDraft(scope: string): string {
     try { raw = local?.getItem(key) ?? null; } catch { raw = null; }
   }
   if (raw === null) return "";
-  type StoredReloadDraft = { text?: unknown; page?: unknown; savedAt?: unknown };
+  type StoredReloadDraft = { text?: unknown; page?: unknown; savedAt?: unknown; origin?: unknown };
   let parsed: StoredReloadDraft | null = null;
   try {
     const value = JSON.parse(raw) as unknown;
@@ -316,11 +317,12 @@ export function takeReloadDraft(scope: string): string {
   }
   const savedAt = typeof parsed?.savedAt === "number" ? parsed.savedAt : 0;
   // この文書が預けたもの（同じ文書の中で入力欄が外れて付き直した）は、これからの再読み込みのために残す。
-  if (savedAt >= documentStartedAt()) return "";
+  // 遷移元の pagehide は遷移先の timeOrigin より遅いこともある。保存時刻の前後ではなく文書の開始時刻同士で判定する。
+  if (parsed?.origin === documentStartedAt()) return "";
   try { session?.removeItem(key); } catch { /* noop */ }
   try { local?.removeItem(key); } catch { /* noop */ }
   if (!parsed || typeof parsed.text !== "string" || parsed.page !== currentPage()) return "";
-  if (!isReloadNavigation() || Date.now() - savedAt > RELOAD_DRAFT_TTL_MS) return "";
+  if (!isReloadNavigation() || savedAt > Date.now() || Date.now() - savedAt > RELOAD_DRAFT_TTL_MS) return "";
   return parsed.text;
 }
 

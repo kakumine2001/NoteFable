@@ -70,7 +70,8 @@ export function WhiteboardFormulaDialog({
     return renderKatex(katex, cleaned, true);
   }, [katex, cleaned]);
 
-  const canSubmit = Boolean(cleaned) && !preview?.error && !submitting;
+  const chunkFailed = isChunkLoadFailedMessage(submitError);
+  const canSubmit = Boolean(cleaned) && !preview?.error && !submitting && !chunkFailed;
 
   async function handleSubmit() {
     if (!canSubmit) return;
@@ -94,7 +95,7 @@ export function WhiteboardFormulaDialog({
         return;
       }
       // 数式を描くコード（KaTeX・画像化）をダウンロードできなかったときは、英語のエラー文ではなく再読み込みを勧める。
-      setSubmitError(chunkLoadErrorMessage(error, error instanceof Error && error.message ? error.message : msg("Could not render the equation.")));
+      setSubmitError(chunkLoadErrorMessage(error, msg("Could not render the equation.")));
       setSubmitting(false);
     }
   }
@@ -158,7 +159,7 @@ export function WhiteboardFormulaDialog({
         disabled={submitting}
         onChange={(event) => {
           setLatex(event.target.value);
-          setSubmitError(null);
+          if (!chunkFailed) setSubmitError(null);
         }}
         onKeyDown={onKeyDown}
       />
@@ -174,7 +175,7 @@ export function WhiteboardFormulaDialog({
           {t("Cancel")}
         </button>
         {/* コードのダウンロードに失敗したあとは、挿入し直しても読めないので、代わりに再読み込みを出す。 */}
-        {isChunkLoadFailedMessage(submitError) ? (
+        {chunkFailed ? (
           <button type="button" className="notion-button notion-button-primary" onClick={reloadPage}>
             {t("Reload page")}
           </button>

@@ -1481,7 +1481,12 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
     } catch (error) {
       if (controller.signal.aborted || !mounted.current) return;
       // PDF を読むコード（pdf.js）をダウンロードできなかったときは、英語のエラー文ではなく再読み込みを勧める。
-      if (!(error instanceof StorageLimitError)) setNotice({ text: chunkLoadErrorMessage(error, error instanceof Error && error.message ? error.message : msg("Could not read this PDF.")) });
+      if (!(error instanceof StorageLimitError)) {
+        const message = error instanceof Error ? error.message : "";
+        const known = [msg("Choose a PDF file."), msg("This PDF is too large to import (max 50 MB)."),
+          msg("A page of this PDF is too large to import."), msg("Upload failed. Try again.")];
+        setNotice({ text: chunkLoadErrorMessage(error, known.find((m) => m === message) ?? msg("Could not read this PDF.")) });
+      }
     } finally {
       if (pdfAbort.current === controller) pdfAbort.current = null;
       if (mounted.current) setBusy(null);
