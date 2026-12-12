@@ -160,6 +160,22 @@ export function takePendingDraft(scope: string) {
   return text;
 }
 
+// 預けた本文があるか（取り出さずに見るだけ。期限切れの分は無いものとする）。開くまで読み込まない入力欄（ページの AI パネル）が、
+// 取り出す本体を先に載せるかを決めるのに使う。
+export function hasPendingDraft(scope: string): boolean {
+  const key = PREFIX + scope;
+  try {
+    if (storageOf("session")?.getItem(key)) return true;
+  } catch {
+    // 読めない環境では無いものとする。
+  }
+  try {
+    return Boolean(readPersistentDraft(storageOf("local")?.getItem(key) ?? null));
+  } catch {
+    return false;
+  }
+}
+
 // 上限に達したあとにページを離れるとき（どのログインボタンからでも、再読み込みでも）や入力欄が消えるとき、本文を預ける。
 // getDraft が null を返す間（まだ上限に達していない）は何もしない。
 // 戻り値は入力欄がまだ画面にあるか。応答を待つ間に画面が切り替わったら、呼び出し側は keepRejectedDraft で預ける。
