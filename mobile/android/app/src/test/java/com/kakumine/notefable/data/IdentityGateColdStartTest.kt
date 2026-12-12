@@ -152,6 +152,55 @@ class IdentityGateColdStartTest {
     }
 
     @Test
+    fun `the start-up warm-up only sees an identity the server already confirmed`() = runBlocking {
+        val server = Server()
+        server.release.countDown()
+        server.web.use {
+            // 新装：没有身份，WebView 不能先加载（预热等列表读到、冷加载先等身份确定）。
+            val fresh = NoteFableApi(server.base, SiteJar(), identityMemory = Memory())
+            assertNull(fresh.identityGate.confirmedIdentity())
+            assertEquals(WebIdentity(settled = false, fingerprint = null), fresh.identityGate.webIdentity())
+            fresh.sessions()
+            // 第一个响应定下身份之后：之后的启动就能并行预热（这次启动照旧等列表）。
+            val settled = fresh.identityGate.webIdentity()
+            assertTrue(settled.settled)
+            assertNotNull(settled.fingerprint)
+            assertEquals(settled.fingerprint, fresh.identityGate.confirmedIdentity())
+
+            // 回来的用户：存着的身份和记下的一致，启动时就是"已确认"。
+            val jar = SiteJar().apply { put("notefable_device", "d0", server.host) }
+            val remembered = IdentityGate.identityFingerprint(jar.loadForRequest(server.web.url("/")))
+            val returning = NoteFableApi(server.base, jar, identityMemory = Memory(remembered))
+            assertEquals(remembered, returning.identityGate.confirmedIdentity())
+            assertEquals(WebIdentity(settled = true, fingerprint = remembered), returning.identityGate.webIdentity())
+
+            // 运行中 jar 里的身份变了（服务端换了设备 Cookie）：不再算"已确认"，WebView 不能接着用加载时的身份。
+            jar.cookies.clear()
+            jar.put("notefable_device", "d7", server.host)
+            assertNull(returning.identityGate.confirmedIdentity())
+            assertNotEquals(remembered, returning.identityGate.webIdentity().fingerprint)
+
+            // 存着的 Cookie 和记下的对不上（升级后第一次、会话过期）：照旧等第一个请求。
+            val mismatch = NoteFableApi(server.base, SiteJar().apply { put("notefable_device", "d9", server.host) }, identityMemory = Memory(remembered))
+            assertNull(mismatch.identityGate.confirmedIdentity())
+            assertFalse(mismatch.identityGate.webIdentity().settled)
+        }
+    }
+
+    @Test
+    fun `sign-in, sign-out and account deletion make the web view wait for the next identity`() {
+        val host = "notefable.test"
+        val memory = Memory("fp")
+        val gate = IdentityGate(host, currentIdentity = { "fp" }, memory = memory)
+        assertEquals("fp", gate.confirmedIdentity())
+        assertEquals(WebIdentity(settled = true, fingerprint = "fp"), gate.webIdentity())
+        // 登录 / 退出 / 删号都走 reset：设备 Cookie 还在，但 WebView 要等下一个请求定下新身份。
+        gate.reset()
+        assertNull(gate.confirmedIdentity())
+        assertEquals(WebIdentity(settled = false, fingerprint = "fp"), gate.webIdentity())
+    }
+
+    @Test
     fun `reset forgets the remembered identity so the next launch runs the first request alone`() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody("""{"csrfToken":"t"}"""))

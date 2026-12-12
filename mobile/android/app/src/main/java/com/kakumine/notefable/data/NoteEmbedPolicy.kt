@@ -211,3 +211,24 @@ class NoteEmbedPoolPolicy(
         }
     }
 }
+
+/**
+ * 常驻 `/note-embed` WebView 和 App 身份的对应（#310）。
+ *
+ * WebView 的 Cookie 只在整页加载前从 App 的 Cookie jar 同步一次（[NoteEmbedHost] 的 syncCookies），之后各存各的。
+ * 加载时同步进去的身份指纹记下来，每次接着用（就地切页、开向导 / 导入 / AI 生成、先读页面、就地显示提案预览）之前和现在的比：
+ * 不一样就不接着用，换一个新的 WebView 带上现在的 Cookie 重新加载，网页不会带着旧身份的 Cookie 发请求。
+ */
+object NoteEmbedIdentity {
+    /** 加载时同步进去的身份 [loaded] 和现在 [now] 一致才能接着用；闸门还没确定（登录 / 退出刚发生）时不能。 */
+    fun canReuse(loaded: String?, now: WebIdentity): Boolean = now.settled && loaded == now.fingerprint
+
+    /** 冷加载前要不要先等身份确定（最多 [IDENTITY_WAIT_MS]）：闸门未确定时同步过去的是没有身份或旧身份的 Cookie。 */
+    fun mustWaitBeforeLoad(now: WebIdentity): Boolean = !now.settled
+
+    /** 预热只在闸门已确定、而且有设备 Cookie 时做（否则 WebView 会被发一个别的匿名身份）。 */
+    fun canPrewarm(now: WebIdentity): Boolean = now.settled && now.fingerprint != null
+
+    const val IDENTITY_WAIT_MS = 10_000L
+    const val IDENTITY_POLL_MS = 50L
+}

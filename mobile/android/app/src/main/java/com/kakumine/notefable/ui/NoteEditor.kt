@@ -99,6 +99,8 @@ import com.kakumine.notefable.data.EditContext
 import com.kakumine.notefable.data.EmbedMessage
 import com.kakumine.notefable.data.ExportFile
 import com.kakumine.notefable.data.ExportFileAssembler
+import com.kakumine.notefable.data.IdentityGate
+import com.kakumine.notefable.data.NoteEmbedIdentity
 import com.kakumine.notefable.data.NoteEmbedPoolPolicy
 import com.kakumine.notefable.data.NoteFileLinks
 import com.kakumine.notefable.data.NotePageSummary
@@ -106,6 +108,7 @@ import com.kakumine.notefable.data.AiGenerateTarget
 import com.kakumine.notefable.data.PageKind
 import com.kakumine.notefable.data.PptxImportTarget
 import com.kakumine.notefable.data.SlidesWizardSource
+import com.kakumine.notefable.data.WebIdentity
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -611,6 +614,25 @@ class NoteEmbedBridge(
                 "return e.pptxImport(${JsonObject(request)})===true?'open':'rejected'})()"
         }
 
+        /**
+         * 在停着的常驻 WebView 里就地显示画布提案预览的脚本（`window.notefableEmbed.proposalPreview`，#310）。结果是 'shown'、
+         * 'loading'（网页还没挂好，过一会儿再问）、'unsupported'（旧服务端没有，改用独立的 WebView）或 'refused'（网页开着页面或面板）。
+         * id 不合法时返回 null。
+         */
+        fun proposalPreviewScript(proposalId: String): String? {
+            if (!REVEAL_TARGET.matches(proposalId)) return null
+            val request = JsonObject(mapOf("action" to JsonPrimitive("open"), "id" to JsonPrimitive(proposalId)))
+            return "(function(){var e=window.notefableEmbed;if(!e)return 'loading';if(typeof e.proposalPreview!=='function')return 'unsupported';" +
+                "return e.proposalPreview($request)===true?'shown':'refused'})()"
+        }
+
+        /** [proposalPreviewScript] 的结果：true 显示了，false 显示不了（改用独立的 WebView），null 还要再问。 */
+        fun proposalPreviewAnswer(result: String?): Boolean? = when (result) {
+            "\"shown\"" -> true
+            "\"unsupported\"", "\"refused\"" -> false
+            else -> null
+        }
+
         const val PPTX_IMPORT_BACK_SCRIPT =
             "(function(){var e=window.notefableEmbed;if(e&&typeof e.pptxImport==='function')return e.pptxImport({\"action\":\"back\"})===true;return false})()"
 
@@ -700,12 +722,19 @@ internal const val PPTX_IMPORT_EDITOR = "#pptx-import"
 /** 全屏的统一「用 AI 生成」画面（[AiGenerateScreen]）挂着常驻 WebView 时的 [NoteEmbedBridge.activeEditor]。 */
 internal const val AI_GENERATE_EDITOR = "#ai-generate"
 
+/** 画布提案预览画面（[ProposalPreviewScreen]）就地借用常驻 WebView 时的 [NoteEmbedBridge.activeEditor]（#310）。 */
+internal const val PROPOSAL_PREVIEW_EDITOR = "#proposal-preview"
+
+/** 挂着常驻 WebView 的全屏画面（不是哪个页面的编辑器）：它们的 activeEditor。 */
+internal val SCREEN_EDITORS = setOf(SLIDES_WIZARD_EDITOR, PPTX_IMPORT_EDITOR, AI_GENERATE_EDITOR, PROPOSAL_PREVIEW_EDITOR)
+
 /** 常驻 WebView 发来的消息交给谁。 */
 internal enum class EmbedRoute { PagesChanged, Wizard, PptxImport, AiGenerate, SlidesJobs, Editor, Drop }
 
 /**
  * [activeEditor] 是 [NoteEmbedBridge.activeEditor]。向导 / 导入 / AI 生成的出现 / 消失和 pagesChanged 在编辑器停靠时也要收；
  * 全屏向导 / 导入 / AI 生成画面只收「打开页面」和上限提示，别的是上一个页面晚到的消息。盖在编辑器上时和编辑器的一样处理。
+ * 提案预览画面什么都不收（预览只读，不发编辑器的消息）。
  */
 internal fun embedRoute(message: EmbedMessage, activeEditor: String?): EmbedRoute = when {
     message is EmbedMessage.PagesChanged -> EmbedRoute.PagesChanged
@@ -720,6 +749,7 @@ internal fun embedRoute(message: EmbedMessage, activeEditor: String?): EmbedRout
         if (message is EmbedMessage.OpenPage || message is EmbedMessage.UsageLimit || message is EmbedMessage.StorageLimit) EmbedRoute.AiGenerate else EmbedRoute.Drop
     activeEditor == PPTX_IMPORT_EDITOR ->
         if (message is EmbedMessage.OpenPage || message is EmbedMessage.StorageLimit) EmbedRoute.PptxImport else EmbedRoute.Drop
+    activeEditor == PROPOSAL_PREVIEW_EDITOR -> EmbedRoute.Drop
     else -> EmbedRoute.Editor
 }
 
@@ -731,14 +761,19 @@ private const val CLOSE_TOP_DIALOG =
     "(function(){var d=document.querySelectorAll('dialog[open]');if(!d.length)return false;" +
         "d[d.length-1].dispatchEvent(new Event('cancel',{cancelable:true}));return true})()"
 
-/** WebView 的 Cookie 换成 App 的（匿名设备 Cookie、登录会话），先清掉旧的，避免退出登录后网页还用旧身份。 */
-private suspend fun syncCookies(baseUrl: String, jar: CookieJar) {
+/**
+ * WebView 的 Cookie 换成 App 的（匿名设备 Cookie、登录会话），先清掉旧的，避免退出登录后网页还用旧身份。
+ * 返回同步进去的身份指纹（[IdentityGate.identityFingerprint]，没有设备 Cookie 时为 null）。
+ */
+private suspend fun syncCookies(baseUrl: String, jar: CookieJar): String? {
     val manager = CookieManager.getInstance()
     manager.setAcceptCookie(true)
     suspendCancellableCoroutine { cont -> manager.removeAllCookies { if (cont.isActive) cont.resume(Unit) } }
     val url = baseUrl.toHttpUrl()
-    jar.loadForRequest(url).forEach { manager.setCookie(baseUrl, it.toString()) }
+    val cookies = jar.loadForRequest(url)
+    cookies.forEach { manager.setCookie(baseUrl, it.toString()) }
     manager.flush()
+    return IdentityGate.identityFingerprint(cookies)
 }
 
 /** 网页的语言代码（en / zh / zh-Hant / ja）：和 App 界面实际用的语言（资源里的 ui_locale）一致。 */
@@ -752,7 +787,8 @@ private fun embedLanguage(): String = stringResource(R.string.ui_locale)
 internal fun loadReveal(open: OpenNote, generation: Int): String? = open.reveal.takeIf { generation == 0 }
 
 /**
- * 整个笔记工作区共用的常驻 /note-embed WebView 宿主：列表读到后在后台提前建好并加载空白的 `/note-embed?warm=1`（预热，[prewarm]），
+ * 整个笔记工作区共用的常驻 /note-embed WebView 宿主：存着服务端确认过的身份时启动就、否则列表读到后在后台提前建好并加载空白的
+ * `/note-embed?warm=1`（预热，[prewarm]），
  * 切页或回到列表 / 聊天时保留网页壳和缓存（最多 8 篇），离开笔记时调 `window.notefableEmbed.close()` 卸载编辑器 DOM；
  * 工作区首页显示着时把最近的几篇交给网页先读好（[prefetch]）。
  * 退到后台时保留约 5 分钟宽限期（超时或系统内存压力才释放）；换身份、渲染进程崩溃或宿主销毁时彻底释放 WebView；
@@ -768,6 +804,8 @@ class NoteEmbedHost(
     currentIcon: () -> String?,
     /** 网页页面缓存的分区（[NoteEmbedBridge.cacheScope]）。 */
     private val cacheScope: () -> String = { "" },
+    /** App 现在的身份（[IdentityGate.webIdentity]）：WebView 只在身份确定后加载，接着用之前比对加载时同步进去的身份。 */
+    private val webIdentity: () -> WebIdentity,
 ) {
     var onMessage: (String, EmbedMessage) -> Unit = { _, _ -> }
     var onPagesChanged: () -> Unit = {}
@@ -866,6 +904,8 @@ class NoteEmbedHost(
         private set
 
     private var loadedForIdentity = false
+    /** 这次加载前同步进 WebView 的身份指纹（[syncCookies] 的返回值）：接着用之前和 App 现在的比（[identityCurrent]）。 */
+    private var loadedIdentity: String? = null
     private var crashedEditor: String? = null
     /** 当前活跃笔记的页面 id（用于过滤已切走旧页面的晚到 missing 消息）。 */
     private var currentPageId: String? = null
@@ -980,7 +1020,7 @@ class NoteEmbedHost(
                 if (isParked && webView != null) scheduleIdle()
             }
         }
-        onSlidesWizard(bridge.activeEditor?.takeIf { it != SLIDES_WIZARD_EDITOR && it != PPTX_IMPORT_EDITOR && it != AI_GENERATE_EDITOR }, message)
+        onSlidesWizard(bridge.activeEditor?.takeIf { it !in SCREEN_EDITORS }, message)
     }
 
     private fun receivePptxImport(message: EmbedMessage) {
@@ -988,7 +1028,7 @@ class NoteEmbedHost(
             hasEverResponded = true
             pptxImportVisible = message.open
         }
-        onPptxImport(bridge.activeEditor?.takeIf { it != PPTX_IMPORT_EDITOR && it != SLIDES_WIZARD_EDITOR && it != AI_GENERATE_EDITOR }, message)
+        onPptxImport(bridge.activeEditor?.takeIf { it !in SCREEN_EDITORS }, message)
     }
 
     private fun receiveAiGenerate(message: EmbedMessage) {
@@ -1002,7 +1042,7 @@ class NoteEmbedHost(
                 if (isParked && webView != null) scheduleIdle()
             }
         }
-        onAiGenerate(bridge.activeEditor?.takeIf { it != AI_GENERATE_EDITOR && it != SLIDES_WIZARD_EDITOR && it != PPTX_IMPORT_EDITOR }, message)
+        onAiGenerate(bridge.activeEditor?.takeIf { it !in SCREEN_EDITORS }, message)
     }
 
     /** 这次加载的网页是否真的回应过（ready / slidesWizard / openSlidesWizard 成功）：离线或加载失败停在错误页时为 false。 */
@@ -1092,6 +1132,10 @@ class NoteEmbedHost(
                     }
                 }
 
+                override fun onPageFinished(view: WebView, url: String?) {
+                    if (webView === view) debugLog("pageFinished parked=$isParked")
+                }
+
                 // 网页没加载成（没有网络，或服务器回了错误页）。停着（预热）的时候：丢掉这个 WebView，下次预热或打开页面时
                 // 重新加载（回调里不直接销毁 WebView，排到后面做）。开着页面或向导时留在原地，只记下来，离开时不再留着它（park）。
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -1116,11 +1160,11 @@ class NoteEmbedHost(
                     destroy()
                     if (wasEditor != null) {
                         crashedEditor = wasEditor
-                        if (wasEditor != SLIDES_WIZARD_EDITOR && wasEditor != PPTX_IMPORT_EDITOR && wasEditor != AI_GENERATE_EDITOR) {
+                        if (wasEditor !in SCREEN_EDITORS) {
                             onMessage(wasEditor, EmbedMessage.Drawing(false))
                             onMessage(wasEditor, EmbedMessage.BlockDrag("end"))
                         }
-                        // 编辑页和全屏向导 / 导入画面都按它重新挂上、重新加载。
+                        // 编辑页和全屏向导 / 导入画面都按它重新挂上、重新加载；提案预览画面据此改用独立的 WebView。
                         generation++
                     } else if (shouldRewarm) {
                         onIdleDestroyed()
@@ -1141,14 +1185,33 @@ class NoteEmbedHost(
         }
     }
 
+    /** 调试版的计时日志（`adb logcat -s NoteEmbedWarmup`）：带上进程启动以来的毫秒数，用来量启动到编辑器预热好、打开面板要多久。 */
     private fun debugLog(message: String) {
-        if (BuildConfig.DEBUG) Log.d(LOG_TAG, message)
+        if (BuildConfig.DEBUG) Log.d(LOG_TAG, "+${SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()}ms $message")
+    }
+
+    /** 这个 WebView 加载时同步进去的身份和 App 现在的一致，可以接着用（[NoteEmbedIdentity.canReuse]）。 */
+    private fun identityCurrent(): Boolean = NoteEmbedIdentity.canReuse(loadedIdentity, webIdentity())
+
+    /**
+     * 冷加载前把 App 的 Cookie 换进 WebView，返回同步进去的身份指纹。身份还没确定（新装还没收到第一个响应、登录 / 退出刚发生）时
+     * 先等它确定（最多 10 秒，之后照旧加载）：否则 WebView 带着没有身份或旧身份的 Cookie 加载，网页的请求会被服务端发一个别的身份。
+     */
+    private suspend fun syncForLoad(baseUrl: String, cookieJar: CookieJar): String? {
+        if (NoteEmbedIdentity.mustWaitBeforeLoad(webIdentity())) {
+            val started = SystemClock.elapsedRealtime()
+            withTimeoutOrNull(NoteEmbedIdentity.IDENTITY_WAIT_MS) {
+                while (NoteEmbedIdentity.mustWaitBeforeLoad(webIdentity())) delay(NoteEmbedIdentity.IDENTITY_POLL_MS)
+            }
+            debugLog("cold load waited ${SystemClock.elapsedRealtime() - started}ms for identity")
+        }
+        return syncCookies(baseUrl, cookieJar)
     }
 
     /**
      * 预热：还没有 WebView、也没有画面在用时提前建一个，带上 Cookie 在后台加载 [embedUrl]（空白的 `/note-embed?warm=1`：
      * 网页壳、JS 和笔记编辑器先到位），之后第一次打开页面直接走 `openPage`，不用从头加载。
-     * App 还没有身份 Cookie 时不做（WebView 会被发一个别的匿名身份）。
+     * 身份还没确定、或还没有设备 Cookie 时不做（WebView 会被发一个别的匿名身份，[NoteEmbedIdentity.canPrewarm]）。
      */
     fun prewarm(
         context: Context,
@@ -1166,7 +1229,7 @@ class NoteEmbedHost(
         }
         // 内存小的设备不提前占一个渲染进程，照旧在第一次打开页面时才创建。
         if ((context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true) return
-        if (cookieJar.loadForRequest(baseUrl.toHttpUrl()).isEmpty()) return
+        if (!NoteEmbedIdentity.canPrewarm(webIdentity())) return
         val epoch = ++showEpoch
         bridge.currentTheme = theme
         ensureWebView(context, baseUrl, webBackground)
@@ -1174,10 +1237,11 @@ class NoteEmbedHost(
         debugLog("prewarm start")
         loadJob?.cancel()
         loadJob = hostScope.launch {
-            syncCookies(baseUrl, cookieJar)
+            val synced = syncCookies(baseUrl, cookieJar)
             if (epoch != showEpoch || !isParked) return@launch
             val target = webView ?: return@launch
             loadedForIdentity = true
+            loadedIdentity = synced
             debugLog("prewarm loadUrl warm=1")
             target.loadUrl(embedUrl)
             scheduleIdle()
@@ -1197,6 +1261,8 @@ class NoteEmbedHost(
             repeat(PREFETCH_ATTEMPTS) {
                 if (webView !== view) return@launch
                 if (isParked && loadedForIdentity) {
+                    // 加载时同步进去的身份和现在的不一样：不让网页带着旧身份的 Cookie 去读页面。
+                    if (!identityCurrent()) return@launch
                     when (withTimeoutOrNull(WIZARD_ASK_TIMEOUT_MS) { view.evaluate(script) }) {
                         "\"done\"" -> {
                             // 先读好的页面在网页的缓存里：别处改了它（聊天提案、侧栏换图标）也要推过去，让缓存作废。
@@ -1294,6 +1360,16 @@ class NoteEmbedHost(
             generation++
             return
         }
+        // 加载时同步进去的身份和 App 现在的不一样：不接着用，换一个新的 WebView（generation 变了会再调 show，走整页加载、带上现在的 Cookie）。
+        if (loadedForIdentity && !identityCurrent()) {
+            debugLog("show identity changed -> fresh WebView page=${open.id}")
+            destroy()
+            bridge.activeEditor = open.editor
+            currentPageId = open.id
+            awaitingPageId = open.id
+            generation++
+            return
+        }
         val epoch = ++showEpoch
         // 渲染进程崩溃后的那一次重载不再跳到检索命中的位置；只用一次，之后再从检索结果打开同一篇照常跳过去。
         val crashed = crashedEditor == open.editor
@@ -1361,10 +1437,11 @@ class NoteEmbedHost(
     ) {
         loadJob?.cancel()
         loadJob = hostScope.launch {
-            syncCookies(baseUrl, cookieJar)
+            val synced = syncForLoad(baseUrl, cookieJar)
             if (epoch != showEpoch || bridge.activeEditor != open.editor) return@launch
             val view = webView ?: return@launch
             loadedForIdentity = true
+            loadedIdentity = synced
             view.loadUrl(embedUrl(lang, theme, reveal))
         }
     }
@@ -1399,6 +1476,12 @@ class NoteEmbedHost(
         bridge.discardExports()
         currentPageId = null
         awaitingPageId = null
+        // 加载时同步进去的身份和 App 现在的不一样：换一个新的 WebView（generation 变了画面会重新挂上、再调这里）。
+        if (loadedForIdentity && !identityCurrent()) {
+            destroy()
+            generation++
+            return
+        }
         bridge.activeEditor = SLIDES_WIZARD_EDITOR
         bridge.currentTheme = theme
         val view = ensureWebView(context, baseUrl, webBackground)
@@ -1410,19 +1493,21 @@ class NoteEmbedHost(
             return
         }
         loadJob = hostScope.launch {
-            syncCookies(baseUrl, cookieJar)
+            val synced = syncForLoad(baseUrl, cookieJar)
             if (epoch != showEpoch || bridge.activeEditor != SLIDES_WIZARD_EDITOR) return@launch
             val target = webView ?: return@launch
             loadedForIdentity = true
+            loadedIdentity = synced
             target.loadUrl(embedUrl)
         }
     }
 
     /**
      * 用 [script]（[NoteEmbedBridge.slidesWizardOpenScript]）打开向导：网页加载完才有 window.notefableEmbed，
-     * 每 250 毫秒问一次，最多 20 秒。旧服务端没有向导、一直等不到时返回 false。
+     * 每 50 毫秒问一次（预热的网页壳一挂好就接上），最多 20 秒。旧服务端没有向导、一直等不到时返回 false。
      */
     suspend fun openSlidesWizard(script: String): Boolean {
+        val started = SystemClock.elapsedRealtime()
         val opened = withTimeoutOrNull(WIZARD_OPEN_TIMEOUT_MS) {
             var answer: Boolean? = null
             while (answer == null) {
@@ -1437,6 +1522,7 @@ class NoteEmbedHost(
             hasEverResponded = true
             slidesWizardVisible = true
         }
+        debugLog("openSlidesWizard opened=$opened after ${SystemClock.elapsedRealtime() - started}ms")
         return opened
     }
 
@@ -1484,6 +1570,12 @@ class NoteEmbedHost(
         bridge.discardExports()
         currentPageId = null
         awaitingPageId = null
+        // 加载时同步进去的身份和 App 现在的不一样：换一个新的 WebView（generation 变了画面会重新挂上、再调这里）。
+        if (loadedForIdentity && !identityCurrent()) {
+            destroy()
+            generation++
+            return
+        }
         bridge.activeEditor = PPTX_IMPORT_EDITOR
         bridge.currentTheme = theme
         val view = ensureWebView(context, baseUrl, webBackground)
@@ -1495,16 +1587,18 @@ class NoteEmbedHost(
             return
         }
         loadJob = hostScope.launch {
-            syncCookies(baseUrl, cookieJar)
+            val synced = syncForLoad(baseUrl, cookieJar)
             if (epoch != showEpoch || bridge.activeEditor != PPTX_IMPORT_EDITOR) return@launch
             val target = webView ?: return@launch
             loadedForIdentity = true
+            loadedIdentity = synced
             target.loadUrl(embedUrl)
         }
     }
 
     /** 用 [script]（[NoteEmbedBridge.pptxImportOpenScript]）打开 PowerPoint 导入窗口。 */
     suspend fun openPptxImport(script: String): Boolean {
+        val started = SystemClock.elapsedRealtime()
         val opened = withTimeoutOrNull(WIZARD_OPEN_TIMEOUT_MS) {
             var answer: Boolean? = null
             while (answer == null) {
@@ -1518,6 +1612,7 @@ class NoteEmbedHost(
             hasEverResponded = true
             pptxImportVisible = true
         }
+        debugLog("openPptxImport opened=$opened after ${SystemClock.elapsedRealtime() - started}ms")
         return opened
     }
 
@@ -1561,6 +1656,12 @@ class NoteEmbedHost(
         bridge.discardExports()
         currentPageId = null
         awaitingPageId = null
+        // 加载时同步进去的身份和 App 现在的不一样：换一个新的 WebView（generation 变了画面会重新挂上、再调这里）。
+        if (loadedForIdentity && !identityCurrent()) {
+            destroy()
+            generation++
+            return
+        }
         bridge.activeEditor = AI_GENERATE_EDITOR
         bridge.currentTheme = theme
         val view = ensureWebView(context, baseUrl, webBackground)
@@ -1572,15 +1673,17 @@ class NoteEmbedHost(
             return
         }
         loadJob = hostScope.launch {
-            syncCookies(baseUrl, cookieJar)
+            val synced = syncForLoad(baseUrl, cookieJar)
             if (epoch != showEpoch || bridge.activeEditor != AI_GENERATE_EDITOR) return@launch
             val target = webView ?: return@launch
             loadedForIdentity = true
+            loadedIdentity = synced
             target.loadUrl(embedUrl)
         }
     }
 
     suspend fun openAiGenerate(script: String): Boolean {
+        val started = SystemClock.elapsedRealtime()
         val opened = withTimeoutOrNull(WIZARD_OPEN_TIMEOUT_MS) {
             var answer: Boolean? = null
             while (answer == null) {
@@ -1594,6 +1697,7 @@ class NoteEmbedHost(
             hasEverResponded = true
             aiGenerateVisible = true
         }
+        debugLog("openAiGenerate opened=$opened after ${SystemClock.elapsedRealtime() - started}ms")
         return opened
     }
 
@@ -1607,6 +1711,65 @@ class NoteEmbedHost(
 
     fun discardAiGenerateIfUnready() {
         if (bridge.activeEditor == AI_GENERATE_EDITOR && !hasEverResponded) destroy()
+    }
+
+    /**
+     * 画布提案的改前・改后预览能不能就地借用常驻 WebView（#310）：只在它停着（没有编辑页、向导、导入、AI 生成挂着或显示着）、
+     * 这次加载没出错、没有后台 AI 生成、加载时的身份和现在一致时借。借不了就用独立的 WebView（`?proposal=`）。
+     * 借用绝不重新加载或切走它：网页只在空白的停靠画面上叠一层预览，离开时 [park] 收起。
+     */
+    fun canBorrowForProposalPreview(): Boolean =
+        webView != null && isParked && loadedForIdentity && !loadFailed && !anyAiBusy &&
+            !slidesWizardVisible && !aiGenerateVisible && !pptxImportVisible && identityCurrent()
+
+    /** 预览画面挂上常驻 WebView（[attachWebView]）之后：标成预览在用（网页的消息都不收），主题和语言由画面推。 */
+    fun showProposalPreview(theme: String, webBackground: Int) {
+        idleJob?.cancel()
+        idleJob = null
+        loadJob?.cancel()
+        loadJob = null
+        prefetchJob?.cancel()
+        prefetchJob = null
+        showEpoch++
+        crashedEditor = null
+        presenting = false
+        resetEditBar()
+        bridge.discardExports()
+        currentPageId = null
+        awaitingPageId = null
+        bridge.activeEditor = PROPOSAL_PREVIEW_EDITOR
+        bridge.currentTheme = theme
+        webView?.setBackgroundColor(webBackground)
+    }
+
+    /**
+     * 让网页就地显示提案 [proposalId]：预热的网页壳还在加载时 window.notefableEmbed 还没有，每 50 毫秒问一次，最多 20 秒。
+     * 显示了返回 true；旧服务端没有 proposalPreview、网页不肯（开着页面或面板）、加载失败、WebView 被换掉或超时返回 false（改用独立的 WebView）。
+     */
+    suspend fun openProposalPreview(proposalId: String): Boolean {
+        val script = NoteEmbedBridge.proposalPreviewScript(proposalId) ?: return false
+        val view = webView ?: return false
+        val started = SystemClock.elapsedRealtime()
+        val shown = withTimeoutOrNull(WIZARD_OPEN_TIMEOUT_MS) {
+            var answer: Boolean? = null
+            while (answer == null) {
+                if (webView !== view || loadFailed || bridge.activeEditor != PROPOSAL_PREVIEW_EDITOR) {
+                    answer = false
+                } else {
+                    answer = NoteEmbedBridge.proposalPreviewAnswer(withTimeoutOrNull(WIZARD_ASK_TIMEOUT_MS) { view.evaluate(script) })
+                    if (answer == null) delay(WIZARD_POLL_MS)
+                }
+            }
+            answer
+        } ?: false
+        if (shown) hasEverResponded = true
+        debugLog("proposalPreview in place shown=$shown after ${SystemClock.elapsedRealtime() - started}ms")
+        return shown
+    }
+
+    /** 预览画面离开（[mount] 是它挂上时的 [mountCount]）：网页收起预览，WebView 回到停靠。之后别处又挂上过的话什么都不做。 */
+    fun parkProposalPreview(mount: Int) {
+        if (mount == mountCount) park()
     }
 
     /** 离开编辑页但保留热缓存：卸载网页编辑器 DOM，开始 30 分钟（向导还在生成时 360 秒）空闲倒计时，到期未重开则换一个新的。 */
@@ -1687,6 +1850,7 @@ class NoteEmbedHost(
         presenting = false
         resetEditBar(menus = true)
         loadedForIdentity = false
+        loadedIdentity = null
         hasEverResponded = false
         loadFailed = false
         currentPageId = null
@@ -1744,7 +1908,7 @@ class NoteEmbedHost(
         private const val EMBED_MOUNTED_SCRIPT = "!!window.notefableEmbed"
         private const val WIZARD_OPEN_TIMEOUT_MS = 20_000L
         private const val WIZARD_ASK_TIMEOUT_MS = 2_000L
-        private const val WIZARD_POLL_MS = 250L
+        private const val WIZARD_POLL_MS = 50L
     }
 }
 

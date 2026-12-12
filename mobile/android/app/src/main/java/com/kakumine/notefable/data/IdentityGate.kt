@@ -57,6 +57,22 @@ class IdentityGate(
         IdentitySnapshot(epoch, if (settled) memory?.settledIdentity else null)
     }
 
+    /**
+     * 服务端确认过、现在仍存着的身份指纹：闸门已确定、确定时记下了指纹，而且 Cookie jar 里现在的身份和它一致。
+     * 冷启动时存盘的身份 Cookie 和记下的指纹对得上（闸门一开始就是"已确定"）就不是 null：App 据此在启动时就并行预热常驻 /note-embed WebView。
+     * 新装、[reset] 之后（登录、退出、删号）、Cookie 和指纹对不上时为 null，照旧等第一个请求定下身份。
+     */
+    fun confirmedIdentity(): String? {
+        val remembered = snapshot().fingerprint ?: return null
+        return remembered.takeIf { runCatching { currentIdentity() }.getOrNull() == it }
+    }
+
+    /**
+     * 现在能不能把 App 的 Cookie 交给 WebView：闸门未确定（新装还没收到第一个响应、登录 / 退出刚发生）时 [WebIdentity.settled] 为 false，
+     * 这时同步进 WebView 的是没有身份或旧身份的 Cookie，网页的请求会被服务端发一个别的身份。[WebIdentity.fingerprint] 是 jar 里现在的身份指纹。
+     */
+    fun webIdentity(): WebIdentity = WebIdentity(settled, runCatching { currentIdentity() }.getOrNull())
+
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         if (settled || request.url.host != host || request.url.encodedPath in IDENTITY_FREE_PATHS) return chain.proceed(request)
@@ -118,6 +134,9 @@ class IdentityGate(
         }
     }
 }
+
+/** [IdentityGate.webIdentity]：闸门是否已确定，和 Cookie jar 里现在的身份指纹（没有设备 Cookie 时为 null）。 */
+data class WebIdentity(val settled: Boolean, val fingerprint: String?)
 
 /** [IdentityGate] 记下的"上次确定的身份指纹"。App 里存在 SharedPreferences（NoteFableApp）。 */
 interface IdentityMemory {
