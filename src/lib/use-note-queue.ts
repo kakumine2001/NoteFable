@@ -1,17 +1,36 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useLayoutEffect, useReducer, useRef } from "react";
 import type { NoteQueueHandle, NoteQueueSnapshot } from "@/lib/note-save-queue";
 
-const noopSubscribe = () => () => {};
-const getUndefined = () => undefined;
+const identity = (snapshot: NoteQueueSnapshot) => snapshot;
+
+// 保存キューを購読し、選んだ値が変わったときだけ呼んだ部品を描き直させる。
+// 値は描画のたびに、その時点のキューの不変スナップショット（変わらない間は同じ参照）から選ぶ。
+// 描き直しは普通の state 更新で、キューが変わった文脈の優先度のまま起きる（以前 useNotePages の refresh が画面全体を
+// 描き直していたのと同じ時点）。useSyncExternalStore は変化をいつも同期の優先度で描き、同じルートで待っている別の更新まで
+// 前倒しで描くため、描く時点と effect の順序（/note-embed がアプリへ送る flushed と saveState の順など）が変わってしまう。
+function useQueueValue<T>(queue: NoteQueueHandle | undefined, select: (snapshot: NoteQueueSnapshot) => T): T | undefined {
+  const [, rerender] = useReducer((count: number) => count + 1, 0);
+  const value = queue ? select(queue.readCurrent()) : undefined;
+  const selectRef = useRef(select);
+  useLayoutEffect(() => { selectRef.current = select; });
+  useLayoutEffect(() => {
+    if (!queue) return;
+    const check = () => { if (!Object.is(selectRef.current(queue.readCurrent()), value)) rerender(); };
+    const unsubscribe = queue.subscribe(check);
+    // 描画してから購読するまでの間（同じコミットの先の effect など）に変わっていても取りこぼさない。
+    check();
+    return unsubscribe;
+  }, [queue, value]);
+  return value;
+}
 
 // 保存キュー全体の不変スナップショットを購読する。キューが無いときは undefined。
 export function useNoteQueueSnapshot(queue: NoteQueueHandle): NoteQueueSnapshot;
 export function useNoteQueueSnapshot(queue: NoteQueueHandle | undefined): NoteQueueSnapshot | undefined;
 export function useNoteQueueSnapshot(queue: NoteQueueHandle | undefined): NoteQueueSnapshot | undefined {
-  const get = queue ? queue.readCurrent : getUndefined;
-  return useSyncExternalStore(queue ? queue.subscribe : noopSubscribe, get, get);
+  return useQueueValue(queue, identity);
 }
 
 // 保存キューから 1 つの値（プリミティブ、または内容が変わらない限り参照が安定な値）を選んで購読する。
@@ -22,6 +41,5 @@ export function useNoteQueueSelector<T>(
   queue: NoteQueueHandle | undefined,
   selector: (snapshot: NoteQueueSnapshot) => T,
 ): T | undefined {
-  const get = queue ? () => selector(queue.readCurrent()) : getUndefined;
-  return useSyncExternalStore(queue ? queue.subscribe : noopSubscribe, get, get);
+  return useQueueValue(queue, selector);
 }

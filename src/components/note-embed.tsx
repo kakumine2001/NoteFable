@@ -26,9 +26,9 @@ import {
 } from "@/lib/native-bridge";
 import { parseThemePreference, saveThemePreference } from "@/lib/theme";
 import { useNotePages } from "@/lib/use-note-pages";
-import type { NoteQueueHandle } from "@/lib/note-save-queue";
-import { useNoteQueueSelector } from "@/lib/use-note-queue";
 import { isPageKind, isCanvasKind, pageKindFeatures } from "@/lib/page-kinds";
+import type { NoteQueueHandle } from "@/lib/note-save-queue";
+import { useNoteQueueSnapshot } from "@/lib/use-note-queue";
 import { pageSettingsOf } from "@/types/notes";
 import { loadBlockNoteDictionary } from "@/lib/i18n/blocknote-locales";
 import { preloadPageEditor } from "@/lib/preload-editor";
@@ -68,87 +68,56 @@ function revealBlock(abortRef: { current: AbortController | null }, target: stri
   void revealNoteBlock(target, { signal: controller.signal });
 }
 
-function queueMetaInfo(queue: NoteQueueHandle) {
-  const snap = queue.readCurrent();
-  const meta = pageMeta({ title: snap.content.title, icon: snap.content.icon ?? null });
-  return { snap, meta, key: JSON.stringify({ ...meta, version: snap.version }) };
-}
-
-type EmbedSyncState = {
-  openToken: number;
-  expectedPage: string | null;
-  active: NoteQueueHandle | undefined;
-  sent: { readyId: string; meta: string; state: string; goneId: string };
-  flushPending: number;
-  afterFlush: (() => void) | null;
-};
-
-// 保存キューの題名・アイコン・版・保存状態・404（gone）だけを useSyncExternalStore で購読してネイティブアプリへ通知する橋渡し。
-// NoteEmbed 本体を本文入力ごとに再描画させないよう、購読と effect をこの子部品へ閉じ込める。
-function NoteEmbedNativeSync({
-  idle, active, activeId, loading, openToken, syncRef,
-}: {
+// 開いているページの題名・アイコン・版・保存状態・404 をアプリへ知らせる（ready / meta / saveState / missing）。
+// 保存キューが変わったときに描き直すのはこの部品だけで、NoteEmbed 全体は描き直さない（描き直す時点・優先度は以前
+// NoteEmbed を描き直していた useNotePages の refresh と同じ。use-note-queue.ts）。NoteEmbed の子の最後に置き、以前と同じく
+// ほかの子の effect の後に送る。送る内容と判定は以前 NoteEmbed にあった effect のまま。
+function NoteEmbedNativeSync({ idle, active, activeId, loading, openToken, openTokenRef, sentRef, expectedPageRef, activeRef }: {
   idle: boolean;
   active: NoteQueueHandle | undefined;
   activeId: string | null;
   loading: boolean;
   openToken: number;
-  syncRef: RefObject<EmbedSyncState>;
+  openTokenRef: RefObject<number>;
+  sentRef: RefObject<{ readyId: string; meta: string; state: string; goneId: string }>;
+  expectedPageRef: RefObject<string | null>;
+  activeRef: RefObject<NoteQueueHandle | undefined>;
 }) {
-  const title = useNoteQueueSelector(active, (s) => s.content.title);
-  const icon = useNoteQueueSelector(active, (s) => s.content.icon);
-  const version = useNoteQueueSelector(active, (s) => s.version);
-  const status = useNoteQueueSelector(active, (s) => s.status);
-  const gone = useNoteQueueSelector(active, (s) => s.gone);
+  const snapshot = useNoteQueueSnapshot(active);
+  const title = snapshot?.content.title;
+  const icon = snapshot?.content.icon;
+  const version = snapshot?.version;
+  const status = snapshot?.status;
+  const gone = snapshot?.gone;
   const kind = active?.kind ?? "note";
-
   useEffect(() => {
     if (idle || !active || !activeId || loading || title === undefined) return;
-    const sync = syncRef.current;
-    if (openToken !== sync.openToken) return;
-    // 子 effect は親 effect より先に走るため、ready 受信直後の同期呼び出し（flush / pageIcon 等）に備えて参照を先に揃える。
-    sync.active = active;
-    const emit = () => {
-      if (openToken !== sync.openToken || sync.active !== active) return;
-      const { snap, meta, key } = queueMetaInfo(active);
-      // 衝突を「新しいノートとして保存」すると、開いているノートが新しいページに替わる。そのときも ready を送り直す。
-      if (sync.sent.readyId !== activeId) {
-        sync.expectedPage = activeId;
-        sync.sent = { readyId: activeId, meta: key, state: "", goneId: "" };
-        postToNative({ type: "ready", page: { id: activeId, ...meta, kind, version: snap.version } });
-      } else if (sync.sent.meta !== key) {
-        sync.sent.meta = key;
-        postToNative({ type: "meta", ...meta, version: snap.version });
-      }
-      const state = toEmbedSaveState(snap.status);
-      if (sync.sent.state !== state) {
-        sync.sent.state = state;
-        postToNative({ type: "saveState", state });
-      }
-      // 保存が 404（別の端末でゴミ箱に入れた・完全に削除した）なら、再送しても通らない。下書きは localStorage に残したまま、
-      // アプリに missing を送って編集画面を閉じてもらう（閉じないと flush が失敗し続けて、どこへも移れなくなる）。
-      if (snap.gone && sync.sent.goneId !== activeId) {
-        sync.sent.goneId = activeId;
-        postToNative({ type: "missing", id: activeId });
-      }
-    };
-    // React 19 の useSyncExternalStore は SyncLane で microtask 内に effect を流すため、native-bridge の flush() 完了処理と順序が前後しうる。
-    // flush 進行中の完了状態（saved / error / conflict）は flushed 返信の直後に揃え、saving 中はネットワーク待ちが続く場合だけ送る。
-    if (sync.flushPending > 0 && sync.sent.readyId === activeId) {
-      if (status !== "saving") {
-        sync.afterFlush = emit;
-        return;
-      }
-      let cancelled = false;
-      void (async () => {
-        for (let i = 0; i < 6; i++) await Promise.resolve();
-        if (!cancelled && sync.flushPending > 0 && active.readCurrent().status === "saving") emit();
-      })();
-      return () => { cancelled = true; };
+    if (openToken !== openTokenRef.current) return;
+    // 以前は NoteEmbed のこの effect より前の effect で揃えていた。アプリへ送る前に、ハンドラが読むページをそろえる。
+    activeRef.current = active;
+    const meta = pageMeta({ title, icon: icon ?? null });
+    const metaKey = JSON.stringify({ ...meta, version });
+    // 衝突を「新しいノートとして保存」すると、開いているノートが新しいページに替わる。そのときも ready を送り直す。
+    if (sentRef.current.readyId !== activeId) {
+      expectedPageRef.current = activeId;
+      sentRef.current = { readyId: activeId, meta: metaKey, state: "", goneId: "" };
+      postToNative({ type: "ready", page: { id: activeId, ...meta, kind, version } });
+    } else if (sentRef.current.meta !== metaKey) {
+      sentRef.current.meta = metaKey;
+      postToNative({ type: "meta", ...meta, version });
     }
-    emit();
-  }, [idle, active, activeId, loading, title, icon, version, status, gone, kind, openToken, syncRef]);
-
+    const state = status ? toEmbedSaveState(status) : "saved";
+    if (sentRef.current.state !== state) {
+      sentRef.current.state = state;
+      postToNative({ type: "saveState", state });
+    }
+    // 保存が 404（別の端末でゴミ箱に入れた・完全に削除した）なら、再送しても通らない。下書きは localStorage に残したまま、
+    // アプリに missing を送って編集画面を閉じてもらう（閉じないと flush が失敗し続けて、どこへも移れなくなる）。
+    if (gone && sentRef.current.goneId !== activeId) {
+      sentRef.current.goneId = activeId;
+      postToNative({ type: "missing", id: activeId });
+    }
+  }, [idle, active, activeId, loading, title, icon, version, status, gone, kind, openToken, openTokenRef, sentRef, expectedPageRef, activeRef]);
   return null;
 }
 
@@ -162,19 +131,12 @@ function NoteEmbedNativeSync({
 // アプリが window.notefableEmbed.slidesWizard で開けるようにする。
 export function NoteEmbed() {
   const { t, locale, setPreference, changeError } = useI18n();
-  const syncRef = useRef<EmbedSyncState>({
-    openToken: 0,
-    expectedPage: null,
-    active: undefined,
-    sent: { readyId: "", meta: "", state: "", goneId: "" },
-    flushPending: 0,
-    afterFlush: null,
-  });
+  const expectedPageRef = useRef<string | null>(null);
   const notes = useNotePages(false, {
     embedded: true,
     locale,
     onMissing: (id) => {
-      if (syncRef.current.expectedPage === id) postToNative({ type: "missing", id });
+      if (expectedPageRef.current === id) postToNative({ type: "missing", id });
     },
   });
   const { active, activeId, loading, select, deactivate, prefetchPages } = notes;
@@ -192,6 +154,7 @@ export function NoteEmbed() {
   const [reasoning, setReasoning] = useState<string>(() => getModelOption(defaultModel).defaultReasoning);
   const optionsRef = useRef(options);
   const modelRef = useRef(model);
+  const activeRef = useRef(active);
   // 開いたページの読み込みが終わってから動かす（ページの種類で動かし方が違う）。
   const revealRef = useRef<{ pageId: string; target: string } | null>(null);
   // アプリへ openPage を送った直後の移動先（枠など）。古いアプリが openPage に reveal を載せて返さなくても引き継ぐ。
@@ -200,9 +163,13 @@ export function NoteEmbed() {
   const backupErrorRef = useRef(notes.backupError);
   // 最後の flush で、ホワイトボードなどのエディターが変更を渡し切れたか（アップロードが終わらない画像が残ると false）。
   const canvasHanded = useRef(true);
+  const sent = useRef({ readyId: "", meta: "", state: "", goneId: "" });
   // openPage のたびに進める。閉じてすぐ同じページを開き直すと idle・activeId などが前の描画と同じ値に戻り、
   // ready を送る effect が走らない（アプリはその ready を待って以降のメッセージを捨て続ける）ので、依存に入れて必ず走らせる。
   const [openToken, setOpenToken] = useState(0);
+  // 最新の openPage の番号（同期で進める）。openPage より前の描画の effect が後から走っても、前のページを ready として送り直したり
+  // expectedPageRef を前のページへ戻したりしない（戻すと新しいページの missing と URL の書き換えが止まる）。
+  const openTokenRef = useRef(0);
   // openPage で切り替えた先。URL の書き換えは描画の後（閉じたシートの history.back の予約が済んでから）に行う。
   const urlPageRef = useRef<string | null>(null);
   // 前のページ宛ての検索結果への移動（DOM の監視・預かり）を、切り替え・閉じる時に止める。
@@ -260,7 +227,7 @@ export function NoteEmbed() {
   useEffect(() => {
     optionsRef.current = options;
     modelRef.current = model;
-    syncRef.current.active = active;
+    activeRef.current = active;
     backupErrorRef.current = notes.backupError;
   }, [options, model, active, notes.backupError]);
 
@@ -279,7 +246,7 @@ export function NoteEmbed() {
 
   // スライド生成の材料に開いているノートがあれば、要求の前に入力中の内容を保存する。
   const flushSlidesSource = useCallback(async (pageIds: string[]) => {
-    const queue = syncRef.current.active;
+    const queue = activeRef.current;
     if (!queue || !pageIds.includes(queue.pageId)) return true;
     const handed = await flushCanvasEditors(pageIds);
     const saved = await queue.flush();
@@ -317,13 +284,13 @@ export function NoteEmbed() {
       if (params.get("warm") !== "1") postToNative({ type: "missing" });
       return;
     }
-    syncRef.current.expectedPage = id;
+    expectedPageRef.current = id;
     // reveal：検索の結果から開いたとき、一致したブロック（ノート）・要素（ホワイトボード）まで動かす。
     const reveal = params.get("reveal");
     // 読み込みの前に預けておく（読み込み後の描画で下の effect が受け取る）。
     if (reveal && REVEAL_TARGET.test(reveal)) revealRef.current = { pageId: id, target: reveal };
     void select(id, "none", { keepCurrent: false }).then((opened) => {
-      if (!opened && syncRef.current.expectedPage === id) postToNative({ type: "missing", id });
+      if (!opened && expectedPageRef.current === id) postToNative({ type: "missing", id });
     });
   }, [select, options, locale]);
 
@@ -346,42 +313,40 @@ export function NoteEmbed() {
     // ホワイトボードなどのエディターがまだ渡していない変更（描き終わり待ち・画像のアップロード中）を先に渡してもらってから送る。
     // 待っても終わらないアップロードが残ったら false（アプリは編集画面を閉じずに知らせる）。
     flush: async () => {
-      const sync = syncRef.current;
-      // native-bridge.ts の flush は例外時も必ず post({ type: "flushed", ... }) を呼ぶため、解除は post 側で行う。
-      sync.flushPending += 1;
-      const handed = await flushCanvasEditors(sync.active?.pageId);
+      const handed = await flushCanvasEditors(activeRef.current?.pageId);
       canvasHanded.current = handed;
-      const saved = await (sync.active?.flush() ?? true);
-      const current = sync.active;
+      const saved = await (activeRef.current?.flush() ?? true);
+      const current = activeRef.current;
       // フラッシュで version が進んだ直後は、flushed より先に最新の meta(version) を届けて、直後の重命名等が古い版を送らないようにする。
-      if (handed && saved && current && sync.sent.readyId === current.pageId) {
-        const { snap, meta, key } = queueMetaInfo(current);
-        if (sync.sent.meta !== key) {
-          sync.sent.meta = key;
-          postToNative({ type: "meta", ...meta, version: snap.version });
+      if (handed && saved && current && sent.current.readyId === current.pageId) {
+        const snapshot = current.readCurrent();
+        const meta = pageMeta({ title: snapshot.content.title, icon: snapshot.content.icon ?? null });
+        const metaKey = JSON.stringify({ ...meta, version: snapshot.version });
+        if (sent.current.meta !== metaKey) {
+          sent.current.meta = metaKey;
+          postToNative({ type: "meta", ...meta, version: snapshot.version });
         }
       }
       return handed && saved;
     },
     // 衝突ではなく一時的な失敗（オフライン・サーバーエラー）で、下書きを localStorage に退避できているときだけ。/app と同じく離れても後で送り直せる。
     // ホワイトボードの画像がまだアップロード中（下書きにも入っていない）なら、離れると失うので「残っている」とは言わない。
-    draftKept: () => canvasHanded.current && syncRef.current.active?.readCurrent().status === "error" && !backupErrorRef.current,
-    openHistory: () => { if (syncRef.current.active) setHistoryOpen(true); },
+    draftKept: () => canvasHanded.current && activeRef.current?.readCurrent().status === "error" && !backupErrorRef.current,
+    openHistory: () => { if (activeRef.current) setHistoryOpen(true); },
     // アプリの頂欄・サイドバーから開いているページのアイコンを変える（自動保存キューに乗せる）。
     pageIcon: (icon, expectedId) => {
-      const queue = syncRef.current.active;
-      if (!queue) return false;
-      const snap = queue.readCurrent();
-      if (snap.gone || pageSettingsOf(snap.page).locked) return false;
+      const queue = activeRef.current;
+      const snapshot = queue?.readCurrent();
+      if (!queue || !snapshot || snapshot.gone || pageSettingsOf(snapshot.page).locked) return false;
       if (expectedId && queue.pageId !== expectedId) return false;
       const activeKind = queue.kind;
       if (isCanvasKind(activeKind) && !pageKindFeatures(activeKind).editor) return false;
-      if (icon !== snap.content.icon) queue.edit({ ...snap.content, icon });
+      if (icon !== snapshot.content.icon) queue.edit({ ...snapshot.content, icon });
       return true;
     },
     // すでに開いているページの検索結果：開き直さずに一致した場所まで動かす。
     reveal: (target) => {
-      const queue = syncRef.current.active;
+      const queue = activeRef.current;
       if (!queue) return;
       if (queue.kind === "whiteboard") requestWhiteboardReveal(queue.pageId, target);
       else revealBlock(revealAbortRef, target);
@@ -397,13 +362,11 @@ export function NoteEmbed() {
       hideSlidesWizard();
       hideAiGenerate();
       hidePptxImport();
-      const sync = syncRef.current;
-      sync.sent = { readyId: "", meta: "", state: "", goneId: "" };
-      sync.afterFlush = null;
-      sync.expectedPage = id;
+      sent.current = { readyId: "", meta: "", state: "", goneId: "" };
+      expectedPageRef.current = id;
       urlPageRef.current = id;
-      sync.openToken += 1;
-      setOpenToken(sync.openToken);
+      openTokenRef.current += 1;
+      setOpenToken(openTokenRef.current);
       const outgoing = pendingOutgoingRevealRef.current;
       pendingOutgoingRevealRef.current = null;
       const effectiveReveal = reveal ?? (outgoing && outgoing.pageId === id && outgoing.expires >= Date.now() ? outgoing.target : null);
@@ -412,7 +375,7 @@ export function NoteEmbed() {
       setIdle(false);
       setPageId(id);
       void select(id, "none", { keepCurrent: false }).then((opened) => {
-        if (!opened && sync.expectedPage === id) postToNative({ type: "missing", id });
+        if (!opened && expectedPageRef.current === id) postToNative({ type: "missing", id });
       });
     },
     // アプリの一覧に出ている、次に開きそうなページの先読み。
@@ -429,11 +392,9 @@ export function NoteEmbed() {
       hidePptxImport();
       revealRef.current = null;
       pendingOutgoingRevealRef.current = null;
-      const sync = syncRef.current;
-      sync.expectedPage = null;
+      expectedPageRef.current = null;
       urlPageRef.current = null;
-      sync.sent = { readyId: "", meta: "", state: "", goneId: "" };
-      sync.afterFlush = null;
+      sent.current = { readyId: "", meta: "", state: "", goneId: "" };
       setIdle(true);
       setPageId(null);
       deactivate();
@@ -453,7 +414,7 @@ export function NoteEmbed() {
     // ページ内検索：アプリの検索欄から。結果は find の消息で返す（探し方は各エディターが登録している。page-find.ts）。
     find: (command) => {
       if (command.action === "close") { closeFind(findRef); return true; }
-      const id = syncRef.current.active?.pageId;
+      const id = activeRef.current?.pageId;
       if (!id) return false;
       if (command.action === "search") {
         if (findRef.current?.pageId !== id) {
@@ -485,18 +446,7 @@ export function NoteEmbed() {
       const waiters = aiConsentWaitersRef.current.splice(0);
       for (const done of waiters) done(granted);
     },
-    post: (message) => {
-      postToNative(message);
-      if (message.type === "flushed") {
-        const sync = syncRef.current;
-        sync.flushPending = Math.max(0, sync.flushPending - 1);
-        if (sync.flushPending === 0) {
-          const pending = sync.afterFlush;
-          sync.afterFlush = null;
-          pending?.();
-        }
-      }
-    },
+    post: (message) => { postToNative(message); },
   })), [applyModel, deactivate, prefetchPages, select, setPreference]);
 
   const kind = active?.kind ?? "note";
@@ -516,7 +466,7 @@ export function NoteEmbed() {
     if (!id || idle || pageId !== id) return;
     urlPageRef.current = null;
     afterSheetHistory(() => {
-      if (syncRef.current.expectedPage !== id) return;
+      if (expectedPageRef.current !== id) return;
       try {
         const url = new URL(window.location.href);
         url.searchParams.set("page", id);
@@ -530,7 +480,7 @@ export function NoteEmbed() {
   const retry = async () => {
     if (!pageId) return;
     const opened = await select(pageId, "none", { keepCurrent: false });
-    if (!opened && syncRef.current.expectedPage === pageId) postToNative({ type: "missing", id: pageId });
+    if (!opened && expectedPageRef.current === pageId) postToNative({ type: "missing", id: pageId });
   };
 
   if (proposalPreviewId) {
@@ -559,11 +509,13 @@ export function NoteEmbed() {
   );
 
   return <>
-    <NoteEmbedNativeSync idle={idle} active={active} activeId={activeId} loading={loading} openToken={openToken} syncRef={syncRef} />
     {page}
     {/* ページの有無で作り直されないよう、いつも同じ位置に置く（窓の open / closed の知らせと入力中の内容を保つ）。 */}
     <SlidesWizardHost embedded flush={flushSlidesSource} />
     <AiGenerateHost embedded flush={flushSlidesSource} />
     <PptxImportHost embedded />
+    {/* 保存キューの変化を受けてネイティブへ知らせる部品。effect が NoteEmbed のほかの子より後に走るよう、最後に置く。 */}
+    <NoteEmbedNativeSync idle={idle} active={active} activeId={activeId} loading={loading} openToken={openToken}
+      openTokenRef={openTokenRef} sentRef={sent} expectedPageRef={expectedPageRef} activeRef={activeRef} />
   </>;
 }
