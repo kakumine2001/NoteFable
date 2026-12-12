@@ -46,14 +46,14 @@ import { EmptyConversation, StarterPrompts } from "@/components/empty-conversati
 import { BillingReturnNotice, GuestLimitPrompt, StorageLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
 import { AttachMenu, AttachSheet } from "@/components/attach-sheet";
 import { ChatRecentNotes } from "@/components/chat-recent-notes";
-import { AttachPageDialog } from "@/components/attach-page-dialog";
+import { LazyAttachPageDialog } from "@/lib/lazy-dialogs";
 import { ModelSelect } from "@/components/model-controls";
 import { NotePageMenu } from "@/components/note-page-menu";
 import { PageFindBar } from "@/components/page-find-bar";
 import { ancestorsOf } from "@/lib/note-tree";
 import { pageSettingsOf } from "@/types/notes";
 import { NotesSidebar } from "@/components/notes-sidebar";
-import { useSearchShortcut } from "@/components/search-dialog";
+import { useSearchShortcut } from "@/components/search-launcher";
 import type { WorkspaceView } from "@/components/workspace-nav";
 import { NotesWorkspace } from "@/components/notes-workspace";
 import { SplitNotePane } from "@/components/split-note-pane";
@@ -3192,7 +3192,7 @@ export default function Home() {
             returnFocusRef={attachButtonRef}
           />
           {pageDialogOpen && (
-            <AttachPageDialog initial={attachedPages} onClose={() => setPageDialogOpen(false)}
+            <LazyAttachPageDialog initial={attachedPages} onClose={() => setPageDialogOpen(false)} onLazyDismiss={() => setPageDialogOpen(false)}
               onAttach={(pages) => { setSendError(""); setAttachedPages(pages); }} />
           )}
         </div>}

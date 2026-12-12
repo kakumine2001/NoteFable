@@ -5,6 +5,8 @@ import { createPortal } from "react-dom";
 import { AppIcon } from "@/components/app-icon";
 import { useI18n } from "@/components/i18n-provider";
 import type { PageAssistantPanelProps, QuickAction } from "@/components/page-assistant-panel";
+// ページ添付の小窓を後から読んでも /note-embed の CSS の順番を変えない。
+import "@/components/chat-project-settings.css";
 import "@/components/note-assistant.css";
 import { selectionKey } from "@/lib/canvas-selection-state";
 import { normalizeQuote } from "@/lib/chat-quote";

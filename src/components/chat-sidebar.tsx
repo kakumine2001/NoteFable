@@ -5,7 +5,8 @@ import { useRef, useState, useSyncExternalStore } from "react";
 import { FloatingEmojiPopover, floatingPositionFor, usePickerBackToClose, type FloatingPosition } from "@/components/emoji-picker";
 import { ReorderRowButton } from "@/components/reorder-row-button";
 import type { ReorderRequest } from "@/lib/list-order";
-import { ChatActions, type ChatAction, type ChatProject } from "@/components/chat-actions";
+import type { ChatAction, ChatProject } from "@/components/chat-actions";
+import { CHAT_ACTIONS_INTENT_HANDLERS, LazyChatActions, SEARCH_INTENT_HANDLERS } from "@/lib/lazy-dialogs";
 import type { ProjectEditorPayload } from "@/components/project-editor-dialog";
 import { ProjectBadge } from "@/components/project-badge";
 import { SidebarFooter } from "@/components/sidebar-footer";
@@ -220,6 +221,7 @@ export function ChatSidebar({
               type="button"
               className="notion-row-action chat-more-button"
               aria-label={t("Actions for project {name}", { name: project.name })}
+              {...CHAT_ACTIONS_INTENT_HANDLERS}
               onClick={(event) => setAction({ kind: "projectMenu", project, anchor: event.currentTarget.getBoundingClientRect() })}
             >
               <MoreHorizontal size={15} strokeWidth={1.8} />
@@ -297,6 +299,7 @@ export function ChatSidebar({
               className="notion-row-action chat-more-button"
               aria-label={t("Actions for {title}", { title: session.title })}
               aria-haspopup="dialog"
+              {...CHAT_ACTIONS_INTENT_HANDLERS}
               onClick={(event) => {
                 setPicker(null);
                 setAction({ kind: "menu", session, anchor: event.currentTarget.getBoundingClientRect() });
@@ -322,7 +325,7 @@ export function ChatSidebar({
       <div className="sidebar-header flex h-14 items-center justify-between px-4">
         <NoteFableLogo />
         <div className="flex items-center gap-1.5">
-          <button type="button" className="sidebar-header-pill-btn" onClick={onSearch} aria-label={t("Search")} title={`${t("Search")} (${t("Ctrl K")})`} aria-keyshortcuts="Control+K Meta+K">
+          <button type="button" className="sidebar-header-pill-btn" {...SEARCH_INTENT_HANDLERS} onClick={onSearch} aria-label={t("Search")} title={`${t("Search")} (${t("Ctrl K")})`} aria-keyshortcuts="Control+K Meta+K">
             <Search size={15.5} strokeWidth={1.9} />
           </button>
           <button type="button" className="sidebar-header-pill-btn" onClick={onClose} aria-label={t("Close sidebar")} title={t("Toggle sidebar (Ctrl+B)")}>
@@ -369,6 +372,7 @@ export function ChatSidebar({
               aria-label={t("New project")}
               title={t("New project")}
               className="notion-icon-button sidebar-heading-add"
+              {...CHAT_ACTIONS_INTENT_HANDLERS}
               onClick={() => {
                 setSectionOpen("projects", true);
                 setAction({ kind: "createProject" });
@@ -415,11 +419,12 @@ export function ChatSidebar({
         )}
       />
       {action && (
-        <ChatActions
+        <LazyChatActions
           key={action.kind + ("session" in action ? action.session.id : "project" in action ? action.project.id : "")}
           action={action}
           projects={projects}
           onClose={() => setAction(null)}
+          onLazyDismiss={() => setAction(null)}
           onAction={(next) => {
             if (next.kind === "rename") {
               startInlineRename({ scope: "session", id: next.session.id });
