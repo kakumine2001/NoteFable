@@ -47,6 +47,7 @@ describe("lazy-ui client state machine", () => {
   let pushCount: number;
   let backCount: number;
   let online = true;
+  let saveData = false;
   let reloadMock: ReturnType<typeof vi.fn>;
 
   function resetEnv() {
@@ -57,6 +58,7 @@ describe("lazy-ui client state machine", () => {
     pushCount = 0;
     backCount = 0;
     online = true;
+    saveData = false;
     reloadMock.mockClear();
   }
 
@@ -154,6 +156,7 @@ describe("lazy-ui client state machine", () => {
     vi.stubGlobal("navigator", {
       userAgent: "",
       get onLine() { return online; },
+      get connection() { return { saveData }; },
     });
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 
@@ -313,11 +316,11 @@ describe("lazy-ui client state machine", () => {
     await mountedB.unmount();
   });
 
-  it("shows a retryable failure state without caching the failure, offers Reload only after an online retry fails, and recovers on retry", async () => {
+  it("shows a failure state that offers Reload page and Close but no Try again, and asks the loader again when opened anew", async () => {
     let call = 0;
     const loader = vi.fn(() => {
       call += 1;
-      if (call <= 2) return Promise.reject(new Error(`ChunkLoadError #${call}`));
+      if (call === 1) return Promise.reject(new Error("ChunkLoadError"));
       return Promise.resolve({ default: () => <div data-ok="1">Recovered</div> });
     });
     const Lazy = createLazyUi(loader);
@@ -326,60 +329,59 @@ describe("lazy-ui client state machine", () => {
     const mounted = await mount(<Lazy onLazyDismiss={onClose} />);
     await act(async () => { await Promise.resolve(); });
 
-    // 初回失敗: Reload page は出さず、Try again と Close だけを出す。
-    expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain("Check your connection and try again.");
-    const buttons1 = Array.from(mounted.container.querySelectorAll("button")).map((b) => b.textContent);
-    expect(buttons1).toContain("Try again");
-    expect(buttons1).toContain("Close");
-    expect(buttons1).not.toContain("Reload page");
+    // 失敗: 同じページの中では取り直せないので、Reload page と Close を出し、効かない Try again は出さない。
+    expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain("Check your connection, then reload the page.");
+    const buttons = Array.from(mounted.container.querySelectorAll("button")).map((b) => b.textContent);
+    expect(buttons).toEqual(["Close", "Reload page"]);
     expect(Lazy.peek()).toBeNull();
-
-    // 1 回目の再試行がオンラインで失敗 → Reload page も出す。
-    const retryBtn1 = Array.from(mounted.container.querySelectorAll("button")).find((b) => b.textContent === "Try again")!;
-    await act(async () => {
-      retryBtn1.click();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(loader).toHaveBeenCalledTimes(2);
-    const buttons2 = Array.from(mounted.container.querySelectorAll("button")).map((b) => b.textContent);
-    expect(buttons2).toContain("Reload page");
-    expect(buttons2).toContain("Try again");
+    // 最初のフォーカスは一番安全な Close に置く（Enter 一つでページを読み直さない）。
+    expect((doc.activeElement as HTMLElement | null)?.textContent).toBe("Close");
 
     const reloadBtn = Array.from(mounted.container.querySelectorAll("button")).find((b) => b.textContent === "Reload page")!;
     reloadBtn.click();
     expect(reloadMock).toHaveBeenCalledTimes(1);
 
-    // 3 回目の再試行で成功し、本体を描画する。
-    const retryBtn2 = Array.from(mounted.container.querySelectorAll("button")).find((b) => b.textContent === "Try again")!;
+    const closeBtn = Array.from(mounted.container.querySelectorAll("button")).find((b) => b.textContent === "Close")!;
     await act(async () => {
-      retryBtn2.click();
+      closeBtn.click();
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await mounted.unmount();
+
+    // このモジュール自体は失敗を覚えない: 開き直すと読み込みをもう一度頼む（取り直せる実行環境ならそのまま開く）。
+    const reopened = await mount(<Lazy onLazyDismiss={onClose} />);
+    await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(loader).toHaveBeenCalledTimes(3);
-    expect(mounted.container.textContent).toContain("Recovered");
-
-    await mounted.unmount();
+    expect(loader).toHaveBeenCalledTimes(2);
+    expect(reopened.container.textContent).toContain("Recovered");
+    await reopened.unmount();
   });
 
-  it("does not offer Reload page when retry fails while offline", async () => {
-    online = false;
-    const loader = vi.fn(() => Promise.reject(new Error("offline")));
+  it("does not start a preload while the browser is offline or on a data-saving connection, but still loads when opened", async () => {
+    const loader = vi.fn(async () => ({ default: () => <div>Opened</div> }));
     const Lazy = createLazyUi(loader);
 
-    const mounted = await mount(<Lazy onLazyDismiss={vi.fn()} />);
-    await act(async () => { await Promise.resolve(); });
-    const retryBtn = Array.from(mounted.container.querySelectorAll("button")).find((b) => b.textContent === "Try again")!;
+    // オフライン中の先読みは始めない（始めると失敗を覚えさせてしまい、つながった後も開けなくなる）。
+    online = false;
+    await expect(Lazy.preload()).resolves.toBeNull();
+    expect(loader).not.toHaveBeenCalled();
+
+    // 省データ設定でも先読みは始めない。
+    online = true;
+    saveData = true;
+    await expect(Lazy.preload()).resolves.toBeNull();
+    expect(loader).not.toHaveBeenCalled();
+
+    // 実際に開くときは、その状態でも読み込む。
+    const mounted = await mount(<Lazy />);
     await act(async () => {
-      retryBtn.click();
       await Promise.resolve();
       await Promise.resolve();
     });
-    const buttons = Array.from(mounted.container.querySelectorAll("button")).map((b) => b.textContent);
-    expect(buttons).toContain("Try again");
-    expect(buttons).not.toContain("Reload page");
-
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(mounted.container.textContent).toContain("Opened");
     await mounted.unmount();
   });
 
@@ -525,36 +527,21 @@ describe("lazy-ui client state machine", () => {
     await mounted.unmount();
   });
 
-  it("supports inline retry and keeps focus off body when an inline retry fails", async () => {
-    let calls = 0;
-    const loader = vi.fn(() => {
-      calls += 1;
-      if (calls <= 2) return Promise.reject(new Error("inline chunk failed"));
-      return Promise.resolve({ default: () => <section>Inline Recovered</section> });
-    });
+  it("shows the inline failure with Reload page and no Try again, and leaves focus where it was", async () => {
+    const loader = vi.fn(() => Promise.reject(new Error("inline chunk failed")));
     const Lazy = createLazyUi(loader, { kind: "inline" });
 
+    activeEl = doc.body as unknown as HTMLElement;
     const mounted = await mount(<Lazy />);
     await act(async () => { await Promise.resolve(); });
-    expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain("Check your connection and try again.");
+    expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain("Check your connection, then reload the page.");
+    const buttons = Array.from(mounted.container.querySelectorAll("button")).map((b) => b.textContent);
+    expect(buttons).toEqual(["Reload page"]);
+    // 本文の中の表示なので、フォーカスは動かさない。
+    expect(doc.activeElement).toBe(doc.body);
 
-    const retry1 = Array.from(mounted.container.querySelectorAll("button")).find((b) => b.textContent === "Try again")!;
-    activeEl = doc.body as unknown as HTMLElement;
-    await act(async () => {
-      retry1.click();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(mounted.container.textContent).toContain("Reload page");
-    expect(doc.activeElement).not.toBe(doc.body);
-
-    const retry2 = Array.from(mounted.container.querySelectorAll("button")).find((b) => b.textContent === "Try again")!;
-    await act(async () => {
-      retry2.click();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(mounted.container.textContent).toContain("Inline Recovered");
+    Array.from(mounted.container.querySelectorAll("button")).find((b) => b.textContent === "Reload page")!.click();
+    expect(reloadMock).toHaveBeenCalledTimes(1);
     await mounted.unmount();
   });
 });

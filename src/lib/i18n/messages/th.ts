@@ -96,6 +96,7 @@ export const th: Record<string, string> = {
   "Chat name": "ชื่อแชท",
   "Chats": "แชท",
   "Check your connection and try again.": "กรุณาตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง",
+  "Check your connection, then reload the page.": "กรุณาตรวจสอบการเชื่อมต่อ แล้วโหลดหน้านี้ใหม่",
   "Check your email": "ตรวจสอบอีเมลของคุณ",
   "Choose a file": "เลือกไฟล์",
   "Choose a photo under 10 MB.": "เลือกรูปภาพที่มีขนาดไม่เกิน 10 MB",

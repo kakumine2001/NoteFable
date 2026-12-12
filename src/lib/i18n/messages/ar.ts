@@ -96,6 +96,7 @@ export const ar: Record<string, string> = {
   "Chat name": "اسم المحادثة",
   "Chats": "المحادثات",
   "Check your connection and try again.": "تحقق من اتصالك بالإنترنت وحاول مرة أخرى.",
+  "Check your connection, then reload the page.": "تحقق من اتصالك بالإنترنت، ثم أعد تحميل الصفحة.",
   "Check your email": "تحقق من بريدك الإلكتروني",
   "Choose a file": "اختيار ملف",
   "Choose a photo under 10 MB.": "اختر صورة بحجم أقل من 10 MB.",

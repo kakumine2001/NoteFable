@@ -416,4 +416,36 @@ describe("WhiteboardFramePicker board selection", () => {
     expect(onClose).not.toHaveBeenCalled();
     await view.unmount();
   });
+
+  it("ends in its existing error state instead of Loading when stale restarts are exhausted, and works again on a later load", async () => {
+    const { invalidateWorkspacePageList } = await import("@/lib/workspace-page-list");
+    holding = true;
+    replies.set("/api/pages", { body: { pages: [summary("secret", "whiteboard", "Old Secret Board")] } });
+    const view = mount();
+    view.renderSync(<WhiteboardFramePicker mode="embed" onPickEmbed={() => {}} onClose={() => {}} />);
+
+    for (let round = 0; round < 3; round += 1) {
+      expect(held.filter((h) => h.url === "/api/pages")).toHaveLength(1);
+      await act(async () => {
+        invalidateWorkspacePageList();
+        held.splice(0).forEach((request) => request.resolve());
+        for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+
+    expect(view.container.textContent).not.toContain("Loading…");
+    expect(view.container.textContent).not.toContain("Old Secret Board");
+    expect(view.errors()).toContain("Could not load whiteboards.");
+    await view.unmount();
+
+    // A later load works again and displays the current identity's whiteboards.
+    holding = false;
+    replies.set("/api/pages", { body: { pages: [summary("b-fresh", "whiteboard", "Fresh Board")] } });
+    const retryView = mount();
+    retryView.renderSync(<WhiteboardFramePicker mode="embed" onPickEmbed={() => {}} onClose={() => {}} />);
+    await settle();
+    expect(retryView.errors()).toEqual([]);
+    expect(retryView.boards()).toEqual(["Fresh Board"]);
+    await retryView.unmount();
+  });
 });

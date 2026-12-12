@@ -229,7 +229,12 @@ export function AiGenerateDialog({
     const controller = new AbortController();
     void fetchWorkspacePageList({ signal: controller.signal })
       .then((result) => {
-        if (controller.signal.aborted || result.status !== "ok") return;
+        if (controller.signal.aborted) return;
+        if (result.status !== "ok") {
+          setNotes(null);
+          setNotesError(msg("Could not load your notes."));
+          return;
+        }
         const live = result.pages
           .filter((page) => pageKindOf(page) === "note")
           .map((page) => ({ id: page.id, title: page.title, icon: page.icon ?? null }));

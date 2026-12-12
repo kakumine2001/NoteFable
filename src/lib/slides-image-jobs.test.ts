@@ -6,6 +6,7 @@ import {
   parseSlideImageTasks, registerSlideImageEditor, resetSlideImageJobs, resumeSlideImageJob,
   startSlideImageJob, stopSlideImageJob,
 } from "./slides-image-jobs";
+import { fetchWorkspacePageList, resetWorkspacePageListForTests } from "./workspace-page-list";
 
 const PAGE_ID = "cslides000000000000000001";
 const FILE_1 = "/api/pages/files?key=note-files%2Fu1%2F00000000-0000-4000-8000-000000000001.png&name=one.png";
@@ -311,5 +312,52 @@ describe("slides-image-jobs", () => {
       error: "Storage full.",
       storageLimit: { tier: "member", used: 100, limit: 100, message: "Storage full." },
     });
+  });
+
+  it("detaches in-flight workspace page list reads when background slide image PATCH settles (fulfilled or rejected)", async () => {
+    vi.stubGlobal("window", { dispatchEvent, addEventListener: () => {}, removeEventListener: () => {}, NoteFableNative: { postMessage } });
+    for (const outcome of ["ok", "reject"] as const) {
+      resetSlideImageJobs();
+      resetWorkspacePageListForTests();
+      const deck = makeDeck();
+      const tasks = pendingSlideImageTasks(deck).slice(0, 1);
+      const listResolvers: ((res: Response) => void)[] = [];
+
+      const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>((url, init) => {
+        if (url === "/api/pages" && (!init?.method || init.method === "GET")) {
+          return new Promise<Response>((resolve) => { listResolvers.push(resolve); });
+        }
+        if (url === `/api/pages/${PAGE_ID}` && (!init?.method || init.method === "GET")) {
+          return Promise.resolve(json(200, { page: { id: PAGE_ID, kind: "slides", title: "Solar System", icon: null, version: 1, data: deck } }));
+        }
+        if (url === "/api/pages/images" && init?.method === "POST") {
+          return Promise.resolve(json(200, { url: FILE_1, name: "one.png", prompt: tasks[0].prompt }));
+        }
+        if (url === `/api/pages/${PAGE_ID}` && init?.method === "PATCH") {
+          if (outcome === "ok") return Promise.resolve(json(200, { version: 2 }));
+          return Promise.reject(new TypeError("Connection lost"));
+        }
+        throw new Error(`Unexpected fetch: ${init?.method ?? "GET"} ${url}`);
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const preCall = fetchWorkspacePageList();
+      expect(listResolvers).toHaveLength(1);
+
+      startSlideImageJob(PAGE_ID, tasks);
+      await settle(10);
+
+      const postCall = fetchWorkspacePageList();
+      expect(listResolvers, `${outcome} PATCH must detach coalescing`).toHaveLength(2);
+
+      const preRows = [{ id: PAGE_ID, kind: "slides", title: "Solar System", icon: null, version: 1, updatedAt: "2026-12-01T00:00:00.000Z" }];
+      const postRows = [{ id: PAGE_ID, kind: "slides", title: "Solar System", icon: null, version: 2, updatedAt: "2026-12-01T00:01:00.000Z" }];
+      listResolvers[0](json(200, { pages: preRows }));
+      listResolvers[1](json(200, { pages: postRows }));
+
+      await expect(preCall).resolves.toEqual({ status: "ok", pages: preRows });
+      await expect(postCall).resolves.toEqual({ status: "ok", pages: postRows });
+    }
+    resetWorkspacePageListForTests();
   });
 });

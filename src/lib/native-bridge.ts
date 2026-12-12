@@ -7,6 +7,7 @@ import { pageSettingsOf, type NotePage, type NotePageSummary, type NoteSaveStatu
 import { isPageKind } from "@/lib/page-kinds";
 import { PAGES_TRASHED_EVENT } from "@/lib/proposal-sync";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
+import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import type { UsageKind, UsageTier } from "@/lib/usage-plans";
 import { dispatchEditCommand, EDIT_BAR_INSET_VAR, parseEditBarInset, parseEditCommand, setEditBarInset, type EditCommand, type EditMenus, type EditState } from "@/lib/note-edit-bridge";
 
@@ -694,12 +695,14 @@ export function createEmbedApi({ flush, draftKept = () => false, openHistory, pa
     pageUpdated(value) {
       const page = parseUpdatedPage(value);
       if (!page) return false;
+      markWorkspacePageListMutated();
       pageUpdated(page);
       return true;
     },
     pageSettings(value) {
       const page = parsePageSettings(value);
       if (!page) return false;
+      markWorkspacePageListMutated();
       pageSettings(page);
       return true;
     },
@@ -729,6 +732,7 @@ export function createEmbedApi({ flush, draftKept = () => false, openHistory, pa
       if (!openPage) return false;
       const request = parseOpenPageRequest(value);
       if (!request) return false;
+      markWorkspacePageListMutated();
       openPage(request);
       return true;
     },
@@ -741,33 +745,42 @@ export function createEmbedApi({ flush, draftKept = () => false, openHistory, pa
     },
     close() {
       if (!close) return false;
+      markWorkspacePageListMutated();
       close();
       return true;
     },
     pageTrashed(value) {
       const ids = parseTrashedPageIds(value);
       if (!ids) return false;
+      markWorkspacePageListMutated();
       pageTrashed(ids);
       return true;
     },
     slidesWizard(value) {
       if (!slidesWizard) return false;
       const command = parseSlidesWizardRequest(value);
-      return command ? slidesWizard(command) : false;
+      if (!command) return false;
+      if (command.action === "open") markWorkspacePageListMutated();
+      return slidesWizard(command);
     },
     refreshBacklinks() {
+      markWorkspacePageListMutated();
       refreshBacklinks();
       return true;
     },
     pptxImport(value) {
       if (!pptxImport) return false;
       const command = parsePptxImportRequest(value);
-      return command ? pptxImport(command) : false;
+      if (!command) return false;
+      if (command.action === "open") markWorkspacePageListMutated();
+      return pptxImport(command);
     },
     aiGenerate(value) {
       if (!aiGenerate) return false;
       const command = parseAiGenerateRequest(value);
-      return command ? aiGenerate(command) : false;
+      if (!command) return false;
+      if (command.action === "open") markWorkspacePageListMutated();
+      return aiGenerate(command);
     },
     find(value) {
       if (!find) return false;

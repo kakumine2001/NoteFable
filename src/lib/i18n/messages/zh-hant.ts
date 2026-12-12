@@ -237,6 +237,7 @@ export const zhHant: Record<string, string> = {
   "Chats in this note": "這篇筆記的聊天",
   "Chats on this page": "這個頁面的聊天",
   "Check your connection and try again.": "請檢查網路連線後重試。",
+  "Check your connection, then reload the page.": "請檢查網路連線，然後重新載入頁面。",
   "Check your email": "檢視你的郵箱",
   "Checklist": "清單",
   "Chevron": "V 形箭頭",

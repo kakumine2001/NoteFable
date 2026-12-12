@@ -13,6 +13,7 @@ import {
   type ReactNode,
 } from "react";
 import { useT } from "@/components/i18n-provider";
+import { isDataSaverConnection } from "@/lib/idle-preload";
 import { useBackToClose } from "@/lib/use-back-to-close";
 
 // 遅延読み込みダイアログで、読み込み中インジケーターを出すまでの猶予（速い読み込みでは何も出さない）。
@@ -46,7 +47,9 @@ export type LazyUiComponent<P extends object> = ComponentType<P & LazyUiControlP
 };
 
 // 1 つの動的 import() を複数コンポーネント（および先読みと実開）で共有するためのモジュールキャッシュ。
-// 失敗した Promise は記憶せず、次の呼び出しで必ず取り直す。
+// ここでは失敗した Promise を覚えないが、バンドラーの実行時は一度失敗した断片（チャンク）を覚えたままにする
+// （Turbopack は失敗した断片の Promise をそのまま返し、通信をやり直さない）。同じページの中での取り直しは効かない。
+// だから失敗したら「ページを再読み込み」を出し（下の仮表示）、先読みは失敗しやすいとき（オフライン・省データ・低速回線）には始めない。
 export function createLazyModule<M>(loader: () => Promise<M>): LazyModule<M> {
   let cached: M | null = null;
   let inflight: Promise<M> | null = null;
@@ -78,6 +81,8 @@ export function createLazyModule<M>(loader: () => Promise<M>): LazyModule<M> {
   function preload(): Promise<M | null> {
     if (typeof window === "undefined") return Promise.resolve(null);
     if (cached !== null) return Promise.resolve(cached);
+    // 先読みは見込みで行うもの。オフライン中に始めると失敗を覚えさせてしまい、つながった後も開けなくなるので見送る。
+    if (isDataSaverConnection()) return Promise.resolve(null);
     return load().catch(() => null);
   }
 
@@ -90,29 +95,21 @@ export function createLazyModule<M>(loader: () => Promise<M>): LazyModule<M> {
 
 type Phase<P extends object> =
   | { kind: "ready"; Component: ComponentType<P> }
-  | { kind: "waiting"; attempt: number }
-  | { kind: "loading"; attempt: number }
-  | { kind: "error"; attempt: number; showReload: boolean };
-
-function isBrowserOnline(): boolean {
-  return typeof navigator === "undefined" || navigator.onLine !== false;
-}
+  | { kind: "waiting" }
+  | { kind: "loading" }
+  | { kind: "error" };
 
 function LazyDialogFallback({
   mode,
-  showReload,
-  onRetry,
   onDismiss,
 }: {
   mode: "loading" | "error";
-  showReload: boolean;
-  onRetry: () => void;
   onDismiss?: () => void;
 }) {
   const t = useT();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const retryRef = useRef<HTMLButtonElement>(null);
+  const reloadRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
 
   useLayoutEffect(() => {
@@ -126,7 +123,8 @@ function LazyDialogFallback({
 
   useEffect(() => {
     if (mode === "error") {
-      (retryRef.current ?? closeRef.current ?? dialogRef.current)?.focus({ preventScroll: true });
+      // 最初のフォーカスは一番安全な「閉じる」に置く。再読み込みはオフラインだとアプリごと失い、入力途中の内容も消えるため、Enter 一つでは起こさない。
+      (closeRef.current ?? reloadRef.current ?? dialogRef.current)?.focus({ preventScroll: true });
     } else {
       (closeRef.current ?? dialogRef.current)?.focus({ preventScroll: true });
     }
@@ -175,24 +173,16 @@ function LazyDialogFallback({
       ) : (
         <>
           <h2 id={titleId}>{t("Something went wrong")}</h2>
-          <p role="alert">
-            {showReload
-              ? t("This screen ran into a problem and stopped. Try again, or reload the page.")
-              : t("Check your connection and try again.")}
-          </p>
+          <p role="alert">{t("Check your connection, then reload the page.")}</p>
           <div className="app-error-actions">
             {onDismiss && (
               <button ref={closeRef} type="button" className="notion-button" onClick={onDismiss}>
                 {t("Close")}
               </button>
             )}
-            {showReload && (
-              <button type="button" className="notion-button" onClick={() => window.location.reload()}>
-                {t("Reload page")}
-              </button>
-            )}
-            <button ref={retryRef} type="button" className="notion-button notion-button-primary" onClick={onRetry}>
-              {t("Try again")}
+            {/* 取り直しはページを読み直さないと効かない（createLazyModule の説明）。効かない「もう一度試す」は置かない。 */}
+            <button ref={reloadRef} type="button" className="notion-button notion-button-primary" onClick={() => window.location.reload()}>
+              {t("Reload page")}
             </button>
           </div>
         </>
@@ -201,25 +191,8 @@ function LazyDialogFallback({
   );
 }
 
-function LazyInlineFallback({
-  mode,
-  showReload,
-  onRetry,
-}: {
-  mode: "loading" | "error";
-  showReload: boolean;
-  onRetry: () => void;
-}) {
+function LazyInlineFallback({ mode }: { mode: "loading" | "error" }) {
   const t = useT();
-  const retryRef = useRef<HTMLButtonElement>(null);
-
-  // 再試行でボタンが一度消えた後に再度失敗したとき、フォーカスが body へ落ちないよう再試行ボタンへ戻す。
-  useEffect(() => {
-    if (mode !== "error") return;
-    if (!document.activeElement || document.activeElement === document.body) {
-      retryRef.current?.focus({ preventScroll: true });
-    }
-  }, [mode]);
 
   if (mode === "loading") {
     return (
@@ -234,18 +207,9 @@ function LazyInlineFallback({
   return (
     <div className="notes-column pt-12">
       <div className="notion-error flex flex-wrap items-center gap-2" role="alert">
-        <span className="min-w-0 flex-1">
-          {showReload
-            ? t("This screen ran into a problem and stopped. Try again, or reload the page.")
-            : t("Check your connection and try again.")}
-        </span>
-        {showReload && (
-          <button type="button" className="notion-button" onClick={() => window.location.reload()}>
-            {t("Reload page")}
-          </button>
-        )}
-        <button ref={retryRef} type="button" className="notion-button notion-button-primary" onClick={onRetry}>
-          {t("Try again")}
+        <span className="min-w-0 flex-1">{t("Check your connection, then reload the page.")}</span>
+        <button type="button" className="notion-button notion-button-primary" onClick={() => window.location.reload()}>
+          {t("Reload page")}
         </button>
       </div>
     </div>
@@ -255,7 +219,7 @@ function LazyInlineFallback({
 // React Suspense の 300ms フォールバック滞留を避けるため、自前の状態機械で動的 import() を扱う共通ラッパー。
 // ・読み込み済みなら初回コミットで本体をそのまま同期描画する（仮枠・遅延・二重履歴なし）。
 // ・未読み込み時は 150ms 何も出さず、超えたら中央の軽量インジケーターを出す。
-// ・失敗は記憶せず、その場で「もう一度試す」（オンラインで再試行も失敗したら「ページを再読み込み」）と閉じるを出す。
+// ・失敗したら、その場で「ページを再読み込み」と閉じるを出す（同じページの中では取り直せないため。createLazyModule の説明）。
 // ・サーバー描画（SSR）では常に何も描かない。
 export function createLazyUi<P extends object, M>(
   source: LazyModule<M>,
@@ -293,7 +257,7 @@ export function createLazyUi<P extends object, M = { default: ComponentType<P> }
     const cachedNow = isClient ? readCached() : null;
     const [initialCached] = useState(Boolean(cachedNow));
     const [phase, setPhase] = useState<Phase<P>>(
-      cachedNow ? { kind: "ready", Component: cachedNow } : { kind: "waiting", attempt: 0 },
+      cachedNow ? { kind: "ready", Component: cachedNow } : { kind: "waiting" },
     );
 
     const readyComponent = isClient
@@ -357,71 +321,47 @@ export function createLazyUi<P extends object, M = { default: ComponentType<P> }
       };
     }, [pending]);
 
-    const loadAttempt = pending && (phase.kind === "waiting" || phase.kind === "loading") ? phase.attempt : null;
+    // 待機中 → 読み込み中の表示切り替えでは取り直さない（どちらも同じ 1 回の読み込み）。
+    const loadPending = pending && (phase.kind === "waiting" || phase.kind === "loading");
     useEffect(() => {
-      if (loadAttempt === null) return;
+      if (!loadPending) return;
       let cancelled = false;
-      const timer = loadAttempt === 0
-        ? setTimeout(() => {
-            if (!cancelled) {
-              setPhase((current) => (
-                current.kind === "waiting" && current.attempt === loadAttempt
-                  ? { kind: "loading", attempt: loadAttempt }
-                  : current
-              ));
-            }
-          }, delayMs)
-        : null;
+      const timer = setTimeout(() => {
+        if (!cancelled) {
+          setPhase((current) => (current.kind === "waiting" ? { kind: "loading" } : current));
+        }
+      }, delayMs);
 
       source.load().then(
         (mod) => {
-          if (timer !== null) clearTimeout(timer);
+          clearTimeout(timer);
           if (cancelled) return;
           setPhase({ kind: "ready", Component: pick(mod) });
         },
         () => {
-          if (timer !== null) clearTimeout(timer);
+          clearTimeout(timer);
           if (cancelled) return;
-          setPhase({
-            kind: "error",
-            attempt: loadAttempt,
-            showReload: loadAttempt > 0 && isBrowserOnline(),
-          });
+          setPhase({ kind: "error" });
         },
       );
 
       return () => {
         cancelled = true;
-        if (timer !== null) clearTimeout(timer);
+        clearTimeout(timer);
       };
-    }, [loadAttempt]);
-
-    const retry = useCallback(() => {
-      setPhase((current) => ({
-        kind: "loading",
-        attempt: (current.kind === "ready" ? 0 : current.attempt) + 1,
-      }));
-    }, []);
+    }, [loadPending]);
 
     if (!isClient) return null;
     if (readyComponent) return createElement(readyComponent, componentProps);
     if (phase.kind === "waiting") return null;
 
     if (!isDialog) {
-      return (
-        <LazyInlineFallback
-          mode={phase.kind === "error" ? "error" : "loading"}
-          showReload={phase.kind === "error" && phase.showReload}
-          onRetry={retry}
-        />
-      );
+      return <LazyInlineFallback mode={phase.kind === "error" ? "error" : "loading"} />;
     }
 
     return (
       <LazyDialogFallback
         mode={phase.kind === "error" ? "error" : "loading"}
-        showReload={phase.kind === "error" && phase.showReload}
-        onRetry={retry}
         onDismiss={hasDismiss ? () => { handleDismiss(); } : undefined}
       />
     );

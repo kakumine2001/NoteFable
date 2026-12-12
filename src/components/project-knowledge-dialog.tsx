@@ -10,7 +10,7 @@ import { getCachedWorkspacePages, getDialogCacheEpoch, setCachedWorkspacePages }
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { pageProjectId } from "@/lib/list-order";
 import { useBackToClose } from "@/lib/use-back-to-close";
-import { fetchWorkspacePageList, workspacePageListErrorMessage } from "@/lib/workspace-page-list";
+import { fetchWorkspacePageList, WorkspacePageListError, workspacePageListErrorMessage } from "@/lib/workspace-page-list";
 import { MAX_PROJECT_NOTES, type ChatProjectDetail, type ChatProjectFileSummary, type ChatProjectSummary } from "@/types/chat";
 import "@/components/project-hub.css";
 
@@ -102,7 +102,8 @@ export function ProjectKnowledgeDialog({
     const epoch = getDialogCacheEpoch();
     void fetchWorkspacePageList({ signal: controller.signal })
       .then((result) => {
-        if (controller.signal.aborted || result.status !== "ok") return;
+        if (controller.signal.aborted) return;
+        if (result.status !== "ok") throw new WorkspacePageListError("Could not load workspace pages.");
         const rawPages = result.pages;
         const live: NoteRef[] = rawPages.map(({ id, kind, title, icon, groupId, projectId, updatedAt }) => ({
           id,

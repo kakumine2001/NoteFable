@@ -11,6 +11,7 @@ import dynamic from "next/dynamic";
 // ホワイトボードの版の絵（Excalidraw を使うので、ホワイトボードの版を開いた時だけ読む）。
 const WhiteboardThumbnail = dynamic(() => import("@/components/whiteboard/whiteboard-thumbnail"), { ssr: false });
 import { useBackToClose } from "@/lib/use-back-to-close";
+import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import {
   getCachedNoteRevisionDetail,
   getCachedNoteRevisions,
@@ -161,7 +162,12 @@ type ListState = { status: "loading" } | { status: "error"; message: string } | 
 type DetailState = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; revision: NoteRevisionDetail };
 
 async function jsonRequest(url: string, init?: RequestInit) {
-  const response = await fetch(url, { cache: "no-store", ...init });
+  let response: Response;
+  try {
+    response = await fetch(url, { cache: "no-store", ...init });
+  } finally {
+    if ((init?.method ?? "GET").toUpperCase() !== "GET") markWorkspacePageListMutated();
+  }
   const data = await response.json().catch(() => ({}));
   return { response, data };
 }

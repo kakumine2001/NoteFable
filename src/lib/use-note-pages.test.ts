@@ -185,6 +185,7 @@ import {
   verifyPersistentCacheAccount,
   writeCached,
 } from "./persistent-cache";
+import { fetchWorkspacePageList, resetWorkspacePageListForTests } from "./workspace-page-list";
 
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void };
 function deferred<T>(): Deferred<T> {
@@ -2895,5 +2896,232 @@ describe("useNotePages render isolation", () => {
 
     unsubA();
     unsubB();
+  });
+});
+
+describe("useNotePages mutations detach shared workspace page list coalescing", () => {
+  const settle = async (ticks = 6) => {
+    for (let i = 0; i < ticks; i += 1) await Promise.resolve();
+  };
+
+  afterEach(() => {
+    resetWorkspacePageListForTests();
+    hookRuntime.reset();
+    vi.unstubAllGlobals();
+  });
+
+  function installListRouter(
+    initialPages: NotePage[],
+    mutationHandler: (url: string, init?: RequestInit) => Promise<Response> | Response,
+  ) {
+    const preList = deferred<Response>();
+    const postList = deferred<Response>();
+    let listGets = 0;
+    let initialListServed = false;
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") {
+        if (!initialListServed) {
+          initialListServed = true;
+          return Promise.resolve(jsonResponse({ pages: initialPages.map(makeSummary), groups: [] }));
+        }
+        listGets += 1;
+        return listGets === 1 ? preList.promise : postList.promise;
+      }
+      return Promise.resolve(mutationHandler(url, init));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return { preList, postList, getListGets: () => listGets };
+  }
+
+  it("starts a fresh GET /api/pages after create, trash, move (group & parent), content save, favorite, settings, duplicate, reorder, import, icon, and rename", async () => {
+    const base = makePage("p1", "Alpha", 1);
+    const other = makePage("p2", "Beta", 1);
+    const createdPage = makePage("p3", "Untitled", 1);
+    const copyPage = makePage("p4", "Alpha (copy)", 1);
+    const importedPage = makePage("p5", "Imported", 1);
+
+    const cases: {
+      name: string;
+      run: (hook: ReturnType<typeof hookRuntime.mount<ReturnType<typeof useNotePages>>>) => Promise<unknown>;
+      handler: (url: string, init?: RequestInit) => Response;
+    }[] = [
+      {
+        name: "create (POST /api/pages)",
+        run: (hook) => hook.current.create(),
+        handler: (url, init) => {
+          if (url === "/api/pages" && init?.method === "POST") return jsonResponse({ page: createdPage }, 201);
+          throw new Error(`unexpected ${init?.method} ${url}`);
+        },
+      },
+      {
+        name: "trash (DELETE /api/pages/:id)",
+        run: (hook) => hook.current.remove("p1"),
+        handler: (url, init) => {
+          if (url === "/api/pages/p1" && init?.method === "DELETE") return jsonResponse({ ok: true, ids: ["p1"] });
+          throw new Error(`unexpected ${init?.method} ${url}`);
+        },
+      },
+      {
+        name: "move to project (PUT /api/pages/:id/group)",
+        run: (hook) => hook.current.moveNote("p1", "proj1"),
+        handler: (url, init) => {
+          if (url === "/api/pages/p1/group" && init?.method === "PUT") return jsonResponse({ ok: true, ids: ["p1"] });
+          throw new Error(`unexpected ${init?.method} ${url}`);
+        },
+      },
+      {
+        name: "move to parent (PUT /api/pages/:id/parent)",
+        run: (hook) => hook.current.moveToPage("p1", "p2"),
+        handler: (url, init) => {
+          if (url === "/api/pages/p1/parent" && init?.method === "PUT") return jsonResponse({ pages: [{ ...makeSummary(base), parentId: "p2" }] });
+          throw new Error(`unexpected ${init?.method} ${url}`);
+        },
+      },
+      {
+        name: "content save (PATCH /api/pages/:id)",
+        run: async (hook) => {
+          await hook.current.select("p1", "none");
+          await settle();
+          hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: "Alpha edited" });
+          await hook.current.active!.flush();
+        },
+        handler: (url, init) => {
+          if (url === "/api/pages/p1" && (!init?.method || init.method === "GET")) return jsonResponse({ page: base });
+          if (url === "/api/pages/p1" && init?.method === "PATCH") return jsonResponse({ version: 2, page: { ...makeSummary(base), title: "Alpha edited", version: 2 } });
+          throw new Error(`unexpected ${init?.method} ${url}`);
+        },
+      },
+      {
+        name: "favorite (PUT /api/pages/:id/favorite)",
+        run: (hook) => hook.current.setFavorite("p1", true),
+        handler: (url, init) => {
+          if (url === "/api/pages/p1/favorite" && init?.method === "PUT") return jsonResponse({ page: { ...makeSummary(base), favoritedAt: "2026-12-01T00:00:00.000Z" } });
+          throw new Error(`unexpected ${init?.method} ${url}`);
+        },
+      },
+      {
+        name: "settings (PUT /api/pages/:id/settings)",
+        run: (hook) => hook.current.updateSettings("p1", { fullWidth: true }),
+        handler: (url, init) => {
+          if (url === "/api/pages/p1/settings" && init?.method === "PUT") return jsonResponse({ page: { ...makeSummary(base), fullWidth: true } });
+          throw new Error(`unexpected ${init?.method} ${url}`);
+        },
+      },
+      {
+        name: "duplicate (POST /api/pages/:id/duplicate)",
+        run: (hook) => hook.current.duplicate("p1"),
+        handler: (url, init) => {
+          if (url === "/api/pages/p1/duplicate" && init?.method === "POST") return jsonResponse({ page: copyPage, pages: [makeSummary(copyPage)], items: [] });
+          if (url === "/api/pages/p4") return jsonResponse({ page: copyPage });
+          throw new Error(`unexpected ${init?.method} ${url}`);
+        },
+      },
+      {
+        name: "reorder (POST /api/pages/reorder)",
+        run: (hook) => hook.current.reorder({ id: "p2", targetId: "p1", after: false }),
+        handler: (url, init) => {
+          if (url === "/api/pages/reorder" && init?.method === "POST") return jsonResponse({ items: [{ id: "p2", position: 0 }, { id: "p1", position: 1 }] });
+          throw new Error(`unexpected ${init?.method} ${url}`);
+        },
+      },
+      {
+        name: "import markdown (POST /api/pages/import)",
+        run: (hook) => hook.current.importMarkdown([new File(["# Imported\n\nBody"], "imported.md", { type: "text/markdown" })]),
+        handler: (url, init) => {
+          if (url === "/api/pages/import" && init?.method === "POST") return jsonResponse({ pages: [makeSummary(importedPage)] });
+          throw new Error(`unexpected ${init?.method} ${url}`);
+        },
+      },
+      {
+        name: "icon (PUT /api/pages/:id/icon)",
+        run: (hook) => hook.current.changeIcon("p1", "⭐"),
+        handler: (url, init) => {
+          if (url === "/api/pages/p1/icon" && init?.method === "PUT") return jsonResponse({ page: { ...base, icon: "⭐", version: 2 } });
+          throw new Error(`unexpected ${init?.method} ${url}`);
+        },
+      },
+      {
+        name: "rename (PUT /api/pages/:id/title)",
+        run: (hook) => hook.current.renamePage("p1", "Renamed"),
+        handler: (url, init) => {
+          if (url === "/api/pages/p1/title" && init?.method === "PUT") return jsonResponse({ page: { ...base, title: "Renamed", version: 2 } });
+          throw new Error(`unexpected ${init?.method} ${url}`);
+        },
+      },
+    ];
+
+    for (const tc of cases) {
+      resetWorkspacePageListForTests();
+      resetDialogCaches();
+      resetWebIdentityForTests();
+      resetPersistentCacheForTests();
+      hookRuntime.reset();
+      createFakeBrowser("https://app.notefable.com/app?view=pages");
+      const router = installListRouter([base, other], tc.handler);
+      const hook = hookRuntime.mount(() => useNotePages(true));
+      await settle();
+
+      // Pre-mutation read starts and stays in flight while the mutation runs.
+      const preCall = fetchWorkspacePageList();
+      expect(router.getListGets(), `${tc.name} pre-mutation fetch`).toBe(1);
+
+      await tc.run(hook);
+
+      // Post-mutation read must start a second GET /api/pages instead of joining the pre-mutation read.
+      const postCall = fetchWorkspacePageList();
+      expect(router.getListGets(), `${tc.name} post-mutation fetch`).toBe(2);
+
+      const beforeRows = [makeSummary(base)];
+      const afterRows = [makeSummary(base), makeSummary(createdPage)];
+      router.preList.resolve(jsonResponse({ pages: beforeRows, groups: [] }));
+      router.postList.resolve(jsonResponse({ pages: afterRows, groups: [] }));
+
+      await expect(preCall, `${tc.name} pre-mutation caller receives its own list`).resolves.toEqual({ status: "ok", pages: beforeRows });
+      await expect(postCall, `${tc.name} post-mutation caller receives fresh list`).resolves.toEqual({ status: "ok", pages: afterRows });
+    }
+  });
+
+  it("still detaches in-flight coalescing when a mutation request rejects (network failure or HTTP error) while leaving GET reads coalesced", async () => {
+    const base = makePage("p1", "Alpha", 1);
+
+    for (const mode of ["network-reject", "http-500"] as const) {
+      resetWorkspacePageListForTests();
+      resetDialogCaches();
+      resetWebIdentityForTests();
+      resetPersistentCacheForTests();
+      hookRuntime.reset();
+      createFakeBrowser("https://app.notefable.com/app?view=pages");
+      const router = installListRouter([base], (url, init) => {
+        if (url === "/api/pages/p1" && (!init?.method || init.method === "GET")) return jsonResponse({ page: base });
+        if (url === "/api/pages" && init?.method === "POST") {
+          if (mode === "network-reject") return Promise.reject(new TypeError("Connection reset"));
+          return jsonResponse({ error: "Server error" }, 500);
+        }
+        throw new Error(`unexpected ${init?.method} ${url}`);
+      });
+      const hook = hookRuntime.mount(() => useNotePages(true));
+      await settle();
+
+      const preCall = fetchWorkspacePageList();
+      // A read-only GET through pageRequest must NOT detach coalescing.
+      await hook.current.select("p1", "none");
+      const coalesced = fetchWorkspacePageList();
+      expect(router.getListGets(), `${mode} GET should not detach coalescing`).toBe(1);
+
+      // A failing/rejected mutation MUST detach coalescing because the server may still have applied it.
+      await hook.current.create();
+      const postCall = fetchWorkspacePageList();
+      expect(router.getListGets(), `${mode} rejected mutation must start a fresh fetch`).toBe(2);
+
+      const beforeRows = [makeSummary(base)];
+      const afterRows = [makeSummary(base), makeSummary(makePage("p-server", "Applied", 1))];
+      router.preList.resolve(jsonResponse({ pages: beforeRows, groups: [] }));
+      router.postList.resolve(jsonResponse({ pages: afterRows, groups: [] }));
+
+      await expect(preCall).resolves.toEqual({ status: "ok", pages: beforeRows });
+      await expect(coalesced).resolves.toEqual({ status: "ok", pages: beforeRows });
+      await expect(postCall).resolves.toEqual({ status: "ok", pages: afterRows });
+    }
   });
 });
