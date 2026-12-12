@@ -283,6 +283,14 @@ describe("workspace stylesheets under prefers-reduced-motion: reduce", () => {
     expect(missing, "Add these selectors to the reduced-motion block of motion.css (and its copy in base.css)").toEqual([]);
   });
 
+  it("cancels motion.css's transform transitions with transition: none !important", () => {
+    const motion = rulesOf("app/motion.css");
+    const missing = motion.transformTransitions
+      .filter(({ selector }) => !motion.reducedTransitionNone.has(withoutNotGuards(selector)))
+      .map(({ selector, line }) => `src/app/motion.css:${line} ${selector}`);
+    expect(missing, "Add these selectors to the `transition: none !important` rule in the reduced-motion block of motion.css (and its copy in base.css)").toEqual([]);
+  });
+
   it("covers the workspace utility pills, filter pills and create cards", () => {
     // .ws-create-card has no transition rule in motion.css (its transition lives in globals.css), so the generic check
     // above would not notice it dropping out of the transition list; pin it here.
