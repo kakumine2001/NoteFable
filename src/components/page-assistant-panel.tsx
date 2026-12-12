@@ -1417,7 +1417,11 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
           <div className="note-ai-tools">
             <AttachMenu className="relative" backToClose={phone} disabled={busy} onFilesChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }}
               onAttachPages={() => setPageDialogOpen(true)}
-              onGenerateImage={onGenerateImage ? () => { if (phone) onClose(); onGenerateImage(); } : undefined} />
+              onGenerateImage={onGenerateImage ? () => {
+                // スマホでは「＋」ごとパネルが消えるので、画像ダイアログの戻り先を AI ボタンにする。
+                if (phone) { fabElement?.focus({ preventScroll: true }); onClose(); }
+                onGenerateImage();
+              } : undefined} />
             {onModelChange && onReasoningChange && <ModelSelect value={model} reasoning={reasoning} onModelChange={onModelChange} onReasoningChange={onReasoningChange} />}
             {/* 「自動適用」：モデル選択の隣に置くコンパクトなスイッチ。色だけでなくつまみの位置で ON/OFF が一目で分かる。 */}
             {canAutoApply && (

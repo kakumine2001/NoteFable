@@ -252,6 +252,8 @@ export function ProjectHub({
   const [savingNotesProjectId, setSavingNotesProjectId] = useState<string | null>(null);
   const [knowledgeError, setKnowledgeError] = useState<{ projectId: string; message: string } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  // 「…」ボタン。メニューの行で編集・削除の画面を開くときは、行が消える前にここへフォーカスを戻す（開いた画面はここを戻り先として覚える）。
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const projectIdRef = useRef(project.id);
   const loadedDetailRef = useRef<ChatProjectDetail | null>(loadedDetail);
@@ -522,6 +524,7 @@ export function ProjectHub({
           </button>
           <div className="relative" ref={menuRef}>
             <button
+              ref={menuButtonRef}
               type="button"
               className="notion-icon-button project-hub-action-btn"
               aria-label={t("Actions for project {name}", { name: project.name })}
@@ -532,11 +535,11 @@ export function ProjectHub({
             </button>
             {menuOpen && (
               <div className="project-hub-popover" role="menu">
-                <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { setMenuOpen(false); setSheet("edit"); }}>
+                <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { menuButtonRef.current?.focus(); setMenuOpen(false); setSheet("edit"); }}>
                   <Pencil size={15} />{t("Edit project")}
                 </button>
                 <hr className="chat-menu-divider" />
-                <button type="button" role="menuitem" className="chat-menu-item is-danger" onClick={() => { setMenuOpen(false); setSheet("delete"); }}>
+                <button type="button" role="menuitem" className="chat-menu-item is-danger" onClick={() => { menuButtonRef.current?.focus(); setMenuOpen(false); setSheet("delete"); }}>
                   <Trash2 size={15} />{t("Delete project")}
                 </button>
               </div>
