@@ -2026,7 +2026,9 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 
-.notion-composer:focus-within {
+/* 枠が光るのは、入力欄で書いているときとキーボードで中のボタンへ移ったときだけ（:focus-visible は入力欄なら常に当たり、
+   ボタンはキーボード操作のときだけ当たる）。マウスやタップで「＋」などを押したとき、ダイアログを閉じて「＋」へ戻ったときは光らせない。 */
+.notion-composer:has(:focus-visible) {
   border-color: var(--nf-accent-line);
   box-shadow: 0 0 0 3px var(--nf-accent-soft), var(--nf-composer-shadow);
 }
