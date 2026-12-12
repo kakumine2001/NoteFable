@@ -1,5 +1,7 @@
 "use client";
 
+// ごみ箱と履歴の共用 CSS は、履歴の先読みに失敗してもほかの小窓を開けるよう先に読む。
+import "@/components/note-trash-history.css";
 import type { Block } from "@blocknote/core";
 import { LayoutGrid, RefreshCw, Upload } from "lucide-react";
 import dynamic from "next/dynamic";

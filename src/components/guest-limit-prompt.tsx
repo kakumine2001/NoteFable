@@ -3,7 +3,7 @@
 import { HardDrive, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AppIcon } from "@/components/app-icon";
-import { SignInButton } from "@/components/sign-in-dialog";
+import { SignInButton } from "@/components/sign-in-button";
 import { useI18n, useT } from "@/components/i18n-provider";
 import { useAccount } from "@/lib/account-store";
 import { goToBilling, loadPlan } from "@/lib/billing-client";

@@ -3,7 +3,6 @@
 import { Loader2, MessageSquareText, Paperclip, Search, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import "@/components/search-dialog.css";
 import { findTermRanges } from "@/lib/search-fold";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { runProgressiveSearch } from "@/lib/progressive-search";
@@ -14,6 +13,10 @@ import { msg } from "@/lib/i18n/translate";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { creatablePageKinds, isCanvasKind, PAGE_KIND_LABELS, PAGE_KIND_SECTION_LABELS, pageKindFeatures, pageKindOf, type PageKind } from "@/lib/page-kinds";
+
+// 検索の小窓の本体。開いたときに遅延読み込みする（lazy-dialogs.ts）。Ctrl/Cmd+K の受付・開閉の殻・search-dialog.css は
+// 最初の読み込みに残す search-launcher.tsx にある（判定そのものは src/lib/search-shortcut.ts）。
+export { isSearchShortcut } from "@/lib/search-shortcut";
 
 type Result = NoteSearchResult | ChatSearchResult;
 // key は「どの検索条件の結果か」。data が null なら、その条件の検索に失敗した。
@@ -69,43 +72,6 @@ function formatDate(value: string, tag: string) {
   return date.toLocaleDateString(tag, sameYear ? { month: "short", day: "numeric" } : { year: "numeric", month: "short", day: "numeric" });
 }
 
-// BlockNote のエディター（と、その上に出る小窓）の中かどうか。ProseMirror は contenteditable なので isContentEditable でも拾える。
-function inEditor(target: EventTarget | null) {
-  const element = target as Partial<HTMLElement> | null;
-  if (!element) return false;
-  return element.isContentEditable === true || (typeof element.closest === "function" && !!element.closest(".bn-container, .bn-editor, .ProseMirror, [contenteditable='true'], [contenteditable='']"));
-}
-
-type ShortcutEvent = Pick<globalThis.KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey" | "repeat" | "defaultPrevented"> & { isComposing?: boolean; target: EventTarget | null };
-
-// Ctrl/Cmd+K で検索を開くか。エディターの中では開かない（BlockNote は Ctrl/Cmd+K をリンクの挿入に使い、ここで奪うとリンクが付けられなくなる）。
-// 普通の入力欄（チャットの入力欄やタイトル）では開く。
-export function isSearchShortcut(event: ShortcutEvent) {
-  if (event.defaultPrevented || event.repeat || event.isComposing) return false;
-  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "k") return false;
-  return !inEditor(event.target);
-}
-
-export function useSearchShortcut(onOpen: () => void) {
-  const onOpenRef = useRef(onOpen);
-  useEffect(() => {
-    onOpenRef.current = onOpen;
-  }, [onOpen]);
-
-  useEffect(() => {
-    function onKeyDown(event: globalThis.KeyboardEvent) {
-      if (!isSearchShortcut(event)) return;
-      // 確認ダイアログなど、画面全体を覆う小窓が開いている間は開かない。
-      if (document.querySelector("dialog[open]")) return;
-      // ブラウザの「検索バーへ移動」（Ctrl+K）を止めて、アプリの検索を開く。
-      event.preventDefault();
-      onOpenRef.current();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
-}
-
 function ResultRow({ id, index, result, terms, projectName, active, onHover, onSelect }: {
   id: string; index: number; result: Result; terms: string[]; projectName?: string; active: boolean; onHover: (index: number) => void; onSelect: (result: Result) => void;
 }) {
@@ -138,9 +104,9 @@ function ResultRow({ id, index, result, terms, projectName, active, onHover, onS
   );
 }
 
-function SearchPanel({ view, projects, currentProjectId, onClose, onOpenChat, onOpenNote }: Omit<SearchDialogProps, "open">) {
+function SearchPanel({ initialQuery = "", view, projects, currentProjectId, onClose, onOpenChat, onOpenNote }: Omit<SearchDialogProps, "open">) {
   const { t, dir } = useI18n();
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState(initialQuery);
   const [scope, setScope] = useState<SearchScope>("all");
   // Chats タブの絞り込み。"" はすべてのプロジェクト。
   const [projectChoice, setProjectChoice] = useState("");
@@ -410,6 +376,7 @@ function SearchPanel({ view, projects, currentProjectId, onClose, onOpenChat, on
 }
 
 export type SearchDialogProps = {
+  initialQuery?: string;
   open: boolean;
   onClose: () => void;
   // いま開いている画面。同じ種類の結果（chat なら Chats、pages なら Notes）を先に並べる。
@@ -423,9 +390,9 @@ export type SearchDialogProps = {
 };
 
 // Chats と Notes をまとめて探す小窓（Ctrl/Cmd+K）。スマホ（640px 未満）では全画面のシートになり、端末の「戻る」で閉じる。
-// 開いている間だけ中身を載せるので、開くたびに入力・タブ・結果は空に戻る。
-export function SearchDialog({ open, onClose, view, projects, currentProjectId, onOpenChat, onOpenNote }: SearchDialogProps) {
-  useBackToClose(open, onClose);
-  if (!open || typeof document === "undefined") return null;
-  return createPortal(<SearchPanel view={view} projects={projects} currentProjectId={currentProjectId} onClose={onClose} onOpenChat={onOpenChat} onOpenNote={onOpenNote} />, document.body);
+// 開いている間だけ載る（search-launcher.tsx の SearchDialog が open の間だけ描く）ので、開くたびに入力・タブ・結果は空に戻る。
+export function SearchDialogBody({ initialQuery, onClose, view, projects, currentProjectId, onOpenChat, onOpenNote }: Omit<SearchDialogProps, "open">) {
+  useBackToClose(true, onClose);
+  if (typeof document === "undefined") return null;
+  return createPortal(<SearchPanel initialQuery={initialQuery} view={view} projects={projects} currentProjectId={currentProjectId} onClose={onClose} onOpenChat={onOpenChat} onOpenNote={onOpenNote} />, document.body);
 }
