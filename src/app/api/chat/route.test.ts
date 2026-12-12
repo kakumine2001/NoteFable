@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  // この送信で作られ、取り消されずに残った会話の行（トランザクションの中で作った行は、その中で失敗すると消える）。
+  storedSessions: [] as Record<string, unknown>[],
+  createSession: vi.fn<(args: { data: Record<string, unknown> }) => Promise<object>>(),
+  // 会話を消す書き込み。どの送信もこれを呼ばない。
+  deleteSession: vi.fn(),
+  deleteManySession: vi.fn(),
+  prepareAttachments: vi.fn<(...args: unknown[]) => Promise<object[]>>(async () => []),
   findSession: vi.fn(),
   findNote: vi.fn(),
   loadProjectContext: vi.fn(),
@@ -27,6 +34,10 @@ const mocks = vi.hoisted(() => ({
 
 const defaultSession = { id: "session", title: "Existing chat" };
 mocks.findSession.mockResolvedValue(defaultSession);
+mocks.createSession.mockImplementation(async ({ data }) => {
+  mocks.storedSessions.push({ id: "session", ...data });
+  return { id: "session", title: "Test" };
+});
 mocks.findStop.mockResolvedValue({ stopRequestedAt: null });
 mocks.findMessage.mockResolvedValue(null);
 
@@ -44,14 +55,16 @@ vi.mock("@/lib/files", () => ({
   AttachmentValidationError: class extends Error {},
   buildAttachmentPrompt: () => "",
   isImageFile: () => false,
-  prepareAttachments: async () => [],
+  prepareAttachments: mocks.prepareAttachments,
   validateAttachmentFiles: () => {},
   validateMultipartRequestSize: () => {},
 }));
 vi.mock("@/lib/chat-history", async (importOriginal) => ({ ...await importOriginal<object>(), buildHistoryInput: async () => [] }));
 vi.mock("@/lib/prisma", () => { const prisma: Record<string, unknown> = {
   session: {
-    create: async () => ({ id: "session", title: "Test" }),
+    create: mocks.createSession,
+    delete: mocks.deleteSession,
+    deleteMany: mocks.deleteManySession,
     update: mocks.updateSession,
     updateMany: mocks.updateManySession,
     findFirst: mocks.findSession,
@@ -67,13 +80,23 @@ vi.mock("@/lib/prisma", () => { const prisma: Record<string, unknown> = {
   notePage: { findFirst: mocks.findNote },
   noteProposal: { updateMany: mocks.attachProposals },
 };
-prisma.$transaction = async (fn: (tx: unknown) => unknown) => fn(prisma);
+// 中で例外が出たら、その中で作った会話の行を取り消す（本物のトランザクションと同じく、何も残らない）。
+prisma.$transaction = async (fn: (tx: unknown) => unknown) => {
+  const before = mocks.storedSessions.length;
+  try {
+    return await fn(prisma);
+  } catch (error) {
+    mocks.storedSessions.splice(before);
+    throw error;
+  }
+};
 return { prisma, databaseSchema: "notefable" }; });
 
 import { POST, maxDuration } from "./route";
 import { ANSWER_DEADLINE_MS, DRAIN_CUTOFF_MS, SAVE_RESERVE_MS, STOP_DRAIN_GRACE_MS } from "@/lib/chat-tools";
 import { INVALID_TOOL_RESPONSE_MESSAGE } from "@/lib/tool-markup-guard";
 import { UPSTREAM_ERROR_SENTENCES, UPSTREAM_RETRY } from "@/lib/upstream-fetch";
+import { StorageLimitError } from "@/lib/usage-plans";
 
 // 送り直しの待ち時間はテストでは 0 にする。
 const retryDefaults = { backoffMs: [...UPSTREAM_RETRY.backoffMs], roundBackoffMs: UPSTREAM_RETRY.roundBackoffMs };
@@ -234,6 +257,132 @@ describe("DeepSeek chat response boundary", () => {
     [{ type: "response.output_item.added", item: { type: "function_call" } }],
   ])("reports an unsuccessful stream without a successful empty message: %j", async (...events) => {
     expect(await send(events)).toContain("Request failed:");
+  });
+});
+
+describe("a new chat is created only together with its first message", () => {
+  const ticket = { buckets: [{ key: "user:user", kind: "chat", day: "2026-01-01" }] };
+  const sse = (events: unknown[]) => new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
+  const storageFull = () => new StorageLimitError("Your storage is full.", "guest", 100, 100);
+  const processingFailed = "Unable to process an attachment. Please check that the file can be opened and try again.";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("fetch", mocks.fetch);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.storedSessions.length = 0;
+    mocks.createMessage.mockResolvedValue({ id: "message" });
+  });
+  afterEach(() => {
+    mocks.prepareAttachments.mockReset().mockResolvedValue([]);
+    mocks.findNote.mockReset();
+  });
+
+  // 画像を 1 枚付けた送信。sessionId を渡すと既存の会話への送信になる。
+  function post(fields: Record<string, string> = {}) {
+    const form = new FormData();
+    form.set("message", "この写真を説明して");
+    form.set("model", "gpt-6-luna");
+    form.set("webSearch", "off");
+    form.append("files", new File([new Uint8Array([1, 2, 3])], "photo.png", { type: "image/png" }));
+    for (const [key, value] of Object.entries(fields)) form.set(key, value);
+    return POST(new Request("http://localhost/api/chat", { method: "POST", body: form }));
+  }
+
+  it("leaves no chat behind when a new chat's image does not fit in the storage (413)", async () => {
+    mocks.prepareAttachments.mockRejectedValueOnce(storageFull());
+    const response = await post();
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({ error: "Your storage is full.", code: "storage_limit", tier: "guest", used: 100, limit: 100 });
+    expect(response.headers.get("X-Session-Id")).toBeNull();
+    expect(mocks.refundUsage).toHaveBeenCalledWith(ticket);
+    expect(mocks.storedSessions).toEqual([]);
+    expect(mocks.createMessage).not.toHaveBeenCalled();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("leaves no chat behind when a new chat's attachment cannot be processed (400)", async () => {
+    mocks.prepareAttachments.mockRejectedValueOnce(new Error("broken file"));
+    const response = await post();
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: processingFailed });
+    expect(response.headers.get("X-Session-Id")).toBeNull();
+    expect(mocks.refundUsage).toHaveBeenCalledWith(ticket);
+    expect(mocks.storedSessions).toEqual([]);
+    expect(mocks.createMessage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the message cannot be saved", () => mocks.createMessage.mockRejectedValueOnce(new Error("db down"))],
+    ["the chat row cannot be locked", () => mocks.queryRaw.mockRejectedValueOnce(new Error("db down"))],
+  ])("leaves no chat behind when %s after the attachments are ready", async (_, fail) => {
+    fail();
+    await expect(post()).rejects.toThrow("db down");
+    expect(mocks.refundUsage).toHaveBeenCalledWith(ticket);
+    expect(mocks.storedSessions).toEqual([]);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the image does not fit in the storage", storageFull, 413],
+    ["the attachment cannot be processed", () => new Error("broken file"), 400],
+  ])("keeps an existing chat exactly as it was when %s", async (_, error, status) => {
+    mocks.prepareAttachments.mockRejectedValueOnce(error());
+    const response = await post({ sessionId: "session" });
+    expect(response.status).toBe(status);
+    expect(mocks.findSession).toHaveBeenCalledWith({ where: { id: "session", userId: "user" } });
+    expect(mocks.refundUsage).toHaveBeenCalledWith(ticket);
+    for (const write of [mocks.createSession, mocks.updateSession, mocks.updateManySession, mocks.deleteSession, mocks.deleteManySession, mocks.createMessage]) {
+      expect(write).not.toHaveBeenCalled();
+    }
+  });
+
+  it("never removes an existing chat when its message cannot be saved", async () => {
+    mocks.createMessage.mockRejectedValueOnce(new Error("db down"));
+    await expect(post({ sessionId: "session" })).rejects.toThrow("db down");
+    expect(mocks.refundUsage).toHaveBeenCalledWith(ticket);
+    expect(mocks.createSession).not.toHaveBeenCalled();
+    expect(mocks.deleteSession).not.toHaveBeenCalled();
+    expect(mocks.deleteManySession).not.toHaveBeenCalled();
+  });
+
+  it("creates a new chat with its first message, stores the attachment and names the chat in X-Session-Id", async () => {
+    mocks.prepareAttachments.mockResolvedValueOnce([
+      { filename: "photo.png", mimeType: "image/png", size: 3, extractedText: null, imageStoragePath: "chat/user/photo.png", imageInputDataUrl: "data:image/png;base64,AQID", imageInputBytes: 3 },
+    ]);
+    mocks.fetch.mockResolvedValueOnce(sse([{ type: "response.output_text.delta", delta: "猫の写真です" }, { type: "response.completed" }]));
+    const response = await post();
+    expect(response.status).toBe(200);
+    expect(response.headers.get("X-Session-Id")).toBe("session");
+    await response.text();
+    expect(mocks.createSession).toHaveBeenCalledTimes(1);
+    expect(mocks.createSession).toHaveBeenCalledWith({ data: { userId: "user", title: "この写真を説明して" } });
+    expect(mocks.storedSessions).toEqual([{ id: "session", userId: "user", title: "この写真を説明して" }]);
+    const [prompt, answer] = mocks.createMessage.mock.calls.map(([arg]) => arg.data);
+    expect(prompt).toMatchObject({
+      sessionId: "session",
+      role: "USER",
+      content: "この写真を説明して",
+      parentId: "root",
+      attachments: { create: [{ filename: "photo.png", mimeType: "image/png", size: 3, extractedText: null, imageStoragePath: "chat/user/photo.png" }] },
+    });
+    expect(answer).toMatchObject({ sessionId: "session", role: "ASSISTANT", content: "猫の写真です", parentId: "message" });
+    // 会話の行を作ってから発言を保存する（順序は今までと同じ）。
+    expect(mocks.createSession.mock.invocationCallOrder[0]).toBeLessThan(mocks.createMessage.mock.invocationCallOrder[0]);
+    const body = JSON.parse(mocks.fetch.mock.calls[0][1].body);
+    expect(JSON.stringify(body.input)).toContain("data:image/png;base64,AQID");
+    expect(mocks.refundUsage).not.toHaveBeenCalled();
+  });
+
+  it("ties a new chat started from a page's AI panel to that page", async () => {
+    mocks.findNote.mockResolvedValue({ id: "page1", title: "Biology", kind: "note", projectId: null });
+    mocks.fetch.mockResolvedValueOnce(sse([{ type: "response.output_text.delta", delta: "回答" }, { type: "response.completed" }]));
+    const response = await post({ noteId: "page1" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("X-Session-Id")).toBe("session");
+    await response.text();
+    expect(mocks.createSession).toHaveBeenCalledWith({ data: { userId: "user", title: "この写真を説明して", noteId: "page1" } });
+    expect(mocks.storedSessions).toEqual([{ id: "session", userId: "user", title: "この写真を説明して", noteId: "page1" }]);
   });
 });
 

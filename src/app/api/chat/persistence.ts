@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { attachProposals } from "@/lib/page-ai/proposals";
 import { isFailureInfo, type FailureInfo } from "@/lib/failure-text";
@@ -184,19 +185,7 @@ export type StoredTurnAttachment = {
   imageStoragePath?: string | null;
 };
 
-// 通常の送信：表示中の枝の末尾に続ける。この発言はこのあと currentUserContent として渡す。
-// 末尾を読んで発言を足す間、会話の行を押さえる（同時に送った 2 つの発言が同じ親の下に並んで「別の版」にならないように）。
-export async function appendUserTurn({
-  sessionId,
-  message,
-  model,
-  reasoning,
-  attachments,
-  pageIds,
-  selectionPageId,
-  selectionIds,
-}: {
-  sessionId: string;
+type UserTurn = {
   message: string;
   model: string;
   reasoning: ReasoningEffort;
@@ -204,37 +193,65 @@ export async function appendUserTurn({
   pageIds: readonly string[];
   selectionPageId: string;
   selectionIds: readonly string[];
-}) {
-  return prisma.$transaction(async (tx) => {
-    await lockSession(tx, sessionId);
-    return tx.message.create({
-      data: {
-        sessionId,
-        role: "USER",
-        content: message,
-        model,
-        reasoningEffort: toDbReasoning(reasoning),
-        parentId: await loadActiveLeafId(sessionId, tx),
-        attachments: {
-          create: attachments.map((attachment) => ({
-            filename: attachment.filename,
-            mimeType: attachment.mimeType,
-            size: attachment.size,
-            extractedText: attachment.extractedText,
-            imageStoragePath: attachment.imageStoragePath,
+};
+
+// 通常の送信：表示中の枝の末尾に続ける。この発言はこのあと currentUserContent として渡す。
+// 末尾を読んで発言を足す間、会話の行を押さえる（同時に送った 2 つの発言が同じ親の下に並んで「別の版」にならないように）。
+async function createUserTurn(
+  tx: Prisma.TransactionClient,
+  sessionId: string,
+  { message, model, reasoning, attachments, pageIds, selectionPageId, selectionIds }: UserTurn,
+) {
+  await lockSession(tx, sessionId);
+  return tx.message.create({
+    data: {
+      sessionId,
+      role: "USER",
+      content: message,
+      model,
+      reasoningEffort: toDbReasoning(reasoning),
+      parentId: await loadActiveLeafId(sessionId, tx),
+      attachments: {
+        create: attachments.map((attachment) => ({
+          filename: attachment.filename,
+          mimeType: attachment.mimeType,
+          size: attachment.size,
+          extractedText: attachment.extractedText,
+          imageStoragePath: attachment.imageStoragePath,
+        })),
+      },
+      ...(pageIds.length ? {
+        notes: {
+          create: pageIds.map((attachedNoteId, position) => ({
+            noteId: attachedNoteId,
+            position,
+            ...(selectionPageId === attachedNoteId && selectionIds.length ? { selectionIds: JSON.stringify(selectionIds) } : {}),
           })),
         },
-        ...(pageIds.length ? {
-          notes: {
-            create: pageIds.map((attachedNoteId, position) => ({
-              noteId: attachedNoteId,
-              position,
-              ...(selectionPageId === attachedNoteId && selectionIds.length ? { selectionIds: JSON.stringify(selectionIds) } : {}),
-            })),
-          },
-        } : {}),
+      } : {}),
+    },
+  });
+}
+
+// 既存の会話への送信。
+export async function appendUserTurn({ sessionId, ...turn }: UserTurn & { sessionId: string }) {
+  return prisma.$transaction((tx) => createUserTurn(tx, sessionId, turn));
+}
+
+// 新規チャットの送信：会話の行と最初の発言を 1 つのトランザクションで作る（行も発言も今までと同じ中身と順序）。
+// 呼ぶのは添付の準備が済んだあとなので、それまでに断った送信には会話ができず、ここで失敗すれば会話の行も一緒に取り消される。
+// 断られた発言をタイトルにした、発言のない会話が一覧に残らない。会話を消す処理は持たないので、前からある会話を消すこともない。
+export async function startChatWithUserTurn({ userId, title, noteId, ...turn }: UserTurn & { userId: string; title: string; noteId: string | null }) {
+  return prisma.$transaction(async (tx) => {
+    const session = await tx.session.create({
+      data: {
+        userId,
+        title,
+        ...(noteId ? { noteId } : {}),
       },
     });
+    const userMessage = await createUserTurn(tx, session.id, turn);
+    return { session, userMessage };
   });
 }
 

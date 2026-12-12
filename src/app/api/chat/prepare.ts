@@ -45,6 +45,7 @@ import {
   CHAT_ATTACHMENT_SELECT,
   loadFailures,
   prepareRerunTurn,
+  startChatWithUserTurn,
 } from "./persistence";
 
 export type ChatNoteRef = {
@@ -249,37 +250,32 @@ export async function prepareChatTurn(
   const usageTicket = usage.ticket;
   usageRef.ticket = usageTicket;
 
-  // sessionId があれば所有者一致の既存セッションを探し、なければ今回の送信で新規作成する。
+  // sessionId があれば所有者一致の既存セッションを探す。
   // ノートの中からの送信（noteId あり）は、そのノートで始めた会話だけを続けられる。
   // ノートで始めた会話は Chats の一覧にも出るので、Chats からの送信（noteId なし）は自分のどの会話も続けられる。
-  const session = sessionId
+  // 新規チャットの会話はここでは作らず、添付の準備のあとで最初の発言と一緒に作る（途中で断った送信に空の会話を残さない）。
+  const existingSession = sessionId
     ? await prisma.session.findFirst({
         where: { id: sessionId, userId: user.id, ...(note ? { noteId: note.id } : {}) },
       })
-    : await prisma.session.create({
-        data: {
-          userId: user.id,
-          title: makeTitle(message),
-          ...(note ? { noteId: note.id } : {}),
-        },
-      });
+    : null;
 
-  if (!session) {
+  if (sessionId && !existingSession) {
     await refundUsage(usageTicket);
     return { response: NextResponse.json({ error: msg("Session not found.") }, { status: 404 }) };
   }
 
   // ノートで始めた会話を Chats で続けるときも、どのノートの話かをモデルに伝える。ゴミ箱のノート・消えたノートなら普通のチャットとして続ける。
-  const contextNote = note ?? (session.noteId
-    ? await prisma.notePage.findFirst({ where: { id: session.noteId, userId: user.id, deletedAt: null }, select: { id: true, title: true, kind: true, projectId: true } })
+  const contextNote = note ?? (existingSession?.noteId
+    ? await prisma.notePage.findFirst({ where: { id: existingSession.noteId, userId: user.id, deletedAt: null }, select: { id: true, title: true, kind: true, projectId: true } })
     : null);
 
   // プロジェクトの会話なら、共通指示と参照ノートを毎回読み直して渡す（ノートの編集は次の送信から反映される）。
   // 読み込みに失敗してもチャット自体は止めず、文脈なしで続ける。ノートの中からの送信にはプロジェクトの文脈を足さない。
   let projectContext: ProjectContext | null = null;
-  if (session.projectId && !note) {
+  if (existingSession?.projectId && !note) {
     try {
-      projectContext = await loadProjectContext(user.id, session.projectId);
+      projectContext = await loadProjectContext(user.id, existingSession.projectId);
     } catch (error) {
       logHarness("chat.project_context_unavailable", safeErrorFields(error), "error");
     }
@@ -308,7 +304,7 @@ export async function prepareChatTurn(
     : undefined;
   let attachments: Awaited<ReturnType<typeof prepareAttachments>>;
   try {
-    // 画像は持ち主の容量に数えて保存する（入らなければ 413、この送信は数えない）。
+    // 画像は持ち主の容量に数えて保存する（入らなければ 413、この送信は数えない）。新規チャットの会話はまだ作っていない。
     attachments = await prepareAttachments(files, inlineImageBudget, user);
   } catch (error) {
     await refundUsage(usageTicket);
@@ -319,13 +315,30 @@ export async function prepareChatTurn(
   const attachmentPrompt = buildAttachmentPrompt(attachments);
 
   // ユーザー発言は上流 API 呼び出し前に保存する。
+  let session: NonNullable<typeof existingSession>;
   let userMessage: { id: string };
   // 再生成で置き換えられる回答と、その先に続いていた発言。新しい回答を保存するときに隠す（それまでは表示のまま残し、
   // 途中で処理が落ちても元の会話が消えたように見えないようにする）。履歴とノートの文脈からは、ここで外す。
   let replacedIds: string[] = [];
   // 分割表示で送った選区 ID を、編集・再生成のときも元の発言の MessageNote から引き継ぐ。
   let rerunSelection: { pageId: string; ids: string[] } | null = null;
-  if (rerun) {
+  if (!existingSession) {
+    // 新規チャット：会話の行と最初の発言を 1 つのトランザクションで作る。保存に失敗すれば会話も残らない。
+    // （編集・再生成は sessionId が要るので、ここには来ない。）
+    ({ session, userMessage } = await startChatWithUserTurn({
+      userId: user.id,
+      title: makeTitle(message),
+      noteId: note?.id ?? null,
+      message,
+      model,
+      reasoning,
+      attachments,
+      pageIds,
+      selectionPageId,
+      selectionIds,
+    }));
+  } else if (rerun) {
+    session = existingSession;
     const prepared = await prepareRerunTurn({
       sessionId: session.id,
       userId: user.id,
@@ -348,6 +361,7 @@ export async function prepareChatTurn(
     replacedIds = prepared.replaced;
     rerunSelection = prepared.selection;
   } else {
+    session = existingSession;
     userMessage = await appendUserTurn({
       sessionId: session.id,
       message,
