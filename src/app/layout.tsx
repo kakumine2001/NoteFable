@@ -42,7 +42,8 @@ export default function RootLayout({
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`} suppressHydrationWarning>
       <head>
         {/* 使うときに取りに行くコード（チャンク）のダウンロード失敗をやり直す仕組み（chunk-retry.ts）。ここに書くものの先頭に置く。
-            React は CSS と最初の async のチャンクを <head> の先頭にまとめるので、HTML ではそれらより後ろになる（使うときに取りに行く分には間に合う）。 */}
+            React は CSS と最初の async のチャンクを <head> の先頭にまとめるので、HTML ではそれらより後ろになり、前の CSS が読み終わってから動く
+            （最初の読み込み中の失敗は拾えないことがあるが、使うときに取りに行く分には間に合う）。 */}
         <script dangerouslySetInnerHTML={{ __html: CHUNK_RETRY_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
