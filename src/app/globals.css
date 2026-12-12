@@ -549,6 +549,15 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 @media (prefers-reduced-motion: reduce) {
   .notes-block-editor .bn-block-content .bn-toggle-button { transition: none !important; }
 }
+/* BlockNote 本体の CSS はブロックの余白（入れ子の変更）・文字の大きさ（見出しの段の変更）・リストの印・入れ子の縦線を
+   0.2 秒かけて動かし、動きを減らす設定でも止めないので、ここで止める（BlockNote の CSS は後から読まれるので !important）。
+   ドラッグ中のブロックが薄くなるフェード（下の data-block-dragging）は動きではないので残す。 */
+@media (prefers-reduced-motion: reduce) {
+  .notes-block-editor .bn-block-outer:not([data-block-dragging="true"]),
+  .notes-block-editor .bn-block-content,
+  .notes-block-editor .bn-block-content::before,
+  .notes-block-editor .bn-block-group .bn-block-group > .bn-block-outer::before { transition: none !important; }
+}
 .notes-block-editor .bn-block-content .bn-toggle-button:hover { background: var(--notes-hover); }
 /* 見出しのトグルは、1 行目の高さ（見出しの文字の大きさ × 行の高さ 1.3）の中央に三角を置く。 */
 .notes-block-editor .bn-block-content[data-content-type="heading"] .bn-toggle-button { margin-top: calc((1.3em - 24px) / 2); }

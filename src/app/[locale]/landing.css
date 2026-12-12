@@ -325,3 +325,24 @@ a.tl-brand { min-height: 44px; }
 [dir="rtl"] .tl-live .is-on .tl-card-note li,
 [dir="rtl"] .tl-live .is-on .tl-note-own { animation-name: tl-write-rtl; }
 :lang(ar) :is(.tl-brand, .tl-step, .tl-copy h3, .tl-card h4, .tl-proposal-op, .tl-facts h3, .tl-finale h2) { letter-spacing: 0; }
+
+/* 動きを減らす設定: 上の一括指定はアニメーションとトランジションしか止めないので、ホバーの浮き上がり・拡大・矢印の移動も止める。
+   RTL の矢印は左右反転（scaleX(-1)）だけ残す。トランジションは上の一括指定でも止まるが、ガードのテストが確かめられるよう名指しで止める。 */
+@media (prefers-reduced-motion: reduce) {
+  .tl-composer:hover,
+  .tl-composer:hover .tl-composer-send,
+  .tl-card:hover,
+  .tl-finale-cta:hover,
+  .tl-nav-cta:hover svg,
+  .tl-finale-cta:hover svg { transform: none !important; }
+  [dir="rtl"] .tl-nav-cta:hover svg,
+  [dir="rtl"] .tl-finale-cta:hover svg { transform: scaleX(-1) !important; }
+  .tl-composer,
+  .tl-composer-send,
+  .tl-card,
+  .tl-finale-cta,
+  .tl-finale-cta svg,
+  .tl-nav-cta svg,
+  .tl-node::after,
+  .tl-live .tl-card { transition: none !important; }
+}

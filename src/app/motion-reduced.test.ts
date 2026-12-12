@@ -22,18 +22,22 @@ const WORKSPACE_STYLESHEETS = [
   "components/slides/slides.css",
   "components/whiteboard/whiteboard.css",
 ];
-// Stylesheets the workspace routes never load (the landing page only).
+// Stylesheets the workspace routes never load (the landing page only). They are checked the same way: the other
+// non-workspace routes (legal pages, Not Found, errors) load only base.css, which is in the list above.
 const NON_WORKSPACE_STYLESHEETS = ["app/[locale]/landing.css"];
+const AUDITED_STYLESHEETS = [...WORKSPACE_STYLESHEETS, ...NON_WORKSPACE_STYLESHEETS];
 
 // The individual transform properties count as transforms too.
 const TRANSFORM_PROPS = ["transform", "scale", "translate", "rotate"] as const;
 const TRANSFORM_TRANSITION_PROPS = new Set(["transform", "scale", "translate", "rotate", "all"]);
 const TIMING_KEYWORDS = new Set(["ease", "ease-in", "ease-out", "ease-in-out", "linear", "step-start", "step-end"]);
 const STATE_PSEUDO = /:(active|hover|focus|focus-visible|focus-within)(?![\w-])/;
-// A reset may keep a transform that only centres the element (translate(-50%, -50%), translateY(-50%)):
-// that is layout, not motion. Anything that scales, rotates or shifts by any other amount is not a reset.
+// A reset may keep a transform that only centres the element (translate(-50%, -50%), translateY(-50%)) or mirrors it
+// for right-to-left text (scaleX(-1)): that is layout, not motion. Anything that scales, rotates or shifts by any other
+// amount is not a reset.
 const CENTER_OFFSET = String.raw`\s*(?:0|0%|-?50%)\s*`;
-const CENTERING_ONLY = new RegExp(String.raw`^(?:\s*translate[XY]?\(${CENTER_OFFSET}(?:,${CENTER_OFFSET})?\))+\s*$`);
+const STATIC_TRANSFORM = String.raw`(?:translate[XY]?\(${CENTER_OFFSET}(?:,${CENTER_OFFSET})?\)|scaleX\(\s*-1\s*\))`;
+const STATIC_ONLY = new RegExp(String.raw`^(?:\s*${STATIC_TRANSFORM})+\s*$`);
 // transition-duration this short counts as no transition (the 0.01ms trick keeps transitionend firing).
 const NO_DURATION = /^\s*(0|0s|0ms|0\.01ms)(\s*,\s*(0|0s|0ms|0\.01ms))*\s*$/;
 
@@ -134,7 +138,7 @@ type MotionRules = {
   // Per transform property, the selectors the reduced-motion block resets with `<prop>: none !important`.
   reducedTransformNone: Map<string, Set<string>>;
   // Per transform property and selector, the offsets of reduced-motion resets that remove the motion
-  // (`none !important`, or a centring-only translate with !important).
+  // (`none !important`, or a centring / mirroring-only transform with !important).
   reducedTransformReset: Map<string, Map<string, number[]>>;
   reducedTransitionNone: Set<string>;
   // Selector -> offsets of reduced-motion rules that stop its transitions (`transition: none !important`,
@@ -178,7 +182,7 @@ function collect(cssText: string): MotionRules {
         if (value.value === "none") {
           for (const s of selectors) result.reducedTransformNone.get(prop)!.add(s);
         }
-        if (value.value === "none" || CENTERING_ONLY.test(value.value)) {
+        if (value.value === "none" || STATIC_ONLY.test(value.value)) {
           for (const s of selectors) addOffset(result.reducedTransformReset.get(prop)!, s, offset);
         }
       }
@@ -213,15 +217,32 @@ function resetAfter(resets: Map<string, number[]>, selector: string, offset: num
   return [selector, withoutNotGuards(selector)].some((s) => (resets.get(s) ?? []).some((resetOffset) => resetOffset > offset));
 }
 
-const STYLESHEETS = WORKSPACE_STYLESHEETS.map((file) => ({
+const STYLESHEETS = AUDITED_STYLESHEETS.map((file) => ({
   file,
   rules: collect(readFileSync(path.join(SRC_DIR, file), "utf8")),
 }));
 const rulesOf = (file: string) => STYLESHEETS.find((sheet) => sheet.file === file)!.rules;
 
-describe("workspace stylesheets under prefers-reduced-motion: reduce", () => {
+// Selector -> property -> value of the !important declarations in plain `@media (prefers-reduced-motion: reduce)` blocks.
+function reducedImportantDecls(file: string): Map<string, Map<string, string>> {
+  const out = new Map<string, Map<string, string>>();
+  postcss.parse(readFileSync(path.join(SRC_DIR, file), "utf8")).walkRules((rule) => {
+    if (reducedMotionContext(rule) !== "reduce-only") return;
+    rule.walkDecls((decl) => {
+      if (!decl.important) return;
+      for (const s of splitSelectors(rule.selector)) {
+        const decls = out.get(s) ?? new Map<string, string>();
+        decls.set(decl.prop, decl.value.trim());
+        out.set(s, decls);
+      }
+    });
+  });
+  return out;
+}
+
+describe("our stylesheets under prefers-reduced-motion: reduce", () => {
   it("audits every stylesheet in src (new ones must be classified here)", () => {
-    expect([...listCssFiles(SRC_DIR)].sort()).toEqual([...WORKSPACE_STYLESHEETS, ...NON_WORKSPACE_STYLESHEETS].sort());
+    expect([...listCssFiles(SRC_DIR)].sort()).toEqual([...AUDITED_STYLESHEETS].sort());
   });
 
   it("finds the press transforms and transform transitions it guards", () => {
@@ -255,6 +276,22 @@ describe("workspace stylesheets under prefers-reduced-motion: reduce", () => {
       expect.arrayContaining([".ws-circle-btn", ".sidebar-footer-cta", ".nf-starters button", ".ws-create-icon", ".ws-create-plus"]),
     );
     expect(rulesOf("components/project-hub.css").pressOrHoverTransforms.map((r) => r.selector)).toContain(".project-color-swatch:hover");
+
+    const landing = rulesOf("app/[locale]/landing.css");
+    expect(landing.pressOrHoverTransforms.map((r) => r.selector)).toEqual(
+      expect.arrayContaining([
+        ".tl-composer:hover",
+        ".tl-composer:hover .tl-composer-send",
+        ".tl-card:hover",
+        ".tl-finale-cta:hover",
+        ".tl-nav-cta:hover svg",
+        '[dir="rtl"] .tl-nav-cta:hover svg',
+        '[dir="rtl"] .tl-finale-cta:hover svg',
+      ]),
+    );
+    expect(landing.transformTransitions.map((r) => r.selector)).toEqual(
+      expect.arrayContaining([".tl-composer", ".tl-composer-send", ".tl-card", ".tl-finale-cta", ".tl-nav-cta svg", ".tl-node::after", ".tl-live .tl-card"]),
+    );
   });
 
   it("cancels every :active / :hover / :focus transform with !important after it, in the same file", () => {
@@ -289,6 +326,53 @@ describe("workspace stylesheets under prefers-reduced-motion: reduce", () => {
       .filter(({ selector }) => !motion.reducedTransitionNone.has(withoutNotGuards(selector)))
       .map(({ selector, line }) => `src/app/motion.css:${line} ${selector}`);
     expect(missing, "Add these selectors to the `transition: none !important` rule in the reduced-motion block of motion.css (and its copy in base.css)").toEqual([]);
+  });
+
+  it("keeps the right-to-left mirroring of the landing page arrows while stopping their hover shift", () => {
+    const decls = reducedImportantDecls("app/[locale]/landing.css");
+    for (const arrow of [".tl-nav-cta", ".tl-finale-cta"]) {
+      expect(decls.get(`${arrow}:hover svg`)?.get("transform"), arrow).toBe("none");
+      expect(decls.get(`[dir="rtl"] ${arrow}:hover svg`)?.get("transform"), arrow).toBe("scaleX(-1)");
+    }
+  });
+
+  it("stops the decorative motion of BlockNote and Excalidraw that the libraries leave running", () => {
+    // These come from the libraries' own CSS (node_modules), which the generic checks above do not read; pin our resets.
+    const globals = reducedImportantDecls("app/globals.css");
+    for (const selector of [
+      '.notes-block-editor .bn-block-outer:not([data-block-dragging="true"])',
+      ".notes-block-editor .bn-block-content",
+      ".notes-block-editor .bn-block-content::before",
+      ".notes-block-editor .bn-block-group .bn-block-group > .bn-block-outer::before",
+    ]) {
+      expect(globals.get(selector)?.get("transition"), selector).toBe("none");
+    }
+    const whiteboard = reducedImportantDecls("components/whiteboard/whiteboard.css");
+    for (const selector of [
+      ".excalidraw .Avatar:active",
+      ".excalidraw .library-unit:active .library-unit__adder",
+      ".excalidraw .viewport-status-frame__badge--clickable:active",
+      ".excalidraw .PasteChartDialog .PasteChartDialog__reshuffleBtn:active",
+      ".excalidraw .PasteChartDialog .ChartPreview:active",
+      ".excalidraw .UnlockPopup:active svg",
+      ".excalidraw .Modal__content",
+    ]) {
+      expect(whiteboard.get(selector)?.get("transform"), selector).toBe("none");
+    }
+    for (const selector of [
+      ".excalidraw .PasteChartDialog .PasteChartDialog__reshuffleBtn",
+      ".excalidraw .Switch::before",
+      ".excalidraw .top-picks-dnd.is-dnd-active .top-picks-dnd__pick",
+      ".excalidraw-top-picks-dnd-ghost__content",
+      ".excalidraw-top-picks-dnd-ghost--dropping",
+      ".reset-zoom-button-wrapper",
+    ]) {
+      expect(whiteboard.get(selector)?.get("transition-duration"), selector).toMatch(NO_DURATION);
+    }
+    for (const selector of [".excalidraw .library-unit__adder", ".excalidraw .ExcButton .ExcButton__statusIcon", ".excalidraw .top-picks-dnd__pick.is-dnd-duplicate"]) {
+      expect(whiteboard.get(selector)?.get("animation"), selector).toBe("none");
+    }
+    expect(whiteboard.get(".excalidraw .Modal__content")?.get("animation-name")).toBe("whiteboard-modal-fade-in");
   });
 
   it("covers the workspace utility pills, filter pills and create cards", () => {
