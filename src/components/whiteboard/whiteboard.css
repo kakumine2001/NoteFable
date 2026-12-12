@@ -809,8 +809,10 @@ button.whiteboard-mindmap-badge:hover { background: var(--notion-hover); color: 
   .excalidraw .PasteChartDialog .PasteChartDialog__reshuffleBtn,
   .excalidraw .Switch::before,
   .excalidraw .top-picks-dnd.is-dnd-active .top-picks-dnd__pick,
+  .excalidraw-top-picks-dnd-ghost,
   .excalidraw-top-picks-dnd-ghost__content,
   .excalidraw-top-picks-dnd-ghost--dropping,
+  .excalidraw .layer-ui__wrapper.animate,
   .reset-zoom-button-wrapper { transition-duration: 0.01ms !important; }
   /* 飾りの繰り返し・弾み: 図形ライブラリの「＋」の脈打ち、ボタンの成功アイコンの弾み。 */
   .excalidraw .library-unit__adder,

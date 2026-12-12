@@ -557,6 +557,9 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   .notes-block-editor .bn-block-content,
   .notes-block-editor .bn-block-content::before,
   .notes-block-editor .bn-block-group .bn-block-group > .bn-block-outer::before { transition: none !important; }
+  /* ドラッグ中のドロップ位置の線（ProseMirror）。エディタの外側の親に足されることがあるので範囲を絞らない。 */
+  .prosemirror-dropcursor-block,
+  .prosemirror-dropcursor-vertical { transition: none !important; }
 }
 .notes-block-editor .bn-block-content .bn-toggle-button:hover { background: var(--notes-hover); }
 /* 見出しのトグルは、1 行目の高さ（見出しの文字の大きさ × 行の高さ 1.3）の中央に三角を置く。 */

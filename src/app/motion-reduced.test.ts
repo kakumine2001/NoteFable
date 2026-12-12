@@ -32,12 +32,14 @@ const TRANSFORM_PROPS = ["transform", "scale", "translate", "rotate"] as const;
 const TRANSFORM_TRANSITION_PROPS = new Set(["transform", "scale", "translate", "rotate", "all"]);
 const TIMING_KEYWORDS = new Set(["ease", "ease-in", "ease-out", "ease-in-out", "linear", "step-start", "step-end"]);
 const STATE_PSEUDO = /:(active|hover|focus|focus-visible|focus-within)(?![\w-])/;
-// A reset may keep a transform that only centres the element (translate(-50%, -50%), translateY(-50%)) or mirrors it
-// for right-to-left text (scaleX(-1)): that is layout, not motion. Anything that scales, rotates or shifts by any other
-// amount is not a reset.
+// A reset may keep a transform that only centres the element (translate(-50%, -50%), translateY(-50%)): that is layout,
+// not motion. On a right-to-left selector it may also keep the mirroring (scaleX(-1)) that flips an arrow for RTL text.
+// Anything that scales, rotates or shifts by any other amount is not a reset.
 const CENTER_OFFSET = String.raw`\s*(?:0|0%|-?50%)\s*`;
-const STATIC_TRANSFORM = String.raw`(?:translate[XY]?\(${CENTER_OFFSET}(?:,${CENTER_OFFSET})?\)|scaleX\(\s*-1\s*\))`;
-const STATIC_ONLY = new RegExp(String.raw`^(?:\s*${STATIC_TRANSFORM})+\s*$`);
+const CENTERING = String.raw`translate[XY]?\(${CENTER_OFFSET}(?:,${CENTER_OFFSET})?\)`;
+const CENTERING_ONLY = new RegExp(String.raw`^(?:\s*${CENTERING})+\s*$`);
+const CENTERING_OR_MIRRORING_ONLY = new RegExp(String.raw`^(?:\s*(?:${CENTERING}|scaleX\(\s*-1\s*\)))+\s*$`);
+const RTL_SELECTOR = /\[dir=["']?rtl["']?\]|:dir\(rtl\)/;
 // transition-duration this short counts as no transition (the 0.01ms trick keeps transitionend firing).
 const NO_DURATION = /^\s*(0|0s|0ms|0\.01ms)(\s*,\s*(0|0s|0ms|0\.01ms))*\s*$/;
 
@@ -138,7 +140,7 @@ type MotionRules = {
   // Per transform property, the selectors the reduced-motion block resets with `<prop>: none !important`.
   reducedTransformNone: Map<string, Set<string>>;
   // Per transform property and selector, the offsets of reduced-motion resets that remove the motion
-  // (`none !important`, or a centring / mirroring-only transform with !important).
+  // (`none !important`, or a centring-only transform with !important; on RTL selectors also a mirroring one).
   reducedTransformReset: Map<string, Map<string, number[]>>;
   reducedTransitionNone: Set<string>;
   // Selector -> offsets of reduced-motion rules that stop its transitions (`transition: none !important`,
@@ -182,8 +184,12 @@ function collect(cssText: string): MotionRules {
         if (value.value === "none") {
           for (const s of selectors) result.reducedTransformNone.get(prop)!.add(s);
         }
-        if (value.value === "none" || STATIC_ONLY.test(value.value)) {
-          for (const s of selectors) addOffset(result.reducedTransformReset.get(prop)!, s, offset);
+        for (const s of selectors) {
+          const isReset =
+            value.value === "none" ||
+            CENTERING_ONLY.test(value.value) ||
+            (RTL_SELECTOR.test(s) && CENTERING_OR_MIRRORING_ONLY.test(value.value));
+          if (isReset) addOffset(result.reducedTransformReset.get(prop)!, s, offset);
         }
       }
       const transition = declValue(rule, "transition");
@@ -336,6 +342,17 @@ describe("our stylesheets under prefers-reduced-motion: reduce", () => {
     }
   });
 
+  // The library stylesheets our routes import (note-editor.tsx, whiteboard-editor.tsx; Excalidraw's production build).
+  const BLOCKNOTE_CSS = readFileSync(path.join(SRC_DIR, "../node_modules/@blocknote/ariakit/dist/style.css"), "utf8");
+  const EXCALIDRAW_CSS = readFileSync(path.join(SRC_DIR, "../node_modules/@excalidraw/excalidraw/dist/prod/index.css"), "utf8");
+  // A reset only works while the library still uses the class names it targets: fail when an upgrade renames one.
+  function expectLibraryClasses(libraryCss: string, selector: string) {
+    for (const className of selector.match(/\.[\w-]+/g) ?? []) {
+      if (className === ".notes-block-editor") continue;
+      expect(libraryCss.includes(className), `${className} (from ${selector}) no longer appears in the library CSS`).toBe(true);
+    }
+  }
+
   it("stops the decorative motion of BlockNote and Excalidraw that the libraries leave running", () => {
     // These come from the libraries' own CSS (node_modules), which the generic checks above do not read; pin our resets.
     const globals = reducedImportantDecls("app/globals.css");
@@ -344,8 +361,11 @@ describe("our stylesheets under prefers-reduced-motion: reduce", () => {
       ".notes-block-editor .bn-block-content",
       ".notes-block-editor .bn-block-content::before",
       ".notes-block-editor .bn-block-group .bn-block-group > .bn-block-outer::before",
+      ".prosemirror-dropcursor-block",
+      ".prosemirror-dropcursor-vertical",
     ]) {
       expect(globals.get(selector)?.get("transition"), selector).toBe("none");
+      expectLibraryClasses(BLOCKNOTE_CSS, selector);
     }
     const whiteboard = reducedImportantDecls("components/whiteboard/whiteboard.css");
     for (const selector of [
@@ -358,19 +378,24 @@ describe("our stylesheets under prefers-reduced-motion: reduce", () => {
       ".excalidraw .Modal__content",
     ]) {
       expect(whiteboard.get(selector)?.get("transform"), selector).toBe("none");
+      expectLibraryClasses(EXCALIDRAW_CSS, selector);
     }
     for (const selector of [
       ".excalidraw .PasteChartDialog .PasteChartDialog__reshuffleBtn",
       ".excalidraw .Switch::before",
       ".excalidraw .top-picks-dnd.is-dnd-active .top-picks-dnd__pick",
+      ".excalidraw-top-picks-dnd-ghost",
       ".excalidraw-top-picks-dnd-ghost__content",
       ".excalidraw-top-picks-dnd-ghost--dropping",
+      ".excalidraw .layer-ui__wrapper.animate",
       ".reset-zoom-button-wrapper",
     ]) {
       expect(whiteboard.get(selector)?.get("transition-duration"), selector).toMatch(NO_DURATION);
+      expectLibraryClasses(EXCALIDRAW_CSS, selector);
     }
     for (const selector of [".excalidraw .library-unit__adder", ".excalidraw .ExcButton .ExcButton__statusIcon", ".excalidraw .top-picks-dnd__pick.is-dnd-duplicate"]) {
       expect(whiteboard.get(selector)?.get("animation"), selector).toBe("none");
+      expectLibraryClasses(EXCALIDRAW_CSS, selector);
     }
     expect(whiteboard.get(".excalidraw .Modal__content")?.get("animation-name")).toBe("whiteboard-modal-fade-in");
   });
