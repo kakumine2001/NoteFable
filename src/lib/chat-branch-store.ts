@@ -48,8 +48,9 @@ export async function tryLockAttachmentCopies(tx: Prisma.TransactionClient, sess
   return rows[0]?.locked === true;
 }
 
-// 複製した行に付ける ID。ほかの発言の ID（cuid）と同じ「c + 英小文字と数字」の形にして、ID の形を見る処理がそのまま通るようにする。
-function newRowId() {
+// 複製した行（と、送り直しに備えて先に決めておく画像生成の行）に付ける ID。ほかの発言の ID（cuid）と同じ
+// 「c + 英小文字と数字」の形にして、ID の形を見る処理がそのまま通るようにする。
+export function newRowId() {
   const bytes = randomBytes(24);
   let id = "c";
   for (const byte of bytes) id += (byte % 36).toString(36);

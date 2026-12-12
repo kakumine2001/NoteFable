@@ -28,9 +28,13 @@ vi.mock("@/lib/prisma", () => {
       create: async (args: { data: object }) => { const row = await mocks.createSession(args); mocks.rows.sessions.push(args.data); return row; },
       updateMany: async () => ({}), update: async () => ({}),
     },
-    // findFirst は表示中の枝の末尾（次の発言の親）。
+    // findFirst は表示中の枝の末尾（次の発言の親）。ID を指定したときは、保存されて残った行から探す。
     message: {
-      findMany: mocks.history, findFirst: async () => ({ id: "last" }),
+      findMany: mocks.history,
+      findFirst: async (args?: { where?: { id?: string } }) => {
+        const id = args?.where?.id;
+        return id ? (mocks.rows.messages as { id?: string }[]).find((row) => row.id === id) ?? null : { id: "last" };
+      },
       create: async (args: { data: object }) => { const row = await mocks.createMessage(args); mocks.rows.messages.push(args.data); return row; },
     },
   };
@@ -288,7 +292,7 @@ describe("an image chat is saved all at once", () => {
     const response = await post();
     expect(response.status).toBe(200);
     expect((await response.json()).sessionId).toBe("new");
-    expect(mocks.rows.sessions).toEqual([{ userId: "owner", title: "このロゴでポスターを作って" }]);
+    expect(mocks.rows.sessions).toEqual([{ id: expect.stringMatching(/^c[0-9a-z]{24}$/), userId: "owner", title: "このロゴでポスターを作って" }]);
     expect(mocks.rows.messages).toMatchObject([
       { sessionId: "new", role: "USER", content: "このロゴでポスターを作って", parentId: "root", attachments: { create: [{ filename: "logo.png", imageStoragePath: "images/logo.png" }] } },
       { sessionId: "new", role: "ASSISTANT", content: "", parentId: "saved", attachments: { create: { filename: "generated-image.png", imageStoragePath: "images/generated.png" } } },
@@ -297,5 +301,44 @@ describe("an image chat is saved all at once", () => {
     expect(mocks.createSession.mock.invocationCallOrder[0]).toBeLessThan(mocks.createMessage.mock.invocationCallOrder[0]);
     expect(mocks.discard).not.toHaveBeenCalled();
     expect(mocks.refundUsage).not.toHaveBeenCalled();
+  });
+
+  const transient = () => Object.assign(new Error("Connection terminated unexpectedly"), { code: "P1017" });
+
+  it("saves once more after a temporary database failure instead of throwing the paid image away", async () => {
+    mocks.createMessage.mockRejectedValueOnce(transient());
+    const response = await post();
+    expect(response.status).toBe(200);
+    expect(mocks.createSession).toHaveBeenCalledTimes(2);
+    // 1 回目は取り消され、2 回目だけが残る（同じ ID で作り直す）。
+    expect(mocks.rows.sessions).toHaveLength(1);
+    expect(mocks.rows.messages).toMatchObject([{ role: "USER" }, { role: "ASSISTANT", attachments: { create: { imageStoragePath: "images/generated.png" } } }]);
+    expect(mocks.discard).not.toHaveBeenCalled();
+    expect(mocks.refundUsage).not.toHaveBeenCalled();
+  });
+
+  it("uses the first save when only its confirmation was lost, without saving the chat twice", async () => {
+    const { prisma } = await import("@/lib/prisma");
+    const commit = prisma.$transaction.bind(prisma) as (fn: (tx: unknown) => unknown) => Promise<unknown>;
+    // 1 回目は保存できたが、確定の返事が届かなかった。
+    vi.spyOn(prisma, "$transaction").mockImplementationOnce((async (fn: (tx: unknown) => unknown) => {
+      await commit(fn);
+      throw transient();
+    }) as never);
+    // 送り直しは同じ ID の会話を作ろうとして、一意制約で失敗する。
+    mocks.createSession.mockResolvedValueOnce({ id: "new", title: "New" }).mockRejectedValueOnce(Object.assign(new Error("Unique constraint failed"), { code: "P2002" }));
+    const response = await post();
+    expect(response.status).toBe(200);
+    expect((await response.json()).sessionId).toBe("new");
+    expect(mocks.rows.sessions).toHaveLength(1);
+    expect(mocks.rows.messages).toHaveLength(2);
+    expect(mocks.discard).not.toHaveBeenCalled();
+    expect(mocks.refundUsage).not.toHaveBeenCalled();
+  });
+
+  it("does not try again after an error that is not temporary", async () => {
+    mocks.createMessage.mockRejectedValueOnce(new Error("database failed"));
+    expect((await post()).status).toBe(500);
+    expect(mocks.createSession).toHaveBeenCalledOnce();
   });
 });

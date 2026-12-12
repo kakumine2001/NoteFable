@@ -29,7 +29,9 @@ import { createImageApiEdit, createImageApiGeneration, findGeneratedImage, isRet
 // 生成画像の取り出しは共通のモジュール（src/lib/image-generation.ts）。テストからはここ経由でも読める。
 export { findGeneratedImage };
 import { ROOT_PARENT } from "@/lib/chat-branches";
-import { loadActiveLeafId, lockSession } from "@/lib/chat-branch-store";
+import { loadActiveLeafId, lockSession, newRowId } from "@/lib/chat-branch-store";
+import { logHarness, safeErrorFields } from "@/lib/harness-log";
+import { isTransientError } from "@/lib/transient-errors";
 
 export const runtime = "nodejs";
 
@@ -367,13 +369,17 @@ export async function POST(request: Request) {
     // 会話の行（新規チャットのとき）、プロンプトの発言、生成画像の回答、タイトルと更新日時を 1 つのトランザクションで保存する（/api/chat と同じく、
     // 新規チャットの会話は最初の発言と一緒に作る）。どこで失敗しても会話も発言も残らず、保存した画像は下の catch で消える。
     // クライアントは失敗した生成の文字と添付を入力欄に戻すので、送り直しても空の会話や同じプロンプトの発言が残らない。
-    const session = await prisma.$transaction(async (tx) => {
+    // 新しい会話・プロンプト・回答の ID は先に決めておく。支払い済みの画像を DB の一時的な失敗で捨てないよう 1 度だけ送り直し、
+    // 1 回目が実は保存できていた（同じ ID の回答がある）ならそれを使う（/api/chat の回答の保存と同じ。送り直しで同じ発言が 2 つにならない）。
+    const ids = { session: newRowId(), prompt: newRowId(), answer: newRowId() };
+    const write = () => prisma.$transaction(async (tx) => {
       // 既存の会話は行を押さえてから末尾を読む（/api/chat と同じく、同時の送信と同じ親の下に並ばず、回答前に失敗した送信の取り消しと重ならない）。
       // 生成している間に消された会話には保存しない。
       if (existingSession && !await lockSession(tx, existingSession.id, user.id)) return null;
       // 新規チャットから生成した場合は、完了画像ができた時点でセッションを作る。
       const session = existingSession ?? await tx.session.create({
         data: {
+          id: ids.session,
           userId: user.id,
           title: makeTitle(prompt),
         },
@@ -383,6 +389,7 @@ export async function POST(request: Request) {
       // 会話履歴上は、ユーザーが画像生成プロンプトを送った発言として保存する。表示中の枝の末尾に続ける。
       const promptMessage = await tx.message.create({
         data: {
+          id: ids.prompt,
           sessionId: session.id,
           role: "USER",
           content: prompt,
@@ -401,6 +408,7 @@ export async function POST(request: Request) {
       // アシスタント発言は本文なしで、生成画像を添付として保存する。
       await tx.message.create({
         data: {
+          id: ids.answer,
           sessionId: session.id,
           role: "ASSISTANT",
           content: "",
@@ -426,6 +434,20 @@ export async function POST(request: Request) {
       await tx.session.update({ where: { id: session.id }, data: { updatedAt: new Date() } });
       return session;
     });
+    let session: { id: string } | null;
+    try {
+      session = await write();
+    } catch (error) {
+      if (!isTransientError(error)) throw error;
+      logHarness("images.save_retry", safeErrorFields(error), "error");
+      try {
+        session = await write();
+      } catch (retryError) {
+        const saved = await prisma.message.findFirst({ where: { id: ids.answer }, select: { sessionId: true } }).catch(() => null);
+        if (!saved) throw retryError;
+        session = { id: saved.sessionId };
+      }
+    }
     if (!session) {
       // 何も保存していないので、画像はどこからも参照されていない。見つからなかったときと同じく 404 にし、回数を戻す。
       await refundUsage(usageTicket);
