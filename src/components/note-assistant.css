@@ -26,6 +26,8 @@ html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .note-ai-fab.is-perked { animation: none; }
+  .note-ai-fab { transition: none !important; }
+  .note-ai-fab:active { transform: none !important; }
 }
 .note-ai-fab-badge {
   position: absolute;
@@ -218,7 +220,7 @@ html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
   background: rgba(255, 255, 255, 0.24);
 }
 @media (prefers-reduced-motion: reduce) {
-  .note-ai-auto, .note-ai-auto-track, .note-ai-auto-thumb { transition: none; }
+  .note-ai-auto, .note-ai-auto-track, .note-ai-auto-thumb { transition: none !important; }
 }
 .note-ai-attachments { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0; padding: 0; list-style: none; }
 .note-ai-attachments li { min-width: 0; max-width: 100%; }

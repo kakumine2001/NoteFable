@@ -436,6 +436,10 @@
 }
 :root[data-theme="dark"] .project-color-swatch { background: var(--swatch-dark); }
 .project-color-swatch:hover { transform: scale(1.08); }
+@media (prefers-reduced-motion: reduce) {
+  .project-color-swatch { transition: none !important; }
+  .project-color-swatch:hover { transform: none !important; }
+}
 .project-color-swatch.is-selected {
   box-shadow: 0 0 0 2px var(--notion-surface), 0 0 0 4px var(--swatch-light);
 }
