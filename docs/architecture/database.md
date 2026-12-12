@@ -417,8 +417,8 @@ User 1 -> N StoredFile（SetNull）
 | --- | --- |
 | `POST /api/pages/covers`、`POST /api/pages/files` | 新文件放得下才收（`storeFile` 检查） |
 | `POST /api/uploads`（聊天附件的上传凭证） | 只算会留下的图片（文本、PDF 只取文字）：`assertStorageRoom` 先拒，避免先上传再失败 |
-| `/api/chat` 保存附件图片 | `prepareAttachments(files, budget, user)` 逐张 `storeFile`（并发时的最后一道）；放不下时退还这次聊天次数、返回 413 |
-| `/api/images` | 生成前 `assertStorageRoom(user, 参考图大小)`，再逐张 `storeFile` 参考图（并发时的最后一道）：已满（用量 ≥ 上限）或参考图放不下就不调用 OpenAI、不计次数；之后失败（次数用完、生成失败、保存失败）时删掉已存的参考图。生成后的图片不再检查（费用已产生），可能略超上限 |
+| `/api/chat` 保存附件图片 | `prepareAttachments(files, budget, user)` 逐张 `storeFile`（并发时的最后一道）；放不下时退还这次聊天次数、返回 413。发言没保存成、或回答开始前被撤回时，立即删掉这次存的图片（没有附件行指向的才删，见 [chat-flow.md](chat-flow.md#发送失败时不留下半截的一轮)） |
+| `/api/images` | 生成前 `assertStorageRoom(user, 参考图大小)`，再逐张 `storeFile` 参考图（并发时的最后一道）：已满（用量 ≥ 上限）或参考图放不下就不调用 OpenAI、不计次数；之后失败（次数用完、生成失败、保存失败）时删掉已存的参考图（和生成图）：会话（新聊天）、提问和回答在同一个事务里保存，保存失败时都不留下。生成后的图片不再检查（费用已产生），可能略超上限 |
 | AI 把聊天图片复制进笔记（`note-attachments.ts`） | 复制也是新文件，放不下时工具向模型返回错误，提案不建立；提案没保存成（任何原因）时删掉这次复制的文件 |
 | 头像、设置里的图标 | 计入用量但不拒绝（只是替换一张，旧的立即删除） |
 

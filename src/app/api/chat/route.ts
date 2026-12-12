@@ -1,5 +1,5 @@
 import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
-import { refundUsage, type UsageTicket } from "@/lib/usage-limits";
+import { refundUsage } from "@/lib/usage-limits";
 import { allAdapters } from "@/lib/page-ai/registry";
 import { dateLine, uiLanguageLine, type UserTimeZone } from "@/lib/chat-turn-context";
 import type { Locale } from "@/lib/i18n/locale";
@@ -9,7 +9,8 @@ import { formatAttachedNotes, type AttachedContextNote } from "@/lib/chat-attach
 import { formatCustomInstructions } from "@/lib/custom-instructions";
 import type { WebSearchMode } from "@/lib/web-search";
 import { isCanvasKind, type PageKind } from "@/lib/page-kinds";
-import { prepareChatTurn } from "./prepare";
+import { prepareChatTurn, type ChatTurnCleanup } from "./prepare";
+import { withdrawUserTurn } from "./persistence";
 import { streamChatAnswer } from "./stream";
 
 export const runtime = "nodejs";
@@ -163,21 +164,26 @@ function buildInstructions({ webSearchMode, pageTools = false, note, project, cu
 export async function POST(request: Request) {
   if (isThirdPartyAiOptedOutRequest(request)) return aiConsentRequiredResponse();
   // 回数を数えたあと、ストリームを返す前に例外で失敗したときも回数を戻す（ストリーム中の失敗は中で戻す）。
-  const usage: { ticket?: UsageTicket } = {};
+  // 発言を保存したあとなら、その発言も取り消す（新規チャットなら会話ごと）。クライアントは失敗した送信の文字と添付を入力欄に戻すので、
+  // 送り直しても同じ発言や同じ発言の会話が 2 つにならない。
+  const cleanup: ChatTurnCleanup = {};
   try {
-    return await handleChat(request, usage);
+    return await handleChat(request, cleanup);
   } catch (error) {
-    await refundUsage(usage.ticket);
+    await refundUsage(cleanup.ticket);
+    if (cleanup.savedTurn) await withdrawUserTurn(cleanup.savedTurn);
     throw error;
   }
 }
 
-async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) {
+async function handleChat(request: Request, cleanup: ChatTurnCleanup) {
   // チャット送信の中心 API。前処理（検証・保存・履歴組み立て）とストリーム中継の 2 段階に分けて実行する。
-  const prepared = await prepareChatTurn(request, usageRef);
+  const prepared = await prepareChatTurn(request, cleanup);
   if ("response" in prepared) return prepared.response;
 
   const stream = streamChatAnswer(prepared.turn, request, buildInstructions);
+  // ここからは回答のストリームが発言を受け持つ（失敗しても発言は残し、失敗した回答として保存する）。取り消さない。
+  cleanup.savedTurn = undefined;
   return new Response(stream, {
     headers: {
       "Content-Type": "text/event-stream; charset=utf-8",

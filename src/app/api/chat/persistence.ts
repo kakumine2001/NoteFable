@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { attachProposals } from "@/lib/page-ai/proposals";
 import { isFailureInfo, type FailureInfo } from "@/lib/failure-text";
@@ -8,9 +9,10 @@ import { parseStoredActivity, serializeActivity, type ActivityStep } from "@/lib
 import { liveOwnedNoteIds } from "@/lib/chat-attached-notes";
 import { logHarness, safeErrorFields } from "@/lib/harness-log";
 import { isTransientError } from "@/lib/transient-errors";
-import { subtreeIds } from "@/lib/chat-branches";
-import { loadActiveLeafId, loadBranchTree, lockSession } from "@/lib/chat-branch-store";
+import { activationFor, subtreeIds } from "@/lib/chat-branches";
+import { loadActiveLeafId, loadBranchTree, lockSession, tryLockAttachmentCopies } from "@/lib/chat-branch-store";
 import { isSupportedImageMimeType } from "@/lib/image-types";
+import { discardStoredFiles, unreferencedChatImages } from "@/lib/stored-files";
 import { parseStoredSelectionIds, storedSelectionFrom } from "./wire";
 
 export const CHAT_ATTACHMENT_SELECT = {
@@ -184,19 +186,7 @@ export type StoredTurnAttachment = {
   imageStoragePath?: string | null;
 };
 
-// 通常の送信：表示中の枝の末尾に続ける。この発言はこのあと currentUserContent として渡す。
-// 末尾を読んで発言を足す間、会話の行を押さえる（同時に送った 2 つの発言が同じ親の下に並んで「別の版」にならないように）。
-export async function appendUserTurn({
-  sessionId,
-  message,
-  model,
-  reasoning,
-  attachments,
-  pageIds,
-  selectionPageId,
-  selectionIds,
-}: {
-  sessionId: string;
+type UserTurn = {
   message: string;
   model: string;
   reasoning: ReasoningEffort;
@@ -204,38 +194,159 @@ export async function appendUserTurn({
   pageIds: readonly string[];
   selectionPageId: string;
   selectionIds: readonly string[];
-}) {
-  return prisma.$transaction(async (tx) => {
-    await lockSession(tx, sessionId);
-    return tx.message.create({
-      data: {
-        sessionId,
-        role: "USER",
-        content: message,
-        model,
-        reasoningEffort: toDbReasoning(reasoning),
-        parentId: await loadActiveLeafId(sessionId, tx),
-        attachments: {
-          create: attachments.map((attachment) => ({
-            filename: attachment.filename,
-            mimeType: attachment.mimeType,
-            size: attachment.size,
-            extractedText: attachment.extractedText,
-            imageStoragePath: attachment.imageStoragePath,
+};
+
+// 通常の送信：表示中の枝の末尾に続ける。この発言はこのあと currentUserContent として渡す。
+// 呼び出し側が会話の行を押さえてから呼ぶ（末尾を読んで発言を足す間に、同時に送った 2 つの発言が同じ親の下に並んで「別の版」にならないように）。
+async function createUserTurn(
+  tx: Prisma.TransactionClient,
+  sessionId: string,
+  { message, model, reasoning, attachments, pageIds, selectionPageId, selectionIds }: UserTurn,
+) {
+  return tx.message.create({
+    data: {
+      sessionId,
+      role: "USER",
+      content: message,
+      model,
+      reasoningEffort: toDbReasoning(reasoning),
+      parentId: await loadActiveLeafId(sessionId, tx),
+      attachments: {
+        create: attachments.map((attachment) => ({
+          filename: attachment.filename,
+          mimeType: attachment.mimeType,
+          size: attachment.size,
+          extractedText: attachment.extractedText,
+          imageStoragePath: attachment.imageStoragePath,
+        })),
+      },
+      ...(pageIds.length ? {
+        notes: {
+          create: pageIds.map((attachedNoteId, position) => ({
+            noteId: attachedNoteId,
+            position,
+            ...(selectionPageId === attachedNoteId && selectionIds.length ? { selectionIds: JSON.stringify(selectionIds) } : {}),
           })),
         },
-        ...(pageIds.length ? {
-          notes: {
-            create: pageIds.map((attachedNoteId, position) => ({
-              noteId: attachedNoteId,
-              position,
-              ...(selectionPageId === attachedNoteId && selectionIds.length ? { selectionIds: JSON.stringify(selectionIds) } : {}),
-            })),
-          },
-        } : {}),
+      } : {}),
+    },
+  });
+}
+
+// 既存の会話への送信。添付を準備している間に会話が消された（別の端末で削除など）ときは保存せず null（呼び出し側が 404 にする）。
+export async function appendUserTurn({ sessionId, userId, ...turn }: UserTurn & { sessionId: string; userId: string }) {
+  return prisma.$transaction(async (tx) => {
+    if (!await lockSession(tx, sessionId, userId)) return null;
+    return createUserTurn(tx, sessionId, turn);
+  });
+}
+
+// 新規チャットの送信：会話の行と最初の発言を 1 つのトランザクションで作る（行も発言も今までと同じ中身と順序）。
+// 呼ぶのは添付の準備が済んだあとなので、それまでに断った送信には会話ができず、ここで失敗すれば会話の行も一緒に取り消される。
+// 断られた発言をタイトルにした、発言のない会話が一覧に残らない。会話を消す処理は持たないので、前からある会話を消すこともない。
+export async function startChatWithUserTurn({ userId, title, noteId, ...turn }: UserTurn & { userId: string; title: string; noteId: string | null }) {
+  return prisma.$transaction(async (tx) => {
+    const session = await tx.session.create({
+      data: {
+        userId,
+        title,
+        ...(noteId ? { noteId } : {}),
       },
     });
+    // 既存の会話への送信と同じ順で行を押さえる（作ったばかりの行なので、押さえられないことはない）。
+    await lockSession(tx, session.id);
+    const userMessage = await createUserTurn(tx, session.id, turn);
+    return { session, userMessage };
   });
+}
+
+// 発言を保存したあと、回答のストリームを始める前に失敗した送信（route.ts の兜底が withdrawUserTurn に渡す）。
+// 再生成は回答を保存するまで何も書かないので、取り消すものがなく、これを作らない。
+export type SavedUserTurn = {
+  sessionId: string;
+  userId: string;
+  // この送信で保存した発言（通常の送信の発言、または編集で作った新しい版）。
+  userMessageId: string;
+  // この送信で作った会話（新規チャット）の、作ったときの題名と並び順。発言を取り消して空になり、利用者がまだ触っていなければ会話も消す。
+  newChat: { title: string; position: number } | null;
+  // 編集で書き直した元の発言（取り消すときに、版の切り替えと同じくこの版を表示に戻す）。
+  editedId: string | null;
+  // 空の "New chat" に書いた仮タイトルと、書く前の更新日時（取り消して空に戻ったら両方戻し、一覧の並びも動かさない）。
+  placeholder: { title: string; updatedAt: Date } | null;
+  // この送信で保存した画像。
+  imagePaths: string[];
+};
+
+// 発言を保存できなかった送信の画像を、すぐに消して容量から外す（後片付けの猶予を待つと、次の送信が容量の上限で断られうる）。
+// チャットの画像の保存先は毎回新しい UUID のパスで（storage.ts の newChatImagePath）、中身が同じでも共有しない。参照は添付の行だけで、
+// 既にある保存先を指す添付の行は、編集（会話の行を押さえる）と分支の複製（lockAttachmentCopies）が写すときにしか作られない。保存できなかった発言の画像を
+// 指す行はどこにも無いが、確定だけが伝わらなかった保存に備えて、指している行があれば消さない。確かめられなければ後片付けに任せる。
+export async function releaseUnsavedImages(paths: readonly string[]) {
+  if (!paths.length) return;
+  try {
+    const unused = await unreferencedChatImages(paths);
+    if (unused.length) await discardStoredFiles(unused);
+  } catch (error) {
+    logHarness("chat.unsaved_images_kept", { images: paths.length, ...safeErrorFields(error) }, "error");
+  }
+}
+
+// 発言を保存したあと、回答のストリームを始める前に失敗した送信を取り消す。クライアントは失敗した送信の文字と添付を入力欄に戻す
+// （編集なら編集欄を開き直す）ので、発言が残ると送り直しで同じ発言が 2 つになる（新規チャットなら同じ発言の会話がもう 1 つできる）。
+// 会話の行を押さえ、この発言が表示中のまま、その下に何も続いていないときだけ消す（別の端末の発言・版の切り替え・編集が入っていたら残す）。
+// 会話を消すのは、この送信で作った会話が空になり、利用者がまだ触っていない（題名・アイコン・ピン・プロジェクト・並び順が作ったまま）ときだけ。
+// DB の一時的な失敗は 1 度だけ送り直す（2 回目は、1 回目で消えていれば何もしない）。失敗しても投げない（元の失敗を返す）。
+export async function withdrawUserTurn(turn: SavedUserTurn) {
+  const { sessionId, userId, userMessageId } = turn;
+  const withdraw = () => prisma.$transaction(async (tx) => {
+    // 画像を消してよいか。分支の複製が写している最中なら、写した添付の行がまだ見えないので消さない（後片付けに任せる）。
+    // 複製は長い会話で数十秒かかるので待たない。文字だけの送信は画像を消さないので確かめない。
+    const imagesFreeable = async () => turn.imagePaths.length > 0 && await tryLockAttachmentCopies(tx, sessionId);
+    // その間に会話が消されていたら、発言も添付の行も一緒に消えている。画像だけを解放する。
+    if (!await lockSession(tx, sessionId, userId)) return await imagesFreeable() ? unreferencedChatImages(turn.imagePaths, tx) : [];
+    const shown = await tx.message.findFirst({ where: { id: userMessageId, sessionId, active: true }, select: { id: true } });
+    const below = await tx.message.findFirst({ where: { sessionId, parentId: userMessageId }, select: { id: true } });
+    if (!shown || below) return [];
+    // 添付の行と、添付したノートの行も一緒に消える。
+    await tx.message.deleteMany({ where: { id: userMessageId, sessionId } });
+    if (turn.editedId) {
+      // 編集で隠した元の版を、版の切り替え（switchMessageVersion）と同じく、いまの木から表示に戻す
+      // （編集のあとで元の発言に保存された回答があれば、それも出る）。
+      const ids = activationFor(await loadBranchTree(sessionId, tx), turn.editedId);
+      if (ids) {
+        const active = [...ids];
+        await tx.message.updateMany({ where: { sessionId, active: true, id: { notIn: active } }, data: { active: false } });
+        await tx.message.updateMany({ where: { sessionId, active: false, id: { in: active } }, data: { active: true } });
+      }
+    }
+    if (!await tx.message.count({ where: { sessionId } })) {
+      if (turn.newChat) {
+        await tx.session.deleteMany({
+          where: { id: sessionId, userId, title: turn.newChat.title, titleManual: false, icon: null, pinned: false, projectId: null, position: turn.newChat.position },
+        });
+      } else if (turn.placeholder) {
+        await tx.session.updateMany({
+          where: { id: sessionId, userId, title: turn.placeholder.title, titleManual: false },
+          data: { title: "New chat", updatedAt: turn.placeholder.updatedAt },
+        });
+      }
+    }
+    // 鍵を持ったまま確かめる（編集は会話の行、分支の複製は同じ鍵で待つので、確かめたあとで画像を指す行は増えない）。
+    return await imagesFreeable() ? unreferencedChatImages(turn.imagePaths, tx) : [];
+  });
+  try {
+    let unused: string[];
+    try {
+      unused = await withdraw();
+    } catch (error) {
+      if (!isTransientError(error)) throw error;
+      logHarness("chat.withdraw_retry", safeErrorFields(error), "error");
+      unused = await withdraw();
+    }
+    if (unused.length) await discardStoredFiles(unused);
+  } catch (error) {
+    logHarness("chat.withdraw_failed", safeErrorFields(error), "error");
+  }
 }
 
 // 回答を保存する。会話の行を押さえたうえで、いまの木を見て決める（版の切り替えや、同じ発言への別の作り直しと重ならない）。

@@ -29,7 +29,7 @@ sequenceDiagram
     ChatAPI->>Auth: Resolve device or signed-in account user
     Auth->>Database: Find or create user
     ChatAPI->>Database: Reserve chat quota atomically
-    ChatAPI->>Database: Find or create session
+    ChatAPI->>Database: Find session (existing chat only)
 
     alt Files attached
         ChatAPI->>PrivateBlob: Verify owner, actual size/type and read temporary files
@@ -38,7 +38,7 @@ sequenceDiagram
         Files-->>ChatAPI: Text image input and storage path
     end
 
-    ChatAPI->>Database: Save user message
+    ChatAPI->>Database: Save user message (new chat: create session in the same transaction)
     ChatAPI->>Database: Load history or restore provider compaction state
     ChatAPI->>Provider: Start response
     Provider-->>ChatAPI: Stream text
@@ -48,7 +48,7 @@ sequenceDiagram
 
 ## 前端发送的数据
 
-附件里的图片会留在文件仓库，计入用户的文件存储（[database.md](database.md#storedfile)）：`POST /api/uploads` 发上传凭证前先检查这批图片放不放得下（文本、PDF 只取文字，不算），放不下返回 413 `{ error, code: "storage_limit", tier, used, limit }`；`/api/chat` 保存图片时再逐张检查（并发时的最后一道），放不下时退还这次次数并返回同样的 413。附件一选上就上传，所以这个 413 通常在添加时就来：那张附件的缩略图变成失败（红色，可以重试或 ×），网页（`/app` 和页面 AI 面板）在输入栏上方显示 `StorageLimitPrompt`；带着这样的附件按发送时不发送，再显示一次这个提示。`/api/chat` 的 413 同样不发送，文字和附件留在输入栏，显示 `StorageLimitPrompt`（用量、游客的登录按钮、免费用户的 Pro 升级按钮、“删除不需要的文件”）；Android / iOS 相同（iOS 的升级按钮只在开放 App Store 购买时给已登录的免费用户显示，点了打开设置的方案页）。
+附件里的图片会留在文件仓库，计入用户的文件存储（[database.md](database.md#storedfile)）：`POST /api/uploads` 发上传凭证前先检查这批图片放不放得下（文本、PDF 只取文字，不算），放不下返回 413 `{ error, code: "storage_limit", tier, used, limit }`；`/api/chat` 保存图片时再逐张检查（并发时的最后一道），放不下时退还这次次数并返回同样的 413（新聊天这时还没有创建会话，见“Session 创建”）。附件一选上就上传，所以这个 413 通常在添加时就来：那张附件的缩略图变成失败（红色，可以重试或 ×），网页（`/app` 和页面 AI 面板）在输入栏上方显示 `StorageLimitPrompt`；带着这样的附件按发送时不发送，再显示一次这个提示。`/api/chat` 的 413 同样不发送，文字和附件留在输入栏，显示 `StorageLimitPrompt`（用量、游客的登录按钮、免费用户的 Pro 升级按钮、“删除不需要的文件”）；Android / iOS 相同（iOS 的升级按钮只在开放 App Store 购买时给已登录的免费用户显示，点了打开设置的方案页）。
 
 `/api/chat` 在调用模型前预占一次聊天额度（未登录与免费登录按天计，Pro 按账期计），页面里的 AI 助手、“整理成笔记”（Create page，见下文）、画成图和 AI 生成幻灯片（大纲、整套各 1 次）也使用同一份额度。满额时返回 `429`（`{ error, code: "usage_limit", tier, kind }`）；游客看到可关闭的登录引导（`GuestLimitPrompt`，点开与侧栏相同的 Google / 邮箱登录弹窗），已登录免费用户在启用订阅时看到升级引导（`UpgradePrompt`）。流式回答必须正常完成；失败或取消且没有交付正文或编辑提案时退还次数，已经交付的部分正文或提案仍计数。具体档位、并发控制与重置时间见[用量计数](database.md#usagecounter)与[付费方案](billing.md)。
 
@@ -168,7 +168,7 @@ POST /api/chat
 
 ### 在新聊天中分支
 
-回答“…”菜单里的 **Branch in new chat**：`POST /api/sessions/:id/branch`，body `{ messageId, title }`。把当前显示的这一枝、到这条消息为止的全部消息复制成一个新会话（同一个项目、同一个图标，`titleManual` 为 true；`title` 由界面按语言拼成“Branch · 原标题”，超过 120 字符时截断），返回 201 `{ session }`，界面打开它（等待期间去了别的会话就只加进列表；同时只发一个请求）。复制的内容：正文、模型、途中经过、思考时长、创建时间、附件行和附加的页面；`parentId` 逐条连好（第一条是 `"root"`），创建时间相同的相邻消息错开 1 毫秒以保持显示顺序。图片的存储路径是共用的（删除会话不删除图片文件，所以删掉其中一个不影响另一个）。不复制的：别的版本、提案（`NoteProposal`）、`providerContext`——压缩状态记着原消息的 ID，新会话从正文历史重新开始。事务超时放宽到 30 秒（长对话要复制附件的抽取文字）。和保存笔记一样不计入聊天使用额度。
+回答“…”菜单里的 **Branch in new chat**：`POST /api/sessions/:id/branch`，body `{ messageId, title }`。把当前显示的这一枝、到这条消息为止的全部消息复制成一个新会话（同一个项目、同一个图标，`titleManual` 为 true；`title` 由界面按语言拼成“Branch · 原标题”，超过 120 字符时截断），返回 201 `{ session }`，界面打开它（等待期间去了别的会话就只加进列表；同时只发一个请求）。复制的内容：正文、模型、途中经过、思考时长、创建时间、附件行和附加的页面；`parentId` 逐条连好（第一条是 `"root"`），创建时间相同的相邻消息错开 1 毫秒以保持显示顺序。图片的存储路径是共用的（删除会话不删除图片文件，所以删掉其中一个不影响另一个）。不复制的：别的版本、提案（`NoteProposal`）、`providerContext`——压缩状态记着原消息的 ID，新会话从正文历史重新开始。复制前先取这个会话的复制锁（`lockAttachmentCopies`；发送失败时的撤回只在取得它时才删图片，所以不会复制到将被删除的图片；不锁会话行，复制期间同一会话的发送、回答保存照常进行）。事务超时放宽到 30 秒（长对话要复制附件的抽取文字）。和保存笔记一样不计入聊天使用额度。
 
 ### 界面
 
@@ -186,12 +186,25 @@ POST /api/chat
 find Session where id + userId match（请求带 noteId 时还要求 Session.noteId 相同：页面 AI 面板只能续用在这个页面里开始的会话；Chats 的请求不带 noteId，可以续用本人的任何会话，包括在页面里开始的）
 ```
 
-如果没有：
+如果没有：不在这里创建，等附件准备好之后，和第一条发言放在同一个事务里（`startChatWithUserTurn`）：
 
 ```text
 create Session
 title = message 前部生成（仅作临时标题）
+create USER Message（parentId = root）
 ```
+
+这样，不带 `sessionId` 的发送（页面 AI 面板的第一条、Android / iOS 的新聊天）在保存发言之前失败时不会留下没有消息的空会话：存储放不下（413）、附件处理失败（400）时会话还没有创建；保存发言时出错（经路由的兜底返回 500）整个事务回滚，会话也不留下。网页 `/app`（和 Android / iOS 项目里的“＋”）在第一条发送前先用 `POST /api/sessions` 建好会话，所以总带 `sessionId`；第一条被拒时那个空的 “New chat” 会留在列表里（要不要允许空会话存在是产品上的决定，尚未处理）。
+
+### 发送失败时不留下半截的一轮
+
+三端（网页 `/app`、页面 AI 面板、Android、iOS）在发送失败（非 2xx）时都把文字和附件放回输入栏（编辑时重新打开编辑框，`rejectedEdit`），不读响应头里的会话 ID。所以服务端保证：回答的流开始之前失败的发送什么都不留下，重发不会多出一个空会话、同样内容的会话或重复的一轮。全部情况都退还次数，错误响应不带 `X-Session-Id`。
+
+- **保存发言之前**：存储放不下 413、附件处理失败 400、保存发言的事务出错（经路由兜底 500）时，新聊天的会话不创建（或随事务回滚），带 `sessionId` 的会话不动。
+- **会话在附件处理期间被删了**（保存时锁不到会话行）：和找不到会话一样 404 `Session not found.`。
+- **发言已保存、回答的流开始之前**（例如读历史出错，经路由兜底 500）：路由撤回这次的发言（`withdrawUserTurn`）。先等这次的临时标题写完，再锁住会话，只在这条发言仍显示着、下面还没有别的消息时删掉它（别的设备接着发了、切换了版本、编辑了它就原样保留）；编辑时按当前的消息树像切换版本一样把被编辑的原消息所在的那一枝恢复显示（`activationFor`，其间别的设备给原消息存下的回答也一起显示）；新聊天删掉发言后没有消息了就连会话一起删，但只删仍和创建时一模一样的会话（按 id + userId，标题、位置相同，没有手动改名、图标、置顶、项目；用户已在列表里动过的会话保留，只撤回发言）；带 `sessionId` 的空 “New chat” 删掉发言后没有消息时，把这次写上的临时标题改回 “New chat”，`updatedAt` 也还原（列表顺序不变）。撤回的事务遇到暂时性的数据库错误时再试一次。重新生成在回答保存之前什么都不写，没有要撤回的。
+- **回答的流开始之后**不撤回：发言保留，失败、停止、期限的回答照常保存（见上文）。
+- **这次存下的附件图片**：发言没保存成或被撤回时立即删除（`discardStoredFiles`，马上不计入存储用量，不用等清理的宽限期，下一次发送不会被它挡在上限外）。聊天图片的存储路径每次都是新的 UUID（`newChatImagePath`），内容相同也不共用；引用它的只有 `Attachment.imageStoragePath`，而指向已有路径的附件行只由编辑和“在新聊天中分支”复制产生：编辑锁会话行，分支取同一会话的复制锁（`lockAttachmentCopies`，事务级 advisory lock，长对话复制期间不挡同一会话的发送和保存）。撤回锁住会话行，有图片时再不等待地试取复制锁（`tryLockAttachmentCopies`），两把都拿到才确认引用并删除；正在复制分支时不等它，图片留给清理任务。撤回时会话已被删掉（发言和附件行随之级联删除）也照样释放这些图片。删除前仍确认没有任何附件行指向它（例如提交其实成功了但连接断了），确认不了就留给清理任务。
 
 所以 Session 所有权始终跟服务端识别的 `User` 绑定：未登录时由签名设备 Cookie 定位，Google / 邮箱登录后由账号会话定位。账号关联与匿名数据处理见 [database.md](database.md#user)。
 
