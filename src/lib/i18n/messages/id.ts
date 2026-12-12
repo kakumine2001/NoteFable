@@ -245,6 +245,7 @@ export const id: Record<string, string> = {
   "Filter your notes": "Filter catatan Anda",
   "Find": "Temukan",
   "Find in page": "Cari di halaman",
+  "Find in chat": "Cari di chat",
   "Previous match": "Hasil sebelumnya",
   "Next match": "Hasil berikutnya",
   "Find it again, however you typed it.": "Temukan kembali, bagaimana pun cara Anda mengetiknya.",

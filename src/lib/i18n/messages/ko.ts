@@ -245,6 +245,7 @@ export const ko: Record<string, string> = {
   "Filter your notes": "노트 필터링",
   "Find": "찾기",
   "Find in page": "페이지에서 찾기",
+  "Find in chat": "채팅에서 찾기",
   "Previous match": "이전 일치 항목",
   "Next match": "다음 일치 항목",
   "Find it again, however you typed it.": "어떻게 적어 두었든 다시 찾아내세요.",

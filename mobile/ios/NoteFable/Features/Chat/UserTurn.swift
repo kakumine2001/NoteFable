@@ -268,19 +268,30 @@ private struct UserSingleImageCard: View {
 private struct UserTurnText: View {
     let content: String
 
+    @Environment(\.chatFindHighlight) private var findHighlight
+    @Environment(\.chatFindMessageKey) private var findMessageKey
+
     var body: some View {
         let parts = ChatQuote.split(content)
         VStack(alignment: .leading, spacing: 0) {
             if let quote = parts.quote {
-                ChatQuoteText(quote: quote, lineLimit: nil)
+                ChatQuoteText(quote: quote, lineLimit: nil, find: spans(ChatFind.userQuoteKey, quote))
+                    .chatFindAnchor(messageKey: findMessageKey, unit: ChatFind.userQuoteKey)
                     .padding(.bottom, 8)
             }
-            Text(parts.body)
+            Text(ChatFindPaint.attributed(parts.body, spans(ChatFind.userBodyKey, parts.body)))
                 .font(.nf(15))
                 .nfLineHeight(28, fontSize: 15)
                 .foregroundStyle(Sm.text)
                 .fixedSize(horizontal: false, vertical: true)
+                .chatFindAnchor(messageKey: findMessageKey, unit: ChatFind.userBodyKey)
         }
         .textSelection(.enabled)
+    }
+
+    /// 聊天内查找要涂色的地方（单元同 `ChatFind.userUnits`）。
+    private func spans(_ unit: String, _ text: String) -> [ChatFindSpan] {
+        guard let findHighlight, let findMessageKey else { return [] }
+        return findHighlight.spans(messageKey: findMessageKey, unit: unit, text: text)
     }
 }

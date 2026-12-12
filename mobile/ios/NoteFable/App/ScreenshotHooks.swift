@@ -17,6 +17,8 @@ enum ScreenshotScene: String, CaseIterable, Sendable {
     /// 长按「＋」弹出的最近相册照片快速选择条。
     case chatQuickPhotos = "chat-quick-photos"
     case chatKeyboard = "chat-keyboard"
+    /// 京都聊天里点标签栏的搜索：聊天内查找栏代替输入栏和标签栏，检索词的命中涂色，现在那处是第二处。
+    case chatFind = "chat-find"
     case chatStreamed = "chat-streamed"
     /// 很长的最后回答停在底部时重新生成（iOS 27 上消息区整个空白的回归检查，见 ChatListRepair）。
     case chatRegenerate = "chat-regenerate"

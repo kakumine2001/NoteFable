@@ -245,6 +245,7 @@ export const ar: Record<string, string> = {
   "Filter your notes": "تصفية ملاحظاتك",
   "Find": "اعثر",
   "Find in page": "البحث في الصفحة",
+  "Find in chat": "البحث في المحادثة",
   "Previous match": "النتيجة السابقة",
   "Next match": "النتيجة التالية",
   "Find it again, however you typed it.": "اعثر عليها مجدداً، كيفما كتبتها.",

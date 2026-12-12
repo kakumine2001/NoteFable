@@ -34,7 +34,7 @@ export function WorkspaceMessageList({
   return (
     <TurnBusyContext.Provider value={isActiveSessionBusy}>
     <ChatStreamContext.Provider value={chatStream}>
-    <div className="space-y-9">
+    <div className="chat-message-list space-y-9">
       {messages.map((message, index) => {
         const isWaitingAssistant =
           message.role === "ASSISTANT" &&

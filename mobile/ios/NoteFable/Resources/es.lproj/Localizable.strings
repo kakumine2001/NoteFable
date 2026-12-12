@@ -542,6 +542,7 @@
 "search_chats_and_notes" = "Buscar chats y páginas";
 "search_close" = "Cerrar búsqueda";
 "find_in_page" = "Buscar en la página";
+"find_in_chat" = "Buscar en el chat";
 "find_previous_match" = "Coincidencia anterior";
 "find_next_match" = "Coincidencia siguiente";
 "find_no_results" = "Sin resultados";

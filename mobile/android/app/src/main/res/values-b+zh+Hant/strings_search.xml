@@ -6,6 +6,7 @@
     <string name="search_chats_and_notes">搜尋聊天和頁面</string>
     <string name="search_close">關閉搜尋</string>
     <string name="find_in_page">在頁面中查詢</string>
+    <string name="find_in_chat">在聊天中查詢</string>
     <string name="find_previous_match">上一個匹配項</string>
     <string name="find_next_match">下一個匹配項</string>
     <string name="find_no_results">沒有結果</string>

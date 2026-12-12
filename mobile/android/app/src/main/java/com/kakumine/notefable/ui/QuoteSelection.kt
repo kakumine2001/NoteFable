@@ -283,17 +283,24 @@ fun ComposerQuote(quote: String, enabled: Boolean, onRemove: () -> Unit) {
 
 /** 引用的正文：左边竖线 + 灰字。输入栏上方最多 3 行；发言里显示全文（网页 .chat-quote.is-sent）。 */
 @Composable
-fun QuoteText(quote: String, modifier: Modifier = Modifier, maxLines: Int = 3) {
+internal fun QuoteText(
+    quote: String,
+    modifier: Modifier = Modifier,
+    maxLines: Int = 3,
+    /** 聊天内查找：引用文字上的修饰（滚进可视区）和要涂色的命中。 */
+    textModifier: Modifier = Modifier,
+    find: List<ChatFindSpan> = emptyList(),
+) {
     Row(modifier.height(IntrinsicSize.Min)) {
         Box(Modifier.width(2.dp).fillMaxHeight().background(Sm.Border))
         Text(
-            quote,
+            androidx.compose.ui.text.AnnotatedString(quote).withFind(find),
             color = Sm.Muted,
             fontSize = 13.sp,
             lineHeight = 23.2.sp,
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 10.4.dp),
+            modifier = Modifier.padding(start = 10.4.dp).then(textModifier),
         )
     }
 }

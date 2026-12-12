@@ -542,6 +542,7 @@
 "search_chats_and_notes" = "البحث في المحادثات والصفحات";
 "search_close" = "إغلاق البحث";
 "find_in_page" = "البحث في الصفحة";
+"find_in_chat" = "البحث في المحادثة";
 "find_previous_match" = "النتيجة السابقة";
 "find_next_match" = "النتيجة التالية";
 "find_no_results" = "لا توجد نتائج";

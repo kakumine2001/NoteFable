@@ -245,6 +245,7 @@ export const ptBR: Record<string, string> = {
   "Filter your notes": "Filtrar suas notas",
   "Find": "Encontre",
   "Find in page": "Localizar na página",
+  "Find in chat": "Localizar no chat",
   "Previous match": "Resultado anterior",
   "Next match": "Próximo resultado",
   "Find it again, however you typed it.": "Encontre de novo, não importa como você digitou.",

@@ -61,20 +61,11 @@ struct AssistantTurn: View {
     }
 
     /// 使用上限的句子只翻译（网页 t(message.content)），其它回答只替换服务端追加在末尾的"Request failed: …"。
+    /// 实际画出来的正文（聊天内查找 `ChatFindModel` 也按它找）。
     private func displayedContent(_ systemText: SystemTextTranslator) -> String {
-        if message.usageLimit { return systemText.t(message.content) }
-        return systemText.localizeFailure(message.content, message.failure ?? failureInfo)
+        message.displayedAnswer(systemText)
     }
 
-    /// activity 里记着的失败位置（流里来的回答还没有 `message.failure`）。
-    private var failureInfo: FailureInfo? {
-        for step in message.activity {
-            if case .failure(_, let offset, let detail) = step { return FailureInfo(offset: offset, detail: detail) }
-        }
-        return nil
-    }
-
-    /// 「问 NoteFable」：和操作行同样的条件（网页 data-quotable）。上传附件期间菜单里不出这一项（每次弹出菜单时问）。
     private var quoteAction: AnswerQuoteAction? {
         let quotable = !message.streaming && message.errorDetail == nil && !message.usageLimit &&
             !message.generatingImage && !ChatText.isBlank(message.content)

@@ -95,6 +95,66 @@ describe("PageFindSession", () => {
   });
 });
 
+describe("PageFindSession.refresh", () => {
+  function markingProvider(count: () => number) {
+    const provider = fakeProvider(count) as ReturnType<typeof fakeProvider> & { marked: number[] };
+    provider.marked = [];
+    provider.mark = (index) => { provider.marked.push(index); };
+    return provider;
+  }
+
+  it("recounts in place without moving to the match", () => {
+    let count = 3;
+    const provider = markingProvider(() => count);
+    const off = registerPageFind("r1", provider);
+    const session = new PageFindSession("r1", () => {});
+    session.setQuery("x");
+    session.step(1);
+    expect(provider.visited).toEqual([0, 1]);
+    count = 5;
+    session.refresh();
+    expect(session.current).toEqual({ query: "x", count: 5, index: 1 });
+    // 数え直しでは画面を動かさない（go は呼ばず、強調だけ塗り直す）。
+    expect(provider.visited).toEqual([0, 1]);
+    expect(provider.marked).toEqual([1]);
+    session.close();
+    off();
+  });
+
+  it("clamps the position when matches shrink and reports none when they vanish", () => {
+    let count = 4;
+    const provider = markingProvider(() => count);
+    const off = registerPageFind("r2", provider);
+    const session = new PageFindSession("r2", () => {});
+    session.setQuery("x");
+    session.step(-1);
+    expect(session.current.index).toBe(3);
+    count = 2;
+    session.refresh();
+    expect(session.current).toEqual({ query: "x", count: 2, index: 1 });
+    count = 0;
+    session.refresh();
+    expect(session.current).toEqual({ query: "x", count: 0, index: -1 });
+    expect(provider.marked).toEqual([1]);
+    session.close();
+    off();
+  });
+
+  it("does nothing for an empty query or a closed provider", () => {
+    const provider = markingProvider(() => 2);
+    const off = registerPageFind("r3", provider);
+    const session = new PageFindSession("r3", () => {});
+    session.refresh();
+    expect(session.current).toEqual({ query: "", count: 0, index: -1 });
+    off();
+    session.setQuery("x");
+    session.refresh();
+    expect(session.current.count).toBe(0);
+    expect(provider.marked).toEqual([]);
+    session.close();
+  });
+});
+
 describe("parseFindRequest", () => {
   it("accepts the four actions, as an object or a JSON string", () => {
     expect(parseFindRequest({ action: "search", query: "abc" })).toEqual({ action: "search", query: "abc" });

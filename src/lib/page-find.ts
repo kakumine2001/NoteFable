@@ -11,6 +11,8 @@ export type PageFindProvider = {
   search: (query: string) => number;
   // index 番目（0 から）の一致まで動かして、いまの一致として目立たせる。
   go: (index: number) => void;
+  // index 番目をいまの一致として目立たせるだけ（動かさない）。無い探し方では refresh で目立たせ直さない。
+  mark?: (index: number) => void;
   // 検索をやめた：目立たせていたものを消す。
   clear: () => void;
 };
@@ -79,6 +81,17 @@ export class PageFindSession {
     provider.go(index);
   }
 
+  // 中身が変わった（聊天に回答が届いた、など）：同じ語で数え直す。いまの一致の番号は保ち（範囲外なら最後へ）、画面は動かさない。
+  refresh() {
+    const provider = providers.get(this.pageId);
+    const { query } = this.state;
+    if (!provider || !query.trim()) return;
+    const count = provider.search(query);
+    const index = count ? Math.min(Math.max(this.state.index, 0), count - 1) : -1;
+    this.update({ query, count, index });
+    if (index >= 0) provider.mark?.(index);
+  }
+
   close() {
     this.off();
     providers.get(this.pageId)?.clear();
@@ -120,6 +133,17 @@ const NOT_CONTENT = "select, button, .katex";
 // 一致はここまで（1 文字の語を大きいノートで探しても、生きている Range を持ちすぎて編集が重くならないように）。
 const MAX_MATCHES = 5000;
 
+// DOM の文字を探すときの決まり。ノート（既定）と聊天（chat-find.ts）で違う。
+export type DomFindOptions = {
+  // 1 つの文字列として読むまとまり（closest で探す）。この外の文字は探さない。
+  group?: string;
+  // 中を探さない要素（子ごと飛ばす）。
+  exclude?: string;
+  // CSS Custom Highlight の名前（全部の一致・いまの一致）。同時に開く別の検索欄とは別の名前にする。
+  highlightAll?: string;
+  highlightCurrent?: string;
+};
+
 type HighlightSet = { add: (range: Range) => unknown };
 type HighlightRegistry = { set: (name: string, value: unknown) => void; delete: (name: string) => void };
 function highlightApi(): { registry: HighlightRegistry; create: (ranges: Range[]) => unknown } | null {
@@ -132,13 +156,13 @@ function highlightApi(): { registry: HighlightRegistry; create: (ranges: Range[]
 
 // 続けて 1 つの文字列として読める文字ノードのまとまりに分ける。
 // 本文のまとまり（TEXT_GROUP）が変わる、改行（<br>）をまたぐ、編集できない部品（メンションなど）に出入りする、で区切る。
-function collectSegments(root: HTMLElement): Text[][] {
+function collectSegments(root: HTMLElement, groupSelector: string, excludeSelector: string): Text[][] {
   const segments: Text[][] = [];
   let group: Element | null = null;
   let atom: Element | null = null;
   let cut = true;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-    acceptNode: (node) => (node.nodeType === Node.ELEMENT_NODE && (node as Element).matches(NOT_CONTENT) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    acceptNode: (node) => (node.nodeType === Node.ELEMENT_NODE && (node as Element).matches(excludeSelector) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
   });
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (node.nodeType === Node.ELEMENT_NODE) {
@@ -147,7 +171,7 @@ function collectSegments(root: HTMLElement): Text[][] {
     }
     const text = node as Text;
     const parent = text.parentElement;
-    const nextGroup = parent?.closest(TEXT_GROUP) ?? null;
+    const nextGroup = parent?.closest(groupSelector) ?? null;
     if (!parent || !nextGroup || !text.data) continue;
     const nextAtom = parent.closest('[contenteditable="false"]');
     if (cut || nextGroup !== group || nextAtom !== atom) segments.push([]);
@@ -159,9 +183,9 @@ function collectSegments(root: HTMLElement): Text[][] {
   return segments;
 }
 
-function collectRanges(root: HTMLElement, query: string): Range[] {
+function collectRanges(root: HTMLElement, query: string, groupSelector = TEXT_GROUP, excludeSelector = NOT_CONTENT): Range[] {
   const ranges: Range[] = [];
-  for (const nodes of collectSegments(root)) {
+  for (const nodes of collectSegments(root, groupSelector, excludeSelector)) {
     if (ranges.length >= MAX_MATCHES) break;
     const text = nodes.map((node) => node.data).join("");
     const found = findTextRanges(text, query);
@@ -220,22 +244,28 @@ function scrollRangeIntoView(range: Range) {
 }
 
 // ノートのエディター（root の中）を探す。root はエディターを包む要素（まだ無ければ null）。
-export function createDomPageFind(root: () => HTMLElement | null): PageFindProvider {
+// options で探すまとまり・飛ばす要素・色の名前を替えると、聊天の一覧（chat-find.ts）も同じやり方で探せる。
+export function createDomPageFind(root: () => HTMLElement | null, options: DomFindOptions = {}): PageFindProvider {
+  const all = options.highlightAll ?? HIGHLIGHT_ALL;
+  const currentName = options.highlightCurrent ?? HIGHLIGHT_CURRENT;
   let ranges: Range[] = [];
   const paint = (current: Range | null) => {
     const api = highlightApi();
     if (!api) return;
-    if (ranges.length) api.registry.set(HIGHLIGHT_ALL, api.create(ranges));
-    else api.registry.delete(HIGHLIGHT_ALL);
-    if (current) api.registry.set(HIGHLIGHT_CURRENT, api.create([current]));
-    else api.registry.delete(HIGHLIGHT_CURRENT);
+    if (ranges.length) api.registry.set(all, api.create(ranges));
+    else api.registry.delete(all);
+    if (current) api.registry.set(currentName, api.create([current]));
+    else api.registry.delete(currentName);
   };
   return {
     search(query) {
       const element = root();
-      ranges = element ? collectRanges(element, query) : [];
+      ranges = element ? collectRanges(element, query, options.group ?? TEXT_GROUP, options.exclude ?? NOT_CONTENT) : [];
       paint(null);
       return ranges.length;
+    },
+    mark(index) {
+      paint(ranges[index] ?? null);
     },
     go(index) {
       const range = ranges[index];

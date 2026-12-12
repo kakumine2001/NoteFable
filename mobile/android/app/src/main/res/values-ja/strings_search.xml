@@ -5,6 +5,7 @@
     <string name="search_chats_and_notes">チャットとページを検索</string>
     <string name="search_close">検索を閉じる</string>
     <string name="find_in_page">ページ内を検索</string>
+    <string name="find_in_chat">チャット内を検索</string>
     <string name="find_previous_match">前の一致</string>
     <string name="find_next_match">次の一致</string>
     <string name="find_no_results">結果がありません</string>

@@ -898,3 +898,37 @@ fun ChatIconButton(
     shape: androidx.compose.ui.graphics.Shape,
     content: @Composable () -> Unit,
 ) = EmojiTriggerButton(icon, onChange, stringResource(R.string.em_change_chat_icon), modifier, shape, content = content)
+
+/**
+ * 侧栏行首的图标（聊天行、工作区的页面行）：本身不接点按，轻点它和点标题一样打开这一行（手机上防误触，不弹选择器）。
+ * 换图标走行的菜单（长按）或读屏的操作：[open] 时选择器从图标的位置弹出（网页 chat-sidebar 同一规则，见 chat-flow.md）。
+ */
+@Composable
+internal fun RowIconPickerAnchor(
+    open: Boolean,
+    current: String?,
+    onChange: (String?) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier,
+    allowUpload: Boolean = false,
+    onUploadImage: (suspend (ByteArray, String, String) -> String)? = null,
+    onStorageLimit: ((StorageLimitInfo) -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier.clip(RoundedCornerShape(4.dp)).background(if (open) Sm.Hover else Color.Transparent),
+        Alignment.Center,
+    ) {
+        content()
+        if (open) {
+            EmojiPopover(
+                current = current,
+                onChange = onChange,
+                onClose = onClose,
+                allowUpload = allowUpload,
+                onUploadImage = onUploadImage,
+                onStorageLimit = onStorageLimit,
+            )
+        }
+    }
+}

@@ -245,6 +245,7 @@ export const tr: Record<string, string> = {
   "Filter your notes": "Notlarınızı filtreleyin",
   "Find": "Bul",
   "Find in page": "Sayfada bul",
+  "Find in chat": "Sohbette bul",
   "Previous match": "Önceki eşleşme",
   "Next match": "Sonraki eşleşme",
   "Find it again, however you typed it.": "Nasıl yazmış olursanız olun, yeniden bulun.",

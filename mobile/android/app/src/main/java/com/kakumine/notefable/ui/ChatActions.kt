@@ -74,6 +74,8 @@ import kotlinx.coroutines.launch
 sealed interface ChatAction {
     data class Menu(val session: SessionSummary, val anchor: IntRect) : ChatAction
     data class Rename(val session: SessionSummary) : ChatAction
+    /** 换聊天图标：选择器由侧栏的那一行从图标的位置打开（ChatSidebar 接住）。 */
+    data class ChangeIcon(val session: SessionSummary) : ChatAction
     data class Move(val session: SessionSummary) : ChatAction
     data class Delete(val session: SessionSummary) : ChatAction
     data object CreateProject : ChatAction
@@ -114,6 +116,7 @@ fun ChatActions(
                 run { sidebar.setPinned(action.session.id, !pinned) }
             }
             MenuItem(stringResource(R.string.sb_rename), Lucide.Pencil, enabled = idle) { onAction(ChatAction.Rename(action.session)) }
+            MenuItem(stringResource(R.string.em_change_chat_icon), Lucide.Smile, enabled = idle) { onAction(ChatAction.ChangeIcon(action.session)) }
             MenuItem(stringResource(R.string.move_to_project), Lucide.FolderInput, enabled = idle) { onAction(ChatAction.Move(action.session)) }
             // .chat-menu-divider：上下 4.8、左右 8、1px 线。
             Box(Modifier.padding(horizontal = 8.dp, vertical = 4.8.dp).fillMaxWidth().height(1.dp).background(Sm.Border))
@@ -191,6 +194,8 @@ fun ChatActions(
             onClose = onClose,
         ) { sidebar.deleteProject(action.project.id) }
         is ChatAction.Move -> MoveDialog(action.session, projects, sidebar, onClose)
+        // 侧栏的那一行自己打开选择器。
+        is ChatAction.ChangeIcon -> Unit
         is ChatAction.ProjectSettings -> ProjectSettingsDialog(action.project, sidebar, onClose)
     }
 }

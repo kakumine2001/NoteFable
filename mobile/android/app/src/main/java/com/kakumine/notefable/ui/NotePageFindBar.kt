@@ -38,6 +38,7 @@ import com.kakumine.notefable.R
 internal const val FIND_QUERY_MAX = 200
 
 // 页面内查找栏（网页 page-find-bar.tsx；iOS NotePageFindBar.swift）："…"菜单第一项 Find in page 打开，盖住编辑页的顶栏。
+// 聊天内查找（ChatFind.kt）也用这一条盖住聊天的顶栏，只是名字换成 Find in chat。
 // 高 56、左右 10.4（和编辑页顶栏一样）：搜索图标 18 灰、输入框 16sp、"3/12"（13sp 灰，没找到是 No results）、上一处 / 下一处 / 关闭各 40。
 // 找的是开着的这一页（笔记的文字、白板和幻灯片里带字的元素），由网页做（window.notefableEmbed.find），结果随 find 消息回来。
 // 键盘的"搜索"键 = 下一处。打开时输入框自动获得焦点。
@@ -51,10 +52,11 @@ internal fun NotePageFindBar(
     /** true 是下一处，false 是上一处。 */
     onStep: (Boolean) -> Unit,
     onClose: () -> Unit,
+    /** 输入框的名字和占位文字（页面里是 Find in page，聊天里是 Find in chat）。 */
+    label: String = stringResource(R.string.find_in_page),
 ) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    val label = stringResource(R.string.find_in_page)
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 10.4.dp),
         verticalAlignment = Alignment.CenterVertically,

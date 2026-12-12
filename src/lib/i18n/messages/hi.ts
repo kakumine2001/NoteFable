@@ -245,6 +245,7 @@ export const hi: Record<string, string> = {
   "Filter your notes": "अपने नोट्स फ़िल्टर करें",
   "Find": "ढूँढें",
   "Find in page": "पेज में खोजें",
+  "Find in chat": "चैट में खोजें",
   "Previous match": "पिछला मिलान",
   "Next match": "अगला मिलान",
   "Find it again, however you typed it.": "आपने जैसे भी लिखा हो, उसे फिर से ढूँढ लें।",

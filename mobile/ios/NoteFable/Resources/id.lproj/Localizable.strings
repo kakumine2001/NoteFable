@@ -542,6 +542,7 @@
 "search_chats_and_notes" = "Cari chat dan halaman";
 "search_close" = "Tutup pencarian";
 "find_in_page" = "Cari di halaman";
+"find_in_chat" = "Cari di chat";
 "find_previous_match" = "Hasil sebelumnya";
 "find_next_match" = "Hasil berikutnya";
 "find_no_results" = "Tidak ada hasil";

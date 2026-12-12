@@ -26,13 +26,24 @@ private let codeLineHeight: CGFloat = 25.08
 struct CodeBlock: View, Equatable {
     let code: String
     let language: String?
+    /// 聊天内查找的单元 key（`ChatFind.codeKey`）。不在聊天的消息里时是 nil。
+    var findKey: String? = nil
+
+    @Environment(\.chatFindHighlight) private var findHighlight
+    @Environment(\.chatFindMessageKey) private var findMessageKey
 
     /// 每次复制成功加一，1.2 秒后归零；连续点时重新计时（网页 setTimeout 1200）。
     @State private var copiedTick = 0
     @State private var highlighter = CodeBlockHighlighter()
 
     static func == (lhs: CodeBlock, rhs: CodeBlock) -> Bool {
-        lhs.code == rhs.code && lhs.language == rhs.language
+        lhs.code == rhs.code && lhs.language == rhs.language && lhs.findKey == rhs.findKey
+    }
+
+    /// 聊天内查找要涂色的地方（代码原文里的 UTF-16 位置；高亮后的文字和原文一字不差）。
+    private var findSpans: [ChatFindSpan] {
+        guard let findKey, let findHighlight, let findMessageKey else { return [] }
+        return findHighlight.spans(messageKey: findMessageKey, unit: findKey, text: code)
     }
 
     var body: some View {
@@ -41,7 +52,7 @@ struct CodeBlock: View, Equatable {
             // 语言名每次重画时取：纯文本的"代码"跟着界面语言变（缓存里只记语言）。
             header(label: CodeHighlighter.label(highlighted.language))
             ScrollView(.horizontal) {
-                Text(highlighted.text)
+                Text(ChatFindPaint.highlighted(highlighted.text, findSpans))
                     .font(.nfMono(codeFontSize))
                     .nfLineHeight(codeLineHeight, fontSize: codeFontSize)
                     .foregroundStyle(codeInk)
@@ -61,6 +72,7 @@ struct CodeBlock: View, Equatable {
                 .strokeBorder(codeBorder, lineWidth: 1)
         }
         .environment(\.layoutDirection, .leftToRight)
+        .chatFindAnchor(messageKey: findMessageKey, unit: findKey)
         .task(id: copiedTick) {
             guard copiedTick > 0 else { return }
             try? await Task.sleep(nanoseconds: 1_200_000_000)

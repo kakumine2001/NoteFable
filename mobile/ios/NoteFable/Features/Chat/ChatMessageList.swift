@@ -30,6 +30,7 @@ struct ChatMessageList: View {
     let maxEditorHeight: CGFloat
 
     @Environment(AppEnvironment.self) private var app
+    @Environment(AppRouter.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scroll = ChatScrollController()
     @State private var atBottom = true
@@ -68,6 +69,8 @@ struct ChatMessageList: View {
                 if let last = messages.last, !revealPending { proxy.scrollTo(last.key, anchor: .bottom) }
             }
             .task(id: ChatRevealTrigger(state)) { await reveal(proxy) }
+            // 聊天内查找换了词、上一处 / 下一处：滚到现在那处。
+            .task(id: router.chatFind.revealTick) { await revealFind(proxy) }
         }
         .overlay(alignment: .bottom) {
             ChatScrollToBottomButton(visible: !atBottom) {
@@ -149,6 +152,7 @@ struct ChatMessageList: View {
 
     private func rows(_ state: ChatUiState, in range: Range<Int>) -> some View {
         let messages = state.messages
+        let highlight = router.chatFind.highlight
         return ForEach(Array(messages.enumerated())[range], id: \.element.key) { index, message in
             row(
                 message,
@@ -157,6 +161,11 @@ struct ChatMessageList: View {
                 sessionId: state.activeSessionId,
                 rejectedEdit: state.rejectedEdit
             )
+            // 聊天内查找：每行只拿到和自己有关的“现在那处”，换到别的消息的命中时这一行不用重画。
+            .environment(\.chatFindMessageKey, message.key)
+            .environment(\.chatFindHighlight, highlight.map { value in
+                ChatFindHighlight(needle: value.needle, current: value.current?.messageKey == message.key ? value.current : nil)
+            })
         }
     }
 
@@ -179,6 +188,19 @@ struct ChatMessageList: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(ChatRevealFlashModifier(flash: flash?.messageId == message.id ? flash : nil))
+    }
+
+    /// 聊天内查找的现在那处：先跳到那条消息（可能还没被懒加载出来），再把那一段文字平滑地对到中间。不再跟随底部。
+    private func revealFind(_ proxy: ScrollViewProxy) async {
+        let find = router.chatFind
+        guard find.isOpen, find.revealTick > 0, let match = find.state.current else { return }
+        scroll.following = false
+        proxy.scrollTo(match.messageKey, anchor: .center)
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        if Task.isCancelled { return }
+        withAnimation(reduceMotion ? nil : Animation.easeOut(duration: 0.22)) {
+            proxy.scrollTo(ChatFindAnchor(messageKey: match.messageKey, unit: match.unit), anchor: .center)
+        }
     }
 
     /// 读完后滚到那条消息、放在可视区中间并闪一下；滚到了就停止跟随（否则马上被拉回底部），

@@ -1,10 +1,11 @@
 "use client";
 
-import { ArrowUpRight, ChevronDown, ChevronRight, Ellipsis, FolderInput, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, Star, StarOff, Trash2, Upload } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { ArrowUpRight, ChevronDown, ChevronRight, Ellipsis, FolderInput, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, Smile, Star, StarOff, Trash2, Upload } from "lucide-react";
+import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { AnswerMenu } from "@/components/answer-actions";
 import { AppIcon, NoteFableLogo } from "@/components/app-icon";
 import { FloatingEmojiPopover, floatingPositionFor, usePickerBackToClose, type FloatingPosition } from "@/components/emoji-picker";
+import { useRowIconPress } from "@/lib/row-icon-press";
 import { ReorderRowButton } from "@/components/reorder-row-button";
 import { pageProjectId, type ReorderRequest } from "@/lib/list-order";
 import { SidebarFooter } from "@/components/sidebar-footer";
@@ -157,9 +158,21 @@ export function NotesSidebar({
   const [picker, setPicker] = useState<{ id: string; position: FloatingPosition } | null>(null);
   const [iconError, setIconError] = useState("");
   const triggerRef = useRef<HTMLElement | null>(null);
+  const iconPress = useRowIconPress();
   const [expanded, toggleExpanded, expand] = useExpandedPages();
   const closePicker = () => setPicker(null);
   usePickerBackToClose(picker !== null, closePicker);
+  // 「…」の Change icon（指で使うときの入口）：同じ行のアイコンの横に選択画面を出し、閉じたら「…」へフォーカスを戻す。
+  // スマホ幅ではサイドバーが 2 つあるので、文書全体からではなく「…」のある行から探す。
+  function openPickerFromMenu(event: MouseEvent<HTMLButtonElement>) {
+    const id = event.currentTarget.dataset.pageId;
+    const menuTrigger = rowMenu?.trigger;
+    if (!id || !menuTrigger) return;
+    const icon = menuTrigger.closest(".notion-session-row")?.querySelector<HTMLElement>(".chat-row-icon-button");
+    triggerRef.current = menuTrigger;
+    setRowMenu(null);
+    setPicker({ id, position: floatingPositionFor((icon ?? menuTrigger).getBoundingClientRect()) });
+  }
   const pickerPage = picker ? pages.find((page) => page.id === picker.id) : undefined;
   function toggle(id: string) {
     setCollapsed((current) => {
@@ -239,9 +252,14 @@ export function NotesSidebar({
         aria-label={open ? t("Collapse {title}", { title: page.title }) : t("Expand {title}", { title: page.title })}>
         <ChevronRight size={12.5} strokeWidth={1.9} className={`sidebar-chevron rtl-mirror${open ? " is-open" : ""}`} />
       </button>
-      <button type="button" disabled={busy || page.locked === true} className="chat-row-icon-button" aria-label={t("Change icon of {title}", { title: page.title })} title={t("Change icon")}
+      <button type="button" disabled={busy} aria-disabled={page.locked === true || undefined} className="chat-row-icon-button" aria-label={t("Change icon of {title}", { title: page.title })} title={t("Change icon")}
         aria-haspopup="dialog" aria-expanded={picker?.id === page.id}
+        onPointerDown={iconPress.onPointerDown}
+        onPointerCancel={iconPress.onPointerCancel}
         onClick={(event) => {
+          // 指で触れたときは題名と同じく開く（誤って選択画面を開かない、ロック中のページも同じ）。マウス・キーボード・読み上げは選択画面。
+          if (iconPress.resolve(event) === "open") { setPicker(null); onSelect(page.id); return; }
+          if (page.locked === true) return;
           triggerRef.current = event.currentTarget;
           const position = floatingPositionFor(event.currentTarget.getBoundingClientRect());
           setPicker(picker?.id === page.id ? null : { id: page.id, position });
@@ -346,9 +364,13 @@ export function NotesSidebar({
             const isRenaming = inlineRename?.scope === "favorite" && inlineRename.id === page.id && page.locked !== true;
             return (
             <div key={page.id} className={`notion-session-row group${activeId === page.id ? " is-active" : ""}${isRenaming ? " is-renaming" : ""}`} data-page-kind={page.kind}>
-              <button type="button" disabled={busy || page.locked === true} className="chat-row-icon-button" aria-label={t("Change icon of {title}", { title: page.title })} title={t("Change icon")}
+              <button type="button" disabled={busy} aria-disabled={page.locked === true || undefined} className="chat-row-icon-button" aria-label={t("Change icon of {title}", { title: page.title })} title={t("Change icon")}
                 aria-haspopup="dialog" aria-expanded={picker?.id === page.id}
+                onPointerDown={iconPress.onPointerDown}
+                onPointerCancel={iconPress.onPointerCancel}
                 onClick={(event) => {
+                  if (iconPress.resolve(event) === "open") { setPicker(null); onSelect(page.id); return; }
+                  if (page.locked === true) return;
                   triggerRef.current = event.currentTarget;
                   const position = floatingPositionFor(event.currentTarget.getBoundingClientRect());
                   setPicker(picker?.id === page.id ? null : { id: page.id, position });
@@ -515,6 +537,11 @@ export function NotesSidebar({
             {target.locked !== true && (
               <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { startInlineRename({ scope: "tree", id: target.id }); }}>
                 <Pencil size={15} aria-hidden="true" />{t("Rename")}
+              </button>
+            )}
+            {target.locked !== true && (
+              <button type="button" role="menuitem" className="chat-menu-item" aria-haspopup="dialog" data-page-id={target.id} onClick={openPickerFromMenu}>
+                <Smile size={15} aria-hidden="true" />{t("Change icon")}
               </button>
             )}
             <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { closeMenu(); void onFavorite(target.id, !target.favoritedAt); }}>

@@ -212,7 +212,7 @@ final class FixtureLaunch {
             }
 
             // 等动画、图片解码与 WKWebView 首帧绘制落下。
-            let settleMs = target == .chatKeyboard ? 800 : (usesEditor ? 700 : 500)
+            let settleMs = (target == .chatKeyboard || target == .chatFind) ? 800 : (usesEditor ? 700 : 500)
             try? await Task.sleep(for: .milliseconds(settleMs))
             let idxPart = (ackDirectory != nil) ? " idx=\(idx)" : ""
             let reduceTransparency = UIAccessibility.isReduceTransparencyEnabled
@@ -257,6 +257,13 @@ final class FixtureLaunch {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             app.chat.clearQuote()
             app.chat.updateDraft("")
+            _ = await poll(until: Date().addingTimeInterval(2)) {
+                !KeyboardObserver.shared.top.isFinite
+            }
+        }
+        if previous == .chatFind {
+            router.chatFind.close()
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             _ = await poll(until: Date().addingTimeInterval(2)) {
                 !KeyboardObserver.shared.top.isFinite
             }
@@ -477,6 +484,19 @@ final class FixtureLaunch {
                 KeyboardObserver.shared.top.isFinite
             }
             return app.chat.state.quote != nil
+
+        case .chatFind:
+            // 走产品里的路径：京都聊天开着时点标签栏的搜索（AppRouter.tabBarTapped），再输入固定的检索词、跳到下一处。
+            guard await openKyoto(app: app, router: router, deadline: deadline) else { return false }
+            try? await Task.sleep(for: .milliseconds(400))
+            router.tabBarTapped(.search)
+            guard router.chatFind.isOpen, router.selectedTab == .chat else { return false }
+            router.chatFind.setQuery(searchQuery, messages: app.chat.state.messages, systemText: app.systemText)
+            if router.chatFind.state.count > 1 { router.chatFind.step(forward: true) }
+            _ = await poll(until: min(deadline, Date().addingTimeInterval(4))) {
+                KeyboardObserver.shared.top.isFinite
+            }
+            return router.chatFind.isOpen && router.chatFind.state.count > 0
 
         case .chatStreamed:
             router.selectTab(.chat)

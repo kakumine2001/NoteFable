@@ -158,11 +158,8 @@ internal fun AssistantTurn(
         if (message.content.isNotEmpty()) {
             val answer = @Composable { menu: Modifier ->
                 SelectionContainer(menu) {
-                    // 使用上限的句子只翻译（网页 t(message.content)），其它回答只替换末尾的"Request failed: …"。
-                    AnswerMarkdown(
-                        if (message.usageLimit) systemText.t(message.content)
-                        else systemText.localizeFailure(message.content, message.failure ?: failureStep?.info),
-                    )
+                    // 使用上限的句子只翻译（网页 t(message.content)），其它回答只替换末尾的"Request failed: …"（聊天内查找找的也是这一份）。
+                    AnswerMarkdown(message.displayedAnswer(systemText))
                 }
             }
             // 本文完整的回答，选中文字时菜单里多一个「问 NoteFable」（网页 data-quotable：和操作行同样的条件）。

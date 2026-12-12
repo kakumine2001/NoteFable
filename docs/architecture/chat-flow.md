@@ -572,6 +572,26 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 
 两者都用 `MutationObserver` 最多等 4 秒让元素出现（刚打开笔记或会话时还没渲染），出现后再等两个动画帧让“滚到会话末尾”之类的自动滚动先结束，然后 `scrollIntoView` 到屏幕中央，并给元素加 `search-reveal-flash` 样式 2 秒（系统开启“减少动态效果”时不播动画，只有静态高亮）；超时或被中止返回 `false`。因为会话历史一次读取全部消息，命中的消息一定在页面里。标题命中的结果没有锚点，直接打开会话或页面开头。附件命中的结果，`messageId` 是附件所属的那条消息，所以同样滚到那条消息（不会定位到附件内部）。
 
+## 聊天内查找（Find in chat）
+
+在打开的这段聊天里找字（和 Claude / ChatGPT 的聊天内查找一样，聊天留在画面上，不换页）。只找这段聊天画出来的正文：提问（开头的引用、正文）和回答的段落、标题、列表项、引用块、表格单元格、代码块；角色名、途中经过、附件名、按钮、提案卡片、公式（KaTeX / 原生公式）和图片不找。规则和页面内查找一样（[notes-flow.md](notes-flow.md) 的“页面内查找”）：检索词去掉首尾空白后按 `search-fold.ts` 折叠（大小写、全角半角、平假名片假名），命中不重叠，最多 5,000 处；一段连续的文字（被加粗等行内样式切开的字也算在一起）是一个单元，一处命中不跨单元。全部命中涂黄（`rgba(255,207,0,.4)`），现在那处涂橙（`rgba(255,138,0,.75)`）并滚到可视区；输入框旁显示“3/12”，没有命中时显示 No results，空词什么都不显示。上一处 / 下一处两头接着转；回答还在生成、换了版本时停 250ms 重新数，现在那处尽量不动、画面不滚。查找栏不改消息、不影响草稿（输入栏里的草稿、附件、引用原样留着，关掉查找就回来）。
+
+- **入口**：有消息的聊天（不是空白新聊天、不是项目主页 / 总览、不在读取或读取失败）里，原来的搜索键换成 Find in chat；其余地方（空白新聊天、工作区、侧栏顶部的搜索）仍是全局检索（上面的“跨 Chats / Pages 搜索”）。每处只有这一个入口，不另加按钮。
+- **网页**（`src/components/chat-find-bar.tsx`、`src/lib/chat-find.ts`，查找本体是 `page-find.ts` 的 `createDomPageFind` + `PageFindSession`，涂色用 CSS Custom Highlight API 的 `chat-find` / `chat-find-current`，和页面内查找分开，分屏时可以同时开）：顶栏的搜索键（桌面和手机同一个）在有消息的聊天里变成 Find in chat（按下状态 `aria-pressed`），查找栏出现在输入栏的位置（输入栏 `hidden`），行首关闭、中间检索框、行尾上一处 / 下一处；Enter 下一处、Shift+Enter 上一处，Esc（焦点在查找栏时，输入法变换中不算）和 Android 返回键（`useBackToClose`）关闭，关闭后焦点回到顶栏的键。换了聊天、离开聊天视图时关掉（`page.tsx` 的 `chatFindKey` 只对打开时的那段聊天有效）。DOM 里的单元由 `CHAT_FIND_GROUP` 决定，`CHAT_FIND_EXCLUDE` 里的元素跳过；回答在生成时内容一变就 `PageFindSession.refresh()`（重新数、不移动、不滚）。
+- **iOS**（`Core/Chat/ChatFind.swift` 的规则与 `ChatFindModel`，`Features/Chat/ChatFindBar.swift`）：右下角的搜索标签在有消息的聊天里打开查找（`AppRouter.tabBarTapped` → `canFindInChat`），标签栏让位，输入栏的位置换成查找栏（关闭的玻璃圆、玻璃检索框、上一处 / 下一处的玻璃组），键盘弹出时浮在键盘上面；键盘的“搜索”键是下一处，外接键盘 Esc 关闭。抽屉顶部的搜索仍是全局检索。单元由 Core 按回答的 Markdown 树（与 `AnswerMarkdown` 同一份解析）算出，界面用同样的单元键在 `AnswerRichText` / 代码块 / 表格单元格 / 提问文字里涂色，消息列表先滚到那条消息、再把那个单元平滑对到中间。换了聊天、离开聊天标签、进了项目页、聊天变空或换身份时关掉。
+- **Android**（`ui/ChatFind.kt`，查找栏复用 `NotePageFindBar`）：顶栏的搜索键在有消息的聊天里是 Find in chat，按下后顶栏换成查找栏（和编辑页的页面内查找同一条，Android 的查找习惯放在顶部），输入栏让位、消息列表停在键盘上面；键盘的“搜索”键是下一处，返回键先关查找。侧栏顶部的搜索和空白新聊天顶栏的搜索仍是全局检索。单元用 Markdown 库自己拼文字的函数（`buildMarkdownAnnotatedString`，和 `AnswerMarkdown` 画出来的一样）算，键是块在 Markdown 里的起点；涂色经 `LocalChatFindRow` 交给每条消息，现在那处由那段文字的 `BringIntoViewRequester` 滚进可视区。
+- **测试**：`src/lib/page-find.test.ts`（`refresh`）、iOS `ChatFindTests`（Core）+ `AppEnvironmentTests`（标签栏路由）+ XCUITest `ChatFindUITests`、Android `ChatFindTest`；iOS 截图场景 `chat-find`。
+
+## 侧栏行首图标：点按打开、换图标走明确操作
+
+侧栏的聊天行和工作区的页面行（含 Favorites）行首都有图标（Emoji、上传的图片或默认图标）。为了防止手机上点行时误开表情选择器，三端规则一致：
+
+- **桌面网页（鼠标、触控笔）**：保留原样，点图标打开选择器，悬停提示（`title`）照旧。
+- **触屏**：手机网页、Android、iOS 上轻点行首图标和点标题一样，只打开这一行（聊天或页面）。触屏电脑按这一次点按的实际输入判断（`src/lib/row-icon-press.ts`：`PointerEvent.pointerType` 为 `touch` 时打开这一行；`mouse` / `pen` 仍打开选择器），所以同一台机器用手指点打开、用鼠标点改图标。
+- **键盘与读屏**：网页图标仍是按钮，Enter / 空格（`click.detail === 0`）打开选择器；Android 行上有读屏操作 “Change chat icon / Change icon”，iOS 行有同名的读屏操作。
+- **换图标的明确入口**：行的菜单里有 Change chat icon（聊天行）/ Change icon（页面行，锁定的页面没有）：网页是行尾“…”菜单，Android / iOS 是长按菜单；选择器从行首图标的位置弹出。顶栏和页面标题上的图标仍是点一下就换（那里不会和“打开这一行”混淆）。
+- **测试**：`src/lib/row-icon-press.test.ts`（手指 / 鼠标 / 触控笔 / 触屏电脑 / 键盘），iOS XCUITest `SidebarRowIconUITests`（点图标打开聊天或页面、菜单里换图标）。
+
 ## 回答的复制、保存为笔记与 Markdown 导出
 
 每条已完成、有正文的 AI 回答下面只保留 **Copy** 和三个点 **More options** 两个图标（`src/components/answer-actions.tsx`；重新生成过的回答前面另有版本切换，菜单最上面的 Regenerate / Branch in new chat 见“停止、编辑、重新生成与分支”）。三个点菜单使用现有的菜单样式，里面提供 **Save to page**、保存成功后的 **Open saved page** 和 **Download conversation**；保存时菜单保留进度及错误提示。转换用的 `src/lib/answer-export.ts` 不进首次页面加载，而在打开三个点菜单时预加载、点击保存或下载时按需 `import()`（下载与消息历史请求并行；下载的短暂失败由 `src/lib/chunk-retry.ts` 自动重试，分块已不存在（404 / 410，常见于新部署之后）时立刻放弃；最终失败时保存或下载提示“Check your connection, then reload the page.”，同一页面内再点仍会失败，需重新加载页面）。菜单支持方向键、Home/End、Esc、点外侧及 Android 返回键关闭，并避免超出屏幕。目的是不必再请 AI 重述，就能把好的回答直接用到工作里：复制、存成笔记、导出文件可直接操作。复制和保存页面只处理点选的回答；下载会包含这个聊天从头到尾的全部已保存提问和回答。都使用保存的正文原文（Markdown），不读取渲染后的 HTML。

@@ -126,9 +126,11 @@ struct ChatComposerQuote: View {
 struct ChatQuoteText: View {
     let quote: String
     let lineLimit: Int?
+    /// 聊天内查找涂色的地方（提问里的引用；输入栏上方的引用没有）。
+    var find: [ChatFindSpan] = []
 
     var body: some View {
-        Text(quote)
+        Text(ChatFindPaint.attributed(quote, find))
             .font(.nf(13))
             .nfLineHeight(23.2, fontSize: 13)
             .foregroundStyle(Sm.muted)

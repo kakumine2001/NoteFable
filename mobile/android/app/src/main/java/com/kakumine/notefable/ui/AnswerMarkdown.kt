@@ -63,11 +63,20 @@ import com.hrm.latex.renderer.measure.rememberLatexMeasurer
 import com.hrm.latex.renderer.model.LatexConfig
 import com.hrm.latex.renderer.model.LatexTheme
 import com.kakumine.notefable.data.MathMarkdown
-import com.mikepenz.markdown.compose.elements.MarkdownParagraph
 import com.mikepenz.markdown.model.MarkdownAnnotator
 import com.mikepenz.markdown.model.markdownAnnotator
 import com.mikepenz.markdown.model.markdownInlineContent
 import org.intellij.markdown.MarkdownTokenTypes
+import org.intellij.markdown.IElementType
+import org.intellij.markdown.ast.findChildOfType
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.buildAnnotatedString
+import com.mikepenz.markdown.compose.elements.MarkdownText
 
 // 回答正文，对照网页 .markdown-body（src/app/globals.css）：
 //  - 正文 16 / 行高 1.72；标题 24.8 / 20.8 / 17.28，字重 650、颜色 --nf-ink、行高 1.3、字距 -0.015em；
@@ -98,12 +107,15 @@ fun AnswerMarkdown(content: String, muted: Boolean = false) {
     // 数学公式（网页用 KaTeX，见 docs/architecture/chat-flow.md）：先把公式换成占位符，Markdown 照常排版，
     // 再在占位符的位置放上排好版的公式。没有公式的回答和原来完全一样。
     val math = remember(content) { MathMarkdown.prepare(content) }
-    AnswerBlocks(math.text, math.formulas, muted)
+    AnswerBlocks(math.text, math.formulas, muted, findPrefix = "")
 }
 
-/** [text] 是换好占位符的 Markdown（[MathMarkdown.prepare]）；引用块用同一份 [formulas] 递归进来。 */
+/**
+ * [text] 是换好占位符的 Markdown（[MathMarkdown.prepare]）；引用块用同一份 [formulas] 递归进来。
+ * [findPrefix]：聊天内查找的单元键前缀（引用块里的内容另外排版，键带上引用块的位置；规则见 ChatFind.kt）。
+ */
 @Composable
-private fun AnswerBlocks(text: String, formulas: List<MathMarkdown.Formula>, muted: Boolean) {
+private fun AnswerBlocks(text: String, formulas: List<MathMarkdown.Formula>, muted: Boolean, findPrefix: String) {
     // 文字样式里写了颜色，会盖过 markdownColor 的 text，所以灰色版本要把颜色直接放进样式。
     val body = if (muted) Body.copy(color = Sm.Muted) else Body
     val colors = markdownColor(
@@ -140,25 +152,37 @@ private fun AnswerBlocks(text: String, formulas: List<MathMarkdown.Formula>, mut
         listIndent = ListIndent,
     )
     // body 带着当前主题的颜色（表格、有序列表的编号在用）：换浅色 / 深色时要重新建。
-    val components = remember(muted, formulas, body) {
+    val components = remember(muted, formulas, body, findPrefix) {
         markdownComponents(
-            // 整段只有一个独立公式的，画成居中的公式；其余段落照常。
+            // 整段只有一个独立公式的，画成居中的公式；其余段落照常（查找时命中处涂色）。
             paragraph = { model ->
                 val formula = MathMarkdown.displayFormula(model.content.substring(model.node.startOffset, model.node.endOffset), formulas)
                 if (formula != null) DisplayMath(formula.latex, muted)
-                else MarkdownParagraph(model.content, model.node, style = model.typography.paragraph)
+                else FindableText(model.content, model.node, model.typography.paragraph, ChatFind.paragraphKey(findPrefix, model.node))
             },
+            // 标题和库的 MarkdownHeader 一样（读屏标为标题），查找时命中处涂色。
+            heading1 = { model -> FindableHeader(model.content, model.node, model.typography.h1, findPrefix) },
+            heading2 = { model -> FindableHeader(model.content, model.node, model.typography.h2, findPrefix) },
+            heading3 = { model -> FindableHeader(model.content, model.node, model.typography.h3, findPrefix) },
+            heading4 = { model -> FindableHeader(model.content, model.node, model.typography.h4, findPrefix) },
+            heading5 = { model -> FindableHeader(model.content, model.node, model.typography.h5, findPrefix) },
+            heading6 = { model -> FindableHeader(model.content, model.node, model.typography.h6, findPrefix) },
+            setextHeading1 = { model -> FindableHeader(model.content, model.node, model.typography.h1, findPrefix, MarkdownTokenTypes.SETEXT_CONTENT) },
+            setextHeading2 = { model -> FindableHeader(model.content, model.node, model.typography.h2, findPrefix, MarkdownTokenTypes.SETEXT_CONTENT) },
             // 围栏代码和缩进代码都用网页的代码块外框（网页 pre 统一换成 MarkdownCodeBlock）。
             codeFence = { model ->
                 // ```math 的代码块是独立公式（网页由 rehype-katex 画）。
                 MarkdownCodeFence(model.content, model.node, Code) { code, language, _ ->
-                    if (language == "math" && code.isNotBlank()) DisplayMath(code.trim(), muted) else CodeBlock(code, language)
+                    if (language == "math" && code.isNotBlank()) DisplayMath(code.trim(), muted)
+                    else CodeBlock(code, language, ChatFind.codeKey(findPrefix, model.node))
                 }
             },
             codeBlock = { model ->
-                MarkdownCodeBlock(model.content, model.node, Code) { code, language, _ -> CodeBlock(code, language) }
+                MarkdownCodeBlock(model.content, model.node, Code) { code, language, _ ->
+                    CodeBlock(code, language, ChatFind.codeKey(findPrefix, model.node))
+                }
             },
-            table = { model -> AnswerTable(model.content, model.node, body) },
+            table = { model -> AnswerTable(model.content, model.node, body, findPrefix) },
             unorderedList = { model ->
                 MarkdownListItems(
                     content = model.content,
@@ -200,12 +224,11 @@ private fun AnswerBlocks(text: String, formulas: List<MathMarkdown.Formula>, mut
             },
             blockQuote = { model ->
                 // 去掉每行开头的 ">"，用灰色文字重新渲染引用里的内容。
-                val quoted = model.content.substring(model.node.startOffset, model.node.endOffset)
-                    .lines().joinToString("\n") { it.trimStart().removePrefix(">").removePrefix(" ") }
+                val quoted = ChatFind.blockQuoteBody(model.content, model.node)
                 Row(Modifier.height(IntrinsicSize.Min)) {
                     Box(Modifier.width(3.dp).fillMaxHeight().background(Sm.BorderStrong))
                     Spacer(Modifier.width(14.4.dp))
-                    AnswerBlocks(quoted, formulas, muted = true)
+                    AnswerBlocks(quoted, formulas, muted = true, findPrefix = ChatFind.quotePrefix(findPrefix, model.node))
                 }
             },
         )
@@ -239,6 +262,53 @@ private fun AnswerBlocks(text: String, formulas: List<MathMarkdown.Formula>, mut
     }
 }
 
+/**
+ * 段落：和库的 MarkdownParagraph 一样拼文字和样式；聊天内查找时命中处涂底色，现在那处滚进可视区（ChatFind.kt）。
+ * 没在查找时和库的画法完全一样。
+ */
+@Composable
+private fun FindableText(
+    content: String,
+    node: ASTNode,
+    style: TextStyle,
+    findKey: String,
+    modifier: Modifier = Modifier,
+    contentChildType: IElementType? = null,
+) {
+    val child = contentChildType?.let { node.findChildOfType(it) } ?: node
+    val styled = buildAnnotatedString {
+        pushStyle(style.toSpanStyle())
+        buildMarkdownAnnotatedString(content = content, node = child, annotatorSettings = annotatorSettings())
+        pop()
+    }
+    val spans = chatFindSpans(findKey, ChatFind.maskInline(styled))
+    if (spans.isEmpty()) {
+        MarkdownText(styled, modifier = modifier, style = style)
+        return
+    }
+    val requester = remember { BringIntoViewRequester() }
+    val layout = remember { mutableStateOf<TextLayoutResult?>(null) }
+    ChatFindReveal(requester, spans) { layout.value }
+    MarkdownText(
+        styled.withFind(spans),
+        modifier.bringIntoViewRequester(requester),
+        style,
+        onTextLayout = { result, _ -> layout.value = result },
+    )
+}
+
+/** 标题（库的 MarkdownHeader：读屏标为标题，文字取 ATX / Setext 的内容部分）。 */
+@Composable
+private fun FindableHeader(
+    content: String,
+    node: ASTNode,
+    style: TextStyle,
+    findPrefix: String,
+    contentChildType: IElementType = MarkdownTokenTypes.ATX_CONTENT,
+) {
+    FindableText(content, node, style, ChatFind.paragraphKey(findPrefix, node), Modifier.semantics { heading() }, contentChildType)
+}
+
 /** 网页的 .katex 是正文的 1.21 倍（16 → 19.36）。颜色跟正文（引用里是灰色）。 */
 @Composable
 private fun mathConfig(muted: Boolean) = remember(muted, Sm.isDark) {
@@ -255,10 +325,10 @@ private fun DisplayMath(latex: String, muted: Boolean) {
     }
 }
 
-private fun mathKey(index: Int) = "math-$index"
+internal fun mathKey(index: Int) = "math-$index"
 
 /** 文字里的公式占位符换成行内内容（没量出来的公式，Compose 会显示这里给的替代文字，也就是 LaTeX 源码）。 */
-private fun mathAnnotator(formulas: List<MathMarkdown.Formula>): MarkdownAnnotator = markdownAnnotator { content, child ->
+internal fun mathAnnotator(formulas: List<MathMarkdown.Formula>): MarkdownAnnotator = markdownAnnotator { content, child ->
     if (child.type != MarkdownTokenTypes.TEXT) return@markdownAnnotator false
     val text = content.substring(child.startOffset, child.endOffset)
     if (MathMarkdown.OPEN !in text) return@markdownAnnotator false
@@ -290,7 +360,7 @@ private class TableGeometry {
  * 中间情况按 (最宽 − 最窄) 的比例分配多出来的宽度。单元格一律左对齐、顶端对齐（网页 CSS 盖过了 GFM 的对齐标记）。
  */
 @Composable
-private fun AnswerTable(content: String, node: ASTNode, body: TextStyle) {
+private fun AnswerTable(content: String, node: ASTNode, body: TextStyle, findPrefix: String) {
     val rows = node.children.filter { it.type == GFMElementTypes.HEADER || it.type == GFMElementTypes.ROW }
     if (rows.isEmpty()) return
     val cells = rows.map { row -> row.children.filter { it.type == GFMTokenTypes.CELL } }
@@ -301,6 +371,7 @@ private fun AnswerTable(content: String, node: ASTNode, body: TextStyle) {
     val settings = annotatorSettings()
     val inline = LocalMarkdownInlineContent.current.inlineContent
     val geometry = remember { TableGeometry() }
+    val findActive = LocalChatFindRow.current != null
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val available = constraints.maxWidth
@@ -313,7 +384,23 @@ private fun AnswerTable(content: String, node: ASTNode, body: TextStyle) {
                             Box(Modifier.padding(horizontal = CellPaddingH, vertical = CellPaddingV)) {
                                 val cell = row.getOrNull(column)
                                 val style = if (header) headerStyle else body
-                                if (cell != null && inline.isEmpty()) {
+                                val text = if (cell != null && findActive) {
+                                    remember(content, cell, style, settings) { content.buildMarkdownAnnotatedString(cell, style, settings) }
+                                } else null
+                                val spans = if (cell != null && text != null) chatFindSpans(ChatFind.cellKey(findPrefix, cell), ChatFind.maskInline(text)) else emptyList()
+                                if (text != null && spans.isNotEmpty()) {
+                                    // 聊天内查找：命中处涂底色，现在那处滚进可视区（表格横向滚动时也会横向滚过去）。
+                                    val requester = remember { BringIntoViewRequester() }
+                                    val layout = remember { mutableStateOf<TextLayoutResult?>(null) }
+                                    ChatFindReveal(requester, spans) { layout.value }
+                                    Text(
+                                        text.withFind(spans),
+                                        modifier = Modifier.bringIntoViewRequester(requester),
+                                        style = style,
+                                        inlineContent = inline,
+                                        onTextLayout = { layout.value = it },
+                                    )
+                                } else if (cell != null && inline.isEmpty()) {
                                     MarkdownTableBasicText(
                                         content = content,
                                         cell = cell,

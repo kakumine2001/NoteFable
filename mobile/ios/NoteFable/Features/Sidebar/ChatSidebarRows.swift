@@ -30,7 +30,8 @@ struct SidebarSmallNote: View {
 
 // MARK: - 聊天行
 
-/// 聊天行（高 44、圆角 10）：图标按钮（自动 / 手动 Emoji 或单色气泡，点开表情选择器）+ 15pt 标题，无行尾常驻 "..."。
+/// 聊天行（高 44、圆角 10）：图标（自动 / 手动 Emoji 或单色气泡）+ 15pt 标题，整行一个按钮，点图标和点标题一样打开聊天（不误开表情选择器）；
+/// 无行尾常驻 "..."。换图标在长按的系统菜单（第一项）和读屏的操作里。
 /// 当前行柔和无边框圆角底色；长按弹出系统原生 Liquid Glass 菜单与实时预览，按住拖动排序 / 移入项目。
 struct ChatSessionRow: View {
     let session: SessionSummary
@@ -49,9 +50,16 @@ struct ChatSessionRow: View {
     var body: some View {
         let line = reorder.dropLine(session.id)
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        HStack(spacing: 0) {
-            iconButton
-            titleButton
+        rowButton
+        // 表情选择器挂在图标的位置（iPad 的弹出框箭头指着图标；iPhone 是底部的面板）。
+        .overlay(alignment: .leading) {
+            Color.clear
+                .frame(width: 38, height: 36)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .emojiPicker(isPresented: $pickerOpen, current: session.icon) { icon in
+                    app.chat.changeSessionIcon(session.id, icon)
+                }
         }
         .overlay(alignment: .top) {
             if line.before { ReorderDropLine() }
@@ -63,7 +71,7 @@ struct ChatSessionRow: View {
         .sidebarActiveRow(active: active, cornerRadius: 10)
         .contentShape(.contextMenuPreview, shape)
         .contentShape(.dragPreview, shape)
-        .modifier(ChatRowContextMenu(session: session, app: app, onAction: onAction, loadPreview: loadPreview))
+        .modifier(ChatRowContextMenu(session: session, app: app, onChangeIcon: openPicker, onAction: onAction, loadPreview: loadPreview))
         .reorderSystemDrag(session.id, in: reorder, locked: moveBusy) {
             dragPreview
         }
@@ -92,36 +100,35 @@ struct ChatSessionRow: View {
         .background(Sm.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    /// 图标按钮（左距 4、34×36）：显示会话 Emoji 或单色气泡，点开表情选择器。
-    private var iconButton: some View {
-        Button {
-            pickerOpen.toggle()
-        } label: {
-            NFIconTile(emoji: session.icon, fallback: Lucide.messageSquareText, box: 34, glyph: 16, color: active ? Sm.ink : Sm.muted)
+    /// 长按菜单 / 读屏的「更换聊天图标」：等菜单收起后再打开选择器（菜单还在退场时弹不出来）。
+    private func openPicker() {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            pickerOpen = true
         }
-        .buttonStyle(.pressable(background: pickerOpen ? Sm.hover : Color.clear, cornerRadius: 8))
-        .accessibilityLabel(L("em_change_icon_of", session.title))
-        .emojiPicker(isPresented: $pickerOpen, current: session.icon) { icon in
-            app.chat.changeSessionIcon(session.id, icon)
-        }
-        .padding(.leading, 4)
     }
 
-    /// 标题区：点按打开，VoiceOver 提供全部行操作。
-    private var titleButton: some View {
+    /// 整行：图标（左距 4、34×36）+ 标题，点按打开（图标也一样，不再点开表情选择器）。VoiceOver 提供全部行操作。
+    private var rowButton: some View {
         let pinned = session.pinned
         return Button {
             if !reorder.swallowsTap() { onOpen() }
         } label: {
-            Text(session.title)
-                .font(.nf(15.5, weight: active ? 600 : 460))
-                .foregroundStyle(active ? Sm.ink : Sm.ink.opacity(0.92))
-                .lineLimit(1)
-                .padding(.leading, 4)
-                .padding(.trailing, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: 44)
-                .contentShape(Rectangle())
+            HStack(spacing: 0) {
+                NFIconTile(emoji: session.icon, fallback: Lucide.messageSquareText, box: 34, glyph: 16, color: active ? Sm.ink : Sm.muted)
+                    .frame(width: 34, height: 36)
+                    .padding(.leading, 4)
+                    .accessibilityHidden(true)
+                Text(session.title)
+                    .font(.nf(15.5, weight: active ? 600 : 460))
+                    .foregroundStyle(active ? Sm.ink : Sm.ink.opacity(0.92))
+                    .lineLimit(1)
+                    .padding(.leading, 4)
+                    .padding(.trailing, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.pressable(cornerRadius: 0))
         .accessibilityAddTraits(active ? .isSelected : [])
@@ -137,6 +144,7 @@ struct ChatSessionRow: View {
                     }
                 }
             }
+            Button(L("em_change_chat_icon")) { pickerOpen = true }
             Button(L("sb_rename")) { onAction(.rename(session)) }
             Button(L("move_to_project")) { onAction(.move(session)) }
             Button(L("sb_delete_")) { onAction(.delete(session)) }
@@ -148,12 +156,13 @@ struct ChatSessionRow: View {
 private struct ChatRowContextMenu: ViewModifier {
     let session: SessionSummary
     let app: AppEnvironment
+    let onChangeIcon: () -> Void
     let onAction: (ChatAction) -> Void
     let loadPreview: @MainActor (String) async -> [MessageDto]?
 
     func body(content: Content) -> some View {
         content.contextMenu {
-            ChatSessionMenuItems(session: session, onAction: onAction)
+            ChatSessionMenuItems(session: session, onChangeIcon: onChangeIcon, onAction: onAction)
                 .environment(app)
         } preview: {
             ChatSessionPreview(session: session, load: loadPreview)

@@ -1665,6 +1665,41 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 /* スライドのいまの一致（要素を枠で囲む。スライドは 1920 幅を縮めて描くので太めにする）。 */
 .page-find-current-element { outline: 10px solid rgba(255, 138, 0, 0.9); outline-offset: 6px; }
 
+/* 聊天の中の検索欄（ChatFindBar）。入力欄の場所に入れ替わりで出す：閉じる（丸）・検索欄（丸い枠）・前 / 次（丸い枠の組）。 */
+.chat-find-bar { display: flex; align-items: center; gap: 0.5rem; }
+.chat-find-close,
+.chat-find-steps button {
+  display: grid; flex: none; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 999px;
+  color: var(--notion-muted); transition: background-color 120ms ease, color 120ms ease;
+}
+.chat-find-close { border: 1px solid var(--notion-border); background: var(--notion-surface); box-shadow: var(--notion-shadow); }
+.chat-find-field {
+  display: flex; min-width: 0; flex: 1; align-items: center; gap: 0.5rem; height: 2.75rem; padding: 0 0.5rem 0 0.875rem;
+  border: 1px solid var(--notion-border); border-radius: 999px; background: var(--notion-surface); box-shadow: var(--notion-shadow); cursor: text;
+}
+.chat-find-field:focus-within { border-color: var(--notion-border-strong); }
+.chat-find-icon { flex: none; color: var(--notion-muted); }
+.chat-find-input {
+  min-width: 0; flex: 1; height: 100%; border: 0; outline: 0; background: transparent; color: var(--notion-text);
+  /* 16px 未満だと iOS Safari が入力時に拡大する。 */
+  font-size: 1rem;
+}
+.chat-find-input::placeholder { color: var(--notion-faint); }
+.chat-find-count { flex: none; padding-inline-end: 0.375rem; color: var(--notion-muted); font-size: 0.8125rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chat-find-steps {
+  display: flex; flex: none; align-items: center; height: 2.75rem; padding: 0 0.125rem;
+  border: 1px solid var(--notion-border); border-radius: 999px; background: var(--notion-surface); box-shadow: var(--notion-shadow);
+}
+.chat-find-steps button { width: 2.5rem; height: 2.5rem; }
+.chat-find-steps button:disabled { opacity: 0.4; }
+@media (hover: hover) {
+  .chat-find-close:hover,
+  .chat-find-steps button:not(:disabled):hover { background: var(--notion-hover); color: var(--notion-text); }
+}
+/* 聊天の一致（CSS Custom Highlight API）。ページ内検索と同じ色で、名前だけ分ける（分割表示で両方開ける）。 */
+::highlight(chat-find) { background-color: rgba(255, 207, 0, 0.4); color: inherit; }
+::highlight(chat-find-current) { background-color: rgba(255, 138, 0, 0.75); color: inherit; }
+
 .mobile-sidebar-toggle { display: grid; }
 .desktop-sidebar-toggle { display: none; }
 

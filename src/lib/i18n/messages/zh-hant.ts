@@ -606,6 +606,7 @@ export const zhHant: Record<string, string> = {
   "Filter your pages": "篩選頁面",
   "Find": "查詢",
   "Find gaps": "找出遺漏",
+  "Find in chat": "在聊天中查詢",
   "Find in page": "在頁面中查詢",
   "Find it again, however you typed it.": "無論當時怎麼寫，都能再次找到。",
   "Find it again.": "隨時找。",

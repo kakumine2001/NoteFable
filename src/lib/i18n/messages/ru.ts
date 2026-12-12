@@ -245,6 +245,7 @@ export const ru: Record<string, string> = {
   "Filter your notes": "Фильтр заметок",
   "Find": "Найти",
   "Find in page": "Найти на странице",
+  "Find in chat": "Найти в чате",
   "Previous match": "Предыдущее совпадение",
   "Next match": "Следующее совпадение",
   "Find it again, however you typed it.": "Находите снова — как бы вы это ни записали.",

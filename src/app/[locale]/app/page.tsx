@@ -55,6 +55,7 @@ import { ancestorsOf } from "@/lib/note-tree";
 import { pageSettingsOf } from "@/types/notes";
 import { NotesSidebar } from "@/components/notes-sidebar";
 import { useSearchShortcut } from "@/components/search-launcher";
+import { ChatFindBar } from "@/components/chat-find-bar";
 import type { WorkspaceView } from "@/components/workspace-nav";
 import { NotesWorkspace } from "@/components/notes-workspace";
 import { SplitNotePane } from "@/components/split-note-pane";
@@ -280,6 +281,9 @@ export default function Home() {
   const [searchOpen, setSearchOpen] = useState(false);
   // ページ内検索（PageFindBar）を開いたページ。
   const [findPageId, setFindPageId] = useState<string | null>(null);
+  // 聊天の中の検索：開いたときの会話（の messages キー）。別の会話へ移る・チャットから離れると閉じる。
+  const [chatFindKey, setChatFindKey] = useState<string | null>(null);
+  const chatFindButtonRef = useRef<HTMLButtonElement>(null);
   const [historyNoteId, setHistoryNoteId] = useState<string | null>(null);
   const [shareNoteId, setShareNoteId] = useState<string | null>(null);
   // 「Create page」の窓を開いている会話。
@@ -2631,6 +2635,10 @@ export default function Home() {
   const findOpen = workspaceView === "pages" && !notesList && !splitActive && findPageId !== null && findPageId === notes.activeId;
   // 離れたら閉じたことにする（同じページへ戻ったときに、空の欄がひとりでに出ないように）。
   if (findPageId !== null && !findOpen) setFindPageId(null);
+  // チャットの上部バーの虫眼鏡は、発言がある会話を開いている間は「この会話の中を探す」。空の会話・プロジェクトの画面では全体の検索のまま。
+  const canFindInChat = workspaceView === "chat" && !emptyState && !onProjectSurface;
+  const chatFindOpen = canFindInChat && chatFindKey !== null && chatFindKey === activeSessionKey;
+  if (chatFindKey !== null && !chatFindOpen) setChatFindKey(null);
   // 開いている途中（openingId）も同じ並びにして、読み込みが終わった瞬間にボタンが入れ替わらないようにする。
   const phonePageOpen = workspaceView === "pages" && !notesList && Boolean(notes.active || notes.openingId);
   const phonePageHidden = phonePageOpen ? " phone-page-hidden" : "";
@@ -2769,7 +2777,14 @@ export default function Home() {
 
           <div className="flex shrink-0 items-center gap-1.5">
             {/* サイドバーの Search 行が見えているパソコン幅では出さない（サイドバーを畳んだとき・タブレット・スマホ用）。ページ編集時はページ内検索を代わりに出す。 */}
-            {!(workspaceView === "pages" && !notesList) && (
+            {/* 発言がある会話では、ここの虫眼鏡はこの会話の中を探す（全体の検索はサイドバーの Search 行と Ctrl+K）。 */}
+            {canFindInChat ? (
+              <button ref={chatFindButtonRef} type="button" className={`notion-icon-button grid${chatFindOpen ? " is-active" : ""}`}
+                onClick={() => setChatFindKey(chatFindOpen ? null : activeSessionKey)}
+                aria-label={t("Find in chat")} title={t("Find in chat")} aria-pressed={chatFindOpen}>
+                <Search size={18} />
+              </button>
+            ) : !(workspaceView === "pages" && !notesList) && (
               <button type="button" className={`notion-icon-button grid${sidebarVisible ? " lg:hidden" : ""}${phonePageHidden}`} onClick={() => setSearchOpen(true)}
                 aria-label={t("Search chats and pages")} title={t("Search (Ctrl+K)")} aria-haspopup="dialog">
                 <Search size={18} />
@@ -2948,8 +2963,17 @@ export default function Home() {
               {t(sendNotice)}
             </p>
           )}
+          {/* 聊天の中の検索は入力欄の場所に出す（入力欄は消さずに隠すだけ。下書き・添付・引用はそのまま残る）。 */}
+          {chatFindOpen && (
+            <ChatFindBar key={activeSessionKey} sessionId={activeSessionKey} contentKey={messages}
+              root={() => chatScrollRef.current?.querySelector<HTMLElement>(".chat-message-list") ?? null}
+              onClose={() => {
+                setChatFindKey(null);
+                chatFindButtonRef.current?.focus({ preventScroll: true });
+              }} />
+          )}
           {/* 入力欄はボタンの文字や添付のチップが状態でよく差し替わる。ページ翻訳や拡張がここの文字を書き換えると React の更新が失敗して画面が落ちるので、翻訳の対象から外す。 */}
-          <form onSubmit={sendMessage} className="notion-page-column" translate="no">
+          <form onSubmit={sendMessage} className="notion-page-column" translate="no" hidden={chatFindOpen}>
             {quote && (
               // 回答から取り込んだ引用。送ると発言の先頭に引用として付く。× で外す。
               <div className="chat-quote mb-3" role="group" aria-label={t("Quote")}>

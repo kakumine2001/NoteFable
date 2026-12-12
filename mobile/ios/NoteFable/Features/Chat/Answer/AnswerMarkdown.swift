@@ -117,9 +117,9 @@ struct AnswerBlockView: View, Equatable {
     var body: some View {
         switch block.content {
         case .paragraph(let inlines):
-            AnswerParagraph(inlines: inlines, style: .body(muted: muted))
+            AnswerParagraph(inlines: inlines, style: .body(muted: muted), findBlock: block.id)
         case .heading(let level, let inlines):
-            AnswerParagraph(inlines: inlines, style: .heading(level: level, rtl: layoutDirection == .rightToLeft))
+            AnswerParagraph(inlines: inlines, style: .heading(level: level, rtl: layoutDirection == .rightToLeft), findBlock: block.id)
                 .accessibilityAddTraits(.isHeader)
         case .list(let list):
             AnswerList(list: list, muted: muted)
@@ -133,10 +133,10 @@ struct AnswerBlockView: View, Equatable {
                         .frame(width: 3)
                 }
         case .codeBlock(let language, let code):
-            CodeBlock(code: code, language: language)
+            CodeBlock(code: code, language: language, findKey: ChatFind.codeKey(block: block.id))
                 .equatable()
         case .table(let table):
-            AnswerTable(table: table, muted: muted)
+            AnswerTable(table: table, muted: muted, findBlock: block.id)
                 .equatable()
         case .thematicBreak:
             NFDivider()
@@ -145,7 +145,7 @@ struct AnswerBlockView: View, Equatable {
                 .equatable()
         case .html(let text):
             // HTML 块当普通文字显示。
-            AnswerParagraph(inlines: [.text(text)], style: .body(muted: muted))
+            AnswerParagraph(inlines: [.text(text)], style: .body(muted: muted), findBlock: block.id)
         }
     }
 }

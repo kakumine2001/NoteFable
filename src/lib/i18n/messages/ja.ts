@@ -186,6 +186,7 @@ export const ja: Record<string, string> = {
   "Filter your notes": "ノートを絞り込む",
   "Find": "見つける",
   "Find in page": "ページ内を検索",
+  "Find in chat": "チャット内を検索",
   "Previous match": "前の一致",
   "Next match": "次の一致",
   "Find it again, however you typed it.": "書き方が違っても、また見つかる。",

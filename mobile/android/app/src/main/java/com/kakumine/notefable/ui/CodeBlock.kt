@@ -1,5 +1,9 @@
 package com.kakumine.notefable.ui
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.text.TextLayoutResult
 import android.content.ClipData
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -80,8 +84,9 @@ private val LanguageLabels = mapOf(
 /** 代码块外框里上下多留的 4.8：Markdown 库已在每块上下各加 5.6，相邻段落之间合计才是网页的 16。 */
 private val ShellExtraMargin = 4.8.dp
 
+/** [findKey]：聊天内查找的单元键（回答里的代码块才有；命中处涂底色，见 ChatFind.kt）。 */
 @Composable
-internal fun CodeBlock(code: String, language: String?) {
+internal fun CodeBlock(code: String, language: String?, findKey: String? = null) {
     val text = code.removeSuffix("\n")
     val result = remember(text, language) { CodeHighlighter.highlight(text, language) }
     val label = if (result.language == CodeHighlighter.PLAIN) stringResource(R.string.code_label_plain)
@@ -90,6 +95,10 @@ internal fun CodeBlock(code: String, language: String?) {
     // 语言名 #e6e5e3，复制键 rgba(230,229,227,.72)，高亮换成深色那一组。
     val dark = Sm.isDark
     val annotated = remember(result, dark) { result.annotated(text, dark) }
+    val findSpans = chatFindSpans(findKey, text)
+    val findRequester = remember { BringIntoViewRequester() }
+    val findLayout = remember { mutableStateOf<TextLayoutResult?>(null) }
+    ChatFindReveal(findRequester, findSpans) { findLayout.value }
     val headerLine = Sm.pick(Color(0xFFE5E7EB), Sm.Border)
     val labelInk = Sm.pick(Color(0xFF0F172A), Color(0xFFE6E5E3))
 
@@ -124,10 +133,12 @@ internal fun CodeBlock(code: String, language: String?) {
             }
             Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                 Text(
-                    annotated,
+                    annotated.withFind(findSpans),
                     style = CodeText,
                     softWrap = false,
-                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 15.2.dp, bottom = 21.6.dp),
+                    onTextLayout = { findLayout.value = it },
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 15.2.dp, bottom = 21.6.dp)
+                        .bringIntoViewRequester(findRequester),
                 )
             }
         }
