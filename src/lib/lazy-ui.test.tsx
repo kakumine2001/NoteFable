@@ -527,6 +527,58 @@ describe("lazy-ui client state machine", () => {
     await mounted.unmount();
   });
 
+  it("portal: shows the dialog loading and failure states in document.body instead of where the component sits, and still dismisses and keeps one history entry", async () => {
+    const d = deferred<{ default: ComponentType }>();
+    const Lazy = createLazyUi(() => d.promise, { portal: true });
+    const onDismiss = vi.fn();
+
+    const mounted = await mount(<Lazy onLazyDismiss={onDismiss} />);
+    expect(pushCount).toBe(1);
+    await act(async () => { vi.advanceTimersByTime(LAZY_UI_INDICATOR_DELAY_MS); });
+    const loading = doc.body.querySelector(".lazy-dialog-loading");
+    expect(loading).not.toBeNull();
+    // 置いた場所（container）の中ではなく、body の直下に出る。
+    expect(mounted.container.querySelector("dialog")).toBeNull();
+    expect(loading!.parentNode).toBe(doc.body);
+
+    // 閉じるボタンは portal の中でも効く。
+    await act(async () => {
+      Array.from(loading!.querySelectorAll("button")).find((b) => b.getAttribute("aria-label") === "Close")!.click();
+    });
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    await mounted.unmount();
+    expect(doc.body.querySelector("dialog")).toBeNull();
+    await act(async () => { vi.runAllTimers(); });
+    expect(historyIndex).toBe(0);
+
+    // 失敗の表示も body に出す。
+    const Failing = createLazyUi(() => Promise.reject(new Error("ChunkLoadError")), { portal: true });
+    const failed = await mount(<Failing onLazyDismiss={onDismiss} />);
+    await act(async () => { await Promise.resolve(); });
+    const error = doc.body.querySelector(".lazy-dialog-error");
+    expect(error?.parentNode).toBe(doc.body);
+    expect(failed.container.querySelector("dialog")).toBeNull();
+    expect(Array.from(error!.querySelectorAll("button")).map((b) => b.textContent)).toEqual(["Close", "Reload page"]);
+    await failed.unmount();
+
+    // 読み込み済みなら portal の指定に関係なく、本体をそのまま置いた場所に描く（本体が自分で portal する）。
+    const Ready = createLazyUi(() => Promise.resolve({ default: () => <section data-ready="1">Ready</section> }), { portal: true });
+    await Ready.preload();
+    const readyMount = await mount(<Ready onLazyDismiss={onDismiss} />);
+    expect(readyMount.container.querySelector("[data-ready]")).not.toBeNull();
+    await readyMount.unmount();
+  });
+
+  it("portal is ignored for inline mode", async () => {
+    const d = deferred<{ default: ComponentType }>();
+    const Lazy = createLazyUi(() => d.promise, { kind: "inline", portal: true });
+    const mounted = await mount(<Lazy />);
+    await act(async () => { vi.advanceTimersByTime(LAZY_UI_INDICATOR_DELAY_MS); });
+    expect(mounted.container.querySelector('[role="status"]')?.textContent).toContain("Loading…");
+    expect(pushCount).toBe(0);
+    await mounted.unmount();
+  });
+
   it("shows the inline failure with Reload page and no Try again, and leaves focus where it was", async () => {
     const loader = vi.fn(() => Promise.reject(new Error("inline chunk failed")));
     const Lazy = createLazyUi(loader, { kind: "inline" });
