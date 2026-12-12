@@ -37,11 +37,11 @@ import { flushCanvasEditors } from "@/lib/canvas-flush";
 import { cancelNativeExports } from "@/lib/export-file";
 import { closeDiagramDialog } from "@/lib/draw-diagram-jobs";
 import { SlidesWizardHost } from "@/components/slides-wizard";
-import { hideSlidesWizard, openSlidesWizard, slidesWizardBack } from "@/lib/slides-wizard-jobs";
+import { getSlidesWizard, hideSlidesWizard, openSlidesWizard, slidesWizardBack } from "@/lib/slides-wizard-jobs";
 import { AiGenerateHost } from "@/components/ai-generate-panel";
-import { hideAiGenerate, openAiGenerate, aiGenerateBack } from "@/lib/ai-generate-jobs";
+import { getAiGenerate, hideAiGenerate, openAiGenerate, aiGenerateBack } from "@/lib/ai-generate-jobs";
 import { PptxImportHost } from "@/components/pptx-import-dialog";
-import { hidePptxImport, openPptxImport, pptxImportBack } from "@/lib/pptx-import-jobs";
+import { getPptxImport, hidePptxImport, openPptxImport, pptxImportBack } from "@/lib/pptx-import-jobs";
 import { afterSheetHistory } from "@/lib/use-back-to-close";
 
 const noop = () => {};
@@ -90,6 +90,12 @@ export function NoteEmbed() {
   const [proposalPreviewId, setProposalPreviewId] = useState<string | null>(null);
   // アプリが一時的に一覧・チャットへ戻っている間（close() 後）は、編集画面の DOM を外してキャッシュだけ保つ。
   const [idle, setIdle] = useState(false);
+  // idle と同じ（同期で読む）。アプリの呼び出しが描画より先に来ても、ページを開いているかどうかを取り違えない。
+  const idleRef = useRef(false);
+  // 常駐 WebView のまま出す提案プレビュー（notefableEmbed.proposalPreview）。ページを開いていない空の画面の代わりに出し、
+  // close() / openPage() で消す。?proposal= の画面（別の WebView）とは別で、窓のホストもそのまま残す。
+  const [inlinePreviewId, setInlinePreviewId] = useState<string | null>(null);
+  const inlinePreviewRef = useRef<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   useIdlePreloadLazyDialogs({ enabled: !proposalPreviewId });
   // AI アシスタントは、アプリが URL（&model=&reasoning=）または openPage で渡したモデルと推論強度を使う。
@@ -218,6 +224,7 @@ export function NoteEmbed() {
     // いちばん多いノートを読む）。温めただけ（warm=1）のときも、最初にページを開く前にノートのエディターを用意しておく。
     const kind = params.get("kind");
     if (id || params.get("warm") === "1") preloadPageEditor(isPageKind(kind) ? kind : "note", locale);
+    if (!id && params.get("warm") === "1") idleRef.current = true;
     const restored = resolveModelPreference(readEmbedModelPreference(params), options)
       ?? resolveModelPreference(readModelPreference(), options);
     queueMicrotask(() => {
@@ -238,6 +245,14 @@ export function NoteEmbed() {
       if (!opened && expectedPageRef.current === id) postToNative({ type: "missing", id });
     });
   }, [select, options, locale]);
+
+  // 常駐 WebView のまま出していた提案プレビューを消す。プレビューは文書ごとスクロールするので、次の画面が途中から始まらないよう先頭へ戻す。
+  const clearInlinePreview = useCallback(() => {
+    if (!inlinePreviewRef.current) return;
+    inlinePreviewRef.current = null;
+    setInlinePreviewId(null);
+    window.scrollTo(0, 0);
+  }, []);
 
   // AI ボタンのアイコンは、アプリの設定で選んだものに合わせる（アプリが渡さないときは変えない）。開いている間の変更は
   // window.notefableEmbed.appIcon で届く。
@@ -305,6 +320,8 @@ export function NoteEmbed() {
       hideSlidesWizard();
       hideAiGenerate();
       hidePptxImport();
+      clearInlinePreview();
+      idleRef.current = false;
       sent.current = { readyId: "", meta: "", state: "", goneId: "" };
       expectedPageRef.current = id;
       urlPageRef.current = id;
@@ -337,6 +354,8 @@ export function NoteEmbed() {
       pendingOutgoingRevealRef.current = null;
       expectedPageRef.current = null;
       urlPageRef.current = null;
+      clearInlinePreview();
+      idleRef.current = true;
       sent.current = { readyId: "", meta: "", state: "", goneId: "" };
       setIdle(true);
       setPageId(null);
@@ -384,13 +403,21 @@ export function NoteEmbed() {
       });
       return true;
     },
+    // キャンバス提案のプレビュー：編集中のページや開いている窓（スライド生成・AI 生成・PowerPoint 取り込み）は乱さないよう、
+    // ページを開いていない空の画面のときだけ出す。それ以外は false（アプリは別の WebView で ?proposal= を開く）。
+    proposalPreview: (id) => {
+      if (!idleRef.current || getSlidesWizard() || getAiGenerate() || getPptxImport()) return false;
+      inlinePreviewRef.current = id;
+      setInlinePreviewId(id);
+      return true;
+    },
     aiConsent: (granted) => {
       aiConsentRef.current = granted;
       const waiters = aiConsentWaitersRef.current.splice(0);
       for (const done of waiters) done(granted);
     },
     post: (message) => { postToNative(message); },
-  })), [applyModel, deactivate, prefetchPages, select, setPreference]);
+  })), [applyModel, clearInlinePreview, deactivate, prefetchPages, select, setPreference]);
 
   const title = active?.content.title;
   const icon = active?.content.icon;
@@ -461,7 +488,8 @@ export function NoteEmbed() {
     return <ProposalEmbedPreview proposalId={proposalPreviewId} />;
   }
 
-  const page = idle ? <main className="notion-workspace flex h-dvh" /> : (
+  const page = inlinePreviewId ? <ProposalEmbedPreview key={inlinePreviewId} proposalId={inlinePreviewId} />
+    : idle ? <main className="notion-workspace flex h-dvh" /> : (
     <main className="notion-workspace flex h-dvh">
       <section className="notion-page">
         <div className="flex min-h-0 flex-1 flex-col">
