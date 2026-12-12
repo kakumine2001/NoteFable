@@ -449,9 +449,10 @@ export async function POST(request: Request) {
       }
     }
     if (!session) {
-      // 何も保存していないので、画像はどこからも参照されていない。見つからなかったときと同じく 404 にし、回数を戻す。
+      // 見つからなかったときと同じく 404 にし、回数を戻す。送り直しの前の 1 回目が実は保存できていた場合に備えて、
+      // 添付の行が指している画像は消さない（会話ごと消えていれば指す行も無い）。
       await refundUsage(usageTicket);
-      await discardStoredFiles(storedPaths.splice(0));
+      await discardStoredFiles(await unreferencedChatImages(storedPaths.splice(0)).catch(() => []));
       return NextResponse.json({ error: msg("Session not found.") }, { status: 404 });
     }
     // 参照画像と生成画像は、ここから発言が参照する。
