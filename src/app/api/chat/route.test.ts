@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   countMessages: vi.fn().mockResolvedValue(0),
   findAttachments: vi.fn().mockResolvedValue([]),
   discardStoredFiles: vi.fn(),
+  // 分支の複製と取り消しを互いに待たせる鍵（pg_advisory_xact_lock）。
+  executeRaw: vi.fn(async () => 0),
   prepareAttachments: vi.fn<(...args: unknown[]) => Promise<object[]>>(async () => []),
   findSession: vi.fn(),
   findNote: vi.fn(),
@@ -84,6 +86,7 @@ vi.mock("@/lib/prisma", () => { const prisma: Record<string, unknown> = {
   },
   // 会話の行を押さえる問い合わせ（FOR UPDATE）と、回答が出した提案の読み込み。
   $queryRaw: mocks.queryRaw,
+  $executeRaw: mocks.executeRaw,
   notePage: { findFirst: mocks.findNote },
   noteProposal: { updateMany: mocks.attachProposals },
   attachment: { findMany: mocks.findAttachments },
@@ -411,10 +414,12 @@ describe("a failed send leaves no empty, duplicate or half-saved turn behind", (
     return ("parentId" in (args as { select: object }).select ? tree : []) as never[];
   });
 
+  let consoleError: ReturnType<typeof vi.spyOn>;
+
   beforeEach(() => {
     vi.clearAllMocks();
     vi.stubGlobal("fetch", mocks.fetch);
-    vi.spyOn(console, "error").mockImplementation(() => {});
+    consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.storedSessions.length = 0;
     mocks.findSession.mockResolvedValue(defaultSession);
     mocks.createMessage.mockResolvedValue({ id: "message" });
@@ -434,6 +439,10 @@ describe("a failed send leaves no empty, duplicate or half-saved turn behind", (
     mocks.findMessages.mockReset().mockResolvedValue([]);
     mocks.findMessage.mockReset().mockResolvedValue(null);
     mocks.findSession.mockReset().mockResolvedValue(defaultSession);
+    mocks.updateManySession.mockReset().mockResolvedValue({ count: 1 });
+    mocks.executeRaw.mockReset().mockResolvedValue(0);
+    mocks.fetch.mockReset();
+    consoleError.mockRestore();
   });
 
   function post(fields: Record<string, string>) {
@@ -470,6 +479,8 @@ describe("a failed send leaves no empty, duplicate or half-saved turn behind", (
     expect(mocks.createSession).toHaveBeenCalledOnce();
     expect(mocks.deleteManySession).toHaveBeenCalledExactlyOnceWith({ where: { id: "session", userId: "user" } });
     expect(mocks.storedSessions).toEqual([]);
+    // 分支の複製と重ならない鍵を取ってから消す。
+    expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.deleteManyMessage.mock.invocationCallOrder[0]);
     expect(mocks.discardStoredFiles).toHaveBeenCalledWith([photo.imageStoragePath]);
     expect(mocks.fetch).not.toHaveBeenCalled();
   });
@@ -495,6 +506,26 @@ describe("a failed send leaves no empty, duplicate or half-saved turn behind", (
     });
     // 前からある会話なので消さない。
     expect(mocks.deleteManySession).not.toHaveBeenCalled();
+  });
+
+  it("lets the placeholder title write finish before withdrawing, so the title really goes back to New chat", async () => {
+    mocks.findSession.mockResolvedValue({ id: "session", title: "New chat", titleManual: false });
+    // 履歴の読み込みはすぐ失敗し、仮タイトルの書き込みはまだ終わっていない。
+    let titleWritten = false;
+    mocks.updateManySession.mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      titleWritten = true;
+      return { count: 1 };
+    });
+    const seenWhenWithdrawing: boolean[] = [];
+    mocks.executeRaw.mockImplementation(async () => { seenWhenWithdrawing.push(titleWritten); return 0; });
+    historyFails();
+    await expect(post({ message: "微分の定義を教えて", sessionId: "session" })).rejects.toThrow("history down");
+    expect(seenWhenWithdrawing).toEqual([true]);
+    expect(mocks.updateManySession).toHaveBeenLastCalledWith({
+      where: { id: "session", userId: "user", title: "微分の定義を教えて", titleManual: false },
+      data: { title: "New chat" },
+    });
   });
 
   it("puts the original version back when an edit fails before the answer starts", async () => {
@@ -535,15 +566,17 @@ describe("a failed send leaves no empty, duplicate or half-saved turn behind", (
     expect(mocks.discardStoredFiles).not.toHaveBeenCalled();
   });
 
-  it("keeps everything when the chat was deleted before the message could be withdrawn", async () => {
+  it("only frees the images when the chat was deleted before the message could be withdrawn", async () => {
+    mocks.prepareAttachments.mockResolvedValueOnce([photo]);
     historyFails();
-    // 保存のときは押さえられた会話の行が、取り消すときには無い（その間に会話が消された）。
+    // 保存のときは押さえられた会話の行が、取り消すときには無い（その間に会話が消され、発言と添付の行も一緒に消えた）。
     mocks.queryRaw.mockResolvedValueOnce([{ id: "session" }]).mockResolvedValueOnce([]);
-    await expect(post({ message: "続き", sessionId: "session" })).rejects.toThrow("history down");
+    await expect(post({ message: "この写真を説明して", sessionId: "session" })).rejects.toThrow("history down");
     expect(mocks.queryRaw).toHaveBeenCalledTimes(2);
     expect(mocks.deleteManyMessage).not.toHaveBeenCalled();
     expect(mocks.updateManyMessage).not.toHaveBeenCalled();
     expect(mocks.deleteManySession).not.toHaveBeenCalled();
+    expect(mocks.discardStoredFiles).toHaveBeenCalledExactlyOnceWith([photo.imageStoragePath]);
     expect(mocks.refundUsage).toHaveBeenCalledWith(ticket);
   });
 
@@ -566,7 +599,7 @@ describe("a failed send leaves no empty, duplicate or half-saved turn behind", (
     mocks.prepareAttachments.mockResolvedValueOnce([photo]);
     mocks.createMessage.mockRejectedValueOnce(new Error("db down"));
     await expect(post({ message: "この写真を説明して", ...fields })).rejects.toThrow("db down");
-    expect(mocks.findAttachments).toHaveBeenCalledWith({ where: { imageStoragePath: { in: [photo.imageStoragePath] } }, select: { imageStoragePath: true } });
+    expect(mocks.findAttachments).toHaveBeenCalledWith({ where: { imageStoragePath: { in: [photo.imageStoragePath] } }, select: { imageStoragePath: true }, distinct: ["imageStoragePath"] });
     expect(mocks.discardStoredFiles).toHaveBeenCalledExactlyOnceWith([photo.imageStoragePath]);
   });
 

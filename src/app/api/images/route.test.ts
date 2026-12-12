@@ -2,6 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   findSession: vi.fn(), history: vi.fn(), createMessage: vi.fn(), read: vi.fn(), write: vi.fn(), fetch: vi.fn(), consumeUsage: vi.fn(), refundUsage: vi.fn(), room: vi.fn(), discard: vi.fn(),
+  // 既存の会話の行を押さえる問い合わせ（FOR UPDATE）。行が無ければ空。
+  lock: vi.fn<(query: unknown) => Promise<unknown[]>>(async () => [{ id: "owned" }]),
+  // 消す前に確かめる、どの添付の行からも指されていない画像（既定ではすべて）。
+  unreferenced: vi.fn(async (paths: readonly string[]) => [...paths]),
   createSession: vi.fn<(args: { data: object }) => Promise<{ id: string; title: string }>>(async () => ({ id: "new", title: "New" })),
   // 保存されて残った行（トランザクションの中で作った行は、その中で失敗すると消える）。
   rows: { sessions: [] as object[], messages: [] as object[] },
@@ -14,6 +18,7 @@ vi.mock("@/lib/stored-files", async (importOriginal) => ({
   storageLimitResponse: (await importOriginal<typeof import("@/lib/stored-files")>()).storageLimitResponse,
   assertStorageRoom: mocks.room,
   discardStoredFiles: mocks.discard,
+  unreferencedChatImages: mocks.unreferenced,
   storeFile: async (_owner: unknown, file: { buffer: Buffer; mimeType: string }) => mocks.write(file.buffer, file.mimeType),
 }));
 vi.mock("@/lib/prisma", () => {
@@ -29,6 +34,7 @@ vi.mock("@/lib/prisma", () => {
       create: async (args: { data: object }) => { const row = await mocks.createMessage(args); mocks.rows.messages.push(args.data); return row; },
     },
   };
+  prisma.$queryRaw = mocks.lock;
   // 中で例外が出たら、その中で作った行を取り消す（本物のトランザクションと同じく、何も残らない）。
   prisma.$transaction = async (fn: (tx: unknown) => unknown) => {
     const before = { sessions: mocks.rows.sessions.length, messages: mocks.rows.messages.length };
@@ -40,7 +46,7 @@ vi.mock("@/lib/prisma", () => {
       throw error;
     }
   };
-  return { prisma };
+  return { prisma, databaseSchema: "notefable" };
 });
 import { POST } from "./route";
 
@@ -251,6 +257,31 @@ describe("an image chat is saved all at once", () => {
     expect(mocks.createSession).not.toHaveBeenCalled();
     expect(mocks.rows.messages).toEqual([]);
     expect(mocks.discard).toHaveBeenCalledExactlyOnceWith(["images/logo.png", "images/generated.png"]);
+  });
+
+  it("answers 404 Session not found, refunds and deletes both images when the chat was deleted during the generation", async () => {
+    mocks.lock.mockResolvedValueOnce([]);
+    const response = await post("owned");
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "Session not found." });
+    expect(mocks.refundUsage).toHaveBeenCalledExactlyOnceWith(ticket);
+    expect(mocks.createMessage).not.toHaveBeenCalled();
+    expect(mocks.discard).toHaveBeenCalledExactlyOnceWith(["images/logo.png", "images/generated.png"]);
+  });
+
+  it("locks an existing chat before reading where the new messages go", async () => {
+    expect((await post("owned")).status).toBe(200);
+    expect(mocks.lock).toHaveBeenCalledOnce();
+    expect(mocks.rows.messages).toMatchObject([{ sessionId: "owned", role: "USER", parentId: "last" }, { sessionId: "owned", role: "ASSISTANT", parentId: "saved" }]);
+  });
+
+  it("never deletes an image that a saved attachment points to", async () => {
+    mocks.createMessage.mockRejectedValueOnce(new Error("database failed"));
+    // 保存の確定だけが伝わらず、実は生成画像の回答が保存されていた。
+    mocks.unreferenced.mockResolvedValueOnce(["images/logo.png"]);
+    expect((await post()).status).toBe(500);
+    expect(mocks.unreferenced).toHaveBeenCalledWith(["images/logo.png", "images/generated.png"]);
+    expect(mocks.discard).toHaveBeenCalledExactlyOnceWith(["images/logo.png"]);
   });
 
   it("creates a new chat together with its prompt and generated answer, and returns its id", async () => {

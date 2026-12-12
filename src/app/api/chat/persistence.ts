@@ -10,9 +10,9 @@ import { liveOwnedNoteIds } from "@/lib/chat-attached-notes";
 import { logHarness, safeErrorFields } from "@/lib/harness-log";
 import { isTransientError } from "@/lib/transient-errors";
 import { subtreeIds } from "@/lib/chat-branches";
-import { loadActiveLeafId, loadBranchTree, lockSession } from "@/lib/chat-branch-store";
+import { loadActiveLeafId, loadBranchTree, lockAttachmentCopies, lockSession } from "@/lib/chat-branch-store";
 import { isSupportedImageMimeType } from "@/lib/image-types";
-import { discardStoredFiles } from "@/lib/stored-files";
+import { discardStoredFiles, unreferencedChatImages } from "@/lib/stored-files";
 import { parseStoredSelectionIds, storedSelectionFrom } from "./wire";
 
 export const CHAT_ATTACHMENT_SELECT = {
@@ -281,22 +281,14 @@ export type SavedUserTurn = {
   imagePaths: string[];
 };
 
-// 画像のうち、どの添付の行からも指されていないもの。
-async function unreferencedImages(db: Prisma.TransactionClient | typeof prisma, paths: readonly string[]) {
-  if (!paths.length) return [];
-  const rows = await db.attachment.findMany({ where: { imageStoragePath: { in: [...paths] } }, select: { imageStoragePath: true } });
-  const used = new Set(rows.map((row) => row.imageStoragePath));
-  return paths.filter((path) => !used.has(path));
-}
-
 // 発言を保存できなかった送信の画像を、すぐに消して容量から外す（後片付けの猶予を待つと、次の送信が容量の上限で断られうる）。
 // チャットの画像の保存先は毎回新しい UUID のパスで（storage.ts の newChatImagePath）、中身が同じでも共有しない。参照は添付の行だけで、
-// 既にある保存先を指す添付の行は、編集と分支の複製が元の会話の行を押さえて写すときにしか作られない。保存できなかった発言の画像を
+// 既にある保存先を指す添付の行は、編集（会話の行を押さえる）と分支の複製（lockAttachmentCopies）が写すときにしか作られない。保存できなかった発言の画像を
 // 指す行はどこにも無いが、確定だけが伝わらなかった保存に備えて、指している行があれば消さない。確かめられなければ後片付けに任せる。
 export async function releaseUnsavedImages(paths: readonly string[]) {
   if (!paths.length) return;
   try {
-    const unused = await unreferencedImages(prisma, paths);
+    const unused = await unreferencedChatImages(paths);
     if (unused.length) await discardStoredFiles(unused);
   } catch (error) {
     logHarness("chat.unsaved_images_kept", { images: paths.length, ...safeErrorFields(error) }, "error");
@@ -311,7 +303,10 @@ export async function withdrawUserTurn(turn: SavedUserTurn) {
   const { sessionId, userId, userMessageId } = turn;
   try {
     const unused = await prisma.$transaction(async (tx) => {
-      if (!await lockSession(tx, sessionId, userId)) return null;
+      // 分支の複製と重ならないようにしてから（先に写した添付の行は下で確かめる参照に入る）、会話の行を押さえる。
+      await lockAttachmentCopies(tx, sessionId);
+      // その間に会話が消されていたら、発言も添付の行も一緒に消えている。画像だけを解放する。
+      if (!await lockSession(tx, sessionId, userId)) return unreferencedChatImages(turn.imagePaths, tx);
       const shown = await tx.message.findFirst({ where: { id: userMessageId, sessionId, active: true }, select: { id: true } });
       const below = await tx.message.findFirst({ where: { sessionId, parentId: userMessageId }, select: { id: true } });
       if (!shown || below) return null;
@@ -326,8 +321,8 @@ export async function withdrawUserTurn(turn: SavedUserTurn) {
           await tx.session.updateMany({ where: { id: sessionId, userId, title: turn.placeholderTitle, titleManual: false }, data: { title: "New chat" } });
         }
       }
-      // 行を押さえたまま確かめる（編集と分支の複製も同じ行を押さえて写すので、確かめたあとで画像を指す行は増えない）。
-      return unreferencedImages(tx, turn.imagePaths);
+      // 鍵を持ったまま確かめる（編集は会話の行、分支の複製は lockAttachmentCopies で待つので、確かめたあとで画像を指す行は増えない）。
+      return unreferencedChatImages(turn.imagePaths, tx);
     });
     if (unused?.length) await discardStoredFiles(unused);
   } catch (error) {

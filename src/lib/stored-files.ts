@@ -304,6 +304,14 @@ async function chatImageReferences(candidates: Candidate[], db: Db = prisma) {
   return new Set(rows.map((row) => row.imageStoragePath).filter((path): path is string => Boolean(path)));
 }
 
+// チャットの画像のうち、どの添付の行からも指されていないもの。発言を保存できなかった・取り消した送信の画像を消す前に確かめる
+// （保存の確定だけが伝わらなかったときは、保存された発言の添付が指している）。
+export async function unreferencedChatImages(paths: readonly string[], db: Db = prisma) {
+  if (!paths.length) return [];
+  const used = await chatImageReferences(paths.map((path) => ({ path, userId: null, kind: "CHAT_IMAGE" as const })), db);
+  return paths.filter((path) => !used.has(path));
+}
+
 function userColumnReferences(column: "avatarImage" | "appIconImage") {
   return async (candidates: Candidate[], db: Db = prisma) => {
     const ids = [...new Set(candidates.map((candidate) => candidate.userId).filter((id): id is string => Boolean(id)))];

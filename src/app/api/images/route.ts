@@ -17,7 +17,7 @@ import {
 } from "@/lib/models";
 import { prisma } from "@/lib/prisma";
 import { newChatImagePath } from "@/lib/storage";
-import { assertStorageRoom, discardStoredFiles, storageLimitResponse, storeFile } from "@/lib/stored-files";
+import { assertStorageRoom, discardStoredFiles, storageLimitResponse, storeFile, unreferencedChatImages } from "@/lib/stored-files";
 import { StorageLimitError } from "@/lib/usage-plans";
 import { buildImageContext } from "@/lib/image-context";
 import { loadChatUploads, parseUploadReferences } from "@/lib/chat-uploads";
@@ -29,7 +29,7 @@ import { createImageApiEdit, createImageApiGeneration, findGeneratedImage, isRet
 // 生成画像の取り出しは共通のモジュール（src/lib/image-generation.ts）。テストからはここ経由でも読める。
 export { findGeneratedImage };
 import { ROOT_PARENT } from "@/lib/chat-branches";
-import { loadActiveLeafId } from "@/lib/chat-branch-store";
+import { loadActiveLeafId, lockSession } from "@/lib/chat-branch-store";
 
 export const runtime = "nodejs";
 
@@ -368,6 +368,9 @@ export async function POST(request: Request) {
     // 新規チャットの会話は最初の発言と一緒に作る）。どこで失敗しても会話も発言も残らず、保存した画像は下の catch で消える。
     // クライアントは失敗した生成の文字と添付を入力欄に戻すので、送り直しても空の会話や同じプロンプトの発言が残らない。
     const session = await prisma.$transaction(async (tx) => {
+      // 既存の会話は行を押さえてから末尾を読む（/api/chat と同じく、同時の送信と同じ親の下に並ばず、回答前に失敗した送信の取り消しと重ならない）。
+      // 生成している間に消された会話には保存しない。
+      if (existingSession && !await lockSession(tx, existingSession.id, user.id)) return null;
       // 新規チャットから生成した場合は、完了画像ができた時点でセッションを作る。
       const session = existingSession ?? await tx.session.create({
         data: {
@@ -423,6 +426,12 @@ export async function POST(request: Request) {
       await tx.session.update({ where: { id: session.id }, data: { updatedAt: new Date() } });
       return session;
     });
+    if (!session) {
+      // 何も保存していないので、画像はどこからも参照されていない。見つからなかったときと同じく 404 にし、回数を戻す。
+      await refundUsage(usageTicket);
+      await discardStoredFiles(storedPaths.splice(0));
+      return NextResponse.json({ error: msg("Session not found.") }, { status: 404 });
+    }
     // 参照画像と生成画像は、ここから発言が参照する。
     storedPaths.length = 0;
 
@@ -444,7 +453,8 @@ export async function POST(request: Request) {
     const message = getErrorMessage(error);
     // 保存に失敗して利用者が画像を受け取れなかった場合も戻す。
     await refundUsage(usageTicket);
-    await discardStoredFiles(storedPaths);
+    // 保存の確定だけが伝わらなかったとき（発言は保存されている）に備えて、添付の行が指している画像は消さない。確かめられなければ後片付けに任せる。
+    await discardStoredFiles(await unreferencedChatImages(storedPaths).catch(() => []));
 
     console.error("Image generation failed", {
       hasReferenceImages: imageInputs.length > 0,

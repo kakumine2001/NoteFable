@@ -418,6 +418,13 @@ export async function prepareChatTurn(
     .filter((item) => !item.truncated)
     .map((item) => item.id);
 
+  // 仮タイトルの保存。取り消し（route.ts）が "New chat" に戻せるよう、失敗したときも書き終わるのを待ってから投げる。
+  const titleWrite = replacesPlaceholder
+    ? prisma.session.updateMany({
+        where: { id: session.id, userId: user.id, title: "New chat", titleManual: false },
+        data: { title: placeholderTitle },
+      })
+    : Promise.resolve(null);
   // この会話で添付されたノート読み込み・仮タイトルの保存・会話履歴の取得は互いに独立なので並行して行う。
   // 添付ノートの読み込みに失敗してもチャットは止めない。
   const [attachedNotes, , history] = await Promise.all([
@@ -425,12 +432,7 @@ export async function prepareChatTurn(
       logHarness("chat.attached_notes_unavailable", safeErrorFields(error), "error");
       return [];
     }),
-    replacesPlaceholder
-      ? prisma.session.updateMany({
-          where: { id: session.id, userId: user.id, title: "New chat", titleManual: false },
-          data: { title: placeholderTitle },
-        })
-      : Promise.resolve(null),
+    titleWrite,
     // 全モデルとも会話の（表示中の枝の）全メッセージを読む。圧縮に対応するモデルはプロバイダーが要約するまで履歴を保持する。
     // 今回の発言（と、再生成で置き換えられる発言）は履歴から外す。
     prisma.message.findMany({
@@ -458,7 +460,10 @@ export async function prepareChatTurn(
         },
       },
     }),
-  ]);
+  ]).catch(async (error: unknown) => {
+    await titleWrite.catch(() => null);
+    throw error;
+  });
 
   const restored = modelOption.supportsCompaction
     ? restoreCompaction(history, modelOption.provider, upstreamModel)
