@@ -163,7 +163,7 @@ import { trackSlideUpload } from "@/lib/slides/upload-tracker";
 import { NoteSaveQueue } from "./note-save-queue";
 import * as realCanvasDraftParser from "@/lib/canvas-draft-parser";
 import { CANVAS_DRAFT_PREFIX } from "@/lib/canvas-save";
-import { applyCanvasEditorChange, setCanvasDraftParserLoaderForTests, useNotePages } from "./use-note-pages";
+import { applyCanvasEditorChange, setCanvasDraftParserLoaderForTests, settledPageList, useNotePages, writePageList, type PageListWrites } from "./use-note-pages";
 import {
   getCachedProjectDetail,
   getCachedWorkspacePages,
@@ -2662,6 +2662,67 @@ describe("useNotePages lazy canvas draft recovery", () => {
     expect(hook.current.activeId).toBe("n1");
 
     expect(parserLoader).not.toHaveBeenCalled();
+  });
+});
+
+describe("page list write tracking (upsertSummary skips setPages only when every list write is committed)", () => {
+  // React の useState の更新キューを写した最小の模型。set は更新を積むだけ（描画で計算）、setEager は積んだ時点で計算する
+  // （React がファイバーに待ちが無いときに行う先行計算）。render はコミットまでの計算、commit は一覧の effect（committed への代入）。
+  function model(initial: NotePageSummary[]) {
+    let state = initial;
+    const queue: Array<(current: NotePageSummary[]) => NotePageSummary[]> = [];
+    const toUpdater = (action: NotePageSummary[] | ((current: NotePageSummary[]) => NotePageSummary[])) =>
+      typeof action === "function" ? action : () => action;
+    const writes = { current: { sent: 0, ran: 0, result: null, committed: null } as PageListWrites };
+    return {
+      writes,
+      set: (action: NotePageSummary[] | ((current: NotePageSummary[]) => NotePageSummary[])) => { queue.push(toUpdater(action)); },
+      setEager: (action: NotePageSummary[] | ((current: NotePageSummary[]) => NotePageSummary[])) => {
+        const eager = toUpdater(action)(state);
+        if (eager !== state) queue.push(() => eager);
+      },
+      render: () => { for (const update of queue.splice(0)) state = update(state); return state; },
+      commit: (pages: NotePageSummary[]) => { writes.current.committed = pages; },
+    };
+  }
+  const row = (title: string) => makeSummary(makePage("a", title, 1));
+
+  it("is unsettled before the first commit, while a write is queued, and while a computed write is not committed yet", () => {
+    const m = model([]);
+    expect(settledPageList(m.writes.current)).toBeNull();
+    const first = [row("A")];
+    writePageList(m.set, m.writes, first);
+    expect(settledPageList(m.writes.current)).toBeNull();
+    const rendered = m.render();
+    expect(settledPageList(m.writes.current)).toBeNull();
+    m.commit(rendered);
+    expect(settledPageList(m.writes.current)).toBe(first);
+  });
+
+  it("stays unsettled when the list effect of an older commit runs after a newer write was requested", () => {
+    const m = model([]);
+    writePageList(m.set, m.writes, [row("A")]);
+    const committed = m.render();
+    // コミットの後、一覧の effect より前に別の書き込みが頼まれた（fetch の続きなど）。
+    writePageList(m.set, m.writes, (current) => current.map((entry) => ({ ...entry, title: "Server" })));
+    m.commit(committed);
+    expect(settledPageList(m.writes.current)).toBeNull();
+    // 先行計算されて結果だけ先にできても、コミットされるまでは近道を使わない。
+    writePageList(m.setEager, m.writes, (current) => current.map((entry) => ({ ...entry, title: "Eager" })));
+    expect(settledPageList(m.writes.current)).toBeNull();
+    const latest = m.render();
+    expect(latest[0].title).toBe("Eager");
+    m.commit(latest);
+    expect(settledPageList(m.writes.current)).toBe(latest);
+  });
+
+  it("settles immediately when an eagerly computed write leaves the committed list unchanged", () => {
+    const m = model([]);
+    writePageList(m.set, m.writes, [row("A")]);
+    const committed = m.render();
+    m.commit(committed);
+    writePageList(m.setEager, m.writes, (current) => current);
+    expect(settledPageList(m.writes.current)).toBe(committed);
   });
 });
 
