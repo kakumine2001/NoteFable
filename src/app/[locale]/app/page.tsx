@@ -150,6 +150,7 @@ import {
 import { useLimitPrompts, usePendingDraftRestore } from "@/lib/workspace-page/use-limit-prompts";
 import { WorkspaceMessageList } from "@/components/workspace-page/workspace-message-list";
 import { WorkspaceDialogs } from "@/components/workspace-page/workspace-dialogs";
+import { NOTE_CHAT_DELETED_EVENT } from "@/lib/page-assistant-events";
 
 const INPUT_RESTORE_GUARD_MS = 5000;
 
@@ -1598,6 +1599,8 @@ export default function Home() {
     sessionMessagesRef.current = nextMessagesBySession;
     diskMessagesRef.current.delete(sessionId);
     void evictCached(messagesCacheKey(sessionId));
+    // ページの AI パネルの控えからも消す（ページを開き直したとき、消した会話を一瞬でも見せない）。
+    window.dispatchEvent(new CustomEvent(NOTE_CHAT_DELETED_EVENT, { detail: { id: sessionId } }));
     if (activeSessionIdRef.current === sessionId) {
       // 表示中のセッションを削除した場合は、新規チャット状態へ戻す。
       sessionNavigationIntentRef.current += 1;

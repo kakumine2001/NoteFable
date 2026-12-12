@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearDialogCaches, resetDialogCaches } from "@/lib/dialog-cache";
 import { NATIVE_CACHE_SCOPE_EVENT, resetPersistentCacheForTests, wipePersistentCache } from "@/lib/persistent-cache";
 import { IDENTITY_CHANGE_STORAGE_KEY, resetWebIdentityForTests } from "@/lib/web-identity";
+import { NOTE_CHAT_DELETED_EVENT } from "@/lib/page-assistant-events";
 import {
   fetchNoteChats,
   fetchSessionMessages,
@@ -39,18 +40,21 @@ const messages = (text: string): Message[] => [
 
 function installFakeWindow() {
   const listeners = new Map<string, Set<(event: Event) => void>>();
-  vi.stubGlobal("window", {
+  const win: Record<string, unknown> = {
     addEventListener: (type: string, fn: (event: Event) => void) => {
       const set = listeners.get(type) ?? new Set();
       set.add(fn);
       listeners.set(type, set);
     },
     removeEventListener: (type: string, fn: (event: Event) => void) => { listeners.get(type)?.delete(fn); },
-  });
+  };
+  vi.stubGlobal("window", win);
   return {
     fire: (type: string, event: Record<string, unknown> = {}) => {
       for (const fn of [...(listeners.get(type) ?? [])]) fn({ type, ...event } as unknown as Event);
     },
+    // アプリの WebView の cacheScope()（/note-embed）。
+    setNativeScope: (scope: string) => { win.NoteFableNative = { cacheScope: () => scope }; },
   };
 }
 
@@ -162,7 +166,6 @@ describe("page assistant cache", () => {
     ["sign-in, sign-out or account mismatch in this tab (dialog caches)", () => clearDialogCaches()],
     ["persistent cache wipe", () => wipePersistentCache()],
     ["cross-tab identity change", () => browser.fire("storage", { key: IDENTITY_CHANGE_STORAGE_KEY })],
-    ["native cache scope change", () => browser.fire(NATIVE_CACHE_SCOPE_EVENT)],
   ])("forgets everything on an identity change: %s", async (_label, change) => {
     const net = installFetch();
     const list = fetchNoteChats("page-1");
@@ -175,6 +178,56 @@ describe("page assistant cache", () => {
 
     change();
     expect(getCachedNoteChats("page-1")).toBeNull();
+    expect(getCachedSessionMessages("s1")).toBeNull();
+  });
+
+  it("forgets everything when the app changes its cache scope, and keeps it when the app repeats the same scope on a page switch", async () => {
+    browser.setNativeScope("fp:a|ns-1");
+    const net = installFetch();
+    const list = fetchNoteChats("page-1");
+    net.answer(0, { sessions: [chat("s1")] });
+    await list;
+    expect(getCachedNoteChats("page-1")).toEqual([chat("s1")]);
+
+    // iOS はページを切り替えるたびに、同じ値でも知らせてくる。
+    browser.fire(NATIVE_CACHE_SCOPE_EVENT);
+    expect(getCachedNoteChats("page-1")).toEqual([chat("s1")]);
+
+    browser.setNativeScope("fp:b|ns-2");
+    browser.fire(NATIVE_CACHE_SCOPE_EVENT);
+    expect(getCachedNoteChats("page-1")).toBeNull();
+  });
+
+  it("forgets a conversation deleted in Chats: its messages, its row in cached lists, and answers to requests started before", async () => {
+    const net = installFetch();
+    const list = fetchNoteChats("page-1");
+    net.answer(0, { sessions: [chat("s2"), chat("s1")] });
+    await list;
+    const loaded = fetchSessionMessages("s1");
+    net.answer(1, { messages: messages("old") });
+    await loaded;
+    const listAgain = fetchNoteChats("page-1");
+
+    browser.fire(NOTE_CHAT_DELETED_EVENT, { detail: { id: "s1" } });
+    expect(getCachedSessionMessages("s1")).toBeNull();
+    expect(getCachedNoteChats("page-1")).toEqual([chat("s2")]);
+    // 消す前に出した一覧の応答は書かない（消した会話を戻さない）。
+    net.answer(2, { sessions: [chat("s2"), chat("s1")] });
+    await listAgain;
+    expect(getCachedNoteChats("page-1")).toEqual([chat("s2")]);
+  });
+
+  it("drops the messages of a conversation the server no longer lists for the page", async () => {
+    const net = installFetch();
+    const list = fetchNoteChats("page-1");
+    net.answer(0, { sessions: [chat("s2"), chat("s1")] });
+    await list;
+    const loaded = fetchSessionMessages("s1");
+    net.answer(1, { messages: messages("old") });
+    await loaded;
+    const fresh = fetchNoteChats("page-1");
+    net.answer(2, { sessions: [chat("s2")] });
+    await fresh;
     expect(getCachedSessionMessages("s1")).toBeNull();
   });
 
@@ -211,6 +264,29 @@ describe("page assistant cache", () => {
     vi.setSystemTime(Date.now() + PAGE_ASSISTANT_PREFETCH_FRESH_MS);
     prefetchPageAssistant("page-1");
     expect(net.fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not prefetch again right after a prefetch that failed, but an open still asks", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-12T00:00:00.000Z"));
+    const net = installFetch();
+    prefetchPageAssistant("page-1");
+    net.answer(0, { error: "boom" }, 500);
+    await settle();
+    prefetchPageAssistant("page-1");
+    prefetchSessionMessages("s1");
+    net.answer(1, { error: "boom" }, 500);
+    await settle();
+    prefetchSessionMessages("s1");
+    expect(net.urls()).toEqual(["/api/sessions?noteId=page-1", "/api/sessions/s1/messages"]);
+    // 開いたときの読み込みは、先読みの間隔に関係なく取りに行く。
+    void fetchNoteChats("page-1");
+    expect(net.fetchMock).toHaveBeenCalledTimes(3);
+    net.answer(2, { sessions: [] });
+    await settle();
+    vi.setSystemTime(Date.now() + PAGE_ASSISTANT_PREFETCH_FRESH_MS);
+    prefetchSessionMessages("s1");
+    expect(net.fetchMock).toHaveBeenCalledTimes(4);
   });
 
   it("does not prefetch with data saver, on 2G, offline, or outside a browser", async () => {
