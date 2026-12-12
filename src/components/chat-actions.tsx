@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, FolderInput, Pencil, Pin, PinOff, Settings2, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChatProjectSettings } from "@/components/chat-project-settings";
 import { invalidateCachedProjectDetail, patchCachedProjectDetail } from "@/lib/dialog-cache";
 import { ProjectBadge } from "@/components/project-badge";
@@ -53,7 +53,9 @@ export function ChatActions({ action, projects, onClose, onAction, onUpdate, onD
   const locked = useRef(false);
   const mounted = useRef(true);
   // メニューを開いた時点のフォーカス先（ふつうは行の「…」ボタン。iPhone ではボタンを押してもフォーカスが移らず、入力欄のままのことがある）。
-  const [opener] = useState(() => (typeof document === "undefined" ? null : document.activeElement));
+  // 読み込み中の小窓から交代するとき、その小窓が閉じてフォーカスが戻った後に記録する。
+  const opener = useRef<Element | null>(null);
+  useLayoutEffect(() => { opener.current = document.activeElement; }, []);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   async function run(work: () => Promise<unknown>) {
     if (locked.current) return;
@@ -69,7 +71,7 @@ export function ChatActions({ action, projects, onClose, onAction, onUpdate, onD
   // ただし指で使う端末で開く前のフォーカスが入力欄だったときは閉じない（そこへ戻ると画面キーボードが出る。これまでどおり body に落とす）。
   const menuItem = (label: string, icon: ReactNode, next: ChatAction, danger = false) => <button type="button" role="menuitem" disabled={busy}
     className={`chat-menu-item${danger ? " is-danger" : ""}`} onClick={event => {
-      if (!keepsKeyboardDown(opener)) event.currentTarget.closest("dialog")?.close();
+      if (!keepsKeyboardDown(opener.current)) event.currentTarget.closest("dialog")?.close();
       onAction(next);
     }}>{icon}{label}</button>;
   function keyboard(event: React.KeyboardEvent) {

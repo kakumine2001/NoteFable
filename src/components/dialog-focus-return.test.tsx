@@ -17,7 +17,8 @@ vi.mock("@/components/i18n-provider", () => ({
 }));
 vi.mock("next-auth/react", () => ({ signIn: vi.fn(async () => undefined), signOut: vi.fn(async () => undefined) }));
 // ダイアログを開いたときの AI ダイアログの先読みは、ここでは本物のチャンクを読まない。
-vi.mock("@/lib/lazy-dialogs", () => ({
+vi.mock("@/lib/lazy-dialogs", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/lazy-dialogs")>(),
   AI_CREATION_INTENT_HANDLERS: {},
   preloadAiCreationDialogs: vi.fn(async () => null),
 }));
@@ -600,7 +601,9 @@ describe("focus returns to the opener when a modal dialog closes", () => {
 
   describe("real dialogs", () => {
     it("site sign-in: Sign in button → sign-in dialog (Escape, Close, Back, backdrop)", async () => {
-      const { SignInButton } = await import("./sign-in-dialog");
+      const { SignInButton } = await import("./sign-in-button");
+      const { preloadSignInDialog } = await import("@/lib/lazy-dialogs");
+      await preloadSignInDialog();
       for (const method of ["Escape", "Close", "Back", "Backdrop"] as Method[]) {
         const mounted = await mount(<SignInButton />);
         const opener = byText("Sign in")!;
@@ -798,7 +801,8 @@ describe("focus returns to the opener when a modal dialog closes", () => {
     it("page AI panel on a phone › + › Generate an image closes the panel and the image dialog returns focus to the AI button", async () => {
       coarse = true;
       phoneWidth = true;
-      const { PageAssistant } = await import("./page-assistant");
+      const { PageAssistant, preloadPageAssistantPanel } = await import("./page-assistant");
+      await preloadPageAssistantPanel();
       const { WorkspaceImageDialog } = await import("./workspace-image-dialog");
       function NotePage() {
         const [imageOpen, setImageOpen] = useState(false);
