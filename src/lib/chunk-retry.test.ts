@@ -124,8 +124,12 @@ function resolve(value: string | null) {
   return /^[a-z]+:/i.test(value) ? value : `${ORIGIN}${value.startsWith("/") ? "" : "/"}${value}`;
 }
 
+type Probe = { url: string; init: unknown; resolve: (response: { status: number }) => void; reject: (error: unknown) => void };
+
 // 時計は手で進める（setTimeout だけを使うスクリプトなので、これで足りる）。
-function createPage() {
+// fetch は呼ばれた URL と設定を probes に残し、答えはテストが resolve / reject で返す（返すまでは待ったまま）。
+// withoutFetch：fetch のない環境。
+function createPage({ withoutFetch = false }: { withoutFetch?: boolean } = {}) {
   const win = new FakeTarget();
   const head = new FakeElement("HEAD", win);
   head.isConnected = true;
@@ -133,7 +137,11 @@ function createPage() {
   const navigator = { onLine: true };
   let now = 0;
   let timers: { at: number; fn: () => void }[] = [];
+  const probes: Probe[] = [];
+  const fetch = (url: string, init: unknown) =>
+    new Promise<{ status: number }>((resolve, reject) => probes.push({ url, init, resolve, reject }));
   const context = {
+    ...(withoutFetch ? {} : { fetch }),
     window: win,
     document,
     navigator,
@@ -150,6 +158,7 @@ function createPage() {
     win,
     head,
     navigator,
+    probes,
     pendingTimers: () => timers.length,
     advance(ms: number) {
       const end = now + ms;
@@ -200,6 +209,11 @@ function createPage() {
   return page;
 }
 
+// fetch の答え（Promise の then）が走り終わるまで待つ。
+function settle() {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
 function fail(el: FakeElement) {
   el.dispatchEvent(new FakeEvent("error"));
 }
@@ -213,7 +227,7 @@ const [D1, D2, D3, D4] = CHUNK_RETRY_DELAYS_MS;
 
 describe("chunk retry script", () => {
   it("stays small, retries about 14 s in total and changes nothing while every download succeeds", () => {
-    expect(CHUNK_RETRY_SCRIPT.length).toBeLessThan(1024);
+    expect(CHUNK_RETRY_SCRIPT.length).toBeLessThan(1280);
     expect(CHUNK_RETRY_DELAYS_MS).toEqual([500, 1500, 4000, 8000]);
     const page = createPage();
     const before = page.element("meta", { name: "x" });
@@ -487,5 +501,136 @@ describe("chunk retry script", () => {
     expect(page.head.children).toEqual([]);
     expect(events).toEqual(["error"]);
     expect(page.pendingTimers()).toBe(0);
+  });
+
+  // デプロイの後に開いたままのページが、もう無いチャンク（404）を取りに行く場合。script / link の error では 404 と通信の失敗を
+  // 区別できないので、最初の失敗のあとに同じ URL を 1 回だけ HEAD で確かめ、404 / 410 ならやり直さずにすぐ諦める。
+  it.each([404, 410])("gives up right after the probe when the chunk answers %i, without waiting for the retries", async (status) => {
+    const page = createPage();
+    const { el, errors } = page.runtimeScript(CHUNK);
+    fail(el);
+    // 属性の文字列そのもの（?dpl= を含む相対 URL）を、本文を受け取らずキャッシュも使わずに確かめる。
+    expect(page.probes.map((probe) => [probe.url, probe.init])).toEqual([[CHUNK, { method: "HEAD", cache: "no-store" }]]);
+    expect(errors).toEqual([]);
+    page.probes[0].resolve({ status });
+    await settle();
+    expect(errors).toHaveLength(1);
+    expect(errors[0].target).toBe(el);
+    expect(page.head.children).toEqual([]);
+    page.advance(60_000);
+    expect(errors).toHaveLength(1);
+    expect(page.head.children).toEqual([]);
+    expect(page.probes).toHaveLength(1);
+    // 諦めた URL は、別の要素がまた失敗してもやり直さず、確かめもしない。
+    const again = page.runtimeScript(CHUNK);
+    fail(again.el);
+    expect(again.errors).toHaveLength(1);
+    expect(page.probes).toHaveLength(1);
+    page.advance(60_000);
+    expect(page.head.children).toEqual([again.el]);
+  });
+
+  it("gives up a stylesheet that answers 404 with one error to its owner and no <link> left", async () => {
+    const page = createPage();
+    const { el, events } = page.runtimeStylesheet(CSS);
+    fail(el);
+    expect(page.probes.map((probe) => probe.url)).toEqual([CSS]);
+    page.probes[0].resolve({ status: 404 });
+    await settle();
+    expect(events).toEqual(["error"]);
+    page.advance(60_000);
+    expect(events).toEqual(["error"]);
+    expect(page.withAttr("href", CSS)).toEqual([]);
+  });
+
+  it.each([
+    ["answers 503", (probe: Probe) => probe.resolve({ status: 503 })],
+    ["answers 200", (probe: Probe) => probe.resolve({ status: 200 })],
+    ["answers 403", (probe: Probe) => probe.resolve({ status: 403 })],
+    ["answers 429", (probe: Probe) => probe.resolve({ status: 429 })],
+    ["rejects", (probe: Probe) => probe.reject(new TypeError("Failed to fetch"))],
+  ])("keeps the retry schedule when the probe %s and never probes again", async (_label, answer) => {
+    const page = createPage();
+    const { el, errors } = page.runtimeScript(CHUNK);
+    fail(el);
+    answer(page.probes[0]);
+    await settle();
+    expect(errors).toEqual([]);
+    let current = el;
+    for (const delay of [D1, D2, D3, D4]) {
+      page.advance(delay - 1);
+      expect(page.withAttr("src", CHUNK)).toEqual([current]);
+      page.advance(1);
+      const [fresh] = page.withAttr("src", CHUNK);
+      expect(fresh).not.toBe(current);
+      current = fresh;
+      fail(fresh);
+      await settle();
+      expect(page.probes).toHaveLength(1);
+    }
+    expect(errors).toHaveLength(1);
+    expect(page.head.children).toEqual([]);
+  });
+
+  it("still retries when the probe itself cannot be made", () => {
+    const page = createPage({ withoutFetch: true });
+    const { el, errors } = page.runtimeScript(CHUNK);
+    fail(el);
+    page.advance(D1);
+    const [fresh] = page.withAttr("src", CHUNK);
+    expect(fresh).not.toBe(el);
+    load(fresh);
+    expect(errors).toEqual([]);
+    expect(page.head.children).toEqual([fresh]);
+  });
+
+  it("does not probe while offline and probes after the first failure once online", async () => {
+    const page = createPage();
+    const { el, errors } = page.runtimeScript(CHUNK);
+    page.navigator.onLine = false;
+    fail(el);
+    page.advance(10 * 60_000);
+    expect(page.probes).toEqual([]);
+    page.goOnline();
+    expect(page.probes).toEqual([]);
+    const [first] = page.withAttr("src", CHUNK);
+    expect(first).not.toBe(el);
+    fail(first);
+    expect(page.probes.map((probe) => probe.url)).toEqual([CHUNK]);
+    page.probes[0].resolve({ status: 404 });
+    await settle();
+    expect(errors).toHaveLength(1);
+    expect(page.head.children).toEqual([]);
+  });
+
+  it("lets a retry already on its way finish when a slow probe answers 404, and gives up at its failure without waiting again", async () => {
+    const page = createPage();
+    const { el, errors } = page.runtimeScript(CHUNK);
+    fail(el);
+    page.advance(D1);
+    const [inFlight] = page.withAttr("src", CHUNK);
+    expect(inFlight).not.toBe(el);
+    page.probes[0].resolve({ status: 404 });
+    await settle();
+    // 差し込んだ要素はそのまま（取り除いても、読み込み中の script は止まらない）。
+    expect(page.withAttr("src", CHUNK)).toEqual([inFlight]);
+    expect(errors).toEqual([]);
+    fail(inFlight);
+    expect(errors).toHaveLength(1);
+    expect(page.head.children).toEqual([]);
+    page.advance(60_000);
+    expect(page.head.children).toEqual([]);
+    expect(errors).toHaveLength(1);
+    // その要素が読めたなら（ファイルが戻った）、そのまま成功として届く。
+    const sheet = page.runtimeStylesheet(CSS);
+    fail(sheet.el);
+    page.advance(D1);
+    page.probes[1].resolve({ status: 404 });
+    await settle();
+    const [loaded] = page.withAttr("href", CSS);
+    load(loaded);
+    expect(sheet.events).toEqual(["load"]);
+    page.advance(60_000);
+    expect(sheet.events).toEqual(["load"]);
   });
 });
