@@ -5,9 +5,10 @@ import { THEME_INIT_SCRIPT } from "@/lib/theme-init";
 import RootLayout from "./layout";
 
 // next/font と計測・配色の同期部品はこの検査に関係しないので、空の代わりにする。
+// フォント変数の名前は Tailwind のクラス名にならないものにする（Tailwind はテストのファイルも読んでクラスを作る）。
 vi.mock("next/font/google", () => ({
-  Geist: () => ({ variable: "font-sans" }),
-  Geist_Mono: () => ({ variable: "font-mono" }),
+  Geist: () => ({ variable: "stub-geist-variable" }),
+  Geist_Mono: () => ({ variable: "stub-geist-mono-variable" }),
 }));
 vi.mock("@/components/telemetry", () => ({ Telemetry: () => null }));
 vi.mock("@/components/theme-sync", () => ({ ThemeSync: () => null }));
