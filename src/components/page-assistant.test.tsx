@@ -478,6 +478,21 @@ describe("page assistant shell", () => {
     await mounted.unmount();
   });
 
+  it("does not mount the body for a rejected draft while offline, and does once the connection is back", async () => {
+    session.set("notefable-pending-draft:note:page-1", "Rewrite this please");
+    online = false;
+    const { PageAssistant } = await loadShell();
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await flushImports();
+    expect(panel.evaluated).toBe(0);
+    online = true;
+    await act(async () => { win.dispatchEvent(makeEvent("online")); });
+    await flushImports();
+    expect(panel.mounts).toBe(1);
+    expect(panel.lastProps?.open).toBe(false);
+    await mounted.unmount();
+  });
+
   it("waits until the split view shows the page before mounting the body for a rejected draft", async () => {
     session.set("notefable-pending-draft:note:page-1", "Rewrite this please");
     const { PageAssistant } = await loadShell();

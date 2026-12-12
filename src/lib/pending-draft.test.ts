@@ -112,10 +112,14 @@ describe("hasPendingDraft", () => {
     expect(takePendingDraft("note:1")).toBe("fix it");
     expect(hasPendingDraft("note:1")).toBe(false);
 
-    savePendingDraft("note:3", "across sign-in", { persistent: true });
+    const { local } = stubStorage();
+    savePendingDraft("note:3", "across sign-in", { persistent: true, selectionIds: ["shape-1"] });
     expect(hasPendingDraft("note:3")).toBe(true);
+    expect(local.size).toBe(2);
     vi.advanceTimersByTime(3 * 60 * 60 * 1000);
     expect(hasPendingDraft("note:3")).toBe(false);
+    // 期限切れの分は、取り出すときと同じく選区 ID ごと片付ける。
+    expect(local.size).toBe(0);
 
     vi.stubGlobal("window", { get sessionStorage(): Storage { throw new Error("blocked"); }, get localStorage(): Storage { throw new Error("blocked"); } });
     expect(hasPendingDraft("note:1")).toBe(false);

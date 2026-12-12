@@ -244,6 +244,7 @@ export function LazyFrameFallback({
     <div
       translate="no"
       className={mode === "loading" ? "lazy-frame-fallback is-loading" : "lazy-frame-fallback is-error"}
+      role={mode === "error" ? "group" : undefined}
       aria-busy={mode === "loading" ? true : undefined}
       aria-labelledby={mode === "error" ? titleId : undefined}
     >

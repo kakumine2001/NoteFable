@@ -11,7 +11,7 @@ import { normalizeQuote } from "@/lib/chat-quote";
 import { deriveTurnCharacterState, type CharacterState } from "@/lib/characters";
 import { anchorAncestors, anchorFabPosition, clampFabPosition, FAB_DRAG_THRESHOLD, loadFabPosition, panelPlacement, saveFabPosition, type FabPosition } from "@/lib/fab-position";
 import { msg } from "@/lib/i18n/translate";
-import { scheduleIdleTask } from "@/lib/idle-preload";
+import { isDataSaverConnection, scheduleIdleTask } from "@/lib/idle-preload";
 import { createLazyModule, createLazyUi, LazyFrameFallback, type LazyUiFallbackMode } from "@/lib/lazy-ui";
 import { setAiPanelOpen } from "@/lib/note-edit-bridge";
 import { isSelectionId, MAX_SELECTION_IDS, type PageSelection } from "@/lib/page-ai/types";
@@ -183,9 +183,16 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
   // 上限の案内からログインして戻ってきたとき、このノートで送れなかった本文が預けてあれば、開く前でも本体を載せる。
   // 本体が今までどおり入力欄へ戻し、離れるときはまた預ける（取り出す前に本体の読み込みが失敗しても、本文は預けたまま残る）。
   // 分割表示で隠れている間は取り出さない（見えない入力欄に入れると、預けた本文が失われる）。
+  // 省データ・低速回線・オフラインの間は載せない（先読みと同じ理由：失敗した読み込みは同じページでは取り直せない）。
+  // つながったら見直す。開けばその場で読み込み、本体が取り出す。
   useEffect(() => {
     if (hidden || latched) return;
-    if (hasPendingDraft(`note:${noteId}`)) queueMicrotask(() => setLatched(true));
+    const check = () => {
+      if (!isDataSaverConnection() && hasPendingDraft(`note:${noteId}`)) queueMicrotask(() => setLatched(true));
+    };
+    check();
+    window.addEventListener("online", check);
+    return () => window.removeEventListener("online", check);
   }, [noteId, hidden, latched]);
 
   // 丸いボタンの位置。null は動かしていない（エディターの置き場所があればそこ、なければ CSS の既定位置＝右下）。

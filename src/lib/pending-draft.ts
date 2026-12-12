@@ -160,8 +160,8 @@ export function takePendingDraft(scope: string) {
   return text;
 }
 
-// 預けた本文があるか（取り出さずに見るだけ。期限切れの分は無いものとする）。開くまで読み込まない入力欄（ページの AI パネル）が、
-// 取り出す本体を先に載せるかを決めるのに使う。
+// 預けた本文があるか（取り出さずに見るだけ）。開くまで読み込まない入力欄（ページの AI パネル）が、取り出す本体を先に載せるかを決めるのに使う。
+// 期限切れの分は無いものとし、取り出すとき（takePendingDraft）と同じく、その場で選区 ID ごと片付ける。
 export function hasPendingDraft(scope: string): boolean {
   const key = PREFIX + scope;
   try {
@@ -169,11 +169,18 @@ export function hasPendingDraft(scope: string): boolean {
   } catch {
     // 読めない環境では無いものとする。
   }
+  const local = storageOf("local");
   try {
-    return Boolean(readPersistentDraft(storageOf("local")?.getItem(key) ?? null));
+    const raw = local?.getItem(key) ?? null;
+    if (readPersistentDraft(raw)) return true;
+    if (raw !== null) {
+      local?.removeItem(key);
+      local?.removeItem(key + SELECTION_SUFFIX);
+    }
   } catch {
-    return false;
+    // 読めない環境では無いものとする。
   }
+  return false;
 }
 
 // 上限に達したあとにページを離れるとき（どのログインボタンからでも、再読み込みでも）や入力欄が消えるとき、本文を預ける。
