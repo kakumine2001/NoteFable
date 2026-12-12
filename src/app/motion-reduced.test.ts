@@ -1,11 +1,49 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import postcss, { type AtRule, type Rule } from "postcss";
 import { describe, expect, it } from "vitest";
 
-const MOTION_CSS = readFileSync(new URL("./motion.css", import.meta.url), "utf8");
+const SRC_DIR = fileURLToPath(new URL("..", import.meta.url));
+
+// Every stylesheet of ours that the workspace routes (/app, /note-embed, /s/[token]) load: base.css from the root layout,
+// globals.css and motion.css from the workspace layouts, and the component / feature stylesheets their code imports.
+const WORKSPACE_STYLESHEETS = [
+  "app/base.css",
+  "app/globals.css",
+  "app/motion.css",
+  "components/answer-actions.css",
+  "components/chat-project-settings.css",
+  "components/note-assistant.css",
+  "components/note-trash-history.css",
+  "components/project-hub.css",
+  "components/search-dialog.css",
+  "components/settings-dialog.css",
+  "components/slides/slides.css",
+  "components/whiteboard/whiteboard.css",
+];
+// Stylesheets the workspace routes never load (the landing page only).
+const NON_WORKSPACE_STYLESHEETS = ["app/[locale]/landing.css"];
+
 // The individual transform properties count as transforms too.
 const TRANSFORM_PROPS = ["transform", "scale", "translate", "rotate"] as const;
 const ANIMATES_TRANSFORM = /(^|[\s,])(transform|scale|translate|rotate|all)(?=[\s,]|$)/;
+const STATE_PSEUDO = /:(active|hover|focus|focus-visible|focus-within)(?![\w-])/;
+// A reset may keep a transform that only centres the element (percent translates such as translate(-50%, -50%)):
+// that is layout, not motion. Anything that scales, rotates or shifts by a length is not a reset.
+const CENTERING_ONLY = /^(\s*translate[XY]?\(\s*-?\d*\.?\d+%\s*(,\s*-?\d*\.?\d+%\s*)?\))+\s*$/;
+// transition-duration this short counts as no transition (the 0.01ms trick keeps transitionend firing).
+const NO_DURATION = /^\s*(0|0s|0ms|0\.01ms)(\s*,\s*(0|0s|0ms|0\.01ms))*\s*$/;
+
+function listCssFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...listCssFiles(full));
+    else if (entry.name.endsWith(".css")) out.push(path.relative(SRC_DIR, full).replace(/\\/g, "/"));
+  }
+  return out;
+}
 
 // Splits a selector list on top-level commas (commas inside :not(...) / :is(...) stay with their selector).
 function splitSelectors(list: string): string[] {
@@ -69,8 +107,20 @@ type MotionRules = {
   transformTransitions: { selector: string; line: number }[];
   // Per transform property, the selectors the reduced-motion block resets with `<prop>: none !important`.
   reducedTransformNone: Map<string, Set<string>>;
+  // Per transform property and selector, the lines of reduced-motion resets that remove the motion
+  // (`none !important`, or a centring-only translate with !important).
+  reducedTransformReset: Map<string, Map<string, number[]>>;
   reducedTransitionNone: Set<string>;
+  // Selector -> lines of reduced-motion rules that stop its transitions (`transition: none !important`,
+  // or `transition-duration: 0.01ms !important`).
+  reducedTransitionReset: Map<string, number[]>;
 };
+
+function addLine(map: Map<string, number[]>, key: string, line: number) {
+  const lines = map.get(key) ?? [];
+  lines.push(line);
+  map.set(key, lines);
+}
 
 function collect(cssText: string): MotionRules {
   const root = postcss.parse(cssText);
@@ -78,7 +128,9 @@ function collect(cssText: string): MotionRules {
     pressOrHoverTransforms: [],
     transformTransitions: [],
     reducedTransformNone: new Map(TRANSFORM_PROPS.map((prop) => [prop, new Set<string>()])),
+    reducedTransformReset: new Map(TRANSFORM_PROPS.map((prop) => [prop, new Map<string, number[]>()])),
     reducedTransitionNone: new Set(),
+    reducedTransitionReset: new Map(),
   };
 
   root.walkRules((rule) => {
@@ -93,13 +145,21 @@ function collect(cssText: string): MotionRules {
     if (context === "reduce") {
       for (const prop of TRANSFORM_PROPS) {
         const value = declValue(rule, prop);
-        if (value?.value === "none" && value.important) {
+        if (!value?.important) continue;
+        if (value.value === "none") {
           for (const s of selectors) result.reducedTransformNone.get(prop)!.add(s);
+        }
+        if (value.value === "none" || CENTERING_ONLY.test(value.value)) {
+          for (const s of selectors) addLine(result.reducedTransformReset.get(prop)!, s, line);
         }
       }
       const transition = declValue(rule, "transition");
       if (transition?.value === "none" && transition.important) {
         for (const s of selectors) result.reducedTransitionNone.add(s);
+      }
+      const duration = declValue(rule, "transition-duration");
+      if ((transition?.value === "none" && transition.important) || (duration?.important && NO_DURATION.test(duration.value))) {
+        for (const s of selectors) addLine(result.reducedTransitionReset, s, line);
       }
       return;
     }
@@ -108,7 +168,7 @@ function collect(cssText: string): MotionRules {
       const value = declValue(rule, prop);
       if (!value || value.value === "none") continue;
       for (const s of selectors) {
-        if (/:(active|hover)\b/.test(s)) result.pressOrHoverTransforms.push({ selector: s, prop, line });
+        if (STATE_PSEUDO.test(s)) result.pressOrHoverTransforms.push({ selector: s, prop, line });
       }
     }
     if (transitionAnimatesTransform(rule)) {
@@ -119,12 +179,26 @@ function collect(cssText: string): MotionRules {
   return result;
 }
 
-describe("motion.css under prefers-reduced-motion: reduce", () => {
-  const rules = collect(MOTION_CSS);
+// A reset counts when it names the selector (exactly or without its :not(...) guards) later in the same file.
+function resetAfter(resets: Map<string, number[]>, selector: string, line: number): boolean {
+  return [selector, withoutNotGuards(selector)].some((s) => (resets.get(s) ?? []).some((resetLine) => resetLine > line));
+}
+
+const STYLESHEETS = WORKSPACE_STYLESHEETS.map((file) => ({
+  file,
+  rules: collect(readFileSync(path.join(SRC_DIR, file), "utf8")),
+}));
+const rulesOf = (file: string) => STYLESHEETS.find((sheet) => sheet.file === file)!.rules;
+
+describe("workspace stylesheets under prefers-reduced-motion: reduce", () => {
+  it("audits every stylesheet in src (new ones must be classified here)", () => {
+    expect([...listCssFiles(SRC_DIR)].sort()).toEqual([...WORKSPACE_STYLESHEETS, ...NON_WORKSPACE_STYLESHEETS].sort());
+  });
 
   it("finds the press transforms and transform transitions it guards", () => {
     // Sanity check: if the parser stopped seeing rules, the checks below would pass vacuously.
-    expect(rules.pressOrHoverTransforms.map((r) => r.selector)).toEqual(
+    const motion = rulesOf("app/motion.css");
+    expect(motion.pressOrHoverTransforms.map((r) => r.selector)).toEqual(
       expect.arrayContaining([
         ".ws-util-pill:active:not(:disabled)",
         ".ws-filter-pill:active:not(:disabled)",
@@ -132,33 +206,61 @@ describe("motion.css under prefers-reduced-motion: reduce", () => {
         ".note-ai-fab:active",
       ]),
     );
-    expect(rules.transformTransitions.map((r) => r.selector)).toEqual(
+    expect(motion.transformTransitions.map((r) => r.selector)).toEqual(
       expect.arrayContaining([".ws-util-pill", ".ws-filter-pill", ".notion-button"]),
     );
-    expect(rules.reducedTransformNone.get("transform")!.size).toBeGreaterThan(0);
-    expect(rules.reducedTransitionNone.size).toBeGreaterThan(0);
+    expect(motion.reducedTransformNone.get("transform")!.size).toBeGreaterThan(0);
+    expect(motion.reducedTransitionNone.size).toBeGreaterThan(0);
+
+    const globals = rulesOf("app/globals.css");
+    expect(globals.pressOrHoverTransforms.map((r) => r.selector)).toEqual(
+      expect.arrayContaining([
+        ".ws-circle-btn:active:not(:disabled)",
+        ".sidebar-footer-cta:active",
+        ".nf-starters button:hover",
+        ".ws-create-card:hover:not(:disabled) .ws-create-icon",
+        ".notes-floating-toc:focus-within .notes-floating-toc-panel",
+      ]),
+    );
+    expect(globals.transformTransitions.map((r) => r.selector)).toEqual(
+      expect.arrayContaining([".ws-circle-btn", ".sidebar-footer-cta", ".nf-starters button", ".ws-create-icon", ".ws-create-plus"]),
+    );
+    expect(rulesOf("components/project-hub.css").pressOrHoverTransforms.map((r) => r.selector)).toContain(".project-color-swatch:hover");
   });
 
-  it("cancels every :active / :hover transform with <property>: none !important", () => {
-    const missing = rules.pressOrHoverTransforms
-      .filter(({ selector, prop }) => !rules.reducedTransformNone.get(prop)!.has(withoutNotGuards(selector)))
+  it("cancels every :active / :hover / :focus transform with !important after it, in the same file", () => {
+    const missing = STYLESHEETS.flatMap(({ file, rules }) =>
+      rules.pressOrHoverTransforms
+        .filter(({ selector, prop, line }) => !resetAfter(rules.reducedTransformReset.get(prop)!, selector, line))
+        .map(({ selector, prop, line }) => `src/${file}:${line} ${selector} (expected "${withoutNotGuards(selector)} { ${prop}: none !important }" in a reduced-motion block after it)`),
+    );
+    expect(missing, "Add these selectors to a prefers-reduced-motion: reduce block later in the same file (and its copy in base.css, if copied)").toEqual([]);
+  });
+
+  it("cancels every transform transition with transition: none !important after it, in the same file", () => {
+    const missing = STYLESHEETS.flatMap(({ file, rules }) =>
+      rules.transformTransitions
+        .filter(({ selector, line }) => !resetAfter(rules.reducedTransitionReset, selector, line))
+        .map(({ selector, line }) => `src/${file}:${line} ${selector}`),
+    );
+    expect(missing, "Add these selectors to a `transition: none !important` rule in a prefers-reduced-motion: reduce block later in the same file (and its copy in base.css, if copied)").toEqual([]);
+  });
+
+  it("cancels motion.css's press transforms with <property>: none !important", () => {
+    const motion = rulesOf("app/motion.css");
+    const missing = motion.pressOrHoverTransforms
+      .filter(({ selector, prop }) => !motion.reducedTransformNone.get(prop)!.has(withoutNotGuards(selector)))
       .map(({ selector, prop, line }) => `src/app/motion.css:${line} ${selector} (expected "${withoutNotGuards(selector)} { ${prop}: none !important }" in the reduced-motion block)`);
     expect(missing, "Add these selectors to the reduced-motion block of motion.css (and its copy in base.css)").toEqual([]);
-  });
-
-  it("cancels every transform transition with transition: none !important", () => {
-    const missing = rules.transformTransitions
-      .filter(({ selector }) => !rules.reducedTransitionNone.has(withoutNotGuards(selector)))
-      .map(({ selector, line }) => `src/app/motion.css:${line} ${selector}`);
-    expect(missing, "Add these selectors to the `transition: none !important` rule in the reduced-motion block of motion.css (and its copy in base.css)").toEqual([]);
   });
 
   it("covers the workspace utility pills, filter pills and create cards", () => {
     // .ws-create-card has no transition rule in motion.css (its transition lives in globals.css), so the generic check
     // above would not notice it dropping out of the transition list; pin it here.
+    const motion = rulesOf("app/motion.css");
     for (const control of [".ws-util-pill", ".ws-filter-pill", ".ws-create-card"]) {
-      expect(rules.reducedTransformNone.get("transform")!.has(`${control}:active`), control).toBe(true);
-      expect(rules.reducedTransitionNone.has(control), control).toBe(true);
+      expect(motion.reducedTransformNone.get("transform")!.has(`${control}:active`), control).toBe(true);
+      expect(motion.reducedTransitionNone.has(control), control).toBe(true);
     }
   });
 });

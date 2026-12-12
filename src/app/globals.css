@@ -3554,14 +3554,6 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
     animation: none;
   }
 
-  .image-viewer,
-  .image-viewer-frame,
-  .image-viewer-img.is-animating,
-  .image-viewer-backdrop.is-animating,
-  .image-viewer-bar.is-animating {
-    transition: none !important;
-  }
-
   .user-image-thumb-trigger {
     transition: none !important;
   }
@@ -3954,6 +3946,17 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
     max-height: 100dvh;
     border-radius: 0;
     box-shadow: none;
+  }
+}
+
+/* 画像ビューアーの開閉とズームの動きは、上の各ルールより後ろで止める（前に置くと後ろの transition に負ける）。 */
+@media (prefers-reduced-motion: reduce) {
+  .image-viewer,
+  .image-viewer-frame,
+  .image-viewer-img.is-animating,
+  .image-viewer-backdrop.is-animating,
+  .image-viewer-bar.is-animating {
+    transition: none !important;
   }
 }
 
