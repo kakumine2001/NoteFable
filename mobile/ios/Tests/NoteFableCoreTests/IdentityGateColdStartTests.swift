@@ -131,6 +131,55 @@ final class IdentityGateColdStartTests: XCTestCase {
         XCTAssertFalse(IdentityGate(host: "notefable.test", currentIdentity: { remembered }).isSettled)
     }
 
+    func testTheStartUpWarmUpOnlySeesAnIdentityTheServerAlreadyConfirmed() {
+        func gate(_ jar: CookieStore, _ memory: IdentityMemory) -> IdentityGate {
+            let site = self.site
+            return IdentityGate(host: "notefable.test", currentIdentity: { IdentityGate.fingerprint(jar, url: site) }, memory: memory)
+        }
+        // 新装：没有身份，WebView 不能先加载（预热等列表读到、冷加载先等身份确定）。
+        let fresh = gate(MemoryCookieStore(), MemoryIdentityMemory())
+        XCTAssertNil(fresh.confirmedIdentity())
+        XCTAssertEqual(fresh.webIdentity(), WebIdentity(settled: false, fingerprint: nil))
+
+        // 回来的用户：存着的身份和记下的一致，启动时就是"已确认"。
+        let device = StoredCookie(name: "notefable_device", value: "d0", domain: "notefable.test")
+        let jar = store([device])
+        let remembered = IdentityGate.fingerprint(jar, url: site)
+        XCTAssertNotNil(remembered)
+        let returning = gate(jar, MemoryIdentityMemory(remembered))
+        XCTAssertEqual(returning.confirmedIdentity(), remembered)
+        XCTAssertEqual(returning.webIdentity(), WebIdentity(settled: true, fingerprint: remembered))
+
+        // 运行中存储里的身份变了（服务端换了设备 Cookie）：不再算"已确认"，WebView 不能接着用加载时的身份。
+        var replaced = device
+        replaced.value = "d7"
+        jar.saveFromResponse(site, [replaced])
+        XCTAssertNil(returning.confirmedIdentity())
+        XCTAssertNotEqual(returning.webIdentity().fingerprint, remembered)
+        XCTAssertFalse(NoteEmbedIdentity.canReuse(loaded: remembered, now: returning.webIdentity()))
+
+        // 存着的 Cookie 和记下的对不上（升级后第一次、会话过期）：照旧等第一个请求。
+        let mismatch = gate(store([replaced]), MemoryIdentityMemory(remembered))
+        XCTAssertNil(mismatch.confirmedIdentity())
+        XCTAssertFalse(mismatch.webIdentity().settled)
+    }
+
+    func testSignInSignOutAndAccountDeletionMakeTheWebViewWaitForTheNextIdentity() async throws {
+        let memory = MemoryIdentityMemory("fp")
+        let gate = IdentityGate(host: "notefable.test", currentIdentity: { "fp" }, memory: memory)
+        XCTAssertEqual(gate.confirmedIdentity(), "fp")
+        XCTAssertEqual(gate.webIdentity(), WebIdentity(settled: true, fingerprint: "fp"))
+        // 登录 / 退出 / 删号都走 reset：设备 Cookie 还在，但 WebView 要等下一个请求定下新身份。
+        gate.reset()
+        XCTAssertNil(gate.confirmedIdentity())
+        XCTAssertEqual(gate.webIdentity(), WebIdentity(settled: false, fingerprint: "fp"))
+        XCTAssertTrue(NoteEmbedIdentity.mustWaitBeforeLoad(gate.webIdentity()))
+        // 下一个请求回来：身份确定，WebView 可以加载了。
+        try await gate.run(for: URL(string: "https://notefable.test/api/sessions")!) {}
+        XCTAssertEqual(gate.webIdentity(), WebIdentity(settled: true, fingerprint: "fp"))
+        XCTAssertEqual(gate.confirmedIdentity(), "fp")
+    }
+
     func testResetForgetsTheRememberedIdentitySoTheNextLaunchRunsTheFirstRequestAlone() async throws {
         let transport = FakeTransport()
         transport.enqueue(#"{"csrfToken":"t"}"#)

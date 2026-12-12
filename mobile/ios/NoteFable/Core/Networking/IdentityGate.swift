@@ -63,6 +63,20 @@ final class IdentityGate: @unchecked Sendable {
         lock.withLock { IdentitySnapshot(epoch: epoch, fingerprint: settled ? memory?.settledIdentity : nil) }
     }
 
+    /// 服务端确认过、现在仍存着的身份指纹：闸门已确定、确定时记下了指纹，而且 Cookie 存储里现在的身份和它一致。
+    /// 冷启动时存盘的身份 Cookie 和记下的指纹对得上（闸门一开始就是"已确定"）就不是 nil：App 据此在启动时就并行预热常驻 /note-embed WebView。
+    /// 新装、[reset] 之后（登录、退出、删号）、Cookie 和指纹对不上时为 nil，照旧等第一个请求定下身份。
+    func confirmedIdentity() -> String? {
+        guard let remembered = snapshot().fingerprint else { return nil }
+        return currentIdentity() == remembered ? remembered : nil
+    }
+
+    /// 现在能不能把 App 的 Cookie 交给 WebView：闸门未确定（新装还没收到第一个响应、登录 / 退出刚发生）时 [WebIdentity.settled] 为 false，
+    /// 这时同步进 WebView 的是没有身份或旧身份的 Cookie，网页的请求会被服务端发一个别的身份。[WebIdentity.fingerprint] 是存储里现在的身份指纹。
+    func webIdentity() -> WebIdentity {
+        WebIdentity(settled: isSettled, fingerprint: currentIdentity())
+    }
+
     /// 经过闸门执行一次请求。[operation] 正常返回＝拿到了响应（不论状态码），这时 Set-Cookie 已经处理完；
     /// 抛出＝网络错误或被取消，没有 Cookie，身份仍未确定，下一个请求再单独走。
     func run<T>(for url: URL, _ operation: () async throws -> T) async throws -> T {
@@ -193,6 +207,12 @@ extension IdentityGate {
         let hex = String(hash, radix: 16)
         return String(repeating: "0", count: max(0, 16 - hex.count)) + hex
     }
+}
+
+/// [IdentityGate.webIdentity]：闸门是否已确定，和 Cookie 存储里现在的身份指纹（没有设备 Cookie 时为 nil）。
+struct WebIdentity: Equatable, Sendable {
+    let settled: Bool
+    let fingerprint: String?
 }
 
 /// [IdentityGate] 记下的"上次确定的身份指纹"。App 里存在 UserDefaults（[UserDefaultsIdentityMemory]）。
