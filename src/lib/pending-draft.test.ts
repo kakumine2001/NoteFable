@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { keepRejectedDraft, savePendingDraft, takePendingDraft, takePendingDraftSelection } from "./pending-draft";
+import { hasPendingDraft, keepRejectedDraft, savePendingDraft, takePendingDraft, takePendingDraftSelection } from "./pending-draft";
 
 function stubStorage() {
   const session = new Map<string, string>();
@@ -91,5 +91,37 @@ describe("keepRejectedDraft", () => {
     savePendingDraft("note:2", "later", { persistent: true });
     keepRejectedDraft("note:2", "first", { persistent: true });
     expect(takePendingDraft("note:2")).toBe("first\n\nlater");
+  });
+});
+
+describe("hasPendingDraft", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("tells whether a draft waits without taking it, ignoring expired and blank entries", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-12T12:00:00Z"));
+    stubStorage();
+    expect(hasPendingDraft("note:1")).toBe(false);
+    savePendingDraft("note:1", "fix it");
+    expect(hasPendingDraft("note:1")).toBe(true);
+    expect(hasPendingDraft("note:1")).toBe(true);
+    expect(hasPendingDraft("note:2")).toBe(false);
+    expect(takePendingDraft("note:1")).toBe("fix it");
+    expect(hasPendingDraft("note:1")).toBe(false);
+
+    const { local } = stubStorage();
+    savePendingDraft("note:3", "across sign-in", { persistent: true, selectionIds: ["shape-1"] });
+    expect(hasPendingDraft("note:3")).toBe(true);
+    expect(local.size).toBe(2);
+    vi.advanceTimersByTime(3 * 60 * 60 * 1000);
+    expect(hasPendingDraft("note:3")).toBe(false);
+    // 期限切れの分は、取り出すときと同じく選区 ID ごと片付ける。
+    expect(local.size).toBe(0);
+
+    vi.stubGlobal("window", { get sessionStorage(): Storage { throw new Error("blocked"); }, get localStorage(): Storage { throw new Error("blocked"); } });
+    expect(hasPendingDraft("note:1")).toBe(false);
   });
 });

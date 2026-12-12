@@ -348,8 +348,8 @@ button.whiteboard-zoom-value:hover { background: var(--notion-hover); }
   height: 32px;
 }
 @media (prefers-reduced-motion: reduce) {
-  .whiteboard-panel-ai { transition: none; }
-  .whiteboard-panel-ai:active { transform: none; }
+  .whiteboard-panel-ai { transition: none !important; }
+  .whiteboard-panel-ai:active { transform: none !important; }
 }
 .whiteboard-section { margin: 0; padding: 0; border: 0; min-width: 0; }
 .whiteboard-section + .whiteboard-section { margin-top: 10px; }
@@ -793,3 +793,33 @@ button.whiteboard-mindmap-badge:hover { background: var(--notion-hover); color: 
   font-size: 12.5px;
   color: var(--nf-danger, #b91c1c);
 }
+
+/* Excalidraw 本体の CSS の動き（動きを減らす設定で Excalidraw 自身が止めないもの）を止める。node_modules は書き換えない。
+   既定の UI は ui={false} で隠しているが、どの画面が出るかは Excalidraw の版で変わりうるので、飾りの動きはまとめて止める。
+   トランジションは 0.01ms にして、transitionend を待つ処理（ドラッグの着地など）が止まらないようにする。
+   読み込み中のスピナー・入力中の表示・話者の表示は状態を伝えるので残す。ドロップ先の拡大などの状態表示は、
+   トランジションが止まれば一瞬で切り替わるだけなので残す。 */
+@media (prefers-reduced-motion: reduce) {
+  .excalidraw .Avatar:active,
+  .excalidraw .library-unit:active .library-unit__adder,
+  .excalidraw .viewport-status-frame__badge--clickable:active,
+  .excalidraw .PasteChartDialog .PasteChartDialog__reshuffleBtn:active,
+  .excalidraw .PasteChartDialog .ChartPreview:active,
+  .excalidraw .UnlockPopup:active svg { transform: none !important; }
+  .excalidraw .PasteChartDialog .PasteChartDialog__reshuffleBtn,
+  .excalidraw .Switch::before,
+  .excalidraw .top-picks-dnd.is-dnd-active .top-picks-dnd__pick,
+  .excalidraw-top-picks-dnd-ghost,
+  .excalidraw-top-picks-dnd-ghost__content,
+  .excalidraw-top-picks-dnd-ghost--dropping,
+  .excalidraw .layer-ui__wrapper.animate,
+  .reset-zoom-button-wrapper { transition-duration: 0.01ms !important; }
+  /* 飾りの繰り返し・弾み: 図形ライブラリの「＋」の脈打ち、ボタンの成功アイコンの弾み。 */
+  .excalidraw .library-unit__adder,
+  .excalidraw .ExcButton .ExcButton__statusIcon { animation: none !important; }
+  /* フォントの候補の重複の警告: 拡大の脈打ちをやめ、赤い縁だけを残す。 */
+  .excalidraw .top-picks-dnd__pick.is-dnd-duplicate { animation: none !important; box-shadow: 0 0 0 2px var(--color-danger, #e03131) !important; }
+  /* ダイアログ: 縮小からの拡大をやめ、フェードだけで出す。 */
+  .excalidraw .Modal__content { animation-name: whiteboard-modal-fade-in !important; transform: none !important; }
+}
+@keyframes whiteboard-modal-fade-in { from { opacity: 0; } to { opacity: 1; } }

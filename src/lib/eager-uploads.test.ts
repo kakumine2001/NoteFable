@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { EAGER_UPLOAD_MAX_AGE_MS, EagerUploads, failedStorageLimit, hasPendingUploads, type EagerUploader } from "./eager-uploads";
+import { EAGER_UPLOAD_MAX_AGE_MS, EagerUploads, failedStorageLimit, failedUploadMessage, hasPendingUploads, type EagerUploader } from "./eager-uploads";
 import { StorageLimitError } from "./usage-plans";
 
 type Call = {
@@ -303,6 +303,16 @@ describe("eager composer uploads", () => {
     expect(failedStorageLimit([undefined, { status: "ready", ticket: "t", path: "p", uploadedAt: 0 }])).toBeNull();
     expect(failedStorageLimit([{ status: "failed", error: "offline", storageLimit: null }])).toBeNull();
     expect(failedStorageLimit([{ status: "uploading", progress: null }, { status: "failed", error: "full", storageLimit: limit }])).toBe(limit);
+  });
+
+  it("failedUploadMessage asks to reload when a tile failed because the upload code could not be downloaded", () => {
+    expect(failedUploadMessage([{ status: "failed", error: "Unable to upload attachments. Check your connection and try sending again.", storageLimit: null }]))
+      .toBe("Attachment upload failed. Please try again.");
+    expect(failedUploadMessage([undefined, { status: "ready", ticket: "t", path: "p", uploadedAt: 0 }])).toBe("Attachment upload failed. Please try again.");
+    expect(failedUploadMessage([
+      { status: "failed", error: "offline", storageLimit: null },
+      { status: "failed", error: "Check your connection, then reload the page.", storageLimit: null },
+    ])).toBe("Check your connection, then reload the page.");
   });
 
   it("subscribeStatus ignores pure progress updates and hasPending flips only at real transitions", async () => {

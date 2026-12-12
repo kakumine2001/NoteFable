@@ -7,6 +7,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNod
 import "@/components/chat-project-settings.css";
 import { GuestLimitPrompt, StorageLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
 import { useT } from "@/components/i18n-provider";
+import { isChunkLoadFailedMessage, reloadPage } from "@/lib/chunk-load-error";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { useAccount } from "@/lib/account-store";
@@ -34,6 +35,7 @@ import {
   updateSlidesDraft, type SlidesFlush, type SlidesJob, type SlidesWizardView,
 } from "@/lib/slides-wizard-jobs";
 import { useBackToClose } from "@/lib/use-back-to-close";
+import { useDialogFocusReturn } from "@/lib/use-dialog-focus-return";
 import { fetchWorkspacePageList } from "@/lib/workspace-page-list";
 
 // 「AI でスライドを作る」ダイアログ本体（遅延読み込み）。ホスト（SlidesWizardHost）と useSlidesJobState は slides-wizard.tsx に残す。
@@ -66,6 +68,7 @@ export function SlidesWizardDialog({ view, embedded, flush }: { view: SlidesWiza
   useBackToClose(true, () => { closeSlidesWizard(); });
   useBackToClose(screen === "picker", () => { setSlidesPicker(false); });
   useEffect(() => { ref.current?.showModal(); }, []);
+  useDialogFocusReturn(ref);
   // showModal() の後に、面ごとの主な操作へ。指で使う端末では、入力欄に合わせてキーボードを出さない。
   useEffect(() => {
     const target = ref.current?.querySelector<HTMLElement>("[data-autofocus]");
@@ -199,7 +202,10 @@ export function SlidesWizardDialog({ view, embedded, flush }: { view: SlidesWiza
           </button>
         )}
         {imageJob && (imageJob.status === "stopped" || imageJob.status === "error") && imageJob.remaining > 0 && donePageId && (
-          <button type="button" className="notion-button slides-wizard-reset" onClick={() => void resumeSlideImageJob(donePageId)}>{t("Resume")}</button>
+          // 配図のコードをダウンロードできなかったときは、再開しても読めない。代わりに再読み込みを出す。
+          isChunkLoadFailedMessage(imageJob.error)
+            ? <button type="button" className="notion-button slides-wizard-reset" onClick={reloadPage}>{t("Reload page")}</button>
+            : <button type="button" className="notion-button slides-wizard-reset" onClick={() => void resumeSlideImageJob(donePageId)}>{t("Resume")}</button>
         )}
         <button type="button" data-autofocus={canOpen ? undefined : true} className="notion-button" onClick={() => closeSlidesWizard()}>{t("Close")}</button>
         {canOpen && <OpenButton id={ready.job.page.id} label={t("Open slides")} onOpen={openPage} />}

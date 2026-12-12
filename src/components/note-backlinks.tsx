@@ -5,7 +5,7 @@ import { useEffect, useId, useState, type MouseEvent } from "react";
 import { useT } from "@/components/i18n-provider";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
-import { NOTE_CHAT_SAVED_EVENT } from "@/components/page-assistant";
+import { NOTE_CHAT_SAVED_EVENT } from "@/lib/page-assistant-events";
 import { BACKLINKS_STALE_EVENT, parseNoteBacklinks, type NoteBacklinks } from "@/lib/note-backlinks";
 import { PAGES_TRASHED_EVENT } from "@/lib/proposal-sync";
 

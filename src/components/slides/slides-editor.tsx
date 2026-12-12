@@ -11,6 +11,7 @@ import type { CanvasEditorProps } from "@/components/canvas-editors";
 import { FloatingEmojiPopover, floatingPositionFor, usePickerBackToClose, type FloatingPosition } from "@/components/emoji-picker";
 import { GuestLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
 import { useT } from "@/components/i18n-provider";
+import { chunkLoadErrorMessage, isChunkLoadFailedMessage, reloadPage } from "@/lib/chunk-load-error";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { ChatImagesDialog, GenerateImageDialog, ReportImageDialog } from "@/components/slides/slide-dialogs";
@@ -1023,7 +1024,8 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
     }
     catch (caught) {
       if (exportEpoch !== getNativeExportEpoch()) return;
-      setNotice(caught instanceof Error && caught.message ? caught.message : t("Could not export the slides."));
+      // エラー自身の文は出さない。書き出しのコードをダウンロードできなかったときは再読み込みを勧める。
+      setNotice(chunkLoadErrorMessage(caught, t("Could not export the slides.")));
     }
     finally { exportingRef.current = false; setExporting(null); }
   };
@@ -1276,7 +1278,9 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
     <div ref={root} className={`slides-editor${phone ? " is-phone" : ""}${embedded ? " is-embedded" : ""}`} onKeyDown={onKeyDown} data-theme-mode={theme.mode}>
       {toolbar}
       {textCommands && <TextFormatBar commands={textCommands} tick={formatTick} theme={theme} />}
-      {notice && <div className="slides-notice" role="alert">{localizeSystemText(notice, t)}<button type="button" className="notion-button" onClick={() => setNotice("")}>{t("Close")}</button></div>}
+      {notice && <div className="slides-notice" role="alert">{localizeSystemText(notice, t)}<button type="button" className="notion-button" onClick={() => setNotice("")}>{t("Close")}</button>
+        {/* コードのダウンロードに失敗したとき（書き出し・ホワイトボードの刷新）は、同じ操作をやり直しても読めないので再読み込みを出す。 */}
+        {isChunkLoadFailedMessage(notice) && <button type="button" className="notion-button notion-button-primary" onClick={reloadPage}>{t("Reload page")}</button>}</div>}
       {imageJob?.status === "working" ? (
         <div className="slides-image-banner" role="status" aria-live="polite">
           <LoaderCircle size={15} className="shrink-0 animate-spin" aria-hidden="true" />
@@ -1306,7 +1310,10 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
             {imageJob?.error && <span className="slides-image-banner-error" role="alert">{localizeSystemText(imageJob.error, t)}</span>}
           </div>
           <div className="slides-image-banner-actions">
-            <button type="button" className="notion-button notion-button-primary" onClick={() => void resumeSlideImageJob(pageId)}>{t("Resume")}</button>
+            {/* 配図のコードをダウンロードできなかったときは、再開しても読めない。代わりに再読み込みを出す。 */}
+            {isChunkLoadFailedMessage(imageJob?.error)
+              ? <button type="button" className="notion-button notion-button-primary" onClick={reloadPage}>{t("Reload page")}</button>
+              : <button type="button" className="notion-button notion-button-primary" onClick={() => void resumeSlideImageJob(pageId)}>{t("Resume")}</button>}
             <button type="button" className="notion-button" onClick={() => { commit((latest) => clearPendingSlideImages(latest)); dismissSlideImageJob(pageId); }}>{t("Dismiss")}</button>
           </div>
         </div>

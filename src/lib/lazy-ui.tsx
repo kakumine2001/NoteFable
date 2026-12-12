@@ -10,22 +10,43 @@ import {
   useRef,
   useState,
   type ComponentType,
+  type RefObject,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { useT } from "@/components/i18n-provider";
+import { reloadPage } from "@/lib/chunk-load-error";
 import { isDataSaverConnection } from "@/lib/idle-preload";
+import { keepDraftsForReload } from "@/lib/pending-draft";
 import { useBackToClose } from "@/lib/use-back-to-close";
 
 // 遅延読み込みダイアログで、読み込み中インジケーターを出すまでの猶予（速い読み込みでは何も出さない）。
 export const LAZY_UI_INDICATOR_DELAY_MS = 150;
 
-export type LazyUiKind = "dialog" | "inline";
+export type LazyUiKind = "dialog" | "inline" | "frame";
 
-export type LazyUiOptions = {
+export type LazyUiFallbackMode = "loading" | "error";
+
+export type LazyUiOptions<P extends object = object> = {
   /** 読み込み中表示を出すまでの待ち時間（既定 150ms）。 */
   delayMs?: number;
-  /** "dialog" は <dialog> の中央表示（背景・Esc・戻る・フォーカス復帰付き）。"inline" は本文領域内。 */
+  /**
+   * "dialog" は <dialog> の中央表示（背景・Esc・戻る・フォーカス復帰付き）。"inline" は本文領域内。
+   * "frame" は呼び出し側の枠（サイドパネル・スマホのシートなど）の中に renderFallback で描く。閉じる・戻る・Esc・フォーカスは呼び出し側が持つ。
+   */
   kind?: LazyUiKind;
+  /**
+   * "dialog" の仮表示（読み込み中・失敗）を document.body に出す。本体が自分で body へ portal するダイアログ用で、
+   * 仮表示も本体と同じ場所に置く（幅によって隠れるサイドバーや入力欄の中に置くと、親が隠れたときに一緒に見えなくなる）。
+   */
+  portal?: boolean;
+  /**
+   * キーボードで開いてすぐ打ち込む "dialog"（検索）用。未読み込みで開いたら、すぐ元の入力欄からフォーカスを外し（打った文字が下書きやタイトルに入らない）、
+   * 読み込み中・失敗の仮表示では「閉じる」ではなく小窓そのものにフォーカスを置く（打ち続けた Space・Enter で閉じない）。閉じたらフォーカスは元へ戻す。
+   */
+  captureFocus?: boolean;
+  /** kind "frame" の仮表示（読み込み中・失敗）。本体に渡すのと同じ props を受け取る。null を返せば何も出さない（閉じている間など）。 */
+  renderFallback?: (mode: LazyUiFallbackMode, props: P) => ReactNode;
 };
 
 export type LazyUiControlProps = {
@@ -102,9 +123,11 @@ type Phase<P extends object> =
 function LazyDialogFallback({
   mode,
   onDismiss,
+  focusDialog = false,
 }: {
   mode: "loading" | "error";
   onDismiss?: () => void;
+  focusDialog?: boolean;
 }) {
   const t = useT();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -116,19 +139,28 @@ function LazyDialogFallback({
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (!dialog.open && typeof dialog.showModal === "function") dialog.showModal();
+    // showModal は最初のボタン（閉じる）にフォーカスを置くので、同じコミットのうちに小窓そのものへ移す（captureFocus）。
+    if (focusDialog) dialog.focus({ preventScroll: true });
     return () => {
       if (dialog.open && typeof dialog.close === "function") dialog.close();
     };
-  }, []);
+    // focusDialog は 1 つのラッパーの中で変わらない（createLazyUi の options から決まる）ので、開くのはマウント時の 1 回だけ。
+  }, [focusDialog]);
 
   useEffect(() => {
+    if (mode === "error") keepDraftsForReload();
+    if (focusDialog) {
+      // Tab で移った「閉じる」は失敗表示への切り替えで外れるので、あらためて小窓へ戻す。
+      dialogRef.current?.focus({ preventScroll: true });
+      return;
+    }
     if (mode === "error") {
       // 最初のフォーカスは一番安全な「閉じる」に置く。再読み込みはオフラインだとアプリごと失い、入力途中の内容も消えるため、Enter 一つでは起こさない。
       (closeRef.current ?? reloadRef.current ?? dialogRef.current)?.focus({ preventScroll: true });
     } else {
       (closeRef.current ?? dialogRef.current)?.focus({ preventScroll: true });
     }
-  }, [mode]);
+  }, [mode, focusDialog]);
 
   return (
     <dialog
@@ -151,48 +183,107 @@ function LazyDialogFallback({
         }
       }}
     >
-      {mode === "loading" ? (
-        <div className="lazy-dialog-loading-row">
-          <p role="status" className="lazy-dialog-status">
-            <LoaderCircle size={17} className="shrink-0 animate-spin" aria-hidden="true" />
-            <span>{t("Loading…")}</span>
-          </p>
-          {onDismiss && (
-            <button
-              ref={closeRef}
-              type="button"
-              className="notion-icon-button grid shrink-0"
-              aria-label={t("Close")}
-              title={t("Close")}
-              onClick={onDismiss}
-            >
-              <X size={16} />
-            </button>
-          )}
-        </div>
-      ) : (
-        <>
-          <h2 id={titleId}>{t("Something went wrong")}</h2>
-          <p role="alert">{t("Check your connection, then reload the page.")}</p>
-          <div className="app-error-actions">
-            {onDismiss && (
-              <button ref={closeRef} type="button" className="notion-button" onClick={onDismiss}>
-                {t("Close")}
-              </button>
-            )}
-            {/* 取り直しはページを読み直さないと効かない（createLazyModule の説明）。効かない「もう一度試す」は置かない。 */}
-            <button ref={reloadRef} type="button" className="notion-button notion-button-primary" onClick={() => window.location.reload()}>
-              {t("Reload page")}
-            </button>
-          </div>
-        </>
-      )}
+      <LazyFallbackContent mode={mode} onDismiss={onDismiss} titleId={titleId} closeRef={closeRef} reloadRef={reloadRef} />
     </dialog>
+  );
+}
+
+// 読み込み中（状態の表示と閉じる）・失敗（ページを再読み込みと閉じる）の中身。中央のダイアログと呼び出し側の枠で共通。
+function LazyFallbackContent({
+  mode,
+  onDismiss,
+  titleId,
+  closeRef,
+  reloadRef,
+}: {
+  mode: LazyUiFallbackMode;
+  onDismiss?: () => void;
+  titleId: string;
+  closeRef: RefObject<HTMLButtonElement | null>;
+  reloadRef: RefObject<HTMLButtonElement | null>;
+}) {
+  const t = useT();
+  if (mode === "loading") {
+    return (
+      <div className="lazy-dialog-loading-row">
+        <p role="status" className="lazy-dialog-status">
+          <LoaderCircle size={17} className="shrink-0 animate-spin" aria-hidden="true" />
+          <span>{t("Loading…")}</span>
+        </p>
+        {onDismiss && (
+          <button
+            ref={closeRef}
+            type="button"
+            className="notion-icon-button grid shrink-0"
+            aria-label={t("Close")}
+            title={t("Close")}
+            onClick={onDismiss}
+          >
+            <X size={16} />
+          </button>
+        )}
+      </div>
+    );
+  }
+  return (
+    <>
+      <h2 id={titleId}>{t("Something went wrong")}</h2>
+      <p role="alert">{t("Check your connection, then reload the page.")}</p>
+      <div className="app-error-actions">
+        {onDismiss && (
+          <button ref={closeRef} type="button" className="notion-button" onClick={onDismiss}>
+            {t("Close")}
+          </button>
+        )}
+        {/* 取り直しはページを読み直さないと効かない（createLazyModule の説明）。効かない「もう一度試す」は置かない。 */}
+        <button ref={reloadRef} type="button" className="notion-button notion-button-primary" onClick={reloadPage}>
+          {t("Reload page")}
+        </button>
+      </div>
+    </>
+  );
+}
+
+// kind "frame" の呼び出し側が、自分の枠（サイドパネル・シート）の中に置く共通の仮表示。文言とボタンは中央のダイアログと同じ。
+// autoFocus のときは閉じるボタン（失敗時も一番安全な「閉じる」）へフォーカスを置く。スマホのシートなど、開いただけでフォーカスを動かさない枠では false にする。
+export function LazyFrameFallback({
+  mode,
+  onDismiss,
+  autoFocus = true,
+}: {
+  mode: LazyUiFallbackMode;
+  onDismiss?: () => void;
+  autoFocus?: boolean;
+}) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const reloadRef = useRef<HTMLButtonElement>(null);
+  const titleId = useId();
+
+  useEffect(() => {
+    if (mode === "error") keepDraftsForReload();
+    if (!autoFocus) return;
+    (closeRef.current ?? reloadRef.current)?.focus({ preventScroll: true });
+  }, [mode, autoFocus]);
+
+  return (
+    <div
+      translate="no"
+      className={mode === "loading" ? "lazy-frame-fallback is-loading" : "lazy-frame-fallback is-error"}
+      role={mode === "error" ? "group" : undefined}
+      aria-busy={mode === "loading" ? true : undefined}
+      aria-labelledby={mode === "error" ? titleId : undefined}
+    >
+      <LazyFallbackContent mode={mode} onDismiss={onDismiss} titleId={titleId} closeRef={closeRef} reloadRef={reloadRef} />
+    </div>
   );
 }
 
 function LazyInlineFallback({ mode }: { mode: "loading" | "error" }) {
   const t = useT();
+  // 再読み込みを勧めたので、ブラウザの再読み込みでも入力欄の本文を預ける（pending-draft.ts）。
+  useEffect(() => {
+    if (mode === "error") keepDraftsForReload();
+  }, [mode]);
 
   if (mode === "loading") {
     return (
@@ -208,7 +299,7 @@ function LazyInlineFallback({ mode }: { mode: "loading" | "error" }) {
     <div className="notes-column pt-12">
       <div className="notion-error flex flex-wrap items-center gap-2" role="alert">
         <span className="min-w-0 flex-1">{t("Check your connection, then reload the page.")}</span>
-        <button type="button" className="notion-button notion-button-primary" onClick={() => window.location.reload()}>
+        <button type="button" className="notion-button notion-button-primary" onClick={reloadPage}>
           {t("Reload page")}
         </button>
       </div>
@@ -220,20 +311,21 @@ function LazyInlineFallback({ mode }: { mode: "loading" | "error" }) {
 // ・読み込み済みなら初回コミットで本体をそのまま同期描画する（仮枠・遅延・二重履歴なし）。
 // ・未読み込み時は 150ms 何も出さず、超えたら中央の軽量インジケーターを出す。
 // ・失敗したら、その場で「ページを再読み込み」と閉じるを出す（同じページの中では取り直せないため。createLazyModule の説明）。
+// ・kind "frame" は仮表示を呼び出し側の枠に任せる（履歴・フォーカスには触れない）。
 // ・サーバー描画（SSR）では常に何も描かない。
 export function createLazyUi<P extends object, M>(
   source: LazyModule<M>,
   pick: (mod: M) => ComponentType<P>,
-  options?: LazyUiOptions,
+  options?: LazyUiOptions<P>,
 ): LazyUiComponent<P>;
 export function createLazyUi<P extends object>(
   loader: () => Promise<{ default: ComponentType<P> } | ComponentType<P>>,
-  options?: LazyUiOptions,
+  options?: LazyUiOptions<P>,
 ): LazyUiComponent<P>;
 export function createLazyUi<P extends object, M = { default: ComponentType<P> } | ComponentType<P>>(
   sourceOrLoader: LazyModule<M> | (() => Promise<M>),
-  pickOrOptions?: ((mod: M) => ComponentType<P>) | LazyUiOptions,
-  maybeOptions?: LazyUiOptions,
+  pickOrOptions?: ((mod: M) => ComponentType<P>) | LazyUiOptions<P>,
+  maybeOptions?: LazyUiOptions<P>,
 ): LazyUiComponent<P> {
   const source: LazyModule<M> = typeof sourceOrLoader === "function"
     ? createLazyModule(sourceOrLoader)
@@ -241,9 +333,13 @@ export function createLazyUi<P extends object, M = { default: ComponentType<P> }
   const pick: (mod: M) => ComponentType<P> = typeof pickOrOptions === "function"
     ? pickOrOptions
     : (mod: M) => (typeof mod === "function" ? (mod as unknown as ComponentType<P>) : (mod as { default: ComponentType<P> }).default);
-  const options: LazyUiOptions = typeof pickOrOptions === "function" ? (maybeOptions ?? {}) : (pickOrOptions ?? {});
+  const options: LazyUiOptions<P> = typeof pickOrOptions === "function" ? (maybeOptions ?? {}) : (pickOrOptions ?? {});
   const delayMs = options.delayMs ?? LAZY_UI_INDICATOR_DELAY_MS;
   const isDialog = (options.kind ?? "dialog") === "dialog";
+  const portalFallback = isDialog && options.portal === true;
+  const captureFocus = isDialog && options.captureFocus === true;
+  const isFrame = options.kind === "frame";
+  const renderFallback = options.renderFallback;
 
   function readCached(): ComponentType<P> | null {
     const mod = source.peek();
@@ -294,6 +390,11 @@ export function createLazyUi<P extends object, M = { default: ComponentType<P> }
       const active = document.activeElement;
       if (active instanceof HTMLElement && active !== document.body) {
         openerRef.current = active;
+        if (captureFocus) {
+          active.blur();
+          // 自分でフォーカスを外したので、仮表示を出す前に本体へ替わったときも、閉じたら元へ戻す。
+          shownFallbackRef.current = true;
+        }
       }
       return () => {
         const opener = openerRef.current;
@@ -355,16 +456,22 @@ export function createLazyUi<P extends object, M = { default: ComponentType<P> }
     if (readyComponent) return createElement(readyComponent, componentProps);
     if (phase.kind === "waiting") return null;
 
+    if (isFrame) {
+      return renderFallback ? renderFallback(phase.kind === "error" ? "error" : "loading", componentProps) : null;
+    }
+
     if (!isDialog) {
       return <LazyInlineFallback mode={phase.kind === "error" ? "error" : "loading"} />;
     }
 
-    return (
+    const fallback = (
       <LazyDialogFallback
         mode={phase.kind === "error" ? "error" : "loading"}
         onDismiss={hasDismiss ? () => { handleDismiss(); } : undefined}
+        focusDialog={captureFocus}
       />
     );
+    return portalFallback ? createPortal(fallback, document.body) : fallback;
   }
 
   const wrapped = LazyUi as LazyUiComponent<P>;

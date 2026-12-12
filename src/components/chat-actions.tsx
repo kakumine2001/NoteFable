@@ -1,12 +1,13 @@
 "use client";
 
 import { Check, FolderInput, Pencil, Pin, PinOff, Settings2, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChatProjectSettings } from "@/components/chat-project-settings";
 import { invalidateCachedProjectDetail, patchCachedProjectDetail } from "@/lib/dialog-cache";
 import { ProjectBadge } from "@/components/project-badge";
 import { ProjectEditorDialog, type ProjectEditorPayload } from "@/components/project-editor-dialog";
 import { useBackToClose } from "@/lib/use-back-to-close";
+import { keepsKeyboardDown } from "@/lib/use-dialog-focus-return";
 import type { ChatProjectSummary, Session } from "@/types/chat";
 import { useT } from "@/components/i18n-provider";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
@@ -51,6 +52,10 @@ export function ChatActions({ action, projects, onClose, onAction, onUpdate, onD
   const [creating, setCreating] = useState(false);
   const locked = useRef(false);
   const mounted = useRef(true);
+  // メニューを開いた時点のフォーカス先（ふつうは行の「…」ボタン。iPhone ではボタンを押してもフォーカスが移らず、入力欄のままのことがある）。
+  // 読み込み中の小窓から交代するとき、その小窓が閉じてフォーカスが戻った後に記録する。
+  const opener = useRef<Element | null>(null);
+  useLayoutEffect(() => { opener.current = document.activeElement; }, []);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   async function run(work: () => Promise<unknown>) {
     if (locked.current) return;
@@ -61,8 +66,14 @@ export function ChatActions({ action, projects, onClose, onAction, onUpdate, onD
   }
   const cancel = <button type="button" disabled={busy} className="notion-button" onClick={onClose}>{t("Cancel")}</button>;
   const feedback = error && <p role="alert" className="mt-2 text-sm text-[#b91c1c]">{localizeSystemText(error, t)}</p>;
-  const menuItem = (label: string, icon: ReactNode, click: () => void, danger = false) => <button type="button" role="menuitem" disabled={busy}
-    className={`chat-menu-item${danger ? " is-danger" : ""}`} onClick={click}>{icon}{label}</button>;
+  // メニューの行から次の画面（ダイアログ・名前の変更）を開く。メニューはこのあと消えるので、先にメニューの <dialog> を閉じて
+  // ブラウザーに「…」ボタンへフォーカスを戻させてから開く（WAI-ARIA のメニューボタンの順）。次のダイアログはそこを戻り先として覚える。
+  // ただし指で使う端末で開く前のフォーカスが入力欄だったときは閉じない（そこへ戻ると画面キーボードが出る。これまでどおり body に落とす）。
+  const menuItem = (label: string, icon: ReactNode, next: ChatAction, danger = false) => <button type="button" role="menuitem" disabled={busy}
+    className={`chat-menu-item${danger ? " is-danger" : ""}`} onClick={event => {
+      if (!keepsKeyboardDown(opener.current)) event.currentTarget.closest("dialog")?.close();
+      onAction(next);
+    }}>{icon}{label}</button>;
   function keyboard(event: React.KeyboardEvent) {
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
@@ -78,10 +89,10 @@ export function ChatActions({ action, projects, onClose, onAction, onUpdate, onD
         <button type="button" role="menuitem" disabled={busy} className="chat-menu-item" onClick={() => void run(() => onUpdate(session.id, { pinned: !session.pinned }))}>
           {session.pinned ? <PinOff size={16} /> : <Pin size={16} />}{session.pinned ? t("Unpin") : t("Pin")}
         </button>
-        {menuItem(t("Rename"), <Pencil size={16} />, () => onAction({ kind: "rename", session }))}
-        {menuItem(t("Move to project"), <FolderInput size={16} />, () => onAction({ kind: "move", session }))}
+        {menuItem(t("Rename"), <Pencil size={16} />, { kind: "rename", session })}
+        {menuItem(t("Move to project"), <FolderInput size={16} />, { kind: "move", session })}
         <hr className="chat-menu-divider" />
-        {menuItem(t("Delete"), <Trash2 size={16} />, () => onAction({ kind: "delete", session }), true)}
+        {menuItem(t("Delete"), <Trash2 size={16} />, { kind: "delete", session }, true)}
       </div>{error && <p role="alert" className="chat-menu-error">{localizeSystemText(error, t)}</p>}
     </Dialog>;
   }
@@ -95,10 +106,10 @@ export function ChatActions({ action, projects, onClose, onAction, onUpdate, onD
         )}>
           {pinned ? <PinOff size={16} /> : <Pin size={16} />}{pinned ? t("Unpin") : t("Pin")}
         </button>
-        {menuItem(t("Edit project"), <Pencil size={16} />, () => onAction({ kind: "editProject", project: proj }))}
-        {menuItem(t("Project settings"), <Settings2 size={16} />, () => onAction({ kind: "projectSettings", project: proj }))}
+        {menuItem(t("Edit project"), <Pencil size={16} />, { kind: "editProject", project: proj })}
+        {menuItem(t("Project settings"), <Settings2 size={16} />, { kind: "projectSettings", project: proj })}
         <hr className="chat-menu-divider" />
-        {menuItem(t("Delete project"), <Trash2 size={16} />, () => onAction({ kind: "deleteProject", project: proj }), true)}
+        {menuItem(t("Delete project"), <Trash2 size={16} />, { kind: "deleteProject", project: proj }, true)}
       </div>
       {error && <p role="alert" className="chat-menu-error">{localizeSystemText(error, t)}</p>}
     </Dialog>;

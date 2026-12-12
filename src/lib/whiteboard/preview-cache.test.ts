@@ -500,6 +500,22 @@ describe("identity isolation", () => {
     expect(peekWhiteboardPreview("b1")).toMatchObject({ status: "ready", title: "New account board", version: 1 });
   });
 
+  it("keeps the board and dialog caches when iOS repeats its current scope on a page switch", async () => {
+    const browser = installBrowser();
+    let scope = "account-1";
+    Object.assign(window, { NoteFableNative: { cacheScope: () => scope } });
+    browser.reply("b1", { body: board("b1", 1) });
+    await revalidateWhiteboardPreview("b1");
+    setCachedWorkspacePages([{ id: "b1", kind: "whiteboard", title: "Board", icon: null }]);
+    browser.fire(NATIVE_CACHE_SCOPE_EVENT);
+    expect(peekWhiteboardPreview("b1").status).toBe("ready");
+    expect(getCachedWorkspacePages()).toHaveLength(1);
+    scope = "account-2";
+    browser.fire(NATIVE_CACHE_SCOPE_EVENT);
+    expect(peekWhiteboardPreview("b1").status).toBe("loading");
+    expect(getCachedWorkspacePages()).toBeNull();
+  });
+
   it("clears the shared dialog workspace-pages cache on native cache-scope change", async () => {
     const browser = installBrowser();
     browser.reply("b1", { body: board("b1", 1) });

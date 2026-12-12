@@ -1,9 +1,9 @@
-import { Component, type ComponentType, type ReactNode } from "react";
+import { Component, createElement, type ComponentType, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { useBackToClose } from "@/lib/use-back-to-close";
-import { createLazyModule, createLazyUi, LAZY_UI_INDICATOR_DELAY_MS } from "./lazy-ui";
+import { createLazyModule, createLazyUi, LAZY_UI_INDICATOR_DELAY_MS, LazyFrameFallback } from "./lazy-ui";
 
 vi.mock("@/components/i18n-provider", () => ({
   useT: () => (key: string) => key,
@@ -527,6 +527,58 @@ describe("lazy-ui client state machine", () => {
     await mounted.unmount();
   });
 
+  it("portal: shows the dialog loading and failure states in document.body instead of where the component sits, and still dismisses and keeps one history entry", async () => {
+    const d = deferred<{ default: ComponentType }>();
+    const Lazy = createLazyUi(() => d.promise, { portal: true });
+    const onDismiss = vi.fn();
+
+    const mounted = await mount(<Lazy onLazyDismiss={onDismiss} />);
+    expect(pushCount).toBe(1);
+    await act(async () => { vi.advanceTimersByTime(LAZY_UI_INDICATOR_DELAY_MS); });
+    const loading = doc.body.querySelector(".lazy-dialog-loading");
+    expect(loading).not.toBeNull();
+    // 置いた場所（container）の中ではなく、body の直下に出る。
+    expect(mounted.container.querySelector("dialog")).toBeNull();
+    expect(loading!.parentNode).toBe(doc.body);
+
+    // 閉じるボタンは portal の中でも効く。
+    await act(async () => {
+      Array.from(loading!.querySelectorAll("button")).find((b) => b.getAttribute("aria-label") === "Close")!.click();
+    });
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    await mounted.unmount();
+    expect(doc.body.querySelector("dialog")).toBeNull();
+    await act(async () => { vi.runAllTimers(); });
+    expect(historyIndex).toBe(0);
+
+    // 失敗の表示も body に出す。
+    const Failing = createLazyUi(() => Promise.reject(new Error("ChunkLoadError")), { portal: true });
+    const failed = await mount(<Failing onLazyDismiss={onDismiss} />);
+    await act(async () => { await Promise.resolve(); });
+    const error = doc.body.querySelector(".lazy-dialog-error");
+    expect(error?.parentNode).toBe(doc.body);
+    expect(failed.container.querySelector("dialog")).toBeNull();
+    expect(Array.from(error!.querySelectorAll("button")).map((b) => b.textContent)).toEqual(["Close", "Reload page"]);
+    await failed.unmount();
+
+    // 読み込み済みなら portal の指定に関係なく、本体をそのまま置いた場所に描く（本体が自分で portal する）。
+    const Ready = createLazyUi(() => Promise.resolve({ default: () => <section data-ready="1">Ready</section> }), { portal: true });
+    await Ready.preload();
+    const readyMount = await mount(<Ready onLazyDismiss={onDismiss} />);
+    expect(readyMount.container.querySelector("[data-ready]")).not.toBeNull();
+    await readyMount.unmount();
+  });
+
+  it("portal is ignored for inline mode", async () => {
+    const d = deferred<{ default: ComponentType }>();
+    const Lazy = createLazyUi(() => d.promise, { kind: "inline", portal: true });
+    const mounted = await mount(<Lazy />);
+    await act(async () => { vi.advanceTimersByTime(LAZY_UI_INDICATOR_DELAY_MS); });
+    expect(mounted.container.querySelector('[role="status"]')?.textContent).toContain("Loading…");
+    expect(pushCount).toBe(0);
+    await mounted.unmount();
+  });
+
   it("shows the inline failure with Reload page and no Try again, and leaves focus where it was", async () => {
     const loader = vi.fn(() => Promise.reject(new Error("inline chunk failed")));
     const Lazy = createLazyUi(loader, { kind: "inline" });
@@ -543,5 +595,75 @@ describe("lazy-ui client state machine", () => {
     Array.from(mounted.container.querySelectorAll("button")).find((b) => b.textContent === "Reload page")!.click();
     expect(reloadMock).toHaveBeenCalledTimes(1);
     await mounted.unmount();
+  });
+  it("frame mode lets the caller draw the loading and failure states in its own frame, with the same props and no history or focus changes", async () => {
+    const d = deferred<{ default: ComponentType<{ open: boolean; label: string }> }>();
+    const renderFallback = vi.fn((mode: "loading" | "error", props: { open: boolean; label: string }) => (
+      props.open ? <aside data-mode={mode}>{props.label}</aside> : null
+    ));
+    const Lazy = createLazyUi(() => d.promise, { kind: "frame", renderFallback });
+    const onDismiss = vi.fn();
+
+    const opener = doc.createElement("button");
+    doc.body.appendChild(opener);
+    opener.focus();
+
+    const mounted = await mount(<Lazy open label="Panel" onLazyDismiss={onDismiss} />);
+    expect(mounted.container.innerHTML).toBe("");
+    await act(async () => { vi.advanceTimersByTime(LAZY_UI_INDICATOR_DELAY_MS); });
+    expect(mounted.container.querySelector("aside")?.getAttribute("data-mode")).toBe("loading");
+    expect(mounted.container.textContent).toBe("Panel");
+    expect(renderFallback).toHaveBeenLastCalledWith("loading", { open: true, label: "Panel" });
+    expect(mounted.container.querySelector("dialog")).toBeNull();
+    expect(pushCount).toBe(0);
+    expect(doc.activeElement).toBe(opener);
+
+    // 閉じている間は呼び出し側が何も描かない。読み込みは続く。
+    await mounted.rerender(<Lazy open={false} label="Panel" onLazyDismiss={onDismiss} />);
+    expect(mounted.container.innerHTML).toBe("");
+
+    await act(async () => {
+      d.resolve({ default: ({ open, label }) => (open ? <section>Loaded {label}</section> : null) });
+      await Promise.resolve();
+    });
+    expect(mounted.container.innerHTML).toBe("");
+    await mounted.rerender(<Lazy open label="Panel" onLazyDismiss={onDismiss} />);
+    expect(mounted.container.textContent).toBe("Loaded Panel");
+    expect(pushCount).toBe(0);
+    expect(onDismiss).not.toHaveBeenCalled();
+    await mounted.unmount();
+
+    const failing = createLazyUi<{ open: boolean }>(() => Promise.reject(new Error("frame chunk failed")), {
+      kind: "frame",
+      renderFallback: (mode) => <aside data-mode={mode} />,
+    });
+    const failed = await mount(createElement(failing, { open: true }));
+    await act(async () => { await Promise.resolve(); });
+    expect(failed.container.querySelector("aside")?.getAttribute("data-mode")).toBe("error");
+    expect(pushCount).toBe(0);
+    await failed.unmount();
+  });
+
+  it("LazyFrameFallback shows the shared loading and failure content and focuses Close only when asked", async () => {
+    const onDismiss = vi.fn();
+    activeEl = doc.body as unknown as HTMLElement;
+    const loading = await mount(<LazyFrameFallback mode="loading" onDismiss={onDismiss} />);
+    expect(loading.container.querySelector('[role="status"]')?.textContent).toContain("Loading…");
+    expect((doc.activeElement as HTMLElement).getAttribute("aria-label")).toBe("Close");
+    await act(async () => { (doc.activeElement as HTMLElement).click(); });
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    await loading.unmount();
+
+    activeEl = doc.body as unknown as HTMLElement;
+    const failed = await mount(<LazyFrameFallback mode="error" onDismiss={onDismiss} autoFocus={false} />);
+    expect(failed.container.querySelector("h2")?.textContent).toBe("Something went wrong");
+    expect(failed.container.querySelector('[role="alert"]')?.textContent).toBe("Check your connection, then reload the page.");
+    expect(Array.from(failed.container.querySelectorAll("button")).map((b) => b.textContent)).toEqual(["Close", "Reload page"]);
+    expect(doc.activeElement).toBe(doc.body);
+    Array.from(failed.container.querySelectorAll("button")).find((b) => b.textContent === "Reload page")!.click();
+    expect(reloadMock).toHaveBeenCalledTimes(1);
+    await failed.rerender(<LazyFrameFallback mode="error" onDismiss={onDismiss} />);
+    expect(doc.activeElement?.textContent).toBe("Close");
+    await failed.unmount();
   });
 });

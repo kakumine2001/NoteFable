@@ -188,4 +188,30 @@ describe("slides-image-jobs on-use loader", () => {
     expect(client.isSlideImageJobWorkingOnUse(PAGE_ID)).toBe(true);
     expect(client.isAnySlideImageJobWorkingOnUse()).toBe(true);
   });
+
+  it("asks to reload the page when the image job code fails to download, on start and on Resume", async () => {
+    const client = await import("./slides-image-jobs-client");
+    // Turbopack の実行時がチャンクをダウンロードできなかったときと同じ形の Error。実行時は失敗を覚えたままにするので、やり直しても同じ。
+    const loader = vi.fn(() => Promise.reject(Object.assign(new Error("Failed to load chunk /_next/static/chunks/jobs.js"), { name: "ChunkLoadError" })));
+    client.setSlideImageJobsLoaderForTests(loader);
+    try {
+      client.startSlideImageJobOnUse(PAGE_ID, TASKS);
+      await vi.waitFor(() => {
+        expect(client.getSlideImageJobOnUse(PAGE_ID)?.status).toBe("error");
+      });
+      expect(client.getSlideImageJobOnUse(PAGE_ID)).toMatchObject({
+        status: "error",
+        remaining: 2,
+        error: "Check your connection, then reload the page.",
+      });
+      await client.resumeSlideImageJobOnUse(PAGE_ID);
+      expect(loader).toHaveBeenCalledTimes(2);
+      expect(client.getSlideImageJobOnUse(PAGE_ID)).toMatchObject({
+        status: "error",
+        error: "Check your connection, then reload the page.",
+      });
+    } finally {
+      client.setSlideImageJobsLoaderForTests();
+    }
+  });
 });

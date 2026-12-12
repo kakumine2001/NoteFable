@@ -4,7 +4,8 @@ import Image from "next/image";
 import { Download, ImagePlus } from "lucide-react";
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { SentFileCard } from "@/components/file-attachment";
-import { ImageViewer, type ViewerImage } from "@/components/image-viewer";
+import type { ViewerImage } from "@/components/image-viewer";
+import { IMAGE_VIEWER_INTENT_HANDLERS, LazyImageViewer, preloadImageViewerWhenIdle } from "@/lib/lazy-dialogs";
 import { AnswerActions, ReportAnswerButton, isSavedMessageId } from "@/components/answer-actions";
 import { UserMessageEditor, UserTurnActions, VersionNav, type TurnActions } from "@/components/turn-actions";
 import { AssistantMarkdown } from "@/components/assistant-markdown";
@@ -232,6 +233,11 @@ export const ChatMessage = memo(function ChatMessage({
       : [];
   const assistantFiles =
     message.role === "ASSISTANT" ? (message.attachments ?? []) : [];
+  // 拡大表示を開ける画像が出たら、手が空いたときに拡大表示を先読みしておく（ページの中で 1 回だけ）。
+  const hasViewerImages = hasGeneratedImages || userImages.length > 0;
+  useEffect(() => {
+    if (hasViewerImages) preloadImageViewerWhenIdle();
+  }, [hasViewerImages]);
   const userImageLayoutClass =
     userImages.length === 1
       ? "is-single"
@@ -271,6 +277,7 @@ export const ChatMessage = memo(function ChatMessage({
                       type="button"
                       className="generated-image-trigger"
                       aria-label={t("Open image")}
+                      {...IMAGE_VIEWER_INTENT_HANDLERS}
                       onClick={(event) =>
                         setViewerState({
                           image: {
@@ -338,6 +345,7 @@ export const ChatMessage = memo(function ChatMessage({
                       className={`user-image-thumb-trigger ${userImageLayoutClass}`}
                       aria-label={t("Open image")}
                       title={attachment.filename}
+                      {...IMAGE_VIEWER_INTENT_HANDLERS}
                       onClick={(event) =>
                         setViewerState({
                           image: {
@@ -453,10 +461,11 @@ export const ChatMessage = memo(function ChatMessage({
         )}
       </div>
       {viewerState && (
-        <ImageViewer
+        <LazyImageViewer
           image={viewerState.image}
           returnFocusTo={viewerState.opener}
           onClose={() => setViewerState(null)}
+          onLazyDismiss={() => setViewerState(null)}
         />
       )}
     </article>

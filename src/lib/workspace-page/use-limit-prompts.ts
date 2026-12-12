@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { composeQuotedMessage, splitQuotedMessage } from "@/lib/chat-quote";
 import type { ComposerTextStore } from "@/lib/composer-text-store";
-import { savePendingDraft, takePendingDraft, useKeepDraftOnLeave } from "@/lib/pending-draft";
+import { savePendingDraft, takePendingDraft, takeReloadDraft, useKeepDraftOnLeave, useKeepDraftOnReload } from "@/lib/pending-draft";
 import type { StorageLimitError, UsageKind } from "@/lib/usage-plans";
 
 export function useLimitPrompts({
@@ -34,6 +34,8 @@ export function useLimitPrompts({
   const composerMountedRef = useKeepDraftOnLeave("chat", () => (guestLimitHitRef.current
     ? withComposerQuote(inputRef.current?.value ?? composerText.get()) || rejectedEditRef.current?.text || ""
     : null));
+  // コードのダウンロードに失敗して再読み込みを勧めたあとは、その再読み込みの間だけ本文を預ける（添付は預からない）。
+  useKeepDraftOnReload("chat", () => withComposerQuote(inputRef.current?.value ?? composerText.get()));
 
   // 預ける下書きには、入力欄の上の引用も付ける（本文が空なら何も預けない）。
   function withComposerQuote(text: string) {
@@ -86,13 +88,16 @@ export function usePendingDraftRestore({
   useEffect(() => {
     // 上限の案内からログインして戻ってきたら、送れなかった本文を入力欄へ戻す。
     const pending = takePendingDraft("chat");
-    if (!pending) return;
-    // 戻した本文は、送るか消すまで次にページを離れるときも預け続ける。
-    guestLimitHitRef.current = true;
+    // コードのダウンロードに失敗して勧めた再読み込みのあとなら、そのとき入力欄にあった本文を戻す（同じ URL の再読み込みだけ）。
+    const reloaded = takeReloadDraft("chat");
+    const restored = pending || reloaded;
+    if (!restored) return;
+    // ログインの往復で戻した本文は、送るか消すまで次にページを離れるときも預け続ける（再読み込みで戻した本文は預け続けない）。
+    if (pending) guestLimitHitRef.current = true;
     // 引用を付けた本文なら、引用は入力欄の上へ戻す。
     queueMicrotask(() => {
       if (inputRef.current?.value) return;
-      composerText.set(restoreComposerText(pending));
+      composerText.set(restoreComposerText(restored));
     });
   // inputRef / guestLimitHitRef は呼び出し元の useRef で固定、restoreComposerText は初回復元時の 1 回だけ使うため依存配列に含めない。
   // eslint-disable-next-line react-hooks/exhaustive-deps

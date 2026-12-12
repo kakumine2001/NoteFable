@@ -1,6 +1,7 @@
 "use client";
 
 import { ArrowLeft, Check, ChevronRight, ChevronsUpDown, CircleHelp, CircleUser, CreditCard, ExternalLink, FileText, Info, LoaderCircle, LogOut, PenLine, Scale, Shield, SlidersHorizontal, Trash2, X, type LucideIcon } from "lucide-react";
+import { signOut } from "next-auth/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import "@/components/chat-project-settings.css";
@@ -170,8 +171,9 @@ const isPhone = () => window.matchMedia("(max-width: 639px)").matches;
 // スマホ幅は全画面の 2 段: 最初は入口の一覧（ログイン後はアカウントの行と各欄、ゲストは一般とヘルプ）だけを出し、行を押すとその欄の画面に進む。
 // プロフィール・言語・アイコンは変えたその場で保存する。カスタム指示だけは「保存」を押すまで送らない:
 // 書き換えると下に「未保存の変更」のバーが出て、保存か破棄をするまで閉じない（黙って捨てない）。
-// onSignOut は失敗したときに理由の文を返す（成功したらページが読み直される）。
-export function SettingsDialog({ user, onSignOut, onClose }: { user: AccountUser | null; onSignOut?: () => Promise<string>; onClose: () => void }) {
+// onSignOut は失敗したときに理由の文を返す（成功したらページが読み直される）。受け取る signOutOfAuth は next-auth/react の signOut で、
+// この画面と同じ断片（遅延読み込み）に入れて渡す。「ログアウト」を押せるときは必ず読み込み済みなので、押してから取りに行って失敗することがない。
+export function SettingsDialog({ user, onSignOut, onClose }: { user: AccountUser | null; onSignOut?: (signOutOfAuth: () => Promise<unknown>) => Promise<string>; onClose: () => void }) {
   const { t } = useI18n();
   const { saveError } = useAccount();
   const signedIn = user !== null;
@@ -449,7 +451,7 @@ export function SettingsDialog({ user, onSignOut, onClose }: { user: AccountUser
                 <button type="button" className="settings-row settings-row-button" disabled={accountBusy}
                   onClick={async () => {
                     setSigningOut(true); setSignOutError("");
-                    const failure = (await onSignOut?.()) ?? "";
+                    const failure = (await onSignOut?.(() => signOut())) ?? "";
                     setSigningOut(false); setSignOutError(failure);
                   }}><LogOut size={16} aria-hidden="true" /><span className="settings-row-title">{t("Sign out")}</span></button>
                 {signOutError && <div className="settings-row-note"><p role="alert" className="project-settings-error">{localizeSystemText(signOutError, t)}</p></div>}

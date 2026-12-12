@@ -3,7 +3,6 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AnswerMenu } from "@/components/answer-actions";
 import { ReorderRowButton } from "@/components/reorder-row-button";
 import { pageProjectId, type ReorderRequest } from "@/lib/list-order";
-import { MoveNoteDialog } from "@/components/note-group-dialogs";
 import { ProjectBadge } from "@/components/project-badge";
 import { ProjectEditorDialog, type ProjectEditorPayload } from "@/components/project-editor-dialog";
 import { WorkspaceSwitch, type WorkspaceView } from "@/components/workspace-nav";
@@ -15,7 +14,7 @@ import type { NotePageSummary } from "@/types/notes";
 import "@/components/project-hub.css";
 import { useI18n } from "@/components/i18n-provider";
 import { isDataSaverConnection, isTouchPrimaryDevice, scheduleIdleTask, scheduleStaggeredIdleTasks } from "@/lib/idle-preload";
-import { AI_CREATION_INTENT_HANDLERS, preloadAiCreationDialogs } from "@/lib/lazy-dialogs";
+import { AI_CREATION_INTENT_HANDLERS, LazyMoveNoteDialog, PAGE_DIALOGS_INTENT_HANDLERS, preloadAiCreationDialogs } from "@/lib/lazy-dialogs";
 import { preloadPageEditor } from "@/lib/preload-editor";
 import { greetingFor, recentPages, relativeTime } from "@/lib/notes-home-text";
 import { NoteIcon } from "@/components/note-icon";
@@ -194,7 +193,7 @@ export function NotesHome({ pages, projects, groupError, busy, onOpen, onPrefetc
             {rowInner}
           </ReorderRowButton>
         )}
-        <button type="button" className="notes-home-move" disabled={busy} onClick={() => setMoving(page)} aria-label={t("Move {title} to a project", { title: page.title })} title={t("Move to project")}><FolderInput size={16} /></button>
+        <button type="button" className="notes-home-move" disabled={busy} {...PAGE_DIALOGS_INTENT_HANDLERS} onClick={() => setMoving(page)} aria-label={t("Move {title} to a project", { title: page.title })} title={t("Move to project")}><FolderInput size={16} /></button>
       </div>
       {open && (kids.length ? <ul className="notes-home-sub">{kids.map((child) => item(child, { showKindTag }))}</ul> : <p className="notes-home-empty notes-home-sub">{t("No pages inside")}</p>)}
     </li>;
@@ -552,8 +551,8 @@ export function NotesHome({ pages, projects, groupError, busy, onOpen, onPrefetc
         <p className="notes-home-empty ws-home-empty-card">{t("No matching pages.")}</p>
       )}
 
-      {moving && <MoveNoteDialog page={pages.find((page) => page.id === moving.id) ?? moving} projects={projects} error={groupError}
-        onMove={onMoveNote} onCreateProject={(name) => onCreateProject({ name, description: null, icon: "folder", color: "blue" })} onClose={() => setMoving(null)} pages={pages} onMoveToPage={onMoveToPage} />}
+      {moving && <LazyMoveNoteDialog page={pages.find((page) => page.id === moving.id) ?? moving} projects={projects} error={groupError}
+        onMove={onMoveNote} onCreateProject={(name) => onCreateProject({ name, description: null, icon: "folder", color: "blue" })} onClose={() => setMoving(null)} onLazyDismiss={() => setMoving(null)} pages={pages} onMoveToPage={onMoveToPage} />}
       {creatingProject && (
         <ProjectEditorDialog
           onClose={() => setCreatingProject(false)}
