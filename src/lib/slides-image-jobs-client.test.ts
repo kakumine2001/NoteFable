@@ -78,7 +78,7 @@ describe("slides-image-jobs on-use loader", () => {
     expect(client.isSlideImageJobWorkingOnUse(PAGE_ID)).toBe(true);
     expect(client.isAnySlideImageJobWorkingOnUse()).toBe(true);
 
-    // 初回 import 失敗 → 既存のエラー状態（status: "error", 再読み込みを勧める文言, remaining > 0）に入り、失敗を記憶しない。
+    // 初回 import 失敗 → 既存のエラー状態（status: "error", 同じ文言, remaining > 0）に入り、失敗を記憶しない。
     await vi.waitFor(() => {
       expect(client.getSlideImageJobOnUse(PAGE_ID)?.status).toBe("error");
     });
@@ -89,8 +89,7 @@ describe("slides-image-jobs on-use loader", () => {
       total: 2,
       completed: 0,
       remaining: 2,
-      // 実行時は失敗したチャンクを覚えたままにするので、やり直しではなく再読み込みを勧める。
-      error: "Check your connection, then reload the page.",
+      error: "Could not create the image. Try again.",
     });
     expect(client.isSlideImageJobWorkingOnUse(PAGE_ID)).toBe(false);
     expect(startMock).not.toHaveBeenCalled();
@@ -188,5 +187,31 @@ describe("slides-image-jobs on-use loader", () => {
     expect(client.getSlideImageJobOnUse(PAGE_ID)).toMatchObject({ status: "working", completed: 1, remaining: 1 });
     expect(client.isSlideImageJobWorkingOnUse(PAGE_ID)).toBe(true);
     expect(client.isAnySlideImageJobWorkingOnUse()).toBe(true);
+  });
+
+  it("asks to reload the page when the image job code fails to download, on start and on Resume", async () => {
+    const client = await import("./slides-image-jobs-client");
+    // Turbopack の実行時がチャンクをダウンロードできなかったときと同じ形の Error。実行時は失敗を覚えたままにするので、やり直しても同じ。
+    const loader = vi.fn(() => Promise.reject(Object.assign(new Error("Failed to load chunk /_next/static/chunks/jobs.js"), { name: "ChunkLoadError" })));
+    client.setSlideImageJobsLoaderForTests(loader);
+    try {
+      client.startSlideImageJobOnUse(PAGE_ID, TASKS);
+      await vi.waitFor(() => {
+        expect(client.getSlideImageJobOnUse(PAGE_ID)?.status).toBe("error");
+      });
+      expect(client.getSlideImageJobOnUse(PAGE_ID)).toMatchObject({
+        status: "error",
+        remaining: 2,
+        error: "Check your connection, then reload the page.",
+      });
+      await client.resumeSlideImageJobOnUse(PAGE_ID);
+      expect(loader).toHaveBeenCalledTimes(2);
+      expect(client.getSlideImageJobOnUse(PAGE_ID)).toMatchObject({
+        status: "error",
+        error: "Check your connection, then reload the page.",
+      });
+    } finally {
+      client.setSlideImageJobsLoaderForTests();
+    }
   });
 });

@@ -5,6 +5,7 @@ import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, use
 import { createPortal } from "react-dom";
 import "@/components/answer-actions.css";
 import type { AnswerSource, ConversationMessage } from "@/lib/answer-export";
+import { CHUNK_LOAD_FAILED_MESSAGE, isChunkLoadError } from "@/lib/chunk-load-error";
 import { writeClipboardText } from "@/lib/clipboard";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { watchMenuDismiss } from "@/lib/menu-dismiss";
@@ -56,10 +57,6 @@ let importAnswerExport: () => Promise<AnswerExportModule> = defaultImportAnswerE
 let answerExportPromise: Promise<AnswerExportModule> | null = null;
 let loadedAnswerExport: AnswerExportModule | null = null;
 
-// 変換のコードをダウンロードできなかった。実行時は失敗したチャンクを覚えたままにするので（src/lib/chunk-retry.ts のやり直しの後も）、
-// 同じページでやり直しても読めない。利用者には再読み込みを勧める。
-class AnswerExportLoadError extends Error {}
-
 // ノート保存・会話ダウンロード用の変換（answer-export.ts）は初回表示では読み込まず、メニューを開いた時や操作時に動的に読み込む。
 // 同時呼び出しは 1 本の Promise を共有し、読み込み失敗時はキャッシュを消す（失敗した読み込みの Promise は覚えない）。
 function loadAnswerExport(): Promise<AnswerExportModule> {
@@ -72,7 +69,7 @@ function loadAnswerExport(): Promise<AnswerExportModule> {
       },
       (error) => {
         if (answerExportPromise === pending) answerExportPromise = null;
-        throw new AnswerExportLoadError(error instanceof Error ? error.message : String(error), { cause: error });
+        throw error;
       },
     );
     answerExportPromise = pending;
@@ -97,7 +94,6 @@ export function resetAnswerSaveStateForTests() {
 }
 
 const SAVE_FAILED = msg("Could not save to page. Try again.");
-const EXPORT_LOAD_FAILED = msg("Check your connection, then reload the page.");
 
 function saveErrorMessage(status: number, data: Record<string, unknown>) {
   if (status === 413) return msg("This answer is too large to save as a note.");
@@ -149,7 +145,8 @@ async function saveAnswer(key: string, content: string, meta: SaveAnswerMeta): P
     return { ok: true };
   } catch (caught) {
     setSave(key, null);
-    return { ok: false, message: caught instanceof AnswerExportLoadError ? EXPORT_LOAD_FAILED : SAVE_FAILED };
+    // 変換のコードをダウンロードできなかったときは、同じページでやり直しても読めないので再読み込みを勧める。
+    return { ok: false, message: isChunkLoadError(caught) ? CHUNK_LOAD_FAILED_MESSAGE : SAVE_FAILED };
   }
 }
 
@@ -383,7 +380,7 @@ export function AnswerActions({ messageId, content, sessionId, conversationTitle
     } catch (caught) {
       if (alive.current) setError({
         action: "download",
-        message: caught instanceof AnswerExportLoadError ? EXPORT_LOAD_FAILED : t("Could not download the conversation. Try again."),
+        message: isChunkLoadError(caught) ? CHUNK_LOAD_FAILED_MESSAGE : t("Could not download the conversation. Try again."),
       });
     } finally {
       downloadLock.current = false;

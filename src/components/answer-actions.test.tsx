@@ -157,6 +157,11 @@ import { AnswerActions, resetAnswerSaveStateForTests, setAnswerExportLoaderForTe
 
 type ElementLike = { type?: unknown; props?: Record<string, unknown> };
 
+// Turbopack の実行時がチャンクをダウンロードできなかったときと同じ形の Error。
+function chunkLoadError(message: string) {
+  return Object.assign(new Error(message), { name: "ChunkLoadError" });
+}
+
 function textOf(node: unknown): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
   if (Array.isArray(node)) return node.map(textOf).join("");
@@ -342,8 +347,8 @@ describe("AnswerActions lazy answer-export loading", () => {
   it("asks to reload the page when answer-export fails to load on save, then succeeds on retry", async () => {
     installBrowserStubs();
     const loader = vi.fn<() => Promise<typeof realAnswerExport>>()
-      .mockRejectedValueOnce(new Error("offline on menu open"))
-      .mockRejectedValueOnce(new Error("offline on save"))
+      .mockRejectedValueOnce(chunkLoadError("offline on menu open"))
+      .mockRejectedValueOnce(chunkLoadError("offline on save"))
       .mockResolvedValueOnce(realAnswerExport);
     setAnswerExportLoaderForTests(loader);
 
@@ -384,11 +389,32 @@ describe("AnswerActions lazy answer-export loading", () => {
     expect(findElement(mounted.tree, (el) => el.type === "a" && textOf(el).includes("Open saved page"))).not.toBeNull();
   });
 
+  it("keeps the save error when answer-export fails for another reason than a download", async () => {
+    installBrowserStubs();
+    // モジュールの実行中に投げられたエラー（コードの不具合）は、ダウンロードの失敗ではない。
+    setAnswerExportLoaderForTests(() => Promise.reject(new TypeError("x is not a function")));
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ page: { id: "page-other" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const mounted = hookRuntime.mount(() => AnswerActions({
+      messageId: "c123456789012345678905",
+      content: "Other body",
+      sessionId: "sess-5",
+      conversationTitle: "Other Chat",
+    }));
+    openOptionsMenu(mounted);
+    await flushMicrotasks();
+    const saveButton = findElement(mounted.tree, (el) => el.type === "button" && textOf(el).includes("Save to page"))!;
+    (saveButton.props?.onClick as () => void)();
+    await flushMicrotasks();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(textOf(findElement(mounted.tree, (el) => el.props?.role === "alert"))).toBe("Could not save to page. Try again.");
+  });
+
   it("asks to reload the page when answer-export fails to load on download, then succeeds on retry", async () => {
     const { clickedLinks } = installBrowserStubs();
     const loader = vi.fn<() => Promise<typeof realAnswerExport>>()
-      .mockRejectedValueOnce(new Error("offline on menu open"))
-      .mockRejectedValueOnce(new Error("offline on download"))
+      .mockRejectedValueOnce(chunkLoadError("offline on menu open"))
+      .mockRejectedValueOnce(chunkLoadError("offline on download"))
       .mockResolvedValueOnce(realAnswerExport);
     setAnswerExportLoaderForTests(loader);
 

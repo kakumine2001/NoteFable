@@ -331,7 +331,8 @@ describe("lazy @vercel/blob/client loading", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const loader = vi.fn<() => Promise<{ upload: typeof sdk.upload }>>()
-      .mockRejectedValueOnce(new Error("ChunkLoadError: failed to fetch"))
+      // Turbopack の実行時がチャンクをダウンロードできなかったときと同じ形の Error。
+      .mockRejectedValueOnce(Object.assign(new Error("Failed to load chunk /_next/static/chunks/blob.js"), { name: "ChunkLoadError" }))
       .mockResolvedValueOnce({ upload: sdk.upload });
     setBlobClientLoaderForTests(loader);
     sdk.upload.mockResolvedValue({});
@@ -353,6 +354,16 @@ describe("lazy @vercel/blob/client loading", () => {
     });
     expect(loader).toHaveBeenCalledTimes(2);
     expect(sdk.upload).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the upload error when the upload client fails for another reason than a download", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ mode: "blob", uploads: [{ path: "private/other", ticket: "ticket-other" }] }))
+      .mockResolvedValue(Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    // モジュールの実行中に投げられたエラー（コードの不具合）は、ダウンロードの失敗ではない。
+    setBlobClientLoaderForTests(() => Promise.reject(new TypeError("x is not a function")));
+    await expect(uploadChatFile(new File(["a"], "a.txt", { type: "text/plain" }))).rejects.toThrow("try sending again");
   });
 
   it("aborts cleanly while the upload client module is still loading and does not load when already aborted", async () => {

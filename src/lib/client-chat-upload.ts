@@ -1,3 +1,4 @@
+import { CHUNK_LOAD_FAILED_MESSAGE, isChunkLoadError } from "@/lib/chunk-load-error";
 import { msg, fmt } from "@/lib/i18n/translate";
 import { MAX_UPLOAD_FILES } from "@/lib/upload-limits";
 import { StorageLimitError, storageLimitErrorFrom } from "@/lib/usage-plans";
@@ -9,17 +10,13 @@ const defaultImportBlobClient = (): Promise<BlobClientModule> => import("@vercel
 let importBlobClient: () => Promise<BlobClientModule> = defaultImportBlobClient;
 let blobClientPromise: Promise<BlobClientModule> | null = null;
 
-// アップロード用のコード（@vercel/blob/client）をダウンロードできなかった。実行時は失敗したチャンクを覚えたままにするので
-// （src/lib/chunk-retry.ts のやり直しの後も）、同じページで送り直しても読めない。利用者には再読み込みを勧める。
-class BlobClientLoadError extends Error {}
-
 // @vercel/blob/client は初回アップロードまで読み込まず、同時アップロードでは 1 本の Promise を共有する。
 // 読み込みに失敗したらキャッシュを消す（失敗した読み込みの Promise は覚えない）。
 function loadBlobClient(): Promise<BlobClientModule> {
   if (!blobClientPromise) {
     const pending = importBlobClient().catch((error) => {
       if (blobClientPromise === pending) blobClientPromise = null;
-      throw new BlobClientLoadError(error instanceof Error ? error.message : String(error), { cause: error });
+      throw error;
     });
     blobClientPromise = pending;
   }
@@ -308,7 +305,8 @@ export async function uploadChatFile(
     void cleanupClientUploads([slot.ticket, ...superseded]);
     if (signal?.aborted) throw cancelledError();
     if (error instanceof StorageLimitError) throw error;
-    if (error instanceof BlobClientLoadError) throw new Error(msg("Check your connection, then reload the page."));
+    // アップロード用のコード（@vercel/blob/client）をダウンロードできなかった：同じページで送り直しても読めない。
+    if (isChunkLoadError(error)) throw new Error(CHUNK_LOAD_FAILED_MESSAGE);
     throw new Error(msg("Unable to upload attachments. Check your connection and try sending again."));
   }
 }

@@ -1,3 +1,4 @@
+import { CHUNK_LOAD_FAILED_MESSAGE, isChunkLoadError } from "@/lib/chunk-load-error";
 import { msg } from "@/lib/i18n/translate";
 import { postToNative } from "@/lib/native-bridge";
 import type { PptxImportProgress, PptxImportResult } from "@/lib/slides/pptx-import";
@@ -38,10 +39,22 @@ type ImportPptxFile = typeof import("@/lib/slides/pptx-import").importPptxFile;
 let cachedImporter: ImportPptxFile | null = null;
 let loadingImporter: Promise<ImportPptxFile> | null = null;
 
+type PptxImportModule = Pick<typeof import("@/lib/slides/pptx-import"), "importPptxFile">;
+const defaultImportPptxModule = (): Promise<PptxImportModule> => import("@/lib/slides/pptx-import");
+let importPptxModule: () => Promise<PptxImportModule> = defaultImportPptxModule;
+
+// テスト用: 動的読み込みの差し替えとキャッシュ初期化（vi.doMock の factory が投げたエラーは vitest が包み直すので、
+// 実行時の ChunkLoadError を再現できない）。
+export function setPptxImporterLoaderForTests(loader?: () => Promise<PptxImportModule>) {
+  importPptxModule = loader ?? defaultImportPptxModule;
+  cachedImporter = null;
+  loadingImporter = null;
+}
+
 function loadPptxImporter(): Promise<ImportPptxFile> {
   if (cachedImporter) return Promise.resolve(cachedImporter);
   if (loadingImporter) return loadingImporter;
-  loadingImporter = import("@/lib/slides/pptx-import")
+  loadingImporter = importPptxModule()
     .then((mod) => {
       cachedImporter = mod.importPptxFile;
       return mod.importPptxFile;
@@ -160,8 +173,9 @@ export async function startPptxImport(file: File, selectedGroupId?: string | nul
   const live = () => runGeneration === generation && state?.key === runKey && activeController === controller;
 
   try {
-    const importPptxFile = cachedImporter ?? await loadPptxImporter().catch(() => {
-      throw new Error(PPTX_IMPORT_FAILED);
+    // 読み込みのコードをダウンロードできなかったときは、同じページでやり直しても読めないので再読み込みを勧める。
+    const importPptxFile = cachedImporter ?? await loadPptxImporter().catch((error: unknown) => {
+      throw new Error(isChunkLoadError(error) ? CHUNK_LOAD_FAILED_MESSAGE : PPTX_IMPORT_FAILED);
     });
     if (controller.signal.aborted) {
       throw new PptxImportError("aborted", PPTX_ERROR_MESSAGES.aborted);
