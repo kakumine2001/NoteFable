@@ -2,7 +2,6 @@ package com.kakumine.notefable.ui
 
 import android.annotation.SuppressLint
 import android.widget.FrameLayout
-import android.webkit.CookieManager
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -45,10 +44,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kakumine.notefable.R
 import com.kakumine.notefable.data.Proposal
-import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.CookieJar
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import kotlin.coroutines.resume
 
 /**
  * 画布提案（白板 / 幻灯片）的改前・改后可视化预览页。
@@ -134,6 +131,7 @@ internal fun ProposalPreviewScreen(
                 )
             } else if (inPlace == false) {
                 SeparatePreviewWebView(
+                    host = host,
                     url = remember(proposal.id, lang, theme) { previewUrl(lang, theme) },
                     webBackground = webBackground,
                     baseUrl = baseUrl,
@@ -193,6 +191,7 @@ private fun BorrowedPreviewWebView(
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun SeparatePreviewWebView(
+    host: NoteEmbedHost,
     url: String,
     webBackground: Int,
     baseUrl: String,
@@ -200,11 +199,11 @@ private fun SeparatePreviewWebView(
     onLoaded: (Boolean) -> Unit,
 ) {
     val allowedHost = remember(baseUrl) { runCatching { baseUrl.toHttpUrl().host }.getOrNull() }
-    var cookiesReady by remember(baseUrl) { mutableStateOf(false) }
+    var cookiesReady by remember(host, baseUrl, cookieJar) { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    LaunchedEffect(baseUrl, cookieJar) {
-        syncPreviewCookies(baseUrl, cookieJar)
+    LaunchedEffect(host, baseUrl, cookieJar) {
+        host.preparePreviewCookies(baseUrl, cookieJar)
         cookiesReady = true
     }
 
@@ -267,13 +266,4 @@ private fun SeparatePreviewWebView(
             },
         )
     }
-}
-
-private suspend fun syncPreviewCookies(baseUrl: String, jar: CookieJar) {
-    val manager = CookieManager.getInstance()
-    manager.setAcceptCookie(true)
-    suspendCancellableCoroutine { cont -> manager.removeAllCookies { if (cont.isActive) cont.resume(Unit) } }
-    val url = baseUrl.toHttpUrl()
-    jar.loadForRequest(url).forEach { manager.setCookie(baseUrl, it.toString()) }
-    manager.flush()
 }

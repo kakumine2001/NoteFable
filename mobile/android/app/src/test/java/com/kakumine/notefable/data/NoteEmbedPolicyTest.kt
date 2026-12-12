@@ -241,6 +241,16 @@ class NoteEmbedPolicyTest {
     }
 
     @Test
+    fun `separate preview leaves the shared cookie store alone only for an already loaded confirmed identity`() {
+        val current = WebIdentity(settled = true, fingerprint = "a")
+        assertTrue(NoteEmbedIdentity.canShareWithPreview(true, "a", current))
+        assertFalse(NoteEmbedIdentity.canShareWithPreview(false, "a", current))
+        assertFalse(NoteEmbedIdentity.canShareWithPreview(true, "b", current))
+        assertFalse(NoteEmbedIdentity.canShareWithPreview(true, "a", current.copy(settled = false)))
+        assertFalse(NoteEmbedIdentity.canShareWithPreview(true, null, current.copy(fingerprint = null)))
+    }
+
+    @Test
     fun `cold loads wait for the identity and the warm-up needs a settled device cookie`() {
         assertTrue(NoteEmbedIdentity.mustWaitBeforeLoad(WebIdentity(settled = false, fingerprint = null)))
         assertTrue(NoteEmbedIdentity.mustWaitBeforeLoad(WebIdentity(settled = false, fingerprint = "old")))

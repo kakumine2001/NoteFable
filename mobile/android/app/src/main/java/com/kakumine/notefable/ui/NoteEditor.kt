@@ -112,9 +112,13 @@ import com.kakumine.notefable.data.WebIdentity
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -761,20 +765,23 @@ private const val CLOSE_TOP_DIALOG =
     "(function(){var d=document.querySelectorAll('dialog[open]');if(!d.length)return false;" +
         "d[d.length-1].dispatchEvent(new Event('cancel',{cancelable:true}));return true})()"
 
-/**
- * WebView 的 Cookie 换成 App 的（匿名设备 Cookie、登录会话），先清掉旧的，避免退出登录后网页还用旧身份。
- * 返回同步进去的身份指纹（[IdentityGate.identityFingerprint]，没有设备 Cookie 时为 null）。
- */
-private suspend fun syncCookies(baseUrl: String, jar: CookieJar): String? {
-    val manager = CookieManager.getInstance()
-    manager.setAcceptCookie(true)
-    suspendCancellableCoroutine { cont -> manager.removeAllCookies { if (cont.isActive) cont.resume(Unit) } }
-    val url = baseUrl.toHttpUrl()
-    val cookies = jar.loadForRequest(url)
-    cookies.forEach { manager.setCookie(baseUrl, it.toString()) }
-    manager.flush()
-    return IdentityGate.identityFingerprint(cookies)
-}
+// Android 的 CookieManager 由所有 WebView 共用。整组更新时排队，不能让另一轮清空或取消把它留在没有 Cookie 的状态。
+private val webCookieLock = Mutex()
+
+private suspend fun syncCookies(baseUrl: String, jar: CookieJar, reuse: () -> Boolean = { false }): String? =
+    webCookieLock.withLock {
+        val url = baseUrl.toHttpUrl()
+        if (reuse()) return@withLock IdentityGate.identityFingerprint(jar, url)
+        withContext(NonCancellable) {
+            val manager = CookieManager.getInstance()
+            manager.setAcceptCookie(true)
+            suspendCancellableCoroutine { cont -> manager.removeAllCookies { cont.resume(Unit) } }
+            val cookies = jar.loadForRequest(url)
+            cookies.forEach { manager.setCookie(baseUrl, it.toString()) }
+            manager.flush()
+            IdentityGate.identityFingerprint(cookies)
+        }
+    }
 
 /** 网页的语言代码（en / zh / zh-Hant / ja）：和 App 界面实际用的语言（资源里的 ui_locale）一致。 */
 @Composable
@@ -1197,7 +1204,7 @@ class NoteEmbedHost(
      * 冷加载前把 App 的 Cookie 换进 WebView，返回同步进去的身份指纹。身份还没确定（新装还没收到第一个响应、登录 / 退出刚发生）时
      * 先等它确定（最多 10 秒，之后照旧加载）：否则 WebView 带着没有身份或旧身份的 Cookie 加载，网页的请求会被服务端发一个别的身份。
      */
-    private suspend fun syncForLoad(baseUrl: String, cookieJar: CookieJar): String? {
+    private suspend fun syncForLoad(baseUrl: String, cookieJar: CookieJar, reuse: () -> Boolean = { false }): String? {
         if (NoteEmbedIdentity.mustWaitBeforeLoad(webIdentity())) {
             val started = SystemClock.elapsedRealtime()
             withTimeoutOrNull(NoteEmbedIdentity.IDENTITY_WAIT_MS) {
@@ -1205,7 +1212,14 @@ class NoteEmbedHost(
             }
             debugLog("cold load waited ${SystemClock.elapsedRealtime() - started}ms for identity")
         }
-        return syncCookies(baseUrl, cookieJar)
+        return syncCookies(baseUrl, cookieJar, reuse)
+    }
+
+    /** 独立预览也用同一份 Cookie。常驻编辑器已同步过当前身份时，不能打断它的保存或后台生成。 */
+    suspend fun preparePreviewCookies(baseUrl: String, cookieJar: CookieJar) {
+        syncForLoad(baseUrl, cookieJar) {
+            NoteEmbedIdentity.canShareWithPreview(loadedForIdentity, loadedIdentity, webIdentity())
+        }
     }
 
     /**
@@ -1754,7 +1768,7 @@ class NoteEmbedHost(
             var answer: Boolean? = null
             while (answer == null) {
                 // 借之前 WebView 被换掉了（新建的还没加载，等不出来）、加载失败、或被别处接走：改用独立的 WebView。
-                if (webView !== view || !loadedForIdentity || loadFailed || bridge.activeEditor != PROPOSAL_PREVIEW_EDITOR) {
+                if (webView !== view || !loadedForIdentity || loadFailed || !identityCurrent() || bridge.activeEditor != PROPOSAL_PREVIEW_EDITOR) {
                     answer = false
                 } else {
                     answer = NoteEmbedBridge.proposalPreviewAnswer(withTimeoutOrNull(WIZARD_ASK_TIMEOUT_MS) { view.evaluate(script) })

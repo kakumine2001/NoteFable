@@ -916,7 +916,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     /// 问一次网页能不能就地显示提案 [id]：网页还没挂好返回 nil（外层再问），显示了 true，旧服务端 / 网页不肯 / 不在预览状态 false。
     func tryOpenProposalPreview(id: String) async -> Bool? {
         // 借之前 WebView 被换掉了（新建的还没加载，等不出来）或加载失败：改用独立的 WebView。
-        guard let webView, isProposalPreviewActive, isLoaded, !loadFailed, let script = NoteEmbedScripts.proposalPreviewOpen(id: id) else { return false }
+        guard let webView, isProposalPreviewActive, isLoaded, !loadFailed, identityCurrent(), let script = NoteEmbedScripts.proposalPreviewOpen(id: id) else { return false }
         // 脚本总是返回字符串：出错就是网页进程没了（后台被 Jetsam 静默回收）或脚本异常，再问也没用，改用独立的 WebView。
         let (raw, failed): (String?, Bool) = await withCheckedContinuation { (done: CheckedContinuation<(String?, Bool), Never>) in
             webView.evaluateJavaScript(script) { result, error in

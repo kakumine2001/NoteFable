@@ -228,6 +228,10 @@ object NoteEmbedIdentity {
     fun canReuse(loaded: String?, now: WebIdentity): Boolean =
         loaded == now.fingerprint && (now.settled || loaded != null)
 
+    /** 只有已加载、身份已确认且一致时，独立预览才直接沿用常驻 WebView 所在的全局 Cookie 存储。 */
+    fun canShareWithPreview(loadedForIdentity: Boolean, loaded: String?, now: WebIdentity): Boolean =
+        loadedForIdentity && canPrewarm(now) && loaded == now.fingerprint
+
     /** 冷加载前要不要先等身份确定（最多 [IDENTITY_WAIT_MS]）：闸门未确定时同步过去的是没有身份或旧身份的 Cookie。 */
     fun mustWaitBeforeLoad(now: WebIdentity): Boolean = !now.settled
 
