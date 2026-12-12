@@ -164,12 +164,10 @@ export function NoteSaveWarnings({ notes, wrapperClassName }: { notes: ReturnTyp
 
 // ノートヘッダー（題名・アイコン・カバー）。キューの該当フィールドだけを購読し、本文入力で再描画しない。
 export function SubscribedNotePageHeader({
-  queue, activeId, editable, locked, titleRef, editorRef,
+  queue, editable, titleRef, editorRef,
 }: {
   queue: NoteQueueHandle;
-  activeId: string;
   editable: boolean;
-  locked: boolean;
   titleRef: RefObject<HTMLTextAreaElement | null>;
   editorRef: RefObject<NoteEditorHandle | null>;
 }) {
@@ -177,19 +175,6 @@ export function SubscribedNotePageHeader({
   const icon = useNoteQueueSelector(queue, (s) => s.content.icon);
   const cover = useNoteQueueSelector(queue, (s) => s.content.cover);
   const coverPosition = useNoteQueueSelector(queue, (s) => s.content.coverPosition);
-  const emptyPage = useNoteQueueSelector(queue, (s) => s.content.title === "Untitled" && !s.content.blocks.length);
-
-  useLayoutEffect(() => {
-    if (!titleRef.current) return;
-    titleRef.current.style.height = "auto";
-    titleRef.current.style.height = `${titleRef.current.scrollHeight}px`;
-  }, [title, activeId, titleRef]);
-
-  useLayoutEffect(() => {
-    if (emptyPage && !locked && !document.activeElement?.closest(".sidebar-inline-rename")) {
-      titleRef.current?.focus();
-    }
-  }, [activeId, emptyPage, locked, titleRef]);
 
   return (
     <NotePageHeader
@@ -371,6 +356,11 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
   const lockedOverride = activeSummary ? settings.locked : undefined;
   // ページの種類。一覧の 1 件（/note-embed では開いたページの 1 件だけ）か、読み込んだページの行が持つ。
   const activeKind = activeSummary?.kind ? pageKindOf(activeSummary) : (active?.kind ?? "note");
+  // 題名の高さ合わせと、空のページを開いたときの題名へのフォーカス（下の 2 つの useLayoutEffect）が使う。本文の入力では変わらない。
+  // 題名の入力欄はノートにしかない（ホワイトボード・スライドでは effect が何もしない）ので、そこでは購読しない。
+  const headerQueue = isCanvasKind(activeKind) ? undefined : active;
+  const activeTitle = useNoteQueueSelector(headerQueue, (s) => s.content.title);
+  const emptyPage = useNoteQueueSelector(headerQueue, (s) => s.content.title === "Untitled" && !s.content.blocks.length) ?? false;
   // ホワイトボード・スライドのエディター（種類の表でエディターがあり、画面に登録があるときだけ）。
   // 本体を持たないキュー（本体なしの応答から作られたもの）には作らない（空の本体で編集を始めさせない）。
   const hasCanvasData = useNoteQueueSelector(
@@ -383,6 +373,16 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
   const pageClass = active && activeId && !listMode
     ? `${settings.fullWidth ? " is-full-width" : ""}${settings.smallText ? " is-small-text" : ""}${settings.font !== "default" ? ` notes-font-${settings.font}` : ""}${settings.locked ? " is-locked" : ""}${split ? " is-split" : ""}`
     : "";
+  useLayoutEffect(() => {
+    if (!titleRef.current) return;
+    titleRef.current.style.height = "auto";
+    titleRef.current.style.height = `${titleRef.current.scrollHeight}px`;
+  }, [activeTitle, activeId, loading]);
+  useLayoutEffect(() => {
+    if (!loading && emptyPage && !settings.locked && !document.activeElement?.closest(".sidebar-inline-rename")) {
+      titleRef.current?.focus();
+    }
+  }, [activeId, loading, emptyPage, settings.locked]);
 
   const listPhase = resolveWorkspaceLoadPhase({
     pagesLoaded: notes.listLoaded,
@@ -488,7 +488,7 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
         onGenerateImage={CanvasEditor && editable ? requestPageImageGeneration : undefined} />
     </>
     : active && activeId && !listMode ? <>
-      <SubscribedNotePageHeader key={`header:${activeId}`} queue={active} activeId={activeId} editable={editable} locked={settings.locked} titleRef={titleRef} editorRef={editorRef} />
+      <SubscribedNotePageHeader key={`header:${activeId}`} queue={active} editable={editable} titleRef={titleRef} editorRef={editorRef} />
       <div className="notes-column notes-body">
         <NoteSaveWarnings notes={notes} />
         <SubscribedNoteEditor key={`${activeId}:${notes.editorEpoch}:${locale}`} queue={active} editable={editable}
