@@ -100,7 +100,8 @@ flowchart LR
 | `src/lib/page-ai/*`、`src/app/api/proposals/*` | AI 操控底座：各页面类型的适配器、工具定义、提案的保存 / 应用 / 放弃 / 撤销与接口 |
 | `src/lib/note-tree.ts`、`src/lib/note-tree-server.ts`、`src/lib/note-trash.ts`、`src/lib/note-revisions.ts` | 子页面树与元数据、Trash 保留期与惰性清理、编辑历史快照与裁剪 |
 | `src/components/note-trash-dialog.tsx`、`src/components/note-history-dialog.tsx`、`src/components/page-assistant.tsx`、`src/components/page-proposal.tsx` | Trash 对话框、编辑历史/恢复对话框（`/app` 与 `/note-embed` 按需懒加载）、页面里的 AI 面板与通用提案卡片 |
-| `src/lib/lazy-ui.tsx`、`src/lib/lazy-dialogs.ts`、`src/components/ai-creation-dialogs.ts` | 弹窗与占位画面的共用按需加载器（已预加载同步提交、150ms 延迟状态、单条 Back 历史与 SSR 安全；下载失败时只给「重新加载页面」和关闭——打包运行时会记住失败的分块，同一页面内无法重取，所以不放不起作用的「重试」；预加载在离线、省流量或 2G 时不启动，避免还没用到就把失败记住），聚合 AI 生成系 4 个弹窗本体并独立按需加载版本历史与 `CanvasPagePlaceholder` |
+| `src/lib/chunk-retry.ts`（由根布局 `src/app/layout.tsx` 内联进每个页面的 `<head>`） | 按需下载的分块（`/_next/static/chunks/` 下的 `<script>` 与 `<link rel="stylesheet">`）失败时的自动重试：在 `window` 捕获阶段截下 `error`，不让打包运行时（它按 `src` / `href` 属性字符串记住每个分块的结果，失败后同一页面内不再请求）知道；按 0.5 / 1.5 / 4 / 8 秒在原位置插入属性相同的新元素并移除失败的元素（离线时不计次数，等 `online`），成功后运行时照常继续（样式表向原元素补发一次 `load`）；最后一次也失败才向原元素发一次 `error`，各处既有的失败状态出现，需重新加载页面，该 URL 本页不再重试。全部成功时什么也不做；首屏 HTML 里排在它前面的 CSS 与 async 分块若在它运行前就失败，不在范围内 |
+| `src/lib/lazy-ui.tsx`、`src/lib/lazy-dialogs.ts`、`src/components/ai-creation-dialogs.ts` | 弹窗与占位画面的共用按需加载器（已预加载同步提交、150ms 延迟状态、单条 Back 历史与 SSR 安全；下载的短暂失败由 `chunk-retry.ts` 自动重试（期间保持加载状态）；最终失败时只给「重新加载页面」和关闭——打包运行时会记住最终失败的分块，同一页面内无法重取，所以不放不起作用的「重试」；预加载在离线、省流量或 2G 时不启动，避免还没用到就把失败记住），聚合 AI 生成系 4 个弹窗本体并独立按需加载版本历史与 `CanvasPagePlaceholder` |
 | `src/components/note-editor.tsx` | 客户端区块编辑器及允许的区块类型 |
 | `src/lib/page-kinds.ts`、`src/lib/canvas-document.ts` | 页面类型（笔记 / 白板 / 幻灯片）与各类型能用的功能表、白板 / 幻灯片本体（`NoteCanvas`）的校验和检索文字提取（[notes-flow.md](notes-flow.md#页面类型笔记--白板--幻灯片)） |
 | `src/lib/whiteboard/`、`src/components/whiteboard/` | 白板：Excalidraw 场景的保存形、编辑器与工具栏、PDF 导入与导出、公开只读视图、画成图的 Mermaid 转换、思维导图引擎与编辑模式、学习模板、草图变图片（[whiteboard.md](whiteboard.md)） |
