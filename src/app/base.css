@@ -357,7 +357,10 @@ html, .notes-workspace { scroll-padding-bottom: var(--nf-edit-bar-inset, 0px); }
   .note-ai-chip,
   .note-ai-fab,
   .notes-empty-new,
-  .notes-home-row { transition: none !important; }
+  .notes-home-row,
+  .ws-util-pill,
+  .ws-filter-pill,
+  .ws-create-card { transition: none !important; }
   .notion-button:active,
   .notion-icon-button:active,
   .notion-sidebar-action:active,
@@ -367,5 +370,8 @@ html, .notes-workspace { scroll-padding-bottom: var(--nf-edit-bar-inset, 0px); }
   .note-ai-chip:active,
   .note-ai-fab:active,
   .notes-empty-new:active,
-  .notes-home-row:active { transform: none !important; }
+  .notes-home-row:active,
+  .ws-util-pill:active,
+  .ws-filter-pill:active,
+  .ws-create-card:active { transform: none !important; }
 }
