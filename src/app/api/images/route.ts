@@ -344,9 +344,6 @@ export async function POST(request: Request) {
       }
     }
 
-    // 既存セッションがあればそれを使い、新規なら完了時に作ったセッションをここへ入れる。
-    let session = existingSession;
-
     if (!imageBase64) {
       if (lastGenerationError) {
         throw lastGenerationError;
@@ -359,14 +356,6 @@ export async function POST(request: Request) {
     // 生成画像を保存し、DB には相対パスを記録する。生成はもう済んで費用も掛かっているので、容量に数えるが上限では断らない。
     const imageStoragePath = await storeFile(user, { path: newChatImagePath("image/png"), kind: "CHAT_IMAGE", buffer: imageBuffer, mimeType: "image/png" }, { enforce: false, held: true });
     storedPaths.push(imageStoragePath);
-    // 新規チャットから生成した場合は、完了画像ができた時点でセッションを作る。
-    session ??= await prisma.session.create({
-      data: {
-        userId: user.id,
-        title: makeTitle(prompt),
-      },
-      select: { id: true, title: true },
-    });
 
     const inputAttachmentCreates = imageInputs.map((image, index) => ({
       filename: image.filename,
@@ -375,54 +364,67 @@ export async function POST(request: Request) {
       imageStoragePath: referencePaths[index],
     }));
 
-    // 会話履歴上は、ユーザーが画像生成プロンプトを送った発言として保存する。表示中の枝の末尾に続ける。
-    const promptMessage = await prisma.message.create({
-      data: {
-        sessionId: session.id,
-        role: "USER",
-        content: prompt,
-        model,
-        reasoningEffort: toDbReasoning(reasoning),
-        // 新しく作ったチャットにはまだ発言が無い。
-        parentId: existingSession ? await loadActiveLeafId(session.id) : ROOT_PARENT,
-        attachments: inputAttachmentCreates.length
-          ? {
-              create: inputAttachmentCreates,
-            }
-          : undefined,
-      },
-    });
-    // 参照画像はここから発言が参照する（残りは生成画像だけ）。
-    storedPaths.splice(0, storedPaths.length, imageStoragePath);
+    // 会話の行（新規チャットのとき）、プロンプトの発言、生成画像の回答、タイトルと更新日時を 1 つのトランザクションで保存する（/api/chat と同じく、
+    // 新規チャットの会話は最初の発言と一緒に作る）。どこで失敗しても会話も発言も残らず、保存した画像は下の catch で消える。
+    // クライアントは失敗した生成の文字と添付を入力欄に戻すので、送り直しても空の会話や同じプロンプトの発言が残らない。
+    const session = await prisma.$transaction(async (tx) => {
+      // 新規チャットから生成した場合は、完了画像ができた時点でセッションを作る。
+      const session = existingSession ?? await tx.session.create({
+        data: {
+          userId: user.id,
+          title: makeTitle(prompt),
+        },
+        select: { id: true, title: true },
+      });
 
-    // アシスタント発言は本文なしで、生成画像を添付として保存する。
-    await prisma.message.create({
-      data: {
-        sessionId: session.id,
-        role: "ASSISTANT",
-        content: "",
-        model,
-        reasoningEffort: toDbReasoning(reasoning),
-        parentId: promptMessage.id,
-        attachments: {
-          create: {
-            filename: "generated-image.png",
-            mimeType: "image/png",
-            size: imageBuffer.byteLength,
-            imageStoragePath,
+      // 会話履歴上は、ユーザーが画像生成プロンプトを送った発言として保存する。表示中の枝の末尾に続ける。
+      const promptMessage = await tx.message.create({
+        data: {
+          sessionId: session.id,
+          role: "USER",
+          content: prompt,
+          model,
+          reasoningEffort: toDbReasoning(reasoning),
+          // 新しく作ったチャットにはまだ発言が無い。
+          parentId: existingSession ? await loadActiveLeafId(session.id, tx) : ROOT_PARENT,
+          attachments: inputAttachmentCreates.length
+            ? {
+                create: inputAttachmentCreates,
+              }
+            : undefined,
+        },
+      });
+
+      // アシスタント発言は本文なしで、生成画像を添付として保存する。
+      await tx.message.create({
+        data: {
+          sessionId: session.id,
+          role: "ASSISTANT",
+          content: "",
+          model,
+          reasoningEffort: toDbReasoning(reasoning),
+          parentId: promptMessage.id,
+          attachments: {
+            create: {
+              filename: "generated-image.png",
+              mimeType: "image/png",
+              size: imageBuffer.byteLength,
+              imageStoragePath,
+            },
           },
         },
-      },
-    });
+      });
 
+      // Only replace the placeholder; never overwrite a title renamed while generation ran.
+      await tx.session.updateMany({
+        where: { id: session.id, userId: user.id, title: "New chat", titleManual: false },
+        data: { title: makeTitle(prompt) },
+      });
+      await tx.session.update({ where: { id: session.id }, data: { updatedAt: new Date() } });
+      return session;
+    });
+    // 参照画像と生成画像は、ここから発言が参照する。
     storedPaths.length = 0;
-
-    // Only replace the placeholder; never overwrite a title renamed while generation ran.
-    await prisma.session.updateMany({
-      where: { id: session.id, userId: user.id, title: "New chat", titleManual: false },
-      data: { title: makeTitle(prompt) },
-    });
-    await prisma.session.update({ where: { id: session.id }, data: { updatedAt: new Date() } });
 
     return NextResponse.json(
       {
