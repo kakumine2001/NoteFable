@@ -93,6 +93,64 @@ describe("PageFindSession", () => {
     expect(provider.cleared).toBe(1);
     off();
   });
+
+  it("keeps another page's position when a different page registers, unregisters or is replaced", () => {
+    // 分割表示：左の聊天で 3/4 まで進めてから、右のページを開く・閉じる・別のページに替える。
+    const chat = fakeProvider(() => 4);
+    const offChat = registerPageFind("chat:s1", chat);
+    const changes = vi.fn();
+    const left = new PageFindSession("chat:s1", changes);
+    left.setQuery("pepper");
+    left.step(1);
+    left.step(1);
+    expect(left.current).toEqual({ query: "pepper", count: 4, index: 2 });
+    const right = new PageFindSession("note:a", () => {});
+    right.setQuery("pepper");
+    changes.mockClear();
+
+    const noteA = fakeProvider(() => 2);
+    const offA = registerPageFind("note:a", noteA);
+    expect(right.current).toEqual({ query: "pepper", count: 2, index: 0 });
+    const noteB = fakeProvider(() => 1);
+    const offB = registerPageFind("note:b", noteB);
+    offA();
+    expect(right.current).toEqual({ query: "pepper", count: 0, index: -1 });
+    offB();
+    right.close();
+
+    expect(left.current).toEqual({ query: "pepper", count: 4, index: 2 });
+    expect(changes).not.toHaveBeenCalled();
+    expect(chat.visited).toEqual([0, 1, 2]);
+    expect(chat.cleared).toBe(0);
+    expect(noteB.visited).toEqual([]);
+    left.close();
+    offChat();
+  });
+
+  it("still searches again when the same page loads late or its editor is replaced", () => {
+    const left = new PageFindSession("chat:s2", () => {});
+    left.setQuery("x");
+    const late = new PageFindSession("note:late", () => {});
+    late.setQuery("x");
+    // 別のページのセッションを閉じても、同じ ID の遅れた登録は届く。
+    const other = new PageFindSession("note:other", () => {});
+    other.close();
+    const first = fakeProvider(() => 3);
+    const offFirst = registerPageFind("note:late", first);
+    expect(late.current).toEqual({ query: "x", count: 3, index: 0 });
+    late.step(1);
+    // 同じページのエディターが作り直された：新しい探し方で探し直す。古い方の取り外しは新しい方を消さない。
+    const second = fakeProvider(() => 5);
+    const offSecond = registerPageFind("note:late", second);
+    offFirst();
+    expect(late.current).toEqual({ query: "x", count: 5, index: 0 });
+    expect(second.visited).toEqual([0]);
+    expect(second.cleared).toBe(0);
+    expect(left.current).toEqual({ query: "x", count: 0, index: -1 });
+    late.close();
+    left.close();
+    offSecond();
+  });
 });
 
 describe("PageFindSession.refresh", () => {

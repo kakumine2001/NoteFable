@@ -18,17 +18,24 @@ export type PageFindProvider = {
 };
 
 const providers = new Map<string, PageFindProvider>();
-const listeners = new Set<() => void>();
+// ページ ID ごとの通知先。探し方が現れた・外れたときは、その ID の検索だけ探し直す
+// （分割表示で右のページが読み込まれても、左の聊天の検索は位置を保つ）。
+const listeners = new Map<string, Set<() => void>>();
+
+function notify(pageId: string) {
+  const set = listeners.get(pageId);
+  if (set) for (const listener of [...set]) listener();
+}
 
 // エディターが開いたときに登録する。戻り値で外す（同じページの別のエディターに置き換わっていたら触らない）。
 export function registerPageFind(pageId: string, provider: PageFindProvider) {
   providers.set(pageId, provider);
-  for (const listener of [...listeners]) listener();
+  notify(pageId);
   return () => {
     if (providers.get(pageId) !== provider) return;
     providers.delete(pageId);
     provider.clear();
-    for (const listener of [...listeners]) listener();
+    notify(pageId);
   };
 }
 
@@ -45,8 +52,13 @@ export class PageFindSession {
   constructor(private readonly pageId: string, private readonly onChange: (state: PageFindState) => void) {
     // エディターは遅れて読み込まれる（next/dynamic）・作り直される。現れたらいまの語で探し直す。
     const listener = () => { if (this.state.query) this.setQuery(this.state.query); };
-    listeners.add(listener);
-    this.off = () => listeners.delete(listener);
+    const set = listeners.get(pageId) ?? new Set<() => void>();
+    set.add(listener);
+    listeners.set(pageId, set);
+    this.off = () => {
+      set.delete(listener);
+      if (!set.size && listeners.get(pageId) === set) listeners.delete(pageId);
+    };
   }
 
   get current() { return this.state; }
