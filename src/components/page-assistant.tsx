@@ -52,6 +52,15 @@ export function preloadPageAssistantPanel() {
   return pageAssistantPanel.preload();
 }
 
+// 本体を先読みしたうえで、このページの会話一覧と直近の会話の発言を先読みする（控えは page-assistant-cache.ts、本体のチャンクの中）。
+// 省データ設定・低速回線・オフラインでは本体の先読みが見送られ、会話も読まない。shouldWarm が false を返したら読まない
+// （本体がもう載っている・分割表示で隠れている・ページを離れた）。
+function warmPageAssistant(pageId: string, shouldWarm: () => boolean) {
+  void preloadPageAssistantPanel().then((mod) => {
+    if (mod && shouldWarm()) mod.prefetchPageAssistant(pageId);
+  });
+}
+
 // 未読み込みの間は、パネル・シートと同じ枠の中に共通の「読み込み中」「失敗（ページを再読み込み）」を出す。
 // 枠を閉じる手段（閉じるボタン・背景・Esc・戻る・下へ引く）は、読み込み済みのパネルと同じ。
 function PanelFallbackFrame({ mode, phone, panelStyle, title, onClose, onShown }: {
@@ -154,7 +163,8 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
   const [latched, setLatched] = useState(false);
   // この開き方で、読み込み中・失敗の枠を出したか（本体へ差し替えるときに、出てくる動きを繰り返さない）。
   const [revealed, setRevealed] = useState(false);
-  const fabRef = useRef<HTMLButtonElement>(null);
+  // 丸いボタンの要素。分割表示から戻ると別の要素になるので、本体（Chats から戻ったときの合わせ直し）には今の要素を渡す。
+  const [fabElement, setFabElement] = useState<HTMLButtonElement | null>(null);
   const phone = useMediaQuery("(max-width: 639px)");
   const openPanel = () => {
     setOpen(true);
@@ -251,11 +261,27 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
   }, []);
 
   // パネルの本体を先読みする：エディターを開いて手が空いたとき 1 回、ボタンに触れそうなとき、選んだ範囲ができたとき（「Ask NoteFable」が出る）。
+  // 手が空いたときと、PC でボタンにポインターを乗せた・フォーカスしたときは、このページの会話一覧と直近の会話も先読みする
+  // （初めて開いたとき、すぐ見せる。送り先は開いたときにサーバーが確かめる）。本体がもう載っている・分割表示で隠れている間は読まない。
   // 省データ設定・低速回線（2G）・オフラインでは先読みしない（createLazyModule / scheduleIdleTask が見送る）。開くときは読み込む。
+  const warmGuardRef = useRef({ latched, hidden, mounted: false });
+  useEffect(() => {
+    warmGuardRef.current.latched = latched;
+    warmGuardRef.current.hidden = hidden;
+  }, [latched, hidden]);
+  useEffect(() => {
+    const guard = warmGuardRef.current;
+    guard.mounted = true;
+    return () => { guard.mounted = false; };
+  }, []);
+  const shouldWarmConversation = useCallback(() => {
+    const guard = warmGuardRef.current;
+    return guard.mounted && !guard.latched && !guard.hidden;
+  }, []);
   useEffect(() => {
     let cancelSchedule: (() => void) | null = null;
     const start = () => {
-      cancelSchedule = scheduleIdleTask(() => { void preloadPageAssistantPanel(); }, { delayMs: 2000, timeoutMs: 6000, fallbackDelayMs: 1500 });
+      cancelSchedule = scheduleIdleTask(() => { warmPageAssistant(noteId, shouldWarmConversation); }, { delayMs: 2000, timeoutMs: 6000, fallbackDelayMs: 1500 });
     };
     if (document.readyState === "complete") {
       start();
@@ -266,7 +292,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
       window.removeEventListener("load", start);
       cancelSchedule?.();
     };
-  }, []);
+  }, [noteId, shouldWarmConversation]);
   useEffect(() => {
     if (hasSelection && !hidden) void preloadPageAssistantPanel();
   }, [hasSelection, hidden]);
@@ -354,7 +380,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
   const panelProps: PanelShellProps = {
     pageId: noteId, pageKind, pageTitle, pageLocked, model, reasoning, onModelChange, onReasoningChange, flush, embedded,
     selection, onClearSelection, openSignal, hidden, quickActions, selectionActions, onGenerateImage,
-    open, onClose: close, phone, panelStyle, panelTitle, fabRef, skipEnterMotion: revealed,
+    open, onClose: close, phone, panelStyle, panelTitle, fabElement, skipEnterMotion: revealed,
     selectionText, selectionIds, hasSelection, setRestoredSelectionIds,
     onCharacterStateChange: setBodyCharacterState,
     onFallbackShown: markRevealed,
@@ -363,10 +389,10 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
   return (
     <>
       {!hidden && (
-        <button ref={fabRef} type="button" className={`note-ai-fab ${open ? "is-open" : ""} ${!open && badgeCount > 0 ? "has-selection" : ""} ${perked && !open ? "is-perked" : ""} ${dragging ? "is-dragging" : ""} ${anchored ? "is-anchored" : ""}`}
+        <button ref={setFabElement} type="button" className={`note-ai-fab ${open ? "is-open" : ""} ${!open && badgeCount > 0 ? "has-selection" : ""} ${perked && !open ? "is-perked" : ""} ${dragging ? "is-dragging" : ""} ${anchored ? "is-anchored" : ""}`}
           style={fab ? { right: fab.right, bottom: fab.bottom } : undefined}
-          onPointerEnter={(event) => { if (event.pointerType !== "touch") void preloadPageAssistantPanel(); }}
-          onFocus={() => { void preloadPageAssistantPanel(); }}
+          onPointerEnter={(event) => { if (event.pointerType !== "touch") warmPageAssistant(noteId, shouldWarmConversation); }}
+          onFocus={() => { warmPageAssistant(noteId, shouldWarmConversation); }}
           onPointerDown={onFabPointerDown} onPointerMove={onFabPointerMove} onPointerUp={onFabPointerEnd} onPointerCancel={onFabPointerEnd}
           onClick={() => {
             if (skipClick.current) { skipClick.current = false; return; }
