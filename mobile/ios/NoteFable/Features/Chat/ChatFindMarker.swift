@@ -7,6 +7,8 @@ import UIKit
 // 同一段长文字、同一个长代码块里的几处各在各的位置；量不出来时方块盖住整个单元。
 // 横向滚动区（代码块、宽表格）里：里面的方块 id 是 `ChatFindHorizontalTarget`，容器自己横向滚到它；
 // 竖直方向的方块摆在滚动区外面的同一高度，消息列表只上下滚。普通阅读时（没在查找、或现在那处不在这个单元）什么也不加。
+// 竖直方向的方块背后放一个 UIView（`ChatFindMarkerProbe`）登记到 `ChatFindMarkerRegistry`：scrollTo 不告诉滚完停在哪，
+// 消息列表按这个 UIView 在 UIScrollView 里的实际位置确认那一处真的在可视区里（键盘、查找栏同时升起时可能被挤出去）。
 
 /// 横向滚动区里的现在那处（容器横向滚动用的 id，和列表上下滚的 `ChatFindMatch` 分开）。
 struct ChatFindHorizontalTarget: Hashable {
@@ -21,6 +23,36 @@ private struct ChatFindRevealTickKey: EnvironmentKey {
     static let defaultValue = 0
 }
 
+private struct ChatFindMarkerRegistryKey: EnvironmentKey {
+    static var defaultValue: ChatFindMarkerRegistry? { nil }
+}
+
+/// 现在那处的竖直滚动方块背后的 UIView，按那一处记（消息列表一个）。
+@MainActor
+final class ChatFindMarkerRegistry {
+    private final class Entry {
+        weak var view: UIView?
+        init(_ view: UIView) { self.view = view }
+    }
+
+    private var entries: [ChatFindMatch: Entry] = [:]
+
+    /// 那一处的方块（在窗口里的）；那一行还没被懒加载出来、或已被回收时是 nil。
+    func view(for match: ChatFindMatch) -> UIView? {
+        guard let view = entries[match]?.view, view.window != nil else { return nil }
+        return view
+    }
+
+    fileprivate func register(_ view: UIView, for match: ChatFindMatch) {
+        entries = entries.filter { $0.value.view != nil }
+        entries[match] = Entry(view)
+    }
+
+    fileprivate func unregister(_ view: UIView, for match: ChatFindMatch) {
+        if entries[match]?.view === view { entries[match] = nil }
+    }
+}
+
 extension EnvironmentValues {
     /// 在横向滚动区（`chatFindHorizontalScroll()`）里面。
     var chatFindInHorizontalScroll: Bool {
@@ -32,6 +64,12 @@ extension EnvironmentValues {
     var chatFindRevealTick: Int {
         get { self[ChatFindRevealTickKey.self] }
         set { self[ChatFindRevealTickKey.self] = newValue }
+    }
+
+    /// 消息列表的 `ChatFindMarkerRegistry`：竖直滚动方块把自己背后的 UIView 登记进去。
+    var chatFindMarkers: ChatFindMarkerRegistry? {
+        get { self[ChatFindMarkerRegistryKey.self] }
+        set { self[ChatFindMarkerRegistryKey.self] = newValue }
     }
 }
 
@@ -77,6 +115,7 @@ private struct ChatFindMarkerBox: View {
     let width: CGFloat
 
     @Environment(\.chatFindInHorizontalScroll) private var nested
+    @Environment(\.chatFindMarkers) private var markers
     @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
@@ -89,7 +128,9 @@ private struct ChatFindMarkerBox: View {
                         ChatFindNestedMarker(match: match, bounds: bounds)
                     }
             } else {
-                box.id(match)
+                box
+                    .background { ChatFindMarkerProbe(match: match, registry: markers) }
+                    .id(match)
             }
         }
         // 从右到左排版时行首在右边：离行首的距离从右边量（排出来的位置是从左边量的）。
@@ -125,6 +166,7 @@ private struct ChatFindNestedOverlay: View {
     let proxy: ScrollViewProxy
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.chatFindMarkers) private var markers
 
     var body: some View {
         if let marker {
@@ -132,6 +174,7 @@ private struct ChatFindNestedOverlay: View {
                 let rect = geometry[marker.bounds]
                 Color.clear
                     .frame(width: 1, height: max(1, rect.height))
+                    .background { ChatFindMarkerProbe(match: marker.match, registry: markers) }
                     .id(marker.match)
                     .padding(.top, max(0, rect.minY))
             }
@@ -150,6 +193,55 @@ private struct ChatFindNestedOverlay: View {
         if Task.isCancelled { return }
         withAnimation(reduceMotion ? nil : Animation.easeOut(duration: 0.22)) {
             proxy.scrollTo(ChatFindHorizontalTarget(match: match), anchor: nil)
+        }
+    }
+}
+
+/// 竖直滚动方块背后的 UIView：进了窗口就登记到 `ChatFindMarkerRegistry`，离开、换了那一处就撤下。看不见、不接触摸。
+private struct ChatFindMarkerProbe: UIViewRepresentable {
+    let match: ChatFindMatch
+    let registry: ChatFindMarkerRegistry?
+
+    func makeUIView(context: Context) -> ChatFindMarkerProbeView {
+        let view = ChatFindMarkerProbeView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        return view
+    }
+
+    func updateUIView(_ uiView: ChatFindMarkerProbeView, context: Context) {
+        uiView.bind(match: match, registry: registry)
+    }
+
+    static func dismantleUIView(_ uiView: ChatFindMarkerProbeView, coordinator: ()) {
+        uiView.bind(match: nil, registry: nil)
+    }
+}
+
+private final class ChatFindMarkerProbeView: UIView {
+    private var match: ChatFindMatch?
+    private weak var registry: ChatFindMarkerRegistry?
+
+    func bind(match: ChatFindMatch?, registry: ChatFindMarkerRegistry?) {
+        if self.match != match || self.registry !== registry {
+            if let old = self.match { self.registry?.unregister(self, for: old) }
+            self.match = match
+            self.registry = registry
+        }
+        sync()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        sync()
+    }
+
+    private func sync() {
+        guard let match, let registry else { return }
+        if window != nil {
+            registry.register(self, for: match)
+        } else {
+            registry.unregister(self, for: match)
         }
     }
 }

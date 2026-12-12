@@ -92,6 +92,7 @@ enum ScreenshotHooks {
     private static var configuredEditorCookie: String?
     private static var consumedScenes: Set<ScreenshotScene> = []
     private static var readyScenes: Set<ScreenshotScene> = []
+    private static var chatFindVisible = 0
 
     static var isActive: Bool { configured }
     static var scene: ScreenshotScene? { configured ? driver.scene : nil }
@@ -147,6 +148,14 @@ enum ScreenshotHooks {
     static func isReady(_ target: ScreenshotScene) -> Bool {
         configured && readyScenes.contains(target)
     }
+
+    /// 聊天内查找：最近一次定位（`ChatFindModel.revealTick`）滚完、画面稳定后，现在那处按 UIKit 量的确实在可视区里。
+    static var chatFindVisibleTick: Int { configured ? chatFindVisible : 0 }
+
+    static func noteChatFindVisible(tick: Int) {
+        guard configured else { return }
+        chatFindVisible = tick
+    }
     #else
     static var isActive: Bool { false }
     static var scene: ScreenshotScene? { nil }
@@ -159,5 +168,7 @@ enum ScreenshotHooks {
     static func consume(_ target: ScreenshotScene) -> Bool { false }
     static func markReady(_ target: ScreenshotScene) {}
     static func isReady(_ target: ScreenshotScene) -> Bool { false }
+    static var chatFindVisibleTick: Int { 0 }
+    static func noteChatFindVisible(tick: Int) {}
     #endif
 }

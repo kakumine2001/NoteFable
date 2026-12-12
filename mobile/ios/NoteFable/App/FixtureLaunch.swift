@@ -496,7 +496,13 @@ final class FixtureLaunch {
             _ = await poll(until: min(deadline, Date().addingTimeInterval(4))) {
                 KeyboardObserver.shared.top.isFinite
             }
-            return router.chatFind.isOpen && router.chatFind.state.count > 0
+            // 真正滚完、键盘升起后，现在那处（滚动方块背后的 UIView）停在可视区里才算准备好：
+            // 只核对计数的话，画面停在底部、命中在屏幕外也会被当成通过（报 timeout，脚本当作失败）。
+            let tick = router.chatFind.revealTick
+            let shown = await poll(until: min(deadline, Date().addingTimeInterval(6))) {
+                ScreenshotHooks.chatFindVisibleTick == tick
+            }
+            return shown && router.chatFind.isOpen && router.chatFind.state.count > 0
 
         case .chatStreamed:
             router.selectTab(.chat)

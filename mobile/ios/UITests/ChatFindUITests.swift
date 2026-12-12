@@ -4,6 +4,7 @@ import XCTest
 /// 侧栏顶部的搜索和空白新聊天里的搜索仍是全局检索。
 /// 离线 fixture 模式（`-NFFixtures YES -NFFixtureScene chat`：京都聊天开着），不触碰生产域名。
 /// 京都聊天里 “Kiyomizu” 出现在第一天回答的列表和表格里（不止一处），“zzqx” 哪里都没有。
+/// “Kyoto” 只在最上面的第一条提问里（打开聊天时停在最底部，看不到它）；“day” 第一处也在那条提问（two-day），最后一处在最底部的第二天回答。
 final class ChatFindUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -55,6 +56,52 @@ final class ChatFindUITests: XCTestCase {
             "Closing find should bring the tab bar back"
         )
         XCTAssertTrue(newChatButton(in: app).exists, "Closing find keeps the open chat")
+    }
+
+    /// 键盘升起的同时找最上面的第一条提问：画面真的滚到那条提问（命中那一行在顶栏和查找栏之间），而且停住，不被拉回底部。
+    func testFindScrollsToTheFirstPromptAndStaysThereWithTheKeyboardUp() throws {
+        let app = launchChat()
+        XCTAssertFalse(firstPromptVisible(in: app), "The chat opens at the bottom, away from the first prompt")
+
+        searchTab(in: app).tap()
+        let field = findField(in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "Search in an open chat should open the in-chat find bar")
+        field.tap()
+        field.typeText("Kyoto")
+        let position = app.staticTexts["chat.find.position"]
+        XCTAssertTrue(waitUntil(timeout: 5) { position.exists && position.label == "1/1" }, "Kyoto is only in the first prompt, got \(position.label)")
+        XCTAssertTrue(waitUntil(timeout: 5) { firstPromptVisible(in: app) }, "The first prompt should scroll into view above the find bar")
+        // 键盘、查找栏的安全区变化都落定以后还在（原来会被跟随底部的规则贴回最底部）。
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        XCTAssertTrue(firstPromptVisible(in: app), "The match must stay in view instead of snapping back to the bottom")
+        attachScreenshot(named: "chat-find-first-prompt")
+    }
+
+    /// 上一处 / 下一处在最底部和最上面之间来回：每次都停在那一处（键盘一直开着）。
+    func testStepsBetweenTheBottomAndTheFirstPromptKeepTheMatchInView() throws {
+        let app = launchChat()
+        searchTab(in: app).tap()
+        let field = findField(in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "Search in an open chat should open the in-chat find bar")
+        field.tap()
+        field.typeText("day")
+        let position = app.staticTexts["chat.find.position"]
+        XCTAssertTrue(waitUntil(timeout: 5) { position.exists && position.label.hasPrefix("1/") }, "Typing should select the first match, got \(position.label)")
+        let total = try XCTUnwrap(matchTotal(position.label), "Expected “1/N”, got \(position.label)")
+        XCTAssertGreaterThan(total, 1, "The fixture chat says day more than once")
+        XCTAssertTrue(waitUntil(timeout: 5) { firstPromptVisible(in: app) }, "The first match is in the first prompt (two-day)")
+
+        // 上一处从第一处转到最后一处（最底部的第二天回答）：离开第一条提问。
+        app.buttons["Previous match"].tap()
+        XCTAssertTrue(waitUntil(timeout: 3) { position.label == "\(total)/\(total)" }, "Previous should wrap to the last match, got \(position.label)")
+        XCTAssertTrue(waitUntil(timeout: 5) { !firstPromptVisible(in: app) }, "The last match is at the bottom, away from the first prompt")
+
+        // 下一处又转回第一处：滚回最上面并停住。
+        app.buttons["Next match"].tap()
+        XCTAssertTrue(waitUntil(timeout: 3) { position.label == "1/\(total)" }, "Next should wrap to the first match, got \(position.label)")
+        XCTAssertTrue(waitUntil(timeout: 5) { firstPromptVisible(in: app) }, "Next should bring the first prompt back into view")
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        XCTAssertTrue(firstPromptVisible(in: app), "The match must stay in view")
     }
 
     /// 侧栏顶部的搜索仍是全局检索；空白的新聊天里点标签栏的搜索也是全局检索。
@@ -115,6 +162,17 @@ final class ChatFindUITests: XCTestCase {
     /// 顶栏的“新建聊天”：只有聊天开着时才有。
     private func newChatButton(in app: XCUIApplication) -> XCUIElement {
         app.buttons["chat.newChatButton"]
+    }
+
+    /// 第一条提问（命中在它的第一行）在可视区里：第一行（行高 28）整行在顶栏下面、查找栏（没开时是输入栏区）上面。
+    private func firstPromptVisible(in app: XCUIApplication) -> Bool {
+        let prompt = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "two-day Kyoto weekend")).firstMatch
+        guard prompt.exists else { return false }
+        let line = prompt.frame
+        let top = newChatButton(in: app).frame.maxY
+        let field = findField(in: app)
+        let bottom = field.exists ? field.frame.minY : app.windows.firstMatch.frame.maxY
+        return line.minY >= top && line.minY + 28 <= bottom
     }
 
     private func matchTotal(_ label: String) -> Int? {
