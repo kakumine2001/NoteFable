@@ -33,10 +33,19 @@ export async function lockSession(tx: Prisma.TransactionClient, sessionId: strin
   return rows.length > 0;
 }
 
-// 分支の複製と、回答を始める前に失敗した送信の取り消し（chat/persistence.ts の withdrawUserTurn）だけを互いに待たせる、会話ごとの鍵
+// 分支の複製と、回答を始める前に失敗した送信の取り消し（chat/persistence.ts の withdrawUserTurn）が画像を消すこととを分ける、会話ごとの鍵
 // （トランザクションの間だけ）。会話の行は押さえないので、長い会話を複製している間も、同じ会話への送信・回答の保存・画像の生成は待たない。
+const attachmentCopyKey = (sessionId: string) => `notefable-chat-copy:${sessionId}`;
+
+// 複製の側：取れるまで待つ。
 export async function lockAttachmentCopies(tx: Prisma.TransactionClient, sessionId: string) {
-  await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${`notefable-chat-copy:${sessionId}`}))`);
+  await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${attachmentCopyKey(sessionId)}))`);
+}
+
+// 取り消しの側：待たずに試す。複製の最中なら false（画像は消さずに後片付けに任せる）。
+export async function tryLockAttachmentCopies(tx: Prisma.TransactionClient, sessionId: string) {
+  const rows = await tx.$queryRaw<{ locked: boolean }[]>(Prisma.sql`SELECT pg_try_advisory_xact_lock(hashtext(${attachmentCopyKey(sessionId)})) AS "locked"`);
+  return rows[0]?.locked === true;
 }
 
 // 複製した行に付ける ID。ほかの発言の ID（cuid）と同じ「c + 英小文字と数字」の形にして、ID の形を見る処理がそのまま通るようにする。

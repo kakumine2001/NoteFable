@@ -329,8 +329,6 @@ export async function prepareChatTurn(
   let replacedIds: string[] = [];
   // 分割表示で送った選区 ID を、編集・再生成のときも元の発言の MessageNote から引き継ぐ。
   let rerunSelection: { pageId: string; ids: string[] } | null = null;
-  // 編集で隠した元の版とその先（回答を始める前に失敗したら表示中に戻す）。
-  let hiddenIds: string[] = [];
   try {
     if (!existingSession) {
       // 新規チャット：会話の行と最初の発言を 1 つのトランザクションで作る。保存に失敗すれば会話も残らない。
@@ -369,7 +367,6 @@ export async function prepareChatTurn(
       }
       userMessage = { id: prepared.userMessageId };
       replacedIds = prepared.replaced;
-      hiddenIds = prepared.hidden;
       rerunSelection = prepared.selection;
     } else {
       session = existingSession;
@@ -408,9 +405,9 @@ export async function prepareChatTurn(
       sessionId: session.id,
       userId: user.id,
       userMessageId: userMessage.id,
-      newChat: !existingSession,
-      hiddenIds,
-      placeholderTitle: replacesPlaceholder ? placeholderTitle : null,
+      newChat: existingSession ? null : { title: session.title, position: session.position },
+      editedId: editId || null,
+      placeholder: replacesPlaceholder ? { title: placeholderTitle, updatedAt: session.updatedAt } : null,
       imagePaths,
     };
   }
