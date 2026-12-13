@@ -12,7 +12,7 @@ import { CANVAS_EDITORS, pageEditor, type CanvasEditorProps } from "@/components
 import { flushCanvasEditors } from "@/lib/canvas-flush";
 import { isChunkLoadFailedMessage, reloadPage } from "@/lib/chunk-load-error";
 import {
-  applyExplicitSelection, applyLiveSelection, clearActiveSelection, resolveActiveSelection, type CanvasAiSelectionState,
+  applyExplicitSelection, applyLiveSelection, clearActiveSelection, resolveActiveSelection, restoreDismissedLiveSelection, type CanvasAiSelectionState,
 } from "@/lib/canvas-selection-state";
 import { PageAssistant } from "@/components/page-assistant";
 import { NoteFloatingToc } from "@/components/note-floating-toc";
@@ -464,6 +464,7 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
         onModelChange={onModelChange} onReasoningChange={onReasoningChange} flush={async () => { if (!(await flushCanvasEditors(active.pageId))) return false; return active.flush(); }} embedded={embedded}
         selection={aiSelection} onClearSelection={(sent) => setAiAsk((current) => clearActiveSelection(current, activeId, sent))}
         openSignal={aiOpenSignal} hidden={split} anchor={CanvasEditor && !split ? aiAnchor : null}
+        onOpen={() => setAiAsk((current) => restoreDismissedLiveSelection(current, activeId))}
         onGenerateImage={CanvasEditor && editable ? requestPageImageGeneration : undefined} />
     </>
     : active && activeId && !listMode ? <>

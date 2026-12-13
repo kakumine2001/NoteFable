@@ -159,7 +159,8 @@ export function WhiteboardChrome(props: WhiteboardChromeProps) {
     <WhiteboardMenu {...props} />
     {editable && <WhiteboardToolbar {...props} onToolButton={onToolButton} />}
     {showEditablePanel && <WhiteboardStylePanel ui={ui} drawMode={props.drawMode} compact={compact} theme={props.theme}
-      actions={props.actions} onLink={props.onLink} onOpenLink={props.onOpenLink} onAskAi={props.onAskAi}
+      // AI の入口は 1 つ：右下の AI ボタン（aiSlot、選んだ要素を自動で添付）がある画面では出さず、ボタンのない分割表示だけパネルに出す。
+      actions={props.actions} onLink={props.onLink} onOpenLink={props.onOpenLink} onAskAi={props.aiSlot ? undefined : props.onAskAi}
       onTurnIntoImage={props.onTurnIntoImage} reportImageId={ui.reportableImageId} onReportImage={props.onReportImage}
       editableFormulaId={ui.editableFormulaId} onEditFormula={props.onEditFormula}
       selectedPageCard={props.selectedPageCard}

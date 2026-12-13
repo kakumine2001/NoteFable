@@ -120,6 +120,8 @@ function isTypingTarget(target: EventTarget | null) {
   return !!element && (element.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(element.tagName) || Boolean(element.closest("dialog")));
 }
 
+// スマホの設定シートが開いている間 <html> に付ける（note-assistant.css が右下の AI ボタンを隠す）。
+const SLIDES_SHEET_CLASS = "nf-slides-sheet-on";
 const MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 
 // aiSlot: AI の面板（#150）を置く場所。単ページ編集の面の右下（スマホでは縮小図の帯の上）に重ねて出す。
@@ -436,7 +438,7 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
   useEffect(() => {
     if (!onSelectionChange) return;
     const isElementSelection = view === "slide" && current && liveSelection.size > 0;
-    const isMultiSlideSelection = view === "grid" && selectedSlides.size > 1;
+    const isMultiSlideSelection = !isElementSelection && selectedSlides.size > 1;
     if (!isElementSelection && !isMultiSlideSelection) {
       onSelectionChange(null);
       return;
@@ -459,7 +461,7 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
   const askAi = useCallback((override?: { slideIds?: string[]; elementIds?: string[] }) => {
     if (!onAskAi) return;
     const rawSlideIds = override?.slideIds
-      ?? (view === "grid"
+      ?? (view === "grid" || (liveSelection.size === 0 && selectedSlides.size > 1)
         ? deck.slides.filter((slide) => selectedSlides.has(slide.id)).map((slide) => slide.id)
         : current ? [current.id] : []);
     const slideIds = rawSlideIds.length ? rawSlideIds : current ? [current.id] : [];
@@ -1251,8 +1253,10 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
       {designGroup}
       {historyGroup}
       <span className="slides-toolbar-spacer" />
-      {onAskAi && deck.slides.length > 0 && (
-        <button type="button" className={`slides-tool slides-ask-ai${liveSelection.size > 0 || (view === "grid" && selectedSlides.size > 0) ? " is-highlighted" : ""}`}
+      {/* AI の入口は 1 つ：右下の AI ボタン（aiSlot、選んだ要素・複数枚は自動で添付）がある画面では出さず、
+          ボタンのない分割表示だけここに出す（左のチャットへ渡す）。この枚・選んだ枚は縮小図の右クリック／長押しメニューから。 */}
+      {onAskAi && !aiSlot && deck.slides.length > 0 && (
+        <button type="button" className={`slides-tool slides-ask-ai${liveSelection.size > 0 || selectedSlides.size > 1 || (view === "grid" && selectedSlides.size > 0) ? " is-highlighted" : ""}`}
           onClick={() => askAi()} aria-label={t("Ask NoteFable")} title={t("Ask NoteFable")}>
           <AppIcon size={16} />
           <span>{t("Ask NoteFable")}</span>
@@ -1287,6 +1291,13 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
   // スマホの設定の下敷き（選んだ要素・枚の設定）は、ブラウザの「戻る」で閉じる。
   const sheetOpen = phone && view === "slide" && (liveSelection.size > 0 || inspectorOpen);
   useBackToClose(sheetOpen, () => { setInspectorOpen(false); setSelection(new Set()); });
+  // シートが開いている間は右下の AI ボタンを隠す（動かしたボタンはシートより上に出るため）。AI の入口はシートの中の 1 つだけにする。
+  useEffect(() => {
+    if (!sheetOpen) return;
+    const html = document.documentElement;
+    html.classList.add(SLIDES_SHEET_CLASS);
+    return () => { html.classList.remove(SLIDES_SHEET_CLASS); };
+  }, [sheetOpen]);
   const textCommands = editingId ? commandsRef.current : null;
   const inspector = current && view === "slide" ? <SlideInspector slide={current} slideCount={deck.slides.length} selection={liveSelection} theme={theme} editable={editable}
     onChange={(next, merge) => commitSlide(next, merge)} onReplaceImage={(id) => requestImage(id)} onGenerateImage={(id) => setDialog({ kind: "generate", target: id })} onReportImage={(id) => setDialog({ kind: "report", target: id })}
@@ -1297,7 +1308,10 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
     onDelete={deleteSelection} onLayout={setLayout} onToggleHidden={() => commit(setHidden(deck, new Set([current.id]), !current.hidden))}
     onTransition={(transition) => commit(setTransition(deck, new Set([current.id]), transition))}
     onApplyTransitionAll={(transition) => commit(setTransition(deck, new Set(deck.slides.map((entry) => entry.id)), transition))}
-    onAskAi={onAskAi ? () => askAi() : undefined} /> : null;
+    // 「この枚について聞く」は右下の AI ボタン（aiSlot）が添付しない範囲なので、ボタンのある画面ではここに出す（分割表示はツールバーの Ask NoteFable が同じ）。
+    // 選んだ要素はボタンが自動で添付するので、横のパネルには重ねない。スマホの設定シートは開いている間ボタンを隠す（下の effect）ので、シートの中に出す。
+    onAskSlide={onAskAi && aiSlot ? () => askAi({ slideIds: [current.id], elementIds: [] }) : undefined}
+    onAskSelection={onAskAi && phone ? () => askAi() : undefined} /> : null;
 
   return <SlideRenderRoot theme={theme} mode="view">
     <div ref={root} className={`slides-editor${phone ? " is-phone" : ""}${embedded ? " is-embedded" : ""}`} onKeyDown={onKeyDown} data-theme-mode={theme.mode}>
