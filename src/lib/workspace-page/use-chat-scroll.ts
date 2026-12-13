@@ -110,6 +110,8 @@ export function useChatScrollEffects({
     // 利用者のスクロールで、回答に付いていくかどうかを決め直す（内容が伸びただけではスクロールは起きないので変わらない）。
     // 上へ動かそうとした時点（ホイール・指のドラッグ）で付いていくのをやめる。少しずつ動かしても、届いた回答に引き戻されないように。
     // 最下部まで戻ったら、また付いていく。
+    // 会話を開いた直後の最下部への固定（下の pinToBottomRef）も、利用者が動かし始めたらやめる（長い会話は古い発言を足している間も
+    // スクロールできるので、開いて 1 秒以内に読み始めた位置を、固定の残りのタイマーで最下部へ奪い返さない）。
     const distance = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
     const onChatScroll = () => {
       const current = distance();
@@ -118,10 +120,13 @@ export function useChatScrollEffects({
       updateChatBottomState();
     };
     const onWheel = (event: WheelEvent) => {
-      if (event.deltaY < 0) followBottomRef.current = false;
+      if (event.deltaY >= 0) return;
+      followBottomRef.current = false;
+      pinToBottomRef.current = null;
     };
     const onTouchMove = () => {
       followBottomRef.current = false;
+      pinToBottomRef.current = null;
     };
     const onTouchEnd = () => {
       if (distance() <= 2 && !followHoldRef.current) followBottomRef.current = true;

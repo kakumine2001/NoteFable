@@ -10,14 +10,14 @@ import { isImeKeyEvent } from "@/lib/ime";
 import { PageFindSession, registerPageFind, type PageFindState } from "@/lib/page-find";
 import { useBackToClose } from "@/lib/use-back-to-close";
 
-// 中身が変わったときに数え直すまでの待ち（回答の生成中は 1 秒に何十回も変わる。毎回は数えない。一致が 0 件のときも同じ）。
-// 変わり続けている間も、REFRESH_MAX_WAIT_MS ごとには数え直す（長い回答の生成中も、数と強調が古いまま残らない）。
+// 中身が変わったら、変化がこれだけ止まってから 1 回数え直す（回答の生成中は 1 秒に何十回も変わる。毎回は数えない。一致が 0 件のときも同じ）。
+// 1 回数えるのは会話全体を読む重い作業なので、生成中は数えず、止まってから数える（iOS・Android と同じ）。
 const REFRESH_MS = 250;
-const REFRESH_MAX_WAIT_MS = 1000;
 
 // 聊天の中の検索欄（上部バーの「Find in chat」で出る）。入力欄の場所に入れ替わりで出す（下書き・添付・引用はそのまま残り、閉じると戻る）。
 // 行頭が閉じる、真ん中が検索欄（数は「いま / 全部」）、行末が前・次。Enter で次、Shift+Enter で前、Esc（欄にフォーカスがあるとき）・端末の「戻る」で閉じる。
-// 探すのは開いている聊天の一覧（root）の発言と回答の本文だけ（chat-find.ts）。contentKey が変わる（回答が届く）と、位置を動かさずに数え直す。
+// 探すのは開いている聊天の一覧（root）の発言と回答の本文だけ（chat-find.ts）。一覧の DOM や contentKey が変わる（回答が届く・古い発言が揃う）と数え直す。
+// すでに一致が見えていれば位置は動かさず、0 件から見つかったときだけ最初の一致へ動かす（page-find.ts の refresh）。
 export function ChatFindBar({ sessionId, root, contentKey, onReveal, onClose }: {
   sessionId: string;
   root: () => HTMLElement | null;
@@ -46,20 +46,16 @@ export function ChatFindBar({ sessionId, root, contentKey, onReveal, onClose }: 
     sessionRef.current = session;
     inputRef.current?.focus({ preventScroll: true });
     // 長い会話の古い発言や遅延読み込みの Markdown が検索後に DOM へ揃ったときも数え直す（強調・移動を失わない）。
-    // 1 回数えるのは会話全体を読む重い作業なので、変化が落ち着いてから 1 回にまとめる。
+    // 変化が落ち着いてから 1 回にまとめる（REFRESH_MS）。
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-    let pendingSince: number | null = null;
     const runRefresh = () => {
       refreshTimer = null;
-      pendingSince = null;
       sessionRef.current?.refresh();
     };
     const scheduleRefresh = () => {
       if (!sessionRef.current?.current.query.trim()) return;
-      const now = Date.now();
-      pendingSince ??= now;
       if (refreshTimer !== null) clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(runRefresh, Math.max(0, Math.min(REFRESH_MS, pendingSince + REFRESH_MAX_WAIT_MS - now)));
+      refreshTimer = setTimeout(runRefresh, REFRESH_MS);
     };
     scheduleRefreshRef.current = scheduleRefresh;
     const element = rootRef.current();
@@ -77,7 +73,7 @@ export function ChatFindBar({ sessionId, root, contentKey, onReveal, onClose }: 
       unregister();
     };
   }, [sessionId]);
-  // 回答が届く・版を切り替える・発言を書き直すと一覧の文字が変わる：少し待ってから数え直す（画面は動かさない）。
+  // 回答が届く・版を切り替える・発言を書き直すと一覧の文字が変わる：少し待ってから数え直す。
   // DOM の変化（上の MutationObserver）と同じ予定にまとめる（同じ変化で 2 回数えない）。
   const firstContent = useRef(true);
   useEffect(() => {

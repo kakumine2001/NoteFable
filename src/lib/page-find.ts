@@ -11,7 +11,8 @@ export type PageFindProvider = {
   search: (query: string) => number;
   // index 番目（0 から）の一致まで動かして、いまの一致として目立たせる。
   go: (index: number) => void;
-  // index 番目をいまの一致として目立たせるだけ（動かさない）。無い探し方では refresh で目立たせ直さない。
+  // index 番目をいまの一致として目立たせるだけ（動かさない。ただし直前の go の移動が中身の差し替えでまだ済んでいなければ、その移動だけ終える）。
+  // 無い探し方では refresh で目立たせ直さない。
   mark?: (index: number) => void;
   // 検索をやめた：目立たせていたものを消す。
   clear: () => void;

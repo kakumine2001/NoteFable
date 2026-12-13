@@ -228,7 +228,7 @@ describe("ChatFindBar", () => {
     await view.unmount();
   });
 
-  it("recounts at most about once a second while the list keeps changing, even with no match", async () => {
+  it("does not recount while the list keeps changing (streaming), even with no match, and recounts once it settles", async () => {
     const list = document.createElement("div");
     list.className = "chat-message-list";
     const answer = document.createElement("div");
@@ -257,8 +257,8 @@ describe("ChatFindBar", () => {
         vi.advanceTimersByTime(16);
       }
     });
-    // 毎回（160 回）ではなく、1 秒ごとの 2 回だけ数え直す。
-    expect(root.mock.calls.length).toBe(2);
+    // 変わり続けている間（160 回の変化）は 1 回も数え直さない（生成中に会話全体を何度も読まない）。
+    expect(root.mock.calls.length).toBe(0);
 
     // 落ち着いたら 1 回数え直して、生成の最後に現れた一致を見つける。
     answer.innerHTML = "<p>Streaming answer ends with nothing-matches</p>";
@@ -268,7 +268,7 @@ describe("ChatFindBar", () => {
       emitMutation(list);
       vi.advanceTimersByTime(300);
     });
-    expect(root.mock.calls.length).toBe(3);
+    expect(root.mock.calls.length).toBe(1);
     expect(view.container.querySelector(".chat-find-count")?.textContent?.trim()).toBe("1/1");
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
     await view.unmount();
