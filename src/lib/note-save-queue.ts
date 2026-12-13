@@ -38,6 +38,17 @@ export interface NoteQueueHandle {
   subscribe(listener: () => void): () => void;
 }
 
+// 離脱保存（Service Worker / keepalive）の結果を待つ上限。届かない（SW が止められた・ページが凍結された）ときは、
+// これを過ぎたらキュー自身が送り直す（同じ内容の再送はサーバーの alreadySaved / 本体ハッシュ / 下の確認で成功扱いになる）。
+export const EXTERNAL_SAVE_WAIT_MS = 15_000;
+
+// 離脱保存がキューの外で送った（かもしれない）保存。outcome は結果をキューへ反映し終えたら解決する。
+type ExternalSave = { revision: number; outcome: Promise<unknown> };
+// キューの知らないところでサーバーに確定したかもしれない内容（離脱保存で送った・閉じる直前のタブが送った下書き）。
+// version はその内容を送ったときの基準の版。この版で 409 になったら、まずこの内容がすでに保存済みかを確かめる。
+type CommitCandidate = { content: NoteContent; version: number };
+const MAX_COMMIT_CANDIDATES = 4;
+
 const SNAPSHOT_KEYS = ["page", "content", "version", "status", "error", "latest", "gone", "generation", "dirty"] as const satisfies readonly (keyof NoteQueueSnapshot)[];
 
 export class NoteSaveQueue implements NoteQueueHandle {
@@ -58,6 +69,11 @@ export class NoteSaveQueue implements NoteQueueHandle {
   private timer?: ReturnType<typeof setTimeout>;
   private flight?: Promise<boolean>;
   private inFlightState?: { content: NoteContent; revision: number; version: number };
+  // 結果待ちの離脱保存。待っている間はキュー自身の保存を送らない（同じ版の二重送信と、それによる偽の 409 を防ぐ）。
+  private external?: ExternalSave;
+  private commitCandidates: CommitCandidate[] = [];
+  // 今の error / conflict の原因になった保存のリビジョン（離脱保存の古い結果で新しい失敗・衝突を消さない、またその逆）。
+  private failedRevision = 0;
   // 別の操作でページがゴミ箱に入った（AI の提案を元に戻した）。残っている保存は送らない（404 になり、一覧に戻してしまう）。
   private disposed = false;
   private listeners = new Set<() => void>();
@@ -79,7 +95,12 @@ export class NoteSaveQueue implements NoteQueueHandle {
       this.status = draft.version === page.version ? "pending" : "conflict";
       if (this.status === "conflict") {
         this.latest = page;
+        this.failedRevision = 1;
         this.error = msg("A recovered draft differs from the latest saved page. Save a copy or load the latest version.");
+      } else {
+        // 閉じたタブの離脱保存がまだ届いていない（開き直しより後に確定する）かもしれない。後で 409 になったら、
+        // この下書きがすでに保存されたかを先に確かめる（続けて入力した分を偽の衝突にしない）。
+        this.addCommitCandidate(this.content, draft.version);
       }
     }
   }
@@ -87,6 +108,8 @@ export class NoteSaveQueue implements NoteQueueHandle {
   get dirty() { return this.revision !== this.savedRevision; }
   get currentRevision() { return this.revision; }
   get inFlight(): Readonly<{ content: NoteContent; revision: number; version: number }> | undefined { return this.inFlightState; }
+  // 結果待ちの離脱保存のリビジョン（無ければ undefined）。
+  get externalRevision(): number | undefined { return this.external?.revision; }
   get draft(): NoteDraft { return { ...this.content, version: this.version }; }
 
   subscribe(listener: () => void) {
@@ -137,15 +160,85 @@ export class NoteSaveQueue implements NoteQueueHandle {
     clearTimeout(this.timer);
     if (this.disposed) return Promise.resolve(true);
     if (this.flight) return this.flight;
-    if (!this.dirty) return Promise.resolve(true);
+    if (!this.dirty && !this.external) return Promise.resolve(true);
     if (this.status === "conflict") return Promise.resolve(false);
     this.flight = this.run().finally(() => { this.flight = undefined; });
     return this.flight;
   }
 
+  // 離脱保存（visibilitychange / pagehide）が、キューの外でこのリビジョンの内容を送った。
+  // 結果（outcome。applyExternalSave / applyExternalFailure を呼び終えたら解決する）が届くまで、キュー自身は同じ内容を送らない。
+  // 保存中だった場合も、その応答の後の次の送信はこの結果を待つ（離脱保存と同じ版の要求を並べて送らない）。
+  attachExternalSave(revision: number, content: NoteContent, version: number, outcome: Promise<unknown>) {
+    if (this.disposed) return;
+    this.addCommitCandidate(content, version);
+    const external: ExternalSave = { revision, outcome: outcome.then(() => undefined, () => undefined) };
+    this.external = external;
+    void external.outcome.then(() => {
+      if (this.external === external) this.external = undefined;
+    });
+    // 待っている自動保存（1 秒の待ち）は離脱保存の結果を待つ流れに置き換える。
+    clearTimeout(this.timer);
+    if (!this.flight && this.status !== "conflict") {
+      this.flight = this.run().finally(() => { this.flight = undefined; });
+    }
+  }
+
+  // 結果の分からない離脱保存（BroadcastChannel で Service Worker へ渡しただけ）。待たないが、409 の確認には使う。
+  addCommitCandidate(content: NoteContent, version: number) {
+    this.commitCandidates = [{ content, version }, ...this.commitCandidates.filter((entry) => entry.content !== content)]
+      .slice(0, MAX_COMMIT_CANDIDATES);
+  }
+
+  // 結果待ちの離脱保存があれば、届くまで（最長 EXTERNAL_SAVE_WAIT_MS）待つ。待っている間に別の離脱保存が加わればそれも待つ。
+  private async waitForExternal() {
+    const deadline = Date.now() + EXTERNAL_SAVE_WAIT_MS;
+    while (this.external && !this.disposed) {
+      const external = this.external;
+      const left = deadline - Date.now();
+      if (left <= 0) break;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timedOut = await Promise.race([
+        external.outcome.then(() => false),
+        new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(true), left); }),
+      ]);
+      clearTimeout(timer);
+      if (timedOut) break;
+      if (this.external === external) this.external = undefined;
+    }
+    // 待ち切れなかった結果は、もう待たない（遅れて届けば applyExternal* がそのまま反映する）。
+    this.external = undefined;
+  }
+
+  // 409 の前に、離脱保存・閉じたタブが同じ基準の版で送った別の内容がすでに確定していないか確かめる。
+  // 版が合わない要求はサーバーで書き込まれない（alreadySaved の判定だけ）ので、確かめる送信が上書きすることはない。
+  private async confirmCandidate(content: NoteContent, version: number): Promise<NotePage | null> {
+    const candidates = this.commitCandidates.filter((entry) => entry.version === version && entry.content !== content);
+    for (const candidate of candidates) {
+      this.commitCandidates = this.commitCandidates.filter((entry) => entry !== candidate);
+      try {
+        const page = await this.save(candidate.content, version);
+        if (page.version > version) return page;
+      } catch {
+        // 確定していなかった（本当に別の場所で書き換えられた）。次の候補を確かめる。
+      }
+    }
+    return null;
+  }
+
   private async run() {
     // 保存中に入力された次の版も、直前の応答を待ってから送る。ゴミ箱へ移って捨てたキューは、それ以上送らない。
-    while (this.dirty && !this.disposed) {
+    while (!this.disposed) {
+      if (this.external) {
+        this.status = "saving";
+        this.error = "";
+        this.emitChanged();
+        await this.waitForExternal();
+        if (this.disposed) return true;
+        // 待っている間に裏の照合が衝突を見つけた（use-note-pages の再照合）。自動では送らない。
+        if ((this.status as NoteSaveStatus) === "conflict") return false;
+      }
+      if (!this.dirty) break;
       const revision = this.revision;
       const content = this.content;
       const version = this.version;
@@ -163,11 +256,29 @@ export class NoteSaveQueue implements NoteQueueHandle {
         }
         if (revision > this.savedRevision) this.savedRevision = revision;
         this.gone = false;
+        // この保存が通った：それ以前の版の失敗・衝突の名残（離脱保存の古い結果）は残さない。
+        if (revision >= this.failedRevision) this.latest = undefined;
+        this.dropCandidatesBelow(this.version);
         if (!this.dirty) this.content = noteContentOf(this.page);
       } catch (error) {
         if (this.disposed) return false;
         // 離脱保存（SW / keepalive）がこの版以上をすでに確定させていたなら、古い失敗（中断・409）で状態を壊さない。
         if (this.savedRevision >= revision) continue;
+        if (error instanceof NoteSaveError && error.status === 409) {
+          const confirmed = await this.confirmCandidate(content, version);
+          if (this.disposed) return false;
+          if (confirmed) {
+            // 離脱保存（または閉じたタブ）が先に確定させていた。その版を土台に、今の内容を送り直す。
+            if (confirmed.version >= this.version) {
+              this.page = confirmed;
+              this.version = confirmed.version;
+            }
+            this.dropCandidatesBelow(this.version);
+            continue;
+          }
+          if (this.savedRevision >= revision) continue;
+        }
+        this.failedRevision = revision;
         this.status = error instanceof NoteSaveError && error.status === 409 ? "conflict" : "error";
         this.latest = error instanceof NoteSaveError ? error.latest : undefined;
         this.gone = error instanceof NoteSaveError && error.status === 404;
@@ -180,8 +291,14 @@ export class NoteSaveQueue implements NoteQueueHandle {
     }
     if (this.disposed) return true;
     this.status = "saved";
+    this.error = "";
+    this.latest = undefined;
     this.emitChanged();
     return true;
+  }
+
+  private dropCandidatesBelow(version: number) {
+    this.commitCandidates = this.commitCandidates.filter((entry) => entry.version >= version);
   }
 
   // 離脱保存（Service Worker / keepalive fetch）が確定させた結果をキューへ反映する（bfcache 復帰やタブ切替時）。
@@ -195,15 +312,25 @@ export class NoteSaveQueue implements NoteQueueHandle {
       this.savedRevision = revision;
     }
     this.gone = false;
+    this.dropCandidatesBelow(this.version);
+    // この離脱保存より前の版が原因の失敗・衝突（同じ内容を並べて送った偽の 409 など）は解く。より新しい版の衝突は本物なので残す。
+    const staleFailure = (this.status === "conflict" || this.status === "error") && this.failedRevision <= revision;
+    if (staleFailure) {
+      this.status = "pending";
+      this.error = "";
+      this.latest = undefined;
+    }
     if (!this.dirty) {
       clearTimeout(this.timer);
       this.content = noteContentOf(this.page);
       this.status = "saved";
       this.error = "";
       this.latest = undefined;
-    } else if (this.status !== "conflict" && !this.flight) {
+    } else if (this.status !== "conflict" && this.status !== "error" && !this.flight) {
       this.status = "pending";
       this.error = "";
+      this.schedule();
+    } else if (staleFailure && !this.flight) {
       this.schedule();
     }
     this.emitChanged();
@@ -212,7 +339,17 @@ export class NoteSaveQueue implements NoteQueueHandle {
   // 離脱保存が 409 / 404 / 423 などで拒否された結果を反映する（すでに新しい版が確定済みなら無視）。
   applyExternalFailure(revision: number, status?: number, error?: string, latest?: NotePage) {
     if (this.disposed || this.savedRevision >= revision) return;
-    if (status === undefined && this.flight) return;
+    // キュー自身が送っている（または離脱保存の結果を待っている）なら、続けてキュー自身がこのリビジョン以降を送り、
+    // その応答（409 なら離脱保存の確認つき）が答えになる。離脱保存の失敗で先に衝突を出さない。
+    if (this.flight) return;
+    // すでにもっと新しい版の失敗・衝突を表示しているなら、古い離脱保存の失敗で置き換えない。
+    if ((this.status === "conflict" || this.status === "error") && this.failedRevision > revision) return;
+    // 通信の失敗（応答なし）は、キューの自動保存で改めて送る（ページは開いたまま）。
+    if (status === undefined) {
+      if (this.status !== "conflict") this.schedule();
+      return;
+    }
+    this.failedRevision = revision;
     this.status = status === 409 ? "conflict" : "error";
     this.latest = latest;
     this.gone = status === 404;
@@ -223,6 +360,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
   loadLatest(page: NotePage) {
     clearTimeout(this.timer);
     this.generation++;
+    this.commitCandidates = [];
     this.page = page;
     this.version = page.version;
     this.content = noteContentOf(page);
