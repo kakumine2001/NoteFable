@@ -821,29 +821,30 @@ struct ProjectsOverviewView: View {
                     }
                 }
 
-                HStack(spacing: 8) {
-                    LucideIcon(Lucide.search, size: 15, color: Sm.muted)
-                    TextField(L("sb_search_projects"), text: $query)
-                        .font(.nf(14.5))
-                        .textInputAutocapitalization(.never)
+                if !projects.isEmpty {
+                    HStack(spacing: 8) {
+                        LucideIcon(Lucide.search, size: 15, color: Sm.muted)
+                        TextField(L("sb_search_projects"), text: $query)
+                            .font(.nf(14.5))
+                            .textInputAutocapitalization(.never)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 44)
+                    .background(Sm.sidebar, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Sm.border, lineWidth: 1))
                 }
-                .padding(.horizontal, 12)
-                .frame(height: 44)
-                .background(Sm.sidebar, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Sm.border, lineWidth: 1))
 
                 if filtered.isEmpty {
-                    VStack(spacing: 10) {
-                        Text(L(projects.isEmpty ? "sb_projects_empty" : "sb_no_matching_projects"))
-                            .font(.nf(14))
-                            .foregroundStyle(Sm.muted)
-                            .multilineTextAlignment(.center)
-                        if projects.isEmpty {
-                            NotionButton(L("new_project"), kind: .primary) { creating = true }
+                    if !projects.isEmpty {
+                        VStack(spacing: 10) {
+                            Text(L("sb_no_matching_projects"))
+                                .font(.nf(14))
+                                .foregroundStyle(Sm.muted)
+                                .multilineTextAlignment(.center)
                         }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 32)
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 32)
                 } else {
                     VStack(spacing: 10) {
                         ForEach(filtered) { project in

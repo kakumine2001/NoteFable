@@ -56,16 +56,18 @@ export function ProjectsOverview({
         </button>
       </div>
 
-      <label className="projects-overview-search">
-        <Search size={15} aria-hidden="true" />
-        <input
-          type="search"
-          value={query}
-          placeholder={t("Search projects…")}
-          aria-label={t("Search projects…")}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </label>
+      {projects.length > 0 && (
+        <label className="projects-overview-search">
+          <Search size={15} aria-hidden="true" />
+          <input
+            type="search"
+            value={query}
+            placeholder={t("Search projects…")}
+            aria-label={t("Search projects…")}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
+      )}
 
       {filtered.length > 0 ? (
         <div className="projects-overview-grid">
@@ -117,16 +119,11 @@ export function ProjectsOverview({
             );
           })}
         </div>
-      ) : (
+      ) : projects.length > 0 ? (
         <div className="project-hub-empty mt-6">
-          <p>{projects.length ? t("No matching projects.") : t("Create a project to organize chats, instructions, and files.")}</p>
-          {!projects.length && (
-            <button type="button" className="notion-button notion-button-primary mt-3" onClick={() => setCreating(true)}>
-              <Plus size={14} className="mr-1 inline" />{t("New project")}
-            </button>
-          )}
+          <p>{t("No matching projects.")}</p>
         </div>
-      )}
+      ) : null}
 
       {creating && (
         <ProjectEditorDialog

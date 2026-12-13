@@ -719,45 +719,46 @@ internal fun ProjectsOverviewBody(
             NotionButton(stringResource(R.string.new_project), primary = true, onClick = { creating = true })
         }
 
-        // Search input
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .height(44.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Sm.Sidebar)
-                .border(1.dp, Sm.Border, RoundedCornerShape(12.dp))
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            LucideIcon(Lucide.Search, 15.dp, Sm.Muted)
-            Box(Modifier.weight(1f)) {
-                if (query.isEmpty()) Text(stringResource(R.string.sb_search_projects), color = Sm.Faint, fontSize = 14.5.sp)
-                BasicTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    singleLine = true,
-                    textStyle = TextStyle(color = Sm.Ink, fontSize = 14.5.sp),
-                    cursorBrush = SolidColor(Sm.Blue),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+        if (projects.isNotEmpty()) {
+            // Search input
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Sm.Sidebar)
+                    .border(1.dp, Sm.Border, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LucideIcon(Lucide.Search, 15.dp, Sm.Muted)
+                Box(Modifier.weight(1f)) {
+                    if (query.isEmpty()) Text(stringResource(R.string.sb_search_projects), color = Sm.Faint, fontSize = 14.5.sp)
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = Sm.Ink, fontSize = 14.5.sp),
+                        cursorBrush = SolidColor(Sm.Blue),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
 
         if (filtered.isEmpty()) {
-            Column(
-                Modifier.fillMaxWidth().padding(vertical = 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    stringResource(if (projects.isNotEmpty()) R.string.sb_no_matching_projects else R.string.sb_projects_empty),
-                    color = Sm.Muted,
-                    fontSize = 14.sp,
-                )
-                if (projects.isEmpty()) {
-                    NotionButton(stringResource(R.string.new_project), primary = true, onClick = { creating = true })
+            if (projects.isNotEmpty()) {
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.sb_no_matching_projects),
+                        color = Sm.Muted,
+                        fontSize = 14.sp,
+                    )
                 }
             }
         } else {
