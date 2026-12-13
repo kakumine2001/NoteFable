@@ -72,6 +72,14 @@ class PersistentCache(
         return Token(generation, snapshot.epoch, snapshot.fingerprint)
     }
 
+    /** 凭证是否仍属于当前已确认身份且未被清掉（不碰磁盘，可在主线程调用）。 */
+    fun isCurrent(token: Token): Boolean {
+        if (token.generation != generation) return false
+        val snapshot = identity()
+        val fingerprint = snapshot.fingerprint ?: return false
+        return token.epoch == snapshot.epoch && (token.identity == null || token.identity == fingerprint)
+    }
+
     /** 存着的、属于现在这个身份的条目；没有、坏了或身份对不上时为 null。 */
     suspend fun <T> read(kind: Kind, key: String, serializer: KSerializer<T>): T? = withContext(io) {
         val (file, started) = synchronized(lock) {
