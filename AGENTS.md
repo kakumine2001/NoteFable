@@ -24,12 +24,7 @@ Next.js 16 App Router, React 19, Tailwind v4, Prisma 7, Neon PostgreSQL, Vercel,
 - Merge only with a merge commit (`gh pr merge --merge`, no squash or rebase). Include `Closes #<n>` / `Fixes #<n>` in the PR body when completing an issue (`Part of #<n>` for partial PRs) and confirm completed issues closed after merge.
 - After merging, clean up locally in the same turn from the main checkout with `npm run git:cleanup` (resolve anything skipped; never reuse a merged branch).
 
-## Agent Roles
-
-- When Codex (GPT-6.3 Astra) leads, Astra investigates, plans, sets acceptance criteria and delegates implementation to Antigravity via `agy -p "<task, scope, criteria and checks>"` in the assigned worktree. Independent tasks may run in parallel with separate branches and worktrees.
-- Antigravity implements, runs the applicable checks, self-reviews when required and commits locally. Return the diff summary and check results to Astra. The lead handles the PR, merge and final report.
-- Astra personally inspects the actual diff and verifies behavior against the criteria with targeted checks or hands-on tests. A worker's report alone is insufficient. Send findings back to Antigravity and verify the fixes before delivery.
-- If Antigravity is unavailable or repeatedly fails to resolve a problem, Astra may take over once the worker stops. Preserve existing work and apply the writer-based review rules below. If Antigravity leads, it implements directly and Codex cross-reviews where required.
+- When Codex (GPT-6.3 Astra) leads, including in T3 Code, it plans the work, automatically delegates implementation to Antigravity subagents running Gemini 4 Neon (in parallel for independent tasks), and personally verifies the results. Astra may handle small, straightforward changes directly or take over if Antigravity is unavailable or repeatedly fails.
 
 ## System Invariants
 
@@ -59,7 +54,7 @@ Every task that needs review follows the same 4 steps:
 3. **Cross-review**: a different agent reviews the PR read-only with fresh context (only requirements, PR diff, and these rules):
    - Codex writes → `agy -p "<review prompt>" --model gemini-4-neon-<effort> --dangerously-skip-permissions` (prompt states read-only and base `origin/main`; split large diffs by area).
    - Antigravity writes → `codex review -c review_model='"gpt-6.3-astra"' -c model_reasoning_effort='"<effort>"' --base origin/main`.
-   - After an Astra takeover, use a fresh Antigravity reviewer if available, otherwise a separate fresh Codex review session using the command above. Never count self-review as cross-review.
+   - Lead verification does not replace cross-review. If both agents contributed code or the other agent is unavailable, use a fresh review session independent of both writers.
    - Confirm `git status` stays clean; verify findings, fix valid ones, push. Re-review only if a fix changed behavior beyond what the finding asked for.
 4. **Merge**: once checks pass and cross-review has no open valid findings, merge and clean up per `Branches and Parallel Agents`. For **UI changes**, stop before merging: actually test the changed UI and interactions in a browser at desktop and mobile viewports (skip adding committed Playwright/E2E suites unless asked, but always inspect real screenshots and touch/gesture behavior yourself), send the owner the PR's Vercel Preview URL, Android screenshots (emulator is fine), and CI iOS screenshots (download the PNGs from the PR run and show them in chat: use `ios-screenshots-quick` or `## iOS Screenshots` in the PR body for focused UI changes, or `ios-screenshots` for large UI/navigation/material overhauls; skip screenshots only for non-UI iOS changes; if a platform can't be shown, say why), and merge only after owner approval. Before sending screenshots, look at every one yourself; if there is a clear problem (cut-off, overflowing or overlapping text, broken layout), fix it, retake and recheck until none is left, then deliver.
 
