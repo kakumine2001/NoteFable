@@ -26,7 +26,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** 项目总览：空的时候只留标题旁一个“新建项目”，不再在下面重复放一个；有项目时才出搜索框。截图在 recordRoborazziDebug 时写出。 */
+/** 项目总览：空的时候只留标题旁一个“新建项目”，不再在下面重复放一个；有项目时才出搜索框；没读到 / 读失败和空列表分得开。截图在 recordRoborazziDebug 时写出。 */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xxhdpi")
@@ -37,7 +37,14 @@ class ProjectsOverviewBodyTest {
     private var created = mutableListOf<String>()
     private var opened = mutableListOf<String>()
 
-    private fun show(projects: List<ChatProjectSummary>, sessions: List<SessionSummary> = emptyList()) {
+    private var retries = 0
+
+    private fun show(
+        projects: List<ChatProjectSummary>,
+        sessions: List<SessionSummary> = emptyList(),
+        loaded: Boolean = true,
+        failed: Boolean = false,
+    ) {
         compose.setContent {
             NoteFableTheme {
                 ProjectsOverviewBody(
@@ -50,6 +57,9 @@ class ProjectsOverviewBodyTest {
                     onOpenProject = { opened += it },
                     onQuickChatInProject = {},
                     modifier = Modifier.fillMaxSize(),
+                    loaded = loaded,
+                    failed = failed,
+                    onRetry = { retries++ },
                 )
             }
         }
@@ -121,6 +131,102 @@ class ProjectsOverviewBodyTest {
         compose.onAllNodes(hasSetTextAction()).assertCountEquals(1)
         compose.onAllNodesWithText("No matching projects.").assertCountEquals(1)
         compose.onAllNodesWithText("New project").assertCountEquals(1)
+    }
+
+    @Test
+    fun `list rows label chat and knowledge counts without broken plurals`() {
+        show(listOf(research), listOf(SessionSummary("s1", "First chat", projectId = "p1")))
+        compose.onAllNodesWithText("Chats 1 · Knowledge 2").assertCountEquals(1)
+        compose.onAllNodesWithText("1 chats", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun `a list that has not loaded yet shows loading, not an empty overview`() {
+        show(emptyList(), loaded = false)
+        compose.onAllNodesWithText("Loading…").assertCountEquals(1)
+        compose.onAllNodesWithText("New project").assertCountEquals(1)
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        compose.onAllNodesWithText("No matching projects.").assertCountEquals(0)
+        compose.onAllNodesWithText("Retry").assertCountEquals(0)
+        shot("loading")
+    }
+
+    @Test
+    fun `a failed first load shows the error with one Retry and no search`() {
+        show(emptyList(), loaded = false, failed = true)
+        compose.onAllNodesWithText("Could not load projects. Refresh to retry.").assertCountEquals(1)
+        compose.onAllNodesWithText("Loading…").assertCountEquals(0)
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        compose.onAllNodesWithText("New project").assertCountEquals(1)
+        shot("failed")
+        compose.onNodeWithText("Retry").performClick()
+        compose.waitForIdle()
+        assertEquals(1, retries)
+    }
+
+    @Test
+    fun `a failed refresh keeps the cached list and its search`() {
+        show(listOf(research), loaded = true, failed = true)
+        compose.onAllNodesWithText("Could not load projects. Refresh to retry.").assertCountEquals(1)
+        compose.onAllNodesWithText("Research Hub").assertCountEquals(1)
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(1)
+        compose.onAllNodesWithText("Retry").assertCountEquals(1)
+        shot("cached-failed")
+    }
+
+    @Test
+    fun `retrying hides the error and shows loading until the list arrives`() {
+        var loaded by mutableStateOf(false)
+        var failed by mutableStateOf(true)
+        var projects by mutableStateOf(emptyList<ChatProjectSummary>())
+        compose.setContent {
+            NoteFableTheme {
+                ProjectsOverviewBody(
+                    projects = projects,
+                    sessions = emptyList(),
+                    createProject = { _, _, _, _ -> null to null },
+                    onOpenProject = {},
+                    onQuickChatInProject = {},
+                    loaded = loaded,
+                    failed = failed,
+                    onRetry = { retries++; failed = false },
+                )
+            }
+        }
+        compose.onNodeWithText("Retry").performClick()
+        compose.waitForIdle()
+        assertEquals(1, retries)
+        compose.onAllNodesWithText("Retry").assertCountEquals(0)
+        compose.onAllNodesWithText("Loading…").assertCountEquals(1)
+        loaded = true
+        compose.waitForIdle()
+        // 读到的是空列表：只剩标题旁一个新建，不出搜索框、不出"无匹配"。
+        compose.onAllNodesWithText("Loading…").assertCountEquals(0)
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        compose.onAllNodesWithText("No matching projects.").assertCountEquals(0)
+        compose.onAllNodesWithText("New project").assertCountEquals(1)
+        projects = listOf(research)
+        compose.waitForIdle()
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(1)
+    }
+
+    @Test
+    @Config(qualifiers = "+ar-ldrtl")
+    fun `rtl failed load shows the localized error and Retry`() {
+        val app = RuntimeEnvironment.getApplication()
+        show(emptyList(), loaded = false, failed = true)
+        compose.onAllNodesWithText(app.getString(R.string.sb_err_load_projects)).assertCountEquals(1)
+        compose.onAllNodesWithText(app.getString(R.string.retry)).assertCountEquals(1)
+        shot("failed-rtl")
+    }
+
+    @Test
+    @Config(qualifiers = "+ar-ldrtl")
+    fun `rtl list rows use the localized count label`() {
+        val app = RuntimeEnvironment.getApplication()
+        show(listOf(research), listOf(SessionSummary("s1", "First chat", projectId = "p1")))
+        compose.onAllNodesWithText(app.getString(R.string.sb_chats_and_knowledge, 1, 2)).assertCountEquals(1)
+        shot("list-rtl")
     }
 
     @Test

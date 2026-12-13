@@ -682,6 +682,11 @@ internal fun ProjectsOverviewBody(
     onOpenProject: (String) -> Unit,
     onQuickChatInProject: (String) -> Unit,
     modifier: Modifier = Modifier,
+    /** 项目列表至少读到过一次（服务端或磁盘缓存）。没读到时不把空白当成"没有项目"。 */
+    loaded: Boolean = true,
+    /** 读项目列表失败（SidebarUiState.projectsFailed）：留着已有列表，上面出错误和重试。 */
+    failed: Boolean = false,
+    onRetry: () -> Unit = {},
 ) {
     var query by remember { mutableStateOf("") }
     var creating by remember { mutableStateOf(false) }
@@ -698,7 +703,8 @@ internal fun ProjectsOverviewBody(
         else sorted.filter { it.name.lowercase().contains(q) || (it.description ?: "").lowercase().contains(q) }
     }
     // 没有项目时不出搜索框（新建只留标题旁一个）；搜索框里还有字时留着，免得藏住旧的检索词。
-    val showSearch = projects.isNotEmpty() || query.isNotEmpty()
+    // 还没读到列表（读取中、失败）时也不出：空白和"没有项目"要分得开。
+    val showSearch = projects.isNotEmpty() || (loaded && query.isNotEmpty())
 
     Column(
         modifier
@@ -719,6 +725,12 @@ internal fun ProjectsOverviewBody(
                 )
             }
             NotionButton(stringResource(R.string.new_project), primary = true, onClick = { creating = true })
+        }
+
+        // 读失败：已有列表照常显示，上面一条错误和重试（点了就消失，只重新请求一次）。
+        if (failed) ErrorBar(stringResource(R.string.sb_err_load_projects), onRetry)
+        if (!loaded && !failed && projects.isEmpty()) {
+            Text(stringResource(R.string.sb_loading), color = Sm.Muted, fontSize = 14.sp)
         }
 
         if (showSearch) {

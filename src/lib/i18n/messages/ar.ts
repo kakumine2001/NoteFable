@@ -1436,7 +1436,7 @@ export const ar: Record<string, string> = {
   "Download {name}": "تنزيل {name}",
   "Group chats, standing instructions, files, and Workspace pages into dedicated hubs.": "اجمع المحادثات والتعليمات الدائمة والملفات وصفحات مساحة العمل في مراكز مخصصة للمشاريع.",
   "Search projects…": "البحث في المشاريع…",
-  "{chats} chats · {knowledge} knowledge": "{chats} محادثات · {knowledge} مصادر",
+  "Chats {chats} · Knowledge {knowledge}": "المحادثات: {chats} · المعرفة: {knowledge}",
   "No matching projects.": "لا توجد مشاريع مطابقة.",
   "Open project": "فتح المشروع",
   "Uploaded files": "الملفات المرفوعة",

@@ -365,7 +365,7 @@ cd mobile/android
 ./gradlew recordRoborazziDebug --tests '*ProjectsOverviewBodyTest*'   # Compose 画面截图，输出 app/build/outputs/roborazzi/
 ```
 
-- **画面测试与截图（Robolectric + Roborazzi，Apache-2.0，只在测试依赖里）**：没有 KVM、跑不了模拟器的机器也能在 JVM 上渲染 Compose 画面（`@GraphicsMode(NATIVE)`）。断言照常在 `testDebugUnitTest` 里跑（CI 同样），`captureRoboImage` 只在 `recordRoborazziDebug` 时写 PNG（不提交，没有参照图比对）。字体是 Robolectric 的替代字体，排版、间距和 RTL 镜像可信，字形不等于真机。现有：`ProjectsOverviewBodyTest`（项目总览的空页、列表、搜索无结果、阿拉伯语 RTL）。
+- **画面测试与截图（Robolectric + Roborazzi，Apache-2.0，只在测试依赖里）**：没有 KVM、跑不了模拟器的机器也能在 JVM 上渲染 Compose 画面（`@GraphicsMode(NATIVE)`）。断言照常在 `testDebugUnitTest` 里跑（CI 同样），`captureRoboImage` 只在 `recordRoborazziDebug` 时写 PNG（不提交，没有参照图比对）。字体是 Robolectric 的替代字体，排版、间距和 RTL 镜像可信，字形不等于真机。现有：`ProjectsOverviewBodyTest`（项目总览的空页、列表与计数、搜索无结果、未读到 / 读失败 / 缓存列表加读失败与重试、阿拉伯语 RTL）。
 
 - **原生编辑栏**（约定见 [notes-flow.md](notes-flow.md) 的“原生编辑栏”；iOS 是 Liquid Glass 胶囊，Android 是 Material 3 工具栏）：
   - 桥（`ui/NoteEditor.kt`）：`NoteEmbedBridge.canShowEditBar()` 声明后网页不再显示自己的浮动格式工具栏和块选择栏；`editState` / `editMenus` 解析成 `EmbedMessage.EditState` / `EditMenus`，只由 `NoteEmbedHost` 收下（`editState`、`editMenusFor(lang)`），不往外转；操作走 `bridge.edit(EditCommand)`（`editScript`，网页没有 `edit` 函数时什么都不做）。换页、离开（`park`）、WebView 重新载入 / 销毁 / 崩溃、全屏向导类画面接走 WebView 时状态回到 none；放映、盖着的向导 / AI 生成 / PPTX 导入期间只是不显示（网页的状态只在变化时发，清掉了回来就不显示了）。

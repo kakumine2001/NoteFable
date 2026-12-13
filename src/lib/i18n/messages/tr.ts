@@ -1436,7 +1436,7 @@ export const tr: Record<string, string> = {
   "Download {name}": "{name} dosyasını indir",
   "Group chats, standing instructions, files, and Workspace pages into dedicated hubs.": "Sohbetleri, kalıcı talimatları, dosyaları ve Çalışma alanı sayfalarını özel proje merkezlerinde toplayın.",
   "Search projects…": "Projelerde ara…",
-  "{chats} chats · {knowledge} knowledge": "{chats} sohbet · {knowledge} kaynak",
+  "Chats {chats} · Knowledge {knowledge}": "{chats} sohbet · {knowledge} kaynak",
   "No matching projects.": "Eşleşen proje yok.",
   "Open project": "Projeyi aç",
   "Uploaded files": "Yüklenen dosyalar",

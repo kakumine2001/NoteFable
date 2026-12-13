@@ -660,7 +660,7 @@
 "sb_no_linked_pages" = "Nessuna pagina collegata.";
 "sb_projects_subtitle" = "Raggruppa chat, istruzioni fisse, file e pagine dello Spazio in hub dedicati.";
 "sb_search_projects" = "Cerca progetti…";
-"sb_chats_and_knowledge" = "%1$d chat · %2$d fonti";
+"sb_chats_and_knowledge" = "Chat %1$d · Conoscenza %2$d";
 "sb_no_matching_projects" = "Nessun progetto corrispondente.";
 "sb_ask_in_project" = "Chiedi in “%1$s”…";
 "sb_upload_file" = "Carica file";

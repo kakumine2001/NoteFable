@@ -1436,7 +1436,7 @@ export const ptBR: Record<string, string> = {
   "Download {name}": "Baixar {name}",
   "Group chats, standing instructions, files, and Workspace pages into dedicated hubs.": "Reúna chats, instruções fixas, arquivos e páginas do Espaço em centrais dedicadas.",
   "Search projects…": "Pesquisar projetos…",
-  "{chats} chats · {knowledge} knowledge": "{chats} chats · {knowledge} itens de conhecimento",
+  "Chats {chats} · Knowledge {knowledge}": "Chats {chats} · Conhecimento {knowledge}",
   "No matching projects.": "Nenhum projeto correspondente.",
   "Open project": "Abrir projeto",
   "Uploaded files": "Arquivos enviados",

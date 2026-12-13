@@ -875,6 +875,9 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                                 viewModel.newChat()
                                 sidebarViewModel.openProjectHub(projectId, focusComposer = true)
                             },
+                            loaded = side.projectsLoaded,
+                            failed = side.projectsFailed,
+                            onRetry = sidebarViewModel::refreshProjectsIfNeeded,
                         )
                     }
                 } else null,

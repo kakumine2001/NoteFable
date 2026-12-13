@@ -1445,7 +1445,7 @@ export const zh: Record<string, string> = {
   "Download {name}": "下载 {name}",
   "Group chats, standing instructions, files, and Workspace pages into dedicated hubs.": "将聊天、长期指令、文件与工作区页面整理到专属项目中心。",
   "Search projects…": "搜索项目…",
-  "{chats} chats · {knowledge} knowledge": "{chats} 个聊天 · {knowledge} 项资料",
+  "Chats {chats} · Knowledge {knowledge}": "{chats} 个聊天 · {knowledge} 项资料",
   "No matching projects.": "没有匹配的项目。",
   "Open project": "打开项目",
   "Uploaded files": "已上传文件",

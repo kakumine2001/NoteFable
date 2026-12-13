@@ -1436,7 +1436,7 @@ export const hi: Record<string, string> = {
   "Download {name}": "{name} डाउनलोड करें",
   "Group chats, standing instructions, files, and Workspace pages into dedicated hubs.": "चैट, स्थायी निर्देश, फ़ाइलें और वर्कस्पेस पेजों को अलग-अलग प्रोजेक्ट हब में व्यवस्थित करें।",
   "Search projects…": "प्रोजेक्ट खोजें…",
-  "{chats} chats · {knowledge} knowledge": "{chats} चैट · {knowledge} स्रोत",
+  "Chats {chats} · Knowledge {knowledge}": "{chats} चैट · {knowledge} स्रोत",
   "No matching projects.": "कोई मिलता-जुलता प्रोजेक्ट नहीं मिला।",
   "Open project": "प्रोजेक्ट खोलें",
   "Uploaded files": "अपलोड की गई फ़ाइलें",

@@ -70,7 +70,7 @@
     <string name="sb_no_linked_pages">لا توجد صفحات مرتبطة بعد.</string>
     <string name="sb_projects_subtitle">اجمع المحادثات والتعليمات الدائمة والملفات وصفحات مساحة العمل في مراكز مخصصة للمشاريع.</string>
     <string name="sb_search_projects">البحث في المشاريع…</string>
-    <string name="sb_chats_and_knowledge">%1$d محادثات · %2$d مصادر</string>
+    <string name="sb_chats_and_knowledge">المحادثات: %1$d · المعرفة: %2$d</string>
     <string name="sb_no_matching_projects">لا توجد مشاريع مطابقة.</string>
     <string name="sb_ask_in_project">اسأل في «%1$s»…</string>
     <string name="sb_upload_file">رفع ملف</string>

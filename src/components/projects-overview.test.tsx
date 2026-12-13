@@ -237,4 +237,71 @@ describe("ProjectsOverview", () => {
     expect(container.textContent).toContain("No matching projects.");
     expect(container.querySelectorAll(".projects-new-btn")).toHaveLength(1);
   });
+
+  it("labels each card's chat and knowledge counts without English plural mistakes", async () => {
+    await act(async () => {
+      root!.render(
+        <ProjectsOverview projects={[sampleProject]} sessions={[sampleSession]} onOpenProject={vi.fn()} onQuickChatInProject={vi.fn()} onCreateProject={vi.fn(async () => null)} />,
+      );
+    });
+    expect(container.textContent).toContain("Chats 1 · Knowledge 2");
+    expect(container.textContent).not.toContain("1 chats");
+  });
+
+  it("shows loading instead of an empty overview before the list has been read", async () => {
+    await act(async () => {
+      root!.render(
+        <ProjectsOverview projects={[]} sessions={[]} loaded={false} onOpenProject={vi.fn()} onQuickChatInProject={vi.fn()} onCreateProject={vi.fn(async () => null)} />,
+      );
+    });
+    expect(container.querySelector(".projects-overview-loading")?.textContent).toBe("Loading…");
+    expect(container.querySelector('input[type="search"]')).toBeNull();
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.textContent).not.toContain("No matching projects.");
+    expect(container.querySelectorAll(".projects-new-btn")).toHaveLength(1);
+  });
+
+  it("shows the load error with one Retry (no search, no loading) when the first load failed", async () => {
+    const onRetry = vi.fn();
+    await act(async () => {
+      root!.render(
+        <ProjectsOverview projects={[]} sessions={[]} loaded={false} loadError="Could not load projects. Refresh to retry." onRetry={onRetry} onOpenProject={vi.fn()} onQuickChatInProject={vi.fn()} onCreateProject={vi.fn(async () => null)} />,
+      );
+    });
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Could not load projects. Refresh to retry.");
+    const retry = [...container.querySelectorAll("button")].filter((b) => b.textContent === "Retry");
+    expect(retry).toHaveLength(1);
+    expect(container.querySelector(".projects-overview-loading")).toBeNull();
+    expect(container.querySelector('input[type="search"]')).toBeNull();
+    expect(container.querySelectorAll(".projects-new-btn")).toHaveLength(1);
+    // linkedom にはフォーカスが無いので、New project へ渡すことだけを確かめる（押すと Retry は消える）。
+    const newBtn = container.querySelector(".projects-new-btn") as HTMLButtonElement;
+    const focus = vi.fn();
+    newBtn.focus = focus;
+    await act(async () => { retry[0].click(); });
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(focus).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a cached list, its search, and No matching projects when a refresh failed", async () => {
+    await act(async () => {
+      root!.render(
+        <ProjectsOverview projects={[sampleProject]} sessions={[]} loaded loadError="Could not load projects. Refresh to retry." onRetry={vi.fn()} onOpenProject={vi.fn()} onQuickChatInProject={vi.fn()} onCreateProject={vi.fn(async () => null)} />,
+      );
+    });
+    expect(container.querySelector('[role="alert"]')).toBeTruthy();
+    expect(container.textContent).toContain("Research Hub");
+    const searchInput = container.querySelector('input[type="search"]') as HTMLInputElement;
+    expect(searchInput).toBeTruthy();
+    await act(async () => {
+      const propsKey = Object.keys(searchInput).find((key) => key.startsWith("__reactProps$"));
+      const reactProps = propsKey
+        ? (searchInput as unknown as Record<string, { onChange?: (event: unknown) => void }>)[propsKey]
+        : undefined;
+      searchInput.value = "zzz";
+      reactProps?.onChange?.({ target: searchInput, currentTarget: searchInput });
+    });
+    expect(container.textContent).toContain("No matching projects.");
+  });
 });

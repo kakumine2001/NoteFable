@@ -30,6 +30,8 @@ enum ScreenshotScene: String, CaseIterable, Sendable {
     case projectsOverview = "projects-overview"
     /// 还没有项目的总览：只有标题旁一个“新建项目”，没有搜索框和第二个新建按钮。
     case projectsOverviewEmpty = "projects-overview-empty"
+    /// 项目列表刷新失败：已有列表照常显示，上面一条“读不到项目”和重试。
+    case projectsOverviewFailed = "projects-overview-failed"
     case projectHub = "project-hub"
     case projectKnowledge = "project-knowledge"
     case workspace

@@ -30,7 +30,7 @@ final class FixtureLaunch {
     private let samplePdfSize = 131_072
     private var sampleCsvURL: URL?
     private let sampleCsvSize = 43_008
-    /// 离线传输层：`projects-overview-empty` 场景临时把项目列表变空。
+    /// 离线传输层：`projects-overview-empty` 场景临时把项目列表变空，`projects-overview-failed` 临时让它读不到。
     private var transport: FixtureTransport?
 
     var scene: ScreenshotScene { scenes[0] }
@@ -334,13 +334,14 @@ final class FixtureLaunch {
             || Self.editorScenes.contains(target)
         let targetUsesSearch = (target == .search || target == .searchScrolled)
         if app.sidebar.state.surface != nil && target != .projectsOverview && target != .projectsOverviewEmpty
-            && target != .projectHub && target != .projectKnowledge
+            && target != .projectsOverviewFailed && target != .projectHub && target != .projectKnowledge
         {
             app.sidebar.closeProjectSurface()
         }
-        if previous == .projectsOverviewEmpty {
-            // 空项目只给这一个场景：还原项目列表，后面的抽屉、项目主页等照常有项目。
+        if previous == .projectsOverviewEmpty || previous == .projectsOverviewFailed {
+            // 空项目 / 读失败只给这一个场景：还原项目列表，后面的抽屉、项目主页等照常有项目。
             transport?.setProjectsHidden(false)
+            transport?.setProjectsFailing(false)
             app.sidebar.refreshProjects()
             _ = await poll(until: Date().addingTimeInterval(5)) {
                 !app.sidebar.state.projectsLoading && !app.sidebar.state.projects.isEmpty
@@ -590,6 +591,25 @@ final class FixtureLaunch {
                     && app.sidebar.state.projectsLoaded
                     && !app.sidebar.state.projectsLoading
                     && app.sidebar.state.projects.isEmpty
+            }
+
+        case .projectsOverviewFailed:
+            // 先有一份读到的列表，再让刷新失败：列表留着，上面出错误和重试。
+            if app.sidebar.state.projects.isEmpty || !app.sidebar.state.projectsLoaded {
+                app.sidebar.refreshProjects()
+                _ = await poll(until: deadline) {
+                    !app.sidebar.state.projectsLoading && !app.sidebar.state.projects.isEmpty
+                }
+            }
+            transport?.setProjectsFailing(true)
+            app.sidebar.refreshProjects()
+            router.openProjectsOverview()
+            return await poll(until: deadline) {
+                router.selectedTab == .chat
+                    && app.sidebar.state.surface == .overview
+                    && app.sidebar.state.projectsFailed
+                    && !app.sidebar.state.projectsLoading
+                    && !app.sidebar.state.projects.isEmpty
             }
 
         case .projectHub, .projectKnowledge:

@@ -660,7 +660,7 @@
 "sb_no_linked_pages" = "Noch keine verknüpften Seiten.";
 "sb_projects_subtitle" = "Bündle Chats, feste Anweisungen, Dateien und Seiten aus dem Arbeitsbereich in eigenen Projekt-Hubs.";
 "sb_search_projects" = "Projekte durchsuchen…";
-"sb_chats_and_knowledge" = "%1$d Chats · %2$d Quellen";
+"sb_chats_and_knowledge" = "Chats %1$d · Wissen %2$d";
 "sb_no_matching_projects" = "Keine passenden Projekte.";
 "sb_ask_in_project" = "In „%1$s“ fragen…";
 "sb_upload_file" = "Datei hochladen";

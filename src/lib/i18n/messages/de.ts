@@ -1436,7 +1436,7 @@ export const de: Record<string, string> = {
   "Download {name}": "{name} herunterladen",
   "Group chats, standing instructions, files, and Workspace pages into dedicated hubs.": "Bündle Chats, feste Anweisungen, Dateien und Seiten aus dem Arbeitsbereich in eigenen Projekt-Hubs.",
   "Search projects…": "Projekte durchsuchen…",
-  "{chats} chats · {knowledge} knowledge": "{chats} Chats · {knowledge} Quellen",
+  "Chats {chats} · Knowledge {knowledge}": "Chats {chats} · Wissen {knowledge}",
   "No matching projects.": "Keine passenden Projekte.",
   "Open project": "Projekt öffnen",
   "Uploaded files": "Hochgeladene Dateien",

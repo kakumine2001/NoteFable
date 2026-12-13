@@ -1436,7 +1436,7 @@ export const id: Record<string, string> = {
   "Download {name}": "Unduh {name}",
   "Group chats, standing instructions, files, and Workspace pages into dedicated hubs.": "Kumpulkan chat, instruksi tetap, file, dan halaman Ruang kerja dalam pusat proyek khusus.",
   "Search projects…": "Cari proyek…",
-  "{chats} chats · {knowledge} knowledge": "{chats} chat · {knowledge} referensi",
+  "Chats {chats} · Knowledge {knowledge}": "{chats} chat · {knowledge} referensi",
   "No matching projects.": "Tidak ada proyek yang cocok.",
   "Open project": "Buka proyek",
   "Uploaded files": "File yang diunggah",

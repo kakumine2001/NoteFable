@@ -794,7 +794,8 @@ struct ProjectsOverviewView: View {
     @State private var creating = false
 
     var body: some View {
-        let projects = app.sidebar.state.projects
+        let side = app.sidebar.state
+        let projects = side.projects
         let sessions = app.chat.state.sessions
         let counts = Dictionary(grouping: sessions.compactMap(\.projectId), by: { $0 }).mapValues(\.count)
         let sorted = orderedProjects(projects)
@@ -803,7 +804,8 @@ struct ProjectsOverviewView: View {
             $0.name.lowercased().contains(trimmedQuery) || ($0.description ?? "").lowercased().contains(trimmedQuery)
         }
         // 没有项目时不出搜索框（新建只留标题旁一个）；搜索框里还有字时留着，免得藏住旧的检索词。
-        let showSearch = !projects.isEmpty || !query.isEmpty
+        // 还没读到列表（读取中、失败）时也不出：空白和"没有项目"要分得开。
+        let showSearch = !projects.isEmpty || (side.projectsLoaded && !query.isEmpty)
 
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 14) {
@@ -821,6 +823,15 @@ struct ProjectsOverviewView: View {
                     NotionButton(L("new_project"), kind: .primary) {
                         creating = true
                     }
+                }
+
+                // 读失败：已有列表照常显示，上面一条错误和重试（点了就消失，只重新请求一次）。
+                if side.projectsFailed {
+                    NotesErrorBar(L("sb_err_load_projects"), onRetry: { app.sidebar.refreshProjectsIfNeeded() })
+                } else if !side.projectsLoaded && projects.isEmpty {
+                    Text(L("sb_loading"))
+                        .font(.nf(14))
+                        .foregroundStyle(Sm.muted)
                 }
 
                 if showSearch {

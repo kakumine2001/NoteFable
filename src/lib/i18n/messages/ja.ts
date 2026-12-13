@@ -1437,7 +1437,7 @@ export const ja: Record<string, string> = {
   "Download {name}": "{name} をダウンロード",
   "Group chats, standing instructions, files, and Workspace pages into dedicated hubs.": "チャット、共通の指示、ファイル、ワークスペースのページをプロジェクトごとに整理できます。",
   "Search projects…": "プロジェクトを検索…",
-  "{chats} chats · {knowledge} knowledge": "チャット{chats}件 · 資料{knowledge}件",
+  "Chats {chats} · Knowledge {knowledge}": "チャット{chats}件 · 資料{knowledge}件",
   "No matching projects.": "一致するプロジェクトはありません。",
   "Open project": "プロジェクトを開く",
   "Uploaded files": "アップロードしたファイル",

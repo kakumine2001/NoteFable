@@ -1436,7 +1436,7 @@ export const th: Record<string, string> = {
   "Download {name}": "ดาวน์โหลด {name}",
   "Group chats, standing instructions, files, and Workspace pages into dedicated hubs.": "รวมแชท คำสั่งประจำ ไฟล์ และหน้าพื้นที่ทำงานไว้ในศูนย์รวมโปรเจกต์เฉพาะ",
   "Search projects…": "ค้นหาโปรเจกต์…",
-  "{chats} chats · {knowledge} knowledge": "{chats} แชท · {knowledge} คลังข้อมูล",
+  "Chats {chats} · Knowledge {knowledge}": "{chats} แชท · {knowledge} คลังข้อมูล",
   "No matching projects.": "ไม่พบโปรเจกต์ที่ตรงกัน",
   "Open project": "เปิดโปรเจกต์",
   "Uploaded files": "ไฟล์ที่อัปโหลด",

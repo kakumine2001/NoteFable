@@ -360,6 +360,9 @@
   color: var(--nf-ink);
   font-size: 0.92rem;
 }
+.projects-overview-error {
+  margin-bottom: 1.15rem;
+}
 .projects-overview-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

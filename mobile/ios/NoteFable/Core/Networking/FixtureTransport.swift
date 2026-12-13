@@ -59,6 +59,11 @@ final class FixtureTransport: HTTPTransport, @unchecked Sendable {
         lock.withLock { catalog.projectsHidden = hidden }
     }
 
+    /// 截图批次里临时让读项目列表失败（`projects-overview-failed`），之后的场景再还原。
+    func setProjectsFailing(_ failing: Bool) {
+        lock.withLock { catalog.projectsFailing = failing }
+    }
+
     func send(_ request: HTTPRequest) async throws -> (Data, HTTPURLResponse) {
         let reply = try await answer(request)
         return (reply.body, Self.head(request, reply))

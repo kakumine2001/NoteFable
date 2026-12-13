@@ -16,12 +16,20 @@ export function ProjectsOverview({
   onOpenProject,
   onQuickChatInProject,
   onCreateProject,
+  loaded = true,
+  loadError = "",
+  onRetry,
 }: {
   projects: ChatProjectSummary[];
   sessions: Session[];
   onOpenProject: (projectId: string) => void;
   onQuickChatInProject: (projectId: string) => void;
   onCreateProject: (payload: ProjectEditorPayload) => Promise<ChatProjectSummary | null>;
+  /** 一覧をサーバー（または端末に残した一覧）から一度でも読めたか。まだなら「プロジェクトが無い」とは見せない。 */
+  loaded?: boolean;
+  /** 一覧を読めなかったときの文言（use-chat-projects の chatProjectError、未翻訳のキー）。 */
+  loadError?: string;
+  onRetry?: () => void;
 }) {
   const t = useT();
   const [query, setQuery] = useState("");
@@ -54,7 +62,8 @@ export function ProjectsOverview({
     return sorted.filter((p) => p.name.toLowerCase().includes(q) || (p.description ?? "").toLowerCase().includes(q));
   }, [projects, query]);
   // 項目が無いときは探す物も無いので検索欄を出さない（新規作成は見出しの New project 一つだけ）。打ちかけの語があるうちは残す。
-  const showSearch = projects.length > 0 || query !== "";
+  // まだ一覧を読めていない間（読み込み中・失敗）は、空の一覧と区別がつくよう検索欄も「一致なし」も出さない。
+  const showSearch = projects.length > 0 || (loaded && query !== "");
 
   return (
     <div ref={rootRef} className="projects-overview">
@@ -70,6 +79,16 @@ export function ProjectsOverview({
           <span>{t("New project")}</span>
         </button>
       </div>
+
+      {/* 読めなかったときは、端末に残した一覧があればそのまま見せたまま、上に再試行を出す（押すと消え、読み直しは 1 回だけ）。 */}
+      {loadError && (
+        <div className="notion-error projects-overview-error" role="alert">
+          <span className="min-w-0 flex-1">{t(loadError)}</span>
+          {/* 押すとこのボタンは消えるので、フォーカスは同じ画面の New project へ渡す（body へ落とさない）。 */}
+          {onRetry && <button type="button" className="notion-button" onClick={() => { newProjectRef.current?.focus({ preventScroll: true }); onRetry(); }}>{t("Retry")}</button>}
+        </div>
+      )}
+      {!loaded && !loadError && projects.length === 0 && <p className="notes-loading projects-overview-loading">{t("Loading…")}</p>}
 
       {showSearch && (
         <label className="projects-overview-search">
@@ -114,7 +133,7 @@ export function ProjectsOverview({
                       <p className="mt-0.5 truncate text-xs text-[var(--notion-muted)]">{project.description}</p>
                     )}
                     <p className="mt-1 text-xs text-[var(--notion-faint)]">
-                      {t("{chats} chats · {knowledge} knowledge", { chats: chatsCount, knowledge: knowledgeCount })}
+                      {t("Chats {chats} · Knowledge {knowledge}", { chats: chatsCount, knowledge: knowledgeCount })}
                     </p>
                   </div>
                   <button

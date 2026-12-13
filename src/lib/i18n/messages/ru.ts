@@ -1436,7 +1436,7 @@ export const ru: Record<string, string> = {
   "Download {name}": "Скачать {name}",
   "Group chats, standing instructions, files, and Workspace pages into dedicated hubs.": "Объединяйте чаты, постоянные инструкции, файлы и страницы Пространства в отдельных центрах проектов.",
   "Search projects…": "Поиск проектов…",
-  "{chats} chats · {knowledge} knowledge": "Чатов: {chats} · Материалов: {knowledge}",
+  "Chats {chats} · Knowledge {knowledge}": "Чатов: {chats} · Материалов: {knowledge}",
   "No matching projects.": "Подходящих проектов нет.",
   "Open project": "Открыть проект",
   "Uploaded files": "Загруженные файлы",

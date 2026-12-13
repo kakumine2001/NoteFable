@@ -105,6 +105,8 @@ struct FixtureCatalog: Sendable {
     private var projectChatSent = false
     /// `projects-overview-empty` 场景期间项目列表回答为空（FixtureTransport.setProjectsHidden）。
     var projectsHidden = false
+    /// `projects-overview-failed` 场景期间读项目列表失败（FixtureTransport.setProjectsFailing）。
+    var projectsFailing = false
 
     mutating func reply(to request: HTTPRequest) -> FixtureTransport.Reply? {
         guard request.url.host?.lowercased() == FixtureMode.host,
@@ -170,6 +172,7 @@ struct FixtureCatalog: Sendable {
             return jsonReply(["ok": true])
 
         case ("GET", "/api/chat-projects"):
+            if projectsFailing { return jsonReply(["error": "Failed to load projects."], status: 500) }
             return jsonReply(projectsHidden ? ["projects": .array([])] : projectsPayload())
 
         case ("POST", "/api/chat-projects"):
