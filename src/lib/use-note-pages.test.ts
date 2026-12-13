@@ -178,11 +178,13 @@ import {
   cacheToken,
   flushPersistentCacheForTests,
   memoryCacheBackend,
+  NATIVE_CACHE_SCOPE_EVENT,
   PAGES_CACHE_KEY,
   pageCacheKey,
   readCached,
   resetPersistentCacheForTests,
   verifyPersistentCacheAccount,
+  wipePersistentCache,
   writeCached,
 } from "./persistent-cache";
 import { fetchWorkspacePageList, resetWorkspacePageListForTests } from "./workspace-page-list";
@@ -3235,5 +3237,323 @@ describe("useNotePages mutations detach shared workspace page list coalescing", 
       await expect(coalesced).resolves.toEqual({ status: "ok", pages: beforeRows });
       await expect(postCall).resolves.toEqual({ status: "ok", pages: afterRows });
     }
+  });
+});
+
+describe("online auto-retry after offline save failures", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    hookRuntime.reset();
+    resetWebIdentityForTests();
+    resetPersistentCacheForTests();
+    resetDialogCaches();
+    resetWorkspacePageListForTests();
+  });
+
+  function makeBoard(id: string, title: string, version = 1): NotePage {
+    return {
+      ...makePage(id, title, version),
+      kind: "whiteboard",
+      blocks: [],
+      data: { elements: [] },
+    };
+  }
+
+  function makeSlides(id: string, title: string, version = 1): NotePage {
+    const deck = normalizeDeck({ format: DECK_FORMAT, theme: { id: "default", mode: "light" }, slides: [createSlide("title")] });
+    return {
+      ...makePage(id, title, version),
+      kind: "slides",
+      blocks: [],
+      data: deck,
+    };
+  }
+
+  it("auto-retries failed offline saves for note, whiteboard, and slides when online returns", async () => {
+    vi.useFakeTimers();
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const note = makePage("n1", "Note 1", 1);
+    const board = makeBoard("w1", "Board 1", 1);
+    const slides = makeSlides("s1", "Deck 1", 1);
+    const pagesById = new Map<string, NotePage>([[note.id, note], [board.id, board], [slides.id, slides]]);
+    let offline = false;
+    const patchCounts = new Map<string, number>();
+
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") {
+        return jsonResponse({ pages: [...pagesById.values()].map(makeSummary), groups: [] });
+      }
+      const match = /^\/api\/pages\/([^/?]+)$/.exec(url);
+      if (match && method === "GET") {
+        const page = pagesById.get(match[1]);
+        return page ? jsonResponse({ page }) : jsonResponse({ error: "Not found" }, 404);
+      }
+      if (match && method === "PATCH") {
+        const id = match[1];
+        patchCounts.set(id, (patchCounts.get(id) ?? 0) + 1);
+        if (offline) throw new TypeError("Failed to fetch");
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        const prev = pagesById.get(id)!;
+        const next: NotePage = {
+          ...prev,
+          title: body.title ?? prev.title,
+          icon: body.icon !== undefined ? body.icon : prev.icon,
+          blocks: body.blocks ?? prev.blocks,
+          data: body.data ?? prev.data,
+          version: prev.version + 1,
+        };
+        pagesById.set(id, next);
+        return jsonResponse({ version: next.version, page: makeSummary(next) });
+      }
+      throw new Error(`unexpected ${method} ${url}`);
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+
+    // Open all 3 page kinds while online so each has a live queue, then go offline and edit each.
+    await hook.current.select(note.id, "none");
+    await flushMicrotasks();
+    const noteQueue = hook.current.active!;
+
+    await hook.current.select(board.id, "none");
+    await flushMicrotasks();
+    const boardQueue = hook.current.active!;
+
+    await hook.current.select(slides.id, "none");
+    await flushMicrotasks();
+    const slidesQueue = hook.current.active!;
+
+    offline = true;
+    noteQueue.edit({ ...noteQueue.readCurrent().content, title: "Note Offline Edit" });
+    boardQueue.edit({ ...boardQueue.readCurrent().content, title: "Board Offline Edit", data: { elements: [{ id: "r1", type: "rectangle" }] } });
+    slidesQueue.edit({ ...slidesQueue.readCurrent().content, title: "Deck Offline Edit", data: normalizeDeck({ format: DECK_FORMAT, theme: { id: "default", mode: "dark" }, slides: [createSlide("title")] }) });
+
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+
+    expect(noteQueue.readCurrent().status).toBe("error");
+    expect(boardQueue.readCurrent().status).toBe("error");
+    expect(slidesQueue.readCurrent().status).toBe("error");
+    expect(storage.has("notefable:page-draft:v1:n1")).toBe(true);
+    expect(storage.has(CANVAS_DRAFT_PREFIX + "w1")).toBe(true);
+    expect(storage.has(CANVAS_DRAFT_PREFIX + "s1")).toBe(true);
+    expect(patchCounts.get("n1")).toBe(1);
+    expect(patchCounts.get("w1")).toBe(1);
+    expect(patchCounts.get("s1")).toBe(1);
+
+    // Network reconnects -> all 3 auto-retry once and persist to server.
+    offline = false;
+    window.dispatchEvent(new Event("online"));
+    await flushMicrotasks();
+
+    expect(noteQueue.readCurrent().status).toBe("saved");
+    expect(boardQueue.readCurrent().status).toBe("saved");
+    expect(slidesQueue.readCurrent().status).toBe("saved");
+    expect(patchCounts.get("n1")).toBe(2);
+    expect(patchCounts.get("w1")).toBe(2);
+    expect(patchCounts.get("s1")).toBe(2);
+    expect(pagesById.get("n1")?.title).toBe("Note Offline Edit");
+    expect(pagesById.get("w1")?.title).toBe("Board Offline Edit");
+    expect(pagesById.get("s1")?.title).toBe("Deck Offline Edit");
+    expect(storage.has("notefable:page-draft:v1:n1")).toBe(false);
+    expect(storage.has(CANVAS_DRAFT_PREFIX + "w1")).toBe(false);
+    expect(storage.has(CANVAS_DRAFT_PREFIX + "s1")).toBe(false);
+  });
+
+  it("retries once when online arrives before an in-flight PATCH rejects with a network error", async () => {
+    vi.useFakeTimers();
+    createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const note = makePage("n-race", "Initial", 1);
+    const firstPatch = deferred<Response>();
+    let patchCalls = 0;
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return Promise.resolve(jsonResponse({ pages: [makeSummary(note)], groups: [] }));
+      if (url === "/api/pages/n-race" && method === "GET") return Promise.resolve(jsonResponse({ page: note }));
+      if (url === "/api/pages/n-race" && method === "PATCH") {
+        patchCalls += 1;
+        if (patchCalls === 1) return firstPatch.promise;
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        return Promise.resolve(jsonResponse({ version: 2, page: makeSummary({ ...note, title: body.title, version: 2 }) }));
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("n-race", "none");
+    await flushMicrotasks();
+
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Race Edit" });
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(patchCalls).toBe(1);
+    expect(queue.readCurrent().status).toBe("saving");
+
+    // online fires while the first PATCH is still hanging -> no duplicate PATCH yet.
+    window.dispatchEvent(new Event("online"));
+    await flushMicrotasks();
+    expect(patchCalls).toBe(1);
+
+    // First PATCH now fails with a network error -> queue automatically retries once and succeeds.
+    firstPatch.reject(new TypeError("Failed to fetch"));
+    await flushMicrotasks();
+    expect(patchCalls).toBe(2);
+    expect(queue.readCurrent().status).toBe("saved");
+    expect(queue.readCurrent().version).toBe(2);
+  });
+
+  it.each([
+    [409, { error: "Conflict", page: makePage("n-err", "Other tab", 2) }, "conflict"],
+    [404, { error: "Page not found." }, "error"],
+    [401, { error: "Unauthorized" }, "error"],
+    [403, { error: "Forbidden" }, "error"],
+    [423, { error: "Page is locked." }, "error"],
+    [500, { error: "Internal error" }, "error"],
+  ] as const)("does not auto-retry HTTP %i failures on online, while keeping manual retry for 500", async (status, payload, expectedStatus) => {
+    vi.useFakeTimers();
+    createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const note = makePage("n-err", "Original", 1);
+    let patchCalls = 0;
+    let fail = true;
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return Promise.resolve(jsonResponse({ pages: [makeSummary(note)], groups: [] }));
+      if (url === "/api/pages/n-err" && method === "GET") return Promise.resolve(jsonResponse({ page: note }));
+      if (url === "/api/pages/n-err" && method === "PATCH") {
+        patchCalls += 1;
+        if (fail) return Promise.resolve(jsonResponse(payload, status));
+        return Promise.resolve(jsonResponse({ version: 2, page: makeSummary({ ...note, title: "Edited", version: 2 }) }));
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("n-err", "none");
+    await flushMicrotasks();
+
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Edited" });
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(patchCalls).toBe(1);
+    expect(queue.readCurrent().status).toBe(expectedStatus);
+
+    // Online event must NOT replay non-network HTTP errors.
+    fail = false;
+    window.dispatchEvent(new Event("online"));
+    await flushMicrotasks();
+    expect(patchCalls).toBe(1);
+
+    // Manual retry still works for retryable non-conflict errors like 500.
+    if (status === 500) {
+      await expect(queue.flush()).resolves.toBe(true);
+      expect(patchCalls).toBe(2);
+      expect(queue.readCurrent().status).toBe("saved");
+    }
+  });
+
+  it.each([
+    ["cross-tab identity change", () => {
+      const ev = new Event("storage") as Event & { key?: string };
+      ev.key = IDENTITY_CHANGE_STORAGE_KEY;
+      window.dispatchEvent(ev);
+    }],
+    ["same-tab persistent cache wipe", () => {
+      wipePersistentCache();
+    }],
+    ["native cacheScope change", () => {
+      let scope = "scope-a";
+      (window as unknown as { NoteFableNative?: { postMessage: () => void; cacheScope: () => string } }).NoteFableNative = {
+        postMessage: () => {},
+        cacheScope: () => scope,
+      };
+      scope = "scope-b";
+      window.dispatchEvent(new Event(NATIVE_CACHE_SCOPE_EVENT));
+    }],
+  ] as const)("does not auto-retry offline save after %s", async (_label, triggerIdentityChange) => {
+    vi.useFakeTimers();
+    createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const note = makePage("n-id", "Original", 1);
+    let offline = false;
+    let patchCalls = 0;
+
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return jsonResponse({ pages: [makeSummary(note)], groups: [] });
+      if (url === "/api/pages/n-id" && method === "GET") return jsonResponse({ page: note });
+      if (url === "/api/pages/n-id" && method === "PATCH") {
+        patchCalls += 1;
+        if (offline) throw new TypeError("Failed to fetch");
+        return jsonResponse({ version: 2, page: makeSummary({ ...note, title: "Edited", version: 2 }) });
+      }
+      throw new Error(`unexpected ${method} ${url}`);
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("n-id", "none");
+    await flushMicrotasks();
+
+    offline = true;
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Edited" });
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(patchCalls).toBe(1);
+    expect(queue.readCurrent().status).toBe("error");
+
+    triggerIdentityChange();
+    offline = false;
+    window.dispatchEvent(new Event("online"));
+    await flushMicrotasks();
+
+    expect(patchCalls).toBe(1);
+    expect(queue.readCurrent().status).toBe("error");
+  });
+
+  it("does not auto-retry on online after the page is trashed", async () => {
+    vi.useFakeTimers();
+    createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const note = makePage("n-trash", "Original", 1);
+    let offline = false;
+    let patchCalls = 0;
+
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return jsonResponse({ pages: [makeSummary(note)], groups: [] });
+      if (url === "/api/pages/n-trash" && method === "GET") return jsonResponse({ page: note });
+      if (url === "/api/pages/n-trash" && method === "PATCH") {
+        patchCalls += 1;
+        if (offline) throw new TypeError("Failed to fetch");
+        return jsonResponse({ version: 2, page: makeSummary({ ...note, title: "Edited", version: 2 }) });
+      }
+      throw new Error(`unexpected ${method} ${url}`);
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("n-trash", "none");
+    await flushMicrotasks();
+
+    offline = true;
+    hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: "Edited" });
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(patchCalls).toBe(1);
+
+    window.dispatchEvent(new CustomEvent(PAGES_TRASHED_EVENT, { detail: { ids: ["n-trash"] } }));
+    await flushMicrotasks();
+
+    offline = false;
+    window.dispatchEvent(new Event("online"));
+    await flushMicrotasks();
+    expect(patchCalls).toBe(1);
   });
 });
