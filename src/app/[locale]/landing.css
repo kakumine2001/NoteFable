@@ -184,9 +184,13 @@ a.tl-brand { min-height: 44px; }
 .tl-project-quote { padding-inline-start: 12px; border-inline-start: 2px solid var(--tl-blue); color: var(--tl-ink); }
 
 /* スライドとホワイトボード（画成図）。種類のアイコンは実物と同じ（page-kind-icon.tsx）。 */
-.tl-card-make { display: grid; gap: 12px; background: var(--tl-soft); }
-.tl-slide { display: flex; flex-direction: column; aspect-ratio: 16 / 9; padding: 14px 20px 18px; border: 1px solid var(--tl-line); border-radius: 10px; background: #fff; }
-.tl-slide h4 { margin-top: auto; font-size: 22px; }
+/* 列は minmax(0, 1fr) で固定する。暗黙の auto 列だと、16:9 のスライドは折り返した見出しの高さを比率で幅に換算した
+   min-content を持ち込み、狭い幅や長い訳で列ごとカードの外へはみ出す（チップの行も一緒に広がり、縦に間延びする）。
+   スライドの余白と見出しはスライドの幅（カードの内寸 = 列幅）に比例させ、狭い幅でも長い訳でも 16:9 に近い形を保つ。
+   cqi を解釈しないブラウザでは直前の固定値のまま。 */
+.tl-card-make { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; background: var(--tl-soft); container-type: inline-size; }
+.tl-slide { display: flex; flex-direction: column; aspect-ratio: 16 / 9; padding: 14px 20px 18px; padding: clamp(10px, 3.6cqi, 14px) clamp(14px, 5.2cqi, 20px) clamp(12px, 4.6cqi, 18px); border: 1px solid var(--tl-line); border-radius: 10px; background: #fff; }
+.tl-slide h4 { margin-top: auto; font-size: 22px; font-size: clamp(16px, 5.7cqi, 22px); line-height: 1.25; overflow-wrap: break-word; }
 .tl-slide p { margin-top: 2px; color: var(--tl-blue-deep); font-size: 13px; font-weight: 550; }
 .tl-diagram { padding: 12px 14px 14px; border: 1px solid var(--tl-line); border-radius: 10px; background: #fff radial-gradient(rgba(55, 53, 47, 0.16) 1px, transparent 1px) 0 0 / 14px 14px; }
 .tl-diagram ol { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
