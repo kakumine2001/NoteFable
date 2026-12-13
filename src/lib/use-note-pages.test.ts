@@ -3242,6 +3242,104 @@ describe("useNotePages mutations detach shared workspace page list coalescing", 
       await expect(postCall).resolves.toEqual({ status: "ok", pages: afterRows });
     }
   });
+
+  it("flushes pending canvas editor edits on pagehide with keepalive and reconciles version on response", async () => {
+    const { fakeWindow } = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const wb = {
+      ...makePage("wb1", "Board", 0),
+      kind: "whiteboard" as const,
+      data: { elements: [] },
+    };
+    const patches: Array<{ body: Record<string, unknown>; keepalive?: boolean }> = [];
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/pages" && (!init?.method || init.method === "GET")) {
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(wb)], groups: [] }));
+      }
+      if (url === "/api/pages/wb1" && (!init?.method || init.method === "GET")) {
+        return Promise.resolve(jsonResponse({ page: wb }));
+      }
+      if (url === "/api/pages/wb1" && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        patches.push({ body, keepalive: init.keepalive });
+        return Promise.resolve(jsonResponse({ version: 1, page: makeSummary({ ...wb, version: 1 }) }));
+      }
+      return Promise.reject(new Error(`unexpected ${init?.method} ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("wb1", "push");
+    await flushMicrotasks();
+
+    // Simulate a whiteboard editor holding an unsubmitted stroke inside its 400ms debounce timer.
+    let pushed = false;
+    const off = registerCanvasFlusher(
+      () => true,
+      () => {
+        if (!pushed) {
+          pushed = true;
+          const q = hook.current.active!;
+          q.edit({ ...q.readCurrent().content, data: { elements: [{ id: "s1", type: "freedraw" }] } });
+        }
+        return false;
+      },
+      "wb1",
+    );
+
+    try {
+      fakeWindow.dispatchEvent(new Event("pagehide"));
+      await flushMicrotasks();
+      expect(pushed).toBe(true);
+      expect(patches).toHaveLength(1);
+      expect(patches[0].keepalive).toBe(true);
+      expect(patches[0].body.version).toBe(0);
+      expect((patches[0].body.data as { elements: unknown[] }).elements).toHaveLength(1);
+      expect(hook.current.active?.readCurrent().version).toBe(1);
+      expect(hook.current.active?.readCurrent().dirty).toBe(false);
+    } finally {
+      off();
+    }
+  });
+
+  it("recovers still-dirty queues on bfcache pageshow(persisted=true)", async () => {
+    const { fakeWindow } = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const note = makePage("n1", "Memo", 0);
+    let patchCount = 0;
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/pages" && (!init?.method || init.method === "GET")) {
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(note)], groups: [] }));
+      }
+      if (url === "/api/pages/n1" && (!init?.method || init.method === "GET")) {
+        return Promise.resolve(jsonResponse({ page: note }));
+      }
+      if (url === "/api/pages/n1" && init?.method === "PATCH") {
+        patchCount += 1;
+        if (patchCount === 1) return Promise.reject(new TypeError("offline during pagehide"));
+        return Promise.resolve(jsonResponse({ version: 1, page: makeSummary({ ...note, title: "Updated", version: 1 }) }));
+      }
+      return Promise.reject(new Error(`unexpected ${init?.method} ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("n1", "push");
+    await flushMicrotasks();
+
+    hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: "Updated" });
+    fakeWindow.dispatchEvent(new Event("pagehide"));
+    await flushMicrotasks();
+    expect(patchCount).toBe(1);
+    expect(hook.current.active?.readCurrent().dirty).toBe(true);
+
+    // Restored from bfcache -> pageshow(persisted=true) flushes the still-dirty queue.
+    fakeWindow.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+    await flushMicrotasks();
+    expect(patchCount).toBe(2);
+    expect(hook.current.active?.readCurrent().version).toBe(1);
+    expect(hook.current.active?.readCurrent().dirty).toBe(false);
+  });
 });
 
 describe("useNotePages keeps the page list in step with other tabs", () => {
