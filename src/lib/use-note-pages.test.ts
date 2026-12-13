@@ -1387,10 +1387,11 @@ describe("useNotePages instant switching & prefetch", () => {
     expect(active.dirty).toBe(false);
     expect(active.version).toBe(2);
     expect(active.page.version).toBe(2);
-    // 本文は送り返されないので、送ったものがそのまま保存済みの本文になる。題名はサーバーが整えた値。
+    // 本文は送り返されないので、送ったものがそのまま保存済みの本文になる。題名は、サーバーが前後の空白を除いただけなので
+    // 入力欄には打ったまま残し（入力中の空白を消さない）、一覧はサーバーが整えた値。
     expect(active.page.blocks).toBe(blocks);
     expect(active.content.blocks).toBe(blocks);
-    expect(active.content.title).toBe("Renamed");
+    expect(active.content.title).toBe(" Renamed ");
     expect(hook.current.pages.find((page) => page.id === "a")?.title).toBe("Renamed");
     expect(hook.current.pages.find((page) => page.id === "a")?.version).toBe(2);
   });
@@ -2929,6 +2930,43 @@ describe("useNotePages render isolation", () => {
     expect(hook.current.pages.find((p) => p.id === "p1")?.title).toBe("ABCDE");
     // 一覧へ書いたので、先に出していた題名は要らない。
     expect(readLivePageTitle("p1")).toBeUndefined();
+  });
+
+  it("keeps a space typed at the end of the title when the autosave runs before the next word", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    const page1 = makePage("p1", "Untitled", 1);
+    const sent: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/pages" || url === "/api/pages?include=p1") return Promise.resolve(jsonResponse({ pages: [makeSummary(page1)], groups: [], page: page1 }));
+      if (url === "/api/pages/p1" && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body ?? "{}"));
+        sent.push(body.title);
+        // サーバーは前後の空白を除いて保存する。
+        const saved = { ...makeSummary(page1), title: body.title.trim() || "Untitled", version: body.version + 1, updatedAt: "2026-12-10T00:05:00.000Z" };
+        return Promise.resolve(jsonResponse({ version: saved.version, page: saved }));
+      }
+      if (url === "/api/pages/p1") return Promise.resolve(jsonResponse({ page: page1 }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    const active = hook.current.active!;
+
+    active.edit({ ...active.readCurrent().content, title: "Hello " });
+    expect(await active.flush()).toBe(true);
+    await flushMicrotasks();
+    // The editor keeps the space; the list shows the saved (trimmed) title.
+    expect(active.readCurrent().content.title).toBe("Hello ");
+    expect(active.readCurrent().dirty).toBe(false);
+    expect(hook.current.pages.find((p) => p.id === "p1")?.title).toBe("Hello");
+    expect(readLivePageTitle("p1")).toBeUndefined();
+
+    active.edit({ ...active.readCurrent().content, title: `${active.readCurrent().content.title}world` });
+    expect(await active.flush()).toBe(true);
+    await flushMicrotasks();
+    expect(sent).toEqual(["Hello ", "Hello world"]);
+    expect(active.readCurrent().content.title).toBe("Hello world");
+    expect(hook.current.pages.find((p) => p.id === "p1")?.title).toBe("Hello world");
   });
 
   it("drops the typed-ahead title when a conflict copy discards the canvas page's unsaved edits", async () => {
