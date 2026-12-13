@@ -67,9 +67,13 @@ class DiagramApi(
     private val client: OkHttpClient,
     private val absoluteUrl: (String) -> String,
 ) : DiagramBackend {
-    // 画一张图要等一次完整的生成（转换不了时再让 AI 改一次，服务端最多 300 秒）：和「整理成笔记」一样不按普通请求的超时断开。
+    // 画一张图要等一次完整的生成（转换不了时再让 AI 改一次，服务端最多 300 秒）：和「整理成笔记」一样不按普通请求的超时断开，
+    // 且禁用连接失败自动重试（用户主动重试时仍复用同一个 clientRequestId）。
     private val diagramClient: OkHttpClient by lazy {
-        client.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).callTimeout(320, TimeUnit.SECONDS).build()
+        client.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS)
+            .callTimeout(320, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
     }
 
     override suspend fun drawDiagram(source: DiagramSource, model: String?, clientRequestId: String): DrawnDiagram {

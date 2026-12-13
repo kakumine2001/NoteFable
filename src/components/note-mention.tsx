@@ -7,6 +7,7 @@ import { NoteIcon } from "@/components/note-icon";
 import { isNoteDate } from "@/lib/note-mention";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import type { PageKind } from "@/lib/page-kinds";
+import { useLivePageTitle } from "@/lib/live-page-titles";
 
 // Notion の「@」メンション: ページへのリンク（いまのタイトルとアイコンを表示し、押すとそのページを開く）と日付。
 export type MentionPage = { id: string; kind?: PageKind; title: string; icon: string | null };
@@ -41,6 +42,8 @@ export const createMentionSpec = createReactInlineContentSpec(
       const { pages, openPage } = useContext(NoteMentionContext);
       const dateInput = useRef<HTMLInputElement>(null);
       const { kind, pageId, title, date } = inlineContent.props;
+      // 題名の入力中に一覧より先に進んでいる題名。そのページを指すメンションだけが、入力のたびに描き直される。
+      const liveTitle = useLivePageTitle(kind === "date" ? null : pageId);
       if (kind === "date") {
         // 透明の日付入力欄をメンションに重ね、押されたのは入力欄そのものにする（iOS の WebView は showPicker が効かないことがあり、
         // 入力欄を直接タップしたときだけ日付の選択画面を出す）。パソコンのブラウザでは押したときに showPicker で開く。
@@ -56,7 +59,7 @@ export const createMentionSpec = createReactInlineContentSpec(
       const page = pages?.find((entry) => entry.id === pageId);
       // 一覧にない（ゴミ箱・削除済み・他の人のページ）ときは、作った時のタイトルを薄く出す。
       const missing = pages !== null && !page;
-      const label = page?.title || title || t("Untitled");
+      const label = (page ? liveTitle ?? page.title : "") || title || t("Untitled");
       return <a className={`note-mention note-mention-page${missing ? " is-missing" : ""}`} contentEditable={false} href={`/app?view=pages&page=${encodeURIComponent(pageId)}`}
         title={missing ? t("This page is not available") : label}
         onMouseDown={(event) => event.preventDefault()}

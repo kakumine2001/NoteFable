@@ -8,6 +8,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -54,6 +55,23 @@ class WhiteboardProposalTextTest {
         for (case in list("summaries")) {
             val input = case.optional("input")!!
             assertEquals(input, case.optional("expected"), WhiteboardProposalText.summary(input, marked))
+        }
+    }
+
+    @Test
+    fun `element names fold every JS whitespace like the web shortLabel`() {
+        // 网页 JS 的 \s / trim() 认的全部空白（ASCII 之外的也算），和不算空白的零宽字符作对照。
+        val jsWhitespace = listOf('\t', '\n', '\u000B', '\u000C', '\r', ' ', '\u00A0', '\u1680') +
+            ('\u2000'..'\u200A') + listOf('\u2028', '\u2029', '\u202F', '\u205F', '\u3000', '\uFEFF')
+        fun add(text: String, name: String) = ProposalChange(op = "add", block = 0, after = "rectangle: $text", target = ProposalTarget.Elements(1, name))
+        for (space in jsWhitespace) {
+            val input = add("a${space}b", "a b")
+            // 名字认出来是这段文字的简写，才换成译好的整句；认不出时原样返回。
+            assertNotEquals("U+%04X".format(space.code), input, WhiteboardProposalText.change(input, marked))
+        }
+        for (other in listOf('\u200B', '\u200D', '\u180E')) {
+            val input = add("a${other}b", "a b")
+            assertEquals("U+%04X".format(other.code), input, WhiteboardProposalText.change(input, marked))
         }
     }
 

@@ -174,8 +174,8 @@ class ExportFileAssembler(
 
         // 路径分隔符，和 Windows / FAT 不允许的字符（网页 exportFileName 也去掉这些）。控制字符另外判断。
         private const val FORBIDDEN = "/\\:*?\"<>|"
-        // 改变文字方向的字符（能把 "report‮gnp.apk" 显示成别的样子），和 iOS 的 sanitizedName 一样去掉。
-        private const val BIDI_CONTROLS = "؜‎‏‪‫‬‭‮⁦⁧⁨⁩"
+        // 改变文字方向的字符（能把 "report<U+202E>gnp.apk" 显示成别的样子），和 iOS 的 sanitizedName 一样去掉。
+        private const val BIDI_CONTROLS = "\u061C\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069"
         private val SPACES = Regex("\\s+")
 
         /**

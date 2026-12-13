@@ -1,7 +1,7 @@
 import { type RefObject, useLayoutEffect } from "react";
 
 // 文字を打つ場所か（ここへフォーカスが戻ると、指で使う端末では画面キーボードが出る）。
-function isTextEntry(element: Element | null): boolean {
+export function isTextEntry(element: Element | null): boolean {
   if (!(element instanceof HTMLElement)) return false;
   if (element.isContentEditable || element.tagName === "TEXTAREA") return true;
   if (element.tagName !== "INPUT") return false;
