@@ -25,6 +25,7 @@ import { WorkspaceSwitch, type WorkspaceView } from "@/components/workspace-nav"
 import type { ChatProjectSummary } from "@/types/chat";
 import { applyCanvasEditorChange, type useNotePages } from "@/lib/use-note-pages";
 import type { NoteQueueHandle } from "@/lib/note-save-queue";
+import { sameJson } from "@/lib/same-json";
 import { editQueueField, useNoteQueueLocked, useNoteQueueSelector, useNoteQueueSnapshot } from "@/lib/use-note-queue";
 import { useI18n, useT } from "@/components/i18n-provider";
 import { localizeSystemText } from "@/lib/i18n/translate";
@@ -80,19 +81,6 @@ function NotePresentationBridge({
 function EditorLoading() {
   const t = useT();
   return <p className="notes-loading">{t("Loading editor…")}</p>;
-}
-
-// ブロックの JSON が内容として同じか（キーの順序と undefined の項目は無視する。DB の JSONB はキーの順序が変わる）。
-export function sameJson(a: unknown, b: unknown): boolean {
-  // 配列の中の undefined は JSON では null になる（表の未設定の列幅など）ので、同じとみなす。
-  if (a === b || (a == null && b == null)) return true;
-  if (typeof a !== "object" || typeof b !== "object" || !a || !b || Array.isArray(a) !== Array.isArray(b)) return false;
-  // 配列は位置ごとに比べる（下のキーの比較は undefined の要素を飛ばすので、[undefined] と [null] が違って見える）。
-  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((entry, index) => sameJson(entry, b[index]));
-  const left = a as Record<string, unknown>;
-  const right = b as Record<string, unknown>;
-  const keys = Object.keys(left).filter((key) => left[key] !== undefined);
-  return keys.length === Object.keys(right).filter((key) => right[key] !== undefined).length && keys.every((key) => sameJson(left[key], right[key]));
 }
 
 // エディターから届いたブロックが、いま保存キューが持つ内容と変わらないか。空のノート（[]）は、エディターが空の段落を 1 つ足して返すので、それも同じとみなす。

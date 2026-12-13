@@ -97,6 +97,101 @@ describe("page autosave queue", () => {
     expect(stale.content.title).toBe("Recovered");
   });
 
+  describe("a recovered draft the server already holds", () => {
+    // 閉じる・再読み込みの直前に送った保存は届いたが、応答を受け取る前にタブが消えて、古い版の下書きだけが残った状態。
+    const text = (value: string, styles: Record<string, unknown> = {}) => ({ type: "text", text: value, styles });
+    const blocks = () => [
+      { id: "h1", type: "heading", props: { textColor: "default", backgroundColor: "default", textAlignment: "left", level: 2 }, content: [text("Cells")], children: [] },
+      { id: "p1", type: "paragraph", props: { textColor: "default", backgroundColor: "default", textAlignment: "left" }, content: [text("Bold ", { bold: true }), text("plain")], children: [] },
+      { id: "l1", type: "bulletListItem", props: {}, content: [text("Parent")], children: [{ id: "l2", type: "bulletListItem", props: {}, content: [text("Child")], children: [] }] },
+      { id: "c1", type: "checkListItem", props: { checked: true }, content: [text("Done")], children: [] },
+      { id: "i1", type: "image", props: { url: "/api/pages/files/a.png", name: "a.png", caption: "Figure", previewWidth: 320 }, children: [] },
+    ] as unknown as NotePage["blocks"];
+    const saved: NotePage = { ...page, title: "Saved", icon: "📘", cover: "gradient-ocean", coverPosition: 40, blocks: blocks(), version: 3 };
+    const draftOf = (source: NotePage, version: number) => ({ title: source.title, icon: source.icon, cover: source.cover, coverPosition: source.coverPosition, blocks: structuredClone(source.blocks), version });
+
+    it("starts from the saved version instead of reporting a conflict, and keeps autosaving on top of it", async () => {
+      const save = vi.fn(async (content, version) => ({ ...saved, ...content, version: version + 1 }));
+      const changed = vi.fn();
+      // JSONB はキーの順序を変える。題名の前後の空白はサーバーが保存時に除く。
+      const reordered = draftOf(saved, 2);
+      reordered.blocks = reordered.blocks.map((block) => Object.fromEntries(Object.entries(block).reverse())) as NotePage["blocks"];
+      const queue = new NoteSaveQueue(saved, save, changed, { ...reordered, title: " Saved  " });
+      expect(queue.draftAlreadySaved).toBe(true);
+      expect(queue.status).toBe("saved");
+      expect(queue.dirty).toBe(false);
+      expect(queue.error).toBe("");
+      expect(queue.latest).toBeUndefined();
+      expect(queue.version).toBe(3);
+      expect(queue.content).toEqual({ title: "Saved", icon: "📘", cover: "gradient-ocean", coverPosition: 40, blocks: saved.blocks });
+      queue.schedule();
+      expect(save).not.toHaveBeenCalled();
+      queue.edit({ ...queue.content, title: "Saved again" });
+      expect(await queue.flush()).toBe(true);
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(save.mock.calls[0][1]).toBe(3);
+      expect(queue.version).toBe(4);
+    });
+
+    it("does not resave a recovered draft that equals the page at the same version", async () => {
+      vi.useFakeTimers();
+      const save = vi.fn();
+      const queue = new NoteSaveQueue(saved, save, () => {}, draftOf(saved, 3));
+      queue.schedule();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(queue.status).toBe("saved");
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["inline formatting", (d: ReturnType<typeof draftOf>) => { (d.blocks[1].content as unknown as { styles: object }[])[1].styles = { italic: true }; }],
+      ["block props", (d: ReturnType<typeof draftOf>) => { (d.blocks[3].props as Record<string, unknown>).checked = false; }],
+      ["heading level", (d: ReturnType<typeof draftOf>) => { (d.blocks[0].props as Record<string, unknown>).level = 3; }],
+      ["nesting", (d: ReturnType<typeof draftOf>) => { d.blocks.splice(3, 0, d.blocks[2].children.pop()!); }],
+      ["block order", (d: ReturnType<typeof draftOf>) => { d.blocks.reverse(); }],
+      ["block id", (d: ReturnType<typeof draftOf>) => { d.blocks[0].id = "h9"; }],
+      ["attachment url", (d: ReturnType<typeof draftOf>) => { (d.blocks[4].props as Record<string, unknown>).url = "/api/pages/files/b.png"; }],
+      ["attachment caption", (d: ReturnType<typeof draftOf>) => { (d.blocks[4].props as Record<string, unknown>).caption = "Figure 2"; }],
+      ["removed attachment", (d: ReturnType<typeof draftOf>) => { d.blocks.pop(); }],
+      ["title", (d: ReturnType<typeof draftOf>) => { d.title = "Saved!"; }],
+      ["icon", (d: ReturnType<typeof draftOf>) => { d.icon = "📗"; }],
+      ["cover", (d: ReturnType<typeof draftOf>) => { d.cover = null; }],
+      ["cover position", (d: ReturnType<typeof draftOf>) => { d.coverPosition = 41; }],
+    ])("keeps a recovered draft that differs only in %s (conflict on an old version, autosave on the current one)", (_name, mutate) => {
+      const stale = draftOf(saved, 2);
+      mutate(stale);
+      const conflict = new NoteSaveQueue(saved, vi.fn(), () => {}, stale);
+      expect(conflict.draftAlreadySaved).toBe(false);
+      expect(conflict.status).toBe("conflict");
+      expect(conflict.latest).toBe(saved);
+      expect(conflict.content.blocks).toEqual(stale.blocks);
+      expect(conflict.dirty).toBe(true);
+      const pending = new NoteSaveQueue(saved, vi.fn(), () => {}, { ...stale, version: 3 });
+      expect(pending.draftAlreadySaved).toBe(false);
+      expect(pending.status).toBe("pending");
+      expect(pending.dirty).toBe(true);
+    });
+
+    it("compares whiteboard and slide bodies too, not only the title", () => {
+      const board: NotePage = { ...page, kind: "whiteboard", title: "Board", icon: "🧪", blocks: [], version: 5, data: { elements: [{ id: "e1", type: "rectangle", x: 1, y: 2, boundElements: null }], appState: { viewBackgroundColor: "#fff" } } };
+      const canvasDraft = (data: Record<string, unknown>, title = "Board ") => ({ title, icon: "🧪", cover: null, coverPosition: null, blocks: [], data, version: 4 });
+      const same = new NoteSaveQueue(board, vi.fn(), () => {}, canvasDraft({ appState: { viewBackgroundColor: "#fff" }, elements: [{ boundElements: null, y: 2, x: 1, type: "rectangle", id: "e1" }] }));
+      expect(same.draftAlreadySaved).toBe(true);
+      expect(same.status).toBe("saved");
+      expect(same.version).toBe(5);
+      const moved = new NoteSaveQueue(board, vi.fn(), () => {}, canvasDraft({ elements: [{ id: "e1", type: "rectangle", x: 1, y: 3, boundElements: null }], appState: { viewBackgroundColor: "#fff" } }));
+      expect(moved.status).toBe("conflict");
+      const background = new NoteSaveQueue(board, vi.fn(), () => {}, canvasDraft({ elements: [{ id: "e1", type: "rectangle", x: 1, y: 2, boundElements: null }], appState: { viewBackgroundColor: "#000" } }));
+      expect(background.status).toBe("conflict");
+      // 本体の無いページ（一覧の 1 件など）とは同じと言えないので、今まで通り衝突として残す。
+      const withoutBody = new NoteSaveQueue({ ...board, data: undefined }, vi.fn(), () => {}, canvasDraft(board.data!));
+      expect(withoutBody.status).toBe("conflict");
+      // 値が null の別キー同士（{ boundElements: null } と { containerId: null }）を同じと誤認しない。
+      const diffNullKey = new NoteSaveQueue(board, vi.fn(), () => {}, canvasDraft({ elements: [{ id: "e1", type: "rectangle", x: 1, y: 2, containerId: null }], appState: { viewBackgroundColor: "#fff" } }));
+      expect(diffNullKey.status).toBe("conflict");
+    });
+  });
+
   it("stops a pending autosave once the page was trashed elsewhere", async () => {
     vi.useFakeTimers();
     const save = vi.fn();

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { CanvasData } from "@/lib/canvas-document";
 import { validateNoteContent } from "@/lib/note-document";
-import { NoteSaveError, NoteSaveQueue, type NoteDraft, type NoteQueueHandle } from "@/lib/note-save-queue";
+import { NoteSaveError, NoteSaveQueue, sameSavedContent, type NoteDraft, type NoteQueueHandle } from "@/lib/note-save-queue";
 import { flushCanvasEditors, flushCanvasEditorsSync } from "@/lib/canvas-flush";
 import { byPosition, OrderRefreshSync, pageProjectId, type ReorderRequest, withPageProject } from "@/lib/list-order";
 import { runTransition } from "@/lib/view-transition";
@@ -239,6 +239,26 @@ function removeRawCanvasDraft(id: string) {
   try {
     localStorage.removeItem(CANVAS_DRAFT_PREFIX + id);
   } catch { /* 壊れた端末キャッシュの削除失敗は DB の本文に影響させない。 */ }
+}
+
+// ブラウザに残したノートの下書き。新しい項目を持たない旧下書きは、保存済みページの値で補ってから検証する。壊れていれば例外。
+function parseNoteDraft(cached: string, page: NotePage): NoteDraft | undefined {
+  const parsed = JSON.parse(cached);
+  if (!Number.isSafeInteger(parsed.version)) return undefined;
+  return { ...validateNoteContent({ icon: page.icon, cover: page.cover, coverPosition: page.coverPosition, ...parsed }), version: parsed.version };
+}
+
+// 復元しようとした下書きが、すでにサーバーに保存されたページと同じ中身だったときに消す（NoteSaveQueue.draftAlreadySaved）。
+// 残すと次に開くたびに同じ判定をやり直し、端末の本文キャッシュも使えない。消す直前に読み直し、別のタブがその間に
+// 違う中身の下書きを書いていたら残す（そのタブの未保存の編集を消さない）。
+function dropSavedDraft(kind: PageKind, page: NotePage) {
+  const key = (isCanvasKind(kind) ? CANVAS_DRAFT_PREFIX : DRAFT_PREFIX) + page.id;
+  try {
+    const cached = localStorage.getItem(key);
+    if (!cached) return;
+    const current = isCanvasKind(kind) ? loadedCanvasDraftParser?.parseCanvasDraft(kind, cached, page) : parseNoteDraft(cached, page);
+    if (current && sameSavedContent(current, page)) localStorage.removeItem(key);
+  } catch { /* 読めない下書きは消さない（通常の復元と同じく、開いたときの処理に任せる）。 */ }
 }
 
 // 端末に残したページ本文。未保存の下書き（このタブ・別のタブ）があるページは使わない：下書きの版と残した版が食い違うと、
@@ -552,11 +572,7 @@ export function useNotePages(
       try { localStorage.removeItem(DRAFT_PREFIX + page.id); } catch { /* 壊れた端末キャッシュは DB の本文に影響させない。 */ }
     } else if (!draft) try {
       const cached = localStorage.getItem(DRAFT_PREFIX + page.id);
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        // 新しい項目を持たない旧下書きは、保存済みページの値で補ってから検証する。
-        if (Number.isSafeInteger(parsed.version)) draft = { ...validateNoteContent({ icon: page.icon, cover: page.cover, coverPosition: page.coverPosition, ...parsed }), version: parsed.version };
-      }
+      if (cached) draft = parseNoteDraft(cached, page);
     } catch { /* 壊れた端末キャッシュは DB の本文に影響させない。 */ }
     const draftKey = (isCanvasKind(kind) ? CANVAS_DRAFT_PREFIX : DRAFT_PREFIX) + page.id;
     // 最後に書いた下書きの内容。保存の状態だけが変わった通知で、同じ（ホワイトボード・スライドでは最大 2 MB の）内容を書き直さない。
@@ -626,6 +642,8 @@ export function useNotePages(
         setBackupError("");
       } catch { setBackupError(msg("Browser draft backup is unavailable. Keep this tab open until Saved appears.")); }
     }, draft);
+    // 閉じる・再読み込みの直前の保存が届いて、古い版の下書きだけが残っていた。サーバーの版で開き、その下書きは片付ける。
+    if (queue.draftAlreadySaved) dropSavedDraft(kind, page);
     touchQueue(page.id, queue);
     queue.schedule();
     return queue;
