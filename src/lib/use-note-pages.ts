@@ -660,7 +660,15 @@ export function useNotePages(
         }
         setBackupError("");
       } catch { setBackupError(msg("Browser draft backup is unavailable. Keep this tab open until Saved appears.")); }
-    }, draft, { canAutoRetry: isSameIdentity });
+    }, draft, {
+      canAutoRetry: isSameIdentity,
+      // ノートの 409 には本文まで入っている。ホワイトボード・スライドの 409 は一覧の 1 件だけなので、本体を読み直す。
+      conflictPage: async (error) => {
+        if (!isCanvasKind(kind)) return error.latest;
+        const data = await pageRequest(`/api/pages/${page.id}`);
+        return queues.current.get(page.id) === queue ? data.page as NotePage : undefined;
+      },
+    });
     // 閉じる・再読み込みの直前の保存が届いて、古い版の下書きだけが残っていた。サーバーの版で開き、その下書きは片付ける。
     if (queue.draftAlreadySaved) dropSavedDraft(kind, page);
     touchQueue(page.id, queue);

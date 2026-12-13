@@ -33,7 +33,13 @@ function isOnline() {
 export type NoteSaveQueueOptions = {
   // 自動再試行してよいか（同一ユーザー識別子のままかなど）を毎回確認する。
   canAutoRetry?: () => boolean;
+  // 409 のとき、サーバーにある最新のページを本体まで含めて返す（ノートは 409 の応答に全体が入る。ホワイトボード・スライドは読み直す）。
+  // 読めなければ undefined（いつもどおり衝突にする）。
+  conflictPage?: (error: NoteSaveError) => Promise<NotePage | undefined>;
 };
+
+// 通信断で失敗した保存のうち、届いたかもしれないものを覚えておく数（同じ版から送ったもの。最初の 1 件と最近のもの）。
+const MAX_UNCONFIRMED_SAVES = 4;
 
 export type NoteDraft = NoteContent & { version: number };
 
@@ -107,6 +113,11 @@ export class NoteSaveQueue implements NoteQueueHandle {
   private onlineFollowUps = 0;
   private onlineTimer?: ReturnType<typeof setTimeout>;
   private canAutoRetry: () => boolean;
+  private conflictPage: (error: NoteSaveError) => Promise<NotePage | undefined>;
+  // 通信断で失敗した送信（サーバーに届いて応答だけ失われたかもしれない）の中身と、その送信の元にした版。
+  // その後の入力を送って 409 になったとき、サーバーの版がこのどれかとまったく同じで版が 1 つだけ進んでいれば、
+  // それはこのタブの保存が届いていただけなので、衝突にせずその版の上に保存し直す（別のタブの変更なら中身が違うので衝突のまま）。
+  private unconfirmed: { version: number; contents: NoteContent[] } | undefined;
   private listeners = new Set<() => void>();
   private snapshot?: NoteQueueSnapshot;
   // 渡された下書きが、サーバーに保存済みのページと同じ中身だった（閉じる・再読み込みの直前に送った保存は届いたが、
@@ -125,6 +136,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
     this.content = noteContentOf(page);
     this.version = page.version;
     this.canAutoRetry = options?.canAutoRetry ?? (() => true);
+    this.conflictPage = options?.conflictPage ?? (async (error) => error.latest);
     this.draftAlreadySaved = draft !== undefined && sameSavedContent(draft, page);
     if (draft && !this.draftAlreadySaved) {
       this.content = noteContentOf(draft);
@@ -253,6 +265,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
           this.page = page;
           this.version = page.version;
         }
+        this.unconfirmed = undefined;
         if (revision > this.savedRevision) this.savedRevision = revision;
         this.gone = false;
         if (!this.dirty) this.content = noteContentOf(this.page);
@@ -266,6 +279,24 @@ export class NoteSaveQueue implements NoteQueueHandle {
         // 離脱保存（SW / keepalive）がこの版以上をすでに確定させていたなら、古い失敗（中断・409）で状態を壊さない。
         if (this.savedRevision >= revision) continue;
         const networkError = isNetworkSaveError(error);
+        if (networkError) this.rememberUnconfirmed(content, version);
+        else if (error instanceof NoteSaveError && error.status === 409) {
+          const saved = await this.ownLostSave(error, version);
+          if (this.disposed) return false;
+          if (this.generation !== generation) {
+            const next = this.afterReplaced();
+            if (next !== "send") return next;
+            continue;
+          }
+          if (this.savedRevision >= revision) continue;
+          if (saved) {
+            // 届いていたのはこのタブ自身の保存だった。その版を元にして、今の中身を送り直す。
+            this.page = saved;
+            this.version = saved.version;
+            this.unconfirmed = undefined;
+            continue;
+          }
+        }
         const onlineArrived = networkError
           && this.onlineEpoch !== attemptOnlineEpoch
           && isOnline()
@@ -277,6 +308,8 @@ export class NoteSaveQueue implements NoteQueueHandle {
         this.status = error instanceof NoteSaveError && error.status === 409 ? "conflict" : "error";
         this.latest = error instanceof NoteSaveError ? error.latest : undefined;
         this.gone = error instanceof NoteSaveError && error.status === 404;
+        // 衝突・削除は利用者が片付ける（最新版の読み込み・別ページとして保存）。5xx などはサーバーの版を変えないので覚えたまま。
+        if (this.status === "conflict" || this.gone) this.unconfirmed = undefined;
         this.retryOnOnline = networkError && !this.gone && this.status === "error" && this.canAutoRetry();
         this.error = error instanceof Error ? error.message : msg("Failed to save. Your draft has been kept.");
         this.scheduleOnlineFollowUp();
@@ -291,6 +324,28 @@ export class NoteSaveQueue implements NoteQueueHandle {
     this.status = "saved";
     this.emitChanged();
     return true;
+  }
+
+  // 通信断で失敗した送信を覚える。元にした版が変わったら、それより前のものは捨てる（その版から送ったものだけが届き得る）。
+  private rememberUnconfirmed(content: NoteContent, version: number) {
+    if (this.unconfirmed?.version !== version) this.unconfirmed = { version, contents: [] };
+    const contents = this.unconfirmed.contents;
+    if (contents.at(-1) === content) return;
+    contents.push(content);
+    // 最初の 1 件（切断の瞬間に送っていて届いた可能性が最も高い）は残し、間のものから捨てる。
+    if (contents.length > MAX_UNCONFIRMED_SAVES) contents.splice(1, 1);
+  }
+
+  // 409 の相手が、通信断で応答を受け取れなかったこのタブ自身の保存か。サーバーの版が送った版のちょうど 1 つ先で、
+  // 中身（題名・アイコン・カバー・ブロック・本体）が通信断で失敗した送信のどれかとまったく同じときだけ、そのページを返す。
+  private async ownLostSave(error: NoteSaveError, version: number): Promise<NotePage | undefined> {
+    const unconfirmed = this.unconfirmed;
+    if (!unconfirmed || unconfirmed.version !== version || !this.canAutoRetry()) return undefined;
+    if (error.latest && error.latest.version !== version + 1) return undefined;
+    let latest: NotePage | undefined;
+    try { latest = await this.conflictPage(error); } catch { return undefined; }
+    if (!latest || latest.id !== this.pageId || latest.version !== version + 1) return undefined;
+    return unconfirmed.contents.some((sent) => sameSavedContent(sent, latest)) ? latest : undefined;
   }
 
   // online の後の再試行がまた通信断で失敗し、ブラウザはオンラインのまま：間を空けて残りの回数だけやり直す。
@@ -319,6 +374,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
     if (page.version >= this.version) {
       this.page = page;
       this.version = page.version;
+      this.unconfirmed = undefined;
     }
     if (revision > this.savedRevision) {
       this.savedRevision = revision;
@@ -364,6 +420,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
     this.error = "";
     this.latest = undefined;
     this.gone = false;
+    this.unconfirmed = undefined;
     this.clearOnlineRetry();
     this.emitChanged();
   }

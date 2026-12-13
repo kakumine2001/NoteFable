@@ -3719,6 +3719,77 @@ describe("online auto-retry after offline save failures", () => {
     expect(bodies[2]).not.toHaveProperty("data");
   });
 
+  // 切断の瞬間に送った保存はサーバーに届いたが応答が失われ、その後さらに入力した。次の保存の 409 の相手はこのタブ自身の保存。
+  for (const kind of ["note", "whiteboard"] as const) {
+    it(`saves the next ${kind} edit on top of its own lost save instead of reporting a conflict, but keeps another tab's change as a conflict`, async () => {
+      vi.useFakeTimers();
+      const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages");
+      const initial = kind === "note" ? makePage("lost", "Start", 1) : makeBoard("lost", "Start", 1);
+      let server: NotePage = initial;
+      const patches: Record<string, unknown>[] = [];
+      let gets = 0;
+      let dropReply = true;
+      vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url === "/api/pages" && method === "GET") return jsonResponse({ pages: [makeSummary(server)], groups: [] });
+        if (url === "/api/pages/lost" && method === "GET") { gets += 1; return jsonResponse({ page: server }); }
+        if (url === "/api/pages/lost" && method === "PATCH") {
+          const body = JSON.parse(String(init?.body ?? "{}"));
+          patches.push(body);
+          if (body.version !== server.version) return jsonResponse({ error: "changed", page: kind === "note" ? server : makeSummary(server) }, 409);
+          server = { ...server, title: body.title, ...(body.blocks ? { blocks: body.blocks } : {}), ...(body.data ? { data: body.data } : {}), version: server.version + 1 };
+          if (dropReply) { dropReply = false; throw new TypeError("Failed to fetch"); }
+          return jsonResponse({ version: server.version, page: makeSummary(server) });
+        }
+        throw new Error(`unexpected ${method} ${url}`);
+      }));
+
+      const hook = hookRuntime.mount(() => useNotePages(true));
+      await flushMicrotasks();
+      await hook.current.select("lost", "none");
+      await flushMicrotasks();
+      const queue = hook.current.active!;
+      const getsAfterOpen = gets;
+      queue.edit({ ...queue.readCurrent().content, title: "Typed before the cut" });
+      await vi.advanceTimersByTimeAsync(1100);
+      await flushMicrotasks();
+      expect(queue.readCurrent().status).toBe("error");
+      expect(server.version).toBe(2);
+
+      queue.edit({ ...queue.readCurrent().content, title: "Typed after the cut" });
+      await vi.advanceTimersByTimeAsync(1100);
+      await flushMicrotasks();
+      expect(queue.readCurrent().status).toBe("saved");
+      expect(queue.readCurrent().latest).toBeUndefined();
+      expect(patches.map((body) => [body.title, body.version])).toEqual([
+        ["Typed before the cut", 1], ["Typed after the cut", 1], ["Typed after the cut", 2],
+      ]);
+      // Only a whiteboard/slide 409 lacks the body, so only it reads the page again.
+      expect(gets - getsAfterOpen).toBe(kind === "note" ? 0 : 1);
+      expect(server).toMatchObject({ title: "Typed after the cut", version: 3 });
+      expect(storage.has((kind === "note" ? "notefable:page-draft:v1:" : CANVAS_DRAFT_PREFIX) + "lost")).toBe(false);
+
+      // Another tab really changes it while this tab's next save is cut: no overwrite, conflict kept with the draft.
+      dropReply = true;
+      queue.edit({ ...queue.readCurrent().content, title: "Mine" });
+      await vi.advanceTimersByTimeAsync(1100);
+      await flushMicrotasks();
+      server = { ...server, title: "Other tab", version: server.version + 1 };
+      queue.edit({ ...queue.readCurrent().content, title: "Mine, more" });
+      await vi.advanceTimersByTimeAsync(1100);
+      await flushMicrotasks();
+      expect(queue.readCurrent().status).toBe("conflict");
+      expect(server).toMatchObject({ title: "Other tab", version: 5 });
+      expect(queue.readCurrent().content.title).toBe("Mine, more");
+      expect(storage.has((kind === "note" ? "notefable:page-draft:v1:" : CANVAS_DRAFT_PREFIX) + "lost")).toBe(true);
+      const sent = patches.length;
+      window.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(20_000);
+      await flushMicrotasks();
+      expect(patches.length).toBe(sent);
+    });
+  }
+
   it("does not auto-retry on online after the page is trashed", async () => {
     vi.useFakeTimers();
     createFakeBrowser("https://app.notefable.com/app?view=pages");

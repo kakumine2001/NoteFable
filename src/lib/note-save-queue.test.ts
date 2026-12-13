@@ -302,6 +302,130 @@ describe("page autosave queue", () => {
     expect(listenerA).toHaveBeenCalledTimes(8);
   });
 
+  describe("a save that reached the server but lost its reply, followed by more typing", () => {
+    const body = (title: string) => ({ title, icon: null, cover: null, coverPosition: null, blocks: [] });
+    const cut = () => markNetworkSaveError(new TypeError("Failed to fetch"));
+
+    it("recognises its own lost save on the 409 and saves the newer edit on top of it", async () => {
+      const save = vi.fn()
+        .mockRejectedValueOnce(cut())
+        .mockRejectedValueOnce(new NoteSaveError("changed", 409, { ...page, ...body("Lost"), version: 1 }))
+        .mockImplementationOnce(async (content, version) => ({ ...page, ...content, version: version + 1 }));
+      const queue = new NoteSaveQueue(page, save, () => {});
+      queue.edit(body("Lost"));
+      expect(await queue.flush()).toBe(false);
+      expect(queue.status).toBe("error");
+      queue.edit(body("Lost and more"));
+      expect(await queue.flush()).toBe(true);
+      expect(queue.status).toBe("saved");
+      expect(queue.latest).toBeUndefined();
+      expect(save).toHaveBeenCalledTimes(3);
+      expect(save.mock.calls[1][1]).toBe(0);
+      expect(save.mock.calls[2]).toEqual([body("Lost and more"), 1]);
+      expect(queue.version).toBe(2);
+      expect(queue.dirty).toBe(false);
+    });
+
+    it("matches the first of several failed sends, which is the one most likely to have arrived", async () => {
+      const save = vi.fn()
+        .mockRejectedValueOnce(cut()).mockRejectedValueOnce(cut()).mockRejectedValueOnce(cut())
+        .mockRejectedValueOnce(cut()).mockRejectedValueOnce(cut()).mockRejectedValueOnce(cut())
+        .mockRejectedValueOnce(new NoteSaveError("changed", 409, { ...page, ...body("A1"), version: 1 }))
+        .mockImplementationOnce(async (content, version) => ({ ...page, ...content, version: version + 1 }));
+      const queue = new NoteSaveQueue(page, save, () => {});
+      for (const title of ["A1", "A2", "A3", "A4", "A5", "A6"]) {
+        queue.edit(body(title));
+        expect(await queue.flush()).toBe(false);
+      }
+      queue.edit(body("A7"));
+      expect(await queue.flush()).toBe(true);
+      expect(save.mock.calls.at(-1)).toEqual([body("A7"), 1]);
+    });
+
+    it("keeps a real conflict when the server holds content this tab never sent", async () => {
+      const conflictPage = vi.fn(async (error: NoteSaveError) => error.latest);
+      const other = { ...page, ...body("Another tab"), version: 1 };
+      const save = vi.fn().mockRejectedValueOnce(cut()).mockRejectedValueOnce(new NoteSaveError("changed", 409, other));
+      const queue = new NoteSaveQueue(page, save, () => {}, undefined, { conflictPage });
+      queue.edit(body("Mine"));
+      await queue.flush();
+      queue.edit(body("Mine, more"));
+      expect(await queue.flush()).toBe(false);
+      expect(queue.status).toBe("conflict");
+      expect(queue.latest).toEqual(other);
+      expect(queue.content.title).toBe("Mine, more");
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(conflictPage).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps a conflict when the matching content is not exactly one version ahead, or nothing was lost", async () => {
+      const conflictPage = vi.fn(async (error: NoteSaveError) => error.latest);
+      // Same content, but another save happened after it.
+      const save = vi.fn().mockRejectedValueOnce(cut()).mockRejectedValueOnce(new NoteSaveError("changed", 409, { ...page, ...body("Lost"), version: 2 }));
+      const queue = new NoteSaveQueue(page, save, () => {}, undefined, { conflictPage });
+      queue.edit(body("Lost"));
+      await queue.flush();
+      queue.edit(body("Lost, more"));
+      expect(await queue.flush()).toBe(false);
+      expect(queue.status).toBe("conflict");
+      expect(conflictPage).not.toHaveBeenCalled();
+
+      // A 409 with no network failure before it never asks for the page.
+      const plain = vi.fn().mockRejectedValueOnce(new NoteSaveError("changed", 409, { ...page, ...body("Typed"), version: 1 }));
+      const second = new NoteSaveQueue(page, plain, () => {}, undefined, { conflictPage });
+      second.edit(body("Typed"));
+      expect(await second.flush()).toBe(false);
+      expect(second.status).toBe("conflict");
+      expect(conflictPage).not.toHaveBeenCalled();
+    });
+
+    it("still recognises the lost save after a server error in between", async () => {
+      const save = vi.fn()
+        .mockRejectedValueOnce(cut())
+        .mockRejectedValueOnce(new NoteSaveError("Internal error", 500))
+        .mockRejectedValueOnce(new NoteSaveError("changed", 409, { ...page, ...body("Lost"), version: 1 }))
+        .mockImplementationOnce(async (content, version) => ({ ...page, ...content, version: version + 1 }));
+      const queue = new NoteSaveQueue(page, save, () => {});
+      queue.edit(body("Lost"));
+      await queue.flush();
+      queue.edit(body("Lost, more"));
+      expect(await queue.flush()).toBe(false);
+      expect(queue.status).toBe("error");
+      queue.edit(body("Lost, more again"));
+      expect(await queue.flush()).toBe(true);
+      expect(save.mock.calls.at(-1)).toEqual([body("Lost, more again"), 1]);
+    });
+
+    it("forgets lost sends once the base version moves, and keeps a conflict when the page cannot be read", async () => {
+      const conflictPage = vi.fn(async (): Promise<NotePage | undefined> => { throw cut(); });
+      const save = vi.fn()
+        .mockRejectedValueOnce(cut())
+        .mockRejectedValueOnce(new NoteSaveError("changed", 409, { ...page, title: "Lost", version: 1 }));
+      const queue = new NoteSaveQueue(page, save, () => {}, undefined, { conflictPage });
+      queue.edit(body("Lost"));
+      await queue.flush();
+      queue.edit(body("Lost, more"));
+      expect(await queue.flush()).toBe(false);
+      expect(queue.status).toBe("conflict");
+      expect(queue.dirty).toBe(true);
+
+      // After the latest version is loaded, an old lost send no longer counts.
+      const later = vi.fn()
+        .mockRejectedValueOnce(cut())
+        .mockImplementationOnce(async (content, version) => ({ ...page, ...content, version: version + 1 }))
+        .mockRejectedValueOnce(new NoteSaveError("changed", 409, { ...page, ...body("Gone"), version: 2 }));
+      const third = new NoteSaveQueue(page, later, () => {});
+      third.edit(body("Gone"));
+      await third.flush();
+      third.loadLatest({ ...page, ...body("Server"), version: 1 });
+      third.edit(body("Next"));
+      expect(await third.flush()).toBe(true);
+      third.edit(body("After"));
+      expect(await third.flush()).toBe(false);
+      expect(third.status).toBe("conflict");
+    });
+  });
+
   it("auto-retries once on handleOnline after a network failure without looping", async () => {
     const save = vi.fn()
       .mockRejectedValueOnce(markNetworkSaveError(new TypeError("Failed to fetch")))
