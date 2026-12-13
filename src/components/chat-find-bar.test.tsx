@@ -1,0 +1,230 @@
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { parseHTML } from "linkedom";
+import type { ReactNode } from "react";
+
+vi.mock("@/components/i18n-provider", () => ({
+  useT: () => (text: string) => text,
+}));
+vi.mock("@/lib/use-back-to-close", () => ({
+  useBackToClose: () => {},
+}));
+
+let React: typeof import("react");
+let act: typeof import("react").act;
+let createRoot: typeof import("react-dom/client").createRoot;
+let ChatFindBar: typeof import("./chat-find-bar").ChatFindBar;
+
+type ObserverRecord = { callback: MutationCallback; target: Node | null };
+const activeObservers = new Set<ObserverRecord>();
+const highlightRegistry = new Map<string, Set<Range>>();
+
+class FakeMutationObserver {
+  private readonly record: ObserverRecord;
+  constructor(callback: MutationCallback) {
+    this.record = { callback, target: null };
+  }
+  observe(target: Node) {
+    this.record.target = target;
+    activeObservers.add(this.record);
+  }
+  disconnect() {
+    activeObservers.delete(this.record);
+  }
+  takeRecords() {
+    return [];
+  }
+}
+
+class FakeHighlight extends Set<Range> {}
+
+function emitMutation(target: Node) {
+  for (const record of [...activeObservers]) {
+    if (record.target === target) record.callback([], {} as MutationObserver);
+  }
+}
+
+beforeAll(async () => {
+  const dom = parseHTML("<!doctype html><html><body></body></html>");
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.document,
+    HTMLElement: dom.window.HTMLElement,
+    HTMLInputElement: dom.window.HTMLInputElement,
+    Node: dom.window.Node,
+    NodeFilter: dom.window.NodeFilter ?? { SHOW_ELEMENT: 1, SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2 },
+    MutationObserver: FakeMutationObserver,
+    Highlight: FakeHighlight,
+    CSS: { highlights: highlightRegistry, supports: () => true },
+    IS_REACT_ACT_ENVIRONMENT: true,
+    getComputedStyle: () => ({ overflowY: "visible", overflowX: "visible" }),
+  });
+  // linkedom の Range は最小実装のため、テストに必要な setStart / setEnd / getBoundingClientRect を補う。
+  dom.document.createRange = (() => {
+    const range = {
+      startContainer: null as Node | null,
+      startOffset: 0,
+      endContainer: null as Node | null,
+      endOffset: 0,
+      setStart(node: Node, offset: number) { this.startContainer = node; this.startOffset = offset; },
+      setEnd(node: Node, offset: number) { this.endContainer = node; this.endOffset = offset; },
+      getBoundingClientRect: () => ({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }),
+    };
+    return range as unknown as Range;
+  }) as typeof dom.document.createRange;
+  React = await import("react");
+  act = React.act;
+  ({ createRoot } = await import("react-dom/client"));
+  ({ ChatFindBar } = await import("./chat-find-bar"));
+});
+
+function setInputValue(input: HTMLInputElement, value: string) {
+  const propsKey = Object.keys(input).find((key) => key.startsWith("__reactProps$"));
+  const props = propsKey ? (input as unknown as Record<string, { onChange?: (event: { target: HTMLInputElement }) => void }>)[propsKey] : undefined;
+  input.value = value;
+  if (props?.onChange) {
+    props.onChange({ target: input });
+    return;
+  }
+  input.dispatchEvent(new window.Event("input", { bubbles: true }));
+}
+
+function mount(node: ReactNode) {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const render = (next: ReactNode) => act(() => root.render(next));
+  render(node);
+  return {
+    container,
+    render,
+    unmount: () => act(() => root.unmount()),
+  };
+}
+
+describe("ChatFindBar", () => {
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancelRaf = globalThis.cancelAnimationFrame;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    activeObservers.clear();
+    highlightRegistry.clear();
+    document.body.innerHTML = "";
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => setTimeout(() => cb(16), 16) as unknown as number) as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((id: number) => clearTimeout(id)) as typeof cancelAnimationFrame;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCancelRaf;
+  });
+
+  it("finds, highlights and reveals a match once deferred history turns appear in the DOM", async () => {
+    const list = document.createElement("div");
+    list.className = "chat-message-list";
+    const recent = document.createElement("div");
+    recent.className = "notion-user-block";
+    recent.innerHTML = '<div class="whitespace-pre-wrap">Recent turn only</div>';
+    list.appendChild(recent);
+    document.body.appendChild(list);
+
+    const onReveal = vi.fn();
+    const view = mount(
+      <ChatFindBar sessionId="s1" root={() => list} contentKey={1} onReveal={onReveal} onClose={() => {}} />,
+    );
+    const input = view.container.querySelector<HTMLInputElement>("input.chat-find-input")!;
+    await act(async () => {
+      setInputValue(input, "axolotl");
+    });
+    expect(view.container.querySelector(".chat-find-count")?.textContent).toContain("0/0");
+    expect(onReveal).not.toHaveBeenCalled();
+
+    // 古い発言が後から一覧の先頭に差し込まれる（段階マウントの完了）。
+    const older = document.createElement("div");
+    older.className = "notion-user-block";
+    older.innerHTML = '<div class="whitespace-pre-wrap">Turn 1 mentions axolotl here</div>';
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(older.firstElementChild!, "scrollIntoView", { value: scrollIntoView });
+    list.prepend(older);
+
+    await act(async () => {
+      emitMutation(list);
+      vi.advanceTimersByTime(40);
+    });
+
+    expect(view.container.querySelector(".chat-find-count")?.textContent?.trim()).toBe("1/1");
+    expect(onReveal).toHaveBeenCalledTimes(1);
+    expect(highlightRegistry.get("chat-find")?.size).toBe(1);
+    expect(highlightRegistry.get("chat-find-current")?.size).toBe(1);
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    await view.unmount();
+  });
+
+  it("refreshes highlights without re-scrolling when deferred markdown replaces text nodes", async () => {
+    const list = document.createElement("div");
+    list.className = "chat-message-list";
+    const answer = document.createElement("div");
+    answer.className = "markdown-body";
+    answer.innerHTML = "<p>Plain fallback with quokka</p>";
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(answer.firstElementChild!, "scrollIntoView", { value: scrollIntoView });
+    list.appendChild(answer);
+    document.body.appendChild(list);
+
+    const onReveal = vi.fn();
+    const view = mount(
+      <ChatFindBar sessionId="s2" root={() => list} contentKey={1} onReveal={onReveal} onClose={() => {}} />,
+    );
+    const input = view.container.querySelector<HTMLInputElement>("input.chat-find-input")!;
+    await act(async () => {
+      setInputValue(input, "quokka");
+      vi.advanceTimersByTime(40);
+    });
+    expect(view.container.querySelector(".chat-find-count")?.textContent?.trim()).toBe("1/1");
+    expect(onReveal).toHaveBeenCalledTimes(1);
+
+    // 遅延 Markdown の本描画へ差し替わり、テキストノードが新しい要素に置き換わる。
+    answer.innerHTML = "<p>Rich markdown with <strong>quokka</strong></p>";
+    const newTextNode = answer.querySelector("strong")!.firstChild;
+    await act(async () => {
+      emitMutation(list);
+      vi.advanceTimersByTime(300);
+    });
+
+    expect(view.container.querySelector(".chat-find-count")?.textContent?.trim()).toBe("1/1");
+    // すでに一致が見えていたので再スクロール（onReveal）は呼ばず、新しいノードへ強調を張り直す。
+    expect(onReveal).toHaveBeenCalledTimes(1);
+    const currentRanges = [...(highlightRegistry.get("chat-find-current") ?? [])];
+    expect(currentRanges).toHaveLength(1);
+    expect(currentRanges[0].startContainer).toBe(newTextNode);
+    await view.unmount();
+  });
+
+  it("still scrolls the refreshed range if DOM swaps before go()'s animation frame runs", async () => {
+    const list = document.createElement("div");
+    list.className = "chat-message-list";
+    const answer = document.createElement("div");
+    answer.className = "markdown-body";
+    answer.innerHTML = "<p>Plain fallback with capybara</p>";
+    list.appendChild(answer);
+    document.body.appendChild(list);
+
+    const view = mount(
+      <ChatFindBar sessionId="s3" root={() => list} contentKey={1} onReveal={() => {}} onClose={() => {}} />,
+    );
+    const input = view.container.querySelector<HTMLInputElement>("input.chat-find-input")!;
+    await act(async () => {
+      setInputValue(input, "capybara");
+      // go(0) の requestAnimationFrame が走る前に DOM が差し替わる（#406 遅延 Markdown 等）。
+      answer.innerHTML = "<p>Rich markdown with <em>capybara</em></p>";
+      const newScrollIntoView = vi.fn();
+      Object.defineProperty(answer.querySelector("em")!, "scrollIntoView", { value: newScrollIntoView });
+      // contentKey 更新または MutationObserver で refresh() が先に走る前に RAF が来た場合も含め確認。
+      emitMutation(list);
+      vi.advanceTimersByTime(300);
+      expect(newScrollIntoView).toHaveBeenCalledTimes(1);
+    });
+    await view.unmount();
+  });
+});

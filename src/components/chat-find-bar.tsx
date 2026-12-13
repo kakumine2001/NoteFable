@@ -42,7 +42,43 @@ export function ChatFindBar({ sessionId, root, contentKey, onReveal, onClose }: 
     const session = new PageFindSession(key, setState);
     sessionRef.current = session;
     inputRef.current?.focus({ preventScroll: true });
+    // 長い会話の古い発言や遅延読み込みの Markdown が検索後に DOM へ揃ったときも数え直す（強調・移動を失わない）。
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    let refreshFrame: number | null = null;
+    const scheduleRefresh = () => {
+      const current = sessionRef.current?.current;
+      if (!current || !current.query.trim()) return;
+      if (current.count === 0) {
+        if (refreshFrame !== null) return;
+        if (typeof requestAnimationFrame === "function") {
+          refreshFrame = requestAnimationFrame(() => {
+            refreshFrame = null;
+            sessionRef.current?.refresh();
+          });
+        } else if (refreshTimer === null) {
+          refreshTimer = setTimeout(() => {
+            refreshTimer = null;
+            sessionRef.current?.refresh();
+          }, 0);
+        }
+        return;
+      }
+      if (refreshTimer !== null) return;
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        sessionRef.current?.refresh();
+      }, REFRESH_MS);
+    };
+    const element = rootRef.current();
+    let observer: MutationObserver | null = null;
+    if (element && typeof MutationObserver === "function") {
+      observer = new MutationObserver(scheduleRefresh);
+      observer.observe(element, { childList: true, subtree: true, characterData: true });
+    }
     return () => {
+      observer?.disconnect();
+      if (refreshTimer !== null) clearTimeout(refreshTimer);
+      if (refreshFrame !== null && typeof cancelAnimationFrame === "function") cancelAnimationFrame(refreshFrame);
       sessionRef.current = null;
       session.close();
       unregister();

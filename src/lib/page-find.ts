@@ -93,15 +93,19 @@ export class PageFindSession {
     provider.go(index);
   }
 
-  // 中身が変わった（聊天に回答が届いた、など）：同じ語で数え直す。いまの一致の番号は保ち（範囲外なら最後へ）、画面は動かさない。
+  // 中身が変わった（聊天に回答が届いた、古い発言や Markdown の遅延描画が揃った、など）：同じ語で数え直す。
+  // すでに一致が見えていれば番号を保って画面は動かさない（強調だけ塗り直す）。0 件から初めて見つかったときは最初の一致へ動かす。
   refresh() {
     const provider = providers.get(this.pageId);
     const { query } = this.state;
     if (!provider || !query.trim()) return;
+    const hadMatch = this.state.count > 0 && this.state.index >= 0;
     const count = provider.search(query);
     const index = count ? Math.min(Math.max(this.state.index, 0), count - 1) : -1;
     this.update({ query, count, index });
-    if (index >= 0) provider.mark?.(index);
+    if (index < 0) return;
+    if (hadMatch) provider.mark?.(index);
+    else provider.go(index);
   }
 
   close() {
@@ -261,6 +265,8 @@ export function createDomPageFind(root: () => HTMLElement | null, options: DomFi
   const all = options.highlightAll ?? HIGHLIGHT_ALL;
   const currentName = options.highlightCurrent ?? HIGHLIGHT_CURRENT;
   let ranges: Range[] = [];
+  let pendingScrollIndex: number | null = null;
+  let scrollGeneration = 0;
   const paint = (current: Range | null) => {
     const api = highlightApi();
     if (!api) return;
@@ -273,11 +279,20 @@ export function createDomPageFind(root: () => HTMLElement | null, options: DomFi
     search(query) {
       const element = root();
       ranges = element ? collectRanges(element, query, options.group ?? TEXT_GROUP, options.exclude ?? NOT_CONTENT) : [];
+      if (!ranges.length) pendingScrollIndex = null;
       paint(null);
       return ranges.length;
     },
     mark(index) {
-      paint(ranges[index] ?? null);
+      const range = ranges[index] ?? null;
+      paint(range);
+      if (pendingScrollIndex !== null) {
+        pendingScrollIndex = index;
+        if (range?.startContainer.isConnected) {
+          pendingScrollIndex = null;
+          scrollRangeIntoView(range);
+        }
+      }
     },
     go(index) {
       const range = ranges[index];
@@ -286,10 +301,22 @@ export function createDomPageFind(root: () => HTMLElement | null, options: DomFi
       const block = range.startContainer.parentElement?.closest<HTMLElement>(".bn-block-outer");
       if (block) expandCollapsedAncestors(block);
       paint(range);
-      requestAnimationFrame(() => { if (ranges[index] === range) scrollRangeIntoView(range); });
+      pendingScrollIndex = index;
+      const generation = ++scrollGeneration;
+      requestAnimationFrame(() => {
+        if (scrollGeneration !== generation || pendingScrollIndex === null) return;
+        const target = ranges[pendingScrollIndex];
+        if (!target) { pendingScrollIndex = null; return; }
+        // 遅延 Markdown などで対象ノードが差し替わり、まだ refresh 前なら pendingScrollIndex を残して直後の mark で動かす。
+        if (!target.startContainer.isConnected) return;
+        pendingScrollIndex = null;
+        scrollRangeIntoView(target);
+      });
     },
     clear() {
       ranges = [];
+      pendingScrollIndex = null;
+      scrollGeneration += 1;
       paint(null);
     },
   };

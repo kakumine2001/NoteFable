@@ -246,13 +246,20 @@ export function WorkspaceMessageList({
       }
       const next = nextMountedIndex(messages, start, nextChunkWeight(learnedMsPerWeight));
       const startedAt = performance.now();
+      let updated = false;
       flushSync(() => {
-        setMount((previous) => (previous.session === session
-          ? { session, startKey: next.index > 0 ? messageRenderKey(messages[next.index]) : null, empty: false }
-          : previous));
+        setMount((previous) => {
+          if (previous.session !== session) return previous;
+          // 検索などで先に広く（または全部を）組み立てていたら、古い step で狭い範囲へ戻さない。
+          if (indexOfStart(previous, messages) <= next.index) return previous;
+          updated = true;
+          return { session, startKey: next.index > 0 ? messageRenderKey(messages[next.index]) : null, empty: false };
+        });
       });
-      const msPerWeight = (performance.now() - startedAt) / Math.max(1, next.weight);
-      learnedMsPerWeight = learnedMsPerWeight === null ? msPerWeight : (learnedMsPerWeight + msPerWeight) / 2;
+      if (updated) {
+        const msPerWeight = (performance.now() - startedAt) / Math.max(1, next.weight);
+        learnedMsPerWeight = learnedMsPerWeight === null ? msPerWeight : (learnedMsPerWeight + msPerWeight) / 2;
+      }
     };
     cancelTask = afterNextPaint(step);
     return () => {
@@ -271,7 +278,10 @@ export function WorkspaceMessageList({
       if (found < 0 || found >= from) return;
       index = alignToTurnStart(latest, found);
     }
-    setMount((previous) => ({ ...previous, startKey: index > 0 ? messageRenderKey(latest[index]) : null }));
+    setMount((previous) => {
+      if (indexOfStart(previous, latest) <= index) return previous;
+      return { ...previous, startKey: index > 0 ? messageRenderKey(latest[index]) : null };
+    });
   }), []);
 
   // ブラウザーのページ内検索（Ctrl/Cmd+F）と印刷は、全部の発言を見る。押した時点で残りを組み立てる（検索欄が開く・印刷が始まる前に）。

@@ -156,14 +156,46 @@ describe("WorkspaceMessageList", () => {
     await view.unmount();
   });
 
-  it("mounts the whole history at once when find in chat asks for it", async () => {
-    const view = mount();
-    const messages = chat("f", 31);
-    await view.render(list(messages, "f"));
-    expect(mountedIds(view.container).length).toBeLessThan(messages.length);
-    await act(async () => { requestChatHistory(); });
-    expect(mountedIds(view.container)).toEqual(messages.map((message) => message.id));
-    await view.unmount();
+  it("mounts the whole history at once when find in chat asks for it and never shrinks on a queued backfill step", async () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    const origMessageChannel = globalThis.MessageChannel;
+    const portCallbacks: (() => void)[] = [];
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    }) as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = (() => {}) as typeof cancelAnimationFrame;
+    globalThis.MessageChannel = class {
+      port1 = { onmessage: null as (() => void) | null };
+      port2 = {
+        postMessage: () => {
+          const fn = this.port1.onmessage;
+          if (fn) portCallbacks.push(fn);
+        },
+      };
+    } as unknown as typeof MessageChannel;
+    try {
+      const view = mount();
+      const messages = chat("f", 31);
+      await view.render(list(messages, "f"));
+      expect(mountedIds(view.container).length).toBeLessThan(messages.length);
+      // 次の backfill step の MessageChannel までは積まれた状態にする（まだ走らせない）。
+      rafQueue.splice(0).forEach((cb) => cb(16));
+      expect(portCallbacks.length).toBeGreaterThan(0);
+      // その状態で Find in chat が全部を要求し、直後に古い step のコールバックが走っても件数が戻らないこと。
+      await act(async () => {
+        requestChatHistory();
+        portCallbacks.splice(0).forEach((fn) => fn());
+      });
+      expect(mountedIds(view.container)).toEqual(messages.map((message) => message.id));
+      await view.unmount();
+    } finally {
+      globalThis.requestAnimationFrame = origRaf;
+      globalThis.cancelAnimationFrame = origCancelRaf;
+      globalThis.MessageChannel = origMessageChannel;
+    }
   });
 
   it("mounts down to the turn a search result points at", async () => {

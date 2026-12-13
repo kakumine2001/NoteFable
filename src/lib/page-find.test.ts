@@ -198,6 +198,30 @@ describe("PageFindSession.refresh", () => {
     off();
   });
 
+  it("moves to the first match when refresh discovers results after starting at zero", () => {
+    let count = 0;
+    const provider = markingProvider(() => count);
+    const off = registerPageFind("r4", provider);
+    const session = new PageFindSession("r4", () => {});
+    session.setQuery("x");
+    expect(session.current).toEqual({ query: "x", count: 0, index: -1 });
+    expect(provider.visited).toEqual([]);
+    // 古い発言や遅延 Markdown が後から揃って初めて一致が出たら、最初の一致へ動かす。
+    count = 2;
+    session.refresh();
+    expect(session.current).toEqual({ query: "x", count: 2, index: 0 });
+    expect(provider.visited).toEqual([0]);
+    expect(provider.marked).toEqual([]);
+    // すでに一致がある状態の再計算では動かさず強調だけ塗り直す。
+    count = 3;
+    session.refresh();
+    expect(session.current).toEqual({ query: "x", count: 3, index: 0 });
+    expect(provider.visited).toEqual([0]);
+    expect(provider.marked).toEqual([0]);
+    session.close();
+    off();
+  });
+
   it("does nothing for an empty query or a closed provider", () => {
     const provider = markingProvider(() => 2);
     const off = registerPageFind("r3", provider);
