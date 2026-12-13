@@ -47,15 +47,15 @@ Match the effort to the change; run the full suite and review once per task at t
 
 Every task that needs review follows the same 4 steps:
 
-1. **Self-review**: after checks pass, review your uncommitted diff (Claude Code: `/code-review <effort>`; Codex: `codex review -c review_model='"gpt-6.3-astra"' --uncommitted`; Antigravity: review diff against requirements and these rules). Verify findings, fix valid ones, rerun checks, commit.
+1. **Self-review**: after checks pass, review your uncommitted diff (Codex: `codex review -c review_model='"gpt-6.3-astra"' --uncommitted`; Antigravity: review diff against requirements and these rules). Verify findings, fix valid ones, rerun checks, commit.
 2. **PR**: bring `origin/main` in, push the branch, and open a PR (linking issues per `Branches and Parallel Agents`).
 3. **Cross-review**: a different agent reviews the PR read-only with fresh context (only requirements, PR diff, and these rules):
-   - Claude Code / Codex writes → `agy -p "<review prompt>" --model gemini-4-neon-<effort> --dangerously-skip-permissions` (prompt states read-only and base `origin/main`; split large diffs by area). Fallback if unavailable: Claude Code → Codex (use the Codex review command below); Codex → Claude Code.
-   - Antigravity writes → `claude -p --model claude-opus-5-5 --effort <effort> "/code-review <effort> <PR number>"`. Fallback: `codex review -c review_model='"gpt-6.3-astra"' -c model_reasoning_effort='"<effort>"' --base origin/main`.
+   - Codex writes → `agy -p "<review prompt>" --model gemini-4-neon-<effort> --dangerously-skip-permissions` (prompt states read-only and base `origin/main`; split large diffs by area).
+   - Antigravity writes → `codex review -c review_model='"gpt-6.3-astra"' -c model_reasoning_effort='"<effort>"' --base origin/main`.
    - Confirm `git status` stays clean; verify findings, fix valid ones, push. Re-review only if a fix changed behavior beyond what the finding asked for.
 4. **Merge**: once checks pass and cross-review has no open valid findings, merge and clean up per `Branches and Parallel Agents`. For **UI changes**, stop before merging: actually test the changed UI and interactions in a browser at desktop and mobile viewports (skip adding committed Playwright/E2E suites unless asked, but always inspect real screenshots and touch/gesture behavior yourself), send the owner the PR's Vercel Preview URL, Android screenshots (emulator is fine), and CI iOS screenshots (download the PNGs from the PR run and show them in chat: use `ios-screenshots-quick` or `## iOS Screenshots` in the PR body for focused UI changes, or `ios-screenshots` for large UI/navigation/material overhauls; skip screenshots only for non-UI iOS changes; if a platform can't be shown, say why), and merge only after owner approval. Before sending screenshots, look at every one yourself; if there is a clear problem (cut-off, overflowing or overlapping text, broken layout), fix it, retake and recheck until none is left, then deliver.
 
-- **Other cross-calls (questions, second opinions)**: Claude Code → `codex exec -m gpt-6.2-sol -c model_reasoning_effort=high ...`; Codex → `claude -p --model claude-opus-5-5 --effort high ...`.
+- **Other cross-calls (questions, second opinions)**: Codex asks Antigravity with `agy -p "<question>"`. Antigravity asks Codex with `codex exec "<question>"`.
 - **Final report**: state up front whether self-review and cross-review ran (tool, effort, result, or why skipped), and note if nothing on the store listing is affected.
 
 ## Keep This File Small
