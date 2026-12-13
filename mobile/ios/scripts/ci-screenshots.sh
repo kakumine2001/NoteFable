@@ -28,7 +28,7 @@ read -r -a MAJORS   <<<"${NF_IOS_MAJORS:-26 18}"
 read -r -a VARIANTS <<<"${NF_VARIANTS:-light dark ja ar rt}"
 # chat-streaming stays last in the signed-in batch because its stream never ends. chat-regenerate also leaves a stream
 # open; the app stops it before the next scene of the batch (FixtureLaunch.resetBefore).
-DEFAULT_SCENES="chat-empty chat chat-scrolled emoji-picker chat-composer chat-keyboard chat-find toast model-sheet drawer drawer-guest search search-scrolled settings settings-page settings-plan workspace workspace-scrolled editor editor-editbar editor-insert editor-turninto editor-scrolled editor-locked editor-whiteboard editor-slides chat-streamed chat-regenerate chat-streaming sign-in"
+DEFAULT_SCENES="chat-empty chat chat-scrolled emoji-picker chat-composer chat-keyboard chat-find chat-find-narrow toast model-sheet drawer drawer-guest search search-scrolled settings settings-page settings-plan workspace workspace-scrolled editor editor-editbar editor-insert editor-turninto editor-scrolled editor-locked editor-whiteboard editor-slides chat-streamed chat-regenerate chat-streaming sign-in"
 read -r -a SCENES   <<<"${NF_SCENES:-$DEFAULT_SCENES}"
 
 DEVICE_FAMILY="${NF_DEVICE_FAMILY:-iPhone}"
@@ -509,6 +509,11 @@ done
 if (( BOOT_ONLY )); then
   exit "$failed"
 fi
+
+# Measurements some scenes log next to their capture (chat-find-narrow: find bar widths in a 320pt window).
+while IFS= read -r metric; do
+  if [[ -n "$metric" ]]; then echo "::notice::${metric}"; fi
+done < <(grep -h '^NF_FIXTURE_METRIC ' "$OUT"/logs/*.log 2>/dev/null | sort -u || true)
 
 # Report any fixture misses as errors (never silent).
 while IFS= read -r miss; do

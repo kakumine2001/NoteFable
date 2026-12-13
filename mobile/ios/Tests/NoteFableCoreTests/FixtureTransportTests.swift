@@ -141,6 +141,7 @@ final class FixtureTransportTests: XCTestCase {
             FixtureCatalog.IDs.meetingSession,
             FixtureCatalog.IDs.liveSession,
             FixtureCatalog.IDs.longSession,
+            FixtureCatalog.IDs.findSession,
             FixtureCatalog.IDs.tripPage,
             FixtureCatalog.IDs.packingPage,
             FixtureCatalog.IDs.glassPage,
@@ -349,6 +350,42 @@ final class FixtureTransportTests: XCTestCase {
     }
 
     /// 截图场景 chat-regenerate、消息列表视图身份（`ChatUiState.conversationId`）和分段（`ChatTailSplit`）依赖的行为。
+    func testFindStressSessionCountsToTheCapForTheNarrowFindScreenshot() async throws {
+        let misses = MissRecorder()
+        let catalog = FixtureCatalog(account: .signedIn, now: Self.fixedNow, image: Self.samplePNG)
+        let transport = FixtureTransport(catalog: catalog) { misses.add($0) }
+        let resourcesDir = directory.appendingPathComponent("res-find", isDirectory: true)
+        try FileManager.default.createDirectory(at: resourcesDir, withIntermediateDirectories: true)
+        let env = AppEnvironment(
+            config: AppConfig(baseURL: FixtureMode.baseURL, siteURL: FixtureMode.siteURL, googleIOSClientId: "fixture"),
+            resources: try XCTUnwrap(Bundle(path: resourcesDir.path)),
+            defaults: defaults,
+            dataDirectory: directory.appendingPathComponent("data-find", isDirectory: true),
+            transport: transport,
+            systemLanguages: { ["en"] },
+            l10n: L10n()
+        )
+        env.start()
+        defer { env.stop() }
+        let chat = env.chat
+        try await waitUntil { !chat.state.sessionsLoading }
+        // 聊天列表里没有它（别的截图不受影响），按 ID 打开。
+        XCTAssertFalse(chat.state.sessions.contains { $0.id == FixtureCatalog.IDs.findSession })
+        chat.openSession(FixtureCatalog.IDs.findSession)
+        try await waitUntil { !chat.state.messagesLoading && chat.state.messages.count == 2 }
+
+        // chat-find-narrow：查 step 数到上限，往回跳两处是最长的计数 "4999/5000"。
+        let find = ChatFindModel()
+        find.open()
+        find.setQuery(FixtureCatalog.Prompts.findStress, messages: chat.state.messages, systemText: env.systemText)
+        XCTAssertEqual(find.state.count, ChatFind.maxMatches)
+        XCTAssertEqual(find.state.position, "1/5000")
+        find.step(forward: false)
+        find.step(forward: false)
+        XCTAssertEqual(find.state.position, "4999/5000")
+        XCTAssertTrue(misses.items.isEmpty, "unexpected fixture misses: \(misses.items)")
+    }
+
     func testChatListIdentityAndRegenerateFixture() async throws {
         let misses = MissRecorder()
         let catalog = FixtureCatalog(account: .signedIn, now: Self.fixedNow, image: Self.samplePNG)

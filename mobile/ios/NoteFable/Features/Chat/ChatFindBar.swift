@@ -101,6 +101,7 @@ struct ChatFindBar: View {
         .padding(.top, 8)
         .padding(.bottom, bottomPadding)
         .frame(maxWidth: .infinity)
+        .fixtureFindBarWidth(.bar)
         .onAppear { focused = true }
         .onChange(of: find.focusTick) { _, _ in focused = true }
     }
@@ -135,6 +136,7 @@ struct ChatFindBar: View {
                 }
                 .frame(height: NFChromeMetrics.control)
                 .frame(maxWidth: .infinity)
+                .fixtureFindBarWidth(.input)
                 .accessibilityLabel(L("find_in_chat"))
                 .accessibilityIdentifier("chat.find.field")
                 // 占位文字自己画：长译文缩小字号放进一行（和页面内查找一样）。
@@ -150,15 +152,17 @@ struct ChatFindBar: View {
                     }
                 }
             if position != "" {
-                NFFindCount(position: position, showsFull: fit.showsFull, ink: path.secondaryInk)
+                NFFindCount(position: position, fit: fit, ink: path.secondaryInk)
+                    .fixtureFindBarWidth(.count)
                     .accessibilityIdentifier("chat.find.position")
             }
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 14)
+        // 两头的留白：平常 14，320pt 窗口里的长计数收到 10（`FindFieldFit.compact`）。
+        .padding(.horizontal, CGFloat(fit.edgeInset))
         .frame(height: NFChromeMetrics.control)
         .nfOnSizeChange { size in
             if abs(size.width - fieldWidth) > 0.5 { fieldWidth = size.width }
+            ScreenshotHooks.noteFindBar(.field, width: Double(size.width))
         }
         .background {
             // 点在框里的空白处也让输入框获得焦点。
@@ -172,5 +176,22 @@ struct ChatFindBar: View {
 
     private func setQuery(_ text: String) {
         find.setQuery(text, messages: app.chat.state.messages, systemText: app.systemText)
+    }
+}
+
+@MainActor
+private extension View {
+    /// Debug 截图（chat-find-narrow）：把量到的宽报给 `ScreenshotHooks`，READY 前写进日志。平常和 Release 什么也不加。
+    @ViewBuilder
+    func fixtureFindBarWidth(_ part: FindBarPart) -> some View {
+        #if DEBUG
+        if ScreenshotHooks.isActive {
+            nfOnSizeChange { size in ScreenshotHooks.noteFindBar(part, width: Double(size.width)) }
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
     }
 }

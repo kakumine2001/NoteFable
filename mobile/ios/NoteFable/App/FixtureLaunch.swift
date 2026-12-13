@@ -212,8 +212,11 @@ final class FixtureLaunch {
             }
 
             // 等动画、图片解码与 WKWebView 首帧绘制落下。
-            let settleMs = (target == .chatKeyboard || target == .chatFind) ? 800 : (usesEditor ? 700 : 500)
+            let settleMs = (target == .chatKeyboard || target == .chatFind || target == .chatFindNarrow) ? 800 : (usesEditor ? 700 : 500)
             try? await Task.sleep(for: .milliseconds(settleMs))
+            if target == .chatFindNarrow {
+                Self.writeStderr(findBarMetricLine(router: router))
+            }
             let idxPart = (ackDirectory != nil) ? " idx=\(idx)" : ""
             let reduceTransparency = UIAccessibility.isReduceTransparencyEnabled
             let increaseContrast = UIAccessibility.isDarkerSystemColorsEnabled
@@ -261,7 +264,7 @@ final class FixtureLaunch {
                 !KeyboardObserver.shared.top.isFinite
             }
         }
-        if previous == .chatFind {
+        if previous == .chatFind || previous == .chatFindNarrow {
             router.chatFind.close()
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             _ = await poll(until: Date().addingTimeInterval(2)) {
@@ -503,6 +506,33 @@ final class FixtureLaunch {
                 ScreenshotHooks.chatFindVisibleTick == tick
             }
             return shown && router.chatFind.isOpen && router.chatFind.state.count > 0
+
+        case .chatFindNarrow:
+            // 320pt 的窗口（`ScreenshotHooks.windowWidthOverride`）里打开长步数记录，同样从标签栏的搜索进查找；
+            // 往回跳两处（1 → 5000 → 4999），计数是最长的四位数写法。
+            guard await openChat(FixtureCatalog.IDs.findSession, app: app, router: router, deadline: deadline) else { return false }
+            try? await Task.sleep(for: .milliseconds(400))
+            router.tabBarTapped(.search)
+            guard router.chatFind.isOpen, router.selectedTab == .chat else { return false }
+            router.chatFind.setQuery(FixtureCatalog.Prompts.findStress, messages: app.chat.state.messages, systemText: app.systemText)
+            router.chatFind.step(forward: false)
+            router.chatFind.step(forward: false)
+            _ = await poll(until: min(deadline, Date().addingTimeInterval(4))) {
+                KeyboardObserver.shared.top.isFinite
+            }
+            let tick = router.chatFind.revealTick
+            _ = await poll(until: min(deadline, Date().addingTimeInterval(6))) {
+                ScreenshotHooks.chatFindVisibleTick == tick
+            }
+            // 查找栏按窄窗口排好、量到了检索框、输入框和计数才算准备好；那一处看不看得到记在 METRIC 行里。
+            return await poll(until: deadline) {
+                router.chatFind.isOpen
+                    && router.chatFind.state.position == "\(ChatFind.maxMatches - 1)/\(ChatFind.maxMatches)"
+                    && (ScreenshotHooks.findBarWidth(.bar).map { $0 <= 321 } ?? false)
+                    && ScreenshotHooks.findBarWidth(.field) != nil
+                    && ScreenshotHooks.findBarWidth(.input) != nil
+                    && ScreenshotHooks.findBarWidth(.count) != nil
+            }
 
         case .chatStreamed:
             router.selectTab(.chat)
@@ -785,6 +815,30 @@ final class FixtureLaunch {
             && app.chat.state.activeSessionId == id
             && !app.chat.state.messagesLoading
             && !app.chat.state.messages.isEmpty
+    }
+
+    /// chat-find-narrow 的量度：查找栏、检索框、输入框、计数量到的宽（SwiftUI 排出来的），计数在 13pt 时按 UIKit 量的宽，
+    /// 以及只用 13pt（改之前的规则）和现在的规则各自留给输入框多少。读屏念的是完整文案，这里不量。
+    private func findBarMetricLine(router: AppRouter) -> String {
+        func number(_ value: Double?) -> String { value.map { String(format: "%.1f", $0) } ?? "nil" }
+        let position = router.chatFind.state.position
+        let field = ScreenshotHooks.findBarWidth(.field) ?? 0
+        let shownText = NFFindCount.shortText(position)
+        let count13 = NFFindCount.width(shownText, size: FindFieldFit.countSizes[0])
+        let measure: (Bool, Double) -> Double = { full, size in
+            position == "" ? 0 : NFFindCount.width(full ? NFFindCount.fullText(position) : shownText, size: size)
+        }
+        let before = FindFieldFit.resolve(fieldWidth: field, sizes: [FindFieldFit.countSizes[0]], allowsCompact: false, countWidth: measure)
+        let after = NFFindCount.fit(fieldWidth: CGFloat(field), position: position)
+        let beforeInput = FindFieldFit.inputWidth(fieldWidth: field, fit: before, countWidth: measure(before.showsFull, before.countSize))
+        let afterInput = FindFieldFit.inputWidth(fieldWidth: field, fit: after, countWidth: measure(after.showsFull, after.countSize))
+        let revealed = ScreenshotHooks.chatFindVisibleTick == router.chatFind.revealTick
+        return "NF_FIXTURE_METRIC scene=\(ScreenshotScene.chatFindNarrow.rawValue) position=\(position ?? "nil")"
+            + " bar=\(number(ScreenshotHooks.findBarWidth(.bar))) field=\(number(field))"
+            + " count13=\(number(count13)) before.icon=\(before.showsIcon) before.input=\(number(beforeInput))"
+            + " after.icon=\(after.showsIcon) after.compact=\(after.compact) after.countSize=\(number(after.countSize)) after.input=\(number(afterInput))"
+            + " rendered.input=\(number(ScreenshotHooks.findBarWidth(.input))) rendered.count=\(number(ScreenshotHooks.findBarWidth(.count)))"
+            + " minInput=\(number(FindFieldFit.minInput)) revealed=\(revealed)\n"
     }
 
     private func openChat(_ id: String, app: AppEnvironment, router: AppRouter, deadline: Date) async -> Bool {

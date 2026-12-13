@@ -23,6 +23,8 @@ struct FixtureCatalog: Sendable {
         static let rejected = "Check this route against my notes."
         static let streaming = "Compare Liquid Glass and earlier blur materials on iOS."
         static let streamed = "Summarize Liquid Glass and blur materials on iOS."
+        /// 截图场景 chat-find-narrow 的检索词：`findSession` 里有五千多处（数到上限 `ChatFind.maxMatches`）。
+        static let findStress = "step"
     }
 
     enum IDs {
@@ -35,6 +37,8 @@ struct FixtureCatalog: Sendable {
         static let longSession = "fx-session-long"
         /// 只给截图与 UI 测试场景 chat-image / chat-image-viewer：单轮生成图片对话。不在聊天列表里。
         static let imageSession = "fx-session-image"
+        /// 只给截图场景 chat-find-narrow：回答是一段很长的步数记录，检索词 `Prompts.findStress` 有五千多处。不在聊天列表里。
+        static let findSession = "fx-session-find"
 
         static let tripPage = "fx-page-trip"
         static let packingPage = "fx-page-packing"
@@ -547,6 +551,8 @@ struct FixtureCatalog: Sendable {
             ])
         case IDs.longSession:
             return jsonReply(longMessagesPayload())
+        case IDs.findSession:
+            return jsonReply(findMessagesPayload())
         case IDs.imageSession:
             return jsonReply([
                 "messages": [
@@ -775,6 +781,30 @@ struct FixtureCatalog: Sendable {
                 "role": .string(turn.role),
                 "content": .string(turn.content),
                 "createdAt": .string(iso(Double(index - 8) * 60)),
+                "attachments": [],
+                "generatedImages": [],
+                "proposals": [],
+                "pages": [],
+            ]
+        }
+        return ["messages": .array(messages)]
+    }
+
+    /// 一个回合：回答是 1040 行、每行 5 个 "step" 的代码块（再加提问和回答开头各一处），查找数到上限 5000，
+    /// 计数是最长的四位数写法（"4999/5000"）。每行很短，窄窗口里代码块也不用横着滚。
+    private func findMessagesPayload() -> JSONValue {
+        let line = Array(repeating: Prompts.findStress, count: 5).joined(separator: " ")
+        let log = Array(repeating: line, count: 1040).joined(separator: "\n")
+        let turns: [(role: String, content: String)] = [
+            ("USER", "Log every step of the morning walk."),
+            ("ASSISTANT", "Here is the full step log.\n\n```text\n" + log + "\n```"),
+        ]
+        let messages: [JSONValue] = turns.enumerated().map { index, turn in
+            [
+                "id": .string("fx-msg-find-\(index + 1)"),
+                "role": .string(turn.role),
+                "content": .string(turn.content),
+                "createdAt": .string(iso(Double(index - 4) * 60)),
                 "attachments": [],
                 "generatedImages": [],
                 "proposals": [],

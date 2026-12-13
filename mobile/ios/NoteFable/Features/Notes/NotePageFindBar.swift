@@ -85,11 +85,11 @@ struct NotePageFindBar: View {
                     }
                 }
             if position != "" {
-                NFFindCount(position: position, showsFull: fit.showsFull, ink: path.secondaryInk)
+                NFFindCount(position: position, fit: fit, ink: path.secondaryInk)
             }
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 14)
+        // 两头的留白：平常 14，320pt 窗口里的长计数收到 10（`FindFieldFit.compact`）。
+        .padding(.horizontal, CGFloat(fit.edgeInset))
         .frame(height: NFChromeMetrics.control)
         .nfOnSizeChange { size in
             if abs(size.width - fieldWidth) > 0.5 { fieldWidth = size.width }

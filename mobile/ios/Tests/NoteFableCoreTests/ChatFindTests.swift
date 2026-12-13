@@ -212,19 +212,79 @@ final class ChatFindTests: XCTestCase {
     }
 
     func testFindFieldKeepsRoomToEditAndShortensTheCountFirst() {
+        // 13pt の幅を渡し、小さい字号はその比で縮む想定（実機は UIFont で量る）。
+        func widths(full: Double, short: Double) -> (Bool, Double) -> Double {
+            { isFull, size in (isFull ? full : short) * size / 13 }
+        }
         // 量る前（幅 0）はいつも通り全部出す。
-        XCTAssertEqual(FindFieldFit.resolve(fieldWidth: 0, fullWidth: 120, shortWidth: 22), .full)
+        XCTAssertEqual(FindFieldFit.resolve(fieldWidth: 0, countWidth: widths(full: 120, short: 22)), .full)
         // 広い：アイコンも「Keine Ergebnisse」も入る。
-        XCTAssertEqual(FindFieldFit.resolve(fieldWidth: 280, fullWidth: 105, shortWidth: 22), .full)
+        XCTAssertEqual(FindFieldFit.resolve(fieldWidth: 280, countWidth: widths(full: 105, short: 22)), .full)
         // 320pt の窓：長い文言は 0/0 に縮め、入力欄に最低 56 を残す。
-        let narrow = FindFieldFit.resolve(fieldWidth: 152, fullWidth: 115, shortWidth: 22)
+        let narrow = FindFieldFit.resolve(fieldWidth: 152, countWidth: widths(full: 115, short: 22))
         XCTAssertEqual(narrow, FindFieldFit(showsIcon: true, showsFull: false))
-        XCTAssertGreaterThanOrEqual(152 - FindFieldFit.horizontalPadding - 25 - 30, FindFieldFit.minInput)
-        // 長い件数（4999/5000 は元から短い表記）が入らないときは検索アイコンを外す。
-        XCTAssertEqual(FindFieldFit.resolve(fieldWidth: 152, fullWidth: 66, shortWidth: 66), FindFieldFit(showsIcon: false, showsFull: false))
-        // まだ入力していない（件数なし）ならアイコンは残る。入力欄の最低幅も取れないほど狭いときだけ外す。
-        XCTAssertEqual(FindFieldFit.resolve(fieldWidth: 120, fullWidth: 0, shortWidth: 0), .full)
-        XCTAssertEqual(FindFieldFit.resolve(fieldWidth: 100, fullWidth: 0, shortWidth: 0), FindFieldFit(showsIcon: false, showsFull: false))
+        XCTAssertGreaterThanOrEqual(FindFieldFit.inputWidth(fieldWidth: 152, fit: narrow, countWidth: 22), FindFieldFit.minInput)
+        // まだ入力していない（件数なし）ならアイコンは残る。入力欄の最低幅も取れないほど狭いときだけ外し、字号は変えない。
+        XCTAssertEqual(FindFieldFit.resolve(fieldWidth: 120, countWidth: widths(full: 0, short: 0)), .full)
+        XCTAssertEqual(FindFieldFit.resolve(fieldWidth: 100, countWidth: widths(full: 0, short: 0)), FindFieldFit(showsIcon: false, showsFull: false))
+    }
+
+    func testLongCountInA320ptWindowStaysWholeAndLeavesTheMinimumInput() {
+        // 320pt の窓の検索欄は 152（左右の余白 12、閉じる 44、組 84、間 8 × 2）。
+        let window: Double = 320
+        let chrome: Double = 2 * 12 + 44 + 8 + 8 + 84
+        let field = window - chrome
+        XCTAssertEqual(field, 152)
+        // 「4999/5000」は 13pt で 66〜72 程度：アイコンを外しても入力欄は 56 に届かない（13pt だけの旧規則）。
+        for count13 in stride(from: 64.0, through: 72.0, by: 1) {
+            let measure: (Bool, Double) -> Double = { _, size in (count13 * size / 13).rounded(.up) + 1 }
+            let before = FindFieldFit.resolve(fieldWidth: field, sizes: [13], allowsCompact: false, countWidth: measure)
+            XCTAssertEqual(before, FindFieldFit(showsIcon: false, showsFull: false, countSize: 13))
+            XCTAssertLessThan(FindFieldFit.inputWidth(fieldWidth: field, fit: before, countWidth: measure(false, 13)), FindFieldFit.minInput)
+            // いまの規則：数字はそのまま、両端の余白を 10 に詰め、まだ足りなければ字号を 12・11 に下げて入力欄 56 を確保する。
+            let after = FindFieldFit.resolve(fieldWidth: field, countWidth: measure)
+            XCTAssertFalse(after.showsIcon)
+            XCTAssertTrue(after.compact)
+            XCTAssertEqual(after.edgeInset, FindFieldFit.compactInset)
+            XCTAssertGreaterThanOrEqual(after.countSize, 11)
+            XCTAssertGreaterThanOrEqual(
+                FindFieldFit.inputWidth(fieldWidth: field, fit: after, countWidth: measure(after.showsFull, after.countSize)),
+                FindFieldFit.minInput
+            )
+        }
+        // 広い窓では 13pt のまま、アイコンも残る。
+        let wide = FindFieldFit.resolve(fieldWidth: 600) { _, size in 70 * size / 13 }
+        XCTAssertEqual(wide, .full)
+        // 11pt でも入らないほど狭いときは、入力欄がいちばん広くなる 11pt・アイコンなし。
+        let tooNarrow = FindFieldFit.resolve(fieldWidth: 120) { _, size in 70 * size / 13 }
+        XCTAssertEqual(tooNarrow, FindFieldFit(showsIcon: false, showsFull: false, countSize: 11, compact: true))
+        // 13pt で 68 前後なら余白を詰めるだけで足り、字号は 13 のまま。
+        let tightOnly = FindFieldFit.resolve(fieldWidth: field) { _, size in (66 * size / 13).rounded(.up) + 1 }
+        XCTAssertEqual(tightOnly, FindFieldFit(showsIcon: false, showsFull: false, countSize: 13, compact: true))
+    }
+
+    func testBottomEdgeFadeCoversOnlyTheStripUnderACardWithNothingBelow() {
+        // iPad（指示条 20）：卡片の下 8 + 20 を不透明に、卡片の下端から 24 上までぼかす。
+        let fade = try? XCTUnwrap(BottomEdgeFade.resolve(barHeight: 120, below: 20, opaqueInset: 8))
+        XCTAssertEqual(fade?.height, 140)
+        XCTAssertEqual(fade?.stops.first, BottomEdgeFade.Stop(location: 0, opacity: 0))
+        XCTAssertEqual(fade?.stops.map(\.opacity), [0, 0, 0.6, 1, 1])
+        XCTAssertEqual(fade?.stops[1].location ?? 0, 88.0 / 140, accuracy: 1e-9)
+        XCTAssertEqual(fade?.stops[3].location ?? 0, 112.0 / 140, accuracy: 1e-9)
+        XCTAssertEqual(fade?.stops.last, BottomEdgeFade.Stop(location: 1, opacity: 1))
+        // ホームボタンの iPad（下が 0）、iPhone の検索中（34）も同じ。
+        XCTAssertNotNil(BottomEdgeFade.resolve(barHeight: 120, below: 0, opaqueInset: 8))
+        XCTAssertNotNil(BottomEdgeFade.resolve(barHeight: 68, below: 34, opaqueInset: 8))
+        // 下にタブバー（49 以上）やキーボードがあるときは描かない（システムの見た目のまま）。まだ量っていないときも。
+        XCTAssertNil(BottomEdgeFade.resolve(barHeight: 120, below: 83, opaqueInset: 8))
+        XCTAssertNil(BottomEdgeFade.resolve(barHeight: 120, below: 336, opaqueInset: 16))
+        XCTAssertNil(BottomEdgeFade.resolve(barHeight: 120, below: nil, opaqueInset: 8))
+        XCTAssertNil(BottomEdgeFade.resolve(barHeight: 0, below: 20, opaqueInset: 8))
+        // 低い栏でも位置は 0…1 に収まり、順番どおり。
+        let short = try? XCTUnwrap(BottomEdgeFade.resolve(barHeight: 20, below: 20, opaqueInset: 8))
+        let locations = short?.stops.map(\.location) ?? []
+        XCTAssertEqual(locations, locations.sorted())
+        XCTAssertTrue(locations.allSatisfy { (0...1).contains($0) })
     }
 
     func testDisplayedAnswerLocalizesUsageLimitText() {

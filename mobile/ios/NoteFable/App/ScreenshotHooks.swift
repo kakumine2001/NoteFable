@@ -19,6 +19,9 @@ enum ScreenshotScene: String, CaseIterable, Sendable {
     case chatKeyboard = "chat-keyboard"
     /// 京都聊天里点标签栏的搜索：聊天内查找栏代替输入栏和标签栏，检索词的命中涂色，现在那处是第二处。
     case chatFind = "chat-find"
+    /// 320pt 宽的窗口（iPad 的窄多任务窗口）里的聊天内查找：长回答里有五千多处，计数是最长的 "4999/5000"。
+    /// 量到的检索框、输入框和计数的宽另写一行 `NF_FIXTURE_METRIC`（输入框至少 56，计数完整）。
+    case chatFindNarrow = "chat-find-narrow"
     case chatStreamed = "chat-streamed"
     /// 很长的最后回答停在底部时重新生成（iOS 27 上消息区整个空白的回归检查，见 ChatListRepair）。
     case chatRegenerate = "chat-regenerate"
@@ -70,6 +73,11 @@ enum ScreenshotScene: String, CaseIterable, Sendable {
     case storePlan = "store-plan"
 }
 
+/// 截图场景 chat-find-narrow 要量的查找栏部件（`ScreenshotHooks.noteFindBar`）。
+enum FindBarPart: String, CaseIterable, Sendable {
+    case bar, field, input, count
+}
+
 #if DEBUG
 @MainActor
 @Observable
@@ -93,6 +101,7 @@ enum ScreenshotHooks {
     private static var consumedScenes: Set<ScreenshotScene> = []
     private static var readyScenes: Set<ScreenshotScene> = []
     private static var chatFindVisible = 0
+    private static var findBarWidths: [FindBarPart: Double] = [:]
 
     static var isActive: Bool { configured }
     static var scene: ScreenshotScene? { configured ? driver.scene : nil }
@@ -120,6 +129,7 @@ enum ScreenshotHooks {
         configuredEditorCookie = editorCookie
         consumedScenes.removeAll()
         readyScenes.removeAll()
+        findBarWidths.removeAll()
     }
 
     static func setScene(_ next: ScreenshotScene) {
@@ -127,6 +137,7 @@ enum ScreenshotHooks {
         driver.scene = next
         consumedScenes.removeAll()
         readyScenes.removeAll()
+        findBarWidths.removeAll()
         driver.sceneTick += 1
     }
 
@@ -156,6 +167,17 @@ enum ScreenshotHooks {
         guard configured else { return }
         chatFindVisible = tick
     }
+
+    /// 截图场景 chat-find-narrow 把整个界面放进这么宽的窗口（居中）；别的场景和平常是 nil（不限宽）。
+    static var windowWidthOverride: Double? { scene == .chatFindNarrow ? 320 : nil }
+
+    /// 查找栏量到的宽（chat-find-narrow 在 READY 前写进日志）。
+    static func noteFindBar(_ part: FindBarPart, width: Double) {
+        guard configured else { return }
+        findBarWidths[part] = width
+    }
+
+    static func findBarWidth(_ part: FindBarPart) -> Double? { configured ? findBarWidths[part] : nil }
     #else
     static var isActive: Bool { false }
     static var scene: ScreenshotScene? { nil }
@@ -170,5 +192,8 @@ enum ScreenshotHooks {
     static func isReady(_ target: ScreenshotScene) -> Bool { false }
     static var chatFindVisibleTick: Int { 0 }
     static func noteChatFindVisible(tick: Int) {}
+    static var windowWidthOverride: Double? { nil }
+    static func noteFindBar(_ part: FindBarPart, width: Double) {}
+    static func findBarWidth(_ part: FindBarPart) -> Double? { nil }
     #endif
 }
