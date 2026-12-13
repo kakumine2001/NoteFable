@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { NotePage } from "@/types/notes";
-import { MINIMAL_SAVE_HEADERS, noteSavedPage, prefersMinimalReturn } from "./note-save-response";
+import { MINIMAL_SAVE_HEADERS, noteSavedPage, prefersMinimalReturn, keepSentTitle } from "./note-save-response";
 
 const request = (prefer?: string) => new Request("http://localhost/api/pages/p1", { method: "PATCH", headers: prefer === undefined ? {} : { Prefer: prefer } });
 
@@ -52,5 +52,25 @@ describe("noteSavedPage", () => {
   it("uses a full page as it is (an older server that ignores the preference)", () => {
     const full = { ...previous, title: "Server", blocks: [], version: 4 } as NotePage;
     expect(noteSavedPage(previous, { page: full }, { blocks })).toBe(full);
+  });
+
+  it("keeps the title as typed when the server only trimmed it, so a space typed before the autosave stays", () => {
+    const summary = { id: "p1", title: "Hello", version: 4 };
+    expect(noteSavedPage(previous, { version: 4, page: summary }, { blocks, title: "Hello " }).title).toBe("Hello ");
+    expect(noteSavedPage(previous, { version: 4, page: { ...summary, title: "Untitled" } }, { blocks, title: "  " }).title).toBe("  ");
+    const full = { ...previous, title: "Hello", blocks: [], version: 4 } as NotePage;
+    expect(noteSavedPage(previous, { page: full }, { blocks, title: " Hello " }).title).toBe(" Hello ");
+    // A different title on the server (another change won) is used as it is.
+    expect(noteSavedPage(previous, { version: 4, page: { ...summary, title: "Other" } }, { blocks, title: "Hello " }).title).toBe("Other");
+  });
+});
+
+describe("keepSentTitle", () => {
+  it("returns the same page when there is nothing to keep", () => {
+    const page = { title: "Hello" };
+    expect(keepSentTitle(page, undefined)).toBe(page);
+    expect(keepSentTitle(page, "Hello")).toBe(page);
+    expect(keepSentTitle(page, "Hello there")).toBe(page);
+    expect(keepSentTitle(page, "Hello ")).toEqual({ title: "Hello " });
   });
 });
