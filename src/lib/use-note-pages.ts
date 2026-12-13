@@ -30,7 +30,8 @@ import {
 import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
 import { getIdentityRevision, hasEstablishedIdentity, identityFetch, markIdentityEstablished, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import { cacheToken, evictCached, isCachedRow, PAGES_CACHE_KEY, pageCacheKey, persistentCacheReadable, readCached, subscribePersistentCacheWipe, writeCached, type CacheToken } from "@/lib/persistent-cache";
-import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
+import { fetchWorkspacePageList, markWorkspacePageListMutated, type WorkspacePageListResult } from "@/lib/workspace-page-list";
+import { mergeRevalidatedPages, usePageListRevalidation, type PageListRevalidateOutcome } from "@/lib/page-list-sync";
 import type { Locale } from "@/lib/i18n/locale";
 import type { NoteContent, NotePage, NotePageSettings, NotePageSummary } from "@/types/notes";
 import { fmt, msg } from "@/lib/i18n/translate";
@@ -955,10 +956,62 @@ export function useNotePages(
     finally { if (intent === navigation.current) { pendingId.current = null; setOpeningId(null); } }
   }, [cachePrefetched, cancelPrefetch, fetchPage, install, invalidatePageCache, syncPageUrl, touchQueue, upsertSummary]);
 
+  // 読み込み済みの一覧を、今の識別子のまま読み直してよいか。別タブ・このタブで識別子が変わった後は、前の識別子の一覧へ混ぜない。
+  const canRevalidateList = useCallback(() => (
+    !embedded &&
+    loaded.current &&
+    listIdentityRev.current !== null &&
+    listIdentityRev.current === getIdentityRevision() &&
+    listCacheEpoch.current !== null &&
+    listCacheEpoch.current === getDialogCacheEpoch()
+  ), [embedded]);
+
+  // 表示中の一覧を裏で読み直す（別タブ・別の端末での新規作成・改名・ゴミ箱・復元・移動などを拾う。page-list-sync.ts）。
+  // 読み込み中の表示もエラーの帯も出さず、失敗したら今の一覧のまま。開いているページ・選択・未保存の編集・読んでいる間に
+  // このタブで変えた行はそのまま残す（mergeRevalidatedPages）。
+  const revalidateList = useCallback(async (): Promise<PageListRevalidateOutcome> => {
+    if (!canRevalidateList()) return "skipped";
+    const requestEpoch = preloadEpoch.current;
+    const identityRev = getIdentityRevision();
+    const cacheEpoch = getDialogCacheEpoch();
+    const orderMark = orderSync.current.mark();
+    const before = new Map(pagesRef.current.map((page) => [page.id, page]));
+    const listToken = cacheToken();
+    let result: WorkspacePageListResult;
+    try {
+      result = await fetchWorkspacePageList();
+    } catch {
+      return "failed";
+    }
+    if (result.status !== "ok") return "skipped";
+    if (requestEpoch !== preloadEpoch.current || identityRev !== getIdentityRevision() || cacheEpoch !== getDialogCacheEpoch() || !canRevalidateList()) {
+      return "skipped";
+    }
+    const fetched = orderSync.current.reconcile(result.pages, orderMark);
+    const keepLocal = (id: string) => {
+      if (displayedId.current === id || pendingId.current === id) return true;
+      const queue = queues.current.get(id);
+      return Boolean(queue && (queue.dirty || queue.status === "saving"));
+    };
+    listPersistToken.current = listToken;
+    listLoadedAt.current = Date.now();
+    writePageList(setPagesState, pageListWrites, (current) => mergeRevalidatedPages(before, current, fetched, keepLocal));
+    // 先読みしただけの本文のうち、サーバーの版より古いもの・一覧から消えたものは捨てる（開くときに取り直す）。
+    const versions = new Map(fetched.map((page) => [page.id, page.version]));
+    for (const [id, entry] of prefetched.current) {
+      const version = versions.get(id);
+      if (version === undefined || version > entry.page.version) prefetched.current.delete(id);
+    }
+    return "ok";
+  }, [canRevalidateList]);
+
+  const pageListSync = usePageListRevalidation({ enabled: enabled && !embedded, canRun: canRevalidateList, run: revalidateList });
+
   const runLoad = useCallback(async (silent: boolean) => {
     // 読み込み中のページ選択（pendingId）はそのまま残す。消すと、その後の cancelPending が効かず、取り消した選択が後から開く。
     const requestEpoch = preloadEpoch.current;
     started.current = true;
+    pageListSync.readStarted();
     if (!silent) {
       workspaceUsed.current = true;
       setListLoading(true);
@@ -1107,8 +1160,10 @@ export function useNotePages(
         preloadInflight.current = false;
         setListLoading(false);
       }
+      // 読んでいる間に別タブから知らせが届いていたら、読み終えた一覧をもう一度読み直す。
+      pageListSync.readSettled();
     }
-  }, [cachePrefetched, embedded, preloadKind, select]);
+  }, [cachePrefetched, embedded, pageListSync, preloadKind, select]);
 
   const load = useCallback(() => runLoad(false), [runLoad]);
 
