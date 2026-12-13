@@ -693,6 +693,54 @@ describe("project views, find bars and the quote button load on demand", () => {
       await mounted.unmount();
     });
 
+    it("Find in page: when the click leaves focus in the editor (Safari), a preloaded bar still takes it into its input", async () => {
+      const lazy = await import("@/lib/lazy-dialogs");
+      await lazy.preloadFindBars();
+      const Host = await pageFindHost();
+      const mounted = await mount(<Host />);
+      const editor = doc.createElement("textarea");
+      doc.body.appendChild(editor);
+      editor.focus();
+      await act(async () => { click(opener(mounted.container)); });
+      expect(doc.activeElement).toBe(mounted.container.querySelector("input.page-find-input"));
+      await mounted.unmount();
+    });
+
+    it("Find in page: if the user goes back to editing while the bar downloads, its arrival (or failure) does not take focus", async () => {
+      const d = deferred<Record<string, unknown>>();
+      vi.doMock("@/components/find-bars", () => d.promise);
+      const Host = await pageFindHost();
+      const mounted = await mount(<Host />);
+      const editor = doc.createElement("textarea");
+      doc.body.appendChild(editor);
+      opener(mounted.container).focus();
+      await act(async () => { click(opener(mounted.container)); });
+      editor.focus();
+      await act(async () => {
+        d.resolve(await realFindBars());
+        await d.promise;
+      });
+      expect(mounted.container.querySelector("input.page-find-input")).not.toBeNull();
+      expect(doc.activeElement).toBe(editor);
+      await mounted.unmount();
+
+      vi.resetModules();
+      const failing = deferred<Record<string, unknown>>();
+      vi.doMock("@/components/find-bars", () => failing.promise);
+      const FailingHost = await pageFindHost();
+      const failed = await mount(<FailingHost />);
+      opener(failed.container).focus();
+      await act(async () => { click(opener(failed.container)); });
+      editor.focus();
+      await act(async () => {
+        failing.reject(new Error("Failed to load chunk"));
+        await failing.promise.catch(() => {});
+      });
+      expect(failed.container.querySelector(".page-find-bar .lazy-frame-fallback.is-error")).not.toBeNull();
+      expect(doc.activeElement).toBe(editor);
+      await failed.unmount();
+    });
+
     it("Find in page: a failed download shows the loader's failure state in the bar, focuses Close, and Close closes", async () => {
       const d = deferred<Record<string, unknown>>();
       vi.doMock("@/components/find-bars", () => d.promise);

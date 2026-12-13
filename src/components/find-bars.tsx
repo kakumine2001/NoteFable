@@ -16,15 +16,18 @@ const REFRESH_MS = 250;
 
 // ページ内検索の欄の中身（「…」メニューの横の Find in page で出る）。開いているページの中だけを探す。
 // Enter で次、Shift+Enter で前。数は「いま / 全部」（3/12）。探し方は各エディターが登録している（page-find.ts）。
-export function PageFindBarBody({ pageId, onClose }: { pageId: string; onClose: () => void }) {
+export function PageFindBarBody({ pageId, onClose, canTakeFocus }: { pageId: string; onClose: () => void; canTakeFocus: () => boolean }) {
   const t = useT();
   const [state, setState] = useState<PageFindState>({ query: "", count: 0, index: -1 });
   const sessionRef = useRef<PageFindSession | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const canTakeFocusRef = useRef(canTakeFocus);
+  useEffect(() => { canTakeFocusRef.current = canTakeFocus; }, [canTakeFocus]);
   useEffect(() => {
     const session = new PageFindSession(pageId, setState);
     sessionRef.current = session;
-    inputRef.current?.focus({ preventScroll: true });
+    // 届くまでの間にエディターなどへ移っていたら奪わない（page-find-bar.tsx の useFindBarFocusGate）。
+    if (canTakeFocusRef.current()) inputRef.current?.focus({ preventScroll: true });
     return () => { sessionRef.current = null; session.close(); };
   }, [pageId]);
   const step = (delta: 1 | -1) => sessionRef.current?.step(delta);
@@ -54,13 +57,15 @@ export function PageFindBarBody({ pageId, onClose }: { pageId: string; onClose: 
 // 聊天の中の検索欄の中身（上部バーの「Find in chat」で出る）。入力欄の場所に入れ替わりで出す（下書き・添付・引用はそのまま残り、閉じると戻る）。
 // 行頭が閉じる、真ん中が検索欄（数は「いま / 全部」）、行末が前・次。Enter で次、Shift+Enter で前。
 // 探すのは開いている聊天の一覧（root）の発言と回答の本文だけ（chat-find.ts）。contentKey が変わる（回答が届く）と、位置を動かさずに数え直す。
-export function ChatFindBarBody({ sessionId, root, contentKey, onReveal, onClose }: {
+export function ChatFindBarBody({ sessionId, root, contentKey, onReveal, onClose, canTakeFocus }: {
   sessionId: string;
   root: () => HTMLElement | null;
   contentKey: unknown;
   // 一致へ動かす直前に呼ぶ（会話の最下部への固定・追従を止める。止めないと動かした位置を奪い返される）。
   onReveal: () => void;
   onClose: () => void;
+  // 届いたときに入力欄へフォーカスしてよいか（page-find-bar.tsx の useFindBarFocusGate）。
+  canTakeFocus: () => boolean;
 }) {
   const t = useT();
   const [state, setState] = useState<PageFindState>({ query: "", count: 0, index: -1 });
@@ -70,6 +75,8 @@ export function ChatFindBarBody({ sessionId, root, contentKey, onReveal, onClose
   useEffect(() => { rootRef.current = root; }, [root]);
   const onRevealRef = useRef(onReveal);
   useEffect(() => { onRevealRef.current = onReveal; }, [onReveal]);
+  const canTakeFocusRef = useRef(canTakeFocus);
+  useEffect(() => { canTakeFocusRef.current = canTakeFocus; }, [canTakeFocus]);
   // 探し方を登録してから検索の状態を作る（作った後に登録すると、最初の語で探し直す通知が要る）。
   useEffect(() => {
     const key = chatFindKey(sessionId);
@@ -77,7 +84,7 @@ export function ChatFindBarBody({ sessionId, root, contentKey, onReveal, onClose
     const unregister = registerPageFind(key, { ...find, go: (index) => { onRevealRef.current(); find.go(index); } });
     const session = new PageFindSession(key, setState);
     sessionRef.current = session;
-    inputRef.current?.focus({ preventScroll: true });
+    if (canTakeFocusRef.current()) inputRef.current?.focus({ preventScroll: true });
     return () => {
       sessionRef.current = null;
       session.close();
