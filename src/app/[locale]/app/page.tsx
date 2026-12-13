@@ -72,14 +72,13 @@ import {
   type ChatPrefetchCoordinator,
 } from "@/lib/chat-prefetch";
 import { isPageEditorPreloaded, preloadPageEditor } from "@/lib/preload-editor";
-import { getIdentityRevision, hasEstablishedIdentity, identityFetch, markIdentityEstablished, subscribeCrossTabIdentityChange, subscribeIdentityReady } from "@/lib/web-identity";
+import { hasEstablishedIdentity, identityFetch, subscribeCrossTabIdentityChange, subscribeIdentityReady } from "@/lib/web-identity";
 import {
   cacheToken,
   evictCached,
   messagesCacheKey,
   persistableMessages,
   PROJECTS_CACHE_KEY,
-  pruneCachedMessages,
   isCachedRow,
   readCached,
   SESSIONS_CACHE_KEY,
@@ -96,11 +95,9 @@ import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadVa
 import { cleanupClientUploads, uploadOptionalChatFile } from "@/lib/client-chat-upload";
 import { failedStorageLimit, failedUploadMessage, type DetachedUploads } from "@/lib/eager-uploads";
 import { isSelectionId, MAX_SELECTION_IDS, type PageSelection } from "@/lib/page-ai/types";
-import type { ReorderRequest } from "@/lib/list-order";
-import { detachSessionsFromProject, SessionOrganizationSync } from "@/lib/session-organization-sync";
-import { SessionIconSync } from "@/lib/session-icon-sync";
+import { detachSessionsFromProject } from "@/lib/session-organization-sync";
 import { readChatEventStream } from "@/lib/chat-stream";
-import { canReconcileTurnLocally, patchSessionsWithDone, reconcileTurnIds, SessionDonePatches, type ChatStreamDone } from "@/lib/chat-turn-done";
+import { canReconcileTurnLocally, patchSessionsWithDone, reconcileTurnIds, type ChatStreamDone } from "@/lib/chat-turn-done";
 import { deriveTurnCharacterState, type CharacterTurnOutcome } from "@/lib/characters";
 import { useDocumentHidden } from "@/lib/use-document-hidden";
 import { runTransition } from "@/lib/view-transition";
@@ -152,29 +149,12 @@ import {
 } from "@/lib/workspace-page/use-chat-attachments";
 import { useLimitPrompts, usePendingDraftRestore } from "@/lib/workspace-page/use-limit-prompts";
 import { useActiveSessionIdSync, useMessageCache } from "@/lib/workspace-page/use-message-cache";
+import { iconSync, useSessionList, useSessionListCachePersist, useSessionListInitialLoad } from "@/lib/workspace-page/use-session-list";
 import { WorkspaceMessageList } from "@/components/workspace-page/workspace-message-list";
 import { WorkspaceDialogs } from "@/components/workspace-page/workspace-dialogs";
 import { NOTE_CHAT_DELETED_EVENT } from "@/lib/page-assistant-events";
 
 const INPUT_RESTORE_GUARD_MS = 5000;
-
-async function saveSessionIcon(sessionId: string, icon: string | null) {
-  try {
-    const response = await fetch(`/api/sessions/${sessionId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ icon }),
-    });
-    // 一覧のアイコンは保存の前に替わるので、保存できた後にもう一度、開いているノートのバックリンクを読み直させる。
-    if (response.ok) dispatchBacklinksStale();
-    return response.ok;
-  } catch {
-    return false;
-  }
-}
-
-// 会話アイコンの保存と一覧の再取得を突き合わせる。画面の状態を持たないので、ページ全体で 1 つを使う。
-const iconSync = new SessionIconSync(saveSessionIcon);
 
 // 会話の発言を端末に残す（persistent-cache.ts）。手元だけの仮の発言・生成中のものが混じっていれば残さない。
 function persistSessionMessages(sessionId: string, messages: readonly Message[], token: CacheToken) {
@@ -624,16 +604,21 @@ export default function Home() {
     else setNotesList(true);
   }
 
-  // 左サイドバーに表示するチャットセッション一覧。
-  const organizationSync = useRef(new SessionOrganizationSync());
-  const [sessionsReady, setSessionsReady] = useState(false);
-  const [sessionsLoaded, setSessionsLoaded] = useState(false);
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const sessionsRef = useRef<Session[]>([]);
-  useEffect(() => { sessionsRef.current = sessions; }, [sessions]);
-  // サーバーから一覧を読めたか（端末に残した一覧を出している間は false）と、その取得を始めたときの世代（persistent-cache.ts）。
-  const sessionsFromServerRef = useRef(false);
-  const sessionsCacheTokenRef = useRef<CacheToken | null>(null);
+  const {
+    organizationSync,
+    sessionsReady,
+    setSessionsReady,
+    sessionsLoaded,
+    sessions,
+    setSessions,
+    sessionsRef,
+    sessionsFromServerRef,
+    sessionsCacheTokenRef,
+    donePatches,
+    loadSessions,
+    reorderChat,
+    updateSession,
+  } = useSessionList();
   const chatPrefetchRef = useRef<ChatPrefetchCoordinator<Message> | null>(null);
   const ensureChatPrefetch = useCallback(() => {
     if (!chatPrefetchRef.current) {
@@ -760,12 +745,11 @@ export default function Home() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // サーバーから読んだ一覧と、その後の手元の変更（作成・名前・削除・並べ替え・ピン留め・完了イベント）を少し待って端末に残す。
-  useEffect(() => {
-    const token = sessionsCacheTokenRef.current;
-    if (!sessionsLoaded || !token) return;
-    const timer = setTimeout(() => { void writeCached(SESSIONS_CACHE_KEY, sessions, token); }, 300);
-    return () => clearTimeout(timer);
-  }, [sessions, sessionsLoaded]);
+  useSessionListCachePersist({
+    sessions,
+    sessionsLoaded,
+    sessionsCacheTokenRef,
+  });
   useChatProjectsCachePersist({
     chatProjects,
     chatProjectsLoaded,
@@ -885,8 +869,6 @@ export default function Home() {
     store: createChatStreamStore(),
     onLiveRender,
   }));
-  // 完了イベントで直した一覧の行。直す前に読み始めた一覧が後から届いても、その行（題名・アイコン・並び）を戻さない。
-  const donePatches = useRef(new SessionDonePatches());
   const mountedRef = useRef(true);
   // state 更新前に連続 submit が入っても、同じ会話へ二重送信しない。
   const submittingSessionKeysRef = useRef<Set<string>>(new Set());
@@ -1252,44 +1234,6 @@ export default function Home() {
     }
   }
 
-  const listRequest = useRef(0);
-  async function loadSessions() {
-    const request = ++listRequest.current;
-    // cache: no-store にして、直前に作成・更新されたセッション一覧を常に取りに行く。
-    try {
-      const startedAt = iconSync.mark();
-      const organizationMark = organizationSync.current.mark();
-      const doneMark = donePatches.current.mark();
-      const identityRev = getIdentityRevision();
-      const token = cacheToken();
-      // 最初の 1 回は /app の HTML が先に始めた取得（early-workspace.ts）を受け取る。識別子を確立する 1 本目でもある。
-      const response = await identityFetch("/api/sessions", { cache: "no-store" });
-      if (!response.ok) return false;
-      markIdentityEstablished(identityRev);
-
-      const data = await readJsonObject(response);
-      if (!Array.isArray(data.sessions) || request !== listRequest.current || identityRev !== getIdentityRevision()) return false;
-
-      // 取得中に変えたアイコンが古い一覧で巻き戻らないよう、動いたものを重ねる。
-      // 取得中に完了イベントで直した行（AI のアイコン・並び）も重ねる。
-      const fetched = donePatches.current.reconcile(data.sessions as Session[], doneMark);
-      const reconciled = organizationSync.current.reconcile(iconSync.reconcile(fetched, startedAt), organizationMark);
-      sessionsRef.current = reconciled;
-      sessionsFromServerRef.current = true;
-      sessionsCacheTokenRef.current = token;
-      setSessions(reconciled);
-      setSessionsLoaded(true);
-      // 一覧から消えた会話（別の端末で削除など）の発言は端末からも外す。
-      void pruneCachedMessages(reconciled.map((session) => session.id), token);
-      return true;
-    } catch {
-      // 一時的な同期失敗では、現在表示している一覧を消さない。
-      return false;
-    } finally {
-      setSessionsReady(true);
-    }
-  }
-
   async function loadMessages(sessionId: string) {
     cancelReveal();
     updateProjectSurface(null);
@@ -1424,21 +1368,6 @@ export default function Home() {
     void iconSync.change(sessionId, icon, current, show, () => setSendError(msg("Failed to change the chat icon.")));
   }
 
-  const reorderChatBusy=useRef(false);
-  async function reorderChat(move: ReorderRequest) {
-    if(reorderChatBusy.current) throw new Error(msg("Wait for the previous move to finish."));
-    reorderChatBusy.current=true;
-    try {
-      const response=await fetch("/api/sessions/reorder",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(move)});
-      const data=await readJsonObject(response);
-      if(!response.ok) throw new Error(typeof data.error==="string" ? data.error : msg("Could not move the chat."));
-      const updates=data.items as Array<{id:string;position:number;pinned?:boolean;projectId?:string|null}>;
-      for(const {id,...changes} of updates) organizationSync.current.saved(id,changes);
-      setSessions(list=>list.map(session=>({...session,...updates.find(update=>update.id===session.id)})));
-      return true;
-    } finally {reorderChatBusy.current=false;}
-  }
-
   function openProjectHub(projectId: string, focusComposer = false) {
     if (workspaceView !== "chat") {
       void notes.active?.flush();
@@ -1483,16 +1412,6 @@ export default function Home() {
     setSendError("");
     updateProjectSurface({ kind: "overview" });
     setSidebarOpen(false);
-  }
-
-  async function updateSession(sessionId: string, changes: Partial<Pick<Session, "title" | "pinned" | "projectId">>) {
-    try {
-      const response = await fetch(`/api/sessions/${sessionId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(changes) });
-      if (!response.ok) {const data=await readJsonObject(response);throw new Error(typeof data.error==="string" ? data.error : msg("Could not save the chat. Please try again."));}
-      organizationSync.current.saved(sessionId,changes);
-      setSessions(list => list.map(session => session.id === sessionId ? { ...session, ...changes } : session));
-      return true;
-    } catch (error) { throw error instanceof Error ? error : new Error(msg("Could not save the chat. Please try again.")); }
   }
 
   async function deleteSession(sessionId: string) {
@@ -2209,13 +2128,7 @@ export default function Home() {
     restoreComposerText,
   });
 
-  useEffect(() => {
-    // 初回表示時は会話本文を読み込まず、サイドバーのセッション一覧だけ取得する。
-    // 本文はユーザーがセッションを選んだ時に遅延取得する。
-    queueMicrotask(() => {
-      void loadSessions();
-    });
-  }, []);
+  useSessionListInitialLoad(loadSessions);
 
   useActiveSessionIdSync(activeSessionIdRef, activeSessionId);
 
