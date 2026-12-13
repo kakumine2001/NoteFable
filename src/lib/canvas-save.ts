@@ -1,5 +1,6 @@
 import type { CanvasData } from "@/lib/canvas-document";
 import type { PageKind } from "@/lib/page-kinds";
+import { keepSentTitle } from "@/lib/note-save-response";
 import type { NoteContent, NotePage } from "@/types/notes";
 
 // ホワイトボード・スライドの保存（画面側）。ノートと同じ保存キュー（NoteSaveQueue）に載せ、送る形だけを変える
@@ -17,10 +18,11 @@ export function canvasSaveBody(content: Pick<NoteContent, "title" | "icon" | "da
 
 // 保存の応答（{ version, page }。page は一覧の 1 件で本体を含まない）と送った本体から、キューが持つページを作り直す。
 // 本体を送らなかったときは、それまでの本体（saved）のまま。
-export function canvasSavedPage(previous: NotePage, response: { version?: unknown; page: Partial<NotePage> }, content: Pick<NoteContent, "data">, saved: CanvasData | undefined): NotePage {
+export function canvasSavedPage(previous: NotePage, response: { version?: unknown; page: Partial<NotePage> }, content: Pick<NoteContent, "data"> & { title?: string }, saved: CanvasData | undefined): NotePage {
   const sent = content.data !== undefined && content.data !== saved;
   const version = typeof response.version === "number" ? response.version : response.page.version ?? previous.version;
-  return { ...previous, ...response.page, version, blocks: [], cover: null, coverPosition: null, data: sent ? content.data : saved };
+  // 題名は、送った題名をサーバーが整えただけなら送った方を残す（入力中の前後の空白を消さない。note-save-response.ts）。
+  return keepSentTitle({ ...previous, ...response.page, version, blocks: [], cover: null, coverPosition: null, data: sent ? content.data : saved }, content.title);
 }
 
 // 新規作成の本文（POST /api/pages）。ホワイトボード・スライドは { kind, title, icon, data? }、ノートは従来どおり。

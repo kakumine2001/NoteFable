@@ -8,11 +8,13 @@ const hookRuntime = vi.hoisted(() => {
   let states: unknown[] = [];
   let refs: { current: unknown }[] = [];
   let callbacks: CallbackRecord[] = [];
+  let memos: CallbackRecord[] = [];
   let effects: EffectRecord[] = [];
   let pendingEffects: number[] = [];
   let stateIdx = 0;
   let refIdx = 0;
   let cbIdx = 0;
+  let memoIdx = 0;
   let effectIdx = 0;
   let renderFn: (() => unknown) | null = null;
   let currentResult: unknown;
@@ -39,6 +41,7 @@ const hookRuntime = vi.hoisted(() => {
     stateIdx = 0;
     refIdx = 0;
     cbIdx = 0;
+    memoIdx = 0;
     effectIdx = 0;
     currentResult = renderFn();
     flushEffects();
@@ -62,6 +65,7 @@ const hookRuntime = vi.hoisted(() => {
       states = [];
       refs = [];
       callbacks = [];
+      memos = [];
       effects = [];
       pendingEffects = [];
       renderFn = null;
@@ -106,6 +110,14 @@ const hookRuntime = vi.hoisted(() => {
       }
       return callbacks[idx].fn as T;
     },
+    useMemo<T>(fn: () => T, deps?: unknown[]) {
+      const idx = memoIdx++;
+      const prev = memos[idx];
+      if (!prev || depsChanged(prev.deps, deps)) {
+        memos[idx] = { deps, fn: fn() };
+      }
+      return memos[idx].fn as T;
+    },
     useEffect(fn: () => (() => void) | void, deps?: unknown[]) {
       const idx = effectIdx++;
       const prev = effects[idx];
@@ -122,6 +134,7 @@ vi.mock("react", async (original) => ({
   useState: hookRuntime.useState,
   useRef: hookRuntime.useRef,
   useCallback: hookRuntime.useCallback,
+  useMemo: hookRuntime.useMemo,
   useEffect: hookRuntime.useEffect,
 }));
 
@@ -173,6 +186,7 @@ import {
   type ProjectsChangedDetail,
 } from "./dialog-cache";
 import { hasEstablishedIdentity, IDENTITY_CHANGE_STORAGE_KEY, markIdentityEstablished, resetWebIdentityForTests } from "./web-identity";
+import { readLivePageTitle } from "./live-page-titles";
 import { IDENTITY_HINT_KEY } from "./early-workspace";
 import {
   cacheToken,
@@ -1373,10 +1387,11 @@ describe("useNotePages instant switching & prefetch", () => {
     expect(active.dirty).toBe(false);
     expect(active.version).toBe(2);
     expect(active.page.version).toBe(2);
-    // 本文は送り返されないので、送ったものがそのまま保存済みの本文になる。題名はサーバーが整えた値。
+    // 本文は送り返されないので、送ったものがそのまま保存済みの本文になる。題名は、サーバーが前後の空白を除いただけなので
+    // 入力欄には打ったまま残し（入力中の空白を消さない）、一覧はサーバーが整えた値。
     expect(active.page.blocks).toBe(blocks);
     expect(active.content.blocks).toBe(blocks);
-    expect(active.content.title).toBe("Renamed");
+    expect(active.content.title).toBe(" Renamed ");
     expect(hook.current.pages.find((page) => page.id === "a")?.title).toBe("Renamed");
     expect(hook.current.pages.find((page) => page.id === "a")?.version).toBe(2);
   });
@@ -2879,7 +2894,7 @@ describe("useNotePages render isolation", () => {
     unsubscribe();
   });
 
-  it("causes 1 hook render per title edit (5 edits -> 5 page-list renders, 0 extra refresh renders)", async () => {
+  it("causes 0 hook renders per title edit and publishes the live title instead (5 edits -> 0 page-list renders)", async () => {
     createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
     const page1 = makePage("p1", "Start", 1);
     vi.stubGlobal("fetch", vi.fn((url: string) => {
@@ -2899,10 +2914,13 @@ describe("useNotePages render isolation", () => {
       active.edit({ ...active.readCurrent().content, title });
       await flushMicrotasks();
     }
-    // タイトルはサイドバー（pages 一覧）に表示されるため setPages 分の 5 回だけ再描画し、refresh による余分な再描画はない。
-    expect(hook.renderCount - before).toBe(5);
-    expect(hook.current.pages.find((p) => p.id === "p1")?.title).toBe("ABCDE");
+    // 一覧の行と違うのが題名だけなので一覧は書かず（一覧を持つ画面を描き直さない）、題名を出す部品が購読する題名だけを進める。
+    expect(hook.renderCount - before).toBe(0);
+    expect(readLivePageTitle("p1")).toBe("ABCDE");
     expect(active.readCurrent().content.title).toBe("ABCDE");
+    // 別の理由で描き直したときに画面へ渡す一覧には、その時点の題名が重なっている（内部の一覧はまだ前の題名）。
+    hook.rerender();
+    expect(hook.current.pages.find((p) => p.id === "p1")?.title).toBe("ABCDE");
 
     // 同じ描画サイクル内に外部更新（local: false）とローカル編集（コミット済みと同じ題名へ戻す）が連続しても、
     // pendingSummaryIds の追跡によりローカル編集の反映が取りこぼされない。
@@ -2910,6 +2928,161 @@ describe("useNotePages render isolation", () => {
     active.edit({ ...active.readCurrent().content, title: "ABCDE" });
     await flushMicrotasks();
     expect(hook.current.pages.find((p) => p.id === "p1")?.title).toBe("ABCDE");
+    // 一覧へ書いたので、先に出していた題名は要らない。
+    expect(readLivePageTitle("p1")).toBeUndefined();
+  });
+
+  it("keeps a space typed at the end of the title when the autosave runs before the next word", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    const page1 = makePage("p1", "Untitled", 1);
+    const sent: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/pages" || url === "/api/pages?include=p1") return Promise.resolve(jsonResponse({ pages: [makeSummary(page1)], groups: [], page: page1 }));
+      if (url === "/api/pages/p1" && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body ?? "{}"));
+        sent.push(body.title);
+        // サーバーは前後の空白を除いて保存する。
+        const saved = { ...makeSummary(page1), title: body.title.trim() || "Untitled", version: body.version + 1, updatedAt: "2026-12-10T00:05:00.000Z" };
+        return Promise.resolve(jsonResponse({ version: saved.version, page: saved }));
+      }
+      if (url === "/api/pages/p1") return Promise.resolve(jsonResponse({ page: page1 }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    const active = hook.current.active!;
+
+    active.edit({ ...active.readCurrent().content, title: "Hello " });
+    expect(await active.flush()).toBe(true);
+    await flushMicrotasks();
+    // The editor keeps the space; the list shows the saved (trimmed) title.
+    expect(active.readCurrent().content.title).toBe("Hello ");
+    expect(active.readCurrent().dirty).toBe(false);
+    expect(hook.current.pages.find((p) => p.id === "p1")?.title).toBe("Hello");
+    expect(readLivePageTitle("p1")).toBeUndefined();
+
+    active.edit({ ...active.readCurrent().content, title: `${active.readCurrent().content.title}world` });
+    expect(await active.flush()).toBe(true);
+    await flushMicrotasks();
+    expect(sent).toEqual(["Hello ", "Hello world"]);
+    expect(active.readCurrent().content.title).toBe("Hello world");
+    expect(hook.current.pages.find((p) => p.id === "p1")?.title).toBe("Hello world");
+  });
+
+  it("drops the typed-ahead title when a conflict copy discards the canvas page's unsaved edits", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages&page=sl1");
+    const deck = normalizeDeck({
+      format: DECK_FORMAT,
+      theme: { id: "simple", mode: "light" },
+      slides: [{ ...createSlide("bullets", { title: "Deck" }), id: "s1" }],
+    });
+    const page: NotePage = { ...makePage("sl1", "Deck", 1), kind: "slides", data: deck as unknown as NotePage["data"] };
+    // ホワイトボード・スライドの 409 は本体を含まない（一覧の 1 件だけ）。
+    const serverRow = { ...makeSummary(page), title: "Renamed elsewhere", version: 2 };
+    const copy: NotePage = { ...makePage("copy1", "Typed deck (copy)", 1), kind: "slides", data: deck as unknown as NotePage["data"] };
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/pages" && init?.method === "POST") return Promise.resolve(jsonResponse({ page: copy }));
+      if (url === "/api/pages" || url === "/api/pages?include=sl1") return Promise.resolve(jsonResponse({ pages: [makeSummary(page)], groups: [] }));
+      if (url === "/api/pages/sl1" && init?.method === "PATCH") return Promise.resolve(jsonResponse({ error: "Conflict", page: serverRow }, 409));
+      if (url === "/api/pages/sl1") return Promise.resolve(jsonResponse({ page }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    const queue = hook.current.active as NoteSaveQueue;
+    queue.edit({ ...queue.content, title: "Typed deck" });
+    await flushMicrotasks();
+    expect(readLivePageTitle("sl1")).toBe("Typed deck");
+    expect(await queue.flush()).toBe(false);
+    await flushMicrotasks();
+    expect(queue.status).toBe("conflict");
+    expect(readLivePageTitle("sl1")).toBe("Typed deck");
+
+    await hook.current.create(true);
+    await flushMicrotasks();
+    // 元のページの編集は副本へ移して捨てた。保存されない題名を一覧に出し続けない。
+    expect(readLivePageTitle("sl1")).toBeUndefined();
+    expect(hook.current.pages.find((entry) => entry.id === "sl1")?.title).toBe("Renamed elsewhere");
+    expect(getCachedWorkspacePages()?.find((entry) => entry.id === "sl1")?.title).toBe("Renamed elsewhere");
+  });
+
+  it("preserves live title across save errors and 409 conflicts, clears it on revert, save, loadLatest, and unmount", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    const page1 = makePage("p1", "Original", 1);
+    let patchMode: "error" | "conflict" | "ok" = "error";
+    const serverConflict = makePage("p1", "Server Version", 2);
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/pages" || url === "/api/pages?include=p1") {
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(page1)], groups: [], page: page1 }));
+      }
+      if (url === "/api/pages/p1" && init?.method === "PATCH") {
+        if (patchMode === "error") return Promise.resolve(jsonResponse({ error: "Network error" }, 500));
+        if (patchMode === "conflict") return Promise.resolve(jsonResponse({ error: "Conflict", page: serverConflict }, 409));
+        const body = JSON.parse(String(init.body ?? "{}"));
+        const saved = { ...makeSummary(page1), title: body.title, version: (body.version ?? 1) + 1, updatedAt: "2026-12-10T00:05:00.000Z" };
+        return Promise.resolve(jsonResponse({ version: saved.version, page: saved }));
+      }
+      if (url === "/api/pages/p1") return Promise.resolve(jsonResponse({ page: page1 }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    const active = hook.current.active!;
+    const before = hook.renderCount;
+
+    // 1. 題名を編集して元に戻すと、一覧を再描画せず live title とピッカー用キャッシュが元に戻る。
+    active.edit({ ...active.readCurrent().content, title: "Temp Title" });
+    await flushMicrotasks();
+    expect(hook.renderCount - before).toBe(0);
+    expect(readLivePageTitle("p1")).toBe("Temp Title");
+    expect(getCachedWorkspacePages()?.find((p) => p.id === "p1")?.title).toBe("Temp Title");
+
+    active.edit({ ...active.readCurrent().content, title: "Original" });
+    await flushMicrotasks();
+    expect(hook.renderCount - before).toBe(0);
+    expect(readLivePageTitle("p1")).toBeUndefined();
+    expect(getCachedWorkspacePages()?.find((p) => p.id === "p1")?.title).toBe("Original");
+
+    // 2. 保存失敗でも未保存の題名は live title に残る。
+    active.edit({ ...active.readCurrent().content, title: "Draft Title" });
+    await flushMicrotasks();
+    expect(await active.flush()).toBe(false);
+    await flushMicrotasks();
+    expect(readLivePageTitle("p1")).toBe("Draft Title");
+
+    // 3. 409 衝突でも loadLatest するまでは手元の題名が残り、loadLatest 後はサーバー版へ切り替わり live title が消える。
+    patchMode = "conflict";
+    expect(await active.flush()).toBe(false);
+    await flushMicrotasks();
+    expect(readLivePageTitle("p1")).toBe("Draft Title");
+
+    await hook.current.loadLatest();
+    await flushMicrotasks();
+    expect(readLivePageTitle("p1")).toBeUndefined();
+    expect(hook.current.pages.find((p) => p.id === "p1")?.title).toBe("Server Version");
+
+    // 4. 保存成功で一覧が追いつき、live title が消える。
+    patchMode = "ok";
+    active.edit({ ...active.readCurrent().content, title: "Saved Title" });
+    await flushMicrotasks();
+    expect(readLivePageTitle("p1")).toBe("Saved Title");
+    expect(await active.flush()).toBe(true);
+    await flushMicrotasks();
+    expect(readLivePageTitle("p1")).toBeUndefined();
+    expect(hook.current.pages.find((p) => p.id === "p1")?.title).toBe("Saved Title");
+
+    // 5. 未保存の題名を残したままアンマウントしても live title がリークしない。
+    active.edit({ ...active.readCurrent().content, title: "Unsaved Before Unmount" });
+    await flushMicrotasks();
+    expect(readLivePageTitle("p1")).toBe("Unsaved Before Unmount");
+    expect(getCachedWorkspacePages()?.find((p) => p.id === "p1")?.title).toBe("Unsaved Before Unmount");
+    hookRuntime.reset();
+    expect(readLivePageTitle("p1")).toBeUndefined();
+    // ページを選ぶ小窓の写しにも、保存されていない題名を残さない。
+    expect(getCachedWorkspacePages()?.find((p) => p.id === "p1")?.title).toBe("Saved Title");
   });
 
   it("causes 0 hook renders on save error, 1 setPages render on 409 conflict, sets/clears backupError, and notifies every queue subscriber on external page-updated conflict", async () => {
@@ -3596,9 +3769,12 @@ describe("useNotePages keeps the page list in step with other tabs", () => {
     await vi.advanceTimersByTimeAsync(2000);
     await hook.current.select("a", "push");
     await flushMicrotasks();
+    const rendersBeforeTitleEdit = hook.renderCount;
     hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: "Typed here" });
     await flushMicrotasks();
-    expect(hook.current.pages.find((page) => page.id === "a")?.title).toBe("Typed here");
+    expect(hook.renderCount - rendersBeforeTitleEdit).toBe(0);
+    expect(readLivePageTitle("a")).toBe("Typed here");
+    expect(getCachedWorkspacePages()?.find((page) => page.id === "a")?.title).toBe("Typed here");
 
     // Another tab saved a, trashed b and created c.
     server = [{ ...makeSummary(alpha), title: "Saved elsewhere", version: 2 }, makeSummary(gamma)];
@@ -3607,10 +3783,69 @@ describe("useNotePages keeps the page list in step with other tabs", () => {
     expect(listCalls).toBe(2);
     expect(ids(hook.current.pages)).toEqual(["a", "c"]);
     expect(hook.current.pages.find((page) => page.id === "a")).toMatchObject({ title: "Typed here", version: 1 });
+    expect(readLivePageTitle("a")).toBe("Typed here");
+    expect(getCachedWorkspacePages()?.find((page) => page.id === "a")?.title).toBe("Typed here");
+    expect(getCachedWorkspacePages()?.some((page) => page.id === "c")).toBe(true);
     expect(hook.current.activeId).toBe("a");
     expect(hook.current.active?.readCurrent().content.title).toBe("Typed here");
     expect(hook.current.active?.readCurrent().dirty).toBe(true);
     expect(new URL(window.location.href).searchParams.get("page")).toBe("a");
+  });
+
+  it("drops the typed-ahead title once the edit is replaced by the latest version, so a later rename in another tab shows", async () => {
+    createFakeBrowser();
+    const alpha = makePage("a", "Alpha", 1);
+    const beta = makePage("b", "Beta", 1);
+    const savedElsewhere = makePage("a", "Saved elsewhere", 2);
+    let pageA: NotePage = alpha;
+    let server = [alpha, beta].map(makeSummary);
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages") return Promise.resolve(jsonResponse({ pages: server, groups: [] }));
+      // このタブの保存は一時的に失敗する（未保存の題名が残る）。
+      if (url === "/api/pages/a" && method === "PATCH") return Promise.resolve(jsonResponse({ error: "Network error" }, 500));
+      if (url === "/api/pages/a") return Promise.resolve(jsonResponse({ page: pageA }));
+      if (url === "/api/pages/b") return Promise.resolve(jsonResponse({ page: beta }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(2000);
+    await hook.current.select("a", "push");
+    await flushMicrotasks();
+    hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: "Typed here" });
+    await flushMicrotasks();
+    expect(readLivePageTitle("a")).toBe("Typed here");
+    await hook.current.select("b", "push");
+    await flushMicrotasks(24);
+
+    // Another tab saved a. Reopening it finds the newer version while the typed title is unsaved: conflict.
+    pageA = savedElsewhere;
+    server = [makeSummary(savedElsewhere), makeSummary(beta)];
+    await hook.current.select("a", "push");
+    await flushMicrotasks(24);
+    expect(hook.current.active?.readCurrent().status).toBe("conflict");
+    expect(hook.current.pages.find((page) => page.id === "a")?.title).toBe("Typed here");
+
+    // Load latest: the edit is replaced by the saved version.
+    await hook.current.loadLatest();
+    await flushMicrotasks(24);
+    expect(hook.current.active?.readCurrent().content.title).toBe("Saved elsewhere");
+    expect(hook.current.active?.readCurrent().dirty).toBe(false);
+    expect(hook.current.pages.find((page) => page.id === "a")?.title).toBe("Saved elsewhere");
+    expect(readLivePageTitle("a")).toBeUndefined();
+
+    // Leave a; another tab renames it. The list shows that name (no stale typed-ahead title hides it).
+    await hook.current.select("b", "push");
+    await flushMicrotasks(24);
+    await vi.advanceTimersByTimeAsync(2000);
+    server = [{ ...makeSummary(savedElsewhere), title: "Renamed in B", version: 3 }, makeSummary(beta)];
+    receiveRemotePageListChangeForTests();
+    await settleRead();
+    hook.rerender();
+    expect(hook.current.pages.find((page) => page.id === "a")?.title).toBe("Renamed in B");
+    expect(readLivePageTitle("a")).toBeUndefined();
+    expect(getCachedWorkspacePages()?.find((page) => page.id === "a")?.title).toBe("Renamed in B");
   });
 
   it("keeps the open page in the list when another tab trashes it, and drops other trashed pages", async () => {
