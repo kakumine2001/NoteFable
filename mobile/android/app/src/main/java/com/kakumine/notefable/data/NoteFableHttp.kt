@@ -96,9 +96,11 @@ internal class NoteFableHttp(private val baseUrl: String, cookieJar: CookieJar, 
         .build()
 
     // 思考型模型可能很久没有任何输出，流式请求不设读超时和总超时，靠取消结束。
+    // /api/chat 与 /api/images 都是非幂等写操作：禁用连接失败自动重试，避免断连时顺着连接池把同一条请求重放多次。
     val streamClient: OkHttpClient = client.newBuilder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .callTimeout(0, TimeUnit.MILLISECONDS)
+        .retryOnConnectionFailure(false)
         .build()
 
     // 大文件在手机网络上可能传一分多钟：不设总超时，只要求一直有进展。
