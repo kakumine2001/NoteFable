@@ -19,8 +19,17 @@ type SaveResponse = { version?: unknown; page: Partial<NotePage> & { blocks?: un
 // 保存の応答と送った本文から、キューが持つページを作り直す（ホワイトボード・スライドの canvasSavedPage と同じ考え）。
 // 応答が全項目（本文あり：Prefer を知らない古いサーバーとの入れ替わりの間など）なら、そのまま使う（今までと同じ）。
 // 一覧の 1 件だけなら、題名・アイコン・カバー・版などはサーバーの値、本文は送ったもの（サーバーは検証するだけで書き換えない）。
-export function noteSavedPage(previous: NotePage, response: SaveResponse, content: Pick<NoteContent, "blocks">): NotePage {
-  if (Array.isArray(response.page.blocks)) return response.page as NotePage;
+// 題名は、送った題名をサーバーが整えただけ（前後の空白を除き、空なら Untitled）なら送った方を残す（keepSentTitle）。
+export function noteSavedPage(previous: NotePage, response: SaveResponse, content: Pick<NoteContent, "blocks"> & { title?: string }): NotePage {
+  if (Array.isArray(response.page.blocks)) return keepSentTitle(response.page as NotePage, content.title);
   const version = typeof response.version === "number" ? response.version : response.page.version ?? previous.version;
-  return { ...previous, ...response.page, version, blocks: content.blocks } as NotePage;
+  return keepSentTitle({ ...previous, ...response.page, version, blocks: content.blocks } as NotePage, content.title);
+}
+
+// 保存が終わって入力が止まっていると、保存キューは保存したページの中身に入れ替える。サーバーは題名の前後の空白を除いて保存するので、
+// そのまま使うと、語を打ち終えて空白を入れたところで手を止めた（自動保存が走った）ときに、その空白が入力欄から消え、次の語がくっつく。
+// 送った題名をサーバーが整えただけなら、送った題名を残す（一覧・検索などはサーバーの題名のまま。次の保存でも同じく整えられる）。
+export function keepSentTitle<T extends { title: string }>(page: T, sentTitle: string | undefined): T {
+  if (sentTitle === undefined || sentTitle === page.title) return page;
+  return (sentTitle.trim() || "Untitled") === page.title ? { ...page, title: sentTitle } : page;
 }

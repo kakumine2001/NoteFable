@@ -2022,7 +2022,8 @@ fun NoteEditorScreen(
     val dark = Sm.isDark
     val theme = NoteEmbedBridge.themeValue(dark)
     val webBackground = Sm.Background.toArgb()
-    remember(bridge) { bridge.currentTheme = theme }
+    // 组合时就写（和上面的 host.on… 一样），比任何加载都早；之后每次组合写的也正是马上要推的那个值。
+    bridge.currentTheme = theme
     LaunchedEffect(bridge, theme) {
         bridge.webView?.setBackgroundColor(webBackground)
         bridge.pushTheme(theme)
