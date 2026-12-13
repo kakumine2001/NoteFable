@@ -33,7 +33,7 @@ import { NoteSaveStatusBadge, SubscribedPageTitleText, SubscribedPageTopbarIcon 
 import { SubscribedComposerFileCard, SubscribedUploadTileStatus } from "@/components/file-attachment";
 import { QuoteSelectionButton } from "@/components/quote-selection";
 import { composeQuotedMessage, normalizeQuote } from "@/lib/chat-quote";
-import { remainingComposerText, withoutSent } from "@/lib/composer-after-send";
+import { isRestoredSentText, remainingComposerText, withoutSent } from "@/lib/composer-after-send";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
 import { serviceWorkerUrl } from "@/lib/hosts";
 import type { TurnActions } from "@/components/turn-actions";
@@ -959,11 +959,14 @@ export default function Home() {
   const [rejectedEdit, setRejectedEdit] = useState<{ messageId: string; text: string } | null>(null);
   // 「新しいチャットで分岐」の作成中（二重に作らない）。
   const branchingRef = useRef(false);
-  // 送信直後に遅れて届いた古い input/change イベントだけを捨てる。
+  // 送信直後にブラウザや IME が送った本文を書き戻したときだけ、その部分を捨てる。
   const submittedInputRestoreGuardRef = useRef<{
     value: string;
     expiresAt: number;
+    // 送信の時点で変換（IME）が続いていたか。新しい変換が始まったら false に戻す。
+    staleComposition: boolean;
   } | null>(null);
+  const isComposingRef = useRef(false);
 
   const activeSessionKey = getMessagesKey(activeSessionId, draftKey);
   const activeStreamStartedAt = streamingSessions[activeSessionKey] ?? null;
@@ -1633,13 +1636,25 @@ export default function Home() {
     }
   }
 
-  function changeInput(nextInput: string, element: HTMLTextAreaElement) {
+  // nativeEvent は入力欄の input イベント。おすすめの質問を選んだときのように、ユーザーが選んだ本文を入れるときは null。
+  function changeInput(nextInput: string, element: HTMLTextAreaElement, nativeEvent: Event | null) {
     const guard = submittedInputRestoreGuardRef.current;
 
-    if (guard) {
-      if (new Date().getTime() > guard.expiresAt) {
+    if (guard && nativeEvent) {
+      const now = new Date().getTime();
+      const inputEvent = nativeEvent as Partial<InputEvent>;
+      const isCompositionInput = Boolean(inputEvent.isComposing) || Boolean(inputEvent.inputType?.includes("Composition"));
+      if (now > guard.expiresAt) {
         submittedInputRestoreGuardRef.current = null;
-      } else if (nextInput.startsWith(guard.value)) {
+      } else if (
+        isRestoredSentText(guard.value, {
+          previous: composerText.get(),
+          next: nextInput,
+          inputType: inputEvent.inputType,
+          data: inputEvent.data,
+          staleComposition: guard.staleComposition && isCompositionInput,
+        })
+      ) {
         // 送信済み本文がブラウザイベントで復元された場合は、その部分だけ落とす。
         const recoveredInput = nextInput.slice(guard.value.length);
         const nextRecoveredInput =
@@ -1914,6 +1929,7 @@ export default function Home() {
       submittedInputRestoreGuardRef.current = {
         value: submittedInputValue,
         expiresAt: new Date().getTime() + INPUT_RESTORE_GUARD_MS,
+        staleComposition: isComposingRef.current,
       };
       setInput(remainingInput);
       if (inputRef.current) {
@@ -3118,10 +3134,24 @@ export default function Home() {
                   ref={inputRef}
                   onFocus={() => composerText.setFocused(true)}
                   onBlur={() => composerText.setFocused(false)}
-                  onChange={(event) => changeInput(event.target.value, event.currentTarget)}
+                  onChange={(event) => changeInput(event.target.value, event.currentTarget, event.nativeEvent)}
+                  onCompositionStart={() => {
+                    isComposingRef.current = true;
+                    if (submittedInputRestoreGuardRef.current) {
+                      submittedInputRestoreGuardRef.current.staleComposition = false;
+                    }
+                  }}
+                  onCompositionEnd={() => {
+                    isComposingRef.current = false;
+                  }}
                   onPaste={(event) => {
                     const pastedFiles = getClipboardFiles(event.clipboardData.items, event.clipboardData.files);
-                    if (!pastedFiles.length) return;
+                    if (!pastedFiles.length) {
+                      if (event.clipboardData.getData("text/plain")) {
+                        submittedInputRestoreGuardRef.current = null;
+                      }
+                      return;
+                    }
 
                     // 添付ファイルがある時だけ既定の貼り付けを止め、既存の添付フローへ渡す。
                     // クリップボード由来の File は貼り付け直後にメモリへ複製し、送信時の読み取り失敗を防ぐ。
@@ -3208,7 +3238,7 @@ export default function Home() {
                   onPick={(text) => {
                     const element = inputRef.current;
                     if (!element) return;
-                    changeInput(text, element);
+                    changeInput(text, element, null);
                     element.focus();
                   }}
                 />
