@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { CanvasData } from "@/lib/canvas-document";
 import { validateNoteContent } from "@/lib/note-document";
-import { NoteSaveError, NoteSaveQueue, sameSavedContent, type NoteDraft, type NoteQueueHandle } from "@/lib/note-save-queue";
+import { draftSavedIn, NoteSaveError, NoteSaveQueue, type NoteDraft, type NoteQueueHandle } from "@/lib/note-save-queue";
 import { flushCanvasEditors, flushCanvasEditorsSync } from "@/lib/canvas-flush";
 import { byPosition, OrderRefreshSync, pageProjectId, type ReorderRequest, withPageProject } from "@/lib/list-order";
 import { runTransition } from "@/lib/view-transition";
@@ -249,15 +249,30 @@ function parseNoteDraft(cached: string, page: NotePage): NoteDraft | undefined {
 
 // 復元しようとした下書きが、すでにサーバーに保存されたページと同じ中身だったときに消す（NoteSaveQueue.draftAlreadySaved）。
 // 残すと次に開くたびに同じ判定をやり直し、端末の本文キャッシュも使えない。消す直前に読み直し、別のタブがその間に
-// 違う中身の下書きを書いていたら残す（そのタブの未保存の編集を消さない）。
+// 違う中身の下書き、または同じ中身でもこのページより新しい版を元にした下書きを書いていたら残す（そのタブの未保存の編集を消さない）。
 function dropSavedDraft(kind: PageKind, page: NotePage) {
   const key = (isCanvasKind(kind) ? CANVAS_DRAFT_PREFIX : DRAFT_PREFIX) + page.id;
   try {
     const cached = localStorage.getItem(key);
     if (!cached) return;
     const current = isCanvasKind(kind) ? loadedCanvasDraftParser?.parseCanvasDraft(kind, cached, page) : parseNoteDraft(cached, page);
-    if (current && sameSavedContent(current, page)) localStorage.removeItem(key);
+    if (current && draftSavedIn(current, page)) localStorage.removeItem(key);
   } catch { /* 読めない下書きは消さない（通常の復元と同じく、開いたときの処理に任せる）。 */ }
+}
+
+// この端末に残るページの下書き（ノート・ホワイトボード・スライド）が、version より新しい版を元に書かれているか。そうなら、別のタブが
+// version より新しい版を保存し、その上の未保存の編集（取り消しなど）を下書きに残している。version までの本文（先読み・端末キャッシュ・
+// このタブの保存済みのキュー）では、その下書きを復元することも、保存済みと判断することもできない。版だけを見て、中身の検証は
+// サーバーから読み直したあとのいつもの復元に任せる。読めない下書きは無視する（通常の復元と同じ）。
+function storedDraftNewerThan(id: string, kind: PageKind, version: number): boolean {
+  try {
+    const cached = localStorage.getItem((isCanvasKind(kind) ? CANVAS_DRAFT_PREFIX : DRAFT_PREFIX) + id);
+    if (!cached) return false;
+    const draftVersion: unknown = JSON.parse(cached)?.version;
+    return Number.isSafeInteger(draftVersion) && (draftVersion as number) > version;
+  } catch {
+    return false;
+  }
 }
 
 // 端末に残したページ本文。未保存の下書き（このタブ・別のタブ）があるページは使わない：下書きの版と残した版が食い違うと、
@@ -765,6 +780,30 @@ export function useNotePages(
         }
       }
     }
+    // 先読み（または端末キャッシュ）の本文、または前に開いて保存済みのままのキューが、この端末の下書きの元の版より古い（別のタブが
+    // 新しい版を保存し、その上の編集を下書きに残して閉じた・落ちた）。その本文で開くと、同じ中身なら保存済みと誤って下書きを消し、
+    // 違っても裏の照合が新しい版で置き換えて下書きを消してしまう。使わずにサーバーから読み直し、いつもの復元（同じ版なら続きから
+    // 保存・違えば衝突）に任せる。読み直せなければ下書きを残したまま開かない。このタブの未保存の編集があるキューはそのまま使う。
+    if (usableExisting && !usableExisting.dirty && usableExisting.status === "saved"
+      && storedDraftNewerThan(id, pageKindOf(usableExisting.page), usableExisting.version)
+      && !flushCanvasEditorsSync(id, displayedId.current !== id) && !usableExisting.dirty) {
+      usableExisting.dispose();
+      queues.current.delete(id);
+      if (displayedId.current === id) {
+        // 捨てたキューのエディターに入力させない（読み直す間は読み込み中にする）。
+        displayedId.current = null;
+        setActiveId(null);
+        setActive(undefined);
+      }
+      existing = undefined;
+      usableExisting = undefined;
+    }
+    if (!usableExisting && prefetchedEntry && storedDraftNewerThan(id, pageKindOf(prefetchedEntry.page), prefetchedEntry.page.version)) {
+      prefetched.current.delete(id);
+      diskPages.current.delete(id);
+      prefetchedEntry = undefined;
+      prefetchedCanvasDraft = undefined;
+    }
     if (usableExisting || prefetchedEntry) {
       if (prefetchedEntry) prefetched.current.delete(id);
       const queue = usableExisting ?? install(prefetchedEntry!.page, prefetchedCanvasDraft);
@@ -875,6 +914,7 @@ export function useNotePages(
       let startedMeta: number;
       let started = network;
       let recoveredCanvasDraft: NoteDraft | undefined;
+      let refetchedForDraft = false;
       while (true) {
         const seq = invalidationSeq.current.get(id) ?? 0;
         const fetched = await (started ?? fetchPage(id));
@@ -907,6 +947,12 @@ export function useNotePages(
               if (!recoveredCanvasDraft) removeRawCanvasDraft(id);
             }
           }
+        }
+        // 下書きを復元する取得が、下書きの元の版より古い本文を返した（別のタブが保存する前に始まった先読みに相乗りした）。
+        // 一度だけ取り直す。それでも古ければ（サーバーが知らない版の下書き）、下書きを残したまま衝突として開く。
+        if (!refetchedForDraft && (!existingNow || existingNow.gone) && !hasGoneDirty && storedDraftNewerThan(id, kind, fetched.page.version)) {
+          refetchedForDraft = true;
+          continue;
         }
         latestPage = fetched.page;
         startedMeta = fetched.startedMeta;

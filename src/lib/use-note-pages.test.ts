@@ -3459,17 +3459,18 @@ describe("useNotePages recovered drafts the server already holds", () => {
     storage.set(NOTE_KEY, draftJson(server, 1));
     const newer = draftJson(server, 2, (blocks) => { (blocks[0].content as unknown as { text: string }[])[1].text = "left1 other tab"; });
     const local = globalThis.localStorage;
-    let armed = false;
-    // ページの取得が返った後の最初の読み取り（復元）は同じ中身を返し、その直後に別のタブが新しい下書きを書いたことにする。
+    let reads = -1;
+    // ページの取得が返った後の読み取り（取得した本文が下書きより古くないかの確認、続いて復元）は同じ中身を返し、
+    // 復元の直後に別のタブが新しい下書きを書いたことにする。
     vi.stubGlobal("localStorage", {
       ...local,
       getItem: (key: string) => {
         const value = local.getItem(key);
-        if (armed && key === NOTE_KEY) { armed = false; storage.set(NOTE_KEY, newer); }
+        if (reads >= 0 && key === NOTE_KEY && ++reads === 2) storage.set(NOTE_KEY, newer);
         return value;
       },
     });
-    stubNoteServer(server, () => { armed = true; });
+    stubNoteServer(server, () => { reads = 0; });
     const hook = hookRuntime.mount(() => useNotePages(true));
     await flushMicrotasks();
     await hook.current.select("a", "push");
@@ -3506,6 +3507,285 @@ describe("useNotePages recovered drafts the server already holds", () => {
     await flushMicrotasks();
     expect(hook.current.active!.readCurrent().status).toBe("conflict");
     expect(storage.has(CANVAS_DRAFT_PREFIX + "w2")).toBe(true);
+  });
+
+  // 版を照合するサーバー。PATCH は送られた版が今の版と同じときだけ通し、違えば 409 と最新のページを返す。
+  function stubVersionedServer(initial: NotePage, { offline }: { offline?: () => boolean } = {}) {
+    const state = { page: initial, patches: [] as Record<string, unknown>[] };
+    const url = `/api/pages/${initial.id}`;
+    vi.stubGlobal("fetch", vi.fn((requested: string, init?: RequestInit) => {
+      if (requested === "/api/pages") return Promise.resolve(jsonResponse({ pages: [makeSummary(state.page)], groups: [] }));
+      if (requested === `${url}/backlinks`) return Promise.resolve(jsonResponse({ pages: [] }));
+      if (requested !== url) return Promise.reject(new Error(`unexpected ${init?.method ?? "GET"} ${requested}`));
+      if (offline?.()) return Promise.reject(new TypeError("Failed to fetch"));
+      if (init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        state.patches.push(body);
+        if (body.version !== state.page.version) return Promise.resolve(jsonResponse({ error: "conflict", page: state.page }, 409));
+        const { version: _base, ...fields } = body;
+        state.page = { ...state.page, ...fields, version: state.page.version + 1 };
+        return Promise.resolve(jsonResponse({ version: state.page.version, page: makeSummary(state.page) }));
+      }
+      return Promise.resolve(jsonResponse({ page: state.page }));
+    }));
+    return state;
+  }
+
+  const withText = (page: NotePage, value: string, version: number): NotePage => {
+    const blocks = structuredClone(page.blocks);
+    (blocks[0].content as unknown as { text: string }[])[1].text = value;
+    return { ...page, blocks, version };
+  };
+
+  // 別のタブが P を v6（Y）として保存してから、取り消しで v5 と同じ X に戻した（未保存の下書き {version: 6, X} だけが残り、
+  // そのタブは閉じた）。このタブは一覧の再照合より前に、その保存より前の v5（X）を先読みしていた。先読みの X は下書きと同じ中身でも、
+  // 下書きが元にした版より古いので「保存済み」の証拠にならない。サーバーから読み直し、v6 の上に X を保存し直す（取り消しを失わない）。
+  it.each([
+    ["a prefetch still fresh enough to skip the background check", 100],
+    ["a prefetch old enough to be checked in the background", 6000],
+  ])("restores an undo draft on top of the newer version instead of trusting %s", async (_label, wait) => {
+    const { storage } = createFakeBrowser();
+    const x = savedNote(5);
+    const server = stubVersionedServer(x);
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    hook.current.prefetch("a", true);
+    await flushMicrotasks();
+    expect(hook.current.hasCached("a")).toBe(true);
+
+    server.page = withText(x, "Y from the other tab", 6);
+    const draft = draftJson(x, 6);
+    storage.set(NOTE_KEY, draft);
+    await vi.advanceTimersByTimeAsync(wait);
+    await expect(hook.current.select("a", "push")).resolves.toBe(true);
+    await flushMicrotasks();
+
+    const opened = hook.current.active!.readCurrent();
+    expect(opened.content.blocks).toEqual(x.blocks);
+    expect(opened).toMatchObject({ status: "pending", version: 6, dirty: true, error: "" });
+    expect(storage.get(NOTE_KEY)).toBe(draft);
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(server.patches).toHaveLength(1);
+    expect(server.patches[0]).toMatchObject({ version: 6, blocks: x.blocks });
+    expect(server.page).toMatchObject({ version: 7, blocks: x.blocks });
+    expect(hook.current.active!.readCurrent()).toMatchObject({ status: "saved", version: 7, dirty: false });
+    expect(hook.current.active!.readCurrent().content.blocks).toEqual(x.blocks);
+    expect(storage.has(NOTE_KEY)).toBe(false);
+    // 後から届く裏の照合が、保存し直した X を v6 の Y で置き換えない。
+    await vi.advanceTimersByTimeAsync(6000);
+    await flushMicrotasks();
+    expect(hook.current.active!.readCurrent().content.blocks).toEqual(x.blocks);
+  });
+
+  it("reads the page again once when the open joined a prefetch that started before the newer version was saved", async () => {
+    const { storage } = createFakeBrowser();
+    const x = savedNote(5);
+    const server = stubVersionedServer(x);
+    const serve = vi.mocked(fetch).getMockImplementation()!;
+    const early = deferred<Response>();
+    let gets = 0;
+    vi.mocked(fetch).mockImplementation((url, init) => {
+      if (url === "/api/pages/a" && (init?.method ?? "GET") === "GET" && ++gets === 1) return early.promise;
+      return serve(url, init);
+    });
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    hook.current.prefetch("a", true);
+    server.page = withText(x, "Y from the other tab", 6);
+    const draft = draftJson(x, 6);
+    storage.set(NOTE_KEY, draft);
+    const opening = hook.current.select("a", "push");
+    await flushMicrotasks();
+    early.resolve(jsonResponse({ page: x }));
+    await opening;
+    await flushMicrotasks();
+    expect(gets).toBe(2);
+    expect(hook.current.active!.readCurrent()).toMatchObject({ status: "pending", version: 6, dirty: true });
+    expect(storage.get(NOTE_KEY)).toBe(draft);
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(server.page).toMatchObject({ version: 7, blocks: x.blocks });
+  });
+
+  it("keeps the undo draft as a conflict when the server still has only an older version than the draft", async () => {
+    const { storage } = createFakeBrowser();
+    const x = savedNote(5);
+    const server = stubVersionedServer(x);
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    const draft = draftJson(x, 6);
+    storage.set(NOTE_KEY, draft);
+    await hook.current.select("a", "push");
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(hook.current.active!.readCurrent()).toMatchObject({ status: "conflict", dirty: true });
+    expect(storage.get(NOTE_KEY)).toBe(draft);
+    expect(server.patches).toEqual([]);
+  });
+
+  // 同じ場面で、このタブは先読みではなく、別のタブが保存する前に P を開いていた（保存済みのキューが残っている）。開き直したときの
+  // 裏の照合が v6 の Y を読み込み、保存済みになったキューが別のタブの下書きを消していた。
+  it("restores the undo draft instead of letting a page opened earlier in this tab load the newer version over it", async () => {
+    const { storage } = createFakeBrowser();
+    const x = savedNote(5);
+    const server = stubVersionedServer(x);
+    const serve = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((url, init) => url === "/api/pages/b" ? Promise.resolve(jsonResponse({ page: makePage("b", "Beta", 1) })) : serve(url, init));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("a", "push");
+    await flushMicrotasks();
+    const earlier = hook.current.active!;
+    await hook.current.select("b", "push");
+    await flushMicrotasks();
+
+    server.page = withText(x, "Y from the other tab", 6);
+    const draft = draftJson(x, 6);
+    storage.set(NOTE_KEY, draft);
+    await vi.advanceTimersByTimeAsync(6000);
+    await hook.current.select("a", "push");
+    await flushMicrotasks();
+    expect(hook.current.active).not.toBe(earlier);
+    expect(hook.current.active!.readCurrent()).toMatchObject({ status: "pending", version: 6, dirty: true });
+    expect(hook.current.active!.readCurrent().content.blocks).toEqual(x.blocks);
+    expect(storage.get(NOTE_KEY)).toBe(draft);
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(server.page).toMatchObject({ version: 7, blocks: x.blocks });
+    expect(hook.current.active!.readCurrent()).toMatchObject({ status: "saved", version: 7, dirty: false });
+    expect(storage.has(NOTE_KEY)).toBe(false);
+  });
+
+  it("keeps using a page opened earlier when the stored draft is not newer, or when this tab has unsaved edits", async () => {
+    const { storage } = createFakeBrowser();
+    const x = savedNote(5);
+    const server = stubVersionedServer(x);
+    const serve = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((url, init) => url === "/api/pages/b" ? Promise.resolve(jsonResponse({ page: makePage("b", "Beta", 1) })) : serve(url, init));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("a", "push");
+    await flushMicrotasks();
+    const earlier = hook.current.active!;
+    await hook.current.select("b", "push");
+    await flushMicrotasks();
+    // 同じ版を元にした下書き（このタブが書いたもの・保存待ち）では、開いているキューを捨てない。
+    storage.set(NOTE_KEY, draftJson(x, 5));
+    await hook.current.select("a", "push");
+    await flushMicrotasks();
+    expect(hook.current.active).toBe(earlier);
+
+    // このタブに未保存の編集があれば、新しい版の下書きがあってもキューを捨てない（いつもの衝突の扱い）。
+    earlier.edit({ ...earlier.content, title: "Alpha mine" });
+    await hook.current.select("b", "push");
+    await flushMicrotasks();
+    server.page = withText(x, "Y from the other tab", 6);
+    storage.set(NOTE_KEY, draftJson(x, 6));
+    await hook.current.select("a", "push");
+    await flushMicrotasks();
+    expect(hook.current.active).toBe(earlier);
+  });
+
+  it("keeps the undo draft stored and does not open the stale prefetch when the fresh read fails offline", async () => {
+    const { storage } = createFakeBrowser();
+    const x = savedNote(5);
+    let offline = false;
+    const server = stubVersionedServer(x, { offline: () => offline });
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    hook.current.prefetch("a", true);
+    await flushMicrotasks();
+    server.page = withText(x, "Y from the other tab", 6);
+    const draft = draftJson(x, 6);
+    storage.set(NOTE_KEY, draft);
+    offline = true;
+    await hook.current.select("a", "push");
+    await flushMicrotasks();
+    expect(hook.current.active).toBeUndefined();
+    expect(hook.current.error).not.toBe("");
+    expect(storage.get(NOTE_KEY)).toBe(draft);
+    expect(server.patches).toEqual([]);
+
+    // 通信が戻って開き直すと、v6 の上に下書きを戻して保存する。
+    offline = false;
+    await hook.current.select("a", "push");
+    await flushMicrotasks();
+    expect(hook.current.active!.readCurrent()).toMatchObject({ status: "pending", version: 6, dirty: true });
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(server.page).toMatchObject({ version: 7, blocks: x.blocks });
+  });
+
+  it("still drops a draft the stale prefetch already holds at the draft's own or a newer version", async () => {
+    const { storage } = createFakeBrowser();
+    const x = savedNote(5);
+    const server = stubVersionedServer(x);
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    hook.current.prefetch("a", true);
+    await flushMicrotasks();
+    storage.set(NOTE_KEY, draftJson(x, 4));
+    const gets = () => vi.mocked(fetch).mock.calls.filter(([url, init]) => url === "/api/pages/a" && (init?.method ?? "GET") === "GET").length;
+    const before = gets();
+    await hook.current.select("a", "push");
+    await flushMicrotasks();
+    expect(gets()).toBe(before);
+    expect(hook.current.active!.readCurrent()).toMatchObject({ status: "saved", version: 5, dirty: false, error: "" });
+    expect(storage.has(NOTE_KEY)).toBe(false);
+    expect(server.patches).toEqual([]);
+  });
+
+  it("does the same for a whiteboard undo draft newer than the prefetched body", async () => {
+    const { storage } = createFakeBrowser();
+    const x: NotePage = { ...makePage("w", "Board", 5), kind: "whiteboard", icon: "🧪", data: { elements: [{ id: "e1", type: "rectangle", x: 10, y: 20, boundElements: null }] } };
+    const server = stubVersionedServer(x);
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    hook.current.prefetch("w", true);
+    await flushMicrotasks();
+    expect(hook.current.hasCached("w")).toBe(true);
+    server.page = { ...x, data: { elements: [{ id: "e1", type: "rectangle", x: 10, y: 99, boundElements: null }] }, version: 6 };
+    const draftKey = CANVAS_DRAFT_PREFIX + "w";
+    const draft = JSON.stringify({ version: 6, title: "Board", icon: "🧪", data: x.data });
+    storage.set(draftKey, draft);
+    await hook.current.select("w", "push");
+    await flushMicrotasks();
+
+    expect(hook.current.active!.readCurrent()).toMatchObject({ status: "pending", version: 6, dirty: true });
+    expect(hook.current.active!.readCurrent().content.data).toEqual(x.data);
+    expect(storage.get(draftKey)).toBe(draft);
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(server.patches[0]).toMatchObject({ version: 6, data: x.data });
+    expect(server.page).toMatchObject({ version: 7, data: x.data });
+    expect(storage.has(draftKey)).toBe(false);
+  });
+
+  it("does not remove a same-content draft another tab rewrote at a newer version just before the cleanup", async () => {
+    const { storage } = createFakeBrowser();
+    const server = savedNote(2);
+    storage.set(NOTE_KEY, draftJson(server, 1));
+    // 中身は保存済みのページと同じだが、元にした版はページより新しい（別のタブが v3 を保存してから取り消した）。
+    const newer = draftJson(server, 3);
+    const local = globalThis.localStorage;
+    let reads = -1;
+    vi.stubGlobal("localStorage", {
+      ...local,
+      getItem: (key: string) => {
+        const value = local.getItem(key);
+        if (reads >= 0 && key === NOTE_KEY && ++reads === 2) storage.set(NOTE_KEY, newer);
+        return value;
+      },
+    });
+    stubNoteServer(server, () => { reads = 0; });
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("a", "push");
+    await flushMicrotasks();
+
+    expect(hook.current.active!.readCurrent()).toMatchObject({ status: "saved", version: 2, dirty: false });
+    expect(storage.get(NOTE_KEY)).toBe(newer);
   });
 });
 

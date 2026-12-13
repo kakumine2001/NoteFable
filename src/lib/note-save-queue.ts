@@ -21,6 +21,14 @@ export function sameSavedContent(left: NoteContent, right: NoteContent): boolean
     && sameJson(a.blocks, b.blocks) && sameJson(a.data, b.data);
 }
 
+// このページを、下書きがもう保存されている証拠にしてよいか。版がどちらも正しい整数で、ページが下書きの元にした版と同じか
+// それより新しく、中身も同じときだけ。下書きより古い版のページ（先読み・端末キャッシュに残った古い本文）は、中身が同じでも
+// 証拠にしない：下書きの元になった新しい版が別の中身で保存されていて、下書きはそれを取り消した編集かもしれない。
+export function draftSavedIn(draft: NoteDraft, page: NotePage): boolean {
+  const validVersion = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+  return validVersion(draft.version) && validVersion(page.version) && draft.version <= page.version && sameSavedContent(draft, page);
+}
+
 // 保存キューのその時点の不変スナップショット。
 // 描画コードは NoteQueueHandle の生フィールドを読めず、必ず useNoteQueueSnapshot / useNoteQueueSelector で購読する。
 export type NoteQueueSnapshot = Readonly<{
@@ -76,6 +84,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
   private snapshot?: NoteQueueSnapshot;
   // 渡された下書きが、サーバーに保存済みのページと同じ中身だった（閉じる・再読み込みの直前に送った保存は届いたが、
   // そのタブが応答を受け取る前に消えて、古い版の下書きだけが残った）。下書きは使わず、サーバーの版から始める。
+  // ページが下書きの元にした版より古ければ、中身が同じでもこうはしない（draftSavedIn）。
   readonly draftAlreadySaved: boolean;
 
   constructor(
@@ -88,7 +97,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
     this.kind = pageKindOf(page);
     this.content = noteContentOf(page);
     this.version = page.version;
-    this.draftAlreadySaved = draft !== undefined && sameSavedContent(draft, page);
+    this.draftAlreadySaved = draft !== undefined && draftSavedIn(draft, page);
     if (draft && !this.draftAlreadySaved) {
       this.content = noteContentOf(draft);
       this.revision = 1;
