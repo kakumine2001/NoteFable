@@ -10,8 +10,10 @@ import { isImeKeyEvent } from "@/lib/ime";
 import { PageFindSession, registerPageFind, type PageFindState } from "@/lib/page-find";
 import { useBackToClose } from "@/lib/use-back-to-close";
 
-// 中身が変わったときに数え直す間隔（回答の生成中は 1 秒に何十回も変わる。毎回は数えない）。
+// 中身が変わったときに数え直すまでの待ち（回答の生成中は 1 秒に何十回も変わる。毎回は数えない。一致が 0 件のときも同じ）。
+// 変わり続けている間も、REFRESH_MAX_WAIT_MS ごとには数え直す（長い回答の生成中も、数と強調が古いまま残らない）。
 const REFRESH_MS = 250;
+const REFRESH_MAX_WAIT_MS = 1000;
 
 // 聊天の中の検索欄（上部バーの「Find in chat」で出る）。入力欄の場所に入れ替わりで出す（下書き・添付・引用はそのまま残り、閉じると戻る）。
 // 行頭が閉じる、真ん中が検索欄（数は「いま / 全部」）、行末が前・次。Enter で次、Shift+Enter で前、Esc（欄にフォーカスがあるとき）・端末の「戻る」で閉じる。
@@ -30,6 +32,7 @@ export function ChatFindBar({ sessionId, root, contentKey, onReveal, onClose }: 
   const inputRef = useRef<HTMLInputElement>(null);
   const rootRef = useRef(root);
   useEffect(() => { rootRef.current = root; }, [root]);
+  const scheduleRefreshRef = useRef<() => void>(() => {});
   const onRevealRef = useRef(onReveal);
   useEffect(() => { onRevealRef.current = onReveal; }, [onReveal]);
   // 探し方を登録してから検索の状態を作る（作った後に登録すると、最初の語で探し直す通知が要る）。
@@ -43,32 +46,22 @@ export function ChatFindBar({ sessionId, root, contentKey, onReveal, onClose }: 
     sessionRef.current = session;
     inputRef.current?.focus({ preventScroll: true });
     // 長い会話の古い発言や遅延読み込みの Markdown が検索後に DOM へ揃ったときも数え直す（強調・移動を失わない）。
+    // 1 回数えるのは会話全体を読む重い作業なので、変化が落ち着いてから 1 回にまとめる。
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-    let refreshFrame: number | null = null;
-    const scheduleRefresh = () => {
-      const current = sessionRef.current?.current;
-      if (!current || !current.query.trim()) return;
-      if (current.count === 0) {
-        if (refreshFrame !== null) return;
-        if (typeof requestAnimationFrame === "function") {
-          refreshFrame = requestAnimationFrame(() => {
-            refreshFrame = null;
-            sessionRef.current?.refresh();
-          });
-        } else if (refreshTimer === null) {
-          refreshTimer = setTimeout(() => {
-            refreshTimer = null;
-            sessionRef.current?.refresh();
-          }, 0);
-        }
-        return;
-      }
-      if (refreshTimer !== null) return;
-      refreshTimer = setTimeout(() => {
-        refreshTimer = null;
-        sessionRef.current?.refresh();
-      }, REFRESH_MS);
+    let pendingSince: number | null = null;
+    const runRefresh = () => {
+      refreshTimer = null;
+      pendingSince = null;
+      sessionRef.current?.refresh();
     };
+    const scheduleRefresh = () => {
+      if (!sessionRef.current?.current.query.trim()) return;
+      const now = Date.now();
+      pendingSince ??= now;
+      if (refreshTimer !== null) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(runRefresh, Math.max(0, Math.min(REFRESH_MS, pendingSince + REFRESH_MAX_WAIT_MS - now)));
+    };
+    scheduleRefreshRef.current = scheduleRefresh;
     const element = rootRef.current();
     let observer: MutationObserver | null = null;
     if (element && typeof MutationObserver === "function") {
@@ -78,18 +71,18 @@ export function ChatFindBar({ sessionId, root, contentKey, onReveal, onClose }: 
     return () => {
       observer?.disconnect();
       if (refreshTimer !== null) clearTimeout(refreshTimer);
-      if (refreshFrame !== null && typeof cancelAnimationFrame === "function") cancelAnimationFrame(refreshFrame);
+      scheduleRefreshRef.current = () => {};
       sessionRef.current = null;
       session.close();
       unregister();
     };
   }, [sessionId]);
   // 回答が届く・版を切り替える・発言を書き直すと一覧の文字が変わる：少し待ってから数え直す（画面は動かさない）。
+  // DOM の変化（上の MutationObserver）と同じ予定にまとめる（同じ変化で 2 回数えない）。
   const firstContent = useRef(true);
   useEffect(() => {
     if (firstContent.current) { firstContent.current = false; return; }
-    const timer = setTimeout(() => sessionRef.current?.refresh(), REFRESH_MS);
-    return () => clearTimeout(timer);
+    scheduleRefreshRef.current();
   }, [contentKey]);
   // 端末の「戻る」で閉じる（履歴を 1 件積む）。Esc はこの欄にフォーカスがあるときだけ（下の onKeyDown）。
   useBackToClose(true, onClose, false);

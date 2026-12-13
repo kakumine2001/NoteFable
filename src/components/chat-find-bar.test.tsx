@@ -150,7 +150,7 @@ describe("ChatFindBar", () => {
 
     await act(async () => {
       emitMutation(list);
-      vi.advanceTimersByTime(40);
+      vi.advanceTimersByTime(300);
     });
 
     expect(view.container.querySelector(".chat-find-count")?.textContent?.trim()).toBe("1/1");
@@ -225,6 +225,52 @@ describe("ChatFindBar", () => {
       vi.advanceTimersByTime(300);
       expect(newScrollIntoView).toHaveBeenCalledTimes(1);
     });
+    await view.unmount();
+  });
+
+  it("recounts at most about once a second while the list keeps changing, even with no match", async () => {
+    const list = document.createElement("div");
+    list.className = "chat-message-list";
+    const answer = document.createElement("div");
+    answer.className = "markdown-body";
+    answer.innerHTML = "<p>Streaming answer</p>";
+    list.appendChild(answer);
+    document.body.appendChild(list);
+
+    // root は数えるたびに 1 回読まれる（MutationObserver を付けるときにも 1 回）。
+    const root = vi.fn(() => list);
+    const view = mount(
+      <ChatFindBar sessionId="s4" root={root} contentKey={1} onReveal={() => {}} onClose={() => {}} />,
+    );
+    const input = view.container.querySelector<HTMLInputElement>("input.chat-find-input")!;
+    await act(async () => {
+      setInputValue(input, "nothing-matches");
+    });
+    expect(view.container.querySelector(".chat-find-count")?.textContent).toContain("0/0");
+    root.mockClear();
+
+    // 回答の生成中：16ms ごとに約 2.5 秒間、一覧の文字が変わり続ける（回答の内容 contentKey も変わる）。
+    await act(async () => {
+      for (let tick = 0; tick < 160; tick += 1) {
+        emitMutation(list);
+        if (tick % 4 === 0) view.render(<ChatFindBar sessionId="s4" root={root} contentKey={tick + 2} onReveal={() => {}} onClose={() => {}} />);
+        vi.advanceTimersByTime(16);
+      }
+    });
+    // 毎回（160 回）ではなく、1 秒ごとの 2 回だけ数え直す。
+    expect(root.mock.calls.length).toBe(2);
+
+    // 落ち着いたら 1 回数え直して、生成の最後に現れた一致を見つける。
+    answer.innerHTML = "<p>Streaming answer ends with nothing-matches</p>";
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(answer.firstElementChild!, "scrollIntoView", { value: scrollIntoView });
+    await act(async () => {
+      emitMutation(list);
+      vi.advanceTimersByTime(300);
+    });
+    expect(root.mock.calls.length).toBe(3);
+    expect(view.container.querySelector(".chat-find-count")?.textContent?.trim()).toBe("1/1");
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
     await view.unmount();
   });
 });
