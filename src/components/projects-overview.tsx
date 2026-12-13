@@ -53,6 +53,8 @@ export function ProjectsOverview({
     if (!q) return sorted;
     return sorted.filter((p) => p.name.toLowerCase().includes(q) || (p.description ?? "").toLowerCase().includes(q));
   }, [projects, query]);
+  // 項目が無いときは探す物も無いので検索欄を出さない（新規作成は見出しの New project 一つだけ）。打ちかけの語があるうちは残す。
+  const showSearch = projects.length > 0 || query !== "";
 
   return (
     <div ref={rootRef} className="projects-overview">
@@ -69,7 +71,7 @@ export function ProjectsOverview({
         </button>
       </div>
 
-      {projects.length > 0 && (
+      {showSearch && (
         <label className="projects-overview-search">
           <Search size={15} aria-hidden="true" />
           <input
@@ -132,7 +134,7 @@ export function ProjectsOverview({
             );
           })}
         </div>
-      ) : projects.length > 0 ? (
+      ) : showSearch ? (
         <div className="project-hub-empty mt-6">
           <p>{t("No matching projects.")}</p>
         </div>

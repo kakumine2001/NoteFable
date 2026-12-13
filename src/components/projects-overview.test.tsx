@@ -209,4 +209,32 @@ describe("ProjectsOverview", () => {
     expect(container.textContent).toContain("No matching projects.");
     expect(container.textContent).not.toContain("Research Hub");
   });
+
+  it("keeps a typed search visible when the last project disappears, so the query is never hidden", async () => {
+    const render = (projects: ChatProjectSummary[]) =>
+      root!.render(
+        <ProjectsOverview
+          projects={projects}
+          sessions={[]}
+          onOpenProject={vi.fn()}
+          onQuickChatInProject={vi.fn()}
+          onCreateProject={vi.fn(async () => null)}
+        />,
+      );
+    await act(async () => { render([sampleProject]); });
+    const searchInput = container.querySelector('input[type="search"]') as HTMLInputElement;
+    await act(async () => {
+      const propsKey = Object.keys(searchInput).find((key) => key.startsWith("__reactProps$"));
+      const reactProps = propsKey
+        ? (searchInput as unknown as Record<string, { onChange?: (event: unknown) => void }>)[propsKey]
+        : undefined;
+      searchInput.value = "zzz";
+      reactProps?.onChange?.({ target: searchInput, currentTarget: searchInput });
+    });
+    await act(async () => { render([]); });
+
+    expect((container.querySelector('input[type="search"]') as HTMLInputElement | null)?.value).toBe("zzz");
+    expect(container.textContent).toContain("No matching projects.");
+    expect(container.querySelectorAll(".projects-new-btn")).toHaveLength(1);
+  });
 });

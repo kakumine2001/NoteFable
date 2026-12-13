@@ -802,6 +802,8 @@ struct ProjectsOverviewView: View {
         let filtered = trimmedQuery.isEmpty ? sorted : sorted.filter {
             $0.name.lowercased().contains(trimmedQuery) || ($0.description ?? "").lowercased().contains(trimmedQuery)
         }
+        // 没有项目时不出搜索框（新建只留标题旁一个）；搜索框里还有字时留着，免得藏住旧的检索词。
+        let showSearch = !projects.isEmpty || !query.isEmpty
 
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 14) {
@@ -821,7 +823,7 @@ struct ProjectsOverviewView: View {
                     }
                 }
 
-                if !projects.isEmpty {
+                if showSearch {
                     HStack(spacing: 8) {
                         LucideIcon(Lucide.search, size: 15, color: Sm.muted)
                         TextField(L("sb_search_projects"), text: $query)
@@ -835,7 +837,7 @@ struct ProjectsOverviewView: View {
                 }
 
                 if filtered.isEmpty {
-                    if !projects.isEmpty {
+                    if showSearch {
                         VStack(spacing: 10) {
                             Text(L("sb_no_matching_projects"))
                                 .font(.nf(14))

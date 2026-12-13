@@ -697,6 +697,8 @@ internal fun ProjectsOverviewBody(
         if (q.isEmpty()) sorted
         else sorted.filter { it.name.lowercase().contains(q) || (it.description ?: "").lowercase().contains(q) }
     }
+    // 没有项目时不出搜索框（新建只留标题旁一个）；搜索框里还有字时留着，免得藏住旧的检索词。
+    val showSearch = projects.isNotEmpty() || query.isNotEmpty()
 
     Column(
         modifier
@@ -719,7 +721,7 @@ internal fun ProjectsOverviewBody(
             NotionButton(stringResource(R.string.new_project), primary = true, onClick = { creating = true })
         }
 
-        if (projects.isNotEmpty()) {
+        if (showSearch) {
             // Search input
             Row(
                 Modifier
@@ -748,7 +750,7 @@ internal fun ProjectsOverviewBody(
         }
 
         if (filtered.isEmpty()) {
-            if (projects.isNotEmpty()) {
+            if (showSearch) {
                 Column(
                     Modifier.fillMaxWidth().padding(vertical = 32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,

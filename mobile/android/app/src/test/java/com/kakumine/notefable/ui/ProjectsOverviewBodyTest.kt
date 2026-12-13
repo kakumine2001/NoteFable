@@ -1,6 +1,9 @@
 package com.kakumine.notefable.ui
 
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasSetTextAction
@@ -96,6 +99,28 @@ class ProjectsOverviewBodyTest {
         compose.onAllNodesWithText("Research Hub").assertCountEquals(0)
         compose.onAllNodesWithText("New project").assertCountEquals(1)
         shot("no-match")
+    }
+
+    @Test
+    fun `a typed search stays visible when the last project disappears`() {
+        var projects by mutableStateOf(listOf(research))
+        compose.setContent {
+            NoteFableTheme {
+                ProjectsOverviewBody(
+                    projects = projects,
+                    sessions = emptyList(),
+                    createProject = { _, _, _, _ -> null to null },
+                    onOpenProject = {},
+                    onQuickChatInProject = {},
+                )
+            }
+        }
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("zzz")
+        projects = emptyList()
+        compose.waitForIdle()
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(1)
+        compose.onAllNodesWithText("No matching projects.").assertCountEquals(1)
+        compose.onAllNodesWithText("New project").assertCountEquals(1)
     }
 
     @Test
