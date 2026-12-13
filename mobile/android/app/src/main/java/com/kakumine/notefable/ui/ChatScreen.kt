@@ -779,24 +779,25 @@ private fun EmptyState(
     reserveBottomSpace: Boolean,
     showMascot: Boolean,
 ) {
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     Column(
         Modifier.fillMaxWidth().padding(start = PageGutter, end = PageGutter, bottom = if (reserveBottomSpace) ListBottomPadding else 0.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             // 与标题同行的 AI 角色（网页手机端 .nf-mascot-stage：48 × 51，右距 10）；跟随真实输入与会话状态反馈。
             if (showMascot) {
                 Mascot(lookDown = hasDraft, state = characterState, size = 48.dp)
                 Spacer(Modifier.width(10.dp))
             }
-            Text(
-                title ?: stringResource(R.string.new_chat),
-                color = Sm.Ink,
-                fontSize = 32.sp,
-                lineHeight = 36.8.sp,
+            DisplayHeading(
+                text = title ?: stringResource(R.string.new_chat),
+                maxFontSize = 32.sp,
+                minFontSize = 24.sp,
+                lineHeightRatio = 36.8f / 32f,
+                letterSpacingRatio = -1.28f / 32f,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = if (rtl) 0.sp else (-1.28).sp,
+                color = Sm.Ink,
+                modifier = Modifier.weight(1f),
             )
         }
         Text(

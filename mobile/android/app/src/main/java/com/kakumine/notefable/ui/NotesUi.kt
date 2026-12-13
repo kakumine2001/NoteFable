@@ -1343,7 +1343,6 @@ private fun NotesHomeList(
         drag.rowAccepts.clear()
         sections.forEach { section -> section.roots.forEach { drag.rowAccepts[it.id] = section.kind.wire } }
     }
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val haptic = LocalHapticFeedback.current
     val quickCreateKind = state.quickCreateKindFor(activeFilter)
     val plusOpensMenu = activeFilter == null && multiKind
@@ -1360,15 +1359,16 @@ private fun NotesHomeList(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            stringResource(R.string.workspace),
-            modifier = Modifier.weight(1f).zone(""),
-            color = Sm.Ink,
-            fontSize = 28.sp,
-            lineHeight = 34.sp,
+        DisplayHeading(
+            text = stringResource(R.string.workspace),
+            maxFontSize = 28.sp,
+            minFontSize = 21.sp,
+            lineHeightRatio = 34f / 28f,
+            letterSpacingRatio = -1.1f / 28f,
             fontWeight = FontWeight(750),
-            letterSpacing = if (rtl) 0.sp else (-1.1).sp,
-            maxLines = 2,
+            color = Sm.Ink,
+            modifier = Modifier.weight(1f).zone(""),
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis,
         )
         val plusLabel = stringResource(if (plusOpensMenu) R.string.ws_new_page else newPageLabel(quickCreateKind))
@@ -2252,7 +2252,6 @@ private fun NotesEmpty(
     kinds: List<PageKind>, busy: Boolean, onCreate: (PageKind) -> Unit, onImport: () -> Unit,
     onGenerate: ((AiGenerateTarget) -> Unit)?, onImportPptx: (() -> Unit)?,
 ) {
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val emblemShape = RoundedCornerShape(16.dp)
     Column(Modifier.fillMaxWidth().padding(top = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
@@ -2261,8 +2260,17 @@ private fun NotesEmpty(
         ) {
             LucideIcon(Lucide.LayoutGrid, 26.dp, Sm.Ink, strokeWidth = 1.6f)
         }
-        Text(stringResource(R.string.workspace), modifier = Modifier.padding(top = 18.dp), color = Sm.Ink, fontSize = 32.sp,
-            lineHeight = 38.sp, fontWeight = FontWeight(750), letterSpacing = if (rtl) 0.sp else (-1.2).sp)
+        DisplayHeading(
+            text = stringResource(R.string.workspace),
+            maxFontSize = 32.sp,
+            minFontSize = 24.sp,
+            lineHeightRatio = 38f / 32f,
+            letterSpacingRatio = -1.2f / 32f,
+            fontWeight = FontWeight(750),
+            color = Sm.Ink,
+            modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
         val intro = stringResource(R.string.notes_intro).split("%1\$s")
         Text(
             buildAnnotatedString {

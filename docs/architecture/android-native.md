@@ -88,7 +88,7 @@ mobile/android/
             AttachUi / AttachPagesDialog / CreatePageDialog / ChatRecentNotes（“＋”抽屉、添加页面、整理成笔记、最近编辑）、TurnActions（编辑、重新生成、版本切换、分支）、QuoteSelection（引用追问）、ChatFollow（跟随底部的规则）、
             ChatActions / ProjectSettings / SidebarViewModel / SessionIconSync（侧栏菜单、项目设置、聊天图标）、SearchScreen / SearchViewModel、EmojiPicker、
             NotesUi（侧栏工作区部分、首页、对话框、回收站）、NotePageMenu（编辑页“…”菜单）、NoteShareDialog（公开分享）、DrawDiagramDialog（画成图的进度窗口）、NoteFileDownloads、AccountUi / AccountViewModel / AvatarCropper（账号行、个人资料、头像裁剪）、SignInDialog（Google / 邮箱验证码）、
-            SettingsDialog / SettingsNav / SettingsParts（两级设置）、LanguageUi、AppIconSettings、PlanSettings（方案与购买）、DeleteAccountSection（删除账号）、ThemeSettings（外观）、NoteMarkdownIo（笔记的 Markdown 导出 / 导入）、NoteEditor（顶栏 + WebView + JS 桥）、ExportFileSaver（编辑器导出文件的保存位置）、WhiteboardEdges（白板画图时让开两侧的返回手势）、Mascot、SystemTextUi、Lucide、Theme
+            SettingsDialog / SettingsNav / SettingsParts（两级设置）、LanguageUi、AppIconSettings、PlanSettings（方案与购买）、DeleteAccountSection（删除账号）、ThemeSettings（外观）、NoteMarkdownIo（笔记的 Markdown 导出 / 导入）、NoteEditor（顶栏 + WebView + JS 桥）、ExportFileSaver（编辑器导出文件的保存位置）、WhiteboardEdges（白板画图时让开两侧的返回手势）、DisplayHeading（空聊天 / 工作区大标题复杂文字归零字距与窄屏防孤字换行）、Mascot、SystemTextUi、Lucide、Theme
   app/src/main/assets/   models.json、system-text.json、usage-limits.json、emoji.json、page-kinds.json（都由 scripts/ 下的脚本从网页源码生成，不手改）
   app/src/test/   ChatStreamParser、ChatViewModel、NotesViewModel、SidebarViewModel、SearchViewModel、AccountViewModel、SystemText、ApiException、Activity、ProposalStore、ReportApi、AppLanguage、PlayBilling、代码高亮与表格列宽、表情与图标、页面接口与桥消息、导出文件的拼接（`ExportFileAssemblerTest`）与白板两侧的手势区（`WhiteboardEdgesTest`）、外观（`AppThemeTest`）与 Markdown 导入规则（`NoteImportTest`）等的单元测试（假后端 / MockWebServer，不联网）
 ```
