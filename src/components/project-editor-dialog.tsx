@@ -29,16 +29,20 @@ export type ProjectEditorPayload = {
 
 export function ProjectEditorDialog({
   project,
+  focusField = "name",
   onClose,
   onSave,
 }: {
   project?: ChatProjectSummary | null;
+  // 開いたときに書き始める欄。プロジェクト画面の「説明を追加…」からは説明の欄。
+  focusField?: "name" | "description";
   onClose: () => void;
   onSave: (payload: ProjectEditorPayload) => Promise<unknown>;
 }) {
   const t = useT();
   const titleId = useId();
   const ref = useRef<HTMLDialogElement>(null);
+  const descriptionRef = useRef<HTMLInputElement>(null);
   const locked = useRef(false);
   const mounted = useRef(true);
   const [name, setName] = useState(project?.name ?? "");
@@ -58,7 +62,12 @@ export function ProjectEditorDialog({
     onClose();
   };
   useBackToClose(true, dismiss);
-  useEffect(() => { ref.current?.showModal(); }, []);
+  // showModal() は最初の欄（名前）にフォーカスする。説明から書き始めるときは、開いた直後に説明の欄へ移す。
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    if (focusField === "description") descriptionRef.current?.focus();
+  }, [focusField]);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -114,7 +123,7 @@ export function ProjectEditorDialog({
         <label className="project-editor-field">
           <span className="project-editor-label">{t("Project name")}</span>
           <input
-            autoFocus
+            autoFocus={focusField === "name"}
             value={name}
             maxLength={MAX_GROUP_NAME}
             disabled={busy}
@@ -132,6 +141,7 @@ export function ProjectEditorDialog({
             </span>
           </span>
           <input
+            ref={descriptionRef}
             value={description}
             maxLength={MAX_PROJECT_DESCRIPTION}
             disabled={busy}

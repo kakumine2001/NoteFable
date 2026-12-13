@@ -43,6 +43,7 @@ import { AI_CREATION_INTENT_HANDLERS, preloadAiCreationDialogs } from "@/lib/laz
 import { creatablePageKinds, PAGE_KIND_LABELS, PAGE_KIND_NEW_LABELS, type PageKind } from "@/lib/page-kinds";
 import { preloadPageEditor } from "@/lib/preload-editor";
 import { PAGES_TRASHED_EVENT } from "@/lib/proposal-sync";
+import { cancelProjectsOverviewFocus, requestProjectsOverviewFocus } from "@/lib/projects-overview-focus";
 import { projectDetailKnowledge, projectKnowledgeCount } from "@/lib/session-organization-sync";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import type { NewPageRequest } from "@/lib/workspace-sections";
@@ -242,7 +243,8 @@ export function ProjectHub({
   const [loadFailure, setLoadFailure] = useState<{ projectId: string; message: string } | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [tab, setTab] = useState<"chats" | "knowledge">("chats");
-  const [sheet, setSheet] = useState<null | "instructions" | "knowledge" | "edit" | "delete">(null);
+  // describe は「説明を追加…」から開いた編集画面（説明の欄から書き始める）。
+  const [sheet, setSheet] = useState<null | "instructions" | "knowledge" | "edit" | "describe" | "delete">(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [addMenu, setAddMenu] = useState<{ projectId: string; anchor: DOMRect; trigger: HTMLButtonElement; focusLast: boolean } | null>(null);
   const [pinBusy, setPinBusy] = useState(false);
@@ -348,6 +350,17 @@ export function ProjectHub({
       window.removeEventListener(PAGES_TRASHED_EVENT, triggerRefresh);
     };
   }, [project.id]);
+
+  // 「説明を追加…」のボタンは、説明を保存すると説明の文に替わって消える。開いた画面を閉じたとき（ダイアログが開いた要素へ戻せずに）
+  // フォーカスが body に落ちていたら、同じ見出しの「…」（編集の入口）へ移す。キャンセルで閉じたときはダイアログがボタンへ戻している。
+  const previousSheetRef = useRef(sheet);
+  useEffect(() => {
+    const previous = previousSheetRef.current;
+    previousSheetRef.current = sheet;
+    if (previous !== "describe" || sheet !== null) return;
+    const active = document.activeElement;
+    if (!active || active === document.body) menuButtonRef.current?.focus({ preventScroll: true });
+  }, [sheet]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -483,14 +496,19 @@ export function ProjectHub({
   async function confirmDelete() {
     if (deleteBusy) return;
     setDeleteBusy(true);
+    // 消せるとこの画面ごと確認のダイアログが消えるので、移った先の一覧の入口へフォーカスを渡す（ProjectsOverview が受け取る）。
+    // 消えた時点で一覧へ切り替わることがある（開いているプロジェクトが消えたら一覧へ）ので、待つ前に頼み、消せなければ取り下げる。
+    requestProjectsOverviewFocus();
+    let ok = false;
     try {
-      const ok = await onDeleteProject(project.id);
+      ok = await onDeleteProject(project.id);
       if (ok) {
         invalidateCachedProjectDetail(project.id);
         setSheet(null);
         onOpenOverview();
       }
     } finally {
+      if (!ok) cancelProjectsOverviewFocus();
       setDeleteBusy(false);
     }
   }
@@ -505,7 +523,7 @@ export function ProjectHub({
             {project.description ? (
               <p className="project-hub-desc">{project.description}</p>
             ) : (
-              <button type="button" className="project-hub-add-desc" onClick={() => setSheet("edit")}>
+              <button type="button" className="project-hub-add-desc" onClick={() => setSheet("describe")}>
                 {t("Add a description…")}
               </button>
             )}
@@ -896,9 +914,10 @@ export function ProjectHub({
         />
       )}
 
-      {sheet === "edit" && (
+      {(sheet === "edit" || sheet === "describe") && (
         <ProjectEditorDialog
           project={project}
+          focusField={sheet === "describe" ? "description" : "name"}
           onClose={() => setSheet(null)}
           onSave={async (payload) => {
             const epoch = getDialogCacheEpoch();

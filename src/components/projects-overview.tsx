@@ -1,10 +1,11 @@
 "use client";
 
 import { PenLine, Pin, Plus, Search } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@/components/i18n-provider";
 import { ProjectBadge } from "@/components/project-badge";
 import { ProjectEditorDialog, type ProjectEditorPayload } from "@/components/project-editor-dialog";
+import { takeProjectsOverviewFocus } from "@/lib/projects-overview-focus";
 import { projectKnowledgeCount, sortProjects } from "@/lib/session-organization-sync";
 import type { ChatProjectSummary, Session } from "@/types/chat";
 import "@/components/project-hub.css";
@@ -25,6 +26,18 @@ export function ProjectsOverview({
   const t = useT();
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const newProjectRef = useRef<HTMLButtonElement>(null);
+
+  // 開いていたプロジェクトを消してここへ来たとき（projects-overview-focus）、行き場を失ったフォーカスを最初のプロジェクト（無ければ「新しいプロジェクト」）へ。
+  // 検索欄には入れない（指で使う端末でキーボードが出る）。その間にフォーカスが別の場所（サイドバーなど）へ移っていれば動かさない。
+  useEffect(() => {
+    if (!takeProjectsOverviewFocus()) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    const target = rootRef.current?.querySelector<HTMLElement>(".project-overview-card") ?? newProjectRef.current;
+    target?.focus({ preventScroll: true });
+  }, []);
 
   const chatCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -42,7 +55,7 @@ export function ProjectsOverview({
   }, [projects, query]);
 
   return (
-    <div className="projects-overview">
+    <div ref={rootRef} className="projects-overview">
       <div className="projects-overview-header">
         <div>
           <h1 className="projects-overview-title">{t("Projects")}</h1>
@@ -50,7 +63,7 @@ export function ProjectsOverview({
             {t("Group chats, standing instructions, files, and Workspace pages into dedicated hubs.")}
           </p>
         </div>
-        <button type="button" className="notion-button notion-button-primary projects-new-btn" onClick={() => setCreating(true)}>
+        <button ref={newProjectRef} type="button" className="notion-button notion-button-primary projects-new-btn" onClick={() => setCreating(true)}>
           <Plus size={15} strokeWidth={2.2} />
           <span>{t("New project")}</span>
         </button>
