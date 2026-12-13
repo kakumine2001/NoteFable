@@ -1,5 +1,5 @@
 import { ArrowUpRight, Check, ChevronRight } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/components/i18n-provider";
 import type { NoteQueueHandle } from "@/lib/note-save-queue";
 import { CHAT_RECENT_COUNT } from "@/types/notes";
@@ -9,7 +9,9 @@ import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { NOTE_COVERS, coverImageUrl, isPresetCover } from "@/lib/note-document";
 import { pageKindOf } from "@/lib/page-kinds";
-import { identityFetch } from "@/lib/web-identity";
+import { getDialogCacheEpoch } from "@/lib/dialog-cache";
+import { getIdentityRevision, identityFetch } from "@/lib/web-identity";
+import { usePageListRevalidation, type PageListRevalidateOutcome } from "@/lib/page-list-sync";
 
 type RecentNote = AttachedPage & { cover?: string | null; coverPosition?: number | null; updatedAt: string };
 
@@ -24,6 +26,20 @@ export function ChatRecentNotes({ selected, disabled, lastEditor, onToggle, onOp
   const t = useT();
   const [pages, setPages] = useState<RecentNote[]>([]);
   const [revision, setRevision] = useState(0);
+  const [mountedIdentity] = useState(() => ({ rev: getIdentityRevision(), epoch: getDialogCacheEpoch() }));
+  // マウント時の識別子が変わった後（別タブでのログイン・ログアウト・削除）は読み直して混ぜない。
+  const canRefresh = useCallback(() => (
+    mountedIdentity.rev === getIdentityRevision() &&
+    mountedIdentity.epoch === getDialogCacheEpoch()
+  ), [mountedIdentity]);
+  // 別タブでの新規作成・編集や、タブへ戻ったときにも読み直す（間隔と回数の決まりは page-list-sync.ts）。表示のたびに下で読むので、
+  // 表示し始めたときの読み直しはしない。
+  const refresh = useCallback(async (): Promise<PageListRevalidateOutcome> => {
+    if (!canRefresh()) return "skipped";
+    setRevision((value) => value + 1);
+    return "ok";
+  }, [canRefresh]);
+  const pageListSync = usePageListRevalidation({ enabled: true, refreshOnEnable: false, canRun: canRefresh, run: refresh });
   useEffect(() => {
     const invalidate = () => setRevision((value) => value + 1);
     window.addEventListener("notefable:page-created", invalidate);
@@ -36,6 +52,12 @@ export function ChatRecentNotes({ selected, disabled, lastEditor, onToggle, onOp
 
   useEffect(() => {
     const controller = new AbortController();
+    const startedRev = getIdentityRevision();
+    const startedEpoch = getDialogCacheEpoch();
+    if (mountedIdentity.rev !== startedRev || mountedIdentity.epoch !== startedEpoch) {
+      return;
+    }
+    pageListSync.readStarted();
     async function load() {
       // Leaving the editor can start a save. Fetch after it so the edited note ranks first.
       if (lastEditor) await lastEditor.flush();
@@ -43,11 +65,14 @@ export function ChatRecentNotes({ selected, disabled, lastEditor, onToggle, onOp
       const response = await identityFetch("/api/pages?recent=1", { cache: "no-store", signal: controller.signal });
       if (!response.ok) return;
       const data = await response.json();
-      if (!controller.signal.aborted && Array.isArray(data.pages)) setPages(recentPages<RecentNote>(data.pages, CHAT_RECENT_COUNT));
+      if (controller.signal.aborted || startedRev !== getIdentityRevision() || startedEpoch !== getDialogCacheEpoch()) return;
+      if (Array.isArray(data.pages)) setPages(recentPages<RecentNote>(data.pages, CHAT_RECENT_COUNT));
     }
-    void load().catch(() => { /* The optional shortcuts stay hidden when notes are unavailable. */ });
+    void load()
+      .catch(() => { /* The optional shortcuts stay hidden when notes are unavailable. */ })
+      .finally(() => { if (!controller.signal.aborted) pageListSync.readSettled(); });
     return () => controller.abort();
-  }, [lastEditor, revision]);
+  }, [lastEditor, mountedIdentity, revision, pageListSync]);
 
   if (!pages.length) return null;
   return <section translate="no" className="chat-recent notion-page-column" aria-labelledby="chat-recent-title">
