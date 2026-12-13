@@ -97,6 +97,7 @@ export function SplitNotePane({
   const [query, setQuery] = useState("");
   const pickerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const paneRef = useRef<HTMLElement>(null);
   const pickerId = useId();
 
   // 題名の入力中に一覧より先に進んでいる題名を重ねる（ページ選択を開いたときなど、描き直すたびに今の題名になる）。
@@ -143,8 +144,19 @@ export function SplitNotePane({
 
   const currentKind = activeSummary?.kind ?? notes.active?.kind;
 
+  // 右上の × で閉じるとき、フォーカスがペインと一緒に消えて body に落ちないよう、先に上部バーの分割表示のボタン（開き直す場所）へ移す。
+  // フォーカスがペインの外（左のチャットなど）にあるときは動かさない。
+  const closePane = () => {
+    const pane = paneRef.current;
+    const active = document.activeElement;
+    if (pane && (!active || active === document.body || pane.contains(active))) {
+      document.querySelector<HTMLElement>("[data-split-view-toggle]")?.focus({ preventScroll: true });
+    }
+    onClose();
+  };
+
   return (
-    <aside className="workspace-split-note" aria-label={t("Workspace")}>
+    <aside ref={paneRef} className="workspace-split-note" aria-label={t("Workspace")}>
       <header className="notion-topbar workspace-split-header">
         <div className="relative min-w-0 flex-1" ref={pickerRef}>
           {notes.active && (activeSummary?.kind ?? notes.active.kind) === "whiteboard" ? (
@@ -255,6 +267,7 @@ export function SplitNotePane({
               type="button"
               className="notion-icon-button grid"
               onClick={() => setFindPageId(activeSummary.id)}
+              data-page-find-trigger=""
               aria-label={t("Find in page")}
               title={t("Find in page")}
             >
@@ -299,7 +312,7 @@ export function SplitNotePane({
           <button
             type="button"
             className="notion-icon-button grid"
-            onClick={onClose}
+            onClick={closePane}
             aria-label={t("Close split view")}
             title={t("Close split view")}
           >
