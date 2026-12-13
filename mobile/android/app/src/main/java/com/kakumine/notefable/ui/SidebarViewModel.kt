@@ -37,7 +37,11 @@ import kotlinx.serialization.builtins.ListSerializer
  * 侧栏里显示的错误。[detail] 是服务端的英文原句（显示前用系统文词典翻译）；没有时显示 [fallback]，
  * 也就是网页在同一处用的 msg() 句子。
  */
-data class SidebarError(val detail: String?, @StringRes val fallback: Int) {
+data class SidebarError(
+    val detail: String?,
+    @StringRes val fallback: Int,
+    val fallbackArgs: List<Any> = emptyList(),
+) {
     companion object {
         fun of(error: Throwable, @StringRes fallback: Int) =
             SidebarError((error as? ApiException)?.message?.takeIf { it.isNotBlank() }, fallback)
