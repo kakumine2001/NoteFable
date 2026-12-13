@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 // モーダルの <dialog> を閉じたとき、フォーカスが開いた要素へ戻ることを確かめる（useBackToClose の共通の戻し）。
 // 閉じ方（Esc・閉じる / キャンセル・背景・「戻る」・操作のあと）、遅延読み込み、指で使う端末の例外、
 // 本物のダイアログ（サイトのログイン・ゴミ箱・共有・白板のリンク・画像生成）と、ダイアログを開くメニュー 3 つを試す。
+// 最後に、ワークスペースの欄・ペイン・画面の入れ替わり（ページ内検索・分割表示・プロジェクトの説明と削除）でフォーカスが body に落ちないことを試す。
 
 vi.mock("@/components/i18n-provider", () => ({
   useT: () => (key: string, values?: Record<string, unknown>) => (values ? key.replace(/\{(\w+)\}/g, (_, name: string) => String(values[name] ?? "")) : key),
@@ -830,6 +831,241 @@ describe("focus returns to the opener when a modal dialog closes", () => {
       await closeBy("Escape");
       expect(openDialogs()).toEqual([]);
       expect(doc.activeElement).toBe(fab);
+    });
+  });
+
+  // ワークスペースの画面の中の欄・ペイン・画面の入れ替わりで、フォーカスが body に落ちないこと（D1〜D4）。
+  describe("workspace panels and screens keep keyboard focus when they close or switch", () => {
+    function keyOn(element: Element | null, key: string) {
+      expect(element).toBeTruthy();
+      const event = makeEvent("keydown", { bubbles: true, cancelable: true });
+      Object.defineProperties(event, { key: { value: key }, isComposing: { value: false }, keyCode: { value: key === "Escape" ? 27 : 0 } });
+      return act(async () => { element!.dispatchEvent(event); });
+    }
+
+    async function findHost() {
+      const { PageFindBar } = await import("./page-find-bar");
+      return function FindHost() {
+        const [open, setOpen] = useState(false);
+        return (
+          <div>
+            <header className="notion-topbar">
+              <button type="button" data-page-find-trigger="" onClick={() => setOpen(true)}>Find in page</button>
+              {open && <PageFindBar pageId="page-1" onClose={() => setOpen(false)} />}
+            </header>
+            <div className="page-editor" tabIndex={0}>Body text</div>
+          </div>
+        );
+      };
+    }
+
+    for (const method of ["Escape", "Close", "Back"] as const) {
+      it(`find in page › ${method} returns focus to the Find in page button`, async () => {
+        const FindHost = await findHost();
+        await mount(<FindHost />);
+        const trigger = byText("Find in page")!;
+        await click(trigger);
+        await flush();
+        const input = doc.querySelector<HTMLInputElement>(".page-find-input");
+        expect(doc.activeElement).toBe(input);
+        // linkedom では入力欄で keydown を起こすと React の古い input 代替処理が落ちるので、欄の Esc を受ける検索欄（親）で起こす。
+        if (method === "Escape") await keyOn(doc.querySelector(".page-find-bar"), "Escape");
+        else if (method === "Close") await click(doc.querySelector(".page-find-bar button[aria-label='Close']"));
+        else await act(async () => { triggerUserBack(); });
+        await flush();
+        expect(doc.querySelector(".page-find-bar")).toBeNull();
+        expect(doc.activeElement).toBe(trigger);
+      });
+    }
+
+    it("find in page › Back while editing the page leaves focus in the editor", async () => {
+      const FindHost = await findHost();
+      await mount(<FindHost />);
+      await click(byText("Find in page"));
+      await flush();
+      const editor = doc.querySelector<HTMLElement>(".page-editor")!;
+      editor.focus();
+      await act(async () => { triggerUserBack(); });
+      await flush();
+      expect(doc.querySelector(".page-find-bar")).toBeNull();
+      expect(doc.activeElement).toBe(editor);
+    });
+
+    it("find in page › opened by a click that did not focus the button (Safari) still returns to it", async () => {
+      const FindHost = await findHost();
+      await mount(<FindHost />);
+      const trigger = byText("Find in page")!;
+      await act(async () => { trigger.click(); });
+      await flush();
+      await keyOn(doc.querySelector(".page-find-bar"), "Escape");
+      await flush();
+      expect(doc.activeElement).toBe(trigger);
+    });
+
+    async function splitHost() {
+      const { SplitNotePane } = await import("./split-note-pane");
+      const notes = {
+        activeId: null, openingId: null, pages: [], active: undefined, busy: false, loading: false, error: "", actionError: "", groupError: "",
+        prefetch: () => {}, cancelPrefetch: () => {}, load: async () => {}, dismissActionError: () => {},
+      } as unknown as import("react").ComponentProps<typeof SplitNotePane>["notes"];
+      return function SplitHost() {
+        const [open, setOpen] = useState(true);
+        return (
+          <div>
+            <textarea aria-label="Message" />
+            <button type="button" data-split-view-toggle="" aria-pressed={open} onClick={() => setOpen((value) => !value)}>Split view</button>
+            {open && (
+              <SplitNotePane notes={notes} model="luna" reasoning="medium" onSelectNote={() => {}} onOpenChat={() => {}} onCreateNote={() => {}}
+                onOpenFullView={() => {}} onOpenHistory={() => {}} onMoveNote={() => {}} onExportNote={() => {}} onTrashNote={() => {}}
+                onAskSelectionInChat={() => {}} onClose={() => setOpen(false)} />
+            )}
+          </div>
+        );
+      };
+    }
+
+    it("split view › the pane's × moves focus to the Split view button instead of dropping it", async () => {
+      const SplitHost = await splitHost();
+      await mount(<SplitHost />);
+      const toggle = byText("Split view")!;
+      await click(byLabel("Close split view"));
+      await flush();
+      expect(doc.querySelector(".workspace-split-note")).toBeNull();
+      expect(doc.activeElement).toBe(toggle);
+    });
+
+    it("split view › closing the pane with focus left in the chat does not move it", async () => {
+      const SplitHost = await splitHost();
+      await mount(<SplitHost />);
+      const message = doc.querySelector<HTMLTextAreaElement>("textarea[aria-label='Message']")!;
+      message.focus();
+      // マウスで押してもフォーカスが移らない（Safari）。
+      await act(async () => { byLabel("Close split view")!.click(); });
+      await flush();
+      expect(doc.querySelector(".workspace-split-note")).toBeNull();
+      expect(doc.activeElement).toBe(message);
+    });
+
+    const hubProject = { id: "p1", name: "Launch", pinned: false, description: null, icon: null, color: null, instructions: "", updatedAt: "2026-12-01T00:00:00.000Z" } as unknown as import("@/types/chat").ChatProjectSummary;
+    const otherProject = { ...hubProject, id: "p2", name: "Garden", updatedAt: "2026-11-01T00:00:00.000Z" } as unknown as import("@/types/chat").ChatProjectSummary;
+    const hubCallbacks = {
+      sessions: [], onOpenChat: () => {}, onOpenNote: () => {}, onCreatePage: () => {}, onGeneratePage: () => {}, onImportPptx: () => {}, onProjectSaved: () => {},
+    };
+    const DESCRIPTION_PLACEHOLDER = "What is this project about? (optional)";
+
+    async function describeHost() {
+      const { ProjectHub } = await import("./project-hub");
+      return function DescribeHost() {
+        const [project, setProject] = useState(hubProject);
+        return (
+          <ProjectHub project={project} {...hubCallbacks} onDeleteProject={async () => true} onOpenOverview={() => {}}
+            onUpdateProject={async (_id, patch) => {
+              const saved = { ...project, ...patch, description: patch.description ?? "Ship the launch" } as typeof project;
+              setProject(saved);
+              return saved;
+            }} />
+        );
+      };
+    }
+
+    it("project hub › Add a description… starts in the description field and Cancel returns to it", async () => {
+      const DescribeHost = await describeHost();
+      await mount(<DescribeHost />);
+      const addDescription = byText("Add a description…")!;
+      await click(addDescription);
+      await flush();
+      expect(topDialog()).not.toBeNull();
+      expect((doc.activeElement as HTMLInputElement | null)?.getAttribute("placeholder")).toBe(DESCRIPTION_PLACEHOLDER);
+      await click(byText("Cancel", topDialog()!));
+      await flush();
+      expect(openDialogs()).toEqual([]);
+      expect(doc.activeElement).toBe(addDescription);
+    });
+
+    it("project hub › saving a description moves focus to the … button (the Add a description… button is gone)", async () => {
+      const DescribeHost = await describeHost();
+      await mount(<DescribeHost />);
+      await click(byText("Add a description…"));
+      await flush();
+      const form = topDialog()!.querySelector("form")!;
+      await act(async () => { form.dispatchEvent(makeEvent("submit", { bubbles: true, cancelable: true })); });
+      await flush();
+      expect(openDialogs()).toEqual([]);
+      expect(byText("Add a description…")).toBeNull();
+      expect(doc.querySelector(".project-hub-desc")?.textContent).toBe("Ship the launch");
+      expect(doc.activeElement).toBe(byLabel("Actions for project Launch"));
+    });
+
+    it("project hub › Edit project still starts in the name field, not the description", async () => {
+      const DescribeHost = await describeHost();
+      await mount(<DescribeHost />);
+      await click(byLabel("Actions for project Launch"));
+      await click(Array.from(doc.querySelectorAll<HTMLButtonElement>('.project-hub-popover [role="menuitem"]')).find((button) => button.textContent?.includes("Edit project")));
+      await flush();
+      expect(topDialog()).not.toBeNull();
+      expect((doc.activeElement as HTMLInputElement | null)?.getAttribute?.("placeholder")).not.toBe(DESCRIPTION_PLACEHOLDER);
+    });
+
+    async function deleteHost({ others, switchWhileDeleting, deleted = true }: { others: boolean; switchWhileDeleting: boolean; deleted?: boolean }) {
+      const { ProjectHub } = await import("./project-hub");
+      const { ProjectsOverview } = await import("./projects-overview");
+      return function DeleteHost() {
+        const [surface, setSurface] = useState<"hub" | "overview">("hub");
+        if (surface === "overview") {
+          return <ProjectsOverview projects={others ? [otherProject] : []} sessions={[]} onOpenProject={() => {}} onQuickChatInProject={() => {}} onCreateProject={async () => null} />;
+        }
+        return (
+          <div>
+            <ProjectHub project={hubProject} {...hubCallbacks} onUpdateProject={async () => null}
+              // 開いているプロジェクトが消えると、消えた時点で一覧へ切り替わる（page.tsx の onProjectDeleted）。
+              onDeleteProject={async () => { if (deleted && switchWhileDeleting) setSurface("overview"); return deleted; }}
+              onOpenOverview={() => setSurface("overview")} />
+            <button type="button" onClick={() => setSurface("overview")}>All projects</button>
+          </div>
+        );
+      };
+    }
+
+    async function deleteFromHubWithKeyboard() {
+      await click(byLabel("Actions for project Launch"));
+      await click(Array.from(doc.querySelectorAll<HTMLButtonElement>('.project-hub-popover [role="menuitem"]')).find((button) => button.textContent?.includes("Delete project")));
+      await flush();
+      await click(topDialog()!.querySelector(".notes-delete"));
+      await flush();
+    }
+
+    for (const switchWhileDeleting of [false, true]) {
+      const when = switchWhileDeleting ? "while the delete is still finishing" : "after the delete";
+      it(`deleting the open project › the overview (shown ${when}) focuses the first remaining project`, async () => {
+        const DeleteHost = await deleteHost({ others: true, switchWhileDeleting });
+        await mount(<DeleteHost />);
+        await deleteFromHubWithKeyboard();
+        expect(openDialogs()).toEqual([]);
+        const card = doc.querySelector<HTMLElement>(".project-overview-card");
+        expect(card).not.toBeNull();
+        expect(doc.activeElement).toBe(card);
+      });
+    }
+
+    it("deleting the last project › the overview focuses New project, never the search field", async () => {
+      const DeleteHost = await deleteHost({ others: false, switchWhileDeleting: false });
+      await mount(<DeleteHost />);
+      await deleteFromHubWithKeyboard();
+      expect(doc.activeElement).toBe(doc.querySelector(".projects-new-btn"));
+    });
+
+    it("opening the overview any other way, or after a failed delete, leaves focus alone", async () => {
+      const DeleteHost = await deleteHost({ others: true, switchWhileDeleting: false, deleted: false });
+      await mount(<DeleteHost />);
+      await deleteFromHubWithKeyboard();
+      // 消せなかった：画面はそのまま。
+      expect(doc.querySelector(".project-hub")).not.toBeNull();
+      await closeBy("Escape");
+      // 一覧はふつうに開いた（ボタンを押したまま。Safari ではボタンにフォーカスが移らない）。
+      await act(async () => { byText("All projects")!.click(); });
+      await flush();
+      expect(doc.querySelector(".projects-overview")).not.toBeNull();
+      expect(doc.activeElement).toBe(doc.body);
     });
   });
 });
