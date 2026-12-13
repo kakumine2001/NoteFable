@@ -128,7 +128,7 @@ function subscribeOnline(onChange: () => void) {
 // 読み込み中の表示で使う、いまオフラインか（サーバー描画とオンラインは false）。
 // オフラインの間はチャンクのやり直しが接続を待つ（chunk-retry.ts）ので、読み込み中のまま止まって見える。
 // その間は「読み込み中」の代わりに接続の案内を出し、つながればそのまま読み込み中に戻って本体が開く（再読み込みは要らない）。
-function useOffline() {
+export function useOffline() {
   return useSyncExternalStore(subscribeOnline, () => navigator.onLine === false, () => false);
 }
 

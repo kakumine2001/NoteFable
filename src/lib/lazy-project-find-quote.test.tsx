@@ -405,6 +405,35 @@ describe("project views, find bars and the quote button load on demand", () => {
       await mounted.unmount();
     });
 
+    it("cold hub while offline: the connection hint instead of the endless loading mark, then the hub once back online", async () => {
+      const d = deferred<Record<string, unknown>>();
+      vi.doMock("@/components/project-views", () => d.promise);
+      await import("@/lib/lazy-dialogs");
+      const { LAZY_UI_INDICATOR_DELAY_MS } = await import("@/lib/lazy-ui");
+      const { LazyProjectHub } = await import("@/components/lazy-project-views");
+      online = false;
+      const mounted = await mount(<LazyProjectHub key="p1" {...hubProps()} />);
+      await act(async () => { vi.advanceTimersByTime(LAZY_UI_INDICATOR_DELAY_MS); });
+      const fallback = () => mounted.container.querySelector(".project-hub")!;
+      expect(fallback().getAttribute("aria-busy")).toBeNull();
+      expect(fallback().querySelector(".project-hub-title")?.textContent).toBe("Thesis");
+      expect(fallback().querySelector('.project-hub-empty[role="status"]')?.textContent).toBe("Check your connection and try again.");
+      expect(fallback().querySelector(".animate-spin")).toBeNull();
+      expect(fallback().querySelector("button")).toBeNull();
+
+      online = true;
+      await act(async () => { win.dispatchEvent(makeEvent("online")); });
+      expect(fallback().getAttribute("aria-busy")).toBe("true");
+      expect(fallback().querySelector('.project-hub-empty[role="status"]')?.textContent).toBe("Loading…");
+      await act(async () => {
+        d.resolve(fakeViews());
+        await d.promise;
+      });
+      expect(mounted.container.querySelector('[data-body="hub"]')).not.toBeNull();
+      expect(reloadMock).not.toHaveBeenCalled();
+      await mounted.unmount();
+    });
+
     it("cold overview: the overview's heading and loading mark, then the overview", async () => {
       const d = deferred<Record<string, unknown>>();
       vi.doMock("@/components/project-views", () => d.promise);
