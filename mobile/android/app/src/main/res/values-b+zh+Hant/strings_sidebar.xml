@@ -73,7 +73,6 @@
     <string name="sb_search_projects">搜尋專案…</string>
     <string name="sb_chats_and_knowledge">%1$d 個聊天 · %2$d 項資料</string>
     <string name="sb_no_matching_projects">沒有匹配的專案。</string>
-    <string name="sb_projects_empty">建立專案以整理聊天、長期指令和參考檔案。</string>
     <string name="sb_ask_in_project">在“%1$s”中提問…</string>
     <string name="sb_upload_file">上傳檔案</string>
     <string name="sb_uploading">正在上傳…</string>

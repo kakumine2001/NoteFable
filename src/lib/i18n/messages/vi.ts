@@ -1438,7 +1438,6 @@ export const vi: Record<string, string> = {
   "Search projects…": "Tìm dự án…",
   "{chats} chats · {knowledge} knowledge": "{chats} trò chuyện · {knowledge} tài liệu",
   "No matching projects.": "Không có dự án phù hợp.",
-  "Create a project to organize chats, instructions, and files.": "Tạo dự án để sắp xếp cuộc trò chuyện, hướng dẫn và tệp.",
   "Open project": "Mở dự án",
   "Uploaded files": "Tệp đã tải lên",
   "Pages in this project": "Trang trong dự án này",

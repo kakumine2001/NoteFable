@@ -54,6 +54,11 @@ final class FixtureTransport: HTTPTransport, @unchecked Sendable {
         lock.withLock { seen }
     }
 
+    /// 截图批次里临时把项目列表变空（`projects-overview-empty`），之后的场景再还原。
+    func setProjectsHidden(_ hidden: Bool) {
+        lock.withLock { catalog.projectsHidden = hidden }
+    }
+
     func send(_ request: HTTPRequest) async throws -> (Data, HTTPURLResponse) {
         let reply = try await answer(request)
         return (reply.body, Self.head(request, reply))

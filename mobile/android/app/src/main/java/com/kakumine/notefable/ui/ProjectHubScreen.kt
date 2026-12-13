@@ -678,7 +678,7 @@ internal fun ProjectHubBody(
 internal fun ProjectsOverviewBody(
     projects: List<ChatProjectSummary>,
     sessions: List<SessionSummary>,
-    sidebar: SidebarViewModel,
+    createProject: suspend (name: String, description: String?, icon: String, color: String) -> Pair<ChatProjectSummary?, SidebarError?>,
     onOpenProject: (String) -> Unit,
     onQuickChatInProject: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -829,7 +829,7 @@ internal fun ProjectsOverviewBody(
         ProjectEditorDialog(
             onClose = { creating = false },
             onSave = { name, desc, iconKey, colorKey ->
-                val (created, err) = sidebar.createProject(name, desc, iconKey, colorKey)
+                val (created, err) = createProject(name, desc, iconKey, colorKey)
                 if (created != null) onOpenProject(created.id)
                 err
             },

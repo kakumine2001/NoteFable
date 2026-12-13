@@ -1438,7 +1438,6 @@ export const hi: Record<string, string> = {
   "Search projects…": "प्रोजेक्ट खोजें…",
   "{chats} chats · {knowledge} knowledge": "{chats} चैट · {knowledge} स्रोत",
   "No matching projects.": "कोई मिलता-जुलता प्रोजेक्ट नहीं मिला।",
-  "Create a project to organize chats, instructions, and files.": "चैट, निर्देश और फ़ाइलों को व्यवस्थित करने के लिए एक प्रोजेक्ट बनाएँ।",
   "Open project": "प्रोजेक्ट खोलें",
   "Uploaded files": "अपलोड की गई फ़ाइलें",
   "Pages in this project": "इस प्रोजेक्ट के पेज",

@@ -103,6 +103,8 @@ struct FixtureCatalog: Sendable {
     }
 
     private var projectChatSent = false
+    /// `projects-overview-empty` 场景期间项目列表回答为空（FixtureTransport.setProjectsHidden）。
+    var projectsHidden = false
 
     mutating func reply(to request: HTTPRequest) -> FixtureTransport.Reply? {
         guard request.url.host?.lowercased() == FixtureMode.host,
@@ -168,7 +170,7 @@ struct FixtureCatalog: Sendable {
             return jsonReply(["ok": true])
 
         case ("GET", "/api/chat-projects"):
-            return jsonReply(projectsPayload())
+            return jsonReply(projectsHidden ? ["projects": .array([])] : projectsPayload())
 
         case ("POST", "/api/chat-projects"):
             let req = JSONValue.parse(bodyData(request.body))

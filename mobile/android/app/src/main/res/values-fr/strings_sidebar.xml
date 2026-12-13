@@ -72,7 +72,6 @@
     <string name="sb_search_projects">Rechercher des projets…</string>
     <string name="sb_chats_and_knowledge">%1$d discussions · %2$d ressources</string>
     <string name="sb_no_matching_projects">Aucun projet correspondant.</string>
-    <string name="sb_projects_empty">Créez un projet pour organiser vos discussions, instructions et fichiers.</string>
     <string name="sb_ask_in_project">Demander dans « %1$s »…</string>
     <string name="sb_upload_file">Importer un fichier</string>
     <string name="sb_uploading">Importation…</string>

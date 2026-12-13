@@ -410,7 +410,6 @@ export const zhHant: Record<string, string> = {
   "Create": "建立",
   "Create a note with AI…": "用 AI 建立筆記…",
   "Create a page from this chat": "把這段聊天整理成筆記",
-  "Create a project to organize chats, instructions, and files.": "建立專案以整理聊天、長期指令和參考檔案。",
   "Create a whiteboard with AI…": "用 AI 建立白板…",
   "Create an image": "生成圖片",
   "Create and move": "建立並移入",

@@ -662,7 +662,6 @@
 "sb_search_projects" = "البحث في المشاريع…";
 "sb_chats_and_knowledge" = "%1$d محادثات · %2$d مصادر";
 "sb_no_matching_projects" = "لا توجد مشاريع مطابقة.";
-"sb_projects_empty" = "أنشئ مشروعاً لتنظيم المحادثات والتعليمات والملفات.";
 "sb_ask_in_project" = "اسأل في «%1$s»…";
 "sb_upload_file" = "رفع ملف";
 "sb_uploading" = "جارٍ الرفع…";

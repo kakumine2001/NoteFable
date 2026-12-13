@@ -1438,7 +1438,6 @@ export const tr: Record<string, string> = {
   "Search projects…": "Projelerde ara…",
   "{chats} chats · {knowledge} knowledge": "{chats} sohbet · {knowledge} kaynak",
   "No matching projects.": "Eşleşen proje yok.",
-  "Create a project to organize chats, instructions, and files.": "Sohbetleri, talimatları ve dosyaları düzenlemek için bir proje oluşturun.",
   "Open project": "Projeyi aç",
   "Uploaded files": "Yüklenen dosyalar",
   "Pages in this project": "Bu projedeki sayfalar",

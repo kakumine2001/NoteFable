@@ -1438,7 +1438,6 @@ export const th: Record<string, string> = {
   "Search projects…": "ค้นหาโปรเจกต์…",
   "{chats} chats · {knowledge} knowledge": "{chats} แชท · {knowledge} คลังข้อมูล",
   "No matching projects.": "ไม่พบโปรเจกต์ที่ตรงกัน",
-  "Create a project to organize chats, instructions, and files.": "สร้างโปรเจกต์เพื่อจัดระเบียบแชท คำสั่ง และไฟล์",
   "Open project": "เปิดโปรเจกต์",
   "Uploaded files": "ไฟล์ที่อัปโหลด",
   "Pages in this project": "หน้าในโปรเจกต์นี้",

@@ -72,7 +72,6 @@
     <string name="sb_search_projects">프로젝트 검색…</string>
     <string name="sb_chats_and_knowledge">채팅 %1$d개 · 자료 %2$d개</string>
     <string name="sb_no_matching_projects">일치하는 프로젝트가 없습니다.</string>
-    <string name="sb_projects_empty">프로젝트를 만들어 채팅, 지침, 파일을 정리하세요.</string>
     <string name="sb_ask_in_project">“%1$s”에서 질문하기…</string>
     <string name="sb_upload_file">파일 업로드</string>
     <string name="sb_uploading">업로드 중…</string>

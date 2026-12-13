@@ -1438,7 +1438,6 @@ export const ar: Record<string, string> = {
   "Search projects…": "البحث في المشاريع…",
   "{chats} chats · {knowledge} knowledge": "{chats} محادثات · {knowledge} مصادر",
   "No matching projects.": "لا توجد مشاريع مطابقة.",
-  "Create a project to organize chats, instructions, and files.": "أنشئ مشروعاً لتنظيم المحادثات والتعليمات والملفات.",
   "Open project": "فتح المشروع",
   "Uploaded files": "الملفات المرفوعة",
   "Pages in this project": "صفحات هذا المشروع",

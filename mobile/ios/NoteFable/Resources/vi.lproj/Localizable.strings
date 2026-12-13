@@ -662,7 +662,6 @@
 "sb_search_projects" = "Tìm dự án…";
 "sb_chats_and_knowledge" = "%1$d trò chuyện · %2$d tài liệu";
 "sb_no_matching_projects" = "Không có dự án phù hợp.";
-"sb_projects_empty" = "Tạo dự án để sắp xếp cuộc trò chuyện, hướng dẫn và tệp.";
 "sb_ask_in_project" = "Hỏi trong “%1$s”…";
 "sb_upload_file" = "Tải tệp lên";
 "sb_uploading" = "Đang tải lên…";

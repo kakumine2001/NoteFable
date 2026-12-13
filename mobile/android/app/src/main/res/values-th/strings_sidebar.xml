@@ -72,7 +72,6 @@
     <string name="sb_search_projects">ค้นหาโปรเจกต์…</string>
     <string name="sb_chats_and_knowledge">%1$d แชท · %2$d คลังข้อมูล</string>
     <string name="sb_no_matching_projects">ไม่พบโปรเจกต์ที่ตรงกัน</string>
-    <string name="sb_projects_empty">สร้างโปรเจกต์เพื่อจัดระเบียบแชท คำสั่ง และไฟล์</string>
     <string name="sb_ask_in_project">ถามใน “%1$s”…</string>
     <string name="sb_upload_file">อัปโหลดไฟล์</string>
     <string name="sb_uploading">กำลังอัปโหลด…</string>

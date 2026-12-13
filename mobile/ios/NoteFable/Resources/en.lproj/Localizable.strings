@@ -662,7 +662,6 @@
 "sb_search_projects" = "Search projects…";
 "sb_chats_and_knowledge" = "%1$d chats · %2$d knowledge";
 "sb_no_matching_projects" = "No matching projects.";
-"sb_projects_empty" = "Create a project to organize chats, instructions, and files.";
 "sb_ask_in_project" = "Ask in “%1$s”…";
 "sb_upload_file" = "Upload file";
 "sb_uploading" = "Uploading…";

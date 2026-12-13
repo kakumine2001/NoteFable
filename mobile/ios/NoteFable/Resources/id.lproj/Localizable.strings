@@ -662,7 +662,6 @@
 "sb_search_projects" = "Cari proyek…";
 "sb_chats_and_knowledge" = "%1$d chat · %2$d referensi";
 "sb_no_matching_projects" = "Tidak ada proyek yang cocok.";
-"sb_projects_empty" = "Buat proyek untuk mengatur chat, instruksi, dan file.";
 "sb_ask_in_project" = "Tanya di “%1$s”…";
 "sb_upload_file" = "Unggah file";
 "sb_uploading" = "Mengunggah…";

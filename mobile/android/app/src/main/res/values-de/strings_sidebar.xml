@@ -72,7 +72,6 @@
     <string name="sb_search_projects">Projekte durchsuchen…</string>
     <string name="sb_chats_and_knowledge">%1$d Chats · %2$d Quellen</string>
     <string name="sb_no_matching_projects">Keine passenden Projekte.</string>
-    <string name="sb_projects_empty">Erstelle ein Projekt, um Chats, Anweisungen und Dateien zu ordnen.</string>
     <string name="sb_ask_in_project">In „%1$s“ fragen…</string>
     <string name="sb_upload_file">Datei hochladen</string>
     <string name="sb_uploading">Wird hochgeladen…</string>

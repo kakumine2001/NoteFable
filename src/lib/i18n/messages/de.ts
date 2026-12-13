@@ -1438,7 +1438,6 @@ export const de: Record<string, string> = {
   "Search projects…": "Projekte durchsuchen…",
   "{chats} chats · {knowledge} knowledge": "{chats} Chats · {knowledge} Quellen",
   "No matching projects.": "Keine passenden Projekte.",
-  "Create a project to organize chats, instructions, and files.": "Erstelle ein Projekt, um Chats, Anweisungen und Dateien zu ordnen.",
   "Open project": "Projekt öffnen",
   "Uploaded files": "Hochgeladene Dateien",
   "Pages in this project": "Seiten in diesem Projekt",

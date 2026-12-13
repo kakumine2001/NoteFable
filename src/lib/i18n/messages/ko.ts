@@ -1438,7 +1438,6 @@ export const ko: Record<string, string> = {
   "Search projects…": "프로젝트 검색…",
   "{chats} chats · {knowledge} knowledge": "채팅 {chats}개 · 자료 {knowledge}개",
   "No matching projects.": "일치하는 프로젝트가 없습니다.",
-  "Create a project to organize chats, instructions, and files.": "프로젝트를 만들어 채팅, 지침, 파일을 정리하세요.",
   "Open project": "프로젝트 열기",
   "Uploaded files": "업로드한 파일",
   "Pages in this project": "이 프로젝트의 페이지",

@@ -662,7 +662,6 @@
 "sb_search_projects" = "Cerca progetti…";
 "sb_chats_and_knowledge" = "%1$d chat · %2$d fonti";
 "sb_no_matching_projects" = "Nessun progetto corrispondente.";
-"sb_projects_empty" = "Crea un progetto per organizzare chat, istruzioni e file.";
 "sb_ask_in_project" = "Chiedi in “%1$s”…";
 "sb_upload_file" = "Carica file";
 "sb_uploading" = "Caricamento…";

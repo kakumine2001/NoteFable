@@ -662,7 +662,6 @@
 "sb_search_projects" = "प्रोजेक्ट खोजें…";
 "sb_chats_and_knowledge" = "%1$d चैट · %2$d स्रोत";
 "sb_no_matching_projects" = "कोई मिलता-जुलता प्रोजेक्ट नहीं मिला।";
-"sb_projects_empty" = "चैट, निर्देश और फ़ाइलों को व्यवस्थित करने के लिए एक प्रोजेक्ट बनाएँ।";
 "sb_ask_in_project" = "“%1$s” में पूछें…";
 "sb_upload_file" = "फ़ाइल अपलोड करें";
 "sb_uploading" = "अपलोड हो रहा है…";

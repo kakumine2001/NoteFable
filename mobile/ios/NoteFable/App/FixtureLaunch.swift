@@ -30,6 +30,8 @@ final class FixtureLaunch {
     private let samplePdfSize = 131_072
     private var sampleCsvURL: URL?
     private let sampleCsvSize = 43_008
+    /// 离线传输层：`projects-overview-empty` 场景临时把项目列表变空。
+    private var transport: FixtureTransport?
 
     var scene: ScreenshotScene { scenes[0] }
 
@@ -158,6 +160,7 @@ final class FixtureLaunch {
         let transport = FixtureTransport(catalog: catalog) { miss in
             Self.writeStderr("NF_FIXTURE_MISS \(miss)\n")
         }
+        self.transport = transport
 
         let bundleConfig = AppConfig()
         let config = AppConfig(
@@ -330,8 +333,18 @@ final class FixtureLaunch {
         let targetUsesNotes = target == .workspace || target == .workspaceDrawer || target == .workspaceScrolled || target == .storeWorkspace
             || Self.editorScenes.contains(target)
         let targetUsesSearch = (target == .search || target == .searchScrolled)
-        if app.sidebar.state.surface != nil && target != .projectsOverview && target != .projectHub && target != .projectKnowledge {
+        if app.sidebar.state.surface != nil && target != .projectsOverview && target != .projectsOverviewEmpty
+            && target != .projectHub && target != .projectKnowledge
+        {
             app.sidebar.closeProjectSurface()
+        }
+        if previous == .projectsOverviewEmpty {
+            // 空项目只给这一个场景：还原项目列表，后面的抽屉、项目主页等照常有项目。
+            transport?.setProjectsHidden(false)
+            app.sidebar.refreshProjects()
+            _ = await poll(until: Date().addingTimeInterval(5)) {
+                !app.sidebar.state.projectsLoading && !app.sidebar.state.projects.isEmpty
+            }
         }
         if !targetUsesNotes && !targetUsesSearch && router.selectedTab != .chat {
             router.selectTab(.chat)
@@ -565,6 +578,18 @@ final class FixtureLaunch {
                 router.selectedTab == .chat
                     && app.sidebar.state.surface == .overview
                     && !app.sidebar.state.projects.isEmpty
+            }
+
+        case .projectsOverviewEmpty:
+            transport?.setProjectsHidden(true)
+            app.sidebar.refreshProjects()
+            router.openProjectsOverview()
+            return await poll(until: deadline) {
+                router.selectedTab == .chat
+                    && app.sidebar.state.surface == .overview
+                    && app.sidebar.state.projectsLoaded
+                    && !app.sidebar.state.projectsLoading
+                    && app.sidebar.state.projects.isEmpty
             }
 
         case .projectHub, .projectKnowledge:

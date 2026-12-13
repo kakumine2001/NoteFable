@@ -72,7 +72,6 @@
     <string name="sb_search_projects">البحث في المشاريع…</string>
     <string name="sb_chats_and_knowledge">%1$d محادثات · %2$d مصادر</string>
     <string name="sb_no_matching_projects">لا توجد مشاريع مطابقة.</string>
-    <string name="sb_projects_empty">أنشئ مشروعاً لتنظيم المحادثات والتعليمات والملفات.</string>
     <string name="sb_ask_in_project">اسأل في «%1$s»…</string>
     <string name="sb_upload_file">رفع ملف</string>
     <string name="sb_uploading">جارٍ الرفع…</string>

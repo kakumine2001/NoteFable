@@ -866,7 +866,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                         ProjectsOverviewBody(
                             projects = side.projects,
                             sessions = state.sessions,
-                            sidebar = sidebarViewModel,
+                            createProject = { name, description, icon, color -> sidebarViewModel.createProject(name, description, icon, color) },
                             onOpenProject = { projectId ->
                                 viewModel.newChat()
                                 sidebarViewModel.openProjectHub(projectId)

@@ -1438,7 +1438,6 @@ export const ptBR: Record<string, string> = {
   "Search projects…": "Pesquisar projetos…",
   "{chats} chats · {knowledge} knowledge": "{chats} chats · {knowledge} itens de conhecimento",
   "No matching projects.": "Nenhum projeto correspondente.",
-  "Create a project to organize chats, instructions, and files.": "Crie um projeto para organizar chats, instruções e arquivos.",
   "Open project": "Abrir projeto",
   "Uploaded files": "Arquivos enviados",
   "Pages in this project": "Páginas neste projeto",

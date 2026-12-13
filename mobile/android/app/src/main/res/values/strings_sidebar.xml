@@ -72,7 +72,6 @@
     <string name="sb_search_projects">Search projects…</string>
     <string name="sb_chats_and_knowledge">%1$d chats · %2$d knowledge</string>
     <string name="sb_no_matching_projects">No matching projects.</string>
-    <string name="sb_projects_empty">Create a project to organize chats, instructions, and files.</string>
     <string name="sb_ask_in_project">Ask in “%1$s”…</string>
     <string name="sb_upload_file">Upload file</string>
     <string name="sb_uploading">Uploading…</string>

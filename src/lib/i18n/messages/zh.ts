@@ -1447,7 +1447,6 @@ export const zh: Record<string, string> = {
   "Search projects…": "搜索项目…",
   "{chats} chats · {knowledge} knowledge": "{chats} 个聊天 · {knowledge} 项资料",
   "No matching projects.": "没有匹配的项目。",
-  "Create a project to organize chats, instructions, and files.": "创建项目以整理聊天、长期指令和参考文件。",
   "Open project": "打开项目",
   "Uploaded files": "已上传文件",
   "Pages in this project": "此项目中的页面",

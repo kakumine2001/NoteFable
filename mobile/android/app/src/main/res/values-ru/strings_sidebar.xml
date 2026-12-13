@@ -72,7 +72,6 @@
     <string name="sb_search_projects">Поиск проектов…</string>
     <string name="sb_chats_and_knowledge">Чатов: %1$d · Материалов: %2$d</string>
     <string name="sb_no_matching_projects">Подходящих проектов нет.</string>
-    <string name="sb_projects_empty">Создайте проект, чтобы упорядочить чаты, инструкции и файлы.</string>
     <string name="sb_ask_in_project">Спросить в «%1$s»…</string>
     <string name="sb_upload_file">Загрузить файл</string>
     <string name="sb_uploading">Загрузка…</string>

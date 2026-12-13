@@ -662,7 +662,6 @@
 "sb_search_projects" = "Rechercher des projets…";
 "sb_chats_and_knowledge" = "%1$d discussions · %2$d ressources";
 "sb_no_matching_projects" = "Aucun projet correspondant.";
-"sb_projects_empty" = "Créez un projet pour organiser vos discussions, instructions et fichiers.";
 "sb_ask_in_project" = "Demander dans « %1$s »…";
 "sb_upload_file" = "Importer un fichier";
 "sb_uploading" = "Importation…";

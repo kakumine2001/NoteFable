@@ -1438,7 +1438,6 @@ export const ru: Record<string, string> = {
   "Search projects…": "Поиск проектов…",
   "{chats} chats · {knowledge} knowledge": "Чатов: {chats} · Материалов: {knowledge}",
   "No matching projects.": "Подходящих проектов нет.",
-  "Create a project to organize chats, instructions, and files.": "Создайте проект, чтобы упорядочить чаты, инструкции и файлы.",
   "Open project": "Открыть проект",
   "Uploaded files": "Загруженные файлы",
   "Pages in this project": "Страницы в этом проекте",

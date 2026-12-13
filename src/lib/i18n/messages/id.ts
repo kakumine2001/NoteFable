@@ -1438,7 +1438,6 @@ export const id: Record<string, string> = {
   "Search projects…": "Cari proyek…",
   "{chats} chats · {knowledge} knowledge": "{chats} chat · {knowledge} referensi",
   "No matching projects.": "Tidak ada proyek yang cocok.",
-  "Create a project to organize chats, instructions, and files.": "Buat proyek untuk mengatur chat, instruksi, dan file.",
   "Open project": "Buka proyek",
   "Uploaded files": "File yang diunggah",
   "Pages in this project": "Halaman di proyek ini",
