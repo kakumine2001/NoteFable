@@ -678,6 +678,8 @@ export default function Home() {
     uploads.dispose();
     uploads.activate();
     setUploadsEpoch((current) => current + 1);
+    // 入力欄に付けたページも前の身元のもの：題名を残さず、新しい身元へ送らない（入力した文は残す）。
+    setAttachedPages([]);
     sessionMessagesRef.current = pruneCachedMessagesOnIdentityChange(sessionMessagesRef.current, {
       activeSessionKey: activeMessagesKey(),
       isBusy: (key) => Boolean(
@@ -1680,6 +1682,8 @@ export default function Home() {
     const submittedQuote = submittedInputValue.trim() ? quoteRef.current : null;
     const userContent = composeQuotedMessage(submittedQuote, submittedInputValue);
     const submittedPages = attachedPages;
+    // 送っている間に別タブで身元が変わったら、送れなかったページを入力欄へ戻さない（前の身元のページの引用）。
+    const submittedIdentityRev = getIdentityRevision();
     let requestSessionId = activeSessionIdRef.current;
     let requestSessionKey = getMessagesKey(requestSessionId, draftKeysRef.current.current);
     const initialRequestSessionKey = requestSessionKey;
@@ -2109,7 +2113,7 @@ export default function Home() {
         uploads.release(submittedIdList);
         if (submittedFiles.length) setFiles((current) => [...submittedFiles, ...current.filter((item) => !submittedFiles.some((sent) => sent.id === item.id))]);
         // 合わせて上限を超えても切り捨てない（送る前に知らせて、利用者に外してもらう）。
-        if (submittedPages.length) setAttachedPages((current) => [...submittedPages, ...current.filter((item) => !submittedPages.some((sent) => sent.id === item.id))]);
+        if (submittedPages.length && submittedIdentityRev === getIdentityRevision()) setAttachedPages((current) => [...submittedPages, ...current.filter((item) => !submittedPages.some((sent) => sent.id === item.id))]);
         if (activeSplitSelection && !hadNewerQuote) {
           setSplitSelection((current) => current ?? activeSplitSelection);
         }
