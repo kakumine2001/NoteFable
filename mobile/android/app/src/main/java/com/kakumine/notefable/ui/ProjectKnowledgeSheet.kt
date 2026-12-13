@@ -10,6 +10,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,6 +43,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -76,6 +79,7 @@ internal val PROJECT_FILE_MIME_TYPES = arrayOf(
     "image/gif",
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ProjectKnowledgeSheet(
     project: ChatProjectSummary,
@@ -162,18 +166,24 @@ internal fun ProjectKnowledgeSheet(
         ) {
             Row(
                 Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, top = 16.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
                             stringResource(R.string.sb_add_from_workspace),
                             color = Sm.Ink,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
+                            style = TextStyle(
+                                fontSize = 17.sp,
+                                lineHeight = 22.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                lineBreak = LineBreak.Heading,
+                            ),
                         )
                         val countBg = if (full) (if (Sm.isDark) Color(0x29FBBF24) else Color(0x24D97706)) else Sm.Hover
                         val countFg = if (full) (if (Sm.isDark) Color(0xFFFBBF24) else Color(0xFFB45309)) else Sm.Muted
@@ -184,7 +194,14 @@ internal fun ProjectKnowledgeSheet(
                                 .padding(horizontal = 8.dp, vertical = 2.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text("${selectedNotes.size}/$MAX_PROJECT_NOTES", color = countFg, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "${selectedNotes.size}/$MAX_PROJECT_NOTES",
+                                color = countFg,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     }
                     Text(
