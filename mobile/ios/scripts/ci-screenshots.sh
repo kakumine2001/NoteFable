@@ -9,6 +9,12 @@
 #                        the first web view blank for the whole app process)
 #      NF_BATTERY_STATE  status bar battery state (default charged; discharging shows a plain full battery)
 #      NF_READY_TIMEOUT  seconds to wait for each scene's READY line (default 90)
+#      NF_SAMPLE_AFTER   seconds a scene may go without READY before the app's process is sampled once with `sample`
+#                        (its main-thread stack lands in logs/ and the job log; default 20, 0 turns it off)
+#      NF_CAPTURE_DEADLINE  epoch seconds by which capturing must stop (CI: leaves the job time to upload what it has);
+#                        scenes and variants left after it fail as skipped instead of running into the job timeout
+# Diagnostics the app writes (NF_FIXTURE_TIMING / METRIC / PROGRESS / STALL) are echoed as ::notice:: lines while each
+# scene runs, prefixed with the device family, iOS major and variant.
 # Every READY line must report the chrome path the app took (glass=native on iOS 26+, material below, solid for rt).
 # Written for macOS /bin/bash (bash 3.2): no mapfile, no associative arrays, no ${var,,}, no sort -V.
 set -euo pipefail
@@ -198,15 +204,106 @@ set_variant_environment() {
   xcrun simctl spawn "$udid" defaults write com.apple.Accessibility EnhancedBackgroundContrastEnabled -int "$rt" >/dev/null
 }
 
+# Seconds left before NF_CAPTURE_DEADLINE (a large number when there is none).
+capture_seconds_left() {
+  if [[ -z "${NF_CAPTURE_DEADLINE:-}" ]]; then
+    echo 999999
+    return 0
+  fi
+  echo $(( NF_CAPTURE_DEADLINE - $(date +%s) ))
+}
+
+# Echo the app's diagnostic lines added to <log> since the last call (DIAG_SEEN lines already shown) as notices,
+# prefixed with <label>. AttributeGraph cycle warnings are counted rather than echoed one by one.
+DIAG_SEEN=0
+flush_diagnostics() {
+  local log=$1 label=$2 total cycles
+  total=$(wc -l <"$log" 2>/dev/null | tr -d ' ' || echo 0)
+  [[ -n "$total" ]] || total=0
+  if (( total <= DIAG_SEEN )); then return 0; fi
+  awk -v from="$DIAG_SEEN" -v to="$total" 'NR > from && NR <= to' "$log" \
+    | grep -E '^NF_FIXTURE_(TIMING|METRIC|PROGRESS|STALL) ' \
+    | while IFS= read -r line; do echo "::notice::${label} ${line}"; done || true
+  cycles=$(awk -v from="$DIAG_SEEN" -v to="$total" 'NR > from && NR <= to' "$log" | grep -c 'AttributeGraph: cycle detected' || true)
+  if [[ -n "$cycles" && "$cycles" -gt 0 ]]; then
+    echo "::notice::${label} ${cycles} 'AttributeGraph: cycle detected' lines"
+  fi
+  DIAG_SEEN=$total
+}
+
+# One `sample` of the app while a scene is stuck: the whole report goes to logs/, the main thread's heaviest path and
+# the top of the per-function counts to the job log. Simulator apps are host processes; sudo only if plain sample fails.
+sample_app() {
+  local pid=$1 file=$2 label=$3
+  [[ -n "$pid" ]] || return 0
+  if ! sample "$pid" 3 -mayDie -file "$file" >/dev/null 2>&1; then
+    sudo -n sample "$pid" 3 -mayDie -file "$file" >/dev/null 2>&1 || {
+      echo "::warning::${label}: could not sample pid ${pid}"
+      return 0
+    }
+  fi
+  echo "::group::${label}: main thread while waiting for READY (sample of pid ${pid}, full report in $(basename "$file"))"
+  python3 - "$file" <<'PY' || true
+import re, sys
+
+lines = open(sys.argv[1], encoding='utf-8', errors='replace').read().splitlines()
+header = re.compile(r'^\s+(\d+) Thread_\S+')
+entry = re.compile(r'^(\s*[+!:| ]*)(\d+) (.*)$')
+# Call graph: the main thread's block, keeping the frames that carry at least half of its samples (its heaviest path).
+out, total = [], None
+for line in lines:
+    if total is None:
+        m = header.match(line)
+        if m and 'com.apple.main-thread' in line:
+            total = int(m.group(1))
+            out.append(line.strip())
+        continue
+    if header.match(line) or not line.strip():
+        break
+    m = entry.match(line)
+    if not m or int(m.group(2)) * 2 < total:
+        continue
+    text = re.sub(r'\s+\[0x[0-9a-f,x]+\]', '', m.group(3))
+    depth = min(40, len(m.group(1)) // 2)
+    out.append(f"{m.group(2):>6} {' ' * depth}{text[:180]}")
+    if len(out) > 100:
+        break
+print('\n'.join(out) if out else 'main thread not found in the sample')
+# Sort by top of stack: where the samples actually were.
+for i, line in enumerate(lines):
+    if line.startswith('Sort by top of stack'):
+        print('--- top of stack ---')
+        print('\n'.join(l.rstrip()[:200] for l in lines[i + 1:i + 16]))
+        break
+PY
+  echo "::endgroup::"
+}
+
+# Waits for READY idx=<idx> in <log>, echoing diagnostics as they arrive. After NF_SAMPLE_AFTER seconds without it,
+# samples the app (<pid>) once. Also stops at NF_CAPTURE_DEADLINE.
 wait_for_ready_idx() {
-  local log=$1 idx=$2
+  local log=$1 idx=$2 label=$3 pid=${4:-} sample_file=${5:-}
   local deadline=$((SECONDS + ${NF_READY_TIMEOUT:-90}))
+  local left sample_at=$((SECONDS + ${NF_SAMPLE_AFTER:-20})) sampled=0 next_flush=$((SECONDS + 2))
+  left=$(capture_seconds_left)
+  if (( SECONDS + left < deadline )); then deadline=$((SECONDS + left)); fi
+  if [[ "${NF_SAMPLE_AFTER:-20}" == "0" ]]; then sampled=1; fi
   while (( SECONDS < deadline )); do
     if grep -qE "^NF_FIXTURE_READY idx=${idx}( |$)" "$log" 2>/dev/null; then
+      flush_diagnostics "$log" "$label"
       return 0
+    fi
+    if (( SECONDS >= next_flush )); then
+      flush_diagnostics "$log" "$label"
+      next_flush=$((SECONDS + 2))
+    fi
+    if (( ! sampled && SECONDS >= sample_at )); then
+      sampled=1
+      sample_app "$pid" "$sample_file" "$label"
     fi
     sleep 0.25
   done
+  flush_diagnostics "$log" "$label"
   grep -qE "^NF_FIXTURE_READY idx=${idx}( |$)" "$log" 2>/dev/null
 }
 
@@ -261,15 +358,30 @@ run_batch() {
   # bash 3.2 treats an empty array as unbound under set -u.
   args+=(${APP_ARGS[@]+"${APP_ARGS[@]}"})
 
+  if (( $(capture_seconds_left) <= 0 )); then
+    echo "::error::${DEVICE_FAMILY} ios${major} ${variant}: skipped ${csv} (capture time budget used up; NF_CAPTURE_DEADLINE)"
+    failed=1
+    return 0
+  fi
+
   xcrun simctl terminate "$udid" "$BUNDLE_ID" >/dev/null 2>&1 || true
-  xcrun simctl launch --terminate-running-process --stderr="$log" "$udid" "$BUNDLE_ID" "${args[@]}" >/dev/null
+  local launch_out pid
+  launch_out=$(xcrun simctl launch --terminate-running-process --stderr="$log" "$udid" "$BUNDLE_ID" "${args[@]}")
+  # "com.example.app: 12345"
+  pid=${launch_out##*: }
+  [[ "$pid" =~ ^[0-9]+$ ]] || pid=""
+  DIAG_SEEN=0
 
   for s in "${batch[@]}"; do
     rm -f "$OUT/ios${major}/${variant}/${s}.png" \
           "$OUT/ios${major}/${variant}/${s}-TIMEOUT.png" \
           "$OUT/ios${major}/${variant}/${s}-MISSING.png"
 
-    if ! wait_for_ready_idx "$log" "$idx"; then
+    if ! wait_for_ready_idx "$log" "$idx" "${DEVICE_FAMILY} ios${major} ${variant} ${s}:" "$pid" \
+        "$OUT/logs/sample-${DEVICE_FAMILY}-ios${major}-${variant}-${s}.txt"; then
+      if (( $(capture_seconds_left) <= 0 )); then
+        echo "::error::${DEVICE_FAMILY} ios${major} ${variant} ${s}: stopped waiting for READY (capture time budget used up)"
+      fi
       echo "::error::ios${major} ${variant} ${s}: missing NF_FIXTURE_READY idx=${idx} (app crash or hang)"
       cat "$log" >&2 || true
       failed=1
@@ -509,11 +621,6 @@ done
 if (( BOOT_ONLY )); then
   exit "$failed"
 fi
-
-# Measurements some scenes log next to their capture (chat-find-narrow: find bar widths in a 320pt window).
-while IFS= read -r metric; do
-  if [[ -n "$metric" ]]; then echo "::notice::${metric}"; fi
-done < <(grep -h '^NF_FIXTURE_METRIC ' "$OUT"/logs/*.log 2>/dev/null | sort -u || true)
 
 # Report any fixture misses as errors (never silent).
 while IFS= read -r miss; do

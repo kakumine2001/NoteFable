@@ -5,7 +5,7 @@ import UIKit
 //  - 外框：1px #e5e7eb、圆角 5.6、--notion-sidebar 底，上下外边距 16（由 AnswerMarkdown 的块间距给）；
 //  - 头部：最低 48、下边线 #e5e7eb、白 .72 底、左 16 右 12.8；语言名 14.72 / 600 / #0f172a，前面 Code2 15（描边 2.2），间距 8；
 //    复制键 32×32、圆角 8.8、#111827，Copy 20 / 复制后 Check 18 停 1.2 秒；
-//  - 代码：内边距 15.2 / 24 / 21.6，等宽 15.2、行高 1.65、#111827，不折行，横向滚动；
+//  - 代码：内边距 15.2 / 24 / 21.6，等宽 15.2、行高 1.65、#111827，不折行，横向滚动；超过 50 行按行分段画（`CodeChunks`），看起来和一整块一样；
 //  - 高亮的颜色来自 `CodeHighlighter`（和网页的 highlight.js 主题同一套类别）。
 // 代码始终从左往右排（网页 direction: ltr）。
 
@@ -42,10 +42,10 @@ struct CodeBlock: View, Equatable {
         lhs.code == rhs.code && lhs.language == rhs.language && lhs.findKey == rhs.findKey
     }
 
-    /// 聊天内查找要涂色的地方（代码原文里的 UTF-16 位置；高亮后的文字和原文一字不差）。
+    /// 聊天内查找要涂色的地方（代码原文里的 UTF-16 位置；高亮后的文字和原文一字不差）。同一个词只数一遍（`ChatFindSpanCache`）。
     private var findSpans: [ChatFindSpan] {
         guard let findKey, let findHighlight, let findMessageKey else { return [] }
-        return findHighlight.spans(messageKey: findMessageKey, unit: findKey, text: code)
+        return highlighter.findSpans.spans(findHighlight, messageKey: findMessageKey, unit: findKey, text: code)
     }
 
     /// 现在那处在这一块里时是它，否则 nil。
@@ -69,16 +69,19 @@ struct CodeBlock: View, Equatable {
             header(label: CodeHighlighter.label(highlighted.language))
             let find = findSpans
             ScrollView(.horizontal) {
-                Text(ChatFindPaint.highlighted(highlighted.text, find))
-                    .font(.nfMono(codeFontSize))
-                    .nfLineHeight(codeLineHeight, fontSize: codeFontSize)
-                    .foregroundStyle(codeInk)
-                    .fixedSize()
-                    .padding(.top, codeTopPadding)
-                    .padding(.horizontal, codeSidePadding)
-                    .padding(.bottom, 21.6)
-                    // 聊天内查找：现在那处在这一块时，按第几行和等宽字的宽度放滚动方块（多屏的代码里每一处各在各的行和列）。
-                    .chatFindMarker(currentMatch(find)) { _ in markerRect(find) }
+                // 很长的代码分段画（`CodeChunks`）：换一处命中只重画涂色变了的那一两段，不是整块几千行。
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(highlighted.chunks, id: \.chunk.index) { piece in
+                        CodeChunkText(text: piece.text, spans: CodeChunks.spans(find, in: piece.chunk))
+                            .equatable()
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .padding(.top, codeTopPadding)
+                .padding(.horizontal, codeSidePadding)
+                .padding(.bottom, 21.6)
+                // 聊天内查找：现在那处在这一块时，按第几行和等宽字的宽度放滚动方块（多屏的代码里每一处各在各的行和列）。
+                .chatFindMarker(currentMatch(find)) { _ in markerRect(find) }
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize, axes: [.horizontal])
@@ -136,24 +139,56 @@ struct CodeBlock: View, Equatable {
     }
 }
 
-/// 高亮好的代码。
-private struct HighlightedCode {
-    /// 认出来的语言（`CodeHighlighter.plain` 是纯文本）。
-    let language: String
+/// 代码的一段（`CodeChunks`）：高亮好的文字加上查找的涂色。文字和涂色都没变时不重画（`.equatable()`）。
+/// 每段自己按 `nfLineHeight` 上下各留半个额外行距，两段接起来的行距和整块画时一样。
+private struct CodeChunkText: View, Equatable {
     let text: AttributedString
+    let spans: [ChatFindSpan]
+
+    var body: some View {
+        // 截图场景量每段涂色花了多久、重画了几次（`NF_FIXTURE_TIMING`）；平常就是直接涂。
+        Text(ScreenshotHooks.measure("code.paint") { ChatFindPaint.highlighted(text, spans) })
+            .font(.nfMono(codeFontSize))
+            .nfLineHeight(codeLineHeight, fontSize: codeFontSize)
+            .foregroundStyle(codeInk)
+            .fixedSize()
+    }
 }
 
-/// 记着上一次高亮的结果：复制键的状态变化引起重画时不用重新分词。
+/// 高亮好的代码，按行分好段。
+private struct HighlightedCode {
+    struct Piece {
+        let chunk: CodeChunk
+        let text: AttributedString
+    }
+
+    /// 认出来的语言（`CodeHighlighter.plain` 是纯文本）。
+    let language: String
+    let chunks: [Piece]
+}
+
+/// 记着上一次高亮的结果：复制键的状态变化、查找换了一处引起重画时不用重新分词，命中也只数一遍。
 private final class CodeBlockHighlighter {
     private var code: String?
     private var language: String?
-    private var result = HighlightedCode(language: "", text: AttributedString())
+    private var result = HighlightedCode(language: "", chunks: [])
+    let findSpans = ChatFindSpanCache()
 
     func highlight(_ code: String, _ language: String?) -> HighlightedCode {
         if code == self.code, language == self.language { return result }
         let highlighted = CodeHighlighter.highlight(code, language)
+        let pieces = CodeChunks.split(highlighted.runs(code)).map { chunk in
+            HighlightedCode.Piece(chunk: chunk, text: Self.attributed(chunk.runs))
+        }
+        result = HighlightedCode(language: highlighted.language, chunks: pieces)
+        self.code = code
+        self.language = language
+        return result
+    }
+
+    private static func attributed(_ runs: [CodeRun]) -> AttributedString {
         var text = AttributedString()
-        for run in highlighted.runs(code) {
+        for run in runs {
             var part = AttributedString(run.text)
             if let kind = run.kind {
                 part.swiftUI.foregroundColor = Color(light: kind.color, dark: kind.darkColor)
@@ -166,9 +201,6 @@ private final class CodeBlockHighlighter {
             }
             text.append(part)
         }
-        result = HighlightedCode(language: highlighted.language, text: text)
-        self.code = code
-        self.language = language
-        return result
+        return text
     }
 }

@@ -111,6 +111,7 @@ enum ScreenshotHooks {
     private static var findBarWidths: [FindBarPart: Double] = [:]
     private static var chatFindProbe: (@MainActor () -> ChatFindTargetCheck)?
     private static var chatFindReveal: String?
+    private static var costs: [String: (count: Int, total: Double, max: Double)] = [:]
 
     static var isActive: Bool { configured }
     static var scene: ScreenshotScene? { configured ? driver.scene : nil }
@@ -140,6 +141,7 @@ enum ScreenshotHooks {
         readyScenes.removeAll()
         findBarWidths.removeAll()
         chatFindReveal = nil
+        costs.removeAll()
     }
 
     static func setScene(_ next: ScreenshotScene) {
@@ -149,6 +151,7 @@ enum ScreenshotHooks {
         readyScenes.removeAll()
         findBarWidths.removeAll()
         chatFindReveal = nil
+        costs.removeAll()
         driver.sceneTick += 1
     }
 
@@ -208,6 +211,26 @@ enum ScreenshotHooks {
     }
 
     static func findBarWidth(_ part: FindBarPart) -> Double? { configured ? findBarWidths[part] : nil }
+
+    /// 截图场景里量一段界面上的活（例如代码块一段的查找涂色）花了多久：按 `key` 记次数、合计、最长（写进 `NF_FIXTURE_TIMING`）。
+    static func measure<T>(_ key: String, _ work: () -> T) -> T {
+        guard configured else { return work() }
+        let start = Date()
+        let result = work()
+        let seconds = Date().timeIntervalSince(start)
+        let old = costs[key] ?? (0, 0, 0)
+        costs[key] = (old.count + 1, old.total + seconds, max(old.max, seconds))
+        return result
+    }
+
+    /// `code.paint:n=3,sum=12ms,max=5ms;…`（这个场景里量到的，没有是 "none"）。
+    static var costSummary: String {
+        guard configured, !costs.isEmpty else { return "none" }
+        return costs.keys.sorted().map { key in
+            let cost = costs[key]!
+            return String(format: "%@:n=%ld,sum=%.0fms,max=%.0fms", key, cost.count, cost.total * 1000, cost.max * 1000)
+        }.joined(separator: ";")
+    }
     #else
     static var isActive: Bool { false }
     static var scene: ScreenshotScene? { nil }
@@ -229,5 +252,7 @@ enum ScreenshotHooks {
     static var windowWidthOverride: Double? { nil }
     static func noteFindBar(_ part: FindBarPart, width: Double) {}
     static func findBarWidth(_ part: FindBarPart) -> Double? { nil }
+    static func measure<T>(_ key: String, _ work: () -> T) -> T { work() }
+    static var costSummary: String { "none" }
     #endif
 }

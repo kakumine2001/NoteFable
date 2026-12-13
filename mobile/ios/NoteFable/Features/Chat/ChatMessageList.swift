@@ -223,10 +223,14 @@ struct ChatMessageList: View {
         scroll.beginFindReveal()
         let interactions = scroll.interactionCount
         let target: ChatFindMatch = match
+        let started = Date()
         if findMarkers.view(for: target) == nil {
             proxy.scrollTo(target.messageKey, anchor: .center)
             try? await Task.sleep(nanoseconds: 60_000_000)
-            if Task.isCancelled { return }
+            if Task.isCancelled {
+                ScreenshotHooks.noteChatFindReveal("tick=\(tick),checks=0,stop=cancelled-before-scroll")
+                return
+            }
         }
         withAnimation(reduceMotion ? nil : Animation.easeOut(duration: 0.22)) {
             proxy.scrollTo(target, anchor: .center)
@@ -245,7 +249,7 @@ struct ChatMessageList: View {
                 open: router.chatFind.isOpen,
                 tickChanged: router.chatFind.revealTick != tick
             ) {
-                ScreenshotHooks.noteChatFindReveal("tick=\(tick),checks=\(attempts),stable=\(visibleChecks),nomarker=\(missingMarker),stop=\(stop)")
+                ScreenshotHooks.noteChatFindReveal(Self.revealNote(tick, attempts, visibleChecks, missingMarker, stop, started))
                 return
             }
             attempts += 1
@@ -262,9 +266,15 @@ struct ChatMessageList: View {
             }
             if attempts >= 20 && visibleChecks >= 3 { break }
         }
-        ScreenshotHooks.noteChatFindReveal("tick=\(tick),checks=\(attempts),stable=\(visibleChecks),nomarker=\(missingMarker),stop=done")
+        ScreenshotHooks.noteChatFindReveal(Self.revealNote(tick, attempts, visibleChecks, missingMarker, "done", started))
         // CI 截图（chat-find）等它：真正滚完、画面稳定后那一处在可视区里。
         if visibleChecks >= 3 { ScreenshotHooks.noteChatFindVisible(tick: tick) }
+    }
+
+    /// 截图日志里的一次定位：看了几次、最后连续几次在可视区里、几次没找到方块、为什么停、花了几秒（主线程卡住时远超 4 秒）。
+    private static func revealNote(_ tick: Int, _ checks: Int, _ stable: Int, _ missing: Int, _ stop: String, _ started: Date) -> String {
+        let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
+        return "tick=\(tick),checks=\(checks),stable=\(stable),nomarker=\(missing),stop=\(stop),t=\(seconds)s"
     }
 
     /// 定位中途为什么停下（没有就是 nil）：任务被取消、用户动了列表、查找关了、又换了一处。
