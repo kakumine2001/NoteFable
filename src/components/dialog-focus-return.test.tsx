@@ -844,6 +844,8 @@ describe("focus returns to the opener when a modal dialog closes", () => {
     }
 
     async function findHost() {
+      const { preloadFindBars } = await import("@/lib/lazy-dialogs");
+      await preloadFindBars();
       const { PageFindBar } = await import("./page-find-bar");
       return function FindHost() {
         const [open, setOpen] = useState(false);

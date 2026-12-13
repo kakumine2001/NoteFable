@@ -12,7 +12,7 @@ vi.mock("@/lib/use-back-to-close", () => ({
 let React: typeof import("react");
 let act: typeof import("react").act;
 let createRoot: typeof import("react-dom/client").createRoot;
-let ChatFindBar: typeof import("./chat-find-bar").ChatFindBar;
+let ChatFindBarBody: typeof import("./find-bars").ChatFindBarBody;
 
 type ObserverRecord = { callback: MutationCallback; target: Node | null };
 const activeObservers = new Set<ObserverRecord>();
@@ -74,7 +74,7 @@ beforeAll(async () => {
   React = await import("react");
   act = React.act;
   ({ createRoot } = await import("react-dom/client"));
-  ({ ChatFindBar } = await import("./chat-find-bar"));
+  ({ ChatFindBarBody } = await import("./find-bars"));
 });
 
 function setInputValue(input: HTMLInputElement, value: string) {
@@ -101,7 +101,7 @@ function mount(node: ReactNode) {
   };
 }
 
-describe("ChatFindBar", () => {
+describe("ChatFindBarBody (Find in chat)", () => {
   const origRaf = globalThis.requestAnimationFrame;
   const origCancelRaf = globalThis.cancelAnimationFrame;
 
@@ -131,7 +131,7 @@ describe("ChatFindBar", () => {
 
     const onReveal = vi.fn();
     const view = mount(
-      <ChatFindBar sessionId="s1" root={() => list} contentKey={1} onReveal={onReveal} onClose={() => {}} />,
+      <ChatFindBarBody canTakeFocus={() => true} sessionId="s1" root={() => list} contentKey={1} onReveal={onReveal} onClose={() => {}} />,
     );
     const input = view.container.querySelector<HTMLInputElement>("input.chat-find-input")!;
     await act(async () => {
@@ -174,7 +174,7 @@ describe("ChatFindBar", () => {
 
     const onReveal = vi.fn();
     const view = mount(
-      <ChatFindBar sessionId="s2" root={() => list} contentKey={1} onReveal={onReveal} onClose={() => {}} />,
+      <ChatFindBarBody canTakeFocus={() => true} sessionId="s2" root={() => list} contentKey={1} onReveal={onReveal} onClose={() => {}} />,
     );
     const input = view.container.querySelector<HTMLInputElement>("input.chat-find-input")!;
     await act(async () => {
@@ -211,7 +211,7 @@ describe("ChatFindBar", () => {
     document.body.appendChild(list);
 
     const view = mount(
-      <ChatFindBar sessionId="s3" root={() => list} contentKey={1} onReveal={() => {}} onClose={() => {}} />,
+      <ChatFindBarBody canTakeFocus={() => true} sessionId="s3" root={() => list} contentKey={1} onReveal={() => {}} onClose={() => {}} />,
     );
     const input = view.container.querySelector<HTMLInputElement>("input.chat-find-input")!;
     await act(async () => {
@@ -240,7 +240,7 @@ describe("ChatFindBar", () => {
     // root は数えるたびに 1 回読まれる（MutationObserver を付けるときにも 1 回）。
     const root = vi.fn(() => list);
     const view = mount(
-      <ChatFindBar sessionId="s4" root={root} contentKey={1} onReveal={() => {}} onClose={() => {}} />,
+      <ChatFindBarBody canTakeFocus={() => true} sessionId="s4" root={root} contentKey={1} onReveal={() => {}} onClose={() => {}} />,
     );
     const input = view.container.querySelector<HTMLInputElement>("input.chat-find-input")!;
     await act(async () => {
@@ -253,7 +253,7 @@ describe("ChatFindBar", () => {
     await act(async () => {
       for (let tick = 0; tick < 160; tick += 1) {
         emitMutation(list);
-        if (tick % 4 === 0) view.render(<ChatFindBar sessionId="s4" root={root} contentKey={tick + 2} onReveal={() => {}} onClose={() => {}} />);
+        if (tick % 4 === 0) view.render(<ChatFindBarBody canTakeFocus={() => true} sessionId="s4" root={root} contentKey={tick + 2} onReveal={() => {}} onClose={() => {}} />);
         vi.advanceTimersByTime(16);
       }
     });
