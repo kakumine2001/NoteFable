@@ -11,7 +11,7 @@ import { pageProjectId, type ReorderRequest } from "@/lib/list-order";
 import { SidebarFooter } from "@/components/sidebar-footer";
 import { SidebarInlineRename } from "@/components/sidebar-inline-rename";
 import { ProjectBadge } from "@/components/project-badge";
-import { ProjectEditorDialog, type ProjectEditorPayload } from "@/components/project-editor-dialog";
+import type { ProjectEditorPayload } from "@/components/project-editor-dialog";
 import { WorkspaceNav, type WorkspaceView } from "@/components/workspace-nav";
 import { MAX_NOTE_TITLE } from "@/lib/note-document";
 import { ancestorsOf, childrenByParent, rootPages } from "@/lib/note-tree";
@@ -24,8 +24,8 @@ import type { ChatProjectSummary } from "@/types/chat";
 import { TRASH_RETENTION_DAYS, type NotePageSummary } from "@/types/notes";
 import { useT } from "@/components/i18n-provider";
 import {
-  AI_CREATION_INTENT_HANDLERS, LazyConfirmDialog, LazyMoveNoteDialog, LazyNoteTrashDialog, PAGE_DIALOGS_INTENT_HANDLERS, SEARCH_INTENT_HANDLERS,
-  preloadAiCreationDialogs, preloadPageDialogs,
+  AI_CREATION_INTENT_HANDLERS, LazyConfirmDialog, LazyMoveNoteDialog, LazyNoteTrashDialog, LazyProjectEditorDialog, PAGE_DIALOGS_INTENT_HANDLERS,
+  PROJECT_EDITOR_INTENT_HANDLERS, SEARCH_INTENT_HANDLERS, preloadAiCreationDialogs, preloadPageDialogs, preloadProjectEditorDialog, preloadProjectViews,
 } from "@/lib/lazy-dialogs";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { NoteIcon } from "@/components/note-icon";
@@ -144,6 +144,13 @@ export function NotesSidebar({
   useEffect(() => {
     if (pageMenuOpen) void preloadPageDialogs();
   }, [pageMenuOpen]);
+  // プロジェクトの「…」なら、Open project で開くプロジェクトの画面と Edit project の小窓も。
+  const projectMenuOpen = projectMenu !== null;
+  useEffect(() => {
+    if (!projectMenuOpen) return;
+    void preloadProjectViews();
+    void preloadProjectEditorDialog();
+  }, [projectMenuOpen]);
   function startInlineRename(target: { scope: "tree" | "favorite"; id: string }) {
     setPicker(null);
     setRowMenu(null);
@@ -422,7 +429,7 @@ export function NotesSidebar({
               <span className="truncate">{projectsLabel}</span>
               <ChevronRight size={12} strokeWidth={2} className={`sidebar-chevron rtl-mirror${projectsOpen ? " is-open" : ""}`} aria-hidden="true" />
             </button>
-            <button type="button" className="notion-icon-button sidebar-heading-add" onClick={() => { setSectionOpen("projects", true); setCreatingProject(true); }} aria-label={t("New project")} title={t("New project")}><Plus size={14.5} strokeWidth={1.9} /></button>
+            <button type="button" className="notion-icon-button sidebar-heading-add" {...PROJECT_EDITOR_INTENT_HANDLERS} onClick={() => { setSectionOpen("projects", true); setCreatingProject(true); }} aria-label={t("New project")} title={t("New project")}><Plus size={14.5} strokeWidth={1.9} /></button>
           </div>
           {projectError && <p role="alert" className="px-2.5 text-xs text-[#b91c1c]">{localizeSystemText(projectError, t)}</p>}
           {projectsOpen && projects.map((project) => {
@@ -626,15 +633,17 @@ export function NotesSidebar({
         );
       })()}
       {creatingProject && (
-        <ProjectEditorDialog
+        <LazyProjectEditorDialog
           onClose={() => setCreatingProject(false)}
+          onLazyDismiss={() => setCreatingProject(false)}
           onSave={async (payload) => Boolean(await onCreateProject(payload))}
         />
       )}
       {editingProject && (
-        <ProjectEditorDialog
+        <LazyProjectEditorDialog
           project={editingProject}
           onClose={() => setEditingProject(null)}
+          onLazyDismiss={() => setEditingProject(null)}
           onSave={async (payload) => Boolean(await onUpdateProject(editingProject.id, payload))}
         />
       )}
