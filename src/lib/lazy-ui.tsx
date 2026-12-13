@@ -1,6 +1,6 @@
 "use client";
 
-import { LoaderCircle, X } from "lucide-react";
+import { LoaderCircle, WifiOff, X } from "lucide-react";
 import {
   createElement,
   useCallback,
@@ -9,6 +9,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentType,
   type RefObject,
   type ReactNode,
@@ -16,6 +17,7 @@ import {
 import { createPortal } from "react-dom";
 import { useT } from "@/components/i18n-provider";
 import { reloadPage } from "@/lib/chunk-load-error";
+import { NETWORK_FAILURE_MESSAGE } from "@/lib/i18n/translate";
 import { isDataSaverConnection } from "@/lib/idle-preload";
 import { keepDraftsForReload } from "@/lib/pending-draft";
 import { useBackToClose } from "@/lib/use-back-to-close";
@@ -114,6 +116,36 @@ export function createLazyModule<M>(loader: () => Promise<M>): LazyModule<M> {
   return { load, preload, peek };
 }
 
+function subscribeOnline(onChange: () => void) {
+  window.addEventListener("online", onChange);
+  window.addEventListener("offline", onChange);
+  return () => {
+    window.removeEventListener("online", onChange);
+    window.removeEventListener("offline", onChange);
+  };
+}
+
+// 読み込み中の表示で使う、いまオフラインか（サーバー描画とオンラインは false）。
+// オフラインの間はチャンクのやり直しが接続を待つ（chunk-retry.ts）ので、読み込み中のまま止まって見える。
+// その間は「読み込み中」の代わりに接続の案内を出し、つながればそのまま読み込み中に戻って本体が開く（再読み込みは要らない）。
+function useOffline() {
+  return useSyncExternalStore(subscribeOnline, () => navigator.onLine === false, () => false);
+}
+
+// 読み込み中の状態の行（中央の小窓・呼び出し側の枠・本文領域で共通）。オフラインなら接続の案内に替える。
+function LazyLoadingStatus({ className, iconSize }: { className: string; iconSize: number }) {
+  const t = useT();
+  const offline = useOffline();
+  return (
+    <p role="status" className={className}>
+      {offline
+        ? <WifiOff size={iconSize} className="shrink-0" aria-hidden="true" />
+        : <LoaderCircle size={iconSize} className="shrink-0 animate-spin" aria-hidden="true" />}
+      <span>{t(offline ? NETWORK_FAILURE_MESSAGE : "Loading…")}</span>
+    </p>
+  );
+}
+
 type Phase<P extends object> =
   | { kind: "ready"; Component: ComponentType<P> }
   | { kind: "waiting" }
@@ -130,6 +162,7 @@ function LazyDialogFallback({
   focusDialog?: boolean;
 }) {
   const t = useT();
+  const offline = useOffline();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const reloadRef = useRef<HTMLButtonElement>(null);
@@ -168,9 +201,9 @@ function LazyDialogFallback({
       translate="no"
       tabIndex={-1}
       className={mode === "loading" ? "notes-dialog lazy-dialog-loading" : "notes-dialog lazy-dialog-error"}
-      aria-label={mode === "loading" ? t("Loading…") : undefined}
+      aria-label={mode === "loading" ? t(offline ? NETWORK_FAILURE_MESSAGE : "Loading…") : undefined}
       aria-labelledby={mode === "error" ? titleId : undefined}
-      aria-busy={mode === "loading" ? true : undefined}
+      aria-busy={mode === "loading" && !offline ? true : undefined}
       onCancel={(event) => {
         event.preventDefault();
         onDismiss?.();
@@ -206,10 +239,7 @@ function LazyFallbackContent({
   if (mode === "loading") {
     return (
       <div className="lazy-dialog-loading-row">
-        <p role="status" className="lazy-dialog-status">
-          <LoaderCircle size={17} className="shrink-0 animate-spin" aria-hidden="true" />
-          <span>{t("Loading…")}</span>
-        </p>
+        <LazyLoadingStatus className="lazy-dialog-status" iconSize={17} />
         {onDismiss && (
           <button
             ref={closeRef}
@@ -255,6 +285,7 @@ export function LazyFrameFallback({
   onDismiss?: () => void;
   autoFocus?: boolean;
 }) {
+  const offline = useOffline();
   const closeRef = useRef<HTMLButtonElement>(null);
   const reloadRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
@@ -270,7 +301,7 @@ export function LazyFrameFallback({
       translate="no"
       className={mode === "loading" ? "lazy-frame-fallback is-loading" : "lazy-frame-fallback is-error"}
       role={mode === "error" ? "group" : undefined}
-      aria-busy={mode === "loading" ? true : undefined}
+      aria-busy={mode === "loading" && !offline ? true : undefined}
       aria-labelledby={mode === "error" ? titleId : undefined}
     >
       <LazyFallbackContent mode={mode} onDismiss={onDismiss} titleId={titleId} closeRef={closeRef} reloadRef={reloadRef} />
@@ -288,10 +319,7 @@ function LazyInlineFallback({ mode }: { mode: "loading" | "error" }) {
   if (mode === "loading") {
     return (
       <div className="notes-column pt-24">
-        <p role="status" className="notes-loading lazy-inline-status">
-          <LoaderCircle size={16} className="shrink-0 animate-spin" aria-hidden="true" />
-          <span>{t("Loading…")}</span>
-        </p>
+        <LazyLoadingStatus className="notes-loading lazy-inline-status" iconSize={16} />
       </div>
     );
   }
