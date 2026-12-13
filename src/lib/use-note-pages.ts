@@ -12,6 +12,13 @@ import { descendantIdsOf } from "@/lib/note-tree";
 import { isImportableMarkdownFile, MAX_IMPORT_FILE_BYTES, MAX_IMPORT_FILES, MAX_IMPORT_TOTAL_BYTES } from "@/lib/note-import-limits";
 import { isCanvasKind, pageKindFeatures, pageKindOf, type CanvasKind, type PageKind } from "@/lib/page-kinds";
 import { CANVAS_DRAFT_PREFIX, canvasSaveBody, canvasSavedPage, newPageBody } from "@/lib/canvas-save";
+import {
+  dispatchLeavePageSave,
+  draftFingerprint,
+  initLeaveSaveBridge,
+  KEEPALIVE_MAX_BYTES,
+  type LeaveSaveDoneMessage,
+} from "@/lib/leave-page-save";
 import { PAGES_TRASHED_EVENT, PAGES_WILL_CHANGE_EVENT, PAGES_WILL_TRASH_EVENT, type PagesWillTrashDetail } from "@/lib/proposal-sync";
 import { preloadPageEditor } from "@/lib/preload-editor";
 import { takeEarlyPage } from "@/lib/early-page";
@@ -30,7 +37,8 @@ import {
 import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
 import { getIdentityRevision, hasEstablishedIdentity, identityFetch, markIdentityEstablished, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import { cacheToken, evictCached, isCachedRow, PAGES_CACHE_KEY, pageCacheKey, persistentCacheReadable, readCached, subscribePersistentCacheWipe, writeCached, type CacheToken } from "@/lib/persistent-cache";
-import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
+import { fetchWorkspacePageList, markWorkspacePageListMutated, type WorkspacePageListResult } from "@/lib/workspace-page-list";
+import { mergeRevalidatedPages, usePageListRevalidation, type PageListRevalidateOutcome } from "@/lib/page-list-sync";
 import type { Locale } from "@/lib/i18n/locale";
 import type { NoteContent, NotePage, NotePageSettings, NotePageSummary } from "@/types/notes";
 import { fmt, msg } from "@/lib/i18n/translate";
@@ -937,10 +945,62 @@ export function useNotePages(
     finally { if (intent === navigation.current) { pendingId.current = null; setOpeningId(null); } }
   }, [cachePrefetched, cancelPrefetch, fetchPage, install, invalidatePageCache, syncPageUrl, touchQueue, upsertSummary]);
 
+  // 読み込み済みの一覧を、今の識別子のまま読み直してよいか。別タブ・このタブで識別子が変わった後は、前の識別子の一覧へ混ぜない。
+  const canRevalidateList = useCallback(() => (
+    !embedded &&
+    loaded.current &&
+    listIdentityRev.current !== null &&
+    listIdentityRev.current === getIdentityRevision() &&
+    listCacheEpoch.current !== null &&
+    listCacheEpoch.current === getDialogCacheEpoch()
+  ), [embedded]);
+
+  // 表示中の一覧を裏で読み直す（別タブ・別の端末での新規作成・改名・ゴミ箱・復元・移動などを拾う。page-list-sync.ts）。
+  // 読み込み中の表示もエラーの帯も出さず、失敗したら今の一覧のまま。開いているページ・選択・未保存の編集・読んでいる間に
+  // このタブで変えた行はそのまま残す（mergeRevalidatedPages）。
+  const revalidateList = useCallback(async (): Promise<PageListRevalidateOutcome> => {
+    if (!canRevalidateList()) return "skipped";
+    const requestEpoch = preloadEpoch.current;
+    const identityRev = getIdentityRevision();
+    const cacheEpoch = getDialogCacheEpoch();
+    const orderMark = orderSync.current.mark();
+    const before = new Map(pagesRef.current.map((page) => [page.id, page]));
+    const listToken = cacheToken();
+    let result: WorkspacePageListResult;
+    try {
+      result = await fetchWorkspacePageList();
+    } catch {
+      return "failed";
+    }
+    if (result.status !== "ok") return "skipped";
+    if (requestEpoch !== preloadEpoch.current || identityRev !== getIdentityRevision() || cacheEpoch !== getDialogCacheEpoch() || !canRevalidateList()) {
+      return "skipped";
+    }
+    const fetched = orderSync.current.reconcile(result.pages, orderMark);
+    const keepLocal = (id: string) => {
+      if (displayedId.current === id || pendingId.current === id) return true;
+      const queue = queues.current.get(id);
+      return Boolean(queue && (queue.dirty || queue.status === "saving"));
+    };
+    listPersistToken.current = listToken;
+    listLoadedAt.current = Date.now();
+    writePageList(setPagesState, pageListWrites, (current) => mergeRevalidatedPages(before, current, fetched, keepLocal));
+    // 先読みしただけの本文のうち、サーバーの版より古いもの・一覧から消えたものは捨てる（開くときに取り直す）。
+    const versions = new Map(fetched.map((page) => [page.id, page.version]));
+    for (const [id, entry] of prefetched.current) {
+      const version = versions.get(id);
+      if (version === undefined || version > entry.page.version) prefetched.current.delete(id);
+    }
+    return "ok";
+  }, [canRevalidateList]);
+
+  const pageListSync = usePageListRevalidation({ enabled: enabled && !embedded, canRun: canRevalidateList, run: revalidateList });
+
   const runLoad = useCallback(async (silent: boolean) => {
     // 読み込み中のページ選択（pendingId）はそのまま残す。消すと、その後の cancelPending が効かず、取り消した選択が後から開く。
     const requestEpoch = preloadEpoch.current;
     started.current = true;
+    pageListSync.readStarted();
     if (!silent) {
       workspaceUsed.current = true;
       setListLoading(true);
@@ -1089,8 +1149,10 @@ export function useNotePages(
         preloadInflight.current = false;
         setListLoading(false);
       }
+      // 読んでいる間に別タブから知らせが届いていたら、読み終えた一覧をもう一度読み直す。
+      pageListSync.readSettled();
     }
-  }, [cachePrefetched, embedded, preloadKind, select]);
+  }, [cachePrefetched, embedded, pageListSync, preloadKind, select]);
 
   const load = useCallback(() => runLoad(false), [runLoad]);
 
@@ -1401,22 +1463,152 @@ export function useNotePages(
   }, [select, cancelPending]);
 
   useEffect(() => {
+    return initLeaveSaveBridge((done: LeaveSaveDoneMessage) => {
+      markWorkspacePageListMutated();
+      invalidatePageCache(done.pageId);
+      if (done.page && loaded.current) upsertSummary(done.page);
+      // 離脱保存がサーバーで確定した場合、送った時点と同一の下書きだけが localStorage に残っていれば掃除する。
+      // すでに別の新しい編集が入っていたら（dirty なキューがある・指紋が異なる）絶対に消さない。
+      if (done.draftKey && done.draftFingerprint && !queues.current.get(done.pageId)?.dirty) {
+        try {
+          const current = localStorage.getItem(done.draftKey);
+          if (current !== null && draftFingerprint(current) === done.draftFingerprint) {
+            localStorage.removeItem(done.draftKey);
+          }
+        } catch { /* localStorage へのアクセス失敗は無視する。 */ }
+      }
+    });
+  }, [invalidatePageCache, upsertSummary]);
+
+  useEffect(() => {
+    const leaveDispatched = new Map<NoteSaveQueue, { key: string; transport: string }>();
+    function flushDirtyQueuesForLeave(forceWhenInFlight: boolean, persisted = false) {
+      // 開いているホワイトボード（400ms 待ち）やスライドの未提出変更を先に同期でキューへ渡す。
+      flushCanvasEditorsSync();
+      const remainingKeepalive = { value: KEEPALIVE_MAX_BYTES };
+      for (const queue of queues.current.values()) {
+        if (!queue.dirty || queue.status === "conflict" || queue.gone) continue;
+        const inFlight = queue.inFlight;
+        // タブ切替（visibilitychange）では同じリビジョンがすでに送信中なら二重送信しない。
+        // pagehide では通常 fetch がブラウザに中断されるため、送信中でも離脱経路（SW / keepalive）で送り直す。
+        if (!forceWhenInFlight && inFlight && inFlight.revision === queue.currentRevision) continue;
+        const dispatchKey = `${queue.currentRevision}:${queue.version}:${inFlight ? `${inFlight.revision}:${inFlight.version}` : ""}`;
+        const prev = leaveDispatched.get(queue);
+        // visibilitychange(hidden) で SW postMessage を送った直後に BFCache（pagehide persisted=true）へ入ると
+        // Chromium がその postMessage を凍結するため、persisted=true 時は keepalive / BroadcastChannel で送り直す。
+        if (prev && prev.key === dispatchKey && !(persisted && prev.transport === "sw")) continue;
+
+        const isCanvas = isCanvasKind(queue.kind);
+        const sentRevision = queue.currentRevision;
+        const sentContent = queue.content;
+        const sentVersion = queue.version;
+        const sentSavedData = queue.page.data;
+        const bodyObj = isCanvas
+          ? canvasSaveBody(sentContent, sentVersion, sentSavedData)
+          : { ...sentContent, version: sentVersion };
+        let inFlightBody: string | undefined;
+        if (inFlight && inFlight.revision !== sentRevision) {
+          // 保存中にさらに編集された状態で離脱する：直前の送信が先に確定していた場合だけ
+          // サーバーの alreadySaved 判定で確かめてから最新を保存する（別タブの更新は 409 で保護）。
+          // キャンバスは題名のみ変更だった場合でもハッシュ照合が効くよう data を含める。
+          inFlightBody = JSON.stringify(
+            isCanvas
+              ? {
+                  title: inFlight.content.title,
+                  icon: inFlight.content.icon,
+                  ...(inFlight.content.data !== undefined ? { data: inFlight.content.data } : {}),
+                  version: inFlight.version,
+                }
+              : { ...inFlight.content, version: inFlight.version },
+          );
+        }
+        const draftKey = (isCanvas ? CANVAS_DRAFT_PREFIX : DRAFT_PREFIX) + queue.pageId;
+        let fp: string | undefined;
+        try {
+          const rawDraft = localStorage.getItem(draftKey);
+          if (rawDraft !== null) fp = draftFingerprint(rawDraft);
+        } catch { /* localStorage が使えない環境でも保存自体は送る。 */ }
+
+        const started = metaSequence.current;
+        const token = cacheToken();
+        markWorkspacePageListMutated();
+        const { transport, promise } = dispatchLeavePageSave(
+          {
+            pageId: queue.pageId,
+            url: `/api/pages/${queue.pageId}`,
+            body: JSON.stringify(bodyObj),
+            ...(inFlightBody !== undefined ? { inFlightBody } : {}),
+            ...(isCanvas ? {} : { prefer: "return=minimal" as const }),
+            draftKey,
+            ...(fp ? { draftFingerprint: fp } : {}),
+            ...(persisted ? { persisted: true } : {}),
+          },
+          remainingKeepalive,
+        );
+        leaveDispatched.set(queue, { key: dispatchKey, transport });
+        if (transport === "sw-bc") continue;
+        void promise.then((outcome) => {
+          if (queues.current.get(queue.pageId) !== queue) return;
+          if (outcome.ok) {
+            if (outcome.page) {
+              const savedPage = isCanvas
+                ? canvasSavedPage(queue.page, { version: outcome.version, page: outcome.page }, sentContent, sentSavedData)
+                : noteSavedPage(queue.page, { version: outcome.version, page: outcome.page }, sentContent);
+              queue.applyExternalSave(sentRevision, savedPage);
+              upsertSummary(outcome.page as NotePageSummary, { since: started });
+              dispatchBacklinksStale(queue.pageId);
+              persistPage(savedPage, token);
+            } else if (typeof outcome.version === "number") {
+              const fallbackPage = { ...queue.page, ...sentContent, version: outcome.version };
+              queue.applyExternalSave(sentRevision, fallbackPage);
+              dispatchBacklinksStale(queue.pageId);
+              persistPage(fallbackPage, token);
+            }
+          } else {
+            if ((outcome.status === 409 || outcome.status === 423) && outcome.latest) {
+              syncQueueMeta(queues.current, outcome.latest, { notify: false });
+              writePageList(setPagesState, pageListWrites, (current) =>
+                current.map((entry) => (entry.id === queue.pageId ? mergeSummaryMeta(entry, outcome.latest!) : entry)),
+              );
+            }
+            queue.applyExternalFailure(sentRevision, outcome.status, outcome.error, outcome.latest);
+          }
+        });
+      }
+    }
     function beforeUnload(event: BeforeUnloadEvent) {
       if ([...queues.current.values()].some((queue) => queue.dirty)) { event.preventDefault(); }
     }
-    function flushOnHide() {
-      if (document.visibilityState === "hidden") for (const queue of queues.current.values()) void queue.flush();
+    function onVisibilityChange() {
+      if (document.visibilityState === "hidden") flushDirtyQueuesForLeave(false, false);
+      else leaveDispatched.clear();
+    }
+    function onPageHide(event: PageTransitionEvent) {
+      flushDirtyQueuesForLeave(true, Boolean(event.persisted));
+    }
+    function onPageShow(event: PageTransitionEvent) {
+      leaveDispatched.clear();
+      // bfcache から戻ったとき、凍結中に応答を取りこぼした未保存キューがあれば即座に再同期する。
+      if (event.persisted) {
+        for (const queue of queues.current.values()) {
+          if (queue.dirty && queue.status !== "conflict" && !queue.gone) void queue.flush();
+        }
+      }
     }
     window.addEventListener("beforeunload", beforeUnload);
-    document.addEventListener("visibilitychange", flushOnHide);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
     const currentQueues = queues.current;
     return () => {
       if (prefetchTimer.current) { clearTimeout(prefetchTimer.current.timer); prefetchTimer.current = null; }
       window.removeEventListener("beforeunload", beforeUnload);
-      document.removeEventListener("visibilitychange", flushOnHide);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
       for (const queue of currentQueues.values()) void queue.flush();
     };
-  }, []);
+  }, [upsertSummary]);
 
   // kind の空のページを、parentId の中（サブページ）か groupId のプロジェクトの最上位（どちらもなければプロジェクトなし）に作る。
   // copy（衝突した下書きを新しいページとして保存）は、開いているページと同じ種類で、同じ親の下に作る。

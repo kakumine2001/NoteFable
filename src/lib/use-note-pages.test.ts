@@ -186,6 +186,7 @@ import {
   writeCached,
 } from "./persistent-cache";
 import { fetchWorkspacePageList, resetWorkspacePageListForTests } from "./workspace-page-list";
+import { PAGE_LIST_SYNC_TIMING, receiveRemotePageListChangeForTests, resetPageListSyncForTests } from "./page-list-sync";
 
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void };
 function deferred<T>(): Deferred<T> {
@@ -302,6 +303,11 @@ function createFakeBrowser(initialHref = "https://app.notefable.com/app?view=pag
       docListeners.get(type)?.delete(cb);
     },
   };
+  // タブを隠す・戻す（visibilitychange を送る）。
+  const setDocumentVisibility = (state: "visible" | "hidden") => {
+    fakeDocument.visibilityState = state;
+    for (const cb of docListeners.get("visibilitychange") ?? []) cb(new Event("visibilitychange"));
+  };
 
   const fakeStorage = {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -312,7 +318,7 @@ function createFakeBrowser(initialHref = "https://app.notefable.com/app?view=pag
   vi.stubGlobal("window", fakeWindow);
   vi.stubGlobal("document", fakeDocument);
   vi.stubGlobal("localStorage", fakeStorage);
-  return { fakeWindow, history, storage };
+  return { fakeWindow, history, storage, setDocumentVisibility };
 }
 
 describe("useNotePages instant switching & prefetch", () => {
@@ -3235,5 +3241,375 @@ describe("useNotePages mutations detach shared workspace page list coalescing", 
       await expect(coalesced).resolves.toEqual({ status: "ok", pages: beforeRows });
       await expect(postCall).resolves.toEqual({ status: "ok", pages: afterRows });
     }
+  });
+
+  it("flushes pending canvas editor edits on pagehide with keepalive and reconciles version on response", async () => {
+    const { fakeWindow } = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const wb = {
+      ...makePage("wb1", "Board", 0),
+      kind: "whiteboard" as const,
+      data: { elements: [] },
+    };
+    const patches: Array<{ body: Record<string, unknown>; keepalive?: boolean }> = [];
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/pages" && (!init?.method || init.method === "GET")) {
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(wb)], groups: [] }));
+      }
+      if (url === "/api/pages/wb1" && (!init?.method || init.method === "GET")) {
+        return Promise.resolve(jsonResponse({ page: wb }));
+      }
+      if (url === "/api/pages/wb1" && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        patches.push({ body, keepalive: init.keepalive });
+        return Promise.resolve(jsonResponse({ version: 1, page: makeSummary({ ...wb, version: 1 }) }));
+      }
+      return Promise.reject(new Error(`unexpected ${init?.method} ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("wb1", "push");
+    await flushMicrotasks();
+
+    // Simulate a whiteboard editor holding an unsubmitted stroke inside its 400ms debounce timer.
+    let pushed = false;
+    const off = registerCanvasFlusher(
+      () => true,
+      () => {
+        if (!pushed) {
+          pushed = true;
+          const q = hook.current.active!;
+          q.edit({ ...q.readCurrent().content, data: { elements: [{ id: "s1", type: "freedraw" }] } });
+        }
+        return false;
+      },
+      "wb1",
+    );
+
+    try {
+      fakeWindow.dispatchEvent(new Event("pagehide"));
+      await flushMicrotasks();
+      expect(pushed).toBe(true);
+      expect(patches).toHaveLength(1);
+      expect(patches[0].keepalive).toBe(true);
+      expect(patches[0].body.version).toBe(0);
+      expect((patches[0].body.data as { elements: unknown[] }).elements).toHaveLength(1);
+      expect(hook.current.active?.readCurrent().version).toBe(1);
+      expect(hook.current.active?.readCurrent().dirty).toBe(false);
+    } finally {
+      off();
+    }
+  });
+
+  it("recovers still-dirty queues on bfcache pageshow(persisted=true)", async () => {
+    const { fakeWindow } = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const note = makePage("n1", "Memo", 0);
+    let patchCount = 0;
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/pages" && (!init?.method || init.method === "GET")) {
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(note)], groups: [] }));
+      }
+      if (url === "/api/pages/n1" && (!init?.method || init.method === "GET")) {
+        return Promise.resolve(jsonResponse({ page: note }));
+      }
+      if (url === "/api/pages/n1" && init?.method === "PATCH") {
+        patchCount += 1;
+        if (patchCount === 1) return Promise.reject(new TypeError("offline during pagehide"));
+        return Promise.resolve(jsonResponse({ version: 1, page: makeSummary({ ...note, title: "Updated", version: 1 }) }));
+      }
+      return Promise.reject(new Error(`unexpected ${init?.method} ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("n1", "push");
+    await flushMicrotasks();
+
+    hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: "Updated" });
+    fakeWindow.dispatchEvent(new Event("pagehide"));
+    await flushMicrotasks();
+    expect(patchCount).toBe(1);
+    expect(hook.current.active?.readCurrent().dirty).toBe(true);
+
+    // Restored from bfcache -> pageshow(persisted=true) flushes the still-dirty queue.
+    fakeWindow.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+    await flushMicrotasks();
+    expect(patchCount).toBe(2);
+    expect(hook.current.active?.readCurrent().version).toBe(1);
+    expect(hook.current.active?.readCurrent().dirty).toBe(false);
+  });
+});
+
+describe("useNotePages keeps the page list in step with other tabs", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    preloadPageEditor.mockClear();
+    sheetCleanupMock.isCleanup = false;
+    resetWebIdentityForTests();
+    resetDialogCaches();
+    resetWorkspacePageListForTests();
+    resetPageListSyncForTests();
+    hookRuntime.reset();
+  });
+
+  afterEach(() => {
+    hookRuntime.reset();
+    resetWorkspacePageListForTests();
+    resetPageListSyncForTests();
+    resetDialogCaches();
+    resetWebIdentityForTests();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const ids = (pages: NotePageSummary[]) => pages.map((page) => page.id).sort();
+
+  async function settleRead(ms: number = PAGE_LIST_SYNC_TIMING.debounceMs) {
+    await vi.advanceTimersByTimeAsync(ms);
+    await flushMicrotasks(24);
+  }
+
+  it("shows a page made in another tab when the Workspace opens again, without a loading state", async () => {
+    createFakeBrowser("https://app.notefable.com/app");
+    const alpha = makePage("a", "Alpha", 1);
+    const made = makePage("b", "Made in tab B", 1);
+    let server = [makeSummary(alpha)];
+    let listCalls = 0;
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") { listCalls += 1; return Promise.resolve(jsonResponse({ pages: server, groups: [] })); }
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+    markIdentityEstablished();
+    let enabled = false;
+    const hook = hookRuntime.mount(() => useNotePages(enabled));
+    await hook.current.preloadList();
+    await flushMicrotasks();
+    expect(ids(hook.current.pages)).toEqual(["a"]);
+    expect(listCalls).toBe(1);
+
+    // Tab B creates a page straight through the API: no notice reaches this tab.
+    server = [makeSummary(made), makeSummary(alpha)];
+    await vi.advanceTimersByTimeAsync(3000);
+    enabled = true;
+    hook.rerender();
+    await flushMicrotasks();
+    expect(hook.current.listLoading).toBe(false);
+    expect(ids(hook.current.pages)).toEqual(["a"]);
+    await settleRead();
+    expect(listCalls).toBe(2);
+    expect(ids(hook.current.pages)).toEqual(["a", "b"]);
+    expect(hook.current.listLoading).toBe(false);
+    expect(hook.current.error).toBe("");
+
+    // Leaving and coming straight back does not read again.
+    enabled = false;
+    hook.rerender();
+    enabled = true;
+    hook.rerender();
+    await settleRead(1000);
+    expect(listCalls).toBe(2);
+  });
+
+  it("applies another tab's changes on its notice but keeps the open page, its unsaved edit and the selection", async () => {
+    createFakeBrowser();
+    const alpha = makePage("a", "Alpha", 1);
+    const beta = makePage("b", "Beta", 1);
+    const gamma = makePage("c", "Gamma", 1);
+    let server = [alpha, beta].map(makeSummary);
+    let listCalls = 0;
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") { listCalls += 1; return Promise.resolve(jsonResponse({ pages: server, groups: [] })); }
+      if (url === "/api/pages/a") return Promise.resolve(jsonResponse({ page: alpha }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(2000);
+    await hook.current.select("a", "push");
+    await flushMicrotasks();
+    hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: "Typed here" });
+    await flushMicrotasks();
+    expect(hook.current.pages.find((page) => page.id === "a")?.title).toBe("Typed here");
+
+    // Another tab saved a, trashed b and created c.
+    server = [{ ...makeSummary(alpha), title: "Saved elsewhere", version: 2 }, makeSummary(gamma)];
+    receiveRemotePageListChangeForTests();
+    await settleRead();
+    expect(listCalls).toBe(2);
+    expect(ids(hook.current.pages)).toEqual(["a", "c"]);
+    expect(hook.current.pages.find((page) => page.id === "a")).toMatchObject({ title: "Typed here", version: 1 });
+    expect(hook.current.activeId).toBe("a");
+    expect(hook.current.active?.readCurrent().content.title).toBe("Typed here");
+    expect(hook.current.active?.readCurrent().dirty).toBe(true);
+    expect(new URL(window.location.href).searchParams.get("page")).toBe("a");
+  });
+
+  it("keeps the open page in the list when another tab trashes it, and drops other trashed pages", async () => {
+    createFakeBrowser();
+    const alpha = makePage("a", "Alpha", 1);
+    const beta = makePage("b", "Beta", 1);
+    let server = [alpha, beta].map(makeSummary);
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") return Promise.resolve(jsonResponse({ pages: server, groups: [] }));
+      if (url === "/api/pages/a") return Promise.resolve(jsonResponse({ page: alpha }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(2000);
+    await hook.current.select("a", "push");
+    await flushMicrotasks();
+    server = [];
+    receiveRemotePageListChangeForTests();
+    await settleRead();
+    expect(ids(hook.current.pages)).toEqual(["a"]);
+    expect(hook.current.activeId).toBe("a");
+  });
+
+  it("keeps changes this tab made while the read was in flight", async () => {
+    createFakeBrowser();
+    const alpha = makePage("a", "Alpha", 1);
+    const created = makePage("n", "Untitled", 1);
+    const pendingList = deferred<Response>();
+    let listCalls = 0;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") {
+        listCalls += 1;
+        return listCalls === 1 ? Promise.resolve(jsonResponse({ pages: [makeSummary(alpha)], groups: [] })) : pendingList.promise;
+      }
+      if (url === "/api/pages" && method === "POST") return Promise.resolve(jsonResponse({ page: created }));
+      if (url === "/api/pages/a/title") return Promise.resolve(jsonResponse({ page: { ...alpha, title: "Renamed here", version: 2 } }));
+      return Promise.reject(new Error(`unexpected ${method} ${url}`));
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(2000);
+    receiveRemotePageListChangeForTests();
+    await settleRead();
+    expect(listCalls).toBe(2);
+    await hook.current.create();
+    await hook.current.renamePage("a", "Renamed here");
+    await flushMicrotasks();
+    // The read was answered before those changes reached the server.
+    pendingList.resolve(jsonResponse({ pages: [makeSummary(alpha)], groups: [] }));
+    await flushMicrotasks(24);
+    expect(ids(hook.current.pages)).toEqual(["a", "n"]);
+    expect(hook.current.pages.find((page) => page.id === "a")).toMatchObject({ title: "Renamed here", version: 2 });
+    expect(hook.current.activeId).toBe("n");
+  });
+
+  it("ignores a read that finishes after the identity changed in another tab, and stops reading that list", async () => {
+    const { fakeWindow } = createFakeBrowser();
+    const alpha = makePage("a", "Alpha", 1);
+    const other = makePage("x", "Other account", 1);
+    const pendingList = deferred<Response>();
+    let listCalls = 0;
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") {
+        listCalls += 1;
+        if (listCalls === 1) return Promise.resolve(jsonResponse({ pages: [makeSummary(alpha)], groups: [] }));
+        if (listCalls === 2) return pendingList.promise;
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(other)], groups: [] }));
+      }
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(2000);
+    receiveRemotePageListChangeForTests();
+    await settleRead();
+    expect(listCalls).toBe(2);
+    fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+    pendingList.resolve(jsonResponse({ pages: [makeSummary(other)], groups: [] }));
+    await settleRead(0);
+    expect(ids(hook.current.pages)).toEqual(["a"]);
+    const callsAfter = listCalls;
+    receiveRemotePageListChangeForTests();
+    await settleRead(20_000);
+    expect(listCalls).toBe(callsAfter);
+    expect(ids(hook.current.pages)).toEqual(["a"]);
+  });
+
+  it("keeps the list without an error banner when a read fails, and retries shortly after", async () => {
+    createFakeBrowser();
+    const alpha = makePage("a", "Alpha", 1);
+    const beta = makePage("b", "Beta", 1);
+    let listCalls = 0;
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") {
+        listCalls += 1;
+        if (listCalls === 1) return Promise.resolve(jsonResponse({ pages: [makeSummary(alpha)], groups: [] }));
+        if (listCalls === 2) return Promise.reject(new TypeError("Failed to fetch"));
+        return Promise.resolve(jsonResponse({ pages: [alpha, beta].map(makeSummary), groups: [] }));
+      }
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(2000);
+    receiveRemotePageListChangeForTests();
+    await settleRead();
+    expect(listCalls).toBe(2);
+    expect(ids(hook.current.pages)).toEqual(["a"]);
+    expect(hook.current.error).toBe("");
+    expect(hook.current.listLoading).toBe(false);
+    await settleRead(PAGE_LIST_SYNC_TIMING.failureRetryMs[0]);
+    expect(listCalls).toBe(3);
+    expect(ids(hook.current.pages)).toEqual(["a", "b"]);
+  });
+
+  it("waits while the tab is hidden and reads once when it is shown again", async () => {
+    const { setDocumentVisibility } = createFakeBrowser();
+    const alpha = makePage("a", "Alpha", 1);
+    const beta = makePage("b", "Beta", 1);
+    let server = [makeSummary(alpha)];
+    let listCalls = 0;
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") { listCalls += 1; return Promise.resolve(jsonResponse({ pages: server, groups: [] })); }
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(2000);
+    setDocumentVisibility("hidden");
+    server = [alpha, beta].map(makeSummary);
+    receiveRemotePageListChangeForTests();
+    receiveRemotePageListChangeForTests();
+    receiveRemotePageListChangeForTests();
+    await settleRead(60_000);
+    expect(listCalls).toBe(1);
+    setDocumentVisibility("visible");
+    await settleRead();
+    expect(listCalls).toBe(2);
+    expect(ids(hook.current.pages)).toEqual(["a", "b"]);
+  });
+
+  it("does not read the list while it is not shown, only once it is shown", async () => {
+    createFakeBrowser("https://app.notefable.com/app");
+    const alpha = makePage("a", "Alpha", 1);
+    const beta = makePage("b", "Beta", 1);
+    let server = [makeSummary(alpha)];
+    let listCalls = 0;
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") { listCalls += 1; return Promise.resolve(jsonResponse({ pages: server, groups: [] })); }
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+    let enabled = true;
+    const hook = hookRuntime.mount(() => useNotePages(enabled));
+    await flushMicrotasks();
+    enabled = false;
+    hook.rerender();
+    server = [alpha, beta].map(makeSummary);
+    receiveRemotePageListChangeForTests();
+    await settleRead(30_000);
+    expect(listCalls).toBe(1);
+    enabled = true;
+    hook.rerender();
+    await settleRead();
+    expect(listCalls).toBe(2);
+    expect(ids(hook.current.pages)).toEqual(["a", "b"]);
   });
 });
