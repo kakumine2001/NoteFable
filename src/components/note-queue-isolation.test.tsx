@@ -65,6 +65,9 @@ vi.mock("@/components/note-backlinks", () => ({ NoteBacklinksSection: () => null
 vi.mock("@/components/ai-generate-panel", () => ({ WorkspaceAiEntry: () => null }));
 vi.mock("@/lib/lazy-dialogs", () => ({
   AI_CREATION_INTENT_HANDLERS: {},
+  // 分割表示の「Find in page」（page-find-bar.tsx が中身を遅延読み込みする）。この試験では開かない。
+  FIND_BARS_INTENT_HANDLERS: {},
+  findBars: { load: () => new Promise(() => {}), preload: async () => null, peek: () => null },
   LazyCanvasPagePlaceholder: (props: { title: string }) => {
     mocks.placeholderRenders += 1;
     mocks.placeholderTitle = props.title;
