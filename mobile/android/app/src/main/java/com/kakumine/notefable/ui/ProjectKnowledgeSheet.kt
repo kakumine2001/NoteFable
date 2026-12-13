@@ -37,7 +37,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -86,10 +85,8 @@ internal fun ProjectKnowledgeSheet(
     onDetailUpdated: ((ChatProjectDetail) -> ChatProjectDetail) -> Unit,
     detailVerified: Boolean = true,
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val untitled = stringResource(R.string.sb_untitled)
-    val systemText = rememberSystemText()
 
     var selectedNotes by remember(detail.id, detailVerified, detail.notes) { mutableStateOf(detail.notes) }
     var allPages by remember { mutableStateOf(sidebar.cachedPickerPages()) }
@@ -97,7 +94,8 @@ internal fun ProjectKnowledgeSheet(
     var pagesLoading by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("") }
     var savingNotes by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    // 存错误本身，显示时再按当前界面语言取文案：请求回来前后换了语言也不会留着旧语言。
+    var error by remember { mutableStateOf<SidebarError?>(null) }
 
     LaunchedEffect(project.id) {
         if (pagesVerified) return@LaunchedEffect
@@ -110,7 +108,7 @@ internal fun ProjectKnowledgeSheet(
             .onFailure {
                 allPages = null
                 pagesVerified = false
-                error = context.getString(R.string.sb_err_load_your_notes)
+                error = SidebarError(detail = null, fallback = R.string.sb_err_load_your_notes)
             }
         pagesLoading = false
     }
@@ -132,7 +130,7 @@ internal fun ProjectKnowledgeSheet(
                 onDetailUpdated { current -> current.copy(notes = next) }
             } else {
                 selectedNotes = prev
-                error = err.detail?.let { systemText.localize(it) } ?: context.getString(R.string.sb_err_save_project_settings)
+                error = SidebarError(err.detail, R.string.sb_err_save_project_settings)
             }
         }
     }
@@ -241,7 +239,7 @@ internal fun ProjectKnowledgeSheet(
                 }
 
                 error?.let {
-                    Text(it, color = Sm.Danger, fontSize = 13.sp, lineHeight = 18.sp)
+                    Text(sidebarErrorText(it), color = Sm.Danger, fontSize = 13.sp, lineHeight = 18.sp)
                 }
 
                 when {

@@ -15,10 +15,14 @@ import com.kakumine.notefable.data.SessionSummary
 import com.kakumine.notefable.data.UploadPlan
 import com.kakumine.notefable.data.UploadSlot
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -275,5 +279,276 @@ class ChatViewModelDiskCacheTest {
         vm.onSessionDeleted("s1")
         advanceUntilIdle()
         assertNull(cache.read(PersistentCache.Kind.Messages, "s1", messageList))
+    }
+
+    /** 可手动放行的调度器，用于确定性复现网络先于磁盘完成 / 慢磁盘等竞态。 */
+    private class PausedIoDispatcher : CoroutineDispatcher() {
+        var paused = false
+        private val queue = ArrayDeque<Runnable>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            if (paused) queue.addLast(block) else block.run()
+        }
+
+        fun drain() {
+            paused = false
+            while (queue.isNotEmpty()) queue.removeFirst().run()
+        }
+    }
+
+    private fun pausedDataCache(
+        root: File,
+        io: PausedIoDispatcher,
+        identity: () -> IdentitySnapshot = { IdentitySnapshot(0, "fp") },
+    ) = PersistentCache(
+        root,
+        identity = identity,
+        scope = CoroutineScope(Dispatchers.Unconfined),
+        io = io,
+    )
+
+    @Test
+    fun `fast network failure before disk read finishes still recovers cached history`() = runTest(dispatcher) {
+        seed(testDataCache(root), listOf(SessionSummary("s1", "Offline fast")), mapOf("s1" to cachedHistory))
+        val io = PausedIoDispatcher()
+        val cache = pausedDataCache(root, io)
+        val backend = Backend()
+        backend.sessionsHandler = { throw java.io.IOException("Connection refused") }
+        backend.messagesHandler = { throw java.io.IOException("Connection refused") }
+        val vm = ChatViewModel(backend, MemorySettings(), dataCache = cache)
+        advanceUntilIdle()
+        assertEquals(listOf("Offline fast"), vm.state.value.sessions.map { it.title })
+
+        // 暂停磁盘读，让网络毫秒级失败先完成，再放行磁盘读。
+        io.paused = true
+        vm.openSession("s1")
+        runCurrent()
+        assertTrue(vm.state.value.messagesLoading)
+        assertFalse(vm.state.value.messagesFailed)
+
+        io.drain()
+        advanceUntilIdle()
+
+        assertEquals(cachedHistory.map { it.content }, vm.state.value.messages.map { it.content })
+        assertFalse(vm.state.value.messagesLoading)
+        assertFalse(vm.state.value.messagesFailed)
+        assertEquals(ComposerNotice.LoadFailed, vm.state.value.notice)
+    }
+
+    @Test
+    fun `fast network success takes precedence without waiting for slow disk read`() = runTest(dispatcher) {
+        seed(testDataCache(root), listOf(SessionSummary("s1", "Chat")), mapOf("s1" to cachedHistory))
+        val io = PausedIoDispatcher()
+        val cache = pausedDataCache(root, io)
+        val fresh = listOf(MessageDto("u1", "USER", "fresh question"), MessageDto("a1", "ASSISTANT", "fresh answer"))
+        val backend = Backend()
+        backend.sessionsHandler = { listOf(SessionSummary("s1", "Chat")) }
+        backend.messagesHandler = { fresh }
+        val vm = ChatViewModel(backend, MemorySettings(), dataCache = cache)
+        advanceUntilIdle()
+
+        io.paused = true
+        vm.openSession("s1")
+        runCurrent()
+
+        // 磁盘读仍卡住时，网络成功结果已立即生效，不被旧缓存覆盖。
+        assertEquals(fresh.map { it.content }, vm.state.value.messages.map { it.content })
+        assertFalse(vm.state.value.messagesLoading)
+        assertFalse(vm.state.value.messagesFailed)
+        assertNull(vm.state.value.notice)
+
+        io.drain()
+        advanceUntilIdle()
+        assertEquals(fresh.map { it.content }, vm.state.value.messages.map { it.content })
+    }
+
+    @Test
+    fun `uncached chat failing fast preserves full-screen error and recovers on retry`() = runTest(dispatcher) {
+        seed(testDataCache(root), listOf(SessionSummary("s1", "Cached"), SessionSummary("s2", "Uncached")), mapOf("s1" to cachedHistory))
+        val io = PausedIoDispatcher()
+        val cache = pausedDataCache(root, io)
+        var fail = true
+        val fresh = listOf(MessageDto("u2", "USER", "hello"), MessageDto("a2", "ASSISTANT", "world"))
+        val backend = Backend()
+        backend.sessionsHandler = { listOf(SessionSummary("s1", "Cached"), SessionSummary("s2", "Uncached")) }
+        backend.messagesHandler = { if (fail) throw java.io.IOException("offline") else fresh }
+        val vm = ChatViewModel(backend, MemorySettings(), dataCache = cache)
+        advanceUntilIdle()
+
+        io.paused = true
+        vm.openSession("s2")
+        runCurrent()
+        io.drain()
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.messages.isEmpty())
+        assertTrue(vm.state.value.messagesFailed)
+        assertFalse(vm.state.value.messagesLoading)
+
+        fail = false
+        vm.reloadActive()
+        advanceUntilIdle()
+
+        assertEquals(fresh.map { it.content }, vm.state.value.messages.map { it.content })
+        assertFalse(vm.state.value.messagesFailed)
+        assertFalse(vm.state.value.messagesLoading)
+    }
+
+    @Test
+    fun `switching chats while disk fallback is pending does not leak previous chat`() = runTest(dispatcher) {
+        val other = listOf(MessageDto("u2", "USER", "other q"), MessageDto("a2", "ASSISTANT", "other a"))
+        seed(
+            testDataCache(root),
+            listOf(SessionSummary("s1", "First"), SessionSummary("s2", "Second")),
+            mapOf("s1" to cachedHistory, "s2" to other),
+        )
+        val io = PausedIoDispatcher()
+        val cache = pausedDataCache(root, io)
+        val backend = Backend()
+        backend.sessionsHandler = { listOf(SessionSummary("s1", "First"), SessionSummary("s2", "Second")) }
+        backend.messagesHandler = { id ->
+            if (id == "s1") throw java.io.IOException("offline") else other
+        }
+        val vm = ChatViewModel(backend, MemorySettings(), dataCache = cache)
+        advanceUntilIdle()
+
+        io.paused = true
+        vm.openSession("s1")
+        runCurrent()
+        vm.openSession("s2")
+        io.drain()
+        advanceUntilIdle()
+
+        assertEquals("s2", vm.state.value.activeSessionId)
+        assertEquals(other.map { it.content }, vm.state.value.messages.map { it.content })
+        assertFalse(vm.state.value.messagesFailed)
+    }
+
+    @Test
+    fun `fast 404 before disk read finishes evicts cache and falls back to new chat without restoring disk`() = runTest(dispatcher) {
+        seed(testDataCache(root), listOf(SessionSummary("s1", "Deleted")), mapOf("s1" to cachedHistory))
+        val io = PausedIoDispatcher()
+        val cache = pausedDataCache(root, io)
+        val backend = Backend()
+        backend.sessionsHandler = { listOf(SessionSummary("s1", "Deleted")) }
+        backend.messagesHandler = { throw ApiException(404, "Session not found.") }
+        val vm = ChatViewModel(backend, MemorySettings(), dataCache = cache)
+        advanceUntilIdle()
+
+        io.paused = true
+        vm.openSession("s1")
+        runCurrent()
+
+        assertNull(vm.state.value.activeSessionId)
+        assertTrue(vm.state.value.messages.isEmpty())
+        assertEquals(ComposerNotice.LoadFailed, vm.state.value.notice)
+
+        io.drain()
+        advanceUntilIdle()
+
+        assertNull(vm.state.value.activeSessionId)
+        assertTrue(vm.state.value.messages.isEmpty())
+        assertNull(cache.read(PersistentCache.Kind.Messages, "s1", messageList))
+    }
+
+    @Test
+    fun `401 and 403 revoke cached history both on fast failure and after disk display`() = runTest(dispatcher) {
+        seed(
+            testDataCache(root),
+            listOf(SessionSummary("s1", "Revoked fast"), SessionSummary("s2", "Revoked slow")),
+            mapOf("s1" to cachedHistory, "s2" to cachedHistory),
+        )
+        val io = PausedIoDispatcher()
+        val cache = pausedDataCache(root, io)
+        val slowGate = CompletableDeferred<List<MessageDto>>()
+        val backend = Backend()
+        backend.sessionsHandler = { listOf(SessionSummary("s1", "Revoked fast"), SessionSummary("s2", "Revoked slow")) }
+        backend.messagesHandler = { id ->
+            if (id == "s1") throw ApiException(401, "Unauthorized") else slowGate.await()
+        }
+        val vm = ChatViewModel(backend, MemorySettings(), dataCache = cache)
+        advanceUntilIdle()
+
+        // 快速 401：不还原磁盘缓存，直接显示错误并清掉磁盘条目。
+        io.paused = true
+        vm.openSession("s1")
+        runCurrent()
+        io.drain()
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.messages.isEmpty())
+        assertTrue(vm.state.value.messagesFailed)
+        assertNull(cache.read(PersistentCache.Kind.Messages, "s1", messageList))
+
+        // 慢速 403：已先显示磁盘缓存时，收到 403 后立即撤掉并清掉磁盘条目。
+        vm.openSession("s2")
+        advanceUntilIdle()
+        assertEquals(2, vm.state.value.messages.size)
+
+        slowGate.completeExceptionally(ApiException(403, "Forbidden"))
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.messages.isEmpty())
+        assertTrue(vm.state.value.messagesFailed)
+        assertNull(cache.read(PersistentCache.Kind.Messages, "s2", messageList))
+    }
+
+    @Test
+    fun `account mismatch wipe before disk fallback finishes does not restore stale user data`() = runTest(dispatcher) {
+        val first = testDataCache(root)
+        first.verifyAccount(PersistentCache.accountTag("old@example.com"), first.token())
+        seed(first, listOf(SessionSummary("s1", "Old user chat")), mapOf("s1" to cachedHistory))
+
+        val io = PausedIoDispatcher()
+        val cache = pausedDataCache(root, io)
+        val backend = Backend()
+        backend.sessionsHandler = { throw java.io.IOException("offline") }
+        backend.messagesHandler = { throw java.io.IOException("offline") }
+        val vm = ChatViewModel(backend, MemorySettings(), dataCache = cache)
+        advanceUntilIdle()
+        assertEquals(listOf("Old user chat"), vm.state.value.sessions.map { it.title })
+
+        io.paused = true
+        vm.openSession("s1")
+        runCurrent()
+
+        // 网络已失败、磁盘还在等的时候，/api/account 确认账号不匹配并清掉缓存。
+        val verifyJob = backgroundScope.launch {
+            cache.verifyAccount(PersistentCache.accountTag("other@example.com"), cache.token())
+        }
+        io.drain()
+        verifyJob.join()
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.messages.isEmpty())
+        assertTrue(vm.state.value.messagesFailed)
+        assertNull(cache.read(PersistentCache.Kind.Messages, "s1", messageList))
+    }
+
+    @Test
+    fun `identity change while disk fallback is pending does not restore previous identity data`() = runTest(dispatcher) {
+        var identity = IdentitySnapshot(0, "fp-a")
+        seed(testDataCache(root) { identity }, listOf(SessionSummary("s1", "User A")), mapOf("s1" to cachedHistory))
+        val io = PausedIoDispatcher()
+        val cache = pausedDataCache(root, io) { identity }
+        val backend = Backend()
+        backend.sessionsHandler = { throw java.io.IOException("offline") }
+        backend.messagesHandler = { throw java.io.IOException("offline") }
+        val vm = ChatViewModel(backend, MemorySettings(), dataCache = cache)
+        advanceUntilIdle()
+
+        io.paused = true
+        vm.openSession("s1")
+        runCurrent()
+
+        identity = IdentitySnapshot(1, "fp-b")
+        cache.removeAll()
+        vm.onIdentityChanged()
+        io.drain()
+        advanceUntilIdle()
+
+        assertNull(vm.state.value.activeSessionId)
+        assertTrue(vm.state.value.messages.isEmpty())
+        assertFalse(vm.state.value.messagesFailed)
     }
 }

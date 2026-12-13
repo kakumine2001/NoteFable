@@ -583,14 +583,13 @@ describe("note save-queue subscribed reader isolation", () => {
     expect(mocks.noteEditorRenders).toBe(11);
     expect(mocks.noteEditorBlocks).toEqual([paragraph("b1", "line-10")]);
 
-    // タイトル変更 -> PageAssistant は最新 title を受け取り、Parent は再描画しない。
-    // NotesWorkspace は題名の高さ合わせ・空ページのフォーカスの effect のために題名だけを購読するので 1 回描き直す
-    // （アプリでは題名の変更で一覧も変わり、もともと描き直される）。
+    // タイトル変更 -> PageAssistant は最新 title を受け取り、Parent・NotesWorkspace は再描画しない
+    // （題名の高さ合わせは題名を購読する SubscribedNotePageHeader が行い、アプリでも題名の入力で一覧を書き直さない）。
     await act(async () => {
       noteQueue.edit({ ...noteQueue.content, title: "Note Renamed" });
     });
     expect(parentRenders).toBe(1);
-    expect(mocks.workspaceRenders).toBe(2);
+    expect(mocks.workspaceRenders).toBe(1);
     expect(mocks.pageAssistantRenders).toBe(2);
     expect(mocks.pageAssistantTitle).toBe("Note Renamed");
 
@@ -599,7 +598,7 @@ describe("note save-queue subscribed reader isolation", () => {
       window.dispatchEvent(new CustomEvent(SLIDES_EVENTS.command, { detail: { action: "present" } }));
     });
     expect(parentRenders).toBe(1);
-    expect(mocks.workspaceRenders).toBe(2);
+    expect(mocks.workspaceRenders).toBe(1);
     expect(mocks.presentPlayerRenders).toBe(1);
     expect(mocks.presentPlayerTitle).toBe("Note Renamed");
 
@@ -607,14 +606,14 @@ describe("note save-queue subscribed reader isolation", () => {
       noteQueue.edit({ ...noteQueue.content, blocks: [paragraph("b1", "presenting body")] });
     });
     expect(parentRenders).toBe(1);
-    expect(mocks.workspaceRenders).toBe(2);
+    expect(mocks.workspaceRenders).toBe(1);
     expect(mocks.presentPlayerBlocks).toEqual([paragraph("b1", "presenting body")]);
 
     await act(async () => {
       noteQueue.edit({ ...noteQueue.content, title: "Presenting Live" });
     });
     expect(parentRenders).toBe(1);
-    expect(mocks.workspaceRenders).toBe(3);
+    expect(mocks.workspaceRenders).toBe(1);
     expect(mocks.presentPlayerTitle).toBe("Presenting Live");
 
     await view.unmount();

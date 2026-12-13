@@ -359,6 +359,42 @@ describe("lazy-ui client state machine", () => {
     await reopened.unmount();
   });
 
+  it("shows the connection hint instead of Loading… while offline, keeps Close, and opens the dialog once back online", async () => {
+    const d = deferred<{ default: ComponentType }>();
+    const loader = vi.fn(() => d.promise);
+    const Lazy = createLazyUi(loader);
+    const onClose = vi.fn();
+    online = false;
+    const mounted = await mount(<Lazy onLazyDismiss={onClose} />);
+    await act(async () => {
+      vi.advanceTimersByTime(LAZY_UI_INDICATOR_DELAY_MS);
+    });
+    const status = () => mounted.container.querySelector('[role="status"]')?.textContent ?? "";
+    const dialog = () => mounted.container.querySelector("dialog");
+    expect(status()).toContain("Check your connection and try again.");
+    expect(status()).not.toContain("Loading…");
+    expect(dialog()?.getAttribute("aria-label")).toBe("Check your connection and try again.");
+    expect(dialog()?.getAttribute("aria-busy")).toBeNull();
+    expect(mounted.container.querySelector('button[aria-label="Close"]')).not.toBeNull();
+
+    // つながったら読み込み中に戻り、同じ 1 回の読み込みのまま本体が開く（再読み込み・取り直しはしない）。
+    online = true;
+    await act(async () => {
+      win.dispatchEvent(makeEvent("online"));
+    });
+    expect(status()).toContain("Loading…");
+    expect(dialog()?.getAttribute("aria-label")).toBe("Loading…");
+    expect(dialog()?.getAttribute("aria-busy")).toBe("true");
+    await act(async () => {
+      d.resolve({ default: () => <div>Opened</div> });
+      await Promise.resolve();
+    });
+    expect(mounted.container.textContent).toContain("Opened");
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    await mounted.unmount();
+  });
+
   it("does not start a preload while the browser is offline or on a data-saving connection, but still loads when opened", async () => {
     const loader = vi.fn(async () => ({ default: () => <div>Opened</div> }));
     const Lazy = createLazyUi(loader);
