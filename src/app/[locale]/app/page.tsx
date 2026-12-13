@@ -71,7 +71,7 @@ import {
   type ChatPrefetchCoordinator,
 } from "@/lib/chat-prefetch";
 import { isPageEditorPreloaded, preloadPageEditor } from "@/lib/preload-editor";
-import { hasEstablishedIdentity, identityFetch, subscribeCrossTabIdentityChange, subscribeIdentityReady } from "@/lib/web-identity";
+import { getIdentityRevision, hasEstablishedIdentity, identityFetch, subscribeCrossTabIdentityChange, subscribeIdentityReady } from "@/lib/web-identity";
 import {
   cacheToken,
   evictCached,
