@@ -1500,252 +1500,270 @@ export default function Home() {
       setSendError(msg("Wait for the current reply to finish."));
       return;
     }
-    // 送信を押した時点の添付一覧と進行中の貼り付けだけを確定し、送信後に貼られたファイルは次の下書きへ残す。
-    const baseFilesAtSubmit = filesRef.current;
-    const pendingAtSubmit = [...pendingPastesRef.current];
-    let addedByPending: UploadFile[] = [];
-    if (pendingAtSubmit.length) {
-      submittingSessionKeysRef.current.add(initialRequestSessionKey);
-      const pasteNavigationIntent = sessionNavigationIntentRef.current;
-      try {
-        addedByPending = (await Promise.all(pendingAtSubmit)).flat();
-      } finally {
-        submittingSessionKeysRef.current.delete(initialRequestSessionKey);
-      }
-      if (
-        !mountedRef.current ||
-        pasteNavigationIntent !== sessionNavigationIntentRef.current ||
-        streamingSessionsRef.current[requestSessionKey] ||
-        submittingSessionKeysRef.current.has(requestSessionKey)
-      ) {
-        return;
-      }
-    }
-    const submittedIds = new Set([...baseFilesAtSubmit, ...addedByPending].map((item) => item.id));
-    const submittedFiles = filesRef.current.filter((item) => submittedIds.has(item.id));
 
-    const validationError = getUploadValidationError(submittedFiles.map(({ file }) => file), uploadOptions) || getUploadRequestError(submittedFiles.map(({ file }) => file), userContent) || getSubmissionValidationError({
-      imageGenerationMode,
-      fileMimeTypes: submittedFiles.map((item) => item.file.type),
-    });
-    // 画像の作成はノートを読まない（画像 API は文章のプロンプトと参照画像だけを受け取る）。黙って捨てずに知らせる。
-    if (imageGenerationMode && submittedPages.length) {
-      setSendError(msg("Pages can’t be attached when creating an image. Remove them or turn off image creation."));
-      flashCharacterOutcome(requestSessionKey, "error");
-      return;
-    }
-    // 断られた送信のページを戻したときなどに上限を超えることがある。黙って減らさず、外してもらう。
-    if (submittedPages.length > MAX_MESSAGE_NOTES) {
-      setSendError(msg("You can attach up to 5 pages to a message."));
-      flashCharacterOutcome(requestSessionKey, "error");
-      return;
-    }
-    if (validationError) {
-      const submitted = submittedFiles.map(({ file }) => file);
-      setSendError(() => (translate: Translate) => getUploadValidationError(submitted, uploadOptions, translate) || getUploadRequestError(submitted, userContent, translate) || translate(validationError));
-      flashCharacterOutcome(requestSessionKey, "error");
-      return;
-    }
-    // 送信ボタンは上がり終わるまで押せない。Enter で送ろうとしたときも同じ：上げている途中なら何もせず、失敗した添付は直してもらう。
-    // ただし貼り付けてすぐ Enter を押した分（送信が貼り付けを待った分）は、上がり終わるのを待って送る。
-    const submittedIdList = submittedFiles.map(({ id }) => id);
-    const pastedIds = new Set(addedByPending.map(({ id }) => id));
-    if (submittedIdList.some((id) => uploads.get(id)?.status === "failed")) {
-      // 容量不足で断られた添付は、再試行しても通らない：「失敗」ではなく容量の案内をもう一度出す。
-      const storageLimit = failedStorageLimit(submittedIdList.map((id) => uploads.get(id)));
-      if (storageLimit) storageLimitHandlerRef.current(storageLimit);
-      // アップロードのコードをダウンロードできなかった添付は、再試行しても通らない：再読み込みを勧める。
-      else setSendError(failedUploadMessage(submittedIdList.map((id) => uploads.get(id))));
-      flashCharacterOutcome(requestSessionKey, "error");
-      return;
-    }
-    if (!uploads.allReady(submittedIdList.filter((id) => !pastedIds.has(id)))) return;
-
-    setSendError("");
-    setSendNotice("");
-    flashCharacterOutcome(requestSessionKey, null);
-    stopRequestedRef.current.delete(requestSessionKey);
-    submittingSessionKeysRef.current.add(requestSessionKey);
-
-    // 保存を待つ間に別の会話へ移ったことも下の確認で分かるよう、待つ前に控える。
-    const navigationIntent = sessionNavigationIntentRef.current;
-    // 分割表示の右側ノートに未保存の編集があれば、AI が最新の本文を読めるよう先に保存する（失敗しても送信は止めない）。
-    // ホワイトボードなどがまだ保存キューへ渡していない変更（描き終わり・文字の確定の直後）も先に渡してもらう。
-    const splitPage = splitActive ? notes.active : undefined;
-    if (splitPage) {
-      await flushCanvasEditors(splitPage.pageId);
-      if (splitPage.readCurrent().dirty) await splitPage.flush().catch(() => {});
-    }
-
-    const activeSplitSelection = !imageGenerationMode && splitSelection && submittedPages.some((page) => page.id === splitSelection.pageId)
-      ? splitSelection
-      : null;
-    let selectionUpload: UploadFile | null = null;
-    const releaseSelectionPreview = () => {
-      if (!selectionUpload?.previewUrl) return;
-      selectionPreviewsRef.current.delete(selectionUpload.previewUrl);
-      URL.revokeObjectURL(selectionUpload.previewUrl);
-    };
-    const rawSubmittedFiles = submittedFiles.map(({ file }) => file);
-    const willCaptureSelection = Boolean(activeSplitSelection?.captureImage && selectedModel.supportsImageInput);
-    // 添付はもう上がっている（凭证を渡すだけ）。古くなった凭证だけ、ここで上げ直す（タイルに進み具合が出る）。
-    let uploadedTickets: string[] = [];
-    // 送信が持っていった凭证。送る前にやめたら入力欄の添付へ戻す（reattach）。
-    let detachedUploads: DetachedUploads = new Map();
-    let selectionTicket: string | null = null;
-    sendPreparingRef.current = true;
-    try {
-      // 上げ終わるのを待つ・古い凭证を上げ直すあいだは、入力欄の下に「準備中」を出す。
-      if (uploads.needsWait(submittedIdList)) setSendPreparing(true);
-      const prepared = await uploads.prepareSend(submittedIdList);
-      if (!prepared.ok) {
-        // 待つ間に失敗した・外された添付があった。本文と残りの添付は入力欄にある。
-        // 容量不足（413 storage_limit）は onStorageLimit が案内を出しているので、一般の失敗文を重ねない（Android / iOS と同じ）。
-        if (prepared.reason === "failed" && navigationIntent === sessionNavigationIntentRef.current) {
-          if (!failedStorageLimit(submittedIdList.map((id) => uploads.get(id)))) {
-            setSendError(failedUploadMessage(submittedIdList.map((id) => uploads.get(id))));
-          }
-          flashCharacterOutcome(requestSessionKey, "error");
-        }
-        submittingSessionKeysRef.current.delete(initialRequestSessionKey);
-        return;
-      }
-      // 待ち終わったその場で凭证を受け取る（この間に × で外されても、送る凭证は消されない）。
-      detachedUploads = uploads.detach(submittedIdList);
-      uploadedTickets = prepared.tickets;
-      if (willCaptureSelection && activeSplitSelection?.captureImage) {
-        setSendPreparing(true);
+    // 送る添付・ページ・選区を確定し、添付の凭证を受け取る（送らずにやめるときは null）。
+    const prepareUploadsAndSelection = async () => {
+      // 送信を押した時点の添付一覧と進行中の貼り付けだけを確定し、送信後に貼られたファイルは次の下書きへ残す。
+      const baseFilesAtSubmit = filesRef.current;
+      const pendingAtSubmit = [...pendingPastesRef.current];
+      let addedByPending: UploadFile[] = [];
+      if (pendingAtSubmit.length) {
+        submittingSessionKeysRef.current.add(initialRequestSessionKey);
+        const pasteNavigationIntent = sessionNavigationIntentRef.current;
         try {
-          const blob = await activeSplitSelection.captureImage();
-          if (blob && blob.size > 0) {
-            const imageFile = new File([blob], "selection.png", { type: "image/png" });
-            const candidateFiles = [...rawSubmittedFiles, imageFile];
-            const selectionProblem = getUploadValidationError(candidateFiles, uploadOptions, t) || getUploadRequestError(candidateFiles, userContent, t);
-            if (!selectionProblem) {
-              selectionUpload = createUploadFile(imageFile);
-              if (selectionUpload.previewUrl) selectionPreviewsRef.current.add(selectionUpload.previewUrl);
+          addedByPending = (await Promise.all(pendingAtSubmit)).flat();
+        } finally {
+          submittingSessionKeysRef.current.delete(initialRequestSessionKey);
+        }
+        if (
+          !mountedRef.current ||
+          pasteNavigationIntent !== sessionNavigationIntentRef.current ||
+          streamingSessionsRef.current[requestSessionKey] ||
+          submittingSessionKeysRef.current.has(requestSessionKey)
+        ) {
+          return null;
+        }
+      }
+      const submittedIds = new Set([...baseFilesAtSubmit, ...addedByPending].map((item) => item.id));
+      const submittedFiles = filesRef.current.filter((item) => submittedIds.has(item.id));
+
+      const validationError = getUploadValidationError(submittedFiles.map(({ file }) => file), uploadOptions) || getUploadRequestError(submittedFiles.map(({ file }) => file), userContent) || getSubmissionValidationError({
+        imageGenerationMode,
+        fileMimeTypes: submittedFiles.map((item) => item.file.type),
+      });
+      // 画像の作成はノートを読まない（画像 API は文章のプロンプトと参照画像だけを受け取る）。黙って捨てずに知らせる。
+      if (imageGenerationMode && submittedPages.length) {
+        setSendError(msg("Pages can’t be attached when creating an image. Remove them or turn off image creation."));
+        flashCharacterOutcome(requestSessionKey, "error");
+        return null;
+      }
+      // 断られた送信のページを戻したときなどに上限を超えることがある。黙って減らさず、外してもらう。
+      if (submittedPages.length > MAX_MESSAGE_NOTES) {
+        setSendError(msg("You can attach up to 5 pages to a message."));
+        flashCharacterOutcome(requestSessionKey, "error");
+        return null;
+      }
+      if (validationError) {
+        const submitted = submittedFiles.map(({ file }) => file);
+        setSendError(() => (translate: Translate) => getUploadValidationError(submitted, uploadOptions, translate) || getUploadRequestError(submitted, userContent, translate) || translate(validationError));
+        flashCharacterOutcome(requestSessionKey, "error");
+        return null;
+      }
+      // 送信ボタンは上がり終わるまで押せない。Enter で送ろうとしたときも同じ：上げている途中なら何もせず、失敗した添付は直してもらう。
+      // ただし貼り付けてすぐ Enter を押した分（送信が貼り付けを待った分）は、上がり終わるのを待って送る。
+      const submittedIdList = submittedFiles.map(({ id }) => id);
+      const pastedIds = new Set(addedByPending.map(({ id }) => id));
+      if (submittedIdList.some((id) => uploads.get(id)?.status === "failed")) {
+        // 容量不足で断られた添付は、再試行しても通らない：「失敗」ではなく容量の案内をもう一度出す。
+        const storageLimit = failedStorageLimit(submittedIdList.map((id) => uploads.get(id)));
+        if (storageLimit) storageLimitHandlerRef.current(storageLimit);
+        // アップロードのコードをダウンロードできなかった添付は、再試行しても通らない：再読み込みを勧める。
+        else setSendError(failedUploadMessage(submittedIdList.map((id) => uploads.get(id))));
+        flashCharacterOutcome(requestSessionKey, "error");
+        return null;
+      }
+      if (!uploads.allReady(submittedIdList.filter((id) => !pastedIds.has(id)))) return null;
+
+      setSendError("");
+      setSendNotice("");
+      flashCharacterOutcome(requestSessionKey, null);
+      stopRequestedRef.current.delete(requestSessionKey);
+      submittingSessionKeysRef.current.add(requestSessionKey);
+
+      // 保存を待つ間に別の会話へ移ったことも下の確認で分かるよう、待つ前に控える。
+      const navigationIntent = sessionNavigationIntentRef.current;
+      // 分割表示の右側ノートに未保存の編集があれば、AI が最新の本文を読めるよう先に保存する（失敗しても送信は止めない）。
+      // ホワイトボードなどがまだ保存キューへ渡していない変更（描き終わり・文字の確定の直後）も先に渡してもらう。
+      const splitPage = splitActive ? notes.active : undefined;
+      if (splitPage) {
+        await flushCanvasEditors(splitPage.pageId);
+        if (splitPage.readCurrent().dirty) await splitPage.flush().catch(() => {});
+      }
+
+      const activeSplitSelection = !imageGenerationMode && splitSelection && submittedPages.some((page) => page.id === splitSelection.pageId)
+        ? splitSelection
+        : null;
+      let selectionUpload: UploadFile | null = null;
+      const releaseSelectionPreview = () => {
+        if (!selectionUpload?.previewUrl) return;
+        selectionPreviewsRef.current.delete(selectionUpload.previewUrl);
+        URL.revokeObjectURL(selectionUpload.previewUrl);
+      };
+      const rawSubmittedFiles = submittedFiles.map(({ file }) => file);
+      const willCaptureSelection = Boolean(activeSplitSelection?.captureImage && selectedModel.supportsImageInput);
+      // 添付はもう上がっている（凭证を渡すだけ）。古くなった凭证だけ、ここで上げ直す（タイルに進み具合が出る）。
+      let uploadedTickets: string[] = [];
+      // 送信が持っていった凭证。送る前にやめたら入力欄の添付へ戻す（reattach）。
+      let detachedUploads: DetachedUploads = new Map();
+      let selectionTicket: string | null = null;
+      sendPreparingRef.current = true;
+      try {
+        // 上げ終わるのを待つ・古い凭证を上げ直すあいだは、入力欄の下に「準備中」を出す。
+        if (uploads.needsWait(submittedIdList)) setSendPreparing(true);
+        const prepared = await uploads.prepareSend(submittedIdList);
+        if (!prepared.ok) {
+          // 待つ間に失敗した・外された添付があった。本文と残りの添付は入力欄にある。
+          // 容量不足（413 storage_limit）は onStorageLimit が案内を出しているので、一般の失敗文を重ねない（Android / iOS と同じ）。
+          if (prepared.reason === "failed" && navigationIntent === sessionNavigationIntentRef.current) {
+            if (!failedStorageLimit(submittedIdList.map((id) => uploads.get(id)))) {
+              setSendError(failedUploadMessage(submittedIdList.map((id) => uploads.get(id))));
+            }
+            flashCharacterOutcome(requestSessionKey, "error");
+          }
+          submittingSessionKeysRef.current.delete(initialRequestSessionKey);
+          return null;
+        }
+        // 待ち終わったその場で凭证を受け取る（この間に × で外されても、送る凭证は消されない）。
+        detachedUploads = uploads.detach(submittedIdList);
+        uploadedTickets = prepared.tickets;
+        if (willCaptureSelection && activeSplitSelection?.captureImage) {
+          setSendPreparing(true);
+          try {
+            const blob = await activeSplitSelection.captureImage();
+            if (blob && blob.size > 0) {
+              const imageFile = new File([blob], "selection.png", { type: "image/png" });
+              const candidateFiles = [...rawSubmittedFiles, imageFile];
+              const selectionProblem = getUploadValidationError(candidateFiles, uploadOptions, t) || getUploadRequestError(candidateFiles, userContent, t);
+              if (!selectionProblem) {
+                selectionUpload = createUploadFile(imageFile);
+                if (selectionUpload.previewUrl) selectionPreviewsRef.current.add(selectionUpload.previewUrl);
+              } else {
+                setSendNotice(msg("Could not attach the selection screenshot this time."));
+              }
             } else {
               setSendNotice(msg("Could not attach the selection screenshot this time."));
             }
-          } else {
+          } catch {
             setSendNotice(msg("Could not attach the selection screenshot this time."));
           }
-        } catch {
-          setSendNotice(msg("Could not attach the selection screenshot this time."));
-        }
-        // 選区画像は送信のときに撮るので、ここで上げる。容量が足りない・上げられないときは画像だけあきらめて送る。
-        if (selectionUpload) {
-          selectionTicket = await uploadOptionalChatFile(selectionUpload.file, rawSubmittedFiles);
-          if (!selectionTicket) {
-            releaseSelectionPreview();
-            selectionUpload = null;
-            setSendNotice(msg("Could not attach the selection screenshot this time."));
+          // 選区画像は送信のときに撮るので、ここで上げる。容量が足りない・上げられないときは画像だけあきらめて送る。
+          if (selectionUpload) {
+            selectionTicket = await uploadOptionalChatFile(selectionUpload.file, rawSubmittedFiles);
+            if (!selectionTicket) {
+              releaseSelectionPreview();
+              selectionUpload = null;
+              setSendNotice(msg("Could not attach the selection screenshot this time."));
+            }
           }
         }
+        if (navigationIntent !== sessionNavigationIntentRef.current) {
+          releaseSelectionPreview();
+          if (selectionTicket) void cleanupClientUploads([selectionTicket]);
+          uploads.reattach(detachedUploads, (id) => filesRef.current.some((item) => item.id === id));
+          submittingSessionKeysRef.current.delete(initialRequestSessionKey);
+          return null;
+        }
+        if (selectionTicket) uploadedTickets = [...uploadedTickets, selectionTicket];
+      } finally {
+        sendPreparingRef.current = false;
+        setSendPreparing(false);
       }
-      if (navigationIntent !== sessionNavigationIntentRef.current) {
-        releaseSelectionPreview();
-        if (selectionTicket) void cleanupClientUploads([selectionTicket]);
-        uploads.reattach(detachedUploads, (id) => filesRef.current.some((item) => item.id === id));
-        submittingSessionKeysRef.current.delete(initialRequestSessionKey);
-        return;
-      }
-      if (selectionTicket) uploadedTickets = [...uploadedTickets, selectionTicket];
-    } finally {
-      sendPreparingRef.current = false;
-      setSendPreparing(false);
-    }
-
-    // 新しいチャット（下書き）の最初の送信。会話はここでは作らない：サーバーが最初の発言と一緒に作り、受け付けたら会話 ID が届く
-    // （/api/chat の X-Session-Id、/api/images の sessionId）。受け付けられる前に断られた送信は何も残さない（一覧に空の会話が出ない）。
-    // ID が届くまでは下書きのキー（requestSessionKey）で表示・停止・裏での続行を扱い、届いたら会話 ID へ移す（adoptSessionKey）。
-    // プロジェクトのページから送ったとき・プロジェクトの下書きなら、そのプロジェクトの中に作ってもらう。
-    let newChatProjectId: string | null = null;
-    if (!requestSessionId) {
-      const hubProjectId = projectSurfaceRef.current?.kind === "hub" ? projectSurfaceRef.current.projectId : null;
-      newChatProjectId = hubProjectId ?? draftProjectIdRef.current;
-      if (hubProjectId) {
-        // プロジェクトのページを閉じ、この下書きの会話を表示する（入れ先のプロジェクトは上の帯に出る）。
-        updateProjectSurface(null);
-        setDraftProjectId(hubProjectId);
-      }
-    }
-    // 最初の送信が受け付けられ、会話 ID が届いた：一覧に会話を出し、送信のロックを会話 ID へ移す
-    // （下書きのキーは手放し、裏で返答を待つ間も新しいチャットから送れるようにする）。発言を会話 ID へ移す直前に呼ぶ。
-    const adoptSessionKey = (sessionId: string) => {
-      if (isDraftMessagesKey(requestSessionKey)) {
-        const accepted = acceptedDraftSession(sessionId, userContent, newChatProjectId);
-        setSessions((current) => (current.some((item) => item.id === sessionId) ? current : [accepted, ...current]));
-        submittingSessionKeysRef.current.add(sessionId);
-        submittingSessionKeysRef.current.delete(initialRequestSessionKey);
-        holdsInitialKey = false;
-      }
-      requestSessionId = sessionId;
-      requestSessionKey = sessionId;
+      return { submittedFiles, submittedIdList, activeSplitSelection, selectionUpload, releaseSelectionPreview, uploadedTickets };
     };
+    const prepared = await prepareUploadsAndSelection();
+    if (!prepared) return;
+    const { submittedFiles, submittedIdList, activeSplitSelection, selectionUpload, releaseSelectionPreview, uploadedTickets } = prepared;
 
-    // 送信後すぐにユーザー発言と空のアシスタント枠を追加する。
-    // API の応答を待ってから描画すると体感が遅くなるため、先に表示してストリーム差分で埋めていく。
-    // 入力欄の値はここで確定する。以降は state を空にしてもこの変数を API 送信用に使う。
-    // 送信時点の添付を固定する。setFiles([]) 後もこの配列を使って FormData とプレビュー解放を行う。
-    // API 応答を待たずに画面へ出すユーザー発言。添付には送信前プレビュー URL も含める。
-    const allSubmittedFiles = selectionUpload ? [...submittedFiles, selectionUpload] : submittedFiles;
-    const localUserMessage: Message = {
-      id: crypto.randomUUID(),
-      role: "USER",
-      content: userContent,
-      model,
-      reasoningEffort: reasoning.toUpperCase(),
-      attachments: allSubmittedFiles.map(({ id, file, previewUrl }) => ({
-        id,
-        filename: file.name,
-        mimeType: file.type || "application/octet-stream",
-        size: file.size,
-        previewUrl,
-      })),
-      ...(submittedPages.length ? { pages: submittedPages } : {}),
-    };
-    // ストリームで本文や画像を流し込む対象の、空のアシスタントメッセージ ID。
-    const assistantMessageId = crypto.randomUUID();
-
-    // 送った発言と回答の出だしが見えるよう、表示中の会話なら最下部へ寄せて、以後の回答に付いていく。
-    if (activeMessagesKey() === requestSessionKey) followBottomRef.current = true;
-    updateCachedMessages(requestSessionKey, (current) => [
-      ...current,
-      localUserMessage,
-      {
-        id: assistantMessageId,
-        role: "ASSISTANT",
-        content: "",
-        model: imageGenerationMode ? null : model,
-        reasoningEffort: reasoning.toUpperCase(),
-        isGeneratingImage: imageGenerationMode,
-        isImageTurn: imageGenerationMode,
-      },
-    ]);
-    const liveInputValue = inputRef.current?.value ?? composerText.get();
-    const remainingInput = remainingComposerText(liveInputValue, submittedInputValue);
-    // 送った本文が入力欄に残っているときだけ外す。別の下書きに書き換わっていたら触らない
-    // （値を入れ直すとカーソルや変換中の文字が崩れ、復元ガードが同じ文字の入力を消してしまう）。
-    if (remainingInput !== liveInputValue) {
-      submittedInputRestoreGuardRef.current = {
-        value: submittedInputValue,
-        expiresAt: new Date().getTime() + INPUT_RESTORE_GUARD_MS,
+    // 送り先の会話を決める（新しいチャットなら、会話 ID が届いたときに移す手順も用意する）。
+    const ensureSession = () => {
+      // 新しいチャット（下書き）の最初の送信。会話はここでは作らない：サーバーが最初の発言と一緒に作り、受け付けたら会話 ID が届く
+      // （/api/chat の X-Session-Id、/api/images の sessionId）。受け付けられる前に断られた送信は何も残さない（一覧に空の会話が出ない）。
+      // ID が届くまでは下書きのキー（requestSessionKey）で表示・停止・裏での続行を扱い、届いたら会話 ID へ移す（adoptSessionKey）。
+      // プロジェクトのページから送ったとき・プロジェクトの下書きなら、そのプロジェクトの中に作ってもらう。
+      let newChatProjectId: string | null = null;
+      if (!requestSessionId) {
+        const hubProjectId = projectSurfaceRef.current?.kind === "hub" ? projectSurfaceRef.current.projectId : null;
+        newChatProjectId = hubProjectId ?? draftProjectIdRef.current;
+        if (hubProjectId) {
+          // プロジェクトのページを閉じ、この下書きの会話を表示する（入れ先のプロジェクトは上の帯に出る）。
+          updateProjectSurface(null);
+          setDraftProjectId(hubProjectId);
+        }
+      }
+      // 最初の送信が受け付けられ、会話 ID が届いた：一覧に会話を出し、送信のロックを会話 ID へ移す
+      // （下書きのキーは手放し、裏で返答を待つ間も新しいチャットから送れるようにする）。発言を会話 ID へ移す直前に呼ぶ。
+      const adoptSessionKey = (sessionId: string) => {
+        if (isDraftMessagesKey(requestSessionKey)) {
+          const accepted = acceptedDraftSession(sessionId, userContent, newChatProjectId);
+          setSessions((current) => (current.some((item) => item.id === sessionId) ? current : [accepted, ...current]));
+          submittingSessionKeysRef.current.add(sessionId);
+          submittingSessionKeysRef.current.delete(initialRequestSessionKey);
+          holdsInitialKey = false;
+        }
+        requestSessionId = sessionId;
+        requestSessionKey = sessionId;
       };
-      setInput(remainingInput);
-      if (inputRef.current) {
-        inputRef.current.value = remainingInput;
-      }
-    }
-    // 送信の準備中や、別の会話へ移った先で足した添付・ページ・引用・選区は残し、
-    // 送った分だけを外す（入力欄は会話をまたいで同じもの）。
-    setFiles((current) => withoutSent(current, submittedFiles, (item) => item.id));
-    setAttachedPages((current) => withoutSent(current, submittedPages, (page) => page.id));
-    if (submittedQuote) setQuote((current) => (current === submittedQuote ? null : current));
-    if (splitSelection) setSplitSelection((current) => (current === splitSelection ? null : current));
+      return { newChatProjectId, adoptSessionKey };
+    };
+    const { newChatProjectId, adoptSessionKey } = ensureSession();
 
-    const streamStartedAt = new Date().getTime();
-    startStreamingSession(requestSessionKey, streamStartedAt);
+    // 送った発言と空の回答枠を先に出し、入力欄から送った分を外す。
+    const appendOptimisticTurn = () => {
+      // 送信後すぐにユーザー発言と空のアシスタント枠を追加する。
+      // API の応答を待ってから描画すると体感が遅くなるため、先に表示してストリーム差分で埋めていく。
+      // 入力欄の値はここで確定する。以降は state を空にしてもこの変数を API 送信用に使う。
+      // 送信時点の添付を固定する。setFiles([]) 後もこの配列を使って FormData とプレビュー解放を行う。
+      // API 応答を待たずに画面へ出すユーザー発言。添付には送信前プレビュー URL も含める。
+      const allSubmittedFiles = selectionUpload ? [...submittedFiles, selectionUpload] : submittedFiles;
+      const localUserMessage: Message = {
+        id: crypto.randomUUID(),
+        role: "USER",
+        content: userContent,
+        model,
+        reasoningEffort: reasoning.toUpperCase(),
+        attachments: allSubmittedFiles.map(({ id, file, previewUrl }) => ({
+          id,
+          filename: file.name,
+          mimeType: file.type || "application/octet-stream",
+          size: file.size,
+          previewUrl,
+        })),
+        ...(submittedPages.length ? { pages: submittedPages } : {}),
+      };
+      // ストリームで本文や画像を流し込む対象の、空のアシスタントメッセージ ID。
+      const assistantMessageId = crypto.randomUUID();
+
+      // 送った発言と回答の出だしが見えるよう、表示中の会話なら最下部へ寄せて、以後の回答に付いていく。
+      if (activeMessagesKey() === requestSessionKey) followBottomRef.current = true;
+      updateCachedMessages(requestSessionKey, (current) => [
+        ...current,
+        localUserMessage,
+        {
+          id: assistantMessageId,
+          role: "ASSISTANT",
+          content: "",
+          model: imageGenerationMode ? null : model,
+          reasoningEffort: reasoning.toUpperCase(),
+          isGeneratingImage: imageGenerationMode,
+          isImageTurn: imageGenerationMode,
+        },
+      ]);
+      const liveInputValue = inputRef.current?.value ?? composerText.get();
+      const remainingInput = remainingComposerText(liveInputValue, submittedInputValue);
+      // 送った本文が入力欄に残っているときだけ外す。別の下書きに書き換わっていたら触らない
+      // （値を入れ直すとカーソルや変換中の文字が崩れ、復元ガードが同じ文字の入力を消してしまう）。
+      if (remainingInput !== liveInputValue) {
+        submittedInputRestoreGuardRef.current = {
+          value: submittedInputValue,
+          expiresAt: new Date().getTime() + INPUT_RESTORE_GUARD_MS,
+        };
+        setInput(remainingInput);
+        if (inputRef.current) {
+          inputRef.current.value = remainingInput;
+        }
+      }
+      // 送信の準備中や、別の会話へ移った先で足した添付・ページ・引用・選区は残し、
+      // 送った分だけを外す（入力欄は会話をまたいで同じもの）。
+      setFiles((current) => withoutSent(current, submittedFiles, (item) => item.id));
+      setAttachedPages((current) => withoutSent(current, submittedPages, (page) => page.id));
+      if (submittedQuote) setQuote((current) => (current === submittedQuote ? null : current));
+      if (splitSelection) setSplitSelection((current) => (current === splitSelection ? null : current));
+
+      const streamStartedAt = new Date().getTime();
+      startStreamingSession(requestSessionKey, streamStartedAt);
+      return { allSubmittedFiles, localUserMessage, assistantMessageId, streamStartedAt };
+    };
+    const { allSubmittedFiles, localUserMessage, assistantMessageId, streamStartedAt } = appendOptimisticTurn();
 
     // 本文・モデル設定・署名付き添付参照だけを送る。画像/ファイルのバイナリは Blob 直送済み。
     const body = new FormData();
@@ -1769,73 +1787,142 @@ export default function Home() {
     let chatController: AbortController | null = null;
     let pendingOutcome: CharacterTurnOutcome | null = null;
 
+    // 画像の作成を送り、完成した画像を回答枠へ入れる（裏で読み直す会話を返す）。
+    const sendImageTurn = async () => {
+      // 画像生成はテキストチャットとは別 API に送る。
+      // UI では完成前の部分画像を出さず、固定の生成中プレビューから完成画像へ一度だけ差し替える。
+      const generatedImageId = crypto.randomUUID();
+      // 参照画像を一緒に送れるよう、画像生成 API へも multipart/form-data で渡す。
+      const imageBody = new FormData();
+      imageBody.append("restoreOnFailure", "1");
+      imageBody.append("prompt", userContent);
+      imageBody.append("model", model);
+      imageBody.append("reasoning", reasoning);
+      appendChatTarget(imageBody, { sessionId: requestSessionId, projectId: newChatProjectId });
+      imageBody.append("uploads", JSON.stringify(uploadedTickets));
+      // 画像生成 API は完成画像だけを JSON で返す。
+      const response = await identityFetch("/api/images", {
+        method: "POST",
+        body: imageBody,
+      });
+
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw sendErrorFrom(response.status, data, msg("Failed to generate image."));
+      }
+
+      const event = (await response.json()) as ImageGenerationResult;
+      let completedSessionId = requestSessionId;
+
+      if (event.error) {
+        throw new Error(event.error);
+      }
+
+      if (!event.image?.dataUrl) {
+        throw new Error(msg("Failed to generate image."));
+      }
+
+      if (event.sessionId) {
+        completedSessionId = event.sessionId;
+        if (requestSessionKey !== event.sessionId) {
+          // 新規チャットから画像生成した場合、完成時のセッション ID へローカル表示を移す（このとき一覧にも出る）。
+          const draftKey = requestSessionKey;
+          adoptSessionKey(event.sessionId);
+          migrateCachedMessages(draftKey, event.sessionId);
+        }
+      }
+
+      updateCachedMessages(requestSessionKey, (current) =>
+        current.map((message) =>
+          message.id === assistantMessageId
+            ? {
+                ...message,
+                content: "",
+                isGeneratingImage: false,
+                generatedImages: [
+                  {
+                    id: generatedImageId,
+                    dataUrl: event.image?.dataUrl ?? "",
+                    mimeType: event.image?.mimeType ?? "image/png",
+                  },
+                ],
+              }
+            : message,
+        ),
+      );
+
+      // 保存された画像の URL と発言の ID は、入力欄を使えるようにしてから裏で読み直す。
+      if (completedSessionId) return { sessionId: completedSessionId, handoffIds: [localUserMessage.id, assistantMessageId] };
+      void loadSessions();
+      return null;
+    };
+
+    // 上限などで断られた送信を取り消し、送った本文・添付・ページ・選区を入力欄へ戻す。
+    const rollbackRejectedSend = (error: unknown, detail: string) => {
+      guestLimitHitRef.current = true;
+      setSendError(detail);
+      updateCachedMessages(requestSessionKey, (current) => current.filter((item) => item.id !== localUserMessage.id && item.id !== assistantMessageId));
+      if (error instanceof RejectedSendError && error.sessionGone && requestSessionId) forgetDeletedSession(requestSessionId);
+      releaseSelectionPreview();
+      // 待っている間に書き足した本文や添付があれば消さず、断られた分を前に足す。
+      submittedInputRestoreGuardRef.current = null;
+      const typedMeanwhile = inputRef.current?.value ?? composerText.get();
+      // 引用を付けて送った本文は、引用を入力欄の上へ戻し、質問だけを入力欄に戻す。引用が無ければ打ったままの原文を戻す。
+      // 待つ間に別の引用・選区が選ばれていたらそちらを優先し、古い選区メタデータで上書きしない。
+      const hadNewerQuote = Boolean(quoteRef.current);
+      const rejectedText = submittedQuote ? userContent : submittedInputValue;
+      const rejectedBody = submittedQuote ? restoreComposerText(userContent) : submittedInputValue;
+      const restored = typedMeanwhile.trim() ? [rejectedBody.trimEnd(), typedMeanwhile].join("\n\n") : rejectedBody;
+      // 待つ間に別の画面へ移っていたら、入力欄の代わりに預けておく。
+      if (!composerMountedRef.current) keepRejectedDraft("chat", rejectedText);
+      setInput(restored);
+      if (inputRef.current) inputRef.current.value = restored;
+      // 戻した添付の凭证はもう使えない（サーバーが受け取って消した）。入力欄に戻ったら上げ直す（sync）。
+      uploads.release(submittedIdList);
+      if (submittedFiles.length) setFiles((current) => [...submittedFiles, ...current.filter((item) => !submittedFiles.some((sent) => sent.id === item.id))]);
+      // 合わせて上限を超えても切り捨てない（送る前に知らせて、利用者に外してもらう）。
+      if (submittedPages.length) setAttachedPages((current) => [...submittedPages, ...current.filter((item) => !submittedPages.some((sent) => sent.id === item.id))]);
+      if (activeSplitSelection && !hadNewerQuote) {
+        setSplitSelection((current) => current ?? activeSplitSelection);
+      }
+    };
+
+    // 送信の後片付け（止める手段と送信ロックを外し、要るときは裏で会話を読み直す）。
+    const finishSendTurn = () => {
+      const sessionKeyAtEnd = requestSessionKey;
+      // DB から再取得した添付情報に置き換わったので、送信前 previewUrl は不要になる。
+      const releaseSubmittedPreviews = () => {
+        revokeUploadPreviews(submittedFiles);
+        releaseSelectionPreview();
+        updateCachedMessages(sessionKeyAtEnd, (current) =>
+          current.map(stripAttachmentPreviewUrls),
+        );
+      };
+      if (shouldCleanupSubmittedPreviews) releaseSubmittedPreviews();
+      stopRequestedRef.current.delete(requestSessionKey);
+      registerStop(requestSessionKey, null);
+      finishStreamingSession(requestSessionKey);
+      if (pendingOutcome) flashCharacterOutcome(requestSessionKey, pendingOutcome);
+      // 送信ロックはコントロールが使えるようになった時点で外す。cleanup（最大 10 秒）の完了を待つと、
+      // その間 Send を押しても無言で弾かれてしまう。
+      // 手放した新規チャットのロックは、その後に新規チャットから始めた別の送信のものなので触らない。
+      if (holdsInitialKey) submittingSessionKeysRef.current.delete(initialRequestSessionKey);
+      submittingSessionKeysRef.current.delete(requestSessionKey);
+      // 読み直しは入力欄を使えるようにしたあとで、待たずに裏で行う（一覧と発言を並行して読む）。
+      if (postTurnSync) {
+        const { sessionId: syncSessionId, handoffIds } = postTurnSync;
+        // プレビューは、この会話にサーバーの発言を反映したとき（この読み直しが捨てられたら、次の読み直しや開き直し）に片付ける。
+        if (submittedFiles.length > 0 || selectionUpload) {
+          (pendingPreviewReleasesRef.current[syncSessionId] ??= []).push(releaseSubmittedPreviews);
+        }
+        void syncSessionAfterTurn(syncSessionId, handoffIds);
+      }
+      uploads.release(submittedIdList);
+    };
+
     try {
       if (imageGenerationMode) {
-        // 画像生成はテキストチャットとは別 API に送る。
-        // UI では完成前の部分画像を出さず、固定の生成中プレビューから完成画像へ一度だけ差し替える。
-        const generatedImageId = crypto.randomUUID();
-        // 参照画像を一緒に送れるよう、画像生成 API へも multipart/form-data で渡す。
-        const imageBody = new FormData();
-        imageBody.append("restoreOnFailure", "1");
-        imageBody.append("prompt", userContent);
-        imageBody.append("model", model);
-        imageBody.append("reasoning", reasoning);
-        appendChatTarget(imageBody, { sessionId: requestSessionId, projectId: newChatProjectId });
-        imageBody.append("uploads", JSON.stringify(uploadedTickets));
-        // 画像生成 API は完成画像だけを JSON で返す。
-        const response = await identityFetch("/api/images", {
-          method: "POST",
-          body: imageBody,
-        });
-
-        if (!response.ok) {
-          const data = await response.json().catch(() => ({}));
-          throw sendErrorFrom(response.status, data, msg("Failed to generate image."));
-        }
-
-        const event = (await response.json()) as ImageGenerationResult;
-        let completedSessionId = requestSessionId;
-
-        if (event.error) {
-          throw new Error(event.error);
-        }
-
-        if (!event.image?.dataUrl) {
-          throw new Error(msg("Failed to generate image."));
-        }
-
-        if (event.sessionId) {
-          completedSessionId = event.sessionId;
-          if (requestSessionKey !== event.sessionId) {
-            // 新規チャットから画像生成した場合、完成時のセッション ID へローカル表示を移す（このとき一覧にも出る）。
-            const draftKey = requestSessionKey;
-            adoptSessionKey(event.sessionId);
-            migrateCachedMessages(draftKey, event.sessionId);
-          }
-        }
-
-        updateCachedMessages(requestSessionKey, (current) =>
-          current.map((message) =>
-            message.id === assistantMessageId
-              ? {
-                  ...message,
-                  content: "",
-                  isGeneratingImage: false,
-                  generatedImages: [
-                    {
-                      id: generatedImageId,
-                      dataUrl: event.image?.dataUrl ?? "",
-                      mimeType: event.image?.mimeType ?? "image/png",
-                    },
-                  ],
-                }
-              : message,
-          ),
-        );
-
-        // 保存された画像の URL と発言の ID は、入力欄を使えるようにしてから裏で読み直す。
-        if (completedSessionId) postTurnSync = { sessionId: completedSessionId, handoffIds: [localUserMessage.id, assistantMessageId] };
-        else void loadSessions();
+        postTurnSync = await sendImageTurn();
         pendingOutcome = "completed";
         return;
       }
@@ -1888,32 +1975,7 @@ export default function Home() {
       }
       if (isDraftMessagesKey(requestSessionKey)) void loadSessions();
       if (shouldRestoreSend(error)) {
-        guestLimitHitRef.current = true;
-        setSendError(detail);
-        updateCachedMessages(requestSessionKey, (current) => current.filter((item) => item.id !== localUserMessage.id && item.id !== assistantMessageId));
-        if (error instanceof RejectedSendError && error.sessionGone && requestSessionId) forgetDeletedSession(requestSessionId);
-        releaseSelectionPreview();
-        // 待っている間に書き足した本文や添付があれば消さず、断られた分を前に足す。
-        submittedInputRestoreGuardRef.current = null;
-        const typedMeanwhile = inputRef.current?.value ?? composerText.get();
-        // 引用を付けて送った本文は、引用を入力欄の上へ戻し、質問だけを入力欄に戻す。引用が無ければ打ったままの原文を戻す。
-        // 待つ間に別の引用・選区が選ばれていたらそちらを優先し、古い選区メタデータで上書きしない。
-        const hadNewerQuote = Boolean(quoteRef.current);
-        const rejectedText = submittedQuote ? userContent : submittedInputValue;
-        const rejectedBody = submittedQuote ? restoreComposerText(userContent) : submittedInputValue;
-        const restored = typedMeanwhile.trim() ? [rejectedBody.trimEnd(), typedMeanwhile].join("\n\n") : rejectedBody;
-        // 待つ間に別の画面へ移っていたら、入力欄の代わりに預けておく。
-        if (!composerMountedRef.current) keepRejectedDraft("chat", rejectedText);
-        setInput(restored);
-        if (inputRef.current) inputRef.current.value = restored;
-        // 戻した添付の凭证はもう使えない（サーバーが受け取って消した）。入力欄に戻ったら上げ直す（sync）。
-        uploads.release(submittedIdList);
-        if (submittedFiles.length) setFiles((current) => [...submittedFiles, ...current.filter((item) => !submittedFiles.some((sent) => sent.id === item.id))]);
-        // 合わせて上限を超えても切り捨てない（送る前に知らせて、利用者に外してもらう）。
-        if (submittedPages.length) setAttachedPages((current) => [...submittedPages, ...current.filter((item) => !submittedPages.some((sent) => sent.id === item.id))]);
-        if (activeSplitSelection && !hadNewerQuote) {
-          setSplitSelection((current) => current ?? activeSplitSelection);
-        }
+        rollbackRejectedSend(error, detail);
         return;
       }
       // 保存済み・保存状態不明（ネットワーク切断など）なら、失敗した吹き出しを残す。
@@ -1922,35 +1984,7 @@ export default function Home() {
           activity: applyActivityEvent(message.activity ?? [], { type: "failure", id: "request-failure", offset: message.content ? message.content.length + 2 : 0, detail }) }
         : message));
     } finally {
-      const sessionKeyAtEnd = requestSessionKey;
-      // DB から再取得した添付情報に置き換わったので、送信前 previewUrl は不要になる。
-      const releaseSubmittedPreviews = () => {
-        revokeUploadPreviews(submittedFiles);
-        releaseSelectionPreview();
-        updateCachedMessages(sessionKeyAtEnd, (current) =>
-          current.map(stripAttachmentPreviewUrls),
-        );
-      };
-      if (shouldCleanupSubmittedPreviews) releaseSubmittedPreviews();
-      stopRequestedRef.current.delete(requestSessionKey);
-      registerStop(requestSessionKey, null);
-      finishStreamingSession(requestSessionKey);
-      if (pendingOutcome) flashCharacterOutcome(requestSessionKey, pendingOutcome);
-      // 送信ロックはコントロールが使えるようになった時点で外す。cleanup（最大 10 秒）の完了を待つと、
-      // その間 Send を押しても無言で弾かれてしまう。
-      // 手放した新規チャットのロックは、その後に新規チャットから始めた別の送信のものなので触らない。
-      if (holdsInitialKey) submittingSessionKeysRef.current.delete(initialRequestSessionKey);
-      submittingSessionKeysRef.current.delete(requestSessionKey);
-      // 読み直しは入力欄を使えるようにしたあとで、待たずに裏で行う（一覧と発言を並行して読む）。
-      if (postTurnSync) {
-        const { sessionId: syncSessionId, handoffIds } = postTurnSync;
-        // プレビューは、この会話にサーバーの発言を反映したとき（この読み直しが捨てられたら、次の読み直しや開き直し）に片付ける。
-        if (submittedFiles.length > 0 || selectionUpload) {
-          (pendingPreviewReleasesRef.current[syncSessionId] ??= []).push(releaseSubmittedPreviews);
-        }
-        void syncSessionAfterTurn(syncSessionId, handoffIds);
-      }
-      uploads.release(submittedIdList);
+      finishSendTurn();
       await cleanupClientUploads(uploadedTickets);
     }
   }
