@@ -1,4 +1,5 @@
 import { getDialogCacheEpoch, PROJECTS_CHANGED_EVENT } from "@/lib/dialog-cache";
+import { announcePageListChanged, subscribeRemotePageListChanges } from "@/lib/page-list-sync";
 import { NATIVE_CACHE_SCOPE_EVENT, subscribePersistentCacheWipe } from "@/lib/persistent-cache";
 import { PAGES_TRASHED_EVENT } from "@/lib/proposal-sync";
 import { getIdentityRevision, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
@@ -11,7 +12,8 @@ import type { NotePageSummary } from "@/types/notes";
 //   進行中の取得を破棄し、前の識別子の応答を呼び出し側へ絶対に渡さない。待っていた呼び出しは今の識別子で取り直す
 //   （呼び出しごとに 2 回まで。それでも識別子が変わり続けたときだけ { status: "stale" } を返す）。
 // - このクライアント自身のページ・プロジェクト変更（イベント通知および markWorkspacePageListMutated）の後に始まった読み直しは、
-//   変更前に出た通信へ相乗りせず新しく取り直す。
+//   変更前に出た通信へ相乗りせず新しく取り直す。同じブラウザの別タブからの変更の知らせ（page-list-sync.ts）の後も同じ。
+// - markWorkspacePageListMutated は、同じブラウザの別タブにも「一覧が変わった」と知らせる（page-list-sync.ts）。
 
 const PAGE_LIST_URL = "/api/pages";
 
@@ -71,6 +73,7 @@ const activeJobs = new Set<InflightJob>();
 let boundWindow: Window | null = null;
 let unsubscribeCrossTab: (() => void) | null = null;
 let unsubscribePersistentWipe: (() => void) | null = null;
+let unsubscribeRemoteChanges: (() => void) | null = null;
 
 function abortError(signal: AbortSignal): unknown {
   if (signal.reason !== undefined) return signal.reason;
@@ -113,6 +116,9 @@ function bindIdentitySources() {
     unsubscribePersistentWipe = subscribePersistentCacheWipe(onIdentityInvalidated);
   }
   if (typeof window === "undefined") return;
+  if (!unsubscribeRemoteChanges) {
+    unsubscribeRemoteChanges = subscribeRemotePageListChanges(onPageMutated);
+  }
   if (boundWindow === window && unsubscribeCrossTab) return;
   detachWindowListeners();
   unsubscribeCrossTab?.();
@@ -157,8 +163,10 @@ export function invalidateWorkspacePageList() {
 
 // このクライアント自身のページ・プロジェクト変更（成功・失敗を問わず応答が確定した時点）で呼ぶ。
 // 変更前に始まった進行中の取得はそのまま元の呼び出し側へ返しつつ、以降の呼び出しは新しく取り直させる。
+// 同じブラウザの別タブにも知らせ、表示中の一覧を読み直してもらう（page-list-sync.ts）。
 export function markWorkspacePageListMutated() {
   onPageMutated();
+  announcePageListChanged();
 }
 
 async function executeFetch(startedEpoch: number, signal: AbortSignal): Promise<JobOutcome> {
@@ -267,6 +275,8 @@ export function resetWorkspacePageListForTests() {
   unsubscribeCrossTab = null;
   unsubscribePersistentWipe?.();
   unsubscribePersistentWipe = null;
+  unsubscribeRemoteChanges?.();
+  unsubscribeRemoteChanges = null;
   trackedDialogEpoch = null;
   trackedRevision = null;
   invalidateJobs();
