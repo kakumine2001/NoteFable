@@ -21,6 +21,14 @@ export function isNetworkSaveError(error: unknown): boolean {
   return typeof error === "object" && error !== null && networkSaveErrors.has(error);
 }
 
+// online の直後は DNS などがまだ整わず再試行が通信断で失敗することがある。その場合に限り、間を空けて最大でこの回数だけやり直す
+// （それでも失敗したら次の online か手動の再試行を待つ。無限には繰り返さない）。
+export const ONLINE_FOLLOW_UP_DELAYS_MS = [2000, 8000] as const;
+
+function isOnline() {
+  return typeof navigator === "undefined" || navigator.onLine !== false;
+}
+
 export type NoteSaveQueueOptions = {
   // 自動再試行してよいか（同一ユーザー識別子のままかなど）を毎回確認する。
   canAutoRetry?: () => boolean;
@@ -76,12 +84,16 @@ export class NoteSaveQueue implements NoteQueueHandle {
   private savedRevision = 0;
   private timer?: ReturnType<typeof setTimeout>;
   private flight?: Promise<boolean>;
+  private inFlightState?: { content: NoteContent; revision: number; version: number };
   // 別の操作でページがゴミ箱に入った（AI の提案を元に戻した）。残っている保存は送らない（404 になり、一覧に戻してしまう）。
   private disposed = false;
   // 直前の保存失敗が通信断によるもので、次の online イベントで 1 回だけ自動再試行してよいか。
   private retryOnOnline = false;
   // online イベントを受け取った回数（送信中に先に online が届いた競合を検出するために使う）。
   private onlineEpoch = 0;
+  // 直前の online に続けてまだ行える間隔つき再試行の回数（ONLINE_FOLLOW_UP_DELAYS_MS）と、その予約。
+  private onlineFollowUps = 0;
+  private onlineTimer?: ReturnType<typeof setTimeout>;
   private canAutoRetry: () => boolean;
   private listeners = new Set<() => void>();
   private snapshot?: NoteQueueSnapshot;
@@ -110,6 +122,8 @@ export class NoteSaveQueue implements NoteQueueHandle {
   }
 
   get dirty() { return this.revision !== this.savedRevision; }
+  get currentRevision() { return this.revision; }
+  get inFlight(): Readonly<{ content: NoteContent; revision: number; version: number }> | undefined { return this.inFlightState; }
   get draft(): NoteDraft { return { ...this.content, version: this.version }; }
 
   subscribe(listener: () => void) {
@@ -139,33 +153,42 @@ export class NoteSaveQueue implements NoteQueueHandle {
 
   dispose() {
     this.disposed = true;
-    this.retryOnOnline = false;
+    this.clearOnlineRetry();
     clearTimeout(this.timer);
   }
 
+  // 自動再試行の待ちをすべて取り消す（識別子の変更・編集・保存成功・最新版の読み込み・破棄）。手動の再試行と下書きはそのまま。
   clearOnlineRetry() {
     this.retryOnOnline = false;
+    this.onlineFollowUps = 0;
+    clearTimeout(this.onlineTimer);
+    this.onlineTimer = undefined;
+  }
+
+  private canRetryNow() {
+    return !this.disposed && this.retryOnOnline && this.dirty && this.status === "error" && !this.gone && this.canAutoRetry();
   }
 
   // ネットワーク復帰（window の online）時に呼ばれる。通信断で失敗した未保存下書きだけを、同一識別子かつ未破棄のときに 1 回再送する。
   // 送信中に online が先に届いた場合は重複送信せず、onlineEpoch だけ進めて run() 側で失敗後に 1 回だけやり直す。
   handleOnline() {
     if (this.disposed || !this.canAutoRetry()) {
-      this.retryOnOnline = false;
+      this.clearOnlineRetry();
       return;
     }
     this.onlineEpoch++;
+    this.onlineFollowUps = ONLINE_FOLLOW_UP_DELAYS_MS.length;
+    clearTimeout(this.onlineTimer);
+    this.onlineTimer = undefined;
     if (this.flight) return;
-    if (this.retryOnOnline && this.dirty && this.status === "error" && !this.gone) {
-      void this.flush();
-    }
+    if (this.canRetryNow()) void this.flush();
   }
 
   edit(content: NoteContent) {
     if (this.disposed) return;
     this.content = content;
     this.revision++;
-    if (this.status !== "conflict") { this.retryOnOnline = false; this.status = "pending"; this.error = ""; this.schedule(); }
+    if (this.status !== "conflict") { this.clearOnlineRetry(); this.status = "pending"; this.error = ""; this.schedule(); }
     this.emitChanged();
   }
 
@@ -191,26 +214,32 @@ export class NoteSaveQueue implements NoteQueueHandle {
       const revision = this.revision;
       const generation = this.generation;
       const content = this.content;
+      const version = this.version;
       const attemptOnlineEpoch = this.onlineEpoch;
       this.retryOnOnline = false;
+      clearTimeout(this.onlineTimer);
+      this.onlineTimer = undefined;
       this.status = "saving";
       this.error = "";
+      this.inFlightState = { content, revision, version };
       this.emitChanged();
       try {
-        const page = await this.save(content, this.version);
-        // 送っている間にページがゴミ箱へ移った（捨てられた）、または最新版へ置き換えられた（loadLatest）。
+        const page = await this.save(content, version);
+        // 送っている間にページがゴミ箱へ移った（捨てられた）。結果で一覧や下書きを書き直さない。
         if (this.disposed) return true;
+        // 送っている間に最新版へ置き換えられた（loadLatest）。古い応答で置き換え後の内容や版を戻さない。
         if (this.generation !== generation) {
           const next = this.afterReplaced();
           if (next !== "send") return next;
           continue;
         }
-        this.page = page;
-        this.version = page.version;
-        this.savedRevision = revision;
+        if (page.version >= this.version) {
+          this.page = page;
+          this.version = page.version;
+        }
+        if (revision > this.savedRevision) this.savedRevision = revision;
         this.gone = false;
-        this.retryOnOnline = false;
-        if (!this.dirty) this.content = noteContentOf(page);
+        if (!this.dirty) this.content = noteContentOf(this.page);
       } catch (error) {
         if (this.disposed) return false;
         if (this.generation !== generation) {
@@ -218,10 +247,12 @@ export class NoteSaveQueue implements NoteQueueHandle {
           if (next !== "send") return next;
           continue;
         }
+        // 離脱保存（SW / keepalive）がこの版以上をすでに確定させていたなら、古い失敗（中断・409）で状態を壊さない。
+        if (this.savedRevision >= revision) continue;
         const networkError = isNetworkSaveError(error);
         const onlineArrived = networkError
           && this.onlineEpoch !== attemptOnlineEpoch
-          && (typeof navigator === "undefined" || navigator.onLine !== false)
+          && isOnline()
           && this.canAutoRetry();
         if (onlineArrived) {
           // 送信中に online が先に届いた競合：この online に対して 1 回だけ安全にやり直す（無限再試行しない）。
@@ -232,21 +263,78 @@ export class NoteSaveQueue implements NoteQueueHandle {
         this.gone = error instanceof NoteSaveError && error.status === 404;
         this.retryOnOnline = networkError && !this.gone && this.status === "error" && this.canAutoRetry();
         this.error = error instanceof Error ? error.message : msg("Failed to save. Your draft has been kept.");
+        this.scheduleOnlineFollowUp();
         this.emitChanged();
         return false;
+      } finally {
+        this.inFlightState = undefined;
       }
     }
     if (this.disposed) return true;
-    this.retryOnOnline = false;
+    this.clearOnlineRetry();
     this.status = "saved";
     this.emitChanged();
     return true;
+  }
+
+  // online の後の再試行がまた通信断で失敗し、ブラウザはオンラインのまま：間を空けて残りの回数だけやり直す。
+  private scheduleOnlineFollowUp() {
+    if (!this.retryOnOnline || this.onlineFollowUps <= 0 || !isOnline()) {
+      this.onlineFollowUps = 0;
+      return;
+    }
+    const delay = ONLINE_FOLLOW_UP_DELAYS_MS[ONLINE_FOLLOW_UP_DELAYS_MS.length - this.onlineFollowUps];
+    this.onlineFollowUps--;
+    this.onlineTimer = setTimeout(() => {
+      this.onlineTimer = undefined;
+      if (!this.flight && this.canRetryNow()) void this.flush();
+    }, delay);
   }
 
   // 送っている間に最新版へ置き換えられた（loadLatest）後の古い応答は捨てる。置き換え後の入力があれば続けて送り、衝突中なら止める。
   private afterReplaced(): boolean | "send" {
     if (!this.dirty) return true;
     return this.status === "conflict" ? false : "send";
+  }
+
+  // 離脱保存（Service Worker / keepalive fetch）が確定させた結果をキューへ反映する（bfcache 復帰やタブ切替時）。
+  applyExternalSave(revision: number, page: NotePage) {
+    if (this.disposed) return;
+    if (page.version >= this.version) {
+      this.page = page;
+      this.version = page.version;
+    }
+    if (revision > this.savedRevision) {
+      this.savedRevision = revision;
+    }
+    this.gone = false;
+    if (!this.dirty) {
+      clearTimeout(this.timer);
+      this.clearOnlineRetry();
+      this.content = noteContentOf(this.page);
+      this.status = "saved";
+      this.error = "";
+      this.latest = undefined;
+    } else if (this.status !== "conflict" && !this.flight) {
+      this.status = "pending";
+      this.error = "";
+      this.schedule();
+    }
+    this.emitChanged();
+  }
+
+  // 離脱保存が 409 / 404 / 423 などで拒否された結果を反映する（すでに新しい版が確定済みなら無視）。
+  applyExternalFailure(revision: number, status?: number, error?: string, latest?: NotePage) {
+    if (this.disposed || this.savedRevision >= revision) return;
+    if (status === undefined && this.flight) return;
+    this.status = status === 409 ? "conflict" : "error";
+    this.latest = latest;
+    this.gone = status === 404;
+    // HTTP の応答で拒否された離脱保存は自動では送り直さない（通信断なら、次の online で送り直してよい）。
+    if (status !== undefined) this.clearOnlineRetry();
+    else this.retryOnOnline = this.status === "error" && !this.gone && this.canAutoRetry();
+    this.error = error || msg("Failed to save. Your draft has been kept.");
+    this.emitChanged();
   }
 
   loadLatest(page: NotePage) {
@@ -260,7 +348,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
     this.error = "";
     this.latest = undefined;
     this.gone = false;
-    this.retryOnOnline = false;
+    this.clearOnlineRetry();
     this.emitChanged();
   }
 }

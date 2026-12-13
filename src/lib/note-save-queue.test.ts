@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { markNetworkSaveError, NoteSaveError, NoteSaveQueue } from "./note-save-queue";
+import { isNetworkSaveError, markNetworkSaveError, NoteSaveError, NoteSaveQueue, ONLINE_FOLLOW_UP_DELAYS_MS } from "./note-save-queue";
 import type { NotePage } from "@/types/notes";
 
 const page: NotePage = { id: "page", title: "First", icon: null, cover: null, coverPosition: null, blocks: [], version: 0, groupId: null, createdAt: "2026-09-30", updatedAt: "2026-09-30" };
@@ -306,6 +306,90 @@ describe("page autosave queue", () => {
     queue.handleOnline();
     await Promise.resolve();
     expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks only fetch transport failures (TypeError) as network errors", () => {
+    expect(isNetworkSaveError(markNetworkSaveError(new TypeError("Failed to fetch")))).toBe(true);
+    expect(isNetworkSaveError(markNetworkSaveError(new DOMException("Timed out", "TimeoutError")))).toBe(false);
+    expect(isNetworkSaveError(markNetworkSaveError(new Error("Unexpected")))).toBe(false);
+    expect(isNetworkSaveError(new TypeError("never marked"))).toBe(false);
+  });
+
+  it("spaces out a bounded number of follow-up retries when the retry right after online still fails", async () => {
+    vi.useFakeTimers();
+    try {
+      const network = () => markNetworkSaveError(new TypeError("Failed to fetch"));
+      const save = vi.fn().mockImplementation(() => Promise.reject(network()));
+      const queue = new NoteSaveQueue(page, save, () => {});
+      queue.edit({ title: "Flaky", icon: null, cover: null, coverPosition: null, blocks: [] });
+      expect(await queue.flush()).toBe(false);
+      expect(save).toHaveBeenCalledTimes(1);
+
+      queue.handleOnline();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(save).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(ONLINE_FOLLOW_UP_DELAYS_MS[0] - 1);
+      expect(save).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(save).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(ONLINE_FOLLOW_UP_DELAYS_MS[1]);
+      expect(save).toHaveBeenCalledTimes(4);
+      // Budget spent: nothing more until the next online event or a manual retry.
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(save).toHaveBeenCalledTimes(4);
+      expect(queue.status).toBe("error");
+      expect(queue.dirty).toBe(true);
+
+      save.mockResolvedValueOnce({ ...page, title: "Flaky", version: 1 });
+      queue.handleOnline();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(save).toHaveBeenCalledTimes(5);
+      expect(queue.status).toBe("saved");
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(save).toHaveBeenCalledTimes(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops pending follow-up retries on a new edit, an identity change, or when the browser is offline again", async () => {
+    vi.useFakeTimers();
+    try {
+      let sameIdentity = true;
+      const save = vi.fn().mockImplementation(() => Promise.reject(markNetworkSaveError(new TypeError("Failed to fetch"))));
+      const queue = new NoteSaveQueue(page, save, () => {}, undefined, { canAutoRetry: () => sameIdentity });
+      queue.edit({ title: "One", icon: null, cover: null, coverPosition: null, blocks: [] });
+      await queue.flush();
+      queue.handleOnline();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(save).toHaveBeenCalledTimes(2);
+
+      // A new edit replaces the follow-up with the normal 1 s autosave.
+      queue.edit({ title: "Two", icon: null, cover: null, coverPosition: null, blocks: [] });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(save).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(save).toHaveBeenCalledTimes(3);
+
+      // Identity change while a follow-up is waiting: it never fires.
+      queue.handleOnline();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(save).toHaveBeenCalledTimes(4);
+      sameIdentity = false;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(save).toHaveBeenCalledTimes(4);
+
+      // Offline again when the retry fails: wait for the next online event instead.
+      sameIdentity = true;
+      vi.stubGlobal("navigator", { onLine: true });
+      queue.handleOnline();
+      vi.stubGlobal("navigator", { onLine: false });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(save).toHaveBeenCalledTimes(5);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
 
   it("blocks auto-retry when identity changes (canAutoRetry becomes false)", async () => {

@@ -2077,15 +2077,53 @@ class ChatViewModel(
 }
 
 /**
- * 回答失败时显示在"Request failed: …"后面的原因。连不上服务器（断网、域名解析失败、连接被拒或超时、TLS 握手失败）时
- * OkHttp 的原句是英文的技术信息（还带着主机地址），换成网页字典里的 [CONNECTION_FAILED]，界面按语言显示译文；
- * 服务端返回的错误（[ApiException]）和其它异常保持原句，和网页一样。
+ * 回答失败时显示在"Request failed: …"后面的原因。连不上服务器或流中途断开（断网、域名解析失败、连接被拒/重置/超时、
+ * TLS 握手失败、意外断流 EOF / ProtocolException / HTTP2 断连等）时，OkHttp 的原句是英文技术信息（常带着主机地址或 URL），
+ * 统一换成网页字典里的 [CONNECTION_FAILED]，界面按语言显示译文；
+ * 服务端返回的业务错误（[ApiException]）和其它有意义的异常保持原句，和网页一样。
  */
-internal fun chatFailureDetail(error: Throwable): String = when (error) {
-    is ApiException -> error.message ?: error.javaClass.simpleName
-    is java.net.UnknownHostException, is java.net.SocketException,
-    is java.net.SocketTimeoutException, is javax.net.ssl.SSLException -> CONNECTION_FAILED
+internal fun chatFailureDetail(error: Throwable): String = when {
+    error is ApiException -> error.message ?: error.javaClass.simpleName
+    isConnectionFailure(error) -> CONNECTION_FAILED
     else -> error.message ?: error.javaClass.simpleName
+}
+
+private fun isConnectionFailure(error: Throwable): Boolean {
+    var current: Throwable? = error
+    var depth = 0
+    while (current != null && depth < 8) {
+        if (current is ApiException) return false
+        when (current) {
+            is java.net.UnknownHostException,
+            is java.net.SocketException,
+            is java.io.InterruptedIOException,
+            is javax.net.ssl.SSLException,
+            is java.io.EOFException,
+            is java.net.ProtocolException -> return true
+        }
+        if (current is java.io.IOException) {
+            if (current.javaClass.name.startsWith("okhttp3.")) return true
+            val message = current.message?.trim()
+            if (message.isNullOrEmpty() || isTransportDisconnectMessage(message)) return true
+        }
+        current = current.cause
+        depth++
+    }
+    return false
+}
+
+private fun isTransportDisconnectMessage(message: String): Boolean {
+    val lower = message.lowercase()
+    return lower.contains("unexpected end of stream") ||
+        lower.contains("http://") ||
+        lower.contains("https://") ||
+        lower.contains("failed to connect") ||
+        lower.contains("connection reset") ||
+        lower.contains("broken pipe") ||
+        lower.contains("stream was reset") ||
+        lower.contains("software caused connection abort") ||
+        lower.contains("network is unreachable") ||
+        lower.contains("host unreachable")
 }
 
 /** 网页字典里的 "Check your connection and try again."（界面用 R.string.check_connection 显示译文）。 */
