@@ -4,7 +4,7 @@
   background: var(--notion-bg);
   color: var(--notion-text);
 }
-@media (min-width: 1024px) {
+@media (min-width: 64rem) {
   .notion-workspace {
     background: var(--notion-sidebar);
   }
@@ -257,7 +257,7 @@
   border-radius: 4px; transition: background-color 120ms ease;
 }
 .chat-row-icon-button:hover { background: var(--notes-hover); }
-@media (max-width: 639px) { .chat-row-icon-button { width: 1.9rem; height: 2.25rem; margin-inline-start: 0.05rem; } }
+@media (width < 40rem) { .chat-row-icon-button { width: 1.9rem; height: 2.25rem; margin-inline-start: 0.05rem; } }
 .chat-floating-picker { position: fixed; z-index: 70; }
 
 /* 「Sign in with Google」ボタン。Google の公式ボタン（ライト・角四角）の見た目: 白地、細い枠、4 色の G、濃い文字。 */
@@ -270,7 +270,7 @@
 .google-signin-button:hover { background: #eeeeee; box-shadow: 0 1px 2px rgba(60, 64, 67, 0.3), 0 1px 3px 1px rgba(60, 64, 67, 0.15); }
 .google-signin-button:active { background: #e6e6e6; box-shadow: none; }
 .google-signin-button:focus-visible { outline: 2px solid rgba(35, 131, 226, 0.45); outline-offset: 2px; }
-@media (max-width: 639px) { .google-signin-button { height: 44px; font-size: 15px; } }
+@media (width < 40rem) { .google-signin-button { height: 44px; font-size: 15px; } }
 
 /* 「Sign in with Apple」ボタン（Apple HIG: ライト時は黒地白文字、ダーク時は白地黒文字）。 */
 .apple-signin-button {
@@ -293,7 +293,7 @@
 }
 .signin-open-button:hover { background: var(--nf-ink-hover); }
 .signin-open-button:focus-visible { outline: 2px solid rgba(35, 131, 226, 0.45); outline-offset: 2px; }
-@media (max-width: 639px) { .signin-open-button { height: 44px; font-size: 15px; } }
+@media (width < 40rem) { .signin-open-button { height: 44px; font-size: 15px; } }
 
 /* ログインの窓: 見出し、Google で続ける、「または」の区切り、メール欄と「メールで続ける」。
    .notes-dialog / .notes-dialog-input / .notion-button はこの後ろにあるので、上書きされないよう親クラス付きで指定する。 */
@@ -373,7 +373,7 @@ dialog.signin-dialog { position: relative; width: min(calc(100% - 2rem), 25rem);
   0% { box-shadow: 0 0 0 0 rgba(35, 131, 226, 0.35); }
   100% { box-shadow: 0 0 0 10px rgba(35, 131, 226, 0); }
 }
-@media (max-width: 639px) {
+@media (width < 40rem) {
   .guest-limit-actions { flex-direction: column; align-items: stretch; }
   .guest-limit-signin { width: 100%; }
 }
@@ -433,7 +433,7 @@ dialog.signin-dialog { position: relative; width: min(calc(100% - 2rem), 25rem);
 .avatar-crop-actions button:disabled { opacity: 0.55; }
 /* 設定で替えられるワークスペースのアイコン（画像）。設定画面の見た目は settings-dialog.css。 */
 .app-icon-image { display: block; flex: none; border-radius: 22%; object-fit: cover; }
-@media (max-width: 639px) {
+@media (width < 40rem) {
   .profile-upload-button { height: 44px; font-size: 15px; }
   .avatar-crop-actions button { height: 42px; font-size: 15px; }
   .profile-name-input { height: 40px; font-size: 16px; }
@@ -444,7 +444,7 @@ dialog.signin-dialog { position: relative; width: min(calc(100% - 2rem), 25rem);
   .chat-icon-emoji { font-size: 18px; }
 }
 /* 上部バーは backdrop-filter で position: fixed の基準になるため、スマホでは絶対配置でバーの幅いっぱいに出す。 */
-@media (max-width: 639px) {
+@media (width < 40rem) {
   .notion-topbar .chat-icon-wrap { position: static; }
   .chat-icon-button { width: 2.5rem; height: 2.5rem; }
 }
@@ -470,7 +470,7 @@ dialog.signin-dialog { position: relative; width: min(calc(100% - 2rem), 25rem);
 .notes-block-editor .bn-block-column-list > .bn-block-column:last-child { padding-inline-end: 0; }
 .notes-block-editor .bn-block-column > .bn-block-outer:first-child { margin-top: 0; }
 body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !important; user-select: none !important; }
-@media (max-width: 640px) {
+@media (max-width: 40rem) {
   .notes-block-editor .bn-block-column-list { flex-direction: column; }
   .notes-block-editor .bn-block-column-list > .bn-block-column { flex-grow: 1 !important; padding: 0; overflow-x: visible; }
 }
@@ -736,10 +736,10 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   font-size: 12px; line-height: 1.4; box-shadow: none;
 }
 
-@media (max-width: 899px) {
+@media (width < 56.25rem) {
   .notes-column { padding-inline: 48px; }
 }
-@media (max-width: 639px) {
+@media (width < 40rem) {
   .notes-column { padding-inline: 24px; }
   .notes-header-inner { padding-top: 48px; }
   .notes-title { font-size: 32px; }
@@ -747,7 +747,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   .notes-page-header.has-cover .notes-icon-wrap { margin-top: -32px; }
   .notes-header-controls { opacity: 1; }
 }
-@media (max-width: 639px), (hover: none) and (pointer: coarse) {
+@media (width < 40rem), (hover: none) and (pointer: coarse) {
   /* モバイル・タッチでは Notion と同じく左端の「+ / ⋮⋮」ハンドルを出さず、ブロック長押しドラッグを使う。 */
   .notes-block-editor .bn-side-menu { display: none !important; }
 }
@@ -765,7 +765,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   background: var(--notion-sidebar);
   color: var(--notion-text);
 }
-@media (min-width: 1024px) {
+@media (min-width: 64rem) {
   .motion-desktop-sidebar .notion-sidebar { width: 16.5rem; }
 }
 
@@ -827,7 +827,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   font-weight: 620;
 }
 .sidebar-nav-item.is-active svg { color: var(--nf-ink); }
-@media (pointer: coarse), (max-width: 1023px) {
+@media (pointer: coarse), (width < 64rem) {
   .sidebar-nav-item { min-height: 2.75rem; font-size: 0.95rem; border-radius: 0.72rem; }
 }
 
@@ -904,10 +904,11 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 .nf-logo span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.0625rem; font-weight: 680; letter-spacing: -0.03em; }
 
 /* サイドバー最上部の Chat / Workspace 切替。枠線や強い影を抑えた軽やかなセグメント。
-   幅は普段は半分ずつ。名前が半分に収まらない言語（日本語の「ワークスペース」など）だけ、その側が名前の幅まで広がる。 */
+   幅は普段は半分ずつ。名前が半分に収まらない言語（日本語の「ワークスペース」など）だけ、その側が名前の幅まで広がる。
+   大きな文字で 2 つが横に並ばないときは上下 2 段にし、1 つでも幅に収まらない名前は折り返す（画面の外へはみ出さない）。 */
 .notion-segmented {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(max-content, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 2px;
   padding: 3px;
   border-radius: 0.625rem;
@@ -915,7 +916,9 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 }
 .notion-segment {
   display: flex;
-  height: 2rem;
+  min-width: fit-content;
+  min-height: 2rem;
+  flex: 1 1 0;
   align-items: center;
   justify-content: center;
   gap: 0.375rem;
@@ -924,7 +927,8 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   color: var(--sidebar-tab-muted);
   font-size: 0.8125rem;
   font-weight: 520;
-  white-space: nowrap;
+  text-align: center;
+  overflow-wrap: break-word;
   transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
 .notion-segment.is-active {
@@ -1015,7 +1019,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   display: grid; width: 2.25rem; height: 2.25rem; margin-inline-end: 0.35rem; flex: none; place-items: center;
   border-radius: 0.45rem; color: var(--notion-faint); transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
 }
-@media (hover: hover) and (min-width: 640px) {
+@media (hover: hover) and (min-width: 40rem) {
   .notes-home-move { opacity: 0; }
   .notes-home-item:hover .notes-home-move, .notes-home-move:focus-visible { opacity: 1; }
   .notes-home-move:hover { background: var(--notion-active); color: var(--notion-text); }
@@ -1108,7 +1112,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 }
 .topbar-page-title-input[readonly] { cursor: default; }
 .topbar-page-title-input::placeholder { color: var(--notion-faint); }
-@media (max-width: 639px) {
+@media (width < 40rem) {
   .topbar-page-icon { width: 32px; height: 32px; }
   /* 16px 未満だと iOS Safari が入力時に拡大する。 */
   .topbar-page-title-sizer,
@@ -1216,7 +1220,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   .attach-menu .attach-row:hover:not(:disabled) { background: var(--notion-hover); }
 }
 /* スマホではノートの添付は「＋」シートに移したので、入力欄の下の段からは外す。 */
-@media (max-width: 639px) {
+@media (width < 40rem) {
   .notion-composer .composer-page-button { display: none; }
 }
 /* 画像作成モードが入っているときに、入力欄の上へ出す外せる目印。 */
@@ -1320,7 +1324,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 }
 
 /* デスクトップでは行末アクションをグラデーション重ねで浮かせて、タイトル幅を奪わずガタつかせない。 */
-@media (hover: hover) and (min-width: 640px) {
+@media (hover: hover) and (min-width: 40rem) {
   .sidebar-row-actions {
     position: absolute;
     inset-block: 0;
@@ -1450,7 +1454,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   line-height: 1.35;
   box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
 }
-@media (max-width: 639px) {
+@media (width < 40rem) {
   .sidebar-inline-rename-input {
     font-size: 1rem;
   }
@@ -1561,7 +1565,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   .sidebar-footer-cta { transition: none !important; }
   .sidebar-footer-cta:active { transform: none !important; }
 }
-@media (max-width: 639px) {
+@media (width < 40rem) {
   .sidebar-footer-cta { height: 2.65rem; padding: 0 1rem; font-size: 0.94rem; }
 }
 /* サイドバー下部のログインボタン。枠線と影を抑えた軽やかなピル調にする。 */
@@ -1582,7 +1586,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
     border-color: var(--notion-border-strong);
   }
 }
-@media (max-width: 639px) {
+@media (width < 40rem) {
   .sidebar-footer .signin-open-button { height: 2.625rem; font-size: 0.92rem; }
 }
 .sidebar-settings-trigger {
@@ -1601,12 +1605,14 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 .sidebar-settings-trigger:hover, .sidebar-settings-trigger[aria-expanded="true"] { background: var(--notion-hover); color: var(--nf-ink); border-color: var(--notion-border-strong); }
 .sidebar-settings-trigger:focus-visible { outline: 2px solid var(--notion-blue); outline-offset: 2px; }
 .sidebar-footer .language-menu-error { padding: 0 .5rem; font-size: .75rem; }
-@media (max-width: 639px) { .sidebar-settings-trigger { width: 2.625rem; height: 2.625rem; } }
+@media (width < 40rem) { .sidebar-settings-trigger { width: 2.625rem; height: 2.625rem; } }
 /* 切り替えに失敗したとき、ボタンの後ろに出す一言（行が足りなければ次の行へ回る）。 */
 .language-menu-error { flex-basis: 100%; color: #b91c1c; }
-.notion-empty-title h1 { overflow-wrap: anywhere; }
+/* 2 行になるときは行の長さをそろえ、日本語は文節の切れ目で折り返す（「新しいチャッ／ト」のように 1 字だけ落ちない）。 */
+.notion-empty-title h1 { overflow-wrap: anywhere; text-wrap: balance; }
+.notion-empty-title h1:lang(ja) { word-break: auto-phrase; }
 .chat-project-options { margin-top: .75rem; max-height: 40dvh; overflow-y: auto; }
-@media (max-width: 639px) { .chat-more-button { width: 2.5rem; height: 2.5rem; } .chat-menu-item { min-height: 44px; } }
+@media (width < 40rem) { .chat-more-button { width: 2.5rem; height: 2.5rem; } .chat-menu-item { min-height: 44px; } }
 
 .notion-page {
   position: relative;
@@ -1715,7 +1721,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   .chat-find-count { padding-inline-end: 0; }
 }
 /* 320px 幅の端末：枠の余白を詰めて、4999/5000 の数と打った語の両方が見えるようにする。 */
-@media (max-width: 359px) {
+@media (width < 22.5rem) {
   .chat-find-bar { gap: 0.375rem; }
   .chat-find-field { gap: 0.375rem; padding: 0 0.375rem 0 0.75rem; }
 }
@@ -1733,7 +1739,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 .mobile-sidebar-toggle { display: grid; }
 .desktop-sidebar-toggle { display: none; }
 
-@media (min-width: 1024px) {
+@media (min-width: 64rem) {
   .mobile-sidebar-toggle { display: none; }
   .desktop-sidebar-toggle { display: grid; }
 }
@@ -1749,7 +1755,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   margin-inline: auto;
 }
 
-@media (min-width: 1440px) {
+@media (min-width: 90rem) {
   .motion-desktop-sidebar .notion-sidebar {
     width: clamp(16.75rem, 16.5vw, 19rem);
   }
@@ -1862,7 +1868,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 
 /* Web の新しい会話は、見出しと入力欄をひとまとまりにして中央より少し上へ。
    高さが足りないときは余白が縮み、全体がスクロールする。会話中とスマホは従来の配置。 */
-@media (min-width: 640px) {
+@media (min-width: 40rem) {
   .notion-chat-workspace.is-empty {
     position: relative;
     display: flex;
@@ -1882,7 +1888,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   .notion-chat-workspace.is-empty .notion-scroll-bottom { display: none; }
 }
 
-@media (min-width: 640px) and (max-width: 1023px) {
+@media (min-width: 40rem) and (width < 64rem) {
   .notion-chat-workspace.is-empty { padding-top: 4.5rem; }
   .notion-chat-workspace.is-empty .notion-home-switch {
     position: absolute;
@@ -2077,7 +2083,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 /* 書き出しの候補（StarterPrompts）。パソコンの幅の空の会話だけ、入力欄の下に出す。 */
 .nf-starters { display: none; }
 
-@media (min-width: 640px) {
+@media (min-width: 40rem) {
   .notion-chat-workspace.is-empty .nf-mascot-stage { justify-content: center; }
   .nf-starters { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; margin-top: 1rem; transition: opacity 160ms ease; }
   .nf-starters[data-hidden] { opacity: 0; }
@@ -2099,7 +2105,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   .nf-starters button:focus-visible { outline: 2px solid var(--nf-accent); outline-offset: 2px; }
 }
 
-@media (min-width: 640px) and (hover: hover) {
+@media (min-width: 40rem) and (hover: hover) {
   .nf-starters button:hover { border-color: var(--nf-accent-line); background: var(--nf-accent-soft); color: var(--nf-ink); transform: translateY(-1px); }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -2639,14 +2645,14 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
   to { opacity: 1; transform: translateY(0); }
 }
 
-@media (hover: none), (max-width: 639px) {
+@media (hover: none), (width < 40rem) {
   .notion-row-action { opacity: 0.78; }
   .notion-session-row.is-menu-open .notion-row-action,
   .notion-row-action:focus-visible,
   .notion-row-action:active { opacity: 1; }
 }
 
-@media (max-width: 639px) {
+@media (width < 40rem) {
   /* 文字・ボタンを指で押しやすい大きさにし、空の会話では見出しを余白の中央に置く。 */
   .notion-page-title.notion-empty-title { margin-block: auto; padding-top: 0; }
   .nf-empty-heading { display: flex; align-items: center; gap: 0.625rem; }
@@ -2663,7 +2669,7 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
   .codex-model-trigger { height: 2.5rem; font-size: 0.9375rem; }
   .notion-sidebar-action { height: 2.625rem; font-size: 0.9375rem; }
   .notion-sidebar-action.is-subtle { height: 2.5rem; font-size: 0.875rem; }
-  .notion-segment { height: 2.5rem; font-size: 0.9375rem; }
+  .notion-segment { min-height: 2.5rem; font-size: 0.9375rem; }
   /* 引き出しの中では 15px だと日本語の「チャット｜ワークスペース」が詰まりやすいので 13.5px にする。 */
   .notion-sidebar .notion-segment { font-size: 0.84375rem; }
   .notion-session-row { min-height: 2.625rem; font-size: 0.9375rem; }
@@ -2683,9 +2689,29 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
 }
 
 /* 360dp 以下の小さい画面では、入力欄の下の段（モデル名・画像・送信）が重ならないよう少し詰める。 */
-@media (max-width: 380px) {
+@media (max-width: 23.75rem) {
   .codex-model-trigger { font-size: 0.875rem; }
   .notion-composer-control { padding: 0 0.45rem; }
+}
+
+/* スマホの入力欄の下の段（＋・モデル・送信）。文字を大きくしていても、モデル名を省略したり文字を縮めたりせずに収める。
+   少し足りないときはボタンの中で推論強度を次の行へ送り、それでも狭い幅（大きな文字）ではモデルを 1 段上の行に出して、
+   ＋と送信は下の行の両端に残す（送信の位置は右下のまま）。 */
+@media (width < 40rem) {
+  .notion-composer .model-sheet-trigger { max-width: 100%; height: auto; min-height: 2.5rem; flex-wrap: wrap; row-gap: 0; padding-block: 0.25rem; text-align: start; }
+  .model-sheet-trigger-label { min-width: 0; overflow-wrap: break-word; }
+  .model-sheet-trigger-tail { display: inline-flex; min-width: 0; align-items: center; gap: 0.4rem; }
+  .notion-composer > .composer-plus, .notion-composer > .notion-send { align-self: center; }
+}
+@media (width < 18.5rem) {
+  .notion-composer .composer-model-area { grid-column: 1 / -1; grid-row: 2; }
+  .notion-composer > .composer-plus, .notion-composer > .notion-send { grid-row: 3; }
+}
+/* さらに狭い幅（スマホで文字 185% 以上など）では、空の会話の見出しの横にキャラクターを置くと 1 行に 3 字ほどしか入らない。
+   キャラクターを見出しの上へ移し、左右の余白も詰めて、見出しに 1 行の幅を全部渡す。 */
+@media (width < 13.5rem) {
+  .nf-empty-heading { flex-direction: column; align-items: flex-start; gap: 0.5rem; }
+  .notion-chat-scroll > .notion-page-column { padding-inline: 1rem; }
 }
 
 .motion-menu {
@@ -3185,7 +3211,7 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
   height: 6.5rem;
 }
 
-@media (max-width: 639px) {
+@media (width < 40rem) {
   .user-image-thumb-trigger.is-single,
   .user-image-thumb.is-single {
     max-width: min(15rem, 100%);
@@ -4016,7 +4042,7 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
 }
 
 /* スマホ幅（640px 未満）：完全不透明の黒背景 + 直角画像 */
-@media (max-width: 639px) {
+@media (width < 40rem) {
   .image-viewer-backdrop {
     background: #000000;
     backdrop-filter: none;
@@ -4198,7 +4224,7 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
 }
 
 /* スマホでは列が詰まって単語の途中で折り返され読めなくなるので、最小幅を持たせ、足りなければ横スクロールにする。 */
-@media (max-width: 639px) {
+@media (width < 40rem) {
   .markdown-body th,
   .markdown-body td {
     min-width: 5.5rem;
@@ -4661,7 +4687,7 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 .ws-image-error { margin: 10px 0 0; color: var(--nf-danger, #b91c1c); font-size: 13px; line-height: 1.45; }
 .ws-image-dialog .guest-limit-prompt { width: 100%; max-width: none; margin: 12px 0 0; }
 .ws-image-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-@media (max-width: 639px) {
+@media (width < 40rem) {
   .ws-image-dialog { padding: 1.15rem; }
   .ws-image-size { min-height: 2.35rem; font-size: 0.875rem; }
   .ws-image-actions .notion-button { min-height: 2.5rem; }
@@ -4818,7 +4844,7 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 }
 .ws-filter-pill:focus-visible { outline: 2px solid var(--nf-accent-line); outline-offset: 1px; }
 
-@media (max-width: 639px) {
+@media (width < 40rem) {
   .ws-home-header {
     flex-direction: row; flex-wrap: nowrap; align-items: center; justify-content: space-between;
     gap: 0.5rem; margin-bottom: 0.75rem; padding-top: 0.75rem;
@@ -4859,7 +4885,7 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 .notes-recent-list::-webkit-scrollbar { display: none; }
 .notes-recent-list li { flex: none; scroll-snap-align: start; }
 
-@media (min-width: 640px) {
+@media (min-width: 40rem) {
   .notes-home .notes-home-title { display: none; }
   .notes-home-greeting {
     display: block; margin: 0; font-size: clamp(1.6rem, 2.4vw, 1.95rem);
@@ -4939,14 +4965,14 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
   font-size: 0.84375rem; font-weight: 600; line-height: 1.32; color: var(--nf-ink); overflow-wrap: anywhere;
 }
 .notes-recent-date { margin-top: auto; font-size: 0.71875rem; font-variant-numeric: tabular-nums; color: var(--notion-faint); }
-@media (min-width: 640px) {
+@media (min-width: 40rem) {
   .notes-recent-card { width: 12.75rem; height: 9.25rem; padding: 0 0.875rem 0.75rem; }
   .notes-recent-cover { height: 3.35rem; margin: 0 -0.875rem; padding: 0.45rem 0.55rem; }
   .notes-recent-icon { width: 2.1rem; height: 2.1rem; margin-top: -1.1rem; border-radius: 0.6rem; font-size: 1.15rem; }
   .notes-recent-name { margin-top: 0.5rem; font-size: 0.875rem; line-height: 1.35; }
 }
 /* サイドバーが常に出る幅では、ホームの中の Chat / Notes 切り替えは要らない（それより狭いとサイドバーはドロワーになる）。 */
-@media (min-width: 1024px) {
+@media (min-width: 64rem) {
   .notes-home .notion-home-switch { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -4989,7 +5015,7 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
   display: grid; place-items: center; width: 1.65rem; height: 1.65rem; border: 1px solid var(--notion-border); border-radius: 999px;
   background: color-mix(in srgb, var(--notion-surface) 84%, transparent); backdrop-filter: blur(4px);
 }
-@media (max-width: 639px) {
+@media (width < 40rem) {
   .notion-chat-scroll:has(.chat-recent) { container: empty-chat / size; }
   .notion-chat-scroll > .notion-page-column:has(.chat-recent) { padding-bottom: 0; }
   .notion-chat-workspace.is-empty:has(.chat-recent) .notion-scroll-bottom { display: none; }
@@ -5004,7 +5030,7 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 @media (hover: hover) {
   .chat-recent-open:hover .chat-recent-open-chip { background-image: linear-gradient(var(--notion-hover), var(--notion-hover)); }
 }
-@media (min-width: 640px) and (hover: hover) and (pointer: fine) {
+@media (min-width: 40rem) and (hover: hover) and (pointer: fine) {
   .chat-recent li:not(:hover):not(:focus-within) .chat-recent-open { opacity: 0; }
 }
 
@@ -5014,7 +5040,7 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 .language-menu-search { display: flex; flex: none; align-items: center; gap: .5rem; margin: .25rem; padding: .5rem; border: 1px solid var(--notion-border); border-radius: .4rem; color: var(--notion-muted); }
 .language-menu-search:focus-within { outline: 2px solid var(--notion-blue); outline-offset: 1px; }
 .language-menu-search input { width: 100%; min-width: 0; background: transparent; color: var(--notion-text); font-size: .875rem; outline: none; }
-@media (max-width: 639px), (pointer: coarse) {
+@media (width < 40rem), (pointer: coarse) {
   .language-menu-search input { font-size: 1rem; }
 }
 .language-menu-options { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
@@ -5038,7 +5064,7 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 [dir="rtl"] .sidebar-chevron.is-open {
   transform: scaleX(-1) rotate(90deg);
 }
-@media (hover: hover) and (min-width: 640px) {
+@media (hover: hover) and (min-width: 40rem) {
   [dir="rtl"] .sidebar-row-actions {
     background: linear-gradient(270deg, transparent, var(--row-bg) 1.05rem);
   }
@@ -5046,7 +5072,7 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 [dir="rtl"] .notes-recent-list {
   mask-image: linear-gradient(to left, transparent, #000 0.35rem, #000 calc(100% - 1.5rem), transparent);
 }
-@media (min-width: 640px) {
+@media (min-width: 40rem) {
   [dir="rtl"] .notes-recent-list {
     mask-image: linear-gradient(to left, transparent, #000 0.5rem, #000 calc(100% - 2rem), transparent);
   }
@@ -5126,7 +5152,7 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
   overflow: hidden;
   background: var(--notion-bg);
 }
-@media (min-width: 1024px) {
+@media (min-width: 64rem) {
   .workspace-split-shell.has-sidebar {
     margin-block: 8px;
     margin-inline-end: 8px;
@@ -5464,7 +5490,7 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
   background: rgba(24, 24, 24, 0.82);
 }
 
-@media (max-width: 639px) {
+@media (width < 40rem) {
   :root[data-theme="dark"] .image-viewer-backdrop {
     background: #000000;
   }
@@ -5683,7 +5709,7 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 /* 段組み（エディターの .bn-block-column-list と同じく横並び。狭い画面では縦に積む） */
 .public-note-columns { display: flex; gap: 1.5rem; min-width: 0; }
 .public-note-column { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 0.25rem; }
-@media (max-width: 640px) {
+@media (max-width: 40rem) {
   .public-note-columns { flex-direction: column; gap: 0.25rem; }
 }
 .public-note-toggle-row { display: flex; align-items: flex-start; gap: 0.25rem; }
@@ -6252,7 +6278,7 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
   padding: 10px 16px;
   border-top: 1px solid var(--notion-border);
 }
-@media (max-width: 480px) {
+@media (max-width: 30rem) {
   .whiteboard-picker-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 }
 
@@ -6526,10 +6552,10 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
   .notes-floating-toc-link:hover { color: var(--notes-text); background: var(--notes-hover); }
 }
 .notes-floating-toc-link:focus-visible { outline: 2px solid var(--notion-blue); outline-offset: -1px; }
-@media (max-width: 1239px) {
+@media (width < 77.5rem) {
   .notes-floating-toc { display: none; }
 }
-@media (max-width: 1479px) {
+@media (width < 92.5rem) {
   .notes-workspace.is-full-width .notes-floating-toc { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -6858,7 +6884,7 @@ body.notes-touch-block-dragging .bn-ak-toolbar {
   outline: 2px solid var(--nf-accent);
   outline-offset: -1px;
 }
-@media (max-width: 639px) {
+@media (width < 40rem) {
   .notes-block-bar {
     flex-wrap: wrap;
     gap: 4px 1px;
@@ -7079,7 +7105,7 @@ dialog.notes-dialog.slides-wizard[open] { display: flex; flex-direction: column;
 .slides-wizard-progress-fill { height: 100%; border-radius: 999px; background: var(--nf-accent); transition: width 0.2s ease; }
 @media (prefers-reduced-motion: reduce) { .slides-wizard-progress-fill { transition: none; } }
 .slides-wizard .guest-limit-prompt { width: 100%; max-width: none; margin-bottom: 0; }
-@media (max-width: 639px) {
+@media (width < 40rem) {
   dialog.notes-dialog.slides-wizard { width: 100%; max-width: 100%; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; }
   .slides-wizard-header { padding-block-start: calc(0.75rem + env(safe-area-inset-top)); padding-inline: 1rem 0.5rem; }
   .slides-wizard-body, .slides-wizard-footer { padding-inline: 1rem; }
@@ -7612,7 +7638,7 @@ dialog.notes-dialog.ai-gen-dialog[open] {
 }
 .ai-gen-dialog .guest-limit-prompt { width: 100%; max-width: none; margin-bottom: 0; }
 
-@media (max-width: 639px) {
+@media (width < 40rem) {
   .ws-ai-studio { margin-bottom: 1.125rem; }
   dialog.notes-dialog.ai-gen-dialog { width: 100%; max-width: 100%; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; }
   .ai-gen-header { padding-block-start: calc(0.75rem + env(safe-area-inset-top)); padding-inline: 1rem 0.6rem; }

@@ -35,7 +35,7 @@ import {
 
 // Notes のホーム: 作成済みのページをプロジェクトごと（種類は混ぜる）と、プロジェクトなしは種類ごとの分区（サイドバーと同じ、#168）に並べて、
 // 押したものを開く。ページが 0 件のときは呼び出し側が空状態を出す。
-// パソコン幅（640px 以上）では、上にあいさつ・クイック作成デッキ・「最近編集したページ」のカード（すべての種類、種類のアイコン付き）を出す。
+// パソコン幅（40rem 以上）では、上にあいさつ・クイック作成デッキ・「最近編集したページ」のカード（すべての種類、種類のアイコン付き）を出す。
 export function NotesHome({ pages, projects, groupError, busy, onOpen, onPrefetch, onCancelPrefetch, onCreate, onGenerate, onImportPptx, onImport, onWorkspaceChange, onMoveNote, onCreateProject, onOpenProject, onReorder, onMoveToPage }: {
   onMoveToPage: (pageId: string, parentId: string) => Promise<unknown>;
   pages: NotePageSummary[];

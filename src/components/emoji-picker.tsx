@@ -12,6 +12,7 @@ import { MAX_COVER_BYTES } from "@/lib/note-document";
 import { isUploadedNoteIcon } from "@/lib/note-icon";
 import { msg } from "@/lib/i18n/translate";
 import { storageLimitFromUpload } from "@/lib/storage-limit-client";
+import { DRAWER_MEDIA_QUERY } from "@/lib/breakpoints";
 
 type FullEmojiPickerProps = {
   current: string | null;
@@ -111,11 +112,11 @@ export function Popover({ className, label, style, trigger, onClose, children }:
   return <div ref={ref} className={`notes-popover ${className}`} style={style} role="dialog" aria-label={label} tabIndex={-1}>{children}</div>;
 }
 
-// 端末の「戻る」でアプリを閉じず、選択画面だけを閉じる（サイドバーが抽屉になる 1024px 未満で有効）。
+// 端末の「戻る」でアプリを閉じず、選択画面だけを閉じる（サイドバーが抽屉になる 64rem 未満で有効）。
 // 抽屉の上に重なっても、Esc と「戻る」は先にこちらだけを閉じる。
 // ポップオーバーの開閉ではなく、常に描画されている側（開閉ボタンを持つコンポーネント）で呼ぶ。
 export function usePickerBackToClose(open: boolean, onClose: () => void) {
-  const drawerLayout = useMediaQuery("(max-width: 1023px)");
+  const drawerLayout = useMediaQuery(DRAWER_MEDIA_QUERY);
   useBackToClose(open && drawerLayout, onClose);
 }
 

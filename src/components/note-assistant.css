@@ -51,7 +51,7 @@ html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .note-ai-fab-badge { animation: none; }
 }
-@media (max-width: 639px) {
+@media (width < 40rem) {
   .note-ai-fab { inset-inline-end: 1rem; bottom: calc(1rem + env(safe-area-inset-bottom)); width: 3.5rem; height: 3.5rem; }
   /* シートが開いている間は、ボタンはシートの後ろに隠れる。 */
   .note-ai-fab.is-open { z-index: 30; }
@@ -59,7 +59,7 @@ html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
 
 /* ホワイトボード・スライドのエディターが空けた置き場所の目印（CanvasEditorProps.aiSlot）。ボタンと同じ大きさで、見えず、押せない。 */
 .page-ai-anchor { display: block; width: 3.25rem; height: 3.25rem; pointer-events: none; }
-@media (max-width: 639px) { .page-ai-anchor { width: 3.5rem; height: 3.5rem; } }
+@media (width < 40rem) { .page-ai-anchor { width: 3.5rem; height: 3.5rem; } }
 /* 目印を入れたエディターの枠（.slides-ai-slot など）も押せないようにする。ボタンを動かした後や分割表示で、
    見えない枠がスライドの隅の操作を受け止めないように。 */
 :has(> .page-ai-anchor) { pointer-events: none; }
@@ -98,7 +98,7 @@ html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
 .note-ai-history-item:disabled { opacity: 0.5; }
 .note-ai-history-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-ai-history-time { flex: none; font-size: 0.75rem; color: var(--notion-faint); }
-@media (max-width: 639px) {
+@media (width < 40rem) {
   .note-ai-history-item { min-height: 2.75rem; font-size: 0.9375rem; }
 }
 .note-ai-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0.5rem 0.9rem 0.75rem; }
@@ -251,7 +251,7 @@ html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
 }
 .note-ai-send:hover:not(:disabled) { background: var(--nf-ink-hover); }
 .note-ai-send:disabled { background: var(--notion-active); color: var(--notion-faint); }
-@media (max-width: 639px) {
+@media (width < 40rem) {
   .note-ai-input { font-size: 1rem; min-height: 2.6rem; }
   .note-ai-send { width: 2.6rem; height: 2.6rem; }
   .note-ai-chip { min-height: 2.6rem; font-size: 0.9375rem; }
@@ -260,11 +260,11 @@ html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
   .note-ai-auto-thumb { width: 12px; height: 12px; }
   .note-ai-auto-track[data-on="true"] .note-ai-auto-thumb { transform: translateX(12px); }
 }
-@media (max-width: 380px) {
+@media (max-width: 23.75rem) {
   .note-ai-tools { gap: 0.25rem; }
   .note-ai-auto { padding-inline: 0.55rem 0.45rem; font-size: 0.8125rem; }
 }
 /* スマホでは、承認ボタンも他の操作と同じ大きさにそろえる。 */
-@media (max-width: 639px) {
+@media (width < 40rem) {
   .note-ai-panel .page-edit-apply, .note-ai-panel .page-edit-discard { min-height: 2.5rem; padding: 0 1rem; font-size: 0.9375rem; }
 }

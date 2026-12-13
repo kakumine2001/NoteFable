@@ -45,7 +45,7 @@ dialog.settings-dialog .settings-body.has-unsaved { padding-bottom: 5.5rem; }
 dialog.settings-dialog .settings-group + .settings-group { margin-top: 1.25rem; }
 dialog.settings-dialog .settings-group-label { margin-block: 0 0.5rem; margin-inline-start: 0.25rem; font-size: 0.8125rem; font-weight: 550; color: var(--notion-muted); }
 dialog.settings-dialog .settings-save-error { margin: 0 0 0.75rem; }
-@media (min-width: 640px) {
+@media (min-width: 40rem) {
   dialog.settings-dialog .settings-group:not(.is-active) { display: none; }
   /* 見出しは右上に出ているので、欄ごとのラベルは出さない。余白は、出ている欄どうしの間だけに取る。 */
   dialog.settings-dialog .settings-group-label { display: none; }
@@ -92,11 +92,12 @@ dialog.settings-dialog .settings-select:focus-visible { outline: 2px solid var(-
 /* 外観（システム / ライト / ダーク）のセグメント選択。 */
 dialog.settings-dialog .settings-theme-row { flex-wrap: wrap; gap: 0.625rem 1rem; }
 dialog.settings-dialog .settings-theme-group {
-  display: inline-flex; flex: none; align-items: center; gap: 2px; padding: 2px;
+  display: inline-flex; flex: none; max-width: 100%; flex-wrap: wrap; align-items: center; gap: 2px; padding: 2px;
   border-radius: 8px; border: 1px solid var(--notion-border); background: var(--notion-sidebar);
 }
+/* 大きな文字で 1 行に並ばないときは、選択肢を折り返して欄の幅に広げる（はみ出して隠れない）。 */
 dialog.settings-dialog .settings-theme-option {
-  display: inline-flex; min-height: 2rem; align-items: center; gap: 0.35rem; padding: 0 0.65rem;
+  display: inline-flex; min-height: 2rem; flex: 1 1 auto; justify-content: center; align-items: center; gap: 0.35rem; padding: 0 0.65rem;
   border-radius: 6px; font-size: 0.8125rem; font-weight: 500; color: var(--notion-muted);
   transition: background-color 120ms ease, color 120ms ease;
 }
@@ -224,7 +225,7 @@ dialog.settings-dialog .settings-unsaved-save { background: var(--nf-on-ink, #ff
 }
 
 /* スマホ幅: 全画面（地は灰色、カードは白）。最初は入口の一覧、行を押すとその欄だけの画面。 */
-@media (max-width: 639px) {
+@media (width < 40rem) {
   dialog.settings-dialog { width: 100%; height: 100dvh; margin: 0; border-radius: 0; box-shadow: none; animation-name: settings-slide; animation-duration: 220ms; }
   dialog.settings-dialog .settings-nav, dialog.settings-dialog .settings-title-desktop { display: none; }
   dialog.settings-dialog .settings-title-mobile { display: inline; }
@@ -291,7 +292,10 @@ dialog.settings-dialog .settings-unsaved-save { background: var(--nf-on-ink, #ff
   dialog.settings-dialog .settings-unsaved { bottom: calc(1rem + env(safe-area-inset-bottom)); }
   dialog.settings-dialog .settings-unsaved button { min-height: 2.5rem; }
 }
-@media (max-width: 639px) and (hover: hover) { dialog.settings-dialog .settings-identity:hover { background: var(--notion-hover); } }
+@media (width < 40rem) and (hover: hover) { dialog.settings-dialog .settings-identity:hover { background: var(--notion-hover); } }
+/* 大きな文字のスマホ幅: 題は省略せずに折り返し、それでも狭いときは右の空きの列まで使って戻るボタンの隣から始める。 */
+@media (width < 40rem) { dialog.settings-dialog .settings-title { white-space: normal; overflow-wrap: break-word; text-wrap: balance; } }
+@media (width < 17.5rem) { dialog.settings-dialog .settings-title { grid-column: 2 / -1; text-align: start; } }
 @keyframes settings-page-forward { from { opacity: 0; transform: translateX(calc(16px * var(--settings-page-dir, 1))); } to { opacity: 1; transform: none; } }
 @keyframes settings-page-back { from { opacity: 0; transform: translateX(calc(-16px * var(--settings-page-dir, 1))); } to { opacity: 1; transform: none; } }
 
@@ -302,7 +306,9 @@ dialog.settings-dialog .settings-unsaved-save { background: var(--nf-on-ink, #ff
   dialog.settings-dialog .settings-shell[data-home="true"][data-navigated="true"] .settings-body { animation: none; }
 }
 
-/* Auto includes the effective language, so let long names wrap. */
-dialog.settings-dialog .settings-select.language-setting { height: auto; min-height: 2.25rem; padding-block: .35rem; }
-dialog.settings-dialog .settings-select.language-setting > span { white-space: normal; overflow-wrap: anywhere; text-align: start; }
-@media (max-width: 639px) { dialog.settings-dialog .settings-select.language-setting { min-height: 2.5rem; } }
+/* Auto includes the effective language, so let long names wrap. With large text the button moves below the label
+   instead of squeezing it, and words break only when a single word is wider than the row. */
+dialog.settings-dialog .settings-language-row { flex-wrap: wrap; row-gap: 0.5rem; }
+dialog.settings-dialog .settings-select.language-setting { max-width: 100%; height: auto; min-height: 2.25rem; padding-block: .35rem; }
+dialog.settings-dialog .settings-select.language-setting > span { white-space: normal; overflow-wrap: break-word; text-align: start; }
+@media (width < 40rem) { dialog.settings-dialog .settings-select.language-setting { min-height: 2.5rem; } }

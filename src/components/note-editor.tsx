@@ -28,7 +28,8 @@ import { MathEditorProvider, canInsertInlineMath, convertSelectionToInlineMath, 
 import { NoteWhiteboardProvider, createWhiteboardBlockSpec, markNextWhiteboardBlockAutoOpen } from "@/components/note-whiteboard";
 import { NOTE_TEXT_BLOCKS, blockMatchesTarget, codeBlockText, selectedRootBlocks } from "@/lib/note-block-actions";
 import { BLOCK_COLORS, NoteBlockSelectionOverlay, blockSelectionExtension, convertBlocks, duplicateBlocks, paintBlocksColor, useNoteBlockSelection, type NoteBlockEditorLike } from "@/components/note-block-selection-ui";
-import { MOBILE_SIDE_MENU_MAX_WIDTH, createSideMenuOffsetMiddleware, shouldHideSideMenu } from "@/lib/note-touch-drag";
+import { createSideMenuOffsetMiddleware, shouldHideSideMenu } from "@/lib/note-touch-drag";
+import { PHONE_MEDIA_QUERY } from "@/lib/breakpoints";
 import { buildNoteBlockSelection, normalizeBlockSelection, type SelectableBlock } from "@/lib/note-block-selection";
 import { COLORS_DEFAULT } from "@blocknote/core";
 import type { PageSelection } from "@/lib/page-ai/types";
@@ -55,7 +56,7 @@ function readHideSideMenu(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
   return shouldHideSideMenu({
     coarsePointer: window.matchMedia("(hover: none) and (pointer: coarse)").matches,
-    narrowViewport: window.matchMedia(`(max-width: ${MOBILE_SIDE_MENU_MAX_WIDTH}px)`).matches,
+    narrowViewport: window.matchMedia(PHONE_MEDIA_QUERY).matches,
   });
 }
 
@@ -64,7 +65,7 @@ function useHideSideMenu(): boolean {
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
     const coarseMq = window.matchMedia("(hover: none) and (pointer: coarse)");
-    const narrowMq = window.matchMedia(`(max-width: ${MOBILE_SIDE_MENU_MAX_WIDTH}px)`);
+    const narrowMq = window.matchMedia(PHONE_MEDIA_QUERY);
     const update = () => {
       setHidden(shouldHideSideMenu({ coarsePointer: coarseMq.matches, narrowViewport: narrowMq.matches }));
     };

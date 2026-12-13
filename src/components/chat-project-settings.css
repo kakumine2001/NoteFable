@@ -42,7 +42,7 @@ dialog.chat-project-settings { width: min(calc(100% - 1.5rem), 34rem); padding: 
 @keyframes project-settings-shake { 0%, 100% { transform: translateX(0); } 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
 @media (prefers-reduced-motion: reduce) { .project-settings-footer.project-settings-unsaved { animation: none; } }
 
-@media (max-width: 639px) {
+@media (width < 40rem) {
   dialog.chat-project-settings { width: calc(100% - 1rem); }
   .project-settings-shell { max-height: calc(100dvh - 1.5rem); }
   .project-settings-header { padding: 1rem 1rem 0.5rem; }

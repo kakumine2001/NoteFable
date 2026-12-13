@@ -136,7 +136,7 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
   const [iconPicker, setIconPicker] = useState<FloatingPosition | null>(null);
   const iconTriggerRef = useRef<HTMLButtonElement>(null);
   usePickerBackToClose(iconPicker !== null, () => setIconPicker(null));
-  const phone = useMediaQuery("(max-width: 640px)");
+  const phone = useMediaQuery("(max-width: 40rem)");
   const liveKey = `${pageId}:${generation}`;
   // 作ったばかりで中身の無いスライドは、最初の 1 枚（標題）を入れて始める（作成の続き。開いただけで書き換えるのはこの時だけ）。
   const [initial] = useState(() => {

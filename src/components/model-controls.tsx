@@ -14,6 +14,7 @@ import { ReasoningSlider } from "@/components/reasoning-slider";
 import { reasoningLabels } from "@/lib/reasoning-labels";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { useT } from "@/components/i18n-provider";
+import { PHONE_MEDIA_QUERY } from "@/lib/breakpoints";
 
 function DesktopModelSelect({
   value,
@@ -234,13 +235,13 @@ function DesktopModelSelect({
   );
 }
 
-// スマホ（640px 未満）では画面下のシート、それ以外はこれまでの小窓とスライダーを使う。
+// スマホ幅（40rem 未満）では画面下のシート、それ以外はこれまでの小窓とスライダーを使う。
 export function ModelSelect(props: {
   value: string;
   reasoning: string;
   onModelChange: (value: string) => void;
   onReasoningChange: (value: string) => void;
 }) {
-  const isPhone = useMediaQuery("(max-width: 639px)");
+  const isPhone = useMediaQuery(PHONE_MEDIA_QUERY);
   return isPhone ? <ModelSheetSelect {...props} /> : <DesktopModelSelect {...props} />;
 }
