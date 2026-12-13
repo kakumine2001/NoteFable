@@ -81,6 +81,7 @@ describe("project views, find bars and the quote button load on demand", () => {
   let backCount: number;
   let online = true;
   let saveData = false;
+  let coarse = false;
   let reloadMock: ReturnType<typeof vi.fn>;
   let selection: FakeSelection;
 
@@ -209,7 +210,7 @@ describe("project views, find bars and the quote button load on demand", () => {
     Object.defineProperty(win, "innerHeight", { value: 800, configurable: true });
     Object.defineProperty(win, "getSelection", { value: () => selection, configurable: true });
     Object.defineProperty(win, "matchMedia", {
-      value: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
+      value: (query: string) => ({ matches: coarse && query === "(pointer: coarse)", addEventListener: () => {}, removeEventListener: () => {} }),
       configurable: true,
     });
     // React が input イベントを使えると判断するように（入力欄の onChange を本物と同じ道で通す）。
@@ -272,6 +273,7 @@ describe("project views, find bars and the quote button load on demand", () => {
     backCount = 0;
     online = true;
     saveData = false;
+    coarse = false;
     selection = collapsedSelection();
     reloadMock.mockClear();
   });
@@ -540,7 +542,7 @@ describe("project views, find bars and the quote button load on demand", () => {
         const [open, setOpen] = useState(false);
         return (
           <header className="notion-topbar">
-            <button type="button" data-opener aria-label="Find in page" {...FIND_BARS_INTENT_HANDLERS} onClick={() => setOpen(true)} />
+            <button type="button" data-opener data-page-find-trigger="" aria-label="Find in page" {...FIND_BARS_INTENT_HANDLERS} onClick={() => setOpen(true)} />
             {open && <PageFindBar pageId="p1" onClose={() => setOpen(false)} />}
           </header>
         );
@@ -690,7 +692,89 @@ describe("project views, find bars and the quote button load on demand", () => {
       expect(mounted.container.querySelector(".page-find-bar")).not.toBeNull();
       await act(async () => { keyOn(mounted.container.querySelector("input.page-find-input")!, "Escape"); });
       expect(mounted.container.querySelector(".page-find-bar")).toBeNull();
+      expect(doc.activeElement).toBe(opener(mounted.container));
       await mounted.unmount();
+    });
+
+    it("Find in page: cold arrival, loading Close, failed Close, and Safari click all return focus to the trigger; touch never returns focus to a text input", async () => {
+      // 1) Cold load -> arrives -> Escape returns focus to trigger (even when Safari did not focus the button on click)
+      const cold = deferred<Record<string, unknown>>();
+      vi.doMock("@/components/find-bars", () => cold.promise);
+      const Host = await pageFindHost();
+      const mounted = await mount(<Host />);
+      const trigger = opener(mounted.container);
+      // Safari: activeElement stays on body when clicking a button
+      await act(async () => { click(trigger); });
+      await act(async () => {
+        cold.resolve(await realFindBars());
+        await cold.promise;
+      });
+      const input = mounted.container.querySelector<HTMLInputElement>("input.page-find-input")!;
+      expect(doc.activeElement).toBe(input);
+      await act(async () => { keyOn(input, "Escape"); });
+      await act(async () => { vi.runAllTimers(); });
+      expect(mounted.container.querySelector(".page-find-bar")).toBeNull();
+      expect(doc.activeElement).toBe(trigger);
+      await mounted.unmount();
+
+      // 2) Cold load -> Close during loading fallback returns focus to trigger
+      vi.resetModules();
+      const pending = deferred<Record<string, unknown>>();
+      vi.doMock("@/components/find-bars", () => pending.promise);
+      const { LAZY_UI_INDICATOR_DELAY_MS } = await import("@/lib/lazy-ui");
+      const LoadingHost = await pageFindHost();
+      const loadingMounted = await mount(<LoadingHost />);
+      const loadingTrigger = opener(loadingMounted.container);
+      loadingTrigger.focus();
+      await act(async () => { click(loadingTrigger); });
+      await act(async () => { vi.advanceTimersByTime(LAZY_UI_INDICATOR_DELAY_MS); });
+      const loadingClose = buttonByLabel(loadingMounted.container.querySelector(".lazy-frame-fallback")!, "Close")!;
+      loadingClose.focus();
+      await act(async () => { click(loadingClose); });
+      await act(async () => { vi.runAllTimers(); });
+      expect(loadingMounted.container.querySelector(".page-find-bar")).toBeNull();
+      expect(doc.activeElement).toBe(loadingTrigger);
+      await loadingMounted.unmount();
+
+      // 3) Failed load -> focuses Close -> Close returns focus to trigger
+      vi.resetModules();
+      const failing = deferred<Record<string, unknown>>();
+      vi.doMock("@/components/find-bars", () => failing.promise);
+      const FailingHost = await pageFindHost();
+      const failedMounted = await mount(<FailingHost />);
+      const failedTrigger = opener(failedMounted.container);
+      failedTrigger.focus();
+      await act(async () => { click(failedTrigger); });
+      await act(async () => {
+        failing.reject(new Error("Failed to load chunk"));
+        await failing.promise.catch(() => {});
+      });
+      const errorClose = buttonByText(failedMounted.container.querySelector(".lazy-frame-fallback.is-error")!, "Close")!;
+      expect(doc.activeElement).toBe(errorClose);
+      await act(async () => { click(errorClose); });
+      await act(async () => { vi.runAllTimers(); });
+      expect(failedMounted.container.querySelector(".page-find-bar")).toBeNull();
+      expect(doc.activeElement).toBe(failedTrigger);
+      await failedMounted.unmount();
+
+      // 4) Touch (pointer: coarse): opened while focus was in editor -> closing does NOT return focus to text input (keeps keyboard down)
+      vi.doUnmock("@/components/find-bars");
+      vi.resetModules();
+      coarse = true;
+      const lazy = await import("@/lib/lazy-dialogs");
+      await lazy.preloadFindBars();
+      const TouchHost = await pageFindHost();
+      const touchMounted = await mount(<TouchHost />);
+      const editor = doc.createElement("textarea");
+      doc.body.appendChild(editor);
+      editor.focus();
+      await act(async () => { click(opener(touchMounted.container)); });
+      const touchInput = touchMounted.container.querySelector<HTMLInputElement>("input.page-find-input")!;
+      expect(doc.activeElement).toBe(touchInput);
+      await act(async () => { triggerUserBack(); });
+      expect(touchMounted.container.querySelector(".page-find-bar")).toBeNull();
+      expect(doc.activeElement).toBe(doc.body);
+      await touchMounted.unmount();
     });
 
     it("Find in page: when the click leaves focus in the editor (Safari), a preloaded bar still takes it into its input", async () => {
