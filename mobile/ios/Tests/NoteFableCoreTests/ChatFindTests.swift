@@ -153,6 +153,34 @@ final class ChatFindTests: XCTestCase {
         XCTAssertEqual(state.query.utf16.count, ChatFind.queryMax)
     }
 
+    func testSetQueryWithSameTextKeepsCurrentMatch() {
+        var state = ChatFindState()
+        state.setQuery("museum", entries: entries)
+        state.step(forward: false)
+        XCTAssertEqual(state.position, "4/4")
+        state.setQuery("museum", entries: entries)
+        XCTAssertEqual(state.position, "4/4")
+        XCTAssertEqual(state.index, 3)
+    }
+
+    @MainActor
+    func testModelSetQueryWithSameTextDoesNotResetIndexOrRevealTick() async {
+        let model = ChatFindModel()
+        let messages = [
+            UiMessage("u1", .user, "museum first"),
+            UiMessage("a1", .assistant, "museum second\n\n```text\nmuseum third\n```"),
+        ]
+        model.open()
+        model.setQuery("museum", messages: messages, systemText: SystemText.empty.translator("en"))
+        model.step(forward: false)
+        XCTAssertEqual(model.state.position, "3/3")
+        let tick = model.revealTick
+        // TextField がフォーカスや再レイアウト時に同じ語を書き戻しても現在位置と revealTick を崩さない。
+        model.setQuery("museum", messages: messages, systemText: SystemText.empty.translator("en"))
+        XCTAssertEqual(model.state.position, "3/3")
+        XCTAssertEqual(model.revealTick, tick)
+    }
+
     func testRefreshKeepsThePositionWithoutJumpingBack() {
         var state = ChatFindState()
         state.setQuery("museum", entries: entries)

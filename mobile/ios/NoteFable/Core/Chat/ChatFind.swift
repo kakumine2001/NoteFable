@@ -179,9 +179,11 @@ struct ChatFindState: Equatable, Sendable {
         return count > 0 ? "\(index + 1)/\(count)" : nil
     }
 
-    /// 改了词：从头找，停在第一处。
+    /// 改了词：从头找，停在第一处；和当前词相同时不动（避免 TextField 聚焦或重排回写同一文本把位置重置回 1/N）。
     mutating func setQuery(_ text: String, entries: [ChatFindEntry]) {
-        query = NotePageFind.clamp(text)
+        let clamped = NotePageFind.clamp(text)
+        guard clamped != query else { return }
+        query = clamped
         matches = ChatFind.matches(entries, needle: needle)
         index = matches.isEmpty ? -1 : 0
     }
@@ -319,7 +321,9 @@ final class ChatFindModel {
     }
 
     func setQuery(_ text: String, messages: [UiMessage], systemText: SystemTextTranslator) {
-        state.setQuery(text, entries: entries(messages, systemText: systemText))
+        let clamped = NotePageFind.clamp(text)
+        guard clamped != state.query else { return }
+        state.setQuery(clamped, entries: entries(messages, systemText: systemText))
         revealTick &+= 1
     }
 

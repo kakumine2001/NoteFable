@@ -51,19 +51,26 @@ enum ChatFindPaint {
         return out
     }
 
-    /// 已经带样式的文字（代码高亮）：按原来的每一段样式切开，命中处加底色。
+    /// 已经带样式的文字（代码高亮）：保留原样式，单趟按 UTF-16 偏移在命中处加底色（避免上千处命中时反复拼接 AttributedString）。
     static func highlighted(_ text: AttributedString, _ spans: [ChatFindSpan]) -> AttributedString {
         guard !spans.isEmpty else { return text }
-        var out = AttributedString()
+        var out = text
+        var cursor = out.unicodeScalars.startIndex
         var offset = 0
-        for run in text.runs {
-            let piece = String(text[run.range].characters)
-            for slice in ChatFindSpan.slices(piece, base: offset, spans: spans) {
-                var part = AttributedString(slice.text, attributes: run.attributes)
-                if let span = slice.span { part.swiftUI.backgroundColor = color(span) }
-                out.append(part)
+        for span in spans {
+            guard span.start >= offset, span.end > span.start else { continue }
+            while cursor < out.unicodeScalars.endIndex && offset < span.start {
+                offset += out.unicodeScalars[cursor].utf16.count
+                cursor = out.unicodeScalars.index(after: cursor)
             }
-            offset += piece.utf16.count
+            let rangeStart = cursor
+            while cursor < out.unicodeScalars.endIndex && offset < span.end {
+                offset += out.unicodeScalars[cursor].utf16.count
+                cursor = out.unicodeScalars.index(after: cursor)
+            }
+            if rangeStart < cursor {
+                out[rangeStart..<cursor].swiftUI.backgroundColor = color(span)
+            }
         }
         return out
     }

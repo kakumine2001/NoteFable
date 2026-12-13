@@ -509,25 +509,26 @@ final class FixtureLaunch {
 
         case .chatFindNarrow:
             // 320pt 的窗口（`ScreenshotHooks.windowWidthOverride`）里打开长步数记录，同样从标签栏的搜索进查找；
-            // 往回跳两处（1 → 5000 → 4999），计数是最长的四位数写法。
+            // 等查找栏挂上、键盘弹起后再输入检索词并往回跳两处（1 → 5000 → 4999），计数是最长的四位数写法。
             guard await openChat(FixtureCatalog.IDs.findSession, app: app, router: router, deadline: deadline) else { return false }
             try? await Task.sleep(for: .milliseconds(400))
             router.tabBarTapped(.search)
             guard router.chatFind.isOpen, router.selectedTab == .chat else { return false }
+            _ = await poll(until: min(deadline, Date().addingTimeInterval(6))) {
+                KeyboardObserver.shared.top.isFinite
+            }
             router.chatFind.setQuery(FixtureCatalog.Prompts.findStress, messages: app.chat.state.messages, systemText: app.systemText)
             router.chatFind.step(forward: false)
             router.chatFind.step(forward: false)
-            _ = await poll(until: min(deadline, Date().addingTimeInterval(4))) {
-                KeyboardObserver.shared.top.isFinite
-            }
             let tick = router.chatFind.revealTick
-            _ = await poll(until: min(deadline, Date().addingTimeInterval(6))) {
-                ScreenshotHooks.chatFindVisibleTick == tick
-            }
-            // 查找栏按窄窗口排好、量到了检索框、输入框和计数才算准备好；那一处看不看得到记在 METRIC 行里。
+            let targetPosition = "\(ChatFind.maxMatches - 1)/\(ChatFind.maxMatches)"
+            // 查找栏按窄窗口排好、停在 4999/5000、那一处按 UIKit 量的停在可视区里、键盘升起且量到了各部件宽度才算准备好。
             return await poll(until: deadline) {
-                router.chatFind.isOpen
-                    && router.chatFind.state.position == "\(ChatFind.maxMatches - 1)/\(ChatFind.maxMatches)"
+                KeyboardObserver.shared.top.isFinite
+                    && router.chatFind.isOpen
+                    && router.chatFind.revealTick == tick
+                    && router.chatFind.state.position == targetPosition
+                    && ScreenshotHooks.chatFindVisibleTick == tick
                     && (ScreenshotHooks.findBarWidth(.bar).map { $0 <= 321 } ?? false)
                     && ScreenshotHooks.findBarWidth(.field) != nil
                     && ScreenshotHooks.findBarWidth(.input) != nil

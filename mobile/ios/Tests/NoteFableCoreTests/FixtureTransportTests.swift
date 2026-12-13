@@ -383,6 +383,10 @@ final class FixtureTransportTests: XCTestCase {
         find.step(forward: false)
         find.step(forward: false)
         XCTAssertEqual(find.state.position, "4999/5000")
+        let tick = find.revealTick
+        find.setQuery(FixtureCatalog.Prompts.findStress, messages: chat.state.messages, systemText: env.systemText)
+        XCTAssertEqual(find.state.position, "4999/5000")
+        XCTAssertEqual(find.revealTick, tick)
         XCTAssertTrue(misses.items.isEmpty, "unexpected fixture misses: \(misses.items)")
     }
 
