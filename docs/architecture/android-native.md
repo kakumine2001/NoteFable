@@ -338,7 +338,7 @@ mobile/android/
 
 - 身份：条目放在 `v1-<命名空间>/`，`scope.json` 记着写入时 `IdentityGate.snapshot()` 确定的指纹（Cookie 的散列）和 `/api/account` 的账号标记（散列）。冷启动时指纹对不上、还没确定或登录账号超过 365 天没确认就整个移走不读；`NoteFableRoot.onIdentityChanged` 最先调 `removeAll()`；`AccountViewModel.refresh` 拿到账号后调 `verifyAccount`，不同就清掉并通知 `ChatViewModel` / `SidebarViewModel` / `NotesViewModel` 丢掉磁盘来的、还没被服务端确认的内容后重读。清之前先当场调 `addWipeHook` 接上的 App 级缓存（图片，见下面“图片缓存”）。
 - 写入：请求前拿 `token()`（缓存世代 + 闸门代数 + 当时的指纹），回来后带着它 `store`；期间换过身份就不写。写入经公平的 `Mutex` 按调用顺序在 `Dispatchers.IO` 上做（临时文件再改名），按最近使用（修改时间）淘汰。
-- `ChatViewModel`：`serverMessages` 记每个聊天最近一次的服务端 DTO，完成事件对上时把这一回合接在后面存（`persistDoneTurn`，`Activity.encodeStored` 把途中经过还原成服务端的 JSON；有失败、提案、图片、附件时不存）；`diskShown` 记着正在显示磁盘版本的聊天；磁盘来的列表还没被服务端确认时不做空闲预读。
+- `ChatViewModel`：`serverMessages` 记每个聊天最近一次的服务端 DTO，完成事件对上时把这一回合接在后面存（`persistDoneTurn`，`Activity.encodeStored` 把途中经过还原成服务端的 JSON；有失败、提案、图片、附件时不存）；`diskShown` 记着正在显示磁盘版本的聊天；磁盘来的列表还没被服务端确认时不做空闲预读。打开未进内存缓存的聊天时并行读网络与磁盘：网络先成功时直接取消磁盘读并采用服务端版本；网络因断网等可恢复错误先于磁盘失败时仍等待磁盘读完，经 `epoch` / `cacheEpoch` / `PersistentCache.isCurrent` 核对身份未变且未被清除后恢复显示并提示加载失败；`404`（删除）或 `401` / `403`（登录失效 / 权限撤销）绝不还原并清除本地缓存。
 - `/note-embed`：`NoteEmbedBridge.cacheScope()` 返回 `PersistentCache.webScope()`（指纹 + 命名空间），网页的页面正文缓存按它分区（[notes-flow.md](notes-flow.md#页面列表与正文的持久缓存web--android--ios)）。`verifyAccount` 清缓存时 `NoteFableRoot` 的清除监听让常驻 WebView 发 `notefable:cache-scope` 事件（`NoteEmbedHost.cacheScopeChanged`），开着的网页马上清掉自己存的；换身份时 WebView 直接销毁。
 - 测试：`PersistentCacheTest`、`ChatViewModelDiskCacheTest`、`SidebarViewModelTest` / `NotesViewModelTest` 的磁盘缓存用例、`ActivityTest` 的 `encodeStored`。
 
