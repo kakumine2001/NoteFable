@@ -93,6 +93,7 @@ POST /api/chat
 - 打开已缓存的会话或回合结束回退拉取历史时，`reconcileFetchedMessages`（`src/lib/chat-message-sync.ts`）先按既有规则构造每条合并后的消息，再通过泛型严格结构比较（`isStructurallyEqual`：原始值按 `Object.is`、纯数组按长度与顺序、纯对象按自身可枚举键集合与键值，其余类型只认引用相等）与当前持有的同 ID 消息对照；完全一致时沿用原消息对象引用，避免已 memo 的 `ChatMessage` 重复渲染，返回数组本身仍保持新数组以维持页面既有效果依赖。
 - 页面正文编辑与自动保存状态变化也不再触发整个 `/app`（或 `/note-embed`）重画：`useNotePages` 移除刷新计数器并向渲染层返回收窄的 `NoteQueueHandle`，各展示实时标题、图标、保存状态、冲突/失败提示、正文、浮动目录或画布数据的最小子组件经 `useNoteQueueSelector` / `useNoteQueueSnapshot`（`src/lib/use-note-queue.ts`）直接订阅 `NoteSaveQueue`；正文输入、保存开始与保存失败期间 `Home`、侧栏、聊天列、分屏非编辑侧与弹窗宿主均不重画（详见 [notes-flow.md](notes-flow.md#保存与恢复)）。
 - 已完成的消息没有加 `content-visibility: auto`：屏幕外的消息会跳过布局、高度变成估计值，跟随最下面、打开会话时固定到最下面、搜索跳转（`revealChatMessage` 用 `scrollIntoView` 定位）和回答操作菜单（按按钮的 `getBoundingClientRect` 定位）都会算错位置，估计高度还会让滚动条跳动。收益不抵风险，不使用。
+- 长会话切换与打开时，`WorkspaceMessageList`（`src/components/workspace-page/workspace-message-list.tsx`）先按权重（`src/lib/workspace-page/progressive-history.ts`）挂载最下面能铺满首屏的几轮最新消息，随后在帧间（`requestAnimationFrame` + `MessageChannel`）按本机实测速度分批把更早的消息补齐到顶部，同时由 `KeepViewOnPrepend` 在 DOM 变更前测量首条可见消息位置、变更后补偿 `scrollTop`（在支持 CSS Scroll Anchoring 的浏览器中差值为 0 则不动），保证视图锚点与最底部不跳动。补齐完成后全部历史都在 DOM 中；未补齐前打开聊天内查找（`ChatFindBar`）、从搜索/链接跳到旧消息（`revealChatMessage` 经 `src/lib/chat-history-request.ts`）、或触发 `Ctrl/Cmd+F` / 打印（`beforeprint`）会立刻挂载到目标位置或全部历史，不丢历史、查找、选区与版本。
 - 请求中途失败时，已经收到的回答正文保留，失败文字接在后面（`failure` 的 `offset` 指向失败文字的开头）。
 
 ### 附件的后台上传
@@ -176,7 +177,7 @@ POST /api/chat
 
 - 提问下面：`‹ 2/3 ›`（有别的版本时）、复制、编辑。有鼠标的设备上复制和编辑只在指针移到这一轮上或键盘聚焦时显示，并叠在与下一轮的间距里，不增加高度；触屏上一直显示。提问上方不再有“You”标签。
 - 回答下面：`‹ 2/3 ›`、复制、“…”。菜单最上面是 Regenerate 和 Branch in new chat，只对已保存（cuid）的回答显示。
-- 当前会话正在发送或生成时，这些操作都不可点。这个状态经 `TurnBusyContext` 传给操作按钮，不作为 `ChatMessage` 的 props，回答开始 / 结束时不会重绘整段对话。
+- 当前会话正在发送或生成时，这些操作都不可点。这个状态经 `TurnBusyContext` 传递稳定不变的 `TurnBusyStore`（`src/components/turn-actions.tsx` 的 `useTurnBusy`），只在真正会变禁用的最小叶节点（用户发言的编辑按钮、版本切换 `VersionNav`、以及已打开的回答菜单里的 `TurnBranchMenuItems`）订阅，回答开始 / 结束时不会重绘整段对话或所有旧消息的 `AnswerActions` / `UserTurnActions`。
 
 ## Session 创建
 

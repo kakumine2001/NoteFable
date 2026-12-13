@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { FindCount } from "@/components/find-count";
 import { useT } from "@/components/i18n-provider";
 import { chatFindKey, createChatFind } from "@/lib/chat-find";
+import { requestChatHistory } from "@/lib/chat-history-request";
 import { isImeKeyEvent } from "@/lib/ime";
 import { PageFindSession, registerPageFind, type PageFindState } from "@/lib/page-find";
 import { useBackToClose } from "@/lib/use-back-to-close";
@@ -33,6 +34,8 @@ export function ChatFindBar({ sessionId, root, contentKey, onReveal, onClose }: 
   useEffect(() => { onRevealRef.current = onReveal; }, [onReveal]);
   // 探し方を登録してから検索の状態を作る（作った後に登録すると、最初の語で探し直す通知が要る）。
   useEffect(() => {
+    // 長い会話の古い発言をまだ組み立て中なら、探す前に全部を組み立てさせる（workspace-message-list.tsx）。
+    requestChatHistory();
     const key = chatFindKey(sessionId);
     const find = createChatFind(() => rootRef.current());
     const unregister = registerPageFind(key, { ...find, go: (index) => { onRevealRef.current(); find.go(index); } });
