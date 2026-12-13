@@ -1,5 +1,6 @@
 import { noteContentOf } from "@/lib/note-document";
 import { pageKindOf, type PageKind } from "@/lib/page-kinds";
+import { sameJson } from "@/lib/same-json";
 import type { NoteContent, NotePage, NoteSaveStatus } from "@/types/notes";
 import { msg } from "@/lib/i18n/translate";
 
@@ -8,6 +9,17 @@ export class NoteSaveError extends Error {
 }
 
 export type NoteDraft = NoteContent & { version: number };
+
+// 保存したときにサーバーに残る形で、下書きとページの中身が同じか。題名はサーバーと同じく前後の空白を除き、空なら Untitled。
+// アイコン・カバー・カバー位置・ブロック（書式・入れ子・属性・ID まで）・ホワイトボード / スライドの本体をすべて比べる。
+// 版番号は比べない（同じ中身をもう一度保存しても、サーバーに残るものは変わらない）。
+export function sameSavedContent(left: NoteContent, right: NoteContent): boolean {
+  const a = noteContentOf(left);
+  const b = noteContentOf(right);
+  const title = (value: string) => value.trim() || "Untitled";
+  return title(a.title) === title(b.title) && a.icon === b.icon && a.cover === b.cover && a.coverPosition === b.coverPosition
+    && sameJson(a.blocks, b.blocks) && sameJson(a.data, b.data);
+}
 
 // 保存キューのその時点の不変スナップショット。
 // 描画コードは NoteQueueHandle の生フィールドを読めず、必ず useNoteQueueSnapshot / useNoteQueueSelector で購読する。
@@ -57,10 +69,14 @@ export class NoteSaveQueue implements NoteQueueHandle {
   private savedRevision = 0;
   private timer?: ReturnType<typeof setTimeout>;
   private flight?: Promise<boolean>;
+  private inFlightState?: { content: NoteContent; revision: number; version: number };
   // 別の操作でページがゴミ箱に入った（AI の提案を元に戻した）。残っている保存は送らない（404 になり、一覧に戻してしまう）。
   private disposed = false;
   private listeners = new Set<() => void>();
   private snapshot?: NoteQueueSnapshot;
+  // 渡された下書きが、サーバーに保存済みのページと同じ中身だった（閉じる・再読み込みの直前に送った保存は届いたが、
+  // そのタブが応答を受け取る前に消えて、古い版の下書きだけが残った）。下書きは使わず、サーバーの版から始める。
+  readonly draftAlreadySaved: boolean;
 
   constructor(
     public page: NotePage,
@@ -72,7 +88,8 @@ export class NoteSaveQueue implements NoteQueueHandle {
     this.kind = pageKindOf(page);
     this.content = noteContentOf(page);
     this.version = page.version;
-    if (draft) {
+    this.draftAlreadySaved = draft !== undefined && sameSavedContent(draft, page);
+    if (draft && !this.draftAlreadySaved) {
       this.content = noteContentOf(draft);
       this.revision = 1;
       this.status = draft.version === page.version ? "pending" : "conflict";
@@ -84,6 +101,8 @@ export class NoteSaveQueue implements NoteQueueHandle {
   }
 
   get dirty() { return this.revision !== this.savedRevision; }
+  get currentRevision() { return this.revision; }
+  get inFlight(): Readonly<{ content: NoteContent; revision: number; version: number }> | undefined { return this.inFlightState; }
   get draft(): NoteDraft { return { ...this.content, version: this.version }; }
 
   subscribe(listener: () => void) {
@@ -145,32 +164,76 @@ export class NoteSaveQueue implements NoteQueueHandle {
     while (this.dirty && !this.disposed) {
       const revision = this.revision;
       const content = this.content;
+      const version = this.version;
       this.status = "saving";
       this.error = "";
+      this.inFlightState = { content, revision, version };
       this.emitChanged();
       try {
-        const page = await this.save(content, this.version);
+        const page = await this.save(content, version);
         // 送っている間にページがゴミ箱へ移った（捨てられた）。結果で一覧や下書きを書き直さない。
         if (this.disposed) return true;
-        this.page = page;
-        this.version = page.version;
-        this.savedRevision = revision;
+        if (page.version >= this.version) {
+          this.page = page;
+          this.version = page.version;
+        }
+        if (revision > this.savedRevision) this.savedRevision = revision;
         this.gone = false;
-        if (!this.dirty) this.content = noteContentOf(page);
+        if (!this.dirty) this.content = noteContentOf(this.page);
       } catch (error) {
         if (this.disposed) return false;
+        // 離脱保存（SW / keepalive）がこの版以上をすでに確定させていたなら、古い失敗（中断・409）で状態を壊さない。
+        if (this.savedRevision >= revision) continue;
         this.status = error instanceof NoteSaveError && error.status === 409 ? "conflict" : "error";
         this.latest = error instanceof NoteSaveError ? error.latest : undefined;
         this.gone = error instanceof NoteSaveError && error.status === 404;
         this.error = error instanceof Error ? error.message : msg("Failed to save. Your draft has been kept.");
         this.emitChanged();
         return false;
+      } finally {
+        this.inFlightState = undefined;
       }
     }
     if (this.disposed) return true;
     this.status = "saved";
     this.emitChanged();
     return true;
+  }
+
+  // 離脱保存（Service Worker / keepalive fetch）が確定させた結果をキューへ反映する（bfcache 復帰やタブ切替時）。
+  applyExternalSave(revision: number, page: NotePage) {
+    if (this.disposed) return;
+    if (page.version >= this.version) {
+      this.page = page;
+      this.version = page.version;
+    }
+    if (revision > this.savedRevision) {
+      this.savedRevision = revision;
+    }
+    this.gone = false;
+    if (!this.dirty) {
+      clearTimeout(this.timer);
+      this.content = noteContentOf(this.page);
+      this.status = "saved";
+      this.error = "";
+      this.latest = undefined;
+    } else if (this.status !== "conflict" && !this.flight) {
+      this.status = "pending";
+      this.error = "";
+      this.schedule();
+    }
+    this.emitChanged();
+  }
+
+  // 離脱保存が 409 / 404 / 423 などで拒否された結果を反映する（すでに新しい版が確定済みなら無視）。
+  applyExternalFailure(revision: number, status?: number, error?: string, latest?: NotePage) {
+    if (this.disposed || this.savedRevision >= revision) return;
+    if (status === undefined && this.flight) return;
+    this.status = status === 409 ? "conflict" : "error";
+    this.latest = latest;
+    this.gone = status === 404;
+    this.error = error || msg("Failed to save. Your draft has been kept.");
+    this.emitChanged();
   }
 
   loadLatest(page: NotePage) {
