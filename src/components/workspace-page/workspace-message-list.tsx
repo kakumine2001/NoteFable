@@ -1,6 +1,9 @@
 "use client";
 
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ANSWER_RESIZED_EVENT, useAssistantMarkdownStatus } from "@/components/assistant-markdown";
 import { ChatMessage } from "@/components/chat-message";
+import { loadAssistantMarkdown } from "@/lib/assistant-markdown-loader";
 import { ChatStreamContext, type ChatStreamContextValue } from "@/components/chat-stream-context";
 import { TurnBusyContext, type TurnActions } from "@/components/turn-actions";
 import type { CharacterState } from "@/lib/characters";
@@ -31,11 +34,31 @@ export function WorkspaceMessageList({
   isActiveSessionBusy: boolean;
   chatStream: ChatStreamContextValue;
 }) {
+  // 会話を出すので、回答の Markdown の描き手を読み始める（空のチャットで最初の発言を送ったときなど、空き時間の先読みがまだのとき）。
+  useEffect(() => { loadAssistantMarkdown(); }, []);
+  // 開いた会話に本文のある回答があり、描き手がまだ届いていなければ、届くまで一覧ごと描くのを待つ（端末に残した会話が、断片より先に出たとき）。
+  // 一部だけ先に出したり記号のまま出したりすると、届いたときに高さが変わって跳ぶ。待つのは会話を開いた直後だけで、一度出した会話は
+  // 隠さない（生成が終わったときなど）。待てる時間を過ぎたら、記号を外した文字で出す（assistant-markdown-loader.ts）。
+  const hasAnswerText = messages.some((message) => message.role === "ASSISTANT" && message.content.length > 0);
+  const markdown = useAssistantMarkdownStatus(hasAnswerText);
+  const [shownSessionId, setShownSessionId] = useState<string | null | undefined>(undefined);
+  // 新しいチャット（ID なし）で出した会話に ID が付いたときは同じ会話なので待たない（回答の文字が ID より先に届いても隠さない）。
+  const holding = markdown === "loading" && hasAnswerText && shownSessionId !== activeSessionId && shownSessionId !== null;
+  if (!holding && shownSessionId !== activeSessionId) setShownSessionId(activeSessionId);
+  // 待っていた一覧を出したとき・記号を外した文字から描き直したときは高さが変わる。最下部を見ていたなら、描いた直後（画面に出る前）に最下部へ寄せる。
+  const display = holding ? "holding" : markdown;
+  const displayRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const previous = displayRef.current;
+    displayRef.current = display;
+    if (previous !== null && previous !== display && display !== "holding") window.dispatchEvent(new Event(ANSWER_RESIZED_EVENT));
+  }, [display]);
+
   return (
     <TurnBusyContext.Provider value={isActiveSessionBusy}>
     <ChatStreamContext.Provider value={chatStream}>
-    <div className="chat-message-list space-y-9">
-      {messages.map((message, index) => {
+    <div className="chat-message-list space-y-9" aria-busy={holding || undefined}>
+      {!holding && messages.map((message, index) => {
         const isWaitingAssistant =
           message.role === "ASSISTANT" &&
           !message.content &&

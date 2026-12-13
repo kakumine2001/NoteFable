@@ -1,8 +1,11 @@
 import { CalendarDays, Lightbulb, ListChecks, TextQuote } from "lucide-react";
+import { useEffect } from "react";
 import { Mascot } from "@/components/mascot";
 import { WorkspaceSwitch, type WorkspaceView } from "@/components/workspace-nav";
 import { useT } from "@/components/i18n-provider";
+import { preloadAssistantMarkdown } from "@/lib/assistant-markdown-loader";
 import type { CharacterState } from "@/lib/characters";
+import { scheduleIdleTask } from "@/lib/idle-preload";
 import { msg } from "@/lib/i18n/translate";
 
 // スマホのホーム画面では、上端に Chat / Notes の切替を出し、左揃えの見出し行の横に AI キャラクターを並べる（会話を始めると空状態ごと消える）。
@@ -16,6 +19,8 @@ export function EmptyConversation({ title, hasDraft, characterState, loading, on
   onWorkspaceChange: (view: WorkspaceView) => void;
 }) {
   const t = useT();
+  // 最初の回答が届く前に、回答の Markdown の描き手を描画のあとの空き時間に読んでおく（/app の最初の読み込みには入れていない）。
+  useEffect(() => scheduleIdleTask(preloadAssistantMarkdown), []);
   return (
     <>
       <div className="notion-home-switch lg:hidden"><WorkspaceSwitch view="chat" onChange={onWorkspaceChange} /></div>

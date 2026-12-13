@@ -16,6 +16,7 @@ vi.mock("@/components/i18n-provider", () => ({
 }));
 vi.mock("@/components/app-icon", () => ({ AppIcon: () => null }));
 vi.mock("@/components/assistant-markdown", () => ({ ANSWER_RESIZED_EVENT: "notefable:answer-resized" }));
+vi.mock("@/components/assistant-markdown-body", () => ({ AssistantMarkdownBody: () => null }));
 vi.mock("@/components/attach-page-dialog", () => ({ AttachPageDialog: () => null }));
 vi.mock("@/components/attach-sheet", () => ({ AttachMenu: () => null }));
 vi.mock("@/components/chat-message", () => ({
