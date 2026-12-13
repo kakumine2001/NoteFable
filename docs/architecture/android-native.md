@@ -111,7 +111,7 @@ mobile/android/
 
 ## 后台生成（每个聊天各自的回答）
 
-和网页 `page.tsx`（`sessionMessagesRef`、`streamingSessions`、`migrateCachedMessages`）一样：切换聊天、开新聊天都不停掉正在生成的回答。实现都在 `ChatViewModel` 内部，公开接口没变，单元测试在 `ChatViewModelBackgroundTest`。
+和网页工作区（`page.tsx` 的 `streamingSessions`，`src/lib/workspace-page/use-message-cache.ts` 的 `sessionMessagesRef`、`migrateCachedMessages`）一样：切换聊天、开新聊天都不停掉正在生成的回答。实现都在 `ChatViewModel` 内部，公开接口没变，单元测试在 `ChatViewModelBackgroundTest`。
 
 - 每个聊天一份消息缓存、一个发送任务（上传附件和回答），按会话 ID 存。界面的 `messages` 只显示当前聊天。没有会话 ID 时以本机键隔离不同草稿，收到 ID 后迁移到正式会话。
 - 服务端先建会话、稍后才回 `X-Session-Id`，这期间这个会话已经出现在侧栏，用户可能先打开它（读到的历史只有这次的提问）甚至又发了一条。迁移不覆盖已有的东西：读来的历史换成本机这份，之后在那边发的消息接在后面；两个任务都算这个聊天在发送，停止键两个都停。
