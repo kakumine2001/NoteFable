@@ -5,6 +5,7 @@ import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } fro
 import { useI18n } from "@/components/i18n-provider";
 import { NotePageMenu } from "@/components/note-page-menu";
 import { PageFindBar } from "@/components/page-find-bar";
+import { FIND_BARS_INTENT_HANDLERS } from "@/lib/lazy-dialogs";
 import { NotesWorkspace } from "@/components/notes-workspace";
 import { localizeSystemText } from "@/lib/i18n/translate";
 import { drawNoteDiagram } from "@/lib/draw-diagram-jobs";
@@ -96,6 +97,7 @@ export function SplitNotePane({
   const [query, setQuery] = useState("");
   const pickerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const paneRef = useRef<HTMLElement>(null);
   const pickerId = useId();
 
   const activeSummary: NotePageSummary | undefined = notes.activeId
@@ -140,8 +142,19 @@ export function SplitNotePane({
 
   const currentKind = activeSummary?.kind ?? notes.active?.kind;
 
+  // 右上の × で閉じるとき、フォーカスがペインと一緒に消えて body に落ちないよう、先に上部バーの分割表示のボタン（開き直す場所）へ移す。
+  // フォーカスがペインの外（左のチャットなど）にあるときは動かさない。
+  const closePane = () => {
+    const pane = paneRef.current;
+    const active = document.activeElement;
+    if (pane && (!active || active === document.body || pane.contains(active))) {
+      document.querySelector<HTMLElement>("[data-split-view-toggle]")?.focus({ preventScroll: true });
+    }
+    onClose();
+  };
+
   return (
-    <aside className="workspace-split-note" aria-label={t("Workspace")}>
+    <aside ref={paneRef} className="workspace-split-note" aria-label={t("Workspace")}>
       <header className="notion-topbar workspace-split-header">
         <div className="relative min-w-0 flex-1" ref={pickerRef}>
           {notes.active && (activeSummary?.kind ?? notes.active.kind) === "whiteboard" ? (
@@ -251,7 +264,9 @@ export function SplitNotePane({
             <button
               type="button"
               className="notion-icon-button grid"
+              {...FIND_BARS_INTENT_HANDLERS}
               onClick={() => setFindPageId(activeSummary.id)}
+              data-page-find-trigger=""
               aria-label={t("Find in page")}
               title={t("Find in page")}
             >
@@ -296,7 +311,7 @@ export function SplitNotePane({
           <button
             type="button"
             className="notion-icon-button grid"
-            onClick={onClose}
+            onClick={closePane}
             aria-label={t("Close split view")}
             title={t("Close split view")}
           >
