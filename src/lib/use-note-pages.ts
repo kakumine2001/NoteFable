@@ -32,7 +32,7 @@ import { getIdentityRevision, hasEstablishedIdentity, identityFetch, markIdentit
 import { cacheToken, evictCached, isCachedRow, PAGES_CACHE_KEY, pageCacheKey, persistentCacheReadable, readCached, subscribePersistentCacheWipe, writeCached, type CacheToken } from "@/lib/persistent-cache";
 import { fetchWorkspacePageList, markWorkspacePageListMutated, type WorkspacePageListResult } from "@/lib/workspace-page-list";
 import { mergeRevalidatedPages, usePageListRevalidation, type PageListRevalidateOutcome } from "@/lib/page-list-sync";
-import { setLivePageTitle, useLivePageList, withLivePageTitles } from "@/lib/live-page-titles";
+import { readLivePageTitle, setLivePageTitle, useLivePageList, withLivePageTitles } from "@/lib/live-page-titles";
 import type { Locale } from "@/lib/i18n/locale";
 import type { NoteContent, NotePage, NotePageSettings, NotePageSummary } from "@/types/notes";
 import { fmt, msg } from "@/lib/i18n/translate";
@@ -301,14 +301,6 @@ export function useNotePages(
     else ownLiveTitles.current.add(id);
     return setLivePageTitle(id, title);
   }, []);
-  useEffect(() => {
-    unmounted.current = false;
-    const owned = ownLiveTitles.current;
-    return () => {
-      unmounted.current = true;
-      for (const id of [...owned]) putLiveTitle(id, null);
-    };
-  }, [putLiveTitle]);
   // ページを選ぶ小窓（ページの添付・プロジェクトの参考ページなど）が使う一覧の写し。先に進んでいる題名も重ねる。
   const publishPickerPages = useCallback((list: NotePageSummary[]) => {
     if (
@@ -322,19 +314,40 @@ export function useNotePages(
     }
   }, [embedded]);
   useEffect(() => {
+    unmounted.current = false;
+    const owned = ownLiveTitles.current;
+    return () => {
+      unmounted.current = true;
+      let cleared = false;
+      for (const id of [...owned]) cleared = putLiveTitle(id, null) || cleared;
+      // 小窓の写しにも、保存されていない題名を残さない。
+      if (cleared) publishPickerPages(pagesRef.current);
+    };
+  }, [putLiveTitle, publishPickerPages]);
+  // 先に進んでいる題名がもう要らないか（一覧の行 row と比べる）。一覧が同じ題名に追いついた、編集中の内容（キュー）を捨てた、
+  // または未保存の編集が無いのに一覧の方が新しい版を知っている（別タブでの改名などを、古い題名で隠さない）とき。
+  const liveTitleSettled = useCallback((id: string, row: { title: string; version: number }) => {
+    const live = readLivePageTitle(id);
+    if (live === undefined) return false;
+    if (row.title === live) return true;
+    const queue = queues.current.get(id);
+    return !queue || (!queue.dirty && queue.status !== "saving" && row.version > queue.version);
+  }, []);
+  useEffect(() => {
     pagesRef.current = pages;
     pageListWrites.current.committed = pages;
-    // 一覧から消えた行（ゴミ箱・一覧の読み直し・識別子の切り替え）と、編集中の内容（キュー）を捨てたページ（競合の副本を作ったときなど）の、
-    // 先に進んでいた題名は捨てる（保存されない題名を一覧に出し続けない）。
+    // 一覧から消えた行（ゴミ箱・一覧の読み直し・識別子の切り替え）と、もう要らなくなった（liveTitleSettled）先に進んでいた題名は捨てる
+    // （保存されない題名や古い題名を一覧に出し続けない）。題名を出す部品は購読しているので、消せばすぐ一覧の行に替わる。
     for (const id of [...ownLiveTitles.current]) {
-      if (!queues.current.has(id) || !pages.some((page) => page.id === id)) putLiveTitle(id, null);
+      const row = pages.find((page) => page.id === id);
+      if (!row || liveTitleSettled(id, row)) putLiveTitle(id, null);
     }
     publishPickerPages(pages);
     const token = listPersistToken.current;
     if (embedded || !loaded.current || !token) return;
     const timer = setTimeout(() => { void writeCached(PAGES_CACHE_KEY, pages, token); }, 300);
     return () => clearTimeout(timer);
-  }, [pages, embedded, putLiveTitle, publishPickerPages]);
+  }, [pages, embedded, putLiveTitle, publishPickerPages, liveTitleSettled]);
   const [groupError, setGroupError] = useState("");
   const [activeId, setActiveId] = useState<string | null>(null);
   const [active, setActive] = useState<NoteSaveQueue>();
@@ -542,7 +555,8 @@ export function useNotePages(
       const unchanged = sameExceptTitle && existing.title === page.title;
       return { meta, nextCover, nextCoverPosition, unchanged, titleOnly: sameExceptTitle && !unchanged };
     };
-    // 編集中の内容（キュー）が無いページの、先に進んでいた題名は保存されない（競合の副本を作って捨てたなど）。サーバーの行を出す。
+    // 編集中の内容（キュー）が無いページの、先に進んでいた題名は保存されない（競合の副本を作って捨てたなど）。一覧を書く前に消し、
+    // 同じ描画でサーバーの行を出す（それ以外の要らなくなった題名は、書いた一覧の行と比べて描画の後に消す）。
     if (!local && !queues.current.has(page.id) && putLiveTitle(page.id, null)) publishPickerPages(pagesRef.current);
     // 本文だけの編集・保存の開始・無変更の再照合では一覧の行は変わらない。待っている書き込みが無く、コミット済みの行のままで
     // よいなら setPages 自体を呼ばない（同じ値の setState でも、React は直前に描き直した後だと一度 Home を描き直してから止まる）。

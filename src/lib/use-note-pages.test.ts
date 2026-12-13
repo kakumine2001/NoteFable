@@ -3040,8 +3040,11 @@ describe("useNotePages render isolation", () => {
     active.edit({ ...active.readCurrent().content, title: "Unsaved Before Unmount" });
     await flushMicrotasks();
     expect(readLivePageTitle("p1")).toBe("Unsaved Before Unmount");
+    expect(getCachedWorkspacePages()?.find((p) => p.id === "p1")?.title).toBe("Unsaved Before Unmount");
     hookRuntime.reset();
     expect(readLivePageTitle("p1")).toBeUndefined();
+    // ページを選ぶ小窓の写しにも、保存されていない題名を残さない。
+    expect(getCachedWorkspacePages()?.find((p) => p.id === "p1")?.title).toBe("Saved Title");
   });
 
   it("causes 0 hook renders on save error, 1 setPages render on 409 conflict, sets/clears backupError, and notifies every queue subscriber on external page-updated conflict", async () => {
@@ -3484,6 +3487,62 @@ describe("useNotePages keeps the page list in step with other tabs", () => {
     expect(hook.current.active?.readCurrent().content.title).toBe("Typed here");
     expect(hook.current.active?.readCurrent().dirty).toBe(true);
     expect(new URL(window.location.href).searchParams.get("page")).toBe("a");
+  });
+
+  it("drops the typed-ahead title once the edit is replaced by the latest version, so a later rename in another tab shows", async () => {
+    createFakeBrowser();
+    const alpha = makePage("a", "Alpha", 1);
+    const beta = makePage("b", "Beta", 1);
+    const savedElsewhere = makePage("a", "Saved elsewhere", 2);
+    let pageA: NotePage = alpha;
+    let server = [alpha, beta].map(makeSummary);
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages") return Promise.resolve(jsonResponse({ pages: server, groups: [] }));
+      // このタブの保存は一時的に失敗する（未保存の題名が残る）。
+      if (url === "/api/pages/a" && method === "PATCH") return Promise.resolve(jsonResponse({ error: "Network error" }, 500));
+      if (url === "/api/pages/a") return Promise.resolve(jsonResponse({ page: pageA }));
+      if (url === "/api/pages/b") return Promise.resolve(jsonResponse({ page: beta }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(2000);
+    await hook.current.select("a", "push");
+    await flushMicrotasks();
+    hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: "Typed here" });
+    await flushMicrotasks();
+    expect(readLivePageTitle("a")).toBe("Typed here");
+    await hook.current.select("b", "push");
+    await flushMicrotasks(24);
+
+    // Another tab saved a. Reopening it finds the newer version while the typed title is unsaved: conflict.
+    pageA = savedElsewhere;
+    server = [makeSummary(savedElsewhere), makeSummary(beta)];
+    await hook.current.select("a", "push");
+    await flushMicrotasks(24);
+    expect(hook.current.active?.readCurrent().status).toBe("conflict");
+    expect(hook.current.pages.find((page) => page.id === "a")?.title).toBe("Typed here");
+
+    // Load latest: the edit is replaced by the saved version.
+    await hook.current.loadLatest();
+    await flushMicrotasks(24);
+    expect(hook.current.active?.readCurrent().content.title).toBe("Saved elsewhere");
+    expect(hook.current.active?.readCurrent().dirty).toBe(false);
+    expect(hook.current.pages.find((page) => page.id === "a")?.title).toBe("Saved elsewhere");
+    expect(readLivePageTitle("a")).toBeUndefined();
+
+    // Leave a; another tab renames it. The list shows that name (no stale typed-ahead title hides it).
+    await hook.current.select("b", "push");
+    await flushMicrotasks(24);
+    await vi.advanceTimersByTimeAsync(2000);
+    server = [{ ...makeSummary(savedElsewhere), title: "Renamed in B", version: 3 }, makeSummary(beta)];
+    receiveRemotePageListChangeForTests();
+    await settleRead();
+    hook.rerender();
+    expect(hook.current.pages.find((page) => page.id === "a")?.title).toBe("Renamed in B");
+    expect(readLivePageTitle("a")).toBeUndefined();
+    expect(getCachedWorkspacePages()?.find((page) => page.id === "a")?.title).toBe("Renamed in B");
   });
 
   it("keeps the open page in the list when another tab trashes it, and drops other trashed pages", async () => {
