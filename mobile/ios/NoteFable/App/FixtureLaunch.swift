@@ -24,6 +24,8 @@ final class FixtureLaunch {
     let story: FixtureCatalog.Story
     let editorServer: URL?
     let editorCookie: String?
+    /// chat-find-narrow 的时间线（键盘升降、打开查找、输入检索词），写进 `NF_FIXTURE_METRIC`。
+    private var narrowTrace = FixtureTrace()
     private var sampleImageURL: URL?
     private var sampleImageSize = 0
     private var samplePdfURL: URL?
@@ -510,29 +512,38 @@ final class FixtureLaunch {
         case .chatFindNarrow:
             // 320pt 的窗口（`ScreenshotHooks.windowWidthOverride`）里打开长步数记录，同样从标签栏的搜索进查找；
             // 等查找栏挂上、键盘弹起后再输入检索词并往回跳两处（1 → 5000 → 4999），计数是最长的四位数写法。
+            narrowTrace = FixtureTrace()
             guard await openChat(FixtureCatalog.IDs.findSession, app: app, router: router, deadline: deadline) else { return false }
             try? await Task.sleep(for: .milliseconds(400))
+            narrowTrace.mark("open")
             router.tabBarTapped(.search)
             guard router.chatFind.isOpen, router.selectedTab == .chat else { return false }
             _ = await poll(until: min(deadline, Date().addingTimeInterval(6))) {
-                KeyboardObserver.shared.top.isFinite
+                narrowTrace.sampleKeyboard(up: KeyboardObserver.shared.top.isFinite)
+                return KeyboardObserver.shared.top.isFinite
             }
+            narrowTrace.mark("query")
             router.chatFind.setQuery(FixtureCatalog.Prompts.findStress, messages: app.chat.state.messages, systemText: app.systemText)
             router.chatFind.step(forward: false)
             router.chatFind.step(forward: false)
             let tick = router.chatFind.revealTick
             let targetPosition = "\(ChatFind.maxMatches - 1)/\(ChatFind.maxMatches)"
-            // 查找栏按窄窗口排好、停在 4999/5000、那一处按 UIKit 量的停在可视区里、键盘升起且量到了各部件宽度才算准备好。
+            // 查找栏按窄窗口排好、停在 4999/5000、键盘升起、量到了各部件宽度，而且那一处按 UIKit 量的此刻在可视区里
+            // （每次轮询现量，连续 6 次约 0.3 秒都在才算稳定；不只靠定位结束时的那一次记录）才算准备好。
+            var stable = 0
             return await poll(until: deadline) {
-                KeyboardObserver.shared.top.isFinite
+                narrowTrace.sampleKeyboard(up: KeyboardObserver.shared.top.isFinite)
+                let ready = KeyboardObserver.shared.top.isFinite
                     && router.chatFind.isOpen
                     && router.chatFind.revealTick == tick
                     && router.chatFind.state.position == targetPosition
-                    && ScreenshotHooks.chatFindVisibleTick == tick
+                    && (ScreenshotHooks.chatFindTargetCheck()?.visible ?? false)
                     && (ScreenshotHooks.findBarWidth(.bar).map { $0 <= 321 } ?? false)
                     && ScreenshotHooks.findBarWidth(.field) != nil
                     && ScreenshotHooks.findBarWidth(.input) != nil
                     && ScreenshotHooks.findBarWidth(.count) != nil
+                stable = ready ? stable + 1 : 0
+                return stable >= 6
             }
 
         case .chatStreamed:
@@ -833,13 +844,16 @@ final class FixtureLaunch {
         let after = NFFindCount.fit(fieldWidth: CGFloat(field), position: position)
         let beforeInput = FindFieldFit.inputWidth(fieldWidth: field, fit: before, countWidth: measure(before.showsFull, before.countSize))
         let afterInput = FindFieldFit.inputWidth(fieldWidth: field, fit: after, countWidth: measure(after.showsFull, after.countSize))
-        let revealed = ScreenshotHooks.chatFindVisibleTick == router.chatFind.revealTick
+        let live = ScreenshotHooks.chatFindTargetCheck()
+        narrowTrace.sampleKeyboard(up: KeyboardObserver.shared.top.isFinite)
         return "NF_FIXTURE_METRIC scene=\(ScreenshotScene.chatFindNarrow.rawValue) position=\(position ?? "nil")"
             + " bar=\(number(ScreenshotHooks.findBarWidth(.bar))) field=\(number(field))"
             + " count13=\(number(count13)) before.icon=\(before.showsIcon) before.input=\(number(beforeInput))"
             + " after.icon=\(after.showsIcon) after.compact=\(after.compact) after.countSize=\(number(after.countSize)) after.input=\(number(afterInput))"
             + " rendered.input=\(number(ScreenshotHooks.findBarWidth(.input))) rendered.count=\(number(ScreenshotHooks.findBarWidth(.count)))"
-            + " minInput=\(number(FindFieldFit.minInput)) revealed=\(revealed)\n"
+            + " minInput=\(number(FindFieldFit.minInput)) revealed=\(live?.visible ?? false)"
+            + " target=\(live?.detail ?? "nil") reveal=\(ScreenshotHooks.chatFindRevealSummary ?? "nil")"
+            + " trace=\(narrowTrace.summary)\n"
     }
 
     private func openChat(_ id: String, app: AppEnvironment, router: AppRouter, deadline: Date) async -> Bool {
@@ -917,6 +931,25 @@ final class FixtureLaunch {
             try? await Task.sleep(for: .milliseconds(25))
         }
         return false
+    }
+
+    /// 场景里的时间线：从开始算的秒数，键盘（`KeyboardObserver`，调用的地方读）按轮询时看到的变化记一次。
+    private struct FixtureTrace {
+        private let start = Date()
+        private var keyboardUp: Bool?
+        private var events: [String] = []
+
+        var summary: String { events.isEmpty ? "none" : events.joined(separator: ",") }
+
+        mutating func mark(_ event: String) {
+            events.append("\(event)@\(String(format: "%.1f", Date().timeIntervalSince(start)))")
+        }
+
+        mutating func sampleKeyboard(up: Bool) {
+            guard up != keyboardUp else { return }
+            keyboardUp = up
+            mark(up ? "kb-up" : "kb-down")
+        }
     }
 
     private func poll(until deadline: Date, condition: () -> Bool) async -> Bool {

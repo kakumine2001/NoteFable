@@ -51,26 +51,37 @@ enum ChatFindPaint {
         return out
     }
 
-    /// 已经带样式的文字（代码高亮）：保留原样式，单趟按 UTF-16 偏移在命中处加底色（避免上千处命中时反复拼接 AttributedString）。
+    /// 已经带样式的文字（代码高亮）：保留原样式，在命中处加底色（上千处命中时不反复拼接 AttributedString）。
+    /// 先扫一遍原文把 UTF-16 偏移换成第几个 Unicode 标量，再在改动中的文字上按标量位置现取下标涂色：
+    /// AttributedString 改了属性以后，之前取的下标就失效了（`isValid(within:)` 为 false），不能接着用。
     static func highlighted(_ text: AttributedString, _ spans: [ChatFindSpan]) -> AttributedString {
         guard !spans.isEmpty else { return text }
-        var out = text
-        var cursor = out.unicodeScalars.startIndex
+        var ranges: [(start: Int, end: Int, span: ChatFindSpan)] = []
+        let scalars = text.unicodeScalars
+        var cursor = scalars.startIndex
         var offset = 0
+        var position = 0
         for span in spans {
             guard span.start >= offset, span.end > span.start else { continue }
-            while cursor < out.unicodeScalars.endIndex && offset < span.start {
-                offset += out.unicodeScalars[cursor].utf16.count
-                cursor = out.unicodeScalars.index(after: cursor)
+            while cursor < scalars.endIndex && offset < span.start {
+                offset += scalars[cursor].utf16.count
+                cursor = scalars.index(after: cursor)
+                position += 1
             }
-            let rangeStart = cursor
-            while cursor < out.unicodeScalars.endIndex && offset < span.end {
-                offset += out.unicodeScalars[cursor].utf16.count
-                cursor = out.unicodeScalars.index(after: cursor)
+            let start = position
+            while cursor < scalars.endIndex && offset < span.end {
+                offset += scalars[cursor].utf16.count
+                cursor = scalars.index(after: cursor)
+                position += 1
             }
-            if rangeStart < cursor {
-                out[rangeStart..<cursor].swiftUI.backgroundColor = color(span)
-            }
+            if start < position { ranges.append((start: start, end: position, span: span)) }
+        }
+        var out = text
+        for range in ranges {
+            let view = out.unicodeScalars
+            let lower = view.index(view.startIndex, offsetBy: range.start)
+            let upper = view.index(lower, offsetBy: range.end - range.start)
+            out[lower..<upper].swiftUI.backgroundColor = color(range.span)
         }
         return out
     }

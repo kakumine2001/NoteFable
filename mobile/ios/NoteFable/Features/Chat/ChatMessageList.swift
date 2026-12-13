@@ -84,6 +84,7 @@ struct ChatMessageList: View {
         .onAppear {
             scroll.hasItems = !messages.isEmpty
             scroll.onAtBottomChange = { value in atBottom = value }
+            installFindProbe()
         }
         // 换了会话、发出或收到新消息：重新跟随（Android LaunchedEffect(activeSessionId, messages.size)）。
         // 几个 onChange 的先后没有保证：跟随前先同步定位状态，打开另一段聊天的检索结果时不先贴一次底。
@@ -113,6 +114,7 @@ struct ChatMessageList: View {
             if !Task.isCancelled, flash == current { flash = nil }
         }
         .task(id: "\(ScreenshotHooks.sceneTick)-\(messages.count)") {
+            installFindProbe()
             await runScrolledHook(hasMessages: !messages.isEmpty)
         }
     }
@@ -229,26 +231,68 @@ struct ChatMessageList: View {
         withAnimation(reduceMotion ? nil : Animation.easeOut(duration: 0.22)) {
             proxy.scrollTo(target, anchor: .center)
         }
+        // 至少看 20 次（约 2 秒，跟着陆续到达的安全区变化拉回来）；那时还没连续 3 次停在可视区里（很长的回答、
+        // 几千处命中时排版慢）就接着看，最多再看 20 次。
         var visibleChecks = 0
-        for attempt in 0..<20 {
+        var attempts = 0
+        var missingMarker = 0
+        while attempts < 40 {
             // 第一次等平滑滚动做完。
-            try? await Task.sleep(nanoseconds: attempt == 0 ? 280_000_000 : 100_000_000)
-            guard !Task.isCancelled, scroll.interactionCount == interactions,
-                  router.chatFind.isOpen, router.chatFind.revealTick == tick
-            else { return }
+            try? await Task.sleep(nanoseconds: attempts == 0 ? 280_000_000 : 100_000_000)
+            if let stop = Self.findRevealStop(
+                cancelled: Task.isCancelled,
+                interacted: scroll.interactionCount != interactions,
+                open: router.chatFind.isOpen,
+                tickChanged: router.chatFind.revealTick != tick
+            ) {
+                ScreenshotHooks.noteChatFindReveal("tick=\(tick),checks=\(attempts),stable=\(visibleChecks),nomarker=\(missingMarker),stop=\(stop)")
+                return
+            }
+            attempts += 1
             if let view = findMarkers.view(for: target) {
                 scroll.revealFindTarget(view)
                 visibleChecks = scroll.isFindTargetVisible(view) ? visibleChecks + 1 : 0
             } else {
                 visibleChecks = 0
+                missingMarker += 1
                 proxy.scrollTo(target.messageKey, anchor: .center)
                 try? await Task.sleep(nanoseconds: 60_000_000)
-                if Task.isCancelled { return }
+                if Task.isCancelled { continue }
                 proxy.scrollTo(target, anchor: .center)
             }
+            if attempts >= 20 && visibleChecks >= 3 { break }
         }
+        ScreenshotHooks.noteChatFindReveal("tick=\(tick),checks=\(attempts),stable=\(visibleChecks),nomarker=\(missingMarker),stop=done")
         // CI 截图（chat-find）等它：真正滚完、画面稳定后那一处在可视区里。
         if visibleChecks >= 3 { ScreenshotHooks.noteChatFindVisible(tick: tick) }
+    }
+
+    /// 定位中途为什么停下（没有就是 nil）：任务被取消、用户动了列表、查找关了、又换了一处。
+    private static func findRevealStop(cancelled: Bool, interacted: Bool, open: Bool, tickChanged: Bool) -> String? {
+        if cancelled { return "cancelled" }
+        if interacted { return "interaction" }
+        if !open { return "closed" }
+        if tickChanged { return "retick" }
+        return nil
+    }
+
+    /// CI 截图：登记现量“现在那处此刻在不在可视区里”的方法（截图场景每次轮询都量，Release 什么也不做）。
+    private func installFindProbe() {
+        #if DEBUG
+        guard ScreenshotHooks.isActive else { return }
+        let find = router.chatFind
+        let markers = findMarkers
+        let controller = scroll
+        ScreenshotHooks.installChatFindProbe {
+            guard find.isOpen, let match = find.state.current else {
+                return ChatFindTargetCheck(visible: false, detail: "match=nil")
+            }
+            guard let view = markers.view(for: match) else {
+                return ChatFindTargetCheck(visible: false, detail: "marker=nil")
+            }
+            return controller.findTargetCheck(view)
+        }
+        #endif
     }
 
     /// 读完后滚到那条消息、放在可视区中间并闪一下；滚到了就停止跟随（否则马上被拉回底部），

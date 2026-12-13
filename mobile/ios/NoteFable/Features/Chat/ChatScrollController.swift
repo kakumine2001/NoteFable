@@ -308,6 +308,16 @@ final class ChatScrollController: NSObject {
 
 #if DEBUG
 extension ChatScrollController {
+    /// CI 截图（chat-find-narrow）用：`view`（现在那处的滚动方块）此刻是否在可视区里，按 `isFindTargetVisible` 的同一套量法，
+    /// 并带上量到的位置（方块的上边和高、可视区的上下边，都在列表内容的坐标里）。
+    func findTargetCheck(_ view: UIView) -> ChatFindTargetCheck {
+        guard let scrollView else { return ChatFindTargetCheck(visible: false, detail: "list=nil") }
+        guard let rect = contentRect(of: view, in: scrollView) else { return ChatFindTargetCheck(visible: false, detail: "marker=detached") }
+        let visible = visibleRect(scrollView)
+        let detail = String(format: "y=%.0f,h=%.0f,view=%.0f-%.0f", rect.minY, rect.height, visible.minY, visible.maxY)
+        return ChatFindTargetCheck(visible: Self.isVisible(rect, in: visible), detail: detail)
+    }
+
     /// CI 截图（chat-scrolled）用：停止跟随，先跳到最上面，再平滑地滚到离底部 `distance` 处停住，
     /// 让消息在浮动顶栏下面、"滚动到底部"按钮也显示出来。不改跟随规则本身。
     func fixtureScroll(distanceFromBottom distance: CGFloat) async {
