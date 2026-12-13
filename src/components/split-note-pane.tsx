@@ -14,6 +14,7 @@ import { openPptxImport } from "@/lib/pptx-import-jobs";
 import { dispatchSlidesCommand } from "@/lib/native-bridge";
 import { isSlidesCommandHostReady, subscribeSlidesCommandHost } from "@/lib/slides/ai-context";
 import { recentPages } from "@/lib/notes-home-text";
+import { useLivePageList } from "@/lib/live-page-titles";
 import type { useNotePages } from "@/lib/use-note-pages";
 import type { NoteQueueHandle } from "@/lib/note-save-queue";
 import { useNoteQueueSelector } from "@/lib/use-note-queue";
@@ -100,8 +101,10 @@ export function SplitNotePane({
   const paneRef = useRef<HTMLElement>(null);
   const pickerId = useId();
 
+  // 題名の入力中に一覧より先に進んでいる題名を重ねる（ページ選択を開いたときなど、描き直すたびに今の題名になる）。
+  const pages = useLivePageList(notes.pages);
   const activeSummary: NotePageSummary | undefined = notes.activeId
-    ? notes.pages.find((page) => page.id === notes.activeId)
+    ? pages.find((page) => page.id === notes.activeId)
     : undefined;
   const activeSlidesId = activeSummary && pageKindOf(activeSummary) === "slides" ? activeSummary.id : null;
   const slidesEditorReady = useSyncExternalStore(
@@ -115,13 +118,13 @@ export function SplitNotePane({
     (pageKindOf(activeSummary) !== "slides" || slidesEditorReady),
   );
   const activeSettings = pageSettingsOf(activeSummary);
-  const recent = useMemo(() => recentPages(notes.pages, 8), [notes.pages]);
+  const recent = useMemo(() => recentPages(pages, 8), [pages]);
 
   const filteredPages = useMemo(() => {
     const trimmed = query.trim().toLowerCase();
-    if (!trimmed) return notes.pages.slice(0, 60);
-    return notes.pages.filter((page) => page.title.toLowerCase().includes(trimmed)).slice(0, 60);
-  }, [notes.pages, query]);
+    if (!trimmed) return pages.slice(0, 60);
+    return pages.filter((page) => page.title.toLowerCase().includes(trimmed)).slice(0, 60);
+  }, [pages, query]);
 
   useEffect(() => {
     if (!pickerOpen) return;
