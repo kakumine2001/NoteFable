@@ -54,10 +54,13 @@ class ExportApi(
     private val client: OkHttpClient,
     private val absoluteUrl: (String) -> String,
 ) : ExportBackend {
-    // 整理一段长对话要等一次完整的生成（服务端最多 300 秒）：不按普通请求的 30 / 60 秒超时断开。
+    // 整理一段长对话要等一次完整的生成（服务端最多 300 秒）：不按普通请求的 30 / 60 秒超时断开；
+    // 非幂等写操作禁用连接失败自动重试，避免断连时重复扣额度或创建多篇笔记。
     private val pageClient: OkHttpClient by lazy {
         client.newBuilder().readTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
-            .callTimeout(320, java.util.concurrent.TimeUnit.SECONDS).build()
+            .callTimeout(320, java.util.concurrent.TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
     }
 
     override suspend fun createPageFromChat(sessionId: String, model: String?, savedOn: String): CreatedPage {
