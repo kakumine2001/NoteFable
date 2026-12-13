@@ -11,8 +11,9 @@ let pendingTarget: { messageId: string; expires: number } | null = null;
 
 // messageId を渡すと、その発言（とそれより新しい発言）をすぐ組み立てさせる。渡さなければ、開いている会話の全部。
 // 全部の頼みは、いま出ている一覧にだけ効く（後から開いた別の会話には持ち越さない）。
+// 全部の頼みは、待っている発言の頼みを消さない（一覧がまだ無ければ、その発言を出し終えるまで覚えておく）。
 export function requestChatHistory(messageId: string | null = null) {
-  pendingTarget = messageId ? { messageId, expires: Date.now() + TARGET_TTL_MS } : null;
+  if (messageId) pendingTarget = { messageId, expires: Date.now() + TARGET_TTL_MS };
   listeners.forEach((listener) => listener(messageId));
 }
 

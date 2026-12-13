@@ -37,9 +37,13 @@ class FakeMutationObserver {
 
 class FakeHighlight extends Set<Range> {}
 
-function emitMutation(target: Node) {
+// 本物の MutationObserver と同じく、変化の記録（どこで・何が足された / 外された）を渡す。
+function emitMutation(observed: Node, changed: Node = observed, added: Node[] = [], removed: Node[] = []) {
+  const mutation = changed.nodeType === 3
+    ? { type: "characterData", target: changed, addedNodes: [], removedNodes: [] }
+    : { type: "childList", target: changed, addedNodes: added, removedNodes: removed };
   for (const record of [...activeObservers]) {
-    if (record.target === target) record.callback([], {} as MutationObserver);
+    if (record.target === observed) record.callback([mutation as unknown as MutationRecord], {} as MutationObserver);
   }
 }
 
@@ -149,7 +153,7 @@ describe("ChatFindBarBody (Find in chat)", () => {
     list.prepend(older);
 
     await act(async () => {
-      emitMutation(list);
+      emitMutation(list, list, [older]);
       vi.advanceTimersByTime(300);
     });
 
@@ -188,7 +192,7 @@ describe("ChatFindBarBody (Find in chat)", () => {
     answer.innerHTML = "<p>Rich markdown with <strong>quokka</strong></p>";
     const newTextNode = answer.querySelector("strong")!.firstChild;
     await act(async () => {
-      emitMutation(list);
+      emitMutation(list, answer);
       vi.advanceTimersByTime(300);
     });
 
@@ -221,14 +225,14 @@ describe("ChatFindBarBody (Find in chat)", () => {
       const newScrollIntoView = vi.fn();
       Object.defineProperty(answer.querySelector("em")!, "scrollIntoView", { value: newScrollIntoView });
       // contentKey 更新または MutationObserver で refresh() が先に走る前に RAF が来た場合も含め確認。
-      emitMutation(list);
+      emitMutation(list, answer);
       vi.advanceTimersByTime(300);
       expect(newScrollIntoView).toHaveBeenCalledTimes(1);
     });
     await view.unmount();
   });
 
-  it("does not recount while the list keeps changing (streaming), even with no match, and recounts once it settles", async () => {
+  it("does not recount while the list keeps changing (streaming), even with no match, and recounts once it settles without jumping", async () => {
     const list = document.createElement("div");
     list.className = "chat-message-list";
     const answer = document.createElement("div");
@@ -252,7 +256,7 @@ describe("ChatFindBarBody (Find in chat)", () => {
     // 回答の生成中：16ms ごとに約 2.5 秒間、一覧の文字が変わり続ける（回答の内容 contentKey も変わる）。
     await act(async () => {
       for (let tick = 0; tick < 160; tick += 1) {
-        emitMutation(list);
+        emitMutation(list, answer.querySelector("p")!.firstChild!);
         if (tick % 4 === 0) view.render(<ChatFindBarBody canTakeFocus={() => true} sessionId="s4" root={root} contentKey={tick + 2} onReveal={() => {}} onClose={() => {}} />);
         vi.advanceTimersByTime(16);
       }
@@ -265,12 +269,73 @@ describe("ChatFindBarBody (Find in chat)", () => {
     const scrollIntoView = vi.fn();
     Object.defineProperty(answer.firstElementChild!, "scrollIntoView", { value: scrollIntoView });
     await act(async () => {
-      emitMutation(list);
+      emitMutation(list, answer);
       vi.advanceTimersByTime(300);
     });
     expect(root.mock.calls.length).toBe(1);
     expect(view.container.querySelector(".chat-find-count")?.textContent?.trim()).toBe("1/1");
-    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    // 語を打ってから 2 秒以上たって現れた一致：数と強調だけで、読んでいる場所は動かさない（iOS・Android と同じ）。
+    expect(highlightRegistry.get("chat-find-current")?.size).toBe(1);
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    await view.unmount();
+  });
+
+  it("ignores changes outside the searched text (thinking seconds, buttons)", async () => {
+    const list = document.createElement("div");
+    list.className = "chat-message-list";
+    list.innerHTML = '<div class="notion-turn"><div class="chat-activity"><span class="secs">1s</span></div><div class="markdown-body"><p>Answer about otters</p></div></div>';
+    document.body.appendChild(list);
+    Object.defineProperty(list.querySelector("p")!, "scrollIntoView", { value: vi.fn() });
+    const root = vi.fn(() => list);
+    const view = mount(
+      <ChatFindBarBody canTakeFocus={() => true} sessionId="s5" root={root} contentKey={1} onReveal={() => {}} onClose={() => {}} />,
+    );
+    const input = view.container.querySelector<HTMLInputElement>("input.chat-find-input")!;
+    await act(async () => {
+      setInputValue(input, "otters");
+    });
+    root.mockClear();
+    const secs = list.querySelector(".secs")!;
+    // 考え中の秒数が 1 秒ごとに変わる（250ms の待ちより間が長い）：本文ではないので数え直さない。
+    await act(async () => {
+      for (let second = 2; second <= 5; second += 1) {
+        secs.textContent = `${second}s`;
+        emitMutation(list, secs.firstChild!);
+        vi.advanceTimersByTime(1000);
+      }
+    });
+    expect(root).not.toHaveBeenCalled();
+    await view.unmount();
+  });
+
+  it("drops a reveal that could not finish if the recount comes much later", async () => {
+    const list = document.createElement("div");
+    list.className = "chat-message-list";
+    const answer = document.createElement("div");
+    answer.className = "markdown-body";
+    answer.innerHTML = "<p>Plain fallback with tapir</p>";
+    list.appendChild(answer);
+    document.body.appendChild(list);
+    const view = mount(
+      <ChatFindBarBody canTakeFocus={() => true} sessionId="s6" root={() => list} contentKey={1} onReveal={() => {}} onClose={() => {}} />,
+    );
+    const input = view.container.querySelector<HTMLInputElement>("input.chat-find-input")!;
+    const lateScroll = vi.fn();
+    await act(async () => {
+      setInputValue(input, "tapir");
+      // go(0) のフレームより前に差し替わり、移動は数え直し待ちになる。
+      answer.innerHTML = "<p>Rich markdown with <em>tapir</em></p>";
+      Object.defineProperty(answer.querySelector("em")!, "scrollIntoView", { value: lateScroll });
+      vi.advanceTimersByTime(20);
+    });
+    // 差し替えの知らせが 2 秒後にやっと来た（その間に利用者は別の場所を読んでいるかもしれない）：後から動かさない。
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+      emitMutation(list, answer);
+      vi.advanceTimersByTime(300);
+    });
+    expect(view.container.querySelector(".chat-find-count")?.textContent?.trim()).toBe("1/1");
+    expect(lateScroll).not.toHaveBeenCalled();
     await view.unmount();
   });
 });

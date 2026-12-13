@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { findTextRanges, pageFindMatches, PageFindSession, registerPageFind, type PageFindProvider } from "./page-find";
+import { findTextRanges, PAGE_FIND_REVEAL_AFTER_QUERY_MS, pageFindMatches, PageFindSession, registerPageFind, type PageFindProvider } from "./page-find";
 import { parseFindRequest, FIND_QUERY_MAX } from "./native-bridge";
 
 describe("findTextRanges", () => {
@@ -220,6 +220,28 @@ describe("PageFindSession.refresh", () => {
     expect(provider.marked).toEqual([0]);
     session.close();
     off();
+  });
+
+  it("only counts and marks (no jump) when the first match shows up long after typing", () => {
+    vi.useFakeTimers();
+    try {
+      let count = 0;
+      const provider = markingProvider(() => count);
+      const off = registerPageFind("r5", provider);
+      const session = new PageFindSession("r5", () => {});
+      session.setQuery("x");
+      // 語を打ってから時間が経って（回答の生成・作り直しで）一致が現れた：読んでいる場所を奪わない。
+      vi.advanceTimersByTime(PAGE_FIND_REVEAL_AFTER_QUERY_MS + 1);
+      count = 1;
+      session.refresh();
+      expect(session.current).toEqual({ query: "x", count: 1, index: 0 });
+      expect(provider.visited).toEqual([]);
+      expect(provider.marked).toEqual([0]);
+      session.close();
+      off();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does nothing for an empty query or a closed provider", () => {

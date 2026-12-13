@@ -4,7 +4,7 @@ import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { FindCount } from "@/components/find-count";
 import { useT } from "@/components/i18n-provider";
-import { chatFindKey, createChatFind } from "@/lib/chat-find";
+import { CHAT_FIND_GROUP, chatFindKey, createChatFind } from "@/lib/chat-find";
 import { isImeKeyEvent } from "@/lib/ime";
 import { PageFindSession, registerPageFind, type PageFindState } from "@/lib/page-find";
 
@@ -55,10 +55,21 @@ export function PageFindBarBody({ pageId, onClose, canTakeFocus }: { pageId: str
   </>;
 }
 
+// 聊天の一覧の変化が、探す本文（発言・回答の本文）に触れたか。外された要素はもう一覧の外なので、中に本文を持つかで見る。
+const CHAT_FIND_TEXT_AREA = ".markdown-body, .notion-user-block";
+function touchesChatFindText(record: MutationRecord) {
+  const target = record.target.nodeType === 1 ? record.target as Element : record.target.parentElement;
+  if (target?.closest(`${CHAT_FIND_TEXT_AREA}, ${CHAT_FIND_GROUP}`)) return true;
+  if (record.type !== "childList") return false;
+  const hasText = (node: Node) => node.nodeType === 1
+    && ((node as Element).matches(CHAT_FIND_TEXT_AREA) || (node as Element).querySelector(CHAT_FIND_TEXT_AREA) !== null);
+  return Array.from(record.addedNodes).some(hasText) || Array.from(record.removedNodes).some(hasText);
+}
+
 // 聊天の中の検索欄の中身（上部バーの「Find in chat」で出る）。入力欄の場所に入れ替わりで出す（下書き・添付・引用はそのまま残り、閉じると戻る）。
 // 行頭が閉じる、真ん中が検索欄（数は「いま / 全部」）、行末が前・次。Enter で次、Shift+Enter で前。
 // 探すのは開いている聊天の一覧（root）の発言と回答の本文だけ（chat-find.ts）。一覧の DOM や contentKey が変わる（回答が届く・古い発言が揃う）と数え直す。
-// すでに一致が見えていれば位置は動かさず、0 件から見つかったときだけ最初の一致へ動かす（page-find.ts の refresh）。
+// すでに一致が見えていれば位置は動かさない。0 件から見つかったときは、語を打ってすぐなら最初の一致へ動かす（page-find.ts の refresh）。
 export function ChatFindBarBody({ sessionId, root, contentKey, onReveal, onClose, canTakeFocus }: {
   sessionId: string;
   root: () => HTMLElement | null;
@@ -104,7 +115,8 @@ export function ChatFindBarBody({ sessionId, root, contentKey, onReveal, onClose
     const element = rootRef.current();
     let observer: MutationObserver | null = null;
     if (element && typeof MutationObserver === "function") {
-      observer = new MutationObserver(scheduleRefresh);
+      // 探す本文（CHAT_FIND_GROUP）に触れた変化だけを見る。考え中の秒数・ボタンの表示などは数え直さない。
+      observer = new MutationObserver((records) => { if (records.some(touchesChatFindText)) scheduleRefresh(); });
       observer.observe(element, { childList: true, subtree: true, characterData: true });
     }
     return () => {

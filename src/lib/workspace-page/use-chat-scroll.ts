@@ -110,8 +110,9 @@ export function useChatScrollEffects({
     // 利用者のスクロールで、回答に付いていくかどうかを決め直す（内容が伸びただけではスクロールは起きないので変わらない）。
     // 上へ動かそうとした時点（ホイール・指のドラッグ）で付いていくのをやめる。少しずつ動かしても、届いた回答に引き戻されないように。
     // 最下部まで戻ったら、また付いていく。
-    // 会話を開いた直後の最下部への固定（下の pinToBottomRef）も、利用者が動かし始めたらやめる（長い会話は古い発言を足している間も
-    // スクロールできるので、開いて 1 秒以内に読み始めた位置を、固定の残りのタイマーで最下部へ奪い返さない）。
+    // 会話を開いた直後の最下部への固定（下の pinToBottomRef）も、利用者が上へ読み戻し始めたら（上へのホイール、指を下へ 8px 以上）やめる
+    // （長い会話は古い発言を足している間もスクロールできるので、開いて 1 秒以内に読み始めた位置を、固定の残りのタイマーで最下部へ奪い返さない）。
+    // 触れただけ・下へ送る動きでは固定を続ける（読み込みや画像で高さが変わっても最下部に留まる）。
     const distance = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
     const onChatScroll = () => {
       const current = distance();
@@ -124,21 +125,28 @@ export function useChatScrollEffects({
       followBottomRef.current = false;
       pinToBottomRef.current = null;
     };
-    const onTouchMove = () => {
+    let touchStartY: number | null = null;
+    const onTouchStart = (event: TouchEvent) => {
+      touchStartY = event.touches[0]?.clientY ?? null;
+    };
+    const onTouchMove = (event: TouchEvent) => {
       followBottomRef.current = false;
-      pinToBottomRef.current = null;
+      const y = event.touches[0]?.clientY;
+      if (touchStartY !== null && y !== undefined && y - touchStartY > 8) pinToBottomRef.current = null;
     };
     const onTouchEnd = () => {
       if (distance() <= 2 && !followHoldRef.current) followBottomRef.current = true;
     };
     scroller.addEventListener("scroll", onChatScroll, { passive: true });
     scroller.addEventListener("wheel", onWheel, { passive: true });
+    scroller.addEventListener("touchstart", onTouchStart, { passive: true });
     scroller.addEventListener("touchmove", onTouchMove, { passive: true });
     scroller.addEventListener("touchend", onTouchEnd, { passive: true });
 
     return () => {
       scroller.removeEventListener("scroll", onChatScroll);
       scroller.removeEventListener("wheel", onWheel);
+      scroller.removeEventListener("touchstart", onTouchStart);
       scroller.removeEventListener("touchmove", onTouchMove);
       scroller.removeEventListener("touchend", onTouchEnd);
     };

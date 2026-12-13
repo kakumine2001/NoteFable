@@ -45,9 +45,14 @@ export const PAGE_FIND_ELEMENT_CLASS = "page-find-current-element";
 
 export type PageFindState = { query: string; count: number; index: number };
 
+// 語を打ってからこの間に（0 件のあと）一致が現れたら、その一致へ動かす。結果を待っている間に古い発言・遅延描画が揃った場合。
+// それより後に現れた一致（回答の生成・作り直しで増えた）は数と強調だけ（読んでいる場所を奪わない。iOS・Android と同じ）。
+export const PAGE_FIND_REVEAL_AFTER_QUERY_MS = 2000;
+
 // 1 つのページに対する検索の状態。index は 0 からで、一致が無いときは -1。
 export class PageFindSession {
   private state: PageFindState = { query: "", count: 0, index: -1 };
+  private queryAt = 0;
   private readonly off: () => void;
 
   constructor(private readonly pageId: string, private readonly onChange: (state: PageFindState) => void) {
@@ -70,6 +75,7 @@ export class PageFindSession {
   }
 
   setQuery(query: string) {
+    this.queryAt = Date.now();
     const provider = providers.get(this.pageId);
     if (!query.trim() || !provider) {
       provider?.clear();
@@ -95,7 +101,8 @@ export class PageFindSession {
   }
 
   // 中身が変わった（聊天に回答が届いた、古い発言や Markdown の遅延描画が揃った、など）：同じ語で数え直す。
-  // すでに一致が見えていれば番号を保って画面は動かさない（強調だけ塗り直す）。0 件から初めて見つかったときは最初の一致へ動かす。
+  // すでに一致が見えていれば番号を保って画面は動かさない（強調だけ塗り直す）。
+  // 0 件から見つかったときは、語を打ってすぐ（PAGE_FIND_REVEAL_AFTER_QUERY_MS 以内）なら最初の一致へ動かし、それ以降は強調だけ。
   refresh() {
     const provider = providers.get(this.pageId);
     const { query } = this.state;
@@ -105,8 +112,8 @@ export class PageFindSession {
     const index = count ? Math.min(Math.max(this.state.index, 0), count - 1) : -1;
     this.update({ query, count, index });
     if (index < 0) return;
-    if (hadMatch) provider.mark?.(index);
-    else provider.go(index);
+    if (!hadMatch && Date.now() - this.queryAt <= PAGE_FIND_REVEAL_AFTER_QUERY_MS) provider.go(index);
+    else provider.mark?.(index);
   }
 
   close() {
@@ -260,6 +267,9 @@ function scrollRangeIntoView(range: Range) {
   if (!scrollAxis(element, rect, "y", behavior)) element.scrollIntoView({ block: "center", inline: "nearest", behavior });
 }
 
+// go の移動が済まなかったときに、後の数え直しで終えてよい間。
+const PENDING_SCROLL_MS = 1500;
+
 // ノートのエディター（root の中）を探す。root はエディターを包む要素（まだ無ければ null）。
 // options で探すまとまり・飛ばす要素・色の名前を替えると、聊天の一覧（chat-find.ts）も同じやり方で探せる。
 export function createDomPageFind(root: () => HTMLElement | null, options: DomFindOptions = {}): PageFindProvider {
@@ -267,6 +277,9 @@ export function createDomPageFind(root: () => HTMLElement | null, options: DomFi
   const currentName = options.highlightCurrent ?? HIGHLIGHT_CURRENT;
   let ranges: Range[] = [];
   let pendingScrollIndex: number | null = null;
+  // go の移動が中身の差し替えで次のフレームに済まなかったとき、直後の数え直し（mark）で終える。この時刻を過ぎたら諦める
+  // （利用者がもう別の場所を読んでいるかもしれないので、後から奪わない）。
+  let pendingScrollUntil = 0;
   let scrollGeneration = 0;
   const paint = (current: Range | null) => {
     const api = highlightApi();
@@ -287,6 +300,7 @@ export function createDomPageFind(root: () => HTMLElement | null, options: DomFi
     mark(index) {
       const range = ranges[index] ?? null;
       paint(range);
+      if (pendingScrollIndex !== null && Date.now() > pendingScrollUntil) pendingScrollIndex = null;
       if (pendingScrollIndex !== null) {
         pendingScrollIndex = index;
         if (range?.startContainer.isConnected) {
@@ -303,6 +317,7 @@ export function createDomPageFind(root: () => HTMLElement | null, options: DomFi
       if (block) expandCollapsedAncestors(block);
       paint(range);
       pendingScrollIndex = index;
+      pendingScrollUntil = Date.now() + PENDING_SCROLL_MS;
       const generation = ++scrollGeneration;
       requestAnimationFrame(() => {
         if (scrollGeneration !== generation || pendingScrollIndex === null) return;

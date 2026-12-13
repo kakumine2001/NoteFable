@@ -97,12 +97,32 @@ describe("useChatScrollEffects: pin to bottom right after opening a chat", () =>
     await unmount();
   });
 
-  it("stops pinning once the user drags with a finger (touch scrolling up is not pulled back)", async () => {
+  function touch(scroller: HTMLElement, type: string, y?: number) {
+    const event = new window.Event(type) as Event & { touches: { clientY: number }[] };
+    Object.defineProperty(event, "touches", { value: y === undefined ? [] : [{ clientY: y }] });
+    scroller.dispatchEvent(event);
+  }
+
+  it("keeps pinning after a tap or a drag toward newer turns", async () => {
+    const { scroller, pin, unmount } = await open();
+    touch(scroller, "touchstart", 400);
+    touch(scroller, "touchmove", 404);
+    touch(scroller, "touchmove", 300);
+    touch(scroller, "touchend");
+    expect(pin.current).not.toBeNull();
+    scroller.scrollTop = 5_000;
+    await act(async () => { vi.advanceTimersByTime(1_000); });
+    expect(scroller.scrollTop).toBe(9_200);
+    await unmount();
+  });
+
+  it("stops pinning once the user drags toward older turns (touch scrolling up is not pulled back)", async () => {
     const { scroller, pin, unmount } = await open();
     await act(async () => { vi.advanceTimersByTime(130); });
-    scroller.dispatchEvent(new window.Event("touchmove"));
+    touch(scroller, "touchstart", 300);
+    touch(scroller, "touchmove", 340);
     scroller.scrollTop = 6_000;
-    scroller.dispatchEvent(new window.Event("touchend"));
+    touch(scroller, "touchend");
     await act(async () => { vi.advanceTimersByTime(1_000); });
     expect(pin.current).toBeNull();
     expect(scroller.scrollTop).toBe(6_000);
