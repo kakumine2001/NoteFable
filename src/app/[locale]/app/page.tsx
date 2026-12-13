@@ -25,8 +25,7 @@ import type { FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { ChatSidebar } from "@/components/chat-sidebar";
 import { ProjectBadge } from "@/components/project-badge";
-import { ProjectHub } from "@/components/project-hub";
-import { ProjectsOverview } from "@/components/projects-overview";
+import { LazyProjectHub, LazyProjectsOverview } from "@/components/lazy-project-views";
 import { ChatTitleIcon, ChatTopbarIcon } from "@/components/chat-icon";
 import { SubscribedTopbarPageTitle } from "@/components/topbar-page-title";
 import { NoteSaveStatusBadge, SubscribedPageTitleText, SubscribedPageTopbarIcon } from "@/components/note-topbar-status";
@@ -47,7 +46,7 @@ import { EmptyConversation, StarterPrompts } from "@/components/empty-conversati
 import { BillingReturnNotice, GuestLimitPrompt, StorageLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
 import { AttachMenu, AttachSheet } from "@/components/attach-sheet";
 import { ChatRecentNotes } from "@/components/chat-recent-notes";
-import { LazyAttachPageDialog } from "@/lib/lazy-dialogs";
+import { FIND_BARS_INTENT_HANDLERS, LazyAttachPageDialog } from "@/lib/lazy-dialogs";
 import { ModelSelect } from "@/components/model-controls";
 import { NotePageMenu } from "@/components/note-page-menu";
 import { PageFindBar } from "@/components/page-find-bar";
@@ -2820,7 +2819,7 @@ export default function Home() {
             {/* サイドバーの Search 行が見えているパソコン幅では出さない（サイドバーを畳んだとき・タブレット・スマホ用）。ページ編集時はページ内検索を代わりに出す。 */}
             {/* 発言がある会話では、ここの虫眼鏡はこの会話の中を探す（全体の検索はサイドバーの Search 行と Ctrl+K）。 */}
             {canFindInChat ? (
-              <button ref={chatFindButtonRef} type="button" className={`notion-icon-button grid${chatFindOpen ? " is-active" : ""}`}
+              <button ref={chatFindButtonRef} type="button" className={`notion-icon-button grid${chatFindOpen ? " is-active" : ""}`} {...FIND_BARS_INTENT_HANDLERS}
                 onClick={() => setChatFindKey(chatFindOpen ? null : activeSessionKey)}
                 aria-label={t("Find in chat")} title={t("Find in chat")} aria-pressed={chatFindOpen}>
                 <Search size={18} />
@@ -2850,7 +2849,7 @@ export default function Home() {
               </button>
             )}
             {workspaceView === "pages" && !notesList && activeSummary && (
-              <button type="button" className="notion-icon-button grid" onClick={() => setFindPageId(activeSummary.id)} data-page-find-trigger=""
+              <button type="button" className="notion-icon-button grid" {...FIND_BARS_INTENT_HANDLERS} onClick={() => setFindPageId(activeSummary.id)} data-page-find-trigger=""
                 aria-label={t("Find in page")} title={t("Find in page")}>
                 <Search size={18} />
               </button>
@@ -2895,7 +2894,7 @@ export default function Home() {
             className="notion-page-column flex min-h-full flex-col px-6 pb-12 sm:px-12"
           >
             {onProjectsOverview ? (
-              <ProjectsOverview
+              <LazyProjectsOverview
                 projects={chatProjects as ChatProjectSummary[]}
                 sessions={sessions}
                 onOpenProject={(projectId) => openProjectHub(projectId)}
@@ -2903,7 +2902,7 @@ export default function Home() {
                 onCreateProject={createChatProjectFromEditor}
               />
             ) : activeHubProject ? (
-              <ProjectHub
+              <LazyProjectHub
                 key={activeHubProject.id}
                 project={activeHubProject}
                 sessions={sessions}
