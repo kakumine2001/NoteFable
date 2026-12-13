@@ -1,5 +1,6 @@
 import type { ActivityEvent } from "@/lib/chat-activity";
 import { parseChatStreamDone, type ChatStreamDone } from "@/lib/chat-turn-done";
+import { preloadProposalCard } from "@/lib/proposal-card-preload";
 import { syncAutoAppliedProposal } from "@/lib/proposal-sync";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 
@@ -79,6 +80,9 @@ export async function readChatEventStream(
 ): Promise<{ streamFailed: boolean; done: ChatStreamDone | null }> {
   const schedule = options.schedule ?? defaultScheduler;
   const now = options.now ?? Date.now;
+  // 回答のどこかで AI が提案を出すかもしれないので、読み始めたらカードの本体を先読みしておく。流れは最初のイベントで始まるので、
+  // 考えの要約や本文を先に流すモデルなら、ツールの引数を書き上げる時間が猶予になる（提案のツールの開始イベントは実行の直前で、間に合わない）。
+  if (typeof window !== "undefined") void preloadProposalCard();
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   let buffer = "";

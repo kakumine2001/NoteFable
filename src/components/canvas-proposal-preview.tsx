@@ -6,6 +6,7 @@ import { useT } from "@/components/i18n-provider";
 import type { CanvasKind } from "@/lib/page-kinds";
 import type { ProposalContentPayload, ProposalContentReason } from "@/lib/page-ai/proposals";
 import { msg, type Translate } from "@/lib/i18n/translate";
+import { fetchProposalContent, takePrefetchedProposalContent } from "@/lib/proposal-content-prefetch";
 
 // Excalidraw・SlideFrame は実際にキャンバス提案のプレビューを表示するときだけ動的読み込みする（静的ページを重くしない）。
 const WhiteboardThumbnail = dynamic(() => import("@/components/whiteboard/whiteboard-thumbnail"), { ssr: false });
@@ -62,18 +63,9 @@ export function CanvasProposalPreview({
   const load = useCallback(async (signal: AbortSignal) => {
     setBefore({ state: "loading" });
     setAfter({ state: "loading" });
-    const fetchSide = async (side: "before" | "after"): Promise<{ payload: ProposalContentPayload | null; status: number }> => {
-      try {
-        const response = await fetch(`/api/proposals/${encodeURIComponent(proposalId)}/content?side=${side}`, {
-          cache: "no-store",
-          signal,
-        });
-        if (!response.ok) return { payload: null, status: response.status };
-        return { payload: (await response.json()) as ProposalContentPayload, status: response.status };
-      } catch {
-        return { payload: null, status: 0 };
-      }
-    };
+    // /note-embed のプレビュー画面が部品の読み込みと同時に取り始めた中身があれば、それを使う（proposal-content-prefetch.ts）。
+    const fetchSide = (side: "before" | "after") =>
+      takePrefetchedProposalContent(proposalId, side) ?? fetchProposalContent(proposalId, side, signal);
 
     const [beforeResult, afterResult] = await Promise.all([
       fetchSide("before"),

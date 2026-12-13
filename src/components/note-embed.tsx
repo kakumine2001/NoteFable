@@ -5,7 +5,12 @@ import { useI18n } from "@/components/i18n-provider";
 import { DrawDiagramHost } from "@/components/draw-diagram-dialog";
 import { LazyNoteHistoryDialog, useIdlePreloadLazyDialogs } from "@/lib/lazy-dialogs";
 import { NotesWorkspace } from "@/components/notes-workspace";
-import { ProposalEmbedPreview } from "@/components/proposal-embed-preview";
+import {
+  LazyInPlaceProposalPreview,
+  LazyProposalEmbedPreview,
+  preloadProposalEmbedPreview,
+  proposalEmbedPreviewUnavailable,
+} from "@/components/proposal-embed-preview-loader";
 import { useModels } from "@/components/models-provider";
 import { readEmbedModelPreference, readModelPreference, resolveModelPreference } from "@/lib/model-preference";
 import { saveAppIcon } from "@/lib/app-icon";
@@ -45,8 +50,13 @@ import { getAiGenerate, hideAiGenerate, openAiGenerate, aiGenerateBack } from "@
 import { PptxImportHost } from "@/components/pptx-import-dialog";
 import { getPptxImport, hidePptxImport, openPptxImport, pptxImportBack } from "@/lib/pptx-import-jobs";
 import { afterSheetHistory } from "@/lib/use-back-to-close";
+import { dropPrefetchedProposalContent, prefetchProposalContent } from "@/lib/proposal-content-prefetch";
 
 const noop = () => {};
+
+// 常駐 WebView は、AI 生成系・バージョン履歴の後の空き時間に、提案プレビューの部品も先読みしておく
+// （アプリが notefableEmbed.proposalPreview で借りたとき、すぐ出せるように）。
+const EMBED_IDLE_PRELOADS: readonly (() => void)[] = [() => { void preloadProposalEmbedPreview(); }];
 
 function cancelReveals(abortRef: { current: AbortController | null }) {
   cancelWhiteboardReveal();
@@ -152,7 +162,7 @@ export function NoteEmbed() {
   const [inlinePreviewId, setInlinePreviewId] = useState<string | null>(null);
   const inlinePreviewRef = useRef<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
-  useIdlePreloadLazyDialogs({ enabled: !proposalPreviewId });
+  useIdlePreloadLazyDialogs({ enabled: !proposalPreviewId, extra: EMBED_IDLE_PRELOADS });
   // AI アシスタントは、アプリが URL（&model=&reasoning=）または openPage で渡したモデルと推論強度を使う。
   // 渡されていない・今の一覧にないときは /app と同じく、このブラウザ（WebView）で最後に選んだもの、それもなければサーバーの標準。
   const { defaultModel, getModelOption, options } = useModels();
@@ -271,6 +281,9 @@ export function NoteEmbed() {
     const params = new URL(window.location.href).searchParams;
     const proposal = params.get("proposal");
     if (proposal && REVEAL_TARGET.test(proposal)) {
+      // 部品（遅延読み込み）と改前・改後の中身を同時に取り始める（部品が届いてから中身を取りに行かない）。
+      prefetchProposalContent(proposal);
+      void preloadProposalEmbedPreview();
       queueMicrotask(() => setProposalPreviewId(proposal));
       return;
     }
@@ -304,6 +317,8 @@ export function NoteEmbed() {
   // 常駐 WebView のまま出していた提案プレビューを消す。プレビューは文書ごとスクロールするので、次の画面が途中から始まらないよう先頭へ戻す。
   const clearInlinePreview = useCallback(() => {
     if (!inlinePreviewRef.current) return;
+    // 出す前に閉じたなら、先に取り始めた中身は使わない。
+    dropPrefetchedProposalContent(inlinePreviewRef.current);
     inlinePreviewRef.current = null;
     setInlinePreviewId(null);
     window.scrollTo(0, 0);
@@ -462,8 +477,11 @@ export function NoteEmbed() {
     },
     // キャンバス提案のプレビュー：編集中のページや開いている窓（スライド生成・AI 生成・PowerPoint 取り込み）は乱さないよう、
     // ページを開いていない空の画面のときだけ出す。それ以外は false（アプリは別の WebView で ?proposal= を開く）。
+    // プレビューの部品をこのページで読めなかったときも false（同じページの中では取り直せない。別の WebView は新しく読む）。
     proposalPreview: (id) => {
       if (!idleRef.current || getSlidesWizard() || getAiGenerate() || getPptxImport()) return false;
+      if (proposalEmbedPreviewUnavailable()) return false;
+      prefetchProposalContent(id);
       inlinePreviewRef.current = id;
       setInlinePreviewId(id);
       return true;
@@ -511,10 +529,10 @@ export function NoteEmbed() {
   };
 
   if (proposalPreviewId) {
-    return <ProposalEmbedPreview proposalId={proposalPreviewId} />;
+    return <LazyProposalEmbedPreview proposalId={proposalPreviewId} />;
   }
 
-  const page = inlinePreviewId ? <ProposalEmbedPreview key={inlinePreviewId} proposalId={inlinePreviewId} />
+  const page = inlinePreviewId ? <LazyInPlaceProposalPreview key={inlinePreviewId} proposalId={inlinePreviewId} />
     : idle ? <main className="notion-workspace flex h-dvh" /> : (
     <main className="notion-workspace flex h-dvh">
       <section className="notion-page">

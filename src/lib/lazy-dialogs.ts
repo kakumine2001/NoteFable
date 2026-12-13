@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { isDataSaverConnection, scheduleIdleTask, scheduleStaggeredIdleTasks } from "@/lib/idle-preload";
 import { createLazyModule, createLazyUi } from "@/lib/lazy-ui";
+import { preloadProposalCard } from "@/lib/proposal-card-preload";
 
 // 先読みと実際の表示で必ず同じ import() 式を使い、バンドラーが 1 つのチャンクにまとめるようにする（preload-editor.ts と同方針）。
 
@@ -178,6 +179,13 @@ export const IMAGE_VIEWER_INTENT_HANDLERS = intentHandlers(preloadImageViewer);
 export const CHAT_ACTIONS_INTENT_HANDLERS = intentHandlers(preloadChatActions);
 export const PAGE_DIALOGS_INTENT_HANDLERS = intentHandlers(preloadPageDialogs);
 
+// ワークスペース（/app）だけで、AI 生成系・バージョン履歴より先に読むもの。AI の提案カードの本体は、押す前の操作意図（ポインター・
+// フォーカス・キー）が無いまま出る（回答に提案が届く・提案のある会話を開く）。回答の流れは提案のツールを実行する直前まで始まらないことが
+// あり（考えの要約を流さないモデル）、そこからでは間に合わないので、空き時間の先頭で読む（proposal-card-preload.ts）。
+const WORKSPACE_FIRST_IDLE_PRELOADS: readonly (() => void)[] = [
+  () => { void preloadProposalCard(); },
+];
+
 // ワークスペース（/app）だけで、AI 生成系・バージョン履歴の後に続けて先読みするもの（使われやすい順）。
 // 検索は Ctrl/Cmd+K で開くとボタンへの操作意図が無いので先頭。ログインの窓は「ログイン」ボタンが出ているときだけ。
 // 画像の拡大表示は開ける画像が出た時点でも先読みする（preloadImageViewerWhenIdle）。
@@ -192,17 +200,21 @@ const WORKSPACE_IDLE_PRELOADS: readonly (() => void)[] = [
 ];
 
 // 初回描画・操作可能化および既存のアイドル先読み（ページ一覧 400ms / チャット 600ms / 絵文字 800ms / タッチエディター 500ms+）の後に、
-// 遅延ダイアログのチャンクを優先順（AI 生成系 → バージョン履歴 → workspace のときは WORKSPACE_IDLE_PRELOADS）に 1 つずつ裏で先読みする。
+// 遅延ダイアログのチャンクを優先順（workspace のときは WORKSPACE_FIRST_IDLE_PRELOADS → AI 生成系 → バージョン履歴 → workspace のときは
+// WORKSPACE_IDLE_PRELOADS → extra）に 1 つずつ裏で先読みする。
 // 省データ・低速回線（2G / slow-2g）・オフライン時は scheduleStaggeredIdleTasks 側で自動的に見送る。
 export function useIdlePreloadLazyDialogs({
   enabled = true,
   delayMs = 3500,
   workspace = false,
+  extra,
 }: {
   enabled?: boolean;
   delayMs?: number;
-  /** /app のワークスペース用の小窓（検索・設定・ログイン・チャット行の操作・ページの小窓・画像の拡大表示）も続けて先読みする。 */
+  /** /app のワークスペース用：AI の提案カードを先頭に、小窓（検索・設定・ログイン・チャット行の操作・ページの小窓・画像の拡大表示）を続けて先読みする。 */
   workspace?: boolean;
+  /** 最後に続けて先読みするもの（/note-embed の提案プレビューなど）。描画ごとに作り直さない（モジュールの定数にする）。 */
+  extra?: readonly (() => void)[];
 } = {}) {
   useEffect(() => {
     if (!enabled || typeof window === "undefined") return;
@@ -210,9 +222,11 @@ export function useIdlePreloadLazyDialogs({
     const start = () => {
       cancelSchedule = scheduleStaggeredIdleTasks(
         [
+          ...(workspace ? WORKSPACE_FIRST_IDLE_PRELOADS : []),
           () => { void preloadAiCreationDialogs(); },
           () => { void preloadNoteHistoryDialog(); },
           ...(workspace ? WORKSPACE_IDLE_PRELOADS : []),
+          ...(extra ?? []),
         ],
         { delayMs, staggerMs: 1500, timeoutMs: 6000, fallbackDelayMs: 1500 },
       );
@@ -226,5 +240,5 @@ export function useIdlePreloadLazyDialogs({
       window.removeEventListener("load", start);
       cancelSchedule?.();
     };
-  }, [enabled, delayMs, workspace]);
+  }, [enabled, delayMs, workspace, extra]);
 }
