@@ -1,20 +1,44 @@
 "use client";
 
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FindCount } from "@/components/find-count";
 import { useT } from "@/components/i18n-provider";
 import { isImeKeyEvent } from "@/lib/ime";
 import { PageFindSession, type PageFindState } from "@/lib/page-find";
 import { useBackToClose } from "@/lib/use-back-to-close";
+import { returnFocusToOpener } from "@/lib/use-dialog-focus-return";
+
+// 上部バーで欄を開くボタン（ワークスペース・分割表示の両方）に付ける印（data-page-find-trigger）。開いたときにボタンへフォーカスが無かった（Safari などはクリックでボタンにフォーカスしない）ときの戻し先。
+const PAGE_FIND_TRIGGER = "[data-page-find-trigger]";
 
 // ページ内検索の欄（「…」メニューの Find in page で出る）。上部バーに重ねて出し、開いているページの中だけを探す。
 // Enter で次、Shift+Enter で前、Esc（欄にフォーカスがあるとき）・端末の「戻る」で閉じる。数は「いま / 全部」（3/12）。探し方は各エディターが登録している（page-find.ts）。
+// 閉じて欄ごとフォーカスが消えたら（Esc・閉じる・欄の中にいるときの「戻る」）、開いたボタンへ戻す。エディターなど欄の外にフォーカスがあれば動かさない。
 export function PageFindBar({ pageId, onClose }: { pageId: string; onClose: () => void }) {
   const t = useT();
   const [state, setState] = useState<PageFindState>({ query: "", count: 0, index: -1 });
   const sessionRef = useRef<PageFindSession | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  // 開いた要素。描画直後（入力欄へフォーカスを移す前）に控える。開発時の StrictMode の再実行では、もう欄の中にあるので控え直さない。
+  const openerRef = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (!barRef.current?.contains(active)) openerRef.current = active;
+  }, []);
+  // 欄が画面から外れた後（後始末は DOM から外した後に走る）、フォーカスが body に落ちていれば開いたボタンへ戻す。
+  // 指で使う端末で入力欄・本文へは戻さない（returnFocusToOpener）。開いたボタンが分からないときは、同じ上部バーの開くボタンへ。
+  useEffect(() => {
+    const topbar = barRef.current?.parentElement ?? null;
+    return () => {
+      const opener = openerRef.current;
+      const target = opener instanceof HTMLElement && opener !== document.body && opener.isConnected
+        ? opener
+        : topbar?.querySelector<HTMLElement>(PAGE_FIND_TRIGGER) ?? null;
+      returnFocusToOpener(target);
+    };
+  }, []);
   useEffect(() => {
     const session = new PageFindSession(pageId, setState);
     sessionRef.current = session;
@@ -26,7 +50,7 @@ export function PageFindBar({ pageId, onClose }: { pageId: string; onClose: () =
   useBackToClose(true, onClose, false);
   const step = (delta: 1 | -1) => sessionRef.current?.step(delta);
   const searched = state.query.trim().length > 0;
-  return <div className="page-find-bar" role="search" aria-label={t("Find in page")}
+  return <div ref={barRef} className="page-find-bar" role="search" aria-label={t("Find in page")}
     onKeyDown={(event) => {
       // 変換中の Esc は変換の取り消し。閉じない。
       if (event.key !== "Escape" || isImeKeyEvent(event.nativeEvent)) return;
