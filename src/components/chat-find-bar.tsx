@@ -1,6 +1,8 @@
 "use client";
 
+import { useEffect } from "react";
 import { useT } from "@/components/i18n-provider";
+import { requestChatHistory } from "@/lib/chat-history-request";
 import { isImeKeyEvent } from "@/lib/ime";
 import { findBars } from "@/lib/lazy-dialogs";
 import { createLazyUi, LazyFrameFallback } from "@/lib/lazy-ui";
@@ -28,6 +30,8 @@ export function ChatFindBar({ sessionId, root, contentKey, onReveal, onClose }: 
 }) {
   const t = useT();
   const { barRef, canTakeFocus } = useFindBarFocusGate();
+  // 長い会話の古い発言をまだ組み立て中なら、本体（遅延読み込み）が届くのを待たずに全部を組み立てさせる（workspace-message-list.tsx）。
+  useEffect(() => { requestChatHistory(); }, [sessionId]);
   // 端末の「戻る」で閉じる（履歴を 1 件積む。中身が届く前も同じ 1 件）。Esc はこの欄にフォーカスがあるときだけ（下の onKeyDown）。
   useBackToClose(true, onClose, false);
   return <div ref={barRef} className="chat-find-bar notion-page-column" role="search" aria-label={t("Find in chat")}
