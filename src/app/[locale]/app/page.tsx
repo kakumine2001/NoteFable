@@ -55,6 +55,7 @@ import { pageSettingsOf } from "@/types/notes";
 import { NotesSidebar } from "@/components/notes-sidebar";
 import { useSearchShortcut } from "@/components/search-launcher";
 import { ChatFindBar } from "@/components/chat-find-bar";
+import { requestChatHistory } from "@/lib/chat-history-request";
 import type { WorkspaceView } from "@/components/workspace-nav";
 import { NotesWorkspace } from "@/components/notes-workspace";
 import { SplitNotePane } from "@/components/split-note-pane";
@@ -2816,7 +2817,15 @@ export default function Home() {
             {/* 発言がある会話では、ここの虫眼鏡はこの会話の中を探す（全体の検索はサイドバーの Search 行と Ctrl+K）。 */}
             {canFindInChat ? (
               <button ref={chatFindButtonRef} type="button" className={`notion-icon-button grid${chatFindOpen ? " is-active" : ""}`} {...FIND_BARS_INTENT_HANDLERS}
-                onClick={() => setChatFindKey(chatFindOpen ? null : activeSessionKey)}
+                onClick={() => {
+                  if (!chatFindOpen) {
+                    pinToBottomRef.current = null;
+                    followBottomRef.current = false;
+                    followHoldRef.current = true;
+                    requestChatHistory();
+                  }
+                  setChatFindKey(chatFindOpen ? null : activeSessionKey);
+                }}
                 aria-label={t("Find in chat")} title={t("Find in chat")} aria-pressed={chatFindOpen}>
                 <Search size={18} />
               </button>

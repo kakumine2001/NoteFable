@@ -302,7 +302,7 @@ mobile/android/
 - 单元（`ui/ChatFind.kt` 的 `ChatFind`）：提问分引用（`ChatQuote.split`）和正文；回答用 `MathMarkdown.prepare` 后的 Markdown 树，段落、标题、列表项、引用块里的段落、代码块、表格单元格各是一个单元，文字用库自己的 `buildMarkdownAnnotatedString`（和 `AnswerMarkdown` 画出来的同一份，行内图片 / 公式记作一个 `\uFFFC`，不匹配），键是块在 Markdown 里的起点（`p<start>`、引用块里加 `q<start>/` 前缀），所以数出来的命中和画出来的涂色一一对应；显示的回答经 `UiMessage.displayedAnswer`（系统文翻译）。匹配移植 `src/lib/chat-find.ts`（`search-fold` 折叠、UTF-16 下标、不重叠、最多 5,000 处）。
 - 涂色与滚动：`MessageList` 每条消息用 `LocalChatFindRow` 传这条的命中；`FindableText` / `FindableHeader` / `CodeBlock` / `AnswerTable` / `UserTurn` 按单元键取出范围加背景（`ChatFindPaint`：全部 `#66FFCF00`，现在那处 `#BFFF8A00`），现在那处用这段文字的 `BringIntoViewRequester` 滚进可视区（上下各留两行）；不在屏幕上的消息先 `scrollToItem`，查找时停止贴底。
 - 查找栏窄的时候（`findBarFit`，页面内查找同一条）：输入框至少留 56dp，No results 只显示“0/0”（`contentDescription` 仍是完整文案），还放不下就去掉行首的搜索图标；“3/12”原样显示。测试 `FindBarFitTest`。
-- 回答还在生成或换了版本时停 250ms 重算（`ChatFindController.refresh`），现在那处尽量不变、不滚。
+- 回答还在生成或换了版本时停 250ms 重算（`ChatFindController.refresh`），现在那处尽量不变、不滚。网页另外在输入检索词后 2 秒内从 0 处变为有命中时跳到第一处（网页长会话的旧消息、延迟渲染的 Markdown 会晚到 DOM）；这里检索时内容已全，不需要这一步。之后出现的新命中两边都只更新计数和涂色。
 - 测试：`ChatFindTest`（折叠、跨行内样式、表格 / 代码 / 引用、公式和图片不算、上限、刷新保留位置）。
 
 ## 系统分享接收
