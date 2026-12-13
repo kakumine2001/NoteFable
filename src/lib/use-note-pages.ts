@@ -17,6 +17,7 @@ import {
   draftFingerprint,
   initLeaveSaveBridge,
   KEEPALIVE_MAX_BYTES,
+  warmLeaveSaveWorker,
   type LeaveSaveDoneMessage,
 } from "@/lib/leave-page-save";
 import { PAGES_TRASHED_EVENT, PAGES_WILL_CHANGE_EVENT, PAGES_WILL_TRASH_EVENT, type PagesWillTrashDetail } from "@/lib/proposal-sync";
@@ -36,7 +37,8 @@ import {
 } from "@/lib/dialog-cache";
 import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
 import { getIdentityRevision, hasEstablishedIdentity, identityFetch, markIdentityEstablished, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
-import { cacheToken, evictCached, isCachedRow, PAGES_CACHE_KEY, pageCacheKey, persistentCacheReadable, readCached, subscribeNativeCacheScopeChange, subscribePersistentCacheWipe, writeCached, type CacheToken } from "@/lib/persistent-cache";
+import { cacheToken, currentIdentityScope, evictCached, evictCachedBelow, isCachedRow, PAGES_CACHE_KEY, pageCacheKey, persistentCacheReadable, readCached, subscribeNativeCacheScopeChange, subscribePersistentCacheWipe, writeCached, type CacheToken } from "@/lib/persistent-cache";
+import { clearAllUnconfirmedSaves, clearUnconfirmedSave, matchesUnconfirmedSave, recordUnconfirmedSave } from "@/lib/unconfirmed-saves";
 import { fetchWorkspacePageList, markWorkspacePageListMutated, type WorkspacePageListResult } from "@/lib/workspace-page-list";
 import { mergeRevalidatedPages, usePageListRevalidation, type PageListRevalidateOutcome } from "@/lib/page-list-sync";
 import { readLivePageTitle, setLivePageTitle, useLivePageList, withLivePageTitles } from "@/lib/live-page-titles";
@@ -275,6 +277,7 @@ function dropSavedDraft(kind: PageKind, page: NotePage) {
     const current = isCanvasKind(kind) ? loadedCanvasDraftParser?.parseCanvasDraft(kind, cached, page) : parseNoteDraft(cached, page);
     if (current && sameSavedContent(current, page)) localStorage.removeItem(key);
   } catch { /* 読めない下書きは消さない（通常の復元と同じく、開いたときの処理に任せる）。 */ }
+  clearUnconfirmedSave(page.id);
 }
 
 // 端末に残したページ本文。未保存の下書き（このタブ・別のタブ）があるページは使わない：下書きの版と残した版が食い違うと、
@@ -418,6 +421,7 @@ export function useNotePages(
   const identityEpochRef = useRef(0);
   const invalidateQueueAutoRetry = useCallback(() => {
     identityEpochRef.current += 1;
+    clearAllUnconfirmedSaves();
     for (const queue of queues.current.values()) queue.clearOnlineRetry();
   }, []);
   // ホバー・フォーカスで先読みしたページ本体（副作用を出さないよう、開くまで NoteSaveQueue は作らない）。
@@ -676,7 +680,17 @@ export function useNotePages(
           // ホワイトボード・スライドは { title, icon, data?, version }。応答は版と一覧の 1 件だけなので、送った本体と合わせてページを作り直す。
           // queue.page.data は最後に保存できた本体（読み込み・保存・最新版の読み込みのたびに替わる）。
           const saved = queue.page.data;
-          const data = await pageRequest(`/api/pages/${page.id}`, "PATCH", canvasSaveBody(content, version, resendCanvasData ? undefined : saved));
+          const body = canvasSaveBody(content, version, resendCanvasData ? undefined : saved);
+          let data;
+          try {
+            data = await pageRequest(`/api/pages/${page.id}`, "PATCH", body);
+          } catch (caught) {
+            // 題名・アイコンだけの保存は、サーバーが本体のハッシュで「すでに保存済み」を確かめられず必ず 409 になる。
+            // 離脱保存・閉じたタブが同じ内容を先に確定させていただけなら、本体つきで 1 回だけ確かめ直すと成功扱いになる
+            // （版が合わないのでサーバーは書き込まない。別の場所で本体や題名が変わっていれば、また 409 で本当の衝突になる）。
+            if (!(caught instanceof NoteSaveError && caught.status === 409) || "data" in body || content.data === undefined) throw caught;
+            data = await pageRequest(`/api/pages/${page.id}`, "PATCH", { ...body, data: content.data });
+          }
           resendCanvasData = false;
           // 送っている間にゴミ箱へ移った（キューを捨てた）ページを、一覧に戻さない。
           if (queues.current.get(page.id) === queue) upsertSummary(data.page, { since: started });
@@ -713,6 +727,9 @@ export function useNotePages(
         cover: queue.content.cover,
         coverPosition: queue.content.coverPosition,
       }, { local: true });
+      // 未保存の編集がある間は、離脱保存を受け取る Service Worker を起こしておく（止まっていると BFCache へ入るときの
+      // BroadcastChannel が届かない）。間引いて送るので入力のたびには送らない。
+      if (queue.dirty) warmLeaveSaveWorker();
       try {
         if (!queue.dirty) { localStorage.removeItem(draftKey); writtenDraft = null; }
         else if (!isCanvasKind(kind) || writtenDraft?.content !== queue.content || writtenDraft.version !== queue.version) {
@@ -729,9 +746,25 @@ export function useNotePages(
         const data = await pageRequest(`/api/pages/${page.id}`);
         return queues.current.get(page.id) === queue ? data.page as NotePage : undefined;
       },
+      onUnconfirmedSave: (content, version) => {
+        if (isSameIdentity()) recordUnconfirmedSave(currentIdentityScope(), page.id, version, content);
+      },
+      onClearUnconfirmed: () => {
+        clearUnconfirmedSave(page.id);
+      },
+      matchesUnconfirmedSave: (serverPage, baseVersion) =>
+        isSameIdentity() && matchesUnconfirmedSave(currentIdentityScope(), serverPage, baseVersion),
     });
     // 閉じる・再読み込みの直前の保存が届いて、古い版の下書きだけが残っていた。サーバーの版で開き、その下書きは片付ける。
     if (queue.draftAlreadySaved) dropSavedDraft(kind, page);
+    // 応答喪失後に続けて入力して閉じた下書きを、確認済みの自分の版（version + 1）へ付け替えた。
+    // 1 秒の自動保存を待たず再び閉じても整合が保てるよう、下書きの基準版もここで更新しておく。
+    if (queue.draftRebased) {
+      try {
+        localStorage.setItem(draftKey, JSON.stringify(queue.draft));
+        writtenDraft = { content: queue.content, version: queue.version };
+      } catch { /* 保存自体は queue.schedule() で続行し、旧版指紋も保存成功まで残る。 */ }
+    }
     touchQueue(page.id, queue);
     queue.schedule();
     return queue;
@@ -1501,6 +1534,7 @@ export function useNotePages(
             localStorage.removeItem(DRAFT_PREFIX + id);
             localStorage.removeItem(CANVAS_DRAFT_PREFIX + id);
           } catch { /* 古い下書きを、復元後の本文に重ねない。 */ }
+          clearUnconfirmedSave(id);
         }
       }
       // 一覧を読む前に作られたページとして覚えていたものからも外す（読んだときに一覧へ戻さない）。
@@ -1589,8 +1623,36 @@ export function useNotePages(
   useEffect(() => {
     return initLeaveSaveBridge((done: LeaveSaveDoneMessage) => {
       markWorkspacePageListMutated();
-      invalidatePageCache(done.pageId);
-      if (done.page && loaded.current) upsertSummary(done.page);
+      const id = done.pageId;
+      const savedVersion = typeof done.savedVersion === "number" ? done.savedVersion : undefined;
+      if (savedVersion !== undefined) {
+        // 端末・先読みの本文は、離脱保存の版より古いときだけ捨てる。このタブ（離脱保存の応答）や別のタブが
+        // すでに残した同じ版以降の本文は消さない（オフラインで開き直すときに使う）。取得中の古い応答は先読みに残さない。
+        invalidationSeq.current.set(id, (invalidationSeq.current.get(id) ?? 0) + 1);
+        inflightPages.current.delete(id);
+        const prefetchedEntry = prefetched.current.get(id);
+        if (prefetchedEntry && prefetchedEntry.page.version < savedVersion) prefetched.current.delete(id);
+        void evictCachedBelow(pageCacheKey(id), savedVersion);
+      }
+      // 一覧はすでにある行の題名・アイコン・版だけを、より新しい版のときに進める（行を足さない：通知は Service Worker の履歴から
+      // 別の識別子の文書にも届きうる）。お気に入り・ロック・フォント・共有などは版を進めずに変わるので、通知の古い値で戻さない
+      // （別のタブの変更は一覧の再読み込みが拾う）。このタブで編集中・保存中の行はこのタブの値のまま。
+      const queue = queues.current.get(id);
+      const page = done.page;
+      if (page && loaded.current && typeof page.version === "number" && !(queue && (queue.dirty || queue.inFlight))) {
+        const nextVersion = page.version;
+        writePageList(setPagesState, pageListWrites, (current) => {
+          if (!current.some((entry) => entry.id === id && entry.version < nextVersion)) return current;
+          return current.map((entry) => entry.id === id && entry.version < nextVersion ? {
+            ...entry,
+            title: page.title,
+            icon: page.icon,
+            ...(page.cover !== undefined ? { cover: page.cover, coverPosition: page.coverPosition ?? null } : {}),
+            version: nextVersion,
+            updatedAt: page.updatedAt,
+          } : entry);
+        });
+      }
       // 離脱保存がサーバーで確定した場合、送った時点と同一の下書きだけが localStorage に残っていれば掃除する。
       // すでに別の新しい編集が入っていたら（dirty なキューがある・指紋が異なる）絶対に消さない。
       if (done.draftKey && done.draftFingerprint && !queues.current.get(done.pageId)?.dirty) {
@@ -1602,7 +1664,7 @@ export function useNotePages(
         } catch { /* localStorage へのアクセス失敗は無視する。 */ }
       }
     });
-  }, [invalidatePageCache, upsertSummary]);
+  }, []);
 
   useEffect(() => {
     const leaveDispatched = new Map<NoteSaveQueue, { key: string; transport: string }>();
@@ -1621,6 +1683,8 @@ export function useNotePages(
         // visibilitychange(hidden) で SW postMessage を送った直後に BFCache（pagehide persisted=true）へ入ると
         // Chromium がその postMessage を凍結するため、persisted=true 時は keepalive / BroadcastChannel で送り直す。
         if (prev && prev.key === dispatchKey && !(persisted && prev.transport === "sw")) continue;
+        // 前に隠したときの離脱保存（同じリビジョン）の結果をまだ待っている：同じ内容を重ねて送らない（BFCache へ入るときは除く）。
+        if (!prev && !persisted && queue.externalRevision === queue.currentRevision) continue;
 
         const isCanvas = isCanvasKind(queue.kind);
         const sentRevision = queue.currentRevision;
@@ -1670,8 +1734,12 @@ export function useNotePages(
           remainingKeepalive,
         );
         leaveDispatched.set(queue, { key: dispatchKey, transport });
-        if (transport === "sw-bc") continue;
-        void promise.then((outcome) => {
+        if (transport === "sw-bc") {
+          // 結果は届かない（BFCache に入った文書へは返らない）。戻ってきたときの送信が 409 になったら、この内容が確定済みかを先に確かめる。
+          queue.addCommitCandidate(sentContent, sentVersion);
+          continue;
+        }
+        const applied = promise.then((outcome) => {
           if (queues.current.get(queue.pageId) !== queue) return;
           if (outcome.ok) {
             if (outcome.page) {
@@ -1698,6 +1766,8 @@ export function useNotePages(
             queue.applyExternalFailure(sentRevision, outcome.status, outcome.error, outcome.latest);
           }
         });
+        // 結果が届くまで、キュー自身は同じ内容を送らない（待ちの自動保存・保存中の次の送信も、この結果の後に正しい版で送る）。
+        queue.attachExternalSave(sentRevision, sentContent, sentVersion, applied);
       }
     }
     function beforeUnload(event: BeforeUnloadEvent) {
@@ -1839,6 +1909,7 @@ export function useNotePages(
           localStorage.removeItem(DRAFT_PREFIX + removedId);
           localStorage.removeItem(CANVAS_DRAFT_PREFIX + removedId);
         } catch { /* ゴミ箱へ移した後の古い下書きは、復元後の本文に重ねない。 */ }
+        clearUnconfirmedSave(removedId);
       }
       // 保存・DELETE を待っている間に作られた・復元された・名前や並びが変わったページを、古い一覧で上書きしない。
       runTransition(() => writePageList(setPagesState, pageListWrites, (current) => current.filter((page) => !removed.has(page.id))), "list");
