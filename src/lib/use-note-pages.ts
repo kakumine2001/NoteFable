@@ -31,6 +31,7 @@ import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreShee
 import { getIdentityRevision, hasEstablishedIdentity, identityFetch, markIdentityEstablished, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import { cacheToken, evictCached, isCachedRow, PAGES_CACHE_KEY, pageCacheKey, persistentCacheReadable, readCached, subscribePersistentCacheWipe, writeCached, type CacheToken } from "@/lib/persistent-cache";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
+import { setLivePageTitle, useLivePageList, withLivePageTitles } from "@/lib/live-page-titles";
 import type { Locale } from "@/lib/i18n/locale";
 import type { NoteContent, NotePage, NotePageSettings, NotePageSummary } from "@/types/notes";
 import { fmt, msg } from "@/lib/i18n/translate";
@@ -288,9 +289,27 @@ export function useNotePages(
   const listPersistToken = useRef<CacheToken | null>(null);
   // 端末に残した本文で開き、まだサーバーで確かめていないページ。
   const diskPages = useRef(new Set<string>());
+  // 題名の入力中に一覧より先に進んでいる題名（live-page-titles.ts）のうち、このフックが置いたもの。
+  // 一覧から行が消えたとき・画面を閉じたときに片付ける（終了時の flush による通知で戻さない）。
+  const ownLiveTitles = useRef(new Set<string>());
+  const unmounted = useRef(false);
+  // 置いた・消した（前と変わった）ときに true。
+  const putLiveTitle = useCallback((id: string, title: string | null) => {
+    if (title === null) { if (!ownLiveTitles.current.delete(id)) return false; }
+    else if (unmounted.current) return false;
+    else ownLiveTitles.current.add(id);
+    return setLivePageTitle(id, title);
+  }, []);
   useEffect(() => {
-    pagesRef.current = pages;
-    pageListWrites.current.committed = pages;
+    unmounted.current = false;
+    const owned = ownLiveTitles.current;
+    return () => {
+      unmounted.current = true;
+      for (const id of [...owned]) putLiveTitle(id, null);
+    };
+  }, [putLiveTitle]);
+  // ページを選ぶ小窓（ページの添付・プロジェクトの参考ページなど）が使う一覧の写し。先に進んでいる題名も重ねる。
+  const publishPickerPages = useCallback((list: NotePageSummary[]) => {
     if (
       !embedded &&
       loaded.current &&
@@ -298,13 +317,20 @@ export function useNotePages(
       listIdentityRev.current === getIdentityRevision() &&
       listCacheEpoch.current !== null
     ) {
-      setCachedWorkspacePages(pages, listCacheEpoch.current);
+      setCachedWorkspacePages(withLivePageTitles(list), listCacheEpoch.current);
     }
+  }, [embedded]);
+  useEffect(() => {
+    pagesRef.current = pages;
+    pageListWrites.current.committed = pages;
+    // 一覧から消えた行（ゴミ箱・一覧の読み直し・識別子の切り替え）の、先に進んでいた題名は捨てる。
+    for (const id of [...ownLiveTitles.current]) if (!pages.some((page) => page.id === id)) putLiveTitle(id, null);
+    publishPickerPages(pages);
     const token = listPersistToken.current;
     if (embedded || !loaded.current || !token) return;
     const timer = setTimeout(() => { void writeCached(PAGES_CACHE_KEY, pages, token); }, 300);
     return () => clearTimeout(timer);
-  }, [pages, embedded]);
+  }, [pages, embedded, putLiveTitle, publishPickerPages]);
   const [groupError, setGroupError] = useState("");
   const [activeId, setActiveId] = useState<string | null>(null);
   const [active, setActive] = useState<NoteSaveQueue>();
@@ -505,17 +531,33 @@ export function useNotePages(
           };
       const nextCover = page.cover !== undefined ? page.cover : existing.cover;
       const nextCoverPosition = page.cover !== undefined ? (page.coverPosition ?? null) : existing.coverPosition;
-      const unchanged = existing.title === page.title && existing.icon === page.icon && existing.cover === nextCover && existing.coverPosition === nextCoverPosition
+      const sameExceptTitle = existing.icon === page.icon && existing.cover === nextCover && existing.coverPosition === nextCoverPosition
         && existing.version === page.version && existing.updatedAt === page.updatedAt
         && existing.favoritedAt === meta.favoritedAt && existing.fullWidth === meta.fullWidth && existing.smallText === meta.smallText && existing.font === meta.font && existing.locked === meta.locked
         && existing.shareEnabled === meta.shareEnabled && existing.shareExpiresAt === meta.shareExpiresAt;
-      return { meta, nextCover, nextCoverPosition, unchanged };
+      const unchanged = sameExceptTitle && existing.title === page.title;
+      return { meta, nextCover, nextCoverPosition, unchanged, titleOnly: sameExceptTitle && !unchanged };
     };
     // 本文だけの編集・保存の開始・無変更の再照合では一覧の行は変わらない。待っている書き込みが無く、コミット済みの行のままで
     // よいなら setPages 自体を呼ばない（同じ値の setState でも、React は直前に描き直した後だと一度 Home を描き直してから止まる）。
     const settled = settledPageList(pageListWrites.current);
     const settledEntry = settled?.find((entry) => entry.id === page.id);
-    if (settledEntry && (page.version < settledEntry.version || resolveFields(settledEntry).unchanged)) return;
+    if (settled && settledEntry) {
+      const fields = page.version < settledEntry.version ? null : resolveFields(settledEntry);
+      if (!fields || fields.unchanged) {
+        // 手元の題名に一覧が追いついた（または一覧の方が新しい）。先に出していた題名は要らない。
+        if (local && putLiveTitle(page.id, null)) publishPickerPages(settled);
+        return;
+      }
+      if (local && fields.titleOnly) {
+        // 題名の入力：一覧の行と違うのが題名だけなら一覧は書かず、題名を出す部品だけへ先に知らせる（一覧を持つ画面全体を
+        // 1 文字ごとに描き直さない）。一覧は保存の応答（版・更新日時と一緒に題名も替わる）で追いつく。
+        if (putLiveTitle(page.id, page.title)) publishPickerPages(settled);
+        return;
+      }
+    }
+    // 一覧へ書く。手元の題名もこの書き込みで一覧に入るので、先に出していた題名は消す（同じ描画で一覧の行に替わる）。
+    if (local) putLiveTitle(page.id, null);
     // 保存のたびに行が動かないよう、作成順を保つ。
     writePageList(setPagesState, pageListWrites, (current) => {
       const existing = current.find((entry) => entry.id === page.id);
@@ -532,7 +574,7 @@ export function useNotePages(
         aiUpdatedAt: page.aiUpdatedAt !== undefined ? page.aiUpdatedAt : entry.aiUpdatedAt,
       }, pageProjectId(entry)) : entry);
     });
-  }, []);
+  }, [putLiveTitle, publishPickerPages]);
 
   const install = useCallback((page: NotePage, recoveredDraft?: NoteDraft) => {
     const kind = pageKindOf(page);
@@ -1818,5 +1860,8 @@ export function useNotePages(
     if (displayedId.current === queue.page.id) setEditorEpoch((value) => value + 1);
   }
 
-  return { pages, groupError, reorder, moveNote, moveToPage, setFavorite, updateSettings, applyShareMeta: applyMeta, flushSubtree, duplicate, changeIcon, renamePage, exportPage, importMarkdown, checkImportFiles, ensureListLoaded, activeId, active: active as NoteQueueHandle | undefined, loading, listLoading, listLoaded: listLoaded || listHydrated, openingId, busy, error, actionError, reportActionError: setActionError, dismissActionError: () => setActionError(""), trashError, clearTrashError: () => setTrashError(""), backupError, editorEpoch, select, prefetch, preloadList, prefetchPages, cancelPrefetch, hasCached, cancelPending, deactivate, setPageShown, create, remove, load, loadLatest };
+  // 画面へ渡す一覧には、題名の入力中に先に進んでいる題名を重ねる（この描画の時点の値。入力そのものでは描き直さない）。
+  const livePages = useLivePageList(pages);
+
+  return { pages: livePages, groupError, reorder, moveNote, moveToPage, setFavorite, updateSettings, applyShareMeta: applyMeta, flushSubtree, duplicate, changeIcon, renamePage, exportPage, importMarkdown, checkImportFiles, ensureListLoaded, activeId, active: active as NoteQueueHandle | undefined, loading, listLoading, listLoaded: listLoaded || listHydrated, openingId, busy, error, actionError, reportActionError: setActionError, dismissActionError: () => setActionError(""), trashError, clearTrashError: () => setTrashError(""), backupError, editorEpoch, select, prefetch, preloadList, prefetchPages, cancelPrefetch, hasCached, cancelPending, deactivate, setPageShown, create, remove, load, loadLatest };
 }

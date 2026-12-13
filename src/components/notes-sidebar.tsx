@@ -30,6 +30,7 @@ import {
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
+import { useLivePage, useLivePageList } from "@/lib/live-page-titles";
 import "@/components/project-hub.css";
 
 const COLLAPSED_KEY = "notefable:note-groups-collapsed:v1";
@@ -67,8 +68,14 @@ type ProjectActions = {
   onFavorite: (pageId: string, favorite: boolean) => Promise<unknown>;
 };
 
+// 一覧の 1 行を、題名の入力中に先に進んでいる題名を重ねて描く。題名が変わるとこの行だけが描き直される（サイドバー全体は描き直さない）。
+function LiveTitleRow({ page, render }: { page: NotePageSummary; render: (page: NotePageSummary) => ReactNode }) {
+  const live = useLivePage(page);
+  return render(live);
+}
+
 export function NotesSidebar({
-  pages,
+  pages: listPages,
   activeId,
   busy,
   onCreate,
@@ -122,6 +129,8 @@ export function NotesSidebar({
   deleteError: string;
 } & ProjectActions) {
   const t = useT();
+  // 題名の入力中に一覧より先に進んでいる題名を重ねる（メニュー・確認の小窓・名前の変更もこの描画の時点の題名を使う）。
+  const pages = useLivePageList(listPages);
   const rowMenuId = useId();
   const projectMenuId = useId();
   const [deleting, setDeleting] = useState<NotePageSummary | null>(null);
@@ -233,7 +242,7 @@ export function NotesSidebar({
     // Notion と同じく、どのページにも開閉の矢印を出す（サブページがなければ「No pages inside」）。
     const open = !!expanded[page.id];
     return <div key={page.id}>
-      {row(page, open)}
+      <LiveTitleRow page={page} render={(live) => row(live, open)} />
       {open && <div className="notes-group-members notes-subpages">
         {kids.length ? kids.map(tree) : <p className="notes-subpages-empty">{t("No pages inside")}</p>}
       </div>}
@@ -360,7 +369,7 @@ export function NotesSidebar({
               <ChevronRight size={12} strokeWidth={2} className={`sidebar-chevron rtl-mirror${favoritesOpen ? " is-open" : ""}`} aria-hidden="true" />
             </button>
           </div>
-          {favoritesOpen && favorites.map((page) => {
+          {favoritesOpen && favorites.map((favorite) => <LiveTitleRow key={favorite.id} page={favorite} render={(page) => {
             const isRenaming = inlineRename?.scope === "favorite" && inlineRename.id === page.id && page.locked !== true;
             return (
             <div key={page.id} className={`notion-session-row group${activeId === page.id ? " is-active" : ""}${isRenaming ? " is-renaming" : ""}`} data-page-kind={page.kind}>
@@ -412,7 +421,7 @@ export function NotesSidebar({
               )}
             </div>
             );
-          })}
+          }} />)}
         </div>}
         <div className="sidebar-group">
           <div className="chat-project-heading">

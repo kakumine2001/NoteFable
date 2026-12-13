@@ -8,11 +8,13 @@ const hookRuntime = vi.hoisted(() => {
   let states: unknown[] = [];
   let refs: { current: unknown }[] = [];
   let callbacks: CallbackRecord[] = [];
+  let memos: CallbackRecord[] = [];
   let effects: EffectRecord[] = [];
   let pendingEffects: number[] = [];
   let stateIdx = 0;
   let refIdx = 0;
   let cbIdx = 0;
+  let memoIdx = 0;
   let effectIdx = 0;
   let renderFn: (() => unknown) | null = null;
   let currentResult: unknown;
@@ -39,6 +41,7 @@ const hookRuntime = vi.hoisted(() => {
     stateIdx = 0;
     refIdx = 0;
     cbIdx = 0;
+    memoIdx = 0;
     effectIdx = 0;
     currentResult = renderFn();
     flushEffects();
@@ -62,6 +65,7 @@ const hookRuntime = vi.hoisted(() => {
       states = [];
       refs = [];
       callbacks = [];
+      memos = [];
       effects = [];
       pendingEffects = [];
       renderFn = null;
@@ -106,6 +110,14 @@ const hookRuntime = vi.hoisted(() => {
       }
       return callbacks[idx].fn as T;
     },
+    useMemo<T>(fn: () => T, deps?: unknown[]) {
+      const idx = memoIdx++;
+      const prev = memos[idx];
+      if (!prev || depsChanged(prev.deps, deps)) {
+        memos[idx] = { deps, fn: fn() };
+      }
+      return memos[idx].fn as T;
+    },
     useEffect(fn: () => (() => void) | void, deps?: unknown[]) {
       const idx = effectIdx++;
       const prev = effects[idx];
@@ -122,6 +134,7 @@ vi.mock("react", async (original) => ({
   useState: hookRuntime.useState,
   useRef: hookRuntime.useRef,
   useCallback: hookRuntime.useCallback,
+  useMemo: hookRuntime.useMemo,
   useEffect: hookRuntime.useEffect,
 }));
 
@@ -173,6 +186,7 @@ import {
   type ProjectsChangedDetail,
 } from "./dialog-cache";
 import { hasEstablishedIdentity, IDENTITY_CHANGE_STORAGE_KEY, markIdentityEstablished, resetWebIdentityForTests } from "./web-identity";
+import { readLivePageTitle } from "./live-page-titles";
 import { IDENTITY_HINT_KEY } from "./early-workspace";
 import {
   cacheToken,
@@ -2873,7 +2887,7 @@ describe("useNotePages render isolation", () => {
     unsubscribe();
   });
 
-  it("causes 1 hook render per title edit (5 edits -> 5 page-list renders, 0 extra refresh renders)", async () => {
+  it("causes 0 hook renders per title edit and publishes the live title instead (5 edits -> 0 page-list renders)", async () => {
     createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
     const page1 = makePage("p1", "Start", 1);
     vi.stubGlobal("fetch", vi.fn((url: string) => {
@@ -2893,10 +2907,13 @@ describe("useNotePages render isolation", () => {
       active.edit({ ...active.readCurrent().content, title });
       await flushMicrotasks();
     }
-    // タイトルはサイドバー（pages 一覧）に表示されるため setPages 分の 5 回だけ再描画し、refresh による余分な再描画はない。
-    expect(hook.renderCount - before).toBe(5);
-    expect(hook.current.pages.find((p) => p.id === "p1")?.title).toBe("ABCDE");
+    // 一覧の行と違うのが題名だけなので一覧は書かず（一覧を持つ画面を描き直さない）、題名を出す部品が購読する題名だけを進める。
+    expect(hook.renderCount - before).toBe(0);
+    expect(readLivePageTitle("p1")).toBe("ABCDE");
     expect(active.readCurrent().content.title).toBe("ABCDE");
+    // 別の理由で描き直したときに画面へ渡す一覧には、その時点の題名が重なっている（内部の一覧はまだ前の題名）。
+    hook.rerender();
+    expect(hook.current.pages.find((p) => p.id === "p1")?.title).toBe("ABCDE");
 
     // 同じ描画サイクル内に外部更新（local: false）とローカル編集（コミット済みと同じ題名へ戻す）が連続しても、
     // pendingSummaryIds の追跡によりローカル編集の反映が取りこぼされない。
@@ -2904,6 +2921,83 @@ describe("useNotePages render isolation", () => {
     active.edit({ ...active.readCurrent().content, title: "ABCDE" });
     await flushMicrotasks();
     expect(hook.current.pages.find((p) => p.id === "p1")?.title).toBe("ABCDE");
+    // 一覧へ書いたので、先に出していた題名は要らない。
+    expect(readLivePageTitle("p1")).toBeUndefined();
+  });
+
+  it("preserves live title across save errors and 409 conflicts, clears it on revert, save, loadLatest, and unmount", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    const page1 = makePage("p1", "Original", 1);
+    let patchMode: "error" | "conflict" | "ok" = "error";
+    const serverConflict = makePage("p1", "Server Version", 2);
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/pages" || url === "/api/pages?include=p1") {
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(page1)], groups: [], page: page1 }));
+      }
+      if (url === "/api/pages/p1" && init?.method === "PATCH") {
+        if (patchMode === "error") return Promise.resolve(jsonResponse({ error: "Network error" }, 500));
+        if (patchMode === "conflict") return Promise.resolve(jsonResponse({ error: "Conflict", page: serverConflict }, 409));
+        const body = JSON.parse(String(init.body ?? "{}"));
+        const saved = { ...makeSummary(page1), title: body.title, version: (body.version ?? 1) + 1, updatedAt: "2026-12-10T00:05:00.000Z" };
+        return Promise.resolve(jsonResponse({ version: saved.version, page: saved }));
+      }
+      if (url === "/api/pages/p1") return Promise.resolve(jsonResponse({ page: page1 }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    const active = hook.current.active!;
+    const before = hook.renderCount;
+
+    // 1. 題名を編集して元に戻すと、一覧を再描画せず live title とピッカー用キャッシュが元に戻る。
+    active.edit({ ...active.readCurrent().content, title: "Temp Title" });
+    await flushMicrotasks();
+    expect(hook.renderCount - before).toBe(0);
+    expect(readLivePageTitle("p1")).toBe("Temp Title");
+    expect(getCachedWorkspacePages()?.find((p) => p.id === "p1")?.title).toBe("Temp Title");
+
+    active.edit({ ...active.readCurrent().content, title: "Original" });
+    await flushMicrotasks();
+    expect(hook.renderCount - before).toBe(0);
+    expect(readLivePageTitle("p1")).toBeUndefined();
+    expect(getCachedWorkspacePages()?.find((p) => p.id === "p1")?.title).toBe("Original");
+
+    // 2. 保存失敗でも未保存の題名は live title に残る。
+    active.edit({ ...active.readCurrent().content, title: "Draft Title" });
+    await flushMicrotasks();
+    expect(await active.flush()).toBe(false);
+    await flushMicrotasks();
+    expect(readLivePageTitle("p1")).toBe("Draft Title");
+
+    // 3. 409 衝突でも loadLatest するまでは手元の題名が残り、loadLatest 後はサーバー版へ切り替わり live title が消える。
+    patchMode = "conflict";
+    expect(await active.flush()).toBe(false);
+    await flushMicrotasks();
+    expect(readLivePageTitle("p1")).toBe("Draft Title");
+
+    await hook.current.loadLatest();
+    await flushMicrotasks();
+    expect(readLivePageTitle("p1")).toBeUndefined();
+    expect(hook.current.pages.find((p) => p.id === "p1")?.title).toBe("Server Version");
+
+    // 4. 保存成功で一覧が追いつき、live title が消える。
+    patchMode = "ok";
+    active.edit({ ...active.readCurrent().content, title: "Saved Title" });
+    await flushMicrotasks();
+    expect(readLivePageTitle("p1")).toBe("Saved Title");
+    expect(await active.flush()).toBe(true);
+    await flushMicrotasks();
+    expect(readLivePageTitle("p1")).toBeUndefined();
+    expect(hook.current.pages.find((p) => p.id === "p1")?.title).toBe("Saved Title");
+
+    // 5. 未保存の題名を残したままアンマウントしても live title がリークしない。
+    active.edit({ ...active.readCurrent().content, title: "Unsaved Before Unmount" });
+    await flushMicrotasks();
+    expect(readLivePageTitle("p1")).toBe("Unsaved Before Unmount");
+    hookRuntime.reset();
+    expect(readLivePageTitle("p1")).toBeUndefined();
   });
 
   it("causes 0 hook renders on save error, 1 setPages render on 409 conflict, sets/clears backupError, and notifies every queue subscriber on external page-updated conflict", async () => {
