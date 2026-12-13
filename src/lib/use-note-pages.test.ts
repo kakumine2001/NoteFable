@@ -3524,6 +3524,59 @@ describe("online auto-retry after offline save failures", () => {
     expect(queue.readCurrent().status).toBe("error");
   });
 
+  it("retries on online when a 200 save response body was cut off, but not when it was malformed", async () => {
+    vi.useFakeTimers();
+    createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const note = makePage("n-body", "Original", 1);
+    let bodyFailure: "cut" | "malformed" | null = "cut";
+    let patchCalls = 0;
+
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return jsonResponse({ pages: [makeSummary(note)], groups: [] });
+      if (url === "/api/pages/n-body" && method === "GET") return jsonResponse({ page: note });
+      if (url === "/api/pages/n-body" && method === "PATCH") {
+        patchCalls += 1;
+        const failure = bodyFailure;
+        if (failure === "cut") return { ok: true, status: 200, json: async () => { throw new TypeError("network error"); } };
+        if (failure === "malformed") return { ok: true, status: 200, json: async () => { throw new SyntaxError("Unexpected token"); } };
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        return jsonResponse({ version: 2, page: makeSummary({ ...note, title: body.title, version: 2 }) });
+      }
+      throw new Error(`unexpected ${method} ${url}`);
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("n-body", "none");
+    await flushMicrotasks();
+
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Cut" });
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(patchCalls).toBe(1);
+    expect(queue.readCurrent().status).toBe("error");
+
+    bodyFailure = null;
+    window.dispatchEvent(new Event("online"));
+    await flushMicrotasks();
+    expect(patchCalls).toBe(2);
+    expect(queue.readCurrent().status).toBe("saved");
+
+    bodyFailure = "malformed";
+    queue.edit({ ...queue.readCurrent().content, title: "Malformed" });
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(patchCalls).toBe(3);
+    expect(queue.readCurrent().status).toBe("error");
+
+    bodyFailure = null;
+    window.dispatchEvent(new Event("online"));
+    await flushMicrotasks();
+    expect(patchCalls).toBe(3);
+  });
+
   it("does not auto-retry on online after the page is trashed", async () => {
     vi.useFakeTimers();
     createFakeBrowser("https://app.notefable.com/app?view=pages");

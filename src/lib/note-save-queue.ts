@@ -9,12 +9,10 @@ export class NoteSaveError extends Error {
 
 const networkSaveErrors = new WeakSet<object>();
 
-// fetch() 自体の通信失敗（オフライン・切断など。AbortError と HTTP 応答エラーは除外）に印を付ける。
+// fetch() の通信失敗（オフライン・切断。fetch は TypeError で失敗する）に印を付ける。中断（AbortError）や HTTP 応答エラーは対象外。
 // 元のエラー型やメッセージを変えないため、呼び出し側のエラー表示・翻訳と両立する。
 export function markNetworkSaveError<T>(error: T): T {
-  if (typeof error === "object" && error !== null && (error as { name?: unknown }).name !== "AbortError") {
-    networkSaveErrors.add(error);
-  }
+  if (error instanceof TypeError) networkSaveErrors.add(error);
   return error;
 }
 
@@ -203,8 +201,8 @@ export class NoteSaveQueue implements NoteQueueHandle {
         // 送っている間にページがゴミ箱へ移った（捨てられた）、または最新版へ置き換えられた（loadLatest）。
         if (this.disposed) return true;
         if (this.generation !== generation) {
-          if (!this.dirty) return true;
-          if (this.status === "conflict") return false;
+          const next = this.afterReplaced();
+          if (next !== "send") return next;
           continue;
         }
         this.page = page;
@@ -216,8 +214,8 @@ export class NoteSaveQueue implements NoteQueueHandle {
       } catch (error) {
         if (this.disposed) return false;
         if (this.generation !== generation) {
-          if (!this.dirty) return true;
-          if (this.status === "conflict") return false;
+          const next = this.afterReplaced();
+          if (next !== "send") return next;
           continue;
         }
         const networkError = isNetworkSaveError(error);
@@ -243,6 +241,12 @@ export class NoteSaveQueue implements NoteQueueHandle {
     this.status = "saved";
     this.emitChanged();
     return true;
+  }
+
+  // 送っている間に最新版へ置き換えられた（loadLatest）後の古い応答は捨てる。置き換え後の入力があれば続けて送り、衝突中なら止める。
+  private afterReplaced(): boolean | "send" {
+    if (!this.dirty) return true;
+    return this.status === "conflict" ? false : "send";
   }
 
   loadLatest(page: NotePage) {

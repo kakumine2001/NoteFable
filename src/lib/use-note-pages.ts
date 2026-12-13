@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { CanvasData } from "@/lib/canvas-document";
 import { validateNoteContent } from "@/lib/note-document";
-import { markNetworkSaveError, NoteSaveError, NoteSaveQueue, type NoteDraft, type NoteQueueHandle } from "@/lib/note-save-queue";
+import { isNetworkSaveError, markNetworkSaveError, NoteSaveError, NoteSaveQueue, type NoteDraft, type NoteQueueHandle } from "@/lib/note-save-queue";
 import { flushCanvasEditors, flushCanvasEditorsSync } from "@/lib/canvas-flush";
 import { byPosition, OrderRefreshSync, pageProjectId, type ReorderRequest, withPageProject } from "@/lib/list-order";
 import { runTransition } from "@/lib/view-transition";
@@ -159,12 +159,14 @@ async function readPageResponse(response: Response) {
 
 async function pageRequest(url: string, method = "GET", body?: unknown, headers?: Readonly<Record<string, string>>) {
   let response: Response;
+  const init: RequestInit = {
+    method, cache: "no-store",
+    ...(body === undefined ? {} : { headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) }),
+  };
   try {
-    response = await fetch(url, {
-      method, cache: "no-store",
-      ...(body === undefined ? {} : { headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) }),
-    });
+    response = await fetch(url, init);
   } catch (caught) {
+    // fetch() 自体の失敗（通信断）だけに印を付ける。
     throw markNetworkSaveError(caught);
   } finally {
     if (method.toUpperCase() !== "GET") markWorkspacePageListMutated();
@@ -579,41 +581,40 @@ export function useNotePages(
       identityEpochRef.current === queueIdentityEpoch
       && getIdentityRevision() === queueIdentityRev
       && cacheToken().epoch === queueCacheEpoch;
+    // 前回の保存が通信断で失敗した（サーバーに届いて応答だけ失われたかもしれない）。ホワイトボード・スライドの次の送信では
+    // 本体も付けて送り、サーバーが「同じ内容の再送＝保存済み」と判定できるようにする（題名だけの再送は常に 409 になるため）。
+    let resendCanvasData = false;
     const queue: NoteSaveQueue = new NoteSaveQueue(page, async (content, version): Promise<NotePage> => {
       const started = metaSequence.current;
-      const saveGeneration = queue.generation;
       const token = cacheToken();
-      const canApplyResult = () => queues.current.get(page.id) === queue && queue.generation === saveGeneration && isSameIdentity();
       try {
         if (isCanvasKind(kind)) {
           // ホワイトボード・スライドは { title, icon, data?, version }。応答は版と一覧の 1 件だけなので、送った本体と合わせてページを作り直す。
           // queue.page.data は最後に保存できた本体（読み込み・保存・最新版の読み込みのたびに替わる）。
           const saved = queue.page.data;
-          const data = await pageRequest(`/api/pages/${page.id}`, "PATCH", canvasSaveBody(content, version, saved));
+          const data = await pageRequest(`/api/pages/${page.id}`, "PATCH", canvasSaveBody(content, version, resendCanvasData ? undefined : saved));
+          resendCanvasData = false;
+          // 送っている間にゴミ箱へ移った（キューを捨てた）ページを、一覧に戻さない。
+          if (queues.current.get(page.id) === queue) upsertSummary(data.page, { since: started });
+          dispatchBacklinksStale(page.id);
           const savedPage = canvasSavedPage(queue.page, data, content, saved);
-          // 送っている間にゴミ箱へ移った・最新版へ置き換わった・識別子が変わったページで一覧やキャッシュを書き戻さない。
-          if (canApplyResult()) {
-            upsertSummary(data.page, { since: started });
-            dispatchBacklinksStale(page.id);
-            // サーバーが受け取った版を端末にも残す（閉じてすぐ開き直しても、保存した内容から出る）。
-            persistPage(savedPage, token);
-          }
+          // サーバーが受け取った版を端末にも残す（閉じてすぐ開き直しても、保存した内容から出る）。
+          if (queues.current.get(page.id) === queue) persistPage(savedPage, token);
           return savedPage;
         }
         // 応答は版と一覧の 1 件だけにしてもらう（本文を毎回送り返させない。note-save-response.ts）。本文は送ったものを使う。
         const data = await pageRequest(`/api/pages/${page.id}`, "PATCH", { ...content, version }, MINIMAL_SAVE_HEADERS);
-        const savedPage = noteSavedPage(queue.page, data, content);
         // 保存の間にこの画面でロックなどを変えていたら、応答の（変更前かもしれない）値で戻さない。変えていなければ別のタブ・アプリでの変更を拾う。
-        // 送っている間にゴミ箱へ移った・最新版へ置き換わった・識別子が変わったページで一覧やキャッシュを書き戻さない。
-        if (canApplyResult()) {
-          upsertSummary(data.page, { since: started });
-          // 開いている別のページのバックリンクを読み直してもらう（メンションを書いてすぐ移った先でも、保存の後に出る）。
-          dispatchBacklinksStale(page.id);
-          persistPage(savedPage, token);
-        }
+        // 送っている間にゴミ箱へ移った（キューを捨てた）ページは、一覧に戻さない。
+        if (queues.current.get(page.id) === queue) upsertSummary(data.page, { since: started });
+        // 開いている別のページのバックリンクを読み直してもらう（メンションを書いてすぐ移った先でも、保存の後に出る）。
+        dispatchBacklinksStale(page.id);
+        const savedPage = noteSavedPage(queue.page, data, content);
+        if (queues.current.get(page.id) === queue) persistPage(savedPage, token);
         return savedPage;
       } catch (caught) {
-        if (caught instanceof NoteSaveError && (caught.status === 409 || caught.status === 423) && caught.latest && canApplyResult()) {
+        if (isNetworkSaveError(caught)) resendCanvasData = true;
+        if (caught instanceof NoteSaveError && (caught.status === 409 || caught.status === 423) && caught.latest && queues.current.get(page.id) === queue) {
           // 直後に NoteSaveQueue.run の catch が emitChanged で購読者へ知らせるため、ここでは二重通知しない。
           syncQueueMeta(queues.current, caught.latest, { notify: false });
           writePageList(setPagesState, pageListWrites, (current) => current.map((entry) => entry.id === page.id ? mergeSummaryMeta(entry, caught.latest!) : entry));
