@@ -3342,6 +3342,173 @@ describe("useNotePages mutations detach shared workspace page list coalescing", 
   });
 });
 
+// 閉じる・再読み込みの直前に送った保存は届いたが、そのタブが応答を受け取る前に消え、古い版の下書きだけが残った状態から開き直す。
+describe("useNotePages recovered drafts the server already holds", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    preloadPageEditor.mockClear();
+    sheetCleanupMock.isCleanup = false;
+    resetWebIdentityForTests();
+    resetDialogCaches();
+    resetWorkspacePageListForTests();
+    resetPageListSyncForTests();
+    setCanvasDraftParserLoaderForTests(async () => realCanvasDraftParser);
+    hookRuntime.reset();
+  });
+
+  afterEach(() => {
+    hookRuntime.reset();
+    setCanvasDraftParserLoaderForTests();
+    resetWorkspacePageListForTests();
+    resetPageListSyncForTests();
+    resetDialogCaches();
+    resetWebIdentityForTests();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const NOTE_KEY = "notefable:page-draft:v1:a";
+  const text = (value: string, styles: Record<string, unknown> = {}) => ({ type: "text", text: value, styles });
+  const savedNote = (version: number): NotePage => ({
+    ...makePage("a", "Alpha", version),
+    icon: "📘",
+    cover: "gradient-ocean",
+    coverPosition: 40,
+    blocks: [
+      { id: "p1", type: "paragraph", props: { textColor: "default" }, content: [text("Bold ", { bold: true }), text("left1")], children: [] },
+      { id: "l1", type: "bulletListItem", props: {}, content: [text("Parent")], children: [{ id: "l2", type: "bulletListItem", props: {}, content: [text("Child")], children: [] }] },
+    ] as unknown as NotePage["blocks"],
+  });
+  // 下書きはエディターの JSON のまま（キーの順序が JSONB の読み戻しと違う）。
+  const draftJson = (page: NotePage, version: number, mutate?: (blocks: NotePage["blocks"]) => void) => {
+    const blocks = structuredClone(page.blocks).map((block) => Object.fromEntries(Object.entries(block).reverse())) as NotePage["blocks"];
+    mutate?.(blocks);
+    return JSON.stringify({ blocks, coverPosition: page.coverPosition, cover: page.cover, icon: page.icon, title: page.title, version });
+  };
+
+  function stubNoteServer(page: NotePage, onGet?: () => void) {
+    const patches: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/pages") return Promise.resolve(jsonResponse({ pages: [makeSummary(page)], groups: [] }));
+      if (url === "/api/pages/a" && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        patches.push(body);
+        const version = (body.version as number) + 1;
+        return Promise.resolve(jsonResponse({ version, page: { ...makeSummary(page), title: body.title, version } }));
+      }
+      if (url === "/api/pages/a") { onGet?.(); return Promise.resolve(jsonResponse({ page })); }
+      if (url === "/api/pages/a/backlinks") return Promise.resolve(jsonResponse({ pages: [] }));
+      return Promise.reject(new Error(`unexpected ${init?.method ?? "GET"} ${url}`));
+    }));
+    return patches;
+  }
+
+  it("opens on the saved version without a conflict, drops the leftover draft and autosaves new input on top", async () => {
+    const { storage } = createFakeBrowser();
+    const server = savedNote(2);
+    storage.set(NOTE_KEY, draftJson(server, 1));
+    const patches = stubNoteServer(server);
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await expect(hook.current.select("a", "push")).resolves.toBe(true);
+    await flushMicrotasks();
+
+    const opened = hook.current.active!.readCurrent();
+    expect(opened.status).toBe("saved");
+    expect(opened.dirty).toBe(false);
+    expect(opened.error).toBe("");
+    expect(opened.version).toBe(2);
+    expect(opened.content.blocks).toEqual(server.blocks);
+    expect(storage.has(NOTE_KEY)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(patches).toEqual([]);
+
+    hook.current.active!.edit({ ...opened.content, title: "Alpha after2" });
+    expect(JSON.parse(storage.get(NOTE_KEY)!).version).toBe(2);
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(patches).toHaveLength(1);
+    expect(patches[0]).toMatchObject({ title: "Alpha after2", version: 2 });
+    expect(hook.current.active!.readCurrent()).toMatchObject({ status: "saved", version: 3, dirty: false });
+    expect(storage.has(NOTE_KEY)).toBe(false);
+  });
+
+  it("keeps a recovered note draft that differs only in formatting as a conflict and leaves it stored", async () => {
+    const { storage } = createFakeBrowser();
+    const server = savedNote(2);
+    const stale = draftJson(server, 1, (blocks) => { (blocks[0].content as unknown as { styles: object }[])[1].styles = { underline: true }; });
+    storage.set(NOTE_KEY, stale);
+    const patches = stubNoteServer(server);
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("a", "push");
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(1500);
+
+    const opened = hook.current.active!.readCurrent();
+    expect(opened.status).toBe("conflict");
+    expect(opened.latest).toEqual(server);
+    expect((opened.content.blocks[0].content as unknown as { styles: object }[])[1].styles).toEqual({ underline: true });
+    expect(storage.get(NOTE_KEY)).toBe(stale);
+    expect(patches).toEqual([]);
+  });
+
+  it("does not remove a different draft another tab wrote while this tab was opening the page", async () => {
+    const { storage } = createFakeBrowser();
+    const server = savedNote(2);
+    storage.set(NOTE_KEY, draftJson(server, 1));
+    const newer = draftJson(server, 2, (blocks) => { (blocks[0].content as unknown as { text: string }[])[1].text = "left1 other tab"; });
+    const local = globalThis.localStorage;
+    let armed = false;
+    // ページの取得が返った後の最初の読み取り（復元）は同じ中身を返し、その直後に別のタブが新しい下書きを書いたことにする。
+    vi.stubGlobal("localStorage", {
+      ...local,
+      getItem: (key: string) => {
+        const value = local.getItem(key);
+        if (armed && key === NOTE_KEY) { armed = false; storage.set(NOTE_KEY, newer); }
+        return value;
+      },
+    });
+    stubNoteServer(server, () => { armed = true; });
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("a", "push");
+    await flushMicrotasks();
+
+    expect(hook.current.active!.readCurrent()).toMatchObject({ status: "saved", version: 2, dirty: false });
+    expect(storage.get(NOTE_KEY)).toBe(newer);
+  });
+
+  it("does the same for a whiteboard draft whose body and title the server already holds", async () => {
+    const { storage } = createFakeBrowser();
+    const board: NotePage = { ...makePage("w", "Board", 3), kind: "whiteboard", icon: "🧪", data: { elements: [{ id: "e1", type: "rectangle", x: 10, y: 20, boundElements: null }] } };
+    const draftKey = CANVAS_DRAFT_PREFIX + "w";
+    // 題名の末尾の空白はサーバーが保存時に除く。本体のキーの順序も読み戻しと違う。
+    storage.set(draftKey, JSON.stringify({ version: 2, data: { elements: [{ boundElements: null, y: 20, x: 10, type: "rectangle", id: "e1" }] }, icon: "🧪", title: "Board " }));
+    const differs = { version: 2, title: "Board", icon: "🧪", data: { elements: [{ id: "e1", type: "rectangle", x: 10, y: 21, boundElements: null }] } };
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/pages") return Promise.resolve(jsonResponse({ pages: [makeSummary(board), makeSummary({ ...board, id: "w2" })], groups: [] }));
+      if (url === "/api/pages/w") return Promise.resolve(jsonResponse({ page: board }));
+      if (url === "/api/pages/w2") return Promise.resolve(jsonResponse({ page: { ...board, id: "w2" } }));
+      return Promise.reject(new Error(`unexpected ${init?.method ?? "GET"} ${url}`));
+    }));
+    storage.set(CANVAS_DRAFT_PREFIX + "w2", JSON.stringify(differs));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("w", "push");
+    await flushMicrotasks();
+    expect(hook.current.active!.readCurrent()).toMatchObject({ status: "saved", version: 3, dirty: false, error: "" });
+    expect(hook.current.active!.readCurrent().content.data).toEqual(board.data);
+    expect(storage.has(draftKey)).toBe(false);
+
+    // 本体が 1 か所でも違えば、これまで通り衝突として残す。
+    await hook.current.select("w2", "push");
+    await flushMicrotasks();
+    expect(hook.current.active!.readCurrent().status).toBe("conflict");
+    expect(storage.has(CANVAS_DRAFT_PREFIX + "w2")).toBe(true);
+  });
+});
+
 describe("useNotePages keeps the page list in step with other tabs", () => {
   beforeEach(() => {
     vi.useFakeTimers();

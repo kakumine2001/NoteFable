@@ -1,5 +1,6 @@
 import { noteContentOf } from "@/lib/note-document";
 import { pageKindOf, type PageKind } from "@/lib/page-kinds";
+import { sameJson } from "@/lib/same-json";
 import type { NoteContent, NotePage, NoteSaveStatus } from "@/types/notes";
 import { msg } from "@/lib/i18n/translate";
 
@@ -8,6 +9,17 @@ export class NoteSaveError extends Error {
 }
 
 export type NoteDraft = NoteContent & { version: number };
+
+// 保存したときにサーバーに残る形で、下書きとページの中身が同じか。題名はサーバーと同じく前後の空白を除き、空なら Untitled。
+// アイコン・カバー・カバー位置・ブロック（書式・入れ子・属性・ID まで）・ホワイトボード / スライドの本体をすべて比べる。
+// 版番号は比べない（同じ中身をもう一度保存しても、サーバーに残るものは変わらない）。
+export function sameSavedContent(left: NoteContent, right: NoteContent): boolean {
+  const a = noteContentOf(left);
+  const b = noteContentOf(right);
+  const title = (value: string) => value.trim() || "Untitled";
+  return title(a.title) === title(b.title) && a.icon === b.icon && a.cover === b.cover && a.coverPosition === b.coverPosition
+    && sameJson(a.blocks, b.blocks) && sameJson(a.data, b.data);
+}
 
 // 保存キューのその時点の不変スナップショット。
 // 描画コードは NoteQueueHandle の生フィールドを読めず、必ず useNoteQueueSnapshot / useNoteQueueSelector で購読する。
@@ -62,6 +74,9 @@ export class NoteSaveQueue implements NoteQueueHandle {
   private disposed = false;
   private listeners = new Set<() => void>();
   private snapshot?: NoteQueueSnapshot;
+  // 渡された下書きが、サーバーに保存済みのページと同じ中身だった（閉じる・再読み込みの直前に送った保存は届いたが、
+  // そのタブが応答を受け取る前に消えて、古い版の下書きだけが残った）。下書きは使わず、サーバーの版から始める。
+  readonly draftAlreadySaved: boolean;
 
   constructor(
     public page: NotePage,
@@ -73,7 +88,8 @@ export class NoteSaveQueue implements NoteQueueHandle {
     this.kind = pageKindOf(page);
     this.content = noteContentOf(page);
     this.version = page.version;
-    if (draft) {
+    this.draftAlreadySaved = draft !== undefined && sameSavedContent(draft, page);
+    if (draft && !this.draftAlreadySaved) {
       this.content = noteContentOf(draft);
       this.revision = 1;
       this.status = draft.version === page.version ? "pending" : "conflict";

@@ -5,6 +5,7 @@ import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } fro
 import { useI18n } from "@/components/i18n-provider";
 import { NotePageMenu } from "@/components/note-page-menu";
 import { PageFindBar } from "@/components/page-find-bar";
+import { FIND_BARS_INTENT_HANDLERS } from "@/lib/lazy-dialogs";
 import { NotesWorkspace } from "@/components/notes-workspace";
 import { localizeSystemText } from "@/lib/i18n/translate";
 import { drawNoteDiagram } from "@/lib/draw-diagram-jobs";
@@ -263,6 +264,7 @@ export function SplitNotePane({
             <button
               type="button"
               className="notion-icon-button grid"
+              {...FIND_BARS_INTENT_HANDLERS}
               onClick={() => setFindPageId(activeSummary.id)}
               data-page-find-trigger=""
               aria-label={t("Find in page")}
