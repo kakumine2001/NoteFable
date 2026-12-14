@@ -1,8 +1,11 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import ipaddr from "ipaddr.js";
+import { optionalEnv } from "@/lib/env";
+import { splitHosts } from "@/lib/hosts";
 import { readLimitedBody } from "@/lib/note-upload";
 
+export const TAVILY_EXTRACT_URL = "https://api.tavily.com/extract";
 const MAX_BYTES = 2 * 1024 * 1024;
 export const MAX_LINK_LENGTH = 4096;
 
@@ -31,12 +34,18 @@ export function checkDestination(url: URL) {
 // and private actions before either DNS lookup or disclosure to a third party.
 function checkPublicLink(url: URL) {
   checkDestination(url);
-  const path = decodeURIComponent(url.pathname);
+  // Rules below use only ASCII. Keep literal % and legacy Japanese encodings intact.
+  const decodeAscii = (s: string) => s.replace(/%[0-7][0-9a-f]/gi, (byte) => decodeURIComponent(byte));
+  const path = decodeAscii(url.pathname).replace(/[\\/]+/g, "/");
+  const hosts = splitHosts();
   const host = url.hostname.replace(/\.+$/, "");
   const privateParam = /(?:^|[?&;/])(?:[\w.-]*(?:token|signature|password|secret|credential|api[_-]?key)|key|sig|pwd|pass|code|auth|authorization|session(?:[_-]?id)?|jwt|sso|access[_-]?key|policy|share[_-]?key)=/i;
-  if (host === "app.notefable.com" || (/(?:^|\.)notefable\.com$/.test(host) && (/^\/c\//.test(path) || url.searchParams.has("chat"))) ||
+  const ownSite = /(?:^|\.)notefable\.com$/.test(host) || host === hosts?.siteHost;
+  const internal = /^\/(?:(?:[a-z]{2}(?:-[a-z]{2,4})?\/)?(?:app|note-embed)|c|api|s)(?:\/|$)/i.test(path)
+    || ["chat", "message", "view", "page", "share"].some((key) => url.searchParams.has(key));
+  if (host === "app.notefable.com" || host === hosts?.appHost || (ownSite && internal) ||
       /\/(?:login|signin|sign-in|oauth2?|auth|reset-password|password-reset|magic-link|unsubscribe|invites?|verify-email|access-token|resetpassword)(?:\/|$)/i.test(path) ||
-      privateParam.test(decodeURIComponent(url.search)) || privateParam.test(path)) {
+      privateParam.test(decodeAscii(url.search)) || privateParam.test(path)) {
     throw blocked();
   }
 }
@@ -72,7 +81,7 @@ function extractText(data: unknown) {
 }
 
 export async function readPublicPage(link: string, stop: AbortSignal): Promise<PageRead> {
-  const key = process.env.TAVILY_API_KEY?.trim();
+  const key = optionalEnv("TAVILY_API_KEY");
   if (!key) return { error: unavailable };
   const signal = AbortSignal.any([stop, AbortSignal.timeout(12_000)]);
   try {
@@ -83,7 +92,7 @@ export async function readPublicPage(link: string, stop: AbortSignal): Promise<P
     await verifyHost(url, signal);
     signal.throwIfAborted();
     // One requested URL only. No user query, conversation, cookies or provider-selected links.
-    const response = await fetch("https://api.tavily.com/extract", {
+    const response = await fetch(TAVILY_EXTRACT_URL, {
       method: "POST", redirect: "error", cache: "no-store", signal,
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify({ urls: [url.href], extract_depth: "advanced", format: "markdown", timeout: 10 }),

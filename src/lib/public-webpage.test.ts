@@ -29,6 +29,9 @@ describe("public page destinations", () => {
   });
 
   it.each([
+    "https://notefable.com/s/private", "https://notefable.com/%2fc/private", "https://notefable.com//C/id",
+    "https://notefable.com/ja/app", "https://notefable.com/note-embed?page=id", "https://notefable.com/api/files",
+    "https://notefable.com/?share=id", "https://example.org/?q=%93%26token%3Dprivate",
     "https://app.notefable.com/c/private", "https://example.org/verify-email/private",
     "https://example.org/?access_token=private", "https://example.org/?X-Amz-Signature=private",
     "https://example.org/?api%5Fkey=private", "https://example.org/?session_id=private",
@@ -39,6 +42,21 @@ describe("public page destinations", () => {
     expect(mocks.lookup).not.toHaveBeenCalled();
     expect(mocks.fetch).not.toHaveBeenCalled();
   });
+
+  it("protects custom Workspace and share origins", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SITE_ORIGIN", "https://site.example.org");
+    vi.stubEnv("NEXT_PUBLIC_APP_ORIGIN", "https://work.example.org");
+    expect(await read("https://site.example.org/s/token")).toHaveProperty("error");
+    expect(await read("https://work.example.org/")).toHaveProperty("error");
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["https://example.org/50%-off?q=100%", "https://example.org/?q=%93%FA%96%7B"])(
+    "preserves the original URL for %s", async (link) => {
+      mocks.fetch.mockResolvedValue(Response.json({ results: [{ raw_content: "日本語" }] }));
+      expect(await read(link)).toEqual({ text: "日本語" });
+      expect(JSON.parse(mocks.fetch.mock.calls[0][1].body).urls).toEqual([link]);
+    });
 
   it("does not share links with mixed public and private DNS answers", async () => {
     mocks.lookup.mockResolvedValue([{ address: "93.184.216.34" }, { address: "192.168.1.2" }]);

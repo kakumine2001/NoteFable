@@ -1,4 +1,5 @@
 import { type ModelOption, type ModelProvider } from "@/lib/models";
+import { TAVILY_EXTRACT_URL } from "@/lib/public-webpage";
 import { getModelRegistry } from "@/lib/model-registry";
 import { parseStoredActivity } from "@/lib/chat-activity";
 import { normalizeWebSearchMode, type WebSearchMode } from "@/lib/web-search";
@@ -60,7 +61,7 @@ const PROVIDER_ALLOWED_ENV: Record<ModelProvider, readonly string[]> = {
 };
 
 export function allowedLiveEnvNames(providers: Iterable<ModelProvider>): ReadonlySet<string> {
-  const allowed = new Set<string>();
+  const allowed = new Set(["TAVILY_API_KEY"]);
   for (const provider of providers) {
     for (const name of PROVIDER_ALLOWED_ENV[provider] ?? []) {
       allowed.add(name);
@@ -441,13 +442,15 @@ export async function executeEvalCase(opts: ExecuteEvalCaseOptions): Promise<Eva
     const liveFetch = realFetch!;
     stubFetch(async (input, init) => {
       assertActiveFetch();
-      const { rawBody } = extractRequestMeta(input, init);
+      const { url, rawBody } = extractRequestMeta(input, init);
+      const signal = combineAbortSignals(init?.signal, runAbort.signal);
+      // Extract returns JSON, not a model turn or a stream of model events.
+      if (url === TAVILY_EXTRACT_URL) return liveFetch(input, { ...init, signal });
       const incomingResults = extractToolResultsFromRequestBody(provider, rawBody, rounds, seenToolResultIds);
       toolResults.push(...incomingResults);
 
       rounds += 1;
       const currentRound = rounds;
-      const signal = combineAbortSignals(init?.signal, runAbort.signal);
       const response = await liveFetch(input, { ...init, signal });
       if (!active || runAbort.signal.aborted) {
         void response.body?.cancel().catch(() => {});

@@ -58,13 +58,14 @@ npm run eval
 
 > **Cost warning:** Live mode sends real requests to paid provider APIs (OpenAI, Anthropic, DeepSeek, and/or Google Gemini). Each case may take 2–6 upstream rounds with full system instructions and tool schemas. Never run live mode in CI.
 
-Live mode refuses to start unless `NOTEFABLE_EVAL=live` and the API key for every selected model's provider (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`) are set in the environment. Only the provider environment variables needed for the chosen providers (`*_API_KEY`, `*_BASE_URL`, and model overrides) are passed to the app; `DATABASE_URL`, `BLOB_READ_WRITE_TOKEN`, and all other secrets are blocked.
+Live mode refuses to start unless `NOTEFABLE_EVAL=live` and the API key for every selected model's provider (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`) are set in the environment. The live `loop-public-webpage` case also requires `TAVILY_API_KEY` and calls Tavily Extract. Only that key and the provider environment variables needed for the chosen providers (`*_API_KEY`, `*_BASE_URL`, and model overrides) are passed to the app; `DATABASE_URL`, `BLOB_READ_WRITE_TOKEN`, and all other secrets are blocked.
 
 Each live run runs under an explicit `AbortSignal` timeout (default 150 s, below Vitest's 180 s `testTimeout`) with a fresh per-run store, unique per-model/repetition/attempt session ID, and AsyncLocalStorage generation token so timed-out runs abort immediately, cannot write into a later run's store or session, and are recorded as failures in the report.
 
 ```bash
 # Run all models in getModelRegistry() that support page tools (1 repetition each)
 NOTEFABLE_EVAL=live \
+  TAVILY_API_KEY=... \
   OPENAI_API_KEY=... \
   ANTHROPIC_API_KEY=... \
   DEEPSEEK_API_KEY=... \
@@ -73,6 +74,7 @@ NOTEFABLE_EVAL=live \
 
 # Narrow to specific models and increase repetitions
 NOTEFABLE_EVAL=live \
+  TAVILY_API_KEY=... \
   NOTEFABLE_EVAL_MODELS=gpt-6-luna,claude-haiku-5-5 \
   NOTEFABLE_EVAL_REPEAT=3 \
   OPENAI_API_KEY=... \
