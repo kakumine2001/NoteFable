@@ -288,14 +288,12 @@ describe("our stylesheets under prefers-reduced-motion: reduce", () => {
     expect(landing.pressOrHoverTransforms.map((r) => r.selector)).toEqual(
       expect.arrayContaining([
         ".tl-card:hover",
-        ".tl-finale-cta:hover",
         ".tl-nav-cta:hover svg",
         '[dir="rtl"] .tl-nav-cta:hover svg',
-        '[dir="rtl"] .tl-finale-cta:hover svg',
       ]),
     );
     expect(landing.transformTransitions.map((r) => r.selector)).toEqual(
-      expect.arrayContaining([".tl-card", ".tl-finale-cta", ".tl-nav-cta svg", ".tl-node::after", ".tl-live .tl-card"]),
+      expect.arrayContaining([".tl-card", ".tl-nav-cta svg", ".tl-node::after", ".tl-live .tl-card"]),
     );
   });
 
@@ -335,7 +333,7 @@ describe("our stylesheets under prefers-reduced-motion: reduce", () => {
 
   it("keeps the right-to-left mirroring of the landing page arrows while stopping their hover shift", () => {
     const decls = reducedImportantDecls("app/[locale]/landing.css");
-    for (const arrow of [".tl-nav-cta", ".tl-finale-cta"]) {
+    for (const arrow of [".tl-nav-cta"]) {
       expect(decls.get(`${arrow}:hover svg`)?.get("transform"), arrow).toBe("none");
       expect(decls.get(`[dir="rtl"] ${arrow}:hover svg`)?.get("transform"), arrow).toBe("scaleX(-1)");
     }

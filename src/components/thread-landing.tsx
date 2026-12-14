@@ -360,13 +360,6 @@ export function ThreadLanding() {
         <section className="tl-facts tl-wrap" aria-label={t("Good to know")}>
           {FACTS.map((fact) => <div key={fact.title}><h3>{fact.title}</h3><p>{fact.body}</p></div>)}
         </section>
-
-        <section className="tl-wrap" aria-labelledby="tl-finale-title">
-          <div className="tl-finale">
-            <h2 id="tl-finale-title">{t("What is the question you keep coming back to?")}</h2>
-            <Link className="tl-finale-cta" href="/app" prefetch={false}>{t("Open NoteFable")}{" "}<ArrowRight size={17} aria-hidden="true" /></Link>
-          </div>
-        </section>
       </main>
 
       <footer className="tl-footer tl-wrap">
