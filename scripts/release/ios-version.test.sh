@@ -72,6 +72,10 @@ run_case() {
       echo "FAIL [$name]: expected GITHUB_OUTPUT marketing_version=$expect_marketing, got: $(tr '\n' ';' < "$gh_out")"
     fi
   fi
+  if [[ "$(sed -n 's/^note_path=//p' "$gh_out")" != "${8:-}" ]]; then
+    ok=false
+    echo "FAIL [$name]: expected note_path=${8:-}, got: $(tr '\n' ';' < "$gh_out")"
+  fi
   if [[ -n "$expect_substr" ]]; then
     if ! grep -Fq "$expect_substr" "$out_file"; then
       ok=false
@@ -329,6 +333,87 @@ else
   fail_count=$((fail_count + 1))
   echo "FAIL [--parse-build duplicate with trailing empty value rejected]: expected non-zero exit"
 fi
+
+notes=mobile/ios/testflight
+
+# Two PRs start from the same base, with a third attempting the same filename.
+r="$tmp_root/parallel-notes"
+init_repo "$r"
+write_project "$r" '"0.1.0"' '"57"'
+git -C "$r" add mobile/ios/project.yml
+git -C "$r" commit -q -m "base 57"
+for branch in first second collision; do
+  git -C "$r" checkout -q -b "$branch" main
+  mkdir -p "$r/$notes"
+  slug=$branch
+  if [[ "$branch" == collision ]]; then slug=first; fi
+  echo "Check $slug." > "$r/$notes/$slug.md"
+  if [[ "$branch" == second ]]; then write_project "$r" '"0.2.0"' '"57"'; fi
+  git -C "$r" add mobile/ios
+  git -C "$r" commit -q -m "$branch"
+done
+git -C "$r" checkout -q main
+git -C "$r" merge -q --no-ff first -m "merge first"
+run_case "first note" "$r" 0 true 58 "" 0.1.0 "$notes/first.md"
+git -C "$r" merge -q --no-ff second -m "merge second"
+run_case "parallel note and marketing bump" "$r" 0 true 59 "" 0.2.0 "$notes/second.md"
+git -C "$r" branch published
+git -C "$r" merge -q --no-ff collision -m "duplicate"
+run_case "identical concurrent note" "$r" 1 "" "" "note conflict"
+
+check_build() {
+  local ref="$1" expected="$2" actual
+  if actual=$(cd "$r" && bash "$version_script" --effective-build "$ref" 2>/dev/null); then
+    [[ -n "$expected" && "$actual" == "$expected" ]] || { echo "Unexpected build for $ref: $actual"; exit 1; }
+  elif [[ -n "$expected" ]]; then
+    echo "Could not read build for $ref"
+    exit 1
+  fi
+  echo "PASS [--effective-build $ref]"
+  pass_count=$((pass_count + 1))
+}
+
+echo "Not committed" > "$r/$notes/untracked.md"
+check_build published 59
+check_build published^1 58
+check_build published~2 57
+check_build unknown ""
+check_build --help ""
+rm "$r/$notes/untracked.md"
+
+# Keep all invalid cases independent and rooted in a valid, published history.
+for kind in unchanged legacy edit delete two nested uppercase empty blank symlink double overflow; do
+  git -C "$r" checkout -q -b "$kind" published
+  reason=""
+  case "$kind" in
+    unchanged) echo "README" >> "$r/README.md" ;;
+    legacy) write_project "$r" '"0.2.0"' 60 ;;
+    edit) echo "edit" >> "$r/$notes/first.md"; reason=immutable ;;
+    delete) git -C "$r" rm -q "$notes/second.md"; reason=immutable ;;
+    two) echo one > "$r/$notes/a.md"; echo two > "$r/$notes/b.md"; reason=immutable ;;
+    nested) mkdir "$r/$notes/sub"; echo note > "$r/$notes/sub/note.md"; reason=lowercase-slug ;;
+    uppercase) echo note > "$r/$notes/Bad.md"; reason=lowercase-slug ;;
+    empty) : > "$r/$notes/empty.md"; reason=nonempty ;;
+    blank) printf ' \t\n' > "$r/$notes/blank.md"; reason=nonblank ;;
+    symlink)
+      # Exercise the Git file mode without needing symlink privileges on Windows.
+      blob=$(printf 'first.md' | git -C "$r" hash-object -w --stdin)
+      git -C "$r" update-index --add --cacheinfo "120000,$blob,$notes/link.md"
+      reason=regular ;;
+    double) write_project "$r" 0.2.0 58; echo note > "$r/$notes/double.md"; reason=unchanged ;;
+    overflow) write_project "$r" 0.2.0 999999999; reason="nine digits" ;;
+  esac
+  if [[ "$kind" != symlink ]]; then git -C "$r" add -A; fi
+  git -C "$r" commit -q -m "$kind"
+  git -C "$r" checkout -q -B main published
+  git -C "$r" merge -q --no-ff "$kind" -m "merge $kind"
+  case "$kind" in
+    unchanged) run_case "no new note" "$r" 0 false "" "unchanged (59)" ;;
+    legacy) run_case "legacy bump after notes" "$r" 0 true 62 "" 0.2.0 ;;
+    *) run_case "notes: $kind" "$r" 1 "" "" "$reason" ;;
+  esac
+done
+check_build overflow ""
 
 echo "---"
 echo "Passed: $pass_count, Failed: $fail_count"
