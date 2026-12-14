@@ -316,6 +316,27 @@ describe("eval mode, env allow-list, webSearch, request validation, and timeout 
     }
   });
 
+  it("passes live Tavily JSON through without counting or copying a model stream", async () => {
+    expect(allowedLiveEnvNames(["openai"]).has("TAVILY_API_KEY")).toBe(true);
+    const page = Response.json({ results: [] });
+    const result = await executeEvalCase({
+      evalCase: GOLDEN_CASES.find((item) => item.id === "loop-public-webpage")!,
+      mode: "live",
+      modelId: "gpt-6-luna",
+      store: new InMemoryEvalStore(),
+      realFetch: async () => page,
+      stubFetch: (fn) => vi.stubGlobal("fetch", fn),
+      postHandler: async () => {
+        const response = await fetch("https://api.tavily.com/extract", { method: "POST", body: "{}" });
+        await response.json();
+        return new Response("", { status: 200 });
+      },
+    });
+    expect(result.error).toBeUndefined();
+    expect(page.bodyUsed).toBe(true);
+    expect(result.rounds).toBe(0);
+  });
+
   it("mirrors production webSearch defaults (panel off, Chats auto/omitted) and honors per-case override", () => {
     expect(resolveCaseWebSearch({ panelPageId: "note-1" }, true)).toEqual({ formValue: "off", effectiveMode: "off" });
     expect(resolveCaseWebSearch({}, true)).toEqual({ formValue: null, effectiveMode: "auto" });

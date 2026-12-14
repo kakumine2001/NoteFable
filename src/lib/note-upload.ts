@@ -1,5 +1,5 @@
-// 受信量を実際に数えて上限を守りながら、リクエスト本文を読む。上限を超えたら null。
-export async function readLimitedBody(request: Request, limit: number) {
+// 受信量を実際に数えて上限を守りながら、リクエストまたはレスポンスの本文を読む。上限を超えたら null。
+export async function readLimitedBody(request: Request | Response, limit: number) {
   const reader = request.body?.getReader();
   if (!reader) return new Uint8Array();
   const chunks: Uint8Array[] = [];

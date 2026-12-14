@@ -221,6 +221,9 @@ if (mode === "scripted") {
         for (let r = 1; r <= repeat; r += 1) {
           const suffix = evalCase.knownIssue ? " [knownIssue]" : "";
           it(`[${evalCase.category}] ${evalCase.id} on ${model.id} (run ${r}/${repeat})${suffix}`, async () => {
+            if (evalCase.id === "loop-public-webpage" && !process.env.TAVILY_API_KEY?.trim()) {
+              throw new Error("The live public webpage case requires TAVILY_API_KEY.");
+            }
             const startedAt = Date.now();
             const runStore = new InMemoryEvalStore();
             hoisted.state.store = runStore;

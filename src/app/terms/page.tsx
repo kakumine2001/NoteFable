@@ -69,7 +69,8 @@ export default function TermsPage() {
         <p>
           You can use NoteFable without signing in (your data is tied to your browser or app) or sign in with Google, an email code, or Apple on iOS. You are responsible for what happens under your browser or account.
           You keep ownership of the content you create. You allow us to store and process it only as needed to run the service, including sending it to the AI providers
-          described in the Privacy Policy.
+          described in the Privacy Policy. When the assistant reads a public link you send, we share the address with Tavily to retrieve
+          the page. Only send links you are comfortable sharing. Avoid private links and links that grant access to an account or file.
         </p>
         <p>
           Files you upload or generate (images in chats, generated images, and files, covers and icons in your Workspace) count toward a storage limit:
@@ -100,7 +101,7 @@ export default function TermsPage() {
 
       <LegalSection title="7. Third-party services">
         <p>
-          NoteFable relies on third parties — OpenAI, Anthropic, DeepSeek, Google (including Gemini and Google Play), Apple, Stripe, Resend, Vercel and Neon. Their own terms apply to their services, and their outages or changes can affect NoteFable.
+          NoteFable relies on third parties — OpenAI, Anthropic, DeepSeek, Google (including Gemini and Google Play), Apple, Stripe, Resend, Tavily, Vercel and Neon. Their own terms apply to their services, and their outages or changes can affect NoteFable.
         </p>
       </LegalSection>
 

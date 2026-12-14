@@ -1,14 +1,12 @@
-// A single anonymous GET per hop. No cookies, credentials, referer, proxy or shared sockets.
-import { lookup } from "node:dns";
-import { get as httpGet, type IncomingMessage } from "node:http";
-import { get as httpsGet } from "node:https";
-import { isIP, type LookupFunction } from "node:net";
-import { createGunzip, createInflate, createBrotliDecompress } from "node:zlib";
-import { Parser } from "htmlparser2";
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import ipaddr from "ipaddr.js";
+import { optionalEnv } from "@/lib/env";
+import { splitHosts } from "@/lib/hosts";
+import { readLimitedBody } from "@/lib/note-upload";
 
+export const TAVILY_EXTRACT_URL = "https://api.tavily.com/extract";
 const MAX_BYTES = 2 * 1024 * 1024;
-const MAX_REDIRECTS = 4;
 export const MAX_LINK_LENGTH = 4096;
 
 class PageError extends Error {}
@@ -32,142 +30,84 @@ export function checkDestination(url: URL) {
   }
 }
 
-// Validate inside the socket lookup. Pass the checked IP directly to connect while
-// retaining the original hostname for Host, TLS/SNI and certificate verification.
-export const publicLookup: LookupFunction = (hostname, options, callback) => {
-  lookup(hostname, { all: true, order: "ipv4first" }, (error, addresses) => {
-    if (error || !addresses.length || !addresses.every(({ address }) => publicAddress(address))) {
-      callback(error ?? blocked(), "", 0);
-      return;
-    }
-    if (options.all) callback(null, addresses);
-    else callback(null, addresses[0].address, addresses[0].family);
-  });
-};
-
-function request(url: URL, signal: AbortSignal): Promise<IncomingMessage> {
-  return new Promise((resolve, reject) => {
-    const get = url.protocol === "https:" ? httpsGet : httpGet;
-    get(url, {
-      signal, agent: false, lookup: publicLookup,
-      headers: {
-        "User-Agent": "NoteFable/1.0 (+https://notefable.com)",
-        Accept: "text/html, application/xhtml+xml, text/plain, text/markdown",
-        "Accept-Encoding": "gzip, deflate, br",
-      },
-    }, resolve).on("error", reject);
-  });
+// The provider receives the URL, including its query. Reject common credentials
+// and private actions before either DNS lookup or disclosure to a third party.
+function checkPublicLink(url: URL) {
+  checkDestination(url);
+  // Rules below use only ASCII. Keep literal % and legacy Japanese encodings intact.
+  const decodeAscii = (s: string) => s.replace(/%[0-7][0-9a-f]/gi, (byte) => decodeURIComponent(byte));
+  const path = decodeAscii(url.pathname).replace(/[\\/]+/g, "/");
+  const hosts = splitHosts();
+  const host = url.hostname.replace(/\.+$/, "");
+  const privateParam = /(?:^|[?&;/])(?:[\w.-]*(?:token|signature|password|secret|credential|api[_-]?key)|key|sig|pwd|pass|code|auth|authorization|session(?:[_-]?id)?|jwt|sso|access[_-]?key|policy|share[_-]?key)=/i;
+  const ownSite = /(?:^|\.)notefable\.com$/.test(host) || host === hosts?.siteHost;
+  const internal = /^\/(?:(?:[a-z]{2}(?:-[a-z]{2,4})?\/)?(?:app|note-embed)|c|api|s)(?:\/|$)/i.test(path)
+    || ["chat", "message", "view", "page", "share"].some((key) => url.searchParams.has(key));
+  if (host === "app.notefable.com" || host === hosts?.appHost || (ownSite && internal) ||
+      /\/(?:login|signin|sign-in|oauth2?|auth|reset-password|password-reset|magic-link|unsubscribe|invites?|verify-email|access-token|resetpassword)(?:\/|$)/i.test(path) ||
+      privateParam.test(decodeAscii(url.search)) || privateParam.test(path)) {
+    throw blocked();
+  }
 }
 
-async function readBody(response: IncomingMessage, signal: AbortSignal) {
-  const tooBig = new PageError("The web page exceeded the download limit.");
-  if (Number(response.headers["content-length"]) > MAX_BYTES) throw tooBig;
-  const encoding = response.headers["content-encoding"]?.toLowerCase();
-  const decoder = encoding === "gzip" ? createGunzip() : encoding === "deflate" ? createInflate()
-    : encoding === "br" ? createBrotliDecompress() : undefined;
-  if (encoding && encoding !== "identity" && !decoder) throw new PageError("Unsupported web page encoding.");
-  let wireBytes = 0;
-  if (decoder) {
-    response.on("data", (chunk: Buffer) => {
-      wireBytes += chunk.length;
-      if (wireBytes > MAX_BYTES) response.destroy(tooBig);
-    });
-    response.on("error", (error) => decoder.destroy(error));
+async function verifyHost(url: URL, signal: AbortSignal) {
+  if (isIP(url.hostname.replace(/^\[|\]$/g, ""))) return;
+  // DNS lookup doesn't accept an AbortSignal. Never start extraction after cancellation.
+  const canceled = Promise.withResolvers<never>();
+  const stopped = () => canceled.reject(signal.reason);
+  signal.addEventListener("abort", stopped, { once: true });
+  try {
+    const addresses = await Promise.race([lookup(url.hostname, { all: true }), canceled.promise]);
+    if (!addresses.length || !addresses.every(({ address }) => publicAddress(address))) throw blocked();
+  } finally {
+    signal.removeEventListener("abort", stopped);
   }
-  const stream = decoder ? response.pipe(decoder) : response;
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of stream) {
-    signal.throwIfAborted();
-    size += chunk.length;
-    if (size > MAX_BYTES) throw tooBig;
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks);
-}
-
-const skip = new Set(["script", "style", "svg", "template", "iframe", "canvas", "nav", "footer", "form", "noscript"]);
-const block = /^(?:p|br|li|div|blockquote|pre|article|section|h[1-6]|tr|ul|ol|hr|main|table)$/;
-
-// Streaming parser, no DOM, scripts, stylesheets or subresource requests.
-export function pageText(bytes: Buffer, contentType: string) {
-  const plain = /^text\/(plain|markdown)\b/i.test(contentType);
-  const charset = /charset\s*=\s*["']?([\w-]+)/i.exec(contentType)?.[1]
-    ?? (plain ? undefined : /<meta\b[^>]*?charset\s*=\s*["']?([\w-]+)/i.exec(bytes.subarray(0, 4096).toString("latin1"))?.[1]);
-  let decoder: TextDecoder;
-  try { decoder = new TextDecoder(charset); } catch { decoder = new TextDecoder(); }
-  const printable = (value: string) => value.replace(/(?![\t\n\r])\p{Cc}/gu, "").trim();
-  const text = printable(decoder.decode(bytes));
-  if (plain) return text;
-  let hidden = 0, main = 0, depth = 0, title = false;
-  let body = "", primary = "", heading = "";
-  function append(value: string) {
-    if (hidden) return;
-    if (title) heading += value;
-    else {
-      body += value;
-      if (main) primary += value;
-    }
-  }
-  const parser = new Parser({
-    onopentag(tag, attrs) {
-      if (++depth > 256) throw new PageError("The web page is too deeply nested.");
-      if (hidden || skip.has(tag) || "hidden" in attrs || attrs["aria-hidden"] === "true"
-          || /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(attrs.style ?? "")) hidden++;
-      if (tag === "title") title = true;
-      if (tag === "main" || tag === "article") main++;
-      if (block.test(tag)) append("\n");
-      if (tag === "td" || tag === "th") append("\t");
-    },
-    ontext: append,
-    onclosetag(tag) {
-      if (block.test(tag)) append("\n");
-      if (hidden) hidden--;
-      if (tag === "main" || tag === "article") main--;
-      if (tag === "title") title = false;
-      depth--;
-    },
-  }, { recognizeSelfClosing: /^application\/xhtml\+xml\b/i.test(contentType) });
-  parser.end(text);
-  const clean = (value: string) => printable(value).replace(/[ \t\r]+/g, " ").replace(/ ?\n\s*/g, "\n").trim();
-  const article = clean(primary);
-  const readable = article.length >= 200 ? article : clean(body);
-  return readable ? [clean(heading), readable].filter(Boolean).join("\n") : "";
 }
 
 export type PageRead = { text: string } | { error: string };
 
+const unavailable = "Web page reading is unavailable. Do not retry.";
+const unreadable = "No readable page content was found. The site may require sign-in or block access.";
+
+function extractText(data: unknown) {
+  const results = (data as { results?: unknown } | null)?.results;
+  if (!Array.isArray(results) || results.length !== 1 || typeof results[0]?.raw_content !== "string") return "";
+  const text = (results[0].raw_content as string).replace(/(?![\t\n\r])\p{Cc}/gu, "").trim();
+  // A provider success can still contain only a loading screen or challenge.
+  if (text.length < 100 && /(?:^|\n)(?:login|sign in|ログイン|登录|登入)\s*$/i.test(text)) return "";
+  if (!/[\p{L}\p{N}]/u.test(text) || (text.length < 500 &&
+      /(?:^loading[. …]*$|^just a moment|enable javascript to (?:run|continue)|verify (?:that )?you are human|sign in to continue|^access denied\b)/i.test(text))) return "";
+  return text;
+}
+
 export async function readPublicPage(link: string, stop: AbortSignal): Promise<PageRead> {
+  const key = optionalEnv("TAVILY_API_KEY");
+  if (!key) return { error: unavailable };
   const signal = AbortSignal.any([stop, AbortSignal.timeout(12_000)]);
   try {
-    let url = new URL(link);
-    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      signal.throwIfAborted();
-      checkDestination(url);
-      const response = await request(url, signal);
-      try {
-        const status = response.statusCode ?? 0;
-        if ([301, 302, 303, 307, 308].includes(status) && response.headers.location) {
-          const next = new URL(response.headers.location, url);
-          if (url.protocol === "https:" && next.protocol === "http:") throw blocked();
-          url = next;
-          continue;
-        }
-        if (status !== 200) throw new PageError(`The website returned HTTP ${status}.`);
-        const type = response.headers["content-type"] ?? "";
-        if (!/^(?:text\/(?:html|plain|markdown)|application\/xhtml\+xml)\s*(?:;|$)/i.test(type)) {
-          throw new PageError("This link did not return an HTML, plain text or Markdown page.");
-        }
-        const text = pageText(await readBody(response, signal), type);
-        if (!text) throw new PageError("No readable text was found. The page may need JavaScript or sign-in.");
-        return { text };
-      } finally {
-        response.destroy();
-      }
+    signal.throwIfAborted();
+    const url = new URL(link);
+    url.hash = "";
+    checkPublicLink(url);
+    await verifyHost(url, signal);
+    signal.throwIfAborted();
+    // One requested URL only. No user query, conversation, cookies or provider-selected links.
+    const response = await fetch(TAVILY_EXTRACT_URL, {
+      method: "POST", redirect: "error", cache: "no-store", signal,
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ urls: [url.href], extract_depth: "advanced", format: "markdown", timeout: 10 }),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      return { error: unavailable };
     }
-    return { error: "Too many redirects." };
+    const bytes = await readLimitedBody(response, MAX_BYTES);
+    if (!bytes) return { error: "The extracted page exceeded the download limit." };
+    const text = extractText(JSON.parse(new TextDecoder().decode(bytes)));
+    return text ? { text } : { error: unreadable };
   } catch (error) {
+    // Provider errors may echo the URL or credentials. Only share our own messages.
     return { error: signal.aborted ? "The page read timed out or was stopped."
-      : error instanceof PageError ? error.message : "The website could not be reached or decoded." };
+      : error instanceof PageError ? error.message : unavailable };
   }
 }

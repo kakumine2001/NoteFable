@@ -41,7 +41,7 @@ export function messageLinks(message: string) {
 
 export const webpageTool: ToolDefinition = {
   name: "read_webpage",
-  description: "Read the text of a public web link supplied by the user in this message. Select by position, never supply a URL. No sign-in or JavaScript.",
+  description: "Read the text of a public web link supplied by the user in this message. Select by position, never supply a URL. Public pages only. Never open private, signed or sign-in links.",
   parameters: {
     type: "object",
     properties: {
