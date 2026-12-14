@@ -26,6 +26,17 @@ describe("chat branches", () => {
     expect(tree.parent.get("b")).toBe("a");
   });
 
+  it("treats same-time prompt and image as successive messages in either ID order", () => {
+    for (const id of ["a", "z"]) {
+      const prompt = node("m", ROOT_PARENT);
+      const image = { ...node(id, "m", true, "ASSISTANT"), createdAt: prompt.createdAt };
+      const tree = buildTree([image, prompt]);
+      expect(pathTo(tree, id)).toEqual(["m", id]);
+      expect(activeLeafId(tree)).toBe(id);
+      expect(versionsOf(tree).size).toBe(0);
+    }
+  });
+
   it("reports versions for an edited first message and a regenerated answer", () => {
     const tree = buildTree([
       node("u1", null, false), node("a1", null, false),

@@ -102,6 +102,34 @@ final class ChatViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testDoneImageSurvivesFailedHistoryRefreshWithAndWithoutText() async {
+        for text in ["", "Explanation"] {
+            let clock = ChatTestClock()
+            let backend = newBackend()
+            backend.sessionsHandler = { _ in [SessionSummary(id: "s1", title: "Images")] }
+            let vm = await newViewModel(backend, clock)
+            vm.openSession("s1")
+            await clock.advanceUntilIdle()
+            backend.messageCalls = []
+            backend.messagesError = ChatTestError("offline")
+            vm.send("illustrate")
+            if !text.isEmpty { backend.events.send(.delta(text: text)) }
+            var image = GeneratedImageDto(id: "im", dataUrl: "/api/attachments/im/image", modelLabel: "Nano Banana 3")
+            backend.events.send(.done(ChatStreamDone(
+                sessionId: "s1", userMessageId: "u", assistantMessageId: "a", attachments: true, generatedImage: image
+            )))
+            backend.events.close(ChatTestError("reset after done"))
+            await clock.advanceUntilIdle()
+            image.dataUrl = backend.absoluteUrl(image.dataUrl)
+            XCTAssertEqual(backend.messageCalls, ["s1"])
+            XCTAssertEqual(vm.state.messages.last?.images, [image])
+            XCTAssertEqual(vm.state.messages.last?.id, "a")
+            XCTAssertEqual(vm.state.messages.last?.content, text)
+            XCTAssertEqual(vm.state.messages.last?.streaming, false)
+        }
+    }
+
+    @MainActor
     func testTurnsWithVersionsOrNoDoneEventStillReloadInTheBackground() async {
         let clock = ChatTestClock()
         let backend = newBackend()

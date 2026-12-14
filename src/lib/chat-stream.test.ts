@@ -239,3 +239,12 @@ describe("readChatEventStream coalescing and completion", () => {
     }
   });
 });
+
+it("accepts a committed answer without waiting for a transport close", async () => {
+  const done = { sessionId: "s", userMessageId: "u", assistantMessageId: "a", active: true, attachments: true, versions: false, proposals: 0 };
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ done })}\n\n`)); },
+    pull() { throw new Error("reset after done"); },
+  });
+  expect((await readChatEventStream(stream, () => {})).done).toEqual(done);
+});

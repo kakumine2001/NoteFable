@@ -537,6 +537,10 @@ export async function createGeminiStream(
 
           const ran = await runToolCalls(calls, runTool, send, { signal: abort.signal, outcomes: stats?.tools });
           if (abort.signal.aborted) return closeQuietly(controller);
+          if (ran.some(run => run.finishAnswer)) {
+            send({ type: "response.completed" });
+            return closeQuietly(controller);
+          }
           const wrapUp = attempt >= MAX_TOOL_ROUNDS - 2 || isNearDeadline(deadlineAt) || webSearches >= MAX_WEB_SEARCHES_PER_ANSWER;
           const runs = withBudgetNote(ran, { round: attempt, wrapUp });
           const results: GeminiStep[] = runs.map((run, idx) => ({

@@ -165,3 +165,21 @@ describe("upsertChatRowWithDone", () => {
     expect(upsertChatRowWithDone(rows, { ...created, updatedAt: undefined })).toBeNull();
   });
 });
+
+it("only accepts a saved, active image with an ID-bound same-origin attachment URL", () => {
+  const generatedImage = { id: "cat", dataUrl: "/api/attachments/cat/image", mimeType: "image/png", modelLabel: "Nano Banana 3" };
+  const sent = chatStreamDone({ ...base, updatedAt: undefined, attachments: true, generatedImage });
+  expect(parseChatStreamDone(sent)?.generatedImage).toEqual(generatedImage);
+  expect(parseChatStreamDone({ ...sent, active: false })?.generatedImage).toBeUndefined();
+  for (const dataUrl of ["https://other.test/image", "/api/attachments/dog/image", "data:image/png;base64,..."]) {
+    expect(parseChatStreamDone({ ...sent, generatedImage: { ...generatedImage, dataUrl } })?.generatedImage).toBeUndefined();
+  }
+});
+
+it("reloads version metadata after a quick follow-up interrupts image sync", () => {
+  const messages: Message[] = [
+    { id: "image", role: "ASSISTANT", content: "", isImageTurn: true, generatedImages: [{ id: "pic", dataUrl: "/api/attachments/pic/image", mimeType: "image/png" }] },
+    { id: "u", role: "USER", content: "Next" }, { id: "a", role: "ASSISTANT", content: "OK" },
+  ];
+  expect(reconcileTurnIds(messages, { userId: "u", assistantId: "a" }, { ...base, parentId: "image" })).toBeNull();
+});

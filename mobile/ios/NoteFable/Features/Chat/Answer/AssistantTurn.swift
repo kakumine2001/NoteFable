@@ -85,14 +85,16 @@ struct AssistantTurn: View {
         } else if message.streaming && !failed && !message.generatingImage && !ChatText.isBlank(message.content) {
             // 生成中先预留与操作行相同的高度（上距 6.4 + 按钮 36），避免完成瞬间正文往上跳（网页 answer-actions-placeholder）。
             Color.clear.frame(height: 42.4).accessibilityHidden(true)
-        } else if !message.streaming, let versions = message.versions, message.images.isEmpty {
-            // 没有操作行的回答（没有正文）也要能切换版本（网页 chat-message.tsx 的同一分支）。
-            AnswerVersionNav(versions: versions)
+        } else if !message.streaming && !message.generatingImage {
+            let report = !failed && !message.images.isEmpty && !message.id.hasPrefix(ChatViewModel.LOCAL_ID_PREFIX)
+            if message.versions != nil || report {
+                HStack(spacing: 2) {
+                    if let versions = message.versions { AnswerVersionNav(versions: versions) }
+                    if report { AnswerReportOnlyAction(messageId: message.id) }
+                }
                 .padding(.top, 6.4)
                 .padding(.leading, -10.4)
-        } else if !message.streaming && !failed && !message.generatingImage && !message.images.isEmpty {
-            // 只有图片的回答没有复制 / "…"，但要能报告（网页 ReportAnswerButton，应用商店的 AI 生成内容政策）。
-            AnswerReportOnlyAction(messageId: message.id)
+            }
         }
     }
 }

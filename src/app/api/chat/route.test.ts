@@ -14,6 +14,10 @@ const mocks = vi.hoisted(() => ({
   countMessages: vi.fn().mockResolvedValue(0),
   findAttachments: vi.fn().mockResolvedValue([]),
   discardStoredFiles: vi.fn(),
+  geminiImages: false,
+  imageRoom: vi.fn(),
+  storeImage: vi.fn(),
+  readImage: vi.fn(),
   // 分支の複製と取り消しを互いに待たせる鍵（pg_advisory_xact_lock）。
   prepareAttachments: vi.fn<(...args: unknown[]) => Promise<object[]>>(async () => []),
   findSession: vi.fn(),
@@ -60,7 +64,7 @@ vi.mock("@/lib/auth", () => ({
   isAccountUser: (user: { googleSub?: string | null; verifiedEmail?: string | null }) => Boolean(user.googleSub || user.verifiedEmail),
 }));
 vi.mock("@/lib/usage-limits", async (importOriginal) => ({ ...await importOriginal<object>(), consumeUsage: mocks.consumeUsage, refundUsage: mocks.refundUsage, clientNetworkKey: () => null }));
-vi.mock("@/lib/env", () => ({ optionalEnv: () => undefined, requireEnv: () => "test-key" }));
+vi.mock("@/lib/env", () => ({ optionalEnv: (name: string) => mocks.geminiImages && name === "GEMINI_API_KEY" ? "test-key" : undefined, requireEnv: () => "test-key" }));
 vi.mock("@/lib/files", () => ({
   AttachmentValidationError: class extends Error {},
   buildAttachmentPrompt: () => "",
@@ -70,7 +74,8 @@ vi.mock("@/lib/files", () => ({
   validateMultipartRequestSize: () => {},
 }));
 vi.mock("@/lib/chat-history", async (importOriginal) => ({ ...await importOriginal<object>(), buildHistoryInput: async () => [] }));
-vi.mock("@/lib/stored-files", async (importOriginal) => ({ ...await importOriginal<object>(), discardStoredFiles: mocks.discardStoredFiles }));
+vi.mock("@/lib/storage", async (importOriginal) => ({ ...await importOriginal<object>(), readStoredImage: mocks.readImage }));
+vi.mock("@/lib/stored-files", async (importOriginal) => ({ ...await importOriginal<object>(), assertStorageRoom: mocks.imageRoom, storeFile: mocks.storeImage, discardStoredFiles: mocks.discardStoredFiles }));
 vi.mock("@/lib/prisma", async () => {
   const { recordingClient } = await import("../send-transaction.test-helper");
   const prisma: Record<string, unknown> = {
@@ -174,7 +179,7 @@ describe("DeepSeek chat response boundary", () => {
     ])).toBe("通常の回答\n\nSources:\n- [Apple Support](<https://support.apple.com/zh-cn>)");
     const body = JSON.parse(mocks.fetch.mock.calls[0][1].body);
     // DeepSeek-V4.1-Flash には deepseek_web_search と Notes の function ツールを送り、tool_choice は常に auto にする。
-    expect(body.tools.map((tool: { type: string; name?: string }) => tool.name ?? tool.type)).toEqual(["deepseek_web_search", "search_notes", "list_pages", "read_note", "list_chat_attachments", "read_file", "propose_note_edit", "propose_whiteboard_edit", "propose_slides_edit", "propose_note_create", "propose_whiteboard_create", "propose_slides_create"]);
+    expect(body.tools.map((tool: { type: string; name?: string }) => tool.name ?? tool.type)).toEqual(["deepseek_web_search", "search_notes", "list_pages", "read_note", "list_chat_attachments", "read_file", "propose_note_edit", "propose_whiteboard_edit", "propose_slides_edit", "propose_note_create", "propose_whiteboard_create", "propose_slides_create", "generate_image"]);
     expect(body.tool_choice).toBe("auto");
     expect(body.instructions).toContain("When web search supplies facts, include clickable Markdown links to the sources in the answer.");
     expect(historyQuery()).not.toHaveProperty("take");
@@ -517,7 +522,7 @@ describe("a failed send leaves no empty, duplicate or half-saved turn behind", (
   // 履歴（本文を選ぶ問い合わせ）だけを失敗させる。会話の木の読み込みは tree を返す。
   const historyFails = () => mocks.findMessages.mockImplementation(async (args) => {
     if ("content" in (args as { select: object }).select) throw new Error("history down");
-    return ("parentId" in (args as { select: object }).select ? tree : []) as never[];
+    return ("selectedAt" in (args as { select: object }).select ? tree : []) as never[];
   });
 
   const sqlText = (query: unknown) => ((query as { strings?: string[] }).strings ?? []).join("?");
@@ -809,7 +814,7 @@ describe("a failed send leaves no empty, duplicate or half-saved turn behind", (
     mocks.findMessages.mockImplementation(async (args) => {
       const select = (args as { select: object }).select;
       if ("content" in select) throw new Error("history down");
-      if (!("parentId" in select)) return [] as never[];
+      if (!("selectedAt" in select)) return [] as never[];
       treeReads += 1;
       return (treeReads === 1 ? tree : afterEdit) as never[];
     });
@@ -996,7 +1001,7 @@ describe("OpenAI web search", () => {
       .filter((line) => line.startsWith("data: "))
       .map((line) => JSON.parse(line.slice(6))).filter((data) => typeof data === "string").join("");
     const body = JSON.parse(mocks.fetch.mock.calls[0][1].body);
-    expect(body.tools.map((tool: { type: string; name?: string }) => tool.name ?? tool.type)).toEqual(["web_search", "search_notes", "list_pages", "read_note", "list_chat_attachments", "read_file", "propose_note_edit", "propose_whiteboard_edit", "propose_slides_edit", "propose_note_create", "propose_whiteboard_create", "propose_slides_create"]);
+    expect(body.tools.map((tool: { type: string; name?: string }) => tool.name ?? tool.type)).toEqual(["web_search", "search_notes", "list_pages", "read_note", "list_chat_attachments", "read_file", "propose_note_edit", "propose_whiteboard_edit", "propose_slides_edit", "propose_note_create", "propose_whiteboard_create", "propose_slides_create", "generate_image"]);
     expect(body.tool_choice).toEqual(choice);
     expect(text).toContain("[Example News](<https://example.com/news>)");
     expect(mocks.createMessage.mock.calls.at(-1)?.[0].data.content).toBe(text);
@@ -1777,7 +1782,7 @@ describe("editing a message and regenerating an answer", () => {
     mocks.findStop.mockResolvedValue({ stopRequestedAt: null });
     mocks.createMessage.mockResolvedValue({ id: "created" });
     mocks.findMessage.mockResolvedValue({ id: "a2", attachments: [], notes: [] });
-    mocks.findMessages.mockImplementation(async (args) => ("parentId" in (args as { select: object }).select ? tree : []) as never[]);
+    mocks.findMessages.mockImplementation(async (args) => ("selectedAt" in (args as { select: object }).select ? tree : []) as never[]);
     mocks.fetch.mockImplementation(async () => new Response(answer.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("")));
   });
   afterEach(() => {
@@ -1896,7 +1901,7 @@ describe("editing a message and regenerating an answer", () => {
       tree[0], { ...tree[1], active: false }, { ...tree[2], active: false }, { ...tree[3], active: false },
       { id: "a1x", parentId: "u1", active: true, role: "ASSISTANT", createdAt: at(5) },
     ];
-    mocks.findMessages.mockImplementation(async (args) => ("parentId" in (args as { select: object }).select
+    mocks.findMessages.mockImplementation(async (args) => ("selectedAt" in (args as { select: object }).select
       ? (mocks.fetch.mock.calls.length ? afterRival : tree)
       : []) as never[]);
     await post({ regenerate: "a1" });
@@ -1924,7 +1929,7 @@ describe("editing a message and regenerating an answer", () => {
 
   it("saves an answer as hidden when its message was switched away while it was being written", async () => {
     // 生成中に別の版へ切り替えられ、答えた発言（u1）が隠れている。
-    mocks.findMessages.mockImplementation(async (args) => ("parentId" in (args as { select: object }).select
+    mocks.findMessages.mockImplementation(async (args) => ("selectedAt" in (args as { select: object }).select
       ? (mocks.createMessage.mock.calls.length || mocks.fetch.mock.calls.length ? tree.map((node) => ({ ...node, active: false })) : tree)
       : []) as never[]);
     await post({ regenerate: "a1" });
@@ -2630,7 +2635,7 @@ describe("saving the answer", () => {
     mocks.findSession.mockImplementation(async (args?: { select?: { title?: boolean } }) => (args?.select?.title ? { title: "Renamed meanwhile" } : defaultSession));
     // 会話の木：今回の発言は会話の先頭。
     mocks.findMessages.mockImplementation(async (args: { select?: Record<string, unknown> }) => (
-      args.select && "parentId" in args.select
+      args.select && "selectedAt" in args.select
         ? [{ id: "message", parentId: "root", active: true, role: "USER", createdAt: new Date("2026-12-09T00:00:00.000Z"), selectedAt: null }] as never[]
         : []
     ));
@@ -2718,6 +2723,9 @@ describe("context lines and the per-turn note", () => {
     expect(prompt).toContain("are for your chat replies; content you write into a page follows that page's own language");
     expect(prompt).toContain("Put all changes to one page into a single proposal per answer.");
     expect(prompt).toContain("create or edit pictures in image mode");
+    expect(prompt).toContain("call generate_image directly");
+    expect(prompt).toContain("For image analysis, prompt writing");
+    expect(prompt).not.toContain("a picture, which you cannot create");
     expect(prompt).toContain("Speak to the user in plain, natural terms about what they actually see.");
     expect(prompt).toContain("whiteboard @x,y WxH position/size tags");
     expect(prompt).toContain("may always be quoted as written");
@@ -2970,5 +2978,242 @@ describe("answer image guard and the answer log", () => {
     mocks.fetch.mockResolvedValueOnce(sse([{ type: "response.completed", response: { output: [] } }]));
     await post("gpt-6-luna");
     expect(answerLog()[0]).toMatchObject({ outcome: "failed:empty" });
+  });
+});
+
+describe("chat-generated images", () => {
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC";
+  const ticket = (kind: string) => ({ buckets: [{ key: "user:user", kind, day: "2026-01-01" }] });
+  const chat = ticket("chat");
+  const image = ticket("image");
+  const call = { prompt: "Draw a cat", source: "none", answer: "" };
+  const sse = (events: object[]) => new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(""));
+  const result = () => Response.json({ data: [{ b64_json: png }] });
+
+  function intent(model: string, input = call) {
+    const name = "generate_image";
+    const args = JSON.stringify(input);
+    if (model.startsWith("claude")) return sse([
+      { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "t1", name, input: {} } },
+      { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: args } },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "tool_use" } }, { type: "message_stop" },
+    ]);
+    if (model.startsWith("gemini")) return sse([
+      { event_type: "step.start", index: 0, step: { type: "function_call", id: "g1", name } },
+      { event_type: "step.delta", index: 0, delta: { type: "arguments_delta", arguments: args } },
+      { event_type: "step.stop", index: 0 },
+      { event_type: "interaction.completed", interaction: { id: "v1_1", status: "requires_action" } },
+    ]);
+    const item = { type: "function_call", call_id: "c1", name, arguments: args };
+    return sse([{ type: "response.completed", response: { output: [item, { ...item, call_id: "c2" }] } }]);
+  }
+
+  async function post(model = "gpt-6-luna", signal?: AbortSignal, noteId?: string) {
+    const form = new FormData();
+    form.set("sessionId", "session");
+    form.set("model", model);
+    form.set("message", "> Quoted context\n\n画一只猫");
+    if (noteId) form.set("noteId", noteId);
+    const res = await POST(new Request("http://localhost/api/chat", { method: "POST", body: form, signal }));
+    return res.text();
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("fetch", mocks.fetch);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.fetch.mockReset();
+    mocks.findSession.mockResolvedValue(defaultSession);
+    mocks.findMessage.mockResolvedValue(null);
+    mocks.createMessage.mockResolvedValue({ id: "msg" });
+    mocks.consumeUsage.mockImplementation(async (_user, kind) => ({ ok: true, ticket: ticket(kind) }));
+    mocks.storeImage.mockResolvedValue("private/result.png");
+    mocks.readImage.mockResolvedValue(Buffer.from(png, "base64"));
+    mocks.queryRaw.mockResolvedValue([{ id: "session", locked: true }]);
+  });
+
+  it.each(["gpt-6-luna", "deepseek-flash", "claude-haiku-5-5", "gemini-4-hydrogen", "gemini-4-neon"])("%s delivers one image, no narration request or chat charge", async model => {
+    mocks.fetch.mockResolvedValueOnce(intent(model)).mockResolvedValueOnce(result());
+    const raw = await post(model);
+    expect(raw).toContain('"attachments":true');
+    expect(raw).not.toMatch(/private|base64|generate_image|Request failed/);
+    expect(raw).toMatch(/^: image\n\n/);
+    const { id } = mocks.createMessage.mock.calls.at(-1)?.[0].data.attachments.create;
+    expect(raw).toContain(`"dataUrl":"/api/attachments/${id}/image"`);
+    expect(mocks.fetch).toHaveBeenCalledTimes(2);
+    expect(mocks.fetch.mock.calls[0][1].body).toContain("generate_image");
+    expect(mocks.fetch.mock.calls[1][0]).toMatch(/images\/generations$/);
+    expect(mocks.consumeUsage.mock.calls.map(args => args[1])).toEqual(["chat", "image"]);
+    expect(mocks.refundUsage.mock.calls).toEqual([[chat]]);
+    expect(mocks.createMessage.mock.calls.at(-1)?.[0].data).toMatchObject({
+      role: "ASSISTANT", content: "", parentId: "msg",
+      attachments: { create: { imageStoragePath: "private/result.png", imageModel: "gpt-image-2.6-sunburst", mimeType: "image/png" } },
+    });
+  });
+
+  it.each(["current", "previous", "both", "original"])("edits %s references belonging to this active branch and keeps requested text", async source => {
+    const answer = "Here is the **explanation**.";
+    mocks.findMessages.mockResolvedValueOnce([
+      { id: "result", role: "ASSISTANT", content: "", attachments: [{ imageStoragePath: "result.png", mimeType: "image/png" }] },
+      { id: "upload", role: "USER", content: "first", attachments: [{ imageStoragePath: "upload.png", mimeType: "image/png" }] },
+    ] as never[]);
+    mocks.findMessage.mockImplementation(async ({ where }) => where.id
+      ? { attachments: [{ filename: "cat.png", mimeType: "image/png", imageStoragePath: "owned.png", size: 90 }] } : null);
+    mocks.fetch.mockResolvedValueOnce(intent("gpt", { ...call, source, answer })).mockResolvedValueOnce(result());
+    const raw = await post();
+    expect(raw).toContain(answer);
+    expect(raw).toContain('"attachments":true');
+    expect(mocks.fetch.mock.calls[1][0]).toMatch(/images\/edits$/);
+    expect(mocks.fetch.mock.calls[1][1].body.getAll("image")).toHaveLength(source === "both" ? 2 : 1);
+    expect(mocks.findMessage).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
+      active: true, sessionId: "session", session: { userId: "user" },
+      id: source === "current" ? "msg" : source === "original" ? "upload" : "result",
+    }) }));
+    expect(mocks.refundUsage).not.toHaveBeenCalled();
+    expect(mocks.createMessage.mock.calls.at(-1)?.[0].data.content).toBe(answer);
+  });
+
+  it("routes an actual image once, even on a retry, without giving Decisions the accompanying answer", async () => {
+    mocks.geminiImages = true;
+    try {
+      mocks.fetch.mockResolvedValueOnce(intent("gpt", { ...call, answer: "Explanation" }))
+        .mockResolvedValueOnce(Response.json({ answers: { generator: { type: "choice", choice: "flare" } } }))
+        .mockResolvedValueOnce(new Response("", { status: 503 })).mockResolvedValueOnce(result());
+      expect(await post()).toContain('"attachments":true');
+      expect(mocks.fetch).toHaveBeenCalledTimes(4);
+      expect(mocks.fetch.mock.calls[1][0]).toMatch(/decisions$/);
+      expect(JSON.parse(JSON.parse(mocks.fetch.mock.calls[1][1].body).input)).toEqual({ prompt: "画一只猫", referenceCount: 0 });
+      for (const [, init] of mocks.fetch.mock.calls.slice(2)) expect(JSON.parse(init.body)).toMatchObject({ model: "gpt-image-2.6-flare", prompt: call.prompt });
+      expect(mocks.consumeUsage).toHaveBeenCalledTimes(2);
+    } finally {
+      mocks.geminiImages = false;
+    }
+  });
+
+  it("does not charge for text or append a bare sources list on image-only answers", async () => {
+    const item = { type: "function_call", call_id: "g", name: "generate_image", arguments: JSON.stringify(call) };
+    mocks.fetch.mockResolvedValueOnce(sse([
+      { type: "response.output_text.annotation.added", annotation: { type: "url_citation", url: "https://example.org", title: "source" } },
+      { type: "response.completed", response: { output: [item] } },
+    ])).mockResolvedValueOnce(result());
+    const raw = await post();
+    expect(raw).toContain('"generatedImage"');
+    expect(raw).not.toContain("Sources:");
+    expect(mocks.createMessage.mock.calls.at(-1)?.[0].data.content).toBe("");
+    expect(mocks.refundUsage.mock.calls).toEqual([[chat]]);
+  });
+
+  it("runs no routing or image request for a normal text response", async () => {
+    mocks.fetch.mockResolvedValueOnce(sse([{ type: "response.output_text.delta", delta: "A prompt" }, { type: "response.completed" }]));
+    expect(await post()).toContain("A prompt");
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+    expect(mocks.consumeUsage.mock.calls.map(args => args[1])).toEqual(["chat"]);
+    expect(mocks.imageRoom).not.toHaveBeenCalled();
+  });
+
+  it("returns invalid tool arguments to the model without spending image quota", async () => {
+    mocks.fetch.mockResolvedValueOnce(intent("gpt", { ...call, source: "private/path.png" }))
+      .mockResolvedValueOnce(sse([{ type: "response.output_text.delta", delta: "Which picture?" }, { type: "response.completed" }]));
+    expect(await post()).toContain("Which picture?");
+    expect(mocks.consumeUsage).toHaveBeenCalledTimes(1);
+    expect(mocks.readImage).not.toHaveBeenCalled();
+  });
+
+  it("cancels an in-flight reference read without starting the image service", async () => {
+    const controller = new AbortController();
+    mocks.findMessage.mockImplementation(async ({ where }) => where.id
+      ? { attachments: [{ filename: "cat.png", mimeType: "image/png", imageStoragePath: "owned.png", size: 90 }] } : null);
+    mocks.readImage.mockImplementationOnce(async (_path, _max, signal) => {
+      controller.abort();
+      signal.throwIfAborted();
+    });
+    mocks.fetch.mockResolvedValueOnce(intent("gpt", { ...call, source: "current" }));
+    await post(undefined, controller.signal);
+    expect(mocks.readImage).toHaveBeenCalledWith("owned.png", expect.any(Number), expect.objectContaining({ aborted: true }));
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+    expect(mocks.refundUsage.mock.calls).toEqual([[image], [chat]]);
+  });
+
+  it.each(["a", "z"])("prefers a manual result over its same-time parent, result ID %s", async id => {
+    const upload = { id: "m", role: "USER", content: "Upload", attachments: [{ imageStoragePath: "m.png", mimeType: "image/png" }] };
+    const output = { id, parentId: "m", role: "ASSISTANT", content: "", attachments: [{ imageStoragePath: "result.png", mimeType: "image/png" }] };
+    mocks.findMessages.mockResolvedValueOnce((id === "a" ? [upload, output] : [output, upload]) as never[]);
+    mocks.fetch.mockResolvedValueOnce(intent("gpt", { ...call, source: "previous" }));
+    await post();
+    expect(mocks.findMessage).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id, active: true }) }));
+  });
+
+  it("does not forward historical uploads without verified refusal information", async () => {
+    mocks.findMessages.mockResolvedValueOnce([
+      { id: "prior", role: "ASSISTANT", content: "", attachments: [] },
+      { id: "other", role: "USER", content: "first", attachments: [{ imageStoragePath: "upload.png", mimeType: "image/png" }] },
+    ] as never[]).mockRejectedValueOnce(new Error("unavailable"));
+    mocks.fetch.mockResolvedValueOnce(intent("gpt", { ...call, source: "original" }));
+    expect(await post()).toContain("Failed to generate image.");
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+    expect(mocks.readImage).not.toHaveBeenCalled();
+  });
+
+  it("does not substitute another reference if the selected branch changes", async () => {
+    mocks.findMessages.mockResolvedValueOnce([
+      { id: "gone", role: "ASSISTANT", content: "", attachments: [{ imageStoragePath: "result.png", mimeType: "image/png" }] },
+      { id: "other", role: "USER", content: "first", attachments: [{ imageStoragePath: "upload.png", mimeType: "image/png" }] },
+    ] as never[]);
+    mocks.fetch.mockResolvedValueOnce(intent("gpt", { ...call, source: "previous" }));
+    expect(await post()).toContain("Failed to generate image.");
+    expect(mocks.findMessage).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: "gone", active: true }) }));
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+    expect(mocks.readImage).not.toHaveBeenCalled();
+  });
+
+  it("does not send a missing reference as a fresh generation", async () => {
+    mocks.fetch.mockResolvedValueOnce(intent("gpt", { ...call, source: "previous" }));
+    expect(await post()).toContain("Failed to generate image.");
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+    expect(mocks.refundUsage.mock.calls).toEqual([[image], [chat]]);
+  });
+
+  it("keeps the image quota gate ahead of generation", async () => {
+    mocks.consumeUsage.mockResolvedValueOnce({ ok: true, ticket: chat }).mockResolvedValueOnce({ ok: false, tier: "guest", message: "Image limit" });
+    mocks.fetch.mockResolvedValueOnce(intent("gpt"));
+    expect(await post()).toContain("Image limit");
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+    expect(mocks.refundUsage.mock.calls).toEqual([[chat]]);
+  });
+
+  it("rejects full storage before using image quota", async () => {
+    mocks.imageRoom.mockRejectedValueOnce(new StorageLimitError("Storage full", "guest", 1, 1));
+    mocks.fetch.mockResolvedValueOnce(intent("gpt"));
+    expect(await post()).toContain("Storage full");
+    expect(mocks.consumeUsage).toHaveBeenCalledTimes(1);
+    expect(mocks.refundUsage.mock.calls).toEqual([[chat]]);
+  });
+
+  it("preserves delivered text and refunds only the failed image, hiding provider diagnostics", async () => {
+    mocks.fetch.mockResolvedValueOnce(intent("gpt", { ...call, answer: "My explanation" }))
+      .mockResolvedValueOnce(Response.json({ error: { message: "PRIVATE" } }, { status: 400 }));
+    const raw = await post();
+    expect(raw).toContain("My explanation");
+    expect(raw).not.toContain("PRIVATE");
+    expect(mocks.refundUsage.mock.calls).toEqual([[image]]);
+    expect(mocks.storeImage).not.toHaveBeenCalled();
+  });
+
+  it.each(["disconnect", "save failure"])("releases unreferenced images and both reservations on %s", async cause => {
+    const controller = new AbortController();
+    mocks.fetch.mockResolvedValueOnce(intent("gpt")).mockResolvedValueOnce(result());
+    if (cause === "disconnect") mocks.storeImage.mockImplementationOnce(async () => { controller.abort(); return "private/result.png"; });
+    else mocks.createMessage.mockResolvedValueOnce({ id: "msg" }).mockRejectedValueOnce(new Error("DB failure"));
+    await post(undefined, controller.signal);
+    expect(mocks.refundUsage.mock.calls).toEqual([[image], [chat]]);
+    expect(mocks.discardStoredFiles).toHaveBeenCalledWith(["private/result.png"]);
+  });
+
+  it("keeps the page panel on its own image flow", async () => {
+    mocks.findNote.mockResolvedValue({ id: "note", title: "Note", kind: "note" });
+    mocks.fetch.mockResolvedValueOnce(sse([{ type: "response.output_text.delta", delta: "Text" }, { type: "response.completed" }]));
+    expect(await post(undefined, undefined, "note")).toContain("Text");
+    expect(mocks.fetch.mock.calls[0][1].body).not.toContain("generate_image");
   });
 });

@@ -62,11 +62,47 @@ function isRefusal(detail: string) {
   return detail === UPSTREAM_ERROR_SENTENCES.refusal || detail === LEGACY_REFUSAL_DETAIL;
 }
 
-export function classifyAssistantMessage(message: HistoryMessage, hygiene: HistoryHygiene = {}): AssistantReplay {
+function verifiedFailure(message: HistoryMessage) {
   // 失敗文は記録した位置と詳細が本文の末尾と一致するときだけ切り取る（本文の言い回しから失敗を推測しない）。
-  const failure = isFailureInfo(message.failure) && message.content.slice(message.failure.offset) === failureText(message.failure.detail)
+  return isFailureInfo(message.failure) && message.content.slice(message.failure.offset) === failureText(message.failure.detail)
     ? message.failure
     : null;
+}
+
+// Pin IDs before any tool calls. Never substitute an older reference if the
+// user switches branches, or reintroduce an upload that was refused in chat.
+export function imageReferenceSources(
+  history: (HistoryMessage & { parentId?: string | null })[],
+  failures: ReadonlyMap<string, FailureInfo>,
+  promptId: string,
+) {
+  let previous: string | undefined;
+  let original: string | undefined;
+  // Another device may append a child between saving this prompt and
+  // reading the active chain. Neither that child nor its descendants belong here.
+  const firstChild = history.findLastIndex(row => row.parentId === promptId);
+  for (let index = firstChild + 1; index < history.length; index++) {
+    const row = history[index];
+    if (row.role !== "USER" && row.role !== "ASSISTANT") continue;
+    if (row.role === "ASSISTANT" && failures.has(row.id)) {
+      const failure = verifiedFailure({ ...row, failure: failures.get(row.id) });
+      if (failure && isRefusal(failure.detail)) {
+        if (history[index + 1]?.role === "USER") index++;
+        continue;
+      }
+    }
+    if (!row.attachments.some(item => item.imageStoragePath)) continue;
+    previous ??= row.id;
+    if (row.role === "USER") {
+      original = row.id;
+      break;
+    }
+  }
+  return { previous, original };
+}
+
+export function classifyAssistantMessage(message: HistoryMessage, hygiene: HistoryHygiene = {}): AssistantReplay {
+  const failure = verifiedFailure(message);
   // 断られた依頼は会話から外す（Claude の案内: 断られたら、その原因になった発言を外すか言い換えてから続ける）。
   if (failure && isRefusal(failure.detail)) return { kind: "refused" };
   const text = failure ? message.content.slice(0, failure.offset).trimEnd() : message.content;
@@ -75,11 +111,11 @@ export function classifyAssistantMessage(message: HistoryMessage, hygiene: Histo
   if (hasToolMarkup(text, { lineMarkers: deepSeek })) return { kind: "drop" };
   const proposals = hygiene.proposals?.get(message.id) ?? [];
   const interrupted = Boolean(failure);
+  const image = message.attachments.some((item) => item.imageStoragePath && isSupportedImageMimeType(item.mimeType));
   if (!text.trim()) {
-    const image = message.attachments.some((item) => item.imageStoragePath && isSupportedImageMimeType(item.mimeType));
     return { kind: "blank", note: blankReplyNote({ image, interrupted, proposals }) };
   }
-  return { kind: "text", content: text, followUp: previousReplyNote({ interrupted, proposals }) };
+  return { kind: "text", content: text, followUp: previousReplyNote({ image, interrupted, proposals }) };
 }
 
 // 今回の発言の先頭に足す注記（直前の回答が途中で切れた・提案を出した）。履歴として送り直すときも同じ文になる。

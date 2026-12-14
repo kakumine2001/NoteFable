@@ -15,7 +15,7 @@ import { MAX_CLAUDE_IMAGE_BYTES, MAX_CLAUDE_IMAGE_TOTAL_BYTES, MAX_GEMINI_IMAGE_
 import { loadChatUploads, parseUploadReferences } from "@/lib/chat-uploads";
 import { storageLimitResponse } from "@/lib/stored-files";
 import { StorageLimitError } from "@/lib/usage-plans";
-import { buildHistoryInput, currentTurnNote, type HistoryHygiene } from "@/lib/chat-history";
+import { buildHistoryInput, currentTurnNote, imageReferenceSources, type HistoryHygiene } from "@/lib/chat-history";
 import { factsByMessage, loadProposalFacts } from "@/lib/chat-proposal-facts";
 import { localTime, resolveTimeZone, turnTail, withNotes, type ProposalFact, type UserTimeZone } from "@/lib/chat-turn-context";
 import { requestLocale } from "@/lib/page-kind-errors";
@@ -95,6 +95,7 @@ export type PreparedChatTurn = Readonly<{
   attachedNotes: AttachedContextNote[];
   restoredItems: Record<string, unknown>[];
   coveredMessageIds: string[];
+  imageSources: { previous?: string; original?: string };
   historyInput: { role: string; content: unknown }[];
   currentTurn: { role: string; content: unknown };
   tail: string;
@@ -477,9 +478,10 @@ export async function prepareChatTurn(
         active: true,
         id: { notIn: [userMessage.id, ...replacedIds] },
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { role: "desc" }, { id: "desc" }],
       select: {
         id: true,
+        parentId: true,
         role: true,
         content: true,
         // 回答を作ったモデル。DeepSeek の回答だけ、行頭の <tool_result> も壊れた記法として履歴から外す。
@@ -501,6 +503,13 @@ export async function prepareChatTurn(
     throw error;
   });
 
+  // Manual image mode writes both messages with one transaction timestamp.
+  // In newest-first order a result must precede its parent even if its random ID sorts lower.
+  for (let i = 1; i < history.length; i++) {
+    if (history[i].role === "ASSISTANT" && history[i].parentId === history[i - 1].id) {
+      [history[i - 1], history[i]] = [history[i], history[i - 1]];
+    }
+  }
   const restored = modelOption.supportsCompaction
     ? restoreCompaction(history, modelOption.provider, upstreamModel)
     : { history, items: [] };
@@ -508,8 +517,10 @@ export async function prepareChatTurn(
 
   // 履歴の手入れに使う、回答の失敗の記録と、回答が出した提案。どちらも読めなければ手入れなしで続ける。
   const assistantIds = history.filter((item) => item.role === "ASSISTANT").map((item) => item.id);
+  let failureHistoryAvailable = true;
   const [failures, proposalFacts] = await Promise.all([
     loadFailures(session.id, assistantIds).catch((error: unknown) => {
+      failureHistoryAvailable = false;
       logHarness("chat.history_failures_unavailable", safeErrorFields(error), "error");
       return new Map<string, FailureInfo>();
     }),
@@ -523,6 +534,8 @@ export async function prepareChatTurn(
     isDeepSeekModel: (id) => id.startsWith("deepseek") || registry.options.some((option) => option.id === id && option.provider === "deepseek"),
     proposals: factsByMessage(proposalFacts),
   };
+  // Resolve against the full branch, even when the provider compacted older images.
+  const imageSources = failureHistoryAvailable ? imageReferenceSources(history, failures, userMessage.id) : {};
   const historyRows = restored.history.map((item) => ({ ...item, failure: failures.get(item.id) ?? null }));
   // 直前の回答が途中で切れた・提案を出したことを、今回の発言の先頭で伝える（履歴として送り直すときも同じ文になる）。
   const previousReply = currentTurnNote(historyRows, hygiene);
@@ -610,8 +623,8 @@ export async function prepareChatTurn(
       requestedAt,
       zone,
       uiLocale,
-      message,
-      links: messageLinks(rerun ? rerunContent?.message ?? "" : message),
+      message: rerunContent?.message ?? message,
+      links: messageLinks(rerunContent?.message ?? message),
       noteId,
       noteSelection,
       selectionPageId,
@@ -640,6 +653,7 @@ export async function prepareChatTurn(
       attachedNotes,
       restoredItems: restored.items,
       coveredMessageIds,
+      imageSources,
       historyInput,
       currentTurn,
       tail,

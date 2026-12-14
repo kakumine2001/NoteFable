@@ -1,3 +1,6 @@
+import { imageModelLabel } from "@/lib/image-model";
+import { releaseUnsavedImages } from "@/lib/chat-send-failure";
+import { imageTool, stageChatImage, withImageTool } from "./image-tool";
 import { hasWebpageCall, webpageTool, withWebpageReader } from "@/lib/webpage-tool";
 import { isAccountUser } from "@/lib/auth";
 import { refundUsage } from "@/lib/usage-limits";
@@ -53,6 +56,7 @@ const CONNECTION_CLOSED_MESSAGE = msg("The connection was closed before the answ
 export type ChatInstructionOptions = {
   webSearchMode: WebSearchMode;
   pageTools?: boolean;
+  imageTools?: boolean;
   linkCount?: number;
   note?: { id: string; title: string; kind?: PageKind; continuedInChats?: boolean };
   project?: ProjectContext | null;
@@ -156,6 +160,7 @@ export function streamChatAnswer(
       // 回答の保存に入ったか・保存できたか。保存の失敗は Prisma の例外文ではなく登録済みの文で伝え、保存できた回答には失敗文を足さない。
       let savingAnswer = false;
       let answerSaved = false;
+      let stagedImage: Awaited<ReturnType<typeof stageChatImage>> | undefined;
       // 失敗の処理に入ったか。入ったあとに届いた停止・期限・切断は、回答の扱い（失敗・停止・期限・切断）を変えない。
       let settled = false;
       // 「停止」は別のリクエストで会話に書かれる。値が変わったら止める。
@@ -254,6 +259,8 @@ export function streamChatAnswer(
         // OpenAI と DeepSeek はストリーム形式が少し違う。
         // この API で差分を吸収し、フロントエンドには常にプレーンテキストの連続 chunk として返す。
         const pageTools = modelOption.supportsPageTools ? pageToolDefinitions({ vision: modelOption.supportsImageInput }) : [];
+        const imageTools = modelOption.supportsPageTools && !noteId && !!message;
+        if (imageTools) pageTools.push(imageTool);
         const includeReader = links.length > 0 || hasWebpageCall(restoredItems);
         if (includeReader) pageTools.push(webpageTool);
         const { attachedSelection, focusSelection } = resolveSelectionContext({
@@ -267,6 +274,7 @@ export function streamChatAnswer(
           projectContext,
         });
         const instructions = buildInstructions({
+          imageTools,
           linkCount: links.length,
           webSearchMode, pageTools: modelOption.supportsPageTools, note: contextNote ? { ...contextNote, continuedInChats: !note } : undefined, project: projectContext,
           // カスタム指示はログインした利用者の設定。匿名の行に値が残っていても使わない。
@@ -310,7 +318,9 @@ export function streamChatAnswer(
               onProposalId: (id) => { proposalIds.push(id); },
             })
           : undefined;
-        const runTool = includeReader ? withWebpageReader(links, stop.signal, workspaceRunner, modelOption.tokenLimits?.contextWindow) : workspaceRunner;
+        const images = workspaceRunner && imageTools ? withImageTool(workspaceRunner) : undefined;
+        const runner = images?.run ?? workspaceRunner;
+        const runTool = includeReader ? withWebpageReader(links, stop.signal, runner, modelOption.tokenLimits?.contextWindow) : runner;
         const upstream = await openProviderStream({
           modelOption,
           upstreamModel,
@@ -433,6 +443,11 @@ export function streamChatAnswer(
         buffer = finalBatch.remainder;
         forwardData(finalBatch.data);
 
+        const imageRequest = images?.request();
+        if (imageRequest?.answer && completed) {
+          const text = (assistantText.trim() ? "\n\n" : "") + imageRequest.answer;
+          forwardText(imageGuard.push(guard ? guard.push(text) : text));
+        }
         if (guard) {
           if (!completed) throw new Error(msg("DeepSeek stream ended before completion. Please retry."));
           forwardText(imageGuard.push(guard.finish()));
@@ -441,18 +456,28 @@ export function streamChatAnswer(
         forwardText(imageGuard.finish());
         if (guard) {
           // 本文が無くても、編集案・新規ページ案を出していれば正常な回答（Claude・GPT と同じ規則）。
-          if (!assistantText.trim() && !proposalIds.length) throw new Error(msg("DeepSeek returned an empty response. Please retry."));
+          if (!assistantText.trim() && !proposalIds.length && !imageRequest) throw new Error(msg("DeepSeek returned an empty response. Please retry."));
         }
         if (modelOption.provider !== "deepseek") {
           if (!completed) throw new Error(msg("Response stream ended before completion. Please retry."));
-          if (!assistantText.trim() && !proposalIds.length) throw new Error(msg("The model returned an empty response. Please retry."));
+          if (!assistantText.trim() && !proposalIds.length && !imageRequest) throw new Error(msg("The model returned an empty response. Please retry."));
+        }
+
+        if (imageRequest) {
+          // Flush headers so a new chat has its session ID for Stop before the long image request.
+          emit(": image\n\n");
+          stagedImage = await stageChatImage(turn, request, imageRequest, stop.signal);
+          stop.signal.throwIfAborted();
+          thinkingMs ??= Date.now() - streamStartedAt;
         }
 
         // 読み終えたので、保存の途中で期限や停止による打ち切りが起きないようにする。
         clearTimeout(deadlineTimer);
         clearInterval(stopPoll);
         endDrainTimer();
-        forwardText(formatWebCitations(webCitations));
+        // Source links alone are not a textual answer. Keep image-only turns
+        // out of the text action row and return their chat reservation.
+        if (!stagedImage || assistantText.trim()) forwardText(formatWebCitations(webCitations));
 
         // ユーザーに実際に流した本文だけをアシスタント発言として保存する。
         savingAnswer = true;
@@ -468,10 +493,15 @@ export function streamChatAnswer(
           reasoning,
           proposalIds,
           providerContext,
+          image: stagedImage?.attachment,
           strictProposals: true,
         });
         // 保存できた回答のあとで何かが失敗しても、保存済みの回答に失敗文は足さない。
         answerSaved = true;
+        if (stagedImage) {
+          if (!assistantText.trim() && !proposalIds.length) await refundUsage(usageTicket);
+          delivered = true;
+        }
 
         const titled = await titleTask;
         // 題名は、この送信で付けたとき（最初の発言）だけ送る。送る直前の行の題名を読み、生成中に利用者が付けた名前を
@@ -496,7 +526,13 @@ export function streamChatAnswer(
           active: saved.active ?? true,
           // 取り直した行（同じ ID で保存済みだった）では木を見ていないので、読み直してもらう。
           versions: saved.versions ?? true,
-          attachments: hasAttachments,
+          attachments: hasAttachments || !!stagedImage,
+          ...(stagedImage && saved.active === true ? { generatedImage: {
+            id: stagedImage.attachment.id,
+            dataUrl: `/api/attachments/${stagedImage.attachment.id}/image`,
+            mimeType: stagedImage.attachment.mimeType,
+            modelLabel: imageModelLabel(stagedImage.attachment.imageModel),
+          } } : {}),
           proposals: proposalIds.length,
           thinkingMs,
           // 保存したモデルと推論の強さ（送った値が使えず既定に戻ったときも、画面の表示を保存済みに合わせる）。
@@ -527,6 +563,10 @@ export function streamChatAnswer(
           logHarness("chat.after_save_failed", safeErrorFields(error), "error");
           close();
           return;
+        }
+        if (stagedImage) {
+          await refundUsage(stagedImage.ticket);
+          await releaseUnsavedImages([stagedImage.attachment.imageStoragePath], sessionId);
         }
         // 画像の書き方を決めるために待っていた末尾も、届いた本文として流して残す（閉じていない書き方はリンク側に倒してある）。
         // 停止・切断のあとは流さない（停止のあとに本文を足さない。利用者に見えなかった末尾は保存も数えもしない）。期限は読み手がいるので流す。

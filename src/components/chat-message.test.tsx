@@ -45,7 +45,7 @@ vi.mock("@/components/answer-actions", () => ({
   AnswerActions: ({ sources, content }: { sources?: ReactNode; content: string }) => (
     <div className="answer-actions-mock" data-content={content}>{sources}</div>
   ),
-  ReportAnswerButton: () => null,
+  ReportAnswerButton: () => <button>Report answer</button>,
   isSavedMessageId: () => false,
 }));
 vi.mock("@/components/turn-actions", () => ({ UserMessageEditor: () => null, UserTurnActions: () => null, VersionNav: () => null }));
@@ -216,6 +216,7 @@ describe("ChatMessage live replies", () => {
     const inline = "data:image/png;base64,abc";
     const credit = () => view.container.querySelector("figcaption")?.textContent;
     await show("pic", inline, "Nano Banana 3");
+    expect(view.container.textContent).toContain("Report answer");
     expect(credit()).toBeUndefined();
     const image = () => view.container.querySelector(".generated-image")!;
     await act(async () => { image().dispatchEvent(new window.Event("load")); });

@@ -10,7 +10,7 @@ vi.mock("@/lib/storage", () => ({
   readStoredImage: mocks.readStoredImage,
 }));
 
-import { buildHistoryInput, currentTurnNote, type HistoryHygiene, type HistoryMessage } from "./chat-history";
+import { buildHistoryInput, currentTurnNote, imageReferenceSources, type HistoryHygiene, type HistoryMessage } from "./chat-history";
 import { buildAnthropicRequest } from "./anthropic-messages";
 import { SYSTEM_NOTE_PREFIX, type ProposalFact } from "./chat-turn-context";
 import { failureText } from "./failure-text";
@@ -304,6 +304,26 @@ describe("history hygiene", () => {
   });
 
   // 断られた依頼の添付は送らないので、履歴の上限を使わず、ストレージも読まない（外さない古い発言の分を残す）。
+  it("ignores concurrent uploads and their results after this prompt", () => {
+    const images = [imageAttachment("photo.png", "a.png")];
+    const rows = [
+      { ...assistant("new", ""), parentId: "later", attachments: images },
+      { ...user("later", "upload"), parentId: "this", attachments: images },
+      { ...user("before", "first"), parentId: "root", attachments: images },
+    ];
+    expect(imageReferenceSources(rows, new Map(), "this")).toEqual({ previous: "before", original: "before" });
+  });
+
+  it("excludes a refused upload from both previous and original image sources", () => {
+    const refusal = failed("", UPSTREAM_ERROR_SENTENCES.refusal);
+    const rows = [
+      assistant("a2", refusal.content),
+      { ...user("u2", "bad"), attachments: [imageAttachment("b.png", "b.png")] },
+      { ...user("u1", "ok"), attachments: [imageAttachment("a.png", "a.png")] },
+    ];
+    expect(imageReferenceSources(rows, new Map([["a2", refusal.failure]]), "next")).toEqual({ previous: "u1", original: "u1" });
+  });
+
   it("does not spend the history attachment budgets on a refused request", async () => {
     mocks.readStoredImage.mockReset();
     mocks.readStoredImage.mockResolvedValue(Buffer.from("image"));
@@ -336,6 +356,13 @@ describe("history hygiene", () => {
     expect(currentTurnNote([...rows].reverse(), { isDeepSeekModel, proposals })).toContain("(noteId: page1)");
   });
 
+  it("preserves the image cue after a mixed reply for follow-up edits", async () => {
+    const rows = [assistant("a", "The process has two stages.", { attachments: [imageAttachment("diagram.png", "images/diagram.png")] }),
+      user("u", "Explain with a diagram")];
+    expect(currentTurnNote(rows)).toContain("included a generated image");
+    expect((await build([...rows].reverse()))[1].content).toBe("The process has two stages.");
+  });
+
   it("replaces a blank image-mode answer with a note on the request", async () => {
     const input = await build([
       user("u1", "draw a cat"),
@@ -343,7 +370,7 @@ describe("history hygiene", () => {
       user("u2", "make it blue"),
     ]);
     expect(input.map((item) => item.role)).toEqual(["user", "user"]);
-    expect(texts(input[0].content)[1]).toBe(`${SYSTEM_NOTE_PREFIX} Image mode answered this message with a generated image, which you cannot see.`);
+    expect(texts(input[0].content)[1]).toBe(`${SYSTEM_NOTE_PREFIX} This message was answered with a generated image. Its pixels are not visible to you, but the image can be edited by reference.`);
   });
 
   it("describes a proposal-only answer by its fixed facts, never by its status", async () => {

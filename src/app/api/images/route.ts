@@ -20,14 +20,14 @@ import { prisma } from "@/lib/prisma";
 import { newChatImagePath } from "@/lib/storage";
 import { assertStorageRoom, discardStoredFiles, storageLimitResponse, storeFile } from "@/lib/stored-files";
 import { StorageLimitError } from "@/lib/usage-plans";
-import { imageModelLabel, resolveImageModel } from "@/lib/image-model";
-import { chooseImageModel } from "@/lib/image-routing";
+import { imageModelLabel } from "@/lib/image-model";
+import { generateChatImage, MAX_IMAGE_PROMPT_CHARS } from "@/lib/chat-image-generation";
 import { buildImageContext } from "@/lib/image-context";
 import { loadChatUploads, parseUploadReferences } from "@/lib/chat-uploads";
 import { sanitizeErrorMessage } from "@/lib/upstream-errors";
 import { msg } from "@/lib/i18n/translate";
 import { getModelRegistry } from "@/lib/model-registry";
-import { createImageApiEdit, createImageApiGeneration, findGeneratedImage, generatedImageType, isRetryableImageError, type ImageApiResponse } from "@/lib/image-generation";
+import { findGeneratedImage } from "@/lib/image-generation";
 
 // 生成画像の取り出しは共通のモジュール（src/lib/image-generation.ts）。テストからはここ経由でも読める。
 export { findGeneratedImage };
@@ -74,11 +74,6 @@ const SUPPORTED_IMAGE_GENERATION_INPUT_TYPES = new Set([
   "image/png",
   "image/webp",
 ]);
-// 画像生成プロンプトの上限。長すぎる入力で API コストや保存履歴が膨らまないようにする。
-const MAX_PROMPT_CHARS = 4_000;
-// 互換プロキシがまれに画像を返さないため、保存前に一度だけ再試行する。
-const IMAGE_GENERATION_ATTEMPTS = 2;
-
 function makeTitle(message: string) {
   // 画像生成でもチャットと同じルールで、プロンプト先頭からセッションタイトルを作る。
   // 回答から引用した発言は、引用ではなく後ろの指示から作る（/api/chat と同じ）。
@@ -148,16 +143,6 @@ async function readImageRequest(request: Request): Promise<ImageRequestInput> {
 function getErrorMessage(error: unknown) {
   // ストリーム内外の catch で使う、画像生成向けのエラーメッセージ整形。
   return sanitizeErrorMessage(error, "Failed to generate image.");
-}
-
-function summarizeImageApiResponse(data?: ImageApiResponse) {
-  // Images API の結果も base64 を出さず、画像数だけ記録する。
-  return {
-    error: data?.error?.message,
-    data: data?.data?.map((item) => ({
-      hasResult: typeof item.b64_json === "string" && item.b64_json.length > 0,
-    })),
-  };
 }
 
 async function prepareImageInputs(files: File[]) {
@@ -249,7 +234,7 @@ async function generateImage(request: Request) {
     return NextResponse.json({ error: msg("Prompt is required.") }, { status: 400 });
   }
 
-  if (prompt.length > MAX_PROMPT_CHARS) {
+  if (prompt.length > MAX_IMAGE_PROMPT_CHARS) {
     return NextResponse.json({ error: msg("Prompt is too long.") }, { status: 413 });
   }
 
@@ -329,7 +314,7 @@ async function generateImage(request: Request) {
 
     const history = existingSession ? await prisma.message.findMany({
       where: { sessionId: existingSession.id, active: true, session: { userId: user.id }, role: { in: ["USER", "ASSISTANT"] } },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      orderBy: [{ createdAt: "desc" }, { role: "desc" }, { id: "desc" }],
       take: 24,
       select: {
         role: true,
@@ -342,60 +327,7 @@ async function generateImage(request: Request) {
     }) : [];
     const context = await buildImageContext(prompt, history, imageInputs);
 
-    const imageModel = await chooseImageModel(prompt, context.images.length);
-    const imageModelId = resolveImageModel(imageModel);
-    let imageBase64: string | undefined;
-    const size = normalizeSize(body.size);
-    const quality = normalizeQuality(body.quality);
-    let lastGenerationError: unknown;
-
-    for (let attempt = 1; attempt <= IMAGE_GENERATION_ATTEMPTS; attempt += 1) {
-      try {
-        if (context.images.length) {
-          const upstream = await createImageApiEdit(context.prompt, size, quality, context.images, { model: imageModel });
-
-          imageBase64 = findGeneratedImage(upstream);
-          if (imageBase64) break;
-
-          console.warn("Upstream image edit API returned no image", {
-            attempt,
-            upstream: summarizeImageApiResponse(upstream),
-          });
-        } else {
-          const upstream = await createImageApiGeneration(context.prompt, size, quality, { model: imageModel });
-
-          imageBase64 = findGeneratedImage(upstream);
-          if (imageBase64) break;
-
-          console.warn("Upstream image API returned no image", {
-            attempt,
-            upstream: summarizeImageApiResponse(upstream),
-          });
-        }
-      } catch (error) {
-        lastGenerationError = error;
-        console.warn("Upstream image API attempt failed", {
-          attempt,
-          hasReferenceImages: context.images.length > 0,
-          error: getErrorMessage(error),
-        });
-        // 拒否や入力の誤り（4xx）は送り直しても同じ結果なので、もう一度は頼まない。
-        if (!isRetryableImageError(error)) break;
-      }
-    }
-
-    if (!imageBase64) {
-      if (lastGenerationError) {
-        throw lastGenerationError;
-      }
-
-      throw new Error(msg("Failed to generate image."));
-    }
-    // 保存処理には base64 ではなく Buffer が必要なので変換する。
-    const imageBuffer = Buffer.from(imageBase64, "base64");
-    if (await generatedImageType(imageBuffer) !== "image/png") {
-      throw new Error(msg("Failed to generate image."));
-    }
+    const { imageBuffer, imageModelId } = await generateChatImage(prompt, context, normalizeSize(body.size), normalizeQuality(body.quality));
     // 生成画像を保存し、DB には相対パスを記録する。生成はもう済んで費用も掛かっているので、容量に数えるが上限では断らない。
     const imageStoragePath = await storeFile(user, { path: newChatImagePath("image/png"), kind: "CHAT_IMAGE", buffer: imageBuffer, mimeType: "image/png" }, { enforce: false, held: true });
     storedPaths.push(imageStoragePath);

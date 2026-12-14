@@ -47,11 +47,13 @@ data class ChatStreamDone(
     val updatedAt: String? = null,
     val title: String? = null,
     val icon: String? = null,
+    /** 自动生图随完成事件交付，历史同步失败时也能加载或重试这张已保存的图片。 */
+    val generatedImage: GeneratedImageDto? = null,
 ) {
     val isComplete: Boolean get() = sessionId.isNotEmpty() && userMessageId.isNotEmpty() && assistantMessageId.isNotEmpty()
 
     /** 不用服务端才有的东西（附件 ID 与图片地址、「‹ 2/3 ›」、已保存的提案卡片）就能对上本机显示。 */
-    val reconcilesLocally: Boolean get() = active && !versions && !attachments && proposals == 0
+    val reconcilesLocally: Boolean get() = active && !versions && !attachments && generatedImage == null && proposals == 0
 }
 
 object ChatStreamParser {

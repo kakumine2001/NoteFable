@@ -57,6 +57,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -1640,7 +1641,7 @@ class ChatViewModel(
         // 退回开始前的画面，在输入栏上方说明原因（网页 rerunTurn 的同一分支）。
         val before = turn.before
         if (before != null && failed != null &&
-            cache[run.key]?.firstOrNull { it.id == assistantId }?.let { it.content.isEmpty() && it.activity.isEmpty() } != false
+            cache[run.key]?.firstOrNull { it.id == assistantId }?.let { it.content.isEmpty() && it.images.isEmpty() && it.activity.isEmpty() } != false
         ) {
             setCached(run.key, before)
             val usageLimited = failed is ApiException && failed.isUsageLimit
@@ -1901,11 +1902,29 @@ class ChatViewModel(
     private fun applyDone(key: String, outcome: TurnOutcome): Boolean {
         val done = outcome.done ?: return false
         val turn = outcome.turn ?: return false
-        if (!done.reconcilesLocally || turn.files.isNotEmpty() || turn.before != null || done.sessionId != key) return false
+        if (done.sessionId != key) return false
         val list = cache[key] ?: return false
+        if (done.generatedImage != null && list.any { it.id == turn.assistantId && it.images.isNotEmpty() }) {
+            // 先让举报等操作用上已保存的 ID，仍在后台读取附件、版本和提案。
+            setCached(key, list.map {
+                when (it.id) {
+                    turn.assistantId -> it.copy(id = done.assistantMessageId)
+                    turn.userId -> it.copy(id = done.userMessageId)
+                    else -> it
+                }
+            })
+            if (list.any { it.id == turn.userId }) onMessageIdChanged(key, turn.userId, done.userMessageId)
+            onMessageIdChanged(key, turn.assistantId, done.assistantMessageId)
+            return false
+        }
+        if (!done.reconcilesLocally || turn.files.isNotEmpty() || turn.before != null) return false
         val userIndex = list.indexOfFirst { it.id == turn.userId }
         if (userIndex < 0 || list.none { it.id == turn.assistantId }) return false
         // 提问前面那条要和服务端的父节点一致：前一回合的对账被取消（还是本机 ID）、别的设备加了消息时就重读。
+        // A quick follow-up cancels the first history refresh. Fetch again
+        // until we have authoritative versions and attachments for the image.
+        if (userIndex > 0 && list[userIndex - 1].images.isNotEmpty() &&
+            serverMessages[key]?.lastOrNull()?.id != list[userIndex - 1].id) return false
         val before = if (userIndex > 0) list[userIndex - 1].id else ROOT_PARENT_ID
         if (done.parentId == null || before != done.parentId) return false
         reconcileJobs.remove(key)?.cancel()
@@ -2039,7 +2058,7 @@ class ChatViewModel(
                     }
                 }
                 try {
-                    backend.streamChat(request).collect { event ->
+                    backend.streamChat(request).firstOrNull { event ->
                         when (event) {
                             is ChatStreamEvent.Started -> if (sessionId == null && event.sessionId != null) {
                                 sessionId = event.sessionId
@@ -2060,8 +2079,24 @@ class ChatViewModel(
                                 }
                             }
                             // 回答已保存：服务端 ID、标题和更新时间，结束后用来对上本机显示。
-                            is ChatStreamEvent.Done -> done = event.info
+                            is ChatStreamEvent.Done -> {
+                                val info = event.info
+                                done = info
+                                // 在清理无正文的临时消息之前交付成图。只接受同一会话、当前分支的私有附件地址。
+                                val image = info.generatedImage
+                                if (info.active && info.sessionId == run.key && image != null && image.mimeType == "image/png" &&
+                                    image.id.matches(Regex("[a-zA-Z0-9_-]+")) &&
+                                    image.dataUrl == "/api/attachments/${image.id}/image"
+                                ) {
+                                    val saved = image.copy(dataUrl = backend.absoluteUrl(image.dataUrl))
+                                    updateAssistant(run, assistantId) {
+                                        it.copy(images = listOf(saved), imageTurn = true, thinkingMs = info.thinkingMs ?: it.thinkingMs)
+                                    }
+                                }
+                            }
                         }
+                        // The committed answer is final even if the connection resets before EOF.
+                        event is ChatStreamEvent.Done
                     }
                 } finally {
                     ticker.cancel()
@@ -2081,7 +2116,7 @@ class ChatViewModel(
             }
         }
         // 停止时本机还留着这条回答（有正文或提案）：服务端也会把它存下来。
-        val hasAnswer = stopped && cache[run.key]?.any { it.id == assistantId && (it.content.isNotBlank() || it.proposals.isNotEmpty() || it.activity.any { step -> step is ActivityStep.ProposalStep }) } == true
+        val hasAnswer = stopped && cache[run.key]?.any { it.id == assistantId && (it.content.isNotBlank() || it.images.isNotEmpty() || it.proposals.isNotEmpty() || it.activity.any { step -> step is ActivityStep.ProposalStep }) } == true
         // 编辑 / 重新生成没开始就失败：finishAssistant 已经退回原样，再核对一次服务端的状态。
         val resync = failure != null && turn.before != null && cache[run.key]?.none { it.id == assistantId } == true
         return TurnOutcome(

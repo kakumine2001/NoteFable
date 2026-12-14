@@ -15,7 +15,7 @@ export async function loadPublicSessionMessages(
   const [messages, proposals, branchTree] = await Promise.all([
     prisma.message.findMany({
       where: { sessionId, active: true },
-      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      orderBy: [{ createdAt: "asc" }, { role: "asc" }, { id: "asc" }],
       select: {
         id: true,
         role: true,

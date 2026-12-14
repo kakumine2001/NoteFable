@@ -57,8 +57,9 @@ function listProposals(facts: readonly ProposalFact[], max: number, describe: (f
 const proposalNoun = (count: number) => (count === 1 ? "this proposal" : "these proposals");
 
 // 本文のある前の回答について、次の発言の先頭に足す注記。足すことが無ければ null。
-export function previousReplyNote({ interrupted, proposals }: { interrupted: boolean; proposals: readonly ProposalFact[] }) {
+export function previousReplyNote({ image, interrupted, proposals }: { image?: boolean; interrupted: boolean; proposals: readonly ProposalFact[] }) {
   const sentences: string[] = [];
+  if (image) sentences.push("Your previous reply included a generated image. Its pixels are not visible to you, but the image can be edited by reference.");
   if (interrupted) sentences.push("Your previous reply was interrupted before it finished.");
   if (proposals.length) {
     sentences.push(`Your previous reply made ${proposalNoun(proposals.length)}, shown to the user as cards: ${listProposals(proposals, MAX_NOTE_PROPOSALS, describeProposal)}.`);
@@ -68,7 +69,7 @@ export function previousReplyNote({ interrupted, proposals }: { interrupted: boo
 
 // 本文の無い回答（画像モードの画像だけ・提案だけ・本文の前の失敗）は回答として送らず、答えた発言の後ろにこの注記を足す。
 export function blankReplyNote({ image, interrupted, proposals }: { image: boolean; interrupted: boolean; proposals: readonly ProposalFact[] }) {
-  if (image) return systemNote(["Image mode answered this message with a generated image, which you cannot see."]);
+  if (image) return systemNote(["This message was answered with a generated image. Its pixels are not visible to you, but the image can be edited by reference."]);
   if (proposals.length) {
     return systemNote([
       `Your reply to this message had no text and only made ${proposalNoun(proposals.length)}, shown to the user as cards: ${listProposals(proposals, MAX_NOTE_PROPOSALS, describeProposal)}.`,

@@ -294,12 +294,13 @@ export function ReportDialog({ target, onClose }: { target: ReportTarget; onClos
 }
 
 // コピーや保存の操作行が出ない AI の出力（画像だけの回答、ノートの AI アシスタントの返事）にも、報告と出典を出す。
-export function ReportAnswerButton({ messageId, sources }: { messageId: string; sources?: ReactNode }) {
+export function ReportAnswerButton({ messageId, sources, navigation }: { messageId: string; sources?: ReactNode; navigation?: ReactNode }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  if (!isSavedMessageId(messageId)) return sources ? <div className="answer-actions">{sources}</div> : null;
+  if (!isSavedMessageId(messageId)) return sources || navigation ? <div className="answer-actions">{navigation}{sources}</div> : null;
   return (
     <div className="answer-actions" role="group" aria-label={t("Answer actions")}>
+      {navigation}
       <button type="button" className="answer-action" onClick={() => setOpen(true)} aria-label={t("Report answer")} title={t("Report answer")}>
         <Flag size={16} strokeWidth={1.9} />
       </button>

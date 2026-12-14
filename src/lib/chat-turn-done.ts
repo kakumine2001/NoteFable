@@ -19,6 +19,8 @@ export type ChatStreamDone = {
   versions: boolean;
   // 今回の送信でファイルを受け取った（保存済みの添付 ID と画像の URL はサーバーから読む）。
   attachments: boolean;
+  // The attachment is already committed. Display it even if history refresh fails.
+  generatedImage?: NonNullable<Message["generatedImages"]>[number];
   // この回答が出した提案の数（保存済みの提案カードはサーバーから読む）。
   proposals: number;
   // 送信から本文の最初の差分までの時間（保存した値。読み直したときと同じ表示にする）。
@@ -44,6 +46,7 @@ export function chatStreamDone(input: Omit<ChatStreamDone, "updatedAt"> & { upda
     active: input.active,
     versions: input.versions,
     attachments: input.attachments,
+    ...(input.generatedImage ? { generatedImage: input.generatedImage } : {}),
     proposals: input.proposals,
     ...(typeof input.thinkingMs === "number" ? { thinkingMs: input.thinkingMs } : {}),
     ...(input.model ? { model: input.model } : {}),
@@ -62,6 +65,11 @@ function nonEmptyString(value: unknown): value is string {
 export function parseChatStreamDone(value: unknown): ChatStreamDone | null {
   if (!value || typeof value !== "object") return null;
   const raw = value as Record<string, unknown>;
+  const image = raw.generatedImage as Partial<ChatStreamDone["generatedImage"]> | undefined;
+  const generatedImage = raw.active !== false && image && nonEmptyString(image.id) && /^[a-z0-9]+$/i.test(image.id) &&
+    image.mimeType === "image/png" && image.dataUrl === `/api/attachments/${image.id}/image`
+    ? { id: image.id, mimeType: image.mimeType, dataUrl: image.dataUrl, ...(nonEmptyString(image.modelLabel) ? { modelLabel: image.modelLabel } : {}) }
+    : undefined;
   if (!nonEmptyString(raw.sessionId) || !nonEmptyString(raw.userMessageId) || !nonEmptyString(raw.assistantMessageId)) return null;
   return {
     sessionId: raw.sessionId,
@@ -71,7 +79,8 @@ export function parseChatStreamDone(value: unknown): ChatStreamDone | null {
     // 欠けていたら、読み直す側に倒す。
     active: raw.active !== false,
     versions: raw.versions !== false,
-    attachments: raw.attachments !== false,
+    attachments: raw.attachments !== false || !!generatedImage,
+    ...(generatedImage ? { generatedImage } : {}),
     proposals: typeof raw.proposals === "number" && Number.isFinite(raw.proposals) ? raw.proposals : 1,
     ...(typeof raw.thinkingMs === "number" && Number.isFinite(raw.thinkingMs) ? { thinkingMs: raw.thinkingMs } : {}),
     ...(nonEmptyString(raw.model) ? { model: raw.model } : {}),
@@ -99,6 +108,8 @@ export function reconcileTurnIds(
 ): Message[] | null {
   const userIndex = messages.findIndex((message) => message.id === local.userId);
   if (userIndex < 0 || !messages.some((message) => message.id === local.assistantId)) return null;
+  // A just-delivered image may still lack version and attachment metadata.
+  if (userIndex > 0 && messages[userIndex - 1].isImageTurn && messages[userIndex - 1].generatedImages?.length) return null;
   const before = userIndex > 0 ? messages[userIndex - 1].id : ROOT_PARENT;
   if (!done.parentId || before !== done.parentId) return null;
   const saved = {

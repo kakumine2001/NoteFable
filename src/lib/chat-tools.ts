@@ -13,7 +13,9 @@ export type ToolImage = { mimeType: "image/png" | "image/jpeg" | "image/webp"; b
 // events はモデルには見せず、画面へ流すだけの追加イベント（編集案など）。
 // images は結果の本文と一緒にモデルへ返す画像（Claude は tool_result の image、OpenAI・DeepSeek は function_call_output の input_image）。
 // code はうまくいかなかった理由の種類。ログの集計にだけ使い、モデルにも画面にも送らない。
-export type ToolRun = { content: string; isError?: boolean; label: string; sourceUrl?: string; events?: object[]; images?: ToolImage[]; code?: ToolOutcomeCode };
+// A terminal tool hands the final answer to the route. Never replay a dangling
+// call in a compaction checkpoint or ask the model to narrate its result.
+export type ToolRun = { finishAnswer?: boolean; content: string; isError?: boolean; label: string; sourceUrl?: string; events?: object[]; images?: ToolImage[]; code?: ToolOutcomeCode };
 export type ToolRunner = (name: string, input: unknown, readSignal?: AbortSignal) => Promise<ToolRun>;
 // argumentsError：引数が JSON として読めなかったときのパーサーの説明。ツールは実行せず、モデルに直させる。
 export type ToolCall = { id: string; name: string; input: unknown; argumentsError?: string };
@@ -184,10 +186,12 @@ export async function runToolCalls(
     outcomes?.push({ name: call.name, ok: !run.isError, ...(run.isError ? { code: run.code ?? "error" } : {}), ms });
   };
   const execute = async (call: ToolCall, readOnly: boolean): Promise<ToolRun> => {
+    // Clients count generic tool events as page reads.
+    const image = call.name === "generate_image";
     const web = call.name === "read_webpage";
     const item = { type: "web_search_call", id: `webpage-${call.id}` };
     if (web) send({ type: "response.output_item.added", item });
-    else send({ type: "notefable.tool", id: call.id, name: call.name, status: "running" });
+    else if (!image) send({ type: "notefable.tool", id: call.id, name: call.name, status: "running" });
     const startedAt = Date.now();
     const start = (readSignal?: AbortSignal) => call.argumentsError !== undefined
       ? Promise.resolve<ToolRun>({
@@ -207,7 +211,7 @@ export async function runToolCalls(
         ? { ...item, status: "completed", action: { type: "open_page", url } }
         : { ...item, status: "failed" } });
       if (url) send({ type: "response.output_text.annotation.added", annotation: { type: "url_citation", url } });
-    } else send({ type: "notefable.tool", id: call.id, name: call.name, status: "done", label: result.label });
+    } else if (!image) send({ type: "notefable.tool", id: call.id, name: call.name, status: "done", label: result.label });
     for (const event of result.events ?? []) send(event);
     return result;
   };
@@ -218,6 +222,12 @@ export async function runToolCalls(
   calls.forEach((call, index) => {
     if (index >= MAX_TOOL_CALLS_PER_ROUND) {
       const run = skipped(`Too many tool calls in one turn. Call at most ${MAX_TOOL_CALLS_PER_ROUND} tools at once.`, "too_many");
+      record(call, run, 0);
+      results.push(Promise.resolve(run));
+      return;
+    }
+    if (call.name === "generate_image" && calls.some(other => other.name !== call.name)) {
+      const run = skipped("Finish the other tools first, then call generate_image alone.", "invalid_args");
       record(call, run, 0);
       results.push(Promise.resolve(run));
       return;
