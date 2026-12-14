@@ -2755,6 +2755,12 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
   .sidebar-footer-cta { height: auto; min-height: 2.65rem; padding-inline: 10px; white-space: normal; text-wrap: balance; overflow-wrap: anywhere; }
   .chat-project-heading { padding-inline: 8px 0; gap: 4px; }
   .sidebar-section-toggle { padding-inline-end: 0; gap: 4px; }
+  /* 日本語は見出しの幅を確保し、折り返すときも小書きの仮名が行頭に来ないようにする。 */
+  .sidebar-nav-list:lang(ja), .sidebar-nav-item:lang(ja) { padding-inline: 8px; }
+  .sidebar-section-toggle:lang(ja), .sidebar-footer-cta:lang(ja) { line-break: strict; }
+  .sidebar-footer-cta:lang(ja) { word-break: auto-phrase; }
+  .chat-project-heading:lang(ja) { padding-inline-start: 0; }
+  .sidebar-heading-add:lang(ja) { width: 44px; }
 }
 
 @media (width < 18.5rem) {
