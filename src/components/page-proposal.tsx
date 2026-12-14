@@ -10,6 +10,8 @@ import {
   ProposalHostContext,
   type ProposalHost,
 } from "@/components/proposal-card-parts";
+import { NETWORK_FAILURE_MESSAGE } from "@/lib/i18n/translate";
+import { useOffline } from "@/lib/lazy-ui";
 import { reloadPage } from "@/lib/chunk-load-error";
 import { keepDraftsForReload } from "@/lib/pending-draft";
 import { proposalCardModule } from "@/lib/proposal-card-preload";
@@ -49,7 +51,8 @@ function ProposalCardPlaceholder({ proposal, failed }: { proposal: StoredProposa
   const status = initialProposalStatus(proposal);
   const settled = isSettledProposalStatus(status);
   // 本体と同じ開き方（処理済みは畳む）。失敗したときは知らせが見えるよう開く。
-  const open = failed || !settled;
+  const offline = useOffline();
+  const open = failed || offline || !settled;
 
   // 再読み込みを勧めたので、ブラウザの再読み込みでも入力欄の本文を預ける（pending-draft.ts）。
   useEffect(() => {
@@ -57,7 +60,7 @@ function ProposalCardPlaceholder({ proposal, failed }: { proposal: StoredProposa
   }, [failed]);
 
   return (
-    <section className={`page-edit ${settled ? "is-settled" : ""} ${open ? "" : "is-minimized"}`} aria-label={heading.label} aria-busy={failed ? undefined : true}>
+    <section className={`page-edit ${settled ? "is-settled" : ""} ${open ? "" : "is-minimized"}`} aria-label={heading.label} aria-busy={failed || offline ? undefined : true}>
       <header className="page-edit-header">
         {/* 本体では開閉のボタン。届くまでは押せない枠にする。 */}
         <div className="page-edit-toggle" style={{ cursor: "default" }}>
@@ -66,6 +69,7 @@ function ProposalCardPlaceholder({ proposal, failed }: { proposal: StoredProposa
         {/* 本体の「AI の内容を報告」と同じ大きさを空けておき、見出しの高さと標題の幅を本体とそろえる。 */}
         <span aria-hidden="true" style={{ width: "1.5rem", height: "1.5rem", flexShrink: 0 }} />
       </header>
+      {offline && !failed && <p className="page-edit-error" role="status">{t(NETWORK_FAILURE_MESSAGE)}</p>}
       {failed && <>
         <p className="page-edit-error" role="alert" style={{ paddingTop: "0.5rem" }}>{t("Check your connection, then reload the page.")}</p>
         <footer className="page-edit-actions">

@@ -35,7 +35,7 @@ function dropExpired(now: number) {
 
 // 両側の中身を取り始める。同じ提案をもう取り始めていれば（まだ使っていなければ）何もしない。
 export function prefetchProposalContent(proposalId: string) {
-  if (typeof window === "undefined") return;
+  if (typeof window === "undefined" || navigator.onLine === false) return;
   const now = Date.now();
   dropExpired(now);
   for (const side of SIDES) {

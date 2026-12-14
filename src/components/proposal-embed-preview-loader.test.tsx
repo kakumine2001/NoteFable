@@ -58,6 +58,12 @@ describe("proposal embed preview loader", () => {
     await act(async () => { vi.advanceTimersByTime(160); });
     expect(container.querySelector("main.proposal-embed-shell h1")?.textContent).toBe("Visual preview");
     expect(container.querySelector("[role='status']")?.textContent).toBe("Loading preview…");
+    vi.stubGlobal("navigator", { onLine: false });
+    act(() => { window.dispatchEvent(new Event("offline")); });
+    expect(container.querySelector("[role='status']")?.textContent).toBe("Check your connection and try again.");
+    vi.stubGlobal("navigator", { onLine: true });
+    act(() => { window.dispatchEvent(new Event("online")); });
+    expect(container.textContent).not.toContain("Check your connection and try again.");
     await act(async () => { chunk.resolve({ ProposalEmbedPreview: ({ proposalId }) => <div data-preview={proposalId} /> }); });
     expect(container.querySelector("[data-preview='p1']")).not.toBeNull();
     expect(container.querySelector("main.proposal-embed-shell")).toBeNull();

@@ -148,6 +148,19 @@ describe("note-embed in-place proposal preview", () => {
     expect(shownPreview()).toBe("prop_3");
   });
 
+  it("drops unconsumed content on replacement and clears the preview when the native identity changes", async () => {
+    const embed = await mount("?warm=1");
+    const open = (id: string) => embed.proposalPreview({ action: "open", id });
+    await act(async () => { open("first"); open("second"); open("first"); });
+    await settle();
+    expect(fetched).toHaveLength(6);
+    expect(shownPreview()).toBe("first");
+    await act(async () => { window.dispatchEvent(new Event("notefable:cache-scope")); });
+    expect(shownPreview()).toBeNull();
+    await act(async () => { open("first"); });
+    expect(fetched).toHaveLength(8);
+  });
+
   it("openPage replaces the preview, and the preview is refused while a page is open", async () => {
     const embed = await mount("?warm=1");
     await act(async () => { embed.proposalPreview({ action: "open", id: "prop_1" }); });

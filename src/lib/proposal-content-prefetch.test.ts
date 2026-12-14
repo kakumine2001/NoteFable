@@ -57,6 +57,13 @@ describe("proposal content prefetch", () => {
     await expect(fetchProposalContent("p1", "after")).resolves.toEqual({ payload: null, status: 0 });
   });
 
+  it("does not cache failed requests while the preview chunk waits for reconnection", () => {
+    vi.stubGlobal("navigator", { onLine: false });
+    prefetchProposalContent("p1");
+    expect(calls).toEqual([]);
+    expect(takePrefetchedProposalContent("p1", "after")).toBeNull();
+  });
+
   it("does nothing on the server", () => {
     vi.stubGlobal("window", undefined);
     prefetchProposalContent("p1");

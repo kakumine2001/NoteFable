@@ -106,6 +106,12 @@ describe("PageProposal (lazy proposal card)", () => {
     expect(section.className).not.toContain("is-settled");
     expect(container.querySelector(".page-edit-chevron")?.getAttribute("class")).toContain("is-open");
     expect(section.textContent).toContain("New whiteboard “Map”");
+    vi.stubGlobal("navigator", { onLine: false });
+    act(() => { window.dispatchEvent(new Event("offline")); });
+    expect(container.querySelector("[role='status']")?.textContent).toBe("Check your connection and try again.");
+    vi.stubGlobal("navigator", { onLine: true });
+    act(() => { window.dispatchEvent(new Event("online")); });
+    expect(container.textContent).not.toContain("Check your connection and try again.");
   });
 
   it("renders the card on the first commit once the chunk is preloaded", async () => {

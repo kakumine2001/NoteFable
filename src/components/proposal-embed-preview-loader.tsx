@@ -1,7 +1,8 @@
 "use client";
 
 import { useT } from "@/components/i18n-provider";
-import { createLazyModule, createLazyUi, LazyFrameFallback, type LazyUiFallbackMode } from "@/lib/lazy-ui";
+import { NETWORK_FAILURE_MESSAGE } from "@/lib/i18n/translate";
+import { useOffline, createLazyModule, createLazyUi, LazyFrameFallback, type LazyUiFallbackMode } from "@/lib/lazy-ui";
 
 // /note-embed のキャンバス提案プレビュー（proposal-embed-preview.tsx）の読み込み口。プレビューは ?proposal=<id> の画面（アプリの
 // 別の WebView）と、常駐 WebView のまま出す notefableEmbed.proposalPreview でだけ使うので、ノートを開くときの最初の読み込みには載せない。
@@ -29,12 +30,13 @@ export function proposalEmbedPreviewUnavailable() {
 // （編集中のページやアプリとの状態を崩さない）。閉じて開き直せば、アプリは別の WebView で開く（proposalEmbedPreviewUnavailable）。
 function PreviewFallback({ mode, inPlace }: { mode: LazyUiFallbackMode; inPlace: boolean }) {
   const t = useT();
+  const offline = useOffline();
   return (
-    <main className="proposal-embed-shell" aria-busy={mode === "loading" ? true : undefined}>
+    <main className="proposal-embed-shell" aria-busy={mode === "loading" && !offline ? true : undefined}>
       <header className="proposal-embed-header">
         <h1 className="proposal-embed-title">{t("Visual preview")}</h1>
       </header>
-      {mode === "loading" ? <p className="proposal-preview-status" role="status">{t("Loading preview…")}</p>
+      {mode === "loading" ? <p className="proposal-preview-status" role="status">{t(offline ? NETWORK_FAILURE_MESSAGE : "Loading preview…")}</p>
         : inPlace ? <p className="proposal-preview-stale" role="alert">{t("Could not load preview.")}</p>
         : <LazyFrameFallback mode="error" autoFocus={false} />}
     </main>

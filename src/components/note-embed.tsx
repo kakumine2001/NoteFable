@@ -50,6 +50,7 @@ import { getAiGenerate, hideAiGenerate, openAiGenerate, aiGenerateBack } from "@
 import { PptxImportHost } from "@/components/pptx-import-dialog";
 import { getPptxImport, hidePptxImport, openPptxImport, pptxImportBack } from "@/lib/pptx-import-jobs";
 import { afterSheetHistory } from "@/lib/use-back-to-close";
+import { subscribeNativeCacheScopeChange } from "@/lib/persistent-cache";
 import { dropPrefetchedProposalContent, prefetchProposalContent } from "@/lib/proposal-content-prefetch";
 
 const noop = () => {};
@@ -324,6 +325,15 @@ export function NoteEmbed() {
     window.scrollTo(0, 0);
   }, []);
 
+  // アプリで識別子が替わったら、先読み中の内容も表示済みのプレビューも引き継がない。
+  useEffect(() => subscribeNativeCacheScopeChange(() => {
+    clearInlinePreview();
+    if (proposalPreviewId) {
+      dropPrefetchedProposalContent(proposalPreviewId);
+      setProposalPreviewId(null);
+    }
+  }), [clearInlinePreview, proposalPreviewId]);
+
   // AI ボタンのアイコンは、アプリの設定で選んだものに合わせる（アプリが渡さないときは変えない）。開いている間の変更は
   // window.notefableEmbed.appIcon で届く。
   useEffect(() => {
@@ -481,6 +491,8 @@ export function NoteEmbed() {
     proposalPreview: (id) => {
       if (!idleRef.current || getSlidesWizard() || getAiGenerate() || getPptxImport()) return false;
       if (proposalEmbedPreviewUnavailable()) return false;
+      if (inlinePreviewRef.current === id) return true;
+      if (inlinePreviewRef.current) dropPrefetchedProposalContent(inlinePreviewRef.current);
       prefetchProposalContent(id);
       inlinePreviewRef.current = id;
       setInlinePreviewId(id);
