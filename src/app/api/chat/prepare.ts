@@ -1,3 +1,4 @@
+import { messageLinks } from "@/lib/webpage-tool";
 import { releaseUnsavedImages, rolledBack, type TurnStored } from "@/lib/chat-send-failure";
 import { NextResponse } from "next/server";
 import { getOrCreateUser } from "@/lib/auth";
@@ -65,6 +66,7 @@ export type PreparedChatTurn = Readonly<{
   zone: UserTimeZone;
   uiLocale: Locale;
   message: string;
+  links: ReturnType<typeof messageLinks>;
   noteId: string;
   noteSelection: boolean;
   selectionPageId: string;
@@ -567,7 +569,7 @@ export async function prepareChatTurn(
     ),
     // 編集・再生成では、今回の発言を保存済みの添付から組み立て直す。送信時と同じく、履歴用の枚数・合計の上限はかけない。
     rerun
-      ? (async (): Promise<unknown> => {
+      ? (async () => {
           const prompt = await prisma.message.findFirst({
             where: { id: userMessage.id, sessionId: session.id },
             select: { id: true, role: true, content: true, attachments: CHAT_ATTACHMENT_SELECT },
@@ -583,13 +585,13 @@ export async function prepareChatTurn(
             optimizeInlineImages,
             true,
           );
-          return rebuilt?.content ?? prompt.content;
+          return { content: rebuilt?.content ?? prompt.content, message: prompt.content };
         })()
-      : Promise.resolve<unknown>(null),
+      : Promise.resolve(null),
   ]);
   const currentTurn = {
     role: "user",
-    content: withNotes(rerun ? rerunContent ?? message : currentUserContent, { before: previousReply }),
+    content: withNotes(rerun ? rerunContent?.content ?? message : currentUserContent, { before: previousReply }),
   };
   // 今回の発言の末尾にだけ付ける注記（今の時刻と、この会話で出した提案の今の状態）。保存も履歴への再送もしない。
   // Claude には別に渡し、注記の手前にキャッシュの区切りを置く（buildAnthropicRequest の turnNote）。
@@ -604,6 +606,7 @@ export async function prepareChatTurn(
       zone,
       uiLocale,
       message,
+      links: messageLinks(rerun ? rerunContent?.message ?? "" : message),
       noteId,
       noteSelection,
       selectionPageId,

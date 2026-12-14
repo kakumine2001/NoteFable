@@ -372,6 +372,12 @@ OpenAI、DeepSeek、Anthropic 与 Google Gemini 均启用 provider-native Web �
 
 DeepSeek 正文通过跨 chunk 的工具记法检查（`src/lib/tool-markup-guard.ts`）：DSML 标记出现在任何位置都停止；`<tool_result>` / `</tool_result>` 只在代码围栏之外、位于行首时才停止（回答里讲 XML 的代码块不受影响）。这项检查同时在工具循环内、每段正文（含轮次间插入的空行）入队前同步运行，因此只要该轮正文出现工具记法便会立刻按失败结束，不会执行同一轮的任何工具（包括保存或自动应用提案）；工具循环对所有模型也都会在执行工具前直接拒绝无法应答的 `custom_tool_call`。围栏按开头的字符和个数判定（与 `answer-image-guard.ts` 相同）：同种字符、个数不少于开头、后面只有空白的行才结束围栏；`` ```js``` x `` 这种信息串里带反引号的行不算开头。停止时返回 “The AI returned an invalid tool response. Please retry or switch to another model.”（`chat.answer` 记为 `failed:tool_markup`），不能把异常片段保存成正常回答。`response.incomplete`、空回答和没有 `response.completed` 的断流也会明确报错。过去已保存的异常助手回答保留在数据库中，但不会再次加入模型输入。
 
+## 读取用户发来的公开网页
+
+普通聊天和编辑器 AI 面板共用 `read_webpage`，不依赖模型名称、原生搜索或工作区工具开关。用户只贴链接或询问链接内容时，指示模型优先读原文；提及但不需要访问的链接不读。仅从本条用户消息正文提取前五个 HTTP(S) 链接（www. 开头的按 HTTPS 处理），排除引用块，不扫描附件、选区引用、项目笔记、历史或搜索结果。编辑和重新生成从对应的用户消息恢复。模型只能选链接序号和段号，不能提供地址或增加参数。每段最多 16,000 个字符（小窗口模型按工具预算缩短），每个回答共六段，后续段复用同一次下载。网页内容作为不可信资料发送，不执行其中的指令。部分内容、HTTP 错误和无法提取正文的情况要求模型说明。成功通过原有 `open_page` 和引用事件显示原链接并保存来源，失败不产生来源。三端共用，无客户端开关。
+
+`src/lib/public-webpage.ts` 用 Node HTTP(S) 逐跳匿名 GET，只允许默认端口和公网地址。直连 IP 与 DNS 结果均检查，连接时使用已核验的地址，不带 Cookie、凭证或来源页，不接受 HTTPS 降级，最多四次重定向。每次读取含跳转共 12 秒，下载及解压均限 2 MiB。支持 HTML、XHTML、纯文本、Markdown，不运行 JavaScript 或下载子资源。原文仅用于本次回答及已有的模型上下文压缩流程，不另建网页存储或跨请求缓存。
+
 ## Notes 工具（四家模型共用）
 
 所有聊天模型都可以通过 NoteFable 自己执行的工具读取当前用户的工作区页面（笔记、白板、幻灯片），并提议修改或新建笔记、白板和幻灯片。能力开关为 `src/lib/models.ts` 的 `supportsPageTools`；工具与提案在 `src/lib/page-ai/`（AI 操控底座，见下），执行顺序、超时、单轮上限、轮次预算和参数解析在 `src/lib/chat-tools.ts`，均与 provider 无关。

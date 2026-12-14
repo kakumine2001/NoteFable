@@ -1,3 +1,4 @@
+import { hasWebpageCall, webpageTool, withWebpageReader } from "@/lib/webpage-tool";
 import { isAccountUser } from "@/lib/auth";
 import { refundUsage } from "@/lib/usage-limits";
 import { pageToolDefinitions } from "@/lib/page-ai/tools";
@@ -52,6 +53,7 @@ const CONNECTION_CLOSED_MESSAGE = msg("The connection was closed before the answ
 export type ChatInstructionOptions = {
   webSearchMode: WebSearchMode;
   pageTools?: boolean;
+  linkCount?: number;
   note?: { id: string; title: string; kind?: PageKind; continuedInChats?: boolean };
   project?: ProjectContext | null;
   customInstructions?: string | null;
@@ -79,6 +81,7 @@ export function streamChatAnswer(
     zone,
     uiLocale,
     message,
+    links,
     noteId,
     noteSelection,
     selectionPageId,
@@ -251,6 +254,8 @@ export function streamChatAnswer(
         // OpenAI と DeepSeek はストリーム形式が少し違う。
         // この API で差分を吸収し、フロントエンドには常にプレーンテキストの連続 chunk として返す。
         const pageTools = modelOption.supportsPageTools ? pageToolDefinitions({ vision: modelOption.supportsImageInput }) : [];
+        const includeReader = links.length > 0 || hasWebpageCall(restoredItems);
+        if (includeReader) pageTools.push(webpageTool);
         const { attachedSelection, focusSelection } = resolveSelectionContext({
           note,
           rerun,
@@ -261,7 +266,7 @@ export function streamChatAnswer(
           attachedNotes,
           projectContext,
         });
-        const runTool = modelOption.supportsPageTools
+        const workspaceRunner = modelOption.supportsPageTools
           ? createToolRunner({
               userId: user.id,
               sessionId,
@@ -275,7 +280,9 @@ export function streamChatAnswer(
               onProposalId: (id) => { proposalIds.push(id); },
             })
           : undefined;
+        const runTool = includeReader ? withWebpageReader(links, stop.signal, workspaceRunner, modelOption.tokenLimits?.contextWindow) : workspaceRunner;
         const instructions = buildInstructions({
+          linkCount: links.length,
           webSearchMode, pageTools: modelOption.supportsPageTools, note: contextNote ? { ...contextNote, continuedInChats: !note } : undefined, project: projectContext,
           // カスタム指示はログインした利用者の設定。匿名の行に値が残っていても使わない。
           customInstructions: isAccountUser(user) ? user.customInstructions : null, attachedNotes,
