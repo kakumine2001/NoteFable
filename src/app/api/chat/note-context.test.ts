@@ -1,9 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import sharp from "sharp";
+import { noteFileUrl } from "@/lib/note-file-keys";
 
 const mocks = vi.hoisted(() => ({
   createSession: vi.fn(),
   findSession: vi.fn(),
   findNote: vi.fn(),
+  findCanvas: vi.fn(),
+  readImage: vi.fn(),
+  history: vi.fn<() => Promise<{ role: string; content: unknown }[]>>(async () => []),
   createMessage: vi.fn(),
   findMessages: vi.fn(),
   findFirstMessage: vi.fn(),
@@ -16,6 +21,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "user" }), isAccountUser: () => false }));
+vi.mock("@/lib/storage", () => ({ readStoredImage: mocks.readImage }));
 vi.mock("@/lib/usage-limits", async (importOriginal) => ({ ...await importOriginal<object>(), consumeUsage: async () => ({ ok: true, ticket: { buckets: [] } }), refundUsage: async () => {}, clientNetworkKey: () => null }));
 vi.mock("@/lib/env", () => ({ optionalEnv: () => undefined, requireEnv: () => "test-key" }));
 vi.mock("@/lib/files", () => ({
@@ -26,7 +32,7 @@ vi.mock("@/lib/files", () => ({
   validateAttachmentFiles: () => {},
   validateMultipartRequestSize: () => {},
 }));
-vi.mock("@/lib/chat-history", async (importOriginal) => ({ ...await importOriginal<object>(), buildHistoryInput: async () => [] }));
+vi.mock("@/lib/chat-history", async (importOriginal) => ({ ...await importOriginal<object>(), buildHistoryInput: mocks.history }));
 vi.mock("@/lib/chat-project-context", async (importOriginal) => ({ ...await importOriginal<object>(), loadProjectContext: mocks.loadProjectContext, loadProjectInstructions: mocks.loadProjectInstructions }));
 vi.mock("@/lib/chat-attached-notes", async (importOriginal) => ({
   ...await importOriginal<object>(),
@@ -37,6 +43,7 @@ vi.mock("@/lib/prisma", () => {
   const prisma: Record<string, unknown> = {
     session: { create: mocks.createSession, update: async () => ({}), updateMany: async () => ({ count: 0 }), findFirst: mocks.findSession, findUnique: async () => ({ stopRequestedAt: null }) },
     notePage: { findFirst: mocks.findNote },
+    noteCanvas: { findFirst: mocks.findCanvas },
     // findFirst は表示中の枝の末尾（次の発言の親）、findUnique は回答を保存するときの「答えた発言が表示中か」。
     message: {
       create: mocks.createMessage,
@@ -192,6 +199,51 @@ describe("chat requests made from inside a note", () => {
     expect(plain).toContain("never say a page was updated");
   });
 
+  it.each([false, true])("sends both pictures on a whiteboard to Gemini without a selection or new upload (trim old images: %s)", async trimHistory => {
+    if (trimHistory) {
+      // 3 枚で上限に達していても、実際には長い履歴ごと外されるので今回の白板画像を送れる。
+      const image = { type: "input_image", image_url: "data:image/jpeg;base64," + Buffer.alloc(4 * 1024 * 1024).toString("base64") };
+      mocks.history.mockResolvedValueOnce([{ role: "user", content: [image, image, image, { type: "input_text", text: "前".repeat(900_000) }] }]);
+    }
+    mocks.findNote.mockResolvedValue({ id: "board1", title: "Plan", kind: "whiteboard", version: 2, blocks: [], updatedAt: new Date() });
+    const path = (n: number) => `note-files/user/11111111-1111-1111-1111-11111111111${n}.png`;
+    mocks.findCanvas.mockResolvedValue({ data: {
+      elements: [{ id: "left", type: "image", fileId: "a" }, { id: "right", type: "image", fileId: "b", locked: true }],
+      files: { a: { dataURL: noteFileUrl(path(1), "left.png") }, b: { dataURL: noteFileUrl(path(2), "right.png") } },
+    } });
+    mocks.readImage.mockImplementation((key: string) =>
+      sharp({ create: { width: 32, height: 16, channels: 3, background: key === path(1) ? "red" : "blue" } }).png().toBuffer());
+    const sse = (...events: object[]) => new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(""));
+    mocks.fetch.mockResolvedValueOnce(sse(
+      { event_type: "step.start", index: 0, step: { type: "function_call", id: "g1", name: "read_note" } },
+      { event_type: "step.delta", index: 0, delta: { type: "arguments_delta", arguments: JSON.stringify({ noteId: "board1", ids: null, fromSlide: null }) } },
+      { event_type: "step.stop", index: 0 },
+      { event_type: "interaction.completed", interaction: { id: "v1_1", status: "requires_action" } },
+    )).mockResolvedValueOnce(sse(
+      { event_type: "step.start", index: 0, step: { type: "model_output" } },
+      { event_type: "step.delta", index: 0, delta: { type: "text", text: "Red and blue." } },
+      { event_type: "step.stop", index: 0 },
+      { event_type: "interaction.completed", interaction: { id: "v1_2", status: "completed" } },
+    ));
+    await send({ noteId: "board1", sessionId: "session", model: "gemini-4-hydrogen", message: "里面有图片，看不见？" });
+    const body = JSON.parse(mocks.fetch.mock.calls[1][1].body);
+    if (trimHistory) expect(JSON.stringify(body.input)).toContain("Earlier messages in this chat were left out");
+    expect(body.system_instruction).toContain("including text inside images");
+    expect(body.tools.find((tool: { name: string }) => tool.name === "read_note").description).toContain("imported PDF pages");
+    expect(body.input.at(-1)).toMatchObject({ type: "function_result", name: "read_note", call_id: "g1" });
+    const result = body.input.at(-1).result;
+    expect(result).toHaveLength(3);
+    expect(result[0].text).toContain('["left", "right"]');
+    expect(JSON.stringify(body)).not.toContain("note-files");
+    expect(mocks.findCanvas).toHaveBeenCalledWith(expect.objectContaining({ where: { noteId: "board1", note: { userId: "user", deletedAt: null } } }));
+    for (const [index, channel] of [[1, 0], [2, 2]]) {
+      expect(result[index]).toMatchObject({ type: "image", mime_type: expect.stringMatching(/^image\//) });
+      const pixels = await sharp(Buffer.from(result[index].data, "base64")).raw().toBuffer();
+      expect(pixels[channel]).toBeGreaterThan(240);
+      expect(JSON.stringify(mocks.createMessage.mock.calls)).not.toContain(result[index].data);
+    }
+  });
+
   it("tells the model which whiteboard elements were selected, and rejects malformed selections", async () => {
     mocks.findNote.mockResolvedValue({ id: "board1", title: "Plan", kind: "whiteboard" });
     await send({ noteId: "board1", noteSelection: "1", selectionIds: JSON.stringify(["e1", "e2", "e1"]) });
@@ -224,6 +276,8 @@ describe("chat requests made from inside a note", () => {
     await send({ pages: JSON.stringify(["board1"]), selectionPageId: "board1", selectionIds: JSON.stringify(["arrow_1", "box_2"]) });
     const instructions = JSON.parse(mocks.fetch.mock.calls[0][1].body).instructions as string;
     expect(instructions).toContain('In the attached whiteboard "Architecture" (noteId: board1)');
+    expect(instructions).toContain("no indexed text, may contain images");
+    expect(instructions).toContain("Call read_note to inspect the board");
     expect(instructions).toContain(`selected these elements (their IDs as shown by read_note): ${JSON.stringify(["arrow_1", "box_2"])}`);
     expect(mocks.createMessage.mock.calls[0][0].data.notes.create).toEqual([
       { noteId: "board1", position: 0, selectionIds: JSON.stringify(["arrow_1", "box_2"]) },

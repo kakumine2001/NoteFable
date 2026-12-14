@@ -141,7 +141,7 @@ export async function prepareRerunTurn({
       const promptNode = tree.order.find((node) => node.id === tree.parent.get(target.id) && node.active && node.role === "USER");
       if (!promptNode) return { error: "missing" as const };
       const prompt = await tx.message.findFirst({
-        where: { id: promptNode.id, sessionId },
+        where: { id: promptNode.id, sessionId, active: true },
         select: { attachments: CHAT_ATTACHMENT_SELECT, notes: { orderBy: { position: "asc" }, select: { noteId: true, selectionIds: true } } },
       });
       if (cannotReadImages(prompt?.attachments ?? [])) return { error: "images" as const };
@@ -152,7 +152,7 @@ export async function prepareRerunTurn({
     }
     // 編集：元の発言の添付とノート（選区 ID を含む）を引き継いだ新しい版を同じ親の下に作り、元の版とその先を隠す（消さない）。
     const original = await tx.message.findFirst({
-      where: { id: target.id, sessionId },
+      where: { id: target.id, sessionId, active: true },
       select: { attachments: CHAT_ATTACHMENT_SELECT, notes: { orderBy: { position: "asc" }, select: { noteId: true, selectionIds: true } } },
     });
     if (cannotReadImages(original?.attachments ?? [])) return { error: "images" as const };

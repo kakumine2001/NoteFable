@@ -15,7 +15,7 @@ import { discardStoredFiles } from "@/lib/stored-files";
 import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
 import { parseSearchTerms } from "@/types/search";
 import { fmt, msg } from "@/lib/i18n/translate";
-import { AdapterError, MAX_READ_CHARS, MAX_READ_IDS, type AdapterContext, type AdapterPage, type PageAdapter } from "@/lib/page-ai/adapter";
+import { AdapterError, createPageImageBudget, MAX_READ_CHARS, MAX_READ_IDS, type AdapterContext, type AdapterPage, type PageAdapter, type PageImageBudget } from "@/lib/page-ai/adapter";
 import { safeSlice, safeStart } from "@/lib/page-ai/clip";
 import { applyProposal, proposalView, saveProposal, type ProposalView } from "@/lib/page-ai/proposals";
 import { delimitFileContent, delimitPageContent } from "@/lib/page-ai/delimit";
@@ -113,7 +113,12 @@ const PREVIEW_TOOL: ToolDefinition = {
 export function pageToolDefinitions({ vision = false }: { vision?: boolean } = {}): ToolDefinition[] {
   const adapters = allAdapters();
   return [
-    SEARCH_TOOL, LIST_TOOL, READ_TOOL, ATTACHMENTS_TOOL, FILE_TOOL,
+    SEARCH_TOOL, LIST_TOOL,
+    vision ? {
+      ...READ_TOOL,
+      description: `${READ_TOOL.description} Read a whiteboard to see its images, including imported PDF pages. Use ids to inspect specific images or frames. Repeat the same call in the next step to see the next batch of images.`,
+    } : READ_TOOL,
+    ATTACHMENTS_TOOL, FILE_TOOL,
     ...adapters.flatMap((adapter) => (adapter.edit ? [adapter.edit.tool] : [])),
     ...adapters.flatMap((adapter) => (adapter.create ? [adapter.create.tool] : [])),
     ...(vision && adapters.some((adapter) => adapter.preview) ? [PREVIEW_TOOL] : []),
@@ -131,6 +136,7 @@ export type ToolContext = AdapterContext & {
   autoApply?: boolean;
   panelPageId?: string;
   vision?: boolean;
+  imageBudget?: PageImageBudget;
   focusSelection?: { pageId: string; ids: readonly string[] };
   signal?: AbortSignal;
 };
@@ -351,8 +357,8 @@ function readOptions(value: unknown): { ids: string[]; fromSlide?: number } | { 
   return { ids, ...(typeof rawFrom === "number" ? { fromSlide: rawFrom } : {}) };
 }
 
-async function readPage(userId: string, pageId: string, options: ReadOptions = {}): Promise<ToolRun> {
-  const loaded = await loadPage(userId, pageId);
+async function readPage(ctx: ToolContext, pageId: string, options: ReadOptions): Promise<ToolRun> {
+  const loaded = await loadPage(ctx.userId, pageId);
   if (!loaded) return { content: "Page not found.", isError: true, label: msg("Page not found") };
   const { page, adapter } = loaded;
   if (options.focusIds?.length) page.focusIds = options.focusIds;
@@ -360,9 +366,14 @@ async function readPage(userId: string, pageId: string, options: ReadOptions = {
   const body = adapter.read(page);
   const content = body.length > MAX_READ_CHARS ? `${safeSlice(body, MAX_READ_CHARS)}\n\n[Truncated: the page is longer than ${MAX_READ_CHARS} characters.]` : body;
   const note = adapter.readNote?.(page);
+  const media = ctx.vision && adapter.readImages
+    ? await adapter.readImages(page, { userId: ctx.userId, budget: ctx.imageBudget ?? createPageImageBudget(), signal: ctx.signal })
+    : null;
+  const pageContent = media ? `${content}\n\n${media.text}` : content;
   const projectLine = page.projectName ? `project: ${JSON.stringify(safeSlice(page.projectName, 80))}\n${page.projectId ? `projectId: ${page.projectId}\n` : ""}` : "";
   return {
-    content: `noteId: ${page.id}\nkind: ${page.kind}\nversion: ${page.version}\nupdatedAt: ${page.updatedAt.toISOString()}\n${projectLine}${note ? `\n${note}\n` : ""}\n${delimitPageContent(content)}`,
+    content: `noteId: ${page.id}\nkind: ${page.kind}\nversion: ${page.version}\nupdatedAt: ${page.updatedAt.toISOString()}\n${projectLine}${note ? `\n${note}\n` : ""}\n${delimitPageContent(pageContent)}`,
+    ...(media?.images.length ? { images: media.images } : {}),
     label: fmt("Read “{title}”", { title: page.title }),
   };
 }
@@ -673,7 +684,7 @@ export async function runPageTool(name: string, value: unknown, ctx: ToolContext
       // モデルが ids で求めたものと、利用者がこのページで選んだものを、どちらも先に載せる。
       const selected = ctx.focusSelection?.pageId === pageId ? ctx.focusSelection.ids : [];
       const focusIds = [...new Set([...options.ids, ...selected])];
-      return await readPage(ctx.userId, pageId, { focusIds, fromSlide: options.fromSlide });
+      return await readPage(ctx, pageId, { focusIds, fromSlide: options.fromSlide });
     }
     if (name === "list_chat_attachments") {
       const attachments = await listChatAttachments(ctx.userId, ctx.sessionId, ctx.excludeMessageIds);

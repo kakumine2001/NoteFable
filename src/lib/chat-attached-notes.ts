@@ -1,4 +1,4 @@
-import { clip, defang, MAX_CONTEXT_NOTE_CHARS, MAX_CONTEXT_TOTAL_CHARS, pageContextText, pageKindMarker } from "@/lib/chat-project-context";
+import { clip, MAX_CONTEXT_NOTE_CHARS, MAX_CONTEXT_TOTAL_CHARS, pageContextText, pageExcerpt, pageKindMarker } from "@/lib/chat-project-context";
 import { msg } from "@/lib/i18n/translate";
 import { safeSlice } from "@/lib/page-ai/clip";
 import { pageKindOf, type PageKind } from "@/lib/page-kinds";
@@ -116,7 +116,7 @@ export function formatAttachedNotes(notes: AttachedContextNote[], canReadNotes =
   notes.forEach((note, index) => {
     lines.push(
       `=== Attached page ${index + 1}: ${JSON.stringify(safeSlice(note.title, 200))} (id: ${note.id})${pageKindMarker(note.kind)}${note.latest ? " [attached to this message]" : ""}${note.truncated ? " [truncated]" : ""} ===`,
-      defang(note.markdown) || (note.truncated ? "(left out because of the size limit)" : "(empty)"),
+      pageExcerpt(note),
       `=== End of attached page ${index + 1} ===`,
     );
   });

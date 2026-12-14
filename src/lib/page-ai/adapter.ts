@@ -47,6 +47,19 @@ export type AdapterPage = {
 // excludeMessageIds は再生成で置き換えられる発言（チャットの添付を扱うときに外す）。
 export type AdapterContext = { userId: string; sessionId: string; excludeMessageIds: string[] };
 
+// 同じ回答ではツールを呼ぶたびに前の結果も送り直す。並列の読み取りを含めて画像の残量を共有する。
+export function createPageImageBudget(availableBytes = Infinity, availableImages = Infinity) {
+  return {
+    remainingBytes: Math.max(0, Math.min(10 * 1024 * 1024, availableBytes)),
+    maxImages: Math.max(0, Math.min(50, availableImages)),
+    sent: new Map<string, string>(),
+    failed: new Set<string>(),
+    reported: new Set<string>(),
+  };
+}
+export type PageImageBudget = ReturnType<typeof createPageImageBudget>;
+export type PageImageContext = { userId: string; budget: PageImageBudget; signal?: AbortSignal };
+
 // 提案が書く内容。ノートは blocks、ホワイトボード・スライドは data（本体）。icon を持たない（undefined の）提案はアイコンを変えない。
 export type ProposedContent = { title: string; icon?: string | null; blocks?: unknown[]; data?: CanvasData };
 
@@ -108,6 +121,8 @@ export interface PageAdapter {
 
   // 読む：read_note の本文（共通の見出しの後ろ）。安定した ID（ノートはブロック番号、ほかは要素・スライドの ID）と内容。
   read(page: AdapterPage): string;
+  // read_note に添える画像と本文中の要素との対応。画像を読めるモデルだけに渡す。
+  readImages?(page: AdapterPage, ctx: PageImageContext): Promise<{ text: string; images: ToolImage[] } | null>;
   // read_note の最後に添える一文（例：このページは読むだけ）。
   readNote?(page: AdapterPage): string | undefined;
 

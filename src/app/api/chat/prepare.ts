@@ -571,7 +571,7 @@ export async function prepareChatTurn(
     rerun
       ? (async () => {
           const prompt = await prisma.message.findFirst({
-            where: { id: userMessage.id, sessionId: session.id },
+            where: { id: userMessage.id, sessionId: session.id, active: true },
             select: { id: true, role: true, content: true, attachments: CHAT_ATTACHMENT_SELECT },
           });
           if (!prompt) return null;
@@ -589,6 +589,11 @@ export async function prepareChatTurn(
         })()
       : Promise.resolve(null),
   ]);
+  // 編集・再生成の準備中にほかの端末で枝が切り替わったら、非表示になった発言やその添付を送らない。
+  if (rerun && !rerunContent) {
+    await refundUsage(usageTicket);
+    return { response: NextResponse.json({ error: msg("Message not found."), turnStored: editId ? null : false }, { status: 404 }) };
+  }
   const currentTurn = {
     role: "user",
     content: withNotes(rerun ? rerunContent?.content ?? message : currentUserContent, { before: previousReply }),
