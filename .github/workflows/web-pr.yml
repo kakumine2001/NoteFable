@@ -2,7 +2,7 @@ name: Web PR checks
 
 # 公开仓库的 GitHub Actions 免费。面向 main 的每一个 PR 都上报作业状态（不设触发级 paths 过滤，
 # 确保将该作业设为 main 分支的必需状态检查 Required status check 时不会卡住）：
-# - 纯 Markdown 文档 PR（*.md）在检出后数秒内直接跳过安装依赖、编译与测试并回报通过；
+# - 只改 Markdown 文档或商店图片的 PR 在检出后跳过安装依赖、编译与测试；
 # - 其余所有 PR（代码、配置、资源、脚本、工作流等）自动执行类型检查、单元测试、脚本化 AI 评估与 Lint。
 # 全程不使用任何 Secrets，也不连接数据库或外部 AI 服务。
 on:
@@ -26,36 +26,42 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # depth=2 即可拿到合成合并提交的 HEAD^1（base）与 HEAD^2（PR），用于快速识别纯文档 PR。
+          # depth=2 即可拿到合成合并提交的 HEAD^1（base）与 HEAD^2（PR）。
           fetch-depth: 2
           persist-credentials: false
-      - name: Detect docs-only PR
+      - name: Determine PR check scope
         id: scope
         run: bash scripts/ci/check-docs-only.sh
-      - name: Test docs-only classifier
-        if: steps.scope.outputs.docs_only != 'true'
+      - name: Test mobile result reuse
+        if: steps.scope.outputs.skip_web != 'true'
+        run: python3 -m unittest discover -s scripts/ci -p 'test_mobile_checks.py'
+      - name: Test shared merged-PR verification
+        if: steps.scope.outputs.test_merge_guard != 'false'
+        run: bash scripts/release/verify-merged-pr.test.sh
+      - name: Test PR scope classifier
+        if: steps.scope.outputs.skip_web != 'true'
         run: bash scripts/ci/check-docs-only.test.sh
       - uses: actions/setup-node@v7
-        if: steps.scope.outputs.docs_only != 'true'
+        if: steps.scope.outputs.skip_web != 'true'
         with:
           # 与 package.json 的 engines.node 保持一致。
           node-version: "24.x"
           cache: npm
       - name: Install dependencies
-        if: steps.scope.outputs.docs_only != 'true'
+        if: steps.scope.outputs.skip_web != 'true'
         run: npm ci
       - name: Generate Prisma client
-        if: steps.scope.outputs.docs_only != 'true'
+        if: steps.scope.outputs.skip_web != 'true'
         run: npx prisma generate
       - name: Typecheck
-        if: steps.scope.outputs.docs_only != 'true'
+        if: steps.scope.outputs.skip_web != 'true'
         run: npx tsc --noEmit
       - name: Unit tests
-        if: steps.scope.outputs.docs_only != 'true'
+        if: steps.scope.outputs.skip_web != 'true'
         run: npm test
       - name: Scripted AI evals
-        if: steps.scope.outputs.docs_only != 'true'
+        if: steps.scope.outputs.skip_web != 'true'
         run: npm run eval:scripted
       - name: Lint
-        if: steps.scope.outputs.docs_only != 'true'
+        if: steps.scope.outputs.skip_web != 'true'
         run: npm run lint

@@ -7,11 +7,14 @@ on:
     branches: [main]
     paths:
       - "mobile/android/**"
+      # Store artwork is validated by store-listing-pr.yml.
+      - "!mobile/android/play-store/**/*.png"
+      - "!mobile/android/play-store/*.png"
       - "!mobile/android/*.md"
       - "!mobile/android/**/*.md"
       - ".github/workflows/android-*.yml"
       - "scripts/release/android-version.sh"
-      - "scripts/release/verify-merged-pr*.sh"
+      - "scripts/ci/mobile_checks.py"
 
 permissions:
   contents: read
@@ -29,8 +32,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Test merged-PR verification script
-        run: bash scripts/release/verify-merged-pr.test.sh
       - name: Validate Android version
         run: bash scripts/release/android-version.sh
       - uses: actions/setup-java@v6
@@ -44,6 +45,12 @@ jobs:
         with:
           # Use the MIT-licensed basic cache provider instead of proprietary enhanced caching.
           cache-provider: basic
-      - name: Android unit tests
+      - name: Identify Android test inputs
+        id: checks
+        run: python3 scripts/ci/mobile_checks.py pr android
+      - name: Identify the test toolchain
+        id: sdk
+        run: python3 scripts/ci/mobile_checks.py runtime android
+      - name: Unit tests PR ${{ github.event.pull_request.number }} ${{ steps.checks.outputs.key }} ${{ steps.sdk.outputs.runtime }}
         working-directory: mobile/android
         run: ./gradlew :app:testDebugUnitTest --no-daemon

@@ -145,8 +145,9 @@ Vercel 的 `vercel.json` build command 会先运行 `npm run prisma:migrate`，�
 
 仓库为公开仓库，GitHub Actions 运行分钟免费。面向 `main` 的**每一个** PR（`opened` / `synchronize` / `reopened`，不设触发级 `paths:` 过滤）都会触发 `Web PR checks`（作业名 `Typecheck, test and lint`，`ubuntu-latest`，20 分钟超时，按 PR 并发去重，`permissions: contents: read`），保证必需状态检查始终上报结果：
 
-- **纯 Markdown 文档 PR 秒过**：检出（`fetch-depth: 2`）后先运行 `scripts/ci/check-docs-only.sh` 对比合成合并提交的 `HEAD^1` 与 `HEAD`（`--no-renames`）。若全部变更文件均为 `*.md` 文档（且不在 `public/`、`src/`、`prisma/` 下），则直接跳过依赖安装、编译与测试并立即回报通过（商店文案 `docs/app-store/*.md` / `docs/play-store/listing.md` 仍由独立的 `store-listing-pr.yml` 校验；`ios-pr.yml` 与 `android-pr.yml` 也排除了 `mobile/{ios,android}/**/*.md`，纯改文档不触发移动端编译）。
-- **其余所有 PR**（源码、配置、资源、脚本、工作流等）会先跑 `scripts/ci/check-docs-only.test.sh`，再依次执行完整校验：
+- **只改文档或商店图片时跳过 Web 安装与测试**。检出后（`fetch-depth: 2`），`scripts/ci/check-docs-only.sh` 对比合成合并提交的 `HEAD^1` 与 `HEAD`，关闭重命名检测。可跳过的文件包括 `*.md` 文档（`public/`、`src/`、`prisma/` 下除外）、App Store 截图和 Play 的图标、宣传图及截图。商店文案和图片由 `store-listing-pr.yml` 单独校验。混入其他文件、空差异或缺少合并历史时保留完整检查。
+- **两端共用的合并来源校验测试只跑一次**。改动 `verify-merged-pr*.sh`、任一移动发布工作流、Web PR 工作流或其范围判断脚本时，在这里运行 `scripts/release/verify-merged-pr.test.sh`。实际发布仍由各平台分别核实合并来源。
+- **其余所有 PR**（源码、配置、资源、脚本、工作流等）会先跑范围判断和移动端检查复用的脚本测试，再依次执行完整校验：
   1. 安装依赖（Node.js `24.x`，与 `package.json` 的 `engines.node` 一致；开启 npm 缓存）并执行 `npm ci`。
   2. `npx prisma generate`（`prisma.config.ts` 允许无 `DATABASE_URL` 生成客户端）。
   3. `npx tsc --noEmit`（TypeScript 类型检查）。

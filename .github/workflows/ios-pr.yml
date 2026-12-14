@@ -17,17 +17,16 @@ on:
       - "!mobile/ios/app-store/screenshots/**"
       - "!mobile/ios/*.md"
       - "!mobile/ios/**/*.md"
+      - "mobile/ios/testflight/**"
       - "mobile/android/app/src/main/assets/**"
-      - ".github/workflows/ios-*.yml"
+      - ".github/workflows/ios-pr.yml"
+      - ".github/workflows/ios-release.yml"
       - "scripts/release/ios-version*.sh"
       - "scripts/release/ios-screenshot-config.py"
       - "scripts/release/test_ios_screenshot_config.py"
       - "scripts/release/ios-testflight-*.py"
       - "scripts/release/test_ios_testflight_*.py"
-      - "scripts/release/ios-store-listing.py"
-      - "scripts/release/ios-store-review.py"
-      - "scripts/release/test_ios_store_listing.py"
-      - "scripts/release/verify-merged-pr*.sh"
+      - "scripts/ci/mobile_checks.py"
 
 permissions:
   contents: read
@@ -40,10 +39,16 @@ concurrency:
 jobs:
   version:
     name: Validate iOS version
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      has_project: ${{ steps.detect.outputs.has_project }}
+      build: ${{ steps.detect.outputs.has_project == 'true' && steps.checks.outputs.reuse != 'true' }}
+      key: ${{ steps.checks.outputs.key }}
+      preview: ${{ steps.checks.outputs.preview }}
       screenshots: ${{ steps.detect.outputs.screenshots }}
       quick_screenshots: ${{ steps.detect.outputs.quick_screenshots }}
       quick_invalid: ${{ steps.detect.outputs.quick_invalid }}
@@ -57,12 +62,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Test merged-PR verification script
-        run: bash scripts/release/verify-merged-pr.test.sh
       - name: Test iOS version script
         run: bash scripts/release/ios-version.test.sh
-      - name: Test iOS TestFlight distribution and App Store listing scripts
-        run: python3 -m unittest discover -s scripts/release -p 'test_ios_*.py' -v
+      - name: Test iOS screenshots and TestFlight distribution
+        working-directory: scripts/release
+        run: python3 -m unittest -v test_ios_screenshot_config test_ios_testflight_*.py
       - name: Validate iOS version
         run: bash scripts/release/ios-version.sh
       - name: Check iOS project presence and screenshot label
@@ -134,17 +138,35 @@ jobs:
             echo 'Simulator UI tests skipped: add the `ios-ui-tests` label to the PR, then push or rerun this check.' >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Identify unchanged iOS checks
+        if: steps.detect.outputs.has_project == 'true'
+        id: checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_ACTION: ${{ github.event.action }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PREVIOUS_HEAD: ${{ github.event.before }}
+          CAPTURE_CONFIG: ${{ toJSON(steps.detect.outputs) }}
+        run: python3 scripts/ci/mobile_checks.py pr ios
+      - name: Reused Unit tests PR ${{ github.event.pull_request.number }} ${{ steps.checks.outputs.key }} ${{ steps.checks.outputs.runtime }}
+        if: steps.checks.outputs.reuse == 'true'
+        run: echo "Verified the previous successful run and its requested previews."
+
   core-tests:
     name: iOS Core unit tests
     needs: version
-    if: needs.version.outputs.has_project == 'true'
+    if: needs.version.outputs.build == 'true'
     runs-on: xcode-27
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Core unit tests
+      - name: Identify the test toolchain
+        id: sdk
+        run: python3 scripts/ci/mobile_checks.py runtime ios
+      - name: Unit tests PR ${{ github.event.pull_request.number }} ${{ needs.version.outputs.key }} ${{ steps.sdk.outputs.runtime }}
         working-directory: mobile/ios
         # A hung test would otherwise run until the job timeout: the script stops it and prints where it is stuck.
         run: bash scripts/ci-core-tests.sh
@@ -152,7 +174,7 @@ jobs:
   ios:
     name: iOS simulator build
     needs: version
-    if: needs.version.outputs.has_project == 'true'
+    if: needs.version.outputs.build == 'true'
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -174,7 +196,7 @@ jobs:
         run: |
           brew install xcodegen
           xcodegen generate
-      - name: Build for the simulator (unsigned)
+      - name: Simulator inputs ${{ needs.version.outputs.preview }}
         working-directory: mobile/ios
         run: |
           set -euo pipefail
@@ -302,7 +324,7 @@ jobs:
   ios-screenshots-config:
     name: Validate iOS quick screenshot config
     needs: version
-    if: needs.version.outputs.has_project == 'true' && needs.version.outputs.quick_invalid == 'true'
+    if: needs.version.outputs.build == 'true' && needs.version.outputs.quick_invalid == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -327,7 +349,7 @@ jobs:
     name: iOS quick screenshots (iOS 26)
     # Not "needs: ios": a cold simulator boot takes 2-6 minutes, so it boots the first device while the app compiles.
     needs: version
-    if: needs.version.outputs.has_project == 'true' && needs.version.outputs.quick_screenshots == 'true'
+    if: needs.version.outputs.build == 'true' && needs.version.outputs.quick_screenshots == 'true'
     runs-on: macos-15
     timeout-minutes: 25
     permissions:
@@ -420,7 +442,7 @@ jobs:
     name: iOS screenshots (${{ matrix.label }})
     # Not "needs: ios": a cold simulator boot takes 2-6 minutes, so it runs while the app is still building.
     needs: version
-    if: needs.version.outputs.has_project == 'true' && needs.version.outputs.screenshots == 'true'
+    if: needs.version.outputs.build == 'true' && needs.version.outputs.screenshots == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     permissions:
@@ -521,7 +543,7 @@ jobs:
     # After the build instead of waiting for it on a runner: with both screenshot labels, waiting jobs could fill every
     # macOS slot before the build gets one.
     needs: [version, ios]
-    if: needs.version.outputs.has_project == 'true' && needs.version.outputs.store_screenshots == 'true'
+    if: needs.version.outputs.build == 'true' && needs.version.outputs.store_screenshots == 'true'
     # iOS 26 on macos-15: iOS 27 simulator captures lose the Dynamic Island and add a black block at the top left.
     runs-on: macos-15
     timeout-minutes: 60
@@ -635,7 +657,7 @@ jobs:
     name: iOS UI tests (iOS 26)
     # Not "needs: ios": a cold simulator boot takes 2-6 minutes, so it runs while the app and UI tests are building.
     needs: version
-    if: needs.version.outputs.has_project == 'true' && needs.version.outputs.ui_tests == 'true'
+    if: needs.version.outputs.build == 'true' && needs.version.outputs.ui_tests == 'true'
     runs-on: macos-15
     timeout-minutes: 40
     permissions:

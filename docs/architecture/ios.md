@@ -7,9 +7,10 @@
 ## PR 检查
 
 - 工作流：[`.github/workflows/ios-pr.yml`](../../.github/workflows/ios-pr.yml)
-- 改动 `mobile/ios/**`、`mobile/android/app/src/main/assets/**`、`.github/workflows/ios-*.yml`、`scripts/release/ios-version*.sh`、`scripts/release/ios-screenshot-config.py`、`scripts/release/test_ios_screenshot_config.py`、`scripts/release/ios-testflight-*.py`、`scripts/release/test_ios_testflight_*.py`、`scripts/release/ios-store-listing.py`、`scripts/release/ios-store-review.py`、`scripts/release/test_ios_store_listing.py` 或 `scripts/release/verify-merged-pr*.sh` 并向 `main` 提 PR 时运行；只改 PR 标题或描述时不触发。App Store 截图（`mobile/ios/app-store/screenshots/**`，不参与构建，由 [`store-listing-pr.yml`](../../.github/workflows/store-listing-pr.yml) 检查，见下文“App Store 商店信息写入”）以及纯 Markdown 说明文档（`mobile/ios/*.md`、`mobile/ios/**/*.md`）除外。
-- 先在 `ubuntu-latest` 上运行合并 PR 校验脚本测试（`scripts/release/verify-merged-pr.test.sh`）、版本号校验脚本测试（`scripts/release/ios-version.test.sh`）、TestFlight 分发与商店信息脚本测试（`scripts/release/test_ios_*.py`）与本次 PR 的版本号检查（`scripts/release/ios-version.sh`），脚本或版本号出错时不必启动 macOS。
-- 只有校验通过且仓库存在 `mobile/ios/project.yml` 时，才启动两台并行的 `xcode-27` 镜像（macOS + Xcode 27）：`core-tests` 运行 Core 的单元测试（`mobile/ios/scripts/ci-core-tests.sh`：`swift test` 加一个时限，测试挂住时打印卡住的调用栈并提前结束，不把任务时限耗完），`ios` 用 XcodeGen 生成工程并做模拟器无签名构建。PR 检查不接触任何发布凭据。
+- 面向 `main` 的 PR 改动 `mobile/ios/**`、Android 共享 assets、iOS 构建或发布工作流、版本、截图配置、TestFlight 脚本与测试、`scripts/ci/mobile_checks.py` 时运行。只改 PR 标题、正文、商店截图或普通 Markdown 文档时跳过。`mobile/ios/testflight/**` 是发版输入，始终检查。
+- Linux 先测试版本号、截图配置和 TestFlight 脚本，并校验本次版本号。共用的合并来源脚本交给 Web 检查，商店信息单测交给商店检查，不重复执行。
+- **复用同一 PR 的成功结果**。后续推送只改构建号、发版说明等不影响 iOS 的内容时，Linux 任务根据合并后的 iOS 文件、共享资源、检查脚本和截图请求核对上一次推送。仅在同仓同 PR、前一次运行成功、Core 单测与模拟器构建都通过、所需截图产物仍有效时复用，并在任务摘要中链接原图所在的运行。首次检查、手动重跑、商店截图、显式 UI 测试、截图配置变更或证据不全时按正常流程执行。合并时继续核验版本和发布条件。
+- 需要重新构建时，只有校验通过且仓库存在 `mobile/ios/project.yml` 时，才启动两台并行的 `xcode-27` 镜像（macOS + Xcode 27）：`core-tests` 运行 Core 的单元测试（`mobile/ios/scripts/ci-core-tests.sh`：`swift test` 加一个时限，测试挂住时打印卡住的调用栈并提前结束，不把任务时限耗完），`ios` 用 XcodeGen 生成工程并做模拟器无签名构建。PR 检查不接触任何发布凭据。
 - **本机与 CI 分工**：`Core/` 仅导入 `Foundation`，可在本地 Linux 容器用 `swift test` 运行单元测试（见 [mobile/ios/README.md](../../mobile/ios/README.md)）；SwiftUI 代码仅由 macOS PR 检查做类型检查，因此合并前尽量成批推送 iOS 改动以节省 macOS runner 分钟数。
 - **启动预热与面板计时（#310）**：只有 Debug 包在统一日志里记 `NoteEmbedWarmup` 类别（见 [ios-native.md](ios-native.md) 的“启动预热、身份与面板就绪”）；TestFlight 是 Release 包，不记。没有 Mac 时可以用截图任务上传的 Debug `NoteFable-sim.tgz` 在模拟器里量。
 - **模拟器截图（两档，默认不跑）**：两档触发条件都由 `version` 任务在每次运行时向 GitHub 现查，后加标签或改完 PR 描述后推一次提交或重跑本检查即可生效；任一档激活时，`ios` 任务都会把 Debug `NoteFable.app` 打包上传为 `NoteFable-sim.tgz`。
@@ -34,25 +35,22 @@
 
 ### 触发与版本规则
 
-- **何时发布**：凡是涉及 iOS 端 UI 改动（或明确需要发版）并合入 `main` 的 PR，都在同一次 PR 中调高 `mobile/ios/project.yml` 的 `CURRENT_PROJECT_VERSION`（并按需调高 `MARKETING_VERSION`），在 PR 描述里标明会上传 TestFlight 并附上 `## TestFlight` 段落（写简短的英文 What-to-Test 说明；仅内部或后端改动可省略，自动回退到默认通用文案），合并后即自动打包分发以尽早反映改动；仅涉及非 UI / 内部实现的改动且不需要发版时保持 `CURRENT_PROJECT_VERSION` 不变，不会触发打包或启动 macOS runner。
-- **合并校验**：`main` 收到推送后，`plan` 任务在 `ubuntu-latest` 上先核实该提交是合入 `main` 的已合并 PR（`scripts/release/verify-merged-pr.sh`，非 PR 直接推送跳过，接口异常则失败），再比较合并提交 `HEAD` 与第一父提交 `HEAD^1`（仓库只允许 merge commit，不是合并提交时直接失败）；若因合并提交含 `[skip ci]` 等标记未自动触发，可在 `main` 上通过 `workflow_dispatch`（可选填 `main` 第一父提交线上的 40 位合并提交 SHA）按同一套校验补发：
-  - `mobile/ios/project.yml` 尚未存在，或本次合并首次引入该文件时：校验通过并跳过发布（`publish=false`），不会在首次合入客户端骨架时意外触发发布。
-  - `CURRENT_PROJECT_VERSION` 未变且 `MARKETING_VERSION` 未变：跳过发布（`publish=false`）。
-  - `CURRENT_PROJECT_VERSION` 降低、格式非正整数、重复定义，或 `MARKETING_VERSION` 降低、格式无效、修改了 `MARKETING_VERSION` 却未递增 `CURRENT_PROJECT_VERSION`，或 PR 把 `CURRENT_PROJECT_VERSION` 改到了 `main` 已被其他 PR 达到的同一个值：报错失败。
-  - **允许同 `MARKETING_VERSION` 多次发 TestFlight**：与 Android 要求每次同时改 `versionName` 不同，App Store Connect 允许同一 `MARKETING_VERSION`（如 `0.1.0`）下连续上传严格递增的 `CURRENT_PROJECT_VERSION`（`1, 2, 3...`），因此只递增 `CURRENT_PROJECT_VERSION` 即可触发上传；不要在切换 `MARKETING_VERSION` 时把 `CURRENT_PROJECT_VERSION` 重置回 `1`。
-- **串行与跳过旧任务**：`release` 任务按 `ios-appstore-testflight` 并发组串行执行；排队期间若 `main` 已有更高的 `CURRENT_PROJECT_VERSION`，直接跳过旧任务。
+- **何时发布**。iOS 界面改动或明确发版时，在 PR 新增一份 `mobile/ios/testflight/<unique-slug>.md`，用简短英文直接写 What to Test。例如 `mobile/ios/testflight/chat-sources.md`。内部发版可写 `default` 使用通用说明。文件名只用小写字母、数字和分隔单词的短横线。说明随代码审核，合并后不可修改、删除或重命名。文档 PR 和普通内部改动不添加此文件。
+- **自动编号**。归档构建号等于 `project.yml` 里的整数基数 `CURRENT_PROJECT_VERSION` 加目标提交中发版说明的数量。并行 PR 各自只写一份不同名的说明，按合并顺序编号。PR 上的数字是预估值。用 `bash scripts/release/ios-version.sh --effective-build HEAD` 查看当前提交的实际编号。归档时覆盖 App 和扩展的构建号，并核对两者。项目文件保持原值。
+- **兼容和校验**。旧式单独调高基数仍会发版，不能同时添加说明。拒绝无效数字、回退、重名、重复定义和溢出。改 `MARKETING_VERSION` 时有效构建号也必须增加。首次引入项目跳过发布。
+- **合并与重放**。仅发布已验证合入 `main` 的 PR。自动推送比较合并提交与第一父提交，手动 `workflow_dispatch` 可指定主线第一父链上的 40 位合并 SHA。发布任务按 `ios-appstore-testflight` 串行执行，出队后核对最新主线有效构建号，已被更高编号取代的任务跳过。手动重放保留原提交和编号。
 
 ### 无 Mac 云端签名与安全边界
 
 - **Runner 与 SDK**：使用 GitHub 的 `xcode-27` 镜像（默认 Xcode 27 / iOS 27 SDK）。App Store Connect 从 2027 年 4 月起要求用 iOS 27 SDK 构建（ITMS-90725），旧的 `macos-26` 只带 Xcode 26。
 - **凭据前置检查**：在跑测试和安装工具前先校验 `appstore-publish` 的必需 Secrets 是否齐全且格式正确，缺失时直接列出缺项并快速失败。
 - **构建与云端签名**：
-  1. 运行 Core 的单元测试（同一个 `ci-core-tests.sh`）和 `xcodegen generate`。
+  1. 发布前核对同仓同 PR 最新尝试成功的 Core 单测步骤、实际合并内容及 Xcode、Swift 和 SwiftPM 解析出的依赖锁。只有全部匹配才跳过重复单测。手动重跑、跨仓、查询失败或输入变化时运行原 `ci-core-tests.sh`。只读取检查记录，不下载 PR 构建物，照常运行 `xcodegen generate` 并独立归档。
   2. 写入临时 `Config/Local.xcconfig`（注入 `DEVELOPMENT_TEAM` 与可选的 Google iOS 客户端配置，退出即删），以 `CODE_SIGNING_ALLOWED=NO` 执行 `xcodebuild archive` 生成 `.xcarchive`，核对包内 `CFBundleVersion` / `CFBundleShortVersionString` 与计划版本一致。
   3. 从构建配置读取 `CODE_SIGN_ENTITLEMENTS`（若配置了 entitlements 文件但缺失则直接失败），用 ad-hoc `codesign --force --sign "-" --entitlements ...` 补写权限声明，防止 `CODE_SIGNING_ALLOWED=NO` 导致 Associated Domains（`applinks:app.notefable.com`）在导出阶段丢失。
   4. 通过 `xcodebuild -exportArchive`（`method: app-store-connect`、`signingStyle: automatic`、`destination: export`、`manageAppVersionAndBuildNumber: false`）配合 `-allowProvisioningUpdates` 和 App Store Connect API Key（`.p8`）由 Apple 云端自动签名导出 `.ipa`，无需本地 `.p12` 证书或手动维护描述文件。
   5. 通过 `API_PRIVATE_KEYS_DIR` 指向 `$RUNNER_TEMP` 下的临时目录，用 `xcrun altool --upload-app` 将 `.ipa` 上传到 App Store Connect（进入 TestFlight）。
-  6. 上传完成后，`distribute_external` 任务在 `ubuntu-latest` 上运行（不消耗 macOS 分钟数）：通过 `scripts/release/ios-testflight-notes.py` 优先提取本次合并 PR 描述中的 `## TestFlight`（或 `## What to Test`）段落作为「测试内容」，若 PR 未填写面向用户的说明（例如仅后端优化）则回退到通用 Beta 测试文案；文本里先去掉 App Store Connect 可能不收的字符：非 BMP 的 emoji、`<` `>`、零宽连接符和变体选择符，以及 Unicode “其他符号”（So）类字符（`©` `®` `™` `°` 保留；`⌘` `⇧` `⌥` `⌃` `℃` `▸` 等有含义的换成文字，如 `Cmd+`、`°C`、`/`）。实际确认被拒的只有 `✓`（build 20 因它 409 `INVALID_TEXT`、没能分发），其余是按类别推断的；所以 `ios-testflight-distribute.py` 写入测试说明时如果仍收到 409 `INVALID_TEXT`，会先去掉报错里列出的字符重试一次，再不行就改用通用文案，构建照样分发；随后通过 `scripts/release/ios-testflight-distribute.py` 复用同一套 App Store Connect API 凭据，等待构建处理完成（`VALID`）、写入 `en-US` 测试说明、将构建加入 `External` 外部测试组并在需要时提交 Beta 审核。
+  6. 上传完成后，`distribute_external` 任务在 `ubuntu-latest` 上运行（不消耗 macOS 分钟数）：通过 `scripts/release/ios-testflight-notes.py` 优先使用本次新增的发版说明，旧式发版提取合并 PR 描述中的 `## TestFlight`（或 `## What to Test`）段落作为「测试内容」，若 PR 未填写面向用户的说明（例如仅后端优化）则回退到通用 Beta 测试文案；文本里先去掉 App Store Connect 可能不收的字符：非 BMP 的 emoji、`<` `>`、零宽连接符和变体选择符，以及 Unicode “其他符号”（So）类字符（`©` `®` `™` `°` 保留；`⌘` `⇧` `⌥` `⌃` `℃` `▸` 等有含义的换成文字，如 `Cmd+`、`°C`、`/`）。实际确认被拒的只有 `✓`（build 20 因它 409 `INVALID_TEXT`、没能分发），其余是按类别推断的；所以 `ios-testflight-distribute.py` 写入测试说明时如果仍收到 409 `INVALID_TEXT`，会先去掉报错里列出的字符重试一次，再不行就改用通用文案，构建照样分发；随后通过 `scripts/release/ios-testflight-distribute.py` 复用同一套 App Store Connect API 凭据，等待构建处理完成（`VALID`）、写入 `en-US` 测试说明、将构建加入 `External` 外部测试组并在需要时提交 Beta 审核。
 - **安全边界**：发布 Secrets 仅存于限制 `main` 分支的 GitHub Environment `appstore-publish`，不放仓库级 Secrets（Apple 凭据与 API 密钥存放位置见 Notion `API Keys` 数据库的 `Apple Developer & App Store Connect Keys`，仅记位置、绝不入库）；临时 `Config/Local.xcconfig` 写入 `mobile/ios/Config/` 并在归档步骤结束时由 `trap` 删除，`.p8`、`ExportOptions.plist`、`.xcarchive` 与 `.ipa` 均落在 `$RUNNER_TEMP`（`umask 077`）并通过 `trap` 清理；不把持密任务的输出写入共享 Actions cache。
 
 ## App Store 商店信息写入
@@ -72,7 +70,7 @@
 - **公开日志**：仓库和 Actions 日志是公开的。联系人姓名、电话、邮箱、演示账号和反馈邮箱只显示“set / not set”；审核备注、版权、Beta 描述的现值不打印（只打印仓库里的新值）；这些记录的接口出错时只打印状态码和错误代码，不打印 Apple 的说明文字（没收到 Apple 回应时只打印是网络错误还是脚本自己拒绝写入）。
 - 需要 App Store Connect 里正好有一个可编辑的 iOS 版本和 App 信息（准备提交、被拒等状态）；没有就停下，不会新建。
 - **截图**：`mobile/ios/app-store/screenshots/` 下的 `iphone/`、`ipad/`（en-US）及 `<locale>/{iphone,ipad}/`（其余 16 种本地化语言，`es/` 由 `es-MX` 和 `es-ES` 共用；PNG / JPEG、不带透明通道），按文件名排序；文件夹不存在就跳过。本地化大标题截图由 `scripts/release/gen-localized-store-screenshots.py` 根据 `scripts/release/store-screenshot-captions.json` 生成。用 App Asset Library 接口（旧的 `appScreenshotSets` 已弃用），按像素大小对照 Apple 的参考数据（`appAssetLibraryRefData`）归到 App Store 版本用的摆放分组。某个分组的图片或顺序变了才替换：新图全部上传并处理成功后，删掉该分组原来的摆放、按顺序重建；其他分组和资源库里的图片不动。有 en-US 截图、本地却没有对应文件的分组（例如不再提供的尺寸）只警告，不删除。替换时该组每张图都重新上传，参照名带随机后缀（有开发者报告资源库里参照名不能重复）。删掉旧摆放后若中途失败，该分组会暂时空着或不全，再运行一次即可补齐。
-- 本机检查文档（不联网、不需要密钥）：`python3 scripts/release/ios-store-listing.py --check`。改到三份商店文档、`src/lib/usage-plans.ts` 或 `mobile/ios/app-store/screenshots/**` 的 PR 由 [`store-listing-pr.yml`](../../.github/workflows/store-listing-pr.yml) 在 `ubuntu-latest` 上运行这项检查和脚本的单元测试。
+- 本机检查文档（不联网、不需要密钥）：`python3 scripts/release/ios-store-listing.py --check`。改到商店文档、商店图片、商店脚本、`src/lib/usage-plans.ts`、`mobile/ios/project.yml` 或测试引用的工作流等输入的 PR 由 [`store-listing-pr.yml`](../../.github/workflows/store-listing-pr.yml) 在 `ubuntu-latest` 上运行这项检查和脚本的单元测试。
 
 ## 注册 Apple Developer 账号后的启用清单
 
@@ -94,4 +92,4 @@
 4. 在 App Store Connect 的 **TestFlight** 中：
    - **内部测试（Internal Testing）**：新建一个内部测试组并开启自动分发（Automatic Distribution），把自己加入内部测试人员，并在 iPhone 的 TestFlight App 中接受邀请（未配置内部测试组并分配构建时，即使上传处理完成也不会在 iPhone 上显示可安装）。
    - **外部测试（External Testing）与测试信息**：新建名为 `External` 的外部测试组，并在 **测试信息（Test Information）** 中填好 Beta 应用说明、反馈邮箱、联系人和登录要求（NoteFable 无需登录，取消勾选「需要登录」），否则首次提交 Beta 审核会被 Apple 拒绝。
-5. 需要发 TestFlight 时，在合入 `main` 的 PR 中调高 `mobile/ios/project.yml` 的 `CURRENT_PROJECT_VERSION` 即可自动打包并上传；TestFlight 内部测试无需苹果审核，处理完成后即可直接在 iPhone 安装。
+5. 需要发 TestFlight 时，在合入 `main` 的 PR 中新增一份 `mobile/ios/testflight/<unique-slug>.md` 即可自动打包并上传；TestFlight 内部测试无需苹果审核，处理完成后即可直接在 iPhone 安装。

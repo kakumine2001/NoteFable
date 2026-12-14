@@ -71,7 +71,7 @@ Google 登录要在 Google Cloud 登记“谁可以用我的登录”，这叫 *
 - **模型列表**：能选哪些 AI 模型由服务器决定，App 每次打开时去要，不写死在 App 里。
 - **外观和 Markdown**：网页、安卓和 iOS 都能选“跟随系统 / 浅色 / 深色”（只记在当前这台设备上，不跟着账号走），也都能把一篇笔记导出成 Markdown 文件、把 Markdown 文件导入成笔记。
 - **只有网页才有的**：电脑宽度下在聊天旁边并排打开一个工作区页面（笔记、白板或幻灯片）的“分屏”。手机屏幕放不下，所以两个 App 没有。
-- **iOS 现状**：代码在 CI 上跑通 Core 单元测试、模拟器构建和截图；合入调高构建号的 PR 后由 GitHub Actions 自动上传 TestFlight，构建已装到真机，界面还没逐项验收。Sign in with Apple 和 App Store 内购已经接好（Apple 登录的正式服务器已配置好；内购配置齐全后开放），还要真机和沙盒验收；通用链接网站端已配好，同样待真机验证（见 [ios.md](architecture/ios.md) 和 [ios-native.md](architecture/ios-native.md)）。
+- **iOS 现状**：代码在 CI 上跑通 Core 单元测试、模拟器构建和截图；合入带新 iOS 发版说明的 PR 后由 GitHub Actions 自动上传 TestFlight，构建已装到真机，界面还没逐项验收。Sign in with Apple 和 App Store 内购已经接好（Apple 登录的正式服务器已配置好；内购配置齐全后开放），还要真机和沙盒验收；通用链接网站端已配好，同样待真机验证（见 [ios.md](architecture/ios.md) 和 [ios-native.md](architecture/ios-native.md)）。
 
 ## 签名（用印章来理解）
 
@@ -102,7 +102,7 @@ Google 登录时：Google 从 App 上的章算出编号，和 Google Cloud 里 N
 
 普通改动可以直接通过 PR 合入 main。需要发测试版时，在 PR 中提高 versionCode（Play 使用的版本流水号）并更新 versionName（给用户看的版本号）。合并后，GitHub Actions 构建签名 AAB 并同时发布到 Play 的内部测试、alpha 封闭测试和开放测试（beta）轨道。测试人员从 Play 安装。
 
-Drive 安装包交付当前暂停。Android 发布条件和 Play 签名规则见 [Android 应用](architecture/android.md)；iOS 端在 PR 中调高 `mobile/ios/project.yml` 的 `CURRENT_PROJECT_VERSION`，合入 `main` 后由 GitHub Actions 通过 Apple 云端签名自动打包上传到 App Store Connect（TestFlight），详见 [iOS 发布与 CI](architecture/ios.md)。
+Drive 安装包交付当前暂停。Android 发布条件和 Play 签名规则见 [Android 应用](architecture/android.md)；iOS 端在 PR 中新增一份 `mobile/ios/testflight/<unique-slug>.md`，合入 `main` 后由 GitHub Actions 通过 Apple 云端签名自动打包上传到 App Store Connect（TestFlight），详见 [iOS 发布与 CI](architecture/ios.md)。
 
 ## 收费
 

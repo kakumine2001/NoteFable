@@ -22,6 +22,13 @@ on:
       # 下面两个是 Play 脚本的测试对照的文件：发布任务的并发组，和 App Store 脚本对同一文档的解析。
       - ".github/workflows/android-release.yml"
       - "scripts/release/ios-store-listing.py"
+      - "scripts/release/ios-store-review.py"
+      - "scripts/release/ios-testflight-distribute.py"
+      - "scripts/release/test_ios_store_listing.py"
+      - "mobile/ios/project.yml"
+      - ".github/workflows/ios-pr.yml"
+      - ".github/workflows/ios-store-listing.yml"
+      - ".gitignore"
       - ".github/workflows/store-listing-pr.yml"
 
 permissions:
