@@ -141,6 +141,9 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
   const iconTriggerRef = useRef<HTMLButtonElement>(null);
   usePickerBackToClose(iconPicker !== null, () => setIconPicker(null));
   const phone = useMediaQuery(SLIDES_PHONE_QUERY);
+  // 分割表示の狭いペインなど、ウィンドウは広くてもエディター自体の幅が狭いときは縮小図を下に・設定をシートにしてスライド面を潰さない。
+  const [narrowPane, setNarrowPane] = useState(false);
+  const compact = phone || narrowPane;
   // スマホのツールバーの横にスクロールする道具の帯。続きがある側の端をぼかす。
   const toolScrollRef = useRef<HTMLDivElement>(null);
   const toolEdges = useScrollEdges(toolScrollRef, phone);
@@ -477,10 +480,10 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
     const fallbackSlide = targetSlideId ? deck.slides.find((slide) => slide.id === targetSlideId) ?? null : null;
     const captureImage = makeSlideCapture(targetSlideId, elementIds, fallbackSlide, theme);
     const kind = elementIds.length > 0 ? "elements" : slideIds.length > 1 ? "slides" : "slide";
-    // スマホでは設定シートが開いたままだと AI 引き出しと重なるため閉じる。
-    if (phone) { setInspectorOpen(false); setSelection(new Set()); }
+    // コンパクト表示（スマホ・狭い分割ペイン）では設定シートが開いたままだと AI 引き出しと重なるため閉じる。
+    if (compact) { setInspectorOpen(false); setSelection(new Set()); }
     onAskAi({ text, ids, kind, captureImage });
-  }, [onAskAi, view, deck, selectedSlides, current, liveSelection, theme, makeSlideCapture, phone, t]);
+  }, [onAskAi, view, deck, selectedSlides, current, liveSelection, theme, makeSlideCapture, compact, t]);
 
   // ---- 枚の操作 ----
   const addSlide = useCallback((layout: LayoutId = "bullets", index?: number) => {
@@ -1288,16 +1291,30 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
     </>}
   </div>;
 
-  // スマホの設定の下敷き（選んだ要素・枚の設定）は、ブラウザの「戻る」で閉じる。
-  const sheetOpen = phone && view === "slide" && (liveSelection.size > 0 || inspectorOpen);
+  // エディター自身の幅を監視し、狭い分割ペイン（<= 760px）では縮小図と設定欄を畳んでスライド面を広く保つ。
+  useEffect(() => {
+    const node = root.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const update = () => {
+      const width = node.getBoundingClientRect().width;
+      if (width > 0) setNarrowPane(width <= 760);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  // コンパクト表示（スマホ・狭い分割ペイン）の設定シートは、ブラウザの「戻る」で閉じる。
+  const sheetOpen = compact && view === "slide" && (liveSelection.size > 0 || inspectorOpen);
   useBackToClose(sheetOpen, () => { setInspectorOpen(false); setSelection(new Set()); });
   // シートが開いている間は右下の AI ボタンを隠す（動かしたボタンはシートより上に出るため）。AI の入口はシートの中の 1 つだけにする。
   useEffect(() => {
-    if (!sheetOpen) return;
+    if (!sheetOpen || !aiSlot) return;
     const html = document.documentElement;
     html.classList.add(SLIDES_SHEET_CLASS);
     return () => { html.classList.remove(SLIDES_SHEET_CLASS); };
-  }, [sheetOpen]);
+  }, [sheetOpen, aiSlot]);
   const textCommands = editingId ? commandsRef.current : null;
   const inspector = current && view === "slide" ? <SlideInspector slide={current} slideCount={deck.slides.length} selection={liveSelection} theme={theme} editable={editable}
     onChange={(next, merge) => commitSlide(next, merge)} onReplaceImage={(id) => requestImage(id)} onGenerateImage={(id) => setDialog({ kind: "generate", target: id })} onReportImage={(id) => setDialog({ kind: "report", target: id })}
@@ -1309,9 +1326,9 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
     onTransition={(transition) => commit(setTransition(deck, new Set([current.id]), transition))}
     onApplyTransitionAll={(transition) => commit(setTransition(deck, new Set(deck.slides.map((entry) => entry.id)), transition))}
     // 「この枚について聞く」は右下の AI ボタン（aiSlot）が添付しない範囲なので、ボタンのある画面ではここに出す（分割表示はツールバーの Ask NoteFable が同じ）。
-    // 選んだ要素はボタンが自動で添付するので、横のパネルには重ねない。スマホの設定シートは開いている間ボタンを隠す（下の effect）ので、シートの中に出す。
+    // 選んだ要素はボタンが自動で添付するので、横のパネルには重ねない。コンパクト表示のシートは開いている間ボタンを隠す（上の effect）ので、シートの中に出す。
     onAskSlide={onAskAi && aiSlot ? () => askAi({ slideIds: [current.id], elementIds: [] }) : undefined}
-    onAskSelection={onAskAi && phone ? () => askAi() : undefined} /> : null;
+    onAskSelection={onAskAi && compact && aiSlot ? () => askAi() : undefined} /> : null;
 
   return <SlideRenderRoot theme={theme} mode="view">
     <div ref={root} className={`slides-editor${phone ? " is-phone" : ""}${embedded ? " is-embedded" : ""}`} onKeyDown={onKeyDown} data-theme-mode={theme.mode}>
@@ -1382,14 +1399,14 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
             <LayoutPreview layout={layout.id} /><span>{t(layout.name)}</span>
           </button>)}</div>
         </> : null}
-      </div> : view === "grid" ? <SlideGrid deck={deck} currentId={current?.id ?? null} selected={selectedSlides} editable={editable} thumbWidth={phone ? 150 : 232}
+      </div> : view === "grid" ? <SlideGrid deck={deck} currentId={current?.id ?? null} selected={selectedSlides} editable={editable} thumbWidth={compact ? 150 : 232}
         onOpen={(id) => { openSlide(id); setView("slide"); }} onSelect={selectSlide}
         onMoveToRow={(ids, row, position) => commit(moveSlidesToRow(deck, ids, row, position))}
         onRenameRow={(slideId, name) => commit(renameRow(deck, slideId, name), `row:${slideId}`)}
         onAddSlide={(rowIndex) => { const row = slideRows(deck.slides)[rowIndex]; addSlide("bullets", row ? row.start + row.slides.length : deck.slides.length); }}
         onContextMenu={(x, y, slideId) => setMenu({ x, y, kind: "slide", slideId })} />
       : <div className="slides-body">
-        {!phone && <SlideFilmstrip deck={deck} currentId={current?.id ?? null} selected={selectedSlides} editable={editable} horizontal={false} onSelect={selectSlide}
+        {!compact && <SlideFilmstrip deck={deck} currentId={current?.id ?? null} selected={selectedSlides} editable={editable} horizontal={false} onSelect={selectSlide}
           onMove={(ids, index) => commit(moveSlides(deck, ids, index))} onContextMenu={(x, y, slideId) => setMenu({ x, y, kind: "slide", slideId })} onAdd={() => addSlide()} />}
         <div className="slides-center">
           <div className="slides-stage-area">
@@ -1409,7 +1426,7 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
               onRefreshWhiteboard={(id) => void refreshWhiteboardElement(id)}
               onContextMenu={(x, y, id) => { if (id) setMenu({ x, y, kind: "element" }); else setMenu(null); }}
               onDropFiles={(files, point) => void uploadFiles(files, null, point)}
-              commandsRef={commandsRef} onTextSelection={() => setFormatTick((value) => value + 1)} stageRef={stageRef} padding={phone ? 12 : 32} />
+              commandsRef={commandsRef} onTextSelection={() => setFormatTick((value) => value + 1)} stageRef={stageRef} padding={compact ? 12 : 32} />
           </SlideRenderRoot>}
           {aiSlot && <div className="slides-ai-slot">{aiSlot}</div>}
           </div>
@@ -1420,15 +1437,15 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
             {notesOpen && <textarea className="slides-notes-input" value={current.notes ?? ""} readOnly={!editable} maxLength={20_000} placeholder={t("Add speaker notes")}
               aria-label={t("Speaker notes")} onChange={(event) => commitSlide((latest) => ({ ...latest, notes: event.target.value || undefined }), `notes:${current.id}`)} />}
           </div>}
-          {phone && <SlideFilmstrip deck={deck} currentId={current?.id ?? null} selected={selectedSlides} editable={editable} horizontal onSelect={selectSlide}
+          {compact && <SlideFilmstrip deck={deck} currentId={current?.id ?? null} selected={selectedSlides} editable={editable} horizontal onSelect={selectSlide}
             onMove={(ids, index) => commit(moveSlides(deck, ids, index))} onContextMenu={(x, y, slideId) => setMenu({ x, y, kind: "slide", slideId })} onAdd={() => addSlide()} />}
         </div>
-        {!phone && inspector}
-        {phone && (liveSelection.size > 0 || inspectorOpen) && <div className="slides-sheet">
+        {!compact && inspector}
+        {compact && (liveSelection.size > 0 || inspectorOpen) && <div className="slides-sheet">
           <button type="button" className="slides-sheet-close" onClick={() => { setInspectorOpen(false); setSelection(new Set()); }}>{t("Done")}</button>
           {inspector}
         </div>}
-        {phone && !liveSelection.size && !inspectorOpen && current && editable && <button type="button" className="slides-sheet-open" onClick={() => setInspectorOpen(true)}><LayoutTemplate size={16} aria-hidden="true" />{t("Slide settings")}</button>}
+        {compact && !liveSelection.size && !inspectorOpen && current && editable && <button type="button" className="slides-sheet-open" onClick={() => setInspectorOpen(true)}><LayoutTemplate size={16} aria-hidden="true" />{t("Slide settings")}</button>}
       </div>}
       <input ref={fileInput} type="file" accept={SLIDE_IMAGE_TYPES.join(",")} multiple className="sr-only" tabIndex={-1} aria-hidden="true"
         onChange={(event) => { const files = Array.from(event.target.files ?? []); event.target.value = ""; if (files.length) void uploadFiles(files, imageTarget.current); }} />
