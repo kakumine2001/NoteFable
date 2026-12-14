@@ -2,7 +2,7 @@ import sharp from "sharp";
 import { runPageTool } from "@/lib/page-ai/tools";
 import { createPageImageBudget } from "@/lib/page-ai/adapter";
 import { allAdapters } from "@/lib/page-ai/registry";
-import { READ_TOOL_TIMEOUT_MS, type ToolRunner } from "@/lib/chat-tools";
+import type { ToolRunner } from "@/lib/chat-tools";
 import type { AttachedContextNote } from "@/lib/chat-attached-notes";
 import type { ProjectContext } from "@/lib/chat-project-context";
 import type { ModelProvider } from "@/lib/models";
@@ -116,7 +116,7 @@ export function createToolRunner({
   const editToolNames = new Set(allAdapters().flatMap((adapter) => (adapter.edit ? [adapter.edit.tool.name] : [])));
   const pendingEditPages = new Set<string>();
   let imageBudget: ReturnType<typeof pageImageBudgetForInput> | undefined;
-  return async (name: string, args: unknown) => {
+  return async (name, args, readSignal) => {
     if (editToolNames.has(name)) {
       const target = (args as { noteId?: unknown } | null)?.noteId;
       const pageId = typeof target === "string" ? target.trim().slice(0, 200) : "";
@@ -124,9 +124,9 @@ export function createToolRunner({
         return { content: PENDING_PROPOSAL_RESULT, isError: true, label: msg("Proposal already pending"), code: "pending_proposal" as const };
       }
     }
-    // 時間切れで捨てられる読み取りの画像を、次の読み取りで送信済みにしない。
+    // 読み取りは停止・時間切れですぐ止める。進行中の提案は保存が終わるまで猶予を残す。
     const readImages = name === "read_note" && vision;
-    const signal = readImages ? AbortSignal.any([cutoffSignal, AbortSignal.timeout(READ_TOOL_TIMEOUT_MS)]) : cutoffSignal;
+    const signal = readSignal ? AbortSignal.any([cutoffSignal, readSignal]) : cutoffSignal;
     const run = await runPageTool(name, args, {
       userId,
       sessionId,

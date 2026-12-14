@@ -273,7 +273,7 @@ describe("Gemini stream tool loop, retries, and budget", () => {
     });
 
     const events = await streamEvents(await createGeminiStream(toolRequest(), runTool, undefined, { stats }));
-    expect(runTool).toHaveBeenCalledWith("read_note", { noteId: "p0" });
+    expect(runTool).toHaveBeenCalledWith("read_note", { noteId: "p0" }, expect.any(AbortSignal));
     expect(events.some((event) => event.type === "notefable.tool" && event.status === "done")).toBe(true);
     expect(events.filter((event) => event.type === "response.output_text.delta").map((event) => event.delta)).toEqual([
       "Let me check.", "\n\n", "It says hi.",
@@ -400,7 +400,7 @@ describe("Gemini stream tool loop, retries, and budget", () => {
     const runTool = vi.fn(async () => ({ content: "note text", label: "Read" }));
 
     const events = await streamEvents(await createGeminiStream(toolRequest(), runTool));
-    expect(runTool).toHaveBeenCalledWith("read_note", { noteId: "n1" });
+    expect(runTool).toHaveBeenCalledWith("read_note", { noteId: "n1" }, expect.any(AbortSignal));
     expect(events.at(-1)).toEqual({ type: "response.completed" });
     const second = bodies(fetchMock)[1];
     expect(second.input.at(-2)).toMatchObject({ type: "function_call", id: "gcall-0-0", name: "read_note" });

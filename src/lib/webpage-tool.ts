@@ -71,8 +71,8 @@ export function withWebpageReader(links: (string | null)[], stop: AbortSignal, w
   const chunk = Math.max(1, Math.min(MAX_CHUNK, Math.floor(reserve / (2 * MAX_CHUNKS))));
   const pages = new Map<string, Promise<PageRead>>();
   const sent = new Set<string>();
-  return async (name, input) => {
-    if (name !== webpageTool.name) return workspace ? workspace(name, input) : failure("Unknown tool.", "invalid_args");
+  return async (name, input, readSignal) => {
+    if (name !== webpageTool.name) return workspace ? workspace(name, input, readSignal) : failure("Unknown tool.", "invalid_args");
     if (!links.length) return failure("No readable links were included in the current message.", "invalid_args");
     const { link, part } = (input ?? {}) as { link?: number; part?: number };
     if (!link || !Number.isSafeInteger(link) || link < 1 || link > links.length ||

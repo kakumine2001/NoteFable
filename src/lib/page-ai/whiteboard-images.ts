@@ -17,11 +17,12 @@ const ids = (values: string[]) => `[${values.map(quoteId).join(", ")}]`;
 function cropRegion(crop: unknown) {
   if (crop == null) return null;
   const { x, y, width, height } = crop as Record<string, number>;
-  if (![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0) return false;
-  const left = Math.ceil(x);
-  const top = Math.ceil(y);
-  const w = Math.floor(x + width) - left;
-  const h = Math.floor(y + height) - top;
+  // 端を元の位置まで戻すと、浮動小数点の誤差で 0 がわずかに負になることがある。
+  if (![x, y, width, height].every(Number.isFinite) || x < -1e-6 || y < -1e-6) return false;
+  const left = Math.ceil(Math.max(0, x));
+  const top = Math.ceil(Math.max(0, y));
+  const w = Math.floor(Math.max(0, x) + width) - left;
+  const h = Math.floor(Math.max(0, y) + height) - top;
   return w > 0 && h > 0 ? { left, top, width: w, height: h } : false;
 }
 
@@ -68,19 +69,20 @@ async function clipToFrame(image: sharp.Sharp, clip: FrameClip) {
   return sharp(data, { raw: { width, height, channels } }).extract({ left, top, width: right - left, height: bottom - top });
 }
 
-async function imageCopy(path: string, crop: Exclude<ReturnType<typeof cropRegion>, false>, clip: FrameClip | null, background: string, maxBytes: number) {
-  const bytes = await readStoredImage(path, MAX_NOTE_FILE_BYTES);
-  if (!sniffImage(bytes)) return null;
+async function imageCopy(path: string, crop: Exclude<ReturnType<typeof cropRegion>, false>, clip: FrameClip | null, background: string, signal?: AbortSignal) {
+  const bytes = await readStoredImage(path, MAX_NOTE_FILE_BYTES, signal);
+  if (signal?.aborted || !sniffImage(bytes)) return null;
   // 実データをデコードし、GIF は先頭フレームのみ、位置情報などのメタデータを除いて渡す。
   const image = sharp(bytes, { limitInputPixels: 80_000_000 }).autoOrient();
   if (crop) image.extract(crop);
   image.resize({ width: 2000, height: 2000, fit: "inside", withoutEnlargement: true,
     ...(clip ? { kernel: sharp.kernel.nearest, fastShrinkOnLoad: false } : {}) }).flatten({ background });
   const visible = clip ? await clipToFrame(image, clip) : image;
-  if (!visible) return null;
+  if (!visible || signal?.aborted) return null;
   const copy = await visible.jpeg({ quality: 88, chromaSubsampling: "4:4:4" }).toBuffer();
-  if (copy.byteLength <= maxBytes) return copy;
-  return (await prepareClaudeImage(copy, "image/jpeg", maxBytes)).buffer;
+  if (signal?.aborted) return null;
+  if (copy.byteLength <= MAX_IMAGE_BYTES) return copy;
+  return (await prepareClaudeImage(copy, "image/jpeg", MAX_IMAGE_BYTES)).buffer;
 }
 
 export async function readWhiteboardImages(page: AdapterPage, { userId, budget, signal }: PageImageContext) {
@@ -139,11 +141,16 @@ export async function readWhiteboardImages(page: AdapterPage, { userId, budget, 
     }
     attempts++;
     // 欠損・破損した 1 枚があっても、ほかの画像とページ本文は返す。
-    const copy = await imageCopy(ref.path, crop, clip, background, Math.min(MAX_IMAGE_BYTES, remaining)).catch(() => null);
+    const copy = await imageCopy(ref.path, crop, clip, background, signal).catch(() => null);
     if (!copy) {
       failedKeys.add(key);
       failed.push(el.id);
       continue;
+    }
+    // 残りわずかな枠に合わせて読めないほど縮めたり、破損したファイルとして記録したりしない。
+    if (copy.byteLength > remaining) {
+      limited = true;
+      break;
     }
     batch.set(key, { id: el.id, copy });
     batchBytes += copy.byteLength;

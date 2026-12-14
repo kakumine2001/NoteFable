@@ -1,16 +1,29 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Private Blob の 1 枚だけを読める短い期限の URL（getStoredImageReadGrant）と、その転送（storedImageRedirect）。
-const blob = vi.hoisted(() => ({ issue: vi.fn(), presign: vi.fn(), del: vi.fn(), list: vi.fn() }));
+const blob = vi.hoisted(() => ({ issue: vi.fn(), presign: vi.fn(), del: vi.fn(), list: vi.fn(), get: vi.fn() }));
 vi.mock("@/lib/env", () => ({ optionalEnv: (key: string) => (key === "BLOB_READ_WRITE_TOKEN" ? "blob-token" : undefined) }));
-vi.mock("@vercel/blob", () => ({ issueSignedToken: blob.issue, presignUrl: blob.presign, del: blob.del, list: blob.list }));
+vi.mock("@vercel/blob", () => ({ issueSignedToken: blob.issue, presignUrl: blob.presign, del: blob.del, list: blob.list, get: blob.get }));
 import {
   deleteStoredImage, deleteStoredPrefix, getStoredImageReadGrant, getStoredImageReadUrl, READ_REDIRECT_MAX_AGE_SECONDS,
-  resetStoredImageReadGrants, storedImageRedirect,
+  readStoredImage, resetStoredImageReadGrants, storedImageRedirect,
 } from "./storage";
 
 const NOW = new Date("2026-12-01T00:00:00Z").getTime();
 let issued = 0;
+
+it("cancels a private image download on stop and does not start one after cancellation", async () => {
+  const controller = new AbortController();
+  const image = "note-files/u1/page.png";
+  blob.get.mockImplementationOnce(async (_path, { abortSignal }) => {
+    expect(abortSignal).toBe(controller.signal);
+    controller.abort();
+    abortSignal.throwIfAborted();
+  });
+  await expect(readStoredImage(image, 4096, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+  await expect(readStoredImage(image, 4096, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+  expect(blob.get).toHaveBeenCalledOnce();
+});
 
 describe("getStoredImageReadGrant", () => {
   beforeEach(() => {

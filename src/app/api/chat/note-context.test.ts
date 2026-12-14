@@ -278,6 +278,7 @@ describe("chat requests made from inside a note", () => {
     expect(instructions).toContain('In the attached whiteboard "Architecture" (noteId: board1)');
     expect(instructions).toContain("no indexed text, may contain images");
     expect(instructions).toContain("Call read_note to inspect the board");
+    expect(instructions.indexOf("Call read_note to inspect the board")).toBeGreaterThan(instructions.indexOf("The NoteFable app also lets"));
     expect(instructions).toContain(`selected these elements (their IDs as shown by read_note): ${JSON.stringify(["arrow_1", "box_2"])}`);
     expect(mocks.createMessage.mock.calls[0][0].data.notes.create).toEqual([
       { noteId: "board1", position: 0, selectionIds: JSON.stringify(["arrow_1", "box_2"]) },

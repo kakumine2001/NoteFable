@@ -36,7 +36,7 @@ describe("Responses tool loop", () => {
     const runTool = vi.fn().mockResolvedValue({ content: "# Notes", label: "Read “Notes”" });
     const output = await events(await createResponsesToolStream({ body: body(), request, runTool }));
 
-    expect(runTool).toHaveBeenCalledWith("read_note", { noteId: "p1" });
+    expect(runTool).toHaveBeenCalledWith("read_note", { noteId: "p1" }, expect.any(AbortSignal));
     const second = request.mock.calls[1][0];
     expect(second.tool_choice).toBe("auto");
     expect(second.input.slice(1)).toEqual([reasoning, call("c1"), { type: "function_call_output", call_id: "c1", output: "# Notes" }]);

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import sharp from "sharp";
+import { runToolCalls } from "@/lib/chat-tools";
+import { withWebpageReader } from "@/lib/webpage-tool";
 
 const mocks = vi.hoisted(() => ({
   runPageTool: vi.fn(),
@@ -143,6 +145,29 @@ describe("resolveSelectionContext", () => {
 describe("createToolRunner", () => {
   beforeEach(() => {
     mocks.runPageTool.mockReset();
+  });
+
+  it("propagates the read timeout even in chats with links, leaving the shared allowance available for a retry", async () => {
+    const cutoff = new AbortController();
+    const workspace = createToolRunner({
+      userId: "u", sessionId: "s", replacedIds: [], autoApply: false, panelPageId: "wb", vision: true,
+      imageInput: { provider: "gemini", messages: [] }, focusSelection: undefined, cutoffSignal: cutoff.signal,
+      isClosed: () => false, onProposalId: () => {},
+    });
+    const run = withWebpageReader(["https://example.com"], new AbortController().signal, workspace);
+    mocks.runPageTool.mockImplementationOnce((_name, _args, { signal }) =>
+      new Promise(resolve => signal.addEventListener("abort", () => resolve({ content: "partial", label: "Read" }))));
+    const call = { id: "r", name: "read_note", input: { noteId: "wb" } };
+    const [result] = await runToolCalls([call], run, () => {}, { readTimeoutMs: 10 });
+    expect(result.code).toBe("timeout");
+    expect(mocks.runPageTool.mock.calls[0][2].signal.aborted).toBe(true);
+    expect(cutoff.signal.aborted).toBe(false);
+    mocks.runPageTool.mockResolvedValueOnce({ content: "board", label: "Read" });
+    await runToolCalls([call], run, () => {});
+    const retry = mocks.runPageTool.mock.calls[1][2];
+    expect(retry.signal.aborted).toBe(false);
+    expect(retry.imageBudget).toBe(mocks.runPageTool.mock.calls[0][2].imageBudget);
+    expect(retry.imageBudget.sent.size).toBe(0);
   });
 
   it("blocks a second pending edit proposal for the same page, allows another page, and clears pending on auto-apply", async () => {

@@ -14,7 +14,7 @@ export type ToolImage = { mimeType: "image/png" | "image/jpeg" | "image/webp"; b
 // images は結果の本文と一緒にモデルへ返す画像（Claude は tool_result の image、OpenAI・DeepSeek は function_call_output の input_image）。
 // code はうまくいかなかった理由の種類。ログの集計にだけ使い、モデルにも画面にも送らない。
 export type ToolRun = { content: string; isError?: boolean; label: string; sourceUrl?: string; events?: object[]; images?: ToolImage[]; code?: ToolOutcomeCode };
-export type ToolRunner = (name: string, input: unknown) => Promise<ToolRun>;
+export type ToolRunner = (name: string, input: unknown, readSignal?: AbortSignal) => Promise<ToolRun>;
 // argumentsError：引数が JSON として読めなかったときのパーサーの説明。ツールは実行せず、モデルに直させる。
 export type ToolCall = { id: string; name: string; input: unknown; argumentsError?: string };
 
@@ -139,8 +139,9 @@ const toolFailed = (call: ToolCall, error: unknown): ToolRun => {
 const skipped = (content: string, code: ToolOutcomeCode): ToolRun => ({ content, isError: true, label: msg("Skipped tool call"), code });
 
 // 読むだけのツールを、時間切れと停止で打ち切る。打ち切ったあとに終わった結果は使わない。
-function raceReadTool(run: Promise<ToolRun>, signal: AbortSignal | undefined, timeoutMs: number): Promise<ToolRun> {
+function raceReadTool(start: (readSignal: AbortSignal) => Promise<ToolRun>, signal: AbortSignal | undefined, timeoutMs: number): Promise<ToolRun> {
   return new Promise((resolve) => {
+    const controller = new AbortController();
     let settled = false;
     const finish = (result: ToolRun) => {
       if (settled) return;
@@ -149,8 +150,13 @@ function raceReadTool(run: Promise<ToolRun>, signal: AbortSignal | undefined, ti
       signal?.removeEventListener("abort", onAbort);
       resolve(result);
     };
-    const onAbort = () => finish(skipped("The answer was stopped before this tool finished.", "stopped"));
-    const timer = setTimeout(() => finish({
+    // 同じタイマーで結果を確定してから読み取りを止める。遅れた画像が次の試行の予算を消費しないようにする。
+    const cancel = (result: ToolRun) => {
+      finish(result);
+      controller.abort();
+    };
+    const onAbort = () => cancel(skipped("The answer was stopped before this tool finished.", "stopped"));
+    const timer = setTimeout(() => cancel({
       content: `The tool did not finish within ${Math.round(timeoutMs / 1000)} seconds. You may call it once more, or answer without it.`,
       isError: true,
       label: msg("Tool timed out"),
@@ -158,7 +164,7 @@ function raceReadTool(run: Promise<ToolRun>, signal: AbortSignal | undefined, ti
     }), timeoutMs);
     if (signal?.aborted) return onAbort();
     signal?.addEventListener("abort", onAbort, { once: true });
-    void run.then(finish);
+    void start(controller.signal).then(finish);
   });
 }
 
@@ -183,15 +189,15 @@ export async function runToolCalls(
     if (web) send({ type: "response.output_item.added", item });
     else send({ type: "notefable.tool", id: call.id, name: call.name, status: "running" });
     const startedAt = Date.now();
-    const started = call.argumentsError !== undefined
+    const start = (readSignal?: AbortSignal) => call.argumentsError !== undefined
       ? Promise.resolve<ToolRun>({
           content: `Your arguments were not valid JSON (${call.argumentsError}). Send the call again with valid JSON.`,
           isError: true,
           label: msg("Invalid tool arguments"),
           code: "invalid_args",
         })
-      : runTool(call.name, call.input).catch((error: unknown) => toolFailed(call, error));
-    const raw = readOnly ? await raceReadTool(started, signal, readTimeoutMs) : await started;
+      : runTool(call.name, call.input, readSignal).catch((error: unknown) => toolFailed(call, error));
+    const raw = readOnly ? await raceReadTool(start, signal, readTimeoutMs) : await start();
     record(call, raw, Date.now() - startedAt);
     // 壊れたサロゲート（単独の \uD800 など）は上流の JSON で弾かれることがあるので、送る前に直す。
     const result = { ...raw, content: raw.content.toWellFormed() };

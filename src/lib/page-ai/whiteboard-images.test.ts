@@ -30,7 +30,7 @@ describe("whiteboard image reads", () => {
     const media = await readWhiteboardImages(page, context());
     expect(media?.text).toContain('["pic3", "pic2"]');
     expect(media?.images).toHaveLength(2);
-    expect(read.mock.calls).toEqual([[path(3), MAX_NOTE_FILE_BYTES], [path(2), MAX_NOTE_FILE_BYTES]]);
+    expect(read.mock.calls).toEqual([[path(3), MAX_NOTE_FILE_BYTES, undefined], [path(2), MAX_NOTE_FILE_BYTES, undefined]]);
     read.mockClear();
     await readWhiteboardImages({ ...page, focusIds: ["non-image"] }, context());
     expect(read).not.toHaveBeenCalled();
@@ -47,7 +47,7 @@ describe("whiteboard image reads", () => {
       f5: { dataURL: noteFileUrl(path(5, "mine", "pdf"), "fake.png"), mimeType: "image/png" },
       f6: { dataURL: "https://example.com/private" }, f7: file(7), f9: { ...file(9), url: file(10).dataURL }, orphan: file(11),
     }), context());
-    expect(read).toHaveBeenCalledExactlyOnceWith(path(9), MAX_NOTE_FILE_BYTES);
+    expect(read).toHaveBeenCalledExactlyOnceWith(path(9), MAX_NOTE_FILE_BYTES, undefined);
     expect(media?.images).toHaveLength(1);
     expect(media?.text).toContain('safe\\"\\n\\u2028id');
     expect(media?.text).not.toMatch(/private|note-files|https:|secret|\u2028/);
@@ -72,6 +72,16 @@ describe("whiteboard image reads", () => {
     }
   });
 
+  it("accepts rounding noise at the crop origin but rejects genuinely negative coordinates", async () => {
+    const crop = { x: -1.42e-14, y: -1e-13, width: 16, height: 8 };
+    const page = board([picture(1, { crop }), picture(2, { crop: { ...crop, x: -0.01 } })], { f1: file(1), f2: file(2) });
+    const result = await readWhiteboardImages(page, context());
+    expect(result?.images).toHaveLength(1);
+    expect(await sharp(Buffer.from(result!.images[0].base64, "base64")).metadata()).toMatchObject({ width: 16, height: 8 });
+    expect(result?.text).toContain('Could not load images for ["pic2"]');
+    expect(read).toHaveBeenCalledExactlyOnceWith(path(1), MAX_NOTE_FILE_BYTES, undefined);
+  });
+
   it("clips frame children, including flipped and rotated copies, to what is visible", async () => {
     read.mockResolvedValue(await sharp({ create: { width: 64, height: 32, channels: 3, background: "red" } })
       .composite([{ input: { create: { width: 32, height: 32, channels: 3, background: "blue" } }, left: 32, top: 0 }])
@@ -89,7 +99,7 @@ describe("whiteboard image reads", () => {
       expect(await output.metadata()).toMatchObject({ width: 32, height: 32 });
       expect((await output.stats()).channels[channel].min).toBeGreaterThan(240);
     }
-    expect(read).not.toHaveBeenCalledWith(path(2), MAX_NOTE_FILE_BYTES);
+    expect(read).not.toHaveBeenCalledWith(path(2), MAX_NOTE_FILE_BYTES, undefined);
   });
 
   it("masks corners outside a diagonal frame boundary and preserves white ink on a dark board", async () => {
@@ -190,12 +200,25 @@ describe("whiteboard image reads", () => {
     expect(read).not.toHaveBeenCalled();
   });
 
+  it("stops at the byte limit without shrinking a page to a thumbnail or marking it as corrupt", async () => {
+    const pixels = Buffer.from(Array.from({ length: 512 * 512 }, (_, i) => (i ^ (i >> 9)) % 2 ? 0 : 255));
+    read.mockResolvedValue(await sharp(pixels, { raw: { width: 512, height: 512, channels: 1 } }).png().toBuffer());
+    const ctx = context(2048);
+    const result = await readWhiteboardImages(board([picture(1), picture(2)], { f1: file(1), f2: file(2) }), ctx);
+    expect(result?.images).toHaveLength(0);
+    expect(result?.text).toContain("Image limit reached");
+    expect(result?.text).not.toContain("Could not load");
+    expect(ctx.budget.failed.size).toBe(0);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
   it("does not lose the batch to an aborted read", async () => {
     const controller = new AbortController();
     const ctx = context();
     const page = board([picture(1), picture(2), picture(3)], { f1: file(1), f2: file(2), f3: file(3) });
     read.mockResolvedValueOnce(await sample()).mockImplementationOnce(() => { controller.abort(); return sample(); });
     expect(await readWhiteboardImages(page, { ...ctx, signal: controller.signal })).toBeNull();
+    expect(read.mock.calls[1][2]).toBe(controller.signal);
     expect(read).toHaveBeenCalledTimes(2);
     expect((await readWhiteboardImages(page, ctx))?.images).toHaveLength(3);
   });
