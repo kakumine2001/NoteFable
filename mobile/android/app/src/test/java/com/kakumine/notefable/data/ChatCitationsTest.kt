@@ -16,6 +16,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatCitationsTest {
+    @Test
+    fun legacyLineEndingsAndDomainOnlyTitles() {
+        val parsed = ChatCitations.split("Answer\r\n\r\nSources:\r\n- [note.com](<https://note.com/1>)\r\n- [Second](<https://note.com/2>)")
+        assertEquals("Answer", parsed.body)
+        assertEquals(listOf(false, true), parsed.citations.map { it.hasDistinctTitle })
+    }
+
 
     @Test
     fun `parses exact trailing formatWebCitations including old chats and encoded urls`() {

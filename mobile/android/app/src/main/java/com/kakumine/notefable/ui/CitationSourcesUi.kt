@@ -402,14 +402,16 @@ internal fun CitationSourcesSheetContent(
                             maxLines = titleMaxLines,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            text = citation.host,
-                            color = Sm.Muted,
-                            fontSize = 12.5.sp,
-                            lineHeight = 17.sp,
-                            maxLines = hostMaxLines,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        if (citation.hasDistinctTitle) {
+                            Text(
+                                text = citation.host,
+                                color = Sm.Muted,
+                                fontSize = 12.5.sp,
+                                lineHeight = 17.sp,
+                                maxLines = hostMaxLines,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                     Spacer(Modifier.width(10.dp))
                     LucideIcon(Lucide.ArrowUpRight, 16.dp, Sm.Faint, strokeWidth = 1.9f, mirrorInRtl = true)

@@ -15,6 +15,9 @@ data class WebCitation(
     val host: String,
     val faviconDomain: String?,
 ) {
+    val hasDistinctTitle: Boolean
+        get() = !title.equals(host, ignoreCase = true) && !title.equals("www.$host", ignoreCase = true)
+
     /** 同一サイト判定キー（コンパクトボタンの重複排除に使う）。 */
     val siteKey: String get() = faviconDomain ?: host.lowercase(Locale.ROOT)
 
@@ -39,6 +42,7 @@ object ChatCitations {
     const val FAVICON_ENDPOINT = "https://www.google.com/s2/favicons?sz=64&domain="
 
     private const val TRAILING_MARKER = "\n\nSources:\n"
+    private const val CRLF_MARKER = "\r\n\r\nSources:\r\n"
     private const val MAX_HOST_LENGTH = 253
     private const val MAX_LABEL_LENGTH = 63
 
@@ -69,16 +73,19 @@ object ChatCitations {
      * 途中にある `Sources:`、コードフェンス内、角括弧なしリンク、危険なスキーム、書式外れの行が 1 つでもあれば切り離さない。
      */
     fun split(markdown: String): SplitAnswerCitations {
-        val markerAt = markdown.lastIndexOf(TRAILING_MARKER)
+        val lf = markdown.lastIndexOf(TRAILING_MARKER)
+        val crlf = markdown.lastIndexOf(CRLF_MARKER)
+        val markerAt = maxOf(lf, crlf)
         if (markerAt < 0) return SplitAnswerCitations(markdown, emptyList())
 
         val body = markdown.substring(0, markerAt)
         if (isInsideCodeFence(body)) return SplitAnswerCitations(markdown, emptyList())
 
-        val tail = markdown.substring(markerAt + TRAILING_MARKER.length)
+        val marker = if (markerAt == lf) TRAILING_MARKER else CRLF_MARKER
+        val tail = markdown.substring(markerAt + marker.length)
         if (tail.isEmpty()) return SplitAnswerCitations(markdown, emptyList())
 
-        val lines = tail.split('\n')
+        val lines = tail.lines()
         val parsed = ArrayList<WebCitation>(lines.size)
         val seenUrls = HashSet<String>(lines.size)
         for (line in lines) {
