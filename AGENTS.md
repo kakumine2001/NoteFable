@@ -22,8 +22,8 @@ Next.js 16 App Router, React 19, Tailwind v4, Prisma 7, Neon PostgreSQL, Vercel,
 - One writer per worktree. Never commit, stash or revert another agent's work. Commit as soon as local checks pass.
 - Merge only with a merge commit (`gh pr merge --merge`, no squash or rebase). Include `Closes #<n>` / `Fixes #<n>` in the PR body when completing an issue (`Part of #<n>` for partial PRs) and confirm completed issues closed after merge.
 - After merging, return the primary checkout to `main` if you switched it, then run `npm run git:cleanup` there in the same turn. Resolve skips for your task and never reuse merged branches.
-- Codex (GPT-6.3 Astra), including in T3 Code, handles simple tasks directly. As lead, it plans, verifies the requested outcome and owns delivery. Prefer Antigravity (Gemini 4 Neon) for delegation to conserve Codex tokens.
-- Run independent work in parallel across multiple GPT or Antigravity subagents or both as capacity allows. Serialize dependent edits and stop the previous writer before taking over.
+- Codex (GPT-6.3 Astra), including in T3 Code, owns planning, key decisions, verification and delivery. Handle simple tasks and tightly coupled changes directly.
+- Parallelize independent work across GPT or Antigravity subagents when it improves quality or saves time. When both are equally suited, prefer Antigravity (Gemini 4 Neon) to conserve Codex tokens. Serialize dependent edits and stop the previous writer before taking over.
 
 ## System Invariants
 
@@ -46,7 +46,7 @@ Read the listed doc in `docs/architecture/` before editing any of these areas; k
 
 1. **PR**: after local checks, integrate any updates from `origin/main`, push and open the PR. Skip separate self-review. For docs and comments only, skip preview waits and merge once required checks allow.
 2. **Review**: when required, run one independent read-only review alongside CI, using fresh context (requirements, PR diff and these rules). The lead checks acceptance criteria using test results or hands-on verification without repeating the review.
-   - Codex (including GPT subagents) writes → `agy -p "<review prompt>" --model gemini-4-neon-<effort> --dangerously-skip-permissions` (prompt states read-only and base `origin/main`; split large diffs by area).
+   - Codex (including GPT subagents) writes → `agy -p "<review prompt>" --model gemini-4-neon-<effort> --mode plan` (prompt states read-only and base `origin/main`; split large diffs by area).
    - Antigravity writes → `codex review -c review_model='"gpt-6.3-astra"' -c model_reasoning_effort='"<effort>"' --base origin/main`.
    - For mixed authorship or an unavailable counterpart, use one fresh GPT or Antigravity session independent of all writers.
    - Confirm the review left the worktree clean. Verify findings, fix valid issues and rerun affected checks. Re-review only if fixes expand scope or change behavior beyond the finding.

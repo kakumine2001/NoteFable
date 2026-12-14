@@ -98,9 +98,8 @@ extension View {
     /// - solid: `solidFill` strip extended into the safe area of `edge`, plus an `NFDivider` on the inner edge if `divider`.
     /// - native: `Color.clear` (or top fade gradient if `topFade` for status-bar contrast).
     /// - material: `Material.bar` strip extended the same way, plus the hairline if `divider`.
-    /// `bottomFade` (bottom bars, native path only): how far above the bar's lower edge its card ends. With nothing but the
-    /// home indicator under the bar, the strip below the card gets the screen colour, fading out up the card's lower edge
-    /// (`NFNativeBottomFade`, `BottomEdgeFade`).
+    /// `bottomFade` (native bottom bars only): distance from the card's lower edge to the bar's lower edge.
+    /// The backdrop reaches the page colour at the card's lower edge and stays opaque to the window edge.
     func nfBarBackdrop(
         _ edge: VerticalEdge,
         solidFill: Color = Sm.background,
@@ -358,11 +357,8 @@ private struct NFNativeTopFade: View {
     }
 }
 
-/// The system scroll-edge effect of a bottom `safeAreaBar` (iOS 26 and 27) leaves the strip between a bar's card and the
-/// window edge clear, so with only the home indicator under the bar (iPad, whose tab bar is at the top; iPhone while the
-/// chat find bar replaces the tab bar) the next message is readable there. Fill that strip with the screen colour and fade it
-/// out up the card's lower edge (`BottomEdgeFade`): the content still scrolls behind the rest of the glass. Bars above a tab
-/// bar or the keyboard keep the system look. Drawn from the bar's own frame, overflowing down into the home-indicator area.
+/// The system scroll-edge effect can leave sharp text below the glass, especially between minimized tabs.
+/// Draw behind the controls, extending past the bar without changing layout or touching the scroll view.
 private struct NFNativeBottomFade: View {
     let color: Color
     let opaqueInset: CGFloat
@@ -373,18 +369,13 @@ private struct NFNativeBottomFade: View {
         GeometryReader { proxy in
             let frame = proxy.frame(in: .global)
             let below = windowFrame.map { Double($0.maxY - frame.maxY) }
-            let fade = BottomEdgeFade.resolve(barHeight: Double(frame.height), below: below, opaqueInset: Double(opaqueInset))
-            // Hidden: keep drawing the bar-only shape at zero opacity so it fades in and out instead of popping.
-            let shape = fade ?? BottomEdgeFade.resolve(barHeight: Double(frame.height), below: 0, opaqueInset: Double(opaqueInset))
-            if let shape {
+            if let shape = BottomEdgeFade.resolve(barHeight: Double(frame.height), below: below, opaqueInset: Double(opaqueInset)) {
                 LinearGradient(
                     stops: shape.stops.map { Gradient.Stop(color: color.opacity($0.opacity), location: $0.location) },
                     startPoint: .top,
                     endPoint: .bottom
                 )
                 .frame(width: proxy.size.width, height: CGFloat(shape.height))
-                .opacity(fade == nil ? 0 : 1)
-                .animation(NFMotion.easeOut(NFMotion.base), value: fade == nil)
             }
         }
         .ignoresSafeArea(.container, edges: .horizontal)

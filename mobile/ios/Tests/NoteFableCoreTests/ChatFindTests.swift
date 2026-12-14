@@ -296,26 +296,36 @@ final class ChatFindTests: XCTestCase {
         XCTAssertEqual(tightOnly, FindFieldFit(showsIcon: false, showsFull: false, countSize: 13, compact: true))
     }
 
-    func testBottomEdgeFadeCoversOnlyTheStripUnderACardWithNothingBelow() {
-        // iPad（指示条 20）：卡片の下 8 + 20 を不透明に、卡片の下端から 24 上までぼかす。
-        let fade = try? XCTUnwrap(BottomEdgeFade.resolve(barHeight: 120, below: 20, opaqueInset: 8))
-        XCTAssertEqual(fade?.height, 140)
-        XCTAssertEqual(fade?.stops.first, BottomEdgeFade.Stop(location: 0, opacity: 0))
-        XCTAssertEqual(fade?.stops.map(\.opacity), [0, 0, 0.6, 1, 1])
-        XCTAssertEqual(fade?.stops[1].location ?? 0, 88.0 / 140, accuracy: 1e-9)
-        XCTAssertEqual(fade?.stops[3].location ?? 0, 112.0 / 140, accuracy: 1e-9)
-        XCTAssertEqual(fade?.stops.last, BottomEdgeFade.Stop(location: 1, opacity: 1))
-        // ホームボタンの iPad（下が 0）、iPhone の検索中（34）も同じ。
-        XCTAssertNotNil(BottomEdgeFade.resolve(barHeight: 120, below: 0, opaqueInset: 8))
-        XCTAssertNotNil(BottomEdgeFade.resolve(barHeight: 68, below: 34, opaqueInset: 8))
-        // 下にタブバー（49 以上）やキーボードがあるときは描かない（システムの見た目のまま）。まだ量っていないときも。
-        XCTAssertNil(BottomEdgeFade.resolve(barHeight: 120, below: 83, opaqueInset: 8))
-        XCTAssertNil(BottomEdgeFade.resolve(barHeight: 120, below: 336, opaqueInset: 16))
-        XCTAssertNil(BottomEdgeFade.resolve(barHeight: 120, below: nil, opaqueInset: 8))
+    func testBottomEdgeFadeKeepsTheSameRampAsTheTabBarMoves() throws {
+        // Home indicator, collapsed and expanded tab bar, and intermediate positions.
+        for below in [0.0, 20, 34, 40, 41, 49, 62.5, 83, 96] {
+            let fade = try XCTUnwrap(BottomEdgeFade.resolve(barHeight: 120, below: below, opaqueInset: 8))
+            XCTAssertEqual(fade.height, 120 + below)
+            XCTAssertEqual(fade.stops.map(\.opacity), [0, 0.6, 1, 1])
+            // The ramp stays on the card. From its lower edge to the window edge the backdrop stays opaque.
+            XCTAssertEqual(fade.stops[0].location, 0)
+            XCTAssertEqual(fade.stops[1].location * fade.height, 56, accuracy: 1e-9)
+            XCTAssertEqual(fade.stops[2].location * fade.height, 112, accuracy: 1e-9)
+            XCTAssertEqual(fade.stops[3].location, 1)
+        }
+    }
+
+    func testBottomEdgeFadeFollowsCardHeightAndKeyboardPadding() throws {
+        for height in [68.0, 120, 280] {
+            let fade = try XCTUnwrap(BottomEdgeFade.resolve(barHeight: height, below: 336, opaqueInset: 16))
+            XCTAssertEqual(fade.height, height + 336)
+            XCTAssertEqual(fade.stops[2].location * fade.height, height - 16, accuracy: 1e-9)
+            XCTAssertEqual(fade.stops.suffix(2).map(\.opacity), [1, 1])
+        }
+    }
+
+    func testBottomEdgeFadeHandlesTransientLayout() throws {
         XCTAssertNil(BottomEdgeFade.resolve(barHeight: 0, below: 20, opaqueInset: 8))
-        // 低い栏でも位置は 0…1 に収まり、順番どおり。
-        let short = try? XCTUnwrap(BottomEdgeFade.resolve(barHeight: 20, below: 20, opaqueInset: 8))
-        let locations = short?.stops.map(\.location) ?? []
+        let firstFrame = BottomEdgeFade.resolve(barHeight: 120, below: nil, opaqueInset: 8)
+        XCTAssertEqual(firstFrame?.height, 120)
+        XCTAssertEqual(firstFrame, BottomEdgeFade.resolve(barHeight: 120, below: -0.5, opaqueInset: 8))
+        let short = try XCTUnwrap(BottomEdgeFade.resolve(barHeight: 6, below: 20, opaqueInset: 8))
+        let locations = short.stops.map(\.location)
         XCTAssertEqual(locations, locations.sorted())
         XCTAssertTrue(locations.allSatisfy { (0...1).contains($0) })
     }

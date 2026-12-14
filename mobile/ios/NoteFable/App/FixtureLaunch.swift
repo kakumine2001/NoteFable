@@ -327,8 +327,7 @@ final class FixtureLaunch {
             try? await Task.sleep(for: .milliseconds(450))
         }
         if previous == .chatScrolled {
-            // chat-scrolled 把京都聊天滚上去并停止跟随底部。先换到新聊天（列表被拿掉）再打开京都聊天，
-            // 新建的列表从最底部开始，后面的菜单、抽屉、底部弹层、提示条场景和原来的截图一样贴底。
+            // 离开长回答，后面的菜单、抽屉和输入栏场景仍从京都聊天底部开始。
             app.chat.newChat()
             try? await Task.sleep(for: .milliseconds(250))
             app.chat.openSession(FixtureCatalog.IDs.kyotoSession)
@@ -790,10 +789,11 @@ final class FixtureLaunch {
             }
 
         case .chatScrolled, .emojiPicker:
-            // 京都聊天显示出来后，界面里的钩子（消息列表 / 顶栏）滚动列表或打开换图标的选择器，再报告就绪。
-            _ = await openKyoto(app: app, router: router, deadline: deadline)
+            // 用长回答验证输入栏下方的渐隐，确保 iPad 上也有几屏可滚的正文。
+            let session = target == .chatScrolled ? FixtureCatalog.IDs.scrolledSession : FixtureCatalog.IDs.kyotoSession
+            guard await openChat(session, app: app, router: router, deadline: deadline) else { return false }
             return await awaitHook(target, deadline: deadline) {
-                kyotoShown(app: app, router: router)
+                chatShown(session, app: app, router: router)
             }
 
         case .toast:
