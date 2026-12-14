@@ -493,6 +493,17 @@ export function evictCached(key: string) {
   return enqueue((target) => target.remove([key])).then(() => undefined);
 }
 
+// 別の場所（離脱保存・別のタブ）で version まで保存されたページ：端末に残した本文がそれより古いときだけ外す
+// （このタブや別のタブがすでに書いた同じ版・新しい版は残す。オフラインで開き直すときに使う）。
+export function evictCachedBelow(key: string, version: number) {
+  return enqueue(async (target) => {
+    const existing = await target.readMeta(key);
+    if (!existing) return;
+    if (existing.version !== undefined && existing.version >= version) return;
+    await target.remove([key]);
+  }).then(() => undefined);
+}
+
 // 一覧に無くなった会話の発言を外す（別の端末で消された会話を残さない）。
 export function pruneCachedMessages(keepSessionIds: Iterable<string>, token: CacheToken) {
   const keep = new Set([...keepSessionIds].map(messagesCacheKey));
