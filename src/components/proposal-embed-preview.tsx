@@ -4,7 +4,7 @@ import { useCallback, useState } from "react";
 import { CanvasProposalPreview } from "@/components/canvas-proposal-preview";
 import { useT } from "@/components/i18n-provider";
 import { PageKindIcon } from "@/components/page-kind-icon";
-import { changeLabel } from "@/components/page-proposal";
+import { changeLabel } from "@/lib/page-ai/change-label";
 import type { ProposalContentPayload } from "@/lib/page-ai/proposals";
 import { localizeWhiteboardChange, localizeWhiteboardSummary } from "@/lib/whiteboard/proposal-text";
 
