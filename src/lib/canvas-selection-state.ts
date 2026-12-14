@@ -85,6 +85,16 @@ export function clearActiveSelection(
   };
 }
 
+// 右下の AI ボタンでパネルを開いたとき、送信済み・「×」で外したキャンバス上の選択がまだ選ばれたままなら、もう一度添付する
+// （エディターに別の「Ask NoteFable」ボタンを置かないので、選び直さずに同じ選択へ続けて聞けるようにする）。
+export function restoreDismissedLiveSelection(
+  current: CanvasAiSelectionState | null,
+  noteId: string,
+): CanvasAiSelectionState | null {
+  if (!current || current.noteId !== noteId || !current.live || current.dismissedLiveKey !== current.live.key) return current;
+  return { ...current, dismissedLiveKey: null };
+}
+
 export function resolveActiveSelection(
   state: CanvasAiSelectionState | null,
   noteId: string | null,
