@@ -150,7 +150,7 @@ describe("Claude Messages boundary", () => {
     vi.stubGlobal("fetch", fetchMock);
     const runTool = vi.fn().mockResolvedValue({ content: "# Notes\n\nhi", label: "Read “Notes”" });
     const output = await new Response(await createAnthropicStream(request(), undefined, runTool)).text();
-    expect(runTool).toHaveBeenCalledWith("read_note", { noteId: "p1" });
+    expect(runTool).toHaveBeenCalledWith("read_note", { noteId: "p1" }, expect.any(AbortSignal));
     expect(output).toContain('"type":"notefable.tool","id":"call1","name":"read_note","status":"running"');
     expect(output).toContain('"status":"done","label":"Read “Notes”"');
     expect(output).toContain('"delta":"\\n\\n"');
@@ -237,10 +237,10 @@ describe("Claude Messages boundary", () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(sse([...calls, ...ending("tool_use")]));
     vi.stubGlobal("fetch", fetchMock);
     const abort = new AbortController();
-    const runTool = vi.fn(async () => { abort.abort(); return { content: "x", label: "Read" }; });
+    const runTool = vi.fn(async () => { queueMicrotask(() => abort.abort()); return { content: "x", label: "Read" }; });
     await new Response(await createAnthropicStream(request(), undefined, runTool, abort.signal)).text();
     // 読むだけのツールは並列に始まり、6 つ目は実行しない。停止したら続きを要求しない。
-    expect(runTool).toHaveBeenCalledWith("read_note", { noteId: "p0" });
+    expect(runTool).toHaveBeenCalledWith("read_note", { noteId: "p0" }, expect.any(AbortSignal));
     expect(runTool).toHaveBeenCalledTimes(5);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });

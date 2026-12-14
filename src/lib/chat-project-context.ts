@@ -52,6 +52,12 @@ export function pageKindMarker(kind: PageKind | undefined) {
   return kind === "whiteboard" ? " [whiteboard]" : kind === "slides" ? " [slide deck]" : "";
 }
 
+export function pageExcerpt(note: ProjectContextNote) {
+  if (note.markdown) return defang(note.markdown);
+  if (note.truncated) return "(left out because of the size limit)";
+  return note.kind === "whiteboard" ? "(no indexed text, may contain images or drawings)" : "(empty)";
+}
+
 // 上限で切る。サロゲートペアの途中では切らない。
 export function clip(text: string, limit: number) {
   if (text.length <= limit) return { text, truncated: false };
@@ -237,7 +243,7 @@ export function formatProjectContext(context: ProjectContext, canReadNotes = tru
     context.notes.forEach((note, index) => {
       lines.push(
         `=== Reference page ${index + 1}: ${JSON.stringify(safeSlice(note.title, 200))} (id: ${note.id})${pageKindMarker(note.kind)}${note.truncated ? " [truncated]" : ""} ===`,
-        defang(note.markdown) || (note.truncated ? "(left out because of the size limit)" : "(empty)"),
+        pageExcerpt(note),
         `=== End of reference page ${index + 1} ===`,
       );
     });

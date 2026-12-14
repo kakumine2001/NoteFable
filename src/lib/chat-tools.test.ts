@@ -77,19 +77,36 @@ describe("runToolCalls", () => {
     expect(order.indexOf("end w1")).toBeLessThan(order.indexOf("start w2"));
   });
 
-  it("gives up on a slow read tool after the timeout", async () => {
-    const runs = await runToolCalls([read("c1")], () => new Promise<ToolRun>(() => {}), () => {}, { readTimeoutMs: 10 });
-    expect(runs[0]).toMatchObject({ isError: true, label: "Tool timed out" });
+  it("aborts a slow read and keeps its timeout error even if cancellation produces a partial result", async () => {
+    const cancelled = vi.fn();
+    const runs = await runToolCalls([read("c1")], (_name, _args, signal) => new Promise<ToolRun>(resolve => {
+      signal?.addEventListener("abort", () => { cancelled(); resolve(done("partial")); });
+    }), () => {}, { readTimeoutMs: 10 });
+    expect(cancelled).toHaveBeenCalledOnce();
+    expect(runs[0]).toMatchObject({ isError: true, label: "Tool timed out", code: "timeout" });
     expect(runs[0].content).toContain("did not finish within");
+  });
+
+  it("does not start additional reads after a disconnect", async () => {
+    const controller = new AbortController();
+    const runTool = vi.fn(async () => { controller.abort(); return done(); });
+    const results = await runToolCalls([read("a"), read("b")], runTool, () => {}, { signal: controller.signal });
+    expect(runTool).toHaveBeenCalledTimes(1);
+    expect(results.map(result => result.code)).toEqual(["stopped", "stopped"]);
   });
 
   it("stops waiting for read tools when the answer is stopped, and skips proposals that have not started", async () => {
     const abort = new AbortController();
     const gate = deferred<ToolRun>();
-    const runTool = vi.fn((name: string) => (name === "read_note" ? new Promise<ToolRun>(() => {}) : gate.promise));
+    const runTool = vi.fn((name: string, _args: unknown, signal?: AbortSignal) => {
+      if (name !== "read_note") return gate.promise;
+      return new Promise<ToolRun>(resolve => signal?.addEventListener("abort", () => resolve(done("partial"))));
+    });
     const pending = runToolCalls([read("r1"), write("w1"), write("w2")], runTool, () => {}, { signal: abort.signal });
     await Promise.resolve();
     abort.abort();
+    expect(runTool.mock.calls[0][2]?.aborted).toBe(true);
+    expect(runTool.mock.calls[1][2]).toBeUndefined();
     // 実行中の提案は最後まで待つ（作った提案が回答に届くように）。
     gate.resolve(done("w1"));
     const runs = await pending;

@@ -1,8 +1,12 @@
+import sharp from "sharp";
 import { runPageTool } from "@/lib/page-ai/tools";
+import { createPageImageBudget } from "@/lib/page-ai/adapter";
 import { allAdapters } from "@/lib/page-ai/registry";
 import type { ToolRunner } from "@/lib/chat-tools";
 import type { AttachedContextNote } from "@/lib/chat-attached-notes";
 import type { ProjectContext } from "@/lib/chat-project-context";
+import type { ModelProvider } from "@/lib/models";
+import { MAX_CLAUDE_IMAGE_TOTAL_BYTES, MAX_GEMINI_IMAGE_TOTAL_BYTES } from "@/lib/upload-limits";
 import { isCanvasKind, type PageKind } from "@/lib/page-kinds";
 import { msg } from "@/lib/i18n/translate";
 
@@ -50,6 +54,37 @@ export function resolveSelectionContext({
   return { attachedSelection, focusSelection };
 }
 
+type ImageInput = { provider: ModelProvider; messages: { content: unknown }[] };
+
+// 履歴を切り詰めた後、実際にモデルに送る画像だけを数える。DeepSeek の 48 MiB は Base64 化前の 30 MiB に抑える。
+export async function pageImageBudgetForInput({ provider, messages }: ImageInput) {
+  if (provider === "openai") return createPageImageBudget();
+  let bytes = provider === "gemini" ? MAX_GEMINI_IMAGE_TOTAL_BYTES :
+    provider === "anthropic" ? MAX_CLAUDE_IMAGE_TOTAL_BYTES : 30 * 1024 * 1024;
+  // 画像が多いと、ツールの結果を含めた全画像に、より小さい寸法の上限が適用される。
+  const edge = provider === "anthropic" ? 3000 : 4096;
+  let count = 0;
+  let large = false;
+  for (const { content } of messages) {
+    if (!Array.isArray(content)) continue;
+    for (const part of content) {
+      if (part?.type !== "input_image" || typeof part.image_url !== "string") continue;
+      const data = part.image_url.slice(part.image_url.indexOf(",") + 1);
+      bytes -= Buffer.byteLength(data, "base64");
+      if (bytes <= 0) return createPageImageBudget(0);
+      count++;
+      if (provider === "gemini" || large) continue;
+      try {
+        const meta = await sharp(Buffer.from(data, "base64")).metadata();
+        large = meta.width > edge || meta.height > edge;
+      } catch {
+        large = true;
+      }
+    }
+  }
+  return createPageImageBudget(bytes, large ? (provider === "anthropic" ? 20 : 14) - count : Infinity);
+}
+
 // ツールは常にこのリクエストの所有者として実行する。モデルは userId を指定できない。
 export function createToolRunner({
   userId,
@@ -58,6 +93,7 @@ export function createToolRunner({
   autoApply,
   panelPageId,
   vision,
+  imageInput,
   focusSelection,
   cutoffSignal,
   isClosed,
@@ -69,6 +105,7 @@ export function createToolRunner({
   autoApply: boolean;
   panelPageId: string | undefined;
   vision: boolean;
+  imageInput: ImageInput;
   focusSelection: FocusSelection | undefined;
   cutoffSignal: AbortSignal;
   isClosed: () => boolean;
@@ -78,7 +115,8 @@ export function createToolRunner({
   // （同じ版をもとにした 2 つの案は、片方を適用するともう片方が古くなり、両方は適用できない）。
   const editToolNames = new Set(allAdapters().flatMap((adapter) => (adapter.edit ? [adapter.edit.tool.name] : [])));
   const pendingEditPages = new Set<string>();
-  return async (name: string, args: unknown) => {
+  let imageBudget: ReturnType<typeof pageImageBudgetForInput> | undefined;
+  return async (name, args, readSignal) => {
     if (editToolNames.has(name)) {
       const target = (args as { noteId?: unknown } | null)?.noteId;
       const pageId = typeof target === "string" ? target.trim().slice(0, 200) : "";
@@ -86,6 +124,9 @@ export function createToolRunner({
         return { content: PENDING_PROPOSAL_RESULT, isError: true, label: msg("Proposal already pending"), code: "pending_proposal" as const };
       }
     }
+    // 読み取りは停止・時間切れですぐ止める。進行中の提案は保存が終わるまで猶予を残す。
+    const readImages = name === "read_note" && vision;
+    const signal = readSignal ? AbortSignal.any([cutoffSignal, readSignal]) : cutoffSignal;
     const run = await runPageTool(name, args, {
       userId,
       sessionId,
@@ -93,8 +134,9 @@ export function createToolRunner({
       autoApply,
       panelPageId,
       vision,
+      ...(readImages ? { imageBudget: await (imageBudget ??= pageImageBudgetForInput(imageInput)) } : {}),
       ...(focusSelection ? { focusSelection } : {}),
-      signal: cutoffSignal,
+      signal,
     });
     // 一覧を締めたあとに終わった提案は、回答に付けず数えない（画面にも届かない）。
     if (isClosed()) return run;

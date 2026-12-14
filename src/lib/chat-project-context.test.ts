@@ -63,6 +63,11 @@ describe("loading a project's context", () => {
     ]);
     const text = formatProjectContext(context!);
     expect(text).toContain('=== Reference page 1: "Board" (id: w1) [whiteboard] ===');
+    const noText = formatProjectContext({ projectName: "Test", instructions: null, notes: [
+      { id: "wb", kind: "whiteboard", title: "Scans", markdown: "", truncated: false },
+    ] });
+    expect(noText).toContain("no indexed text, may contain images");
+    expect(noText).not.toContain("(empty)");
     expect(text).toContain('=== Reference page 2: "Deck" (id: s1) [slide deck] ===');
   });
 

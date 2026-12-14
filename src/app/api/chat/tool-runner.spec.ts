@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import sharp from "sharp";
+import { runToolCalls } from "@/lib/chat-tools";
+import { withWebpageReader } from "@/lib/webpage-tool";
 
 const mocks = vi.hoisted(() => ({
   runPageTool: vi.fn(),
@@ -15,7 +18,32 @@ vi.mock("@/lib/page-ai/registry", () => ({
   ],
 }));
 
-import { createToolRunner, PENDING_PROPOSAL_RESULT, resolveSelectionContext } from "./tool-runner";
+import { createToolRunner, pageImageBudgetForInput, PENDING_PROPOSAL_RESULT, resolveSelectionContext } from "./tool-runner";
+
+describe("page image allowance", () => {
+  const part = (bytes: Buffer) => ({ type: "input_image", image_url: "data:image/png;base64," + bytes.toString("base64") });
+  const picture = async (width: number) => part(await sharp({ create: { width, height: 16, channels: 3, background: "white" } }).png().toBuffer());
+
+  it("deducts actual image bytes from the history and current turn, ignoring non-image parts", async () => {
+    const messages = [
+      { content: "just text" },
+      { content: [part(Buffer.alloc(3 * 1024 * 1024))] },
+      { content: [{ type: "input_text", text: "now" }, part(Buffer.alloc(2))] },
+    ];
+    expect((await pageImageBudgetForInput({ provider: "gemini", messages })).remainingBytes).toBe(9 * 1024 * 1024 - 2);
+    expect((await pageImageBudgetForInput({ provider: "gemini", messages: messages.slice(-1) })).remainingBytes).toBe(10 * 1024 * 1024);
+  });
+
+  it.each([["anthropic", 3000, 20], ["deepseek", 4096, 14]] as const)(
+    "keeps %s requests under the stricter dimension threshold when a large image is already present",
+    async (provider, edge, max) => {
+      const messages = [{ content: [await picture(edge)] }, { content: [await picture(320)] }];
+      expect((await pageImageBudgetForInput({ provider, messages })).maxImages).toBe(50);
+      messages[0].content = [await picture(edge + 1)];
+      expect((await pageImageBudgetForInput({ provider, messages })).maxImages).toBe(max - 2);
+    },
+  );
+});
 
 describe("resolveSelectionContext", () => {
   it("builds focusSelection for panel requests without attachedSelection", () => {
@@ -119,6 +147,29 @@ describe("createToolRunner", () => {
     mocks.runPageTool.mockReset();
   });
 
+  it("propagates the read timeout even in chats with links, leaving the shared allowance available for a retry", async () => {
+    const cutoff = new AbortController();
+    const workspace = createToolRunner({
+      userId: "u", sessionId: "s", replacedIds: [], autoApply: false, panelPageId: "wb", vision: true,
+      imageInput: { provider: "gemini", messages: [] }, focusSelection: undefined, cutoffSignal: cutoff.signal,
+      isClosed: () => false, onProposalId: () => {},
+    });
+    const run = withWebpageReader(["https://example.com"], new AbortController().signal, workspace);
+    mocks.runPageTool.mockImplementationOnce((_name, _args, { signal }) =>
+      new Promise(resolve => signal.addEventListener("abort", () => resolve({ content: "partial", label: "Read" }))));
+    const call = { id: "r", name: "read_note", input: { noteId: "wb" } };
+    const [result] = await runToolCalls([call], run, () => {}, { readTimeoutMs: 10 });
+    expect(result.code).toBe("timeout");
+    expect(mocks.runPageTool.mock.calls[0][2].signal.aborted).toBe(true);
+    expect(cutoff.signal.aborted).toBe(false);
+    mocks.runPageTool.mockResolvedValueOnce({ content: "board", label: "Read" });
+    await runToolCalls([call], run, () => {});
+    const retry = mocks.runPageTool.mock.calls[1][2];
+    expect(retry.signal.aborted).toBe(false);
+    expect(retry.imageBudget).toBe(mocks.runPageTool.mock.calls[0][2].imageBudget);
+    expect(retry.imageBudget.sent.size).toBe(0);
+  });
+
   it("blocks a second pending edit proposal for the same page, allows another page, and clears pending on auto-apply", async () => {
     const proposalIds: string[] = [];
     const cutoff = new AbortController();
@@ -129,6 +180,7 @@ describe("createToolRunner", () => {
       autoApply: true,
       panelPageId: "p1",
       vision: true,
+      imageInput: { provider: "openai", messages: [] },
       focusSelection: { pageId: "p1", ids: ["e1"] },
       cutoffSignal: cutoff.signal,
       isClosed: () => false,
@@ -187,6 +239,7 @@ describe("createToolRunner", () => {
       autoApply: false,
       panelPageId: "",
       vision: false,
+      imageInput: { provider: "openai", messages: [] },
       focusSelection: undefined,
       cutoffSignal: new AbortController().signal,
       isClosed: () => closed,

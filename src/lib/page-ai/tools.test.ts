@@ -5,7 +5,9 @@ const mocks = vi.hoisted(() => ({
   queryRaw: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), findProject: vi.fn(), canvas: vi.fn(), createProposal: vi.fn(), semanticSearch: vi.fn(), apply: vi.fn(), view: vi.fn(), sync: vi.fn(),
   attachment: vi.fn(), session: vi.fn(), projectFile: vi.fn(), findProposal: vi.fn(),
   discard: vi.fn(async () => {}),
+  readStoredImage: vi.fn(),
 }));
+vi.mock("@/lib/storage", async load => ({ ...await load<object>(), readStoredImage: mocks.readStoredImage }));
 vi.mock("@/lib/prisma", () => ({
   databaseSchema: "notefable",
   prisma: {
@@ -163,6 +165,56 @@ describe("page tools", () => {
       expect(result.content).toContain("[Truncated");
       expect(lone.test(result.content)).toBe(false);
     }
+  });
+
+  it("never fetches whiteboard images for text-only models, missing pages or unavailable canvases", async () => {
+    const board = { id: "w1", kind: "whiteboard", title: "Board", version: 1, blocks: [], updatedAt };
+    const data = {
+      elements: [{ id: "pic", type: "image", fileId: "file1" }],
+      files: { file1: { dataURL: "/api/pages/files?key=note-files/mine/11111111-1111-1111-1111-111111111111.png" } },
+    };
+    mocks.findFirst.mockResolvedValueOnce(board).mockResolvedValueOnce(null).mockResolvedValueOnce(board);
+    mocks.canvas.mockResolvedValueOnce({ data }).mockResolvedValueOnce(null);
+    const text = await runPageTool("read_note", { noteId: "w1" }, { ...ctx, vision: false });
+    expect(text.content).toContain("[Image]");
+    expect(text.images).toBeUndefined();
+    expect(pageToolDefinitions({ vision: false }).find(tool => tool.name === "read_note")?.description).not.toContain("imported PDF pages");
+    const read = () => runPageTool("read_note", { noteId: "w1" }, { ...ctx, vision: true });
+    expect(await read()).toMatchObject({ isError: true, content: "Page not found." });
+    expect(mocks.findFirst.mock.calls[1][0].where).toEqual({ id: "w1", userId: "mine", deletedAt: null });
+    expect((await read()).images).toBeUndefined();
+    expect(mocks.readStoredImage).not.toHaveBeenCalled();
+  });
+
+  it("reads only explicitly requested pictures, using the editor selection as a fallback", async () => {
+    const path = (n: number) => `note-files/mine/11111111-1111-1111-1111-11111111111${n}.png`;
+    const data = {
+      elements: [{ id: "selected", type: "image", fileId: "a" }, { id: "requested", type: "image", fileId: "b" }],
+      files: { a: { dataURL: "/api/pages/files?key=" + path(1) }, b: { dataURL: "/api/pages/files?key=" + path(2) } },
+    };
+    const board = { id: "w1", kind: "whiteboard", title: "Board", version: 1, blocks: [], updatedAt };
+    mocks.findFirst.mockResolvedValueOnce(board).mockResolvedValueOnce(board);
+    mocks.canvas.mockResolvedValueOnce({ data }).mockResolvedValueOnce({ data });
+    const read = (ids: string[] | null) => runPageTool("read_note", { noteId: "w1", ids }, {
+      ...ctx, vision: true, focusSelection: { pageId: "w1", ids: ["selected"] },
+    });
+    mocks.readStoredImage.mockResolvedValue(Buffer.alloc(0));
+    await read(["requested"]);
+    await read(null);
+    expect(mocks.readStoredImage.mock.calls.map(call => call[0])).toEqual([path(2), path(1)]);
+  });
+
+  it("does not report a successful text-only read when cancelled during an image download", async () => {
+    const controller = new AbortController();
+    mocks.findFirst.mockResolvedValueOnce({ id: "w1", kind: "whiteboard", title: "Board", version: 1, blocks: [], updatedAt });
+    mocks.canvas.mockResolvedValueOnce({ data: {
+      elements: [{ id: "pic", type: "image", fileId: "a" }],
+      files: { a: { dataURL: "/api/pages/files?key=note-files/mine/11111111-1111-1111-1111-111111111111.png" } },
+    } });
+    mocks.readStoredImage.mockImplementationOnce(async () => { controller.abort(); return Buffer.alloc(0); });
+    const result = await runPageTool("read_note", { noteId: "w1" }, { ...ctx, vision: true, signal: controller.signal });
+    expect(result).toMatchObject({ isError: true, code: "stopped" });
+    expect(result.content).not.toContain("[Image]");
   });
 
   it("shows whiteboards and slide decks as structured content with edit instructions and IDs", async () => {

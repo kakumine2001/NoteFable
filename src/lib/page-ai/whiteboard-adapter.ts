@@ -5,6 +5,7 @@ import { msg } from "@/lib/i18n/translate";
 import { AdapterError, MAX_READ_CHARS, type PageAdapter } from "@/lib/page-ai/adapter";
 import { opIndexOf } from "@/lib/page-ai/observability";
 import { inlineLine, readWhiteboard } from "@/lib/page-ai/canvas-adapter";
+import { readWhiteboardImages } from "@/lib/page-ai/whiteboard-images";
 import { canvasStorage } from "@/lib/page-ai/storage";
 import { DiagramSourceError, diagramToWhiteboard } from "@/lib/whiteboard/diagram";
 import {
@@ -179,6 +180,7 @@ function rejectionCode(error: Error) {
 export const whiteboardAdapter: PageAdapter = {
   kind: "whiteboard",
   needsData: true,
+  readImages: readWhiteboardImages,
   ...canvasStorage("whiteboard"),
 
   read(page) {

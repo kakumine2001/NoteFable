@@ -15,7 +15,7 @@ import { discardStoredFiles } from "@/lib/stored-files";
 import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
 import { parseSearchTerms } from "@/types/search";
 import { fmt, msg } from "@/lib/i18n/translate";
-import { AdapterError, MAX_READ_CHARS, MAX_READ_IDS, type AdapterContext, type AdapterPage, type PageAdapter } from "@/lib/page-ai/adapter";
+import { AdapterError, createPageImageBudget, MAX_READ_CHARS, MAX_READ_IDS, type AdapterContext, type AdapterPage, type PageAdapter, type PageImageBudget } from "@/lib/page-ai/adapter";
 import { safeSlice, safeStart } from "@/lib/page-ai/clip";
 import { applyProposal, proposalView, saveProposal, type ProposalView } from "@/lib/page-ai/proposals";
 import { delimitFileContent, delimitPageContent } from "@/lib/page-ai/delimit";
@@ -113,7 +113,12 @@ const PREVIEW_TOOL: ToolDefinition = {
 export function pageToolDefinitions({ vision = false }: { vision?: boolean } = {}): ToolDefinition[] {
   const adapters = allAdapters();
   return [
-    SEARCH_TOOL, LIST_TOOL, READ_TOOL, ATTACHMENTS_TOOL, FILE_TOOL,
+    SEARCH_TOOL, LIST_TOOL,
+    vision ? {
+      ...READ_TOOL,
+      description: `${READ_TOOL.description} Read a whiteboard to see its images, including imported PDF pages. Use ids to inspect specific images or frames. Repeat the same call in the next step to see the next batch of images.`,
+    } : READ_TOOL,
+    ATTACHMENTS_TOOL, FILE_TOOL,
     ...adapters.flatMap((adapter) => (adapter.edit ? [adapter.edit.tool] : [])),
     ...adapters.flatMap((adapter) => (adapter.create ? [adapter.create.tool] : [])),
     ...(vision && adapters.some((adapter) => adapter.preview) ? [PREVIEW_TOOL] : []),
@@ -131,6 +136,7 @@ export type ToolContext = AdapterContext & {
   autoApply?: boolean;
   panelPageId?: string;
   vision?: boolean;
+  imageBudget?: PageImageBudget;
   focusSelection?: { pageId: string; ids: readonly string[] };
   signal?: AbortSignal;
 };
@@ -334,11 +340,10 @@ async function readFileText(ctx: ToolContext, value: unknown): Promise<ToolRun> 
   return { content: `${header}\n${delimitFileContent(chunk)}\n\n${footer}`, label };
 }
 
-// read_note の読み方：focusIds は先に載せる ID（利用者の選択と ids）、fromSlide はスライドの何枚目から全文を出すか。
-type ReadOptions = { focusIds?: readonly string[]; fromSlide?: number };
+type ReadOptions = { ids: string[]; fromSlide?: number };
 
 // read_note の ids / fromSlide を確かめる。どちらも省略（null）できる（圧縮の記録に残った古い呼び出しにも無い）。
-function readOptions(value: unknown): { ids: string[]; fromSlide?: number } | { error: string } {
+function readOptions(value: unknown): ReadOptions | { error: string } {
   const { ids: rawIds, fromSlide: rawFrom } = args(value);
   if (rawIds !== null && rawIds !== undefined && (!Array.isArray(rawIds) || rawIds.some((id) => typeof id !== "string"))) {
     return { error: "ids must be an array of slide, frame or element IDs, or null." };
@@ -351,18 +356,30 @@ function readOptions(value: unknown): { ids: string[]; fromSlide?: number } | { 
   return { ids, ...(typeof rawFrom === "number" ? { fromSlide: rawFrom } : {}) };
 }
 
-async function readPage(userId: string, pageId: string, options: ReadOptions = {}): Promise<ToolRun> {
-  const loaded = await loadPage(userId, pageId);
+async function readPage(ctx: ToolContext, pageId: string, options: ReadOptions): Promise<ToolRun> {
+  if (ctx.signal?.aborted) return answerStopped();
+  const loaded = await loadPage(ctx.userId, pageId);
+  if (ctx.signal?.aborted) return answerStopped();
   if (!loaded) return { content: "Page not found.", isError: true, label: msg("Page not found") };
   const { page, adapter } = loaded;
-  if (options.focusIds?.length) page.focusIds = options.focusIds;
+  // 本文では要求と選択の両方を優先する。画像は明示的な要求があればその範囲だけを読み込む。
+  const selected = ctx.focusSelection?.pageId === pageId ? ctx.focusSelection.ids : [];
+  if (options.ids.length || selected.length) page.focusIds = [...new Set([...options.ids, ...selected])];
   if (options.fromSlide !== undefined) page.fromSlide = options.fromSlide;
   const body = adapter.read(page);
   const content = body.length > MAX_READ_CHARS ? `${safeSlice(body, MAX_READ_CHARS)}\n\n[Truncated: the page is longer than ${MAX_READ_CHARS} characters.]` : body;
   const note = adapter.readNote?.(page);
+  const media = ctx.vision && adapter.readImages
+    ? await adapter.readImages(options.ids.length ? { ...page, focusIds: options.ids } : page, {
+        userId: ctx.userId, budget: ctx.imageBudget ?? createPageImageBudget(), signal: ctx.signal,
+      })
+    : null;
+  if (ctx.signal?.aborted) return answerStopped();
+  const pageContent = media ? `${content}\n\n${media.text}` : content;
   const projectLine = page.projectName ? `project: ${JSON.stringify(safeSlice(page.projectName, 80))}\n${page.projectId ? `projectId: ${page.projectId}\n` : ""}` : "";
   return {
-    content: `noteId: ${page.id}\nkind: ${page.kind}\nversion: ${page.version}\nupdatedAt: ${page.updatedAt.toISOString()}\n${projectLine}${note ? `\n${note}\n` : ""}\n${delimitPageContent(content)}`,
+    content: `noteId: ${page.id}\nkind: ${page.kind}\nversion: ${page.version}\nupdatedAt: ${page.updatedAt.toISOString()}\n${projectLine}${note ? `\n${note}\n` : ""}\n${delimitPageContent(pageContent)}`,
+    ...(media?.images.length ? { images: media.images } : {}),
     label: fmt("Read “{title}”", { title: page.title }),
   };
 }
@@ -670,10 +687,7 @@ export async function runPageTool(name: string, value: unknown, ctx: ToolContext
       if (!pageId) return { content: "noteId must be a non-empty string.", isError: true, label: msg("Invalid page read") };
       const options = readOptions(value);
       if ("error" in options) return { content: options.error, isError: true, label: msg("Invalid page read") };
-      // モデルが ids で求めたものと、利用者がこのページで選んだものを、どちらも先に載せる。
-      const selected = ctx.focusSelection?.pageId === pageId ? ctx.focusSelection.ids : [];
-      const focusIds = [...new Set([...options.ids, ...selected])];
-      return await readPage(ctx.userId, pageId, { focusIds, fromSlide: options.fromSlide });
+      return await readPage(ctx, pageId, options);
     }
     if (name === "list_chat_attachments") {
       const attachments = await listChatAttachments(ctx.userId, ctx.sessionId, ctx.excludeMessageIds);

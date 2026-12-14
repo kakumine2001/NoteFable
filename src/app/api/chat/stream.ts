@@ -266,21 +266,6 @@ export function streamChatAnswer(
           attachedNotes,
           projectContext,
         });
-        const workspaceRunner = modelOption.supportsPageTools
-          ? createToolRunner({
-              userId: user.id,
-              sessionId,
-              replacedIds,
-              autoApply,
-              panelPageId: noteId ?? undefined,
-              vision: modelOption.supportsImageInput,
-              focusSelection,
-              cutoffSignal: toolCutoff.signal,
-              isClosed: () => proposalsClosed,
-              onProposalId: (id) => { proposalIds.push(id); },
-            })
-          : undefined;
-        const runTool = includeReader ? withWebpageReader(links, stop.signal, workspaceRunner, modelOption.tokenLimits?.contextWindow) : workspaceRunner;
         const instructions = buildInstructions({
           linkCount: links.length,
           webSearchMode, pageTools: modelOption.supportsPageTools, note: contextNote ? { ...contextNote, continuedInChats: !note } : undefined, project: projectContext,
@@ -310,6 +295,22 @@ export function streamChatAnswer(
         }
         const input = [...modelHistory, currentTurn];
         const inputWithTail = [...modelHistory, currentTurnWithTail];
+        const workspaceRunner = modelOption.supportsPageTools
+          ? createToolRunner({
+              userId: user.id,
+              sessionId,
+              replacedIds,
+              autoApply,
+              panelPageId: noteId ?? undefined,
+              vision: modelOption.supportsImageInput,
+              imageInput: { provider: modelOption.provider, messages: input },
+              focusSelection,
+              cutoffSignal: toolCutoff.signal,
+              isClosed: () => proposalsClosed,
+              onProposalId: (id) => { proposalIds.push(id); },
+            })
+          : undefined;
+        const runTool = includeReader ? withWebpageReader(links, stop.signal, workspaceRunner, modelOption.tokenLimits?.contextWindow) : workspaceRunner;
         const upstream = await openProviderStream({
           modelOption,
           upstreamModel,

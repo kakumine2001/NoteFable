@@ -1833,6 +1833,18 @@ describe("editing a message and regenerating an answer", () => {
     expect(historyQuery().where).toEqual({ sessionId: "session", active: true, id: { notIn: ["created"] } });
   });
 
+  it("does not re-read hidden attachments or send a stale selection if a branch switches during regeneration", async () => {
+    mocks.findMessage.mockResolvedValueOnce({ attachments: [], notes: [] }).mockResolvedValueOnce(null);
+    const { response } = await post({ regenerate: "a1" });
+    expect(response.status).toBe(404);
+    expect(mocks.findMessage.mock.calls.map(([query]) => query.where)).toEqual([
+      { id: "u1", sessionId: "session", active: true },
+      { id: "u1", sessionId: "session", active: true },
+    ]);
+    expect(mocks.refundUsage).toHaveBeenCalledOnce();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
   it("refuses to redo a message with images on a model that cannot read them, before changing anything", async () => {
     mocks.findMessage.mockResolvedValue({ attachments: [{ filename: "a.png", mimeType: "image/png", size: 3, extractedText: null, imageStoragePath: "images/a.png" }], notes: [] });
     const registry = await import("@/lib/model-registry");
