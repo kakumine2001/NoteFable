@@ -39,7 +39,9 @@ vi.mock("@/components/chat-activity", () => ({
   ),
 }));
 vi.mock("@/components/answer-actions", () => ({
-  AnswerActions: () => <div className="answer-actions-mock" />,
+  AnswerActions: ({ sources, content }: { sources?: ReactNode; content: string }) => (
+    <div className="answer-actions-mock" data-content={content}>{sources}</div>
+  ),
   ReportAnswerButton: () => null,
   isSavedMessageId: () => false,
 }));
@@ -100,6 +102,23 @@ describe("ChatMessage live replies", () => {
   afterEach(() => {
     vi.useRealTimers();
     document.body.innerHTML = "";
+  });
+
+  it("moves citations into one action without changing the content used by copy and save", async () => {
+    const view = mount();
+    const hosts = ["one", "one", "two", "three", "four"];
+    const content = "Answer.\n\nSources:\n" + hosts.map((host, i) => `- [${i}](<https://${host}.com/${i}>)`).join("\n");
+    const message = { ...reply, content };
+    await view.render(<ChatMessage message={message} sessionId="s1" isStreaming={false} thinkingSeconds={0} />);
+    expect(view.container.querySelector(".md")?.textContent).toBe("Answer.");
+    expect(view.container.querySelector(".answer-actions-mock")?.getAttribute("data-content")).toBe(content);
+    expect(view.container.querySelectorAll(".answer-sources")).toHaveLength(1);
+    expect(view.container.querySelector(".answer-sources")?.textContent).toContain("Sources 5");
+    expect(view.container.querySelectorAll(".source-stack img")).toHaveLength(3);
+    await view.render(<ChatMessage message={{ ...message, role: "USER" }} isStreaming={false} thinkingSeconds={0} />);
+    expect(view.container.querySelector(".answer-sources")).toBeNull();
+    expect(view.container.textContent).toContain("Sources:");
+    await view.unmount();
   });
 
   it("re-renders only the live message for each streamed frame", async () => {

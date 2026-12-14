@@ -52,6 +52,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
@@ -73,6 +74,7 @@ import com.kakumine.notefable.data.GeneratedImageDto
 import com.kakumine.notefable.data.ImageSaver
 import com.kakumine.notefable.data.ProposalStore
 import com.kakumine.notefable.data.ReportTarget
+import com.kakumine.notefable.data.WebCitation
 import com.kakumine.notefable.data.mergeProposals
 import com.kakumine.notefable.data.progressSteps
 import kotlinx.coroutines.CancellationException
@@ -101,8 +103,18 @@ internal fun AssistantTurn(
     val saveImage = rememberImageSaver()
     // 网页 shouldShowThinking：还在等、没有正文也没有图片。
     val thinking = message.streaming && message.content.isEmpty() && message.images.isEmpty()
+    val displayed = remember(
+        message.role,
+        message.content,
+        message.usageLimit,
+        message.failure,
+        message.errorDetail,
+        message.activity,
+        systemText,
+    ) {
+        message.displayedAnswerWithCitations(systemText)
+    }
     val progress = remember(message.activity) { message.activity.progressSteps() }
-    val failureStep = message.activity.firstOrNull { it is ActivityStep.Failure } as? ActivityStep.Failure
     val proposals = remember(message.proposals, message.activity) { mergeProposals(message.proposals, message.activity) }
     val aiReplyLabel = stringResource(R.string.ai_reply)
     val headerLabel = if (modelLabel != null) "$aiReplyLabel · $modelLabel" else aiReplyLabel
@@ -155,17 +167,17 @@ internal fun AssistantTurn(
             }
         }
         if (message.generatingImage && message.images.isEmpty()) GeneratingImagePreview()
-        if (message.content.isNotEmpty()) {
+        if (displayed.body.isNotEmpty()) {
             val answer = @Composable { menu: Modifier ->
                 SelectionContainer(menu) {
-                    // 使用上限的句子只翻译（网页 t(message.content)），其它回答只替换末尾的"Request failed: …"（聊天内查找找的也是这一份）。
-                    AnswerMarkdown(message.displayedAnswer(systemText))
+                    // 使用上限的句子只翻译（网页 t(message.content)），其它回答只替换末尾的"Request failed: …"，末尾 Web 出典はボタン側へ分離（聊天内查找找的也是这一份）。
+                    AnswerMarkdown(displayed.body)
                 }
             }
             // 本文完整的回答，选中文字时菜单里多一个「问 NoteFable」（网页 data-quotable：和操作行同样的条件）。
             val quoteSelection = LocalQuoteSelection.current
             val quotable = quoteSelection != null && !message.streaming && message.errorDetail == null && !message.usageLimit &&
-                !message.generatingImage && message.content.isNotBlank()
+                !message.generatingImage && displayed.body.isNotBlank()
             if (quotable && quoteSelection != null) {
                 // 引用后换一个 key 重建选区，选中的高亮随之消失。
                 key(quoteSelection.resetKey) {
@@ -198,7 +210,7 @@ internal fun AssistantTurn(
         val failed = message.errorDetail != null || message.usageLimit
         val turnActions = LocalTurnActions.current
         if (!message.streaming && !failed && !message.generatingImage && message.content.isNotBlank()) {
-            AnswerActions(message.key, message.id, message.content, message.versions)
+            AnswerActions(message.key, message.id, message.content, message.versions, displayed.citations)
         } else if (message.streaming && !failed && !message.generatingImage && message.content.isNotBlank()) {
             // 生成中先预留与操作行相同的高度（上距 6.4 + 按钮 36），避免完成瞬间正文往上跳（网页 answer-actions-placeholder）。
             Spacer(Modifier.height(42.4.dp))
@@ -238,13 +250,20 @@ private fun ProposalCards(proposals: List<com.kakumine.notefable.data.Proposal>,
 // 错误和网页一样只有一处（error）：有"…"时复制失败也放进它的 error，任何一个操作开始时都清掉上一条。
 // key 是列表项的 key（对账换 ID 时不变），菜单状态跟着它，不跟着 ID。
 @Composable
-private fun AnswerActions(key: String, messageId: String, content: String, versions: com.kakumine.notefable.data.MessageVersions?) {
+private fun AnswerActions(
+    key: String,
+    messageId: String,
+    content: String,
+    versions: com.kakumine.notefable.data.MessageVersions?,
+    citations: List<WebCitation>,
+) {
     val more = rememberAnswerMoreState(key, messageId, content)
     val turnActions = LocalTurnActions.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var copiedTick by remember { mutableIntStateOf(0) }
     var failed by rememberSaveable { mutableStateOf(false) }
+    var sourcesOpen by rememberSaveable(key) { mutableStateOf(false) }
     LaunchedEffect(copiedTick) {
         if (copiedTick > 0) {
             delay(2000)
@@ -254,44 +273,110 @@ private fun AnswerActions(key: String, messageId: String, content: String, versi
     val copyLabel = stringResource(R.string.copy)
     // 网页复制后有一段读屏才读的"Copied"：复制成功的 2 秒内把按钮的说明换成它。
     val copiedLabel = stringResource(R.string.answer_copied)
-    Column(Modifier.padding(top = 6.4.dp).offset(x = (-10.4).dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-            // 重新生成过的回答：最前面是「‹ 2/3 ›」。
-            if (versions != null && turnActions != null) VersionNav(versions, turnActions.busy, turnActions.showVersion)
-            Box(
-                Modifier.size(36.dp).clip(RoundedCornerShape(4.8.dp)).clickable {
-                    failed = false
-                    more?.error = null
-                    scope.launch {
-                        val ok = try {
-                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("NoteFable", content)))
-                            true
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            false
-                        }
-                        when {
-                            ok -> copiedTick++
-                            more != null -> more.error = MenuError.Copy
-                            else -> failed = true
-                        }
+    Column(Modifier.fillMaxWidth().padding(top = 6.4.dp)) {
+        AnswerActionsBar(
+            leading = {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // 重新生成过的回答：最前面是「‹ 2/3 ›」。
+                    if (versions != null && turnActions != null) VersionNav(versions, turnActions.busy, turnActions.showVersion)
+                    Box(
+                        Modifier.size(36.dp).clip(RoundedCornerShape(4.8.dp)).clickable {
+                            failed = false
+                            more?.error = null
+                            scope.launch {
+                                val ok = try {
+                                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("NoteFable", content)))
+                                    true
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Throwable) {
+                                    false
+                                }
+                                when {
+                                    ok -> copiedTick++
+                                    more != null -> more.error = MenuError.Copy
+                                    else -> failed = true
+                                }
+                            }
+                        }.semantics { contentDescription = if (copiedTick > 0) copiedLabel else copyLabel; role = Role.Button },
+                        Alignment.Center,
+                    ) {
+                        if (copiedTick > 0) LucideIcon(Lucide.Check, 16.dp, Sm.Muted, strokeWidth = 2f)
+                        else LucideIcon(Lucide.Copy, 16.dp, Sm.Muted, strokeWidth = 1.9f)
                     }
-                }.semantics { contentDescription = if (copiedTick > 0) copiedLabel else copyLabel; role = Role.Button },
-                Alignment.Center,
-            ) {
-                if (copiedTick > 0) LucideIcon(Lucide.Check, 16.dp, Sm.Muted, strokeWidth = 2f)
-                else LucideIcon(Lucide.Copy, 16.dp, Sm.Muted, strokeWidth = 1.9f)
-            }
-            if (more != null) AnswerMoreButton(more)
-        }
+                    if (more != null) AnswerMoreButton(more)
+                }
+            },
+            trailing = if (citations.isNotEmpty()) {
+                {
+                    CitationSourcesButton(
+                        citations = citations,
+                        onClick = { sourcesOpen = true },
+                    )
+                }
+            } else {
+                null
+            },
+        )
         if (more != null) AnswerMoreRowError(more)
         else if (failed) {
             Text(
                 stringResource(R.string.answer_copy_failed),
                 style = ActionErrorText,
-                modifier = Modifier.padding(start = 8.dp, top = 2.4.dp),
+                modifier = Modifier.padding(top = 2.4.dp),
             )
+        }
+    }
+    if (sourcesOpen && citations.isNotEmpty()) {
+        CitationSourcesSheet(
+            citations = citations,
+            onDismiss = { sourcesOpen = false },
+        )
+    }
+}
+
+/**
+ * 回答アクション行のレイアウト：先頭側（バージョン切替・コピー・その他）を本文左端に合わせて 10.4dp 張り出させつつ、
+ * 末尾側（出典ボタン）を同じ行の末尾端へ配置する。極端な大文字・狭幅で同一行に収まらないときだけ末尾側を次行へ折り返す。
+ */
+@Composable
+private fun AnswerActionsBar(
+    leading: @Composable () -> Unit,
+    trailing: (@Composable () -> Unit)?,
+) {
+    Layout(
+        modifier = Modifier.fillMaxWidth(),
+        content = {
+            leading()
+            trailing?.invoke()
+        },
+    ) { measurables, constraints ->
+        val maxWidth = constraints.maxWidth
+        val overhangPx = 10.4.dp.roundToPx()
+        val minGapPx = 8.dp.roundToPx()
+        val rowGapPx = 4.dp.roundToPx()
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val left = measurables[0].measure(loose)
+        val right = measurables.getOrNull(1)?.measure(loose)
+        if (right == null) {
+            layout(maxWidth, left.height) {
+                left.placeRelative(-overhangPx, 0)
+            }
+        } else {
+            val leftVisualEnd = (left.width - overhangPx).coerceAtLeast(0)
+            if (leftVisualEnd + minGapPx + right.width <= maxWidth) {
+                val height = maxOf(left.height, right.height)
+                layout(maxWidth, height) {
+                    left.placeRelative(-overhangPx, (height - left.height) / 2)
+                    right.placeRelative(maxWidth - right.width, (height - right.height) / 2)
+                }
+            } else {
+                val height = left.height + rowGapPx + right.height
+                layout(maxWidth, height) {
+                    left.placeRelative(-overhangPx, 0)
+                    right.placeRelative((maxWidth - right.width).coerceAtLeast(0), left.height + rowGapPx)
+                }
+            }
         }
     }
 }

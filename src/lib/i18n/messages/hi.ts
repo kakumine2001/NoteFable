@@ -10,6 +10,7 @@ export const hi: Record<string, string> = {
   "1 reference page": "1 संदर्भ पेज",
   "1 result.": "1 परिणाम।",
   "1 search": "1 खोज",
+  "Sources": "स्रोत",
   "1 source": "1 स्रोत",
   "3.2 {term} SCATTERING AND THE COLOUR OF…": "3.2 {term} प्रकीर्णन और रंग…",
   "6-digit code": "6 अंकों का कोड",

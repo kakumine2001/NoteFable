@@ -11,7 +11,10 @@ import coil3.request.ImageResult
 import coil3.request.SuccessResult
 import com.kakumine.notefable.data.ImageCaches
 import okhttp3.Call
+import okhttp3.CookieJar
+import okhttp3.OkHttpClient
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 /**
  * App 的 Coil 图片加载器（`NoteFableApp.newImageLoader`）。
@@ -40,6 +43,25 @@ internal fun newNoteFableImageLoader(
         .diskCache(null)
         .build()
 }
+
+/** 外部ファビコン専用の Cookie なし OkHttp クライアント（NoteFable の Cookie や認証情報を一切送受信しない）。 */
+internal fun newFaviconOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
+    .cookieJar(CookieJar.NO_COOKIES)
+    .connectTimeout(10, TimeUnit.SECONDS)
+    .readTimeout(10, TimeUnit.SECONDS)
+    .callTimeout(15, TimeUnit.SECONDS)
+    .build()
+
+/** 外部ファビコン専用の Coil ImageLoader（Cookie なし・ディスクキャッシュなし）。 */
+internal fun newFaviconImageLoader(
+    context: PlatformContext,
+    callFactory: () -> Call.Factory = ::newFaviconOkHttpClient,
+): ImageLoader = ImageLoader.Builder(context)
+    .components {
+        add(OkHttpNetworkFetcherFactory(callFactory = callFactory))
+    }
+    .diskCache(null)
+    .build()
 
 /**
  * 让 Coil 的内存缓存按身份分开：每张图片的缓存键里加上 [ImageCaches.memoryScope]。

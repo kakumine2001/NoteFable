@@ -13,6 +13,7 @@ const WORKSPACE_STYLESHEETS = [
   "app/globals.css",
   "app/motion.css",
   "components/answer-actions.css",
+  "components/answer-sources.css",
   "components/chat-project-settings.css",
   "components/note-assistant.css",
   "components/note-trash-history.css",

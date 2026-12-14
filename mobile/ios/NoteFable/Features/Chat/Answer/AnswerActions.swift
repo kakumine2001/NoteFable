@@ -22,9 +22,12 @@ struct AnswerActions: View {
     let message: UiMessage
     /// 回答所在的对话；没有时不显示"…"（网页要求有 sessionId）。
     let sessionId: String?
+    /// 末尾联网搜索出典（Option A：紧贴同一操作行行尾显示单枚紧凑出典按钮）。
+    var citations: [WebCitation] = []
 
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
+    @Environment(\.openAnswerSources) private var openSources
     /// 每次复制加一，2 秒后归零；连续点时重新计时。
     @State private var copiedTick = 0
     @State private var downloading = false
@@ -39,25 +42,27 @@ struct AnswerActions: View {
     var body: some View {
         let copied = copiedTick > 0
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 2) {
-                if let versions = message.versions {
-                    AnswerVersionNav(versions: versions)
-                }
-                NFIconButton(
-                    copied ? Lucide.check : Lucide.copy,
-                    // 网页复制后有一段读屏才读的"Copied"：复制成功的 2 秒内把按钮的说明换成它。
-                    label: copied ? L("answer_copied") : L("copy"),
-                    size: 36, iconSize: 16, strokeWidth: copied ? 2 : 1.9
-                ) {
-                    menuError = nil
-                    UIPasteboard.general.string = message.content
-                    Haptics.light()
-                    copiedTick += 1
-                }
-                if let sessionId {
-                    NFIconMenu(Lucide.ellipsis, label: L("answer_more_options"), size: 36, iconSize: 18, strokeWidth: 1.9) {
-                        menu(sessionId: sessionId)
+            if citations.isEmpty {
+                leadingControls(copied: copied)
+            } else {
+                // 常规及大字号下与复制、“…”同行靠行尾；极窄窗口配无障碍超大字号放不下时自动折行防截断。
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 2) {
+                        leadingControls(copied: copied)
+                        Spacer(minLength: 8)
+                        sourcesButton
+                            .fixedSize(horizontal: true, vertical: false)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        leadingControls(copied: copied)
+                        HStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            sourcesButton
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             // 操作的错误（例如保存文件失败）：左 8、上 2.4、13 / 1.4、#933b34。
@@ -98,6 +103,38 @@ struct AnswerActions: View {
                 if (failure as? CocoaError)?.code == .userCancelled { return }
                 menuError = .download
             }
+        }
+    }
+
+    // MARK: 行首与行尾按钮
+
+    private func leadingControls(copied: Bool) -> some View {
+        HStack(spacing: 2) {
+            if let versions = message.versions {
+                AnswerVersionNav(versions: versions)
+            }
+            NFIconButton(
+                copied ? Lucide.check : Lucide.copy,
+                // 网页复制后有一段读屏才读的"Copied"：复制成功的 2 秒内把按钮的说明换成它。
+                label: copied ? L("answer_copied") : L("copy"),
+                size: 36, iconSize: 16, strokeWidth: copied ? 2 : 1.9
+            ) {
+                menuError = nil
+                UIPasteboard.general.string = message.content
+                Haptics.light()
+                copiedTick += 1
+            }
+            if let sessionId {
+                NFIconMenu(Lucide.ellipsis, label: L("answer_more_options"), size: 36, iconSize: 18, strokeWidth: 1.9) {
+                    menu(sessionId: sessionId)
+                }
+            }
+        }
+    }
+
+    private var sourcesButton: some View {
+        AnswerSourcesButton(citations: citations) {
+            openSources?(citations)
         }
     }
 

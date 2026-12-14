@@ -17,6 +17,7 @@ export const ja: Record<string, string> = {
   "1 reference page": "参考ページ1件",
   "1 result.": "1件見つかりました。",
   "1 search": "検索1回",
+  "Sources": "出典",
   "1 source": "参照元1件",
   "AI chat, notes, slides and whiteboards": "AIチャット、ノート、スライド、ホワイトボード",
   "Account": "アカウント",

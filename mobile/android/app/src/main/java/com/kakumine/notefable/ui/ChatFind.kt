@@ -18,9 +18,11 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import com.kakumine.notefable.data.ActivityStep
+import com.kakumine.notefable.data.ChatCitations
 import com.kakumine.notefable.data.ChatQuote
 import com.kakumine.notefable.data.MathMarkdown
 import com.kakumine.notefable.data.SearchFold
+import com.kakumine.notefable.data.SplitAnswerCitations
 import com.kakumine.notefable.data.SystemTextTranslator
 import com.mikepenz.markdown.annotator.AnnotatorSettings
 import com.mikepenz.markdown.annotator.DefaultAnnotatorSettings
@@ -232,11 +234,20 @@ internal data class ChatFindHighlight(val needle: String, val current: ChatFindM
     }
 }
 
-/** 回答正文实际画出来的 Markdown（AssistantTurn）：额度用完的提示只翻译，失败说明按界面语言换掉。 */
-internal fun UiMessage.displayedAnswer(systemText: SystemTextTranslator): String {
-    if (usageLimit) return systemText.t(content)
+/** 回答正文实际画出来的 Markdown（AssistantTurn）：额度用完的提示只翻译，失败说明按界面语言换掉，末尾 Web 出典はボタン側へ分離。 */
+internal fun UiMessage.displayedAnswer(systemText: SystemTextTranslator): String =
+    displayedAnswerWithCitations(systemText).body
+
+/** 回答正文の描画用 Markdown と、末尾の `formatWebCitations` 出典一覧（アシスタントの正常回答のみ分離）。 */
+internal fun UiMessage.displayedAnswerWithCitations(systemText: SystemTextTranslator): SplitAnswerCitations {
+    if (usageLimit) return SplitAnswerCitations(systemText.t(content), emptyList())
     val failureStep = activity.firstOrNull { it is ActivityStep.Failure } as? ActivityStep.Failure
-    return systemText.localizeFailure(content, failure ?: failureStep?.info)
+    val failureInfo = failure ?: failureStep?.info
+    val localized = systemText.localizeFailure(content, failureInfo)
+    if (role != MessageRole.Assistant || errorDetail != null || failureInfo != null) {
+        return SplitAnswerCitations(localized, emptyList())
+    }
+    return ChatCitations.split(localized)
 }
 
 /**

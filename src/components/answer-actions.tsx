@@ -20,6 +20,7 @@ import { diagramKey } from "@/lib/draw-diagram-jobs";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 export { isSavedMessageId };
 type Props = {
+  sources?: ReactNode;
   messageId: string;
   // この回答の Markdown。コピーとノート保存に使い、ダウンロードは会話全体を別途読み込む。
   content: string;
@@ -292,16 +293,17 @@ export function ReportDialog({ target, onClose }: { target: ReportTarget; onClos
   </dialog>;
 }
 
-// コピーや保存の操作行が出ない AI の出力（画像だけの回答、ノートの AI アシスタントの返事）にも、報告だけは出す。
-export function ReportAnswerButton({ messageId }: { messageId: string }) {
+// コピーや保存の操作行が出ない AI の出力（画像だけの回答、ノートの AI アシスタントの返事）にも、報告と出典を出す。
+export function ReportAnswerButton({ messageId, sources }: { messageId: string; sources?: ReactNode }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  if (!isSavedMessageId(messageId)) return null;
+  if (!isSavedMessageId(messageId)) return sources ? <div className="answer-actions">{sources}</div> : null;
   return (
     <div className="answer-actions" role="group" aria-label={t("Answer actions")}>
       <button type="button" className="answer-action" onClick={() => setOpen(true)} aria-label={t("Report answer")} title={t("Report answer")}>
         <Flag size={16} strokeWidth={1.9} />
       </button>
+      {sources}
       {open && <ReportDialog target={{ messageId }} onClose={() => setOpen(false)} />}
     </div>
   );
@@ -325,7 +327,7 @@ function TurnBranchMenuItems({ messageId, actions, onClose }: { messageId: strin
 }
 
 // 完了した回答の下はコピーと「…」だけにし、保存・ダウンロードはメニューにまとめる。
-export function AnswerActions({ messageId, content, sessionId, conversationTitle, versions, actions }: Props) {
+export function AnswerActions({ messageId, sources, content, sessionId, conversationTitle, versions, actions }: Props) {
   const t = useT();
   const key = `${sessionId}\n${messageId}`;
   const save = useSyncExternalStore(subscribe, () => saves.get(key), () => undefined);
@@ -452,6 +454,7 @@ export function AnswerActions({ messageId, content, sessionId, conversationTitle
         }}>
         <Ellipsis size={18} strokeWidth={1.9} />
       </button>
+      {sources}
       {menu && <AnswerMenu id={menuId} anchor={menu.anchor} trigger={menu.trigger} focusLast={menu.focusLast} onClose={closeMenu}>
         {/* 作り直しと分岐は、保存済みの回答にだけ出す。会話が返答中の間は押せない。 */}
         {actions && isSavedMessageId(messageId) && <TurnBranchMenuItems messageId={messageId} actions={actions} onClose={closeMenu} />}

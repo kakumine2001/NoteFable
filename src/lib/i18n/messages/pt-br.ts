@@ -10,6 +10,7 @@ export const ptBR: Record<string, string> = {
   "1 reference page": "1 página de referência",
   "1 result.": "1 resultado.",
   "1 search": "1 pesquisa",
+  "Sources": "Fontes",
   "1 source": "1 fonte",
   "3.2 {term} SCATTERING AND THE COLOUR OF…": "3.2 ESPALHAMENTO DE {term} E A COR DO…",
   "6-digit code": "Código de 6 dígitos",

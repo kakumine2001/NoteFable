@@ -370,6 +370,8 @@ OpenAI、DeepSeek、Anthropic 与 Google Gemini 均启用 provider-native Web �
 
 四家默认都使用 `auto`，由模型判断是否需要搜索。API 收到 `webSearch=force` 时：GPT 若同时发送了 Notes 工具，则使用 `{ type: "allowed_tools", mode: "required", tools: [{ type: "web_search" }] }`，确保第一轮必须执行 Web 搜索，而不是只调用 Notes 工具就算满足，没有 Notes 工具时使用 `required`（之后的轮次改为 `auto`）；Claude 使用 `{ type: "tool", name: "web_search" }`；DeepSeek 的 `deepseek_web_search` 与 Gemini 的 `google_search` 均不支持在 `tool_choice` 中强制指定，因此 `auto` 与 `force` 均发送 `tool_choice: "auto"`。收到 `off` 时不发送搜索工具。搜索产生的 URL 注释会转换为回答末尾可点击的来源链接，并与回答一起保存。
 
+**回答末尾的来源**：存储和流式传输仍用 `formatWebCitations` 追加的 Markdown。三端只在展示助手回答时识别末尾符合格式的 `Sources:` 链接列表，历史回答也适用。正文链接、搜索过程、复制、保存与导出保留原有内容。操作栏末端的来源按钮按不同网址计数，最多叠放三个不同站点图标；点开可查看并访问全部出处，同域不同页面各占一项。没有真实标题时保留域名。Web 桌面悬停或点按入口就地浮出来源，移开、点外侧或按 Esc 收起；手机使用可下滑关闭的底部面板，返回键只关闭当前面板。图标通过 Google 的网站图标服务按主机名加载，不附带文章路径、查询参数或聊天正文，无法加载时用本地占位图标。
+
 DeepSeek 正文通过跨 chunk 的工具记法检查（`src/lib/tool-markup-guard.ts`）：DSML 标记出现在任何位置都停止；`<tool_result>` / `</tool_result>` 只在代码围栏之外、位于行首时才停止（回答里讲 XML 的代码块不受影响）。这项检查同时在工具循环内、每段正文（含轮次间插入的空行）入队前同步运行，因此只要该轮正文出现工具记法便会立刻按失败结束，不会执行同一轮的任何工具（包括保存或自动应用提案）；工具循环对所有模型也都会在执行工具前直接拒绝无法应答的 `custom_tool_call`。围栏按开头的字符和个数判定（与 `answer-image-guard.ts` 相同）：同种字符、个数不少于开头、后面只有空白的行才结束围栏；`` ```js``` x `` 这种信息串里带反引号的行不算开头。停止时返回 “The AI returned an invalid tool response. Please retry or switch to another model.”（`chat.answer` 记为 `failed:tool_markup`），不能把异常片段保存成正常回答。`response.incomplete`、空回答和没有 `response.completed` 的断流也会明确报错。过去已保存的异常助手回答保留在数据库中，但不会再次加入模型输入。
 
 ## 读取用户发来的公开网页

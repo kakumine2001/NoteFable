@@ -209,6 +209,7 @@
 "ai_gen_options" = "Opções";
 
 /* strings_answers.xml */
+"chat_sources" = "Fontes";
 "activity_thinking" = "Pensando";
 "activity_using_project" = "Usando o projeto “%1$s”";
 "activity_searching_web" = "Pesquisando na web";

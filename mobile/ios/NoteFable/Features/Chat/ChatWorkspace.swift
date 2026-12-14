@@ -22,6 +22,8 @@ struct ChatWorkspace: View {
     @Environment(AppRouter.self) private var router
 
     @State private var modelSheetOpen = false
+    @State private var sourcesSheetOpen = false
+    @State private var sourcesSheetItems: [WebCitation] = []
     @State private var pagesOpen = false
     @State private var pickerSource: ChatAttachmentPickerSource? = nil
     @State private var recentPhotosOpen = false
@@ -141,6 +143,13 @@ struct ChatWorkspace: View {
                 }
         }
         .background(Sm.background)
+        .environment(\.openAnswerSources, OpenAnswerSourcesAction { citations in
+            guard !citations.isEmpty else { return }
+            hideKeyboard()
+            recentPhotosOpen = false
+            sourcesSheetItems = citations
+            sourcesSheetOpen = true
+        })
         .onChange(of: hubFocusTick, initial: true) { _, newTick in
             if newTick > 0, newTick != lastConsumedHubFocusTick {
                 lastConsumedHubFocusTick = newTick
@@ -149,10 +158,12 @@ struct ChatWorkspace: View {
         }
         .onChange(of: app.identityGeneration) { _, _ in
             recentPhotosOpen = false
+            sourcesSheetOpen = false
             router.chatFind.close()
         }
         .onChange(of: state.activeSessionId) { _, _ in
             recentPhotosOpen = false
+            sourcesSheetOpen = false
             router.chatFind.close()
         }
         // 离开聊天标签、进了项目页、聊天在读取或变空：查找没有对象了，关掉（换回来不会自己再打开）。
@@ -194,14 +205,23 @@ struct ChatWorkspace: View {
         ) {
             ChatModelSheet()
         }
+        .nfSheet(
+            isPresented: $sourcesSheetOpen,
+            detents: .mediumAndLarge,
+            showsDragIndicator: true,
+            contentInsets: EdgeInsets()
+        ) {
+            AnswerSourcesSheet(citations: sourcesSheetItems)
+        }
         .attachPagesDialog(isPresented: $pagesOpen)
         .createPageDialog()
         .chatAttachmentPicker(source: $pickerSource)
         .onChange(of: ScreenshotHooks.dismissTick) { _, _ in
             modelSheetOpen = false
+            sourcesSheetOpen = false
             recentPhotosOpen = false
         }
-        .task(id: "\(ScreenshotHooks.sceneTick)-\(!state.messages.isEmpty)-\(!state.models.isEmpty)") {
+        .task(id: "\(ScreenshotHooks.sceneTick)-\(state.activeSessionId ?? "")-\(state.messages.count)-\(state.messagesLoading)-\(!state.models.isEmpty)") {
             guard ScreenshotHooks.isActive, !state.messages.isEmpty, !state.models.isEmpty else { return }
             if ScreenshotHooks.consume(.modelSheet) {
                 modelSheetOpen = true
@@ -210,6 +230,13 @@ struct ChatWorkspace: View {
                 await recentPhotosLoader.load()
                 recentPhotosOpen = true
                 ScreenshotHooks.markReady(.chatQuickPhotos)
+            } else if ScreenshotHooks.scene == .chatSourcesSheet, !state.messagesLoading {
+                let citations = latestCitations(in: state.messages)
+                if !citations.isEmpty, ScreenshotHooks.consume(.chatSourcesSheet) {
+                    sourcesSheetItems = citations
+                    sourcesSheetOpen = true
+                    ScreenshotHooks.markReady(.chatSourcesSheet)
+                }
             }
         }
     }
@@ -310,6 +337,14 @@ struct ChatWorkspace: View {
         let loaded = (try? await app.api.recentNotes()) ?? []
         if Task.isCancelled { return }
         if recentNotes != loaded { recentNotes = loaded }
+    }
+
+    private func latestCitations(in messages: [UiMessage]) -> [WebCitation] {
+        for message in messages.reversed() {
+            let citations = message.displayedAnswerParts(app.systemText).citations
+            if !citations.isEmpty { return citations }
+        }
+        return []
     }
 
     private func hideKeyboard() {

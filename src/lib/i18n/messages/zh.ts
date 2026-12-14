@@ -84,6 +84,7 @@ export const zh: Record<string, string> = {
   "1 reference page": "1 个参考页面",
   "1 result.": "1 条结果。",
   "1 search": "搜索了 1 次",
+  "Sources": "来源",
   "1 source": "1 个来源",
   "AI chat, notes, slides and whiteboards": "AI 聊天、笔记、幻灯片和白板",
   "Account": "账号",

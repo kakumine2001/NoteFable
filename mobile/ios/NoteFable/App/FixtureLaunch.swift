@@ -320,7 +320,7 @@ final class FixtureLaunch {
             ToastCenter.shared.hide()
         }
         let overlayScenes: Set<ScreenshotScene> = [
-            .modelSheet, .chatQuickPhotos, .emojiPicker, .toast, .settingsPage, .storeModels, .projectKnowledge, .editorInsert, .editorTurnInto,
+            .modelSheet, .chatSourcesSheet, .chatQuickPhotos, .emojiPicker, .toast, .settingsPage, .storeModels, .projectKnowledge, .editorInsert, .editorTurnInto,
         ]
         if overlayScenes.contains(previous) {
             ScreenshotHooks.dismissOverlays()
@@ -443,6 +443,17 @@ final class FixtureLaunch {
             )
             try? await Task.sleep(for: .milliseconds(600))
             return router.viewingImage != nil
+
+        case .chatSources:
+            return await openChat(FixtureCatalog.IDs.sourcesSession, app: app, router: router, deadline: deadline)
+
+        case .chatSourcesSheet:
+            guard await openChat(FixtureCatalog.IDs.sourcesSession, app: app, router: router, deadline: deadline) else {
+                return false
+            }
+            return await awaitHook(.chatSourcesSheet, deadline: deadline) {
+                chatShown(FixtureCatalog.IDs.sourcesSession, app: app, router: router)
+            }
 
         case .chatStreaming:
             router.selectTab(.chat)

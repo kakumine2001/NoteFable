@@ -9,6 +9,10 @@ enum ScreenshotScene: String, CaseIterable, Sendable {
     case chat
     case chatImage = "chat-image"
     case chatImageViewer = "chat-image-viewer"
+    /// 联网搜索出典（收起态）：操作行行尾显示最多 3 个不同站点重叠圆标 + 本地化出典 + 条数 + 尖括号。
+    case chatSources = "chat-sources"
+    /// 联网搜索出典（展开态）：原生 `.nfSheet` 列出全部去重后的标题、站点主机名与图标。
+    case chatSourcesSheet = "chat-sources-sheet"
     case chatStreaming = "chat-streaming"
     case chatComposer = "chat-composer"
     case chatRejected = "chat-rejected"

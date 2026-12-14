@@ -10,6 +10,7 @@ export const th: Record<string, string> = {
   "1 reference page": "หน้าอ้างอิง 1 รายการ",
   "1 result.": "ผลลัพธ์ 1 รายการ",
   "1 search": "ค้นหา 1 ครั้ง",
+  "Sources": "แหล่งที่มา",
   "1 source": "แหล่งข้อมูล 1 รายการ",
   "3.2 {term} SCATTERING AND THE COLOUR OF…": "3.2 การกระเจิงแบบ {term} และสีของ…",
   "6-digit code": "รหัส 6 หลัก",

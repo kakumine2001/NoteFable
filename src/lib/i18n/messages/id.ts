@@ -10,6 +10,7 @@ export const id: Record<string, string> = {
   "1 reference page": "1 halaman referensi",
   "1 result.": "1 hasil.",
   "1 search": "1 pencarian",
+  "Sources": "Sumber",
   "1 source": "1 sumber",
   "3.2 {term} SCATTERING AND THE COLOUR OF…": "3.2 HAMBURAN {term} DAN WARNA…",
   "6-digit code": "Kode 6 digit",
