@@ -39,7 +39,7 @@ data class SplitAnswerCitations(
  * `\n\nSources:\n- [title](<url>)...` だけを解析し、通常の Markdown・コピー・エクスポート・生本文は壊さない。
  */
 object ChatCitations {
-    const val FAVICON_ENDPOINT = "https://www.google.com/s2/favicons?sz=64&domain="
+    const val FAVICON_ENDPOINT = "https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&size=64&url=https://"
 
     private const val TRAILING_MARKER = "\n\nSources:\n"
     private const val CRLF_MARKER = "\r\n\r\nSources:\r\n"

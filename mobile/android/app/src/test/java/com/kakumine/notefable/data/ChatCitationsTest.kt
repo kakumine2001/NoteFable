@@ -17,6 +17,12 @@ import org.junit.Test
 
 class ChatCitationsTest {
     @Test
+    fun sourceIconMatchesWebWithoutArticlePathOrQuery() {
+        val result = ChatCitations.split("Answer\n\nSources:\n- [YOUTRUST](<https://youtrust.jp/articles/1?q=test#post>)")
+        assertEquals("https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&size=64&url=https://youtrust.jp", result.citations.single().faviconUrl)
+    }
+
+    @Test
     fun fencedListItems() {
         val footer = "\n\nSources:\n- [Docs](<https://developer.mozilla.org/>)"
         for (body in listOf("- ```js\n  f()\n  ```\n\nConclusion", "10. ~~~js\n    f()\n    ~~~", "* ```js\n  f()\n\nConclusion")) {
@@ -51,7 +57,7 @@ class ChatCitationsTest {
         assertEquals("https://www.qiita.com/", split.citations[0].url)
         assertEquals("qiita.com", split.citations[0].host)
         assertEquals("qiita.com", split.citations[0].faviconDomain)
-        assertEquals("https://www.google.com/s2/favicons?sz=64&domain=qiita.com", split.citations[0].faviconUrl)
+        assertEquals(ChatCitations.FAVICON_ENDPOINT + "qiita.com", split.citations[0].faviconUrl)
 
         assertEquals("Docs Guide", split.citations[1].title)
         assertEquals("https://example.com/a_(b)?x=%3C1%3E", split.citations[1].url)
@@ -107,7 +113,7 @@ class ChatCitationsTest {
         assertEquals("qiita.com", split.citations[0].host)
         assertEquals("qiita.com", split.citations[0].faviconDomain)
         assertEquals("https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQ1", split.citations[0].url)
-        assertEquals("https://www.google.com/s2/favicons?sz=64&domain=qiita.com", split.citations[0].faviconUrl)
+        assertEquals(ChatCitations.FAVICON_ENDPOINT + "qiita.com", split.citations[0].faviconUrl)
 
         assertEquals("marui-unite.co.jp", split.citations[1].host)
         assertEquals("marui-unite.co.jp", split.citations[1].faviconDomain)
@@ -232,7 +238,7 @@ class ChatCitationsTest {
         server.start()
         try {
             val client = newFaviconOkHttpClient()
-            val url = server.url("/s2/favicons?sz=64&domain=qiita.com")
+            val url = server.url("/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&size=64&url=https://qiita.com")
             client.newCall(Request.Builder().url(url).build()).execute().use { assertEquals(200, it.code) }
             client.newCall(Request.Builder().url(url).build()).execute().use { assertEquals(200, it.code) }
 
