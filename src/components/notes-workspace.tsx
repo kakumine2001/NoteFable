@@ -25,6 +25,7 @@ import { WorkspaceSwitch, type WorkspaceView } from "@/components/workspace-nav"
 import type { ChatProjectSummary } from "@/types/chat";
 import { applyCanvasEditorChange, type useNotePages } from "@/lib/use-note-pages";
 import type { NoteQueueHandle } from "@/lib/note-save-queue";
+import { sameJson } from "@/lib/same-json";
 import { editQueueField, useNoteQueueLocked, useNoteQueueSelector, useNoteQueueSnapshot } from "@/lib/use-note-queue";
 import { useI18n, useT } from "@/components/i18n-provider";
 import { localizeSystemText } from "@/lib/i18n/translate";
@@ -80,19 +81,6 @@ function NotePresentationBridge({
 function EditorLoading() {
   const t = useT();
   return <p className="notes-loading">{t("Loading editor…")}</p>;
-}
-
-// ブロックの JSON が内容として同じか（キーの順序と undefined の項目は無視する。DB の JSONB はキーの順序が変わる）。
-export function sameJson(a: unknown, b: unknown): boolean {
-  // 配列の中の undefined は JSON では null になる（表の未設定の列幅など）ので、同じとみなす。
-  if (a === b || (a == null && b == null)) return true;
-  if (typeof a !== "object" || typeof b !== "object" || !a || !b || Array.isArray(a) !== Array.isArray(b)) return false;
-  // 配列は位置ごとに比べる（下のキーの比較は undefined の要素を飛ばすので、[undefined] と [null] が違って見える）。
-  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((entry, index) => sameJson(entry, b[index]));
-  const left = a as Record<string, unknown>;
-  const right = b as Record<string, unknown>;
-  const keys = Object.keys(left).filter((key) => left[key] !== undefined);
-  return keys.length === Object.keys(right).filter((key) => right[key] !== undefined).length && keys.every((key) => sameJson(left[key], right[key]));
 }
 
 // エディターから届いたブロックが、いま保存キューが持つ内容と変わらないか。空のノート（[]）は、エディターが空の段落を 1 つ足して返すので、それも同じとみなす。
@@ -157,6 +145,15 @@ export function SubscribedNotePageHeader({
   const icon = useNoteQueueSelector(queue, (s) => s.content.icon);
   const cover = useNoteQueueSelector(queue, (s) => s.content.cover);
   const coverPosition = useNoteQueueSelector(queue, (s) => s.content.coverPosition);
+  // 題名の高さを中身に合わせる（開いたとき・題名が変わったとき）。題名を購読するこの部品で行い、題名の入力で親の NotesWorkspace
+  // （エディター列全体）を描き直さない。ページの切り替え・読み込みの後は key でこの部品ごと作り直されるので、開いたときにも合わせる。
+  // 子の layout effect は親より先に走るので、空のページで題名へフォーカスする NotesWorkspace の effect より前に高さが決まる（以前と同じ順）。
+  useLayoutEffect(() => {
+    const element = titleRef.current;
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${element.scrollHeight}px`;
+  }, [title, titleRef]);
 
   return (
     <NotePageHeader
@@ -332,10 +329,10 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
   const lockedOverride = activeSummary ? settings.locked : undefined;
   // ページの種類。一覧の 1 件（/note-embed では開いたページの 1 件だけ）か、読み込んだページの行が持つ。
   const activeKind = activeSummary?.kind ? pageKindOf(activeSummary) : (active?.kind ?? "note");
-  // 題名の高さ合わせと、空のページを開いたときの題名へのフォーカス（下の 2 つの useLayoutEffect）が使う。本文の入力では変わらない。
+  // 空のページを開いたときの題名へのフォーカス（下の useLayoutEffect）が使う。本文・題名の入力では、空のページでなくなる 1 回しか変わらない。
   // 題名の入力欄はノートにしかない（ホワイトボード・スライドでは effect が何もしない）ので、そこでは購読しない。
+  // 題名の高さ合わせは、題名を購読する SubscribedNotePageHeader が行う。
   const headerQueue = isCanvasKind(activeKind) ? undefined : active;
-  const activeTitle = useNoteQueueSelector(headerQueue, (s) => s.content.title);
   const emptyPage = useNoteQueueSelector(headerQueue, (s) => s.content.title === "Untitled" && !s.content.blocks.length) ?? false;
   // ホワイトボード・スライドのエディター（種類の表でエディターがあり、画面に登録があるときだけ）。
   // 本体を持たないキュー（本体なしの応答から作られたもの）には作らない（空の本体で編集を始めさせない）。
@@ -349,11 +346,6 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
   const pageClass = active && activeId && !listMode
     ? `${settings.fullWidth ? " is-full-width" : ""}${settings.smallText ? " is-small-text" : ""}${settings.font !== "default" ? ` notes-font-${settings.font}` : ""}${settings.locked ? " is-locked" : ""}${split ? " is-split" : ""}`
     : "";
-  useLayoutEffect(() => {
-    if (!titleRef.current) return;
-    titleRef.current.style.height = "auto";
-    titleRef.current.style.height = `${titleRef.current.scrollHeight}px`;
-  }, [activeTitle, activeId, loading]);
   useLayoutEffect(() => {
     if (!loading && emptyPage && !settings.locked && !document.activeElement?.closest(".sidebar-inline-rename")) {
       titleRef.current?.focus();

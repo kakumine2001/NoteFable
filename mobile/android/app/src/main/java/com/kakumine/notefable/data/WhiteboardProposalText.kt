@@ -30,7 +30,7 @@ object WhiteboardProposalText {
     )
 
     // 网页 JS 的 \s 和 trim() 认的空白（Java 的 \s 只认 ASCII）。
-    private val jsSpaces = Regex("""[\t\n\x0B\f\r    -     　﻿]+""")
+    private val jsSpaces = Regex("""[\t\n\x0B\f\r \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]+""")
 
     private val frameMembers = Regex(""" \(([0-9]+) elements?\)""")
     private val sizeSegment = Regex("""size: (small|medium|large|xl)""")

@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowUpRight, Check, Copy, Download, Ellipsis, FilePlus2, Flag, GitBranch, LoaderCircle, RefreshCw, RotateCw, Workflow } from "lucide-react";
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import "@/components/answer-actions.css";
 import type { AnswerSource, ConversationMessage } from "@/lib/answer-export";
@@ -12,7 +12,7 @@ import { watchMenuDismiss } from "@/lib/menu-dismiss";
 import { menuPosition } from "@/lib/menu-position";
 import { useT } from "@/components/i18n-provider";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
-import { TurnBusyContext, VersionNav, type TurnActions } from "@/components/turn-actions";
+import { VersionNav, useTurnBusy, type TurnActions } from "@/components/turn-actions";
 import type { MessageVersions } from "@/lib/chat-branches";
 import { isSavedMessageId } from "@/lib/chat-message-sync";
 import { useDiagramJob } from "@/components/draw-diagram-dialog";
@@ -27,7 +27,7 @@ type Props = {
   conversationTitle: string;
   // 再生成でできた別の版。あれば「‹ 2/3 ›」を出す。
   versions?: MessageVersions;
-  // 再生成・分岐・版の切り替え。会話が返答中（TurnBusyContext）の間は押せない。
+  // 再生成・分岐・版の切り替え。会話が返答中（useTurnBusy）の間は押せない。
   actions?: TurnActions;
 };
 
@@ -307,10 +307,26 @@ export function ReportAnswerButton({ messageId }: { messageId: string }) {
   );
 }
 
+// メニューの「再生成」「新しいチャットで分岐」。会話が返答中の間は押せない。
+// 返答中かどうかはメニューを開いている間だけここで読む（返答の開始・終了で、全部の回答の操作の行を描き直さない）。
+function TurnBranchMenuItems({ messageId, actions, onClose }: { messageId: string; actions: TurnActions; onClose: () => void }) {
+  const t = useT();
+  const busy = useTurnBusy();
+  return <>
+    <button type="button" role="menuitem" className="chat-menu-item" aria-disabled={busy}
+      onClick={() => { if (busy) return; onClose(); actions.regenerate(messageId); }}>
+      <RefreshCw size={16} aria-hidden="true" />{t("Regenerate")}
+    </button>
+    <button type="button" role="menuitem" className="chat-menu-item" aria-disabled={busy}
+      onClick={() => { if (busy) return; onClose(); actions.branch(messageId); }}>
+      <GitBranch size={16} aria-hidden="true" />{t("Branch in new chat")}
+    </button>
+  </>;
+}
+
 // 完了した回答の下はコピーと「…」だけにし、保存・ダウンロードはメニューにまとめる。
 export function AnswerActions({ messageId, content, sessionId, conversationTitle, versions, actions }: Props) {
   const t = useT();
-  const busy = useContext(TurnBusyContext);
   const key = `${sessionId}\n${messageId}`;
   const save = useSyncExternalStore(subscribe, () => saves.get(key), () => undefined);
   // 「画成図」の要求（保存済みの回答で、メインのチャットのときだけ）。作成中はメニューの項目にも出す。
@@ -438,16 +454,7 @@ export function AnswerActions({ messageId, content, sessionId, conversationTitle
       </button>
       {menu && <AnswerMenu id={menuId} anchor={menu.anchor} trigger={menu.trigger} focusLast={menu.focusLast} onClose={closeMenu}>
         {/* 作り直しと分岐は、保存済みの回答にだけ出す。会話が返答中の間は押せない。 */}
-        {actions && isSavedMessageId(messageId) && <>
-          <button type="button" role="menuitem" className="chat-menu-item" aria-disabled={busy}
-            onClick={() => { if (busy) return; closeMenu(); actions.regenerate(messageId); }}>
-            <RefreshCw size={16} aria-hidden="true" />{t("Regenerate")}
-          </button>
-          <button type="button" role="menuitem" className="chat-menu-item" aria-disabled={busy}
-            onClick={() => { if (busy) return; closeMenu(); actions.branch(messageId); }}>
-            <GitBranch size={16} aria-hidden="true" />{t("Branch in new chat")}
-          </button>
-        </>}
+        {actions && isSavedMessageId(messageId) && <TurnBranchMenuItems messageId={messageId} actions={actions} onClose={closeMenu} />}
         {/* 保存中もメニューを保ち、同じ項目で進捗と成功を表示する。
             変換のコードをダウンロードできずに失敗したときは、やり直しても読めないので同じ位置に「ページを再読み込み」を出す。 */}
         {!save && error?.action === "save" && chunkFailed ? <button type="button" role="menuitem" className="chat-menu-item" onClick={reloadPage}>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createTranslator, fmt, localizeSystemText, SYSTEM_TEXT_TEMPLATES } from "./translate";
+import { LOCALES } from "./locale";
+import { createTranslator, fmt, localizeSystemText, NETWORK_FAILURE_MESSAGE, SYSTEM_TEXT_TEMPLATES } from "./translate";
 import { messagesFor } from "./messages";
 
 describe("translation interpolation", () => {
@@ -24,6 +25,39 @@ describe("translation interpolation", () => {
     expect(localizeSystemText(fmt("Request failed: {detail}", { detail: fmt("Unsupported file type: {name}", { name: "a.txt" }) }), t)).toBe("请求失败：不支持的文件类型：a.txt");
     expect(localizeSystemText("Something else", t)).toBe("Something else");
     expect(localizeSystemText("Request failed:", t)).toBe("Request failed:");
+  });
+
+  it("shows raw browser network failures as the localized connection hint, and leaves server errors alone", () => {
+    const t = createTranslator({
+      "Request failed: {detail}": "リクエストに失敗しました：{detail}",
+      "Check your connection and try again.": "接続を確認して、もう一度お試しください。",
+    });
+    for (const raw of ["Failed to fetch", "network error", "NetworkError when attempting to fetch resource.", "Load failed", "The network connection was lost."]) {
+      expect(t(raw)).toBe("接続を確認して、もう一度お試しください。");
+      expect(localizeSystemText(raw, t)).toBe("接続を確認して、もう一度お試しください。");
+    }
+    expect(localizeSystemText(fmt("Request failed: {detail}", { detail: "Failed to fetch" }), t)).toBe("リクエストに失敗しました：接続を確認して、もう一度お試しください。");
+    expect(createTranslator({})("Failed to fetch")).toBe("Check your connection and try again.");
+    // サーバーの具体的なエラー・利用者の値（差し込む値は訳さない）はそのまま。
+    expect(localizeSystemText("Project names can have at most 80 characters.", t)).toBe("Project names can have at most 80 characters.");
+    expect(t("Failed to fetch the page list")).toBe("Failed to fetch the page list");
+    expect(t("Read “{title}”", { title: "Failed to fetch" })).toBe("Read “Failed to fetch”");
+
+    // 17 言語すべてで raw ネットワーク失敗がローカライズされ、英語の "Failed to fetch" のまま出ない。
+    for (const locale of LOCALES) {
+      const translate = createTranslator(messagesFor(locale));
+      const hint = translate("Failed to fetch");
+      expect(hint).not.toBe("");
+      expect(hint).not.toMatch(/Failed to fetch/i);
+      if (locale === "en") {
+        expect(hint).toBe(NETWORK_FAILURE_MESSAGE);
+      } else {
+        expect(hint).not.toBe(NETWORK_FAILURE_MESSAGE);
+      }
+      const wrapped = localizeSystemText(fmt("Request failed: {detail}", { detail: "Failed to fetch" }), translate);
+      expect(wrapped).toContain(hint);
+      expect(wrapped).not.toMatch(/Failed to fetch/i);
+    }
   });
 
   it("falls back to the source without using Object prototype properties", () => {
