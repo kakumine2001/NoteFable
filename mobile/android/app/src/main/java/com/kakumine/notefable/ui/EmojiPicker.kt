@@ -323,11 +323,9 @@ private fun IconUploadBody(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val systemText = rememberSystemText()
-    val tooLargeText = stringResource(R.string.em_upload_too_large)
-    val failedText = stringResource(R.string.em_upload_failed)
     var uploading by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    // 存错误本身，显示时再按当前界面语言取文案：请求回来前后换了语言也不会留着旧语言。
+    var error by remember { mutableStateOf<SidebarError?>(null) }
 
     val picker = rememberLauncherForActivityResult(PickPageIconImage()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -356,11 +354,11 @@ private fun IconUploadBody(
                     if (bytes == null) null else shrinkNoteIconImage(bytes, mime, name)
                 }
                 if (read == null) {
-                    error = tooLargeText
+                    error = SidebarError(detail = null, fallback = R.string.em_upload_too_large)
                     return@launch
                 }
                 if (read.bytes.size > MAX_NOTE_ICON_BYTES) {
-                    error = tooLargeText
+                    error = SidebarError(detail = null, fallback = R.string.em_upload_too_large)
                     return@launch
                 }
                 val cover = onUploadImage(read.bytes, read.fileName, read.mimeType)
@@ -372,9 +370,9 @@ private fun IconUploadBody(
                 if (e.isStorageLimit && e.used != null && e.limit != null) {
                     onStorageLimit?.invoke(StorageLimitInfo(e.tier ?: "guest", e.used, e.limit))
                 }
-                error = e.message?.takeIf { it.isNotBlank() }?.let { systemText.localize(it) } ?: failedText
+                error = SidebarError(e.message?.takeIf { it.isNotBlank() }, R.string.em_upload_failed)
             } catch (_: Throwable) {
-                error = failedText
+                error = SidebarError(detail = null, fallback = R.string.em_upload_failed)
             } finally {
                 uploading = false
             }
@@ -420,8 +418,8 @@ private fun IconUploadBody(
                 Text(stringResource(R.string.em_remove), color = Sm.Muted, fontSize = 13.sp, fontWeight = FontWeight(500))
             }
         }
-        error?.let { message ->
-            Text(message, color = Color(0xFFB91C1C), fontSize = 12.sp, lineHeight = 16.sp, textAlign = TextAlign.Center)
+        error?.let { err ->
+            Text(sidebarErrorText(err), color = Color(0xFFB91C1C), fontSize = 12.sp, lineHeight = 16.sp, textAlign = TextAlign.Center)
         }
     }
 }
