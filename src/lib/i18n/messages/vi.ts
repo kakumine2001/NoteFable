@@ -1,4 +1,11 @@
 export const vi: Record<string, string> = {
+  "Voice input": "Nhập bằng giọng nói",
+  "Finish recording": "Kết thúc ghi âm",
+  "Transcribing…": "Đang chuyển thành văn bản…",
+  "No speech detected.": "Không phát hiện giọng nói.",
+  "No microphone was found.": "Không tìm thấy micrô.",
+  "Microphone access was denied. Allow microphone access in your browser settings and try again.": "Quyền truy cập micrô đã bị từ chối. Hãy cho phép truy cập micrô trong phần cài đặt trình duyệt rồi thử lại.",
+  "Could not start recording. Please try again.": "Không thể bắt đầu ghi âm. Vui lòng thử lại.",
   "Deleting your NoteFable account does not cancel an App Store subscription. Cancel it in the App Store to avoid renewal.": "Xóa tài khoản NoteFable không hủy gói đăng ký App Store. Hãy hủy trong App Store để tránh gia hạn.",
   "Manage App Store Subscription": "Quản lý gói đăng ký App Store",
   "+{count} more": "+{count} mục khác",

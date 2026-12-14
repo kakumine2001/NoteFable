@@ -1,5 +1,13 @@
 // Server (API & shared lib) error/status translations looked up via t() on the client.
 export const thServer: Record<string, string> = {
+  "Allow third-party AI data sharing in Settings to use AI features.": "หากต้องการใช้ฟีเจอร์ AI ให้เปิดอนุญาตการแชร์ข้อมูลกับบริการ AI ของบุคคลที่สามในการตั้งค่า",
+  "Voice input is not configured.": "ยังไม่ได้ตั้งค่าการป้อนด้วยเสียง",
+  "No audio was recorded.": "ไม่มีเสียงที่บันทึกไว้",
+  "Recording is too long. Please keep it under 5 minutes.": "ไฟล์บันทึกเสียงยาวเกินไป โปรดบันทึกเสียงให้สั้นกว่า 5 นาที",
+  "Unsupported audio format.": "ไม่รองรับรูปแบบเสียงนี้",
+  "You've used today's free voice inputs. Sign in for more, or try again tomorrow.": "คุณใช้โควตาป้อนด้วยเสียงฟรีของวันนี้ครบแล้ว เข้าสู่ระบบเพื่อรับโควตาเพิ่มหรือลองใหม่พรุ่งนี้",
+  "You've used today's voice inputs. Try again tomorrow.": "คุณใช้โควตาป้อนด้วยเสียงของวันนี้ครบแล้ว โปรดลองใหม่พรุ่งนี้",
+  "Could not transcribe audio. Please try again.": "ถอดเสียงไม่ได้ โปรดลองอีกครั้ง",
   "A JSON object is required.": "จำเป็นต้องส่งข้อมูลเป็นออบเจ็กต์ JSON",
   "A page cannot be moved into its own sub-page.": "ไม่สามารถย้ายหน้าเข้าไปในหน้าย่อยของตัวเองได้",
   "A page cannot be moved into itself.": "ไม่สามารถย้ายหน้าเข้าไปในตัวมันเองได้",

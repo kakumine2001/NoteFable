@@ -4,6 +4,37 @@
 
 > 用户在输入框里发送一句话之后，数据到底经过哪里？
 
+## 语音输入（#188，第一阶段）
+
+网页聊天、项目主页和页面 AI 助手共用一个麦克风入口。支持录音的浏览器在发送键旁显示麦克风。录音时工具栏改为取消、波形、计时和确认。确认或满 5 分钟后停止收音并转写，结果替换原选区或插入光标位置，仍是可编辑的草稿，用户点发送才进入下面的聊天流程。无声只提示未检测到语音。取消、Esc、手机返回、切换会话或工作区、关闭面板或身份变化均会释放设备、取消进行中的请求并忽略迟到的结果。嵌入编辑器沿用原生 AI 同意检查，原生端麦克风授权由第二阶段接入。
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant Browser
+    participant Transcribe
+    participant UsageCounter
+    participant Gemini
+    User->>Browser: 确认录音或达到五分钟
+    Browser->>Transcribe: POST /api/transcribe（multipart audio）
+    Transcribe->>Transcribe: 同源、同意、配置、大小与文件头、身份检查
+    Transcribe->>UsageCounter: 原子预扣当日语音次数
+    alt 已超限
+        Transcribe-->>Browser: 429 voice_limit + tier
+    else 还有额度
+        Transcribe->>Gemini: 仅发送录音，不保存
+        alt 成功
+            Gemini-->>Transcribe: 转写完成（无声时无输出）
+            Transcribe-->>Browser: text，禁止缓存
+            Browser-->>User: 更新草稿或提示未检测到语音
+        else 上游失败或交付前取消
+            Transcribe->>UsageCounter: 退回本次全部计数
+        end
+    end
+```
+
+录音最大 4 MiB，服务端按文件头识别 WebM、Ogg、MP4/M4A、WAV、FLAC、MP3 或 ADTS AAC。音频只在请求内存中处理，不进入附件、消息、Blob 或日志。详见 [转写请求](provider-requests.md#语音转写) 和 [每日限额](database.md#usagecounter)。
+
 ## 普通聊天
 
 ```mermaid
@@ -144,7 +175,7 @@ POST /api/chat
 
 输入栏在聊天回答进行中把发送键换成停止键（普通聊天里调用的生图也能停止，手动图片模式仍不能停）。
 
-**停止是一个单独的请求，不是断开连接。** 回答由一次 `/api/chat` 请求在生成；Vercel 默认不把客户端断开告诉函数（`vercel.json` 没有开 `supportsCancellation`），所以光靠浏览器中止请求，服务端会照样生成完并保存整条回答。做法是：
+**停止是一个单独的请求，不是断开连接。** 回答由一次 `/api/chat` 请求在生成；Vercel 默认不把客户端断开告诉函数（`vercel.json` 仅为语音转写开启 `supportsCancellation`），所以光靠浏览器中止请求，服务端会照样生成完并保存整条回答。做法是：
 
 1. 界面请求 `POST /api/sessions/:id/stop`，服务端把 `Session.stopRequestedAt` 写成当前时间（只认本人的会话，否则 404）。
 2. 正在生成的那次 `/api/chat` 每秒读一次这个值（`STOP_POLL_MS`，`src/app/api/chat/stream.ts`），和请求开始时读到的值不一样就停掉上游请求和后续的工具轮次（停止、期限、断开、出错只认先到的一个：期限或断开已经让回答停下之后才读到的停止，不再按停止处理；回答已经出错、开始按失败处理之后才到的停止、期限、断开，也不会把失败改成停止或断开，失败文照常保存），然后：

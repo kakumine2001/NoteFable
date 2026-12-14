@@ -18,6 +18,7 @@ let identityRevision = 0;
 let changeCounter = 0;
 const readyListeners = new Set<() => void>();
 const crossTabListeners = new Set<() => void>();
+const localChangeListeners = new Set<() => void>();
 let storageBound = false;
 
 // 起動時の要求の閂（identityFetch）。gateEpoch は閉じ直すたびに進め、閉じる前に出た 1 本の応答で開かないようにする。
@@ -174,6 +175,7 @@ export function notifyOtherTabsIdentityChanged(options: { thisTabIsCurrent?: boo
   // 残しておいた一覧・会話・ページ（persistent-cache.ts）も消す。
   if (!options.thisTabIsCurrent) {
     closeGate();
+    for (const listener of localChangeListeners) listener();
     wipePersistentCache();
   }
   if (typeof localStorage === "undefined") return;
@@ -226,6 +228,16 @@ export function subscribeCrossTabIdentityChange(listener: () => void): () => voi
   };
 }
 
+// Sensitive work such as microphone capture must also stop before this tab reloads.
+export function subscribeIdentityChange(listener: () => void): () => void {
+  localChangeListeners.add(listener);
+  const unsubscribe = subscribeCrossTabIdentityChange(listener);
+  return () => {
+    localChangeListeners.delete(listener);
+    unsubscribe();
+  };
+}
+
 export function resetWebIdentityForTests() {
   established = false;
   identityRevision = 0;
@@ -236,6 +248,7 @@ export function resetWebIdentityForTests() {
   gateRunning = null;
   readyListeners.clear();
   crossTabListeners.clear();
+  localChangeListeners.clear();
   if (storageBound && typeof window !== "undefined" && typeof window.removeEventListener === "function") {
     window.removeEventListener("storage", onStorageEvent);
   }

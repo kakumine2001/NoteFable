@@ -261,8 +261,10 @@ export async function fetchUpstream(
   provider: UpstreamProvider,
   url: string,
   init: Omit<RequestInit, "signal">,
-  { signal, deadlineAt, maxAttempts = 3, sleep = sleepUnlessAborted, onRetry, onRequestId }: UpstreamRequestOptions & {
+  { signal, deadlineAt, maxAttempts = 3, sleep = sleepUnlessAborted, onRetry, onRequestId, logErrors = true }: UpstreamRequestOptions & {
     signal?: AbortSignal;
+    // 音声のように上流エラーに入力が含まれ得る場合、呼び出し元でメタデータだけを記録する。
+    logErrors?: boolean;
     sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   } = {},
 ): Promise<Response> {
@@ -282,7 +284,7 @@ export async function fetchUpstream(
       if (signal?.aborted) throw error;
       failure = upstreamNetworkError(provider, error) ?? new UpstreamError({ provider, category: "network", retryable: false, raw: error instanceof Error ? error.message : undefined });
     }
-    logUpstreamError(failure, { phase: "request", attempt });
+    if (logErrors) logUpstreamError(failure, { phase: "request", attempt });
     // 上流が送り直しの可否を指示していれば従う（公式 SDK と同じ）。
     const hint = headers?.get("x-should-retry");
     const retry = hint === "true" ? true : hint === "false" ? false : failure.retryable;

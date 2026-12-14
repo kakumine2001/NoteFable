@@ -1,5 +1,13 @@
 // Server (API & shared lib) error/status translations looked up via t() on the client.
 export const trServer: Record<string, string> = {
+  "Allow third-party AI data sharing in Settings to use AI features.": "Yapay zekâ özelliklerini kullanmak için Ayarlar’da üçüncü taraf yapay zekâ hizmetleriyle veri paylaşımına izin verin.",
+  "Voice input is not configured.": "Sesle yazma yapılandırılmamış.",
+  "No audio was recorded.": "Ses kaydedilmedi.",
+  "Recording is too long. Please keep it under 5 minutes.": "Kayıt çok uzun. Lütfen 5 dakikadan kısa bir kayıt yapın.",
+  "Unsupported audio format.": "Desteklenmeyen ses biçimi.",
+  "You've used today's free voice inputs. Sign in for more, or try again tomorrow.": "Bugünkü ücretsiz sesle yazma hakkınızı kullandınız. Daha fazlası için giriş yapın veya yarın tekrar deneyin.",
+  "You've used today's voice inputs. Try again tomorrow.": "Bugünkü sesle yazma hakkınızı kullandınız. Yarın tekrar deneyin.",
+  "Could not transcribe audio. Please try again.": "Ses metne dönüştürülemedi. Lütfen tekrar deneyin.",
   "A JSON object is required.": "Bir JSON nesnesi gereklidir.",
   "A page cannot be moved into its own sub-page.": "Bir sayfa kendi alt sayfasının içine taşınamaz.",
   "A page cannot be moved into itself.": "Bir sayfa kendi içine taşınamaz.",

@@ -368,6 +368,8 @@ User 1 -> N StoredFile（SetNull）
 
 上限为 0 时直接拒绝，不写行（`INSERT` 本身不受 `WHERE` 限制）。图片一次生成同时计月（账期）和当天两行（`USAGE_DAILY_LIMITS`）。未登录用户清 Cookie 就会变成新用户，所以同一 IP 的未登录用户还共享一个更大的上限（聊天 100 / 天、图片 30 / 月）；登录后不受这个限制。计数用带条件的 `INSERT … ON CONFLICT DO UPDATE … WHERE count < limit`，并发请求也不会超额；多个计数在同一事务里，任一满额就整体回滚。`/api/chat`、`/api/images`、`/api/sessions/:id/page`、`/api/pages/generate`、`/api/pages/images`、`/api/pages/diagram` 和 `/api/pages/slides/outline` / `deck` 满额时返回 429（`code: "usage_limit"`）。没能交付任何内容的失败（聊天在正文和提案出现前失败或取消、图片生成或保存失败、会话不存在、附件处理失败）会退还这一次。按天计的行超过 7 天、按月计的行超过 62 天，在计数时以 1% 的概率顺带删除（没有定时任务）。设置里的“方案”经 `GET /api/billing` 读本期用量（`usageSummary`）。`kind = report` 的行是举报（回答与 AI 内容共用）的每日次数（`REPORT_LIMITS`：每个用户 10 次，未登录时同一网络 20 次，`consumeReportQuota`），不属于用量档位。
 
+`kind = voice` 是独立的语音输入次数。日本时间每日每人访客 20 次、免费会员 60 次、Pro 300 次。访客同时占用同一网络每天 60 次的计数，两行一起预扣、一起退还。转写成功（含静音）计一次，失败或交付前取消退还，超过 7 天按日计数清理。只记录次数，不保存录音或转写结果。
+
 `kind` 以 `req:` 开头的行不是用量，而是“同一请求不重复扣费”的标记（`src/lib/usage-requests.ts`，目前只有幻灯片大纲）：`key = user:<id>`（删除账号时一起删掉），`kind = req:slides-outline:<clientRequestId>:<来源、选项、模型的哈希>`，`day` 是第一次请求的日本时间日期（跨天重试仍用同一行）。`count = 0` 表示生成中，`1` 起表示已返回结果（1 + 免费重跑次数，最多 3 次，之后重新扣费）；`updatedAt` 超过 300 秒的生成中标记视为原请求已中断。首次请求失败时删掉标记（并退还额度）。认领在带 `pg_advisory_xact_lock` 的事务里做。超过 7 天随按天的行一起清理。
 
 ### EmailLoginCode

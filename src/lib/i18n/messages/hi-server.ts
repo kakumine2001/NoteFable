@@ -1,5 +1,13 @@
 // Server (API & shared lib) error/status translations looked up via t() on the client.
 export const hiServer: Record<string, string> = {
+  "Allow third-party AI data sharing in Settings to use AI features.": "AI सुविधाओं का इस्तेमाल करने के लिए सेटिंग में तीसरे पक्ष की AI सेवाओं के साथ डेटा शेयर करने की अनुमति दें।",
+  "Voice input is not configured.": "वॉइस इनपुट सेट अप नहीं किया गया है।",
+  "No audio was recorded.": "कोई ऑडियो रिकॉर्ड नहीं हुआ।",
+  "Recording is too long. Please keep it under 5 minutes.": "रिकॉर्डिंग बहुत लंबी है। कृपया 5 मिनट से कम समय की रिकॉर्डिंग करें।",
+  "Unsupported audio format.": "यह ऑडियो फ़ॉर्मैट समर्थित नहीं है।",
+  "You've used today's free voice inputs. Sign in for more, or try again tomorrow.": "आपने आज के सभी मुफ़्त वॉइस इनपुट इस्तेमाल कर लिए हैं। और वॉइस इनपुट के लिए साइन इन करें या कल फिर प्रयास करें।",
+  "You've used today's voice inputs. Try again tomorrow.": "आपने आज के सभी वॉइस इनपुट इस्तेमाल कर लिए हैं। कल फिर प्रयास करें।",
+  "Could not transcribe audio. Please try again.": "ऑडियो को टेक्स्ट में नहीं बदला जा सका। फिर से प्रयास करें।",
   "A JSON object is required.": "एक JSON ऑब्जेक्ट आवश्यक है।",
   "A page cannot be moved into its own sub-page.": "किसी पेज को उसके अपने ही सब-पेज के अंदर स्थानांतरित नहीं किया जा सकता।",
   "A page cannot be moved into itself.": "किसी पेज को उसी के अंदर स्थानांतरित नहीं किया जा सकता।",

@@ -1,0 +1,171 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_VOICE_AUDIO_BYTES } from "@/lib/voice-text";
+
+const mocks = vi.hoisted(() => ({ after: vi.fn(), user: vi.fn(), consume: vi.fn(), refund: vi.fn(), transcribe: vi.fn() }));
+vi.mock("next/server", async (load) => ({ ...(await load<typeof import("next/server")>()), after: mocks.after }));
+vi.mock("@/lib/auth", () => ({ getOrCreateUser: mocks.user }));
+vi.mock("@/lib/prisma", () => ({ prisma: {}, databaseSchema: "notefable" }));
+vi.mock("@/lib/usage-limits", async (load) => ({
+  ...(await load<typeof import("@/lib/usage-limits")>()),
+  clientNetworkKey: () => "ip:test",
+  consumeVoiceQuota: mocks.consume,
+  refundUsage: mocks.refund,
+}));
+vi.mock("@/lib/voice-transcribe", async (load) => ({
+  ...(await load<typeof import("@/lib/voice-transcribe")>()),
+  transcribeVoice: mocks.transcribe,
+}));
+import { POST } from "./route";
+
+const origin = "https://app.notefable.com";
+const recording = new Blob(["OggS..."], { type: "audio/mpeg" });
+const guest = { id: "user", googleSub: null };
+const ticket = { buckets: [{ key: "user:user", kind: "voice", day: "2026-12-14" }] };
+
+function request(audio: Blob | string | null = recording, headers = {}, signal?: AbortSignal) {
+  const body = new FormData();
+  if (audio !== null) body.append("audio", audio);
+  return new Request(origin + "/api/transcribe", { method: "POST", body, headers: { host: "app.notefable.com", ...headers }, signal });
+}
+
+describe("POST /api/transcribe", () => {
+  beforeEach(() => {
+    vi.stubEnv("GEMINI_API_KEY", "fake-key");
+    mocks.user.mockResolvedValue(guest);
+    mocks.consume.mockResolvedValue(ticket);
+    mocks.transcribe.mockResolvedValue("Hello!");
+  });
+
+  afterEach(() => {
+    vi.resetAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it("uses the detected container and returns only the transcript to a same-origin browser", async () => {
+    const req = request(recording, { origin });
+    const response = await POST(req);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({ text: "Hello!" });
+    expect(mocks.consume).toHaveBeenCalledWith(guest, "ip:test");
+    expect(mocks.transcribe).toHaveBeenCalledWith(Buffer.from("OggS..."), "audio/ogg", req.signal);
+    expect(mocks.refund).not.toHaveBeenCalled();
+  });
+
+  it("accepts native requests without an Origin, and returns empty text for silence", async () => {
+    mocks.transcribe.mockResolvedValueOnce("");
+    const response = await POST(request());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ text: "" });
+    expect(mocks.refund).not.toHaveBeenCalled();
+  });
+
+  it("rejects a cross-origin browser request before reading audio", async () => {
+    const req = request(recording, { origin: "https://example.org" });
+    const response = await POST(req);
+    expect(response.status).toBe(403);
+    expect(req.bodyUsed).toBe(false);
+    expect(mocks.user).not.toHaveBeenCalled();
+  });
+
+  it.each([{ "x-notefable-ai-consent": "denied" }, { cookie: "notefable_ai_consent=denied" }])("honors AI sharing opt-out %j", async (headers) => {
+    const response = await POST(request(recording, headers));
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ code: "ai_consent_required" });
+    expect(mocks.transcribe).not.toHaveBeenCalled();
+  });
+
+  it("returns 503 before reading audio if no Gemini key is configured", async () => {
+    vi.stubEnv("GEMINI_API_KEY", " ");
+    const req = request();
+    const response = await POST(req);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "Voice input is not configured." });
+    expect(req.bodyUsed).toBe(false);
+    expect(mocks.user).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [null, 400, "No audio was recorded."],
+    ["text", 400, "No audio was recorded."],
+    [new Blob(), 400, "No audio was recorded."],
+    [new Blob(["....ftypavif"], { type: "audio/mp4" }), 400, "Unsupported audio format."],
+    [new Blob(["fake"], { type: "audio/webm" }), 400, "Unsupported audio format."],
+    [new Blob([new Uint8Array(MAX_VOICE_AUDIO_BYTES + 1)]), 413, "Recording is too long. Please keep it under 5 minutes."],
+  ] as const)("rejects invalid audio %j with %i before counting it", async (audio, status, error) => {
+    const response = await POST(request(audio));
+    expect(response.status).toBe(status);
+    expect(await response.json()).toEqual({ error });
+    expect(mocks.user).not.toHaveBeenCalled();
+    expect(mocks.consume).not.toHaveBeenCalled();
+    expect(mocks.transcribe).not.toHaveBeenCalled();
+  });
+
+  it("accepts a recording exactly at the byte limit", async () => {
+    const audio = new Blob(["OggS", new Uint8Array(MAX_VOICE_AUDIO_BYTES - 4)]);
+    expect((await POST(request(audio))).status).toBe(200);
+  });
+
+  it("handles malformed multipart bodies", async () => {
+    const response = await POST(request(recording, { "content-type": "multipart/form-data" }));
+    expect(response.status).toBe(400);
+    expect(mocks.consume).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [guest, "guest", "You've used today's free voice inputs. Sign in for more, or try again tomorrow."],
+    [{ ...guest, appleSub: "apple" }, "member", "You've used today's voice inputs. Try again tomorrow."],
+    [{ ...guest, plan: "PRO" }, "pro", "You've used today's voice inputs. Try again tomorrow."],
+  ] as const)("rejects exhausted quota for %j", async (user, tier, error) => {
+    mocks.user.mockResolvedValueOnce(user);
+    mocks.consume.mockResolvedValueOnce(null);
+    const response = await POST(request());
+    expect(response.status).toBe(429);
+    expect(await response.json()).toEqual({ error, code: "voice_limit", tier });
+    expect(mocks.transcribe).not.toHaveBeenCalled();
+    expect(mocks.refund).not.toHaveBeenCalled();
+  });
+
+  it("refunds a provider failure without leaking the upstream error", async () => {
+    mocks.transcribe.mockRejectedValueOnce(new Error("private details, fake-key"));
+    const response = await POST(request());
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: "Could not transcribe audio. Please try again." });
+    expect(mocks.refund).toHaveBeenCalledExactlyOnceWith(ticket);
+  });
+
+  it("keeps the invocation alive through a refund when canceled during reservation", async () => {
+    const abort = new AbortController();
+    const refund = Promise.withResolvers<void>();
+    const refundStarted = Promise.withResolvers<void>();
+    mocks.consume.mockImplementationOnce(async () => { abort.abort(); return ticket; });
+    mocks.refund.mockImplementationOnce(() => {
+      refundStarted.resolve();
+      return refund.promise;
+    });
+    const response = POST(request(recording, {}, abort.signal));
+    await refundStarted.promise;
+    expect(mocks.transcribe).not.toHaveBeenCalled();
+    expect(mocks.after).toHaveBeenCalledOnce();
+    const cleanup = mocks.after.mock.calls[0][0] as Promise<void>;
+    const settled = vi.fn();
+    void cleanup.then(settled);
+    await Promise.resolve();
+    expect(settled).not.toHaveBeenCalled();
+    refund.resolve();
+    expect((await response).status).toBe(499);
+    expect(settled).toHaveBeenCalledOnce();
+  });
+
+  it("refunds a canceled request even if transcription finished", async () => {
+    const abort = new AbortController();
+    mocks.transcribe.mockImplementationOnce(async () => {
+      abort.abort();
+      return "too late";
+    });
+    const response = await POST(request(recording, {}, abort.signal));
+    expect(response.status).toBe(499);
+    expect(await response.text()).not.toContain("too late");
+    expect(mocks.refund).toHaveBeenCalledExactlyOnceWith(ticket);
+  });
+});

@@ -122,6 +122,20 @@ Accept: text/event-stream
 
 Gemini 4 Hydrogen（`gemini-4-hydrogen`，可由 `GEMINI_HYDROGEN_MODEL` / `NOTEFABLE_MODELS` 覆盖）和 Gemini 4 Neon（`gemini-4-neon`，可由 `GEMINI_NEON_MODEL` / `NOTEFABLE_MODELS` 覆盖）均经 `src/lib/gemini-interactions.ts` 调用 Google Gemini Interactions API（`POST ${GEMINI_BASE_URL}/v1/interactions`，默认 `https://generativelanguage.googleapis.com`），`store: false` 无状态运行。`generation_config.thinking_level` 支持 `low` / `medium` / `high` / `xhigh`（默认 `medium`），流式聊天带 `thinking_summaries: "auto"`。Google 前缀缓存为隐式自动命中（用量记在 `usage.total_cached_tokens`）。内置搜索为 `{ "type": "google_search" }`；Gemini 的 `allowed_tools` 仅接受自定义函数名、不接受 `google_search`，因此 `auto` / `force` 均发送 `tool_choice: "auto"`，收尾请求发 `"none"`。Gemini 无原生压缩，发送前按 `tokenLimits`（1,048,576 上下文 / 65,536 同步输出）经 `src/lib/context-budget.ts` 裁剪超限旧历史；内联图片总预算控制在 12 MiB 原始字节（单张 ≤ 5 MiB，Base64 后不超过 20 MB 请求体上限）。
 
+## 语音转写
+
+`POST /api/transcribe` 独立于聊天模型。默认向 Google Gemini 的 `/v1beta/interactions` 发送 `x-goog-api-key` 和以下 JSON。若 `GEMINI_BASE_URL` 末尾已含版本则保留该版本。默认模型不支持 `/v1/interactions`。
+
+```json
+{
+  "model": "gemini-transcribe-1",
+  "input": [{ "type": "audio", "mime_type": "audio/webm", "data": "<base64>" }],
+  "store": false
+}
+```
+
+`mime_type` 取文件头识别结果。省略 `generation_config`，避免 smart 模式把静音转成虚构的句子。仅接受 `status: completed`，拼接 `model_output` 的文字并去除首尾空白，没有 `steps` 时返回空字符串。上游共用 45 秒期限（与客户端取消信号合并），最多两次尝试。关闭通用上游错误详情日志，以免记录音频或文字。
+
 ## 普通聊天中的图片工具
 
 五个聊天模型都能在页面工具之后、可选的 `read_webpage` 之前收到 `generate_image`。参数 `prompt`、`source`（`none`、`current`、`previous`、`original`、`both`）和 `answer` 都是必填字符串。该工具独立结束本轮，服务端随后[按需选模并生成图片](image-flow.md#普通聊天里的自动生图)。页面 AI 面板不注册此工具。

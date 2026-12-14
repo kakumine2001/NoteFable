@@ -1,5 +1,13 @@
 // Server (API & shared lib) error/status translations looked up via t() on the client.
 export const esServer: Record<string, string> = {
+  "Allow third-party AI data sharing in Settings to use AI features.": "Para usar las funciones de IA, permite que se compartan datos con servicios de IA de terceros en Configuración.",
+  "Voice input is not configured.": "La entrada de voz no está configurada.",
+  "No audio was recorded.": "No se grabó audio.",
+  "Recording is too long. Please keep it under 5 minutes.": "La grabación es demasiado larga. Debe durar menos de 5 minutos.",
+  "Unsupported audio format.": "Formato de audio no compatible.",
+  "You've used today's free voice inputs. Sign in for more, or try again tomorrow.": "Has agotado tus entradas de voz gratuitas de hoy. Inicia sesión para obtener más o vuelve a intentarlo mañana.",
+  "You've used today's voice inputs. Try again tomorrow.": "Has agotado tus entradas de voz de hoy. Vuelve a intentarlo mañana.",
+  "Could not transcribe audio. Please try again.": "No se pudo transcribir el audio. Vuelve a intentarlo.",
   "A JSON object is required.": "Se requiere un objeto JSON.",
   "A page cannot be moved into its own sub-page.": "No se puede mover una página dentro de una de sus propias subpáginas.",
   "A page cannot be moved into itself.": "No se puede mover una página dentro de sí misma.",

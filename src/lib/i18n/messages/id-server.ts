@@ -1,5 +1,13 @@
 // Server (API & shared lib) error/status translations looked up via t() on the client.
 export const idServer: Record<string, string> = {
+  "Allow third-party AI data sharing in Settings to use AI features.": "Untuk menggunakan fitur AI, izinkan berbagi data dengan layanan AI pihak ketiga di Pengaturan.",
+  "Voice input is not configured.": "Masukan suara belum dikonfigurasi.",
+  "No audio was recorded.": "Tidak ada audio yang direkam.",
+  "Recording is too long. Please keep it under 5 minutes.": "Rekaman terlalu panjang. Pastikan durasinya kurang dari 5 menit.",
+  "Unsupported audio format.": "Format audio tidak didukung.",
+  "You've used today's free voice inputs. Sign in for more, or try again tomorrow.": "Kuota masukan suara gratis Anda hari ini telah habis. Masuk untuk mendapatkan kuota tambahan atau coba lagi besok.",
+  "You've used today's voice inputs. Try again tomorrow.": "Kuota masukan suara Anda hari ini telah habis. Coba lagi besok.",
+  "Could not transcribe audio. Please try again.": "Tidak dapat mentranskripsikan audio. Coba lagi.",
   "A JSON object is required.": "Diperlukan objek JSON.",
   "A page cannot be moved into its own sub-page.": "Halaman tidak dapat dipindahkan ke dalam subhalamannya sendiri.",
   "A page cannot be moved into itself.": "Halaman tidak dapat dipindahkan ke dalam dirinya sendiri.",

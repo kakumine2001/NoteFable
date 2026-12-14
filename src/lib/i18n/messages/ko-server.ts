@@ -1,5 +1,13 @@
 // Server (API & shared lib) error/status translations looked up via t() on the client.
 export const koServer: Record<string, string> = {
+  "Allow third-party AI data sharing in Settings to use AI features.": "AI 기능을 사용하려면 설정에서 타사 AI와의 데이터 공유를 허용하세요.",
+  "Voice input is not configured.": "음성 입력이 설정되지 않았어요.",
+  "No audio was recorded.": "녹음된 오디오가 없어요.",
+  "Recording is too long. Please keep it under 5 minutes.": "녹음 시간이 너무 길어요. 5분 미만으로 녹음해 주세요.",
+  "Unsupported audio format.": "지원하지 않는 오디오 형식이에요.",
+  "You've used today's free voice inputs. Sign in for more, or try again tomorrow.": "오늘의 무료 음성 입력 횟수를 모두 사용했어요. 로그인해 더 이용하거나 내일 다시 시도해 주세요.",
+  "You've used today's voice inputs. Try again tomorrow.": "오늘의 음성 입력 횟수를 모두 사용했어요. 내일 다시 시도해 주세요.",
+  "Could not transcribe audio. Please try again.": "음성을 텍스트로 변환하지 못했어요. 다시 시도해 주세요.",
   "A JSON object is required.": "JSON 객체가 필요합니다.",
   "A page cannot be moved into its own sub-page.": "페이지를 자신의 하위 페이지 안으로 이동할 수 없어요.",
   "A page cannot be moved into itself.": "페이지를 자기 자신 안으로 이동할 수 없어요.",

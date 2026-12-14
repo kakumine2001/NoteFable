@@ -1,5 +1,12 @@
 // 英文界面文案为键；{name} 等占位符由 createTranslator 插入。
 export const zh: Record<string, string> = {
+  "Voice input": "语音输入",
+  "Finish recording": "结束录音",
+  "Transcribing…": "正在转换为文字…",
+  "No speech detected.": "未检测到说话声。",
+  "No microphone was found.": "未找到麦克风。",
+  "Microphone access was denied. Allow microphone access in your browser settings and try again.": "未获准使用麦克风。请在浏览器设置中允许使用麦克风后重试。",
+  "Could not start recording. Please try again.": "无法开始录音，请重试。",
   "Deleting your NoteFable account does not cancel an App Store subscription. Cancel it in the App Store to avoid renewal.": "删除 NoteFable 账号不会取消 App Store 订阅。请在 App Store 取消订阅，以免续费。",
   "Manage App Store Subscription": "管理 App Store 订阅",
   "Add headings to create a table of contents.": "添加标题即可生成目录。",

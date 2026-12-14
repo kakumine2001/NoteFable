@@ -1,5 +1,13 @@
 // Server (API & shared lib) error/status translations looked up via t() on the client.
 export const ptBRServer: Record<string, string> = {
+  "Allow third-party AI data sharing in Settings to use AI features.": "Para usar os recursos de IA, permita o compartilhamento de dados com serviços de IA de terceiros nas configurações.",
+  "Voice input is not configured.": "A entrada de voz não está configurada.",
+  "No audio was recorded.": "Nenhum áudio foi gravado.",
+  "Recording is too long. Please keep it under 5 minutes.": "A gravação é muito longa. Grave menos de 5 minutos.",
+  "Unsupported audio format.": "Formato de áudio não compatível.",
+  "You've used today's free voice inputs. Sign in for more, or try again tomorrow.": "Você usou todas as entradas de voz gratuitas de hoje. Entre para obter mais ou tente novamente amanhã.",
+  "You've used today's voice inputs. Try again tomorrow.": "Você usou todas as entradas de voz de hoje. Tente novamente amanhã.",
+  "Could not transcribe audio. Please try again.": "Não foi possível transcrever o áudio. Tente novamente.",
   "A JSON object is required.": "É necessário enviar um objeto JSON.",
   "A page cannot be moved into its own sub-page.": "Uma página não pode ser movida para dentro de sua própria subpágina.",
   "A page cannot be moved into itself.": "Uma página não pode ser movida para dentro dela mesma.",

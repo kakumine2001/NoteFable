@@ -1,5 +1,13 @@
 // Server (API & shared lib) error/status translations looked up via t() on the client.
 export const arServer: Record<string, string> = {
+  "Allow third-party AI data sharing in Settings to use AI features.": "لاستخدام ميزات الذكاء الاصطناعي، اسمح بمشاركة البيانات مع خدمات الذكاء الاصطناعي التابعة لجهات خارجية في الإعدادات.",
+  "Voice input is not configured.": "لم يتم إعداد الإدخال الصوتي.",
+  "No audio was recorded.": "لم يُسجَّل أي صوت.",
+  "Recording is too long. Please keep it under 5 minutes.": "التسجيل طويل جدًا. يُرجى تسجيل مقطع تقل مدته عن 5 دقائق.",
+  "Unsupported audio format.": "تنسيق الصوت غير مدعوم.",
+  "You've used today's free voice inputs. Sign in for more, or try again tomorrow.": "استهلكت رصيدك المجاني من الإدخال الصوتي لهذا اليوم. سجّل الدخول للحصول على المزيد أو حاول مجددًا غدًا.",
+  "You've used today's voice inputs. Try again tomorrow.": "استهلكت رصيدك من الإدخال الصوتي لهذا اليوم. حاول مجددًا غدًا.",
+  "Could not transcribe audio. Please try again.": "تعذّر تحويل الصوت إلى نص. حاول مرة أخرى.",
   "A JSON object is required.": "يلزم تقديم كائن JSON.",
   "A page cannot be moved into its own sub-page.": "لا يمكن نقل الصفحة إلى إحدى صفحاتها الفرعية.",
   "A page cannot be moved into itself.": "لا يمكن نقل الصفحة إلى داخل نفسها.",

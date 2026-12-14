@@ -1,5 +1,13 @@
 // Server (API & shared lib) error/status translations looked up via t() on the client.
 export const frServer: Record<string, string> = {
+  "Allow third-party AI data sharing in Settings to use AI features.": "Pour utiliser les fonctionnalités d’IA, autorisez le partage de données avec des services d’IA tiers dans les paramètres.",
+  "Voice input is not configured.": "La saisie vocale n’est pas configurée.",
+  "No audio was recorded.": "Aucun son n’a été enregistré.",
+  "Recording is too long. Please keep it under 5 minutes.": "L’enregistrement est trop long. Il doit durer moins de 5 minutes.",
+  "Unsupported audio format.": "Format audio non pris en charge.",
+  "You've used today's free voice inputs. Sign in for more, or try again tomorrow.": "Vous avez épuisé votre quota de saisies vocales gratuites du jour. Connectez-vous pour en obtenir davantage ou réessayez demain.",
+  "You've used today's voice inputs. Try again tomorrow.": "Vous avez épuisé votre quota de saisies vocales du jour. Réessayez demain.",
+  "Could not transcribe audio. Please try again.": "Impossible de transcrire l’audio. Réessayez.",
   "A JSON object is required.": "Un objet JSON est requis.",
   "A page cannot be moved into its own sub-page.": "Une page ne peut pas être déplacée dans l’une de ses propres sous-pages.",
   "A page cannot be moved into itself.": "Une page ne peut pas être déplacée dans elle-même.",

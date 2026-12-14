@@ -76,7 +76,7 @@ export default function PrivacyPage() {
             (it can include encrypted reasoning) and send it back to the same provider on later turns so long chats keep working. It is not shown in the app.
           </li>
           <li>
-            <strong>Usage limits.</strong> We count your messages, images and reports to apply the limits. For people who are not signed in, we also keep these
+            <strong>Usage limits.</strong> We count your messages, images, voice inputs and reports to apply the limits. For people who are not signed in, we also keep these
             counts against a keyed hash of the network address (not the address itself).
           </li>
           <li>
@@ -127,6 +127,8 @@ export default function PrivacyPage() {
           </li>
           <li>
             <strong>Google</strong> handles optional Google sign-in, Gemini chats and image model selection. It also generates or edits images when a Google model is selected, as described above.
+            If you use the optional voice input feature, we send your audio recording to Google’s Gemini API for transcription,
+            whichever chat model you select. NoteFable does not store the audio. You can edit the transcript before sending it as a message.
             To display website icons for web search sources, your device also requests icons from Google using the site’s domain name.
             This request does not include the article path, search query or chat text.
           </li>

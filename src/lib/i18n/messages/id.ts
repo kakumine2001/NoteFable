@@ -1,4 +1,11 @@
 export const id: Record<string, string> = {
+  "Voice input": "Masukan suara",
+  "Finish recording": "Selesaikan rekaman",
+  "Transcribing…": "Mentranskripsikan…",
+  "No speech detected.": "Tidak ada ucapan yang terdeteksi.",
+  "No microphone was found.": "Mikrofon tidak ditemukan.",
+  "Microphone access was denied. Allow microphone access in your browser settings and try again.": "Akses mikrofon ditolak. Izinkan akses mikrofon di setelan browser Anda, lalu coba lagi.",
+  "Could not start recording. Please try again.": "Tidak dapat memulai perekaman. Coba lagi.",
   "Deleting your NoteFable account does not cancel an App Store subscription. Cancel it in the App Store to avoid renewal.": "Menghapus akun NoteFable tidak membatalkan langganan App Store. Batalkan di App Store untuk mencegah perpanjangan.",
   "Manage App Store Subscription": "Kelola Langganan App Store",
   "+{count} more": "+{count} lainnya",

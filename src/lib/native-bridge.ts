@@ -291,6 +291,7 @@ const SESSION_PAGE_PATH = /^\/api\/sessions\/[^/]+\/page$/;
 const THIRD_PARTY_AI_PATHS = new Set([
   "/api/chat",
   "/api/images",
+  "/api/transcribe",
   "/api/pages/generate",
   "/api/pages/diagram",
   "/api/pages/images",

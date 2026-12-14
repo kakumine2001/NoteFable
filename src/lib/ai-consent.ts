@@ -1,5 +1,6 @@
 import { cookies, headers } from "next/headers";
 import { NextResponse } from "next/server";
+import { msg } from "@/lib/i18n/translate";
 
 // Apple App Store Review Guideline 5.1.2(i): explicit opt-out signal sent by iOS before the user
 // consents to third-party AI data sharing (or after revoking consent in Settings).
@@ -49,7 +50,7 @@ export async function isThirdPartyAiOptedOut(): Promise<boolean> {
 export function aiConsentRequiredResponse(): NextResponse {
   return NextResponse.json(
     {
-      error: "Allow third-party AI data sharing in Settings to use AI features.",
+      error: msg("Allow third-party AI data sharing in Settings to use AI features."),
       code: AI_CONSENT_REQUIRED_CODE,
     },
     { status: 403, headers: { "Cache-Control": "no-store" } },

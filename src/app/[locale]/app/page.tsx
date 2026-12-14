@@ -23,6 +23,7 @@ import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
 import { flushSync } from "react-dom";
+import { VoiceComposerActions } from "@/components/voice-input-bar";
 import { ChatSidebar } from "@/components/chat-sidebar";
 import { ProjectBadge } from "@/components/project-badge";
 import { LazyProjectHub, LazyProjectsOverview } from "@/components/lazy-project-views";
@@ -729,6 +730,7 @@ export default function Home() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
   useChatProjectsSyncListener(refreshChatProjects);
+  const [voiceActive, setVoiceActive] = useState(false);
   // 入力欄のテキスト（とフォーカス）。送信時に trim して API へ渡す。
   // 1 文字ごとにこの画面全体を描き直さないよう state の外に置き、入力欄・送信ボタン・空の会話の絵だけが読む（composer-input.tsx）。
   const [composerText] = useState(createComposerTextStore);
@@ -1460,6 +1462,7 @@ export default function Home() {
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
 
+    if (voiceActive) return;
     const submittedInputValue = inputRef.current?.value ?? composerText.get();
     const submittedQuote = submittedInputValue.trim() ? quoteRef.current : null;
     const userContent = composeQuotedMessage(submittedQuote, submittedInputValue);
@@ -2707,7 +2710,7 @@ export default function Home() {
 
         <div className={workspaceView === "pages" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
           {/* 分割表示の間は右側のペインが同じノートを開く。隠れたこちらにも編集画面を作ると、同じブロックが 2 つでき、検索結果の強調が見えない方に当たる。 */}
-          {!splitActive && <NotesWorkspace notes={notes} projects={chatProjects} projectsLoaded={chatProjectsLoaded || chatProjectsHydrated} projectsLoading={chatProjectsLoading && !chatProjectsHydrated} projectError={chatProjectError} onRetryProjects={() => void loadChatProjects()} onCreateProject={createChatProjectFromEditor} onOpenProject={(projectId) => openProjectHub(projectId)} listMode={notesList} model={model} reasoning={reasoning} onModelChange={changeModel} onReasoningChange={changeReasoning} onOpen={openNote}
+          {!splitActive && <NotesWorkspace workspaceHidden={workspaceView !== "pages"} notes={notes} projects={chatProjects} projectsLoaded={chatProjectsLoaded || chatProjectsHydrated} projectsLoading={chatProjectsLoading && !chatProjectsHydrated} projectError={chatProjectError} onRetryProjects={() => void loadChatProjects()} onCreateProject={createChatProjectFromEditor} onOpenProject={(projectId) => openProjectHub(projectId)} listMode={notesList} model={model} reasoning={reasoning} onModelChange={changeModel} onReasoningChange={changeReasoning} onOpen={openNote}
             onOpenChat={(id, messageId) => void openChatFromLink(id, messageId)} onCreate={(request) => createNote(request)} onGenerate={(opts) => generatePage(opts)} onImportPptx={() => importPptx()} onImport={(files) => void importMarkdownFiles(files)} onWorkspaceChange={changeWorkspace} />}
         </div>
 
@@ -2970,6 +2973,7 @@ export default function Home() {
                 <div className="flex items-center">
                 <ComposerTextarea
                   store={composerText}
+                  readOnly={voiceActive}
                   onLayout={fitComposer}
                   ref={inputRef}
                   onFocus={() => composerText.setFocused(true)}
@@ -3040,32 +3044,42 @@ export default function Home() {
                   {!!attachedPages.length && <span>{attachedPages.length}</span>}
                 </button>
               </div>
-              {activeStopState ? (
-                // 返答中は送信の代わりに停止を出す。止めると、そこまでの回答が残る。
-                <button
-                  type="button"
-                  onClick={() => void stopGenerating()}
-                  disabled={activeStopState === "stopping"}
-                  className="notion-send col-start-3 row-start-2"
-                  aria-label={t("Stop generating")}
-                  title={t("Stop generating")}
-                >
-                  <Square size={16} strokeWidth={0} fill="currentColor" />
-                </button>
-              ) : (
-                <ComposerDraft store={composerText}>
-                  {({ hasDraft }) => (
-                    <button
-                      type="submit"
-                      disabled={!(hasDraft && sendReady)}
-                      className="notion-send col-start-3 row-start-2"
-                      aria-label={t("Send message")}
-                    >
-                      <ArrowUp size={24} strokeWidth={2.1} />
-                    </button>
-                  )}
-                </ComposerDraft>
-              )}
+              <VoiceComposerActions
+                key={JSON.stringify([workspaceView, activeSessionKey, activeProjectId, projectSurface, chatFindOpen, searchOpen, sidebarOpen, isActiveSessionBusy])}
+                inputRef={inputRef}
+                onText={(text, input) => changeInput(text, input, null)}
+                onActiveChange={setVoiceActive}
+                phone={isNarrowScreen}
+                disabled={sendPreparing || historyPending}
+                hidden={isActiveSessionStreaming || Boolean(activeStopState)}
+              >
+                {activeStopState ? (
+                  // 返答中は送信の代わりに停止を出す。止めると、そこまでの回答が残る。
+                  <button
+                    type="button"
+                    onClick={() => void stopGenerating()}
+                    disabled={activeStopState === "stopping"}
+                    className="notion-send"
+                    aria-label={t("Stop generating")}
+                    title={t("Stop generating")}
+                  >
+                    <Square size={16} strokeWidth={0} fill="currentColor" />
+                  </button>
+                ) : (
+                  <ComposerDraft store={composerText}>
+                    {({ hasDraft }) => (
+                      <button
+                        type="submit"
+                        disabled={!(hasDraft && sendReady)}
+                        className="notion-send"
+                        aria-label={t("Send message")}
+                      >
+                        <ArrowUp size={24} strokeWidth={2.1} />
+                      </button>
+                    )}
+                  </ComposerDraft>
+                )}
+              </VoiceComposerActions>
             </div>
             {/* 選区画像を撮って上げている間だけ（ふつうの添付はタイルに進み具合が出る）。 */}
             {sendPreparing && <div role="status" className="mt-2 px-1 text-xs text-[var(--notion-muted)]">{t("Preparing attachments…")}</div>}
@@ -3074,7 +3088,7 @@ export default function Home() {
             <ComposerDraft store={composerText}>
               {({ hasDraft }) => (
                 <StarterPrompts
-                  hidden={hasDraft || imageGenerationMode || historyPending || sendPreparing}
+                  hidden={voiceActive || hasDraft || imageGenerationMode || historyPending || sendPreparing}
                   onPick={(text) => {
                     const element = inputRef.current;
                     if (!element) return;

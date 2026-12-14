@@ -1,5 +1,13 @@
 // サーバー（API・共通処理）が返すエラー文の訳。画面で t() に通したときに引かれる。
 export const zhServer: Record<string, string> = {
+  "Allow third-party AI data sharing in Settings to use AI features.": "请在设置中允许与第三方 AI 共享数据，以使用 AI 功能。",
+  "Voice input is not configured.": "尚未配置语音输入。",
+  "No audio was recorded.": "没有录到声音。",
+  "Recording is too long. Please keep it under 5 minutes.": "录音过长，请控制在 5 分钟以内。",
+  "Unsupported audio format.": "不支持此音频格式。",
+  "You've used today's free voice inputs. Sign in for more, or try again tomorrow.": "今天的免费语音输入次数已用完。登录后可获得更多次数，或明天再试。",
+  "You've used today's voice inputs. Try again tomorrow.": "今天的语音输入次数已用完，请明天再试。",
+  "Could not transcribe audio. Please try again.": "无法将语音转换为文字，请重试。",
   "Sign in to use custom instructions.": "请先登录再使用自定义指令。",
   "Could not load your custom instructions.": "无法加载你的自定义指令。",
   "Could not save your custom instructions. Please try again.": "无法保存你的自定义指令，请重试。",

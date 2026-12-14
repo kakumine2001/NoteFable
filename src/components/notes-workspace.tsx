@@ -256,7 +256,7 @@ function SubscribedCanvasPagePlaceholder({ queue, kind }: { queue: NoteQueueHand
   return <LazyCanvasPagePlaceholder kind={kind} title={snap.content.title} icon={snap.content.icon} data={snap.page.data} />;
 }
 
-export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, projectsLoading = false, projectError = "", onRetryProjects, onCreateProject, onOpenProject, listMode, model, reasoning, onModelChange, onReasoningChange, onOpen, onOpenChat, onCreate, onGenerate, onImportPptx, onImport, onWorkspaceChange, embedded = false, split = false, onAskSelectionInChat, onNativeOpenReveal }: {
+export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, projectsLoading = false, projectError = "", onRetryProjects, onCreateProject, onOpenProject, listMode, model, reasoning, onModelChange, onReasoningChange, onOpen, onOpenChat, onCreate, onGenerate, onImportPptx, onImport, onWorkspaceChange, embedded = false, split = false, workspaceHidden = false, onAskSelectionInChat, onNativeOpenReveal }: {
   notes: ReturnType<typeof useNotePages>;
   projects?: ChatProjectSummary[];
   projectsLoaded?: boolean;
@@ -286,6 +286,8 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
   embedded?: boolean;
   // デスクトップの分割表示（チャットと並べて表示）。余白を詰め、右下の AI ボタンは隠す。
   split?: boolean;
+  // The editor remains mounted behind Chat. Hide the assistant too, including its recording controls.
+  workspaceHidden?: boolean;
   // 分割表示中にエディターで「Ask AI」を押したとき、左のチャットへ選択内容（引用・要素 ID・選区画像）を渡す。
   onAskSelectionInChat?: (selection: PageSelection) => void;
   // /note-embed で別ページの特定要素（ホワイトボードの枠など）へ飛ぶ時、アプリの openPage 応答をまたいで目標要素を覚える。
@@ -455,7 +457,7 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
       <SubscribedPageAssistant key={activeId} queue={active} pageId={activeId} pageKind={activeKind} lockedOverride={lockedOverride} model={model} reasoning={reasoning}
         onModelChange={onModelChange} onReasoningChange={onReasoningChange} flush={async () => { if (!(await flushCanvasEditors(active.pageId))) return false; return active.flush(); }} embedded={embedded}
         selection={aiSelection} onClearSelection={(sent) => setAiAsk((current) => clearActiveSelection(current, activeId, sent))}
-        openSignal={aiOpenSignal} hidden={split} anchor={CanvasEditor && !split ? aiAnchor : null}
+        openSignal={aiOpenSignal} hidden={split || workspaceHidden} anchor={CanvasEditor && !split ? aiAnchor : null}
         onOpen={() => setAiAsk((current) => restoreDismissedLiveSelection(current, activeId))}
         onGenerateImage={CanvasEditor && editable ? requestPageImageGeneration : undefined} />
     </>
@@ -500,7 +502,7 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
       {!embedded && !split && <SubscribedNoteFloatingToc queue={active} scrollRootRef={rootRef} activeId={activeId} />}
       <SubscribedPageAssistant key={activeId} queue={active} pageId={activeId} lockedOverride={lockedOverride} model={model} reasoning={reasoning}
         onModelChange={onModelChange} onReasoningChange={onReasoningChange} flush={() => active.flush()} embedded={embedded}
-        selection={aiSelection} onClearSelection={(sent) => setAiAsk((current) => clearActiveSelection(current, activeId, sent))} openSignal={aiOpenSignal} hidden={split}
+        selection={aiSelection} onClearSelection={(sent) => setAiAsk((current) => clearActiveSelection(current, activeId, sent))} openSignal={aiOpenSignal} hidden={split || workspaceHidden}
         onGenerateImage={editable ? requestPageImageGeneration : undefined} />
       <NotePresentationBridge
         key={`present:${activeId}`}

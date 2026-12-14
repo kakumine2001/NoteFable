@@ -1,4 +1,11 @@
 export const ptBR: Record<string, string> = {
+  "Voice input": "Entrada de voz",
+  "Finish recording": "Finalizar gravação",
+  "Transcribing…": "Transcrevendo…",
+  "No speech detected.": "Nenhuma fala detectada.",
+  "No microphone was found.": "Nenhum microfone encontrado.",
+  "Microphone access was denied. Allow microphone access in your browser settings and try again.": "O acesso ao microfone foi negado. Permita o acesso nas configurações do navegador e tente novamente.",
+  "Could not start recording. Please try again.": "Não foi possível iniciar a gravação. Tente novamente.",
   "Deleting your NoteFable account does not cancel an App Store subscription. Cancel it in the App Store to avoid renewal.": "Excluir a conta NoteFable não cancela uma assinatura da App Store. Cancele na App Store para evitar a renovação.",
   "Manage App Store Subscription": "Gerenciar assinatura da App Store",
   "+{count} more": "+{count} mais",

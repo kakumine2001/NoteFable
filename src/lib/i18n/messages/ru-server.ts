@@ -1,5 +1,13 @@
 // Server (API & shared lib) error/status translations looked up via t() on the client.
 export const ruServer: Record<string, string> = {
+  "Allow third-party AI data sharing in Settings to use AI features.": "Чтобы пользоваться функциями ИИ, разрешите передачу данных сторонним сервисам ИИ в настройках.",
+  "Voice input is not configured.": "Голосовой ввод не настроен.",
+  "No audio was recorded.": "Звук не записан.",
+  "Recording is too long. Please keep it under 5 minutes.": "Запись слишком длинная. Её длительность должна быть меньше 5 минут.",
+  "Unsupported audio format.": "Этот формат аудио не поддерживается.",
+  "You've used today's free voice inputs. Sign in for more, or try again tomorrow.": "Вы исчерпали бесплатный лимит голосового ввода на сегодня. Войдите, чтобы увеличить лимит, или попробуйте снова завтра.",
+  "You've used today's voice inputs. Try again tomorrow.": "Вы исчерпали лимит голосового ввода на сегодня. Попробуйте снова завтра.",
+  "Could not transcribe audio. Please try again.": "Не удалось преобразовать аудио в текст. Попробуйте ещё раз.",
   "A JSON object is required.": "Требуется объект JSON.",
   "A page cannot be moved into its own sub-page.": "Страницу нельзя переместить в её собственную подстраницу.",
   "A page cannot be moved into itself.": "Страницу нельзя переместить саму в себя.",
