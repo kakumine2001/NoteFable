@@ -130,4 +130,63 @@ final class CodeChunksTests: XCTestCase {
         XCTAssertEqual(cache.spans(other, messageKey: "m", unit: "code", text: "steps ste"), other.spans(messageKey: "m", unit: "code", text: "steps ste"))
         XCTAssertEqual(cache.spans(other, messageKey: "m", unit: "code", text: "x"), [])
     }
+
+    func testAnalyzeLinesClassifiesPlainASCIIAndRTL() {
+        let asciiChunk = CodeChunks.split([CodeRun(text: "let x = 1\nreturn x", kind: nil)])[0]
+        XCTAssertFalse(asciiChunk.hasRTL)
+        XCTAssertEqual(asciiChunk.lines.map(\.text), ["let x = 1", "return x"])
+        XCTAssertEqual(asciiChunk.lines.map(\.start), [0, 10])
+        XCTAssertEqual(asciiChunk.lines.map(\.length), [9, 8])
+        XCTAssertEqual(asciiChunk.lines.map(\.isPlainASCII), [true, true])
+
+        let mixedChunk = CodeChunks.split([CodeRun(text: "\tindented\n你好 world\nplain", kind: nil)])[0]
+        XCTAssertFalse(mixedChunk.hasRTL)
+        XCTAssertEqual(mixedChunk.lines.map(\.isPlainASCII), [false, false, true])
+
+        let arabicChunk = CodeChunks.split([CodeRun(text: "let msg = \"مرحبا\"", kind: nil)])[0]
+        XCTAssertTrue(arabicChunk.hasRTL)
+        XCTAssertEqual(arabicChunk.lines.map(\.isPlainASCII), [false])
+
+        let hebrewChunk = CodeChunks.split([CodeRun(text: "// שלום", kind: .comment)])[0]
+        XCTAssertTrue(hebrewChunk.hasRTL)
+    }
+
+    func testLineSegmentsMapSingleMultiLineAndStressSpans() {
+        let chunk = CodeChunks.split([CodeRun(text: "aa bb\n\ncc dd", kind: nil)])[0]
+        let spans = [
+            ChatFindSpan(start: 0, end: 2, current: false),   // "aa" on line 0
+            ChatFindSpan(start: 3, end: 5, current: true),    // "bb" on line 0
+            ChatFindSpan(start: 5, end: 9, current: false),   // spans across empty line 1 into "cc" on line 2
+            ChatFindSpan(start: 10, end: 12, current: false), // "dd" on line 2
+        ]
+        XCTAssertEqual(CodeChunks.lineSegments(spans, in: chunk.lines), [
+            CodeSpanSegment(line: 0, start: 0, end: 2, current: false),
+            CodeSpanSegment(line: 0, start: 3, end: 5, current: true),
+            CodeSpanSegment(line: 2, start: 0, end: 2, current: false),
+            CodeSpanSegment(line: 2, start: 3, end: 5, current: false),
+        ])
+
+        // 1040 行 / 5200 命中：全部 21 段纯 ASCII、无 RTL，所有片段精确对应 "step"。
+        let chunks = CodeChunks.split(CodeHighlighter.highlight(stepLog, "text").runs(stepLog))
+        XCTAssertTrue(chunks.allSatisfy { !$0.hasRTL && $0.lines.allSatisfy(\.isPlainASCII) })
+        let highlight = ChatFindHighlight(
+            needle: ChatFind.needle("step"),
+            current: ChatFindMatch(messageKey: "m", unit: "code", occurrence: 4996)
+        )
+        let allSpans = highlight.spans(messageKey: "m", unit: "code", text: stepLog)
+        var totalSegments = 0
+        var currentSegments = 0
+        for chunk in chunks {
+            let local = CodeChunks.spans(allSpans, in: chunk)
+            let segments = CodeChunks.lineSegments(local, in: chunk.lines)
+            totalSegments += segments.count
+            for seg in segments {
+                if seg.current { currentSegments += 1 }
+                let units = Array(chunk.lines[seg.line].text.utf16)
+                XCTAssertEqual(String(decoding: units[seg.start..<seg.end], as: UTF16.self), "step")
+            }
+        }
+        XCTAssertEqual(totalSegments, 5200)
+        XCTAssertEqual(currentSegments, 1)
+    }
 }

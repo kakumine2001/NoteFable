@@ -15,6 +15,9 @@ final class FixtureStallMonitor: @unchecked Sendable {
         var maxAt: Double = 0
         var stalls = 0
         var stalledTotal: Double = 0
+        var stageMaxLatency: Double = 0
+        var stageStalls = 0
+        var stageStalledTotal: Double = 0
         var pendingSince: Date?
     }
 
@@ -48,6 +51,20 @@ final class FixtureStallMonitor: @unchecked Sendable {
     /// 从场景开始到现在多少秒。
     func elapsed() -> Double {
         lock.withLock { Date().timeIntervalSince(stats.start) }
+    }
+
+    /// 场景内的一步开始（例如 chat-find-narrow 的 1 / 5000 / 4999 逐次定位）：只重置本步统计，不影响整场统计。
+    func beginStage() {
+        lock.withLock {
+            stats.stageMaxLatency = 0
+            stats.stageStalls = 0
+            stats.stageStalledTotal = 0
+        }
+    }
+
+    /// 当前这一步里的主线程停顿统计。
+    func stageStats() -> (maxLatency: Double, stalls: Int, stalledTotal: Double) {
+        lock.withLock { (stats.stageMaxLatency, stats.stageStalls, stats.stageStalledTotal) }
     }
 
     /// `stall.max=0.12@3.4 stall.n=2 stall.sum=0.61`：最长一次等了多久（在场景的第几秒）、超过 0.25 秒的次数与合计。
@@ -91,9 +108,14 @@ final class FixtureStallMonitor: @unchecked Sendable {
                 stats.maxLatency = latency
                 stats.maxAt = at
             }
+            if latency > stats.stageMaxLatency {
+                stats.stageMaxLatency = latency
+            }
             if latency >= 0.25 {
                 stats.stalls += 1
                 stats.stalledTotal += latency
+                stats.stageStalls += 1
+                stats.stageStalledTotal += latency
             }
             return latency >= 1 ? (stats.scene, at) : nil
         }

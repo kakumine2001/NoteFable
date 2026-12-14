@@ -24,8 +24,10 @@ final class FixtureLaunch {
     let story: FixtureCatalog.Story
     let editorServer: URL?
     let editorCookie: String?
-    /// chat-find-narrow 的时间线（键盘升降、打开查找、输入检索词），写进 `NF_FIXTURE_METRIC`。
+    /// chat-find-narrow 的时间线（键盘升降、打开查找、1 / 5000 / 4999 逐次定位），写进 `NF_FIXTURE_METRIC`。
     private var narrowTrace = FixtureTrace()
+    /// chat-find-narrow 1 / 5000 / 4999 每一步的耗时、主线程停顿与定位结果，写进 `NF_FIXTURE_METRIC`。
+    private var narrowStages: [String] = []
     private var sampleImageURL: URL?
     private var sampleImageSize = 0
     private var samplePdfURL: URL?
@@ -523,10 +525,10 @@ final class FixtureLaunch {
 
         case .chatFindNarrow:
             // 320pt 的窗口（`ScreenshotHooks.windowWidthOverride`）里打开长步数记录，同样从标签栏的搜索进查找；
-            // 等查找栏挂上、键盘弹起后再输入检索词并往回跳两处（1 → 5000 → 4999），计数是最长的四位数写法。
-            // 时间线（`narrowTrace`，写进 `NF_FIXTURE_METRIC`）记下每一步和每个准备条件变成真 / 假的时刻（场景开始算的秒），
-            // 输入检索词、跳两处各自在主线程上花了多久；等的时候每 5 秒写一行 `NF_FIXTURE_PROGRESS`（各条件此刻的值）。
+            // 等查找栏挂上、键盘弹起后，逐次验证 1/5000 → 5000/5000 → 4999/5000 三步：每一步都等那一处真正滚到可视区
+            // 且连续 6 次轮询（约 0.3 秒）保持稳定，再分别记下同步耗时、端到端耗时、本步主线程停顿和实测位置，最终保留键盘与 4999/5000。
             narrowTrace = FixtureTrace()
+            narrowStages = []
             guard await openChat(FixtureCatalog.IDs.findSession, app: app, router: router, deadline: deadline) else {
                 narrowTrace.mark("chat-missing")
                 return false
@@ -543,35 +545,32 @@ final class FixtureLaunch {
                 narrowTrace.sampleKeyboard(up: KeyboardObserver.shared.top.isFinite)
                 return KeyboardObserver.shared.top.isFinite
             }
-            let queryStart = Date()
-            router.chatFind.setQuery(FixtureCatalog.Prompts.findStress, messages: app.chat.state.messages, systemText: app.systemText)
-            narrowTrace.mark("query", cost: Date().timeIntervalSince(queryStart))
-            let stepStart = Date()
-            router.chatFind.step(forward: false)
-            router.chatFind.step(forward: false)
-            narrowTrace.mark("steps", cost: Date().timeIntervalSince(stepStart))
-            let tick = router.chatFind.revealTick
-            let targetPosition = "\(ChatFind.maxMatches - 1)/\(ChatFind.maxMatches)"
-            // 查找栏按窄窗口排好、停在 4999/5000、键盘升起、量到了各部件宽度，而且那一处按 UIKit 量的此刻在可视区里
-            // （每次轮询现量，连续 6 次约 0.3 秒都在才算稳定；不只靠定位结束时的那一次记录）才算准备好。
-            var stable = 0
-            var nextProgress = Date().addingTimeInterval(5)
-            return await poll(until: deadline) {
-                let conditions = narrowConditions(router: router, tick: tick, targetPosition: targetPosition)
-                narrowTrace.sampleKeyboard(up: conditions.keyboard)
-                narrowTrace.sample(conditions)
-                stable = conditions.all ? stable + 1 : 0
-                narrowTrace.stable = stable
-                if Date() >= nextProgress {
-                    nextProgress = Date().addingTimeInterval(5)
-                    Self.writeStderr(String(
-                        format: "NF_FIXTURE_PROGRESS scene=%@ t=%.1f cond=%@ stable=%ld tick=%ld/%ld\n",
-                        ScreenshotScene.chatFindNarrow.rawValue, FixtureStallMonitor.shared.elapsed(),
-                        conditions.summary, stable, router.chatFind.revealTick, tick
-                    ))
-                }
-                return stable >= 6
+            let maxMatches = ChatFind.maxMatches
+            let ok1 = await awaitNarrowFindStage(
+                name: "1",
+                targetPosition: "1/\(maxMatches)",
+                router: router,
+                deadline: deadline
+            ) {
+                router.chatFind.setQuery(FixtureCatalog.Prompts.findStress, messages: app.chat.state.messages, systemText: app.systemText)
             }
+            let ok5000 = ok1 && await awaitNarrowFindStage(
+                name: "5000",
+                targetPosition: "\(maxMatches)/\(maxMatches)",
+                router: router,
+                deadline: deadline
+            ) {
+                router.chatFind.step(forward: false)
+            }
+            let ok4999 = ok5000 && await awaitNarrowFindStage(
+                name: "4999",
+                targetPosition: "\(maxMatches - 1)/\(maxMatches)",
+                router: router,
+                deadline: deadline
+            ) {
+                router.chatFind.step(forward: false)
+            }
+            return ok4999
 
         case .chatStreamed:
             router.selectTab(.chat)
@@ -882,7 +881,60 @@ final class FixtureLaunch {
             + " minInput=\(number(FindFieldFit.minInput)) revealed=\(live?.visible ?? false)"
             + " target=\(live?.detail ?? "nil") reveal=\(ScreenshotHooks.chatFindRevealSummary ?? "nil")"
             + " revealTick=\(tick) visibleTick=\(ScreenshotHooks.chatFindVisibleTick) stable=\(narrowTrace.stable)"
+            + " stages=\(narrowStages.isEmpty ? "none" : narrowStages.joined(separator: ";"))"
             + " last=\(narrowTrace.lastConditions) trace=\(narrowTrace.summary)\n"
+    }
+
+    /// chat-find-narrow 的单步验证（1 / 5000 / 4999）：执行动作后等待查找栏、键盘、计数、部件宽度和 UIKit 实测可见性
+    /// 连续 6 次轮询（约 0.3 秒）全通过，并记录本步的同步耗时、总耗时、主线程停顿与实测位置。
+    private func awaitNarrowFindStage(
+        name: String,
+        targetPosition: String,
+        router: AppRouter,
+        deadline: Date,
+        action: () -> Void
+    ) async -> Bool {
+        FixtureStallMonitor.shared.beginStage()
+        let stageStart = Date()
+        action()
+        let syncCost = Date().timeIntervalSince(stageStart)
+        narrowTrace.mark("s\(name)", cost: syncCost)
+        let tick = router.chatFind.revealTick
+        var stable = 0
+        var nextProgress = Date().addingTimeInterval(5)
+        let ok = await poll(until: deadline) {
+            let conditions = narrowConditions(router: router, tick: tick, targetPosition: targetPosition)
+            narrowTrace.sampleKeyboard(up: conditions.keyboard)
+            narrowTrace.sample(conditions)
+            stable = conditions.all ? stable + 1 : 0
+            narrowTrace.stable = stable
+            if Date() >= nextProgress {
+                nextProgress = Date().addingTimeInterval(5)
+                Self.writeStderr(String(
+                    format: "NF_FIXTURE_PROGRESS scene=%@ stage=%@ t=%.1f cond=%@ stable=%ld tick=%ld/%ld\n",
+                    ScreenshotScene.chatFindNarrow.rawValue, targetPosition, FixtureStallMonitor.shared.elapsed(),
+                    conditions.summary, stable, router.chatFind.revealTick, tick
+                ))
+            }
+            return stable >= 6
+        }
+        let elapsed = Date().timeIntervalSince(stageStart)
+        let stall = FixtureStallMonitor.shared.stageStats()
+        let live = ScreenshotHooks.chatFindTargetCheck()
+        let summary = String(
+            format: "%@:%@(sync=%.0fms,dur=%.2fs,stall=%.2f/%.2fs,n=%ld,target=%@)",
+            targetPosition,
+            ok ? "ok" : "timeout",
+            syncCost * 1000,
+            elapsed,
+            stall.maxLatency,
+            stall.stalledTotal,
+            stall.stalls,
+            live?.detail ?? "nil"
+        )
+        narrowStages.append(summary)
+        narrowTrace.mark("s\(name)-\(ok ? "ok" : "timeout")")
+        return ok
     }
 
     private func openChat(_ id: String, app: AppEnvironment, router: AppRouter, deadline: Date) async -> Bool {
