@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Removes finished work: worktrees, local branches and origin branches that are
 // already merged into origin/main, then fast-forwards the main checkout.
+// From main, also sweep unused NoteFable Vercel Previews.
 //
 //   npm run git:cleanup              clean up
 //   npm run git:cleanup -- --dry-run show what would be removed
@@ -138,4 +139,25 @@ if (mainCheckout.branch === "refs/heads/main" && !isDirty(mainDir)) {
 if (skipped.length) {
   console.log("\nLeft in place:");
   for (const s of skipped) console.log(`  ${s}`);
+}
+
+// Only the trusted main checkout runs the project-wide Preview sweep. A fork
+// or an unrelated checkout must never clean the upstream Vercel project.
+const upstream = /^(?:https:\/\/(?:[^/@]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)kakumine2001\/NoteFable(?:\.git)?$/i;
+if (samePath(here, mainDir)) {
+  if (!upstream.test(git(["remote", "get-url", "origin"]))) {
+    console.log("Preview cleanup skipped: not the NoteFable origin");
+  } else if (mainCheckout.branch !== "refs/heads/main" || isDirty(mainDir)) {
+    console.log("Preview cleanup skipped: need a clean main checkout");
+  } else if (dryRun ? !isAncestor("HEAD") : git(["rev-parse", "HEAD"]) !== git(["rev-parse", MAIN])) {
+    console.log("Preview cleanup skipped: main is out of sync with origin/main");
+  } else {
+    try {
+      const { cleanupPreviews } = await import("./cleanup-previews.mjs");
+      cleanupPreviews(dryRun);
+    } catch (error) {
+      console.error(`Preview cleanup incomplete: ${error.message}`);
+      process.exitCode = 1;
+    }
+  }
 }
