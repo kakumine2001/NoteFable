@@ -579,6 +579,7 @@ struct FixtureCatalog: Sendable {
                     [
                         "id": "fx-msg-image-2",
                         "role": "ASSISTANT",
+                        "versions": ["index": 2, "total": 2, "prevId": "fx-msg-image-2a", "nextId": .null],
                         "content": "",
                         "model": "gpt-6-luna",
                         "createdAt": .string(iso(-60)),

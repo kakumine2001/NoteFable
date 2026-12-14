@@ -72,6 +72,26 @@ final class ChatTurnActionsTests: XCTestCase {
     }
 
     @MainActor
+    func testRegeneratedImageKeepsItsVersionNavigationAfterRefresh() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let vm = await openChat(backend, clock)
+        let image = GeneratedImageDto(id: "im", dataUrl: "/api/attachments/im/image")
+        vm.regenerate("a1")
+        backend.events.send(.done(ChatStreamDone(
+            sessionId: "s1", userMessageId: "u1", assistantMessageId: "a3", versions: true, attachments: true, generatedImage: image
+        )))
+        var answer = chatDto("a3", "ASSISTANT", "", versions: MessageVersions(index: 2, total: 2, prevId: "a1"))
+        answer.generatedImages = [image]
+        backend.storedBySession?["s1"] = [chatDto("u1", "USER", "question"), answer]
+        backend.events.close()
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(vm.state.messages.last?.id, "a3")
+        XCTAssertEqual(vm.state.messages.last?.versions?.prevId, "a1")
+        XCTAssertEqual(vm.state.messages.last?.images.first?.dataUrl, backend.absoluteUrl(image.dataUrl))
+    }
+
+    @MainActor
     func testEditingSendsTheNewTextForThatMessageAndKeepsItsAttachmentsOnScreen() async {
         let clock = ChatTestClock()
         let backend = newBackend()

@@ -1,0 +1,1 @@
+Ask for an image directly in chat, then request an edit and an illustrated explanation. Check that image replies remain visible if history refresh fails and that you can switch versions and report an image-only reply.
