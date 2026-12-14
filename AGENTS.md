@@ -18,12 +18,13 @@ Next.js 16 App Router, React 19, Tailwind v4, Prisma 7, Neon PostgreSQL, Vercel,
 
 ## Branches and Parallel Agents
 
-- Fetch and check `origin/main`, worktrees and open branches for duplicate work. Create a new branch from `origin/main` per task. For a small solo task, use the primary checkout if clean, on `main` and exclusively yours. Otherwise create a separate worktree. Read-only agents can share.
-- One writer per worktree. Never commit, stash or revert another agent's work. Commit as soon as local checks pass.
+- One task, one branch, one worktree. Start with `npm run git:cleanup` and `git worktree list`, check `origin/main` and open branches so you don't duplicate shipped/in-flight work, then branch from `origin/main` in its own worktree named after the task. Never mix two features on one branch or commit/stash/revert another agent's uncommitted changes.
+- One writing agent per worktree; a second agent reviews read-only.
+- Commit on the task branch as soon as a unit passes checks; keep branches short-lived.
 - Merge only with a merge commit (`gh pr merge --merge`, no squash or rebase). Include `Closes #<n>` / `Fixes #<n>` in the PR body when completing an issue (`Part of #<n>` for partial PRs) and confirm completed issues closed after merge.
-- After merging, return the primary checkout to `main` if you switched it, then run `npm run git:cleanup` there in the same turn. Resolve skips for your task and never reuse merged branches.
+- After merging, clean up locally in the same turn from the main checkout with `npm run git:cleanup` (resolve anything skipped; never reuse a merged branch).
 - Codex (GPT-6.3 Astra), including in T3 Code, owns planning, key decisions, verification and delivery. Handle simple tasks and tightly coupled changes directly.
-- Parallelize independent work across GPT or Antigravity subagents when it improves quality or saves time. When both are equally suited, prefer Antigravity (Gemini 4 Neon) to conserve Codex tokens. Serialize dependent edits and stop the previous writer before taking over.
+- Parallelize independent work across GPT or Antigravity subagents when it improves quality or saves time. When both are equally suited, prefer Antigravity (Gemini 4 Neon) to conserve Codex tokens. Give each writer a separate branch and worktree. Serialize dependent edits and stop the previous writer before taking over.
 
 ## System Invariants
 
