@@ -146,6 +146,7 @@ mobile/android/
 
 - 抽屉头部右侧有搜索与"关闭侧栏"按钮，下方为紧凑横向双胶囊 `Chat | Workspace` 切换。
 - 列表顺序与视觉层级：放大加粗分区标题（14sp/680）：`Pinned`（有置顶项目或置顶聊天时显示）→ `Projects ›`（点击标题进入项目总览 `ProjectsOverview`，右侧 `＋` 打开 `ProjectEditorDialog` 新建项目并在创建后直达项目主页；最多显示 4 个未置顶项目并附「查看全部 (N)」）→ `Chats`（未归属项目的聊天，保留会话 Emoji，标题 15.5sp 更高对比度）。聊天侧与工作区侧共用 `SidebarViewModel.state.projects` 作为唯一项目状态源，任一侧的新建、编辑、置顶、拖动重排（`POST /api/chat-projects/reorder`）或统一删除（`DELETE /api/chat-projects/:id`）立即同步到另一侧。
+- 项目总览的标题和新建按钮按实测宽度排布，放不下时按钮另起一行，说明始终占满内容宽度。读取失败时重试按钮为错误信息让出空间。搜索提示随文字增高，卡片较窄时项目简介和计数移到名称与快捷开聊按钮下方。
 - 项目行与项目主页（Project Hub）：侧栏（聊天侧与工作区侧）与总览页的项目行均使用彩色自定义图标徽章（12 个精选 Lucide 图标 × 8 组浅/深语义色）并按 `pinned DESC, position ASC` 排列。聊天侧点击直接进入独立项目主页，行尾常驻快捷 `✎` 开聊按钮（进入项目主页并立即聚焦输入框，无需再点 `…`），长按可拖动重排项目（不拖则弹出菜单：新聊天 / 置顶 / 编辑项目 / 项目设置 / 删除）；工作区侧点击折叠/展开项目页面，长按可拖动重排项目，`…` 与长按菜单提供新建页面（各页面类型 / AI 生成 / 导入 PPTX）/ 打开项目主页 / 编辑项目 / 置顶或取消置顶 / 统一删除。项目主页包含英雄头（大号徽章、名称、可点击编辑的简介、置顶键与精简的更多菜单——仅保留编辑与删除项目，不再重复放置指示或知识库入口）、通栏「共通指示」卡片、`Chats (N) | Knowledge (N)` 标签页（Knowledge 页清晰区分已上传项目文件、项目内自动知识页面、项目外显式链接页面，均支持行内直接删除文件或取消关联/取消始终包含；既在项目内又显式链接的页面仅显示一次并标 `Always included`，计数为文件数 + 去重页面数；右侧单一 `+ Add` 胶囊菜单合并新建页面（各类型 / AI 生成 / 导入 PPTX）、直接上传本地文件（PDF / 文本 / 代码 / 图片，每项目最多 10 个、单个 ≤ 4 MiB，`POST /api/chat-projects/:id/files`）与打开「从工作区添加」选择器，空态不重复放按钮），以及底部直接集成的聊天输入框（发送时在项目内自动新建会话并切入实时对话）。查看项目内聊天时，顶栏提供可点击的项目徽章面包屑一键返回项目主页（Android 项目主页顶栏仍保留 `<` 返回全部项目页按钮；iOS 端省略该顶栏返回按钮，统一由侧栏切换）。
 - 从工作区添加页面（`ProjectKnowledgeSheet`）：由 Knowledge 页 `+ Add` 菜单直达，专注搜索并勾选始终优先包含的工作区页面（最多 5 篇，标记已在项目内的页面 `In this project`，并说明项目内页面已自动纳入知识库、勾选代表始终优先包含；显示类型与相对时间），不再重复渲染文件上传卡或已有知识列表；文件和关联页面都会实时带入项目内聊天的上下文并在过程面板（`ChatActivity`）显示来源标签。
 - 聊天行与拖动排序：保留行首 Emoji 图标按钮（点开表情选择器），长按后拖动可排序（`POST /api/sessions/reorder`）或拖到项目行 / `Chats` 标题上移入 / 移出项目，长按不拖则弹出“更多”菜单（置顶、改名、移到项目、删除；TalkBack 同步暴露自定义操作）；项目行同样支持长按拖动重排（`POST /api/chat-projects/reorder`）。
@@ -366,7 +367,7 @@ cd mobile/android
 ./gradlew recordRoborazziDebug --tests '*ProjectsOverviewBodyTest*'   # Compose 画面截图，输出 app/build/outputs/roborazzi/
 ```
 
-- **画面测试与截图（Robolectric + Roborazzi，Apache-2.0，只在测试依赖里）**：没有 KVM、跑不了模拟器的机器也能在 JVM 上渲染 Compose 画面（`@GraphicsMode(NATIVE)`）。断言照常在 `testDebugUnitTest` 里跑（CI 同样），`captureRoboImage` 只在 `recordRoborazziDebug` 时写 PNG（不提交，没有参照图比对）。字体是 Robolectric 的替代字体，排版、间距和 RTL 镜像可信，字形不等于真机。现有：`ProjectsOverviewBodyTest`（项目总览的空页、列表与计数、搜索无结果、未读到 / 读失败 / 缓存列表加读失败与重试、阿拉伯语 RTL）。
+- **画面测试与截图（Robolectric + Roborazzi，Apache-2.0，只在测试依赖里）**：没有 KVM、跑不了模拟器的机器也能在 JVM 上渲染 Compose 画面（`@GraphicsMode(NATIVE)`）。断言照常在 `testDebugUnitTest` 里跑（CI 同样），`captureRoboImage` 只在 `recordRoborazziDebug` 时写 PNG（不提交，没有参照图比对）。字体是 Robolectric 的替代字体，排版、间距和 RTL 镜像可信，字形不等于真机。现有：`ProjectsOverviewBodyTest`（项目总览的空页、列表与计数、搜索无结果、未读到 / 读失败 / 缓存列表加读失败与重试、阿拉伯语 RTL、320dp 德语双倍字号下滚动重试并打开项目）。
 
 - **原生编辑栏**（约定见 [notes-flow.md](notes-flow.md) 的“原生编辑栏”；iOS 是 Liquid Glass 胶囊，Android 是 Material 3 工具栏）：
   - 桥（`ui/NoteEditor.kt`）：`NoteEmbedBridge.canShowEditBar()` 声明后网页不再显示自己的浮动格式工具栏和块选择栏；`editState` / `editMenus` 解析成 `EmbedMessage.EditState` / `EditMenus`，只由 `NoteEmbedHost` 收下（`editState`、`editMenusFor(lang)`），不往外转；操作走 `bridge.edit(EditCommand)`（`editScript`，网页没有 `edit` 函数时什么都不做）。换页、离开（`park`）、WebView 重新载入 / 销毁 / 崩溃、全屏向导类画面接走 WebView 时状态回到 none；放映、盖着的向导 / AI 生成 / PPTX 导入期间只是不显示（网页的状态只在变化时发，清掉了回来就不显示了）。

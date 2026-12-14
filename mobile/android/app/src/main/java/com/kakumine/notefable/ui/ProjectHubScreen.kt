@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -41,10 +42,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -54,8 +57,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.roundToIntRect
@@ -669,6 +674,36 @@ internal fun ProjectHubBody(
     }
 }
 
+/** Leave room for a full heading or a readable error line before placing its action inline. */
+@Composable
+private fun OverviewActionRow(
+    modifier: Modifier = Modifier,
+    error: Boolean = false,
+    message: @Composable () -> Unit,
+    action: @Composable () -> Unit,
+) {
+    Layout(
+        content = {
+            message()
+            action()
+        },
+        modifier = modifier.fillMaxWidth(),
+    ) { (text, button), constraints ->
+        val width = constraints.maxWidth
+        val control = button.measure(constraints.copy(minWidth = 0))
+        val remaining = width - control.width - 12.dp.roundToPx()
+        val lineWidth = text.maxIntrinsicWidth(Constraints.Infinity)
+        val stacked = remaining < if (error) minOf(lineWidth, 12.8.sp.roundToPx() * 13) else lineWidth
+        val label = text.measure(Constraints.fixedWidth(if (stacked) width else remaining))
+        val height = if (stacked) label.height + 8.dp.roundToPx() + control.height else maxOf(label.height, control.height)
+        layout(width, height) {
+            label.placeRelative(0, if (stacked) 0 else (height - label.height) / 2)
+            control.placeRelative(if (stacked) 0 else width - control.width,
+                if (stacked) height - control.height else (height - control.height) / 2)
+        }
+    }
+}
+
 @Composable
 internal fun ProjectsOverviewBody(
     projects: List<ChatProjectSummary>,
@@ -708,52 +743,61 @@ internal fun ProjectsOverviewBody(
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            OverviewActionRow(message = {
                 Text(stringResource(R.string.projects), color = Sm.Ink, fontSize = 24.sp, fontWeight = FontWeight(750))
-                Text(
-                    stringResource(R.string.sb_projects_subtitle),
-                    color = Sm.Muted,
-                    fontSize = 13.5.sp,
-                    lineHeight = 19.sp,
-                    modifier = Modifier.padding(top = 3.dp),
-                )
+            }) {
+                NotionButton(stringResource(R.string.new_project), primary = true, onClick = { creating = true })
             }
-            NotionButton(stringResource(R.string.new_project), primary = true, onClick = { creating = true })
+            Text(
+                stringResource(R.string.sb_projects_subtitle),
+                color = Sm.Muted,
+                fontSize = 13.5.sp,
+                lineHeight = 19.sp,
+                style = TextStyle(lineBreak = LineBreak.Paragraph.copy(wordBreak = LineBreak.WordBreak.Phrase)),
+            )
         }
 
-        // 读失败：已有列表照常显示，上面一条错误和重试（点了就消失，只重新请求一次）。
-        if (failed) ErrorBar(stringResource(R.string.sb_err_load_projects), onRetry)
+        if (failed) {
+            OverviewActionRow(
+                error = true,
+                modifier = Modifier.clip(RoundedCornerShape(4.8.dp)).background(Sm.ErrorBg)
+                    .padding(horizontal = 10.4.dp, vertical = 8.8.dp),
+                message = {
+                    Text(stringResource(R.string.sb_err_load_projects), color = Sm.ErrorText,
+                        fontSize = 12.8.sp, style = TextStyle(lineBreak = LineBreak.Paragraph.copy(wordBreak = LineBreak.WordBreak.Phrase)))
+                },
+            ) { NotionButton(stringResource(R.string.retry), onClick = onRetry) }
+        }
         if (!loaded && !failed && projects.isEmpty()) {
             Text(stringResource(R.string.sb_loading), color = Sm.Muted, fontSize = 14.sp)
         }
 
         if (showSearch) {
-            // Search input
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Sm.Sidebar)
-                    .border(1.dp, Sm.Border, RoundedCornerShape(12.dp))
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                LucideIcon(Lucide.Search, 15.dp, Sm.Muted)
-                Box(Modifier.weight(1f)) {
-                    if (query.isEmpty()) Text(stringResource(R.string.sb_search_projects), color = Sm.Faint, fontSize = 14.5.sp)
-                    BasicTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        singleLine = true,
-                        textStyle = TextStyle(color = Sm.Ink, fontSize = 14.5.sp),
-                        cursorBrush = SolidColor(Sm.Blue),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
+            val searchShape = RoundedCornerShape(12.dp)
+            BasicTextField(
+                value = query,
+                onValueChange = { query = it },
+                singleLine = true,
+                textStyle = TextStyle(color = Sm.Ink, fontSize = 14.5.sp),
+                cursorBrush = SolidColor(Sm.Blue),
+                modifier = Modifier.fillMaxWidth().clip(searchShape)
+                    .background(Sm.Sidebar).border(1.dp, Sm.Border, searchShape),
+                decorationBox = { input ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        LucideIcon(Lucide.Search, 15.dp, Sm.Muted)
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            if (query.isEmpty()) Text(stringResource(R.string.sb_search_projects), color = Sm.Faint,
+                                fontSize = 14.5.sp, style = TextStyle(lineBreak = LineBreak.Heading))
+                            input()
+                        }
+                    }
+                },
+            )
         }
 
         if (filtered.isEmpty()) {
@@ -775,60 +819,7 @@ internal fun ProjectsOverviewBody(
                 filtered.forEach { project ->
                     val chatsCount = chatCounts[project.id] ?: 0
                     val knowledgeCount = project.resolvedKnowledgeCount
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Sm.Sidebar)
-                            .border(1.dp, Sm.Border, RoundedCornerShape(14.dp))
-                            .clickable { onOpenProject(project.id) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        ProjectBadge(icon = project.icon, color = project.color, size = ProjectBadgeSize.Md)
-                        Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    project.name,
-                                    color = Sm.Ink,
-                                    fontSize = 15.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                if (project.pinned) LucideIcon(Lucide.Pin, 12.dp, Sm.Faint)
-                            }
-                            if (!project.description.isNullOrBlank()) {
-                                Text(
-                                    project.description,
-                                    color = Sm.Muted,
-                                    fontSize = 12.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(top = 2.dp),
-                                )
-                            }
-                            Text(
-                                stringResource(R.string.sb_chats_and_knowledge, chatsCount, knowledgeCount),
-                                color = Sm.Faint,
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(top = 3.dp),
-                            )
-                        }
-                        val quickLabel = stringResource(R.string.sb_new_chat_in_name, project.name)
-                        Box(
-                            Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(9.dp))
-                                .clickable { onQuickChatInProject(project.id) }
-                                .semantics { contentDescription = quickLabel; role = Role.Button },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            LucideIcon(Lucide.PenLine, 16.dp, Sm.Muted)
-                        }
-                    }
+                    OverviewProjectCard(project, chatsCount, knowledgeCount, onOpenProject, onQuickChatInProject)
                 }
             }
         }
@@ -843,6 +834,64 @@ internal fun ProjectsOverviewBody(
                 err
             },
         )
+    }
+}
+
+@Composable
+private fun OverviewProjectCard(
+    project: ChatProjectSummary,
+    chatsCount: Int,
+    knowledgeCount: Int,
+    onOpenProject: (String) -> Unit,
+    onQuickChatInProject: (String) -> Unit,
+) {
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .background(Sm.Sidebar).border(1.dp, Sm.Border, RoundedCornerShape(14.dp))
+            .clickable { onOpenProject(project.id) }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        // Reserve space for the badge, chat action and gaps before sizing the details.
+        val compact = maxWidth >= 96.dp + with(LocalDensity.current) { 12.sp.toDp() * 12 }
+        @Composable
+        fun Details() {
+            if (!project.description.isNullOrBlank()) {
+                Text(project.description, color = Sm.Muted, fontSize = 12.5.sp,
+                    maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp))
+            }
+            Text(
+                stringResource(R.string.sb_chats_and_knowledge, chatsCount, knowledgeCount),
+                color = Sm.Faint, fontSize = 12.sp,
+                style = TextStyle(lineBreak = LineBreak.Heading),
+                modifier = Modifier.padding(top = 3.dp),
+            )
+        }
+        Column {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ProjectBadge(icon = project.icon, color = project.color, size = ProjectBadgeSize.Md)
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(project.name, color = Sm.Ink, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false))
+                        if (project.pinned) LucideIcon(Lucide.Pin, 12.dp, Sm.Faint)
+                    }
+                    if (compact) Details()
+                }
+                val quickLabel = stringResource(R.string.sb_new_chat_in_name, project.name)
+                Box(
+                    Modifier.size(36.dp).clip(RoundedCornerShape(9.dp))
+                        .clickable { onQuickChatInProject(project.id) }
+                        .semantics { contentDescription = quickLabel; role = Role.Button },
+                    contentAlignment = Alignment.Center,
+                ) { LucideIcon(Lucide.PenLine, 16.dp, Sm.Muted) }
+            }
+            if (!compact) Details()
+        }
     }
 }
 

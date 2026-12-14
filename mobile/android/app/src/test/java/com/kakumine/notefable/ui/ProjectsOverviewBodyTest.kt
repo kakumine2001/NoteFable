@@ -1,23 +1,31 @@
 package com.kakumine.notefable.ui
 
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.kakumine.notefable.R
 import com.kakumine.notefable.data.ChatProjectSummary
 import com.kakumine.notefable.data.SessionSummary
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -237,5 +245,41 @@ class ProjectsOverviewBodyTest {
         compose.onAllNodesWithText(newProject).assertCountEquals(1)
         compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
         shot("empty-rtl")
+    }
+
+    @Test
+    @Config(qualifiers = "de-w320dp-h568dp-xhdpi")
+    fun `large text keeps the heading intact and a cached project reachable after retry`() {
+        val app = RuntimeEnvironment.getApplication()
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                NoteFableTheme {
+                    ProjectsOverviewBody(
+                        projects = listOf(research),
+                        sessions = emptyList(),
+                        createProject = { _, _, _, _ -> null to null },
+                        onOpenProject = { opened += it },
+                        onQuickChatInProject = {},
+                        failed = true,
+                        onRetry = { retries++ },
+                    )
+                }
+            }
+        }
+        val heading = compose.onNodeWithText(app.getString(R.string.projects)).fetchSemanticsNode()
+        val create = compose.onNodeWithText(app.getString(R.string.new_project)).fetchSemanticsNode()
+        assertTrue(heading.boundsInRoot.bottom <= create.boundsInRoot.top)
+        val width = compose.onRoot().fetchSemanticsNode().size.width
+        for (id in listOf(R.string.sb_projects_subtitle, R.string.sb_err_load_projects)) {
+            assertTrue(compose.onNodeWithText(app.getString(id)).fetchSemanticsNode().size.width >= width * 0.75f)
+        }
+        shot("large-de")
+        compose.onNodeWithText(app.getString(R.string.retry)).performScrollTo().assertIsDisplayed().performTouchInput { click() }
+        compose.waitForIdle()
+        assertEquals(1, retries)
+        compose.onNodeWithText("Research Hub").performScrollTo().assertIsDisplayed().performTouchInput { click() }
+        compose.waitForIdle()
+        assertEquals(listOf("p1"), opened)
+        shot("large-de-list")
     }
 }
