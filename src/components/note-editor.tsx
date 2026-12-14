@@ -41,6 +41,7 @@ import { cachedBlockNoteDictionary, fallbackBlockNoteDictionary, loadBlockNoteDi
 import type { Locale, TextDirection } from "@/lib/i18n/locale";
 import { msg } from "@/lib/i18n/translate";
 import { fetchWorkspacePageList } from "@/lib/workspace-page-list";
+import { withLivePageTitles } from "@/lib/live-page-titles";
 import { PageKindIcon } from "@/components/page-kind-icon";
 
 export function sideMenuPlacementFor(dir: TextDirection): "left-start" | "right-start" {
@@ -995,7 +996,7 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
       ...(isNoteDate(typed) ? [{ key: "typed", title: formatNoteDate(typed, locale), date: typed }] : []),
     ].filter((item) => !q || partialDate || item.key === "typed" || item.title.toLowerCase().includes(q) || item.key.includes(q))
       .map((item) => ({ key: `date:${item.key}`, title: item.title, subtext: formatNoteDate(item.date, locale), group: t("Date"), icon: <CalendarDays size={18} />, onItemClick: insert(dateMention(item.date)) }));
-    const pageItems = (pageMentions ? pages ?? [] : []).filter((page) => page.id !== currentPageId && (!q || (page.title || t("Untitled")).toLowerCase().includes(q)))
+    const pageItems = (pageMentions ? withLivePageTitles(pages ?? []) : []).filter((page) => page.id !== currentPageId && (!q || (page.title || t("Untitled")).toLowerCase().includes(q)))
       .slice(0, 8).map((page) => ({ key: `page:${page.id}`, title: page.title || t("Untitled"), group: t("Link to page"),
         icon: page.icon ? <span className="notes-mention-menu-emoji"><NoteIcon icon={page.icon} /></span> : <PageKindIcon kind={page.kind} size={18} />, onItemClick: insert(pageMention(page.id, page.title)) }));
     return [...pageItems, ...dates];

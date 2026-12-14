@@ -34,6 +34,7 @@ vi.mock("@/components/i18n-provider", () => ({
   useI18n: () => ({ t: (key: string) => key, tag: "en", dir: "ltr", locale: "en" }),
   useT: () => (key: string) => key,
 }));
+vi.mock("@/components/assistant-markdown-body", () => ({ AssistantMarkdownBody: () => null }));
 
 vi.mock("@/components/app-icon", () => ({
   AppIcon: ({ state }: { state?: string }) => <span data-testid="fab-icon" data-state={state} />,

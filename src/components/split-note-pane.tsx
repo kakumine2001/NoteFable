@@ -5,6 +5,7 @@ import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } fro
 import { useI18n } from "@/components/i18n-provider";
 import { NotePageMenu } from "@/components/note-page-menu";
 import { PageFindBar } from "@/components/page-find-bar";
+import { FIND_BARS_INTENT_HANDLERS } from "@/lib/lazy-dialogs";
 import { NotesWorkspace } from "@/components/notes-workspace";
 import { localizeSystemText } from "@/lib/i18n/translate";
 import { drawNoteDiagram } from "@/lib/draw-diagram-jobs";
@@ -13,6 +14,7 @@ import { openPptxImport } from "@/lib/pptx-import-jobs";
 import { dispatchSlidesCommand } from "@/lib/native-bridge";
 import { isSlidesCommandHostReady, subscribeSlidesCommandHost } from "@/lib/slides/ai-context";
 import { recentPages } from "@/lib/notes-home-text";
+import { useLivePageList } from "@/lib/live-page-titles";
 import type { useNotePages } from "@/lib/use-note-pages";
 import type { NoteQueueHandle } from "@/lib/note-save-queue";
 import { useNoteQueueSelector } from "@/lib/use-note-queue";
@@ -96,10 +98,13 @@ export function SplitNotePane({
   const [query, setQuery] = useState("");
   const pickerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const paneRef = useRef<HTMLElement>(null);
   const pickerId = useId();
 
+  // 題名の入力中に一覧より先に進んでいる題名を重ねる（ページ選択を開いたときなど、描き直すたびに今の題名になる）。
+  const pages = useLivePageList(notes.pages);
   const activeSummary: NotePageSummary | undefined = notes.activeId
-    ? notes.pages.find((page) => page.id === notes.activeId)
+    ? pages.find((page) => page.id === notes.activeId)
     : undefined;
   const activeSlidesId = activeSummary && pageKindOf(activeSummary) === "slides" ? activeSummary.id : null;
   const slidesEditorReady = useSyncExternalStore(
@@ -113,13 +118,13 @@ export function SplitNotePane({
     (pageKindOf(activeSummary) !== "slides" || slidesEditorReady),
   );
   const activeSettings = pageSettingsOf(activeSummary);
-  const recent = useMemo(() => recentPages(notes.pages, 8), [notes.pages]);
+  const recent = useMemo(() => recentPages(pages, 8), [pages]);
 
   const filteredPages = useMemo(() => {
     const trimmed = query.trim().toLowerCase();
-    if (!trimmed) return notes.pages.slice(0, 60);
-    return notes.pages.filter((page) => page.title.toLowerCase().includes(trimmed)).slice(0, 60);
-  }, [notes.pages, query]);
+    if (!trimmed) return pages.slice(0, 60);
+    return pages.filter((page) => page.title.toLowerCase().includes(trimmed)).slice(0, 60);
+  }, [pages, query]);
 
   useEffect(() => {
     if (!pickerOpen) return;
@@ -140,8 +145,19 @@ export function SplitNotePane({
 
   const currentKind = activeSummary?.kind ?? notes.active?.kind;
 
+  // 右上の × で閉じるとき、フォーカスがペインと一緒に消えて body に落ちないよう、先に上部バーの分割表示のボタン（開き直す場所）へ移す。
+  // フォーカスがペインの外（左のチャットなど）にあるときは動かさない。
+  const closePane = () => {
+    const pane = paneRef.current;
+    const active = document.activeElement;
+    if (pane && (!active || active === document.body || pane.contains(active))) {
+      document.querySelector<HTMLElement>("[data-split-view-toggle]")?.focus({ preventScroll: true });
+    }
+    onClose();
+  };
+
   return (
-    <aside className="workspace-split-note" aria-label={t("Workspace")}>
+    <aside ref={paneRef} className="workspace-split-note" aria-label={t("Workspace")}>
       <header className="notion-topbar workspace-split-header">
         <div className="relative min-w-0 flex-1" ref={pickerRef}>
           {notes.active && (activeSummary?.kind ?? notes.active.kind) === "whiteboard" ? (
@@ -251,7 +267,9 @@ export function SplitNotePane({
             <button
               type="button"
               className="notion-icon-button grid"
+              {...FIND_BARS_INTENT_HANDLERS}
               onClick={() => setFindPageId(activeSummary.id)}
+              data-page-find-trigger=""
               aria-label={t("Find in page")}
               title={t("Find in page")}
             >
@@ -296,7 +314,7 @@ export function SplitNotePane({
           <button
             type="button"
             className="notion-icon-button grid"
-            onClick={onClose}
+            onClick={closePane}
             aria-label={t("Close split view")}
             title={t("Close split view")}
           >

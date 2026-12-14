@@ -16,15 +16,13 @@ vi.mock("@/components/i18n-provider", () => ({ useT: () => (text: string) => tex
 vi.mock("@/components/models-provider", () => ({ useModels: () => ({ options: [] }) }));
 vi.mock("@/components/app-icon", () => ({ AppIcon: () => null }));
 // 回答の Markdown の描き手の断片。開けるまで読み込みが終わらない（読み込み中の表示を確かめる）。
-const bodyGate = vi.hoisted(() => {
+let bodyGate: { ready: Promise<void>; open: () => void };
+function resetBodyGate() {
   let open = () => {};
   const ready = new Promise<void>((resolve) => { open = resolve; });
-  return { ready, open: () => open() };
-});
-vi.mock("@/components/assistant-markdown-body", async () => {
-  await bodyGate.ready;
-  return { AssistantMarkdownBody: () => null };
-});
+  bodyGate = { ready, open };
+}
+resetBodyGate();
 vi.mock("@/components/assistant-markdown", async () => {
   const loader = await import("@/lib/assistant-markdown-loader");
   return {
@@ -231,6 +229,8 @@ describe("ChatMessage live replies", () => {
 describe("ChatMessage while the Markdown renderer is loading", () => {
   beforeEach(() => {
     markdownRenders.length = 0;
+    resetBodyGate();
+    markdownLoader.setAssistantMarkdownImporterForTests(() => bodyGate.ready.then(() => ({ AssistantMarkdownBody: () => null })));
     markdownLoader.resetAssistantMarkdownForTests();
   });
   afterEach(() => {

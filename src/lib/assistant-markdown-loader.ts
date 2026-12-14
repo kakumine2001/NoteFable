@@ -40,6 +40,8 @@ export function remarkRestorePreviewMathPipes() {
   };
 }
 
+type AssistantMarkdownModule = { AssistantMarkdownBody: ComponentType<AssistantMarkdownProps> };
+let bodyImporterForTests: (() => Promise<AssistantMarkdownModule>) | null = null;
 let body: ComponentType<AssistantMarkdownProps> | null = null;
 let loading: Promise<void> | null = null;
 // 打包の実行時は一度失敗した断片を覚えていて、同じページの中では取り直せない（lazy-ui.tsx と同じ）。失敗したら再読み込みまで記号を外した文字で出す。
@@ -78,7 +80,8 @@ export function peekAssistantMarkdownBody() {
 // 読み込みを始める（会話を出す・回答が来るのが確かなとき）。
 export function loadAssistantMarkdown() {
   if (typeof window === "undefined" || body || loading || failed) return;
-  loading = import("@/components/assistant-markdown-body").then(
+  const load = bodyImporterForTests ? bodyImporterForTests() : import("@/components/assistant-markdown-body");
+  loading = load.then(
     (mod) => provideAssistantMarkdownBody(mod.AssistantMarkdownBody),
     () => {
       loading = null;
@@ -136,6 +139,11 @@ if (typeof window !== "undefined" && typeof location !== "undefined" && /[?&]cha
 export async function ensureAssistantMarkdownForTests() {
   loadAssistantMarkdown();
   await loading;
+}
+
+// テスト用：断片の動的 import を差し替える（Vitest の非同期 vi.mock ファクトリが再入で実ファイルへ落ちるのを防ぐ）。
+export function setAssistantMarkdownImporterForTests(importer: (() => Promise<AssistantMarkdownModule>) | null) {
+  bodyImporterForTests = importer;
 }
 
 // テスト用：状態を最初に戻す。

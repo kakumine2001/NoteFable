@@ -133,6 +133,53 @@ export function preloadComposerPageDialogs() {
   return composerPageDialogs.preload();
 }
 
+// 11) 上部バーの虫眼鏡から開く検索欄の中身（ページ内検索・聊天の中の検索。find-bars.tsx で 1 チャンク。page-find.ts ごと）。
+// 欄の外枠・Esc・端末の「戻る」は page-find-bar.tsx / chat-find-bar.tsx に常駐し、届くまでの仮表示もその枠の中に出す。
+export const findBars = createLazyModule(() => import("@/components/find-bars"));
+
+export function preloadFindBars() {
+  return findBars.preload();
+}
+
+// 12) プロジェクトの画面（プロジェクトのページ ProjectHub と一覧 ProjectsOverview。project-views.ts で 1 チャンク。
+// 知識を足す小窓と、作成・編集の小窓ごと）。どちらもサイドバーのプロジェクトの見出し・行から行き来するので一緒に取る。
+// 仮表示（届くまでの見出しと読み込み中・失敗）は lazy-project-views.tsx。
+export const projectViews = createLazyModule(() => import("@/components/project-views"));
+
+export function preloadProjectViews() {
+  return projectViews.preload();
+}
+
+// 13) プロジェクトの作成・編集の小窓（ワークスペースのサイドバーとホームの「New project」・プロジェクトの「…」の Edit project）。
+// プロジェクトの画面とチャット行の操作の中では、それぞれのチャンクの一部として読み込まれる。
+const projectEditorDialog = createLazyModule(() => import("@/components/project-editor-dialog"));
+
+export const LazyProjectEditorDialog = createLazyUi(projectEditorDialog, (mod) => mod.ProjectEditorDialog);
+
+export function preloadProjectEditorDialog() {
+  return projectEditorDialog.preload();
+}
+
+// 14) 回答の一部を選んだときの「NoteFable に聞く」の本体（quote-selection-button.tsx）。最初の選択の変化の待ち受けは quote-selection.tsx に常駐。
+// 待ち受けは、先読みが届いた時点で本体に替える（届いていれば、ボタンは今までと同じフレームに出る）。
+export const quoteSelectionButton = createLazyModule(() => import("@/components/quote-selection-button"));
+const quoteSelectionButtonReady = new Set<() => void>();
+
+export function preloadQuoteSelectionButton() {
+  return quoteSelectionButton.preload().then((mod) => {
+    if (mod !== null) for (const listener of [...quoteSelectionButtonReady]) listener();
+    return mod;
+  });
+}
+
+/** 「NoteFable に聞く」の本体の先読みが届いたら知らせる（待ち受けを本体に替えるため）。戻り値で解除する。 */
+export function onQuoteSelectionButtonReady(listener: () => void) {
+  quoteSelectionButtonReady.add(listener);
+  return () => {
+    quoteSelectionButtonReady.delete(listener);
+  };
+}
+
 // ボタン・メニュー項目への操作意図（ホバー・フォーカス・押下開始）で先読みする共通ハンドラー。
 export const AI_CREATION_INTENT_HANDLERS = {
   onPointerEnter: (event: { pointerType?: string }) => {
@@ -179,18 +226,27 @@ export const SEARCH_INTENT_HANDLERS = intentHandlers(preloadSearchDialog);
 export const IMAGE_VIEWER_INTENT_HANDLERS = intentHandlers(preloadImageViewer);
 export const CHAT_ACTIONS_INTENT_HANDLERS = intentHandlers(preloadChatActions);
 export const PAGE_DIALOGS_INTENT_HANDLERS = intentHandlers(preloadPageDialogs);
+export const FIND_BARS_INTENT_HANDLERS = intentHandlers(preloadFindBars);
+export const PROJECT_VIEWS_INTENT_HANDLERS = intentHandlers(preloadProjectViews);
+export const PROJECT_EDITOR_INTENT_HANDLERS = intentHandlers(preloadProjectEditorDialog);
 
 // ワークスペース（/app）だけで、AI 生成系・バージョン履歴の後に続けて先読みするもの（使われやすい順）。
-// 検索は Ctrl/Cmd+K で開くとボタンへの操作意図が無いので先頭。ログインの窓は「ログイン」ボタンが出ているときだけ。
+// 検索は Ctrl/Cmd+K で開くとボタンへの操作意図が無いので先頭。続けて、開いている会話・ページの上部バーの虫眼鏡から開く検索欄（小さい）。
+// ログインの窓は「ログイン」ボタンが出ているときだけ。プロジェクトの画面はチャット行の操作（同じサイドバーの「…」）の後。
 // 画像の拡大表示は開ける画像が出た時点でも先読みする（preloadImageViewerWhenIdle）。
+// 「NoteFable に聞く」は最初の選択の変化でも先読みするので最後。
 const WORKSPACE_IDLE_PRELOADS: readonly (() => void)[] = [
   () => { void preloadSearchDialog(); },
+  () => { void preloadFindBars(); },
   () => { void preloadSettingsDialog(); },
   () => { if (signInEntries > 0) void preloadSignInDialog(); },
   () => { void preloadChatActions(); },
+  () => { void preloadProjectViews(); },
   () => { void preloadPageDialogs(); },
   () => { void preloadComposerPageDialogs(); },
   () => { void preloadImageViewer(); },
+  () => { void preloadProjectEditorDialog(); },
+  () => { void preloadQuoteSelectionButton(); },
 ];
 
 // 初回描画・操作可能化および既存のアイドル先読み（ページ一覧 400ms / チャット 600ms / 絵文字 800ms / タッチエディター 500ms+）の後に、
@@ -203,7 +259,7 @@ export function useIdlePreloadLazyDialogs({
 }: {
   enabled?: boolean;
   delayMs?: number;
-  /** /app のワークスペース用の小窓（検索・設定・ログイン・チャット行の操作・ページの小窓・画像の拡大表示）も続けて先読みする。 */
+  /** /app のワークスペース用の小窓と画面（検索・検索欄・設定・ログイン・チャット行の操作・プロジェクトの画面・ページの小窓・画像の拡大表示・「NoteFable に聞く」など）も続けて先読みする。 */
   workspace?: boolean;
 } = {}) {
   useEffect(() => {

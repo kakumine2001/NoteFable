@@ -1,6 +1,9 @@
 // NoteFable の Service Worker。ページや API はキャッシュしない。
-// やることは 1 つだけ：インストールした PWA がシステムの「共有」から受け取った POST /share-target を預かり、ワークスペースの
-// 入口（HOME）?share=<id> へ送る。預かった中身（文・ファイル）は Cache Storage に置き、アプリ側（src/lib/share-target.ts）が 1 度だけ取り出して消す。
+// 役割は 2 つ：
+// 1. インストールした PWA がシステムの「共有」から受け取った POST /share-target を預かり、ワークスペースの
+//    入口（HOME）?share=<id> へ送る。預かった中身（文・ファイル）は Cache Storage に置き、アプリ側（src/lib/share-target.ts）が 1 度だけ取り出して消す。
+// 2. ページ離脱時（pagehide / visibilitychange）の未保存ページを、文書が閉じた後も event.waitUntil で確実に PATCH /api/pages/:id へ送り切る
+//    （fetch keepalive の 64 KiB 上限を超える長いノート・白板・スライドでも欠損しない）。
 // 入口は登録した URL の ?home= で決まる（src/lib/hosts.ts の serviceWorkerUrl）。ワークスペースのホスト（app.notefable.com）は /
 // （/app は / へ転送されるので、その 1 往復を省く）。それ以外（1 つのホストの環境）は /app。
 const HOME = new URL(self.location.href).searchParams.get("home") === "/" ? "/" : "/app";
@@ -10,9 +13,183 @@ const MAX_FILES = 20;
 // これより大きいファイルは中身を預けず、本当の大きさだけ記録する（アプリ側が「大きすぎる」と正しく断れる）。
 const MAX_STORED_BYTES = 25 * 1024 * 1024;
 const MAX_AGE_MS = 10 * 60 * 1000;
+const LEAVE_SAVE_HISTORY_TTL_MS = 5 * 60 * 1000;
+const MAX_LEAVE_SAVE_HISTORY = 32;
+const leaveSaveChains = new Map();
+const recentLeaveSaves = new Map();
+
+function recordRecentLeaveSave(message) {
+  const now = Date.now();
+  for (const [id, entry] of recentLeaveSaves) {
+    if (now - entry.recordedAt > LEAVE_SAVE_HISTORY_TTL_MS) recentLeaveSaves.delete(id);
+  }
+  recentLeaveSaves.delete(message.pageId);
+  recentLeaveSaves.set(message.pageId, { recordedAt: now, message });
+  while (recentLeaveSaves.size > MAX_LEAVE_SAVE_HISTORY) {
+    const oldest = recentLeaveSaves.keys().next().value;
+    if (oldest === undefined) break;
+    recentLeaveSaves.delete(oldest);
+  }
+}
+
+function listRecentLeaveSaves() {
+  const now = Date.now();
+  const list = [];
+  for (const [id, entry] of recentLeaveSaves) {
+    if (now - entry.recordedAt > LEAVE_SAVE_HISTORY_TTL_MS) recentLeaveSaves.delete(id);
+    else list.push(entry.message);
+  }
+  return list;
+}
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+
+function pendingLeaveSaves() {
+  return Promise.all([...leaveSaveChains.values()].map((chain) => chain.catch(() => undefined)));
+}
+
+function enqueueLeaveSave(data, port) {
+  if (!data || typeof data !== "object" || data.type !== "notefable:leave-save") return null;
+  if (typeof data.pageId !== "string" || !data.pageId || typeof data.url !== "string" || typeof data.body !== "string") {
+    if (port) port.postMessage({ ok: false });
+    return null;
+  }
+  let target;
+  try {
+    target = new URL(data.url, self.location.origin);
+  } catch {
+    if (port) port.postMessage({ ok: false });
+    return null;
+  }
+  if (target.origin !== self.location.origin || !target.pathname.startsWith("/api/pages/")) {
+    if (port) port.postMessage({ ok: false });
+    return null;
+  }
+  const prev = leaveSaveChains.get(data.pageId) || Promise.resolve();
+  const run = prev.then(
+    () => handleLeaveSave(target.href, data, port),
+    () => handleLeaveSave(target.href, data, port),
+  );
+  const tracked = run.finally(() => {
+    if (leaveSaveChains.get(data.pageId) === tracked) leaveSaveChains.delete(data.pageId);
+  });
+  leaveSaveChains.set(data.pageId, tracked);
+  return tracked;
+}
+
+self.addEventListener("message", (event) => {
+  const data = event.data;
+  if (!data || typeof data !== "object") return;
+  const port = event.ports && event.ports[0] ? event.ports[0] : null;
+  if (data.type === "notefable:ping") {
+    if (port) port.postMessage({ type: "notefable:pong", capabilities: ["leave-save"], recentDone: listRecentLeaveSaves() });
+    return;
+  }
+  // 未保存の編集がある間に画面が送ってくる「起きていて」の合図（止まっている間の BroadcastChannel は届かないため）。
+  if (data.type === "notefable:warm") return;
+  // BroadcastChannel で受けた離脱保存を送り終えるまで、自分宛ての message の waitUntil で止められないようにする。
+  if (data.type === "notefable:hold") {
+    if (typeof event.waitUntil === "function") event.waitUntil(pendingLeaveSaves());
+    return;
+  }
+  const tracked = enqueueLeaveSave(data, port);
+  if (tracked && typeof event.waitUntil === "function") event.waitUntil(tracked);
+});
+
+// BFCache 突入時の pagehide(persisted=true) では ServiceWorker.postMessage が凍結されるため、
+// 60 KiB を超える長文の離脱保存は BroadcastChannel 経由でも受け取れるようにする。
+if (typeof BroadcastChannel !== "undefined") {
+  try {
+    const leaveSaveChannel = new BroadcastChannel("notefable:leave-save");
+    leaveSaveChannel.onmessage = (event) => {
+      const tracked = enqueueLeaveSave(event.data, null);
+      // BroadcastChannel の受信には waitUntil が無い。送り終える前に止められないよう、自分へ message を送ってその間を延ばす。
+      if (tracked) {
+        try {
+          const active = self.registration && self.registration.active;
+          if (active && typeof active.postMessage === "function") active.postMessage({ type: "notefable:hold" });
+        } catch { /* 延ばせなくても送信自体は始まっている。 */ }
+      }
+    };
+  } catch { /* BroadcastChannel が使えない環境は無視する。 */ }
+}
+
+async function parseLeaveSaveResponse(response) {
+  let json = null;
+  try {
+    json = await response.json();
+  } catch {
+    json = null;
+  }
+  if (response.ok) {
+    const version = typeof json?.version === "number" ? json.version : json?.page?.version;
+    return { ok: true, status: response.status, version, page: json?.page ?? null };
+  }
+  return {
+    ok: false,
+    status: response.status,
+    error: typeof json?.error === "string" ? json.error : undefined,
+    latest: json?.page,
+  };
+}
+
+async function notifyLeaveSaveDone(data, outcome) {
+  const message = {
+    type: "notefable:leave-save-done",
+    pageId: data.pageId,
+    draftKey: data.draftKey,
+    draftFingerprint: data.draftFingerprint,
+    savedVersion: outcome.version,
+    page: outcome.page ?? null,
+  };
+  recordRecentLeaveSave(message);
+  if (!self.clients || typeof self.clients.matchAll !== "function") return;
+  try {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const client of windows) {
+      try { client.postMessage(message); } catch { /* クライアント終了中は無視する。 */ }
+    }
+  } catch { /* クライアント一覧の取得失敗は保存結果に影響させない。 */ }
+}
+
+async function handleLeaveSave(targetUrl, data, port) {
+  const headers = data.prefer === "return=minimal"
+    ? { "Content-Type": "application/json", Prefer: "return=minimal" }
+    : { "Content-Type": "application/json" };
+  const patch = (body) => fetch(targetUrl, {
+    method: "PATCH",
+    cache: "no-store",
+    credentials: "same-origin",
+    headers,
+    body,
+  });
+  try {
+    const first = await patch(data.body);
+    let outcome = await parseLeaveSaveResponse(first);
+    if (!outcome.ok && first.status === 409 && typeof data.inFlightBody === "string") {
+      // 保存中だった直前の変更が先に確定していたか（別タブの変更ではないか）を、サーバーの alreadySaved 判定で確かめる。
+      const probe = await patch(data.inFlightBody);
+      const probeOutcome = await parseLeaveSaveResponse(probe);
+      if (probeOutcome.ok && typeof probeOutcome.version === "number") {
+        const nextPayload = JSON.parse(data.body);
+        nextPayload.version = probeOutcome.version;
+        const retry = await patch(JSON.stringify(nextPayload));
+        outcome = await parseLeaveSaveResponse(retry);
+      } else {
+        outcome = probeOutcome;
+      }
+    }
+    if (port) {
+      try { port.postMessage(outcome); } catch { /* 元の文書が閉じていれば無視する。 */ }
+    }
+    if (outcome.ok) await notifyLeaveSaveDone(data, outcome);
+  } catch {
+    if (port) {
+      try { port.postMessage({ ok: false }); } catch { /* 元の文書が閉じていれば無視する。 */ }
+    }
+  }
+}
 
 self.addEventListener("fetch", (event) => {
   const request = event.request;

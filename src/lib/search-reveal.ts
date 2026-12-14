@@ -1,6 +1,8 @@
 // 検索結果から開いたノートのブロック・会話のメッセージまで移動し、少しの間だけ目立たせる（クライアント専用）。
 // 要素がまだ描画されていない場合（ノートや会話を開いた直後）は、現れるまで最大 4 秒待つ。
 
+import { requestChatHistory, settleChatHistoryTarget } from "@/lib/chat-history-request";
+
 // 強調用のクラス。見た目は search-dialog.css にある。
 export const REVEAL_CLASS = "search-reveal-flash";
 const WAIT_MS = 4000;
@@ -126,6 +128,11 @@ export function revealNoteBlock(blockId: string, options: RevealOptions = {}) {
 }
 
 // 会話のメッセージ（<article data-message-id>）を画面の中央へ動かして強調する。
+// 長い会話の古い発言はまだ組み立てていないことがあるので、そこまで組み立てるよう頼んでから待つ（chat-history-request.ts）。
 export function revealChatMessage(messageId: string, options: RevealOptions = {}) {
+  if (!options.signal?.aborted) {
+    requestChatHistory(messageId);
+    options.signal?.addEventListener("abort", () => settleChatHistoryTarget(messageId), { once: true });
+  }
   return reveal(() => document.querySelector<HTMLElement>(chatMessageSelector(messageId)), (element) => element, options.signal);
 }

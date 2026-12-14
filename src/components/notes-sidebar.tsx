@@ -11,7 +11,7 @@ import { pageProjectId, type ReorderRequest } from "@/lib/list-order";
 import { SidebarFooter } from "@/components/sidebar-footer";
 import { SidebarInlineRename } from "@/components/sidebar-inline-rename";
 import { ProjectBadge } from "@/components/project-badge";
-import { ProjectEditorDialog, type ProjectEditorPayload } from "@/components/project-editor-dialog";
+import type { ProjectEditorPayload } from "@/components/project-editor-dialog";
 import { WorkspaceNav, type WorkspaceView } from "@/components/workspace-nav";
 import { MAX_NOTE_TITLE } from "@/lib/note-document";
 import { ancestorsOf, childrenByParent, rootPages } from "@/lib/note-tree";
@@ -24,12 +24,13 @@ import type { ChatProjectSummary } from "@/types/chat";
 import { TRASH_RETENTION_DAYS, type NotePageSummary } from "@/types/notes";
 import { useT } from "@/components/i18n-provider";
 import {
-  AI_CREATION_INTENT_HANDLERS, LazyConfirmDialog, LazyMoveNoteDialog, LazyNoteTrashDialog, PAGE_DIALOGS_INTENT_HANDLERS, SEARCH_INTENT_HANDLERS,
-  preloadAiCreationDialogs, preloadPageDialogs,
+  AI_CREATION_INTENT_HANDLERS, LazyConfirmDialog, LazyMoveNoteDialog, LazyNoteTrashDialog, LazyProjectEditorDialog, PAGE_DIALOGS_INTENT_HANDLERS,
+  PROJECT_EDITOR_INTENT_HANDLERS, SEARCH_INTENT_HANDLERS, preloadAiCreationDialogs, preloadPageDialogs, preloadProjectEditorDialog, preloadProjectViews,
 } from "@/lib/lazy-dialogs";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
+import { useLivePage, useLivePageList } from "@/lib/live-page-titles";
 import "@/components/project-hub.css";
 
 const COLLAPSED_KEY = "notefable:note-groups-collapsed:v1";
@@ -67,8 +68,14 @@ type ProjectActions = {
   onFavorite: (pageId: string, favorite: boolean) => Promise<unknown>;
 };
 
+// 一覧の 1 行を、題名の入力中に先に進んでいる題名を重ねて描く。題名が変わるとこの行だけが描き直される（サイドバー全体は描き直さない）。
+function LiveTitleRow({ page, render }: { page: NotePageSummary; render: (page: NotePageSummary) => ReactNode }) {
+  const live = useLivePage(page);
+  return render(live);
+}
+
 export function NotesSidebar({
-  pages,
+  pages: listPages,
   activeId,
   busy,
   onCreate,
@@ -122,6 +129,8 @@ export function NotesSidebar({
   deleteError: string;
 } & ProjectActions) {
   const t = useT();
+  // 題名の入力中に一覧より先に進んでいる題名を重ねる（メニュー・確認の小窓・名前の変更もこの描画の時点の題名を使う）。
+  const pages = useLivePageList(listPages);
   const rowMenuId = useId();
   const projectMenuId = useId();
   const [deleting, setDeleting] = useState<NotePageSummary | null>(null);
@@ -144,6 +153,13 @@ export function NotesSidebar({
   useEffect(() => {
     if (pageMenuOpen) void preloadPageDialogs();
   }, [pageMenuOpen]);
+  // プロジェクトの「…」なら、Open project で開くプロジェクトの画面と Edit project の小窓も。
+  const projectMenuOpen = projectMenu !== null;
+  useEffect(() => {
+    if (!projectMenuOpen) return;
+    void preloadProjectViews();
+    void preloadProjectEditorDialog();
+  }, [projectMenuOpen]);
   function startInlineRename(target: { scope: "tree" | "favorite"; id: string }) {
     setPicker(null);
     setRowMenu(null);
@@ -233,7 +249,7 @@ export function NotesSidebar({
     // Notion と同じく、どのページにも開閉の矢印を出す（サブページがなければ「No pages inside」）。
     const open = !!expanded[page.id];
     return <div key={page.id}>
-      {row(page, open)}
+      <LiveTitleRow page={page} render={(live) => row(live, open)} />
       {open && <div className="notes-group-members notes-subpages">
         {kids.length ? kids.map(tree) : <p className="notes-subpages-empty">{t("No pages inside")}</p>}
       </div>}
@@ -360,7 +376,7 @@ export function NotesSidebar({
               <ChevronRight size={12} strokeWidth={2} className={`sidebar-chevron rtl-mirror${favoritesOpen ? " is-open" : ""}`} aria-hidden="true" />
             </button>
           </div>
-          {favoritesOpen && favorites.map((page) => {
+          {favoritesOpen && favorites.map((favorite) => <LiveTitleRow key={favorite.id} page={favorite} render={(page) => {
             const isRenaming = inlineRename?.scope === "favorite" && inlineRename.id === page.id && page.locked !== true;
             return (
             <div key={page.id} className={`notion-session-row group${activeId === page.id ? " is-active" : ""}${isRenaming ? " is-renaming" : ""}`} data-page-kind={page.kind}>
@@ -412,7 +428,7 @@ export function NotesSidebar({
               )}
             </div>
             );
-          })}
+          }} />)}
         </div>}
         <div className="sidebar-group">
           <div className="chat-project-heading">
@@ -422,7 +438,7 @@ export function NotesSidebar({
               <span className="truncate">{projectsLabel}</span>
               <ChevronRight size={12} strokeWidth={2} className={`sidebar-chevron rtl-mirror${projectsOpen ? " is-open" : ""}`} aria-hidden="true" />
             </button>
-            <button type="button" className="notion-icon-button sidebar-heading-add" onClick={() => { setSectionOpen("projects", true); setCreatingProject(true); }} aria-label={t("New project")} title={t("New project")}><Plus size={14.5} strokeWidth={1.9} /></button>
+            <button type="button" className="notion-icon-button sidebar-heading-add" {...PROJECT_EDITOR_INTENT_HANDLERS} onClick={() => { setSectionOpen("projects", true); setCreatingProject(true); }} aria-label={t("New project")} title={t("New project")}><Plus size={14.5} strokeWidth={1.9} /></button>
           </div>
           {projectError && <p role="alert" className="px-2.5 text-xs text-[#b91c1c]">{localizeSystemText(projectError, t)}</p>}
           {projectsOpen && projects.map((project) => {
@@ -626,15 +642,17 @@ export function NotesSidebar({
         );
       })()}
       {creatingProject && (
-        <ProjectEditorDialog
+        <LazyProjectEditorDialog
           onClose={() => setCreatingProject(false)}
+          onLazyDismiss={() => setCreatingProject(false)}
           onSave={async (payload) => Boolean(await onCreateProject(payload))}
         />
       )}
       {editingProject && (
-        <ProjectEditorDialog
+        <LazyProjectEditorDialog
           project={editingProject}
           onClose={() => setEditingProject(null)}
+          onLazyDismiss={() => setEditingProject(null)}
           onSave={async (payload) => Boolean(await onUpdateProject(editingProject.id, payload))}
         />
       )}

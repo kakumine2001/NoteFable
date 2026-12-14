@@ -37,6 +37,7 @@ const bridge = vi.hoisted(() => ({
 vi.mock("@/components/i18n-provider", () => ({
   useT: () => (key: string) => key,
 }));
+vi.mock("@/components/assistant-markdown-body", () => ({ AssistantMarkdownBody: () => null }));
 
 vi.mock("@/lib/native-bridge", () => ({
   nativeCanOpenPage: () => true,
