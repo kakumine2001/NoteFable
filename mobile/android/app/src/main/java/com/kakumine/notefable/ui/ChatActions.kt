@@ -89,10 +89,27 @@ sealed interface ChatAction {
 private val DangerRed: Color get() = Sm.Danger // .chat-menu-item.is-danger / .notes-delete
 private val MenuShadow = Color(0x22000000) // .chat-actions-menu box-shadow 0 8px 32px #0002
 
+/** 纯函数版错误文案解析，供 Compose 和单元测试共用。 */
+internal inline fun resolveSidebarErrorText(
+    error: SidebarError,
+    localizeDetail: (String) -> String,
+    resolveFallback: (Int, List<Any>) -> String,
+): String =
+    error.detail?.takeIf { it.isNotBlank() }?.let(localizeDetail)
+        ?: resolveFallback(error.fallback, error.fallbackArgs)
+
 /** 显示错误：服务端原句经系统文词典翻译，没有就用网页同一处的 msg() 句子。 */
 @Composable
-internal fun sidebarErrorText(error: SidebarError): String =
-    error.detail?.let { rememberSystemText().localize(it) } ?: stringResource(error.fallback)
+internal fun sidebarErrorText(error: SidebarError): String {
+    val system = rememberSystemText()
+    return resolveSidebarErrorText(
+        error = error,
+        localizeDetail = system::localize,
+        resolveFallback = { id, args ->
+            if (args.isEmpty()) stringResource(id) else stringResource(id, *args.toTypedArray())
+        },
+    )
+}
 
 @Composable
 fun ChatActions(

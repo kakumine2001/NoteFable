@@ -73,9 +73,6 @@ fun NoteShareDialog(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val uriHandler = LocalUriHandler.current
-    val systemText = rememberSystemText()
-    val loadFailed = stringResource(R.string.share_load_failed)
-    val updateFailed = stringResource(R.string.share_update_failed)
 
     val cached = remember(pageId) { vm.cachedShare(pageId) }
     var share by remember(pageId) { mutableStateOf(cached) }
@@ -83,7 +80,8 @@ fun NoteShareDialog(
     var loading by remember(pageId) { mutableStateOf(cached == null) }
     var verified by remember(pageId) { mutableStateOf(false) }
     var busy by remember(pageId) { mutableStateOf(false) }
-    var error by remember(pageId) { mutableStateOf<String?>(null) }
+    // 存错误本身，显示时再按当前界面语言取文案：请求回来前后换了语言也不会留着旧语言。
+    var error by remember(pageId) { mutableStateOf<SidebarError?>(null) }
     var copiedKey by remember(pageId) { mutableStateOf<String?>(null) }
     val controlsDisabled = busy || !verified
 
@@ -98,7 +96,7 @@ fun NoteShareDialog(
         } catch (e: Exception) {
             share = null
             verified = false
-            error = e.message?.takeIf { it.isNotBlank() }?.let { systemText.localize(it) } ?: loadFailed
+            error = SidebarError(e.message?.takeIf { it.isNotBlank() }, R.string.share_load_failed)
         } finally {
             loading = false
         }
@@ -114,7 +112,7 @@ fun NoteShareDialog(
                 share = updated
                 draftIncludeSubpages = updated.includeSubpages
             } catch (e: Exception) {
-                error = e.message?.takeIf { it.isNotBlank() }?.let { systemText.localize(it) } ?: updateFailed
+                error = SidebarError(e.message?.takeIf { it.isNotBlank() }, R.string.share_update_failed)
             } finally {
                 busy = false
             }
@@ -337,8 +335,8 @@ fun NoteShareDialog(
                 }
             }
 
-            error?.let { msg ->
-                Text(msg, color = Color(0xFFB91C1C), fontSize = 13.sp)
+            error?.let { err ->
+                Text(sidebarErrorText(err), color = Color(0xFFB91C1C), fontSize = 13.sp)
             }
         }
     }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { EXTERNAL_SAVE_WAIT_MS, isNetworkSaveError, markNetworkSaveError, NoteSaveError, NoteSaveQueue, ONLINE_FOLLOW_UP_DELAYS_MS } from "./note-save-queue";
+import { draftSavedIn, EXTERNAL_SAVE_WAIT_MS, isNetworkSaveError, markNetworkSaveError, NoteSaveError, NoteSaveQueue, ONLINE_FOLLOW_UP_DELAYS_MS } from "./note-save-queue";
 import type { NotePage } from "@/types/notes";
 
 const page: NotePage = { id: "page", title: "First", icon: null, cover: null, coverPosition: null, blocks: [], version: 0, groupId: null, createdAt: "2026-09-30", updatedAt: "2026-09-30" };
@@ -170,6 +170,38 @@ describe("page autosave queue", () => {
       expect(pending.draftAlreadySaved).toBe(false);
       expect(pending.status).toBe("pending");
       expect(pending.dirty).toBe(true);
+    });
+
+    // 別のタブが v4 を保存してから、取り消しで v3 と同じ中身に戻した下書き（{version: 4}）。v3 のページは中身が同じでも、
+    // 下書きの元の版より古いので「保存済み」の証拠にならない。下書きを残し、今までどおり衝突として守る。
+    it("does not treat a page older than the draft's base version as proof, even with the same content", async () => {
+      const save = vi.fn();
+      const queue = new NoteSaveQueue(saved, save, () => {}, draftOf(saved, 4));
+      expect(queue.draftAlreadySaved).toBe(false);
+      expect(queue.status).toBe("conflict");
+      expect(queue.dirty).toBe(true);
+      expect(queue.latest).toBe(saved);
+      expect(await queue.flush()).toBe(false);
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a fractional draft version", { draft: 2.5, page: 3 }],
+      ["a negative draft version", { draft: -1, page: 3 }],
+      ["a non-numeric draft version", { draft: "2", page: 3 }],
+      ["an unsafe page version", { draft: 2, page: Number.MAX_SAFE_INTEGER + 2 }],
+      ["a missing page version", { draft: 2, page: undefined }],
+    ])("does not treat a same-content page as proof with %s", (_name, versions) => {
+      const queue = new NoteSaveQueue({ ...saved, version: versions.page as number }, vi.fn(), () => {}, { ...draftOf(saved, 0), version: versions.draft as number });
+      expect(queue.draftAlreadySaved).toBe(false);
+      expect(queue.dirty).toBe(true);
+      expect(draftSavedIn({ ...draftOf(saved, 0), version: versions.draft as number }, { ...saved, version: versions.page as number })).toBe(false);
+    });
+
+    it("treats a same-content page at the draft's own or a newer version as proof", () => {
+      expect(draftSavedIn(draftOf(saved, 3), saved)).toBe(true);
+      expect(draftSavedIn(draftOf(saved, 0), saved)).toBe(true);
+      expect(draftSavedIn(draftOf(saved, 4), saved)).toBe(false);
     });
 
     it("compares whiteboard and slide bodies too, not only the title", () => {
@@ -747,5 +779,25 @@ describe("page autosave queue with leave saves sent outside the queue", () => {
     expect(save).toHaveBeenCalledTimes(2);
     expect(queue).toMatchObject({ status: "conflict", latest, dirty: true });
     expect(queue.draft.title).toBe("AB");
+  });
+
+  it("never marks a newer-base draft as saved or rebased against an older page version even if content matches or matcher returns true", () => {
+    const matchesUnconfirmedSave = vi.fn().mockReturnValue(true);
+    const stalePage = { ...page, title: "First", version: 5 };
+    const newerDraft = { ...content("First"), version: 6 };
+    const queue = new NoteSaveQueue(stalePage, vi.fn(), () => {}, newerDraft, { matchesUnconfirmedSave });
+    expect(queue.draftAlreadySaved).toBe(false);
+    expect(queue.draftRebased).toBe(false);
+    expect(queue.status).toBe("conflict");
+    expect(queue.dirty).toBe(true);
+    expect(matchesUnconfirmedSave).not.toHaveBeenCalled();
+
+    // 不正な版（負数・非整数）でも保存済み扱い・付け替え扱いしない。
+    for (const badVersion of [-1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1]) {
+      const badQueue = new NoteSaveQueue({ ...page, title: "First", version: 0 }, vi.fn(), () => {}, { ...content("First"), version: badVersion }, { matchesUnconfirmedSave });
+      expect(badQueue.draftAlreadySaved).toBe(false);
+      expect(badQueue.draftRebased).toBe(false);
+      expect(badQueue.status).toBe("conflict");
+    }
   });
 });
