@@ -53,6 +53,8 @@ struct ChatWorkspace: View {
         let isEmptyChat = state.messages.isEmpty && !state.messagesLoading && !state.messagesFailed
         let heroState = state.heroCharacterState(isTyping: composerFocused || hasDraft)
         let keyboardUp = KeyboardObserver.shared.top.isFinite
+        // 输入卡片 / 查找栏离底栏底边的留白。
+        let barBottomPadding: CGFloat = keyboardUp ? 16 : 8
         // 「最近编辑」：会话列表读到之后才显示（Android showRecentNotes）。
         let showRecent = surface == nil && isEmptyChat && !state.sessionsLoading
         // 顶栏“…”菜单的对象：空白首页或项目页没有。
@@ -98,12 +100,18 @@ struct ChatWorkspace: View {
                     )
                 }
                 // 输入卡片自己带一个 GlassEffectContainer（ChatComposer），这里不再套第二层。
-                .nfFloatingHeader(edge: .bottom, divider: !showOverview, systemBar: ChatChrome.composerUsesSystemBar) {
+                // 栏下面只有主屏幕指示条时（iPad、查找时的 iPhone），卡片下面那条缝铺页面底色（`bottomFade`）。
+                .nfFloatingHeader(
+                    edge: .bottom,
+                    divider: !showOverview,
+                    bottomFade: showOverview ? nil : barBottomPadding,
+                    systemBar: ChatChrome.composerUsesSystemBar
+                ) {
                     if findOpen {
-                        ChatFindBar(find: router.chatFind, bottomPadding: keyboardUp ? 16 : 8)
+                        ChatFindBar(find: router.chatFind, bottomPadding: barBottomPadding)
                     } else if !showOverview {
                         ChatComposer(
-                            bottomPadding: keyboardUp ? 16 : 8,
+                            bottomPadding: barBottomPadding,
                             focusRequest: focusRequest,
                             placeholderOverride: hubProject.map { L("sb_ask_in_project", $0.name) },
                             onSendOverride: hubProject.map { project in

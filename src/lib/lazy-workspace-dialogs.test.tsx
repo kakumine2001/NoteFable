@@ -73,6 +73,8 @@ const LAZY_MODULES = [
   "@/components/composer-page-dialogs",
   "@/components/ai-creation-dialogs",
   "@/components/note-history-dialog",
+  "@/components/page-proposal-card",
+  "@/components/proposal-embed-preview",
 ] as const;
 
 type LazyDialogsModule = typeof import("@/lib/lazy-dialogs");
@@ -878,8 +880,9 @@ describe("workspace dialogs load on demand", () => {
       }
       const mounted = await mount(<Harness showButton={false} />);
       await act(async () => { vi.advanceTimersByTime(60_000); });
-      // AI 生成系 → バージョン履歴 → 検索 → 設定 → （ログインのボタンが無いので飛ばす）→ チャット行 → ページの小窓 → 入力欄の小窓 → 画像の拡大表示。
+      // 提案カード → AI 生成系 → バージョン履歴 → 検索 → 設定 → （ログインのボタンが無いので飛ばす）→ チャット行 → ページの小窓 → 入力欄の小窓 → 画像の拡大表示。
       expect(order).toEqual([
+        "page-proposal-card",
         "ai-creation-dialogs",
         "note-history-dialog",
         "search-dialog",
@@ -945,6 +948,27 @@ describe("workspace dialogs load on demand", () => {
       const mounted = await mount(<Harness />);
       await act(async () => { vi.advanceTimersByTime(60_000); });
       expect(order).toEqual(["ai-creation-dialogs", "note-history-dialog"]);
+      await mounted.unmount();
+    });
+
+    it("/note-embed's idle preload fetches the proposal preview after the AI and history dialogs, never the proposal card", async () => {
+      const order: string[] = [];
+      for (const path of LAZY_MODULES) {
+        vi.doMock(path, () => {
+          order.push(path.replace("@/components/", ""));
+          return new Proxy({}, { get: (_target, key) => (key === "then" ? undefined : () => null) });
+        });
+      }
+      const lazy = await import("@/lib/lazy-dialogs");
+      const { preloadProposalEmbedPreview } = await import("@/components/proposal-embed-preview-loader");
+      const extra = [() => { void preloadProposalEmbedPreview(); }];
+      function Harness() {
+        lazy.useIdlePreloadLazyDialogs({ extra });
+        return null;
+      }
+      const mounted = await mount(<Harness />);
+      await act(async () => { vi.advanceTimersByTime(60_000); });
+      expect(order).toEqual(["ai-creation-dialogs", "note-history-dialog", "proposal-embed-preview"]);
       await mounted.unmount();
     });
   });

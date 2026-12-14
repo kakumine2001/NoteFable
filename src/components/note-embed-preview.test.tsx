@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // 「ページを開いていない空の画面でだけ出す・close() / openPage() で消す・開いている窓は乱さない」を確かめる。
 const panels = vi.hoisted(() => ({ wizard: null as unknown, aiGenerate: null as unknown, pptx: null as unknown }));
 const select = vi.hoisted(() => vi.fn(async () => true));
+// 提案プレビューの部品（遅延読み込み）をこのページで読めなかった、の切り替え。
+const loader = vi.hoisted(() => ({ unavailable: false }));
 
 vi.mock("@/components/i18n-provider", () => ({
   useI18n: () => ({ t: (key: string) => key, locale: "en", setPreference: async () => true, changeError: null }),
@@ -25,6 +27,10 @@ vi.mock("@/lib/use-note-pages", () => ({
 vi.mock("@/components/notes-workspace", () => ({ NotesWorkspace: () => <div data-testid="workspace" /> }));
 vi.mock("@/components/proposal-embed-preview", () => ({
   ProposalEmbedPreview: ({ proposalId }: { proposalId: string }) => <div data-preview={proposalId} />,
+}));
+vi.mock("@/components/proposal-embed-preview-loader", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/proposal-embed-preview-loader")>()),
+  proposalEmbedPreviewUnavailable: () => loader.unavailable,
 }));
 vi.mock("@/components/draw-diagram-dialog", () => ({ DrawDiagramHost: () => null }));
 vi.mock("@/lib/lazy-dialogs", () => ({ LazyNoteHistoryDialog: () => null, useIdlePreloadLazyDialogs: () => {} }));
@@ -57,9 +63,10 @@ vi.mock("@/lib/pptx-import-jobs", () => ({
   openPptxImport: () => {},
   pptxImportBack: () => false,
 }));
-vi.mock("@/lib/use-back-to-close", () => ({ afterSheetHistory: (run: () => void) => run() }));
+vi.mock("@/lib/use-back-to-close", () => ({ afterSheetHistory: (run: () => void) => run(), useBackToClose: () => {} }));
 
 import { NoteEmbed } from "./note-embed";
+import { resetProposalContentPrefetchForTests } from "@/lib/proposal-content-prefetch";
 
 type Embed = { proposalPreview: (request: unknown) => boolean; close: () => boolean; openPage: (request: unknown) => boolean };
 
@@ -67,6 +74,7 @@ describe("note-embed in-place proposal preview", () => {
   let root: Root | null = null;
   let container: HTMLElement;
   let scrollTo: ReturnType<typeof vi.fn>;
+  let fetched: string[];
 
   const settle = async () => {
     await act(async () => {
@@ -89,6 +97,10 @@ describe("note-embed in-place proposal preview", () => {
     vi.stubGlobal("Event", dom.window.Event);
     vi.stubGlobal("CustomEvent", dom.window.CustomEvent);
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      fetched.push(url);
+      return Response.json({ status: "pending", kind: "edit", pageKind: "whiteboard", title: "Board", changes: [] });
+    }));
     container = dom.document.createElement("div");
     dom.document.body.appendChild(container);
     root = createRoot(container);
@@ -100,6 +112,9 @@ describe("note-embed in-place proposal preview", () => {
   const shownPreview = () => container.querySelector("[data-preview]")?.getAttribute("data-preview") ?? null;
 
   beforeEach(() => {
+    fetched = [];
+    loader.unavailable = false;
+    resetProposalContentPrefetchForTests();
     panels.wizard = null;
     panels.aiGenerate = null;
     panels.pptx = null;
@@ -118,8 +133,11 @@ describe("note-embed in-place proposal preview", () => {
     let shown = false;
     await act(async () => { shown = embed.proposalPreview({ action: "open", id: "prop_1" }); });
     expect(shown).toBe(true);
+    // 改前・改後の中身は、部品の読み込みを待たずに受けた時点で取り始める。
+    expect(fetched).toEqual(["/api/proposals/prop_1/content?side=before", "/api/proposals/prop_1/content?side=after"]);
+    await settle();
     expect(shownPreview()).toBe("prop_1");
-    // 続けて別の提案を開くと差し替わる。
+    // 部品はもう読んであるので、続けて別の提案を開くと同じ描画で差し替わる。
     await act(async () => { embed.proposalPreview(JSON.stringify({ action: "open", id: "prop_2" })); });
     expect(shownPreview()).toBe("prop_2");
     await act(async () => { embed.close(); });
@@ -130,9 +148,23 @@ describe("note-embed in-place proposal preview", () => {
     expect(shownPreview()).toBe("prop_3");
   });
 
+  it("drops unconsumed content on replacement and clears the preview when the native identity changes", async () => {
+    const embed = await mount("?warm=1");
+    const open = (id: string) => embed.proposalPreview({ action: "open", id });
+    await act(async () => { open("first"); open("second"); open("first"); });
+    await settle();
+    expect(fetched).toHaveLength(6);
+    expect(shownPreview()).toBe("first");
+    await act(async () => { window.dispatchEvent(new Event("notefable:cache-scope")); });
+    expect(shownPreview()).toBeNull();
+    await act(async () => { open("first"); });
+    expect(fetched).toHaveLength(8);
+  });
+
   it("openPage replaces the preview, and the preview is refused while a page is open", async () => {
     const embed = await mount("?warm=1");
     await act(async () => { embed.proposalPreview({ action: "open", id: "prop_1" }); });
+    await settle();
     expect(shownPreview()).toBe("prop_1");
     await act(async () => { embed.openPage({ id: "page_1" }); });
     await settle();
@@ -162,5 +194,22 @@ describe("note-embed in-place proposal preview", () => {
     }
     await settle();
     expect(shownPreview()).toBeNull();
+    expect(fetched).toEqual([]);
+  });
+
+  it("refuses in place once the preview chunk could not be downloaded, so the app opens a separate WebView", async () => {
+    const embed = await mount("?warm=1");
+    loader.unavailable = true;
+    expect(embed.proposalPreview({ action: "open", id: "prop_1" })).toBe(false);
+    await settle();
+    expect(shownPreview()).toBeNull();
+    expect(fetched).toEqual([]);
+  });
+
+  it("?proposal= starts fetching both sides of the content together with the preview chunk", async () => {
+    await mount("?proposal=prop_9");
+    expect(fetched).toEqual(["/api/proposals/prop_9/content?side=before", "/api/proposals/prop_9/content?side=after"]);
+    expect(shownPreview()).toBe("prop_9");
+    expect(container.querySelector("[data-testid='workspace']")).toBeNull();
   });
 });

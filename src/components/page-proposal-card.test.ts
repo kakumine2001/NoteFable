@@ -3,7 +3,8 @@ import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/components/answer-actions", () => ({ ReportDialog: () => null }));
-import { changeLabel, initialState, openPageId, PageProposal, resolveProposalState, type ProposalCardState } from "./page-proposal";
+import { initialState, openPageId, PageProposalCard, resolveProposalState, type ProposalCardState } from "./page-proposal-card";
+import { changeLabel } from "@/lib/page-ai/change-label";
 import { createTranslator } from "@/lib/i18n/translate";
 import { restoreNoteChatMessages } from "./page-assistant-panel";
 import { fetchWorkspacePageList, resetWorkspacePageListForTests } from "@/lib/workspace-page-list";
@@ -143,7 +144,7 @@ describe("proposal action hook detaches shared workspace page list coalescing", 
           };
 
       await act(async () => {
-        root.render(createElement(PageProposal, { proposal }));
+        root.render(createElement(PageProposalCard, { proposal }));
         await settle();
       });
 

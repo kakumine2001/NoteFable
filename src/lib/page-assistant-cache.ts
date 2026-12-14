@@ -2,6 +2,7 @@ import { subscribeDialogCacheClear } from "@/lib/dialog-cache";
 import { isDataSaverConnection } from "@/lib/idle-preload";
 import { subscribeNativeCacheScopeChange, subscribePersistentCacheWipe } from "@/lib/persistent-cache";
 import { NOTE_CHAT_DELETED_EVENT } from "@/lib/page-assistant-events";
+import { hasProposalMessages, preloadProposalCard } from "@/lib/proposal-card-preload";
 import type { Message } from "@/types/chat";
 
 // ページの AI アシスタント（page-assistant-panel.tsx）が読むサーバーの応答の、メモリだけの控え（#310）。
@@ -248,6 +249,8 @@ export function fetchSessionMessages(sessionId: string): Promise<SessionMessages
       if (!data || !Array.isArray(data.messages)) return { status: "failed" };
       const messages = data.messages as Message[];
       writeMessages(sessionId, messages);
+      // 提案を含む会話なら、出す前に提案カードの本体を読んでおく（先読みでも開いたときでも）。
+      if (hasProposalMessages(messages)) void preloadProposalCard();
       return { status: "ok", messages };
     } catch {
       return generation !== startGeneration ? "stale" : { status: "failed" };
