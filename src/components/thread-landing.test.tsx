@@ -23,34 +23,24 @@ function escapeHtmlText(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#x27;");
 }
 
-describe("ThreadLanding hero English pinning", () => {
-  it("renders the three hero lines in English across all 17 locales while localizing neighbouring landing copy", () => {
+describe("ThreadLanding", () => {
+  it("localizes the hero, highlights the keyword, and links to the note in the existing journey in all 17 locales", () => {
     for (const locale of LOCALES) {
       const html = renderLanding(locale);
       const dict = messagesFor(locale);
       const t = createTranslator(dict);
 
-      expect(html, `${locale}: eyebrow`).toContain(
-        '<p class="tl-kicker" lang="en" dir="ltr">AI chat, notes, slides and whiteboards</p>',
-      );
-      expect(html, `${locale}: headline + highlight`).toContain(
-        '<h1 id="tl-title" lang="en" dir="ltr"><span class="tl-rise">Ask it.</span> <span class="tl-rise"><span class="tl-mark">Keep it.</span></span><br/><span class="tl-rise">Find it again.</span></h1>',
-      );
-      expect(html, `${locale}: lede`).toContain(
-        '<p class="tl-lede" lang="en" dir="ltr">NoteFable is a study space where a question becomes an answer, the answer becomes a note in your Workspace, and your notes, slides and whiteboards are still there when you need them.</p>',
-      );
-
-      if (locale !== "en") {
-        expect(html, `${locale}: eyebrow translation excluded`).not.toContain(escapeHtmlText(dict["AI chat, notes, slides and whiteboards"]));
-        expect(html, `${locale}: lede translation excluded`).not.toContain(
-          escapeHtmlText(dict["NoteFable is a study space where a question becomes an answer, the answer becomes a note in your Workspace, and your notes, slides and whiteboards are still there when you need them."]),
-        );
-      }
-
-      // Neighbouring strings right above and below the hero (and throughout the page) still localize.
-      expect(html, `${locale}: nav CTA`).toContain(escapeHtmlText(t("Open NoteFable")));
-      expect(html, `${locale}: composer aria-label`).toContain(escapeHtmlText(t("Open NoteFable and ask a question")));
-      expect(html, `${locale}: hero note`).toContain(escapeHtmlText(t("Click the box to start. No account needed.")));
+      const parts = t("to **notes**.").split("**");
+      expect(parts, locale).toHaveLength(3);
+      const [before, keyword, after] = parts.map(escapeHtmlText);
+      expect(keyword, locale).toBeTruthy();
+      expect(html).toContain(`<h1 id="tl-title">${escapeHtmlText(t("From chat"))}<br/>${before}<span class="tl-mark">${keyword}</span>${after}</h1>`);
+      expect(html).toContain(escapeHtmlText(t("Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.")));
+      expect(html).toContain(`href="#tl-keep">${escapeHtmlText(t("See a sample note"))}`);
+      expect(html).toContain('id="tl-keep"');
+      expect(html).toContain('class="tl-illustration"');
+      expect(html).not.toContain("tl-composer");
+      expect(html, `${locale}: nav CTA`).toContain(escapeHtmlText(t("Open app")));
       expect(html, `${locale}: revise station title`).toContain(escapeHtmlText(t("Let the AI edit your pages with you.")));
       expect(html, `${locale}: revise proposal card`).toContain(escapeHtmlText(t("{op} · start of note", { op: t("Insert") })));
       expect(html, `${locale}: whiteboard station title`).toContain(escapeHtmlText(t("Map ideas out on a whiteboard.")));
@@ -62,11 +52,11 @@ describe("ThreadLanding hero English pinning", () => {
     }
   });
 
-  it("pins landing metadata <title> to English across all 17 locales while keeping meta description localized", async () => {
+  it("localizes the landing title and description across all 17 locales", async () => {
     for (const locale of LOCALES) {
       const t = createTranslator(messagesFor(locale));
       const meta = await generateMetadata({ params: Promise.resolve({ locale }) });
-      expect(meta.title, `${locale}: metadata.title`).toBe("NoteFable — Ask it. Keep it. Find it again.");
+      expect(meta.title, `${locale}: metadata.title`).toBe(`NoteFable — ${t("AI chat, notes, slides and whiteboards")}`);
       expect(meta.description, `${locale}: metadata.description`).toBe(
         t("AI chat with notes, slides and whiteboards in one place: ask a question, keep the answer as a note in your Workspace, and find it all again later."),
       );

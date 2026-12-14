@@ -9,6 +9,7 @@ import { I18nProvider, useI18n } from "@/components/i18n-provider";
 import { sideMenuPlacementFor, submenuPositionFor } from "@/components/note-editor";
 import { loginEmailContent } from "@/lib/email-login";
 import { landingTitle } from "./landing-meta";
+import { createTranslator } from "./translate";
 import { messagesFor } from "./messages";
 
 function Probe() {
@@ -38,8 +39,8 @@ describe("RTL and multi-script presentation", () => {
     expect(frHtml).toContain('data-probe="fr:ltr"');
   });
 
-  it("pins the landing page title to the English hero headline", () => {
-    expect(landingTitle()).toBe("NoteFable — Ask it. Keep it. Find it again.");
+  it("localizes the landing title for Arabic", () => {
+    expect(landingTitle(createTranslator(messagesFor("ar")))).toBe("NoteFable — محادثات الذكاء الاصطناعي والملاحظات والشرائح والسبورات");
   });
 
   it("formats login emails with dir=rtl for Arabic while keeping the 6-digit OTP code LTR", () => {

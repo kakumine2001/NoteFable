@@ -28,7 +28,6 @@
   background: var(--notion-bg);
 }
 :root[data-theme="dark"] .tl-page .tl-card,
-:root[data-theme="dark"] .tl-page .tl-composer,
 :root[data-theme="dark"] .tl-page .tl-models li,
 :root[data-theme="dark"] .tl-page .tl-chips li,
 :root[data-theme="dark"] .tl-page .tl-proposal {
@@ -43,7 +42,6 @@
 /* ダークでは墨（--tl-ink）が明るくなる。墨の面に載る文字は白のままにせず --nf-on-ink にする。 */
 :root[data-theme="dark"] .tl-page .tl-proposal-actions .tl-proposal-apply,
 :root[data-theme="dark"] .tl-page .tl-skip,
-:root[data-theme="dark"] .tl-page .tl-composer-send,
 :root[data-theme="dark"] .tl-page .tl-bubble,
 :root[data-theme="dark"] .tl-page .tl-finale {
   color: var(--nf-on-ink) !important;
@@ -51,10 +49,6 @@
 /* 明るい墨の面に載るボタンは、地を暗く・文字を明るくして反転させる。 */
 :root[data-theme="dark"] .tl-page .tl-finale-cta { background: var(--nf-on-ink); }
 :root[data-theme="dark"] .tl-page .tl-finale-cta:focus-visible { outline-color: var(--nf-on-ink); }
-/* 見出しの後ろの白いぼかしは、ダークでは背景色（#191919）でぼかす。 */
-:root[data-theme="dark"] .tl-page .tl-hero::before {
-  background: radial-gradient(ellipse 75% 70% at 50% 42%, rgba(25, 25, 25, 0.9) 25%, rgba(25, 25, 25, 0.25) 70%, rgba(25, 25, 25, 0.7) 100%), linear-gradient(transparent 80%, var(--notion-bg));
-}
 :root[data-theme="dark"] .tl-page .tl-footer-end .language-menu-error {
   color: var(--nf-danger);
 }
@@ -70,56 +64,81 @@
    1 行に収まらないまとまりだけ途中で折る（残しておきたい答 / えを、ノートに。のような切れ方を防ぐ）。 */
 .tl-page:lang(ja) { word-break: auto-phrase; line-break: strict; }
 .tl-page:lang(ko) { word-break: keep-all; overflow-wrap: anywhere; }
-.tl-page:lang(zh) :is(.tl-hero-note, .tl-copy h3, .tl-card h4, .tl-bubble, .tl-facts h3, .tl-finale h2),
+.tl-page:lang(zh) :is(.tl-copy h3, .tl-card h4, .tl-bubble, .tl-facts h3, .tl-finale h2),
 .tl-page:lang(ja) :is(.tl-copy h3, .tl-finale h2) { word-break: keep-all; overflow-wrap: anywhere; }
 @supports not (word-break: auto-phrase) {
-  .tl-page:lang(ja) :is(.tl-hero-note, .tl-card h4, .tl-bubble, .tl-facts h3) { word-break: keep-all; overflow-wrap: anywhere; }
+  .tl-page:lang(ja) :is(.tl-card h4, .tl-bubble, .tl-facts h3) { word-break: keep-all; overflow-wrap: anywhere; }
 }
 .tl-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .tl-skip { position: absolute; z-index: 10; top: 12px; inset-inline-start: 12px; padding: 10px 16px; border-radius: 8px; background: var(--tl-ink); color: #fff !important; transform: translateY(-200%); }
 .tl-skip:focus { transform: none; }
 
 /* ナビ */
-.tl-nav { position: relative; z-index: 2; display: flex; height: 72px; align-items: center; justify-content: space-between; }
-.tl-brand { display: inline-flex; align-items: center; gap: 9px; color: var(--tl-ink); font-size: 18px; font-weight: 650; letter-spacing: -0.02em; }
+.tl-nav { position: relative; z-index: 2; display: flex; min-height: clamp(72px, 7vw, 96px); align-items: center; gap: 12px; justify-content: space-between; }
+.tl-brand { display: inline-flex; align-items: center; gap: 5px; color: var(--tl-ink); font-size: clamp(20px, 2.1vw, 28px); font-weight: 700; letter-spacing: -0.055em; }
 /* ロゴのリンクは指で押しやすい高さにする（見た目の大きさは変えない）。 */
 a.tl-brand { min-height: 44px; }
-.tl-nav-cta { display: inline-flex; min-height: 40px; align-items: center; gap: 8px; padding: 0 16px; border: 1px solid var(--tl-line); border-radius: 999px; background: #fff; color: var(--tl-ink) !important; font-size: 14px; font-weight: 550; transition: border-color 160ms ease, background-color 160ms ease; }
+.tl-nav-cta { display: inline-flex; min-height: 40px; align-items: center; gap: 6px; padding: 6px 14px; border: 1px solid var(--tl-line); border-radius: 10px; text-align: center; background: #fff; color: var(--tl-ink) !important; font-size: 14px; font-weight: 550; transition: border-color 160ms ease, background-color 160ms ease; }
 .tl-nav-cta svg { transition: transform 160ms ease; }
 .tl-nav-cta:hover { border-color: var(--tl-ink); background: var(--tl-soft); }
 .tl-nav-cta:hover svg { transform: translateX(3px); }
 
-/* ヒーロー：方眼ノートの上に、打たれていく問い */
-.tl-hero { position: relative; margin-top: -72px; padding-top: 72px; text-align: center; background-image: radial-gradient(rgba(12, 23, 48, 0.13) 1px, transparent 1.5px); background-size: 24px 24px; }
-.tl-hero::before { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse 75% 70% at 50% 42%, rgba(255, 255, 255, 0.9) 25%, rgba(255, 255, 255, 0.25) 70%, rgba(255, 255, 255, 0.7) 100%), linear-gradient(transparent 80%, #fff); pointer-events: none; }
-.tl-hero-glow { position: absolute; inset: 0; background-image: radial-gradient(var(--tl-blue) 1.3px, transparent 1.8px); background-size: 24px 24px; mask-image: radial-gradient(180px circle at var(--mx, -400px) var(--my, -400px), #000, transparent); -webkit-mask-image: radial-gradient(180px circle at var(--mx, -400px) var(--my, -400px), #000, transparent); pointer-events: none; }
-.tl-hero > .tl-wrap { position: relative; padding-top: clamp(48px, 9vh, 104px); }
-.tl-kicker { color: var(--tl-blue-deep); font-family: var(--font-geist-mono), monospace; font-size: 13px; letter-spacing: 0.02em; }
-.tl-hero h1 { margin-top: 20px; color: var(--tl-ink); font-size: clamp(46px, 8.4vw, 104px); font-weight: 680; line-height: 1.02; letter-spacing: -0.05em; text-wrap: balance; }
-.tl-rise { display: inline-block; animation: tl-rise 720ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-.tl-rise:nth-of-type(2) { animation-delay: 110ms; }
-.tl-rise:nth-of-type(3) { animation-delay: 220ms; }
-.tl-mark { padding: 0 0.08em; background: linear-gradient(var(--tl-marker), var(--tl-marker)) no-repeat 0 78% / 100% 0.36em; animation: tl-swipe 620ms 780ms cubic-bezier(0.6, 0, 0.2, 1) backwards; }
-.tl-lede { max-width: 560px; margin: 26px auto 0; color: var(--tl-muted); font-size: clamp(16px, 1.5vw, 18px); line-height: 1.65; text-wrap: pretty; animation: tl-fade 600ms 380ms both; }
-
-.tl-composer { display: block; max-width: 640px; margin: 40px auto 0; padding-block: 18px 14px; padding-inline: 22px 18px; border: 1px solid var(--tl-line); border-radius: 22px; background: #fff; box-shadow: 0 1px 2px rgba(12, 23, 48, 0.05), 0 16px 40px -18px rgba(12, 23, 48, 0.28); text-align: start; transition: box-shadow 220ms ease, transform 220ms ease, border-color 220ms ease; animation: tl-rise 720ms 460ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-.tl-composer:hover { border-color: rgba(35, 131, 226, 0.55); box-shadow: 0 1px 2px rgba(12, 23, 48, 0.05), 0 22px 48px -18px rgba(35, 131, 226, 0.45); transform: translateY(-2px); }
-.tl-composer-text { display: block; min-height: 3.1em; color: var(--tl-ink); font-size: clamp(17px, 2.1vw, 20px); line-height: 1.55; font-family: var(--font-geist-sans), var(--font-cjk), sans-serif; }
-.tl-caret { display: inline-block; width: 2px; height: 1.1em; margin-inline-start: 2px; background: var(--tl-blue); vertical-align: -0.18em; animation: tl-blink 1.05s steps(2, jump-none) infinite; }
-.tl-composer-bar { display: flex; align-items: center; gap: 10px; margin-top: 6px; color: var(--tl-muted); }
-.tl-composer-plus { display: grid; width: 34px; height: 34px; place-items: center; margin-inline-start: -8px; border-radius: 50%; }
-.tl-composer-model { margin-inline-start: auto; font-size: 13px; }
-.tl-composer-send { display: grid; width: 36px; height: 36px; place-items: center; border-radius: 50%; background: var(--tl-ink); color: #fff; transition: background-color 200ms ease, transform 200ms ease; }
-.tl-composer:hover .tl-composer-send { background: var(--tl-blue-deep); transform: translateY(-2px) scale(1.06); }
-.tl-hero-note { margin-top: 16px; color: var(--tl-muted); font-size: 13px; animation: tl-fade 600ms 700ms both; }
-.tl-stem { width: 2px; height: 88px; margin: 28px auto 0; background: linear-gradient(rgba(35, 131, 226, 0), var(--tl-blue)); transform-origin: top; animation: tl-grow 900ms 900ms ease-out both; }
+/* 2 行目のキーワードだけをマーカーでなぞる。語の位置は言語ごとに変わる。 */
+.tl-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  align-items: center;
+  padding-block: clamp(48px, 6vw, 88px) clamp(52px, 6.5vw, 96px);
+}
+.tl-intro { animation: tl-rise-s 520ms ease-out; }
+.tl-hero h1 {
+  color: var(--tl-ink);
+  font-size: clamp(40px, 6.2vw, 76px);
+  font-weight: 740;
+  line-height: 1.14;
+  letter-spacing: -0.055em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.tl-hero:is(:lang(zh), :lang(ja), :lang(ko)) h1 { line-height: 1.2; }
+.tl-hero:is(:lang(ar), :lang(hi), :lang(th)) h1 { line-height: 1.32; letter-spacing: normal; }
+.tl-mark {
+  background: linear-gradient(var(--tl-marker), var(--tl-marker)) no-repeat 0 91% / 100% 0.2em;
+  animation: tl-swipe 650ms 320ms cubic-bezier(0.6, 0, 0.2, 1) backwards;
+}
+[dir="rtl"] .tl-mark { background-position-x: 100%; }
+.tl-lede { max-width: 25em; margin-block: 1.2em 1.65em; color: var(--tl-text); font-size: clamp(16px, 1.55vw, 20px); line-height: 1.75; text-wrap: balance; white-space: pre-line; }
+@media (min-width: 741px) {
+  .tl-hero:lang(ar) h1 { font-size: min(5.5vw, 65px); }
+}
+.tl-page .tl-example {
+  display: inline-flex;
+  min-height: 46px;
+  align-items: center;
+  gap: 14px;
+  padding: 0.8em 1.4em;
+  border-radius: 10px;
+  background: var(--tl-blue);
+  color: var(--nf-on-ink);
+  font-weight: 600;
+  transition: background-color 180ms ease;
+}
+.tl-example:hover { background: var(--notion-blue-hover); }
+.tl-example svg { transition: transform 180ms ease; }
+.tl-example:hover svg { transform: translateY(3px); }
+.tl-illustration { display: block; width: 100%; height: auto; animation: tl-rise-s 720ms ease-out; }
+:root[data-theme="dark"] .tl-illustration { filter: invert(1) hue-rotate(180deg); mix-blend-mode: screen; }
+@media (prefers-reduced-motion: no-preference) {
+  .tl-page { scroll-behavior: smooth; }
+}
+#tl-keep { scroll-margin-block-start: min(14vh, 120px); }
 
 /* 糸と停留所 */
-.tl-station { --node-y: 44px; display: grid; grid-template-columns: minmax(0, 1fr) 128px minmax(0, 1fr); padding-bottom: 136px; }
+.tl-station { --node-y: 44px; display: grid; grid-template-columns: minmax(0, 1fr) 128px minmax(0, 1fr); padding-bottom: 104px; }
 .tl-station:last-child { padding-bottom: 56px; }
-.tl-rail { position: relative; grid-area: 1 / 2; margin-bottom: -136px; --p: 1; --x: 50; }
+.tl-rail { position: relative; grid-area: 1 / 2; margin-bottom: -104px; --p: 1; --x: 50; }
 .tl-station:last-child .tl-rail { margin-bottom: 0; }
-.tl-station:first-child .tl-rail::before { content: ""; position: absolute; top: 0; left: calc(50% - 1px); width: 2px; height: var(--node-y); background: var(--tl-blue); }
+.tl-station:first-child .tl-rail::before { content: ""; position: absolute; top: 0; left: calc(50% - 1px); width: 2px; height: var(--node-y); background: linear-gradient(transparent, var(--tl-blue)); }
 .tl-node { position: absolute; z-index: 1; top: var(--node-y); left: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; border: 2px solid var(--tl-blue); border-radius: 50%; background: #fff; box-shadow: 0 0 0 5px #fff; }
 .tl-node::after { content: ""; position: absolute; inset: 2px; border-radius: 50%; background: var(--tl-blue); transition: transform 320ms cubic-bezier(0.3, 1.6, 0.5, 1); }
 .tl-seg { position: absolute; top: var(--node-y); left: 0; width: 100%; height: 100%; }
@@ -248,7 +267,7 @@ a.tl-brand { min-height: 44px; }
 .tl-card-search li:nth-child(2) mark { --n: 1; } .tl-card-search li:nth-child(3) mark { --n: 2; }
 
 /* 補足と締め */
-.tl-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px 32px; padding-block: 56px; border-top: 1px solid var(--tl-line); }
+.tl-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 36px 32px; padding-block: 56px; border-top: 1px solid var(--tl-line); }
 .tl-facts h3 { color: var(--tl-ink); font-size: 17px; font-weight: 650; letter-spacing: -0.015em; }
 .tl-facts p { margin-top: 6px; color: var(--tl-muted); font-size: 15px; }
 .tl-finale { position: relative; overflow: hidden; padding: clamp(56px, 9vw, 104px) 24px; border-radius: 28px; background: var(--tl-ink); color: #fff; text-align: center; }
@@ -276,11 +295,9 @@ a.tl-brand { min-height: 44px; }
   .tl-footer-end, .tl-footer nav { flex-wrap: wrap; }
 }
 
-@keyframes tl-rise { from { opacity: 0; transform: translateY(0.35em); filter: blur(6px); } }
 @keyframes tl-rise-s { from { opacity: 0; transform: translateY(8px); } }
 @keyframes tl-fade { from { opacity: 0; } }
 @keyframes tl-swipe { from { background-size: 0 0.36em; } }
-@keyframes tl-grow { from { transform: scaleY(0); } }
 @keyframes tl-blink { from { opacity: 1; } to { opacity: 0; } }
 @keyframes tl-pulse { 50% { box-shadow: 0 0 0 7px rgba(35, 131, 226, 0.12), 0 0 26px 10px rgba(35, 131, 226, 0.35); } }
 @keyframes tl-pop { from { opacity: 0; transform: scale(0.6); } }
@@ -291,11 +308,16 @@ a.tl-brand { min-height: 44px; }
 @keyframes tl-nudge { 0%, 100% { box-shadow: 0 0 0 0 rgba(35, 131, 226, 0); } 50% { box-shadow: 0 0 0 5px rgba(35, 131, 226, 0.22); } }
 @keyframes tl-drift { to { transform: translate(8%, -6%) rotate(8deg); } }
 
+@media (max-width: 740px) {
+  .tl-hero { grid-template-columns: minmax(0, 1fr); gap: 32px; padding-block: 32px 52px; text-align: center; }
+  .tl-hero h1 { font-size: clamp(34px, 10.4vw, 58px); }
+  .tl-lede { margin-inline: auto; }
+  .tl-illustration { width: min(76vw, 380px); justify-self: center; }
+  .tl-nav-cta { padding-inline: 10px; font-size: 13px; }
+}
 @media (max-width: 860px) {
   .tl-wrap { width: calc(100% - 32px); }
-  .tl-stem { display: none; }
-  .tl-composer { margin-top: 32px; }
-  .tl-journey-section { margin-top: 56px; }
+  .tl-journey-section { max-width: 580px; }
   .tl-station { --node-y: 12px; grid-template-columns: 32px minmax(0, 1fr); column-gap: 14px; padding-bottom: 72px; }
   .tl-station:last-child { padding-bottom: 40px; }
   .tl-rail { grid-area: 1 / 1 / 3 / 2; margin-bottom: -72px; }
@@ -313,8 +335,8 @@ a.tl-brand { min-height: 44px; }
 }
 /* 幅 360px 未満ではまとまりが 1 行に収まらず、keep-all だと句読点だけが次の行に落ちる。通常の折り返し（禁則あり）に戻す。 */
 @media (max-width: 359px) {
-  .tl-page:is(:lang(zh), :lang(ja)) :is(.tl-hero-note, .tl-copy h3, .tl-card h4, .tl-bubble, .tl-facts h3, .tl-finale h2) { word-break: normal; overflow-wrap: normal; }
-  .tl-page:lang(ja) :is(.tl-hero-note, .tl-copy h3, .tl-card h4, .tl-bubble, .tl-facts h3, .tl-finale h2) { word-break: auto-phrase; }
+  .tl-page:is(:lang(zh), :lang(ja)) :is(.tl-copy h3, .tl-card h4, .tl-bubble, .tl-facts h3, .tl-finale h2) { word-break: normal; overflow-wrap: normal; }
+  .tl-page:lang(ja) :is(.tl-copy h3, .tl-card h4, .tl-bubble, .tl-facts h3, .tl-finale h2) { word-break: auto-phrase; }
 }
 @media (prefers-reduced-motion: reduce) {
   .tl-page *, .tl-page *::before, .tl-page *::after { animation: none !important; transition: none !important; }
@@ -333,16 +355,14 @@ a.tl-brand { min-height: 44px; }
 /* 動きを減らす設定: 上の一括指定はアニメーションとトランジションしか止めないので、ホバーの浮き上がり・拡大・矢印の移動も止める。
    RTL の矢印は左右反転（scaleX(-1)）だけ残す。トランジションは上の一括指定でも止まるが、ガードのテストが確かめられるよう名指しで止める。 */
 @media (prefers-reduced-motion: reduce) {
-  .tl-composer:hover,
-  .tl-composer:hover .tl-composer-send,
+  .tl-example:hover svg,
   .tl-card:hover,
   .tl-finale-cta:hover,
   .tl-nav-cta:hover svg,
   .tl-finale-cta:hover svg { transform: none !important; }
   [dir="rtl"] .tl-nav-cta:hover svg,
   [dir="rtl"] .tl-finale-cta:hover svg { transform: scaleX(-1) !important; }
-  .tl-composer,
-  .tl-composer-send,
+  .tl-example svg,
   .tl-card,
   .tl-finale-cta,
   .tl-finale-cta svg,
