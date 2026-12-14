@@ -179,9 +179,11 @@ struct ChatFindState: Equatable, Sendable {
         return count > 0 ? "\(index + 1)/\(count)" : nil
     }
 
-    /// 改了词：从头找，停在第一处。
+    /// 改了词：从头找，停在第一处；和当前词相同时不动（避免 TextField 聚焦或重排回写同一文本把位置重置回 1/N）。
     mutating func setQuery(_ text: String, entries: [ChatFindEntry]) {
-        query = NotePageFind.clamp(text)
+        let clamped = NotePageFind.clamp(text)
+        guard clamped != query else { return }
+        query = clamped
         matches = ChatFind.matches(entries, needle: needle)
         index = matches.isEmpty ? -1 : 0
     }
@@ -228,32 +230,6 @@ struct ChatFindSpan: Equatable, Sendable {
         }
         emit(cursor, end, nil)
         return out
-    }
-}
-
-/// 不折行的代码里的一处在哪：第几行（从 0 数）、这一行开头到命中前的文字、命中的文字。界面按等宽字量出这一处的位置。
-struct ChatFindCodePosition: Equatable, Sendable {
-    let line: Int
-    let prefix: String
-    let text: String
-}
-
-extension ChatFindSpan {
-    /// 这一处在代码 `code` 里的位置；超出原文时是 nil。
-    func codePosition(in code: String) -> ChatFindCodePosition? {
-        let units = Array(code.utf16)
-        guard start >= 0, end > start, end <= units.count else { return nil }
-        var line = 0
-        var lineStart = 0
-        for index in 0..<start where units[index] == 0x0A {
-            line += 1
-            lineStart = index + 1
-        }
-        return ChatFindCodePosition(
-            line: line,
-            prefix: String(decoding: units[lineStart..<start], as: UTF16.self),
-            text: String(decoding: units[start..<end], as: UTF16.self)
-        )
     }
 }
 
@@ -319,7 +295,9 @@ final class ChatFindModel {
     }
 
     func setQuery(_ text: String, messages: [UiMessage], systemText: SystemTextTranslator) {
-        state.setQuery(text, entries: entries(messages, systemText: systemText))
+        let clamped = NotePageFind.clamp(text)
+        guard clamped != state.query else { return }
+        state.setQuery(clamped, entries: entries(messages, systemText: systemText))
         revealTick &+= 1
     }
 

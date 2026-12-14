@@ -308,6 +308,21 @@ final class ChatScrollController: NSObject {
 
 #if DEBUG
 extension ChatScrollController {
+    /// CI 截图（chat-find-narrow）用：按列表安全区确认横向和竖直都完整可见。
+    /// 日志写列表内容坐标，连续采样用可视区内的相对坐标，滚动尚未停稳时不能通过。
+    func findTargetCheck(_ view: UIView, tick: Int) -> ChatFindTargetCheck {
+        guard let scrollView else { return ChatFindTargetCheck(visible: false, detail: "list=nil") }
+        guard let rect = contentRect(of: view, in: scrollView) else { return ChatFindTargetCheck(visible: false, detail: "marker=detached") }
+        let visible = visibleRect(scrollView)
+        let detail = String(
+            format: "x=%.1f,w=%.1f,y=%.0f,h=%.0f,view=%.0f-%.0f",
+            rect.minX, rect.width, rect.minY, rect.height, visible.minY, visible.maxY
+        )
+        let shown = !rect.isEmpty && visible.insetBy(dx: -0.5, dy: -0.5).contains(rect)
+        let frame = rect.offsetBy(dx: -visible.minX, dy: -visible.minY)
+        return ChatFindTargetCheck(visible: shown, detail: detail, tick: tick, frame: shown ? frame : nil)
+    }
+
     /// CI 截图（chat-scrolled）用：停止跟随，先跳到最上面，再平滑地滚到离底部 `distance` 处停住，
     /// 让消息在浮动顶栏下面、"滚动到底部"按钮也显示出来。不改跟随规则本身。
     func fixtureScroll(distanceFromBottom distance: CGFloat) async {

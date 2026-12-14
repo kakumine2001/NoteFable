@@ -5,7 +5,9 @@ import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/components/i18n-provider";
 import type { CanvasKind } from "@/lib/page-kinds";
 import type { ProposalContentPayload, ProposalContentReason } from "@/lib/page-ai/proposals";
-import { msg, type Translate } from "@/lib/i18n/translate";
+import { useOffline } from "@/lib/lazy-ui";
+import { msg, NETWORK_FAILURE_MESSAGE, type Translate } from "@/lib/i18n/translate";
+import { fetchProposalContent, takePrefetchedProposalContent } from "@/lib/proposal-content-prefetch";
 
 // Excalidraw・SlideFrame は実際にキャンバス提案のプレビューを表示するときだけ動的読み込みする（静的ページを重くしない）。
 const WhiteboardThumbnail = dynamic(() => import("@/components/whiteboard/whiteboard-thumbnail"), { ssr: false });
@@ -52,6 +54,7 @@ export function CanvasProposalPreview({
   onLoaded?: (result: { before: ProposalContentPayload | null; after: ProposalContentPayload | null; notFound: boolean }) => void;
 }) {
   const t = useT();
+  const offline = useOffline();
   const [before, setBefore] = useState<SideState>({ state: "loading" });
   const [after, setAfter] = useState<SideState>({ state: "loading" });
   const [tab, setTab] = useState<"compare" | "before" | "after">("compare");
@@ -62,17 +65,12 @@ export function CanvasProposalPreview({
   const load = useCallback(async (signal: AbortSignal) => {
     setBefore({ state: "loading" });
     setAfter({ state: "loading" });
-    const fetchSide = async (side: "before" | "after"): Promise<{ payload: ProposalContentPayload | null; status: number }> => {
-      try {
-        const response = await fetch(`/api/proposals/${encodeURIComponent(proposalId)}/content?side=${side}`, {
-          cache: "no-store",
-          signal,
-        });
-        if (!response.ok) return { payload: null, status: response.status };
-        return { payload: (await response.json()) as ProposalContentPayload, status: response.status };
-      } catch {
-        return { payload: null, status: 0 };
-      }
+    // /note-embed のプレビュー画面が部品の読み込みと同時に取り始めた中身があれば、それを使う（proposal-content-prefetch.ts）。
+    const fetchSide = async (side: "before" | "after") => {
+      const prefetched = await takePrefetchedProposalContent(proposalId, side);
+      // 部品を待つ間に接続が切れたとき、先読みの通信エラーは再利用しない。
+      if (prefetched && prefetched.status !== 0) return prefetched;
+      return fetchProposalContent(proposalId, side, signal);
     };
 
     const [beforeResult, afterResult] = await Promise.all([
@@ -91,7 +89,9 @@ export function CanvasProposalPreview({
 
   useEffect(() => {
     const controller = new AbortController();
-    queueMicrotask(() => { void load(controller.signal); });
+    const start = () => { if (!controller.signal.aborted) void load(controller.signal); };
+    if (navigator.onLine === false) window.addEventListener("online", start, { once: true, signal: controller.signal });
+    else queueMicrotask(start);
     return () => controller.abort();
   }, [load, settledStatus, reloadTick]);
 
@@ -110,7 +110,7 @@ export function CanvasProposalPreview({
 
   const renderBeforePane = () => {
     if (before.state === "loading") {
-      return <p className="proposal-preview-status">{t("Loading preview…")}</p>;
+      return <p className="proposal-preview-status">{t(offline ? NETWORK_FAILURE_MESSAGE : "Loading preview…")}</p>;
     }
     if (before.state === "error") {
       return (
@@ -130,7 +130,7 @@ export function CanvasProposalPreview({
 
   const renderAfterPane = () => {
     if (after.state === "loading") {
-      return <p className="proposal-preview-status">{t("Loading preview…")}</p>;
+      return <p className="proposal-preview-status">{t(offline ? NETWORK_FAILURE_MESSAGE : "Loading preview…")}</p>;
     }
     if (after.state === "error") {
       return (

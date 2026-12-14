@@ -19,6 +19,9 @@ enum ScreenshotScene: String, CaseIterable, Sendable {
     case chatKeyboard = "chat-keyboard"
     /// 京都聊天里点标签栏的搜索：聊天内查找栏代替输入栏和标签栏，检索词的命中涂色，现在那处是第二处。
     case chatFind = "chat-find"
+    /// 320pt 宽的窗口（iPad 的窄多任务窗口）里的聊天内查找：长回答里有五千多处，计数是最长的 "4999/5000"。
+    /// 量到的检索框、输入框和计数的宽另写一行 `NF_FIXTURE_METRIC`（输入框至少 56，计数完整）。
+    case chatFindNarrow = "chat-find-narrow"
     case chatStreamed = "chat-streamed"
     /// 很长的最后回答停在底部时重新生成（iOS 27 上消息区整个空白的回归检查，见 ChatListRepair）。
     case chatRegenerate = "chat-regenerate"
@@ -74,6 +77,22 @@ enum ScreenshotScene: String, CaseIterable, Sendable {
     case storePlan = "store-plan"
 }
 
+/// 截图场景 chat-find-narrow 要量的查找栏部件（`ScreenshotHooks.noteFindBar`）。
+enum FindBarPart: String, CaseIterable, Sendable {
+    case bar, field, input, count
+}
+
+/// 聊天内查找现在那处此刻是否在可视区里（滚动方块背后的 UIView 按 UIKit 量的位置，`ScreenshotHooks.chatFindTargetCheck`），
+/// 以及量到的位置（写进 `NF_FIXTURE_METRIC`）。
+struct ChatFindTargetCheck: Sendable {
+    let visible: Bool
+    let detail: String
+    /// 实际挂在窗口里的命中标记所属的定位轮次，不从截图驱动器回填。
+    var tick: Int? = nil
+    /// 命中在可视区内的位置。标记换了、还没排好、在屏幕外时不给。
+    var frame: CGRect? = nil
+}
+
 #if DEBUG
 @MainActor
 @Observable
@@ -97,6 +116,11 @@ enum ScreenshotHooks {
     private static var consumedScenes: Set<ScreenshotScene> = []
     private static var readyScenes: Set<ScreenshotScene> = []
     private static var chatFindVisible = 0
+    private(set) static var displayedFindPosition: String?
+    private static var findBarWidths: [FindBarPart: Double] = [:]
+    private static var chatFindProbe: (@MainActor () -> ChatFindTargetCheck)?
+    private static var chatFindReveal: String?
+    private static var costs: [String: (count: Int, total: Double, max: Double)] = [:]
 
     static var isActive: Bool { configured }
     static var scene: ScreenshotScene? { configured ? driver.scene : nil }
@@ -124,6 +148,12 @@ enum ScreenshotHooks {
         configuredEditorCookie = editorCookie
         consumedScenes.removeAll()
         readyScenes.removeAll()
+        findBarWidths.removeAll()
+        displayedFindPosition = nil
+        chatFindProbe = nil
+        chatFindVisible = 0
+        chatFindReveal = nil
+        costs.removeAll()
     }
 
     static func setScene(_ next: ScreenshotScene) {
@@ -131,6 +161,12 @@ enum ScreenshotHooks {
         driver.scene = next
         consumedScenes.removeAll()
         readyScenes.removeAll()
+        findBarWidths.removeAll()
+        displayedFindPosition = nil
+        chatFindProbe = nil
+        chatFindVisible = 0
+        chatFindReveal = nil
+        costs.removeAll()
         driver.sceneTick += 1
     }
 
@@ -160,6 +196,62 @@ enum ScreenshotHooks {
         guard configured else { return }
         chatFindVisible = tick
     }
+
+    /// 消息列表登记“现在那处此刻在不在可视区里”的量法：截图场景每次轮询现量，不只靠定位结束时的一次记录。
+    static func installChatFindProbe(_ probe: @escaping @MainActor () -> ChatFindTargetCheck) {
+        guard configured else { return }
+        chatFindProbe = probe
+    }
+
+    static func chatFindTargetCheck() -> ChatFindTargetCheck? {
+        guard configured else { return nil }
+        return chatFindProbe?()
+    }
+
+    /// 最近一次定位（`revealFind`）怎么结束的：看了几次、最后连续几次在可视区里、为什么停（写进 `NF_FIXTURE_METRIC`）。
+    static var chatFindRevealSummary: String? { configured ? chatFindReveal : nil }
+
+    static func noteChatFindReveal(_ summary: String) {
+        guard configured else { return }
+        chatFindReveal = summary
+    }
+
+    /// 截图场景 chat-find-narrow 把整个界面放进这么宽的窗口（居中）；别的场景和平常是 nil（不限宽）。
+    static var windowWidthOverride: Double? { scene == .chatFindNarrow ? 320 : nil }
+
+    /// 查找栏的计数已经随视图更新。只读模型的 position 会早于这次排版。
+    static func noteFindPosition(_ position: String?) {
+        guard configured else { return }
+        displayedFindPosition = position
+    }
+
+    /// 查找栏量到的宽（chat-find-narrow 在 READY 前写进日志）。
+    static func noteFindBar(_ part: FindBarPart, width: Double) {
+        guard configured else { return }
+        findBarWidths[part] = width
+    }
+
+    static func findBarWidth(_ part: FindBarPart) -> Double? { configured ? findBarWidths[part] : nil }
+
+    /// 截图场景里量一段界面上的活（例如代码块一段的查找涂色）花了多久：按 `key` 记次数、合计、最长（写进 `NF_FIXTURE_TIMING`）。
+    static func measure<T>(_ key: String, _ work: () -> T) -> T {
+        guard configured else { return work() }
+        let start = Date()
+        let result = work()
+        let seconds = Date().timeIntervalSince(start)
+        let old = costs[key] ?? (0, 0, 0)
+        costs[key] = (old.count + 1, old.total + seconds, max(old.max, seconds))
+        return result
+    }
+
+    /// `code.paint:n=3,sum=12ms,max=5ms;…`（这个场景里量到的，没有是 "none"）。
+    static var costSummary: String {
+        guard configured, !costs.isEmpty else { return "none" }
+        return costs.keys.sorted().map { key in
+            let cost = costs[key]!
+            return String(format: "%@:n=%ld,sum=%.0fms,max=%.0fms", key, cost.count, cost.total * 1000, cost.max * 1000)
+        }.joined(separator: ";")
+    }
     #else
     static var isActive: Bool { false }
     static var scene: ScreenshotScene? { nil }
@@ -174,5 +266,14 @@ enum ScreenshotHooks {
     static func isReady(_ target: ScreenshotScene) -> Bool { false }
     static var chatFindVisibleTick: Int { 0 }
     static func noteChatFindVisible(tick: Int) {}
+    static func installChatFindProbe(_ probe: @escaping @MainActor () -> ChatFindTargetCheck) {}
+    static func chatFindTargetCheck() -> ChatFindTargetCheck? { nil }
+    static var chatFindRevealSummary: String? { nil }
+    static func noteChatFindReveal(_ summary: String) {}
+    static var windowWidthOverride: Double? { nil }
+    static func noteFindBar(_ part: FindBarPart, width: Double) {}
+    static func findBarWidth(_ part: FindBarPart) -> Double? { nil }
+    static func measure<T>(_ key: String, _ work: () -> T) -> T { work() }
+    static var costSummary: String { "none" }
     #endif
 }

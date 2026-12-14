@@ -51,19 +51,37 @@ enum ChatFindPaint {
         return out
     }
 
-    /// 已经带样式的文字（代码高亮）：按原来的每一段样式切开，命中处加底色。
+    /// 已经带样式的文字（代码高亮）：保留原样式，在命中处加底色（上千处命中时不反复拼接 AttributedString）。
+    /// 先扫一遍原文把 UTF-16 偏移换成第几个 Unicode 标量，再在改动中的文字上按标量位置现取下标涂色：
+    /// AttributedString 改了属性以后，之前取的下标就失效了（`isValid(within:)` 为 false），不能接着用。
     static func highlighted(_ text: AttributedString, _ spans: [ChatFindSpan]) -> AttributedString {
         guard !spans.isEmpty else { return text }
-        var out = AttributedString()
+        var ranges: [(start: Int, end: Int, span: ChatFindSpan)] = []
+        let scalars = text.unicodeScalars
+        var cursor = scalars.startIndex
         var offset = 0
-        for run in text.runs {
-            let piece = String(text[run.range].characters)
-            for slice in ChatFindSpan.slices(piece, base: offset, spans: spans) {
-                var part = AttributedString(slice.text, attributes: run.attributes)
-                if let span = slice.span { part.swiftUI.backgroundColor = color(span) }
-                out.append(part)
+        var position = 0
+        for span in spans {
+            guard span.start >= offset, span.end > span.start else { continue }
+            while cursor < scalars.endIndex && offset < span.start {
+                offset += scalars[cursor].utf16.count
+                cursor = scalars.index(after: cursor)
+                position += 1
             }
-            offset += piece.utf16.count
+            let start = position
+            while cursor < scalars.endIndex && offset < span.end {
+                offset += scalars[cursor].utf16.count
+                cursor = scalars.index(after: cursor)
+                position += 1
+            }
+            if start < position { ranges.append((start: start, end: position, span: span)) }
+        }
+        var out = text
+        for range in ranges {
+            let view = out.unicodeScalars
+            let lower = view.index(view.startIndex, offsetBy: range.start)
+            let upper = view.index(lower, offsetBy: range.end - range.start)
+            out[lower..<upper].swiftUI.backgroundColor = color(range.span)
         }
         return out
     }
@@ -101,6 +119,7 @@ struct ChatFindBar: View {
         .padding(.top, 8)
         .padding(.bottom, bottomPadding)
         .frame(maxWidth: .infinity)
+        .fixtureFindBarWidth(.bar)
         .onAppear { focused = true }
         .onChange(of: find.focusTick) { _, _ in focused = true }
     }
@@ -135,6 +154,7 @@ struct ChatFindBar: View {
                 }
                 .frame(height: NFChromeMetrics.control)
                 .frame(maxWidth: .infinity)
+                .fixtureFindBarWidth(.input)
                 .accessibilityLabel(L("find_in_chat"))
                 .accessibilityIdentifier("chat.find.field")
                 // 占位文字自己画：长译文缩小字号放进一行（和页面内查找一样）。
@@ -150,15 +170,20 @@ struct ChatFindBar: View {
                     }
                 }
             if position != "" {
-                NFFindCount(position: position, showsFull: fit.showsFull, ink: path.secondaryInk)
+                NFFindCount(position: position, fit: fit, ink: path.secondaryInk)
+                    .fixtureFindBarWidth(.count)
+                    #if DEBUG
+                    .onChange(of: position, initial: true) { _, value in ScreenshotHooks.noteFindPosition(value) }
+                    #endif
                     .accessibilityIdentifier("chat.find.position")
             }
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 14)
+        // 两头的留白：平常 14，320pt 窗口里的长计数收到 10（`FindFieldFit.compact`）。
+        .padding(.horizontal, CGFloat(fit.edgeInset))
         .frame(height: NFChromeMetrics.control)
         .nfOnSizeChange { size in
             if abs(size.width - fieldWidth) > 0.5 { fieldWidth = size.width }
+            ScreenshotHooks.noteFindBar(.field, width: Double(size.width))
         }
         .background {
             // 点在框里的空白处也让输入框获得焦点。
@@ -172,5 +197,22 @@ struct ChatFindBar: View {
 
     private func setQuery(_ text: String) {
         find.setQuery(text, messages: app.chat.state.messages, systemText: app.systemText)
+    }
+}
+
+@MainActor
+private extension View {
+    /// Debug 截图（chat-find-narrow）：把量到的宽报给 `ScreenshotHooks`，READY 前写进日志。平常和 Release 什么也不加。
+    @ViewBuilder
+    func fixtureFindBarWidth(_ part: FindBarPart) -> some View {
+        #if DEBUG
+        if ScreenshotHooks.isActive {
+            nfOnSizeChange { size in ScreenshotHooks.noteFindBar(part, width: Double(size.width)) }
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
     }
 }
