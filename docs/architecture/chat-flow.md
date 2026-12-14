@@ -84,6 +84,7 @@ POST /api/chat
 - AI 角色形象：空对话首页与每条回答标签显示当前选择的预设 AI 角色（`src/lib/characters.ts` 共 7 个：默认 `quill`、以及 `foldie`、`piko`、`velo`、`sora`、`loop`、`orbit`）或上传图片（`src/lib/app-icon.ts`，存本机 `localStorage`），由 `src/components/character-avatar.tsx` 按 `idle / typing / thinking / responding / completed / error` 状态渲染动画（`page.tsx` 经 `deriveTurnCharacterState` 驱动）；系统启用“减少动态效果”时静止。空对话首页由 `src/components/empty-conversation.tsx` 渲染角色、标题与桌面端起手提示。
 - 输入框高度随行数增长，上限是 CSS 的 `max-h-40`，超过后在框内滚动；宽度变化时重新计算。
 - Enter 发送、Shift+Enter 换行。触摸为主的设备（`(hover: none) and (pointer: coarse)`）没有 Shift+Enter，所以 Enter 换行，用发送按钮发送；外接键盘可用 Ctrl/Cmd+Enter 发送。IME 确定用的 Enter 不发送。
+- 新建空聊天时回到顶部。大字号下即使页面可以滚动，输入框或窗口改变大小也不会自动滚到底部。
 - 发送后滚到最下面，回答流式到达期间跟随最下面（`followBottomRef`，`src/lib/workspace-page/use-chat-scroll.ts`）。用户向上滚（滚轮向上、手指拖动，或离底部超过 48px）就停止跟随，回到底部后恢复。从搜索结果跳到某条消息时不跟随。
 - 输入栏上方的 Scroll to bottom 只在离开了底部的有消息聊天里出现；藏起来时（空白聊天、项目主页、已在底部）整块 `inert`，不进 Tab 顺序和读屏。用键盘按下后它当场消失，所以把焦点交给下面的输入框（Find in chat 开着时是查找框）；鼠标、触屏按下不移焦点（不弹键盘）。
 - 流式正文按帧合并后再交给界面（`readChatEventStream`，`/app` 和页面 AI 面板共用）：距上次交出不到 32ms（`STREAM_FLUSH_INTERVAL_MS`）时先攒着，到时在下一帧（`requestAnimationFrame`）把这段时间的正文增量和途中经过一次交出，Markdown 不必每个增量都重画。标签页在后台、没有 `requestAnimationFrame`（Node 测试）或这一帧迟迟不来时由定时器交出（最多再等 120ms）。流正常结束、出错或被停止（中止）时，剩下的立即交出，不丢最后一段。思考时长按这一批里第一段正文**到达**的时刻算，不是交出的时刻。提案的自动应用照旧在事件到达时立即同步。Android / iOS 原本就按 40ms 合并（`flushIntervalMs`）。

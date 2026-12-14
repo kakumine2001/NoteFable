@@ -1,6 +1,7 @@
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useRef, useState } from "react";
 import { parseHTML } from "linkedom";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { PHONE_MEDIA_QUERY } from "@/lib/breakpoints";
 
 // モーダルの <dialog> を閉じたとき、フォーカスが開いた要素へ戻ることを確かめる（useBackToClose の共通の戻し）。
 // 閉じ方（Esc・閉じる / キャンセル・背景・「戻る」・操作のあと）、遅延読み込み、指で使う端末の例外、
@@ -98,7 +99,7 @@ describe("focus returns to the opener when a modal dialog closes", () => {
     Object.defineProperty(win, "history", { value: history, configurable: true });
     Object.defineProperty(win, "matchMedia", {
       value: (query: string) => ({
-        matches: (coarse && query === "(pointer: coarse)") || (phoneWidth && query === "(max-width: 639px)"),
+        matches: (coarse && query === "(pointer: coarse)") || (phoneWidth && query === PHONE_MEDIA_QUERY),
         addEventListener: () => {},
         removeEventListener: () => {},
         addListener: () => {},

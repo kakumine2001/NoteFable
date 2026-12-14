@@ -389,7 +389,7 @@ export type SearchDialogProps = {
   onOpenNote: (id: string, blockId?: string) => void;
 };
 
-// Chats と Notes をまとめて探す小窓（Ctrl/Cmd+K）。スマホ（640px 未満）では全画面のシートになり、端末の「戻る」で閉じる。
+// Chats と Notes をまとめて探す小窓（Ctrl/Cmd+K）。スマホ幅（40rem 未満）では全画面のシートになり、端末の「戻る」で閉じる。
 // 開いている間だけ載る（search-launcher.tsx の SearchDialog が open の間だけ描く）ので、開くたびに入力・タブ・結果は空に戻る。
 export function SearchDialogBody({ initialQuery, onClose, view, projects, currentProjectId, onOpenChat, onOpenNote }: Omit<SearchDialogProps, "open">) {
   useBackToClose(true, onClose);

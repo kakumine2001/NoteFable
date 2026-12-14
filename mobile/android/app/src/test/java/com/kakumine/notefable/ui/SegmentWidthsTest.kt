@@ -26,4 +26,33 @@ class SegmentWidthsTest {
         assertEquals(150, second)
         assertEquals(0 to 0, segmentWidths(0, 10, 10))
     }
+
+    @Test
+    fun resolvesHorizontalWhenBothSegmentsFitWithGap() {
+        val even = resolveWorkspaceSwitchLayout(availableWidth = 220, gap = 2, firstWidth = 70, secondWidth = 100)
+        assertEquals(WorkspaceSwitchOrientation.Horizontal, even.orientation)
+        assertEquals(109, even.firstWidth)
+        assertEquals(109, even.secondWidth)
+
+        val weighted = resolveWorkspaceSwitchLayout(availableWidth = 220, gap = 2, firstWidth = 86, secondWidth = 128)
+        assertEquals(WorkspaceSwitchOrientation.Horizontal, weighted.orientation)
+        assertEquals(90, weighted.firstWidth)
+        assertEquals(128, weighted.secondWidth)
+    }
+
+    @Test
+    fun resolvesStackedWhenCombinedWidthExceedsAvailable() {
+        val stacked = resolveWorkspaceSwitchLayout(availableWidth = 266, gap = 2, firstWidth = 160, secondWidth = 240)
+        assertEquals(WorkspaceSwitchOrientation.Stacked, stacked.orientation)
+        assertEquals(266, stacked.firstWidth)
+        assertEquals(266, stacked.secondWidth)
+    }
+
+    @Test
+    fun resolvesHorizontalSafelyForZeroWidth() {
+        val empty = resolveWorkspaceSwitchLayout(availableWidth = 0, gap = 2, firstWidth = 100, secondWidth = 100)
+        assertEquals(WorkspaceSwitchOrientation.Horizontal, empty.orientation)
+        assertEquals(0, empty.firstWidth)
+        assertEquals(0, empty.secondWidth)
+    }
 }

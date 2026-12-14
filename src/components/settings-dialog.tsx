@@ -35,6 +35,7 @@ import type { AccountUser } from "@/lib/user-profile";
 import { siteHref } from "@/lib/hosts";
 import { INTRO_HREF } from "@/lib/i18n/routing";
 import { MAX_CUSTOM_INSTRUCTIONS } from "@/types/chat";
+import { PHONE_MEDIA_QUERY } from "@/lib/breakpoints";
 
 async function readJson(response: Response): Promise<Record<string, unknown>> {
   const data: unknown = await response.json().catch(() => null);
@@ -58,7 +59,7 @@ function LanguageSettings({ user }: { user: AccountUser | null }) {
 
   return (
     <div className="settings-row-block">
-      <div className="settings-row">
+      <div className="settings-row settings-language-row">
         <span id={labelId} className="settings-row-title">{t("Language")}</span>
         <button ref={triggerRef} type="button" className="settings-select language-setting" aria-haspopup="dialog" aria-expanded={anchor !== null}
           aria-labelledby={`${labelId} ${labelId}-value`} aria-busy={switching}
@@ -165,7 +166,7 @@ const helpLinks = () => [
 ] as const;
 
 // スマホ幅かどうか（settings-dialog.css の @media と同じ境目）。
-const isPhone = () => window.matchMedia("(max-width: 639px)").matches;
+const isPhone = () => window.matchMedia(PHONE_MEDIA_QUERY).matches;
 
 // 設定画面（未ログインは「一般」と「ヘルプ」のみ）。デスクトップ幅は左にナビ・右に選んだ欄。
 // スマホ幅は全画面の 2 段: 最初は入口の一覧（ログイン後はアカウントの行と各欄、ゲストは一般とヘルプ）だけを出し、行を押すとその欄の画面に進む。
