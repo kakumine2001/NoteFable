@@ -21,7 +21,16 @@ export type EarlyWorkspaceWindow = { __nfEarlyWorkspace?: EarlyWorkspace | null 
 
 // ページ ID の形と ?include= の組み立ては use-note-pages.ts の runLoad（VALID_PAGE_ID・冷直リンクのまとめ取得）と同じにする。
 // URL が 1 文字でも違えば先取りは使われないだけで、壊れはしない（early-workspace.test.ts で一致を確かめる）。
-export const EARLY_WORKSPACE_SCRIPT = `(function(){try{var w=window;if(w.__nfEarlyWorkspace)return;var t=Date.now();function go(u){return fetch(u,{cache:"no-store"}).then(function(r){return r},function(){return null})}var s=go("/api/sessions");var e={at:t,identity:s,requests:[{url:"/api/sessions",at:t,response:s}]};w.__nfEarlyWorkspace=e;var p=new URLSearchParams(location.search);if(p.get("view")!=="pages")return;var id=p.get("page");var u="/api/pages"+(id&&/^[A-Za-z0-9_-]{1,120}$/.test(id)?"?include="+id:"");var h=false;try{h=localStorage.getItem(${JSON.stringify(IDENTITY_HINT_KEY)})==="1"}catch(x){}e.requests.push({url:u,at:t,response:h?go(u):s.then(function(r){return r&&r.ok?go(u):null})})}catch(x){}})();`;
+// ?chat= で直接会話を開くときは、回答の Markdown 描き手チャンクも HTML 到着と同時に <link rel="preload"> で並行取得する
+// （空の新しいチャットや ?view=pages では読まない。Vercel の ?dpl= が付いていれば既存の script タグから引き継ぐ）。
+export function buildEarlyWorkspaceScript(markdownChunks: readonly string[] = []): string {
+  const preloadMarkdown = markdownChunks.length > 0
+    ? `if(p.get("view")!=="pages"&&p.get("chat")){var c=${JSON.stringify(markdownChunks)},q="",sc=document.querySelector('script[src*="/_next/static/chunks/"]');if(sc){var u0=sc.getAttribute("src")||"",qi=u0.indexOf("?");if(qi>=0)q=u0.slice(qi)}for(var i=0;i<c.length;i++){var l=document.createElement("link");l.rel="preload";l.as="script";l.href=c[i]+q;document.head.appendChild(l)}}`
+    : "";
+  return `(function(){try{var w=window;if(w.__nfEarlyWorkspace)return;var t=Date.now();function go(u){return fetch(u,{cache:"no-store"}).then(function(r){return r},function(){return null})}var s=go("/api/sessions");var e={at:t,identity:s,requests:[{url:"/api/sessions",at:t,response:s}]};w.__nfEarlyWorkspace=e;var p=new URLSearchParams(location.search);${preloadMarkdown}if(p.get("view")!=="pages")return;var id=p.get("page");var u="/api/pages"+(id&&/^[A-Za-z0-9_-]{1,120}$/.test(id)?"?include="+id:"");var h=false;try{h=localStorage.getItem(${JSON.stringify(IDENTITY_HINT_KEY)})==="1"}catch(x){}e.requests.push({url:u,at:t,response:h?go(u):s.then(function(r){return r&&r.ok?go(u):null})})}catch(x){}})();`;
+}
+
+export const EARLY_WORKSPACE_SCRIPT = buildEarlyWorkspaceScript();
 
 function currentWindow(): EarlyWorkspaceWindow | undefined {
   return typeof window === "undefined" ? undefined : (window as unknown as EarlyWorkspaceWindow);

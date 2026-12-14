@@ -55,7 +55,8 @@ vi.mock("next/image", () => ({
 }));
 vi.mock("@/components/models-provider", () => ({ useModels: () => ({ options: [] }) }));
 vi.mock("@/components/app-icon", () => ({ AppIcon: () => null }));
-vi.mock("@/components/assistant-markdown", () => ({ AssistantMarkdown: ({ content }: { content: string }) => <div>{content}</div> }));
+vi.mock("@/components/assistant-markdown", () => ({ AssistantMarkdown: ({ content }: { content: string }) => <div>{content}</div>, useAssistantMarkdownStatus: () => "ready" }));
+vi.mock("@/components/assistant-markdown-body", () => ({ AssistantMarkdownBody: ({ content }: { content: string }) => <div>{content}</div> }));
 vi.mock("@/components/chat-activity", () => ({ ChatActivity: () => null }));
 vi.mock("@/components/answer-actions", () => ({ AnswerActions: () => null, ReportAnswerButton: () => null, isSavedMessageId: () => false }));
 vi.mock("@/components/turn-actions", () => ({ UserMessageEditor: () => null, UserTurnActions: () => null, VersionNav: () => null }));

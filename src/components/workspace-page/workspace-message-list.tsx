@@ -2,7 +2,9 @@
 
 import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
+import { ANSWER_RESIZED_EVENT, useAssistantMarkdownStatus } from "@/components/assistant-markdown";
 import { ChatMessage } from "@/components/chat-message";
+import { loadAssistantMarkdown } from "@/lib/assistant-markdown-loader";
 import { ChatStreamContext, type ChatStreamContextValue } from "@/components/chat-stream-context";
 import { TurnBusyContext, createTurnBusyStore, type TurnActions } from "@/components/turn-actions";
 import type { CharacterState } from "@/lib/characters";
@@ -162,6 +164,26 @@ export function WorkspaceMessageList({
   isActiveSessionBusy: boolean;
   chatStream: ChatStreamContextValue;
 }) {
+  // 会話を出すので、回答の Markdown の描き手を読み始める（空のチャットで最初の発言を送ったときなど、空き時間の先読みがまだのとき）。
+  useEffect(() => { loadAssistantMarkdown(); }, []);
+  // 開いた会話に本文のある回答があり、描き手がまだ届いていなければ、届くまで一覧ごと描くのを待つ（端末に残した会話が、断片より先に出たとき）。
+  // 一部だけ先に出したり記号のまま出したりすると、届いたときに高さが変わって跳ぶ。待つのは会話を開いた直後だけで、一度出した会話は
+  // 隠さない（生成が終わったときなど）。待てる時間を過ぎたら、記号を外した文字で出す（assistant-markdown-loader.ts）。
+  const hasAnswerText = messages.some((message) => message.role === "ASSISTANT" && message.content.length > 0);
+  const markdown = useAssistantMarkdownStatus(hasAnswerText);
+  const [shownSessionId, setShownSessionId] = useState<string | null | undefined>(undefined);
+  // 新しいチャット（ID なし）で出した会話に ID が付いたときは同じ会話なので待たない（回答の文字が ID より先に届いても隠さない）。
+  const holding = markdown === "loading" && hasAnswerText && shownSessionId !== activeSessionId && shownSessionId !== null;
+  if (!holding && shownSessionId !== activeSessionId) setShownSessionId(activeSessionId);
+  // 待っていた一覧を出したとき・記号を外した文字から描き直したときは高さが変わる。最下部を見ていたなら、描いた直後（画面に出る前）に最下部へ寄せる。
+  const display = holding ? "holding" : markdown;
+  const displayRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const previous = displayRef.current;
+    displayRef.current = display;
+    if (previous !== null && previous !== display && display !== "holding") window.dispatchEvent(new Event(ANSWER_RESIZED_EVENT));
+  }, [display]);
+
   // 返答中かどうかの入れ物。値が変わっても Provider の値（入れ物）は変えず、押せなくなるボタンだけが描き直す。
   const [busyStore] = useState(() => createTurnBusyStore(isActiveSessionBusy));
   useLayoutEffect(() => {
@@ -197,12 +219,12 @@ export function WorkspaceMessageList({
 
   // 済んだ移動先の頼みは捨てる（あとで同じ会話を開き直したときに、また古い発言まで組み立てない）。
   useEffect(() => {
-    if (target && start <= messages.findIndex((message) => message.id === target)) settleChatHistoryTarget(target);
-  }, [target, start, messages]);
+    if (!holding && target && start <= messages.findIndex((message) => message.id === target)) settleChatHistoryTarget(target);
+  }, [holding, target, start, messages]);
 
   // 自分でスクロール位置を合わせるブラウザーでは、利用者がスクロール・タッチしている間は足さない（慣性スクロールを止めないため）。
   // 位置合わせ（KeepViewOnPrepend）が起こしたスクロールは、利用者のものと数えない。
-  const watchUserScroll = !complete && !hasNativeScrollAnchoring();
+  const watchUserScroll = !complete && !holding && !hasNativeScrollAnchoring();
   useEffect(() => {
     if (!watchUserScroll || !listRef.current) return;
     scrollerRef.current ??= scrollParent(listRef.current);
@@ -233,8 +255,9 @@ export function WorkspaceMessageList({
   }, [watchUserScroll]);
 
   // 古い発言を、描画の合間に少しずつ上へ足す。1 回の量は、この端末で決めた時間（progressive-history.ts）ほどで終わる重さにする。
+  // 一覧を待っている間（holding）はまだ何も描いていないので、描き始めてから足す。
   useEffect(() => {
-    if (complete) return;
+    if (complete || holding) return;
     let cancelled = false;
     let cancelTask = () => {};
     const step = () => {
@@ -266,7 +289,7 @@ export function WorkspaceMessageList({
       cancelled = true;
       cancelTask();
     };
-  }, [complete, messages, start, session, watchUserScroll]);
+  }, [complete, holding, messages, start, session, watchUserScroll]);
 
   // 足し終わる前に古い発言が要るとき：聊天の中の検索（全部）、検索結果・リンクからの移動（その発言まで）。
   useEffect(() => subscribeChatHistoryRequest((messageId) => {
@@ -303,8 +326,8 @@ export function WorkspaceMessageList({
     <TurnBusyContext.Provider value={busyStore}>
     <ChatStreamContext.Provider value={chatStream}>
     <KeepViewOnPrepend start={start} listRef={listRef} scrollerRef={scrollerRef} activityRef={activityRef}>
-    <div ref={listRef} className="chat-message-list space-y-9">
-      {messages.map((message, index) => {
+    <div ref={listRef} className="chat-message-list space-y-9" aria-busy={holding || undefined}>
+      {!holding && messages.map((message, index) => {
         if (index < start) return null;
         const isWaitingAssistant =
           message.role === "ASSISTANT" &&

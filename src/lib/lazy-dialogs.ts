@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { preloadAssistantMarkdown } from "@/lib/assistant-markdown-loader";
 import { isDataSaverConnection, scheduleIdleTask, scheduleStaggeredIdleTasks } from "@/lib/idle-preload";
 import { createLazyModule, createLazyUi } from "@/lib/lazy-ui";
 import { preloadProposalCard } from "@/lib/proposal-card-preload";
@@ -25,6 +26,7 @@ const noteHistoryDialog = createLazyModule(() => import("@/components/note-histo
 export const LazyNoteHistoryDialog = createLazyUi(noteHistoryDialog, (mod) => mod.NoteHistoryDialog);
 
 export function preloadNoteHistoryDialog() {
+  preloadAssistantMarkdown();
   return noteHistoryDialog.preload();
 }
 

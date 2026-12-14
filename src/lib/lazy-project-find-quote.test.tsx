@@ -40,6 +40,7 @@ vi.mock("@/components/i18n-provider", () => ({
 // チャットのサイドバーの重い部品（中身は確かめない）。
 vi.mock("@/components/sidebar-footer", () => ({ SidebarFooter: () => null }));
 vi.mock("@/components/workspace-nav", () => ({ WorkspaceNav: () => null }));
+vi.mock("@/components/assistant-markdown-body", () => ({ AssistantMarkdownBody: () => null }));
 
 // 空き時間の先読みの順番を見るために、遅延読み込みの断片をすべて偽物に替えられるようにする。
 const ALL_LAZY_MODULES = [

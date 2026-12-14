@@ -18,6 +18,7 @@ vi.mock("@/components/i18n-provider", () => ({
   }),
 }));
 vi.mock("next-auth/react", () => ({ signIn: vi.fn(async () => undefined), signOut: vi.fn(async () => undefined) }));
+vi.mock("@/components/assistant-markdown-body", () => ({ AssistantMarkdownBody: () => null }));
 // ダイアログを開いたときの AI ダイアログの先読みは、ここでは本物のチャンクを読まない。
 vi.mock("@/lib/lazy-dialogs", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/lazy-dialogs")>(),

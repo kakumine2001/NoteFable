@@ -15,12 +15,24 @@ vi.mock("next/image", () => ({
 vi.mock("@/components/i18n-provider", () => ({ useT: () => (text: string) => text }));
 vi.mock("@/components/models-provider", () => ({ useModels: () => ({ options: [] }) }));
 vi.mock("@/components/app-icon", () => ({ AppIcon: () => null }));
-vi.mock("@/components/assistant-markdown", () => ({
-  AssistantMarkdown: ({ content }: { content: string }) => {
-    markdownRenders.push(content);
-    return <div className="md">{content}</div>;
-  },
-}));
+// 回答の Markdown の描き手の断片。開けるまで読み込みが終わらない（読み込み中の表示を確かめる）。
+let bodyGate: { ready: Promise<void>; open: () => void };
+function resetBodyGate() {
+  let open = () => {};
+  const ready = new Promise<void>((resolve) => { open = resolve; });
+  bodyGate = { ready, open };
+}
+resetBodyGate();
+vi.mock("@/components/assistant-markdown", async () => {
+  const loader = await import("@/lib/assistant-markdown-loader");
+  return {
+    AssistantMarkdown: ({ content }: { content: string }) => {
+      markdownRenders.push(content);
+      return <div className="md">{content}</div>;
+    },
+    useAssistantMarkdownStatus: loader.useAssistantMarkdownStatus,
+  };
+});
 vi.mock("@/components/chat-activity", () => ({
   ChatActivity: ({ isThinking, seconds }: { isThinking: boolean; seconds: number | null }) => (
     <p className="activity">{isThinking ? `thinking ${seconds}` : `done ${seconds}`}</p>
@@ -43,6 +55,7 @@ let ChatMessage: typeof import("./chat-message").ChatMessage;
 let ChatStreamContext: typeof import("./chat-stream-context").ChatStreamContext;
 let createChatStreamStore: typeof import("@/lib/chat-stream-store").createChatStreamStore;
 let appendLiveReply: typeof import("@/lib/chat-stream-store").appendLiveReply;
+let markdownLoader: typeof import("@/lib/assistant-markdown-loader");
 
 beforeAll(async () => {
   const dom = parseHTML("<!doctype html><html><body></body></html>");
@@ -59,6 +72,7 @@ beforeAll(async () => {
   ({ ChatMessage } = await import("./chat-message"));
   ({ ChatStreamContext } = await import("./chat-stream-context"));
   ({ createChatStreamStore, appendLiveReply } = await import("@/lib/chat-stream-store"));
+  markdownLoader = await import("@/lib/assistant-markdown-loader");
 });
 
 const user: Message = { id: "u1", role: "USER", content: "Question" };
@@ -79,6 +93,9 @@ function mount() {
 describe("ChatMessage live replies", () => {
   beforeEach(() => {
     markdownRenders.length = 0;
+    // 描き手は読み込み済み（読み込み中の動きは下の別の describe で確かめる）。
+    markdownLoader.resetAssistantMarkdownForTests();
+    markdownLoader.provideAssistantMarkdownBody(() => null);
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -207,4 +224,82 @@ describe("ChatMessage live replies", () => {
     expect(imageOnlyTurn?.querySelector(".notion-user-block")).toBeNull();
     await view.unmount();
   });
+});
+
+describe("ChatMessage while the Markdown renderer is loading", () => {
+  beforeEach(() => {
+    markdownRenders.length = 0;
+    resetBodyGate();
+    markdownLoader.setAssistantMarkdownImporterForTests(() => bodyGate.ready.then(() => ({ AssistantMarkdownBody: () => null })));
+    markdownLoader.resetAssistantMarkdownForTests();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    document.body.innerHTML = "";
+  });
+
+  const streaming = (store: ReturnType<typeof createChatStreamStore>) => (
+    <ChatStreamContext.Provider value={{ store }}>
+      <ChatMessage message={reply} isStreaming thinkingSeconds={0} thinkingStartedAt={9_000} live isGenerating />
+    </ChatStreamContext.Provider>
+  );
+
+  it("keeps the streamed answer in the waiting state, then shows it as text once the wait runs out", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    const store = createChatStreamStore();
+    const view = mount();
+    await view.render(streaming(store));
+    await act(async () => {
+      store.update("s1", "a1", () => ({ content: "**Hi**", activity: undefined, thinkingMs: 1_000 }));
+    });
+    // 書きかけの記号は出さず、待機表示のまま（操作の行の場所も取らない）。
+    expect(view.container.querySelector(".activity")?.textContent).toMatch(/^thinking /);
+    expect(view.container.querySelector(".md")).toBeNull();
+    expect(view.container.querySelector(".answer-actions-placeholder")).toBeNull();
+    await act(async () => {
+      vi.advanceTimersByTime(markdownLoader.ASSISTANT_MARKDOWN_PATIENCE_MS);
+    });
+    expect(view.container.querySelector(".activity")).toBeNull();
+    expect(view.container.querySelector(".md")?.textContent).toBe("**Hi**");
+    await view.unmount();
+  });
+
+  it("keeps an answer that finished before the renderer arrived waiting too, instead of showing text and re-rendering it", async () => {
+    vi.useFakeTimers();
+    const view = mount();
+    await view.render(<ChatMessage message={{ ...earlier, thinkingMs: 2_400 }} isStreaming={false} thinkingSeconds={0} sessionId="s1" />);
+    // 数え続けず、考えた時間を出す。操作の行も本文と一緒に出す。
+    expect(view.container.querySelector(".activity")?.textContent).toBe("thinking 2");
+    expect(view.container.querySelector(".md")).toBeNull();
+    expect(view.container.querySelector(".answer-actions-mock")).toBeNull();
+    await act(async () => {
+      vi.advanceTimersByTime(markdownLoader.ASSISTANT_MARKDOWN_PATIENCE_MS);
+    });
+    expect(view.container.querySelector(".activity")).toBeNull();
+    expect(view.container.querySelector(".md")?.textContent).toBe("Earlier answer");
+    expect(view.container.querySelector(".answer-actions-mock")).not.toBeNull();
+    await view.unmount();
+  });
+
+  it("shows the streamed answer as soon as the renderer arrives", async () => {
+    const store = createChatStreamStore();
+    const view = mount();
+    await view.render(streaming(store));
+    await act(async () => {
+      store.update("s1", "a1", () => ({ content: "Hi", activity: undefined, thinkingMs: 1_000 }));
+    });
+    expect(view.container.querySelector(".md")).toBeNull();
+    await act(async () => {
+      bodyGate.open();
+      await markdownLoader.ensureAssistantMarkdownForTests();
+    });
+    expect(markdownLoader.peekAssistantMarkdownBody()).not.toBeNull();
+    expect(view.container.querySelector(".activity")).toBeNull();
+    expect(view.container.querySelector(".md")?.textContent).toBe("Hi");
+    expect(view.container.querySelector(".answer-actions-placeholder")).not.toBeNull();
+    await view.unmount();
+  });
+
+
 });

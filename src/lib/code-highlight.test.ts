@@ -19,7 +19,7 @@ describe("code-highlight", () => {
   });
 
   it("keeps heavy highlight.js, PPTX parser, and note-to-deck out of static startup imports", () => {
-    const assistantMarkdown = readRel("../components/assistant-markdown.tsx");
+    const assistantMarkdown = readRel("../components/assistant-markdown-body.tsx");
     expect(assistantMarkdown).not.toMatch(/from\s+["']highlight\.js/);
     expect(assistantMarkdown).toContain('import("@/lib/code-highlight")');
 

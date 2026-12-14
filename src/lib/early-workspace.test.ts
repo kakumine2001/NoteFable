@@ -1,6 +1,10 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import {
+  buildEarlyWorkspaceScript,
   discardEarlyWorkspace,
   EARLY_WORKSPACE_MAX_AGE_MS,
   EARLY_WORKSPACE_SCRIPT,
@@ -9,6 +13,7 @@ import {
   takeEarlyWorkspaceResponse,
   type EarlyWorkspaceWindow,
 } from "./early-workspace";
+import { resolveAssistantMarkdownChunks } from "./early-workspace-chunks";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -106,6 +111,53 @@ describe("early workspace script", () => {
     const { window, calls } = runScript("");
     runInNewContext(EARLY_WORKSPACE_SCRIPT, { window, location: { search: "" }, URLSearchParams, Date, fetch: () => { calls.push("again"); return new Promise(() => {}); } });
     expect(calls).toEqual(["/api/sessions"]);
+  });
+
+  it("preloads assistant markdown chunks only on ?chat= (not new chat or ?view=pages) and preserves ?dpl=", () => {
+    const runWithChunks = (search: string, existingScriptSrc?: string) => {
+      const appended: Array<{ rel: string; as: string; href: string }> = [];
+      const script = buildEarlyWorkspaceScript(["/_next/static/chunks/md-body.js"]);
+      runInNewContext(script, {
+        window: {},
+        location: { search },
+        URLSearchParams,
+        Date,
+        localStorage: { getItem: () => null },
+        fetch: () => new Promise(() => {}),
+        document: {
+          querySelector: () => (existingScriptSrc ? { getAttribute: () => existingScriptSrc } : null),
+          createElement: () => ({ rel: "", as: "", href: "" }),
+          head: { appendChild: (el: { rel: string; as: string; href: string }) => appended.push(el) },
+        },
+      });
+      return appended;
+    };
+
+    expect(runWithChunks("")).toEqual([]);
+    expect(runWithChunks("?view=pages&chat=abc")).toEqual([]);
+    expect(runWithChunks("?chat=abc")).toEqual([
+      { rel: "preload", as: "script", href: "/_next/static/chunks/md-body.js" },
+    ]);
+    expect(runWithChunks("?chat=abc", "/_next/static/chunks/app.js?dpl=dpl_123")).toEqual([
+      { rel: "preload", as: "script", href: "/_next/static/chunks/md-body.js?dpl=dpl_123" },
+    ]);
+  });
+
+  it("resolves assistant markdown chunk list from built chunks directory", () => {
+    const dir = mkdtempSync(join(tmpdir(), "nf-md-chunks-"));
+    try {
+      writeFileSync(join(dir, "md-body.js"), 'x.displayName="NoteFableAssistantMarkdownBody";');
+      writeFileSync(join(dir, "loader.js"), 'Promise.all(["static/chunks/dep.js","static/chunks/md-body.js"].map(e.l))');
+      expect(resolveAssistantMarkdownChunks(dir)).toEqual([
+        "/_next/static/chunks/dep.js",
+        "/_next/static/chunks/md-body.js",
+      ]);
+      rmSync(join(dir, "loader.js"));
+      expect(resolveAssistantMarkdownChunks(dir)).toEqual(["/_next/static/chunks/md-body.js"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    expect(resolveAssistantMarkdownChunks(join(tmpdir(), "nf-missing-dir-does-not-exist"))).toEqual([]);
   });
 });
 

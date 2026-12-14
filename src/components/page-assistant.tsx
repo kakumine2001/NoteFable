@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { AppIcon } from "@/components/app-icon";
 import { useI18n } from "@/components/i18n-provider";
 import type { PageAssistantPanelProps, QuickAction } from "@/components/page-assistant-panel";
+import { preloadAssistantMarkdown } from "@/lib/assistant-markdown-loader";
 // ページ添付の小窓を後から読んでも /note-embed の CSS の順番を変えない。
 import "@/components/chat-project-settings.css";
 import "@/components/note-assistant.css";
@@ -50,6 +51,7 @@ type PanelShellProps = PageAssistantPanelProps & {
 const pageAssistantPanel = createLazyModule(() => import("@/components/page-assistant-panel"));
 
 export function preloadPageAssistantPanel() {
+  preloadAssistantMarkdown();
   return pageAssistantPanel.preload();
 }
 

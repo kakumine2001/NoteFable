@@ -8,7 +8,7 @@ import type { ViewerImage } from "@/components/image-viewer";
 import { IMAGE_VIEWER_INTENT_HANDLERS, LazyImageViewer, preloadImageViewerWhenIdle } from "@/lib/lazy-dialogs";
 import { AnswerActions, ReportAnswerButton, isSavedMessageId } from "@/components/answer-actions";
 import { UserMessageEditor, UserTurnActions, VersionNav, type TurnActions } from "@/components/turn-actions";
-import { AssistantMarkdown } from "@/components/assistant-markdown";
+import { AssistantMarkdown, useAssistantMarkdownStatus } from "@/components/assistant-markdown";
 import { ChatActivity } from "@/components/chat-activity";
 import type { ProgressStep } from "@/lib/chat-activity";
 import { PageProposal } from "@/components/page-proposal";
@@ -169,10 +169,14 @@ export const ChatMessage = memo(function ChatMessage({
   const generatedImages = message.generatedImages ?? [];
   const hasGeneratedImages = generatedImages.length > 0;
   const shouldShowImagePreview = !!message.isGeneratingImage && !hasGeneratedImages;
+  // 本文のある回答で、Markdown の描き手がまだ届いていない（まだ待てる）間は、途中経過のまま待たせる（書きかけの記号や仮の文字を出して、
+  // 届いたときに描き直して跳ばないように）。開いた直後の会話は一覧ごと待つ（workspace-message-list.tsx）ので、ここで待つのは
+  // 生成中・生成し終えたばかりの回答だけ。待てる時間を過ぎた・読めなかったときは、記号を外した文字で出す（assistant-markdown-loader.ts）。
+  const markdownStatus = useAssistantMarkdownStatus(message.role === "ASSISTANT" && message.content.length > 0);
+  const awaitingMarkdown = message.role === "ASSISTANT" && message.content.length > 0 && markdownStatus === "loading";
   const shouldShowThinking =
-    isStreaming &&
     message.role === "ASSISTANT" &&
-    !message.content &&
+    ((isStreaming && !message.content) || awaitingMarkdown) &&
     !hasGeneratedImages;
   const thinkingSeconds = useThinkingSeconds(thinkingStartedAt, shouldShowThinking, thinkingSecondsProp);
   const steps = message.activity ?? [];
@@ -189,6 +193,7 @@ export const ChatMessage = memo(function ChatMessage({
     message.role === "ASSISTANT" &&
     !!sessionId &&
     !isGenerating &&
+    !awaitingMarkdown &&
     !message.failed &&
     !message.isGeneratingImage &&
     message.content.trim().length > 0;
@@ -196,6 +201,7 @@ export const ChatMessage = memo(function ChatMessage({
   const shouldReserveAnswerActions =
     message.role === "ASSISTANT" &&
     isGenerating &&
+    !awaitingMarkdown &&
     !message.failed &&
     !message.isGeneratingImage &&
     message.content.trim().length > 0;
@@ -204,11 +210,12 @@ export const ChatMessage = memo(function ChatMessage({
     message.role === "ASSISTANT" &&
     !(shouldShowAnswerActions && sessionId) &&
     !isGenerating &&
+    !awaitingMarkdown &&
     !message.failed &&
     !message.isGeneratingImage &&
     (message.content.trim().length > 0 || !!message.attachments?.length);
-  // 待機中は経過秒数、完了後は本文が届くまでにかかった秒数を出す。
-  const activitySeconds = shouldShowThinking
+  // 待機中は経過秒数、完了後は本文が届くまでにかかった秒数を出す（生成し終えて描き手だけを待っている間も、数え続けない）。
+  const activitySeconds = shouldShowThinking && isStreaming
     ? thinkingSeconds
     : message.thinkingMs !== undefined
       ? Math.max(1, Math.round(message.thinkingMs / 1000))
@@ -318,7 +325,7 @@ export const ChatMessage = memo(function ChatMessage({
               </div>
             )}
             {shouldShowImagePreview && <GeneratingImagePreview />}
-            {message.content && (
+            {message.content && !awaitingMarkdown && (
               // 本文の揃った回答は、本文の一部を選ぶと「NoteFable に聞く」で引用できる（quote-selection.tsx）。提案カードは対象外。
               <div data-quotable={shouldShowAnswerActions ? "" : undefined}>
                 <AssistantMarkdown content={message.usageLimit || message.storageLimit ? t(message.content) : localizeFailureText(message.content, t, failure)} />
@@ -438,7 +445,7 @@ export const ChatMessage = memo(function ChatMessage({
           <div className="answer-actions answer-actions-placeholder" aria-hidden="true" />
         )}
         {/* 操作行の出ない回答（本文の無い回答）にも、別の版があれば切り替えだけは出す。 */}
-        {message.role === "ASSISTANT" && !shouldShowAnswerActions && !isGenerating && message.versions && actions && (
+        {message.role === "ASSISTANT" && !shouldShowAnswerActions && !isGenerating && !awaitingMarkdown && message.versions && actions && (
           <div className="answer-actions"><VersionNav versions={message.versions} onShow={actions.showVersion} /></div>
         )}
         {shouldShowReportOnly && <ReportAnswerButton messageId={message.id} />}
