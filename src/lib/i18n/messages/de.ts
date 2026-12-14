@@ -10,6 +10,7 @@ export const de: Record<string, string> = {
   "1 reference page": "1 Referenzseite",
   "1 result.": "1 Ergebnis.",
   "1 search": "1 Suche",
+  "Sources": "Quellen",
   "1 source": "1 Quelle",
   "3.2 {term} SCATTERING AND THE COLOUR OF…": "3.2 {term}-STREUUNG UND DIE FARBE DES…",
   "6-digit code": "6-stelliger Code",

@@ -119,6 +119,8 @@ export default function PrivacyPage() {
           </li>
           <li>
             <strong>Google</strong>, for signing in if you choose to, and when you select a Google Gemini chat model (as described under AI model providers above).
+            To display website icons for web search sources, your device also requests icons from Google using the site’s domain name.
+            This request does not include the article path, search query or chat text.
           </li>
           <li>
             <strong>Payment providers</strong>, if you buy Pro: <a href="https://stripe.com/privacy">Stripe</a> for website purchases (when you start a purchase we

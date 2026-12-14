@@ -10,6 +10,7 @@ export const ar: Record<string, string> = {
   "1 reference page": "صفحة مرجعية واحدة",
   "1 result.": "نتيجة واحدة.",
   "1 search": "عملية بحث واحدة",
+  "Sources": "المصادر",
   "1 source": "مصدر واحد",
   "3.2 {term} SCATTERING AND THE COLOUR OF…": "3.2 تشتت {term} ولون…",
   "6-digit code": "رمز مكوّن من 6 أرقام",

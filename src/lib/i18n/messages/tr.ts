@@ -10,6 +10,7 @@ export const tr: Record<string, string> = {
   "1 reference page": "1 referans sayfası",
   "1 result.": "1 sonuç.",
   "1 search": "1 arama",
+  "Sources": "Kaynaklar",
   "1 source": "1 kaynak",
   "3.2 {term} SCATTERING AND THE COLOUR OF…": "3.2 {term} SAÇILMASI VE RENK…",
   "6-digit code": "6 haneli kod",

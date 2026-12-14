@@ -1,0 +1,137 @@
+.sources-anchor { display: flex; margin-inline-start: auto; }
+.answer-actions .answer-sources {
+  touch-action: manipulation;
+  padding-inline: .45rem .2rem;
+  gap: .375rem;
+  border-radius: 2rem;
+  font-weight: 500;
+}
+
+.answer-sources svg { opacity: .7; }
+[dir="rtl"] .answer-sources svg { transform: scaleX(-1); }
+.source-stack { display: flex; margin-inline-end: .125rem; }
+.source-site {
+  flex: none;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  aspect-ratio: 1;
+  border-radius: .62rem;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px var(--notion-border);
+  background: white;
+  color: #545967;
+  font: 600 .875rem/1 system-ui, sans-serif;
+}
+.source-stack .source-site {
+  width: 1.3125rem;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--notion-bg), 0 0 0 2px var(--notion-border);
+  font-size: .7rem;
+}
+.source-stack .source-site + .source-site { margin-inline-start: -.32rem; }
+.source-site img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 11%;
+  object-fit: contain;
+  background: white;
+}
+.sources-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(26rem, calc(100vw - 2rem));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: transparent;
+  color: var(--notion-text);
+}
+.sources-dialog::backdrop { background: rgb(15 18 26 / 25%); }
+.sources-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: min(75dvh, 38rem);
+  padding: .875rem .75rem .75rem;
+  background: var(--notion-surface);
+  border-radius: 1.375rem;
+  box-shadow: var(--notion-shadow), 0 16px 48px rgb(0 0 0 / 10%);
+}
+.sources-panel header, .sources-panel h2, .sources-panel a {
+  display: flex;
+  gap: .65rem;
+  align-items: center;
+}
+.sources-panel header { justify-content: space-between; padding-inline: .55rem .25rem; margin-block-end: .5rem; }
+.sources-panel h2 { font-size: 1.125rem; font-weight: 600; }
+.sources-panel h2 span {
+  font-size: .8125rem;
+  background: var(--notion-hover);
+  padding-inline: .45rem;
+  border-radius: 1rem;
+  color: var(--notion-muted);
+}
+.sources-panel button {
+  display: grid;
+  place-items: center;
+  width: 2.125rem;
+  height: 2.125rem;
+  border-radius: 50%;
+  background: var(--notion-hover);
+}
+.sources-panel ul { overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
+.sources-panel a {
+  min-height: 3.75rem;
+  padding: .625rem .55rem;
+  border-radius: .875rem;
+  font-size: .9rem;
+  line-height: 1.42;
+  color: inherit;
+  text-decoration: none;
+}
+.source-label { min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
+.source-label small { display: block; margin-top: .125rem; font-size: .78rem; color: var(--notion-muted); font-weight: 400; }
+.sources-panel a svg { flex: none; margin-inline-start: auto; color: var(--notion-muted); }
+.sources-panel a:is(:hover,:active) { background: var(--notion-hover); }
+@media (width >= 40rem) {
+  .sources-popover {
+    position: fixed;
+    inset: auto;
+    z-index: 80;
+    margin: 0;
+    width: min(22rem, calc(100vw - 1rem));
+    padding: .375rem;
+    border: 1px solid var(--notion-border);
+    border-radius: 1rem;
+    color: var(--notion-text);
+  }
+  .sources-popover ul { max-height: 24rem; }
+  .sources-popover a { font-size: .875rem; min-height: 3.25rem; padding-block: .5rem; }
+  .sources-popover .source-site { width: 1.75rem; }
+}
+@media (width < 40rem) {
+  .sources-dialog { margin: auto 0 0; width: 100%; overflow: hidden; }
+  .sources-panel {
+    max-height: 82dvh;
+    padding-block: 0 calc(.875rem + env(safe-area-inset-bottom));
+    border-radius: 1.625rem 1.625rem 0 0;
+  }
+  .sources-handle { display: grid; place-items: center; height: 1.5rem; flex: none; touch-action: none; }
+  .sources-handle::after { content: ""; height: 4px; width: 2.25rem; border-radius: 4px; background: var(--notion-border-strong); }
+  .sources-panel a { min-height: 4.125rem; font-size: .95rem; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sources-popover { animation: sources-fade .12s ease-out; }
+  .sources-dialog .sources-panel { animation: show-sources .24s cubic-bezier(.2,.8,.25,1.1); }
+}
+@keyframes sources-fade { from { opacity: 0; } }
+@keyframes show-sources {
+  from { opacity: 0; transform: translateY(1.25rem) scale(.985); }
+  to { opacity: 1; transform: none; }
+}
