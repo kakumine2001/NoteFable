@@ -26,6 +26,7 @@ struct AssistantTurn: View {
         let thinking = message.streaming && message.content.isEmpty && message.images.isEmpty
         let progress = message.activity.progressSteps()
         let proposals = mergeProposals(message.proposals, message.activity)
+        let answerParts = message.displayedAnswerParts(systemText)
         VStack(alignment: .leading, spacing: 0) {
             AssistantLabelRow(modelId: message.modelId, imageAnswer: message.isImageAnswer, isLatest: isLatest)
             if thinking || !progress.isEmpty {
@@ -38,11 +39,11 @@ struct AssistantTurn: View {
             if message.generatingImage && message.images.isEmpty {
                 GeneratingImagePreview()
             }
-            if !message.content.isEmpty {
+            if !answerParts.body.isEmpty {
                 // 写完的回答可以选中文字（生成途中是普通 Text，最省）；本文完整的回答选中后菜单里多一个「问 NoteFable」。
-                AnswerMarkdown(displayedContent(systemText))
+                AnswerMarkdown(answerParts.body)
                     .environment(\.answerSelectable, !message.streaming)
-                    .environment(\.answerQuote, quoteAction)
+                    .environment(\.answerQuote, quoteAction(body: answerParts.body))
             }
             if !proposals.isEmpty {
                 ProposalCards(proposals: proposals)
@@ -55,20 +56,14 @@ struct AssistantTurn: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 6)
             }
-            actionRow
+            actionRow(citations: answerParts.citations)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// 使用上限的句子只翻译（网页 t(message.content)），其它回答只替换服务端追加在末尾的"Request failed: …"。
-    /// 实际画出来的正文（聊天内查找 `ChatFindModel` 也按它找）。
-    private func displayedContent(_ systemText: SystemTextTranslator) -> String {
-        message.displayedAnswer(systemText)
-    }
-
-    private var quoteAction: AnswerQuoteAction? {
+    private func quoteAction(body: String) -> AnswerQuoteAction? {
         let quotable = !message.streaming && message.errorDetail == nil && !message.usageLimit &&
-            !message.generatingImage && !ChatText.isBlank(message.content)
+            !message.generatingImage && !ChatText.isBlank(body)
         guard quotable else { return nil }
         let chat = app.chat
         return AnswerQuoteAction(
@@ -80,10 +75,10 @@ struct AssistantTurn: View {
 
     /// 只给本文完整、没有失败的回答显示操作行（网页 shouldShowAnswerActions：生成中、只有图片、失败时都不显示）。
     @ViewBuilder
-    private var actionRow: some View {
+    private func actionRow(citations: [WebCitation]) -> some View {
         let failed = message.errorDetail != nil || message.usageLimit
         if !message.streaming && !failed && !message.generatingImage && !ChatText.isBlank(message.content) {
-            AnswerActions(message: message, sessionId: sessionId)
+            AnswerActions(message: message, sessionId: sessionId, citations: citations)
         } else if message.streaming && !failed && !message.generatingImage && !ChatText.isBlank(message.content) {
             // 生成中先预留与操作行相同的高度（上距 6.4 + 按钮 36），避免完成瞬间正文往上跳（网页 answer-actions-placeholder）。
             Color.clear.frame(height: 42.4).accessibilityHidden(true)
