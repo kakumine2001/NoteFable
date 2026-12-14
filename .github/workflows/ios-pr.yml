@@ -339,6 +339,9 @@ jobs:
       NF_VARIANTS: ${{ needs.version.outputs.quick_variants }}
       QUICK_DEVICES: ${{ needs.version.outputs.quick_devices }}
     steps:
+      # The capture stops 150s before the job's 25-minute limit (NF_CAPTURE_DEADLINE), so what it has still uploads.
+      - name: Record the job start
+        run: echo "NF_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -387,6 +390,7 @@ jobs:
       - name: Capture quick preview screenshots
         run: |
           set -euo pipefail
+          export NF_CAPTURE_DEADLINE=$((NF_JOB_STARTED + 25 * 60 - 150))
           pid=$(cat "$RUNNER_TEMP/boot.pid")
           while kill -0 "$pid" 2>/dev/null; do sleep 1; done
           cat "$RUNNER_TEMP/boot.log" || true

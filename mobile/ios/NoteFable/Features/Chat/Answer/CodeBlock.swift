@@ -5,7 +5,7 @@ import UIKit
 //  - 外框：1px #e5e7eb、圆角 5.6、--notion-sidebar 底，上下外边距 16（由 AnswerMarkdown 的块间距给）；
 //  - 头部：最低 48、下边线 #e5e7eb、白 .72 底、左 16 右 12.8；语言名 14.72 / 600 / #0f172a，前面 Code2 15（描边 2.2），间距 8；
 //    复制键 32×32、圆角 8.8、#111827，Copy 20 / 复制后 Check 18 停 1.2 秒；
-//  - 代码：内边距 15.2 / 24 / 21.6，等宽 15.2、行高 1.65、#111827，不折行，横向滚动；
+//  - 代码：内边距 15.2 / 24 / 21.6，等宽 15.2、行高 1.65、#111827，不折行，横向滚动；超过 50 行按行分段画（`CodeChunks`），看起来和一整块一样；
 //  - 高亮的颜色来自 `CodeHighlighter`（和网页的 highlight.js 主题同一套类别）。
 // 代码始终从左往右排（网页 direction: ltr）。
 
@@ -42,24 +42,12 @@ struct CodeBlock: View, Equatable {
         lhs.code == rhs.code && lhs.language == rhs.language && lhs.findKey == rhs.findKey
     }
 
-    /// 聊天内查找要涂色的地方（代码原文里的 UTF-16 位置；高亮后的文字和原文一字不差）。
+    /// 聊天内查找要涂色的地方（代码原文里的 UTF-16 位置；高亮后的文字和原文一字不差）。同一个词只数一遍（`ChatFindSpanCache`）。
     private var findSpans: [ChatFindSpan] {
         guard let findKey, let findHighlight, let findMessageKey else { return [] }
-        return findHighlight.spans(messageKey: findMessageKey, unit: findKey, text: code)
-    }
-
-    /// 现在那处在这一块里时是它，否则 nil。
-    private func currentMatch(_ find: [ChatFindSpan]) -> ChatFindMatch? {
-        guard find.contains(where: \.current), let match = findHighlight?.current else { return nil }
-        guard match.messageKey == findMessageKey, match.unit == findKey else { return nil }
-        return match
-    }
-
-    /// 现在那处在代码文字（含内边距）里的位置：每行一样高（`nfLineHeight`），代码不折行。
-    private func markerRect(_ find: [ChatFindSpan]) -> CGRect? {
-        guard let span = find.first(where: \.current) else { return nil }
-        let origin = CGPoint(x: codeSidePadding, y: codeTopPadding)
-        return ChatFindGeometry.codeRect(of: span, in: code, fontSize: codeFontSize, lineHeight: codeLineHeight, origin: origin)
+        return ScreenshotHooks.measure("code.spans") {
+            highlighter.findSpans.spans(findHighlight, messageKey: findMessageKey, unit: findKey, text: code)
+        }
     }
 
     var body: some View {
@@ -68,17 +56,25 @@ struct CodeBlock: View, Equatable {
             // 语言名每次重画时取：纯文本的"代码"跟着界面语言变（缓存里只记语言）。
             header(label: CodeHighlighter.label(highlighted.language))
             let find = findSpans
+            let current = find.first(where: \.current)
+            let match = findHighlight?.current
             ScrollView(.horizontal) {
-                Text(ChatFindPaint.highlighted(highlighted.text, find))
-                    .font(.nfMono(codeFontSize))
-                    .nfLineHeight(codeLineHeight, fontSize: codeFontSize)
-                    .foregroundStyle(codeInk)
-                    .fixedSize()
-                    .padding(.top, codeTopPadding)
-                    .padding(.horizontal, codeSidePadding)
-                    .padding(.bottom, 21.6)
-                    // 聊天内查找：现在那处在这一块时，按第几行和等宽字的宽度放滚动方块（多屏的代码里每一处各在各的行和列）。
-                    .chatFindMarker(currentMatch(find)) { _ in markerRect(find) }
+                // 高亮和滚动方块都相对这一段本身定位，不累积前面几千行实际排版和估算行高之间的误差。
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(highlighted.chunks, id: \.chunk.index) { piece in
+                        CodeChunkView(
+                            generation: highlighted.generation,
+                            piece: piece,
+                            spans: CodeChunks.spans(find, in: piece.chunk),
+                            marker: piece.chunk.containsStart(of: current) ? match : nil
+                        )
+                        .equatable()
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .padding(.top, codeTopPadding)
+                .padding(.horizontal, codeSidePadding)
+                .padding(.bottom, 21.6)
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize, axes: [.horizontal])
@@ -136,24 +132,196 @@ struct CodeBlock: View, Equatable {
     }
 }
 
-/// 高亮好的代码。
-private struct HighlightedCode {
-    /// 认出来的语言（`CodeHighlighter.plain` 是纯文本）。
-    let language: String
-    let text: AttributedString
+/// 常规代码查找只更新文字背后的矢量高亮层。少量双向文字命中保留原生排版涂色，但不让一个长行拆出上万个样式段。
+private struct CodeChunkView: View, Equatable {
+    let generation: Int
+    let piece: HighlightedCode.Piece
+    let spans: [ChatFindSpan]
+    let marker: ChatFindMatch?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.generation == rhs.generation
+            && lhs.piece.chunk.index == rhs.piece.chunk.index
+            && lhs.marker == rhs.marker
+            && lhs.spans == rhs.spans
+    }
+
+    var body: some View {
+        let native = piece.chunk.usesNativeHighlight(matchCount: spans.count)
+        let measured = native ? spans.filter(\.current) : spans
+        let rects: (matches: [CGRect], current: [CGRect]) = measured.isEmpty ? ([], []) : ScreenshotHooks.measure("code.paint") {
+            CodeHighlightLayout.rects(for: measured, in: piece.chunk.lines)
+        }
+        Group {
+            if native {
+                Text(ScreenshotHooks.measure("code.paint") { ChatFindPaint.highlighted(piece.text, spans) })
+                    .font(.nfMono(codeFontSize))
+                    .nfLineHeight(codeLineHeight, fontSize: codeFontSize)
+                    .foregroundStyle(codeInk)
+                    .fixedSize()
+            } else {
+                CodeChunkPlainText(generation: generation, chunkIndex: piece.chunk.index, text: piece.text)
+                    .equatable()
+                    .background(alignment: .topLeading) {
+                        if !spans.isEmpty {
+                            CodeChunkHighlightOverlay(matches: rects.matches, current: rects.current)
+                        }
+                    }
+            }
+        }
+        .chatFindMarker(marker) { _ in rects.current.first }
+    }
 }
 
-/// 记着上一次高亮的结果：复制键的状态变化引起重画时不用重新分词。
+/// 语法高亮好的代码文字本身：只跟着代码内容变化（`generation`），查找词和当前命中变化时不重排不重画。
+private struct CodeChunkPlainText: View, Equatable {
+    let generation: Int
+    let chunkIndex: Int
+    let text: AttributedString
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.generation == rhs.generation && lhs.chunkIndex == rhs.chunkIndex
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.nfMono(codeFontSize))
+            .nfLineHeight(codeLineHeight, fontSize: codeFontSize)
+            .foregroundStyle(codeInk)
+            .fixedSize()
+    }
+}
+
+/// 代码段背后的查找高亮层：把这一段的命中画成两个矢量 `Path`（普通命中黄色、当前命中橙色），不分配大位图缓存。
+private struct CodeChunkHighlightOverlay: View {
+    let matches: [CGRect]
+    let current: [CGRect]
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            if !matches.isEmpty {
+                Path { path in
+                    for rect in matches { path.addRect(rect) }
+                }
+                .fill(ChatFindPaint.match)
+            }
+            if !current.isEmpty {
+                Path { path in
+                    for rect in current { path.addRect(rect) }
+                }
+                .fill(ChatFindPaint.current)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// 高亮和横向、竖直滚动共用同一组矩形。只量段内坐标，行距同 nfLineHeight。
+@MainActor
+private enum CodeHighlightLayout {
+    private static let font = UIFont.monospacedSystemFont(ofSize: codeFontSize, weight: .regular)
+    private static let charWidth: CGFloat = {
+        let sample = String(repeating: "0", count: 64) as NSString
+        return sample.size(withAttributes: [.font: font]).width / 64
+    }()
+    private static let extraLineSpacing: CGFloat = max(0, codeLineHeight - codeFontSize * 1.193)
+    private static let pitch = font.lineHeight + extraLineSpacing
+
+    static func rects(for spans: [ChatFindSpan], in lines: [CodeChunkLine]) -> (matches: [CGRect], current: [CGRect]) {
+        let segments = CodeChunks.lineSegments(spans, in: lines)
+        var matches: [CGRect] = []
+        var current: [CGRect] = []
+        matches.reserveCapacity(segments.count)
+        var measured: (line: Int, layout: CodeLineLayout)?
+        for segment in segments {
+            let line = lines[segment.line]
+            let y = extraLineSpacing / 2 + CGFloat(segment.line) * pitch
+            func add(_ x: CGFloat, _ width: CGFloat) {
+                guard x.isFinite, width.isFinite, width > 0 else { return }
+                let rect = CGRect(x: x, y: y, width: width, height: font.lineHeight)
+                if segment.current { current.append(rect) } else { matches.append(rect) }
+            }
+            if line.isPlainASCII {
+                add(CGFloat(segment.start) * charWidth, CGFloat(segment.end - segment.start) * charWidth)
+            } else {
+                // 同一行所有命中共用一次排版。测两段前缀再相减既会丢掉制表位和双向上下文，又在长行中反复从头排版。
+                if measured?.line != segment.line {
+                    measured = (segment.line, CodeLineLayout(line.text, font: font))
+                }
+                measured?.layout.enumerate(segment, add: add)
+            }
+        }
+        return (matches, current)
+    }
+}
+
+/// TextKit 按完整行排版，UTF-16 范围交给它映射到字形；双向文字的一段选区有时要分成多个矩形。
+@MainActor
+private final class CodeLineLayout {
+    private let storage: NSTextStorage
+    private let layout = NSLayoutManager()
+    private let container = NSTextContainer(size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
+
+    init(_ text: String, font: UIFont) {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .left
+        paragraph.lineBreakMode = .byClipping
+        storage = NSTextStorage(string: text, attributes: [.font: font, .paragraphStyle: paragraph])
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        layout.ensureLayout(for: container)
+    }
+
+    func enumerate(_ segment: CodeSpanSegment, add: @escaping (CGFloat, CGFloat) -> Void) {
+        let range = NSRange(location: segment.start, length: segment.end - segment.start)
+        let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        layout.enumerateEnclosingRects(
+            forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: container
+        ) { rect, _ in
+            add(rect.minX, rect.width)
+        }
+    }
+}
+
+/// 高亮好的代码，按行分好段。
+private struct HighlightedCode {
+    struct Piece {
+        let chunk: CodeChunk
+        let text: AttributedString
+    }
+
+    let generation: Int
+    /// 认出来的语言（`CodeHighlighter.plain` 是纯文本）。
+    let language: String
+    let chunks: [Piece]
+}
+
+/// 记着上一次高亮的结果：复制键的状态变化、查找换了一处引起重画时不用重新分词，命中也只数一遍。
 private final class CodeBlockHighlighter {
     private var code: String?
     private var language: String?
-    private var result = HighlightedCode(language: "", text: AttributedString())
+    private var generation = 0
+    private var result = HighlightedCode(generation: 0, language: "", chunks: [])
+    let findSpans = ChatFindSpanCache()
 
     func highlight(_ code: String, _ language: String?) -> HighlightedCode {
         if code == self.code, language == self.language { return result }
+        generation &+= 1
         let highlighted = CodeHighlighter.highlight(code, language)
+        let pieces = CodeChunks.split(highlighted.runs(code)).map { chunk in
+            HighlightedCode.Piece(chunk: chunk, text: Self.attributed(chunk.runs))
+        }
+        result = HighlightedCode(generation: generation, language: highlighted.language, chunks: pieces)
+        self.code = code
+        self.language = language
+        return result
+    }
+
+    private static func attributed(_ runs: [CodeRun]) -> AttributedString {
         var text = AttributedString()
-        for run in highlighted.runs(code) {
+        for run in runs {
             var part = AttributedString(run.text)
             if let kind = run.kind {
                 part.swiftUI.foregroundColor = Color(light: kind.color, dark: kind.darkColor)
@@ -166,9 +334,6 @@ private final class CodeBlockHighlighter {
             }
             text.append(part)
         }
-        result = HighlightedCode(language: highlighted.language, text: text)
-        self.code = code
-        self.language = language
-        return result
+        return text
     }
 }

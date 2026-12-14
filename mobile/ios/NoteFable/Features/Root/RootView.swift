@@ -181,7 +181,8 @@ struct RootView: View {
                     Label { Text(L("search")) } icon: { Image(uiImage: NFGlassTabIcons.search) }
                 }
             }
-            .nfTabBarMinimize(router.selectedTab == .chat ? ChatChrome.tabBarMinimize : .never)
+            // 聊天内查找开着时标签栏已经让位，不随滚动收起：定位命中处常常往上滚，iPhone 上不该因此动标签栏、带走查找框的键盘。
+            .nfTabBarMinimize(router.selectedTab == .chat && !router.chatFind.isOpen ? ChatChrome.tabBarMinimize : .never)
         } else {
             TabView(selection: tabSelection) {
                 ChatWorkspace()

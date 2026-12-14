@@ -24,6 +24,10 @@ final class FixtureLaunch {
     let story: FixtureCatalog.Story
     let editorServer: URL?
     let editorCookie: String?
+    /// chat-find-narrow 的时间线（键盘升降、打开查找、1 / 5000 / 4999 逐次定位），写进 `NF_FIXTURE_METRIC`。
+    private var narrowTrace = FixtureTrace()
+    /// chat-find-narrow 1 / 5000 / 4999 每一步的耗时、主线程停顿与定位结果，写进 `NF_FIXTURE_METRIC`。
+    private var narrowStages: [String] = []
     private var sampleImageURL: URL?
     private var sampleImageSize = 0
     private var samplePdfURL: URL?
@@ -192,11 +196,15 @@ final class FixtureLaunch {
             try? await Task.sleep(for: .milliseconds(150))
         }
 
+        FixtureStallMonitor.shared.start()
         for (idx, target) in scenes.enumerated() {
+            // 每个场景的分段耗时（收尾上一个场景、准备、等画面落定）和主线程卡顿，READY 前写一行 `NF_FIXTURE_TIMING`。
+            FixtureStallMonitor.shared.begin(scene: target.rawValue)
             if idx > 0 {
                 await resetBefore(target: target, previous: scenes[idx - 1], app: app, router: router)
                 ScreenshotHooks.setScene(target)
             }
+            let resetDone = FixtureStallMonitor.shared.elapsed()
 
             let usesEditor = Self.editorScenes.contains(target)
             let sceneDeadline = Date().addingTimeInterval(Self.webEditorScenes.contains(target) ? 90 : (usesEditor ? 45 : 30))
@@ -211,10 +219,32 @@ final class FixtureLaunch {
                 )
             }
 
+            let prepareDone = FixtureStallMonitor.shared.elapsed()
             // 等动画、图片解码与 WKWebView 首帧绘制落下。
-            let settleMs = (target == .chatKeyboard || target == .chatFind) ? 800 : (usesEditor ? 700 : 500)
+            let settleMs = (target == .chatKeyboard || target == .chatFind || target == .chatFindNarrow) ? 800 : (usesEditor ? 700 : 500)
             try? await Task.sleep(for: .milliseconds(settleMs))
             let idxPart = (ackDirectory != nil) ? " idx=\(idx)" : ""
+            if target == .chatFindNarrow {
+                // 准备好到真正截图还要等 800ms。此时键盘、位置或标记已变也要让本场景失败。
+                let final = narrowConditions(
+                    router: router,
+                    tick: narrowTrace.expectedTick,
+                    targetPosition: "\(FixtureFindStage.last)/\(ChatFind.maxMatches)"
+                )
+                if sceneReady {
+                    narrowTrace.sample(final)
+                    sceneReady = final.all && !Task.isCancelled
+                    if !sceneReady { narrowTrace.stable = 0 }
+                }
+                Self.writeStderr(findBarMetricLine(router: router, final: final))
+            }
+            let settleDone = FixtureStallMonitor.shared.elapsed()
+            Self.writeStderr(String(
+                format: "NF_FIXTURE_TIMING%@ scene=%@ ready=%@ reset=%.1f prepare=%.1f settle=%.1f %@ cost=%@\n",
+                idxPart, target.rawValue, sceneReady ? "true" : "false",
+                resetDone, prepareDone - resetDone, settleDone - prepareDone,
+                FixtureStallMonitor.shared.summary(), ScreenshotHooks.costSummary
+            ))
             let reduceTransparency = UIAccessibility.isReduceTransparencyEnabled
             let increaseContrast = UIAccessibility.isDarkerSystemColorsEnabled
             let keyboard = KeyboardObserver.shared.top.isFinite ? "up" : "down"
@@ -261,7 +291,7 @@ final class FixtureLaunch {
                 !KeyboardObserver.shared.top.isFinite
             }
         }
-        if previous == .chatFind {
+        if previous == .chatFind || previous == .chatFindNarrow {
             router.chatFind.close()
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             _ = await poll(until: Date().addingTimeInterval(2)) {
@@ -503,6 +533,44 @@ final class FixtureLaunch {
                 ScreenshotHooks.chatFindVisibleTick == tick
             }
             return shown && router.chatFind.isOpen && router.chatFind.state.count > 0
+
+        case .chatFindNarrow:
+            // 320pt 的窗口（`ScreenshotHooks.windowWidthOverride`）里打开长步数记录，同样从标签栏的搜索进查找；
+            // 等查找栏挂上、键盘弹起后，逐次验证 1/5000 → 5000/5000 → 4999/5000 三步：每一步都等那一处真正滚到可视区
+            // 且连续 6 次轮询（约 0.3 秒）保持稳定，再分别记下同步耗时、端到端耗时、本步主线程停顿和实测位置，最终保留键盘与 4999/5000。
+            narrowTrace = FixtureTrace()
+            narrowStages = []
+            guard await openChat(FixtureCatalog.IDs.findSession, app: app, router: router, deadline: deadline) else {
+                narrowTrace.mark("chat-missing")
+                return false
+            }
+            narrowTrace.mark("chat")
+            try? await Task.sleep(for: .milliseconds(400))
+            narrowTrace.mark("open")
+            router.tabBarTapped(.search)
+            guard router.chatFind.isOpen, router.selectedTab == .chat else {
+                narrowTrace.mark("find-closed")
+                return false
+            }
+            let keyboardUp = await poll(until: min(deadline, Date().addingTimeInterval(6))) {
+                narrowTrace.sampleKeyboard(up: KeyboardObserver.shared.top.isFinite)
+                return KeyboardObserver.shared.top.isFinite
+            }
+            guard keyboardUp else {
+                narrowTrace.mark("keyboard-timeout")
+                return false
+            }
+            return await FixtureFindStage.run(until: deadline) { target in
+                await measureNarrowFindStage(target: target, router: router, deadline: deadline) {
+                    if target == 1 {
+                        router.chatFind.setQuery(
+                            FixtureCatalog.Prompts.findStress, messages: app.chat.state.messages, systemText: app.systemText
+                        )
+                    } else {
+                        router.chatFind.step(forward: false)
+                    }
+                }
+            }
 
         case .chatStreamed:
             router.selectTab(.chat)
@@ -787,6 +855,93 @@ final class FixtureLaunch {
             && !app.chat.state.messages.isEmpty
     }
 
+    /// chat-find-narrow 的量度：查找栏、检索框、输入框、计数量到的宽（SwiftUI 排出来的），计数在 13pt 时按 UIKit 量的宽，
+    /// 以及只用 13pt（改之前的规则）和现在的规则各自留给输入框多少。读屏念的是完整文案，这里不量。
+    private func findBarMetricLine(router: AppRouter, final: NarrowConditions) -> String {
+        func number(_ value: Double?) -> String { value.map { String(format: "%.1f", $0) } ?? "nil" }
+        let position = router.chatFind.state.position
+        let field = ScreenshotHooks.findBarWidth(.field) ?? 0
+        let shownText = NFFindCount.shortText(position)
+        let count13 = NFFindCount.width(shownText, size: FindFieldFit.countSizes[0])
+        let measure: (Bool, Double) -> Double = { full, size in
+            position == "" ? 0 : NFFindCount.width(full ? NFFindCount.fullText(position) : shownText, size: size)
+        }
+        let before = FindFieldFit.resolve(fieldWidth: field, sizes: [FindFieldFit.countSizes[0]], allowsCompact: false, countWidth: measure)
+        let after = NFFindCount.fit(fieldWidth: CGFloat(field), position: position)
+        let beforeInput = FindFieldFit.inputWidth(fieldWidth: field, fit: before, countWidth: measure(before.showsFull, before.countSize))
+        let afterInput = FindFieldFit.inputWidth(fieldWidth: field, fit: after, countWidth: measure(after.showsFull, after.countSize))
+        let live = final.live
+        narrowTrace.sampleKeyboard(up: final.keyboard)
+        let tick = router.chatFind.revealTick
+        return "NF_FIXTURE_METRIC scene=\(ScreenshotScene.chatFindNarrow.rawValue) position=\(position ?? "nil")"
+            + " bar=\(number(ScreenshotHooks.findBarWidth(.bar))) field=\(number(field))"
+            + " count13=\(number(count13)) before.icon=\(before.showsIcon) before.input=\(number(beforeInput))"
+            + " after.icon=\(after.showsIcon) after.compact=\(after.compact) after.countSize=\(number(after.countSize)) after.input=\(number(afterInput))"
+            + " rendered.input=\(number(ScreenshotHooks.findBarWidth(.input))) rendered.count=\(number(ScreenshotHooks.findBarWidth(.count)))"
+            + " minInput=\(number(FindFieldFit.minInput)) revealed=\(final.visible && final.tick && final.position)"
+            + " target=\(live?.detail ?? "nil") reveal=\(ScreenshotHooks.chatFindRevealSummary ?? "nil")"
+            + " revealTick=\(tick) visibleTick=\(final.visible ? live?.tick ?? 0 : 0) stable=\(narrowTrace.stable)"
+            + " stages=\(narrowStages.isEmpty ? "none" : narrowStages.joined(separator: ";"))"
+            + " last=\(narrowTrace.lastConditions) trace=\(narrowTrace.summary)\n"
+    }
+
+    /// 逐步记录动作本身、首次可见、连续六次停稳各自的耗时。用同一轮 UIKit 实测值做判断和记录。
+    private func measureNarrowFindStage(
+        target: Int,
+        router: AppRouter,
+        deadline: Date,
+        action: () -> Void
+    ) async -> Bool {
+        var stage = FixtureFindStage(target: target, previousTick: router.chatFind.revealTick)
+        narrowTrace.stable = 0
+        narrowTrace.expectedTick = stage.tick
+        let start = FixtureStallMonitor.shared.beginStage()
+        action()
+        let syncCost = Date().timeIntervalSince(start)
+        narrowTrace.mark("s\(target)", cost: syncCost)
+
+        var nextProgress = start.addingTimeInterval(5)
+        var detail = "nil"
+        var ok = false
+        while !Task.isCancelled && Date() < deadline {
+            let conditions = narrowConditions(router: router, tick: stage.tick, targetPosition: stage.position)
+            narrowTrace.sampleKeyboard(up: conditions.keyboard)
+            narrowTrace.sample(conditions)
+            detail = conditions.live?.detail ?? "nil"
+            let observed = Date()
+            let stable = stage.observe(
+                frame: conditions.all ? conditions.live?.frame : nil,
+                elapsed: observed.timeIntervalSince(start)
+            )
+            narrowTrace.stable = stage.stable
+            if stable {
+                ok = observed < deadline
+                if ok && target == ChatFind.maxMatches { narrowTrace.lastMatchX = conditions.live?.frame?.minX }
+                break
+            }
+            if observed >= nextProgress {
+                nextProgress = observed.addingTimeInterval(5)
+                Self.writeStderr(String(
+                    format: "NF_FIXTURE_PROGRESS scene=%@ stage=%@ t=%.1f cond=%@ stable=%ld tick=%ld/%ld\n",
+                    ScreenshotScene.chatFindNarrow.rawValue, stage.position, FixtureStallMonitor.shared.elapsed(),
+                    conditions.summary, stage.stable, router.chatFind.revealTick, stage.tick
+                ))
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let elapsed = Date().timeIntervalSince(start)
+        let stall = FixtureStallMonitor.shared.stageStats()
+        let first = stage.firstVisible.map { String(format: "%.0fms", $0 * 1000) } ?? "nil"
+        let summary = String(
+            format: "%@:%@(sync=%.0fms,first=%@,dur=%.2fs,stall=%.2f/%.2fs,n=%ld,stable=%ld,tick=%ld,target=%@)",
+            stage.position, ok ? "ok" : "timeout", syncCost * 1000, first, elapsed,
+            stall.maxLatency, stall.stalledTotal, stall.stalls, stage.stable, stage.tick, detail
+        )
+        narrowStages.append(summary)
+        narrowTrace.mark("s\(target)-\(ok ? "ok" : "timeout")")
+        return ok
+    }
+
     private func openChat(_ id: String, app: AppEnvironment, router: AppRouter, deadline: Date) async -> Bool {
         router.selectTab(.chat)
         if app.chat.state.activeSessionId != id || app.chat.state.messages.isEmpty {
@@ -862,6 +1017,100 @@ final class FixtureLaunch {
             try? await Task.sleep(for: .milliseconds(25))
         }
         return false
+    }
+
+    /// chat-find-narrow 的各个准备条件此刻的值（每次轮询现量）。
+    private struct NarrowConditions {
+        let keyboard: Bool
+        let open: Bool
+        let tick: Bool
+        let position: Bool
+        let live: ChatFindTargetCheck?
+        var visible: Bool { live?.visible == true && live?.frame != nil }
+        let bar: Bool
+        let widths: Bool
+
+        var all: Bool { keyboard && open && tick && position && visible && bar && widths }
+
+        /// 每个条件一位：`kb1 open1 tick1 pos1 vis0 bar1 w1` 写成 `kb1,open1,…`。
+        var summary: String {
+            pairs.map { "\($0.0)\($0.1 ? 1 : 0)" }.joined(separator: ",")
+        }
+
+        var pairs: [(String, Bool)] {
+            [("kb", keyboard), ("open", open), ("tick", tick), ("pos", position), ("vis", visible), ("bar", bar), ("w", widths)]
+        }
+    }
+
+    private func narrowConditions(router: AppRouter, tick: Int, targetPosition: String) -> NarrowConditions {
+        var live = ScreenshotHooks.chatFindTargetCheck()
+        // 5000 和 4999 在同一行代码，分别是左起第三、第二个 step。禁止用上一处的坐标通过。
+        if targetPosition == "\(FixtureFindStage.last)/\(ChatFind.maxMatches)",
+           let frame = live?.frame, frame.maxX > (narrowTrace.lastMatchX ?? 0) {
+            live?.frame = nil
+        }
+        return NarrowConditions(
+            keyboard: KeyboardObserver.shared.top.isFinite,
+            open: router.selectedTab == .chat && router.chatFind.isOpen,
+            tick: router.chatFind.revealTick == tick && live?.tick == tick,
+            position: router.chatFind.state.position == targetPosition && ScreenshotHooks.displayedFindPosition == targetPosition,
+            live: live,
+            bar: ScreenshotHooks.findBarWidth(.bar).map { abs($0 - 320) <= 1 } ?? false,
+            widths: (ScreenshotHooks.findBarWidth(.field) ?? 0) > 0
+                && (ScreenshotHooks.findBarWidth(.input) ?? 0) >= FindFieldFit.minInput
+                && (ScreenshotHooks.findBarWidth(.count) ?? 0) > 0
+        )
+    }
+
+    /// 场景里的时间线：从场景开始（`FixtureStallMonitor`）算的秒数。键盘（`KeyboardObserver`，调用的地方读）和各个准备条件
+    /// 按轮询时看到的变化记一次（`vis+@3.2` 变成真、`vis-@5.0` 又变成假）；太长时只留前面的。
+    private struct FixtureTrace {
+        private static let maxEvents = 48
+        private var keyboardUp: Bool?
+        private var conditions: [String: Bool] = [:]
+        private var events: [String] = []
+        private var dropped = 0
+        var stable = 0
+        var expectedTick = 0
+        var lastMatchX: CGFloat?
+        private(set) var lastConditions = "none"
+
+        var summary: String {
+            if events.isEmpty { return "none" }
+            return events.joined(separator: ",") + (dropped > 0 ? ",+\(dropped)more" : "")
+        }
+
+        mutating func mark(_ event: String, cost: Double? = nil) {
+            guard events.count < Self.maxEvents else {
+                dropped += 1
+                return
+            }
+            let at = String(format: "%.1f", FixtureStallMonitor.shared.elapsed())
+            if let cost {
+                events.append("\(event)@\(at)(\(String(format: "%.0f", cost * 1000))ms)")
+            } else {
+                events.append("\(event)@\(at)")
+            }
+        }
+
+        mutating func sampleKeyboard(up: Bool) {
+            guard up != keyboardUp else { return }
+            keyboardUp = up
+            mark(up ? "kb-up" : "kb-down")
+        }
+
+        mutating func sample(_ now: NarrowConditions) {
+            lastConditions = now.summary
+            for (name, value) in now.pairs where name != "kb" && conditions[name] != value {
+                // 一开始就是假的不记（还没开始），只记变化。
+                if conditions[name] == nil && !value {
+                    conditions[name] = value
+                    continue
+                }
+                conditions[name] = value
+                mark("\(name)\(value ? "+" : "-")")
+            }
+        }
     }
 
     private func poll(until deadline: Date, condition: () -> Bool) async -> Bool {

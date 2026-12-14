@@ -68,6 +68,7 @@ private struct NoteFableWindow: View {
         let language = app.language
         let theme = app.appTheme.preference
         RootView()
+            .nfFixtureWindowWidth()
             // 阿拉伯语：整个界面从右往左排，抽屉从右边出来（Android 的 window.decorView.layoutDirection）。
             .environment(\.layoutDirection, language.isRightToLeft ? .rightToLeft : .leftToRight)
             // 日期、数字按界面语言写（不跟系统语言）。
@@ -169,5 +170,20 @@ private extension ThemePreference {
         case .light: return .light
         case .dark: return .dark
         }
+    }
+}
+
+@MainActor
+private extension View {
+    /// Debug 截图场景 chat-find-narrow：整个界面放进 `ScreenshotHooks.windowWidthOverride` 宽的窗口（居中），
+    /// 量窄窗口里的查找栏。别的时候两层都不限宽（结构不变，换场景不重建界面）；Release 什么也不加。
+    @ViewBuilder
+    func nfFixtureWindowWidth() -> some View {
+        #if DEBUG
+        frame(maxWidth: ScreenshotHooks.windowWidthOverride.map { CGFloat($0) } ?? .infinity)
+            .frame(maxWidth: .infinity)
+        #else
+        self
+        #endif
     }
 }

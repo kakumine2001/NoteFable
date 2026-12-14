@@ -3,7 +3,7 @@ import UIKit
 
 // 聊天内查找把“现在那处”带进可视区（网页 chat-find 选中后 scrollIntoView 那一处的文字）：
 // 现在那处所在的单元按原生排版量出这一处的位置（回答的文字用 TextKit 排同一份 NSAttributedString；提问和引用用同样的字体、行高；
-// 代码按第几行 × 行高和等宽字的宽度），在那里放一个看不见的小方块，id 是这一处（`ChatFindMatch`），消息列表 `scrollTo(match)` 滚的就是它。
+// 代码直接用当前高亮的矩形），在那里放一个看不见的小方块，id 是这一处（`ChatFindMatch`），消息列表 `scrollTo(match)` 滚的就是它。
 // 同一段长文字、同一个长代码块里的几处各在各的位置；量不出来时方块盖住整个单元。
 // 横向滚动区（代码块、宽表格）里：里面的方块 id 是 `ChatFindHorizontalTarget`，容器自己横向滚到它；
 // 竖直方向的方块摆在滚动区外面的同一高度，消息列表只上下滚。普通阅读时（没在查找、或现在那处不在这个单元）什么也不加。
@@ -42,6 +42,14 @@ final class ChatFindMarkerRegistry {
         guard let view = entries[match]?.view, view.window != nil else { return nil }
         return view
     }
+
+    #if DEBUG
+    /// 两个命中可能在同一行。只量本轮已经挂在窗口里的方块，并确认它没有被横向滚动区裁掉。
+    func measuredMarker(for match: ChatFindMatch) -> (view: UIView, tick: Int)? {
+        guard let view = view(for: match) as? ChatFindMarkerProbeView, view.fitsHorizontally else { return nil }
+        return (view, view.tick)
+    }
+    #endif
 
     fileprivate func register(_ view: UIView, for match: ChatFindMatch) {
         entries = entries.filter { $0.value.view != nil }
@@ -174,7 +182,20 @@ private struct ChatFindNestedOverlay: View {
                 let rect = geometry[marker.bounds]
                 Color.clear
                     .frame(width: 1, height: max(1, rect.height))
-                    .background { ChatFindMarkerProbe(match: marker.match, registry: markers) }
+                    .background(alignment: .topLeading) {
+                        #if DEBUG
+                        // 竖直滚动仍只用 1pt 的方块。探针跟随横向内容里的真实命中，能区分同一行中的相邻两处。
+                        ChatFindMarkerProbe(
+                            match: marker.match,
+                            registry: markers,
+                            fitsHorizontally: rect.minX >= -0.5 && rect.maxX <= geometry.size.width + 0.5
+                        )
+                        .frame(width: max(1, rect.width))
+                        .offset(x: rect.minX)
+                        #else
+                        ChatFindMarkerProbe(match: marker.match, registry: markers)
+                        #endif
+                    }
                     .id(marker.match)
                     .padding(.top, max(0, rect.minY))
             }
@@ -201,6 +222,9 @@ private struct ChatFindNestedOverlay: View {
 private struct ChatFindMarkerProbe: UIViewRepresentable {
     let match: ChatFindMatch
     let registry: ChatFindMarkerRegistry?
+    #if DEBUG
+    var fitsHorizontally = true
+    #endif
 
     func makeUIView(context: Context) -> ChatFindMarkerProbeView {
         let view = ChatFindMarkerProbeView()
@@ -210,6 +234,10 @@ private struct ChatFindMarkerProbe: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: ChatFindMarkerProbeView, context: Context) {
+        #if DEBUG
+        uiView.tick = context.environment.chatFindRevealTick
+        uiView.fitsHorizontally = fitsHorizontally
+        #endif
         uiView.bind(match: match, registry: registry)
     }
 
@@ -221,6 +249,10 @@ private struct ChatFindMarkerProbe: UIViewRepresentable {
 private final class ChatFindMarkerProbeView: UIView {
     private var match: ChatFindMatch?
     private weak var registry: ChatFindMarkerRegistry?
+    #if DEBUG
+    var tick = 0
+    var fitsHorizontally = false
+    #endif
 
     func bind(match: ChatFindMatch?, registry: ChatFindMarkerRegistry?) {
         if self.match != match || self.registry !== registry {
@@ -286,17 +318,5 @@ enum ChatFindGeometry {
             .paragraphStyle: paragraph,
         ])
         return rect(of: NSRange(location: span.start, length: span.end - span.start), in: attributed, width: width)
-    }
-
-    /// 不折行的等宽代码（`Text` + `nfLineHeight(lineHeight, fontSize:)`）里的 `span`：`origin` 是文字框的左上角。
-    /// 行距和 `nfLineHeight` 一样算：字体的自然行高加上 `lineHeight` 超出约定自然行高的部分。
-    static func codeRect(of span: ChatFindSpan, in code: String, fontSize: CGFloat, lineHeight: CGFloat, origin: CGPoint) -> CGRect? {
-        guard let position = span.codePosition(in: code) else { return nil }
-        let font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
-        let attributes: [NSAttributedString.Key: Any] = [.font: font]
-        let before = (position.prefix as NSString).size(withAttributes: attributes).width
-        let width = (position.text as NSString).size(withAttributes: attributes).width
-        let pitch = font.lineHeight + max(0, lineHeight - fontSize * 1.193)
-        return CGRect(x: origin.x + before, y: origin.y + CGFloat(position.line) * pitch, width: width, height: pitch)
     }
 }
