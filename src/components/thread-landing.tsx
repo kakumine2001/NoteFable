@@ -1,72 +1,22 @@
 "use client";
 
 import {
-  ArrowRight, ArrowUp, BookOpen, Check, Copy, FilePenLine, FileText, Folder, Globe, History,
-  MessageSquareText, MoreHorizontal, NotebookPen, Paperclip, Plus, Presentation, Search, Shapes,
+  ArrowRight, ArrowUpRight, BookOpen, Check, Copy, FilePenLine, FileText, Folder, Globe, History,
+  MessageSquareText, MoreHorizontal, NotebookPen, Paperclip, Presentation, Search, Shapes,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { LanguageMenu } from "@/components/language-menu";
 import { useModels } from "@/components/models-provider";
 import { CharacterGraphic } from "@/components/character-avatar";
 import { DEFAULT_CHARACTER_ID } from "@/lib/characters";
 import { LOCALES, type Locale, type LocalePreference } from "@/lib/i18n/locale";
-import { LANDING_HERO, landingTitle } from "@/lib/i18n/landing-meta";
+import { landingTitle } from "@/lib/i18n/landing-meta";
 import { INTRO_HREF, landingPath } from "@/lib/i18n/routing";
 import { saveLocaleIfSignedIn } from "@/lib/account-locale-save";
 import { afterSheetHistory } from "@/lib/use-back-to-close";
 import { useT } from "@/components/i18n-provider";
-
-// 同じ問いを英語・中国語・日本語で打ち直す。ページ全体がこの一つの問いを追いかける。
-const QUESTIONS = [
-  "Why is the sunset red if the sky is blue?",
-  "为什么天空是蓝的，晚霞却是红的？",
-  "空は青いのに、夕焼けはなぜ赤い？",
-  "Explain Rayleigh scattering like I'm twelve.",
-];
-
-
-// 打鍵ごとの再レンダーをこの小さな部品に閉じ込める。
-function TypedQuestion() {
-  const [text, setText] = useState(QUESTIONS[0]);
-
-  useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    let index = 0;
-    let chars = Array.from(QUESTIONS[0]);
-    let shown = chars.length;
-    let erasing = true;
-    let timer = window.setTimeout(step, 2800);
-
-    function step() {
-      let delay: number;
-      if (erasing) {
-        shown = Math.max(0, shown - 2);
-        delay = 16;
-        if (shown === 0) {
-          index = (index + 1) % QUESTIONS.length;
-          chars = Array.from(QUESTIONS[index]);
-          erasing = false;
-          delay = 380;
-        }
-      } else {
-        shown += 1;
-        // 漢字・かなは 1 文字の情報量が多いので、少しゆっくり打つ。
-        delay = chars[shown - 1].charCodeAt(0) > 0x2e7f ? 85 : 36;
-        if (shown === chars.length) {
-          erasing = true;
-          delay = 2800;
-        }
-      }
-      setText(chars.slice(0, shown).join(""));
-      timer = window.setTimeout(step, delay);
-    }
-
-    return () => window.clearTimeout(timer);
-  }, []);
-
-  return <>{text}<i className="tl-caret" /></>;
-}
+import { LandingQuill } from "./landing-quill";
 
 // 回答が流れてくる様子を、単語ごとの遅延で表す。
 function stream(text: string, emphasis: string) {
@@ -270,8 +220,6 @@ function useStations(): Station[] {
 function useFacts() {
   const t = useT();
   return [
-  { title: t("No account needed"), body: t("Open it and start. Your chats and Workspace are tied to this browser.") },
-  { title: t("Google or email sign-in, if you want it"), body: t("Sign in to carry the same chats and Workspace to another device.") },
   { title: t("An assistant inside every page"), body: t("Ask about the note, whiteboard or slide deck you are working on — or keep chat and page open side by side on desktop.") },
   { title: t("Share any page with a link"), body: t("Publish a one-way read-only link for a note and its subpages, a whiteboard or a presentation whenever you want to share it.") },
   { title: t("AI characters and your own style"), body: t("Choose from 7 animated AI characters or upload your own icon, set custom instructions, switch light or dark mode, and use 17 languages.") },
@@ -301,10 +249,9 @@ async function onLandingLocale(preference: LocalePreference, locale: Locale, isC
 
 export function ThreadLanding() {
   const t = useT();
-  // タブのタイトルはメタデータ（[locale]/page.tsx）と同じ英語のヒーロー見出しに揃える。
-  useEffect(() => { document.title = landingTitle(); }, [t]);
-  const { options: modelOptions, defaultModel } = useModels();
-  const defaultModelLabel = modelOptions.find((model) => model.id === defaultModel)?.label ?? modelOptions[0].label;
+  // ページ内の言語切り替えにタブのタイトルも合わせる。
+  useEffect(() => { document.title = landingTitle(t); }, [t]);
+  const [before, keyword, after] = t("to **notes**.").split("**");
   const STATIONS = useStations();
   const FACTS = useFacts();
   const journeyRef = useRef<HTMLOListElement>(null);
@@ -336,17 +283,23 @@ export function ThreadLanding() {
         const side = rail.dataset.side === "left" ? -1 : 1;
         rail.style.setProperty("--x", (50 + side * 180 * progress * (1 - progress)).toFixed(2));
         rail.classList.toggle("is-drawing", progress > 0 && progress < 1);
-        if (progress > 0) rail.parentElement?.classList.add("is-on");
+        // ファーストビューの下端に最初の説明が見える時は、対になる例も一緒に出す。
+        if (progress > 0 || (rail === rails[0] && rect.top < scroller.clientHeight)) {
+          rail.parentElement?.classList.add("is-on");
+        }
       }
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
 
     const onResize = () => { measure(); schedule(); };
+    const observer = new ResizeObserver(schedule);
+    observer.observe(journey);
     measure();
     update();
     scroller.addEventListener("scroll", schedule, { passive: true });
     window.addEventListener("resize", onResize);
     return () => {
+      observer.disconnect();
       cancelAnimationFrame(frame);
       scroller.removeEventListener("scroll", schedule);
       window.removeEventListener("resize", onResize);
@@ -359,45 +312,27 @@ export function ThreadLanding() {
       <a className="tl-skip" href="#tl-main">{t("Skip to content")}</a>
 
       <header className="tl-nav tl-wrap">
-        <Link className="tl-brand" href={INTRO_HREF} aria-label={t("NoteFable home")}><CharacterGraphic characterId={DEFAULT_CHARACTER_ID} size={26} /><span>NoteFable</span></Link>
-        <Link className="tl-nav-cta" href="/app" prefetch={false}>{t("Open NoteFable")}{" "}<ArrowRight size={15} aria-hidden="true" /></Link>
+        <Link className="tl-brand" href={INTRO_HREF} aria-label={t("NoteFable home")}><CharacterGraphic characterId={DEFAULT_CHARACTER_ID} size={38} /><span>NoteFable</span></Link>
+        <Link className="tl-nav-cta" href="/app" prefetch={false}>{t("Open app")}{" "}<ArrowUpRight size={16} aria-hidden="true" /></Link>
       </header>
 
       <main id="tl-main">
-        <section
-          className="tl-hero"
-          aria-labelledby="tl-title"
-          onPointerMove={(event) => {
-            // 方眼の点がカーソルの周りだけ濃くなる。
-            const rect = event.currentTarget.getBoundingClientRect();
-            event.currentTarget.style.setProperty("--mx", `${event.clientX - rect.left}px`);
-            event.currentTarget.style.setProperty("--my", `${event.clientY - rect.top}px`);
-          }}
-        >
-          <div className="tl-hero-glow" aria-hidden="true" />
-          <div className="tl-wrap">
-            <p className="tl-kicker" lang="en" dir="ltr">{LANDING_HERO.eyebrow}</p>
-            <h1 id="tl-title" lang="en" dir="ltr"><span className="tl-rise">{LANDING_HERO.headlineLead}</span> <span className="tl-rise"><span className="tl-mark">{LANDING_HERO.headlineMark}</span></span><br /><span className="tl-rise">{LANDING_HERO.headlineTail}</span></h1>
-            <p className="tl-lede" lang="en" dir="ltr">{LANDING_HERO.lede}</p>
-
-            <Link className="tl-composer" href="/app" prefetch={false} aria-label={t("Open NoteFable and ask a question")}>
-              <span className="tl-composer-text" aria-hidden="true"><TypedQuestion /></span>
-              <span className="tl-composer-bar" aria-hidden="true">
-                <span className="tl-composer-plus"><Plus size={17} /></span>
-                <span className="tl-composer-model">{defaultModelLabel}</span>
-                <span className="tl-composer-send"><ArrowUp size={17} /></span>
-              </span>
-            </Link>
-            <p className="tl-hero-note">{t("Click the box to start. No account needed.")}</p>
-            <div className="tl-stem" aria-hidden="true" />
+        <section className="tl-hero tl-wrap" aria-labelledby="tl-title">
+          <div className="tl-intro">
+            <h1 id="tl-title">
+              {t("From chat")}<br />
+              {before}<span className="tl-mark">{keyword}</span>{after}
+            </h1>
+            <p className="tl-lede">{t("Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.")}</p>
           </div>
+          <LandingQuill />
         </section>
 
         <section className="tl-journey-section tl-wrap" aria-labelledby="tl-journey-title">
           <h2 id="tl-journey-title" className="tl-sr">{t("How one question travels through NoteFable")}</h2>
           <ol className="tl-journey" ref={journeyRef}>
             {STATIONS.map((station, index) => (
-              <li className="tl-station" key={station.id}>
+              <li className="tl-station" key={station.id} id={`tl-${station.id}`}>
                 <div className="tl-rail" aria-hidden="true" data-side={index % 2 ? "left" : "right"}>
                   <span className="tl-node" />
                   {index < STATIONS.length - 1 && (

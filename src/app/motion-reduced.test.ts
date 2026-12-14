@@ -287,8 +287,6 @@ describe("our stylesheets under prefers-reduced-motion: reduce", () => {
     const landing = rulesOf("app/[locale]/landing.css");
     expect(landing.pressOrHoverTransforms.map((r) => r.selector)).toEqual(
       expect.arrayContaining([
-        ".tl-composer:hover",
-        ".tl-composer:hover .tl-composer-send",
         ".tl-card:hover",
         ".tl-finale-cta:hover",
         ".tl-nav-cta:hover svg",
@@ -297,7 +295,7 @@ describe("our stylesheets under prefers-reduced-motion: reduce", () => {
       ]),
     );
     expect(landing.transformTransitions.map((r) => r.selector)).toEqual(
-      expect.arrayContaining([".tl-composer", ".tl-composer-send", ".tl-card", ".tl-finale-cta", ".tl-nav-cta svg", ".tl-node::after", ".tl-live .tl-card"]),
+      expect.arrayContaining([".tl-card", ".tl-finale-cta", ".tl-nav-cta svg", ".tl-node::after", ".tl-live .tl-card"]),
     );
   });
 
