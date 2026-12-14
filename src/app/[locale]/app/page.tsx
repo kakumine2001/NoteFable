@@ -105,7 +105,6 @@ import { flushCanvasEditors } from "@/lib/canvas-flush";
 import { getSubmissionValidationError } from "@/lib/submission-validation";
 import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
 import { useMediaQuery } from "@/lib/use-media-query";
-import { SLIDES_PHONE_QUERY } from "@/lib/slides/phone";
 import { StorageLimitError, UsageLimitError } from "@/lib/usage-plans";
 import { RejectedSendError, sendErrorFrom, shouldRestoreSend } from "@/lib/rejected-send";
 import { keepRejectedDraft } from "@/lib/pending-draft";
@@ -154,6 +153,7 @@ import { useSplitView, useSplitViewState } from "@/lib/workspace-page/use-split-
 import { WorkspaceMessageList } from "@/components/workspace-page/workspace-message-list";
 import { WorkspaceDialogs } from "@/components/workspace-page/workspace-dialogs";
 import { NOTE_CHAT_DELETED_EVENT } from "@/lib/page-assistant-events";
+import { PHONE_MEDIA_QUERY, SLIDES_PHONE_QUERY } from "@/lib/breakpoints";
 
 const INPUT_RESTORE_GUARD_MS = 5000;
 
@@ -294,7 +294,7 @@ export default function Home() {
         setNotesList(list);
       };
       // 端末の「戻る」で画面が変わるときだけ動かす（シートを閉じるだけの戻るや、パソコン幅でのページ切り替えでは動かさない）。
-      const isPhone = window.matchMedia("(max-width: 639px)").matches;
+      const isPhone = window.matchMedia(PHONE_MEDIA_QUERY).matches;
       if (animate && view !== shownRef.current.view) runTransition(apply, "fade");
       else if (animate && isPhone && list !== shownRef.current.list) runTransition(apply, "back");
       else runTransition(apply, "back", false);
@@ -349,7 +349,7 @@ export default function Home() {
 
   function openNote(id: string, reveal?: string) {
     cancelReveal();
-    const isPhone = window.matchMedia("(max-width: 639px)").matches;
+    const isPhone = window.matchMedia(PHONE_MEDIA_QUERY).matches;
     if (!isPhone) {
       // パソコン・タブレット幅：サイドバーごと揺れる全面スライドは使わず、Notion と同じく右側の内容だけをその場で切り替える。
       // キャッシュ済み（一度開いた・先読み済み）なら即座に切り替え、未キャッシュでも今の画面を保ったまま裏で読んでから差し替える。
@@ -403,7 +403,7 @@ export default function Home() {
     // 開いていたノートを消したら、URL から page= が外れているのでホームに戻る。
     // ドロワーを閉じた後始末（history.back）を待って URL を書く場合があるので、書き終わってから合わせる。
     afterSheetHistory(() => {
-      if (window.matchMedia("(max-width: 639px)").matches) runTransition(syncNotesList, "back");
+      if (window.matchMedia(PHONE_MEDIA_QUERY).matches) runTransition(syncNotesList, "back");
       else syncNotesList();
     });
     return true;
@@ -412,7 +412,7 @@ export default function Home() {
   // 新しいページを作って開く。kind は種類（省略はノート）、parentId はそのページの中（サブページ）、groupId はそのプロジェクトの最上位。
   function createNote(request?: NewPageRequest) {
     cancelReveal();
-    if (window.matchMedia("(max-width: 639px)").matches) runTransition(() => setNotesList(false), "forward");
+    if (window.matchMedia(PHONE_MEDIA_QUERY).matches) runTransition(() => setNotesList(false), "forward");
     // ボタンの onClick に直接渡された場合のクリックイベントなど、形の違う値は作り先にしない。
     // 作れなかったとき（URL に page= が付かない）は、ホームに戻す。
     const kind = isPageKind(request?.kind) ? request.kind : "note";
@@ -479,7 +479,7 @@ export default function Home() {
       setWorkspaceView("pages");
       setNotesList(false);
     };
-    const isPhone = window.matchMedia("(max-width: 639px)").matches;
+    const isPhone = window.matchMedia(PHONE_MEDIA_QUERY).matches;
     if (workspaceView !== "pages") runTransition(show, "fade");
     else if (notesList && isPhone) runTransition(show, "forward");
     else show();
@@ -549,7 +549,7 @@ export default function Home() {
     else window.history.pushState(null, "", url);
     restoreSheetMarker();
     // スマホではノートから一覧へ左へ戻る動き。パソコン幅ではサイドバーを揺らさずその場で切り替える。
-    if (window.matchMedia("(max-width: 639px)").matches) runTransition(() => setNotesList(true), "back");
+    if (window.matchMedia(PHONE_MEDIA_QUERY).matches) runTransition(() => setNotesList(true), "back");
     else setNotesList(true);
   }
 
@@ -915,7 +915,7 @@ export default function Home() {
     claudeImages: !imageGenerationMode && selectedModel.provider === "anthropic",
   };
   // 狭い画面（スマホ）では、提示文が折り返して切れないよう短くする。
-  const isNarrowScreen = useMediaQuery("(max-width: 639px)");
+  const isNarrowScreen = useMediaQuery(PHONE_MEDIA_QUERY);
   const inputPlaceholder = imageGenerationMode
     ? t("Describe an image to create...")
     : activeHubProject
@@ -2906,7 +2906,7 @@ export default function Home() {
                 <button
                   ref={attachButtonRef}
                   type="button"
-                  className="notion-icon-button col-start-1 row-start-2 grid"
+                  className="notion-icon-button composer-plus col-start-1 row-start-2 grid"
                   onClick={() => {
                     (document.activeElement as HTMLElement | null)?.blur();
                     setAttachSheetOpen(true);
@@ -2998,7 +2998,7 @@ export default function Home() {
                 />
               </div>
               </div>
-              <div className="col-start-2 row-start-2 flex min-w-0 items-center gap-0.5 overflow-visible">
+              <div className="composer-model-area col-start-2 row-start-2 flex min-w-0 items-center gap-0.5 overflow-visible">
                 <ModelSelect
                   value={model}
                   reasoning={reasoning}

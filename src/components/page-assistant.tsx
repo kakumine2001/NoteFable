@@ -24,6 +24,7 @@ import { useBackToClose } from "@/lib/use-back-to-close";
 import { useDocumentHidden } from "@/lib/use-document-hidden";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { useSwipeDismiss } from "@/lib/use-swipe-dismiss";
+import { PHONE_MEDIA_QUERY } from "@/lib/breakpoints";
 
 // ページの AI アシスタントの「殻」：丸いボタン（位置・ドラッグ・選択数のバッジ・ぴょこっと動く合図）、開閉、端末の「戻る」、
 // アプリの編集バーへの開閉の知らせ（setAiPanelOpen）だけを最初の読み込みに置く。
@@ -169,7 +170,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
   const [revealed, setRevealed] = useState(false);
   // 丸いボタンの要素。分割表示から戻ると別の要素になるので、本体（Chats から戻ったときの合わせ直し）には今の要素を渡す。
   const [fabElement, setFabElement] = useState<HTMLButtonElement | null>(null);
-  const phone = useMediaQuery("(max-width: 639px)");
+  const phone = useMediaQuery(PHONE_MEDIA_QUERY);
   const openPanel = () => {
     setOpen(true);
     setLatched(true);

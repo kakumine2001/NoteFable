@@ -655,17 +655,17 @@ private fun MessageList(
             Text(stringResource(R.string.messages_load_failed), color = Sm.Muted, fontSize = 15.sp)
             TextButton(onClick = onRetry) { Text(stringResource(R.string.retry), color = Sm.Blue) }
         }
-        // 空白首页：网页手机版在顶栏下方放 Chat / Note 切换（左右 24、上距 4），标题在剩下的空间里居中。
+        // 空白首页：网页手机版在顶栏下方放 Chat / Note 切换（左右 24、上距 4），标题在剩下的空间里居中；
+        // 内容超过可用高度（如无障碍大字号或软键盘弹出）时从顶部开始滚动，保证主标题初始可见、下方快捷区可滚达。
         state.messages.isEmpty() -> BoxWithConstraints(Modifier.fillMaxSize()) {
             val showMascot = recentNotes == null || maxHeight >= 400.dp
-            // Keep shortcuts in scrollable content when the IME reduces the available height.
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState(), reverseScrolling = true).heightIn(min = maxHeight),
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight),
                 verticalArrangement = Arrangement.SpaceBetween) {
                 WorkspaceSwitch(Workspace.Chat, onSwitchWorkspace, Modifier.padding(start = PageGutter, end = PageGutter, top = 4.dp))
                 EmptyState(state.activeTitle.takeIf { state.activeSessionId != null }, hasDraft,
                     heroCharacterState, reserveBottomSpace = recentNotes == null,
                     showMascot = showMascot)
-                if (recentNotes != null) Box(Modifier.padding(horizontal = PageGutter)) { recentNotes() }
+                if (recentNotes != null) Box(Modifier.padding(start = PageGutter, end = PageGutter, bottom = 4.dp)) { recentNotes() }
                 else Spacer(Modifier.height(0.dp))
             }
         }
@@ -779,24 +779,25 @@ private fun EmptyState(
     reserveBottomSpace: Boolean,
     showMascot: Boolean,
 ) {
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     Column(
-        Modifier.fillMaxWidth().padding(start = PageGutter, end = PageGutter, bottom = if (reserveBottomSpace) ListBottomPadding else 0.dp),
+        Modifier.fillMaxWidth().padding(start = PageGutter, end = PageGutter, top = 12.dp, bottom = if (reserveBottomSpace) ListBottomPadding else 0.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             // 与标题同行的 AI 角色（网页手机端 .nf-mascot-stage：48 × 51，右距 10）；跟随真实输入与会话状态反馈。
             if (showMascot) {
                 Mascot(lookDown = hasDraft, state = characterState, size = 48.dp)
                 Spacer(Modifier.width(10.dp))
             }
-            Text(
-                title ?: stringResource(R.string.new_chat),
-                color = Sm.Ink,
-                fontSize = 32.sp,
-                lineHeight = 36.8.sp,
+            DisplayHeading(
+                text = title ?: stringResource(R.string.new_chat),
+                maxFontSize = 32.sp,
+                minFontSize = 24.sp,
+                lineHeightRatio = 36.8f / 32f,
+                letterSpacingRatio = -1.28f / 32f,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = if (rtl) 0.sp else (-1.28).sp,
+                color = Sm.Ink,
+                modifier = Modifier.weight(1f),
             )
         }
         Text(

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { TextDirection } from "@/lib/i18n/locale";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { useSwipeDismiss } from "@/lib/use-swipe-dismiss";
+import { DESKTOP_MEDIA_QUERY } from "@/lib/breakpoints";
 
 export function useWorkspaceSidebar(dir: TextDirection) {
   // モバイル表示でサイドバーのオーバーレイを開いているかどうか。
@@ -15,7 +16,7 @@ export function useWorkspaceSidebar(dir: TextDirection) {
   useEffect(() => {
     if (!sidebarOpen) return;
     // 画面を広げてデスクトップ表示になったら、見えなくなったドロワーの履歴が残らないよう閉じる。
-    const desktop = window.matchMedia("(min-width: 1024px)");
+    const desktop = window.matchMedia(DESKTOP_MEDIA_QUERY);
     function onResize() {
       if (desktop.matches) setSidebarOpen(false);
     }
@@ -61,7 +62,7 @@ export function useWorkspaceSidebar(dir: TextDirection) {
       if (document.querySelector('dialog:modal, [role="dialog"][aria-modal="true"]')) return;
 
       event.preventDefault();
-      if (window.matchMedia("(min-width: 1024px)").matches) {
+      if (window.matchMedia(DESKTOP_MEDIA_QUERY).matches) {
         setSidebarVisible((current) => !current);
       } else {
         setSidebarOpen((current) => !current);
@@ -73,7 +74,7 @@ export function useWorkspaceSidebar(dir: TextDirection) {
   }, []);
 
   const closeSidebar = () => {
-    if (window.matchMedia("(min-width: 1024px)").matches) setSidebarVisible(false);
+    if (window.matchMedia(DESKTOP_MEDIA_QUERY).matches) setSidebarVisible(false);
     else setSidebarOpen(false);
   };
 

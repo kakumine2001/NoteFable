@@ -25,6 +25,7 @@ import {
   type ViewerSize,
   type ViewerTransform,
 } from "@/lib/image-viewer";
+import { TABLET_UP_MEDIA_QUERY } from "@/lib/breakpoints";
 
 export type ViewerImage = {
   id: string;
@@ -41,7 +42,6 @@ type ImageViewerProps = {
   returnFocusTo?: HTMLElement | null;
 };
 
-const DESKTOP_MEDIA_QUERY = "(min-width: 640px)";
 const KEYBOARD_ZOOM_FACTOR = 1.25;
 const KEYBOARD_PAN_STEP = 80;
 const DOUBLE_TAP_WINDOW_MS = 300;
@@ -82,7 +82,7 @@ export function ImageViewer({ image, onClose, returnFocusTo }: ImageViewerProps)
 
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia(DESKTOP_MEDIA_QUERY).matches
+      ? window.matchMedia(TABLET_UP_MEDIA_QUERY).matches
       : true,
   );
   const [phase, setPhase] = useState<"entering" | "open" | "closing">(() =>
@@ -200,7 +200,7 @@ export function ImageViewer({ image, onClose, returnFocusTo }: ImageViewerProps)
   // Track desktop vs phone breakpoint cleanly.
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const media = window.matchMedia(DESKTOP_MEDIA_QUERY);
+    const media = window.matchMedia(TABLET_UP_MEDIA_QUERY);
     const onChange = () => setIsDesktop(media.matches);
     onChange();
     media.addEventListener("change", onChange);

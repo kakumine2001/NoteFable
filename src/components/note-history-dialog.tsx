@@ -26,6 +26,7 @@ import { useNow } from "@/lib/use-now";
 import { useI18n, useT } from "@/components/i18n-provider";
 import { createTranslator, localizeSystemText, msg, type Translate } from "@/lib/i18n/translate";
 import { NoteIcon } from "@/components/note-icon";
+import { TABLET_UP_MEDIA_QUERY } from "@/lib/breakpoints";
 
 const english = createTranslator({});
 
@@ -189,7 +190,7 @@ export function NoteHistoryDialog({ noteId, getVersion, flush, onRestored, onClo
   const details = useRef(new Map<string, NoteRevisionDetail>());
   const requested = useRef(0);
   const userSelectedRef = useRef(false);
-  const isWide = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(min-width: 640px)").matches;
+  const isWide = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(TABLET_UP_MEDIA_QUERY).matches;
   const [initialCache] = useState(() => {
     const revisions = getCachedNoteRevisions(noteId);
     const firstId = revisions?.[0] && isWide() ? revisions[0].id : null;

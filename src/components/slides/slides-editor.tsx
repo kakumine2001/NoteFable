@@ -54,7 +54,7 @@ import type { ExportFormat } from "@/lib/slides/export-files";
 import { useSlideCapture } from "@/components/slides/slide-capture";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { useScrollEdges } from "@/lib/use-scroll-edges";
-import { SLIDES_PHONE_QUERY } from "@/lib/slides/phone";
+import { SLIDES_PHONE_QUERY } from "@/lib/breakpoints";
 import { announceStorageLimit } from "@/lib/storage-limit-client";
 import { StorageLimitError } from "@/lib/usage-plans";
 import { PAGE_FIND_ELEMENT_CLASS, pageFindMatches, registerPageFind } from "@/lib/page-find";

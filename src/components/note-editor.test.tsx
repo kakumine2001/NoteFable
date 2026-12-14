@@ -38,6 +38,7 @@ vi.mock("@/lib/theme", () => ({
 
 import NoteEditor, { scrollSelectedOptionIntoView } from "./note-editor";
 import { cachedBlockNoteDictionary, loadBlockNoteDictionary } from "@/lib/i18n/blocknote-locales";
+import { PHONE_MEDIA_QUERY } from "@/lib/breakpoints";
 
 type ElementLike = { type?: unknown; props?: Record<string, unknown> };
 
@@ -124,7 +125,7 @@ describe("NoteEditor per-locale dictionary lazy loading and RTL side-menu placem
     try {
       globalThis.window = {
         matchMedia: vi.fn((query: string) => ({
-          matches: query.includes("max-width: 639px"),
+          matches: query === PHONE_MEDIA_QUERY,
           addEventListener: vi.fn(),
           removeEventListener: vi.fn(),
         })),

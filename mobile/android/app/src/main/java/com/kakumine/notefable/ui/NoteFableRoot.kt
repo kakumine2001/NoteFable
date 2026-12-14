@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -59,6 +60,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -1286,7 +1288,7 @@ private fun NotesDialogs(
 // 侧边栏（网页 .notion-sidebar，手机抽屉）：宽 292（最多 85% 屏宽）、底色 #F9F9FB / 深色 #0D0E11；头部高 56（品牌）；
 // 下面是 Chat / Workspace 切换（左右 10、上距 2），再下面是当前模式的内容，最底部是账号区。
 @Composable
-private fun AppDrawer(
+internal fun AppDrawer(
     workspace: Workspace,
     onSwitch: (Workspace) -> Unit,
     onSearch: () -> Unit,
@@ -1333,8 +1335,9 @@ private fun AppDrawer(
 @Composable
 private fun DrawerNavRow(label: String, icon: List<String>, active: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(11.dp)
+    val lineBreak = remember(label) { headingLineBreakFor(label) }
     Row(
-        Modifier.fillMaxWidth().height(44.dp)
+        Modifier.fillMaxWidth().heightIn(min = 44.dp)
             .clip(shape)
             .then(if (active) Modifier.background(Sm.ActiveRow) else Modifier)
             .clickable(onClick = onClick)
@@ -1342,7 +1345,7 @@ private fun DrawerNavRow(label: String, icon: List<String>, active: Boolean, onC
                 role = Role.Button
                 selected = active
             }
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
@@ -1352,7 +1355,8 @@ private fun DrawerNavRow(label: String, icon: List<String>, active: Boolean, onC
             color = if (active) Sm.Ink else Sm.Text,
             fontSize = 15.5.sp,
             fontWeight = if (active) FontWeight(620) else FontWeight(500),
-            maxLines = 1,
+            style = TextStyle(lineBreak = lineBreak),
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
     }

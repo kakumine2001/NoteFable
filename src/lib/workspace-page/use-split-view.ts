@@ -8,7 +8,7 @@ import type { useNotePages } from "@/lib/use-note-pages";
 
 // 分割表示の状態。開いているかでノートの読み込みが決まるので、ワークスペースのページ（useNotePages）より前に呼ぶ。
 export function useSplitViewState(workspaceView: WorkspaceView) {
-  // デスクトップ幅（1100px 以上）でのチャット＋ノート分割表示。初期値は静的描画とずれないよう描画後に localStorage から復元する。
+  // デスクトップ幅（68.75rem 以上）でのチャット＋ノート分割表示。初期値は静的描画とずれないよう描画後に localStorage から復元する。
   const isSplitViewport = useMediaQuery(SPLIT_VIEW_MEDIA_QUERY);
   const [splitOpen, setSplitOpen] = useState(false);
   const [splitRatio, setSplitRatio] = useState(DEFAULT_SPLIT_RATIO);

@@ -26,6 +26,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,6 +36,7 @@ import com.kakumine.notefable.data.ChatProjectNote
 import com.kakumine.notefable.data.MAX_MESSAGE_NOTES
 import com.kakumine.notefable.data.NotePageSummary
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ChatRecentNotes(
     pages: List<NotePageSummary>,
@@ -49,11 +51,41 @@ internal fun ChatRecentNotes(
     // The text part follows the system font size, so every card stays the same height without clipping.
     val cardHeight = with(LocalDensity.current) { 69.dp + 21.sp.toDp() + 18.sp.toDp() }
     Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(stringResource(R.string.recently_edited), color = Sm.Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Row(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onViewAll).padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.all_notes), color = Sm.Muted, fontSize = 13.sp)
+        val recentLabel = stringResource(R.string.recently_edited)
+        val allPagesLabel = stringResource(R.string.all_notes)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                recentLabel,
+                color = Sm.Muted,
+                style = TextStyle(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineBreak = headingLineBreakFor(recentLabel),
+                ),
+                modifier = Modifier.padding(end = 8.dp),
+            )
+            Row(
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .clickable(role = Role.Button, onClick = onViewAll)
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    allPagesLabel,
+                    color = Sm.Muted,
+                    style = TextStyle(
+                        fontSize = 13.sp,
+                        lineBreak = headingLineBreakFor(allPagesLabel),
+                    ),
+                    modifier = Modifier.weight(1f, fill = false),
+                )
                 LucideIcon(Lucide.ChevronRight, 14.dp, Sm.Muted)
             }
         }

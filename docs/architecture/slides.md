@@ -50,7 +50,7 @@
 - **笔记一键放映**：普通笔记的“…”菜单提供 **Present**（锁定页面也可放映），不写库、按需动态加载 `src/components/slides/note-present-player.tsx`（常规浏览笔记不拉入幻灯片代码与 CSS）。纯函数 `src/lib/slides/note-to-deck.ts`（`noteToDeck` / `noteToDeckResult`）把 BlockNote 块就地转为临时 `Deck`：优先按 `divider` 分页，其次按顶层 H1 分页，否则封面 + 正文；支持标题（按宽度自适应字号与高度）、列表、引用、Callout、公式（KaTeX）、代码块、表格（展开 `colspan`/`rowspan` 并对 >20 列横向分页）、站内图片、分栏与文件，单页内容超出安全高度时自动拆出续页（标题带 `(2)` 等序号）；超过 500 页上限时在放映顶栏提示并在另存前二次确认。放映顶栏提供 **Save as slide deck**（`POST /api/pages` 建同级 `kind: "slides"` 页面，派发 `notefable:page-created` 后打开新建幻灯片；原生端经 `openPage` 打开）。
 - 放映时请求 Wake Lock（屏幕常亮）；触摸设备全屏后尝试锁定横屏（浏览器不支持就算了）。
 - **演讲者视图**（桌面）：另开一个窗口，显示当前页、下一页、备注（可调字号）、已用时间和时钟，两个窗口都能用键盘翻页。焦点在放映层或演讲者视图里的按钮上时，Enter / 空格交给按钮（演讲者视图的元素属于另一个窗口，用 `nodeType` 而不是 `instanceof Element` 判断，`isPlayerControlTarget`）。
-- **手机与窄容器**：窄屏（`≤ 640px`，`SLIDES_PHONE_QUERY`）下标题和图标移至顶栏就地编辑（网页走 `SubscribedTopbarPageTitle`，App 走原生顶栏），编辑器工具栏保持单行：开始侧是可横滑的工具带（视图 / 插入 / 设计，带边缘淡出提示且 `overscroll-behavior-x: contain` 不触发页面返回），结束侧固定撤销 / 重做与从当前页放映（从头放映、导入 PPTX 和导出在页面“…”菜单，不重复放进工具栏）；编辑器自身宽度 `≤ 760px`（如手机或窄分屏）时缩略图带自动折到底部横排、设置收进底部抽屉以免挤压画布；放映在 App 里交给原生（见下），在手机浏览器里用全屏 + 横屏锁定。
+- **手机与窄容器**：窄屏（`≤ 40rem`，默认字号下为 640px，`SLIDES_PHONE_QUERY`）下标题和图标移至顶栏就地编辑（网页走 `SubscribedTopbarPageTitle`，App 走原生顶栏），编辑器工具栏保持单行：开始侧是可横滑的工具带（视图 / 插入 / 设计，带边缘淡出提示且 `overscroll-behavior-x: contain` 不触发页面返回），结束侧固定撤销 / 重做与从当前页放映（从头放映、导入 PPTX 和导出在页面“…”菜单，不重复放进工具栏）；编辑器自身宽度 `≤ 760px`（如手机或窄分屏）时缩略图带自动折到底部横排、设置收进底部抽屉以免挤压画布；放映在 App 里交给原生（见下），在手机浏览器里用全屏 + 横屏锁定。
 
 ## 导出
 
