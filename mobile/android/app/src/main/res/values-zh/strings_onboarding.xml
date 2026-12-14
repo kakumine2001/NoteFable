@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="onboarding_entry">新手引导</string>
+    <string name="onboarding_skip">跳过</string>
+    <string name="onboarding_continue">继续</string>
+    <string name="onboarding_done">开始使用</string>
+    <string name="onboarding_step_label">第 %1$d / %2$d 步</string>
+    <string name="onboarding_step1_title">随手开始聊</string>
+    <string name="onboarding_step1_body">自由切换模型、联网查资料、直接画图或传文件，免注册打开就能用。</string>
+    <string name="onboarding_step2_title">沉淀到工作区</string>
+    <string name="onboarding_step2_body">笔记、白板、幻灯片都在这里，聊天里的好回答也能一键整理成页面。</string>
+    <string name="onboarding_step3_title">让 AI 陪你一起改</string>
+    <string name="onboarding_step3_body">聊天时随时附上页面提问，或在页面里直接让 AI 给修改建议，一键应用或撤销。</string>
+</resources>

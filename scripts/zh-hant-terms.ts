@@ -6,6 +6,11 @@ import * as OpenCC from "opencc-js";
 
 export const ZH_HANT_TERMS: readonly (readonly [simplified: string, traditional: string])[] = [
   ["幻灯片", "投影片"],
+  // 新手引导里的台湾用语。
+  ["沉淀到工作区", "儲存到工作區"],
+  ["联网查资料", "上網查資料"],
+  ["免注册打开就能用", "免註冊就能立即使用"],
+  ["聊天时随时附上页面", "聊天時可附上頁面"],
   // 白板（#152）用的词。
   ["思维导图", "心智圖"],
   ["便签", "便利貼"],

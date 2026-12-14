@@ -432,6 +432,19 @@
 "language_effective" = "Langue actuelle";
 "language_no_results" = "Aucune langue trouvée.";
 
+/* strings_onboarding.xml */
+"onboarding_entry" = "Guide rapide";
+"onboarding_skip" = "Passer";
+"onboarding_continue" = "Continuer";
+"onboarding_done" = "Commencer";
+"onboarding_step_label" = "Étape %1$d sur %2$d";
+"onboarding_step1_title" = "Parlez de ce qui vous plaît";
+"onboarding_step1_body" = "Changez de modèle, faites des recherches sur le Web, générez des images ou joignez des fichiers, le tout sans vous connecter.";
+"onboarding_step2_title" = "Gardez tout dans votre Espace";
+"onboarding_step2_body" = "Créez des notes, des tableaux blancs et des diapositives au même endroit ou transformez une réponse ou une discussion en page structurée.";
+"onboarding_step3_title" = "Modifiez vos pages avec l’IA";
+"onboarding_step3_body" = "Joignez des pages à la discussion ou demandez à l’IA de suggérer des modifications sur n’importe quelle page. Appliquez-les ou annulez-les d’un seul geste.";
+
 /* strings_page_kinds.xml */
 "page_kind_note" = "Note";
 "page_kind_whiteboard" = "Tableau blanc";

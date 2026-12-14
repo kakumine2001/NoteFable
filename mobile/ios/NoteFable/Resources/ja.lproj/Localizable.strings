@@ -432,6 +432,19 @@
 "language_effective" = "現在の言語";
 "language_no_results" = "言語が見つかりません。";
 
+/* strings_onboarding.xml */
+"onboarding_entry" = "使い方ガイド";
+"onboarding_skip" = "スキップ";
+"onboarding_continue" = "次へ";
+"onboarding_done" = "はじめる";
+"onboarding_step_label" = "ステップ %1$d / %2$d";
+"onboarding_step1_title" = "気軽にチャットを始めよう";
+"onboarding_step1_body" = "モデル切替、Web検索、画像生成、ファイル添付まで。登録なしですぐ始められます。";
+"onboarding_step2_title" = "ワークスペースに残そう";
+"onboarding_step2_body" = "ノート・ホワイトボード・スライドを一つに。チャットの回答もそのままページに整理できます。";
+"onboarding_step3_title" = "AI と一緒にページを磨く";
+"onboarding_step3_body" = "チャットにページを添えて質問したり、ページ内で AI の編集案をワンタップで反映・取り消しできます。";
+
 /* strings_page_kinds.xml */
 "page_kind_note" = "ノート";
 "page_kind_whiteboard" = "ホワイトボード";

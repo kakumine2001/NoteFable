@@ -432,6 +432,19 @@
 "language_effective" = "Lingua attuale";
 "language_no_results" = "Nessuna lingua trovata.";
 
+/* strings_onboarding.xml */
+"onboarding_entry" = "Guida rapida";
+"onboarding_skip" = "Salta";
+"onboarding_continue" = "Continua";
+"onboarding_done" = "Inizia";
+"onboarding_step_label" = "Passaggio %1$d di %2$d";
+"onboarding_step1_title" = "Parla di ciò che vuoi";
+"onboarding_step1_body" = "Cambia modello, cerca sul web, genera immagini o allega file. Inizia subito, senza effettuare l’accesso.";
+"onboarding_step2_title" = "Salva tutto nel tuo Spazio";
+"onboarding_step2_body" = "Crea note, lavagne e diapositive in un unico posto o trasforma qualsiasi risposta o chat in una pagina strutturata.";
+"onboarding_step3_title" = "Modifica le pagine con l’IA";
+"onboarding_step3_body" = "Allega pagine alla chat o chiedi all’IA di suggerire modifiche direttamente in una pagina. Puoi applicarle o annullarle con un tocco.";
+
 /* strings_page_kinds.xml */
 "page_kind_note" = "Nota";
 "page_kind_whiteboard" = "Lavagna";

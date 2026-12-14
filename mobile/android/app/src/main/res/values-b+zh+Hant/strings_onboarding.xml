@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 这个文件由 scripts/gen-native-zh-hant.ts 从 values-zh 的同名文件生成，不要直接修改。 -->
+<resources>
+    <string name="onboarding_entry">新手引導</string>
+    <string name="onboarding_skip">跳過</string>
+    <string name="onboarding_continue">繼續</string>
+    <string name="onboarding_done">開始使用</string>
+    <string name="onboarding_step_label">第 %1$d / %2$d 步</string>
+    <string name="onboarding_step1_title">隨手開始聊</string>
+    <string name="onboarding_step1_body">自由切換模型、上網查資料、直接畫圖或傳檔案，免註冊就能立即使用。</string>
+    <string name="onboarding_step2_title">儲存到工作區</string>
+    <string name="onboarding_step2_body">筆記、白板、投影片都在這裡，聊天裡的好回答也能一鍵整理成頁面。</string>
+    <string name="onboarding_step3_title">讓 AI 陪你一起改</string>
+    <string name="onboarding_step3_body">聊天時可附上頁面提問，或在頁面裡直接讓 AI 給修改建議，一鍵應用或撤銷。</string>
+</resources>

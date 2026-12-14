@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="onboarding_entry">Quick guide</string>
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_continue">Continue</string>
+    <string name="onboarding_done">Get started</string>
+    <string name="onboarding_step_label">Step %1$d of %2$d</string>
+    <string name="onboarding_step1_title">Chat with anything</string>
+    <string name="onboarding_step1_body">Switch models, search the web, generate images, or attach files — start right away, no sign-in needed.</string>
+    <string name="onboarding_step2_title">Keep it in your Workspace</string>
+    <string name="onboarding_step2_body">Create notes, whiteboards, and slides in one place, or turn any reply or chat into a structured page.</string>
+    <string name="onboarding_step3_title">Edit pages with AI</string>
+    <string name="onboarding_step3_body">Attach pages to your chat, or ask AI inside any page to propose edits you can apply or undo in one tap.</string>
+</resources>
