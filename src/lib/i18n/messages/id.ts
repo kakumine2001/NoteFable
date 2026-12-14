@@ -406,7 +406,6 @@ export const id: Record<string, string> = {
   "From chat": "Dari obrolan",
   "to **notes**.": "ke **catatan**.",
   "Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.": "Ubah jawaban AI menjadi catatan. Lanjutkan menulis, buat diagram, atau susun slide.",
-  "See a sample note": "Lihat contoh catatan",
   "Open app": "Buka aplikasi",
   "Open NoteFable": "Buka NoteFable",
   "Open page": "Buka catatan",

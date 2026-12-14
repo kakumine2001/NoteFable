@@ -406,7 +406,6 @@ export const vi: Record<string, string> = {
   "From chat": "Từ trò chuyện",
   "to **notes**.": "đến **ghi chú**.",
   "Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.": "Biến câu trả lời của AI thành ghi chú. Viết tiếp, vẽ sơ đồ hoặc tạo trang chiếu.",
-  "See a sample note": "Xem ghi chú mẫu",
   "Open app": "Mở ứng dụng",
   "Open NoteFable": "Mở NoteFable",
   "Open page": "Mở ghi chú",

@@ -279,7 +279,6 @@ export const ja: Record<string, string> = {
   "From chat": "話したことを、",
   "to **notes**.": "**ノート**に。",
   "Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.": "AI の答えをノートにまとめて、\n続きを書いたり、図やスライドにしたり。",
-  "See a sample note": "ノートの例を見る",
   "Open app": "アプリを開く",
   "Open NoteFable": "NoteFableを開く",
   "Open saved page": "保存したノートを開く",

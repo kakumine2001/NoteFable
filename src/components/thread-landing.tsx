@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  ArrowDown, ArrowRight, ArrowUpRight, BookOpen, Check, Copy, FilePenLine, FileText, Folder, Globe, History,
+  ArrowRight, ArrowUpRight, BookOpen, Check, Copy, FilePenLine, FileText, Folder, Globe, History,
   MessageSquareText, MoreHorizontal, NotebookPen, Paperclip, Presentation, Search, Shapes,
 } from "lucide-react";
 import Link from "next/link";
@@ -324,7 +324,6 @@ export function ThreadLanding() {
               {before}<span className="tl-mark">{keyword}</span>{after}
             </h1>
             <p className="tl-lede">{t("Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.")}</p>
-            <a className="tl-example" href="#tl-keep">{t("See a sample note")} <ArrowDown size={18} aria-hidden="true" /></a>
           </div>
           <LandingQuill />
         </section>

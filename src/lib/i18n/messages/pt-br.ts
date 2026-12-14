@@ -406,7 +406,6 @@ export const ptBR: Record<string, string> = {
   "From chat": "Do chat",
   "to **notes**.": "às **notas**.",
   "Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.": "Transforme respostas da IA em notas. Continue escrevendo, desenhe um diagrama ou crie slides.",
-  "See a sample note": "Ver uma nota de exemplo",
   "Open app": "Abrir o app",
   "Open NoteFable": "Abrir o NoteFable",
   "Open page": "Abrir nota",

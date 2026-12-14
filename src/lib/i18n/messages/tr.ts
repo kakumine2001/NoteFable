@@ -406,7 +406,6 @@ export const tr: Record<string, string> = {
   "From chat": "Sohbetten",
   "to **notes**.": "**notlara**.",
   "Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.": "Yapay zekânın yanıtlarını notlara dönüştür. Yazmaya devam et, şema çiz veya slayt hazırla.",
-  "See a sample note": "Örnek notu gör",
   "Open app": "Uygulamayı aç",
   "Open NoteFable": "NoteFable'ı aç",
   "Open page": "Notu aç",

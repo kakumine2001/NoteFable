@@ -24,7 +24,7 @@ function escapeHtmlText(value: string) {
 }
 
 describe("ThreadLanding", () => {
-  it("localizes the hero, highlights the keyword, and links to the note in the existing journey in all 17 locales", () => {
+  it("localizes the hero, highlights the keyword, and keeps the sample note in the scrolling journey in all 17 locales", () => {
     for (const locale of LOCALES) {
       const html = renderLanding(locale);
       const dict = messagesFor(locale);
@@ -36,7 +36,7 @@ describe("ThreadLanding", () => {
       expect(keyword, locale).toBeTruthy();
       expect(html).toContain(`<h1 id="tl-title">${escapeHtmlText(t("From chat"))}<br/>${before}<span class="tl-mark">${keyword}</span>${after}</h1>`);
       expect(html).toContain(escapeHtmlText(t("Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.")));
-      expect(html).toContain(`href="#tl-keep">${escapeHtmlText(t("See a sample note"))}`);
+      expect(html).not.toContain('href="#tl-keep"');
       expect(html).toContain('id="tl-keep"');
       expect(html).toContain('class="tl-illustration"');
       expect(html).not.toContain("tl-composer");

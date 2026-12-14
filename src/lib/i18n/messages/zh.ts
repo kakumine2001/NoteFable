@@ -339,7 +339,6 @@ export const zh: Record<string, string> = {
   "From chat": "聊到好点子，",
   "to **notes**.": "写进**笔记**。",
   "Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.": "把 AI 的回答整理成笔记，\n接着写、画成图，或做成幻灯片。",
-  "See a sample note": "看一页笔记",
   "Open app": "打开应用",
   "Open NoteFable": "打开 NoteFable",
   "Open saved page": "打开已保存的笔记",

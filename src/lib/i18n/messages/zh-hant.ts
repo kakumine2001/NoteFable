@@ -1266,7 +1266,6 @@ export const zhHant: Record<string, string> = {
   "Section": "章節",
   "Section name": "章節名稱",
   "Section {number}": "第 {number} 節",
-  "See a sample note": "看一頁筆記",
   "Select": "選擇",
   "Select a version to preview it.": "選擇一個版本進行預覽。",
   "Select at least one Markdown file to import.": "請至少選擇一個要匯入的 Markdown 檔案。",
