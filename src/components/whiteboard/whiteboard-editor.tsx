@@ -30,6 +30,7 @@ import { fitStoredWhiteboard, generatedImageDataOf, isStoredFileUrl, sceneToStor
 import { chooseSketchAspectSize, hitTestGeneratedImage, placeSketchGeneratedImage, type SketchBounds } from "@/lib/whiteboard/sketch-to-image";
 import { MAX_CANVAS_BYTES, MAX_WHITEBOARD_ELEMENTS } from "@/lib/canvas-document";
 import { uploadWhiteboardImage } from "@/lib/whiteboard/upload";
+import { whiteboardToolbarLayout } from "@/lib/whiteboard/toolbar-fit";
 import { registerCanvasFlusher } from "@/lib/canvas-flush";
 import { WhiteboardChrome, toolType, type WhiteboardTool, type WhiteboardUiState } from "@/components/whiteboard/whiteboard-ui";
 import { WhiteboardFormulaDialog, type WhiteboardFormulaResult } from "@/components/whiteboard/whiteboard-formula-dialog";
@@ -1217,10 +1218,11 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  const compact = width < 640;
+  // 下の道具のツールバー：幅に入る道具だけを並べ、残りは「その他」へ。640px 以上で、中央に置くと右下の AI ボタンに届くときは、ボタンの手前へ寄せる（tight）。
+  const hasAiSlot = !!props.aiSlot;
+  const toolbarLayout = useMemo(() => whiteboardToolbarLayout(width, hasAiSlot), [width, hasAiSlot]);
+  const { compact, tight } = toolbarLayout;
   const narrow = width < 1010;
-  // 640〜719px で右下に AI ボタンがあると、まん中の道具のツールバーがボタンに重なる。ツールバーをボタンの手前まで寄せる。
-  const tight = !compact && width < 720 && !!props.aiSlot;
 
   const fitToContent = useCallback(() => {
     if (!api) return;
@@ -1676,7 +1678,7 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
       {api && <MindmapOverlay api={api} model={mindmap} editable={editable} hidden={gestureActive || Boolean(ui?.editingText)}
         onAddChild={mindmapAddChild} onAddSibling={mindmapAddSibling} onToggle={mindmapToggle} />}
       {api && <PageCardOverlay api={api} previews={cardPreviews} sceneVersion={sceneVersion} hidden={gestureActive || Boolean(ui?.editingText)} />}
-      {ui && api && <WhiteboardChrome ui={ui} drawMode={drawMode} editable={editable} embedded={embedded} compact={compact} showTitle={showTitle} theme={theme} actions={panelActions}
+      {ui && api && <WhiteboardChrome ui={ui} drawMode={drawMode} editable={editable} embedded={embedded} compact={compact} toolbar={toolbarLayout} showTitle={showTitle} theme={theme} actions={panelActions}
         title={props.title} icon={props.icon} onTitleChange={props.onTitleChange} onIconChange={props.onIconChange}
         onSelectTool={selectTool} onLink={openLinkDialog} onOpenLink={openLink} onUnlock={unlockTarget} onInsertPageCard={() => setLinkDialog({ mode: "card" })}
         onInsertFormula={() => setFormulaDialog({ mode: "insert" })}

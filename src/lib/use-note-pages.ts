@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { CanvasData } from "@/lib/canvas-document";
 import { validateNoteContent } from "@/lib/note-document";
-import { NoteSaveError, NoteSaveQueue, sameSavedContent, type NoteDraft, type NoteQueueHandle } from "@/lib/note-save-queue";
+import { isNetworkSaveError, markNetworkSaveError, NoteSaveError, NoteSaveQueue, sameSavedContent, type NoteDraft, type NoteQueueHandle } from "@/lib/note-save-queue";
 import { flushCanvasEditors, flushCanvasEditorsSync } from "@/lib/canvas-flush";
 import { byPosition, OrderRefreshSync, pageProjectId, type ReorderRequest, withPageProject } from "@/lib/list-order";
 import { runTransition } from "@/lib/view-transition";
@@ -37,7 +37,8 @@ import {
 } from "@/lib/dialog-cache";
 import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
 import { getIdentityRevision, hasEstablishedIdentity, identityFetch, markIdentityEstablished, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
-import { cacheToken, evictCached, evictCachedBelow, isCachedRow, PAGES_CACHE_KEY, pageCacheKey, persistentCacheReadable, readCached, subscribePersistentCacheWipe, writeCached, type CacheToken } from "@/lib/persistent-cache";
+import { cacheToken, currentIdentityScope, evictCached, evictCachedBelow, isCachedRow, PAGES_CACHE_KEY, pageCacheKey, persistentCacheReadable, readCached, subscribeNativeCacheScopeChange, subscribePersistentCacheWipe, writeCached, type CacheToken } from "@/lib/persistent-cache";
+import { clearAllUnconfirmedSaves, clearUnconfirmedSave, matchesUnconfirmedSave, recordUnconfirmedSave } from "@/lib/unconfirmed-saves";
 import { fetchWorkspacePageList, markWorkspacePageListMutated, type WorkspacePageListResult } from "@/lib/workspace-page-list";
 import { mergeRevalidatedPages, usePageListRevalidation, type PageListRevalidateOutcome } from "@/lib/page-list-sync";
 import { readLivePageTitle, setLivePageTitle, useLivePageList, withLivePageTitles } from "@/lib/live-page-titles";
@@ -155,22 +156,38 @@ export function settledPageList(writes: PageListWrites): NotePageSummary[] | nul
 }
 
 async function readPageResponse(response: Response) {
-  const data = await response.json();
+  let data;
+  try {
+    data = await response.json();
+  } catch (caught) {
+    if (response.ok && caught instanceof TypeError) throw markNetworkSaveError(caught);
+    throw caught;
+  }
   if (!response.ok) throw new NoteSaveError(data.error || msg("Page request failed. Your draft has been kept."), response.status, data.page);
   return data;
 }
 
 async function pageRequest(url: string, method = "GET", body?: unknown, headers?: Readonly<Record<string, string>>) {
   let response: Response;
+  const init: RequestInit = {
+    method, cache: "no-store",
+    ...(body === undefined ? {} : { headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) }),
+  };
   try {
-    response = await fetch(url, {
-      method, cache: "no-store",
-      ...(body === undefined ? {} : { headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) }),
-    });
+    response = await fetch(url, init);
+  } catch (caught) {
+    // fetch() 自体の失敗（通信断）だけに印を付ける。
+    throw markNetworkSaveError(caught);
   } finally {
     if (method.toUpperCase() !== "GET") markWorkspacePageListMutated();
   }
-  const data = await response.json();
+  let data;
+  try {
+    data = await response.json();
+  } catch (caught) {
+    if (response.ok && caught instanceof TypeError) throw markNetworkSaveError(caught);
+    throw caught;
+  }
   if (!response.ok) throw new NoteSaveError(data.error || msg("Page request failed. Your draft has been kept."), response.status, data.page);
   return data;
 }
@@ -260,6 +277,7 @@ function dropSavedDraft(kind: PageKind, page: NotePage) {
     const current = isCanvasKind(kind) ? loadedCanvasDraftParser?.parseCanvasDraft(kind, cached, page) : parseNoteDraft(cached, page);
     if (current && sameSavedContent(current, page)) localStorage.removeItem(key);
   } catch { /* 読めない下書きは消さない（通常の復元と同じく、開いたときの処理に任せる）。 */ }
+  clearUnconfirmedSave(page.id);
 }
 
 // 端末に残したページ本文。未保存の下書き（このタブ・別のタブ）があるページは使わない：下書きの版と残した版が食い違うと、
@@ -400,6 +418,12 @@ export function useNotePages(
   }, []);
   const [editorEpoch, setEditorEpoch] = useState(0);
   const queues = useRef(new Map<string, NoteSaveQueue>());
+  const identityEpochRef = useRef(0);
+  const invalidateQueueAutoRetry = useCallback(() => {
+    identityEpochRef.current += 1;
+    clearAllUnconfirmedSaves();
+    for (const queue of queues.current.values()) queue.clearOnlineRetry();
+  }, []);
   // ホバー・フォーカスで先読みしたページ本体（副作用を出さないよう、開くまで NoteSaveQueue は作らない）。
   const prefetched = useRef(new Map<string, { page: NotePage; fetchedAt: number; startedMeta: number }>());
   const inflightPages = useRef(new Map<string, Promise<{ page: NotePage; startedMeta: number }>>());
@@ -638,6 +662,16 @@ export function useNotePages(
     const draftKey = (isCanvasKind(kind) ? CANVAS_DRAFT_PREFIX : DRAFT_PREFIX) + page.id;
     // 最後に書いた下書きの内容。保存の状態だけが変わった通知で、同じ（ホワイトボード・スライドでは最大 2 MB の）内容を書き直さない。
     let writtenDraft: { content: unknown; version: number } | null = null;
+    const queueIdentityEpoch = identityEpochRef.current;
+    const queueIdentityRev = getIdentityRevision();
+    const queueCacheEpoch = cacheToken().epoch;
+    const isSameIdentity = () =>
+      identityEpochRef.current === queueIdentityEpoch
+      && getIdentityRevision() === queueIdentityRev
+      && cacheToken().epoch === queueCacheEpoch;
+    // 前回の保存が通信断で失敗した（サーバーに届いて応答だけ失われたかもしれない）。ホワイトボード・スライドの次の送信では
+    // 本体も付けて送り、サーバーが「同じ内容の再送＝保存済み」と判定できるようにする（題名だけの再送は常に 409 になるため）。
+    let resendCanvasData = false;
     const queue: NoteSaveQueue = new NoteSaveQueue(page, async (content, version): Promise<NotePage> => {
       const started = metaSequence.current;
       const token = cacheToken();
@@ -646,7 +680,7 @@ export function useNotePages(
           // ホワイトボード・スライドは { title, icon, data?, version }。応答は版と一覧の 1 件だけなので、送った本体と合わせてページを作り直す。
           // queue.page.data は最後に保存できた本体（読み込み・保存・最新版の読み込みのたびに替わる）。
           const saved = queue.page.data;
-          const body = canvasSaveBody(content, version, saved);
+          const body = canvasSaveBody(content, version, resendCanvasData ? undefined : saved);
           let data;
           try {
             data = await pageRequest(`/api/pages/${page.id}`, "PATCH", body);
@@ -657,6 +691,7 @@ export function useNotePages(
             if (!(caught instanceof NoteSaveError && caught.status === 409) || "data" in body || content.data === undefined) throw caught;
             data = await pageRequest(`/api/pages/${page.id}`, "PATCH", { ...body, data: content.data });
           }
+          resendCanvasData = false;
           // 送っている間にゴミ箱へ移った（キューを捨てた）ページを、一覧に戻さない。
           if (queues.current.get(page.id) === queue) upsertSummary(data.page, { since: started });
           dispatchBacklinksStale(page.id);
@@ -676,6 +711,7 @@ export function useNotePages(
         if (queues.current.get(page.id) === queue) persistPage(savedPage, token);
         return savedPage;
       } catch (caught) {
+        if (isNetworkSaveError(caught)) resendCanvasData = true;
         if (caught instanceof NoteSaveError && (caught.status === 409 || caught.status === 423) && caught.latest && queues.current.get(page.id) === queue) {
           // 直後に NoteSaveQueue.run の catch が emitChanged で購読者へ知らせるため、ここでは二重通知しない。
           syncQueueMeta(queues.current, caught.latest, { notify: false });
@@ -702,9 +738,33 @@ export function useNotePages(
         }
         setBackupError("");
       } catch { setBackupError(msg("Browser draft backup is unavailable. Keep this tab open until Saved appears.")); }
-    }, draft);
+    }, draft, {
+      canAutoRetry: isSameIdentity,
+      // ノートの 409 には本文まで入っている。ホワイトボード・スライドの 409 は一覧の 1 件だけなので、本体を読み直す。
+      conflictPage: async (error) => {
+        if (!isCanvasKind(kind)) return error.latest;
+        const data = await pageRequest(`/api/pages/${page.id}`);
+        return queues.current.get(page.id) === queue ? data.page as NotePage : undefined;
+      },
+      onUnconfirmedSave: (content, version) => {
+        if (isSameIdentity()) recordUnconfirmedSave(currentIdentityScope(), page.id, version, content);
+      },
+      onClearUnconfirmed: () => {
+        clearUnconfirmedSave(page.id);
+      },
+      matchesUnconfirmedSave: (serverPage, baseVersion) =>
+        isSameIdentity() && matchesUnconfirmedSave(currentIdentityScope(), serverPage, baseVersion),
+    });
     // 閉じる・再読み込みの直前の保存が届いて、古い版の下書きだけが残っていた。サーバーの版で開き、その下書きは片付ける。
     if (queue.draftAlreadySaved) dropSavedDraft(kind, page);
+    // 応答喪失後に続けて入力して閉じた下書きを、確認済みの自分の版（version + 1）へ付け替えた。
+    // 1 秒の自動保存を待たず再び閉じても整合が保てるよう、下書きの基準版もここで更新しておく。
+    if (queue.draftRebased) {
+      try {
+        localStorage.setItem(draftKey, JSON.stringify(queue.draft));
+        writtenDraft = { content: queue.content, version: queue.version };
+      } catch { /* 保存自体は queue.schedule() で続行し、旧版指紋も保存成功まで残る。 */ }
+    }
     touchQueue(page.id, queue);
     queue.schedule();
     return queue;
@@ -1261,6 +1321,7 @@ export function useNotePages(
   // 端末に残したものが別のアカウントのものだった（GET /api/account）・識別子が変わった：まだサーバーで確かめていない一覧と、
   // 残した本文で開いたまま照合していないページ（編集していないもの）を外す。
   useEffect(() => subscribePersistentCacheWipe(() => {
+    invalidateQueueAutoRetry();
     if (listHydratedRef.current && !loaded.current) {
       listHydratedRef.current = false;
       setListHydrated(false);
@@ -1280,11 +1341,14 @@ export function useNotePages(
       }
     }
     diskPages.current.clear();
-  }), []);
+  }), [invalidateQueueAutoRetry]);
+
+  useEffect(() => subscribeNativeCacheScopeChange(invalidateQueueAutoRetry), [invalidateQueueAutoRetry]);
 
   useEffect(() => {
     if (embedded) return;
     return subscribeCrossTabIdentityChange(() => {
+      invalidateQueueAutoRetry();
       // まだワークスペースを使っていない（空き時間先読みだけの）状態なら先読みを捨てて次回新しく読み直す。
       // すでにワークスペースを開いた後・編集キューがある場合は main と同じく何もしない。
       if (workspaceUsed.current || queues.current.size > 0 || displayedId.current !== null || pendingId.current !== null) return;
@@ -1305,7 +1369,7 @@ export function useNotePages(
       pagesRef.current = [];
       writePageList(setPagesState, pageListWrites, []);
     });
-  }, [embedded]);
+  }, [embedded, invalidateQueueAutoRetry]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -1470,6 +1534,7 @@ export function useNotePages(
             localStorage.removeItem(DRAFT_PREFIX + id);
             localStorage.removeItem(CANVAS_DRAFT_PREFIX + id);
           } catch { /* 古い下書きを、復元後の本文に重ねない。 */ }
+          clearUnconfirmedSave(id);
         }
       }
       // 一覧を読む前に作られたページとして覚えていたものからも外す（読んだときに一覧へ戻さない）。
@@ -1724,7 +1789,12 @@ export function useNotePages(
         }
       }
     }
+    function retryOnOnline() {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      for (const queue of queues.current.values()) queue.handleOnline();
+    }
     window.addEventListener("beforeunload", beforeUnload);
+    window.addEventListener("online", retryOnOnline);
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("pagehide", onPageHide);
     window.addEventListener("pageshow", onPageShow);
@@ -1732,6 +1802,7 @@ export function useNotePages(
     return () => {
       if (prefetchTimer.current) { clearTimeout(prefetchTimer.current.timer); prefetchTimer.current = null; }
       window.removeEventListener("beforeunload", beforeUnload);
+      window.removeEventListener("online", retryOnOnline);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("pageshow", onPageShow);
@@ -1838,6 +1909,7 @@ export function useNotePages(
           localStorage.removeItem(DRAFT_PREFIX + removedId);
           localStorage.removeItem(CANVAS_DRAFT_PREFIX + removedId);
         } catch { /* ゴミ箱へ移した後の古い下書きは、復元後の本文に重ねない。 */ }
+        clearUnconfirmedSave(removedId);
       }
       // 保存・DELETE を待っている間に作られた・復元された・名前や並びが変わったページを、古い一覧で上書きしない。
       runTransition(() => writePageList(setPagesState, pageListWrites, (current) => current.filter((page) => !removed.has(page.id))), "list");

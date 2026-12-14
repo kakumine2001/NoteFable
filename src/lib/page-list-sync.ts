@@ -8,7 +8,10 @@ import type { NotePageSummary } from "@/types/notes";
 // - 読み直す時：別タブからの知らせ、タブ・ウィンドウへ戻った・通信が戻った（前回から一定時間たっていれば）、一覧を表示し始めた
 //   （ワークスペース・分割表示を開いた）とき。定期的には読まない（ポーリングしない）。隠れているタブは印だけ付け、戻ったときに 1 回読む。
 // - 回数：同時に 1 本だけ。続けて来た知らせはまとめ、フォーカスのあるタブは 1.5 秒、見えているだけのタブ（横に並べた別ウィンドウ）は
-//   10 秒に 1 回まで。失敗したら 3 秒・10 秒後に 2 回だけ試し直し、その後は次のきっかけを待つ。
+//   10 秒に 1 回まで。失敗したら 3 秒・10 秒後に 2 回だけ試し直し、その後は次のきっかけを待つ。次のきっかけ（試し直しを
+//   待っていない・読んでいないときに来た知らせ・戻った・通信が戻った・表示し始めた）は、また 2 回まで試し直せる。読んでいる間・
+//   試し直しを待っている間に来たきっかけは、その回にまとめる（回数を増やさない）。取り消し・古くなった・識別子が変わった読み込みは
+//   試し直さない。
 
 const CHANNEL_NAME = "notefable:page-list:v1";
 const MESSAGE_TYPE = "page-list-changed";
@@ -139,30 +142,41 @@ export class PageListRevalidator {
 
   // 別タブが一覧を変えた。
   remoteChanged() {
+    this.beginTrigger();
     this.markDirty();
     this.schedule();
   }
 
   // タブ・ウィンドウへ戻った、通信が戻った。
   foreground() {
+    this.beginTrigger();
     if (!this.stale && this.env.now() - this.lastStartedAt >= PAGE_LIST_SYNC_TIMING.foregroundMaxAgeMs) this.markDirty();
     this.schedule();
   }
 
   // 一覧を表示し始めた（ワークスペース・分割表示を開いた）。
   activated() {
+    this.beginTrigger();
     if (!this.stale && this.env.now() - this.lastStartedAt >= PAGE_LIST_SYNC_TIMING.activateMaxAgeMs) this.markDirty();
     this.schedule();
   }
 
   // 呼び出し側が一覧をまるごと読み始めた（初回の読み込みなど）。これより前の知らせは、この読み込みで追いつく。
   readStarted() {
-    this.startedSeq = ++this.seq;
-    this.lastStartedAt = this.env.now();
+    this.beginTrigger();
+    this.markStarted();
   }
 
-  // その読み込みが終わった：読んでいる間に届いた知らせがあれば読み直す。
-  readSettled() {
+  // その読み込みが終わった：読んでいる間に届いた知らせがあれば読み直す。outcome を渡すと、失敗（非 2xx・通信エラー）を
+  // ここの試し直しに乗せる（渡さない呼び出し側は、自分でエラーと再試行を出す）。
+  readSettled(outcome?: PageListRevalidateOutcome) {
+    if (outcome === "failed") {
+      // こちらの読み直しが途中なら、その結果に任せる（読み終わったら古いままの印で追いつく）。
+      if (this.running) this.markDirty();
+      else this.failed();
+      return;
+    }
+    if (outcome === "ok" && !this.running) this.failures = 0;
     this.schedule();
   }
 
@@ -179,6 +193,26 @@ export class PageListRevalidator {
 
   private markDirty() {
     this.dirtySeq = ++this.seq;
+  }
+
+  private markStarted() {
+    this.startedSeq = ++this.seq;
+    this.lastStartedAt = this.env.now();
+  }
+
+  // 新しいきっかけ：読んでいない・試し直しを待っていないなら、試し直しの回数を数え直す（前の回で使い切っていても）。
+  // 読んでいる間・待っている間のきっかけはその回にまとめる。
+  private beginTrigger() {
+    if (!this.running && this.timer === null) this.failures = 0;
+  }
+
+  // 読み込みが失敗した：表示中の一覧はそのまま。古いままの印を付け直し、少し待って試し直す（回数を超えたら次のきっかけを待つ）。
+  private failed() {
+    this.markDirty();
+    const retry = PAGE_LIST_SYNC_TIMING.failureRetryMs[this.failures];
+    if (retry === undefined) return;
+    this.failures += 1;
+    this.schedule(retry);
   }
 
   private canRun() {
@@ -211,7 +245,7 @@ export class PageListRevalidator {
   private async fire() {
     if (!this.attached || !this.stale || this.running || !this.canRun() || !this.env.isVisible()) return;
     this.running = true;
-    this.readStarted();
+    this.markStarted();
     let outcome: PageListRevalidateOutcome;
     try {
       outcome = await this.run();
@@ -220,14 +254,11 @@ export class PageListRevalidator {
     }
     this.running = false;
     if (outcome === "failed") {
-      // 表示中の一覧はそのまま。古いままの印を付け直し、少し待って試し直す（回数を超えたら次のきっかけを待つ）。
-      this.markDirty();
-      const retry = PAGE_LIST_SYNC_TIMING.failureRetryMs[this.failures];
-      this.failures += 1;
-      if (retry !== undefined) this.schedule(retry);
+      this.failed();
       return;
     }
-    this.failures = 0;
+    // 取り消し・古くなった・識別子が変わった（skipped）は試し直さない。回数も数え直さない（続く試し直しは同じ回の残りで）。
+    if (outcome === "ok") this.failures = 0;
     // 読んでいる間に届いた知らせ（読んだ応答より後の変更かもしれない）に追いつく。
     this.schedule();
   }

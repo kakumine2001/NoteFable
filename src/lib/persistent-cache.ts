@@ -260,6 +260,11 @@ function currentScope(): string | null {
   return adoptedScope;
 }
 
+// いま確立している識別子に紐づく永続スコープ ID（未確立・切替後・ストレージ不可なら null）。
+export function currentIdentityScope(): string | null {
+  return currentScope();
+}
+
 function clearShared() {
   writeScope(null);
   adoptedScope = null;
