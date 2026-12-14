@@ -2,6 +2,7 @@ package com.kakumine.notefable.ui
 
 import android.animation.ValueAnimator
 import android.graphics.BitmapFactory
+import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -84,6 +85,8 @@ internal fun PaperReveal(modifier: Modifier) {
 // Reuse the already decoded artwork during the handoff from the placeholder to the fold.
 private var cachedArt = WeakReference<ImageBitmap>(null)
 
+private fun sketchTime(millis: Long) = (millis * 0.00082 % 1000).toFloat()
+
 @Composable
 private fun PaperArtist(modifier: Modifier, fold: Animatable<Float, *>? = null) {
     val assets = LocalContext.current.assets
@@ -97,15 +100,18 @@ private fun PaperArtist(modifier: Modifier, fold: Animatable<Float, *>? = null) 
         }
     }
     val dark = Sm.isDark
-    // Use the same clock for the pending card and the reveal to keep the pencil in place.
-    val time = remember { mutableFloatStateOf(0f) }
-    if (ValueAnimator.areAnimatorsEnabled()) {
+    // Seed each handoff from the frame clock's time base, before the first callback.
+    val animate = ValueAnimator.areAnimatorsEnabled()
+    val time = remember(animate) {
+        mutableFloatStateOf(if (animate) sketchTime(SystemClock.uptimeMillis()) else 0f)
+    }
+    if (animate) {
         LaunchedEffect(Unit) {
             var last = 0L
             while (true) {
                 withFrameMillis { now ->
                     if (now - last >= 30) {
-                        time.floatValue = (now * 0.00082 % 1000).toFloat()
+                        time.floatValue = sketchTime(now)
                         last = now
                     }
                 }

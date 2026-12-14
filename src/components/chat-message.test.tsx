@@ -217,13 +217,21 @@ describe("ChatMessage live replies", () => {
     await show("pic", "/api/attachments/pic/image");
     expect(image().getAttribute("src")).toBe(inline);
     expect(view.container.querySelector(".generated-image-download")?.getAttribute("href")).toBe(inline);
+    expect(view.container.querySelector('.paper-artist[data-turning="true"]')).not.toBeNull();
+    // A legacy response can have a temporary ID. Replacing it mid-turn must not
+    // hide the result behind the drawing a second time.
     await show("other", "/api/attachments/other/image");
     expect(image().getAttribute("src")).toBe("/api/attachments/other/image");
+    expect(view.container.querySelector(".paper-artist")).toBeNull();
+    await act(async () => { image().dispatchEvent(new window.Event("load")); });
+    expect(view.container.querySelector(".paper-artist")).toBeNull();
+    await show("missing", "/api/attachments/missing/image");
+    expect(image().getAttribute("src")).toBe("/api/attachments/missing/image");
     await act(async () => { image().dispatchEvent(new window.Event("error")); });
     const retry = view.container.querySelector<HTMLButtonElement>(".image-load-retry")!;
     expect(retry.textContent).toBe("Retry");
     await act(async () => { retry.click(); });
-    expect(image().getAttribute("src")).toBe("/api/attachments/other/image");
+    expect(image().getAttribute("src")).toBe("/api/attachments/missing/image");
     await view.unmount();
   });
 

@@ -44,6 +44,7 @@ function GeneratedImageCard({ image, onOpen }: {
     setState("loading");
   }
   const loaded = state === "loaded";
+  const inline = source?.dataUrl.startsWith("data:");
   if (state === "error" && image) {
     return (
       <button className="image-load-retry" type="button" onClick={() => { setSource(image); setState("loading"); }}>
@@ -52,7 +53,8 @@ function GeneratedImageCard({ image, onOpen }: {
     );
   }
   return (
-    <ImageGenerationStage busy={!image} ready={loaded}>
+    // A saved attachment replacing a legacy, temporary ID must not restart the page turn.
+    <ImageGenerationStage key={source && !inline ? "history" : "live"} busy={!image} ready={loaded}>
       {source && (
         <div className="generated-image-shell">
           <button
@@ -71,7 +73,7 @@ function GeneratedImageCard({ image, onOpen }: {
               alt={t("Generated image")}
               width={1024}
               height={1024}
-              loading={source.dataUrl.startsWith("data:") ? "eager" : "lazy"}
+              loading={inline ? "eager" : "lazy"}
               className="generated-image"
               data-loaded={loaded}
               onLoad={() => setState("loaded")}

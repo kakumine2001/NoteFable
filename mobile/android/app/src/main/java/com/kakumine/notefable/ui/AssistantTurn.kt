@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -403,7 +404,8 @@ private fun GeneratedImage(
     val source = remember(image.id, attempt) { image }
     var loaded by remember(image.id, attempt) { mutableStateOf(false) }
     var failed by remember(image.id, attempt) { mutableStateOf(false) }
-    val fresh = watchedGeneration && attempt == 0
+    // A history URL replacing a temporary ID from an older server is not a new delivery.
+    val fresh = watchedGeneration && attempt == 0 && source.dataUrl.startsWith("data:")
     if (failed) {
         Box(
             Modifier.fillMaxWidth().height(144.dp).clip(shape).background(Sm.Sidebar)
@@ -416,6 +418,7 @@ private fun GeneratedImage(
         Box(
             Modifier
                 .fillMaxWidth()
+                .heightIn(min = if (!loaded && !fresh) 144.dp else 0.dp)
                 .clip(shape)
                 .background(Sm.pick(Color(0xFFFCFCFC), Sm.Sidebar))
                 .clickable(enabled = loaded, role = Role.Button) { onOpen(source) }
@@ -443,7 +446,7 @@ private fun GeneratedImage(
             )
         }
         if (!loaded) {
-            if (fresh) GeneratingImagePreview() else Spacer(Modifier.fillMaxWidth().height(144.dp))
+            if (fresh) GeneratingImagePreview()
             return@Box
         }
         // 44dp 触控区包裹居中 36dp 圆形，视觉边缘距底与末端均为 12dp。

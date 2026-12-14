@@ -49,7 +49,8 @@ private struct GeneratedImageView: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        let fresh = watchedGeneration && attempt == 0
+        // A history URL replacing a temporary ID from an older server is not a new delivery.
+        let fresh = watchedGeneration && attempt == 0 && source.dataUrl.hasPrefix("data:")
         Group {
             if let shown = loaded ?? RemoteImageLoader.cachedImage(source.dataUrl, app: app) {
                 picture(shown, shape: shape)
