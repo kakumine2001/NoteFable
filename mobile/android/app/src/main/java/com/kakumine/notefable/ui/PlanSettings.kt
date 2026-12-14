@@ -358,15 +358,13 @@ fun UpgradeLimitPrompt(
     val app = context.applicationContext as NoteFableApp
     val billing = app.playBilling
     val activity = LocalActivity.current
-    val system = rememberSystemText()
     val limits = rememberProLimits()
     var offer by remember { mutableStateOf<Pair<PlayProduct, String>?>(null) }
     // Play の商品を読み終えたか。読んでいる間は何も出さない（読めなかったときだけ unavailable を出す）。
     var loaded by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var failure by remember { mutableStateOf<String?>(null) }
-    val failedText = stringResource(R.string.plan_purchase_failed)
-    val pendingText = stringResource(R.string.plan_pending)
+    // 存错误本身，显示时再按当前界面语言取文案：请求回来前后换了语言也不会留着旧语言。
+    var failure by remember { mutableStateOf<SidebarError?>(null) }
 
     LaunchedEffect(Unit) {
         try {
@@ -384,8 +382,8 @@ fun UpgradeLimitPrompt(
             busy = false
             when (event) {
                 PlayPurchaseEvent.Subscribed -> onClose()
-                PlayPurchaseEvent.Pending -> failure = pendingText
-                is PlayPurchaseEvent.Failed -> failure = event.message?.let(system::localize) ?: failedText
+                PlayPurchaseEvent.Pending -> failure = SidebarError(detail = null, fallback = R.string.plan_pending)
+                is PlayPurchaseEvent.Failed -> failure = SidebarError(event.message, R.string.plan_purchase_failed)
                 PlayPurchaseEvent.Cancelled -> Unit
             }
         }
@@ -400,7 +398,7 @@ fun UpgradeLimitPrompt(
             if (activity != null && !busy) {
                 failure = null
                 busy = billing.launch(activity, product, accountId)
-                if (!busy) failure = failedText
+                if (!busy) failure = SidebarError(detail = null, fallback = R.string.plan_purchase_failed)
             }
         },
         onClose = onClose,
@@ -413,7 +411,7 @@ fun UpgradeLimitPrompt(
             ).joinToString("\n")
         } else stringResource(R.string.upgrade_body, "%,d".format(limits.chat), limits.image, product.formattedPrice),
         note = listOfNotNull(
-            failure ?: if (product.trialDays > 0) stringResource(R.string.plan_trial_note, product.trialDays, product.formattedPrice) else null,
+            failure?.let { sidebarErrorText(it) } ?: if (product.trialDays > 0) stringResource(R.string.plan_trial_note, product.trialDays, product.formattedPrice) else null,
             if (storage != null) stringResource(R.string.storage_limit_delete) else null,
         ).joinToString("\n").ifEmpty { null },
         actionLabel = upgradeLabel(busy, product),
