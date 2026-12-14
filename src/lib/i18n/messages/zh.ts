@@ -621,6 +621,7 @@ export const zh: Record<string, string> = {
   "Let the AI read your pages": "让 AI 参考你的页面",
   "Attached pages": "已添加的页面",
   "Ask NoteFable": "问 NoteFable",
+  "Ask about this slide": "问当前页",
   "Remove quote": "移除引用",
   "Drop files to attach": "拖到这里添加文件",
   "Attach": "添加",

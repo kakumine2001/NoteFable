@@ -69,6 +69,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 
 enum class MessageRole { User, Assistant, System }
@@ -402,6 +403,9 @@ class ChatViewModel(
     /** 登录 / 退出后加一：旧身份下还在收尾的回答不再写进缓存。 */
     private var epoch = 0L
 
+    /** 磁盘缓存被清掉（账号不匹配）或换身份时加一：此前读到的磁盘内容不再写回界面。 */
+    private var cacheEpoch = 0L
+
     private var loadJob: Job? = null
     private var sessionsJob: Job? = null
     private var localIds = 0L
@@ -462,6 +466,7 @@ class ChatViewModel(
      * /api/account 说的账号和缓存存的时候不同，磁盘缓存清掉了：还没被服务端确认的（磁盘来的会话列表、聊天历史）不再显示，重新读。
      */
     private fun onCacheWiped() {
+        cacheEpoch++
         if (diskShown.isNotEmpty()) {
             val active = _state.value.activeSessionId
             for (id in diskShown) {
@@ -540,9 +545,17 @@ class ChatViewModel(
     /** 冷启动：服务端的列表回来之前先显示磁盘缓存里的（属于现在这个身份时）。 */
     private fun hydrateSessions(dataCache: PersistentCache) {
         val started = epoch
+        val startedCache = cacheEpoch
+        val cacheToken = dataCache.token()
         viewModelScope.launch {
             val stored = dataCache.read(PersistentCache.Kind.Lists, PersistentCache.SESSIONS_KEY, SESSION_LIST) ?: return@launch
-            if (started != epoch || sessionsFromServer || _state.value.sessions.isNotEmpty()) return@launch
+            if (
+                started != epoch ||
+                startedCache != cacheEpoch ||
+                !dataCache.isCurrent(cacheToken) ||
+                sessionsFromServer ||
+                _state.value.sessions.isNotEmpty()
+            ) return@launch
             _state.update { it.copy(sessions = stored, sessionsLoading = false, sessionsFailed = false) }
         }
     }
@@ -644,6 +657,7 @@ class ChatViewModel(
     /** 登录或退出后身份变了：停掉所有聊天的回答，清掉缓存和列表，按新身份重新加载。 */
     fun onIdentityChanged() {
         epoch++
+        cacheEpoch++
         // 等着放回的提问：文字留着，附件和待发送附件一样不跨登录保留。
         pendingRestores.replaceAll { Restore(it.text, emptyList(), emptyList()) }
         // 被拒的改写：输入栏空着时把那段文字放进输入栏，登录后还在（网页登录前把它预存为草稿）。
@@ -865,6 +879,8 @@ class ChatViewModel(
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             if (!quiet) _state.update { it.copy(messagesLoading = true, messagesFailed = false) }
+            val startedEpoch = epoch
+            val startedCacheEpoch = cacheEpoch
             val cacheToken = dataCache?.token()
             val adopted = if (adoptPrefetch) prefetchJobs[sessionId]?.takeIf { it.epoch == epoch } else null
             val network = async {
@@ -879,28 +895,62 @@ class ChatViewModel(
                     runCatching { backend.messages(sessionId) }
                 }
             }
-            // 内存里没有：服务端的回来之前先显示磁盘缓存里的（回来后照常换成服务端的版本）。
+            val disk = if (!quiet && dataCache != null && sessionId !in cache) {
+                async { dataCache.read(PersistentCache.Kind.Messages, sessionId, MESSAGE_LIST) }
+            } else {
+                null
+            }
+
+            fun canApplyDisk(): Boolean =
+                startedEpoch == epoch &&
+                    startedCacheEpoch == cacheEpoch &&
+                    cacheToken != null &&
+                    dataCache.isCurrent(cacheToken) &&
+                    _state.value.activeSessionId == sessionId &&
+                    sessionId !in streams &&
+                    sessionId !in cache
+
+            fun showDisk(stored: List<MessageDto>) {
+                setCached(sessionId, stored.map(::toUiMessage))
+                serverMessages[sessionId] = stored
+                diskShown += sessionId
+            }
+
+            // 内存里没有：服务端的回来之前先显示磁盘缓存里的；网络更快成功时直接用服务端结果，
+            // 网络先因断网等可恢复错误失败时仍等磁盘缓存读完再决定是否恢复显示。
             var fromDisk = false
-            if (!quiet && dataCache != null && sessionId !in cache) {
-                val stored = dataCache.read(PersistentCache.Kind.Messages, sessionId, MESSAGE_LIST)
-                ensureActive()
-                if (
-                    stored != null && !network.isCompleted && _state.value.activeSessionId == sessionId &&
-                    sessionId !in streams && sessionId !in cache
-                ) {
-                    setCached(sessionId, stored.map(::toUiMessage))
-                    serverMessages[sessionId] = stored
-                    diskShown += sessionId
-                    fromDisk = true
-                    _state.update { if (it.activeSessionId == sessionId) it.copy(messagesLoading = false) else it }
+            var diskStored: List<MessageDto>? = null
+            var diskDone = disk == null
+            val result: Result<List<MessageDto>> = if (disk == null) {
+                network.await()
+            } else {
+                val networkFirst = select<Result<List<MessageDto>>?> {
+                    network.onAwait { it }
+                    disk.onAwait { stored ->
+                        diskStored = stored
+                        diskDone = true
+                        null
+                    }
+                }
+                if (networkFirst != null) {
+                    networkFirst
+                } else {
+                    ensureActive()
+                    val stored = diskStored
+                    if (stored != null && !network.isCompleted && canApplyDisk()) {
+                        showDisk(stored)
+                        fromDisk = true
+                        _state.update { if (it.activeSessionId == sessionId) it.copy(messagesLoading = false) else it }
+                    }
+                    network.await()
                 }
             }
-            val result = network.await()
             // 在途请求被取消（切换会话、开始发送）后不能再写回界面。
             ensureActive()
             val current = _state.value.activeSessionId == sessionId && sessionId !in streams
             result
                 .onSuccess { list ->
+                    disk?.cancel()
                     if (current) {
                         applyLoaded(sessionId, list, cacheToken)
                     } else if (cacheToken != null && sessionId !in streams) {
@@ -909,22 +959,65 @@ class ChatViewModel(
                     _state.update { if (it.activeSessionId == sessionId) it.copy(messagesLoading = false, messagesFailed = false) else it }
                 }
                 .onFailure { error ->
-                    if (error is ApiException && error.status == 404) {
+                    val status = (error as? ApiException)?.status
+                    val missing = status == 404
+                    val unauthorized = status == 401 || status == 403
+                    if (missing || unauthorized) {
+                        disk?.cancel()
                         serverMessages.remove(sessionId)
                         diskShown.remove(sessionId)
                         dataCache?.evict(PersistentCache.Kind.Messages, sessionId)
                     }
                     when {
-                        !current -> _state.update { it.copy(messagesLoading = false) }
+                        !current -> {
+                            disk?.cancel()
+                            _state.update { it.copy(messagesLoading = false) }
+                        }
                         // 会话已不存在（别处删了）：和网页一样解除绑定，当作新聊天用，并提示读取失败。
-                        error is ApiException && error.status == 404 -> {
+                        missing -> {
                             cache.remove(sessionId)
                             show(null)
                             _state.update { it.copy(notice = ComposerNotice.LoadFailed) }
                         }
+                        // 登录失效或无权访问：清掉本地缓存，不保留或还原磁盘内容。
+                        unauthorized -> {
+                            cache.remove(sessionId)
+                            _state.update {
+                                if (it.activeSessionId == sessionId) {
+                                    it.copy(messages = emptyList(), messagesLoading = false, messagesFailed = true, notice = null)
+                                } else {
+                                    it
+                                }
+                            }
+                        }
                         // 已显示缓存（内存或磁盘里的）：保留它，只在输入栏上方提示（网页 setSendError）。
-                        quiet || fromDisk -> _state.update { it.copy(messagesLoading = false, notice = ComposerNotice.LoadFailed) }
-                        else -> _state.update { it.copy(messagesLoading = false, messagesFailed = true) }
+                        quiet || fromDisk -> {
+                            disk?.cancel()
+                            _state.update { it.copy(messagesLoading = false, notice = ComposerNotice.LoadFailed) }
+                        }
+                        else -> {
+                            // 网络比磁盘先失败：等磁盘缓存读完，属于当前身份且未失效时恢复显示。
+                            val stored = if (diskDone) diskStored else disk?.await()
+                            ensureActive()
+                            if (stored != null && canApplyDisk()) {
+                                showDisk(stored)
+                                _state.update {
+                                    if (it.activeSessionId == sessionId) {
+                                        it.copy(messagesLoading = false, messagesFailed = false, notice = ComposerNotice.LoadFailed)
+                                    } else {
+                                        it
+                                    }
+                                }
+                            } else {
+                                _state.update {
+                                    if (it.activeSessionId == sessionId) {
+                                        it.copy(messagesLoading = false, messagesFailed = true)
+                                    } else {
+                                        it
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
         }
@@ -2077,15 +2170,53 @@ class ChatViewModel(
 }
 
 /**
- * 回答失败时显示在"Request failed: …"后面的原因。连不上服务器（断网、域名解析失败、连接被拒或超时、TLS 握手失败）时
- * OkHttp 的原句是英文的技术信息（还带着主机地址），换成网页字典里的 [CONNECTION_FAILED]，界面按语言显示译文；
- * 服务端返回的错误（[ApiException]）和其它异常保持原句，和网页一样。
+ * 回答失败时显示在"Request failed: …"后面的原因。连不上服务器或流中途断开（断网、域名解析失败、连接被拒/重置/超时、
+ * TLS 握手失败、意外断流 EOF / ProtocolException / HTTP2 断连等）时，OkHttp 的原句是英文技术信息（常带着主机地址或 URL），
+ * 统一换成网页字典里的 [CONNECTION_FAILED]，界面按语言显示译文；
+ * 服务端返回的业务错误（[ApiException]）和其它有意义的异常保持原句，和网页一样。
  */
-internal fun chatFailureDetail(error: Throwable): String = when (error) {
-    is ApiException -> error.message ?: error.javaClass.simpleName
-    is java.net.UnknownHostException, is java.net.SocketException,
-    is java.net.SocketTimeoutException, is javax.net.ssl.SSLException -> CONNECTION_FAILED
+internal fun chatFailureDetail(error: Throwable): String = when {
+    error is ApiException -> error.message ?: error.javaClass.simpleName
+    isConnectionFailure(error) -> CONNECTION_FAILED
     else -> error.message ?: error.javaClass.simpleName
+}
+
+private fun isConnectionFailure(error: Throwable): Boolean {
+    var current: Throwable? = error
+    var depth = 0
+    while (current != null && depth < 8) {
+        if (current is ApiException) return false
+        when (current) {
+            is java.net.UnknownHostException,
+            is java.net.SocketException,
+            is java.io.InterruptedIOException,
+            is javax.net.ssl.SSLException,
+            is java.io.EOFException,
+            is java.net.ProtocolException -> return true
+        }
+        if (current is java.io.IOException) {
+            if (current.javaClass.name.startsWith("okhttp3.")) return true
+            val message = current.message?.trim()
+            if (message.isNullOrEmpty() || isTransportDisconnectMessage(message)) return true
+        }
+        current = current.cause
+        depth++
+    }
+    return false
+}
+
+private fun isTransportDisconnectMessage(message: String): Boolean {
+    val lower = message.lowercase()
+    return lower.contains("unexpected end of stream") ||
+        lower.contains("http://") ||
+        lower.contains("https://") ||
+        lower.contains("failed to connect") ||
+        lower.contains("connection reset") ||
+        lower.contains("broken pipe") ||
+        lower.contains("stream was reset") ||
+        lower.contains("software caused connection abort") ||
+        lower.contains("network is unreachable") ||
+        lower.contains("host unreachable")
 }
 
 /** 网页字典里的 "Check your connection and try again."（界面用 R.string.check_connection 显示译文）。 */

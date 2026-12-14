@@ -205,6 +205,20 @@ class ExportFileAssemblerTest {
     }
 
     @Test
+    fun `file names lose every bidi control but keep other invisible characters`() {
+        val png = "image/png"
+        // 和 iOS sanitizedName 同一组：ALM、LRM、RLM、LRE…RLO、LRI…PDI。
+        val bidi = listOf('\u061C', '\u200E', '\u200F', '\u202A', '\u202B', '\u202C', '\u202D', '\u202E', '\u2066', '\u2067', '\u2068', '\u2069')
+        for (control in bidi) {
+            assertEquals("U+%04X".format(control.code), "ab.png", ExportFileAssembler.fileName("a${control}b.png", png))
+        }
+        assertEquals("reportgnp.apk.png", ExportFileAssembler.fileName("report\u202Egnp.apk", png))
+        // 零宽连接符（表情序列要用）等不改方向的字符照旧保留。
+        assertEquals("a\u200Db.png", ExportFileAssembler.fileName("a\u200Db.png", png))
+        assertEquals("a\u200Bb.png", ExportFileAssembler.fileName("a\u200Bb.png", png))
+    }
+
+    @Test
     fun `the extension always follows the type`() {
         val png = "image/png"
         // 别的扩展名是名字的一部分，后面补上类型的扩展名。

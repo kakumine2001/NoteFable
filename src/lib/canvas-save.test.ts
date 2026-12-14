@@ -26,6 +26,9 @@ describe("canvas save body", () => {
     expect(saved).toMatchObject({ title: "Renamed", version: 4, data: edited, blocks: [], cover: null });
     // Title-only save keeps the previous body.
     expect(canvasSavedPage(page, { version: 4, page: summary }, { data: deck }, deck).data).toBe(deck);
+    // A title the server only trimmed stays as typed (a space typed before the autosave is not removed).
+    expect(canvasSavedPage(page, { version: 4, page: summary }, { data: deck, title: "Renamed " }, deck).title).toBe("Renamed ");
+    expect(canvasSavedPage(page, { version: 4, page: summary }, { data: deck, title: "Other" }, deck).title).toBe("Renamed");
   });
 });
 
