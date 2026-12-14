@@ -20,6 +20,7 @@ import { prisma } from "@/lib/prisma";
 import { newChatImagePath } from "@/lib/storage";
 import { assertStorageRoom, discardStoredFiles, storageLimitResponse, storeFile } from "@/lib/stored-files";
 import { StorageLimitError } from "@/lib/usage-plans";
+import { chooseImageModel } from "@/lib/image-routing";
 import { buildImageContext } from "@/lib/image-context";
 import { loadChatUploads, parseUploadReferences } from "@/lib/chat-uploads";
 import { sanitizeErrorMessage } from "@/lib/upstream-errors";
@@ -340,7 +341,7 @@ async function generateImage(request: Request) {
     }) : [];
     const context = await buildImageContext(prompt, history, imageInputs);
 
-    // OpenAI 側から完成済みレスポンスを受け、image_generation_call の result を保存する。
+    const imageModel = await chooseImageModel(prompt, context.images.length);
     let imageBase64: string | undefined;
     const size = normalizeSize(body.size);
     const quality = normalizeQuality(body.quality);
@@ -349,29 +350,29 @@ async function generateImage(request: Request) {
     for (let attempt = 1; attempt <= IMAGE_GENERATION_ATTEMPTS; attempt += 1) {
       try {
         if (context.images.length) {
-          const upstream = await createImageApiEdit(context.prompt, size, quality, context.images);
+          const upstream = await createImageApiEdit(context.prompt, size, quality, context.images, { model: imageModel });
 
           imageBase64 = findGeneratedImage(upstream);
           if (imageBase64) break;
 
-          console.warn("OpenAI image edit API returned no image", {
+          console.warn("Upstream image edit API returned no image", {
             attempt,
             upstream: summarizeImageApiResponse(upstream),
           });
         } else {
-          const upstream = await createImageApiGeneration(context.prompt, size, quality);
+          const upstream = await createImageApiGeneration(context.prompt, size, quality, { model: imageModel });
 
           imageBase64 = findGeneratedImage(upstream);
           if (imageBase64) break;
 
-          console.warn("OpenAI image API returned no image", {
+          console.warn("Upstream image API returned no image", {
             attempt,
             upstream: summarizeImageApiResponse(upstream),
           });
         }
       } catch (error) {
         lastGenerationError = error;
-        console.warn("OpenAI image API attempt failed", {
+        console.warn("Upstream image API attempt failed", {
           attempt,
           hasReferenceImages: context.images.length > 0,
           error: getErrorMessage(error),
@@ -386,7 +387,7 @@ async function generateImage(request: Request) {
         throw lastGenerationError;
       }
 
-      throw new Error(msg("OpenAI did not return image data."));
+      throw new Error(msg("Failed to generate image."));
     }
     // 保存処理には base64 ではなく Buffer が必要なので変換する。
     const imageBuffer = Buffer.from(imageBase64, "base64");

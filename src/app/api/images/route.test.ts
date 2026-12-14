@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  geminiKey: undefined as string | undefined,
   transactions: [] as string[][],
   escaped: [] as string[],
   findSession: vi.fn(), history: vi.fn(), createMessage: vi.fn(), read: vi.fn(), write: vi.fn(), fetch: vi.fn(), consumeUsage: vi.fn(), refundUsage: vi.fn(), room: vi.fn(), discard: vi.fn(),
@@ -18,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "owner" }) }));
 vi.mock("@/lib/usage-limits", async (importOriginal) => ({ ...await importOriginal<object>(), consumeUsage: mocks.consumeUsage, refundUsage: mocks.refundUsage, clientNetworkKey: () => null }));
-vi.mock("@/lib/env", () => ({ optionalEnv: () => undefined, requireEnv: () => "test-key" }));
+vi.mock("@/lib/env", () => ({ optionalEnv: (key: string) => key === "GEMINI_API_KEY" ? mocks.geminiKey : undefined, requireEnv: () => "test-key" }));
 vi.mock("@/lib/chat-uploads", async (importOriginal) => ({ ...await importOriginal<object>(), loadChatUploads: mocks.loadUploads }));
 vi.mock("@/lib/storage", () => ({ readStoredImage: mocks.read, newChatImagePath: () => "images/new.png" }));
 vi.mock("@/lib/stored-files", async (importOriginal) => ({
@@ -57,7 +58,7 @@ beforeEach(() => {
   mocks.transactions.length = 0;
   mocks.escaped.length = 0;
 });
-afterEach(() => { expect(mocks.escaped).toEqual([]); });
+afterEach(() => { mocks.geminiKey = undefined; expect(mocks.escaped).toEqual([]); });
 
 import { POST } from "./route";
 
@@ -116,6 +117,7 @@ describe("image generation conversation wiring", () => {
   });
 
   it("returns the image limit before calling the provider", async () => {
+    mocks.geminiKey = "test-key";
     mocks.consumeUsage.mockResolvedValueOnce({ ok: false, tier: "guest", message: "limit" });
     const response = await POST(request());
     expect(response.status).toBe(429);
@@ -132,6 +134,73 @@ describe("image generation conversation wiring", () => {
     if (failure === "database") mocks.createMessage.mockRejectedValueOnce(new Error("database failed"));
     expect((await POST(request())).status).toBe(500);
     expect(mocks.refundUsage).toHaveBeenCalledExactlyOnceWith({ buckets: [{ key: "user:owner", kind: "image", day: "2026-01-01" }] });
+  });
+
+  it("chooses once on the current request, sends history only to the generator and retries the same model", async () => {
+    mocks.geminiKey = "test-key";
+    mocks.fetch.mockResolvedValueOnce(Response.json({ answers: { generator: { type: "choice", choice: "sunburst" } } }))
+      .mockResolvedValueOnce(new Response("unavailable", { status: 503 }));
+    const response = await POST(request("owned"));
+    expect(response.status).toBe(200);
+    const [decision, ...attempts] = mocks.fetch.mock.calls;
+    expect(decision[0]).toMatch(/\/decisions$/);
+    expect(JSON.parse(JSON.parse(decision[1].body).input)).toEqual({ prompt: "これを画像にして", referenceCount: 0 });
+    expect(attempts).toHaveLength(2);
+    for (const [url, init] of attempts) {
+      expect(url).toMatch(/\/images\/generations$/);
+      expect(JSON.parse(init.body)).toMatchObject({ model: "gpt-image-2.6-sunburst", prompt: expect.stringContaining("富士山と桜") });
+    }
+    expect(mocks.consumeUsage).toHaveBeenCalledTimes(1);
+    expect(mocks.refundUsage).not.toHaveBeenCalled();
+  });
+
+  it("returns a Nano Banana result through the same attachment and PNG delivery path", async () => {
+    mocks.geminiKey = "test-key";
+    mocks.fetch.mockResolvedValueOnce(Response.json({ answers: { generator: { type: "choice", choice: "nano_banana" } } }))
+      .mockResolvedValueOnce(Response.json({
+        status: "completed",
+        steps: [{ type: "model_output", content: [{ type: "image", data: generatedPng }] }],
+      }));
+    const response = await POST(request());
+    expect(response.status).toBe(200);
+    expect((await response.json()).image.dataUrl).toBe("data:image/png;base64," + generatedPng);
+    expect(mocks.fetch).toHaveBeenCalledTimes(2);
+    expect(mocks.fetch.mock.calls[1][0]).toMatch(/\/interactions$/);
+    expect(mocks.write).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries an interrupted Nano Banana download without choosing or charging again", async () => {
+    mocks.geminiKey = "test-key";
+    const interrupted = new ReadableStream({
+      start(controller) { controller.error(new TypeError("connection reset")); },
+    });
+    mocks.fetch.mockResolvedValueOnce(Response.json({ answers: { generator: { type: "choice", choice: "nano_banana" } } }))
+      .mockResolvedValueOnce(new Response(interrupted))
+      .mockResolvedValueOnce(Response.json({
+        status: "completed",
+        steps: [{ type: "model_output", content: [{ type: "image", data: generatedPng }] }],
+      }));
+    const response = await POST(request());
+    expect(response.status).toBe(200);
+    expect(mocks.fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+      "/v1beta/decisions", "/v1beta/interactions", "/v1beta/interactions",
+    ]);
+    expect(mocks.consumeUsage).toHaveBeenCalledTimes(1);
+    expect(mocks.refundUsage).not.toHaveBeenCalled();
+    expect(mocks.write).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not switch providers on a rejected image and refunds once", async () => {
+    mocks.geminiKey = "test-key";
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.fetch.mockResolvedValueOnce(Response.json({ answers: { generator: { type: "choice", choice: "nano_banana" } } }))
+      .mockResolvedValueOnce(new Response("private provider detail", { status: 400 }));
+    const response = await POST(request());
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain("private provider detail");
+    expect(mocks.fetch).toHaveBeenCalledTimes(2);
+    expect(mocks.write).not.toHaveBeenCalled();
+    expect(mocks.refundUsage).toHaveBeenCalledTimes(1);
   });
 
   it("loads only the owned conversation and sends context upstream while saving only the user's input", async () => {
