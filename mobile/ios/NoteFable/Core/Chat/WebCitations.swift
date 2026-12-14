@@ -58,7 +58,7 @@ struct WebCitationsResult: Equatable, Sendable {
 }
 
 enum WebCitations {
-    static let faviconBasePrefix = "https://www.google.com/s2/favicons?sz=64&domain="
+    static let faviconBasePrefix = "https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&size=64&url=https://"
 
     /// RFC 2606 / RFC 6761 / RFC 6762 / ICANN 保留或本地专用顶级域，不向外发 favicon 请求。
     private static let nonPublicTLDs: Set<String> = [

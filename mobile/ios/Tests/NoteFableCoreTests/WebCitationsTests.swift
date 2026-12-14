@@ -3,6 +3,11 @@ import XCTest
 @testable import NoteFableCore
 
 final class WebCitationsTests: XCTestCase {
+    func testSourceIconMatchesWebWithoutArticlePathOrQuery() {
+        let result = WebCitations.parse("Answer\n\nSources:\n- [YOUTRUST](<https://youtrust.jp/articles/1?q=test#post>)")
+        XCTAssertEqual(result.citations.first?.faviconURL, "https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&size=64&url=https://youtrust.jp")
+    }
+
     // MARK: - 精确末尾解析
 
     func testParsesExactFormatWebCitationsTrailingBlock() {
@@ -22,7 +27,7 @@ final class WebCitationsTests: XCTestCase {
         XCTAssertEqual(result.citations[0].title, "Docs Guide")
         XCTAssertEqual(result.citations[0].url, "https://example.com/a?x=%3C1%3E")
         XCTAssertEqual(result.citations[0].displayHost, "example.com")
-        XCTAssertEqual(result.citations[0].faviconURL, "https://www.google.com/s2/favicons?sz=64&domain=example.com")
+        XCTAssertEqual(result.citations[0].faviconURL, WebCitations.faviconBasePrefix + "example.com")
         XCTAssertEqual(result.citations[0].fallbackMonogram, "E")
 
         XCTAssertEqual(result.citations[1].title, "Swift (programming language)")
@@ -32,7 +37,7 @@ final class WebCitationsTests: XCTestCase {
         XCTAssertEqual(result.citations[2].title, "Second")
         XCTAssertEqual(result.citations[2].url, "http://www.example.org/b")
         XCTAssertEqual(result.citations[2].displayHost, "example.org")
-        XCTAssertEqual(result.citations[2].faviconURL, "https://www.google.com/s2/favicons?sz=64&domain=example.org")
+        XCTAssertEqual(result.citations[2].faviconURL, WebCitations.faviconBasePrefix + "example.org")
     }
 
     func testParsesCRLFAndKeepsEarlierSourcesMentionInBody() {
@@ -161,12 +166,12 @@ final class WebCitationsTests: XCTestCase {
         XCTAssertEqual(result.citations[0].title, "qiita.com")
         XCTAssertEqual(result.citations[0].displayHost, "qiita.com")
         XCTAssertEqual(result.citations[0].siteKey, "qiita.com")
-        XCTAssertEqual(result.citations[0].faviconURL, "https://www.google.com/s2/favicons?sz=64&domain=qiita.com")
+        XCTAssertEqual(result.citations[0].faviconURL, WebCitations.faviconBasePrefix + "qiita.com")
         XCTAssertEqual(result.citations[0].fallbackMonogram, "Q")
 
         // 2. 带 www. 的域名标题自动归一化
         XCTAssertEqual(result.citations[1].displayHost, "swift.org")
-        XCTAssertEqual(result.citations[1].faviconURL, "https://www.google.com/s2/favicons?sz=64&domain=swift.org")
+        XCTAssertEqual(result.citations[1].faviconURL, WebCitations.faviconBasePrefix + "swift.org")
 
         // 3. 标题不是域名的 Google 重定向：绝不向 Google favicon 请求代理主机，兜底为地球图标
         XCTAssertEqual(result.citations[2].displayHost, "vertexaisearch.cloud.google.com")
@@ -176,7 +181,7 @@ final class WebCitationsTests: XCTestCase {
 
         // 4. google.com/url?q=... 从目标参数提取站点
         XCTAssertEqual(result.citations[3].displayHost, "codezine.jp")
-        XCTAssertEqual(result.citations[3].faviconURL, "https://www.google.com/s2/favicons?sz=64&domain=codezine.jp")
+        XCTAssertEqual(result.citations[3].faviconURL, WebCitations.faviconBasePrefix + "codezine.jp")
 
         // 3 个不重复站点圆标
         let icons = WebCitations.distinctSiteSources(result.citations, limit: 3)
@@ -306,7 +311,7 @@ final class WebCitationsTests: XCTestCase {
         XCTAssertFalse(parsed.body.contains("Sources:"))
         XCTAssertEqual(parsed.citations.count, 6)
         XCTAssertEqual(parsed.citations[1].displayHost, "swift.org")
-        XCTAssertEqual(parsed.citations[1].faviconURL, "https://www.google.com/s2/favicons?sz=64&domain=swift.org")
+        XCTAssertEqual(parsed.citations[1].faviconURL, WebCitations.faviconBasePrefix + "swift.org")
         XCTAssertEqual(
             WebCitations.distinctSiteSources(parsed.citations, limit: 3).map(\.siteKey),
             ["developer.apple.com", "swift.org", "qiita.com"]

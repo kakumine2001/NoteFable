@@ -37,6 +37,7 @@ import coil3.fetch.ImageFetchResult
 import coil3.request.Options
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.kakumine.notefable.R
+import com.kakumine.notefable.data.ChatCitations
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -80,13 +81,13 @@ class CitationSourcesRoborazziTest {
         - [ローカル検証メモ](<http://192.168.1.10/notes>)
     """.trimIndent()
 
-    /** 実ネットワークへ一切出ずに、実ファビコン・頭文字フォールバック・地球フォールバックをすべて再現するテスト用ローダー。 */
+    /** 実ネットワークへ一切出ずに、テスト用アイコン・頭文字フォールバック・地球フォールバックをすべて再現するテスト用ローダー。 */
     private fun testFaviconLoader(): ImageLoader {
         val app = RuntimeEnvironment.getApplication()
         val badges = mapOf(
-            "https://www.google.com/s2/favicons?sz=64&domain=qiita.com" to (0xFF55C500.toInt() to "Q"),
-            "https://www.google.com/s2/favicons?sz=64&domain=codezine.jp" to (0xFF1D4ED8.toInt() to "C"),
-            "https://www.google.com/s2/favicons?sz=64&domain=note.com" to (0xFF18181B.toInt() to "n"),
+            ChatCitations.faviconUrl("qiita.com") to (0xFF55C500.toInt() to "Q"),
+            ChatCitations.faviconUrl("codezine.jp") to (0xFF1D4ED8.toInt() to "C"),
+            ChatCitations.faviconUrl("note.com") to (0xFF18181B.toInt() to "n"),
         )
         return ImageLoader.Builder(app)
             .components {
