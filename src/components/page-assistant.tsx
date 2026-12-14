@@ -176,9 +176,14 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
     onOpen?.();
   };
   const close = useCallback(() => {
+    // PC で、パネルの中（入力欄・閉じるボタンなど）にフォーカスがあるまま閉じたら（Esc・閉じるボタン）、丸いボタンへ戻す。
+    // そのままだとフォーカスが行き場を失ってページの先頭（body）に落ち、キーボードで使う人が迷子になる。
+    // スマホではフォーカスを動かさない（開くときと同じ。読み上げや画面キーボードの位置を奪わない）。
+    const active = document.activeElement;
+    if (!phone && active instanceof HTMLElement && active.closest(".note-ai-panel")) fabElement?.focus({ preventScroll: true });
     setOpen(false);
     setRevealed(false);
-  }, []);
+  }, [phone, fabElement]);
   const markRevealed = useCallback(() => setRevealed(true), []);
   // 「Ask AI」で範囲が渡されたら（openSignal が増えたら）、パネルを開く（入力欄へのフォーカスと履歴一覧を閉じるのは本体）。
   // 分割表示で隠れている間の合図は開かずに読み捨てる。

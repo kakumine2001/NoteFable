@@ -18,18 +18,12 @@ Next.js 16 App Router, React 19, Tailwind v4, Prisma 7, Neon PostgreSQL, Vercel,
 
 ## Branches and Parallel Agents
 
-- One task, one branch, one worktree. Start with `npm run git:cleanup` and `git worktree list`, check `origin/main` and open branches so you don't duplicate shipped/in-flight work, then branch from `origin/main` in its own worktree named after the task. Never mix two features on one branch or commit/stash/revert another agent's uncommitted changes.
-- One writing agent per worktree; a second agent reviews read-only.
-- Commit on the task branch as soon as a unit passes checks; keep branches short-lived.
+- Fetch and check `origin/main`, worktrees and open branches for duplicate work. Create a new branch from `origin/main` per task. For a small solo task, use the primary checkout if clean, on `main` and exclusively yours. Otherwise create a separate worktree. Read-only agents can share.
+- One writer per worktree. Never commit, stash or revert another agent's work. Commit as soon as local checks pass.
 - Merge only with a merge commit (`gh pr merge --merge`, no squash or rebase). Include `Closes #<n>` / `Fixes #<n>` in the PR body when completing an issue (`Part of #<n>` for partial PRs) and confirm completed issues closed after merge.
-- After merging, clean up locally in the same turn from the main checkout with `npm run git:cleanup` (resolve anything skipped; never reuse a merged branch).
-
-## Agent Roles
-
-- When Codex (GPT-6.3 Astra) leads, Astra investigates, plans, sets acceptance criteria and delegates implementation to Antigravity via `agy -p "<task, scope, criteria and checks>"` in the assigned worktree. Independent tasks may run in parallel with separate branches and worktrees.
-- Antigravity implements, runs the applicable checks, self-reviews when required and commits locally. Return the diff summary and check results to Astra. The lead handles the PR, merge and final report.
-- Astra personally inspects the actual diff and verifies behavior against the criteria with targeted checks or hands-on tests. A worker's report alone is insufficient. Send findings back to Antigravity and verify the fixes before delivery.
-- If Antigravity is unavailable or repeatedly fails to resolve a problem, Astra may take over once the worker stops. Preserve existing work and apply the writer-based review rules below. If Antigravity leads, it implements directly and Codex cross-reviews where required.
+- After merging, return the primary checkout to `main` if you switched it, then run `npm run git:cleanup` there in the same turn. Resolve skips for your task and never reuse merged branches.
+- Codex (GPT-6.3 Astra), including in T3 Code, handles simple tasks directly. As lead, it plans, verifies the requested outcome and owns delivery. Prefer Antigravity (Gemini 4 Neon) for delegation to conserve Codex tokens.
+- Run independent work in parallel across multiple GPT or Antigravity subagents or both as capacity allows. Serialize dependent edits and stop the previous writer before taking over.
 
 ## System Invariants
 
@@ -43,28 +37,23 @@ Read the listed doc in `docs/architecture/` before editing any of these areas; k
 
 ## Review and Validation
 
-Match the effort to the change; run the full suite and review once per task at the end, not after every edit.
-
-| Change | Checks | Review effort |
+| Change | Local checks | Independent review |
 | --- | --- | --- |
-| Docs and comments only | none | none: commit, PR, merge |
-| Dictionary text only | `npm run typecheck` | none: commit, PR, merge |
-| Other code | `npx vitest run <file>` while iterating; `npm test`, `npm run eval:scripted`, `npm run typecheck`, `npm run lint` once at the end | `high` |
-| Auth, database/migrations, storage, API routes, usage limits, model routing | the same, plus `npx prisma validate` for schema changes | `xhigh` |
+| Docs and comments only | None | None |
+| Dictionary text only | `npm run typecheck` | None |
+| Ordinary code | Targeted tests or a focused behavior check. Leave the full suite to CI. | `medium` |
+| Auth, database/migrations, storage, API routes, usage limits, model routing | Once at the end: `npm test`, `npm run eval:scripted`, `npm run typecheck`, `npm run lint`. Add `npx prisma validate` for schema changes. | `xhigh` |
 
-Every task that needs review follows the same 4 steps:
-
-1. **Self-review**: after checks pass, review your uncommitted diff (Codex: `codex review -c review_model='"gpt-6.3-astra"' --uncommitted`; Antigravity: review diff against requirements and these rules). Verify findings, fix valid ones, rerun checks, commit.
-2. **PR**: bring `origin/main` in, push the branch, and open a PR (linking issues per `Branches and Parallel Agents`).
-3. **Cross-review**: a different agent reviews the PR read-only with fresh context (only requirements, PR diff, and these rules):
-   - Codex writes → `agy -p "<review prompt>" --model gemini-4-neon-<effort> --dangerously-skip-permissions` (prompt states read-only and base `origin/main`; split large diffs by area).
+1. **PR**: after local checks, integrate any updates from `origin/main`, push and open the PR. Skip separate self-review. For docs and comments only, skip preview waits and merge once required checks allow.
+2. **Review**: when required, run one independent read-only review alongside CI, using fresh context (requirements, PR diff and these rules). The lead checks acceptance criteria using test results or hands-on verification without repeating the review.
+   - Codex (including GPT subagents) writes → `agy -p "<review prompt>" --model gemini-4-neon-<effort> --dangerously-skip-permissions` (prompt states read-only and base `origin/main`; split large diffs by area).
    - Antigravity writes → `codex review -c review_model='"gpt-6.3-astra"' -c model_reasoning_effort='"<effort>"' --base origin/main`.
-   - After an Astra takeover, use a fresh Antigravity reviewer if available, otherwise a separate fresh Codex review session using the command above. Never count self-review as cross-review.
-   - Confirm `git status` stays clean; verify findings, fix valid ones, push. Re-review only if a fix changed behavior beyond what the finding asked for.
-4. **Merge**: once checks pass and cross-review has no open valid findings, merge and clean up per `Branches and Parallel Agents`. For **UI changes**, stop before merging: actually test the changed UI and interactions in a browser at desktop and mobile viewports (skip adding committed Playwright/E2E suites unless asked, but always inspect real screenshots and touch/gesture behavior yourself), send the owner the PR's Vercel Preview URL, Android screenshots (emulator is fine), and CI iOS screenshots (download the PNGs from the PR run and show them in chat: use `ios-screenshots-quick` or `## iOS Screenshots` in the PR body for focused UI changes, or `ios-screenshots` for large UI/navigation/material overhauls; skip screenshots only for non-UI iOS changes; if a platform can't be shown, say why), and merge only after owner approval. Before sending screenshots, look at every one yourself; if there is a clear problem (cut-off, overflowing or overlapping text, broken layout), fix it, retake and recheck until none is left, then deliver.
+   - For mixed authorship or an unavailable counterpart, use one fresh GPT or Antigravity session independent of all writers.
+   - Confirm the review left the worktree clean. Verify findings, fix valid issues and rerun affected checks. Re-review only if fixes expand scope or change behavior beyond the finding.
+3. **Merge code** when applicable CI passes on the latest commit and valid findings are resolved. For **UI changes**, stop before merging: actually test the changed UI and interactions in a browser at desktop and mobile viewports (skip adding committed Playwright/E2E suites unless asked, but always inspect real screenshots and touch/gesture behavior yourself), send the owner the PR's Vercel Preview URL, Android screenshots (emulator is fine), and CI iOS screenshots (download the PNGs from the PR run and show them in chat: use `ios-screenshots-quick` or `## iOS Screenshots` in the PR body for focused UI changes, or `ios-screenshots` for large UI/navigation/material overhauls; skip screenshots only for non-UI iOS changes; if a platform can't be shown, say why), and merge only after owner approval. Before sending screenshots, look at every one yourself; if there is a clear problem (cut-off, overflowing or overlapping text, broken layout), fix it, retake and recheck until none is left, then deliver.
 
 - **Other cross-calls (questions, second opinions)**: Codex asks Antigravity with `agy -p "<question>"`. Antigravity asks Codex with `codex exec "<question>"`.
-- **Final report**: state up front whether self-review and cross-review ran (tool, effort, result, or why skipped), and note if nothing on the store listing is affected.
+- **Final report**: summarize verification, any review performed and remaining issues. Mention store listing impact when relevant.
 
 ## Keep This File Small
 
