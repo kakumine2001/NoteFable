@@ -33,8 +33,9 @@ struct FixtureCatalog: Sendable {
         static let ramenSession = "fx-session-ramen"
         static let meetingSession = "fx-session-meeting"
         static let liveSession = "fx-session-live"
-        /// 截图场景 chat-regenerate / chat-scrolled：最后一条回答很长。不在聊天列表里，别的截图不受影响。
+        /// 两个场景共用长回答，分开缓存，避免 chat-regenerate 换上的短回答进入 chat-scrolled。
         static let longSession = "fx-session-long"
+        static let scrolledSession = "fx-session-scrolled"
         /// 只给截图与 UI 测试场景 chat-image / chat-image-viewer：单轮生成图片对话。不在聊天列表里。
         static let imageSession = "fx-session-image"
         /// 只给截图场景 chat-find-narrow：回答是一段很长的步数记录，检索词 `Prompts.findStress` 有五千多处。不在聊天列表里。
@@ -554,8 +555,8 @@ struct FixtureCatalog: Sendable {
                     ],
                 ],
             ])
-        case IDs.longSession:
-            return jsonReply(longMessagesPayload())
+        case IDs.longSession, IDs.scrolledSession:
+            return jsonReply(longMessagesPayload(sessionId: sessionId))
         case IDs.findSession:
             return jsonReply(findMessagesPayload())
         case IDs.imageSession:
@@ -770,7 +771,7 @@ struct FixtureCatalog: Sendable {
     }
 
     /// 两个回合，最后的回答有好几屏长：重新生成它时内容一下子变短、消息条数不变。
-    private func longMessagesPayload() -> JSONValue {
+    private func longMessagesPayload(sessionId: String) -> JSONValue {
         let stops = (1...40)
             .map { "\($0). **Stop \($0):** walk to the next sight, then check the opening hours before you go in." }
             .joined(separator: "\n")
@@ -782,7 +783,7 @@ struct FixtureCatalog: Sendable {
         ]
         let messages: [JSONValue] = turns.enumerated().map { index, turn in
             [
-                "id": .string("fx-msg-long-\(index + 1)"),
+                "id": .string("\(sessionId)-msg-\(index + 1)"),
                 "role": .string(turn.role),
                 "content": .string(turn.content),
                 "createdAt": .string(iso(Double(index - 8) * 60)),

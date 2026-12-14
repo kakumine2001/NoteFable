@@ -779,7 +779,7 @@ final class FixtureLaunch {
 
         case .chatScrolled, .emojiPicker:
             // 用长回答验证输入栏下方的渐隐，确保 iPad 上也有几屏可滚的正文。
-            let session = target == .chatScrolled ? FixtureCatalog.IDs.longSession : FixtureCatalog.IDs.kyotoSession
+            let session = target == .chatScrolled ? FixtureCatalog.IDs.scrolledSession : FixtureCatalog.IDs.kyotoSession
             guard await openChat(session, app: app, router: router, deadline: deadline) else { return false }
             return await awaitHook(target, deadline: deadline) {
                 chatShown(session, app: app, router: router)
