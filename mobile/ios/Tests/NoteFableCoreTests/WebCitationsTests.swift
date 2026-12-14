@@ -43,6 +43,14 @@ final class WebCitationsTests: XCTestCase {
         XCTAssertEqual(result.citations[0].displayHost, "qiita.com")
     }
 
+    func testFencedListItems() {
+        let footer = "\n\nSources:\n- [Docs](<https://developer.mozilla.org/>)"
+        for body in ["- ```js\n  f()\n  ```\n\nConclusion", "10. ~~~js\n    f()\n    ~~~", "* ```js\n  f()\n\nConclusion"] {
+            XCTAssertEqual(WebCitations.parse(body + footer).body, body)
+        }
+        XCTAssertTrue(WebCitations.parse("~~~md\n- ~~~" + footer).citations.isEmpty)
+    }
+
     func testDomainOnlyLabelsAndMultipleCRLFLinks() {
         let markdown = "Answer\r\n\r\nSources:\r\n- [note.com](<https://note.com/1>)\r\n- [Second](<https://note.com/2>)"
         let result = WebCitations.parse(markdown)

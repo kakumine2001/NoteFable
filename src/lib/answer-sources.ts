@@ -20,15 +20,29 @@ export function sourceIcon(host: string) {
 
 function insideCodeBlock(body: string) {
   let fence = "";
-  for (const match of body.matchAll(/^ {0,3}(`{3,}|~{3,})(.*)$/gm)) {
+  // A fence that starts on a list marker ends on dedent, at the latest
+  // when the unindented source footer begins.
+  let listIndent = 0;
+  for (const line of body.split(/\r?\n/)) {
+    if (listIndent && !line.startsWith(" ".repeat(listIndent)) && line.trim()) {
+      fence = "";
+      listIndent = 0;
+    }
+    const prefix = fence ? "" : /^ {0,3}(?:[-+*]|\d{1,9}[.)]) {1,4}/.exec(line)?.[0] ?? "";
+    const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line.slice(listIndent || prefix.length));
+    if (!match) continue;
     const [, run, rest] = match;
     if (fence) {
-      if (run.startsWith(fence) && !rest.trim()) fence = "";
+      if (run.startsWith(fence) && !rest.trim()) {
+        fence = "";
+        listIndent = 0;
+      }
     } else if (run[0] !== "`" || !rest.includes("`")) {
       fence = run;
+      listIndent = prefix.length;
     }
   }
-  return !!fence;
+  return !!fence && !listIndent;
 }
 
 export function splitAnswerSources(content: string) {

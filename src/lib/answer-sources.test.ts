@@ -20,6 +20,13 @@ describe("answer sources", () => {
     expect(splitAnswerSources(body + trailer + "\n- [Again](<https://qiita.com/b>)")?.sources).toHaveLength(3);
   });
 
+  it("keeps citations after code fences inside list items", () => {
+    for (const text of ["- ```js\n  f()\n  ```\n\nConclusion", "10. ~~~js\n    f()\n    ~~~", "* ```js\n  f()\n\nConclusion"]) {
+      expect(splitAnswerSources(text + trailer)?.body).toBe(text);
+    }
+    expect(splitAnswerSources("~~~md\n- ~~~" + trailer)).toBeNull();
+  });
+
   it("keeps ordinary, incomplete, unsafe and fenced Markdown visible", () => {
     for (const text of [body, body + trailer + "\n", body + trailer + "\nMore text", body + trailer.slice(0, -1),
       body + "\n\nSources:\n- [link](https://example.org)", "~~~md" + trailer,

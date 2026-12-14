@@ -164,21 +164,34 @@ enum WebCitations {
 
     private static func insideCodeBlock(_ body: String) -> Bool {
         var fence = ""
+        var listIndent = 0
         for line in body.split(whereSeparator: \.isNewline) {
             let indent = line.prefix(while: { $0 == " " }).count
-            guard indent <= 3 else { continue }
-            let text = line.dropFirst(indent)
+            if indent < listIndent, indent < line.count {
+                fence = ""
+                listIndent = 0
+            }
+            var prefix = listIndent
+            if fence.isEmpty, let range = line.range(of: #"^ {0,3}(?:[-+*]|[0-9]{1,9}[.)]) {1,4}"#, options: .regularExpression) {
+                prefix = line[range].count
+            }
+            guard indent <= prefix + 3 else { continue }
+            let text = line.dropFirst(max(indent, prefix))
             guard let mark = text.first, mark == "`" || mark == "~" else { continue }
             let run = text.prefix(while: { $0 == mark })
             guard run.count >= 3 else { continue }
             let rest = text.dropFirst(run.count)
             if fence.isEmpty {
-                if mark != "`" || !rest.contains(mark) { fence = String(run) }
+                if mark != "`" || !rest.contains(mark) {
+                    fence = String(run)
+                    listIndent = prefix
+                }
             } else if run.hasPrefix(fence), rest.allSatisfy(\.isWhitespace) {
                 fence = ""
+                listIndent = 0
             }
         }
-        return !fence.isEmpty
+        return !fence.isEmpty && listIndent == 0
     }
 
     private struct MarkerSplit {

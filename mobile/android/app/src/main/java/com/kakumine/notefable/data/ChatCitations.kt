@@ -49,6 +49,7 @@ object ChatCitations {
     private val ASCII_LABEL = Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
     private val PUBLIC_TLD = Regex("^(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59}[a-z0-9])$")
     private val IPV4_LIKE = Regex("^[0-9.]+$")
+    private val LIST_PREFIX = Regex("^ {0,3}(?:[-+*]|[0-9]{1,9}[.)]) {1,4}")
     private val CODE_FENCE = Regex("^ {0,3}(`{3,}|~{3,})(.*)$")
 
     private val NON_PUBLIC_TLDS = setOf(
@@ -238,8 +239,15 @@ object ChatCitations {
     private fun isInsideCodeFence(text: String): Boolean {
         var fenceChar: Char? = null
         var fenceLength = 0
-        for (line in text.split('\n')) {
-            val match = CODE_FENCE.matchEntire(line) ?: continue
+        // A list item's fence ends on dedent, including the unindented footer.
+        var listIndent = 0
+        for (line in text.lineSequence()) {
+            if (listIndent > 0 && !line.startsWith(" ".repeat(listIndent)) && line.isNotBlank()) {
+                fenceChar = null
+                listIndent = 0
+            }
+            val indent = if (fenceChar == null) LIST_PREFIX.find(line)?.value?.length ?: 0 else listIndent
+            val match = CODE_FENCE.matchEntire(line.drop(indent)) ?: continue
             val marker = match.groupValues[1]
             val rest = match.groupValues[2]
             val ch = marker[0]
@@ -248,11 +256,12 @@ object ChatCitations {
                 if (ch == '`' && '`' in rest) continue
                 fenceChar = ch
                 fenceLength = marker.length
+                listIndent = indent
             } else if (ch == fenceChar && marker.length >= fenceLength && rest.isBlank()) {
                 fenceChar = null
-                fenceLength = 0
+                listIndent = 0
             }
         }
-        return fenceChar != null
+        return fenceChar != null && listIndent == 0
     }
 }

@@ -17,6 +17,15 @@ import org.junit.Test
 
 class ChatCitationsTest {
     @Test
+    fun fencedListItems() {
+        val footer = "\n\nSources:\n- [Docs](<https://developer.mozilla.org/>)"
+        for (body in listOf("- ```js\n  f()\n  ```\n\nConclusion", "10. ~~~js\n    f()\n    ~~~", "* ```js\n  f()\n\nConclusion")) {
+            assertEquals(body, ChatCitations.split(body + footer).body)
+        }
+        assertTrue(ChatCitations.split("~~~md\n- ~~~" + footer).citations.isEmpty())
+    }
+
+    @Test
     fun legacyLineEndingsAndDomainOnlyTitles() {
         val parsed = ChatCitations.split("Answer\r\n\r\nSources:\r\n- [note.com](<https://note.com/1>)\r\n- [Second](<https://note.com/2>)")
         assertEquals("Answer", parsed.body)
