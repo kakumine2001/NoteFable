@@ -2756,6 +2756,41 @@ describe("provider request fields", () => {
     return mocks.fetch.mock.calls.map(([, init]) => JSON.parse(init.body));
   }
 
+  it.each([
+    ["anthropic", false], ["anthropic", true], ["openai", false], ["openai", true],
+  ] as const)("keeps the reader declaration for a compacted %s follow-up with Workspace tools %s", async (provider, supportsPageTools) => {
+    const registry = await import("@/lib/model-registry");
+    const { serializeCompaction } = await import("@/lib/chat-compaction");
+    const id = "future-chat";
+    const model = { id, provider, label: "Future chat", supportsPageTools, supportsWebSearch: false,
+      supportsImageInput: false, supportsCompaction: true, reasoningEfforts: ["medium"], defaultReasoning: "medium" };
+    const models = vi.spyOn(registry, "getModelRegistry").mockReturnValue(registry.parseModelRegistry(JSON.stringify([model])));
+    const input = { link: 1, part: 1 };
+    const items = provider === "anthropic" ? [
+      { role: "assistant", content: [{ type: "tool_use", id: "one", name: "read_webpage", input }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "one", content: "Earlier result" }] },
+    ] : [
+      { type: "function_call", name: "read_webpage", call_id: "one", arguments: JSON.stringify(input) },
+      { type: "function_call_output", call_id: "one", output: "Earlier result" },
+    ];
+    const providerContext = serializeCompaction(provider, id, items, []);
+    mocks.findMessages.mockImplementation(async (args) => ("content" in (args as { select: object }).select
+      ? [{ id: "a1", role: "ASSISTANT", content: "Answer", model: id, providerContext, attachments: [] }] : []) as never[]);
+    try {
+      const response = provider === "anthropic" ? sse([
+        { type: "content_block_start", index: 0, content_block: { type: "text", text: "ok" } },
+        { type: "message_delta", delta: { stop_reason: "end_turn" } }, { type: "message_stop" },
+      ]) : sse([{ type: "response.output_text.delta", delta: "ok" }, { type: "response.completed" }]);
+      const [body] = await chat(id, "off", [response]);
+      expect((body.messages ?? body.input).slice(0, 2)).toEqual(items);
+      expect(body.tools?.map((tool: { name: string }) => tool.name)).toContain("read_webpage");
+      expect(JSON.stringify(body.system ?? body.instructions)).not.toContain("public link(s)");
+    } finally {
+      models.mockRestore();
+      mocks.findMessages.mockReset().mockResolvedValue([]);
+    }
+  });
+
   it("reads a supplied link on a newly registered model without built-in search or Workspace tools", async () => {
     const registry = await import("@/lib/model-registry");
     const pages = await import("@/lib/public-webpage");

@@ -1,4 +1,4 @@
-import { webpageTool, withWebpageReader } from "@/lib/webpage-tool";
+import { hasWebpageCall, webpageTool, withWebpageReader } from "@/lib/webpage-tool";
 import { isAccountUser } from "@/lib/auth";
 import { refundUsage } from "@/lib/usage-limits";
 import { pageToolDefinitions } from "@/lib/page-ai/tools";
@@ -254,7 +254,8 @@ export function streamChatAnswer(
         // OpenAI と DeepSeek はストリーム形式が少し違う。
         // この API で差分を吸収し、フロントエンドには常にプレーンテキストの連続 chunk として返す。
         const pageTools = modelOption.supportsPageTools ? pageToolDefinitions({ vision: modelOption.supportsImageInput }) : [];
-        if (links.length) pageTools.push(webpageTool);
+        const includeReader = links.length > 0 || hasWebpageCall(restoredItems);
+        if (includeReader) pageTools.push(webpageTool);
         const { attachedSelection, focusSelection } = resolveSelectionContext({
           note,
           rerun,
@@ -279,7 +280,7 @@ export function streamChatAnswer(
               onProposalId: (id) => { proposalIds.push(id); },
             })
           : undefined;
-        const runTool = links.length ? withWebpageReader(links, stop.signal, workspaceRunner, modelOption.tokenLimits?.contextWindow) : workspaceRunner;
+        const runTool = includeReader ? withWebpageReader(links, stop.signal, workspaceRunner, modelOption.tokenLimits?.contextWindow) : workspaceRunner;
         const instructions = buildInstructions({
           linkCount: links.length,
           webSearchMode, pageTools: modelOption.supportsPageTools, note: contextNote ? { ...contextNote, continuedInChats: !note } : undefined, project: projectContext,

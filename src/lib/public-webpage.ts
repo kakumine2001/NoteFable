@@ -24,7 +24,7 @@ export function publicAddress(address: string) {
 }
 
 export function checkDestination(url: URL) {
-  const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   if (!["http:", "https:"].includes(url.protocol) || url.port || url.username || url.password
       || url.href.length > MAX_LINK_LENGTH || (isIP(host) ? !publicAddress(host)
         : !host.includes(".") || /(?:^|\.)(?:localhost|local|internal|home\.arpa|onion|test|invalid)$/.test(host))) {
@@ -96,7 +96,8 @@ export function pageText(bytes: Buffer, contentType: string) {
     ?? (plain ? undefined : /<meta\b[^>]*?charset\s*=\s*["']?([\w-]+)/i.exec(bytes.subarray(0, 4096).toString("latin1"))?.[1]);
   let decoder: TextDecoder;
   try { decoder = new TextDecoder(charset); } catch { decoder = new TextDecoder(); }
-  const text = decoder.decode(bytes).replace(/\0/g, "").trim();
+  const printable = (value: string) => value.replace(/(?![\t\n\r])\p{Cc}/gu, "").trim();
+  const text = printable(decoder.decode(bytes));
   if (plain) return text;
   let hidden = 0, main = 0, depth = 0, title = false;
   let body = "", primary = "", heading = "";
@@ -112,7 +113,7 @@ export function pageText(bytes: Buffer, contentType: string) {
     onopentag(tag, attrs) {
       if (++depth > 256) throw new PageError("The web page is too deeply nested.");
       if (hidden || skip.has(tag) || "hidden" in attrs || attrs["aria-hidden"] === "true"
-          || /(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test(attrs.style ?? "")) hidden++;
+          || /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(attrs.style ?? "")) hidden++;
       if (tag === "title") title = true;
       if (tag === "main" || tag === "article") main++;
       if (block.test(tag)) append("\n");
@@ -126,9 +127,9 @@ export function pageText(bytes: Buffer, contentType: string) {
       if (tag === "title") title = false;
       depth--;
     },
-  });
+  }, { recognizeSelfClosing: /^application\/xhtml\+xml\b/i.test(contentType) });
   parser.end(text);
-  const clean = (value: string) => value.replace(/[ \t\r]+/g, " ").replace(/ ?\n\s*/g, "\n").trim();
+  const clean = (value: string) => printable(value).replace(/[ \t\r]+/g, " ").replace(/ ?\n\s*/g, "\n").trim();
   const article = clean(primary);
   const readable = article.length >= 200 ? article : clean(body);
   return readable ? [clean(heading), readable].filter(Boolean).join("\n") : "";

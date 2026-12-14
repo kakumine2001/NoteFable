@@ -10,7 +10,7 @@ afterEach(() => vi.resetAllMocks());
 
 describe("public page destinations", () => {
   it.each([
-    "file:///tmp/a", "http://localhost", "http://localhost./", "https://host.internal",
+    "file:///tmp/a", "http://localhost", "http://localhost./", "http://foo.local../", "https://host.internal",
     "http://0x7f000001", "http://10.0.0.1", "http://100.64.0.1", "http://169.254.169.254",
     "http://168.63.129.16", "http://[::]", "http://[::1]", "https://[::ffff:10.0.0.1]",
     "http://[64:ff9b::a00:1]", "http://[2001:db8::1]", "http://[fe80::1]", "http://[fc00::1]",
@@ -69,6 +69,12 @@ describe("page downloads", () => {
   it("does not connect when stopped", async () => {
     expect(await readPublicPage("https://example.org", AbortSignal.abort())).toHaveProperty("error");
     expect(mocks.request).not.toHaveBeenCalled();
+  });
+  it("reads XHTML self-closing tags and does not treat custom CSS properties as visibility", () => {
+    const html = '<nav /><div hidden /><p style="--mobile-display:none">visible &amp; safe</p><p style="display:none">hidden</p>';
+    expect(pageText(Buffer.from(html), "application/xhtml+xml")).toBe("visible & safe");
+    expect(pageText(Buffer.from("<p>A&#1;B</p>"), "text/html")).toBe("AB");
+    expect(pageText(Buffer.from("A\x01\x1f\x7fB\nC\tD"), "text/plain")).toBe("AB\nC\tD");
   });
   it("keeps text and titles, skipping scripts, invisible content, and boilerplate", () => {
     const html = "<title>News</title><nav>Menu</nav><article><p>A &amp; B</p><script>alert()</script>" +

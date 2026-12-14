@@ -7,6 +7,12 @@ vi.mock("@/lib/public-webpage", async (original) => ({ ...await original<object>
 afterEach(() => vi.resetAllMocks());
 
 describe("message links", () => {
+  it("does not reinterpret host suffixes or punctuation outside nested delimiters", () => {
+    expect(messageLinks("Check my-www.example.com/page")).toEqual([]);
+    expect(messageLinks("(see https://example.org/post.)")).toEqual(["https://example.org/post"]);
+    expect(messageLinks("Read (https://example.org/a_(b)!)")).toEqual(["https://example.org/a_(b)"]);
+    expect(messageLinks("[see (https://example.org/post)]")).toEqual(["https://example.org/post"]);
+  });
   it("excludes quotes, preserves balanced parentheses, drops fragments, and handles CJK punctuation", () => {
     expect(messageLinks("> https://private.example/a\n\n比较[这篇](https://example.org/a_(b)#part)和「https://example.com/東京?q=1&b=2」。")).toEqual([
       "https://example.org/a_(b)", "https://example.com/%E6%9D%B1%E4%BA%AC?q=1&b=2",
@@ -37,6 +43,20 @@ describe("public webpage tool", () => {
     expect(readPublicPage).toHaveBeenCalledTimes(1);
     expect((await run("read_webpage", { link: 1, part: 1 })).code).toBe("duplicate");
     expect((await run("read_webpage", { link: 1, part: 3 })).isError).toBe(true);
+  });
+  it("blocks reads from an old checkpoint without a current link", async () => {
+    const run = withWebpageReader([], new AbortController().signal);
+    expect((await run("read_webpage", { link: 1, part: 1 })).content).toContain("No readable links");
+    expect(readPublicPage).not.toHaveBeenCalled();
+  });
+  it("preserves a boundary emoji and spends the budget only on delivered parts", async () => {
+    vi.mocked(readPublicPage).mockResolvedValueOnce({ text: "short" }).mockResolvedValueOnce({ text: "x".repeat(15_999) + "😀 more" });
+    const run = withWebpageReader([url, "https://example.com/"], new AbortController().signal);
+    for (const part of [1, 2, 3, 4, 5]) await run("read_webpage", { link: 1, part });
+    const a = await run("read_webpage", { link: 2, part: 1 });
+    const b = await run("read_webpage", { link: 2, part: 2 });
+    expect(a.content.endsWith('x"')).toBe(true);
+    expect(b.content).toContain("😀 more");
   });
   it("scales the text budget down for small context windows", async () => {
     vi.mocked(readPublicPage).mockResolvedValue({ text: "x".repeat(8000) });
