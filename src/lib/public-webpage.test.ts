@@ -1,12 +1,21 @@
-import { Readable } from "node:stream";
-import { gzipSync } from "node:zlib";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { checkDestination, pageText, publicLookup, readPublicPage } from "@/lib/public-webpage";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { checkDestination, readPublicPage } from "@/lib/public-webpage";
 
-const mocks = vi.hoisted(() => ({ request: vi.fn(), lookup: vi.fn() }));
-vi.mock("node:https", () => ({ get: mocks.request }));
-vi.mock("node:dns", () => ({ lookup: mocks.lookup }));
-afterEach(() => vi.resetAllMocks());
+const mocks = vi.hoisted(() => ({ fetch: vi.fn(), lookup: vi.fn() }));
+vi.mock("node:dns/promises", () => ({ lookup: mocks.lookup }));
+beforeEach(() => {
+  vi.stubEnv("TAVILY_API_KEY", "test-only");
+  vi.stubGlobal("fetch", mocks.fetch);
+  mocks.lookup.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.resetAllMocks();
+});
+
+const url = "https://example.org/start?q=1";
+const read = (link = url) => readPublicPage(link, new AbortController().signal);
 
 describe("public page destinations", () => {
   it.each([
@@ -19,68 +28,71 @@ describe("public page destinations", () => {
     expect(() => checkDestination(new URL(url))).toThrow("Only public");
   });
 
-  it("passes only validated socket addresses and rejects mixed DNS answers", () => {
-    const addresses = [{ address: "93.184.216.34", family: 4 }, { address: "2606:4700:4700::1111", family: 6 }];
-    mocks.lookup.mockImplementation((_host, _options, done) => done(null, addresses));
-    const done = vi.fn();
-    publicLookup("example.org", { all: true }, done);
-    expect(done).toHaveBeenCalledWith(null, addresses);
-    publicLookup("example.org", {}, done);
-    expect(done).toHaveBeenLastCalledWith(null, "93.184.216.34", 4);
-    addresses.push({ address: "192.168.1.2", family: 4 });
-    publicLookup("example.org", {}, done);
-    expect(done).toHaveBeenLastCalledWith(expect.any(Error), "", 0);
+  it.each([
+    "https://app.notefable.com/c/private", "https://example.org/verify-email/private",
+    "https://example.org/?access_token=private", "https://example.org/?X-Amz-Signature=private",
+    "https://example.org/?api%5Fkey=private", "https://example.org/?session_id=private",
+    "https://example.org/?redirect=https%3A%2F%2Fsite.org%2F%3Ftoken%3Dprivate",
+    "https://example.org/?sig=private", "https://user:pass@example.org/",
+  ])("keeps private URLs out of the extraction request (%s)", async (link) => {
+    expect(await read(link)).toHaveProperty("error");
+    expect(mocks.lookup).not.toHaveBeenCalled();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("does not share links with mixed public and private DNS answers", async () => {
+    mocks.lookup.mockResolvedValue([{ address: "93.184.216.34" }, { address: "192.168.1.2" }]);
+    expect(await read()).toHaveProperty("error");
+    expect(mocks.fetch).not.toHaveBeenCalled();
   });
 });
 
-function respond(statusCode: number, headers: Record<string, string>, data = Buffer.alloc(0)) {
-  mocks.request.mockImplementationOnce((_url, _options, done) => {
-    done(Object.assign(Readable.from([data]), { statusCode, headers }));
-    return { on: vi.fn() };
+describe("Tavily Extract", () => {
+  it("sends only the selected URL and fixed advanced options and reads Markdown", async () => {
+    mocks.fetch.mockResolvedValue(Response.json({ results: [{ url, raw_content: "  ## 日本語\x01\n\nContent  " }] }));
+    expect(await read(url + "#private")).toEqual({ text: "## 日本語\n\nContent" });
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+    const [endpoint, options] = mocks.fetch.mock.calls[0];
+    expect(endpoint).toBe("https://api.tavily.com/extract");
+    expect(options).toMatchObject({ method: "POST", redirect: "error", cache: "no-store", signal: expect.any(AbortSignal) });
+    expect(options.headers).toEqual({ Authorization: "Bearer test-only", "Content-Type": "application/json" });
+    expect(JSON.parse(options.body)).toEqual({ urls: [url], extract_depth: "advanced", format: "markdown", timeout: 10 });
   });
-}
-const read = () => readPublicPage("https://example.org/start", new AbortController().signal);
-
-describe("page downloads", () => {
-  it("checks redirects before connecting and rejects downgrades", async () => {
-    for (const location of ["http://example.org/", "https://[::1]/"]) {
-      respond(302, { location });
-      expect(await read()).toMatchObject({ error: expect.stringContaining("Only public") });
+  it.each(["", "  ", "Loading...", "Quotes to Scrape\nQuotes to Scrape\nLogin", "Verify you are human", null, 42])(
+    "rejects empty, challenge or malformed content (%s)", async (raw_content) => {
+      mocks.fetch.mockResolvedValue(Response.json({ results: [{ url, raw_content }] }));
+      expect(await read()).toHaveProperty("error");
+    });
+  it("keeps provider details out of errors, including 200 responses with failed URLs", async () => {
+    mocks.fetch.mockResolvedValueOnce(Response.json({ results: [], failed_results: [{ url, error: "private detail" }] }))
+      .mockResolvedValueOnce(new Response("invalid JSON with private detail"))
+      .mockRejectedValueOnce(new Error("private detail"));
+    for (let i = 0; i < 3; i++) {
+      expect(await read()).toEqual({ error: expect.not.stringContaining("private detail") });
     }
-    expect(mocks.request).toHaveBeenCalledTimes(2);
   });
-  it("follows safe relative redirects without forwarding credentials and reads gzip", async () => {
-    respond(301, { location: "/article", "set-cookie": "test=private" });
-    respond(200, { "content-type": "text/markdown", "content-encoding": "gzip" }, gzipSync("## Example"));
-    expect(await read()).toEqual({ text: "## Example" });
-    const [url, options] = mocks.request.mock.calls[1];
-    expect(url.href).toBe("https://example.org/article");
-    expect(options).toMatchObject({ agent: false, lookup: publicLookup });
-    expect(JSON.stringify(options.headers)).not.toMatch(/cookie|authorization|referer/i);
+  it.each([401, 429, 432, 500])("does not retry or fall back on HTTP %s", async (status) => {
+    mocks.fetch.mockResolvedValue(new Response("private detail", { status }));
+    expect(await read()).toEqual({ error: expect.stringContaining("Do not retry") });
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
   });
-  it("bounds decompressed bytes and rejects binary downloads and errors", async () => {
-    respond(200, { "content-type": "text/html", "content-encoding": "gzip" }, gzipSync(Buffer.alloc(2_100_000)));
-    expect(await read()).toMatchObject({ error: expect.stringContaining("download limit") });
-    respond(200, { "content-type": "image/png" });
+  it("bounds the response even without a Content-Length", async () => {
+    mocks.fetch.mockResolvedValue(Response.json({ results: [{ url, raw_content: "x".repeat(2_100_000) }] }));
+    expect(await read()).toEqual({ error: expect.stringContaining("download limit") });
+  });
+  it("does not connect when unconfigured or stopped", async () => {
+    expect(await readPublicPage(url, AbortSignal.abort())).toHaveProperty("error");
+    vi.stubEnv("TAVILY_API_KEY", "");
     expect(await read()).toHaveProperty("error");
-    respond(403, {});
-    expect(await read()).toMatchObject({ error: expect.stringContaining("403") });
+    expect(mocks.lookup).not.toHaveBeenCalled();
+    expect(mocks.fetch).not.toHaveBeenCalled();
   });
-  it("does not connect when stopped", async () => {
-    expect(await readPublicPage("https://example.org", AbortSignal.abort())).toHaveProperty("error");
-    expect(mocks.request).not.toHaveBeenCalled();
-  });
-  it("reads XHTML self-closing tags and does not treat custom CSS properties as visibility", () => {
-    const html = '<nav /><div hidden /><p style="--mobile-display:none">visible &amp; safe</p><p style="display:none">hidden</p>';
-    expect(pageText(Buffer.from(html), "application/xhtml+xml")).toBe("visible & safe");
-    expect(pageText(Buffer.from("<p>A&#1;B</p>"), "text/html")).toBe("AB");
-    expect(pageText(Buffer.from("A\x01\x1f\x7fB\nC\tD"), "text/plain")).toBe("AB\nC\tD");
-  });
-  it("keeps text and titles, skipping scripts, invisible content, and boilerplate", () => {
-    const html = "<title>News</title><nav>Menu</nav><article><p>A &amp; B</p><script>alert()</script>" +
-      "<div hidden>secret</div><style>p {color:red}</style><p>日本語</p></article><footer>links</footer>";
-    expect(pageText(Buffer.from(html), "text/html")).toBe("News\nA & B\n日本語");
-    expect(pageText(Buffer.from("<script>loadApp()</script>"), "text/html")).toBe("");
-    expect(pageText(Buffer.from([0x93, 0xfa, 0x96, 0x7b]), "text/plain; charset=Shift_JIS")).toBe("日本");
+  it("cancels during DNS lookup without starting extraction", async () => {
+    const stop = new AbortController();
+    mocks.lookup.mockReturnValue(new Promise(() => {}));
+    const pending = readPublicPage(url, stop.signal);
+    stop.abort();
+    expect(await pending).toEqual({ error: expect.stringContaining("stopped") });
+    expect(mocks.fetch).not.toHaveBeenCalled();
   });
 });

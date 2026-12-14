@@ -124,7 +124,7 @@ Gemini 4 Hydrogen（`gemini-4-hydrogen`，可由 `GEMINI_HYDROGEN_MODEL` / `NOTE
 
 ## 用户提供的网页链接
 
-消息正文有可用链接时，共用工具列表额外带上 `read_webpage({ link: integer, part: integer })`，两个参数均从 1 开始。恢复的压缩上下文中含此工具调用时，即使本次消息没有链接，也保留工具声明以便重放；只能读取本条消息提供的链接。此工具由 NoteFable 执行，和内置搜索分开，`webSearch=off` 时也可用。新增模型只需支持所接入渠道的通用函数调用，无需为网页读取登记模型 ID 或另开能力开关。新增渠道要转发通用工具声明、执行回调和工具结果，覆盖 `loop-public-webpage` 评测。范围与限制见 [聊天流程](chat-flow.md#读取用户发来的公开网页)。
+消息正文有可用链接时，共用工具列表额外带上 `read_webpage({ link: integer, part: integer })`，两个参数均从 1 开始。恢复的压缩上下文中含此工具调用时，即使本次消息没有链接，也保留工具声明以便重放；只能读取本条消息提供的链接。此工具由 NoteFable 服务端调用 Tavily Extract Advanced 执行，模型看不到 Tavily 密钥，也不能选择提取参数。指定链接读取和内置搜索分开，`webSearch=off` 时也可用。新增模型只需支持所接入渠道的通用函数调用，无需为网页读取登记模型 ID 或另开能力开关。新增渠道要转发通用工具声明、执行回调和工具结果，覆盖 `loop-public-webpage` 评测。范围与限制见 [聊天流程](chat-flow.md#读取用户发来的公开网页)。
 
 ## 笔记助手会话多出的指令
 

@@ -274,6 +274,10 @@ EMAIL_FROM
 
 Android 和 iOS 原生 App 内的 Google 登录都复用同一个 Web 客户端 ID（`AUTH_GOOGLE_ID`）作为令牌受众，服务端不需要新增环境变量；另需在同一个 Google Cloud 项目里登记对应平台的客户端（Android 为包名 + Play 应用签名 SHA-1，见 [android.md](android.md)；iOS 为 Bundle ID 对应的 iOS 客户端并通过 `GOOGLE_IOS_CLIENT_ID` / `GOOGLE_IOS_REVERSED_CLIENT_ID` 注入构建，见 [ios.md](ios.md) 与 [ios-native.md](ios-native.md)）。
 
+### Tavily
+
+`TAVILY_API_KEY` 仅用于服务端读取用户发来的公开网页，四家模型共用。生产密钥只放在 Vercel Production 的 Secret 中。若需在本地或 Preview 测试，另配测试密钥。未配置或额度不足时只影响指定链接读取，聊天和模型原生搜索仍可用。调用固定的 `https://api.tavily.com/extract`，不启用自动付费或自动重试。数据范围和限制见 [聊天流程](chat-flow.md#读取用户发来的公开网页)。
+
 ### OpenAI
 
 ```text
