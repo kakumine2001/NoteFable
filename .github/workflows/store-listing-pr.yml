@@ -23,6 +23,7 @@ on:
       - ".github/workflows/android-release.yml"
       - "scripts/release/ios-store-listing.py"
       - "scripts/release/ios-store-review.py"
+      - "scripts/release/ios-testflight-distribute.py"
       - "scripts/release/test_ios_store_listing.py"
       - "mobile/ios/project.yml"
       - ".github/workflows/ios-pr.yml"
