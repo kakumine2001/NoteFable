@@ -34,6 +34,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -72,6 +73,7 @@ import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -90,6 +92,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
@@ -98,6 +101,7 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.roundToIntRect
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -156,62 +160,165 @@ internal fun pageKindBorder(kind: PageKind): Color = when (kind) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Chat / Workspace 切换（.notion-segmented）：高 48、微沉轨道（Sm.Hover + 1dp 细框）、圆角 10、内边距 3、两键间距 2；
-// 每键高 40、圆角 7.2、15/550（抽屉里 13.5/550）、图标 16 + 间距 6、左右内距 5；
-// 选中白底（深色 Sm.Surface）、墨色字、蓝色图标、1px 细环 + 浅阴影。两键平时各占一半，名字比一半宽时那一侧按名字宽度变宽。
+// Chat / Workspace 切换（.notion-segmented）：平时保持紧凑单行（最小高 46 / 抽屉 42、微沉轨道、圆角 10、内边距 3、两键间距 2；
+// 每键最小高 40、圆角 7.5、15sp［抽屉 13.5sp］、图标 14.5 + 间距 6、左右内距 6）；两键平时各占一半，名字比一半宽时那一侧按名字宽度变宽；
+// 窄屏或无障碍大字号导致两项同行放不下时，按 Material 3 自适应习惯在同一轨道内转为纵向双行堆叠，不缩小用户字号、不截断译文。
 
 @Composable
 fun WorkspaceSwitch(workspace: Workspace, onChange: (Workspace) -> Unit, modifier: Modifier = Modifier, inDrawer: Boolean = false) {
     val label = stringResource(R.string.workspace_mode)
+    val chatText = stringResource(R.string.chat_mode)
+    val notesText = stringResource(R.string.note_mode)
     val fontSize = if (inDrawer) 13.5.sp else 15.sp
+    val minHorizontalSegmentHeight = if (inDrawer) 36.dp else 40.dp
+    val minStackedSegmentHeight = if (inDrawer) 40.dp else 44.dp
     val trackShape = RoundedCornerShape(10.dp)
     val trackBg = Sm.pick(Color(0x0E181A20), Color(0x0FFFFFFF))
-    Layout(
-        content = {
-            Segment(stringResource(R.string.chat_mode), Lucide.MessageSquareText, workspace == Workspace.Chat, fontSize) { onChange(Workspace.Chat) }
-            Segment(stringResource(R.string.note_mode), Lucide.LayoutGrid, workspace == Workspace.Notes, fontSize) { onChange(Workspace.Notes) }
-        },
-        modifier = modifier.fillMaxWidth().height(if (inDrawer) 42.dp else 46.dp).clip(trackShape).background(trackBg).padding(3.dp)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val baseStyle = LocalTextStyle.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(trackShape)
+            .background(trackBg)
+            .padding(3.dp)
             .semantics { contentDescription = label },
-    ) { measurables, constraints ->
-        val gap = 2.dp.roundToPx()
-        val height = constraints.maxHeight
-        val (first, second) = segmentWidths(
-            constraints.maxWidth - gap,
-            measurables[0].maxIntrinsicWidth(height),
-            measurables[1].maxIntrinsicWidth(height),
-        )
-        val chat = measurables[0].measure(Constraints.fixed(first, height))
-        val notes = measurables[1].measure(Constraints.fixed(second, height))
-        layout(constraints.maxWidth, height) {
-            chat.placeRelative(0, 0)
-            notes.placeRelative(first + gap, 0)
+    ) {
+        val availableWidthPx = constraints.maxWidth
+        val gapPx = with(density) { 2.dp.roundToPx() }
+        // 水平单行模式下每键的固定横向开销：图标 14.5dp + 间距 6dp + 左右内边距各 6dp + 2dp 测量余量。
+        val segmentChromePx = with(density) { (14.5.dp + 6.dp + 12.dp + 2.dp).roundToPx() }
+        // 按激活态字重（580）测量，避免在临界宽度切换选中态时在单行与双行间跳动。
+        val measureStyle = remember(baseStyle, fontSize) {
+            baseStyle.copy(fontSize = fontSize, fontWeight = FontWeight(580))
+        }
+        val layoutDecision = remember(
+            availableWidthPx, gapPx, segmentChromePx, chatText, notesText,
+            measureStyle, measurer, density.density, density.fontScale, rtl,
+        ) {
+            if (availableWidthPx <= 0 || availableWidthPx == Constraints.Infinity) {
+                WorkspaceSwitchLayout(WorkspaceSwitchOrientation.Horizontal, 0, 0)
+            } else {
+                val chatNeeded = measurer.measure(chatText, style = measureStyle, maxLines = 1, softWrap = false).size.width + segmentChromePx
+                val notesNeeded = measurer.measure(notesText, style = measureStyle, maxLines = 1, softWrap = false).size.width + segmentChromePx
+                resolveWorkspaceSwitchLayout(availableWidthPx, gapPx, chatNeeded, notesNeeded)
+            }
+        }
+
+        if (layoutDecision.orientation == WorkspaceSwitchOrientation.Stacked) {
+            Column(
+                Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Segment(
+                    text = chatText,
+                    icon = Lucide.MessageSquareText,
+                    active = workspace == Workspace.Chat,
+                    fontSize = fontSize,
+                    minHeight = minStackedSegmentHeight,
+                    stacked = true,
+                ) { onChange(Workspace.Chat) }
+                Segment(
+                    text = notesText,
+                    icon = Lucide.LayoutGrid,
+                    active = workspace == Workspace.Notes,
+                    fontSize = fontSize,
+                    minHeight = minStackedSegmentHeight,
+                    stacked = true,
+                ) { onChange(Workspace.Notes) }
+            }
+        } else {
+            Layout(
+                content = {
+                    Segment(
+                        text = chatText,
+                        icon = Lucide.MessageSquareText,
+                        active = workspace == Workspace.Chat,
+                        fontSize = fontSize,
+                        minHeight = minHorizontalSegmentHeight,
+                        stacked = false,
+                    ) { onChange(Workspace.Chat) }
+                    Segment(
+                        text = notesText,
+                        icon = Lucide.LayoutGrid,
+                        active = workspace == Workspace.Notes,
+                        fontSize = fontSize,
+                        minHeight = minHorizontalSegmentHeight,
+                        stacked = false,
+                    ) { onChange(Workspace.Notes) }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { measurables, constraints ->
+                val minHeightPx = minHorizontalSegmentHeight.roundToPx()
+                val horizontalAvailable = (constraints.maxWidth - gapPx).coerceAtLeast(0)
+                val (first, second) = segmentWidths(
+                    horizontalAvailable,
+                    measurables[0].maxIntrinsicWidth(Constraints.Infinity),
+                    measurables[1].maxIntrinsicWidth(Constraints.Infinity),
+                )
+                val rowHeight = maxOf(
+                    minHeightPx,
+                    measurables[0].maxIntrinsicHeight(first),
+                    measurables[1].maxIntrinsicHeight(second),
+                )
+                val chat = measurables[0].measure(Constraints.fixed(first, rowHeight))
+                val notes = measurables[1].measure(Constraints.fixed(second, rowHeight))
+                layout(constraints.maxWidth, rowHeight) {
+                    chat.placeRelative(0, 0)
+                    notes.placeRelative(first + gapPx, 0)
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun Segment(text: String, icon: List<String>, active: Boolean, fontSize: TextUnit, onClick: () -> Unit) {
+private fun Segment(
+    text: String,
+    icon: List<String>,
+    active: Boolean,
+    fontSize: TextUnit,
+    minHeight: Dp,
+    stacked: Boolean,
+    onClick: () -> Unit,
+) {
     val shape = RoundedCornerShape(7.5.dp)
     val activeBg = Sm.pick(Sm.Surface, Color(0x1CFFFFFF))
     val segShadow = Sm.pick(Color(0x100F172A), Color.Transparent)
+    val lineBreak = remember(text) { headingLineBreakFor(text) }
     Row(
-        Modifier.height(40.dp)
+        Modifier
+            .then(if (stacked) Modifier.fillMaxWidth() else Modifier)
+            .heightIn(min = minHeight)
             .then(if (active && !Sm.isDark) Modifier.shadow(1.dp, shape, ambientColor = segShadow, spotColor = segShadow) else Modifier)
             .clip(shape)
             .then(if (active) Modifier.background(activeBg) else Modifier)
             .clickable(onClick = onClick)
-            .semantics { role = Role.Button }
-            .padding(horizontal = 6.dp),
+            .semantics {
+                role = Role.Button
+                selected = active
+            }
+            .padding(
+                horizontal = if (stacked) 12.dp else 6.dp,
+                vertical = if (stacked) 6.dp else 4.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
+        horizontalArrangement = if (stacked) Arrangement.Start else Arrangement.Center,
     ) {
         LucideIcon(icon, 14.5.dp, if (active) Sm.Ink else Sm.TabMuted)
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(if (stacked) 8.dp else 6.dp))
         Text(
-            text, color = if (active) Sm.Ink else Sm.TabMuted, fontSize = fontSize,
+            text = text,
+            color = if (active) Sm.Ink else Sm.TabMuted,
+            fontSize = fontSize,
             fontWeight = if (active) FontWeight(580) else FontWeight(520),
-            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+            style = if (stacked) TextStyle(lineBreak = lineBreak) else TextStyle.Default,
+            maxLines = if (stacked) 2 else 1,
+            softWrap = stacked,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -1228,8 +1335,7 @@ fun pageKindLabel(kind: PageKind): Int = when (kind) {
 
 // ---------------------------------------------------------------------------------------------
 // 工作区首页（网页 NotesHome，手机）：左右 20、下 96；顶部切换（上距 4）；
-// Studio 头部（"Workspace" 30/750 + 胶囊操作键 New project / Import Markdown）→ Studio Quick-Create Deck 卡片 →
-// 类型筛选栏（All | Notes | Whiteboards | Slides）→ Studio Quick-Create Deck → 最近编辑 → 圆角卡片分组列表（带语义色图标块、Favorites 类型标签）。
+// 工作区标题与操作 → 类型筛选栏 → AI 输入卡 → 最近编辑 → 分组列表。
 
 @Composable
 fun NotesHome(
@@ -1274,6 +1380,40 @@ fun NotesHome(
             WorkspaceLoadPhase.Error -> Unit
             WorkspaceLoadPhase.Empty -> if (state.error == null && !projectsFailed) NotesEmpty(state.kinds, busy, onCreate, onImport, onGenerate, onImportPptx)
             WorkspaceLoadPhase.Ready -> NotesHomeList(state, projects, projectsLoaded, busy, rowDrag, onOpen, onCreate, onMove, onOpenProject, onNewProject, onToggleExpanded, onImport, onGenerate, onImportPptx)
+        }
+    }
+}
+
+/** 标题与按钮无法并排时将操作组移至下一行末端。列表行只需给页名保留四个字宽，日期或类型移到下方时与页名对齐。 */
+@Composable
+private fun WorkspaceTitleRow(
+    modifier: Modifier,
+    heading: Boolean = false,
+    title: @Composable () -> Unit,
+    trailing: @Composable () -> Unit,
+) {
+    Layout(
+        modifier = modifier,
+        content = {
+            title()
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { trailing() }
+        },
+    ) { (name, detail), constraints ->
+        val width = constraints.maxWidth
+        val end = detail.measure(constraints.copy(minWidth = 0))
+        val gap = if (heading) 8.dp else 10.dp
+        val remaining = if (end.width == 0) width else width - end.width - gap.roundToPx()
+        val required = if (heading) name.maxIntrinsicWidth(Constraints.Infinity) else 4 * HomePageTitleSize.roundToPx()
+        val stacked = end.width > 0 && remaining < required
+        val label = name.measure(Constraints.fixedWidth(if (stacked) width else remaining))
+        val verticalGap = if (heading) gap.roundToPx() else 0
+        val height = if (stacked) label.height + verticalGap + end.height else maxOf(label.height, end.height)
+        layout(width, height) {
+            label.placeRelative(0, if (stacked) 0 else (height - label.height) / 2)
+            end.placeRelative(
+                if (stacked && !heading) 0 else width - end.width,
+                if (stacked) height - end.height else (height - end.height) / 2,
+            )
         }
     }
 }
@@ -1343,7 +1483,6 @@ private fun NotesHomeList(
         drag.rowAccepts.clear()
         sections.forEach { section -> section.roots.forEach { drag.rowAccepts[it.id] = section.kind.wire } }
     }
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val haptic = LocalHapticFeedback.current
     val quickCreateKind = state.quickCreateKindFor(activeFilter)
     val plusOpensMenu = activeFilter == null && multiKind
@@ -1354,23 +1493,24 @@ private fun NotesHomeList(
     var moreAnchor by remember { mutableStateOf<IntRect?>(null) }
     var moreMenuOpen by remember { mutableStateOf(false) }
 
-    // 标题行：大标题「工作区」（保留拖出项目投放区）+ 行尾两个 40 圆形图标按钮「＋」「…」。
-    Row(
-        Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    val title = stringResource(R.string.workspace)
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    WorkspaceTitleRow(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        heading = true,
+        title = {
+            Text(
+                title,
+                modifier = Modifier.zone(""),
+                color = Sm.Ink,
+                fontSize = 28.sp,
+                lineHeight = 34.sp,
+                fontWeight = FontWeight(750),
+                letterSpacing = if (usesZeroLetterSpacing(title, rtl)) 0.sp else (-0.03).em,
+                style = LocalTextStyle.current.copy(lineBreak = headingLineBreakFor(title)),
+            )
+        },
     ) {
-        Text(
-            stringResource(R.string.workspace),
-            modifier = Modifier.weight(1f).zone(""),
-            color = Sm.Ink,
-            fontSize = 28.sp,
-            lineHeight = 34.sp,
-            fontWeight = FontWeight(750),
-            letterSpacing = if (rtl) 0.sp else (-1.1).sp,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
         val plusLabel = stringResource(if (plusOpensMenu) R.string.ws_new_page else newPageLabel(quickCreateKind))
         val newKindEntries = kinds.map { kind -> kind to stringResource(newPageLabel(kind)) }
         Box(
@@ -1633,28 +1773,29 @@ private fun RecentNotesCarousel(
                 key(page.id) {
                     val shape = RoundedCornerShape(14.dp)
                     val iconShape = RoundedCornerShape(9.dp)
+                    val badgeShape = RoundedCornerShape(10.dp)
                     val title = page.title.ifEmpty { stringResource(R.string.sb_untitled) }
                     Column(
-                        Modifier.width(168.dp).height(132.dp)
+                        Modifier.width(168.dp).heightIn(min = 132.dp)
                             .shadow(1.dp, shape, ambientColor = Color(0x0A0F172A), spotColor = Color(0x0A0F172A))
                             .clip(shape).background(Sm.Surface).border(1.dp, Sm.Border, shape)
                             .clickable(enabled = !busy, role = Role.Button) { onOpen(page.id) }
                             .alpha(if (busy) 0.55f else 1f),
                     ) {
-                        Box(Modifier.fillMaxWidth().height(44.dp)) {
-                            NoteCoverBanner(page.cover, page.coverPosition, page.kind, Modifier.fillMaxSize())
+                        Box(Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
+                            NoteCoverBanner(page.cover, page.coverPosition, page.kind, Modifier.matchParentSize())
                             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(1.dp).background(Sm.Border))
                             if (multiKind) {
                                 Box(
-                                    Modifier.align(Alignment.TopEnd).padding(6.dp)
-                                        .clip(CircleShape).background(Sm.Surface.copy(alpha = 0.88f)).border(1.dp, Sm.Border, CircleShape)
-                                        .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                                    Modifier.align(Alignment.TopEnd).padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 16.dp)
+                                        .clip(badgeShape).background(Sm.Surface.copy(alpha = 0.88f)).border(1.dp, Sm.Border, badgeShape)
+                                        .padding(horizontal = 4.dp, vertical = 1.5.dp),
                                 ) {
                                     Text(stringResource(pageKindLabel(page.kind)), color = pageKindTextColor(page.kind), fontSize = 10.5.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
-                        Column(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, bottom = 10.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp)) {
                             Box(
                                 Modifier.offset(y = (-14).dp).size(30.dp)
                                     .shadow(2.dp, iconShape, ambientColor = Color(0x120F172A), spotColor = Color(0x120F172A))
@@ -1666,11 +1807,10 @@ private fun RecentNotesCarousel(
                             Text(
                                 title,
                                 color = Sm.Ink, fontSize = 13.5.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.offset(y = (-8).dp),
                             )
-                            Spacer(Modifier.weight(1f))
-                            Text(shortDate(page.updatedAt), color = Faint, fontSize = 11.5.sp, lineHeight = 14.sp)
+                            Text(shortDate(page.updatedAt), modifier = Modifier.fillMaxWidth(), color = Faint, fontSize = 11.5.sp, lineHeight = 14.sp)
                         }
                     }
                 }
@@ -2100,13 +2240,27 @@ private fun HomeEmptyCard(text: String) {
     }
 }
 
+private val HomePageTitleSize = 15.5.sp
+
+@Composable
+private fun HomePageLabel(title: String, modifier: Modifier, detail: @Composable () -> Unit) {
+    WorkspaceTitleRow(
+        modifier = modifier,
+        title = {
+            Text(title, color = Sm.Text, fontSize = HomePageTitleSize, lineHeight = 22.sp,
+                fontWeight = FontWeight(530), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        trailing = detail,
+    )
+}
+
 @Composable
 private fun HomeKindBadge(kind: PageKind) {
     Box(
-        Modifier.clip(CircleShape).background(pageKindSoft(kind)).padding(horizontal = 7.dp, vertical = 2.dp),
+        Modifier.clip(RoundedCornerShape(10.dp)).background(pageKindSoft(kind)).padding(horizontal = 7.dp, vertical = 2.dp),
         Alignment.Center,
     ) {
-        Text(stringResource(pageKindLabel(kind)), color = pageKindTextColor(kind), fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight(550), maxLines = 1)
+        Text(stringResource(pageKindLabel(kind)), color = pageKindTextColor(kind), fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight(550))
     }
 }
 
@@ -2176,9 +2330,9 @@ private fun FavoriteHomeItem(page: NotePageSummary, busy: Boolean, multiKind: Bo
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         HomeIconTile(page.icon, page.kind)
-        Text(page.title, modifier = Modifier.weight(1f), color = Sm.Text, fontSize = 15.5.sp, lineHeight = 22.sp,
-            fontWeight = FontWeight(530), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (multiKind) HomeKindBadge(page.kind)
+        HomePageLabel(page.title, Modifier.weight(1f)) {
+            if (multiKind) HomeKindBadge(page.kind)
+        }
     }
 }
 
@@ -2216,9 +2370,9 @@ private fun HomeItem(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             HomeIconTile(page.icon, page.kind)
-            Text(page.title, modifier = Modifier.weight(1f), color = Sm.Text, fontSize = 15.5.sp, lineHeight = 22.sp,
-                fontWeight = FontWeight(530), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(shortDate(page.updatedAt), color = Faint, fontSize = 12.5.sp, lineHeight = 18.sp)
+            HomePageLabel(page.title, Modifier.weight(1f)) {
+                Text(shortDate(page.updatedAt), color = Faint, fontSize = 12.5.sp, lineHeight = 18.sp)
+            }
         }
         Box(
             Modifier.padding(end = 4.dp).size(36.dp, 40.dp).clip(RoundedCornerShape(7.dp)).clickable(enabled = !busy) { onMove(page) }
@@ -2252,7 +2406,6 @@ private fun NotesEmpty(
     kinds: List<PageKind>, busy: Boolean, onCreate: (PageKind) -> Unit, onImport: () -> Unit,
     onGenerate: ((AiGenerateTarget) -> Unit)?, onImportPptx: (() -> Unit)?,
 ) {
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val emblemShape = RoundedCornerShape(16.dp)
     Column(Modifier.fillMaxWidth().padding(top = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
@@ -2261,8 +2414,17 @@ private fun NotesEmpty(
         ) {
             LucideIcon(Lucide.LayoutGrid, 26.dp, Sm.Ink, strokeWidth = 1.6f)
         }
-        Text(stringResource(R.string.workspace), modifier = Modifier.padding(top = 18.dp), color = Sm.Ink, fontSize = 32.sp,
-            lineHeight = 38.sp, fontWeight = FontWeight(750), letterSpacing = if (rtl) 0.sp else (-1.2).sp)
+        DisplayHeading(
+            text = stringResource(R.string.workspace),
+            maxFontSize = 32.sp,
+            minFontSize = 24.sp,
+            lineHeightRatio = 38f / 32f,
+            letterSpacingRatio = -1.2f / 32f,
+            fontWeight = FontWeight(750),
+            color = Sm.Ink,
+            modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
         val intro = stringResource(R.string.notes_intro).split("%1\$s")
         Text(
             buildAnnotatedString {
