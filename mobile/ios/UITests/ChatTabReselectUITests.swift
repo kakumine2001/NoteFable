@@ -86,6 +86,17 @@ final class ChatTabReselectUITests: XCTestCase {
         attachScreenshot(named: "chat-tab-minimized-tapped")
         XCTAssertTrue(newChatButton(in: app).exists, "Tapping the minimized tab bar must keep the open chat")
         XCTAssertFalse(emptyTitle(in: app).exists, "Tapping the minimized tab bar must not start a new chat")
+
+        // 底栏重新展开后直接点输入框，确认渐隐层不挡触摸，键盘也不遮住输入框。
+        let composer = app.textViews["Ask anything..."]
+        XCTAssertTrue(composer.isHittable)
+        composer.tap()
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.waitForExistence(timeout: 5) {
+            XCTAssertTrue(waitUntil(timeout: 3) { composer.frame.maxY <= keyboard.frame.minY })
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+            attachScreenshot(named: "chat-tab-composer-keyboard")
+        }
     }
 
     // MARK: - Helpers
