@@ -143,7 +143,12 @@ export function useVoiceInput(onTranscript: (text: string) => void, phone: boole
       if (!(await ensureNativeAiConsent())) return done(null);
       if (signal.aborted) return;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const release = () => stream.getTracks().forEach((track) => track.stop());
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        stream.getTracks().forEach((track) => track.stop());
+      };
       // Permission can arrive after cancellation or even after another recording starts.
       if (signal.aborted) return release();
       signal.addEventListener("abort", release, { once: true });
@@ -155,8 +160,12 @@ export function useVoiceInput(onTranscript: (text: string) => void, phone: boole
       recorder.ondataavailable = (event) => {
         if (!signal.aborted && event.data.size) chunks.push(event.data);
       };
-      recorder.onerror = () => done(microphoneError(null));
+      recorder.onerror = () => {
+        release();
+        done(microphoneError(null));
+      };
       recorder.onstop = () => {
+        release();
         if (signal.aborted) return;
         // A disconnected microphone must never submit an unconfirmed recording.
         if (!confirmed) return done(microphoneError(null));
@@ -174,21 +183,27 @@ export function useVoiceInput(onTranscript: (text: string) => void, phone: boole
         setState((prev) => ({ ...prev, elapsedSeconds }));
       }, 1000);
       const timeout = setTimeout(() => current.finish?.(), MAX_VOICE_DURATION_SEC * 1000);
-      function stopRecording() {
+      function stopCapture() {
         clearTimeout(timeout);
         clearInterval(tick);
         stopMeter();
         if (recorder.state !== "inactive") recorder.stop();
+      }
+      function abortRecording() {
+        stopCapture();
         release();
       }
       signal.removeEventListener("abort", release);
-      signal.addEventListener("abort", stopRecording, { once: true });
+      signal.addEventListener("abort", abortRecording, { once: true });
       current.finish = () => {
         if (confirmed || signal.aborted) return;
         confirmed = true;
-        signal.removeEventListener("abort", stopRecording);
+        signal.removeEventListener("abort", abortRecording);
+        // Keep tracks alive until onstop flushes the final audio chunk (Safari/WebKit),
+        // while still releasing immediately if canceled before onstop fires.
+        signal.addEventListener("abort", release, { once: true });
         setState((prev) => ({ ...prev, status: "transcribing", elapsedSeconds: elapsed() }));
-        stopRecording();
+        stopCapture();
       };
     } catch (error) {
       done(microphoneError(error));

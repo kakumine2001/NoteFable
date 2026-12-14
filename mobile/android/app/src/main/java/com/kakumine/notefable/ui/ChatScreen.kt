@@ -1159,8 +1159,8 @@ private fun Composer(
             if (imageMode) ImageModeChip(onImageModeOff)
             BasicTextField(
                 state = field,
-                // 上传附件期间不能改文字（网页此时输入框是只读的）。
-                readOnly = upload != null,
+                // 上传附件或语音录入期间不能改文字，保留插入光标（网页此时输入框是只读的）。
+                readOnly = upload != null || voice.active,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).focusRequester(focus).onFocusChanged {
                     focused = it.isFocused
                     onFocusChange(it.isFocused)
@@ -1173,7 +1173,7 @@ private fun Composer(
                             val isFileUri = uri != null && (uri.scheme == "content" || uri.scheme == "file")
                             isFileUri.also { if (it) files += uri!! }
                         }
-                        if (files.isNotEmpty() && upload == null) onPasteFiles(files, content)
+                        if (files.isNotEmpty() && upload == null && !voice.active) onPasteFiles(files, content)
                         rest
                     },
                 textStyle = TextStyle(fontSize = 16.sp, lineHeight = 24.sp, color = Sm.Text),

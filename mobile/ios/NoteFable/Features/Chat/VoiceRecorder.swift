@@ -90,9 +90,16 @@ final class VoiceRecorder {
                 let level = (Double(recorder.averagePower(forChannel: 0)) + 55) / 55
                 if state.sample(elapsed: elapsed, level: level) {
                     confirm()
-                } else if !recorder.isRecording && elapsed < Double(MAX_VOICE_DURATION_SEC) - 0.1 {
-                    cancel()
-                    return
+                } else if !recorder.isRecording {
+                    // CoreAudio's forDuration clock can stop slightly ahead of systemUptime over 5 minutes;
+                    // submit a completed take instead of discarding it.
+                    if elapsed >= Double(MAX_VOICE_DURATION_SEC) - 1.5 {
+                        _ = state.sample(elapsed: TimeInterval(MAX_VOICE_DURATION_SEC), level: level)
+                        confirm()
+                    } else {
+                        cancel()
+                        return
+                    }
                 }
             }
             try Task.checkCancellation()

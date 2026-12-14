@@ -179,7 +179,7 @@ struct ChatComposer: View {
                 text: draft,
                 selection: selection,
                 placeholder: placeholder,
-                readOnly: uploading,
+                readOnly: uploading || voice.state.phase != .idle,
                 focusRequest: focusRequest,
                 onTextChange: { text in
                     if voice.state.notice != nil { voice.cancel() }
