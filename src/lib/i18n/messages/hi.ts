@@ -59,6 +59,7 @@ export const hi: Record<string, string> = {
   "Attach pages": "पेज अटैच करें",
   "Attached pages": "अटैच किए गए पेज",
   "Ask NoteFable": "NoteFable से पूछें",
+  "Ask about this slide": "इस स्लाइड के बारे में पूछें",
   "Remove quote": "उद्धरण हटाएं",
   "Drop files to attach": "संलग्न करने के लिए फ़ाइलें यहां छोड़ें",
   "Attachment upload failed. Please try again.": "अटैचमेंट अपलोड नहीं हो सका। कृपया फिर से प्रयास करें।",

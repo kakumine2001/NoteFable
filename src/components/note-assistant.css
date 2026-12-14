@@ -9,6 +9,8 @@
 .note-ai-fab { touch-action: none; user-select: none; -webkit-user-select: none; }
 /* ネイティブアプリが編集バーを出している間は、バーに AI の入口があるので右下のボタンを隠す（nf-edit-bar-on は note-native-edit-bar.tsx が付ける）。 */
 html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
+/* スマホのスライドの設定シートが開いている間も隠す（シートの中に AI の入口がある。nf-slides-sheet-on は slides-editor.tsx が付ける）。 */
+html.nf-slides-sheet-on .note-ai-fab:not(.is-open) { display: none; }
 .note-ai-fab.is-dragging { cursor: grabbing; transition: none; }
 .note-ai-fab.is-dragging:active { transform: none; }
 .note-ai-fab:hover { background: var(--notion-hover); }
@@ -75,7 +77,8 @@ html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
 }
 .note-ai-panel.is-sheet {
   position: relative; inset-inline-end: auto; bottom: auto; width: 100%; height: min(34rem, 85dvh); border: 0; border-radius: 1.1rem 1.1rem 0 0;
-  padding-bottom: env(safe-area-inset-bottom); animation: model-sheet-up 200ms ease-out both;
+  /* forwards/both にすると transform の終了フレームが残り続け、中の position: fixed な「＋」メニューがスクロールに引きずられる。 */
+  padding-bottom: env(safe-area-inset-bottom); animation: model-sheet-up 200ms ease-out backwards;
 }
 /* 読み込み中の枠（page-assistant.tsx）から本体へ差し替えたときは、パネル・シート・背景の出てくる動きを繰り返さない。 */
 .note-ai-panel.is-revealed,
@@ -85,6 +88,27 @@ html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
 .note-ai-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.875rem; font-weight: 600; color: var(--notion-text); }
 .note-ai-header .notion-icon-button.is-active { background: var(--notion-active); color: var(--notion-text); }
 .note-ai-header .notion-icon-button:disabled { opacity: 0.4; }
+/* スマホのシートの見出し：文字を大きくしても、履歴・新しい会話・閉じるのボタンは指で押しやすい大きさ（48px）で止め、
+   間の余白も広げず、題名に読める幅を残す（普通の文字の大きさでは今までと同じ 40px）。アイコンは少しだけ大きくする。 */
+.note-ai-panel.is-sheet .note-ai-header { gap: min(0.5rem, 8px); padding-inline: min(0.9rem, 16px) min(0.6rem, 10px); }
+.note-ai-panel.is-sheet .note-ai-header .notion-icon-button { width: min(2.5rem, 48px); height: min(2.5rem, 48px); }
+.note-ai-panel.is-sheet .note-ai-header .notion-icon-button svg { width: clamp(16px, 1rem, 20px); height: clamp(16px, 1rem, 20px); }
+/* 文字をかなり大きくしたとき（390px 幅で 125% 以上など）は、題名を 2 行まで出し、それでも入らないときだけ 2 行目の終わりを「…」にする。 */
+@media (width < 20rem) {
+  .note-ai-panel.is-sheet .note-ai-header { gap: 4px; }
+  .note-ai-panel.is-sheet .note-ai-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: break-word;
+    /* 1 行に入らない長い語だけ、語の切れ目に「-」を入れて折る（短い語は丸ごと次の行へ）。 */
+    hyphens: auto;
+    hyphenate-limit-chars: 10 4 4;
+    line-height: 1.25;
+  }
+}
 /* このノートで始めた会話の一覧（履歴ボタンで開く）。 */
 .note-ai-history ul { display: grid; gap: 0.1rem; margin: 0; padding: 0; list-style: none; }
 .note-ai-history-heading { margin: 0; padding: 0.5rem 0.5rem 0.35rem; font-size: 0.75rem; font-weight: 600; color: var(--notion-muted); }
@@ -155,7 +179,10 @@ html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
   min-width: 0; max-height: 7.5rem; resize: none; border: 0; padding: 0.35rem 0.45rem; font-size: 0.9375rem; line-height: 1.4;
   background: transparent; color: var(--notion-text); outline: none; field-sizing: content;
 }
-.note-ai-tools { display: flex; min-width: 0; align-items: center; gap: 0.35rem; }
+/* スマホのモデル選択の矢印（lucide の chevron-down と同じ形）。 */
+.note-ai-tools { --note-ai-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
+/* 入りきらないとき（長い訳語など）は「自動適用」を次の行へ送り、モデル名もスイッチのラベルも省略しない。 */
+.note-ai-tools { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
 .note-ai-tools > .relative { flex-shrink: 0; }
 .note-ai-tools [data-testid="model-select"] { min-width: 0; flex: 0 1 auto; }
 .note-ai-tools [data-testid="model-select"] .codex-model-trigger { max-width: 100%; }
@@ -176,7 +203,8 @@ html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
   color: var(--notion-muted);
   font-size: 0.78rem;
   font-weight: 500;
-  line-height: 1;
+  /* 1 だとアラビア文字などの下の点が欠けるので少し行の高さを取る。 */
+  line-height: 1.25;
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 .note-ai-auto:hover { background: var(--notion-hover); color: var(--notion-text); }
@@ -251,20 +279,152 @@ html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
 }
 .note-ai-send:hover:not(:disabled) { background: var(--nf-ink-hover); }
 .note-ai-send:disabled { background: var(--notion-active); color: var(--notion-faint); }
-@media (max-width: 639px) {
-  .note-ai-input { font-size: 1rem; min-height: 2.6rem; }
+@media (width < 40rem) {
+  .note-ai-form { padding: 0.5rem 0.7rem 0.6rem; }
+  .note-ai-input { font-size: 1rem; min-height: 2.35rem; }
   .note-ai-send { width: 2.6rem; height: 2.6rem; }
   .note-ai-chip { min-height: 2.6rem; font-size: 0.9375rem; }
-  .note-ai-auto { height: 2.5rem; gap: 0.45rem; padding-inline: 0.7rem 0.55rem; font-size: 0.84375rem; }
+  /* スマホでモデル選択と自動適用が両方あるときは 2 段に分け、どちらも省略や重なりなく読める幅を確保する。
+     モデル選択（/note-embed）や自動適用（読み取り専用ページ）が片方だけのときは 1 段のまま。 */
+  .note-ai-tools:has([data-testid="model-select"]):has(.note-ai-auto) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 0.35rem;
+    row-gap: 0.35rem;
+  }
+  .note-ai-tools:has([data-testid="model-select"]):has(.note-ai-auto) > .relative { grid-column: 1; grid-row: 1; }
+  .note-ai-tools:has([data-testid="model-select"]):has(.note-ai-auto) > [data-testid="model-select"] { grid-column: 2 / -1; grid-row: 1; justify-self: start; }
+  .note-ai-tools:has([data-testid="model-select"]):has(.note-ai-auto) > .note-ai-auto { grid-column: 1 / 3; grid-row: 2; justify-self: start; }
+  .note-ai-tools:has([data-testid="model-select"]):has(.note-ai-auto) > .note-ai-send { grid-column: 3; grid-row: 2; justify-self: end; margin-inline-start: 0; }
+  .note-ai-tools [data-testid="model-select"] { max-width: 100%; }
+  /* モデル名・推論強度・矢印を 1 つの文の流れとして並べ、入りきらないときは単語の切れ目で次の行へ送る（省略しない）。
+     矢印は推論強度の文字の後ろに、語をつなぐ見えない記号（U+2060）の飾りとして描く。部品（svg）のままだと Chrome は
+     その手前で折り返すので、矢印だけが次の行に落ちる。こうすると矢印は必ず推論強度の最後の語と同じ行に残る。
+     推論強度と矢印をまとめる枠（.model-sheet-trigger-tail）がある版でも、ない版でも同じに並ぶ。読み上げはボタンの aria-label。 */
+  .note-ai-tools .model-sheet-trigger {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    min-height: 2.5rem;
+    padding-block: calc((2.5rem - 1.3em) / 2);
+    border-radius: 1.25rem;
+    line-height: 1.3;
+    text-align: start;
+  }
+  .note-ai-tools .model-sheet-trigger > span:first-child,
+  .note-ai-tools .model-sheet-trigger-label {
+    display: inline;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: break-word;
+  }
+  .note-ai-tools .model-sheet-trigger-tail { display: inline; }
+  .note-ai-tools .model-sheet-trigger-effort { display: inline; white-space: normal; overflow-wrap: break-word; }
+  /* モデル名と推論強度の間の空き。ここが 2 つの間でただ一つの折り返し位置になる。 */
+  .note-ai-tools .model-sheet-trigger-effort::before { content: " "; word-spacing: 0.2em; }
+  .note-ai-tools .model-sheet-trigger-effort::after {
+    content: "\2060";
+    margin-inline-start: 0.3rem;
+    padding-inline-start: clamp(16px, 1em, 20px);
+    background-color: currentColor;
+    /* ハイコントラスト表示でも背景色を消されず、文字と同じ色で見えるように。 */
+    forced-color-adjust: none;
+    -webkit-mask: var(--note-ai-chevron) center / clamp(16px, 1em, 20px) no-repeat;
+    mask: var(--note-ai-chevron) center / clamp(16px, 1em, 20px) no-repeat;
+  }
+  .note-ai-tools .model-sheet-trigger svg { display: none; }
+  .note-ai-auto {
+    height: auto;
+    min-height: 2.5rem;
+    gap: 0.45rem;
+    padding-block: 0.35rem;
+    padding-inline: 0.7rem 0.55rem;
+    border-radius: 1.25rem;
+    font-size: 0.84375rem;
+    line-height: 1.25;
+    text-align: start;
+  }
+  .note-ai-auto-label { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: break-word; }
   .note-ai-auto-track { width: 28px; height: 16px; }
   .note-ai-auto-thumb { width: 12px; height: 12px; }
   .note-ai-auto-track[data-on="true"] .note-ai-auto-thumb { transform: translateX(12px); }
 }
-@media (max-width: 380px) {
+@media (max-width: 23.75rem) {
   .note-ai-tools { gap: 0.25rem; }
+  .note-ai-tools:has([data-testid="model-select"]):has(.note-ai-auto) { column-gap: 0.25rem; row-gap: 0.25rem; }
   .note-ai-auto { padding-inline: 0.55rem 0.45rem; font-size: 0.8125rem; }
 }
+/* 文字をとても大きくしたとき（390px で 24px 以上など）は、チャットの入力欄と同じく、モデル選択と「自動適用」にそれぞれ 1 段をまるごと使わせ、
+   その下の段の両端に「＋」と送信を置く。長いモデル名や訳語が単語の途中で折れないようにするため。 */
+@media (width < 18.5rem) {
+  .note-ai-tools:has([data-testid="model-select"]):has(.note-ai-auto) > [data-testid="model-select"] { grid-column: 1 / -1; grid-row: 1; }
+  .note-ai-tools:has([data-testid="model-select"]):has(.note-ai-auto) > .note-ai-auto { grid-column: 1 / -1; grid-row: 2; }
+  .note-ai-tools:has([data-testid="model-select"]):has(.note-ai-auto) > .relative { grid-column: 1; grid-row: 3; }
+  .note-ai-tools:has([data-testid="model-select"]):has(.note-ai-auto) > .note-ai-send { grid-column: 3; grid-row: 3; }
+}
+/* 画面キーボードが開いたときや横向きなど背の低いスマホ画面では、余白を詰めて会話の一覧が隠れないようにする。 */
+@media (width < 40rem) and (max-height: 36rem) {
+  .note-ai-panel.is-sheet { height: min(34rem, 94dvh); }
+  .note-ai-panel.is-sheet .sheet-grip { padding-block: 0.35rem 0.15rem; }
+  .note-ai-panel.is-sheet .note-ai-header { padding-block: 0.35rem; }
+  .note-ai-panel.is-sheet .note-ai-form { gap: 0.35rem; padding: 0.4rem 0.65rem 0.45rem; }
+  .note-ai-panel.is-sheet .note-ai-composer { padding: 0.25rem 0.35rem; }
+  .note-ai-panel.is-sheet .note-ai-input { min-height: 2.1rem; max-height: 4.5rem; padding-block: 0.2rem; }
+  .note-ai-panel.is-sheet .note-ai-tools { row-gap: 0.25rem; }
+}
+/* 文字がとても大きいまま画面キーボードを出したとき（高さが文字 24 個分を切る）は、入力欄を 2 行までにして、会話の一覧の場所を残す。 */
+@media (width < 40rem) and (max-height: 24rem) {
+  .note-ai-panel.is-sheet .note-ai-input { max-height: calc(2.8em + 0.4rem); }
+  /* それでも入りきらないときは、会話の一覧に最低限の高さを残し、シート全体を縦にスクロールできるようにする（下の操作が切れて押せなくならない）。
+     入力欄の枠だけをスクロールさせると、「＋」の上に開くメニューがその枠で切れてしまう。 */
+  .note-ai-panel.is-sheet { overflow-y: auto; overscroll-behavior: contain; }
+  /* 見出し（履歴・新しい会話・閉じる）はスクロールしても上に残す。 */
+  .note-ai-panel.is-sheet .note-ai-header { position: sticky; top: 0; z-index: 2; background: var(--notion-bg); }
+  .note-ai-panel.is-sheet .note-ai-list { min-height: min(7.5rem, 30dvh); }
+  .note-ai-panel.is-sheet .note-ai-tools .model-sheet-trigger { padding-block: 0.3rem; }
+  .note-ai-panel.is-sheet .note-ai-auto { padding-block: 0.25rem; }
+}
+/* シートの「＋」メニューはパネルの見える範囲内に収め、入りきらないときはメニュー自身を縦にスクロールできるようにする。
+   文字を大きくしても左右の余白を 8px で止めて長い訳語（ロシア語・ドイツ語など）の折り返し幅を広く取り、右端からはみ出さないようにする。 */
+.note-ai-panel.is-sheet .attach-menu {
+  position: fixed;
+  bottom: auto;
+  inset-inline-start: auto;
+  width: min(17rem, calc(100vw - 16px));
+  margin-bottom: 0;
+  padding: min(0.4rem, 8px);
+  scroll-padding-block: min(0.4rem, 8px);
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+.note-ai-panel.is-sheet .attach-menu .attach-row {
+  min-width: 0;
+  gap: min(0.65rem, 12px);
+  padding: min(0.4rem, 8px) min(0.6rem, 12px);
+}
+.note-ai-panel.is-sheet .attach-menu .attach-row > span {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.note-ai-panel.is-sheet .attach-menu .attach-row strong,
+.note-ai-panel.is-sheet .attach-menu .attach-row small {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+/* 承認・破棄ボタンが入りきらないときは縮めて文字を途中で折らず、次の行へ送る（長い訳語や大きな文字）。 */
+.note-ai-panel .page-edit-actions { flex-wrap: wrap; }
+/* 会話の本文から受け継ぐ overflow-wrap: anywhere のままだと、幅の計算の端数でボタンの語の最後の 1 文字だけが次の行へ落ちる
+   （「Отклонит / ь」）。語が 1 行に入るならボタンを広げ、入らないときだけ折る。 */
+.note-ai-panel .page-edit-apply, .note-ai-panel .page-edit-discard { overflow-wrap: break-word; }
 /* スマホでは、承認ボタンも他の操作と同じ大きさにそろえる。 */
-@media (max-width: 639px) {
-  .note-ai-panel .page-edit-apply, .note-ai-panel .page-edit-discard { min-height: 2.5rem; padding: 0 1rem; font-size: 0.9375rem; }
+@media (width < 40rem) {
+  /* 左右の余白は文字を大きくしても 16px で止め、「Verwerfen」などの語がボタンの中で途中から折れないようにする。 */
+  .note-ai-panel .page-edit-apply, .note-ai-panel .page-edit-discard { min-height: 2.5rem; padding: 0 min(1rem, 16px); font-size: 0.9375rem; }
 }

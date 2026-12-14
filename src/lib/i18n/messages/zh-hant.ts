@@ -132,6 +132,7 @@ export const zhHant: Record<string, string> = {
   "Ask NoteFable": "問 NoteFable",
   "Ask a question, work through your Workspace, or bring in a file.": "提出問題、整理工作區裡的內容，或帶入一份檔案。",
   "Ask about the note, whiteboard or slide deck you are working on — or keep chat and page open side by side on desktop.": "隨時針對正在編輯的筆記、白板或投影片提問，或在桌面端把聊天與頁面左右並排開啟。",
+  "Ask about this slide": "問當前頁",
   "Ask anything — NoteFable searches when needed...": "儘管提問，NoteFable 會在需要時搜尋…",
   "Ask anything...": "儘管提問…",
   "Ask in chat, inside the page, or side by side on desktop — or select text, shapes or a slide and click Ask NoteFable. The AI proposes edits to notes, whiteboards and slides for your approval, and inside an open page you can turn on auto-apply with one-click undo.": "在聊天、頁面內或桌面分屏裡開口，或框選文字、圖形、投影片點選「問 NoteFable」。AI 會對筆記、白板和投影片給出待你確認的修改提案；在當前開啟的頁面中，也可開啟自動應用並一鍵撤銷。",

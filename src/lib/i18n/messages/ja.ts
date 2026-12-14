@@ -614,6 +614,7 @@ export const ja: Record<string, string> = {
   "Let the AI read your pages": "ページの内容を AI に読ませる",
   "Attached pages": "添付したページ",
   "Ask NoteFable": "NoteFable に聞く",
+  "Ask about this slide": "このスライドについて聞く",
   "Remove quote": "引用を外す",
   "Drop files to attach": "ここにドロップして添付",
   "Attach": "添付",

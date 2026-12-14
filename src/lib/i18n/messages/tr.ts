@@ -59,6 +59,7 @@ export const tr: Record<string, string> = {
   "Attach pages": "Sayfa ekle",
   "Attached pages": "Eklenen sayfalar",
   "Ask NoteFable": "NoteFable'a sor",
+  "Ask about this slide": "Bu slayt hakkında sor",
   "Remove quote": "Alıntıyı kaldır",
   "Drop files to attach": "Eklemek için dosyaları bırakın",
   "Attachment upload failed. Please try again.": "Ek yüklenemedi. Lütfen tekrar deneyin.",

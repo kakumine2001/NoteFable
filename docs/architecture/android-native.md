@@ -111,7 +111,7 @@ mobile/android/
 
 ## 后台生成（每个聊天各自的回答）
 
-和网页 `page.tsx`（`sessionMessagesRef`、`streamingSessions`、`migrateCachedMessages`）一样：切换聊天、开新聊天都不停掉正在生成的回答。实现都在 `ChatViewModel` 内部，公开接口没变，单元测试在 `ChatViewModelBackgroundTest`。
+和网页工作区（`page.tsx` 的 `streamingSessions`，`src/lib/workspace-page/use-message-cache.ts` 的 `sessionMessagesRef`、`migrateCachedMessages`）一样：切换聊天、开新聊天都不停掉正在生成的回答。实现都在 `ChatViewModel` 内部，公开接口没变，单元测试在 `ChatViewModelBackgroundTest`。
 
 - 每个聊天一份消息缓存、一个发送任务（上传附件和回答），按会话 ID 存。界面的 `messages` 只显示当前聊天。没有会话 ID 时以本机键隔离不同草稿，收到 ID 后迁移到正式会话。
 - 服务端先建会话、稍后才回 `X-Session-Id`，这期间这个会话已经出现在侧栏，用户可能先打开它（读到的历史只有这次的提问）甚至又发了一条。迁移不覆盖已有的东西：读来的历史换成本机这份，之后在那边发的消息接在后面；两个任务都算这个聊天在发送，停止键两个都停。
@@ -302,7 +302,7 @@ mobile/android/
 - 单元（`ui/ChatFind.kt` 的 `ChatFind`）：提问分引用（`ChatQuote.split`）和正文；回答用 `MathMarkdown.prepare` 后的 Markdown 树，段落、标题、列表项、引用块里的段落、代码块、表格单元格各是一个单元，文字用库自己的 `buildMarkdownAnnotatedString`（和 `AnswerMarkdown` 画出来的同一份，行内图片 / 公式记作一个 `\uFFFC`，不匹配），键是块在 Markdown 里的起点（`p<start>`、引用块里加 `q<start>/` 前缀），所以数出来的命中和画出来的涂色一一对应；显示的回答经 `UiMessage.displayedAnswer`（系统文翻译）。匹配移植 `src/lib/chat-find.ts`（`search-fold` 折叠、UTF-16 下标、不重叠、最多 5,000 处）。
 - 涂色与滚动：`MessageList` 每条消息用 `LocalChatFindRow` 传这条的命中；`FindableText` / `FindableHeader` / `CodeBlock` / `AnswerTable` / `UserTurn` 按单元键取出范围加背景（`ChatFindPaint`：全部 `#66FFCF00`，现在那处 `#BFFF8A00`），现在那处用这段文字的 `BringIntoViewRequester` 滚进可视区（上下各留两行）；不在屏幕上的消息先 `scrollToItem`，查找时停止贴底。
 - 查找栏窄的时候（`findBarFit`，页面内查找同一条）：输入框至少留 56dp，No results 只显示“0/0”（`contentDescription` 仍是完整文案），还放不下就去掉行首的搜索图标；“3/12”原样显示。测试 `FindBarFitTest`。
-- 回答还在生成或换了版本时停 250ms 重算（`ChatFindController.refresh`），现在那处尽量不变、不滚。
+- 回答还在生成或换了版本时停 250ms 重算（`ChatFindController.refresh`），现在那处尽量不变、不滚。网页另外在输入检索词后 2 秒内从 0 处变为有命中时跳到第一处（网页长会话的旧消息、延迟渲染的 Markdown 会晚到 DOM）；这里检索时内容已全，不需要这一步。之后出现的新命中两边都只更新计数和涂色。
 - 测试：`ChatFindTest`（折叠、跨行内样式、表格 / 代码 / 引用、公式和图片不算、上限、刷新保留位置）。
 
 ## 系统分享接收
@@ -338,7 +338,7 @@ mobile/android/
 
 - 身份：条目放在 `v1-<命名空间>/`，`scope.json` 记着写入时 `IdentityGate.snapshot()` 确定的指纹（Cookie 的散列）和 `/api/account` 的账号标记（散列）。冷启动时指纹对不上、还没确定或登录账号超过 365 天没确认就整个移走不读；`NoteFableRoot.onIdentityChanged` 最先调 `removeAll()`；`AccountViewModel.refresh` 拿到账号后调 `verifyAccount`，不同就清掉并通知 `ChatViewModel` / `SidebarViewModel` / `NotesViewModel` 丢掉磁盘来的、还没被服务端确认的内容后重读。清之前先当场调 `addWipeHook` 接上的 App 级缓存（图片，见下面“图片缓存”）。
 - 写入：请求前拿 `token()`（缓存世代 + 闸门代数 + 当时的指纹），回来后带着它 `store`；期间换过身份就不写。写入经公平的 `Mutex` 按调用顺序在 `Dispatchers.IO` 上做（临时文件再改名），按最近使用（修改时间）淘汰。
-- `ChatViewModel`：`serverMessages` 记每个聊天最近一次的服务端 DTO，完成事件对上时把这一回合接在后面存（`persistDoneTurn`，`Activity.encodeStored` 把途中经过还原成服务端的 JSON；有失败、提案、图片、附件时不存）；`diskShown` 记着正在显示磁盘版本的聊天；磁盘来的列表还没被服务端确认时不做空闲预读。
+- `ChatViewModel`：`serverMessages` 记每个聊天最近一次的服务端 DTO，完成事件对上时把这一回合接在后面存（`persistDoneTurn`，`Activity.encodeStored` 把途中经过还原成服务端的 JSON；有失败、提案、图片、附件时不存）；`diskShown` 记着正在显示磁盘版本的聊天；磁盘来的列表还没被服务端确认时不做空闲预读。打开未进内存缓存的聊天时并行读网络与磁盘：网络先成功时直接取消磁盘读并采用服务端版本；网络因断网等可恢复错误先于磁盘失败时仍等待磁盘读完，经 `epoch` / `cacheEpoch` / `PersistentCache.isCurrent` 核对身份未变且未被清除后恢复显示并提示加载失败；`404`（删除）或 `401` / `403`（登录失效 / 权限撤销）绝不还原并清除本地缓存。
 - `/note-embed`：`NoteEmbedBridge.cacheScope()` 返回 `PersistentCache.webScope()`（指纹 + 命名空间），网页的页面正文缓存按它分区（[notes-flow.md](notes-flow.md#页面列表与正文的持久缓存web--android--ios)）。`verifyAccount` 清缓存时 `NoteFableRoot` 的清除监听让常驻 WebView 发 `notefable:cache-scope` 事件（`NoteEmbedHost.cacheScopeChanged`），开着的网页马上清掉自己存的；换身份时 WebView 直接销毁。
 - 测试：`PersistentCacheTest`、`ChatViewModelDiskCacheTest`、`SidebarViewModelTest` / `NotesViewModelTest` 的磁盘缓存用例、`ActivityTest` 的 `encodeStored`。
 

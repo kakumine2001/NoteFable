@@ -260,6 +260,11 @@ function currentScope(): string | null {
   return adoptedScope;
 }
 
+// いま確立している識別子に紐づく永続スコープ ID（未確立・切替後・ストレージ不可なら null）。
+export function currentIdentityScope(): string | null {
+  return currentScope();
+}
+
 function clearShared() {
   writeScope(null);
   adoptedScope = null;
@@ -491,6 +496,17 @@ async function evict(target: CacheBackend, kind: CacheKind, keep: string, scope:
 // 消えた会話・ページ（404・ゴミ箱・削除）を外す。
 export function evictCached(key: string) {
   return enqueue((target) => target.remove([key])).then(() => undefined);
+}
+
+// 別の場所（離脱保存・別のタブ）で version まで保存されたページ：端末に残した本文がそれより古いときだけ外す
+// （このタブや別のタブがすでに書いた同じ版・新しい版は残す。オフラインで開き直すときに使う）。
+export function evictCachedBelow(key: string, version: number) {
+  return enqueue(async (target) => {
+    const existing = await target.readMeta(key);
+    if (!existing) return;
+    if (existing.version !== undefined && existing.version >= version) return;
+    await target.remove([key]);
+  }).then(() => undefined);
 }
 
 // 一覧に無くなった会話の発言を外す（別の端末で消された会話を残さない）。

@@ -7,7 +7,9 @@ import {
   draftFingerprint,
   initLeaveSaveBridge,
   KEEPALIVE_MAX_BYTES,
+  LEAVE_SAVE_WARM_INTERVAL_MS,
   resetLeaveSaveBridgeForTests,
+  warmLeaveSaveWorker,
   type LeaveSaveDoneMessage,
 } from "./leave-page-save";
 import { NoteSaveError, NoteSaveQueue } from "./note-save-queue";
@@ -43,8 +45,19 @@ function createSwHarness(fetchImpl: (url: string, init: RequestInit) => Promise<
   const broadcasts: unknown[] = [];
   const waitUntils: Promise<unknown>[] = [];
   const script = readFileSync(path.join(process.cwd(), "public", "sw.js"), "utf8");
+  const channels: { name: string; onmessage: ((event: { data: unknown }) => void) | null }[] = [];
+  const selfMessages: unknown[] = [];
+  class FakeBroadcastChannel {
+    onmessage: ((event: { data: unknown }) => void) | null = null;
+    constructor(public name: string) { channels.push(this); }
+    postMessage() {}
+    close() {}
+  }
   runInNewContext(script, {
+    BroadcastChannel: FakeBroadcastChannel,
     self: {
+      // 自分宛ての message（BroadcastChannel で受けた保存の間、止められないようにする合図）。
+      registration: { active: { postMessage: (data: unknown) => { selfMessages.push(data); } } },
       location: { href: "https://notefable.test/sw.js", origin: "https://notefable.test" },
       addEventListener: (type: string, handler: (event: unknown) => void) => handlers.set(type, handler),
       skipWaiting: () => {},
@@ -82,7 +95,11 @@ function createSwHarness(fetchImpl: (url: string, init: RequestInit) => Promise<
     return { reply, settle: () => Promise.all(waitUntils) };
   }
 
-  return { sendMessage, broadcasts, settleAll: () => Promise.all(waitUntils) };
+  // 文書が BFCache へ入るときに BroadcastChannel で送った離脱保存（SW は起きている）。
+  function broadcast(data: unknown) {
+    for (const channel of channels) if (channel.name === "notefable:leave-save") channel.onmessage?.({ data });
+  }
+  return { sendMessage, broadcast, selfMessages, waitUntils, broadcasts, settleAll: () => Promise.all(waitUntils) };
 }
 
 describe("draftFingerprint", () => {
@@ -202,6 +219,14 @@ describe("dispatchLeavePageSave", () => {
     });
     expect(viaSw.transport).toBe("sw");
     expect(await viaSw.promise).toMatchObject({ ok: true, version: 2 });
+
+    // 未保存の編集の間の「起きていて」は、確かめた SW にだけ、間引いて送る。
+    const warmCount = () => posted.filter((msg) => (msg as { type?: string }).type === "notefable:warm").length;
+    warmLeaveSaveWorker(1_000_000);
+    warmLeaveSaveWorker(1_000_000 + LEAVE_SAVE_WARM_INTERVAL_MS - 1);
+    expect(warmCount()).toBe(1);
+    warmLeaveSaveWorker(1_000_000 + LEAVE_SAVE_WARM_INTERVAL_MS);
+    expect(warmCount()).toBe(2);
 
     // Broadcast message from SW reaches listener.
     const doneEvent = { data: { type: "notefable:leave-save-done", pageId: "p1", savedVersion: 2 } } as MessageEvent;
@@ -457,5 +482,36 @@ describe("NoteSaveQueue external leave-save reconciliation", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("public/sw.js BroadcastChannel leave saves", () => {
+  it("accepts the warm-up message, and holds itself alive with a self message until a broadcast leave save finishes", async () => {
+    let finish!: (response: Response) => void;
+    const fetched: string[] = [];
+    const sw = createSwHarness((url) => {
+      fetched.push(url);
+      return new Promise<Response>((resolve) => { finish = resolve; });
+    });
+    // 起こすだけの合図には何もしない（返事も送信もしない）。
+    sw.sendMessage({ type: "notefable:warm" });
+    expect(fetched).toEqual([]);
+    expect(sw.waitUntils).toHaveLength(0);
+
+    sw.broadcast({ type: "notefable:leave-save", pageId: "p1", url: "/api/pages/p1", body: JSON.stringify({ title: "Long", version: 0 }), draftKey: "k" });
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    expect(fetched).toEqual(["https://notefable.test/api/pages/p1"]);
+    expect(sw.selfMessages).toEqual([{ type: "notefable:hold" }]);
+    // 自分宛ての合図を受けると、送っている保存が終わるまで waitUntil で延ばす。
+    sw.sendMessage(sw.selfMessages[0]);
+    expect(sw.waitUntils).toHaveLength(1);
+    let held = true;
+    void sw.waitUntils[0].then(() => { held = false; });
+    await Promise.resolve();
+    expect(held).toBe(true);
+    finish(new Response(JSON.stringify({ version: 1, page: { id: "p1", version: 1 } }), { status: 200 }));
+    await sw.settleAll();
+    expect(held).toBe(false);
+    expect(sw.broadcasts).toEqual([expect.objectContaining({ type: "notefable:leave-save-done", pageId: "p1", savedVersion: 1 })]);
   });
 });

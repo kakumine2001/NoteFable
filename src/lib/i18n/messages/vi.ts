@@ -59,6 +59,7 @@ export const vi: Record<string, string> = {
   "Attach pages": "Đính kèm trang",
   "Attached pages": "Trang đã đính kèm",
   "Ask NoteFable": "Hỏi NoteFable",
+  "Ask about this slide": "Hỏi về trang này",
   "Remove quote": "Xóa trích dẫn",
   "Drop files to attach": "Thả tệp để đính kèm",
   "Attachment upload failed. Please try again.": "Tải tệp đính kèm lên thất bại. Vui lòng thử lại.",

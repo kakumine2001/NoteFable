@@ -59,6 +59,7 @@ export const ptBR: Record<string, string> = {
   "Attach pages": "Anexar páginas",
   "Attached pages": "Páginas anexadas",
   "Ask NoteFable": "Perguntar ao NoteFable",
+  "Ask about this slide": "Perguntar sobre este slide",
   "Remove quote": "Remover citação",
   "Drop files to attach": "Solte os arquivos para anexar",
   "Attachment upload failed. Please try again.": "Falha ao enviar o anexo. Tente novamente.",

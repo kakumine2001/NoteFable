@@ -113,7 +113,7 @@ const LazyPageAssistantPanel = createLazyUi(
 // ページは、編集案の Apply を押すまで変わらない（チャットと同じ仕組み）。「自動適用」を入れると、編集案はすぐ適用され、カードから元に戻せる。
 // 入力欄はチャットと同じ機能を持つ：「＋」メニュー（ファイル・写真、ノートの添付）とモデル選択。画像の作成だけは置かない（ページの編集には使わない）。
 // ホワイトボード・スライドのエディターは、選んだ要素・スライドを selection（文字と ID）で渡す。
-export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pageLocked = false, model, reasoning, onModelChange, onReasoningChange, flush, embedded = false, selection = null, onClearSelection, openSignal = 0, hidden = false, quickActions, selectionActions, anchor = null, onGenerateImage }: {
+export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pageLocked = false, model, reasoning, onModelChange, onReasoningChange, flush, embedded = false, selection = null, onClearSelection, openSignal = 0, hidden = false, quickActions, selectionActions, anchor = null, onGenerateImage, onOpen }: {
   pageId: string;
   pageKind?: PageKind;
   pageTitle: string;
@@ -141,6 +141,8 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
   anchor?: HTMLElement | null;
   // 「＋」メニューからページの画像生成ダイアログを開く（編集できるときだけ渡す）。
   onGenerateImage?: () => void;
+  // 右下のボタンでパネルを開いたとき（キャンバスのエディターが、外した選択を添付し直す）。
+  onOpen?: () => void;
 }) {
   const { t, dir } = useI18n();
   const panelTitle = PANEL_TITLE[pageKind];
@@ -169,11 +171,17 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
   const openPanel = () => {
     setOpen(true);
     setLatched(true);
+    onOpen?.();
   };
   const close = useCallback(() => {
+    // PC で、パネルの中（入力欄・閉じるボタンなど）にフォーカスがあるまま閉じたら（Esc・閉じるボタン）、丸いボタンへ戻す。
+    // そのままだとフォーカスが行き場を失ってページの先頭（body）に落ち、キーボードで使う人が迷子になる。
+    // スマホではフォーカスを動かさない（開くときと同じ。読み上げや画面キーボードの位置を奪わない）。
+    const active = document.activeElement;
+    if (!phone && active instanceof HTMLElement && active.closest(".note-ai-panel")) fabElement?.focus({ preventScroll: true });
     setOpen(false);
     setRevealed(false);
-  }, []);
+  }, [phone, fabElement]);
   const markRevealed = useCallback(() => setRevealed(true), []);
   // 「Ask AI」で範囲が渡されたら（openSignal が増えたら）、パネルを開く（入力欄へのフォーカスと履歴一覧を閉じるのは本体）。
   // 分割表示で隠れている間の合図は開かずに読み捨てる。

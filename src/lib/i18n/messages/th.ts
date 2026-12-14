@@ -59,6 +59,7 @@ export const th: Record<string, string> = {
   "Attach pages": "แนบหน้า",
   "Attached pages": "หน้าที่แนบไว้",
   "Ask NoteFable": "ถาม NoteFable",
+  "Ask about this slide": "ถามเกี่ยวกับสไลด์นี้",
   "Remove quote": "ลบข้อความที่อ้างอิง",
   "Drop files to attach": "วางไฟล์ที่นี่เพื่อแนบ",
   "Attachment upload failed. Please try again.": "อัปโหลดไฟล์แนบไม่สำเร็จ กรุณาลองอีกครั้ง",

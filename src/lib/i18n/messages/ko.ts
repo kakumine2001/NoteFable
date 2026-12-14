@@ -59,6 +59,7 @@ export const ko: Record<string, string> = {
   "Attach pages": "페이지 첨부",
   "Attached pages": "첨부된 페이지",
   "Ask NoteFable": "NoteFable에게 묻기",
+  "Ask about this slide": "이 슬라이드에 대해 묻기",
   "Remove quote": "인용 삭제",
   "Drop files to attach": "여기에 놓아 파일 첨부",
   "Attachment upload failed. Please try again.": "첨부 파일 업로드에 실패했어요. 다시 시도해 주세요.",

@@ -116,7 +116,7 @@ export type WhiteboardElementStatus =
 export function SlideInspector({
   slide, slideCount, selection, theme, editable, onChange, onReplaceImage, onGenerateImage, onReportImage,
   whiteboardStatus, refreshingWhiteboardIds, onRefreshWhiteboard, onReplaceWhiteboard, onOpenWhiteboard,
-  onDelete, onLayout, onToggleHidden, onTransition, onApplyTransitionAll, onAskAi,
+  onDelete, onLayout, onToggleHidden, onTransition, onApplyTransitionAll, onAskSlide, onAskSelection,
 }: {
   slide: Slide;
   slideCount: number;
@@ -137,18 +137,23 @@ export function SlideInspector({
   onToggleHidden: () => void;
   onTransition: (transition: SlideTransition) => void;
   onApplyTransitionAll: (transition: SlideTransition) => void;
-  onAskAi?: () => void;
+  // この枚について AI に聞く（要素を選んでいないとき。右下の AI ボタンは「この枚」を添付しないので、ここが入口）。
+  onAskSlide?: () => void;
+  // 選んだ要素について AI に聞く（スマホの設定シートだけ。ほかでは右下の AI ボタンが選んだ要素を自動で添付する）。
+  onAskSelection?: () => void;
 }) {
   const t = useT();
   const selected = slide.elements.filter((element) => selection.has(element.id));
   const update = (ids: Set<string>, patch: (element: SlideElement) => SlideElement, field: string) =>
     onChange(updateElements(slide, ids, patch), `${field}:${[...ids].join(",")}`);
   // ロック中でも AI に質問できるよう、fieldset（disabled={!editable}）の外に出す。
+  const onAskAi = selected.length ? onAskSelection : onAskSlide;
+  const askLabel = selected.length ? t("Ask NoteFable") : t("Ask about this slide");
   const askAiSection = onAskAi ? (
     <div className="slides-inspector-section slides-inspector-ai">
-      <button type="button" className="slides-wide-button slides-inspector-ask-ai" onClick={onAskAi} title={t("Ask NoteFable")}>
+      <button type="button" className="slides-wide-button slides-inspector-ask-ai" onClick={onAskAi} title={askLabel}>
         <AppIcon size={18} />
-        <span className="slides-inspector-ask-ai-label">{t("Ask NoteFable")}</span>
+        <span className="slides-inspector-ask-ai-label">{askLabel}</span>
         {selected.length > 1 && <span className="slides-inspector-ask-ai-count">{selected.length}</span>}
       </button>
     </div>

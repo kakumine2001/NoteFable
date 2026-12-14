@@ -4,7 +4,7 @@ import { accountIdentityKey, resetDialogCaches, syncDialogCacheIdentity } from "
 import { applyProfileEdit, profileEditChanges, type AccountUser, type ProfileEdit } from "@/lib/user-profile";
 import { msg } from "@/lib/i18n/translate";
 import { accountCacheTag, verifyPersistentCacheAccount } from "@/lib/persistent-cache";
-import { consumeAuthRedirectPending, getIdentityRevision, markIdentityEstablished, notifyOtherTabsIdentityChanged } from "@/lib/web-identity";
+import { consumeAuthRedirectPending, getIdentityRevision, markIdentityEstablished, notifyOtherTabsIdentityChanged, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 
 export { saveLocaleIfSignedIn };
 
@@ -22,7 +22,9 @@ export type Account = {
   trialDays?: number;
 };
 
-type Snapshot = { account: Account | null; saveError: string };
+// generation: 別タブでのログイン・ログアウト・アカウント削除・切り替えのたびに進む（このタブが見ている利用者の世代）。
+// 世代が変わったら、開いていた設定の窓などの前の利用者の画面は閉じる。
+type Snapshot = { account: Account | null; saveError: string; generation: number };
 
 // ログイン中の利用者の情報を、ページ全体で 1 か所に持つ。デスクトップ用とスマホのドロワー用に別々のサイドバーが
 // 同時に作られても、同じ状態を見て（取得も 1 回だけ）、片方で変えた名前や写真がもう片方に反映されないことがないようにする。
@@ -30,11 +32,17 @@ let confirmed: Account | null = null;
 // サーバーにまだ確定していない編集。画面には「確定済みの状態 + これらの編集」を見せる。
 let pending: ProfileEdit[] = [];
 let saveError = "";
+// 読み込み中か、この世代の情報を読み終えた（どちらでもないときだけ読みに行く）。
 let loadStarted = false;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+// 利用者の世代。別タブで識別子が変わると進め、それより前に始めた読み込み・保存の返事は捨てる（前の利用者の名前や写真を書き戻さない）。
+let generation = 0;
+let unsubscribeIdentity: (() => void) | null = null;
+let unsubscribeRecovery: (() => void) | null = null;
 // 保存はこの鎖で 1 件ずつ順番に送る。送った順に確定するので、古い返事が新しい編集を巻き戻さない。
 let chain: Promise<void> = takeDirectLocaleChain();
 const listeners = new Set<() => void>();
-const serverSnapshot: Snapshot = { account: null, saveError: "" };
+const serverSnapshot: Snapshot = { account: null, saveError: "", generation: 0 };
 let snapshot: Snapshot = serverSnapshot;
 
 function view(): Account | null {
@@ -43,7 +51,7 @@ function view(): Account | null {
 }
 
 function publish() {
-  snapshot = { account: view(), saveError };
+  snapshot = { account: view(), saveError, generation };
   listeners.forEach((listener) => listener());
 }
 
@@ -56,19 +64,68 @@ function subscribe(listener: () => void) {
 
 const LOAD_RETRY_MS = [2000, 6000, 15000];
 
+// 別タブでログイン・ログアウト・アカウント削除・アカウントの切り替えがあった（web-identity.ts の storage の知らせ）。
+// このタブはページを読み直さないので、サイドバーの名前・写真・設定の入口が前の利用者のままにならないよう、
+// 前の利用者の情報と送信待ちの編集をすぐ外し（読み込み中と同じ表示。ログインボタンは出さない）、GET /api/account を 1 回読み直す。
+// 前の世代で始めた読み込み・保存の返事は捨てる。知らせは利用者の操作のたびに 1 回だけで、定期的には読まない。
+function onCrossTabIdentityChange() {
+  generation += 1;
+  if (retryTimer) clearTimeout(retryTimer);
+  retryTimer = null;
+  loadStarted = false;
+  confirmed = null;
+  // 前の利用者の送信待ちの編集は、新しい利用者へは送らない（sendPatch / sendPhoto が世代を見て送らずに捨てる）。
+  pending = [];
+  saveError = "";
+  publish();
+  loadAccount();
+}
+
+// 読み込みに失敗したまま（試し直しも尽きた）なら、タブへ戻ったときやネットワークが戻ったときに 1 回だけ読み直す。
+function recoverIfFailed() {
+  if (loadStarted || retryTimer || confirmed) return;
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+  loadAccount();
+}
+
+function watchIdentity() {
+  if (typeof window === "undefined") return;
+  unsubscribeIdentity ??= subscribeCrossTabIdentityChange(onCrossTabIdentityChange);
+  if (unsubscribeRecovery || typeof window.addEventListener !== "function") return;
+  window.addEventListener("online", recoverIfFailed);
+  window.addEventListener("focus", recoverIfFailed);
+  document.addEventListener("visibilitychange", recoverIfFailed);
+  unsubscribeRecovery = () => {
+    window.removeEventListener("online", recoverIfFailed);
+    window.removeEventListener("focus", recoverIfFailed);
+    document.removeEventListener("visibilitychange", recoverIfFailed);
+  };
+}
+
 export function loadAccount(attempt = 0) {
+  watchIdentity();
   if (loadStarted) return;
   loadStarted = true;
+  if (retryTimer) clearTimeout(retryTimer);
+  retryTimer = null;
+  const mine = generation;
   // 取得できなかったときは、少し待って数回やり直す（一時的な通信エラーで、ログインボタンが出ないままにならないように）。
   const retry = () => {
+    if (mine !== generation) return;
     loadStarted = false;
     const delay = LOAD_RETRY_MS[attempt];
-    if (delay !== undefined) setTimeout(() => loadAccount(attempt + 1), delay);
+    if (delay === undefined) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (mine === generation) loadAccount(attempt + 1);
+    }, delay);
   };
   const revision = getIdentityRevision();
   fetch("/api/account", { cache: "no-store" })
     .then((response) => (response.ok ? response.json() : null))
     .then((data: Account | null) => {
+      // 読んでいる間に別タブで識別子が変わった：前の利用者の返事なので使わない（新しい世代の読み込みが別に動いている）。
+      if (mine !== generation) return;
       if (!data) return retry();
       syncDialogCacheIdentity(accountIdentityKey(data.user));
       // 残しておいた一覧・会話・ページ（persistent-cache.ts）が別のアカウントのもの（Cookie の期限切れ、別の端末での削除・
@@ -108,7 +165,9 @@ export function useAccount() {
   return current;
 }
 
-async function sendPatch(patch: ProfileEdit) {
+async function sendPatch(patch: ProfileEdit, mine: number) {
+  // 待っている間に別タブで利用者が変わった：Cookie はもう新しい利用者のものなので、前の利用者の編集は送らずに捨てる。
+  if (mine !== generation) return;
   try {
     const response = await fetch("/api/account", {
       method: "PATCH",
@@ -116,16 +175,22 @@ async function sendPatch(patch: ProfileEdit) {
       body: JSON.stringify(patch),
     });
     const data = await response.json().catch(() => ({}));
+    if (mine !== generation) return;
     if (!response.ok || !data.user) throw new Error(typeof data.error === "string" ? data.error : msg("Could not save."));
     if (confirmed) confirmed = { ...confirmed, user: data.user as AccountUser };
     // 保存できたら、先の編集で出たエラー表示は消す。
     saveError = "";
   } catch (error) {
+    if (mine !== generation) return;
     // 失敗した編集だけを取り除く（あとに続く編集は残る）。
     saveError = error instanceof Error ? error.message : msg("Could not save.");
   } finally {
-    pending.shift();
-    publish();
+    // 世代が変わったときは送信待ちごと外してあるので、表示も書き換えない。
+    if (mine === generation) {
+      const index = pending.indexOf(patch);
+      if (index >= 0) pending.splice(index, 1);
+      publish();
+    }
   }
 }
 
@@ -136,16 +201,19 @@ export function saveProfile(patch: ProfileEdit) {
   pending.push(patch);
   saveError = "";
   publish();
-  chain = chain.then(() => sendPatch(patch));
+  const mine = generation;
+  chain = chain.then(() => sendPatch(patch, mine));
   return chain;
 }
 
-async function sendPhoto(photo: Blob) {
+async function sendPhoto(photo: Blob, mine: number) {
+  if (mine !== generation) return msg("Could not upload that photo. Try again.");
   try {
     const body = new FormData();
     body.append("file", photo, "avatar");
     const response = await fetch("/api/account/avatar", { method: "POST", body });
     const data = await response.json().catch(() => ({}));
+    if (mine !== generation) return "";
     if (!response.ok || !data.user) return typeof data.error === "string" ? data.error : msg("Could not upload that photo. Try again.");
     if (confirmed) confirmed = { ...confirmed, user: data.user as AccountUser };
     saveError = "";
@@ -158,7 +226,8 @@ async function sendPhoto(photo: Blob) {
 
 // 切り抜いた写真を保存する。名前などの保存と同じ順番に並べて送る。失敗したときは理由の文を返し、成功したら空文字を返す。
 export function uploadPhoto(photo: Blob): Promise<string> {
-  const run = chain.then(() => sendPhoto(photo));
+  const mine = generation;
+  const run = chain.then(() => sendPhoto(photo, mine));
   chain = run.then(() => undefined);
   return run;
 }
@@ -180,6 +249,13 @@ export function resetAccountStore() {
   pending = [];
   saveError = "";
   loadStarted = false;
+  if (retryTimer) clearTimeout(retryTimer);
+  retryTimer = null;
+  generation = 0;
+  unsubscribeIdentity?.();
+  unsubscribeIdentity = null;
+  unsubscribeRecovery?.();
+  unsubscribeRecovery = null;
   chain = Promise.resolve();
   resetDirectLocaleChain();
   snapshot = serverSnapshot;

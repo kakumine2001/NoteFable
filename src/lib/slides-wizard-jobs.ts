@@ -17,6 +17,7 @@ import {
 } from "@/lib/slides-image-jobs-client";
 import { usageLimitErrorFrom, type UsageTier } from "@/lib/usage-plans";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
+import { readLivePageTitle } from "@/lib/live-page-titles";
 import type { NotePageSummary } from "@/types/notes";
 
 // 「AI でスライドを作る」の窓の状態と要求（docs/architecture/slides.md の「AI 生成幻灯片」）。
@@ -139,7 +140,10 @@ function dismissFinished(key: string) {
 }
 
 // model はいま選んでいるチャットモデル（サーバーはそのモデルの既定の推論強度で呼ぶ）。
-export function openSlidesWizard({ entry, model }: { entry: SlidesEntry; model: string }) {
+export function openSlidesWizard({ entry: requested, model }: { entry: SlidesEntry; model: string }) {
+  // ノートから開くときは、題名の入力中で一覧より先に進んでいる題名を出す（一覧の行から作った入口は、保存されるまで前の題名を持つ）。
+  const liveTitle = requested.type === "note" ? readLivePageTitle(requested.pageId) : undefined;
+  const entry: SlidesEntry = requested.type === "note" && liveTitle !== undefined ? { ...requested, title: liveTitle } : requested;
   const key = slidesEntryKey(entry);
   if (shown && shown.key !== key) dismissFinished(shown.key);
   shown = { key, entry, model, picker: false, failed: false };

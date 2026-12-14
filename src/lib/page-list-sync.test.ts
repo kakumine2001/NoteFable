@@ -254,6 +254,125 @@ describe("PageListRevalidator", () => {
     expect(runs).toBe(4);
   });
 
+  it("gives a later, independent failure its own two retries", async () => {
+    outcome = "failed";
+    const revalidator = make();
+    revalidator.readStarted();
+    await advance(5000);
+    // First failure cycle: one read and two retries, then it waits.
+    revalidator.remoteChanged();
+    await advance(PAGE_LIST_SYNC_TIMING.debounceMs);
+    await advance(PAGE_LIST_SYNC_TIMING.failureRetryMs[0]);
+    await advance(PAGE_LIST_SYNC_TIMING.failureRetryMs[1]);
+    expect(runs).toBe(3);
+    await advance(60_000);
+    expect(runs).toBe(3);
+    // A new notice from another tab starts a fresh cycle with the same bound.
+    revalidator.remoteChanged();
+    await advance(PAGE_LIST_SYNC_TIMING.debounceMs);
+    expect(runs).toBe(4);
+    await advance(PAGE_LIST_SYNC_TIMING.failureRetryMs[0]);
+    expect(runs).toBe(5);
+    await advance(PAGE_LIST_SYNC_TIMING.failureRetryMs[1]);
+    expect(runs).toBe(6);
+    await advance(120_000);
+    expect(runs).toBe(6);
+    // So does coming back online.
+    revalidator.foreground();
+    await advance(PAGE_LIST_SYNC_TIMING.debounceMs);
+    await advance(PAGE_LIST_SYNC_TIMING.failureRetryMs[0]);
+    await advance(PAGE_LIST_SYNC_TIMING.failureRetryMs[1]);
+    expect(runs).toBe(9);
+    await advance(120_000);
+    expect(runs).toBe(9);
+  });
+
+  it("folds triggers that arrive during a retry wait or a read into the current cycle", async () => {
+    outcome = "failed";
+    holdRuns = true;
+    const revalidator = make();
+    revalidator.readStarted();
+    await advance(5000);
+    revalidator.remoteChanged();
+    await advance(PAGE_LIST_SYNC_TIMING.debounceMs);
+    expect(runs).toBe(1);
+    // A notice while the read is in flight joins it.
+    revalidator.remoteChanged();
+    pendingRun!.resolve("failed");
+    await advance(PAGE_LIST_SYNC_TIMING.debounceMs);
+    expect(runs).toBe(1);
+    // A notice while waiting to retry only brings the retry forward; it does not refill the budget.
+    revalidator.remoteChanged();
+    await advance(PAGE_LIST_SYNC_TIMING.focusedIntervalMs);
+    expect(runs).toBe(2);
+    pendingRun!.resolve("failed");
+    await advance(PAGE_LIST_SYNC_TIMING.debounceMs);
+    revalidator.foreground();
+    await advance(PAGE_LIST_SYNC_TIMING.focusedIntervalMs);
+    expect(runs).toBe(3);
+    pendingRun!.resolve("failed");
+    await advance(120_000);
+    expect(runs).toBe(3);
+  });
+
+  it("does not retry a cancelled or outdated read", async () => {
+    outcome = "skipped";
+    const revalidator = make();
+    revalidator.readStarted();
+    await advance(5000);
+    revalidator.remoteChanged();
+    await advance(PAGE_LIST_SYNC_TIMING.debounceMs);
+    expect(runs).toBe(1);
+    await advance(120_000);
+    expect(runs).toBe(1);
+  });
+
+  it("retries a caller's own failed read (a cold start) twice, and stops once a read succeeds", async () => {
+    const revalidator = make();
+    revalidator.readStarted();
+    outcome = "failed";
+    revalidator.readSettled("failed");
+    await advance(PAGE_LIST_SYNC_TIMING.failureRetryMs[0] - 1);
+    expect(runs).toBe(0);
+    await advance(1);
+    expect(runs).toBe(1);
+    outcome = "ok";
+    await advance(PAGE_LIST_SYNC_TIMING.failureRetryMs[1]);
+    expect(runs).toBe(2);
+    await advance(120_000);
+    expect(runs).toBe(2);
+    // A caller's later failure starts its own cycle.
+    revalidator.readStarted();
+    outcome = "failed";
+    revalidator.readSettled("failed");
+    await advance(PAGE_LIST_SYNC_TIMING.failureRetryMs[0]);
+    await advance(PAGE_LIST_SYNC_TIMING.failureRetryMs[1]);
+    expect(runs).toBe(4);
+    await advance(120_000);
+    expect(runs).toBe(4);
+  });
+
+  it("does not retry while hidden, and a later return starts a fresh bounded cycle", async () => {
+    outcome = "failed";
+    const revalidator = make();
+    revalidator.readStarted();
+    await advance(5000);
+    revalidator.remoteChanged();
+    await advance(PAGE_LIST_SYNC_TIMING.debounceMs);
+    expect(runs).toBe(1);
+    visible = false;
+    await advance(120_000);
+    expect(runs).toBe(1);
+    visible = true;
+    revalidator.foreground();
+    await advance(PAGE_LIST_SYNC_TIMING.debounceMs);
+    await advance(PAGE_LIST_SYNC_TIMING.failureRetryMs[0]);
+    await advance(PAGE_LIST_SYNC_TIMING.failureRetryMs[1]);
+    expect(runs).toBe(4);
+    await advance(120_000);
+    expect(runs).toBe(4);
+  });
+
   it("keeps the notice while it cannot read, and catches up when the first load settles", async () => {
     canRun = false;
     const revalidator = make();

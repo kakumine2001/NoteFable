@@ -59,6 +59,7 @@ export const fr: Record<string, string> = {
   "Attach pages": "Joindre des pages",
   "Attached pages": "Pages jointes",
   "Ask NoteFable": "Demander à NoteFable",
+  "Ask about this slide": "Demander à propos de cette diapositive",
   "Remove quote": "Retirer la citation",
   "Drop files to attach": "Déposez les fichiers pour les joindre",
   "Attachment upload failed. Please try again.": "Échec de l’importation de la pièce jointe. Veuillez réessayer.",
