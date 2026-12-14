@@ -130,8 +130,11 @@ struct ChatMessageList: View {
         if Task.isCancelled { return }
         guard ScreenshotHooks.consume(scene) else { return }
         #if DEBUG
-        // 比内容还长的距离就是滚到最上面。
-        await scroll.fixtureScroll(distanceFromBottom: scene == .chatScrolled ? 360 : CGFloat.greatestFiniteMagnitude)
+        if scene == .chatScrolled {
+            guard await scroll.fixtureScrollIntoAnswer() else { return }
+        } else {
+            await scroll.fixtureScrollToTop()
+        }
         #endif
         ScreenshotHooks.markReady(scene)
     }

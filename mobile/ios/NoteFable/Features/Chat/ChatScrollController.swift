@@ -323,9 +323,32 @@ extension ChatScrollController {
         return ChatFindTargetCheck(visible: shown, detail: detail, tick: tick, frame: shown ? frame : nil)
     }
 
-    /// CI 截图（chat-scrolled）用：停止跟随，先跳到最上面，再平滑地滚到离底部 `distance` 处停住，
-    /// 让消息在浮动顶栏下面、"滚动到底部"按钮也显示出来。不改跟随规则本身。
-    func fixtureScroll(distanceFromBottom distance: CGFloat) async {
+    /// 长回答排版期间列表高度还会变，按实测距离确认正文已滚到输入栏后面再截图。
+    func fixtureScrollIntoAnswer() async -> Bool {
+        var stable = 0
+        for _ in 0..<40 {
+            guard !Task.isCancelled else { return false }
+            if let view = scrollView, view.window != nil {
+                let target = max(-view.adjustedContentInset.top, bottomOffset(view) - 480)
+                if distanceToBottom >= 360, abs(view.contentOffset.y - target) <= 1 {
+                    stable += 1
+                    if stable == 4 { return true }
+                } else {
+                    stable = 0
+                    following = false
+                    view.setContentOffset(CGPoint(x: view.contentOffset.x, y: target), animated: false)
+                    evaluate()
+                }
+            } else {
+                stable = 0
+            }
+            try? await Task.sleep(for: .milliseconds(75))
+        }
+        return false
+    }
+
+    /// 应用商店的回答、表格截图：回到顶部，露出提问。
+    func fixtureScrollToTop() async {
         guard let scrollView else { return }
         following = false
         scrollView.setContentOffset(
@@ -335,7 +358,7 @@ extension ChatScrollController {
         try? await Task.sleep(nanoseconds: 100_000_000)
         // 等的时候列表可能换了（换了会话）：用现在接着的那个。
         guard let current = self.scrollView else { return }
-        let target = max(-current.adjustedContentInset.top, bottomOffset(current) - distance)
+        let target = -current.adjustedContentInset.top
         current.setContentOffset(CGPoint(x: current.contentOffset.x, y: target), animated: true)
         try? await Task.sleep(nanoseconds: 450_000_000)
         evaluate()

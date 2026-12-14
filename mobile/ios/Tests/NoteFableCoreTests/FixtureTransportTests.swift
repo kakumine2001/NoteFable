@@ -141,6 +141,7 @@ final class FixtureTransportTests: XCTestCase {
             FixtureCatalog.IDs.meetingSession,
             FixtureCatalog.IDs.liveSession,
             FixtureCatalog.IDs.longSession,
+            FixtureCatalog.IDs.scrolledSession,
             FixtureCatalog.IDs.findSession,
             FixtureCatalog.IDs.tripPage,
             FixtureCatalog.IDs.packingPage,
@@ -449,6 +450,12 @@ final class FixtureTransportTests: XCTestCase {
         XCTAssertEqual(chat.state.messages.count, 4)
         XCTAssertEqual(split.historyCount(chat.state.messages), 2)
         XCTAssertEqual(chat.state.conversationId, long)
+
+        // 同一批截图先重新生成、再拍聊天滚动时，后者仍然有完整的长回答。
+        chat.openSession(FixtureCatalog.IDs.scrolledSession)
+        try await waitUntil { !chat.state.messagesLoading && chat.state.messages.count == 4 }
+        XCTAssertEqual(chat.state.messages.last?.content, answer.content)
+        XCTAssertNotEqual(chat.state.messages.last?.id, answer.id)
         XCTAssertTrue(misses.items.isEmpty, "unexpected fixture misses: \(misses.items)")
 
         // 收尾：这个回答的流一直开着。换身份当场取消所有的流（停止键要等满服务端的时限）。
