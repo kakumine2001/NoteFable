@@ -107,6 +107,7 @@ export type Message = {
   reasoningEffort?: string | null;
   // アシスタントが生成した画像。通常添付とは別に大きく表示する。
   generatedImages?: {
+    modelLabel?: string;
     // 画像添付 ID、またはストリーミング中のローカル ID。
     id: string;
     // 表示用 URL。生成中は data URL、履歴では画像取得 API の URL になる。
@@ -153,6 +154,7 @@ export type ImageGenerationResult = {
   // 完成画像のデータ。
   image?: {
     id?: string;
+    modelLabel?: string;
     // 表示用の base64 data URL。
     dataUrl?: string;
     // 画像 MIME type。

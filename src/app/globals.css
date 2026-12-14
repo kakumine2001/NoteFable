@@ -3153,6 +3153,17 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
   margin: 0 0 0.85rem;
 }
 
+.generated-image-card { min-width: 0; margin: 0; }
+.image-model-caption {
+  margin-block-start: 6px;
+  color: var(--notion-muted);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  font-weight: 400;
+  text-align: start;
+}
+.ws-image-stage + .image-model-caption { text-align: center; }
+
 .generated-image-shell {
   /* ダウンロードボタンを画像右下に重ねるため、画像コンテナを相対配置にする。 */
   position: relative;

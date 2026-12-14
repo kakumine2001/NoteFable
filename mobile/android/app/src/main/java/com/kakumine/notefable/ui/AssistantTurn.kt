@@ -153,21 +153,23 @@ internal fun AssistantTurn(
             val generatedAlt = stringResource(R.string.generated_image)
             Column(Modifier.widthIn(max = 576.dp).padding(bottom = 13.6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 message.images.forEach { image ->
-                    GeneratedImage(
-                        image = image,
-                        watchedGeneration = watchedGeneration,
-                        onOpen = { displayedImage ->
-                            openViewer(
-                                ViewerImage(
-                                    id = displayedImage.id,
-                                    dataUrl = displayedImage.dataUrl,
-                                    mimeType = displayedImage.mimeType,
-                                    alt = generatedAlt,
-                                ),
-                            )
-                        },
-                        onSave = saveImage,
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        GeneratedImage(
+                            image = image,
+                            watchedGeneration = watchedGeneration,
+                            onOpen = { displayedImage ->
+                                openViewer(
+                                    ViewerImage(
+                                        id = displayedImage.id,
+                                        dataUrl = displayedImage.dataUrl,
+                                        mimeType = displayedImage.mimeType,
+                                        alt = generatedAlt,
+                                    ),
+                                )
+                            },
+                            onSave = saveImage,
+                        )
+                    }
                 }
             }
         }
@@ -471,6 +473,11 @@ private fun GeneratedImage(
             }
         }
         if (fresh) PaperReveal(Modifier.matchParentSize())
+    }
+    if (loaded) {
+        (image.modelLabel ?: source.modelLabel)?.let { label ->
+            Text(stringResource(R.string.generated_by_model, label), color = Sm.Muted, fontSize = 12.sp, lineHeight = 16.sp)
+        }
     }
 }
 

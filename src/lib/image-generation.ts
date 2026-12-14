@@ -1,7 +1,8 @@
 import sharp from "sharp";
 import { sniffImage } from "@/lib/note-file-keys";
 import { optionalEnv, requireEnv } from "@/lib/env";
-import { DEFAULT_IMAGE_MODEL, IMAGE_MODELS, type ImageModel } from "@/lib/models";
+import { resolveImageModel } from "@/lib/image-model";
+import { IMAGE_MODELS, type ImageModel } from "@/lib/models";
 import { fitImageReference } from "@/lib/image-reference";
 import { postGeminiImageRequest } from "@/lib/image-routing";
 import { MAX_GEMINI_IMAGE_TOTAL_BYTES } from "@/lib/upload-limits";
@@ -92,7 +93,7 @@ export async function createImageApiGeneration(
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json; charset=utf-8" },
     body: stringifyJsonForProxy({
-      model: options?.model ? IMAGE_MODELS[options.model] : optionalEnv("OPENAI_IMAGE_MODEL") || DEFAULT_IMAGE_MODEL,
+      model: resolveImageModel(options?.model),
       prompt,
       n: 1,
       size,
@@ -124,7 +125,7 @@ export async function createImageApiEdit(
   const baseURL = optionalEnv("OPENAI_BASE_URL") || "https://api.openai.com/v1";
   const formData = new FormData();
 
-  formData.append("model", options?.model ? IMAGE_MODELS[options.model] : optionalEnv("OPENAI_IMAGE_MODEL") || DEFAULT_IMAGE_MODEL);
+  formData.append("model", resolveImageModel(options?.model));
   formData.append("prompt", prompt);
   formData.append("n", "1");
   formData.append("size", size);

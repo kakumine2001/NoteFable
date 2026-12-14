@@ -97,7 +97,7 @@ export async function forkSession(userId: string, sessionId: string, messageId: 
       where: { sessionId, id: { in: path }, active: true },
       select: {
         id: true, role: true, content: true, model: true, reasoningEffort: true, activity: true, thinkingMs: true, createdAt: true,
-        attachments: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { filename: true, mimeType: true, size: true, extractedText: true, imageStoragePath: true, createdAt: true } },
+        attachments: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { filename: true, mimeType: true, size: true, extractedText: true, imageStoragePath: true, imageModel: true, createdAt: true } },
         notes: { select: { noteId: true, position: true, selectionIds: true } },
       },
     });

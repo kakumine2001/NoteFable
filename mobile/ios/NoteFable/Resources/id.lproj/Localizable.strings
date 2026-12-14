@@ -272,6 +272,7 @@
 "answer_copy_failed" = "Tidak dapat menyalin. Pilih teks lalu salin secara manual.";
 "image_download" = "Unduh gambar";
 "image_open" = "Buka gambar";
+"generated_by_model" = "Dibuat dengan %1$s";
 "generated_image" = "Gambar hasil buatan AI";
 "ai_reply" = "Balasan AI";
 "proposal_report" = "Laporkan konten AI";

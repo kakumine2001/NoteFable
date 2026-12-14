@@ -92,6 +92,7 @@ describe("POST /api/pages/images", () => {
       name: "ai-image.png",
       mimeType: "image/png",
       prompt: "A calm lighthouse",
+      modelLabel: "GPT Image 2.6 Flare",
     });
     expect(typeof json.reportToken).toBe("string");
     expect(json.reportToken.length).toBeGreaterThan(20);
@@ -192,6 +193,7 @@ describe("POST /api/pages/images", () => {
       .mockResolvedValueOnce({ data: [{ b64_json: SAMPLE_PNG_BASE64 }] });
     const ok = await POST(makeMultipartRequest({ prompt: "clean diagram", referenceImage: sketch }));
     expect(ok.status).toBe(201);
+    expect((await ok.json()).modelLabel).toBe("Nano Banana 3");
     const task = mocks.createImageApiEdit.mock.calls[0][0];
     expect(task).toContain("preserving its layout");
     expect(task).toContain("clean diagram");

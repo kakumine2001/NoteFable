@@ -91,9 +91,10 @@ describe("image generation conversation wiring", () => {
     const response = await POST(request());
     const created = mocks.createMessage.mock.calls[1][0].data.attachments.create;
     expect(created.id).toBeTruthy();
+    expect(created.imageModel).toBe("gpt-image-2.6-sunburst");
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect((await response.json()).image).toEqual({
-      id: created.id, mimeType: "image/png", dataUrl: `data:image/png;base64,${generatedPng}`,
+      id: created.id, modelLabel: "GPT Image 2.6 Sunburst", mimeType: "image/png", dataUrl: `data:image/png;base64,${generatedPng}`,
     });
   });
 
@@ -142,6 +143,7 @@ describe("image generation conversation wiring", () => {
       .mockResolvedValueOnce(new Response("unavailable", { status: 503 }));
     const response = await POST(request("owned"));
     expect(response.status).toBe(200);
+    expect((await response.json()).image.modelLabel).toBe("GPT Image 2.6 Sunburst");
     const [decision, ...attempts] = mocks.fetch.mock.calls;
     expect(decision[0]).toMatch(/\/decisions$/);
     expect(JSON.parse(JSON.parse(decision[1].body).input)).toEqual({ prompt: "これを画像にして", referenceCount: 0 });
@@ -163,7 +165,8 @@ describe("image generation conversation wiring", () => {
       }));
     const response = await POST(request());
     expect(response.status).toBe(200);
-    expect((await response.json()).image.dataUrl).toBe("data:image/png;base64," + generatedPng);
+    expect((await response.json()).image).toMatchObject({ dataUrl: "data:image/png;base64," + generatedPng, modelLabel: "Nano Banana 3" });
+    expect(mocks.createMessage.mock.calls[1][0].data.attachments.create.imageModel).toBe("gemini-nano-banana-3");
     expect(mocks.fetch).toHaveBeenCalledTimes(2);
     expect(mocks.fetch.mock.calls[1][0]).toMatch(/\/interactions$/);
     expect(mocks.write).toHaveBeenCalledTimes(1);

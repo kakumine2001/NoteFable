@@ -1398,7 +1398,7 @@ final class ChatViewModel {
             let imageId = image.id ?? nextLocalId()
             updateAssistant(run, assistantId) {
                 $0.generatingImage = false
-                $0.images = [GeneratedImageDto(id: imageId, dataUrl: image.dataUrl, mimeType: image.mimeType)]
+                $0.images = [GeneratedImageDto(id: imageId, dataUrl: image.dataUrl, mimeType: image.mimeType, modelLabel: image.modelLabel)]
             }
             completed = true
         } catch {

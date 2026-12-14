@@ -1805,6 +1805,7 @@ export default function Home() {
       const image = {
         id: event.image.id ?? crypto.randomUUID(),
         dataUrl: event.image.dataUrl,
+        modelLabel: event.image.modelLabel,
         mimeType: event.image.mimeType ?? "image/png",
       };
       const commit = () => updateCachedMessages(requestSessionKey, (current) =>

@@ -272,6 +272,7 @@
 "answer_copy_failed" = "Impossible de copier. Sélectionnez le texte et copiez-le manuellement.";
 "image_download" = "Télécharger l’image";
 "image_open" = "Ouvrir l’image";
+"generated_by_model" = "Générée avec %1$s";
 "generated_image" = "Image générée";
 "ai_reply" = "Réponse de l’IA";
 "proposal_report" = "Signaler un contenu d’IA";

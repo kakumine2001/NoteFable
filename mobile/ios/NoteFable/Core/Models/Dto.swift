@@ -122,12 +122,13 @@ struct GeneratedImageDto: Encodable, Equatable, Sendable, Identifiable {
     var id: String
     var dataUrl: String
     var mimeType: String = "image/png"
+    var modelLabel: String? = nil
 }
 
 extension GeneratedImageDto: Decodable {
     init(from decoder: Decoder) throws {
         let f = try DtoFields(decoder)
-        self.init(id: try f.req("id"), dataUrl: try f.req("dataUrl"), mimeType: try f.or("mimeType", "image/png"))
+        self.init(id: try f.req("id"), dataUrl: try f.req("dataUrl"), mimeType: try f.or("mimeType", "image/png"), modelLabel: try f.opt("modelLabel"))
     }
 }
 
@@ -283,12 +284,13 @@ struct GeneratedImagePayload: Encodable, Equatable, Sendable {
     var dataUrl: String = ""
     var mimeType: String = "image/png"
     var id: String? = nil
+    var modelLabel: String? = nil
 }
 
 extension GeneratedImagePayload: Decodable {
     init(from decoder: Decoder) throws {
         let f = try DtoFields(decoder)
-        self.init(dataUrl: try f.or("dataUrl", ""), mimeType: try f.or("mimeType", "image/png"), id: try f.opt("id"))
+        self.init(dataUrl: try f.or("dataUrl", ""), mimeType: try f.or("mimeType", "image/png"), id: try f.opt("id"), modelLabel: try f.opt("modelLabel"))
     }
 }
 

@@ -53,10 +53,17 @@ private struct GeneratedImageView: View {
         let fresh = watchedGeneration && attempt == 0 && source.dataUrl.hasPrefix("data:")
         Group {
             if let shown = loaded ?? RemoteImageLoader.cachedImage(source.dataUrl, app: app) {
-                picture(shown, shape: shape)
-                    .overlay {
-                        if fresh { PaperReveal().clipShape(shape).allowsHitTesting(false) }
+                VStack(alignment: .leading, spacing: 6) {
+                    picture(shown, shape: shape)
+                        .overlay {
+                            if fresh { PaperReveal().clipShape(shape).allowsHitTesting(false) }
+                        }
+                    if let label = image.modelLabel ?? source.modelLabel {
+                        Text(L("generated_by_model", label))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
+                }
             } else if failed {
                 Button {
                     failed = false

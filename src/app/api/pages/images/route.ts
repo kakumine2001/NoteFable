@@ -5,6 +5,7 @@ import { getOrCreateUser } from "@/lib/auth";
 import { AttachmentValidationError, validateMultipartRequestSize } from "@/lib/files";
 import { createImageApiEdit, createImageApiGeneration, findGeneratedImage, generatedImageType, ImageApiError, isRetryableImageError, type GenerationSize, type ImageEditInput } from "@/lib/image-generation";
 import { msg } from "@/lib/i18n/translate";
+import { imageModelLabel, resolveImageModel } from "@/lib/image-model";
 import { chooseImageModel } from "@/lib/image-routing";
 import { noteApiError } from "@/lib/note-api";
 import sharp from "sharp";
@@ -180,7 +181,7 @@ export async function POST(request: Request) {
     const reportToken = await issuePageImageReportToken(user.id, { path, prompt: displayPrompt });
     scheduleStorageMaintenance();
     return NextResponse.json(
-      { url: noteFileUrl(path, name), name, mimeType: stored.mime, size: stored.buffer.byteLength, prompt: displayPrompt, reportToken },
+      { url: noteFileUrl(path, name), name, modelLabel: imageModelLabel(resolveImageModel(model)), mimeType: stored.mime, size: stored.buffer.byteLength, prompt: displayPrompt, reportToken },
       { status: 201, headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {

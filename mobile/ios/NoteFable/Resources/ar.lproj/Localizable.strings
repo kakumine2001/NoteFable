@@ -272,6 +272,7 @@
 "answer_copy_failed" = "تعذّر النسخ. حدّد النص وانسخه يدوياً.";
 "image_download" = "تنزيل الصورة";
 "image_open" = "فتح الصورة";
+"generated_by_model" = "تم الإنشاء باستخدام ⁨%1$s⁩";
 "generated_image" = "صورة مُنشأة";
 "ai_reply" = "رد الذكاء الاصطناعي";
 "proposal_report" = "الإبلاغ عن محتوى الذكاء الاصطناعي";

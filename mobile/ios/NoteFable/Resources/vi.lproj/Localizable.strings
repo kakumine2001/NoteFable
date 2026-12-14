@@ -272,6 +272,7 @@
 "answer_copy_failed" = "Không thể sao chép. Hãy bôi đen văn bản để sao chép thủ công.";
 "image_download" = "Tải hình ảnh xuống";
 "image_open" = "Mở hình ảnh";
+"generated_by_model" = "Tạo bằng %1$s";
 "generated_image" = "Hình ảnh đã tạo";
 "ai_reply" = "Câu trả lời của AI";
 "proposal_report" = "Báo cáo nội dung AI";

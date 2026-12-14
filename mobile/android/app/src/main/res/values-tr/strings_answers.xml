@@ -64,6 +64,7 @@
     <string name="answer_copy_failed">Kopyalanamadı. Metni seçip elle kopyalayın.</string>
     <string name="image_download">Görseli indir</string>
     <string name="image_open">Görseli aç</string>
+    <string name="generated_by_model">%1$s ile oluşturuldu</string>
     <string name="generated_image">Oluşturulan görsel</string>
     <string name="ai_reply">Yapay zekâ yanıtı</string>
     <string name="proposal_report">Yapay zekâ içeriğini bildir</string>

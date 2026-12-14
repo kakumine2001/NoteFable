@@ -1049,12 +1049,13 @@ class ChatViewModelTest {
         val backend = FakeBackend()
         val vm = newViewModel(backend)
         backend.imageResult = ImageResult(
-            sessionId = "img-1", image = GeneratedImagePayload("data:image/png;base64,AAAA", id = "attachment-1"),
+            sessionId = "img-1", image = GeneratedImagePayload("data:image/png;base64,AAAA", id = "attachment-1", modelLabel = "Nano Banana 3"),
         )
         vm.setImageMode(true)
         vm.send("a red kite")
         advanceUntilIdle()
         assertEquals("attachment-1", vm.state.value.messages.last().images.single().id)
+        assertEquals("Nano Banana 3", vm.state.value.messages.last().images.single().modelLabel)
     }
 
     @Test

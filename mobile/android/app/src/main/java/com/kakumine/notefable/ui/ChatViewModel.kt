@@ -1599,7 +1599,7 @@ class ChatViewModel(
                 migrate(run, result.sessionId)
             }
             updateAssistant(run, assistantId) {
-                it.copy(generatingImage = false, images = listOf(GeneratedImageDto(image.id ?: "local-${++localIds}", image.dataUrl, image.mimeType)))
+                it.copy(generatingImage = false, images = listOf(GeneratedImageDto(image.id ?: "local-${++localIds}", image.dataUrl, image.mimeType, image.modelLabel)))
             }
             completed = true
         } catch (cancelled: CancellationException) {

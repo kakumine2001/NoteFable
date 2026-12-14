@@ -916,12 +916,13 @@ final class ChatViewModelTests: XCTestCase {
         let backend = newBackend()
         let vm = await newViewModel(backend, clock)
         backend.imageResult = ImageResult(
-            sessionId: "img-1", image: GeneratedImagePayload(dataUrl: "data:image/png;base64,AAAA", id: "attachment-1")
+            sessionId: "img-1", image: GeneratedImagePayload(dataUrl: "data:image/png;base64,AAAA", id: "attachment-1", modelLabel: "Nano Banana 3")
         )
         vm.setImageMode(true)
         vm.send("a red kite")
         await clock.advanceUntilIdle()
         XCTAssertEqual(vm.state.messages.last?.images.first?.id, "attachment-1")
+        XCTAssertEqual(vm.state.messages.last?.images.first?.modelLabel, "Nano Banana 3")
     }
 
     @MainActor
