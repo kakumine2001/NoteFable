@@ -4,7 +4,7 @@ Next.js 16 App Router、React 19、Tailwind v4、Prisma 7、Neon PostgreSQL、Ve
 
 ## 工作规则
 
-- **先读对应领域的文档，再去翻代码**：`docs/architecture/` 涵盖 `chat-flow`、`image-flow`、`notes-flow`、`slides`、`whiteboard`、`provider-requests`、`database`、`deployment`、`billing`、`i18n`、`android`、`android-native`、`ios`、`ios-native`。规格发生变化时，在同一次改动中更新这些文档。
+- **先读对应领域的文档，再去翻代码**：`docs/architecture/` 涵盖 `chat-flow`、`image-flow`、`notes-flow`、`slides`、`whiteboard`、`provider-requests`、`database`、`deployment`、`billing`、`i18n`、`android`、`android-native`、`ios`、`ios-native`。规格发生变化时，在同一次改动中更新这些文档。 同一任务中同步更新用户 [NoteFable Notion](https://www.notion.so/41e987fd085481838c3cfb79adb63b2f) 里的相关页面，涉及架构图或环境变量清单时一并更新。环境变量仅记录名称、适用环境和用途，严禁写入密钥值。
 
 - `README.md` 为英文，译文版本有 `README.zh-CN.md` 和 `README.ja.md`；修改 README 时，在同一次改动中同步修改这三份。
 
