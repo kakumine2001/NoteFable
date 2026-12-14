@@ -32,6 +32,9 @@ jobs:
       - name: Determine PR check scope
         id: scope
         run: bash scripts/ci/check-docs-only.sh
+      - name: Test mobile result reuse
+        if: steps.scope.outputs.skip_web != 'true'
+        run: python3 -m unittest discover -s scripts/ci -p 'test_mobile_checks.py'
       - name: Test shared merged-PR verification
         if: steps.scope.outputs.test_merge_guard != 'false'
         run: bash scripts/release/verify-merged-pr.test.sh

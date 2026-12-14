@@ -147,7 +147,7 @@ Vercel 的 `vercel.json` build command 会先运行 `npm run prisma:migrate`，�
 
 - **只改文档或商店图片时跳过 Web 安装与测试**。检出后（`fetch-depth: 2`），`scripts/ci/check-docs-only.sh` 对比合成合并提交的 `HEAD^1` 与 `HEAD`，关闭重命名检测。可跳过的文件包括 `*.md` 文档（`public/`、`src/`、`prisma/` 下除外）、App Store 截图和 Play 的图标、宣传图及截图。商店文案和图片由 `store-listing-pr.yml` 单独校验。混入其他文件、空差异或缺少合并历史时保留完整检查。
 - **两端共用的合并来源校验测试只跑一次**。改动 `verify-merged-pr*.sh`、任一移动发布工作流、Web PR 工作流或其范围判断脚本时，在这里运行 `scripts/release/verify-merged-pr.test.sh`。实际发布仍由各平台分别核实合并来源。
-- **其余所有 PR**（源码、配置、资源、脚本、工作流等）会先跑 `scripts/ci/check-docs-only.test.sh`，再依次执行完整校验：
+- **其余所有 PR**（源码、配置、资源、脚本、工作流等）会先跑范围判断和移动端检查复用的脚本测试，再依次执行完整校验：
   1. 安装依赖（Node.js `24.x`，与 `package.json` 的 `engines.node` 一致；开启 npm 缓存）并执行 `npm ci`。
   2. `npx prisma generate`（`prisma.config.ts` 允许无 `DATABASE_URL` 生成客户端）。
   3. `npx tsc --noEmit`（TypeScript 类型检查）。

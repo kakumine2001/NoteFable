@@ -19,10 +19,12 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       publish: ${{ steps.version.outputs.publish }}
+      tested_runtime: ${{ steps.checks.outputs.runtime }}
       version_code: ${{ steps.version.outputs.version_code }}
       commit_sha: ${{ steps.target.outputs.sha }}
     steps:
@@ -77,6 +79,13 @@ jobs:
             git checkout --detach "$TARGET_SHA"
           fi
           bash scripts/release/android-version.sh
+      - name: Verify unit tests for this merge
+        id: checks
+        if: steps.version.outputs.publish == 'true' && github.event_name == 'push' && github.run_attempt == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.pr_number }}
+        run: python3 scripts/ci/mobile_checks.py release android
 
   release:
     needs: plan
@@ -146,8 +155,12 @@ jobs:
           # This job holds signing secrets: never write its build outputs to the shared Actions cache.
           cache-read-only: true
 
+      - name: Compare the release toolchain with the successful PR tests
+        id: sdk
+        if: steps.current.outputs.publish == 'true' && needs.plan.outputs.tested_runtime != '' && github.run_attempt == '1'
+        run: python3 scripts/ci/mobile_checks.py runtime android
       - name: Android unit tests
-        if: steps.current.outputs.publish == 'true'
+        if: steps.current.outputs.publish == 'true' && (steps.sdk.outputs.runtime == '' || steps.sdk.outputs.runtime != needs.plan.outputs.tested_runtime)
         working-directory: mobile/android
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 

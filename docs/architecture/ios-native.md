@@ -85,7 +85,7 @@ Google 登录：Google Cloud 里给 `com.kakumine.notefable` 登记的 iOS OAuth
 
 ```
 mobile/ios/
-  project.yml            XcodeGen 工程定义（版本号在这里；.xcodeproj 不进仓库）
+  project.yml            XcodeGen 工程定义（含版本号和构建号基数，.xcodeproj 不进仓库）
   Package.swift          只用来单独编译、测试 Core
   Config/  Support/      xcconfig、Info.plist、entitlements、PrivacyInfo.xcprivacy
   scripts/               core-check.sh（Linux 容器里编译 / 测试 Core）、ci-core-tests.sh（CI 上跑 Core 测试）
@@ -258,7 +258,7 @@ mobile/ios/
 
 截图看不出、要在 TestFlight 真机上看的：输入栏走 `safeAreaBar` 时是否跟着键盘升降（包括拖动列表收起键盘；不跟时把 `ChatChrome.composerUsesSystemBar` 改成 `false`）、聊天里标签栏随滚动收起和展开（不对时把 `ChatChrome.tabBarMinimize` 改成 `.never`）、可交互玻璃（顶栏圆钮、按钮组）的按压反馈、回答“…”和输入栏“＋”的系统菜单（“＋”叠在玻璃输入卡上，收起时有没有闪、位置对不对）。App 同时面向 iPhone 和 iPad（`TARGETED_DEVICE_FAMILY` 为 `1,2`）。浮动外壳按当前窗口排版：聊天列、输入卡片与搜索列收到 760、工作区收到 960，弹层和对话框列表按窗口高度封顶；宽且足够高的窗口（`AdaptiveLayout.supportsDockedSidebar`：可用宽 `>= 640pt` 且窗口总高 `>= 560pt`，覆盖 iPad 与展开态 iPhone Duo 竖/横屏）默认常驻侧栏并可手动收起，窄屏或低矮横屏手机保持推入式抽屉。PR 检查的 iPad 截图覆盖浅色 / 深色 / 阿拉伯语 RTL / 降低透明度下的聊天（常驻展开与 `sidebar-collapsed` 收起）、表情选择器（常规宽 `.popover`）、检索、工作区、编辑页与页面菜单（`.popover`）、设置与登录；iPad 横竖屏切换、调整过大小的多任务窗口、分屏和 iPhone Duo 双屏及折叠 / 展开也还待真机或本地 Mac 模拟器逐项验证。
 
-发布：只在需要上传 TestFlight 的 PR 里调高 `project.yml` 的 `CURRENT_PROJECT_VERSION`（[ios.md](ios.md)）。
+发布时在 PR 新增一份 `mobile/ios/testflight/<unique-slug>.md`，由 CI 统一分配构建号（[ios.md](ios.md)）。
 
 ## PowerPoint（`.pptx`）导入
 
