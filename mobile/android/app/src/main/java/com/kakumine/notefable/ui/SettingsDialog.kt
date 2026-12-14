@@ -111,7 +111,7 @@ private fun settingsPageIcon(page: SettingsPage): List<String> = when (page) {
  *   页面上是"返回"（ArrowLeft 20）；标题居中 17/650 墨色，一览上是"设置"，页面上是那一栏的名字；右边一列空着。
  * - 下面是左右 16、上 8、下 32 的滚动区。一览：登录后最上面是账号行（[SettingsIdentityRow]，点了进"账号"页），
  *   隔 24 是各栏的卡片（登录后：通用、个性化、方案、帮助；访客：通用、帮助，[SettingsHomeRow]）。页面只有那一栏的内容，没有栏标题（名字在顶栏上）：
- *   通用（语言、外观、图标）、个性化（自定义指令）、方案、账号（个人资料，隔 24 是退出登录 / 删除账号）、帮助（官网、隐私、条款、特商法标示）。
+ *   通用（语言、外观、图标）、个性化（自定义指令）、方案、账号（个人资料，隔 24 是退出登录 / 删除账号）、帮助（快速指南、官网、隐私、条款、特商法标示）。
  *   卡片白底、1px 细线、圆角 20。
  * - 换画面（网页 settings-page-forward / settings-page-back）：滚动区 200ms 淡入并横移 16，页面从结束边进来、一览从起始边进来
  *   （从右往左的语言里反过来）；系统关掉动画时不动，刚打开时的一览也不动。换了以后从最上面看起。
@@ -210,7 +210,11 @@ internal fun SettingsDialog(
         perform(settingsDismissStep(still, guard?.page, onPage = !isHome, dirty = dirty))
     }
     // 一览顶栏的"关闭"（网页 closeAll）：开着的编辑区跟着一起关；选了照片还没存、在上传时不关，显示"账号"页。
-    val closeAll: () -> Unit = { perform(settingsButtonStep(locked, photoBusy, onPage = false, dirty = dirty)) }
+    fun closeAll(afterClose: () -> Unit = {}) {
+        val step = settingsButtonStep(locked, photoBusy, onPage = false, dirty = dirty)
+        perform(step)
+        if (step == SettingsStep.Close) afterClose()
+    }
     // 页面顶栏的"返回"（网页 backHome）：把开着的头像编辑区、角色网格收起来，一步回到一览。
     val backHome: () -> Unit = {
         val step = settingsButtonStep(locked, photoBusy, onPage = true, dirty = dirty)
@@ -317,7 +321,7 @@ internal fun SettingsDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (isHome) {
-                        SettingsBarButton(Lucide.X, 18.dp, stringResource(R.string.close), onClick = closeAll)
+                        SettingsBarButton(Lucide.X, 18.dp, stringResource(R.string.close), onClick = { closeAll() })
                     } else {
                         SettingsBarButton(Lucide.ArrowLeft, 20.dp, stringResource(R.string.back), Modifier.focusRequester(backFocus), onClick = backHome)
                     }
@@ -446,6 +450,11 @@ internal fun SettingsDialog(
                         }
 
                         SettingsPage.Help -> SettingsCard {
+                            val openGuide = LocalOpenQuickGuide.current
+                            SettingsRowButton(Lucide.BookOpen, stringResource(R.string.onboarding_entry), trailingIcon = Lucide.ChevronRight) {
+                                closeAll(openGuide)
+                            }
+                            SettingsRowDivider()
                             // 介绍页和法律页面在介绍页的主机（SITE_URL），不是工作区的主机（BASE_URL）。
                             // 介绍页指定用浏览器打开，免得用户把站点链接设为由本 App 打开时又回到 App。
                             SettingsRowButton(Lucide.Info, stringResource(R.string.visit_website), trailingIcon = Lucide.ExternalLink) {
