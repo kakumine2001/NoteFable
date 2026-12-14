@@ -42,6 +42,7 @@ VALID_SCENES: tuple[str, ...] = (
     "chat-scrolled",
     "emoji-picker",
     "chat-composer",
+    "chat-voice",
     "chat-rejected",
     "chat-project-draft",
     "chat-project-sent",

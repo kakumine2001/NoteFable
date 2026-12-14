@@ -4,6 +4,7 @@ import { getOrCreateUser } from "@/lib/auth";
 import { msg } from "@/lib/i18n/translate";
 import { isSameOrigin } from "@/lib/native-google-login";
 import { clientNetworkKey, consumeVoiceQuota, refundUsage, usageTier, type UsageTicket } from "@/lib/usage-limits";
+import { checkVoiceDuration } from "@/lib/voice-duration";
 import { MAX_VOICE_AUDIO_BYTES } from "@/lib/voice-text";
 import { isVoiceInputConfigured, sniffAudio, transcribeVoice } from "@/lib/voice-transcribe";
 
@@ -29,7 +30,9 @@ export async function POST(request: Request) {
   if (audio.size > MAX_VOICE_AUDIO_BYTES) return fail(413, tooLong);
   const buffer = Buffer.from(await audio.arrayBuffer());
   const mimeType = sniffAudio(buffer);
-  if (!mimeType) return fail(400, msg("Unsupported audio format."));
+  const duration = mimeType && await checkVoiceDuration(buffer);
+  if (!mimeType || duration === "invalid") return fail(400, msg("Unsupported audio format."));
+  if (duration === "too-long") return fail(413, tooLong);
 
   // getOrCreateUser issues the signed device cookie on a first visit or a stale account link.
   const user = await getOrCreateUser();

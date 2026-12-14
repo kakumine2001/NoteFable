@@ -54,7 +54,7 @@ IN-APP PURCHASE
 NoteFable Pro is a monthly auto-renewing subscription (com.kakumine.notefable.pro.monthly). Sign in (Sign in with Apple works with your own Apple ID), then open Settings > Plan > Upgrade to Pro. The same screen has Restore Purchases and links to the Terms of Use and Privacy Policy. Pro raises the AI usage limits and file storage; it does not unlock other features.
 
 AI CONTENT
-Chat replies come from the OpenAI, Anthropic, Google (Gemini) or DeepSeek model the user selects, and images come from OpenAI. Before sending any content to third-party AI providers, the app asks for explicit user consent naming OpenAI, Anthropic, Google and DeepSeek, and users can revoke this consent at any time in Settings > General. These providers apply their own safety filters. Users can ask the assistant to read public web links they send. Supported models can also search the web. Source links open in the browser. Users can report AI content inside the app: "Report answer" in the menu of an answer, "Report AI content" on AI page proposals and on pages the AI wrote.
+Chat replies come from the OpenAI, Anthropic, Google (Gemini) or DeepSeek model the user selects, and images come from OpenAI. Voice input sends audio to Google Gemini for transcription under the same AI consent. Users can edit the transcript before sending a message. Before sending any content to third-party AI providers, the app asks for explicit user consent naming OpenAI, Anthropic, Google and DeepSeek, and users can revoke this consent at any time in Settings > General. These providers apply their own safety filters. Users can ask the assistant to read public web links they send. Supported models can also search the web. Source links open in the browser. Users can report AI content inside the app: "Report answer" in the menu of an answer, "Report AI content" on AI page proposals and on pages the AI wrote.
 
 SHARING
 A user can publish a note, slide deck or whiteboard to a read-only web link and unpublish it at any time. There is no feed, directory, comments or messaging between users.
@@ -80,7 +80,7 @@ TestFlight → 测试信息 → Beta 版 App 描述（en-US）。反馈邮箱和
 ```text
 NoteFable is an AI study assistant with chat and a Workspace for notes, slide decks and whiteboards. You can try it without an account.
 
-Please try asking questions, attaching photos or PDFs, saving answers as notes, building slides, drawing on whiteboards and searching your content. If you sign in, check that your chats and Workspace sync between your devices. Tell us about anything that is confusing or broken through TestFlight feedback.
+Try voice input in a chat or the page assistant and edit the transcript before sending. Please also try asking questions, attaching photos or PDFs, saving answers as notes, building slides, drawing on whiteboards and searching your content. If you sign in, check that your chats and Workspace sync between your devices. Tell us about anything that is confusing or broken through TestFlight feedback.
 ```
 
 ## 订阅

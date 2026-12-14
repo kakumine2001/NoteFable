@@ -5,6 +5,7 @@ export const th: Record<string, string> = {
   "No speech detected.": "ไม่พบเสียงพูด",
   "No microphone was found.": "ไม่พบไมโครโฟน",
   "Microphone access was denied. Allow microphone access in your browser settings and try again.": "การเข้าถึงไมโครโฟนถูกปฏิเสธ โปรดอนุญาตให้ใช้ไมโครโฟนในการตั้งค่าเบราว์เซอร์แล้วลองอีกครั้ง",
+  "Allow NoteFable to use your microphone in Settings, then try again.": "อนุญาตให้ NoteFable ใช้ไมโครโฟนในการตั้งค่า แล้วลองอีกครั้ง",
   "Could not start recording. Please try again.": "เริ่มบันทึกเสียงไม่ได้ โปรดลองอีกครั้ง",
   "Deleting your NoteFable account does not cancel an App Store subscription. Cancel it in the App Store to avoid renewal.": "การลบบัญชี NoteFable ไม่ได้ยกเลิกการสมัครสมาชิก App Store ยกเลิกใน App Store เพื่อป้องกันการต่ออายุ",
   "Manage App Store Subscription": "จัดการการสมัครสมาชิก App Store",

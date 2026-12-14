@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="voice_input">音声入力</string>
+    <string name="voice_finish">録音を終了</string>
+    <string name="voice_transcribing">文字起こし中…</string>
+    <string name="voice_no_speech">話し声を検出できませんでした。</string>
+    <string name="voice_no_mic">マイクが見つかりません。</string>
+    <string name="voice_start_failed">録音を開始できませんでした。もう一度お試しください。</string>
+    <string name="voice_mic_denied">設定で NoteFable にマイクの使用を許可してから、もう一度お試しください。</string>
+</resources>

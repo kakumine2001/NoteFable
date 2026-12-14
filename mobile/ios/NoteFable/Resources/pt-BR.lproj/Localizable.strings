@@ -713,6 +713,15 @@
 "turn_send" = "Enviar";
 "branch_title" = "Ramificação · %1$s";
 
+/* strings_voice.xml */
+"voice_input" = "Entrada de voz";
+"voice_finish" = "Finalizar gravação";
+"voice_transcribing" = "Transcrevendo…";
+"voice_no_speech" = "Nenhuma fala detectada.";
+"voice_no_mic" = "Nenhum microfone encontrado.";
+"voice_start_failed" = "Não foi possível iniciar a gravação. Tente novamente.";
+"voice_mic_denied" = "Permita que o NoteFable use o microfone nos Ajustes e tente novamente.";
+
 /* iOS only (scripts/ios-strings.ts) */
 "ios_restore_purchases" = "Restaurar compras";
 "ios_no_purchases" = "Nenhuma assinatura ativa da App Store foi encontrada.";
@@ -722,9 +731,9 @@
 "attach_source_files" = "Escolher Arquivos";
 "photos_access_denied" = "Permita que o NoteFable adicione fotos nos Ajustes e tente novamente.";
 "ios_ai_consent_title" = "Compartilhar dados com IA de terceiros?";
-"ios_ai_consent_body" = "Para gerar respostas, imagens e edições de páginas, além de oferecer busca semântica, o NoteFable envia suas mensagens, anexos, instruções personalizadas e conteúdos referenciados ou salvos do Workspace para a OpenAI, Anthropic, Google ou DeepSeek, conforme o recurso e o modelo escolhidos.";
+"ios_ai_consent_body" = "Para gerar respostas, imagens e edições de páginas, além de oferecer busca semântica, o NoteFable envia suas mensagens, anexos, instruções personalizadas e conteúdos referenciados ou salvos do Workspace para a OpenAI, Anthropic, Google ou DeepSeek, conforme o recurso e o modelo escolhidos. Quando você usa o ditado, o NoteFable envia a gravação ao Google para transcrição.";
 "ios_ai_consent_revoke_hint" = "Você pode alterar isso a qualquer momento em Configurações → Geral.";
 "ios_ai_consent_allow" = "Concordar e continuar";
 "ios_ai_consent_decline" = "Agora não";
 "ios_ai_consent_setting_title" = "Compartilhamento com IA de terceiros";
-"ios_ai_consent_setting_help" = "Permite enviar mensagens, anexos e conteúdo do Workspace para a OpenAI, Anthropic, Google ou DeepSeek para recursos de IA e busca semântica.";
+"ios_ai_consent_setting_help" = "Permite enviar mensagens, anexos e conteúdo do Workspace para a OpenAI, Anthropic, Google ou DeepSeek para recursos de IA e busca semântica. Quando você usa o ditado, o NoteFable envia a gravação ao Google para transcrição.";

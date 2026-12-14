@@ -9,7 +9,11 @@ import { VoiceComposerActions } from "./voice-input-bar";
 
 vi.mock("@/components/i18n-provider", () => ({ useT: () => (text: string) => text }));
 const consent = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/native-bridge", () => ({ ensureNativeAiConsent: consent }));
+vi.mock("@/lib/native-bridge", () => ({
+  ensureNativeAiConsent: consent,
+  inNativeApp: () => !!document.documentElement.dataset.native,
+  nativeCanUseVoiceInput: () => document.documentElement.dataset.native === "true",
+}));
 
 const getUserMedia = vi.fn();
 const upload = vi.fn();
@@ -124,6 +128,7 @@ describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
     const [url, init] = upload.mock.calls[0];
     expect(url).toBe("/api/transcribe");
     expect(init.method).toBe("POST");
+    expect(init.redirect).toBe("error");
     expect(await init.body.get("audio").text()).toBe("OggS");
     expect(stop).toHaveBeenCalledOnce();
     expect(close).toHaveBeenCalledOnce();
@@ -203,6 +208,38 @@ describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
     consent.mockResolvedValue(false);
     await start();
     expect(getUserMedia).not.toHaveBeenCalled();
+    expect(button(".voice-bar")).toBeNull();
+  });
+
+  it("hides the mic in older native editors even when browser recording is supported", async () => {
+    document.documentElement.dataset.native = "legacy";
+    await act(async () => root.render(<Composer />));
+    expect(button(".voice-mic")).toBeNull();
+  });
+
+  it("points embedded microphone denials to the app settings", async () => {
+    document.documentElement.dataset.native = "true";
+    getUserMedia.mockRejectedValue({ name: "NotAllowedError" });
+    await start();
+    expect(button('[role="alert"]').textContent).toContain("Allow NoteFable to use your microphone in Settings");
+  });
+
+  it.each(["recording", "transcribing"])("cancels embedded %s on backgrounding", async (phase) => {
+    document.documentElement.dataset.native = "true";
+    const response = Promise.withResolvers<Response>();
+    upload.mockReturnValue(response.promise);
+    await start();
+    if (phase === "transcribing") await confirm();
+    await act(async () => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new window.Event("visibilitychange"));
+    });
+    expect(stop).toHaveBeenCalledOnce();
+    if (phase === "transcribing") {
+      expect(upload.mock.calls[0][1].signal.aborted).toBe(true);
+      await act(async () => response.resolve(Response.json({ text: "late" })));
+    } else expect(upload).not.toHaveBeenCalled();
+    expect(input().value).toBe("a red tree");
     expect(button(".voice-bar")).toBeNull();
   });
 

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="voice_input">语音输入</string>
+    <string name="voice_finish">结束录音</string>
+    <string name="voice_transcribing">正在转换为文字…</string>
+    <string name="voice_no_speech">未检测到说话声。</string>
+    <string name="voice_no_mic">未找到麦克风。</string>
+    <string name="voice_start_failed">无法开始录音，请重试。</string>
+    <string name="voice_mic_denied">请在设置中允许 NoteFable 使用麦克风，然后重试。</string>
+</resources>

@@ -79,7 +79,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Take photos or videos to attach to your messages or add to your pages.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Record sound for the videos you add to your pages.</string>
+	<string>Record audio for voice input and for the videos you add to your pages.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Save generated images to your photo library.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

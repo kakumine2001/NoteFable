@@ -71,6 +71,7 @@ flowchart LR
 
 ### 聊天、项目与桌面分屏
 
+- **语音输入**支持网页、Android 和 iOS 的聊天、项目主页和页面 AI 助手。点麦克风录音，确认后由 Google Gemini 转成文字，最长 5 分钟。发送前可以检查和修改草稿。
 - **数学公式（LaTeX）**：回答里的行内和独立公式均会排版显示（网页用 KaTeX，Android 原生 App 用 KaTeX 字体的原生排版库，iOS 原生 App 用 SwiftMath），金额里的 `$` 不会被误当成公式。详见 [chat-flow.md](docs/architecture/chat-flow.md#回答里的数学公式)。
 - **停止、改写、重新生成与分支**：
   - 回答进行中，发送键变成停止键，停下时已生成部分会保存下来。

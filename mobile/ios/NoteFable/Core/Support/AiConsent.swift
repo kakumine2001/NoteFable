@@ -12,7 +12,8 @@ import FoundationNetworking
 ///   server-side semantic-search embeddings (OpenAI) are skipped while keyword search keeps working.
 /// - Embedded `/note-embed` WebView carries `notefable_ai_consent=denied` cookie and gates page AI calls.
 enum AiConsentDefaults {
-    static let defaultsKey = "notefable.ai_consent.v2"
+    // v2 did not disclose voice recordings. Require agreement to the expanded disclosure.
+    static let defaultsKey = "notefable.ai_consent.v3"
     static let headerName = "X-NoteFable-AI-Consent"
     static let cookieName = "notefable_ai_consent"
     static let deniedValue = "denied"

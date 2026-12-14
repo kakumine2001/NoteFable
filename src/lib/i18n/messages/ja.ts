@@ -5,6 +5,7 @@ export const ja: Record<string, string> = {
   "No speech detected.": "話し声を検出できませんでした。",
   "No microphone was found.": "マイクが見つかりません。",
   "Microphone access was denied. Allow microphone access in your browser settings and try again.": "マイクへのアクセスが拒否されました。ブラウザの設定でマイクの使用を許可してから、もう一度お試しください。",
+  "Allow NoteFable to use your microphone in Settings, then try again.": "設定で NoteFable にマイクの使用を許可してから、もう一度お試しください。",
   "Could not start recording. Please try again.": "録音を開始できませんでした。もう一度お試しください。",
   "Deleting your NoteFable account does not cancel an App Store subscription. Cancel it in the App Store to avoid renewal.": "NoteFable のアカウントを削除しても、App Store のサブスクリプションは解約されません。更新を止めるには App Store で解約してください。",
   "Manage App Store Subscription": "App Store のサブスクリプションを管理",

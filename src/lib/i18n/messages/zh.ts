@@ -6,6 +6,7 @@ export const zh: Record<string, string> = {
   "No speech detected.": "未检测到说话声。",
   "No microphone was found.": "未找到麦克风。",
   "Microphone access was denied. Allow microphone access in your browser settings and try again.": "未获准使用麦克风。请在浏览器设置中允许使用麦克风后重试。",
+  "Allow NoteFable to use your microphone in Settings, then try again.": "请在设置中允许 NoteFable 使用麦克风，然后重试。",
   "Could not start recording. Please try again.": "无法开始录音，请重试。",
   "Deleting your NoteFable account does not cancel an App Store subscription. Cancel it in the App Store to avoid renewal.": "删除 NoteFable 账号不会取消 App Store 订阅。请在 App Store 取消订阅，以免续费。",
   "Manage App Store Subscription": "管理 App Store 订阅",

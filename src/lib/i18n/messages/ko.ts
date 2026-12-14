@@ -5,6 +5,7 @@ export const ko: Record<string, string> = {
   "No speech detected.": "말소리가 감지되지 않았어요.",
   "No microphone was found.": "마이크를 찾을 수 없어요.",
   "Microphone access was denied. Allow microphone access in your browser settings and try again.": "마이크 접근이 거부됐어요. 브라우저 설정에서 마이크 사용을 허용한 후 다시 시도해 주세요.",
+  "Allow NoteFable to use your microphone in Settings, then try again.": "설정에서 NoteFable의 마이크 사용을 허용한 후 다시 시도하세요.",
   "Could not start recording. Please try again.": "녹음을 시작하지 못했어요. 다시 시도해 주세요.",
   "Deleting your NoteFable account does not cancel an App Store subscription. Cancel it in the App Store to avoid renewal.": "NoteFable 계정을 삭제해도 App Store 구독은 취소되지 않습니다. 갱신을 막으려면 App Store에서 취소하세요.",
   "Manage App Store Subscription": "App Store 구독 관리",

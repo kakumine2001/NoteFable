@@ -29,6 +29,7 @@ struct ChatWorkspace: View {
     @State private var recentPhotosOpen = false
     @State private var recentPhotosLoader = RecentPhotosLoader()
     @State private var composerFocused = false
+    @State private var voice = VoiceRecorder()
     /// 每加一就聚焦输入框一次（引用了回答、点了最近的笔记、项目快捷开聊）。
     @State private var focusRequest = 0
     @State private var lastConsumedHubFocusTick = 0
@@ -113,6 +114,7 @@ struct ChatWorkspace: View {
                         ChatFindBar(find: router.chatFind, bottomPadding: barBottomPadding)
                     } else if !showOverview {
                         ChatComposer(
+                            voice: voice,
                             bottomPadding: barBottomPadding,
                             focusRequest: focusRequest,
                             placeholderOverride: hubProject.map { L("sb_ask_in_project", $0.name) },
@@ -147,6 +149,7 @@ struct ChatWorkspace: View {
             guard !citations.isEmpty else { return }
             hideKeyboard()
             recentPhotosOpen = false
+            voice.cancel()
             sourcesSheetItems = citations
             sourcesSheetOpen = true
         })
@@ -155,6 +158,10 @@ struct ChatWorkspace: View {
                 lastConsumedHubFocusTick = newTick
                 focusRequest += 1
             }
+        }
+        .onChange(of: VoiceScope(app, router)) { _, _ in voice.cancel() }
+        .onChange(of: app.aiConsent.granted) { _, granted in
+            if !granted { voice.cancel() }
         }
         .onChange(of: app.identityGeneration) { _, _ in
             recentPhotosOpen = false

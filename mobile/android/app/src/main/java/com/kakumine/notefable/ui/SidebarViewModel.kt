@@ -368,16 +368,19 @@ class SidebarViewModel(
     private var focusCounter = 0L
 
     fun openProjectHub(projectId: String, focusComposer: Boolean = false) {
+        if ((_state.value.surface as? ProjectSurface.Hub)?.projectId != projectId) chat.voice.cancel()
         val tick = if (focusComposer) ++focusCounter else 0L
         _state.update { it.copy(surface = ProjectSurface.Hub(projectId, tick)) }
     }
 
     fun openProjectsOverview() {
+        chat.voice.cancel()
         _state.update { it.copy(surface = ProjectSurface.Overview) }
     }
 
     fun closeProjectSurface() {
         if (_state.value.surface != null) {
+            chat.voice.cancel()
             _state.update { it.copy(surface = null) }
         }
     }

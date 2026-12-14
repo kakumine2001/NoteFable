@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityManager
@@ -32,6 +33,7 @@ import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
+import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -125,6 +127,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.CookieJar
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -234,6 +237,9 @@ class NoteEmbedBridge(
     /** 网页据此把导出的文件（白板的 PNG / SVG / PDF，幻灯片的 PDF / PNG / PPTX）分块交给 App 保存；旧版 App 没有这个方法，网页就提示要更新 App。 */
     @JavascriptInterface
     fun canSaveFile(): Boolean = true
+
+    @JavascriptInterface
+    fun canUseVoiceInput(): Boolean = true
 
     /**
      * 网页据此发 `slidesWizard` 的 open / closed（AI 生成幻灯片的向导，#150），笔记 AI 面板里的「生成幻灯片」也只对这样的 App 显示；
@@ -820,6 +826,17 @@ class NoteEmbedHost(
     var onChatLink: (ChatLink) -> Unit = {}
     var onExportFile: (ExportFile?) -> Unit = {}
     var onShowFileChooser: ((ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams) -> Boolean)? = null
+    internal var requestMicrophone: (() -> Unit)? = null
+    private var pendingMicrophone: PermissionRequest? = null
+
+    internal fun resolveMicrophone(allow: Boolean) {
+        val request = pendingMicrophone ?: return
+        pendingMicrophone = null
+        if (allow && webView?.context?.canRecordAudio() == true) {
+            request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+        } else request.deny()
+    }
+
     /** 停着太久被换掉之后调用：界面据此再预热一个新的。 */
     var onIdleDestroyed: () -> Unit = {}
     var excludeEdges: Boolean = false
@@ -1180,6 +1197,23 @@ class NoteEmbedHost(
                 }
             }
             webChromeClient = object : WebChromeClient() {
+                override fun onPermissionRequest(request: PermissionRequest) {
+                    val launch = requestMicrophone
+                    if (launch == null || pendingMicrophone != null ||
+                        request.resources.singleOrNull() != PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
+                        !trustedVoiceOrigin(request.origin.toString(), baseUrl)
+                    ) {
+                        request.deny()
+                        return
+                    }
+                    pendingMicrophone = request
+                    if (context.canRecordAudio()) resolveMicrophone(true) else launch()
+                }
+
+                override fun onPermissionRequestCanceled(request: PermissionRequest) {
+                    if (pendingMicrophone === request) pendingMicrophone = null
+                }
+
                 // 图片 / 文件块的"上传"：用系统文件选择器。
                 override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
                     val handler = onShowFileChooser ?: return false
@@ -1854,6 +1888,7 @@ class NoteEmbedHost(
 
     /** 彻底销毁 WebView 与其缓存（换身份、内存紧张、后台宽限期到期、空闲超时、进程崩溃、页面销毁）。 */
     fun destroy() {
+        resolveMicrophone(false)
         loadJob?.cancel()
         loadJob = null
         idleJob?.cancel()
@@ -2030,6 +2065,16 @@ fun NoteEditorScreen(
     }
 
     RememberWebFileChooser(host, resetKey = open.editor)
+    val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        host.resolveMicrophone(granted)
+    }
+    DisposableEffect(host, open.editor) {
+        host.requestMicrophone = { microphone.launch(Manifest.permission.RECORD_AUDIO) }
+        onDispose {
+            host.requestMicrophone = null
+            host.resolveMicrophone(false)
+        }
+    }
 
     DisposableEffect(host) {
         registerFlush(bridge)
@@ -2447,4 +2492,12 @@ internal fun RememberWebFileChooser(host: NoteEmbedHost, resetKey: Any = Unit) {
             fileCallback[0] = null
         }
     }
+}
+
+// Only a same-origin frame may request the microphone. Unlike chat links, site aliases are not trusted.
+internal fun trustedVoiceOrigin(origin: String, baseUrl: String): Boolean {
+    val target = origin.toHttpUrlOrNull() ?: return false
+    val base = baseUrl.toHttpUrlOrNull() ?: return false
+    return target.scheme == base.scheme && target.host == base.host && target.port == base.port &&
+        target.username.isEmpty() && target.password.isEmpty()
 }

@@ -405,7 +405,7 @@ final class FixtureLaunch {
             }
             return router.selectedTab == .chat && app.chat.state.activeSessionId == nil && app.chat.state.messages.isEmpty
 
-        case .chat:
+        case .chat, .chatVoice:
             router.selectTab(.chat)
             app.chat.openSession(FixtureCatalog.IDs.kyotoSession)
             return await poll(until: deadline) {

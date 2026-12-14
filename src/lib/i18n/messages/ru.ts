@@ -5,6 +5,7 @@ export const ru: Record<string, string> = {
   "No speech detected.": "Речь не обнаружена.",
   "No microphone was found.": "Микрофон не найден.",
   "Microphone access was denied. Allow microphone access in your browser settings and try again.": "Доступ к микрофону запрещён. Разрешите доступ в настройках браузера и попробуйте ещё раз.",
+  "Allow NoteFable to use your microphone in Settings, then try again.": "Разрешите NoteFable использовать микрофон в настройках и повторите попытку.",
   "Could not start recording. Please try again.": "Не удалось начать запись. Попробуйте ещё раз.",
   "Deleting your NoteFable account does not cancel an App Store subscription. Cancel it in the App Store to avoid renewal.": "Удаление аккаунта NoteFable не отменяет подписку App Store. Чтобы избежать продления, отмените её в App Store.",
   "Manage App Store Subscription": "Управление подпиской App Store",

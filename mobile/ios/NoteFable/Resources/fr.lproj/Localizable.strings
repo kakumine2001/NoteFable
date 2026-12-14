@@ -713,6 +713,15 @@
 "turn_send" = "Envoyer";
 "branch_title" = "Branche · %1$s";
 
+/* strings_voice.xml */
+"voice_input" = "Saisie vocale";
+"voice_finish" = "Terminer l’enregistrement";
+"voice_transcribing" = "Transcription en cours…";
+"voice_no_speech" = "Aucune voix détectée.";
+"voice_no_mic" = "Aucun microphone détecté.";
+"voice_start_failed" = "Impossible de démarrer l’enregistrement. Réessayez.";
+"voice_mic_denied" = "Dans Réglages, autorisez NoteFable à utiliser le micro, puis réessayez.";
+
 /* iOS only (scripts/ios-strings.ts) */
 "ios_restore_purchases" = "Restaurer les achats";
 "ios_no_purchases" = "Aucun abonnement App Store actif n’a été trouvé.";
@@ -722,9 +731,9 @@
 "attach_source_files" = "Choisir des fichiers";
 "photos_access_denied" = "Autorisez NoteFable à ajouter des photos dans Réglages, puis réessayez.";
 "ios_ai_consent_title" = "Partager des données avec des IA tierces ?";
-"ios_ai_consent_body" = "Pour générer des réponses, des images et des modifications de page, ainsi que pour la recherche sémantique, NoteFable envoie vos messages, pièces jointes, instructions personnalisées et contenus référencés ou enregistrés de votre Workspace à OpenAI, Anthropic, Google ou DeepSeek selon la fonctionnalité et le modèle choisis.";
+"ios_ai_consent_body" = "Pour générer des réponses, des images et des modifications de page, ainsi que pour la recherche sémantique, NoteFable envoie vos messages, pièces jointes, instructions personnalisées et contenus référencés ou enregistrés de votre Workspace à OpenAI, Anthropic, Google ou DeepSeek selon la fonctionnalité et le modèle choisis. Si vous utilisez la saisie vocale, NoteFable envoie votre enregistrement à Google pour le transcrire.";
 "ios_ai_consent_revoke_hint" = "Vous pouvez modifier ce choix à tout moment dans Réglages → Général.";
 "ios_ai_consent_allow" = "Accepter et continuer";
 "ios_ai_consent_decline" = "Pas maintenant";
 "ios_ai_consent_setting_title" = "Partage de données avec des IA tierces";
-"ios_ai_consent_setting_help" = "Autorise l’envoi de messages, pièces jointes et contenus du Workspace à OpenAI, Anthropic, Google ou DeepSeek pour les fonctions IA et la recherche sémantique.";
+"ios_ai_consent_setting_help" = "Autorise l’envoi de messages, pièces jointes et contenus du Workspace à OpenAI, Anthropic, Google ou DeepSeek pour les fonctions IA et la recherche sémantique. Si vous utilisez la saisie vocale, NoteFable envoie votre enregistrement à Google pour le transcrire.";

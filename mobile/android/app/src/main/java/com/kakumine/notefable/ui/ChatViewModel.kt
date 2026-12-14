@@ -323,6 +323,7 @@ class ChatViewModel(
         ChatUiState(chosenModelId = settings.modelId, chosenReasoning = settings.reasoning, quote = savedState.get<String>(QUOTE_KEY)),
     )
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
+    internal val voice = VoiceInput(viewModelScope, backend)
 
     /** 输入栏附件的后台上传（加进来就传，发送时只交凭证）。 */
     private val uploads = EagerUploads(
@@ -344,6 +345,7 @@ class ChatViewModel(
 
     fun updateDraft(text: String) {
         val changed = text != draft
+        if (changed) voice.notice = null
         draft = text
         savedState[DRAFT_KEY] = text
         val activeKey = keyOf(_state.value)
@@ -492,6 +494,7 @@ class ChatViewModel(
     }
 
     override fun onCleared() {
+        voice.cancel()
         removeWipeListener?.invoke()
         uploads.dispose()
         super.onCleared()
@@ -661,6 +664,7 @@ class ChatViewModel(
 
     /** 登录或退出后身份变了：停掉所有聊天的回答，清掉缓存和列表，按新身份重新加载。 */
     fun onIdentityChanged() {
+        voice.cancel()
         epoch++
         cacheEpoch++
         // 等着放回的提问：文字留着，附件和待发送附件一样不跨登录保留。
@@ -730,6 +734,7 @@ class ChatViewModel(
 
     /** 换到另一个聊天：先显示它缓存里的消息（生成中的回答也在里面）。 */
     private fun show(sessionId: String?, loading: Boolean = false) {
+        voice.cancel()
         navigationCount++
         loadJob?.cancel()
         val previous = keyOf(_state.value)
@@ -754,6 +759,7 @@ class ChatViewModel(
     }
 
     fun newChat() {
+        voice.cancel()
         // 已经在一个还没发过东西的新聊天里：不换（网页 createSession 同样直接返回），上传中的附件照常发出。
         // 它原本属于某个项目的话，改成不属于项目的普通新聊天。
         val current = _state.value
@@ -770,12 +776,14 @@ class ChatViewModel(
      * 已经在一个还没发过东西的新聊天里就直接用它（属于别的项目时改成这个项目）。
      */
     fun newChatInProject(projectId: String) {
+        voice.cancel()
         val current = _state.value
         if (current.activeSessionId != null || current.messages.isNotEmpty()) show(null)
         _state.update { it.copy(draftProjectId = projectId) }
     }
 
     fun onProjectDeleted(id: String) {
+        if (_state.value.draftProjectId == id) voice.cancel()
         _state.update { if (it.draftProjectId == id) it.copy(draftProjectId = null) else it }
     }
 
@@ -1306,6 +1314,7 @@ class ChatViewModel(
     }
 
     fun send(text: String) {
+        voice.cancel()
         val prompt = text.trim()
         val current = _state.value
         // 历史还在加载、或加载失败时发送，新消息会插进空列表（失败页还会盖住它们）；而回答结束后的对账又会换掉整个列表。读到历史再发。

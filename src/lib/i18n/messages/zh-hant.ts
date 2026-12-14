@@ -98,6 +98,7 @@ export const zhHant: Record<string, string> = {
   "All versions": "全部版本",
   "All whiteboards": "全部白板",
   "All {max} attachment slots are used. Remove a file before adding another.": "{max} 個附件位置都已用完。請先移除一個檔案再新增。",
+  "Allow NoteFable to use your microphone in Settings, then try again.": "請在設定中允許 NoteFable 使用麥克風，然後重試。",
   "Allow third-party AI data sharing in Settings to use AI features.": "請在設定中允許與第三方 AI 共享資料，以使用 AI 功能。",
   "Alt text": "替代文字",
   "Always included": "始終優先",

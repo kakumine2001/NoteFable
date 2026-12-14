@@ -3,13 +3,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { msg } from "@/lib/i18n/translate";
 import { isImeKeyEvent } from "@/lib/ime";
-import { ensureNativeAiConsent } from "@/lib/native-bridge";
+import { ensureNativeAiConsent, inNativeApp, nativeCanUseVoiceInput } from "@/lib/native-bridge";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { identityFetch, subscribeIdentityChange } from "@/lib/web-identity";
 import { MAX_VOICE_AUDIO_BYTES, MAX_VOICE_DURATION_SEC } from "@/lib/voice-text";
 
 const mimeTypes = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus", "audio/ogg"];
-const supportedOnClient = () => typeof navigator.mediaDevices?.getUserMedia === "function" && typeof MediaRecorder !== "undefined";
+const supportedOnClient = () => typeof navigator.mediaDevices?.getUserMedia === "function"
+  && typeof MediaRecorder !== "undefined" && (!inNativeApp() || nativeCanUseVoiceInput());
 const unsupportedOnServer = () => false;
 const subscribe = () => () => {};
 const emptyLevels = Array<number>(60).fill(0);
@@ -20,6 +21,7 @@ function microphoneError(error: unknown) {
   switch ((error as { name?: string } | null)?.name) {
     case "NotAllowedError":
     case "PermissionDeniedError":
+      if (inNativeApp()) return msg("Allow NoteFable to use your microphone in Settings, then try again.");
       return msg("Microphone access was denied. Allow microphone access in your browser settings and try again.");
     case "NotFoundError":
       return msg("No microphone was found.");
@@ -92,10 +94,14 @@ export function useVoiceInput(onTranscript: (text: string) => void, phone: boole
       cancel();
     };
     if (!phone) document.addEventListener("keydown", escape, true);
+    // A native editor can stay mounted when the app goes into the background.
+    const onVisibility = () => { if (document.hidden && inNativeApp()) cancel(); };
+    document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", cancel);
     return () => {
       unsubscribe();
       document.removeEventListener("keydown", escape, true);
+      document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pagehide", cancel);
     };
   }, [active, cancel, phone]);
@@ -120,7 +126,7 @@ export function useVoiceInput(onTranscript: (text: string) => void, phone: boole
       const body = new FormData();
       body.append("audio", audio, "recording");
       try {
-        const response = await identityFetch("/api/transcribe", { method: "POST", body, signal });
+        const response = await identityFetch("/api/transcribe", { method: "POST", body, signal, redirect: "error" });
         const result = await response.json();
         if (signal.aborted) return;
         if (!response.ok) return done(typeof result.error === "string" ? result.error : failed);

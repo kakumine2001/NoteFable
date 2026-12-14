@@ -713,6 +713,15 @@
 "turn_send" = "Отправить";
 "branch_title" = "Ветка · %1$s";
 
+/* strings_voice.xml */
+"voice_input" = "Голосовой ввод";
+"voice_finish" = "Завершить запись";
+"voice_transcribing" = "Распознаём речь…";
+"voice_no_speech" = "Речь не обнаружена.";
+"voice_no_mic" = "Микрофон не найден.";
+"voice_start_failed" = "Не удалось начать запись. Попробуйте ещё раз.";
+"voice_mic_denied" = "Разрешите NoteFable использовать микрофон в настройках и повторите попытку.";
+
 /* iOS only (scripts/ios-strings.ts) */
 "ios_restore_purchases" = "Восстановить покупки";
 "ios_no_purchases" = "Активная подписка App Store не найдена.";
@@ -722,9 +731,9 @@
 "attach_source_files" = "Выбрать файлы";
 "photos_access_denied" = "Разрешите NoteFable добавлять фото в Настройках и повторите попытку.";
 "ios_ai_consent_title" = "Передавать данные стороннему ИИ?";
-"ios_ai_consent_body" = "Чтобы создавать ответы, изображения и правки страниц, а также обеспечивать смысловой поиск, NoteFable отправляет ваши сообщения, вложения, пользовательские инструкции и упомянутые или сохранённые материалы Workspace в OpenAI, Anthropic, Google или DeepSeek в зависимости от выбранной функции и модели.";
+"ios_ai_consent_body" = "Чтобы создавать ответы, изображения и правки страниц, а также обеспечивать смысловой поиск, NoteFable отправляет ваши сообщения, вложения, пользовательские инструкции и упомянутые или сохранённые материалы Workspace в OpenAI, Anthropic, Google или DeepSeek в зависимости от выбранной функции и модели. При голосовом вводе NoteFable отправляет вашу запись в Google для преобразования речи в текст.";
 "ios_ai_consent_revoke_hint" = "Вы можете изменить это в любой момент в разделе Настройки → Основные.";
 "ios_ai_consent_allow" = "Согласиться и продолжить";
 "ios_ai_consent_decline" = "Не сейчас";
 "ios_ai_consent_setting_title" = "Передача данных стороннему ИИ";
-"ios_ai_consent_setting_help" = "Разрешает отправлять сообщения, вложения и материалы Workspace в OpenAI, Anthropic, Google или DeepSeek для функций ИИ и смыслового поиска.";
+"ios_ai_consent_setting_help" = "Разрешает отправлять сообщения, вложения и материалы Workspace в OpenAI, Anthropic, Google или DeepSeek для функций ИИ и смыслового поиска. При голосовом вводе NoteFable отправляет вашу запись в Google для преобразования речи в текст.";

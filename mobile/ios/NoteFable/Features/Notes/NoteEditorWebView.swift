@@ -2211,6 +2211,25 @@ extension NoteEditorController: WKNavigationDelegate {
 // MARK: - WKUIDelegate
 
 extension NoteEditorController: WKUIDelegate {
+    func webView(
+        _ webView: WKWebView,
+        requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+        initiatedByFrame frame: WKFrameInfo,
+        type: WKMediaCaptureType,
+        decisionHandler: @escaping @MainActor @Sendable (WKPermissionDecision) -> Void
+    ) {
+        // Only the current first-party editor may dictate. Do not trust its subframes or a parked editor.
+        guard type == .microphone, frame.isMainFrame, webView === self.webView,
+              activeEditor != nil, identityCurrent(), app.aiConsent.granted,
+              let url = frame.request.url, url.path.contains("/note-embed"), isSameSite(url), staysInWebView(url),
+              let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              origin.protocol.lowercased() == scheme, origin.host.lowercased() == url.host?.lowercased()
+        else { decisionHandler(.deny); return }
+        let defaultPort = scheme == "https" ? 443 : 80
+        let port = origin.port == 0 ? defaultPort : origin.port
+        decisionHandler(port == (url.port ?? defaultPort) ? .grant : .deny)
+    }
+
     /// 不开新窗口（Android setSupportMultipleWindows(false)）：`window.open` / target=_blank 的地址按同一套规则处理。
     func webView(
         _ webView: WKWebView,

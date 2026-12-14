@@ -54,6 +54,9 @@ final class FixtureTransportTests: XCTestCase {
         let searchApi = SearchApi(http: api.http)
         let accountApi = AccountApi(http: api.http)
 
+        let transcript = try await api.transcribe(audio: Data([0]), mimeType: "audio/mp4", filename: "voice.m4a")
+        XCTAssertFalse(transcript.isEmpty)
+
         let models = try await api.models()
         XCTAssertFalse(models.models.isEmpty)
 
@@ -118,7 +121,7 @@ final class FixtureTransportTests: XCTestCase {
 
         // 附件后台上传：样例模式能完整走通申请凭证、上传与清理（chat-composer 截图不显示失败红框）。
         let sampleFile = LocalFile(uri: "fixture://sample.png", name: "sample.png", mimeType: "image/png", size: Self.samplePNG.count)
-        let uploadApi = makeApi(transport, baseUrl: FixtureMode.baseURL, openFile: { _ in .data(Self.samplePNG) })
+        let uploadApi = makeApi(transport, baseUrl: FixtureMode.baseURL, openFile: { [image = Self.samplePNG] _ in .data(image) })
         let uploadPlan = try await uploadApi.prepareUploads([sampleFile])
         XCTAssertEqual(uploadPlan.mode, "local")
         XCTAssertEqual(uploadPlan.uploads.count, 1)

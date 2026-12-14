@@ -93,7 +93,7 @@ export type NativeMessage =
 export type NativeHost = {
   postMessage: (json: string) => void; appIcon?: () => string; language?: () => string; theme?: () => string; canOpenPage?: () => boolean; canShowStorageLimit?: () => boolean;
   canShowUsageLimit?: () => boolean; canPresent?: () => boolean; canSaveFile?: () => boolean; canShowSlidesWizard?: () => boolean; canOpenChat?: () => boolean; canShowPptxImport?: () => boolean; canShowAiGenerate?: () => boolean; canShowEditBar?: () => boolean; canEditPageMeta?: () => boolean;
-  canRequestAiConsent?: () => boolean; aiConsent?: () => boolean;
+  canUseVoiceInput?: () => boolean; canRequestAiConsent?: () => boolean; aiConsent?: () => boolean;
   // ページ本文の端末キャッシュの範囲（persistent-cache.ts）。識別子の指紋とアプリ側のキャッシュの名前空間。空なら使わない。
   cacheScope?: () => string;
 };
@@ -327,6 +327,12 @@ export function applyEditBarInset(height: number) {
   if (typeof document === "undefined") return;
   if (height > 0) document.documentElement.style.setProperty(EDIT_BAR_INSET_VAR, `${height}px`);
   else document.documentElement.style.removeProperty(EDIT_BAR_INSET_VAR);
+}
+
+// Older embedded editors lack mic handling or the disclosure about sending audio to Google.
+export function nativeCanUseVoiceInput(target: BridgeWindow | undefined = browserWindow()): boolean {
+  const native = host(target);
+  try { return native?.canUseVoiceInput?.() === true; } catch { return false; }
 }
 
 export function inNativeApp(target: BridgeWindow | undefined = browserWindow()): boolean {

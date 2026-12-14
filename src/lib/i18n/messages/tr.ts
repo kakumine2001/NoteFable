@@ -5,6 +5,7 @@ export const tr: Record<string, string> = {
   "No speech detected.": "Konuşma algılanmadı.",
   "No microphone was found.": "Mikrofon bulunamadı.",
   "Microphone access was denied. Allow microphone access in your browser settings and try again.": "Mikrofon erişimi reddedildi. Tarayıcı ayarlarından mikrofon erişimine izin verip tekrar deneyin.",
+  "Allow NoteFable to use your microphone in Settings, then try again.": "Ayarlar’da NoteFable’ın mikrofonu kullanmasına izin verip tekrar deneyin.",
   "Could not start recording. Please try again.": "Kayıt başlatılamadı. Lütfen tekrar deneyin.",
   "Deleting your NoteFable account does not cancel an App Store subscription. Cancel it in the App Store to avoid renewal.": "NoteFable hesabını silmek App Store aboneliğini iptal etmez. Yenilenmesini önlemek için App Store'dan iptal et.",
   "Manage App Store Subscription": "App Store Aboneliğini Yönet",

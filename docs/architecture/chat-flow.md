@@ -4,20 +4,20 @@
 
 > 用户在输入框里发送一句话之后，数据到底经过哪里？
 
-## 语音输入（#188，第一阶段）
+## 语音输入（#188）
 
-网页聊天、项目主页和页面 AI 助手共用一个麦克风入口。支持录音的浏览器在发送键旁显示麦克风。录音时工具栏改为取消、波形、计时和确认。确认或满 5 分钟后停止收音并转写，结果替换原选区或插入光标位置，仍是可编辑的草稿，用户点发送才进入下面的聊天流程。无声只提示未检测到语音。取消、Esc、手机返回、切换会话或工作区、关闭面板或身份变化均会释放设备、取消进行中的请求并忽略迟到的结果。嵌入编辑器沿用原生 AI 同意检查，原生端麦克风授权由第二阶段接入。
+网页、Android 和 iOS 的聊天、项目主页和页面 AI 助手都提供语音输入。支持录音的浏览器在发送键旁显示麦克风。录音时工具栏改为取消、波形、计时和确认。确认或满 5 分钟后停止收音并转写，结果替换原选区或插入光标位置，仍是可编辑的草稿，用户点发送才进入下面的聊天流程。无声只提示未检测到语音。取消、Esc、手机返回、切换会话或工作区、关闭面板或身份变化均会释放设备、取消进行中的请求并忽略迟到的结果。嵌入编辑器沿用原生 AI 同意检查，麦克风只授权给本站。原生录音和权限处理见 [Android](android-native.md#语音输入) 和 [iOS](ios-native.md#语音输入)。
 
 ```mermaid
 sequenceDiagram
     actor User
-    participant Browser
+    participant Browser as Web / Android / iOS
     participant Transcribe
     participant UsageCounter
     participant Gemini
     User->>Browser: 确认录音或达到五分钟
     Browser->>Transcribe: POST /api/transcribe（multipart audio）
-    Transcribe->>Transcribe: 同源、同意、配置、大小与文件头、身份检查
+    Transcribe->>Transcribe: 同源、同意、配置、大小、文件头、时长与身份检查
     Transcribe->>UsageCounter: 原子预扣当日语音次数
     alt 已超限
         Transcribe-->>Browser: 429 voice_limit + tier
@@ -33,7 +33,7 @@ sequenceDiagram
     end
 ```
 
-录音最大 4 MiB，服务端按文件头识别 WebM、Ogg、MP4/M4A、WAV、FLAC、MP3 或 ADTS AAC。音频只在请求内存中处理，不进入附件、消息、Blob 或日志。详见 [转写请求](provider-requests.md#语音转写) 和 [每日限额](database.md#usagecounter)。
+录音最大 4 MiB，服务端按文件头识别 WebM、Ogg、MP4/M4A、WAV、FLAC、MP3 或 ADTS AAC。扣额度前用 Mediabunny 在内存中检查单条音轨的时长，超过 300 秒返回 413（压缩音频额外容纳 250 毫秒编码填充）。服务端只在请求内存中处理音频，不进入附件、消息、Blob 或日志。详见 [转写请求](provider-requests.md#语音转写) 和 [每日限额](database.md#usagecounter)。
 
 ## 普通聊天
 

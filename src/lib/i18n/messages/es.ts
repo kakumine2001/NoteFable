@@ -5,6 +5,7 @@ export const es: Record<string, string> = {
   "No speech detected.": "No se detectó ninguna voz.",
   "No microphone was found.": "No se encontró ningún micrófono.",
   "Microphone access was denied. Allow microphone access in your browser settings and try again.": "Se denegó el acceso al micrófono. Permite el acceso en la configuración del navegador y vuelve a intentarlo.",
+  "Allow NoteFable to use your microphone in Settings, then try again.": "Permite que NoteFable use el micrófono en Ajustes y vuelve a intentarlo.",
   "Could not start recording. Please try again.": "No se pudo iniciar la grabación. Vuelve a intentarlo.",
   "Deleting your NoteFable account does not cancel an App Store subscription. Cancel it in the App Store to avoid renewal.": "Eliminar la cuenta de NoteFable no cancela la suscripción de App Store. Cancélala en App Store para evitar la renovación.",
   "Manage App Store Subscription": "Gestionar suscripción de App Store",

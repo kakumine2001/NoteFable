@@ -24,6 +24,7 @@ import com.kakumine.notefable.data.PageKind
 object Lucide {
     val Menu = listOf("M4 5h16", "M4 12h16", "M4 19h16")
     val Plus = listOf("M5 12h14", "M12 5v14")
+    val Mic = listOf("M12 19v3", "M19 10v2a7 7 0 0 1-14 0v-2", "M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z")
     val ArrowUp = listOf("m5 12 7-7 7 7", "M12 19V5")
     val ChevronDown = listOf("m6 9 6 6 6-6")
     val ChevronUp = listOf("m18 15-6-6-6 6")

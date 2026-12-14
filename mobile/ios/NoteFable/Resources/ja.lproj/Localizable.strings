@@ -713,6 +713,15 @@
 "turn_send" = "送信";
 "branch_title" = "分岐 · %1$s";
 
+/* strings_voice.xml */
+"voice_input" = "音声入力";
+"voice_finish" = "録音を終了";
+"voice_transcribing" = "文字起こし中…";
+"voice_no_speech" = "話し声を検出できませんでした。";
+"voice_no_mic" = "マイクが見つかりません。";
+"voice_start_failed" = "録音を開始できませんでした。もう一度お試しください。";
+"voice_mic_denied" = "設定で NoteFable にマイクの使用を許可してから、もう一度お試しください。";
+
 /* iOS only (scripts/ios-strings.ts) */
 "ios_restore_purchases" = "購入を復元";
 "ios_no_purchases" = "有効な App Store のサブスクリプションが見つかりませんでした。";
@@ -722,9 +731,9 @@
 "attach_source_files" = "ファイルを選択";
 "photos_access_denied" = "「設定」で NoteFable に写真の追加を許可してから、もう一度お試しください。";
 "ios_ai_consent_title" = "サードパーティ AI にデータを送信しますか？";
-"ios_ai_consent_body" = "回答や画像の生成、ページの編集提案、意味検索を行うため、NoteFable は利用する機能や選択したモデルに応じて、メッセージ、添付ファイル、カスタム指示、参照・保存したワークスペースの内容を OpenAI、Anthropic、Google、または DeepSeek に送信します。";
+"ios_ai_consent_body" = "回答や画像の生成、ページの編集提案、意味検索を行うため、NoteFable は利用する機能や選択したモデルに応じて、メッセージ、添付ファイル、カスタム指示、参照・保存したワークスペースの内容を OpenAI、Anthropic、Google、または DeepSeek に送信します。音声入力を使うと、NoteFable は文字起こしのために録音を Google に送信します。";
 "ios_ai_consent_revoke_hint" = "この設定は「設定 → 一般」からいつでも変更できます。";
 "ios_ai_consent_allow" = "同意して続ける";
 "ios_ai_consent_decline" = "今はしない";
 "ios_ai_consent_setting_title" = "サードパーティ AI へのデータ送信";
-"ios_ai_consent_setting_help" = "AI 機能と意味検索のために、メッセージ・添付ファイル・ワークスペースの内容を OpenAI、Anthropic、Google、または DeepSeek に送信することを許可します。";
+"ios_ai_consent_setting_help" = "AI 機能と意味検索のために、メッセージ・添付ファイル・ワークスペースの内容を OpenAI、Anthropic、Google、または DeepSeek に送信することを許可します。音声入力を使うと、NoteFable は文字起こしのために録音を Google に送信します。";

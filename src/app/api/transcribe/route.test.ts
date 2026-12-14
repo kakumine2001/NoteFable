@@ -18,7 +18,24 @@ vi.mock("@/lib/voice-transcribe", async (load) => ({
 import { POST } from "./route";
 
 const origin = "https://app.notefable.com";
-const recording = new Blob(["OggS..."], { type: "audio/mpeg" });
+// Mono 8-bit PCM. Use a real container so both signature and duration checks run.
+function wav(samples: number, rate = 8000) {
+  const header = Buffer.alloc(44);
+  header.write("RIFF");
+  header.writeUInt32LE(samples + 36, 4);
+  header.write("WAVEfmt ", 8);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(rate, 24);
+  header.writeUInt32LE(rate, 28);
+  header.writeUInt16LE(1, 32);
+  header.writeUInt16LE(8, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(samples, 40);
+  return new Blob([header, new Uint8Array(samples)], { type: "audio/mpeg" });
+}
+const recording = wav(8000);
 const guest = { id: "user", googleSub: null };
 const ticket = { buckets: [{ key: "user:user", kind: "voice", day: "2026-12-14" }] };
 
@@ -48,7 +65,7 @@ describe("POST /api/transcribe", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.json()).toEqual({ text: "Hello!" });
     expect(mocks.consume).toHaveBeenCalledWith(guest, "ip:test");
-    expect(mocks.transcribe).toHaveBeenCalledWith(Buffer.from("OggS..."), "audio/ogg", req.signal);
+    expect(mocks.transcribe).toHaveBeenCalledWith(Buffer.from(await recording.arrayBuffer()), "audio/wav", req.signal);
     expect(mocks.refund).not.toHaveBeenCalled();
   });
 
@@ -90,6 +107,7 @@ describe("POST /api/transcribe", () => {
     ["text", 400, "No audio was recorded."],
     [new Blob(), 400, "No audio was recorded."],
     [new Blob(["....ftypavif"], { type: "audio/mp4" }), 400, "Unsupported audio format."],
+    [new Blob(["OggS..."]), 400, "Unsupported audio format."],
     [new Blob(["fake"], { type: "audio/webm" }), 400, "Unsupported audio format."],
     [new Blob([new Uint8Array(MAX_VOICE_AUDIO_BYTES + 1)]), 413, "Recording is too long. Please keep it under 5 minutes."],
   ] as const)("rejects invalid audio %j with %i before counting it", async (audio, status, error) => {
@@ -102,8 +120,16 @@ describe("POST /api/transcribe", () => {
   });
 
   it("accepts a recording exactly at the byte limit", async () => {
-    const audio = new Blob(["OggS", new Uint8Array(MAX_VOICE_AUDIO_BYTES - 4)]);
+    const audio = wav(MAX_VOICE_AUDIO_BYTES - 44, 16000);
     expect((await POST(request(audio))).status).toBe(200);
+  });
+
+  it("checks duration before counting a small but overlong recording", async () => {
+    const response = await POST(request(wav(301 * 8000)));
+    expect(response.status).toBe(413);
+    expect(mocks.consume).not.toHaveBeenCalled();
+    expect(mocks.transcribe).not.toHaveBeenCalled();
+    expect((await POST(request(wav(300 * 8000)))).status).toBe(200);
   });
 
   it("handles malformed multipart bodies", async () => {

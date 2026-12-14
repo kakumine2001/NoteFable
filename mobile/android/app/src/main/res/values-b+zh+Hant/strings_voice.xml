@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 这个文件由 scripts/gen-native-zh-hant.ts 从 values-zh 的同名文件生成，不要直接修改。 -->
+<resources>
+    <string name="voice_input">語音輸入</string>
+    <string name="voice_finish">結束錄音</string>
+    <string name="voice_transcribing">正在轉換為文字…</string>
+    <string name="voice_no_speech">未檢測到說話聲。</string>
+    <string name="voice_no_mic">未找到麥克風。</string>
+    <string name="voice_start_failed">無法開始錄音，請重試。</string>
+    <string name="voice_mic_denied">請在設定中允許 NoteFable 使用麥克風，然後重試。</string>
+</resources>

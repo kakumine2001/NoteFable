@@ -205,6 +205,15 @@ class ParseQuickScreenshotConfigTests(unittest.TestCase):
         finally:
             os.remove(bad_path)
 
+    def test_voice_preview_on_both_devices_in_light_and_dark(self) -> None:
+        cfg = cfg_mod.parse_quick_screenshot_config(
+            "## iOS Screenshots\nscenes: chat chat-composer chat-voice\n"
+        )
+        self.assertTrue(cfg.enabled)
+        self.assertEqual(cfg.scenes, ("chat", "chat-composer", "chat-voice"))
+        self.assertEqual(cfg.variants, ("light", "dark"))
+        self.assertEqual(cfg.devices, ("iphone", "ipad"))
+
     def test_valid_scenes_match_screenshot_hooks_swift(self) -> None:
         with open(_HOOKS_PATH, "r", encoding="utf-8") as fh:
             swift_src = fh.read()

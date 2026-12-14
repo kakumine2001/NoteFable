@@ -713,6 +713,15 @@
 "turn_send" = "Invia";
 "branch_title" = "Diramazione · %1$s";
 
+/* strings_voice.xml */
+"voice_input" = "Input vocale";
+"voice_finish" = "Termina registrazione";
+"voice_transcribing" = "Trascrizione in corso…";
+"voice_no_speech" = "Nessuna voce rilevata.";
+"voice_no_mic" = "Nessun microfono trovato.";
+"voice_start_failed" = "Impossibile avviare la registrazione. Riprova.";
+"voice_mic_denied" = "Consenti a NoteFable di usare il microfono in Impostazioni, poi riprova.";
+
 /* iOS only (scripts/ios-strings.ts) */
 "ios_restore_purchases" = "Ripristina acquisti";
 "ios_no_purchases" = "Nessun abbonamento App Store attivo trovato.";
@@ -722,9 +731,9 @@
 "attach_source_files" = "Scegli file";
 "photos_access_denied" = "Consenti a NoteFable di aggiungere foto in Impostazioni, poi riprova.";
 "ios_ai_consent_title" = "Condividere i dati con IA di terze parti?";
-"ios_ai_consent_body" = "Per generare risposte, immagini e modifiche alle pagine, oltre alla ricerca semantica, NoteFable invia i tuoi messaggi, allegati, istruzioni personalizzate e contenuti del Workspace citati o salvati a OpenAI, Anthropic, Google o DeepSeek in base alla funzione e al modello scelti.";
+"ios_ai_consent_body" = "Per generare risposte, immagini e modifiche alle pagine, oltre alla ricerca semantica, NoteFable invia i tuoi messaggi, allegati, istruzioni personalizzate e contenuti del Workspace citati o salvati a OpenAI, Anthropic, Google o DeepSeek in base alla funzione e al modello scelti. Quando usi la dettatura, NoteFable invia la registrazione a Google per la trascrizione.";
 "ios_ai_consent_revoke_hint" = "Puoi modificare questa scelta in qualsiasi momento in Impostazioni → Generali.";
 "ios_ai_consent_allow" = "Accetta e continua";
 "ios_ai_consent_decline" = "Non ora";
 "ios_ai_consent_setting_title" = "Condivisione dati con IA di terze parti";
-"ios_ai_consent_setting_help" = "Consente l’invio di messaggi, allegati e contenuti del Workspace a OpenAI, Anthropic, Google o DeepSeek per le funzioni IA e la ricerca semantica.";
+"ios_ai_consent_setting_help" = "Consente l’invio di messaggi, allegati e contenuti del Workspace a OpenAI, Anthropic, Google o DeepSeek per le funzioni IA e la ricerca semantica. Quando usi la dettatura, NoteFable invia la registrazione a Google per la trascrizione.";
