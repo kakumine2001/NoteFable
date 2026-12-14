@@ -29,6 +29,26 @@ describe("plainAnswerBlocks", () => {
     ]);
   });
 
+  it("keeps the label but no part of a balanced or escaped link destination", () => {
+    expect(texts('[doc](https://example.com/a(b)?token=private) after')).toEqual(["text:doc after"]);
+    expect(texts('![chart](<https://example.com/file)?secret> "caption ) private") and [a [b] c](a(b(c))d)')).toEqual(["text:chart and a [b] c"]);
+    expect(texts(String.raw`See [the docs](https://example.com/a\)?token=private) now.`)).toEqual(["text:See the docs now."]);
+    expect(texts("A [`link`](url(x)?private) and `[literal](url)`")).toEqual(["text:A link and [literal](url)"]);
+  });
+
+  it("hides HTML starting after prose and multi-line reference destinations and titles", () => {
+    expect(texts("Intro\n<div>private</div>\nstill private\n\nEnd")).toEqual(["text:Intro", "text:End"]);
+    expect(texts("Read [doc]\n\n[doc]:\n  https://example.com/a(b)?secret\n  \"private title\"\nNext")).toEqual(["text:Read doc", "text:Next"]);
+    expect(texts("Visible\n\n<div>\n```\nprivate\n```\n</div>\n\nEnd")).toEqual(["text:Visible", "text:End"]);
+    expect(texts("<!--\n```\nprivate\n```\n-->\nVisible\n<pre>\n\n~~~\nprivate\n~~~\n</pre>\nEnd")).toEqual(["text:Visible", "text:End"]);
+  });
+
+  it("protects inline code before removing HTML and comments", () => {
+    expect(texts("Use `<script>` for this example.")).toEqual(["text:Use <script> for this example."]);
+    expect(texts("`<!--` and `<pre>` stay literal. <!-- hide -->Visible.")).toEqual(["text:<!-- and <pre> stay literal. Visible."]);
+    expect(texts("``x ` <style>`` then **keep** and `<div>`")).toEqual(["text:x ` <style> then keep and <div>"]);
+  });
+
   it("keeps code blocks verbatim as code", () => {
     expect(texts("Before\n\n```python\ndef f():\n\n    return **1**\n```\n\nAfter")).toEqual([
       "text:Before",

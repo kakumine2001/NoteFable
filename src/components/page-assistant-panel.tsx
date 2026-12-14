@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { createPortal, flushSync } from "react-dom";
 import { AppIcon } from "@/components/app-icon";
 import { ANSWER_RESIZED_EVENT } from "@/components/assistant-markdown";
+import { useAssistantMarkdownStatus } from "@/lib/assistant-markdown-loader";
 import { AttachMenu } from "@/components/attach-sheet";
 import { ChatMessage } from "@/components/chat-message";
 import { ChatStreamContext, type ChatStreamContextValue } from "@/components/chat-stream-context";
@@ -570,11 +571,12 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     if (open && !phone) inputRef.current?.focus();
   }, [open, phone]);
 
-  // 新しい発言や回答が増えたら下へ送る。ただし、読み返すために上へ戻っている間は動かさない。
-  useEffect(() => {
+  // 履歴を先に開いたあと、本文や代替表示が届いて高さが変わっても、読み返し中は動かさない。
+  const markdownStatus = useAssistantMarkdownStatus(false);
+  useLayoutEffect(() => {
     const list = listRef.current;
     if (list && stick.current) list.scrollTop = list.scrollHeight;
-  }, [messages, open, historyOpen]);
+  }, [messages, open, historyOpen, markdownStatus]);
 
   // 回答の高さが後から変わったとき（数式の表示が読み込まれて描き直されたとき）も、最下部を見ているなら付いていく。
   useEffect(() => {

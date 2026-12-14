@@ -277,6 +277,27 @@ describe("page assistant conversations", { timeout: 30_000 }, () => {
     }
   }
 
+  it.each([true, false])("follows a delayed answer only if the reader stayed at the bottom (%s)", async (follow) => {
+    const loader = await import("@/lib/assistant-markdown-loader");
+    loader.setAssistantMarkdownImporterForTests(() => new Promise(() => {}));
+    const { PageAssistant, cache } = await setup();
+    await seed(cache, [chat("s1")], { s1: conversation("cached question") });
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    const list = doc.querySelector<HTMLElement>(".note-ai-list")!;
+    Object.defineProperties(list, {
+      clientHeight: { value: 200 },
+      scrollHeight: { get: () => loader.getAssistantMarkdownStatus() === "loading" ? 500 : 1500 },
+    });
+    list.scrollTop = follow ? 300 : 20;
+    await act(async () => { list.dispatchEvent(makeEvent("scroll", { bubbles: false })); });
+    expect(loader.getAssistantMarkdownStatus()).toBe("loading");
+    await act(async () => { loader.provideAssistantMarkdownBody(() => null); });
+    // linkedom stores the assigned scrollTop without clamping it to the viewport.
+    expect(list.scrollTop).toBe(follow ? 1500 : 20);
+    await mounted.unmount();
+  });
+
   it("shows the cached latest conversation on the first open, and sends a message pressed meanwhile once the server confirmed that conversation", async () => {
     const { PageAssistant, cache } = await setup();
     await seed(cache, [chat("s1", "Plan")], { s1: conversation("cached question") });

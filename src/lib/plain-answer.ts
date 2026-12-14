@@ -12,11 +12,13 @@ const HTML_COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
 // 7 種：完全な開始・終了タグだけの行。<b>注意</b>：… のように文が続く行は段落で、タグだけ外して文字は出す（本物の描き手と同じ）。
 const HTML_BLOCK_TAGS = "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul";
 const HTML_TAG_ALONE = "(?:<[A-Za-z][A-Za-z0-9-]*(?:\\s+[A-Za-z_:][\\w.:-]*(?:\\s*=\\s*(?:[^\\s\"'=<>`]+|'[^']*'|\"[^\"]*\"))?)*\\s*\\/?>|<\\/[A-Za-z][A-Za-z0-9-]*\\s*>)\\s*$";
-const HTML_BLOCK_START = new RegExp(`^ {0,3}(?:<\\/?(?:${HTML_BLOCK_TAGS})(?:\\s|\\/?>|$)|${HTML_TAG_ALONE})`, "i");
+const HTML_BLOCK_START = new RegExp(`^ {0,3}<\\/?(?:${HTML_BLOCK_TAGS})(?:\\s|\\/?>|$)`, "i");
+const HTML_STANDALONE = new RegExp(`^ {0,3}${HTML_TAG_ALONE}`, "i");
 const TABLE_SEPARATOR = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$/;
 const THEMATIC_BREAK = /^ {0,3}(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,}|=+\s*)$/;
-const LINK_DEFINITION = /^ {0,3}\[(?!\^)([^\]]+)\]:\s*\S/;
-const CODE_SPAN = /(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/g;
+// 参照先とタイトルはそれぞれ次の行から始められる。定義の後の通常の行は残す。
+const LINK_DEFINITION = /^ {0,3}\[(?!\^)((?:\\.|[^\]\\\n])+)\]:[ \t]*(?:\n[ \t]*)?(?:<(?:\\.|[^>\\\n])*>|\S+)(?:(?:[ \t]+|\n[ \t]*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^)\\])*\)))?[ \t]*$/gm;
+const CODE_SPAN = /(?<!`)(`+)(?!`)((?:[^\n]|\n(?![ \t]*\n))*?)(?<!`)\1(?!`)/g;
 
 function isClosingFence(line: string, fence: string) {
   const trimmed = line.trim();
@@ -25,11 +27,46 @@ function isClosingFence(line: string, fence: string) {
 
 const linkLabel = (label: string) => label.trim().replace(/\s+/g, " ").toLowerCase();
 
+// URL 中の対になった括弧と、<…> 内やタイトル内の括弧はリンクの終わりではない。
+function linkEnd(text: string, start: number) {
+  let depth = 1;
+  let quote = "";
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\") { i++; continue; }
+    if (quote) {
+      if (c === quote) quote = "";
+    } else if (c === "<" && (i === start || /\s/.test(text[i - 1]))) quote = ">";
+    else if ((c === '"' || c === "'") && /\s/.test(text[i - 1])) quote = c;
+    else if (c === "(") depth++;
+    else if (c === ")" && --depth === 0) return i;
+  }
+  return -1;
+}
+
+function stripLinkTargets(text: string) {
+  if (!text.includes("](")) return text;
+  const chars = text.split("");
+  const openings: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "\\") { i++; continue; }
+    if (text[i] === "[") openings.push(i);
+    if (text[i] !== "]") continue;
+    const open = openings.pop();
+    if (open === undefined || text[i + 1] !== "(") continue;
+    const end = linkEnd(text, i + 2);
+    if (end === -1) continue;
+    if (text[open - 1] === "!") chars[open - 1] = "";
+    chars[open] = "";
+    chars.fill("", i, end + 1);
+    i = end;
+  }
+  return chars.join("");
+}
+
 function plainInline(text: string, labels: ReadonlySet<string>) {
-  return text
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+  return stripLinkTargets(text)
     .replace(/!\[([^\]]*)\]\[[^\]]*\]/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/\[\^[^\]]+\]/g, "")
     .replace(/\[([^\]]+)\]\[[^\]]*\]/g, "$1")
     .replace(/\[([^\]]+)\](?![(:])/g, (whole, label: string) => (labels.has(linkLabel(label)) ? label : whole))
@@ -42,25 +79,11 @@ function plainInline(text: string, labels: ReadonlySet<string>) {
     .replace(/\\([!-/:-@[-`{-~])/g, "$1");
 }
 
-// コードスパンの中は書かれたまま（強調などを外さない）。囲みの ` だけ外す。
-function plainSpans(text: string, labels: ReadonlySet<string>) {
-  let out = "";
-  let last = 0;
-  for (const match of text.matchAll(CODE_SPAN)) {
-    out += plainInline(text.slice(last, match.index), labels);
-    const inner = match[2].replace(/\n/g, " ");
-    out += /^ .* $/.test(inner) && inner.trim() ? inner.slice(1, -1) : inner;
-    last = match.index + match[0].length;
-  }
-  return out + plainInline(text.slice(last), labels);
-}
-
 function plainParagraph(lines: string[], labels: ReadonlySet<string>) {
-  if (HTML_BLOCK_START.test(lines[0])) return "";
   const isTable = lines.some((line) => TABLE_SEPARATOR.test(line));
   const kept: string[] = [];
   for (const raw of lines) {
-    if (LINK_DEFINITION.test(raw) || THEMATIC_BREAK.test(raw) || (isTable && TABLE_SEPARATOR.test(raw))) continue;
+    if (THEMATIC_BREAK.test(raw) || (isTable && TABLE_SEPARATOR.test(raw))) continue;
     let line = raw
       .replace(/^ {0,3}(?:>\s?)+/, "")
       .replace(/^ {0,3}#{1,6}(?:\s+|$)/, "")
@@ -74,35 +97,52 @@ function plainParagraph(lines: string[], labels: ReadonlySet<string>) {
     }
     kept.push(line);
   }
-  return plainSpans(kept.join("\n"), labels).trim();
+  return plainInline(kept.join("\n"), labels).trim();
 }
 
 export function plainAnswerBlocks(markdown: string): PlainAnswerBlock[] {
   const blocks: PlainAnswerBlock[] = [];
-  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+  const lines = markdown.replace(/\r\n?/g, "\n").replaceAll("\0", "\ufffd").split("\n");
   // 定義のある [名前] はリンクとして描かれる（文字だけ残す）。定義の無い [ ] はそのままの文字。
   const labels = new Set<string>();
-  for (const line of lines) {
-    const definition = LINK_DEFINITION.exec(line);
-    if (definition) labels.add(linkLabel(definition[1]));
-  }
+  const spans: string[] = [];
   let text: string[] = [];
   const flushText = () => {
     if (!text.length) return;
-    const source = text.join("\n").replace(HTML_COMMENT, "").replace(HTML_RAW_BLOCK, "");
+    // HTML を消す前にコードスパンを退避する。本文の NUL は上で置き換え済み。
+    const source = text.join("\n").replace(CODE_SPAN, (_, _ticks, code: string) => {
+      const inner = code.replace(/\n/g, " ");
+      const id = spans.push(/^ .* $/.test(inner) && inner.trim() ? inner.slice(1, -1) : inner);
+      return `\0${id - 1}\0`;
+    }).replace(HTML_COMMENT, "").replace(HTML_RAW_BLOCK, "");
     text = [];
     for (const paragraph of source.split(/\n[ \t]*\n/)) {
-      const paragraphLines = paragraph.split("\n").filter((line) => line.trim());
-      if (!paragraphLines.length) continue;
-      const plain = plainParagraph(paragraphLines, labels);
-      if (plain) blocks.push({ kind: "text", text: plain });
+      const body = paragraph.replace(LINK_DEFINITION, (_, label: string) => {
+        labels.add(linkLabel(label));
+        return "";
+      });
+      if (body.trim()) blocks.push({ kind: "text", text: body });
     }
   };
   for (let index = 0; index < lines.length; index += 1) {
-    const open = FENCE_OPEN.exec(lines[index]);
+    // ブロック要素は段落の途中でも始まる。中のフェンスをコードとして取り出さない。
+    const line = lines[index];
+    const rawTag = /^ {0,3}<(script|pre|style|textarea)(?=[\s>]|$)/i.exec(line);
+    const until = rawTag ? new RegExp(`</${rawTag[1]}>`, "i") : /^ {0,3}<!--/.test(line) ? /-->/ : null;
+    if (until) {
+      flushText();
+      while (index < lines.length && !until.test(lines[index])) index++;
+      continue;
+    }
+    if (HTML_BLOCK_START.test(line) || (!text.at(-1)?.trim() && HTML_STANDALONE.test(line))) {
+      flushText();
+      while (index + 1 < lines.length && lines[index + 1].trim()) index++;
+      continue;
+    }
+    const open = FENCE_OPEN.exec(line);
     // ``` の後ろの言語名に ` を含むものは囲みではない（CommonMark）。
-    if (!open || (open[1][0] === "`" && lines[index].slice(open.index + open[0].length).includes("`"))) {
-      text.push(lines[index]);
+    if (!open || (open[1][0] === "`" && line.slice(open[0].length).includes("`"))) {
+      text.push(line);
       continue;
     }
     flushText();
@@ -113,5 +153,10 @@ export function plainAnswerBlocks(markdown: string): PlainAnswerBlock[] {
     index = end;
   }
   flushText();
-  return blocks;
+  // 後から出てくる参照定義も解決してからコードを戻す。
+  return blocks.flatMap((block) => {
+    if (block.kind === "code") return [block];
+    const plain = plainParagraph(block.text.split("\n").filter((line) => line.trim()), labels);
+    return plain ? [{ kind: "text" as const, text: plain.replace(/\0(\d+)\0/g, (_, i) => spans[Number(i)]) }] : [];
+  });
 }
