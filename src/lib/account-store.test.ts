@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { clearSaveError, getAccountSnapshot, loadAccount, resetAccountStore, saveLocaleIfSignedIn, saveProfile, settled, uploadPhoto } from "./account-store";
+import { getDialogCacheEpoch, subscribeDialogCacheClear } from "./dialog-cache";
 import { applyProfileEdit, profileEditChanges, type AccountUser } from "./user-profile";
 import {
   hasEstablishedIdentity,
@@ -299,5 +300,216 @@ describe("Auto account preference", () => {
     await expect(saveLocaleIfSignedIn("auto")).resolves.toBe("Could not save.");
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 401 })));
     await expect(saveLocaleIfSignedIn("auto")).resolves.toBe("");
+  });
+});
+
+// 別タブでのログイン・ログアウト・切り替え（storage の知らせ）を受けたとき、このタブの利用者の表示を読み直す。
+describe("account switch in another tab", () => {
+  const userA: AccountUser = { ...base, name: "Fixture A", googleName: "Fixture A", email: "a@example.test" };
+  const userB: AccountUser = { ...base, name: "Fixture B", googleName: "Fixture B", email: "b@example.test", image: "https://example.test/b.png" };
+
+  type Gate = { url: string; method: string; body: unknown; resolve: (response: Response) => void };
+  let windowTarget: EventTarget;
+  let documentTarget: EventTarget & { visibilityState: string };
+  let gets: Gate[];
+  let writes: Gate[];
+  let server: { user: AccountUser | null; failGets: number };
+
+  beforeEach(() => {
+    resetAccountStore();
+    resetWebIdentityForTests();
+    vi.unstubAllGlobals();
+    windowTarget = new EventTarget();
+    documentTarget = Object.assign(new EventTarget(), { visibilityState: "visible" });
+    vi.stubGlobal("window", windowTarget);
+    vi.stubGlobal("document", documentTarget);
+    gets = [];
+    writes = [];
+    server = { user: userA, failGets: 0 };
+    // GET は返事を保留できる（held）。保留しないときはその時点のサーバーの利用者を返す。
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      return new Promise<Response>((resolve) => {
+        const gate: Gate = { url, method, body: init?.body, resolve };
+        if (method === "GET") gets.push(gate);
+        else writes.push(gate);
+      });
+    }));
+  });
+
+  const answerGet = (index = gets.length - 1, user = server.user) => {
+    const gate = gets[index];
+    if (server.failGets > 0) {
+      server.failGets -= 1;
+      gate.resolve(new Response("{}", { status: 503 }));
+    } else {
+      gate.resolve(Response.json({ configured: true, email: true, user }));
+    }
+  };
+  const switchInOtherTab = (next: AccountUser | null) => {
+    server.user = next;
+    windowTarget.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+  };
+  const loadedAs = async (user: AccountUser | null) => {
+    loadAccount();
+    answerGet(gets.length - 1, user);
+    await tick();
+  };
+
+  it("drops account A's name right away and shows account B after one reload, without a fake sign-out", async () => {
+    await loadedAs(userA);
+    expect(getAccountSnapshot().account?.user?.name).toBe("Fixture A");
+    const before = getAccountSnapshot().generation;
+
+    switchInOtherTab(userB);
+    // すぐに前の利用者の情報を外す。ログインボタン（configured + user: null）ではなく、読み込み中と同じ表示。
+    expect(getAccountSnapshot().account).toBeNull();
+    expect(getAccountSnapshot().generation).toBe(before + 1);
+    expect(gets).toHaveLength(2);
+
+    answerGet();
+    await tick();
+    expect(getAccountSnapshot().account?.user).toMatchObject({ name: "Fixture B", email: "b@example.test" });
+    // 1 回だけ読む（定期的に読まない）。
+    expect(gets).toHaveLength(2);
+  });
+
+  it("shows the sign-in state after another tab signs out, then the account again after it signs back in", async () => {
+    await loadedAs(userA);
+    switchInOtherTab(null);
+    answerGet();
+    await tick();
+    expect(getAccountSnapshot().account).toMatchObject({ configured: true, user: null });
+
+    switchInOtherTab(userA);
+    expect(getAccountSnapshot().account).toBeNull();
+    answerGet();
+    await tick();
+    expect(getAccountSnapshot().account?.user?.name).toBe("Fixture A");
+  });
+
+  it("ignores a late reply for the old account that arrives after the switch", async () => {
+    loadAccount();
+    const oldRequest = gets.length - 1;
+    switchInOtherTab(userB);
+    answerGet();
+    await tick();
+    expect(getAccountSnapshot().account?.user?.name).toBe("Fixture B");
+    // 切り替え前に始めた A の読み込みが遅れて届いても書き戻さない。
+    answerGet(oldRequest, userA);
+    await tick();
+    expect(getAccountSnapshot().account?.user?.name).toBe("Fixture B");
+  });
+
+  it("never sends account A's queued edit with account B's cookie, and a late PATCH reply does not write A back", async () => {
+    await loadedAs(userA);
+    saveProfile({ displayName: "A in flight" });
+    saveProfile({ icon: "🦊" });
+    await tick();
+    expect(writes).toHaveLength(1);
+    expect(getAccountSnapshot().account?.user?.name).toBe("A in flight");
+
+    switchInOtherTab(userB);
+    // 送信待ちの A の編集も表示から外れる。
+    expect(getAccountSnapshot().account).toBeNull();
+    answerGet();
+    await tick();
+    expect(getAccountSnapshot().account?.user).toMatchObject({ name: "Fixture B", icon: null });
+
+    // 送信中だった A の PATCH の返事が遅れて届く。
+    writes[0].resolve(Response.json({ user: { ...userA, displayName: "A in flight", name: "A in flight" } }));
+    await settled();
+    expect(getAccountSnapshot().account?.user).toMatchObject({ name: "Fixture B", icon: null });
+    expect(getAccountSnapshot().saveError).toBe("");
+    // 2 つ目（🦊）は送らずに捨てた。
+    expect(writes).toHaveLength(1);
+  });
+
+  it("does not let a photo uploaded by account A replace account B's photo", async () => {
+    await loadedAs(userA);
+    const upload = uploadPhoto(new Blob(["x"]));
+    await tick();
+    switchInOtherTab(userB);
+    answerGet();
+    await tick();
+    writes[0].resolve(Response.json({ user: { ...userA, avatarUrl: "/api/account/avatar?v=a" } }, { status: 201 }));
+    await upload;
+    expect(getAccountSnapshot().account?.user).toMatchObject({ name: "Fixture B", avatarUrl: null });
+  });
+
+  it("retries a failed reload a few times, then waits for the tab or network to come back (no polling)", async () => {
+    vi.useFakeTimers();
+    try {
+      loadAccount();
+      answerGet(0, userA);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getAccountSnapshot().account?.user?.name).toBe("Fixture A");
+      server.failGets = 4;
+      switchInOtherTab(userB);
+      answerGet();
+      await vi.advanceTimersByTimeAsync(0);
+      for (const delay of [2000, 6000, 15000]) {
+        await vi.advanceTimersByTimeAsync(delay);
+        answerGet();
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      expect(gets).toHaveLength(5);
+      expect(getAccountSnapshot().account).toBeNull();
+      // 試し直しが尽きたら、それ以上は読まない。
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(gets).toHaveLength(5);
+
+      // 隠れているタブではまだ読まない。戻ったら 1 回だけ読む（focus と visibilitychange が両方来ても 1 回）。
+      documentTarget.visibilityState = "hidden";
+      windowTarget.dispatchEvent(new Event("online"));
+      expect(gets).toHaveLength(5);
+      documentTarget.visibilityState = "visible";
+      documentTarget.dispatchEvent(new Event("visibilitychange"));
+      windowTarget.dispatchEvent(new Event("focus"));
+      expect(gets).toHaveLength(6);
+      answerGet();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getAccountSnapshot().account?.user?.name).toBe("Fixture B");
+      // 読めた後は、戻ってきても読み直さない。
+      windowTarget.dispatchEvent(new Event("focus"));
+      expect(gets).toHaveLength(6);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a retry scheduled for the old account does not fire after the switch", async () => {
+    vi.useFakeTimers();
+    try {
+      server.failGets = 1;
+      loadAccount();
+      answerGet();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(gets).toHaveLength(1);
+      switchInOtherTab(userB);
+      expect(gets).toHaveLength(2);
+      answerGet();
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(gets).toHaveLength(2);
+      expect(getAccountSnapshot().account?.user?.name).toBe("Fixture B");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears the dialog caches once per switch, not a second time when account B is read", async () => {
+    await loadedAs(userA);
+    const epoch = getDialogCacheEpoch();
+    const cleared = vi.fn();
+    const off = subscribeDialogCacheClear(cleared);
+    switchInOtherTab(userB);
+    expect(cleared).toHaveBeenCalledTimes(1);
+    answerGet();
+    await tick();
+    expect(getAccountSnapshot().account?.user?.name).toBe("Fixture B");
+    expect(cleared).toHaveBeenCalledTimes(1);
+    expect(getDialogCacheEpoch()).toBe(epoch + 1);
+    off();
   });
 });

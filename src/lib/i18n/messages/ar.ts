@@ -59,6 +59,7 @@ export const ar: Record<string, string> = {
   "Attach pages": "إرفاق صفحات",
   "Attached pages": "الصفحات المرفقة",
   "Ask NoteFable": "اسأل NoteFable",
+  "Ask about this slide": "اسأل عن هذه الشريحة",
   "Remove quote": "إزالة الاقتباس",
   "Drop files to attach": "أفلت الملفات لإرفاقها",
   "Attachment upload failed. Please try again.": "تعذّر رفع المرفق. يرجى المحاولة مرة أخرى.",

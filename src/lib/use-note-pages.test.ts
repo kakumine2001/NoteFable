@@ -192,14 +192,17 @@ import {
   cacheToken,
   flushPersistentCacheForTests,
   memoryCacheBackend,
+  NATIVE_CACHE_SCOPE_EVENT,
   PAGES_CACHE_KEY,
   pageCacheKey,
   readCached,
   resetPersistentCacheForTests,
   verifyPersistentCacheAccount,
+  wipePersistentCache,
   writeCached,
 } from "./persistent-cache";
 import { fetchWorkspacePageList, resetWorkspacePageListForTests } from "./workspace-page-list";
+import { resetLeaveSaveBridgeForTests, type LeaveSaveDoneMessage } from "./leave-page-save";
 import { PAGE_LIST_SYNC_TIMING, receiveRemotePageListChangeForTests, resetPageListSyncForTests } from "./page-list-sync";
 
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void };
@@ -3489,7 +3492,8 @@ describe("useNotePages mutations detach shared workspace page list coalescing", 
       }
       if (url === "/api/pages/n1" && init?.method === "PATCH") {
         patchCount += 1;
-        if (patchCount === 1) return Promise.reject(new TypeError("offline during pagehide"));
+        // 1: pagehide の keepalive、2: その失敗を受けたキュー自身の再送。どちらも凍結・切断で届かなかった。
+        if (patchCount <= 2) return Promise.reject(new TypeError("offline during pagehide"));
         return Promise.resolve(jsonResponse({ version: 1, page: makeSummary({ ...note, title: "Updated", version: 1 }) }));
       }
       return Promise.reject(new Error(`unexpected ${init?.method} ${url}`));
@@ -3503,15 +3507,502 @@ describe("useNotePages mutations detach shared workspace page list coalescing", 
     hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: "Updated" });
     fakeWindow.dispatchEvent(new Event("pagehide"));
     await flushMicrotasks();
-    expect(patchCount).toBe(1);
+    expect(patchCount).toBe(2);
     expect(hook.current.active?.readCurrent().dirty).toBe(true);
+    expect(hook.current.active?.readCurrent().status).toBe("error");
 
     // Restored from bfcache -> pageshow(persisted=true) flushes the still-dirty queue.
     fakeWindow.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
     await flushMicrotasks();
-    expect(patchCount).toBe(2);
+    expect(patchCount).toBe(3);
     expect(hook.current.active?.readCurrent().version).toBe(1);
     expect(hook.current.active?.readCurrent().dirty).toBe(false);
+  });
+});
+
+describe("online auto-retry after offline save failures", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    hookRuntime.reset();
+    resetWebIdentityForTests();
+    resetPersistentCacheForTests();
+    resetDialogCaches();
+    resetWorkspacePageListForTests();
+  });
+
+  function makeBoard(id: string, title: string, version = 1): NotePage {
+    return {
+      ...makePage(id, title, version),
+      kind: "whiteboard",
+      blocks: [],
+      data: { elements: [] },
+    };
+  }
+
+  function makeSlides(id: string, title: string, version = 1): NotePage {
+    const deck = normalizeDeck({ format: DECK_FORMAT, theme: { id: "default", mode: "light" }, slides: [createSlide("title")] });
+    return {
+      ...makePage(id, title, version),
+      kind: "slides",
+      blocks: [],
+      data: deck,
+    };
+  }
+
+  it("auto-retries failed offline saves for note, whiteboard, and slides when online returns", async () => {
+    vi.useFakeTimers();
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const note = makePage("n1", "Note 1", 1);
+    const board = makeBoard("w1", "Board 1", 1);
+    const slides = makeSlides("s1", "Deck 1", 1);
+    const pagesById = new Map<string, NotePage>([[note.id, note], [board.id, board], [slides.id, slides]]);
+    let offline = false;
+    const patchCounts = new Map<string, number>();
+
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") {
+        return jsonResponse({ pages: [...pagesById.values()].map(makeSummary), groups: [] });
+      }
+      const match = /^\/api\/pages\/([^/?]+)$/.exec(url);
+      if (match && method === "GET") {
+        const page = pagesById.get(match[1]);
+        return page ? jsonResponse({ page }) : jsonResponse({ error: "Not found" }, 404);
+      }
+      if (match && method === "PATCH") {
+        const id = match[1];
+        patchCounts.set(id, (patchCounts.get(id) ?? 0) + 1);
+        if (offline) throw new TypeError("Failed to fetch");
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        const prev = pagesById.get(id)!;
+        const next: NotePage = {
+          ...prev,
+          title: body.title ?? prev.title,
+          icon: body.icon !== undefined ? body.icon : prev.icon,
+          blocks: body.blocks ?? prev.blocks,
+          data: body.data ?? prev.data,
+          version: prev.version + 1,
+        };
+        pagesById.set(id, next);
+        return jsonResponse({ version: next.version, page: makeSummary(next) });
+      }
+      throw new Error(`unexpected ${method} ${url}`);
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+
+    // Open all 3 page kinds while online so each has a live queue, then go offline and edit each.
+    await hook.current.select(note.id, "none");
+    await flushMicrotasks();
+    const noteQueue = hook.current.active!;
+
+    await hook.current.select(board.id, "none");
+    await flushMicrotasks();
+    const boardQueue = hook.current.active!;
+
+    await hook.current.select(slides.id, "none");
+    await flushMicrotasks();
+    const slidesQueue = hook.current.active!;
+
+    offline = true;
+    noteQueue.edit({ ...noteQueue.readCurrent().content, title: "Note Offline Edit" });
+    boardQueue.edit({ ...boardQueue.readCurrent().content, title: "Board Offline Edit", data: { elements: [{ id: "r1", type: "rectangle" }] } });
+    slidesQueue.edit({ ...slidesQueue.readCurrent().content, title: "Deck Offline Edit", data: normalizeDeck({ format: DECK_FORMAT, theme: { id: "default", mode: "dark" }, slides: [createSlide("title")] }) });
+
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+
+    expect(noteQueue.readCurrent().status).toBe("error");
+    expect(boardQueue.readCurrent().status).toBe("error");
+    expect(slidesQueue.readCurrent().status).toBe("error");
+    expect(storage.has("notefable:page-draft:v1:n1")).toBe(true);
+    expect(storage.has(CANVAS_DRAFT_PREFIX + "w1")).toBe(true);
+    expect(storage.has(CANVAS_DRAFT_PREFIX + "s1")).toBe(true);
+    expect(patchCounts.get("n1")).toBe(1);
+    expect(patchCounts.get("w1")).toBe(1);
+    expect(patchCounts.get("s1")).toBe(1);
+
+    // Network reconnects -> all 3 auto-retry once and persist to server.
+    offline = false;
+    window.dispatchEvent(new Event("online"));
+    await flushMicrotasks();
+
+    expect(noteQueue.readCurrent().status).toBe("saved");
+    expect(boardQueue.readCurrent().status).toBe("saved");
+    expect(slidesQueue.readCurrent().status).toBe("saved");
+    expect(patchCounts.get("n1")).toBe(2);
+    expect(patchCounts.get("w1")).toBe(2);
+    expect(patchCounts.get("s1")).toBe(2);
+    expect(pagesById.get("n1")?.title).toBe("Note Offline Edit");
+    expect(pagesById.get("w1")?.title).toBe("Board Offline Edit");
+    expect(pagesById.get("s1")?.title).toBe("Deck Offline Edit");
+    expect(storage.has("notefable:page-draft:v1:n1")).toBe(false);
+    expect(storage.has(CANVAS_DRAFT_PREFIX + "w1")).toBe(false);
+    expect(storage.has(CANVAS_DRAFT_PREFIX + "s1")).toBe(false);
+  });
+
+  it("retries once when online arrives before an in-flight PATCH rejects with a network error", async () => {
+    vi.useFakeTimers();
+    createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const note = makePage("n-race", "Initial", 1);
+    const firstPatch = deferred<Response>();
+    let patchCalls = 0;
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return Promise.resolve(jsonResponse({ pages: [makeSummary(note)], groups: [] }));
+      if (url === "/api/pages/n-race" && method === "GET") return Promise.resolve(jsonResponse({ page: note }));
+      if (url === "/api/pages/n-race" && method === "PATCH") {
+        patchCalls += 1;
+        if (patchCalls === 1) return firstPatch.promise;
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        return Promise.resolve(jsonResponse({ version: 2, page: makeSummary({ ...note, title: body.title, version: 2 }) }));
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("n-race", "none");
+    await flushMicrotasks();
+
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Race Edit" });
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(patchCalls).toBe(1);
+    expect(queue.readCurrent().status).toBe("saving");
+
+    // online fires while the first PATCH is still hanging -> no duplicate PATCH yet.
+    window.dispatchEvent(new Event("online"));
+    await flushMicrotasks();
+    expect(patchCalls).toBe(1);
+
+    // First PATCH now fails with a network error -> queue automatically retries once and succeeds.
+    firstPatch.reject(new TypeError("Failed to fetch"));
+    await flushMicrotasks();
+    expect(patchCalls).toBe(2);
+    expect(queue.readCurrent().status).toBe("saved");
+    expect(queue.readCurrent().version).toBe(2);
+  });
+
+  it.each([
+    [409, { error: "Conflict", page: makePage("n-err", "Other tab", 2) }, "conflict"],
+    [404, { error: "Page not found." }, "error"],
+    [401, { error: "Unauthorized" }, "error"],
+    [403, { error: "Forbidden" }, "error"],
+    [423, { error: "Page is locked." }, "error"],
+    [500, { error: "Internal error" }, "error"],
+  ] as const)("does not auto-retry HTTP %i failures on online, while keeping manual retry for 500", async (status, payload, expectedStatus) => {
+    vi.useFakeTimers();
+    createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const note = makePage("n-err", "Original", 1);
+    let patchCalls = 0;
+    let fail = true;
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return Promise.resolve(jsonResponse({ pages: [makeSummary(note)], groups: [] }));
+      if (url === "/api/pages/n-err" && method === "GET") return Promise.resolve(jsonResponse({ page: note }));
+      if (url === "/api/pages/n-err" && method === "PATCH") {
+        patchCalls += 1;
+        if (fail) return Promise.resolve(jsonResponse(payload, status));
+        return Promise.resolve(jsonResponse({ version: 2, page: makeSummary({ ...note, title: "Edited", version: 2 }) }));
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("n-err", "none");
+    await flushMicrotasks();
+
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Edited" });
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(patchCalls).toBe(1);
+    expect(queue.readCurrent().status).toBe(expectedStatus);
+
+    // Online event must NOT replay non-network HTTP errors.
+    fail = false;
+    window.dispatchEvent(new Event("online"));
+    await flushMicrotasks();
+    expect(patchCalls).toBe(1);
+
+    // Manual retry still works for retryable non-conflict errors like 500.
+    if (status === 500) {
+      await expect(queue.flush()).resolves.toBe(true);
+      expect(patchCalls).toBe(2);
+      expect(queue.readCurrent().status).toBe("saved");
+    }
+  });
+
+  it.each([
+    ["cross-tab identity change", () => {
+      const ev = new Event("storage") as Event & { key?: string };
+      ev.key = IDENTITY_CHANGE_STORAGE_KEY;
+      window.dispatchEvent(ev);
+    }],
+    ["same-tab persistent cache wipe", () => {
+      wipePersistentCache();
+    }],
+    ["native cacheScope change", () => {
+      let scope = "scope-a";
+      (window as unknown as { NoteFableNative?: { postMessage: () => void; cacheScope: () => string } }).NoteFableNative = {
+        postMessage: () => {},
+        cacheScope: () => scope,
+      };
+      scope = "scope-b";
+      window.dispatchEvent(new Event(NATIVE_CACHE_SCOPE_EVENT));
+    }],
+  ] as const)("does not auto-retry offline save after %s", async (_label, triggerIdentityChange) => {
+    vi.useFakeTimers();
+    createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const note = makePage("n-id", "Original", 1);
+    let offline = false;
+    let patchCalls = 0;
+
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return jsonResponse({ pages: [makeSummary(note)], groups: [] });
+      if (url === "/api/pages/n-id" && method === "GET") return jsonResponse({ page: note });
+      if (url === "/api/pages/n-id" && method === "PATCH") {
+        patchCalls += 1;
+        if (offline) throw new TypeError("Failed to fetch");
+        return jsonResponse({ version: 2, page: makeSummary({ ...note, title: "Edited", version: 2 }) });
+      }
+      throw new Error(`unexpected ${method} ${url}`);
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("n-id", "none");
+    await flushMicrotasks();
+
+    offline = true;
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Edited" });
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(patchCalls).toBe(1);
+    expect(queue.readCurrent().status).toBe("error");
+
+    triggerIdentityChange();
+    offline = false;
+    window.dispatchEvent(new Event("online"));
+    await flushMicrotasks();
+
+    expect(patchCalls).toBe(1);
+    expect(queue.readCurrent().status).toBe("error");
+  });
+
+  it("retries on online when a 200 save response body was cut off, but not when it was malformed", async () => {
+    vi.useFakeTimers();
+    createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const note = makePage("n-body", "Original", 1);
+    let bodyFailure: "cut" | "malformed" | null = "cut";
+    let patchCalls = 0;
+
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return jsonResponse({ pages: [makeSummary(note)], groups: [] });
+      if (url === "/api/pages/n-body" && method === "GET") return jsonResponse({ page: note });
+      if (url === "/api/pages/n-body" && method === "PATCH") {
+        patchCalls += 1;
+        const failure = bodyFailure;
+        if (failure === "cut") return { ok: true, status: 200, json: async () => { throw new TypeError("network error"); } };
+        if (failure === "malformed") return { ok: true, status: 200, json: async () => { throw new SyntaxError("Unexpected token"); } };
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        return jsonResponse({ version: 2, page: makeSummary({ ...note, title: body.title, version: 2 }) });
+      }
+      throw new Error(`unexpected ${method} ${url}`);
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("n-body", "none");
+    await flushMicrotasks();
+
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Cut" });
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(patchCalls).toBe(1);
+    expect(queue.readCurrent().status).toBe("error");
+
+    bodyFailure = null;
+    window.dispatchEvent(new Event("online"));
+    await flushMicrotasks();
+    expect(patchCalls).toBe(2);
+    expect(queue.readCurrent().status).toBe("saved");
+
+    bodyFailure = "malformed";
+    queue.edit({ ...queue.readCurrent().content, title: "Malformed" });
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(patchCalls).toBe(3);
+    expect(queue.readCurrent().status).toBe("error");
+
+    bodyFailure = null;
+    window.dispatchEvent(new Event("online"));
+    await flushMicrotasks();
+    expect(patchCalls).toBe(3);
+  });
+
+  it("resends the whiteboard body after a lost title-only save so the server can recognise the replay", async () => {
+    vi.useFakeTimers();
+    createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const board = makeBoard("w-lost", "Board", 1);
+    const bodies: Record<string, unknown>[] = [];
+    let cut = true;
+
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return jsonResponse({ pages: [makeSummary(board)], groups: [] });
+      if (url === "/api/pages/w-lost" && method === "GET") return jsonResponse({ page: board });
+      if (url === "/api/pages/w-lost" && method === "PATCH") {
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        bodies.push(body);
+        if (cut) { cut = false; return { ok: true, status: 200, json: async () => { throw new TypeError("network error"); } }; }
+        return jsonResponse({ version: 2, page: makeSummary({ ...board, title: body.title, version: 2 }) });
+      }
+      throw new Error(`unexpected ${method} ${url}`);
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("w-lost", "none");
+    await flushMicrotasks();
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Renamed" });
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(queue.readCurrent().status).toBe("error");
+    expect(bodies[0]).not.toHaveProperty("data");
+
+    window.dispatchEvent(new Event("online"));
+    await flushMicrotasks();
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toMatchObject({ title: "Renamed", version: 1, data: board.data });
+    expect(queue.readCurrent().status).toBe("saved");
+
+    // Back to title-only bodies once a save went through.
+    queue.edit({ ...queue.readCurrent().content, title: "Renamed again" });
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(bodies[2]).not.toHaveProperty("data");
+  });
+
+  // 切断の瞬間に送った保存はサーバーに届いたが応答が失われ、その後さらに入力した。次の保存の 409 の相手はこのタブ自身の保存。
+  for (const kind of ["note", "whiteboard"] as const) {
+    it(`saves the next ${kind} edit on top of its own lost save instead of reporting a conflict, but keeps another tab's change as a conflict`, async () => {
+      vi.useFakeTimers();
+      const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages");
+      const initial = kind === "note" ? makePage("lost", "Start", 1) : makeBoard("lost", "Start", 1);
+      let server: NotePage = initial;
+      const patches: Record<string, unknown>[] = [];
+      let gets = 0;
+      let dropReply = true;
+      vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url === "/api/pages" && method === "GET") return jsonResponse({ pages: [makeSummary(server)], groups: [] });
+        if (url === "/api/pages/lost" && method === "GET") { gets += 1; return jsonResponse({ page: server }); }
+        if (url === "/api/pages/lost" && method === "PATCH") {
+          const body = JSON.parse(String(init?.body ?? "{}"));
+          patches.push(body);
+          if (body.version !== server.version) return jsonResponse({ error: "changed", page: kind === "note" ? server : makeSummary(server) }, 409);
+          server = { ...server, title: body.title, ...(body.blocks ? { blocks: body.blocks } : {}), ...(body.data ? { data: body.data } : {}), version: server.version + 1 };
+          if (dropReply) { dropReply = false; throw new TypeError("Failed to fetch"); }
+          return jsonResponse({ version: server.version, page: makeSummary(server) });
+        }
+        throw new Error(`unexpected ${method} ${url}`);
+      }));
+
+      const hook = hookRuntime.mount(() => useNotePages(true));
+      await flushMicrotasks();
+      await hook.current.select("lost", "none");
+      await flushMicrotasks();
+      const queue = hook.current.active!;
+      const getsAfterOpen = gets;
+      queue.edit({ ...queue.readCurrent().content, title: "Typed before the cut" });
+      await vi.advanceTimersByTimeAsync(1100);
+      await flushMicrotasks();
+      expect(queue.readCurrent().status).toBe("error");
+      expect(server.version).toBe(2);
+
+      queue.edit({ ...queue.readCurrent().content, title: "Typed after the cut" });
+      await vi.advanceTimersByTimeAsync(1100);
+      await flushMicrotasks();
+      expect(queue.readCurrent().status).toBe("saved");
+      expect(queue.readCurrent().latest).toBeUndefined();
+      expect(patches.map((body) => [body.title, body.version])).toEqual([
+        ["Typed before the cut", 1], ["Typed after the cut", 1], ["Typed after the cut", 2],
+      ]);
+      // Only a whiteboard/slide 409 lacks the body, so only it reads the page again.
+      expect(gets - getsAfterOpen).toBe(kind === "note" ? 0 : 1);
+      expect(server).toMatchObject({ title: "Typed after the cut", version: 3 });
+      expect(storage.has((kind === "note" ? "notefable:page-draft:v1:" : CANVAS_DRAFT_PREFIX) + "lost")).toBe(false);
+
+      // Another tab really changes it while this tab's next save is cut: no overwrite, conflict kept with the draft.
+      dropReply = true;
+      queue.edit({ ...queue.readCurrent().content, title: "Mine" });
+      await vi.advanceTimersByTimeAsync(1100);
+      await flushMicrotasks();
+      server = { ...server, title: "Other tab", version: server.version + 1 };
+      queue.edit({ ...queue.readCurrent().content, title: "Mine, more" });
+      await vi.advanceTimersByTimeAsync(1100);
+      await flushMicrotasks();
+      expect(queue.readCurrent().status).toBe("conflict");
+      expect(server).toMatchObject({ title: "Other tab", version: 5 });
+      expect(queue.readCurrent().content.title).toBe("Mine, more");
+      expect(storage.has((kind === "note" ? "notefable:page-draft:v1:" : CANVAS_DRAFT_PREFIX) + "lost")).toBe(true);
+      const sent = patches.length;
+      window.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(20_000);
+      await flushMicrotasks();
+      expect(patches.length).toBe(sent);
+    });
+  }
+
+  it("does not auto-retry on online after the page is trashed", async () => {
+    vi.useFakeTimers();
+    createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const note = makePage("n-trash", "Original", 1);
+    let offline = false;
+    let patchCalls = 0;
+
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return jsonResponse({ pages: [makeSummary(note)], groups: [] });
+      if (url === "/api/pages/n-trash" && method === "GET") return jsonResponse({ page: note });
+      if (url === "/api/pages/n-trash" && method === "PATCH") {
+        patchCalls += 1;
+        if (offline) throw new TypeError("Failed to fetch");
+        return jsonResponse({ version: 2, page: makeSummary({ ...note, title: "Edited", version: 2 }) });
+      }
+      throw new Error(`unexpected ${method} ${url}`);
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("n-trash", "none");
+    await flushMicrotasks();
+
+    offline = true;
+    hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: "Edited" });
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(patchCalls).toBe(1);
+
+    window.dispatchEvent(new CustomEvent(PAGES_TRASHED_EVENT, { detail: { ids: ["n-trash"] } }));
+    await flushMicrotasks();
+
+    offline = false;
+    window.dispatchEvent(new Event("online"));
+    await flushMicrotasks();
+    expect(patchCalls).toBe(1);
   });
 });
 
@@ -4455,5 +4946,377 @@ describe("useNotePages keeps the page list in step with other tabs", () => {
     await settleRead();
     expect(listCalls).toBe(2);
     expect(ids(hook.current.pages)).toEqual(["a", "b"]);
+  });
+});
+
+describe("useNotePages leave-page save reliability", () => {
+  let backend = memoryCacheBackend();
+  const swListeners = new Map<string, Set<(event: MessageEvent) => void>>();
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    resetWebIdentityForTests();
+    resetDialogCaches();
+    hookRuntime.reset();
+    backend = memoryCacheBackend();
+    resetPersistentCacheForTests({ backend });
+    swListeners.clear();
+    resetLeaveSaveBridgeForTests();
+  });
+
+  afterEach(() => {
+    resetLeaveSaveBridgeForTests();
+    hookRuntime.reset();
+    resetDialogCaches();
+    resetWebIdentityForTests();
+    resetPersistentCacheForTests();
+    resetWorkspacePageListForTests();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  // Service Worker からの完了通知（notefable:leave-save-done）を送れるようにする（制御中の SW は無い = keepalive 経路）。
+  function stubServiceWorker() {
+    vi.stubGlobal("navigator", {
+      serviceWorker: {
+        controller: null,
+        addEventListener: (type: string, cb: (event: MessageEvent) => void) => {
+          if (!swListeners.has(type)) swListeners.set(type, new Set());
+          swListeners.get(type)!.add(cb);
+        },
+        removeEventListener: (type: string, cb: (event: MessageEvent) => void) => { swListeners.get(type)?.delete(cb); },
+      },
+    });
+  }
+  function sendDone(message: Omit<LeaveSaveDoneMessage, "type">) {
+    for (const cb of swListeners.get("message") ?? []) cb({ data: { type: "notefable:leave-save-done", ...message } } as MessageEvent);
+  }
+  async function settle(rounds = 4) {
+    for (let i = 0; i < rounds; i += 1) {
+      await flushMicrotasks(20);
+      await flushPersistentCacheForTests();
+    }
+  }
+  const patchesOf = (fetchMock: ReturnType<typeof vi.fn>, id: string) => fetchMock.mock.calls
+    .filter(([url, init]) => url === `/api/pages/${id}` && (init as RequestInit | undefined)?.method === "PATCH")
+    .map(([, init]) => ({ body: JSON.parse(String((init as RequestInit).body)) as Record<string, unknown>, keepalive: (init as RequestInit).keepalive }));
+
+  it("does not send the queue's own save next to a slow hidden-tab leave save, and saves later edits on the confirmed version", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const note = makePage("n1", "Memo", 0);
+    const leave = deferred<Response>();
+    let patch = 0;
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return Promise.resolve(jsonResponse({ pages: [makeSummary(note)], groups: [] }));
+      if (url === "/api/pages/n1" && method === "GET") return Promise.resolve(jsonResponse({ page: note }));
+      if (url === "/api/pages/n1" && method === "PATCH") {
+        patch += 1;
+        if (patch === 1) return leave.promise;
+        const body = JSON.parse(String(init!.body)) as { title: string; version: number };
+        // 版が合わない保存は 409（サーバーと同じ）。
+        if (body.version !== 1) return Promise.resolve(jsonResponse({ error: "changed", page: { ...note, title: "A", version: 1 } }, 409));
+        return Promise.resolve(jsonResponse({ version: 2, page: makeSummary({ ...note, title: body.title, version: 2 }) }));
+      }
+      return Promise.resolve(jsonResponse({ pages: [makeSummary(note)], groups: [] }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("n1", "push");
+    await settle();
+    const queue = hook.current.active!;
+
+    queue.edit({ ...queue.readCurrent().content, title: "A" });
+    browser.setDocumentVisibility("hidden");
+    await settle();
+    expect(patchesOf(fetchMock, "n1")).toHaveLength(1);
+    expect(patchesOf(fetchMock, "n1")[0]).toMatchObject({ keepalive: true, body: { title: "A", version: 0 } });
+    // 1 秒の自動保存の時刻を過ぎても、同じ版の 2 本目を送らない（遅い回線で並べると片方が 409 になる）。
+    await vi.advanceTimersByTimeAsync(3000);
+    await settle();
+    expect(patchesOf(fetchMock, "n1")).toHaveLength(1);
+
+    // 戻ってきて続けて入力する。離脱保存の応答がまだなので、その結果を待つ。
+    browser.setDocumentVisibility("visible");
+    queue.edit({ ...queue.readCurrent().content, title: "AB" });
+    await vi.advanceTimersByTimeAsync(3000);
+    await settle();
+    expect(patchesOf(fetchMock, "n1")).toHaveLength(1);
+    expect(queue.readCurrent()).toMatchObject({ status: "pending", dirty: true });
+
+    leave.resolve(jsonResponse({ version: 1, page: makeSummary({ ...note, title: "A", version: 1 }) }));
+    await settle();
+    await vi.advanceTimersByTimeAsync(1500);
+    await settle();
+    const patches = patchesOf(fetchMock, "n1");
+    expect(patches).toHaveLength(2);
+    expect(patches[1].body).toMatchObject({ title: "AB", version: 1 });
+    expect(queue.readCurrent()).toMatchObject({ status: "saved", dirty: false, version: 2, error: "", latest: undefined });
+  });
+
+  it("does not raise a false conflict for a whiteboard title-only edit that a leave save already committed", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const board = { ...makePage("wb1", "Board", 0), kind: "whiteboard" as const, data: { elements: [{ id: "s1" }] } };
+    let serverVersion = 0;
+    let serverTitle = "Board";
+    const leave = deferred<void>();
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return jsonResponse({ pages: [makeSummary(board)], groups: [] });
+      if (url === "/api/pages/wb1" && method === "GET") return jsonResponse({ page: board });
+      if (url === "/api/pages/wb1" && method === "PATCH") {
+        const body = JSON.parse(String(init!.body)) as { title: string; version: number; data?: unknown };
+        if (init?.keepalive) await leave.promise;
+        if (body.version === serverVersion) {
+          serverVersion += 1;
+          serverTitle = body.title;
+          return jsonResponse({ version: serverVersion, page: makeSummary({ ...board, title: serverTitle, version: serverVersion }) });
+        }
+        // サーバーと同じ：本体つきの再送だけ、題名と本体ハッシュがそろえば保存済み扱い。題名だけなら必ず 409。
+        if (body.data !== undefined && body.title === serverTitle && JSON.stringify(body.data) === JSON.stringify(board.data)) {
+          return jsonResponse({ version: serverVersion, page: makeSummary({ ...board, title: serverTitle, version: serverVersion }) });
+        }
+        return jsonResponse({ error: "changed", page: makeSummary({ ...board, title: serverTitle, version: serverVersion }), version: serverVersion }, 409);
+      }
+      return jsonResponse({ pages: [makeSummary(board)], groups: [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("wb1", "push");
+    await settle();
+    const queue = hook.current.active!;
+
+    queue.edit({ ...queue.readCurrent().content, title: "Board 2" });
+    browser.setDocumentVisibility("hidden");
+    await settle();
+    await vi.advanceTimersByTimeAsync(3000);
+    await settle();
+    // 同じ題名だけの保存を並べて送らない。
+    expect(patchesOf(fetchMock, "wb1")).toHaveLength(1);
+    expect(patchesOf(fetchMock, "wb1")[0].body).not.toHaveProperty("data");
+    leave.resolve();
+    await settle();
+    expect(queue.readCurrent()).toMatchObject({ status: "saved", dirty: false, version: 1 });
+
+    // 結果が届かなかった（待ちの上限を過ぎた）別の離脱保存が先に確定していても、題名だけの 409 は本体つきで確かめて成功にする。
+    serverVersion = 2;
+    serverTitle = "Board 3";
+    queue.edit({ ...queue.readCurrent().content, title: "Board 3" });
+    await vi.advanceTimersByTimeAsync(1500);
+    await settle();
+    const patches = patchesOf(fetchMock, "wb1");
+    expect(patches.at(-2)!.body).not.toHaveProperty("data");
+    expect(patches.at(-1)!.body).toMatchObject({ title: "Board 3", version: 1, data: board.data });
+    expect(queue.readCurrent()).toMatchObject({ status: "saved", dirty: false, version: 2 });
+  });
+
+  it("keeps a real whiteboard conflict when the confirmation with the body still disagrees", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const board = { ...makePage("wb1", "Board", 0), kind: "whiteboard" as const, data: { elements: [{ id: "s1" }] } };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages/wb1" && method === "GET") return jsonResponse({ page: board });
+      if (url === "/api/pages/wb1" && method === "PATCH") {
+        return jsonResponse({ error: "changed", page: makeSummary({ ...board, title: "Other tab", version: 3 }), version: 3 }, 409);
+      }
+      return jsonResponse({ pages: [makeSummary(board)], groups: [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("wb1", "push");
+    await settle();
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Mine" });
+    await vi.advanceTimersByTimeAsync(1500);
+    await settle();
+    expect(patchesOf(fetchMock, "wb1")).toHaveLength(2);
+    expect(queue.readCurrent()).toMatchObject({ status: "conflict", dirty: true });
+    expect(queue.readCurrent().content.title).toBe("Mine");
+    expect(queue.readCurrent().latest?.title).toBe("Other tab");
+  });
+
+  it("applies a leave-save notice only to known rows, never with its older settings, and keeps cached bodies that are not older", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages");
+    stubServiceWorker();
+    const note = { ...makePage("n1", "Memo", 1), favoritedAt: "2026-12-01T00:00:00.000Z", locked: true, font: "serif" as const };
+    const other = makePage("n2", "Other", 1);
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") return Promise.resolve(jsonResponse({ pages: [makeSummary(note), makeSummary(other)], groups: [] }));
+      return Promise.resolve(jsonResponse({ pages: [], groups: [] }));
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    expect(hook.current.pages.map((page) => page.id).sort()).toEqual(["n1", "n2"]);
+    // 端末には同じ版（別のタブ・このタブの離脱保存の応答が残したもの）と、古い版がある。
+    await writeCached(pageCacheKey("n1"), { ...note, version: 2 }, cacheToken(), { version: 2 });
+    await writeCached(pageCacheKey("n2"), other, cacheToken(), { version: 1 });
+    await flushPersistentCacheForTests();
+
+    // 保存した時点の設定（お気に入り・ロック・フォントなし）を持つ通知が、設定を変えた後で届く（再生を含む）。
+    const stale = makeSummary({ ...note, title: "Memo v2", version: 2, favoritedAt: null, locked: false, font: "default" });
+    sendDone({ pageId: "n1", savedVersion: 2, page: stale });
+    sendDone({ pageId: "n2", savedVersion: 2, page: makeSummary({ ...other, title: "Other v2", version: 2 }) });
+    // 別の識別子の文書のページ（一覧に無い）は足さない。
+    sendDone({ pageId: "foreign", savedVersion: 5, page: makeSummary(makePage("foreign", "Someone else's", 5)) });
+    await settle();
+    const row = hook.current.pages.find((page) => page.id === "n1")!;
+    expect(row).toMatchObject({ title: "Memo v2", version: 2, favoritedAt: "2026-12-01T00:00:00.000Z", locked: true, font: "serif" });
+    expect(hook.current.pages.map((page) => page.id).sort()).toEqual(["n1", "n2"]);
+    expect(await readCached(pageCacheKey("n1"))).toMatchObject({ version: 2 });
+    expect(await readCached(pageCacheKey("n2"))).toBeNull();
+
+    // 同じ版の再生は、その後の一覧の値（設定）を戻さない。
+    sendDone({ pageId: "n1", savedVersion: 2, page: stale });
+    await settle();
+    expect(hook.current.pages.find((page) => page.id === "n1")).toMatchObject({ favoritedAt: "2026-12-01T00:00:00.000Z", locked: true });
+  });
+
+  it("keeps the body the leave save just cached when its own done notice arrives", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    stubServiceWorker();
+    const note = makePage("n1", "Memo", 0);
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return Promise.resolve(jsonResponse({ pages: [makeSummary(note)], groups: [] }));
+      if (url === "/api/pages/n1" && method === "GET") return Promise.resolve(jsonResponse({ page: note }));
+      if (url === "/api/pages/n1" && method === "PATCH") {
+        return Promise.resolve(jsonResponse({ version: 1, page: makeSummary({ ...note, title: "Saved on leave", version: 1 }) }));
+      }
+      return Promise.resolve(jsonResponse({ pages: [makeSummary(note)], groups: [] }));
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("n1", "push");
+    await settle();
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Saved on leave" });
+    browser.setDocumentVisibility("hidden");
+    await settle();
+    expect(queue.readCurrent()).toMatchObject({ dirty: false, version: 1 });
+    expect(await readCached(pageCacheKey("n1"))).toMatchObject({ version: 1, title: "Saved on leave" });
+    sendDone({ pageId: "n1", savedVersion: 1, page: makeSummary({ ...note, title: "Saved on leave", version: 1 }) });
+    await settle();
+    expect(await readCached(pageCacheKey("n1"))).toMatchObject({ version: 1, title: "Saved on leave" });
+  });
+
+  it("rebases unsaved follow-up edits on reopen after a lost save response for the same identity, page, and version + 1", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    let serverPage = makePage("p1", "Start", 1);
+    let patchMode: "drop-after-commit" | "offline" | "online" = "drop-after-commit";
+    const savedBodies: Array<{ title: string; version: number }> = [];
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" || url === "/api/pages?include=p1") {
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(serverPage)], groups: [], page: serverPage }));
+      }
+      if (url === "/api/pages/p1" && method === "GET") {
+        return Promise.resolve(jsonResponse({ page: serverPage }));
+      }
+      if (url === "/api/pages/p1" && method === "PATCH") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { title: string; version: number };
+        if (patchMode === "drop-after-commit") {
+          patchMode = "offline";
+          // サーバーは v1 -> v2 を確定したが、応答が通信断で失われた。
+          serverPage = { ...serverPage, title: body.title, version: body.version + 1 };
+          return Promise.reject(new TypeError("Failed to fetch"));
+        }
+        if (patchMode === "offline") {
+          return Promise.reject(new TypeError("Failed to fetch"));
+        }
+        if (body.version !== serverPage.version) {
+          return Promise.resolve(jsonResponse({ error: "Conflict", page: serverPage }, 409));
+        }
+        serverPage = { ...serverPage, title: body.title, version: body.version + 1 };
+        savedBodies.push({ title: body.title, version: body.version });
+        return Promise.resolve(jsonResponse({ version: serverPage.version, page: makeSummary(serverPage) }));
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${url}`));
+    }));
+
+    const hook1 = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    const queue1 = hook1.current.active!;
+    queue1.edit({ ...queue1.readCurrent().content, title: "Part A" });
+    expect(await queue1.flush()).toBe(false);
+    expect(queue1.readCurrent().status).toBe("error");
+    expect(serverPage.version).toBe(2);
+    expect(serverPage.title).toBe("Part A");
+
+    // 応答喪失後にオフラインのまま続けて入力し、タブを閉じる（アンマウント）。
+    queue1.edit({ ...queue1.readCurrent().content, title: "Part A + B" });
+    await settle();
+    hookRuntime.reset();
+    await settle();
+    expect(savedBodies).toEqual([]);
+
+    // 通信復帰後に同一識別子で開き直す：サーバーは v2("Part A")、下書きは v1("Part A + B")。
+    patchMode = "online";
+    const hook2 = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    const queue2 = hook2.current.active!;
+    expect(queue2.readCurrent().status).toBe("pending");
+    expect(queue2.readCurrent().version).toBe(2);
+    expect(queue2.readCurrent().content.title).toBe("Part A + B");
+    expect(await queue2.flush()).toBe(true);
+    expect(queue2.readCurrent().status).toBe("saved");
+    expect(queue2.readCurrent().version).toBe(3);
+    expect(serverPage.title).toBe("Part A + B");
+    expect(savedBodies).toEqual([{ title: "Part A + B", version: 2 }]);
+  });
+
+  it("still reports a real conflict on reopen when server content differs, version jumped past +1, or identity changed", async () => {
+    for (const mode of ["different-content", "version-gap", "identity-changed"] as const) {
+      createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+      resetPersistentCacheForTests({ backend: memoryCacheBackend() });
+      let serverPage = makePage("p1", "Start", 1);
+      let patchMode: "offline" | "online" = "offline";
+
+      vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url === "/api/pages" || url === "/api/pages?include=p1") {
+          return Promise.resolve(jsonResponse({ pages: [makeSummary(serverPage)], groups: [], page: serverPage }));
+        }
+        if (url === "/api/pages/p1" && method === "GET") {
+          return Promise.resolve(jsonResponse({ page: serverPage }));
+        }
+        if (url === "/api/pages/p1" && method === "PATCH") {
+          if (patchMode === "offline") return Promise.reject(new TypeError("Failed to fetch"));
+          return Promise.resolve(jsonResponse({ error: "Conflict", page: serverPage }, 409));
+        }
+        return Promise.reject(new Error(`unexpected ${method} ${url}`));
+      }));
+
+      const hook1 = hookRuntime.mount(() => useNotePages(true));
+      await settle();
+      const queue1 = hook1.current.active!;
+      queue1.edit({ ...queue1.readCurrent().content, title: "Part A" });
+      expect(await queue1.flush()).toBe(false);
+      queue1.edit({ ...queue1.readCurrent().content, title: "Part A + B" });
+      await settle();
+      hookRuntime.reset();
+      await settle();
+
+      patchMode = "online";
+      if (mode === "different-content") {
+        serverPage = makePage("p1", "Edited by another tab", 2);
+      } else if (mode === "version-gap") {
+        serverPage = makePage("p1", "Part A", 3);
+      } else {
+        serverPage = makePage("p1", "Part A", 2);
+        wipePersistentCache();
+      }
+
+      const hook2 = hookRuntime.mount(() => useNotePages(true));
+      await settle();
+      const queue2 = hook2.current.active!;
+      expect(queue2.readCurrent().status).toBe("conflict");
+      expect(queue2.readCurrent().content.title).toBe("Part A + B");
+      expect(queue2.readCurrent().latest?.title).toBe(serverPage.title);
+      hookRuntime.reset();
+    }
   });
 });
