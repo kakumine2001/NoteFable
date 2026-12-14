@@ -16,6 +16,7 @@ struct HttpUrl: Equatable, Sendable {
     let encodedQuery: String?
     let encodedFragment: String?
     private let encodedUserInfo: String?
+    var hasUserInfo: Bool { encodedUserInfo != nil }
 
     static func defaultPort(_ scheme: String) -> Int { scheme == "https" ? 443 : 80 }
 

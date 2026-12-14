@@ -43,6 +43,12 @@ final class WebCitationsTests: XCTestCase {
         XCTAssertEqual(result.citations[0].displayHost, "qiita.com")
     }
 
+    func testDomainOnlyLabelsAndMultipleCRLFLinks() {
+        let markdown = "Answer\r\n\r\nSources:\r\n- [note.com](<https://note.com/1>)\r\n- [Second](<https://note.com/2>)"
+        let result = WebCitations.parse(markdown)
+        XCTAssertEqual(result.citations.map(\.hasDistinctTitle), [false, true])
+    }
+
     func testEmptyTitleFallsBackToDisplayHost() {
         let markdown = "Answer\n\nSources:\n- [   ](<https://www.apple.com/ios>)"
         let result = WebCitations.parse(markdown)
@@ -69,6 +75,8 @@ final class WebCitationsTests: XCTestCase {
             "Answer\n\nSources:\n- [A](<https://example.com>)\n",
             // 代码块示例里
             "Example:\n```md\nAnswer\n\nSources:\n- [A](<https://example.com>)\n```",
+            "~~~md\n\nSources:\n- [A](<https://example.com>)",
+            "Answer\n\nSources:\n- [A](<https://user@example.com>)",
             // 混入非链接条目
             "Answer\n\nSources:\n- [A](<https://example.com>)\n- Plain text",
             // 标题含 formatWebCitations 会剔除的方括号或反斜杠

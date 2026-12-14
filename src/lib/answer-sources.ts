@@ -3,12 +3,13 @@
 export type AnswerSourceLink = { href: string; title: string; host: string };
 
 const marker = "\n\nSources:\n";
+const legacyMarker = "\r\n\r\nSources:\r\n";
 const link = /^- \[([^\[\]\\]*)\]\(<(https?:\/\/[^\s<>]+)>\)$/;
 
 function publicDomain(host: string) {
   return host.length <= 253 &&
     /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(host) &&
-    !/\.(?:local|localhost|internal|lan|home|corp|test|example|invalid|onion|arpa)$/i.test(host);
+    !/\.(?:local|localhost|localdomain|internal|intranet|private|lan|home|corp|test|example|invalid|onion|arpa)$/i.test(host);
 }
 
 export function sourceIcon(host: string) {
@@ -31,10 +32,13 @@ function insideCodeBlock(body: string) {
 }
 
 export function splitAnswerSources(content: string) {
-  const at = content.lastIndexOf(marker);
+  const lf = content.lastIndexOf(marker);
+  const crlf = content.lastIndexOf(legacyMarker);
+  const at = Math.max(lf, crlf);
   if (at < 0) return null;
+  const tail = content.slice(at + (at === lf ? marker.length : legacyMarker.length));
   const links = new Map<string, AnswerSourceLink>();
-  for (const line of content.slice(at + marker.length).trimEnd().split("\n")) {
+  for (const line of tail.split(/\r?\n/)) {
     const match = link.exec(line);
     if (!match || !URL.canParse(match[2])) return null;
     const url = new URL(match[2]);

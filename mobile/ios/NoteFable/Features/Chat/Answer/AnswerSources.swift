@@ -200,11 +200,13 @@ private struct AnswerSourceRow: View {
                         .lineLimit(isAccessibilitySize ? 4 : 2)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    Text(citation.displayHost)
-                        .font(.caption)
-                        .foregroundStyle(Sm.muted)
-                        .lineLimit(isAccessibilitySize ? 2 : 1)
-                        .truncationMode(.middle)
+                    if citation.hasDistinctTitle {
+                        Text(citation.displayHost)
+                            .font(.caption)
+                            .foregroundStyle(Sm.muted)
+                            .lineLimit(isAccessibilitySize ? 2 : 1)
+                            .truncationMode(.middle)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -219,7 +221,7 @@ private struct AnswerSourceRow: View {
         }
         .buttonStyle(.pressable(cornerRadius: 12))
         .padding(.horizontal, 8)
-        .accessibilityLabel("\(citation.title), \(citation.displayHost)")
+        .accessibilityLabel(citation.hasDistinctTitle ? "\(citation.title), \(citation.displayHost)" : citation.title)
         .accessibilityAddTraits(.isLink)
     }
 }

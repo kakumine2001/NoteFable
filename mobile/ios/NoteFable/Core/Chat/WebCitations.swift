@@ -21,6 +21,11 @@ struct WebCitation: Equatable, Hashable, Identifiable, Sendable {
 
     var id: String { url }
 
+    var hasDistinctTitle: Bool {
+        let label = title.lowercased()
+        return label != displayHost && label != "www." + displayHost
+    }
+
     /// 仅向 Google favicon 服务发送已校验的公网主机名，不含路径、查询串或凭据。
     var faviconURL: String? {
         faviconHost.flatMap(WebCitations.faviconURL(forPublicHost:))
@@ -69,19 +74,15 @@ enum WebCitations {
         }
         let body = String(markdown[..<split.markerStart])
         let tail = markdown[split.contentStart...]
-        guard !tail.isEmpty else {
+        guard !tail.isEmpty, !insideCodeBlock(body) else {
             return WebCitationsResult(body: markdown, citations: [])
         }
 
-        let rawLines = tail.split(separator: "\n", omittingEmptySubsequences: false)
+        let rawLines = tail.split(separator: split.isCRLF ? "\r\n" : "\n", omittingEmptySubsequences: false)
         var citations: [WebCitation] = []
         var seenURLs = Set<String>()
 
-        for rawLine in rawLines {
-            var line = rawLine
-            if split.isCRLF, line.hasSuffix("\r") {
-                line = line.dropLast()
-            }
+        for line in rawLines {
             guard let citation = parseCitationLine(line) else {
                 return WebCitationsResult(body: markdown, citations: [])
             }
@@ -153,13 +154,32 @@ enum WebCitations {
 
     /// 打开链接前再次确认是安全的 `http(s)` URL。
     static func safeOpenURL(_ raw: String) -> URL? {
-        guard let parsed = HttpUrl.parse(raw), parsed.scheme == "http" || parsed.scheme == "https" else {
+        guard let parsed = HttpUrl.parse(raw), !parsed.hasUserInfo else {
             return nil
         }
         return URL(string: parsed.absoluteString)
     }
 
     // MARK: - 内部解析
+
+    private static func insideCodeBlock(_ body: String) -> Bool {
+        var fence = ""
+        for line in body.split(whereSeparator: \.isNewline) {
+            let indent = line.prefix(while: { $0 == " " }).count
+            guard indent <= 3 else { continue }
+            let text = line.dropFirst(indent)
+            guard let mark = text.first, mark == "`" || mark == "~" else { continue }
+            let run = text.prefix(while: { $0 == mark })
+            guard run.count >= 3 else { continue }
+            let rest = text.dropFirst(run.count)
+            if fence.isEmpty {
+                if mark != "`" || !rest.contains(mark) { fence = String(run) }
+            } else if run.hasPrefix(fence), rest.allSatisfy(\.isWhitespace) {
+                fence = ""
+            }
+        }
+        return !fence.isEmpty
+    }
 
     private struct MarkerSplit {
         let markerStart: String.Index
@@ -208,7 +228,7 @@ enum WebCitations {
             }
         }
 
-        guard let parsed = HttpUrl.parse(rawURL), parsed.scheme == "http" || parsed.scheme == "https" else {
+        guard let parsed = HttpUrl.parse(rawURL), !parsed.hasUserInfo else {
             return nil
         }
 

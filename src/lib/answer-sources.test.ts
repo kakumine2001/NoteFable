@@ -16,11 +16,12 @@ describe("answer sources", () => {
       { href: "https://qiita.com/b", title: "Another post", host: "qiita.com" },
       { href: "https://vertexaisearch.cloud.google.com/grounding-api-redirect/123", title: "note.com", host: "note.com" },
     ] });
+    expect(splitAnswerSources(body + trailer.replaceAll("\n", "\r\n"))?.sources).toHaveLength(3);
     expect(splitAnswerSources(body + trailer + "\n- [Again](<https://qiita.com/b>)")?.sources).toHaveLength(3);
   });
 
   it("keeps ordinary, incomplete, unsafe and fenced Markdown visible", () => {
-    for (const text of [body, body + trailer + "\nMore text", body + trailer.slice(0, -1),
+    for (const text of [body, body + trailer + "\n", body + trailer + "\nMore text", body + trailer.slice(0, -1),
       body + "\n\nSources:\n- [link](https://example.org)", "~~~md" + trailer,
       body + trailer + "\n- [a](<javascript:alert(1)>)", body + trailer + "\n- [a](<https://a@b.com>)",
     ]) expect(splitAnswerSources(text)).toBeNull();
