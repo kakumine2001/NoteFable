@@ -156,6 +156,18 @@ describe("useChatScrollEffects: pin to bottom right after opening a chat", () =>
     await unmount();
   });
 
+  it("starts a new empty chat at the top after reading a long conversation", async () => {
+    const scroller = fakeScroller();
+    document.body.append(scroller);
+    const pin = { current: null as PinToBottomState };
+    const root = createRoot(document.createElement("div"));
+    await act(async () => root.render(<Harness scroller={scroller} pin={pin} messages={messages} />));
+    scroller.scrollTop = 9_200;
+    await act(async () => root.render(<Harness scroller={scroller} pin={pin} messages={[]} />));
+    expect(scroller.scrollTop).toBe(0);
+    await act(async () => root.unmount());
+  });
+
   it("keeps an empty chat scrolled to the top when composer layout runs", async () => {
     const scroller = fakeScroller();
     const input = document.createElement("textarea") as HTMLTextAreaElement;

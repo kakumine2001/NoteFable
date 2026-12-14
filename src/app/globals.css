@@ -769,7 +769,11 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   .motion-desktop-sidebar .notion-sidebar { width: 16.5rem; }
 }
 
-.sidebar-header { flex: none; }
+.sidebar-header { flex: none; container: sidebar-header / inline-size; }
+/* 大きな文字でロゴとボタンが並びきらないときは、マークだけを残す。 */
+@container sidebar-header (width < 12rem) {
+  .nf-logo span { display: none; }
+}
 .sidebar-header-pill-btn {
   display: inline-flex;
   width: 2rem;
@@ -2721,6 +2725,38 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
   .model-sheet-trigger-tail { display: inline-flex; min-width: 0; align-items: center; gap: 0.4rem; }
   .notion-composer > .composer-plus, .notion-composer > .notion-send { align-self: center; }
 }
+/* 大きな文字で保存状態や検索ボタンが題名に重ならないよう、ページの操作を下段にまとめる。 */
+@media (width < 20rem) {
+  .notion-topbar:has(.notes-save-status) {
+    height: auto;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    padding: 4px 8px;
+  }
+  .notion-topbar:has(.notes-save-status) > .flex,
+  .notion-topbar .topbar-crumbs { gap: 4px; }
+  .notion-topbar:has(.notes-save-status) .notion-icon-button { width: 44px; height: 44px; }
+  .notion-topbar .notes-save-status {
+    order: -1;
+    margin-inline-end: auto;
+    height: auto;
+    padding: 4px 8px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .topbar-page-title-sizer, .topbar-page-title-input { height: 1.4rem; line-height: 1.4; }
+}
+
+/* 引き出しの固定見出しは、操作の余白を詰めてから必要なときだけ折り返す。 */
+@media (width < 18.5rem) {
+  .sidebar-nav-item { gap: 8px; padding-inline: 12px; }
+  .notion-sidebar :is(.sidebar-nav-item, .sidebar-section-toggle, .notes-section-toggle) .truncate { white-space: normal; text-wrap: balance; overflow-wrap: anywhere; text-align: start; }
+  .sidebar-footer-cta { height: auto; min-height: 2.65rem; padding-inline: 10px; white-space: normal; text-wrap: balance; overflow-wrap: anywhere; }
+  .chat-project-heading { padding-inline: 8px 0; gap: 4px; }
+  .sidebar-section-toggle { padding-inline-end: 0; gap: 4px; }
+}
+
 @media (width < 18.5rem) {
   .notion-composer .composer-model-area { grid-column: 1 / -1; grid-row: 2; }
   .notion-composer > .composer-plus, .notion-composer > .notion-send { grid-row: 3; }

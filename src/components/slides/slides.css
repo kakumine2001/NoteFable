@@ -243,7 +243,7 @@
 .slides-stepper b { min-width: 1.6em; color: var(--notion-text); text-align: center; font-variant-numeric: tabular-nums; }
 .slides-range { width: 100%; }
 .slides-layout-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.slides-layout-grid.is-menu { width: 320px; padding: 6px; }
+.slides-layout-grid.is-menu { width: min(320px, calc(100vw - 28px)); padding: 6px; }
 .slides-empty .slides-layout-grid { width: min(640px, 100%); grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .slides-layout-option { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px; border: 1px solid var(--notion-border); border-radius: 8px; color: var(--notion-text); font-size: 11.5px; }
 .slides-layout-option:hover:not(:disabled), .slides-layout-option:focus-visible { background: var(--notion-hover); outline: none; }
@@ -255,7 +255,7 @@
 .slides-layout-preview .is-image { fill: rgba(59, 130, 246, 0.35); }
 
 /* メニュー */
-.slides-menu { min-width: 180px; }
+.chat-actions-menu.slides-menu { width: max-content; min-width: 180px; max-width: calc(100vw - 16px); }
 .slides-menu-item kbd, .slides-menu-shortcut { margin-inline-start: 16px; color: var(--notion-faint); font: 11px var(--font-ui); }
 .slides-shape-grid { display: grid; grid-template-columns: repeat(6, 40px); gap: 4px; padding: 6px; }
 .slides-shape-option { display: grid; width: 40px; height: 40px; place-items: center; border-radius: 6px; color: var(--notion-text); }
@@ -266,7 +266,7 @@
 .slides-table-picker-grid button { width: 20px; height: 20px; border: 1px solid var(--notion-border-strong); border-radius: 3px; }
 .slides-table-picker-grid button.is-on { border-color: #3b82f6; background: rgba(59, 130, 246, 0.25); }
 .slides-table-picker-label { margin-top: 6px; color: var(--notion-muted); font-size: 12px; text-align: center; }
-.slides-theme-list { display: grid; width: 300px; gap: 4px; padding: 6px; }
+.slides-theme-list { display: grid; width: min(300px, calc(100vw - 28px)); gap: 4px; padding: 6px; }
 .slides-theme-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 4px; }
 .slides-theme-modes button { height: 30px; border: 1px solid var(--notion-border); border-radius: 6px; color: var(--notion-text); font-size: 13px; }
 .slides-theme-modes button[aria-checked="true"] { border-color: #3b82f6; background: var(--nf-accent-soft); }
@@ -373,12 +373,23 @@
 .slides-presenter-bar button:disabled { opacity: 0.4; }
 .slides-presenter-bar .is-end { margin-inline-start: auto; background: #b91c1c; }
 
-/* ---- スマホ ---- */
-.slides-editor.is-phone .slides-toolbar { gap: 2px; padding: 6px 8px; overflow-x: auto; flex-wrap: nowrap; }
-.slides-editor.is-phone .slides-title { width: 120px; flex-basis: 120px; }
+/* ---- スマホ ----
+   ツールバーは 1 行：開始側は横にスクロールする道具の帯（表示・挿入・デザイン。続きがある側の端をぼかす）、終了側は取り消し・やり直しと放映で固定。
+   題名・アイコンは上部バー（App は原生の上部バー）で直す。帯は自分の中だけをスクロールし、指の横移動をページや戻る操作へ渡さない。 */
+.slides-editor.is-phone .slides-toolbar { gap: 4px; padding: 6px 8px; flex-wrap: nowrap; }
+.slides-toolbar-scroll { display: flex; min-width: 0; flex: 1 1 auto; align-items: center; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; touch-action: pan-x; }
+.slides-toolbar-scroll::-webkit-scrollbar { display: none; }
+.slides-toolbar-scroll > * { flex: none; }
+.slides-toolbar-scroll.has-more-end { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+.slides-toolbar-scroll.has-more-start { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px); mask-image: linear-gradient(to right, transparent, #000 28px); }
+.slides-toolbar-scroll.has-more-start.has-more-end { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+[dir="rtl"] .slides-toolbar-scroll.has-more-end { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); }
+[dir="rtl"] .slides-toolbar-scroll.has-more-start { -webkit-mask-image: linear-gradient(to left, transparent, #000 28px); mask-image: linear-gradient(to left, transparent, #000 28px); }
+[dir="rtl"] .slides-toolbar-scroll.has-more-start.has-more-end { -webkit-mask-image: linear-gradient(to left, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to left, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+.slides-editor.is-phone .slides-toolbar > .slides-toolbar-group { flex: none; }
 .slides-editor.is-phone .slides-toolbar-group { padding-inline: 2px; }
 .slides-editor.is-phone .slides-tool { min-width: 36px; height: 36px; }
-.slides-editor.is-phone .slides-present-button { height: 36px; padding: 0 10px; }
+.slides-editor.is-phone .slides-present-button { flex: none; height: 36px; padding: 0 10px; }
 .slides-editor.is-phone .slides-notes-input { height: 72px; font-size: 15px; }
 .slides-editor.is-phone .slides-grid { padding: 12px 10px 60px; }
 .slides-editor.is-phone .slides-grid-items { gap: 10px; }
@@ -386,7 +397,7 @@
 .slides-sheet { position: absolute; right: 0; bottom: 0; left: 0; z-index: 20; max-height: 55%; overflow-y: auto; border-top: 1px solid var(--notion-border); border-radius: 14px 14px 0 0; background: var(--notion-bg); box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.12); }
 .slides-sheet .slides-inspector { width: auto; border: 0; padding-bottom: 24px; }
 .slides-sheet-close { position: sticky; top: 0; z-index: 1; display: block; width: 100%; padding: 10px 16px; background: var(--notion-bg); color: var(--nf-accent); font-size: 15px; font-weight: 600; text-align: end; }
-.slides-sheet-open { position: absolute; right: 12px; bottom: 120px; z-index: 5; display: inline-flex; height: 36px; align-items: center; gap: 6px; padding: 0 12px; border-radius: 18px; background: var(--notion-bg); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18); color: var(--notion-text); font-size: 13px; }
+.slides-sheet-open { position: absolute; inset-inline-end: 12px; bottom: 120px; z-index: 5; display: inline-flex; height: 36px; align-items: center; gap: 6px; padding: 0 12px; border-radius: 18px; background: var(--notion-bg); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18); color: var(--notion-text); font-size: 13px; }
 .slides-editor.is-embedded .slides-toolbar { border-top: 0; }
 
 /* ---- 公開の放映ページ（/s/:token）。アプリ本体は body がスクロールしない作りなので、短い画面でもはみ出さないよう自前のスクロール領域を持つ ---- */

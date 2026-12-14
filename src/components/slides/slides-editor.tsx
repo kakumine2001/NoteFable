@@ -53,6 +53,8 @@ import { resolveTheme, SLIDE_THEMES } from "@/lib/slides/themes";
 import type { ExportFormat } from "@/lib/slides/export-files";
 import { useSlideCapture } from "@/components/slides/slide-capture";
 import { useMediaQuery } from "@/lib/use-media-query";
+import { useScrollEdges } from "@/lib/use-scroll-edges";
+import { SLIDES_PHONE_QUERY } from "@/lib/breakpoints";
 import { announceStorageLimit } from "@/lib/storage-limit-client";
 import { StorageLimitError } from "@/lib/usage-plans";
 import { PAGE_FIND_ELEMENT_CLASS, pageFindMatches, registerPageFind } from "@/lib/page-find";
@@ -118,6 +120,8 @@ function isTypingTarget(target: EventTarget | null) {
   return !!element && (element.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(element.tagName) || Boolean(element.closest("dialog")));
 }
 
+// スマホの設定シートが開いている間 <html> に付ける（note-assistant.css が右下の AI ボタンを隠す）。
+const SLIDES_SHEET_CLASS = "nf-slides-sheet-on";
 const MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 
 // aiSlot: AI の面板（#150）を置く場所。単ページ編集の面の右下（スマホでは縮小図の帯の上）に重ねて出す。
@@ -136,7 +140,13 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
   const [iconPicker, setIconPicker] = useState<FloatingPosition | null>(null);
   const iconTriggerRef = useRef<HTMLButtonElement>(null);
   usePickerBackToClose(iconPicker !== null, () => setIconPicker(null));
-  const phone = useMediaQuery("(max-width: 40rem)");
+  const phone = useMediaQuery(SLIDES_PHONE_QUERY);
+  // 分割表示の狭いペインなど、ウィンドウは広くてもエディター自体の幅が狭いときは縮小図を下に・設定をシートにしてスライド面を潰さない。
+  const [narrowPane, setNarrowPane] = useState(false);
+  const compact = phone || narrowPane;
+  // スマホのツールバーの横にスクロールする道具の帯。続きがある側の端をぼかす。
+  const toolScrollRef = useRef<HTMLDivElement>(null);
+  const toolEdges = useScrollEdges(toolScrollRef, phone);
   const liveKey = `${pageId}:${generation}`;
   // 作ったばかりで中身の無いスライドは、最初の 1 枚（標題）を入れて始める（作成の続き。開いただけで書き換えるのはこの時だけ）。
   const [initial] = useState(() => {
@@ -431,7 +441,7 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
   useEffect(() => {
     if (!onSelectionChange) return;
     const isElementSelection = view === "slide" && current && liveSelection.size > 0;
-    const isMultiSlideSelection = view === "grid" && selectedSlides.size > 1;
+    const isMultiSlideSelection = !isElementSelection && selectedSlides.size > 1;
     if (!isElementSelection && !isMultiSlideSelection) {
       onSelectionChange(null);
       return;
@@ -454,7 +464,7 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
   const askAi = useCallback((override?: { slideIds?: string[]; elementIds?: string[] }) => {
     if (!onAskAi) return;
     const rawSlideIds = override?.slideIds
-      ?? (view === "grid"
+      ?? (view === "grid" || (liveSelection.size === 0 && selectedSlides.size > 1)
         ? deck.slides.filter((slide) => selectedSlides.has(slide.id)).map((slide) => slide.id)
         : current ? [current.id] : []);
     const slideIds = rawSlideIds.length ? rawSlideIds : current ? [current.id] : [];
@@ -470,10 +480,10 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
     const fallbackSlide = targetSlideId ? deck.slides.find((slide) => slide.id === targetSlideId) ?? null : null;
     const captureImage = makeSlideCapture(targetSlideId, elementIds, fallbackSlide, theme);
     const kind = elementIds.length > 0 ? "elements" : slideIds.length > 1 ? "slides" : "slide";
-    // スマホでは設定シートが開いたままだと AI 引き出しと重なるため閉じる。
-    if (phone) { setInspectorOpen(false); setSelection(new Set()); }
+    // コンパクト表示（スマホ・狭い分割ペイン）では設定シートが開いたままだと AI 引き出しと重なるため閉じる。
+    if (compact) { setInspectorOpen(false); setSelection(new Set()); }
     onAskAi({ text, ids, kind, captureImage });
-  }, [onAskAi, view, deck, selectedSlides, current, liveSelection, theme, makeSlideCapture, phone, t]);
+  }, [onAskAi, view, deck, selectedSlides, current, liveSelection, theme, makeSlideCapture, compact, t]);
 
   // ---- 枚の操作 ----
   const addSlide = useCallback((layout: LayoutId = "bullets", index?: number) => {
@@ -1143,125 +1153,168 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
     setEditing(null);
   }
 
-  const toolbar = <div className="slides-toolbar" role="toolbar" aria-label={t("Slide tools")}>
-    {!embedded || !phone ? <div className="slides-title-group">
-      <button ref={iconTriggerRef} type="button" className="slides-title-icon" disabled={!editable} aria-label={t("Change icon")} title={t("Change icon")}
-        aria-haspopup="dialog" aria-expanded={iconPicker !== null}
-        onClick={(event) => setIconPicker(iconPicker ? null : floatingPositionFor(event.currentTarget.getBoundingClientRect()))}>
-        <NoteIcon icon={icon} fallback={<PageKindIcon kind="slides" size={16} />} />
-      </button>
-      <input className="slides-title" value={title === "Untitled" ? "" : title} placeholder={t("Untitled")} disabled={!editable} maxLength={200} aria-label={t("Title")}
-        onChange={(event) => onTitleChange(event.target.value || "Untitled")} />
-      {iconPicker && <FloatingEmojiPopover position={iconPicker} trigger={iconTriggerRef} current={icon} allowUpload onChange={(next) => { onIconChange?.(next); setIconPicker(null); }} onClose={() => setIconPicker(null)} />}
-    </div> : null}
-    <div className="slides-toolbar-group" role="group" aria-label={t("View")}>
-      <button type="button" className={`slides-tool${view === "slide" ? " is-active" : ""}`} aria-pressed={view === "slide"} onClick={() => setView("slide")} aria-label={t("Slide view")} title={t("Slide view")}><Presentation size={18} /></button>
-      <button type="button" className={`slides-tool${view === "grid" ? " is-active" : ""}`} aria-pressed={view === "grid"} onClick={showGrid} aria-label={t("Grid view")} title={t("Grid view")}><LayoutGrid size={18} /></button>
-    </div>
-    {editable && <div className="slides-toolbar-group" role="group" aria-label={t("Insert")}>
-      <MenuButton label={t("New slide")} icon={<Plus size={18} />} text={!phone && <ChevronDown size={14} aria-hidden="true" />}>
-        {(close) => <div className="slides-layout-grid is-menu">
-          {LAYOUTS.map((layout) => <button key={layout.id} type="button" role="menuitem" className="slides-layout-option" onClick={() => { close(); addSlide(layout.id); }}>
-            <LayoutPreview layout={layout.id} /><span>{t(layout.name)}</span>
-          </button>)}
-        </div>}
-      </MenuButton>
-      <button type="button" className="slides-tool" onClick={() => insertElements([createTextElement()], true)} disabled={!current} aria-label={t("Text box")} title={`${t("Text box")} (T)`}><Type size={18} /></button>
-      <MenuButton label={t("Image")} icon={<ImageIcon size={18} />} disabled={!current}>
-        {(close) => <>
-          <MenuItem icon={<Upload size={16} />} label={t("Upload image")} onClick={() => { close(); requestImage(null); }} />
-          <MenuItem icon={<MessageSquareText size={16} />} label={t("From chats")} onClick={() => { close(); setDialog({ kind: "chat", target: null }); }} />
-          <MenuItem icon={<ImagePlus size={16} />} label={t("Generate an image")} onClick={() => { close(); setDialog({ kind: "generate", target: null }); }} />
-        </>}
-      </MenuButton>
-      <MenuButton label={t("Shape")} icon={<Shapes size={18} />} disabled={!current} menuClassName="slides-shape-menu">
-        {(close) => <div className="slides-shape-grid">
-          {SHAPE_KINDS.map((shape) => <button key={shape} type="button" role="menuitem" className="slides-shape-option" aria-label={t(SHAPE_LABELS[shape])} title={t(SHAPE_LABELS[shape])}
-            onClick={() => { close(); insertElements([createShapeElement(shape as ShapeKind)]); }}>
-            <svg viewBox="-2 -2 40 40" aria-hidden="true"><path d={shapePath(shape, 36, shape === "callout" ? 30 : 36)} /></svg>
-          </button>)}
-          <button type="button" role="menuitem" className="slides-shape-option" aria-label={t("Line")} title={`${t("Line")} (L)`} onClick={() => { close(); insertElements([createLineElement()]); }}><Minus size={22} /></button>
-          <button type="button" role="menuitem" className="slides-shape-option" aria-label={t("Arrow")} title={t("Arrow")} onClick={() => { close(); insertElements([createLineElement(true)]); }}><MoveRight size={22} className="rtl-mirror" /></button>
-        </div>}
-      </MenuButton>
-      <MenuButton label={t("Table")} icon={<Table size={18} />} disabled={!current}>
-        {(close) => <TableSizePicker onPick={(rows, cols) => { close(); insertElements([createTableElement(rows, cols)]); }} />}
-      </MenuButton>
-      <WhiteboardFrameButton disabled={!current} pages={pickerPages} onInsert={(element, frame) => {
-        if (element.type === "whiteboard" && element.pageId && typeof element.sourceVersion === "number") {
-          setWhiteboardVersions((prev) => {
-            const existing = prev[element.pageId];
-            const boardTitle = typeof frame?.boardTitle === "string"
-              ? frame.boardTitle
-              : existing && existing !== "missing" ? existing.title : "";
-            return { ...prev, [element.pageId]: { version: element.sourceVersion!, title: boardTitle } };
-          });
-        }
-        insertElements([element]);
-      }} />
-    </div>}
-    {editable && <div className="slides-toolbar-group" role="group" aria-label={t("Design")}>
-      <MenuButton label={t("Layout")} icon={<LayoutTemplate size={18} />} disabled={!current && view !== "grid"}>{layoutMenu}</MenuButton>
-      <MenuButton label={t("Theme")} icon={<Palette size={18} />} menuClassName="slides-theme-menu">
-        {(close) => <div className="slides-theme-list">
-          <div className="slides-theme-modes" role="group" aria-label={t("Appearance")}>
-            <button type="button" role="menuitemradio" aria-checked={deck.theme.mode === "light"} onClick={() => commit({ ...deck, theme: { ...deck.theme, mode: "light" } })}>{t("Light")}</button>
-            <button type="button" role="menuitemradio" aria-checked={deck.theme.mode === "dark"} onClick={() => commit({ ...deck, theme: { ...deck.theme, mode: "dark" } })}>{t("Dark")}</button>
-          </div>
-          {SLIDE_THEMES.map((option) => {
-            const palette = deck.theme.mode === "dark" ? option.dark : option.light;
-            return <button key={option.id} type="button" role="menuitemradio" aria-checked={deck.theme.id === option.id} className="slides-theme-option"
-              onClick={() => { commit({ ...deck, theme: { ...deck.theme, id: option.id } }); close(); }}>
-              <span className="slides-theme-swatch" style={{ background: palette.background, color: palette.heading, borderColor: palette.line }}>
-                <b style={{ fontFamily: resolveTheme({ id: option.id, mode: deck.theme.mode }).fonts.heading.css }}>Aa</b>
-                <i style={{ background: palette.accent }} /><i style={{ background: palette.accent2 }} /><i style={{ background: palette.accent3 }} />
-              </span>
-              <span>{t(option.name)}</span>
-            </button>;
-          })}
-        </div>}
-      </MenuButton>
-    </div>}
-    {editable && <div className="slides-toolbar-group" role="group" aria-label={t("History")}>
-      <button type="button" className="slides-tool" onClick={undo} disabled={!history.past.length} aria-label={t("Undo")} title={`${t("Undo")} (${MOD}Z)`}><Undo2 size={18} className="rtl-mirror" /></button>
-      <button type="button" className="slides-tool" onClick={redo} disabled={!history.future.length} aria-label={t("Redo")} title={`${t("Redo")} (${MOD}Shift+Z)`}><Redo2 size={18} className="rtl-mirror" /></button>
-    </div>}
-    <span className="slides-toolbar-spacer" />
-    {onAskAi && deck.slides.length > 0 && (
-      <button type="button" className={`slides-tool slides-ask-ai${liveSelection.size > 0 || (view === "grid" && selectedSlides.size > 0) ? " is-highlighted" : ""}`}
-        onClick={() => askAi()} aria-label={t("Ask NoteFable")} title={t("Ask NoteFable")}>
-        <AppIcon size={16} />
-        {!phone && <span>{t("Ask NoteFable")}</span>}
-      </button>
-    )}
-    {(!embedded || nativeCanShowPptxImport()) && (
-      <button type="button" className="slides-tool" aria-haspopup="dialog" {...AI_CREATION_INTENT_HANDLERS} onClick={() => openPptxImport()} aria-label={t("Import PowerPoint")} title={t("Import PowerPoint")}>
-        <Upload size={18} />
-      </button>
-    )}
-    <MenuButton label={t("Export")} icon={<Download size={18} />} disabled={!deck.slides.length || !!exporting} text={exporting ? <span className="slides-tool-busy" aria-hidden="true" /> : null}>
+  // ツールバーの部品。広い画面は 1 本に並べて折り返す。スマホ（SLIDES_PHONE_QUERY）は題名・アイコンを上部バー（App は原生の上部バー）に任せ、
+  // 道具の帯（表示・挿入・デザイン）を横にスクロール、取り消し・やり直しと放映は終了側に固定する。取り込み・書き出しは上部の「…」、
+  // AI は右下の AI ボタンと設定シートの「Ask NoteFable」にあるので、スマホのツールバーには重ねて出さない。
+  const titleGroup = <div className="slides-title-group">
+    <button ref={iconTriggerRef} type="button" className="slides-title-icon" disabled={!editable} aria-label={t("Change icon")} title={t("Change icon")}
+      aria-haspopup="dialog" aria-expanded={iconPicker !== null}
+      onClick={(event) => setIconPicker(iconPicker ? null : floatingPositionFor(event.currentTarget.getBoundingClientRect()))}>
+      <NoteIcon icon={icon} fallback={<PageKindIcon kind="slides" size={16} />} />
+    </button>
+    <input className="slides-title" value={title === "Untitled" ? "" : title} placeholder={t("Untitled")} disabled={!editable} maxLength={200} aria-label={t("Title")}
+      onChange={(event) => onTitleChange(event.target.value || "Untitled")} />
+    {iconPicker && <FloatingEmojiPopover position={iconPicker} trigger={iconTriggerRef} current={icon} allowUpload onChange={(next) => { onIconChange?.(next); setIconPicker(null); }} onClose={() => setIconPicker(null)} />}
+  </div>;
+  const viewGroup = <div className="slides-toolbar-group" role="group" aria-label={t("View")}>
+    <button type="button" className={`slides-tool${view === "slide" ? " is-active" : ""}`} aria-pressed={view === "slide"} onClick={() => setView("slide")} aria-label={t("Slide view")} title={t("Slide view")}><Presentation size={18} /></button>
+    <button type="button" className={`slides-tool${view === "grid" ? " is-active" : ""}`} aria-pressed={view === "grid"} onClick={showGrid} aria-label={t("Grid view")} title={t("Grid view")}><LayoutGrid size={18} /></button>
+  </div>;
+  const insertGroup = editable && <div className="slides-toolbar-group" role="group" aria-label={t("Insert")}>
+    <MenuButton label={t("New slide")} icon={<Plus size={18} />} text={!phone && <ChevronDown size={14} aria-hidden="true" />}>
+      {(close) => <div className="slides-layout-grid is-menu">
+        {LAYOUTS.map((layout) => <button key={layout.id} type="button" role="menuitem" className="slides-layout-option" onClick={() => { close(); addSlide(layout.id); }}>
+          <LayoutPreview layout={layout.id} /><span>{t(layout.name)}</span>
+        </button>)}
+      </div>}
+    </MenuButton>
+    <button type="button" className="slides-tool" onClick={() => insertElements([createTextElement()], true)} disabled={!current} aria-label={t("Text box")} title={`${t("Text box")} (T)`}><Type size={18} /></button>
+    <MenuButton label={t("Image")} icon={<ImageIcon size={18} />} disabled={!current}>
       {(close) => <>
-        <MenuItem icon={<FileText size={16} />} label={t("Export PDF")} onClick={() => { close(); void runExport("pdf"); }} />
-        <MenuItem icon={<StickyNote size={16} />} label={t("Export PDF with speaker notes")} onClick={() => { close(); void runExport("pdf-notes"); }} />
-        <MenuItem icon={<FileImage size={16} />} label={t("Export PNG images")} onClick={() => { close(); void runExport("png"); }} />
-        <MenuItem icon={<Presentation size={16} />} label={t("Export PowerPoint (PPTX)")} onClick={() => { close(); void runExport("pptx"); }} />
-        <p className="slides-menu-note">{t("Slide transitions aren’t included in PPTX export.")}</p>
+        <MenuItem icon={<Upload size={16} />} label={t("Upload image")} onClick={() => { close(); requestImage(null); }} />
+        <MenuItem icon={<MessageSquareText size={16} />} label={t("From chats")} onClick={() => { close(); setDialog({ kind: "chat", target: null }); }} />
+        <MenuItem icon={<ImagePlus size={16} />} label={t("Generate an image")} onClick={() => { close(); setDialog({ kind: "generate", target: null }); }} />
       </>}
     </MenuButton>
-    <div className="slides-present">
-      <button type="button" className="slides-present-button" disabled={!deck.slides.length} onClick={() => present("current")} title={`${t("Present")} (Shift+F5)`}><Play size={16} aria-hidden="true" />{!phone && t("Present")}</button>
-      <MenuButton label={t("More presentation options")} className="slides-present-more" icon={<ChevronDown size={14} />} disabled={!deck.slides.length}>
+    <MenuButton label={t("Shape")} icon={<Shapes size={18} />} disabled={!current} menuClassName="slides-shape-menu">
+      {(close) => <div className="slides-shape-grid">
+        {SHAPE_KINDS.map((shape) => <button key={shape} type="button" role="menuitem" className="slides-shape-option" aria-label={t(SHAPE_LABELS[shape])} title={t(SHAPE_LABELS[shape])}
+          onClick={() => { close(); insertElements([createShapeElement(shape as ShapeKind)]); }}>
+          <svg viewBox="-2 -2 40 40" aria-hidden="true"><path d={shapePath(shape, 36, shape === "callout" ? 30 : 36)} /></svg>
+        </button>)}
+        <button type="button" role="menuitem" className="slides-shape-option" aria-label={t("Line")} title={`${t("Line")} (L)`} onClick={() => { close(); insertElements([createLineElement()]); }}><Minus size={22} /></button>
+        <button type="button" role="menuitem" className="slides-shape-option" aria-label={t("Arrow")} title={t("Arrow")} onClick={() => { close(); insertElements([createLineElement(true)]); }}><MoveRight size={22} className="rtl-mirror" /></button>
+      </div>}
+    </MenuButton>
+    <MenuButton label={t("Table")} icon={<Table size={18} />} disabled={!current}>
+      {(close) => <TableSizePicker onPick={(rows, cols) => { close(); insertElements([createTableElement(rows, cols)]); }} />}
+    </MenuButton>
+    <WhiteboardFrameButton disabled={!current} pages={pickerPages} onInsert={(element, frame) => {
+      if (element.type === "whiteboard" && element.pageId && typeof element.sourceVersion === "number") {
+        setWhiteboardVersions((prev) => {
+          const existing = prev[element.pageId];
+          const boardTitle = typeof frame?.boardTitle === "string"
+            ? frame.boardTitle
+            : existing && existing !== "missing" ? existing.title : "";
+          return { ...prev, [element.pageId]: { version: element.sourceVersion!, title: boardTitle } };
+        });
+      }
+      insertElements([element]);
+    }} />
+  </div>;
+  const designGroup = editable && <div className="slides-toolbar-group" role="group" aria-label={t("Design")}>
+    <MenuButton label={t("Layout")} icon={<LayoutTemplate size={18} />} disabled={!current && view !== "grid"}>{layoutMenu}</MenuButton>
+    <MenuButton label={t("Theme")} icon={<Palette size={18} />} menuClassName="slides-theme-menu">
+      {(close) => <div className="slides-theme-list">
+        <div className="slides-theme-modes" role="group" aria-label={t("Appearance")}>
+          <button type="button" role="menuitemradio" aria-checked={deck.theme.mode === "light"} onClick={() => commit({ ...deck, theme: { ...deck.theme, mode: "light" } })}>{t("Light")}</button>
+          <button type="button" role="menuitemradio" aria-checked={deck.theme.mode === "dark"} onClick={() => commit({ ...deck, theme: { ...deck.theme, mode: "dark" } })}>{t("Dark")}</button>
+        </div>
+        {SLIDE_THEMES.map((option) => {
+          const palette = deck.theme.mode === "dark" ? option.dark : option.light;
+          return <button key={option.id} type="button" role="menuitemradio" aria-checked={deck.theme.id === option.id} className="slides-theme-option"
+            onClick={() => { commit({ ...deck, theme: { ...deck.theme, id: option.id } }); close(); }}>
+            <span className="slides-theme-swatch" style={{ background: palette.background, color: palette.heading, borderColor: palette.line }}>
+              <b style={{ fontFamily: resolveTheme({ id: option.id, mode: deck.theme.mode }).fonts.heading.css }}>Aa</b>
+              <i style={{ background: palette.accent }} /><i style={{ background: palette.accent2 }} /><i style={{ background: palette.accent3 }} />
+            </span>
+            <span>{t(option.name)}</span>
+          </button>;
+        })}
+      </div>}
+    </MenuButton>
+  </div>;
+  const historyGroup = editable && <div className="slides-toolbar-group" role="group" aria-label={t("History")}>
+    <button type="button" className="slides-tool" onClick={undo} disabled={!history.past.length} aria-label={t("Undo")} title={`${t("Undo")} (${MOD}Z)`}><Undo2 size={18} className="rtl-mirror" /></button>
+    <button type="button" className="slides-tool" onClick={redo} disabled={!history.future.length} aria-label={t("Redo")} title={`${t("Redo")} (${MOD}Shift+Z)`}><Redo2 size={18} className="rtl-mirror" /></button>
+  </div>;
+  const toolbar = <div className="slides-toolbar" role="toolbar" aria-label={t("Slide tools")}>
+    {phone ? <>
+      <div ref={toolScrollRef} className={`slides-toolbar-scroll${toolEdges.start ? " has-more-start" : ""}${toolEdges.end ? " has-more-end" : ""}`}>
+        {viewGroup}
+        {insertGroup}
+        {designGroup}
+      </div>
+      {historyGroup}
+      {/* 先頭からの放映はページの「…」メニューの「放映」。ここはこの枚から。 */}
+      <button type="button" className="slides-present-button is-standalone" disabled={!deck.slides.length} onClick={() => present("current")}
+        aria-label={t("Present from this slide")} title={t("Present from this slide")}><Play size={16} aria-hidden="true" /></button>
+    </> : <>
+      {titleGroup}
+      {viewGroup}
+      {insertGroup}
+      {designGroup}
+      {historyGroup}
+      <span className="slides-toolbar-spacer" />
+      {/* AI の入口は 1 つ：右下の AI ボタン（aiSlot、選んだ要素・複数枚は自動で添付）がある画面では出さず、
+          ボタンのない分割表示だけここに出す（左のチャットへ渡す）。この枚・選んだ枚は縮小図の右クリック／長押しメニューから。 */}
+      {onAskAi && !aiSlot && deck.slides.length > 0 && (
+        <button type="button" className={`slides-tool slides-ask-ai${liveSelection.size > 0 || selectedSlides.size > 1 || (view === "grid" && selectedSlides.size > 0) ? " is-highlighted" : ""}`}
+          onClick={() => askAi()} aria-label={t("Ask NoteFable")} title={t("Ask NoteFable")}>
+          <AppIcon size={16} />
+          <span>{t("Ask NoteFable")}</span>
+        </button>
+      )}
+      {(!embedded || nativeCanShowPptxImport()) && (
+        <button type="button" className="slides-tool" aria-haspopup="dialog" {...AI_CREATION_INTENT_HANDLERS} onClick={() => openPptxImport()} aria-label={t("Import PowerPoint")} title={t("Import PowerPoint")}>
+          <Upload size={18} />
+        </button>
+      )}
+      <MenuButton label={t("Export")} icon={<Download size={18} />} disabled={!deck.slides.length || !!exporting} text={exporting ? <span className="slides-tool-busy" aria-hidden="true" /> : null}>
         {(close) => <>
-          <MenuItem icon={<Play size={16} />} label={t("Present from the beginning")} shortcut="F5" onClick={() => { close(); present("start"); }} />
-          <MenuItem icon={<Monitor size={16} />} label={t("Present from this slide")} shortcut="Shift+F5" onClick={() => { close(); present("current"); }} />
+          <MenuItem icon={<FileText size={16} />} label={t("Export PDF")} onClick={() => { close(); void runExport("pdf"); }} />
+          <MenuItem icon={<StickyNote size={16} />} label={t("Export PDF with speaker notes")} onClick={() => { close(); void runExport("pdf-notes"); }} />
+          <MenuItem icon={<FileImage size={16} />} label={t("Export PNG images")} onClick={() => { close(); void runExport("png"); }} />
+          <MenuItem icon={<Presentation size={16} />} label={t("Export PowerPoint (PPTX)")} onClick={() => { close(); void runExport("pptx"); }} />
+          <p className="slides-menu-note">{t("Slide transitions aren’t included in PPTX export.")}</p>
         </>}
       </MenuButton>
-    </div>
+      <div className="slides-present">
+        <button type="button" className="slides-present-button" disabled={!deck.slides.length} onClick={() => present("current")} title={`${t("Present")} (Shift+F5)`}><Play size={16} aria-hidden="true" />{t("Present")}</button>
+        <MenuButton label={t("More presentation options")} className="slides-present-more" icon={<ChevronDown size={14} />} disabled={!deck.slides.length}>
+          {(close) => <>
+            <MenuItem icon={<Play size={16} />} label={t("Present from the beginning")} shortcut="F5" onClick={() => { close(); present("start"); }} />
+            <MenuItem icon={<Monitor size={16} />} label={t("Present from this slide")} shortcut="Shift+F5" onClick={() => { close(); present("current"); }} />
+          </>}
+        </MenuButton>
+      </div>
+    </>}
   </div>;
 
-  // スマホの設定の下敷き（選んだ要素・枚の設定）は、ブラウザの「戻る」で閉じる。
-  const sheetOpen = phone && view === "slide" && (liveSelection.size > 0 || inspectorOpen);
+  // エディター自身の幅を監視し、狭い分割ペイン（<= 760px）では縮小図と設定欄を畳んでスライド面を広く保つ。
+  useEffect(() => {
+    const node = root.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const update = () => {
+      const width = node.getBoundingClientRect().width;
+      if (width > 0) setNarrowPane(width <= 760);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  // コンパクト表示（スマホ・狭い分割ペイン）の設定シートは、ブラウザの「戻る」で閉じる。
+  const sheetOpen = compact && view === "slide" && (liveSelection.size > 0 || inspectorOpen);
   useBackToClose(sheetOpen, () => { setInspectorOpen(false); setSelection(new Set()); });
+  // シートが開いている間は右下の AI ボタンを隠す（動かしたボタンはシートより上に出るため）。AI の入口はシートの中の 1 つだけにする。
+  useEffect(() => {
+    if (!sheetOpen || !aiSlot) return;
+    const html = document.documentElement;
+    html.classList.add(SLIDES_SHEET_CLASS);
+    return () => { html.classList.remove(SLIDES_SHEET_CLASS); };
+  }, [sheetOpen, aiSlot]);
   const textCommands = editingId ? commandsRef.current : null;
   const inspector = current && view === "slide" ? <SlideInspector slide={current} slideCount={deck.slides.length} selection={liveSelection} theme={theme} editable={editable}
     onChange={(next, merge) => commitSlide(next, merge)} onReplaceImage={(id) => requestImage(id)} onGenerateImage={(id) => setDialog({ kind: "generate", target: id })} onReportImage={(id) => setDialog({ kind: "report", target: id })}
@@ -1272,7 +1325,10 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
     onDelete={deleteSelection} onLayout={setLayout} onToggleHidden={() => commit(setHidden(deck, new Set([current.id]), !current.hidden))}
     onTransition={(transition) => commit(setTransition(deck, new Set([current.id]), transition))}
     onApplyTransitionAll={(transition) => commit(setTransition(deck, new Set(deck.slides.map((entry) => entry.id)), transition))}
-    onAskAi={onAskAi ? () => askAi() : undefined} /> : null;
+    // 「この枚について聞く」は右下の AI ボタン（aiSlot）が添付しない範囲なので、ボタンのある画面ではここに出す（分割表示はツールバーの Ask NoteFable が同じ）。
+    // 選んだ要素はボタンが自動で添付するので、横のパネルには重ねない。コンパクト表示のシートは開いている間ボタンを隠す（上の effect）ので、シートの中に出す。
+    onAskSlide={onAskAi && aiSlot ? () => askAi({ slideIds: [current.id], elementIds: [] }) : undefined}
+    onAskSelection={onAskAi && compact && aiSlot ? () => askAi() : undefined} /> : null;
 
   return <SlideRenderRoot theme={theme} mode="view">
     <div ref={root} className={`slides-editor${phone ? " is-phone" : ""}${embedded ? " is-embedded" : ""}`} onKeyDown={onKeyDown} data-theme-mode={theme.mode}>
@@ -1343,14 +1399,14 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
             <LayoutPreview layout={layout.id} /><span>{t(layout.name)}</span>
           </button>)}</div>
         </> : null}
-      </div> : view === "grid" ? <SlideGrid deck={deck} currentId={current?.id ?? null} selected={selectedSlides} editable={editable} thumbWidth={phone ? 150 : 232}
+      </div> : view === "grid" ? <SlideGrid deck={deck} currentId={current?.id ?? null} selected={selectedSlides} editable={editable} thumbWidth={compact ? 150 : 232}
         onOpen={(id) => { openSlide(id); setView("slide"); }} onSelect={selectSlide}
         onMoveToRow={(ids, row, position) => commit(moveSlidesToRow(deck, ids, row, position))}
         onRenameRow={(slideId, name) => commit(renameRow(deck, slideId, name), `row:${slideId}`)}
         onAddSlide={(rowIndex) => { const row = slideRows(deck.slides)[rowIndex]; addSlide("bullets", row ? row.start + row.slides.length : deck.slides.length); }}
         onContextMenu={(x, y, slideId) => setMenu({ x, y, kind: "slide", slideId })} />
       : <div className="slides-body">
-        {!phone && <SlideFilmstrip deck={deck} currentId={current?.id ?? null} selected={selectedSlides} editable={editable} horizontal={false} onSelect={selectSlide}
+        {!compact && <SlideFilmstrip deck={deck} currentId={current?.id ?? null} selected={selectedSlides} editable={editable} horizontal={false} onSelect={selectSlide}
           onMove={(ids, index) => commit(moveSlides(deck, ids, index))} onContextMenu={(x, y, slideId) => setMenu({ x, y, kind: "slide", slideId })} onAdd={() => addSlide()} />}
         <div className="slides-center">
           <div className="slides-stage-area">
@@ -1370,7 +1426,7 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
               onRefreshWhiteboard={(id) => void refreshWhiteboardElement(id)}
               onContextMenu={(x, y, id) => { if (id) setMenu({ x, y, kind: "element" }); else setMenu(null); }}
               onDropFiles={(files, point) => void uploadFiles(files, null, point)}
-              commandsRef={commandsRef} onTextSelection={() => setFormatTick((value) => value + 1)} stageRef={stageRef} padding={phone ? 12 : 32} />
+              commandsRef={commandsRef} onTextSelection={() => setFormatTick((value) => value + 1)} stageRef={stageRef} padding={compact ? 12 : 32} />
           </SlideRenderRoot>}
           {aiSlot && <div className="slides-ai-slot">{aiSlot}</div>}
           </div>
@@ -1381,15 +1437,15 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
             {notesOpen && <textarea className="slides-notes-input" value={current.notes ?? ""} readOnly={!editable} maxLength={20_000} placeholder={t("Add speaker notes")}
               aria-label={t("Speaker notes")} onChange={(event) => commitSlide((latest) => ({ ...latest, notes: event.target.value || undefined }), `notes:${current.id}`)} />}
           </div>}
-          {phone && <SlideFilmstrip deck={deck} currentId={current?.id ?? null} selected={selectedSlides} editable={editable} horizontal onSelect={selectSlide}
+          {compact && <SlideFilmstrip deck={deck} currentId={current?.id ?? null} selected={selectedSlides} editable={editable} horizontal onSelect={selectSlide}
             onMove={(ids, index) => commit(moveSlides(deck, ids, index))} onContextMenu={(x, y, slideId) => setMenu({ x, y, kind: "slide", slideId })} onAdd={() => addSlide()} />}
         </div>
-        {!phone && inspector}
-        {phone && (liveSelection.size > 0 || inspectorOpen) && <div className="slides-sheet">
+        {!compact && inspector}
+        {compact && (liveSelection.size > 0 || inspectorOpen) && <div className="slides-sheet">
           <button type="button" className="slides-sheet-close" onClick={() => { setInspectorOpen(false); setSelection(new Set()); }}>{t("Done")}</button>
           {inspector}
         </div>}
-        {phone && !liveSelection.size && !inspectorOpen && current && editable && <button type="button" className="slides-sheet-open" onClick={() => setInspectorOpen(true)}><LayoutTemplate size={16} aria-hidden="true" />{t("Slide settings")}</button>}
+        {compact && !liveSelection.size && !inspectorOpen && current && editable && <button type="button" className="slides-sheet-open" onClick={() => setInspectorOpen(true)}><LayoutTemplate size={16} aria-hidden="true" />{t("Slide settings")}</button>}
       </div>}
       <input ref={fileInput} type="file" accept={SLIDE_IMAGE_TYPES.join(",")} multiple className="sr-only" tabIndex={-1} aria-hidden="true"
         onChange={(event) => { const files = Array.from(event.target.files ?? []); event.target.value = ""; if (files.length) void uploadFiles(files, imageTarget.current); }} />

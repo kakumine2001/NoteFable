@@ -71,7 +71,7 @@ import {
   type ChatPrefetchCoordinator,
 } from "@/lib/chat-prefetch";
 import { isPageEditorPreloaded, preloadPageEditor } from "@/lib/preload-editor";
-import { hasEstablishedIdentity, identityFetch, subscribeCrossTabIdentityChange, subscribeIdentityReady } from "@/lib/web-identity";
+import { getIdentityRevision, hasEstablishedIdentity, identityFetch, subscribeCrossTabIdentityChange, subscribeIdentityReady } from "@/lib/web-identity";
 import {
   cacheToken,
   evictCached,
@@ -153,7 +153,7 @@ import { useSplitView, useSplitViewState } from "@/lib/workspace-page/use-split-
 import { WorkspaceMessageList } from "@/components/workspace-page/workspace-message-list";
 import { WorkspaceDialogs } from "@/components/workspace-page/workspace-dialogs";
 import { NOTE_CHAT_DELETED_EVENT } from "@/lib/page-assistant-events";
-import { PHONE_MEDIA_QUERY } from "@/lib/breakpoints";
+import { PHONE_MEDIA_QUERY, SLIDES_PHONE_QUERY } from "@/lib/breakpoints";
 
 const INPUT_RESTORE_GUARD_MS = 5000;
 
@@ -218,6 +218,8 @@ export default function Home() {
     splitShellRef,
     splitActive,
   } = useSplitViewState(workspaceView);
+  // スマホ幅のスライドはエディターのツールバーに題名を出さないので、上部バーの題名をその場で直せるようにする（ホワイトボードと同じ部品）。
+  const slidesPhone = useMediaQuery(SLIDES_PHONE_QUERY);
   const notes = useNotePages(workspaceView === "pages" || splitActive, { locale });
   const { preloadList } = notes;
   // チャット表示のまま最初の API 応答で識別子が確立した後の空き時間に、ワークスペースのページ一覧を裏で先読みする（省データ回線はスキップ）。
@@ -609,6 +611,8 @@ export default function Home() {
     uploads.dispose();
     uploads.activate();
     setUploadsEpoch((current) => current + 1);
+    // 入力欄に付けたページも前の身元のもの：題名を残さず、新しい身元へ送らない（入力した文は残す）。
+    setAttachedPages([]);
     sessionMessagesRef.current = pruneCachedMessagesOnIdentityChange(sessionMessagesRef.current, {
       activeSessionKey: activeMessagesKey(),
       isBusy: (key) => Boolean(
@@ -1444,6 +1448,8 @@ export default function Home() {
     const submittedQuote = submittedInputValue.trim() ? quoteRef.current : null;
     const userContent = composeQuotedMessage(submittedQuote, submittedInputValue);
     const submittedPages = attachedPages;
+    // 送っている間に別タブで身元が変わったら、送れなかったページを入力欄へ戻さない（前の身元のページの引用）。
+    const submittedIdentityRev = getIdentityRevision();
     let requestSessionId = activeSessionIdRef.current;
     let requestSessionKey = getMessagesKey(requestSessionId, draftKeysRef.current.current);
     const initialRequestSessionKey = requestSessionKey;
@@ -1844,7 +1850,7 @@ export default function Home() {
       uploads.release(submittedIdList);
       if (submittedFiles.length) setFiles((current) => [...submittedFiles, ...current.filter((item) => !submittedFiles.some((sent) => sent.id === item.id))]);
       // 合わせて上限を超えても切り捨てない（送る前に知らせて、利用者に外してもらう）。
-      if (submittedPages.length) setAttachedPages((current) => [...submittedPages, ...current.filter((item) => !submittedPages.some((sent) => sent.id === item.id))]);
+      if (submittedPages.length && submittedIdentityRev === getIdentityRevision()) setAttachedPages((current) => [...submittedPages, ...current.filter((item) => !submittedPages.some((sent) => sent.id === item.id))]);
       if (activeSplitSelection && !hadNewerQuote) {
         setSplitSelection((current) => current ?? activeSplitSelection);
       }
@@ -2367,6 +2373,7 @@ export default function Home() {
 
   // 開いているノートの一覧の 1 件（お気に入り・表示設定・親）と、パンくずに出す祖先。
   const activeSummary = workspaceView === "pages" && notes.activeId ? notes.pages.find((page) => page.id === notes.activeId) : undefined;
+  const activePageKind = activeSummary?.kind ?? notes.active?.kind;
   const activeSlidesId = activeSummary && pageKindOf(activeSummary) === "slides" ? activeSummary.id : null;
   const slidesEditorReady = useSyncExternalStore(
     subscribeSlidesCommandHost,
@@ -2547,13 +2554,14 @@ export default function Home() {
                   </button>
                   <ChevronRight size={13} aria-hidden="true" className="rtl-mirror shrink-0 text-[var(--notion-faint)]" />
                 </span>)}
-                {workspaceView === "pages" && !notesList && notes.active && (activeSummary?.kind ?? notes.active.kind) === "whiteboard" ? (
+                {workspaceView === "pages" && !notesList && notes.active && (activePageKind === "whiteboard" || (activePageKind === "slides" && slidesPhone)) ? (
                   <SubscribedTopbarPageTitle
                     key={notes.active.pageId}
                     queue={notes.active}
-                    kind="whiteboard"
+                    kind={activePageKind}
                     busy={notes.busy}
                     lockedOverride={activeSummary ? pageSettingsOf(activeSummary).locked : undefined}
+                    ariaLabel={activePageKind === "slides" ? t("Title") : undefined}
                   />
                 ) : (
                   <>

@@ -114,7 +114,7 @@ const LazyPageAssistantPanel = createLazyUi(
 // ページは、編集案の Apply を押すまで変わらない（チャットと同じ仕組み）。「自動適用」を入れると、編集案はすぐ適用され、カードから元に戻せる。
 // 入力欄はチャットと同じ機能を持つ：「＋」メニュー（ファイル・写真、ノートの添付）とモデル選択。画像の作成だけは置かない（ページの編集には使わない）。
 // ホワイトボード・スライドのエディターは、選んだ要素・スライドを selection（文字と ID）で渡す。
-export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pageLocked = false, model, reasoning, onModelChange, onReasoningChange, flush, embedded = false, selection = null, onClearSelection, openSignal = 0, hidden = false, quickActions, selectionActions, anchor = null, onGenerateImage }: {
+export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pageLocked = false, model, reasoning, onModelChange, onReasoningChange, flush, embedded = false, selection = null, onClearSelection, openSignal = 0, hidden = false, quickActions, selectionActions, anchor = null, onGenerateImage, onOpen }: {
   pageId: string;
   pageKind?: PageKind;
   pageTitle: string;
@@ -142,6 +142,8 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
   anchor?: HTMLElement | null;
   // 「＋」メニューからページの画像生成ダイアログを開く（編集できるときだけ渡す）。
   onGenerateImage?: () => void;
+  // 右下のボタンでパネルを開いたとき（キャンバスのエディターが、外した選択を添付し直す）。
+  onOpen?: () => void;
 }) {
   const { t, dir } = useI18n();
   const panelTitle = PANEL_TITLE[pageKind];
@@ -170,6 +172,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
   const openPanel = () => {
     setOpen(true);
     setLatched(true);
+    onOpen?.();
   };
   const close = useCallback(() => {
     setOpen(false);

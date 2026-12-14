@@ -84,6 +84,7 @@ POST /api/chat
 - AI 角色形象：空对话首页与每条回答标签显示当前选择的预设 AI 角色（`src/lib/characters.ts` 共 7 个：默认 `quill`、以及 `foldie`、`piko`、`velo`、`sora`、`loop`、`orbit`）或上传图片（`src/lib/app-icon.ts`，存本机 `localStorage`），由 `src/components/character-avatar.tsx` 按 `idle / typing / thinking / responding / completed / error` 状态渲染动画（`page.tsx` 经 `deriveTurnCharacterState` 驱动）；系统启用“减少动态效果”时静止。空对话首页由 `src/components/empty-conversation.tsx` 渲染角色、标题与桌面端起手提示。
 - 输入框高度随行数增长，上限是 CSS 的 `max-h-40`，超过后在框内滚动；宽度变化时重新计算。
 - Enter 发送、Shift+Enter 换行。触摸为主的设备（`(hover: none) and (pointer: coarse)`）没有 Shift+Enter，所以 Enter 换行，用发送按钮发送；外接键盘可用 Ctrl/Cmd+Enter 发送。IME 确定用的 Enter 不发送。
+- 新建空聊天时回到顶部。大字号下即使页面可以滚动，输入框或窗口改变大小也不会自动滚到底部。
 - 发送后滚到最下面，回答流式到达期间跟随最下面（`followBottomRef`，`src/lib/workspace-page/use-chat-scroll.ts`）。用户向上滚（滚轮向上、手指拖动，或离底部超过 48px）就停止跟随，回到底部后恢复。从搜索结果跳到某条消息时不跟随。
 - 输入栏上方的 Scroll to bottom 只在离开了底部的有消息聊天里出现；藏起来时（空白聊天、项目主页、已在底部）整块 `inert`，不进 Tab 顺序和读屏。用键盘按下后它当场消失，所以把焦点交给下面的输入框（Find in chat 开着时是查找框）；鼠标、触屏按下不移焦点（不弹键盘）。
 - 流式正文按帧合并后再交给界面（`readChatEventStream`，`/app` 和页面 AI 面板共用）：距上次交出不到 32ms（`STREAM_FLUSH_INTERVAL_MS`）时先攒着，到时在下一帧（`requestAnimationFrame`）把这段时间的正文增量和途中经过一次交出，Markdown 不必每个增量都重画。标签页在后台、没有 `requestAnimationFrame`（Node 测试）或这一帧迟迟不来时由定时器交出（最多再等 120ms）。流正常结束、出错或被停止（中止）时，剩下的立即交出，不丢最后一段。思考时长按这一批里第一段正文**到达**的时刻算，不是交出的时刻。提案的自动应用照旧在事件到达时立即同步。Android / iOS 原本就按 40ms 合并（`flushIntervalMs`）。
@@ -809,6 +810,7 @@ ASSISTANT Message
 - **放在哪**：Web 是 IndexedDB `notefable-data-cache`（`src/lib/persistent-cache.ts`），范围标记 `notefable:data-cache-scope:v1` 同步放在 localStorage；Android 是 `noBackupFilesDir/data-cache`（`data/PersistentCache.kt`，kotlinx.serialization 写临时文件再改名，按调用顺序在 `Dispatchers.IO` 上写）；iOS 是 `Caches/NoteFableDataCache`（`Core/Support/PersistentCache.swift`，不进备份，Codable，串行队列上 `rename(2)` 原子替换）。读不出来的条目删掉当没有。截图和 UI 测试的假数据不存（iOS `persistData: false`）。
 - **按身份隔离（不会把登录账号的数据给别人看）**：
   - Web：没有“这个浏览器已经确立过身份”的标记（`IDENTITY_HINT_KEY`）时启动即全部清掉、什么都不显示；本标签页或别的标签页登录、退出、删号时先同步删范围标记再清 IndexedDB，并递增世代（`web-identity.ts`）；`GET /api/account` 的账号（只存散列 `accountCacheTag`）和存的时候不同（Cookie 过期、在别处删号或切换）时立即清掉，并把还没被服务端确认的列表、消息、页面从画面上拿掉（`subscribePersistentCacheWipe`）。
+  - Web 侧栏的账号（名字、头像、设置入口，`src/lib/account-store.ts`，桌面侧栏和手机抽屉共用一份）：别的标签页登录、退出、删号或换账号（`subscribeCrossTabIdentityChange`）后，这个标签页不重载页面：立刻撤掉旧账号的名字和头像、关掉旧账号开着的设置窗，显示和刚打开页面时一样的“读取中”（不显示“登录”按钮，避免假退出），再读一次 `GET /api/account`，按回来的账号显示。读取开始前就进世代：旧世代的 `GET` / `PATCH` / 头像上传的迟到应答都丢掉，旧账号还没发出的资料编辑不发（Cookie 已是新账号的），已经在途的那一个无法撤回。读失败照常在 2 / 6 / 15 秒后重试，用完后只在回到标签页或网络恢复时再读一次，不轮询。`dialog-cache.ts` 在收到这个通知时清一次缓存并把账号标为“未确认”，读回新账号时不再清第二次，最近编辑卡片等不会因此重读两遍。
   - Android / iOS：缓存放在以 `IdentityGate` 确定的身份指纹（Cookie 的散列）命名的范围里；冷启动时存盘的 Cookie 和记下的指纹对不上（或还没确定）就整个移走、不读。登录、退出、切换、删号时（`onIdentityChanged`）先 `removeAll()`：换新的命名空间，旧目录改名后在后台删。`/api/account` 返回 `user: null` 或别的账号时 `verifyAccount` 清掉并通知各 ViewModel 丢掉磁盘来的、还没被服务端确认的内容后重读。
   - 登录账号的缓存超过 365 天没被 `/api/account` 确认过就不用（Auth.js 会话的最长期限）。
 - **写入守卫**：每个请求发出前先拿凭证（Web `cacheToken()`，原生 `token()`：缓存世代、身份闸门的代数和当时确定的指纹），结果回来后带着它写；期间换过身份就不写。Web 在本标签页清过、或别的标签页换了身份后，这个标签页在重新读之前不再写。

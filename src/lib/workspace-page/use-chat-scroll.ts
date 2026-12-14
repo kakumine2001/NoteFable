@@ -193,22 +193,24 @@ export function useChatScrollEffects({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages, isActiveSessionStreaming]);
 
+  // 空の会話（メッセージ 0 件）は上に見出しや切り替えがあるので、大文字サイズでスクロールが生まれても最下部へ飛ばさない。
+  const hasMessagesRef = useRef(messages.length > 0);
+  useLayoutEffect(() => {
+    // 長い会話から新規作成に移ったときは、前のスクロール位置を引き継がない。
+    if (hasMessagesRef.current && !messages.length && chatScrollRef.current) chatScrollRef.current.scrollTop = 0;
+    hasMessagesRef.current = messages.length > 0;
+  }, [chatScrollRef, messages.length]);
+
   // 回答の高さが後から変わったとき（数式の表示が読み込まれて描き直されたとき）も、最下部を見ているなら最下部に付いていく。
   useEffect(() => {
     const onResized = () => {
       const scroller = chatScrollRef.current;
-      if (scroller && followBottomRef.current) scroller.scrollTop = scroller.scrollHeight;
+      if (scroller && hasMessagesRef.current && followBottomRef.current) scroller.scrollTop = scroller.scrollHeight;
     };
     window.addEventListener(ANSWER_RESIZED_EVENT, onResized);
     return () => window.removeEventListener(ANSWER_RESIZED_EVENT, onResized);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // 空の会話（メッセージ 0 件）は上に見出しや切り替えがあるので、大文字サイズでスクロールが生まれても最下部へ飛ばさない。
-  const hasMessagesRef = useRef(messages.length > 0);
-  useLayoutEffect(() => {
-    hasMessagesRef.current = messages.length > 0;
-  }, [messages.length]);
 
   // 入力欄は本文の行数に合わせて伸ばす（上限は CSS の max-height。超えたら欄の中でスクロールする）。
   // 測るために一度縮めると会話の表示域が広がってスクロール位置がずれるので、測ったあとで元の位置（最下部を見ていたなら最下部）へ戻す。
