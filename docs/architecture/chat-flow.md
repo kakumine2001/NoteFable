@@ -41,10 +41,23 @@ sequenceDiagram
     ChatAPI->>Database: Save user message (new chat: create session in the same transaction)
     ChatAPI->>Database: Load history or restore provider compaction state
     ChatAPI->>Provider: Start response
-    Provider-->>ChatAPI: Stream text
-    ChatAPI-->>Browser: Stream text
-    ChatAPI->>Database: Save assistant message
+    alt User requests an image in chat
+        Provider-->>ChatAPI: generate_image (visual brief, reference source, optional explanation)
+        ChatAPI-->>Browser: Stream any requested explanation
+        ChatAPI->>Database: Check storage and reserve image quota
+        ChatAPI->>Provider: Select generator and render one image
+        ChatAPI->>PrivateBlob: Store verified PNG
+        ChatAPI->>Database: Save answer with attachment and refund chat quota for image-only delivery
+        ChatAPI-->>Browser: Finish with attachments=true and private attachment URL
+        Browser->>ChatAPI: Refresh messages and load the owned image
+    else Text or page tools
+        Provider-->>ChatAPI: Stream text
+        ChatAPI-->>Browser: Stream text
+        ChatAPI->>Database: Save assistant message
+    end
 ```
+
+普通聊天直接支持[自动生图、改图和图文回答](image-flow.md#普通聊天里的自动生图)。用户已在输入栏选择「生成图片」时，客户端仍直接发送到 `/api/images`。页面 AI 面板保留独立的工作区生图入口。
 
 ## 前端发送的数据
 
@@ -129,7 +142,7 @@ POST /api/chat
 
 ### 停止生成
 
-输入栏在聊天回答进行中把发送键换成停止键（图片生成没有流，不能停）。
+输入栏在聊天回答进行中把发送键换成停止键（普通聊天里调用的生图也能停止，手动图片模式仍不能停）。
 
 **停止是一个单独的请求，不是断开连接。** 回答由一次 `/api/chat` 请求在生成；Vercel 默认不把客户端断开告诉函数（`vercel.json` 没有开 `supportsCancellation`），所以光靠浏览器中止请求，服务端会照样生成完并保存整条回答。做法是：
 
@@ -281,7 +294,7 @@ Luna 和 Claude 不限制历史附件已提取文本的合计字符数；单文�
 
 历史里的回答按 `classifyAssistantMessage` 分成几类再交给模型，四家共用同一套规则。历史查询会读 `activity`（只在服务端用来找失败元数据，`src/app/api/chat/persistence.ts` 的 `loadFailures`；推理内容不回传模型）：
 
-- **没有正文的回答**（图片模式生成的图片、只出了提案、在任何正文之前失败或被停止）：不作为空的 assistant 轮次重放（Claude 会拒绝空的 assistant 消息），而是在它回答的那条发言后面加一句固定的注记，例如 “Image mode answered this message with a generated image, which you cannot see.” 或 “Your reply to this message had no text and only made this proposal, shown to the user as cards: …”。
+- **没有正文的回答**（只有生成图、只出了提案、在任何正文之前失败或被停止）：不作为空的 assistant 轮次重放（Claude 会拒绝空的 assistant 消息），而是在它回答的那条发言后面加一句固定的注记，例如 “This message was answered with a generated image. Its pixels are not visible to you, but the image can be edited by reference.” 或 “Your reply to this message had no text and only made this proposal, shown to the user as cards: …”。
 - **中途失败的回答**：只按保存的 `failure.offset` 切掉服务端追加的 “Request failed: …” 后缀（切下的部分必须和 `failure.detail` 生成的句子完全一致，不按文字猜），重放前半段；下一条发言前加 “Your previous reply was interrupted before it finished.”。
 - **Claude 拒绝的回答**（`refusal`，含旧的 “Claude response stopped: refusal” 文案）：按 Anthropic 的建议，回答和引出它的那条发言一起不重放；那条发言带着的注记移到下一条发言。那条发言的附件不占用历史附件的文字和图片上限（也不读存储），上限留给保留下来的更早的发言。
 - **含工具记法的回答**：切掉失败后缀后仍含 DeepSeek 的 DSML 记法的回答不重放（`<tool_result>` 的行首判定只用于 DeepSeek 模型保存的回答）。
@@ -450,7 +463,7 @@ DeepSeek 正文通过跨 chunk 的工具记法检查（`src/lib/tool-markup-guar
 
 模型始终不能直接改动页面：除了用户自己打开的“自动应用”，批准动作只存在于用户的点击。页面内容只有这些写入路径：手动保存（`/api/pages`）、适用提案（`/api/proposals/[id]/apply`，含自动应用）、撤销提案（`/api/proposals/[id]/undo`）和用户在历史对话框里点击的恢复（`/api/pages/[id]/revisions/[revisionId]/restore`），都经过保存时同一套校验和版本检查，并在覆盖前留下编辑历史（手动保存按间隔留 `AUTO`）。AI 工具不能删除页面（撤销新建时的移入回收站由用户点击）。
 
-**额度。** 用户每发一条消息算 1 条聊天额度，AI 内部的工具调用、自动应用、撤销都不另算；快捷按钮也是一次发送，算 1 条；生图仍按张数。
+**额度。** 只交付图片时退还预占的聊天次数，图文回答计一次聊天和一张图。普通文字回答计 1 条聊天额度，AI 内部的工具调用、自动应用、撤销都不另算；快捷按钮也是一次发送，算 1 条；生图仍按张数。
 
 **AI 内容的举报。** 提案卡片标题栏的旗帜和 AI 写过的页面（`NotePage.aiUpdatedAt` 非空：适用过 AI 提案，或由 Create page、画成图、[AI 生成幻灯片](slides.md#ai-生成幻灯片)建出）的“…”菜单里有 “Report AI content”，与回答的举报同一个对话框和接口：`POST /api/reports` 收 `{ messageId }`、`{ proposalId }` 或 `{ pageId }` 之一和可选的理由（`elementId` 只能和 `pageId` 一起，用于幻灯片或白板里 AI 生成的图片元素；`reportToken` 和 `pageId` 一起用于工作区图片生成对话框预览），只认本人的内容，邮件附上卡片的改前改后文字或页面当前的文字和适用过的 AI 提案列表（`src/lib/answer-report.ts`），额度与回答的举报共用。已知的缺口：本功能之前用 Create page 建的笔记没有 `aiUpdatedAt`，页面菜单里没有这一项（那段对话的回答仍可举报）；Android / iOS 的原生“…”菜单在 WebView 编辑器里的 AI 面板写过页面之后，要等页面列表下次刷新才显示这一项（面板里的卡片有自己的举报按钮）；旧版 App 不认识 `undone`，会把撤销过的提案显示成待确认，点应用会得到 409 “This change was undone.”。
 
@@ -466,7 +479,7 @@ DeepSeek 正文通过跨 chunk 的工具记法检查（`src/lib/tool-markup-guar
 - 接口 `GET /api/custom-instructions` 返回 `{ instructions }`，`PUT` 以 `{ instructions }` 整体替换（`""` 或 `null` 清空）。两者都先确认当前用户已登录（`isAccountUser()`，`src/lib/auth.ts`：Google、邮箱或 Apple 登录的用户行），否则不看请求内容直接 401 `Sign in to use custom instructions.`；响应 `Cache-Control: no-store`。
 - 入口是设置对话框（`src/components/settings-dialog.tsx`，登录后点侧栏底部账号行打开，`account-button.tsx`；未登录访客点侧栏底部设置齿轮打开，`sidebar-footer.tsx`），桌面端导航分 5 个标签页（通用 / 个性化 / 方案 / 账号 / 帮助，手机宽度为两级导航，`src/lib/settings-navigation.ts`；手机入口页上方账号卡直接进“账号”，下方列表不重复列“账号”；访客只显示通用与帮助），汇总语言、外观（跟随系统 / 浅色 / 深色，只存本机）、AI 角色图标、自定义指令、方案用量与订阅、个人资料、退出登录、删除账号以及介绍页与法律链接，挂在 `body` 下（侧栏会随宽度隐藏）。对话框本体与 `settings-dialog.css` 按需加载（`LazySettingsDialog`，`src/lib/lazy-dialogs.ts`），退出登录用的 `next-auth/react` `signOut` 也在同一分块里、由对话框交给 `account-button.tsx`，所以“退出登录”能点时一定已就绪。打开时对已登录用户读取自定义指令（访客不请求账号数据），文字变动后下方出现“未保存的更改”浮条（放弃 / 保存），保存中或未放弃修改前不能关闭（Esc、返回键、点外面都不关），免得丢失修改或保存失败无处提示；裁剪/上传头像期间禁用退出与删除账号并阻止离开。Android 为 `ui/SettingsDialog.kt`（[android-native.md](android-native.md)），iOS 为 `Features/Settings/SettingsScreen.swift`（[ios-native.md](ios-native.md)）。
 - `/api/chat` 每次发送都从刚取得的用户行读 `customInstructions`（不另查库），所以修改从下一条消息起生效；只对已登录的用户行（同一个 `isAccountUser()`）使用。`formatCustomInstructions()` 把它夹在 `=== User's custom instructions ===` 与 `=== End of user's custom instructions ===` 之间（结尾带换行，后面的项目文脉不会接在分隔行上），经**同一个** `buildInstructions()`（选项 `customInstructions`）放在固定文字之后、项目文脉之前。它是用户自己的指示：覆盖默认的语言/语气/格式几行，当前聊天里另有要求时以聊天为准；与项目的共通指示冲突时项目优先。笔记里的 AI 助手会话同样带入。
-- 不影响标题生成（`chat-title.ts`）和图片生成，不产生 `context` 途中经过事件，也不写进 `Message`。
+- 不影响标题生成（`chat-title.ts`）和手动图片生成，不产生 `context` 途中经过事件，也不写进 `Message`。
 
 ## 项目主页、共通指示与项目知识库
 

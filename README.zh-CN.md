@@ -179,7 +179,7 @@ flowchart LR
 | **Gemini 4 Hydrogen** | 图片输入、原生 Google 搜索（`google_search`）、Notes 工具 | `low / medium / high / xhigh`（默认 `medium`） | Google Gemini Interactions API；推理滑杆星光粒子 |
 | **Gemini 4 Neon** | 图片输入、原生 Google 搜索（`google_search`）、Notes 工具 | `low / medium / high / xhigh`（默认 `medium`） | Google Gemini Interactions API；推理滑杆星光粒子 |
 
-- **图片生成**独立于聊天模型。聊天和工作区每次生图或改图时，由 Gemini Decision 1 在 GPT Image 2.6 Flare、GPT Image 2.6 Sunburst 和 Nano Banana 3 中选择一个。决策失败时使用 Flare，未配置 Gemini 密钥时沿用配置的 OpenAI 图片模型。
+- **图片生成**可以直接在聊天里发起。可以要求画图、修改上传的图片或上一张成图，也可以要求讲解时配图。当前聊天模型判断是否需要画图，手动生图模式跳过这一步。聊天和工作区每次生图或改图时，由 Gemini Decision 1 在 GPT Image 2.6 Flare、GPT Image 2.6 Sunburst 和 Nano Banana 3 中选择一个。决策失败时使用 Flare，未配置 Gemini 密钥时沿用配置的 OpenAI 图片模型。
 - **Notes 工具与提案系统**：四家模型均可用 `search_notes` / `list_pages` / `read_note` 读当前用户页面（Trash 除外），用 `list_chat_attachments` 查当前聊天附件，用 `propose_note_edit` / `propose_note_create` 提议修改或新建笔记（可将符合条件的聊天图片放进笔记），用 `propose_whiteboard_edit` / `propose_whiteboard_create` 提议修改或新建白板，用 `propose_slides_edit` / `propose_slides_create` 提议修改（含按稳定 `slide.id` 编辑、拆分/合并、重排与不改文字的全套换风格 `restyle_deck`）或新建幻灯片（卡片均看改前 / 改后缩略图与摘要）。提案存 `NoteProposal` 表，默认显示待确认卡片、点 Apply / Create note / Create whiteboard / Create slides 后生效且仅生效一次；笔记、白板和幻灯片的 AI 面板开启“自动应用”时，对所在未锁定页面的修改与新建页面会立即保存（对其他页面仍需确认）。已应用提案可一键撤销（编辑回滚，新建移入 Trash），提案卡片与 AI 写过的页面支持举报。详见 [chat-flow.md](docs/architecture/chat-flow.md#ai-操控底座框架--各类型适配器158)。
 - **长上下文与原生自动压缩**：
   - Claude 默认 `max_tokens: 128000`（含思考与回答）、1,000,000 token 上下文；使用 `compact-2026-01-12` Beta 与 `compact_20260112`（官方默认 150,000 输入 token 触发）。GPT-6 Luna 请求 `context_management: [{type: "compaction"}]`（沿用官方默认触发值）。触发摘要会产生额外用量。

@@ -1104,6 +1104,11 @@ export default function Home() {
           return appendLiveReply(base, chunk, activityEvents, receivedAt - startedAt);
         });
       });
+      const image = done?.generatedImage;
+      if (image && done?.sessionId === resolvedSessionId && done.active && !streamFailed) {
+        updateCachedMessages(sessionKey, (current) => current.map((message) =>
+          message.id === assistantMessageId ? { ...message, generatedImages: [image] } : message));
+      }
       return { sessionId: resolvedSessionId, streamFailed, done };
     } finally {
       commitLiveReply(sessionKey, assistantMessageId);
@@ -1129,7 +1134,7 @@ export default function Home() {
   // それを「新しく保存された回答」と取り違えないように渡す。
   async function finishStoppedStream(sessionKey: string, assistantMessageId: string, knownBefore: Message[] = [], handoffIds?: readonly string[]) {
     const partial = (sessionMessagesRef.current[sessionKey] ?? []).find((message) => message.id === assistantMessageId);
-    const hasAnswer = !!partial && (partial.content.trim().length > 0
+    const hasAnswer = !!partial && (partial.content.trim().length > 0 || !!partial.generatedImages?.length
       || !!partial.activity?.some((step) => step.kind === "proposal" || step.kind === "create_proposal"));
     if (!hasAnswer) updateCachedMessages(sessionKey, (current) => current.filter((message) => message.id !== assistantMessageId));
     // 会話 ID が届く前に切った最初の送信でも、サーバーが受け付けていれば一覧に出す。

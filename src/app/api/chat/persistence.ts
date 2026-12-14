@@ -1,3 +1,4 @@
+import type { ChatImageAttachment } from "./image-tool";
 import { randomBytes } from "node:crypto";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -358,6 +359,7 @@ export async function saveAssistant({
   reasoning,
   proposalIds,
   providerContext,
+  image,
   strictProposals,
 }: {
   sessionId: string;
@@ -371,6 +373,7 @@ export async function saveAssistant({
   reasoning: ReasoningEffort;
   proposalIds: string[];
   providerContext?: string;
+  image?: ChatImageAttachment;
   strictProposals?: boolean;
 }) {
   const write = () => prisma.$transaction(async (tx) => {
@@ -391,6 +394,7 @@ export async function saveAssistant({
         sessionId,
         role: "ASSISTANT",
         content,
+        ...(image ? { attachments: { create: image } } : {}),
         ...(providerContext ? { providerContext } : {}),
         activity: serializeActivity(activitySteps),
         thinkingMs,

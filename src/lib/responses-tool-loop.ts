@@ -189,6 +189,10 @@ export async function createResponsesToolStream({
           if (finalRequest || round >= MAX_TOOL_ROUNDS - 1) throw new Error(STEP_LIMIT_MESSAGE);
           const ran = await runToolCalls(calls, runTool, send, { signal: abort.signal, outcomes: stats?.tools });
           if (abort.signal.aborted) return closeQuietly(controller);
+          if (ran.some(run => run.finishAnswer)) {
+            send({ type: "response.completed" });
+            return closeQuietly(controller);
+          }
           // 期限はツールを実行したあとに見る（長いツールのあとに通常の要求を始めると、期限で切られるため）。
           const wrapUp = round >= MAX_TOOL_ROUNDS - 2 || isNearDeadline(deadlineAt);
           const runs = withBudgetNote(ran, { round, wrapUp });
