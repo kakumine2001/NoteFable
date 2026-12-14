@@ -4,7 +4,6 @@ import {
   ArrowDown, ArrowRight, ArrowUpRight, BookOpen, Check, Copy, FilePenLine, FileText, Folder, Globe, History,
   MessageSquareText, MoreHorizontal, NotebookPen, Paperclip, Presentation, Search, Shapes,
 } from "lucide-react";
-import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, type ReactNode } from "react";
 import { LanguageMenu } from "@/components/language-menu";
@@ -17,7 +16,7 @@ import { INTRO_HREF, landingPath } from "@/lib/i18n/routing";
 import { saveLocaleIfSignedIn } from "@/lib/account-locale-save";
 import { afterSheetHistory } from "@/lib/use-back-to-close";
 import { useT } from "@/components/i18n-provider";
-import quillBook from "./landing-quill.webp";
+import { LandingQuill } from "./landing-quill";
 
 // 回答が流れてくる様子を、単語ごとの遅延で表す。
 function stream(text: string, emphasis: string) {
@@ -327,7 +326,7 @@ export function ThreadLanding() {
             <p className="tl-lede">{t("Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.")}</p>
             <a className="tl-example" href="#tl-keep">{t("See a sample note")} <ArrowDown size={18} aria-hidden="true" /></a>
           </div>
-          <Image className="tl-illustration" src={quillBook} width={920} height={613} alt="" unoptimized preload />
+          <LandingQuill />
         </section>
 
         <section className="tl-journey-section tl-wrap" aria-labelledby="tl-journey-title">
