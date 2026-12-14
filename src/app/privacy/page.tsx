@@ -126,7 +126,7 @@ export default function PrivacyPage() {
             and provides analytics; <a href="https://neon.tech/privacy-policy">Neon</a> hosts the PostgreSQL database. The app and the database run in the United States (US East).
           </li>
           <li>
-            <strong>Google</strong>, for signing in if you choose to, and when you select a Google Gemini chat model (as described under AI model providers above).
+            <strong>Google</strong> handles optional Google sign-in, Gemini chats and image model selection. It also generates or edits images when a Google model is selected, as described above.
             To display website icons for web search sources, your device also requests icons from Google using the site’s domain name.
             This request does not include the article path, search query or chat text.
           </li>

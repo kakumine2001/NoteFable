@@ -75,7 +75,7 @@ Claude 使用独立的模型输入副本（`src/lib/claude-image.ts`、Sharp）�
 
 严格保留原图优先于文字排版。决策超时（2 秒）、请求失败或返回无效选项时使用 Flare。决策日志只记录模型、耗时、可用的置信度和回退原因。置信度未用真实请求校准，不硬设阈值。未配置 Gemini 密钥时，使用 `OPENAI_IMAGE_MODEL` 或默认 Sunburst。
 
-[Google 生图](https://ai.google.dev/gemini-api/docs/image-generation)使用 Interactions API，`store: false`，请求单张 1K PNG，按传入尺寸映射到 1:1、3:2 或 2:3，自动比例时不指定。参考图只在模型副本上按需等比压缩，合计最多 12 MiB，传输顺序不变。聊天与工作区保存前验证返回图片能解码。聊天通过流式 JSON 返回原图与附件 ID，客户端仍一次读取完整结果。
+[Google 生图](https://ai.google.dev/gemini-api/docs/image-generation)使用 Interactions API，`store: false`，请求单张不透明背景的 1K PNG（`background: "opaque"`），按传入尺寸映射到 1:1、3:2 或 2:3，自动比例时不指定。参考图只在模型副本上按需等比压缩，合计最多 12 MiB，传输顺序不变。参考图处理失败时，返回通用错误，不重试。Google 返回 429 时，余额耗尽、账单账号错误或额度上限为零不重试，临时限流仍可重试一次。聊天与工作区保存前验证返回图片能解码。聊天通过流式 JSON 返回原图与附件 ID，客户端仍一次读取完整结果。
 
 OpenAI 图片生成和编辑与 GPT-6 Luna 聊天共用服务端 `OPENAI_API_KEY`，默认接入点为 `https://api.openai.com/v1`（可通过 `OPENAI_BASE_URL` 覆盖）。单次 prompt 最多 4,000 字符（超出返回 413），可选 `size`（`1024x1024 | 1024x1536 | 1536x1024 | auto`，默认 `auto`）与 `quality`（`low | medium | high | auto`，默认 `auto`），固定 `background: "opaque"`、`output_format: "png"`、`n: 1`（避免模型在流程图 / 示意图等场景下擅自输出透明或半透明 PNG），上游临时失败自动重试一次（最多 2 次尝试；只重试网络失败、超时、408/409、限流的 429 和 5xx，安全拒绝、参数错误等其他 4xx 和余额不足的 429 不重试，工作区生图 `/api/pages/images` 同样）；当前上传参考图只接受 PNG / JPEG / WebP（其他格式返回 400）。模型访问权限取决于各供应商的项目设置。
 

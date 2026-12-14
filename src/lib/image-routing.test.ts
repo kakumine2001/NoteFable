@@ -115,7 +115,7 @@ describe("Nano Banana 3", () => {
     const body = JSON.parse(init.body);
     expect(body).toMatchObject({
       model: "gemini-nano-banana-3", store: false, input: [{ type: "text", text: "map" }],
-      response_format: { type: "image", mime_type: "image/png", image_size: "1K" },
+      response_format: { type: "image", mime_type: "image/png", background: "opaque", image_size: "1K" },
     });
     expect(body.response_format.aspect_ratio).toBe(ratio);
   });
@@ -127,11 +127,32 @@ describe("Nano Banana 3", () => {
     await createImageApiEdit("edit", "auto", "auto", [large, reference], { model: "nano_banana" });
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("https://gateway.invalid/proxy/v1beta/interactions");
-    const { input } = JSON.parse(init.body);
+    const { input, response_format } = JSON.parse(init.body);
+    expect(response_format.background).toBe("opaque");
     expect(input[1]).toMatchObject({ type: "image", mime_type: "image/webp" });
     expect(input[2]).toEqual({ type: "image", mime_type: "image/png", data: png });
     expect(large.buffer.byteLength).toBeGreaterThan(MAX_GEMINI_IMAGE_TOTAL_BYTES);
     expect(init.body.length).toBeLessThan(20_000_000);
+  });
+
+  it("stops locally on a malformed oversized edit reference without leaking decoder errors", async () => {
+    const broken = { ...reference, buffer: Buffer.alloc(MAX_GEMINI_IMAGE_TOTAL_BYTES + 1) };
+    const error = await createImageApiEdit("edit", "auto", "auto", [broken], { model: "nano_banana" }).catch(e => e);
+    expect(error).toMatchObject({ status: 422, message: "Failed to generate image." });
+    expect(isRetryableImageError(error)).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Quota exceeded for prepaid credits", false],
+    ["Request requires a billing account", false],
+    ["Quota exceeded for metric: image_generation, limit: 0", false],
+    ["You exceeded your current quota, please check your plan and billing details. Retry in 2s", true],
+  ] as const)("classifies Gemini 429 without exposing %s", async (message, retryable) => {
+    fetchMock.mockResolvedValueOnce(Response.json({ error: { code: 429, status: "RESOURCE_EXHAUSTED", message } }, { status: 429 }));
+    const error = await createImageApiGeneration("x", "auto", "auto", { model: "nano_banana" }).catch(e => e);
+    expect(error).toMatchObject({ status: 429, message: "Failed to generate image." });
+    expect(isRetryableImageError(error)).toBe(retryable);
   });
 
   it.each(["failed", "in_progress", "completed"])("never saves a user image echoed in %s output", async status => {

@@ -6,6 +6,7 @@ import { fitImageReference } from "@/lib/image-reference";
 import { postGeminiImageRequest } from "@/lib/image-routing";
 import { MAX_GEMINI_IMAGE_TOTAL_BYTES } from "@/lib/upload-limits";
 import { stringifyJsonForProxy } from "@/lib/proxy-json";
+import { upstreamHttpError } from "@/lib/upstream-fetch";
 import { buildUpstreamErrorMessage } from "@/lib/upstream-errors";
 
 // OpenAI Images API と Gemini Interactions API の共通の戻り値。
@@ -174,6 +175,7 @@ type GeminiImageResult = {
 async function createNanoBananaImage(
   prompt: string, size: GenerationSize, images: readonly ImageEditInput[], signal?: AbortSignal,
 ): Promise<ImageApiResponse> {
+  const failure = "Failed to generate image.";
   // Numbering in the chat prompt must still match the order of the original references.
   const input: Array<{ type: "text"; text: string } | { type: "image"; mime_type: string; data: string }> = [
     { type: "text", text: prompt },
@@ -182,7 +184,10 @@ async function createNanoBananaImage(
   for (const [index, image] of images.entries()) {
     signal?.throwIfAborted();
     const budget = Math.floor(remaining / (images.length - index));
-    const copy = await fitImageReference(image.buffer, image.mimeType, budget);
+    const copy = await fitImageReference(image.buffer, image.mimeType, budget).catch(() => {
+      // The same bytes cannot recover on retry. Keep decoder diagnostics private.
+      throw new ImageApiError(failure, 422);
+    });
     input.push({ type: "image", mime_type: copy.mimeType, data: copy.buffer.toString("base64") });
     remaining -= copy.buffer.byteLength;
   }
@@ -191,10 +196,13 @@ async function createNanoBananaImage(
     model: IMAGE_MODELS.nano_banana,
     input,
     store: false,
-    response_format: { type: "image", mime_type: "image/png", image_size: "1K", aspect_ratio: aspectRatio[size] },
+    response_format: { type: "image", mime_type: "image/png", background: "opaque", image_size: "1K", aspect_ratio: aspectRatio[size] },
   }, signal);
   // Never return a provider error body, input echo, thought image or partial result to the client.
-  const failure = "Failed to generate image.";
+  if (response.status === 429) {
+    const { category } = await upstreamHttpError("gemini", response);
+    throw new ImageApiError(failure, response.status, category === "config" ? "insufficient_quota" : undefined);
+  }
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);
     throw new ImageApiError(failure, response.status);
