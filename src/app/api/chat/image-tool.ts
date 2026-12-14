@@ -102,7 +102,7 @@ export async function stageChatImage(turn: PreparedChatTurn, request: Request, i
   if (!usage.ok) throw new Error(usage.message);
   try {
     const images = await references(turn, image.source, signal);
-    const { imageBuffer, imageModelId } = await generateChatImage(turn.message.slice(0, MAX_IMAGE_PROMPT_CHARS), { prompt: image.prompt, images }, "auto", "auto", signal);
+    const { imageBuffer, imageModelId } = await generateChatImage(turn.message, { prompt: image.prompt, images }, "auto", "auto", signal);
     signal.throwIfAborted();
     const mimeType = "image/png";
     const id = newRowId();

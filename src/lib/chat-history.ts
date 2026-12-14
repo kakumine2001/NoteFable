@@ -71,10 +71,17 @@ function verifiedFailure(message: HistoryMessage) {
 
 // Pin IDs before any tool calls. Never substitute an older reference if the
 // user switches branches, or reintroduce an upload that was refused in chat.
-export function imageReferenceSources(history: HistoryMessage[], failures: ReadonlyMap<string, FailureInfo>) {
+export function imageReferenceSources(
+  history: (HistoryMessage & { parentId?: string | null })[],
+  failures: ReadonlyMap<string, FailureInfo>,
+  promptId: string,
+) {
   let previous: string | undefined;
   let original: string | undefined;
-  for (let index = 0; index < history.length; index++) {
+  // Another device may append a child between saving this prompt and
+  // reading the active chain. Neither that child nor its descendants belong here.
+  const firstChild = history.findLastIndex(row => row.parentId === promptId);
+  for (let index = firstChild + 1; index < history.length; index++) {
     const row = history[index];
     if (row.role !== "USER" && row.role !== "ASSISTANT") continue;
     if (row.role === "ASSISTANT" && failures.has(row.id)) {

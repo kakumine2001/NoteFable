@@ -175,3 +175,11 @@ it("only accepts a saved, active image with an ID-bound same-origin attachment U
     expect(parseChatStreamDone({ ...sent, generatedImage: { ...generatedImage, dataUrl } })?.generatedImage).toBeUndefined();
   }
 });
+
+it("reloads version metadata after a quick follow-up interrupts image sync", () => {
+  const messages: Message[] = [
+    { id: "image", role: "ASSISTANT", content: "", isImageTurn: true, generatedImages: [{ id: "pic", dataUrl: "/api/attachments/pic/image", mimeType: "image/png" }] },
+    { id: "u", role: "USER", content: "Next" }, { id: "a", role: "ASSISTANT", content: "OK" },
+  ];
+  expect(reconcileTurnIds(messages, { userId: "u", assistantId: "a" }, { ...base, parentId: "image" })).toBeNull();
+});

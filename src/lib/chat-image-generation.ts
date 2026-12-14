@@ -1,4 +1,5 @@
 import { createImageApiEdit, createImageApiGeneration, findGeneratedImage, generatedImageType, isRetryableImageError, type GenerationQuality, type GenerationSize, type ImageEditInput } from "@/lib/image-generation";
+import { splitQuotedMessage } from "@/lib/chat-quote";
 import { resolveImageModel } from "@/lib/image-model";
 import { chooseImageModel } from "@/lib/image-routing";
 import { msg } from "@/lib/i18n/translate";
@@ -14,7 +15,7 @@ export async function generateChatImage(
   quality: GenerationQuality = "auto",
   signal?: AbortSignal,
 ) {
-  const model = await chooseImageModel(prompt, context.images.length, signal);
+  const model = await chooseImageModel(splitQuotedMessage(prompt).body.slice(0, MAX_IMAGE_PROMPT_CHARS), context.images.length, signal);
   const options = { model, signal };
   let encoded: string | undefined;
   for (let attempt = 1; attempt <= 2; attempt++) {

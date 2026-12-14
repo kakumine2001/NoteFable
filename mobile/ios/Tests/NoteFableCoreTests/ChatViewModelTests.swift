@@ -123,6 +123,7 @@ final class ChatViewModelTests: XCTestCase {
             image.dataUrl = backend.absoluteUrl(image.dataUrl)
             XCTAssertEqual(backend.messageCalls, ["s1"])
             XCTAssertEqual(vm.state.messages.last?.images, [image])
+            XCTAssertEqual(vm.state.messages.last?.id, "a")
             XCTAssertEqual(vm.state.messages.last?.content, text)
             XCTAssertEqual(vm.state.messages.last?.streaming, false)
         }

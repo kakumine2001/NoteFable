@@ -517,8 +517,10 @@ export async function prepareChatTurn(
 
   // 履歴の手入れに使う、回答の失敗の記録と、回答が出した提案。どちらも読めなければ手入れなしで続ける。
   const assistantIds = history.filter((item) => item.role === "ASSISTANT").map((item) => item.id);
+  let failureHistoryAvailable = true;
   const [failures, proposalFacts] = await Promise.all([
     loadFailures(session.id, assistantIds).catch((error: unknown) => {
+      failureHistoryAvailable = false;
       logHarness("chat.history_failures_unavailable", safeErrorFields(error), "error");
       return new Map<string, FailureInfo>();
     }),
@@ -533,7 +535,7 @@ export async function prepareChatTurn(
     proposals: factsByMessage(proposalFacts),
   };
   // Resolve against the full branch, even when the provider compacted older images.
-  const imageSources = imageReferenceSources(history, failures);
+  const imageSources = failureHistoryAvailable ? imageReferenceSources(history, failures, userMessage.id) : {};
   const historyRows = restored.history.map((item) => ({ ...item, failure: failures.get(item.id) ?? null }));
   // 直前の回答が途中で切れた・提案を出したことを、今回の発言の先頭で伝える（履歴として送り直すときも同じ文になる）。
   const previousReply = currentTurnNote(historyRows, hygiene);

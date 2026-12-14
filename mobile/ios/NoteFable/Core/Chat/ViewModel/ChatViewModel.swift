@@ -1719,10 +1719,26 @@ final class ChatViewModel {
     /// 不再重读消息和会话列表（网页 applyTurnDone）。做不到时返回 false，由 `reconcile` 在后台重读。
     private func applyDone(_ key: String, _ outcome: TurnOutcome) -> Bool {
         guard let done = outcome.done, let turn = outcome.turn else { return false }
+        // Keep reporting available even if the history request fails. The image
+        // was already matched to this session and validated by the stream parser.
+        if done.active, done.sessionId == key, done.generatedImage != nil,
+           let list = cache[key], list.contains(where: { $0.id == turn.assistantId && !$0.images.isEmpty }) {
+            setCached(key, list.map { row in
+                var saved = row
+                if row.id == turn.assistantId { saved.id = done.assistantMessageId }
+                if row.id == turn.userId { saved.id = done.userMessageId }
+                return saved
+            })
+            if list.contains(where: { $0.id == turn.userId }) { onMessageIdChanged(key, turn.userId, done.userMessageId) }
+            onMessageIdChanged(key, turn.assistantId, done.assistantMessageId)
+            return false
+        }
         guard done.reconcilesLocally, turn.files.isEmpty, turn.before == nil, done.sessionId == key,
               let list = cache[key], let userIndex = list.firstIndex(where: { $0.id == turn.userId }),
               list.contains(where: { $0.id == turn.assistantId }) else { return false }
         // 提问前面那条要和服务端的父节点一致：前一回合的对账被取消（还是本机 ID）、别的设备加了消息时就重读。
+        if userIndex > 0, !list[userIndex - 1].images.isEmpty,
+           serverMessages[key]?.last?.id != list[userIndex - 1].id { return false }
         let before = userIndex > 0 ? list[userIndex - 1].id : ChatStreamDone.rootParentId
         guard let parentId = done.parentId, parentId == before else { return false }
         reconcileJobs.removeValue(forKey: key)?.cancel()

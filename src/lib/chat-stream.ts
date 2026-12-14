@@ -174,6 +174,12 @@ export async function readChatEventStream(
       const events = buffer.split(/\r?\n\r?\n/);
       buffer = events.pop() ?? "";
       if (events.length) consumeEvents(events);
+      // The server emits done only after commit. A reset after that frame
+      // must not turn a delivered answer into a failed send.
+      if (done) {
+        void reader.cancel().catch(() => {});
+        break;
+      }
     }
   } finally {
     // 正常終了でも、中止・通信の失敗でも、届いていた分は残さず流してから返す（呼び出し側は直後に片付けをする）。

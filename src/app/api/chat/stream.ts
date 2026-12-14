@@ -525,7 +525,7 @@ export function streamChatAnswer(
           // 取り直した行（同じ ID で保存済みだった）では木を見ていないので、読み直してもらう。
           versions: saved.versions ?? true,
           attachments: hasAttachments || !!stagedImage,
-          ...(stagedImage && saved.active !== false ? { generatedImage: {
+          ...(stagedImage && saved.active === true ? { generatedImage: {
             id: stagedImage.attachment.id,
             dataUrl: `/api/attachments/${stagedImage.attachment.id}/image`,
             mimeType: stagedImage.attachment.mimeType,

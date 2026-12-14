@@ -1106,8 +1106,14 @@ export default function Home() {
       });
       const image = done?.generatedImage;
       if (image && done?.sessionId === resolvedSessionId && done.active && !streamFailed) {
+        // Commit streamed text before replacing its temporary key. Reporting
+        // the image needs the saved ID even when the background refresh fails.
+        commitLiveReply(sessionKey, assistantMessageId);
         updateCachedMessages(sessionKey, (current) => current.map((message) =>
-          message.id === assistantMessageId ? { ...message, generatedImages: [image] } : message));
+          message.id === assistantMessageId ? {
+            ...message, id: done.assistantMessageId, renderKey: message.renderKey ?? message.id,
+            generatedImages: [image], isImageTurn: true, thinkingMs: done.thinkingMs ?? message.thinkingMs,
+          } : message));
       }
       return { sessionId: resolvedSessionId, streamFailed, done };
     } finally {

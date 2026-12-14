@@ -257,6 +257,7 @@ class ChatViewModelTest {
             done.copy(active = false), done.copy(sessionId = "s2"),
             done.copy(generatedImage = image.copy(dataUrl = "https://example.org/pic")),
             done.copy(generatedImage = image.copy(id = "other")),
+            done.copy(generatedImage = image.copy(mimeType = "text/html")),
         )) {
             val backend = FakeBackend()
             backend.sessionsHandler = { listOf(SessionSummary("s1", "chat")) }

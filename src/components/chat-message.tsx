@@ -260,7 +260,7 @@ export const ChatMessage = memo(function ChatMessage({
     !awaitingMarkdown &&
     !message.failed &&
     !message.isGeneratingImage &&
-    (message.content.trim().length > 0 || !!message.attachments?.length);
+    (message.content.trim().length > 0 || hasGeneratedImages || !!message.attachments?.length);
   // 待機中は経過秒数、完了後は本文が届くまでにかかった秒数を出す（生成し終えて描き手だけを待っている間も、数え続けない）。
   const activitySeconds = shouldShowThinking && isStreaming
     ? thinkingSeconds
@@ -450,10 +450,11 @@ export const ChatMessage = memo(function ChatMessage({
           <div className="answer-actions answer-actions-placeholder" aria-hidden="true" />
         )}
         {/* 操作行の出ない回答（本文の無い回答）にも、別の版があれば切り替えだけは出す。 */}
-        {message.role === "ASSISTANT" && !shouldShowAnswerActions && !isGenerating && !awaitingMarkdown && message.versions && actions && (
+        {message.role === "ASSISTANT" && !shouldShowAnswerActions && !shouldShowReportOnly && !isGenerating && !awaitingMarkdown && message.versions && actions && (
           <div className="answer-actions"><VersionNav versions={message.versions} onShow={actions.showVersion} /></div>
         )}
-        {shouldShowReportOnly && <ReportAnswerButton messageId={message.id} sources={sources} />}
+        {shouldShowReportOnly && <ReportAnswerButton messageId={message.id} sources={sources}
+          navigation={message.versions && actions && <VersionNav versions={message.versions} onShow={actions.showVersion} />} />}
         {assistantFiles.length > 0 && (
           // アシスタント側の通常添付は統一ファイルカードとして表示する。
           <div className="mt-3 flex flex-wrap gap-2">

@@ -108,6 +108,8 @@ export function reconcileTurnIds(
 ): Message[] | null {
   const userIndex = messages.findIndex((message) => message.id === local.userId);
   if (userIndex < 0 || !messages.some((message) => message.id === local.assistantId)) return null;
+  // A just-delivered image may still lack version and attachment metadata.
+  if (userIndex > 0 && messages[userIndex - 1].isImageTurn && messages[userIndex - 1].generatedImages?.length) return null;
   const before = userIndex > 0 ? messages[userIndex - 1].id : ROOT_PARENT;
   if (!done.parentId || before !== done.parentId) return null;
   const saved = {

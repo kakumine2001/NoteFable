@@ -1920,6 +1920,10 @@ class ChatViewModel(
         val userIndex = list.indexOfFirst { it.id == turn.userId }
         if (userIndex < 0 || list.none { it.id == turn.assistantId }) return false
         // 提问前面那条要和服务端的父节点一致：前一回合的对账被取消（还是本机 ID）、别的设备加了消息时就重读。
+        // A quick follow-up cancels the first history refresh. Fetch again
+        // until we have authoritative versions and attachments for the image.
+        if (userIndex > 0 && list[userIndex - 1].images.isNotEmpty() &&
+            serverMessages[key]?.lastOrNull()?.id != list[userIndex - 1].id) return false
         val before = if (userIndex > 0) list[userIndex - 1].id else ROOT_PARENT_ID
         if (done.parentId == null || before != done.parentId) return false
         reconcileJobs.remove(key)?.cancel()
@@ -2079,7 +2083,7 @@ class ChatViewModel(
                                 done = info
                                 // 在清理无正文的临时消息之前交付成图。只接受同一会话、当前分支的私有附件地址。
                                 val image = info.generatedImage
-                                if (info.active && info.sessionId == run.key && image != null &&
+                                if (info.active && info.sessionId == run.key && image != null && image.mimeType == "image/png" &&
                                     image.id.matches(Regex("[a-zA-Z0-9_-]+")) &&
                                     image.dataUrl == "/api/attachments/${image.id}/image"
                                 ) {

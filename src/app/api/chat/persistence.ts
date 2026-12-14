@@ -420,7 +420,7 @@ export async function saveAssistant({
       saved = await write();
     } catch (retryError) {
       // 1 回目が保存できていた（同じ ID の行がある）なら、それを使う。
-      const existing = await prisma.message.findFirst({ where: { id: answerId, sessionId }, select: { id: true } }).catch(() => null);
+      const existing = await prisma.message.findFirst({ where: { id: answerId, sessionId }, select: { id: true, active: true } }).catch(() => null);
       if (!existing) throw retryError;
       saved = existing;
     }

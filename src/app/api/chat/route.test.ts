@@ -3013,7 +3013,7 @@ describe("chat-generated images", () => {
     const form = new FormData();
     form.set("sessionId", "session");
     form.set("model", model);
-    form.set("message", "画一只猫");
+    form.set("message", "> Quoted context\n\n画一只猫");
     if (noteId) form.set("noteId", noteId);
     const res = await POST(new Request("http://localhost/api/chat", { method: "POST", body: form, signal }));
     return res.text();
@@ -3129,6 +3129,17 @@ describe("chat-generated images", () => {
     mocks.fetch.mockResolvedValueOnce(intent("gpt", { ...call, source: "previous" }));
     await post();
     expect(mocks.findMessage).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id, active: true }) }));
+  });
+
+  it("does not forward historical uploads without verified refusal information", async () => {
+    mocks.findMessages.mockResolvedValueOnce([
+      { id: "prior", role: "ASSISTANT", content: "", attachments: [] },
+      { id: "other", role: "USER", content: "first", attachments: [{ imageStoragePath: "upload.png", mimeType: "image/png" }] },
+    ] as never[]).mockRejectedValueOnce(new Error("unavailable"));
+    mocks.fetch.mockResolvedValueOnce(intent("gpt", { ...call, source: "original" }));
+    expect(await post()).toContain("Failed to generate image.");
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+    expect(mocks.readImage).not.toHaveBeenCalled();
   });
 
   it("does not substitute another reference if the selected branch changes", async () => {
