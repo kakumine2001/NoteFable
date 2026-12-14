@@ -75,7 +75,8 @@ html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
 }
 .note-ai-panel.is-sheet {
   position: relative; inset-inline-end: auto; bottom: auto; width: 100%; height: min(34rem, 85dvh); border: 0; border-radius: 1.1rem 1.1rem 0 0;
-  padding-bottom: env(safe-area-inset-bottom); animation: model-sheet-up 200ms ease-out both;
+  /* forwards/both にすると transform の終了フレームが残り続け、中の position: fixed な「＋」メニューがスクロールに引きずられる。 */
+  padding-bottom: env(safe-area-inset-bottom); animation: model-sheet-up 200ms ease-out backwards;
 }
 /* 読み込み中の枠（page-assistant.tsx）から本体へ差し替えたときは、パネル・シート・背景の出てくる動きを繰り返さない。 */
 .note-ai-panel.is-revealed,
@@ -383,9 +384,38 @@ html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
   .note-ai-panel.is-sheet .note-ai-tools .model-sheet-trigger { padding-block: 0.3rem; }
   .note-ai-panel.is-sheet .note-ai-auto { padding-block: 0.25rem; }
 }
-/* シートの「＋」メニューは、文字を大きくしても画面の左右からはみ出さない幅にする（「＋」は入力欄の枠の内側から開くので、その分を両側に空ける）。
-   普通の文字の大きさでは今までと同じ 17rem。 */
-.note-ai-panel.is-sheet .attach-menu { width: min(17rem, calc(100vw - 2.5rem)); }
+/* シートの「＋」メニューはパネルの見える範囲内に収め、入りきらないときはメニュー自身を縦にスクロールできるようにする。
+   文字を大きくしても左右の余白を 8px で止めて長い訳語（ロシア語・ドイツ語など）の折り返し幅を広く取り、右端からはみ出さないようにする。 */
+.note-ai-panel.is-sheet .attach-menu {
+  position: fixed;
+  bottom: auto;
+  inset-inline-start: auto;
+  width: min(17rem, calc(100vw - 16px));
+  margin-bottom: 0;
+  padding: min(0.4rem, 8px);
+  scroll-padding-block: min(0.4rem, 8px);
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+.note-ai-panel.is-sheet .attach-menu .attach-row {
+  min-width: 0;
+  gap: min(0.65rem, 12px);
+  padding: min(0.4rem, 8px) min(0.6rem, 12px);
+}
+.note-ai-panel.is-sheet .attach-menu .attach-row > span {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.note-ai-panel.is-sheet .attach-menu .attach-row strong,
+.note-ai-panel.is-sheet .attach-menu .attach-row small {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
 /* 承認・破棄ボタンが入りきらないときは縮めて文字を途中で折らず、次の行へ送る（長い訳語や大きな文字）。 */
 .note-ai-panel .page-edit-actions { flex-wrap: wrap; }
 /* 会話の本文から受け継ぐ overflow-wrap: anywhere のままだと、幅の計算の端数でボタンの語の最後の 1 文字だけが次の行へ落ちる
