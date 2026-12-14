@@ -101,6 +101,7 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.roundToIntRect
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -1334,8 +1335,7 @@ fun pageKindLabel(kind: PageKind): Int = when (kind) {
 
 // ---------------------------------------------------------------------------------------------
 // 工作区首页（网页 NotesHome，手机）：左右 20、下 96；顶部切换（上距 4）；
-// Studio 头部（"Workspace" 30/750 + 胶囊操作键 New project / Import Markdown）→ Studio Quick-Create Deck 卡片 →
-// 类型筛选栏（All | Notes | Whiteboards | Slides）→ Studio Quick-Create Deck → 最近编辑 → 圆角卡片分组列表（带语义色图标块、Favorites 类型标签）。
+// 工作区标题与操作 → 类型筛选栏 → AI 输入卡 → 最近编辑 → 分组列表。
 
 @Composable
 fun NotesHome(
@@ -1380,6 +1380,40 @@ fun NotesHome(
             WorkspaceLoadPhase.Error -> Unit
             WorkspaceLoadPhase.Empty -> if (state.error == null && !projectsFailed) NotesEmpty(state.kinds, busy, onCreate, onImport, onGenerate, onImportPptx)
             WorkspaceLoadPhase.Ready -> NotesHomeList(state, projects, projectsLoaded, busy, rowDrag, onOpen, onCreate, onMove, onOpenProject, onNewProject, onToggleExpanded, onImport, onGenerate, onImportPptx)
+        }
+    }
+}
+
+/** 标题与按钮无法并排时将操作组移至下一行末端。列表行只需给页名保留四个字宽，日期或类型移到下方时与页名对齐。 */
+@Composable
+private fun WorkspaceTitleRow(
+    modifier: Modifier,
+    heading: Boolean = false,
+    title: @Composable () -> Unit,
+    trailing: @Composable () -> Unit,
+) {
+    Layout(
+        modifier = modifier,
+        content = {
+            title()
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { trailing() }
+        },
+    ) { (name, detail), constraints ->
+        val width = constraints.maxWidth
+        val end = detail.measure(constraints.copy(minWidth = 0))
+        val gap = if (heading) 8.dp else 10.dp
+        val remaining = if (end.width == 0) width else width - end.width - gap.roundToPx()
+        val required = if (heading) name.maxIntrinsicWidth(Constraints.Infinity) else 4 * HomePageTitleSize.roundToPx()
+        val stacked = end.width > 0 && remaining < required
+        val label = name.measure(Constraints.fixedWidth(if (stacked) width else remaining))
+        val verticalGap = if (heading) gap.roundToPx() else 0
+        val height = if (stacked) label.height + verticalGap + end.height else maxOf(label.height, end.height)
+        layout(width, height) {
+            label.placeRelative(0, if (stacked) 0 else (height - label.height) / 2)
+            end.placeRelative(
+                if (stacked && !heading) 0 else width - end.width,
+                if (stacked) height - end.height else (height - end.height) / 2,
+            )
         }
     }
 }
@@ -1459,24 +1493,24 @@ private fun NotesHomeList(
     var moreAnchor by remember { mutableStateOf<IntRect?>(null) }
     var moreMenuOpen by remember { mutableStateOf(false) }
 
-    // 标题行：大标题「工作区」（保留拖出项目投放区）+ 行尾两个 40 圆形图标按钮「＋」「…」。
-    Row(
-        Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    val title = stringResource(R.string.workspace)
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    WorkspaceTitleRow(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        heading = true,
+        title = {
+            Text(
+                title,
+                modifier = Modifier.zone(""),
+                color = Sm.Ink,
+                fontSize = 28.sp,
+                lineHeight = 34.sp,
+                fontWeight = FontWeight(750),
+                letterSpacing = if (usesZeroLetterSpacing(title, rtl)) 0.sp else (-0.03).em,
+                style = LocalTextStyle.current.copy(lineBreak = headingLineBreakFor(title)),
+            )
+        },
     ) {
-        DisplayHeading(
-            text = stringResource(R.string.workspace),
-            maxFontSize = 28.sp,
-            minFontSize = 21.sp,
-            lineHeightRatio = 34f / 28f,
-            letterSpacingRatio = -1.1f / 28f,
-            fontWeight = FontWeight(750),
-            color = Sm.Ink,
-            modifier = Modifier.weight(1f).zone(""),
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
-        )
         val plusLabel = stringResource(if (plusOpensMenu) R.string.ws_new_page else newPageLabel(quickCreateKind))
         val newKindEntries = kinds.map { kind -> kind to stringResource(newPageLabel(kind)) }
         Box(
@@ -1739,28 +1773,29 @@ private fun RecentNotesCarousel(
                 key(page.id) {
                     val shape = RoundedCornerShape(14.dp)
                     val iconShape = RoundedCornerShape(9.dp)
+                    val badgeShape = RoundedCornerShape(10.dp)
                     val title = page.title.ifEmpty { stringResource(R.string.sb_untitled) }
                     Column(
-                        Modifier.width(168.dp).height(132.dp)
+                        Modifier.width(168.dp).heightIn(min = 132.dp)
                             .shadow(1.dp, shape, ambientColor = Color(0x0A0F172A), spotColor = Color(0x0A0F172A))
                             .clip(shape).background(Sm.Surface).border(1.dp, Sm.Border, shape)
                             .clickable(enabled = !busy, role = Role.Button) { onOpen(page.id) }
                             .alpha(if (busy) 0.55f else 1f),
                     ) {
-                        Box(Modifier.fillMaxWidth().height(44.dp)) {
-                            NoteCoverBanner(page.cover, page.coverPosition, page.kind, Modifier.fillMaxSize())
+                        Box(Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
+                            NoteCoverBanner(page.cover, page.coverPosition, page.kind, Modifier.matchParentSize())
                             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(1.dp).background(Sm.Border))
                             if (multiKind) {
                                 Box(
-                                    Modifier.align(Alignment.TopEnd).padding(6.dp)
-                                        .clip(CircleShape).background(Sm.Surface.copy(alpha = 0.88f)).border(1.dp, Sm.Border, CircleShape)
-                                        .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                                    Modifier.align(Alignment.TopEnd).padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 16.dp)
+                                        .clip(badgeShape).background(Sm.Surface.copy(alpha = 0.88f)).border(1.dp, Sm.Border, badgeShape)
+                                        .padding(horizontal = 4.dp, vertical = 1.5.dp),
                                 ) {
                                     Text(stringResource(pageKindLabel(page.kind)), color = pageKindTextColor(page.kind), fontSize = 10.5.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
-                        Column(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, bottom = 10.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp)) {
                             Box(
                                 Modifier.offset(y = (-14).dp).size(30.dp)
                                     .shadow(2.dp, iconShape, ambientColor = Color(0x120F172A), spotColor = Color(0x120F172A))
@@ -1772,11 +1807,10 @@ private fun RecentNotesCarousel(
                             Text(
                                 title,
                                 color = Sm.Ink, fontSize = 13.5.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.offset(y = (-8).dp),
                             )
-                            Spacer(Modifier.weight(1f))
-                            Text(shortDate(page.updatedAt), color = Faint, fontSize = 11.5.sp, lineHeight = 14.sp)
+                            Text(shortDate(page.updatedAt), modifier = Modifier.fillMaxWidth(), color = Faint, fontSize = 11.5.sp, lineHeight = 14.sp)
                         }
                     }
                 }
@@ -2206,13 +2240,27 @@ private fun HomeEmptyCard(text: String) {
     }
 }
 
+private val HomePageTitleSize = 15.5.sp
+
+@Composable
+private fun HomePageLabel(title: String, modifier: Modifier, detail: @Composable () -> Unit) {
+    WorkspaceTitleRow(
+        modifier = modifier,
+        title = {
+            Text(title, color = Sm.Text, fontSize = HomePageTitleSize, lineHeight = 22.sp,
+                fontWeight = FontWeight(530), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        trailing = detail,
+    )
+}
+
 @Composable
 private fun HomeKindBadge(kind: PageKind) {
     Box(
-        Modifier.clip(CircleShape).background(pageKindSoft(kind)).padding(horizontal = 7.dp, vertical = 2.dp),
+        Modifier.clip(RoundedCornerShape(10.dp)).background(pageKindSoft(kind)).padding(horizontal = 7.dp, vertical = 2.dp),
         Alignment.Center,
     ) {
-        Text(stringResource(pageKindLabel(kind)), color = pageKindTextColor(kind), fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight(550), maxLines = 1)
+        Text(stringResource(pageKindLabel(kind)), color = pageKindTextColor(kind), fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight(550))
     }
 }
 
@@ -2282,9 +2330,9 @@ private fun FavoriteHomeItem(page: NotePageSummary, busy: Boolean, multiKind: Bo
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         HomeIconTile(page.icon, page.kind)
-        Text(page.title, modifier = Modifier.weight(1f), color = Sm.Text, fontSize = 15.5.sp, lineHeight = 22.sp,
-            fontWeight = FontWeight(530), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (multiKind) HomeKindBadge(page.kind)
+        HomePageLabel(page.title, Modifier.weight(1f)) {
+            if (multiKind) HomeKindBadge(page.kind)
+        }
     }
 }
 
@@ -2322,9 +2370,9 @@ private fun HomeItem(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             HomeIconTile(page.icon, page.kind)
-            Text(page.title, modifier = Modifier.weight(1f), color = Sm.Text, fontSize = 15.5.sp, lineHeight = 22.sp,
-                fontWeight = FontWeight(530), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(shortDate(page.updatedAt), color = Faint, fontSize = 12.5.sp, lineHeight = 18.sp)
+            HomePageLabel(page.title, Modifier.weight(1f)) {
+                Text(shortDate(page.updatedAt), color = Faint, fontSize = 12.5.sp, lineHeight = 18.sp)
+            }
         }
         Box(
             Modifier.padding(end = 4.dp).size(36.dp, 40.dp).clip(RoundedCornerShape(7.dp)).clickable(enabled = !busy) { onMove(page) }

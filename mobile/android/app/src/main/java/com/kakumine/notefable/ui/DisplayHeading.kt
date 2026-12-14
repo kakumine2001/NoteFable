@@ -145,7 +145,7 @@ internal fun headingLineBreakFor(text: String): LineBreak =
     }
 
 /**
- * 大标题（空聊天、工作区首页、工作区空状态）：
+ * 大标题（空聊天、工作区空状态）：
  * - 复杂文字与 RTL 自动归零字距，避免连写断裂与 StaticLayout 误换行；
  * - 窄屏（如 320dp）下单个长词或无空格短语（如日文「新しいチャット」「ワークスペース」）
  *   只差几 dp 导致末字孤立换行时，在 `[minFontSize, maxFontSize]`（sp）内温和微调字号；
