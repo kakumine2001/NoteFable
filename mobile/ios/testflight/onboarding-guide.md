@@ -1,1 +1,1 @@
-Check that the three-step Quick guide appears on first launch with no chats or pages. Swipe through the steps, skip the guide, or drag it down to dismiss. Reopen it from Settings > Help > Quick guide and check that it starts at the first step.
+Check that the three-step Quick guide appears on first launch with no chats or pages. Swipe through the steps, skip the guide, or drag it down to dismiss. Reopen it from Settings / Help / Quick guide and check that it starts at the first step.

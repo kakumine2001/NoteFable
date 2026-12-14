@@ -85,8 +85,9 @@ export default function OnboardingDialog({ onClose }: { onClose: () => void }) {
 
   useBackToClose(true, onClose);
   useEffect(() => {
-    ref.current?.showModal();
-    ref.current?.focus();
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    dialog?.focus();
   }, []);
 
   useEffect(() => {
