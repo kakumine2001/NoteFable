@@ -1482,7 +1482,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
             }}
             placeholder={t(kindText.placeholder)} aria-label={t("Instruction for the AI")} className="note-ai-input" />
           <div className="note-ai-tools">
-            <AttachMenu className="relative" backToClose={phone} disabled={busy} onFilesChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }}
+            <AttachMenu className="relative" backToClose={phone} constrainToPanel={phone} disabled={busy} onFilesChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }}
               onAttachPages={() => setPageDialogOpen(true)}
               onGenerateImage={onGenerateImage ? () => {
                 // スマホでは「＋」ごとパネルが消えるので、画像ダイアログの戻り先を AI ボタンにする。

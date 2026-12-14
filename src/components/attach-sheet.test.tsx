@@ -19,7 +19,7 @@ vi.mock("@/lib/use-swipe-dismiss", () => ({
   useSwipeDismiss: () => ({ attach: vi.fn(), bind: {} }),
 }));
 
-import { AttachMenu, AttachSheet } from "./attach-sheet";
+import { AttachMenu, AttachSheet, computeAttachMenuPlacement } from "./attach-sheet";
 
 type ElementLike = { type?: unknown; props?: Record<string, unknown> };
 
@@ -141,5 +141,121 @@ describe("AttachMenu and AttachSheet Create page item", () => {
     const busy = AttachMenu({ disabled: false, onFilesChange: vi.fn(), onGenerateSlides, createPageDisabled: true });
     expect(findButton(busy, "Generate slides")?.props?.disabled).toBe(true);
     expect(findButton(AttachMenu({ disabled: false, onFilesChange: vi.fn() }), "Generate slides")).toBeNull();
+  });
+});
+
+describe("computeAttachMenuPlacement", () => {
+  it("anchors above + when the menu fits inside the panel above the trigger (en 390x844 @ 200%)", () => {
+    const p = computeAttachMenuPlacement({
+      triggerRect: { top: 737, bottom: 821, left: 20, right: 100 },
+      panelRect: { top: 127, bottom: 844, left: 0, right: 390 },
+      viewport: { top: 0, bottom: 844, left: 0, right: 390 },
+      windowHeight: 844,
+      naturalHeight: 445,
+      preferredWidth: 544,
+      isRtl: false,
+    });
+    expect(p).toEqual({
+      left: 8,
+      width: 374,
+      bottom: 844 - (737 - 8),
+      maxHeight: (737 - 8) - (127 + 8),
+      transformOrigin: "bottom left",
+    });
+  });
+
+  it("caps height inside the panel above + so tall German menus scroll instead of clipping at the top (320x568 @ 200%)", () => {
+    const p = computeAttachMenuPlacement({
+      triggerRect: { top: 462, bottom: 545, left: 16, right: 96 },
+      panelRect: { top: 34, bottom: 568, left: 0, right: 320 },
+      viewport: { top: 0, bottom: 568, left: 0, right: 320 },
+      windowHeight: 568,
+      naturalHeight: 631,
+      preferredWidth: 544,
+      isRtl: false,
+    });
+    expect(p).not.toBeNull();
+    expect(p!.left).toBe(8);
+    expect(p!.width).toBe(304);
+    expect(p!.bottom).toBe(568 - 454);
+    expect(p!.maxHeight).toBe(454 - 42);
+    // Top of the constrained menu stays strictly at panelTop + pad (42 >= 34).
+    expect(568 - p!.bottom! - p!.maxHeight).toBe(42);
+  });
+
+  it("keeps menu inside a very short 320x380 panel and updates safely when the panel scrolls to top", () => {
+    const atBottom = computeAttachMenuPlacement({
+      triggerRect: { top: 273, bottom: 356, left: 16, right: 96 },
+      panelRect: { top: 23, bottom: 380, left: 0, right: 320 },
+      viewport: { top: 0, bottom: 380, left: 0, right: 320 },
+      windowHeight: 380,
+      naturalHeight: 631,
+      preferredWidth: 544,
+      isRtl: false,
+    });
+    expect(atBottom).not.toBeNull();
+    expect(atBottom!.maxHeight).toBe(265 - 31);
+    expect(380 - atBottom!.bottom! - atBottom!.maxHeight).toBe(31);
+
+    const scrolledToTop = computeAttachMenuPlacement({
+      triggerRect: { top: 520, bottom: 600, left: 16, right: 96 },
+      panelRect: { top: 23, bottom: 380, left: 0, right: 320 },
+      viewport: { top: 0, bottom: 380, left: 0, right: 320 },
+      windowHeight: 380,
+      naturalHeight: 631,
+      preferredWidth: 544,
+      isRtl: false,
+    });
+    expect(scrolledToTop).not.toBeNull();
+    expect(scrolledToTop!.bottom).toBe(8);
+    expect(scrolledToTop!.maxHeight).toBe(372 - 31);
+  });
+
+  it("aligns to the trigger's right edge in RTL and clamps inside panel bounds (ar 390x440 @ 200%)", () => {
+    const p = computeAttachMenuPlacement({
+      triggerRect: { top: 334, bottom: 417, left: 290, right: 370 },
+      panelRect: { top: 26, bottom: 440, left: 0, right: 390 },
+      viewport: { top: 0, bottom: 440, left: 0, right: 390 },
+      windowHeight: 440,
+      naturalHeight: 442,
+      preferredWidth: 544,
+      isRtl: true,
+    });
+    expect(p).not.toBeNull();
+    expect(p!.left).toBe(8);
+    expect(p!.width).toBe(374);
+    expect(p!.transformOrigin).toBe("bottom right");
+    expect(p!.maxHeight).toBe((334 - 8) - (26 + 8));
+  });
+
+  it("uses the full visible panel height when neither above nor below + has comfortable room", () => {
+    const p = computeAttachMenuPlacement({
+      triggerRect: { top: 150, bottom: 210, left: 16, right: 64 },
+      panelRect: { top: 20, bottom: 320, left: 0, right: 320 },
+      viewport: { top: 0, bottom: 320, left: 0, right: 320 },
+      windowHeight: 320,
+      naturalHeight: 500,
+      preferredWidth: 544,
+      isRtl: false,
+    });
+    expect(p).toEqual({
+      left: 8,
+      width: 304,
+      top: 28,
+      maxHeight: 284,
+      transformOrigin: "center left",
+    });
+  });
+
+  it("returns null when panel bounds are empty (e.g. non-layout test DOM)", () => {
+    expect(computeAttachMenuPlacement({
+      triggerRect: { top: 0, bottom: 0, left: 0, right: 0 },
+      panelRect: { top: 0, bottom: 0, left: 0, right: 0 },
+      viewport: { top: 0, bottom: 0, left: 0, right: 0 },
+      windowHeight: 0,
+      naturalHeight: 0,
+      preferredWidth: 272,
+      isRtl: false,
+    })).toBeNull();
   });
 });
