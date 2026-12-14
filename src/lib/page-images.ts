@@ -14,6 +14,7 @@ export type PageImage = {
   height: number;
   mimeType: string;
   prompt?: string;
+  modelLabel?: string;
   reportToken?: string;
 };
 
@@ -90,7 +91,7 @@ export async function generatePageImage(
       body: JSON.stringify({ prompt, size }),
     });
   }
-  const data = await response.json().catch(() => null) as { url?: string; name?: string; mimeType?: string; error?: string; prompt?: string; reportToken?: string } | null;
+  const data = await response.json().catch(() => null) as { url?: string; name?: string; mimeType?: string; error?: string; prompt?: string; modelLabel?: string; reportToken?: string } | null;
   const usage = usageLimitErrorFrom(response.status, data);
   if (usage) throw usage;
   const storage = storageLimitFromUpload(response.status, data);
@@ -104,6 +105,7 @@ export async function generatePageImage(
     ...dims,
     mimeType: inferImageMimeType(name, data.mimeType),
     prompt: data.prompt ?? prompt,
+    ...(typeof data.modelLabel === "string" && data.modelLabel ? { modelLabel: data.modelLabel } : {}),
     ...(typeof data.reportToken === "string" && data.reportToken ? { reportToken: data.reportToken } : {}),
   };
 }

@@ -3,18 +3,21 @@ import SwiftUI
 import UIKit
 
 // 回答里生成的图片和"生成中"的占位卡片（网页 chat-message.tsx 的 .generated-image-*，Android `AssistantTurn.kt` 的 GeneratedImage、
-// `AttachUi.kt` 的 GeneratingImagePreview）。
+// `PaperArtist.kt` 的 GeneratingImagePreview）。
 
 // MARK: - 生成的图片
 
 /// .generated-image-grid：最宽 576、间距 12、下距 13.6。
 struct GeneratedImageGrid: View {
     let images: [GeneratedImageDto]
+    let watchedGeneration: Bool
+    @Environment(AppEnvironment.self) private var app
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(images) { image in
-                GeneratedImageView(image: image)
+                GeneratedImageView(image: image, watchedGeneration: watchedGeneration)
+                    .id(app.identityGeneration)
             }
         }
         .frame(maxWidth: 576, alignment: .leading)
@@ -27,28 +30,85 @@ struct GeneratedImageGrid: View {
 @MainActor
 private struct GeneratedImageView: View {
     let image: GeneratedImageDto
+    let watchedGeneration: Bool
 
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
     @Environment(\.nfChromePath) private var chromePath
-    /// 读到的图片和读它时的身份。地址变了（data: 换成存好后的 `/api/attachments/…/image`）还是同一张图（按 id 排），
-    /// 新地址读完前接着显示；换了身份就不再显示。
-    @State private var loaded: (image: UIImage, generation: Int)? = nil
+    // 对账后同一张图的地址会变成附件地址。保留本次拿到的原图，打开与下载也不依赖再次联网。
+    @State private var source: GeneratedImageDto
+    @State private var loaded: UIImage?
+    @State private var failed = false
+    @State private var attempt = 0
+
+    init(image: GeneratedImageDto, watchedGeneration: Bool) {
+        self.image = image
+        self.watchedGeneration = watchedGeneration
+        _source = State(initialValue: image)
+    }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        // A history URL replacing a temporary ID from an older server is not a new delivery.
+        let fresh = watchedGeneration && attempt == 0 && source.dataUrl.hasPrefix("data:")
+        Group {
+            if let shown = loaded ?? RemoteImageLoader.cachedImage(source.dataUrl, app: app) {
+                VStack(alignment: .leading, spacing: 6) {
+                    picture(shown, shape: shape)
+                        .overlay {
+                            if fresh { PaperReveal().clipShape(shape).allowsHitTesting(false) }
+                        }
+                    if let label = image.modelLabel ?? source.modelLabel {
+                        Text(L("generated_by_model", label))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } else if failed {
+                Button {
+                    failed = false
+                    source = image
+                    attempt += 1
+                } label: {
+                    Text(L("retry"))
+                        .frame(maxWidth: .infinity, minHeight: 144)
+                        .background(Sm.sidebar, in: shape)
+                }
+                .buttonStyle(.plain)
+            } else if fresh {
+                GeneratingImagePreview()
+            } else {
+                Color(light: 0xFFFCFCFC, dark: 0xFF202020)
+                    .aspectRatio(1, contentMode: .fit)
+                    .clipShape(shape)
+            }
+        }
+        .task(id: attempt) {
+            guard loaded == nil else { return }
+            let result = await RemoteImageLoader.image(source.dataUrl, app: app)
+            guard !Task.isCancelled else { return }
+            loaded = result
+            failed = result == nil
+        }
+    }
+
+    private func picture(_ shown: UIImage, shape: RoundedRectangle) -> some View {
         ZStack(alignment: .bottomTrailing) {
             Button {
                 router.openImageViewer(
                     ViewerImage(
                         id: image.id,
-                        dataUrl: image.dataUrl,
-                        mimeType: image.mimeType,
+                        dataUrl: source.dataUrl,
+                        mimeType: source.mimeType,
                         alt: L("generated_image")
                     )
                 )
             } label: {
-                picture
+                Image(uiImage: shown)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .background { Color.white.padding(0.5) }
+                    .accessibilityLabel(L("generated_image"))
                     .frame(maxWidth: .infinity)
                     .background(Color(light: 0xFFFCFCFC, dark: 0xFF202020))
                     .clipShape(shape)
@@ -65,7 +125,7 @@ private struct GeneratedImageView: View {
 
             // 44pt 触控区居中包着 36pt 玻璃圆按钮，视觉边缘距底与行尾各 12pt。
             Button {
-                GeneratedImageSaver.save(image, app: app)
+                GeneratedImageSaver.save(source, app: app)
             } label: {
                 LucideIcon(Lucide.download, size: 20, color: chromePath.primaryInk)
                     .frame(width: 36, height: 36)
@@ -78,28 +138,6 @@ private struct GeneratedImageView: View {
             .padding(.bottom, 8)
             .accessibilityLabel(L("image_download"))
             .accessibilityIdentifier("generated-image.download.\(image.id)")
-        }
-        .task(id: RemoteImageRequest(path: image.dataUrl, generation: app.identityGeneration)) {
-            let result = await RemoteImageLoader.image(image.dataUrl, app: app)
-            if Task.isCancelled { return }
-            // 新地址读不到时留着同一张图的旧结果（同一身份下）。
-            if let result { loaded = (result, app.identityGeneration) }
-        }
-    }
-
-    /// 占满宽度、高度按图片的宽高比；读到之前先占一个正方形。
-    @ViewBuilder
-    private var picture: some View {
-        let current = loaded.flatMap { $0.generation == app.identityGeneration ? $0.image : nil }
-        if let shown = RemoteImageLoader.cachedImage(image.dataUrl, app: app) ?? current {
-            Image(uiImage: shown)
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .background { Color.white.padding(0.5) }
-                .accessibilityLabel(L("generated_image"))
-        } else {
-            Color.clear
-                .aspectRatio(1, contentMode: .fit)
         }
     }
 }
@@ -197,136 +235,4 @@ enum GeneratedImageSaver {
 enum GeneratedImageSaveError: Error {
     /// 用户没有允许往相册里添加照片。
     case photosDenied
-}
-
-// MARK: - 生成中
-
-/// 图片生成中的占位卡片（.generated-image-placeholder）：最宽 448、1px 描边、圆角 16；
-/// 上面一行是图标 + 两行说明 + 三个跳动的点，下面是 16:9 的浅灰画布，底部有一条扫过去的蓝色进度线。
-/// "减弱动态效果"时点和进度线不动。
-struct GeneratingImagePreview: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            canvas
-        }
-        .frame(maxWidth: 448, alignment: .leading)
-        // .generated-image-placeholder：--notion-surface。
-        .background(Sm.surface)
-        .clipShape(shape)
-        .overlay { shape.strokeBorder(Sm.borderStrong, lineWidth: 1) }
-    }
-
-    private var header: some View {
-        HStack(spacing: 10.4) {
-            LucideIcon(Lucide.imagePlus, size: 18, strokeWidth: 1.7, color: Sm.muted)
-                .frame(width: 30.4, height: 30.4)
-                .background(Sm.sidebar, in: RoundedRectangle(cornerRadius: 4.8))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L("generating_image"))
-                    .font(.nf(14, weight: 500))
-                    .nfLineHeight(20, fontSize: 14)
-                    .foregroundStyle(Sm.text)
-                Text(L("generating_image_wait"))
-                    .font(.nf(12))
-                    .nfLineHeight(16, fontSize: 12)
-                    .foregroundStyle(Sm.muted)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            dots
-                .padding(.trailing, 2.4)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10.4)
-        .frame(minHeight: 56)
-        .overlay(alignment: .bottom) { NFDivider() }
-    }
-
-    /// 三个点：1.2 秒一轮，30% 处最亮并上移 2，其余时间 .35；依次错开 150 毫秒。
-    @ViewBuilder
-    private var dots: some View {
-        if reduceMotion {
-            dotRow { _ in 0 }
-        } else {
-            TimelineView(.animation) { context in
-                let time = context.date.timeIntervalSinceReferenceDate
-                dotRow { index in Self.dotPhase(time - Double(index) * 0.15) }
-            }
-        }
-    }
-
-    private func dotRow(phase: @escaping (Int) -> Double) -> some View {
-        HStack(spacing: 3.2) {
-            ForEach(0..<3, id: \.self) { index in
-                let value = phase(index)
-                Circle()
-                    .fill(Sm.faint)
-                    .frame(width: 3.84, height: 3.84)
-                    .opacity(0.35 + 0.65 * value)
-                    .offset(y: -2 * value)
-            }
-        }
-        .accessibilityHidden(true)
-    }
-
-    private static func dotPhase(_ time: Double) -> Double {
-        var t = time.truncatingRemainder(dividingBy: 1.2)
-        if t < 0 { t += 1.2 }
-        if t < 0.36 { return t / 0.36 }
-        if t < 0.72 { return 1 - (t - 0.36) / 0.36 }
-        return 0
-    }
-
-    private var canvas: some View {
-        Sm.sidebar
-            .aspectRatio(16.0 / 9.0, contentMode: .fit)
-            .overlay { LucideIcon(Lucide.imagePlus, size: 28, strokeWidth: 1.5, color: Sm.faint) }
-            .overlay {
-                if !reduceMotion {
-                    TimelineView(.animation) { context in
-                        // 1.8 秒一轮：前 55% 的时间从左扫到右，剩下的时间停在右边外面。
-                        let t = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8)
-                        GeneratingImageSweep(progress: min(1, t / 0.99))
-                    }
-                }
-            }
-            .clipped()
-            .accessibilityHidden(true)
-    }
-}
-
-/// 画布上掠过的高光和底部的进度线（宽 42%、高 2，从左侧外面滑到右侧外面）。和网页一样不随界面方向镜像。
-private struct GeneratingImageSweep: View {
-    let progress: Double
-
-    var body: some View {
-        GeometryReader { proxy in
-            let width = proxy.size.width
-            let height = proxy.size.height
-            let bar = width * 0.42
-            ZStack(alignment: .topLeading) {
-                // 高光：白 .7，深色画布上是白 .08（Android AttachUi.kt 的 GeneratingImagePreview）。
-                LinearGradient(
-                    stops: [
-                        .init(color: Color.white.opacity(0), location: 0.28),
-                        .init(color: Color(light: 0xB3FFFFFF, dark: 0x14FFFFFF), location: 0.48),
-                        .init(color: Color.white.opacity(0), location: 0.68),
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                .frame(width: width, height: height)
-                .offset(x: -width + progress * 2 * width)
-                Rectangle()
-                    .fill(Sm.blue)
-                    .frame(width: bar, height: 2)
-                    .offset(x: -1.05 * bar + progress * 3.45 * bar, y: height - 2)
-            }
-            .frame(width: width, height: height, alignment: .topLeading)
-        }
-        .environment(\.layoutDirection, .leftToRight)
-    }
 }

@@ -1,8 +1,9 @@
 "use client";
 
-import { Check, Flag, ImagePlus, LoaderCircle, RefreshCw } from "lucide-react";
+import { Check, Flag, ImagePlus, RefreshCw } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { GuestLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
+import { ImageGenerationStage } from "@/components/paper-artist";
 import { useT } from "@/components/i18n-provider";
 import { useAccount } from "@/lib/account-store";
 import { localizeSystemText } from "@/lib/i18n/translate";
@@ -43,10 +44,12 @@ export function WorkspaceImageDialog({
   const draftScope = `${isSketch ? "workspace-sketch-image" : "workspace-image"}:${pageKind}:${pageId}`;
   const [prompt, setPrompt] = useState(() => takePendingDraft(draftScope));
   const [size, setSize] = useState<GenerateImageSize>(defaultSize);
-  const [busy, setBusy] = useState(false);
+  const [generation, setGeneration] = useState<"idle" | "pending" | "failed">("idle");
+  const busy = generation === "pending";
   const [error, setError] = useState("");
   const [usageLimit, setUsageLimit] = useState<UsageLimitError | null>(null);
   const [preview, setPreview] = useState<PageImage | null>(null);
+  const [previewStatus, setPreviewStatus] = useState<"loading" | "ready" | "error">("loading");
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState("");
   const [reportState, setReportState] = useState<"idle" | "sending" | "sent">("idle");
@@ -71,10 +74,10 @@ export function WorkspaceImageDialog({
   }, [embedded, draftScope, prompt]);
 
   useEffect(() => {
-    if (preview && !busy) {
+    if (preview && generation === "idle" && previewStatus === "ready") {
       insertButtonRef.current?.focus();
     }
-  }, [preview, busy]);
+  }, [preview, generation, previewStatus]);
 
   const showGuestPrompt = !embedded && usageLimit?.tier === "guest" && Boolean(account?.configured && !account.user);
   const showUpgradePrompt = !embedded && usageLimit?.tier === "member" && Boolean(account?.billing && account.user);
@@ -83,7 +86,7 @@ export function WorkspaceImageDialog({
   async function generate() {
     const trimmed = prompt.trim();
     if ((!trimmed && !isSketch) || busy) return;
-    setBusy(true);
+    setGeneration("pending");
     setError("");
     setUsageLimit(null);
     setReportOpen(false);
@@ -95,11 +98,15 @@ export function WorkspaceImageDialog({
       if (!dialogMountedRef.current) return;
       limitHitRef.current = false;
       savePendingDraft(draftScope, "", { persistent: embedded });
+      setGeneration("idle");
       previewRef.current = image;
+      setPreviewStatus("loading");
       setPreview(image);
       setReportState("idle");
       setReportReason("");
     } catch (caught) {
+      // A previous preview may still be usable. Don't reveal or focus it as a new result.
+      if (dialogMountedRef.current) setGeneration("failed");
       if (caught instanceof StorageLimitError) {
         limitHitRef.current = true;
         savePendingDraft(draftScope, prompt, { persistent: embedded });
@@ -129,8 +136,6 @@ export function WorkspaceImageDialog({
       } else {
         setError(caught instanceof Error ? caught.message : t("Could not create the image. Try again."));
       }
-    } finally {
-      if (dialogMountedRef.current) setBusy(false);
     }
   }
 
@@ -162,7 +167,7 @@ export function WorkspaceImageDialog({
   }
 
   function confirmInsert() {
-    if (!preview || busy) return;
+    if (!preview || busy || previewStatus !== "ready") return;
     // 再生成で上限に達した未生成プロンプトがある場合は、前のプレビューを挿入しても下書きを消さず保持する。
     if (!limitHitRef.current) {
       savePendingDraft(draftScope, "", { persistent: embedded });
@@ -240,30 +245,36 @@ export function WorkspaceImageDialog({
         </div>
       </form>
 
-      {busy && (
-        <div className="ws-image-stage is-loading" role="status" aria-live="polite">
-          <LoaderCircle size={22} className="animate-spin" aria-hidden="true" />
-          <span>{t("Generating…")}</span>
+      {(busy || preview) && (
+        <div className="ws-image-stage">
+          {!busy && previewStatus === "error" ? (
+            <button type="button" className="image-load-retry" onClick={() => setPreviewStatus("loading")}>
+              <RefreshCw size={16} aria-hidden="true" />{t("Retry")}
+            </button>
+          ) : (
+            <ImageGenerationStage busy={busy} ready={previewStatus === "ready"} failed={generation === "failed"}>
+              {preview && (
+                /* eslint-disable-next-line @next/next/no-img-element -- Private workspace file. */
+                <img
+                  key={preview.url}
+                  src={preview.url}
+                  alt={preview.prompt || t("Generated image")}
+                  className="ws-image-preview"
+                  data-loaded={previewStatus === "ready"}
+                  onLoad={() => setPreviewStatus("ready")}
+                  onError={() => setPreviewStatus("error")}
+                />
+              )}
+            </ImageGenerationStage>
+          )}
         </div>
       )}
 
       {!busy && preview && (
         <>
-          <div className="ws-image-stage is-ready">
-            {/* eslint-disable-next-line @next/next/no-img-element -- 自分の note-files へ保存した直後の生成画像プレビュー。 */}
-            <img
-              key={preview.url}
-              ref={(el) => {
-                if (el && el.complete && el.naturalWidth > 0) el.dataset.loaded = "true";
-              }}
-              src={preview.url}
-              alt={preview.prompt || t("Generated image")}
-              className="ws-image-preview"
-              onLoad={(event) => {
-                event.currentTarget.dataset.loaded = "true";
-              }}
-            />
-          </div>
+          {previewStatus === "ready" && preview.modelLabel && (
+            <div className="image-model-caption">{t("Generated by {model}", { model: preview.modelLabel })}</div>
+          )}
           {preview.reportToken && <div className="ws-image-preview-meta">
             {reportState === "sent" ? (
               <span className="ws-image-report-sent" role="status">{t("Report sent")} · {t("Thanks. We’ll review this image.")}</span>
@@ -320,14 +331,14 @@ export function WorkspaceImageDialog({
               className="notion-button inline-flex items-center gap-1.5"
               disabled={!canGenerate}
             >
-              {busy ? <LoaderCircle size={15} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}
+              {!busy && <RefreshCw size={14} aria-hidden="true" />}
               <span>{busy ? t("Generating…") : t("Generate again")}</span>
             </button>
             <button
               ref={insertButtonRef}
               type="button"
               className="notion-button notion-button-primary inline-flex items-center gap-1.5"
-              disabled={busy}
+              disabled={busy || previewStatus !== "ready"}
               onClick={confirmInsert}
             >
               <Check size={15} aria-hidden="true" />
@@ -341,7 +352,7 @@ export function WorkspaceImageDialog({
             className="notion-button notion-button-primary inline-flex items-center gap-1.5"
             disabled={!canGenerate}
           >
-            {busy ? <LoaderCircle size={15} className="animate-spin" aria-hidden="true" /> : <ImagePlus size={14} aria-hidden="true" />}
+            {!busy && <ImagePlus size={14} aria-hidden="true" />}
             <span>{busy ? t("Generating…") : t("Generate")}</span>
           </button>
         )}

@@ -181,9 +181,10 @@ final class NoteFableApiTests: XCTestCase {
 
     func testImageGenerationPostsThePromptFormWithoutATotalTimeout() async throws {
         let server = FakeTransport()
-        server.enqueue(#"{"sessionId":"s2","image":{"dataUrl":"data:image/png;base64,AA"}}"#)
+        server.enqueue(#"{"sessionId":"s2","image":{"id":"image-2","dataUrl":"data:image/png;base64,AA"}}"#)
         let result = try await makeApi(server).generateImage(ChatRequest(message: "a cat", uploads: ["t1"]))
         XCTAssertEqual(result.sessionId, "s2")
+        XCTAssertEqual(result.image?.id, "image-2")
         XCTAssertEqual(result.image?.mimeType, "image/png")
         let sent = server.next()
         XCTAssertEqual(sent.path, "/api/images")

@@ -1760,7 +1760,6 @@ export default function Home() {
     const sendImageTurn = async () => {
       // 画像生成はテキストチャットとは別 API に送る。
       // UI では完成前の部分画像を出さず、固定の生成中プレビューから完成画像へ一度だけ差し替える。
-      const generatedImageId = crypto.randomUUID();
       // 参照画像を一緒に送れるよう、画像生成 API へも multipart/form-data で渡す。
       const imageBody = new FormData();
       imageBody.append("restoreOnFailure", "1");
@@ -1801,24 +1800,28 @@ export default function Home() {
         }
       }
 
-      updateCachedMessages(requestSessionKey, (current) =>
+      // Commit the inline image before a fast history refresh can replace the message.
+      // The mounted card owns those bytes while the message cache keeps only the saved URL.
+      const image = {
+        id: event.image.id ?? crypto.randomUUID(),
+        dataUrl: event.image.dataUrl,
+        modelLabel: event.image.modelLabel,
+        mimeType: event.image.mimeType ?? "image/png",
+      };
+      const commit = () => updateCachedMessages(requestSessionKey, (current) =>
         current.map((message) =>
           message.id === assistantMessageId
             ? {
                 ...message,
                 content: "",
                 isGeneratingImage: false,
-                generatedImages: [
-                  {
-                    id: generatedImageId,
-                    dataUrl: event.image?.dataUrl ?? "",
-                    mimeType: event.image?.mimeType ?? "image/png",
-                  },
-                ],
+                generatedImages: [image],
               }
             : message,
         ),
       );
+      if (activeMessagesKey() === requestSessionKey) flushSync(commit);
+      else commit();
 
       // 保存された画像の URL と発言の ID は、入力欄を使えるようにしてから裏で読み直す。
       if (completedSessionId) return { sessionId: completedSessionId, handoffIds: [localUserMessage.id, assistantMessageId] };

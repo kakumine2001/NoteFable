@@ -272,6 +272,7 @@
 "answer_copy_failed" = "คัดลอกไม่สำเร็จ กรุณาคลุมข้อความแล้วคัดลอกด้วยตนเอง";
 "image_download" = "ดาวน์โหลดรูปภาพ";
 "image_open" = "เปิดรูปภาพ";
+"generated_by_model" = "สร้างด้วย %1$s";
 "generated_image" = "รูปภาพที่สร้างขึ้น";
 "ai_reply" = "คำตอบของ AI";
 "proposal_report" = "รายงานเนื้อหาจาก AI";

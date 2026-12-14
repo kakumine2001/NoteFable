@@ -20,6 +20,7 @@ import { prisma } from "@/lib/prisma";
 import { newChatImagePath } from "@/lib/storage";
 import { assertStorageRoom, discardStoredFiles, storageLimitResponse, storeFile } from "@/lib/stored-files";
 import { StorageLimitError } from "@/lib/usage-plans";
+import { imageModelLabel, resolveImageModel } from "@/lib/image-model";
 import { chooseImageModel } from "@/lib/image-routing";
 import { buildImageContext } from "@/lib/image-context";
 import { loadChatUploads, parseUploadReferences } from "@/lib/chat-uploads";
@@ -342,6 +343,7 @@ async function generateImage(request: Request) {
     const context = await buildImageContext(prompt, history, imageInputs);
 
     const imageModel = await chooseImageModel(prompt, context.images.length);
+    const imageModelId = resolveImageModel(imageModel);
     let imageBase64: string | undefined;
     const size = normalizeSize(body.size);
     const quality = normalizeQuality(body.quality);
@@ -459,6 +461,7 @@ async function generateImage(request: Request) {
           attachments: {
             create: {
               id: ids.image,
+              imageModel: imageModelId,
               filename: "generated-image.png",
               mimeType: "image/png",
               size: imageBuffer.byteLength,
@@ -517,7 +520,7 @@ async function generateImage(request: Request) {
     // large PNG expanded by base64 does not hit the buffered response size limit.
     const result = {
       sessionId: session.id,
-      image: { id: ids.image, mimeType: "image/png", dataUrl: `data:image/png;base64,${imageBuffer.toString("base64")}` },
+      image: { id: ids.image, modelLabel: imageModelLabel(imageModelId), mimeType: "image/png", dataUrl: `data:image/png;base64,${imageBuffer.toString("base64")}` },
     };
     return new Response(new Blob([JSON.stringify(result)]).stream(), {
       headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },

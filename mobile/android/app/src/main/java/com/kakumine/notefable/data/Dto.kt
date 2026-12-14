@@ -39,6 +39,7 @@ data class GeneratedImageDto(
     val id: String,
     val dataUrl: String,
     val mimeType: String = "image/png",
+    val modelLabel: String? = null,
 )
 
 /** 同一位置的其它版本（编辑过的提问、重新生成的回答）里，这条是第几个，以及前后版本的消息 ID（网页 MessageVersions）。 */
@@ -110,7 +111,7 @@ data class ClientTokenResponse(val clientToken: String)
 
 // POST /api/images 的结果：只在图片完成后返回一次。
 @Serializable
-data class GeneratedImagePayload(val dataUrl: String = "", val mimeType: String = "image/png")
+data class GeneratedImagePayload(val dataUrl: String = "", val mimeType: String = "image/png", val id: String? = null, val modelLabel: String? = null)
 
 @Serializable
 data class ImageResult(val sessionId: String? = null, val image: GeneratedImagePayload? = null, val error: String? = null)

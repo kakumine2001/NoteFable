@@ -15,10 +15,8 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -34,7 +32,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -64,12 +61,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -825,74 +819,5 @@ private fun AttachRow(
             if (detail != null) Text(detail, color = Sm.Muted, fontSize = 14.sp, lineHeight = 21.sp)
         }
         if (checked) LucideIcon(Lucide.Check, 20.dp, Sm.Text)
-    }
-}
-
-/**
- * 图片生成中的占位卡片（.generated-image-placeholder）：最宽 448、1px 描边、圆角 16；
- * 上面一行是图标 + 两行说明 + 三个跳动的点，下面是 16:9 的浅灰画布，底部有一条来回的蓝色进度线。
- */
-@Composable
-fun GeneratingImagePreview(modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(16.dp)
-    val motion = rememberInfiniteTransition(label = "generating-image")
-    Column(modifier.widthIn(max = 448.dp).fillMaxWidth().clip(shape).background(Sm.Surface).border(1.dp, Sm.BorderStrong, shape)) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                .drawBehind { drawLine(Sm.Border, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }
-                .padding(horizontal = 12.dp, vertical = 10.4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.4.dp),
-        ) {
-            Box(Modifier.size(30.4.dp).clip(RoundedCornerShape(4.8.dp)).background(Sm.Sidebar), Alignment.Center) {
-                LucideIcon(Lucide.ImagePlus, 18.dp, Sm.Muted, strokeWidth = 1.7f)
-            }
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.generating_image), color = Sm.Text, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
-                Text(stringResource(R.string.generating_image_wait), Modifier.padding(top = 2.dp), color = Sm.Muted, fontSize = 12.sp, lineHeight = 16.sp)
-            }
-            Row(Modifier.padding(end = 2.4.dp), horizontalArrangement = Arrangement.spacedBy(3.2.dp)) {
-                repeat(3) { index ->
-                    // 1.2 秒一轮：30% 处最亮并上移 2，其余时间 0.35；三个点依次错开 150 毫秒。
-                    val phase by motion.animateFloat(
-                        0f, 0f,
-                        infiniteRepeatable(
-                            keyframes {
-                                durationMillis = 1200
-                                0f at 0
-                                1f at 360
-                                0f at 720
-                            },
-                            initialStartOffset = StartOffset(index * 150),
-                        ),
-                        label = "dot$index",
-                    )
-                    Box(Modifier.offset(y = (-2 * phase).dp).size(3.84.dp).alpha(0.35f + 0.65f * phase).clip(CircleShape).background(Sm.Faint))
-                }
-            }
-        }
-        val sweep by motion.animateFloat(
-            0f, 1f, infiniteRepeatable(keyframes { durationMillis = 1800; 0f at 0 using LinearEasing; 1f at 990; 1f at 1800 }, RepeatMode.Restart),
-            label = "progress",
-        )
-        Box(
-            Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Sm.Sidebar).drawBehind {
-                // 进度线：宽 42%、高 2，从左侧外面滑到右侧外面。
-                val width = size.width * 0.42f
-                val x = -1.05f * width + sweep * (2.40f + 1.05f) * width
-                drawRect(Sm.Blue, Offset(x, size.height - 2.dp.toPx()), Size(width, 2.dp.toPx()))
-                // 掠过画布的高光。
-                val sheen = -size.width + sweep * 2 * size.width
-                drawRect(
-                    Brush.linearGradient(
-                        0.28f to Color.Transparent, 0.48f to Sm.pick(Color(0xB3FFFFFF), Color(0x14FFFFFF)), 0.68f to Color.Transparent,
-                        start = Offset(sheen, 0f), end = Offset(sheen + size.width, size.height * 0.18f),
-                    ),
-                )
-            },
-            Alignment.Center,
-        ) {
-            LucideIcon(Lucide.ImagePlus, 28.dp, Sm.Faint, strokeWidth = 1.5f)
-        }
     }
 }

@@ -586,6 +586,7 @@ struct FixtureCatalog: Sendable {
                         "generatedImages": [
                             [
                                 "id": .string(IDs.postcardImage),
+                                "modelLabel": "GPT Image 2.6 Flare",
                                 "dataUrl": .string("/api/attachments/\(IDs.postcardImage)/image"),
                                 "mimeType": "image/png",
                             ],
@@ -741,6 +742,7 @@ struct FixtureCatalog: Sendable {
                     "generatedImages": [
                         [
                             "id": .string(IDs.postcardImage),
+                            "modelLabel": "GPT Image 2.6 Flare",
                             "dataUrl": .string("/api/attachments/\(IDs.postcardImage)/image"),
                             "mimeType": "image/png",
                         ],

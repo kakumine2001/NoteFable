@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -101,8 +102,11 @@ internal fun AssistantTurn(
     val openNote = LocalOpenNote.current
     val app = LocalContext.current.applicationContext as? NoteFableApp
     val saveImage = rememberImageSaver()
+    // A remounted, already finished row may still have an inline source. Only reveal a
+    // result in a row that was showing its generation placeholder.
+    val watchedGeneration = remember(message.key) { message.generatingImage }
     // 网页 shouldShowThinking：还在等、没有正文也没有图片。
-    val thinking = message.streaming && message.content.isEmpty() && message.images.isEmpty()
+    val thinking = message.streaming && !message.generatingImage && message.content.isEmpty() && message.images.isEmpty()
     val displayed = remember(
         message.role,
         message.content,
@@ -149,20 +153,23 @@ internal fun AssistantTurn(
             val generatedAlt = stringResource(R.string.generated_image)
             Column(Modifier.widthIn(max = 576.dp).padding(bottom = 13.6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 message.images.forEach { image ->
-                    GeneratedImage(
-                        image = image,
-                        onOpen = {
-                            openViewer(
-                                ViewerImage(
-                                    id = image.id,
-                                    dataUrl = image.dataUrl,
-                                    mimeType = image.mimeType,
-                                    alt = generatedAlt,
-                                ),
-                            )
-                        },
-                        onSave = { saveImage(image) },
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        GeneratedImage(
+                            image = image,
+                            watchedGeneration = watchedGeneration,
+                            onOpen = { displayedImage ->
+                                openViewer(
+                                    ViewerImage(
+                                        id = displayedImage.id,
+                                        dataUrl = displayedImage.dataUrl,
+                                        mimeType = displayedImage.mimeType,
+                                        alt = generatedAlt,
+                                    ),
+                                )
+                            },
+                            onSave = saveImage,
+                        )
+                    }
                 }
             }
         }
@@ -384,25 +391,47 @@ private fun AnswerActionsBar(
 // .generated-image-shell + .generated-image-download：圆角 16、淡色内细线（浅色 .06 / 深色 .10）；
 // 整图可点打开全屏查看器；右下角 36 圆形下载键（44 触控区、视觉端距底与末端均为 12，半透明黑底 .5、白色 20 图标、无阴影）。
 @Composable
-private fun GeneratedImage(image: GeneratedImageDto, onOpen: () -> Unit, onSave: () -> Unit) {
+private fun GeneratedImage(
+    image: GeneratedImageDto,
+    watchedGeneration: Boolean,
+    onOpen: (GeneratedImageDto) -> Unit,
+    onSave: (GeneratedImageDto) -> Unit,
+) {
     val openDescription = stringResource(R.string.image_open)
     val downloadDescription = stringResource(R.string.image_download)
     val shape = RoundedCornerShape(16.dp)
-    var loaded by remember(image.dataUrl) { mutableStateOf(false) }
+    var attempt by remember(image.id) { mutableIntStateOf(0) }
+    // The inline bytes and the later history URL refer to one attachment. Keep the
+    // delivered source mounted for display, open and save even when the device goes offline.
+    val source = remember(image.id, attempt) { image }
+    var loaded by remember(image.id, attempt) { mutableStateOf(false) }
+    var failed by remember(image.id, attempt) { mutableStateOf(false) }
+    // A history URL replacing a temporary ID from an older server is not a new delivery.
+    val fresh = watchedGeneration && attempt == 0 && source.dataUrl.startsWith("data:")
+    if (failed) {
+        Box(
+            Modifier.fillMaxWidth().height(144.dp).clip(shape).background(Sm.Sidebar)
+                .clickable(role = Role.Button) { attempt++ },
+            Alignment.Center,
+        ) { Text(stringResource(R.string.retry), color = Sm.Text) }
+        return
+    }
     Box(Modifier.fillMaxWidth().clip(shape)) {
         Box(
             Modifier
                 .fillMaxWidth()
+                .heightIn(min = if (!loaded && !fresh) 144.dp else 0.dp)
                 .clip(shape)
                 .background(Sm.pick(Color(0xFFFCFCFC), Sm.Sidebar))
-                .clickable(role = Role.Button, onClick = onOpen)
+                .clickable(enabled = loaded, role = Role.Button) { onOpen(source) }
                 .semantics { contentDescription = openDescription },
         ) {
             AsyncImage(
-                model = remember(image.dataUrl) { imageModel(image.dataUrl) },
+                model = remember(source.dataUrl) { imageModel(source.dataUrl) },
                 contentDescription = null,
                 contentScale = ContentScale.FillWidth,
                 onSuccess = { loaded = true },
+                onError = { failed = true },
                 modifier = Modifier
                     .fillMaxWidth()
                     .drawBehind {
@@ -418,6 +447,10 @@ private fun GeneratedImage(image: GeneratedImageDto, onOpen: () -> Unit, onSave:
                     .border(1.dp, Sm.pick(Color(0x0F0F172A), Color(0x1AFFFFFF)), shape),
             )
         }
+        if (!loaded) {
+            if (fresh) GeneratingImagePreview()
+            return@Box
+        }
         // 44dp 触控区包裹居中 36dp 圆形，视觉边缘距底与末端均为 12dp。
         Box(
             Modifier
@@ -425,7 +458,7 @@ private fun GeneratedImage(image: GeneratedImageDto, onOpen: () -> Unit, onSave:
                 .padding(end = 8.dp, bottom = 8.dp)
                 .size(44.dp)
                 .clip(CircleShape)
-                .clickable(role = Role.Button, onClick = onSave)
+                .clickable(role = Role.Button) { onSave(source) }
                 .semantics { contentDescription = downloadDescription },
             Alignment.Center,
         ) {
@@ -438,6 +471,12 @@ private fun GeneratedImage(image: GeneratedImageDto, onOpen: () -> Unit, onSave:
             ) {
                 LucideIcon(Lucide.Download, 20.dp, Color.White)
             }
+        }
+        if (fresh) PaperReveal(Modifier.matchParentSize())
+    }
+    if (loaded) {
+        (image.modelLabel ?: source.modelLabel)?.let { label ->
+            Text(stringResource(R.string.generated_by_model, label), color = Sm.Muted, fontSize = 12.sp, lineHeight = 16.sp)
         }
     }
 }

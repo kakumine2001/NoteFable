@@ -50,8 +50,8 @@ Markdown 异步解析下一段流式内容时保留上一帧，避免反复显�
 | 附件状态行 | 输入栏下方 8 处、12 灰字：只在发送前重新上传过期附件时显示“正在准备附件…”（每个文件的上传进度在缩略图上；已附数量与总大小不显示，仍保留 10 个附件上限校验） | `ComposerStatus` |
 | 提示条 | 输入栏上方、下距 12；浅红底 `rgba(255,226,221,.65)`、字 12.8 `#933b34`、圆角 4.8、内边距 8.8×10.4 | `ComposerError` |
 | 生成图片标记 | 输入框上方、高 32、全圆角、浅蓝底 `rgba(35,131,226,.12)`、蓝字 14/500，图标 16 + 文字 + ✕ 14，点一下关闭 | `ImageModeChip` |
-| 生成中占位 | 最宽 448、1px 描边、圆角 16；头部高 ≥56（图标框 30.4 + 两行说明 + 三个跳动的点），下面 16:9 浅灰画布和 2px 蓝色进度线 | `GeneratingImagePreview` |
-| 生成图片与查看器 | 卡片最宽 576、圆角 16、无外边框无阴影、1px 淡色内细线（浅 `.06` / 深 `.10`）、浅色加载底 `#fcfcfc`（加载完成后内垫实色白底）；整图可点打开全屏查看器；右下角 36 圆形下载键（44 触控区、距底与行尾 12、黑 `.5` 底、白图标 20、无阴影）。查看器：全屏纯黑边到边 `Dialog`（图片自身矩形垫白底、浅色状态栏/导航栏图标）、顶部安全区行首 44 关闭圆钮、行尾 44 保存圆钮 + 44 白色“分享”胶囊；1×–5× 捏合（松手 ≤1.05× 吸附 1×）、双击 1×↔2.5×、放大平移、1× 上下及斜向二维跟手微缩关闭 | `GeneratedImage`、`ImageViewerDialog`、`ImageViewerMath` |
+| 生成中占位 | 最宽 448、3:2、圆角 16。小纸人画山线，成图载入后翻页，系统关闭动画时静态显示。历史图片读取失败时可重试加载 | `PaperArtist.kt`、`GeneratedImage` |
+| 生成图片与查看器 | 图片加载成功且有模型名时，图下间隔 6dp 显示 12sp 的本地化生图模型说明。卡片最宽 576、圆角 16、无外边框无阴影、1px 淡色内细线（浅 `.06` / 深 `.10`）、浅色加载底 `#fcfcfc`（加载完成后内垫实色白底）；整图可点打开全屏查看器；右下角 36 圆形下载键（44 触控区、距底与行尾 12、黑 `.5` 底、白图标 20、无阴影）。查看器：全屏纯黑边到边 `Dialog`（图片自身矩形垫白底、浅色状态栏/导航栏图标）、顶部安全区行首 44 关闭圆钮、行尾 44 保存圆钮 + 44 白色“分享”胶囊；1×–5× 捏合（松手 ≤1.05× 吸附 1×）、双击 1×↔2.5×、放大平移、1× 上下及斜向二维跟手微缩关闭 | `GeneratedImage`、`ImageViewerDialog`、`ImageViewerMath` |
 | 模型按钮 | 高 40、全圆角、`#F1F1EF`、字 15/500、左右 13.6、"模型名 + 灰色强度 + ⌄" | `ModelPill` |
 | 发送键 | 40 的圆；可发送：深色底白箭头（24，描边 2.1）；不可发送：`.08` 灰底；回答进行中换成停止键：深色底、白色实心方块（边长 12、圆角 1.3） | `SendButton` |
 | 模型 / 强度抽屉 | 顶部圆角 17.6，行高 ≥52、圆角 10.4、选中灰底加粗加 ✓；强度标题同行显示当前档位 + 说明 14 灰 + 与桌面端一致的滑块（高 44、轨道 28 全圆角、厂商色填充与粒子流、32 圆形白滑块、固定 LTR，下方「更快 / 更深入」12 灰）；"完成"按钮 48、深色 `#37352F` | `ModelSheet`、`ReasoningSlider` |
@@ -169,7 +169,7 @@ mobile/android/
 
 1. `POST /api/uploads`（文件名、类型、大小）换回这个文件的存放路径和凭证（ticket），以及 `mode`；存储放不下时是 413，缩略图变成失败并显示存储提示。
 2. `mode` 是 `blob`（线上，或本机配置了 `BLOB_READ_WRITE_TOKEN`）时：再向 `/api/uploads` 发 `blob.generate-client-token` 事件换一个只能写这一个文件的令牌，然后把字节直接 `PUT` 到 Vercel Blob（`https://vercel.com/api/blob/?pathname=…`，请求头 `authorization`、`x-api-version`、`x-vercel-blob-store-id`、`x-vercel-blob-access: private`、`x-content-type`、`x-content-length`）。这是网页用的 `@vercel/blob` 客户端的单次上传协议，App 里照着实现在 `NoteFableApi.uploadFile`；**升级 `@vercel/blob` 时要核对协议版本（现在是 12）**。`mode` 是 `local` 时直接 `PUT /api/uploads/local?ticket=…`。
-3. 发送时把凭证放进表单的 `uploads` 字段（JSON 数组）：聊天走 `/api/chat`，「生成图片」模式走 `/api/images`（完成后一次返回图片，没有流）。
+3. 发送时把凭证放进表单的 `uploads` 字段（JSON 数组）：聊天走 `/api/chat`，「生成图片」模式走 `/api/images`（完成后一次读取含附件 ID 与图片的 JSON）。
 
 限制和提示文字与网页一致（`data/Attachments.kt` 对应 `src/lib/client-files.ts`、`upload-limits.ts`）：每条消息最多 10 个文件、单个 20 MiB、合计 100 MiB；图片只收 PNG / JPEG / WEBP，当前模型不能读图时不能附图（打开「生成图片」时可以）。一次选的文件有问题就整批不加。
 
@@ -212,7 +212,7 @@ mobile/android/
 一条回答从上到下和网页 `chat-message.tsx` 相同：标签 → 过程面板 → 生成的图片 → 正文 → 提案卡片 → 失败文 → 操作行（`ui/AssistantTurn.kt`）。
 
 - **过程数据**（`data/Activity.kt`）：移植 `src/lib/chat-activity.ts` 的 `applyActivityEvent`（按 id 合并：推理增量拼接，其它同 id 替换）、`parseStoredActivity` 的校验（不安全的地址、没完成的搜索、坏的项目上下文都丢掉）、`splitThought`、`hostOf`，`ActivityTest` 与 `chat-activity.test.ts` 逐条对应，两边一起改。流里的 `{activity}` 事件在 `ChatViewModel.runStream` 里和正文一起攒着，每次刷新合并一次；历史里的 `activity` / `proposals` 在 `toUiMessage` 里解析。正文开始出现前的时长记为 `thinkingMs`。
-- **过程面板**（`ui/ChatActivity.kt`，网页 `chat-activity.tsx`）：等待中（还没有正文和图片，包括生成图片时）标题行是"当前一步 · N s"并带流动高光、步骤列表自动展开并跟到最新一步；正文来了收起，标题变成"已思考 N s · N 次搜索 · N 个来源 · 查阅了 N 次页面 · N 个项目页面 / 项目指示"。步骤：推理（标题 + 正文）、搜索（搜索词 + 来源标签，先显示 6 个、其余收进"+N"）、读取 / 在页面里查找（地址链接）、笔记工具（进行中转圈，完成后显示服务端的标签，经系统文词典翻译）、项目上下文（笔记标签可点，`partial` 徽标）。来源和链接用系统浏览器打开（`LocalUriHandler`）。
+- **过程面板**（`ui/ChatActivity.kt`，网页 `chat-activity.tsx`）：等待中（还没有正文和图片，生成图片时单独显示小纸人）标题行是"当前一步 · N s"并带流动高光、步骤列表自动展开并跟到最新一步；正文来了收起，标题变成"已思考 N s · N 次搜索 · N 个来源 · 查阅了 N 次页面 · N 个项目页面 / 项目指示"。步骤：推理（标题 + 正文）、搜索（搜索词 + 来源标签，先显示 6 个、其余收进"+N"）、读取 / 在页面里查找（地址链接）、笔记工具（进行中转圈，完成后显示服务端的标签，经系统文词典翻译）、项目上下文（笔记标签可点，`partial` 徽标）。来源和链接用系统浏览器打开（`LocalUriHandler`）。
 - **提案卡片**（`ui/ProposalCard.kt`、`data/ProposalApi.kt`，网页 `page-proposal-card.tsx`，数据形状见 `src/lib/page-ai/types.ts`）：笔记、白板、幻灯片共用一张卡片，改前 / 改后（文字和缩略图）直接显示服务端适配器给的 `changes`，原生不按页面类型另做解析（只有白板的英文说明和新白板的概要在显示时翻译：`data/WhiteboardProposalText.kt`，见 [i18n.md](i18n.md#字典编辑器与表情集成)）。`Activity.kt` 读提案的 `pageKind`（没有或不认识按笔记）、`status`（pending / applied / discarded / undone）、`autoApplied`、`undoable`，新建提案的 `parentId` / `parentTitle` / `changes`，每处改动的 `target`（幻灯片第几张 / 白板元素的个数或名字）、`beforeImage` / `afterImage`（只收同源的 `/api/proposals/` 地址）；不认识或没有的操作按 `update`；`proposed.blocks` 现在总是空数组，仍然要求是数组（旧版 App 靠它校验）。
   - 标题行：箭头、图标（笔记 FilePenLine / FilePlus2，白板、幻灯片用页面类型图标）、标题（编辑"对“X”的修改建议"；新建按类型"新笔记 / 新白板 / 新幻灯片“X”"）、徽标（已应用 / 已创建，自动应用的是"已自动应用 / 已自动创建"；已放弃；已撤销）、最小化时的"打开"，最右边是 24 的旗子（Flag 13，`--notion-faint`），打开"报告 AI 内容"（`proposalId`）。无障碍名按类型（笔记的修改 / 新笔记，其它是页面的修改 / 新页面）。
   - 正文：编辑是改名的前后，然后每处改动；新建先有"位于“X”中"（`parentTitle`，空的显示 Untitled），再是正文预览或"空白笔记 / 空白页面"（只在没有正文、也没有 `changes` 时，和网页相同），然后 `changes`。改动的标题：幻灯片"操作 · 第 N 张幻灯片"，白板一个元素"操作 · “名字”"、多个"操作 · N 个元素"，其它类型没有对象时只有操作名，笔记照旧"· 第 N 块 / 笔记开头"；操作多了 Add / Update / Move / Reorder。缩略图在改前改后文字上面，改前 / 改后并排（网页 `minmax(8rem, 1fr)`：放不下两张 262.4 时上下排），每张宽占满、最高 176、等比缩放、1px 红 .45 / 绿 .55 边框、圆角 4、`--notion-sidebar` 底，说明是"修改前 / 修改后"；用 Coil 带登录 Cookie 读相对地址（共用 App 的 OkHttp，服务端核对归属）。

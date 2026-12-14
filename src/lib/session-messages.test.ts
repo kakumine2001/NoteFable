@@ -55,6 +55,7 @@ describe("loadPublicSessionMessages", () => {
 
     const findArg = mocks.findMany.mock.calls[0][0];
     expect(findArg.where).toEqual({ sessionId: "s1", active: true });
+    expect(findArg.select.attachments.select.imageModel).toBe(true);
     expect(findArg.select.notes.where).toEqual({ note: { userId: "u1", deletedAt: null } });
 
     const t1 = new Date("2026-12-01T00:00:00.000Z");
@@ -72,7 +73,7 @@ describe("loadPublicSessionMessages", () => {
         thinkingMs: null,
         createdAt: t1,
         attachments: [
-          { id: "a1", filename: "photo.png", mimeType: "image/png", size: 123, imageStoragePath: "images/a1.png" },
+          { id: "a1", filename: "photo.png", mimeType: "image/png", size: 123, imageStoragePath: "images/a1.png", imageModel: null },
         ],
         notes: [{ note: { id: "n1", kind: "note", title: "Spec", icon: "📄" } }],
       },
@@ -86,7 +87,9 @@ describe("loadPublicSessionMessages", () => {
         thinkingMs: 420,
         createdAt: t3,
         attachments: [
-          { id: "a2", filename: "gen.png", mimeType: "image/png", size: 456, imageStoragePath: "images/a2.png" },
+          { id: "a2", filename: "gen.png", mimeType: "image/png", size: 456, imageStoragePath: "images/a2.png", imageModel: "gpt-image-2.6-flare" },
+          { id: "a3", filename: "legacy.png", mimeType: "image/png", size: 123, imageStoragePath: "images/a3.png", imageModel: null },
+          { id: "a4", filename: "other.png", mimeType: "image/png", size: 123, imageStoragePath: "images/a4.png", imageModel: "private-alias" },
         ],
         notes: [],
       },
@@ -114,10 +117,17 @@ describe("loadPublicSessionMessages", () => {
     expect(result[0]).not.toHaveProperty("versions");
     expect(result[0].attachments[0]).not.toHaveProperty("imageStoragePath");
 
+    expect(result[0].attachments[0]).not.toHaveProperty("imageModel");
+
+    // Check the exact public payload, including the absence of private IDs and guessed labels.
+    expect(JSON.parse(JSON.stringify(result[1].generatedImages))).toStrictEqual([
+      { id: "a2", dataUrl: "/api/attachments/a2/image", mimeType: "image/png", modelLabel: "GPT Image 2.6 Flare" },
+      { id: "a3", dataUrl: "/api/attachments/a3/image", mimeType: "image/png" },
+      { id: "a4", dataUrl: "/api/attachments/a4/image", mimeType: "image/png" },
+    ]);
     expect(result[1]).toMatchObject({
       id: "m3",
       thinkingMs: 420,
-      generatedImages: [{ id: "a2", dataUrl: "/api/attachments/a2/image", mimeType: "image/png" }],
       attachments: [],
       proposals: [{ kind: "proposal", id: "p1", status: "pending" }],
       versions: { index: 2, total: 2, prevId: "m2", nextId: null },

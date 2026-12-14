@@ -2,17 +2,8 @@ import { parseStoredActivity } from "@/lib/chat-activity";
 import { versionsOf } from "@/lib/chat-branches";
 import { loadBranchTree } from "@/lib/chat-branch-store";
 import { proposalsByMessage } from "@/lib/page-ai/proposals";
+import { imageModelLabel } from "@/lib/image-model";
 import { prisma } from "@/lib/prisma";
-
-function toPublicAttachment<T extends { imageStoragePath?: string | null; id: string }>(attachment: T) {
-  // imageStoragePath はサーバー内の保存位置なので、クライアントへ直接渡さない。
-  // 代わりに添付画像 API の URL を dataUrl として付け、権限確認を経由して読ませる。
-  const { imageStoragePath: _imageStoragePath, ...rest } = attachment;
-  return {
-    ...rest,
-    dataUrl: _imageStoragePath ? `/api/attachments/${attachment.id}/image` : undefined,
-  };
-}
 
 // 表示中の枝（active: true）のメッセージ・添付・添付ノート・AI 提案をまとめて整形する。
 // GET /api/sessions/:id/messages が返す形。ノートの AI パネルも同じ API で会話を読む。
@@ -41,6 +32,7 @@ export async function loadPublicSessionMessages(
             mimeType: true,
             size: true,
             imageStoragePath: true,
+            imageModel: true,
           },
         },
         // 発言に添付したノート。タイトルとアイコンはノートから取り直す。ゴミ箱のノートと他人のノートは出さない。
@@ -66,6 +58,7 @@ export async function loadPublicSessionMessages(
               id: attachment.id,
               dataUrl: `/api/attachments/${attachment.id}/image`,
               mimeType: attachment.mimeType,
+              modelLabel: imageModelLabel(attachment.imageModel),
             }))
         : [];
 
@@ -80,7 +73,11 @@ export async function loadPublicSessionMessages(
       ...(versions.has(message.id) ? { versions: versions.get(message.id) } : {}),
       attachments: message.attachments
         .filter((attachment) => message.role !== "ASSISTANT" || !attachment.imageStoragePath)
-        .map(toPublicAttachment),
+        // Keep storage paths and deployment model IDs private.
+        .map(({ id, filename, mimeType, size, imageStoragePath }) => ({
+          id, filename, mimeType, size,
+          dataUrl: imageStoragePath ? `/api/attachments/${id}/image` : undefined,
+        })),
     };
   });
 }

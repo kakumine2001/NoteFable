@@ -64,6 +64,7 @@
     <string name="answer_copy_failed">복사하지 못했어요. 텍스트를 직접 선택해서 복사해 주세요.</string>
     <string name="image_download">이미지 다운로드</string>
     <string name="image_open">이미지 열기</string>
+    <string name="generated_by_model">생성 모델 · %1$s</string>
     <string name="generated_image">생성된 이미지</string>
     <string name="ai_reply">AI 답변</string>
     <string name="proposal_report">AI 콘텐츠 신고</string>

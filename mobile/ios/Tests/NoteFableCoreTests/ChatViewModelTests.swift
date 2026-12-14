@@ -911,6 +911,35 @@ final class ChatViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testImageResultKeepsTheStoredAttachmentIdBeforeHistoryArrives() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let vm = await newViewModel(backend, clock)
+        backend.imageResult = ImageResult(
+            sessionId: "img-1", image: GeneratedImagePayload(dataUrl: "data:image/png;base64,AAAA", id: "attachment-1", modelLabel: "Nano Banana 3")
+        )
+        vm.setImageMode(true)
+        vm.send("a red kite")
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(vm.state.messages.last?.images.first?.id, "attachment-1")
+        XCTAssertEqual(vm.state.messages.last?.images.first?.modelLabel, "Nano Banana 3")
+    }
+
+    @MainActor
+    func testOnlyMatchingImagesSurviveAnImmediateHistoryRead() async {
+        let inline = GeneratedImageDto(id: "a", dataUrl: "data:image/png;base64,AAAA")
+        let saved = GeneratedImageDto(id: "a", dataUrl: "/api/attachments/a/image")
+        let old = [UiMessage("local-1", .assistant, "", images: [inline])]
+        let loaded = [UiMessage("db-1", .assistant, "", images: [saved])]
+        let merged = carryLocalKeys(old, loaded)
+        XCTAssertEqual(withDeliveredImage(old, merged).first?.images, [inline])
+        XCTAssertEqual(merged.first?.images, [saved])
+        let other = GeneratedImageDto(id: "b", dataUrl: "/api/attachments/b/image")
+        let changed = [UiMessage("db-1", .assistant, "", images: [other])]
+        XCTAssertEqual(withDeliveredImage(old, carryLocalKeys(old, changed)).first?.images, [other])
+    }
+
+    @MainActor
     func testImageModeSendsThePromptToTheImageApiAndShowsTheResult() async {
         let clock = ChatTestClock()
         let backend = newBackend()

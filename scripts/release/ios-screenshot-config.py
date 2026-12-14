@@ -34,6 +34,7 @@ DEFAULT_DEVICES: tuple[str, ...] = ("iphone", "ipad")
 VALID_SCENES: tuple[str, ...] = (
     "chat-empty",
     "chat",
+    "chat-image-generating",
     "chat-image",
     "chat-image-viewer",
     "chat-sources",

@@ -299,6 +299,7 @@ erDiagram
         int size
         string extractedText
         string imageStoragePath
+        string imageModel
         datetime createdAt
     }
 
@@ -569,6 +570,7 @@ Session 1 -> N Message
 - `size`
 - `extractedText`
 - `imageStoragePath`
+- `imageModel`（可空）：仅新生成的助手图片记录实际生图模型 ID，分支复制时保留。用户上传和旧图不回填。
 
 其中：
 
