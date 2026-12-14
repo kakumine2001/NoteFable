@@ -122,6 +122,9 @@ class NoteFableApp : Application(), SingletonImageLoader.Factory {
             .getOrDefault(SystemText.Empty)
     }
 
+    /** 検索出典ファビコン専用の Cookie なし Coil 画像ローダー（本体の Cookie jar・認証とは分離）。 */
+    val faviconImageLoader: ImageLoader by lazy { newFaviconImageLoader(this) }
+
     // 附件图片要带登录 Cookie 才能读（服务端校验归属），所以让 Coil 复用同一个 OkHttp 客户端；缓存按身份分区（NoteFableImageLoader.kt）。
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         newNoteFableImageLoader(this, imageCaches) { imageCaches.httpClient(api.httpClient) }
