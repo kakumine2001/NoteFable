@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { NoteSaveError, NoteSaveQueue } from "./note-save-queue";
+import { EXTERNAL_SAVE_WAIT_MS, NoteSaveError, NoteSaveQueue } from "./note-save-queue";
 import type { NotePage } from "@/types/notes";
 
 const page: NotePage = { id: "page", title: "First", icon: null, cover: null, coverPosition: null, blocks: [], version: 0, groupId: null, createdAt: "2026-09-30", updatedAt: "2026-09-30" };
@@ -300,5 +300,102 @@ describe("page autosave queue", () => {
     unsubA();
     queue.edit({ title: "After unsub", icon: null, cover: null, coverPosition: null, blocks: [] });
     expect(listenerA).toHaveBeenCalledTimes(8);
+  });
+});
+
+describe("page autosave queue with leave saves sent outside the queue", () => {
+  const content = (title: string) => ({ title, icon: null, cover: null, coverPosition: null, blocks: [] });
+
+  it("lets its own save answer an out-of-order leave-save failure, and clears stale error/latest once saved", async () => {
+    let finish!: (value: NotePage) => void;
+    const save = vi.fn(() => new Promise<NotePage>((resolve) => { finish = resolve; }));
+    const queue = new NoteSaveQueue(page, save, () => {});
+    queue.edit(content("A"));
+    const flight = queue.flush();
+    queue.edit(content("AB"));
+    // 遅れて届いた離脱保存の 409（保存中だった A が先に確定しただけ）を、キュー自身の答えより先に衝突として出さない。
+    queue.applyExternalFailure(2, 409, "changed", { ...page, title: "A", version: 1 });
+    expect(queue.status).not.toBe("conflict");
+    finish({ ...page, title: "A", version: 1 });
+    await Promise.resolve();
+    await Promise.resolve();
+    finish({ ...page, title: "AB", version: 2 });
+    expect(await flight).toBe(true);
+    expect(queue).toMatchObject({ status: "saved", error: "", latest: undefined, version: 2, dirty: false });
+  });
+
+  it("does not let an older leave-save failure replace a newer conflict, and a newer leave-save success lifts a stale one", async () => {
+    const latest = { ...page, title: "Other tab", version: 5 };
+    const save = vi.fn().mockRejectedValue(new NoteSaveError("Conflict", 409, latest));
+    const queue = new NoteSaveQueue(page, save, () => {});
+    queue.edit(content("A"));
+    queue.edit(content("AB"));
+    expect(await queue.flush()).toBe(false);
+    expect(queue.status).toBe("conflict");
+    // 古いリビジョン（1）の離脱保存の失敗は、新しいリビジョン（2）の本当の衝突を上書きしない。
+    queue.applyExternalFailure(1, 500, "Server error");
+    expect(queue).toMatchObject({ status: "conflict", latest });
+    // 古いリビジョンの離脱保存が成功しても、より新しい版の本当の衝突は解かない。
+    queue.applyExternalSave(1, { ...page, title: "A", version: 1 });
+    expect(queue).toMatchObject({ status: "conflict", latest, dirty: true });
+  });
+
+  it("resolves a conflict that only came from an older revision once a leave save of a newer revision is confirmed", async () => {
+    const save = vi.fn().mockRejectedValueOnce(new NoteSaveError("Conflict", 409, { ...page, version: 1 }));
+    const queue = new NoteSaveQueue(page, save, () => {});
+    queue.edit(content("A"));
+    expect(await queue.flush()).toBe(false);
+    expect(queue.status).toBe("conflict");
+    queue.edit(content("AB"));
+    queue.applyExternalSave(2, { ...page, title: "AB", version: 2 });
+    expect(queue).toMatchObject({ status: "saved", latest: undefined, error: "", dirty: false, version: 2 });
+  });
+
+  it("waits for an attached leave save instead of sending the same revision, and falls back to sending after the wait limit", async () => {
+    vi.useFakeTimers();
+    const save = vi.fn(async (next: { title: string }, version: number) => ({ ...page, ...next, version: version + 1 }));
+    const queue = new NoteSaveQueue(page, save, () => {});
+    queue.edit(content("A"));
+    const never = new Promise<void>(() => {});
+    queue.attachExternalSave(1, queue.content, 0, never);
+    await vi.advanceTimersByTimeAsync(EXTERNAL_SAVE_WAIT_MS - 1);
+    expect(save).not.toHaveBeenCalled();
+    expect(queue.status).toBe("saving");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(queue).toMatchObject({ status: "saved", dirty: false, version: 1 });
+  });
+
+  it("confirms a recovered draft that a closed tab's leave save committed after reopening, then saves the newer typing on top", async () => {
+    // サーバー：閉じたタブの離脱保存（下書き A、版 0 基準）が、開き直した後で確定して版 1 になった。
+    const server = { title: "A", version: 1 };
+    const save = vi.fn(async (next: { title: string }, version: number) => {
+      if (version === server.version) {
+        server.title = next.title;
+        server.version += 1;
+        return { ...page, ...next, version: server.version };
+      }
+      if (next.title === server.title) return { ...page, ...next, version: server.version };
+      throw new NoteSaveError("Conflict", 409, { ...page, title: server.title, version: server.version });
+    });
+    const queue = new NoteSaveQueue({ ...page, version: 0 }, save, () => {}, { ...content("A"), version: 0 });
+    expect(queue.status).toBe("pending");
+    queue.edit(content("AB"));
+    expect(await queue.flush()).toBe(true);
+    expect(save.mock.calls.map(([next, version]) => [next.title, version])).toEqual([["AB", 0], ["A", 0], ["AB", 1]]);
+    expect(queue).toMatchObject({ status: "saved", version: 2, dirty: false });
+    expect(server).toEqual({ title: "AB", version: 2 });
+  });
+
+  it("keeps both copies when the recovered draft was not what the server has (a real conflict)", async () => {
+    const latest = { ...page, title: "Phone edit", version: 1 };
+    const save = vi.fn().mockRejectedValue(new NoteSaveError("Conflict", 409, latest));
+    const queue = new NoteSaveQueue({ ...page, version: 0 }, save, () => {}, { ...content("A"), version: 0 });
+    queue.edit(content("AB"));
+    expect(await queue.flush()).toBe(false);
+    // 下書きの確認（A）も 409：本当に別の場所で書き換えられた。手元の AB と最新の両方を残す。
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(queue).toMatchObject({ status: "conflict", latest, dirty: true });
+    expect(queue.draft.title).toBe("AB");
   });
 });
