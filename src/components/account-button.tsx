@@ -56,8 +56,12 @@ export function AccountAppIconSync() {
 // どのログインも未設定の環境では何も表示しない。状態はページ全体で 1 つ（account-store）。
 export function AccountButton() {
   const { t, setPreference } = useI18n();
-  const { account } = useAccount();
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const { account, generation } = useAccount();
+  // 設定の窓を開いた利用者の世代。別タブで利用者が変わったら（account-store.ts）、前の利用者の設定の窓は閉じたままにする
+  // （新しい利用者の情報が読めたときに、前の人の窓が勝手に開き直さないように）。
+  const [openFor, setOpenFor] = useState<number | null>(null);
+  const settingsOpen = openFor === generation;
+  const setSettingsOpen = (open: boolean) => setOpenFor(open ? generation : null);
   const user = account?.user ?? null;
 
   if (!account?.configured) return null;
