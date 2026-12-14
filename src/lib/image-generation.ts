@@ -1,9 +1,15 @@
+import sharp from "sharp";
+import { sniffImage } from "@/lib/note-file-keys";
 import { optionalEnv, requireEnv } from "@/lib/env";
-import { DEFAULT_IMAGE_MODEL } from "@/lib/models";
+import { DEFAULT_IMAGE_MODEL, IMAGE_MODELS, type ImageModel } from "@/lib/models";
+import { fitImageReference } from "@/lib/image-reference";
+import { postGeminiImageRequest } from "@/lib/image-routing";
+import { MAX_GEMINI_IMAGE_TOTAL_BYTES } from "@/lib/upload-limits";
 import { stringifyJsonForProxy } from "@/lib/proxy-json";
+import { upstreamHttpError } from "@/lib/upstream-fetch";
 import { buildUpstreamErrorMessage } from "@/lib/upstream-errors";
 
-// OpenAI Images API（/images/generations と /images/edits）。
+// OpenAI Images API と Gemini Interactions API の共通の戻り値。
 // チャットの画像生成（/api/images）とワークスペースの画像生成・スケッチ変換（/api/pages/images）が共用する。
 
 export type ImageApiResponse = {
@@ -52,7 +58,21 @@ export function findGeneratedImage(data?: ImageApiResponse): string | undefined 
   return image?.b64_json;
 }
 
+// A valid header alone doesn't mean that the pixels survived the trip from the provider.
+// Decode before storing or charging for an unusable result. Keep the original bytes.
+export async function generatedImageType(buffer: Buffer) {
+  const mime = sniffImage(buffer);
+  if (!mime) return null;
+  try {
+    await sharp(buffer, { failOn: "error" }).resize(1, 1, { fit: "fill" }).raw().toBuffer();
+    return mime;
+  } catch {
+    return null;
+  }
+}
+
 export type ImageApiRequestOptions = {
+  model?: ImageModel;
   signal?: AbortSignal;
 };
 
@@ -64,6 +84,7 @@ export async function createImageApiGeneration(
 ) {
   // テキストだけの画像生成は Images API を使う。互換プロキシ経由の Responses 画像ツールは
   // 同期完了前に 524 HTML で切られることがある。
+  if (options?.model === "nano_banana") return createNanoBananaImage(prompt, size, [], options.signal);
   const apiKey = requireEnv("OPENAI_API_KEY");
   const baseURL = optionalEnv("OPENAI_BASE_URL") || "https://api.openai.com/v1";
 
@@ -71,7 +92,7 @@ export async function createImageApiGeneration(
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json; charset=utf-8" },
     body: stringifyJsonForProxy({
-      model: optionalEnv("OPENAI_IMAGE_MODEL") || DEFAULT_IMAGE_MODEL,
+      model: options?.model ? IMAGE_MODELS[options.model] : optionalEnv("OPENAI_IMAGE_MODEL") || DEFAULT_IMAGE_MODEL,
       prompt,
       n: 1,
       size,
@@ -96,13 +117,14 @@ export async function createImageApiEdit(
   imageInputs: readonly ImageEditInput[],
   options?: ImageApiRequestOptions,
 ) {
+  if (options?.model === "nano_banana") return createNanoBananaImage(prompt, size, imageInputs, options.signal);
   // 参照画像つき生成は Images API の /images/edits を使う。
   // Responses 経由だと互換プロキシで HTML timeout が返ることがある。
   const apiKey = requireEnv("OPENAI_API_KEY");
   const baseURL = optionalEnv("OPENAI_BASE_URL") || "https://api.openai.com/v1";
   const formData = new FormData();
 
-  formData.append("model", optionalEnv("OPENAI_IMAGE_MODEL") || DEFAULT_IMAGE_MODEL);
+  formData.append("model", options?.model ? IMAGE_MODELS[options.model] : optionalEnv("OPENAI_IMAGE_MODEL") || DEFAULT_IMAGE_MODEL);
   formData.append("prompt", prompt);
   formData.append("n", "1");
   formData.append("size", size);
@@ -136,4 +158,68 @@ export async function createImageApiEdit(
   if (!response.ok) throw imageApiError(response, data, text);
 
   return data;
+}
+
+const aspectRatio: Record<GenerationSize, string | undefined> = {
+  auto: undefined,
+  "1024x1024": "1:1",
+  "1024x1536": "2:3",
+  "1536x1024": "3:2",
+};
+
+type GeminiImageResult = {
+  status?: string;
+  steps?: Array<{ type: string; content?: Array<{ type: string; data?: string }> }>;
+};
+
+async function createNanoBananaImage(
+  prompt: string, size: GenerationSize, images: readonly ImageEditInput[], signal?: AbortSignal,
+): Promise<ImageApiResponse> {
+  const failure = "Failed to generate image.";
+  // Numbering in the chat prompt must still match the order of the original references.
+  const input: Array<{ type: "text"; text: string } | { type: "image"; mime_type: string; data: string }> = [
+    { type: "text", text: prompt },
+  ];
+  let remaining = MAX_GEMINI_IMAGE_TOTAL_BYTES;
+  for (const [index, image] of images.entries()) {
+    signal?.throwIfAborted();
+    const budget = Math.floor(remaining / (images.length - index));
+    const copy = await fitImageReference(image.buffer, image.mimeType, budget).catch(() => {
+      // The same bytes cannot recover on retry. Keep decoder diagnostics private.
+      throw new ImageApiError(failure, 422);
+    });
+    input.push({ type: "image", mime_type: copy.mimeType, data: copy.buffer.toString("base64") });
+    remaining -= copy.buffer.byteLength;
+  }
+
+  const response = await postGeminiImageRequest("interactions", {
+    model: IMAGE_MODELS.nano_banana,
+    input,
+    store: false,
+    response_format: { type: "image", mime_type: "image/png", background: "opaque", image_size: "1K", aspect_ratio: aspectRatio[size] },
+  }, signal);
+  // Never return a provider error body, input echo, thought image or partial result to the client.
+  if (response.status === 429) {
+    const { category } = await upstreamHttpError("gemini", response);
+    throw new ImageApiError(failure, response.status, category === "config" ? "insufficient_quota" : undefined);
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new ImageApiError(failure, response.status);
+  }
+  // A transport failure after the headers arrived is still retryable. Only
+  // classify the result once the entire response has been read.
+  const text = await response.text();
+  let result: GeminiImageResult | null;
+  try {
+    result = JSON.parse(text);
+  } catch {
+    throw new ImageApiError(failure, 422);
+  }
+  if (result?.status !== "completed" || !Array.isArray(result.steps)) throw new ImageApiError(failure, 422);
+  const image = result.steps.filter(step => step?.type === "model_output")
+    .flatMap(step => Array.isArray(step.content) ? step.content : [])
+    .findLast(part => part?.type === "image" && typeof part.data === "string" && part.data.length > 0);
+  if (!image?.data) throw new ImageApiError(failure, 422);
+  return { data: [{ b64_json: image.data }] };
 }

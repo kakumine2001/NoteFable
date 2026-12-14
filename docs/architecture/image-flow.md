@@ -63,9 +63,21 @@ Claude 使用独立的模型输入副本（`src/lib/claude-image.ts`、Sharp）�
 
 `/api/images` 使用独立的双层生图额度（月 / 账期总量 + 每日张数，与聊天次数分开统计）：未登录 10 张/月且 3 张/天（同网络另共享 30 张/月）、免费登录 20 张/月且 5 张/天、Pro 60 张/账期且 10 张/天。在调用 OpenAI 前在同一事务内预占两层计数，任一层满额即返回 `429`（`{ error, code: "usage_limit", tier, kind: "image" }`）；游客看到登录引导，已登录免费用户在启用订阅时看到升级引导（`UpgradePrompt`）。设置的“方案”页里 Pro 同时显示本期与今日两条进度条，免费方案平时只显示今日条、仅在月上限用满时补显示满额的本月条。生成或保存失败、没有交付图片时退还次数。档位与重置规则见[用量计数](database.md#usagecounter)与[付费方案](billing.md)。生成前还检查文件存储：用量已满或参考图放不下时返回 413 `code: "storage_limit"`（不调用 OpenAI、不计次数）；生成后的图片和参考图登记为 `StoredFile`（`CHAT_IMAGE`）并计入用量，这时不再检查上限（费用已经产生）。新聊天的会话、提问消息、带生成图的回答以及标题和更新时间在同一个事务里保存（和 `/api/chat` 一样，新聊天的会话和第一条发言一起创建；已有会话先锁住会话行再读末尾，生成期间会话被删掉时 404 `Session not found.`、退还次数并删除已存的图片）：会话和两条消息的 ID 事先生成，遇到暂时性的数据库错误时整个事务再试一次（和 `/api/chat` 保存回答一样；第一次其实已提交、只是确认没传回时，再试会撞上同一 ID，就按已保存处理），不因一次连接抖动丢掉已付费生成的图片。仍然保存失败时会话和消息都不留下，已存的参考图和生成图立即删除（仍有附件行指向的不删，以防提交其实成功了），返回 500 并退还次数，重发不会留下空会话或重复的提问。
 
-工作区（笔记、白板、幻灯片）的“AI 生成图片”与白板选区“草图变图片”（`POST /api/pages/images`，共用 `src/components/workspace-image-dialog.tsx` 与 `src/lib/page-images.ts`）用同一个生图额度（同样预占、没有交付图片时退还）和同一段请求代码（`src/lib/image-generation.ts` 的 `createImageApiGeneration` 与 `createImageApiEdit`），但不建会话、不留聊天记录：纯文字请求（`application/json`）走 `/images/generations`；带参考草图的请求（`multipart/form-data`，字段 `referenceImage`，经 `sniffImage` 校验为 PNG/JPEG/WebP 且不超过 4 MiB，`prompt` 可省略、默认补草图转换提示词）走 `/images/edits`，**参考草图只在内存转交上游，绝不落盘或入库**。生成前先查存储空间，完成图片存成笔记文件（`NOTE_FILE`，计入存储用量），返回 `{ url, name, mimeType, size, prompt, reportToken }` 在对话框内展示预览（可改提示词或比例重新生成、也可在预览区直接举报），点击插入后写入当前页面并由页面保存设为使用中，没被用上的由文件清理删掉。笔记支持斜杠菜单 `/generate image` 与图片块上传/替换面板的“用 AI 生成”；白板支持工具栏图片菜单、更多工具菜单、右上选项菜单的“用 AI 生成”以及选中元素后右侧属性面板的“变成图片”（草图变图片，插在原选区右侧并保留原草图）；幻灯片支持工具栏图片菜单与右侧图片检查器的“用 AI 生成”；三种类型处于可编辑状态时也可在页面 AI 面板的“＋”菜单直接打开。见 [slides.md](slides.md#图片) 与 [whiteboard.md](whiteboard.md#保存)。AI 幻灯片向导开启逐页配图时也调这个接口（纯文字请求），不经预览对话框，生成后直接填进对应页的图片占位，见 [slides.md](slides.md#ai-生成幻灯片)。
+工作区（笔记、白板、幻灯片）的“AI 生成图片”与白板选区“草图变图片”（`POST /api/pages/images`，共用 `src/components/workspace-image-dialog.tsx` 与 `src/lib/page-images.ts`）用同一个生图额度（同样预占、没有交付图片时退还）和同一段请求代码（`src/lib/image-generation.ts` 的 `createImageApiGeneration` 与 `createImageApiEdit`），但不建会话、不留聊天记录：支持纯文字请求（`application/json`）和带参考草图的请求（`multipart/form-data`，字段 `referenceImage`，经 `sniffImage` 校验为 PNG/JPEG/WebP 且不超过 4 MiB，`prompt` 可省略、默认补草图转换提示词），**参考草图只在内存转交上游，绝不落盘或入库**。生成前先查存储空间，完成图片存成笔记文件（`NOTE_FILE`，计入存储用量），返回 `{ url, name, mimeType, size, prompt, reportToken }` 在对话框内展示预览（可改提示词或比例重新生成、也可在预览区直接举报），点击插入后写入当前页面并由页面保存设为使用中，没被用上的由文件清理删掉。笔记支持斜杠菜单 `/generate image` 与图片块上传/替换面板的“用 AI 生成”；白板支持工具栏图片菜单、更多工具菜单、右上选项菜单的“用 AI 生成”以及选中元素后右侧属性面板的“变成图片”（草图变图片，插在原选区右侧并保留原草图）；幻灯片支持工具栏图片菜单与右侧图片检查器的“用 AI 生成”；三种类型处于可编辑状态时也可在页面 AI 面板的“＋”菜单直接打开。见 [slides.md](slides.md#图片) 与 [whiteboard.md](whiteboard.md#保存)。AI 幻灯片向导开启逐页配图时也调这个接口（纯文字请求），不经预览对话框，生成后直接填进对应页的图片占位，见 [slides.md](slides.md#ai-生成幻灯片)。
 
-默认使用 `gpt-image-2.6-sunburst`，可通过 `OPENAI_IMAGE_MODEL` 覆盖。图片生成和编辑与 GPT-6 Luna 聊天共用服务端 `OPENAI_API_KEY`，默认接入点为 `https://api.openai.com/v1`（可通过 `OPENAI_BASE_URL` 覆盖）。单次 prompt 最多 4,000 字符（超出返回 413），可选 `size`（`1024x1024 | 1024x1536 | 1536x1024 | auto`，默认 `auto`）与 `quality`（`low | medium | high | auto`，默认 `auto`），固定 `background: "opaque"`、`output_format: "png"`、`n: 1`（避免模型在流程图 / 示意图等场景下擅自输出透明或半透明 PNG），上游临时失败自动重试一次（最多 2 次尝试；只重试网络失败、超时、408/409、限流的 429 和 5xx，安全拒绝、参数错误等其他 4xx 和余额不足的 429 不重试，工作区生图 `/api/pages/images` 同样）；当前上传参考图只接受 PNG / JPEG / WebP（其他格式返回 400）。模型访问权限取决于 OpenAI 项目设置。
+**自动选择图片模型**。Google 和 OpenAI 共用上述额度。聊天和工作区先验证权限、检查存储空间并预占两层计数，然后向 [Gemini Decisions API](https://ai.google.dev/gemini-api/docs/decisions-api) 提交一道 `choice` 题。决策模型 `gemini-decision-1` 只接收本次描述（草图转图时包含保留布局的要求）和参考图数量，不接收历史对话、文件名或图片内容。服务端校验选项后仅调用一个生图模型，临时错误重试沿用同一选择，不因拒绝或失败切换供应商。
+
+| 选项 | 上游模型 | 初始选择条件 |
+| --- | --- | --- |
+| `flare` | `gpt-image-2.6-flare` | 常规插画、图标、草稿、简单修改，满足要求后优先考虑成本和速度 |
+| `sunburst` | `gpt-image-2.6-sunburst` | 需要保留其他区域的精准修改、复杂构图和高细节成图 |
+| `nano_banana` | `gemini-nano-banana-3` | 新制教学标注图、信息图、多语言文字及多图融合 |
+
+严格保留原图优先于文字排版。决策超时（2 秒）、请求失败或返回无效选项时使用 Flare。决策日志只记录模型、耗时、可用的置信度和回退原因。置信度未用真实请求校准，不硬设阈值。未配置 Gemini 密钥时，使用 `OPENAI_IMAGE_MODEL` 或默认 Sunburst。
+
+[Google 生图](https://ai.google.dev/gemini-api/docs/image-generation)使用 Interactions API，`store: false`，请求单张不透明背景的 1K PNG（`background: "opaque"`），按传入尺寸映射到 1:1、3:2 或 2:3，自动比例时不指定。参考图只在模型副本上按需等比压缩，合计最多 12 MiB，传输顺序不变。参考图处理失败时，返回通用错误，不重试。Google 返回 429 时，余额耗尽、账单账号错误或额度上限为零不重试，临时限流仍可重试一次。聊天与工作区保存前验证返回图片能解码。聊天通过流式 JSON 返回原图与附件 ID，客户端仍一次读取完整结果。
+
+OpenAI 图片生成和编辑与 GPT-6 Luna 聊天共用服务端 `OPENAI_API_KEY`，默认接入点为 `https://api.openai.com/v1`（可通过 `OPENAI_BASE_URL` 覆盖）。单次 prompt 最多 4,000 字符（超出返回 413），可选 `size`（`1024x1024 | 1024x1536 | 1536x1024 | auto`，默认 `auto`）与 `quality`（`low | medium | high | auto`，默认 `auto`），固定 `background: "opaque"`、`output_format: "png"`、`n: 1`（避免模型在流程图 / 示意图等场景下擅自输出透明或半透明 PNG），上游临时失败自动重试一次（最多 2 次尝试；只重试网络失败、超时、408/409、限流的 429 和 5xx，安全拒绝、参数错误等其他 4xx 和余额不足的 429 不重试，工作区生图 `/api/pages/images` 同样）；当前上传参考图只接受 PNG / JPEG / WebP（其他格式返回 400）。模型访问权限取决于各供应商的项目设置。
 
 前端开启：
 
@@ -92,14 +104,17 @@ sequenceDiagram
     actor User
     participant Browser
     participant ImageAPI
-    participant OpenAI
+    participant Decisions
+    participant Generator
     participant Storage
     participant Database
 
     User->>Browser: Enter image prompt
     Browser->>ImageAPI: Submit request
-    ImageAPI->>OpenAI: Generate or edit image
-    OpenAI-->>ImageAPI: Return image data
+    ImageAPI->>Decisions: Current prompt and reference count
+    Decisions-->>ImageAPI: Choose one model
+    ImageAPI->>Generator: Generate or edit image
+    Generator-->>ImageAPI: Return image data
     ImageAPI->>Storage: Store generated image
     Storage-->>ImageAPI: Return storage path
     ImageAPI->>Database: Save messages and attachment
@@ -108,7 +123,7 @@ sequenceDiagram
 
 ### 有参考图
 
-区别只有 OpenAI endpoint：
+Nano Banana 3 在同一个请求中按顺序附上参考图。两款 OpenAI 模型按有无参考图选择接口。
 
 ```text
 无参考图片 -> /images/generations
@@ -117,9 +132,9 @@ sequenceDiagram
 
 参考图也会作为用户 Message 的 Attachment 保存。
 
-已有会话生成图片时，服务端在确认会话归属后读取最近 24 条 USER/ASSISTANT 消息，将最近最多 8,000 字符的对话及附件提取文本作为背景加入 Images API 的 prompt；本次用户指令优先，转换后的 prompt 不写入可见聊天记录。无会话历史时直接使用本次输入。
+已有会话生成图片时，服务端在确认会话归属后读取最近 24 条 USER/ASSISTANT 消息，将最近最多 8,000 字符的对话及附件提取文本作为背景加入已选模型的 prompt；本次用户指令优先，转换后的 prompt 不写入可见聊天记录。无会话历史时直接使用本次输入。
 
-本次上传的参考图保留，并与最近 24 条消息中的历史 PNG/JPEG/WebP（包括助手生成的图片）一起传入 `/images/edits`；历史图片不重复存储为本次上传。当前图片与历史图片合计最多 10 张、100 MiB，其中历史图片的模型副本合计最多占 15 MiB。历史候选先保留最新结果和最早的用户上传原图，再按新到旧填充剩余名额；字节预算按可用名额分配，超出单张份额的历史图片仅对模型副本进行等比缩小和保留透明度的 WebP 压缩（先尝试最长边 2048，再按需降低到 1536/1024/768），以便原图和编辑结果同时可见。存储原图及历史预览不变。无法读取、无法处理或原始文件超过 100 MiB 的旧图片跳过，以免阻断全新题材的生成。模型结合编号映射和当前指令决定使用哪些参考图，不通过原图关键词猜测用户意图。
+本次上传的参考图保留，并与最近 24 条消息中的历史 PNG/JPEG/WebP（包括助手生成的图片）一起传给已选模型；历史图片不重复存储为本次上传。当前图片与历史图片合计最多 10 张、100 MiB，其中历史图片的模型副本合计最多占 15 MiB。历史候选先保留最新结果和最早的用户上传原图，再按新到旧填充剩余名额；字节预算按可用名额分配，超出单张份额的历史图片仅对模型副本进行等比缩小和保留透明度的 WebP 压缩（先尝试最长边 2048，再按需降低到 1536/1024/768），以便原图和编辑结果同时可见。存储原图及历史预览不变。无法读取、无法处理或原始文件超过 100 MiB 的旧图片跳过，以免阻断全新题材的生成。模型结合编号映射和当前指令决定使用哪些参考图，不通过原图关键词猜测用户意图。
 
 发送前按历史时间、附件顺序排列历史图片，再附加本次上传；prompt 中的编号映射精确对应二进制顺序，标明来源、对话轮次、附件位置与文件名。对话文字达到上限后仍保留每轮的图片数量和轮次，模型可按当前指令选择实际提供的原图、生成结果或新附件，忽略无关图片。只有编号映射中的图片可见；模型不得假装能看到未提供的历史图片或用其他图片冒充，需要精确编辑未能复用的旧图时应重新上传。
 

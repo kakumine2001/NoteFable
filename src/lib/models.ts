@@ -1,8 +1,14 @@
 // 画面初期表示と不正値フォールバックで使う標準モデル。
 export const DEFAULT_MODEL = "gpt-6-luna";
 
-// 参照画像の編集にも使う標準の画像生成モデル。
-export const DEFAULT_IMAGE_MODEL = "gpt-image-2.6-sunburst";
+// Server-side image choices, independent of the chat model picker.
+export const IMAGE_MODELS = {
+  flare: "gpt-image-2.6-flare",
+  sunburst: "gpt-image-2.6-sunburst",
+  nano_banana: "gemini-nano-banana-3",
+} as const;
+export type ImageModel = keyof typeof IMAGE_MODELS;
+export const DEFAULT_IMAGE_MODEL = IMAGE_MODELS.sunburst;
 
 // UI と API が受け付ける推論強度の一覧。as const にして型にも利用する。
 export const REASONING_EFFORTS = [

@@ -1,6 +1,6 @@
 import { readStoredImage } from "@/lib/storage";
 import { MAX_UPLOAD_FILES, MAX_UPLOAD_TOTAL_BYTES } from "@/lib/upload-limits";
-import sharp from "sharp";
+import { fitImageReference } from "@/lib/image-reference";
 
 export type ImageInputAttachment = {
   filename: string;
@@ -24,16 +24,6 @@ type ContextMessage = {
 const HISTORY_TEXT_CHARS = 8_000;
 const HISTORY_IMAGE_BYTES = 15 * 1024 * 1024;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
-
-async function fitHistoryImage(buffer: Buffer, mimeType: string, maxBytes: number) {
-  if (buffer.byteLength <= maxBytes) return { buffer, mimeType };
-  // Optimize only the model's reference copy. Preserve originals in storage.
-  for (const width of [2048, 1536, 1024, 768]) {
-    const copy = await sharp(buffer).rotate().resize({ width, height: width, fit: "inside", withoutEnlargement: true }).webp({ quality: 80 }).toBuffer();
-    if (copy.byteLength <= maxBytes) return { buffer: copy, mimeType: "image/webp" };
-  }
-  throw new Error("Reference image exceeds the model transport budget.");
-}
 
 // Messages must come from the owned session, newest first. Number references so
 // the image model can distinguish an original, subsequent edits, and new uploads.
@@ -65,7 +55,7 @@ export async function buildImageContext(
     if (selected.has(path) || attachment.size > MAX_UPLOAD_TOTAL_BYTES) continue;
     try {
       const originalBuffer = await readStoredImage(path, MAX_UPLOAD_TOTAL_BYTES);
-      const fitted = await fitHistoryImage(originalBuffer, attachment.mimeType, Math.min(imageBytes, perImageBytes));
+      const fitted = await fitImageReference(originalBuffer, attachment.mimeType, Math.min(imageBytes, perImageBytes));
       imageBytes -= fitted.buffer.byteLength;
       selected.set(path, { image: { filename: fitted.mimeType === attachment.mimeType ? attachment.filename : `${attachment.filename}.webp`, ...fitted, size: fitted.buffer.byteLength }, filename: attachment.filename, turn, position, role });
     } catch {

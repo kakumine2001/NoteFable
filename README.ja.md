@@ -179,7 +179,7 @@ flowchart LR
 | **Gemini 4 Hydrogen** | 画像入力、ネイティブ Google 検索（`google_search`）、Notes ツール | `low / medium / high / xhigh`（既定 `medium`） | Google Gemini Interactions API。推論スライダーは星光パーティクル |
 | **Gemini 4 Neon** | 画像入力、ネイティブ Google 検索（`google_search`）、Notes ツール | `low / medium / high / xhigh`（既定 `medium`） | Google Gemini Interactions API。推論スライダーは星光パーティクル |
 
-- **画像生成**：現在のチャットモデルとは独立している。どのモデルでも Create an image を開け、`/api/images` は常に OpenAI の画像 API を呼び出し、選択中のチャットモデルはメッセージに記録されるだけである。
+- **画像生成**はチャットモデルから独立。チャットとワークスペースの画像生成・編集では、リクエストごとに Gemini Decision 1 が GPT Image 2.6 Flare、GPT Image 2.6 Sunburst、Nano Banana 3 から一つを選ぶ。判定に失敗した場合は Flare、Gemini のキーが未設定の場合は設定済みの OpenAI 画像モデルを使う。
 - **Notes ツールと提案システム**：4 社のモデルはいずれも、`search_notes` / `list_pages` / `read_note` で現在のユーザーのページを読み（Trash を除く）、`list_chat_attachments` で現在のチャットの添付を調べ、`propose_note_edit` / `propose_note_create` でノートの修正または新規作成を提案し（条件を満たすチャットの画像をノートに入れられる）、`propose_whiteboard_edit` / `propose_whiteboard_create` でホワイトボードの修正または新規作成を提案し、`propose_slides_edit` / `propose_slides_create` でスライドの修正（安定した `slide.id` による編集、分割 / 結合、並べ替え、文字を変えずに全体のスタイルを変える `restyle_deck` を含む）または新規作成を提案できる（どのカードでも変更前 / 変更後のサムネイルと要約を見られる）。提案は `NoteProposal` テーブルに保存され、既定では確認待ちのカードを表示し、Apply / Create note / Create whiteboard / Create slides を押した後に 1 回だけ反映される。ノート、ホワイトボード、スライドの AI パネルで「自動適用」をオンにすると、開いているロックされていないページへの修正と新規ページの作成は即時に保存される（ほかのページへの変更は引き続き確認が必要）。適用済みの提案はワンクリックで取り消せ（編集は巻き戻し、新規作成は Trash に移る）、提案カードと AI が書き込んだページは報告できる。詳しくは [chat-flow.md](docs/architecture/chat-flow.md#ai-操控底座框架--各类型适配器158) を参照。
 - **長いコンテキストとネイティブの自動圧縮**：
   - Claude は既定で `max_tokens: 128000`（思考と回答を含む）、1,000,000 トークンのコンテキスト。`compact-2026-01-12` ベータと `compact_20260112` を使う（公式の既定である入力 150,000 トークンで発動）。GPT-6 Luna は `context_management: [{type: "compaction"}]` をリクエストする（公式の既定の発動値をそのまま使う）。要約が発動すると追加の使用量が発生する。
@@ -243,7 +243,7 @@ flowchart LR
 
 - **フロントエンドとフルスタック**：Next.js 16 App Router · React 19 · Tailwind CSS v4
 - **データとストレージ**：Prisma 7 · Neon PostgreSQL 18 · Private Vercel Blob
-- **モデル API**：OpenAI Responses API / Images API · DeepSeek Responses API · Anthropic Messages API · Google Gemini Interactions API
+- **モデル API**：OpenAI Responses API / Images API · DeepSeek Responses API · Anthropic Messages API · Google Gemini Interactions API / Decisions API
 - **デプロイと計測**：Vercel（GitHub `main` と連動して自動デプロイ）· `@vercel/analytics` · `@vercel/speed-insights`（`src/app/layout.tsx` で有効化済み。公開共有ページ `/s/…` とネイティブアプリに埋め込む編集ページ `/note-embed` からは送信しない）
 
 ### 本番デプロイの概要
