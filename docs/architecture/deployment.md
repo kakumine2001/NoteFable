@@ -80,6 +80,14 @@ kakumine2001 / NoteFable
 
 不要只看域名。
 
+### 合并收尾时清理 Preview
+
+合并后从干净的主工作区运行 `npm run git:cleanup`，更新到 `origin/main` 后顺带清理 NoteFable 的 Vercel Preview。手动盘点加 `-- --dry-run`。使用本机登录的 GitHub CLI 和 Vercel CLI，无需在 GitHub 配置部署令牌。其他工作区只做原有 Git 清理。直接在 GitHub 关闭 PR 时，下一次在主工作区收尾再清理。
+
+- 对照所有开放 PR，保留来源分支、目标分支、当前提交或 PR 编号命中的预览。没有 PR 编号的部署留一小时，避免在推送和建 PR 之间误删。
+- 仅清理本仓库已结束的 GitHub Preview，包括已合并、已关闭和无 PR 的旧分支。保留生产、可回滚、构建中、自定义环境、额外域名和无法确认归属的部署。删除前再核对部署详情与开放 PR。查询失败时停止并报错，下次重跑继续。
+- 删除后旧预览链接失效。清理不返还 [Hobby 的部署次数](https://vercel.com/docs/limits#deployments-per-day-hobby)，也不清理 Neon 或 Blob。
+
 ### 部署之后仍开着的页面（版本错位）
 
 新的生产部署上线后，已经打开的页面（浏览器标签页，以及 Android 常驻最长 30 分钟的 `/note-embed` WebView、iOS 的编辑器池）仍在运行旧版本的代码。它之后按需下载的分块（`/_next/static/chunks/` 下的 JS / CSS）用的是旧文件名，新部署里已经没有这些文件，Vercel 回 404（`HEAD` 和 `GET` 都是，`HEAD` 不带正文；2026-12-12 在生产主机上实测）。`src/lib/chunk-retry.ts` 在第一次失败后用一次 `HEAD` 确认，遇到 404 / 410 立刻放弃，不再重试约 14 秒，各处既有的失败状态（“Reload page” 或 “Check your connection, then reload the page.”）随即出现；重新加载页面就拿到新版本。
