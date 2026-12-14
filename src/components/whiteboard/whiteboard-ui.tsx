@@ -13,6 +13,7 @@ import { FloatingEmojiPopover, floatingPositionFor, usePickerBackToClose, type F
 import { msg } from "@/lib/i18n/translate";
 import { AI_PANEL_EVENT, isAiPanelCoveringEnd } from "@/lib/note-edit-bridge";
 import type { WhiteboardActions } from "@/lib/whiteboard/excalidraw-bridge";
+import type { ToolbarItemId, ToolbarLayout } from "@/lib/whiteboard/toolbar-fit";
 import type { PageCardPreview } from "@/lib/whiteboard/links";
 import { WhiteboardStylePanel, type WhiteboardMindmapPanel, type WhiteboardStyle } from "@/components/whiteboard/whiteboard-style-panel";
 import { TEMPLATE_ICONS, TEMPLATE_NAMES } from "@/components/whiteboard/whiteboard-mindmap";
@@ -85,6 +86,8 @@ export type WhiteboardChromeProps = {
   editable: boolean;
   embedded: boolean;
   compact: boolean;
+  // 下の道具のツールバーに並べる道具と「その他」へ移した道具（キャンバスの幅で決まる。toolbar-fit.ts）。
+  toolbar: ToolbarLayout;
   showTitle: boolean;
   theme: "light" | "dark";
   actions: WhiteboardActions | null;
@@ -156,7 +159,8 @@ export function WhiteboardChrome(props: WhiteboardChromeProps) {
     <WhiteboardMenu {...props} />
     {editable && <WhiteboardToolbar {...props} onToolButton={onToolButton} />}
     {showEditablePanel && <WhiteboardStylePanel ui={ui} drawMode={props.drawMode} compact={compact} theme={props.theme}
-      actions={props.actions} onLink={props.onLink} onOpenLink={props.onOpenLink} onAskAi={props.onAskAi}
+      // AI の入口は 1 つ：右下の AI ボタン（aiSlot、選んだ要素を自動で添付）がある画面では出さず、ボタンのない分割表示だけパネルに出す。
+      actions={props.actions} onLink={props.onLink} onOpenLink={props.onOpenLink} onAskAi={props.aiSlot ? undefined : props.onAskAi}
       onTurnIntoImage={props.onTurnIntoImage} reportImageId={ui.reportableImageId} onReportImage={props.onReportImage}
       editableFormulaId={ui.editableFormulaId} onEditFormula={props.onEditFormula}
       selectedPageCard={props.selectedPageCard}
@@ -204,7 +208,7 @@ function ToolButton({ tool, active, onSelect, label }: { tool: WhiteboardTool; a
   </button>;
 }
 
-function WhiteboardToolbar({ ui, drawMode, compact, onSelectTool, onToolButton, onLink, onInsertPageCard, onInsertFormula, onGenerateImage, onImportPdf, onInsertTemplate }: WhiteboardChromeProps & {
+function WhiteboardToolbar({ ui, drawMode, toolbar, onSelectTool, onToolButton, onLink, onInsertPageCard, onInsertFormula, onGenerateImage, onInsertTemplate }: WhiteboardChromeProps & {
   // ツールバーの道具のボタンを押したとき（選択中の描く道具をもう一度押すと、見た目のパネルを畳む）。メニューから選ぶときは onSelectTool。
   onToolButton: (tool: WhiteboardTool) => void;
 }) {
@@ -219,32 +223,33 @@ function WhiteboardToolbar({ ui, drawMode, compact, onSelectTool, onToolButton, 
   const pick = (tool: WhiteboardTool) => { close(); if (SHAPES.includes(tool)) setShape(tool); onSelectTool(tool); };
   const open = (kind: "shapes" | "image" | "more") => (event: React.MouseEvent<HTMLButtonElement>) =>
     setMenu({ anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, kind });
-  // スマホでは、よく使う道具だけを並べ、残りは「その他」に入れる。
-  const primary: WhiteboardTool[] = compact
-    ? ["hand", "select", "pen", "highlighter", "eraser", "text", "sticky"]
-    : ["select", "hand", "pen", "highlighter", "laser", "eraser", "line", "arrow", "text", "sticky", "image", "frame"];
-  const extra: WhiteboardTool[] = compact
-    ? ["lasso", "line", "arrow", "image", "frame", "laser"]
-    : ["lasso"];
-  return <div className="whiteboard-toolbar" role="toolbar" aria-label={t("Whiteboard tools")} data-viewport-ui="bottom">
-    {primary.slice(0, compact ? 5 : 6).map((tool) => <ToolButton key={tool} tool={tool} active={active === tool} onSelect={onToolButton} />)}
-    <span className="whiteboard-toolbar-divider" aria-hidden="true" />
-    <button type="button" className={`whiteboard-tool has-caret${active && SHAPES.includes(active) ? " is-active" : ""}`} aria-haspopup="menu" aria-expanded={menu?.kind === "shapes"}
+  // 幅に入り切らない道具は「その他」へ（toolbar-fit.ts）。「その他」のボタンはいつも見える。
+  const folded = new Set(toolbar.folded);
+  // 「その他」の中の道具：投げ縄（いつも）と、入り切らなかった道具（図形は 3 種、画像はアップロード）。
+  const moreTools: WhiteboardTool[] = ["lasso", ...toolbar.folded.flatMap((id): WhiteboardTool[] => id === "shapes" ? SHAPES : id === "equation" ? [] : [id])];
+  // 選んでいる道具が「その他」の中にあるときは「その他」のボタンを選択中の見た目にする。
+  const moreActive = active !== null && moreTools.includes(active);
+  const item = (id: ToolbarItemId) => {
+    if (id === "shapes") return <button key={id} type="button" className={`whiteboard-tool has-caret${active && SHAPES.includes(active) ? " is-active" : ""}`} aria-haspopup="menu" aria-expanded={menu?.kind === "shapes"}
       aria-label={t("Shapes")} title={t("Shapes")} onClick={(event) => { if (active && SHAPES.includes(active)) open("shapes")(event); else onSelectTool(shown); }}
       onContextMenu={(event) => { event.preventDefault(); open("shapes")(event as unknown as React.MouseEvent<HTMLButtonElement>); }}>
       {TOOL_ICONS[shown]}<span className="whiteboard-caret" aria-hidden="true" onClick={(event) => { event.stopPropagation(); open("shapes")(event as unknown as React.MouseEvent<HTMLButtonElement>); }} />
-    </button>
-    {primary.slice(compact ? 5 : 6).map((tool) => tool === "image" ? (
-      <button key={tool} type="button" className={`whiteboard-tool has-caret${active === "image" || menu?.kind === "image" ? " is-active" : ""}`}
-        aria-haspopup="menu" aria-expanded={menu?.kind === "image"} aria-label={t("Image")} title={`${t("Image")} — 9`} data-tool="image"
-        onClick={open("image")}>
-        {TOOL_ICONS.image}<span className="whiteboard-caret" aria-hidden="true" />
-      </button>
-    ) : <ToolButton key={tool} tool={tool} active={active === tool} onSelect={onToolButton} />)}
-    {!compact && <button type="button" className="whiteboard-tool" aria-label={t("Equation")} title={t("Equation")} data-tool="formula" onClick={onInsertFormula}>
+    </button>;
+    if (id === "image") return <button key={id} type="button" className={`whiteboard-tool has-caret${active === "image" || menu?.kind === "image" ? " is-active" : ""}`}
+      aria-haspopup="menu" aria-expanded={menu?.kind === "image"} aria-label={t("Image")} title={`${t("Image")} — 9`} data-tool="image"
+      onClick={open("image")}>
+      {TOOL_ICONS.image}<span className="whiteboard-caret" aria-hidden="true" />
+    </button>;
+    if (id === "equation") return <button key={id} type="button" className="whiteboard-tool" aria-label={t("Equation")} title={t("Equation")} data-tool="formula" onClick={onInsertFormula}>
       <Sigma size={18} />
-    </button>}
-    <button type="button" className="whiteboard-tool" aria-haspopup="menu" aria-expanded={menu?.kind === "more"} aria-label={t("More tools")} title={t("More tools")} onClick={open("more")}>
+    </button>;
+    return <ToolButton key={id} tool={id} active={active === id} onSelect={onToolButton} />;
+  };
+  return <div className="whiteboard-toolbar" role="toolbar" aria-label={t("Whiteboard tools")} data-viewport-ui="bottom">
+    {toolbar.visible.map((id, index) => index === toolbar.dividerBefore
+      ? [<span key="divider" className="whiteboard-toolbar-divider" aria-hidden="true" />, item(id)]
+      : item(id))}
+    <button type="button" className={`whiteboard-tool${moreActive ? " is-active" : ""}`} aria-haspopup="menu" aria-expanded={menu?.kind === "more"} aria-label={t("More tools")} title={t("More tools")} data-tool="more" onClick={open("more")}>
       <Ellipsis size={18} />
     </button>
     {menu && <AnswerMenu id={menuId} label={menu.kind === "shapes" ? t("Shapes") : menu.kind === "image" ? t("Image") : t("More tools")} className="whiteboard-menu" anchor={menu.anchor} trigger={menu.trigger} focusLast={false} onClose={close}>
@@ -258,15 +263,15 @@ function WhiteboardToolbar({ ui, drawMode, compact, onSelectTool, onToolButton, 
           <ImagePlus size={16} aria-hidden="true" /><span className="flex-1">{t("Generate an image")}</span>
         </button>
       </> : <>
-        {extra.map((tool) => <button key={tool} type="button" role="menuitemradio" aria-checked={active === tool} className="chat-menu-item" onClick={() => pick(tool)}>
+        {moreTools.map((tool) => <button key={tool} type="button" role="menuitemradio" aria-checked={active === tool} className="chat-menu-item" onClick={() => pick(tool)}>
           {TOOL_ICONS[tool]}<span className="flex-1">{t(TOOL_LABELS[tool])}</span>{TOOL_KEYS[tool] && <kbd className="whiteboard-kbd">{TOOL_KEYS[tool]}</kbd>}
         </button>)}
         <hr className="chat-menu-divider" />
-        <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { close(); onGenerateImage(); }}><ImagePlus size={18} aria-hidden="true" /><span className="flex-1">{t("Generate an image")}</span></button>
-        <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { close(); onInsertFormula(); }}><Sigma size={18} aria-hidden="true" /><span className="flex-1">{t("Equation")}</span></button>
+        {/* ツールバーに出ている画像（アップロード・生成）・数式のボタンと同じ操作は、ここに重ねて出さない。 */}
+        {folded.has("image") && <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { close(); onGenerateImage(); }}><ImagePlus size={18} aria-hidden="true" /><span className="flex-1">{t("Generate an image")}</span></button>}
+        {folded.has("equation") && <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { close(); onInsertFormula(); }}><Sigma size={18} aria-hidden="true" /><span className="flex-1">{t("Equation")}</span></button>}
         <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { close(); onInsertPageCard(); }}><PageKindIcon kind="note" size={18} /><span className="flex-1">{t("Link to a page")}</span></button>
         {ui.selectedCount > 0 && <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { close(); onLink(); }}><Link2 size={18} /><span className="flex-1">{t("Add link")}</span></button>}
-        <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { close(); onImportPdf(); }}><FileUp size={18} /><span className="flex-1">{t("Import PDF")}</span></button>
         <hr className="chat-menu-divider" />
         <div className="notes-menu-label">{t("Templates")}</div>
         {WHITEBOARD_TEMPLATES.map((template) => <button key={template} type="button" role="menuitem" className="chat-menu-item" onClick={() => { close(); onInsertTemplate(template); }}>
@@ -295,7 +300,7 @@ function WhiteboardZoomBar({ ui, editable, compact, actions, onFitToContent, min
   </div>;
 }
 
-function WhiteboardMenu({ ui, editable, embedded, onExport, onImportPdf, onGenerateImage, onFitToContent, actions, onCanvasBackground, onPenMode }: WhiteboardChromeProps) {
+function WhiteboardMenu({ ui, editable, embedded, onExport, onImportPdf, onFitToContent, actions, onCanvasBackground, onPenMode }: WhiteboardChromeProps) {
   const t = useT();
   const id = useId();
   const [menu, setMenu] = useState<{ anchor: DOMRect; trigger: HTMLButtonElement } | null>(null);
@@ -314,7 +319,6 @@ function WhiteboardMenu({ ui, editable, embedded, onExport, onImportPdf, onGener
       <button type="button" role="menuitem" className="chat-menu-item" onClick={run(() => onExport("pdf"))}><FileDown size={16} aria-hidden="true" />{t("Export as PDF")}</button>
       {editable && <>
         <hr className="chat-menu-divider" />
-        <button type="button" role="menuitem" className="chat-menu-item" onClick={run(onGenerateImage)}><ImagePlus size={16} aria-hidden="true" />{t("Generate an image")}</button>
         <button type="button" role="menuitem" className="chat-menu-item" onClick={run(onImportPdf)}><FileUp size={16} aria-hidden="true" />{t("Import PDF")}</button>
         <hr className="chat-menu-divider" />
         <MenuToggle icon={<Grid3x3 size={16} aria-hidden="true" />} label={t("Show grid")} checked={ui.grid} onToggle={() => actions?.run("gridMode")} />

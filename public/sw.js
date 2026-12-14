@@ -45,6 +45,10 @@ function listRecentLeaveSaves() {
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 
+function pendingLeaveSaves() {
+  return Promise.all([...leaveSaveChains.values()].map((chain) => chain.catch(() => undefined)));
+}
+
 function enqueueLeaveSave(data, port) {
   if (!data || typeof data !== "object" || data.type !== "notefable:leave-save") return null;
   if (typeof data.pageId !== "string" || !data.pageId || typeof data.url !== "string" || typeof data.body !== "string") {
@@ -82,6 +86,13 @@ self.addEventListener("message", (event) => {
     if (port) port.postMessage({ type: "notefable:pong", capabilities: ["leave-save"], recentDone: listRecentLeaveSaves() });
     return;
   }
+  // 未保存の編集がある間に画面が送ってくる「起きていて」の合図（止まっている間の BroadcastChannel は届かないため）。
+  if (data.type === "notefable:warm") return;
+  // BroadcastChannel で受けた離脱保存を送り終えるまで、自分宛ての message の waitUntil で止められないようにする。
+  if (data.type === "notefable:hold") {
+    if (typeof event.waitUntil === "function") event.waitUntil(pendingLeaveSaves());
+    return;
+  }
   const tracked = enqueueLeaveSave(data, port);
   if (tracked && typeof event.waitUntil === "function") event.waitUntil(tracked);
 });
@@ -92,7 +103,14 @@ if (typeof BroadcastChannel !== "undefined") {
   try {
     const leaveSaveChannel = new BroadcastChannel("notefable:leave-save");
     leaveSaveChannel.onmessage = (event) => {
-      enqueueLeaveSave(event.data, null);
+      const tracked = enqueueLeaveSave(event.data, null);
+      // BroadcastChannel の受信には waitUntil が無い。送り終える前に止められないよう、自分へ message を送ってその間を延ばす。
+      if (tracked) {
+        try {
+          const active = self.registration && self.registration.active;
+          if (active && typeof active.postMessage === "function") active.postMessage({ type: "notefable:hold" });
+        } catch { /* 延ばせなくても送信自体は始まっている。 */ }
+      }
     };
   } catch { /* BroadcastChannel が使えない環境は無視する。 */ }
 }

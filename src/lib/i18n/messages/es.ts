@@ -59,6 +59,7 @@ export const es: Record<string, string> = {
   "Attach pages": "Adjuntar páginas",
   "Attached pages": "Páginas adjuntas",
   "Ask NoteFable": "Preguntar a NoteFable",
+  "Ask about this slide": "Preguntar sobre esta diapositiva",
   "Remove quote": "Quitar cita",
   "Drop files to attach": "Suelta los archivos para adjuntarlos",
   "Attachment upload failed. Please try again.": "No se pudo subir el archivo adjunto. Inténtalo de nuevo.",

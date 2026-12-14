@@ -4,6 +4,7 @@ import {
   applyLiveSelection,
   clearActiveSelection,
   resolveActiveSelection,
+  restoreDismissedLiveSelection,
   selectionKey,
 } from "@/lib/canvas-selection-state";
 
@@ -100,5 +101,19 @@ describe("canvas-selection-state", () => {
     // Clearing B dismisses B cleanly.
     const afterClearB = clearActiveSelection(afterClearA, "board-1", selB);
     expect(resolveActiveSelection(afterClearB, "board-1")).toBeNull();
+  });
+  it("re-attaches a dismissed selection that is still selected when the assistant is opened", () => {
+    const sel = { ids: ["el-1"], text: "test" };
+    let state = applyLiveSelection(null, "board-1", sel);
+    state = clearActiveSelection(state, "board-1", sel);
+    expect(resolveActiveSelection(state, "board-1")).toBeNull();
+    const restored = restoreDismissedLiveSelection(state, "board-1");
+    expect(resolveActiveSelection(restored, "board-1")).toEqual(sel);
+    // Nothing to restore: same object back (no extra render), and other pages are untouched.
+    expect(restoreDismissedLiveSelection(restored, "board-1")).toBe(restored);
+    expect(restoreDismissedLiveSelection(state, "board-2")).toBe(state);
+    // Deselected on the canvas: nothing comes back.
+    const deselected = applyLiveSelection(state, "board-1", null);
+    expect(resolveActiveSelection(restoreDismissedLiveSelection(deselected, "board-1"), "board-1")).toBeNull();
   });
 });

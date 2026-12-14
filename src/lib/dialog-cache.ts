@@ -110,6 +110,9 @@ function ensureWindowEvents() {
   if (typeof window === "undefined") return;
   if (!unsubscribeCrossTab) {
     unsubscribeCrossTab = subscribeCrossTabIdentityChange(() => {
+      // ここで一度だけ消し、どの利用者かは「未確認」に戻す。このあと account-store.ts が読み直した新しい利用者を
+      // syncDialogCacheIdentity に渡したときに、もう一度消して開いている画面（最近のページなど）に二重に読み直させないため。
+      identityKey = null;
       clearDialogCaches();
     });
   }

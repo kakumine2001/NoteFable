@@ -139,6 +139,24 @@ export function initLeaveSaveBridge(onDone: DoneListener): () => void {
   };
 }
 
+// Service Worker は何もしないと 30 秒ほどで止まり、止まっている間に BroadcastChannel へ送ったものは受け取れない
+// （BFCache へ入るときの長い離脱保存はこの経路しか無い）。未保存の編集がある間はときどき message を送って起こしておく。
+export const LEAVE_SAVE_WARM_INTERVAL_MS = 10_000;
+let lastWarmAt = Number.NEGATIVE_INFINITY;
+
+export function warmLeaveSaveWorker(now = Date.now()) {
+  if (now - lastWarmAt < LEAVE_SAVE_WARM_INTERVAL_MS) return;
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+  const controller = navigator.serviceWorker?.controller;
+  if (!controller || controller !== verifiedController) return;
+  lastWarmAt = now;
+  try {
+    controller.postMessage({ type: "notefable:warm" });
+  } catch {
+    lastWarmAt = Number.NEGATIVE_INFINITY;
+  }
+}
+
 function buildHeaders(prefer?: "return=minimal"): Record<string, string> {
   return prefer === "return=minimal"
     ? { "Content-Type": "application/json", Prefer: "return=minimal" }
@@ -279,6 +297,7 @@ export function resetLeaveSaveBridgeForTests() {
     navigator.serviceWorker.removeEventListener("message", handleSwMessage);
   }
   bridgeInstalled = false;
+  lastWarmAt = Number.NEGATIVE_INFINITY;
   verifiedController = null;
   probedController = null;
   doneListeners.clear();
