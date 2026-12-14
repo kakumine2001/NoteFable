@@ -113,21 +113,16 @@ internal fun ProjectHubBody(
     var uploading by remember(project.id) { mutableStateOf(false) }
     var deletingFileId by remember(project.id) { mutableStateOf<String?>(null) }
     var savingNotes by remember(project.id) { mutableStateOf(false) }
-    var knowledgeError by remember(project.id) { mutableStateOf<String?>(null) }
+    // 存错误本身，显示时再按当前界面语言取文案：请求回来前后换了语言也不会留着旧语言。
+    var knowledgeError by remember(project.id) { mutableStateOf<SidebarError?>(null) }
     val currentProjectId by rememberUpdatedState(project.id)
-    val systemText = rememberSystemText()
-    val fileLimitMsg = stringResource(R.string.sb_project_files_limit, MAX_PROJECT_FILES)
-    val fileTooLargeMsg = stringResource(R.string.sb_file_too_large)
-    val uploadErrFallback = stringResource(R.string.sb_err_upload_project_file)
-    val deleteErrFallback = stringResource(R.string.sb_err_delete_project_file)
-    val saveErrFallback = stringResource(R.string.sb_err_save_project_settings)
 
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null || !detailVerified) return@rememberLauncherForActivityResult
         val targetProjectId = currentProjectId
         val currentFiles = detail?.files.orEmpty()
         if (currentFiles.size >= MAX_PROJECT_FILES) {
-            knowledgeError = fileLimitMsg
+            knowledgeError = SidebarError(detail = null, fallback = R.string.sb_project_files_limit, fallbackArgs = listOf(MAX_PROJECT_FILES))
             return@rememberLauncherForActivityResult
         }
         uploading = true
@@ -137,12 +132,12 @@ internal fun ProjectHubBody(
             if (currentProjectId != targetProjectId) return@launch
             if (loaded == null) {
                 uploading = false
-                knowledgeError = uploadErrFallback
+                knowledgeError = SidebarError(detail = null, fallback = R.string.sb_err_upload_project_file)
                 return@launch
             }
             if (loaded.bytes.size > MAX_PROJECT_FILE_BYTES) {
                 uploading = false
-                knowledgeError = fileTooLargeMsg
+                knowledgeError = SidebarError(detail = null, fallback = R.string.sb_file_too_large)
                 return@launch
             }
             val (created, err) = sidebar.uploadProjectFile(targetProjectId, loaded.filename, loaded.mimeType, loaded.bytes)
@@ -155,7 +150,7 @@ internal fun ProjectHubBody(
                     sidebar.cacheProjectDetail(next)
                 }
             } else {
-                knowledgeError = err?.detail?.let { systemText.localize(it) } ?: uploadErrFallback
+                knowledgeError = SidebarError(err?.detail, R.string.sb_err_upload_project_file)
             }
         }
     }
@@ -176,7 +171,7 @@ internal fun ProjectHubBody(
                     sidebar.cacheProjectDetail(next)
                 }
             } else {
-                knowledgeError = err.detail?.let { systemText.localize(it) } ?: deleteErrFallback
+                knowledgeError = SidebarError(err.detail, R.string.sb_err_delete_project_file)
             }
         }
     }
@@ -199,7 +194,7 @@ internal fun ProjectHubBody(
                     sidebar.cacheProjectDetail(next)
                 }
             } else {
-                knowledgeError = err.detail?.let { systemText.localize(it) } ?: saveErrFallback
+                knowledgeError = SidebarError(err.detail, R.string.sb_err_save_project_settings)
             }
         }
     }
@@ -428,7 +423,7 @@ internal fun ProjectHubBody(
             }
             HubTab.Knowledge -> {
                 knowledgeError?.let {
-                    Text(it, color = Sm.Danger, fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp))
+                    Text(sidebarErrorText(it), color = Sm.Danger, fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp))
                 }
                 when {
                     loading && detail == null -> Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) {

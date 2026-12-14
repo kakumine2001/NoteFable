@@ -315,6 +315,21 @@ describe("page assistant shell", () => {
     await mounted.unmount();
   });
 
+  it("on a computer, closing from inside the panel puts focus back on the AI button", async () => {
+    panel.gate = deferred().promise;
+    const { PageAssistant } = await loadShell();
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    await act(async () => { vi.advanceTimersByTime(LAZY_UI_INDICATOR_DELAY_MS); });
+    const closeButton = mounted.container.querySelector<HTMLButtonElement>('.note-ai-panel button[aria-label="Close"]')!;
+    expect(doc.activeElement).toBe(closeButton);
+    await click(closeButton);
+    expect(mounted.container.querySelector(".note-ai-panel")).toBeNull();
+    // フォーカスが body に落ちず、パネルを開いた丸いボタンへ戻る。
+    expect(doc.activeElement).toBe(fab(mounted.container));
+    await mounted.unmount();
+  });
+
   it("shows the shared failure state inside the frame and leaves the page untouched", async () => {
     const gate = deferred();
     panel.gate = gate.promise;
