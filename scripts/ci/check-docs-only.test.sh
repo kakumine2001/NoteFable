@@ -26,7 +26,7 @@ init_repo() {
 }
 
 run_case() {
-  local name="$1" repo="$2" expect_value="$3"
+  local name="$1" repo="$2" expect_value="$3" expect_guard="${4:-false}"
   local out_file="$tmp_root/out-${pass_count}-${fail_count}.txt"
   local gh_out="$tmp_root/ghout-${pass_count}-${fail_count}.txt"
   : > "$gh_out"
@@ -36,9 +36,9 @@ run_case() {
   local code=$?
   set -e
 
-  if (( code != 0 )) || ! grep -qx "docs_only=$expect_value" "$gh_out"; then
+  if (( code != 0 )) || ! grep -qx "skip_web=$expect_value" "$gh_out" || ! grep -qx "test_merge_guard=$expect_guard" "$gh_out"; then
     fail_count=$((fail_count + 1))
-    echo "FAIL [$name]: exit=$code expected docs_only=$expect_value, got GITHUB_OUTPUT='$(tr '\n' ';' < "$gh_out")' stdout='$(cat "$out_file")'"
+    echo "FAIL [$name]: exit=$code expected skip_web=$expect_value test_merge_guard=$expect_guard, got GITHUB_OUTPUT='$(tr '\n' ';' < "$gh_out")' stdout='$(cat "$out_file")'"
   else
     pass_count=$((pass_count + 1))
   fi
@@ -100,7 +100,7 @@ init_repo "$repo5"
 echo "updated" > "$repo5/README.md"
 git -C "$repo5" add .
 git -C "$repo5" commit -q -m "direct docs commit"
-run_case "non-merge-fails-safe" "$repo5" "false"
+run_case "non-merge-fails-safe" "$repo5" false true
 
 # 6. Empty PR diff fails safe to false
 repo6="$tmp_root/empty-pr"
@@ -109,7 +109,7 @@ git -C "$repo6" checkout -q -b pr
 git -C "$repo6" commit -q --allow-empty -m "empty"
 git -C "$repo6" checkout -q main
 git -C "$repo6" merge -q --no-ff pr -m "merge empty pr"
-run_case "empty-diff-fails-safe" "$repo6" "false"
+run_case "empty-diff-fails-safe" "$repo6" false true
 
 # 7. Bare ".md" dotfile is rejected
 repo7="$tmp_root/bare-dot-md"
@@ -148,6 +148,33 @@ for tree in public src prisma; do
   git -C "$repo_tree" merge -q --no-ff pr -m "merge pr"
   run_case "runtime-tree-$tree-not-skipped" "$repo_tree" "false"
 done
+
+check_paths() {
+  local name="$1" web_skip="$2" guard="$3" file repo="$tmp_root/$1"
+  shift 3
+  init_repo "$repo"
+  git -C "$repo" checkout -q -b pr
+  for file in "$@"; do
+    mkdir -p "$repo/$(dirname -- "$file")"
+    echo "change" > "$repo/$file"
+  done
+  git -C "$repo" add .
+  git -C "$repo" commit -q -m "$name"
+  git -C "$repo" checkout -q main
+  git -C "$repo" merge -q --no-ff pr -m "merge pr"
+  run_case "$name" "$repo" "$web_skip" "$guard"
+}
+
+shot=mobile/ios/app-store/screenshots/ja/iphone/01-chat.jpg
+play=mobile/android/play-store/screenshots/de-DE/01-chat.png
+check_paths store-only true false "$shot" "$play" docs/app-store/listing.md mobile/android/play-store/icon-512.png
+check_paths native-mixed false false "$shot" mobile/ios/NoteFable/Chat.swift
+check_paths assets-mixed false false "$play" mobile/android/app/src/main/assets/models.json
+check_paths web-image false false "$shot" public/chat.jpg
+check_paths release-notes false false "$play" mobile/android/play-store/release-notes.txt
+check_paths guard-after-code false true package.json scripts/release/verify-merged-pr.sh
+check_paths guard-tests false true scripts/release/verify-merged-pr.test.sh
+check_paths release-workflow false true .github/workflows/ios-release.yml
 
 echo "Passed: $pass_count, Failed: $fail_count"
 (( fail_count == 0 ))
