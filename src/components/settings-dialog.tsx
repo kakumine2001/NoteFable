@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Check, ChevronRight, ChevronsUpDown, CircleHelp, CircleUser, CreditCard, ExternalLink, FileText, Info, LoaderCircle, LogOut, PenLine, Scale, Shield, SlidersHorizontal, Trash2, X, type LucideIcon } from "lucide-react";
+import { ArrowLeft, BookOpen, Check, ChevronRight, ChevronsUpDown, CircleHelp, CircleUser, CreditCard, ExternalLink, FileText, Info, LoaderCircle, LogOut, PenLine, Scale, Shield, SlidersHorizontal, Trash2, X, type LucideIcon } from "lucide-react";
 import { signOut } from "next-auth/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -30,7 +30,8 @@ import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import { settingsButtonStep, settingsDismissStep, settingsHomeTabs, settingsVisibleTabs, type SettingsStep, type SettingsTab } from "@/lib/settings-navigation";
 import { LOCALE_NAMES } from "@/lib/i18n/locale";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
-import { useBackToClose } from "@/lib/use-back-to-close";
+import { OPEN_ONBOARDING_EVENT } from "@/lib/onboarding";
+import { afterSheetHistory, useBackToClose } from "@/lib/use-back-to-close";
 import type { AccountUser } from "@/lib/user-profile";
 import { siteHref } from "@/lib/hosts";
 import { INTRO_HREF } from "@/lib/i18n/routing";
@@ -174,7 +175,12 @@ const isPhone = () => window.matchMedia(PHONE_MEDIA_QUERY).matches;
 // 書き換えると下に「未保存の変更」のバーが出て、保存か破棄をするまで閉じない（黙って捨てない）。
 // onSignOut は失敗したときに理由の文を返す（成功したらページが読み直される）。受け取る signOutOfAuth は next-auth/react の signOut で、
 // この画面と同じ断片（遅延読み込み）に入れて渡す。「ログアウト」を押せるときは必ず読み込み済みなので、押してから取りに行って失敗することがない。
-export function SettingsDialog({ user, onSignOut, onClose }: { user: AccountUser | null; onSignOut?: (signOutOfAuth: () => Promise<unknown>) => Promise<string>; onClose: () => void }) {
+export function SettingsDialog({ user, onSignOut, onClose, onOpenOnboarding }: {
+  user: AccountUser | null;
+  onSignOut?: (signOutOfAuth: () => Promise<unknown>) => Promise<string>;
+  onClose: () => void;
+  onOpenOnboarding?: () => void;
+}) {
   const { t } = useI18n();
   const { saveError } = useAccount();
   const signedIn = user !== null;
@@ -256,7 +262,15 @@ export function SettingsDialog({ user, onSignOut, onClose }: { user: AccountUser
   };
   // 右上の「閉じる」ボタン（スマホ幅では一覧の左上）。編集中の写真・絵文字の欄ごと閉じる（Esc・戻るのように 1 段ずつにはしない）。
   // 切り抜き中・送信中の写真があるときは閉じずに、その欄を出す。ファイル選択画面の取消を知らせないブラウザでも、これで必ず閉じられる。
-  const closeAll = () => { apply(settingsButtonStep({ locked: locked.current, photoBusy, onPage: false, dirty })); };
+  const closeAll = () => apply(settingsButtonStep({ locked: locked.current, photoBusy, onPage: false, dirty }));
+  const openGuide = () => {
+    if (closeAll() === false) return;
+    // Both sidebar variants mount Settings locally. Let it return focus and settle its Back entry first.
+    requestAnimationFrame(() => afterSheetHistory(() => {
+      if (onOpenOnboarding) onOpenOnboarding();
+      else window.dispatchEvent(new Event(OPEN_ONBOARDING_EVENT));
+    }));
+  };
   // スマホ幅の欄の画面の「戻る」ボタン。開いている写真・絵文字の編集は閉じて、一覧に戻る。
   const backHome = () => {
     const step = settingsButtonStep({ locked: locked.current, photoBusy, onPage: true, dirty });
@@ -464,6 +478,11 @@ export function SettingsDialog({ user, onSignOut, onClose }: { user: AccountUser
           <section className={group("help")} aria-label={t("Help")}>
             <h3 className="settings-group-label">{t("Help")}</h3>
             <div className="settings-card">
+              <button type="button" className="settings-row settings-row-button settings-link-row" onClick={openGuide} aria-haspopup="dialog">
+                <BookOpen size={16} aria-hidden="true" />
+                <span className="settings-row-title">{t("Quick guide")}</span>
+                <ChevronRight size={16} className="settings-link-external rtl-mirror" aria-hidden="true" />
+              </button>
               {helpLinks().map(({ href, label, icon: Icon }) => (
                 <a key={href} href={href} target="_blank" rel="noopener noreferrer" className="settings-row settings-row-button settings-link-row">
                   <Icon size={16} aria-hidden="true" />

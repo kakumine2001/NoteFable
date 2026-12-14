@@ -19,8 +19,9 @@ import {
   Square,
   X,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import Image from "next/image";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { ChatSidebar } from "@/components/chat-sidebar";
@@ -154,6 +155,11 @@ import { WorkspaceMessageList } from "@/components/workspace-page/workspace-mess
 import { WorkspaceDialogs } from "@/components/workspace-page/workspace-dialogs";
 import { NOTE_CHAT_DELETED_EVENT } from "@/lib/page-assistant-events";
 import { PHONE_MEDIA_QUERY, SLIDES_PHONE_QUERY } from "@/lib/breakpoints";
+import { getCachedWorkspacePages } from "@/lib/dialog-cache";
+import { OPEN_ONBOARDING_EVENT, readOnboardingSeen, resolveOnboardingAutoAction, writeOnboardingSeen } from "@/lib/onboarding";
+
+const loadOnboarding = () => import("@/components/onboarding-dialog");
+const OnboardingDialog = dynamic(loadOnboarding, { ssr: false });
 
 const INPUT_RESTORE_GUARD_MS = 5000;
 
@@ -198,6 +204,24 @@ function computeNotesList() {
 
 export default function Home() {
   const { t, dir, locale } = useI18n();
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const onboardingHandled = useRef(false);
+  const initialUrlTarget = useRef(false);
+  useEffect(() => {
+    // Capture targets before navigation consumes chat and share parameters.
+    const params = new URLSearchParams(window.location.search);
+    initialUrlTarget.current = ["chat", "page", "view", "share"].some((key) => params.has(key));
+    const openGuide = () => {
+      onboardingHandled.current = true;
+      setOnboardingOpen(true);
+    };
+    window.addEventListener(OPEN_ONBOARDING_EVENT, openGuide);
+    return () => window.removeEventListener(OPEN_ONBOARDING_EVENT, openGuide);
+  }, []);
+  const closeGuide = () => {
+    writeOnboardingSeen();
+    setOnboardingOpen(false);
+  };
   const [identityReady, setIdentityReady] = useState(false);
   useEffect(() => {
     const sync = () => setIdentityReady(hasEstablishedIdentity());
@@ -222,13 +246,6 @@ export default function Home() {
   const slidesPhone = useMediaQuery(SLIDES_PHONE_QUERY);
   const notes = useNotePages(workspaceView === "pages" || splitActive, { locale });
   const { preloadList } = notes;
-  // チャット表示のまま最初の API 応答で識別子が確立した後の空き時間に、ワークスペースのページ一覧を裏で先読みする（省データ回線はスキップ）。
-  useEffect(() => {
-    if (workspaceView === "pages" || splitActive || !identityReady) return;
-    return scheduleIdleTask(() => {
-      void preloadList();
-    }, { delayMs: 400, timeoutMs: 4000, fallbackDelayMs: 1200 });
-  }, [workspaceView, splitActive, identityReady, preloadList]);
   // 絵文字ピッカー本体（+ 選択中の言語キーワード）は初回描画のあとの空き時間に先読みする（省データ回線はスキップ）。
   useEffect(() => scheduleIdleTask(() => {
     void preloadEmojiPicker(locale);
@@ -568,6 +585,18 @@ export default function Home() {
     reorderChat,
     updateSession,
   } = useSessionList();
+  // Prioritize the existing, deduplicated Workspace preload only for potentially new users.
+  const checkEmptyWorkspace = sessionsLoaded && sessions.length === 0;
+  useEffect(() => {
+    if (workspaceView === "pages" || splitActive || !identityReady) return;
+    if (checkEmptyWorkspace && !onboardingHandled.current && !readOnboardingSeen()) {
+      void preloadList();
+      return;
+    }
+    return scheduleIdleTask(() => {
+      void preloadList();
+    }, { delayMs: 400, timeoutMs: 4000, fallbackDelayMs: 1200 });
+  }, [workspaceView, splitActive, identityReady, preloadList, checkEmptyWorkspace]);
   const chatPrefetchRef = useRef<ChatPrefetchCoordinator<Message> | null>(null);
   const ensureChatPrefetch = useCallback(() => {
     if (!chatPrefetchRef.current) {
@@ -2422,6 +2451,47 @@ export default function Home() {
     : null;
   // メッセージがない時は中央を空け、入力フォームを下部に大きく見せる。
   const emptyState = messages.length === 0 && !onProjectSurface;
+
+  // Read the composer and overlays at decision time, including after a slow dialog download.
+  const onboardingAction = useEffectEvent(() => {
+    // listLoaded also admits disk-only rows. The picker snapshot is published after server confirmation.
+    const alreadySeen = readOnboardingSeen();
+    const pages = !alreadySeen && notes.listLoaded ? getCachedWorkspacePages() : null;
+    return resolveOnboardingAutoAction({
+      alreadySeen,
+      sessionsLoaded,
+      sessionsError: sessionsReady && !sessionsLoaded,
+      sessionCount: sessions.length,
+      notesLoaded: pages !== null,
+      notesError: Boolean(notes.error),
+      noteCount: Math.max(notes.pages.length, pages?.length ?? 0),
+      hasActiveSession: Boolean(activeSessionId || draftProjectId || !emptyState || sendPreparing),
+      hasActivePage: Boolean(workspaceView === "pages" || notes.activeId || notes.openingId || splitActive),
+      hasDraft: Boolean(composerText.isFocused() || composerText.get() || inputRef.current?.value || quote || files.length || attachedPages.length || imageGenerationMode),
+      hasOpenOverlay: Boolean(sidebarOpen || searchOpen || attachSheetOpen || pageDialogOpen || fileDragActive ||
+        window.history.state?.notefableSheet || document.querySelector('dialog[open], [aria-modal="true"]')),
+      hasInitialUrlTarget: initialUrlTarget.current,
+    });
+  });
+  useEffect(() => {
+    if (onboardingHandled.current || !sessionsLoaded) return;
+    // A confirmed chat alone establishes an existing user, even when idle preloading is disabled.
+    if (sessions.length > 0) {
+      onboardingHandled.current = true;
+      if (!readOnboardingSeen()) writeOnboardingSeen();
+      return;
+    }
+    const action = onboardingAction();
+    if (action === "wait") return;
+    onboardingHandled.current = true;
+    if (action === "mark_seen") writeOnboardingSeen();
+    if (action === "show") {
+      void loadOnboarding().then(() => {
+        if (mountedRef.current && onboardingAction() === "show") setOnboardingOpen(true);
+      }).catch(() => { /* An optional guide must not block chat when offline. */ });
+    }
+  }, [sessionsLoaded, sessions.length, notes.listLoaded, notes.pages, notes.error]);
+
   // チャットの「＋」：Create page と同じく、発言がある会話のときだけ。
   const generateSlidesFromChat = !emptyState && activeSession
     ? () => openSlidesWizard({ entry: { type: "chat", sessionId: activeSession.id, title: activeSession.title }, model })
@@ -3145,6 +3215,7 @@ export default function Home() {
       )}
       </div>
 
+      {onboardingOpen && <OnboardingDialog onClose={closeGuide} />}
       <WorkspaceDialogs
         searchOpen={searchOpen}
         setSearchOpen={setSearchOpen}

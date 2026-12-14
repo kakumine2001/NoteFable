@@ -1,0 +1,150 @@
+dialog.onboarding-dialog {
+  width: min(calc(100% - 2rem), 30rem);
+  max-width: none;
+  max-height: calc(100dvh - 2rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  margin: auto;
+  padding: 1.25rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y pinch-zoom;
+  overflow-wrap: anywhere;
+  border-radius: 1.5rem;
+  background: var(--notion-surface);
+  color: var(--notion-text);
+  box-shadow: 0 0 0 1px var(--notion-border), 0 24px 64px rgb(12 23 48 / 22%);
+}
+dialog.onboarding-dialog[open] { display: flex; flex-direction: column; }
+dialog.onboarding-dialog:focus { outline: none; }
+dialog.onboarding-dialog::backdrop { background: rgb(12 23 48 / 32%); backdrop-filter: blur(2px); }
+dialog.onboarding-dialog .guide-content {
+  min-height: 0; overflow-y: auto; overscroll-behavior: contain; text-align: center; border-radius: 1rem;
+}
+dialog.onboarding-dialog .guide-copy { padding: 1.5rem 0.75rem 0.25rem; }
+dialog.onboarding-dialog h2 {
+  margin: 0; color: var(--nf-ink); font-size: 1.5rem; line-height: 1.25; letter-spacing: -0.025em;
+  font-weight: 650; text-wrap: balance;
+}
+dialog.onboarding-dialog h2:lang(ar) { letter-spacing: 0; }
+dialog.onboarding-dialog p {
+  margin: 0.625rem auto 0; color: var(--notion-muted); font-size: 1rem; line-height: 1.55; text-wrap: pretty;
+}
+
+dialog.onboarding-dialog .guide-stage {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-height: min(12.5rem, 26dvh); gap: min(1.125rem, 2dvh); padding: min(1rem, 2dvh) 0.75rem; border-radius: 1rem;
+  background:
+    radial-gradient(circle, var(--notion-border) 0.8px, transparent 1px) center / 15px 15px,
+    linear-gradient(135deg, var(--kind-slides-soft), transparent 85%), var(--notion-sidebar);
+  container-type: inline-size;
+}
+dialog.onboarding-dialog :is(.guide-chip, .guide-pages span, .guide-save, .guide-edit) {
+  border: 1px solid var(--notion-border); background: var(--notion-surface);
+  box-shadow: 0 1px 3px rgb(28 24 12 / 5%), 0 6px 16px rgb(28 24 12 / 7%);
+}
+dialog.onboarding-dialog .guide-chat {
+  display: grid; place-items: center; width: min(100%, 17rem); height: min(9rem, 21dvh); position: relative;
+}
+dialog.onboarding-dialog .guide-chat :is(.nf-mascot, .nf-mascot-custom-wrap) { max-height: 100%; max-width: 46%; }
+dialog.onboarding-dialog .guide-chip {
+  position: absolute; display: grid; place-items: center; width: min(2.75rem, 7dvh); height: min(2.75rem, 7dvh);
+  border-radius: 0.875rem; color: var(--kind-note); inset-inline-start: 2%; top: 18%; rotate: -10deg;
+}
+dialog.onboarding-dialog .guide-chip:nth-last-child(2) {
+  inset-inline: auto 4%; top: 4%; color: var(--kind-whiteboard); rotate: 9deg;
+}
+dialog.onboarding-dialog .guide-chip:last-child {
+  inset-inline: auto 8%; top: 68%; color: var(--kind-slides-text); rotate: 6deg;
+}
+dialog.onboarding-dialog .guide-pages {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: min(100%, 21rem); gap: 0.625rem;
+}
+dialog.onboarding-dialog .guide-pages:lang(ja) { grid-template-columns: 1fr 1.25fr 1fr; }
+dialog.onboarding-dialog .guide-pages span {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.5rem;
+  padding: 1rem 0.25rem; border-radius: 0.875rem; font-size: 0.8125rem; line-height: 1.35; font-weight: 550;
+}
+dialog.onboarding-dialog .guide-pages span:first-child { rotate: -4deg; }
+dialog.onboarding-dialog .guide-pages span:last-child { rotate: 4deg; }
+dialog.onboarding-dialog .guide-pages span:nth-child(2) { translate: 0 -0.375rem; }
+dialog.onboarding-dialog .guide-pages svg { color: var(--kind-note); }
+dialog.onboarding-dialog .guide-pages span:nth-child(2) svg { color: var(--kind-slides); }
+dialog.onboarding-dialog .guide-pages span:last-child svg { color: var(--kind-whiteboard); }
+dialog.onboarding-dialog :is(.guide-save, .guide-pills span) {
+  display: flex; align-items: center; justify-content: center; gap: 0.375rem; border-radius: 99rem;
+  padding: 0.375rem 0.75rem; font-size: 0.8125rem; line-height: 1.35; font-weight: 550;
+}
+dialog.onboarding-dialog .guide-save svg { color: var(--nf-accent); }
+dialog.onboarding-dialog .guide-edit {
+  display: grid; gap: 0.75rem; width: min(100%, 16rem); padding: 1rem; border-radius: 1rem;
+}
+dialog.onboarding-dialog .guide-edit div { display: flex; align-items: center; gap: 0.5rem; }
+dialog.onboarding-dialog .guide-edit i {
+  display: block; width: 90%; height: 0.375rem; border-radius: 1rem; background: var(--notion-border-strong);
+}
+dialog.onboarding-dialog .guide-edit div:first-child { color: var(--nf-accent); }
+dialog.onboarding-dialog .guide-edit div:first-child i { width: 50%; height: 0.5rem; background: var(--notion-faint); }
+dialog.onboarding-dialog .guide-add {
+  background: rgb(34 197 94 / 13%); color: color-mix(in srgb, #16a34a 80%, var(--nf-ink));
+  border-radius: 0.375rem; padding: 0.375rem;
+}
+dialog.onboarding-dialog .guide-add i { width: 70%; background: currentColor; opacity: 0.6; }
+dialog.onboarding-dialog .guide-pills { flex-wrap: wrap; }
+dialog.onboarding-dialog .guide-pills span { background: var(--notion-hover); }
+dialog.onboarding-dialog .guide-pills span:first-child { color: var(--nf-on-ink); background: var(--nf-ink); }
+dialog.onboarding-dialog svg { flex: none; }
+@container (width < 19rem) {
+  dialog.onboarding-dialog .guide-stage .guide-pages { grid-template-columns: 1fr; gap: 0.375rem; width: min(100%, 13rem); }
+  dialog.onboarding-dialog .guide-pages span:nth-child(n) {
+    flex-direction: row; justify-content: flex-start; padding: 0.45rem 0.75rem; rotate: none; translate: none; text-align: start;
+  }
+  dialog.onboarding-dialog .guide-pages svg { width: 1.125rem; height: 1.125rem; }
+}
+
+dialog.onboarding-dialog .guide-dots { display: flex; flex: none; justify-content: center; margin-block: 0.375rem 0.75rem; }
+dialog.onboarding-dialog .guide-dots button { display: grid; place-items: center; width: 2rem; height: 2.5rem; border-radius: 1rem; }
+dialog.onboarding-dialog .guide-dots button::before {
+  content: ""; width: 0.5rem; height: 0.5rem; border-radius: 1rem;
+  background: color-mix(in srgb, var(--notion-faint) 55%, transparent);
+}
+dialog.onboarding-dialog .guide-dots [aria-current]::before { width: 1.25rem; background: var(--nf-accent); }
+dialog.onboarding-dialog .guide-actions { display: flex; flex: none; align-items: center; gap: 0.25rem; flex-wrap: wrap; }
+dialog.onboarding-dialog .guide-actions button {
+  display: flex; gap: 0.375rem; justify-content: center; align-items: center; padding: 0.625rem 0.75rem;
+  min-height: 2.75rem; border-radius: 0.875rem; font-size: 0.9375rem; font-weight: 550; color: var(--notion-muted);
+}
+dialog.onboarding-dialog .guide-actions .guide-next {
+  margin-inline-start: auto; padding-inline: 1.25rem; background: var(--nf-ink); color: var(--nf-on-ink);
+}
+dialog.onboarding-dialog button:focus-visible { outline: 2px solid var(--nf-accent); outline-offset: 2px; }
+@media (hover: hover) {
+  dialog.onboarding-dialog .guide-actions button:hover { background: var(--notion-hover); color: var(--nf-ink); }
+  dialog.onboarding-dialog .guide-actions .guide-next:hover { background: var(--nf-ink-hover); color: var(--nf-on-ink); }
+  dialog.onboarding-dialog .guide-dots button:hover::before { background: var(--nf-accent); }
+}
+@media (width < 40rem) {
+  dialog.onboarding-dialog {
+    width: min(calc(100% - 1rem), 30rem); margin-block: auto max(0.5rem, env(safe-area-inset-bottom));
+    padding: 1rem; padding-inline: max(1rem, env(safe-area-inset-left), env(safe-area-inset-right));
+  }
+  dialog.onboarding-dialog .guide-copy { padding-inline: 0.25rem; }
+  dialog.onboarding-dialog .guide-actions button { padding-inline: 0.5rem; }
+  dialog.onboarding-dialog .guide-actions .guide-next { padding-inline: 1rem; }
+}
+@media (height < 42rem) {
+  dialog.onboarding-dialog { padding-block: 0.625rem; max-height: calc(100dvh - 1rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+  dialog.onboarding-dialog .guide-copy { padding-block: 0.75rem 0; }
+  dialog.onboarding-dialog .guide-dots { margin-block: 0; }
+  dialog.onboarding-dialog .guide-edit { gap: 0.5rem; padding: 0.625rem; }
+  dialog.onboarding-dialog .guide-pages span:nth-child(n) { padding-block: 0.25rem; }
+  dialog.onboarding-dialog .guide-chat { grid-template-rows: minmax(0, 1fr); }
+}
+@media (height < 34rem) {
+  dialog.onboarding-dialog .guide-content { display: flex; flex-direction: column; }
+  dialog.onboarding-dialog .guide-copy { order: -1; padding-block: 0.5rem 0.75rem; }
+  dialog.onboarding-dialog .guide-stage { flex: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog.onboarding-dialog[open], dialog.onboarding-dialog .guide-stage { animation: guide-enter 180ms ease-out both; }
+  dialog.onboarding-dialog .guide-dots button::before { transition: width 180ms ease, background-color 180ms ease; }
+}
+@keyframes guide-enter { from { opacity: 0; transform: translateY(6px); } }
