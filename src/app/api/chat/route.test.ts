@@ -3091,6 +3091,19 @@ describe("chat-generated images", () => {
     }
   });
 
+  it("does not charge for text or append a bare sources list on image-only answers", async () => {
+    const item = { type: "function_call", call_id: "g", name: "generate_image", arguments: JSON.stringify(call) };
+    mocks.fetch.mockResolvedValueOnce(sse([
+      { type: "response.output_text.annotation.added", annotation: { type: "url_citation", url: "https://example.org", title: "source" } },
+      { type: "response.completed", response: { output: [item] } },
+    ])).mockResolvedValueOnce(result());
+    const raw = await post();
+    expect(raw).toContain('"generatedImage"');
+    expect(raw).not.toContain("Sources:");
+    expect(mocks.createMessage.mock.calls.at(-1)?.[0].data.content).toBe("");
+    expect(mocks.refundUsage.mock.calls).toEqual([[chat]]);
+  });
+
   it("runs no routing or image request for a normal text response", async () => {
     mocks.fetch.mockResolvedValueOnce(sse([{ type: "response.output_text.delta", delta: "A prompt" }, { type: "response.completed" }]));
     expect(await post()).toContain("A prompt");

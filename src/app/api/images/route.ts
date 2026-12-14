@@ -314,7 +314,7 @@ async function generateImage(request: Request) {
 
     const history = existingSession ? await prisma.message.findMany({
       where: { sessionId: existingSession.id, active: true, session: { userId: user.id }, role: { in: ["USER", "ASSISTANT"] } },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      orderBy: [{ createdAt: "desc" }, { role: "desc" }, { id: "desc" }],
       take: 24,
       select: {
         role: true,

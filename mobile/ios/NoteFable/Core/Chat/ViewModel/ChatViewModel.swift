@@ -1879,7 +1879,7 @@ final class ChatViewModel {
         do {
             await awaitSessionsRequest()
             try Task.checkCancellation()
-            for try await event in backend.streamChat(request) {
+            events: for try await event in backend.streamChat(request) {
                 switch event {
                 case .started(let created):
                     if sessionId == nil, let created {
@@ -1904,6 +1904,7 @@ final class ChatViewModel {
                 case .done(let info):
                     // 回答已保存：服务端 ID、标题和更新时间，结束后用来对上本机显示。
                     done = info
+                    break events
                 }
             }
             // 读流的任务被取消时流直接结束、不抛错（见 ChatBackend.streamChat）。

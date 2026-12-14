@@ -238,7 +238,7 @@ class ChatViewModelTest {
                 """data: {"done":{"sessionId":"s1","userMessageId":"cu","assistantMessageId":"ca","attachments":true,"versions":false,"proposals":0,""" +
                     """"generatedImage":{"id":"pic","dataUrl":"/api/attachments/pic/image","mimeType":"image/png","modelLabel":"Nano Banana 3"}}}""",
             )))
-            backend.events.close()
+            backend.events.close(IOException("reset after done"))
             advanceUntilIdle()
             assertEquals(1, refreshes)
             val messages = vm.state.value.messages

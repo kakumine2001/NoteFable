@@ -118,7 +118,7 @@ final class ChatViewModelTests: XCTestCase {
             backend.events.send(.done(ChatStreamDone(
                 sessionId: "s1", userMessageId: "u", assistantMessageId: "a", attachments: true, generatedImage: image
             )))
-            backend.events.close()
+            backend.events.close(ChatTestError("reset after done"))
             await clock.advanceUntilIdle()
             image.dataUrl = backend.absoluteUrl(image.dataUrl)
             XCTAssertEqual(backend.messageCalls, ["s1"])

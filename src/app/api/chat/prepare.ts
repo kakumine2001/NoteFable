@@ -478,7 +478,7 @@ export async function prepareChatTurn(
         active: true,
         id: { notIn: [userMessage.id, ...replacedIds] },
       },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      orderBy: [{ createdAt: "desc" }, { role: "desc" }, { id: "desc" }],
       select: {
         id: true,
         parentId: true,

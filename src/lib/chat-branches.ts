@@ -20,7 +20,11 @@ export type BranchTree = {
 };
 
 export function buildTree(nodes: BranchNode[]): BranchTree {
-  const order = [...nodes].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  // A manual image prompt and its result can share a timestamp. Mirror
+  // PostgreSQL MessageRole ordering so their random IDs never invert them.
+  const roleOrder = (role: string) => role === "USER" ? 0 : role === "ASSISTANT" ? 1 : 2;
+  const order = [...nodes].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()
+    || roleOrder(a.role) - roleOrder(b.role) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const index = new Map(order.map((node, position) => [node.id, position]));
   const parent = new Map<string, string>();
   const children = new Map<string, string[]>();

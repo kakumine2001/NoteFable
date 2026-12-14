@@ -475,7 +475,9 @@ export function streamChatAnswer(
         clearTimeout(deadlineTimer);
         clearInterval(stopPoll);
         endDrainTimer();
-        forwardText(formatWebCitations(webCitations));
+        // Source links alone are not a textual answer. Keep image-only turns
+        // out of the text action row and return their chat reservation.
+        if (!stagedImage || assistantText.trim()) forwardText(formatWebCitations(webCitations));
 
         // ユーザーに実際に流した本文だけをアシスタント発言として保存する。
         savingAnswer = true;

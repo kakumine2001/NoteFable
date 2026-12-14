@@ -57,6 +57,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -1640,7 +1641,7 @@ class ChatViewModel(
         // 退回开始前的画面，在输入栏上方说明原因（网页 rerunTurn 的同一分支）。
         val before = turn.before
         if (before != null && failed != null &&
-            cache[run.key]?.firstOrNull { it.id == assistantId }?.let { it.content.isEmpty() && it.activity.isEmpty() } != false
+            cache[run.key]?.firstOrNull { it.id == assistantId }?.let { it.content.isEmpty() && it.images.isEmpty() && it.activity.isEmpty() } != false
         ) {
             setCached(run.key, before)
             val usageLimited = failed is ApiException && failed.isUsageLimit
@@ -2057,7 +2058,7 @@ class ChatViewModel(
                     }
                 }
                 try {
-                    backend.streamChat(request).collect { event ->
+                    backend.streamChat(request).firstOrNull { event ->
                         when (event) {
                             is ChatStreamEvent.Started -> if (sessionId == null && event.sessionId != null) {
                                 sessionId = event.sessionId
@@ -2094,6 +2095,8 @@ class ChatViewModel(
                                 }
                             }
                         }
+                        // The committed answer is final even if the connection resets before EOF.
+                        event is ChatStreamEvent.Done
                     }
                 } finally {
                     ticker.cancel()
@@ -2113,7 +2116,7 @@ class ChatViewModel(
             }
         }
         // 停止时本机还留着这条回答（有正文或提案）：服务端也会把它存下来。
-        val hasAnswer = stopped && cache[run.key]?.any { it.id == assistantId && (it.content.isNotBlank() || it.proposals.isNotEmpty() || it.activity.any { step -> step is ActivityStep.ProposalStep }) } == true
+        val hasAnswer = stopped && cache[run.key]?.any { it.id == assistantId && (it.content.isNotBlank() || it.images.isNotEmpty() || it.proposals.isNotEmpty() || it.activity.any { step -> step is ActivityStep.ProposalStep }) } == true
         // 编辑 / 重新生成没开始就失败：finishAssistant 已经退回原样，再核对一次服务端的状态。
         val resync = failure != null && turn.before != null && cache[run.key]?.none { it.id == assistantId } == true
         return TurnOutcome(

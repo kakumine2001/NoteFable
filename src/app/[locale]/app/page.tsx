@@ -1050,6 +1050,7 @@ export default function Home() {
 
   // チャット API へ送り、返ってくる SSE を空のアシスタント枠へ流し込む。終わったら、保存先の会話 ID を返す。
   async function streamChatInto(options: {
+    localUserId: string | null;
     body: FormData;
     sessionKey: string;
     sessionId: string | null;
@@ -1109,11 +1110,15 @@ export default function Home() {
         // Commit streamed text before replacing its temporary key. Reporting
         // the image needs the saved ID even when the background refresh fails.
         commitLiveReply(sessionKey, assistantMessageId);
-        updateCachedMessages(sessionKey, (current) => current.map((message) =>
-          message.id === assistantMessageId ? {
+        updateCachedMessages(sessionKey, (current) => current.map((message) => {
+          if (message.id === options.localUserId) return { ...message, id: done.userMessageId, renderKey: message.renderKey ?? message.id };
+          if (message.id !== assistantMessageId) return message;
+          return {
             ...message, id: done.assistantMessageId, renderKey: message.renderKey ?? message.id,
             generatedImages: [image], isImageTurn: true, thinkingMs: done.thinkingMs ?? message.thinkingMs,
-          } : message));
+            model: done.model ?? message.model, reasoningEffort: done.reasoningEffort ?? message.reasoningEffort,
+          };
+        }));
       }
       return { sessionId: resolvedSessionId, streamFailed, done };
     } finally {
@@ -1916,6 +1921,7 @@ export default function Home() {
       chatController = new AbortController();
       const doneMarks = { icon: iconSync.mark(), organization: organizationSync.current.mark(), cache: cacheToken() };
       const { sessionId: resolvedSessionId, streamFailed, done } = await streamChatInto({
+        localUserId: localUserMessage.id,
         body,
         sessionKey: requestSessionKey,
         sessionId: requestSessionId,
@@ -2015,7 +2021,7 @@ export default function Home() {
     // 作り直しでは版の数字（‹ 2/3 ›）が変わるので、終わったら必ず読み直す。入力欄を使えるようにしてから裏で読む。
     let syncAfterRerun = false;
     try {
-      const { streamFailed } = await streamChatInto({ body, sessionKey: sessionId, sessionId, assistantMessageId, startedAt, controller });
+      const { streamFailed } = await streamChatInto({ localUserId: editedUserMessageId, body, sessionKey: sessionId, sessionId, assistantMessageId, startedAt, controller });
       syncAfterRerun = true;
       if (streamFailed) {
         pendingRerunOutcome = "error";

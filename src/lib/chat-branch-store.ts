@@ -17,7 +17,7 @@ export async function loadBranchTree(sessionId: string, db: Db = prisma): Promis
 export async function loadActiveLeafId(sessionId: string, db: Db = prisma): Promise<string> {
   const leaf = await db.message.findFirst({
     where: { sessionId, active: true },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    orderBy: [{ createdAt: "desc" }, { role: "desc" }, { id: "desc" }],
     select: { id: true },
   });
   return leaf?.id ?? ROOT_PARENT;
