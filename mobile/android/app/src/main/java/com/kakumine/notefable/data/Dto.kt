@@ -110,7 +110,7 @@ data class ClientTokenResponse(val clientToken: String)
 
 // POST /api/images 的结果：只在图片完成后返回一次。
 @Serializable
-data class GeneratedImagePayload(val dataUrl: String = "", val mimeType: String = "image/png")
+data class GeneratedImagePayload(val dataUrl: String = "", val mimeType: String = "image/png", val id: String? = null)
 
 @Serializable
 data class ImageResult(val sessionId: String? = null, val image: GeneratedImagePayload? = null, val error: String? = null)

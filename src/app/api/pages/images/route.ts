@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
 import { getOrCreateUser } from "@/lib/auth";
 import { AttachmentValidationError, validateMultipartRequestSize } from "@/lib/files";
-import { createImageApiEdit, createImageApiGeneration, findGeneratedImage, ImageApiError, isRetryableImageError, type GenerationSize, type ImageEditInput } from "@/lib/image-generation";
+import { createImageApiEdit, createImageApiGeneration, findGeneratedImage, generatedImageType, ImageApiError, isRetryableImageError, type GenerationSize, type ImageEditInput } from "@/lib/image-generation";
 import { msg } from "@/lib/i18n/translate";
 import { noteApiError } from "@/lib/note-api";
 import sharp from "sharp";
@@ -99,7 +99,7 @@ async function parsePageImageRequest(request: Request): Promise<ParsedPageImageR
 // 作った画像をノートのファイルとして保存できる形にする。画像でなければ null。ノートのファイルは関数を通して返す（Vercel の応答は 4.5 MB まで）ので、
 // 大きすぎる PNG は WebP に変え（足りなければ縮めて）上限（MAX_NOTE_FILE_BYTES）に収める。
 async function fitGeneratedImage(buffer: Buffer): Promise<{ buffer: Buffer; mime: string; extension: string } | null> {
-  const mime = sniffImage(buffer);
+  const mime = await generatedImageType(buffer);
   if (!mime) return null;
   if (buffer.byteLength <= MAX_NOTE_FILE_BYTES) return { buffer, mime, extension: mime === "image/png" ? "png" : mime === "image/jpeg" ? "jpg" : mime === "image/webp" ? "webp" : "gif" };
   for (const [width, quality] of [[undefined, 90], [1280, 85], [1024, 80]] as const) {

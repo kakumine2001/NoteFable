@@ -61,6 +61,8 @@ afterEach(() => { expect(mocks.escaped).toEqual([]); });
 
 import { POST } from "./route";
 
+const generatedPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC";
+
 const request = (sessionId?: string) => new Request("http://localhost/api/images", {
   method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt: "これを画像にして", sessionId }),
 });
@@ -80,9 +82,28 @@ describe("image generation conversation wiring", () => {
     mocks.read.mockResolvedValue(Buffer.from("reference"));
     mocks.write.mockResolvedValue("saved.png");
     mocks.createMessage.mockResolvedValue({ id: "saved" });
-    mocks.fetch.mockResolvedValue(new Response(JSON.stringify({ data: [{ b64_json: Buffer.from("generated").toString("base64") }] })));
+    mocks.fetch.mockResolvedValue(new Response(JSON.stringify({ data: [{ b64_json: generatedPng }] })));
   });
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it("returns the saved attachment id with the inline image so history can reuse it", async () => {
+    const response = await POST(request());
+    const created = mocks.createMessage.mock.calls[1][0].data.attachments.create;
+    expect(created.id).toBeTruthy();
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect((await response.json()).image).toEqual({
+      id: created.id, mimeType: "image/png", dataUrl: `data:image/png;base64,${generatedPng}`,
+    });
+  });
+
+  it("rejects a PNG truncated after the header and refunds the generation", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.fetch.mockResolvedValueOnce(Response.json({ data: [{ b64_json: generatedPng.slice(0, 64) }] }));
+    expect((await POST(request())).status).toBe(500);
+    expect(mocks.write).not.toHaveBeenCalled();
+    expect(mocks.createMessage).not.toHaveBeenCalled();
+    expect(mocks.refundUsage).toHaveBeenCalledTimes(1);
+  });
 
   it("refuses with the storage limit before calling the provider or counting a generation", async () => {
     const { StorageLimitError } = await import("@/lib/usage-plans");
@@ -233,7 +254,7 @@ describe("an image chat is saved all at once", () => {
     // 1 枚目は今回の参照画像、2 枚目は生成した画像。
     mocks.write.mockReset().mockResolvedValueOnce("images/logo.png").mockResolvedValueOnce("images/generated.png");
     mocks.createMessage.mockReset().mockResolvedValue({ id: "saved" });
-    mocks.fetch.mockResolvedValue(new Response(JSON.stringify({ data: [{ b64_json: Buffer.from("generated").toString("base64") }] })));
+    mocks.fetch.mockResolvedValue(new Response(JSON.stringify({ data: [{ b64_json: generatedPng }] })));
   });
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -394,7 +415,7 @@ describe("an image chat can be started inside a project (projectId)", () => {
     setHistory([]);
     mocks.write.mockReset().mockResolvedValue("images/generated.png");
     mocks.createMessage.mockReset().mockResolvedValue({ id: "saved" });
-    mocks.fetch.mockResolvedValue(new Response(JSON.stringify({ data: [{ b64_json: Buffer.from("generated").toString("base64") }] })));
+    mocks.fetch.mockResolvedValue(new Response(JSON.stringify({ data: [{ b64_json: generatedPng }] })));
   });
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 

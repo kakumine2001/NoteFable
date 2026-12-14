@@ -3567,118 +3567,97 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
   text-overflow: ellipsis;
 }
 
-.generated-image-placeholder {
+.image-generation-stage {
   position: relative;
-  width: min(100%, 28rem);
-  overflow: hidden;
-  border: 1px solid var(--notion-border-strong);
   border-radius: 1rem;
-  background: var(--notion-surface);
+  max-width: 100%;
+  min-width: 0;
 }
 
-.generated-image-placeholder-header {
-  display: flex;
-  min-height: 3.5rem;
-  align-items: center;
-  gap: 0.65rem;
-  border-bottom: 1px solid var(--notion-border);
-  padding: 0.65rem 0.75rem;
-}
-
-.generated-image-placeholder-icon {
-  display: grid;
-  width: 1.9rem;
-  height: 1.9rem;
-  flex: none;
-  place-items: center;
-  border-radius: 0.3rem;
-  background: var(--notion-sidebar);
-  color: var(--notion-muted);
-}
-
-.generated-image-placeholder-dots {
-  display: inline-flex;
-  flex: none;
-  gap: 0.2rem;
-  padding-right: 0.15rem;
-}
-
-.generated-image-placeholder-dots i {
-  width: 0.24rem;
-  height: 0.24rem;
-  border-radius: 999px;
-  background: var(--notion-faint);
-  animation: generated-image-dot 1.2s ease-in-out infinite;
-}
-
-.generated-image-placeholder-dots i:nth-child(2) {
-  animation-delay: 150ms;
-}
-
-.generated-image-placeholder-dots i:nth-child(3) {
-  animation-delay: 300ms;
-}
-
-.generated-image-placeholder-canvas {
-  position: relative;
-  display: grid;
-  aspect-ratio: 16 / 9;
-  place-items: center;
+.image-generation-stage[data-waiting="true"] {
   overflow: hidden;
-  background: var(--notion-sidebar);
-  color: var(--notion-faint);
+  width: min(100%, 28rem);
+  aspect-ratio: 3 / 2;
 }
 
-.generated-image-placeholder-canvas::before {
+.image-generation-stage[data-waiting="true"] > :not(.paper-artist) {
   position: absolute;
   inset: 0;
-  content: "";
-  background: linear-gradient(100deg, transparent 28%, rgba(255, 255, 255, 0.7) 48%, transparent 68%);
-  transform: translateX(-100%);
-  animation: generated-image-sheen 2s ease-in-out infinite;
+  visibility: hidden;
 }
 
-.generated-image-placeholder-progress {
+.paper-artist {
   position: absolute;
-  left: 0;
-  bottom: 0;
-  width: 42%;
-  height: 2px;
-  background: var(--notion-blue);
-  transform: translateX(-105%);
-  animation: generated-image-progress 1.8s ease-in-out infinite;
+  inset: 0;
+  pointer-events: none;
+  background: #fcf8ef;
+  color: #574a3d;
+  box-shadow: inset 0 0 0 1px rgb(15 23 42 / 6%);
+  border-radius: inherit;
+  overflow: hidden;
 }
 
-@keyframes generated-image-dot {
-  0%,
-  60%,
-  100% {
-    opacity: 0.35;
-    transform: translateY(0);
-  }
-
-  30% {
-    opacity: 1;
-    transform: translateY(-2px);
-  }
+:root[data-theme="dark"] .paper-artist {
+  background: #242322;
+  color: #f4eddb;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 10%);
 }
 
-@keyframes generated-image-sheen {
-  55%,
-  100% {
-    transform: translateX(100%);
-  }
+.paper-artist canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
-@keyframes generated-image-progress {
-  0% {
-    transform: translateX(-105%);
-  }
+.paper-artist span {
+  position: absolute;
+  inset: auto 8px 9%;
+  color: inherit;
+  text-align: center;
+  font-size: .875rem;
+  line-height: 1.3;
+  font-weight: 500;
+}
 
-  55%,
-  100% {
-    transform: translateX(240%);
-  }
+.paper-artist[data-turning="true"] {
+  animation: paper-turn .84s ease-in-out forwards;
+}
+
+.paper-artist[data-turning="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top left, #dec7a8 50%, #fff9e9 54%, #fcf2dc 58%);
+  box-shadow: 0 0 12px #281c122e;
+  animation: paper-fold .84s ease-in-out forwards;
+}
+
+:root[data-theme="dark"] .paper-artist[data-turning="true"]::after {
+  background: linear-gradient(to top left, #45403a 50%, #6c5c4b 54%, #3e3936 58%);
+}
+
+@keyframes paper-turn {
+  from { clip-path: polygon(0 0, 200% 0, 0 200%); }
+  to { clip-path: polygon(0 0, 0 0, 0 0); }
+}
+
+@keyframes paper-fold {
+  from { transform: translate(100%, 100%); }
+  to { transform: translate(-100%, -100%); }
+}
+
+.image-load-retry {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  width: 100%;
+  min-height: 9rem;
+  border-radius: 1rem;
+  background: var(--notion-sidebar);
+  color: var(--notion-text);
+  font-size: .875rem;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3719,10 +3698,9 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
     display: none;
   }
 
-  .generated-image-placeholder-dots i,
-  .generated-image-placeholder-canvas::before,
-  .generated-image-placeholder-progress {
+  .paper-artist[data-turning="true"] {
     animation: none;
+    display: none;
   }
 
   .user-image-thumb-trigger {
@@ -4692,23 +4670,13 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 .ws-image-ratio.is-1024x1024 { width: 12px; height: 12px; }
 .ws-image-ratio.is-1024x1536 { width: 10px; height: 15px; }
 .ws-image-stage {
-  margin-top: 12px;
-  border: 1px solid var(--notion-border);
-  border-radius: 10px;
-  background: var(--notion-sidebar);
-  overflow: hidden;
   display: flex;
-  align-items: center;
   justify-content: center;
+  margin-top: 12px;
 }
-.ws-image-stage.is-loading {
-  min-height: 150px;
-  gap: 10px;
-  color: var(--notion-muted);
-  font-size: 13.5px;
-  font-weight: 500;
+.ws-image-stage .image-generation-stage[data-waiting="true"] {
+  max-width: min(100%, 66vh, 480px);
 }
-.ws-image-stage.is-ready { padding: 8px; }
 .ws-image-preview {
   display: block;
   max-width: 100%;
@@ -4746,6 +4714,7 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 .ws-image-report-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
 .ws-image-error { margin: 10px 0 0; color: var(--nf-danger, #b91c1c); font-size: 13px; line-height: 1.45; }
 .ws-image-dialog .guest-limit-prompt { width: 100%; max-width: none; margin: 12px 0 0; }
+.ws-image-actions .notion-button-primary:disabled { background: var(--nf-ink); }
 .ws-image-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 @media (width < 40rem) {
   .ws-image-dialog { padding: 1.15rem; }

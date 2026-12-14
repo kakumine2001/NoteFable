@@ -310,6 +310,11 @@ final class FixtureLaunch {
             app.notes.closeNote()
             _ = await poll(until: Date().addingTimeInterval(5)) { app.notes.state.open == nil }
         }
+        if previous == .chatImageGenerating {
+            transport?.setImagePending(false)
+            app.chat.stop()
+            app.chat.setImageMode(false)
+        }
         if previous == .chatRegenerate {
             // 它的回答一直开着：停掉，免得带到后面的场景。固定回应不会自己结束流，等停止键的时限到了取消。
             app.chat.stop()
@@ -408,6 +413,16 @@ final class FixtureLaunch {
                     && app.chat.state.activeSessionId == FixtureCatalog.IDs.kyotoSession
                     && !app.chat.state.messagesLoading
                     && !app.chat.state.messages.isEmpty
+            }
+
+        case .chatImageGenerating:
+            router.selectTab(.chat)
+            app.chat.newChat()
+            transport?.setImagePending(true)
+            app.chat.setImageMode(true)
+            app.chat.send("Illustrate a lighthouse by the sea at sunset.")
+            return await poll(until: deadline) {
+                app.chat.state.messages.contains { $0.generatingImage }
             }
 
         case .chatImage:

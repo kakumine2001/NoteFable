@@ -11,6 +11,7 @@ import com.kakumine.notefable.data.FailureInfo
 import com.kakumine.notefable.data.ActivityStep
 import com.kakumine.notefable.data.Proposal
 import com.kakumine.notefable.data.WebAction
+import com.kakumine.notefable.data.GeneratedImageDto
 import com.kakumine.notefable.data.GeneratedImagePayload
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -1041,6 +1042,33 @@ class ChatViewModelTest {
         vm.send("describe")
         advanceUntilIdle()
         assertTrue(vm.state.value.messages.isEmpty())
+    }
+
+    @Test
+    fun `image result keeps the stored attachment id before history arrives`() = runTest(dispatcher) {
+        val backend = FakeBackend()
+        val vm = newViewModel(backend)
+        backend.imageResult = ImageResult(
+            sessionId = "img-1", image = GeneratedImagePayload("data:image/png;base64,AAAA", id = "attachment-1"),
+        )
+        vm.setImageMode(true)
+        vm.send("a red kite")
+        advanceUntilIdle()
+        assertEquals("attachment-1", vm.state.value.messages.last().images.single().id)
+    }
+
+    @Test
+    fun `an immediate refresh keeps only the matching delivered image for the UI handoff`() {
+        val inline = GeneratedImageDto("a", "data:image/png;base64,AAAA")
+        val saved = GeneratedImageDto("a", "/api/attachments/a/image")
+        val old = listOf(UiMessage("local-1", MessageRole.Assistant, "", images = listOf(inline)))
+        val loaded = listOf(UiMessage("db-1", MessageRole.Assistant, "", images = listOf(saved)))
+        val merged = carryLocalKeys(old, loaded)
+        assertEquals(inline, withDeliveredImage(old, merged).single().images.single())
+        assertEquals(saved, merged.single().images.single())
+        val other = GeneratedImageDto("b", "/api/attachments/b/image")
+        val changed = listOf(loaded.single().copy(images = listOf(other)))
+        assertEquals(other, withDeliveredImage(old, carryLocalKeys(old, changed)).single().images.single())
     }
 
     @Test

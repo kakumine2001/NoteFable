@@ -451,7 +451,11 @@ class ChatViewModel(
         val old = cache[sessionId].orEmpty()
         val messages = carryLocalKeys(old, list.map(::toUiMessage))
         replacedLocalIds(old, messages).forEach { (from, to) -> onMessageIdChanged(sessionId, from, to) }
-        setCached(sessionId, messages)
+        cache[sessionId] = messages
+        _state.update { state ->
+            if (keyOf(state) != sessionId) state
+            else state.copy(messages = withDeliveredImage(old, messages))
+        }
         rememberServer(sessionId, list, cacheToken)
     }
 
@@ -1595,7 +1599,7 @@ class ChatViewModel(
                 migrate(run, result.sessionId)
             }
             updateAssistant(run, assistantId) {
-                it.copy(generatingImage = false, images = listOf(GeneratedImageDto("local-${++localIds}", image.dataUrl, image.mimeType)))
+                it.copy(generatingImage = false, images = listOf(GeneratedImageDto(image.id ?: "local-${++localIds}", image.dataUrl, image.mimeType)))
             }
             completed = true
         } catch (cancelled: CancellationException) {
@@ -2247,6 +2251,16 @@ internal fun carryLocalKeys(old: List<UiMessage>, loaded: List<UiMessage>): List
         j--
     }
     return result
+}
+
+// History may arrive before the first frame with the result. Keep the matching original
+// only in the visible turn, never in the list of cached conversations.
+internal fun withDeliveredImage(old: List<UiMessage>, saved: List<UiMessage>): List<UiMessage> {
+    val local = old.lastOrNull()?.takeIf { it.id.startsWith("local-") } ?: return saved
+    val image = local.images.singleOrNull()?.takeIf { it.dataUrl.startsWith("data:") } ?: return saved
+    val current = saved.lastOrNull() ?: return saved
+    if (current.key != local.key || image.id != current.images.singleOrNull()?.id) return saved
+    return saved.toMutableList().apply { this[lastIndex] = current.copy(images = local.images) }
 }
 
 /** 这次对账里从本地 ID 换成服务端 ID 的消息：(旧 ID, 新 ID)。 */

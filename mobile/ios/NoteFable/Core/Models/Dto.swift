@@ -282,12 +282,13 @@ extension ClientTokenResponse: Decodable {
 struct GeneratedImagePayload: Encodable, Equatable, Sendable {
     var dataUrl: String = ""
     var mimeType: String = "image/png"
+    var id: String? = nil
 }
 
 extension GeneratedImagePayload: Decodable {
     init(from decoder: Decoder) throws {
         let f = try DtoFields(decoder)
-        self.init(dataUrl: try f.or("dataUrl", ""), mimeType: try f.or("mimeType", "image/png"))
+        self.init(dataUrl: try f.or("dataUrl", ""), mimeType: try f.or("mimeType", "image/png"), id: try f.opt("id"))
     }
 }
 

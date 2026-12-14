@@ -199,6 +199,34 @@ describe("ChatMessage live replies", () => {
     await view.unmount();
   });
 
+  it("keeps the delivered image through history sync and retries a failed read without regenerating", async () => {
+    const view = mount();
+    const show = (id?: string, dataUrl = "") => view.render(
+      <ChatMessage isStreaming={!id} thinkingSeconds={0} message={{
+        id: "a", role: "ASSISTANT", content: "", isGeneratingImage: !id,
+        generatedImages: id ? [{ id, dataUrl, mimeType: "image/png" }] : [],
+      }} />,
+    );
+    await show();
+    expect(view.container.querySelector('[role="status"]')?.textContent).toBe("Generating image");
+    expect(view.container.querySelector(".activity")).toBeNull();
+    const inline = "data:image/png;base64,abc";
+    await show("pic", inline);
+    const image = () => view.container.querySelector(".generated-image")!;
+    await act(async () => { image().dispatchEvent(new window.Event("load")); });
+    await show("pic", "/api/attachments/pic/image");
+    expect(image().getAttribute("src")).toBe(inline);
+    expect(view.container.querySelector(".generated-image-download")?.getAttribute("href")).toBe(inline);
+    await show("other", "/api/attachments/other/image");
+    expect(image().getAttribute("src")).toBe("/api/attachments/other/image");
+    await act(async () => { image().dispatchEvent(new window.Event("error")); });
+    const retry = view.container.querySelector<HTMLButtonElement>(".image-load-retry")!;
+    expect(retry.textContent).toBe("Retry");
+    await act(async () => { retry.click(); });
+    expect(image().getAttribute("src")).toBe("/api/attachments/other/image");
+    await view.unmount();
+  });
+
   it("renders user image attachments outside the text bubble and omits the bubble for image-only messages", async () => {
     const view = mount();
     const withText: Message = {

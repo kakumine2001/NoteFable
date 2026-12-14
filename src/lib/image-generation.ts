@@ -1,3 +1,5 @@
+import sharp from "sharp";
+import { sniffImage } from "@/lib/note-file-keys";
 import { optionalEnv, requireEnv } from "@/lib/env";
 import { DEFAULT_IMAGE_MODEL } from "@/lib/models";
 import { stringifyJsonForProxy } from "@/lib/proxy-json";
@@ -50,6 +52,19 @@ export function findGeneratedImage(data?: ImageApiResponse): string | undefined 
     (item): item is { b64_json: string } => typeof item.b64_json === "string" && item.b64_json.length > 0,
   );
   return image?.b64_json;
+}
+
+// A valid header alone doesn't mean that the pixels survived the trip from the provider.
+// Decode before storing or charging for an unusable result. Keep the original bytes.
+export async function generatedImageType(buffer: Buffer) {
+  const mime = sniffImage(buffer);
+  if (!mime) return null;
+  try {
+    await sharp(buffer, { failOn: "error" }).resize(1, 1, { fit: "fill" }).raw().toBuffer();
+    return mime;
+  } catch {
+    return null;
+  }
 }
 
 export type ImageApiRequestOptions = {

@@ -300,7 +300,8 @@ final class ChatViewModel {
         let old = cache[sessionId] ?? []
         let messages = carryLocalKeys(old, list.map(toUiMessage))
         for (from, to) in replacedLocalIds(old, messages) { onMessageIdChanged(sessionId, from, to) }
-        setCached(sessionId, messages)
+        cache[sessionId] = messages
+        if keyOf(state) == sessionId { update { $0.messages = withDeliveredImage(old, messages) } }
         rememberServer(sessionId, list, cacheToken)
     }
 
@@ -1394,7 +1395,7 @@ final class ChatViewModel {
                 sessionId = created
                 migrate(run, created)
             }
-            let imageId = nextLocalId()
+            let imageId = image.id ?? nextLocalId()
             updateAssistant(run, assistantId) {
                 $0.generatingImage = false
                 $0.images = [GeneratedImageDto(id: imageId, dataUrl: image.dataUrl, mimeType: image.mimeType)]

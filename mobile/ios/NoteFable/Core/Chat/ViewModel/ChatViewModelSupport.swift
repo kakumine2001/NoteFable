@@ -67,6 +67,18 @@ func carryLocalKeys(_ old: [UiMessage], _ loaded: [UiMessage]) -> [UiMessage] {
     return result
 }
 
+/// A fast history read can finish before SwiftUI sees the inline result. Keep the matching
+/// original only in the visible turn. Cached conversations continue using the saved URLs.
+func withDeliveredImage(_ old: [UiMessage], _ saved: [UiMessage]) -> [UiMessage] {
+    guard let local = old.last, local.id.hasPrefix("local-"),
+          local.images.count == 1, let image = local.images.first, image.dataUrl.hasPrefix("data:"),
+          let current = saved.last, current.key == local.key,
+          current.images.count == 1, current.images.first?.id == image.id else { return saved }
+    var visible = saved
+    visible[visible.count - 1].images = local.images
+    return visible
+}
+
 /// 这次对账里从本地 ID 换成服务端 ID 的消息：(旧 ID, 新 ID)。
 func replacedLocalIds(_ old: [UiMessage], _ merged: [UiMessage]) -> [(from: String, to: String)] {
     var oldByKey: [String: UiMessage] = [:]

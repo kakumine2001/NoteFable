@@ -152,6 +152,7 @@ export type ImageGenerationResult = {
   sessionId?: string;
   // 完成画像のデータ。
   image?: {
+    id?: string;
     // 表示用の base64 data URL。
     dataUrl?: string;
     // 画像 MIME type。

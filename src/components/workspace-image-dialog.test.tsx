@@ -119,7 +119,16 @@ describe("WorkspaceImageDialog", () => {
     const img = findNode(previewTree, (el) => el.type === "img");
     expect(img?.props?.src).toBe(generated.url);
     expect(findNode(previewTree, (el) => el.type === "button" && collectText(el.props?.children).includes("Generate again"))).not.toBeNull();
-    const insertButton = findNode(previewTree, (el) => el.type === "button" && collectText(el.props?.children).includes("Insert"));
+    expect(findNode(previewTree, (el) => el.type === "button" && collectText(el.props?.children).includes("Insert"))?.props?.disabled).toBe(true);
+    (img?.props?.onError as () => void)();
+    const failed = render();
+    const retry = findNode(failed, (el) => el.type === "button" && collectText(el.props?.children).trim() === "Retry");
+    (retry?.props?.onClick as () => void)();
+    const reloaded = findNode(render(), (el) => el.type === "img");
+    expect(reloaded?.props?.src).toBe(generated.url);
+    expect(hooks.generatePageImage).toHaveBeenCalledTimes(1);
+    (reloaded?.props?.onLoad as () => void)();
+    const insertButton = findNode(render(), (el) => el.type === "button" && collectText(el.props?.children).includes("Insert"));
     expect(insertButton).not.toBeNull();
 
     (insertButton?.props?.onClick as () => void)();
@@ -191,6 +200,7 @@ describe("WorkspaceImageDialog", () => {
     const previewTree = render();
     expect(findNode(previewTree, (el) => el.type === "button" && collectText(el.props?.children).includes("Report image"))).not.toBeNull();
 
+    (findNode(previewTree, (el) => el.type === "img")?.props?.onLoad as () => void)();
     // User edits prompt and regenerates -> hits storage limit -> dialog stays open with previous preview still insertable.
     const editTextarea = findNode(previewTree, (el) => el.type === "textarea");
     (editTextarea?.props?.onChange as (e: { target: { value: string } }) => void)({ target: { value: "New rejected prompt" } });
@@ -205,7 +215,8 @@ describe("WorkspaceImageDialog", () => {
 
     // Inserting the older preview must NOT clear the rejected regeneration prompt draft.
     hooks.savePendingDraft.mockClear();
-    const insertButton = findNode(afterRetry, (el) => el.type === "button" && collectText(el.props?.children).includes("Insert"));
+    expect(findNode(afterRetry, (el) => el.props?.failed === true)?.props?.ready).toBe(true);
+    const insertButton = findNode(render(), (el) => el.type === "button" && collectText(el.props?.children).includes("Insert"));
     (insertButton?.props?.onClick as () => void)();
     expect(onInsert).toHaveBeenCalledWith(generated);
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -251,7 +262,8 @@ describe("WorkspaceImageDialog", () => {
 
     expect(hooks.generatePageImage).toHaveBeenCalledWith("", "1024x1024", { referenceImage: sketchBlob });
     const previewTree = render();
-    const insertButton = findNode(previewTree, (el) => el.type === "button" && collectText(el.props?.children).includes("Insert"));
+    (findNode(previewTree, (el) => el.type === "img" && el.props?.src === generated.url)?.props?.onLoad as () => void)();
+    const insertButton = findNode(render(), (el) => el.type === "button" && collectText(el.props?.children).includes("Insert"));
     (insertButton?.props?.onClick as () => void)();
     expect(onInsert).toHaveBeenCalledWith(generated);
     expect(onClose).toHaveBeenCalledTimes(1);

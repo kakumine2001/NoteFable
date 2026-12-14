@@ -11,6 +11,7 @@ struct AssistantTurn: View {
     private let message: UiMessage
     private let sessionId: String?
     private let isLatest: Bool
+    @State private var watchedGeneration = false
 
     @Environment(AppEnvironment.self) private var app
 
@@ -23,7 +24,7 @@ struct AssistantTurn: View {
     var body: some View {
         let systemText = app.systemText
         // 网页 shouldShowThinking：还在等、没有正文也没有图片。
-        let thinking = message.streaming && message.content.isEmpty && message.images.isEmpty
+        let thinking = message.streaming && !message.generatingImage && message.content.isEmpty && message.images.isEmpty
         let progress = message.activity.progressSteps()
         let proposals = mergeProposals(message.proposals, message.activity)
         let answerParts = message.displayedAnswerParts(systemText)
@@ -34,10 +35,11 @@ struct AssistantTurn: View {
                 ChatActivity(steps: progress, thinking: thinking, startedAt: message.startedAt, thinkingMs: message.thinkingMs)
             }
             if !message.images.isEmpty {
-                GeneratedImageGrid(images: message.images)
+                GeneratedImageGrid(images: message.images, watchedGeneration: watchedGeneration)
             }
             if message.generatingImage && message.images.isEmpty {
                 GeneratingImagePreview()
+                    .onAppear { watchedGeneration = true }
             }
             if !answerParts.body.isEmpty {
                 // 写完的回答可以选中文字（生成途中是普通 Text，最省）；本文完整的回答选中后菜单里多一个「问 NoteFable」。
@@ -59,6 +61,7 @@ struct AssistantTurn: View {
             actionRow(citations: answerParts.citations)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onDisappear { watchedGeneration = false }
     }
 
     private func quoteAction(body: String) -> AnswerQuoteAction? {

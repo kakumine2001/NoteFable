@@ -25,7 +25,7 @@ import { loadChatUploads, parseUploadReferences } from "@/lib/chat-uploads";
 import { sanitizeErrorMessage } from "@/lib/upstream-errors";
 import { msg } from "@/lib/i18n/translate";
 import { getModelRegistry } from "@/lib/model-registry";
-import { createImageApiEdit, createImageApiGeneration, findGeneratedImage, isRetryableImageError, type ImageApiResponse } from "@/lib/image-generation";
+import { createImageApiEdit, createImageApiGeneration, findGeneratedImage, generatedImageType, isRetryableImageError, type ImageApiResponse } from "@/lib/image-generation";
 
 // 生成画像の取り出しは共通のモジュール（src/lib/image-generation.ts）。テストからはここ経由でも読める。
 export { findGeneratedImage };
@@ -390,6 +390,9 @@ async function generateImage(request: Request) {
     }
     // 保存処理には base64 ではなく Buffer が必要なので変換する。
     const imageBuffer = Buffer.from(imageBase64, "base64");
+    if (await generatedImageType(imageBuffer) !== "image/png") {
+      throw new Error(msg("Failed to generate image."));
+    }
     // 生成画像を保存し、DB には相対パスを記録する。生成はもう済んで費用も掛かっているので、容量に数えるが上限では断らない。
     const imageStoragePath = await storeFile(user, { path: newChatImagePath("image/png"), kind: "CHAT_IMAGE", buffer: imageBuffer, mimeType: "image/png" }, { enforce: false, held: true });
     storedPaths.push(imageStoragePath);
@@ -406,7 +409,7 @@ async function generateImage(request: Request) {
     // 未保存と確定したときだけ、対応するクライアントが文字と添付を入力欄に戻す。
     // 新しい会話・プロンプト・回答の ID は先に決めておく。支払い済みの画像を DB の一時的な失敗で捨てないよう 1 度だけ送り直し、
     // 1 回目が実は保存できていた（同じ ID の回答がある）ならそれを使う（/api/chat の回答の保存と同じ。送り直しで同じ発言が 2 つにならない）。
-    const ids = { session: newRowId(), prompt: newRowId(), answer: newRowId() };
+    const ids = { session: newRowId(), prompt: newRowId(), answer: newRowId(), image: newRowId() };
     const write = () => prisma.$transaction(async (tx) => {
       // 既存の会話は行を押さえてから末尾を読む（/api/chat と同じく、同時の送信と同じ親の下に並ばず、回答前に失敗した送信の取り消しと重ならない）。
       // 生成している間に消された会話には保存しない。
@@ -454,6 +457,7 @@ async function generateImage(request: Request) {
           parentId: promptMessage.id,
           attachments: {
             create: {
+              id: ids.image,
               filename: "generated-image.png",
               mimeType: "image/png",
               size: imageBuffer.byteLength,
@@ -508,20 +512,15 @@ async function generateImage(request: Request) {
     turnStored = true;
     storedPaths.length = 0;
 
-    return NextResponse.json(
-      {
-        sessionId: session.id,
-        image: {
-          mimeType: "image/png",
-          dataUrl: `data:image/png;base64,${imageBase64}`,
-        },
-      },
-      {
-        headers: {
-          "Cache-Control": "no-store",
-        },
-      },
-    );
+    // Keep the inline original usable while history syncs. Stream the completed JSON so a
+    // large PNG expanded by base64 does not hit the buffered response size limit.
+    const result = {
+      sessionId: session.id,
+      image: { id: ids.image, mimeType: "image/png", dataUrl: `data:image/png;base64,${imageBuffer.toString("base64")}` },
+    };
+    return new Response(new Blob([JSON.stringify(result)]).stream(), {
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    });
   } catch (error) {
     const message = getErrorMessage(error);
     // 保存に失敗して利用者が画像を受け取れなかった場合も戻す。

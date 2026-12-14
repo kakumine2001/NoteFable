@@ -7,6 +7,7 @@ import Observation
 enum ScreenshotScene: String, CaseIterable, Sendable {
     case chatEmpty = "chat-empty"
     case chat
+    case chatImageGenerating = "chat-image-generating"
     case chatImage = "chat-image"
     case chatImageViewer = "chat-image-viewer"
     /// 联网搜索出典（收起态）：操作行行尾显示最多 3 个不同站点重叠圆标 + 本地化出典 + 条数 + 尖括号。

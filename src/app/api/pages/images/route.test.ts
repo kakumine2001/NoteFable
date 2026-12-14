@@ -35,11 +35,7 @@ vi.mock("@/lib/usage-limits", () => ({
 import { ImageApiError } from "@/lib/image-generation";
 import { POST } from "./route";
 
-// Minimal valid 1x1 PNG header bytes that pass sniffImage.
-const SAMPLE_PNG_BYTES = Buffer.from([
-  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-  0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-]);
+const SAMPLE_PNG_BYTES = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC", "base64");
 const SAMPLE_PNG_BASE64 = SAMPLE_PNG_BYTES.toString("base64");
 const SAMPLE_JPEG_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
 const SAMPLE_GIF_BYTES = Buffer.from("GIF89a\x01\x00\x01\x00", "latin1");
@@ -75,6 +71,14 @@ describe("POST /api/pages/images", () => {
     mocks.findGeneratedImage.mockReturnValue(SAMPLE_PNG_BASE64);
     mocks.storeFile.mockResolvedValue(undefined);
     mocks.refundUsage.mockResolvedValue(undefined);
+  });
+
+  it("refunds a truncated image instead of saving a broken preview", async () => {
+    mocks.findGeneratedImage.mockReturnValue(SAMPLE_PNG_BASE64.slice(0, 64));
+    const response = await POST(makeRequest({ prompt: "coast" }));
+    expect(response.status).toBe(502);
+    expect(mocks.storeFile).not.toHaveBeenCalled();
+    expect(mocks.refundUsage).toHaveBeenCalledTimes(1);
   });
 
   it("generates and stores a page image with mimeType for note, whiteboard, and slides", async () => {

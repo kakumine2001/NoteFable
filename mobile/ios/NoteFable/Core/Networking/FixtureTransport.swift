@@ -39,6 +39,11 @@ final class FixtureTransport: HTTPTransport, @unchecked Sendable {
     private let onMiss: @Sendable (String) -> Void
     private let lock = NSLock()
     private var seen: [String] = []
+    private var imagePending = false
+
+    func setImagePending(_ pending: Bool) {
+        lock.withLock { imagePending = pending }
+    }
 
     init(
         catalog: FixtureCatalog,
@@ -101,6 +106,10 @@ final class FixtureTransport: HTTPTransport, @unchecked Sendable {
 
     private func answer(_ request: HTTPRequest) async throws -> Reply {
         try Task.checkCancellation()
+        if request.url.path == "/api/images", lock.withLock({ imagePending }) {
+            // Hold only the offline image scene until the screenshot driver moves on.
+            try await Task.sleep(for: .seconds(60))
+        }
         if let latency {
             try await Task.sleep(for: latency)
             try Task.checkCancellation()
