@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  chooseImageModel: vi.fn(),
   getOrCreateUser: vi.fn(),
   createImageApiGeneration: vi.fn(),
   createImageApiEdit: vi.fn(),
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   usageLimitResponse: vi.fn(),
 }));
 
+vi.mock("@/lib/image-routing", () => ({ chooseImageModel: mocks.chooseImageModel }));
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: mocks.getOrCreateUser }));
 vi.mock("@/lib/image-generation", async (load) => ({
   ...await load<object>(),
@@ -35,11 +37,7 @@ vi.mock("@/lib/usage-limits", () => ({
 import { ImageApiError } from "@/lib/image-generation";
 import { POST } from "./route";
 
-// Minimal valid 1x1 PNG header bytes that pass sniffImage.
-const SAMPLE_PNG_BYTES = Buffer.from([
-  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-  0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-]);
+const SAMPLE_PNG_BYTES = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC", "base64");
 const SAMPLE_PNG_BASE64 = SAMPLE_PNG_BYTES.toString("base64");
 const SAMPLE_JPEG_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
 const SAMPLE_GIF_BYTES = Buffer.from("GIF89a\x01\x00\x01\x00", "latin1");
@@ -67,6 +65,7 @@ function makeMultipartRequest(fields: { prompt?: string; size?: string; referenc
 describe("POST /api/pages/images", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.chooseImageModel.mockResolvedValue("flare");
     mocks.getOrCreateUser.mockResolvedValue({ id: "user-1" });
     mocks.assertStorageRoom.mockResolvedValue(undefined);
     mocks.consumeUsage.mockResolvedValue({ ok: true, ticket: { id: "ticket-1" } });
@@ -75,6 +74,14 @@ describe("POST /api/pages/images", () => {
     mocks.findGeneratedImage.mockReturnValue(SAMPLE_PNG_BASE64);
     mocks.storeFile.mockResolvedValue(undefined);
     mocks.refundUsage.mockResolvedValue(undefined);
+  });
+
+  it("refunds a truncated image instead of saving a broken preview", async () => {
+    mocks.findGeneratedImage.mockReturnValue(SAMPLE_PNG_BASE64.slice(0, 64));
+    const response = await POST(makeRequest({ prompt: "coast" }));
+    expect(response.status).toBe(502);
+    expect(mocks.storeFile).not.toHaveBeenCalled();
+    expect(mocks.refundUsage).toHaveBeenCalledTimes(1);
   });
 
   it("generates and stores a page image with mimeType for note, whiteboard, and slides", async () => {
@@ -89,11 +96,12 @@ describe("POST /api/pages/images", () => {
     expect(typeof json.reportToken).toBe("string");
     expect(json.reportToken.length).toBeGreaterThan(20);
     expect(json.url).toContain("/api/pages/files?key=note-files%2Fuser-1%2F");
+    expect(mocks.chooseImageModel).toHaveBeenCalledWith("A calm lighthouse", 0, expect.any(AbortSignal));
     expect(mocks.createImageApiGeneration).toHaveBeenCalledWith(
       "A calm lighthouse",
       "1024x1024",
       "auto",
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      expect.objectContaining({ model: "flare", signal: expect.any(AbortSignal) }),
     );
     expect(mocks.storeFile).toHaveBeenCalledWith(
       { id: "user-1" },
@@ -178,11 +186,17 @@ describe("POST /api/pages/images", () => {
 
   it("retries createImageApiEdit once on transient failure and refunds quota when both attempts fail", async () => {
     const sketch = new File([SAMPLE_PNG_BYTES], "sketch.png", { type: "image/png" });
+    mocks.chooseImageModel.mockResolvedValueOnce("nano_banana");
     mocks.createImageApiEdit
       .mockRejectedValueOnce(new Error("transient"))
       .mockResolvedValueOnce({ data: [{ b64_json: SAMPLE_PNG_BASE64 }] });
     const ok = await POST(makeMultipartRequest({ prompt: "clean diagram", referenceImage: sketch }));
     expect(ok.status).toBe(201);
+    const task = mocks.createImageApiEdit.mock.calls[0][0];
+    expect(task).toContain("preserving its layout");
+    expect(task).toContain("clean diagram");
+    expect(mocks.chooseImageModel).toHaveBeenCalledExactlyOnceWith(task, 1, expect.any(AbortSignal));
+    expect(mocks.createImageApiEdit.mock.calls.map(call => call[4].model)).toEqual(["nano_banana", "nano_banana"]);
     expect(mocks.createImageApiEdit).toHaveBeenCalledTimes(2);
     expect(mocks.refundUsage).not.toHaveBeenCalled();
 

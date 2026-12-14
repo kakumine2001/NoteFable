@@ -115,7 +115,9 @@ export default function PrivacyPage() {
             <a href="https://ai.google.dev/gemini-api/terms">Google (Gemini API)</a> or{" "}
             <a href="https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html">DeepSeek</a> (DeepSeek is operated from China).
             When the assistant looks at your Workspace pages (notes, slide decks and whiteboards), the text it reads goes to that same provider; if the reply uses web search, that search also runs at
-            that provider. Image generation and image editing always go to OpenAI, whichever chat model is selected.
+            that provider. For image generation and editing, we send your image request and the number of reference images to Google
+            to choose an image model. OpenAI or Google then receives the request, any reference images and relevant chat history
+            to create or edit the image, independently of your chat model.
             To power meaning-based search, page titles, the text of your notes, slide decks and whiteboards, and search queries are also sent to OpenAI to create search vectors (stored in our database and deleted when the page is permanently deleted or you delete your account), whichever chat model is selected.
             For OpenAI chats we also send an internal account ID so OpenAI can apply its safety checks. Each provider handles the data under its own policy.
           </li>

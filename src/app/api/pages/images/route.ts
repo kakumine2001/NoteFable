@@ -3,8 +3,9 @@ import { NextResponse } from "next/server";
 import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
 import { getOrCreateUser } from "@/lib/auth";
 import { AttachmentValidationError, validateMultipartRequestSize } from "@/lib/files";
-import { createImageApiEdit, createImageApiGeneration, findGeneratedImage, ImageApiError, isRetryableImageError, type GenerationSize, type ImageEditInput } from "@/lib/image-generation";
+import { createImageApiEdit, createImageApiGeneration, findGeneratedImage, generatedImageType, ImageApiError, isRetryableImageError, type GenerationSize, type ImageEditInput } from "@/lib/image-generation";
 import { msg } from "@/lib/i18n/translate";
+import { chooseImageModel } from "@/lib/image-routing";
 import { noteApiError } from "@/lib/note-api";
 import sharp from "sharp";
 import { MAX_NOTE_FILE_BYTES, noteFileUrl, sniffImage } from "@/lib/note-file-keys";
@@ -17,7 +18,7 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 
 // ワークスペース（ノート・ホワイトボード・スライド）の「AI で画像を作る」およびホワイトボードのスケッチ変換。
-// 文字だけ（JSON）なら /images/generations、参照スケッチ付き（multipart/form-data の referenceImage）なら /images/edits を使い、
+// 文字だけ（JSON）でも参照スケッチ付き（multipart/form-data の referenceImage）でも、
 // 完成画像だけをノートのファイル（note-files）として保存して URL を返す（参照スケッチ自体は保存しない）。
 // 生成の回数を 1 回使う（チャットの画像生成と同じ数え方。失敗したら戻す）。チャットの履歴には残さない。
 // 保存した画像は、ページの保存で使用中になる（使われなければ後片付けが消す）。AI で作ったことはスライド・ホワイトボードの要素にも残り、報告できる。
@@ -99,7 +100,7 @@ async function parsePageImageRequest(request: Request): Promise<ParsedPageImageR
 // 作った画像をノートのファイルとして保存できる形にする。画像でなければ null。ノートのファイルは関数を通して返す（Vercel の応答は 4.5 MB まで）ので、
 // 大きすぎる PNG は WebP に変え（足りなければ縮めて）上限（MAX_NOTE_FILE_BYTES）に収める。
 async function fitGeneratedImage(buffer: Buffer): Promise<{ buffer: Buffer; mime: string; extension: string } | null> {
-  const mime = sniffImage(buffer);
+  const mime = await generatedImageType(buffer);
   if (!mime) return null;
   if (buffer.byteLength <= MAX_NOTE_FILE_BYTES) return { buffer, mime, extension: mime === "image/png" ? "png" : mime === "image/jpeg" ? "jpg" : mime === "image/webp" ? "webp" : "gif" };
   for (const [width, quality] of [[undefined, 90], [1280, 85], [1024, 80]] as const) {
@@ -137,6 +138,7 @@ export async function POST(request: Request) {
     let image: string | undefined;
     let lastError: unknown;
     const deadline = Date.now() + TOTAL_UPSTREAM_BUDGET_MS;
+    const model = await chooseImageModel(modelPrompt, referenceImage ? 1 : 0, request.signal);
     for (let attempt = 0; attempt < ATTEMPTS && !image; attempt++) {
       if (request.signal.aborted) break;
       const remainingMs = deadline - Date.now();
@@ -145,8 +147,8 @@ export async function POST(request: Request) {
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(timeoutMs)]);
       try {
         const upstream = referenceImage
-          ? await createImageApiEdit(modelPrompt, size, "auto", [referenceImage], { signal })
-          : await createImageApiGeneration(modelPrompt, size, "auto", { signal });
+          ? await createImageApiEdit(modelPrompt, size, "auto", [referenceImage], { model, signal })
+          : await createImageApiGeneration(modelPrompt, size, "auto", { model, signal });
         image = findGeneratedImage(upstream);
       } catch (error) {
         lastError = error;
