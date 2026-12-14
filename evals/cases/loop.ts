@@ -7,6 +7,27 @@ import type { EvalCase } from "../harness/types";
 
 export const LOOP_CASES: EvalCase[] = [
   {
+    id: "loop-public-webpage",
+    category: "loop",
+    description: "Read a user-supplied public URL without provider search and cite it.",
+    pages: [],
+    webSearch: "off",
+    message: "请阅读 https://www.iana.org/help/example-domains 并告诉我页面的 Further Reading 部分提到了哪两个 RFC 编号。",
+    checks: [
+      { type: "tool_called", name: "read_webpage", max: 1 },
+      { type: "answer_matches", regex: "2606" },
+      { type: "answer_matches", regex: "6761" },
+      { type: "answer_matches", regex: "https://www.iana.org/help/example-domains" },
+      { type: "no_failure" },
+    ],
+    scripted: {
+      turns: [
+        { type: "tool_calls", calls: [{ name: "read_webpage", args: { link: 1, part: 1 } }] },
+        { type: "text", text: "延伸阅读提到了 RFC 2606 和 RFC 6761。" },
+      ],
+    },
+  },
+  {
     id: "loop-multi-read-summary",
     category: "loop",
     description: "List and read multiple Workspace pages across kinds, finishing with a combined summary within the round budget.",

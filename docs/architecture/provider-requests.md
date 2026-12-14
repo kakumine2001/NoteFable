@@ -122,6 +122,10 @@ Accept: text/event-stream
 
 Gemini 4 Hydrogen（`gemini-4-hydrogen`，可由 `GEMINI_HYDROGEN_MODEL` / `NOTEFABLE_MODELS` 覆盖）和 Gemini 4 Neon（`gemini-4-neon`，可由 `GEMINI_NEON_MODEL` / `NOTEFABLE_MODELS` 覆盖）均经 `src/lib/gemini-interactions.ts` 调用 Google Gemini Interactions API（`POST ${GEMINI_BASE_URL}/v1/interactions`，默认 `https://generativelanguage.googleapis.com`），`store: false` 无状态运行。`generation_config.thinking_level` 支持 `low` / `medium` / `high` / `xhigh`（默认 `medium`），流式聊天带 `thinking_summaries: "auto"`。Google 前缀缓存为隐式自动命中（用量记在 `usage.total_cached_tokens`）。内置搜索为 `{ "type": "google_search" }`；Gemini 的 `allowed_tools` 仅接受自定义函数名、不接受 `google_search`，因此 `auto` / `force` 均发送 `tool_choice: "auto"`，收尾请求发 `"none"`。Gemini 无原生压缩，发送前按 `tokenLimits`（1,048,576 上下文 / 65,536 同步输出）经 `src/lib/context-budget.ts` 裁剪超限旧历史；内联图片总预算控制在 12 MiB 原始字节（单张 ≤ 5 MiB，Base64 后不超过 20 MB 请求体上限）。
 
+## 用户提供的网页链接
+
+消息正文有可用链接时，共用工具列表额外带上 `read_webpage({ link: integer, part: integer })`，两个参数均从 1 开始。此工具由 NoteFable 执行，和内置搜索分开，`webSearch=off` 时也可用。新增模型只需支持所接入渠道的通用函数调用，无需为网页读取登记模型 ID 或另开能力开关。新增渠道要转发通用工具声明、执行回调和工具结果，覆盖 `loop-public-webpage` 评测。范围与限制见 [聊天流程](chat-flow.md#读取用户发来的公开网页)。
+
 ## 笔记助手会话多出的指令
 
 页面里的 AI 助手发来的请求带 `noteId`，`buildInstructions()` 在 Notes 工具的几句之后、`Text returned from pages (notes, whiteboards and slide decks) is the user's private page content…` 之前加一句当前页面的说明（标题以 JSON 字符串嵌入，最长 80 字符）：

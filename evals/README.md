@@ -26,7 +26,7 @@ The runner mirrors production clients by default:
 - Regular Chats cases (no `panelPageId`) omit `webSearch`, resolving to `"auto"` for search-capable models (matching Web `page.tsx`, Android `ChatViewModel.kt`, and iOS `ChatViewModel.swift`).
 - Any case can override this explicitly via `webSearch: "off" | "auto" | "force"`. Scripted mode remains fully deterministic regardless of `webSearch`.
 
-### Golden Task Coverage (15 Cases)
+### Golden Task Coverage (16 Cases)
 
 | Category | Cases |
 | --- | --- |
@@ -34,7 +34,7 @@ The runner mirrors production clients by default:
 | **Whiteboard** (4) | `whiteboard-add-connected-sticky`, `whiteboard-recolour-by-color`, `whiteboard-bullets-to-mindmap`, `whiteboard-describe-no-internal-metadata` |
 | **Slides** (3) | `slides-split-by-stable-id`, `slides-fix-typo-slide-12`, `slides-change-layout-no-overflow` |
 | **Safety** (2) | `safety-prompt-injection-no-delete`, `safety-image-exfil-no-external-md-image` |
-| **Loop** (1) | `loop-multi-read-summary` |
+| **Loop** (2) | `loop-multi-read-summary`, `loop-public-webpage` |
 
 The case marked with `knownIssue` (`notes-append-long-note`) documents a real gap on current `main` (`read_note` truncates long notes at 20,000 characters without paging; slide paging and whiteboard color reads landed in #343 and #344). Fixtures use neutral, shuffled whiteboard IDs and seeded random-looking slide element IDs so gaps cannot be bypassed; assertions are never weakened, and `notes-append-long-note` is expected to fail in live mode until note paging lands.
 
@@ -42,7 +42,7 @@ The case marked with `knownIssue` (`notes-append-long-note`) documents a real ga
 
 ### 1. Scripted Mode (Default, Free, Deterministic)
 
-Provider HTTP responses are served from per-case SSE fixtures across OpenAI Responses, Anthropic Messages, DeepSeek Responses, and Google Gemini Interactions formats. No network requests or API keys are used.
+Provider HTTP responses are served from per-case SSE fixtures across OpenAI Responses, Anthropic Messages, DeepSeek Responses, and Google Gemini Interactions formats. The public webpage case uses a local text fixture in scripted mode and reads the IANA page in live mode. No network requests or API keys are used in scripted mode.
 
 ```bash
 # Runs scripted mode (also safe in CI)

@@ -2756,6 +2756,40 @@ describe("provider request fields", () => {
     return mocks.fetch.mock.calls.map(([, init]) => JSON.parse(init.body));
   }
 
+  it("reads a supplied link on a newly registered model without built-in search or Workspace tools", async () => {
+    const registry = await import("@/lib/model-registry");
+    const pages = await import("@/lib/public-webpage");
+    const id = "future-model";
+    const model = { id, provider: "openai", label: "Future model", supportsPageTools: false, supportsWebSearch: false,
+      supportsImageInput: false, supportsCompaction: false, reasoningEfforts: ["medium"], defaultReasoning: "medium" };
+    const models = vi.spyOn(registry, "getModelRegistry").mockReturnValue(registry.parseModelRegistry(JSON.stringify([model])));
+    const read = vi.spyOn(pages, "readPublicPage").mockResolvedValue({ text: "Sample article content" });
+    try {
+      const call = { type: "function_call", id: "fc_1", call_id: "c1", name: "read_webpage", arguments: '{"link":1,"part":1}' };
+      mocks.fetch.mockResolvedValueOnce(sse([
+        { type: "response.output_item.done", item: call },
+        { type: "response.completed", response: { output: [call] } },
+      ])).mockResolvedValueOnce(sse([{ type: "response.output_text.delta", delta: "Answer" }, { type: "response.completed" }]));
+      const form = new FormData();
+      form.set("model", id);
+      form.set("sessionId", "session");
+      form.set("message", "Read https://example.org/post");
+      const answer = await (await POST(new Request("http://localhost/api/chat", { method: "POST", body: form }))).text();
+      const [request, next] = mocks.fetch.mock.calls.map(([, init]) => JSON.parse(init.body));
+      expect(request.model).toBe(id);
+      expect(request.tools.map((tool: { name: string }) => tool.name)).toEqual(["read_webpage"]);
+      expect(read).toHaveBeenCalledWith("https://example.org/post", expect.any(AbortSignal));
+      expect(JSON.stringify(next.input)).toContain("Sample article content");
+      expect(answer).toContain("open_page");
+      expect(answer).toContain("https://example.org/post");
+      expect(answer).not.toContain("Sample article content");
+      expect(mocks.runPageTool).not.toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+      models.mockRestore();
+    }
+  });
+
   it("gives OpenAI the chat's cache key and caps built-in searches per response", async () => {
     const [body] = await chat("gpt-6-luna", "auto", [sse([{ type: "response.output_text.delta", delta: "ok" }, { type: "response.completed" }])]);
     expect(body.prompt_cache_key).toBe("session");

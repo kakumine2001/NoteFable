@@ -156,6 +156,10 @@ describe("chat requests made from inside a note", () => {
     };
     expect(await tools({})).toContain("web_search");
     expect(await tools({ noteId: "note1" })).not.toContain("web_search");
+    const direct = await tools({ noteId: "note1", webSearch: "off", message: "总结 https://example.org" });
+    expect(direct).toContain("read_webpage");
+    expect(direct).not.toContain("web_search");
+    expect(await tools({ noteId: "note1", noteSelection: "1", message: "> https://example.org\n\nFix typos" })).not.toContain("read_webpage");
     expect(await tools({ model: "deepseek-flash" })).toContain("deepseek_web_search");
     expect(await tools({ model: "deepseek-flash", noteId: "note1" })).not.toContain("deepseek_web_search");
   });
