@@ -318,6 +318,8 @@
 /* ===== Projects Overview ===== */
 .projects-overview {
   width: 100%;
+  container: projects-overview / inline-size;
+  overflow-wrap: anywhere;
   padding-top: 1.5rem;
   padding-bottom: 3rem;
 }
@@ -344,8 +346,8 @@
   display: flex;
   align-items: center;
   gap: 0.55rem;
-  height: 2.65rem;
-  padding: 0 0.85rem;
+  min-height: 2.65rem;
+  padding: 0.35rem 0.85rem;
   border-radius: 0.8rem;
   border: 1px solid var(--notion-border);
   background: var(--notion-sidebar);
@@ -353,6 +355,7 @@
   margin-bottom: 1.15rem;
 }
 .projects-overview-search input {
+  min-width: 0;
   width: 100%;
   background: transparent;
   border: 0;
@@ -361,15 +364,28 @@
   font-size: 0.92rem;
 }
 .projects-overview-error {
+  flex-wrap: wrap;
   margin-bottom: 1.15rem;
 }
+.projects-overview-error > span {
+  flex: 1 1 13em;
+}
+.projects-overview .notion-button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.projects-overview-search > svg,
+.projects-new-btn > svg {
+  flex: none;
+}
+.projects-overview-search-hint { display: none; }
 .projects-overview-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.75rem;
 }
 @media (max-width: 640px) {
-  .projects-overview-grid { grid-template-columns: 1fr; }
+  .projects-overview-grid { grid-template-columns: minmax(0, 1fr); }
 }
 .project-overview-card {
   padding: 0.9rem 0.95rem;
@@ -395,6 +411,63 @@
   transition: background 120ms ease, color 120ms ease;
 }
 .project-overview-quick-btn:hover { background: var(--notion-active); color: var(--nf-ink); }
+
+/* Keep the text column usable when system text is large relative to the screen. */
+@media (max-width: 18rem) {
+  .notion-page-column:has(> .projects-overview) { padding-inline: 5vw; }
+  .notion-page-column:has(> .projects-overview:lang(ja)) { padding-inline: 3vw; }
+  .projects-overview { padding-top: 0.65rem; }
+}
+@container projects-overview (max-width: 29rem) {
+  .projects-overview-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@container projects-overview (max-width: 16rem) {
+  .projects-overview-header { gap: 0.5rem; margin-bottom: 0.65rem; }
+  .projects-overview-header > div { min-width: 0; }
+  .projects-overview-title { line-height: 1.16; }
+  .projects-overview-title:lang(ja) { letter-spacing: -0.08em; }
+  .projects-overview-header p:lang(ja),
+  .projects-overview-search-hint:lang(ja) { word-break: auto-phrase; }
+  .projects-overview .notion-button { padding-inline: 0.38rem; }
+  .projects-overview-title, .projects-overview-header p, .projects-overview-error { text-wrap: pretty; }
+  .projects-overview-error { padding: 0.5rem; }
+  .projects-overview-search {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    padding-inline: 0.5rem;
+  }
+  .projects-overview-search input,
+  .projects-overview-search-hint { grid-area: 1 / 2; }
+  .projects-overview-search input::placeholder { color: transparent; }
+  .projects-overview-search-hint {
+    display: block;
+    pointer-events: none;
+    color: var(--notion-faint);
+    font-size: 0.92rem;
+    text-wrap: balance;
+  }
+  .projects-overview-search:has(input:not(:placeholder-shown)) .projects-overview-search-hint {
+    visibility: hidden;
+  }
+  .project-overview-card { padding: 0.55rem; }
+  .project-overview-card > div {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0.35rem;
+  }
+  .project-overview-details { display: contents; }
+  .project-overview-details > * { grid-column: 1 / -1; }
+  .project-overview-quick-btn { grid-area: 1 / 2; }
+  .project-overview-details .truncate {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .project-overview-details span { font-size: 0.96875rem; }
+  .project-overview-details p { text-wrap: balance; }
+  .projects-overview .project-hub-empty { padding-inline: 0; }
+}
 
 /* ===== Project Editor Dialog & Knowledge Dialog ===== */
 .project-editor-dialog {

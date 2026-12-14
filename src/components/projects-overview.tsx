@@ -93,6 +93,7 @@ export function ProjectsOverview({
       {showSearch && (
         <label className="projects-overview-search">
           <Search size={15} aria-hidden="true" />
+          <span className="projects-overview-search-hint" aria-hidden="true">{t("Search projects…")}</span>
           <input
             type="search"
             value={query}
@@ -124,7 +125,7 @@ export function ProjectsOverview({
               >
                 <div className="flex min-w-0 items-center gap-3">
                   <ProjectBadge icon={project.icon} color={project.color} size="md" />
-                  <div className="min-w-0 flex-1">
+                  <div className="project-overview-details min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <span className="truncate text-[15.5px] font-semibold text-[var(--nf-ink)]">{project.name}</span>
                       {project.pinned && <Pin size={12} className="shrink-0 text-[var(--notion-faint)]" aria-hidden="true" />}
