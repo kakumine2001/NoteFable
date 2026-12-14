@@ -17,3 +17,33 @@ internal fun segmentWidths(available: Int, first: Int, second: Int): Pair<Int, I
         }
     }
 }
+
+internal enum class WorkspaceSwitchOrientation { Horizontal, Stacked }
+
+internal data class WorkspaceSwitchLayout(
+    val orientation: WorkspaceSwitchOrientation,
+    val firstWidth: Int,
+    val secondWidth: Int,
+)
+
+/**
+ * Chat / Workspace 切换的自适应布局决策：
+ * - 两项在一行内能完整放下（`firstWidth + secondWidth <= availableWidth - gap`）时保持紧凑横向分段（沿用 [segmentWidths]）；
+ * - 窄屏或无障碍大字号导致横向放不下时改为纵向双行堆叠，两项各占满可用宽度，不缩小用户字号、不省略标签。
+ */
+internal fun resolveWorkspaceSwitchLayout(
+    availableWidth: Int,
+    gap: Int,
+    firstWidth: Int,
+    secondWidth: Int,
+): WorkspaceSwitchLayout {
+    if (availableWidth <= 0) {
+        return WorkspaceSwitchLayout(WorkspaceSwitchOrientation.Horizontal, 0, 0)
+    }
+    val horizontalAvailable = (availableWidth - gap.coerceAtLeast(0)).coerceAtLeast(0)
+    if (firstWidth + secondWidth <= horizontalAvailable) {
+        val (first, second) = segmentWidths(horizontalAvailable, firstWidth, secondWidth)
+        return WorkspaceSwitchLayout(WorkspaceSwitchOrientation.Horizontal, first, second)
+    }
+    return WorkspaceSwitchLayout(WorkspaceSwitchOrientation.Stacked, availableWidth, availableWidth)
+}

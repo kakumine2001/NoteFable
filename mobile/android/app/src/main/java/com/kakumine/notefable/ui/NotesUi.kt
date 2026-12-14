@@ -34,6 +34,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -72,6 +73,7 @@ import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -90,6 +92,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
@@ -156,62 +159,165 @@ internal fun pageKindBorder(kind: PageKind): Color = when (kind) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Chat / Workspace 切换（.notion-segmented）：高 48、微沉轨道（Sm.Hover + 1dp 细框）、圆角 10、内边距 3、两键间距 2；
-// 每键高 40、圆角 7.2、15/550（抽屉里 13.5/550）、图标 16 + 间距 6、左右内距 5；
-// 选中白底（深色 Sm.Surface）、墨色字、蓝色图标、1px 细环 + 浅阴影。两键平时各占一半，名字比一半宽时那一侧按名字宽度变宽。
+// Chat / Workspace 切换（.notion-segmented）：平时保持紧凑单行（最小高 46 / 抽屉 42、微沉轨道、圆角 10、内边距 3、两键间距 2；
+// 每键最小高 40、圆角 7.5、15sp［抽屉 13.5sp］、图标 14.5 + 间距 6、左右内距 6）；两键平时各占一半，名字比一半宽时那一侧按名字宽度变宽；
+// 窄屏或无障碍大字号导致两项同行放不下时，按 Material 3 自适应习惯在同一轨道内转为纵向双行堆叠，不缩小用户字号、不截断译文。
 
 @Composable
 fun WorkspaceSwitch(workspace: Workspace, onChange: (Workspace) -> Unit, modifier: Modifier = Modifier, inDrawer: Boolean = false) {
     val label = stringResource(R.string.workspace_mode)
+    val chatText = stringResource(R.string.chat_mode)
+    val notesText = stringResource(R.string.note_mode)
     val fontSize = if (inDrawer) 13.5.sp else 15.sp
+    val minHorizontalSegmentHeight = if (inDrawer) 36.dp else 40.dp
+    val minStackedSegmentHeight = if (inDrawer) 40.dp else 44.dp
     val trackShape = RoundedCornerShape(10.dp)
     val trackBg = Sm.pick(Color(0x0E181A20), Color(0x0FFFFFFF))
-    Layout(
-        content = {
-            Segment(stringResource(R.string.chat_mode), Lucide.MessageSquareText, workspace == Workspace.Chat, fontSize) { onChange(Workspace.Chat) }
-            Segment(stringResource(R.string.note_mode), Lucide.LayoutGrid, workspace == Workspace.Notes, fontSize) { onChange(Workspace.Notes) }
-        },
-        modifier = modifier.fillMaxWidth().height(if (inDrawer) 42.dp else 46.dp).clip(trackShape).background(trackBg).padding(3.dp)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val baseStyle = LocalTextStyle.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(trackShape)
+            .background(trackBg)
+            .padding(3.dp)
             .semantics { contentDescription = label },
-    ) { measurables, constraints ->
-        val gap = 2.dp.roundToPx()
-        val height = constraints.maxHeight
-        val (first, second) = segmentWidths(
-            constraints.maxWidth - gap,
-            measurables[0].maxIntrinsicWidth(height),
-            measurables[1].maxIntrinsicWidth(height),
-        )
-        val chat = measurables[0].measure(Constraints.fixed(first, height))
-        val notes = measurables[1].measure(Constraints.fixed(second, height))
-        layout(constraints.maxWidth, height) {
-            chat.placeRelative(0, 0)
-            notes.placeRelative(first + gap, 0)
+    ) {
+        val availableWidthPx = constraints.maxWidth
+        val gapPx = with(density) { 2.dp.roundToPx() }
+        // 水平单行模式下每键的固定横向开销：图标 14.5dp + 间距 6dp + 左右内边距各 6dp + 2dp 测量余量。
+        val segmentChromePx = with(density) { (14.5.dp + 6.dp + 12.dp + 2.dp).roundToPx() }
+        // 按激活态字重（580）测量，避免在临界宽度切换选中态时在单行与双行间跳动。
+        val measureStyle = remember(baseStyle, fontSize) {
+            baseStyle.copy(fontSize = fontSize, fontWeight = FontWeight(580))
+        }
+        val layoutDecision = remember(
+            availableWidthPx, gapPx, segmentChromePx, chatText, notesText,
+            measureStyle, measurer, density.density, density.fontScale, rtl,
+        ) {
+            if (availableWidthPx <= 0 || availableWidthPx == Constraints.Infinity) {
+                WorkspaceSwitchLayout(WorkspaceSwitchOrientation.Horizontal, 0, 0)
+            } else {
+                val chatNeeded = measurer.measure(chatText, style = measureStyle, maxLines = 1, softWrap = false).size.width + segmentChromePx
+                val notesNeeded = measurer.measure(notesText, style = measureStyle, maxLines = 1, softWrap = false).size.width + segmentChromePx
+                resolveWorkspaceSwitchLayout(availableWidthPx, gapPx, chatNeeded, notesNeeded)
+            }
+        }
+
+        if (layoutDecision.orientation == WorkspaceSwitchOrientation.Stacked) {
+            Column(
+                Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Segment(
+                    text = chatText,
+                    icon = Lucide.MessageSquareText,
+                    active = workspace == Workspace.Chat,
+                    fontSize = fontSize,
+                    minHeight = minStackedSegmentHeight,
+                    stacked = true,
+                ) { onChange(Workspace.Chat) }
+                Segment(
+                    text = notesText,
+                    icon = Lucide.LayoutGrid,
+                    active = workspace == Workspace.Notes,
+                    fontSize = fontSize,
+                    minHeight = minStackedSegmentHeight,
+                    stacked = true,
+                ) { onChange(Workspace.Notes) }
+            }
+        } else {
+            Layout(
+                content = {
+                    Segment(
+                        text = chatText,
+                        icon = Lucide.MessageSquareText,
+                        active = workspace == Workspace.Chat,
+                        fontSize = fontSize,
+                        minHeight = minHorizontalSegmentHeight,
+                        stacked = false,
+                    ) { onChange(Workspace.Chat) }
+                    Segment(
+                        text = notesText,
+                        icon = Lucide.LayoutGrid,
+                        active = workspace == Workspace.Notes,
+                        fontSize = fontSize,
+                        minHeight = minHorizontalSegmentHeight,
+                        stacked = false,
+                    ) { onChange(Workspace.Notes) }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { measurables, constraints ->
+                val minHeightPx = minHorizontalSegmentHeight.roundToPx()
+                val horizontalAvailable = (constraints.maxWidth - gapPx).coerceAtLeast(0)
+                val (first, second) = segmentWidths(
+                    horizontalAvailable,
+                    measurables[0].maxIntrinsicWidth(Constraints.Infinity),
+                    measurables[1].maxIntrinsicWidth(Constraints.Infinity),
+                )
+                val rowHeight = maxOf(
+                    minHeightPx,
+                    measurables[0].maxIntrinsicHeight(first),
+                    measurables[1].maxIntrinsicHeight(second),
+                )
+                val chat = measurables[0].measure(Constraints.fixed(first, rowHeight))
+                val notes = measurables[1].measure(Constraints.fixed(second, rowHeight))
+                layout(constraints.maxWidth, rowHeight) {
+                    chat.placeRelative(0, 0)
+                    notes.placeRelative(first + gapPx, 0)
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun Segment(text: String, icon: List<String>, active: Boolean, fontSize: TextUnit, onClick: () -> Unit) {
+private fun Segment(
+    text: String,
+    icon: List<String>,
+    active: Boolean,
+    fontSize: TextUnit,
+    minHeight: Dp,
+    stacked: Boolean,
+    onClick: () -> Unit,
+) {
     val shape = RoundedCornerShape(7.5.dp)
     val activeBg = Sm.pick(Sm.Surface, Color(0x1CFFFFFF))
     val segShadow = Sm.pick(Color(0x100F172A), Color.Transparent)
+    val lineBreak = remember(text) { headingLineBreakFor(text) }
     Row(
-        Modifier.height(40.dp)
+        Modifier
+            .then(if (stacked) Modifier.fillMaxWidth() else Modifier)
+            .heightIn(min = minHeight)
             .then(if (active && !Sm.isDark) Modifier.shadow(1.dp, shape, ambientColor = segShadow, spotColor = segShadow) else Modifier)
             .clip(shape)
             .then(if (active) Modifier.background(activeBg) else Modifier)
             .clickable(onClick = onClick)
-            .semantics { role = Role.Button }
-            .padding(horizontal = 6.dp),
+            .semantics {
+                role = Role.Button
+                selected = active
+            }
+            .padding(
+                horizontal = if (stacked) 12.dp else 6.dp,
+                vertical = if (stacked) 6.dp else 4.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
+        horizontalArrangement = if (stacked) Arrangement.Start else Arrangement.Center,
     ) {
         LucideIcon(icon, 14.5.dp, if (active) Sm.Ink else Sm.TabMuted)
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(if (stacked) 8.dp else 6.dp))
         Text(
-            text, color = if (active) Sm.Ink else Sm.TabMuted, fontSize = fontSize,
+            text = text,
+            color = if (active) Sm.Ink else Sm.TabMuted,
+            fontSize = fontSize,
             fontWeight = if (active) FontWeight(580) else FontWeight(520),
-            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+            style = if (stacked) TextStyle(lineBreak = lineBreak) else TextStyle.Default,
+            maxLines = if (stacked) 2 else 1,
+            softWrap = stacked,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
