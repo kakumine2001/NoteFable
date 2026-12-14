@@ -189,4 +189,30 @@ final class CodeChunksTests: XCTestCase {
         XCTAssertEqual(totalSegments, 5200)
         XCTAssertEqual(currentSegments, 1)
     }
+
+    func testSpanningMatchPaintsBothPiecesButHasOnlyOneMarker() {
+        let chunks = CodeChunks.split([CodeRun(text: "x step\nstep y", kind: nil)], linesPerChunk: 1)
+        let span = ChatFindSpan(start: 2, end: 11, current: true)
+        XCTAssertEqual(chunks.map { $0.containsStart(of: span) }, [true, false])
+        XCTAssertEqual(chunks.map { CodeChunks.spans([span], in: $0).first?.current }, [true, true])
+        XCTAssertFalse(chunks.contains { $0.containsStart(of: nil) })
+    }
+
+    func testLongSingleLinesKeepUTF16OffsetsWithTabsAndBidirectionalText() {
+        for prefix in ["\t", "漢字🙂 ", "ش ", "𞤈 ", "\u{2068}"] {
+            let text = prefix + String(repeating: "step ", count: 5200)
+            let chunk = CodeChunks.split([CodeRun(text: text, kind: nil)])[0]
+            let rtl = !["\t", "漢字🙂 "].contains(prefix)
+            XCTAssertEqual(chunk.hasRTL, rtl)
+            XCTAssertEqual(chunk.usesNativeHighlight(matchCount: 1), rtl)
+            XCTAssertFalse(chunk.usesNativeHighlight(matchCount: 5200))
+            XCTAssertFalse(chunk.lines[0].isPlainASCII)
+            let current = ChatFindMatch(messageKey: "m", unit: "code", occurrence: 4996)
+            let spans = ChatFindHighlight(needle: "step", current: current).spans(messageKey: "m", unit: "code", text: text)
+            let segments = CodeChunks.lineSegments(spans, in: chunk.lines)
+            XCTAssertEqual(segments.count, 5200)
+            let lower = prefix.utf16.count + 4996 * 5
+            XCTAssertEqual(segments.first(where: \.current), CodeSpanSegment(line: 0, start: lower, end: lower + 4, current: true))
+        }
+    }
 }

@@ -308,14 +308,19 @@ final class ChatScrollController: NSObject {
 
 #if DEBUG
 extension ChatScrollController {
-    /// CI 截图（chat-find-narrow）用：`view`（现在那处的滚动方块）此刻是否在可视区里，按 `isFindTargetVisible` 的同一套量法，
-    /// 并带上量到的位置（方块的上边和高、可视区的上下边，都在列表内容的坐标里）。
-    func findTargetCheck(_ view: UIView) -> ChatFindTargetCheck {
+    /// CI 截图（chat-find-narrow）用：按列表安全区确认横向和竖直都完整可见。
+    /// 日志写列表内容坐标，连续采样用可视区内的相对坐标，滚动尚未停稳时不能通过。
+    func findTargetCheck(_ view: UIView, tick: Int) -> ChatFindTargetCheck {
         guard let scrollView else { return ChatFindTargetCheck(visible: false, detail: "list=nil") }
         guard let rect = contentRect(of: view, in: scrollView) else { return ChatFindTargetCheck(visible: false, detail: "marker=detached") }
         let visible = visibleRect(scrollView)
-        let detail = String(format: "y=%.0f,h=%.0f,view=%.0f-%.0f", rect.minY, rect.height, visible.minY, visible.maxY)
-        return ChatFindTargetCheck(visible: Self.isVisible(rect, in: visible), detail: detail)
+        let detail = String(
+            format: "x=%.1f,w=%.1f,y=%.0f,h=%.0f,view=%.0f-%.0f",
+            rect.minX, rect.width, rect.minY, rect.height, visible.minY, visible.maxY
+        )
+        let shown = !rect.isEmpty && visible.insetBy(dx: -0.5, dy: -0.5).contains(rect)
+        let frame = rect.offsetBy(dx: -visible.minX, dy: -visible.minY)
+        return ChatFindTargetCheck(visible: shown, detail: detail, tick: tick, frame: shown ? frame : nil)
     }
 
     /// CI 截图（chat-scrolled）用：停止跟随，先跳到最上面，再平滑地滚到离底部 `distance` 处停住，

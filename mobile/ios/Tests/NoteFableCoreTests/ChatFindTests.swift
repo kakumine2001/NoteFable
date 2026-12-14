@@ -223,20 +223,25 @@ final class ChatFindTests: XCTestCase {
         XCTAssertEqual(emoji.map(\.text), ["🖼️", "museum"])
     }
 
-    func testCodePositionGivesTheLineAndTheTextBeforeTheMatch() {
-        let code = "let a = 1\nprint(museum)\n  museum()"
-        let first = ChatFindSpan(start: 16, end: 22, current: true).codePosition(in: code)
-        XCTAssertEqual(first, ChatFindCodePosition(line: 1, prefix: "print(", text: "museum"))
-        let last = ChatFindSpan(start: 26, end: 32, current: true).codePosition(in: code)
-        XCTAssertEqual(last, ChatFindCodePosition(line: 2, prefix: "  ", text: "museum"))
-        XCTAssertEqual(ChatFindSpan(start: 0, end: 3, current: true).codePosition(in: code), ChatFindCodePosition(line: 0, prefix: "", text: "let"))
-        // UTF-16 の位置：絵文字の後ろでも同じ行の前置き文字がそのまま残る。
-        XCTAssertEqual(
-            ChatFindSpan(start: 3, end: 6, current: true).codePosition(in: "🖼️abc"),
-            ChatFindCodePosition(line: 0, prefix: "🖼️", text: "abc")
-        )
-        XCTAssertNil(ChatFindSpan(start: 30, end: 40, current: true).codePosition(in: code))
-        XCTAssertNil(ChatFindSpan(start: 4, end: 4, current: true).codePosition(in: code))
+    func testCodeMarkerAndHighlightUseTheSameUTF16Columns() {
+        let code = "let a = 1\nprint(museum)\n  museum()\n🖼️abc"
+        let lines = CodeChunks.split([CodeRun(text: code, kind: nil)])[0].lines
+        let spans = [
+            ChatFindSpan(start: 0, end: 3, current: false),
+            ChatFindSpan(start: 16, end: 22, current: true),
+            ChatFindSpan(start: 26, end: 32, current: false),
+            ChatFindSpan(start: lines[3].start + 3, end: lines[3].end, current: false),
+        ]
+        let segments = CodeChunks.lineSegments(spans, in: lines)
+        XCTAssertEqual(segments.map(\.line), [0, 1, 2, 3])
+        XCTAssertEqual(segments.map { (lines[$0.line].text as NSString).substring(to: $0.start) }, ["", "print(", "  ", "🖼️"])
+        XCTAssertEqual(segments.map {
+            (lines[$0.line].text as NSString).substring(with: NSRange(location: $0.start, length: $0.end - $0.start))
+        }, ["let", "museum", "museum", "abc"])
+        XCTAssertTrue(CodeChunks.lineSegments([
+            ChatFindSpan(start: 4, end: 4, current: true),
+            ChatFindSpan(start: 50, end: 60, current: true),
+        ], in: lines).isEmpty)
     }
 
     func testFindFieldKeepsRoomToEditAndShortensTheCountFirst() {

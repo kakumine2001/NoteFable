@@ -83,6 +83,10 @@ enum FindBarPart: String, CaseIterable, Sendable {
 struct ChatFindTargetCheck: Sendable {
     let visible: Bool
     let detail: String
+    /// 实际挂在窗口里的命中标记所属的定位轮次，不从截图驱动器回填。
+    var tick: Int? = nil
+    /// 命中在可视区内的位置。标记换了、还没排好、在屏幕外时不给。
+    var frame: CGRect? = nil
 }
 
 #if DEBUG
@@ -108,6 +112,7 @@ enum ScreenshotHooks {
     private static var consumedScenes: Set<ScreenshotScene> = []
     private static var readyScenes: Set<ScreenshotScene> = []
     private static var chatFindVisible = 0
+    private(set) static var displayedFindPosition: String?
     private static var findBarWidths: [FindBarPart: Double] = [:]
     private static var chatFindProbe: (@MainActor () -> ChatFindTargetCheck)?
     private static var chatFindReveal: String?
@@ -140,6 +145,9 @@ enum ScreenshotHooks {
         consumedScenes.removeAll()
         readyScenes.removeAll()
         findBarWidths.removeAll()
+        displayedFindPosition = nil
+        chatFindProbe = nil
+        chatFindVisible = 0
         chatFindReveal = nil
         costs.removeAll()
     }
@@ -150,6 +158,9 @@ enum ScreenshotHooks {
         consumedScenes.removeAll()
         readyScenes.removeAll()
         findBarWidths.removeAll()
+        displayedFindPosition = nil
+        chatFindProbe = nil
+        chatFindVisible = 0
         chatFindReveal = nil
         costs.removeAll()
         driver.sceneTick += 1
@@ -203,6 +214,12 @@ enum ScreenshotHooks {
 
     /// 截图场景 chat-find-narrow 把整个界面放进这么宽的窗口（居中）；别的场景和平常是 nil（不限宽）。
     static var windowWidthOverride: Double? { scene == .chatFindNarrow ? 320 : nil }
+
+    /// 查找栏的计数已经随视图更新。只读模型的 position 会早于这次排版。
+    static func noteFindPosition(_ position: String?) {
+        guard configured else { return }
+        displayedFindPosition = position
+    }
 
     /// 查找栏量到的宽（chat-find-narrow 在 READY 前写进日志）。
     static func noteFindBar(_ part: FindBarPart, width: Double) {

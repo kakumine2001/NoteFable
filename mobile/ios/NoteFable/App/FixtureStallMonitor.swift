@@ -15,6 +15,7 @@ final class FixtureStallMonitor: @unchecked Sendable {
         var maxAt: Double = 0
         var stalls = 0
         var stalledTotal: Double = 0
+        var stageStart: Date?
         var stageMaxLatency: Double = 0
         var stageStalls = 0
         var stageStalledTotal: Double = 0
@@ -54,17 +55,35 @@ final class FixtureStallMonitor: @unchecked Sendable {
     }
 
     /// 场景内的一步开始（例如 chat-find-narrow 的 1 / 5000 / 4999 逐次定位）：只重置本步统计，不影响整场统计。
-    func beginStage() {
+    func beginStage() -> Date {
         lock.withLock {
+            let start = Date()
+            stats.stageStart = start
             stats.stageMaxLatency = 0
             stats.stageStalls = 0
             stats.stageStalledTotal = 0
+            return start
         }
     }
 
-    /// 当前这一步里的主线程停顿统计。
+    /// 若主线程还没执行探针（比如场景超时），也计入已等的部分；横跨两步的停顿各自只算重叠的时间。
     func stageStats() -> (maxLatency: Double, stalls: Int, stalledTotal: Double) {
-        lock.withLock { (stats.stageMaxLatency, stats.stageStalls, stats.stageStalledTotal) }
+        lock.withLock {
+            if let posted = stats.pendingSince { recordStage(posted: posted, now: Date()) }
+            stats.stageStart = nil
+            return (stats.stageMaxLatency, stats.stageStalls, stats.stageStalledTotal)
+        }
+    }
+
+    /// 调用方已持锁。
+    private func recordStage(posted: Date, now: Date) {
+        guard let start = stats.stageStart else { return }
+        let latency = now.timeIntervalSince(max(posted, start))
+        stats.stageMaxLatency = max(stats.stageMaxLatency, latency)
+        if latency >= 0.25 {
+            stats.stageStalls += 1
+            stats.stageStalledTotal += latency
+        }
     }
 
     /// `stall.max=0.12@3.4 stall.n=2 stall.sum=0.61`：最长一次等了多久（在场景的第几秒）、超过 0.25 秒的次数与合计。
@@ -85,7 +104,8 @@ final class FixtureStallMonitor: @unchecked Sendable {
                 let snapshot: (pending: Date?, scene: String, start: Date) = lock.withLock {
                     (stats.pendingSince, stats.scene, stats.start)
                 }
-                guard let since = snapshot.pending else { break }
+                guard let pending = snapshot.pending else { break }
+                let since = max(pending, snapshot.start)
                 let waited = Date().timeIntervalSince(since)
                 if waited >= nextReport {
                     nextReport += 5
@@ -95,32 +115,29 @@ final class FixtureStallMonitor: @unchecked Sendable {
                     ))
                 }
             }
-            Thread.sleep(forTimeInterval: 0.05)
         }
     }
 
     private func ran(posted: Date) {
-        let latency = Date().timeIntervalSince(posted)
-        let report: (scene: String, at: Double)? = lock.withLock {
+        let now = Date()
+        let report: (scene: String, at: Double, latency: Double)? = lock.withLock {
             stats.pendingSince = nil
-            let at = posted.timeIntervalSince(stats.start)
+            let since = max(posted, stats.start)
+            let latency = now.timeIntervalSince(since)
+            let at = since.timeIntervalSince(stats.start)
             if latency > stats.maxLatency {
                 stats.maxLatency = latency
                 stats.maxAt = at
             }
-            if latency > stats.stageMaxLatency {
-                stats.stageMaxLatency = latency
-            }
+            recordStage(posted: posted, now: now)
             if latency >= 0.25 {
                 stats.stalls += 1
                 stats.stalledTotal += latency
-                stats.stageStalls += 1
-                stats.stageStalledTotal += latency
             }
-            return latency >= 1 ? (stats.scene, at) : nil
+            return latency >= 1 ? (stats.scene, at, latency) : nil
         }
         if let report {
-            FixtureLaunch.writeStderr(String(format: "NF_FIXTURE_STALL scene=%@ at=%.1f dur=%.2f\n", report.scene, report.at, latency))
+            FixtureLaunch.writeStderr(String(format: "NF_FIXTURE_STALL scene=%@ at=%.1f dur=%.2f\n", report.scene, report.at, report.latency))
         }
     }
 }

@@ -172,6 +172,9 @@ struct ChatFindBar: View {
             if position != "" {
                 NFFindCount(position: position, fit: fit, ink: path.secondaryInk)
                     .fixtureFindBarWidth(.count)
+                    #if DEBUG
+                    .onChange(of: position, initial: true) { _, value in ScreenshotHooks.noteFindPosition(value) }
+                    #endif
                     .accessibilityIdentifier("chat.find.position")
             }
         }

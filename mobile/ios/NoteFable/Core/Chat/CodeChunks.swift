@@ -33,10 +33,19 @@ struct CodeChunk: Equatable, Sendable {
     let runs: [CodeRun]
     /// 这一段按行拆好的索引（供查找高亮背景按行算矩形）。
     let lines: [CodeChunkLine]
-    /// 这一段里是否含从右到左（阿拉伯语、希伯来语、双向控制符）的字符：含 RTL 时退回 `Text(AttributedString)` 原生双向涂色。
+    /// 这一段里是否含从右到左的字符或双向控制符。
     let hasRTL: Bool
 
     var end: Int { start + length }
+
+    /// 少量双向文字保留原生底色。限制每段拆出的样式数量，避免一行包含几千处命中时反复重排。
+    func usesNativeHighlight(matchCount: Int) -> Bool { hasRTL && matchCount <= 50 }
+
+    /// 跨段命中两边都涂色，但只能在第一段放一个滚动方块。
+    func containsStart(of span: ChatFindSpan?) -> Bool {
+        guard let span else { return false }
+        return start <= span.start && span.start < end
+    }
 
     init(
         index: Int,
@@ -151,6 +160,7 @@ enum CodeChunks {
 
         func flushLine() {
             let text = String(decoding: lineUnits, as: UTF16.self)
+            if !plainASCII && !hasRTL { hasRTL = rtl.test(text) }
             lines.append(CodeChunkLine(start: lineStart, length: lineUnits.count, text: text, isPlainASCII: plainASCII))
             lineUnits.removeAll(keepingCapacity: true)
             plainASCII = true
@@ -164,10 +174,7 @@ enum CodeChunks {
                     lineStart = offset
                     continue
                 }
-                if unit < 0x20 || unit > 0x7E {
-                    plainASCII = false
-                    if isRTLUnit(unit) { hasRTL = true }
-                }
+                if unit < 0x20 || unit > 0x7E { plainASCII = false }
                 lineUnits.append(unit)
                 offset += 1
             }
@@ -203,15 +210,8 @@ enum CodeChunks {
         return out
     }
 
-    private static func isRTLUnit(_ unit: UInt16) -> Bool {
-        switch unit {
-        case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF,
-             0x200F, 0x202B, 0x202E, 0x2067:
-            return true
-        default:
-            return false
-        }
-    }
+    /// 按完整 Unicode 标量检查，不能只看 UTF-16 的单个码元（例如 Adlam 在增补平面）。
+    private static let rtl = ChatRegex(#"[\p{Bidi_Class=R}\p{Bidi_Class=AL}\p{Bidi_Control}]"#)
 }
 
 /// 一个代码单元的涂色记着：同一段代码、同一个检索词只数一遍命中（几千行的代码每次重画都重新折叠、查找要几十毫秒），

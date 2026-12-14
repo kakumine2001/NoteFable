@@ -297,10 +297,10 @@ struct ChatMessageList: View {
             guard find.isOpen, let match = find.state.current else {
                 return ChatFindTargetCheck(visible: false, detail: "match=nil")
             }
-            guard let view = markers.view(for: match) else {
+            guard let marker = markers.measuredMarker(for: match) else {
                 return ChatFindTargetCheck(visible: false, detail: "marker=nil")
             }
-            return controller.findTargetCheck(view)
+            return controller.findTargetCheck(marker.view, tick: marker.tick)
         }
         #endif
     }

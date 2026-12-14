@@ -381,8 +381,11 @@ final class FixtureTransportTests: XCTestCase {
         XCTAssertEqual(find.state.count, ChatFind.maxMatches)
         XCTAssertEqual(find.state.position, "1/5000")
         find.step(forward: false)
+        XCTAssertEqual(find.state.position, "5000/5000")
+        XCTAssertEqual(find.state.current?.occurrence, 4997)
         find.step(forward: false)
         XCTAssertEqual(find.state.position, "4999/5000")
+        XCTAssertEqual(find.state.current?.occurrence, 4996)
         let tick = find.revealTick
         find.setQuery(FixtureCatalog.Prompts.findStress, messages: chat.state.messages, systemText: env.systemText)
         XCTAssertEqual(find.state.position, "4999/5000")
