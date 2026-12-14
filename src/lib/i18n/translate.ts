@@ -71,11 +71,24 @@ export function localizeSystemText(text: string, t: Translate): string {
   return t(text);
 }
 
+// 通信できなかった fetch が投げる TypeError の文（ブラウザーが付けた英語。Chrome / Edge の "Failed to fetch" と本文の読み取り中の
+// "network error"、Firefox の "NetworkError when attempting to fetch resource." と "Error in input stream"、Safari の "Load failed" など）。
+// 失敗の表示はこの文を error.message のまま状態に持つことが多い（チャットの失敗文の detail、ページの保存の失敗、小窓のエラー行）。
+// 表示で t() / localizeSystemText を通った時点で、下の接続の案内に置き換える（どの言語でも、英語でも）。サーバーの業務エラーの文はそのまま。
+const BROWSER_NETWORK_ERROR = /^(?:Failed to fetch|network error|NetworkError when attempting to fetch resource\.?|Error in input stream|Load failed|The network connection was lost\.?|The Internet connection appears to be offline\.?)$/i;
+export const NETWORK_FAILURE_MESSAGE = msg("Check your connection and try again.");
+
+export function isBrowserNetworkErrorText(text: string) {
+  return BROWSER_NETWORK_ERROR.test(text.trim());
+}
+
 // 英語の文をキーに訳を引き、{name} を差し込む。訳がない文は英語のまま返す。
 // 完成済みの文から変数やキーを推測しない。複数の値を持つ文字は常に t(key, vars) で訳す。
 // 辞書はここで読み込まない（クライアントへ全言語の辞書を送らないため）。辞書は messages/index.ts から渡す。
+// 例外：ブラウザーの通信失敗の文（上の BROWSER_NETWORK_ERROR）は、接続の案内（NETWORK_FAILURE_MESSAGE）として訳す。
 export function createTranslator(messages: Messages): Translate {
   return (text, vars) => {
+    if (!vars && isBrowserNetworkErrorText(text)) text = NETWORK_FAILURE_MESSAGE;
     const template = Object.hasOwn(messages, text) ? messages[text] : text;
     return vars ? fill(template, vars) : template;
   };

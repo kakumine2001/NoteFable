@@ -7,7 +7,7 @@ import { useRowIconPress } from "@/lib/row-icon-press";
 import { ReorderRowButton } from "@/components/reorder-row-button";
 import type { ReorderRequest } from "@/lib/list-order";
 import type { ChatAction, ChatProject } from "@/components/chat-actions";
-import { CHAT_ACTIONS_INTENT_HANDLERS, LazyChatActions, SEARCH_INTENT_HANDLERS } from "@/lib/lazy-dialogs";
+import { CHAT_ACTIONS_INTENT_HANDLERS, LazyChatActions, PROJECT_VIEWS_INTENT_HANDLERS, SEARCH_INTENT_HANDLERS, preloadProjectViews } from "@/lib/lazy-dialogs";
 import type { ProjectEditorPayload } from "@/components/project-editor-dialog";
 import { ProjectBadge } from "@/components/project-badge";
 import { SidebarFooter } from "@/components/sidebar-footer";
@@ -203,6 +203,8 @@ export function ChatSidebar({
             ariaCurrent={active ? "page" : undefined}
             onMove={onReorderProject}
             onOpen={() => onOpenProject(project.id)}
+            // マウスを載せる・フォーカス・押し始めで、プロジェクトのページ（遅延読み込み）を先読みする。
+            onPrefetch={() => void preloadProjectViews()}
             onDoubleClick={() => startInlineRename({ scope: "project", id: project.id })}
             className="chat-project-toggle"
           >
@@ -217,6 +219,7 @@ export function ChatSidebar({
               className="notion-row-action chat-more-button sidebar-project-quick"
               aria-label={t("New chat in {name}", { name: project.name })}
               title={t("New chat in this project")}
+              {...PROJECT_VIEWS_INTENT_HANDLERS}
               onClick={() => onCreateInProject(project.id)}
             >
               <PenLine size={14.5} strokeWidth={1.9} />
@@ -375,6 +378,7 @@ export function ChatSidebar({
               type="button"
               className={`sidebar-section-toggle${projectsOverviewActive ? " is-active-heading" : ""}`}
               aria-current={projectsOverviewActive ? "page" : undefined}
+              {...PROJECT_VIEWS_INTENT_HANDLERS}
               onClick={onOpenProjectsOverview}
             >
               <span className="truncate">{projectsLabel}</span>
@@ -397,7 +401,7 @@ export function ChatSidebar({
           {projectError && <p role="alert" className="px-2.5 text-xs text-[#b91c1c]">{projectError}</p>}
           {visibleRegularProjects.map(renderProjectRow)}
           {hasMoreProjects && (
-            <button type="button" className="sidebar-show-all-btn" onClick={onOpenProjectsOverview}>
+            <button type="button" className="sidebar-show-all-btn" {...PROJECT_VIEWS_INTENT_HANDLERS} onClick={onOpenProjectsOverview}>
               <span>{t("Show all ({count})", { count: projects.length })}</span>
             </button>
           )}

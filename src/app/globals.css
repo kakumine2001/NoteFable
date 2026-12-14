@@ -1735,6 +1735,24 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 /* 聊天の一致（CSS Custom Highlight API）。ページ内検索と同じ色で、名前だけ分ける（分割表示で両方開ける）。 */
 ::highlight(chat-find) { background-color: rgba(255, 207, 0, 0.4); color: inherit; }
 ::highlight(chat-find-current) { background-color: rgba(255, 138, 0, 0.75); color: inherit; }
+/* 検索欄の中身（find-bars.tsx）が届くまでの読み込み中・失敗（lazy-ui.tsx の LazyFrameFallback）。欄の枠の中に出す。 */
+.page-find-bar > .lazy-frame-fallback,
+.chat-find-bar > .lazy-frame-fallback { min-width: 0; flex: 1; padding: 0; }
+/* 聊天の中の検索欄は、中身が届く前（枠が空の 150ms）も入力欄の場所に欄の高さを保つ（入力欄を隠したところがつぶれない）。読み込み中は検索欄と同じ丸い枠に出す。 */
+.chat-find-bar:empty { min-height: 2.75rem; }
+.chat-find-bar > .lazy-frame-fallback.is-loading {
+  height: 2.75rem; padding: 0 0.375rem 0 0.875rem;
+  border: 1px solid var(--notion-border); border-radius: 999px; background: var(--notion-surface); box-shadow: var(--notion-shadow);
+}
+.chat-find-bar > .lazy-frame-fallback.is-loading .lazy-dialog-loading-row { height: 100%; }
+/* 失敗の案内は文が長いので、欄の高さに詰めずにカードで出す（聊天は入力欄の場所から上へ、ページ内検索は上部バーから下へ重ねて広げる）。 */
+.chat-find-bar > .lazy-frame-fallback.is-error {
+  padding: 1rem 1.25rem; border: 1px solid var(--notion-border); border-radius: 1rem; background: var(--notion-surface); box-shadow: var(--notion-shadow);
+}
+.page-find-bar > .lazy-frame-fallback.is-error {
+  position: absolute; top: 0; inset-inline: 0; padding: 1rem 1.25rem;
+  border-bottom: 1px solid var(--notion-border); background: var(--notion-bg); box-shadow: var(--notion-shadow);
+}
 
 .mobile-sidebar-toggle { display: grid; }
 .desktop-sidebar-toggle { display: none; }

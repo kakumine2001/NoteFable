@@ -4,7 +4,7 @@ import { AnswerMenu } from "@/components/answer-actions";
 import { ReorderRowButton } from "@/components/reorder-row-button";
 import { pageProjectId, type ReorderRequest } from "@/lib/list-order";
 import { ProjectBadge } from "@/components/project-badge";
-import { ProjectEditorDialog, type ProjectEditorPayload } from "@/components/project-editor-dialog";
+import type { ProjectEditorPayload } from "@/components/project-editor-dialog";
 import { WorkspaceSwitch, type WorkspaceView } from "@/components/workspace-nav";
 import { childrenByParent, rootPages } from "@/lib/note-tree";
 import { useExpandedPages } from "@/lib/use-expanded-pages";
@@ -14,7 +14,7 @@ import type { NotePageSummary } from "@/types/notes";
 import "@/components/project-hub.css";
 import { useI18n } from "@/components/i18n-provider";
 import { isDataSaverConnection, isTouchPrimaryDevice, scheduleIdleTask, scheduleStaggeredIdleTasks } from "@/lib/idle-preload";
-import { AI_CREATION_INTENT_HANDLERS, LazyMoveNoteDialog, PAGE_DIALOGS_INTENT_HANDLERS, preloadAiCreationDialogs } from "@/lib/lazy-dialogs";
+import { AI_CREATION_INTENT_HANDLERS, LazyMoveNoteDialog, LazyProjectEditorDialog, PAGE_DIALOGS_INTENT_HANDLERS, PROJECT_EDITOR_INTENT_HANDLERS, PROJECT_VIEWS_INTENT_HANDLERS, preloadAiCreationDialogs } from "@/lib/lazy-dialogs";
 import { preloadPageEditor } from "@/lib/preload-editor";
 import { greetingFor, recentPages, relativeTime } from "@/lib/notes-home-text";
 import { NoteIcon } from "@/components/note-icon";
@@ -288,7 +288,7 @@ export function NotesHome({ pages, projects, groupError, busy, onOpen, onPrefetc
           </button>
         </div>
         <div className="ws-home-utils">
-          <button type="button" className="ws-util-pill" disabled={busy} onClick={() => setCreatingProject(true)}>
+          <button type="button" className="ws-util-pill" disabled={busy} {...PROJECT_EDITOR_INTENT_HANDLERS} onClick={() => setCreatingProject(true)}>
             <FolderPlus size={14} aria-hidden="true" /><span>{t("New project")}</span>
           </button>
           {showImportMarkdown && (
@@ -347,6 +347,7 @@ export function NotesHome({ pages, projects, groupError, busy, onOpen, onPrefetc
             role="menuitem"
             className="chat-menu-item ws-menu-item"
             aria-haspopup="dialog"
+            {...PROJECT_EDITOR_INTENT_HANDLERS}
             onClick={() => {
               closeMoreMenu();
               setCreatingProject(true);
@@ -509,6 +510,7 @@ export function NotesHome({ pages, projects, groupError, busy, onOpen, onPrefetc
                 <button
                   type="button"
                   className="inline-flex min-w-0 items-center gap-1.5 hover:text-[var(--nf-ink)]"
+                  {...PROJECT_VIEWS_INTENT_HANDLERS}
                   onClick={() => onOpenProject(entry.project.id)}
                 >
                   <ProjectBadge icon={entry.project.icon} color={entry.project.color} size="xs" />
@@ -554,8 +556,9 @@ export function NotesHome({ pages, projects, groupError, busy, onOpen, onPrefetc
       {moving && <LazyMoveNoteDialog page={pages.find((page) => page.id === moving.id) ?? moving} projects={projects} error={groupError}
         onMove={onMoveNote} onCreateProject={(name) => onCreateProject({ name, description: null, icon: "folder", color: "blue" })} onClose={() => setMoving(null)} onLazyDismiss={() => setMoving(null)} pages={pages} onMoveToPage={onMoveToPage} />}
       {creatingProject && (
-        <ProjectEditorDialog
+        <LazyProjectEditorDialog
           onClose={() => setCreatingProject(false)}
+          onLazyDismiss={() => setCreatingProject(false)}
           onSave={async (payload) => Boolean(await onCreateProject(payload))}
         />
       )}
