@@ -59,6 +59,7 @@ export const id: Record<string, string> = {
   "Attach pages": "Lampirkan halaman",
   "Attached pages": "Halaman terlampir",
   "Ask NoteFable": "Tanya NoteFable",
+  "Ask about this slide": "Tanya tentang slide ini",
   "Remove quote": "Hapus kutipan",
   "Drop files to attach": "Lepaskan file untuk melampirkan",
   "Attachment upload failed. Please try again.": "Gagal mengunggah lampiran. Silakan coba lagi.",

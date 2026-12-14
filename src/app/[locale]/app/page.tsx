@@ -105,6 +105,7 @@ import { flushCanvasEditors } from "@/lib/canvas-flush";
 import { getSubmissionValidationError } from "@/lib/submission-validation";
 import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
 import { useMediaQuery } from "@/lib/use-media-query";
+import { SLIDES_PHONE_QUERY } from "@/lib/slides/phone";
 import { StorageLimitError, UsageLimitError } from "@/lib/usage-plans";
 import { RejectedSendError, sendErrorFrom, shouldRestoreSend } from "@/lib/rejected-send";
 import { keepRejectedDraft } from "@/lib/pending-draft";
@@ -217,6 +218,8 @@ export default function Home() {
     splitShellRef,
     splitActive,
   } = useSplitViewState(workspaceView);
+  // スマホ幅のスライドはエディターのツールバーに題名を出さないので、上部バーの題名をその場で直せるようにする（ホワイトボードと同じ部品）。
+  const slidesPhone = useMediaQuery(SLIDES_PHONE_QUERY);
   const notes = useNotePages(workspaceView === "pages" || splitActive, { locale });
   const { preloadList } = notes;
   // チャット表示のまま最初の API 応答で識別子が確立した後の空き時間に、ワークスペースのページ一覧を裏で先読みする（省データ回線はスキップ）。
@@ -2370,6 +2373,7 @@ export default function Home() {
 
   // 開いているノートの一覧の 1 件（お気に入り・表示設定・親）と、パンくずに出す祖先。
   const activeSummary = workspaceView === "pages" && notes.activeId ? notes.pages.find((page) => page.id === notes.activeId) : undefined;
+  const activePageKind = activeSummary?.kind ?? notes.active?.kind;
   const activeSlidesId = activeSummary && pageKindOf(activeSummary) === "slides" ? activeSummary.id : null;
   const slidesEditorReady = useSyncExternalStore(
     subscribeSlidesCommandHost,
@@ -2550,13 +2554,14 @@ export default function Home() {
                   </button>
                   <ChevronRight size={13} aria-hidden="true" className="rtl-mirror shrink-0 text-[var(--notion-faint)]" />
                 </span>)}
-                {workspaceView === "pages" && !notesList && notes.active && (activeSummary?.kind ?? notes.active.kind) === "whiteboard" ? (
+                {workspaceView === "pages" && !notesList && notes.active && (activePageKind === "whiteboard" || (activePageKind === "slides" && slidesPhone)) ? (
                   <SubscribedTopbarPageTitle
                     key={notes.active.pageId}
                     queue={notes.active}
-                    kind="whiteboard"
+                    kind={activePageKind}
                     busy={notes.busy}
                     lockedOverride={activeSummary ? pageSettingsOf(activeSummary).locked : undefined}
+                    ariaLabel={activePageKind === "slides" ? t("Title") : undefined}
                   />
                 ) : (
                   <>
