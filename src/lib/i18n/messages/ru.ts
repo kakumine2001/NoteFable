@@ -59,6 +59,7 @@ export const ru: Record<string, string> = {
   "Attach pages": "Прикрепить страницы",
   "Attached pages": "Прикреплённые страницы",
   "Ask NoteFable": "Спросить NoteFable",
+  "Ask about this slide": "Спросить об этом слайде",
   "Remove quote": "Убрать цитату",
   "Drop files to attach": "Перетащите файлы, чтобы прикрепить",
   "Attachment upload failed. Please try again.": "Не удалось загрузить вложение. Пожалуйста, попробуйте ещё раз.",
