@@ -204,6 +204,12 @@ export function useChatScrollEffects({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // 空の会話（メッセージ 0 件）は上に見出しや切り替えがあるので、大文字サイズでスクロールが生まれても最下部へ飛ばさない。
+  const hasMessagesRef = useRef(messages.length > 0);
+  useLayoutEffect(() => {
+    hasMessagesRef.current = messages.length > 0;
+  }, [messages.length]);
+
   // 入力欄は本文の行数に合わせて伸ばす（上限は CSS の max-height。超えたら欄の中でスクロールする）。
   // 測るために一度縮めると会話の表示域が広がってスクロール位置がずれるので、測ったあとで元の位置（最下部を見ていたなら最下部）へ戻す。
   function fitComposerHeight() {
@@ -220,7 +226,7 @@ export function useChatScrollEffects({
     const top = scroller?.scrollTop ?? 0;
     element.style.height = "auto";
     element.style.height = `${element.scrollHeight}px`;
-    if (scroller) scroller.scrollTop = followBottomRef.current ? scroller.scrollHeight : top;
+    if (scroller) scroller.scrollTop = followBottomRef.current && hasMessagesRef.current ? scroller.scrollHeight : top;
   }
   const fitComposerHeightRef = useRef(fitComposerHeight);
   // 隠れている間に測れなかった（見えるようになったら測り直す）。
@@ -259,7 +265,7 @@ export function useChatScrollEffects({
     composerObserver.observe(element);
     // 入力欄が伸びて会話の表示域が縮んだとき、最下部を見ていたなら最後の行が隠れないよう最下部を保つ。
     const scrollerObserver = new ResizeObserver(() => {
-      if (followBottomRef.current) scroller.scrollTop = scroller.scrollHeight;
+      if (followBottomRef.current && hasMessagesRef.current) scroller.scrollTop = scroller.scrollHeight;
       updateChatBottomState();
     });
     scrollerObserver.observe(scroller);

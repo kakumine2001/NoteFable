@@ -1883,6 +1883,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 }
 
 .notion-chat-workspace { display: contents; }
+.notion-chat-workspace.is-empty .notion-scroll-bottom { display: none; }
 
 /* Web の新しい会話は、見出しと入力欄をひとまとまりにして中央より少し上へ。
    高さが足りないときは余白が縮み、全体がスクロールする。会話中とスマホは従来の配置。 */
@@ -1903,7 +1904,6 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   .notion-chat-workspace.is-empty .notion-chat-scroll > .notion-page-column { min-height: 0; padding-bottom: 0; }
   .notion-chat-workspace.is-empty .notion-page-title { padding-top: 0; text-align: center; }
   .notion-chat-workspace.is-empty .notion-composer-wrap { padding-top: 1.5rem; padding-bottom: 0; background: none; }
-  .notion-chat-workspace.is-empty .notion-scroll-bottom { display: none; }
 }
 
 @media (min-width: 40rem) and (width < 64rem) {
@@ -5036,7 +5036,6 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 @media (width < 40rem) {
   .notion-chat-scroll:has(.chat-recent) { container: empty-chat / size; }
   .notion-chat-scroll > .notion-page-column:has(.chat-recent) { padding-bottom: 0; }
-  .notion-chat-workspace.is-empty:has(.chat-recent) .notion-scroll-bottom { display: none; }
   .chat-recent ul { scrollbar-width: none; scroll-snap-type: x proximity; }
   .chat-recent li { scroll-snap-align: start; }
   .chat-recent-all, .chat-recent-open { min-height: 3rem; min-width: 3rem; }

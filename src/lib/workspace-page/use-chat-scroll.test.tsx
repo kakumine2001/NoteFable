@@ -44,11 +44,21 @@ function fakeScroller() {
   return element;
 }
 
-function Harness({ scroller, pin, messages }: { scroller: HTMLDivElement; pin: RefObject<PinToBottomState>; messages: Message[] }) {
+function Harness({
+  scroller,
+  pin,
+  messages,
+  input = null,
+}: {
+  scroller: HTMLDivElement;
+  pin: RefObject<PinToBottomState>;
+  messages: Message[];
+  input?: HTMLTextAreaElement | null;
+}) {
   const chatScrollRef = React.useRef<HTMLDivElement | null>(scroller);
   const followBottomRef = React.useRef(true);
   const followHoldRef = React.useRef(false);
-  const inputRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const inputRef = React.useRef<HTMLTextAreaElement | null>(input);
   useChatScrollEffects({
     chatScrollRef,
     pinToBottomRef: pin,
@@ -144,5 +154,21 @@ describe("useChatScrollEffects: pin to bottom right after opening a chat", () =>
     expect(pin.current).toBeNull();
     expect(scroller.scrollTop).toBe(7_000);
     await unmount();
+  });
+
+  it("keeps an empty chat scrolled to the top when composer layout runs", async () => {
+    const scroller = fakeScroller();
+    const input = document.createElement("textarea") as HTMLTextAreaElement;
+    Object.defineProperties(input, {
+      clientWidth: { get: () => 280 },
+      scrollHeight: { get: () => 48 },
+    });
+    document.body.append(scroller, input);
+    const pin = { current: null as PinToBottomState };
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    await act(async () => root.render(<Harness scroller={scroller} pin={pin} messages={[]} input={input} />));
+    expect(scroller.scrollTop).toBe(0);
+    await act(async () => root.unmount());
   });
 });
