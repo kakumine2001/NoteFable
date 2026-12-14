@@ -1,5 +1,6 @@
 package com.kakumine.notefable.ui
 
+import androidx.compose.ui.text.style.LineBreak
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -77,5 +78,15 @@ class DisplayHeadingTest {
             minFontSizeSp = 24f,
         ) { listOf(0..9, 9..19) }
         assertEquals(32f, fr, 0.001f)
+    }
+
+    @Test
+    fun headingLineBreakFor_usesPhraseSimpleForCjkAndBalancedHeadingForOthers() {
+        val jaBreak = headingLineBreakFor("ワークスペースから追加")
+        assertEquals(LineBreak.Strategy.Simple, jaBreak.strategy)
+        assertEquals(LineBreak.WordBreak.Phrase, jaBreak.wordBreak)
+
+        val enBreak = headingLineBreakFor("Add from Workspace")
+        assertEquals(LineBreak.Strategy.Balanced, enBreak.strategy)
     }
 }

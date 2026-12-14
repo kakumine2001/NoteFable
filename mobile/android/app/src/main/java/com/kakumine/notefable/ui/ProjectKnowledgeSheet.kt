@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -43,7 +44,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -153,19 +153,46 @@ internal fun ProjectKnowledgeSheet(
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         LaunchedEffect(window, Sm.isDark) { window?.setDimAmount(dialogDim()) }
 
+        val screenHeightDp = LocalConfiguration.current.screenHeightDp
+        val compactHeight = screenHeightDp < 420
+        val maxDialogHeight = (screenHeightDp - if (compactHeight) 16 else 48).coerceAtLeast(220).dp
+        val sheetTitle = stringResource(R.string.sb_add_from_workspace)
+        val countBg = if (full) (if (Sm.isDark) Color(0x29FBBF24) else Color(0x24D97706)) else Sm.Hover
+        val countFg = if (full) (if (Sm.isDark) Color(0xFFFBBF24) else Color(0xFFB45309)) else Sm.Muted
+        val countPill: @Composable () -> Unit = {
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .background(countBg)
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "${selectedNotes.size}/$MAX_PROJECT_NOTES",
+                    color = countFg,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+        val subtitleText = "${project.name} · ${stringResource(R.string.sb_always_included)}"
+
         Column(
             Modifier
-                .padding(horizontal = 16.dp)
+                .imePadding()
+                .padding(horizontal = 16.dp, vertical = if (compactHeight) 4.dp else 8.dp)
                 .widthIn(max = 480.dp)
                 .fillMaxWidth()
-                .heightIn(max = (LocalConfiguration.current.screenHeightDp - 48).coerceAtLeast(260).dp)
+                .heightIn(max = maxDialogHeight)
                 .shadow(16.dp, RoundedCornerShape(14.dp))
                 .border(1.dp, Sm.Ring, RoundedCornerShape(14.dp))
                 .clip(RoundedCornerShape(14.dp))
                 .background(Sm.Surface),
         ) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, top = 16.dp, bottom = 10.dp),
+                Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, top = if (compactHeight) 10.dp else 16.dp, bottom = if (compactHeight) 8.dp else 10.dp),
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -176,42 +203,27 @@ internal fun ProjectKnowledgeSheet(
                         itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            stringResource(R.string.sb_add_from_workspace),
+                            sheetTitle,
                             color = Sm.Ink,
                             style = TextStyle(
                                 fontSize = 17.sp,
                                 lineHeight = 22.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                lineBreak = LineBreak.Heading,
+                                lineBreak = headingLineBreakFor(sheetTitle),
                             ),
                         )
-                        val countBg = if (full) (if (Sm.isDark) Color(0x29FBBF24) else Color(0x24D97706)) else Sm.Hover
-                        val countFg = if (full) (if (Sm.isDark) Color(0xFFFBBF24) else Color(0xFFB45309)) else Sm.Muted
-                        Box(
-                            Modifier
-                                .clip(CircleShape)
-                                .background(countBg)
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                "${selectedNotes.size}/$MAX_PROJECT_NOTES",
-                                color = countFg,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
+                        if (!compactHeight) countPill()
                     }
-                    Text(
-                        "${project.name} · ${stringResource(R.string.sb_always_included)}",
-                        color = Sm.Muted,
-                        fontSize = 12.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
+                    if (!compactHeight) {
+                        Text(
+                            subtitleText,
+                            color = Sm.Muted,
+                            fontSize = 12.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
                 }
                 TopIconButton(Lucide.X, stringResource(R.string.close), { if (!savingNotes) onClose() }, iconSize = 18.dp)
             }
@@ -221,9 +233,27 @@ internal fun ProjectKnowledgeSheet(
             Column(
                 Modifier
                     .weight(1f, fill = false)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (compactHeight) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        countPill()
+                        Text(
+                            subtitleText,
+                            color = Sm.Muted,
+                            fontSize = 12.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
                 Text(
                     stringResource(R.string.sb_knowledge_picker_hint, MAX_PROJECT_NOTES),
                     color = Sm.Muted,
@@ -276,7 +306,7 @@ internal fun ProjectKnowledgeSheet(
                         modifier = Modifier.padding(vertical = 10.dp),
                     )
                     else -> Column(
-                        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                        Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         listedPages.take(MAX_LISTED_NOTES).forEach { page ->
@@ -310,7 +340,7 @@ internal fun ProjectKnowledgeSheet(
                                 } else {
                                     LucideIcon(pageKindIcon(page.kind), 14.dp, Sm.Muted)
                                 }
-                                Column(Modifier.weight(1f)) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
                                         page.title.ifBlank { untitled },
                                         color = if (blocked) Sm.Faint else Sm.Ink,
@@ -319,16 +349,22 @@ internal fun ProjectKnowledgeSheet(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    Text(
-                                        if (ago.isNotEmpty()) "$kindLabel · $ago" else kindLabel,
-                                        color = Sm.Muted,
-                                        fontSize = 11.5.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                if (inThisProject) {
-                                    KnowledgePill(stringResource(R.string.sb_in_this_project))
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        itemVerticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            if (ago.isNotEmpty()) "$kindLabel · $ago" else kindLabel,
+                                            color = Sm.Muted,
+                                            fontSize = 11.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (inThisProject) {
+                                            KnowledgePill(stringResource(R.string.sb_in_this_project))
+                                        }
+                                    }
                                 }
                             }
                         }

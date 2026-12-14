@@ -132,11 +132,24 @@ internal fun selectDisplayHeadingFontSizeSp(
 }
 
 /**
+ * 标题换行策略：
+ * - CJK（中日韩）采用 `Strategy.Simple + WordBreak.Phrase`，尊重日语/韩语短语边界，
+ *   避免 `Strategy.Balanced` 为均衡行宽而把片假名词从中间劈开（如「ワークスペー」/「スから追加」）；
+ * - 空格分词语言保留 `LineBreak.Heading`（平衡换行）。
+ */
+internal fun headingLineBreakFor(text: String): LineBreak =
+    if (text.any(::isCjkLike)) {
+        LineBreak.Simple.copy(wordBreak = LineBreak.WordBreak.Phrase)
+    } else {
+        LineBreak.Heading
+    }
+
+/**
  * 大标题（空聊天、工作区首页、工作区空状态）：
  * - 复杂文字与 RTL 自动归零字距，避免连写断裂与 StaticLayout 误换行；
  * - 窄屏（如 320dp）下单个长词或无空格短语（如日文「新しいチャット」「ワークスペース」）
  *   只差几 dp 导致末字孤立换行时，在 `[minFontSize, maxFontSize]`（sp）内温和微调字号；
- * - 保留 sp 缩放与平衡换行（`LineBreak.Heading`），不粗暴截断，兼容无障碍大字号。
+ * - 保留 sp 缩放与短语感知换行（`headingLineBreakFor`），不粗暴截断，兼容无障碍大字号。
  */
 @Composable
 internal fun DisplayHeading(
@@ -154,6 +167,7 @@ internal fun DisplayHeading(
 ) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val zeroTracking = remember(text, rtl) { usesZeroLetterSpacing(text, rtl) }
+    val lineBreak = remember(text) { headingLineBreakFor(text) }
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
 
@@ -164,7 +178,7 @@ internal fun DisplayHeading(
         fontWeight = fontWeight,
         letterSpacing = if (zeroTracking) 0.sp else (sizeSp * letterSpacingRatio).sp,
         textAlign = textAlign,
-        lineBreak = LineBreak.Heading,
+        lineBreak = lineBreak,
     )
 
     BoxWithConstraints(modifier) {

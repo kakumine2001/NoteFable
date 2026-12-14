@@ -655,17 +655,17 @@ private fun MessageList(
             Text(stringResource(R.string.messages_load_failed), color = Sm.Muted, fontSize = 15.sp)
             TextButton(onClick = onRetry) { Text(stringResource(R.string.retry), color = Sm.Blue) }
         }
-        // 空白首页：网页手机版在顶栏下方放 Chat / Note 切换（左右 24、上距 4），标题在剩下的空间里居中。
+        // 空白首页：网页手机版在顶栏下方放 Chat / Note 切换（左右 24、上距 4），标题在剩下的空间里居中；
+        // 内容超过可用高度（如无障碍大字号或软键盘弹出）时从顶部开始滚动，保证主标题初始可见、下方快捷区可滚达。
         state.messages.isEmpty() -> BoxWithConstraints(Modifier.fillMaxSize()) {
             val showMascot = recentNotes == null || maxHeight >= 400.dp
-            // Keep shortcuts in scrollable content when the IME reduces the available height.
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState(), reverseScrolling = true).heightIn(min = maxHeight),
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight),
                 verticalArrangement = Arrangement.SpaceBetween) {
                 WorkspaceSwitch(Workspace.Chat, onSwitchWorkspace, Modifier.padding(start = PageGutter, end = PageGutter, top = 4.dp))
                 EmptyState(state.activeTitle.takeIf { state.activeSessionId != null }, hasDraft,
                     heroCharacterState, reserveBottomSpace = recentNotes == null,
                     showMascot = showMascot)
-                if (recentNotes != null) Box(Modifier.padding(horizontal = PageGutter)) { recentNotes() }
+                if (recentNotes != null) Box(Modifier.padding(start = PageGutter, end = PageGutter, bottom = 4.dp)) { recentNotes() }
                 else Spacer(Modifier.height(0.dp))
             }
         }
@@ -780,7 +780,7 @@ private fun EmptyState(
     showMascot: Boolean,
 ) {
     Column(
-        Modifier.fillMaxWidth().padding(start = PageGutter, end = PageGutter, bottom = if (reserveBottomSpace) ListBottomPadding else 0.dp),
+        Modifier.fillMaxWidth().padding(start = PageGutter, end = PageGutter, top = 12.dp, bottom = if (reserveBottomSpace) ListBottomPadding else 0.dp),
         verticalArrangement = Arrangement.Center,
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
