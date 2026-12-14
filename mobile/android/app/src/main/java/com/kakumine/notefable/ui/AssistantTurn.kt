@@ -221,14 +221,20 @@ internal fun AssistantTurn(
         } else if (message.streaming && !failed && !message.generatingImage && message.content.isNotBlank()) {
             // 生成中先预留与操作行相同的高度（上距 6.4 + 按钮 36），避免完成瞬间正文往上跳（网页 answer-actions-placeholder）。
             Spacer(Modifier.height(42.4.dp))
-        } else if (!message.streaming && message.versions != null && turnActions != null && message.images.isEmpty()) {
-            // 没有操作行的回答（没有正文）也要能切换版本（网页 chat-message.tsx 的同一分支）。
-            Box(Modifier.padding(top = 6.4.dp).offset(x = (-10.4).dp)) {
-                VersionNav(message.versions, turnActions.busy, turnActions.showVersion)
+        } else if (!message.streaming) {
+            // 重新生成的纯图片回答同样能切换版本，保留独立的举报按钮。
+            val versions = message.versions
+            val report = !failed && !message.generatingImage && message.images.isNotEmpty() && !message.id.startsWith("local-")
+            if ((versions != null && turnActions != null) || report) {
+                Row(
+                    Modifier.padding(top = 6.4.dp).offset(x = (-10.4).dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (versions != null && turnActions != null) VersionNav(versions, turnActions.busy, turnActions.showVersion)
+                    if (report) ReportOnlyAction(message.id)
+                }
             }
-        } else if (!message.streaming && !failed && !message.generatingImage && message.images.isNotEmpty()) {
-            // 只有图片的回答没有复制 / "…"，但要能报告（网页 ReportAnswerButton，Google Play 的 AI 生成内容政策）。
-            ReportOnlyAction(message.id)
         }
     }
 }
@@ -541,11 +547,10 @@ private suspend fun saveImage(context: Context, image: GeneratedImageDto) {
 // 还没换成服务端 ID（local-N）的回答不显示。
 @Composable
 private fun ReportOnlyAction(messageId: String) {
-    if (messageId.startsWith("local-")) return
     var open by remember { mutableStateOf(false) }
     val label = stringResource(R.string.report_answer)
     Box(
-        Modifier.padding(top = 6.4.dp).offset(x = (-10.4).dp).size(36.dp).clip(RoundedCornerShape(4.8.dp))
+        Modifier.size(36.dp).clip(RoundedCornerShape(4.8.dp))
             .clickable { open = true }.semantics { contentDescription = label; role = Role.Button },
         Alignment.Center,
     ) {

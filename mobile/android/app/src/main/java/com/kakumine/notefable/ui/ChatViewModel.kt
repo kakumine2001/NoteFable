@@ -1901,8 +1901,22 @@ class ChatViewModel(
     private fun applyDone(key: String, outcome: TurnOutcome): Boolean {
         val done = outcome.done ?: return false
         val turn = outcome.turn ?: return false
-        if (!done.reconcilesLocally || turn.files.isNotEmpty() || turn.before != null || done.sessionId != key) return false
+        if (done.sessionId != key) return false
         val list = cache[key] ?: return false
+        if (done.generatedImage != null && list.any { it.id == turn.assistantId && it.images.isNotEmpty() }) {
+            // 先让举报等操作用上已保存的 ID，仍在后台读取附件、版本和提案。
+            setCached(key, list.map {
+                when (it.id) {
+                    turn.assistantId -> it.copy(id = done.assistantMessageId)
+                    turn.userId -> it.copy(id = done.userMessageId)
+                    else -> it
+                }
+            })
+            if (list.any { it.id == turn.userId }) onMessageIdChanged(key, turn.userId, done.userMessageId)
+            onMessageIdChanged(key, turn.assistantId, done.assistantMessageId)
+            return false
+        }
+        if (!done.reconcilesLocally || turn.files.isNotEmpty() || turn.before != null) return false
         val userIndex = list.indexOfFirst { it.id == turn.userId }
         if (userIndex < 0 || list.none { it.id == turn.assistantId }) return false
         // 提问前面那条要和服务端的父节点一致：前一回合的对账被取消（还是本机 ID）、别的设备加了消息时就重读。
@@ -2060,7 +2074,21 @@ class ChatViewModel(
                                 }
                             }
                             // 回答已保存：服务端 ID、标题和更新时间，结束后用来对上本机显示。
-                            is ChatStreamEvent.Done -> done = event.info
+                            is ChatStreamEvent.Done -> {
+                                val info = event.info
+                                done = info
+                                // 在清理无正文的临时消息之前交付成图。只接受同一会话、当前分支的私有附件地址。
+                                val image = info.generatedImage
+                                if (info.active && info.sessionId == run.key && image != null &&
+                                    image.id.matches(Regex("[a-zA-Z0-9_-]+")) &&
+                                    image.dataUrl == "/api/attachments/${image.id}/image"
+                                ) {
+                                    val saved = image.copy(dataUrl = backend.absoluteUrl(image.dataUrl))
+                                    updateAssistant(run, assistantId) {
+                                        it.copy(images = listOf(saved), imageTurn = true, thinkingMs = info.thinkingMs ?: it.thinkingMs)
+                                    }
+                                }
+                            }
                         }
                     }
                 } finally {

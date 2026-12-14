@@ -6,6 +6,8 @@ import com.kakumine.notefable.data.CharacterOutcome
 import com.kakumine.notefable.data.CharacterState
 import com.kakumine.notefable.data.ChatRequest
 import com.kakumine.notefable.data.AttachError
+import com.kakumine.notefable.data.ChatStreamDone
+import com.kakumine.notefable.data.ChatStreamParser
 import com.kakumine.notefable.data.ChatStreamEvent
 import com.kakumine.notefable.data.FailureInfo
 import com.kakumine.notefable.data.ActivityStep
@@ -218,6 +220,56 @@ class ChatViewModelTest {
         assertEquals("Greeting", row.title)
         assertEquals("👋", row.icon)
         assertEquals("2026-12-09T00:00:05.000Z", row.updatedAt)
+    }
+
+    @Test
+    fun `image-only and illustrated answers survive history refresh failure with saved IDs`() = runTest(dispatcher) {
+        for (text in listOf("", "How it works")) {
+            val backend = FakeBackend()
+            backend.sessionsHandler = { listOf(SessionSummary("s1", "chat")) }
+            val vm = newViewModel(backend)
+            vm.openSession("s1")
+            advanceUntilIdle()
+            var refreshes = 0
+            backend.messagesHandler = { refreshes++; throw IOException("offline") }
+            vm.send("Draw a diagram")
+            if (text.isNotEmpty()) backend.events.send(ChatStreamEvent.Delta(text))
+            backend.events.send(checkNotNull(ChatStreamParser.parseLine(
+                """data: {"done":{"sessionId":"s1","userMessageId":"cu","assistantMessageId":"ca","attachments":true,"versions":false,"proposals":0,""" +
+                    """"generatedImage":{"id":"pic","dataUrl":"/api/attachments/pic/image","mimeType":"image/png","modelLabel":"Nano Banana 3"}}}""",
+            )))
+            backend.events.close()
+            advanceUntilIdle()
+            assertEquals(1, refreshes)
+            val messages = vm.state.value.messages
+            assertEquals(listOf("cu", "ca"), messages.map { it.id })
+            assertEquals(text, messages.last().content)
+            assertFalse(messages.last().streaming)
+            assertEquals(GeneratedImageDto("pic", "https://example.test/api/attachments/pic/image", modelLabel = "Nano Banana 3"), messages.last().images.single())
+        }
+    }
+
+    @Test
+    fun `only accept generated images for this active chat and its own attachment route`() = runTest(dispatcher) {
+        val image = GeneratedImageDto("pic", "/api/attachments/pic/image")
+        val done = ChatStreamDone("s1", "cu", "ca", generatedImage = image)
+        for (invalid in listOf(
+            done.copy(active = false), done.copy(sessionId = "s2"),
+            done.copy(generatedImage = image.copy(dataUrl = "https://example.org/pic")),
+            done.copy(generatedImage = image.copy(id = "other")),
+        )) {
+            val backend = FakeBackend()
+            backend.sessionsHandler = { listOf(SessionSummary("s1", "chat")) }
+            val vm = newViewModel(backend)
+            vm.openSession("s1")
+            advanceUntilIdle()
+            vm.send("Describe this")
+            backend.events.send(ChatStreamEvent.Delta("Description"))
+            backend.events.send(ChatStreamEvent.Done(invalid))
+            backend.events.close()
+            advanceUntilIdle()
+            assertTrue(vm.state.value.messages.last().images.isEmpty())
+        }
     }
 
     @Test
