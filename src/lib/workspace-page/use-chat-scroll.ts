@@ -193,11 +193,19 @@ export function useChatScrollEffects({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages, isActiveSessionStreaming]);
 
+  // 空の会話（メッセージ 0 件）は上に見出しや切り替えがあるので、大文字サイズでスクロールが生まれても最下部へ飛ばさない。
+  const hasMessagesRef = useRef(messages.length > 0);
+  useLayoutEffect(() => {
+    // 長い会話から新規作成に移ったときは、前のスクロール位置を引き継がない。
+    if (hasMessagesRef.current && !messages.length && chatScrollRef.current) chatScrollRef.current.scrollTop = 0;
+    hasMessagesRef.current = messages.length > 0;
+  }, [chatScrollRef, messages.length]);
+
   // 回答の高さが後から変わったとき（数式の表示が読み込まれて描き直されたとき）も、最下部を見ているなら最下部に付いていく。
   useEffect(() => {
     const onResized = () => {
       const scroller = chatScrollRef.current;
-      if (scroller && followBottomRef.current) scroller.scrollTop = scroller.scrollHeight;
+      if (scroller && hasMessagesRef.current && followBottomRef.current) scroller.scrollTop = scroller.scrollHeight;
     };
     window.addEventListener(ANSWER_RESIZED_EVENT, onResized);
     return () => window.removeEventListener(ANSWER_RESIZED_EVENT, onResized);
@@ -220,7 +228,7 @@ export function useChatScrollEffects({
     const top = scroller?.scrollTop ?? 0;
     element.style.height = "auto";
     element.style.height = `${element.scrollHeight}px`;
-    if (scroller) scroller.scrollTop = followBottomRef.current ? scroller.scrollHeight : top;
+    if (scroller) scroller.scrollTop = followBottomRef.current && hasMessagesRef.current ? scroller.scrollHeight : top;
   }
   const fitComposerHeightRef = useRef(fitComposerHeight);
   // 隠れている間に測れなかった（見えるようになったら測り直す）。
@@ -259,7 +267,7 @@ export function useChatScrollEffects({
     composerObserver.observe(element);
     // 入力欄が伸びて会話の表示域が縮んだとき、最下部を見ていたなら最後の行が隠れないよう最下部を保つ。
     const scrollerObserver = new ResizeObserver(() => {
-      if (followBottomRef.current) scroller.scrollTop = scroller.scrollHeight;
+      if (followBottomRef.current && hasMessagesRef.current) scroller.scrollTop = scroller.scrollHeight;
       updateChatBottomState();
     });
     scrollerObserver.observe(scroller);

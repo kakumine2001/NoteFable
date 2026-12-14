@@ -1,5 +1,5 @@
 // デスクトップ幅でチャットとノートを左右に並べる分割表示の保存と比率計算。
-export const SPLIT_VIEW_MEDIA_QUERY = "(min-width: 1100px)";
+export const SPLIT_VIEW_MEDIA_QUERY = "(min-width: 68.75rem)";
 export const SPLIT_STORAGE_KEY = "notefable:split-view:v1";
 export const DEFAULT_SPLIT_RATIO = 0.46;
 export const MIN_SPLIT_RATIO = 0.3;

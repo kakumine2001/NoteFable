@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { parseHTML } from "linkedom";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { LAZY_UI_INDICATOR_DELAY_MS } from "@/lib/lazy-ui";
+import { PHONE_MEDIA_QUERY } from "@/lib/breakpoints";
 
 // ページの AI アシスタントの殻（page-assistant.tsx）が、パネルの本体（page-assistant-panel.tsx）を開くときだけ読み込むことを確かめる。
 // 本体は差し替え、読み込みの完了・失敗の時点をテストから決める。
@@ -146,7 +147,7 @@ describe("page assistant shell", () => {
     Object.defineProperty(win, "localStorage", { value: storage(() => local), configurable: true });
     Object.defineProperty(win, "matchMedia", {
       value: (query: string) => ({
-        matches: query.includes("max-width: 639px") ? phone : false,
+        matches: query === PHONE_MEDIA_QUERY ? phone : false,
         media: query,
         addEventListener: () => {},
         removeEventListener: () => {},

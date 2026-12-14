@@ -416,7 +416,7 @@
 .public-slides-counter { min-width: 64px; color: var(--notion-muted); font-size: 13px; font-variant-numeric: tabular-nums; text-align: center; }
 .public-slides-strip { display: flex; max-width: 100%; gap: 8px; overflow-x: auto; margin: 0; padding: 4px; list-style: none; }
 .public-slides-strip .slides-thumb-button.is-current { outline-color: #3b82f6; }
-@media (max-width: 640px) {
+@media (max-width: 40rem) {
   .public-slides-topbar { padding: 8px 12px; }
   .public-slides-topbar .public-note-brand span { display: none; }
   .public-slides-main { padding: 12px 8px 16px; }

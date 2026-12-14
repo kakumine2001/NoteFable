@@ -47,7 +47,7 @@ export function ModelSheetSelect({
   }
 
   return (
-    <div className="min-w-0 shrink-0" data-testid="model-select">
+    <div className="min-w-0 max-w-full" data-testid="model-select">
       <button
         type="button"
         className="codex-model-trigger model-sheet-trigger"
@@ -56,9 +56,12 @@ export function ModelSheetSelect({
         aria-expanded={open}
         aria-label={t("Model: {label}, reasoning: {v1}", { label: model.label, v1: t(reasoningLabels[current] ?? current) })}
       >
-        <span className="truncate">{model.label}</span>
-        <span className="model-sheet-trigger-effort">{t(reasoningLabels[current] ?? current)}</span>
-        <ChevronDown size={16} />
+        <span className="model-sheet-trigger-label">{model.label}</span>
+        {/* 足りないときは推論強度と矢印をまとめて次の行へ送る（モデル名は省略しない）。 */}
+        <span className="model-sheet-trigger-tail">
+          <span className="model-sheet-trigger-effort">{t(reasoningLabels[current] ?? current)}</span>
+          <ChevronDown size={16} />
+        </span>
       </button>
 
       {open &&
