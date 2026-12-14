@@ -250,12 +250,12 @@ internal fun AnswerMoreButton(state: AnswerMoreState) {
     if (state.reporting) ReportDialog(com.kakumine.notefable.data.ReportTarget.Answer(state.messageId), onClose = { state.reporting = false })
 }
 
-/** 菜单关着时的错误（例如保存文件失败），在操作行下方：左 8、上 2.4、13/1.4、#933b34。 */
+/** 菜单关着时的错误（例如保存文件失败），在操作行下方：上 2.4、13/1.4、#933b34。 */
 @Composable
 internal fun AnswerMoreRowError(state: AnswerMoreState) {
     val error = state.error
     if (!state.menuOpen && error != null) {
-        Text(menuErrorText(error), style = ErrorText, modifier = Modifier.padding(start = 8.dp, top = 2.4.dp))
+        Text(menuErrorText(error), style = ErrorText, modifier = Modifier.padding(top = 2.4.dp))
     }
 }
 

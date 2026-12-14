@@ -209,6 +209,7 @@
 "ai_gen_options" = "Opsi";
 
 /* strings_answers.xml */
+"chat_sources" = "Sumber";
 "activity_thinking" = "Sedang berpikir";
 "activity_using_project" = "Menggunakan proyek “%1$s”";
 "activity_searching_web" = "Mencari di web";

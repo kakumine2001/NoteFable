@@ -21,7 +21,7 @@ App Store Connect → App 信息 → 年龄分级。频率只用 `NONE`、`INFRE
 | `sharedLocation` | false | 不读取也不分享位置。 |
 | `socialMedia` | false | 没有信息流、关注、推荐或公开目录。 |
 | `socialMediaAgeRestricted` | false | 没有社交功能，也没有按年龄关闭功能。 |
-| `unrestrictedWebAccess` | false | 没有内置浏览器。联网搜索由模型执行，结果是带来源的回答；链接在系统浏览器里打开。 |
+| `unrestrictedWebAccess` | false | 没有内置浏览器。联网搜索由模型执行，用户指定的公开网页由服务器提取文字，结果是带来源的回答；链接在系统浏览器里打开。 |
 | `userGeneratedContent` | true | 用户可以把笔记、白板、幻灯片发布成只读网页链接，拿到链接的人都能看。没有目录或推荐（页面设了 noindex）；按从严的理解填 true。 |
 | `alcoholTobaccoOrDrugUseOrReferences` | INFREQUENT | 用户问到时，AI 回答可能提到烟酒和药物。 |
 | `contests` | NONE | 没有比赛、排名或奖励。 |
@@ -54,7 +54,7 @@ IN-APP PURCHASE
 NoteFable Pro is a monthly auto-renewing subscription (com.kakumine.notefable.pro.monthly). Sign in (Sign in with Apple works with your own Apple ID), then open Settings > Plan > Upgrade to Pro. The same screen has Restore Purchases and links to the Terms of Use and Privacy Policy. Pro raises the AI usage limits and file storage; it does not unlock other features.
 
 AI CONTENT
-Chat replies come from the OpenAI, Anthropic, Google (Gemini) or DeepSeek model the user selects, and images come from OpenAI. Before sending any content to third-party AI providers, the app asks for explicit user consent naming OpenAI, Anthropic, Google and DeepSeek, and users can revoke this consent at any time in Settings > General. These providers apply their own safety filters. Supported models can search the web; source links open in the browser. Users can report AI content inside the app: "Report answer" in the menu of an answer, "Report AI content" on AI page proposals and on pages the AI wrote.
+Chat replies come from the OpenAI, Anthropic, Google (Gemini) or DeepSeek model the user selects, and images come from OpenAI. Before sending any content to third-party AI providers, the app asks for explicit user consent naming OpenAI, Anthropic, Google and DeepSeek, and users can revoke this consent at any time in Settings > General. These providers apply their own safety filters. Users can ask the assistant to read public web links they send. Supported models can also search the web. Source links open in the browser. Users can report AI content inside the app: "Report answer" in the menu of an answer, "Report AI content" on AI page proposals and on pages the AI wrote.
 
 SHARING
 A user can publish a note, slide deck or whiteboard to a read-only web link and unpublish it at any time. There is no feed, directory, comments or messaging between users.

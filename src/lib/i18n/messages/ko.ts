@@ -10,6 +10,7 @@ export const ko: Record<string, string> = {
   "1 reference page": "참고 페이지 1개",
   "1 result.": "결과 1개.",
   "1 search": "검색 1회",
+  "Sources": "출처",
   "1 source": "출처 1개",
   "3.2 {term} SCATTERING AND THE COLOUR OF…": "3.2 {term} 산란과 색에 대하여…",
   "6-digit code": "6자리 코드",

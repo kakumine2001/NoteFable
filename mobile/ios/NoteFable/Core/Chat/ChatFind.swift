@@ -250,10 +250,22 @@ struct ChatFindHighlight: Equatable, Sendable {
 }
 
 extension UiMessage {
-    /// 回答正文实际画出来的 Markdown（`AssistantTurn`）：额度用完的提示和失败说明按界面语言换掉。
+    /// 回答正文实际画出来的部分与解析出的末尾联网搜索出典（`AssistantTurn` 与 `ChatFindModel` 共用）。
+    /// 只对普通助手回答拆出末尾精确格式的 `Sources:` 块，保留额度提示、失败回答与用户发言原样；
+    /// 复制、存笔记、导出仍读原始 `content`。
+    func displayedAnswerParts(_ systemText: SystemTextTranslator) -> WebCitationsResult {
+        if usageLimit { return WebCitationsResult(body: systemText.t(content), citations: []) }
+        let localized = systemText.localizeFailure(content, failure ?? activityFailure)
+        guard role == .assistant, errorDetail == nil else {
+            return WebCitationsResult(body: localized, citations: [])
+        }
+        return WebCitations.parse(localized)
+    }
+
+    /// 回答正文实际画出来的 Markdown（`AssistantTurn` 与 `ChatFindModel`）：额度用完的提示和失败说明按界面语言换掉，
+    /// 末尾符合 `formatWebCitations` 的出典块交给底部出典按钮展示、不再进入正文排版与查找。
     func displayedAnswer(_ systemText: SystemTextTranslator) -> String {
-        if usageLimit { return systemText.t(content) }
-        return systemText.localizeFailure(content, failure ?? activityFailure)
+        displayedAnswerParts(systemText).body
     }
 
     /// 回答过程里记下的失败（`failure` 没带时用）。

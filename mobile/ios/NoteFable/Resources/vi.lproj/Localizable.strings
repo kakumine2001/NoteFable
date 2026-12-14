@@ -209,6 +209,7 @@
 "ai_gen_options" = "Tùy chọn";
 
 /* strings_answers.xml */
+"chat_sources" = "Nguồn";
 "activity_thinking" = "Đang suy nghĩ";
 "activity_using_project" = "Đang dùng dự án “%1$s”";
 "activity_searching_web" = "Đang tìm trên web";

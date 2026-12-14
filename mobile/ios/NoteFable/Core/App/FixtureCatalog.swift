@@ -38,6 +38,8 @@ struct FixtureCatalog: Sendable {
         static let scrolledSession = "fx-session-scrolled"
         /// 只给截图与 UI 测试场景 chat-image / chat-image-viewer：单轮生成图片对话。不在聊天列表里。
         static let imageSession = "fx-session-image"
+        /// 只给截图场景 chat-sources / chat-sources-sheet：联网搜索出典（含重复站点与 Google 重定向链接）。不在聊天列表里。
+        static let sourcesSession = "fx-session-sources"
         /// 只给截图场景 chat-find-narrow：回答是一段很长的步数记录，检索词 `Prompts.findStress` 有五千多处。不在聊天列表里。
         static let findSession = "fx-session-find"
 
@@ -559,6 +561,8 @@ struct FixtureCatalog: Sendable {
             return jsonReply(longMessagesPayload(sessionId: sessionId))
         case IDs.findSession:
             return jsonReply(findMessagesPayload())
+        case IDs.sourcesSession:
+            return jsonReply(sourcesMessagesPayload())
         case IDs.imageSession:
             return jsonReply([
                 "messages": [
@@ -761,6 +765,65 @@ struct FixtureCatalog: Sendable {
                     "model": "gpt-6-luna",
                     "reasoningEffort": "low",
                     "createdAt": .string(iso(-640)),
+                    "attachments": [],
+                    "generatedImages": [],
+                    "proposals": [],
+                    "pages": [],
+                ],
+            ],
+        ]
+    }
+
+    /// 联网搜索出典截图样例：精确的 `formatWebCitations` 末尾格式，含 6 条独立 URL（4 个不同站点，其中包含 1 条 Google 重定向域名标题与 2 条同站点文章）。
+    private func sourcesMessagesPayload() -> JSONValue {
+        let answerMarkdown = """
+        Swift 6 enables strict data-race safety by default, while iOS 26 introduces Liquid Glass surfaces that refract scrolling content underneath floating controls.
+
+        For migration checklists and real-world engineering write-ups, the official Apple documentation, Swift guides, and community articles below cover the key patterns.
+
+        Sources:
+        - [Adopting Liquid Glass](<https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass>)
+        - [swift.org](<https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQFixtureSwiftOrgDemo>)
+        - [Swift 6 Migration Guide](<https://www.swift.org/migration/documentation/migrationguide/>)
+        - [Data-Race Safety in Swift 6](<https://developer.apple.com/documentation/swift/adoptingswift6>)
+        - [Liquid Glass Design Notes — Qiita](<https://qiita.com/notefable/items/liquid-glass-notes>)
+        - [Building Native iOS Navigation Sheets](<https://note.com/notefable/n/ios-navigation-sheets>)
+        """
+        return [
+            "messages": [
+                [
+                    "id": "fx-msg-sources-1",
+                    "role": "USER",
+                    "content": "What is new in Swift 6 concurrency and Apple's Liquid Glass adoption?",
+                    "createdAt": .string(iso(-120)),
+                    "attachments": [],
+                    "generatedImages": [],
+                    "proposals": [],
+                    "pages": [],
+                ],
+                [
+                    "id": "fx-msg-sources-2",
+                    "role": "ASSISTANT",
+                    "content": .string(answerMarkdown),
+                    "model": "gpt-6-luna",
+                    "reasoningEffort": "medium",
+                    "thinkingMs": 2400,
+                    "createdAt": .string(iso(-60)),
+                    "activity": [
+                        [
+                            "id": "fx-web-sources-1",
+                            "kind": "web",
+                            "action": [
+                                "kind": "search",
+                                "queries": ["Swift 6 concurrency migration", "Apple Adopting Liquid Glass"],
+                                "sources": [
+                                    "https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass",
+                                    "https://www.swift.org/migration/documentation/migrationguide/",
+                                    "https://qiita.com/notefable/items/liquid-glass-notes",
+                                ],
+                            ],
+                        ],
+                    ],
                     "attachments": [],
                     "generatedImages": [],
                     "proposals": [],

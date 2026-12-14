@@ -99,8 +99,13 @@ export default function PrivacyPage() {
       </LegalSection>
 
       <LegalSection title="4. Who we share it with">
-        <p>We share data only with the service providers needed to run NoteFable:</p>
+        <p>These are the services and websites that may receive information when you use NoteFable.</p>
         <ul>
+          <li>
+            <strong>Websites you link to.</strong> When the assistant reads a public link you send, NoteFable requests the page from its server.
+            The website and any sites it redirects to receive the request, including the requested address and our server’s IP address.
+            We don’t send your browser cookies or chat history to those sites. We send the extracted text to your selected AI provider.
+          </li>
           <li>
             <strong>AI model providers.</strong> To answer you, the text of your message, earlier messages in that chat, and any attached images or extracted file
             text are sent to the provider of the model you select —
@@ -119,6 +124,8 @@ export default function PrivacyPage() {
           </li>
           <li>
             <strong>Google</strong>, for signing in if you choose to, and when you select a Google Gemini chat model (as described under AI model providers above).
+            To display website icons for web search sources, your device also requests icons from Google using the site’s domain name.
+            This request does not include the article path, search query or chat text.
           </li>
           <li>
             <strong>Payment providers</strong>, if you buy Pro: <a href="https://stripe.com/privacy">Stripe</a> for website purchases (when you start a purchase we

@@ -7,6 +7,8 @@ import { SentFileCard } from "@/components/file-attachment";
 import type { ViewerImage } from "@/components/image-viewer";
 import { IMAGE_VIEWER_INTENT_HANDLERS, LazyImageViewer, preloadImageViewerWhenIdle } from "@/lib/lazy-dialogs";
 import { AnswerActions, ReportAnswerButton, isSavedMessageId } from "@/components/answer-actions";
+import { AnswerSources } from "@/components/answer-sources";
+import { splitAnswerSources } from "@/lib/answer-sources";
 import { UserMessageEditor, UserTurnActions, VersionNav, type TurnActions } from "@/components/turn-actions";
 import { AssistantMarkdown, useAssistantMarkdownStatus } from "@/components/assistant-markdown";
 import { ChatActivity } from "@/components/chat-activity";
@@ -187,6 +189,9 @@ export const ChatMessage = memo(function ChatMessage({
   const stored = message.proposals ?? [];
   const proposals: StoredProposal[] = [...stored, ...steps.filter((step): step is StoredProposal => (step.kind === "proposal" || step.kind === "create_proposal") && !stored.some((item) => item.id === step.id))];
   const userQuote = message.role === "USER" ? splitQuotedMessage(message.content) : { quote: null, body: message.content };
+  const citations = useMemo(() => message.role === "ASSISTANT" && !message.failed
+    ? splitAnswerSources(message.content) : null, [message.role, message.failed, message.content]);
+  const sources = citations && <AnswerSources sources={citations.sources} />;
   const shouldShowActivity = message.role === "ASSISTANT" && (shouldShowThinking || activity.length > 0);
   // 本文のある完了した回答にだけ操作の行を出す（生成中・画像だけ・送信の失敗表示には出さない）。
   const shouldShowAnswerActions =
@@ -205,7 +210,7 @@ export const ChatMessage = memo(function ChatMessage({
     !message.failed &&
     !message.isGeneratingImage &&
     message.content.trim().length > 0;
-  // 操作行が出ない AI の出力（画像だけの回答、sessionId の無いノートの AI アシスタント）にも「報告」だけは出す（Google Play の AI 生成コンテンツのポリシー）。
+  // 操作行が出ない AI の出力（画像だけの回答、sessionId の無いノートの AI アシスタント）にも「報告」を出す（Google Play の AI 生成コンテンツのポリシー）。
   const shouldShowReportOnly =
     message.role === "ASSISTANT" &&
     !(shouldShowAnswerActions && sessionId) &&
@@ -328,7 +333,7 @@ export const ChatMessage = memo(function ChatMessage({
             {message.content && !awaitingMarkdown && (
               // 本文の揃った回答は、本文の一部を選ぶと「NoteFable に聞く」で引用できる（quote-selection.tsx）。提案カードは対象外。
               <div data-quotable={shouldShowAnswerActions ? "" : undefined}>
-                <AssistantMarkdown content={message.usageLimit || message.storageLimit ? t(message.content) : localizeFailureText(message.content, t, failure)} />
+                <AssistantMarkdown content={message.usageLimit || message.storageLimit ? t(message.content) : localizeFailureText(citations?.body ?? message.content, t, failure)} />
               </div>
             )}
             {proposals.map((proposal) => <PageProposal key={proposal.id} proposal={proposal} />)}
@@ -439,7 +444,7 @@ export const ChatMessage = memo(function ChatMessage({
         )}
         {shouldShowAnswerActions && sessionId && (
           <AnswerActions messageId={message.id} content={message.content} sessionId={sessionId} conversationTitle={conversationTitle}
-            versions={message.versions} actions={actions} />
+            versions={message.versions} actions={actions} sources={sources} />
         )}
         {shouldReserveAnswerActions && (
           <div className="answer-actions answer-actions-placeholder" aria-hidden="true" />
@@ -448,7 +453,7 @@ export const ChatMessage = memo(function ChatMessage({
         {message.role === "ASSISTANT" && !shouldShowAnswerActions && !isGenerating && !awaitingMarkdown && message.versions && actions && (
           <div className="answer-actions"><VersionNav versions={message.versions} onShow={actions.showVersion} /></div>
         )}
-        {shouldShowReportOnly && <ReportAnswerButton messageId={message.id} />}
+        {shouldShowReportOnly && <ReportAnswerButton messageId={message.id} sources={sources} />}
         {assistantFiles.length > 0 && (
           // アシスタント側の通常添付は統一ファイルカードとして表示する。
           <div className="mt-3 flex flex-wrap gap-2">

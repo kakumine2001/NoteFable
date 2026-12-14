@@ -209,6 +209,7 @@
 "ai_gen_options" = "옵션";
 
 /* strings_answers.xml */
+"chat_sources" = "출처";
 "activity_thinking" = "생각 중";
 "activity_using_project" = "“%1$s” 프로젝트 사용 중";
 "activity_searching_web" = "웹 검색 중";

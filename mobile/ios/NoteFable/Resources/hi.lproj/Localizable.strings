@@ -209,6 +209,7 @@
 "ai_gen_options" = "विकल्प";
 
 /* strings_answers.xml */
+"chat_sources" = "स्रोत";
 "activity_thinking" = "सोच रहा है";
 "activity_using_project" = "प्रोजेक्ट “%1$s” का उपयोग हो रहा है";
 "activity_searching_web" = "वेब पर खोज जारी है";

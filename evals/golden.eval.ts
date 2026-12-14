@@ -118,6 +118,18 @@ vi.mock("@/lib/note-embeddings", () => ({
   semanticSearchNotes: async () => ({ hits: [], hasMoreBackfill: false }),
 }));
 
+vi.mock("@/lib/public-webpage", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/public-webpage")>();
+  return {
+    ...actual,
+    readPublicPage: (url: string, stop: AbortSignal) => {
+      if (hoisted.state.mode === "live") return actual.readPublicPage(url, stop);
+      if (url !== "https://www.iana.org/help/example-domains") throw new Error("Unexpected scripted link");
+      return { text: "Example Domains. See RFC 2606 and RFC 6761." };
+    },
+  };
+});
+
 import { POST } from "@/app/api/chat/route";
 
 const viteMode = (import.meta as ImportMeta & { env?: { MODE?: string } }).env?.MODE;

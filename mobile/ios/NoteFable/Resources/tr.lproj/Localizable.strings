@@ -209,6 +209,7 @@
 "ai_gen_options" = "Seçenekler";
 
 /* strings_answers.xml */
+"chat_sources" = "Kaynaklar";
 "activity_thinking" = "Düşünüyor";
 "activity_using_project" = "“%1$s” projesi kullanılıyor";
 "activity_searching_web" = "Web'de aranıyor";

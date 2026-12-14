@@ -10,6 +10,7 @@ export const ru: Record<string, string> = {
   "1 reference page": "1 справочная страница",
   "1 result.": "1 результат.",
   "1 search": "1 поиск",
+  "Sources": "Источники",
   "1 source": "1 источник",
   "3.2 {term} SCATTERING AND THE COLOUR OF…": "3.2 РАССЕЯНИЕ {term} И ЦВЕТ…",
   "6-digit code": "6-значный код",

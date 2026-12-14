@@ -1357,6 +1357,7 @@ export const zhHant: Record<string, string> = {
   "Something went wrong. Please try again.": "出錯了，請重試。",
   "Something went wrong. Try again.": "出了點問題，請重試。",
   "Source whiteboard unavailable": "來源白板不可用",
+  "Sources": "來源",
   "Speaker notes": "演講備註",
   "Speech bubble": "對話氣泡",
   "Split into two slides": "拆成兩頁",

@@ -10,6 +10,7 @@ export const vi: Record<string, string> = {
   "1 reference page": "1 trang tham khảo",
   "1 result.": "1 kết quả.",
   "1 search": "1 lần tìm kiếm",
+  "Sources": "Nguồn",
   "1 source": "1 nguồn",
   "3.2 {term} SCATTERING AND THE COLOUR OF…": "3.2 TÁN XẠ {term} VÀ MÀU SẮC CỦA…",
   "6-digit code": "Mã 6 chữ số",
