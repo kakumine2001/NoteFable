@@ -47,7 +47,7 @@ describe("ThreadLanding", () => {
       expect(html, `${locale}: slides station title`).toContain(escapeHtmlText(t("Turn notes into slides ready to present.")));
       expect(html, `${locale}: find station title`).toContain(escapeHtmlText(t("Find it again, however you typed it.")));
       expect(html, `${locale}: share fact title`).toContain(escapeHtmlText(t("Share any page with a link")));
-      expect(html, `${locale}: finale`).toContain(escapeHtmlText(t("What is the question you keep coming back to?")));
+      expect(html, `${locale}: no finale`).not.toContain("tl-finale");
       expect(html, `${locale}: footer`).toContain(escapeHtmlText(t("Privacy")));
     }
   });
