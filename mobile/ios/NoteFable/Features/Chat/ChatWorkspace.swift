@@ -100,7 +100,7 @@ struct ChatWorkspace: View {
                     )
                 }
                 // 输入卡片自己带一个 GlassEffectContainer（ChatComposer），这里不再套第二层。
-                // 栏下面只有主屏幕指示条时（iPad、查找时的 iPhone），卡片下面那条缝铺页面底色（`bottomFade`）。
+                // 从输入卡片 / 查找栏下沿到窗口底边都铺页面底色，标签栏收起时两个按钮之间也不露出正文。
                 .nfFloatingHeader(
                     edge: .bottom,
                     divider: !showOverview,

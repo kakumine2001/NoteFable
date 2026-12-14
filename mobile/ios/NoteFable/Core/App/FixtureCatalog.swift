@@ -33,7 +33,7 @@ struct FixtureCatalog: Sendable {
         static let ramenSession = "fx-session-ramen"
         static let meetingSession = "fx-session-meeting"
         static let liveSession = "fx-session-live"
-        /// 只给截图场景 chat-regenerate：最后一条回答很长。不在聊天列表里，别的截图不受影响。
+        /// 截图场景 chat-regenerate / chat-scrolled：最后一条回答很长。不在聊天列表里，别的截图不受影响。
         static let longSession = "fx-session-long"
         /// 只给截图与 UI 测试场景 chat-image / chat-image-viewer：单轮生成图片对话。不在聊天列表里。
         static let imageSession = "fx-session-image"
