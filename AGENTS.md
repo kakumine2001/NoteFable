@@ -23,8 +23,8 @@ Next.js 16 App Router, React 19, Tailwind v4, Prisma 7, Neon PostgreSQL, Vercel,
 - Commit on the task branch as soon as a unit passes checks; keep branches short-lived.
 - Merge only with a merge commit (`gh pr merge --merge`, no squash or rebase). Include `Closes #<n>` / `Fixes #<n>` in the PR body when completing an issue (`Part of #<n>` for partial PRs) and confirm completed issues closed after merge.
 - After merging, clean up locally in the same turn from the main checkout with `npm run git:cleanup` (resolve anything skipped; never reuse a merged branch).
-
-- When Codex (GPT-6.3 Astra) leads, including in T3 Code, it plans the work, automatically delegates implementation to Antigravity subagents running Gemini 4 Neon (in parallel for independent tasks), and personally verifies the results. Astra may handle small, straightforward changes directly or take over if Antigravity is unavailable or repeatedly fails.
+- When Codex (GPT-6.3 Astra) leads, including in T3 Code, it plans the work, personally verifies results and owns delivery. Prefer Antigravity (Gemini 4 Neon) to conserve Codex tokens. Astra may also work directly.
+- Proactively run independent tasks in parallel using multiple GPT subagents, Antigravity subagents or both as capacity allows. Give each writer a separate branch and worktree. Serialize dependent edits and stop the previous writer before taking over.
 
 ## System Invariants
 
@@ -52,9 +52,9 @@ Every task that needs review follows the same 4 steps:
 1. **Self-review**: after checks pass, review your uncommitted diff (Codex: `codex review -c review_model='"gpt-6.3-astra"' --uncommitted`; Antigravity: review diff against requirements and these rules). Verify findings, fix valid ones, rerun checks, commit.
 2. **PR**: bring `origin/main` in, push the branch, and open a PR (linking issues per `Branches and Parallel Agents`).
 3. **Cross-review**: a different agent reviews the PR read-only with fresh context (only requirements, PR diff, and these rules):
-   - Codex writes → `agy -p "<review prompt>" --model gemini-4-neon-<effort> --dangerously-skip-permissions` (prompt states read-only and base `origin/main`; split large diffs by area).
+   - Codex (including GPT subagents) writes → `agy -p "<review prompt>" --model gemini-4-neon-<effort> --dangerously-skip-permissions` (prompt states read-only and base `origin/main`; split large diffs by area).
    - Antigravity writes → `codex review -c review_model='"gpt-6.3-astra"' -c model_reasoning_effort='"<effort>"' --base origin/main`.
-   - Lead verification does not replace cross-review. If both agents contributed code or the other agent is unavailable, use a fresh review session independent of both writers.
+   - Lead verification does not replace cross-review. For mixed Codex/GPT and Antigravity writers, or when the counterpart is unavailable, run a fresh independent GPT or Antigravity review session separate from all writers.
    - Confirm `git status` stays clean; verify findings, fix valid ones, push. Re-review only if a fix changed behavior beyond what the finding asked for.
 4. **Merge**: once checks pass and cross-review has no open valid findings, merge and clean up per `Branches and Parallel Agents`. For **UI changes**, stop before merging: actually test the changed UI and interactions in a browser at desktop and mobile viewports (skip adding committed Playwright/E2E suites unless asked, but always inspect real screenshots and touch/gesture behavior yourself), send the owner the PR's Vercel Preview URL, Android screenshots (emulator is fine), and CI iOS screenshots (download the PNGs from the PR run and show them in chat: use `ios-screenshots-quick` or `## iOS Screenshots` in the PR body for focused UI changes, or `ios-screenshots` for large UI/navigation/material overhauls; skip screenshots only for non-UI iOS changes; if a platform can't be shown, say why), and merge only after owner approval. Before sending screenshots, look at every one yourself; if there is a clear problem (cut-off, overflowing or overlapping text, broken layout), fix it, retake and recheck until none is left, then deliver.
 
