@@ -103,7 +103,8 @@ a.tl-brand { min-height: 44px; }
 .tl-hero:is(:lang(zh), :lang(ja), :lang(ko)) h1 { line-height: 1.2; }
 .tl-hero:is(:lang(ar), :lang(hi), :lang(th)) h1 { line-height: 1.32; letter-spacing: normal; }
 .tl-mark {
-  background: linear-gradient(var(--tl-marker), var(--tl-marker)) no-repeat 0 91% / 100% 0.2em;
+  --tl-mark-height: 0.2em;
+  background: linear-gradient(var(--tl-marker), var(--tl-marker)) no-repeat 0 91% / 100% var(--tl-mark-height);
   animation: tl-swipe 650ms 320ms cubic-bezier(0.6, 0, 0.2, 1) backwards;
 }
 [dir="rtl"] .tl-mark { background-position-x: 100%; }
@@ -297,7 +298,7 @@ a.tl-brand { min-height: 44px; }
 
 @keyframes tl-rise-s { from { opacity: 0; transform: translateY(8px); } }
 @keyframes tl-fade { from { opacity: 0; } }
-@keyframes tl-swipe { from { background-size: 0 0.36em; } }
+@keyframes tl-swipe { from { background-size: 0 var(--tl-mark-height, 100%); } }
 @keyframes tl-blink { from { opacity: 1; } to { opacity: 0; } }
 @keyframes tl-pulse { 50% { box-shadow: 0 0 0 7px rgba(35, 131, 226, 0.12), 0 0 26px 10px rgba(35, 131, 226, 0.35); } }
 @keyframes tl-pop { from { opacity: 0; transform: scale(0.6); } }
