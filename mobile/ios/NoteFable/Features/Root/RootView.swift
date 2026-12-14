@@ -241,16 +241,19 @@ private struct OnboardingPresenter: ViewModifier {
     @State private var requestedPages = false
 
     private enum Check: Equatable {
-        case wait, loadPages, evaluate
+        case wait, markExisting, loadPages, evaluate
     }
 
     private var check: Check {
         guard !checked, !app.onboarding.hasSeen, !app.onboarding.isPresented, scenePhase == .active else { return .wait }
         let chat = app.chat.state
         let notes = app.notes.state
-        guard !chat.sessionsLoading, !chat.sessionsFailed, !notes.loading else { return .wait }
-        if !notes.loaded && chat.sessions.isEmpty && !requestedPages { return .loadPages }
-        return notes.loaded && notes.error == nil ? .evaluate : .wait
+        if (chat.sessionsConfirmed && !chat.sessions.isEmpty) || (notes.pagesConfirmed && !notes.pages.isEmpty) {
+            return .markExisting
+        }
+        guard !chat.sessionsLoading, !chat.sessionsFailed, chat.sessionsConfirmed, !notes.loading else { return .wait }
+        if !notes.pagesConfirmed && chat.sessions.isEmpty && !requestedPages { return .loadPages }
+        return notes.loaded && notes.pagesConfirmed && notes.error == nil ? .evaluate : .wait
     }
 
     func body(content: Content) -> some View {
@@ -263,9 +266,19 @@ private struct OnboardingPresenter: ViewModifier {
             }
             .task(id: check) {
                 guard check != .wait else { return }
+                if check == .markExisting {
+                    app.onboarding.markSeen()
+                    checked = true
+                    return
+                }
                 // 磁盘缓存也会提前结束 sessionsLoading，等当前这次列表请求落定。
                 await app.chat.awaitSessionsRequest()
                 guard !Task.isCancelled else { return }
+                if app.chat.state.sessionsConfirmed && !app.chat.state.sessions.isEmpty {
+                    app.onboarding.markSeen()
+                    checked = true
+                    return
+                }
                 if check == .loadPages {
                     requestedPages = true
                     app.notes.refresh()
@@ -291,8 +304,8 @@ private struct OnboardingPresenter: ViewModifier {
             || router.createPageSessionId != nil || router.diagramSource != nil || notes.trash != nil
             || !(overlays?.ids.isEmpty ?? true)
         checked = app.onboarding.evaluateAutoShow(
-            sessionsLoaded: !chat.sessionsLoading, sessionsError: chat.sessionsFailed, sessionCount: chat.sessions.count,
-            notesLoaded: notes.loaded, notesError: notes.error != nil, pageCount: notes.pages.count,
+            sessionsLoaded: !chat.sessionsLoading && chat.sessionsConfirmed, sessionsError: chat.sessionsFailed, sessionCount: chat.sessions.count,
+            notesLoaded: notes.loaded && notes.pagesConfirmed, notesError: notes.error != nil, pageCount: notes.pages.count,
             hasActiveSession: chat.activeSessionId != nil || chat.sending || !chat.messages.isEmpty,
             hasOpenNote: notes.open != nil || notes.busy, hasDraft: hasDraft,
             hasOpenOverlay: hasOverlay, hasPendingShare: pendingShare

@@ -311,6 +311,7 @@ final class NotesViewModel {
                     $0.pages = list.pages
                     $0.loading = false
                     $0.loaded = true
+                    $0.pagesConfirmed = true
                     $0.error = nil
                 }
             case .failure(let error):

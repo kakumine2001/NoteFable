@@ -91,7 +91,7 @@ final class OnboardingStore {
         isPresented = false
     }
 
-    private func markSeen() {
+    func markSeen() {
         guard !hasSeen else { return }
         defaults.set(true, forKey: OnboardingDefaults.defaultsKey)
         hasSeen = true

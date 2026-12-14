@@ -472,6 +472,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     val onboardingPrefs = remember(app) { OnboardingPrefs.forDevice(app) }
     var onboardingOpen by rememberSaveable { mutableStateOf(false) }
     var onboardingAutoDone by rememberSaveable { mutableStateOf(false) }
+    var onboardingRequestedPages by rememberSaveable { mutableStateOf(false) }
     var externalRequest by rememberSaveable { mutableStateOf(false) }
     // A launch from a share or link belongs to that action, even after its draft is cleared.
     fun handleExternalRequest() {
@@ -553,28 +554,45 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         )
     }
 
-    // The foreground warm-up above already calls preloadList(), including on a cold start.
-    // Reuse that result without restarting its request or retrying a failed load here.
+    // Wait for server confirmation before treating cached empty lists as a brand-new user.
+    // A stale empty disk cache can mark notes.loaded=true without pagesConfirmed; refresh once in that case.
+    val needsOnboardingPagesRefresh = !onboardingAutoDone && !onboardingRequestedPages && appStarted &&
+        !onboardingPrefs.seen && state.sessionsConfirmed && state.sessions.isEmpty() &&
+        !notes.pagesConfirmed && !notes.loading && notes.error == null
+    LaunchedEffect(needsOnboardingPagesRefresh) {
+        if (needsOnboardingPagesRefresh) {
+            onboardingRequestedPages = true
+            notesViewModel.refresh()
+        }
+    }
     if (!onboardingAutoDone && appStarted && LocalWindowInfo.current.isWindowFocused) {
-        val action = resolveOnboardingAutoAction(
-            alreadySeen = onboardingPrefs.seen,
-            sessionsLoaded = !state.sessionsLoading,
-            sessionsError = state.sessionsFailed,
-            sessionCount = state.sessions.size,
-            notesLoaded = notes.loaded,
-            notesError = notes.error != null,
-            pageCount = notes.pages.size,
-            hasActiveSession = state.activeSessionId != null || state.messages.isNotEmpty() || state.sending,
-            hasOpenNote = notes.open != null || notes.workspace != Workspace.Chat,
-            hasDraft = viewModel.draft.isNotEmpty() || state.files.isNotEmpty() || state.attachedPages.isNotEmpty() ||
-                state.quote != null || state.rejectedEdit != null || state.imageMode || state.draftProjectId != null,
-            hasOpenOverlay = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open || side.surface != null ||
-                searchOpen || signInOpen || account.signingIn || account.signingOut || dialog != null ||
-                state.guestLimit != null || state.upgradeLimit != null || state.storageLimit != null ||
-                notes.trash != null || notes.importTarget || notes.slidesWizard != null || notes.aiGenerate != null ||
-                notes.pptxImport != null || createPageSessionId != null || diagramKey != null || previewProposal != null,
-            hasPendingShare = externalRequest || deferredShares.isNotEmpty() || state.importing > 0 || state.upload != null,
-        )
+        val confirmedExisting = !onboardingPrefs.seen && (
+            (state.sessionsConfirmed && state.sessions.isNotEmpty()) ||
+                (notes.pagesConfirmed && notes.pages.isNotEmpty())
+            )
+        val action = if (confirmedExisting) {
+            OnboardingAutoAction.MarkSeen
+        } else {
+            resolveOnboardingAutoAction(
+                alreadySeen = onboardingPrefs.seen,
+                sessionsLoaded = !state.sessionsLoading && state.sessionsConfirmed,
+                sessionsError = state.sessionsFailed,
+                sessionCount = state.sessions.size,
+                notesLoaded = notes.loaded && notes.pagesConfirmed,
+                notesError = notes.error != null,
+                pageCount = notes.pages.size,
+                hasActiveSession = state.activeSessionId != null || state.messages.isNotEmpty() || state.sending,
+                hasOpenNote = notes.open != null || notes.workspace != Workspace.Chat,
+                hasDraft = viewModel.draft.isNotEmpty() || state.files.isNotEmpty() || state.attachedPages.isNotEmpty() ||
+                    state.quote != null || state.rejectedEdit != null || state.imageMode || state.draftProjectId != null,
+                hasOpenOverlay = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open || side.surface != null ||
+                    searchOpen || signInOpen || account.signingIn || account.signingOut || dialog != null ||
+                    state.guestLimit != null || state.upgradeLimit != null || state.storageLimit != null ||
+                    notes.trash != null || notes.importTarget || notes.slidesWizard != null || notes.aiGenerate != null ||
+                    notes.pptxImport != null || createPageSessionId != null || diagramKey != null || previewProposal != null,
+                hasPendingShare = externalRequest || deferredShares.isNotEmpty() || state.importing > 0 || state.upload != null,
+            )
+        }
         LaunchedEffect(action) {
             when (action) {
                 OnboardingAutoAction.Wait -> return@LaunchedEffect

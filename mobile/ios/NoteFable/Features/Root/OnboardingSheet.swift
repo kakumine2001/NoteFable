@@ -217,8 +217,8 @@ struct OnboardingSheet: View {
         let layout = stacked ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
         return layout {
             workspaceCard(.note, label: L("notes"), color: Sm.kindNote, stacked: stacked)
-            workspaceCard(.whiteboard, label: L("ws_section_whiteboards"), color: Sm.kindSlidesText, stacked: stacked)
-            workspaceCard(.slides, label: L("page_kind_slides"), color: Sm.kindWhiteboard, stacked: stacked)
+            workspaceCard(.whiteboard, label: L("ws_section_whiteboards"), color: Sm.kindWhiteboard, stacked: stacked)
+            workspaceCard(.slides, label: L("page_kind_slides"), color: Sm.kindSlidesText, stacked: stacked)
         }
     }
 

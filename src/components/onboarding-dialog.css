@@ -65,10 +65,12 @@ dialog.onboarding-dialog .guide-pages span {
 }
 dialog.onboarding-dialog .guide-pages span:first-child { rotate: -4deg; }
 dialog.onboarding-dialog .guide-pages span:last-child { rotate: 4deg; }
+[dir="rtl"] dialog.onboarding-dialog .guide-pages span:first-child { rotate: 4deg; }
+[dir="rtl"] dialog.onboarding-dialog .guide-pages span:last-child { rotate: -4deg; }
 dialog.onboarding-dialog .guide-pages span:nth-child(2) { translate: 0 -0.375rem; }
 dialog.onboarding-dialog .guide-pages svg { color: var(--kind-note); }
-dialog.onboarding-dialog .guide-pages span:nth-child(2) svg { color: var(--kind-slides); }
-dialog.onboarding-dialog .guide-pages span:last-child svg { color: var(--kind-whiteboard); }
+dialog.onboarding-dialog .guide-pages span:nth-child(2) svg { color: var(--kind-whiteboard); }
+dialog.onboarding-dialog .guide-pages span:last-child svg { color: var(--kind-slides); }
 dialog.onboarding-dialog :is(.guide-save, .guide-pills span) {
   display: flex; align-items: center; justify-content: center; gap: 0.375rem; border-radius: 99rem;
   padding: 0.375rem 0.75rem; font-size: 0.8125rem; line-height: 1.35; font-weight: 550;
