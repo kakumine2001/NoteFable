@@ -30,6 +30,7 @@ struct ChatStreamDone: Equatable, Sendable {
     var active = true
     var versions = true
     var attachments = true
+    var generatedImage: GeneratedImageDto? = nil
     var proposals = 1
     var thinkingMs: Int? = nil
     /// 服务端保存的模型（发来的模型不能用、换成默认时，显示也跟着换）。
@@ -40,7 +41,7 @@ struct ChatStreamDone: Equatable, Sendable {
     var icon: String? = nil
 
     /// 不用服务端才有的东西（附件 ID 与图片地址、「‹ 2/3 ›」、已保存的提案卡片）就能对上本机显示。
-    var reconcilesLocally: Bool { active && !versions && !attachments && proposals == 0 }
+    var reconcilesLocally: Bool { active && !versions && !attachments && generatedImage == nil && proposals == 0 }
 }
 
 extension ChatStreamDone {
@@ -64,6 +65,13 @@ extension ChatStreamDone {
         updatedAt = text("updatedAt")
         title = text("title")
         icon = text("icon")
+        // Only accept the authenticated attachment endpoint for this exact ID.
+        if active, let image = value["generatedImage"], let id = image["id"]?.stringValue,
+           !id.isEmpty, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }),
+           image["mimeType"]?.stringValue == "image/png",
+           let path = image["dataUrl"]?.stringValue, path == "/api/attachments/\(id)/image" {
+            generatedImage = GeneratedImageDto(id: id, dataUrl: path, modelLabel: image["modelLabel"]?.stringValue)
+        }
     }
 }
 

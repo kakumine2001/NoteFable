@@ -351,13 +351,9 @@ struct AnswerReportOnlyAction: View {
     @State private var reporting = false
 
     var body: some View {
-        if !messageId.hasPrefix(ChatViewModel.LOCAL_ID_PREFIX) {
-            NFIconButton(Lucide.flag, label: L("report_answer"), size: 36, iconSize: 16, strokeWidth: 1.9) {
-                reporting = true
-            }
-            .padding(.top, 6.4)
-            .padding(.leading, -10.4)
-            .reportDialog(.answer(messageId: messageId), isPresented: $reporting)
+        NFIconButton(Lucide.flag, label: L("report_answer"), size: 36, iconSize: 16, strokeWidth: 1.9) {
+            reporting = true
         }
+        .reportDialog(.answer(messageId: messageId), isPresented: $reporting)
     }
 }

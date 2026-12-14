@@ -1437,7 +1437,7 @@ final class ChatViewModel {
         // 退回开始前的画面，在输入栏上方说明原因（网页 rerunTurn 的同一分支）。
         if let before = turn.before, let failed {
             let assistant = cache[run.key]?.first { $0.id == assistantId }
-            if assistant.map({ $0.content.isEmpty && $0.activity.isEmpty }) != false {
+            if assistant.map({ $0.content.isEmpty && $0.images.isEmpty && $0.activity.isEmpty }) != false {
                 setCached(run.key, before)
                 let kind = apiError?.kind == "image" ? "image" : "chat"
                 let usageLimited = apiError?.isUsageLimit == true
@@ -1900,12 +1900,22 @@ final class ChatViewModel {
         buffer.flushTask?.cancel()
         buffer.flushTask = nil
         flush(buffer, run, assistantId, startedAt: startedAt)
+        // Pure image replies have no text. Install the saved image before empty
+        // bubbles are removed, even if the subsequent history refresh fails.
+        if let done, done.active, done.sessionId == sessionId, var image = done.generatedImage {
+            image.dataUrl = backend.absoluteUrl(image.dataUrl)
+            updateAssistant(run, assistantId) {
+                $0.images = [image]
+                $0.imageTurn = true
+                $0.thinkingMs = done.thinkingMs ?? $0.thinkingMs
+            }
+        }
         finishAssistant(run, turn, failure)
 
         let shown = cache[run.key]
         // 停止时本机还留着这条回答（有正文或提案）：服务端也会把它存下来。
         let hasAnswer = stopped && shown?.contains { message in
-            message.id == assistantId && (!ApiText.isBlank(message.content) || !message.proposals.isEmpty || message.activity.contains { step in
+            message.id == assistantId && (!ApiText.isBlank(message.content) || !message.images.isEmpty || !message.proposals.isEmpty || message.activity.contains { step in
                 if case .proposal = step { return true }
                 return false
             })
