@@ -143,15 +143,21 @@ if (skipped.length) {
 
 // Only the trusted main checkout runs the project-wide Preview sweep. A fork
 // or an unrelated checkout must never clean the upstream Vercel project.
-const upstream = /^(?:https:\/\/github\.com\/|git@github\.com:)kakumine2001\/NoteFable(?:\.git)?$/i;
-if (samePath(here, mainDir) && mainCheckout.branch === "refs/heads/main" &&
-    upstream.test(git(["remote", "get-url", "origin"])) &&
-    !isDirty(mainDir) && (dryRun ? isAncestor("HEAD") : git(["rev-parse", "HEAD"]) === git(["rev-parse", MAIN]))) {
-  try {
-    const { cleanupPreviews } = await import("./cleanup-previews.mjs");
-    cleanupPreviews(dryRun);
-  } catch (error) {
-    console.error(`Preview cleanup incomplete: ${error.message}`);
-    process.exitCode = 1;
+const upstream = /^(?:https:\/\/(?:[^/@]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)kakumine2001\/NoteFable(?:\.git)?$/i;
+if (samePath(here, mainDir)) {
+  if (!upstream.test(git(["remote", "get-url", "origin"]))) {
+    console.log("Preview cleanup skipped: not the NoteFable origin");
+  } else if (mainCheckout.branch !== "refs/heads/main" || isDirty(mainDir)) {
+    console.log("Preview cleanup skipped: need a clean main checkout");
+  } else if (dryRun ? !isAncestor("HEAD") : git(["rev-parse", "HEAD"]) !== git(["rev-parse", MAIN])) {
+    console.log("Preview cleanup skipped: main is out of sync with origin/main");
+  } else {
+    try {
+      const { cleanupPreviews } = await import("./cleanup-previews.mjs");
+      cleanupPreviews(dryRun);
+    } catch (error) {
+      console.error(`Preview cleanup incomplete: ${error.message}`);
+      process.exitCode = 1;
+    }
   }
 }

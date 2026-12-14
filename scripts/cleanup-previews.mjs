@@ -9,13 +9,16 @@ const hour = 60 * 60 * 1000;
 
 function request(command, args) {
   try {
-    // On Windows the npm CLI entry point is vercel.cmd. Only fixed arguments,
-    // validated deployment IDs and numeric cursors ever reach the shell.
+    const options = { encoding: "utf8", timeout: 30000, maxBuffer: 32 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"] };
+    // Windows npm installs vercel.cmd. Quote the entire URL so query separators
+    // remain literal and reject expansions or escapes before invoking cmd.
     const windows = process.platform === "win32" && command === "vercel";
-    const output = execFileSync(command, windows ? args.map(arg => `"${arg}"`) : args, {
-      shell: windows, encoding: "utf8", timeout: 30000, maxBuffer: 32 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    if (windows && args.some(arg => /[^a-zA-Z0-9_/?=&-]/.test(arg))) throw new Error("unsafe argument");
+    const output = windows
+      ? execFileSync("cmd.exe", ["/d", "/s", "/c", `"vercel "${args.join('" "')}""`],
+          { ...options, windowsVerbatimArguments: true })
+      : execFileSync(command, args, options);
     return JSON.parse(output);
   } catch {
     // Do not print response bodies, environment data or CLI diagnostics.
@@ -53,7 +56,7 @@ function isPreview(d) {
 function inUse(d, pulls) {
   const { ref, sha, prId } = d.gitSource;
   return pulls.some(p => p.head.ref === ref || p.base.ref === ref || p.head.sha === sha ||
-    String(p.number) === d.meta.githubPrId || p.number === prId);
+    String(p.number) === String(d.meta.githubPrId) || String(p.number) === String(prId));
 }
 
 function listPreviews() {
@@ -75,7 +78,7 @@ export function cleanupPreviews(dryRun = true) {
   const candidates = listPreviews().filter(d => isPreview(d) && d.isRollbackCandidate === false &&
     /^dpl_[a-zA-Z0-9]+$/.test(d.id) && Number.isSafeInteger(d.createdAt) &&
     // Git pushes can deploy before their PR exists.
-    (d.meta.githubPrId || d.gitSource.prId || Date.now() - d.createdAt >= hour));
+    ([d.meta.githubPrId, d.gitSource.prId].some(id => /^[1-9]\d*$/.test(id)) || Date.now() - d.createdAt >= hour));
   if (!candidates.length) return;
   const pulls = openPulls();
   for (const d of candidates) {
