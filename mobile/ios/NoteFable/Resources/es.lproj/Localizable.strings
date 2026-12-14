@@ -660,9 +660,8 @@
 "sb_no_linked_pages" = "Aún no hay páginas vinculadas.";
 "sb_projects_subtitle" = "Agrupa chats, instrucciones permanentes, archivos y páginas del Espacio en proyectos dedicados.";
 "sb_search_projects" = "Buscar proyectos…";
-"sb_chats_and_knowledge" = "%1$d chats · %2$d recursos";
+"sb_chats_and_knowledge" = "Chats %1$d · Conocimiento %2$d";
 "sb_no_matching_projects" = "No hay proyectos coincidentes.";
-"sb_projects_empty" = "Crea un proyecto para organizar chats, instrucciones y archivos.";
 "sb_ask_in_project" = "Preguntar en «%1$s»…";
 "sb_upload_file" = "Subir archivo";
 "sb_uploading" = "Subiendo…";

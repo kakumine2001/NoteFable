@@ -794,7 +794,8 @@ struct ProjectsOverviewView: View {
     @State private var creating = false
 
     var body: some View {
-        let projects = app.sidebar.state.projects
+        let side = app.sidebar.state
+        let projects = side.projects
         let sessions = app.chat.state.sessions
         let counts = Dictionary(grouping: sessions.compactMap(\.projectId), by: { $0 }).mapValues(\.count)
         let sorted = orderedProjects(projects)
@@ -802,6 +803,9 @@ struct ProjectsOverviewView: View {
         let filtered = trimmedQuery.isEmpty ? sorted : sorted.filter {
             $0.name.lowercased().contains(trimmedQuery) || ($0.description ?? "").lowercased().contains(trimmedQuery)
         }
+        // 没有项目时不出搜索框（新建只留标题旁一个）；搜索框里还有字时留着，免得藏住旧的检索词。
+        // 还没读到列表（读取中、失败）时也不出：空白和"没有项目"要分得开。
+        let showSearch = !projects.isEmpty || (side.projectsLoaded && !query.isEmpty)
 
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 14) {
@@ -821,29 +825,39 @@ struct ProjectsOverviewView: View {
                     }
                 }
 
-                HStack(spacing: 8) {
-                    LucideIcon(Lucide.search, size: 15, color: Sm.muted)
-                    TextField(L("sb_search_projects"), text: $query)
-                        .font(.nf(14.5))
-                        .textInputAutocapitalization(.never)
+                // 读失败：已有列表照常显示，上面一条错误和重试（点了就消失，只重新请求一次）。
+                if side.projectsFailed {
+                    NotesErrorBar(L("sb_err_load_projects"), onRetry: { app.sidebar.refreshProjectsIfNeeded() })
+                } else if !side.projectsLoaded && projects.isEmpty {
+                    Text(L("sb_loading"))
+                        .font(.nf(14))
+                        .foregroundStyle(Sm.muted)
                 }
-                .padding(.horizontal, 12)
-                .frame(height: 44)
-                .background(Sm.sidebar, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Sm.border, lineWidth: 1))
+
+                if showSearch {
+                    HStack(spacing: 8) {
+                        LucideIcon(Lucide.search, size: 15, color: Sm.muted)
+                        TextField(L("sb_search_projects"), text: $query)
+                            .font(.nf(14.5))
+                            .textInputAutocapitalization(.never)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 44)
+                    .background(Sm.sidebar, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Sm.border, lineWidth: 1))
+                }
 
                 if filtered.isEmpty {
-                    VStack(spacing: 10) {
-                        Text(L(projects.isEmpty ? "sb_projects_empty" : "sb_no_matching_projects"))
-                            .font(.nf(14))
-                            .foregroundStyle(Sm.muted)
-                            .multilineTextAlignment(.center)
-                        if projects.isEmpty {
-                            NotionButton(L("new_project"), kind: .primary) { creating = true }
+                    if showSearch {
+                        VStack(spacing: 10) {
+                            Text(L("sb_no_matching_projects"))
+                                .font(.nf(14))
+                                .foregroundStyle(Sm.muted)
+                                .multilineTextAlignment(.center)
                         }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 32)
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 32)
                 } else {
                     VStack(spacing: 10) {
                         ForEach(filtered) { project in

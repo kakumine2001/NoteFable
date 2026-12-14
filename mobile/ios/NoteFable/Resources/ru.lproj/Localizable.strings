@@ -662,7 +662,6 @@
 "sb_search_projects" = "Поиск проектов…";
 "sb_chats_and_knowledge" = "Чатов: %1$d · Материалов: %2$d";
 "sb_no_matching_projects" = "Подходящих проектов нет.";
-"sb_projects_empty" = "Создайте проект, чтобы упорядочить чаты, инструкции и файлы.";
 "sb_ask_in_project" = "Спросить в «%1$s»…";
 "sb_upload_file" = "Загрузить файл";
 "sb_uploading" = "Загрузка…";

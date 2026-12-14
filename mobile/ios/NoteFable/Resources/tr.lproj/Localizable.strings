@@ -662,7 +662,6 @@
 "sb_search_projects" = "Projelerde ara…";
 "sb_chats_and_knowledge" = "%1$d sohbet · %2$d kaynak";
 "sb_no_matching_projects" = "Eşleşen proje yok.";
-"sb_projects_empty" = "Sohbetleri, talimatları ve dosyaları düzenlemek için bir proje oluşturun.";
 "sb_ask_in_project" = "“%1$s” içinde sor…";
 "sb_upload_file" = "Dosya yükle";
 "sb_uploading" = "Yükleniyor…";

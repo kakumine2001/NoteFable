@@ -70,9 +70,8 @@
     <string name="sb_no_linked_pages">Aún no hay páginas vinculadas.</string>
     <string name="sb_projects_subtitle">Agrupa chats, instrucciones permanentes, archivos y páginas del Espacio en proyectos dedicados.</string>
     <string name="sb_search_projects">Buscar proyectos…</string>
-    <string name="sb_chats_and_knowledge">%1$d chats · %2$d recursos</string>
+    <string name="sb_chats_and_knowledge">Chats %1$d · Conocimiento %2$d</string>
     <string name="sb_no_matching_projects">No hay proyectos coincidentes.</string>
-    <string name="sb_projects_empty">Crea un proyecto para organizar chats, instrucciones y archivos.</string>
     <string name="sb_ask_in_project">Preguntar en «%1$s»…</string>
     <string name="sb_upload_file">Subir archivo</string>
     <string name="sb_uploading">Subiendo…</string>

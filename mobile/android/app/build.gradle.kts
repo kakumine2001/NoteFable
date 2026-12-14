@@ -3,6 +3,8 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    // 用 JVM 单元测试（Robolectric）给 Compose 画面截图：./gradlew recordRoborazziDebug，输出在 app/build/outputs/roborazzi。
+    alias(libs.plugins.roborazzi)
 }
 
 android {
@@ -15,8 +17,8 @@ android {
         applicationId = "com.kakumine.notefable"
         minSdk = 26
         targetSdk = 36
-        versionCode = 62
-        versionName = "1.0.52"
+        versionCode = 63
+        versionName = "1.0.53"
 
         val baseUrl = (project.findProperty("notefable.baseUrl") as String).trimEnd('/')
         buildConfigField("String", "BASE_URL", "\"$baseUrl\"")
@@ -70,6 +72,8 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // Robolectric 画面测试要读应用的文案和字体。
+        unitTests.isIncludeAndroidResources = true
     }
 }
 
@@ -111,4 +115,11 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    // createComposeRule 用的空 Activity（只进 debug 的 manifest）。
+    debugImplementation(libs.compose.ui.test.manifest)
 }

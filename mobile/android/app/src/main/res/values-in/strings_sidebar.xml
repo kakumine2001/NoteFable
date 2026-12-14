@@ -72,7 +72,6 @@
     <string name="sb_search_projects">Cari proyek…</string>
     <string name="sb_chats_and_knowledge">%1$d chat · %2$d referensi</string>
     <string name="sb_no_matching_projects">Tidak ada proyek yang cocok.</string>
-    <string name="sb_projects_empty">Buat proyek untuk mengatur chat, instruksi, dan file.</string>
     <string name="sb_ask_in_project">Tanya di “%1$s”…</string>
     <string name="sb_upload_file">Unggah file</string>
     <string name="sb_uploading">Mengunggah…</string>

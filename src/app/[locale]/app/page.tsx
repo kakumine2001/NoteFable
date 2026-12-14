@@ -2705,6 +2705,9 @@ export default function Home() {
                 onOpenProject={(projectId) => openProjectHub(projectId)}
                 onQuickChatInProject={(projectId) => openProjectHub(projectId, true)}
                 onCreateProject={createChatProjectFromEditor}
+                loaded={chatProjectsLoaded || chatProjectsHydrated}
+                loadError={chatProjectError}
+                onRetry={() => void loadChatProjects()}
               />
             ) : activeHubProject ? (
               <LazyProjectHub

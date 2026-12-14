@@ -660,9 +660,8 @@
 "sb_no_linked_pages" = "لا توجد صفحات مرتبطة بعد.";
 "sb_projects_subtitle" = "اجمع المحادثات والتعليمات الدائمة والملفات وصفحات مساحة العمل في مراكز مخصصة للمشاريع.";
 "sb_search_projects" = "البحث في المشاريع…";
-"sb_chats_and_knowledge" = "%1$d محادثات · %2$d مصادر";
+"sb_chats_and_knowledge" = "المحادثات: %1$d · المعرفة: %2$d";
 "sb_no_matching_projects" = "لا توجد مشاريع مطابقة.";
-"sb_projects_empty" = "أنشئ مشروعاً لتنظيم المحادثات والتعليمات والملفات.";
 "sb_ask_in_project" = "اسأل في «%1$s»…";
 "sb_upload_file" = "رفع ملف";
 "sb_uploading" = "جارٍ الرفع…";

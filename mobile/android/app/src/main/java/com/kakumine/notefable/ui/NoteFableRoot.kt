@@ -868,7 +868,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                         ProjectsOverviewBody(
                             projects = side.projects,
                             sessions = state.sessions,
-                            sidebar = sidebarViewModel,
+                            createProject = { name, description, icon, color -> sidebarViewModel.createProject(name, description, icon, color) },
                             onOpenProject = { projectId ->
                                 viewModel.newChat()
                                 sidebarViewModel.openProjectHub(projectId)
@@ -877,6 +877,9 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                                 viewModel.newChat()
                                 sidebarViewModel.openProjectHub(projectId, focusComposer = true)
                             },
+                            loaded = side.projectsLoaded,
+                            failed = side.projectsFailed,
+                            onRetry = sidebarViewModel::refreshProjectsIfNeeded,
                         )
                     }
                 } else null,

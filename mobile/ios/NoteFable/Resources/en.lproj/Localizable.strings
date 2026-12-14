@@ -660,9 +660,8 @@
 "sb_no_linked_pages" = "No linked pages yet.";
 "sb_projects_subtitle" = "Group chats, standing instructions, files, and Workspace pages into dedicated hubs.";
 "sb_search_projects" = "Search projects…";
-"sb_chats_and_knowledge" = "%1$d chats · %2$d knowledge";
+"sb_chats_and_knowledge" = "Chats %1$d · Knowledge %2$d";
 "sb_no_matching_projects" = "No matching projects.";
-"sb_projects_empty" = "Create a project to organize chats, instructions, and files.";
 "sb_ask_in_project" = "Ask in “%1$s”…";
 "sb_upload_file" = "Upload file";
 "sb_uploading" = "Uploading…";

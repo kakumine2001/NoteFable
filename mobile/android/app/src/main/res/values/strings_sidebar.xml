@@ -70,9 +70,8 @@
     <string name="sb_no_linked_pages">No linked pages yet.</string>
     <string name="sb_projects_subtitle">Group chats, standing instructions, files, and Workspace pages into dedicated hubs.</string>
     <string name="sb_search_projects">Search projects…</string>
-    <string name="sb_chats_and_knowledge">%1$d chats · %2$d knowledge</string>
+    <string name="sb_chats_and_knowledge">Chats %1$d · Knowledge %2$d</string>
     <string name="sb_no_matching_projects">No matching projects.</string>
-    <string name="sb_projects_empty">Create a project to organize chats, instructions, and files.</string>
     <string name="sb_ask_in_project">Ask in “%1$s”…</string>
     <string name="sb_upload_file">Upload file</string>
     <string name="sb_uploading">Uploading…</string>

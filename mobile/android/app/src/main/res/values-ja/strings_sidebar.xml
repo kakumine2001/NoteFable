@@ -72,7 +72,6 @@
     <string name="sb_search_projects">プロジェクトを検索…</string>
     <string name="sb_chats_and_knowledge">チャット%1$d件 · 資料%2$d件</string>
     <string name="sb_no_matching_projects">一致するプロジェクトはありません。</string>
-    <string name="sb_projects_empty">プロジェクトを作成して、チャット・指示・ファイルを整理しましょう。</string>
     <string name="sb_ask_in_project">「%1$s」で質問…</string>
     <string name="sb_upload_file">ファイルをアップロード</string>
     <string name="sb_uploading">アップロード中…</string>
