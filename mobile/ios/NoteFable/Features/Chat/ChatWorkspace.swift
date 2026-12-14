@@ -211,7 +211,7 @@ struct ChatWorkspace: View {
             showsDragIndicator: true,
             contentInsets: EdgeInsets()
         ) {
-            AnswerSourcesSheet(citations: sourcesSheetItems)
+            AnswerSourcesSheet(citations: $sourcesSheetItems)
         }
         .attachPagesDialog(isPresented: $pagesOpen)
         .createPageDialog()
@@ -235,7 +235,6 @@ struct ChatWorkspace: View {
                 if !citations.isEmpty, ScreenshotHooks.consume(.chatSourcesSheet) {
                     sourcesSheetItems = citations
                     sourcesSheetOpen = true
-                    ScreenshotHooks.markReady(.chatSourcesSheet)
                 }
             }
         }

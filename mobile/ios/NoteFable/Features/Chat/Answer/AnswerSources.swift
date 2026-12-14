@@ -91,7 +91,8 @@ struct AnswerSourcesButton: View {
 
 /// 放在 `.nfSheet` 里的出典列表内容：固定顶栏（标题 + 计数徽标 + 关闭圆钮）+ 可滚动出典行。
 struct AnswerSourcesSheet: View {
-    let citations: [WebCitation]
+    // The sheet may be constructed before presentation. Read the selected answer's live items.
+    @Binding var citations: [WebCitation]
 
     @Environment(\.nfDismiss) private var dismiss
     @Environment(\.nfChromePath) private var chromePath
@@ -156,6 +157,11 @@ struct AnswerSourcesSheet: View {
                             isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
                         ) {
                             open(citation)
+                        }
+                        .onAppear {
+                            if index == 0, ScreenshotHooks.scene == .chatSourcesSheet {
+                                ScreenshotHooks.markReady(.chatSourcesSheet)
+                            }
                         }
                     }
                 }
