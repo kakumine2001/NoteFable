@@ -101,6 +101,7 @@ struct SettingsScreen: View {
     @State private var closeSettling = false
     /// 由跟手右滑回到入口列表时跳过下一次淡入横移动画，避免已就位的列表闪烁。
     @State private var suppressNextHomeEntrance = false
+    @State private var openGuideOnDismiss = false
     @State private var activeSwipe: SettingsSwipeKind? = nil
     @State private var leaveTask: Task<Void, Never>?
     @State private var settleTask: Task<Void, Never>?
@@ -416,6 +417,9 @@ struct SettingsScreen: View {
         }
         .onDisappear {
             resetSwipeState()
+            if openGuideOnDismiss && !router.settingsOpen && !app.aiConsent.isPromptPresented {
+                app.onboarding.openManually()
+            }
         }
         // 读屏的"返回"手势（两指搓擦）= 网页的 Esc：一次退一步。
         .accessibilityAction(.escape) { model.requestClose() }
@@ -629,6 +633,13 @@ struct SettingsScreen: View {
             }
         case .help:
             SettingsCard {
+                SettingsRowButton(L("onboarding_entry"), icon: Lucide.bookOpen) {
+                    model.closeAll()
+                    // 未保存的修改或上传中的头像会拦住关闭；只在面板真的退出后接上指南。
+                    openGuideOnDismiss = !router.settingsOpen
+                }
+                .accessibilityIdentifier("settings.quickGuide")
+                SettingsRowDivider()
                 SettingsRowButton(L("visit_website"), icon: Lucide.info, trailingIcon: Lucide.externalLink) {
                     openSite("/?intro")
                 }

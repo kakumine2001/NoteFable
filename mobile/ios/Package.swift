@@ -22,8 +22,8 @@ let package = Package(
         .testTarget(
             name: "NoteFableCoreTests",
             dependencies: ["NoteFableCore"],
-            path: "Tests/NoteFableCoreTests",
-            resources: [.copy("Fixtures")]
+            path: "Tests",
+            resources: [.copy("NoteFableCoreTests/Fixtures")]
         ),
     ]
 )

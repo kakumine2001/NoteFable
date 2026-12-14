@@ -62,6 +62,7 @@ VALID_SCENES: tuple[str, ...] = (
     "search",
     "search-scrolled",
     "settings",
+    "onboarding",
     "settings-page",
     "settings-plan",
     "workspace",
