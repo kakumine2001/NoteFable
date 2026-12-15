@@ -457,6 +457,30 @@ describe("note save-queue subscribed reader isolation", () => {
     await view.unmount();
   });
 
+  it("keeps only missing native actions in the embedded note header and none on locked notes", async () => {
+    const page = makePage("n1", "Doc");
+    const queue = new NoteSaveQueue(page, async () => page, () => {});
+    const notes = makeNotesResult(queue, page);
+    const screen = () => <NotesWorkspace notes={notes} listMode={false} embedded model="gpt-6-luna" reasoning="medium"
+      onOpen={() => {}} onCreate={() => {}} onWorkspaceChange={() => {}} />;
+    const view = mount(screen());
+    const controls = () => Array.from(view.container.querySelectorAll(".notes-header-controls button"), (el) => el.textContent);
+    try {
+      await view.render();
+      expect(controls()).toEqual(["Add icon", "Add cover"]);
+      vi.stubGlobal("NoteFableNative", { postMessage: vi.fn(), canEditPageMeta: () => true });
+      await view.render(screen());
+      expect(controls()).toEqual(["Add cover"]);
+      notes.pages = [{ ...page, locked: true }];
+      await view.render(screen());
+      expect(controls()).toEqual([]);
+    } finally {
+      await view.unmount();
+      vi.unstubAllGlobals();
+      queue.dispose();
+    }
+  });
+
   it("NoteSaveWarnings, SubscribedNotePageHeader, and SubscribedNoteFloatingToc update from queue changes without re-rendering their parent", async () => {
     const page = makePage("n1", "Doc", { blocks: [heading("h1", "Intro")] });
     const queue = new NoteSaveQueue(

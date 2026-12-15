@@ -31,7 +31,7 @@ import { editQueueField, useNoteQueueLocked, useNoteQueueSelector, useNoteQueueS
 import { useI18n, useT } from "@/components/i18n-provider";
 import { localizeSystemText } from "@/lib/i18n/translate";
 import { StorageLimitPrompt } from "@/components/guest-limit-prompt";
-import { nativeCanOpenChat, nativeCanOpenPage, nativeCanShowStorageLimit, postToNative } from "@/lib/native-bridge";
+import { nativeCanEditPageMeta, nativeCanOpenChat, nativeCanOpenPage, nativeCanShowStorageLimit, postToNative } from "@/lib/native-bridge";
 import { NoteBacklinksSection } from "@/components/note-backlinks";
 import { SLIDES_EVENTS } from "@/lib/slides/ai-context";
 import { creatablePageKinds, isCanvasKind, pageKindFeatures, pageKindOf, type CanvasKind } from "@/lib/page-kinds";
@@ -137,10 +137,12 @@ export function NoteSaveWarnings({ notes, wrapperClassName }: { notes: ReturnTyp
 
 // ノートヘッダー（題名・アイコン・カバー）。キューの該当フィールドだけを購読し、本文入力で再描画しない。
 export function SubscribedNotePageHeader({
-  queue, editable, titleRef, editorRef,
+  queue, editable, titleRef, editorRef, inlineCover, inlineIcon,
 }: {
   queue: NoteQueueHandle;
   editable: boolean;
+  inlineCover?: boolean;
+  inlineIcon?: boolean;
   titleRef: RefObject<HTMLTextAreaElement | null>;
   editorRef: RefObject<NoteEditorHandle | null>;
 }) {
@@ -161,6 +163,7 @@ export function SubscribedNotePageHeader({
   return (
     <NotePageHeader
       content={{ title, icon, cover, coverPosition }}
+      inlineCover={inlineCover} inlineIcon={inlineIcon}
       editable={editable}
       titleRef={titleRef}
       onPatch={(patch) => {
@@ -339,6 +342,7 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
   // 題名の入力欄はノートにしかない（ホワイトボード・スライドでは effect が何もしない）ので、そこでは購読しない。
   // 題名の高さ合わせは、題名を購読する SubscribedNotePageHeader が行う。
   const headerQueue = isCanvasKind(activeKind) ? undefined : active;
+  const headerLocked = useNoteQueueLocked(headerQueue, lockedOverride);
   const emptyPage = useNoteQueueSelector(headerQueue, (s) => isUntitledPageTitle(s.content.title) && !s.content.blocks.length) ?? false;
   // ホワイトボード・スライドのエディター（種類の表でエディターがあり、画面に登録があるときだけ）。
   // 本体を持たないキュー（本体なしの応答から作られたもの）には作らない（空の本体で編集を始めさせない）。
@@ -466,7 +470,8 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
         onGenerateImage={CanvasEditor && editable ? requestPageImageGeneration : undefined} />
     </>
     : active && activeId && !listMode ? <>
-      <SubscribedNotePageHeader key={`header:${activeId}`} queue={active} editable={editable} titleRef={titleRef} editorRef={editorRef} />
+      <SubscribedNotePageHeader key={`header:${activeId}`} queue={active} editable={!busy && !headerLocked} titleRef={titleRef} editorRef={editorRef}
+        inlineCover={embedded || !activeSummary} inlineIcon={embedded ? !nativeCanEditPageMeta() : split && !activeSummary} />
       <div className="notes-column notes-body">
         <NoteSaveWarnings notes={notes} />
         <SubscribedNoteEditor key={`${activeId}:${notes.editorEpoch}:${locale}`} queue={active} editable={editable}

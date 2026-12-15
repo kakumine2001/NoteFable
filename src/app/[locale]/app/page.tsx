@@ -2764,7 +2764,7 @@ export default function Home() {
               <NoteSaveStatusBadge queue={notes.active} />
             ) : null}
             {workspaceView === "pages" && !notesList && activeSummary && (
-              <NotePageMenu page={activeSummary} busy={notes.busy} error={notes.groupError}
+              <NotePageMenu page={activeSummary} queue={notes.active} busy={notes.busy} error={notes.groupError}
                 onSettings={(settings) => void notes.updateSettings(activeSummary.id, settings)}
                 onPresent={() => dispatchSlidesCommand({ action: "present" })}
                 onExportSlides={(format) => dispatchSlidesCommand({ action: "export", format })}
