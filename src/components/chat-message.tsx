@@ -318,7 +318,7 @@ export const ChatMessage = memo(function ChatMessage({
     ? modelOptions.find((option) => option.id === message.model)?.label
     : undefined;
   const retainedLabel = useExitValue(hideAssistantHeader ? null : modelLabel ?? "", 260);
-  const waitingSeconds = useExitValue(shouldShowThinking && !activity.length ? activitySeconds ?? 0 : null, 260);
+  const waitingSeconds = useExitValue(shouldShowThinking && !activity.length ? activitySeconds ?? -1 : null, 260);
   const fadingWait = shouldShowImagePreview && !shouldShowActivity && waitingSeconds !== null;
 
   const userImages =
@@ -370,7 +370,7 @@ export const ChatMessage = memo(function ChatMessage({
               <div className="reply-header-slot" aria-hidden={fadingWait} inert={fadingWait}>
                 <div>
                   <ChatActivity steps={activity} drawingImage={shouldShowImagePreview} isThinking={shouldShowThinking || fadingWait}
-                    seconds={fadingWait ? waitingSeconds : activitySeconds} />
+                    seconds={fadingWait ? (waitingSeconds < 0 ? null : waitingSeconds) : activitySeconds} />
                 </div>
               </div>
             )}
