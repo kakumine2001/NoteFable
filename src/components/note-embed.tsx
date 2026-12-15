@@ -552,7 +552,7 @@ export function NoteEmbed() {
           {changeError && <div role="alert" className="language-menu-error">
             {t(changeError)} <button type="button" className="notion-button" onClick={() => void setPreference(readNativeLanguage() ?? locale)}>{t("Try again")}</button>
           </div>}
-          <NotesWorkspace notes={{ ...notes, load: retry }} listMode={false} embedded model={model} reasoning={reasoning}
+          <NotesWorkspace historyPreview={historyOpen} notes={{ ...notes, load: retry }} listMode={false} embedded model={model} reasoning={reasoning}
             onOpen={noop} onCreate={noop} onWorkspaceChange={noop}
             onNativeOpenReveal={(id, target) => { pendingOutgoingRevealRef.current = { pageId: id, target, expires: Date.now() + 15_000 }; }} />
         </div>

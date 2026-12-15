@@ -45,7 +45,7 @@ vi.mock("@/components/answer-actions", () => ({
   AnswerActions: ({ sources, content, savedPageId }: { sources?: ReactNode; content: string; savedPageId?: string }) => (
     <div className="answer-actions-mock" data-content={content} data-saved={savedPageId}>{sources}</div>
   ),
-  ReportAnswerButton: () => <button>Report answer</button>,
+  ReportAnswerButton: ({ navigation }: { navigation?: ReactNode }) => <>{navigation}<button>Report answer</button></>,
   isSavedMessageId: () => false,
 }));
 vi.mock("@/components/turn-actions", () => ({ UserMessageEditor: () => null, UserTurnActions: () => null, VersionNav: () => null }));
@@ -120,6 +120,21 @@ describe("ChatMessage live replies", () => {
       await view.render(<ChatMessage message={hidden} sessionId="s1" isStreaming={false} thinkingSeconds={0} />);
       expect(row()).toBeNull();
     }
+    await view.unmount();
+  });
+
+  it("keeps report alongside the note actions only when the panel reply is finished", async () => {
+    const view = mount();
+    const renderAnswerActions = () => <button>Insert into note</button>;
+    const show = (streaming: boolean, panel: boolean) => view.render(<ChatMessage message={earlier} isStreaming={streaming}
+      thinkingSeconds={0} renderAnswerActions={panel ? renderAnswerActions : undefined} />);
+    await show(true, true);
+    expect(view.container.textContent).not.toContain("Insert into note");
+    await show(false, true);
+    expect(view.container.textContent).toContain("Insert into note");
+    expect(view.container.textContent).toContain("Report answer");
+    await show(false, false);
+    expect(view.container.textContent).not.toContain("Insert into note");
     await view.unmount();
   });
 

@@ -8,6 +8,7 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentType, type RefObject } from "react";
 import { isImeKeyEvent } from "@/lib/ime";
 import { focusNewNoteTitle, trackNotePosition, type NoteEditorConnection, type NoteEditorHandle } from "@/lib/note-position";
+import type { NoteAnswerEditor } from "@/components/note-answer-insertion";
 import { LazyCanvasPagePlaceholder } from "@/lib/lazy-dialogs";
 import { CANVAS_EDITORS, pageEditor, type CanvasEditorProps } from "@/components/canvas-editors";
 import { flushCanvasEditors } from "@/lib/canvas-flush";
@@ -273,7 +274,7 @@ function SubscribedCanvasPagePlaceholder({ queue, kind }: { queue: NoteQueueHand
   return <LazyCanvasPagePlaceholder kind={kind} title={snap.content.title} icon={snap.content.icon} data={snap.page.data} />;
 }
 
-export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, projectsLoading = false, projectError = "", onRetryProjects, onCreateProject, onOpenProject, listMode, model, reasoning, onModelChange, onReasoningChange, onOpen, onOpenChat, onCreate, onGenerate, onImportPptx, onImport, onWorkspaceChange, embedded = false, split = false, workspaceHidden = false, onAskSelectionInChat, onNativeOpenReveal }: {
+export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, projectsLoading = false, projectError = "", onRetryProjects, onCreateProject, onOpenProject, listMode, model, reasoning, onModelChange, onReasoningChange, onOpen, onOpenChat, onCreate, onGenerate, onImportPptx, onImport, onWorkspaceChange, embedded = false, split = false, workspaceHidden = false, historyPreview = false, onAskSelectionInChat, onNativeOpenReveal }: {
   notes: ReturnType<typeof useNotePages>;
   projects?: ChatProjectSummary[];
   projectsLoaded?: boolean;
@@ -305,6 +306,7 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
   split?: boolean;
   // The editor remains mounted behind Chat. Hide the assistant too, including its recording controls.
   workspaceHidden?: boolean;
+  historyPreview?: boolean;
   // 分割表示中にエディターで「Ask AI」を押したとき、左のチャットへ選択内容（引用・要素 ID・選区画像）を渡す。
   onAskSelectionInChat?: (selection: PageSelection) => void;
   // /note-embed で別ページの特定要素（ホワイトボードの枠など）へ飛ぶ時、アプリの openPage 応答をまたいで目標要素を覚える。
@@ -335,6 +337,10 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
   }, [activeId]);
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const editorRef: NoteEditorConnection = useRef<NoteEditorHandle>(null);
+  const [answerEditor, setAnswerEditor] = useState<NoteAnswerEditor | null>(null);
+  const openChat = !embedded ? onOpenChat : nativeCanOpenChat() ? (id: string, messageId?: string) => {
+    postToNative(messageId ? { type: "openChat", id, messageId } : { type: "openChat", id });
+  } : undefined;
   const emptyImportRef = useRef<HTMLInputElement>(null);
   // ページの表示設定（全幅・小さな文字・字体）とロック。一覧の 1 件が持つ（/note-embed では開いたページの 1 件だけ）。
   const activeSummary = activeId ? notes.pages.find((page) => page.id === activeId) : undefined;
@@ -473,7 +479,7 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
         embedded={embedded} inlineCover={embedded || !activeSummary} inlineIcon={embedded ? !nativeCanEditPageMeta() : split && !activeSummary} />
       <div className="notes-column notes-body">
         <NoteSaveWarnings notes={notes} />
-        <SubscribedNoteEditor key={`${activeId}:${notes.editorEpoch}:${locale}`} queue={active} editable={editable}
+        <SubscribedNoteEditor onAnswerEditor={setAnswerEditor} onOpenChat={openChat} key={`${activeId}:${notes.editorEpoch}:${locale}`} queue={active} editable={editable}
           embedded={embedded}
           generateImageSignal={pageGenerateImageSignal}
           onConsumeGenerateImage={consumePageImageGeneration}
@@ -505,13 +511,13 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
         {/* バックリンク：このページを指すページと、このページを使った会話。埋め込みでは、開く手段をアプリが持つものだけを出す。 */}
         <NoteBacklinksSection pageId={activeId} embedded={embedded}
           onOpenPage={!embedded ? onOpen : nativeCanOpenPage() ? (id) => { postToNative({ type: "openPage", id }); } : undefined}
-          onOpenChat={!embedded ? onOpenChat
-            : nativeCanOpenChat() ? (id, messageId) => { postToNative(messageId ? { type: "openChat", id, messageId } : { type: "openChat", id }); } : undefined} />
+          onOpenChat={openChat} />
       </div>
       {!embedded && !split && <SubscribedNoteFloatingToc queue={active} scrollRootRef={rootRef} activeId={activeId} />}
       <SubscribedPageAssistant key={activeId} queue={active} pageId={activeId} lockedOverride={lockedOverride} model={model} reasoning={reasoning}
         onModelChange={onModelChange} onReasoningChange={onReasoningChange} flush={() => active.flush()} embedded={embedded}
         selection={aiSelection} onClearSelection={(sent) => setAiAsk((current) => clearActiveSelection(current, activeId, sent))} openSignal={aiOpenSignal} hidden={split || workspaceHidden}
+        noteEditor={editable && !openingId && !historyPreview && answerEditor?.pageId === activeId ? answerEditor : undefined}
         onGenerateImage={editable ? requestPageImageGeneration : undefined} />
       <NotePresentationBridge
         key={`present:${activeId}`}

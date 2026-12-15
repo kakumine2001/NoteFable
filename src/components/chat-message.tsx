@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { Download, RefreshCw } from "lucide-react";
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ImageGenerationStage } from "@/components/paper-artist";
 import { SentFileCard } from "@/components/file-attachment";
 import type { ViewerImage } from "@/components/image-viewer";
@@ -153,6 +153,7 @@ type ChatMessageProps = {
   // 回答の操作（コピー・ノートに保存・Markdown）が元の会話を指すための情報。sessionId が無ければ操作は出さない。
   sessionId?: string | null;
   conversationTitle?: string;
+  renderAnswerActions?: (message: Message) => ReactNode;
   // 編集・再生成・版の切り替え・分岐。渡さなければ（ノートの AI アシスタントなど）その操作は出さない。
   actions?: TurnActions;
   // 自分の発言を書き直せるか（画像を作った発言は、作り直すと文章の回答になるので書き直させない）。
@@ -234,6 +235,7 @@ export const ChatMessage = memo(function ChatMessage({
   isGenerating = false,
   sessionId = null,
   conversationTitle = "",
+  renderAnswerActions,
   actions,
   canEdit = false,
   editDraft,
@@ -510,7 +512,8 @@ export const ChatMessage = memo(function ChatMessage({
           <div className="answer-actions"><VersionNav versions={message.versions} onShow={actions.showVersion} /></div>
         )}
         {shouldShowReportOnly && <ReportAnswerButton messageId={message.id} sources={sources}
-          navigation={message.versions && actions && <VersionNav versions={message.versions} onShow={actions.showVersion} />} />}
+          navigation={message.versions && actions ? <VersionNav versions={message.versions} onShow={actions.showVersion} />
+            : !isStreaming && renderAnswerActions?.(message)} />}
         {assistantFiles.length > 0 && (
           // アシスタント側の通常添付は統一ファイルカードとして表示する。
           <div className="mt-3 flex flex-wrap gap-2">
@@ -554,6 +557,7 @@ function areChatMessagePropsEqual(previous: ChatMessageProps, next: ChatMessageP
     previous.isGenerating !== next.isGenerating ||
     previous.sessionId !== next.sessionId ||
     previous.conversationTitle !== next.conversationTitle ||
+    previous.renderAnswerActions !== next.renderAnswerActions ||
     previous.actions !== next.actions ||
     previous.canEdit !== next.canEdit ||
     previous.editDraft !== next.editDraft ||

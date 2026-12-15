@@ -116,11 +116,12 @@ const LazyPageAssistantPanel = createLazyUi(
 // ページは、編集案の Apply を押すまで変わらない（チャットと同じ仕組み）。「自動適用」を入れると、編集案はすぐ適用され、カードから元に戻せる。
 // 入力欄はチャットと同じ機能を持つ：「＋」メニュー（ファイル・写真、ノートの添付）とモデル選択。画像の作成だけは置かない（ページの編集には使わない）。
 // ホワイトボード・スライドのエディターは、選んだ要素・スライドを selection（文字と ID）で渡す。
-export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pageLocked = false, model, reasoning, onModelChange, onReasoningChange, flush, embedded = false, selection = null, onClearSelection, openSignal = 0, hidden = false, quickActions, selectionActions, anchor = null, onGenerateImage, onOpen }: {
+export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pageLocked = false, noteEditor, model, reasoning, onModelChange, onReasoningChange, flush, embedded = false, selection = null, onClearSelection, openSignal = 0, hidden = false, quickActions, selectionActions, anchor = null, onGenerateImage, onOpen }: {
   pageId: string;
   pageKind?: PageKind;
   pageTitle: string;
   pageLocked?: boolean;
+  noteEditor?: PageAssistantPanelProps["noteEditor"];
   model: string;
   reasoning: string;
   // モデルと推論強度を変える（チャットの選択と共通）。渡されないとき（Android アプリの /note-embed）は選択欄を出さない。
@@ -389,7 +390,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
 
 
   const panelProps: PanelShellProps = {
-    pageId: noteId, pageKind, pageTitle, pageLocked, model, reasoning, onModelChange, onReasoningChange, flush, embedded,
+    pageId: noteId, pageKind, pageTitle, pageLocked, noteEditor, model, reasoning, onModelChange, onReasoningChange, flush, embedded,
     selection, onClearSelection, openSignal, hidden, quickActions, selectionActions, onGenerateImage,
     open, onClose: close, phone, panelStyle, panelTitle, fabElement, skipEnterMotion: revealed,
     selectionText, selectionIds, hasSelection, setRestoredSelectionIds,
