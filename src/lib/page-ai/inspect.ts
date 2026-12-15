@@ -38,19 +38,45 @@ function focusedBlockIds(entries: IndexedBlock[], ids: readonly string[]) {
 
 export function readNoteWindow(page: AdapterPage) {
   const entries = indexNote(page.blocks);
-  const first = page.fromBlock ?? focusedBlockIds(entries, page.focusIds ?? [])[0] ?? 1;
-  if (first > Math.max(1, entries.length)) throw new AdapterError(`fromBlock is past the end of this note (${entries.length} blocks).`);
-  let text = `# ${page.title}\n\n`;
-  if (!entries.length && page.fromChar) throw new AdapterError("This note is empty.");
-  for (let n = first; n <= entries.length; n++) {
+  const header = `# ${page.title}\n\n`;
+  const cache = new Map<number, string>();
+  function lineAt(n: number) {
+    const cached = cache.get(n);
+    if (cached !== undefined) return cached;
     const { block, depth } = entries[n - 1];
     const line = blocksToMarkdown([{ ...block, children: [] }], depth, { n: n - 1 }, { whiteboards: page.embeddedWhiteboards });
+    cache.set(n, line);
+    return line;
+  }
+  let first = page.fromBlock ?? 1;
+  if (first > Math.max(1, entries.length)) throw new AdapterError(`fromBlock is past the end of this note (${entries.length} blocks).`);
+  if (!entries.length && page.fromChar) throw new AdapterError("This note is empty.");
+  if (page.fromBlock == null && page.focusIds?.length) {
+    // A selection is a hint, not a pagination cursor. Return all the
+    // context when it fits, even if the selected blocks are out of order.
+    const focus = [...new Set(focusedBlockIds(entries, page.focusIds))].sort((a, b) => a - b);
+    let full = header;
+    for (let n = 1; n <= entries.length && full.length <= MAX_READ_CHARS; n++) {
+      full += (n > 1 ? "\n" : "") + lineAt(n);
+    }
+    if (full.length <= MAX_READ_CHARS) return full;
+    if (focus.length > 1) {
+      const intro = header + "[Selected block excerpts only. Other blocks omitted. Use fromBlock: 1 for the full note or the block number for a longer excerpt.]\n";
+      const perBlock = Math.floor((MAX_READ_CHARS - intro.length) / focus.length) - 1;
+      return intro + focus.map(n => clipWithEllipsis(lineAt(n), perBlock)).join("\n");
+    }
+    first = focus[0] ?? 1;
+  }
+  let text = header;
+  if (first > 1) text += `[Earlier blocks 1–${first - 1} omitted. Use fromBlock: 1 to start at the beginning.]\n`;
+  for (let n = first; n <= entries.length; n++) {
+    const line = lineAt(n);
     const offset = n === first ? page.fromChar ?? 0 : 0;
     if (offset && offset >= line.length) throw new AdapterError(`fromChar is past the end of block ${n}. Read it from the start.`);
     const start = safeStart(line, offset);
     const chunk = line.slice(start);
     const prefix = start ? `[${n}] (continued) ` : n === first ? "" : "\n";
-    if (text.length + prefix.length + chunk.length <= MAX_READ_CHARS - 160) {
+    if (text.length + prefix.length + chunk.length <= MAX_READ_CHARS - (n === entries.length ? 0 : 160)) {
       text += prefix + chunk;
       continue;
     }

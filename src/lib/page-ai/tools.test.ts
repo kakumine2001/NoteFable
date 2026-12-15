@@ -157,6 +157,18 @@ describe("page tools", () => {
     expect(result.content).toContain("[Truncated");
   });
 
+  it("keeps the start of a short note when the selection or requested block comes later", async () => {
+    const blocks = ["Title", "Intro", "Middle", "Focus", "End"].map((value, i) => ({ ...block("paragraph", [text(value)]), id: "b" + (i + 1) }));
+    mocks.findFirst.mockResolvedValue({ id: "p1", kind: "note", title: "Notes", blocks, updatedAt });
+    for (const ids of [null, ["4", "1"]]) {
+      const result = await runPageTool("read_note", { noteId: "p1", ids, fromBlock: null }, {
+        ...ctx, focusSelection: { pageId: "p1", ids: ["b4"] },
+      });
+      expect(result.content).toContain("[1] Title\n[2] Intro\n[3] Middle\n[4] Focus\n[5] End");
+      expect(result.content).toContain('"block":4');
+    }
+  });
+
   it("never cuts an emoji when truncating a long note", async () => {
     const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
     for (const lead of ["", "a"]) {

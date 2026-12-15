@@ -20,7 +20,9 @@ describe("inspection of actual editor content", () => {
     ];
     expect(readNoteWindow({ ...page, blocks })).toEqual("# T\n\n" + blocksToMarkdown(blocks, 0, { n: 0 }));
     expect(readNoteWindow({ ...page, blocks, fromBlock: 3 })).toContain("[3] left\n[4] right");
-    expect(readNoteWindow({ ...page, blocks, focusIds: ["d"] })).toContain("# T\n\n[4] right");
+    for (const focusIds of [["d"], ["4", "1"], ["d", "c"]]) {
+      expect(readNoteWindow({ ...page, blocks, focusIds })).toEqual(readNoteWindow({ ...page, blocks }));
+    }
     const details = inspectNote({ ...page, blocks, focusIds: ["4", "pic"] }, 2000);
     expect(details).toContain('"column":{"index":2,"width":1.25}');
     expect(details).toContain('"textAlignment":"center"');
@@ -37,7 +39,7 @@ describe("inspection of actual editor content", () => {
       expect(read.length).toBeLessThanOrEqual(MAX_READ_CHARS);
       expect(read.isWellFormed()).toBe(true);
       results.push(read);
-      const next = read.match(/fromBlock: (\d+)(?:, fromChar: (\d+))?/);
+      const next = read.match(/again with fromBlock: (\d+)(?:, fromChar: (\d+))?/);
       if (!next) break;
       cursor = { fromBlock: Number(next[1]), fromChar: Number(next[2] ?? "0") };
     }
@@ -45,6 +47,24 @@ describe("inspection of actual editor content", () => {
     expect(results.at(-1)).toContain("[3] end");
     expect(() => readNoteWindow({ ...page, blocks, fromBlock: 99 })).toThrow("past the end");
     expect(() => readNoteWindow({ ...page, blocks, fromChar: 100 })).toThrow("past the end");
+  });
+
+  it("marks omitted context on long notes, includes distant targets and honors explicit cursors", () => {
+    const blocks = [paragraph("a", "Start"), paragraph("b", "🙂".repeat(MAX_READ_CHARS)), paragraph("c", "Last")];
+    const selected = { ...page, blocks, focusIds: ["3", "1", "3"] };
+    const excerpt = readNoteWindow(selected);
+    expect(excerpt).toContain("Other blocks omitted");
+    expect(excerpt).toContain("[1] Start\n[3] Last");
+    expect(readNoteWindow({ ...selected, fromBlock: 1 })).toContain("again with fromBlock: 2");
+    const last = readNoteWindow({ ...selected, focusIds: ["c"] });
+    expect(last).toContain("Earlier blocks 1–2 omitted");
+    expect(last).toContain("fromBlock: 1");
+    expect(last).toContain("[3] Last");
+    expect(readNoteWindow({ ...selected, fromBlock: 3 })).toBe(last);
+    const large = readNoteWindow({ ...selected, focusIds: ["b", "a", "c"] });
+    expect(large.length).toBeLessThanOrEqual(MAX_READ_CHARS);
+    expect(large.isWellFormed()).toBe(true);
+    expect(large).toContain("[3] Last");
   });
 
   it("gives precise in-frame geometry in layer order, distinguishing near-squares and actual squares", () => {
