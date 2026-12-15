@@ -1279,8 +1279,8 @@ describe("useNotePages instant switching & prefetch", () => {
     expect(hook.current.active?.readCurrent().dirty).toBe(true);
   });
 
-  it("revalidates a gone cached queue after restore instead of immediately reporting missing", async () => {
-    createFakeBrowser();
+  it.each(["kept", "missing", "other tab"])("revalidates a gone queue and retains its live edit after restore (backup %s)", async (backup) => {
+    const { storage } = createFakeBrowser();
     const pageA = makePage("a", "Alpha", 1);
     let getCount = 0;
     let patchCount = 0;
@@ -1314,12 +1314,16 @@ describe("useNotePages instant switching & prefetch", () => {
     // Restore A on the server, leave, and reopen -> must revalidate from server, clear gone, and keep draft.
     hook.current.deactivate();
     await flushMicrotasks();
+    const key = "notefable:page-draft:v1:a";
+    if (backup === "missing") storage.delete(key);
+    if (backup === "other tab") storage.set(key, JSON.stringify({ title: "Other tab", version: 1, blocks: [] }));
     const opened = await hook.current.select("a", "none", { keepCurrent: false });
     await flushMicrotasks();
     expect(opened).toBe(true);
     expect(hook.current.active?.readCurrent().gone).toBe(false);
     expect(hook.current.active?.readCurrent().content.title).toBe("Dirty after restore");
     expect(patchCount).toBe(0);
+    if (backup === "other tab") expect(storage.get(key)).toContain("Other tab");
   });
 
   it("keeps a newer pending navigation alive when the previously displayed cached page returns 404", async () => {
@@ -4868,7 +4872,55 @@ describe("useNotePages recovered drafts the server already holds", () => {
     expect(server.patches).toEqual([]);
   });
 
-  it("does the same for a whiteboard undo draft newer than the prefetched body", async () => {
+  it.each(["old-saved", "new-saved", "unreadable"])("checks the other tab's newer draft before using a prefetch (primary %s)", async (first) => {
+    const { storage } = createFakeBrowser();
+    const oldPage = savedNote(5);
+    const server = stubVersionedServer(oldPage);
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    hook.current.prefetch("a", true);
+    await flushMicrotasks();
+    expect(hook.current.hasCached("a")).toBe(true);
+
+    server.page = withText(oldPage, "Saved by the second tab", 6);
+    const alternate = NOTE_KEY + ":tab:other";
+    storage.set(NOTE_KEY, first === "unreadable" ? "{" : draftJson(first === "old-saved" ? oldPage : server.page, 5));
+    storage.set(alternate, draftJson(oldPage, 6));
+    await hook.current.select("a", "push");
+    await flushMicrotasks();
+    expect(hook.current.active!.readCurrent()).toMatchObject({ version: 6, status: "pending", dirty: true, content: { blocks: oldPage.blocks } });
+    expect(storage.has(alternate)).toBe(true);
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(server.patches).toHaveLength(1);
+    expect(server.patches[0]).toMatchObject({ version: 6, blocks: oldPage.blocks });
+    expect(storage.has(alternate)).toBe(false);
+    expect(storage.has(NOTE_KEY)).toBe(first === "unreadable");
+  });
+
+  it("keeps both tabs' work when neither backup matches a confirmed page", async () => {
+    const { storage } = createFakeBrowser();
+    const x = savedNote(5);
+    const server = stubVersionedServer(x);
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    hook.current.prefetch("a", true);
+    await flushMicrotasks();
+    server.page = withText(x, "Changed on a third device", 6);
+    const first = draftJson(withText(x, "Unsaved first tab", 5), 5);
+    const second = draftJson(withText(x, "Unsaved second tab", 6), 6);
+    storage.set(NOTE_KEY, first);
+    storage.set(NOTE_KEY + ":tab:second", second);
+    await hook.current.select("a", "push");
+    await vi.advanceTimersByTimeAsync(1200);
+    await flushMicrotasks();
+    expect(hook.current.active!.readCurrent()).toMatchObject({ status: "conflict", version: 6, dirty: true });
+    expect(server.patches).toEqual([]);
+    expect(storage.get(NOTE_KEY)).toBe(first);
+    expect(storage.get(NOTE_KEY + ":tab:second")).toBe(second);
+  });
+
+  it.each(["", ":tab:other", ":tab:after-empty"])("restores a whiteboard undo draft ahead of the prefetched body (slot %s)", async (suffix) => {
     const { storage } = createFakeBrowser();
     const x: NotePage = { ...makePage("w", "Board", 5), kind: "whiteboard", icon: "🧪", data: { elements: [{ id: "e1", type: "rectangle", x: 10, y: 20, boundElements: null }] } };
     const server = stubVersionedServer(x);
@@ -4878,7 +4930,10 @@ describe("useNotePages recovered drafts the server already holds", () => {
     await flushMicrotasks();
     expect(hook.current.hasCached("w")).toBe(true);
     server.page = { ...x, data: { elements: [{ id: "e1", type: "rectangle", x: 10, y: 99, boundElements: null }] }, version: 6 };
-    const draftKey = CANVAS_DRAFT_PREFIX + "w";
+    const primary = CANVAS_DRAFT_PREFIX + "w";
+    const draftKey = primary + suffix;
+    if (suffix) storage.set(primary, JSON.stringify({ version: 5, title: "Board", icon: "🧪", data: x.data }));
+    if (suffix === ":tab:after-empty") storage.set(primary, "");
     const draft = JSON.stringify({ version: 6, title: "Board", icon: "🧪", data: x.data });
     storage.set(draftKey, draft);
     await hook.current.select("w", "push");
@@ -4892,6 +4947,29 @@ describe("useNotePages recovered drafts the server already holds", () => {
     expect(server.patches[0]).toMatchObject({ version: 6, data: x.data });
     expect(server.page).toMatchObject({ version: 7, data: x.data });
     expect(storage.has(draftKey)).toBe(false);
+  });
+
+  it("does not pair a parsed whiteboard with another tab's later backup when cleaning up", async () => {
+    const { storage } = createFakeBrowser();
+    const board: NotePage = { ...makePage("w", "Board", 5), kind: "whiteboard", data: { elements: [] } };
+    stubVersionedServer(board);
+    const key = CANVAS_DRAFT_PREFIX + "w";
+    const newer = JSON.stringify({ version: 5, title: "Newer sketch", data: board.data });
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    hook.current.prefetch("w", true);
+    await flushMicrotasks();
+    storage.set(key, JSON.stringify({ version: 5, title: "Board", data: board.data }));
+    setCanvasDraftParserLoaderForTests(async () => ({
+      parseCanvasDraft(...args) {
+        const parsed = realCanvasDraftParser.parseCanvasDraft(...args);
+        storage.set(key, newer);
+        return parsed;
+      },
+    }));
+    await hook.current.select("w", "push");
+    await flushMicrotasks();
+    expect(storage.get(key)).toBe(newer);
   });
 
   it("does not remove a same-content draft another tab rewrote at a newer version just before the cleanup", async () => {
