@@ -48,6 +48,7 @@ data class AccountUiState(
     val signingIn: Boolean = false,
     /** 正在退出登录（网页 account-button.tsx 的 signingOut）：期间不再发起退出，界面语言也不跟着账号同步。 */
     val signingOut: Boolean = false,
+    val retrySession: Boolean = false,
     /** 上一次登录失败：按钮文字换成"登录失败，请重试"。 */
     val signInFailed: Boolean = false,
     /** 资料保存失败时的提示：服务端的英文原句（经系统文词典翻译），没有时是网页兜底的 "Could not save."（字符串资源）。 */
@@ -201,7 +202,7 @@ class AccountViewModel(
             pendingSessionChange = false
             changed()
         }
-        checking(checkingSession != null)
+        checking(checkingSession != null || _state.value.retrySession)
         return {
             if (onSessionChanged === changed) {
                 onSessionChanged = null
@@ -215,7 +216,7 @@ class AccountViewModel(
         val current = _state.value
         if (current.signingIn || current.signingOut) return
         val expired = signedIn && backend.hasSessionCookie == false
-        val needsProfile = !current.loaded || (signedIn && confirmed == null)
+        val needsProfile = current.retrySession || !current.loaded || (signedIn && confirmed == null)
         val reading = refreshJob?.isActive == true || retryJob?.isActive == true
         // 首次挂载复用已有读取。Cookie 已过期时则要替换旧请求。
         if (!verifyIcon && !expired && (!needsProfile || reading)) return
@@ -238,17 +239,24 @@ class AccountViewModel(
     }
 
     /** 只有最后一次核对结束才能恢复发送。新访客的首次读取不影响使用。 */
-    private suspend fun <T> withSessionCheck(block: suspend () -> T): T {
+    private suspend fun withSessionCheck(block: suspend () -> Boolean): Boolean {
         if (!signedIn) return block()
         val job = currentCoroutineContext().job
         checkingSession = job
         onCheckingSession?.invoke(true)
+        _state.update { it.copy(retrySession = false) }
+        var verified = false
         try {
-            return block()
+            verified = block()
+            return verified
         } finally {
             if (checkingSession === job) {
                 checkingSession = null
-                onCheckingSession?.invoke(false)
+                // An unresolved cookie might no longer own the displayed
+                // chat. Retry the account check without posting the draft.
+                val retry = signedIn && !verified
+                _state.update { it.copy(retrySession = retry) }
+                onCheckingSession?.invoke(retry)
             }
         }
     }
@@ -357,15 +365,20 @@ class AccountViewModel(
         withSessionCheck {
             refreshJob?.cancel()
             retryJob?.cancel()
-            try {
+            val verified = try {
                 val account = backend.account()
-                if (gen == identityGen) applyAccount(account)
+                if (gen != identityGen) return@withSessionCheck false
+                if (account.user == null) backend.resetSession(guest = true)
+                applyAccount(account)
+                true
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
                 if (gen == identityGen) retryAccountLater()
+                false
             }
             if (gen == identityGen) onSignedIn()
+            verified
         }
     }
 
@@ -402,6 +415,7 @@ class AccountViewModel(
     private fun clearSignedInAccount() {
         identityGen++
         checkingSession = null
+        _state.update { it.copy(retrySession = false) }
         refreshJob?.cancel()
         retryJob?.cancel()
         _state.update { it.copy(profileError = null, photoError = null, uploading = false) }

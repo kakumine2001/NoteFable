@@ -164,6 +164,7 @@ internal fun ChatScreen(
     /** 改当前聊天的图标。 */
     onChangeIcon: (String?) -> Unit,
     account: AccountUiState = AccountUiState(),
+    onRetrySession: () -> Unit = {},
     onSignIn: () -> Unit = {},
     onDismissGuestLimit: () -> Unit = {},
     onDismissUpgradeLimit: () -> Unit = {},
@@ -366,6 +367,8 @@ internal fun ChatScreen(
                 onInputChange = onInputChange,
                 sending = state.sending,
                 stopping = state.stopping,
+                checkingSession = state.checkingSession,
+                retrySession = account.retrySession,
                 canSend = state.canStartTurn && state.filesError == null && state.importing == 0 && !state.uploadsPending,
                 modelLabel = state.selectedModel?.label,
                 effortLabel = state.selectedReasoning?.let { reasoningLabel(it) },
@@ -379,7 +382,8 @@ internal fun ChatScreen(
                 placeholderOverride = hubProject?.takeIf { onProjectHub && !state.imageMode }?.let {
                     stringResource(R.string.sb_ask_in_project, it.name)
                 },
-                error = state.filesError?.let { attachErrorText(it) } ?: when (val notice = state.notice) {
+                error = if (account.retrySession) stringResource(R.string.signin_error_offline)
+                else state.filesError?.let { attachErrorText(it) } ?: when (val notice = state.notice) {
                     is ComposerNotice.Rejected -> attachErrorText(notice.error)
                     ComposerNotice.UploadFailed -> stringResource(R.string.upload_attachment_failed)
                     ComposerNotice.LoadFailed -> stringResource(R.string.messages_load_failed)
@@ -393,7 +397,7 @@ internal fun ChatScreen(
                         if (notice.detail == CONNECTION_FAILED) stringResource(R.string.check_connection) else rememberSystemText().localize(notice.detail)
                     null -> null
                 },
-                onSend = { onSend(input) },
+                onSend = { if (account.retrySession) onRetrySession() else onSend(input) },
                 onStop = onStop,
                 onModelClick = { sheetOpen = true },
                 onAddClick = { attachOpen = true },
@@ -1064,6 +1068,8 @@ private fun Composer(
     onInputChange: (String) -> Unit,
     sending: Boolean,
     stopping: Boolean,
+    checkingSession: Boolean,
+    retrySession: Boolean,
     canSend: Boolean,
     modelLabel: String?,
     effortLabel: String?,
@@ -1204,7 +1210,7 @@ private fun Composer(
                 Box(
                     Modifier.size(40.dp).clip(RoundedCornerShape(4.8.dp))
                         .combinedClickable(
-                            enabled = upload == null,
+                            enabled = upload == null && !checkingSession,
                             onClick = onAddClick,
                             onLongClick = onLongAddClick,
                         )
@@ -1229,7 +1235,8 @@ private fun Composer(
                 SendButton(
                     sending,
                     // 已经按了停止、在等回答结束时不能再点。
-                    enabled = if (sending) !stopping else canSend && input.isNotBlank(),
+                    enabled = if (sending) !stopping else retrySession || (canSend && input.isNotBlank()),
+                    retry = retrySession,
                     onClick = if (sending) onStop else onSend,
                 )
             }
@@ -1263,8 +1270,8 @@ private fun ModelPill(label: String, effort: String?, onClick: () -> Unit) {
 // 发送键：40 的圆；可发送时深色底白箭头（箭头 24、描边 2.1），不可发送时 .08 灰底、.36 灰箭头。
 // 生成中换成停止键：深色底的白色实心方块（网页 lucide Square 16、填充：边长 12、圆角 1.3）。
 @Composable
-private fun SendButton(sending: Boolean, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val label = stringResource(if (sending) R.string.stop else R.string.send)
+private fun SendButton(sending: Boolean, enabled: Boolean, onClick: () -> Unit, retry: Boolean, modifier: Modifier = Modifier) {
+    val label = stringResource(if (sending) R.string.stop else if (retry) R.string.retry else R.string.send)
     Box(
         modifier.size(40.dp).clip(CircleShape).background(if (enabled) Sm.Ink else Sm.Hover)
             .clickable(enabled = enabled, onClick = onClick)
@@ -1273,6 +1280,8 @@ private fun SendButton(sending: Boolean, enabled: Boolean, onClick: () -> Unit, 
     ) {
         if (sending) {
             Box(Modifier.size(12.dp).background(Sm.OnInk, RoundedCornerShape(1.3.dp)))
+        } else if (retry) {
+            LucideIcon(Lucide.RotateCw, 20.dp, Sm.OnInk)
         } else {
             LucideIcon(Lucide.ArrowUp, 24.dp, if (enabled) Sm.OnInk else Sm.Faint, strokeWidth = 2.1f)
         }

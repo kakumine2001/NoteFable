@@ -58,6 +58,7 @@ class AccountViewModelTest {
         var userId: String? = null
         val calls = mutableListOf<String>()
         var failSignIn = false
+        var revokedOnSignIn = false
 
         /** 接下来这么多次读账号会失败（模拟登录后那一下网络不通）。 */
         var failAccountTimes = 0
@@ -89,7 +90,7 @@ class AccountViewModelTest {
         override suspend fun nativeSignIn(idToken: String) {
             calls += "signIn:$idToken"
             if (failSignIn) throw IOException("rejected")
-            user = AccountUser(name = "Ann", googleName = "Ann", email = "a@example.test")
+            user = if (revokedOnSignIn) null else AccountUser(name = "Ann", googleName = "Ann", email = "a@example.test")
         }
 
         override suspend fun signOut() {
@@ -352,6 +353,21 @@ class AccountViewModelTest {
     }
 
     @Test
+    fun `a rejected first account lookup after login resets the guest gate only once`() = runTest(dispatcher) {
+        val backend = FakeAccount().apply { revokedOnSignIn = true }
+        val vm = model(backend)
+        advanceUntilIdle()
+        var transitions = 0
+        vm.observeSession({}) { transitions++ }
+        vm.signIn(fetchIdToken = { _, _ -> "token" }, onSignedIn = { transitions++ })
+        advanceUntilIdle()
+        assertNull(vm.state.value.user)
+        assertEquals(1, transitions)
+        assertEquals(1, backend.identityGate.snapshot().epoch)
+        assertFalse(vm.state.value.retrySession)
+    }
+
+    @Test
     fun `expired login closes the identity gate before any guest reload`() = runTest(dispatcher) {
         val backend = FakeAccount().apply { user = AccountUser(name = "Ann") }
         val vm = model(backend)
@@ -446,6 +462,7 @@ class AccountViewModelTest {
         val vm = model(backend)
         advanceUntilIdle()
         assertFalse(vm.state.value.loaded)
+        assertTrue(vm.state.value.retrySession)
         val checks = mutableListOf<Boolean>()
         val detach = vm.observeSession({ checks += it }) { error("detached screen") }
         backend.user = null
@@ -462,8 +479,11 @@ class AccountViewModelTest {
         vm.onForeground()
         advanceUntilIdle()
         assertEquals(1, resets)
-        assertEquals(listOf(false, true, false), checks)
+        // The initial account request failed, so both the original and
+        // recreated UI must stay blocked until the guest is confirmed.
+        assertEquals(listOf(true, true, false), checks)
         assertTrue(vm.state.value.loaded)
+        assertFalse(vm.state.value.retrySession)
         assertNull(vm.state.value.user)
     }
 
@@ -521,7 +541,7 @@ class AccountViewModelTest {
     }
 
     @Test
-    fun `offline and cancelled checks unblock sending and keep the same account draft`() = runTest(dispatcher) {
+    fun `inconclusive checks keep the draft and uploads blocked until account retry succeeds`() = runTest(dispatcher) {
         val backend = FakeAccount().apply { user = AccountUser(name = "Ann") }
         val vm = model(backend)
         val chats = ChatViewModelTest.FakeBackend().apply { events.close() }
@@ -537,9 +557,16 @@ class AccountViewModelTest {
             chat.send(chat.draft)
             if (cancel) gate.cancel() else gate.completeExceptionally(IOException("offline"))
             advanceUntilIdle()
-            assertFalse(chat.state.value.checkingSession)
+            assertTrue(chat.state.value.checkingSession)
+            assertTrue(vm.state.value.retrySession)
             assertEquals("keep me", chat.draft)
             assertEquals("Ann", vm.state.value.user?.name)
+            chat.send(chat.draft)
+            assertTrue(chats.requests.isEmpty())
+            vm.refresh()
+            advanceUntilIdle()
+            assertFalse(chat.state.value.checkingSession)
+            assertFalse(vm.state.value.retrySession)
         }
         chat.send(chat.draft)
         advanceUntilIdle()
