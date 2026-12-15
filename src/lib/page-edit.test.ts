@@ -8,6 +8,15 @@ const page = () => markdownToBlocks("# Title\nintro\n- a\n  - a1\n- b\nlast") as
 const md = (blocks: NoteBlock[]) => blocksToMarkdown(blocks);
 
 describe("applyPageEdits", () => {
+  it.each(["delete", "replace"])("rejects an indent that would lose the new child on %s", op => {
+    const original = markdownToBlocks("Parent\nKeep this\nTail");
+    expect(() => applyPageEdits(original, [
+      { op: "indent", block: 2 },
+      { op, block: 1, markdown: op === "replace" ? "Updated" : null },
+    ])).toThrow(/replaced or deleted/);
+    expect(md(original)).toBe("Parent\nKeep this\nTail");
+  });
+
   it("uses the last selected root as the implicit duplicate anchor, even when a child is selected too", () => {
     const result = applyPageEdits(page(), [{ op: "duplicate", block: 3, blocks: [3, 4] }]);
     expect(md(result.blocks)).toBe("# Title\nintro\n- a\n  - a1\n- a\n  - a1\n- b\nlast");

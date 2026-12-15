@@ -1441,6 +1441,11 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
             throw new PageEditError(`${edit.where}: cannot indent block because there is no preceding sibling block.`);
           }
           const prev = loc.list[prevIdx];
+          // The indent destination is implicit and may have changed since
+          // the initial conflict check. Do not move content into a deletion.
+          if (removed.has(prev.id)) {
+            throw new PageEditError(`${edit.where}: cannot indent under a block that is replaced or deleted in the same call.`);
+          }
           if (prev.type === "table" || isColumnContainer(prev)) {
             throw new PageEditError(`${edit.where}: cannot indent block into preceding ${prev.type} block.`);
           }

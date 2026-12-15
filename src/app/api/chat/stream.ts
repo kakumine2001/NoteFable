@@ -549,14 +549,12 @@ export function streamChatAnswer(
           title,
           icon: titled.icon,
         })));
-        close();
       } catch (error) {
         // 回答の扱いをここで決める。このあとに届いた停止・期限・切断では変えない（止めた理由は先に来た 1 つだけ）。
         settled = true;
         clearInterval(stopPoll);
         clearTimeout(deadlineTimer);
         request.signal.removeEventListener("abort", stopOnDisconnect);
-        await workspaceRunner?.close();
         endDrainTimer();
         const userStoppedFirst = userStopped;
         const deadlineFirst = deadlineReached;
@@ -569,7 +567,6 @@ export function streamChatAnswer(
         await reader?.cancel().catch(() => {});
         if (answerSaved) {
           logHarness("chat.after_save_failed", safeErrorFields(error), "error");
-          close();
           return;
         }
         if (stagedImage) {
@@ -600,7 +597,6 @@ export function streamChatAnswer(
             }).catch((saveError: unknown) => logHarness("chat.save_failed", { phase: "stopped", ...safeErrorFields(saveError) }, "error"));
           }
           await titleTask;
-          close();
           return;
         }
         // 上流 API が途中で失敗しても、すでにユーザーへ返した本文は失わない。
@@ -642,8 +638,11 @@ export function streamChatAnswer(
         }).catch((saveError: unknown) => logHarness("chat.save_failed", { phase: "failure", ...safeErrorFields(saveError) }, "error"));
 
         await titleTask;
-        close();
       } finally {
+        // Unsubmitted copies also belong to this answer on normal completion.
+        // Finish releasing them while the stream is still open.
+        await workspaceRunner?.close().catch((error: unknown) => logHarness("chat.draft_cleanup_failed", safeErrorFields(error), "error"));
+        close();
         // 本文・タイトル・ツールの引数は書かない（数・ID・列挙値だけ）。
         logHarness("chat.answer", {
           sessionId, messageId: answerId, provider: modelOption.provider, model, upstreamModel, effort: reasoning,

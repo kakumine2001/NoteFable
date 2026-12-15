@@ -1980,6 +1980,25 @@ describe("answer budget and failures in the chat route", () => {
   const toolOutputs = (callIndex: number) => JSON.parse(mocks.fetch.mock.calls[callIndex][1].body).input
     .filter((item: { type?: string }) => item.type === "function_call_output");
 
+  it.each(["completed", "failed"])("releases staged copies after a %s answer even without an explicit discard", async outcome => {
+    const { PAGE_ADAPTERS } = await import("@/lib/page-ai/registry");
+    const path = "note-files/user/11111111-1111-1111-1111-111111111111.png";
+    mocks.fetch.mockResolvedValueOnce(toolRound([call("c1", "propose_note_create", { title: "Preview", draft: true })]))
+      .mockResolvedValueOnce(answerRound(outcome === "completed" ? "No changes made." : ""));
+    mocks.runPageTool.mockImplementationOnce((_tool, _args, ctx: { drafts: import("@/lib/page-ai/drafts").PageDrafts }) =>
+      ctx.drafts.stage(PAGE_ADAPTERS.note, { kind: "CREATE", draft: {
+        title: "Preview", icon: null, content: "[Image]", copiedFiles: [path],
+        proposed: { title: "Preview", icon: null, blocks: [
+          { id: "image", type: "image", props: { url: `/api/pages/files?key=${path}`, name: "example.png" }, children: [] },
+        ] },
+      } }));
+    const response = await post("gpt-6-luna");
+    expect(toolOutputs(1)[0].output).toContain('"status":"draft"');
+    if (outcome === "completed") expect(response).toContain("No changes made.");
+    expect(mocks.discardStoredFiles).toHaveBeenCalledExactlyOnceWith([path]);
+    expect(mocks.attachProposals).not.toHaveBeenCalled();
+  });
+
   it("does not make a second proposal for a page whose first proposal from this answer is still pending", async () => {
     mocks.fetch.mockResolvedValueOnce(toolRound([
       call("c1", "propose_note_edit", { noteId: "p1", version: 1, edits: "first" }),
