@@ -58,7 +58,7 @@ NoteFable 的收费只有一种：月额订阅 **Pro**，每月 ¥500（税込�
 5. **管理**：Pro 用户（或有过订阅的用户）在设置里点“管理订阅” → `POST /api/billing/portal` → Stripe Customer Portal（解约、换卡、收据），返回 `/app?billing=portal`。Portal 用后台的默认构成（Stripe 邮件里的“管理订阅”链接也用它），但解约方式由代码保证：打开 Portal 前（每个实例每 10 分钟最多一次）读默认构成，解约不是“在计费周期结束时取消”或被关掉时，用 API 改回（`ensurePortalCancelsAtPeriodEnd`，只改解约这一项，其他项目照后台设置）。一并把 `proration_behavior` 设成 `none`（即时解约用的按比例结算值留着时，Stripe 会拒绝改 mode）；这两个请求各自最多等 5 秒、不重试。读或改失败时照常打开 Portal，不让用户失去解约手段，1 分钟后再试。这是服务条款第 3 节和特商法标示的承诺。
 6. **删除账号**：有 Stripe 客户时，`DELETE /api/account` 先让开着的 Checkout Session 过期，并立即取消这个客户所有还在扣费的订阅（`cancelCustomerBilling`，包括还没同步到库里的和重复的），最后删除 Stripe 的客户（邮箱和 `userId`；发票和支付记录留在 Stripe）。任何一步失败就返回 502、不删账号，避免行删掉后无人能找到订阅而继续扣费。已经不存在或已结束的订阅、已经不存在的客户视为成功。重试时若列表查询明确报客户不存在（`resource_missing` 且 `param=customer`），同样视为成功。
 
-Stripe 订阅、待支付的 Checkout Session 和重复订阅对应的账单支付都按[游标分页](https://docs.stripe.com/api/pagination)读完。重复订阅取消后按标记重试退款，即使因 Apple 待批准而拦下首笔 Stripe 订阅、用户行还没有订阅记录，也不会漏掉退款或写入这笔订阅。
+Stripe 订阅、待支付的 Checkout Session 和重复订阅对应的账单支付都按[游标分页](https://docs.stripe.com/api/pagination)读完。重复订阅取消后按标记重试退款，即使因 Apple 待批准而拦下首笔 Stripe 订阅、用户行还没有订阅记录，也不会漏掉退款或写入这笔订阅。如果打标后取消失败，重试时这笔订阅已成为唯一有效订阅，先[清除重复标记](https://docs.stripe.com/metadata#delete-metadata)再接纳它，避免日后正常解约时误退续费。清除失败也由通知重试。
 
 手动把 `plan` 改成 `PRO`（没有订阅）仍然有效，月上限按自然月计。
 
@@ -95,7 +95,17 @@ Google Play 要求 App 内的数字订阅走 Play 结算，不能引导去网页
 
 并发：同一个用户的所有计费处理（结账、Stripe / Play 的同步、购买报告、删除账号）都在按用户的 Postgres advisory lock 里一次只做一个（`withUserBillingLock`，锁里重新读用户行，库操作走同一个事务连接）。所以并发的通知不会用旧状态盖掉新状态；两个页面同时结账，后一个会先让前一个的页面过期再检查订阅；等着结账的请求在删号之后拿到锁时，读不到用户行就放弃。
 
-两个来源同时扣费时（例如 Play 订阅在保留期间用户又在网页买了，之后 Play 恢复），以用户行上记录的那份为准，另一份停掉：Stripe 的立即取消并把已付的账单退款（按支付加幂等键，只退一次），Play 的未确认就不确认（Google 退款），已确认就退款并终止（`revoke`）（`subscriptionAction` 的 `duplicate`）。Play 换购后的新令牌（`linkedPurchaseToken`），或过期后在 Play 商店重新购买（`outOfAppPurchaseContext.expiredPurchaseToken`）的新令牌，指向记录的旧令牌时算同一份订阅。
+### 跨渠道和重复购买
+
+刷新、购买报告和通知共用同一套判断（`resolveSubscription`）。[Stripe 通知可能乱序](https://docs.stripe.com/webhooks#event-ordering)。在用户锁内确认新购买有效、且可能与已记录的 Pro 重复时，即使本地账期还没结束，也要按旧渠道核实实时状态和归属。
+
+- [Stripe 订阅](https://docs.stripe.com/api/subscriptions/object)核对订阅 ID、客户 ID 和存在时的账号标记。同一把锁内已取得的列表可以复用。
+- [Google Play](https://developer.android.com/google/play/billing/lifecycle/subscriptions)按已绑定的令牌查 Pro 商品、购买状态和账号标记。没有账号标记时沿用已有的令牌绑定。两个无关令牌也要分别核实。相同的订阅 ID 或令牌，以及 [Play 换购或商店重新购买](https://developers.google.com/android-publisher/api-ref/rest/v3/purchases.subscriptionsv2)明确指向旧令牌的购买（`linkedPurchaseToken` 或 `outOfAppPurchaseContext.expiredPurchaseToken`），按同一份订阅处理。
+- [App Store](https://developer.apple.com/documentation/appstoreserverapi/get-all-subscription-statuses)按原始交易核对最新状态和 Apple 签名的账号绑定。真实订阅仍优先于沙盒权益。
+
+旧订阅已无 Pro 权益就保留新购买。旧订阅查询失败或归属无法核实时暂缓判断，不标记重复、不取消、不退款，也不确认待核实的 Play 购买。Stripe Webhook 和 [Play RTDN](https://docs.cloud.google.com/pubsub/docs/push) 返回 500，[App Store 生产通知](https://developer.apple.com/documentation/appstoreservernotifications/responding-to-app-store-server-notifications)返回 502，让渠道重试。购买报告返回 502，刷新时保留已确认的记录。
+
+两份订阅确实都有效时保留已记录的那份。重复的 Stripe 订阅立即取消并退还已付账单（按支付加幂等键）。重复的 Play 购买未确认就不确认（Google 退款），已确认就退款并终止（`revoke`）。App Store 的订阅仍由 Apple 管理，服务端保留管理入口，不代为取消。Apple 待批准期间的购买限制另按原规则执行。
 
 ### 配置（Google Play）
 

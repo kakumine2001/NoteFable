@@ -1,9 +1,9 @@
 import Stripe from "stripe";
-import { refreshAppleBillingOwner } from "@/lib/apple-app-store";
 import { optionalEnv } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
+import { resolveSubscription } from "@/lib/subscription-conflict";
 import { PRO_TRIAL_DAYS } from "@/lib/usage-plans";
-import { applePurchasePending, isProStatus, readOwner, subscriptionAction, withUserBillingLock, writeSubscription, type BillingTx } from "@/lib/subscription-state";
+import { applePurchasePending, isProStatus, readOwner, withUserBillingLock, writeSubscription, type BillingTx, type SubscriptionOwner } from "@/lib/subscription-state";
 
 export { isProStatus };
 
@@ -79,6 +79,24 @@ function customerIdOf(subscription: Stripe.Subscription) {
   return typeof subscription.customer === "string" ? subscription.customer : subscription.customer.id;
 }
 
+function verifyStripeSubscription(subscription: Stripe.Subscription, userId: string, customer: string, id: string) {
+  if (!id || subscription.id !== id || customerIdOf(subscription) !== customer ||
+      (subscription.metadata?.userId && subscription.metadata.userId !== userId) ||
+      (!isProStatus(subscription.status) && !["canceled", "incomplete", "incomplete_expired", "unpaid", "paused"].includes(subscription.status))) {
+    throw new Error("Could not verify the current Stripe subscription.");
+  }
+}
+
+// 利用者のロック内で記録済みの Stripe 購読を確かめる。
+// 同じロック内で取得した一覧にあれば、その結果を使える。
+export async function currentStripeSubscription(owner: SubscriptionOwner, listed?: Stripe.Subscription) {
+  const { stripeCustomerId, stripeSubscriptionId } = owner;
+  if (!stripeCustomerId || !stripeSubscriptionId) throw new Error("Missing Stripe subscription binding.");
+  const current = listed ?? await stripe().subscriptions.retrieve(stripeSubscriptionId);
+  verifyStripeSubscription(current, owner.id, stripeCustomerId, stripeSubscriptionId);
+  return current;
+}
+
 function stripeUpdate(subscription: Stripe.Subscription) {
   const period = subscriptionPeriod(subscription);
   return {
@@ -92,13 +110,15 @@ function stripeUpdate(subscription: Stripe.Subscription) {
 }
 
 // ロック内で取り直した購読（Webhook なら通知された 1 件、更新なら顧客の一覧）を持ち主の行に写す。
-async function applySubscription(tx: BillingTx, userId: string, subscriptions: Stripe.Subscription[]) {
-  const snapshot = await readOwner(tx, { id: userId });
+async function applySubscription(tx: BillingTx, userId: string, customer: string, subscriptions: Stripe.Subscription[], notifiedId?: string) {
+  const snapshot = await readOwner(tx, { stripeCustomerId: customer });
   if (!snapshot) return null;
+  if (snapshot.id !== userId) throw new Error("Could not verify Stripe customer ownership.");
   const currentId = snapshot.subscriptionProvider === "stripe" ? snapshot.stripeSubscriptionId : null;
   const recorded = subscriptions.find((sub) => sub.id === currentId);
   const subscription = subscriptions.find((sub) => isProStatus(sub.status)) ?? recorded ?? subscriptions[0];
   if (!subscription) return snapshot.id;
+  verifyStripeSubscription(subscription, userId, customer, notifiedId ?? subscription.id);
 
   // Apple の購入予約で止めた場合は、まだ行に購読が無い。返金の再試行は行の状態に依存させない。
   if (ENDED_STATUSES.has(subscription.status) && subscription.metadata?.[DUPLICATE_MARK] === "1") {
@@ -106,25 +126,21 @@ async function applySubscription(tx: BillingTx, userId: string, subscriptions: S
     if (currentId !== subscription.id) return snapshot.id;
   }
 
-  let owner = await refreshAppleBillingOwner(tx, snapshot);
   const update = stripeUpdate(subscription);
-  // 古い購読の終了通知が遅れていても、新しい唯一の購読を取り消さない。
-  // 一覧に無いとき（Webhook など）も、Stripe で同じ顧客の現状を確認できてから重複を判定する。
-  let current: Stripe.Subscription | undefined;
-  if (currentId && currentId !== subscription.id && isProStatus(subscription.status)) {
-    current = recorded ?? await stripe().subscriptions.retrieve(currentId);
-    if (current.id !== currentId || customerIdOf(current) !== customerIdOf(subscription)) {
-      throw new Error("Could not verify the current Stripe subscription.");
-    }
-    owner = { ...owner, subscriptionStatus: current.status };
-  }
-  const action = subscriptionAction(owner, update);
+  const owner = { ...snapshot, stripeCustomerId: customer };
+  const { action, current } = await resolveSubscription(tx, owner, update, recorded);
   if (action === "duplicate" || (isProStatus(update.status) && owner.stripeSubscriptionId !== subscription.id && applePurchasePending(owner))) {
     await stopDuplicate(subscription);
     if (current) await writeSubscription(tx, owner, stripeUpdate(current));
     return owner.id;
   }
-  if (action === "write") await writeSubscription(tx, owner, update);
+  if (action === "write") {
+    // 取り消しが失敗したあと、こちらが唯一の購読になった。次の通常の請求を重複扱いしない。
+    if (!ENDED_STATUSES.has(subscription.status) && subscription.metadata?.[DUPLICATE_MARK] === "1") {
+      await stripe().subscriptions.update(subscription.id, { metadata: { [DUPLICATE_MARK]: "" } });
+    }
+    await writeSubscription(tx, owner, update);
+  }
   return owner.id;
 }
 
@@ -132,13 +148,14 @@ async function applySubscription(tx: BillingTx, userId: string, subscriptions: S
 // 持ち主の行が無い（アカウントを削除した）のに課金が続く NoteFable の購読は、その場で止める。
 export async function syncSubscription(subscriptionId: string) {
   const first = await stripe().subscriptions.retrieve(subscriptionId);
-  const owner = await prisma.user.findUnique({ where: { stripeCustomerId: customerIdOf(first) }, select: { id: true } });
+  const customer = customerIdOf(first);
+  const owner = await prisma.user.findUnique({ where: { stripeCustomerId: customer }, select: { id: true } });
   if (!owner) {
     if (first.metadata?.userId && !ENDED_STATUSES.has(first.status)) await cancelSubscription(first.id);
     return null;
   }
   // ロックを取ってから取り直す（待っている間に状態が変わっていても、最新の状態を書く）。
-  return withUserBillingLock(owner.id, async (tx) => applySubscription(tx, owner.id, [await stripe().subscriptions.retrieve(subscriptionId)]));
+  return withUserBillingLock(owner.id, async (tx) => applySubscription(tx, owner.id, customer, [await stripe().subscriptions.retrieve(subscriptionId)], subscriptionId));
 }
 
 // 状態を変える前に全ページを読む（open の決済画面は閉じると一覧から消える）。
@@ -164,7 +181,7 @@ export async function refreshCustomer(user: { id: string; stripeCustomerId: stri
   const customer = user.stripeCustomerId;
   if (!customer) return;
   await withUserBillingLock(user.id, async (tx) => {
-    await applySubscription(tx, user.id, await customerSubscriptions(customer));
+    await applySubscription(tx, user.id, customer, await customerSubscriptions(customer));
   });
 }
 
@@ -187,7 +204,7 @@ export async function blockApplePurchaseForStripe(tx: BillingTx, userId: string,
   await expireOpenCheckouts(customer);
   const live = (await customerSubscriptions(customer)).filter((subscription) => !ENDED_STATUSES.has(subscription.status));
   if (!live.length) return false;
-  await applySubscription(tx, userId, live);
+  await applySubscription(tx, userId, customer, live);
   return true;
 }
 
@@ -208,7 +225,7 @@ export async function createCheckoutUrl(userId: string, origin: string) {
     const past = await customerSubscriptions(customer);
     const live = past.filter((subscription) => !ENDED_STATUSES.has(subscription.status));
     if (live.length) {
-      await applySubscription(tx, userId, live);
+      await applySubscription(tx, userId, customer, live);
       return { conflict: true };
     }
     // 無料の試用は初めての申し込みだけ（行にも Stripe にも、過去の購読が無い）。支払い方法は決済画面で登録する。

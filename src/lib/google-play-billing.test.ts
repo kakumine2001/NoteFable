@@ -1,7 +1,18 @@
 import { generateKeyPairSync } from "crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ findUnique: vi.fn(), update: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  findUnique: vi.fn(), update: vi.fn(), signedInUser: vi.fn(),
+  stripeRetrieve: vi.fn(), stripeList: vi.fn(), stripeUpdate: vi.fn(), stripeCancel: vi.fn(),
+}));
+vi.mock("stripe", () => ({
+  default: class FakeStripe {
+    subscriptions = { retrieve: mocks.stripeRetrieve, list: mocks.stripeList, update: mocks.stripeUpdate, cancel: mocks.stripeCancel };
+  },
+}));
+vi.mock("@/app/api/billing/account", () => ({ signedInUser: mocks.signedInUser }));
+vi.mock("@/lib/usage-limits", () => ({ usageSummary: async ({ plan }: { plan: string }) => ({ tier: plan === "PRO" ? "pro" : "member" }) }));
+vi.mock("@/lib/stored-files", () => ({ scheduleStorageMaintenance: vi.fn(), storageSummary: async () => ({ used: 1, limit: 2 }) }));
 // トランザクションの始まりと終わり、承認の呼び出しの順を記録する。
 const events: string[] = [];
 vi.mock("@/lib/prisma", () => {
@@ -19,6 +30,8 @@ vi.mock("@/lib/prisma", () => {
   };
 });
 import { exportJWK, generateKeyPair, SignJWT, createLocalJWKSet } from "jose";
+import { GET } from "@/app/api/billing/route";
+import { syncSubscription } from "./billing";
 import { blockApplePurchaseForPlay, cancelPlayRenewal, claimPlayPurchase, playStatus, syncPlayPurchase, verifyPushToken } from "./google-play-billing";
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
@@ -37,7 +50,7 @@ function play(state: string, extra: Record<string, unknown> = {}) {
 
 // Google の OAuth と Play Developer API を偽の fetch で返す。呼ばれた API の道筋を記録する。
 const calls: string[] = [];
-function stubGoogle(subscription: unknown) {
+function stubGoogle(subscription: unknown, byToken: Record<string, unknown> = {}) {
   calls.length = 0;
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
     const url = String(input);
@@ -45,12 +58,17 @@ function stubGoogle(subscription: unknown) {
       return new Response(JSON.stringify({ access_token: "at", expires_in: 3600 }), { status: 200 });
     }
     calls.push(`${init?.method ?? "GET"} ${url.replace("https://androidpublisher.googleapis.com/androidpublisher/v3/applications/com.kakumine.notefable/", "")}`);
-    return url.includes("subscriptionsv2") ? new Response(JSON.stringify(subscription), { status: 200 }) : new Response("", { status: 200 });
+    if (!url.includes("subscriptionsv2")) return new Response("", { status: 200 });
+    const token = url.split("/").at(-1)!;
+    const result = byToken[token] ?? subscription;
+    return result instanceof Response ? result : Response.json(result);
   }));
 }
 
 const owner = { id: "u1", subscriptionProvider: null, subscriptionStatus: null, stripeSubscriptionId: null, googlePurchaseToken: null };
-const webPro = { ...owner, subscriptionProvider: "stripe", stripeSubscriptionId: "sub_1", subscriptionStatus: "active" };
+const webPro = { ...owner, subscriptionProvider: "stripe", stripeCustomerId: "cus_1", stripeSubscriptionId: "sub_1", subscriptionStatus: "active" };
+const playPro = { ...owner, subscriptionProvider: "google", googlePurchaseToken: "old", subscriptionStatus: "active" };
+const stripeSub = { id: "sub_1", customer: "cus_1", status: "active", metadata: { userId: "u1" }, items: { data: [] } };
 
 // 行の読み出し: id で読むと users[id]、購入トークンで読むと tokens[token]。
 function rows(users: Record<string, unknown>, tokens: Record<string, unknown> = {}) {
@@ -66,6 +84,9 @@ describe("google play billing", () => {
     vi.stubEnv("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON", JSON.stringify({ client_email: "sa@example.iam.gserviceaccount.com", private_key: privateKey }));
     vi.stubEnv("GOOGLE_PLAY_PUSH_SERVICE_ACCOUNT", "pubsub-push@example.iam.gserviceaccount.com");
     vi.stubEnv("GOOGLE_PLAY_PRODUCT_ID", "notefable_pro");
+    vi.stubEnv("STRIPE_SECRET_KEY", "mock");
+    vi.stubEnv("STRIPE_WEBHOOK_SECRET", "mock");
+    mocks.stripeRetrieve.mockResolvedValue(stripeSub);
     mocks.update.mockResolvedValue({});
     rows({ u1: owner });
   });
@@ -150,7 +171,118 @@ describe("google play billing", () => {
     stubGoogle(play("ACTIVE"));
     await syncPlayPurchase("tok");
     expect(calls).toContain("POST purchases/subscriptions/notefable_pro/tokens/tok:revoke");
+    expect(mocks.stripeRetrieve.mock.calls).toEqual([["sub_1"], ["sub_1"]]);
     expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it("keeps Stripe on refresh when the recorded Play purchase has expired and its notification is late", async () => {
+    const row = { ...playPro, stripeCustomerId: "cus_1", plan: "PRO", subscriptionPeriodEnd: new Date(future) };
+    mocks.signedInUser.mockResolvedValue({ ...row });
+    mocks.findUnique.mockImplementation(async () => ({ ...row }));
+    mocks.update.mockImplementationOnce(async ({ data }) => Object.assign(row, data));
+    mocks.stripeList.mockResolvedValue({ data: [stripeSub] });
+    stubGoogle(play("EXPIRED"));
+    const response = await GET(new Request("https://example.com/api/billing?refresh=1"));
+    expect(await response.json()).toMatchObject({ provider: "stripe", plan: "pro" });
+    expect(mocks.stripeUpdate).not.toHaveBeenCalled();
+    expect(mocks.stripeCancel).not.toHaveBeenCalled();
+    expect(mocks.update).toHaveBeenCalledOnce();
+    expect(calls.every((call) => call === "GET purchases/subscriptionsv2/tokens/old")).toBe(true);
+  });
+
+  it("defers Play on a failed Stripe refresh and accepts it on a later notification after cancellation", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const row = { ...webPro, googlePurchaseToken: "tok", plan: "PRO" };
+    mocks.signedInUser.mockResolvedValue(row);
+    rows({ u1: row }, { tok: row });
+    mocks.stripeList.mockRejectedValueOnce(new Error("offline"));
+    mocks.stripeRetrieve.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({ ...stripeSub, status: "canceled" });
+    stubGoogle(play("ACTIVE"));
+    await GET(new Request("https://example.com/api/billing?refresh=1"));
+    expect(mocks.stripeRetrieve).toHaveBeenCalledOnce();
+    expect(mocks.update).not.toHaveBeenCalled();
+    await syncPlayPurchase("tok");
+    expect(mocks.update.mock.lastCall![0].data).toMatchObject({ subscriptionProvider: "google", googlePurchaseToken: "tok", plan: "PRO" });
+    expect(calls.some((call) => call.startsWith("POST"))).toBe(false);
+  });
+
+  it.each([{ customer: "other" }, { id: "sub_other" }, { metadata: { userId: "other" } }, { status: "unknown" }])(
+    "defers both claim and notification when Stripe cannot verify the recorded subscription (%o)", async (invalid) => {
+      rows({ u1: webPro });
+      mocks.stripeRetrieve.mockResolvedValue({ ...stripeSub, ...invalid });
+      stubGoogle(play("ACTIVE"));
+      await expect(claimPlayPurchase("u1", "tok")).rejects.toThrow("Could not verify");
+      await expect(syncPlayPurchase("tok")).rejects.toThrow("Could not verify");
+      expect(mocks.update).not.toHaveBeenCalled();
+      expect(calls.some((call) => call.startsWith("POST"))).toBe(false);
+    },
+  );
+
+  it.each(["claim", "notification"])("keeps an unrelated new Play token after expiry of its predecessor (%s)", async (source) => {
+    rows({ u1: playPro });
+    stubGoogle(play("ACTIVE", { acknowledgementState: "ACKNOWLEDGEMENT_STATE_PENDING" }), { old: play("EXPIRED") });
+    if (source === "claim") await expect(claimPlayPurchase("u1", "new")).resolves.toBe("subscribed");
+    else await syncPlayPurchase("new");
+    expect(mocks.update.mock.lastCall![0].data).toMatchObject({ googlePurchaseToken: "new", plan: "PRO" });
+    expect(calls.slice(-2)).toEqual(["GET purchases/subscriptionsv2/tokens/old", "POST purchases/subscriptions/notefable_pro/tokens/new:acknowledge"]);
+  });
+
+  it.each([{ linkedPurchaseToken: "old" }, { outOfAppPurchaseContext: { expiredPurchaseToken: "old" } }])(
+    "accepts an explicitly linked replacement without reading the old token (%o)", async (link) => {
+      rows({ u1: playPro }, { old: playPro });
+      stubGoogle(play("ACTIVE", { ...link, externalAccountIdentifiers: {} }), { old: new Response(null, { status: 410 }) });
+      await syncPlayPurchase("new");
+      expect(calls).toEqual(Array(2).fill("GET purchases/subscriptionsv2/tokens/new"));
+      expect(mocks.update.mock.lastCall![0].data).toMatchObject({ googlePurchaseToken: "new", plan: "PRO" });
+    },
+  );
+
+  it("checks Stripe under lock before accepting a pending acknowledgement, then acknowledges after commit", async () => {
+    events.length = 0;
+    rows({ u1: webPro });
+    mocks.stripeRetrieve.mockImplementationOnce(async () => {
+      events.push("stripe:read");
+      return { ...stripeSub, status: "canceled" };
+    });
+    stubGoogle(play("ACTIVE", { acknowledgementState: "ACKNOWLEDGEMENT_STATE_PENDING" }));
+    await expect(claimPlayPurchase("u1", "new")).resolves.toBe("subscribed");
+    expect(events).toEqual(["lock:start", "stripe:read", "lock:end"]);
+    expect(calls.at(-1)).toBe("POST purchases/subscriptions/notefable_pro/tokens/new:acknowledge");
+    expect(mocks.update.mock.lastCall![0].data).toMatchObject({ googlePurchaseToken: "new", plan: "PRO" });
+  });
+
+  it.each(["CANCELED", "IN_GRACE_PERIOD"])("retains a still-entitled Play purchase (%s) without an account id", async (state) => {
+    rows({ u1: playPro });
+    stubGoogle(play("ACTIVE"), { old: play(state, { externalAccountIdentifiers: {} }) });
+    await syncPlayPurchase("new");
+    expect(calls.slice(-2)).toEqual(["GET purchases/subscriptionsv2/tokens/old", "POST purchases/subscriptions/notefable_pro/tokens/new:revoke"]);
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["offline", new Response("offline", { status: 503 })],
+    ["wrong account", play("ACTIVE", { externalAccountIdentifiers: { obfuscatedExternalAccountId: "u2" } })],
+    ["wrong product", play("ACTIVE", { lineItems: [{ productId: "other", expiryTime: future }] })],
+    ["unknown state", play("UNKNOWN")],
+    ["missing expiry", play("CANCELED", { lineItems: [{ productId: "notefable_pro" }] })],
+  ])("leaves Stripe and Play alone if the recorded Play token cannot be verified (%s)", async (_reason, invalid) => {
+    mocks.findUnique.mockImplementation(async ({ where }) => where.googlePurchaseToken === "new" ? null : playPro);
+    stubGoogle(play("ACTIVE"), { old: invalid });
+    await expect(syncSubscription("sub_1")).rejects.toThrow();
+    await expect(syncPlayPurchase("new")).rejects.toThrow();
+    expect(mocks.stripeUpdate).not.toHaveBeenCalled();
+    expect(mocks.stripeCancel).not.toHaveBeenCalled();
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(calls.some((call) => call.startsWith("POST"))).toBe(false);
+  });
+
+  it("checks the incoming Play account inside the lock even when the token finds a user", async () => {
+    rows({ u1: webPro }, { tok: { id: "u1" } });
+    stubGoogle(play("ACTIVE", { externalAccountIdentifiers: { obfuscatedExternalAccountId: "other" } }));
+    await expect(syncPlayPurchase("tok")).rejects.toThrow("purchase owner");
+    expect(mocks.stripeRetrieve).not.toHaveBeenCalled();
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(calls.some((call) => call.startsWith("POST"))).toBe(false);
   });
 
   it("accepts a receipt without an account id only when the token is already this user's", async () => {

@@ -3,8 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   retrieve: vi.fn(), list: vi.fn(), cancel: vi.fn(), customersCreate: vi.fn(), customersDel: vi.fn(),
   sessionsList: vi.fn(), sessionsExpire: vi.fn(), sessionsCreate: vi.fn(), sessionsRetrieve: vi.fn(), invoicePayments: vi.fn(), refund: vi.fn(), subUpdate: vi.fn(),
-  findUnique: vi.fn(), update: vi.fn(), locks: [] as string[],
+  findUnique: vi.fn(), update: vi.fn(), locks: [] as string[], playStatus: vi.fn(),
 }));
+vi.mock("@/lib/google-play-billing", () => ({ currentPlayStatus: mocks.playStatus }));
 vi.mock("stripe", async (load) => {
   const actual = await load<typeof import("stripe")>();
   class FakeStripe {
@@ -38,7 +39,7 @@ function subscription(id: string, status: string, extra: Record<string, unknown>
 }
 
 const owner = (extra: Record<string, unknown> = {}) => ({
-  id: "u1", subscriptionProvider: null, subscriptionStatus: null, stripeSubscriptionId: null, googlePurchaseToken: null, ...extra,
+  id: "u1", subscriptionProvider: null, subscriptionStatus: null, stripeCustomerId: "cus_1", stripeSubscriptionId: null, googlePurchaseToken: null, ...extra,
 });
 const LOCK = "notefable-billing:user:u1";
 
@@ -46,6 +47,7 @@ describe("billing", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.findUnique.mockReset();
+    mocks.subUpdate.mockReset();
     vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_x");
     vi.stubEnv("STRIPE_PRICE_ID", "price_x");
     vi.stubEnv("STRIPE_WEBHOOK_SECRET", "whsec_x");
@@ -83,7 +85,7 @@ describe("billing", () => {
 
   it("keeps Pro through payment retries and a scheduled cancellation, then turns it off", async () => {
     const current = owner({ subscriptionProvider: "stripe", stripeSubscriptionId: "sub_1", subscriptionStatus: "active" });
-    mocks.findUnique.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => ("stripeCustomerId" in where ? { id: "u1" } : current));
+    mocks.findUnique.mockResolvedValue(current);
     const run = async (sub: ReturnType<typeof subscription>) => {
       mocks.retrieve.mockResolvedValue(sub);
       await syncSubscription("sub_1");
@@ -97,12 +99,13 @@ describe("billing", () => {
   });
 
   it("ignores a late notice about an old subscription and stops a duplicate one while another is Pro", async () => {
-    mocks.findUnique.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => ("stripeCustomerId" in where
-      ? { id: "u1" } : owner({ subscriptionProvider: "google", googlePurchaseToken: "tok", subscriptionStatus: "active" })));
+    mocks.findUnique.mockResolvedValue(owner({ subscriptionProvider: "google", googlePurchaseToken: "tok", subscriptionStatus: "active" }));
+    mocks.playStatus.mockResolvedValue("active");
     mocks.retrieve.mockResolvedValue(subscription("sub_old", "canceled"));
     await syncSubscription("sub_old");
     expect(mocks.update).not.toHaveBeenCalled();
     expect(mocks.cancel).not.toHaveBeenCalled();
+    expect(mocks.playStatus).not.toHaveBeenCalled();
     // 2 つ目の購読は取り消して、支払われた請求を返金する（冪等キー付き）。
     mocks.retrieve.mockResolvedValue(subscription("sub_dup", "active", { latest_invoice: "in_1" }));
     mocks.cancel.mockResolvedValue({});
@@ -112,6 +115,7 @@ describe("billing", () => {
     ] });
     mocks.refund.mockResolvedValue({});
     await syncSubscription("sub_dup");
+    expect(mocks.playStatus).toHaveBeenCalledOnce();
     expect(mocks.cancel).toHaveBeenCalledWith("sub_dup");
     // 取り消す前に印を付ける（返金に失敗しても、再送で印を見てやり直せる）。
     expect(mocks.subUpdate).toHaveBeenCalledWith("sub_dup", { metadata: { notefable_duplicate: "1" } });
@@ -128,6 +132,70 @@ describe("billing", () => {
     await syncSubscription("sub_dup");
     expect(mocks.cancel).not.toHaveBeenCalled();
     expect(mocks.refund).toHaveBeenCalledOnce();
+    expect(mocks.playStatus).toHaveBeenCalledOnce();
+  });
+
+  it("defers a new Stripe subscription until its owner's Play purchase can be checked under lock", async () => {
+    const row = owner({ subscriptionProvider: "google", googlePurchaseToken: "tok", subscriptionStatus: "active" });
+    mocks.findUnique.mockResolvedValue(row);
+    mocks.retrieve.mockResolvedValue(subscription("sub_new", "active"));
+    mocks.playStatus.mockRejectedValueOnce(new Error("Play offline")).mockResolvedValueOnce("canceled");
+    await expect(syncSubscription("sub_new")).rejects.toThrow("Play offline");
+    expect(mocks.playStatus).toHaveBeenCalledWith(row);
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.subUpdate).not.toHaveBeenCalled();
+    await syncSubscription("sub_new");
+    expect(mocks.locks).toEqual([LOCK, LOCK]);
+    expect(mocks.update.mock.lastCall![0].data).toMatchObject({ plan: "PRO", stripeSubscriptionId: "sub_new" });
+    expect(mocks.cancel).not.toHaveBeenCalled();
+    expect(mocks.refund).not.toHaveBeenCalled();
+  });
+
+  it("clears a failed cancellation's mark before keeping that subscription and never refunds its renewal", async () => {
+    const row = owner({ subscriptionProvider: "stripe", stripeSubscriptionId: "old", subscriptionStatus: "active" });
+    const old = subscription("old", "active");
+    const next = { ...subscription("new", "active"), latest_invoice: "initial" };
+    mocks.findUnique.mockImplementation(async () => ({ ...row }));
+    mocks.update.mockImplementation(async ({ data }) => Object.assign(row, data));
+    mocks.retrieve.mockImplementation(async (id) => structuredClone(id === "new" ? next : old));
+    mocks.subUpdate.mockImplementation(async (_id, { metadata }) => Object.assign(next.metadata, metadata));
+    mocks.cancel.mockRejectedValueOnce(new Error("cancel offline"));
+    await expect(syncSubscription("new")).rejects.toThrow("cancel offline");
+    expect(next.metadata).toMatchObject({ notefable_duplicate: "1" });
+    old.status = "canceled";
+    mocks.subUpdate.mockRejectedValueOnce(new Error("update offline"));
+    await expect(syncSubscription("new")).rejects.toThrow("update offline");
+    expect(mocks.update).not.toHaveBeenCalled();
+    await syncSubscription("new");
+    expect(mocks.subUpdate).toHaveBeenLastCalledWith("new", { metadata: { notefable_duplicate: "" } });
+    expect(row).toMatchObject({ plan: "PRO", stripeSubscriptionId: "new" });
+    next.latest_invoice = "renewal";
+    await syncSubscription("new");
+    next.status = "canceled";
+    await syncSubscription("new");
+    expect(row).toMatchObject({ plan: "FREE", stripeSubscriptionId: "new" });
+    expect(mocks.invoicePayments).not.toHaveBeenCalled();
+    expect(mocks.refund).not.toHaveBeenCalled();
+  });
+
+  it("retries a failed refund for a confirmed duplicate without stopping the subscription twice", async () => {
+    const row = owner({ subscriptionProvider: "google", googlePurchaseToken: "tok", subscriptionStatus: "active" });
+    const duplicate = subscription("dup", "active", { latest_invoice: "in_dup" });
+    mocks.findUnique.mockResolvedValue(row);
+    mocks.playStatus.mockResolvedValueOnce("past_due");
+    mocks.retrieve.mockImplementation(async () => structuredClone(duplicate));
+    mocks.subUpdate.mockImplementationOnce(async (_id, { metadata }) => Object.assign(duplicate.metadata, metadata));
+    mocks.cancel.mockImplementationOnce(async () => { duplicate.status = "canceled"; });
+    mocks.invoicePayments.mockResolvedValue({ data: [{ id: "paid", status: "paid", payment: { payment_intent: "pi_dup" } }] });
+    mocks.refund.mockRejectedValueOnce(new Error("refund offline")).mockResolvedValueOnce({});
+    await expect(syncSubscription("dup")).rejects.toThrow("refund offline");
+    await syncSubscription("dup");
+    expect(mocks.cancel).toHaveBeenCalledExactlyOnceWith("dup");
+    expect(mocks.playStatus).toHaveBeenCalledOnce();
+    expect(mocks.refund).toHaveBeenCalledTimes(2);
+    expect(mocks.refund.mock.calls[1]).toEqual(mocks.refund.mock.calls[0]);
+    expect(mocks.refund.mock.calls[1][1]).toEqual({ idempotencyKey: "notefable-duplicate-refund-paid" });
+    expect(mocks.update).not.toHaveBeenCalled();
   });
 
   it("cancels a live NoteFable subscription whose account is gone, and leaves other customers alone", async () => {

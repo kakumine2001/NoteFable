@@ -18,6 +18,7 @@ import {
   syncApplePurchase,
 } from "@/lib/apple-app-store";
 import { subscriptionAction } from "@/lib/subscription-state";
+import { resolveSubscription } from "@/lib/subscription-conflict";
 import { usageTier } from "@/lib/usage-limits";
 
 const mockUsers = vi.hoisted(() => ({
@@ -29,6 +30,10 @@ const mockUsers = vi.hoisted(() => ({
 const mockAppleLocks = vi.hoisted(() => ({
   withAppleBillingLocks: vi.fn(),
 }));
+
+const otherProviders = vi.hoisted(() => ({ stripe: vi.fn(), play: vi.fn() }));
+vi.mock("@/lib/billing", () => ({ currentStripeSubscription: otherProviders.stripe }));
+vi.mock("@/lib/google-play-billing", () => ({ currentPlayStatus: otherProviders.play }));
 
 const mockAppleLib = vi.hoisted(() => {
   const byEnv = {
@@ -248,6 +253,44 @@ describe("App Store entitlement", () => {
     expect(subscriptionAction(sandboxOwner, { ...base, provider: "apple_sandbox", appleSandboxOriginalTransactionId: "20000002" })).toBe("duplicate");
     const realOwner = { ...sandboxOwner, subscriptionProvider: "stripe", stripeSubscriptionId: "sub_1" };
     expect(subscriptionAction(realOwner, { ...base, provider: "apple_sandbox", appleSandboxOriginalTransactionId: "20000001" })).toBe("duplicate");
+  });
+
+  it.each(["stripe", "google"])("rechecks a stale %s entitlement before accepting a Production purchase", async (provider) => {
+    stubAppleEnv();
+    const payload = setupSubscriptionApi("Production", "new");
+    mockAppleLib.byEnv.Production.verifyAndDecodeTransaction.mockResolvedValue(payload);
+    const user = { id: "user", appleAppAccountToken: ACCOUNT_TOKEN, subscriptionProvider: provider, subscriptionStatus: "active" };
+    mockUsers.findUnique.mockResolvedValue(user);
+    otherProviders.stripe.mockResolvedValue({ status: "canceled" });
+    otherProviders.play.mockResolvedValue("canceled");
+    await expect(claimApplePurchase("user", "signed")).resolves.toBe("subscribed");
+    expect(provider === "stripe" ? otherProviders.stripe : otherProviders.play).toHaveBeenCalledOnce();
+    expect(mockUsers.update.mock.lastCall![0].data).toMatchObject({ plan: "PRO", subscriptionProvider: "apple", appleOriginalTransactionId: "new" });
+  });
+
+  it("checks even unexpired Production purchases before treating a real purchase as a duplicate", async () => {
+    stubAppleEnv();
+    const payload = setupSubscriptionApi("Production", "old");
+    const api = mockAppleLib.byEnv.Production;
+    const tx = { user: mockUsers } as never;
+    const owner = {
+      id: "user", subscriptionProvider: "apple", subscriptionStatus: "active", subscriptionPeriodEnd: new Date(futureEnd),
+      appleOriginalTransactionId: "old", stripeSubscriptionId: null, googlePurchaseToken: null,
+    };
+    const update = { provider: "google" as const, googlePurchaseToken: "new", status: "active", periodStart: null, periodEnd: end, cancelAt: null };
+    mockUsers.findUnique.mockResolvedValue({ appleAppAccountToken: ACCOUNT_TOKEN });
+    api.getAllSubscriptionStatuses.mockRejectedValueOnce(new Error("offline"));
+    await expect(resolveSubscription(tx, owner, update)).rejects.toThrow("offline");
+    api.getAllSubscriptionStatuses.mockResolvedValueOnce({ data: [{ lastTransactions: [{
+      originalTransactionId: "old", signedTransactionInfo: "tx", signedRenewalInfo: "renewal", status: 999,
+    }] }] });
+    await expect(resolveSubscription(tx, owner, update)).rejects.toThrow("status is not available");
+    api.verifyAndDecodeTransaction.mockResolvedValueOnce({ ...payload, appAccountToken: "other" });
+    await expect(resolveSubscription(tx, owner, update)).rejects.toThrow("Could not reconcile");
+    expect(mockUsers.update).not.toHaveBeenCalled();
+    api.verifyAndDecodeTransaction.mockResolvedValueOnce(payload).mockResolvedValueOnce({ ...payload, revocationDate: Date.now() });
+    await expect(resolveSubscription(tx, owner, update)).resolves.toMatchObject({ action: "duplicate" });
+    await expect(resolveSubscription(tx, owner, update)).resolves.toMatchObject({ action: "write" });
   });
 
   it("syncs Sandbox notifications without appAccountToken using appleSandboxOriginalTransactionId", async () => {
