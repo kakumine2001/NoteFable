@@ -34,6 +34,7 @@
     "@excalidraw/excalidraw": "0.18.0-2c3dcc0",
     "@excalidraw/mermaid-to-excalidraw": "3.6.0",
     "@mathjax/src": "4.1.3",
+    "@napi-rs/canvas": "0.1.80",
     "@prisma/adapter-pg": "^7.8.0",
     "@prisma/client": "^7.8.0",
     "@tiptap/core": "3.31.4",
@@ -64,6 +65,7 @@
     "rehype-katex": "^7.0.1",
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
+    "roughjs": "4.6.4",
     "sharp": "^0.34.5",
     "stripe": "^23.1.0"
   },

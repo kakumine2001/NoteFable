@@ -756,7 +756,7 @@ async function runPreview(value: unknown, ctx: ToolContext): Promise<ToolRun> {
   const label = fmt("Previewed “{title}”", { title: page.title });
   const repeated = { content: "This page version and area were already previewed in this answer. Use that image.", label };
   if (budget.sent.has(key)) return repeated;
-  const image = await adapter.preview(page, target);
+  const image = await adapter.preview(page, target, { userId: ctx.userId, signal: ctx.signal });
   if (ctx.signal?.aborted) return answerStopped();
   if (!image) return fail("The preview could not be rendered. Check the target with read_note.");
   // Reads can run in parallel. Only commit the bytes actually returned, and

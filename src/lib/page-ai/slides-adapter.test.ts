@@ -45,7 +45,7 @@ function assertStrictSchema(schema: Record<string, unknown>, path = "$") {
     const req = [...((schema.required ?? []) as string[])].sort();
     expect(req, `${path}.required`).toEqual(props);
     for (const [k, v] of Object.entries((schema.properties ?? {}) as Record<string, Record<string, unknown>>)) {
-      expect(["src", "generated", "pendingImagePrompt", "pageId", "frameId", "dataURL"], path).not.toContain(k);
+      expect(["src", "generated", "pendingImagePrompt", "pageId", "frameName", "sourceVersion", "dataURL"], path).not.toContain(k);
       assertStrictSchema(v, `${path}.${k}`);
     }
   }
@@ -69,6 +69,9 @@ describe("slidesAdapter", () => {
     expect(fields.op.enum).toEqual(expect.arrayContaining(["add_element", "arrange_elements", "update_element", "update_slides", "restyle_deck"]));
     expect(fields.action.enum).toEqual(expect.arrayContaining(["group", "ungroup", "duplicate", "move", "front", "distribute_x"]));
     expect(fields.x).toEqual({ type: ["number", "null"] });
+    expect(fields.elementType.enum).toContain("whiteboard");
+    expect(fields.boardId).toMatchObject({ type: ["string", "null"] });
+    expect(fields.frameId).toMatchObject({ type: ["string", "null"] });
     expect(Object.keys(fields).length).toBeLessThan(50);
     for (const tool of [slidesAdapter.create!.tool, slidesAdapter.edit!.tool]) {
       expect(tool.description).toContain("1920×1080");

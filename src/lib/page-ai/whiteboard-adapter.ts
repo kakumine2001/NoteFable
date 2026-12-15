@@ -258,6 +258,10 @@ export const whiteboardAdapter: PageAdapter = {
   inspect: inspectWhiteboard,
   reconcile: reconcileWhiteboard,
   readImages: readWhiteboardImages,
+  async preview(page, { elementIds }, { userId, signal }) {
+    const { previewBoard } = await import("./server-board");
+    return previewBoard(page, elementIds, userId, signal);
+  },
   ...canvasStorage("whiteboard"),
 
   read(page) {

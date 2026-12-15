@@ -3,7 +3,7 @@ import { isNoteImageUrl, parseNoteFileUrl } from "@/lib/note-file-keys";
 import { requireFields, SlidesEditError } from "@/lib/slides/ai-edit-error";
 import { formatSlideSpans, styleSlideElement } from "@/lib/slides/ai-element-style";
 import { boxesOverlap, contentBox, describeFitProblems, FIT_TOLERANCE, measureRichDocHeight } from "@/lib/slides/ai-fit";
-import { createImageElement, createLineElement, createShapeElement, createTableElement, createTextElement } from "@/lib/slides/factory";
+import { createImageElement, createLineElement, createShapeElement, createTableElement, createTextElement, createWhiteboardElement } from "@/lib/slides/factory";
 import { alignElements, distributeElements, expandGroups, rotatedBounds, selectionUnits, type Box } from "@/lib/slides/geometry";
 import {
   newId, SHAPE_KINDS, SLIDE_HEIGHT, SLIDE_WIDTH,
@@ -12,16 +12,20 @@ import {
 import { addElements, cloneElements, deleteElements, groupElements, reorderElements, ungroupElements } from "@/lib/slides/ops";
 import { isRichDocEmpty, type RichDoc } from "@/lib/slides/rich-text";
 
-export const ADD_ELEMENT_TYPES = ["text", "shape", "line", "image", "table"] as const;
+export const ADD_ELEMENT_TYPES = ["text", "shape", "line", "image", "table", "whiteboard"] as const;
+// Only the server adapter can provide rendered, owned board assets. A JSON
+// tool argument cannot forge a symbol or inject a file path.
+export const RESOLVED_FRAME = Symbol("resolved whiteboard frame");
+export type SlideFrameAsset = Parameters<typeof createWhiteboardElement>[0];
 export const ELEMENT_ACTIONS = [
   "front", "back", "forward", "backward", "group", "ungroup",
   "left", "hcenter", "right", "top", "vcenter", "bottom", "distribute_x", "distribute_y", "move", "duplicate", "delete",
 ] as const;
 const geometryFields = ["x", "y", "w", "h", "rotation", "opacity"] as const;
 const tableFields = ["rows", "rowCount", "columnCount", "cols", "cells"] as const;
-export const ELEMENT_PATCH_FIELDS = [...geometryFields, ...tableFields, "style", "shape", "spans", "alt"] as const;
+export const ELEMENT_PATCH_FIELDS = [...geometryFields, ...tableFields, "style", "shape", "spans", "alt", "boardId", "frameId"] as const;
 
-type Input = Record<string, unknown>;
+type Input = Record<string, unknown> & { [RESOLVED_FRAME]?: SlideFrameAsset };
 const given = (value: unknown) => value != null && !(Array.isArray(value) && !value.length);
 
 function numberInRange(value: unknown, name: string, min: number, max: number): number {
@@ -176,7 +180,11 @@ export function editSlideElement(
   rewrite: (element: TextElement | ShapeElement, body: string) => RichDoc,
 ): SlideElement {
   const type = before?.type ?? input.elementType;
-  if (!before && !ADD_ELEMENT_TYPES.some((name) => name === type)) throw new SlidesEditError("add_element requires elementType text, shape, line, image or table.");
+  if (!before && !ADD_ELEMENT_TYPES.some((name) => name === type)) throw new SlidesEditError("add_element requires elementType text, shape, line, image, whiteboard or table.");
+  const frame = input[RESOLVED_FRAME];
+  if ((input.boardId != null || input.frameId != null) && (!frame || type !== "whiteboard")) {
+    throw new SlidesEditError("Only a verified whiteboard element accepts boardId and frameId.");
+  }
   if (before && input.elementType != null && input.elementType !== type) throw new SlidesEditError("elementType does not match the existing element.");
   const tableEdit = tableFields.some((key) => given(input[key]));
   const patch = ELEMENT_PATCH_FIELDS.some((key) => given(input[key]));
@@ -193,6 +201,10 @@ export function editSlideElement(
       case "text": element = createTextElement(); break;
       case "shape": element = createShapeElement(shape ?? "rect"); break;
       case "line": element = createLineElement(); break;
+      case "whiteboard":
+        if (!frame) throw new SlidesEditError("A whiteboard snapshot needs an owned boardId.");
+        element = createWhiteboardElement(frame);
+        break;
       case "image":
         if (!body && !prompt) throw new SlidesEditError("An image needs a body image line or imagePrompt.");
         element = createImageElement("", 0, 0);
@@ -201,6 +213,10 @@ export function editSlideElement(
       default: throw new SlidesEditError("Unknown element type.");
     }
   } else if (element.type === "table" && tableEdit) element = editTable(element, input);
+  else if (element.type === "whiteboard" && frame) {
+    const { src, frameId, frameName, pageId, sourceVersion } = createWhiteboardElement(frame);
+    element = { ...element, src, frameId, frameName, pageId, sourceVersion };
+  }
 
   if (element.type === "shape" && shape) element = { ...element, shape };
   if (element.type === "image") element = replaceImage(element, body, prompt, input.alt);

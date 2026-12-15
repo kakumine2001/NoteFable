@@ -2,6 +2,10 @@ import type { NextConfig } from "next";
 import { siteApiBlockRewrites, workspaceManifestRewrites } from "./src/lib/hosts";
 
 const nextConfig: NextConfig = {
+  serverExternalPackages: ["@napi-rs/canvas"],
+  outputFileTracingIncludes: {
+    "/api/chat": ["./node_modules/@excalidraw/excalidraw/dist/prod/fonts/**/*.woff2"],
+  },
   outputFileTracingExcludes: {
     "/api/*": ["./next.config.ts"],
   },

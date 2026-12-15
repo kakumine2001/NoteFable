@@ -54,6 +54,7 @@ export type AdapterContext = {
   excludeMessageIds: string[];
   // この発言で利用者が書いた依頼だけ。選区の引用・添付・過去の発言は含めない。
   userRequest?: string;
+  signal?: AbortSignal;
 };
 
 // 同じ回答ではツールを呼ぶたびに前の結果も送り直す。並列の読み取りを含めて画像の残量を共有する。
@@ -163,5 +164,5 @@ export interface PageAdapter {
   fromSnapshot(snapshot: { title: string; icon: string | null; blocks: unknown; data: unknown }): ProposedContent;
 
   // 予覧：ページ（の一部）を画像にする（画像を読めるモデルの preview_page で使う）。描けなければ null。
-  preview?(page: AdapterPage, target: PreviewTarget): Promise<ToolImage | null>;
+  preview?(page: AdapterPage, target: PreviewTarget, context: Pick<AdapterContext, "userId" | "signal">): Promise<ToolImage | null>;
 }

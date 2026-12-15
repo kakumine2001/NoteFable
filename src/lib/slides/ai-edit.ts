@@ -2646,7 +2646,8 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
           op: target ? "update" : "add", block: 0, target: { type: "slide", number: idx + 1 },
           ...(target ? { before: elementSummary(target) } : {}), after: elementSummary(element),
           ...(dropsFormatting ? { dropsFormatting: true } : {}),
-          ...(target?.type === "image" && target.src && element.type === "image" && !sameImageFile(element.src, target.src) ? { dropsMedia: true } : {}),
+          ...(target && (target.type === "image" || target.type === "whiteboard") && target.src &&
+            (element.type === "image" || element.type === "whiteboard") && !sameImageFile(element.src, target.src) ? { dropsMedia: true } : {}),
         });
         break;
       }

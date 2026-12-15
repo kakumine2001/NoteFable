@@ -10,6 +10,7 @@ import { readSlides } from "@/lib/page-ai/canvas-adapter";
 import { canvasStorage } from "@/lib/page-ai/storage";
 import { inspectSlides } from "./inspect";
 import { reconcileSlides } from "./draft-changes";
+import { resolveSlideFrames } from "./slide-frames";
 import { pendingSlideImageTasks } from "@/lib/slides/ai-build";
 import { cleanText, MAX_SLIDE_IMAGE_PROMPT_CHARS } from "@/lib/slides/ai-wizard";
 import { discardStoredFiles } from "@/lib/stored-files";
@@ -68,6 +69,8 @@ const APPEARANCE_FIELDS = {
 };
 const ELEMENT_FIELDS = {
   elementType: optionalChoice(ADD_ELEMENT_TYPES),
+  boardId: { ...optionalString, description: "For a whiteboard element, saved whiteboard page ID to snapshot. On update, repeat it to refresh or replace the snapshot." },
+  frameId: { ...optionalString, description: "Whiteboard frame ID, or null for the whole board." },
   x: optionalNumber, y: optionalNumber, w: optionalNumber, h: optionalNumber,
   rotation: { ...optionalNumber, description: "Clockwise degrees (-360 to 360). For lines use flipH/flipV." },
   opacity: { ...optionalNumber, description: "0.05 to 1." },
@@ -280,6 +283,7 @@ async function withSlideAttachments<T extends object>(
           if (markdowns[index] !== slot.cleaned) slot.entry[slot.key] = markdowns[index];
         });
       }
+      await resolveSlideFrames(ctx, targets, resolver.copied);
       resolved = copies;
     }
     const { draft, filePaths } = work(resolved);
