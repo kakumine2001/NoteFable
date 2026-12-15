@@ -14,10 +14,14 @@ let blobClientPromise: Promise<BlobClientModule> | null = null;
 // 読み込みに失敗したらキャッシュを消す（失敗した読み込みの Promise は覚えない）。
 function loadBlobClient(): Promise<BlobClientModule> {
   if (!blobClientPromise) {
-    const pending = importBlobClient().catch((error) => {
+    // A stalled script download must not occupy every eager upload slot.
+    // This deadline is shared, but cancelling one file only cancels its wait.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), PREPARE_TIMEOUT_MS);
+    const pending = raceWithAbort(importBlobClient(), controller.signal).catch((error) => {
       if (blobClientPromise === pending) blobClientPromise = null;
       throw error;
-    });
+    }).finally(() => clearTimeout(timer));
     blobClientPromise = pending;
   }
   return blobClientPromise;
@@ -143,6 +147,7 @@ async function uploadToVercelBlob(
   onReplacementSlot: (replacement: PreparedUploadSlot) => void,
   blobClient: Promise<BlobClientModule>,
   cancel?: AbortSignal,
+  pendingImageBytes = 0,
 ) {
   const { upload } = await (cancel ? raceWithAbort(blobClient, cancel) : blobClient);
   if (cancel?.aborted) throw cancelledError();
@@ -225,7 +230,7 @@ async function uploadToVercelBlob(
     if (!isRetryableStreamUploadError(error, timedOut)) throw error;
     if (maxLoaded > 0) onPercentage(0);
     // 1 回目が Blob 側で遅れて完了していても allowOverwrite: false に衝突しないよう、新しいアップロード先を取り直す。
-    const prepared = await prepareUploadSlots([file], cancel);
+    const prepared = await prepareUploadSlots([file], cancel, pendingImageBytes);
     const replacement = prepared.uploads[0];
     onReplacementSlot(replacement);
     await runPlainUpload(replacement, plainUploadTimeoutMs(file.size));
@@ -293,7 +298,7 @@ export async function uploadChatFile(
       await uploadToVercelBlob(slot, file, report, (replacement) => {
         superseded.push(slot.ticket);
         slot = replacement;
-      }, blobClient, signal);
+      }, blobClient, signal, pendingImageBytes);
     }
     if (signal?.aborted) throw cancelledError();
     settled = true;
