@@ -19,6 +19,7 @@ import { restoreNoteCaret, visibleNoteCaret } from "@/lib/note-caret";
 import { MAX_NOTE_FILE_BYTES, NOTE_IMAGE_EXTENSIONS, safeFileName } from "@/lib/note-file-keys";
 import { attachUploadEditor, noteUploadLabels, uploadNoteFiles, type UploadNotice } from "@/components/note-file-uploads";
 import { noteAnswerSource, useNoteAnswerEditor, type NoteAnswerEditor } from "@/components/note-answer-insertion";
+import { noteSourceDates } from "@/components/note-source-dates";
 import type { NoteQueueHandle } from "@/lib/note-save-queue";
 import { MAX_NOTE_BLOCK_DEPTH, NOTE_MEDIA_TEXT_LIMITS } from "@/lib/note-document";
 import { isColumnContainer } from "@/lib/note-columns";
@@ -791,7 +792,7 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onAnswerEditor, onOpenC
   );
   const editor = useCreateBlockNote({
     schema,
-    extensions: [syntaxHighlighter, externalFilesGuard, noteUploadLabels(uploadQueue, t("Uploading…")), noteBlockCommands(), blockSelectionExtension(), nodeSelectionInputGuard(), mediaSelectionDecorationExtension(), notePageFindExtension()],
+    extensions: [syntaxHighlighter, externalFilesGuard, noteUploadLabels(uploadQueue, t("Uploading…")), noteSourceDates, noteBlockCommands(), blockSelectionExtension(), nodeSelectionInputGuard(), mediaSelectionDecorationExtension(), notePageFindExtension()],
     tabBehavior: "prefer-indent",
     // 表: 見出しの行・列、セルの結合と分割、セルごとの文字色・背景色（いずれも BlockNote の既定では無効）。
     tables: { headers: true, splitCells: true, cellBackgroundColor: true, cellTextColor: true },

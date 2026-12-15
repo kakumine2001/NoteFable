@@ -489,6 +489,12 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   .notes-block-editor .bn-block-column-list > .bn-block-column { flex-grow: 1 !important; padding: 0; overflow-x: visible; }
 }
 .notes-block-editor .bn-inline-content { line-height: 1.5; }
+/* Resolve punctuation from the text, but keep wrapped lines next to RTL list markers. */
+[dir="rtl"] .notes-block-editor .bn-block-content:not([data-text-alignment]) .bn-inline-content:not(code) { text-align: right; }
+[dir="rtl"] .notes-block-editor .bn-inline-content:not(code),
+.notes-block-editor .bn-inline-content:has(.notes-source-date),
+.notes-block-editor .bn-inline-content:has(.notes-source-date) a { unicode-bidi: plaintext; }
+.notes-block-editor .notes-source-date { white-space: pre; }
 .notes-block-editor .bn-block-content:has(.ProseMirror-trailingBreak:only-child)::after,
 .notes-block-editor .bn-inline-content:has(> .ProseMirror-trailingBreak:only-child)::before {
   font-style: normal; color: rgba(var(--notion-ink-rgb), 0.35);
