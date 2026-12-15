@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => ({
   findProject: vi.fn(),
   loadProjectContext: vi.fn(),
   loadAttachedNotesContext: vi.fn().mockResolvedValue([]),
-  buildHistoryInput: vi.fn(async () => [] as { role: string; content: unknown }[]),
+  buildHistoryInput: vi.fn<(...args: unknown[]) => Promise<{ role: string; content: unknown }[]>>(async () => []),
   createMessage: vi.fn(),
   updateManyMessage: vi.fn().mockResolvedValue({ count: 0 }),
   // message.findFirst：表示中の枝の末尾（通常の送信）と、編集・再生成で読む元の発言。
@@ -2810,6 +2810,152 @@ describe("saving the answer", () => {
     });
     expect(doneEvents(await postEvents())).toHaveLength(0);
   });
+
+  it("recovers cleanly on retry when a transient lost commit-ack already persisted the answer", async () => {
+    const { prisma } = await import("@/lib/prisma");
+    const originalTx = prisma.$transaction.bind(prisma) as (fn: (tx: unknown) => unknown) => Promise<unknown>;
+    let committedAnswerId: string | undefined;
+    const t0 = new Date("2026-12-09T00:00:00.000Z");
+    const t1 = new Date("2026-12-09T00:00:01.000Z");
+    mocks.findMessages.mockImplementation(async (args: { select?: Record<string, unknown> }) => {
+      if (!args.select || !("selectedAt" in args.select)) return [] as never[];
+      return [
+        { id: "message", parentId: "root", active: true, role: "USER", createdAt: t0, selectedAt: null },
+        ...(committedAnswerId ? [{ id: committedAnswerId, parentId: "message", active: true, role: "ASSISTANT", createdAt: t1, selectedAt: null }] : []),
+      ] as never[];
+    });
+    mocks.createMessage.mockImplementation(async (args: { data: { id?: string; role: string } }) => {
+      if (args.data.role === "ASSISTANT") {
+        committedAnswerId = args.data.id;
+        return { id: args.data.id! };
+      }
+      return { id: "message" };
+    });
+    let txCall = 0;
+    const txSpy = vi.spyOn(prisma, "$transaction").mockImplementation((async (fn: (tx: unknown) => unknown) => {
+      txCall += 1;
+      const result = await originalTx(fn);
+      // 2 回目のトランザクション（回答保存の 1 回目）は DB に確定したあとで接続断する。
+      if (txCall === 2) throw Object.assign(new Error("Connection terminated"), { code: "P1017" });
+      return result;
+    }) as never);
+    try {
+      const events = await postEvents({ sessionId: "session" });
+      expect(assistantCreates()).toHaveLength(1);
+      expect(mocks.updateManyMessage).not.toHaveBeenCalled();
+      const done = doneEvents(events);
+      expect(done).toHaveLength(1);
+      expect(done[0].done).toMatchObject({
+        assistantMessageId: committedAnswerId,
+        parentId: "root",
+        active: true,
+        versions: false,
+      });
+    } finally {
+      txSpy.mockRestore();
+      mocks.findMessages.mockReset().mockResolvedValue([]);
+    }
+  });
+
+  it("confirms an already-committed answer after a non-transient lost commit-ack without showing save failure", async () => {
+    const { prisma } = await import("@/lib/prisma");
+    const originalTx = prisma.$transaction.bind(prisma) as (fn: (tx: unknown) => unknown) => Promise<unknown>;
+    let committedAnswerId: string | undefined;
+    mocks.createMessage.mockImplementation(async (args: { data: { id?: string; role: string } }) => {
+      if (args.data.role === "ASSISTANT") {
+        committedAnswerId = args.data.id;
+        return { id: args.data.id! };
+      }
+      return { id: "message" };
+    });
+    mocks.findMessage.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => (
+      where.id && where.id === committedAnswerId ? { id: committedAnswerId, active: true } : null
+    ));
+    let txCall = 0;
+    const txSpy = vi.spyOn(prisma, "$transaction").mockImplementation((async (fn: (tx: unknown) => unknown) => {
+      txCall += 1;
+      const result = await originalTx(fn);
+      // P2028（Transaction already closed）のような非一時エラーでも、COMMIT 済みなら失敗にしない。
+      if (txCall === 2) throw Object.assign(new Error("Transaction already closed"), { code: "P2028" });
+      return result;
+    }) as never);
+    try {
+      const events = await postEvents({ sessionId: "session" });
+      const text = events.filter((item): item is string => typeof item === "string").join("");
+      expect(text).toBe("答え");
+      expect(text).not.toContain("could not be saved");
+      expect(assistantCreates()).toHaveLength(1);
+      expect(doneEvents(events)).toHaveLength(1);
+      expect(doneEvents(events)[0].done.assistantMessageId).toBe(committedAnswerId);
+    } finally {
+      txSpy.mockRestore();
+      mocks.findMessage.mockReset().mockResolvedValue(null);
+    }
+  });
+
+  it.each([
+    ["never stopped before", null],
+    ["previously stopped", new Date("2026-12-01T00:00:00.000Z")],
+  ])("stops streaming without saving or emitting failure when the session is deleted mid-stream (%s)", async (_label, previousStop) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    const encoder = new TextEncoder();
+    let started!: () => void;
+    const upstreamStarted = new Promise<void>((resolve) => { started = resolve; });
+    mocks.findSession.mockResolvedValue({ ...defaultSession, stopRequestedAt: previousStop });
+    mocks.findStop.mockResolvedValue(null);
+    mocks.fetch.mockImplementationOnce(async (_url: string, options: { signal: AbortSignal }) => new Response(new ReadableStream<Uint8Array>({ start(controller) {
+      options.signal.addEventListener("abort", () => controller.error(new DOMException("Aborted", "AbortError")), { once: true });
+      started();
+    } })));
+    const form = new FormData();
+    form.set("message", "hi");
+    form.set("model", "gpt-6-luna");
+    form.set("sessionId", "session");
+    form.set("webSearch", "off");
+    try {
+      const reading = POST(new Request("http://localhost/api/chat", { method: "POST", body: form })).then((response) => response.text());
+      await upstreamStarted;
+      await vi.advanceTimersByTimeAsync(1_100);
+      const raw = await reading;
+      expect(raw).not.toContain("Request failed");
+      expect(assistantCreates()).toHaveLength(0);
+      expect(mocks.refundUsage).toHaveBeenCalledOnce();
+      const answerLine = vi.mocked(console.info).mock.calls.map(([line]) => String(line)).find((line) => line.includes('"evt":"chat.answer"'));
+      expect(JSON.parse(answerLine!)).toMatchObject({ outcome: "session_deleted" });
+    } finally {
+      vi.useRealTimers();
+      mocks.findSession.mockResolvedValue(defaultSession);
+      mocks.findStop.mockResolvedValue({ stopRequestedAt: null });
+      void encoder;
+    }
+  });
+
+  it("does not emit save failure or retry saving when the session disappears right before saveAssistant", async () => {
+    // 1 回目の FOR UPDATE（ユーザー発言保存）は成功し、2 回目（回答保存）で会話が消えている。
+    mocks.queryRaw.mockResolvedValueOnce([{ id: "session" }]).mockResolvedValueOnce([]);
+    const events = await postEvents({ sessionId: "session" });
+    const text = events.filter((item): item is string => typeof item === "string").join("");
+    expect(text).toBe("答え");
+    expect(text).not.toContain("could not be saved");
+    expect(assistantCreates()).toHaveLength(0);
+    expect(doneEvents(events)).toHaveLength(0);
+    const answerLine = vi.mocked(console.info).mock.calls.map(([line]) => String(line)).find((line) => line.includes('"evt":"chat.answer"'));
+    expect(JSON.parse(answerLine!)).toMatchObject({ outcome: "session_deleted" });
+  });
+
+  it("skips opening the provider stream when the client already disconnected before streaming starts", async () => {
+    const abort = new AbortController();
+    abort.abort();
+    const form = new FormData();
+    form.set("message", "hi");
+    form.set("model", "gpt-6-luna");
+    form.set("sessionId", "session");
+    form.set("webSearch", "off");
+    await (await POST(new Request("http://localhost/api/chat", { method: "POST", body: form, signal: abort.signal }))).text();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(mocks.refundUsage).toHaveBeenCalledOnce();
+    expect(assistantCreates().at(-1)?.content).toBe("Request failed: The connection was closed before the answer finished.");
+  });
 });
 
 describe("context lines and the per-turn note", () => {
@@ -3358,6 +3504,39 @@ describe("chat-generated images", () => {
     await post(undefined, controller.signal);
     expect(mocks.refundUsage.mock.calls).toEqual([[image], [chat]]);
     expect(mocks.discardStoredFiles).toHaveBeenCalledWith(["private/result.png"]);
+  });
+
+  it("does not refund or discard a generated image when only the save commit acknowledgement was lost", async () => {
+    const { prisma } = await import("@/lib/prisma");
+    const originalTx = prisma.$transaction.bind(prisma) as (fn: (tx: unknown) => unknown) => Promise<unknown>;
+    let committedAnswerId: string | undefined;
+    mocks.createMessage.mockImplementation(async (args: { data: { id?: string; role: string } }) => {
+      if (args.data.role === "ASSISTANT") {
+        committedAnswerId = args.data.id;
+        return { id: args.data.id! };
+      }
+      return { id: "msg" };
+    });
+    mocks.findMessage.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => (
+      where.id && where.id === committedAnswerId ? { id: committedAnswerId, active: true } : null
+    ));
+    let txCall = 0;
+    const txSpy = vi.spyOn(prisma, "$transaction").mockImplementation((async (fn: (tx: unknown) => unknown) => {
+      txCall += 1;
+      const resultValue = await originalTx(fn);
+      if (txCall === 2) throw Object.assign(new Error("Transaction already closed"), { code: "P2028" });
+      return resultValue;
+    }) as never);
+    try {
+      mocks.fetch.mockResolvedValueOnce(intent("gpt")).mockResolvedValueOnce(result());
+      const raw = await post();
+      expect(raw).toContain('"generatedImage"');
+      expect(raw).not.toContain("Request failed");
+      expect(mocks.refundUsage.mock.calls).toEqual([[chat]]);
+      expect(mocks.discardStoredFiles).not.toHaveBeenCalled();
+    } finally {
+      txSpy.mockRestore();
+    }
   });
 
   it("keeps the page panel on its own image flow", async () => {

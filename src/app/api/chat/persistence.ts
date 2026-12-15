@@ -13,7 +13,7 @@ import { isTransientError } from "@/lib/transient-errors";
 import { activationFor, subtreeIds } from "@/lib/chat-branches";
 import { loadActiveLeafId, loadBranchTree, lockSession } from "@/lib/chat-branch-store";
 import { isSupportedImageMimeType } from "@/lib/image-types";
-import { releaseUnsavedImages, type TurnStored } from "@/lib/chat-send-failure";
+import { releaseUnsavedImages, rolledBack, type TurnStored } from "@/lib/chat-send-failure";
 import { parseStoredSelectionIds, storedSelectionFrom } from "./wire";
 
 export const CHAT_ATTACHMENT_SELECT = {
@@ -357,6 +357,11 @@ export async function withdrawUserTurn(turn: SavedUserTurn): Promise<TurnStored>
   }
 }
 
+// 回答の保存時に、会話がすでに削除されていた（行を押さえられない）。
+export class SessionGoneError extends Error {
+  constructor() { super("Session not found."); }
+}
+
 export async function saveAssistant({
   sessionId,
   userId,
@@ -386,9 +391,23 @@ export async function saveAssistant({
   image?: ChatImageAttachment;
   strictProposals?: boolean;
 }) {
+  let committing = false;
   const write = () => prisma.$transaction(async (tx) => {
-    await lockSession(tx, sessionId);
+    if (!await lockSession(tx, sessionId)) throw new SessionGoneError();
     const tree = await loadBranchTree(sessionId, tx);
+    // 1 回目の確定通知だけを失って送り直した場合、行はすでに入っている。重複作成で巻き戻さず、そのまま返す。
+    const alreadySaved = tree.order.find((node) => node.id === answerId);
+    if (alreadySaved) {
+      if (strictProposals) await attachProposals(userId, proposalIds, alreadySaved.id, tx);
+      const promptSiblings = tree.children.get(tree.parent.get(userMessageId) ?? "")?.length ?? 1;
+      const answerSiblings = tree.children.get(userMessageId)?.length ?? 1;
+      return {
+        id: alreadySaved.id,
+        active: alreadySaved.active,
+        versions: promptSiblings > 1 || answerSiblings > 1,
+        parentId: tree.parent.get(userMessageId),
+      };
+    }
     const shown = new Set(tree.order.filter((node) => node.active).map((node) => node.id));
     const active = tree.order.find((node) => node.id === userMessageId)?.active ?? true;
     // 発言か回答に別の版（同じ親の下の兄弟）があるか。あれば画面は「‹ 2/3 ›」のために読み直す。
@@ -416,23 +435,38 @@ export async function saveAssistant({
     });
     // 正常に終わった回答では、提案の紐付けも同じトランザクションで行う（片方だけ成功して提案が履歴から消えるのを防ぐ）。
     if (strictProposals) await attachProposals(userId, proposalIds, row.id, tx);
+    committing = true;
     // 発言の親（前の回答、先頭なら root）。画面は手元の直前の発言と比べ、違えば（前の回が手元の ID のまま・別の端末の発言がある）読み直す。
     return { id: row.id, active, versions, parentId: tree.parent.get(userMessageId) };
   });
+  const confirmSaved = async () => {
+    const existing = await prisma.message.findFirst({ where: { id: answerId, sessionId }, select: { id: true, active: true } }).catch(() => null);
+    return existing?.id === answerId ? existing : null;
+  };
   let saved: { id: string; active?: boolean; versions?: boolean; parentId?: string };
   try {
     saved = await write();
   } catch (error) {
+    if (error instanceof SessionGoneError) throw error;
     // DB の一時的な失敗（接続の切断・混雑・書き込みの衝突）は 1 度だけ送り直す。
-    if (!isTransientError(error)) throw error;
-    logHarness("chat.save_retry", safeErrorFields(error), "error");
-    try {
-      saved = await write();
-    } catch (retryError) {
-      // 1 回目が保存できていた（同じ ID の行がある）なら、それを使う。
-      const existing = await prisma.message.findFirst({ where: { id: answerId, sessionId }, select: { id: true, active: true } }).catch(() => null);
-      if (!existing) throw retryError;
+    if (isTransientError(error)) {
+      logHarness("chat.save_retry", safeErrorFields(error), "error");
+      try {
+        saved = await write();
+      } catch (retryError) {
+        if (retryError instanceof SessionGoneError) throw retryError;
+        // 1 回目が保存できていた（同じ ID の行がある）なら、それを使う。
+        const existing = await confirmSaved();
+        if (!existing) throw retryError;
+        saved = existing;
+      }
+    } else if (committing && !rolledBack(error)) {
+      // COMMIT の返事だけを失った非一時エラー（P2028 など）でも、実際に保存済みなら失敗扱い・画像返金にしない。
+      const existing = await confirmSaved();
+      if (!existing) throw error;
       saved = existing;
+    } else {
+      throw error;
     }
   }
   if (!strictProposals) {
