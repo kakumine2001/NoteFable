@@ -41,7 +41,6 @@ export function WorkspaceImageDialog({
   const sizeLabelId = useId();
   const bodyRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const submitButtonRef = useRef<HTMLButtonElement>(null);
   const feedbackRef = useRef<HTMLDivElement>(null);
   const sizeTriggerRef = useRef<HTMLButtonElement>(null);
   const sizeMenuRef = useRef<HTMLDivElement>(null);
@@ -135,7 +134,7 @@ export function WorkspaceImageDialog({
     if (!preview || generation !== "idle" || previewStatus !== "ready" || sizeMenuRef.current) return;
     if (window.matchMedia("(pointer: coarse)").matches) return;
     const active = document.activeElement;
-    if (active && active !== document.body && active !== dialogRef.current && active !== submitButtonRef.current) return;
+    if (active && active !== document.body && active !== dialogRef.current) return;
     insertButtonRef.current?.focus({ preventScroll: true });
   }, [preview, generation, previewStatus]);
 
@@ -429,7 +428,7 @@ export function WorkspaceImageDialog({
               <span id={sizeLabelId}>{t(selectedSize.label)}</span>
               <ChevronDown size={14} aria-hidden="true" />
             </button>
-            <button ref={submitButtonRef} type="submit" className={`notion-button${preview ? "" : " notion-button-primary"}`} disabled={!canGenerate}>
+            <button type="submit" className={`notion-button${preview ? "" : " notion-button-primary"}`} disabled={!canGenerate}>
               {busy ? <LoaderCircle className="motion-safe:animate-spin" size={15} aria-hidden="true" />
                 : preview ? <RefreshCw size={15} aria-hidden="true" /> : <ImagePlus size={16} aria-hidden="true" />}
               <span>{busy ? t("Generating…") : preview ? t("Generate again") : t("Generate")}</span>
