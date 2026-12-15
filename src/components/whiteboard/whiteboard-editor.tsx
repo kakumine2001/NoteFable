@@ -16,7 +16,7 @@ import { nativeCanEditPageMeta, postToNative } from "@/lib/native-bridge";
 import { MAX_NOTE_FILE_BYTES } from "@/lib/note-file-keys";
 import { StorageLimitError } from "@/lib/usage-plans";
 import { useMediaQuery } from "@/lib/use-media-query";
-import { connectWhiteboardActions, type WhiteboardActions } from "@/lib/whiteboard/excalidraw-bridge";
+import { canGroupSelection, connectWhiteboardActions, type WhiteboardActions } from "@/lib/whiteboard/excalidraw-bridge";
 import { exportWhiteboard, exportWhiteboardSelectionPng, type WhiteboardExportFormat } from "@/lib/whiteboard/export";
 import { expandWhiteboardSelection } from "@/lib/whiteboard/selection-capture";
 import type { PageSelection } from "@/lib/page-ai/types";
@@ -1238,17 +1238,14 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
 
   // ---- ロックの解除：押したロック中の要素（グループならその全部）を解除して選ぶ ----
   const unlockTarget = useCallback((target: string) => {
-    if (!api) return;
-    const elements = api.getSceneElementsIncludingDeleted();
-    const ids = elements.filter((element) => !element.isDeleted && (element.id === target || element.groupIds.includes(target))).map((element) => element.id);
-    if (!ids.length) return;
-    const unlocking = new Set(ids);
-    api.updateScene({
-      elements: elements.map((element) => unlocking.has(element.id) ? newElementWith(element, { locked: false }) : element),
-      appState: { activeLockedId: null, selectedElementIds: Object.fromEntries(ids.map((id) => [id, true])) } as unknown as Pick<AppState, "selectedElementIds">,
-      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
-    });
-  }, [api]);
+    if (!api || !actions?.has("toggleElementLock")) return;
+    const members = api.getSceneElements().filter((element) => element.id === target || element.groupIds.includes(target));
+    if (!members.some((element) => element.locked)) return;
+    // Excalidraw の解除操作に任せる。一時グループだけを外し、元のグループを選び直して、まとめて取り消せる。
+    const selectedElementIds = Object.fromEntries(members.map((element) => [element.id, true as const]));
+    flushSync(() => api.updateScene({ appState: { selectedElementIds, selectedGroupIds: {}, editingGroupId: null } }));
+    actions.run("toggleElementLock");
+  }, [api, actions]);
 
   // ---- リンクとページのカード ----
   const setLinkOnSelection = useCallback((link: string | null) => {
@@ -1646,7 +1643,7 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
         const sceneX = (event.clientX - rect.left) / appState.zoom.value - appState.scrollX;
         const sceneY = (event.clientY - rect.top) / appState.zoom.value - appState.scrollY;
         const hit = hitTestFormulaElement(api.getSceneElements(), { x: sceneX, y: sceneY });
-        if (!hit) return;
+        if (!hit || actions?.hitId(sceneX, sceneY) !== hit.id) return;
         event.preventDefault();
         event.stopPropagation();
         setFormulaDialog({ mode: "edit", elementId: hit.id, initialLatex: hit.latex });
@@ -1796,6 +1793,7 @@ function deriveUiState(selected: readonly NonDeletedExcalidrawElement[], appStat
     toolLocked: appState.activeTool.locked,
     selectedCount: selected.length,
     selectedTypes: [...new Set(selected.map((element) => element.type))].sort(),
+    canGroup: canGroupSelection(selected, appState.editingGroupId),
     groupSelected: Object.keys(appState.selectedGroupIds ?? {}).some((id) => appState.selectedGroupIds[id]),
     allLocked: selected.length > 0 && selected.every((element) => element.locked),
     editingText: Boolean(appState.editingTextElement),

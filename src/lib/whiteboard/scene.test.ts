@@ -134,6 +134,22 @@ describe("storedToScene", () => {
 });
 
 describe("pickWhiteboardAppState", () => {
+  it("remembers only temporary outer groups of live locked elements through a reload", () => {
+    const elements = [
+      element("a", { locked: true, groupIds: ["inner", "temp"] }),
+      element("b", { locked: true, groupIds: ["temp"] }),
+      element("c", { locked: false, groupIds: ["stale"] }),
+      element("d", { locked: true, groupIds: ["deleted"], isDeleted: true }),
+      element("e", { locked: true, groupIds: ["permanent"] }),
+    ];
+    const appState = { lockedMultiSelections: { temp: true, inner: true, stale: true, deleted: true, permanent: false }, activeLockedId: "temp" };
+    const { data } = sceneToStored({ elements, files: {}, appState });
+    const scene = storedToScene(JSON.parse(JSON.stringify(data)));
+    expect(scene.appState).toEqual({ lockedMultiSelections: { temp: true } });
+    expect(scene.elements[0].groupIds).toEqual(["inner", "temp"]);
+    expect(storedToScene({ elements, appState: { lockedMultiSelections: ["temp"] } }).appState).toEqual({});
+  });
+
   it("accepts only sane values", () => {
     expect(pickWhiteboardAppState({ viewBackgroundColor: "", gridSize: 20, gridStep: 2.5, objectsSnapModeEnabled: true })).toEqual({ gridSize: 20, objectsSnapModeEnabled: true });
     expect(pickWhiteboardAppState(null)).toEqual({});
