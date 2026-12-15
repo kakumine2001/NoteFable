@@ -9,7 +9,9 @@ import { PageDrafts } from "./drafts";
 import { PAGE_ADAPTERS } from "./registry";
 import { pageToolDefinitions, runPageTool, type ToolContext } from "./tools";
 
-const db = vi.hoisted(() => ({ find: vi.fn(), canvas: vi.fn(), save: vi.fn(), apply: vi.fn(), discard: vi.fn(), sync: vi.fn() }));
+const db = vi.hoisted(() => ({
+  find: vi.fn(), canvas: vi.fn(), save: vi.fn(), findProposal: vi.fn(), apply: vi.fn(), store: vi.fn(), discard: vi.fn(), sync: vi.fn(),
+}));
 vi.mock("@/lib/prisma", () => ({
   databaseSchema: "notefable",
   prisma: {
@@ -19,12 +21,12 @@ vi.mock("@/lib/prisma", () => ({
       const canvas = row.kind !== "note" ? await db.canvas() : null;
       return [{ ...row, segments: row.canvas?.segments, data: canvas?.data }];
     },
-    notePage: { findFirst: db.find }, noteCanvas: { findFirst: db.canvas }, noteProposal: { create: db.save },
+    notePage: { findFirst: db.find }, noteCanvas: { findFirst: db.canvas }, noteProposal: { create: db.save, findFirst: db.findProposal },
   },
 }));
 vi.mock("@/lib/note-embeddings", () => ({ AI_SEMANTIC_THRESHOLD: 0.32, scheduleNoteEmbeddingBackfill: vi.fn(), scheduleNoteEmbeddingSync: db.sync, semanticSearchNotes: vi.fn() }));
 vi.mock("@/lib/page-ai/proposals", async load => ({ ...await load<object>(), applyProposal: db.apply, proposalView: vi.fn(async () => null) }));
-vi.mock("@/lib/stored-files", async load => ({ ...await load<object>(), discardStoredFiles: db.discard }));
+vi.mock("@/lib/stored-files", async load => ({ ...await load<object>(), storeFile: db.store, discardStoredFiles: db.discard }));
 
 const page: AdapterPage = {
   id: "note", title: "Source", icon: null, kind: "note", version: 4, updatedAt: new Date(),
@@ -48,7 +50,8 @@ const finish = (target: { noteId: string; version: number }, context: ToolContex
 beforeEach(() => {
   vi.clearAllMocks();
   db.find.mockResolvedValue(page);
-  db.save.mockImplementation(async ({ data }) => ({ id: "p", ...data, status: "PENDING", appliedVersion: null, revisionId: null, appliedPageId: null }));
+  db.save.mockImplementation(async ({ data }) => ({ ...data, status: "PENDING", appliedVersion: null, revisionId: null, appliedPageId: null }));
+  db.findProposal.mockResolvedValue(null);
   db.apply.mockResolvedValue({ ok: true, status: "applied", page: { id: page.id }, appliedVersion: 5 });
 });
 
@@ -392,7 +395,7 @@ describe("answer-scoped edit sessions", () => {
     const target = ref(await runner("propose_note_edit", edit("first")));
     expect(onProposalId).not.toHaveBeenCalled();
     await runner("finish_page_draft", { ...target, action: "submit" });
-    expect(onProposalId).toHaveBeenCalledExactlyOnceWith("p");
+    expect(onProposalId).toHaveBeenCalledExactlyOnceWith(db.save.mock.calls[0][0].data.id);
     expect(await runner("propose_note_edit", edit("second"))).toMatchObject({ code: "pending_proposal" });
     await runner.close();
     expect(db.save).toHaveBeenCalledTimes(1);
@@ -443,7 +446,7 @@ describe("copied draft files", () => {
       await started.promise;
       await new Promise<void>(resolve => setImmediate(resolve));
       closed = true;
-      expect(registered).toHaveBeenCalledExactlyOnceWith("p");
+      expect(registered).toHaveBeenCalledExactlyOnceWith(db.save.mock.calls[0][0].data.id);
       expect((await submit).events).toMatchObject([{ status: "applied", undoable: true }]);
       let drained = false;
       const closing = runner.close().then(() => { drained = true; });
@@ -522,7 +525,7 @@ describe("copied draft files", () => {
     expect(db.save).toHaveBeenCalledTimes(2);
   });
 
-  it.each([true, false])("keeps files reserved through a concurrent close (save succeeds: %s)", async succeeds => {
+  it.each(["saved", "rolled back", "recovered", "unknown"])("keeps files reserved through a concurrent close (%s)", async outcome => {
     const context = ctx({ autoApply: true });
     const target = ref(await start(context));
     const entered = Promise.withResolvers<void>();
@@ -530,8 +533,12 @@ describe("copied draft files", () => {
     db.save.mockImplementationOnce(async ({ data }) => {
       entered.resolve();
       await resume.promise;
-      if (!succeeds) throw new Error("Offline");
-      return { ...data, id: "p", status: "PENDING" };
+      const row = { ...data, status: "PENDING" };
+      if (outcome === "saved") return row;
+      if (outcome === "rolled back") throw Object.assign(new Error("Offline"), { code: "P2034" });
+      if (outcome === "recovered") db.findProposal.mockResolvedValueOnce(row);
+      else db.findProposal.mockRejectedValueOnce(new Error("Read failed"));
+      throw new Error("Offline");
     });
     const pending = finish(target, context);
     await entered.promise;
@@ -540,10 +547,77 @@ describe("copied draft files", () => {
     await context.drafts!.close();
     expect(db.discard).not.toHaveBeenCalled();
     resume.resolve();
-    if (succeeds) expect((await pending).events).toMatchObject([{ status: "pending" }]);
+    if (outcome === "saved" || outcome === "recovered") expect((await pending).events).toMatchObject([{ status: "pending" }]);
     else await expect(pending).rejects.toThrow("Offline");
-    expect(db.discard.mock.calls.flatMap(([paths]) => paths)).toEqual(succeeds ? [] : [path]);
+    expect(db.discard.mock.calls.flatMap(([paths]) => paths)).toEqual(outcome === "rolled back" ? [path] : []);
     expect(db.apply).not.toHaveBeenCalled();
     expect(db.save).toHaveBeenCalledTimes(1);
+  });
+
+  const withThumbnail = async (context: ToolContext) => ref(await context.drafts!.stage(PAGE_ADAPTERS.note, {
+    kind: "CREATE", draft: { ...draft, images: [{ change: 0, side: "after", mimeType: "image/png", base64: "AAAA" }] },
+  }));
+
+  it("discards only the rolled-back thumbnail and creates a fresh one on retry", async () => {
+    const context = ctx();
+    const target = await withThumbnail(context);
+    db.save.mockRejectedValueOnce(Object.assign(new Error("Deadlock"), { code: "40P01" }));
+    await expect(finish(target, context)).rejects.toThrow("Deadlock");
+    const thumbnail = db.store.mock.calls[0][1].path;
+    expect(db.discard).toHaveBeenCalledExactlyOnceWith([thumbnail]);
+    expect((await finish(target, context)).events).toMatchObject([{ status: "pending" }]);
+    expect(db.store).toHaveBeenCalledTimes(2);
+    const replacement = db.store.mock.calls[1][1].path;
+    expect(replacement).not.toBe(thumbnail);
+    expect(db.save.mock.calls[1][0].data.payload.images[0].path).toBe(replacement);
+    await context.drafts!.close();
+    expect(db.discard).toHaveBeenCalledExactlyOnceWith([thumbnail]);
+  });
+
+  it.each(["already committed", "late commit", "not saved"])("retries one uncertain submission with the original ID and thumbnails (%s)", async state => {
+    const context = ctx({ autoApply: true });
+    const target = await withThumbnail(context);
+    db.save.mockRejectedValueOnce(new Error("Lost acknowledgement"));
+    db.findProposal.mockRejectedValueOnce(new Error("Read failed"));
+    await expect(finish(target, context)).rejects.toThrow("Lost acknowledgement");
+    expect(db.apply).not.toHaveBeenCalled();
+    expect(db.discard).not.toHaveBeenCalled();
+    const { data } = db.save.mock.calls[0][0];
+    const saved = { ...data, status: "PENDING", appliedPageId: null };
+    if (state === "already committed") db.findProposal.mockResolvedValueOnce(saved);
+    if (state === "late commit") {
+      db.findProposal.mockResolvedValueOnce(null).mockResolvedValueOnce(saved);
+      db.save.mockRejectedValueOnce(Object.assign(new Error("Duplicate"), { code: "P2002" }));
+    }
+    expect((await finish(target, context)).events).toMatchObject([{ id: data.id, status: "applied" }]);
+    expect(db.apply).toHaveBeenCalledExactlyOnceWith("own", data.id, { auto: true });
+    expect(db.save).toHaveBeenCalledTimes(state === "already committed" ? 1 : 2);
+    expect(db.save.mock.calls.at(-1)![0].data).toEqual(data);
+    expect(db.store).toHaveBeenCalledTimes(1);
+    expect(context.drafts!.pending).toBe(0);
+    await context.drafts!.close();
+    expect(db.discard).not.toHaveBeenCalled();
+  });
+
+  it.each(["close", "discard", "undo", "correct"])("protects only the copies an unconfirmed proposal could reference on %s", async action => {
+    const context = ctx();
+    const unused = path.replace("11111111-", "22222222-");
+    const first = ref(await context.drafts!.stage(PAGE_ADAPTERS.note, {
+      kind: "CREATE", draft: { ...draft, copiedFiles: [unused], proposed: { title: "Media", blocks: markdownToBlocks("Old") } },
+    }));
+    const target = ref(await context.drafts!.stage(PAGE_ADAPTERS.note, {
+      kind: "EDIT", page: context.drafts!.read(first.noteId).page, draft: { ...draft, title: undefined, changes: [] },
+    }));
+    db.save.mockRejectedValueOnce(new Error("Offline"));
+    await expect(finish(target, context)).rejects.toThrow("Offline");
+    if (action === "discard" || action === "undo") await finish(target, context, action);
+    if (action === "correct") {
+      const fixed = ref(await runPageTool("propose_note_edit", edit("no picture", target), context));
+      const result = await finish(fixed, context);
+      expect(result.events).toMatchObject([{ status: "pending", id: db.save.mock.calls[1][0].data.id }]);
+      expect(db.save.mock.calls[1][0].data.id).not.toBe(db.save.mock.calls[0][0].data.id);
+    }
+    await context.drafts!.close();
+    expect(db.discard).toHaveBeenCalledExactlyOnceWith([unused]);
   });
 });

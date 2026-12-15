@@ -11,6 +11,7 @@ import { discardStoredFiles } from "@/lib/stored-files";
 import { AdapterError, type AdapterPage, type CreateDraft, type EditDraft, type PageAdapter } from "./adapter";
 import { clipWithEllipsis } from "./clip";
 import { delimitPageContent } from "./delimit";
+import type { ProposalWrite } from "./proposals";
 import { DRAFT_CHECKS } from "./verify";
 
 export const FINISH_DRAFT_TOOL: ToolDefinition = {
@@ -51,9 +52,9 @@ export const isDraftId = (id: string) => id.startsWith(PREFIX);
 const MAX_BYTES = 16 * 1024 * 1024;
 
 type Initial = { kind: "EDIT"; page: AdapterPage; draft: EditDraft } | { kind: "CREATE"; draft: CreateDraft };
-type Revision = { page: AdapterPage; draft: EditDraft | CreateDraft; bytes: number };
-type Entry = { initial: Initial; revisions: Revision[]; submitting?: boolean };
-export type DraftSubmission = { isClosed: () => boolean; saved: () => void };
+type Revision = { page: AdapterPage; draft: EditDraft | CreateDraft; bytes: number; write?: ProposalWrite };
+type Entry = { initial: Initial; revisions: Revision[]; submitting?: boolean; retained?: Set<string> };
+export type DraftSubmission = { write: ProposalWrite; isClosed: () => boolean; saved: () => void };
 
 function current(entry: Entry) {
   return entry.revisions[entry.revisions.length - 1];
@@ -61,6 +62,10 @@ function current(entry: Entry) {
 
 function copied(entry: Entry) {
   return entry.revisions.flatMap(step => step.draft.copiedFiles ?? []);
+}
+
+function releasable(entry: Entry, paths: string[]) {
+  return paths.filter(path => !entry.retained?.has(path));
 }
 
 function checked(adapter: PageAdapter, userId: string, draft: EditDraft | CreateDraft) {
@@ -174,7 +179,8 @@ export class PageDrafts {
     const result = draftResult(adapter, restored);
     entry.revisions.splice(-2, 2, restored);
     this.bytes -= last.bytes;
-    if (last.draft.copiedFiles?.length) await discardStoredFiles(last.draft.copiedFiles);
+    const files = releasable(entry, last.draft.copiedFiles ?? []);
+    if (files.length) await discardStoredFiles(files);
     return result;
   }
 
@@ -186,7 +192,7 @@ export class PageDrafts {
   async discard(id: string, version: number) {
     const entry = this.get(id, version);
     this.remove(id, entry);
-    const files = copied(entry);
+    const files = releasable(entry, copied(entry));
     if (files.length) await discardStoredFiles(files);
   }
 
@@ -198,7 +204,8 @@ export class PageDrafts {
   ): Promise<ToolRun> {
     const entry = this.get(id, version);
     const { initial } = entry;
-    const { page, draft } = current(entry);
+    const revision = current(entry);
+    const { page, draft } = revision;
     const content = checked(adapter, this.userId, draft);
     const base = initial.kind === "EDIT" ? initial.page : null;
     if (base && base.title === page.title && base.icon === page.icon &&
@@ -232,9 +239,11 @@ export class PageDrafts {
         ...common, title: page.title, icon: page.icon, content: final?.content ?? initial.draft.content,
       } };
     let saved = false;
+    const write = revision.write ??= {};
     entry.submitting = true;
     try {
       return await publish(result, {
+        write,
         isClosed: () => this.closed,
         saved: () => {
           // A stored proposal owns its referenced copies, even if automatic
@@ -245,7 +254,13 @@ export class PageDrafts {
       });
     } finally {
       entry.submitting = false;
-      const release = saved ? unused : this.closed ? files : [];
+      if (!saved && write.attempt) {
+        // A committed proposal may still need these copies after the draft
+        // is corrected, undone or abandoned. Only the collector may free them.
+        entry.retained ??= new Set();
+        for (const path of copiedFiles) entry.retained.add(path);
+      }
+      const release = releasable(entry, saved ? unused : this.closed ? files : []);
       if (release.length) {
         // Never delay recording the proposal ID (and its undo card) behind
         // blob deletion. The stream joins these jobs after saving the answer.
@@ -260,7 +275,7 @@ export class PageDrafts {
   async close() {
     this.closed = true;
     // An in-flight save decides which files to release when it settles.
-    const files = [...this.entries.values()].filter(entry => !entry.submitting).flatMap(copied);
+    const files = [...this.entries.values()].filter(entry => !entry.submitting).flatMap(entry => releasable(entry, copied(entry)));
     this.entries.clear();
     this.bytes = 0;
     if (files.length) this.cleanups.push(discardStoredFiles(files));

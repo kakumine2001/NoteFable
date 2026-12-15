@@ -5,7 +5,12 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({
   databaseSchema: "notefable",
-  prisma: { $queryRaw: async () => [await mocks.pageFindFirst()], attachment: { findMany: mocks.findMany, findFirst: mocks.findFirst }, notePage: { findFirst: mocks.pageFindFirst }, noteProposal: { create: mocks.createProposal } },
+  prisma: {
+    $queryRaw: async () => [await mocks.pageFindFirst()],
+    attachment: { findMany: mocks.findMany, findFirst: mocks.findFirst },
+    notePage: { findFirst: mocks.pageFindFirst },
+    noteProposal: { create: mocks.createProposal, findFirst: async () => null },
+  },
 }));
 vi.mock("@/lib/storage", () => ({ readStoredImage: mocks.read }));
 vi.mock("@/lib/stored-files", () => ({
@@ -77,9 +82,15 @@ describe("chat attachments in the note tools", () => {
     expect((result.events as { content: string }[])[0].content).toContain("[Image: diagram (v2).png — Cell diagram]");
   });
 
-  it("deletes the copied images again when the proposal is not saved", async () => {
+  it("leaves the image for reference-aware cleanup when a write cannot be confirmed", async () => {
     mocks.createProposal.mockRejectedValueOnce(new Error("database unavailable"));
     await expect(runPageTool("propose_note_create", { title: "Diagram", markdown: "![Cell diagram](attachment:att1)", icon: null }, ctx)).rejects.toThrow("database unavailable");
+    expect(mocks.discard).not.toHaveBeenCalled();
+  });
+
+  it("deletes the copied images again when the proposal write rolled back", async () => {
+    mocks.createProposal.mockRejectedValueOnce(Object.assign(new Error("rolled back"), { code: "P2034" }));
+    await expect(runPageTool("propose_note_create", { title: "Diagram", markdown: "![Cell diagram](attachment:att1)", icon: null }, ctx)).rejects.toThrow("rolled back");
     const [path] = mocks.write.mock.calls[0];
     expect(mocks.discard).toHaveBeenCalledWith([path]);
     // 保存できた提案のコピーは消さない。
