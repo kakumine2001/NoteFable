@@ -284,6 +284,40 @@ describe("page assistant conversations", { timeout: 30_000 }, () => {
   const copyButton = () => doc.querySelector<HTMLButtonElement>('[aria-label="Copy answer"]');
   const savedAnswer: Message = { id: replyId, role: "ASSISTANT", content: "# My answer" };
 
+  it.each([true, false])("copies and inserts only a restored partial answer with its source (embedded: %s)", async (embedded) => {
+    const { PageAssistant } = await setup();
+    const noteEditor = { pageId: "page-1", capture: vi.fn(), insert: vi.fn(() => true) };
+    const mounted = await mount(<PageAssistant {...baseProps} embedded={embedded} noteEditor={noteEditor} />);
+    await click(fab(mounted.container));
+    await answer("?noteId=", { sessions: [chat("s1")] });
+    const markdown = "# 🦉\n\nSee [Docs](<https://example.org/a>)";
+    const failure = { kind: "failure", id: "request-failure", offset: markdown.length + 2, detail: "Stream ended." };
+    const error = "Request failed: " + failure.detail;
+    await answer("/s1/messages", { messages: [
+      { ...savedAnswer, content: markdown + "\n\n" + error, activity: [failure] },
+      { ...savedAnswer, id: replyId + "a", content: error, activity: [{ ...failure, offset: 0 }] },
+    ] });
+    expect(doc.querySelectorAll(".note-answer-insert")).toHaveLength(1);
+    expect(doc.querySelectorAll('[aria-label="Copy answer"]')).toHaveLength(1);
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    try {
+      await click(copyButton()!);
+      expect(writeText).toHaveBeenCalledWith(markdown);
+    } finally { Reflect.deleteProperty(navigator, "clipboard"); }
+    await act(async () => {
+      insertButton()!.click();
+      await import("@/lib/answer-export");
+    });
+    expect(noteEditor.insert).toHaveBeenCalledTimes(1);
+    const inserted = JSON.stringify(noteEditor.insert.mock.calls);
+    expect(inserted).toContain("🦉");
+    expect(inserted).toContain("https://example.org/a");
+    expect(inserted).toContain("https://app.notefable.test/c/s1?message=" + replyId);
+    expect(inserted).not.toContain(error);
+    await mounted.unmount();
+  });
+
   it("only allows ordinary confirmed note replies, keeps copy while locked, and cancels a pending insert across identities", async () => {
     const { PageAssistant, cache, dialogCache } = await setup();
     const noteEditor = { pageId: "page-1", capture: vi.fn(), insert: vi.fn(() => true) };

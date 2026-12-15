@@ -4,6 +4,7 @@ import com.kakumine.notefable.newFaviconOkHttpClient
 import com.kakumine.notefable.ui.ChatFind
 import com.kakumine.notefable.ui.MessageRole
 import com.kakumine.notefable.ui.UiMessage
+import com.kakumine.notefable.ui.answerMarkdown
 import com.kakumine.notefable.ui.displayedAnswer
 import com.kakumine.notefable.ui.displayedAnswerWithCitations
 import okhttp3.Request
@@ -16,6 +17,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatCitationsTest {
+    @Test
+    fun separatesAnInterruptedAnswerFromTheNoticeWhileKeepingCitations() {
+        val body = "Reply 🦉"
+        val markdown = "$body\n\nSources:\n- [Docs](<https://example.org/a>)"
+        val failure = FailureInfo(markdown.length + 2, "Stream ended.")
+        val message = UiMessage(
+            "a", MessageRole.Assistant, "$markdown\n\nRequest failed: Stream ended.",
+            activity = listOf(ActivityStep.Failure("f", failure)),
+        )
+        val parts = message.displayedAnswerWithCitations(SystemText.Empty.translator("en"))
+        assertEquals(markdown, message.answerMarkdown)
+        assertEquals(body, parts.body)
+        assertEquals(1, parts.citations.size)
+        assertEquals("", message.copy(content = "Request failed: Stream ended.", failure = failure.copy(offset = 0)).answerMarkdown)
+        assertEquals(message.content, message.copy(activity = emptyList()).answerMarkdown)
+    }
+
     @Test
     fun sourceIconMatchesWebWithoutArticlePathOrQuery() {
         val result = ChatCitations.split("Answer\n\nSources:\n- [YOUTRUST](<https://youtrust.jp/articles/1?q=test#post>)")

@@ -267,6 +267,23 @@ describe("AnswerActions lazy answer-export loading", () => {
     vi.unstubAllGlobals();
   });
 
+  it("keeps the menu and report for an error without offering to copy or save it", async () => {
+    installBrowserStubs();
+    const actions = { regenerate: vi.fn(), branch: vi.fn(), edit: vi.fn(), dismissEditDraft: vi.fn(), showVersion: vi.fn(), drawDiagram: vi.fn() };
+    const mounted = hookRuntime.mount(() => AnswerActions({
+      sessionId: "s1", messageId: "c123456789012345678901", conversationTitle: "Chat", content: "",
+      versions: { index: 2, total: 2, prevId: "previous", nextId: null }, actions,
+    }));
+    expect(findElement(mounted.tree, (el) => el.props?.onShow === actions.showVersion)).not.toBeNull();
+    const row = findElement(mounted.tree, (el) => el.props?.className === "answer-main-actions");
+    expect(findAll(row, (el) => el.type === "button").map(el => el.props?.["aria-label"])).toEqual(["More answer options"]);
+    openOptionsMenu(mounted);
+    await flushMicrotasks();
+    expect(findElement(mounted.tree, (el) => el.props?.actions === actions)).not.toBeNull();
+    expect(textOf(mounted.tree)).toContain("Report answer");
+    expect(textOf(mounted.tree)).not.toContain("Draw as diagram");
+  });
+
   it("saves directly from the action row in the current UI language without opening the menu or fetching a dictionary", async () => {
     t = createTranslator(zh);
     vi.useFakeTimers();

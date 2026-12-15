@@ -138,6 +138,33 @@ describe("ChatMessage live replies", () => {
     await view.unmount();
   });
 
+  it("keeps the visible error but sends only the partial Markdown to answer actions, before and after reload", async () => {
+    const view = mount();
+    const detail = "Response stream ended before completion. Please retry.";
+    const body = "# 一次函数复习\n\n🦉\n\nSources:\n- [Docs](<https://example.org/a>)";
+    const content = body + "\n\nRequest failed: " + detail;
+    const failure = { id: "request-failure", kind: "failure" as const, offset: body.length + 2, detail };
+    const show = (message: Message) => view.render(<ChatMessage message={message} sessionId="s1" isStreaming={false} thinkingSeconds={0} />);
+    const copied = () => view.container.querySelector(".answer-actions-mock")?.getAttribute("data-content");
+    for (const failed of [true, undefined]) {
+      await show({ ...reply, content, failed, activity: [failure] });
+      expect(copied()).toBe(body);
+      expect(view.container.querySelector("[data-quotable]")?.textContent).toBe("# 一次函数复习\n\n🦉");
+      expect(view.container.querySelectorAll(".answer-sources")).toHaveLength(1);
+      expect(view.container.textContent).toContain(detail);
+      await show({ ...reply, content: "Request failed: " + detail, failed, activity: [{ ...failure, offset: 0 }] });
+      expect(copied()).toBeUndefined();
+      expect(view.container.querySelector("[data-quotable]")).toBeNull();
+    }
+    await show({ ...reply, content });
+    expect(copied()).toBe(content);
+    const code = "```js\nconsole.log(42)";
+    await show({ ...reply, content: code + "\n\nRequest failed: " + detail, activity: [{ ...failure, offset: code.length + 2 }] });
+    expect(view.container.querySelector(".md")?.textContent).toBe(code);
+    expect(view.container.textContent).toContain(detail);
+    await view.unmount();
+  });
+
   it("moves citations into one action without changing the content used by copy and save", async () => {
     const view = mount();
     const hosts = ["one", "one", "two", "three", "four"];

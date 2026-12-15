@@ -133,13 +133,8 @@ struct SystemTextTranslator: Sendable {
     /// 网页的 `localizeFailureText`：回答末尾由服务端追加的 "Request failed: …" 换成译文。
     /// 只在 `failure` 指向的位置正好是那句话时替换，不从正文的措辞猜测。位置是 UTF-16 下标（和 JS 一样）。
     func localizeFailure(_ content: String, _ failure: FailureInfo?) -> String {
-        guard let failure else { return content }
-        let units = Array(content.utf16)
-        guard failure.offset >= 0, failure.offset <= units.count else { return content }
-        let appended = fill(SystemTextTranslator.REQUEST_FAILED, ["detail": failure.detail])
-        guard units[failure.offset...].elementsEqual(appended.utf16) else { return content }
-        return String(decoding: units[..<failure.offset], as: UTF16.self)
-            + t(SystemTextTranslator.REQUEST_FAILED, ["detail": localize(failure.detail)])
+        guard let failure, let prefix = failure.verifiedPrefix(content) else { return content }
+        return prefix + t(SystemTextTranslator.REQUEST_FAILED, ["detail": localize(failure.detail)])
     }
 }
 
@@ -152,6 +147,21 @@ struct FailureInfo: Equatable, Sendable {
     init(offset: Int, detail: String) {
         self.offset = offset
         self.detail = detail
+    }
+
+    fileprivate func verifiedPrefix(_ content: String) -> String? {
+        let units = content.utf16
+        guard offset >= 0, offset <= units.count else { return nil }
+        let appended = fill(SystemTextTranslator.REQUEST_FAILED, ["detail": detail])
+        guard units.dropFirst(offset).elementsEqual(appended.utf16) else { return nil }
+        return String(decoding: units.prefix(offset), as: UTF16.self)
+    }
+
+    /// 仅移除服务端加的两个换行和失败文，保留原回答的 Markdown 与出处。
+    func answerMarkdown(_ content: String) -> String {
+        guard let prefix = verifiedPrefix(content) else { return content }
+        return prefix.utf16.suffix(2).elementsEqual("\n\n".utf16)
+            ? String(decoding: prefix.utf16.dropLast(2), as: UTF16.self) : prefix
     }
 
     /// 从一个 activity 事件 / 步骤（`{type|kind: "failure", offset, detail}`）读出失败信息。

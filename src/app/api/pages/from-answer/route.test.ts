@@ -39,7 +39,7 @@ describe("POST /api/pages/from-answer", () => {
     mocks.session.mockResolvedValue({ title: "Weekly sync" });
     mocks.create.mockImplementation(async ({ data }) => ({ id: "page1", ...data }));
     mocks.lock.mockResolvedValue([{ id: sessionId }]);
-    mocks.answer.mockResolvedValue({ id: messageId });
+    mocks.answer.mockResolvedValue({ content: "Hello", activity: null });
     mocks.saved.mockResolvedValue(null);
     mocks.transaction.mockImplementation(async (run: (tx: unknown) => unknown) => run({
       $queryRaw: mocks.lock, $executeRaw: mocks.order, message: { findFirst: mocks.answer },
@@ -95,7 +95,7 @@ describe("POST /api/pages/from-answer", () => {
     expect(mocks.lock.mock.calls[1][0].values).toEqual([sessionId, "mine"]);
     expect(mocks.lock.mock.calls[1][0].sql).toContain("FOR UPDATE");
     expect(mocks.answer).toHaveBeenCalledWith({
-      where: { id: messageId, sessionId, role: "ASSISTANT", active: true }, select: { id: true },
+      where: { id: messageId, sessionId, role: "ASSISTANT", active: true }, select: { content: true, activity: true },
     });
     expect(mocks.saved.mock.calls[0][0].where).toEqual({ answerSource: { messageId }, userId: "mine", deletedAt: null, kind: "note" });
     const edited = { ...page, title: "Edited", version: 2 };
@@ -108,6 +108,59 @@ describe("POST /api/pages/from-answer", () => {
     expect(mocks.create).toHaveBeenCalledTimes(1);
     expect(mocks.link).toHaveBeenCalledTimes(1);
     expect(mocks.schedule).toHaveBeenCalledExactlyOnceWith("mine", [page.id]);
+  });
+
+  it.each(["native", "web"])("rebuilds only a marked partial reply from a legacy %s save, preserving the source", async (platform) => {
+    const markdown = "# 🦉\n\nRequest failed: quoted text\n\n```js\nconsole.log(42)";
+    const content = markdown + "\n\nRequest failed: Stream ended.";
+    const activity = JSON.stringify([{ kind: "failure", id: "request-failure", offset: markdown.length + 2, detail: "Stream ended." }]);
+    mocks.answer.mockResolvedValue({ content, activity });
+    const source = { conversationTitle: "Weekly sync", savedAt: new Date(2026, 9, 16, 12),
+      conversationUrl: `https://notefable.example/c/${sessionId}?message=${messageId}` };
+    const t = createTranslator({});
+    const response = platform === "web"
+      ? await createPage(new Request("https://notefable.example/api/pages", {
+          method: "POST", body: JSON.stringify({ ...answerToNoteContent(content, source, t), answerSource }),
+        }))
+      : await POST(post({ markdown: content, ...answerSource, savedOn: "2026-10-16" }));
+    expect(response.status).toBe(201);
+    const { page } = await response.json();
+    const expected = answerToNoteContent(markdown, source, t);
+    expect(page.title).toBe(expected.title);
+    expect(stripIds(page.blocks)).toEqual(stripIds(expected.blocks));
+  });
+
+  it("rejects new notes for failure-only messages and never rewrites already saved pages", async () => {
+    const content = "Request failed: Stream ended.";
+    const activity = JSON.stringify([{ kind: "failure", id: "request-failure", offset: 0, detail: "Stream ended." }]);
+    mocks.answer.mockResolvedValue({ content, activity });
+    expect((await webSave()).status).toBe(400);
+    expect((await POST(post({ markdown: content, ...answerSource }))).status).toBe(400);
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.link).not.toHaveBeenCalled();
+    expect(mocks.schedule).not.toHaveBeenCalled();
+    mocks.saved.mockResolvedValue({ id: "edited", title: "Keep me", version: 2, blocks: [] });
+    expect(await (await webSave()).json()).toMatchObject({ page: { id: "edited", title: "Keep me", version: 2 } });
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it("does not keep the error as a legacy title when the answer contains only code", async () => {
+    const prefix = "```js\nalert(42)\n```\n\n";
+    const content = prefix + "Request failed: Stream ended.";
+    const activity = JSON.stringify([{ kind: "failure", id: "request-failure", offset: prefix.length, detail: "Stream ended." }]);
+    mocks.answer.mockResolvedValue({ content, activity });
+    const response = await POST(post({ markdown: content, ...answerSource }));
+    expect((await response.json()).page.title).toBe("Weekly sync");
+  });
+
+  it("preserves a quoted failure with missing or mismatched metadata", async () => {
+    const content = "Request failed: Stream ended.";
+    for (const activity of [null, JSON.stringify([{ kind: "failure", id: "f", offset: 1, detail: "Stream ended." }])]) {
+      mocks.answer.mockResolvedValue({ content, activity });
+      const response = await POST(post({ markdown: content, ...answerSource }));
+      expect(response.status).toBe(201);
+      expect((await response.json()).page.title).toBe(content);
+    }
   });
 
   it("rejects malformed Web references and attaching a saved answer to a canvas", async () => {

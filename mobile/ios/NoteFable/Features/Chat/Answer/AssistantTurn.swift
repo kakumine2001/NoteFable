@@ -30,7 +30,10 @@ struct AssistantTurn: View {
         let thinking = message.streaming && !message.generatingImage && message.content.isEmpty && message.images.isEmpty
         let progress = message.activity.progressSteps()
         let proposals = mergeProposals(message.proposals, message.activity)
-        let answerParts = message.displayedAnswerParts(systemText)
+        let markdown = message.answerMarkdown
+        let answerParts = message.displayedAnswerParts(systemText, markdown: markdown)
+        // 代码围栏可能没有结束，避免把报错一起复制。
+        let errorDetail = markdown == message.content ? message.errorDetail : (message.failure ?? message.activityFailure)?.detail
         let hideHeader = message.hideAssistantHeader(body: answerParts.body)
         VStack(alignment: .leading, spacing: 0) {
             if !hideHeader {
@@ -66,7 +69,7 @@ struct AssistantTurn: View {
             if !proposals.isEmpty {
                 ProposalCards(proposals: proposals)
             }
-            if let detail = message.errorDetail {
+            if let detail = errorDetail {
                 Text(L("request_failed", detail == CONNECTION_FAILED ? L("check_connection") : systemText.localize(detail)))
                     .font(.nf(15))
                     .foregroundStyle(Sm.danger)
@@ -74,7 +77,7 @@ struct AssistantTurn: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 6)
             }
-            actionRow(citations: answerParts.citations)
+            actionRow(markdown: markdown, citations: answerParts.citations)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.26), value: hideHeader)
@@ -106,12 +109,14 @@ struct AssistantTurn: View {
         )
     }
 
-    /// 只给本文完整、没有失败的回答显示操作行（网页 shouldShowAnswerActions：生成中、只有图片、失败时都不显示）。
+    /// 只有报错的历史回答仍可重新生成和举报。
     @ViewBuilder
-    private func actionRow(citations: [WebCitation]) -> some View {
+    private func actionRow(markdown: String, citations: [WebCitation]) -> some View {
         let failed = message.errorDetail != nil || message.usageLimit
-        if !message.streaming && !failed && !message.generatingImage && !ChatText.isBlank(message.content) {
-            AnswerActions(message: message, sessionId: sessionId, citations: citations)
+        let storedFailure = markdown != message.content && !message.id.hasPrefix(ChatViewModel.LOCAL_ID_PREFIX)
+        let hasAnswer = !ChatText.isBlank(markdown)
+        if !message.streaming && !message.usageLimit && !message.generatingImage && (hasAnswer || storedFailure) {
+            AnswerActions(message: message, markdown: hasAnswer ? markdown : nil, sessionId: sessionId, citations: citations)
         } else if message.streaming && !failed && !message.generatingImage && !ChatText.isBlank(message.content) {
             // 生成中先预留与操作行相同的高度（上距 6.4 + 按钮 36），避免完成瞬间正文往上跳（网页 answer-actions-placeholder）。
             Color.clear.frame(height: 42.4).accessibilityHidden(true)

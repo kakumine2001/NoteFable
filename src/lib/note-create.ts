@@ -1,5 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
-import type { SavedAnswerSource } from "@/lib/answer-export-server";
+import { cleanSavedAnswer, type SavedAnswerSource } from "@/lib/answer-export-server";
 import { assertCanvasFilesOwner, emptyCanvasData, type CanvasPageInput } from "@/lib/canvas-document";
 import { prepareCanvas, writeCanvas } from "@/lib/canvas-store";
 import { lockSession } from "@/lib/chat-branch-store";
@@ -43,13 +43,14 @@ export async function createOrReuseNotePage(
       // 版の切り替えと同じロック。待ち終えてから表示中の回答を確認し、先に保存した端末の結果も読み直す。
       if (!await lockSession(tx, sessionId, userId)) throw new NoteValidationError(msg("Session not found."), 404);
       const answer = await tx.message.findFirst({
-        where: { id: messageId, sessionId, role: "ASSISTANT", active: true }, select: { id: true },
+        where: { id: messageId, sessionId, role: "ASSISTANT", active: true }, select: { content: true, activity: true },
       });
       if (!answer) throw new NoteValidationError(msg("Message not found."), 404);
       const saved = await tx.notePage.findFirst({
         where: { answerSource: { messageId }, userId, deletedAt: null, kind: "note" }, select: PAGE_FULL_SELECT,
       });
       if (saved) return { page: serializePageRow(saved), created: false };
+      content = cleanSavedAnswer(content, answer);
     }
     const resolvedProjectId = await placementProject(tx, userId, parentId, requestedProjectId);
     await claimCover(tx, content.cover, userId);

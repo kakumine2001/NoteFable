@@ -67,6 +67,20 @@ describe("POST /api/pages/diagram", () => {
     expect(mocks.embed).toHaveBeenCalledWith("mine", [page.id]);
   });
 
+  it("uses only the answer before a verified failure and skips generation when it is empty", async () => {
+    const reply = (prefix: string) => ({
+      sessionId: "s1", session: { title: "Diagram" }, parentId: "root", content: prefix + "Request failed: Stream ended.",
+      activity: JSON.stringify([{ id: "f", kind: "failure", offset: prefix.length, detail: "Stream ended." }]),
+    });
+    mocks.findMessage.mockResolvedValueOnce(reply(""));
+    expect((await post(answerBody)).status).toBe(400);
+    expect(mocks.consume).not.toHaveBeenCalled();
+    expect(mocks.generate).not.toHaveBeenCalled();
+    mocks.findMessage.mockResolvedValueOnce(reply("First step 🦉\n\n"));
+    expect((await post(answerBody)).status).toBe(201);
+    expect(mocks.generate.mock.calls[0][0].input[0].content).toContain("<answer>\nFirst step 🦉\n</answer>");
+  });
+
   it("draws a note as a sub-page of that note and keeps the note text delimited as private data", async () => {
     const response = await post(noteBody);
     expect(response.status).toBe(201);

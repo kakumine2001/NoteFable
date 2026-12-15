@@ -125,6 +125,8 @@ internal fun AssistantTurn(
     }
     // 网页 shouldShowThinking：还在等、没有正文也没有图片。
     val thinking = message.streaming && !message.generatingImage && message.content.isEmpty() && message.images.isEmpty()
+    val markdown = message.answerMarkdown
+    val interrupted = markdown != message.content
     val displayed = remember(
         message.role,
         message.content,
@@ -134,7 +136,7 @@ internal fun AssistantTurn(
         message.activity,
         systemText,
     ) {
-        message.displayedAnswerWithCitations(systemText)
+        message.displayedAnswerWithCitations(systemText, markdown)
     }
     val progress = remember(message.activity) { message.activity.progressSteps() }
     val proposals = remember(message.proposals, message.activity) { mergeProposals(message.proposals, message.activity) }
@@ -223,7 +225,7 @@ internal fun AssistantTurn(
         if (displayed.body.isNotEmpty()) {
             val answer = @Composable { menu: Modifier ->
                 SelectionContainer(menu) {
-                    // 使用上限的句子只翻译（网页 t(message.content)），其它回答只替换末尾的"Request failed: …"，末尾 Web 出典はボタン側へ分離（聊天内查找找的也是这一份）。
+                    // 报错单独显示，避免未闭合的代码块把报错一起复制。
                     AnswerMarkdown(displayed.body)
                 }
             }
@@ -248,7 +250,8 @@ internal fun AssistantTurn(
         }
         val store = app?.proposals
         if (proposals.isNotEmpty() && store != null) ProposalCards(proposals, store, openNote)
-        message.errorDetail?.let { detail ->
+        val errorDetail = if (interrupted) message.answerFailure?.detail else message.errorDetail
+        errorDetail?.let { detail ->
             Text(
                 stringResource(
                     R.string.request_failed,
@@ -259,11 +262,12 @@ internal fun AssistantTurn(
                 modifier = Modifier.padding(top = 6.dp),
             )
         }
-        // 只给本文完整、没有失败的回答显示操作行（网页 shouldShowAnswerActions：生成中、只有图片、失败时都不显示）。
+        // 只有报错的历史回答仍可重新生成和举报。
         val failed = message.errorDetail != null || message.usageLimit
         val turnActions = LocalTurnActions.current
-        if (!message.streaming && !failed && !message.generatingImage && message.content.isNotBlank()) {
-            AnswerActions(message.key, message.id, message.content, message.versions, displayed.citations, message.savedPageId)
+        val storedFailure = interrupted && !message.id.startsWith("local-")
+        if (!message.streaming && !message.usageLimit && !message.generatingImage && (markdown.isNotBlank() || storedFailure)) {
+            AnswerActions(message.key, message.id, markdown, message.versions, displayed.citations, message.savedPageId)
         } else if (message.streaming && !failed && !message.generatingImage && message.content.isNotBlank()) {
             // 生成中先预留与操作行相同的高度（上距 6.4 + 按钮 36），避免完成瞬间正文往上跳（网页 answer-actions-placeholder）。
             Spacer(Modifier.height(42.4.dp))
@@ -341,7 +345,7 @@ private fun AnswerActions(
             hasSession = more != null,
             leading = {
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
+                    if (content.isNotBlank()) Box(
                         Modifier.size(36.dp).clip(RoundedCornerShape(4.8.dp)).clickable {
                             failed = false
                             more?.error = null

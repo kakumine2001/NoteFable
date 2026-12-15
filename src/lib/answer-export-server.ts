@@ -1,6 +1,8 @@
-import { isStoredMessageId } from "@/lib/answer-export";
-import { NoteValidationError } from "@/lib/note-document";
+import { answerNoteWithFooter, isStoredMessageId } from "@/lib/answer-export";
+import { storedAnswerMarkdown } from "@/lib/chat-activity";
+import { NoteValidationError, validateNoteContent } from "@/lib/note-document";
 import { msg } from "@/lib/i18n/translate";
+import type { NoteContent } from "@/types/notes";
 
 // Android App の「回答をノートに保存」「会話をダウンロード」をサーバー側で組み立てるための補助。
 // 変換そのものはブラウザと同じ answer-export.ts を使う。
@@ -24,6 +26,24 @@ export function isSessionId(value: unknown): value is string {
 }
 
 export type SavedAnswerSource = { sessionId: string; messageId: string };
+
+// Older clients converted the error together with the reply. It may be in
+// the title, a paragraph or even an unfinished code fence. Rebuild from the
+// verified Markdown, keeping the client's localized source and local date.
+export function cleanSavedAnswer(content: NoteContent, answer: { content: string; activity: string | null }) {
+  const markdown = storedAnswerMarkdown(answer);
+  if (markdown === answer.content) return content;
+  if (!markdown.trim()) throw new NoteValidationError(msg("Could not save to page. Try again."));
+  const footer = content.blocks.slice(-2);
+  if (footer[0]?.type !== "divider" || footer[1]?.type !== "paragraph") {
+    throw new NoteValidationError(msg("Invalid JSON request."));
+  }
+  // A code-only reply can leave the error as the first candidate title.
+  // Take the fallback from the source label, never the submitted title.
+  const label = footer[1].content[1];
+  const title = label?.type === "link" ? label.content[0]?.text : label?.text;
+  return validateNoteContent({ ...content, ...answerNoteWithFooter(markdown, title ?? "", () => footer) });
+}
 
 // ブラウザは保存済みの回答にだけ指定する。誤った指定を普通の新規作成として処理すると、再試行で重複する。
 export function readAnswerSource(value: unknown): SavedAnswerSource | undefined {
