@@ -923,6 +923,49 @@ describe("page assistant conversations", { timeout: 30_000 }, () => {
     expect(takePendingDraft("note:other")).toBe("");
   });
 
+  it("does not resurrect an erased question after a cancelled sign-in", async () => {
+    const { PageAssistant, dialogCache } = await setup();
+    const { markAuthRedirectPending } = await import("@/lib/web-identity");
+    const { takePendingDraft } = await import("@/lib/pending-draft");
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    await answer("?noteId=", { sessions: [] });
+    await typeAndEnter("Do not keep");
+    await answer("/api/chat", { error: "Quota", code: "usage_limit", tier: "guest", kind: "chat", turnStored: false }, 429);
+    await act(async () => { dialogCache.clearDialogCaches(); markAuthRedirectPending(); });
+    expect(textarea().value).toBe("Do not keep");
+    await type("");
+    await mounted.unmount();
+    expect(takePendingDraft("note:page-1")).toBe("");
+  });
+
+  it.each([true, false])("strips only a generated quote on a restored refusal (selection %s)", async (selected) => {
+    const { PageAssistant } = await setup();
+    const { IDENTITY_CHANGE_STORAGE_KEY } = await import("@/lib/web-identity");
+    const { takePendingDraft, takePendingDraftSelection } = await import("@/lib/pending-draft");
+    const handwritten = selected ? "Summarize" : "> handwritten\n\nSummarize";
+    const selectedText = "private excerpt";
+    const first = await mount(<PageAssistant {...baseProps} selection={selected ? { text: selectedText } : null} />);
+    await click(fab(first.container));
+    await answer("?noteId=", { sessions: [] });
+    await typeAndEnter(handwritten);
+    await answer("/api/chat", { error: "Quota", code: "usage_limit", tier: "guest", kind: "chat", turnStored: false }, 429);
+    await first.unmount();
+    const reopened = await mount(<PageAssistant {...baseProps} />);
+    await flush();
+    if (!textarea()) await click(fab(reopened.container));
+    expect(textarea().value).toBe(selected ? "> private excerpt\n\nSummarize" : handwritten);
+    await act(async () => {
+      local.set(IDENTITY_CHANGE_STORAGE_KEY, "account-b");
+      const event = makeEvent("storage");
+      Object.defineProperty(event, "key", { value: IDENTITY_CHANGE_STORAGE_KEY });
+      win.dispatchEvent(event);
+    });
+    await reopened.unmount();
+    expect(takePendingDraft("note:page-1")).toBe(handwritten);
+    expect(takePendingDraftSelection("note:page-1")).toEqual([]);
+  });
+
   it("aborts an in-flight assistant stream on cross-tab switch and prevents late chunks or rejections from polluting the new account", async () => {
     const { PageAssistant } = await setup();
     const { IDENTITY_CHANGE_STORAGE_KEY } = await import("@/lib/web-identity");

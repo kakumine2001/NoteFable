@@ -8,7 +8,7 @@ import { CHUNK_FAILED_FLAG } from "@/lib/chunk-retry";
 const PREFIX = "notefable-pending-draft:";
 const PERSISTENT_TTL_MS = 2 * 60 * 60 * 1000;
 
-export type PendingDraftOptions = { persistent?: boolean; selectionIds?: string[] };
+export type PendingDraftOptions = { persistent?: boolean; selectionIds?: string[]; quotePrefix?: string };
 
 const SELECTION_SUFFIX = ":selection";
 
@@ -35,38 +35,38 @@ function readPersistentDraft(raw: string | null): string {
   return raw;
 }
 
-function parseSelectionIds(raw: string | null): string[] {
-  if (!raw) return [];
+type DraftSelection = { ids: string[]; quotePrefix: string };
+
+function parseSelection(raw: string | null): DraftSelection | undefined {
+  if (!raw) return;
   try {
-    const parsed = JSON.parse(raw) as unknown;
-    const list = Array.isArray(parsed)
-      ? parsed
-      : parsed && typeof parsed === "object"
-        ? (() => {
-            const record = parsed as { ids?: unknown; expiresAt?: unknown };
-            if (typeof record.expiresAt === "number" && Date.now() > record.expiresAt) return [];
-            return Array.isArray(record.ids) ? record.ids : [];
-          })()
-        : [];
-    return list.filter((id): id is string => typeof id === "string" && id.length > 0);
+    const parsed = JSON.parse(raw);
+    const record = Array.isArray(parsed) ? { ids: parsed } : parsed;
+    if (!record || !Array.isArray(record.ids)) return;
+    if (typeof record.expiresAt === "number" && Date.now() > record.expiresAt) return;
+    return {
+      ids: record.ids.filter((id: unknown): id is string => typeof id === "string" && id.length > 0),
+      quotePrefix: typeof record.quotePrefix === "string" ? record.quotePrefix : "",
+    };
   } catch {
-    return [];
+    return;
   }
 }
 
-export function savePendingDraftSelection(scope: string, ids: string[], options?: { persistent?: boolean }) {
+export function savePendingDraftSelection(scope: string, ids: string[], options?: PendingDraftOptions) {
   const key = PREFIX + scope + SELECTION_SUFFIX;
   const session = storageOf("session");
   const local = storageOf("local");
   const clean = [...new Set(ids.filter((id) => typeof id === "string" && id.length > 0))];
-  if (!clean.length) {
+  const quotePrefix = options?.quotePrefix;
+  if (!clean.length && !quotePrefix) {
     try { session?.removeItem(key); } catch { /* noop */ }
     try { local?.removeItem(key); } catch { /* noop */ }
     return;
   }
   if (options?.persistent && local) {
     try {
-      local.setItem(key, JSON.stringify({ ids: clean, expiresAt: Date.now() + PERSISTENT_TTL_MS }));
+      local.setItem(key, JSON.stringify({ ids: clean, quotePrefix, expiresAt: Date.now() + PERSISTENT_TTL_MS }));
       try { session?.removeItem(key); } catch { /* noop */ }
       return;
     } catch {
@@ -74,7 +74,7 @@ export function savePendingDraftSelection(scope: string, ids: string[], options?
     }
   }
   try {
-    session?.setItem(key, JSON.stringify(clean));
+    session?.setItem(key, JSON.stringify(quotePrefix ? { ids: clean, quotePrefix } : clean));
     try { local?.removeItem(key); } catch { /* noop */ }
   } catch {
     // 保存できない環境では預からない。
@@ -82,23 +82,27 @@ export function savePendingDraftSelection(scope: string, ids: string[], options?
 }
 
 export function peekPendingDraftSelection(scope: string): string[] {
-  return readDraftSelection(scope, false);
+  return readDraftSelection(scope, false).ids;
 }
 
 export function takePendingDraftSelection(scope: string): string[] {
+  return takeDraftSelection(scope).ids;
+}
+
+export function takeDraftSelection(scope: string) {
   return readDraftSelection(scope, true);
 }
 
-function readDraftSelection(scope: string, consume: boolean): string[] {
+function readDraftSelection(scope: string, consume: boolean): DraftSelection {
   const key = PREFIX + scope + SELECTION_SUFFIX;
-  let ids: string[] = [];
+  let selection: DraftSelection | undefined;
   const session = storageOf("session");
   if (session) {
     try {
-      ids = parseSelectionIds(session.getItem(key));
+      selection = parseSelection(session.getItem(key));
       if (consume) session.removeItem(key);
     } catch {
-      ids = [];
+      selection = undefined;
     }
   }
   const local = storageOf("local");
@@ -106,12 +110,12 @@ function readDraftSelection(scope: string, consume: boolean): string[] {
     try {
       const raw = local.getItem(key);
       if (consume) local.removeItem(key);
-      if (!ids.length) ids = parseSelectionIds(raw);
+      selection ??= parseSelection(raw);
     } catch {
       // 保存できない環境ではそのまま。
     }
   }
-  return ids;
+  return selection ?? { ids: [], quotePrefix: "" };
 }
 
 export function savePendingDraft(scope: string, text: string, options?: PendingDraftOptions) {
@@ -121,11 +125,11 @@ export function savePendingDraft(scope: string, text: string, options?: PendingD
   if (!text.trim()) {
     try { session?.removeItem(key); } catch { /* noop */ }
     try { local?.removeItem(key); } catch { /* noop */ }
-    savePendingDraftSelection(scope, [], options);
+    savePendingDraftSelection(scope, []);
     return;
   }
-  if (options?.selectionIds !== undefined) {
-    savePendingDraftSelection(scope, options.selectionIds, options);
+  if (options?.selectionIds !== undefined || options?.quotePrefix) {
+    savePendingDraftSelection(scope, options.selectionIds ?? [], options);
   }
   if (options?.persistent && local) {
     try {
@@ -198,15 +202,17 @@ export function hasPendingDraft(scope: string): boolean {
 export function useKeepDraftOnLeave(
   scope: string,
   getDraft: () => string | null,
-  options?: { persistent?: boolean; getSelectionIds?: () => string[] },
+  options?: { persistent?: boolean; getSelectionIds?: () => string[]; getQuotePrefix?: () => string },
 ) {
   const latest = useRef(getDraft);
   const latestSelection = useRef(options?.getSelectionIds);
+  const latestQuote = useRef(options?.getQuotePrefix);
   const mounted = useRef(false);
   const persistent = Boolean(options?.persistent);
   useEffect(() => {
     latest.current = getDraft;
     latestSelection.current = options?.getSelectionIds;
+    latestQuote.current = options?.getQuotePrefix;
   });
   useEffect(() => {
     mounted.current = true;
@@ -216,6 +222,7 @@ export function useKeepDraftOnLeave(
         savePendingDraft(scope, draft, {
           persistent,
           ...(latestSelection.current ? { selectionIds: latestSelection.current() } : {}),
+          ...(latestQuote.current ? { quotePrefix: latestQuote.current() } : {}),
         });
       }
     };
