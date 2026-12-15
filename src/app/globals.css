@@ -4385,6 +4385,8 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
 }
 .notes-toolbar-ask-ai:hover { background: var(--nf-accent-soft); }
 .notes-toolbar-sep { width: 1px; height: 20px; margin: 0 2px; flex-shrink: 0; background: var(--notion-border); }
+.notes-toolbar-sep:first-child, .notes-toolbar-sep:last-child, .notes-toolbar-sep + .notes-toolbar-sep { display: none; }
+.bn-ariakit .bn-formatting-toolbar:empty { display: none; }
 /* 書式ツールバーは 1 行に収まらない幅（スマホ）では横にスクロールする。iOS の WebKit では中身が縮んで重なるので、縮ませない。 */
 .bn-ariakit .bn-formatting-toolbar { max-width: calc(100vw - 16px); flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
 .bn-ariakit .bn-formatting-toolbar::-webkit-scrollbar { display: none; }
