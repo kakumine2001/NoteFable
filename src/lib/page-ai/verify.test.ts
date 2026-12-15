@@ -7,6 +7,15 @@ const page: AdapterPage = { id: "d", version: 1, title: "Study", kind: "note", b
 const check = (target: string | null, property: string, expected: string) => ({ target, property, expected });
 
 describe("postconditions on normalized results", () => {
+  it("allows only storage rounding in degrees and treats coterminal angles as equal", () => {
+    const board = { ...page, kind: "whiteboard" as const, data: { elements: [
+      { id: "a", type: "rectangle", angle: 1.5708, width: 101.24 },
+    ] } };
+    verifyDraft(board, [check("a", "rotation", "90"), check("a", "rotation", "-270"), check("a", "width", "101.237")]);
+    expect(() => verifyDraft(board, [check("a", "rotation", "90.1")])).toThrow("rotation");
+    expect(() => verifyDraft(board, [check("a", "width", "101.23")])).toThrow("width");
+  });
+
   it("rejects a labeled rectangular diagram node even when the label promises a square", () => {
     const conditions = [check("shape", "type", "rectangle"), check("shape", "rounded", "false"), check("shape", "equalSides", "true"), check("shape", "text", "")];
     const square = { id: "shape", type: "rectangle", x: 0, y: 0, width: 150, height: 150 };

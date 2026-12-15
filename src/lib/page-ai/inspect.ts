@@ -132,7 +132,7 @@ function shapeFacts(el: WhiteboardElement, layer: number) {
   const { id, type, x, y, width, height, angle, frameId, groupIds, locked, strokeColor, backgroundColor,
     fillStyle, strokeWidth, strokeStyle, roughness, opacity, fontSize, textAlign, containerId, startArrowhead, endArrowhead } = el;
   return {
-    id, type, x, y, width, height, layer, degrees: typeof angle === "number" ? angle * 180 / Math.PI : 0,
+    id, type, x, y, width, height, layer, degrees: typeof angle === "number" ? Number((angle * 180 / Math.PI).toFixed(3)) : 0,
     ...(type === "rectangle" || type === "diamond" ? { rounded: !!el.roundness } : {}),
     frameId, groupIds, locked, strokeColor, backgroundColor, fillStyle, strokeWidth, strokeStyle, roughness,
     opacity, fontSize, textAlign, containerId, startArrowhead, endArrowhead,

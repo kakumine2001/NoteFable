@@ -109,8 +109,13 @@ export function verifyDraft(page: AdapterPage, checks: unknown) {
     }
     const facts = targets.get(target);
     const actual = property === "exists" ? !!facts : property === "contains" ? facts?.text : facts?.[property as Property];
+    // sceneToStored preserves five decimal places in radians and two in px.
+    const delta = typeof actual === "number" ? Math.abs(actual - Number(expected)) : NaN;
+    const numeric = property === "rotation"
+      ? Math.min(delta % 360, 360 - delta % 360) <= (page.kind === "whiteboard" ? 0.000005 * 180 / Math.PI + 1e-8 : 1e-6)
+      : delta <= (page.kind === "whiteboard" && property !== "count" ? 0.00500001 : 1e-6);
     const pass = property === "contains" ? !!expected && typeof actual === "string" && actual.includes(expected)
-      : typeof actual === "number" ? !!expected.trim() && Math.abs(actual - Number(expected)) < 1e-6
+      : typeof actual === "number" ? !!expected.trim() && numeric
       : actual !== undefined && String(actual) === expected;
     if (!pass) {
       const reason = !facts ? "missing target" : actual === undefined ? "unsupported target" : typeof actual === "string" ? "mismatch" : `got ${actual}`;

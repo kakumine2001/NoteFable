@@ -1213,10 +1213,12 @@ export async function applyWhiteboardEditsAsync(currentData: unknown, rawOps: un
   }
   const result = withOpIndex((at) => applyWhiteboardEditsAt(currentData, rawOps, randomElementId, at, diagrams, assets));
   if (request) {
-    const existing = new Set(storedToScene(originalData).elements.map((el) => el.id));
+    const original = sceneToStored(storedToScene(originalData)).data;
+    const existing = new Map(original.elements.map((el) => [el.id, el]));
     const added = result.data.elements.filter((el) => !existing.has(el.id));
-    if (result.data.elements.length - added.length !== existing.size) {
-      throw new WhiteboardEditError("Adding a single shape must not remove any existing elements.");
+    const retained = result.data.elements.filter(el => existing.has(el.id));
+    if (retained.length !== existing.size || retained.some((el, i) => !storedEqual(original.elements[i], el))) {
+      throw new WhiteboardEditError("Adding a single shape must preserve existing elements. Only draw the requested shape.");
     }
     verifyPrimitive(request, added);
   }

@@ -19,6 +19,7 @@ describe("exact primitives", () => {
 
   it.each([
     ["正方形", "rectangle", 150], ["请在白板上画一个正方形", "rectangle", 150],
+    ["请帮我画1个边长100像素的正方形", "rectangle", 100],
     ["正方形を描いて", "rectangle", 150], ["画个边长 87.5 像素的正方形", "rectangle", 87.5],
     ["draw a 120x120 square", "rectangle", 120], ["画一个半径为30的圆", "ellipse", 60],
     ["draw a blue circle", "ellipse", 150], ["円を描いてください", "ellipse", 150],
@@ -56,6 +57,24 @@ describe("exact primitives", () => {
       { op: "draw", elementType: "square", ref: "s" }, { op: "update_element", elementId: "s", text: "Label" },
     ], "draw a square")).rejects.toThrow(/exactly one/);
     await expect(parseWhiteboardReply('{"elements":[],"mermaid":"flowchart LR\\n A --> B"}', [], "circle")).rejects.toThrow(/exactly one/);
+  });
+
+  it("preserves existing elements and distinguishes counts, dimensions and fully transparent fills", async () => {
+    expect(requestedPrimitive("画11个正方形")).toBeUndefined();
+    expect(requestedPrimitive("画1个11px的正方形")).toMatchObject({ size: 11 });
+    const { data, created } = await buildWhiteboardScene({ elements: [{ type: "rectangle", ref: "old", text: "Existing" }] });
+    const draw = { op: "draw", elementType: "square" };
+    const safe = await applyWhiteboardEditsAsync(data, [draw], "正方形");
+    expect(safe.data.elements.slice(0, data.elements.length)).toEqual(data.elements);
+    await expect(applyWhiteboardEditsAsync(data, [
+      { op: "update_element", elementId: created.old, opacity: 0 }, draw,
+    ], "正方形")).rejects.toThrow("preserve existing");
+    await expect(applyWhiteboardEditsAsync(data, [
+      { op: "delete_elements", elementIds: [created.old] }, draw,
+    ], "正方形")).rejects.toThrow("preserve existing");
+    await expect(applyWhiteboardEditsAsync(data, [
+      { ...draw, strokeColor: "#00aabb00", backgroundColor: "#00000000" },
+    ], "正方形")).rejects.toThrow("exactly one");
   });
 
   it("places unsized primitives around explicit drawings, respecting frames, order and anchors", async () => {
