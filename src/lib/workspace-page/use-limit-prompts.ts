@@ -44,7 +44,7 @@ export function useLimitPrompts({
 
   // 預ける下書きには、入力欄の上の引用も付ける（本文が空なら何も預けない）。
   function withComposerQuote(text: string) {
-    return text.trim() ? composeQuotedMessage(quoteRef.current, text) : text;
+    return text.trim() ? composeQuotedMessage(quoteRef.current, text) : "";
   }
 
   // 預けた・断られた下書きを入力欄へ戻す。先頭の引用は入力欄の上の引用に戻す。

@@ -60,6 +60,32 @@ describe("pending draft", () => {
     expect(takePendingDraft("slides-image:p1")).toBe("");
   });
 
+  it("keeps the handwritten text when the quoted session backup is too large", () => {
+    const { session } = stubStorage();
+    const quotePrefix = "> " + "x".repeat(128) + "\n\n";
+    const text = quotePrefix + "Explain this";
+    window.sessionStorage.setItem = (key, value) => {
+      if (value.length > text.length) throw new Error("Full");
+      session.set(key, value);
+    };
+    savePendingDraft("note:one", text, { quotePrefix, selectionIds: ["selection"] });
+    expect(takePendingDraft("note:one")).toBe("Explain this");
+  });
+
+  it("restores an exact generated excerpt from earlier selection metadata only when it matches", () => {
+    const { session } = stubStorage();
+    const prefix = "> Excerpt\n\n";
+    const scope = "notefable-pending-draft:note:one";
+    for (const text of [prefix + "Explain this", "> My own text\n\nExplain this"]) {
+      session.set(scope, text);
+      session.set(scope + ":selection", JSON.stringify({ ids: ["old"], quotePrefix: prefix }));
+      const onQuote = vi.fn();
+      expect(takePendingDraft("note:one", onQuote)).toBe(text);
+      expect(onQuote).toHaveBeenCalledTimes(text.startsWith(prefix) ? 1 : 0);
+      expect(takePendingDraftSelection("note:one")).toEqual(["old"]);
+    }
+  });
+
   it("uses the available space for the question even if selection metadata cannot fit", () => {
     const { session, local } = stubStorage();
     const quotePrefix = "> " + "x".repeat(1100) + "\n\n";

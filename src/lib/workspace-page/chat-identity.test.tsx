@@ -388,7 +388,38 @@ it("does not consume an earlier conversation's late refusal during a second send
   expect(posts).toHaveLength(2);
   expect(posts[1].body.get("message")).toBe("Second question");
   window.dispatchEvent(new window.Event("pagehide"));
-  expect(sessionStorage.getItem("notefable-pending-draft:chat")).toContain("Still need help");
+  expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBe("Still need help");
+});
+
+it("does not persist private replacement text typed while a refused question is resending", async () => {
+  await mount();
+  await submit("Retry this");
+  await act(async () => posts[0].resolve(quota()));
+  const bytes = Promise.withResolvers<ArrayBuffer>();
+  const file = new File(["sample"], "source.txt", { type: "text/plain" });
+  vi.spyOn(file, "arrayBuffer").mockReturnValue(bytes.promise);
+  await act(async () => {
+    input().dispatchEvent(Object.assign(new window.Event("paste", { bubbles: true }), { clipboardData: { items: [], files: [file] } }));
+  });
+  await submit("Retry this");
+  await typeDraft("Private replacement");
+  await act(async () => bytes.resolve(new ArrayBuffer(6)));
+  expect(posts[1].body.get("message")).toBe("Retry this");
+  expect(input().value).toBe("Private replacement");
+  window.dispatchEvent(new window.Event("pagehide"));
+  expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBeNull();
+});
+
+it("prefers the refused rewrite to a blank composer through an abandoned checkout", async () => {
+  url.searchParams.set("chat", "B");
+  await mount();
+  await act(async () => query(".rewrite").click());
+  await act(async () => posts[0].resolve(quota()));
+  await typeDraft("  ");
+  await act(async () => query(".upgrade").click());
+  expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBe("My guest rewrite");
+  window.dispatchEvent(new window.Event("pagehide"));
+  expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBe("My guest rewrite");
 });
 
 it("does not upload or wait for clipboard files from the previous account", async () => {

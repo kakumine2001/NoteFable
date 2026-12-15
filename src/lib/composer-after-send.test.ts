@@ -14,6 +14,14 @@ describe("remainingComposerText", () => {
     expect(remainingComposerText("another chat's draft", "hello")).toBe("another chat's draft");
     expect(remainingComposerText("", "hello")).toBe("");
   });
+
+  it("keeps a prepended refusal along with fresh typing and respects changes to either portion", () => {
+    const earlier = "Refused\n\n";
+    expect(remainingComposerText(earlier + "sent + typed", "sent", earlier)).toBe(earlier + "+ typed");
+    expect(remainingComposerText("New draft", "sent", earlier)).toBe("New draft");
+    expect(remainingComposerText("sent\n\nsent", "sent", earlier)).toBe("sent\n\nsent");
+    expect(remainingComposerText(earlier + "refined", "sent", earlier)).toBe(earlier + "refined");
+  });
 });
 
 describe("withoutSent", () => {

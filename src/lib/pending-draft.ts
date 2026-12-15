@@ -150,12 +150,28 @@ export function savePendingDraft(scope: string, text: string, options?: PendingD
     }
   }
   try {
-    session?.setItem(key, quoteLength ? QUOTED_DRAFT + JSON.stringify({ text, quoteLength }) : text);
+    if (!session) return;
+    try {
+      session.setItem(key, quoteLength ? QUOTED_DRAFT + JSON.stringify({ text, quoteLength }) : text);
+    } catch (error) {
+      if (!quoteLength || !text.slice(quoteLength).trim()) throw error;
+      session.setItem(key, text.slice(quoteLength));
+    }
     try { local?.removeItem(key); } catch { /* noop */ }
     if (options?.selectionIds?.length) savePendingDraftSelection(scope, options.selectionIds);
   } catch {
     // 保存できない環境（プライベートモードなど）では預からない。
   }
+}
+
+function readLegacyPrefix(store: Storage, key: string, text: string, onQuote?: (prefix: string) => void) {
+  if (!onQuote || !text.startsWith(">")) return;
+  try {
+    const old = JSON.parse(store.getItem(key + SELECTION_SUFFIX) ?? "null");
+    if (!old || (typeof old.expiresAt === "number" && old.expiresAt < Date.now())) return;
+    const prefix = old.quotePrefix;
+    if (typeof prefix === "string" && prefix && prefix.length < text.length && text.startsWith(prefix)) onQuote(prefix);
+  } catch { /* Malformed selection metadata must never hide the question. */ }
 }
 
 export function takePendingDraft(scope: string, onQuote?: (prefix: string) => void) {
@@ -166,6 +182,7 @@ export function takePendingDraft(scope: string, onQuote?: (prefix: string) => vo
     try {
       text = session.getItem(key) ?? "";
       if (text.startsWith(QUOTED_DRAFT)) text = readDraftRecord(text.slice(QUOTED_DRAFT.length), onQuote);
+      else readLegacyPrefix(session, key, text, onQuote);
       session.removeItem(key);
     } catch {
       text = "";
@@ -176,7 +193,11 @@ export function takePendingDraft(scope: string, onQuote?: (prefix: string) => vo
     try {
       const raw = local.getItem(key);
       local.removeItem(key);
-      if (!text) text = readDraftRecord(raw, onQuote);
+      if (!text) {
+        let restored = false;
+        text = readDraftRecord(raw, (prefix) => { restored = true; onQuote?.(prefix); });
+        if (!restored) readLegacyPrefix(local, key, text, onQuote);
+      }
     } catch {
       // 保存できない環境ではそのまま。
     }
