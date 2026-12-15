@@ -119,28 +119,34 @@ export function layoutMindmap(root: MindmapTreeNode, direction: MindmapDirection
     return index;
   };
   // 子の並び（top から下へ）を、親の外側に置く。部分木の中央に子の箱を合わせる。
-  const placeChildren = (children: Box[], parent: { index: number; x: number; width: number; centerY: number; depth: number }, side: "right" | "left", branchOf: (order: number) => number, firstOrder = 0) => {
+  type Pending = { box: Box; x: number; centerY: number; parent: number; order: number; side: "right" | "left"; branch: number };
+  const stack: Pending[] = [];
+  const enqueue = (children: Box[], parent: { index: number; x: number; width: number; centerY: number; depth: number }, side: "right" | "left", branch: number | null, firstOrder = 0) => {
     if (!children.length) return;
     const gap = pick(SIBLING_GAP, parent.depth + 1);
     const levelGap = pick(LEVEL_GAP, parent.depth);
     const stacked = children.reduce((sum, child) => sum + child.subtree, 0) + gap * (children.length - 1);
     let top = parent.centerY - stacked / 2;
-    children.forEach((child, offset) => {
+    const items = children.map((child, offset) => {
       const order = firstOrder + offset;
       const centerY = top + child.subtree / 2;
       const x = side === "right" ? parent.x + parent.width + levelGap : parent.x - levelGap - child.width;
-      const y = centerY - child.height / 2;
-      const branch = branchOf(order);
-      const index = place(child, x, y, parent.index, order, side, branch);
-      placeChildren(child.children, { index, x, width: child.width, centerY, depth: child.depth }, side, () => branch);
       top += child.subtree + gap;
+      return { box: child, x, centerY, parent: parent.index, order, side, branch: branch ?? order };
     });
+    for (let i = items.length - 1; i >= 0; i--) stack.push(items[i]);
   };
   const rootIndex = place(rootBox, 0, 0, null, 0, "root", -1);
   const rootCenter = { index: rootIndex, x: 0, width: rootBox.width, centerY: rootBox.height / 2, depth: 0 };
   const split = direction === "both" ? rightCount(rootBox.children) : rootBox.children.length;
-  placeChildren(rootBox.children.slice(0, split), rootCenter, "right", (order) => order);
-  placeChildren(rootBox.children.slice(split), rootCenter, "left", (order) => order, split);
+  // 右の枝を先に取り出す。前順の番号を保ちながら、手で作った深い木でも呼び出しスタックを使い切らない。
+  enqueue(rootBox.children.slice(split), rootCenter, "left", null, split);
+  enqueue(rootBox.children.slice(0, split), rootCenter, "right", null);
+  while (stack.length) {
+    const { box, x, centerY, parent, order, side, branch } = stack.pop()!;
+    const index = place(box, x, centerY - box.height / 2, parent, order, side, branch);
+    enqueue(box.children, { index, x, width: box.width, centerY, depth: box.depth }, side, branch);
+  }
   // 左上が (0, 0) になるように動かす（白板に置くときの基準）。
   const minX = Math.min(...nodes.map((node) => node.x));
   const minY = Math.min(...nodes.map((node) => node.y));

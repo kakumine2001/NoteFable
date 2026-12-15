@@ -3,6 +3,8 @@
 import { exportScene, isInvisiblySmallElement, restoreElements } from "@excalidraw/excalidraw";
 import type { BinaryFiles } from "@excalidraw/excalidraw/types";
 import { MAX_STORED_FILE_BYTES } from "@/lib/usage-plans";
+import { exportRaster, fitRasterBlob } from "@/lib/whiteboard/export-raster";
+import { includeOverflowingArrows, normalizeWhiteboardSvg, rasterScale } from "@/lib/whiteboard/export-utils";
 import { toRenderableScene, type WhiteboardFileUrlMode } from "@/lib/whiteboard/frames";
 import { getWhiteboardPreviewGeneration, subscribeWhiteboardPreviewWipe } from "@/lib/whiteboard/preview-cache";
 
@@ -35,15 +37,6 @@ export type WhiteboardSnapshotResult =
 
 const MAX_SNAPSHOT_SIDE = 2400;
 const MAX_SNAPSHOT_PIXELS = 4_800_000;
-
-function snapshotScale(preferred: number) {
-  return (width: number, height: number) =>
-    Math.min(
-      preferred,
-      Math.sqrt(MAX_SNAPSHOT_PIXELS / Math.max(1, width * height)),
-      MAX_SNAPSHOT_SIDE / Math.max(1, width, height),
-    );
-}
 
 type RestoredElement = ReturnType<typeof restoreElements>[number];
 
@@ -259,7 +252,7 @@ async function exportWhiteboardSvg(data: unknown, options: WhiteboardSvgOptions)
 
   if (!frame && !visible.length) return { status: "empty", chars: 0 };
 
-  const targetElements = frame ? elements : visible;
+  const targetElements = frame ? elements : includeOverflowingArrows(visible);
   const svg = await exportScene({
     type: "svg",
     data: {
@@ -276,6 +269,7 @@ async function exportWhiteboardSvg(data: unknown, options: WhiteboardSvgOptions)
     },
   });
 
+  normalizeWhiteboardSvg(svg);
   svg.removeAttribute("width");
   svg.removeAttribute("height");
   svg.setAttribute("role", "img");
@@ -312,46 +306,6 @@ export async function renderWhiteboardSvg(data: unknown, options: WhiteboardSvgO
   }
 }
 
-async function canvasToBlob(canvas: HTMLCanvasElement, mimeType: string, quality?: number): Promise<Blob | null> {
-  return new Promise<Blob | null>((resolve) => {
-    try {
-      canvas.toBlob((blob) => resolve(blob && blob.size > 0 ? blob : null), mimeType, quality);
-    } catch {
-      resolve(null);
-    }
-  });
-}
-
-async function fitSnapshotBlob(canvas: HTMLCanvasElement, maxBytes: number): Promise<Blob | null> {
-  const png = await canvasToBlob(canvas, "image/png");
-  if (!png) return null;
-  if (png.size <= maxBytes) return png;
-  for (const [mimeType, quality] of [
-    ["image/webp", 0.92],
-    ["image/webp", 0.82],
-    ["image/jpeg", 0.9],
-    ["image/jpeg", 0.8],
-  ] as const) {
-    const candidate = await canvasToBlob(canvas, mimeType, quality);
-    if (candidate && candidate.size <= maxBytes) return candidate;
-  }
-  const scale = Math.min(1, 1600 / Math.max(1, canvas.width, canvas.height));
-  if (scale >= 1) return png;
-  const resized = document.createElement("canvas");
-  try {
-    resized.width = Math.max(1, Math.round(canvas.width * scale));
-    resized.height = Math.max(1, Math.round(canvas.height * scale));
-    const ctx = resized.getContext("2d");
-    if (!ctx) return png;
-    ctx.drawImage(canvas, 0, 0, resized.width, resized.height);
-    const jpeg = await canvasToBlob(resized, "image/jpeg", 0.84);
-    return jpeg && jpeg.size <= maxBytes ? jpeg : (jpeg ?? png);
-  } finally {
-    resized.width = 0;
-    resized.height = 0;
-  }
-}
-
 // スライドへ置く静止画スナップショット（浅色 PNG、上限超過時は WebP/JPEG で圧縮）をオフスクリーン描画する。
 export async function renderWhiteboardSnapshot(
   data: unknown,
@@ -366,26 +320,24 @@ export async function renderWhiteboardSnapshot(
 
   let canvas: HTMLCanvasElement | null = null;
   try {
-    canvas = await exportScene({
+    canvas = await exportRaster({
       type: "canvas",
       data: {
-        elements: frame ? elements : visible,
+        elements: frame ? elements : includeOverflowingArrows(visible),
         files,
         appState: { viewBackgroundColor },
       } as never,
       config: {
         theme: "light",
-        scale: snapshotScale(2),
+        scale: rasterScale(2, MAX_SNAPSHOT_SIDE, MAX_SNAPSHOT_PIXELS),
         ...(frame ? { exportingFrame: frame as never, padding: 0 } : { padding: 32 }),
       },
     });
     if (!canvas || !canvas.width || !canvas.height) return { ok: false, reason: "empty" };
-    const width = canvas.width;
-    const height = canvas.height;
-    const blob = await fitSnapshotBlob(canvas, options?.maxBytes ?? MAX_STORED_FILE_BYTES);
-    if (!blob) return { ok: false, reason: "error" };
+    const image = await fitRasterBlob(canvas, "snapshot", options?.maxBytes ?? MAX_STORED_FILE_BYTES);
+    if (!image) return { ok: false, reason: "error" };
     const frameName = frame && "name" in frame && typeof frame.name === "string" && frame.name.trim() ? frame.name.trim() : null;
-    return { ok: true, blob, width, height, frameName };
+    return { ok: true, ...image, frameName };
   } catch {
     return { ok: false, reason: "error" };
   } finally {

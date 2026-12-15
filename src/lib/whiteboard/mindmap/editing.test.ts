@@ -2,13 +2,14 @@ import { duplicateElements, reconcileDuplicatedElements } from "@excalidraw/elem
 import { describe, expect, it } from "vitest";
 import { MAX_WHITEBOARD_ELEMENTS, validateCanvasData } from "@/lib/canvas-document";
 import {
-  addMindmapChild, addMindmapSibling, bindMindmapEdges, collapsedMindmapNodes, collapseMindmapNode, composeMindmapScene, deleteMindmapNodes, exceedsWhiteboardLimit,
+  addMindmapChild, addMindmapSibling, bindMindmapEdges, collapsedMindmapNodes, collapseMindmapNode, composeMindmapScene, deleteMindmapNodes, detachMindmapEdges, exceedsWhiteboardLimit,
   expandMindmapNode, expandWithFrameChildren, includesMindmapNode, insertMindmapElements, liveMindmapNodeIds, mindmapCutExtras, mindmapDropTarget, mindmapRemovalCleanup,
-  mindmapRootsOf, mindmapSelection, readMindmapTrees, relayoutMindmap, remapMindmapDuplicates, remapMindmapDuplicateScene, reparentMindmapNode, setMindmapDirection,
+  mindmapRootsOf, mindmapSelection, prepareMindmapRestore, readMindmapTrees, relayoutMindmap, remapMindmapDuplicates, remapMindmapDuplicateScene, rememberHiddenBindings, reparentMindmapNode, setMindmapDirection,
   type MindmapChange, type MindmapSceneTools, type SceneElement,
 } from "@/lib/whiteboard/mindmap/editing";
 import { mindmapSkeletons, type MindmapSkeleton } from "@/lib/whiteboard/mindmap/elements";
 import { mindmapDataOf, mindmapStashOutline, type MindmapNodeData, type MindmapTreeNode } from "@/lib/whiteboard/mindmap/model";
+import { sceneToStored, storedToScene } from "@/lib/whiteboard/scene";
 
 const tree = (text: string, ...children: MindmapTreeNode[]): MindmapTreeNode => ({ text, children });
 
@@ -149,6 +150,27 @@ describe("reparenting", () => {
 });
 
 describe("collapsing", () => {
+  it("preserves manual arrow ends over repeated saves and restores only unchanged ends of expanding topics", () => {
+    const { elements } = sample();
+    const startBinding = { elementId: "n3", mode: "orbit", fixedPoint: [1, 0.5] };
+    const endBinding = { elementId: "n4", mode: "orbit", fixedPoint: [0, 0.5] };
+    elements.push({ ...userArrow("manual", "n3", "n4"), startBinding, endBinding, points: [[0, 0], [50, 20]] });
+    const collapsed = live(apply(elements, collapseMindmapNode(elements, "n2")));
+    const remembered = rememberHiddenBindings(collapsed);
+    // 読み込みで Excalidraw が畳んだ節への両端を解除する。
+    const loaded = collapsed.map((el) => el.id === "manual" ? { ...el, startBinding: null, endBinding: null } : el);
+    expect(remembered(loaded).get("manual")).toEqual({ startBinding, endBinding });
+    const restored = expandMindmapNode(loaded, "n2").restored;
+    expect(remembered(loaded, restored).get("manual")).toEqual({ startBinding, endBinding });
+    expect(remembered(loaded, restored.filter((el) => el.id === "n4")).get("manual")).toEqual({ endBinding });
+    const changed = loaded.map((el) => el.id === "manual" ? { ...el, points: [[0, 0], [100, 20]] } : el);
+    expect(remembered(changed, restored).get("manual")).toEqual({ startBinding });
+    const rebound = changed.map((el) => el.id === "manual" ? { ...el, startBinding: { elementId: "n1" } } : el);
+    expect(remembered(rebound, restored).size).toBe(0);
+    expect(remembered(loaded.filter((el) => el.id !== "n2")).size).toBe(0);
+    expect(remembered(loaded.filter((el) => el.id !== "manual"), restored).size).toBe(0);
+  });
+
   it("stashes the descendants in the node and puts them back with the same ids", () => {
     const { elements, rootId } = sample();
     const collapsed = apply(elements, collapseMindmapNode(elements, "n2"));
@@ -282,6 +304,54 @@ const lock = (elements: SceneElement[], ...ids: string[]) => elements.map((eleme
 const liveIds = (elements: SceneElement[]) => live(elements).map((element) => element.id);
 
 describe("composing a change into the scene", () => {
+  it("removes obsolete reverse references after reparent, collapse and delete, preserving user links", () => {
+    const initial = compose(sample().elements, { patches: new Map(), added: [], restored: [] }, ["n1"]);
+    const existing = initial.find((item) => item.id === "n2")!;
+    existing.boundElements = [...existing.boundElements!, { id: "custom", type: "arrow" }];
+    initial.push(userArrow("custom", "n2", "n1"));
+    const connector = edgeOf(initial, "n3").id;
+    const edit = (els: SceneElement[], change: MindmapChange) => detachMindmapEdges(els, compose(els, change), tools.update);
+    const refs = (els: SceneElement[], id: string) => els.find((item) => item.id === id)!.boundElements!.map((ref) => ref.id);
+    const moved = edit(initial, reparentMindmapNode(initial, "n3", "n5")!);
+    expect(refs(moved, "n2")).not.toContain(connector);
+    expect(refs(moved, "n2")).toEqual(expect.arrayContaining(["n2-t", "custom"]));
+    expect(refs(moved, "n5")).toContain(connector);
+    const collapsed = edit(moved, collapseMindmapNode(moved, "n5"));
+    expect(refs(collapsed, "n5")).not.toContain(connector);
+    const expanded = edit(collapsed, expandMindmapNode(collapsed, "n5"));
+    expect(refs(expanded, "n5").filter((id) => id === connector)).toHaveLength(1);
+    const deleted = edit(expanded, deleteMindmapNodes(expanded, ["n3"]));
+    expect(refs(deleted, "n5")).not.toContain(connector);
+  });
+
+  it("restores a reloaded branch without overwriting existing shapes or mixing up nested links", () => {
+    const initial = sample().elements;
+    const inner = compose(initial, collapseMindmapNode(initial, "n2"));
+    const outer = compose(inner, collapseMindmapNode(inner, "n1"));
+    const incoming = edgeOf(initial, "n2").id;
+    const unrelated = ["n2", "n2-t", incoming].map((id) => ({ id, type: "ellipse", x: -50, y: 2, width: 10, height: 10, locked: true }));
+    const { data } = sceneToStored({ elements: [...outer, ...unrelated], appState: {}, files: {} });
+    expect(() => validateCanvasData("whiteboard", data)).not.toThrow();
+    const scene = storedToScene(JSON.parse(JSON.stringify(data))).elements as SceneElement[];
+    const restore = prepareMindmapRestore(scene, expandMindmapNode(scene, "n1"));
+    expect(exceedsWhiteboardLimit(scene, restore, live(inner).length + unrelated.length - 1)).toBe(true);
+    const first = compose(scene, restore);
+    const restored = collapsedMindmapNodes(first)[0].nodeId;
+    expect(restored).not.toBe("n2");
+    const result = compose(first, expandMindmapNode(first, restored));
+    for (const shape of unrelated) expect(result.find((item) => item.id === shape.id)).toEqual(shape);
+    expect(readMindmapTrees(result).get("n1")!.nodes.size).toBe(5);
+    expect(nodeData(result, "n3").parent).toBe(restored);
+    expect(edgeOf(result, "n3").startBinding).toMatchObject({ elementId: restored });
+    const text = result.find((item) => item.originalText === "A")!;
+    expect(text.containerId).toBe(restored);
+    const edge = edgeOf(result, restored);
+    expect(edge.endBinding).toMatchObject({ elementId: restored });
+    expect(result.find((item) => item.id === restored)!.boundElements).toEqual(expect.arrayContaining([
+      { type: "text", id: text.id }, { type: "arrow", id: edge.id },
+    ]));
+  });
+
   it("binds the connectors it creates in the same step, on both the arrow and the nodes", () => {
     const { elements } = sample();
     const next = compose(elements, addMindmapChild(elements, "n2", "a3", () => "c6"));
@@ -380,6 +450,20 @@ describe("locked elements", () => {
 });
 
 describe("large boards", () => {
+  it("lays out and restores a deep ID-linked branch without exhausting the call stack", () => {
+    const elements = Array.from({ length: 5000 }, (_, i) => ({
+      id: `n${i}`, type: "rectangle", x: 0, y: 0, width: 20, height: 20,
+      customData: { notefableMindmap: { v: 1, role: "node", tree: "n0", parent: i ? `n${i - 1}` : null, order: 0 } },
+    }));
+    expect(() => validateCanvasData("whiteboard", { elements })).not.toThrow();
+    const collapsed = live(apply(elements, collapseMindmapNode(elements, "n0")));
+    const restored = apply(collapsed, expandMindmapNode(collapsed, "n0"));
+    expect(restored).toHaveLength(elements.length);
+    const layout = relayoutMindmap(restored, "n0");
+    expect(layout.added).toHaveLength(elements.length - 1);
+    expect(layout.patches.get("n4999")!.x).toBeGreaterThan(layout.patches.get("n4998")!.x as number);
+  });
+
   // 節 5,000 + 節の文字 5,000 + 線 4,999 + ふつうの図形 5,000 = 約 20,000 要素。
   function bigBoard() {
     const leaves = Array.from({ length: 4_899 }, (_, index) => tree(`leaf ${index}`));

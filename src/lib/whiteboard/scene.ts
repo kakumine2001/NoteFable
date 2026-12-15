@@ -6,7 +6,7 @@ import { FORMULA_DATA_KEY, formulaDataOf } from "@/lib/whiteboard/formula";
 // - elements: 消した要素（isDeleted）は入れない（取り消しの履歴は開いている画面のメモリにだけある）。座標は小数 2 桁に丸める。
 // - files: 生きている画像要素が使うファイルだけ。dataURL はアップロード済みの note-files の URL（/api/pages/files?key=…）で、
 //   data: の埋め込みは入れない（サーバーが断る）。まだアップロードが終わっていない画像の要素は、終わるまで保存に入れない。
-// - appState: 背景色・グリッド・吸着だけ（表示位置や選択は保存しない。表示位置は端末ごとに localStorage）。
+// - appState: 背景色・グリッド・吸着と、ロック解除で外す一時グループ（表示位置や選択は保存しない）。
 // このファイルは Excalidraw の本体を読み込まない（サーバー・テストからも使う）。型だけを使う。
 
 export type WhiteboardElement = { id: string; type: string; isDeleted?: boolean; [key: string]: unknown };
@@ -25,13 +25,14 @@ export type WhiteboardAppState = {
   gridSize?: number;
   gridStep?: number;
   objectsSnapModeEnabled?: boolean;
+  lockedMultiSelections?: Record<string, true>;
 };
 export type StoredWhiteboard = { elements: WhiteboardElement[]; files?: WhiteboardFiles; appState?: WhiteboardAppState };
 
 const object = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 // 保存する appState の項目と、それぞれの値の形。
-const APP_STATE_FIELDS: { [K in keyof WhiteboardAppState]-?: (value: unknown) => value is WhiteboardAppState[K] } = {
+const APP_STATE_FIELDS: { [K in Exclude<keyof WhiteboardAppState, "lockedMultiSelections">]-?: (value: unknown) => value is WhiteboardAppState[K] } = {
   viewBackgroundColor: (value): value is string => typeof value === "string" && value.length > 0 && value.length <= 64,
   gridModeEnabled: (value): value is boolean => typeof value === "boolean",
   gridSize: (value): value is number => typeof value === "number" && Number.isFinite(value) && value >= 1 && value <= 1000,
@@ -39,11 +40,22 @@ const APP_STATE_FIELDS: { [K in keyof WhiteboardAppState]-?: (value: unknown) =>
   objectsSnapModeEnabled: (value): value is boolean => typeof value === "boolean",
 };
 
-export function pickWhiteboardAppState(appState: unknown): WhiteboardAppState {
+export function pickWhiteboardAppState(appState: unknown, elements: readonly WhiteboardElement[] = []): WhiteboardAppState {
   if (!object(appState)) return {};
   const picked: Record<string, unknown> = {};
   for (const [key, valid] of Object.entries(APP_STATE_FIELDS)) {
     if (valid(appState[key])) picked[key] = appState[key];
+  }
+  // 複数選択のロックだけが足す外側のグループ。印を失うと、開き直した後に解除してもグループが残る。
+  const locks = appState.lockedMultiSelections;
+  if (object(locks) && Object.keys(locks).length) {
+    const groups = new Set<string>();
+    for (const element of elements) {
+      if (!element.locked || !Array.isArray(element.groupIds)) continue;
+      const id = element.groupIds.at(-1);
+      if (typeof id === "string" && id && Object.hasOwn(locks, id) && locks[id] === true) groups.add(id);
+    }
+    if (groups.size) picked.lockedMultiSelections = Object.fromEntries([...groups].map((id) => [id, true]));
   }
   return picked as WhiteboardAppState;
 }
@@ -143,7 +155,6 @@ export function sceneToStored({ elements, files, appState, uploaded, blocked }: 
   const storedFiles: WhiteboardFiles = {};
   const kept: WhiteboardElement[] = [];
   const live = elements.filter((element) => element.isDeleted !== true && WHITEBOARD_ELEMENT_TYPES.has(element.type));
-  const liveIds = new Set(live.map((element) => element.id));
   // 画像要素が保存に入らないとき、その画像に付いた文字（containerId）も入れない（付け先のない文字にしない）。
   const skipped = new Set<string>();
   for (const element of live) {
@@ -170,8 +181,7 @@ export function sceneToStored({ elements, files, appState, uploaded, blocked }: 
     kept.push(compactElement(element));
   }
   // 消した要素への参照（boundElements・containerId・frameId）は残っていても Excalidraw が読み込み時に直すので、ここでは触らない。
-  void liveIds;
-  const pickedAppState = pickWhiteboardAppState(appState);
+  const pickedAppState = pickWhiteboardAppState(appState, kept);
   const data: StoredWhiteboard = { elements: kept };
   if (Object.keys(storedFiles).length) data.files = storedFiles;
   if (Object.keys(pickedAppState).length) data.appState = pickedAppState;
@@ -197,7 +207,7 @@ export function storedToScene(data: unknown): { elements: WhiteboardElement[]; f
       files[id] = { ...file, id, mimeType: typeof file.mimeType === "string" ? file.mimeType : "image/png", dataURL: url };
     }
   }
-  return { elements, files, appState: pickWhiteboardAppState(data.appState) };
+  return { elements, files, appState: pickWhiteboardAppState(data.appState, elements) };
 }
 
 // 本体の大きさ（UTF-8 の JSON のバイト数）。
@@ -210,12 +220,15 @@ export function storedSize(data: StoredWhiteboard) {
 
 type Point = readonly [number, number];
 
-function perpendicularDistance(point: Point, start: Point, end: Point) {
+// 無限直線までの距離では、同じ線上を折り返す筆跡が両端だけに縮んでしまう。線分の外では近い端点までを測る。
+function squaredSegmentDistance(point: Point, start: Point, end: Point) {
   const dx = end[0] - start[0];
   const dy = end[1] - start[1];
-  const length = Math.hypot(dx, dy);
-  if (length === 0) return Math.hypot(point[0] - start[0], point[1] - start[1]);
-  return Math.abs(dy * point[0] - dx * point[1] + end[0] * start[1] - end[1] * start[0]) / length;
+  const px = point[0] - start[0];
+  const py = point[1] - start[1];
+  const lengthSquared = dx * dx + dy * dy;
+  const t = lengthSquared ? Math.max(0, Math.min(1, (px * dx + py * dy) / lengthSquared)) : 0;
+  return (px - t * dx) ** 2 + (py - t * dy) ** 2;
 }
 
 // Ramer–Douglas–Peucker。残す点の位置（添字）を返す。再帰を使わない。
@@ -228,9 +241,9 @@ export function simplifyIndexes(points: readonly Point[], tolerance: number): nu
   while (stack.length) {
     const [first, last] = stack.pop()!;
     let farthest = -1;
-    let distance = tolerance;
+    let distance = tolerance * tolerance;
     for (let index = first + 1; index < last; index++) {
-      const current = perpendicularDistance(points[index], points[first], points[last]);
+      const current = squaredSegmentDistance(points[index], points[first], points[last]);
       if (current > distance) { distance = current; farthest = index; }
     }
     if (farthest !== -1) {

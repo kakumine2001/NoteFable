@@ -16,7 +16,7 @@ import { nativeCanEditPageMeta, postToNative } from "@/lib/native-bridge";
 import { MAX_NOTE_FILE_BYTES } from "@/lib/note-file-keys";
 import { StorageLimitError } from "@/lib/usage-plans";
 import { useMediaQuery } from "@/lib/use-media-query";
-import { connectWhiteboardActions, type WhiteboardActions } from "@/lib/whiteboard/excalidraw-bridge";
+import { canGroupSelection, connectWhiteboardActions, type WhiteboardActions } from "@/lib/whiteboard/excalidraw-bridge";
 import { exportWhiteboard, exportWhiteboardSelectionPng, type WhiteboardExportFormat } from "@/lib/whiteboard/export";
 import { expandWhiteboardSelection } from "@/lib/whiteboard/selection-capture";
 import type { PageSelection } from "@/lib/page-ai/types";
@@ -26,7 +26,7 @@ import { effectivePageCardOf, MAX_PAGE_CARD_BATCH, pageCardLabel, pageCardOf, pa
 import { importPdfPages, MAX_PDF_IMPORT_PAGES, type PdfImportResult } from "@/lib/whiteboard/pdf-import";
 import { pageFindMatches, registerPageFind } from "@/lib/page-find";
 import { consumeWhiteboardReveal, WHITEBOARD_REVEAL_EVENT, type WhiteboardRevealDetail } from "@/lib/whiteboard/reveal";
-import { fitStoredWhiteboard, generatedImageDataOf, isStoredFileUrl, sceneToStored, storedToScene, type StoredWhiteboard, type WhiteboardElement } from "@/lib/whiteboard/scene";
+import { fitStoredWhiteboard, generatedImageDataOf, isStoredFileUrl, sceneToStored, storedToScene, type StoredWhiteboard } from "@/lib/whiteboard/scene";
 import { hitTestGeneratedImage, placeSketchGeneratedImage, type SketchBounds } from "@/lib/whiteboard/sketch-to-image";
 import { MAX_CANVAS_BYTES, MAX_WHITEBOARD_ELEMENTS } from "@/lib/canvas-document";
 import { uploadWhiteboardImage } from "@/lib/whiteboard/upload";
@@ -46,7 +46,7 @@ import { applyMindmapChange, fitMindmapNodeToText, MindmapOverlay, templateLabel
 import {
   addMindmapChild, addMindmapSibling, collapsedMindmapNodes, collapseMindmapNode, deleteMindmapNodes, exceedsWhiteboardLimit, expandMindmapNode, expandWithFrameChildren,
   findMindmapNode, includesMindmapNode, liveMindmapNodeIds, mindmapCutExtras, mindmapDropTarget, mindmapFinder, mindmapRemovalCleanup, mindmapRootsOf, mindmapSelection,
-  remapMindmapDuplicateScene, reparentMindmapNode, setMindmapDirection,
+  prepareMindmapRestore, remapMindmapDuplicateScene, rememberHiddenBindings, reparentMindmapNode, setMindmapDirection,
   type MindmapChange, type SceneElement,
 } from "@/lib/whiteboard/mindmap/editing";
 import { MINDMAP_DATA_KEY, mindmapDataOf, type MindmapDirection } from "@/lib/whiteboard/mindmap/model";
@@ -245,6 +245,8 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
   }, []);
 
   // ---- 保存 ----
+  const initialBindings = useMemo(() => rememberHiddenBindings(asScene(initial.elements)), [initial]);
+  const hiddenBindings = useRef(initialBindings);
   const uploads = useRef(new Map<string, UploadState>());
   const uploadedUrls = useRef(new Map<string, { url: string; mimeType: string }>());
   // 開いた時からこの白板が持っている note-files のファイル（サーバーが持ち主を確かめ済み）。貼り付けで来た note-files の URL は、
@@ -301,8 +303,10 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
 
   // scene から保存の形を作って渡す。
   const emit = useCallback(({ elements, files, appState }: SceneRefs) => {
+    const scene = asScene(elements);
+    const bindings = hiddenBindings.current(scene);
     const { data: stored } = sceneToStored({
-      elements: elements as unknown as WhiteboardElement[],
+      elements: bindings.size ? scene.map((item) => bindings.has(item.id) ? { ...item, ...bindings.get(item.id) } : item) : scene,
       files: files as unknown as Parameters<typeof sceneToStored>[0]["files"],
       appState,
       uploaded: uploadedUrls.current,
@@ -688,11 +692,16 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
   const runMindmap = useCallback((change: MindmapChange, roots: Iterable<string> = [], options?: { capture?: boolean }) => {
     if (!api || !mounted.current || !editableRef.current) return false;
     // 畳んだ枝を広げると要素の上限を超えるときは、知らせて何もしない（超えたままでは保存できない）。
-    if (exceedsWhiteboardLimit(asScene(api.getSceneElements()), change)) {
+    const elements = asScene(api.getSceneElements());
+    const prepared = prepareMindmapRestore(elements, change);
+    if (exceedsWhiteboardLimit(elements, prepared)) {
       setNotice({ text: msg("This branch can't be expanded: a whiteboard can hold up to {max} elements."), vars: { max: MAX_WHITEBOARD_ELEMENTS } });
       return false;
     }
-    const applied = applyMindmapChange(api, change, roots, options);
+    for (const [id, binding] of hiddenBindings.current(elements, prepared.restored)) {
+      prepared.patches.set(id, { ...prepared.patches.get(id), ...binding });
+    }
+    const applied = applyMindmapChange(api, prepared, roots, options);
     if (applied && change.edit) startEditingNode(change.edit, true);
     return applied !== null;
   }, [api, startEditingNode]);
@@ -1170,6 +1179,7 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
     if (touched.current || latestData.current === appliedData.current) return null;
     appliedData.current = latestData.current;
     const scene = storedToScene(latestData.current);
+    hiddenBindings.current = rememberHiddenBindings(scene.elements as SceneElement[]);
     for (const id of Object.keys(scene.files)) knownFiles.current.add(id);
     target.addFiles(Object.values(scene.files) as unknown as BinaryFileData[]);
     target.updateScene({ elements: scene.elements as unknown as ExcalidrawElement[], appState: scene.appState as Partial<AppState> as never, captureUpdate: CaptureUpdateAction.NEVER });
@@ -1238,17 +1248,14 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
 
   // ---- ロックの解除：押したロック中の要素（グループならその全部）を解除して選ぶ ----
   const unlockTarget = useCallback((target: string) => {
-    if (!api) return;
-    const elements = api.getSceneElementsIncludingDeleted();
-    const ids = elements.filter((element) => !element.isDeleted && (element.id === target || element.groupIds.includes(target))).map((element) => element.id);
-    if (!ids.length) return;
-    const unlocking = new Set(ids);
-    api.updateScene({
-      elements: elements.map((element) => unlocking.has(element.id) ? newElementWith(element, { locked: false }) : element),
-      appState: { activeLockedId: null, selectedElementIds: Object.fromEntries(ids.map((id) => [id, true])) } as unknown as Pick<AppState, "selectedElementIds">,
-      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
-    });
-  }, [api]);
+    if (!api || !actions?.has("toggleElementLock")) return;
+    const members = api.getSceneElements().filter((element) => element.id === target || element.groupIds.includes(target));
+    if (!members.some((element) => element.locked)) return;
+    // Excalidraw の解除操作に任せる。一時グループだけを外し、元のグループを選び直して、まとめて取り消せる。
+    const selectedElementIds = Object.fromEntries(members.map((element) => [element.id, true as const]));
+    flushSync(() => api.updateScene({ appState: { selectedElementIds, selectedGroupIds: {}, editingGroupId: null } }));
+    actions.run("toggleElementLock");
+  }, [api, actions]);
 
   // ---- リンクとページのカード ----
   const setLinkOnSelection = useCallback((link: string | null) => {
@@ -1646,7 +1653,7 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
         const sceneX = (event.clientX - rect.left) / appState.zoom.value - appState.scrollX;
         const sceneY = (event.clientY - rect.top) / appState.zoom.value - appState.scrollY;
         const hit = hitTestFormulaElement(api.getSceneElements(), { x: sceneX, y: sceneY });
-        if (!hit) return;
+        if (!hit || actions?.hitId(sceneX, sceneY) !== hit.id) return;
         event.preventDefault();
         event.stopPropagation();
         setFormulaDialog({ mode: "edit", elementId: hit.id, initialLatex: hit.latex });
@@ -1796,6 +1803,7 @@ function deriveUiState(selected: readonly NonDeletedExcalidrawElement[], appStat
     toolLocked: appState.activeTool.locked,
     selectedCount: selected.length,
     selectedTypes: [...new Set(selected.map((element) => element.type))].sort(),
+    canGroup: canGroupSelection(selected, appState.editingGroupId),
     groupSelected: Object.keys(appState.selectedGroupIds ?? {}).some((id) => appState.selectedGroupIds[id]),
     allLocked: selected.length > 0 && selected.every((element) => element.locked),
     editingText: Boolean(appState.editingTextElement),

@@ -24,6 +24,7 @@ describe("whiteboard formula helpers", () => {
   it("fits display dimensions while preserving aspect ratio", () => {
     expect(fitFormulaDisplaySize(200, 60)).toEqual({ width: 200, height: 60 });
     expect(fitFormulaDisplaySize(1120, 200)).toEqual({ width: 560, height: 100 });
+    expect(fitFormulaDisplaySize(2240, 72)).toEqual({ width: 560, height: 18 });
     expect(fitFormulaDisplaySize(20, 10)).toEqual({ width: 48, height: 36 });
   });
 
