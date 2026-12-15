@@ -218,14 +218,21 @@ describe("precise slide edits", () => {
     }] });
     for (const theme of SLIDE_THEMES) {
       let current = deck;
-      for (const themeMode of ["dark", "light"]) {
-        current = applySlidesEdits(current, [{ op: "restyle_deck", themeId: theme.id, themeMode }]).deck;
+      for (const [themeMode, background] of [["dark", "#000000"], ["light", "#ffffff"], ["light", "#000000"], ["dark", "#ffffff"]] as const) {
+        current = applySlidesEdits(current, [
+          { op: "update_slides", allSlides: true, background },
+          { op: "restyle_deck", themeId: theme.id, themeMode },
+        ]).deck;
         const palette = resolveTheme(current.theme);
         const [auto, pinned, shape, table] = current.slides[0].elements;
         for (const el of [auto, shape, table]) {
           if (!("style" in el)) throw Error("missing style");
-          const bg = el.type === "shape" ? "#ffffff" : "#000000";
+          const bg = el.type === "shape" ? "#ffffff" : background;
           expect(contrastRatio(resolveColor(el.style.color, palette), bg)).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+          if (el.type === "table") {
+            const header = resolveColor(el.style.headerFill, palette);
+            expect(contrastRatio(resolveColor(el.style.color, palette), header)).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+          }
         }
         expect(pinned).toMatchObject({ style: { color: "#ffcc55" } });
       }

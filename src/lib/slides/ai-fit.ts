@@ -473,8 +473,12 @@ export function adoptSlideColors(
       const readable = (color: ColorRef) => contrastRatio(resolveColor(color, resolved, "text"), background) >= MIN_TEXT_CONTRAST;
       const color = keep("color") || readable(el.style.color) ? el.style.color : contrasting(background, "body");
       const border = keep("border") || readable(el.style.border) || color === el.style.color ? el.style.border : color;
-      const headerFill = keep("headerFill") || contrastRatio(resolveColor(color, resolved, "text"), resolveColor(el.style.headerFill, resolved, "surface")) >= MIN_TEXT_CONTRAST
-        ? el.style.headerFill : target.background ?? "background";
+      // A copied hex background would appear to be manually pinned on the
+      // next change. Keep automatic headers adaptive like the body text.
+      const readableHeader = (fill: ColorRef) =>
+        contrastRatio(resolveColor(color, resolved, "text"), resolveColor(fill, resolved, "surface")) >= MIN_TEXT_CONTRAST;
+      const headerFill = keep("headerFill") || readableHeader(el.style.headerFill)
+        ? el.style.headerFill : (["surface", "background", "heading", "text"] as const).find(readableHeader) ?? "background";
       if (color === el.style.color && headerFill === el.style.headerFill && border === el.style.border) return el;
       changed = true;
       return { ...el, style: { ...el.style, color, border, headerFill } };
