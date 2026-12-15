@@ -75,7 +75,7 @@ class IdentityGate(
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        if (settled || request.url.host != host || request.url.encodedPath in IDENTITY_FREE_PATHS) return chain.proceed(request)
+        if (settled || request.url.host != host || isIdentityFreePath(request.url.encodedPath)) return chain.proceed(request)
         return lock.withLock {
             // 等锁期间前一个请求可能已经把身份定下来了。
             if (settled) return@withLock chain.proceed(request)
@@ -105,8 +105,14 @@ class IdentityGate(
          * 不读也不签发身份的接口：不排队，也不能把身份标成已确定。
          * 否则启动时最先发出的 /api/models 一回来闸门就开了，后面的会话请求又会各拿一个新身份。
          * /api/account 只看登录会话，未登录时不签发设备 Cookie（退出后它先回来的话，闸门会在没有新身份时打开，还会记下旧指纹）。
+         * `/api/auth/` 和 `/api/native-auth/` 前缀接口也同样不调用 getOrCreateUser / 不签发 notefable_device。
          */
-        val IDENTITY_FREE_PATHS = setOf("/api/models", "/api/account")
+        val IDENTITY_FREE_PATHS = setOf("/api/models", "/api/account", "/api/i18n")
+
+        private val IDENTITY_FREE_PREFIXES = listOf("/api/auth/", "/api/native-auth/")
+
+        fun isIdentityFreePath(path: String): Boolean =
+            path in IDENTITY_FREE_PATHS || IDENTITY_FREE_PREFIXES.any { path.startsWith(it) }
 
         const val DEVICE_COOKIE = "notefable_device"
         private const val SESSION_COOKIE = "authjs.session-token"

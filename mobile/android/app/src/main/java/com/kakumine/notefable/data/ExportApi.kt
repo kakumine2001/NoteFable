@@ -201,9 +201,12 @@ class AnswerExportStore(private val backend: ExportBackend, private val scope: C
         val result = CompletableDeferred<AnswerSaveResult>()
         scope.launch {
             try {
+                if (generation != pageGeneration) {
+                    result.complete(AnswerSaveResult.Pending)
+                    return@launch
+                }
                 val pageId = backend.saveAnswer(markdown, sessionId, messageId, savedOn)
                 if (generation != pageGeneration) {
-                    _saves.update { it - current(key) }
                     result.complete(AnswerSaveResult.Pending)
                     return@launch
                 }
@@ -212,12 +215,12 @@ class AnswerExportStore(private val backend: ExportBackend, private val scope: C
                 _created.tryEmit(pageId)
                 result.complete(AnswerSaveResult.Ok)
             } catch (e: CancellationException) {
-                _saves.update { it - key - current(key) }
+                if (generation == pageGeneration) _saves.update { it - key - current(key) }
                 result.complete(AnswerSaveResult.Failed(AnswerSaveError()))
                 throw e
             } catch (e: Throwable) {
-                _saves.update { it - key - current(key) }
-                result.complete(AnswerSaveResult.Failed(answerSaveError(e)))
+                if (generation == pageGeneration) _saves.update { it - key - current(key) }
+                result.complete(if (generation == pageGeneration) AnswerSaveResult.Failed(answerSaveError(e)) else AnswerSaveResult.Pending)
             }
         }
         return result
@@ -235,9 +238,13 @@ class AnswerExportStore(private val backend: ExportBackend, private val scope: C
         _pageJobs.update { it + (sessionId to CreatePageJob.Working) }
         val generation = pageGeneration
         scope.launch {
+            if (generation != pageGeneration) {
+                _pageJobs.update { it - sessionId }
+                return@launch
+            }
             val next = try {
                 val page = backend.createPageFromChat(sessionId, model, savedOn)
-                _created.tryEmit(page.id)
+                if (generation == pageGeneration) _created.tryEmit(page.id)
                 CreatePageJob.Done(page.id, page.title, page.partial)
             } catch (e: CancellationException) {
                 _pageJobs.update { it - sessionId }
@@ -250,7 +257,7 @@ class AnswerExportStore(private val backend: ExportBackend, private val scope: C
         }
     }
 
-    // 换身份的次数。进行中的整理按开始时的值判断结果还要不要。
+    // 换身份的次数。进行中的整理 / 保存按开始时的值判断结果还要不要。
     private var pageGeneration = 0
 
     /** 关窗口时忘掉已结束的结果（下次打开能从继续写的对话重新整理）；进行中的留着。 */
@@ -258,14 +265,14 @@ class AnswerExportStore(private val backend: ExportBackend, private val scope: C
         _pageJobs.update { jobs -> if (jobs[sessionId] is CreatePageJob.Working) jobs else jobs - sessionId }
     }
 
-    /**
-     * 换身份（登录 / 退出）时清掉已结束的结果（别的身份的笔记打不开）。进行中的留着、直到它结束：
-     * 这期间又登回同一个账号时，同一个聊天不会再发一次（重复建笔记、多扣一次额度）。
-     */
-    fun clearPageJobs() {
+    /** 换身份时立即清空保存结果、旧 ID 映射和暂存的导出。已在整理对话的任务只保留占位，
+     * 直到原请求结束，防止短时间重新登录时重复生成和扣费。 */
+    fun clearForIdentityChange() {
         pageGeneration++
-        _saves.update { saves -> saves.filterValues { it is AnswerSave.Saving } }
+        _saves.value = emptyMap()
         _unavailablePages.value = emptySet()
+        renamed.clear()
+        heldExports.clear()
         _pageJobs.update { jobs -> jobs.filterValues { it is CreatePageJob.Working } }
     }
 

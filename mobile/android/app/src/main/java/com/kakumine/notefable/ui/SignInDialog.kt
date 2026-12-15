@@ -153,9 +153,9 @@ fun SignInDialog(
     var resent by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val system = rememberSystemText()
-    val close = { if (!busy) onClose() }
-    // Google 登录进行中（等 nonce、换令牌）也不让发邮箱验证码或核对：两种登录同时进行会互相覆盖会话。
+    // Google 登录进行中（等 nonce、换令牌）也不让关闭窗口或发邮箱验证码 / 核对：两种登录同时进行会互相覆盖会话。
     val locked = busy || account.signingIn
+    val close = { if (!locked) onClose() }
     LaunchedEffect(Unit) { profile.clearSignInFailed() }
 
     val sendCode: (Boolean) -> Unit = send@{ again ->
@@ -231,7 +231,7 @@ fun SignInDialog(
                     }
                     if (account.emailEnabled) {
                         SignInField(
-                            value = email, onChange = { email = it.take(MAX_EMAIL_LENGTH) }, enabled = !busy,
+                            value = email, onChange = { email = it.take(MAX_EMAIL_LENGTH) }, enabled = !locked,
                             label = stringResource(R.string.signin_email), placeholder = stringResource(R.string.signin_email),
                             keyboard = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Go),
                             onGo = { sendCode(false) }, autoFocus = !account.googleEnabled,
@@ -243,7 +243,7 @@ fun SignInDialog(
                 } else {
                     Row(
                         Modifier.offset(x = (-4).dp, y = (-12).dp).clip(RoundedCornerShape(6.dp))
-                            .clickable(enabled = !busy) { step = SignInStep.Choose; error = null; resent = false }
+                            .clickable(enabled = !locked) { step = SignInStep.Choose; error = null; resent = false }
                             .semantics { role = Role.Button }.padding(4.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.8.dp),
                     ) {
@@ -253,7 +253,7 @@ fun SignInDialog(
                     SignInTitle(stringResource(R.string.signin_check_email))
                     SignInSubtitle(stringResource(R.string.signin_code_sent, sentTo))
                     SignInField(
-                        value = code, onChange = { code = cleanLoginCode(it) }, enabled = !busy,
+                        value = code, onChange = { code = cleanLoginCode(it) }, enabled = !locked,
                         label = stringResource(R.string.signin_code), placeholder = "000000",
                         keyboard = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Go),
                         onGo = verify, autoFocus = true, code = true,

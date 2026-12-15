@@ -40,6 +40,8 @@ fun rememberNoteFileDownloader(api: NoteFableApi): (String) -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val currentApi by rememberUpdatedState(api)
+    val system = rememberSystemText()
+    val currentSystem by rememberUpdatedState(system)
     // Android 9 及以下：选保存位置期间记着要下载哪个文件。
     var pendingUrl by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -48,7 +50,7 @@ fun rememberNoteFileDownloader(api: NoteFableApi): (String) -> Unit {
         pendingUrl = null
         if (target == null || url == null) return@rememberLauncherForActivityResult
         scope.launch {
-            download(context) {
+            download(context, currentSystem) {
                 val file = currentApi.downloadNoteFile(url) { _, _ ->
                     context.contentResolver.openOutputStream(target) ?: throw IOException("Cannot write the file.")
                 }
@@ -60,7 +62,7 @@ fun rememberNoteFileDownloader(api: NoteFableApi): (String) -> Unit {
     return remember(context) {
         { url: String ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                scope.launch { download(context) { saveToDownloads(context, currentApi, url) } }
+                scope.launch { download(context, currentSystem) { saveToDownloads(context, currentApi, url) } }
             } else {
                 pendingUrl = url
                 try {
@@ -74,14 +76,18 @@ fun rememberNoteFileDownloader(api: NoteFableApi): (String) -> Unit {
 }
 
 /** 下载并在成功后打开；失败时提示原因（服务端的原句，例如 "File not found."）。 */
-private suspend fun download(context: Context, work: suspend () -> Pair<Uri, String>) {
+private suspend fun download(
+    context: Context,
+    system: com.kakumine.notefable.data.SystemTextTranslator,
+    work: suspend () -> Pair<Uri, String>,
+) {
     Toast.makeText(context, R.string.downloading, Toast.LENGTH_SHORT).show()
     val (uri, mimeType) = try {
         work()
     } catch (e: CancellationException) {
         throw e
     } catch (e: Throwable) {
-        val reason = e.message ?: e.javaClass.simpleName
+        val reason = system.localize(chatFailureDetail(e))
         Toast.makeText(context, context.getString(R.string.request_failed, reason), Toast.LENGTH_LONG).show()
         return
     }

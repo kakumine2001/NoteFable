@@ -444,7 +444,7 @@ internal fun SettingsDialog(
                                     scope = scope,
                                     enabled = !busy && !photoBusy && !account.signingOut,
                                     deleteAccount = deleteAccount,
-                                    onDeleted = closeNow,
+                                    onDeleted = onClose,
                                 )
                             }
                         }

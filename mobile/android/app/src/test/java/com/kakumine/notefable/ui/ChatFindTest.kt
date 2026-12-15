@@ -148,6 +148,18 @@ class ChatFindTest {
     }
 
     @Test
+    fun rangesKeepComplexEmojiIntactAndMatchVoicedWa() {
+        val emoji = "👩🏾‍💻"
+        val text = "${emoji}漢字"
+        assertEquals(listOf(ChatFindRange(0, emoji.length)), ChatFind.ranges(text, ChatFind.needle("👩")))
+        assertEquals(listOf(ChatFindRange(0, emoji.length)), ChatFind.ranges(text, ChatFind.needle("💻")))
+        assertEquals(listOf(ChatFindRange(emoji.length, text.length)), ChatFind.ranges(text, ChatFind.needle("漢字")))
+        val voiced = "わﾞとヷ"
+        assertEquals(listOf(ChatFindRange(0, 2), ChatFindRange(3, 4)), ChatFind.ranges(voiced, ChatFind.needle("わﾞ")))
+        assertEquals(listOf(ChatFindRange(0, 2), ChatFindRange(3, 4)), ChatFind.ranges(voiced, ChatFind.needle("ヷ")))
+    }
+
+    @Test
     fun entriesReuseUnitsOfUnchangedMessages() {
         val find = ChatFindController()
         val messages = listOf(UiMessage("1", MessageRole.User, "hello kyoto"), UiMessage("2", MessageRole.Assistant, "Kyoto **trip**"))

@@ -150,14 +150,43 @@ class ExportApiTest {
     fun `changing identity keeps a running page job so it is not sent twice, then drops its result`() = runTest {
         val backend = FakeBackend().apply { pageGate = CompletableDeferred() }
         val store = AnswerExportStore(backend, this)
+        val created = mutableListOf<String>()
+        val collector = launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) { store.created.collect { created += it } }
         store.createPage("s1", null, "2026-11-15")
-        store.clearPageJobs()
+        advanceUntilIdle()
+        store.clearForIdentityChange()
         assertEquals(CreatePageJob.Working, store.pageJobs.value["s1"])
         store.createPage("s1", null, "2026-11-15")
         backend.pageGate!!.complete(Unit)
         advanceUntilIdle()
         assertEquals(1, backend.pages.size)
         assertEquals(null, store.pageJobs.value["s1"])
+        assertTrue(created.isEmpty())
+        collector.cancel()
+    }
+
+    @Test
+    fun `clearForIdentityChange drops in-flight answer saves, held exports and created events`() = runTest {
+        val backend = FakeBackend().apply { gate = CompletableDeferred() }
+        val store = AnswerExportStore(backend, this)
+        val created = mutableListOf<String>()
+        val collector = launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) { store.created.collect { created += it } }
+        store.holdExport("s1", "# Old secret chat")
+        val pending = store.save("s1", "m1", "Old answer", "2026-11-15")
+        advanceUntilIdle()
+        assertEquals(listOf("s1/m1"), backend.saves)
+        assertEquals(AnswerSave.Saving, store.saves.value[AnswerExportStore.key("s1", "m1")])
+
+        store.clearForIdentityChange()
+        assertTrue(store.saves.value.isEmpty())
+        assertEquals(null, store.takeExport("s1"))
+
+        backend.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(AnswerSaveResult.Pending, pending.await())
+        assertTrue(store.saves.value.isEmpty())
+        assertTrue(created.isEmpty())
+        collector.cancel()
     }
 
     @Test
@@ -202,7 +231,7 @@ class ExportApiTest {
         store.createPage("s1", "luna", "2026-11-15")
         advanceUntilIdle()
         assertEquals(CreatePageJob.Done("note-3", "Plan", false), store.pageJobs.value["s1"])
-        store.clearPageJobs()
+        store.clearForIdentityChange()
         assertTrue(store.pageJobs.value.isEmpty())
         collector.cancel()
     }
@@ -248,20 +277,25 @@ class ExportApiTest {
             store.setPageAvailability(setOf(page), false)
             assertEquals(null, action())
         }
-        store.clearPageJobs()
+        store.clearForIdentityChange()
         assertTrue(store.saves.value.isEmpty())
         assertEquals(AnswerSave.Saved("old"), action())
     }
 
     @Test
-    fun `identity changes discard late save results`() = runTest {
+    fun `identity changes skip queued saves and generation before any network call`() = runTest {
         val backend = FakeBackend().apply { gate = CompletableDeferred() }
         val store = AnswerExportStore(backend, this)
         val saving = store.save("s1", "m1", "Hi", "2026-11-14")
-        store.clearPageJobs()
+        store.createPage("s1", null, "2026-11-14")
+        store.clearForIdentityChange()
         backend.gate!!.complete(Unit)
+        advanceUntilIdle()
         assertEquals(AnswerSaveResult.Pending, saving.await())
         assertTrue(store.saves.value.isEmpty())
+        assertTrue(store.pageJobs.value.isEmpty())
+        assertTrue(backend.saves.isEmpty())
+        assertTrue(backend.pages.isEmpty())
     }
 
     @Test

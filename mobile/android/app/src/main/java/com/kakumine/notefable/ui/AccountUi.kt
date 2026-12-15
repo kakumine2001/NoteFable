@@ -188,7 +188,11 @@ fun SidebarFooter(
             },
             onPickPhoto = {
                 pickerOpen = true
-                launcher.launch("image/*")
+                try {
+                    launcher.launch("image/*")
+                } catch (_: ActivityNotFoundException) {
+                    pickerOpen = false
+                }
             },
             onCancelCrop = {
                 picked = null

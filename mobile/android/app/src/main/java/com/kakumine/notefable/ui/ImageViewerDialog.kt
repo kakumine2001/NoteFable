@@ -557,6 +557,7 @@ internal fun ImageViewerDialog(
                         LucideIcon(Lucide.Download, 20.dp, Color.White)
                     }
 
+                    val system = rememberSystemText()
                     Box(
                         Modifier
                             .height(44.dp)
@@ -566,7 +567,7 @@ internal fun ImageViewerDialog(
                                 sharing = true
                                 scope.launch {
                                     try {
-                                        shareViewerImage(context, image.toGeneratedImageDto())
+                                        shareViewerImage(context, image.toGeneratedImageDto(), system)
                                     } finally {
                                         sharing = false
                                     }
@@ -597,14 +598,14 @@ private enum class GestureMode {
     Ignored,
 }
 
-private suspend fun shareViewerImage(context: Context, image: GeneratedImageDto) {
+private suspend fun shareViewerImage(context: Context, image: GeneratedImageDto, system: com.kakumine.notefable.data.SystemTextTranslator) {
     val app = context.applicationContext as? NoteFableApp ?: return
     val (uri, mimeType) = try {
-        ImageSaver.prepareShareUri(context, app.api.httpClient, image, app.api::absoluteUrl)
+        ImageSaver.prepareShareUri(context, app.imageCaches.httpClient(app.api.httpClient), image, app.api::absoluteUrl)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Throwable) {
-        val reason = e.message ?: e.javaClass.simpleName
+        val reason = system.localize(chatFailureDetail(e))
         Toast.makeText(context, context.getString(R.string.request_failed, reason), Toast.LENGTH_LONG).show()
         return
     }

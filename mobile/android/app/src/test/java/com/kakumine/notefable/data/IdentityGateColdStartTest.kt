@@ -262,6 +262,27 @@ class IdentityGateColdStartTest {
         assertTrue(gate.isSettled)
     }
 
+    @Test
+    fun `auth and native-auth endpoints do not prematurely settle the identity gate`() {
+        val host = "notefable.test"
+        val memory = Memory()
+        val gate = IdentityGate(host, currentIdentity = { "old-device" }, memory = memory)
+        for (path in listOf(
+            "/api/native-auth/nonce",
+            "/api/native-auth/google",
+            "/api/auth/email/start",
+            "/api/auth/email/verify",
+            "/api/auth/csrf",
+            "/api/auth/signout",
+        )) {
+            call(gate, "https://$host$path") {}
+            assertFalse(path, gate.isSettled)
+            assertNull(path, memory.settledIdentity)
+        }
+        call(gate, "https://$host/api/sessions") {}
+        assertTrue(gate.isSettled)
+    }
+
     /** 经过 [gate] 发一个请求；[during] 在"服务端"处理时执行（不走网络）。 */
     private fun call(gate: IdentityGate, url: String, code: Int = 200, during: () -> Unit) {
         val client = OkHttpClient.Builder().addInterceptor(gate).addInterceptor { chain ->

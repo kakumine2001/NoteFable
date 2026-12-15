@@ -603,8 +603,9 @@ class NotesViewModel(
         linkJob?.cancel()
         trashJob?.cancel()
         trashActionJobs.toList().forEach { it.cancel() }
-        // 旧身份选好、还没选去处的导入文件不再导入（窗口随下面的新状态关掉）。
+        // 旧身份选好、还没选去处的导入文件和暂存导出内容不再保留（窗口随下面的新状态关掉）。
         pendingImport = null
+        heldExport = null
         clearShareCache()
         trashCache = null
         trashMutationSeq++
