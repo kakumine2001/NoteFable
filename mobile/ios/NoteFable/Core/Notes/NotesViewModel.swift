@@ -156,6 +156,7 @@ final class NotesViewModel {
 
     /// 工作区页面列表的磁盘缓存（Core/Support/PersistentCache.swift）；nil 时不用（测试、截图）。页面正文由网页编辑器自己缓存。
     @ObservationIgnored private let dataCache: PersistentCache?
+    @ObservationIgnored let aiGenerateIdentity: @MainActor () -> AiGenerateIdentity
     /// 页面列表是否已从服务端读到过（磁盘缓存来的不算）。
     @ObservationIgnored private var pagesFromServer = false
     /// 最近一次从服务端读到列表时的缓存凭证：之后本机的改动带着它存。
@@ -165,9 +166,13 @@ final class NotesViewModel {
 
     init(
         backend: NotesBackend, prefs: NotesPrefs = MemoryNotesPrefs(), noteIcons: NoteIconBackend = MissingNoteIconBackend(),
-        exportFiles: ExportFileAssembler = ExportFileAssembler(), dataCache: PersistentCache? = nil
+        exportFiles: ExportFileAssembler = ExportFileAssembler(), dataCache: PersistentCache? = nil,
+        aiGenerateIdentity: @escaping @MainActor () -> AiGenerateIdentity = {
+            AiGenerateIdentity(epoch: 0, fingerprint: nil, signedIn: false)
+        }
     ) {
         self.dataCache = dataCache
+        self.aiGenerateIdentity = aiGenerateIdentity
         self.backend = backend
         self.prefs = prefs
         self.noteIcons = noteIcons
@@ -201,6 +206,7 @@ final class NotesViewModel {
 
     /// /api/account 说的账号和缓存存的时候不同，磁盘缓存清掉了：磁盘来的列表不再显示，重新读。
     private func onCacheWiped() {
+        dismissAiGenerate()
         guard !pagesFromServer, state.loaded else { return }
         update {
             $0.pages = []
@@ -904,11 +910,15 @@ final class NotesViewModel {
 
     @ObservationIgnored private var aiGenerateRequests = 0
 
-    func openAiGenerate(_ target: AiGenerateTarget = AiGenerateTarget(), editor: String? = nil) {
+    @discardableResult
+    func openAiGenerate(_ target: AiGenerateTarget = AiGenerateTarget(), editor: String? = nil, owner: AiGenerateIdentity? = nil) -> Bool {
+        // 点按后可能一直在等第三方 AI 同意，期间身份也可能过期。
+        let now = aiGenerateIdentity()
+        guard owner?.allows(now) != false else { return false }
         aiGenerateRequests += 1
         let request = aiGenerateRequests
         update {
-            $0.aiGenerate = AiGenerateUi(target: target, request: request, editor: editor)
+            $0.aiGenerate = AiGenerateUi(target: target, request: request, owner: now, editor: editor)
             $0.aiGenerateUsageLimit = nil
             $0.aiGenerateStorageLimit = nil
             $0.slidesWizard = nil
@@ -917,12 +927,28 @@ final class NotesViewModel {
             $0.pptxImport = nil
             $0.pptxImportStorageLimit = nil
         }
+        return true
+    }
+
+    /// 首次设备 Cookie 可能在送出脚本或打开回执前才到。只补一次，不能让下一次重建重新认领。
+    func currentAiGenerate(_ request: Int) -> AiGenerateUi? {
+        guard var panel = state.aiGenerate, panel.request == request else { return nil }
+        let now = aiGenerateIdentity()
+        guard panel.owner.allows(now) else {
+            dismissAiGenerate(request)
+            return nil
+        }
+        if panel.owner != now {
+            panel.owner = now
+            update { $0.aiGenerate = panel }
+        }
+        return panel
     }
 
     /// 网页已挂载时才从当前状态取脚本，不能复用 SwiftUI 任务启动时捕获的入口参数。
     /// 不等 JS 回执：脚本一旦送出，即使进程在回执前退出，之后也只能补空草稿。
     func takeAiGenerateOpenScript(request: Int, editor: String?, model: String? = nil, reasoning: String? = nil) -> String? {
-        guard let current = state.aiGenerate, current.request == request,
+        guard let current = currentAiGenerate(request),
               current.editor == editor, state.visibleEditor == editor,
               let script = NoteEmbedScripts.aiGenerateOpen(
                   target: current.target, openId: current.openId, fallback: current.fallback, model: model, reasoning: reasoning
@@ -933,17 +959,15 @@ final class NotesViewModel {
 
     func onAiGenerateReady(openId: String, editor: String?) {
         guard let current = state.aiGenerate, current.editor == editor, current.openId == openId,
-              current.fallback != nil else { return }
+              current.fallback != nil, currentAiGenerate(current.request) != nil else { return }
         update { $0.aiGenerate?.fallback = nil }
     }
 
     func onAiGenerateShown(_ request: Int) {
-        update { state in
-            guard var current = state.aiGenerate, current.request == request else { return }
-            current.shown = true
-            current.consumeInitialInput()
-            state.aiGenerate = current
-        }
+        guard var current = currentAiGenerate(request) else { return }
+        current.shown = true
+        current.consumeInitialInput()
+        update { $0.aiGenerate = current }
     }
 
     func onAiGenerateOpened(editor: String?) {

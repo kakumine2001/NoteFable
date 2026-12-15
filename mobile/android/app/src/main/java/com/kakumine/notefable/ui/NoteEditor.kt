@@ -1810,6 +1810,8 @@ class NoteEmbedHost(
         val started = SystemClock.elapsedRealtime()
         val opened = openGenerationPanel(EmbedRoute.AiGenerate) {
             val target = takeAiGenerateTarget(request) ?: throw CancellationException("AI generation dismissed")
+            // 等待桥挂载期间，当前 Cookie 可能已经与这个 WebView 的加载身份不同。
+            if (!loadedForIdentity || !identityCurrent()) return@openGenerationPanel null
             NoteEmbedBridge.aiGenerateOpenScript(target, model, reasoning)
         }
         if (opened) aiGenerateVisible = true

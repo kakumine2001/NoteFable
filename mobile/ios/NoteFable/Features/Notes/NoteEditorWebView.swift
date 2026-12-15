@@ -1136,14 +1136,15 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     }
 
     func tryOpenAiGenerate(request: Int, model: String?, reasoning: String?) async -> Bool? {
-        guard let webView, !webView.isLoading, let panel = app.notes.state.aiGenerate,
-              panel.request == request else { return nil }
+        guard let panel = app.notes.currentAiGenerate(request) else { return false }
+        guard let webView, !webView.isLoading else { return nil }
         let epoch = showEpoch
         let run = loadRun
         func isCurrent() -> Bool {
             !Task.isCancelled && self.webView === webView && showEpoch == epoch && loadRun == run
                 && isLoaded && identityCurrent() && app.notes.state.aiGenerate?.request == request
-                && activeEditor == (panel.editor ?? Self.aiGenerateEditorId) && awaitingPageId == nil
+                && activeEditor == (panel.editor ?? Self.aiGenerateEditorId)
+                && panel.canOpenOverPage(currentPageId: currentPageId, awaitingPageId: awaitingPageId, documentURL: webView.url)
         }
         guard isCurrent() else { return nil }
         if aiGenerateVisible, deliveredAiGenerate?.request == request { return true }

@@ -93,6 +93,68 @@ final class AppEnvironmentTests: XCTestCase {
         XCTFail("condition was not met in time", file: file, line: line)
     }
 
+    func testAiGenerateConsentCannotOutliveServerAccountMismatchEvenWithTheSameCookies() async throws {
+        let app = try makeEnvironment()
+        let router = AppRouter(app: app)
+        let site = try XCTUnwrap(URL(string: testBaseUrl))
+        app.cookieJar.saveFromResponse(site, [
+            StoredCookie(name: IdentityGate.DEVICE_COOKIE, value: "one", domain: "notefable.test"),
+            StoredCookie(name: "authjs.session-token", value: "session", domain: "notefable.test"),
+        ])
+        app.api.identityGate.reset()
+        try await app.api.identityGate.run(for: site.appendingPathComponent("api/pages")) {}
+        await app.dataCache.verifyAccount("user:one", token: app.dataCache.token())
+        router.openAiGenerate(AiGenerateTarget(prompt: "Plan"))
+        XCTAssertTrue(app.aiConsent.isPromptPresented)
+        await app.dataCache.verifyAccount("guest", token: app.dataCache.token())
+        app.aiConsent.allow()
+        XCTAssertNil(app.notes.state.aiGenerate)
+    }
+
+    func testAiGenerateChecksLiveSessionBeforeConsentDeliveryAndRecovery() async throws {
+        let app = try makeEnvironment()
+        let router = AppRouter(app: app)
+        let notes = app.notes
+        let site = try XCTUnwrap(URL(string: testBaseUrl))
+        let device = StoredCookie(name: IdentityGate.DEVICE_COOKIE, value: "one", domain: "notefable.test")
+        let session = StoredCookie(name: "__Secure-authjs.session-token.0", value: "initial", domain: "notefable.test")
+        var expired = session
+        expired.expiresAt = 0
+        let target = AiGenerateTarget(kind: .note, prompt: "Plan", autoStart: true)
+        app.cookieJar.saveFromResponse(site, [device, session])
+        router.openAiGenerate(target)
+        XCTAssertTrue(app.aiConsent.isPromptPresented)
+        app.cookieJar.saveFromResponse(site, [expired])
+        app.aiConsent.allow()
+        XCTAssertNil(notes.state.aiGenerate)
+
+        for dispatched in [false, true] {
+            app.cookieJar.saveFromResponse(site, [session])
+            router.openAiGenerate(target)
+            let panel = try XCTUnwrap(notes.state.aiGenerate)
+            if dispatched {
+                var renewed = session
+                renewed.value = "renewed"
+                app.cookieJar.saveFromResponse(site, [renewed])
+                let first = try XCTUnwrap(notes.takeAiGenerateOpenScript(request: panel.request, editor: nil))
+                XCTAssertTrue(first.contains(#""autoStart":true"#))
+                XCTAssertFalse(first.contains(try XCTUnwrap(panel.owner.fingerprint)))
+                notes.onAiGenerateShown(panel.request)
+                XCTAssertNotNil(notes.state.aiGenerate?.fallback)
+            }
+            // 同一设备、未调用 reset，WebView 重建时身份已经变成访客。
+            app.cookieJar.saveFromResponse(site, [expired])
+            XCTAssertNil(notes.takeAiGenerateOpenScript(request: panel.request, editor: nil))
+            XCTAssertNil(notes.state.aiGenerate)
+        }
+
+        router.openAiGenerate(target)
+        let request = try XCTUnwrap(notes.state.aiGenerate?.request)
+        app.api.identityGate.reset()
+        XCTAssertNil(notes.takeAiGenerateOpenScript(request: request, editor: nil))
+        XCTAssertNil(notes.state.aiGenerate)
+    }
+
     // MARK: - AppConfig
 
     func testConfigFallsBackToProduction() async {

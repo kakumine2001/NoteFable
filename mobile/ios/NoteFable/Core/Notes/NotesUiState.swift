@@ -119,16 +119,26 @@ struct SlidesWizardUi: Equatable, Sendable {
 struct AiGenerateUi: Equatable, Sendable {
     private(set) var target: AiGenerateTarget
     let request: Int
+    var owner: AiGenerateIdentity
     let editor: String?
     let openId: String?
     var fallback: AiGenerateTarget.Prefill?
     var shown: Bool = false
 
-    init(target: AiGenerateTarget, request: Int, editor: String? = nil) {
+    init(target: AiGenerateTarget, request: Int, owner: AiGenerateIdentity, editor: String? = nil) {
         self.target = target
         self.request = request
+        self.owner = owner
         self.editor = editor
         openId = target.prefill == nil ? nil : UUID().uuidString
+    }
+
+    /// 正文加载失败（例如 503）不发 ready，面板仍可独立打开。切页期间 URL 还指向上一篇时继续等。
+    func canOpenOverPage(currentPageId: String?, awaitingPageId: String?, documentURL: URL?) -> Bool {
+        guard let awaitingPageId else { return true }
+        guard editor != nil, currentPageId == awaitingPageId, let documentURL else { return false }
+        let items = URLComponents(url: documentURL, resolvingAgainstBaseURL: false)?.queryItems
+        return items?.first(where: { $0.name == "page" })?.value == awaitingPageId
     }
 
     /// 在脚本送出前消费一次。之后的 open 消息、脚本返回和重建都不能重置草稿交接进度。

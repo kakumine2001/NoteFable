@@ -487,14 +487,16 @@ final class AppRouter {
     /// 打开工作区统一「用 AI 生成」面板（#254）。工作区里已经打开着编辑器时切回工作区并盖在编辑器上，否则开全屏画面。
     func openAiGenerate(_ target: AiGenerateTarget = AiGenerateTarget()) {
         let identity = app.notes.identityGeneration
+        let owner = app.notes.aiGenerateIdentity()
+        let account = app.dataCache.token()
         let editor = app.notes.state.visibleEditor
         let pageId = app.notes.state.open?.id
         app.aiConsent.require { [weak self] in
-            guard let self, self.app.notes.identityGeneration == identity,
-                  self.app.notes.state.visibleEditor == editor, self.app.notes.state.open?.id == pageId else { return }
+            guard let self, self.app.notes.identityGeneration == identity, self.app.dataCache.accepts(account),
+                  self.app.notes.state.visibleEditor == editor, self.app.notes.state.open?.id == pageId,
+                  self.app.notes.openAiGenerate(target, editor: editor, owner: owner) else { return }
             self.drawerOpen = false
             if editor != nil { self.selectedTab = .workspace }
-            self.app.notes.openAiGenerate(target, editor: editor)
         }
     }
 
