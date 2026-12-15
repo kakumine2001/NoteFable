@@ -5,12 +5,13 @@ import { closeHistory } from "@tiptap/pm/history";
 import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { Check, ChevronDown, Copy, GripVertical, Palette, Text, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { AppIcon } from "@/components/app-icon";
 import { useI18n, useT } from "@/components/i18n-provider";
 import { findColumnSideTarget, moveBlocksBeside, moveNoteBlocks, removeBlocksSafely, type ColumnSideDropTarget } from "@/components/note-columns";
 import { msg } from "@/lib/i18n/translate";
+import { isImeKeyEvent } from "@/lib/ime";
 import { NOTE_TEXT_BLOCKS, blockMatchesTarget, canConvertBlock, codeBlockText, copyNoteBlocks, mathTextContent, selectedRootBlocks, targetProps, type NoteBlockTarget } from "@/lib/note-block-actions";
 import {
   NOTEFABLE_BLOCKS_MIME,
@@ -33,7 +34,7 @@ import {
 } from "@/lib/note-block-selection";
 import { trackNotePointer } from "@/lib/note-drag-scroll";
 import { blocksToMarkdown, type NoteBlock } from "@/lib/note-markdown";
-import { postToNative } from "@/lib/native-bridge";
+import { nativeCanShowEditBar, postToNative } from "@/lib/native-bridge";
 import {
   TOUCH_DRAG_CANCEL_MOVE_PX,
   TOUCH_DRAG_HOLD_MS,
@@ -47,6 +48,7 @@ import {
   type TouchDropResult,
 } from "@/lib/note-touch-drag";
 import type { PageSelection } from "@/lib/page-ai/types";
+import { useBackToClose } from "@/lib/use-back-to-close";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type NoteBlockEditorLike = BlockNoteEditor<any, any, any>;
@@ -227,16 +229,34 @@ type OverlayData = {
   editor: NoteBlockEditorLike;
   editable: boolean;
   selectedIds: string[];
+  afterDrop: boolean;
   docVersion: number;
   marquee: SelectionRect | null;
   moveDrag: MoveDragState | null;
   touchDrag: TouchDragState | null;
   workspaceRef?: RefObject<HTMLDivElement | null>;
   editorWrapRef: RefObject<HTMLDivElement | null>;
+  barRef: RefObject<HTMLDivElement | null>;
+  onCancelDrag: () => void;
   onAskAi?: (selection: PageSelection) => void;
   onSelectIds: (ids: string[], anchor?: string | null) => void;
   onClearSelection: () => void;
 };
+
+// ドラッグを終えた指・マウスの合成 click だけを止める。次のタップやキー操作は待たせない。
+function suppressDragClick(timeout: number) {
+  const controller = new AbortController();
+  const options = { capture: true, signal: controller.signal };
+  const clear = () => controller.abort();
+  window.addEventListener("pointerdown", clear, options);
+  window.addEventListener("click", (event) => {
+    clear();
+    if (!event.detail) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, options);
+  window.setTimeout(clear, timeout);
+}
 
 function blockContentRect(container: HTMLElement): DOMRect {
   const content = container.querySelector<HTMLElement>(":scope > .bn-block-content")
@@ -325,6 +345,7 @@ export function useNoteBlockSelection({
 }) {
   const t = useT();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [afterDrop, setAfterDrop] = useState(false);
   const [docVersion, setDocVersion] = useState(0);
   const [marquee, setMarquee] = useState<SelectionRect | null>(null);
   const [moveDrag, setMoveDrag] = useState<MoveDragState | null>(null);
@@ -338,6 +359,7 @@ export function useNoteBlockSelection({
   const didMarqueeDragRef = useRef(false);
   const activeGestureCancelRef = useRef<(() => void) | null>(null);
   const activeTouchCancelRef = useRef<(() => void) | null>(null);
+  const barRef = useRef<HTMLDivElement>(null);
 
   const onSelectionChangeRef = useRef(onSelectionChange);
   useEffect(() => { onSelectionChangeRef.current = onSelectionChange; }, [onSelectionChange]);
@@ -366,6 +388,12 @@ export function useNoteBlockSelection({
     surface?.focus({ preventScroll: true });
   }, [editorWrapRef, workspaceRef]);
 
+  const cancelDrag = useCallback(() => {
+    activeGestureCancelRef.current?.();
+    activeTouchCancelRef.current?.();
+    if (selectedIdsRef.current.length && !nativeCanShowEditBar()) focusSelectionSurface();
+  }, [focusSelectionSurface]);
+
   const emitSelection = useCallback((ids: readonly string[]) => {
     const listener = onSelectionChangeRef.current;
     if (!listener) return;
@@ -392,7 +420,7 @@ export function useNoteBlockSelection({
     view.dispatch(view.state.tr.setMeta(blockDraggingPluginKey, new Set(ids)).setMeta("addToHistory", false));
   }, [editor]);
 
-  const commitSelection = useCallback((rawIds: readonly string[], anchor?: string | null, focus?: string | null) => {
+  const commitSelection = useCallback((rawIds: readonly string[], anchor?: string | null, focus?: string | null, source: "select" | "drop" = "select") => {
     const roots = normalizeBlockSelection(editor.document as unknown as SelectableBlock[], rawIds);
     const nextIds = roots.map((block) => block.id);
     selectedIdsRef.current = nextIds;
@@ -404,10 +432,17 @@ export function useNoteBlockSelection({
       focusIdRef.current = focus !== undefined ? focus : (focusIdRef.current && nextIds.includes(focusIdRef.current) ? focusIdRef.current : nextIds[nextIds.length - 1]);
     }
     setSelectedIds(nextIds);
+    setAfterDrop(source === "drop");
     syncDomHighlights(nextIds);
     emitSelection(nextIds);
     return nextIds;
   }, [editor, emitSelection, syncDomHighlights]);
+
+  // 移動の直後は位置が分かるように選択だけを残し、次に明示的に選択するまで前の段落をバーで隠さない。
+  const selectDroppedBlocks = useCallback((ids: string[]) => {
+    commitSelection(ids, ids[0], ids.at(-1), "drop");
+    focusSelectionSurface();
+  }, [commitSelection, focusSelectionSurface]);
 
   const clearSelection = useCallback(() => {
     if (!selectedIdsRef.current.length && lastEmittedKeyRef.current === "") return;
@@ -415,6 +450,7 @@ export function useNoteBlockSelection({
     anchorIdRef.current = null;
     focusIdRef.current = null;
     setSelectedIds([]);
+    setAfterDrop(false);
     syncDomHighlights([]);
     emitSelection([]);
   }, [emitSelection, syncDomHighlights]);
@@ -541,14 +577,7 @@ export function useNoteBlockSelection({
           }
           return;
         }
-        if (handleIds) {
-          const suppressClick = (clickEvent: MouseEvent) => {
-            clickEvent.preventDefault();
-            clickEvent.stopPropagation();
-          };
-          window.addEventListener("click", suppressClick, { capture: true, once: true });
-          window.setTimeout(() => window.removeEventListener("click", suppressClick, true), 50);
-        }
+        if (handleIds) suppressDragClick(50);
         // 最後のスクロール通知より先にボタンが離れても、今の画面の落とし先に置く。
         const drop = computeDropAt(event.clientX, event.clientY);
         if (!drop) {
@@ -561,20 +590,15 @@ export function useNoteBlockSelection({
         if (drop.kind === "vertical") {
           const moved = structuredClone(current);
           moveNoteBlocks(editor, rootIds, () => editor.insertBlocks(moved as never[], drop.targetId, drop.placement));
-          const selection = hasColumns ? orderedSelectableBlockIds(current) : rootIds;
-          commitSelection(selection, selection[0], selection[selection.length - 1]);
-          focusSelectionSurface();
+          selectDroppedBlocks(hasColumns ? orderedSelectableBlockIds(current) : rootIds);
         } else {
           const movedIds = moveBlocksBeside(editor, current as never[], drop.target.blockId, drop.target.before);
-          if (movedIds.length) {
-            commitSelection(movedIds, movedIds[0], movedIds[movedIds.length - 1]);
-            focusSelectionSurface();
-          }
+          if (movedIds.length) selectDroppedBlocks(movedIds);
         }
       },
     });
     return true;
-  }, [clearSelection, commitSelection, editable, editor, editorWrapRef, focusSelectionSurface, t, workspaceRef]);
+  }, [clearSelection, editable, editor, editorWrapRef, focusSelectionSurface, selectDroppedBlocks, t, workspaceRef]);
 
   // 範囲選択（マーキー）＋ ブロック上の Shift / Ctrl+クリック / 選択中ブロックのドラッグ開始。
   useEffect(() => {
@@ -883,8 +907,10 @@ export function useNoteBlockSelection({
         const { scroller, bounds } = getScrollInfo();
         const dy = computeTouchScrollStep(latestY, bounds);
         if (dy !== 0) {
+          const before = scroller ? scroller.scrollTop : window.scrollY;
           if (scroller) scroller.scrollTop += dy;
           else window.scrollBy(0, dy);
+          if ((scroller ? scroller.scrollTop : window.scrollY) === before) return;
           updateDrop(latestX, latestY);
           renderDragState();
           rafId = window.requestAnimationFrame(tickScroll);
@@ -1001,9 +1027,9 @@ export function useNoteBlockSelection({
           return;
         }
         moveEvent.preventDefault();
-        if (!hasMoved && Math.hypot(latestX - startX, latestY - startY) >= TOUCH_DRAG_MOVED_THRESHOLD_PX) {
-          hasMoved = true;
-        }
+        // 長押し中の指のわずかな揺れで落とし先を決めたり、端で自動スクロールしたりしない。
+        if (!hasMoved && Math.hypot(latestX - startX, latestY - startY) < TOUCH_DRAG_MOVED_THRESHOLD_PX) return;
+        hasMoved = true;
         updateDrop(latestX, latestY);
         renderDragState();
         const { bounds } = getScrollInfo();
@@ -1025,12 +1051,7 @@ export function useNoteBlockSelection({
         const wasQuickTapOnSelected = !wasActive && Math.hypot(latestX - startX, latestY - startY) <= TOUCH_DRAG_CANCEL_MOVE_PX && isWithinSelected;
         if (wasActive) {
           endEvent.preventDefault();
-          const suppressClick = (clickEvent: MouseEvent) => {
-            clickEvent.preventDefault();
-            clickEvent.stopPropagation();
-          };
-          window.addEventListener("click", suppressClick, { capture: true, once: true });
-          window.setTimeout(() => window.removeEventListener("click", suppressClick, true), 180);
+          suppressDragClick(180);
         }
         cleanup();
         if (!wasActive) {
@@ -1045,6 +1066,11 @@ export function useNoteBlockSelection({
             const liveIds = liveRoots.map((r) => r.id);
             const movedCopy = structuredClone(liveRoots);
             moveNoteBlocks(editor, liveIds, () => editor.insertBlocks(movedCopy as never[], drop.targetId, drop.placement));
+            // アプリではこれまでどおり移動後にネイティブ編集バーを出さない。
+            if (!nativeCanShowEditBar()) {
+              selectDroppedBlocks(liveIds);
+              return;
+            }
           }
           clearSelection();
           return;
@@ -1053,6 +1079,7 @@ export function useNoteBlockSelection({
         if (!moved) {
           // 長押しして動かさずに離したときはブロック選択に入り、変換・色・複製・削除・AI 操作へつなげる。
           commitSelection(rootIds, rootIds[0], rootIds[rootIds.length - 1]);
+          if (!nativeCanShowEditBar()) focusSelectionSurface();
         }
       };
 
@@ -1084,7 +1111,7 @@ export function useNoteBlockSelection({
         }
       }
     };
-  }, [clearSelection, commitSelection, editable, editor, editorWrapRef, syncDraggingHighlights, workspaceRef]);
+  }, [clearSelection, commitSelection, editable, editor, editorWrapRef, focusSelectionSurface, selectDroppedBlocks, syncDraggingHighlights, workspaceRef]);
 
   // キーボード操作（フォーカス所有者のみに限定 + Escape / Shift+↑↓ / 删除 / 复制 / 移动 / 缩进 / 转换 / Undo）。
   useEffect(() => {
@@ -1103,7 +1130,7 @@ export function useNoteBlockSelection({
       const eventEl = target instanceof Element ? target : null;
       const owner = active && active !== document.body && active !== document.documentElement ? active : eventEl;
       if (!owner || isBlockedElement(owner)) return false;
-      if (owner.closest(".notes-block-bar")) return true;
+      if (barRef.current?.contains(owner)) return true;
       if (editorWrapEl?.contains(owner)) return true;
       if (workspaceEl && (owner === workspaceEl || (workspaceEl.contains(owner) && !owner.closest("button, a")))) {
         return true;
@@ -1112,12 +1139,12 @@ export function useNoteBlockSelection({
     };
 
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.isComposing) return;
-      if (activeGestureCancelRef.current) {
+      if (event.defaultPrevented || isImeKeyEvent(event)) return;
+      if (activeGestureCancelRef.current || activeTouchCancelRef.current) {
         if (event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
-          activeGestureCancelRef.current();
+          cancelDrag();
         }
         return;
       }
@@ -1148,6 +1175,21 @@ export function useNoteBlockSelection({
       }
 
       if (!isSelectionFocusOwned(event.target)) return;
+      const bar = barRef.current;
+      if (bar?.querySelector('[role="menu"]')) return;
+      if ((bar || afterDrop) && event.key === "F10" && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        const focusBar = () => barRef.current?.querySelector("button")?.focus({ preventScroll: true });
+        if (bar) focusBar();
+        else {
+          setAfterDrop(false);
+          window.requestAnimationFrame(focusBar);
+        }
+        return;
+      }
+      // バーのボタンにフォーカスがあるときは、Enter と Tab を「本文に戻る」「インデント」にしない。
+      if (bar?.contains(document.activeElement) && (event.key === "Enter" || event.key === "Tab")) return;
 
       const roots = normalizeBlockSelection(doc, currentIds);
       if (!roots.length) { clearSelection(); return; }
@@ -1350,19 +1392,22 @@ export function useNoteBlockSelection({
       window.removeEventListener("cut", onCopyOrCut);
       window.removeEventListener("paste", onPaste);
     };
-  }, [clearSelection, commitSelection, editable, editor, editorWrapRef, focusSelectionSurface, workspaceRef]);
+  }, [afterDrop, cancelDrag, clearSelection, commitSelection, editable, editor, editorWrapRef, focusSelectionSurface, workspaceRef]);
 
   const selectedIdSet = useMemo(() => new Set(safeSelectedIds), [safeSelectedIds]);
   const overlayProps: OverlayData = {
     editor,
     editable,
     selectedIds: safeSelectedIds,
+    afterDrop,
     docVersion: typeof docVersion === "number" ? docVersion : 0,
     marquee,
     moveDrag,
     touchDrag,
     workspaceRef,
     editorWrapRef,
+    barRef,
+    onCancelDrag: cancelDrag,
     onAskAi,
     onSelectIds: (ids, anchor) => commitSelection(ids, anchor),
     onClearSelection: clearSelection,
@@ -1407,6 +1452,7 @@ function TouchDragPreviewCard({
     <div
       className={`notes-touch-drag-card notes-workspace ${touchDrag.typoClasses} ${touchDrag.moving ? "is-moving" : ""}`}
       aria-hidden="true"
+      inert
       style={{
         left: cardLeft,
         top: touchDrag.top - 4,
@@ -1415,7 +1461,8 @@ function TouchDragPreviewCard({
     >
       <div className="notes-block-editor notes-touch-drag-card-inner">
         <div className="bn-container bn-ariakit bn-root" data-color-scheme={touchDrag.colorScheme}>
-          <div ref={bodyRef} className="bn-editor" />
+          {/* BlockNote は文書の変更時にすべての .bn-editor 内の .bn-block-group を測る。 */}
+          <div className="bn-editor"><div ref={bodyRef} className="bn-block-group" /></div>
         </div>
       </div>
       {touchDrag.count > 1 && (
@@ -1431,21 +1478,23 @@ export function NoteBlockSelectionOverlay({
   editor,
   editable,
   selectedIds,
+  afterDrop,
   docVersion,
   marquee,
   moveDrag,
   touchDrag,
   workspaceRef,
   editorWrapRef,
+  barRef,
+  onCancelDrag,
   onAskAi,
   onSelectIds,
   onClearSelection,
   nativeBar = false,
 }: OverlayData & { nativeBar?: boolean }) {
-  const { t } = useI18n();
+  const { t, dir } = useI18n();
   const [openMenu, setOpenMenu] = useState<"turn" | "color" | null>(null);
   const [barPos, setBarPos] = useState<{ left: number; top: number } | null>(null);
-  const barRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
   const roots = useMemo(
@@ -1457,30 +1506,76 @@ export function NoteBlockSelectionOverlay({
   );
 
   // ネイティブアプリの編集バーがブロックの操作を受け持つときは、web のバーを出さない。
-  const showBar = roots.length > 0 && !marquee && !moveDrag?.active && !touchDrag?.active && !nativeBar;
-  const activeMenu = showBar ? openMenu : null;
+  const hasSelection = roots.length > 0 && !nativeBar;
+  const dragging = Boolean(marquee || moveDrag?.active || touchDrag?.active);
+  const showBar = hasSelection && !dragging && !afterDrop;
+  const hasConvertible = roots.some(canConvertBlock);
+  const hasTextColor = roots.some((block) => "textColor" in (editor.schema.blockSchema[block.type]?.propSchema ?? {}));
+  const hasBgColor = roots.some((block) => "backgroundColor" in (editor.schema.blockSchema[block.type]?.propSchema ?? {}));
+  const activeMenu = showBar && barPos && editable && (openMenu === "turn" ? hasConvertible : hasTextColor || hasBgColor)
+    ? openMenu : null;
+  // 消えたメニューを次の選択やスクロールで復活させない。
+  if (openMenu && !activeMenu) setOpenMenu(null);
+
+  const closeMenu = useCallback(() => {
+    if (popoverRef.current?.contains(document.activeElement)) {
+      barRef.current?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')?.focus({ preventScroll: true });
+    }
+    setOpenMenu(null);
+  }, [barRef]);
+
+  // 選択とその子メニューを開いた順に登録。Esc での選択解除は本文へのフォーカス復帰を伴うので既存のキー処理に任せる。
+  useBackToClose(hasSelection, () => {
+    if (dragging) {
+      onCancelDrag();
+      return false;
+    }
+    if (barRef.current?.contains(document.activeElement)) {
+      (workspaceRef?.current ?? editorWrapRef.current)?.focus({ preventScroll: true });
+    }
+    onClearSelection();
+  }, false);
+  useBackToClose(Boolean(activeMenu), closeMenu);
+
+  useLayoutEffect(() => {
+    if (activeMenu) popoverRef.current?.querySelector("button")?.focus({ preventScroll: true });
+  }, [activeMenu]);
 
   useEffect(() => {
     if (!activeMenu) return;
     const onDown = (event: globalThis.PointerEvent) => {
       const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest(".notes-block-bar")) return;
-      setOpenMenu(null);
-    };
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        setOpenMenu(null);
-      }
+      if (barRef.current?.contains(target) && target?.closest(".notes-block-bar-group")) return;
+      closeMenu();
     };
     window.addEventListener("pointerdown", onDown, true);
-    window.addEventListener("keydown", onKey, true);
-    return () => {
-      window.removeEventListener("pointerdown", onDown, true);
-      window.removeEventListener("keydown", onKey, true);
-    };
-  }, [activeMenu]);
+    return () => window.removeEventListener("pointerdown", onDown, true);
+  }, [activeMenu, barRef, closeMenu]);
+
+  function onBarKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (isImeKeyEvent(event.nativeEvent) || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    const menu = popoverRef.current;
+    const current = document.activeElement;
+    if (!menu && event.key === "ArrowDown" && current instanceof HTMLButtonElement && current.hasAttribute("aria-haspopup")) {
+      event.preventDefault();
+      current.click();
+      return;
+    }
+    const items = Array.from((menu ?? event.currentTarget).querySelectorAll("button"));
+    const index = items.findIndex((item) => item === current);
+    if (index < 0) return;
+    let next: number;
+    if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = items.length - 1;
+    else if (menu && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      const step = activeMenu === "color" ? 5 : 1;
+      next = index + (event.key === "ArrowDown" ? step : -step);
+    } else if (activeMenu !== "turn" && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
+      next = index + ((event.key === "ArrowRight") === (dir === "ltr") ? 1 : -1);
+    } else return;
+    event.preventDefault();
+    items[(next + items.length) % items.length].focus();
+  }
 
   const repositionBar = useCallback(() => {
     const wrap = editorWrapRef.current;
@@ -1521,11 +1616,22 @@ export function NoteBlockSelectionOverlay({
     }
     const left = Math.min(Math.max(unionLeft, 12), Math.max(12, vw - barWidth - 12));
     setBarPos((prev) => (prev && prev.left === left && prev.top === top ? prev : { left, top }));
-  }, [editorWrapRef, roots, showBar, workspaceRef]);
+  }, [barRef, editorWrapRef, roots, showBar, workspaceRef]);
 
   const clampPopover = useCallback(() => {
     const pop = popoverRef.current;
-    if (!pop) return;
+    const bar = barRef.current;
+    if (!pop || !bar) return;
+    // 画面下端ではバーの上に開き、横向きでもメニューの中だけをスクロールできるようにする。
+    const anchor = bar.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const top = viewport?.offsetTop ?? 0;
+    const above = anchor.top - top - 18;
+    const below = top + (viewport?.height ?? window.innerHeight) - anchor.bottom - 18;
+    const flip = below < Math.min(300, pop.scrollHeight + 2) && above > below;
+    pop.style.maxHeight = `${Math.min(300, Math.max(0, flip ? above : below))}px`;
+    pop.style.top = flip ? "auto" : "";
+    pop.style.bottom = flip ? "calc(100% + 6px)" : "";
     pop.style.transform = "";
     const rect = pop.getBoundingClientRect();
     const vw = document.documentElement.clientWidth;
@@ -1533,7 +1639,7 @@ export function NoteBlockSelectionOverlay({
     if (rect.right > vw - 12) shift = vw - 12 - rect.right;
     if (rect.left + shift < 12) shift = 12 - rect.left;
     if (shift !== 0) pop.style.transform = `translateX(${Math.round(shift)}px)`;
-  }, []);
+  }, [barRef]);
 
   useLayoutEffect(() => {
     repositionBar();
@@ -1553,17 +1659,16 @@ export function NoteBlockSelectionOverlay({
     };
     wsEl?.addEventListener("scroll", onScrollOrResize, { passive: true });
     window.addEventListener("resize", onScrollOrResize);
+    window.visualViewport?.addEventListener("resize", onScrollOrResize);
     return () => {
       wsEl?.removeEventListener("scroll", onScrollOrResize);
       window.removeEventListener("resize", onScrollOrResize);
+      window.visualViewport?.removeEventListener("resize", onScrollOrResize);
     };
   }, [clampPopover, repositionBar, showBar, workspaceRef]);
 
   if (typeof document === "undefined") return null;
 
-  const hasConvertible = roots.some(canConvertBlock);
-  const hasTextColor = roots.some((block) => "textColor" in (editor.schema.blockSchema[block.type]?.propSchema ?? {}));
-  const hasBgColor = roots.some((block) => "backgroundColor" in (editor.schema.blockSchema[block.type]?.propSchema ?? {}));
   const firstProps = (roots[0]?.props ?? {}) as Record<string, unknown>;
   const countLabel = roots.length === 1 ? t("1 block") : t("{count} blocks", { count: roots.length });
 
@@ -1585,55 +1690,62 @@ export function NoteBlockSelectionOverlay({
       {showBar && (
         <div
           ref={barRef}
-          className="notes-block-bar"
+          className="notes-block-bar flex-nowrap!"
           data-single={roots.length === 1 ? "true" : undefined}
           role="toolbar"
           aria-label={t("Block selection actions")}
-          style={barPos ? { left: barPos.left, top: barPos.top } : { left: -9999, top: -9999, opacity: 0, pointerEvents: "none" }}
-          onMouseDown={(event) => event.preventDefault()}
+          aria-keyshortcuts="Alt+F10"
+          style={barPos ? { left: barPos.left, top: barPos.top } : { visibility: "hidden" }}
+          onMouseDown={(event) => { if (activeMenu) event.preventDefault(); }}
+          onKeyDown={onBarKeyDown}
+          onBlur={(event) => {
+            if (event.relatedTarget instanceof Element && popoverRef.current?.contains(event.target) && !popoverRef.current.contains(event.relatedTarget)) setOpenMenu(null);
+          }}
         >
           {onAskAi && (
             <button
               type="button"
-              className="notes-block-bar-ai"
+              className="notes-block-bar-ai min-w-9 justify-center pointer-coarse:min-h-9"
               onClick={() => {
                 const payload = buildNoteBlockSelection(editor.document as unknown as SelectableBlock[], roots.map((b) => b.id));
                 if (payload) onAskAi(payload);
               }}
             >
               <AppIcon size={15} />
-              <span>{t("Ask NoteFable")}</span>
+              <span className="truncate max-[350px]:sr-only">{t("Ask NoteFable")}</span>
             </button>
           )}
           <span className="notes-block-bar-count">{countLabel}</span>
           {editable ? (
             <>
               {hasConvertible && (
-                <div className="notes-block-bar-group">
+                <div className="notes-block-bar-group min-w-0">
                   <button
                     type="button"
-                    className={`notes-block-bar-btn ${activeMenu === "turn" ? "is-active" : ""}`}
+                    className={`notes-block-bar-btn pointer-coarse:min-h-9 ${activeMenu === "turn" ? "is-active" : ""}`}
                     aria-expanded={activeMenu === "turn"}
                     aria-haspopup="menu"
-                    onClick={() => setOpenMenu((cur) => (cur === "turn" ? null : "turn"))}
+                    onClick={() => activeMenu === "turn" ? closeMenu() : setOpenMenu("turn")}
                   >
-                    <Text size={14} aria-hidden="true" />
-                    <span>{t("Turn into")}</span>
-                    <ChevronDown size={13} aria-hidden="true" />
+                    <Text size={14} className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">{t("Turn into")}</span>
+                    <ChevronDown size={13} className="shrink-0" aria-hidden="true" />
                   </button>
                   {activeMenu === "turn" && (
-                    <div ref={popoverRef} className="notes-block-bar-popover" role="menu">
+                    <div ref={popoverRef} className="notes-block-bar-popover overscroll-contain" role="menu" aria-label={t("Turn into")}>
                       {NOTE_TEXT_BLOCKS.map((target) => {
                         const checked = Boolean(roots[0]) && blockMatchesTarget(roots[0], target);
                         return (
                           <button
                             key={target.key}
                             type="button"
-                            role="menuitem"
-                            className="notes-block-bar-menu-item"
+                            role="menuitemradio"
+                            aria-checked={checked}
+                            tabIndex={-1}
+                            className="notes-block-bar-menu-item pointer-coarse:min-h-10!"
                             onClick={() => {
                               convertBlocks(editor, target, roots as never[], true);
-                              setOpenMenu(null);
+                              closeMenu();
                             }}
                           >
                             <span className="flex-1 truncate">{t(target.title)}</span>
@@ -1650,21 +1762,21 @@ export function NoteBlockSelectionOverlay({
                 <div className="notes-block-bar-group">
                   <button
                     type="button"
-                    className={`notes-block-bar-btn ${activeMenu === "color" ? "is-active" : ""}`}
+                    className={`notes-block-bar-btn justify-center pointer-coarse:min-h-9 pointer-coarse:min-w-9! ${activeMenu === "color" ? "is-active" : ""}`}
                     aria-expanded={activeMenu === "color"}
                     aria-haspopup="menu"
                     aria-label={t("Color")}
                     title={t("Color")}
-                    onClick={() => setOpenMenu((cur) => (cur === "color" ? null : "color"))}
+                    onClick={() => activeMenu === "color" ? closeMenu() : setOpenMenu("color")}
                   >
                     <Palette size={14} aria-hidden="true" />
                   </button>
                   {activeMenu === "color" && (
-                    <div ref={popoverRef} className="notes-block-bar-popover is-colors" role="menu">
+                    <div ref={popoverRef} className="notes-block-bar-popover is-colors overscroll-contain" role="menu" aria-label={t("Color")}>
                       {hasTextColor && (
                         <>
                           <div className="notes-block-bar-label">{t("Text color")}</div>
-                          <div className="notes-block-bar-swatches">
+                          <div className="notes-block-bar-swatches" role="group" aria-label={t("Text color")}>
                             {BLOCK_COLORS.map((color) => {
                               const swatchColor = color.key === "default" ? undefined : COLORS_DEFAULT[color.key].text;
                               const active = firstProps.textColor === color.key;
@@ -1672,13 +1784,16 @@ export function NoteBlockSelectionOverlay({
                                 <button
                                   key={`text:${color.key}`}
                                   type="button"
-                                  className={`notes-block-bar-swatch ${active ? "is-selected" : ""}`}
+                                  role="menuitemradio"
+                                  aria-checked={active}
+                                  tabIndex={-1}
+                                  className={`notes-block-bar-swatch pointer-coarse:min-h-9 ${active ? "is-selected" : ""}`}
                                   style={swatchColor ? { color: swatchColor } : undefined}
                                   title={t(color.title)}
                                   aria-label={t(color.title)}
                                   onClick={() => {
                                     paintBlocksColor(editor, roots, "textColor", color.key);
-                                    setOpenMenu(null);
+                                    closeMenu();
                                   }}
                                 >
                                   A
@@ -1691,7 +1806,7 @@ export function NoteBlockSelectionOverlay({
                       {hasBgColor && (
                         <>
                           <div className="notes-block-bar-label">{t("Background color")}</div>
-                          <div className="notes-block-bar-swatches">
+                          <div className="notes-block-bar-swatches" role="group" aria-label={t("Background color")}>
                             {BLOCK_COLORS.map((color) => {
                               const swatchBg = color.key === "default" ? undefined : COLORS_DEFAULT[color.key].background;
                               const active = firstProps.backgroundColor === color.key;
@@ -1699,13 +1814,16 @@ export function NoteBlockSelectionOverlay({
                                 <button
                                   key={`bg:${color.key}`}
                                   type="button"
-                                  className={`notes-block-bar-swatch is-bg ${active ? "is-selected" : ""}`}
+                                  role="menuitemradio"
+                                  aria-checked={active}
+                                  tabIndex={-1}
+                                  className={`notes-block-bar-swatch is-bg pointer-coarse:min-h-9 ${active ? "is-selected" : ""}`}
                                   style={swatchBg ? { background: swatchBg } : undefined}
                                   title={t(color.title)}
-                                  aria-label={t(color.title)}
+                                  aria-label={t("{color} background", { color: t(color.title) })}
                                   onClick={() => {
                                     paintBlocksColor(editor, roots, "backgroundColor", color.key);
-                                    setOpenMenu(null);
+                                    closeMenu();
                                   }}
                                 >
                                   A
@@ -1723,7 +1841,7 @@ export function NoteBlockSelectionOverlay({
               <span className="notes-block-bar-sep" aria-hidden="true" />
               <button
                 type="button"
-                className="notes-block-bar-btn"
+                className="notes-block-bar-btn justify-center pointer-coarse:min-h-9 pointer-coarse:min-w-9!"
                 aria-label={t("Duplicate")}
                 title={t("Duplicate")}
                 onClick={() => duplicateBlocks(editor, roots as never[], (newIds) => onSelectIds(newIds, newIds[0]))}
@@ -1732,7 +1850,7 @@ export function NoteBlockSelectionOverlay({
               </button>
               <button
                 type="button"
-                className="notes-block-bar-btn is-danger"
+                className="notes-block-bar-btn is-danger justify-center pointer-coarse:min-h-9 pointer-coarse:min-w-9!"
                 aria-label={t("Delete")}
                 title={t("Delete")}
                 onClick={() => {
@@ -1746,7 +1864,7 @@ export function NoteBlockSelectionOverlay({
           ) : (
             <button
               type="button"
-              className="notes-block-bar-btn"
+              className="notes-block-bar-btn justify-center pointer-coarse:min-h-9 pointer-coarse:min-w-9!"
               aria-label={t("Copy")}
               title={t("Copy")}
               onClick={() => {
