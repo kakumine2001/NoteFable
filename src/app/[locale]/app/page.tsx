@@ -1140,7 +1140,7 @@ export default function Home() {
       if (image && done?.sessionId === resolvedSessionId && done.active && !streamFailed) {
         // Swap the live preview for the saved image in one render, including on reruns.
         const live = chatStream.store.get(sessionKey, assistantMessageId);
-        flushSync(() => updateCachedMessages(sessionKey, (current) => current.map((message) => {
+        const commit = () => updateCachedMessages(sessionKey, (current) => current.map((message) => {
           if (message.id === options.localUserId) return { ...message, id: done.userMessageId, renderKey: message.renderKey ?? message.id };
           if (message.id !== assistantMessageId) return message;
           return {
@@ -1149,7 +1149,9 @@ export default function Home() {
             thinkingMs: done.thinkingMs ?? live?.thinkingMs ?? message.thinkingMs,
             model: done.model ?? message.model, reasoningEffort: done.reasoningEffort ?? message.reasoningEffort,
           };
-        })));
+        }));
+        if (activeMessagesKey() === sessionKey) flushSync(commit);
+        else commit();
         chatStream.store.remove(sessionKey, assistantMessageId);
       }
       return { sessionId: resolvedSessionId, streamFailed, done };

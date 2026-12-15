@@ -179,7 +179,9 @@ internal fun AssistantTurn(
                 }
             }
         }
-        if (message.generatingImage && message.images.isEmpty()) GeneratingImagePreview()
+        if (message.generatingImage && message.images.isEmpty()) {
+            Box(Modifier.padding(bottom = 13.6.dp)) { GeneratingImagePreview() }
+        }
         if (displayed.body.isNotEmpty()) {
             val answer = @Composable { menu: Modifier ->
                 SelectionContainer(menu) {
@@ -403,7 +405,7 @@ private fun AnswerActionsBar(
 private val attachmentImagePath = Regex("/api/attachments/[a-zA-Z0-9_-]+/image")
 
 internal fun effectiveUrl(baseUrl: String, attempt: Int): String {
-    if (attempt <= 0 || !attachmentImagePath.matches(baseUrl.removePrefix(BuildConfig.BASE_URL))) return baseUrl
+    if (attempt <= 0 || !attachmentImagePath.matches(baseUrl.removePrefix(BuildConfig.BASE_URL.trimEnd('/')))) return baseUrl
     return if (attempt == 1) "$baseUrl?retry=1" else "$baseUrl?retry=$attempt&direct=1"
 }
 

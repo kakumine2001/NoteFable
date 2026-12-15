@@ -120,8 +120,17 @@ export async function openStoredImageStream(storagePath: string, signal?: AbortS
 
   assertStorageConfigured();
   // Open before sending headers so a missing file can still return 404.
-  const file = await open(path.join(/*turbopackIgnore: true*/ getStorageRoot(), safePath));
-  return Readable.toWeb(file.createReadStream({ signal })) as ReadableStream<Uint8Array>;
+  const file = await open(path.join(/*turbopackIgnore: true*/ getStorageRoot(), safePath)).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") throw new StoredImageNotFoundError(msg("Stored image not found."));
+    throw error;
+  });
+  try {
+    signal?.throwIfAborted();
+    return Readable.toWeb(file.createReadStream({ signal })) as ReadableStream<Uint8Array>;
+  } catch (error) {
+    await file.close().catch(() => {});
+    throw error;
+  }
 }
 
 export async function readStoredImage(storagePath: string, maxBytes?: number, signal?: AbortSignal) {

@@ -45,6 +45,7 @@ struct AssistantTurn: View {
             }
             if message.generatingImage && message.images.isEmpty {
                 GeneratingImagePreview()
+                    .padding(.bottom, 13.6)
             }
             if !answerParts.body.isEmpty {
                 // 写完的回答可以选中文字（生成途中是普通 Text，最省）；本文完整的回答选中后菜单里多一个「问 NoteFable」。
