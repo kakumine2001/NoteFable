@@ -8,6 +8,22 @@ const page = () => markdownToBlocks("# Title\nintro\n- a\n  - a1\n- b\nlast") as
 const md = (blocks: NoteBlock[]) => blocksToMarkdown(blocks);
 
 describe("applyPageEdits", () => {
+  it("uses the last selected root as the implicit duplicate anchor, even when a child is selected too", () => {
+    const result = applyPageEdits(page(), [{ op: "duplicate", block: 3, blocks: [3, 4] }]);
+    expect(md(result.blocks)).toBe("# Title\nintro\n- a\n  - a1\n- a\n  - a1\n- b\nlast");
+    expect(result.changes[0]).toMatchObject({ block: 3, op: "add" });
+    expect(result.blocks[2].children).toHaveLength(1);
+  });
+
+  it("outdents like Shift-Tab, keeping trailing siblings after the lifted item's own children", () => {
+    const original = markdownToBlocks("- P\n  - a\n  - b\n    - b1\n  - c\n  - d\n- Q");
+    const single = applyPageEdits(original, [{ op: "outdent", block: 3 }]);
+    expect(md(single.blocks)).toBe("- P\n  - a\n- b\n  - b1\n  - c\n  - d\n- Q");
+    const multi = applyPageEdits(original, [{ op: "outdent", block: 2, blocks: [2, 3] }]);
+    expect(md(multi.blocks)).toBe("- P\n- a\n- b\n  - b1\n  - c\n  - d\n- Q");
+    expect(() => validateNoteContent({ title: "Test", blocks: multi.blocks })).not.toThrow();
+  });
+
   it("replaces, inserts and deletes against the numbering of the original read", () => {
     const { blocks, changes } = applyPageEdits(page(), [
       { op: "replace", block: 2, markdown: "**new intro**" },

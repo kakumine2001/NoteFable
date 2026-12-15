@@ -1,5 +1,5 @@
 import { isEmojiIcon } from "@/lib/emoji-icon";
-import { canConvertBlock, codeBlockText, mathTextContent } from "@/lib/note-block-actions";
+import { canConvertBlock, codeBlockText, copyNoteBlocks, mathTextContent, selectedRootBlocks } from "@/lib/note-block-actions";
 import {
   COLUMN,
   COLUMN_LIST,
@@ -636,18 +636,6 @@ function normalizeNode(raw: NoteBlock): TreeNode {
   return node;
 }
 
-function copyTreeBlocks(nodes: TreeNode[]): TreeNode[] {
-  const copy = structuredClone(nodes);
-  const assignIds = (list: TreeNode[]) => {
-    for (const node of list) {
-      node.id = crypto.randomUUID();
-      assignIds(node.children);
-    }
-  };
-  assignIds(copy);
-  return copy;
-}
-
 function makeTombstone(originalId: string): TreeNode {
   return {
     id: `${TOMBSTONE_TYPE}:${originalId}`,
@@ -767,15 +755,8 @@ function stripTombstones(list: TreeNode[]): TreeNode[] {
 
 function selectRootIds(roots: TreeNode[], ids: string[], documentOrder = false): string[] {
   const nodes = ids.map((id) => findLocation(roots, id)?.node).filter((n): n is TreeNode => Boolean(n));
-  const descendants = new Set<string>();
-  const markDescendants = (node: TreeNode) => {
-    for (const child of node.children) {
-      if (child.type !== TOMBSTONE_TYPE) descendants.add(child.id);
-      markDescendants(child);
-    }
-  };
-  nodes.forEach(markDescendants);
-  const filtered = ids.filter((id) => !descendants.has(id));
+  if (nodes.length !== ids.length) throw new PageEditError("A selected block is no longer available.");
+  const filtered = selectedRootBlocks(nodes).map(node => node.id);
   if (!documentOrder) return filtered;
   const wanted = new Set(filtered);
   const ordered: string[] = [];
@@ -1432,8 +1413,10 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown): { blocks
           if (!loc) throw new PageEditError(`${edit.where}: source block is no longer available.`);
           return loc.node;
         });
-        const clones = copyTreeBlocks(sources);
-        const targetBlock = edit.target ?? targetNums[targetNums.length - 1];
+        const clones = copyNoteBlocks(sources);
+        // The editor inserts after the last selected root, even if the
+        // selection also contains some of that root's children.
+        const targetBlock = edit.target ?? flat.findIndex(block => block.id === rootIds.at(-1)) + 1;
         const targetId = targetBlock === 0 ? null : idOf(targetBlock);
         const position: NotePosition = edit.target === null ? "after" : (edit.position ?? "after");
 
@@ -1487,9 +1470,10 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown): { blocks
         const rootIds = selectRootIds(tree, targetNums.map(idOf), true);
         const beforeSnapshot = structuredClone(tree);
         const movedPreviews: TreeNode[] = [];
-        const outdentCursor = new Map<string, string>();
-
-        for (const id of rootIds) {
+        // Match BlockNote's liftItem: preserve reading order by moving
+        // following siblings under the last lifted item. Work backwards so
+        // selected siblings are lifted together, not nested into each other.
+        for (const id of rootIds.reverse()) {
           const loc = findLocation(tree, id);
           if (!loc) throw new PageEditError(`${edit.where}: block is no longer available.`);
           if (!loc.parent || isColumnContainer(loc.parent)) {
@@ -1497,12 +1481,14 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown): { blocks
           }
           const parentLoc = findLocation(tree, loc.parent.id);
           if (!parentLoc) throw new PageEditError(`${edit.where}: parent block is no longer available.`);
-          const anchorId = outdentCursor.get(loc.parent.id) ?? loc.parent.id;
-          const anchorLoc = findLocation(tree, anchorId) ?? parentLoc;
-          loc.list.splice(loc.index, 1);
-          anchorLoc.list.splice(anchorLoc.index + 1, 0, loc.node);
-          outdentCursor.set(loc.parent.id, loc.node.id);
-          movedPreviews.push(loc.node);
+          const following = loc.list.splice(loc.index + 1);
+          if (loc.node.type === "table" && following.some(node => node.type !== TOMBSTONE_TYPE)) {
+            throw new PageEditError(`${edit.where}: a table cannot contain the following blocks. Outdent them together.`);
+          }
+          loc.node.children.push(...following);
+          loc.list.pop();
+          parentLoc.list.splice(parentLoc.index + 1, 0, loc.node);
+          movedPreviews.unshift(loc.node);
         }
 
         if (!sameJson(beforeSnapshot, tree)) {

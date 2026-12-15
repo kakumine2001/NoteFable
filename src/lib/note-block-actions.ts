@@ -44,7 +44,15 @@ type TreeBlock<T> = { id: string; children: T[] };
 
 // 子ブロックまで新しい ID を付け、元の文書と参照を共有しない。
 export function copyNoteBlocks<T extends TreeBlock<T>>(blocks: T[]): T[] {
-  return blocks.map((block) => ({ ...structuredClone(block), id: crypto.randomUUID(), children: copyNoteBlocks(block.children) }));
+  const copies = structuredClone(blocks);
+  const refreshIds = (list: T[]) => {
+    for (const block of list) {
+      block.id = crypto.randomUUID();
+      refreshIds(block.children);
+    }
+  };
+  refreshIds(copies);
+  return copies;
 }
 
 export function selectedRootBlocks<T extends TreeBlock<T>>(blocks: T[]): T[] {
