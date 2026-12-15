@@ -39,7 +39,7 @@
     <string name="sb_remove_title">„%1$s“ entfernen</string>
     <string name="sb_filter_notes">Seiten filtern</string>
     <string name="sb_your_notes">Deine Seiten</string>
-    <string name="sb_untitled">Unbenannt</string>
+    <string name="sb_untitled">Neue Seite</string>
     <string name="sb_no_notes_match">Keine passenden Seiten gefunden.</string>
     <string name="sb_no_notes_yet">Du hast noch keine Seiten.</string>
     <string name="sb_showing_first_notes">Die ersten %1$d Seiten werden angezeigt. Tippe in das Filterfeld, um weitere zu finden.</string>

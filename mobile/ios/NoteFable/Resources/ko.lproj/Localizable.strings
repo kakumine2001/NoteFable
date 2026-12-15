@@ -644,7 +644,7 @@
 "sb_remove_title" = "‘%1$s’ 제거";
 "sb_filter_notes" = "페이지 필터링";
 "sb_your_notes" = "내 페이지";
-"sb_untitled" = "제목 없음";
+"sb_untitled" = "새 페이지";
 "sb_no_notes_match" = "일치하는 페이지가 없어요.";
 "sb_no_notes_yet" = "아직 만든 페이지가 없어요.";
 "sb_showing_first_notes" = "처음 %1$d개의 페이지를 표시하고 있어요. 다른 페이지를 찾으려면 필터에 검색어를 입력하세요.";

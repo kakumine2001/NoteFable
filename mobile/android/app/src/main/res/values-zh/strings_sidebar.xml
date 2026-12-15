@@ -39,7 +39,7 @@
     <string name="sb_remove_title">移除 %1$s</string>
     <string name="sb_filter_notes">筛选页面</string>
     <string name="sb_your_notes">你的页面</string>
-    <string name="sb_untitled">无标题</string>
+    <string name="sb_untitled">新页面</string>
     <string name="sb_no_notes_match">没有匹配的页面。</string>
     <string name="sb_no_notes_yet">你还没有页面。</string>
     <string name="sb_showing_first_notes">显示前 %1$d 个页面，输入筛选词可查找其他页面。</string>

@@ -644,7 +644,7 @@
 "sb_remove_title" = "%1$s को हटाएँ";
 "sb_filter_notes" = "अपने पेज फ़िल्टर करें";
 "sb_your_notes" = "आपके पेज";
-"sb_untitled" = "बिना शीर्षक";
+"sb_untitled" = "नया पेज";
 "sb_no_notes_match" = "कोई मेल खाता पेज नहीं मिला।";
 "sb_no_notes_yet" = "अभी आपके पास कोई पेज नहीं है।";
 "sb_showing_first_notes" = "पहले %1$d पेज दिखाए जा रहे हैं। अन्य पेज ढूँढने के लिए फ़िल्टर में टाइप करें।";

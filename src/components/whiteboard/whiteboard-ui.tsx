@@ -8,6 +8,7 @@ import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, 
 import { AnswerMenu } from "@/components/answer-actions";
 import { useT } from "@/components/i18n-provider";
 import { NoteIcon } from "@/components/note-icon";
+import { editablePageTitle, untitledPageLabelKey } from "@/lib/page-title";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { FloatingEmojiPopover, floatingPositionFor, usePickerBackToClose, type FloatingPosition } from "@/components/emoji-picker";
 import { msg } from "@/lib/i18n/translate";
@@ -347,21 +348,21 @@ function MenuToggle({ icon, label, checked, onToggle }: { icon: ReactNode; label
 // 左上の題名とアイコン（ノートの題名と同じく、ここで変える）。
 function WhiteboardTitle({ title, icon, editable, onTitleChange, onIconChange }: WhiteboardChromeProps) {
   const t = useT();
-  const [draft, setDraft] = useState(title === "Untitled" ? "" : title);
+  const [draft, setDraft] = useState(editablePageTitle(title));
   // アイコンの選択は、ほかのパネルの下に隠れないよう画面の一番上に浮かべる（document.body に出す）。
   const [picker, setPicker] = useState<FloatingPosition | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const editing = useRef(false);
   usePickerBackToClose(picker !== null, () => setPicker(null));
-  useEffect(() => { if (!editing.current) setDraft(title === "Untitled" ? "" : title); }, [title]);
+  useEffect(() => { if (!editing.current) setDraft(editablePageTitle(title)); }, [title]);
   return <div className="whiteboard-title" data-viewport-ui="top">
     <button ref={triggerRef} type="button" className="whiteboard-title-icon" disabled={!editable} aria-label={t("Change icon")} title={t("Change icon")}
       aria-haspopup="dialog" aria-expanded={picker !== null} onClick={(event) => setPicker(picker ? null : floatingPositionFor(event.currentTarget.getBoundingClientRect()))}>
       <NoteIcon icon={icon} fallback={<PageKindIcon kind="whiteboard" size={16} />} />
     </button>
-    <input className="whiteboard-title-input" value={draft} readOnly={!editable} placeholder={t("Untitled")} aria-label={t("Whiteboard title")} maxLength={200}
+    <input className="whiteboard-title-input" value={draft} readOnly={!editable} placeholder={t(untitledPageLabelKey("whiteboard"))} aria-label={t("Whiteboard title")} maxLength={200}
       onFocus={() => { editing.current = true; }}
-      onBlur={() => { editing.current = false; }}
+      onBlur={() => { editing.current = false; setDraft(editablePageTitle(title)); }}
       onChange={(event) => { setDraft(event.target.value); onTitleChange(event.target.value); }}
       // 日本語・中国語の変換中の Enter / Esc は確定・取り消しなので、入力欄を離れない。
       onKeyDown={(event) => {

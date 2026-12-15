@@ -39,7 +39,7 @@
     <string name="sb_remove_title">นำ %1$s ออก</string>
     <string name="sb_filter_notes">กรองหน้าของคุณ</string>
     <string name="sb_your_notes">หน้าของคุณ</string>
-    <string name="sb_untitled">ไม่มีชื่อ</string>
+    <string name="sb_untitled">หน้าใหม่</string>
     <string name="sb_no_notes_match">ไม่พบหน้าที่ตรงกัน</string>
     <string name="sb_no_notes_yet">คุณยังไม่มีหน้าเลย</string>
     <string name="sb_showing_first_notes">กำลังแสดงหน้า %1$d รายการแรก พิมพ์ในช่องกรองเพื่อค้นหาหน้าอื่นๆ</string>

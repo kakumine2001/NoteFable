@@ -726,6 +726,7 @@ export const vi: Record<string, string> = {
   "Add a TeX equation": "Thêm công thức TeX",
   "New equation": "Công thức mới",
   "Edit equation": "Chỉnh sửa công thức",
+  "Convert to text": "Chuyển thành văn bản",
   "Enter a TeX equation…": "Nhập công thức TeX…",
   "Share": "Chia sẻ",
   "Failed to load share settings.": "Không thể tải cài đặt chia sẻ.",

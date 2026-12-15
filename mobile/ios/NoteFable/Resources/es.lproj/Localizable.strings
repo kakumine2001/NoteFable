@@ -644,7 +644,7 @@
 "sb_remove_title" = "Quitar %1$s";
 "sb_filter_notes" = "Filtrar tus páginas";
 "sb_your_notes" = "Tus páginas";
-"sb_untitled" = "Sin título";
+"sb_untitled" = "Nueva página";
 "sb_no_notes_match" = "No hay páginas coincidentes.";
 "sb_no_notes_yet" = "Todavía no tienes ninguna página.";
 "sb_showing_first_notes" = "Mostrando las primeras %1$d páginas. Escribe en el filtro para buscar otras.";

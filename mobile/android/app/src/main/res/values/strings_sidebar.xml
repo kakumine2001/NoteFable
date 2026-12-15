@@ -39,7 +39,7 @@
     <string name="sb_remove_title">Remove %1$s</string>
     <string name="sb_filter_notes">Filter your pages</string>
     <string name="sb_your_notes">Your pages</string>
-    <string name="sb_untitled">Untitled</string>
+    <string name="sb_untitled">New page</string>
     <string name="sb_no_notes_match">No matching pages.</string>
     <string name="sb_no_notes_yet">You don’t have any pages yet.</string>
     <string name="sb_showing_first_notes">Showing the first %1$d pages. Type in the filter to find others.</string>

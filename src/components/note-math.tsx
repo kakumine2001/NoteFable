@@ -131,7 +131,7 @@ export function revertMathToText(editor: AnyEditor, current: MathSession) {
       const neighbor = next ?? editor.getPrevBlock(block);
       if (neighbor) {
         editor.removeBlocks([block]);
-        editor.setTextCursorPosition(neighbor, next ? "start" : "end");
+        try { editor.setTextCursorPosition(neighbor, next ? "start" : "end"); } catch { /* 隣接が段組みなど文字位置を持たない場合 */ }
         return;
       }
     }

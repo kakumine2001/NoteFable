@@ -726,6 +726,7 @@ export const de: Record<string, string> = {
   "Add a TeX equation": "TeX-Formel hinzufügen",
   "New equation": "Neue Formel",
   "Edit equation": "Formel bearbeiten",
+  "Convert to text": "In Text umwandeln",
   "Enter a TeX equation…": "TeX-Formel eingeben…",
   "Share": "Teilen",
   "Failed to load share settings.": "Freigabeeinstellungen konnten nicht geladen werden.",
