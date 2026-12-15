@@ -136,7 +136,7 @@ export function deployPreview({ dryRun = false, force = false, now = () => Date.
       const canceledAt = cancelTimestamp(d);
       if (canceledAt === null || now() - canceledAt >= RECENT_CANCEL_MS) return false;
       const hasReplacement = branchPreviews.some(
-        other => other !== d && ACTIVE_STATES.has(deploymentState(other)) && (other.createdAt ?? 0) >= (d.createdAt ?? 0),
+        other => other !== d && ACTIVE_STATES.has(deploymentState(other)) && (other.createdAt ?? 0) >= canceledAt,
       );
       return !hasReplacement;
     });
@@ -184,7 +184,7 @@ export function deployPreview({ dryRun = false, force = false, now = () => Date.
       created.gitSource?.type !== "github" ||
       (created.gitSource.repoId !== repo && created.gitSource.repoId !== String(repo)) ||
       created.gitSource.ref !== branch || created.gitSource.sha !== sha ||
-      (created.meta?.githubPrId !== undefined && String(created.meta.githubPrId) !== String(pr.number))) {
+      String(created.meta?.githubPrId) !== String(pr.number)) {
     throw new Error("Unexpected Vercel Preview response; verify deployment target and state in Vercel.");
   }
 

@@ -173,6 +173,16 @@ describe("deployPreview", () => {
     expect(() => deployPreview({ now: () => NOW, log: vi.fn() })).toThrow("canceled less than 2 minutes ago");
     expect(p2).toHaveLength(0);
 
+    const preCancelActive = makePreview({
+      id: "dpl_before_cancel",
+      readyState: "READY",
+      createdAt: NOW - 30_000,
+      gitSource: { type: "github", repoId: REPO, ref: BRANCH, sha: "c".repeat(40) },
+    });
+    const { posts: p2b } = setupCli({ previews: [earlierCommitCancel, preCancelActive] });
+    expect(() => deployPreview({ now: () => NOW, log: vi.fn() })).toThrow("canceled less than 2 minutes ago");
+    expect(p2b).toHaveLength(0);
+
     const replacement = makePreview({
       id: "dpl_prev_sha_ready",
       readyState: "READY",
