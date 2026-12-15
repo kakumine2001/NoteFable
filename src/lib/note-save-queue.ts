@@ -93,6 +93,7 @@ export interface NoteQueueHandle {
   // キューの寿命中ずっと変わらないページ ID と種類。
   readonly pageId: string;
   readonly kind: PageKind;
+  isCurrentGeneration(generation: number): boolean;
   canFinishUpload(generation: number): boolean;
   edit(content: NoteContent): void;
   flush(): Promise<boolean>;
@@ -219,8 +220,12 @@ export class NoteSaveQueue implements NoteQueueHandle {
   }
 
   get dirty() { return this.revision !== this.savedRevision; }
+  // 自動保存では変わらない。削除・本文の差し替え・識別子の切り替え後に古い画面の状態を持ち込まない。
+  isCurrentGeneration(generation: number) {
+    return !this.disposed && !this.gone && this.generation === generation && this.canAutoRetry();
+  }
   canFinishUpload(generation: number) {
-    return !this.disposed && !this.gone && !this.page.locked && this.generation === generation && this.canAutoRetry();
+    return !this.page.locked && this.isCurrentGeneration(generation);
   }
   get currentRevision() { return this.revision; }
   get inFlight(): Readonly<{ content: NoteContent; revision: number; version: number }> | undefined { return this.inFlightState; }

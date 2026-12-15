@@ -23,6 +23,10 @@ const providers = new Map<string, PageFindProvider>();
 // （分割表示で右のページが読み込まれても、左の聊天の検索は位置を保つ）。
 const listeners = new Map<string, Set<() => void>>();
 
+export function hasPageFindSession(pageId: string) {
+  return listeners.has(pageId);
+}
+
 function notify(pageId: string) {
   const set = listeners.get(pageId);
   if (set) for (const listener of [...set]) listener();
