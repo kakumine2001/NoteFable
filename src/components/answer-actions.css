@@ -1,4 +1,4 @@
-/* 完了した回答の下はコピーと「…」と、検索した場合は末尾に出典を並べる。 */
+/* 完了した回答の下はコピー・保存・「…」と、検索した場合は末尾に出典を並べる。 */
 .answer-actions {
   display: flex;
   flex-wrap: wrap;
@@ -37,6 +37,46 @@
   flex: none;
 }
 
+/* 版の切り替えと出典を除いた実際の残り幅で、保存の表示を選ぶ。 */
+.answer-main-actions {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 7rem;
+  gap: inherit;
+  container-type: inline-size;
+}
+
+.answer-actions .answer-save {
+  touch-action: manipulation;
+  font-weight: 500;
+}
+
+.answer-actions a.answer-save {
+  color: var(--nf-accent);
+}
+
+.answer-save-label,
+.answer-save-short {
+  display: none;
+}
+
+/* 保存中や成功時も元のラベルの幅を保ち、隣のボタンを動かさない。 */
+.answer-save-label::after,
+.answer-save-short::after {
+  display: block;
+  content: attr(data-width);
+  visibility: hidden;
+  height: 0;
+}
+
+@container (width >= 18rem) {
+  .answer-save-label { display: block; }
+}
+
+@container (12rem <= width < 18rem) {
+  .answer-save-short { display: block; }
+}
+
 /* 触れて離したあともホバー扱いで灰色が残らないよう、マウスのある端末だけに適用する。 */
 @media (hover: hover) {
   .answer-actions .answer-action:hover:not([aria-disabled="true"]) {
@@ -50,7 +90,7 @@
   outline-offset: 1px;
 }
 
-/* 保存中・保存済み。フォーカスは残すが、押せる見た目にはしない。 */
+/* 保存中もフォーカスは残す。 */
 .answer-actions .answer-action[aria-disabled="true"] {
   cursor: default;
 }

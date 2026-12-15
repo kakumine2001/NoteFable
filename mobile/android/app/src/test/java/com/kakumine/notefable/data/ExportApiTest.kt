@@ -23,7 +23,7 @@ import org.junit.Test
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-// 回答的"…"菜单：存到笔记（POST /api/pages/from-answer）与下载对话（GET /api/sessions/:id/export），规则同网页 answer-actions.tsx。
+// 回答操作行：存到笔记（POST /api/pages/from-answer）与下载对话（GET /api/sessions/:id/export），规则同网页 answer-actions.tsx。
 @OptIn(ExperimentalCoroutinesApi::class)
 class ExportApiTest {
     private fun MockWebServer.api() = ExportApi(OkHttpClient()) { path -> url("/").toString().trimEnd('/') + path }
@@ -226,6 +226,42 @@ class ExportApiTest {
         store.save("s1", "m2", "Other", "2026-11-14")
         advanceUntilIdle()
         assertEquals(listOf("s1/m1", "s1/m2"), backend.saves)
+    }
+
+    @Test
+    fun `trashed history or local save can be saved again while restores keep their link`() = runTest {
+        val store = AnswerExportStore(FakeBackend(), this)
+        val key = AnswerExportStore.key("s1", "m1")
+        fun action() = answerSave(store.saves.value[key], "old", store.unavailablePages.value)
+        assertEquals(AnswerSave.Saved("old"), action())
+        store.setPageAvailability(setOf("old"), false)
+        assertEquals(null, action())
+        store.setPageAvailability(setOf("old"), true)
+        assertEquals(AnswerSave.Saved("old"), action())
+        store.setPageAvailability(setOf("old"), false)
+        for (number in 1..2) {
+            val page = "page-$number"
+            store.save("s1", "m1", "A", "2026-11-14").await()
+            assertEquals(AnswerSave.Saved(page), action())
+            store.setPageAvailability(setOf("old"), true)
+            assertEquals(AnswerSave.Saved(page), action())
+            store.setPageAvailability(setOf(page), false)
+            assertEquals(null, action())
+        }
+        store.clearPageJobs()
+        assertTrue(store.saves.value.isEmpty())
+        assertEquals(AnswerSave.Saved("old"), action())
+    }
+
+    @Test
+    fun `identity changes discard late save results`() = runTest {
+        val backend = FakeBackend().apply { gate = CompletableDeferred() }
+        val store = AnswerExportStore(backend, this)
+        val saving = store.save("s1", "m1", "Hi", "2026-11-14")
+        store.clearPageJobs()
+        backend.gate!!.complete(Unit)
+        assertEquals(AnswerSaveResult.Pending, saving.await())
+        assertTrue(store.saves.value.isEmpty())
     }
 
     @Test

@@ -126,6 +126,8 @@ class CitationSourcesRoborazziTest {
     private fun showAnswer(
         content: String = sampleAnswer,
         darkTheme: Boolean = false,
+        savedPageId: String? = null,
+        openNote: (String) -> Unit = {},
     ) {
         openedUrls.clear()
         copiedText = null
@@ -147,6 +149,7 @@ class CitationSourcesRoborazziTest {
             CompositionLocalProvider(
                 LocalFaviconImageLoader provides loader,
                 LocalAnswerSessionId provides "s1",
+                LocalOpenNote provides openNote,
                 LocalUriHandler provides uriHandler,
                 LocalClipboard provides clipboard,
             ) {
@@ -163,6 +166,7 @@ class CitationSourcesRoborazziTest {
                                 id = "m1",
                                 role = MessageRole.Assistant,
                                 content = content,
+                                savedPageId = savedPageId,
                                 modelId = "gpt-5.4",
                             ),
                             modelLabel = "GPT-5.4",
@@ -195,7 +199,10 @@ class CitationSourcesRoborazziTest {
 
         // コピー・その他と同じ行の末尾端にあることを確認。
         val copyBounds = copyButton.fetchSemanticsNode().boundsInRoot
+        val saveBounds = compose.onNodeWithContentDescription(app.getString(R.string.answer_save_to_page))
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val moreBounds = moreButton.fetchSemanticsNode().boundsInRoot
+        assertTrue(saveBounds.left >= copyBounds.right && saveBounds.right <= moreBounds.left)
         val sourcesBounds = sourcesButton.fetchSemanticsNode().boundsInRoot
         assertTrue("Sources button should be on same row as Copy", abs(copyBounds.center.y - sourcesBounds.center.y) < 12f)
         assertTrue("Sources button should sit to the trailing side of More", sourcesBounds.left > moreBounds.right)
@@ -263,6 +270,24 @@ class CitationSourcesRoborazziTest {
         compose.waitForIdle()
         compose.onNodeWithText("AI時代に始める大企業での内製開発").assertIsDisplayed()
         shotDialog("open-large")
+    }
+
+    @Test
+    fun `saved answer opens its page from the row and the menu keeps other actions only`() {
+        val app = RuntimeEnvironment.getApplication()
+        val opened = mutableListOf<String>()
+        showAnswer(savedPageId = "page-one", openNote = { opened.add(it) })
+        compose.onAllNodesWithContentDescription(app.getString(R.string.answer_save_to_page)).assertCountEquals(0)
+        val open = compose.onNodeWithContentDescription(app.getString(R.string.answer_open_saved_page)).assertIsDisplayed()
+        assertTrue(opened.isEmpty())
+        shotRoot("saved")
+        open.performClick()
+        assertEquals(listOf("page-one"), opened)
+        compose.onNodeWithContentDescription(app.getString(R.string.answer_more_options)).performClick()
+        compose.onNodeWithText(app.getString(R.string.answer_download_conversation)).assertIsDisplayed()
+        compose.onNodeWithText(app.getString(R.string.report_answer)).assertIsDisplayed()
+        compose.onAllNodesWithText(app.getString(R.string.answer_open_saved_page)).assertCountEquals(0)
+        compose.onAllNodesWithText(app.getString(R.string.answer_saved_to_page)).assertCountEquals(0)
     }
 
     @Test

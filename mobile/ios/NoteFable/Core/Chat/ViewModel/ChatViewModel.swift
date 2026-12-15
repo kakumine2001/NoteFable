@@ -1990,7 +1990,8 @@ final class ChatViewModel {
             failure: FailureInfo.fromActivity(dto.activity),
             activity: Activity.parseStored(dto.activity),
             proposals: Activity.parseStoredProposals(dto.proposals),
-            versions: dto.versions
+            versions: dto.versions,
+            savedPageId: dto.savedPageId
         )
     }
 

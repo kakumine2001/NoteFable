@@ -109,11 +109,12 @@ data class UiMessage(
     val startedAt: Long? = null,
     /**
      * 列表项的 key（LazyColumn）。默认等于 [id]；发送后对账把 `local-N` 换成服务端 ID 时沿用原来的 key，
-     * 这一回合的界面状态（回答"…"菜单的保存、下载、保存位置选择）就不会因为换 ID 被丢掉（网页的临时 ID 留到切换对话为止）。
+     * 这一回合的界面状态（回答行的保存、下载、保存位置选择）就不会因为换 ID 被丢掉（网页的临时 ID 留到切换对话为止）。
      */
     val key: String = id,
     /** 这条消息还有别的版本（编辑过的提问、重新生成的回答）时的位置和前后版本；只有一个版本时为空。 */
     val versions: MessageVersions? = null,
+    val savedPageId: String? = null,
 ) {
     /** 图片生成回合（生成中、已完成或生成失败）：回答顶部不标文字聊天模型名，提问不开放按文字改写。 */
     val isImageAnswer: Boolean
@@ -2170,6 +2171,7 @@ class ChatViewModel(
         activity = Activity.parseStored(dto.activity),
         proposals = Activity.parseStoredProposals(dto.proposals),
         versions = dto.versions,
+        savedPageId = dto.savedPageId,
     )
 
     companion object {

@@ -5,7 +5,7 @@ import FoundationNetworking
 #endif
 @testable import NoteFableCore
 
-// 回答的"…"菜单：存到笔记（POST /api/pages/from-answer）与下载对话（GET /api/sessions/:id/export），规则同网页 answer-actions.tsx。
+// 回答操作行：存到笔记（POST /api/pages/from-answer）与下载对话（GET /api/sessions/:id/export），规则同网页 answer-actions.tsx。
 // （Android 这个文件里菜单定位的那一条是界面层的，不在这里。）
 final class ExportApiTests: XCTestCase {
     private func api(_ server: FakeTransport) -> ExportApi {
@@ -200,6 +200,44 @@ final class ExportApiTests: XCTestCase {
         // 另一条回答各自保存。
         _ = await store.save(sessionId: "s1", messageId: "m2", markdown: "Other", savedOn: "2026-11-14").value
         XCTAssertEqual(backend.saves, ["s1/m1", "s1/m2"])
+    }
+
+    @MainActor
+    func testTrashedHistoryOrLocalSaveCanBeSavedAgainWhileRestoresKeepTheirLink() async {
+        let store = AnswerExportStore(backend: FakeBackend())
+        let key = AnswerExportStore.key("s1", "m1")
+        func action() -> AnswerSave? { store.answerSave(key, savedPageId: "old") }
+        XCTAssertEqual(action(), .saved(pageId: "old"))
+        store.setPageAvailability(["old"], available: false)
+        XCTAssertNil(action())
+        store.setPageAvailability(["old"], available: true)
+        XCTAssertEqual(action(), .saved(pageId: "old"))
+        store.setPageAvailability(["old"], available: false)
+        for number in 1...2 {
+            let page = "page-\(number)"
+            _ = await store.save(sessionId: "s1", messageId: "m1", markdown: "A", savedOn: "2026-11-14").value
+            XCTAssertEqual(action(), .saved(pageId: page))
+            store.setPageAvailability(["old"], available: true)
+            XCTAssertEqual(action(), .saved(pageId: page))
+            store.setPageAvailability([page], available: false)
+            XCTAssertNil(action())
+        }
+        store.clearPageJobs()
+        XCTAssertNil(store.answerSave(key))
+        XCTAssertEqual(action(), .saved(pageId: "old"))
+    }
+
+    @MainActor
+    func testIdentityChangesDiscardLateSaveResults() async {
+        let backend = FakeBackend()
+        backend.gate = AsyncSignal()
+        let store = AnswerExportStore(backend: backend)
+        let saving = store.save(sessionId: "s1", messageId: "m1", markdown: "Hi", savedOn: "2026-11-14")
+        store.clearPageJobs()
+        backend.gate?.signal()
+        let result = await saving.value
+        XCTAssertEqual(result, .pending)
+        XCTAssertTrue(store.saves.isEmpty)
     }
 
     @MainActor

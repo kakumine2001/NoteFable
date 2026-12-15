@@ -54,6 +54,8 @@ final class NotesViewModel {
     @ObservationIgnored var notifyPagesTrashed: (@MainActor ([String]) -> Void)?
     /// 有页面移进回收站时通知侧栏清理项目详情缓存中的已删页面。
     @ObservationIgnored var onPagesTrashedSidebar: (@MainActor ([String]) -> Void)?
+    /// 回答行的打开链接只在确认页面已移除时失效；网络错误不算。
+    @ObservationIgnored var onAnswerPageAvailability: (@MainActor (Set<String>, Bool) -> Void)?
     /// 工作区页面列表变动（新建 / 移动 / 排序 / 改名 / 换图标 / 复原）时通知侧栏刷新项目详情与数量。
     @ObservationIgnored var onWorkspacePagesChanged: (@MainActor (_ refreshSummary: Bool) -> Void)?
     /// 工作区刷新 / 重试时回调，通知侧栏在项目未加载或失败时一并重载项目列表。
@@ -149,6 +151,7 @@ final class NotesViewModel {
         clearShareCache()
         pickerPagesCache = pickerPagesCache?.filter { !removed.contains($0.id) }
         onPagesTrashedSidebar?(Array(removed))
+        onAnswerPageAvailability?(removed, false)
     }
 
     /// 工作区页面列表的磁盘缓存（Core/Support/PersistentCache.swift）；nil 时不用（测试、截图）。页面正文由网页编辑器自己缓存。
@@ -515,9 +518,13 @@ final class NotesViewModel {
                 if Task.isCancelled { return }
                 let now = state
                 // 等待期间用户去了别处（回到聊天、打开了别的笔记）就不再打开。
-                if now.workspace == .notes && now.open == nil && now.pages.contains(where: { $0.id == id }) {
-                    opening = true
-                    openNote(id)
+                if now.workspace == .notes && now.open == nil {
+                    if now.pages.contains(where: { $0.id == id }) {
+                        opening = true
+                        openNote(id)
+                    } else if now.pagesConfirmed && now.error == nil {
+                        onAnswerPageAvailability?([id], false)
+                    }
                 }
             }
         }
@@ -1141,6 +1148,7 @@ final class NotesViewModel {
     /// 笔记不存在、不属于自己、已在回收站或保存时发现已被删：直接关掉（草稿留在 WebView 里），刷新列表。
     func onEditorMissing(_ editor: String) {
         if state.open?.editor != editor { return }
+        onAnswerPageAvailability?([pageOf(editor)], false)
         update {
             $0.open = nil
             $0.saveState = nil
@@ -1976,6 +1984,7 @@ final class NotesViewModel {
                 self.trashMutationSeq += 1
                 self.clearShareCache()
                 self.trashCache = self.trashCache?.filter { !restoredIds.contains($0.id) }
+                self.onAnswerPageAvailability?(restoredIds, true)
                 self.update { state in
                     state.pages = restored.reduce(state.pages) { Self.upsert($0, $1) }
                     let remaining = state.trash?.items?.filter { !restoredIds.contains($0.id) }

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { markAnswerPagesUnavailable, restoreAnswerPage } from "@/lib/answer-save-state";
+import { persistableMessages } from "@/lib/persistent-cache";
 import * as realAnswerExport from "@/lib/answer-export";
 
 const hookRuntime = vi.hoisted(() => {
@@ -263,7 +265,7 @@ describe("AnswerActions lazy answer-export loading", () => {
     vi.unstubAllGlobals();
   });
 
-  it("does not load answer-export on render, preloads on menu open, and saves the exact note content as before", async () => {
+  it("saves directly from the action row without opening the menu or preloading on render", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-10T09:00:00.000Z"));
     const { dispatched } = installBrowserStubs();
@@ -282,11 +284,11 @@ describe("AnswerActions lazy answer-export loading", () => {
     const mounted = hookRuntime.mount(() => AnswerActions(props));
     expect(loader).not.toHaveBeenCalled();
 
-    openOptionsMenu(mounted);
-    await flushMicrotasks();
-    expect(loader).toHaveBeenCalledTimes(1);
-
-    const saveButton = findElement(mounted.tree, (el) => el.type === "button" && textOf(el).includes("Save to page"))!;
+    const row = findElement(mounted.tree, (el) => el.props?.className === "answer-main-actions");
+    expect(findAll(row, (el) => el.type === "button").map(el => el.props?.["aria-label"])).toEqual([
+      "Copy answer", "Save to page", "More answer options",
+    ]);
+    const saveButton = findElement(mounted.tree, (el) => el.type === "button" && el.props?.["aria-label"] === "Save to page")!;
     (saveButton.props?.onClick as () => void)();
     await flushMicrotasks();
 
@@ -301,12 +303,132 @@ describe("AnswerActions lazy answer-export loading", () => {
       conversationUrl: realAnswerExport.answerConversationUrl("https://app.notefable.com", props.sessionId, props.messageId),
       savedAt: new Date("2026-12-10T09:00:00.000Z"),
     });
+    expect(posted).toMatchObject({ answerSource: { sessionId: props.sessionId, messageId: props.messageId } });
     expect(posted.title).toBe(expected.title);
     expect(posted.blocks.map((b) => ({ ...(b as Record<string, unknown>), id: "x" }))).toEqual(
       expected.blocks.map((b) => ({ ...b, id: "x" })),
     );
-    expect(dispatched.some((event) => event.type === "notefable:page-created")).toBe(true);
-    expect(findElement(mounted.tree, (el) => el.type === "a" && textOf(el).includes("Open saved page"))).not.toBeNull();
+    expect(dispatched.map(event => event.type)).toEqual(["notefable:page-created"]);
+    expect(findAll(mounted.tree, (el) => el.props?.["aria-label"] === "Save to page")).toHaveLength(0);
+    expect(findElement(mounted.tree, (el) => el.type === "a" && el.props?.["aria-label"] === "Open saved page")).not.toBeNull();
+  });
+
+  it("restores saved links from cached history, preserves modified clicks and releases stale links on trash", async () => {
+    const { dispatched } = installBrowserStubs();
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const [message] = persistableMessages([{ id: "c123456789012345678901", content: "Plan", savedPageId: "note-one" }])!;
+    const mounted = hookRuntime.mount(() => AnswerActions({
+      ...message, sessionId: "s1", messageId: message.id, conversationTitle: "Plans",
+    }));
+    const link = () => findElement(mounted.tree, (el) => el.type === "a" && el.props?.["aria-label"] === "Open saved page");
+    expect(link()?.props?.href).toBe("/?view=pages&page=note-one");
+    const click = link()?.props?.onClick as (event: object) => void;
+    const preventDefault = vi.fn();
+    click({ button: 0, metaKey: true, preventDefault });
+    click({ button: 1, preventDefault });
+    expect(preventDefault).not.toHaveBeenCalled();
+    expect(dispatched).toHaveLength(0);
+    click({ button: 0, preventDefault });
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(dispatched).toHaveLength(1);
+    expect(dispatched[0]).toMatchObject({ type: "notefable:open-note", detail: { id: "note-one" } });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    markAnswerPagesUnavailable(["other"]);
+    await flushMicrotasks();
+    expect(link()).not.toBeNull();
+    markAnswerPagesUnavailable(["note-one"]);
+    await flushMicrotasks();
+    expect(link()).toBeNull();
+    expect(findElement(mounted.tree, (el) => el.props?.["aria-label"] === "Save to page")).not.toBeNull();
+    restoreAnswerPage("note-one");
+    await flushMicrotasks();
+    expect(link()).not.toBeNull();
+  });
+
+  it("blocks double saves across reconciliation, omits temporary IDs and allows re-saving after trash", async () => {
+    installBrowserStubs();
+    setAnswerExportLoaderForTests(async () => realAnswerExport);
+    let finish!: (response: Response) => void;
+    const fetchMock = vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(Response.json({ page: { id: "p2" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const renderKey = "8c9a4bb2-f725-472e-b9ab-559806771910";
+    let messageId = renderKey;
+    function render() {
+      return AnswerActions({ sessionId: "s1", content: "Plan", messageId, renderKey, conversationTitle: "C" });
+    }
+    let mounted = hookRuntime.mount(render);
+    const save = () => findElement(mounted.tree, (el) => el.props?.["aria-label"] === "Save to page");
+    const click = save()?.props?.onClick as () => void;
+    click();
+    click();
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).not.toHaveProperty("answerSource");
+    messageId = "c123456789012345678908";
+    mounted.rerender();
+    const busy = findElement(mounted.tree, (el) => el.props?.["aria-label"] === "Saving…");
+    expect(busy?.props?.["aria-disabled"]).toBe(true);
+    expect(busy?.props?.["aria-busy"]).toBe(true);
+    hookRuntime.reset();
+    mounted = hookRuntime.mount(render);
+    expect(save()).toBeNull();
+    finish(Response.json({ page: { id: "p1" } }));
+    await flushMicrotasks();
+    expect(findElement(mounted.tree, (el) => el.type === "a")?.props?.href).toBe("/?view=pages&page=p1");
+    markAnswerPagesUnavailable(["p1"]);
+    await flushMicrotasks();
+    (save()?.props?.onClick as () => void)();
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(findElement(mounted.tree, (el) => el.type === "a")?.props?.href).toBe("/?view=pages&page=p2");
+    openOptionsMenu(mounted);
+    await flushMicrotasks();
+    const items = findAll(mounted.tree, (el) => el.props?.role === "menuitem").map(textOf);
+    expect(items).toEqual(["Download conversation", "Report answer"]);
+  });
+
+  it("ignores a late save response after changing identity", async () => {
+    const { dispatched } = installBrowserStubs();
+    setAnswerExportLoaderForTests(async () => realAnswerExport);
+    let finish!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(resolve => { finish = resolve; })));
+    const mounted = hookRuntime.mount(() => AnswerActions({
+      sessionId: "s1", content: "Plan", messageId: "c123456789012345678909", conversationTitle: "C",
+    }));
+    const save = findElement(mounted.tree, (el) => el.props?.["aria-label"] === "Save to page");
+    (save?.props?.onClick as () => void)();
+    await flushMicrotasks();
+    resetAnswerSaveStateForTests();
+    finish(Response.json({ page: { id: "old-identity" } }));
+    await flushMicrotasks();
+    expect(dispatched).toHaveLength(0);
+    expect(findElement(mounted.tree, (el) => el.type === "a")).toBeNull();
+  });
+
+  it("keeps a rejected save retryable on the row and sends exactly one request per attempt", async () => {
+    installBrowserStubs();
+    setAnswerExportLoaderForTests(async () => realAnswerExport);
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({}, { status: 413 }))
+      .mockResolvedValueOnce(Response.json({ page: { id: "retry-page" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const mounted = hookRuntime.mount(() => AnswerActions({
+      sessionId: "s1", content: "Plan", messageId: "c123456789012345678909", conversationTitle: "C",
+    }));
+    const click = async (label: string) => {
+      const button = findElement(mounted.tree, el => el.props?.["aria-label"] === label);
+      expect(button?.props?.role).toBeUndefined();
+      (button?.props?.onClick as () => void)();
+      await flushMicrotasks();
+    };
+    await click("Save to page");
+    expect(textOf(findElement(mounted.tree, el => el.props?.role === "alert"))).toBe("This answer is too large to save as a note.");
+    await click("Retry saving to page");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(findElement(mounted.tree, el => el.props?.role === "alert")).toBeNull();
+    expect(findElement(mounted.tree, el => el.type === "a")?.props?.href).toBe("/?view=pages&page=retry-page");
   });
 
   it("downloads the exact conversation Markdown file as before and loads answer-export in parallel with the history fetch", async () => {
@@ -381,7 +503,7 @@ describe("AnswerActions lazy answer-export loading", () => {
     expect(findElement(mounted.tree, (el) => el.props?.role === "alert")).toBeNull();
     expect(loader).toHaveBeenCalledTimes(1);
 
-    const saveButton = findElement(mounted.tree, (el) => el.type === "button" && textOf(el).includes("Save to page"))!;
+    const saveButton = findElement(mounted.tree, (el) => el.type === "button" && el.props?.["aria-label"] === "Save to page")!;
     (saveButton.props?.onClick as () => void)();
     await flushMicrotasks();
 
@@ -391,14 +513,14 @@ describe("AnswerActions lazy answer-export loading", () => {
     expect(textOf(alert)).toBe("Could not save to page. Try again.");
 
     // 再試行すると読み込みがやり直され、そのまま保存が成功する。
-    const retryButton = findElement(mounted.tree, (el) => el.type === "button" && textOf(el).includes("Retry saving to page"))!;
+    const retryButton = findElement(mounted.tree, (el) => el.type === "button" && el.props?.["aria-label"] === "Retry saving to page")!;
     (retryButton.props?.onClick as () => void)();
     await flushMicrotasks();
 
     expect(loader).toHaveBeenCalledTimes(3);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(findElement(mounted.tree, (el) => el.props?.role === "alert")).toBeNull();
-    expect(findElement(mounted.tree, (el) => el.type === "a" && textOf(el).includes("Open saved page"))).not.toBeNull();
+    expect(findElement(mounted.tree, (el) => el.type === "a" && el.props?.["aria-label"] === "Open saved page")).not.toBeNull();
   });
 
   it("keeps the save error when answer-export fails for another reason than a download", async () => {
@@ -415,7 +537,7 @@ describe("AnswerActions lazy answer-export loading", () => {
     }));
     openOptionsMenu(mounted);
     await flushMicrotasks();
-    const saveButton = findElement(mounted.tree, (el) => el.type === "button" && textOf(el).includes("Save to page"))!;
+    const saveButton = findElement(mounted.tree, (el) => el.type === "button" && el.props?.["aria-label"] === "Save to page")!;
     (saveButton.props?.onClick as () => void)();
     await flushMicrotasks();
     expect(fetchMock).not.toHaveBeenCalled();
@@ -480,19 +602,19 @@ describe("AnswerActions lazy answer-export loading", () => {
     }));
     openOptionsMenu(mounted);
     await flushMicrotasks();
-    const saveButton = findElement(mounted.tree, (el) => el.type === "button" && textOf(el).includes("Save to page"))!;
+    const saveButton = findElement(mounted.tree, (el) => el.type === "button" && el.props?.["aria-label"] === "Save to page")!;
     (saveButton.props?.onClick as () => void)();
     await flushMicrotasks();
 
     expect(fetchMock).not.toHaveBeenCalled();
     // 実行時は失敗したチャンクを覚えたままにするので、やり直しではなく再読み込みを勧める（英語のエラー文は出さない）。
     expect(textOf(findElement(mounted.tree, (el) => el.props?.role === "alert"))).toBe("Check your connection, then reload the page.");
-    expect(findElement(mounted.tree, (el) => el.type === "button" && textOf(el).includes("Retry saving to page"))).toBeNull();
-    expect(findElement(mounted.tree, (el) => el.type === "button" && textOf(el).includes("Save to page"))).toBeNull();
+    expect(findElement(mounted.tree, (el) => el.type === "button" && el.props?.["aria-label"] === "Retry saving to page")).toBeNull();
+    expect(findElement(mounted.tree, (el) => el.type === "button" && el.props?.["aria-label"] === "Save to page")).toBeNull();
     // 再読み込みを勧めたので、入力欄の本文は再読み込みの間だけ預ける。
     expect(isKeepingDraftsForReload()).toBe(true);
     const reloadButton = findElement(mounted.tree, (el) => el.type === "button" && textOf(el) === "Reload page")!;
-    expect(reloadButton.props?.role).toBe("menuitem");
+    expect(reloadButton.props?.role).toBeUndefined();
     (reloadButton.props?.onClick as () => void)();
     expect(reload).toHaveBeenCalledTimes(1);
     // 会話のダウンロードは失敗していないので、そのまま出ている（「ページを再読み込み」は 1 つだけ）。
@@ -524,7 +646,7 @@ describe("AnswerActions lazy answer-export loading", () => {
     expect(textOf(findElement(mounted.tree, (el) => el.props?.role === "alert"))).toBe("Check your connection, then reload the page.");
     expect(findElement(mounted.tree, (el) => el.type === "button" && textOf(el).includes("Download conversation"))).toBeNull();
     // 保存はまだ失敗していないので、そのまま出ている。
-    expect(findElement(mounted.tree, (el) => el.type === "button" && textOf(el).includes("Save to page"))).not.toBeNull();
+    expect(findElement(mounted.tree, (el) => el.type === "button" && el.props?.["aria-label"] === "Save to page")).not.toBeNull();
     const reloadButton = findElement(mounted.tree, (el) => el.type === "button" && textOf(el) === "Reload page")!;
     (reloadButton.props?.onClick as () => void)();
     expect(reload).toHaveBeenCalledTimes(1);

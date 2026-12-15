@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { answerSave, clearAnswerSaves } from "@/lib/answer-save-state";
 import type { NotePage, NotePageSummary } from "@/types/notes";
 
 // Lightweight synchronous React hook harness so we can exercise the real useNotePages hook in Node.
@@ -1023,6 +1024,23 @@ describe("useNotePages instant switching & prefetch", () => {
     await flushMicrotasks();
     expect(hook.current.active?.readCurrent().version).toBe(2);
     expect(calls).toEqual(["/api/pages/a"]);
+  });
+
+  it("keeps saved answer links on network errors, clears missing pages and re-enables restored links", async () => {
+    createFakeBrowser();
+    clearAnswerSaves();
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(jsonResponse({ error: "Unavailable" }, url === "/api/pages/gone" ? 404 : 503))));
+    const hook = hookRuntime.mount(() => useNotePages(false));
+    await flushMicrotasks();
+    await hook.current.select("offline", "none");
+    expect(answerSave("s1", "offline")).toBe("offline");
+    await hook.current.select("gone", "none");
+    expect(answerSave("s1", "gone")).toBeUndefined();
+    window.dispatchEvent(new CustomEvent("notefable:page-created", { detail: makePage("gone", "Restored", 2) }));
+    expect(answerSave("s1", "gone")).toBe("gone");
+    window.dispatchEvent(new CustomEvent(PAGES_TRASHED_EVENT, { detail: { ids: ["gone"] } }));
+    expect(answerSave("s1", "gone")).toBeUndefined();
+    clearAnswerSaves();
   });
 
   it("notifies onMissing when a clean cached note revalidates as 404 and retries failed cached drafts on reopen", async () => {
