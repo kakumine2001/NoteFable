@@ -97,8 +97,8 @@ export const AI_LAYOUTS = ["row", "column", "grid", "cluster"] as const;
 
 // 文字の大きさ・線の種類は名前の表にあるものだけ（スキーマを強制しない呼び出しでも、表に無い値を書き込んだり、大きさを決められずに
 // 図形の大きさが壊れたりしないよう、何かを変える前に断る）。
-function checkChoice(i: number, opName: string, field: string, value: unknown, allowed: readonly string[]) {
-  if (value === null || value === undefined || allowed.includes(value as string)) return;
+function checkChoice<T extends string>(i: number, opName: string, field: string, value: unknown, allowed: readonly T[]): T | null | undefined {
+  if (value === null || value === undefined || allowed.includes(value as T)) return value as T | null | undefined;
   throw new WhiteboardEditError(`Operation #${i + 1} (${opName}): invalid ${field} ${quoteValue(value)}. Use one of ${allowed.join(", ")}, or null.`);
 }
 
@@ -110,11 +110,11 @@ function resolveColors(type: string, color: string | null | undefined): { stroke
   }
   const named = Object.hasOwn(NAMED_COLORS, key) ? NAMED_COLORS[key] : null;
   if (named) {
-    if (type === "text" || type === "arrow" || type === "line") return { strokeColor: named.stroke, backgroundColor: "transparent" };
+    if (type === "text" || type === "arrow" || type === "line" || type === "freedraw") return { strokeColor: named.stroke, backgroundColor: "transparent" };
     return { strokeColor: named.stroke, backgroundColor: named.fill };
   }
   if (HEX_COLOR.test(key)) {
-    if (type === "text" || type === "arrow" || type === "line") return { strokeColor: key, backgroundColor: "transparent" };
+    if (type === "text" || type === "arrow" || type === "line" || type === "freedraw") return { strokeColor: key, backgroundColor: "transparent" };
     return { strokeColor: "#1e1e1e", backgroundColor: key };
   }
   throw new WhiteboardEditError(`Unsupported color ${quoteValue(color)}. Use a color name (default, yellow, blue, green, orange, red, purple, teal, pink, gray) or a hex color like #d0ebff.`);
@@ -1014,7 +1014,7 @@ export type WhiteboardEditOp = {
   strokeColor?: string | null;
   backgroundColor?: string | null;
   fillStyle?: "solid" | "hachure" | "cross-hatch" | null;
-  strokeWidth?: number | "thin" | "medium" | "bold" | null;
+  strokeWidth?: number | "thin" | "medium" | "bold" | "extraBold" | null;
   roughness?: 0 | 1 | 2 | null;
   roundness?: "sharp" | "round" | null;
   opacity?: number | null;
@@ -1034,7 +1034,7 @@ export type WhiteboardEditOp = {
   text?: string | null;
   color?: string | null;
   strokeStyle?: AiStrokeStyle | null;
-  fontSize?: AiFontSize | null;
+  fontSize?: AiFontSize | number | null;
   fromId?: string | null;
   toId?: string | null;
   frameId?: string | null;
@@ -1748,12 +1748,23 @@ function applyWhiteboardEditsAt(
           if (!found || found.type !== "frame") throw notFound(i, op.op, "frame", op.frameId);
           frame = found;
         }
+        if (op.elementType === "arrow" && op.locked === true) {
+          for (const ref of [op.fromId, op.toId]) {
+            if (typeof ref === "string" && ref.trim()) {
+              const target = resolveContainer(ref.trim());
+              if (target?.locked === true) {
+                throw new WhiteboardEditError(`Operation #${i + 1} (draw): cannot bind a locked arrow to locked element ${quoteId(target.id)}. Unlock one of them first.`);
+              }
+            }
+          }
+        }
         primaryId = newId();
         parts = drawElement({ ...op, type: op.elementType, fromRef: op.fromId, toRef: op.toId }, {
           id: primaryId, frameId: frame?.id ?? null, groups, resolve: resolveContainer,
         });
         const type = op.elementType!;
-        const text = typeof op.text === "string" ? sanitizeText(op.text) : "";
+        const supportsText = type !== "line" && type !== "freedraw" && type !== "highlighter";
+        const text = supportsText && typeof op.text === "string" ? sanitizeText(op.text) : "";
         changes.push({
           op: "add", block: 0, target: { type: "elements", count: 1, name: shortLabel(text, type) },
           after: `${type}: ${text || "(empty)"}`,
@@ -1801,10 +1812,10 @@ function applyWhiteboardEditsAt(
       if (!op.elementType || !(AI_SHAPE_TYPES as readonly string[]).includes(op.elementType)) {
         throw new WhiteboardEditError(`Operation #${i + 1} (add_element): elementType must be one of ${AI_SHAPE_TYPES.join(", ")}.`);
       }
-      checkChoice(i, "add_element", "fontSize", op.fontSize, AI_FONT_SIZES);
+      const fontPreset = checkChoice(i, "add_element", "fontSize", op.fontSize, AI_FONT_SIZES);
       checkChoice(i, "add_element", "strokeStyle", op.strokeStyle, AI_STROKE_STYLES);
       const text = typeof op.text === "string" ? sanitizeText(op.text) : "";
-      const fSize = fontSizePx(op.fontSize, op.elementType === "stickynote" ? 18 : 20);
+      const fSize = fontSizePx(fontPreset, op.elementType === "stickynote" ? 18 : 20);
       const box = measureBox(op.elementType as AiShapeType, text, fSize);
       const id = newId();
 
@@ -2001,7 +2012,7 @@ function applyWhiteboardEditsAt(
       if (typeof op.elementId !== "string" || !op.elementId.trim()) {
         throw new WhiteboardEditError(`Operation #${i + 1} (update_element): elementId is required.`);
       }
-      checkChoice(i, "update_element", "fontSize", op.fontSize, AI_FONT_SIZES);
+      const fontPreset = checkChoice(i, "update_element", "fontSize", op.fontSize, AI_FONT_SIZES);
       checkChoice(i, "update_element", "strokeStyle", op.strokeStyle, AI_STROKE_STYLES);
       const rawId = op.elementId.trim();
       const direct = findLive(rawId);
@@ -2070,7 +2081,7 @@ function applyWhiteboardEditsAt(
         } else if (target.type === "text") {
           if (prevText !== nextText) {
             session.noteBefore(target);
-            fitFreeText(target, nextText || " ", fontSizePx(op.fontSize, num(target.fontSize, 20)));
+            fitFreeText(target, nextText || " ", fontSizePx(fontPreset, num(target.fontSize, 20)));
             target.originalText = nextText;
             beforeSummary.push(prevText || "(empty)");
             afterSummary.push(nextText || "(empty)");
@@ -2082,7 +2093,7 @@ function applyWhiteboardEditsAt(
             throw new WhiteboardEditError(`Operation #${i + 1} (update_element): element type "${target.type}" cannot hold a bound text label.`);
           }
           const bound = elements.find((item) => item.isDeleted !== true && item.type === "text" && item.containerId === target.id);
-          const explicitPx = op.fontSize ? FONT_SIZE_PX[op.fontSize] : null;
+          const explicitPx = fontPreset ? FONT_SIZE_PX[fontPreset] : null;
           if (bound) {
             if (prevText !== nextText) {
               relabel(bound, nextText, explicitPx);
@@ -2109,6 +2120,8 @@ function applyWhiteboardEditsAt(
             createdText.containerId = target.id;
             if (typeof target.frameId === "string") createdText.frameId = target.frameId;
             if (Array.isArray(target.groupIds) && target.groupIds.length) createdText.groupIds = [...(target.groupIds as string[])];
+            if (typeof target.opacity === "number") createdText.opacity = target.opacity;
+            if (target.type !== "arrow" && typeof target.angle === "number") createdText.angle = target.angle;
             relabel(createdText, nextText, explicitPx ?? (target.type === "stickynote" ? fSize : null));
             addBoundRef(target, { id: textId, type: "text" });
             addElements([createdText]);
@@ -2124,7 +2137,7 @@ function applyWhiteboardEditsAt(
           const colors = resolveColors(target.type, op.color);
           const prevColor = `${target.strokeColor ?? ""}/${target.backgroundColor ?? ""}`;
           target.strokeColor = colors.strokeColor;
-          if (target.type !== "text" && target.type !== "arrow" && target.type !== "line") {
+          if (target.type !== "text" && target.type !== "arrow" && target.type !== "line" && target.type !== "freedraw") {
             target.backgroundColor = colors.backgroundColor;
             if (!target.fillStyle) target.fillStyle = "solid";
           }
@@ -2144,8 +2157,8 @@ function applyWhiteboardEditsAt(
         }
       }
 
-      if (op.fontSize !== null && op.fontSize !== undefined) {
-        const px = FONT_SIZE_PX[op.fontSize];
+      if (fontPreset !== null && fontPreset !== undefined) {
+        const px = FONT_SIZE_PX[fontPreset];
         const textTarget = textElementOf();
         if (textTarget && ceilingOf(textTarget) !== px) {
           const currentText = typeof textTarget.originalText === "string" ? textTarget.originalText : typeof textTarget.text === "string" ? textTarget.text : "";
@@ -2159,7 +2172,7 @@ function applyWhiteboardEditsAt(
         }
         // 前からあった文字の大きさが変わるときだけ書く（今ここで作ったラベルには前の大きさが無い）。
         if (textBefore && sizeBefore !== px) {
-          afterSummary.push(`size: ${op.fontSize}`);
+          afterSummary.push(`size: ${fontPreset}`);
           changed = true;
         }
       }

@@ -4,6 +4,7 @@ import { createReactInlineContentSpec } from "@blocknote/react";
 import { createContext, useContext, useRef } from "react";
 import { useI18n } from "@/components/i18n-provider";
 import { NoteIcon } from "@/components/note-icon";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { isNoteDate } from "@/lib/note-mention";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import type { PageKind } from "@/lib/page-kinds";
@@ -59,13 +60,14 @@ export const createMentionSpec = createReactInlineContentSpec(
       const page = pages?.find((entry) => entry.id === pageId);
       // 一覧にない（ゴミ箱・削除済み・他の人のページ）ときは、作った時のタイトルを薄く出す。
       const missing = pages !== null && !page;
-      const label = (page ? liveTitle ?? page.title : "") || title || t("Untitled");
+      const currentTitle = page ? liveTitle ?? page.title : title;
+      const label = displayPageTitle(currentTitle, t, page?.kind);
       return <a className={`note-mention note-mention-page${missing ? " is-missing" : ""}`} contentEditable={false} href={`/app?view=pages&page=${encodeURIComponent(pageId)}`}
         title={missing ? t("This page is not available") : label}
         onMouseDown={(event) => event.preventDefault()}
         onClick={(event) => { event.preventDefault(); if (!missing) openPage(pageId); }}>
         <span className="note-mention-icon" aria-hidden><NoteIcon icon={page?.icon} fallback={<PageKindIcon kind={page?.kind} size={14} strokeWidth={1.8} />} /></span>
-        <span className="note-mention-title">{label}</span>
+        <span className={pageTitleClassName("note-mention-title", currentTitle)}>{label}</span>
       </a>;
     },
   },

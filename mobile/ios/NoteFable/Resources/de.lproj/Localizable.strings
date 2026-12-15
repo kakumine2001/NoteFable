@@ -644,7 +644,7 @@
 "sb_remove_title" = "„%1$s“ entfernen";
 "sb_filter_notes" = "Seiten filtern";
 "sb_your_notes" = "Deine Seiten";
-"sb_untitled" = "Unbenannt";
+"sb_untitled" = "Neue Seite";
 "sb_no_notes_match" = "Keine passenden Seiten gefunden.";
 "sb_no_notes_yet" = "Du hast noch keine Seiten.";
 "sb_showing_first_notes" = "Die ersten %1$d Seiten werden angezeigt. Tippe in das Filterfeld, um weitere zu finden.";

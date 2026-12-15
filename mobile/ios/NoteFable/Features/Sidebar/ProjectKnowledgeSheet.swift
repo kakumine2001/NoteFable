@@ -134,9 +134,9 @@ struct ProjectKnowledgeSheet: View {
                                             }
 
                                             VStack(alignment: .leading, spacing: 1) {
-                                                Text(page.title.isEmpty ? untitled : page.title)
+                                                Text(displayPageTitle(page.title, kind: page.kind))
                                                     .font(.nf(14, weight: 500))
-                                                    .foregroundStyle(blocked ? Sm.faint : Sm.ink)
+                                                    .foregroundStyle(blocked ? Sm.faint : (isUntitledPageTitle(page.title) ? Sm.muted : Sm.ink))
                                                     .lineLimit(1)
                                                 Text(ago.isEmpty ? kindLabel : "\(kindLabel) · \(ago)")
                                                     .font(.nf(11.5))

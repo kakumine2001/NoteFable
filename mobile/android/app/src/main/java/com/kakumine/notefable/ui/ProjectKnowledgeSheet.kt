@@ -90,7 +90,6 @@ internal fun ProjectKnowledgeSheet(
     detailVerified: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
-    val untitled = stringResource(R.string.sb_untitled)
 
     var selectedNotes by remember(detail.id, detailVerified, detail.notes) { mutableStateOf(detail.notes) }
     var allPages by remember { mutableStateOf(sidebar.cachedPickerPages()) }
@@ -142,9 +141,7 @@ internal fun ProjectKnowledgeSheet(
     val projectPageIds = remember(detail.pages) { detail.pages.mapTo(HashSet()) { it.id } }
     val selectedIds = selectedNotes.mapTo(HashSet()) { it.id }
     val full = selectedNotes.size >= MAX_PROJECT_NOTES
-    val listedPages = remember(allPages, filter, untitled) {
-        filterProjectNotes(allPages.orEmpty(), filter, untitled)
-    }
+    val listedPages = rememberFilteredProjectNotes(allPages.orEmpty(), filter)
 
     Dialog(
         onDismissRequest = { if (!savingNotes) onClose() },
@@ -342,8 +339,8 @@ internal fun ProjectKnowledgeSheet(
                                 }
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        page.title.ifBlank { untitled },
-                                        color = if (blocked) Sm.Faint else Sm.Ink,
+                                        displayPageTitle(page.title, page.kind),
+                                        color = if (blocked) Sm.Faint else pageTitleColor(page.title, Sm.Ink),
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = 1,

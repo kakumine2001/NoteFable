@@ -726,6 +726,7 @@ export const fr: Record<string, string> = {
   "Add a TeX equation": "Ajouter une équation TeX",
   "New equation": "Nouvelle équation",
   "Edit equation": "Modifier l’équation",
+  "Convert to text": "Convertir en texte",
   "Enter a TeX equation…": "Saisissez une équation TeX…",
   "Share": "Partager",
   "Failed to load share settings.": "Impossible de charger les paramètres de partage.",

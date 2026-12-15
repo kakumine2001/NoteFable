@@ -9,6 +9,7 @@ import { useT } from "@/components/i18n-provider";
 import { NoteIcon } from "@/components/note-icon";
 import type { MentionPage } from "@/components/note-mention";
 import { PageKindIcon } from "@/components/page-kind-icon";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { listWhiteboardFrames } from "@/lib/whiteboard/frames";
 import { ensureWhiteboardPreview, syncWhiteboardPreviewsWithPages, useWhiteboardPreview } from "@/lib/whiteboard/preview-cache";
 
@@ -204,7 +205,8 @@ export const createWhiteboardBlockSpec = createReactBlockSpec(
       }
 
       const summary = ctx?.pages?.find((item) => item.id === pageId);
-      const displayTitle = (entry.status === "ready" ? entry.title : summary?.title ?? "").trim() || t("Untitled");
+      const boardTitle = entry.status === "ready" ? entry.title : summary?.title;
+      const displayTitle = displayPageTitle(boardTitle, t, "whiteboard");
       const displayIcon = entry.status === "ready" ? entry.icon : summary?.icon ?? null;
       const frameLabel = frameId
         ? (matchedFrame ? (matchedFrame.frame.name || t("Frame {number}", { number: matchedFrame.index + 1 })) : null)
@@ -226,7 +228,7 @@ export const createWhiteboardBlockSpec = createReactBlockSpec(
                 <NoteIcon icon={displayIcon} fallback={<PageKindIcon kind="whiteboard" size={15} />} />
               </span>
               <span className="note-whiteboard-embed-title">
-                <span className="truncate">{displayTitle}</span>
+                <span className={pageTitleClassName("truncate", boardTitle)}>{displayTitle}</span>
                 {frameLabel && (
                   <>
                     <span className="note-whiteboard-embed-sep" aria-hidden="true">/</span>

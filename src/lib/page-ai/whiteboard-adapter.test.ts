@@ -7,9 +7,24 @@ import { whiteboardAdapter } from "@/lib/page-ai/whiteboard-adapter";
 const ctx = { userId: "u1", sessionId: "s1", excludeMessageIds: [] };
 const updatedAt = new Date("2026-11-26T00:00:00Z");
 
-// OpenAI / DeepSeek strict: true requires every object schema to set additionalProperties: false and list every property in required.
+// OpenAI / DeepSeek strict: true, Anthropic, and Gemini Interactions require single non-null types (or [T, "null"]),
+// non-nullable objects with additionalProperties: false and full required lists, array-only items, and string-only enums.
 function assertStrictSchema(schema: Record<string, unknown>, path = "$") {
-  if (schema.type === "object" || (Array.isArray(schema.type) && schema.type.includes("object"))) {
+  const types = Array.isArray(schema.type) ? schema.type : typeof schema.type === "string" ? [schema.type] : [];
+  const nonNullTypes = types.filter((t) => t !== "null");
+  expect(nonNullTypes.length, `${path}.type must have exactly one non-null type`).toBe(1);
+  if (Array.isArray(schema.type)) {
+    expect(types.length, `${path}.type array must be [<type>, "null"]`).toBe(2);
+    expect(types, `${path}.type array must include "null"`).toContain("null");
+    expect(nonNullTypes[0], `${path} must not be a nullable object`).not.toBe("object");
+  }
+  if ("items" in schema) {
+    expect(nonNullTypes[0], `${path}.items requires array type`).toBe("array");
+  }
+  if (Array.isArray(schema.enum)) {
+    expect(nonNullTypes[0], `${path}.enum is only portable on string schemas`).toBe("string");
+  }
+  if (nonNullTypes[0] === "object") {
     expect(schema.additionalProperties, `${path}.additionalProperties`).toBe(false);
     const props = Object.keys((schema.properties ?? {}) as Record<string, unknown>).sort();
     const req = [...((schema.required ?? []) as string[])].sort();
@@ -101,23 +116,32 @@ describe("whiteboardAdapter", () => {
     const built = await create.propose(ctx, {
       title: "Person", icon: null, parentId: null, mermaid: null, frames: null, frameLayout: null, items: null, connections: null,
       canvas: { grid: true, backgroundColor: null },
-      elements: [{ ...el, type: "ellipse", x: 100, y: 0, width: 50, height: 50, group: "head" }],
+      elements: [
+        { ...el, type: "ellipse", ref: "head", x: 100, y: 0, width: 50, height: 50, group: ["head"] },
+        { ...el, type: "arrow", fromRef: "head", toPoint: [220, 25], endArrowhead: null },
+      ],
     });
+    const builtArrow = (built.proposed.data as { elements: { type: string; endArrowhead?: unknown }[] }).elements.find((e) => e.type === "arrow");
+    expect(builtArrow?.endArrowhead).toBe("arrow");
     const page: AdapterPage = { id: "person", kind: "whiteboard", title: "Person", icon: null, version: 1, updatedAt, blocks: [], data: built.proposed.data };
     const args = { noteId: page.id, version: page.version, title: null };
     const ops = [
       { ...op, op: "draw", elementType: "line", points: [[125, 50], [125, 100]], ref: "body" },
-      { ...op, op: "update_element", elementId: "body", strokeWidth: "bold", roughness: 1, opacity: 75 },
+      { ...op, op: "draw", elementType: "text", x: 10, y: 10, text: "Label", fontSize: "24" },
+      { ...op, op: "update_element", elementId: "body", strokeWidth: 4, roughness: 1, opacity: 75 },
       { ...op, op: "set_canvas", grid: false, color: "#eee" },
       { ...op, op: "add_mindmap", text: "Sport\n  Running", nearId: "body" },
       { ...op, op: "add_diagram", text: "flowchart LR\n A --> B" },
     ];
     const edited = await edit.propose(ctx, page, { ...args, operations: ops });
-    expect(edited.changes).toHaveLength(5);
+    expect(edited.changes).toHaveLength(6);
+    const drawnText = (edited.proposed.data as { elements: { type: string; originalText?: string; fontSize?: number }[] }).elements
+      .find((e) => e.type === "text" && e.originalText === "Label");
+    expect(drawnText?.fontSize).toBe(24);
     expect(edited.proposed.data).toMatchObject({ appState: { viewBackgroundColor: "#eee", gridModeEnabled: false } });
     expect(edited.summary).toMatchObject({ created: { body: expect.any(String) } });
     await expect(edit.propose(ctx, page, { ...args, operations: [...ops, { ...op, op: "add_diagram", text: "unknown" }] }))
-      .rejects.toMatchObject({ meta: { code: "diagram_source", opIndex: 5 } });
+      .rejects.toMatchObject({ meta: { code: "diagram_source", opIndex: 6 } });
   });
 
   it("proposes edits, tracks focusIds, supports renaming, and flags no-ops as unchanged", async () => {

@@ -442,9 +442,9 @@ private struct NotesDrawerRow: View {
     private func dragPreview(tint: Color) -> some View {
         HStack(spacing: 6) {
             NFIconTile(emoji: page.icon, fallback: pageKindIcon(page.kind), box: 24, glyph: 15, color: tint, strokeWidth: 1.8)
-            Text(page.title)
+            Text(displayPageTitle(page.title, kind: page.kind))
                 .font(.nf(15, weight: 560))
-                .foregroundStyle(Sm.ink)
+                .foregroundStyle(isUntitledPageTitle(page.title) ? Sm.muted : Sm.ink)
                 .lineLimit(1)
         }
         .padding(.horizontal, 14)
@@ -462,7 +462,7 @@ private struct NotesDrawerRow: View {
                 .frame(width: 20, height: 30)
         }
         .buttonStyle(.pressable(cornerRadius: 5))
-        .accessibilityLabel(expanded ? L("pg_collapse_title", page.title) : L("pg_expand_title", page.title))
+        .accessibilityLabel(L(expanded ? "pg_collapse_title" : "pg_expand_title", displayPageTitle(page.title, kind: page.kind)))
     }
 
     /// 表情选择器挂在图标的位置（iPad 的弹出框箭头指着图标；iPhone 是底部的面板）。
@@ -515,10 +515,10 @@ private struct NotesDrawerRow: View {
             HStack(spacing: 0) {
                 NFIconTile(emoji: page.icon, fallback: pageKindIcon(page.kind), box: 28, glyph: 15, color: tint, strokeWidth: 1.8)
                     .accessibilityHidden(true)
-                Text(page.title)
+                Text(displayPageTitle(page.title, kind: page.kind))
                     .font(.nf(15, weight: active ? 560 : 420))
                     .nfLineHeight(21, fontSize: 15)
-                    .foregroundStyle(active ? Sm.ink : Sm.text)
+                    .foregroundStyle(isUntitledPageTitle(page.title) ? Sm.muted : (active ? Sm.ink : Sm.text))
                     .lineLimit(1)
                     .padding(.leading, 5)
                     .padding(.vertical, 8)
@@ -657,10 +657,10 @@ private struct NotesDrawerFavoriteRow: View {
             HStack(spacing: 4) {
                 NFIconTile(emoji: page.icon, fallback: pageKindIcon(page.kind), box: 26, glyph: 15, color: iconTint, strokeWidth: 1.8)
                     .accessibilityHidden(true)
-                Text(page.title)
+                Text(displayPageTitle(page.title, kind: page.kind))
                     .font(.nf(15, weight: active ? 560 : 420))
                     .nfLineHeight(21, fontSize: 15)
-                    .foregroundStyle(active ? Sm.ink : Sm.text)
+                    .foregroundStyle(isUntitledPageTitle(page.title) ? Sm.muted : (active ? Sm.ink : Sm.text))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

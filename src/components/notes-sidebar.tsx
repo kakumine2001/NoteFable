@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } f
 import { AnswerMenu } from "@/components/answer-actions";
 import { AppIcon, NoteFableLogo } from "@/components/app-icon";
 import { FloatingEmojiPopover, floatingPositionFor, usePickerBackToClose, type FloatingPosition } from "@/components/emoji-picker";
+import { displayPageTitle, editablePageTitle, pageTitleClassName, untitledPageLabelKey } from "@/lib/page-title";
 import { useRowIconPress } from "@/lib/row-icon-press";
 import { ReorderRowButton } from "@/components/reorder-row-button";
 import { pageProjectId, type ReorderRequest } from "@/lib/list-order";
@@ -255,6 +256,7 @@ export function NotesSidebar({
     </div>;
   };
   const row = (page: NotePageSummary, open = false) => {
+    const title = displayPageTitle(page.title, t, page.kind);
     // 「…」メニューと「+」メニューのどちらかが開いている間は、行の操作ボタンを出したままにする。aria は「…」自身の開閉だけを示す。
     const rowMenuOpen = rowMenu?.page.id === page.id;
     const menuOpen = rowMenuOpen || addMenuTarget === `page:${page.id}`;
@@ -264,10 +266,10 @@ export function NotesSidebar({
     <div key={page.id} className={`notion-session-row vt-row group${activeId === page.id ? " is-active" : ""}${menuOpen ? " is-menu-open" : ""}${isRenaming ? " is-renaming" : ""}`} style={rowName(`nrow-${page.id}`)} data-order-id={page.id} data-order-scope="note"
       data-page-kind={sectionKindOf(page, kinds)} data-drop-kind={sectionOf.get(page.id)?.kind}>
       <button type="button" className="notes-row-toggle" aria-expanded={open} onClick={() => toggleExpanded(page.id, !open)}
-        aria-label={open ? t("Collapse {title}", { title: page.title }) : t("Expand {title}", { title: page.title })}>
+        aria-label={open ? t("Collapse {title}", { title }) : t("Expand {title}", { title })}>
         <ChevronRight size={12.5} strokeWidth={1.9} className={`sidebar-chevron rtl-mirror${open ? " is-open" : ""}`} />
       </button>
-      <button type="button" disabled={busy} aria-disabled={page.locked === true || undefined} className="chat-row-icon-button" aria-label={t("Change icon of {title}", { title: page.title })} title={t("Change icon")}
+      <button type="button" disabled={busy} aria-disabled={page.locked === true || undefined} className="chat-row-icon-button" aria-label={t("Change icon of {title}", { title })} title={t("Change icon")}
         aria-haspopup="dialog" aria-expanded={picker?.id === page.id}
         onPointerDown={iconPress.onPointerDown}
         onPointerCancel={iconPress.onPointerCancel}
@@ -284,7 +286,8 @@ export function NotesSidebar({
       {isRenaming ? (
         <SidebarInlineRename
           key={`tree:${page.id}`}
-          initialValue={page.title}
+          initialValue={editablePageTitle(page.title)}
+          placeholder={t(untitledPageLabelKey(page.kind))}
           label={t("Page title")}
           maxLength={MAX_NOTE_TITLE}
           error={groupError}
@@ -292,7 +295,7 @@ export function NotesSidebar({
           onClose={() => setInlineRename(null)}
         />
       ) : (
-        <ReorderRowButton id={page.id} title={page.title} scope="note" ids={siblingIds(page)} disabled={busy} onMove={onReorder} onOpen={() => onSelect(page.id)}
+        <ReorderRowButton id={page.id} title={title} scope="note" ids={siblingIds(page)} disabled={busy} onMove={onReorder} onOpen={() => onSelect(page.id)}
           onDoubleClick={!busy && page.locked !== true ? () => startInlineRename({ scope: "tree", id: page.id }) : undefined}
           onPrefetch={onPrefetch ? (immediate) => onPrefetch(page.id, immediate) : undefined}
           onCancelPrefetch={onCancelPrefetch ? () => onCancelPrefetch(page.id) : undefined}
@@ -302,13 +305,13 @@ export function NotesSidebar({
           else if(ok)setSectionOpen(sectionKindOf(page,kinds),true);
           return ok;
         }}>
-          <span className="truncate text-[14px] leading-5">{page.title}</span>
+          <span className={pageTitleClassName("truncate text-[14px] leading-5", page.title)}>{title}</span>
         </ReorderRowButton>
       )}
       {!isRenaming && (
         <span className="sidebar-row-actions">
           <button type="button" disabled={busy} className="notion-row-action"
-            aria-label={t("Actions for {title}", { title: page.title })} title={t("Page options")}
+            aria-label={t("Actions for {title}", { title })} title={t("Page options")}
             aria-haspopup="menu" aria-expanded={rowMenuOpen} aria-controls={rowMenuOpen ? rowMenuId : undefined}
             onClick={(event) => setRowMenu({ page, anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: false })}
             onKeyDown={(event) => {
@@ -319,7 +322,7 @@ export function NotesSidebar({
             <Ellipsis size={14} />
           </button>
           <NewPageButton kinds={kinds} busy={busy} onCreate={(kind) => create({ kind, parentId: page.id })} onGenerate={generate({ parentId: page.id })} onOpenChange={setAddMenuOpen(`page:${page.id}`)} className="notion-row-action"
-            label={t("Add a page inside {title}", { title: page.title })} title={t("Add a page inside")} menuLabel={t("Add a page inside {title}", { title: page.title })}><Plus size={14} /></NewPageButton>
+            label={t("Add a page inside {title}", { title })} title={t("Add a page inside")} menuLabel={t("Add a page inside {title}", { title })}><Plus size={14} /></NewPageButton>
         </span>
       )}
     </div>
@@ -376,10 +379,11 @@ export function NotesSidebar({
             </button>
           </div>
           {favoritesOpen && favorites.map((favorite) => <LiveTitleRow key={favorite.id} page={favorite} render={(page) => {
+            const title = displayPageTitle(page.title, t, page.kind);
             const isRenaming = inlineRename?.scope === "favorite" && inlineRename.id === page.id && page.locked !== true;
             return (
             <div key={page.id} className={`notion-session-row group${activeId === page.id ? " is-active" : ""}${isRenaming ? " is-renaming" : ""}`} data-page-kind={page.kind}>
-              <button type="button" disabled={busy} aria-disabled={page.locked === true || undefined} className="chat-row-icon-button" aria-label={t("Change icon of {title}", { title: page.title })} title={t("Change icon")}
+              <button type="button" disabled={busy} aria-disabled={page.locked === true || undefined} className="chat-row-icon-button" aria-label={t("Change icon of {title}", { title })} title={t("Change icon")}
                 aria-haspopup="dialog" aria-expanded={picker?.id === page.id}
                 onPointerDown={iconPress.onPointerDown}
                 onPointerCancel={iconPress.onPointerCancel}
@@ -395,7 +399,8 @@ export function NotesSidebar({
               {isRenaming ? (
                 <SidebarInlineRename
                   key={`fav:${page.id}`}
-                  initialValue={page.title}
+                  initialValue={editablePageTitle(page.title)}
+                  placeholder={t(untitledPageLabelKey(page.kind))}
                   label={t("Page title")}
                   maxLength={MAX_NOTE_TITLE}
                   error={groupError}
@@ -413,16 +418,16 @@ export function NotesSidebar({
                   onPointerLeave={() => onCancelPrefetch?.(page.id)}
                   onPointerDown={(event) => { if (event.pointerType !== "touch" && event.button === 0) onPrefetch?.(page.id, true); }}
                   onFocus={() => onPrefetch?.(page.id, true)}
-                  className="flex min-w-0 flex-1 items-center py-2 ps-1 pe-2 text-start" title={page.title}>
-                  <span className="truncate text-[14px] leading-5">{page.title}</span>
+                  className="flex min-w-0 flex-1 items-center py-2 ps-1 pe-2 text-start" title={title}>
+                  <span className={pageTitleClassName("truncate text-[14px] leading-5", page.title)}>{title}</span>
                 </button>
               )}
               {!isRenaming && (
                 <span className="sidebar-row-actions">
                   {page.locked !== true && (
-                    <button type="button" disabled={busy} onClick={() => startInlineRename({ scope: "favorite", id: page.id })} className="notion-row-action" aria-label={t("Rename {name}", { name: page.title })} title={t("Rename")}><Pencil size={13} /></button>
+                    <button type="button" disabled={busy} onClick={() => startInlineRename({ scope: "favorite", id: page.id })} className="notion-row-action" aria-label={t("Rename {name}", { name: title })} title={t("Rename")}><Pencil size={13} /></button>
                   )}
-                  <button type="button" disabled={busy} onClick={() => void onFavorite(page.id, false)} className="notion-row-action" aria-label={t("Remove {title} from Favorites", { title: page.title })} title={t("Remove from Favorites")}><StarOff size={13.5} /></button>
+                  <button type="button" disabled={busy} onClick={() => void onFavorite(page.id, false)} className="notion-row-action" aria-label={t("Remove {title} from Favorites", { title })} title={t("Remove from Favorites")}><StarOff size={13.5} /></button>
                 </span>
               )}
             </div>
@@ -537,7 +542,7 @@ export function NotesSidebar({
       </div>
       {/* 上部バーの「ゴミ箱へ」と同じ確認の小窓。移せなかったら閉じずに理由を出す。送っている間は Esc・「戻る」でも閉じない。 */}
       {deleting && <LazyConfirmDialog title={t("Move page to Trash?")} confirmLabel={t("Move to Trash")} error={deleteError} onClose={() => setDeleting(null)} onLazyDismiss={() => setDeleting(null)}
-        body={`${t("“{title}” will be moved to Trash. You can restore it for {count} days.", { title: deleting.title, count: TRASH_RETENTION_DAYS })}${children.has(deleting.id) ? ` ${t("Its sub-pages move to Trash with it.")}` : ""}`}
+        body={`${t("“{title}” will be moved to Trash. You can restore it for {count} days.", { title: displayPageTitle(deleting.title, t, deleting.kind), count: TRASH_RETENTION_DAYS })}${children.has(deleting.id) ? ` ${t("Its sub-pages move to Trash with it.")}` : ""}`}
         onConfirm={async () => (await onDelete(deleting.id)) === true} />}
       {trashOpen && <LazyNoteTrashDialog onClose={() => setTrashOpen(false)} onLazyDismiss={() => setTrashOpen(false)} />}
       {moving && <LazyMoveNoteDialog page={pages.find((page) => page.id === moving.id) ?? moving} projects={projects} error={groupError}
@@ -547,7 +552,7 @@ export function NotesSidebar({
         const target = pages.find((page) => page.id === rowMenu.page.id) ?? rowMenu.page;
         const closeMenu = () => setRowMenu(null);
         return (
-          <AnswerMenu id={rowMenuId} label={t("Actions for {title}", { title: target.title })} className="chat-row-menu"
+          <AnswerMenu id={rowMenuId} label={t("Actions for {title}", { title: displayPageTitle(target.title, t, target.kind) })} className="chat-row-menu"
             anchor={rowMenu.anchor} trigger={rowMenu.trigger} focusLast={rowMenu.focusLast} onClose={closeMenu}>
             {target.locked !== true && (
               <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { startInlineRename({ scope: "tree", id: target.id }); }}>

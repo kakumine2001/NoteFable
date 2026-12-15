@@ -92,7 +92,12 @@ export function drawingColor(value: unknown, channel: "stroke" | "fill" = "strok
 
 export function drawingFontSize(value: unknown, fallback: number): number {
   if (value == null) return fallback;
-  return typeof value === "string" ? preset(FONT_SIZE_PX, value, "fontSize") : numberIn(value, "fontSize", 10, 120);
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (/^\d+(?:\.\d+)?$/.test(trimmed)) return numberIn(Number(trimmed), "fontSize", 10, 120);
+    return preset(FONT_SIZE_PX, trimmed, "fontSize");
+  }
+  return numberIn(value, "fontSize", 10, 120);
 }
 
 export function drawingFont(value: unknown): number {
@@ -102,11 +107,12 @@ export function drawingFont(value: unknown): number {
 // Only copy explicitly supported properties. Never spread model input onto an element.
 export function drawingStyle(type: string, input: Fields): Fields {
   const style: Fields = {};
-  if (input.backgroundColor != null) style.backgroundColor = color(input.backgroundColor, "fill");
+  const isText = type === "text";
+  if (!isText && input.backgroundColor != null) style.backgroundColor = color(input.backgroundColor, "fill");
   if (input.strokeColor != null) style.strokeColor = color(input.strokeColor, "stroke");
-  if (input.fillStyle != null) style.fillStyle = choice(input.fillStyle, "fillStyle", ["solid", "hachure", "cross-hatch"]);
-  if (input.strokeStyle != null) style.strokeStyle = choice(input.strokeStyle, "strokeStyle", ["solid", "dashed", "dotted"]);
-  if (input.strokeWidth != null) {
+  if (!isText && input.fillStyle != null) style.fillStyle = choice(input.fillStyle, "fillStyle", ["solid", "hachure", "cross-hatch"]);
+  if (!isText && input.strokeStyle != null) style.strokeStyle = choice(input.strokeStyle, "strokeStyle", ["solid", "dashed", "dotted"]);
+  if (!isText && input.strokeWidth != null) {
     style.strokeWidth = typeof input.strokeWidth === "string"
       ? preset(type === "freedraw" ? FREEDRAW_STROKE_WIDTHS : STROKE_WIDTHS, input.strokeWidth, "strokeWidth")
       : numberIn(input.strokeWidth, "strokeWidth", type === "freedraw" ? 0.5 : 1, 16);
@@ -117,7 +123,7 @@ export function drawingStyle(type: string, input: Fields): Fields {
   }
   if (input.opacity != null) style.opacity = numberIn(input.opacity, "opacity", 0, 100);
   if (input.angle != null) style.angle = (numberIn(input.angle, "angle") % 360) * Math.PI / 180;
-  if (input.roundness != null) {
+  if (!isText && input.roundness != null) {
     style.roundness = choice(input.roundness, "roundness", ["sharp", "round"]) === "round"
       ? { type: type === "rectangle" ? 3 : 2 } : null;
   }
@@ -158,7 +164,7 @@ function point(value: unknown): Point {
   return [numberIn(value[0], "point x"), numberIn(value[1], "point y")];
 }
 
-function pathGeometry(input: Fields, line: boolean, elbowed: boolean) {
+function pathGeometry(input: Fields, line: boolean, elbowed: boolean, forceHorizontal?: boolean) {
   if (!Array.isArray(input.points) || input.points.length < 2 || input.points.length > MAX_POINTS) {
     throw new WhiteboardEditError("Provide 2 to 2,000 points per line, arrow or stroke.");
   }
@@ -172,7 +178,9 @@ function pathGeometry(input: Fields, line: boolean, elbowed: boolean) {
     const dx = px - firstX, dy = py - firstY;
     const prev = offsets.at(-1);
     if (prev && elbowed && prev[0] !== dx && prev[1] !== dy) {
-      const horizontal = Math.abs(dx - prev[0]) >= Math.abs(dy - prev[1]);
+      const horizontal = offsets.length === 1 && points.length === 2 && forceHorizontal !== undefined
+        ? forceHorizontal
+        : Math.abs(dx - prev[0]) >= Math.abs(dy - prev[1]);
       if (offsets.length === 1 && points.length === 2) {
         const mid = (horizontal ? dx : dy) / 2;
         if (horizontal) offsets.push([mid, 0], [mid, dy]);
@@ -213,8 +221,10 @@ function boundPath(input: Fields, resolve: (ref: string) => WhiteboardElement | 
   const box = ([x, y]: Point) => ({ x, y, width: 0, height: 0 });
   const geom = computeArrowGeometry(from ? elementBounds(from) : box(start!), to ? elementBounds(to) : box(end!));
   const { x, y, points: [, [dx, dy]] } = geom;
+  const anchorFixed = from ? geom.startFixedPoint : geom.endFixedPoint;
   return {
     points: [start ?? [x, y], end ?? [x + dx, y + dy]],
+    horizontal: anchorFixed[0] === 0 || anchorFixed[0] === 1,
     bind(arrow: WhiteboardElement) {
       if (from) {
         arrow.startBinding = { elementId: from.id, fixedPoint: geom.startFixedPoint, mode: "orbit" };
@@ -259,6 +269,9 @@ export function drawElement(input: Fields, options: {
   const shape = !path && type !== "text";
   const palette = input.color;
   const style = drawingStyle(type, input);
+  if (type === "text" && input.strokeColor == null && input.textColor != null) {
+    style.strokeColor = color(input.textColor, "stroke");
+  }
   const skeleton: Fields = {
     type, id: options.id, frameId: options.frameId, groupIds: options.groups(input.group, options.frameId),
     locked: input.locked === true, roughness: 0, fillStyle: "solid", strokeStyle: "solid",
@@ -276,7 +289,7 @@ export function drawElement(input: Fields, options: {
   if (path) {
     const arrowType = choice(input.arrowType ?? (type === "arrow" && input.roundness === "round" ? "round" : "sharp"), "arrowType", ["sharp", "round", "elbowed"]);
     const elbowed = type === "arrow" && arrowType === "elbowed";
-    const geometry = pathGeometry(binding ? { points: binding.points } : input, type === "line", elbowed);
+    const geometry = pathGeometry(binding ? { points: binding.points } : input, type === "line", elbowed, binding?.horizontal);
     Object.assign(skeleton, geometry);
     if (type === "freedraw") {
       const pressures = input.pressures;
@@ -289,7 +302,7 @@ export function drawElement(input: Fields, options: {
       skeleton.elbowed = elbowed;
       skeleton.roundness = arrowType === "round" ? { type: 2 } : null;
       skeleton.startArrowhead ??= null;
-      if (!("endArrowhead" in style)) skeleton.endArrowhead = input.endArrowhead === null ? null : "arrow";
+      if (!("endArrowhead" in style)) skeleton.endArrowhead = "arrow";
     }
   } else {
     skeleton.x = numberIn(input.x, "x");

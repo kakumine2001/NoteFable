@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { messagesFor } from "@/lib/i18n/messages";
 import type { Locale } from "@/lib/i18n/locale";
 import { renderKatex, type KatexApi } from "@/lib/katex-render";
 import type { ResolvedPublicShare } from "@/lib/note-share-server";
@@ -59,6 +60,24 @@ async function realKatex() {
   const mod = await vi.importActual<{ default?: KatexApi }>("katex");
   return (mod.default ?? mod) as KatexApi;
 }
+
+it("localizes untitled public breadcrumbs, headings, mentions, embedded boards and children", async () => {
+  const { PublicNoteView } = await import("./public-note-view");
+  const data = share([
+    paragraph([{ type: "mention", props: { kind: "page", title: "Untitled" } }]),
+    { id: "wb", type: "whiteboard", props: { pageId: "board" }, children: [] },
+  ]);
+  data.page.title = "Untitled";
+  data.breadcrumbs = [{ id: "page", title: "Untitled", icon: null }];
+  data.children = [{ id: "deck", kind: "slides", title: " Untitled ", icon: null }];
+  data.embeddedWhiteboards = { board: { id: "board", title: "Untitled", icon: null, href: "/s/token/p/board" } };
+  const html = renderToStaticMarkup(await PublicNoteView({ data, locale: "ja" }));
+  expect(html).not.toContain("Untitled");
+  for (const key of ["New page", "New whiteboard", "New slide deck"]) {
+    expect(html).toContain(messagesFor("ja")[key]);
+  }
+  expect(count(html, "is-untitled")).toBeGreaterThanOrEqual(5);
+});
 
 describe("public note math", { timeout: 30_000 }, () => {
   it("loads neither KaTeX nor its styles for a page without math", async () => {

@@ -115,7 +115,6 @@ describe("public whiteboards", () => {
       cards: {
         in1: { id: "in1", kind: "note", title: "Live Shared Title", icon: "📘", summary: "Do not embed summary in scene" },
       },
-      untitled: "Untitled",
       unavailableLabel: "This page is not available",
     });
 
@@ -187,7 +186,6 @@ describe("public whiteboards", () => {
         in1: { id: "in1", kind: "note", title: "Original In-Tree", icon: "📘", summary: "" },
         in2: { id: "in2", kind: "whiteboard", title: "New In-Tree Target", icon: "🧩", summary: "" },
       },
-      untitled: "Untitled",
       unavailableLabel: "This page is not available",
     });
 

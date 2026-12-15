@@ -1,6 +1,7 @@
 "use client";
 
 import { COLORS_DEFAULT, createExtension, getNodeById, type BlockNoteEditor } from "@blocknote/core";
+import { closeHistory } from "@tiptap/pm/history";
 import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { Check, ChevronDown, Copy, GripVertical, Palette, Text, Trash2 } from "lucide-react";
@@ -10,7 +11,7 @@ import { AppIcon } from "@/components/app-icon";
 import { useI18n, useT } from "@/components/i18n-provider";
 import { findColumnSideTarget, moveBlocksBeside, removeBlocksSafely, type ColumnSideDropTarget } from "@/components/note-columns";
 import { msg } from "@/lib/i18n/translate";
-import { NOTE_TEXT_BLOCKS, blockMatchesTarget, codeBlockText, copyNoteBlocks, selectedRootBlocks, targetProps, type NoteBlockTarget } from "@/lib/note-block-actions";
+import { NOTE_TEXT_BLOCKS, blockMatchesTarget, canConvertBlock, codeBlockText, copyNoteBlocks, mathTextContent, selectedRootBlocks, targetProps, type NoteBlockTarget } from "@/lib/note-block-actions";
 import {
   NOTEFABLE_BLOCKS_MIME,
   adjacentSelectableBlockId,
@@ -134,16 +135,24 @@ export function convertBlocks(
   preserveSelection = false,
 ) {
   if (!preserveSelection) editor.focus();
-  editor.transact(() => {
+  editor.transact((tr) => {
     for (const block of blocks) {
       // 表・画像・区切り線など、文字のブロックでないものは変換しない。
-      if (!Array.isArray(block.content)) continue;
+      if (!canConvertBlock(block)) continue;
       // 種類を変えても共通の props は引き継がれる。コールアウトの既定の灰色だけは「色なし」と対応させる:
       // 色のないブロック → コールアウトは灰色に、灰色のコールアウト → 他の種類は色なしに。
       const background = "backgroundColor" in block.props ? block.props.backgroundColor : undefined;
       const recolor = block.type === target.type ? {}
         : target.type === "callout" && background === "default" ? { backgroundColor: "gray" }
           : block.type === "callout" && background === "gray" ? { backgroundColor: "default" } : {};
+      if (block.type === "mathBlock") {
+        closeHistory(tr);
+        editor.updateBlock(block, {
+          type: target.type, props: { ...targetProps(target), ...recolor },
+          content: mathTextContent(String(block.props.latex ?? "")),
+        });
+        continue;
+      }
       const update = target.type === "codeBlock"
         ? { type: "codeBlock", content: [{ type: "text", text: codeBlockText(block), styles: {} }] }
         : { type: target.type, props: { ...targetProps(target), ...recolor } };
@@ -1672,7 +1681,7 @@ export function NoteBlockSelectionOverlay({
 
   if (typeof document === "undefined") return null;
 
-  const hasConvertible = roots.some((block) => Array.isArray(block.content));
+  const hasConvertible = roots.some(canConvertBlock);
   const hasTextColor = roots.some((block) => "textColor" in (editor.schema.blockSchema[block.type]?.propSchema ?? {}));
   const hasBgColor = roots.some((block) => "backgroundColor" in (editor.schema.blockSchema[block.type]?.propSchema ?? {}));
   const firstProps = (roots[0]?.props ?? {}) as Record<string, unknown>;

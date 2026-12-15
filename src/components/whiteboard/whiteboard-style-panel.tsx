@@ -12,6 +12,7 @@ import { AppIcon } from "@/components/app-icon";
 import { useT } from "@/components/i18n-provider";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { msg } from "@/lib/i18n/translate";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import type { WhiteboardActions } from "@/lib/whiteboard/excalidraw-bridge";
@@ -199,8 +200,8 @@ export function WhiteboardStylePanel({ ui, drawMode, compact, theme, actions, on
             <span className="whiteboard-panel-card-icon" aria-hidden="true">
               <NoteIcon icon={selectedPageCard.icon} fallback={<PageKindIcon kind={selectedPageCard.kind} size={14} />} />
             </span>
-            <span className="whiteboard-panel-card-title">
-              {selectedPageCard.title.trim() && selectedPageCard.title !== "Untitled" ? selectedPageCard.title.trim() : t("Untitled")}
+            <span className={pageTitleClassName("whiteboard-panel-card-title", selectedPageCard.title)}>
+              {displayPageTitle(selectedPageCard.title, t, selectedPageCard.kind)}
             </span>
             <button type="button" className="whiteboard-icon-action" aria-label={t("Open link")} title={t("Open link")}
               onClick={() => onOpenLink(pageLinkUrl(selectedPageCard.id))}>

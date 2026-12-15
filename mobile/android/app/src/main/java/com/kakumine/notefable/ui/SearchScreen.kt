@@ -425,8 +425,9 @@ private fun ResultRow(hit: SearchHit, terms: List<String>, projectName: String?,
                 val headWidth = maxWidth
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
-                        highlighted(hit.title, terms), modifier = Modifier.weight(1f, fill = false),
-                        color = Sm.Text, fontSize = 15.sp, lineHeight = 22.5.sp, fontWeight = FontWeight.Medium,
+                        highlighted(if (hit is SearchHit.Note) displayPageTitle(hit.title, pageKind) else hit.title, terms), modifier = Modifier.weight(1f, fill = false),
+                        color = if (hit is SearchHit.Note) pageTitleColor(hit.title) else Sm.Text,
+                        fontSize = 15.sp, lineHeight = 22.5.sp, fontWeight = FontWeight.Medium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     listOfNotNull(projectName, kindLabel).forEach { label ->

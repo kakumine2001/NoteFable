@@ -726,6 +726,7 @@ export const ru: Record<string, string> = {
   "Add a TeX equation": "Добавить формулу TeX",
   "New equation": "Новая формула",
   "Edit equation": "Редактировать формулу",
+  "Convert to text": "Преобразовать в текст",
   "Enter a TeX equation…": "Введите формулу TeX…",
   "Share": "Поделиться",
   "Failed to load share settings.": "Не удалось загрузить настройки доступа.",

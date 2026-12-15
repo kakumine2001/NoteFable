@@ -2,6 +2,7 @@
 
 import { useT } from "@/components/i18n-provider";
 import { PageTopbarIcon } from "@/components/note-icon";
+import { displayPageTitle, isUntitledPageTitle } from "@/lib/page-title";
 import type { NoteQueueHandle } from "@/lib/note-save-queue";
 import { useNoteQueueLocked, useNoteQueueSelector } from "@/lib/use-note-queue";
 import type { PageKind } from "@/types/notes";
@@ -23,9 +24,10 @@ export function NoteSaveStatusBadge({ queue }: { queue: NoteQueueHandle }) {
 }
 
 // 上部バーの現在ページ題名テキスト。保存キューの title だけを購読し、本文入力や保存状態の変化で再描画しない。
-export function SubscribedPageTitleText({ queue, fallback }: { queue: NoteQueueHandle; fallback: string }) {
+export function SubscribedPageTitleText({ queue, kind }: { queue: NoteQueueHandle; kind?: PageKind }) {
   const title = useNoteQueueSelector(queue, (s) => s.content.title);
-  return <>{title || fallback}</>;
+  const t = useT();
+  return <span className={isUntitledPageTitle(title) ? "is-untitled" : undefined}>{displayPageTitle(title, t, kind)}</span>;
 }
 
 // 保存キューのアイコン（および一覧未確定時のロック状態）だけを購読する PageTopbarIcon。

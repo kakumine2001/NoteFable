@@ -82,7 +82,6 @@ fun AttachPagesDialog(
     var loadError by remember { mutableStateOf<SidebarError?>(null) }
     var selected by remember { mutableStateOf(initial) }
     var filter by remember { mutableStateOf("") }
-    val untitled = stringResource(R.string.sb_untitled)
 
     LaunchedEffect(attempt) {
         try {
@@ -123,7 +122,7 @@ fun AttachPagesDialog(
                         verticalArrangement = Arrangement.spacedBy(5.6.dp),
                     ) {
                         selected.forEach { note ->
-                            NoteChip(note.title.ifEmpty { untitled }, note.kind, enabled = true) { selected = toggleProjectNote(selected, note, MAX_MESSAGE_NOTES) }
+                            NoteChip(note, enabled = true) { selected = toggleProjectNote(selected, note, MAX_MESSAGE_NOTES) }
                         }
                     }
                 }
@@ -141,13 +140,13 @@ fun AttachPagesDialog(
                     }
                     else -> {
                         FilterField(filter, { filter = it }, stringResource(R.string.sb_filter_notes))
-                        val listed = filterProjectNotes(list, filter, untitled)
+                        val listed = rememberFilteredProjectNotes(list, filter)
                         val ids = selected.mapTo(HashSet()) { it.id }
                         if (listed.isNotEmpty()) {
                             Column(Modifier.padding(top = 6.4.dp).heightIn(max = 176.dp).verticalScroll(rememberScrollState())) {
                                 listed.take(MAX_LISTED_NOTES).forEach { page ->
                                     val checked = page.id in ids
-                                    NoteOption(page, untitled, checked = checked, blocked = !checked && full, busy = false) {
+                                    NoteOption(page, checked = checked, blocked = !checked && full, busy = false) {
                                         selected = toggleProjectNote(selected, page, MAX_MESSAGE_NOTES)
                                     }
                                 }

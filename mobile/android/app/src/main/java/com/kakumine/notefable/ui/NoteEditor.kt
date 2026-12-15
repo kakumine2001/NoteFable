@@ -91,6 +91,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kakumine.notefable.BuildConfig
 import com.kakumine.notefable.R
+import com.kakumine.notefable.data.isUntitledPageTitle
 import com.kakumine.notefable.data.AppLanguage
 import com.kakumine.notefable.data.ChatLink
 import com.kakumine.notefable.data.EditBarMenus
@@ -2164,7 +2165,8 @@ fun NoteEditorScreen(
             }
             TopIconButton(Lucide.ChevronLeft, stringResource(R.string.all_notes), onBack, iconSize = 22.dp)
             Spacer(Modifier.width(8.dp))
-            val displayTitle = open.title.ifEmpty { stringResource(R.string.workspace) }
+            val displayTitle = displayPageTitle(open.title, kind)
+            val titleColor = if (isUntitledPageTitle(open.title)) Sm.Faint else Sm.Muted
             val canChangeIcon = onChangeIcon != null && page?.locked != true && saveState != null
             val canEditTopbarTitle = kind == PageKind.Whiteboard && page != null && !page.locked
             if (canChangeIcon) {
@@ -2199,14 +2201,14 @@ fun NoteEditorScreen(
                 ) {
                     Text(
                         displayTitle,
-                        color = Sm.Muted, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = titleColor, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
             } else {
                 Text(
                     displayTitle,
                     modifier = Modifier.weight(1f),
-                    color = Sm.Muted, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = titleColor, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
             Spacer(Modifier.width(8.dp))

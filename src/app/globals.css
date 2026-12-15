@@ -112,7 +112,7 @@
   resize: none; overflow: hidden; background: transparent;
   font-size: 40px; font-weight: 750; letter-spacing: -0.03em; line-height: 1.2; color: var(--nf-ink);
 }
-.notes-title::placeholder { color: rgba(var(--notion-ink-rgb), 0.2); }
+.notes-title::placeholder { color: var(--notion-faint); }
 
 /* アイコン・カバー選択ポップオーバー */
 .notes-popover {
@@ -661,13 +661,23 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   font-size: 13.5px; line-height: 1.45; direction: ltr; text-align: left;
 }
 .notes-math-input:focus { outline: none; border-color: #2383e2; box-shadow: 0 0 0 2px rgba(35, 131, 226, 0.18); }
-.notes-math-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
-.notes-math-error { flex: 1; min-width: 0; font-size: 12px; line-height: 1.35; color: #d44c47; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notes-math-error {
+  min-height: 0; max-height: 5.4em; overflow-y: auto; overflow-wrap: anywhere;
+  font-size: 12px; line-height: 1.35; color: var(--nf-danger);
+}
+.notes-math-footer { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; }
+.notes-math-action,
 .notes-math-done {
   display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; height: 28px; padding: 0 10px;
-  border: 0; border-radius: 6px; background: #2383e2; color: #fff;
-  font-family: var(--font-ui); font-size: 13px; font-weight: 500; cursor: pointer;
+  border: 0; border-radius: 6px; font-family: var(--font-ui); font-size: 13px; font-weight: 500; cursor: pointer;
 }
+.notes-math-action {
+  flex-shrink: 1; min-width: 0; min-height: 28px; height: auto; padding-inline: 6px;
+  background: transparent; color: var(--notes-text); text-align: start; overflow-wrap: anywhere;
+}
+.notes-math-action svg { flex: none; }
+.notes-math-action:hover, .notes-math-action:active { background: var(--notes-hover); }
+.notes-math-done { background: #2383e2; color: #fff; }
 .notes-math-done:hover { background: #1a6ec4; }
 
 /* スラッシュメニューの色見本 */
@@ -7862,4 +7872,12 @@ dialog.notes-dialog.ai-gen-dialog[open] {
 @media (prefers-reduced-motion: reduce) {
   /* 動かさず、時間が来るまで一定の強調だけを出す。 */
   .search-reveal-flash, .bn-block-content.search-reveal-flash { animation: none; background-color: rgba(255, 207, 0, 0.42); outline: 2px solid rgba(255, 207, 0, 0.9); }
+}
+
+/* Keep placeholder titles subdued without dimming adjacent icons or actions. */
+:root .is-untitled,
+.sidebar-inline-rename-input::placeholder,
+.slides-title::placeholder,
+.whiteboard-title-input::placeholder {
+  color: var(--notion-faint);
 }

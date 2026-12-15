@@ -33,6 +33,7 @@ import { SubscribedTopbarPageTitle } from "@/components/topbar-page-title";
 import { NoteSaveStatusBadge, SubscribedPageTitleText, SubscribedPageTopbarIcon } from "@/components/note-topbar-status";
 import { SubscribedComposerFileCard, SubscribedUploadTileStatus } from "@/components/file-attachment";
 import { QuoteSelectionButton } from "@/components/quote-selection";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { composeQuotedMessage, normalizeQuote } from "@/lib/chat-quote";
 import { isRestoredSentText, remainingComposerText, withoutSent } from "@/lib/composer-after-send";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
@@ -1210,11 +1211,12 @@ export default function Home() {
     const id = notes.activeId;
     const summary = id ? notes.pages.find((page) => page.id === id) : undefined;
     const activeSnap = notes.active?.readCurrent();
-    const title = activeSnap?.content.title.trim() || summary?.title || t("Untitled");
+    const title = activeSnap?.content.title ?? summary?.title ?? "";
+    const kind = summary?.kind ?? activeSnap?.page.kind;
     const icon = activeSnap?.content.icon ?? summary?.icon ?? null;
     const ids = [...new Set((selection.ids ?? []).filter(isSelectionId))].slice(0, MAX_SELECTION_IDS);
     const quoteText = normalizeQuote(selection.text)
-      || (ids.length ? `${title} (${t("Selected items: {count}", { count: ids.length })})` : "");
+      || (ids.length ? `${displayPageTitle(title, t, kind)} (${t("Selected items: {count}", { count: ids.length })})` : "");
     if (quoteText) quoteSelection(quoteText);
     else {
       setSplitSelection(null);
@@ -1228,7 +1230,7 @@ export default function Home() {
     if (!canAttach) return;
     setAttachedPages((current) => {
       if (current.some((item) => item.id === id) || current.length >= MAX_MESSAGE_NOTES) return current;
-      return [...current, { id, title, icon, kind: summary?.kind ?? activeSnap?.page.kind }];
+      return [...current, { id, title, icon, kind }];
     });
     if (ids.length || selection.captureImage) {
       setSplitSelection({ pageId: id, ids, captureImage: selection.captureImage });
@@ -2642,8 +2644,8 @@ export default function Home() {
                     onPointerEnter={(event) => { if (event.pointerType !== "touch") notes.prefetch(page.id, false); }}
                     onPointerLeave={() => notes.cancelPrefetch(page.id)}
                     onPointerDown={(event) => { if (event.pointerType !== "touch" && event.button === 0) notes.prefetch(page.id, true); }}
-                    onFocus={() => notes.prefetch(page.id, true)} title={page.title}>
-                    {page.icon && <span className="shrink-0 text-[14px] leading-none"><NoteIcon icon={page.icon} /></span>}<span className="truncate">{page.title}</span>
+                    onFocus={() => notes.prefetch(page.id, true)} title={displayPageTitle(page.title, t, page.kind)}>
+                    {page.icon && <span className="shrink-0 text-[14px] leading-none"><NoteIcon icon={page.icon} /></span>}<span className={pageTitleClassName("truncate", page.title)}>{displayPageTitle(page.title, t, page.kind)}</span>
                   </button>
                   <ChevronRight size={13} aria-hidden="true" className="rtl-mirror shrink-0 text-[var(--notion-faint)]" />
                 </span>)}
@@ -2691,7 +2693,7 @@ export default function Home() {
                     <span className="topbar-current-title truncate">
                       {workspaceView === "pages"
                         ? (!notesList && notes.active
-                          ? <SubscribedPageTitleText queue={notes.active} fallback={t("Workspace")} />
+                          ? <SubscribedPageTitleText queue={notes.active} kind={activePageKind} />
                           : t("Workspace"))
                         : onProjectsOverview
                           ? t("Projects")
@@ -2944,11 +2946,11 @@ export default function Home() {
                         setAttachedPages((current) => current.filter((item) => item.id !== page.id));
                         setSplitSelection((current) => (current?.pageId === page.id ? null : current));
                       }}
-                      aria-label={t("Remove {title}", { title: page.title || t("Untitled") })}
+                      aria-label={t("Remove {title}", { title: displayPageTitle(page.title, t, page.kind) })}
                       className="motion-menu inline-flex max-w-full items-center gap-2 rounded border border-[var(--notion-border)] bg-[var(--notion-sidebar)] px-2.5 py-1.5 text-[var(--notion-muted)] hover:bg-[var(--notion-hover)]"
                     >
                       {page.icon ? <span aria-hidden="true"><NoteIcon icon={page.icon} /></span> : <PageKindIcon kind={page.kind} size={13} aria-hidden="true" />}
-                      <span className="truncate">{page.title || t("Untitled")}</span>
+                      <span className={pageTitleClassName("truncate", page.title)}>{displayPageTitle(page.title, t, page.kind)}</span>
                       <X size={13} aria-hidden="true" />
                     </button>
                   </li>

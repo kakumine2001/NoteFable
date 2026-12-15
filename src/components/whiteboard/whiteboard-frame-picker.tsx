@@ -6,6 +6,7 @@ import { useT } from "@/components/i18n-provider";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import WhiteboardThumbnail from "@/components/whiteboard/whiteboard-thumbnail";
+import { displayPageTitle, isUntitledPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { getCachedWorkspacePages, getDialogCacheEpoch, setCachedWorkspacePages } from "@/lib/dialog-cache";
 import { localizeSystemText } from "@/lib/i18n/translate";
 import type { WhiteboardFrame, WhiteboardPickerPage } from "@/lib/slides/whiteboard-embed";
@@ -228,7 +229,7 @@ export default function WhiteboardFramePicker(props: WhiteboardFramePickerProps)
     const list = boards ?? [];
     const q = query.trim().toLowerCase();
     if (!q) return list;
-    return list.filter((board) => (board.title.trim() || t("Untitled")).toLowerCase().includes(q));
+    return list.filter((board) => displayPageTitle(board.title, t, "whiteboard").toLowerCase().includes(q));
   }, [boards, query, t]);
 
   async function pickChoice(frame: WhiteboardFrameInfo | null, index: number) {
@@ -269,7 +270,7 @@ export default function WhiteboardFramePicker(props: WhiteboardFramePickerProps)
         );
         return;
       }
-      const fallbackTitle = latest.title.trim() || t("Untitled");
+      const fallbackTitle = displayPageTitle(latest.title, t, "whiteboard");
       const frameName = frame
         ? (snapshot.frameName || frame.name || t("Frame {number}", { number: index + 1 }))
         : fallbackTitle;
@@ -299,7 +300,7 @@ export default function WhiteboardFramePicker(props: WhiteboardFramePickerProps)
   }
 
   const dialogTitle = mode === "snapshot" ? t("Insert whiteboard frame") : t("Embed whiteboard");
-  const currentTitle = activeLoaded?.title.trim() || selectedSummary?.title.trim() || t("Untitled");
+  const currentTitle = activeLoaded?.title ?? selectedSummary?.title;
   // 同じ白板・同じ版なら、読み直しで data が別のオブジェクトになっても描画済みの絵を使う。
   const thumbnailCacheKey = activeLoaded ? `${activeLoaded.id}:${activeLoaded.version}` : undefined;
 
@@ -334,7 +335,7 @@ export default function WhiteboardFramePicker(props: WhiteboardFramePickerProps)
           </span>
         )}
         <div className="whiteboard-picker-head-text">
-          <h2>{selectedId ? currentTitle : dialogTitle}</h2>
+          <h2 className={selectedId && isUntitledPageTitle(currentTitle) ? "is-untitled" : undefined}>{selectedId ? displayPageTitle(currentTitle, t, "whiteboard") : dialogTitle}</h2>
           <p>{selectedId ? t("Choose the whole whiteboard or a frame") : t("Choose a whiteboard")}</p>
         </div>
         <button
@@ -385,7 +386,7 @@ export default function WhiteboardFramePicker(props: WhiteboardFramePickerProps)
                       <span className="whiteboard-picker-board-icon" aria-hidden="true">
                         <NoteIcon icon={board.icon} fallback={<PageKindIcon kind="whiteboard" size={16} />} />
                       </span>
-                      <span className="whiteboard-picker-board-title">{board.title.trim() || t("Untitled")}</span>
+                      <span className={pageTitleClassName("whiteboard-picker-board-title", board.title)}>{displayPageTitle(board.title, t, "whiteboard")}</span>
                       {isCurrent && <Check size={15} className="whiteboard-picker-check" aria-hidden="true" />}
                     </button>
                   </li>

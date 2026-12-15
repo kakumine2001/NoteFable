@@ -177,7 +177,7 @@ struct PageChip: View {
     @Environment(\.nfChromePath) private var chromePath
 
     var body: some View {
-        let title = page.title.isEmpty ? L("sb_untitled") : page.title
+        let title = displayPageTitle(page.title, kind: page.kind)
         let radius: CGFloat = removable ? 999 : 8
         let bg: Color = (removable && chromePath == .native) ? Color.primary.opacity(0.065) : Sm.sidebar
         let border: Color = (removable && chromePath != .solid) ? .clear : Sm.border
@@ -186,7 +186,7 @@ struct PageChip: View {
                 NoteIconGlyph(page.icon, emojiSize: 12, iconSize: removable ? 13 : 12, kind: page.kind)
                 Text(title)
                     .font(.nf(12))
-                    .foregroundStyle(Sm.muted)
+                    .foregroundStyle(isUntitledPageTitle(page.title) ? Sm.faint : Sm.muted)
                     .lineLimit(1)
                 if removable { LucideIcon(Lucide.x, size: 13, color: Sm.muted) }
             }

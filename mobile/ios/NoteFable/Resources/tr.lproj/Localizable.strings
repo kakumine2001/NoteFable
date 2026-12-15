@@ -644,7 +644,7 @@
 "sb_remove_title" = "%1$s öğesini kaldır";
 "sb_filter_notes" = "Sayfalarınızı filtreleyin";
 "sb_your_notes" = "Sayfalarınız";
-"sb_untitled" = "Başlıksız";
+"sb_untitled" = "Yeni sayfa";
 "sb_no_notes_match" = "Eşleşen sayfa yok.";
 "sb_no_notes_yet" = "Henüz hiç sayfanız yok.";
 "sb_showing_first_notes" = "İlk %1$d sayfa gösteriliyor. Diğerlerini bulmak için filtre alanına yazın.";

@@ -26,6 +26,7 @@ import { PageKindIcon } from "@/components/page-kind-icon";
 import { ProjectBadge } from "@/components/project-badge";
 import { ProjectEditorDialog, type ProjectEditorPayload } from "@/components/project-editor-dialog";
 import { projectFileTag, ProjectKnowledgeDialog } from "@/components/project-knowledge-dialog";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { MAX_PROJECT_FILES, MAX_PROJECT_FILE_BYTES, PROJECT_FILE_ACCEPT } from "@/lib/chat-project-meta";
 import { formatUploadSize } from "@/lib/client-files";
 import {
@@ -789,7 +790,7 @@ export function ProjectHub({
                     {inProjectPages.map((page) => {
                       const kindLabel = page.kind === "whiteboard" ? t("Whiteboard") : page.kind === "slides" ? t("Slides") : t("Note");
                       const alwaysIncluded = linkedPageIds.has(page.id);
-                      const pageTitle = page.title || t("Untitled");
+                      const pageTitle = displayPageTitle(page.title, t, page.kind);
                       return (
                         <li key={`page-${page.id}`} className="project-hub-row">
                           <button type="button" className="project-hub-row-main" onClick={() => onOpenNote(page.id)}>
@@ -797,7 +798,7 @@ export function ProjectHub({
                               <NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={14} />} />
                             </span>
                             <span className="min-w-0 flex-1 text-start">
-                              <span className="block truncate text-[15px] font-medium text-[var(--nf-ink)]">{pageTitle}</span>
+                              <span className={pageTitleClassName("block truncate text-[15px] font-medium text-[var(--nf-ink)]", page.title)}>{pageTitle}</span>
                               <span className="block truncate text-xs text-[var(--notion-muted)]">
                                 {relativeTime(page.updatedAt, tag) ? `${kindLabel} · ${relativeTime(page.updatedAt, tag)}` : kindLabel}
                               </span>
@@ -831,7 +832,7 @@ export function ProjectHub({
                   <ul className="project-hub-list">
                     {externalLinkedPages.map((note) => {
                       const kindLabel = note.kind === "whiteboard" ? t("Whiteboard") : note.kind === "slides" ? t("Slides") : t("Note");
-                      const noteTitle = note.title || t("Untitled");
+                      const noteTitle = displayPageTitle(note.title, t, note.kind);
                       return (
                         <li key={`linked-${note.id}`} className="project-hub-row">
                           <button type="button" className="project-hub-row-main" onClick={() => onOpenNote(note.id)}>
@@ -839,7 +840,7 @@ export function ProjectHub({
                               <NoteIcon icon={note.icon} fallback={<PageKindIcon kind={note.kind} size={14} />} />
                             </span>
                             <span className="min-w-0 flex-1 text-start">
-                              <span className="block truncate text-[15px] font-medium text-[var(--nf-ink)]">{noteTitle}</span>
+                              <span className={pageTitleClassName("block truncate text-[15px] font-medium text-[var(--nf-ink)]", note.title)}>{noteTitle}</span>
                               <span className="block truncate text-xs text-[var(--notion-muted)]">
                                 {relativeTime(note.updatedAt, tag) ? `${kindLabel} · ${relativeTime(note.updatedAt, tag)}` : kindLabel}
                               </span>

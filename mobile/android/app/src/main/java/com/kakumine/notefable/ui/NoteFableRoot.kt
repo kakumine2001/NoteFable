@@ -74,6 +74,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kakumine.notefable.BuildConfig
 import com.kakumine.notefable.R
+import com.kakumine.notefable.data.editablePageTitle
 import com.kakumine.notefable.NoteFableApp
 import com.kakumine.notefable.auth.clearGoogleCredentialState
 import com.kakumine.notefable.auth.requestGoogleIdToken
@@ -1050,7 +1051,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                         noteStorageLimit = open.editor to limit
                     },
                     page = notes.pages.firstOrNull { it.id == open.id },
-                    onRenamePage = notes.pages.firstOrNull { it.id == open.id }?.let { target -> { dialog = NotesDialogState.RenamePage(target.copy(title = open.title.ifEmpty { target.title })) } },
+                    onRenamePage = notes.pages.firstOrNull { it.id == open.id }?.let { target -> { dialog = NotesDialogState.RenamePage(target.copy(title = open.title)) } },
                     menu = NotePageMenuActions(
                         error = notes.groupError,
                         busy = notes.busy,
@@ -1345,8 +1346,8 @@ private fun NotesDialogs(
             },
         )
         is NotesDialogState.RenamePage -> GroupNameDialog(
-            stringResource(R.string.pg_rename_page), dialog.page.title, stringResource(R.string.save), notes.groupError,
-            placeholder = stringResource(R.string.pg_page_title), maxLength = 200,
+            stringResource(R.string.pg_rename_page), editablePageTitle(dialog.page.title), stringResource(R.string.save), notes.groupError,
+            placeholder = displayPageTitle(null, dialog.page.kind), maxLength = 200,
             onSubmit = { title -> vm.renamePage(dialog.page.id, title) }, onClose = close,
         )
         is NotesDialogState.DeleteProject -> DeleteDialog(
@@ -1357,7 +1358,7 @@ private fun NotesDialogs(
         ) { sidebar.deleteProject(dialog.project.id) }
         is NotesDialogState.TrashNote -> ConfirmDialog(
             stringResource(R.string.trash_note_title),
-            stringResource(R.string.trash_note_body, dialog.page.title, TRASH_RETENTION_DAYS) +
+            stringResource(R.string.trash_note_body, displayPageTitle(dialog.page.title, dialog.page.kind), TRASH_RETENTION_DAYS) +
                 (if (notes.children(dialog.page.id).isNotEmpty()) " " + stringResource(R.string.pg_subpages_to_trash) else ""),
             stringResource(R.string.move_to_trash),
             notes.error,

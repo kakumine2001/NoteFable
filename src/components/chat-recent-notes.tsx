@@ -1,6 +1,7 @@
 import { ArrowUpRight, Check, ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/components/i18n-provider";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import type { NoteQueueHandle } from "@/lib/note-save-queue";
 import { CHAT_RECENT_COUNT } from "@/types/notes";
 import { recentPages } from "@/lib/notes-home-text";
@@ -136,7 +137,7 @@ export function ChatRecentNotes({ selected, disabled, lastEditor, onToggle, onOp
     </header>
     <ul>{pages.map(({ id, kind, title, icon, cover, coverPosition }) => {
       const attached = selected.some((page) => page.id === id);
-      const name = title || t("Untitled");
+      const name = displayPageTitle(title, t, kind);
       const resolvedKind = pageKindOf({ kind });
       const preset = isPresetCover(cover) ? NOTE_COVERS[cover] : null;
       const imageUrl = coverImageUrl(cover);
@@ -150,7 +151,7 @@ export function ChatRecentNotes({ selected, disabled, lastEditor, onToggle, onOp
             {imageUrl ? <img src={imageUrl} alt="" draggable={false} loading="lazy" className="notes-recent-cover-image" style={{ objectPosition: `center ${coverPosition ?? 50}%` }} /> : null}
           </span>
           <span aria-hidden="true" className="chat-recent-icon"><NoteIcon icon={icon} fallback={<PageKindIcon kind={resolvedKind} size={17} />} /></span>
-          <span className="chat-recent-title">{name}</span>
+          <span className={pageTitleClassName("chat-recent-title", title)}>{name}</span>
           <span className="chat-recent-action">{attached && <Check size={12} aria-hidden="true" />}<span>{attached ? t("Attached") : t("Attach")}</span></span>
         </button>
         <button type="button" className="chat-recent-open" aria-label={t("Open {title}", { title: name })} onClick={() => onOpen(id)}>

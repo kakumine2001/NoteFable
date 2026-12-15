@@ -65,7 +65,7 @@ function pageCard(spec: Fields, allowedPages: readonly AllowedPage[], id: string
   if (!page || !isValidPageCardId(page.id)) throw new WhiteboardEditError("pageCard requires a pageId from the supplied reference notes.");
   const parts = drawElement({
     type: "rectangle", x: spec.x, y: spec.y, width: spec.width ?? 280, height: spec.height ?? 96,
-    text: pageCardLabel(page, "Untitled"), fontSize: 18, roundness: "round", color: "blue", group: spec.group,
+    text: pageCardLabel(page, (key) => key), fontSize: 18, roundness: "round", color: "blue", group: spec.group,
   }, { id, frameId, groups, resolve: () => undefined });
   const card = parts.find((el) => el.id === id)!;
   card.link = pageLinkUrl(page.id);

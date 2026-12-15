@@ -43,28 +43,30 @@ const drawingProperties = {
   pressures: { type: ["array", "null"], items: { type: "number" }, description: "Pen pressure 0–1 per point." },
   closed: nullableBoolean,
   strokeColor: nullableString, backgroundColor: nullableString, textColor: nullableString,
-  strokeWidth: { type: ["number", "string", "null"], description: "Shapes/lines: 1–16 or thin/medium/bold. Pen/highlighter: 0.5–16 or thin(0.5)/medium(1)/bold(2)/extraBold(4)." },
+  strokeWidth: { type: ["number", "null"], description: "Stroke width in px: shapes/lines 1–16 (thin=1, medium=2, bold=4); pen/highlighter 0.5–16 (thin=0.5, medium=1, bold=2, extraBold=4)." },
   strokeStyle: optionalChoice(...AI_STROKE_STYLES),
   fillStyle: optionalChoice("solid", "hachure", "cross-hatch"),
-  roughness: { type: ["integer", "null"], enum: [0, 1, 2, null] },
+  roughness: { type: ["integer", "null"], description: "Roughness: 0 (clean), 1 (hand), or 2 (sketch), or null." },
   roundness: optionalChoice("sharp", "round"),
   opacity: { ...nullableNumber, description: "0–100." },
   fontFamily: optionalChoice("normal", "hand", "code"),
-  fontSize: { type: ["number", "string", "null"], description: `For draw or creation: 10–120 or a preset. For other edits use presets only: ${AI_FONT_SIZES.join(", ")}.` },
   textAlign: optionalChoice("left", "center", "right"),
   verticalAlign: optionalChoice("top", "middle", "bottom"),
-  startArrowhead: arrowhead, endArrowhead: { ...arrowhead, description: "Use arrow for a normal arrow tip, none for no head." },
+  startArrowhead: arrowhead, endArrowhead: { ...arrowhead, description: "Use arrow (or null) for a normal arrow tip, none for no head." },
   arrowType: optionalChoice("sharp", "round", "elbowed"),
-  group: { type: ["string", "array", "null"], items: { type: "string" }, description: "Shared group name or inner-to-outer group names." },
+  group: { type: ["array", "null"], items: { type: "string" }, description: 'Shared group name(s), e.g. ["person"] or inner-to-outer ["head", "person"].' },
   link: { ...nullableString, description: "Only explicitly requested http, https or mailto links." },
   locked: nullableBoolean,
   direction: optionalChoice("right", "both"),
 };
+const createFontSize = { type: ["number", "null"], description: "Font size 10–120 px (small=16, medium=20, large=28, xl=36)." };
+const editFontSize = { type: ["string", "null"], description: `Text size preset (${AI_FONT_SIZES.join(", ")}); for draw, you may also pass a pixel string "10"–"120".` };
 const elementProperties = {
   type: { type: "string", enum: [...DRAW_TYPES, "frame", "mindmap", "mermaid"] },
   ref: nullableString, frameRef: nullableString, name: nullableString, text: nullableString, color: nullableString,
   source: { ...nullableString, description: "Indented mindmap or Mermaid source." },
   fromRef: nullableString, toRef: nullableString,
+  fontSize: createFontSize,
   ...drawingProperties,
 };
 
@@ -79,7 +81,8 @@ const WHITEBOARD_CREATE_TOOL = {
       icon: { type: ["string", "null"], description: "A single emoji icon, or null." },
       parentId: { type: ["string", "null"], description: "Parent page ID to place the whiteboard inside, or null." },
       canvas: {
-        type: ["object", "null"],
+        type: "object",
+        description: "Canvas background and grid. Pass null for backgroundColor or grid to use defaults.",
         properties: { backgroundColor: nullableString, grid: nullableBoolean },
         required: ["backgroundColor", "grid"], additionalProperties: false,
       },
@@ -176,6 +179,7 @@ const WHITEBOARD_EDIT_TOOL = {
             elementIds: { type: ["array", "null"], items: { type: "string" }, description: "For delete_elements, set_frame, arrange, group_elements, or add_frame; null otherwise." },
             text: { type: ["string", "null"], description: "Label text, frame name, or arrow label (plain Unicode, no LaTeX), or null." },
             color: { type: ["string", "null"], description: "Color name (default, yellow, blue, green, orange, red, purple, teal, pink, gray) or hex color, or null." },
+            fontSize: editFontSize,
             ...drawingProperties,
             grid: nullableBoolean,
             fromId: { type: ["string", "null"], description: "For connect or draw: source element ID or local ref; null otherwise." },
@@ -188,7 +192,7 @@ const WHITEBOARD_EDIT_TOOL = {
             parentId: { type: ["string", "null"], description: "For move_mindmap_node: the new parent topic ID or local ref; null otherwise." },
           },
           required: [
-            "op", "ref", "elementType", "elementId", "elementIds", "text", "color",
+            "op", "ref", "elementType", "elementId", "elementIds", "text", "color", "fontSize",
             ...Object.keys(drawingProperties), "grid", "fromId", "toId", "frameId", "nearId",
             "placement", "layout", "ungroup", "parentId",
           ],

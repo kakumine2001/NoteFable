@@ -726,6 +726,7 @@ export const ptBR: Record<string, string> = {
   "Add a TeX equation": "Adicionar uma equação TeX",
   "New equation": "Nova equação",
   "Edit equation": "Editar equação",
+  "Convert to text": "Converter em texto",
   "Enter a TeX equation…": "Digite uma equação TeX…",
   "Share": "Compartilhar",
   "Failed to load share settings.": "Não foi possível carregar as configurações de compartilhamento.",

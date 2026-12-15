@@ -33,6 +33,7 @@ export function resolveInlineRenameAction(
 
 export function SidebarInlineRename({
   initialValue,
+  placeholder,
   label,
   maxLength,
   normalize = "title",
@@ -41,6 +42,7 @@ export function SidebarInlineRename({
   onClose,
 }: {
   initialValue: string;
+  placeholder?: string;
   label: string;
   maxLength: number;
   normalize?: InlineRenameNormalizeMode;
@@ -157,6 +159,7 @@ export function SidebarInlineRename({
         type="text"
         className="sidebar-inline-rename-input"
         value={value}
+        placeholder={placeholder}
         maxLength={maxLength}
         readOnly={saving}
         aria-busy={saving || undefined}

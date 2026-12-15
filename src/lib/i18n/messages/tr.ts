@@ -726,6 +726,7 @@ export const tr: Record<string, string> = {
   "Add a TeX equation": "TeX denklemi ekle",
   "New equation": "Yeni denklem",
   "Edit equation": "Denklemi düzenle",
+  "Convert to text": "Metne dönüştür",
   "Enter a TeX equation…": "TeX denklemi girin…",
   "Share": "Paylaş",
   "Failed to load share settings.": "Paylaşım ayarları yüklenemedi.",

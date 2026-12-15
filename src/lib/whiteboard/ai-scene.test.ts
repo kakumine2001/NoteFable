@@ -328,4 +328,72 @@ describe("drawing edits", () => {
     expect(frameEl?.angle).toBe(0);
     expect(frameEl?.opacity).toBe(100);
   });
+
+  it("handles cross-review edge cases: untitled pageCard, strict null endArrowhead, locked bound arrow, freedraw color, free text styles, bound label inheritance, elbowed face exit, and non-text draw summary", async () => {
+    // 1. Untitled pageCard uses displayPageTitle translator signature
+    const untitledCard = await buildWhiteboardScene(
+      { elements: [{ type: "pageCard", x: 0, y: 0, pageId: "p1" }] },
+      { allowedPages: [{ id: "p1", kind: "note", title: "Untitled", icon: null }] },
+    );
+    expect(untitledCard.data.elements[1].originalText).toBe("📄 New page");
+
+    // 2. endArrowhead: null defaults to "arrow", while "none" removes the arrowhead
+    const [defaultArrow, headlessArrow] = await draw(
+      { type: "arrow", points: [[0, 0], [100, 0]], endArrowhead: null },
+      { type: "arrow", points: [[0, 40], [100, 40]], endArrowhead: "none" },
+    );
+    expect(defaultArrow.endArrowhead).toBe("arrow");
+    expect(headlessArrow.endArrowhead).toBeNull();
+
+    // 3. Free text honors textColor and ignores incompatible shape styles
+    const [coloredText] = await draw({
+      type: "text", x: 10, y: 20, text: "Accent", textColor: "#ff0000",
+      backgroundColor: "#00ff00", fillStyle: "hachure", strokeWidth: 8, roundness: "round",
+    });
+    expect(coloredText).toMatchObject({ strokeColor: "#ff0000", backgroundColor: "transparent", fillStyle: "solid", strokeWidth: 2, roundness: null });
+
+    // 4. Bound elbowed arrow exits perpendicular to the bound face even when edge gap < vertical offset
+    const { data: elbowData } = await buildWhiteboardScene({
+      elements: [
+        { type: "rectangle", ref: "left", x: 0, y: 0, width: 200, height: 60 },
+        { type: "rectangle", ref: "right", x: 210, y: 40, width: 200, height: 60 },
+        { type: "arrow", fromRef: "left", toRef: "right", arrowType: "elbowed" },
+      ],
+    });
+    checkScene(elbowData);
+    const elbowArrow = elbowData.elements.find((el) => el.type === "arrow")!;
+    const elbowPts = elbowArrow.points as [number, number][];
+    expect(elbowPts).toHaveLength(4);
+    expect(elbowPts[1][1]).toBe(0); // horizontal exit perpendicular to right face
+
+    // 5. Drawing a locked arrow bound to a locked element is rejected cleanly
+    const [lockedBox, unlockedBox] = await draw(
+      { type: "rectangle", x: 0, y: 0, width: 100, height: 60, locked: true },
+      { type: "rectangle", x: 240, y: 0, width: 100, height: 60 },
+    );
+    expect(() => applyWhiteboardEdits({ elements: [lockedBox, unlockedBox] }, [
+      { op: "draw", elementType: "arrow", fromId: lockedBox.id, toId: unlockedBox.id, locked: true },
+    ])).toThrow(/locked/);
+
+    // 6. update_element color on freedraw/highlighter stays stroke-only; adding bound text inherits angle & opacity; non-text draw summarizes as (empty)
+    const edited = applyWhiteboardEdits({ elements: [] }, [
+      { op: "draw", elementType: "freedraw", ref: "pen", points: [[0, 0], [40, 20]], text: "ignored" },
+      { op: "draw", elementType: "highlighter", ref: "hi", points: [[0, 30], [40, 30]], text: "ignored" },
+      { op: "update_element", elementId: "pen", color: "#ff0000" },
+      { op: "update_element", elementId: "hi", color: "blue" },
+      { op: "draw", elementType: "rectangle", ref: "tilted", x: 100, y: 100, width: 140, height: 80, angle: 45, opacity: 50 },
+      { op: "update_element", elementId: "tilted", text: "Tilted label" },
+    ]);
+    checkScene(edited.data);
+    expect(edited.changes[0].after).toBe("freedraw: (empty)");
+    expect(edited.changes[1].after).toBe("highlighter: (empty)");
+    const penEl = edited.data.elements.find((el) => el.id === edited.created.pen)!;
+    expect(penEl).toMatchObject({ strokeColor: "#ff0000", backgroundColor: "transparent" });
+    const hiEl = edited.data.elements.find((el) => el.id === edited.created.hi)!;
+    expect(hiEl).toMatchObject({ strokeColor: "#1971c2", backgroundColor: "transparent" });
+    const tiltedBox = edited.data.elements.find((el) => el.id === edited.created.tilted)!;
+    const tiltedLabel = edited.data.elements.find((el) => el.containerId === tiltedBox.id)!;
+    expect(tiltedLabel.opacity).toBe(50);
+    expect(tiltedLabel.angle).toBeCloseTo(Number(tiltedBox.angle), 4);
+  });
 });

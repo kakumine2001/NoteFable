@@ -212,6 +212,24 @@ describe("NoteEmbed native message sequence", () => {
     globalThis.fetch = originalFetch;
   });
 
+  it("shows an empty editor with a localized placeholder while sending the sentinel to native", async () => {
+    vi.useFakeTimers();
+    const { win } = installDom("https://app.notefable.com/note-embed?page=p1");
+    const messages: NativeMessage[] = [];
+    win.NoteFableNative = { postMessage: (json: string) => { messages.push(JSON.parse(json)); } };
+    globalThis.fetch = vi.fn(async () => jsonResponse({ page: makePage("p1", "Untitled") }));
+    const view = mount(<NoteEmbed />);
+    await act(async () => {
+      view.render();
+      await flushMicrotasks();
+    });
+    const input = view.container.querySelector<HTMLTextAreaElement>("textarea.notes-title")!;
+    expect(input.value).toBe("");
+    expect(input.getAttribute("placeholder")).toBe("New page");
+    expect(messages).toContainEqual(expect.objectContaining({ type: "ready", page: expect.objectContaining({ title: "Untitled" }) }));
+    await view.unmount();
+  });
+
   it("posts the exact native message sequence across load, body edit, autosave, title/icon edits, flush, error, conflict, and 404 gone", async () => {
     vi.useFakeTimers();
     const { win } = installDom("https://app.notefable.com/note-embed?page=p1");
