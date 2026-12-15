@@ -2,7 +2,7 @@ import { isEmojiIcon } from "@/lib/emoji-icon";
 import { validateCanvasPage } from "@/lib/canvas-document";
 import { NoteValidationError } from "@/lib/note-document";
 import { msg } from "@/lib/i18n/translate";
-import { AdapterError, MAX_READ_CHARS, type PageAdapter } from "@/lib/page-ai/adapter";
+import { AdapterError, MAX_READ_CHARS, type AdapterContext, type PageAdapter } from "@/lib/page-ai/adapter";
 import { opIndexOf } from "@/lib/page-ai/observability";
 import { inlineLine, readWhiteboard } from "@/lib/page-ai/canvas-adapter";
 import { readWhiteboardImages } from "@/lib/page-ai/whiteboard-images";
@@ -118,11 +118,12 @@ const WHITEBOARD_CREATE_TOOL = {
           properties: {
             ref: { type: "string", description: "Short local reference ID (used by connections' fromRef/toRef)." },
             type: { type: "string", enum: [...AI_SHAPE_TYPES], description: "Element kind." },
-            text: { type: "string", description: "Label text (plain Unicode, no LaTeX)." },
+            text: nullableString,
+            width: nullableNumber, height: nullableNumber,
             color: { type: ["string", "null"], description: "Color name (default, yellow, blue, green, orange, red, purple, teal, pink, gray) or hex color, or null." },
             frameRef: { type: ["string", "null"], description: "Optional ref from frames[] to place this item inside, or null." },
           },
-          required: ["ref", "type", "text", "color", "frameRef"],
+          required: ["ref", "type", "text", "width", "height", "color", "frameRef"],
           additionalProperties: false,
         },
       },
@@ -174,7 +175,7 @@ const WHITEBOARD_EDIT_TOOL = {
               description: "Operation type.",
             },
             ref: { type: ["string", "null"], description: "Temporary local ref ID for an element/frame created by this op, or null." },
-            elementType: { type: ["string", "null"], enum: [...DRAW_TYPES, null], description: "For draw: drawing tool. For add_element: rectangle, ellipse, diamond, stickynote or text." },
+            elementType: { type: ["string", "null"], enum: [...DRAW_TYPES, null], description: "For draw: drawing tool. For add_element: rectangle, square, ellipse, circle, diamond, stickynote or text." },
             elementId: { type: ["string", "null"], description: "For update_element and the mind-map ops: existing element/topic ID or local ref; null otherwise." },
             elementIds: { type: ["array", "null"], items: { type: "string" }, description: "For delete_elements, set_frame, arrange, group_elements, or add_frame; null otherwise." },
             text: { type: ["string", "null"], description: "Label text, frame name, or arrow label (plain Unicode, no LaTeX), or null." },
@@ -246,6 +247,7 @@ export const whiteboardAdapter: PageAdapter = {
   readNote() {
     return [
       "This page is a whiteboard, not a note. How to read it: frames and their contents are listed top to bottom, then left to right; \"@x,y WxH\" is a rough position and size on a 10px grid, shown for frames and top-level elements only.",
+      "For exact geometry and style, inspect the relevant element IDs with read_note ids. Treat these details as internal.",
       "Brackets list only non-default looks (color names you can pass to update_element, dashed/dotted, text size, locked, link), then groups and page links.",
       "Text in double quotes (element and topic text, branch labels, frame names) is a JSON string of the board's own text; an ID with characters other than letters, digits, _ and - is shown as a JSON string too, so pass its unquoted value.",
       "Arrows and lines show their ends by ID and direction: A -> B, A <- B, A <-> B, or A -- B without arrowheads.",
@@ -258,14 +260,14 @@ export const whiteboardAdapter: PageAdapter = {
 
   edit: {
     tool: WHITEBOARD_EDIT_TOOL,
-    async propose(_ctx, page, rawArgs) {
+    async propose(ctx: AdapterContext & { userRequest?: string }, page, rawArgs) {
       const value = asObject(rawArgs);
       const label = msg("Edit proposal rejected");
       if (value.title !== null && value.title !== undefined && typeof value.title !== "string") {
         throw new AdapterError("title must be a string or null.", label);
       }
       try {
-        const result = await applyWhiteboardEditsAsync(page.data, value.operations);
+        const result = await applyWhiteboardEditsAsync(page.data, value.operations, ctx.userRequest);
         const requestedTitle = typeof value.title === "string" ? value.title.trim() : "";
         const nextTitle = requestedTitle || page.title;
         const checked = validateCanvasPage("whiteboard", { title: nextTitle, icon: null, data: result.data });
@@ -295,7 +297,7 @@ export const whiteboardAdapter: PageAdapter = {
 
   create: {
     tool: WHITEBOARD_CREATE_TOOL,
-    async propose(_ctx, rawArgs) {
+    async propose(ctx: AdapterContext & { userRequest?: string }, rawArgs) {
       const value = asObject(rawArgs);
       const label = msg("Page proposal rejected");
       const title = typeof value.title === "string" ? value.title.trim() : "";
@@ -316,7 +318,7 @@ export const whiteboardAdapter: PageAdapter = {
         throw new AdapterError("mermaid must be a string or null.", label);
       }
       try {
-        const { data, summaryLines, focusIds, created } = await buildWhiteboardScene(value, { allowEmpty: true });
+        const { data, summaryLines, focusIds, created } = await buildWhiteboardScene(value, { allowEmpty: true, userRequest: ctx.userRequest });
         const content = summaryLines.slice(0, 12).join("\n");
         const summary = resultSummary(created, []);
         const checked = validateCanvasPage("whiteboard", { title, icon, data });

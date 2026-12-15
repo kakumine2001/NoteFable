@@ -5,6 +5,7 @@ import {
   MAX_SCENE_ELEMENTS, nativeMindmap, numberIn, placeBlock, sanitizeText, sourceText, type Fields,
 } from "./ai-drawing";
 import { AI_FRAME_LAYOUTS, buildStructuredWhiteboard, type StructuredCreateInput } from "./ai-edit";
+import { primitiveInput, requestedPrimitive, verifyPrimitive } from "./ai-geometry";
 import { containsBox, findFreeSpot, FRAME_PADDING, FRAME_TOP_PADDING, isBoundText, quoteId, shortLabel, unionBoxes, WhiteboardEditError, type Box } from "./ai-layout";
 import { diagramToWhiteboard } from "./diagram";
 import { isValidPageCardId, pageCardLabel, pageLinkUrl, type PageCardData } from "./links";
@@ -20,10 +21,10 @@ function list(value: unknown, name: string): Fields[] {
   return value.map((item) => fields(item, name));
 }
 
-function structuredBoard(input: Fields) {
+function structuredBoard(input: Fields, request: ReturnType<typeof requestedPrimitive>) {
   const board = input.board != null ? fields(input.board, "board") : input;
   const frames = list(board.frames, "frames");
-  const items = list(board.items, "items");
+  const items = list(board.items, "items").map((item) => primitiveInput(item, request));
   const connections = list(board.connections, "connections");
   const frameLayout = board.frameLayout;
   if (frameLayout != null && !(AI_FRAME_LAYOUTS as readonly unknown[]).includes(frameLayout)) {
@@ -76,12 +77,13 @@ function pageCard(spec: Fields, allowedPages: readonly AllowedPage[], id: string
 type Block = { spec: Fields; id: string; parts: WhiteboardElement[]; frameId: string | null; auto?: boolean };
 
 // Keep a slot per input so forward references, frame fitting and automatic layout never reorder the drawing.
-export async function buildWhiteboardScene(value: unknown, options: { allowedPages?: readonly AllowedPage[]; allowEmpty?: boolean } = {}) {
+export async function buildWhiteboardScene(value: unknown, options: { allowedPages?: readonly AllowedPage[]; allowEmpty?: boolean; userRequest?: string } = {}) {
   const input = fields(value, "scene");
   const appState = canvasSettings(input.canvas ?? {});
-  const specs = list(input.elements, "elements");
+  const request = requestedPrimitive(options.userRequest);
+  const specs = list(input.elements, "elements").map((spec) => primitiveInput(spec, request));
   if (typeof input.mermaid === "string" && input.mermaid.trim()) specs.push({ type: "mermaid", source: input.mermaid });
-  const board = structuredBoard(input);
+  const board = structuredBoard(input, request);
   const refs = new Map(Object.entries(board?.created ?? {}));
   const frames = new Map<string, string>();
   const blocks: Block[] = specs.map((spec) => {
@@ -163,7 +165,10 @@ export async function buildWhiteboardScene(value: unknown, options: { allowedPag
       summaryLines.push(`Diagram (${kind}, ${count} element${count === 1 ? "" : "s"})`);
       if (spec.x == null && spec.y == null) block.auto = true;
       else placeBlock(block.parts, { x: numberIn(spec.x ?? 0, "x"), y: numberIn(spec.y ?? 0, "y") });
-    } else draw(block);
+    } else {
+      draw(block);
+      block.auto = spec.x == null && spec.y == null && !["line", "freedraw", "highlighter", "arrow"].includes(String(spec.type));
+    }
   }
 
   // Explicit frames reserve their own area. Find a spot *inside* for children
@@ -191,7 +196,11 @@ export async function buildWhiteboardScene(value: unknown, options: { allowedPag
     ...blocks.filter((b) => !b.auto && b.parts.length).map((b) => drawingBounds(b.parts)),
   ]);
   const placeNext = (parts: WhiteboardElement[]) => {
-    if (occupied) placeBlock(parts, { x: occupied.x + occupied.width + 120, y: occupied.y });
+    if (occupied) {
+      const x = occupied.x + occupied.width + 120;
+      const box = drawingBounds(parts);
+      placeBlock(parts, x + box.width <= 50_000 ? { x, y: occupied.y } : { x: occupied.x, y: occupied.y + occupied.height + 120 });
+    }
     occupied = unionBoxes([...(occupied ? [occupied] : []), drawingBounds(parts)]);
   };
   for (const block of blocks) if (block.auto) placeNext(block.parts);
@@ -219,6 +228,7 @@ export async function buildWhiteboardScene(value: unknown, options: { allowedPag
   if (new Set(elements.map((el) => el.id)).size !== elements.length) throw new WhiteboardEditError("Duplicate diagram element ID.");
   checkDrawingBounds(elements);
   const data = JSON.parse(JSON.stringify(sceneToStored({ elements, files: {}, appState }).data)) as StoredWhiteboard;
+  verifyPrimitive(request, data.elements);
   try {
     if (validateCanvasData("whiteboard", data).filePaths.length) throw new WhiteboardEditError("Generated whiteboards cannot reference files.");
   } catch (error) {

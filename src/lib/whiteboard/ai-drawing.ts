@@ -1,6 +1,7 @@
 import { convertToExcalidrawElements } from "@excalidraw/element";
 import type { ExcalidrawElementSkeleton } from "@excalidraw/element/transform";
 import { safeSlice } from "@/lib/page-ai/clip";
+import { equalShapeSize, isEqualShape, nativeShape, verifyShapeSize } from "./ai-geometry";
 import { ensureTextMetrics, freeTextLayout } from "./ai-label";
 import { addBoundRef, computeArrowGeometry, elementBounds, isArrowBindableElement, quoteId, unionBoxes, WhiteboardEditError, type Box } from "./ai-layout";
 import { FONT_SIZE_PX, HEX_COLOR, NAMED_COLORS, STICKY_DEFAULT } from "./ai-style";
@@ -12,7 +13,7 @@ import { isMindmapSource, MindmapParseError, parseMindmap } from "./mindmap/pars
 import type { WhiteboardAppState, WhiteboardElement } from "./scene";
 import { withServerDom } from "./server-dom";
 
-export const DRAW_TYPES = ["rectangle", "ellipse", "diamond", "stickynote", "text", "line", "freedraw", "highlighter", "arrow"] as const;
+export const DRAW_TYPES = ["rectangle", "ellipse", "square", "circle", "diamond", "stickynote", "text", "line", "freedraw", "highlighter", "arrow"] as const;
 export const MAX_SCENE_ELEMENTS = 3_000;
 export const MAX_AI_TEXT_LENGTH = 2_000;
 const MAX_POINTS = 2_000;
@@ -54,7 +55,7 @@ export function numberIn(value: unknown, name: string, min = -LIMIT, max = LIMIT
   return value;
 }
 
-function choice<T extends string>(value: unknown, name: string, allowed: readonly T[]): T {
+export function choice<T extends string>(value: unknown, name: string, allowed: readonly T[]): T {
   if (!allowed.includes(value as T)) throw new WhiteboardEditError(`${name} must be one of ${allowed.join(", ")}.`);
   return value as T;
 }
@@ -102,6 +103,12 @@ export function drawingFontSize(value: unknown, fallback: number): number {
 
 export function drawingFont(value: unknown): number {
   return preset(FONT_FAMILIES, value ?? "normal", "fontFamily");
+}
+
+export function drawingLink(value: unknown) {
+  const link = typeof value === "string" && /^(https?:\/\/|mailto:)/i.test(value.trim()) && normalizeExternalLink(value);
+  if (!link || /\/api\/pages\/files\?/i.test(link)) throw new WhiteboardEditError("Links require an explicit http, https or mailto URL.");
+  return link;
 }
 
 // Only copy explicitly supported properties. Never spread model input onto an element.
@@ -164,7 +171,7 @@ function point(value: unknown): Point {
   return [numberIn(value[0], "point x"), numberIn(value[1], "point y")];
 }
 
-function pathGeometry(input: Fields, line: boolean, elbowed: boolean, forceHorizontal?: boolean) {
+export function pathGeometry(input: Fields, line: boolean, elbowed: boolean, forceHorizontal?: boolean) {
   if (!Array.isArray(input.points) || input.points.length < 2 || input.points.length > MAX_POINTS) {
     throw new WhiteboardEditError("Provide 2 to 2,000 points per line, arrow or stroke.");
   }
@@ -263,7 +270,8 @@ export function drawElement(input: Fields, options: {
 }): WhiteboardElement[] {
   const kind = choice(input.type, "type", DRAW_TYPES);
   const highlighter = kind === "highlighter";
-  const type = highlighter ? "freedraw" : kind;
+  const type = highlighter ? "freedraw" : nativeShape(kind);
+  const fixed = isEqualShape(kind) ? equalShapeSize(input) : null;
   const sticky = type === "stickynote";
   const path = type === "line" || type === "arrow" || type === "freedraw";
   const shape = !path && type !== "text";
@@ -280,11 +288,7 @@ export function drawElement(input: Fields, options: {
     backgroundColor: shape && palette != null ? color(palette, "fill") : sticky ? STICKY_DEFAULT.fill : "transparent",
     ...style,
   };
-  if (input.link != null) {
-    const link = typeof input.link === "string" && /^(https?:\/\/|mailto:)/i.test(input.link.trim()) && normalizeExternalLink(input.link);
-    if (!link || /\/api\/pages\/files\?/i.test(link)) throw new WhiteboardEditError("Links require an explicit http, https or mailto URL.");
-    skeleton.link = link;
-  }
+  if (input.link != null) skeleton.link = drawingLink(input.link);
   const binding = type === "arrow" ? boundPath(input, options.resolve) : undefined;
   if (path) {
     const arrowType = choice(input.arrowType ?? (type === "arrow" && input.roundness === "round" ? "round" : "sharp"), "arrowType", ["sharp", "round", "elbowed"]);
@@ -305,11 +309,12 @@ export function drawElement(input: Fields, options: {
       if (!("endArrowhead" in style)) skeleton.endArrowhead = "arrow";
     }
   } else {
-    skeleton.x = numberIn(input.x, "x");
-    skeleton.y = numberIn(input.y, "y");
+    skeleton.x = numberIn(input.x ?? 0, "x");
+    skeleton.y = numberIn(input.y ?? 0, "y");
     if (shape) {
-      skeleton.width = numberIn(input.width ?? (sticky ? 200 : undefined), "width", 0.01);
-      skeleton.height = numberIn(input.height ?? (sticky ? 200 : undefined), "height", 0.01);
+      skeleton.width = numberIn(fixed?.width ?? input.width ?? (sticky ? 200 : 160), "width", 0.01);
+      skeleton.height = numberIn(fixed?.height ?? input.height ?? (sticky ? 200 : 100), "height", 0.01);
+      if (fixed && input.roundness == null) skeleton.roundness = null;
     }
   }
   const raw = input.text ?? input.label;
@@ -332,6 +337,7 @@ export function drawElement(input: Fields, options: {
   }
   const parts = convertSkeletons([skeleton]);
   const main = parts.find((el) => el.id === options.id)!;
+  if (shape && !sticky) verifyShapeSize(main, fixed ?? input);
   // Sticky labels can change their container's ink. Preserve the requested stroke.
   if (sticky) Object.assign(main, { strokeColor: skeleton.strokeColor, backgroundColor: skeleton.backgroundColor });
   if (type === "text") Object.assign(main, { x: skeleton.x, y: skeleton.y, originalText: text });

@@ -1,7 +1,8 @@
 import {
-  canvasSettings, checkDrawingBounds, convertSkeletons, drawElement, drawingBounds, drawingColor, drawingFont, drawingGroups,
+  canvasSettings, checkDrawingBounds, drawingFontSize, convertSkeletons, drawElement, drawingBounds, drawingColor, drawingFont, drawingGroups,
   drawingStyle, MAX_AI_TEXT_LENGTH, MAX_SCENE_ELEMENTS, nativeMindmap, numberIn, placeBlock as placeDrawing, sanitizeText, sourceText, type DRAW_TYPES,
 } from "./ai-drawing";
+import { equalShapeSize, isEqualShape, nativeShape, primitiveInput, requestedPrimitive, verifyPrimitive, verifyShapeSize } from "./ai-geometry";
 import { diagramToWhiteboard } from "./diagram";
 import { MAX_CANVAS_BYTES, MAX_WHITEBOARD_ELEMENTS, validateCanvasData } from "@/lib/canvas-document";
 import { NoteValidationError } from "@/lib/note-document";
@@ -42,7 +43,7 @@ import {
   type LayoutUnit,
   type UnitIndex,
 } from "@/lib/whiteboard/ai-layout";
-import { AI_FONT_SIZES, FONT_SIZE_PX, HEX_COLOR, NAMED_COLORS, STICKY_DEFAULT, type AiFontSize } from "@/lib/whiteboard/ai-style";
+import { AI_FONT_SIZES, HEX_COLOR, NAMED_COLORS, STICKY_DEFAULT, type AiFontSize } from "@/lib/whiteboard/ai-style";
 import { NUNITO_FONT_FAMILY, randomElementId } from "@/lib/whiteboard/mindmap/elements";
 import {
   addMindmapChild,
@@ -86,7 +87,7 @@ const BLOCK_GAP = 48;
 // （quoteId。引用符・改行・行区切りで文の形を崩させない）。文字列でない値は文字列にしてから（無ければ空）。
 const quoteValue = (value: unknown) => quoteId(typeof value === "string" ? value : String(value ?? ""));
 
-export const AI_SHAPE_TYPES = ["rectangle", "ellipse", "diamond", "stickynote", "text"] as const;
+export const AI_SHAPE_TYPES = ["rectangle", "ellipse", "square", "circle", "diamond", "stickynote", "text"] as const;
 export type AiShapeType = (typeof AI_SHAPE_TYPES)[number];
 export const AI_STROKE_STYLES = ["solid", "dashed", "dotted"] as const;
 export type AiStrokeStyle = (typeof AI_STROKE_STYLES)[number];
@@ -120,8 +121,12 @@ function resolveColors(type: string, color: string | null | undefined): { stroke
   throw new WhiteboardEditError(`Unsupported color ${quoteValue(color)}. Use a color name (default, yellow, blue, green, orange, red, purple, teal, pink, gray) or a hex color like #d0ebff.`);
 }
 
-function fontSizePx(preset: AiFontSize | null | undefined, fallback = 20): number {
-  return preset ? FONT_SIZE_PX[preset] : fallback;
+function fontPixels(i: number, op: WhiteboardEditOp) {
+  if (op.fontSize == null) return null;
+  if (typeof op.fontSize !== "number" && !/^\d+(?:\.\d+)?$/.test(String(op.fontSize).trim())) {
+    checkChoice(i, op.op, "fontSize", op.fontSize, AI_FONT_SIZES);
+  }
+  return drawingFontSize(op.fontSize, 20);
 }
 
 const num = (value: unknown, fallback = 0) => (typeof value === "number" && Number.isFinite(value) ? value : fallback);
@@ -129,13 +134,17 @@ const num = (value: unknown, fallback = 0) => (typeof value === "number" && Numb
 // 新しい要素の大きさ。図形は折り返した文字が入る大きさ（文字そのものは折り返さずに渡し、Excalidraw が図形の幅で折り返す）。
 // 見積もった大きさを、変換が文字を入れたあとの本当の大きさ（containerSizeForLabel）にそろえる。
 // 自由な文字は ai-label.ts の freeTextLayout と同じ大きさ。
-function measureBox(type: AiShapeType, text: string, fontSize: number): { width: number; height: number } {
+function measureBox(type: AiShapeType, text: string, fontSize: number, input: { width?: number | null; height?: number | null } = {}): { width: number; height: number } {
+  if (isEqualShape(type)) return equalShapeSize(input);
   if (type === "text") {
-    const laid = freeTextLayout(text || "Text", fontSize);
+    const laid = freeTextLayout(text || "Text", fontSize, { fixedWidth: input.width == null ? null : numberIn(input.width, "width", 1) });
     return { width: Math.ceil(laid.width), height: Math.ceil(laid.height) };
   }
   const guess = guessShapeBox(type, text, fontSize);
-  return containerSizeForLabel(type, guess.width, guess.height, text, fontSize);
+  const width = input.width == null ? guess.width : numberIn(input.width, "width", 0.01);
+  const height = input.height == null ? guess.height : numberIn(input.height, "height", 0.01);
+  const size = containerSizeForLabel(type, width, height, text, fontSize);
+  return { width: input.width ?? size.width, height: input.height ?? size.height };
 }
 
 function guessShapeBox(type: Exclude<AiShapeType, "text">, text: string, fontSize: number): { width: number; height: number } {
@@ -178,13 +187,14 @@ function makeShapeSkeleton(opts: {
   text: string;
   fontSize: number;
   color?: string | null;
-  strokeStyle?: AiStrokeStyle | null;
   frameId?: string | null;
+  fixedWidth?: number | null;
+  roundness?: "round" | "sharp" | null;
 }): Record<string, unknown> {
   const colors = resolveColors(opts.type, opts.color);
   if (opts.type === "text") {
     const original = opts.text || "Text";
-    const laid = freeTextLayout(original, opts.fontSize);
+    const laid = freeTextLayout(original, opts.fontSize, { fixedWidth: opts.fixedWidth });
     return {
       id: opts.id,
       type: "text",
@@ -206,7 +216,7 @@ function makeShapeSkeleton(opts: {
   }
   const base: Record<string, unknown> = {
     id: opts.id,
-    type: opts.type,
+    type: nativeShape(opts.type),
     x: opts.x,
     y: opts.y,
     width: opts.width,
@@ -215,9 +225,9 @@ function makeShapeSkeleton(opts: {
     backgroundColor: colors.backgroundColor,
     fillStyle: "solid",
     strokeWidth: opts.type === "stickynote" ? 1 : 2,
-    strokeStyle: opts.strokeStyle ?? "solid",
+    strokeStyle: "solid",
     roughness: 0,
-    ...(opts.type === "rectangle" ? { roundness: { type: 3 } } : {}),
+    roundness: opts.roundness === "round" || (opts.roundness == null && opts.type === "rectangle" && opts.text) ? { type: 3 } : null,
     ...(opts.frameId ? { frameId: opts.frameId } : {}),
   };
   if (opts.text) {
@@ -628,7 +638,10 @@ export type StructuredCreateFrame = {
 export type StructuredCreateItem = {
   ref: string;
   type: AiShapeType;
-  text: string;
+  text?: string | null;
+  width?: number | null;
+  height?: number | null;
+  roundness?: "round" | "sharp" | null;
   color?: string | null;
   frameRef?: string | null;
 };
@@ -834,7 +847,7 @@ export function buildStructuredWhiteboard(
     }
     const text = sanitizeText(typeof item.text === "string" ? item.text : "");
     const fontSize = item.type === "stickynote" ? 18 : 20;
-    const box = measureBox(item.type, text, fontSize);
+    const box = measureBox(item.type, text, fontSize, item);
     const id = newId();
     const frameRef = typeof item.frameRef === "string" && item.frameRef.trim() ? item.frameRef.trim() : null;
     if (frameRef && !frameRefs.has(frameRef)) {
@@ -897,7 +910,9 @@ export function buildStructuredWhiteboard(
         y: origin.y + pos.y,
         width: it.box.width,
         height: it.box.height,
-        text: it.spec.text,
+        text: it.spec.text ?? "",
+        fixedWidth: it.spec.width,
+        roundness: it.spec.roundness,
         fontSize,
         color: it.spec.color,
         frameId: fp.entry.id,
@@ -920,7 +935,9 @@ export function buildStructuredWhiteboard(
         y: pos.y,
         width: it.box.width,
         height: it.box.height,
-        text: it.spec.text,
+        text: it.spec.text ?? "",
+        fixedWidth: it.spec.width,
+        roundness: it.spec.roundness,
         fontSize,
         color: it.spec.color,
       }));
@@ -932,6 +949,12 @@ export function buildStructuredWhiteboard(
   // Convert shapes/frames first so we have accurate bounds for arrows.
   const elements = skeletons.length ? convertSkeletons(skeletons) : [];
   const byId = new Map(elements.map((el) => [el.id, el]));
+
+  for (const { id, spec, box } of itemRefs.values()) {
+    if (spec.type !== "text" && spec.type !== "stickynote") {
+      verifyShapeSize(byId.get(id)!, isEqualShape(spec.type) ? box : spec);
+    }
+  }
 
   // Add connections as bound arrows.
   for (const conn of connections) {
@@ -1034,7 +1057,7 @@ export type WhiteboardEditOp = {
   text?: string | null;
   color?: string | null;
   strokeStyle?: AiStrokeStyle | null;
-  fontSize?: AiFontSize | number | null;
+  fontSize?: AiFontSize | number | `${number}` | null;
   fromId?: string | null;
   toId?: string | null;
   frameId?: string | null;
@@ -1144,7 +1167,11 @@ type Diagram = Awaited<ReturnType<typeof diagramToWhiteboard>>;
 
 // Mermaid is asynchronous. Convert only those sources up front, then run every
 // operation (including placement, refs and locks) in order in the same transaction.
-export async function applyWhiteboardEditsAsync(currentData: unknown, rawOps: unknown): Promise<WhiteboardEditResult> {
+export async function applyWhiteboardEditsAsync(currentData: unknown, rawOps: unknown, userRequest?: string): Promise<WhiteboardEditResult> {
+  const request = requestedPrimitive(userRequest);
+  if (request && Array.isArray(rawOps) && rawOps.length <= MAX_AI_WHITEBOARD_OPS) {
+    rawOps = rawOps.map((op) => op?.op === "draw" || op?.op === "add_element" ? primitiveInput(op, request, "elementType") : op);
+  }
   const diagrams = new Map<number, Diagram>();
   if (Array.isArray(rawOps) && rawOps.length <= MAX_AI_WHITEBOARD_OPS) {
     let total = 0;
@@ -1160,7 +1187,12 @@ export async function applyWhiteboardEditsAsync(currentData: unknown, rawOps: un
       }
     }
   }
-  return withOpIndex((at) => applyWhiteboardEditsAt(currentData, rawOps, randomElementId, at, diagrams));
+  const result = withOpIndex((at) => applyWhiteboardEditsAt(currentData, rawOps, randomElementId, at, diagrams));
+  if (request) {
+    const existing = new Set(storedToScene(currentData).elements.map((el) => el.id));
+    verifyPrimitive(request, result.data.elements.filter((el) => !existing.has(el.id)));
+  }
+  return result;
 }
 
 export function applyWhiteboardEdits(
@@ -1695,7 +1727,7 @@ function applyWhiteboardEditsAt(
           ? { x: aBox.x - box.width - ELEMENT_GAP, y: aBox.y }
           : { x: aBox.x + aBox.width + ELEMENT_GAP, y: aBox.y };
     let pos: { x: number; y: number };
-    if (op.op !== "add_element" && (op.x != null || op.y != null)) {
+    if (op.x != null || op.y != null) {
       pos = { x: numberIn(op.x ?? 0, "x"), y: numberIn(op.y ?? 0, "y") };
     } else if (targetFrame) {
       const insideObstacles = buildScopeIndex(elements, targetFrame.id).inScope(targetFrame.id).map((unit) => unit.box);
@@ -1738,12 +1770,33 @@ function applyWhiteboardEditsAt(
       continue;
     }
 
-    if (op.op === "draw" || op.op === "add_mindmap" || op.op === "add_diagram") {
+    if (op.op === "draw" || op.op === "add_element" || op.op === "add_mindmap" || op.op === "add_diagram") {
       let parts: WhiteboardElement[];
       let frame: WhiteboardElement | null = null;
       let primaryId: string;
-      if (op.op === "draw") {
-        if (op.frameId != null) {
+      if (op.op === "draw" || op.op === "add_element") {
+        const shape = (AI_SHAPE_TYPES as readonly unknown[]).includes(op.elementType);
+        if (!shape && op.op === "add_element") {
+          throw new WhiteboardEditError(`Operation #${i + 1} (add_element): elementType must be one of ${AI_SHAPE_TYPES.join(", ")}.`);
+        }
+        const type = op.elementType!;
+        const supportsText = type !== "line" && type !== "freedraw" && type !== "highlighter";
+        const text = supportsText && typeof op.text === "string" ? sanitizeText(op.text) : "";
+        const input = { ...op, type, fromRef: op.fromId, toRef: op.toId };
+        if (op.op === "add_element") {
+          const fontSize = fontPixels(i, op) ?? (type === "stickynote" ? 18 : 20);
+          checkChoice(i, "add_element", "strokeStyle", op.strokeStyle, AI_STROKE_STYLES);
+          const size = measureBox(type as AiShapeType, text, fontSize, op);
+          const colors = resolveColors(type, op.color);
+          Object.assign(input, {
+            text: text || (type === "text" ? "Text" : null),
+            strokeColor: op.strokeColor ?? colors.strokeColor,
+            backgroundColor: op.backgroundColor ?? colors.backgroundColor,
+            roundness: op.roundness ?? (type === "rectangle" && text && op.width == null && op.height == null ? "round" : null),
+            ...(type === "text" ? {} : size),
+          });
+        }
+        if (op.frameId != null && op.frameId !== "") {
           const found = typeof op.frameId === "string" && findLive(op.frameId.trim());
           if (!found || found.type !== "frame") throw notFound(i, op.op, "frame", op.frameId);
           frame = found;
@@ -1758,13 +1811,19 @@ function applyWhiteboardEditsAt(
             }
           }
         }
+        if (shape && !frame && typeof op.nearId === "string" && op.nearId.trim()) {
+          const anchor = resolveContainer(op.nearId.trim());
+          if (anchor) frame = frameOf(anchor);
+        }
         primaryId = newId();
-        parts = drawElement({ ...op, type: op.elementType, fromRef: op.fromId, toRef: op.toId }, {
+        parts = drawElement(input, {
           id: primaryId, frameId: frame?.id ?? null, groups, resolve: resolveContainer,
         });
-        const type = op.elementType!;
-        const supportsText = type !== "line" && type !== "freedraw" && type !== "highlighter";
-        const text = supportsText && typeof op.text === "string" ? sanitizeText(op.text) : "";
+        if (shape && op.x == null && op.y == null) {
+          const { pos, targetFrame } = placeAddition(op, i, drawingBounds(parts));
+          placeDrawing(parts, pos);
+          frame = targetFrame;
+        }
         changes.push({
           op: "add", block: 0, target: { type: "elements", count: 1, name: shortLabel(text, type) },
           after: `${type}: ${text || "(empty)"}`,
@@ -1805,48 +1864,6 @@ function applyWhiteboardEditsAt(
       addElements(parts);
       if (frame) session.growFrame(frame.id);
       registerRef(op.ref, primaryId);
-      continue;
-    }
-
-    if (op.op === "add_element") {
-      if (!op.elementType || !(AI_SHAPE_TYPES as readonly string[]).includes(op.elementType)) {
-        throw new WhiteboardEditError(`Operation #${i + 1} (add_element): elementType must be one of ${AI_SHAPE_TYPES.join(", ")}.`);
-      }
-      const fontPreset = checkChoice(i, "add_element", "fontSize", op.fontSize, AI_FONT_SIZES);
-      checkChoice(i, "add_element", "strokeStyle", op.strokeStyle, AI_STROKE_STYLES);
-      const text = typeof op.text === "string" ? sanitizeText(op.text) : "";
-      const fSize = fontSizePx(fontPreset, op.elementType === "stickynote" ? 18 : 20);
-      const box = measureBox(op.elementType as AiShapeType, text, fSize);
-      const id = newId();
-
-      const { targetFrame, pos } = placeAddition(op, i, box);
-      const created = convertSkeletons([makeShapeSkeleton({
-        id,
-        type: op.elementType as AiShapeType,
-        x: pos.x,
-        y: pos.y,
-        width: box.width,
-        height: box.height,
-        text,
-        fontSize: fSize,
-        color: op.color,
-        strokeStyle: op.strokeStyle,
-        frameId: targetFrame?.id ?? null,
-      })]);
-      for (const el of created) {
-        if (targetFrame) el.frameId = targetFrame.id;
-      }
-      addElements(created);
-      if (targetFrame) session.growFrame(targetFrame.id);
-      registerRef(op.ref, id);
-      focusIds.add(id);
-      const label = shortLabel(text, op.elementType);
-      changes.push({
-        op: "add",
-        block: 0,
-        target: { type: "elements", count: 1, name: label },
-        after: `${op.elementType}: ${text || "(empty)"}`,
-      });
       continue;
     }
 
@@ -2012,7 +2029,7 @@ function applyWhiteboardEditsAt(
       if (typeof op.elementId !== "string" || !op.elementId.trim()) {
         throw new WhiteboardEditError(`Operation #${i + 1} (update_element): elementId is required.`);
       }
-      const fontPreset = checkChoice(i, "update_element", "fontSize", op.fontSize, AI_FONT_SIZES);
+      const explicitPx = fontPixels(i, op);
       checkChoice(i, "update_element", "strokeStyle", op.strokeStyle, AI_STROKE_STYLES);
       const rawId = op.elementId.trim();
       const direct = findLive(rawId);
@@ -2081,7 +2098,7 @@ function applyWhiteboardEditsAt(
         } else if (target.type === "text") {
           if (prevText !== nextText) {
             session.noteBefore(target);
-            fitFreeText(target, nextText || " ", fontSizePx(fontPreset, num(target.fontSize, 20)));
+            fitFreeText(target, nextText || " ", explicitPx ?? num(target.fontSize, 20));
             target.originalText = nextText;
             beforeSummary.push(prevText || "(empty)");
             afterSummary.push(nextText || "(empty)");
@@ -2093,7 +2110,6 @@ function applyWhiteboardEditsAt(
             throw new WhiteboardEditError(`Operation #${i + 1} (update_element): element type "${target.type}" cannot hold a bound text label.`);
           }
           const bound = elements.find((item) => item.isDeleted !== true && item.type === "text" && item.containerId === target.id);
-          const explicitPx = fontPreset ? FONT_SIZE_PX[fontPreset] : null;
           if (bound) {
             if (prevText !== nextText) {
               relabel(bound, nextText, explicitPx);
@@ -2157,8 +2173,8 @@ function applyWhiteboardEditsAt(
         }
       }
 
-      if (fontPreset !== null && fontPreset !== undefined) {
-        const px = FONT_SIZE_PX[fontPreset];
+      if (explicitPx !== null) {
+        const px = explicitPx;
         const textTarget = textElementOf();
         if (textTarget && ceilingOf(textTarget) !== px) {
           const currentText = typeof textTarget.originalText === "string" ? textTarget.originalText : typeof textTarget.text === "string" ? textTarget.text : "";
@@ -2172,7 +2188,7 @@ function applyWhiteboardEditsAt(
         }
         // 前からあった文字の大きさが変わるときだけ書く（今ここで作ったラベルには前の大きさが無い）。
         if (textBefore && sizeBefore !== px) {
-          afterSummary.push(`size: ${fontPreset}`);
+          afterSummary.push(`size: ${op.fontSize}`);
           changed = true;
         }
       }
