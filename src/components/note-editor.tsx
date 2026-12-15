@@ -6,7 +6,7 @@ import { BlockNoteView } from "@blocknote/ariakit";
 import { SideMenuExtension, SuggestionMenu, filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from "@blocknote/core/extensions";
 import { BasicTextStyleButton, BlockColorsItem, ColorStyleButton, CreateLinkButton, DragHandleMenu, FileCaptionButton, FileDeleteButton, FileDownloadButton, FilePanel, FilePanelController, FilePreviewButton, FileRenameButton, FormattingToolbar, FormattingToolbarController, SideMenu, SideMenuController, SuggestionMenuController, TableCellMergeButton, TableColumnHeaderItem, TableRowHeaderItem, getDefaultReactSlashMenuItems, useBlockNoteEditor, useComponentsContext, useCreateBlockNote, useDictionary, useEditorState, useExtensionState, usePortalElement, type DefaultReactSuggestionItem, type FilePanelProps, type SuggestionMenuProps } from "@blocknote/react";
 import { CalendarDays, Check, CheckSquare, ChevronRight, Code2, Columns2, Columns3, Columns4, Copy, GripVertical, Heading1, ImagePlus, Lightbulb, ListTree, Loader2, Palette, Radical, Shapes, Sigma, Trash2, Heading2, Heading3, List, ListOrdered, Minus, Plus, Quote, Table, Text, Type, Upload } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref, type RefObject } from "react";
+import { Fragment, createContext, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref, type RefObject } from "react";
 import "@blocknote/ariakit/style.css";
 import { AppIcon } from "@/components/app-icon";
 import { WorkspaceImageDialog } from "@/components/workspace-image-dialog";
@@ -23,6 +23,7 @@ import { safeSlice } from "@/lib/page-ai/clip";
 import { externalFilesGuard, imageOnlyHtml, isImageFileTransfer } from "@/components/note-external-files";
 import { storageLimitFromUpload } from "@/lib/storage-limit-client";
 import { StorageLimitError } from "@/lib/usage-plans";
+import { isNodeSelectionLike } from "@/lib/note-media-interaction";
 import { normalizeQuote } from "@/lib/chat-quote";
 import { useTheme } from "@/lib/theme";
 import { createCalloutBlockSpec } from "@/components/note-callout";
@@ -567,22 +568,44 @@ function InlineMathToolbarButton() {
   );
 }
 
-function NoteFormattingToolbar() {
+function hasNonWhitespaceInRange(doc: Editor["prosemirrorState"]["doc"], from: number, to: number) {
+  if (from >= to) return false;
+  let found = false;
+  doc.nodesBetween(from, to, (node, pos) => {
+    if (found) return false;
+    if (node.text) found = /\S/.test(node.text.slice(Math.max(0, from - pos), to - pos));
+    return !found;
+  });
+  return found;
+}
+
+type ToolbarEditor = Pick<Editor, "getSelection" | "getTextCursorPosition" | "isEditable" | "prosemirrorState">;
+
+export function readFormattingToolbarState(editor: ToolbarEditor, hasAskAi: boolean) {
+  const selected = editor.getSelection()?.blocks ?? [editor.getTextCursorPosition().block];
+  const media = selected.length === 1 && (selected[0].type === "image" || selected[0].type === "file");
+  const { isEditable, prosemirrorState: { selection, doc } } = editor;
+  const cellSelection = "$anchorCell" in selection;
+  const hasContent = selected.some((block) => block.content !== undefined);
+  const showAskAi = hasAskAi && !media && hasContent && !selection.empty && !isNodeSelectionLike(selection)
+    && hasNonWhitespaceInRange(doc, selection.from, selection.to);
+  const showType = isEditable && selected.length > 0 && NOTE_TEXT_BLOCKS.some((target) => blockMatchesTarget(selected[0], target));
+  const showLink = isEditable && hasContent && !selection.empty && !cellSelection;
+  const showStyles = isEditable && hasContent;
+  const showColor = isEditable && hasContent;
+  const visible = media || showAskAi || showType || showLink || showStyles || showColor;
+  return { selected, media, isEditable, cellSelection, hasContent, showAskAi, showType, showLink, showStyles, showColor, visible };
+}
+
+export function NoteFormattingToolbar() {
   const editor = useBlockNoteEditor(schema);
   const Components = useComponentsContext()!;
   const portalElement = usePortalElement();
   const onAskAi = useContext(NoteAskAiContext);
-  const selected = useEditorState({ editor, selector: () => editor.getSelection()?.blocks ?? [editor.getTextCursorPosition().block] });
-  // 画像・ファイルのブロックを選んでいるときは、文字の装飾ではなくファイル用の操作を出す。
-  const media = selected.length === 1 && (selected[0].type === "image" || selected[0].type === "file");
+  const { selected, media, cellSelection, showAskAi, showType, showLink, showStyles, showColor } = useEditorState({
+    editor, selector: () => readFormattingToolbarState(editor, Boolean(onAskAi)),
+  });
   const t = useT();
-  const typeItems = NOTE_TEXT_BLOCKS.map((target) => ({
-    text: t(target.title), icon: <Text size={16} />,
-    // 種類の違うブロックをまとめて選択すると一致する項目がなくなり、BlockNote の Select が落ちる。
-    // Notion と同じく先頭ブロックの種類を表示する。
-    isSelected: !!selected[0] && blockMatchesTarget(selected[0], target),
-    onClick: () => convertBlocks(editor as NoteBlockEditorLike, target, selected),
-  }));
   if (media) return <FormattingToolbar>
     <FileCaptionButton />
     <NoteFileReplaceButton />
@@ -591,49 +614,72 @@ function NoteFormattingToolbar() {
     <FilePreviewButton />
     <FileDeleteButton />
   </FormattingToolbar>;
-  return <FormattingToolbar>
-    {onAskAi && <>
-      <button type="button" className="notes-toolbar-ask-ai"
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => {
-          const text = normalizeQuote(editor.getSelectedText() || window.getSelection()?.toString() || "");
-          if (text) onAskAi({ text });
-        }}>
-        <AppIcon size={15} />
-        <span>{t("Ask NoteFable")}</span>
-      </button>
-      <span className="notes-toolbar-sep" />
-    </>}
-    {/* 区切り線など対応する種類がない選択では、BlockNote 標準と同じく種類の選択を出さない（Select が落ちるため）。 */}
-    {typeItems.some((item) => item.isSelected) && <>
-      <Components.FormattingToolbar.Select className="bn-select" portalElement={portalElement} items={typeItems} />
-      <span className="notes-toolbar-sep" />
-    </>}
-    {/* Notion と同じ並び: 種類 | リンク | B I U S コード | 色。配置・インデント操作は出さない。 */}
-    <CreateLinkButton />
-    <span className="notes-toolbar-sep" />
-    <BasicTextStyleButton basicTextStyle="bold" />
-    <BasicTextStyleButton basicTextStyle="italic" />
-    <BasicTextStyleButton basicTextStyle="underline" />
-    <BasicTextStyleButton basicTextStyle="strike" />
-    <BasicTextStyleButton basicTextStyle="code" />
-    <InlineMathToolbarButton />
-    <span className="notes-toolbar-sep" />
-    <ColorStyleButton />
-    {/* 表で複数のセルを選んだ時だけ出る。 */}
-    <TableCellMergeButton />
-  </FormattingToolbar>;
+  const groups: ReactNode[] = [];
+  if (showAskAi && onAskAi) groups.push(
+    <button key="ask-ai" type="button" className="notes-toolbar-ask-ai"
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() => {
+        const text = normalizeQuote(editor.getSelectedText());
+        if (text) onAskAi({ text });
+      }}>
+      <AppIcon size={15} />
+      <span>{t("Ask NoteFable")}</span>
+    </button>,
+  );
+  if (showType) {
+    const typeItems = NOTE_TEXT_BLOCKS.map((target) => ({
+      text: t(target.title), icon: <Text size={16} />,
+      // 種類の違うブロックをまとめて選択すると一致する項目がなくなり、BlockNote の Select が落ちる。
+      // Notion と同じく先頭ブロックの種類を表示する。
+      isSelected: !!selected[0] && blockMatchesTarget(selected[0], target),
+      onClick: () => convertBlocks(editor as NoteBlockEditorLike, target, selected),
+    }));
+    groups.push(<Components.FormattingToolbar.Select key="type" className="bn-select" portalElement={portalElement} items={typeItems} />);
+  }
+  if (showLink) groups.push(<CreateLinkButton key="link" />);
+  if (showStyles) groups.push(
+    <Fragment key="styles">
+      <BasicTextStyleButton basicTextStyle="bold" />
+      <BasicTextStyleButton basicTextStyle="italic" />
+      <BasicTextStyleButton basicTextStyle="underline" />
+      <BasicTextStyleButton basicTextStyle="strike" />
+      <BasicTextStyleButton basicTextStyle="code" />
+      <InlineMathToolbarButton />
+    </Fragment>,
+  );
+  if (showColor) groups.push(
+    <Fragment key="color">
+      <ColorStyleButton />
+      {cellSelection && <TableCellMergeButton />}
+    </Fragment>,
+  );
+  if (!groups.length) return null;
+  return <FormattingToolbar>{groups.flatMap((group, index) => index === 0 ? [group] : [
+    <span key={`sep-${index}`} className="notes-toolbar-sep" aria-hidden="true" />, group,
+  ])}</FormattingToolbar>;
 }
 
-// ネイティブアプリが編集バーを描くとき：文字の書式はアプリのバーに任せ、画像・ファイルの操作だけをここに出す。
+// ネイティブの編集バーにないメディア操作とセルの結合だけを残す。
 function NativeMediaToolbar() {
   const editor = useBlockNoteEditor(schema);
-  const selected = useEditorState({ editor, selector: () => editor.getSelection()?.blocks ?? [editor.getTextCursorPosition().block] });
-  const media = selected.length === 1 && (selected[0].type === "image" || selected[0].type === "file");
-  // 表で複数のセルを選んだとき（CellSelection）は、セルの結合だけを出す。
-  const cells = useEditorState({ editor, selector: () => "$anchorCell" in editor.prosemirrorState.selection });
-  if (media) return <NoteFormattingToolbar />;
-  return cells ? <FormattingToolbar><TableCellMergeButton /></FormattingToolbar> : null;
+  const action = useEditorState({ editor, selector: () => {
+    const { media, isEditable, cellSelection } = readFormattingToolbarState(editor, false);
+    return media ? "media" : isEditable && cellSelection ? "merge" : null;
+  } });
+  if (action === "media") return <NoteFormattingToolbar />;
+  return action === "merge" ? <FormattingToolbar><TableCellMergeButton /></FormattingToolbar> : null;
+}
+
+export function NoteFormattingToolbarController({ nativeEditBar }: { nativeEditBar: boolean }) {
+  const editor = useBlockNoteEditor(schema);
+  const onAskAi = useContext(NoteAskAiContext);
+  const visible = useEditorState({ editor, selector: () => {
+    const state = readFormattingToolbarState(editor, !nativeEditBar && Boolean(onAskAi));
+    return nativeEditBar ? state.media || (state.isEditable && state.cellSelection) : state.visible;
+  } });
+  // 中身だけ消すと BlockNote のポップオーバーが前の表示と Escape の処理を残す。
+  if (!visible) return null;
+  return <FormattingToolbarController formattingToolbar={nativeEditBar ? NativeMediaToolbar : NoteFormattingToolbar} />;
 }
 
 type NoteEditorProps = {
@@ -1266,7 +1312,7 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
       // 型の上の Block は BlockNote 既定のスキーマ。コールアウトを含むこのエディターの文書も、保存する JSON としては同じ形。
       onChange(editor.document as unknown as NoteContent["blocks"]);
     }}>
-      {!selectedMediaId && <FormattingToolbarController formattingToolbar={nativeEditBar ? NativeMediaToolbar : NoteFormattingToolbar} />}
+      {!selectedMediaId && <NoteFormattingToolbarController nativeEditBar={nativeEditBar} />}
       <FilePanelController filePanel={NoteFilePanel} />
       {!hideSideMenu && <SideMenuController sideMenu={NoteSideMenu} floatingUIOptions={sideMenuFloatingOptions} />}
       <SuggestionMenuController triggerCharacter="/" suggestionMenuComponent={SlashMenu} getItems={async (query): Promise<SlashItem[]> => slashItems(query)} />
