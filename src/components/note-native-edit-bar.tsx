@@ -7,6 +7,7 @@ import { NOTE_TEXT_BLOCKS, blockMatchesTarget, canConvertBlock } from "@/lib/not
 import { BLOCK_COLORS, convertBlocks, duplicateBlocks, paintBlocksColor, type NoteBlockEditorLike } from "@/components/note-block-selection-ui";
 import { moveNoteBlocks, removeBlocksSafely } from "@/components/note-columns";
 import { buildNoteBlockSelection, normalizeBlockSelection, type SelectableBlock } from "@/lib/note-block-selection";
+import { isNodeSelectionLike } from "@/lib/note-media-interaction";
 import { normalizeQuote } from "@/lib/chat-quote";
 import { postToNative } from "@/lib/native-bridge";
 import {
@@ -71,7 +72,7 @@ function otherInputFocused(editor: NoteBlockEditorLike): boolean {
   return typing && !editor.domElement?.contains(active);
 }
 
-function readState(editor: NoteBlockEditorLike, editable: boolean, selectedBlockIds: string[]): EditState {
+export function readState(editor: NoteBlockEditorLike, editable: boolean, selectedBlockIds: string[]): EditState {
   const title = titleFocused();
   const other = !title && otherInputFocused(editor);
   const none = other ? { ...EMPTY_EDIT_STATE, focusedInput: true } : EMPTY_EDIT_STATE;
@@ -99,10 +100,11 @@ function readState(editor: NoteBlockEditorLike, editable: boolean, selectedBlock
   try { blocks = editor.getSelection()?.blocks ?? [editor.getTextCursorPosition().block]; } catch { blocks = []; }
   const history = { canUndo: undoDepth(editor.prosemirrorState) > 0, canRedo: redoDepth(editor.prosemirrorState) > 0 };
   if (blocks.length === 1 && (blocks[0].type === "image" || blocks[0].type === "file")) return { ...EMPTY_EDIT_STATE, context: "media", ...history };
+  const { selection } = editor.prosemirrorState;
   const styles = editor.getActiveStyles() as Record<string, unknown>;
   return {
     ...EMPTY_EDIT_STATE, ...history,
-    context: editor.prosemirrorState.selection.empty ? "caret" : "text",
+    context: selection.empty || isNodeSelectionLike(selection) || !blocks.some((block) => block.content !== undefined) ? "caret" : "text",
     marks: EDIT_MARKS.filter((mark) => styles[mark] === true),
     block: blockKey(blocks[0]),
     // 表のセルなど、文字のブロックでない所では種類を変えられない（convertBlocks と同じ条件）。
