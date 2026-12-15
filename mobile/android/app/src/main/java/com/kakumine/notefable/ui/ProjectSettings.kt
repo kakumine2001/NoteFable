@@ -69,6 +69,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.kakumine.notefable.R
+import com.kakumine.notefable.data.displayPageTitle as pageTitleWithPlaceholder
 import com.kakumine.notefable.data.ChatProjectDetail
 import com.kakumine.notefable.data.ChatProjectNote
 import com.kakumine.notefable.data.ChatProjectSummary
@@ -128,11 +129,31 @@ internal suspend fun loadProjectSettingsData(
 /** 一次最多列出的笔记数（网页 MAX_LISTED）；多了用筛选找。 */
 internal const val MAX_LISTED_NOTES = 100
 
-/** 筛选：标题（空标题按 "Untitled" 算）包含关键词，不分大小写（网页 listed）。 */
-fun filterProjectNotes(pages: List<ChatProjectNote>, filter: String, untitled: String): List<ChatProjectNote> {
+/** 筛选使用界面显示的标题，按页面类型匹配本地化占位符。 */
+fun filterProjectNotes(
+    pages: List<ChatProjectNote>, filter: String, untitled: String,
+    whiteboard: String = untitled, slides: String = untitled,
+): List<ChatProjectNote> {
     val query = filter.trim().lowercase()
     if (query.isEmpty()) return pages
-    return pages.filter { (it.title.ifEmpty { untitled }).lowercase().contains(query) }
+    return pages.filter { page ->
+        val placeholder = when (page.kind) {
+            PageKind.Note -> untitled
+            PageKind.Whiteboard -> whiteboard
+            PageKind.Slides -> slides
+        }
+        pageTitleWithPlaceholder(page.title, placeholder).lowercase().contains(query)
+    }
+}
+
+@Composable
+internal fun rememberFilteredProjectNotes(pages: List<ChatProjectNote>, filter: String): List<ChatProjectNote> {
+    val note = displayPageTitle(null)
+    val board = displayPageTitle(null, PageKind.Whiteboard)
+    val slides = displayPageTitle(null, PageKind.Slides)
+    return remember(pages, filter, note, board, slides) {
+        filterProjectNotes(pages, filter, note, board, slides)
+    }
 }
 
 /** 勾选 / 取消：已选的去掉；没满就加到最后；满了不变（网页 toggle）。 */
@@ -175,7 +196,6 @@ fun ProjectSettingsDialog(project: ChatProjectSummary, sidebar: SidebarViewModel
     // 有没保存的改动时想关的次数；大于 0 且还有改动时，底栏换成“未保存的更改”（放弃 / 保存），每次想关晃一下（网页同）。
     var attention by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
-    val untitled = stringResource(R.string.sb_untitled)
 
     LaunchedEffect(project.id, attempt) {
         val outcome = loadProjectSettingsData(
@@ -278,18 +298,18 @@ fun ProjectSettingsDialog(project: ChatProjectSummary, sidebar: SidebarViewModel
                                 horizontalArrangement = Arrangement.spacedBy(5.6.dp),
                                 verticalArrangement = Arrangement.spacedBy(5.6.dp),
                             ) {
-                                selected.forEach { note -> NoteChip(note.title.ifEmpty { untitled }, note.kind, enabled = !busy && verified) { selected = toggleProjectNote(selected, note) } }
+                                selected.forEach { note -> NoteChip(note, enabled = !busy && verified) { selected = toggleProjectNote(selected, note) } }
                             }
                         }
                         FilterField(filter, { filter = it }, stringResource(R.string.sb_filter_notes))
-                        val listed = filterProjectNotes(data.second, filter, untitled)
+                        val listed = rememberFilteredProjectNotes(data.second, filter)
                         val ids = selected.mapTo(HashSet()) { it.id }
                         if (listed.isNotEmpty()) {
                             Column(Modifier.padding(top = 6.4.dp).heightIn(max = 176.dp).verticalScroll(rememberScrollState())) {
                                 listed.take(MAX_LISTED_NOTES).forEach { page ->
                                     val checked = page.id in ids
                                     val inProject = page.inProject || page.projectId == project.id
-                                    NoteOption(page, untitled, checked = checked, blocked = !checked && full, busy = busy || !verified, inProject = inProject) {
+                                    NoteOption(page, checked = checked, blocked = !checked && full, busy = busy || !verified, inProject = inProject) {
                                         selected = toggleProjectNote(selected, page)
                                     }
                                 }
@@ -432,16 +452,17 @@ internal fun FilterField(value: String, onChange: (String) -> Unit, placeholder:
 // .project-settings-chip：全圆角、1px 深描边、#F7F7F5 底、13 字、内边距 2.4/3.2/2.4/8.8；页面类型图标 13（不显示表情，同网页）+ 4.8；
 // 移除键 28 圆（✕ 12 灰）。
 @Composable
-internal fun NoteChip(title: String, kind: PageKind, enabled: Boolean, onRemove: () -> Unit) {
+internal fun NoteChip(note: ChatProjectNote, enabled: Boolean, onRemove: () -> Unit) {
+    val title = displayPageTitle(note.title, note.kind)
     val remove = stringResource(R.string.sb_remove_title, title)
     Row(
         Modifier.border(1.dp, Sm.BorderStrong, CircleShape).clip(CircleShape).background(Sm.Sidebar)
             .padding(start = 8.8.dp, end = 3.2.dp, top = 2.4.dp, bottom = 2.4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        LucideIcon(pageKindIcon(kind), 13.dp, Sm.Text)
+        LucideIcon(pageKindIcon(note.kind), 13.dp, Sm.Text)
         Spacer(Modifier.width(4.8.dp))
-        Text(title, Modifier.widthIn(max = 220.dp), color = Sm.Text, fontSize = 13.sp, lineHeight = 19.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, Modifier.widthIn(max = 220.dp), color = pageTitleColor(note.title), fontSize = 13.sp, lineHeight = 19.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.width(4.8.dp))
         Box(
             Modifier.size(28.dp).clip(CircleShape).clickable(enabled = enabled, onClick = onRemove)
@@ -456,14 +477,13 @@ internal fun NoteChip(title: String, kind: PageKind, enabled: Boolean, onRemove:
 @Composable
 internal fun NoteOption(
     page: ChatProjectNote,
-    untitled: String,
     checked: Boolean,
     blocked: Boolean,
     busy: Boolean,
     inProject: Boolean = false,
     onToggle: () -> Unit,
 ) {
-    val title = page.title.ifEmpty { untitled }
+    val title = displayPageTitle(page.title, page.kind)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(6.dp))
             .background(if (checked) Sm.Hover else Color.Transparent)
@@ -478,7 +498,7 @@ internal fun NoteOption(
             NoteIcon(page.icon, 14.sp, 14.dp, Sm.Muted, page.kind)
         }
         Spacer(Modifier.width(8.8.dp))
-        Text(title, Modifier.weight(1f), color = if (blocked) Sm.Faint else Sm.Text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, Modifier.weight(1f), color = if (blocked) Sm.Faint else pageTitleColor(page.title), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (inProject) {
             Spacer(Modifier.width(6.dp))
             KnowledgePill(stringResource(R.string.sb_in_this_project))

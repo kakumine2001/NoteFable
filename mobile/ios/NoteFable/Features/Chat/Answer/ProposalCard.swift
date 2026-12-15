@@ -213,8 +213,8 @@ struct ProposalCard: View {
             if edit.titleBefore != nil || edit.titleAfter != nil {
                 VStack(alignment: .leading, spacing: 0) {
                     opLabel(L("proposal_rename"))
-                    beforeText(edit.titleBefore ?? "")
-                    afterText(edit.titleAfter ?? "")
+                    beforeText(displayPageTitle(edit.titleBefore, kind: edit.pageKind))
+                    afterText(displayPageTitle(edit.titleAfter, kind: edit.pageKind))
                 }
             }
             changeList(edit.changes)

@@ -6,11 +6,16 @@ import Observation
 /// 一次最多列出的笔记数（网页 MAX_LISTED）；多了用筛选找。
 let MAX_LISTED_NOTES = 100
 
-/// 筛选：标题（空标题按 "Untitled" 算）包含关键词，不分大小写（网页 listed）。
+/// 筛选：显示标题包含关键词，不分大小写（网页 listed）。
 func filterProjectNotes(_ pages: [ChatProjectNote], _ filter: String, _ untitled: String) -> [ChatProjectNote] {
     let query = ApiText.trim(filter).lowercased()
     if query.isEmpty { return pages }
-    return pages.filter { ($0.title.isEmpty ? untitled : $0.title).lowercased().contains(query) }
+    return pages.filter { page in
+        let title = page.kind == .note
+            ? displayPageTitle(page.title, untitled: untitled)
+            : displayPageTitle(page.title, kind: page.kind)
+        return title.lowercased().contains(query)
+    }
 }
 
 /// 勾选 / 取消：已选的去掉；没满就加到最后；满了不变（网页 toggle）。

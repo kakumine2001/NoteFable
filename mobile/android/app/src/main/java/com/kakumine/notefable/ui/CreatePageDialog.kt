@@ -71,7 +71,7 @@ fun CreatePageDialog(
                 Text(stringResource(R.string.create_page_working), color = Sm.Muted, fontSize = 14.sp, lineHeight = 20.sp)
             }
             is CreatePageJob.Done -> {
-                val text = stringResource(R.string.create_page_done, job.title) +
+                val text = stringResource(R.string.create_page_done, displayPageTitle(job.title)) +
                     if (job.partial) " " + stringResource(R.string.create_page_partial) else ""
                 Text(
                     text, color = Sm.Muted, fontSize = 14.sp, lineHeight = 20.sp,

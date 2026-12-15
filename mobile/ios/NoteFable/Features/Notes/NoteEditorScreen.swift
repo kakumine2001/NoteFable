@@ -281,7 +281,7 @@ struct NoteEditorScreen: View {
         let notes = app.notes
         let locked = page?.locked == true
         let statusText = noteSaveStateText(saveState)
-        let displayTitle = open.title.isEmpty ? L("workspace") : open.title
+        let displayTitle = displayPageTitle(open.title, kind: kind)
         let editablePage = kind == .whiteboard && !locked ? page : nil
         return VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 4) {
@@ -314,7 +314,7 @@ struct NoteEditorScreen: View {
                         Text(displayTitle)
                             .font(.nf(14.5, weight: 560))
                             .nfLineHeight(20, fontSize: 14.5)
-                            .foregroundStyle(Sm.text)
+                            .foregroundStyle(isUntitledPageTitle(open.title) ? Sm.muted : Sm.text)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
@@ -325,7 +325,7 @@ struct NoteEditorScreen: View {
                     Text(displayTitle)
                         .font(.nf(14.5, weight: 560))
                         .nfLineHeight(20, fontSize: 14.5)
-                        .foregroundStyle(Sm.text)
+                        .foregroundStyle(isUntitledPageTitle(open.title) ? Sm.muted : Sm.text)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
