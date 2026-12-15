@@ -93,6 +93,7 @@ export type CreateDraft = {
   // カードに出す本文（ノートは Markdown、ほかは読める文字）。
   content: string;
   parentId?: string | null;
+  projectId?: string | null;
   changes?: ProposalChange[];
   proposed: ProposedContent;
   images?: ProposalImage[];
@@ -109,6 +110,22 @@ export class AdapterError extends Error {
   constructor(message: string, readonly label?: string, readonly meta?: { code?: string; opIndex?: number; counts?: Record<string, number> }) {
     super(message);
   }
+}
+
+export const CREATE_PLACEMENT = "Use projectId from project context or list_projects for a top-level page in a project. Use parentId for a sub-page, which inherits its parent's project (pass projectId: null). Pass both as null for the Workspace root.";
+
+export const CREATE_PROJECT_ID = {
+  type: ["string", "null"],
+  description: "Project ID from project context or list_projects for a top-level page in that project. Pass null for the Workspace root or when parentId is set (the parent determines the project).",
+};
+
+// 古いツール呼び出しには配置先のキーが無いこともある。
+export function parseOptionalId(value: unknown, field: "parentId" | "projectId", label: string): string | null {
+  if (value == null) return null;
+  if (typeof value !== "string") {
+    throw new AdapterError(field === "parentId" ? "parentId must be a page ID or null." : "projectId must be a project ID or null.", label);
+  }
+  return value.trim().slice(0, 200) || null;
 }
 
 // 画像にする範囲。スライドは slideId の 1 枚、ホワイトボードは elementIds の要素を囲む範囲（空なら全体）。
@@ -141,7 +158,7 @@ export interface PageAdapter {
   // requireUnlocked が true のときは locked: false も原子的に条件へ含める（自動適用とロック操作の競合を防ぐ）。
   write(tx: Tx, target: { id: string; userId: string; version: number }, content: ValidatedContent, options: { ai: boolean; requireUnlocked?: boolean }): Promise<boolean>;
   // 適用（新規）：トランザクションの中でページを作る。parentId はサブページの親。
-  createPage(tx: Tx, userId: string, content: ValidatedContent, parentId: string | null): Promise<{ id: string; version: number }>;
+  createPage(tx: Tx, userId: string, content: ValidatedContent, parentId: string | null, projectId?: string | null): Promise<{ id: string; version: number }>;
   // 履歴に残す、いまの内容（トランザクションの中で読む）。
   snapshot(tx: Tx, page: { id: string; title: string; icon: string | null; blocks: unknown }): Promise<PageSnapshot>;
   // 履歴の内容を、元に戻すときに書ける形にする。

@@ -234,7 +234,11 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         onDispose { remove() }
     }
     DisposableEffect(notesViewModel, noteEmbedHost) {
-        noteEmbedHost.onPagesChanged = notesViewModel::refresh
+        noteEmbedHost.onPagesChanged = {
+            notesViewModel.invalidatePickerPagesCache()
+            notesViewModel.refresh()
+            sidebarViewModel.onWorkspacePagesChanged(refreshSummary = true)
+        }
         noteEmbedHost.onSlidesWizard = { editor, message ->
             when (message) {
                 is EmbedMessage.SlidesWizard ->
@@ -795,15 +799,26 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         // 撤销了新建的页面：移进回收站的页面先从列表里去掉，开着的关掉（网页 notefable:pages-trashed）。
         // 回答"存到笔记"建好了笔记（可能已离开那段对话）：同样刷新笔记列表（网页 notefable:page-created）。
         LaunchedEffect(app) {
-            app.answerExports().created.collect { notesViewModel.refresh() }
+            app.answerExports().created.collect {
+                notesViewModel.invalidatePickerPagesCache()
+                notesViewModel.refresh()
+            }
         }
         // 「画成图」画好了白板（窗口关着、在后台画完也一样）：同样刷新笔记列表。
         LaunchedEffect(diagrams) {
-            diagrams.created.collect { notesViewModel.refresh() }
+            diagrams.created.collect {
+                notesViewModel.invalidatePickerPagesCache()
+                notesViewModel.refresh()
+            }
         }
         LaunchedEffect(app, noteEmbedHost) {
             app.proposals.changes.collect { change ->
-                notesViewModel.onPagesTrashed(change.trashed)
+                if (change.trashed.isEmpty()) {
+                    notesViewModel.invalidatePickerPagesCache()
+                    sidebarViewModel.onWorkspacePagesChanged(refreshSummary = change.created)
+                } else {
+                    notesViewModel.onPagesTrashed(change.trashed)
+                }
                 notesViewModel.refresh()
                 val page = change.page
                 if (!change.created && page != null) {

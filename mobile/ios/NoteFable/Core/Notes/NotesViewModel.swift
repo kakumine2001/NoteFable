@@ -122,6 +122,10 @@ final class NotesViewModel {
         }
     }
 
+    func invalidatePickerPagesCache() {
+        pickerPagesCache = nil
+    }
+
     private func putShareCache(_ pageId: String, _ share: NoteShareState, owner: Int) {
         guard owner == identity else { return }
         shareCache[pageId] = share
@@ -590,6 +594,13 @@ final class NotesViewModel {
 
     // ---- 网页编辑器发来的消息 ----
 
+    /// 编辑器停靠时也可能收到后台完成的页面变更。
+    func onEmbedPagesChanged() {
+        invalidatePickerPagesCache()
+        refresh()
+        onWorkspacePagesChanged?(true)
+    }
+
     /// 界面收到编辑器 [editor]（[OpenNote.editor]）发来的消息时调用。flushed 由 [NoteEmbedBridge] 自己处理。
     func onEditorMessage(_ editor: String, _ message: EmbedMessage) {
         switch message {
@@ -613,7 +624,7 @@ final class NotesViewModel {
         case .openPage(let id): openNoteFromLink(id)
         // 打开聊天要切标签页，由界面层（NoteEditorWebView）交给 AppRouter.openChat，不会走到这里。
         case .openChat: break
-        case .pagesChanged: refresh()
+        case .pagesChanged: onEmbedPagesChanged()
         // slidesWizard 在 NoteEditorController 层处理（停靠期和全屏向导画面也要收），这里兜底保持穷举。
         case .slidesWizard(let open, _):
             if open { onSlidesWizardOpened(editor: editor) } else { onSlidesWizardClosed() }

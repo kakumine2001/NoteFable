@@ -277,6 +277,7 @@ export const esServer: Record<string, string> = {
   "The page was locked, so the change was not applied automatically.": "La página estaba bloqueada, así que el cambio no se aplicó automáticamente.",
   "Invalid page list": "Lista de páginas no válida",
   "Listed pages": "Páginas listadas",
+  "Listed projects": "Proyectos listados",
   "Applied edits to “{title}”": "Ediciones aplicadas a “{title}”",
   "Created page “{title}”": "Página “{title}” creada",
   "Preview failed": "No se pudo generar la vista previa",

@@ -49,7 +49,8 @@ enum ChatActivityText {
     }
 
     static func toolRunningLabel(_ name: String) -> String {
-        L(name == "search_notes" ? "activity_searching_notes" : "activity_reading_note")
+        if name == "list_projects" { return L("projects") }
+        return L(name == "search_notes" ? "activity_searching_notes" : "activity_reading_note")
     }
 
     /// 完成后的统计（网页 summarize）：搜索次数、来源数、笔记查询、项目笔记 / 项目指示。
@@ -272,7 +273,8 @@ private struct ActivityStepRow: View {
                 }
             }
         case .tool(_, let done, let name, let label):
-            ActivityStepShell(icon: name == "search_notes" ? Lucide.fileSearch : Lucide.notebookText, spinning: !done) {
+            let icon = name == "list_projects" ? Lucide.folderOpen : (name == "search_notes" ? Lucide.fileSearch : Lucide.notebookText)
+            ActivityStepShell(icon: icon, spinning: !done) {
                 if done, let label {
                     ActivityStepTitle(systemText.localize(label))
                 } else {

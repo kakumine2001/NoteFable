@@ -277,6 +277,7 @@ export const deServer: Record<string, string> = {
   "The page was locked, so the change was not applied automatically.": "Die Seite war gesperrt, daher wurde die Änderung nicht automatisch übernommen.",
   "Invalid page list": "Ungültige Seitenliste",
   "Listed pages": "Seiten aufgelistet",
+  "Listed projects": "Projekte aufgelistet",
   "Applied edits to “{title}”": "Änderungen an „{title}“ übernommen",
   "Created page “{title}”": "Seite „{title}“ erstellt",
   "Preview failed": "Vorschau fehlgeschlagen",

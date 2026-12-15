@@ -368,6 +368,24 @@ class DialogCacheSwrTest {
     }
 
     @Test
+    fun `invalidating unloaded workspace picker cache also clears sidebar picker cache`() = runTest {
+        val notes = NotesViewModel(FakeNotes(), MemoryPrefs())
+        val chat = ChatViewModel(FakeChat(), MemorySettings(), flushIntervalMs = 10)
+        val sidebar = SidebarViewModel(FakeSessions(), FakeProjects(), chat, workspacePages = notes::cachedPickerPages)
+        advanceUntilIdle()
+
+        notes.cachePickerPages(listOf(ChatProjectNote("n1", "Stale", null, PageKind.Note)))
+        assertEquals(listOf("n1"), notes.cachedPickerPages()?.map { it.id })
+        assertEquals(listOf("n1"), sidebar.cachedPickerPages()?.map { it.id })
+
+        notes.invalidatePickerPagesCache()
+        sidebar.onWorkspacePagesChanged(refreshSummary = true)
+        advanceUntilIdle()
+        assertNull(notes.cachedPickerPages())
+        assertNull(sidebar.cachedPickerPages())
+    }
+
+    @Test
     fun `trash and share caches handle refresh failure retry, mid-flight mutation refetch, invalidation and identity clear`() = runTest {
         val backend = FakeNotes()
         val vm = NotesViewModel(backend, MemoryPrefs())

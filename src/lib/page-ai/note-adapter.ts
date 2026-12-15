@@ -9,7 +9,7 @@ import { prisma } from "@/lib/prisma";
 import { discardStoredFiles } from "@/lib/stored-files";
 import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
 import { msg } from "@/lib/i18n/translate";
-import { AdapterError, type AdapterContext, type PageAdapter } from "@/lib/page-ai/adapter";
+import { AdapterError, CREATE_PLACEMENT, CREATE_PROJECT_ID, parseOptionalId, type AdapterContext, type PageAdapter } from "@/lib/page-ai/adapter";
 import { noteStorage } from "@/lib/page-ai/storage";
 
 // ノート（BlockNote の本文）のアダプター。モデルは Markdown で読み書きし、read_note の [n] 番号で場所を指す。
@@ -48,7 +48,7 @@ const EDIT_TOOL = {
 
 const CREATE_TOOL = {
   name: "propose_note_create",
-  description: `Propose a brand-new note in the user's NoteFable Workspace. This does NOT create anything unless the user turned on auto-apply: the user sees the proposal and must approve it, so never say the note was created unless the tool result says it was applied. Use it only when the user asks for a new note (to change an existing note use propose_note_edit). markdown is the note body in the same format as propose_note_edit (${MARKDOWN_FORMAT}). Do not repeat the title as a heading in the body. To include an image the user sent in this chat, put \`![caption](attachment:ID)\` on its own line, with an ID from list_chat_attachments. icon is one emoji or null. parentId puts the new note inside another page as a sub-page (an ID from search_notes, list_pages or read_note); null makes a top-level note.`,
+  description: `Propose a brand-new note in the user's NoteFable Workspace. This does NOT create anything unless the user turned on auto-apply: the user sees the proposal and must approve it, so never say the note was created unless the tool result says it was applied. Use it only when the user asks for a new note (to change an existing note use propose_note_edit). markdown is the note body in the same format as propose_note_edit (${MARKDOWN_FORMAT}). Do not repeat the title as a heading in the body. To include an image the user sent in this chat, put \`![caption](attachment:ID)\` on its own line, with an ID from list_chat_attachments. icon is one emoji or null. ${CREATE_PLACEMENT}`,
   parameters: {
     type: "object",
     properties: {
@@ -56,8 +56,9 @@ const CREATE_TOOL = {
       markdown: { type: ["string", "null"], description: "The note body, or null for an empty note." },
       icon: { type: ["string", "null"], description: "A single emoji for the note icon, or null." },
       parentId: { type: ["string", "null"], description: "The page to put the new note inside, or null for a top-level note." },
+      projectId: CREATE_PROJECT_ID,
     },
-    required: ["title", "markdown", "icon", "parentId"],
+    required: ["title", "markdown", "icon", "parentId", "projectId"],
     additionalProperties: false,
   },
 };
@@ -131,15 +132,15 @@ export const noteAdapter: PageAdapter = {
       if (value.icon !== null && value.icon !== undefined && typeof value.icon !== "string") throw new AdapterError("icon must be a single emoji or null.", label);
       const icon = typeof value.icon === "string" && value.icon.trim() ? value.icon.trim() : null;
       if (icon !== null && !isEmojiIcon(icon)) throw new AdapterError("icon must be a single emoji or null.", label);
-      if (value.parentId !== null && value.parentId !== undefined && typeof value.parentId !== "string") throw new AdapterError("parentId must be a page ID or null.", label);
-      const parentId = typeof value.parentId === "string" && value.parentId.trim() ? value.parentId.trim().slice(0, 200) : null;
+      const parentId = parseOptionalId(value.parentId, "parentId", label);
+      const projectId = parseOptionalId(value.projectId, "projectId", label);
       return withAttachments(ctx, label, async (resolve) => {
         const blocks = parseNewPageMarkdown(typeof value.markdown === "string" ? (await resolve([value.markdown]))[0] : value.markdown);
         const content = validateNoteContent({ title, icon, blocks });
         assertNoteFilesOwner(content.blocks, ctx.userId);
         await assertNoteWhiteboardsOwner(prisma, content.blocks, ctx.userId);
         return {
-          title: content.title, icon: content.icon, content: blocksToMarkdown(content.blocks), parentId,
+          title: content.title, icon: content.icon, content: blocksToMarkdown(content.blocks), parentId, projectId,
           proposed: { title: content.title, icon: content.icon, blocks: content.blocks },
         };
       });

@@ -277,6 +277,7 @@ export const arServer: Record<string, string> = {
   "The page was locked, so the change was not applied automatically.": "كانت الصفحة مقفلة، لذا لم يُطبَّق التغيير تلقائيًا.",
   "Invalid page list": "قائمة صفحات غير صالحة",
   "Listed pages": "تم سرد الصفحات",
+  "Listed projects": "تم سرد المشاريع",
   "Applied edits to “{title}”": "طُبّقت التعديلات على «{title}»",
   "Created page “{title}”": "أُنشئت الصفحة «{title}»",
   "Preview failed": "تعذر إنشاء المعاينة",

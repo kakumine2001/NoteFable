@@ -5,7 +5,7 @@ import { uploadedCoverPath } from "@/lib/note-document";
 import { parseThemePreference, saveThemePreference, type ThemePreference } from "@/lib/theme";
 import { pageSettingsOf, type NotePage, type NotePageSummary, type NoteSaveStatus, type PageKind } from "@/types/notes";
 import { isPageKind } from "@/lib/page-kinds";
-import { PAGES_TRASHED_EVENT } from "@/lib/proposal-sync";
+import { PAGES_TRASHED_EVENT } from "@/lib/page-assistant-events";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import type { UsageKind, UsageTier } from "@/lib/usage-plans";

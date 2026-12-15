@@ -1,0 +1,1 @@
+Ask the assistant to create a note, whiteboard or slide deck in an empty project. Check the project name on the proposal, then create and undo the page. Verify the project list and page count update each time.

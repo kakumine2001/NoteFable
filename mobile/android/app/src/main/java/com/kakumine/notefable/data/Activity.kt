@@ -104,9 +104,11 @@ sealed interface Proposal {
         override val pageKind: PageKind = PageKind.Note,
         override val autoApplied: Boolean = false,
         override val undoable: Boolean = false,
-        /** 作为子页面建在哪一页里；[parentTitle] 是那一页的标题（空字符串显示"Untitled"），没有就不显示"位于…中"。 */
+        /** 作为子页面建在哪一页里；[parentTitle] 是那一页的标题（空字符串也按页面标题显示），优先于项目名。 */
         val parentId: String? = null,
         val parentTitle: String? = null,
+        val projectId: String? = null,
+        val projectName: String? = null,
         /** 正文以外要看的改动（白板、幻灯片的缩略图等）。 */
         val changes: List<ProposalChange> = emptyList(),
     ) : Proposal
@@ -389,6 +391,8 @@ object Activity {
             undoable = json.bool("undoable") == true,
             parentId = json.string("parentId"),
             parentTitle = json.string("parentTitle"),
+            projectId = json.string("projectId"),
+            projectName = json.string("projectName"),
             changes = parseChanges(json["changes"] as? JsonArray),
         )
     }
@@ -452,7 +456,7 @@ data class ActivitySummary(
             val pages = linkedSetOf<String>()
             for (step in steps) {
                 when (step) {
-                    is ActivityStep.Tool -> notes++
+                    is ActivityStep.Tool -> if (step.name != "list_projects") notes++
                     is ActivityStep.Context -> {
                         projectNotes = step.info.notes.size
                         projectFiles = step.info.files.size

@@ -179,7 +179,7 @@ describe("DeepSeek chat response boundary", () => {
     ])).toBe("通常の回答\n\nSources:\n- [Apple Support](<https://support.apple.com/zh-cn>)");
     const body = JSON.parse(mocks.fetch.mock.calls[0][1].body);
     // DeepSeek-V4.1-Flash には deepseek_web_search と Notes の function ツールを送り、tool_choice は常に auto にする。
-    expect(body.tools.map((tool: { type: string; name?: string }) => tool.name ?? tool.type)).toEqual(["deepseek_web_search", "search_notes", "list_pages", "read_note", "list_chat_attachments", "read_file", "propose_note_edit", "propose_whiteboard_edit", "propose_slides_edit", "propose_note_create", "propose_whiteboard_create", "propose_slides_create", "generate_image"]);
+    expect(body.tools.map((tool: { type: string; name?: string }) => tool.name ?? tool.type)).toEqual(["deepseek_web_search", "search_notes", "list_pages", "list_projects", "read_note", "list_chat_attachments", "read_file", "propose_note_edit", "propose_whiteboard_edit", "propose_slides_edit", "propose_note_create", "propose_whiteboard_create", "propose_slides_create", "generate_image"]);
     expect(body.tool_choice).toBe("auto");
     expect(body.instructions).toContain("When web search supplies facts, include clickable Markdown links to the sources in the answer.");
     expect(historyQuery()).not.toHaveProperty("take");
@@ -1001,7 +1001,7 @@ describe("OpenAI web search", () => {
       .filter((line) => line.startsWith("data: "))
       .map((line) => JSON.parse(line.slice(6))).filter((data) => typeof data === "string").join("");
     const body = JSON.parse(mocks.fetch.mock.calls[0][1].body);
-    expect(body.tools.map((tool: { type: string; name?: string }) => tool.name ?? tool.type)).toEqual(["web_search", "search_notes", "list_pages", "read_note", "list_chat_attachments", "read_file", "propose_note_edit", "propose_whiteboard_edit", "propose_slides_edit", "propose_note_create", "propose_whiteboard_create", "propose_slides_create", "generate_image"]);
+    expect(body.tools.map((tool: { type: string; name?: string }) => tool.name ?? tool.type)).toEqual(["web_search", "search_notes", "list_pages", "list_projects", "read_note", "list_chat_attachments", "read_file", "propose_note_edit", "propose_whiteboard_edit", "propose_slides_edit", "propose_note_create", "propose_whiteboard_create", "propose_slides_create", "generate_image"]);
     expect(body.tool_choice).toEqual(choice);
     expect(text).toContain("[Example News](<https://example.com/news>)");
     expect(mocks.createMessage.mock.calls.at(-1)?.[0].data.content).toBe(text);
@@ -1701,10 +1701,22 @@ describe("chats inside a project", () => {
     expect(saved.activity).toBeUndefined();
   });
 
-  it("adds nothing when the project has no usable context", async () => {
+  it("names an empty project for placement without adding an empty activity step", async () => {
+    mocks.loadProjectContext.mockResolvedValue({ projectId: "p1", projectName: "Mail", instructions: null, notes: [] });
+    const { prompt, events } = await chat("gpt-6-luna", answer());
+    expect(prompt).toContain('project "Mail" (project ID: p1)');
+    expect(prompt).toContain("projectId from project context or list_projects");
+    expect(prompt).toContain("pass projectId: null");
+    expect(prompt).not.toContain("=== Project instructions ===");
+    expect(events.some((event) => typeof event !== "string" && "activity" in event)).toBe(false);
+    expect(mocks.createMessage.mock.calls.at(-1)?.[0].data.activity).toBeUndefined();
+  });
+
+  it("adds no project context for a missing or unowned project", async () => {
     mocks.loadProjectContext.mockResolvedValue(null);
     const { prompt, events } = await chat("gpt-6-luna", answer());
-    expect(prompt).not.toContain("project");
+    expect(prompt).not.toContain("This chat belongs to the user's project");
+    expect(prompt).not.toContain("(project ID: p1)");
     expect(events.some((event) => typeof event !== "string" && "activity" in event)).toBe(false);
     expect(mocks.createMessage.mock.calls.at(-1)?.[0].data.activity).toBeUndefined();
   });

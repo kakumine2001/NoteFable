@@ -277,6 +277,7 @@ export const koServer: Record<string, string> = {
   "The page was locked, so the change was not applied automatically.": "페이지가 잠겨 있어 변경 사항이 자동으로 적용되지 않았습니다.",
   "Invalid page list": "잘못된 페이지 목록 요청",
   "Listed pages": "페이지 목록을 확인함",
+  "Listed projects": "프로젝트 목록을 확인함",
   "Applied edits to “{title}”": "“{title}”에 편집을 적용함",
   "Created page “{title}”": "페이지 “{title}”를 만듦",
   "Preview failed": "미리보기 실패",

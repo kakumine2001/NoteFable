@@ -167,6 +167,28 @@ class SidebarViewModelTest {
     }
 
     @Test
+    fun `page changes invalidate detail and picker and refresh counts on create and undo`() = runTest(dispatcher) {
+        val (_, sidebar, _) = setup(emptyList())
+        sidebar.loadProjectDetail("p1").getOrThrow()
+        sidebar.loadNotesForPicker().getOrThrow()
+        assertTrue(sidebar.cachedProjectDetail("p1") != null && sidebar.cachedPickerPages() != null)
+        val calls = projectsApi.projectsCalls
+        sidebar.onWorkspacePagesChanged(refreshSummary = false)
+        advanceUntilIdle()
+        assertNull(sidebar.cachedProjectDetail("p1"))
+        assertNull(sidebar.cachedPickerPages())
+        assertEquals(calls, projectsApi.projectsCalls)
+        projectsApi.list = listOf(p1.copy(pageCount = 1))
+        sidebar.onWorkspacePagesChanged(refreshSummary = true)
+        advanceUntilIdle()
+        assertEquals(1, sidebar.state.value.projects.single().pageCount)
+        projectsApi.list = listOf(p1.copy(pageCount = 0))
+        sidebar.onPagesTrashed(listOf("new"))
+        advanceUntilIdle()
+        assertEquals(0, sidebar.state.value.projects.single().pageCount)
+    }
+
+    @Test
     fun `groups pinned, per-project and loose chats like the web sidebar`() {
         val sessions = listOf(
             SessionSummary("a", "A", pinned = true, projectId = "p1", position = 1),
