@@ -110,6 +110,9 @@ function NoteEmbedNativeSync({ idle, active, activeId, loading, openToken, openT
     const metaKey = JSON.stringify({ ...meta, version });
     // 衝突を「新しいノートとして保存」すると、開いているノートが新しいページに替わる。そのときも ready を送り直す。
     if (sentRef.current.readyId !== activeId) {
+      // Save as copy reuses the same editor without an openPage/close call.
+      // A panel targeting the old page must not outlive its native overlay.
+      if (sentRef.current.readyId) hideAiGenerate();
       expectedPageRef.current = activeId;
       sentRef.current = { readyId: activeId, meta: metaKey, state: "", goneId: "" };
       postToNative({ type: "ready", page: { id: activeId, ...meta, kind, version } });

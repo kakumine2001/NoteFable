@@ -84,6 +84,17 @@ export function newAiGenerateDraft(kind: AiGenerateKind = "note"): AiGenerateDra
   };
 }
 
+export function hasGenerationContent(draft: AiGenerateDraft): boolean {
+  const fresh = newAiGenerateDraft(draft.kind);
+  return Boolean(draft.prompt.trim())
+    || Boolean(draft.request)
+    || draft.notes.length > 0
+    || Boolean(draft.slidesOutline)
+    || draft.language !== fresh.language
+    || draft.noteStyle !== fresh.noteStyle
+    || JSON.stringify(draft.slidesOptions) !== JSON.stringify(fresh.slidesOptions);
+}
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown, max: number): value is string =>

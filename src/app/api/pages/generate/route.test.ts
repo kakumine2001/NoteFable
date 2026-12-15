@@ -12,7 +12,10 @@ const mocks = vi.hoisted(() => ({
   embed: vi.fn(),
 }));
 
-vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "mine", googleSub: null }) }));
+vi.mock("@/lib/auth", () => ({
+  getOrCreateUser: async () => ({ id: "mine", googleSub: null }),
+  isAccountUser: (user: { googleSub: string | null }) => Boolean(user.googleSub),
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     notePage: { findFirst: mocks.findPage, findMany: mocks.findPages },
@@ -52,6 +55,7 @@ describe("GET /api/pages/generate", () => {
     const data = await res.json();
     expect(typeof data.scope).toBe("string");
     expect(data.scope.length).toBeGreaterThan(10);
+    expect(data.signedIn).toBe(false);
   });
 });
 

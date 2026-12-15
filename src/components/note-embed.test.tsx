@@ -504,6 +504,7 @@ describe("NoteEmbed native message sequence", () => {
 
     const initial = makePage("p1", "Draft Note", 1, [paragraph("b1", "init")]);
     const copyPage = makePage("p2", "Draft Note (copy)", 1, [paragraph("b1", "local edit")]);
+    const { getAiGenerate, openAiGenerate } = await import("@/lib/ai-generate-jobs");
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -514,6 +515,7 @@ describe("NoteEmbed native message sequence", () => {
       if (method === "POST" && url === "/api/pages") {
         return jsonResponse({ page: copyPage }, 201);
       }
+      if (method === "GET" && url === "/api/pages/generate") return jsonResponse({ scope: "local" });
       throw new Error(`Unexpected fetch: ${method} ${url}`);
     }) as typeof fetch;
 
@@ -570,9 +572,12 @@ describe("NoteEmbed native message sequence", () => {
     const saveCopyBtn = Array.from(view.container.querySelectorAll("button")).find((btn) => btn.textContent === "Save as new page")!;
     await act(async () => {
       saveCopyBtn.click();
+      openAiGenerate({ parentId: "p1", prompt: "Original destination" });
+      expect(getAiGenerate()).not.toBeNull();
       await flushMicrotasks();
     });
     const afterSaveCopy = mark();
+    expect(getAiGenerate()).toBeNull();
 
     expect(onLoad).toEqual([
       { type: "ready", page: { id: "p1", title: "Draft Note", icon: null, kind: "note", version: 1 } },

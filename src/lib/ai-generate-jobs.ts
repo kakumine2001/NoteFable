@@ -5,6 +5,7 @@ import {
 } from "@/lib/ai-generate";
 import {
   aiGeneratePlacementKey,
+  hasGenerationContent,
   newAiGenerateDraft,
   parseAiGenerateDraft,
   readAiGenerateDraft,
@@ -70,6 +71,8 @@ type Session = {
   draft: AiGenerateDraft;
   job: AiGenerateJob;
   awaitingOpenId?: string;
+  limit?: { persistent: boolean; guest: boolean };
+  waiting?: { draft: AiGenerateDraft; awaitingOpenId?: string };
 };
 
 type ShownState = {
@@ -86,8 +89,8 @@ type ShownState = {
 };
 
 const sessions = new Map<string, Session>();
-let limitBackup: { session: Session; persistent: boolean } | null = null;
 let scope: string | null = null;
+let signedIn = false;
 let scopeRequest = 0;
 let shown: ShownState | null = null;
 let view: AiGenerateView | null = null;
@@ -131,7 +134,6 @@ export function isAiGenerateBusy(): boolean {
 
 function applyInitialToSession(session: Session, target: ShownState, preserveRecoveredKind = false) {
   if (session.job.state === "working") return;
-  if (session.job.state === "done" && isSlideImageJobWorking(session.job.page.id)) return;
   let changed = false;
   if (session.job.state === "done" && (target.initialPrompt || target.initialKind)) {
     // 前の生成が完了したあと、新しい内容または別種別で開かれた場合は新しい下書きへ切り替える。
@@ -179,8 +181,21 @@ function isRestoredEntry(draft: AiGenerateDraft, target: ShownState) {
   }
 }
 
+const waitingKey = (key: string) => `waiting:${key}`;
+
 function showSession(session: Session, target: ShownState, preserveRecoveredKind = false) {
-  const restored = isRestoredEntry(session.draft, target);
+  const restored = session.job.state !== "done" && isRestoredEntry(session.draft, target);
+  if (session.job.state === "working" && target.initialPrompt && !restored) {
+    // A second input at this destination must not inherit the running job's
+    // receipt or submit behind the user's back. Keep it separate until ready.
+    const draft = newAiGenerateDraft(target.initialKind ?? session.draft.kind);
+    draft.prompt = safeSlice(target.initialPrompt, MAX_AI_PROMPT_CHARS);
+    session.waiting = { draft, awaitingOpenId: target.openId };
+    if (scope && writeAiGenerateDraft(scope, waitingKey(target.key), draft)) acknowledgeOpening(session.waiting);
+    shown = { ...target, initialKind: null, initialPrompt: null, fallback: undefined, autoStart: false };
+    emit();
+    return;
+  }
   session.awaitingOpenId = target.openId;
   if (!restored) applyInitialToSession(session, target, preserveRecoveredKind);
   // 'Open' confirms presentation only. Retire the phone's backup only once
@@ -201,32 +216,63 @@ function showSession(session: Session, target: ShownState, preserveRecoveredKind
   }
 }
 
-function restoreLimitDraft(): AiGenerateDraft | null {
-  if (limitBackup) return null; // まだ開いている別の作成先の控えは取り出さない。
-  const raw = takePendingDraft(AI_GENERATE_LIMIT_DRAFT_SCOPE);
-  if (!raw) return null;
-  return parseAiGenerateDraft(raw);
+const limitSlot = (owner: string, key: string) => `${AI_GENERATE_LIMIT_DRAFT_SCOPE}:${owner}:${key}`;
+const guestSlot = (key: string) => `${AI_GENERATE_LIMIT_DRAFT_SCOPE}:guest-owner:${key}`;
+
+function restoreLimitDraft(owner: string, key: string) {
+  const guestOwner = signedIn ? takePendingDraft(guestSlot(key)) : "";
+  const same = takePendingDraft(limitSlot(owner, key));
+  const from = same ? owner : guestOwner;
+  if (!from) return null;
+  try {
+    const raw = same || takePendingDraft(limitSlot(from, key));
+    const saved = JSON.parse(raw);
+    if (saved.owner !== from || saved.key !== key) return null;
+    if (owner !== from && (!signedIn || saved.guest !== true)) return null;
+    const draft = parseAiGenerateDraft(JSON.stringify(saved.draft));
+    return draft ? { draft, persistent: saved.persistent === true, guest: saved.guest === true && !signedIn } : null;
+  } catch { return null; }
 }
 
 function discardLimitBackup(session: Session) {
-  if (limitBackup?.session !== session) return;
-  limitBackup = null;
-  takePendingDraft(AI_GENERATE_LIMIT_DRAFT_SCOPE);
+  if (!session.limit || !scope) return;
+  const key = aiGeneratePlacementKey(session.placement);
+  takePendingDraft(limitSlot(scope, key));
+  if (session.limit.guest) takePendingDraft(guestSlot(key));
+  delete session.limit;
+}
+
+function backUpLimit(session: Session) {
+  if (!scope || !session.limit) return;
+  const key = aiGeneratePlacementKey(session.placement);
+  const { persistent, guest } = session.limit;
+  const draft = { ...session.draft, updatedAt: Date.now() };
+  savePendingDraft(limitSlot(scope, key), JSON.stringify({ owner: scope, key, persistent, guest, draft }), { persistent });
+  // The handoff is a pointer only. A different guest cannot consume it and
+  // a signed-in user's private draft is never eligible for transfer.
+  if (guest) savePendingDraft(guestSlot(key), scope, { persistent });
 }
 
 export function saveAiGenerateLimitDraft(draft: AiGenerateDraft, persistent = false) {
-  savePendingDraft(AI_GENERATE_LIMIT_DRAFT_SCOPE, JSON.stringify({ ...draft, updatedAt: Date.now() }), { persistent });
+  const session = current()?.session;
+  if (!session?.limit || draft !== session.draft) return;
+  session.limit.persistent ||= persistent;
+  backUpLimit(session);
 }
 
 async function loadScope() {
   const token = ++scopeRequest;
   const started = generation;
   let next: string | null = null;
+  let nextSignedIn = false;
   try {
     const response = await fetch(SCOPE_URL, { cache: "no-store" });
     const data: unknown = await response.json().catch(() => null);
     const value = data && typeof data === "object" ? (data as { scope?: unknown }).scope : null;
-    if (response.ok && typeof value === "string" && value) next = value;
+    if (response.ok && typeof value === "string" && value) {
+      next = value;
+      nextSignedIn = (data as { signedIn?: unknown }).signedIn === true;
+    }
   } catch {
     next = null;
   }
@@ -240,22 +286,25 @@ async function loadScope() {
   }
   if (scope !== null && scope !== next) {
     sessions.clear();
-    limitBackup = null;
   }
   scope = next;
+  signedIn = nextSignedIn;
   if (!sessions.has(shown.key)) {
-    const limitDraft = restoreLimitDraft();
+    const limit = restoreLimitDraft(next, shown.key);
+    const limitDraft = limit?.draft;
+    const waiting = readAiGenerateDraft(next, waitingKey(shown.key));
     const saved = readAiGenerateDraft(next, shown.key);
     // 上限に達した後の編集をログイン用の古い控えで上書きしない。
-    const recovered = limitDraft && (!saved || limitDraft.updatedAt > saved.updatedAt)
-      ? limitDraft
-      : saved ?? newAiGenerateDraft(shown.fallback?.kind ?? shown.initialKind ?? "note");
-    if (!saved && !limitDraft && shown.fallback?.prompt) {
-      recovered.prompt = safeSlice(shown.fallback.prompt, MAX_AI_PROMPT_CHARS);
+    const prior = waiting ?? (limitDraft && (!saved || limitDraft.updatedAt > saved.updatedAt) ? limitDraft : saved);
+    const recovered = prior ?? newAiGenerateDraft(shown.fallback?.kind ?? shown.initialKind ?? "note");
+    if (shown.fallback && !hasGenerationContent(recovered)) {
+      recovered.kind = shown.fallback.kind ?? recovered.kind;
+      recovered.prompt = safeSlice(shown.fallback.prompt ?? "", MAX_AI_PROMPT_CHARS);
     }
-    if (limitDraft && !saved) writeAiGenerateDraft(next, shown.key, limitDraft);
     const session: Session = { placement: shown.placement, draft: recovered, job: { state: "idle" } };
     sessions.set(shown.key, session);
+    if (limit && !waiting) session.limit = { persistent: limit.persistent, guest: limit.guest };
+    if (waiting || limit) persist(shown.key, session);
     showSession(session, shown, Boolean(limitDraft && !shown.initialPrompt));
   }
 }
@@ -357,15 +406,18 @@ export function aiGenerateBack(): boolean {
   return closeAiGenerate();
 }
 
-function acknowledgeOpening(session: Session) {
+function acknowledgeOpening(session: { awaitingOpenId?: string }) {
   const openId = session.awaitingOpenId;
   if (openId && postToNative({ type: "aiGenerateReady", openId })) session.awaitingOpenId = undefined;
 }
 
 function persist(key: string, session: Session) {
-  if (scope && writeAiGenerateDraft(scope, key, session.draft)) acknowledgeOpening(session);
+  if (scope && writeAiGenerateDraft(scope, key, session.draft)) {
+    if (!session.waiting) removeAiGenerateDraft(scope, waitingKey(key));
+    acknowledgeOpening(session);
+  }
   // ログイン前に編集した本文や種類を、WebView 再作成用の控えにも反映する。
-  if (limitBackup?.session === session) saveAiGenerateLimitDraft(session.draft, limitBackup.persistent);
+  if (session.limit) backUpLimit(session);
 }
 
 function current() {
@@ -399,6 +451,7 @@ export function syncAiGenerateNotes(pages: WizardNote[]) {
 export function startOverAiGenerate() {
   const open = current();
   if (!open || open.session.job.state === "working") return;
+  acknowledgeOpening(open.session);
   discardLimitBackup(open.session);
   if (scope) removeAiGenerateDraft(scope, open.key);
   open.session.draft = newAiGenerateDraft(open.session.draft.kind);
@@ -529,12 +582,19 @@ export async function submitAiGenerate({
   if (!live()) return;
   const finish = (job: AiGenerateJob) => {
     session.job = job;
+    if (job.state !== "working" && session.waiting) {
+      const waiting = session.waiting;
+      delete session.waiting;
+      const next: Session = { ...waiting, placement: session.placement, job: { state: "idle" } };
+      sessions.set(key, next);
+      persist(key, next);
+    }
     emit();
   };
   const fail = (message: string, status: number, tier?: UsageTier) => {
     if (tier) {
-      limitBackup = { session, persistent: embedded || nativeCanShowAiGenerate() };
-      saveAiGenerateLimitDraft(session.draft, limitBackup.persistent);
+      session.limit = { persistent: embedded || nativeCanShowAiGenerate(), guest: tier === "guest" && !signedIn };
+      backUpLimit(session);
     }
     finish({ state: "error", stage, message, status, ...(tier ? { limit: { tier } } : {}) });
   };
@@ -561,7 +621,6 @@ export async function submitAiGenerate({
   const clientRequestId = !fresh && previous?.stage === stage && previous.key === bodyKey
     ? previous.clientRequestId
     : crypto.randomUUID();
-  discardLimitBackup(session);
   session.draft = { ...session.draft, request: { stage, clientRequestId, key: bodyKey } };
   persist(key, session);
 
@@ -585,6 +644,7 @@ export async function submitAiGenerate({
     if (response.ok && stage === "slides-outline") {
       const outline = parseOutline(result.outline);
       if (outline) {
+        discardLimitBackup(session);
         const next: AiGenerateDraft = {
           ...session.draft,
           slidesStep: "outline",
@@ -600,6 +660,7 @@ export async function submitAiGenerate({
     } else if (response.ok) {
       const page = result.page as NotePageSummary | undefined;
       if (typeof page?.id === "string") {
+        discardLimitBackup(session);
         acknowledgeOpening(session);
         if (scope) removeAiGenerateDraft(scope, key);
         const doneKind: AiGenerateKind = stage === "note" ? "note" : stage === "whiteboard" ? "whiteboard" : "slides";
@@ -631,7 +692,7 @@ export async function submitAiGenerate({
 export function resetAiGenerate() {
   generation += 1;
   sessions.clear();
-  limitBackup = null;
+  signedIn = false;
   scope = null;
   shown = null;
   loadingUi = false;

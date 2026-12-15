@@ -33,7 +33,7 @@ import {
   type AiGenerateKind,
   type NoteGenerateStyle,
 } from "@/lib/ai-generate";
-import { newAiGenerateDraft, type AiGenerateDraft } from "@/lib/ai-generate-draft";
+import { hasGenerationContent, type AiGenerateDraft } from "@/lib/ai-generate-draft";
 import {
   AI_GENERATE_NOTE_FAILED,
   aiGenerateBack,
@@ -217,17 +217,18 @@ export function AiGenerateDialog({
     const fit = () => {
       const available = Math.floor(viewport.height);
       const top = Math.max(0, Math.floor(viewport.offsetTop));
+      // Android can resize the entire WebView to fit the IME. That still
+      // needs scrolling, even when no extra viewport compensation is due.
+      dialog.toggleAttribute("data-short-viewport", viewport.scale === 1 && available > 0 && available < 320);
       if (viewport.scale !== 1 || available <= 0 || available >= window.innerHeight - 1) {
         dialog.style.removeProperty("--ai-visible-height");
         dialog.style.removeProperty("top");
         dialog.style.removeProperty("bottom");
-        dialog.removeAttribute("data-short-viewport");
         return;
       }
       dialog.style.setProperty("--ai-visible-height", `${available}px`);
       dialog.style.top = `${top}px`;
       dialog.style.bottom = `${Math.max(0, window.innerHeight - top - available)}px`;
-      dialog.toggleAttribute("data-short-viewport", available < 320);
     };
     const schedule = () => {
       cancelAnimationFrame(frame);
@@ -602,16 +603,6 @@ export function AiGenerateDialog({
 
 // ---- ① メイン入力面（プロンプト主役 + 種別選択 + コンテキスト別オプション） ----
 
-function hasDraftContent(draft: AiGenerateDraft): boolean {
-  const fresh = newAiGenerateDraft(draft.kind);
-  return Boolean(draft.prompt.trim())
-    || draft.notes.length > 0
-    || Boolean(draft.slidesOutline)
-    || draft.language !== fresh.language
-    || draft.noteStyle !== fresh.noteStyle
-    || JSON.stringify(draft.slidesOptions) !== JSON.stringify(fresh.slidesOptions);
-}
-
 function setSlidesOptions(patch: Partial<SlidesOptions>) {
   updateAiGenerateDraft((draft) => ({
     ...draft,
@@ -904,7 +895,7 @@ function ComposeView({
 
       <div className="ai-gen-footer">
         <p className="slides-wizard-note">{t("This counts as 1 chat message.")}</p>
-        {hasDraftContent(draft) && (
+        {hasGenerationContent(draft) && (
           <button type="button" className="notion-button slides-wizard-reset" disabled={working} onClick={startOverAiGenerate}>
             {t("Start over")}
           </button>
