@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
 import com.kakumine.notefable.NoteFableApp
+import com.kakumine.notefable.data.AiGenerateFallback
 import com.kakumine.notefable.data.AiGenerateTarget
 import com.kakumine.notefable.data.ApiException
 import com.kakumine.notefable.data.ChatProjectSummary
@@ -39,6 +40,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonElement
 import kotlinx.coroutines.sync.withLock
+import java.util.UUID
 
 /** 抽屉和首页在看聊天还是笔记（网页的 Chat / Note 切换）。 */
 enum class Workspace { Chat, Notes }
@@ -107,11 +109,18 @@ data class AiGenerateUi(
     val request: Int,
     val editor: String? = null,
     val shown: Boolean = false,
+    val dispatched: Boolean = false,
+    val identityEpoch: Int? = null,
 ) {
-    // 网页按创建位置恢复草稿。再次指定类型或提示词会覆盖在面板里改过的内容，甚至清掉大纲。
-    internal fun forRecovery(shown: Boolean = this.shown) = copy(
-        target = AiGenerateTarget(groupId = target.groupId, parentId = target.parentId),
-        shown = shown,
+    // 顶层输入只交付一次，避免覆盖网页里改过的内容或大纲。网页接手前即使多次重建，也保留同一份备份。
+    internal fun forRecovery() = if (dispatched) this else copy(
+        dispatched = true,
+        target = AiGenerateTarget(
+            groupId = target.groupId,
+            parentId = target.parentId,
+            openId = target.openId,
+            fallback = target.openId?.let { AiGenerateFallback(target.kind, target.prompt) },
+        ),
     )
 }
 
@@ -475,6 +484,7 @@ class NotesViewModel(
 
     /** 账号和缓存存的时候不同、缓存清掉了：磁盘来的列表不再显示，重新读。 */
     private fun onCacheWiped() {
+        dismissAiGenerate()
         if (pagesFromServer || !_state.value.loaded) return
         _state.update { it.copy(pages = emptyList(), loaded = false, loading = true) }
         refresh()
@@ -811,7 +821,14 @@ class NotesViewModel(
     fun onEditorReady(editor: String, pageId: String, title: String, icon: String?, kind: PageKind? = null, version: Int? = null) {
         val open = _state.value.open
         if (open != null && open.editor == editor && open.id != pageId) {
-            _state.update { it.copy(open = open.copy(id = pageId, title = title, icon = icon, kind = kind ?: open.kind), saveState = null) }
+            // 另存为副本时 editor 不变，原页面的生成输入也不能由副本接管。
+            _state.update {
+                it.copy(
+                    open = open.copy(id = pageId, title = title, icon = icon, kind = kind ?: open.kind),
+                    saveState = null,
+                    aiGenerate = null,
+                )
+            }
             refresh()
             return
         }
@@ -1225,7 +1242,16 @@ class NotesViewModel(
     /** 从工作区或侧栏打开统一 AI 生成面板：画面上有编辑器时盖在它上面，否则开全屏画面。 */
     fun openAiGenerate(target: AiGenerateTarget = AiGenerateTarget()) {
         val request = ++aiGenerateRequests
-        _state.update { it.copy(aiGenerate = AiGenerateUi(target, request, editor = it.visibleEditor), slidesWizard = null, pptxImport = null) }
+        val openId = if (target.kind != null || !target.prompt.isNullOrBlank()) UUID.randomUUID().toString() else null
+        val fresh = target.copy(openId = openId, fallback = null)
+        val epoch = dataCache?.token()?.epoch
+        _state.update {
+            it.copy(
+                aiGenerate = AiGenerateUi(fresh, request, editor = it.visibleEditor, identityEpoch = epoch),
+                slidesWizard = null,
+                pptxImport = null,
+            )
+        }
     }
 
     /** 在脚本交给 WebView 前就消耗首次启动参数。回执丢失、渲染进程退出或 Activity 重建后只能恢复面板。 */
@@ -1235,17 +1261,31 @@ class NotesViewModel(
                 ?: return null
             state.copy(aiGenerate = current.forRecovery())
         }
-        return before.aiGenerate?.target
+        // 登录 / 退出已换了 Cookie，但还在等账号资料、界面没收到 onIdentityChanged 时，也不交出旧输入。
+        val opening = before.aiGenerate ?: return null
+        if (opening.identityEpoch != dataCache?.token()?.epoch) {
+            dismissAiGenerate(request)
+            return null
+        }
+        return opening.target
     }
 
     fun onAiGenerateShown(request: Int) = _state.update { state ->
-        val current = state.aiGenerate?.takeIf { it.request == request } ?: return@update state
-        state.copy(aiGenerate = current.forRecovery(shown = true))
+        // 还没交付脚本就收到的 open 属于上一次打开。
+        val current = state.aiGenerate?.takeIf { it.request == request && it.dispatched } ?: return@update state
+        state.copy(aiGenerate = current.copy(shown = true))
     }
 
     fun onAiGenerateOpened(editor: String?) {
         val current = _state.value.aiGenerate ?: return
         if (current.editor == editor) onAiGenerateShown(current.request)
+    }
+
+    fun onAiGenerateReady(editor: String?, openId: String) = _state.update { state ->
+        val current = state.aiGenerate?.takeIf {
+            it.editor == editor && it.editor == state.visibleEditor && it.target.openId == openId && it.target.fallback != null
+        } ?: return@update state
+        state.copy(aiGenerate = current.copy(target = current.target.copy(openId = null, fallback = null)))
     }
 
     fun onAiGenerateClosed() = _state.update { if (it.aiGenerate?.shown == true) it.copy(aiGenerate = null) else it }

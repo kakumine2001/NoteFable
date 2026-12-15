@@ -107,6 +107,7 @@ import com.kakumine.notefable.data.NoteEmbedIdentity
 import com.kakumine.notefable.data.NoteEmbedPoolPolicy
 import com.kakumine.notefable.data.NoteFileLinks
 import com.kakumine.notefable.data.NotePageSummary
+import com.kakumine.notefable.data.AI_GENERATE_OPEN_ID
 import com.kakumine.notefable.data.AiGenerateTarget
 import com.kakumine.notefable.data.PageKind
 import com.kakumine.notefable.data.PptxImportTarget
@@ -127,6 +128,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import okhttp3.CookieJar
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -659,7 +661,10 @@ class NoteEmbedBridge(
             reasoning: String? = null,
         ): String? {
             val request = linkedMapOf<String, kotlinx.serialization.json.JsonElement>("action" to JsonPrimitive("open"))
-            target.kind?.let { request["kind"] = JsonPrimitive(it.wire) }
+            target.openId?.let { id ->
+                if (!AI_GENERATE_OPEN_ID.matches(id)) return null
+                request["openId"] = JsonPrimitive(id)
+            }
             target.groupId?.let { id ->
                 if (!REVEAL_TARGET.matches(id)) return null
                 request["groupId"] = JsonPrimitive(id)
@@ -668,8 +673,19 @@ class NoteEmbedBridge(
                 if (!REVEAL_TARGET.matches(id)) return null
                 request["parentId"] = JsonPrimitive(id)
             }
-            target.prompt?.trim()?.takeIf { it.isNotEmpty() }?.let { request["prompt"] = JsonPrimitive(it.take(2000)) }
-            if (target.autoStart) request["autoStart"] = JsonPrimitive(true)
+            fun String?.promptText() = this?.trim()?.takeIf { it.isNotEmpty() }?.take(2000)
+            val fallback = target.fallback
+            if (fallback == null) {
+                target.kind?.let { request["kind"] = JsonPrimitive(it.wire) }
+                target.prompt.promptText()?.let { request["prompt"] = JsonPrimitive(it) }
+                if (target.autoStart) request["autoStart"] = JsonPrimitive(true)
+            } else {
+                if (target.openId == null) return null
+                request["fallback"] = buildJsonObject {
+                    fallback.kind?.let { put("kind", JsonPrimitive(it.wire)) }
+                    fallback.prompt.promptText()?.let { put("prompt", JsonPrimitive(it)) }
+                }
+            }
             model?.trim()?.takeIf { it.isNotEmpty() }?.let { request["model"] = JsonPrimitive(it) }
             reasoning?.trim()?.takeIf { it.isNotEmpty() }?.let { request["reasoning"] = JsonPrimitive(it) }
             return "(function(){var e=window.notefableEmbed;if(!e)return 'loading';if(typeof e.aiGenerate!=='function')return 'unsupported';" +
@@ -757,6 +773,8 @@ internal fun embedRoute(message: EmbedMessage, activeEditor: String?): EmbedRout
     message is EmbedMessage.SlidesWizard -> EmbedRoute.Wizard
     message is EmbedMessage.PptxImport -> EmbedRoute.PptxImport
     message is EmbedMessage.AiGenerate -> EmbedRoute.AiGenerate
+    message is EmbedMessage.AiGenerateReady ->
+        if (activeEditor == AI_GENERATE_EDITOR || (activeEditor != null && activeEditor !in SCREEN_EDITORS)) EmbedRoute.AiGenerate else EmbedRoute.Drop
     message is EmbedMessage.SlidesJobs -> EmbedRoute.SlidesJobs
     activeEditor == null -> EmbedRoute.Drop
     activeEditor == SLIDES_WIZARD_EDITOR ->

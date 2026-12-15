@@ -444,6 +444,8 @@ sealed interface EmbedMessage {
     data class SlidesJobs(val pageIds: Set<String>) : EmbedMessage
     /** 统一「用 AI 生成」面板（笔记 / 白板 / 幻灯片，网页 AiGenerateHost）出现（[open]）或消失。[busy]：关闭时后台仍在生成。 */
     data class AiGenerate(val open: Boolean, val busy: Boolean = false) : EmbedMessage
+    /** 网页已接手这次打开时的草稿；与面板是否可见、是否生成成功无关。 */
+    data class AiGenerateReady(val openId: String) : EmbedMessage
     /**
      * 笔记编辑器现在的编辑状态（原生编辑栏据此显示，见 [EditBarState]）。变了就发。只有声明了 `canShowEditBar()` 的 App 才会收到。
      */
@@ -538,6 +540,7 @@ sealed interface EmbedMessage {
                     "closed" -> AiGenerate(open = false, busy = obj.flag("busy") == true)
                     else -> null
                 }
+                "aiGenerateReady" -> obj.text("openId")?.takeIf(AI_GENERATE_OPEN_ID::matches)?.let(::AiGenerateReady)
                 "editState" -> EditState(EditBarState.parse(obj))
                 "editMenus" -> EditMenus(EditBarMenus.parse(obj))
                 "fileStart" -> FileStart(
@@ -577,16 +580,20 @@ sealed interface SlidesWizardSource {
  */
 data class PptxImportTarget(val groupId: String? = null, val parentId: String? = null)
 
-/**
- * 统一「用 AI 生成」面板的参数，即 `window.notefableEmbed.aiGenerate({ action: "open", kind?, groupId?, parentId?, prompt?, autoStart? })`
- * （src/lib/native-bridge.ts 的 parseAiGenerateRequest）。[kind] 预选页面类型，[prompt] 带入已输入的提示词，[autoStart] 为真时打开后立即开始生成。
- */
+internal val AI_GENERATE_OPEN_ID = Regex("[A-Za-z0-9_-]{8,64}")
+
+/** 网页还没接手草稿时用来恢复输入，永远不带自动生成指令。 */
+data class AiGenerateFallback(val kind: PageKind?, val prompt: String?)
+
+/** 统一「用 AI 生成」面板的 open 参数。[openId] 标识一次原生打开，恢复时只带位置和待确认的 [fallback]。 */
 data class AiGenerateTarget(
     val kind: PageKind? = null,
     val groupId: String? = null,
     val parentId: String? = null,
     val prompt: String? = null,
     val autoStart: Boolean = false,
+    val openId: String? = null,
+    val fallback: AiGenerateFallback? = null,
 )
 
 /** 只需要知道成功与否的接口（`{ ok: true }` 之类），内容不用。 */

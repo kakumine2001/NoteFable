@@ -4,7 +4,9 @@ import android.app.Application
 import android.os.Looper
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
+import com.kakumine.notefable.data.AiGenerateFallback
 import com.kakumine.notefable.data.AiGenerateTarget
+import com.kakumine.notefable.data.EmbedMessage
 import com.kakumine.notefable.data.IdentityGate
 import com.kakumine.notefable.data.PageKind
 import com.kakumine.notefable.data.SlidesWizardSource
@@ -15,6 +17,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
@@ -258,6 +261,7 @@ class NoteEmbedHostTest {
         val target = AiGenerateTarget(kind = PageKind.Whiteboard, prompt = "Plan", autoStart = true)
         vm.openAiGenerate(target)
         val request = vm.state.value.aiGenerate!!.request
+        val id = requireNotNull(vm.state.value.aiGenerate!!.target.openId)
         val host = host(vm::takeAiGenerateTarget)
         val view = host.attachWebView(context, base, 0)
         host.showAiGenerate(context, "light", "en", 0, null, "$base/note-embed?warm=1", base, jar)
@@ -265,16 +269,49 @@ class NoteEmbedHostTest {
 
         // 网页还没挂好，不消耗首次启动参数。
         assertFalse(host.openAiGenerate(request, null, null))
-        assertEquals(target, vm.state.value.aiGenerate!!.target)
+        assertEquals(target.copy(openId = id), vm.state.value.aiGenerate!!.target)
         val opening = async { host.openAiGenerate(request, null, null) }
         runCurrent()
         browser.lastEvaluatedJavascriptCallback.onReceiveValue("true")
         runCurrent()
-        assertEquals(NoteEmbedBridge.aiGenerateOpenScript(target), browser.lastEvaluatedJavascript)
+        assertEquals(
+            Json.parseToJsonElement("""{"action":"open","openId":"$id","kind":"whiteboard","prompt":"Plan","autoStart":true}"""),
+            aiGenerateCommand(browser.lastEvaluatedJavascript),
+        )
         val lost = browser.lastEvaluatedJavascriptCallback
         assertFalse(opening.await())
         assertSame(lost, browser.lastEvaluatedJavascriptCallback)
-        assertEquals(AiGenerateTarget(), vm.takeAiGenerateTarget(request))
+        assertEquals(AiGenerateTarget(openId = id, fallback = AiGenerateFallback(PageKind.Whiteboard, "Plan")), vm.takeAiGenerateTarget(request))
+    }
+
+    @Test
+    fun draftReadyBeforeOpenDoesNotAcknowledgeTheCommandOrChangeVisibility() = runTest {
+        val vm = NotesViewModel(NotesViewModelTest.FakeNotes(), NotesViewModelTest.MemoryPrefs())
+        vm.openAiGenerate(AiGenerateTarget(kind = PageKind.Note, prompt = "Plan", autoStart = true))
+        val current = vm.state.value.aiGenerate!!
+        val id = requireNotNull(current.target.openId)
+        val host = host(vm::takeAiGenerateTarget)
+        host.onAiGenerate = { editor, message ->
+            if (message is EmbedMessage.AiGenerateReady) vm.onAiGenerateReady(editor, message.openId)
+        }
+        val view = host.attachWebView(context, base, 0)
+        host.showAiGenerate(context, "light", "en", 0, null, "$base/note-embed?warm=1", base, jar)
+        val opening = async { host.openAiGenerate(current.request, null, null) }
+        runCurrent()
+        shadowOf(view).lastEvaluatedJavascriptCallback.onReceiveValue("true")
+        runCurrent()
+        val callback = shadowOf(view).lastEvaluatedJavascriptCallback
+        host.bridge.postMessage("""{"type":"aiGenerateReady","openId":"$id"}""")
+        shadowOf(Looper.getMainLooper()).idle()
+        runCurrent()
+        assertFalse(opening.isCompleted)
+        assertFalse(host.aiGenerateVisible)
+        assertFalse(host.aiGenerateBusy)
+        assertFalse(vm.state.value.aiGenerate!!.shown)
+        assertEquals(AiGenerateTarget(), vm.state.value.aiGenerate!!.target)
+        callback.onReceiveValue("\"open\"")
+        assertTrue(opening.await())
+        assertTrue(host.aiGenerateVisible)
     }
 
     @Test
