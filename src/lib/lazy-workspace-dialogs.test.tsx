@@ -43,6 +43,7 @@ vi.mock("@/components/i18n-provider", () => ({
 }));
 vi.mock("@/lib/account-store", () => ({
   useAccount: () => ({ account: account.current }),
+  accountActionGuard: () => () => true,
   settled: async () => {},
   clearSaveError: () => {},
 }));

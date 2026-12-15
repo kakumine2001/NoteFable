@@ -4,7 +4,7 @@ import { accountIdentityKey, resetDialogCaches, syncDialogCacheIdentity } from "
 import { applyProfileEdit, profileEditChanges, type AccountUser, type ProfileEdit } from "@/lib/user-profile";
 import { msg } from "@/lib/i18n/translate";
 import { accountCacheTag, verifyPersistentCacheAccount } from "@/lib/persistent-cache";
-import { consumeAuthRedirectPending, getIdentityRevision, markIdentityEstablished, notifyOtherTabsIdentityChanged, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
+import { consumeAuthRedirectPending, getIdentityRevision, isIdentityCurrent, markIdentityEstablished, notifyOtherTabsIdentityChanged, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 
 export { saveLocaleIfSignedIn };
 
@@ -15,6 +15,8 @@ export type Account = {
   email?: boolean;
   appleWeb?: boolean;
   user: AccountUser | null;
+  // 本人確認用の不透明なキー。古いサーバーや本人の行を確定できないときは返らない。
+  userId?: string;
   googleClientId?: string | null;
   // 有料プランの申し込みが使えるか（サーバーで Stripe が設定済み）。古いサーバーの返事には無い。
   billing?: boolean;
@@ -165,9 +167,9 @@ export function useAccount() {
   return current;
 }
 
-async function sendPatch(patch: ProfileEdit, mine: number) {
+async function sendPatch(patch: ProfileEdit, isCurrent: () => boolean) {
   // 待っている間に別タブで利用者が変わった：Cookie はもう新しい利用者のものなので、前の利用者の編集は送らずに捨てる。
-  if (mine !== generation) return;
+  if (!isCurrent()) return;
   try {
     const response = await fetch("/api/account", {
       method: "PATCH",
@@ -175,18 +177,18 @@ async function sendPatch(patch: ProfileEdit, mine: number) {
       body: JSON.stringify(patch),
     });
     const data = await response.json().catch(() => ({}));
-    if (mine !== generation) return;
+    if (!isCurrent()) return;
     if (!response.ok || !data.user) throw new Error(typeof data.error === "string" ? data.error : msg("Could not save."));
     if (confirmed) confirmed = { ...confirmed, user: data.user as AccountUser };
     // 保存できたら、先の編集で出たエラー表示は消す。
     saveError = "";
   } catch (error) {
-    if (mine !== generation) return;
+    if (!isCurrent()) return;
     // 失敗した編集だけを取り除く（あとに続く編集は残る）。
     saveError = error instanceof Error ? error.message : msg("Could not save.");
   } finally {
     // 世代が変わったときは送信待ちごと外してあるので、表示も書き換えない。
-    if (mine === generation) {
+    if (isCurrent()) {
       const index = pending.indexOf(patch);
       if (index >= 0) pending.splice(index, 1);
       publish();
@@ -198,22 +200,22 @@ async function sendPatch(patch: ProfileEdit, mine: number) {
 export function saveProfile(patch: ProfileEdit) {
   const current = view()?.user;
   if (!current || !profileEditChanges(current, patch)) return chain;
+  const isCurrent = accountActionGuard(snapshot);
   pending.push(patch);
   saveError = "";
   publish();
-  const mine = generation;
-  chain = chain.then(() => sendPatch(patch, mine));
+  chain = chain.then(() => sendPatch(patch, isCurrent));
   return chain;
 }
 
-async function sendPhoto(photo: Blob, mine: number) {
-  if (mine !== generation) return msg("Could not upload that photo. Try again.");
+async function sendPhoto(photo: Blob, isCurrent: () => boolean) {
+  if (!isCurrent()) return msg("Could not upload that photo. Try again.");
   try {
     const body = new FormData();
     body.append("file", photo, "avatar");
     const response = await fetch("/api/account/avatar", { method: "POST", body });
     const data = await response.json().catch(() => ({}));
-    if (mine !== generation) return "";
+    if (!isCurrent()) return "";
     if (!response.ok || !data.user) return typeof data.error === "string" ? data.error : msg("Could not upload that photo. Try again.");
     if (confirmed) confirmed = { ...confirmed, user: data.user as AccountUser };
     saveError = "";
@@ -226,8 +228,8 @@ async function sendPhoto(photo: Blob, mine: number) {
 
 // 切り抜いた写真を保存する。名前などの保存と同じ順番に並べて送る。失敗したときは理由の文を返し、成功したら空文字を返す。
 export function uploadPhoto(photo: Blob): Promise<string> {
-  const mine = generation;
-  const run = chain.then(() => sendPhoto(photo, mine));
+  const isCurrent = accountActionGuard(snapshot);
+  const run = chain.then(() => sendPhoto(photo, isCurrent));
   chain = run.then(() => undefined);
   return run;
 }
@@ -235,6 +237,13 @@ export function uploadPhoto(photo: Blob): Promise<string> {
 // 送信中の保存がすべて終わるまで待つ（ログアウトの前に、直前の編集を取りこぼさないため）。
 export function settled() {
   return chain;
+}
+
+// 操作した画面の利用者と、保存待ち・通信の後の利用者が同じか。名前や写真の保存では世代もキーも変わらない。
+export function accountActionGuard(started: Snapshot) {
+  const revision = getIdentityRevision();
+  return () => !!started.account?.user && started.generation === generation && isIdentityCurrent(revision)
+    && !!confirmed?.user && started.account?.userId === confirmed.userId;
 }
 
 export function clearSaveError() {
