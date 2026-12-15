@@ -497,6 +497,11 @@ export function useNotePages(
   }, []);
   const [editorEpoch, setEditorEpoch] = useState(0);
   const queues = useRef(new Map<string, NoteSaveQueue>());
+  // A stale disk owner can be discovered after a network page has already
+  // been edited. Keep its draft in memory even if browser storage was full.
+  // Only an owned server response for the same page may revive it.
+  const awaitingOwner = useRef(new Map<string, { draft: NoteDraft; backup: NoteDraftStorage; kind: PageKind }>());
+  const resumeAfterCheck = useRef<{ id: string; navigation: number } | null>(null);
   const identityEpochRef = useRef(0);
   const identityAbortRef = useRef(new AbortController());
   const isIdentityActive = useCallback(
@@ -765,7 +770,10 @@ export function useNotePages(
       try { localStorage.removeItem(DRAFT_PREFIX + page.id); } catch { /* 壊れた端末キャッシュは DB の本文に影響させない。 */ }
     }
     const draftKey = (isCanvasKind(kind) ? CANVAS_DRAFT_PREFIX : DRAFT_PREFIX) + page.id;
-    const { draft, backup } = recoverDraft(page, draftKey, recoveredDraft);
+    const pending = awaitingOwner.current.get(page.id);
+    awaitingOwner.current.delete(page.id);
+    const resume = pending?.kind === kind && !draftSavedIn(pending.draft, page) ? pending : undefined;
+    const { draft, backup } = resume ?? recoverDraft(page, draftKey, recoveredDraft);
     // 最後に書いた下書きの内容。保存の状態だけが変わった通知で、同じ（ホワイトボード・スライドでは最大 2 MB の）内容を書き直さない。
     let writtenDraft: { content: unknown; version: number; recoveryId?: string; copyRequestId?: string } | null = null;
     const queueIdentityEpoch = identityEpochRef.current;
@@ -887,12 +895,12 @@ export function useNotePages(
     draftStorage.set(queue, backup);
     // 応答喪失後に続けて入力して閉じた下書きを、確認済みの自分の版（version + 1）へ付け替えた。
     // 1 秒の自動保存を待たず再び閉じても整合が保てるよう、下書きの基準版もここで更新しておく。
-    if (queue.draftRebased) {
+    if (queue.draftRebased || resume) {
       try {
         const draft = queue.draft;
         backup.write(JSON.stringify(draft));
         writtenDraft = { content: queue.content, version: draft.version, recoveryId: draft.recoveryId, copyRequestId: draft.copyRequestId };
-      } catch { /* 保存自体は queue.schedule() で続行し、旧版指紋も保存成功まで残る。 */ }
+      } catch { setBackupError(msg("Browser draft backup is unavailable. Keep this tab open until Saved appears.")); }
     }
     touchQueue(page.id, queue);
     queue.schedule();
@@ -1426,6 +1434,9 @@ export function useNotePages(
       setListLoaded(true);
       listLoadedAt.current = Date.now();
       const known = new Set<string>(data.pages.map((page: NotePageSummary) => page.id));
+      for (const id of awaitingOwner.current.keys()) {
+        if (!known.has(id)) awaitingOwner.current.delete(id);
+      }
       const currentById = new Map(pagesRef.current.map((page) => [page.id, page]));
       const extra = createdWhileLoading.current
         .filter((page) => !known.has(page.id))
@@ -1436,7 +1447,10 @@ export function useNotePages(
       writePageList(setPagesState, pageListWrites, merged);
       const url = new URL(window.location.href);
       const inPagesView = url.searchParams.get("view") === "pages";
-      const requested = inPagesView ? url.searchParams.get("page") : null;
+      const resume = resumeAfterCheck.current;
+      resumeAfterCheck.current = null;
+      const requested = inPagesView ? url.searchParams.get("page")
+        : resume && resume.navigation === navigation.current && enabledRef.current ? resume.id : null;
       const displayedInMerged = Boolean(displayedId.current && merged.some((page: NotePageSummary) => page.id === displayedId.current));
       const summary = merged.find((page: NotePageSummary) => page.id === requested);
       const includedPage = (data.page ?? null) as NotePage | null;
@@ -1450,7 +1464,7 @@ export function useNotePages(
         } else {
           preloadKind(pageKindOf(summary));
         }
-        await select(summary.id, "replace");
+        await select(summary.id, inPagesView ? "replace" : "none");
       } else if (inPagesView) {
         displayedId.current = null; setActiveId(null); setActive(undefined);
         if (requested) {
@@ -1526,6 +1540,14 @@ export function useNotePages(
       // 破棄する前に、開いているホワイトボード・スライドの未提出変更を端末の下書き（localStorage）へ退避する。
       // changed() は同一識別子でなければ一覧更新や Service Worker 起動を行わず、下書き保存だけを残す。
       flushCanvasEditorsSync();
+      const interrupted = pendingId.current ?? displayedId.current;
+      awaitingOwner.current.clear();
+      if (keepRequestedPage) {
+        for (const [id, queue] of queues.current) {
+          const backup = draftStorage.get(queue);
+          if (queue.dirty && backup) awaitingOwner.current.set(id, { draft: queue.draft, backup, kind: queue.kind });
+        }
+      }
       identityAbortRef.current.abort();
       identityAbortRef.current = new AbortController();
       invalidateQueueAutoRetry();
@@ -1535,6 +1557,7 @@ export function useNotePages(
       cancelPrefetch();
       preloadEpoch.current += 1;
       navigation.current += 1;
+      resumeAfterCheck.current = keepRequestedPage && interrupted ? { id: interrupted, navigation: navigation.current } : null;
       prefetchBatch.current += 1;
       metaSequence.current += 1;
       const resetEpoch = preloadEpoch.current;
@@ -2035,7 +2058,7 @@ export function useNotePages(
     }
     function beforeUnload(event: BeforeUnloadEvent) {
       // 切り替え前のページも対象。ファイルは本文の離脱保存やブラウザの下書きでは復元できない。
-      if ([...queues.current.values()].some((queue) => queue.isCurrentGeneration(queue.generation) && (queue.dirty || queue.uploadIds.size))) {
+      if (awaitingOwner.current.size || [...queues.current.values()].some((queue) => queue.isCurrentGeneration(queue.generation) && (queue.dirty || queue.uploadIds.size))) {
         event.preventDefault();
         event.returnValue = true;
       }

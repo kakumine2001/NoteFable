@@ -6047,6 +6047,64 @@ describe("useNotePages leave-page save reliability", () => {
     expect(requests).toHaveBeenCalledTimes(2);
   });
 
+  it.each(["same", "different", "conflict", "split"])("rechecks a %s page before restoring memory-only edits after a cache mismatch", async (mode) => {
+    const split = mode === "split";
+    const { storage } = createFakeBrowser("https://app.notefable.com/app" + (split ? "?chat=x" : "?view=pages&page=p1"));
+    storage.set(IDENTITY_HINT_KEY, "1");
+    verifyPersistentCacheAccount("user:0000000000000001");
+    const before = makePage("p1", "Initial");
+    const next = mode === "different" ? makePage("p2", "Another account")
+      : mode === "conflict" ? makePage("p1", "Elsewhere", 2) : before;
+    const blocked = deferred<Response>();
+    let verifying = false;
+    const writes: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") {
+        writes.push(url);
+        return jsonResponse({ page: makeSummary({ ...before, title: "Memory only", version: 2 }), version: 2 });
+      }
+      if (url === "/api/pages/p1") return jsonResponse({ page: next });
+      return verifying ? blocked.promise : jsonResponse({ pages: [makeSummary(before)], groups: [], page: before });
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    if (split) await hook.current.select("p1", "none");
+    const queue = hook.current.active!;
+    const set = localStorage.setItem;
+    localStorage.setItem = (key, value) => {
+      if (key.includes("page-draft")) throw new Error("Storage full");
+      set(key, value);
+    };
+    queue.edit({ ...queue.readCurrent().content, title: "Memory only" });
+    await settle();
+    expect(hook.current.backupError).toBeTruthy();
+    verifying = true;
+    expect(verifyPersistentCacheAccount("guest")).toBe(true);
+    await settle();
+    expect(hook.current.activeId).toBeNull();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(writes).toEqual([]);
+    const leaving = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    expect(leaving.defaultPrevented).toBe(true);
+    blocked.resolve(jsonResponse({ pages: [makeSummary(next)], groups: [], page: next }));
+    await settle();
+    if (mode === "different") {
+      expect(hook.current.activeId).toBeNull();
+      expect(hook.current.pages.map((row) => row.title)).toEqual(["Another account"]);
+    } else {
+      expect(hook.current.active?.readCurrent().content.title).toBe("Memory only");
+      expect(hook.current.backupError).toBeTruthy();
+      if (split) expect(new URL(window.location.href).search).toBe("?chat=x");
+      if (mode === "conflict") expect(hook.current.active?.readCurrent().status).toBe("conflict");
+    }
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(writes).toEqual(mode === "same" || split ? ["/api/pages/p1"] : []);
+    const after = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(after);
+    expect(after.defaultPrevented).toBe(mode === "conflict");
+  });
+
   it("restores a full size note when only the backup metadata crosses the limit", async () => {
     const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
     const page = makePage("p1", "Server", 2);
