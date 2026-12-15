@@ -1,5 +1,13 @@
 // Server (API & shared lib) error/status translations looked up via t() on the client.
 export const viServer: Record<string, string> = {
+  "Allow third-party AI data sharing in Settings to use AI features.": "Để dùng các tính năng AI, hãy cho phép chia sẻ dữ liệu với dịch vụ AI của bên thứ ba trong phần Cài đặt.",
+  "Voice input is not configured.": "Tính năng nhập bằng giọng nói chưa được thiết lập.",
+  "No audio was recorded.": "Không ghi được âm thanh nào.",
+  "Recording is too long. Please keep it under 5 minutes.": "Bản ghi âm quá dài. Vui lòng ghi âm dưới 5 phút.",
+  "Unsupported audio format.": "Định dạng âm thanh không được hỗ trợ.",
+  "You've used today's free voice inputs. Sign in for more, or try again tomorrow.": "Bạn đã dùng hết lượt nhập bằng giọng nói miễn phí hôm nay. Hãy đăng nhập để có thêm lượt hoặc thử lại vào ngày mai.",
+  "You've used today's voice inputs. Try again tomorrow.": "Bạn đã dùng hết lượt nhập bằng giọng nói hôm nay. Hãy thử lại vào ngày mai.",
+  "Could not transcribe audio. Please try again.": "Không thể chuyển âm thanh thành văn bản. Vui lòng thử lại.",
   "A JSON object is required.": "Yêu cầu phải là một đối tượng JSON.",
   "A page cannot be moved into its own sub-page.": "Không thể di chuyển một trang vào trang con của chính nó.",
   "A page cannot be moved into itself.": "Không thể di chuyển một trang vào chính nó.",

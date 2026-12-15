@@ -71,6 +71,7 @@ Currently covered: anonymous trial, Google / email-code sign-in (plus Sign in wi
 
 ### Chat, projects and desktop split view
 
+- **Voice input** lets you dictate in chats, project hubs and the page AI assistant on the web, Android and iOS. Tap the microphone, then confirm to transcribe up to five minutes of audio with Google Gemini. Review or edit the draft before sending.
 - **Math (LaTeX)**: inline and display formulas in answers are typeset (KaTeX on the web, a native typesetting library with KaTeX fonts in the native Android app, SwiftMath in the native iOS app), and a `$` in an amount of money is not mistaken for a formula. See [chat-flow.md](docs/architecture/chat-flow.md#回答里的数学公式).
 - **Stop, edit, regenerate and branch**:
   - While an answer is in progress the send button becomes a stop button, and the part already generated is saved when you stop.

@@ -76,6 +76,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -111,6 +112,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -121,6 +123,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.kakumine.notefable.R
+import com.kakumine.notefable.data.mergeTranscribedText
 import com.kakumine.notefable.data.ChatQuote
 import com.kakumine.notefable.data.CharacterState
 import com.kakumine.notefable.data.ChatProjectNote
@@ -139,8 +142,9 @@ private val TurnGap = 36.dp
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun ChatScreen(
+internal fun ChatScreen(
     state: ChatUiState,
+    voice: VoiceInput,
     input: String,
     onInputChange: (String) -> Unit,
     onMenu: () -> Unit,
@@ -224,6 +228,11 @@ fun ChatScreen(
     val onProjectsOverview = projectSurface is ProjectSurface.Overview && overviewBody != null
     val onProjectHub = projectSurface is ProjectSurface.Hub && hubProject != null && hubBody != null
     val onProjectSurface = onProjectsOverview || onProjectHub
+    LaunchedEffect(state.notice, state.filesError) {
+        if (state.notice != null || state.filesError != null) voice.notice = null
+    }
+    // A refreshed project list can remove the visible hub without an explicit navigation action.
+    DisposableEffect(hubProject?.id) { onDispose { voice.cancel() } }
     // 空白页（网页 emptyState：没有消息）：标题在页面中间，顶栏不放标题和"新建聊天"。读历史中 / 失败时不算。
     val isEmptyChat = !onProjectSurface && state.messages.isEmpty() && !state.messagesLoading && !state.messagesFailed
     // 聊天内查找（ChatFind.kt）：有消息的聊天里顶栏的搜索在这段聊天里找（网页顶栏同一个键）：顶栏换成查找栏，输入栏让位（草稿留着）。
@@ -322,6 +331,7 @@ fun ChatScreen(
             // 查找时输入栏让位：消息列表停在系统栏 / 键盘上面。
             if (findOpen) Spacer(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)))
             else if (!onProjectsOverview) Composer(
+                voice = voice,
                 // 存储空间不够（网页 StorageLimitPrompt）优先：总要说明原因。
                 prompt = if (storageLimit != null) {
                     {
@@ -1048,6 +1058,7 @@ private fun UserTurnImages(
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun Composer(
+    voice: VoiceInput,
     prompt: (@Composable () -> Unit)?,
     input: String,
     onInputChange: (String) -> Unit,
@@ -1082,6 +1093,10 @@ private fun Composer(
     // 输入框用 TextFieldState（粘贴图片要用 contentReceiver，只有这种输入框支持）；草稿仍在 ViewModel 里，两边同步：
     // 打字时把文字交给 ViewModel；ViewModel 自己改了草稿（发出后清空、上限时放回被拒的原文）时再写回输入框。
     val field = rememberTextFieldState(input)
+    VoiceLifecycle(voice)
+    LaunchedEffect(sending, upload) {
+        if (sending || upload != null) voice.cancel()
+    }
     var pushed by remember { mutableStateOf(input) }
     LaunchedEffect(field) {
         snapshotFlow { field.text.toString() }.collect { text ->
@@ -1110,7 +1125,12 @@ private fun Composer(
             .padding(start = 10.4.dp, end = 10.4.dp, top = 12.dp, bottom = bottomPad),
     ) {
         prompt?.invoke()
-        if (error != null) ComposerError(error)
+        val voiceError = when (val notice = voice.notice) {
+            is VoiceNotice.Local -> stringResource(notice.message)
+            is VoiceNotice.Server -> rememberSystemText().localize(notice.message)
+            null -> null
+        }
+        (voiceError ?: error)?.let { ComposerError(it) }
         // 网页：引用在最上面，笔记在附件上面；发送前准备附件时引用和笔记不能移除。附件随时可以点掉（上传中的会停掉）。
         if (quote != null) ComposerQuote(quote, enabled = upload == null, onRemove = onRemoveQuote)
         if (pages.isNotEmpty()) PendingPages(pages, enabled = upload == null, onRemove = onRemovePage)
@@ -1139,8 +1159,8 @@ private fun Composer(
             if (imageMode) ImageModeChip(onImageModeOff)
             BasicTextField(
                 state = field,
-                // 上传附件期间不能改文字（网页此时输入框是只读的）。
-                readOnly = upload != null,
+                // 上传附件或语音录入期间不能改文字，保留插入光标（网页此时输入框是只读的）。
+                readOnly = upload != null || voice.active,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).focusRequester(focus).onFocusChanged {
                     focused = it.isFocused
                     onFocusChange(it.isFocused)
@@ -1153,7 +1173,7 @@ private fun Composer(
                             val isFileUri = uri != null && (uri.scheme == "content" || uri.scheme == "file")
                             isFileUri.also { if (it) files += uri!! }
                         }
-                        if (files.isNotEmpty() && upload == null) onPasteFiles(files, content)
+                        if (files.isNotEmpty() && upload == null && !voice.active) onPasteFiles(files, content)
                         rest
                     },
                 textStyle = TextStyle(fontSize = 16.sp, lineHeight = 24.sp, color = Sm.Text),
@@ -1171,11 +1191,15 @@ private fun Composer(
                     }
                 },
             )
-            // 左端是「＋」（40 的图标按钮，图标 18、描边 1.8），右边 6 处是模型按钮（按内容宽度，最多到发送键左边 6 处）；发送键固定在右端。
-            Box(Modifier.fillMaxWidth()) {
+            if (voice.active) VoiceBar(voice)
+            else Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 val addLabel = stringResource(R.string.attach_add)
                 Box(
-                    Modifier.align(Alignment.CenterStart).size(40.dp).clip(RoundedCornerShape(4.8.dp))
+                    Modifier.size(40.dp).clip(RoundedCornerShape(4.8.dp))
                         .combinedClickable(
                             enabled = upload == null,
                             onClick = onAddClick,
@@ -1186,15 +1210,24 @@ private fun Composer(
                 ) {
                     LucideIcon(Lucide.Plus, 18.dp, Sm.Muted, strokeWidth = 1.8f)
                 }
-                if (modelLabel != null) {
-                    ModelPill(modelLabel, effortLabel, onModelClick, Modifier.align(Alignment.CenterStart).padding(start = 46.dp, end = 46.dp))
+                // Measure the fixed buttons first. The model label can only use the remaining width.
+                Box(Modifier.weight(1f)) {
+                    if (modelLabel != null) ModelPill(modelLabel, effortLabel, onModelClick)
+                }
+                if (!sending) VoiceMicButton(voice, enabled = canSend && upload == null) { spoken ->
+                    val merged = mergeTranscribedText(field.text.toString(), spoken, field.selection.min, field.selection.max)
+                    field.edit {
+                        replace(0, length, merged.text)
+                        selection = TextRange(merged.cursor)
+                    }
+                    pushed = merged.text
+                    onInputChange(merged.text)
                 }
                 SendButton(
                     sending,
                     // 已经按了停止、在等回答结束时不能再点。
                     enabled = if (sending) !stopping else canSend && input.isNotBlank(),
                     onClick = if (sending) onStop else onSend,
-                    modifier = Modifier.align(Alignment.CenterEnd),
                 )
             }
         }
@@ -1203,9 +1236,9 @@ private fun Composer(
 }
 
 @Composable
-private fun ModelPill(label: String, effort: String?, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun ModelPill(label: String, effort: String?, onClick: () -> Unit) {
     Row(
-        modifier.height(40.dp).clip(CircleShape).background(Sm.ModelPill).clickable(onClick = onClick)
+        Modifier.height(40.dp).clip(CircleShape).background(Sm.ModelPill).clickable(onClick = onClick)
             .padding(horizontal = 13.6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.4.dp),

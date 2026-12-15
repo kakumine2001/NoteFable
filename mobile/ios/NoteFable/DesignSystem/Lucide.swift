@@ -11,6 +11,7 @@ enum Lucide {
     static let arrowUp: [String] = ["m5 12 7-7 7 7", "M12 19V5"]
     static let chevronDown: [String] = ["m6 9 6 6 6-6"]
     static let chevronUp: [String] = ["m18 15-6-6-6 6"]
+    static let mic: [String] = ["M12 19v3", "M19 10v2a7 7 0 0 1-14 0v-2", "M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z"]
     static let check: [String] = ["M20 6 9 17l-5-5"]
     static let languages: [String] = ["m5 8 6 6", "m4 14 6-6 2-3", "M2 5h12", "M7 2h1", "m22 22-5-10-5 10", "M14 18h6"]
     static let x: [String] = ["M18 6 6 18", "m6 6 12 12"]

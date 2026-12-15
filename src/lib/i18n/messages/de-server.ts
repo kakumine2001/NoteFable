@@ -1,5 +1,13 @@
 // Server (API & shared lib) error/status translations looked up via t() on the client.
 export const deServer: Record<string, string> = {
+  "Allow third-party AI data sharing in Settings to use AI features.": "Erlaube in den Einstellungen die Datenfreigabe für KI-Dienste von Drittanbietern, um KI-Funktionen zu nutzen.",
+  "Voice input is not configured.": "Die Spracheingabe ist nicht eingerichtet.",
+  "No audio was recorded.": "Es wurde kein Ton aufgenommen.",
+  "Recording is too long. Please keep it under 5 minutes.": "Die Aufnahme ist zu lang. Bitte nimm weniger als 5 Minuten auf.",
+  "Unsupported audio format.": "Dieses Audioformat wird nicht unterstützt.",
+  "You've used today's free voice inputs. Sign in for more, or try again tomorrow.": "Du hast deine kostenlosen Spracheingaben für heute aufgebraucht. Melde dich für weitere Spracheingaben an oder versuche es morgen erneut.",
+  "You've used today's voice inputs. Try again tomorrow.": "Du hast deine Spracheingaben für heute aufgebraucht. Versuche es morgen erneut.",
+  "Could not transcribe audio. Please try again.": "Die Aufnahme konnte nicht transkribiert werden. Versuche es erneut.",
   "A JSON object is required.": "Ein JSON-Objekt ist erforderlich.",
   "A page cannot be moved into its own sub-page.": "Eine Seite kann nicht in ihre eigene Unterseite verschoben werden.",
   "A page cannot be moved into itself.": "Eine Seite kann nicht in sich selbst verschoben werden.",

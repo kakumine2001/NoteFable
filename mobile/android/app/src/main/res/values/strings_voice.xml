@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="voice_input">Voice input</string>
+    <string name="voice_finish">Finish recording</string>
+    <string name="voice_transcribing">Transcribing…</string>
+    <string name="voice_no_speech">No speech detected.</string>
+    <string name="voice_no_mic">No microphone was found.</string>
+    <string name="voice_start_failed">Could not start recording. Please try again.</string>
+    <string name="voice_mic_denied">Allow NoteFable to use your microphone in Settings, then try again.</string>
+</resources>

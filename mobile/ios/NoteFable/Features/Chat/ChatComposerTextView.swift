@@ -26,9 +26,22 @@ enum ChatComposerMetrics {
     static var maxHeight: CGFloat { topInset + lineGap / 2 + lineHeight * 6 }
 }
 
+/// Read the live UIKit selection at commit time without publishing every cursor movement.
+@MainActor
+final class ChatComposerSelection {
+    weak var view: UITextView?
+    var pending: VoiceInsertion?
+
+    func range(in draft: String) -> NSRange? {
+        guard let view, view.text == draft, view.selectedRange.location != NSNotFound else { return nil }
+        return view.selectedRange
+    }
+}
+
 /// 输入框 + 占位文字。高度跟着内容：`ChatComposerTextView` 量出内容高度后报上来。
 struct ChatComposerInput: View {
     let text: String
+    let selection: ChatComposerSelection
     let placeholder: String
     /// 上传附件期间不能改文字（网页此时输入框是只读的）；键盘不收起。
     let readOnly: Bool
@@ -43,6 +56,7 @@ struct ChatComposerInput: View {
     var body: some View {
         ChatComposerTextView(
             text: text,
+            selection: selection,
             readOnly: readOnly,
             focusRequest: focusRequest,
             label: placeholder,
@@ -73,6 +87,7 @@ struct ChatComposerInput: View {
 
 struct ChatComposerTextView: UIViewRepresentable {
     let text: String
+    let selection: ChatComposerSelection
     let readOnly: Bool
     let focusRequest: Int
     let label: String
@@ -104,6 +119,8 @@ struct ChatComposerTextView: UIViewRepresentable {
         view.adjustsFontForContentSizeCategory = false
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.text = text
+        view.selectedRange = NSRange(location: text.utf16.count, length: 0)
+        selection.view = view
         view.accessibilityLabel = label
         coordinator.lastFocusRequest = focusRequest
         view.acceptsFilePaste = { [weak coordinator] in !(coordinator?.parent.readOnly ?? true) }
@@ -126,6 +143,13 @@ struct ChatComposerTextView: UIViewRepresentable {
             let end = uiView.endOfDocument
             uiView.selectedTextRange = uiView.textRange(from: end, to: end)
             coordinator.reportHeight(uiView)
+        }
+        if let insertion = selection.pending {
+            selection.pending = nil
+            if insertion.text == text {
+                uiView.selectedRange = NSRange(location: insertion.cursor, length: 0)
+                uiView.scrollRangeToVisible(uiView.selectedRange)
+            }
         }
         if uiView.accessibilityLabel != label { uiView.accessibilityLabel = label }
         applyInsets(uiView, context: context)

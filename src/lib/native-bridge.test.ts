@@ -273,6 +273,16 @@ describe("embed reveal", () => {
   });
 });
 
+describe("native voice input", () => {
+  it("requires explicit support even when an old client already has AI consent", async () => {
+    const { nativeCanUseVoiceInput } = await import("./native-bridge");
+    const old = { postMessage: () => {}, aiConsent: () => true };
+    expect(nativeCanUseVoiceInput({ NoteFableNative: old })).toBe(false);
+    expect(nativeCanUseVoiceInput({ NoteFableNative: { ...old, canUseVoiceInput: () => true } })).toBe(true);
+    expect(nativeCanUseVoiceInput({ NoteFableNative: { ...old, canUseVoiceInput: () => { throw new Error(); } } })).toBe(false);
+  });
+});
+
 describe("file save capability", () => {
   it("is reported only by apps that declare it", async () => {
     const { inNativeApp, nativeCanSaveFile } = await import("./native-bridge");
@@ -522,6 +532,7 @@ describe("native third-party AI consent bridge", () => {
 
     expect(isThirdPartyAiApiPath("/api/chat")).toBe(true);
     expect(isThirdPartyAiApiPath("/api/images")).toBe(true);
+    expect(isThirdPartyAiApiPath("/api/transcribe")).toBe(true);
     expect(isThirdPartyAiApiPath("/api/pages/generate")).toBe(true);
     expect(isThirdPartyAiApiPath("/api/pages/diagram")).toBe(true);
     expect(isThirdPartyAiApiPath("/api/pages/images")).toBe(true);

@@ -339,7 +339,9 @@ class CredentialTests(unittest.TestCase):
 
 
 def http_error(code: int, body: dict) -> urllib.error.HTTPError:
-    return urllib.error.HTTPError("https://invalid", code, "error", {}, io.BytesIO(json.dumps(body).encode()))
+    error = urllib.error.HTTPError("https://invalid", code, "error", {}, io.BytesIO(json.dumps(body).encode()))
+    unittest.addModuleCleanup(error.close)
+    return error
 
 
 class ClientTests(unittest.TestCase):

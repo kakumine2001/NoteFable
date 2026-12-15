@@ -1,4 +1,12 @@
 export const ko: Record<string, string> = {
+  "Voice input": "음성 입력",
+  "Finish recording": "녹음 완료",
+  "Transcribing…": "텍스트로 변환 중…",
+  "No speech detected.": "말소리가 감지되지 않았어요.",
+  "No microphone was found.": "마이크를 찾을 수 없어요.",
+  "Microphone access was denied. Allow microphone access in your browser settings and try again.": "마이크 접근이 거부됐어요. 브라우저 설정에서 마이크 사용을 허용한 후 다시 시도해 주세요.",
+  "Allow NoteFable to use your microphone in Settings, then try again.": "설정에서 NoteFable의 마이크 사용을 허용한 후 다시 시도하세요.",
+  "Could not start recording. Please try again.": "녹음을 시작하지 못했어요. 다시 시도해 주세요.",
   "Quick guide": "빠른 가이드",
   "Skip": "건너뛰기",
   "Continue": "계속",

@@ -1,4 +1,12 @@
 export const ar: Record<string, string> = {
+  "Voice input": "الإدخال الصوتي",
+  "Finish recording": "إنهاء التسجيل",
+  "Transcribing…": "جارٍ تحويل الصوت إلى نص…",
+  "No speech detected.": "لم يُكتشف أي كلام.",
+  "No microphone was found.": "لم يتم العثور على ميكروفون.",
+  "Microphone access was denied. Allow microphone access in your browser settings and try again.": "رُفض الوصول إلى الميكروفون. اسمح بالوصول إليه في إعدادات المتصفح وحاول مرة أخرى.",
+  "Allow NoteFable to use your microphone in Settings, then try again.": "اسمح لـ NoteFable باستخدام الميكروفون في الإعدادات، ثم حاول مرة أخرى.",
+  "Could not start recording. Please try again.": "تعذّر بدء التسجيل. حاول مرة أخرى.",
   "Quick guide": "دليل سريع",
   "Skip": "تخطّي",
   "Continue": "متابعة",

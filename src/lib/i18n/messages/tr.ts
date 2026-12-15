@@ -1,4 +1,12 @@
 export const tr: Record<string, string> = {
+  "Voice input": "Sesle yazma",
+  "Finish recording": "Kaydı bitir",
+  "Transcribing…": "Metne dönüştürülüyor…",
+  "No speech detected.": "Konuşma algılanmadı.",
+  "No microphone was found.": "Mikrofon bulunamadı.",
+  "Microphone access was denied. Allow microphone access in your browser settings and try again.": "Mikrofon erişimi reddedildi. Tarayıcı ayarlarından mikrofon erişimine izin verip tekrar deneyin.",
+  "Allow NoteFable to use your microphone in Settings, then try again.": "Ayarlar’da NoteFable’ın mikrofonu kullanmasına izin verip tekrar deneyin.",
+  "Could not start recording. Please try again.": "Kayıt başlatılamadı. Lütfen tekrar deneyin.",
   "Quick guide": "Hızlı başlangıç rehberi",
   "Skip": "Atla",
   "Continue": "Devam et",

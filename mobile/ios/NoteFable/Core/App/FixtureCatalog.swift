@@ -163,6 +163,9 @@ struct FixtureCatalog: Sendable {
         case ("POST", "/api/sessions/reorder"):
             return sessionsReorderReply(JSONValue.parse(bodyData(request.body)))
 
+        case ("POST", "/api/transcribe"):
+            return jsonReply(["text": "Can we add a coffee stop on the way to the temple?"])
+
         case ("POST", "/api/chat"):
             return chatStreamReply(for: request)
 

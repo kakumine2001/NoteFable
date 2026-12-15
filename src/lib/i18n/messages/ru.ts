@@ -1,4 +1,12 @@
 export const ru: Record<string, string> = {
+  "Voice input": "Голосовой ввод",
+  "Finish recording": "Завершить запись",
+  "Transcribing…": "Распознаём речь…",
+  "No speech detected.": "Речь не обнаружена.",
+  "No microphone was found.": "Микрофон не найден.",
+  "Microphone access was denied. Allow microphone access in your browser settings and try again.": "Доступ к микрофону запрещён. Разрешите доступ в настройках браузера и попробуйте ещё раз.",
+  "Allow NoteFable to use your microphone in Settings, then try again.": "Разрешите NoteFable использовать микрофон в настройках и повторите попытку.",
+  "Could not start recording. Please try again.": "Не удалось начать запись. Попробуйте ещё раз.",
   "Quick guide": "Краткое руководство",
   "Skip": "Пропустить",
   "Continue": "Продолжить",

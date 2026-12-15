@@ -3,6 +3,7 @@
 import { ArrowUp, History, Image as ImageIcon, RotateCw, SquarePen, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type KeyboardEvent, type UIEvent } from "react";
 import { createPortal, flushSync } from "react-dom";
+import { VoiceComposerActions } from "@/components/voice-input-bar";
 import { AppIcon } from "@/components/app-icon";
 import { ANSWER_RESIZED_EVENT } from "@/components/assistant-markdown";
 import { useAssistantMarkdownStatus } from "@/lib/assistant-markdown-loader";
@@ -374,6 +375,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   // 入力欄からの送信は、確かめたときの入力欄の中身を送る（待つ間に直した文はそのまま、消したら送らない）。
   const heldRef = useRef<HeldSend | null>(null);
   const [held, setHeld] = useState(false);
+  const [voiceActive, setVoiceActive] = useState(false);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
   // 保存待ちから返答の終わりまで true。チャットのボタンを無効にするのに使う。
@@ -995,7 +997,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   // display は画面に出す発言（ボタンの短い名前など）。AI へは text をそのまま送る。添付は入力欄から送ったときだけ付ける。
   async function send(text: string, display?: string) {
     const content = text.trim();
-    if (!content || sending.current || loadingRef.current) return;
+    if (voiceActive || !content || sending.current || loadingRef.current) return;
     // 送り先は、押したときに画面に出ている会話（"" は新しい会話）。ここで決めて、あとで読み直さない。
     const target = sessionId.current;
     const generation = getPageAssistantGeneration();
@@ -1368,15 +1370,15 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
             {/* 範囲を選んでいる間は、範囲用のボタン（入力欄の上）だけを出す。 */}
             {!hasSelection && <div className="note-ai-chips">
               {actions.map((action) => (
-                <button key={action.label} type="button" className="note-ai-chip" disabled={busy || loadingChat || !confirmedView} onClick={() => void send(action.prompt, t(action.label))}>{t(action.label)}</button>
+                <button key={action.label} type="button" className="note-ai-chip" disabled={voiceActive || busy || loadingChat || !confirmedView} onClick={() => void send(action.prompt, t(action.label))}>{t(action.label)}</button>
               ))}
               {/* 「画成図」はチャットへの頼み事ではない：ノートを保存してから、ノートの「…」と同じ要求と窓（DrawDiagramHost）を使う。 */}
-              {pageKind === "note" && <button type="button" className="note-ai-chip" disabled={busy || loadingChat}
+              {pageKind === "note" && <button type="button" className="note-ai-chip" disabled={voiceActive || busy || loadingChat}
                 {...AI_CREATION_INTENT_HANDLERS}
                 onClick={() => void drawNoteDiagram(noteId, model, flush)}>{t("Draw as diagram")}</button>}
               {/* このノートを材料にした AI のスライド生成の窓（SlidesWizardHost）。保存は窓が要求の前に行う。
                   アプリの中では、窓を出し入れできるアプリにだけ出す（古いアプリは窓から戻れない）。 */}
-              {pageKind === "note" && (!embedded || nativeCanShowSlidesWizard()) && <button type="button" className="note-ai-chip" disabled={busy || loadingChat}
+              {pageKind === "note" && (!embedded || nativeCanShowSlidesWizard()) && <button type="button" className="note-ai-chip" disabled={voiceActive || busy || loadingChat}
                 aria-haspopup="dialog" {...AI_CREATION_INTENT_HANDLERS} onClick={() => openSlidesWizard({ entry: { type: "note", pageId: noteId, title: noteTitle }, model })}>{t("Generate slides")}</button>}
             </div>}
           </div>
@@ -1422,7 +1424,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
             </div>
             <div className="note-ai-chips note-ai-selection-chips">
               {pickedActions.map((action) => (
-                <button key={action.label} type="button" className="note-ai-chip is-compact" disabled={busy || loadingChat || !confirmedView}
+                <button key={action.label} type="button" className="note-ai-chip is-compact" disabled={voiceActive || busy || loadingChat || !confirmedView}
                   onClick={() => void send(action.prompt, t(action.label))}>{t(action.label)}</button>
               ))}
             </div>
@@ -1472,7 +1474,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
           </ul>
         )}
         <div className="note-ai-composer">
-          <textarea ref={inputRef} value={input} rows={1}
+          <textarea ref={inputRef} readOnly={voiceActive} value={input} rows={1}
             onFocus={() => setInputFocused(true)} onBlur={() => setInputFocused(false)}
             onChange={(event) => { setInput(event.target.value); if (outcome === "error") flashOutcome(null); }} onKeyDown={onKeyDown}
             onPaste={(event) => {
@@ -1508,7 +1510,17 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
                 </span>
               </button>
             )}
-            <button type="submit" className="note-ai-send" disabled={busy || loadingChat || held || !input.trim() || Boolean(uploadError) || uploadsPending} aria-label={t("Send")}><ArrowUp size={16} /></button>
+            <VoiceComposerActions
+              key={JSON.stringify([noteId, chatId, loadingChat, busy, historyOpen])}
+              inputRef={inputRef}
+              onText={(text) => { setInput(text); if (outcome === "error") flashOutcome(null); }}
+              onActiveChange={setVoiceActive}
+              phone={phone}
+              disabled={busy || loadingChat || held}
+              hidden={streaming}
+            >
+              <button type="submit" className="note-ai-send" disabled={busy || loadingChat || held || !input.trim() || Boolean(uploadError) || uploadsPending} aria-label={t("Send")}><ArrowUp size={16} /></button>
+            </VoiceComposerActions>
           </div>
         </div>
         {uploadProgress && <div role="status" className="note-ai-progress">{t(uploadProgress.key, uploadProgress.vars)}</div>}

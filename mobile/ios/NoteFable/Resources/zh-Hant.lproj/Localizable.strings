@@ -726,6 +726,15 @@
 "turn_send" = "傳送";
 "branch_title" = "分支 · %1$s";
 
+/* strings_voice.xml */
+"voice_input" = "語音輸入";
+"voice_finish" = "結束錄音";
+"voice_transcribing" = "正在轉換為文字…";
+"voice_no_speech" = "未檢測到說話聲。";
+"voice_no_mic" = "未找到麥克風。";
+"voice_start_failed" = "無法開始錄音，請重試。";
+"voice_mic_denied" = "請在設定中允許 NoteFable 使用麥克風，然後重試。";
+
 /* iOS only (scripts/ios-strings.ts) */
 "ios_restore_purchases" = "恢復購買";
 "ios_no_purchases" = "沒有找到有效的 App Store 訂閱。";
@@ -735,9 +744,9 @@
 "attach_source_files" = "選擇檔案";
 "photos_access_denied" = "請在「設定」中允許 NoteFable 將照片加入照片圖庫，然後再試一次。";
 "ios_ai_consent_title" = "允許向第三方 AI 傳送內容？";
-"ios_ai_consent_body" = "為了產生回答、圖片與頁面編輯建議，以及提供語意搜尋功能，NoteFable 會根據你使用的功能與選擇的模型，將你的訊息、附件、自訂指令以及引用或儲存的工作區內容傳送給 OpenAI、Anthropic、Google 或 DeepSeek。";
+"ios_ai_consent_body" = "為了產生回答、圖片與頁面編輯建議，以及提供語意搜尋功能，NoteFable 會根據你使用的功能與選擇的模型，將你的訊息、附件、自訂指令以及引用或儲存的工作區內容傳送給 OpenAI、Anthropic、Google 或 DeepSeek。使用語音輸入時，NoteFable 會將錄音傳送給 Google 轉成文字。";
 "ios_ai_consent_revoke_hint" = "你可以隨時在「設定 → 一般」中變更此選項。";
 "ios_ai_consent_allow" = "同意並繼續";
 "ios_ai_consent_decline" = "暫不使用";
 "ios_ai_consent_setting_title" = "向第三方 AI 傳送資料";
-"ios_ai_consent_setting_help" = "允許為 AI 功能與語意搜尋將訊息、附件與工作區內容傳送給 OpenAI、Anthropic、Google 或 DeepSeek。";
+"ios_ai_consent_setting_help" = "允許為 AI 功能與語意搜尋將訊息、附件與工作區內容傳送給 OpenAI、Anthropic、Google 或 DeepSeek。使用語音輸入時，NoteFable 會將錄音傳送給 Google 轉成文字。";

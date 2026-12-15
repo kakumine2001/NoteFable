@@ -1,4 +1,12 @@
 export const th: Record<string, string> = {
+  "Voice input": "ป้อนด้วยเสียง",
+  "Finish recording": "สิ้นสุดการบันทึก",
+  "Transcribing…": "กำลังถอดเสียง…",
+  "No speech detected.": "ไม่พบเสียงพูด",
+  "No microphone was found.": "ไม่พบไมโครโฟน",
+  "Microphone access was denied. Allow microphone access in your browser settings and try again.": "การเข้าถึงไมโครโฟนถูกปฏิเสธ โปรดอนุญาตให้ใช้ไมโครโฟนในการตั้งค่าเบราว์เซอร์แล้วลองอีกครั้ง",
+  "Allow NoteFable to use your microphone in Settings, then try again.": "อนุญาตให้ NoteFable ใช้ไมโครโฟนในการตั้งค่า แล้วลองอีกครั้ง",
+  "Could not start recording. Please try again.": "เริ่มบันทึกเสียงไม่ได้ โปรดลองอีกครั้ง",
   "Quick guide": "คู่มือฉบับย่อ",
   "Skip": "ข้าม",
   "Continue": "ถัดไป",

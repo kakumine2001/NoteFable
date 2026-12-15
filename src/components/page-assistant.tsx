@@ -385,7 +385,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
   }, [open, hidden, aiPanelCoversEnd]);
 
   // スマホではシートとして開き、端末の「戻る」で閉じられるようにする（本体の読み込み中・失敗中も同じ 1 件）。
-  useBackToClose(open && phone, close);
+  useBackToClose(open && phone && !hidden, close);
 
 
   const panelProps: PanelShellProps = {

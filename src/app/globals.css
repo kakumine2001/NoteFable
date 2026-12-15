@@ -2142,6 +2142,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 
 /* 入力欄。紹介ページの入力カードと同じ丸みと浮き方。 */
 .notion-composer {
+  container: composer / inline-size;
   overflow: visible;
   border: 1px solid var(--notion-border-strong);
   border-radius: 1rem;
@@ -2562,6 +2563,64 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   }
 }
 
+/* Voice input shares the trailing action group with Send in both composers. */
+.composer-actions { display: flex; align-items: center; gap: 0.3rem; }
+.notion-composer > .composer-actions { grid-column: 3; grid-row: 2; align-self: center; }
+.voice-button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  color: var(--notion-text);
+}
+.voice-button:focus-visible { outline: 2px solid var(--nf-accent-line); outline-offset: 2px; }
+.voice-button:disabled { color: var(--notion-faint); }
+.voice-button.voice-confirm { background: var(--nf-ink); color: var(--nf-on-ink); }
+.voice-confirm:disabled { cursor: progress; }
+@media (hover: hover) {
+  .voice-button:hover:not(:disabled) { background: var(--notion-hover); }
+  .voice-confirm:hover:not(:disabled) { background: var(--nf-ink-hover); }
+}
+.voice-bar {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  gap: 0.55rem;
+  color: var(--notion-text);
+}
+.notion-composer > .voice-bar { grid-column: 1 / -1; grid-row: 2; }
+.notion-composer:has(> .voice-bar) > :is(.composer-plus, .composer-model-area, .relative) { display: none; }
+.voice-wave {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  min-width: 0;
+  height: 1.65rem;
+  overflow: hidden;
+  mask-image: linear-gradient(to right, transparent, black 10%, black 95%, transparent);
+}
+.voice-wave span { flex: 1 0 3px; border-radius: 1rem; background: currentColor; }
+.voice-timer { font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+.voice-feedback { grid-column: 1 / -1; flex-basis: 100%; padding: 0.25rem; color: var(--notion-muted); font-size: 0.8125rem; overflow-wrap: anywhere; }
+.voice-feedback[role="alert"] { color: var(--nf-danger); }
+@media (width < 40rem), (pointer: coarse) {
+  .voice-button { width: 2.5rem; height: 2.5rem; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .voice-wave span { transition: height 80ms linear; }
+  .voice-spinner { animation: voice-spin 900ms linear infinite; }
+}
+@keyframes voice-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .voice-wave span { height: 18% !important; opacity: 0.5; }
+  .voice-wave span:nth-child(3n) { height: 35% !important; }
+}
+
 .notion-send {
   display: grid;
   width: 2rem;
@@ -2723,7 +2782,7 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
   .notion-composer .model-sheet-trigger { max-width: 100%; height: auto; min-height: 2.5rem; flex-wrap: wrap; row-gap: 0; padding-block: 0.25rem; text-align: start; }
   .model-sheet-trigger-label { min-width: 0; overflow-wrap: break-word; }
   .model-sheet-trigger-tail { display: inline-flex; min-width: 0; align-items: center; gap: 0.4rem; }
-  .notion-composer > .composer-plus, .notion-composer > .notion-send { align-self: center; }
+  .notion-composer > .composer-plus { align-self: center; }
 }
 /* 大きな文字で保存状態や検索ボタンが題名に重ならないよう、ページの操作を下段にまとめる。 */
 @media (width < 20rem) {
@@ -2763,9 +2822,24 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
   .sidebar-heading-add:lang(ja) { width: 44px; }
 }
 
-@media (width < 18.5rem) {
+/* A desktop split pane can be narrower than a phone, with Attach pages still visible. */
+@media (width >= 40rem) {
+  .notion-composer .composer-model-area { flex-wrap: wrap; }
+  @container composer (width < 28rem) {
+    .notion-composer .composer-model-area { display: contents; }
+    .composer-model-area > [data-testid="model-select"] { grid-column: 1 / -1; grid-row: 2; justify-self: start; max-width: 100%; }
+    .composer-model-area .codex-model-trigger { max-width: 100%; }
+    .notion-composer > .relative, .notion-composer > .composer-actions { grid-row: 3; align-self: center; }
+    .notion-composer .composer-page-button {
+      grid-column: 2; grid-row: 3; justify-self: start; align-self: center; max-width: 100%;
+      height: auto; min-height: 1.75rem; padding-inline: 0.2rem; text-align: start; overflow-wrap: anywhere;
+    }
+    .composer-page-button svg { flex: none; }
+  }
+}
+@container composer (width < 18.5rem) {
   .notion-composer .composer-model-area { grid-column: 1 / -1; grid-row: 2; }
-  .notion-composer > .composer-plus, .notion-composer > .notion-send { grid-row: 3; }
+  .notion-composer > .composer-plus, .notion-composer > .composer-actions { grid-row: 3; }
 }
 /* さらに狭い幅（スマホで文字 185% 以上など）では、空の会話の見出しの横にキャラクターを置くと 1 行に 3 字ほどしか入らない。
    キャラクターを見出しの上へ移し、左右の余白も詰めて、見出しに 1 行の幅を全部渡す。 */

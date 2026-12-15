@@ -194,6 +194,12 @@ mobile/android/
 - **三端一致的入口**：聊天输入栏“＋”抽屉（`AttachSheet`）里“整理成笔记”旁的“生成幻灯片”（同一可见规则：已保存且有消息的聊天，发送中置灰，`SlidesWizardSource.Chat`）；笔记编辑页顶栏“…”菜单里的“生成幻灯片”（仅限普通笔记，`SlidesWizardSource.Note`；编辑器内 AI 面板的快捷按钮由网页自带）；新建幻灯片时的“用 AI 生成”（侧栏“新建”菜单、项目行“＋”、页面行“＋”、幻灯片分区“＋”菜单，以及工作区首页 / 空状态创建按钮下方，`SlidesWizardSource.New(groupId, parentId)`）。
 - **承载与生命周期**：当前正打开编辑器时，通过 `window.notefableEmbed.slidesWizard({ action: "open", source, model, reasoning })` 直接盖在当前编辑器上（网页在读取当前笔记前自行保存）；未打开任何页面时，`SlidesWizardScreen` 接管常驻 WebView，若尚未加载则加载 `/note-embed?warm=1&lang=&model=&reasoning=&theme=`（`NoteFableApi.slidesWizardUrl`）再打开向导。`NoteEmbedBridge` 声明 `canShowSlidesWizard()`，接收 `slidesWizard`（`open` / `closed(busy)`）、`slidesJobs`（正在做幻灯片的笔记：它的“…”里“生成幻灯片”显示转圈的“正在生成幻灯片…”）、`openPage`（打开新建幻灯片并刷新列表）、`pagesChanged` 与 `usageLimit` / `storageLimit`（无打开页面时在 `SlidesWizardScreen` 顶部弹出原生登录 / 升级 / 存储提示）；系统返回键优先交由 `slidesWizard({ action: "back" })` 逐层关闭（先关选笔记层，再关向导并保留本地草稿）。`closed(busy = true)` 时后台生成/逐页配图仍在进行，停靠期空闲计时器到期会自动续期而不销毁 WebView；仅换身份、崩溃或退到后台被系统回收时释放（未完成的逐页配图可回到幻灯片后通过顶部横幅点 Resume 续配）。单元测试：`NotesApiTest`、`NoteEmbedBridgeTest`、`NotesViewModelTest`。
 
+## 语音输入
+
+聊天和项目主页共用输入栏。点发送键旁的麦克风才申请 `RECORD_AUDIO`。录音时操作行显示取消、波形、计时与确认，关闭动画时波形静止。确认或满 300 秒后显示转写进度，仍可取消。结果替换选区或插到光标处，不自动发送。静音保留草稿，权限拒绝和服务端错误按当前界面语言显示。返回、切换聊天、项目或身份、界面停止或移除时释放录音器并取消请求。
+
+`MediaRecorder` 录制单声道 16 kHz、48 kbps AAC（M4A），从峰值振幅取样。缓存目录中的临时文件在停止、取消和出错时删除，启动时清理残留。按[语音输入协议](chat-flow.md#语音输入188)上传，限 4 MiB，断线不重试。页面 AI 助手用嵌入网页录音。WebView 仅在来源与应用配置的站点同源且系统已授权时允许音频采集，拒绝其他来源或资源。
+
 ## 输入栏与使用上限
 
 - **上限（429 `usage_limit`）**：和网页 `page.tsx` 的 `UsageLimitError` 分支一样，被拒的原文和附件放回输入栏（`ChatViewModel.restoreRejected`）：等待期间又写了字就把原文放前面、空一行接上（`mergeRejectedDraft`），附件排在新加的前面；已发出的提问气泡去掉本机图片预览（退回为 `SentFileCard` 文件卡片）。草稿在 ViewModel 里（`SavedStateHandle`），登录、退出后仍在；附件和网页一样不跨登录保留（网页登录会重载页面），所以 `onIdentityChanged` 清掉待发送附件。

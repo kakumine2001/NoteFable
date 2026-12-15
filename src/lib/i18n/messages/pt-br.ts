@@ -1,4 +1,12 @@
 export const ptBR: Record<string, string> = {
+  "Voice input": "Entrada de voz",
+  "Finish recording": "Finalizar gravação",
+  "Transcribing…": "Transcrevendo…",
+  "No speech detected.": "Nenhuma fala detectada.",
+  "No microphone was found.": "Nenhum microfone encontrado.",
+  "Microphone access was denied. Allow microphone access in your browser settings and try again.": "O acesso ao microfone foi negado. Permita o acesso nas configurações do navegador e tente novamente.",
+  "Allow NoteFable to use your microphone in Settings, then try again.": "Permita que o NoteFable use o microfone nos Ajustes e tente novamente.",
+  "Could not start recording. Please try again.": "Não foi possível iniciar a gravação. Tente novamente.",
   "Quick guide": "Guia rápido",
   "Skip": "Pular",
   "Continue": "Continuar",

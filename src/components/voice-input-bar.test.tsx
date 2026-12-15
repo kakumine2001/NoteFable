@@ -1,0 +1,286 @@
+import { act, useRef, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { renderToString } from "react-dom/server";
+import { parseHTML } from "linkedom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { notifyOtherTabsIdentityChanged, resetWebIdentityForTests, IDENTITY_CHANGE_STORAGE_KEY } from "@/lib/web-identity";
+import { MAX_VOICE_AUDIO_BYTES, MAX_VOICE_DURATION_SEC } from "@/lib/voice-text";
+import { VoiceComposerActions } from "./voice-input-bar";
+
+vi.mock("@/components/i18n-provider", () => ({ useT: () => (text: string) => text }));
+const consent = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/native-bridge", () => ({
+  ensureNativeAiConsent: consent,
+  inNativeApp: () => !!document.documentElement.dataset.native,
+  nativeCanUseVoiceInput: () => document.documentElement.dataset.native === "true",
+}));
+
+const getUserMedia = vi.fn();
+const upload = vi.fn();
+const stop = vi.fn();
+const close = vi.fn();
+const options = vi.fn();
+const focus = vi.fn();
+const select = vi.fn();
+let audio: Blob;
+const recorders: Recorder[] = [];
+class Recorder {
+  static isTypeSupported = vi.fn();
+  state = "inactive";
+  mimeType = "audio/webm";
+  ondataavailable?: (event: { data: Blob }) => void;
+  onstop?: () => void;
+  onerror?: () => void;
+  constructor(_stream: MediaStream, config: MediaRecorderOptions) {
+    options(config);
+    recorders.push(this);
+  }
+  start() { this.state = "recording"; }
+  stop() {
+    this.state = "inactive";
+    this.ondataavailable?.({ data: audio });
+    this.onstop?.();
+  }
+}
+
+class Meter {
+  createAnalyser() { return { getByteTimeDomainData: (data: Uint8Array) => data.fill(150) }; }
+  createMediaStreamSource() { return { connect: vi.fn() }; }
+  async resume() {}
+  close = close;
+}
+
+function Composer({ id = "a", hidden = false, disabled = false } = {}) {
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [value, setValue] = useState("a red tree");
+  const [active, setActive] = useState(false);
+  return <>
+    <textarea readOnly={active} ref={inputRef} value={value} onChange={() => {}} />
+    <VoiceComposerActions key={id} inputRef={inputRef} onText={setValue} onActiveChange={setActive}
+      phone={false} hidden={hidden} disabled={disabled}><button>Send</button></VoiceComposerActions>
+  </>;
+}
+
+describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
+  let root: Root;
+  let container: HTMLElement;
+  const stream = { getTracks: () => [{ stop }] };
+  const button = (selector: string) => container.querySelector<HTMLButtonElement>(selector)!;
+  const input = () => container.querySelector("textarea")!;
+  const click = async (selector: string) => act(async () => { button(selector).click(); });
+  const start = () => click(".voice-mic");
+  const confirm = () => click(".voice-confirm");
+  const cancel = () => click(".voice-bar button");
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    vi.resetAllMocks();
+    recorders.length = 0;
+    consent.mockResolvedValue(true);
+    getUserMedia.mockResolvedValue(stream);
+    Recorder.isTypeSupported.mockReturnValue(true);
+    audio = new Blob(["OggS"]);
+    close.mockResolvedValue(undefined);
+    upload.mockResolvedValue(Response.json({ text: " green " }));
+    const dom = parseHTML("<html><body><div></div></body></html>");
+    vi.stubGlobal("window", dom.window);
+    vi.stubGlobal("document", dom.document);
+    vi.stubGlobal("Element", dom.window.Element);
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+    vi.stubGlobal("MediaRecorder", Recorder);
+    vi.stubGlobal("AudioContext", Meter);
+    vi.stubGlobal("fetch", upload);
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    container = document.querySelector("div")!;
+    root = createRoot(container);
+    await act(async () => root.render(<Composer />));
+    Object.assign(input(), { value: "a red tree", selectionStart: 2, selectionEnd: 5, focus, setSelectionRange: select });
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    resetWebIdentityForTests();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("renders no microphone on the server, unsupported clients or while streaming", async () => {
+    expect(renderToString(<Composer />)).not.toContain("voice-mic");
+    expect(button(".voice-mic").getAttribute("aria-label")).toBe("Voice input");
+    await act(async () => root.render(<Composer disabled />));
+    expect(button(".voice-mic").disabled).toBe(true);
+    await act(async () => root.render(<Composer hidden />));
+    expect(button(".voice-mic")).toBeNull();
+    vi.stubGlobal("MediaRecorder", undefined);
+    await act(async () => root.render(<Composer />));
+    expect(button(".voice-mic")).toBeNull();
+  });
+
+  it("meters live audio, submits a single file and restores selection and focus", async () => {
+    await start();
+    expect(options).toHaveBeenCalledWith({ audioBitsPerSecond: 32000, mimeType: "audio/webm;codecs=opus" });
+    expect(button(".voice-confirm").getAttribute("aria-label")).toBe("Finish recording");
+    await act(async () => vi.advanceTimersByTimeAsync(65000));
+    expect(container.textContent).toContain("1:05");
+    expect(button(".voice-wave span:last-child").style.height).not.toBe("10%");
+    await confirm();
+    expect(upload).toHaveBeenCalledOnce();
+    const [url, init] = upload.mock.calls[0];
+    expect(url).toBe("/api/transcribe");
+    expect(init.method).toBe("POST");
+    expect(init.redirect).toBe("error");
+    expect(await init.body.get("audio").text()).toBe("OggS");
+    expect(stop).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+    expect(input().value).toBe("a green tree");
+    expect(select).toHaveBeenCalledWith(7, 7);
+    expect(focus).toHaveBeenCalledOnce();
+  });
+
+  it("falls back to the default encoder and automatically submits at five minutes", async () => {
+    Recorder.isTypeSupported.mockReturnValue(false);
+    await start();
+    expect(options).toHaveBeenCalledWith({ audioBitsPerSecond: 32000 });
+    await act(async () => vi.advanceTimersByTimeAsync(MAX_VOICE_DURATION_SEC * 1000 - 1));
+    expect(upload).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(upload).toHaveBeenCalledOnce();
+    expect(input().value).toBe("a green tree");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(["cancel", "escape", "switch", "sign-out", "other tab", "unmount", "device disconnected"])("discards audio on %s", async (action) => {
+    await start();
+    await act(async () => {
+      switch (action) {
+        case "escape": document.dispatchEvent(Object.assign(new window.Event("keydown"), { key: "Escape" })); break;
+        case "switch": root.render(<Composer id="b" />); break;
+        case "sign-out": notifyOtherTabsIdentityChanged(); break;
+        case "other tab": window.dispatchEvent(Object.assign(new window.Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY })); break;
+        case "unmount": root.render(null); break;
+        case "device disconnected": recorders[0].stop(); break;
+        default: button(".voice-bar button").click();
+      }
+    });
+    expect(stop).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(upload).not.toHaveBeenCalled();
+    if (action !== "unmount") expect(input().value).toBe("a red tree");
+  });
+
+  it("inserts a late result without stealing focus from the note editor", async () => {
+    const response = Promise.withResolvers<Response>();
+    upload.mockReturnValue(response.promise);
+    await start();
+    await confirm();
+    const title = document.createElement("textarea");
+    document.body.append(title);
+    Object.defineProperty(document, "activeElement", { configurable: true, value: title });
+    await act(async () => response.resolve(Response.json({ text: "green" })));
+    expect(input().value).toBe("a green tree");
+    expect(focus).not.toHaveBeenCalled();
+  });
+
+  it("stops recording if search or another modal covers the composer", async () => {
+    await start();
+    const modal = document.createElement("div");
+    modal.setAttribute("aria-modal", "true");
+    document.body.append(modal);
+    await act(async () => { modal.dispatchEvent(new window.Event("focusin", { bubbles: true })); });
+    expect(stop).toHaveBeenCalledOnce();
+    expect(upload).not.toHaveBeenCalled();
+    expect(input().value).toBe("a red tree");
+  });
+
+  it("ignores delayed microphone permission after cancellation", async () => {
+    const permission = Promise.withResolvers<MediaStream>();
+    getUserMedia.mockReturnValue(permission.promise);
+    await start();
+    expect(button(".voice-confirm").disabled).toBe(true);
+    await cancel();
+    await act(async () => permission.resolve(stream as unknown as MediaStream));
+    expect(stop).toHaveBeenCalledOnce();
+    expect(options).not.toHaveBeenCalled();
+  });
+
+  it("respects embedded AI consent before requesting a microphone", async () => {
+    consent.mockResolvedValue(false);
+    await start();
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(button(".voice-bar")).toBeNull();
+  });
+
+  it("hides the mic in older native editors even when browser recording is supported", async () => {
+    document.documentElement.dataset.native = "legacy";
+    await act(async () => root.render(<Composer />));
+    expect(button(".voice-mic")).toBeNull();
+  });
+
+  it("points embedded microphone denials to the app settings", async () => {
+    document.documentElement.dataset.native = "true";
+    getUserMedia.mockRejectedValue({ name: "NotAllowedError" });
+    await start();
+    expect(button('[role="alert"]').textContent).toContain("Allow NoteFable to use your microphone in Settings");
+  });
+
+  it.each(["recording", "transcribing"])("cancels embedded %s on backgrounding", async (phase) => {
+    document.documentElement.dataset.native = "true";
+    const response = Promise.withResolvers<Response>();
+    upload.mockReturnValue(response.promise);
+    await start();
+    if (phase === "transcribing") await confirm();
+    await act(async () => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new window.Event("visibilitychange"));
+    });
+    expect(stop).toHaveBeenCalledOnce();
+    if (phase === "transcribing") {
+      expect(upload.mock.calls[0][1].signal.aborted).toBe(true);
+      await act(async () => response.resolve(Response.json({ text: "late" })));
+    } else expect(upload).not.toHaveBeenCalled();
+    expect(input().value).toBe("a red tree");
+    expect(button(".voice-bar")).toBeNull();
+  });
+
+  it.each(["cancel", "switch"])("aborts transcription on %s even when the response arrives late", async (action) => {
+    const response = Promise.withResolvers<Response>();
+    upload.mockReturnValue(response.promise);
+    await start();
+    await confirm();
+    expect(button(".voice-confirm").disabled).toBe(true);
+    expect(button(".voice-spinner")).toBeTruthy();
+    expect(stop).toHaveBeenCalledOnce();
+    if (action === "switch") await act(async () => root.render(<Composer id="b" />));
+    else await cancel();
+    expect(upload.mock.calls[0][1].signal.aborted).toBe(true);
+    await act(async () => response.resolve(Response.json({ text: "late" })));
+    expect(input().value).toBe("a red tree");
+    expect(focus).not.toHaveBeenCalled();
+  });
+
+  it.each(["NotAllowedError", "PermissionDeniedError", "NotFoundError"])("explains %s", async (name) => {
+    getUserMedia.mockRejectedValue({ name });
+    await start();
+    expect(button('[role="alert"]').textContent).toContain(name === "NotFoundError" ? "No microphone" : "access was denied");
+  });
+
+  it.each([0, MAX_VOICE_AUDIO_BYTES + 1])("discards unusable recordings of %i bytes", async (size) => {
+    audio = new Blob([new Uint8Array(size)]);
+    await start();
+    await confirm();
+    expect(upload).not.toHaveBeenCalled();
+    expect(button('[role="alert"]').textContent).toContain(size ? "too long" : "No audio");
+  });
+
+  it("shows a notice for silence and a safe error for an unsuccessful request", async () => {
+    upload.mockResolvedValueOnce(Response.json({ text: "" })).mockResolvedValueOnce(Response.json({ error: "Limit reached" }, { status: 429 }));
+    await start();
+    await confirm();
+    expect(button('[role="status"]').textContent).toBe("No speech detected.");
+    await start();
+    await confirm();
+    expect(button('[role="alert"]').textContent).toBe("Limit reached");
+    expect(input().value).toBe("a red tree");
+  });
+});

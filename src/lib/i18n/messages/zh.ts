@@ -1,5 +1,13 @@
 // 英文界面文案为键；{name} 等占位符由 createTranslator 插入。
 export const zh: Record<string, string> = {
+  "Voice input": "语音输入",
+  "Finish recording": "结束录音",
+  "Transcribing…": "正在转换为文字…",
+  "No speech detected.": "未检测到说话声。",
+  "No microphone was found.": "未找到麦克风。",
+  "Microphone access was denied. Allow microphone access in your browser settings and try again.": "未获准使用麦克风。请在浏览器设置中允许使用麦克风后重试。",
+  "Allow NoteFable to use your microphone in Settings, then try again.": "请在设置中允许 NoteFable 使用麦克风，然后重试。",
+  "Could not start recording. Please try again.": "无法开始录音，请重试。",
   "Quick guide": "新手引导",
   "Skip": "跳过",
   "Continue": "继续",

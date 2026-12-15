@@ -1,5 +1,13 @@
 // サーバー（API・共通処理）が返すエラー文の訳。画面で t() に通したときに引かれる。
 export const jaServer: Record<string, string> = {
+  "Allow third-party AI data sharing in Settings to use AI features.": "AI機能を使うには、設定で外部のAIサービスとのデータ共有を許可してください。",
+  "Voice input is not configured.": "音声入力が設定されていません。",
+  "No audio was recorded.": "音声が録音されていません。",
+  "Recording is too long. Please keep it under 5 minutes.": "録音が長すぎます。5 分未満にしてください。",
+  "Unsupported audio format.": "この音声形式には対応していません。",
+  "You've used today's free voice inputs. Sign in for more, or try again tomorrow.": "今日の無料の音声入力回数を使い切りました。ログインして回数を増やすか、明日もう一度お試しください。",
+  "You've used today's voice inputs. Try again tomorrow.": "今日の音声入力回数を使い切りました。明日もう一度お試しください。",
+  "Could not transcribe audio. Please try again.": "音声を文字に変換できませんでした。もう一度お試しください。",
   "Sign in to use custom instructions.": "カスタム指示を使うにはログインしてください。",
   "Could not load your custom instructions.": "カスタム指示を読み込めませんでした。",
   "Could not save your custom instructions. Please try again.": "カスタム指示を保存できませんでした。もう一度お試しください。",

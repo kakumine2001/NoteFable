@@ -1,4 +1,12 @@
 export const ja: Record<string, string> = {
+  "Voice input": "音声入力",
+  "Finish recording": "録音を終了",
+  "Transcribing…": "文字起こし中…",
+  "No speech detected.": "話し声を検出できませんでした。",
+  "No microphone was found.": "マイクが見つかりません。",
+  "Microphone access was denied. Allow microphone access in your browser settings and try again.": "マイクへのアクセスが拒否されました。ブラウザの設定でマイクの使用を許可してから、もう一度お試しください。",
+  "Allow NoteFable to use your microphone in Settings, then try again.": "設定で NoteFable にマイクの使用を許可してから、もう一度お試しください。",
+  "Could not start recording. Please try again.": "録音を開始できませんでした。もう一度お試しください。",
   "Quick guide": "使い方ガイド",
   "Skip": "スキップ",
   "Continue": "次へ",

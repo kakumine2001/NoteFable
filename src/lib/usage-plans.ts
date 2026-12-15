@@ -43,6 +43,9 @@ export const GUEST_NETWORK_LIMITS: Record<UsageKind, number> = { chat: 100, imag
 // 「回答を報告」の 1 日の回数（報告は開発者へのメールになるので、送らせすぎない）。未ログインは同じネットワークでも数える。
 export const REPORT_LIMITS = { user: 10, guestNetwork: 20 };
 
+// 音声入力は全プランで日本時間の 1 日ごと。チャット送信とは別に数える。
+export const VOICE_LIMITS = { guest: 20, member: 60, pro: 300, guestNetwork: 60 } as const;
+
 const MIB = 1024 * 1024;
 
 // ファイル置き場（Private Vercel Blob）に置ける合計の容量（バイト）。チャットの添付画像・生成した画像・ノートのファイル・

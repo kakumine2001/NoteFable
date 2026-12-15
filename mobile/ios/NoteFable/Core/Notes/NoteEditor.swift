@@ -360,7 +360,7 @@ enum NoteEmbedScripts {
             "appIcon:function(){return icon},language:function(){return lang},canOpenPage:function(){return true}," +
             "canShowStorageLimit:function(){return true},canShowUsageLimit:function(){return true},canPresent:function(){return true},canSaveFile:function(){return true}," +
             "canOpenChat:function(){return true},canShowSlidesWizard:function(){return true},canShowAiGenerate:function(){return true},canShowPptxImport:function(){return true},canShowEditBar:function(){return true},canEditPageMeta:function(){return true}," +
-            "canRequestAiConsent:function(){return true},aiConsent:function(){return \(aiConsent ? "true" : "false")}," +
+            "canUseVoiceInput:function(){return true},canRequestAiConsent:function(){return true},aiConsent:function(){return \(aiConsent ? "true" : "false")}," +
             "cacheScope:function(){return scope},_setCacheScope:function(v){scope=String(v);try{window.dispatchEvent(new Event('notefable:cache-scope'))}catch(e){}}" +
             (theme.map { ",theme:function(){return \(quote($0))}" } ?? "") +
             "}})()"

@@ -7,6 +7,9 @@ interface ChatBackend {
     suspend fun sessions(): List<SessionSummary>
     suspend fun messages(sessionId: String): List<MessageDto>
     suspend fun models(): ModelsResponse
+    suspend fun transcribe(audio: ByteArray, mimeType: String, filename: String): String {
+        throw UnsupportedOperationException()
+    }
     fun streamChat(request: ChatRequest): Flow<ChatStreamEvent>
 
     /** 生成图片（网页的「生成图片」模式）。完成后一次性返回，没有流。 */

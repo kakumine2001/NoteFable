@@ -10,7 +10,7 @@ vi.mock("@/lib/prisma", () => ({
     usageCounter: { deleteMany: mocks.deleteMany, findMany: mocks.findMany },
   },
 }));
-import { clientNetworkKey, consumeReportQuota, consumeUsage, GUEST_NETWORK_LIMITS, networkAddress, refundUsage, USAGE_DAILY_LIMITS, USAGE_LIMITS, usageDay, usagePeriodWindow, usageSummary, usageTier } from "./usage-limits";
+import { clientNetworkKey, consumeReportQuota, consumeUsage, consumeVoiceQuota, GUEST_NETWORK_LIMITS, networkAddress, refundUsage, USAGE_DAILY_LIMITS, USAGE_LIMITS, usageDay, usagePeriodWindow, usageSummary, usageTier } from "./usage-limits";
 
 const guest = { id: "g1", googleSub: null, plan: "FREE" };
 const member = { id: "m1", googleSub: "sub", plan: "FREE" };
@@ -99,6 +99,24 @@ describe("usage limits", () => {
     }
   });
 
+  it.each([[guest, 20], [member, 60], [pro, 300]] as const)("counts voice for %j at %i per JST day and refunds every bucket", async (user, limit) => {
+    vi.useFakeTimers({ now: new Date("2026-12-14T15:00:00Z"), toFake: ["Date"] });
+    const ticket = await consumeVoiceQuota(user, "ip:abc");
+    const expected = [[`user:${user.id}`, "voice", "2026-12-15", limit]];
+    if (user === guest) expected.push(["ip:abc", "voice", "2026-12-15", 60]);
+    expect(mocks.query.mock.calls.map(valuesOf)).toEqual(expected);
+    await refundUsage(ticket);
+    expect(mocks.execute.mock.calls.map(valuesOf)).toEqual(expected.map((values) => values.slice(0, 3)));
+    mocks.query.mockResolvedValueOnce([]);
+    await expect(consumeVoiceQuota(user, null)).resolves.toBeNull();
+  });
+
+  it("rejects guests when their shared network's daily voice quota is full", async () => {
+    mocks.query.mockResolvedValueOnce([{ count: 1 }]).mockResolvedValueOnce([]);
+    await expect(consumeVoiceQuota(guest, "ip:abc")).resolves.toBeNull();
+    expect(mocks.query).toHaveBeenCalledTimes(2);
+  });
+
   it("counts guests per user and per network", async () => {
     const result = await consumeUsage(guest, "chat", "ip:abc");
     expect(result).toMatchObject({ ok: true, ticket: { buckets: [{ key: "user:g1", kind: "chat" }, { key: "ip:abc", kind: "chat" }] } });
@@ -179,7 +197,7 @@ describe("usage limits", () => {
     await consumeUsage(member, "chat", null);
     await vi.waitFor(() => expect(mocks.deleteMany).toHaveBeenCalled());
     const where = mocks.deleteMany.mock.calls[0][0].where;
-    expect(where.OR[0].kind).toEqual({ in: ["chat", "image", "report"] });
+    expect(where.OR[0].kind).toEqual({ in: ["chat", "image", "report", "voice"] });
     // 同じ要求の送り直しの印は、日ごとの行と同じ日数で消す。
     expect(where.OR[1]).toEqual({ kind: { startsWith: "req:" }, day: { lt: where.OR[0].day.lt } });
     expect(where.OR[2].day.lt.getTime()).toBeLessThan(Date.now() - 40 * 24 * 60 * 60 * 1000);

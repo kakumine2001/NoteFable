@@ -189,6 +189,17 @@ final class NoteFableApi: ChatBackend, AccountBackend, NotesBackend, @unchecked 
         return try await http.send(httpRequest)
     }
 
+    func transcribe(audio: Data, mimeType: String, filename: String) async throws -> String {
+        struct Transcript: Decodable { let text: String }
+        var form = MultipartBody()
+        form.addFormDataPart("audio", filename: filename, contentType: mimeType, data: audio)
+        var request = try http.request("POST", "/api/transcribe", timeout: HTTPTimeout(idle: 60, total: 60))
+        request.followRedirects = false // Never forward a recording to a redirect target.
+        request.body = .data(form.encoded())
+        request.setHeader("Content-Type", form.contentType)
+        return try await http.send(request, as: Transcript.self).text
+    }
+
     func prepareUploads(_ files: [LocalFile]) async throws -> UploadPlan {
         let body: JSONValue = [
             "files": .array(files.map { file in

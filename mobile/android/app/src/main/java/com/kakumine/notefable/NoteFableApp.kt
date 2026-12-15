@@ -22,10 +22,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
 import com.kakumine.notefable.data.NoteFableApi
 import com.kakumine.notefable.data.SystemText
+import com.kakumine.notefable.data.VoiceRecorder
 
 class NoteFableApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
+        VoiceRecorder.sweep(cacheDir)
         // 页面类型的功能表：服务端的 kinds 到之前先用安装包里的（scripts/gen-native-page-kinds.ts 从网页生成）。
         runCatching { assets.open("page-kinds.json").use { com.kakumine.notefable.data.PageKindTable.loadBundled(it.readBytes().decodeToString()) } }
     }

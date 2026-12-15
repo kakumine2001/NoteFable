@@ -4,7 +4,7 @@ import { getCookieSecret } from "@/lib/env";
 import { msg } from "@/lib/i18n/translate";
 import { databaseSchema, prisma } from "@/lib/prisma";
 import { isAppleSubscriptionProvider } from "@/lib/subscription-state";
-import { GUEST_NETWORK_LIMITS, REPORT_LIMITS, USAGE_DAILY_LIMITS, USAGE_LIMIT_CODE, USAGE_LIMITS, USAGE_PERIODS, type UsageKind, type UsagePeriod, type UsageTier } from "@/lib/usage-plans";
+import { GUEST_NETWORK_LIMITS, REPORT_LIMITS, USAGE_DAILY_LIMITS, USAGE_LIMIT_CODE, USAGE_LIMITS, USAGE_PERIODS, VOICE_LIMITS, type UsageKind, type UsagePeriod, type UsageTier } from "@/lib/usage-plans";
 
 export { GUEST_NETWORK_LIMITS, USAGE_DAILY_LIMITS, USAGE_LIMITS, USAGE_PERIODS, type UsageKind, type UsageTier };
 
@@ -115,7 +115,7 @@ export function limitReachedMessage(tier: UsageTier, kind: UsageKind, period: Us
 }
 
 type Bucket = { key: string; kind: string; day: string; limit: number; period: UsagePeriod };
-// 数えた行。kind は UsageCounter.kind（日ごとの chat / image、月ごとの image:month / chat:pro / image:pro と、用量の段階に入らない report）。
+// 数えた行。kind は UsageCounter.kind（日ごとの chat / image / voice、月ごとの image:month / chat:pro / image:pro と、用量の段階に入らない report）。
 export type UsageTicket = { buckets: { key: string; kind: string; day: string }[] };
 export type UsageResult = { ok: true; ticket: UsageTicket } | { ok: false; tier: UsageTier; message: string };
 
@@ -148,9 +148,18 @@ export async function consumeUsage(user: UsageUser, kind: UsageKind, networkKey:
 
 // 「回答を報告」を 1 回数える（REPORT_LIMITS）。上限なら null。メールを送れなかったら refundUsage で戻す。
 export async function consumeReportQuota(user: UsageUser, networkKey: string | null): Promise<UsageTicket | null> {
+  return consumeDailyQuota("report", user.id, usageTier(user) === "guest" ? networkKey : null, REPORT_LIMITS.user, REPORT_LIMITS.guestNetwork);
+}
+
+export async function consumeVoiceQuota(user: UsageUser, networkKey: string | null): Promise<UsageTicket | null> {
+  const tier = usageTier(user);
+  return consumeDailyQuota("voice", user.id, tier === "guest" ? networkKey : null, VOICE_LIMITS[tier], VOICE_LIMITS.guestNetwork);
+}
+
+async function consumeDailyQuota(kind: "report" | "voice", userId: string, networkKey: string | null, limit: number, networkLimit: number) {
   const day = usageDay();
-  const buckets: Bucket[] = [{ key: `user:${user.id}`, kind: "report", day, limit: REPORT_LIMITS.user, period: "day" }];
-  if (usageTier(user) === "guest" && networkKey) buckets.push({ key: networkKey, kind: "report", day, limit: REPORT_LIMITS.guestNetwork, period: "day" });
+  const buckets: Bucket[] = [{ key: `user:${userId}`, kind, day, limit, period: "day" }];
+  if (networkKey) buckets.push({ key: networkKey, kind, day, limit: networkLimit, period: "day" });
   const result = await consumeBuckets(buckets);
   return "ticket" in result ? result.ticket : null;
 }
@@ -240,7 +249,7 @@ async function purgeOldUsage() {
   await prisma.usageCounter.deleteMany({
     where: {
       OR: [
-        { kind: { in: ["chat", "image", "report"] }, day: { lt: new Date(now - RETENTION_DAYS * DAY_MS) } },
+        { kind: { in: ["chat", "image", "report", "voice"] }, day: { lt: new Date(now - RETENTION_DAYS * DAY_MS) } },
         // 同じ要求の送り直しの印（usage-requests.ts）。
         { kind: { startsWith: "req:" }, day: { lt: new Date(now - RETENTION_DAYS * DAY_MS) } },
         { day: { lt: new Date(now - MONTHLY_RETENTION_DAYS * DAY_MS) } },

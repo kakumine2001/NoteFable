@@ -13,6 +13,7 @@ NoteFable 的收费只有一种：月额订阅 **Pro**，每月 ¥500（税込�
 | pro | `User.plan = PRO` | 2,000 / 账期 | 60 / 账期，且 10 / 天 | 10 GB |
 
 - “天”是日本时间的一天；免费的“月”是日本时间的自然月；Pro 的“账期”是当前订阅（Stripe / Google Play / App Store）的计费周期（`subscriptionPeriodStart`〜`subscriptionPeriodEnd`），续费时重新计算。账期已过但续费通知还没到时，先按自然月计（不会被上一期用满的计数卡住）。Pro 和免费的月计数是不同的行（`chat:pro` / `image:pro` 与 `image:month`），所以升级时免费额度的用量不带进 Pro，回到免费时也不按旧账期算。
+- 语音输入使用独立的每日额度（`VOICE_LIMITS`）。访客每人 20 次且同一网络合计 60 次，免费会员 60 次，Pro 300 次。转写不占聊天次数。[Gemini Transcribe 1](https://aistudio.google.com/docs/pricing#gemini-transcribe-1) 约 $0.0032 / 分钟，录满 5 分钟约 $0.016。
 - 普通聊天里要求画图会先占用一次聊天额度，实际调用生图前再检查图片额度。只交付图片时退回聊天次数，图文回答各计一次。未交付的图片退回图片额度。聊天已满时可直接使用「生成图片」。
 - 图片有两层上限：月（账期）总量和每日张数，任何一层满了就拒绝，提示句会说明是今天的还是本月的。每日上限让用户每天都能用，月总量控制成本（一张图约 ¥4–8，是聊天的几十倍）。设置的“方案”里 Pro 显示两条图片生成用量（本期 / 今日），免费方案平时只显示今日图片生成（后台仍执行月总量上限，触顶时补显示满额的本月条）。
 - 同一网络的未登录用户另有共同上限：聊天 100 / 天，图片 30 / 月（未登录清 Cookie 就是新用户，图片靠这个上限兜底；登录后不受限）。网络按 IPv4 地址或 IPv6 的前 64 位计（`networkAddress`），在自己的 /64 里换地址逃不掉；换 IP（代理）仍然逃得掉，没有全站的未登录总量上限。
@@ -21,7 +22,7 @@ NoteFable 的收费只有一种：月额订阅 **Pro**，每月 ¥500（税込�
 
 ### 定价依据（2026-11 查价）
 
-- 聊天模型：GPT-6 Luna 与 Claude Haiku 5.5 都是输入 $0.10 / 输出 $0.50（每百万 token，第三方汇总与 Anthropic 官方价）。按每条约 3K 输入 + 800 输出估，短对话约 ¥0.1 / 条，带长历史时约 ¥0.5 / 条。2026-12 新增的 Gemini 4 Hydrogen（输入 $1.50 / 输出 $7.50 每百万 token，隐式缓存 $0.075）与 Gemini 4 Neon（输入 $3.00 / 输出 $15.00 每百万 token）当前优先消耗开发者账号的 Google Cloud 免费赠送额度，后续如需控本可通过 `NOTEFABLE_MODELS` 随时调整开放列表。
+- 聊天模型：GPT-6 Luna 与 Claude Haiku 5.5 都是输入 $0.10 / 输出 $0.50（每百万 token，第三方汇总与 Anthropic 官方价）。按每条约 3K 输入 + 800 输出估，短对话约 ¥0.1 / 条，带长历史时约 ¥0.5 / 条。2026-12 新增的 Gemini 4 Hydrogen（输入 $1.50 / 输出 $7.50 每百万 token，隐式缓存 $0.075）与 Gemini 4 Neon（输入 $3.00 / 输出 $15.00 每百万 token）可通过 `NOTEFABLE_MODELS` 随时调整开放列表。[Google Cloud 的 $300 免费试用金](https://aistudio.google.com/docs/billing#cloud-free-trial) 不适用于 Gemini API。Google AI Pro、Ultra 或 Google Developer Program 提供的[符合条件的每月开发者额度](https://discuss.ai.google.dev/t/how-to-redeem-ai-credits/206974)可在 AI Studio 中抵扣，实际适用情况以项目关联的结算账号为准。
 - 图片：聊天与工作区共用[自动分流](image-flow.md#2-图片生成)，每次只预占一张图片的额度，决策和临时失败重试不另扣用户次数。供应商分别按实际调用计费。以下仅为 Sunburst 的历史估算，不能代表所有模型。`gpt-image-2.6-sunburst` 1024² 约 $0.025–0.053 / 张（≈ ¥4–8，按 token 计费，第三方估算），和画质关系不大，所以按张数计。
 - 到手：Stripe 日本收卡支付 3.6% + Billing 0.7%，¥500 到手约 ¥479；Google Play 收 15%，到手约 ¥425；App Store 在小企业计划（15%，2026-12-06 已申请）批准后到手约 ¥425，批准前按 30% 约 ¥350。
 - Pro 用满（2,000 条 + 60 张）最坏约 ¥440–1,480（聊天 ¥200–1,000 + 图片 ¥240–480），可能高于到手的 ¥350–479；平均用量远低于此，初期允许亏损。web search 的额外费用未计入。

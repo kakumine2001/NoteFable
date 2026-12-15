@@ -726,6 +726,15 @@
 "turn_send" = "إرسال";
 "branch_title" = "فرع · %1$s";
 
+/* strings_voice.xml */
+"voice_input" = "الإدخال الصوتي";
+"voice_finish" = "إنهاء التسجيل";
+"voice_transcribing" = "جارٍ تحويل الصوت إلى نص…";
+"voice_no_speech" = "لم يُكتشف أي كلام.";
+"voice_no_mic" = "لم يتم العثور على ميكروفون.";
+"voice_start_failed" = "تعذّر بدء التسجيل. حاول مرة أخرى.";
+"voice_mic_denied" = "اسمح لـ NoteFable باستخدام الميكروفون في الإعدادات، ثم حاول مرة أخرى.";
+
 /* iOS only (scripts/ios-strings.ts) */
 "ios_restore_purchases" = "استعادة المشتريات";
 "ios_no_purchases" = "لم يتم العثور على اشتراك نشط في App Store.";
@@ -735,9 +744,9 @@
 "attach_source_files" = "اختيار ملفات";
 "photos_access_denied" = "اسمح لـ NoteFable بإضافة الصور من الإعدادات، ثم حاول مرة أخرى.";
 "ios_ai_consent_title" = "هل تريد مشاركة البيانات مع ذكاء اصطناعي خارجي؟";
-"ios_ai_consent_body" = "لإنشاء الردود والصور وتعديلات الصفحات، ولتشغيل البحث الدلالي، يرسل NoteFable رسائلك ومرفقاتك وتعليماتك المخصّصة ومحتوى Workspace المُشار إليه أو المحفوظ إلى OpenAI أو Anthropic أو Google أو DeepSeek بحسب الميزة والنموذج الذي تختاره.";
+"ios_ai_consent_body" = "لإنشاء الردود والصور وتعديلات الصفحات، ولتشغيل البحث الدلالي، يرسل NoteFable رسائلك ومرفقاتك وتعليماتك المخصّصة ومحتوى Workspace المُشار إليه أو المحفوظ إلى OpenAI أو Anthropic أو Google أو DeepSeek بحسب الميزة والنموذج الذي تختاره. عند استخدام الإدخال الصوتي، يرسل NoteFable تسجيلك إلى Google لتحويله إلى نص.";
 "ios_ai_consent_revoke_hint" = "يمكنك تغيير هذا الخيار في أي وقت من الإعدادات ← عام.";
 "ios_ai_consent_allow" = "موافق ومتابعة";
 "ios_ai_consent_decline" = "ليس الآن";
 "ios_ai_consent_setting_title" = "مشاركة البيانات مع ذكاء اصطناعي خارجي";
-"ios_ai_consent_setting_help" = "يسمح بإرسال الرسائل والمرفقات ومحتوى Workspace إلى OpenAI أو Anthropic أو Google أو DeepSeek لميزات الذكاء الاصطناعي والبحث الدلالي.";
+"ios_ai_consent_setting_help" = "يسمح بإرسال الرسائل والمرفقات ومحتوى Workspace إلى OpenAI أو Anthropic أو Google أو DeepSeek لميزات الذكاء الاصطناعي والبحث الدلالي. عند استخدام الإدخال الصوتي، يرسل NoteFable تسجيلك إلى Google لتحويله إلى نص.";

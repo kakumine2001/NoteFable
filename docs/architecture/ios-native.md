@@ -80,7 +80,7 @@ Google 登录：Google Cloud 里给 `com.kakumine.notefable` 登记的 iOS OAuth
 - **Sign in with Apple**。生产服务端已配置；服务端配置齐全时登录弹窗显示原生 Apple 按钮。服务端绑定一次性授权码和设备 nonce，按 Apple 账号 ID 延续同一账户。Apple 登录入口在 iOS；网页与 Android 继续提供原有登录选项。真机仍需验收。
 - **购买**。设置按当前窗口宽度切换单栏或侧栏加详情两栏，选中项和设置草稿跟随同一份状态。方案卡片显示店面月价，可购买、恢复及打开 App Store 订阅管理。购买、续费、退款都由服务端验证并同步，见 [billing.md](billing.md)。TestFlight 与 App Review 的 Apple 签名沙盒购买由服务端直接核验并同步，见 [deployment.md](deployment.md)。
 - **通用链接**。`Support/NoteFable.entitlements` 声明了 `applinks:app.notefable.com`，网站已提供 `public/.well-known/apple-app-site-association`（仅匹配 `/c/?*` 分享链接，由 `next.config.ts` 返回 `Content-Type: application/json`），待真机实测验证。
-- **第三方 AI 数据共享同意（指南 5.1.2(i)）**。默认未同意（存在设备 `UserDefaults` 的 `notefable.ai_consent.v2`）。首次触发任意 AI 功能（聊天发送 / 重生 / 编辑重发、生图、整理成笔记、画成图、AI 生成、幻灯片向导，以及内嵌 `/note-embed` 网页编辑器里的页面 AI 助手与生图）前弹出 `AiConsentSheet`，明确告知数据将发给 OpenAI、Anthropic、Google 或 DeepSeek 并附隐私政策链接，提供「同意并继续」与「暂不使用」；用户可在「设置 → 通用」随时开关撤回。未同意期间原生请求带 `X-NoteFable-AI-Consent: denied` 头、内嵌 WebView 带 `notefable_ai_consent=denied` Cookie，服务端除硬性拦截第三方 AI 接口（返回 403 `ai_consent_required`）外，还会跳过面向 OpenAI 的语义搜索索引与向量检索（保留本地关键词搜索）。
+- **第三方 AI 数据共享同意（指南 5.1.2(i)）**。默认未同意（存在设备 `UserDefaults` 的 `notefable.ai_consent.v3`，旧版同意未涵盖录音，升级后需重新确认）。首次触发任意 AI 功能（语音输入、聊天发送 / 重生 / 编辑重发、生图、整理成笔记、画成图、AI 生成、幻灯片向导，以及内嵌 `/note-embed` 网页编辑器里的页面 AI 助手与生图）前弹出 `AiConsentSheet`，明确告知数据将发给 OpenAI、Anthropic、Google 或 DeepSeek 并附隐私政策链接，提供「同意并继续」与「暂不使用」；用户可在「设置 → 通用」随时开关撤回。未同意期间原生请求带 `X-NoteFable-AI-Consent: denied` 头、内嵌 WebView 带 `notefable_ai_consent=denied` Cookie，服务端除硬性拦截第三方 AI 接口（返回 403 `ai_consent_required`）外，还会跳过面向 OpenAI 的语义搜索索引与向量检索（保留本地关键词搜索）。
 
 ## 结构
 
@@ -188,7 +188,7 @@ mobile/ios/
 - **撞到上限时的提示**：游客显示登录提示。已登录的免费用户在开放 App Store 购买时可以跳转到设置的方案页。页面编辑器 WebView 里的 AI 面板或工作区 AI 生图撞 429 `usage_limit` 时，bootstrap 声明 `canShowUsageLimit()`，接收 `EmbedMessage.usageLimit(tier, kind, pageId?)` 核对当前编辑器与 `pageId`（过滤切页后晚到的旧页面响应）后写入 `NotesUiState.usageLimit`（与 `storageLimit` 互斥，换编辑器或换身份时清零），`NoteEditorScreen` 在顶栏下方用 `GuestLimitPrompt(usage:)` 呈现：游客显示原生登录入口，已登录免费用户可以跳转到方案页。被拒草稿由网页持久化到 `WKWebsiteDataStore.default()` 的 `localStorage`，登录重建 WebView 后重开原页面自动恢复。
 - **附件的后台上传**（`Core/Chat/EagerUploads.swift`，规则见 [chat-flow.md](chat-flow.md#附件的后台上传)，和 Android `EagerUploads.kt` 相同）：`@MainActor` 类，用队列加 `pump()` 限制同时 3 个（每个上传用 `ChatJob` 的 `start(skipIfCancelled: false)`，取消时也一定还出名额）；`prepareSend` 在 `withTaskCancellationHandler` 里用续体等过期附件重新上传。缩略图（`Features/Chat/AttachUi.swift` 的 `UploadTileStatus`、`UploadProgressRing`）上传中是遮罩加进度环（`accessibilityReduceMotion` 时不转），失败是红色描边和底色加 `Lucide.rotateCw` 重试键；× 一直可点。单元测试 `EagerUploadsTests`。
 - **存储空间不够**（413 `storage_limit`）：和 Android 一样文字和附件留在输入栏、显示存储提示（`GuestLimitPrompt(storage:)`：用量、“删除不需要的文件”，游客有登录按钮），页面编辑器里的上传被拒时网页经桥发 `storageLimit`（`canShowStorageLimit()`），编辑器顶栏下面显示同一个提示。开放 App Store 购买时，免费用户可以跳转到方案页。设置的方案卡片显示存储用量条（`PlanInfo.storage`）和说明。
-- **系统权限说明**（相机、麦克风、存相册）：`Info.plist` 是英文原值，17 种语言的 `InfoPlist.strings` 由生成脚本写出（见下面的[生成的文件](#生成的文件)）。系统弹窗按系统语言（或 iOS“设置”里给 NoteFable 单独选的语言）显示，不跟 App 里的界面语言设置。麦克风只在笔记编辑器选文件时拍视频用到。
+- **系统权限说明**（相机、麦克风、存相册）：`Info.plist` 是英文原值，17 种语言的 `InfoPlist.strings` 由生成脚本写出（见下面的[生成的文件](#生成的文件)）。系统弹窗按系统语言（或 iOS“设置”里给 NoteFable 单独选的语言）显示，不跟 App 里的界面语言设置。麦克风用于语音输入和拍摄页面视频。
 - **表情选择器**在深浅色外观下自动适配当前主题：使用自适应胶囊搜索栏、`.ultraThinMaterial` 吸顶分类标题（降低透明度时回退实色）、浮动 Liquid Glass 肤色变体条及动态正文色 `Sm.text`（与 Android 一致跟随系统深浅切换；网页端仍保留浅色 `Theme.LIGHT`）。同一语言的 `EmojiCatalog` 解析后常驻内存，`EmojiPickerBody` 渲染时先同步读 `AppEnvironment.cachedEmojiCatalog()`（`EmojiCatalog.cached(for:)`），命中缓存首帧直接显示表情格（不闪过加载提示，且保持 `ScreenshotHooks` 就绪通知）。
 - **启动画面的底色**（`LaunchBackground`）跟随系统的深浅，不看 App 里选的外观：选的和系统不一样时，启动瞬间的底色与进入后的界面不同。
 - **导出笔记**：存好以后不另外提示；写入失败弹 “Could not export the page.” 的提示（Android 显示在笔记顶栏下面的提示条里）。导出、导入的其他错误和 Android 一样分别显示在编辑页顶栏下面和工作区的错误条里。
@@ -212,6 +212,14 @@ mobile/ios/
 - **回答结束后的完成事件**：与 Android 一致（`Core/API/ChatStream.swift` 的 `ChatStreamEvent.done` / `ChatStreamDone`，`ChatViewModel.applyDone`；规则见 [chat-flow.md](chat-flow.md#完成事件)）：普通发送（且提问前面那条的 ID 等于 `parentId`）直接换成服务端 ID、改列表这一行（发送开始后改过名就不改标题），不再读消息和会话列表；其它情况照旧在后台对账。单元测试 `ChatStreamParserTests`、`ChatViewModelTests`。
 - **编辑页的保存状态**在标题下面（网页和 Android 是顶栏按钮中间的一个胶囊）。
 - **提示条的位置**：Android 用系统的 Toast；iOS 的提示条画在独立窗口里，放在当前标签页量到的底部遮挡上方 8（标签栏、浮动底栏和 Home 指示条，聊天里包括输入栏；`NFBottomChrome`），键盘开着时在键盘上方 12，没有标签栏时离底 16，还没量到时离底 84（`toastBottomClearance`）。
+
+## 语音输入
+
+聊天与项目主页在发送键旁提供麦克风。点按后先检查第三方 AI 同意，再请求系统麦克风权限。录音时显示取消、波形、计时和确认，减少动态效果时波形静止。确认或满 300 秒后转写，等待期间仍可取消。文字合入可编辑草稿，不自动发送，静音保留原稿。切换会话、项目或身份、离开界面、音频中断或退到后台时取消。
+
+`AVAudioSession` 使用播放与录音模式，支持扬声器和蓝牙耳机。用 `AVAudioRecorder` 录制单声道 16 kHz、48 kbps AAC（M4A），根据平均功率绘制波形。结束时停用音频会话，清理临时录音，初始化时清理残留文件。按[语音输入协议](chat-flow.md#语音输入188)上传，限 4 MiB，沿用身份、语言和 AI 同意设置。页面 AI 助手沿用嵌入网页的同意检查，WKWebView 仅为受信任的同源麦克风请求授权。
+
+截图场景 `chat-voice` 固定显示 0:14 和模拟波形，不访问麦克风。PR 的 `## iOS Screenshots` 可指定 `scenes: chat chat-composer chat-voice`，默认覆盖 iPhone、iPad 的浅色与深色。
 
 ## 首次发送与草稿恢复
 

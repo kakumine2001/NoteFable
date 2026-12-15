@@ -15,6 +15,8 @@ protocol ChatBackend {
     /// 生成图片（网页的「生成图片」模式）。完成后一次性返回，没有流。
     func generateImage(_ request: ChatRequest) async throws -> ImageResult
 
+    func transcribe(audio: Data, mimeType: String, filename: String) async throws -> String
+
     /// 为要发送的附件申请上传凭证。
     func prepareUploads(_ files: [LocalFile]) async throws -> UploadPlan
 
@@ -40,6 +42,10 @@ protocol ChatBackend {
 
 // 和 Kotlin 接口的默认实现一样：假实现不写这几个时，调到就抛错。
 extension ChatBackend {
+    func transcribe(audio: Data, mimeType: String, filename: String) async throws -> String {
+        throw UnsupportedOperationError()
+    }
+
     func stopSession(sessionId: String) async throws {
         throw UnsupportedOperationError()
     }

@@ -327,9 +327,12 @@ GEMINI_API_KEY
 GEMINI_BASE_URL
 GEMINI_HYDROGEN_MODEL
 GEMINI_NEON_MODEL
+GEMINI_TRANSCRIBE_MODEL
 ```
 
-启用 Gemini 4 Hydrogen / Neon 必须配置服务端密钥（通过 `x-goog-api-key` 请求头发送）。默认接入点 `https://generativelanguage.googleapis.com`；`GEMINI_BASE_URL` 带不带 `/v1` 或 `/v1beta` 都行（末尾未带版本时自动补 `/v1/interactions`，见 `geminiInteractionsUrl`）；默认上游模型为 `gemini-4-hydrogen` 与 `gemini-4-neon`，调用 Interactions API（`POST /v1/interactions`）；后三项可省略。修改 Vercel 环境变量后重新部署生效，密钥不得进入客户端或 Git。
+启用 Gemini 4 Hydrogen / Neon 必须配置服务端密钥（通过 `x-goog-api-key` 请求头发送）。默认接入点 `https://generativelanguage.googleapis.com`；`GEMINI_BASE_URL` 带不带 `/v1` 或 `/v1beta` 都行（末尾未带版本时自动补 `/v1/interactions`，见 `geminiInteractionsUrl`）；默认上游模型为 `gemini-4-hydrogen` 与 `gemini-4-neon`，调用 Interactions API（`POST /v1/interactions`）；后四项可省略。修改 Vercel 环境变量后重新部署生效，密钥不得进入客户端或 Git。
+
+开发、预览和生产环境的语音转写共用服务端 `GEMINI_API_KEY`，缺少密钥时返回 503。`GEMINI_TRANSCRIBE_MODEL` 可覆盖默认的 `gemini-transcribe-1`。语音和图片在接入点未带版本时都使用 `/v1beta/interactions`。指定版本时要确认代理支持语音转写。
 
 ### 可用模型（`NOTEFABLE_MODELS`，可选）
 
@@ -459,12 +462,15 @@ READY / ERROR
 
 ## 函数时长与结构化日志
 
+`vercel.json` 仅为 `POST /api/transcribe` 开启断线通知（`supportsCancellation`）。客户端断开时，服务端用请求信号取消上游请求，预扣至退还结束的工作由 `after` 保持存活，避免退款被截断。聊天的停止机制不变。
+
 `POST /api/chat` 的函数上限是 `maxDuration = 300` 秒（`src/app/api/chat/route.ts`）。一个回答从请求开始最多 270 秒（`ANSWER_DEADLINE_MS`），剩下的约 30 秒留给保存回答、绑定提案和退还次数：到期后正在执行的提案工具最多再等到 280 秒（`DRAIN_CUTOFF_MS`），无论工具多慢，至少留 20 秒（`SAVE_RESERVE_MS`）给保存；剩下 60 秒时循环改为不带工具的收尾，离期限不到 30 秒时不再重试上游（见 [chat-flow.md](chat-flow.md#停止生成) 与 [provider-requests.md](provider-requests.md#失败的分类与重试srclibupstream-fetchts)）。把 `maxDuration` 调到 300 以上会增加 Vercel 的函数计算时间（费用），由 owner 决定；调整时同时改 `ANSWER_DEADLINE_MS` 和 `DRAIN_CUTOFF_MS`（`src/lib/chat-tools.ts`），保持约 30 秒的差和 20 秒的保存余量。
 
 聊天的服务端日志是一行一个 JSON（`src/lib/harness-log.ts` 的 `logHarness`），`evt` 是事件名，失败类为 `console.error`、其余为 `console.info`，在 Vercel 的 runtime logs 里可以按 `"evt":"…"` 搜。日志**不写**发言、回答、页面、文件的正文和工具参数；异常只写 `safeErrorFields`：错误名、代码、最多 3 个代码位置（只在堆栈开头与当前错误名和错误文拼出的形式——`<错误名>: <错误文>`，错误名为空时只有错误文、错误文为空时只有错误名，Node 带代码的错误是 `<错误名> [CODE]: <错误文>`，错误名在堆栈生成后才改的类另按 `Error` 再试一次——完全对齐时，才取其后以 4 个空格加 `at ` 开头、指向源码文件（`.js` / `.ts` 等）或 `node:` 内部 / 内置模块的行；ESM 的 `file:///` 路径按普通路径读，其余含 `://` 的路径和含 `@` 的路径（`node_modules/@scope/` 的包名除外）都排除；错误名或错误文在堆栈生成后被改写导致对齐不上时不写代码位置，避免多行错误文里长得像代码位置的行漏出），非 Prisma 错误再加最多 240 字符的说明（超过 2000 字符的文字只看前 2000 字符并去掉被切断的最后一个词；说明和上游错误文字先把从 data URL 起（含从词中间开始的 `img_data:…`，`metadata:` 这类词不算）到末尾换成 `<data>`、从第一个引号（直 / 弯的单双引号、反引号、「」等；只把位于开头、空白或 `(` / `[` 之后、且后面是结尾、空白或标点（含 `)` / `]`）的真实英语缩写——常见 `n't` 词、`it's` / `he's` / `she's` 或 3 个以上英文字母后的 `'s`、`I'm`，以及固定代词等词后的 `'re` / `'ve` / `'ll` / `'d`——里的撇号不当引号，像 `rb's`、`id's`、`key=it's`、`alice.smith's`、`user_i'd` 这类带前缀 / 连接符或后面紧跟值的形式都按引号处理）起到末尾换成 `<value>`，紧贴在引号前的词（`key='`、`E'`、`john.o'connor@…` 里的 `john.o`）一起遮掉，再把任何含 `://` 或 `www.` 的空白分隔词（无论前面是否带符号、数字或前缀）整词以及不带协议的 `//host/…` 换成 `<url>`、`mailto:` 链接（连同参数）和邮箱地址（含非 ASCII 字符）换成 `<email>`；宁可多遮，不猜引号在哪里结束）。Prisma 错误的说明（会包含查询参数，也就是用户数据）从不写入；Prisma 7 直接抛出的驱动适配器错误 `DriverAdapterError`（例如事务的 BEGIN / COMMIT 失败）也一样，只另写失败种类 `adapterKind` 和 PostgreSQL 的 `sqlState`。
 
 | 事件 | 时机 | 主要字段 |
 | --- | --- | --- |
+| `voice.transcribe` | 每次语音转写结束（函数上限 60 秒，上游合计 45 秒） | 仅 `model`、`mimeType`、`bytes`、`durationMs`、`outcome`、`textChars` |
 | `chat.answer` | 每个回答结束时一行（成功、停止、失败都写） | `sessionId`、`messageId`、`provider`、`model`、`upstreamModel`、`effort`、`panel`（来自页面 AI 面板）、`outcome`（`completed` / `stopped` / `deadline` / `disconnected` / `save_failed` / `failed:<种类>`）、`compactionRestored`、`requests`（上游请求数，含轮次重发）、`retries`（请求级和轮次级的重试）、`webSearches`、`toolCalls`（每个工具调用的名字、`ok`、失败种类 `code`、毫秒）、`usage`（`input` 是含缓存读写的输入合计，`cachedInput` / `cacheWrite` / `output` / `reasoning`）、`requestIds`（上游的 request-id 或 `resp_…`，最多 10 个）、`delivered`、`proposals`、`textChars`、`drainCut`（停止、期限或断开之后等提案工具到了上限、不再等时才有，为 `true`）、`ttftMs`、`totalMs`。`failed`、`save_failed`、`deadline` 为 error 级 |
 | `upstream.error` | 上游每次失败（含随后会重试的） | `provider`、`category`、`retryable`、`status`、`type`、`code`、`requestId`、`detail`（上游错误文字前 240 字符）、`phase`（`request` / `stream`）、`attempt` 或 `round`、`retried` |
 | `chat.deadline` | 回答到了 270 秒期限 | `provider`、`model`、`delivered`、`proposals` |

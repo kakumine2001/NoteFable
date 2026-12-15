@@ -1,4 +1,12 @@
 export const vi: Record<string, string> = {
+  "Voice input": "Nhập bằng giọng nói",
+  "Finish recording": "Kết thúc ghi âm",
+  "Transcribing…": "Đang chuyển thành văn bản…",
+  "No speech detected.": "Không phát hiện giọng nói.",
+  "No microphone was found.": "Không tìm thấy micrô.",
+  "Microphone access was denied. Allow microphone access in your browser settings and try again.": "Quyền truy cập micrô đã bị từ chối. Hãy cho phép truy cập micrô trong phần cài đặt trình duyệt rồi thử lại.",
+  "Allow NoteFable to use your microphone in Settings, then try again.": "Cho phép NoteFable dùng micrô trong Cài đặt rồi thử lại.",
+  "Could not start recording. Please try again.": "Không thể bắt đầu ghi âm. Vui lòng thử lại.",
   "Quick guide": "Hướng dẫn nhanh",
   "Skip": "Bỏ qua",
   "Continue": "Tiếp tục",

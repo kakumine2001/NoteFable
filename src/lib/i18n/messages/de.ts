@@ -1,4 +1,12 @@
 export const de: Record<string, string> = {
+  "Voice input": "Spracheingabe",
+  "Finish recording": "Aufnahme beenden",
+  "Transcribing…": "Wird transkribiert…",
+  "No speech detected.": "Keine Sprache erkannt.",
+  "No microphone was found.": "Kein Mikrofon gefunden.",
+  "Microphone access was denied. Allow microphone access in your browser settings and try again.": "Der Mikrofonzugriff wurde verweigert. Erlaube den Zugriff in deinen Browsereinstellungen und versuche es erneut.",
+  "Allow NoteFable to use your microphone in Settings, then try again.": "Erlaube NoteFable in den Einstellungen den Zugriff auf das Mikrofon und versuche es erneut.",
+  "Could not start recording. Please try again.": "Die Aufnahme konnte nicht gestartet werden. Versuche es erneut.",
   "Quick guide": "Kurzanleitung",
   "Skip": "Überspringen",
   "Continue": "Weiter",

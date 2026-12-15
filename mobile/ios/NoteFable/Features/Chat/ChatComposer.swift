@@ -1,10 +1,13 @@
+import AVFoundation
+import Combine
 import SwiftUI
 
-// 悬浮 Liquid Glass 输入栏。上限提示在玻璃卡外；卡内依次是错误、引用、笔记、附件、生成图片标记、输入框、控件（＋、模型胶囊、发送键）和状态。
+// 悬浮 Liquid Glass 输入栏。上限提示在玻璃卡外；卡内依次是错误、引用、笔记、附件、生成图片标记、输入框、控件（＋、模型胶囊、麦克风、发送键）和状态。
 // 卡片圆角 30、内边距 10；输入框与底行控件保持与网页 412×915 一致的布局与尺寸。
 
 @MainActor
 struct ChatComposer: View {
+    let voice: VoiceRecorder
     /// 卡片下方的留白，由 ChatWorkspace 按键盘和安全区决定。
     let bottomPadding: CGFloat
     /// 每加一就聚焦输入框一次（引用回答、点了最近的笔记、项目快捷新聊天）。
@@ -21,6 +24,10 @@ struct ChatComposer: View {
     let recentPhotosLoader: RecentPhotosLoader
 
     @Environment(AppEnvironment.self) private var app
+    @Environment(AppRouter.self) private var router
+    @Environment(NFOverlayCenter.self) private var overlays: NFOverlayCenter?
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var selection = ChatComposerSelection()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.nfChromePath) private var chromePath
     @State private var focused = false
@@ -67,6 +74,29 @@ struct ChatComposer: View {
         } action: { maxWidth in
             columnMaxWidth = maxWidth
         }
+        .onDisappear { voice.cancel() }
+        .onChange(of: overlays?.ids.isEmpty) { _, empty in
+            if empty == false { voice.cancel() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { voice.cancel() }
+        }
+        .onChange(of: state.notice) { _, next in
+            if next != nil, voice.state.notice != nil { voice.cancel() }
+        }
+        .onChange(of: state.filesError) { _, next in
+            if next != nil, voice.state.notice != nil { voice.cancel() }
+        }
+        .onChange(of: state.sending || uploading) { _, busy in
+            if busy { voice.cancel() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
+            .receive(on: RunLoop.main)) { notification in
+            if let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+               type == AVAudioSession.InterruptionType.began.rawValue {
+                voice.cancel()
+            }
+        }
         .onChange(of: uploading) { _, nowUploading in
             if nowUploading && recentPhotosOpen {
                 recentPhotosOpen = false
@@ -75,7 +105,8 @@ struct ChatComposer: View {
     }
 
     private func composerCard(_ state: ChatUiState, uploading: Bool) -> some View {
-        let error = composerErrorText(filesError: state.filesError, notice: state.notice, systemText: app.systemText)
+        let error = voice.state.notice?.localized(using: app.systemText)
+            ?? composerErrorText(filesError: state.filesError, notice: state.notice, systemText: app.systemText)
         let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
         let focusAnimation = NFMotion.unlessReduced(NFMotion.cssEase(0.12), reduceMotion)
         return NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
@@ -146,10 +177,14 @@ struct ChatComposer: View {
             }
             ChatComposerInput(
                 text: draft,
+                selection: selection,
                 placeholder: placeholder,
-                readOnly: uploading,
+                readOnly: uploading || voice.state.phase != .idle,
                 focusRequest: focusRequest,
-                onTextChange: { text in app.chat.updateDraft(text) },
+                onTextChange: { text in
+                    if voice.state.notice != nil { voice.cancel() }
+                    app.chat.updateDraft(text)
+                },
                 onFocusChange: { value in
                     focused = value
                     if value && recentPhotosOpen {
@@ -162,40 +197,58 @@ struct ChatComposer: View {
                     app.chat.importFiles { await ChatAttachmentFiles.savePasted(files) }
                 }
             )
-            HStack(spacing: 0) {
-                ChatAttachButton(
-                    enabled: !uploading,
-                    recentPhotosOpen: $recentPhotosOpen,
-                    onWillPresent: onWillPresent,
-                    onPickSource: onPickSource,
-                    onAttachPages: onAttachPages,
-                    onToggleRecentPhotos: {
-                        let next = !recentPhotosOpen
-                        if next { onWillPresent() }
-                        recentPhotosOpen = next
-                    }
-                )
-                if let model = state.selectedModel {
-                    ChatModelPill(
-                        label: model.label,
-                        effort: state.selectedReasoning.map { ChatReasoningText.label($0) },
-                        action: onModelClick
-                    )
-                    .padding(.leading, 6)
+            if ScreenshotHooks.scene == .chatVoice {
+                ChatVoiceBar(state: ChatVoiceBar.preview, cancel: {}, confirm: {})
+            } else if voice.state.phase != .idle {
+                ChatVoiceBar(state: voice.state, cancel: { voice.cancel() }, confirm: { voice.confirm() })
+            } else {
+                toolbar(state, uploading: uploading, canSend: canSend, sendEnabled: sendEnabled)
+            }
+        }
+    }
+
+    private func toolbar(_ state: ChatUiState, uploading: Bool, canSend: Bool, sendEnabled: Bool) -> some View {
+        HStack(spacing: 0) {
+            ChatAttachButton(
+                enabled: !uploading,
+                recentPhotosOpen: $recentPhotosOpen,
+                onWillPresent: onWillPresent,
+                onPickSource: onPickSource,
+                onAttachPages: onAttachPages,
+                onToggleRecentPhotos: {
+                    let next = !recentPhotosOpen
+                    if next { onWillPresent() }
+                    recentPhotosOpen = next
                 }
-                Spacer(minLength: 6)
-                ChatSendButton(sending: state.sending, enabled: sendEnabled) {
-                    Haptics.light()
-                    if state.sending {
-                        app.chat.stop()
-                    } else if let onSendOverride {
-                        app.aiConsent.require {
-                            onSendOverride()
-                        }
-                    } else {
-                        app.aiConsent.require {
-                            app.chat.send(app.chat.draft)
-                        }
+            )
+            if let model = state.selectedModel {
+                ChatModelPill(
+                    label: model.label,
+                    effort: state.selectedReasoning.map { ChatReasoningText.label($0) },
+                    action: onModelClick
+                )
+                .padding(.leading, 6)
+            }
+            Spacer(minLength: 6)
+            if !state.sending {
+                ChatVoiceButton(icon: Lucide.mic, label: L("voice_input"), enabled: canSend && !voice.requestingPermission) {
+                    recentPhotosOpen = false
+                    voice.request(app: app, router: router, selection: selection)
+                }
+                .padding(.trailing, 6)
+            }
+            ChatSendButton(sending: state.sending, enabled: sendEnabled) {
+                Haptics.light()
+                voice.cancel()
+                if state.sending {
+                    app.chat.stop()
+                } else if let onSendOverride {
+                    app.aiConsent.require {
+                        onSendOverride()
+                    }
+                } else {
+                    app.aiConsent.require {
+                        app.chat.send(app.chat.draft)
                     }
                 }
             }
@@ -233,7 +286,7 @@ private struct ChatModelPill: View {
                         .font(.nf(15, weight: 500))
                         .foregroundStyle(subInk)
                         .lineLimit(1)
-                        .fixedSize()
+                        .truncationMode(.tail)
                 }
                 LucideIcon(Lucide.chevronDown, size: 16, color: subInk)
             }

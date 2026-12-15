@@ -24,6 +24,22 @@ private final class InMemoryAiConsentStorage: AiConsentStorage, @unchecked Senda
 
 final class AiConsentTests: XCTestCase {
     @MainActor
+    func testConsentBeforeVoiceDisclosureDoesNotAuthorizeRecordings() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "notefable.ai_consent.v2")
+        let store = AiConsentStore(defaults: defaults)
+        var started = false
+        store.require { started = true }
+        XCTAssertFalse(started)
+        XCTAssertTrue(store.isPromptPresented)
+        store.allow()
+        XCTAssertTrue(started)
+        XCTAssertTrue(AiConsentStore(defaults: defaults).granted)
+    }
+
+    @MainActor
     func testDefaultsToFalseQueuesActionsAndRunsOnAllow() {
         let storage = InMemoryAiConsentStorage(false)
         let store = AiConsentStore(storage: storage)

@@ -145,7 +145,9 @@ def offline_client():
 
 
 def http_error(status: int) -> urllib.error.HTTPError:
-    return urllib.error.HTTPError("https://api.invalid/x", status, "Error", None, io.BytesIO(b""))
+    error = urllib.error.HTTPError("https://api.invalid/x", status, "Error", None, io.BytesIO(b""))
+    unittest.addModuleCleanup(error.close)
+    return error
 
 
 def json_response(body: Any) -> mock.MagicMock:
@@ -285,6 +287,7 @@ class NetworkErrorTests(unittest.TestCase):
         body = mock.Mock()
         body.read.side_effect = ConnectionResetError("reset")
         error = urllib.error.HTTPError("https://api.invalid/x", 409, "Conflict", None, body)
+        self.addCleanup(error.close)
         with mock.patch("urllib.request.urlopen", side_effect=error):
             with self.assertRaises(dist_mod.AscError) as ctx:
                 offline_client().request("POST", "/apps")

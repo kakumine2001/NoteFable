@@ -15,6 +15,7 @@ enum ScreenshotScene: String, CaseIterable, Sendable {
     /// 联网搜索出典（展开态）：原生 `.nfSheet` 列出全部去重后的标题、站点主机名与图标。
     case chatSourcesSheet = "chat-sources-sheet"
     case chatStreaming = "chat-streaming"
+    case chatVoice = "chat-voice"
     case chatComposer = "chat-composer"
     case chatRejected = "chat-rejected"
     case chatProjectDraft = "chat-project-draft"

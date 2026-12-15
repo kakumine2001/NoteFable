@@ -210,6 +210,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     var searchOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     // 还没读过笔记列表时（从聊天直接打开检索）顺便读一次：页面类型的表（检索的类型筛选）跟着 GET /api/pages 的 kinds。
     val openSearch = {
+        viewModel.voice.cancel()
         searchOpen = true
         if (!notes.loaded && !notes.loading) notesViewModel.refresh()
     }
@@ -457,6 +458,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     // 每次打开抽屉都刷新列表，拿到其它设备或网页上的新内容。
     LaunchedEffect(drawerState.currentValue) {
         if (drawerState.currentValue == DrawerValue.Open) {
+            if (viewModel.voice.active || viewModel.voice.requesting) viewModel.voice.cancel()
             if (notes.workspace == Workspace.Notes) {
                 notesViewModel.refresh()
                 sidebarViewModel.refreshProjects()
@@ -855,6 +857,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                 LocalPreviewProposal provides { previewProposal = it },
             ) { ChatScreen(
                 state = state,
+                voice = viewModel.voice,
                 // 草稿在 ViewModel 里：切到笔记时 ChatScreen 离开组合，回来时文字还在。
                 input = viewModel.draft,
                 onInputChange = viewModel::updateDraft,

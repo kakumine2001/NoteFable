@@ -83,6 +83,10 @@ class NoteFableApi(
 
     override suspend fun models(): ModelsResponse = getJson("/api/models")
 
+    private val voice = VoiceApi(http)
+    override suspend fun transcribe(audio: ByteArray, mimeType: String, filename: String): String =
+        voice.transcribe(audio, mimeType, filename)
+
     /**
      * 提问并以流的形式收回答案。第一个事件一定是 [ChatStreamEvent.Started]；
      * 服务端出错（4xx/5xx）时以 [ApiException] 结束。取消收集会取消底层网络请求。

@@ -1,4 +1,12 @@
 export const hi: Record<string, string> = {
+  "Voice input": "वॉइस इनपुट",
+  "Finish recording": "रिकॉर्डिंग पूरी करें",
+  "Transcribing…": "आवाज़ को टेक्स्ट में बदला जा रहा है…",
+  "No speech detected.": "बोलने की कोई आवाज़ नहीं मिली।",
+  "No microphone was found.": "कोई माइक्रोफ़ोन नहीं मिला।",
+  "Microphone access was denied. Allow microphone access in your browser settings and try again.": "माइक्रोफ़ोन इस्तेमाल करने की अनुमति नहीं मिली। अपने ब्राउज़र की सेटिंग में माइक्रोफ़ोन इस्तेमाल करने की अनुमति दें और फिर से प्रयास करें।",
+  "Allow NoteFable to use your microphone in Settings, then try again.": "सेटिंग में NoteFable को माइक्रोफ़ोन इस्तेमाल करने की अनुमति दें और फिर से कोशिश करें।",
+  "Could not start recording. Please try again.": "रिकॉर्डिंग शुरू नहीं हो सकी। फिर से प्रयास करें।",
   "Quick guide": "त्वरित गाइड",
   "Skip": "छोड़ें",
   "Continue": "जारी रखें",
