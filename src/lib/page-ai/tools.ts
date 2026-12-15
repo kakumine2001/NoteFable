@@ -15,7 +15,8 @@ import { discardStoredFiles } from "@/lib/stored-files";
 import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
 import { parseSearchTerms } from "@/types/search";
 import { fmt, msg } from "@/lib/i18n/translate";
-import { AdapterError, createPageImageBudget, MAX_READ_CHARS, MAX_READ_IDS, type AdapterContext, type AdapterPage, type PageAdapter, type PageImageBudget } from "@/lib/page-ai/adapter";
+import { AdapterError, createPageImageBudget, MAX_READ_CHARS, MAX_READ_IDS, type AdapterContext, type AdapterPage, type CreateDraft, type EditDraft, type PageAdapter, type PageImageBudget } from "@/lib/page-ai/adapter";
+import { FINISH_DRAFT_TOOL, isDraftId, withDraftOption, type PageDrafts } from "./drafts";
 import { safeSlice, safeStart } from "@/lib/page-ai/clip";
 import { applyProposal, proposalView, saveProposal, type ProposalView } from "@/lib/page-ai/proposals";
 import { delimitFileContent, delimitPageContent } from "@/lib/page-ai/delimit";
@@ -121,8 +122,9 @@ export function pageToolDefinitions({ vision = false }: { vision?: boolean } = {
       description: `${READ_TOOL.description} Read a whiteboard to see its images, including imported PDF pages. Use ids to inspect specific images or frames. Repeat the same call in the next step to see the next batch of images.`,
     } : READ_TOOL,
     ATTACHMENTS_TOOL, FILE_TOOL,
-    ...adapters.flatMap((adapter) => (adapter.edit ? [adapter.edit.tool] : [])),
-    ...adapters.flatMap((adapter) => (adapter.create ? [adapter.create.tool] : [])),
+    ...adapters.flatMap((adapter) => (adapter.edit ? [withDraftOption(adapter.edit.tool)] : [])),
+    ...adapters.flatMap((adapter) => (adapter.create ? [withDraftOption(adapter.create.tool)] : [])),
+    FINISH_DRAFT_TOOL,
     ...(vision && adapters.some((adapter) => adapter.preview) ? [PREVIEW_TOOL] : []),
   ];
 }
@@ -135,6 +137,7 @@ export function pageToolDefinitions({ vision = false }: { vision?: boolean } = {
 // 回答に付かず誰にも見えないので、提案のツールは重い手順・取り消せない手順（ファイルの複製・提案の保存・自動適用）の前に見て、
 // 過ぎていれば何も作らずに終わる。
 export type ToolContext = AdapterContext & {
+  drafts?: PageDrafts;
   autoApply?: boolean;
   panelPageId?: string;
   vision?: boolean;
@@ -289,6 +292,34 @@ async function loadPage(userId: string, pageId: string): Promise<{ page: Adapter
   return { page, adapter };
 }
 
+async function draftSource(ctx: ToolContext, page: AdapterPage) {
+  const row = await prisma.notePage.findFirst({
+    where: { id: page.id, userId: ctx.userId, deletedAt: null },
+    select: { version: true, kind: true, locked: true },
+  });
+  if (!row || pageKindOf(row) !== page.kind) throw new AdapterError("Page not found. Discard the draft.", msg("Page not found"));
+  if (row.version !== page.version) {
+    throw new AdapterError("The saved page changed. Discard this draft, read the saved page again and redo the edits.", msg("Page changed since it was read"));
+  }
+  return { ...page, locked: row.locked };
+}
+
+function activeDrafts(ctx: ToolContext) {
+  if (!ctx.drafts) throw new AdapterError("Drafts are unavailable outside the current answer.");
+  ctx.drafts.assertOwner(ctx.userId, ctx.sessionId);
+  return ctx.drafts;
+}
+
+async function resolvePage(ctx: ToolContext, id: string) {
+  if (!isDraftId(id)) return loadPage(ctx.userId, id);
+  const { page, base } = activeDrafts(ctx).read(id);
+  if (base) await draftSource(ctx, base);
+  if (page.kind === "note" && extractNoteWhiteboardPageIds(page.blocks).length) {
+    page.embeddedWhiteboards = await loadEmbeddedWhiteboardMeta(ctx.userId, page.blocks);
+  }
+  return { page, adapter: adapterFor(page.kind) };
+}
+
 type ReadableFile = { id: string; filename: string; mimeType: string; text: string | null; source: "chat attachment" | "project file" };
 
 // 読めるファイル：このチャットの添付（list_chat_attachments と同じ範囲：本人のセッション・有効な枝・置き換え中の発言を除く）か、
@@ -369,7 +400,7 @@ function readOptions(value: unknown): ReadOptions | { error: string } {
 
 async function readPage(ctx: ToolContext, pageId: string, options: ReadOptions): Promise<ToolRun> {
   if (ctx.signal?.aborted) return answerStopped();
-  const loaded = await loadPage(ctx.userId, pageId);
+  const loaded = await resolvePage(ctx, pageId);
   if (ctx.signal?.aborted) return answerStopped();
   if (!loaded) return { content: "Page not found.", isError: true, label: msg("Page not found") };
   const { page, adapter } = loaded;
@@ -382,7 +413,7 @@ async function readPage(ctx: ToolContext, pageId: string, options: ReadOptions):
   if (options.fromChar !== undefined) page.fromChar = options.fromChar;
   const body = adapter.read(page);
   const content = body.length > MAX_READ_CHARS ? `${safeSlice(body, MAX_READ_CHARS)}\n\n[Truncated: the page is longer than ${MAX_READ_CHARS} characters.]` : body;
-  const note = adapter.readNote?.(page);
+  const note = [isDraftId(pageId) ? "Temporary draft only. Nothing has been proposed or applied. Use finish_page_draft before this answer ends." : "", adapter.readNote?.(page)].filter(Boolean).join(" ");
   const media = ctx.vision && adapter.readImages
     ? await adapter.readImages(options.ids.length ? { ...page, focusIds: options.ids } : page, {
         userId: ctx.userId, budget: ctx.imageBudget ?? createPageImageBudget(), signal: ctx.signal,
@@ -574,7 +605,10 @@ async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext): 
   const pageId = typeof raw.noteId === "string" ? raw.noteId.trim().slice(0, 200) : "";
   if (!pageId) return toolError("noteId must be a non-empty string.");
   if (!Number.isSafeInteger(raw.version)) return toolError("version must be the integer shown by read_note.");
-  const loaded = await loadPage(ctx.userId, pageId);
+  const staging = raw.draft === true || isDraftId(pageId) ? activeDrafts(ctx) : undefined;
+  const existing = ctx.drafts?.forPage(pageId);
+  if (existing) return toolError(`This page has an open draft. Call read_note with noteId "${existing}" to continue it, or discard it before starting again.`);
+  const loaded = await resolvePage(ctx, pageId);
   if (!loaded) return toolError("Page not found.", msg("Page not found"));
   const { page } = loaded;
   const kind = page.kind;
@@ -597,13 +631,18 @@ async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext): 
     const warnings = Array.isArray(draft.summary?.warnings) ? draft.summary.warnings.filter((item): item is string => typeof item === "string") : [];
     return toolError(["The edits change nothing.", ...warnings].join(" "));
   }
+  if (staging) return staging.stage(adapter, { kind: "EDIT", page, draft }, ctx.signal);
+  return publishEdit(ctx, page, draft);
+}
+
+async function publishEdit(ctx: ToolContext, page: AdapterPage, draft: EditDraft): Promise<ToolRun> {
   // 自動適用は、AI パネルのページそのもので、ロックしていないときだけ。ほかのページ・ロックしたページは待確認の提案のまま。
   const own = Boolean(ctx.autoApply && ctx.panelPageId === page.id);
   const skipped = ctx.autoApply
     ? (!own ? "Auto-apply only changes the page the user has open, so this edit to another page waits for the user to apply it."
       : page.locked ? "The page is locked, so the edit was not applied automatically and waits for the user to apply it." : undefined)
     : undefined;
-  const outcome = await saveAndMaybeApply(ctx, () => saveProposal(ctx.userId, ctx.sessionId, { kind: "EDIT", pageKind: kind, page, draft }), draft.copiedFiles, own && !page.locked, skipped);
+  const outcome = await saveAndMaybeApply(ctx, () => saveProposal(ctx.userId, ctx.sessionId, { kind: "EDIT", pageKind: page.kind, page, draft }), draft.copiedFiles, own && !page.locked, skipped);
   if (!outcome) return answerStopped();
   return {
     content: withResultDetails(proposalResult("edit", outcome), draft.summary, outcome, page.id),
@@ -627,7 +666,13 @@ async function autoApplyCreateAllowed(ctx: ToolContext, parent: { id: string; pr
 async function runCreate(adapter: PageAdapter, value: unknown, ctx: ToolContext): Promise<ToolRun> {
   // 回答がもう待っていなければ、ファイルを写す前に終わる。
   if (ctx.signal?.aborted) return answerStopped();
+  const staging = args(value).draft === true ? activeDrafts(ctx) : undefined;
   const draft = await adapter.create!.propose(ctx, value);
+  if (staging) return staging.stage(adapter, { kind: "CREATE", draft }, ctx.signal);
+  return publishCreate(adapter, draft, ctx);
+}
+
+async function publishCreate(adapter: PageAdapter, draft: CreateDraft, ctx: ToolContext): Promise<ToolRun> {
   const direct = Boolean(adapter.create!.direct);
   const discardOnError = async (error: unknown): Promise<never> => {
     if (draft.copiedFiles?.length) await discardStoredFiles(draft.copiedFiles);
@@ -658,12 +703,34 @@ async function runCreate(adapter: PageAdapter, value: unknown, ctx: ToolContext)
   };
 }
 
+async function finishDraft(value: unknown, ctx: ToolContext): Promise<ToolRun> {
+  if (ctx.signal?.aborted) return answerStopped();
+  const { noteId, version, action } = args(value);
+  if (typeof noteId !== "string" || !isDraftId(noteId) || typeof version !== "number" || !Number.isSafeInteger(version)) {
+    return toolError("Use the temporary draft noteId and integer version returned by the editing tool.");
+  }
+  const drafts = activeDrafts(ctx);
+  const { page, base } = drafts.read(noteId, version);
+  const adapter = adapterFor(page.kind);
+  if (action === "discard") {
+    await drafts.discard(noteId, version);
+    return { content: "Draft discarded. Nothing was proposed or applied.", label: msg("Discarded") };
+  }
+  if (action !== "submit" && action !== "undo") return toolError("action must be submit, undo or discard.");
+  const source = base ? await draftSource(ctx, base) : null;
+  if (ctx.signal?.aborted) return answerStopped();
+  if (action === "undo") return drafts.undo(adapter, noteId, version);
+  const input = await drafts.take(adapter, noteId, version);
+  if (input.kind === "EDIT") return publishEdit(ctx, source!, input.draft);
+  return publishCreate(adapter, input.draft, ctx);
+}
+
 async function runPreview(value: unknown, ctx: ToolContext): Promise<ToolRun> {
   const raw = args(value);
   const pageId = typeof raw.noteId === "string" ? raw.noteId.trim().slice(0, 200) : "";
   if (!pageId) return { content: "noteId must be a non-empty string.", isError: true, label: msg("Preview failed") };
   if (!ctx.vision) return { content: "This model cannot view images.", isError: true, label: msg("Preview failed") };
-  const loaded = await loadPage(ctx.userId, pageId);
+  const loaded = await resolvePage(ctx, pageId);
   if (!loaded) return { content: "Page not found.", isError: true, label: msg("Page not found") };
   const { page, adapter } = loaded;
   if (!adapter.preview) return { content: `A preview of ${KIND_NAMES[adapter.kind]} is not available. Use read_note instead.`, isError: true, label: msg("Preview failed") };
@@ -710,6 +777,9 @@ export async function runPageTool(name: string, value: unknown, ctx: ToolContext
     }
     if (name === "read_file") return await readFileText(ctx, value);
     if (name === "preview_page") return await runPreview(value, ctx);
+    if (name === FINISH_DRAFT_TOOL.name) return await finishDraft(value, ctx);
+    const { draft } = args(value);
+    if (draft != null && typeof draft !== "boolean") return toolError("draft must be true, false or null.");
     for (const adapter of allAdapters()) {
       if (adapter.edit?.tool.name === name) return await runEdit(adapter, value, ctx);
       if (adapter.create?.tool.name === name) return await runCreate(adapter, value, ctx);

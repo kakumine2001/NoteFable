@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   runPageTool: vi.fn(),
 }));
 
+vi.mock("@/lib/prisma", () => ({ prisma: {}, databaseSchema: "notefable" }));
+
 vi.mock("@/lib/page-ai/tools", () => ({
   runPageTool: mocks.runPageTool,
 }));
@@ -196,6 +198,7 @@ describe("createToolRunner", () => {
     expect(proposalIds).toEqual(["prop-1"]);
     expect(mocks.runPageTool).toHaveBeenCalledWith("propose_note_edit", { noteId: " p1 " }, {
       userId: "u1",
+      drafts: expect.anything(),
       sessionId: "s1",
       excludeMessageIds: ["old-1"],
       autoApply: true,

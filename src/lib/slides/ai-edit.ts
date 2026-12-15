@@ -878,7 +878,7 @@ function slideTitleOf(slide: Slide): string {
   return titleEl?.type === "text" ? safeSlice(oneLine(richDocText(titleEl.doc)), 120) : "";
 }
 
-function slideSummary(slide: Slide): string {
+export function slideSummary(slide: Slide): string {
   const parts: string[] = [];
   for (const el of slide.elements) {
     if (el.type === "text" || el.type === "shape") {
@@ -2010,6 +2010,10 @@ export function buildAiSlidesDeck(input: BuildAiSlidesDeckInput): BuildAiSlidesD
   }
 
   const { deck, data } = finalizeDeck({ format: DECK_FORMAT, theme, slides: builtSlides });
+  return { data, deck, ...createdSlidesPreview(deck) };
+}
+
+export function createdSlidesPreview(deck: Deck) {
 
   const lines = [
     `Theme: ${deck.theme.id} (${deck.theme.mode}) · ${deck.slides.length} slide${deck.slides.length === 1 ? "" : "s"}`,
@@ -2030,7 +2034,7 @@ export function buildAiSlidesDeck(input: BuildAiSlidesDeckInput): BuildAiSlidesD
   }));
 
   const focusIds = deck.slides.slice(0, 4).map((slide) => slide.id);
-  return { data, deck, content: lines.join("\n"), changes, focusIds };
+  return { content: lines.join("\n"), changes, focusIds };
 }
 
 // ---- 既存スライドの編集（propose_slides_edit） ----

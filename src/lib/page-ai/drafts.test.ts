@@ -1,0 +1,223 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createToolRunner } from "@/app/api/chat/tool-runner";
+import { isReadOnlyTool } from "@/lib/chat-tools";
+import { blocksToMarkdown, markdownToBlocks } from "@/lib/note-markdown";
+import { createPageImageBudget, type AdapterPage, type CreateDraft } from "./adapter";
+import { PageDrafts } from "./drafts";
+import { PAGE_ADAPTERS } from "./registry";
+import { pageToolDefinitions, runPageTool, type ToolContext } from "./tools";
+
+const db = vi.hoisted(() => ({ find: vi.fn(), canvas: vi.fn(), save: vi.fn(), apply: vi.fn(), discard: vi.fn(), sync: vi.fn() }));
+vi.mock("@/lib/prisma", () => ({
+  databaseSchema: "notefable",
+  prisma: { notePage: { findFirst: db.find }, noteCanvas: { findFirst: db.canvas }, noteProposal: { create: db.save } },
+}));
+vi.mock("@/lib/note-embeddings", () => ({ AI_SEMANTIC_THRESHOLD: 0.32, scheduleNoteEmbeddingBackfill: vi.fn(), scheduleNoteEmbeddingSync: db.sync, semanticSearchNotes: vi.fn() }));
+vi.mock("@/lib/page-ai/proposals", async load => ({ ...await load<object>(), applyProposal: db.apply, proposalView: vi.fn(async () => null) }));
+vi.mock("@/lib/stored-files", async load => ({ ...await load<object>(), discardStoredFiles: db.discard }));
+
+const page: AdapterPage = {
+  id: "note", title: "Source", icon: null, kind: "note", version: 4, updatedAt: new Date(),
+  blocks: markdownToBlocks("Original\nKeep this"),
+};
+const ctx = (extra: Partial<ToolContext> = {}): ToolContext => ({
+  userId: "own", sessionId: "chat", excludeMessageIds: [], drafts: new PageDrafts("own", "chat"),
+  vision: true, imageBudget: createPageImageBudget(), ...extra,
+});
+const edit = (text: string, target = { noteId: "note", version: 4 }) => ({
+  ...target, draft: true, edits: [{ op: "replace", block: 1, markdown: text }],
+});
+const ref = (result: { content: string }) => {
+  const { noteId, version, status, applied } = JSON.parse(result.content);
+  expect({ noteId, status, applied }).toEqual({ noteId: expect.stringMatching(/^draft:/), status: "draft", applied: false });
+  return { noteId, version };
+};
+const finish = (target: { noteId: string; version: number }, context: ToolContext, action = "submit") =>
+  runPageTool("finish_page_draft", { ...target, action }, context);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  db.find.mockResolvedValue(page);
+  db.save.mockImplementation(async ({ data }) => ({ id: "p", ...data, status: "PENDING", appliedVersion: null, revisionId: null, appliedPageId: null }));
+  db.apply.mockResolvedValue({ ok: true, status: "applied", page: { id: page.id }, appliedVersion: 5 });
+});
+
+describe("answer-scoped edit sessions", () => {
+  it("keeps one portable strict tool set and a single serial finalization path", () => {
+    const definitions = pageToolDefinitions();
+    for (const tool of definitions.filter(tool => tool.name.startsWith("propose_"))) {
+      expect(tool.parameters).toMatchObject({ required: expect.arrayContaining(["draft"]), properties: { draft: { type: ["boolean", "null"] } } });
+    }
+    expect(definitions.filter(tool => tool.name === "finish_page_draft")).toHaveLength(1);
+    expect(isReadOnlyTool("finish_page_draft")).toBe(false);
+    expect(definitions.some(tool => tool.name === "preview_page")).toBe(false);
+  });
+
+  it("inspects and corrects a note, rejects competing and stale calls, and emits just the final diff against the original page", async () => {
+    const context = ctx();
+    const start = await runPageTool("propose_note_edit", { ...edit("wrong"), title: "Intermediate" }, context);
+    const one = ref(start);
+    expect(start.events).toBeUndefined();
+    expect(start.content).toContain("wrong");
+    const read = await runPageTool("read_note", one, context);
+    expect(read.content).toContain("[1] wrong");
+    expect(read.content).toContain("Temporary draft only");
+    expect(read.content).toContain("private data");
+    expect(await runPageTool("propose_note_edit", { ...edit("collision"), draft: false }, context)).toMatchObject({ isError: true });
+    const two = ref(await runPageTool("propose_note_edit", { ...edit("Correct", one), title: "Final", draft: null }, context));
+    expect(two).toEqual({ noteId: one.noteId, version: one.version + 1 });
+    expect(await finish(one, context)).toMatchObject({ isError: true });
+    expect(await runPageTool("propose_note_edit", edit("stale", one), context)).toMatchObject({ isError: true });
+    expect(db.save).not.toHaveBeenCalled();
+    const submitted = await finish(two, context);
+    expect(JSON.parse(submitted.content)).toMatchObject({ status: "proposed", applied: false });
+    expect(submitted.events).toEqual([expect.objectContaining({
+      pageId: page.id, baseVersion: 4, type: "notefable.proposal", title: { before: "Source", after: "Final" },
+      changes: [{ op: "replace", block: 1, before: "Original", after: "Correct" }], proposed: { title: "Final", blocks: [] },
+    })]);
+    const payload = db.save.mock.calls[0][0].data.payload;
+    expect(blocksToMarkdown(payload.proposed.blocks)).toBe("Correct\nKeep this");
+    expect(JSON.stringify(payload)).not.toMatch(/wrong|Intermediate|draft:/);
+    expect(await finish(two, context)).toMatchObject({ isError: true });
+    expect(db.save).toHaveBeenCalledTimes(1);
+    expect(db.apply).not.toHaveBeenCalled();
+    expect(blocksToMarkdown(page.blocks)).toBe("Original\nKeep this");
+  });
+
+  it("does not let a wrong kind, malformed flag, another answer, account or chat use the draft", async () => {
+    const context = ctx();
+    const target = ref(await runPageTool("propose_note_edit", edit("private"), context));
+    for (const other of [ctx(), { ...context, userId: "other" }, { ...context, sessionId: "other" }]) {
+      for (const tool of ["read_note", "preview_page", "propose_note_edit", "finish_page_draft"]) {
+        const denied = await runPageTool(tool, { ...edit("more", target), action: "submit" }, other);
+        expect(denied.isError).toBe(true);
+        expect(denied.content).not.toContain("private");
+      }
+    }
+    expect(await runPageTool("propose_slides_edit", target, context)).toMatchObject({ isError: true });
+    expect(await runPageTool("propose_note_create", { title: "x", draft: "true" }, context)).toMatchObject({ isError: true });
+    expect(await finish(target, context, "force")).toMatchObject({ isError: true });
+    expect(await finish({ noteId: "note", version: 4 }, context)).toMatchObject({ isError: true });
+    expect(db.save).not.toHaveBeenCalled();
+  });
+
+  it("rejects deleted or changed originals even before auto-apply and allows stale draft discard", async () => {
+    for (const row of [null, { ...page, version: 5 }, { ...page, kind: "slides" }]) {
+      const context = ctx({ autoApply: true, panelPageId: page.id });
+      db.find.mockResolvedValue(page);
+      const target = ref(await runPageTool("propose_note_edit", edit("private"), context));
+      db.find.mockResolvedValue(row);
+      for (const name of ["read_note", "preview_page", "propose_note_edit", "finish_page_draft"]) {
+        const result = await runPageTool(name, { ...edit("extra", target), action: "submit" }, context);
+        expect(result.isError).toBe(true);
+        expect(result.content).not.toContain("private");
+      }
+      expect(await finish(target, context, "discard")).not.toHaveProperty("isError");
+    }
+    expect(db.save).not.toHaveBeenCalled();
+    expect(db.apply).not.toHaveBeenCalled();
+    for (const [query] of db.find.mock.calls) expect(query.where).toEqual({ userId: "own", id: page.id, deletedAt: null });
+  });
+
+  it("checks the latest lock and panel scope, only applying the submitted draft on the active unlocked page", async () => {
+    for (const [locked, panel] of [[true, "note"], [false, "other"], [false, "note"]] as const) {
+      const context = ctx({ autoApply: true, panelPageId: panel });
+      db.find.mockResolvedValue(page);
+      const target = ref(await runPageTool("propose_note_edit", edit("final"), context));
+      expect(db.apply).not.toHaveBeenCalled();
+      db.find.mockResolvedValue({ ...page, locked });
+      const result = await finish(target, context);
+      expect(JSON.parse(result.content).applied).toBe(!locked && panel === page.id);
+    }
+    expect(db.apply).toHaveBeenCalledTimes(1);
+    expect(db.sync).toHaveBeenCalledWith("own", ["note"]);
+  });
+
+  it("undoes only corrections and never reuses version numbers", async () => {
+    const context = ctx();
+    const start = ref(await runPageTool("propose_note_edit", edit("First"), context));
+    expect(await finish(start, context, "undo")).toMatchObject({ isError: true });
+    const changed = ref(await runPageTool("propose_note_edit", edit("Wrong", start), context));
+    const undone = ref(await finish(changed, context, "undo"));
+    expect(undone.version).toBe(3);
+    expect(await finish(changed, context)).toMatchObject({ isError: true });
+    expect((await runPageTool("read_note", undone, context)).content).toContain("[1] First");
+    await finish(undone, context, "discard");
+    expect(await runPageTool("read_note", undone, context)).toMatchObject({ isError: true });
+    expect(db.save).not.toHaveBeenCalled();
+  });
+
+  it("carries placement and icon through a creation, refreshes the preview and rechecks the destination at submission", async () => {
+    const context = ctx();
+    const create = { title: "New", markdown: "first", icon: "📒", parentId: "folder", draft: true };
+    const one = ref(await runPageTool("propose_note_create", create, context));
+    const two = ref(await runPageTool("propose_note_edit", { ...edit("fixed", one), title: "Updated" }, context));
+    db.find.mockResolvedValueOnce({ id: "folder", title: "Folder", projectId: null });
+    const submitted = await finish(two, context);
+    expect(submitted.events).toMatchObject([{ type: "notefable.create_proposal", parentId: "folder", parentTitle: "Folder", icon: "📒", title: "Updated", content: "fixed" }]);
+    expect(db.save.mock.calls[0][0].data.payload.proposed.icon).toBe("📒");
+    const another = ref(await runPageTool("propose_note_create", create, context));
+    db.find.mockResolvedValueOnce(null);
+    expect(await finish(another, context)).toMatchObject({ isError: true });
+    expect(db.save).toHaveBeenCalledTimes(1);
+  });
+
+  it("registers one card with the actual answer runner and prevents a second pending edit", async () => {
+    const onProposalId = vi.fn();
+    const runner = createToolRunner({
+      userId: "own", sessionId: "chat", replacedIds: [], autoApply: false, vision: false, panelPageId: "note",
+      imageInput: { provider: "openai", messages: [] }, focusSelection: undefined, cutoffSignal: new AbortController().signal,
+      isClosed: () => false, onProposalId,
+    });
+    const target = ref(await runner("propose_note_edit", edit("first")));
+    expect(onProposalId).not.toHaveBeenCalled();
+    await runner("finish_page_draft", { ...target, action: "submit" });
+    expect(onProposalId).toHaveBeenCalledExactlyOnceWith("p");
+    expect(await runner("propose_note_edit", edit("second"))).toMatchObject({ code: "pending_proposal" });
+    await runner.close();
+    expect(db.save).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("copied draft files", () => {
+  const path = "note-files/own/11111111-1111-1111-1111-111111111111.png";
+  const draft: CreateDraft = {
+    title: "Media", icon: null, content: "[Image]", copiedFiles: [path],
+    proposed: { title: "Media", icon: null, blocks: [
+      { id: "image", type: "image", props: { url: `/api/pages/files?key=${path}`, name: "image.png" }, children: [] },
+    ] },
+  };
+  const start = (context: ToolContext) => context.drafts!.stage(PAGE_ADAPTERS.note, { kind: "CREATE", draft });
+
+  it("reclaims unsubmitted copies on close, cancellation or discard, and rejects late writes", async () => {
+    const context = ctx();
+    const first = ref(await start(context));
+    await finish(first, context, "discard");
+    expect(db.discard).toHaveBeenCalledWith([path]);
+    await start(context);
+    await context.drafts!.close();
+    await context.drafts!.close();
+    expect(db.discard).toHaveBeenCalledTimes(2);
+    await expect(start(context)).rejects.toThrow();
+    expect(db.discard).toHaveBeenCalledTimes(3);
+    await expect(ctx().drafts!.stage(PAGE_ADAPTERS.note, { kind: "CREATE", draft }, AbortSignal.abort())).rejects.toThrow();
+    expect(db.discard).toHaveBeenCalledTimes(4);
+  });
+
+  it("frees erased files on submit, keeps referenced files, and cleans up if saving fails", async () => {
+    const context = ctx();
+    const first = ref(await start(context));
+    const fixed = ref(await runPageTool("propose_note_edit", edit("no picture", first), context));
+    await finish(fixed, context);
+    expect(db.discard).toHaveBeenCalledExactlyOnceWith([path]);
+    const kept = ref(await start(context));
+    await finish(kept, context);
+    await context.drafts!.close();
+    expect(db.discard).toHaveBeenCalledTimes(1);
+    const failing = ctx();
+    const last = ref(await start(failing));
+    db.save.mockRejectedValueOnce(new Error("Offline"));
+    await expect(finish(last, failing)).rejects.toThrow("Offline");
+    expect(db.discard.mock.calls.flatMap(([paths]) => paths)).toEqual([path, path]);
+  });
+});

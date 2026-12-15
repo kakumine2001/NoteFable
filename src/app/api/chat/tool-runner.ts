@@ -1,6 +1,7 @@
 import sharp from "sharp";
 import { runPageTool } from "@/lib/page-ai/tools";
 import { createPageImageBudget } from "@/lib/page-ai/adapter";
+import { PageDrafts } from "@/lib/page-ai/drafts";
 import { allAdapters } from "@/lib/page-ai/registry";
 import type { ToolRunner } from "@/lib/chat-tools";
 import type { AttachedContextNote } from "@/lib/chat-attached-notes";
@@ -88,6 +89,7 @@ export async function pageImageBudgetForInput({ provider, messages }: ImageInput
 // ツールは常にこのリクエストの所有者として実行する。モデルは userId を指定できない。
 export function createToolRunner({
   userId,
+  userRequest,
   sessionId,
   replacedIds,
   autoApply,
@@ -100,6 +102,7 @@ export function createToolRunner({
   onProposalId,
 }: {
   userId: string;
+  userRequest?: string;
   sessionId: string;
   replacedIds: string[];
   autoApply: boolean;
@@ -110,13 +113,14 @@ export function createToolRunner({
   cutoffSignal: AbortSignal;
   isClosed: () => boolean;
   onProposalId: (id: string) => void;
-}): ToolRunner {
+}) {
   // この回答で出した、まだ適用されていない編集案のページ。同じページへの 2 つ目の編集案は実行せずにモデルへ返す
   // （同じ版をもとにした 2 つの案は、片方を適用するともう片方が古くなり、両方は適用できない）。
   const editToolNames = new Set(allAdapters().flatMap((adapter) => (adapter.edit ? [adapter.edit.tool.name] : [])));
   const pendingEditPages = new Set<string>();
+  const drafts = new PageDrafts(userId, sessionId);
   let imageBudget: ReturnType<typeof pageImageBudgetForInput> | undefined;
-  return async (name, args, readSignal) => {
+  const run: ToolRunner = async (name, args, readSignal) => {
     if (editToolNames.has(name)) {
       const target = (args as { noteId?: unknown } | null)?.noteId;
       const pageId = typeof target === "string" ? target.trim().slice(0, 200) : "";
@@ -125,10 +129,12 @@ export function createToolRunner({
       }
     }
     // 読み取りは停止・時間切れですぐ止める。進行中の提案は保存が終わるまで猶予を残す。
-    const readImages = name === "read_note" && vision;
+    const readImages = (name === "read_note" || name === "preview_page") && vision;
     const signal = readSignal ? AbortSignal.any([cutoffSignal, readSignal]) : cutoffSignal;
     const run = await runPageTool(name, args, {
       userId,
+      userRequest,
+      drafts,
       sessionId,
       excludeMessageIds: replacedIds,
       autoApply,
@@ -151,4 +157,5 @@ export function createToolRunner({
     }
     return run;
   };
+  return Object.assign(run, { close: () => drafts.close() });
 }

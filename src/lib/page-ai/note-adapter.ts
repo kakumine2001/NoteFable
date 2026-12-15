@@ -12,6 +12,7 @@ import { msg } from "@/lib/i18n/translate";
 import { AdapterError, type AdapterContext, type PageAdapter } from "@/lib/page-ai/adapter";
 import { noteStorage } from "@/lib/page-ai/storage";
 import { inspectNote, readNoteWindow } from "./inspect";
+import { reconcileNote } from "./draft-changes";
 
 // ノート（BlockNote の本文）のアダプター。モデルは Markdown で読み書きし、read_note の [n] 番号で場所を指す。
 // ツール名（propose_note_edit・propose_note_create）は会話の履歴に残っているので、変えない。
@@ -87,6 +88,7 @@ export const noteAdapter: PageAdapter = {
 
   read: readNoteWindow,
   inspect: inspectNote,
+  reconcile: reconcileNote,
 
   readNote() {
     return "Keep the [n] block prefixes, noteId, and version header above internal per your system instructions (only quote the note's own text).";

@@ -9,6 +9,7 @@ import { opIndexOf } from "@/lib/page-ai/observability";
 import { readSlides } from "@/lib/page-ai/canvas-adapter";
 import { canvasStorage } from "@/lib/page-ai/storage";
 import { inspectSlides } from "./inspect";
+import { reconcileSlides } from "./draft-changes";
 import { pendingSlideImageTasks } from "@/lib/slides/ai-build";
 import { cleanText, MAX_SLIDE_IMAGE_PROMPT_CHARS } from "@/lib/slides/ai-wizard";
 import { discardStoredFiles } from "@/lib/stored-files";
@@ -249,6 +250,7 @@ export const slidesAdapter: PageAdapter = {
   kind: "slides",
   needsData: true,
   inspect: inspectSlides,
+  reconcile: reconcileSlides,
   ...canvasStorage("slides"),
 
   read(page) {

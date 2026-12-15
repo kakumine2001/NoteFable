@@ -43,6 +43,7 @@ import {
 import { newAnswerId, saveAssistant, saveGeneratedTitle } from "./persistence";
 import { openProviderStream } from "./providers";
 import { createToolRunner, resolveSelectionContext } from "./tool-runner";
+import { splitQuotedMessage } from "@/lib/chat-quote";
 import type { PreparedChatTurn } from "./prepare";
 
 // 利用者が「停止」を押したかを見に行く間隔。停止は別のリクエスト（POST /api/sessions/:id/stop）で会話に書かれる。
@@ -158,6 +159,7 @@ export function streamChatAnswer(
     },
     async start(controller) {
       let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+      let workspaceRunner: ReturnType<typeof createToolRunner> | undefined;
       // 回答の保存に入ったか・保存できたか。保存の失敗は Prisma の例外文ではなく登録済みの文で伝え、保存できた回答には失敗文を足さない。
       let savingAnswer = false;
       let answerSaved = false;
@@ -304,9 +306,10 @@ export function streamChatAnswer(
         }
         const input = [...modelHistory, currentTurn];
         const inputWithTail = [...modelHistory, currentTurnWithTail];
-        const workspaceRunner = modelOption.supportsPageTools
+        workspaceRunner = modelOption.supportsPageTools
           ? createToolRunner({
               userId: user.id,
+              userRequest: splitQuotedMessage(message).body,
               sessionId,
               replacedIds,
               autoApply,
@@ -552,6 +555,7 @@ export function streamChatAnswer(
         clearInterval(stopPoll);
         clearTimeout(deadlineTimer);
         request.signal.removeEventListener("abort", stopOnDisconnect);
+        await workspaceRunner?.close();
         endDrainTimer();
         const userStoppedFirst = userStopped;
         const deadlineFirst = deadlineReached;
