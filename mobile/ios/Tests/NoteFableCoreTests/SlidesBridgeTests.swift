@@ -259,6 +259,26 @@ final class SlidesBridgeTests: XCTestCase {
     // ---- 工作区统一「用 AI 生成」（#254） ----
 
     @MainActor
+    func testAiGenerateReopenKeepsOnlyPlacementAfterFirstOpen() throws {
+        let vm = NotesViewModel(backend: NotesTestBackend())
+        let target = AiGenerateTarget(kind: .slides, groupId: "g1", prompt: "Planets", autoStart: true)
+        vm.openAiGenerate(target)
+        XCTAssertEqual(vm.state.aiGenerate?.target, target)
+        let request = try XCTUnwrap(vm.state.aiGenerate?.request)
+
+        // 用户可能已改过文字或类型，甚至已建页。进程重启后不能把入口参数再发一遍。
+        vm.onAiGenerateOpened(editor: nil)
+        XCTAssertEqual(vm.state.aiGenerate?.target, AiGenerateTarget(groupId: "g1"))
+
+        let options = AiGenerateTarget(kind: .note, parentId: "p1", prompt: "Optics")
+        vm.openAiGenerate(options)
+        vm.onAiGenerateShown(request)
+        XCTAssertEqual(vm.state.aiGenerate?.target, options)
+        vm.onAiGenerateShown(try XCTUnwrap(vm.state.aiGenerate?.request))
+        XCTAssertEqual(vm.state.aiGenerate?.target, AiGenerateTarget(parentId: "p1"))
+    }
+
+    @MainActor
     func testAiGenerateBridgeScriptsAndLifecycle() async {
         XCTAssertEqual(EmbedMessage.parse(#"{"type":"aiGenerate","state":"open"}"#), .aiGenerate(open: true, busy: false))
         XCTAssertEqual(EmbedMessage.parse(#"{"type":"aiGenerate","state":"closed","busy":true}"#), .aiGenerate(open: false, busy: true))

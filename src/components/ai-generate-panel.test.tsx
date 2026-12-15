@@ -41,6 +41,8 @@ import {
   getAiGenerate,
   openAiGenerate,
   resetAiGenerate,
+  retryAiGenerateLoad,
+  startOverAiGenerate,
   submitAiGenerate,
   updateAiGenerateDraft,
 } from "@/lib/ai-generate-jobs";
@@ -117,7 +119,170 @@ async function flushMicrotasks() {
   for (let i = 0; i < 6; i++) await Promise.resolve();
 }
 
+const limitResponse = () => Response.json({ error: "Limit reached", code: "usage_limit", tier: "guest" }, { status: 429 });
+
+async function openWithScope(entry: Parameters<typeof openAiGenerate>[0] = {}, scope = "scope-1", result?: Response | Error) {
+  fetchMock.mockResolvedValueOnce(Response.json({ scope }));
+  if (result instanceof Error) fetchMock.mockRejectedValueOnce(result);
+  else if (result) fetchMock.mockResolvedValueOnce(result);
+  openAiGenerate(entry);
+  await flushMicrotasks();
+  if (result) await flushMicrotasks();
+}
+
+async function rejectEmbeddedDraft() {
+  Object.assign(window, { localStorage });
+  await openWithScope({ kind: "note", prompt: "Optics" });
+  fetchMock.mockResolvedValueOnce(limitResponse());
+  await submitAiGenerate({ embedded: true });
+  expect(getAiGenerate()).toMatchObject({ job: { state: "error", limit: { tier: "guest" } } });
+  return JSON.parse(fetchMock.mock.calls[1][1].body).clientRequestId;
+}
+
 describe("AiGenerateHost & ai-generate-jobs", () => {
+  it.each(["memory", "storage"])("requires confirmation before using an edited slides outline from %s", async (source) => {
+    const entry = { kind: "slides", prompt: "Our planets", autoStart: true } as const;
+    const outline = { title: "Planets", slides: [{ title: "Earth", points: ["Water"] }] };
+    await openWithScope(entry, "scope-1", Response.json({ outline }));
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/pages/generate", "/api/pages/slides/outline"]);
+    const edited = { ...outline, title: "Our planet" };
+    updateAiGenerateDraft((draft) => ({ ...draft, slidesOutline: edited }));
+    closeAiGenerate();
+    if (source === "storage") resetAiGenerate();
+
+    fetchMock.mockClear();
+    await openWithScope({ ...entry, prompt: source === "memory" ? entry.prompt : "Our\nplanets" });
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/pages/generate"]);
+    expect(getAiGenerate()).toMatchObject({
+      draft: { slidesStep: "outline", slidesOutline: edited }, job: { state: "idle" },
+    });
+    fetchMock.mockResolvedValueOnce(Response.json({ page: { id: "deck" } }));
+    await submitAiGenerate({ stageOverride: "slides-deck" });
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/pages/slides/deck");
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).outline).toEqual(edited);
+  });
+
+  it.each(["note", "whiteboard", "slides"] as const)("keeps the %s request ID for explicit retry only", async (kind) => {
+    const entry = { kind, prompt: "Optics", autoStart: true };
+    await openWithScope(entry, "scope-1", new TypeError("Lost response"));
+    const original = JSON.parse(fetchMock.mock.calls[1][1].body);
+    expect(original.clientRequestId).toEqual(expect.any(String));
+    if (kind === "slides") expect(original.source).toEqual({ type: "topic", topic: entry.prompt });
+    else expect(original).toMatchObject({ kind, prompt: entry.prompt });
+    closeAiGenerate();
+    if (kind === "whiteboard") resetAiGenerate();
+
+    fetchMock.mockClear();
+    await openWithScope(entry);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(getAiGenerate()).toMatchObject({ job: { state: "idle" }, draft: { request: { clientRequestId: original.clientRequestId } } });
+    fetchMock.mockResolvedValueOnce(Response.json(kind === "slides"
+      ? { outline: { title: "Optics", slides: [{ title: "Lenses", points: [] }] } }
+      : { page: { id: "page" } }));
+    await submitAiGenerate();
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual(original);
+  });
+
+  it.each(["start over", "successful retry"])("does not restore a rejected copy after %s", async (action) => {
+    await rejectEmbeddedDraft();
+    if (action === "start over") startOverAiGenerate();
+    else {
+      fetchMock.mockResolvedValueOnce(Response.json({ page: { id: "new-page" } }));
+      await submitAiGenerate({ embedded: true });
+    }
+    resetAiGenerate();
+    await openWithScope();
+    expect(getAiGenerate()).toMatchObject({ draft: { prompt: "" }, job: { state: "idle" } });
+  });
+
+  it.each(["scope-1", "signed-in"])("keeps later edits when a rejected WebView draft reopens in %s", async (scope) => {
+    const requestId = await rejectEmbeddedDraft();
+    updateAiGenerateDraft((draft) => ({ ...draft, kind: "slides", prompt: "Earth" }));
+    resetAiGenerate();
+
+    await openWithScope({}, scope);
+    expect(getAiGenerate()).toMatchObject({
+      draft: { kind: "slides", prompt: "Earth", request: { clientRequestId: requestId } }, job: { state: "idle" },
+    });
+  });
+
+  it.each(["note", "slides"] as const)("does not replay an earlier %s request over a later edit", async (kind) => {
+    const entry = { kind, prompt: "Optics\nand lenses", autoStart: true };
+    await openWithScope(entry, "scope-1", new TypeError("Lost response"));
+    updateAiGenerateDraft((draft) => ({ ...draft, kind: "whiteboard", prompt: "Lenses" }));
+    resetAiGenerate();
+    await openWithScope(entry);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(getAiGenerate()).toMatchObject({ draft: { kind: "whiteboard", prompt: "Lenses" }, job: { state: "idle" } });
+  });
+
+  it("keeps a native one-click draft across sign-in and a second WebView restart without resending", async () => {
+    bridge.canShowAiGenerate = true;
+    Object.assign(window, { localStorage });
+    const { parseAiGenerateRequest } = await vi.importActual<typeof import("@/lib/native-bridge")>("@/lib/native-bridge");
+    const command = parseAiGenerateRequest({ action: "open", kind: "whiteboard", prompt: "Optics", autoStart: true });
+    if (command?.action !== "open") throw new Error("Bad native request");
+    await openWithScope({ ...command, model: "test" }, "guest", limitResponse());
+    expect(getAiGenerate()).toMatchObject({ job: { state: "error", limit: { tier: "guest" } } });
+    const requestId = JSON.parse(fetchMock.mock.calls[1][1].body).clientRequestId;
+    for (let i = 0; i < 2; i++) {
+      resetAiGenerate();
+      await openWithScope({ model: "test" }, "member");
+      expect(getAiGenerate()).toMatchObject({
+        draft: { kind: "whiteboard", prompt: "Optics", request: { clientRequestId: requestId } }, job: { state: "idle" },
+      });
+    }
+    expect(fetchMock.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(1);
+  });
+
+  it("only retries loading after an entry launch fails, keeping the new prompt for confirmation", async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError("Offline"));
+    openAiGenerate({ kind: "note", prompt: "Study guide", autoStart: true });
+    await flushMicrotasks();
+    expect(getAiGenerate()?.phase).toBe("failed");
+    fetchMock.mockResolvedValueOnce(Response.json({ scope: "scope-1" }));
+    retryAiGenerateLoad();
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(getAiGenerate()).toMatchObject({ draft: { prompt: "Study guide" }, job: { state: "idle" } });
+    fetchMock.mockResolvedValueOnce(Response.json({ page: { id: "note" } }));
+    await submitAiGenerate();
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toMatchObject({ kind: "note", prompt: "Study guide" });
+  });
+
+  it("requires confirmation before attaching notes from a previous draft to new input", async () => {
+    const notes = [{ id: "n1", title: "Journal", icon: null }];
+    await openWithScope({ kind: "note" });
+    updateAiGenerateDraft((draft) => ({ ...draft, notes }));
+    resetAiGenerate();
+    await openWithScope({ kind: "note", prompt: "Study guide", autoStart: true });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(getAiGenerate()).toMatchObject({ draft: { prompt: "Study guide", notes }, job: { state: "idle" } });
+    const flush = vi.fn(async () => true);
+    fetchMock.mockResolvedValueOnce(Response.json({ page: { id: "page" } }));
+    await submitAiGenerate({ flush });
+    expect(flush).toHaveBeenCalledWith(["n1"]);
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body).noteIds).toEqual(["n1"]);
+  });
+
+  it("never infers permission to send from a restored prompt, but sends a distinct new prompt once", async () => {
+    await openWithScope({ kind: "whiteboard", prompt: "Old topic" });
+    closeAiGenerate();
+    resetAiGenerate();
+    await openWithScope({ autoStart: true });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(getAiGenerate()).toMatchObject({ draft: { kind: "whiteboard", prompt: "Old topic" } });
+    closeAiGenerate();
+
+    fetchMock.mockImplementation(async (_url, init) => init.method === "POST"
+      ? Response.json({ page: { id: "page" } }) : Response.json({ scope: "scope-1" }));
+    openAiGenerate({ kind: "note", prompt: "New topic", autoStart: true });
+    await flushMicrotasks();
+    const posts = fetchMock.mock.calls.filter(([, init]) => init.method === "POST");
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(posts[0][1].body)).toMatchObject({ kind: "note", prompt: "New topic" });
+  });
+
   it("opens unified panel in Note -> Whiteboard -> Slides order with zero Sparkles icons", async () => {
     fetchMock.mockResolvedValueOnce(Response.json({ scope: "scope-1" }));
     openAiGenerate({ kind: "whiteboard", prompt: "Map photosynthesis" });
