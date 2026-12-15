@@ -26,7 +26,7 @@ enum SearchFold {
         }
     }
 
-    /// NFKC 下会和前一个字合成的字：组合记号、半角浊点 / 半浊点、谚文字母的元音 / 收音（search-fold.ts 的 CONTINUATION）。
+    /// NFKC 下会和前一个字合成的字：组合记号、半角浊点 / 半浊点（search-fold.ts 的 CONTINUATION）。
     private static func isContinuation(_ scalar: Unicode.Scalar) -> Bool {
         let value = scalar.value
         if value < 0x80 { return false }
@@ -34,7 +34,18 @@ enum SearchFold {
         case .nonspacingMark, .enclosingMark, .spacingMark: return true
         default: break
         }
-        return (value >= 0x1160 && value <= 0x11ff) || (value >= 0xd7b0 && value <= 0xd7ff) || value == 0xff9e || value == 0xff9f
+        return value == 0xff9e || value == 0xff9f
+    }
+
+    // 兼容字母、半角字母可以跨字素合成。最多看前两个字母，NFKC 后长度不变才并入当前音节。
+    private static func joinsHangul(_ scalars: [Unicode.Scalar], _ first: Int, _ at: Int) -> Bool {
+        guard at - first <= 2 else { return false }
+        switch scalars[at].value {
+        case 0x1161...0x1175, 0x11a8...0x11c2, 0x3131...0x3163, 0xffa1...0xffdc:
+            let before = String(String.UnicodeScalarView(scalars[first..<at]))
+            return nfkc(before + String(scalars[at])).utf16.count == nfkc(before).utf16.count
+        default: return false
+        }
     }
 
     /// 肤色修饰、国旗区域指示、零宽连接符或标签序列（search-fold.ts 的 COMPLEX_EMOJI）。
@@ -138,43 +149,57 @@ enum SearchFold {
         var ends: [Int] = []
     }
 
+    private static func forEachCluster(
+        _ text: String, _ scalars: [Unicode.Scalar], through edge: Int? = nil,
+        _ emit: (ArraySlice<Unicode.Scalar>, Int, Int) -> Void
+    ) {
+        var first = 0
+        var from = 0
+        var at = 0
+        func consume(_ index: Int, _ length: Int) {
+            if at > from, !isContinuation(scalars[index]), !joinsHangul(scalars, first, index) {
+                emit(scalars[first..<index], from, at)
+                first = index
+                from = at
+            }
+            at += length
+        }
+        if edge != nil || scalars.contains(where: isComplexEmoji) {
+            var index = 0
+            for character in text {
+                let count = character.unicodeScalars.count
+                // ㄱᅡᆨ 会被平台切成「ㄱ」「ᅡᆨ」，含字母的字素需要按码点重组。
+                if count > 1 && character.unicodeScalars.contains(where: { (0x1100...0x11ff).contains($0.value) }) {
+                    for offset in index..<(index + count) {
+                        consume(offset, scalars[offset].value > 0xffff ? 2 : 1)
+                    }
+                } else {
+                    consume(index, character.utf16.count)
+                }
+                index += count
+                if let edge, from >= edge { return }
+            }
+        } else {
+            for (index, scalar) in scalars.enumerated() {
+                consume(index, scalar.value > 0xffff ? 2 : 1)
+            }
+        }
+        if at > from { emit(scalars[first...], from, at) }
+    }
+
     private static func fold(_ text: String) -> Folded {
         var out = Folded()
         let scalars = Array(text.unicodeScalars)
         out.units.reserveCapacity(scalars.count)
         out.starts.reserveCapacity(scalars.count)
         out.ends.reserveCapacity(scalars.count)
-        func flush(_ cluster: ArraySlice<Unicode.Scalar>, _ from: Int, _ to: Int) {
+        forEachCluster(text, scalars) { cluster, from, to in
             let count = foldCluster(cluster, into: &out.units)
             for _ in 0..<count {
                 out.starts.append(from)
                 out.ends.append(to)
             }
         }
-        // 含肤色、国旗、ZWJ 或标签的组合表情按显示上的完整字形簇记录位置，高亮和查找不把它拆开。
-        if scalars.contains(where: isComplexEmoji) {
-            var from = 0
-            for character in text {
-                let cluster = Array(character.unicodeScalars)
-                let to = from + character.utf16.count
-                flush(cluster[...], from, to)
-                from = to
-            }
-            return out
-        }
-        var first = 0 // 当前这一块的第一个码点在 scalars 里的下标
-        var from = 0 // 当前这一块在原文里的 UTF-16 起点
-        var at = 0
-        for (index, scalar) in scalars.enumerated() {
-            // 不是会合成的字：前面这一块到此为止，开始下一块（第一个字只是开始）。
-            if at > from, !isContinuation(scalar) {
-                flush(scalars[first..<index], from, at)
-                from = at
-                first = index
-            }
-            at += scalar.value > 0xffff ? 2 : 1
-        }
-        if at > from { flush(scalars[first...], from, at) }
         return out
     }
 
@@ -312,19 +337,6 @@ enum SearchFold {
     private static let SNIPPET_CHARS = 160
     private static let MAX_EDGE_CLUSTER = 32
 
-    /// 包含 UTF-16 下标 `offset` 的字形簇在 `text` 里的 UTF-16 范围 `[start, end)`；越界时返回 nil。
-    private static func graphemeBounds(containing offset: Int, in text: String) -> (start: Int, end: Int)? {
-        let utf16 = text.utf16
-        guard offset >= 0, offset < utf16.count else { return nil }
-        let idx = utf16.index(utf16.startIndex, offsetBy: offset)
-        let clusterEnd = text.index(after: idx)
-        let clusterStart = text.index(before: clusterEnd)
-        return (
-            utf16.distance(from: utf16.startIndex, to: clusterStart),
-            utf16.distance(from: utf16.startIndex, to: clusterEnd)
-        )
-    }
-
     /// 命中的词附近的一段（没有命中就是开头）。空白压成一个空格；按别的写法命中时也照原文摘。
     static func buildSearchSnippet(_ body: String?, _ terms: [String]) -> String {
         // (body ?? "").replace(/\s+/g, " ").trim()
@@ -343,13 +355,11 @@ enum SearchFold {
         if units.count <= SNIPPET_CHARS / 4 { return text }
         let match = findTermRanges(text, terms).first
         var start = max(0, (match?.start ?? 0) - SNIPPET_CHARS / 4)
-        // 半角浊点等让原文命中变长时保留完整词尾；极长的组合序列不拉进摘录边界。
-        var end = max(start + SNIPPET_CHARS, min(match?.end ?? 0, start + SNIPPET_CHARS * 2))
-        if let left = graphemeBounds(containing: start, in: text), left.start < start {
-            start = (left.end - left.start) <= MAX_EDGE_CLUSTER ? left.start : left.end
-        }
-        if let right = graphemeBounds(containing: end, in: text), right.start < end {
-            end = (right.end - right.start) <= MAX_EDGE_CLUSTER ? right.end : right.start
+        // 100 个音节可拆为 300 个字母，命中长度的上限不包含前面的上下文。
+        var end = max(start + SNIPPET_CHARS, min(match?.end ?? 0, (match?.start ?? 0) + SNIPPET_CHARS * 2))
+        forEachCluster(text, Array(text.unicodeScalars), through: end) { _, from, to in
+            if from < start && start < to { start = to - from <= MAX_EDGE_CLUSTER ? from : to }
+            if from < end && end < to { end = to - from <= MAX_EDGE_CLUSTER ? to : from }
         }
         let from = min(start, units.count)
         let to = max(from, min(end, units.count))

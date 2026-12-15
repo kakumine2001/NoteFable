@@ -19,12 +19,20 @@ object SearchFold {
         listOf(0x2010, 0x2011, 0x2012, 0x2013, 0x2014, 0x2015, 0x2212).forEach { put(it.toChar(), '-') }
     }
 
-    /** NFKC 下会和前一个字合成的字：组合记号、半角浊点 / 半浊点、谚文字母的元音 / 收音（search-fold.ts 的 CONTINUATION）。 */
+    /** NFKC 下会和前一个字合成的字：组合记号、半角浊点 / 半浊点（search-fold.ts 的 CONTINUATION）。 */
     private fun isContinuation(codePoint: Int): Boolean {
         when (Character.getType(codePoint)) {
             Character.NON_SPACING_MARK.toInt(), Character.ENCLOSING_MARK.toInt(), Character.COMBINING_SPACING_MARK.toInt() -> return true
         }
-        return codePoint in 0x1160..0x11ff || codePoint in 0xd7b0..0xd7ff || codePoint == 0xff9e || codePoint == 0xff9f
+        return codePoint == 0xff9e || codePoint == 0xff9f
+    }
+
+    // 最多两个前置字母。只有 NFKC 后能合成一个音节时才并入，避免孤立元音或下个音节被连着高亮。
+    private fun joinsHangul(text: String, from: Int, at: Int, cp: Int): Boolean {
+        if (at - from > 2 || (cp !in 0x1161..0x1175 && cp !in 0x11a8..0x11c2 &&
+                cp !in 0x3131..0x3163 && cp !in 0xffa1..0xffdc)) return false
+        return Normalizer.normalize(text.substring(from, at + 1), Normalizer.Form.NFKC).length ==
+            Normalizer.normalize(text.substring(from, at), Normalizer.Form.NFKC).length
     }
 
     private fun isEmojiModifier(codePoint: Int): Boolean = codePoint in 0x1f3fb..0x1f3ff
@@ -70,7 +78,7 @@ object SearchFold {
             } else {
                 when {
                     prevCp == '\r'.code && cp == '\n'.code -> true
-                    isContinuation(cp) || isEmojiModifier(cp) || isTagSpec(cp) -> true
+                    isContinuation(cp) || joinsHangul(text, from, at, cp) || isEmojiModifier(cp) || isTagSpec(cp) -> true
                     cp == 0x200d -> true
                     prevCp == 0x200d && clusterHasEmoji && isExtendedPictographic(cp) -> true
                     isRegionalIndicator(cp) && (riCount % 2 == 1) -> true
@@ -145,7 +153,7 @@ object SearchFold {
             var at = 0
             while (at < text.length) {
                 val codePoint = text.codePointAt(at)
-                if (at > from && !isContinuation(codePoint)) {
+                if (at > from && !isContinuation(codePoint) && !joinsHangul(text, from, at, codePoint)) {
                     flush(from, at)
                     from = at
                 }
@@ -234,8 +242,8 @@ object SearchFold {
         if (text.length <= SNIPPET_CHARS / 4) return text
         val match = findTermRanges(text, terms).firstOrNull()
         var start = maxOf(0, (match?.start ?: 0) - SNIPPET_CHARS / 4)
-        // 半角浊点等让原文命中更长时保留完整词尾；超长组合串不强行并入摘录边界。
-        var end = maxOf(start + SNIPPET_CHARS, minOf(match?.end ?: 0, start + SNIPPET_CHARS * 2))
+        // 100 个音节可拆为 300 个字母，命中长度的上限不包含前面的上下文。
+        var end = maxOf(start + SNIPPET_CHARS, minOf(match?.end ?: 0, (match?.start ?: 0) + SNIPPET_CHARS * 2))
         val left = graphemeContaining(text, start)
         if (left != null && left.start < start) {
             start = if (left.end - left.start <= MAX_EDGE_CLUSTER) left.start else left.end
