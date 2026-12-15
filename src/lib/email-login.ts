@@ -5,6 +5,7 @@ import { isLocale, LOCALE_DIRS, LOCALE_TAGS, type Locale } from "@/lib/i18n/loca
 import { messagesFor } from "@/lib/i18n/messages";
 import { createTranslator, msg } from "@/lib/i18n/translate";
 import { normalizeEmail } from "@/lib/email-address";
+import { lockEmailLogin } from "@/lib/email-login-lock";
 import { normalizeDecimalDigits } from "@/lib/login-code";
 import { encodeSessionCookie } from "@/lib/native-google-login";
 import { prisma } from "@/lib/prisma";
@@ -61,7 +62,7 @@ export async function createLoginCode(email: string, requester: string | null, n
   const requesterHash = requester ? hashRequester(requester) : null;
   const hourAgo = new Date(now.getTime() - HOUR_MS);
   const result = await prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`email-login:${email}`}))`;
+    await lockEmailLogin(tx, email);
     if (requesterHash) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`email-login-requester:${requesterHash}`}))`;
 
     const recent = await tx.emailLoginCode.findMany({
@@ -105,7 +106,15 @@ function sameHash(a: string, b: string) {
 // 入力中の前のコードは無効にならない。間違えたときは残っているすべてのコードの試行回数を 1 つ増やすので、
 // 試せる回数はコードを何通送っても 1 通あたり 5 回のまま。合えばそのアドレスのコードをすべて期限切れにする（使い回し不可）。
 export async function verifyLoginCode(email: string, code: string, now = new Date()): Promise<VerifyResult> {
-  const rows = await prisma.emailLoginCode.findMany({
+  return prisma.$transaction(async (tx) => {
+    // 新旧 2 通の正しいコードが同時に届いても、先に成功した 1 件だけがログインできる。
+    await lockEmailLogin(tx, email);
+    return verifyLockedCode(tx.emailLoginCode, email, code, now);
+  });
+}
+
+async function verifyLockedCode(codes: typeof prisma.emailLoginCode, email: string, code: string, now: Date): Promise<VerifyResult> {
+  const rows = await codes.findMany({
     where: { email, expiresAt: { gt: now } },
     orderBy: { createdAt: "desc" },
   });
@@ -117,7 +126,7 @@ export async function verifyLoginCode(email: string, code: string, now = new Dat
   const match = open.find((row) => sameHash(row.codeHash, actual));
   if (!match) {
     // 試行回数は条件付きで 1 つずつ増やす。同時に送られても上限を超えて試せない。
-    const counted = await prisma.emailLoginCode.updateMany({
+    const counted = await codes.updateMany({
       where: { id: { in: open.map((row) => row.id) }, attempts: { lt: MAX_ATTEMPTS } },
       data: { attempts: { increment: 1 } },
     });
@@ -129,20 +138,18 @@ export async function verifyLoginCode(email: string, code: string, now = new Dat
   // 同時に 2 回正しいコードが送られても、期限切れにできた方だけを成功にする。
   // 期限ではなく試行回数を「使用済み」にして判定する: 時刻はリクエストごとに違うので、期限だけだと
   // 少し早く始まった同じコードのリクエストが、先に終わった方の書いた期限より前の時刻で通ってしまう。
-  const consumed = await prisma.emailLoginCode.updateMany({
+  const consumed = await codes.updateMany({
     where: { id: match.id, attempts: { lt: MAX_ATTEMPTS } },
     data: { attempts: CONSUMED_ATTEMPTS, expiresAt: now },
   });
   if (!consumed.count) return "expired";
-  await prisma.emailLoginCode
-    .updateMany({ where: { email, attempts: { lt: MAX_ATTEMPTS } }, data: { attempts: CONSUMED_ATTEMPTS, expiresAt: now } })
-    .catch(() => {});
+  await codes.updateMany({ where: { email, attempts: { lt: MAX_ATTEMPTS } }, data: { attempts: CONSUMED_ATTEMPTS, expiresAt: now } });
   return "ok";
 }
 
 // Auth.js が読むセッション Cookie を、メールでのログインとして作る（google-auth.ts の session callback と対応）。
-export async function createEmailSessionCookie(email: string, secure: boolean) {
-  return encodeSessionCookie({ sub: `email:${email}`, loginEmail: email, email, signedInAt: loginTimestamp() }, secure);
+export async function createEmailSessionCookie(email: string, secure: boolean, startedAt: number) {
+  return encodeSessionCookie({ sub: `email:${email}`, loginEmail: email, email, signedInAt: loginTimestamp(startedAt) }, secure);
 }
 
 export function emailLocale(value: unknown): Locale {

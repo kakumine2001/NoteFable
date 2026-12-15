@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   discard: vi.fn(),
   send: vi.fn(),
   verify: vi.fn(),
+  cookie: vi.fn(),
 }));
 vi.mock("@/lib/google-auth", () => ({ isEmailLoginConfigured: mocks.configured }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
@@ -18,7 +19,7 @@ vi.mock("@/lib/email-login", async (importOriginal) => {
     discardCode: mocks.discard,
     sendLoginEmail: mocks.send,
     verifyLoginCode: mocks.verify,
-    createEmailSessionCookie: async () => ({ name: "authjs.session-token", value: "jwt", maxAge: 100 }),
+    createEmailSessionCookie: mocks.cookie,
   };
 });
 import { POST as start } from "./start/route";
@@ -37,6 +38,7 @@ beforeEach(() => {
   mocks.configured.mockReturnValue(true);
   mocks.create.mockResolvedValue({ ok: true, id: "c1", code: "123456" });
   mocks.send.mockResolvedValue(undefined);
+  mocks.cookie.mockResolvedValue({ name: "authjs.session-token", value: "jwt", maxAge: 100 });
 });
 
 describe("POST /api/auth/email/start", () => {
@@ -68,6 +70,22 @@ describe("POST /api/auth/email/start", () => {
 });
 
 describe("POST /api/auth/email/verify", () => {
+  it("dates the session before waiting for verification so a concurrent deletion invalidates it", async () => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.parse("2026-12-01T00:00:00.123Z");
+      vi.setSystemTime(startedAt);
+      mocks.verify.mockImplementationOnce(async () => {
+        vi.setSystemTime(startedAt + 500);
+        return "ok";
+      });
+      const response = await verify(request("/api/auth/email/verify", { email: "a@example.com", code: "123456" }));
+      expect(response.status).toBe(200);
+      expect(mocks.cookie).toHaveBeenCalledWith("a@example.com", false, startedAt);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("sets the session cookie for the right code, including Arabic-Indic digits", async () => {
     mocks.verify.mockResolvedValue("ok");
     const response = await verify(request("/api/auth/email/verify", { email: "a@example.com", code: "123 456" }));

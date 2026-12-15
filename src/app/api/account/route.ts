@@ -3,13 +3,15 @@ import { appleStoreProduct } from "@/lib/apple-app-store";
 import { isAppleLoginConfigured, isWebAppleLoginConfigured } from "@/lib/apple-identity-config";
 import { lockAppleIdentity, revokeAppleLogin } from "@/lib/native-apple-login";
 import { deleteAccount } from "@/lib/account-deletion";
+import { appIconAccountKey } from "@/lib/account-app-icon";
 import { cancelCustomerBilling, isBillingConfigured, isTrialEligible } from "@/lib/billing";
 import { PRO_TRIAL_DAYS } from "@/lib/usage-plans";
 import { cancelPlayRenewal } from "@/lib/google-play-billing";
 import { withUserBillingLock } from "@/lib/subscription-state";
-import { currentAccountProfile, getOrCreateUser, isAccountUser, resolveAccountSession } from "@/lib/auth";
+import { currentAccountProfile, findAccountForDeletion, getOrCreateUser, isAccountUser, resolveAccountSession } from "@/lib/auth";
 import { isSameOrigin, isSecureRequest } from "@/lib/native-google-login";
 import { optionalEnv } from "@/lib/env";
+import { readLimitedBody } from "@/lib/note-upload";
 import { isAccountLoginConfigured, isEmailLoginConfigured, isGoogleLoginConfigured } from "@/lib/google-auth";
 import { prisma } from "@/lib/prisma";
 import { discardStoredFiles } from "@/lib/stored-files";
@@ -48,7 +50,8 @@ export async function GET() {
     const user = toAccountUser({ displayName: row?.displayName ?? null, avatarIcon: row?.avatarIcon ?? null, avatarImage: row?.avatarImage ?? null, locale: row ? row.locale : undefined }, profile);
     // trialDays: 無料の試用を出せる日数（初めての申し込みだけ。出せない・行を読めなかったときは 0）。
     const trialDays = billing && row && isTrialEligible(row) ? PRO_TRIAL_DAYS : 0;
-    return NextResponse.json({ configured: true, ...methods, user, googleClientId, billing, trialDays });
+    const userId = row ? appIconAccountKey(row.id) : undefined;
+    return NextResponse.json({ configured: true, ...methods, user, userId, googleClientId, billing, trialDays });
   } catch {
     return NextResponse.json({ configured: false, user: null });
   }
@@ -102,7 +105,6 @@ export async function PATCH(request: Request) {
 }
 
 // アカウントを完全に削除する（設定の「アカウントを削除」、Google Play のアカウント削除要件）。ログインしている本人だけ。
-// 消した後はログインと端末の Cookie も消す。残すと、次のリクエストで同じ Google / メールの空のアカウントがすぐ作り直される。
 // ネイティブアプリの要求は Origin を付けないので通す（isSameOrigin）。
 export async function DELETE(request: NextRequest) {
   if (!isAccountLoginConfigured()) {
@@ -112,13 +114,28 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ error: msg("Forbidden.") }, { status: 403 });
   }
 
-  const google = await currentAccountProfile().catch(() => null);
-  if (!google) {
+  // 旧クライアントは本文なし。本文が届いたら、別のタブでログインし直す前に確認したアカウントと必ず照合する。
+  const body = await readLimitedBody(request, 1024);
+  if (!body) return NextResponse.json({ error: msg("Invalid request.") }, { status: 413 });
+  let expectedUserId: string | undefined;
+  if (body.byteLength) {
+    let input: unknown;
+    try {
+      input = JSON.parse(new TextDecoder().decode(body));
+    } catch {
+      return NextResponse.json({ error: msg("Invalid JSON request.") }, { status: 400 });
+    }
+    if (!input || typeof input !== "object" || !("expectedUserId" in input) || typeof input.expectedUserId !== "string" || !input.expectedUserId) {
+      return NextResponse.json({ error: msg("Invalid request.") }, { status: 400 });
+    }
+    expectedUserId = input.expectedUserId;
+  }
+  const row = await findAccountForDeletion();
+  if (!row || !isAccountUser(row)) {
     return NextResponse.json({ error: msg("Sign in to delete your account.") }, { status: 401 });
   }
-  const row = await getOrCreateUser();
-  if (!isAccountUser(row)) {
-    return NextResponse.json({ error: msg("Sign in to delete your account.") }, { status: 401 });
+  if (expectedUserId !== undefined && expectedUserId !== appIconAccountKey(row.id)) {
+    return NextResponse.json({ error: msg("Your profile changed somewhere else. Try again.") }, { status: 409 });
   }
 
   // 課金を止めてから行を消す。止められなければ削除しない（行が消えると課金だけが続く）。
@@ -129,37 +146,55 @@ export async function DELETE(request: NextRequest) {
     deleted = await withUserBillingLock(row.id, async (tx) => {
       const appleSub = row.appleSub;
       if (appleSub) await lockAppleIdentity(tx, appleSub);
-      const billing = await tx.user.findUnique({ where: { id: row.id }, select: { stripeCustomerId: true, googlePurchaseToken: true, appleSub: true, appleRefreshToken: true } });
-      if (billing?.stripeCustomerId || billing?.googlePurchaseToken) {
+      const current = await tx.user.findUnique({
+        where: { id: row.id },
+        select: {
+          id: true, googleSub: true, verifiedEmail: true, appleSub: true, appleRefreshToken: true, appleRevokedAt: true,
+          stripeCustomerId: true, googlePurchaseToken: true,
+        },
+      });
+      // 同時に届いた削除が先に完了した。課金停止・ファイル削除を繰り返さず、ログイン Cookie だけ消す。
+      if (!current) return { cleanup: null };
+      if (
+        (row.googleSub && current.googleSub !== row.googleSub) ||
+        (row.verifiedEmail && current.verifiedEmail !== row.verifiedEmail) ||
+        (row.appleSub && (current.appleSub !== row.appleSub || current.appleRevokedAt?.getTime() !== row.appleRevokedAt?.getTime()))
+      ) {
+        return "signed_out" as const;
+      }
+      if (current.stripeCustomerId || current.googlePurchaseToken) {
         try {
-          await cancelCustomerBilling(billing.stripeCustomerId);
-          await cancelPlayRenewal(billing.googlePurchaseToken);
+          await cancelCustomerBilling(current.stripeCustomerId);
+          await cancelPlayRenewal(current.googlePurchaseToken);
         } catch (error) {
           console.error("Failed to cancel subscription before deleting account", error instanceof Error ? error.message : error);
           return null;
         }
       }
-      if (billing?.appleSub && billing.appleRefreshToken) {
+      if (current.appleSub && current.appleRefreshToken) {
         try {
-          await revokeAppleLogin(billing.appleSub, billing.appleRefreshToken);
+          await revokeAppleLogin(current.appleSub, current.appleRefreshToken);
         } catch (error) {
           // Deleting the person's NoteFable data remains available during an Apple outage.
           console.warn("Apple sign-in authorization could not be revoked", error instanceof Error ? error.name : "unknown");
         }
       }
-      return deleteAccount({ ...row, appleSub: billing?.appleSub ?? row.appleSub }, tx);
+      return deleteAccount(current, tx);
     });
   } catch (error) {
     console.error("Failed to delete account", error instanceof Error ? error.message : error);
     throw error;
   }
   if (!deleted) return NextResponse.json({ error: msg("Could not cancel your subscription. Please try again.") }, { status: 502 });
+  if (deleted === "signed_out") return NextResponse.json({ error: msg("Sign in to delete your account.") }, { status: 401 });
   const { cleanup } = deleted;
   // ファイルは応答のあとに消す（多いと時間がかかり、行を消したのに応答が届かないと画面が失敗と表示するため）。
-  after(async () => {
-    const failed = await cleanup();
-    if (failed.length) console.error(`Account ${row.id} deleted; could not remove stored files: ${failed.join(", ")}`);
-  });
+  if (cleanup) {
+    after(async () => {
+      const failed = await cleanup();
+      if (failed.length) console.error(`Account ${row.id} deleted; could not remove stored files: ${failed.join(", ")}`);
+    });
+  }
 
   // ログイン Cookie を消す。端末の Cookie（notefable_device）は残す: 別の匿名の行を指していることがあり、
   // 消すとその端末のログイン前のデータに戻れなくなる。消したアカウントの行を指していれば、次の要求で新しい匿名の行になる。

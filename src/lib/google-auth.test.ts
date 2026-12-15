@@ -22,6 +22,19 @@ describe("authCallbacks", () => {
     expect(token.googleSub).toBe("109876543210");
   });
 
+  it("preserves the original sign-in millisecond across token refresh and session reads", () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_798_000_000_123);
+    try {
+      const token = authCallbacks.jwt({ token: {}, account: google });
+      clock.mockReturnValue(1_798_000_000_989);
+      const refreshed = authCallbacks.jwt({ token, account: null });
+      const session = authCallbacks.session({ token: refreshed, session: { user: { id: "" } } as Session });
+      expect(session.signedInAt).toBe(1_798_000_000.123);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("exposes the Google account id as session.user?.id", () => {
     const session = authCallbacks.session({
       session: { user: { id: "", email: "a@example.com" } } as Session,

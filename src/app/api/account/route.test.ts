@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { appIconAccountKey } from "@/lib/account-app-icon";
 
 const mocks = vi.hoisted(() => ({
   configured: vi.fn(),
@@ -80,6 +81,7 @@ describe("account profile", () => {
 
   it("shows the Google name and photo by default in a single account resolution pass", async () => {
     const body = await (await GET()).json();
+    expect(body.userId).toBe(appIconAccountKey(row.id));
     expect(body.user).toEqual({
       name: "Mine Kaku", googleName: "Mine Kaku", email: "a@example.com", image: "https://example.com/p.png", displayName: null, icon: null, avatarUrl: null, locale: null,
     });
@@ -97,6 +99,7 @@ describe("account profile", () => {
       user: { id: "u-apple", googleSub: null, verifiedEmail: null, appleSub: "apple-1", displayName: "Kaku", avatarIcon: "🍎", avatarImage: null, locale: "ja" },
     });
     const appleBody = await (await GET()).json();
+    expect(appleBody.userId).toBe(appIconAccountKey("u-apple"));
     expect(appleBody.user).toEqual({
       appleProfile: true,
       name: "Kaku",
@@ -118,7 +121,8 @@ describe("account profile", () => {
 
   it("still shows the Google profile when the database cannot be read", async () => {
     mocks.currentUser.mockRejectedValue(new Error("db down"));
-    const user = (await (await GET()).json()).user;
+    const { user, userId } = await (await GET()).json();
+    expect(userId).toBeUndefined();
     expect(user).toMatchObject({ name: "Mine Kaku", icon: null });
     // 表示言語は分からないので返さない（「未選択」の null と区別する）。
     expect("locale" in user).toBe(false);
