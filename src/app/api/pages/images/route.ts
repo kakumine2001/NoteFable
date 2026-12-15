@@ -174,7 +174,13 @@ export async function POST(request: Request) {
       ticket = null;
       return NextResponse.json({ error: msg("Could not create the image. Try again.") }, { status: 502 });
     }
-    const { autoOrient: { width, height } } = await sharp(stored.buffer).metadata();
+    const metadata = await sharp(stored.buffer).metadata().catch(() => null);
+    const width = metadata?.autoOrient?.width ?? metadata?.width;
+    const height = metadata?.autoOrient?.height ?? metadata?.height;
+    const dimensions = typeof width === "number" && Number.isFinite(width) && width > 0
+      && typeof height === "number" && Number.isFinite(height) && height > 0
+      ? { width, height }
+      : {};
     const name = `ai-image.${stored.extension}`;
     const path = `note-files/${user.id}/${randomUUID()}.${stored.extension}`;
     await storeFile(user, { path, kind: "NOTE_FILE", buffer: stored.buffer, mimeType: stored.mime }, { enforce: false });
@@ -182,7 +188,7 @@ export async function POST(request: Request) {
     const reportToken = await issuePageImageReportToken(user.id, { path, prompt: displayPrompt });
     scheduleStorageMaintenance();
     return NextResponse.json(
-      { url: noteFileUrl(path, name), name, modelLabel: imageModelLabel(resolveImageModel(model)), mimeType: stored.mime, width, height, size: stored.buffer.byteLength, prompt: displayPrompt, reportToken },
+      { url: noteFileUrl(path, name), name, modelLabel: imageModelLabel(resolveImageModel(model)), mimeType: stored.mime, ...dimensions, size: stored.buffer.byteLength, prompt: displayPrompt, reportToken },
       { status: 201, headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {

@@ -4699,6 +4699,7 @@ dialog.notes-dialog.ws-image-dialog {
   overflow: hidden;
 }
 dialog.notes-dialog.ws-image-dialog[open] { display: flex; flex-direction: column; }
+dialog.notes-dialog.ws-image-dialog:focus { outline: none; }
 .ws-image-header {
   display: flex;
   align-items: center;
@@ -4887,6 +4888,9 @@ dialog.notes-dialog.ws-image-dialog[open] { display: flex; flex-direction: colum
 }
 @media (width < 40rem) and (prefers-reduced-motion: no-preference) {
   dialog.notes-dialog.ws-image-dialog[open] { animation: model-sheet-up 180ms ease-out; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ws-image-size svg { transition: none !important; }
 }
 .ws-image-muted { margin: 6px 0 10px; color: var(--notion-muted); font-size: 13px; line-height: 1.45; }
 
