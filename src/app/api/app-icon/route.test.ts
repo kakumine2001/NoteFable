@@ -157,12 +157,14 @@ describe("saving the account icon", () => {
     expect(mocks.del).toHaveBeenCalledWith(mocks.write.mock.calls[0][0]);
   });
 
-  it("drops the new image and answers 503 when the write fails", async () => {
-    mocks.updateMany.mockRejectedValue(new Error("db down"));
+  it("answers 503 without deleting either image when the write may have committed", async () => {
+    mocks.user.mockResolvedValue(account({ appIcon: "image", appIconImage: OLD_IMAGE }));
+    mocks.updateMany.mockRejectedValue(new Error("commit acknowledgement lost"));
     const response = await put({ icon: PNG_URL });
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ error: "Could not save your icon. Please try again." });
-    expect(mocks.del).toHaveBeenCalledWith(mocks.write.mock.calls[0][0]);
+    expect(mocks.updateMany.mock.calls[0][0].data.appIconImage).toBe(mocks.write.mock.calls[0][0]);
+    expect(mocks.del).not.toHaveBeenCalled();
   });
 
   it.each([

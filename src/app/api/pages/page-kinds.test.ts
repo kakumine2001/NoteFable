@@ -17,7 +17,11 @@ vi.mock("@/lib/prisma", () => {
   const notePage = { findFirst: mocks.findFirst, create: mocks.create, updateMany: mocks.updateMany };
   const noteCanvas = { findFirst: mocks.canvasFindFirst, findUnique: mocks.canvasFindUnique, upsert: mocks.canvasUpsert };
   const noteRevision = { create: mocks.revisionCreate, findFirst: mocks.revisionFindFirst, findMany: mocks.revisionFindMany, deleteMany: mocks.revisionDeleteMany };
-  const tx = { notePage, noteCanvas, noteRevision, storedFile: { updateMany: mocks.claimFiles }, $executeRaw: mocks.raw, $executeRawUnsafe: mocks.unsafe, $queryRaw: mocks.queryRaw };
+  const storedFile = {
+    findMany: async ({ where }: { where: { path: { in: string[] } } }) => where.path.in.map(path => ({ path, deletingAt: null })),
+    updateMany: mocks.claimFiles,
+  };
+  const tx = { notePage, noteCanvas, noteRevision, storedFile, $executeRaw: mocks.raw, $executeRawUnsafe: mocks.unsafe, $queryRaw: mocks.queryRaw };
   return { databaseSchema: "notefable", prisma: { ...tx, $transaction: async (fn: (client: unknown) => unknown) => fn(tx) } };
 });
 import { POST as create } from "./route";
@@ -38,6 +42,7 @@ const fileUrl = (owner: string) => `/api/pages/files?key=note-files/${owner}/123
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.raw.mockResolvedValue(0);
+  mocks.claimFiles.mockResolvedValue({ count: 1 });
   mocks.revisionFindMany.mockResolvedValue([]);
   mocks.revisionCreate.mockResolvedValue({ id: "rev1" });
   mocks.create.mockImplementation(async ({ data }) => ({ id: "w1", version: 0, ...data }));
@@ -192,7 +197,7 @@ describe("reading and saving a whiteboard", () => {
     mocks.updateMany.mockResolvedValue({ count: 1 });
     const data = { elements: [{ id: "i1", type: "image", fileId: "f1" }], files: { f1: { dataURL: fileUrl("mine") }, f2: { url: fileUrl("mine") } } };
     expect((await save(patch({ title: "Board", data, version: 3 }), context)).status).toBe(200);
-    expect(mocks.claimFiles).toHaveBeenCalledWith({ where: { path: { in: ["note-files/mine/123e4567-e89b-12d3-a456-426614174000.png"] }, userId: "mine", deletingAt: null, releasedAt: { not: null } }, data: { releasedAt: null } });
+    expect(mocks.claimFiles).toHaveBeenCalledWith({ where: { path: { in: ["note-files/mine/123e4567-e89b-12d3-a456-426614174000.png"] }, userId: "mine", deletingAt: null }, data: { releasedAt: null } });
     expect(mocks.claimFiles.mock.invocationCallOrder[0]).toBeLessThan(mocks.updateMany.mock.invocationCallOrder[0]);
     // 作成と履歴の復元でも同じく使用中へ戻す。
     vi.clearAllMocks();
@@ -209,6 +214,17 @@ describe("reading and saving a whiteboard", () => {
     const restored = await restore(new Request("http://localhost/x", { method: "POST", body: JSON.stringify({ version: 3 }) }), { params: Promise.resolve({ pageId: "w1", revisionId: "r1" }) });
     expect(restored.status).toBe(200);
     expect(mocks.claimFiles.mock.calls[0][0].where.path).toEqual({ in: ["note-files/mine/123e4567-e89b-12d3-a456-426614174000.png"] });
+  });
+
+  it("does not save a page if cleanup took its image during the claim", async () => {
+    mocks.findFirst.mockResolvedValueOnce({ kind: "whiteboard" });
+    mocks.claimFiles.mockResolvedValueOnce({ count: 0 });
+    const data = { elements: [{ id: "i1", type: "image", fileId: "f1" }], files: { f1: { dataURL: fileUrl("mine") } } };
+    const res = await save(patch({ title: "Board", data, version: 3 }), context);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "Stored image not found." });
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(mocks.canvasUpsert).not.toHaveBeenCalled();
   });
 
   it("renames without touching the content when data is left out", async () => {

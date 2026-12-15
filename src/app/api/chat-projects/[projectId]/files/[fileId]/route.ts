@@ -1,11 +1,9 @@
 import { NextResponse } from "next/server";
 import { getOrCreateUser } from "@/lib/auth";
-import { projectError, readProjectSummary } from "@/lib/chat-project-api";
-import { isSupportedImageMimeType } from "@/lib/image-types";
-import { safeFileName } from "@/lib/note-file-keys";
+import { lockProjectFiles, projectError, readProjectSummary, releaseProjectFiles } from "@/lib/chat-project-api";
+import { NOTE_IMAGE_EXTENSIONS, safeFileName } from "@/lib/note-file-keys";
 import { prisma } from "@/lib/prisma";
 import { getStoredImageReadUrl, readStoredImage } from "@/lib/storage";
-import { discardStoredFiles } from "@/lib/stored-files";
 import { msg } from "@/lib/i18n/translate";
 
 export const runtime = "nodejs";
@@ -22,7 +20,7 @@ export async function GET(_request: Request, context: Context) {
     });
     if (!file?.storagePath) return NextResponse.json({ error: msg("File not found.") }, { status: 404 });
 
-    const isImage = isSupportedImageMimeType(file.mimeType);
+    const isImage = Object.hasOwn(NOTE_IMAGE_EXTENSIONS, file.mimeType.toLowerCase());
     if (isImage) {
       const signed = await getStoredImageReadUrl(file.storagePath);
       if (signed) {
@@ -54,18 +52,19 @@ export async function DELETE(_request: Request, context: Context) {
     const user = await getOrCreateUser();
     const { projectId, fileId } = await context.params;
     const deleted = await prisma.$transaction(async (tx) => {
+      await lockProjectFiles(tx, projectId);
       const file = await tx.chatProjectFile.findFirst({
         where: { id: fileId, projectId, project: { userId: user.id } },
         select: { id: true, storagePath: true },
       });
       if (!file) return null;
       await tx.chatProjectFile.delete({ where: { id: file.id } });
+      await releaseProjectFiles(tx, user.id, [file]);
       await tx.chatProject.updateMany({ where: { id: projectId, userId: user.id }, data: { updatedAt: new Date() } });
       const summary = await readProjectSummary(tx, user.id, projectId);
-      return { storagePath: file.storagePath, summary };
+      return { summary };
     });
     if (!deleted) return NextResponse.json({ error: msg("File not found.") }, { status: 404 });
-    if (deleted.storagePath) await discardStoredFiles([deleted.storagePath]);
     return NextResponse.json({ ok: true, project: deleted.summary });
   } catch (error) { return projectError(error); }
 }

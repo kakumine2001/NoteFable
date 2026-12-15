@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
-  find: vi.fn(), findOne: vi.fn(), aggregate: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(), lock: vi.fn(), findFiles: vi.fn(), discard: vi.fn(),
+  find: vi.fn(), findOne: vi.fn(), aggregate: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(), lock: vi.fn(), findFiles: vi.fn(), release: vi.fn(),
 }));
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "mine" }) }));
-vi.mock("@/lib/stored-files", () => ({ discardStoredFiles: mocks.discard }));
 vi.mock("@/lib/prisma", () => {
   const chatProject = { findMany: mocks.find, findFirst: mocks.findOne, aggregate: mocks.aggregate, create: mocks.create, updateMany: mocks.update, deleteMany: mocks.remove };
   const chatProjectFile = { findMany: mocks.findFiles };
-  return { databaseSchema: "notefable", prisma: { chatProject, chatProjectFile, $transaction: async (work: (tx: unknown) => unknown) => work({ chatProject, $executeRaw: mocks.lock }) } };
+  const tx = { chatProject, chatProjectFile, storedFile: { updateMany: mocks.release }, $executeRaw: mocks.lock };
+  return { databaseSchema: "notefable", prisma: { ...tx, $transaction: async (work: (tx: unknown) => unknown) => work(tx) } };
 });
 import { GET, POST } from "./route";
 import { PATCH, DELETE } from "./[projectId]/route";
@@ -91,17 +91,20 @@ describe("private chat projects", () => {
     expect(mocks.lock).not.toHaveBeenCalled();
   });
 
-  it("deletes the owned project, keeps chats and pages, and discards uploaded project files", async () => {
+  it("deletes the owned project, keeps chats and pages, and releases uploaded project files", async () => {
     mocks.findFiles.mockResolvedValue([{ storagePath: "project-files/mine/a.pdf" }, { storagePath: null }]);
     expect((await DELETE(request({}), context)).status).toBe(200);
     expect(mocks.remove).toHaveBeenCalledWith({ where: { id: "p", userId: "mine" } });
-    expect(mocks.discard).toHaveBeenCalledWith(["project-files/mine/a.pdf"]);
+    expect(mocks.release).toHaveBeenCalledWith({
+      where: { userId: "mine", kind: "PROJECT_FILE", path: { in: ["project-files/mine/a.pdf"] }, deletingAt: null },
+      data: { releasedAt: expect.any(Date) },
+    });
   });
 
-  it("returns 404 for another user's project without discarding files", async () => {
+  it("returns 404 for another user's project without releasing files", async () => {
     mocks.findFiles.mockResolvedValue([]);
     mocks.remove.mockResolvedValue({ count: 0 });
     expect((await DELETE(request({}), context)).status).toBe(404);
-    expect(mocks.discard).not.toHaveBeenCalled();
+    expect(mocks.release).not.toHaveBeenCalled();
   });
 });

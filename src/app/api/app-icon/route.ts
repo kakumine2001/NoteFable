@@ -85,17 +85,14 @@ export async function PUT(request: Request) {
     // 容量に数えるが、上限では断らない（数十 KB の 1 枚を置き換えるだけで、古い画像はすぐ消す）。
     if (input.kind === "image") await storeFile(user, { path: storagePath!, kind: "APP_ICON", buffer: input.bytes, mimeType: input.mimeType }, { enforce: false, held: true });
     const updatedAt = new Date();
-    try {
-      // 読んだときの画像のままの場合だけ置き換える（同時に別の端末が置き換えていたら、そちらの画像を消さないように、こちらを取り消す）。
-      const result = await prisma.user.updateMany({
-        where: { id: user.id, appIconImage: user.appIconImage },
-        data: { appIcon: input.kind === "image" ? APP_ICON_IMAGE : input.value, appIconImage: storagePath, appIconUpdatedAt: updatedAt },
-      });
-      if (!result.count) throw new NoteValidationError(msg("Your icon changed somewhere else. Try again."), 409);
-    } catch (error) {
-      // 行を更新できなかったら、書いたばかりの画像は誰からも参照されないので消す。
+    // 読んだときの画像のままの場合だけ置き換える。応答消失時は更新済みの可能性があるので巡回に任せる。
+    const result = await prisma.user.updateMany({
+      where: { id: user.id, appIconImage: user.appIconImage },
+      data: { appIcon: input.kind === "image" ? APP_ICON_IMAGE : input.value, appIconImage: storagePath, appIconUpdatedAt: updatedAt },
+    });
+    if (result.count === 0) {
       if (storagePath) await discardStoredFiles([storagePath]);
-      throw error;
+      throw new NoteValidationError(msg("Your icon changed somewhere else. Try again."), 409);
     }
     // 置き換える前の画像を消す（消せなくても保存は成功のまま。残っても本人のフォルダにあり、アカウント削除で消える）。
     if (user.appIconImage) await discardStoredFiles([user.appIconImage]);

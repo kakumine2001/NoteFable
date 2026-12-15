@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getOrCreateUser } from "@/lib/auth";
-import { projectError, readProjectSummary } from "@/lib/chat-project-api";
+import { lockProjectFiles, projectError, readProjectSummary } from "@/lib/chat-project-api";
 import { newProjectFilePath, prepareProjectFile } from "@/lib/chat-project-files";
 import { MAX_PROJECT_FILES, MAX_PROJECT_FILE_BYTES } from "@/lib/chat-project-meta";
 import { NoteValidationError } from "@/lib/note-document";
@@ -15,7 +15,7 @@ type Context = { params: Promise<{ projectId: string }> };
 const MAX_UPLOAD_BODY_BYTES = MAX_PROJECT_FILE_BYTES + 64 * 1024;
 
 export async function POST(request: Request, context: Context) {
-  let savedPath: string | null = null;
+  let uncommittedPath: string | null = null;
   try {
     const tooLarge = () => NextResponse.json({ error: msg("Files must be 4 MB or smaller.") }, { status: 413 });
     if (Number(request.headers.get("content-length") ?? 0) > MAX_UPLOAD_BODY_BYTES) return tooLarge();
@@ -28,7 +28,7 @@ export async function POST(request: Request, context: Context) {
     } catch {
       return NextResponse.json({ error: msg("Invalid upload.") }, { status: 400 });
     }
-    const file = entries.find(([key]) => key === "file")?.[1] ?? null;
+    const file = entries.length === 1 && entries[0][0] === "file" ? entries[0][1] : null;
     if (!(file instanceof File)) return NextResponse.json({ error: msg("Choose one file to upload.") }, { status: 400 });
     if (file.size > MAX_PROJECT_FILE_BYTES) return tooLarge();
 
@@ -48,10 +48,10 @@ export async function POST(request: Request, context: Context) {
 
     const storagePath = newProjectFilePath(user.id, prepared.extension);
     await storeFile(user, { path: storagePath, kind: "PROJECT_FILE", buffer, mimeType: prepared.mimeType }, { held: true });
-    savedPath = storagePath;
+    uncommittedPath = storagePath;
 
     const result = await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`notefable-project-files:${projectId}`}))`;
+      await lockProjectFiles(tx, projectId);
       const project = await tx.chatProject.findFirst({ where: { id: projectId, userId: user.id }, select: { id: true } });
       if (!project) throw new NoteValidationError(msg("Project not found."), 404);
       const count = await tx.chatProjectFile.count({ where: { projectId } });
@@ -72,10 +72,11 @@ export async function POST(request: Request, context: Context) {
       });
       await tx.chatProject.updateMany({ where: { id: projectId, userId: user.id }, data: { updatedAt: new Date() } });
       const summary = await readProjectSummary(tx, user.id, projectId);
+      // コールバックを抜けた後の例外は COMMIT の応答消失かもしれない。以後の片付けは参照を調べる巡回に任せる。
+      uncommittedPath = null;
       return { created, summary };
     });
 
-    savedPath = null;
     scheduleStorageMaintenance();
     return NextResponse.json({
       file: {
@@ -90,7 +91,7 @@ export async function POST(request: Request, context: Context) {
       project: result.summary,
     }, { status: 201 });
   } catch (error) {
-    if (savedPath) await discardStoredFiles([savedPath]).catch(() => {});
+    if (uncommittedPath) await discardStoredFiles([uncommittedPath]).catch(() => {});
     return projectError(error);
   }
 }

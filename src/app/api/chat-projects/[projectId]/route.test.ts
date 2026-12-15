@@ -1,15 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  findProject: vi.fn(), updateProject: vi.fn(), deleteProject: vi.fn(), findFiles: vi.fn(), discardFiles: vi.fn(),
+  findProject: vi.fn(), updateProject: vi.fn(), deleteProject: vi.fn(), findFiles: vi.fn(), releaseFiles: vi.fn(),
   findNotes: vi.fn(), deleteLinks: vi.fn(), createLinks: vi.fn(), lock: vi.fn(),
 }));
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "mine" }) }));
-vi.mock("@/lib/stored-files", () => ({ discardStoredFiles: mocks.discardFiles }));
 vi.mock("@/lib/prisma", () => {
   const tx = {
     chatProject: { findFirst: mocks.findProject, updateMany: mocks.updateProject, deleteMany: mocks.deleteProject },
     chatProjectFile: { findMany: mocks.findFiles },
+    storedFile: { updateMany: mocks.releaseFiles },
     notePage: { findMany: mocks.findNotes },
     chatProjectNote: { deleteMany: mocks.deleteLinks, createMany: mocks.createLinks },
     $executeRaw: mocks.lock,
@@ -201,17 +201,22 @@ describe("saving a project's instructions and reference notes", () => {
 });
 
 describe("deleting a unified project via /api/chat-projects/:id", () => {
-  it("performs the full unified delete and discards uploaded files only when the project exists for the owner", async () => {
+  it("starts the grace period for project files only after an owned project is deleted", async () => {
     mocks.findFiles.mockResolvedValue([{ storagePath: "project-files/mine/doc.pdf" }, { storagePath: null }]);
     mocks.deleteProject.mockResolvedValue({ count: 0 });
     expect((await DELETE(new Request("http://localhost/api/chat-projects/p", { method: "DELETE" }), context)).status).toBe(404);
-    expect(mocks.discardFiles).not.toHaveBeenCalled();
+    expect(mocks.releaseFiles).not.toHaveBeenCalled();
 
     mocks.deleteProject.mockResolvedValue({ count: 1 });
     const response = await DELETE(new Request("http://localhost/api/chat-projects/p", { method: "DELETE" }), context);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true });
     expect(mocks.deleteProject).toHaveBeenCalledWith({ where: { id: "p", userId: "mine" } });
-    expect(mocks.discardFiles).toHaveBeenCalledWith(["project-files/mine/doc.pdf"]);
+    expect(mocks.lock.mock.calls.at(-1)?.[1]).toBe("notefable-project-files:p");
+    expect(mocks.findFiles).toHaveBeenCalledWith({ where: { projectId: "p", project: { userId: "mine" } }, select: { storagePath: true } });
+    expect(mocks.releaseFiles).toHaveBeenCalledExactlyOnceWith({
+      where: { userId: "mine", kind: "PROJECT_FILE", path: { in: ["project-files/mine/doc.pdf"] }, deletingAt: null },
+      data: { releasedAt: expect.any(Date) },
+    });
   });
 });

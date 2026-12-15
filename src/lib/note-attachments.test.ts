@@ -87,6 +87,14 @@ describe("chat attachments in the note tools", () => {
     expect(mocks.discard).not.toHaveBeenCalled();
   });
 
+  it("fits an emoji filename into a saved image URL without losing its extension", async () => {
+    mocks.findFirst.mockResolvedValueOnce({ filename: "a".repeat(119) + "😀.png", size: 1000, imageStoragePath: "images/a.png" });
+    await runPageTool("propose_note_create", { title: "Diagram", markdown: "![Cell](attachment:att1)", icon: null }, ctx);
+    const [image] = proposedBlocks();
+    expect(image.props.name).toBe("a".repeat(116) + ".png");
+    expect(parseNoteFileUrl(image.props.url)).toMatchObject({ ownerId: "mine", extension: "png" });
+  });
+
   it("can replace an uploaded image in an existing note with an attached one", async () => {
     const old = { id: "img", type: "image", props: { url: noteFileUrl("note-files/mine/00000000-0000-0000-0000-000000000000.png", "old.png"), name: "old.png" }, children: [] };
     mocks.pageFindFirst.mockResolvedValue({ id: "p1", title: "T", version: 2, blocks: [{ id: "a", type: "paragraph", props: {}, content: [{ type: "text", text: "hi", styles: {} }], children: [] }, old] });
