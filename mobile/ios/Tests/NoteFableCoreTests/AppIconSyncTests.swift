@@ -326,6 +326,10 @@ final class AppIconSyncTests: XCTestCase {
         XCTAssertEqual(backend.saved, ["character:sora", "character:loop", "character:velo"])
         // A 401 for the icon alone must not turn the still-visible profile into a guest.
         XCTAssertNil(sync.choose("data:image/png;base64,PRIVATE"))
+        sync.pause()
+        XCTAssertFalse(sync.resume())
+        XCTAssertNil(sync.choose("data:image/png;base64,AFTER_FAILED_DELETE"))
+        XCTAssertTrue(sync.onForeground())
         sync.setAccount(signedIn: false)
         XCTAssertNotNil(sync.choose("character:loop"))
     }

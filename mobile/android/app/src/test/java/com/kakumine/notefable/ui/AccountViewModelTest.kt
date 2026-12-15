@@ -337,6 +337,26 @@ class AccountViewModelTest {
     }
 
     @Test
+    fun `after all post-login retries fail foreground can verify the account again`() = runTest(dispatcher) {
+        val backend = FakeAccount()
+        val icons = AppIconSync(AppIconStore({ null }, { true }), object : AppIconBackend {
+            override suspend fun accountAppIcon(): AppIconResponse = throw IOException("offline")
+            override suspend fun saveAccountAppIcon(icon: String?, expectedUserId: String?): AppIconResponse = throw IOException("offline")
+        })
+        val vm = AccountViewModel(backend, FakeProfile(backend), appIconSync = icons)
+        advanceUntilIdle()
+        backend.failAccountTimes = 4
+        vm.signIn(fetchIdToken = { _, _ -> "ok" }, onSignedIn = {})
+        advanceUntilIdle()
+        assertTrue(icons.onForeground())
+        assertNull(icons.choose("character:piko"))
+        vm.refresh()
+        advanceUntilIdle()
+        assertEquals("Ann", vm.state.value.user?.name)
+        assertEquals(false, icons.choose("character:piko"))
+    }
+
+    @Test
     fun `account refresh hides expired icons and switches owners even if the profiles look identical`() = runTest(dispatcher) {
         val account = NoteFableJson.decodeFromString<AccountResponse>("""{"user":{"name":"Ann"},"userId":"acct-a"}""")
         val backend = FakeAccount().apply { user = account.user; userId = account.userId }
@@ -353,8 +373,10 @@ class AccountViewModelTest {
         assertEquals("acct-a", memory.owner)
 
         backend.user = null
-        vm.refresh()
+        var expired = 0
+        vm.refresh { expired++ }
         advanceUntilIdle()
+        assertEquals(1, expired)
         assertNull(store.icon.value)
         assertTrue(memory.pending)
         backend.user = account.user

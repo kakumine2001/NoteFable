@@ -258,6 +258,40 @@ final class AppEnvironmentTests: XCTestCase {
         XCTAssertEqual(log.count(image), 2, "the other identity's images are not reused")
     }
 
+    func testForegroundExpiryClearsServerConfirmedHistoryButKeepsTheDraft() async throws {
+        let calls = PathLog()
+        transport.respond { request in
+            switch request.path {
+            case "/api/account":
+                calls.add("account")
+                return FakeTransport.Reply(calls.count("account") == 1
+                    ? #"{"user":{"name":"Ann"},"userId":"acct-a"}"# : #"{"user":null}"#)
+            case "/api/sessions/s1/messages":
+                return FakeTransport.Reply(#"{"messages":[{"id":"m1","role":"USER","content":"Private text"}]}"#)
+            default: return FakeTransport.Reply("{}", status: 503)
+            }
+        }
+        let app = try makeEnvironment()
+        app.cookieJar.saveFromResponse(try XCTUnwrap(URL(string: testBaseUrl)), [
+            StoredCookie(name: "__Secure-authjs.session-token.0", value: "test", domain: "notefable.test")
+        ])
+        await app.account.idle()
+        app.chat.openSession("s1")
+        await eventually { app.chat.state.messages.first?.content == "Private text" }
+        app.chat.updateDraft("Still typing")
+        app.cookieJar.clear()
+        app.refreshSessionOnForeground()
+        await app.account.idle()
+        XCTAssertTrue(app.account.state.guest)
+        XCTAssertEqual(app.identityGeneration, 1)
+        XCTAssertTrue(app.chat.state.messages.isEmpty)
+        XCTAssertNil(app.chat.state.activeSessionId)
+        XCTAssertEqual(app.chat.draft, "Still typing")
+        app.refreshSessionOnForeground()
+        await app.account.idle()
+        XCTAssertEqual(calls.count("account"), 2)
+    }
+
     func testIconAccountRefreshHidesExpiredPhotosAndSwitchesOwnersEvenWithIdenticalProfiles() async throws {
         let requests = PathLog()
         transport.respond { request in

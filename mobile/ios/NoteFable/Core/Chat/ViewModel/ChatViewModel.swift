@@ -76,6 +76,7 @@ final class ChatViewModel {
     @ObservationIgnored private var epoch = 0
 
     @ObservationIgnored private var loadJob: ChatJob?
+    @ObservationIgnored private var latestLoadApplied = false
     @ObservationIgnored private var sessionsJob: ChatJob?
     @ObservationIgnored private var versionJob: ChatJob?
     @ObservationIgnored private var versionSessionId: String?
@@ -733,6 +734,7 @@ final class ChatViewModel {
         loadJob?.cancel()
         let job = ChatJob()
         loadJob = job
+        latestLoadApplied = false
         job.start { [self] in
             if !quiet {
                 update {
@@ -780,6 +782,7 @@ final class ChatViewModel {
             switch result {
             case .success(let list):
                 if current {
+                    latestLoadApplied = true
                     applyLoaded(sessionId, list, cacheToken: cacheToken)
                 } else if let cacheToken, streams[sessionId] == nil {
                     dataCache?.store(.messages, sessionId, resolvedMessages(sessionId, list), token: cacheToken)
@@ -1765,8 +1768,12 @@ final class ChatViewModel {
                 guard streams[sessionId] == nil else { return }
                 // 只取消切换成功前的旧读取。之后重新打开触发的更新读取（包括 404）优先。
                 if state.activeSessionId == sessionId {
-                    guard loadJob === earlierLoad else { return }
-                    earlierLoad?.cancel()
+                    if loadJob === earlierLoad {
+                        earlierLoad?.cancel()
+                    } else if latestLoadApplied {
+                        return
+                    }
+                    // 新的静默重读未结束或失败时先显示已确认的版本，保留其后的更新或删除结果。
                     update {
                         $0.messagesLoading = false
                         $0.messagesFailed = false

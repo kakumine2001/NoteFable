@@ -237,17 +237,19 @@ final class AccountViewModel {
         setConfirmed(response.user)
     }
 
-    func refresh() {
+    func refresh(onIdentityChange: @escaping @MainActor () -> Void = {}) {
         guard !state.signingOut else { return }
         let generation = accountGeneration
         let cacheToken = dataCache?.token()
         work.launch { [weak self] in
             guard let self, let response = try? await self.backend.account() else { return }
             guard generation == self.accountGeneration, !self.state.signingOut else { return }
+            let changed = self.confirmed != nil && self.confirmedKey != Self.cacheAccountKey(response)
             self.applyAccount(response)
+            if changed { onIdentityChange() }
             // 登录过期、账号在别处删了（user 变成 nil）或换了账号：上一个账号的缓存不再给出。
             if let dataCache = self.dataCache, let cacheToken {
-                await dataCache.verifyAccount(PersistentCache.accountTag(Self.cacheAccountKey(response)), token: cacheToken)
+                await dataCache.verifyAccount(PersistentCache.accountTag(Self.cacheAccountKey(response)), token: changed ? dataCache.token() : cacheToken)
             }
         }
     }
@@ -438,6 +440,9 @@ final class AccountViewModel {
                 guard !Task.isCancelled, generation == self.accountGeneration, !self.state.signingOut else { return }
                 self.applyAccount(response)
                 return
+            }
+            if let self, generation == self.accountGeneration, !self.state.signingOut {
+                self.appIconSync?.verificationNeededAfterLogin()
             }
         }
     }

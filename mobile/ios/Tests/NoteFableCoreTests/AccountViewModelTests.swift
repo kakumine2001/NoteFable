@@ -527,6 +527,30 @@ final class AccountViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testExhaustedPostLoginRetriesAllowVerificationWhenConnectivityReturns() async {
+        let backend = FakeAccount()
+        let store = AppIconStore(read: { nil }, write: { _ in true })
+        let icons = AppIconSync(store: store, backend: OfflineIconBackend())
+        let vm = AccountViewModel(backend: backend, profile: FakeProfile(backend), sleep: { _ in }, appIconSync: icons)
+        await vm.idle()
+        backend.failAccountTimes = 4
+        let error = await vm.verifyEmailCode("a@example.test", "123456", beforeIdentityChange: {}, onSignedIn: {})
+        XCTAssertNil(error)
+        await vm.idle()
+        XCTAssertTrue(icons.onForeground())
+        XCTAssertNil(icons.choose("character:piko"))
+        vm.refresh()
+        await vm.idle()
+        XCTAssertEqual(vm.state.user?.email, "a@example.test")
+        XCTAssertNotNil(icons.choose("character:piko"))
+    }
+
+    private struct OfflineIconBackend: AppIconBackend {
+        func accountAppIcon() async throws -> AppIconResponse { throw TestIOError() }
+        func saveAccountAppIcon(_ icon: String?, expectedUserId: String?) async throws -> AppIconResponse { throw TestIOError() }
+    }
+
+    @MainActor
     func testDifferentAccountsWithTheSameEmailCannotInheritEditsOnRefresh() async {
         let backend = FakeAccount()
         backend.user = AccountUser(name: "First", email: "same@example.test")

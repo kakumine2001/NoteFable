@@ -332,6 +332,10 @@ class AppIconSyncTest {
         assertEquals(true, sync.choose("character:velo"))
         assertEquals(listOf<String?>("character:sora", "character:loop", "character:velo"), backend.saved)
         assertNull(sync.choose("data:image/png;base64,PRIVATE"))
+        sync.pause()
+        assertFalse(sync.resume())
+        assertNull(sync.choose("data:image/png;base64,AFTER_FAILED_DELETE"))
+        assertTrue(sync.onForeground())
         sync.setAccount(false)
         assertEquals(true, sync.choose("character:loop"))
     }

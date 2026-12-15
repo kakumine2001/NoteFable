@@ -335,21 +335,6 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     var appStarted by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
     }
-    DisposableEffect(lifecycleOwner, noteEmbedHost) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_START) {
-                if (app.appIconSync.onForeground()) accountViewModel.refresh()
-                noteEmbedHost.onForeground()
-                appStarted = true
-            }
-            if (event == Lifecycle.Event.ON_STOP) {
-                appStarted = false
-                noteEmbedHost.onBackground()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
     // 让"进工作区""点开页面"不用等：还没读过列表就先读；同时在后台建好网页编辑器（/note-embed?warm=1），
     // 工作区首页显示着时把最近改过的几篇交给它先读。启动、回到前台、换身份（identityTick）、停着太久换掉（rewarmTick）、
     // 列表读到、最近的页面变了的时候各看一次。
@@ -442,6 +427,22 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         aiGenerateUsageLimit = null
         aiGenerateStorageLimit = null
         pptxImportStorageLimit = null
+    }
+    val onSessionChanged by rememberUpdatedState(onIdentityChanged)
+    DisposableEffect(lifecycleOwner, noteEmbedHost, accountViewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) {
+                if (app.appIconSync.onForeground()) accountViewModel.refresh { onSessionChanged() }
+                noteEmbedHost.onForeground()
+                appStarted = true
+            }
+            if (event == Lifecycle.Event.ON_STOP) {
+                appStarted = false
+                noteEmbedHost.onBackground()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     // AI 生成幻灯片的向导：聊天的“＋”、笔记“…”菜单从这里打开。
     val openSlidesWizard: (SlidesWizardSource) -> Unit = { source ->

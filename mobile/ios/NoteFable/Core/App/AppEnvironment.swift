@@ -355,6 +355,12 @@ final class AppEnvironment {
 
     // MARK: - 换身份（NoteFableRoot.kt 的 onIdentityChanged）
 
+    func refreshSessionOnForeground() {
+        if appIconSync.onForeground() {
+            account.refresh { [weak self] in self?.onIdentityChanged() }
+        }
+    }
+
     /// 登录、退出、删除账号之前调用：趁网页编辑器还带着旧身份的 Cookie，把打开的笔记存掉。
     func beforeIdentityChange() async {
         await notes.flushBeforeIdentityChange()

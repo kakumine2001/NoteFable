@@ -112,6 +112,7 @@ final class AppIconSync {
 
     @discardableResult
     func resume() -> Bool {
+        guard epoch != nil else { expireSession(); return false }
         phase = .active
         guard current(generation) else { return false }
         if let account { verifyOwner(account) }
@@ -132,7 +133,12 @@ final class AppIconSync {
         pause()
         epoch = nextEpoch
         account = nextKey
+        if !signedIn { phase = .active; return false }
         return resume()
+    }
+
+    func verificationNeededAfterLogin() {
+        if phase == .paused { expireSession() }
     }
 
     // An expired cookie is not evidence that the visible settings belong to

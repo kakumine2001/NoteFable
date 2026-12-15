@@ -382,11 +382,36 @@ final class ChatTurnActionsTests: XCTestCase {
         await clock.runCurrent()
         version.complete([chatDto("u1", "USER", "previous snapshot")])
         await clock.runCurrent()
+        XCTAssertEqual(contents(vm), ["previous snapshot"])
         fresh.fail(ApiException(status: 404, message: "Gone"))
         await clock.advanceUntilIdle()
         XCTAssertNil(vm.state.activeSessionId)
         XCTAssertFalse(vm.state.versionSwitching)
         XCTAssertEqual(contents(vm), [])
+    }
+
+    @MainActor
+    func testSelectedVersionSurvivesAQuietReloadFailureButNotANewerSuccess() async {
+        for online in [true, false] {
+            let clock = ChatTestClock()
+            let backend = newBackend()
+            let vm = await openChat(backend, clock)
+            let version = ChatDeferred<[MessageDto]>()
+            backend.messagesHandler = { _ in try await version.value() }
+            vm.showVersion("a0")
+            await clock.runCurrent()
+            vm.newChat()
+            backend.messagesHandler = { _ in
+                if !online { throw ChatTestError("offline") }
+                return [chatDto("u1", "USER", "latest")]
+            }
+            vm.openSession("s1")
+            await clock.runCurrent()
+            version.complete([chatDto("u1", "USER", "selected")])
+            await clock.advanceUntilIdle()
+            XCTAssertEqual(contents(vm), [online ? "latest" : "selected"])
+            XCTAssertFalse(vm.state.versionSwitching)
+        }
     }
 
     @MainActor

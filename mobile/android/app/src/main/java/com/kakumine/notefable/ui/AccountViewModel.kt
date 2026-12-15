@@ -186,17 +186,22 @@ class AccountViewModel(
         setConfirmed(response.user, key)
     }
 
-    fun refresh() {
+    fun refresh(onIdentityChange: () -> Unit = {}) {
         refreshJob?.cancel()
         val gen = identityGen
         refreshJob = viewModelScope.launch {
             val cacheToken = dataCache?.token()
             runCatching { backend.account() }.onSuccess { response ->
                 if (gen != identityGen) return@launch
+                val changed = confirmed != null && settingsIdentityKey != (accountKey(response) ?: "guest")
                 applyAccount(response)
+                if (changed) onIdentityChange()
                 // 登录过期、账号在别处删了（user 变成 null）或换了账号：上一个账号的缓存不再给出。
                 if (cacheToken != null) {
-                    dataCache.verifyAccount(com.kakumine.notefable.data.PersistentCache.accountTag(accountKey(response)), cacheToken)
+                    dataCache.verifyAccount(
+                        com.kakumine.notefable.data.PersistentCache.accountTag(accountKey(response)),
+                        if (changed) dataCache.token() else cacheToken,
+                    )
                 }
             }
         }
@@ -305,6 +310,7 @@ class AccountViewModel(
                 }
                 return@launch
             }
+            if (gen == identityGen && !_state.value.signingOut) appIconSync?.verificationNeededAfterLogin()
         }
     }
 

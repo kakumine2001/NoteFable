@@ -109,6 +109,10 @@ class AppIconSync(
     }
 
     fun resume(): Boolean {
+        if (epoch == null) {
+            expireSession()
+            return false
+        }
         phase = Phase.Active
         if (!current(generation)) return false
         account?.let(::verifyOwner)
@@ -132,7 +136,15 @@ class AppIconSync(
         pause()
         epoch = nextEpoch
         account = nextKey
+        if (!signedIn) {
+            phase = Phase.Active
+            return false
+        }
         return resume()
+    }
+
+    fun verificationNeededAfterLogin() {
+        if (phase == Phase.Paused) expireSession()
     }
 
     // 会话过期不代表设置页已切换到访客，等账号刷新确认后才能接受无归属的新选择。
