@@ -1688,9 +1688,9 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 .page-find-input::placeholder { color: var(--notion-faint); }
 .page-find-count { padding: 0 0.375rem; color: var(--notion-muted); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
 .page-find-bar .notion-icon-button:disabled { opacity: 0.4; }
-/* ページ内検索の一致（ノート。CSS Custom Highlight API）。いまの一致は濃くする。 */
-::highlight(page-find) { background-color: rgba(255, 207, 0, 0.4); color: inherit; }
-::highlight(page-find-current) { background-color: rgba(255, 138, 0, 0.75); color: inherit; }
+/* ページ内検索の一致（ノート。ProseMirror の装飾）。いまの一致は濃くする。 */
+.notes-block-editor .note-find-match { background-color: rgba(255, 207, 0, 0.4); }
+.notes-block-editor .note-find-current { background-color: rgba(255, 138, 0, 0.75); }
 /* スライドのいまの一致（要素を枠で囲む。スライドは 1920 幅を縮めて描くので太めにする）。 */
 .page-find-current-element { outline: 10px solid rgba(255, 138, 0, 0.9); outline-offset: 6px; }
 

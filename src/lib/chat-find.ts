@@ -1,5 +1,5 @@
 // 聊天の中の検索（Find in chat。クライアント専用）。開いている聊天の一覧（.chat-message-list）の文字を探す。
-// 探し方・数え方・目立たせ方はページ内検索（page-find.ts）と同じで、探すまとまりと色の名前だけ替える。
+// 文字の照合とスクロールはノートと同じ（page-find.ts）。聊天の強調には CSS Custom Highlight を使う。
 // iOS は Core/Chat/ChatFind.swift、Android は ui/ChatFind.kt が同じ範囲（発言の本文と回答の本文）を探す。
 
 import { createDomPageFind, type DomFindOptions, type PageFindProvider } from "@/lib/page-find";

@@ -5,7 +5,9 @@ import { databaseSchema, prisma } from "@/lib/prisma";
 import { scheduleNoteEmbeddingBackfill, semanticSearchNotes, UI_SEMANTIC_THRESHOLD } from "@/lib/note-embeddings";
 import { blockText, leadingText, walkBlocks, type NoteTextOptions } from "@/lib/note-text";
 import { loadEmbeddedWhiteboardMeta } from "@/lib/note-whiteboards";
-import { buildSearchSnippet, countMatchedTerms, foldSearchText, likePattern, termMatcher } from "@/lib/search-fold";
+import { maskAnswerMath } from "@/lib/math-markdown";
+import { plainAnswerBlocks } from "@/lib/plain-answer";
+import { buildSearchSnippet, countMatchedTerms, findTermRanges, foldSearchText, likePattern, termMatcher } from "@/lib/search-fold";
 import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
 import { MAX_SEARCH_TERMS, mergeSemanticNotes, parseSearchTerms, SEARCH_RESULT_LIMIT, type ChatSearchResult, type NoteSearchResult } from "@/types/search";
 
@@ -213,6 +215,27 @@ type ChatRow = {
   messageId: string | null; role: string | null; attachmentName: string | null; excerpt: string | null;
 };
 
+// 回答だけを、空白を畳んで切り出す前に整形する。リンク先・書式記号自体への一致や、
+// 記号を外すと語の境界が変わる場合は、別の一致に飛ばないよう原文を使う。
+function chatSnippet({ excerpt, role, attachmentName }: ChatRow, terms: string[]) {
+  if (!excerpt || role !== "ASSISTANT" || attachmentName != null) return buildSearchSnippet(excerpt, terms);
+  const readable = (source: string) => plainAnswerBlocks(source, maskAnswerMath).map((block) => block.text).join(" ");
+  const plain = readable(excerpt);
+  if (plain !== excerpt) {
+    const original = findTermRanges(excerpt, terms);
+    const displayed = findTermRanges(plain, terms);
+    // リンク先の一致が消えるのと同時に、強調を外した語が新しく一致する場合は数も文字も同じ。
+    // 最初の一致の末尾に仮の印を置き、整形後にも同じ一致が抜粋の基準になることを確認する。
+    const flag = (text: string, end: number) => text.slice(0, end) + "\ue000" + text.slice(end);
+    if (!original.length || original.length !== displayed.length ||
+        original.some(({ start, end }, i) => excerpt.slice(start, end) !== plain.slice(displayed[i].start, displayed[i].end)) ||
+        readable(flag(excerpt, original[0].end)) !== flag(plain, displayed[0].end)) {
+      return buildSearchSnippet(excerpt, terms);
+    }
+  }
+  return buildSearchSnippet(plain, terms);
+}
+
 export type ChatSearchOptions = {
   // 指定すると、そのプロジェクトの会話だけを探す。利用者本人のプロジェクトでなければ、結果は空になる。
   projectId?: string | null;
@@ -297,7 +320,7 @@ export async function searchChats(userId: string, terms: string[], options: Chat
     title: row.title,
     icon: row.icon,
     // excerpt は語の 100 文字前から始まる。buildSearchSnippet が語の前後を切り出し、先頭・末尾の省略記号を全文のときと同じ条件で付ける。
-    snippet: row.excerpt ? buildSearchSnippet(row.excerpt, needles) : "",
+    snippet: chatSnippet(row, needles),
     messageId: row.messageId,
     role: row.role === "USER" || row.role === "ASSISTANT" ? row.role : null,
     attachmentName: row.attachmentName ?? null,
