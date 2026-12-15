@@ -100,7 +100,10 @@ function plainParagraph(lines: string[], labels: ReadonlySet<string>) {
   return plainInline(kept.join("\n"), labels).trim();
 }
 
-export function plainAnswerBlocks(markdown: string): PlainAnswerBlock[] {
+export function plainAnswerBlocks(
+  markdown: string,
+  maskMath?: (text: string, keep: (latex: string) => string) => string,
+): PlainAnswerBlock[] {
   const blocks: PlainAnswerBlock[] = [];
   const lines = markdown.replace(/\r\n?/g, "\n").replaceAll("\0", "\ufffd").split("\n");
   // 定義のある [名前] はリンクとして描かれる（文字だけ残す）。定義の無い [ ] はそのままの文字。
@@ -110,10 +113,11 @@ export function plainAnswerBlocks(markdown: string): PlainAnswerBlock[] {
   const flushText = () => {
     if (!text.length) return;
     // HTML を消す前にコードスパンを退避する。本文の NUL は上で置き換え済み。
-    const source = text.join("\n").replace(CODE_SPAN, (_, _ticks, code: string) => {
+    const keep = (value: string) => `\0${spans.push(value) - 1}\0`;
+    const raw = text.join("\n");
+    const source = (maskMath ? maskMath(raw, keep) : raw).replace(CODE_SPAN, (_, _ticks, code: string) => {
       const inner = code.replace(/\n/g, " ");
-      const id = spans.push(/^ .* $/.test(inner) && inner.trim() ? inner.slice(1, -1) : inner);
-      return `\0${id - 1}\0`;
+      return keep(/^ .* $/.test(inner) && inner.trim() ? inner.slice(1, -1) : inner);
     }).replace(HTML_COMMENT, "").replace(HTML_RAW_BLOCK, "");
     text = [];
     for (const paragraph of source.split(/\n[ \t]*\n/)) {

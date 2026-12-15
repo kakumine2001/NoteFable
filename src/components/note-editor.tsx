@@ -11,7 +11,8 @@ import "@blocknote/ariakit/style.css";
 import { AppIcon } from "@/components/app-icon";
 import { WorkspaceImageDialog } from "@/components/workspace-image-dialog";
 import type { PageImage } from "@/lib/page-images";
-import { createDomPageFind, registerPageFind } from "@/lib/page-find";
+import { createNotePageFind, notePageFindExtension } from "@/components/note-page-find";
+import { registerPageFind } from "@/lib/page-find";
 import { MAX_NOTE_FILE_BYTES } from "@/lib/note-file-keys";
 import { finishDetachedNoteImage, watchNoteImage, type UploadedNoteImage } from "@/lib/note-image-uploads";
 import { trackPageUpload } from "@/lib/page-upload-tracker";
@@ -810,7 +811,7 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
   const uploadEditorRef = useRef<Editor | null>(null);
   const editor = useCreateBlockNote({
     schema,
-    extensions: [syntaxHighlighter, externalFilesGuard, blockSelectionExtension(), nodeSelectionInputGuard(), mediaSelectionDecorationExtension()],
+    extensions: [syntaxHighlighter, externalFilesGuard, blockSelectionExtension(), nodeSelectionInputGuard(), mediaSelectionDecorationExtension(), notePageFindExtension()],
     tabBehavior: "prefer-indent",
     // 表: 見出しの行・列、セルの結合と分割、セルごとの文字色・背景色（いずれも BlockNote の既定では無効）。
     tables: { headers: true, splitCells: true, cellBackgroundColor: true, cellTextColor: true },
@@ -965,7 +966,17 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
   }
   const editorWrapRef = useRef<HTMLDivElement>(null);
   // ページ内検索（page-find.ts）：このエディターの中の文字を探す。
-  useEffect(() => currentPageId ? registerPageFind(currentPageId, createDomPageFind(() => editorWrapRef.current)) : undefined, [currentPageId]);
+  useEffect(() => {
+    if (!currentPageId) return;
+    let unregister: (() => void) | undefined;
+    const register = () => {
+      unregister?.();
+      unregister = registerPageFind(currentPageId, createNotePageFind(editor.prosemirrorView));
+    };
+    if (editorWrapRef.current?.querySelector(".bn-editor")) register();
+    const off = editor.onMount(register);
+    return () => { off(); unregister?.(); };
+  }, [currentPageId, editor]);
   const clearMediaSelectionRef = useRef<(() => void) | null>(null);
   const blockSelection = useNoteBlockSelection({
     editor: editor as NoteBlockEditorLike,

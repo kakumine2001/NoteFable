@@ -448,6 +448,51 @@ describe("searchChats", () => {
     expect(result.snippet).toContain("でーたべーす");
   });
 
+  it("shows the readable answer, with math, inline and fenced code intact", async () => {
+    const excerpt = [
+      "## 一次函数复习",
+      "直线 $y = 2x + 3$ 的**斜率**是 2。每当 $x$ 增加 1，$y$ 就增加 2。",
+      "- [练习](https://example.com/a(b))，$5 和 $10。 `**原文** $x$`",
+      "```js", "## keep **this** $x$", "```",
+    ].join("\n");
+    const row = { id: "s1", messageId: "m1", updatedAt, role: "ASSISTANT", attachmentName: null, excerpt };
+    mocks.queryRaw.mockResolvedValue([row, { ...row, role: "USER" }, { ...row, attachmentName: "file.md" }]);
+    const [answer, prompt, file] = await searchChats("mine", ["斜率"]);
+    expect(answer.snippet).toBe("一次函数复习 直线 y = 2x + 3 的斜率是 2。每当 x 增加 1，y 就增加 2。 • 练习，$5 和 $10。 **原文** $x$ ## keep **this** $x$");
+    expect(answer.messageId).toBe("m1");
+    expect(prompt.snippet).toBe(excerpt.replace(/\n/g, " "));
+    expect(file.snippet).toBe(prompt.snippet);
+  });
+
+  it.each(["##", "**", "$", "example.com", "**価格**", "ai"])("keeps the original match when cleaning would hide %s", async (term) => {
+    const excerpt = "## [先](https://example.com/ai) の**価格** $x$ 詳細 ai";
+    mocks.queryRaw.mockResolvedValue([{ id: "s1", updatedAt, role: "ASSISTANT", excerpt }]);
+    const [answer] = await searchChats("mine", [term]);
+    expect(answer.snippet).toBe(excerpt);
+  });
+
+  it("keeps math operators, escaped dollars, literal hashtags and the matched grapheme", async () => {
+    const excerpt = String.raw`## #tag 価格 \$5。**👩🏾‍💻** \(x_{i} * y_{j}\) と $$a_b + c_d$$`;
+    mocks.queryRaw.mockResolvedValue([{ id: "s1", updatedAt, role: "ASSISTANT", excerpt }]);
+    const [answer] = await searchChats("mine", ["👩"]);
+    expect(answer.snippet).toBe("#tag 価格 $5。👩🏾‍💻 x_{i} * y_{j} と a_b + c_d");
+  });
+
+  it("does not center a cleaned excerpt on a newly joined word instead of the actual match", async () => {
+    const excerpt = `sl**ope** ${"前".repeat(80)} **ＳＬＯＰＥ** 👩🏾‍💻`;
+    mocks.queryRaw.mockResolvedValue([{ id: "s1", updatedAt, role: "ASSISTANT", excerpt }]);
+    const [answer] = await searchChats("mine", ["slope"]);
+    expect(answer.snippet).toMatch(/^…前+ \*\*ＳＬＯＰＥ\*\* 👩🏾‍💻$/);
+  });
+
+  it("keeps a link hit even if stripping emphasis would invent an identical earlier match", async () => {
+    const excerpt = `sl**ope** ${"前".repeat(80)} [link](https://example.com/slope)`;
+    mocks.queryRaw.mockResolvedValue([{ id: "s1", updatedAt, role: "ASSISTANT", excerpt }]);
+    const [answer] = await searchChats("mine", ["slope"]);
+    expect(answer.snippet).toContain("https://example.com/slope");
+    expect(answer.snippet).not.toContain("sl**ope**");
+  });
+
   it("adds ellipses around an excerpt cut out of a long message", async () => {
     const excerpt = `${"a".repeat(100)} mitosis ${"b".repeat(500)}`;
     mocks.queryRaw.mockResolvedValue([{ id: "s1", title: "T", icon: null, projectId: null, updatedAt, titleMatch: false, messageId: "m1", role: "USER", attachmentName: null, excerpt }]);

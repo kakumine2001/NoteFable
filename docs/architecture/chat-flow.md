@@ -641,7 +641,7 @@ data: {"activity":{"type":"context","id":"project-context","projectName":"…","
 
 排序先按档：① 全部词都在标题里；② 有一条消息（含它的附件）同时含全部词；③ 词散落在多条消息里。同档内标题含的词多的在前，然后最近命中的消息（没有则会话更新时间）新的在前。
 
-摘录和跳转目标是会话里**含不同词最多的那条消息**（同数取最新的），`messageId` 指向它；摘录取该消息的正文，附件含的词更多时取该附件。DB 按第一个满足词首和组合符条件的命中定位，只带回从它前面 100 字符起的 600 字符，再由 JS 切成约 160 字符的 `snippet`。结果字段：`id`、`title`、`icon`、`snippet`、`messageId`、`role`、`attachmentName`（只有摘录取自附件时才有文件名，此时 `messageId` 是附件所属的消息，跳转照常）、`projectId`、`titleMatch`（全部词都在标题里）、`updatedAt`。没有任何消息或附件含搜索词（只有标题命中）时 `snippet` 为空、`messageId` 为 `null`。
+摘录和跳转目标是会话里**含不同词最多的那条消息**（同数取最新的），`messageId` 指向它；摘录取该消息的正文，附件含的词更多时取该附件。DB 按第一个满足词首和组合符条件的命中定位，只带回从它前面 100 字符起的 600 字符，再由 JS 切成约 160 字符的 `snippet`。三端共用服务端摘录。仅助手回答在截短前去除 Markdown 排版和公式定界符，保留公式内容、代码、链接文字与金额。如果整理后命中的数量、顺序或原文有变化（例如搜链接地址或排版符号），用原文摘录。用户消息和附件始终按原文摘录。结果字段：`id`、`title`、`icon`、`snippet`、`messageId`、`role`、`attachmentName`（只有摘录取自附件时才有文件名，此时 `messageId` 是附件所属的消息，跳转照常）、`projectId`、`titleMatch`（全部词都在标题里）、`updatedAt`。没有任何消息或附件含搜索词（只有标题命中）时 `snippet` 为空、`messageId` 为 `null`。
 
 AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜索共用同一套 `search-fold.ts` 表记折叠与 `note-embeddings.ts` 语义检索。
 

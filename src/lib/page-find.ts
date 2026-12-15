@@ -4,7 +4,6 @@
 // 表記ゆれは横断検索と同じ畳み込み（search-fold.ts）で吸収する。
 
 import { foldSearchText, foldWithMap } from "@/lib/search-fold";
-import { expandCollapsedAncestors } from "@/lib/search-reveal";
 
 export type PageFindProvider = {
   // 一致をすべて探して数を返す（目立たせるのもここ）。どこにも動かさない。
@@ -144,12 +143,8 @@ export function findTextRanges(text: string, query: string): { start: number; en
   return ranges;
 }
 
-// ---- ノート（DOM の文字を探す） ----
-// 文書（ProseMirror）には触れず、CSS Custom Highlight API で色だけ付ける（編集履歴・保存に影響しない）。
-// 使えないブラウザー（iOS 17.0〜17.1 の WebView など）では色は付かないが、数と移動は同じように動く。
-
-const HIGHLIGHT_ALL = "page-find";
-const HIGHLIGHT_CURRENT = "page-find-current";
+// ---- ノートと聊天で共通の検索範囲・スクロール ----
+// ノートの表示は note-page-find.ts の装飾、聊天の表示は CSS Custom Highlight API。
 // ブロックの本文・表のセルを 1 つの文字列として探す（太字などで分かれた文字をまたぐ一致も拾う）。この外の文字（ボタンの表示など）は本文ではない。
 const TEXT_GROUP = "td, th, .bn-inline-content";
 // 本文の中にあっても探さないもの：コードブロックの言語の選択肢、ボタン、数式（KaTeX は見えない MathML と LaTeX の原文も持つ）。
@@ -157,15 +152,15 @@ const NOT_CONTENT = "select, button, .katex";
 // 一致はここまで（1 文字の語を大きいノートで探しても、生きている Range を持ちすぎて編集が重くならないように）。
 const MAX_MATCHES = 5000;
 
-// DOM の文字を探すときの決まり。ノート（既定）と聊天（chat-find.ts）で違う。
+// CSS Custom Highlight API で表示する検索（chat-find.ts）の指定。
 export type DomFindOptions = {
   // 1 つの文字列として読むまとまり（closest で探す）。この外の文字は探さない。
-  group?: string;
+  group: string;
   // 中を探さない要素（子ごと飛ばす）。
-  exclude?: string;
+  exclude: string;
   // CSS Custom Highlight の名前（全部の一致・いまの一致）。同時に開く別の検索欄とは別の名前にする。
-  highlightAll?: string;
-  highlightCurrent?: string;
+  highlightAll: string;
+  highlightCurrent: string;
 };
 
 type HighlightSet = { add: (range: Range) => unknown };
@@ -214,7 +209,7 @@ function collectSegments(root: HTMLElement, groupSelector: string, excludeSelect
   return segments;
 }
 
-function collectRanges(root: HTMLElement, query: string, groupSelector = TEXT_GROUP, excludeSelector = NOT_CONTENT): Range[] {
+export function collectRanges(root: HTMLElement, query: string, groupSelector = TEXT_GROUP, excludeSelector = NOT_CONTENT): Range[] {
   const ranges: Range[] = [];
   for (const nodes of collectSegments(root, groupSelector, excludeSelector)) {
     if (ranges.length >= MAX_MATCHES) break;
@@ -261,7 +256,7 @@ function scrollAxis(element: HTMLElement, rect: DOMRect, axis: "x" | "y", behavi
   return false;
 }
 
-function scrollRangeIntoView(range: Range) {
+export function scrollRangeIntoView(range: Range) {
   const element = range.startContainer.parentElement;
   if (!element) return;
   const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -277,11 +272,9 @@ function scrollRangeIntoView(range: Range) {
 // go の移動が済まなかったときに、後の数え直しで終えてよい間。
 const PENDING_SCROLL_MS = 1500;
 
-// ノートのエディター（root の中）を探す。root はエディターを包む要素（まだ無ければ null）。
-// options で探すまとまり・飛ばす要素・色の名前を替えると、聊天の一覧（chat-find.ts）も同じやり方で探せる。
-export function createDomPageFind(root: () => HTMLElement | null, options: DomFindOptions = {}): PageFindProvider {
-  const all = options.highlightAll ?? HIGHLIGHT_ALL;
-  const currentName = options.highlightCurrent ?? HIGHLIGHT_CURRENT;
+// 聊天の一覧で使う。CSS Custom Highlight がないブラウザーでも、数と移動は同じように動く。
+export function createDomPageFind(root: () => HTMLElement | null, options: DomFindOptions): PageFindProvider {
+  const { highlightAll: all, highlightCurrent: currentName } = options;
   let ranges: Range[] = [];
   let pendingScrollIndex: number | null = null;
   // go の移動が中身の差し替えで次のフレームに済まなかったとき、直後の数え直し（mark）で終える。この時刻を過ぎたら諦める
@@ -299,7 +292,7 @@ export function createDomPageFind(root: () => HTMLElement | null, options: DomFi
   return {
     search(query) {
       const element = root();
-      ranges = element ? collectRanges(element, query, options.group ?? TEXT_GROUP, options.exclude ?? NOT_CONTENT) : [];
+      ranges = element ? collectRanges(element, query, options.group, options.exclude) : [];
       if (!ranges.length) pendingScrollIndex = null;
       paint(null);
       return ranges.length;
@@ -319,9 +312,6 @@ export function createDomPageFind(root: () => HTMLElement | null, options: DomFi
     go(index) {
       const range = ranges[index];
       if (!range) return;
-      // 折りたたまれたトグルの中なら開いてから動かす（開くと位置が変わるので、動かすのは次のフレーム）。
-      const block = range.startContainer.parentElement?.closest<HTMLElement>(".bn-block-outer");
-      if (block) expandCollapsedAncestors(block);
       paint(range);
       pendingScrollIndex = index;
       pendingScrollUntil = Date.now() + PENDING_SCROLL_MS;
