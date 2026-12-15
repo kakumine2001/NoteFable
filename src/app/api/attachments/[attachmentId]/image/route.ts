@@ -1,7 +1,13 @@
 import { NextResponse } from "next/server";
 import { getOrCreateUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { getStoredImageReadGrant, openStoredImageStream, readStoredImage, storedImageRedirect } from "@/lib/storage";
+import {
+  StoredImageNotFoundError,
+  getStoredImageReadGrant,
+  openStoredImageStream,
+  readStoredImage,
+  storedImageRedirect,
+} from "@/lib/storage";
 import { isSupportedImageMimeType } from "@/lib/image-types";
 import { msg } from "@/lib/i18n/translate";
 
@@ -37,8 +43,9 @@ export async function GET(request: Request, context: RouteContext) {
     },
   });
 
+  const errorHeaders = { "Cache-Control": "private, no-store", Vary: "Cookie" };
   if (!attachment?.imageStoragePath) {
-    return NextResponse.json({ error: msg("Attachment not found.") }, { status: 404 });
+    return NextResponse.json({ error: msg("Attachment not found.") }, { status: 404, headers: errorHeaders });
   }
 
   try {
@@ -63,7 +70,10 @@ export async function GET(request: Request, context: RouteContext) {
         "Content-Security-Policy": "sandbox",
       },
     });
-  } catch {
-    return NextResponse.json({ error: msg("Attachment file not found.") }, { status: 404 });
+  } catch (error) {
+    if (error instanceof StoredImageNotFoundError) {
+      return NextResponse.json({ error: msg("Attachment file not found.") }, { status: 404, headers: errorHeaders });
+    }
+    return NextResponse.json({ error: msg("Attachment storage is unavailable.") }, { status: 503, headers: errorHeaders });
   }
 }

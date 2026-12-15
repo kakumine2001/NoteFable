@@ -4,6 +4,7 @@ vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "owner" }) })
 vi.mock("@/lib/prisma", () => ({ prisma: { attachment: { findFirst: mocks.find } } }));
 // 転送の作り方（storedImageRedirect）は本物を使い、署名付き URL の発行と読み出しだけ差し替える。
 vi.mock("@/lib/storage", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/storage")>()), getStoredImageReadGrant: mocks.url, readStoredImage: mocks.read, openStoredImageStream: mocks.stream }));
+import { StoredImageNotFoundError } from "@/lib/storage";
 import { GET } from "./route";
 const context = { params: Promise.resolve({ attachmentId: "attachment" }) };
 describe("private attachment image reads", () => {
@@ -67,10 +68,19 @@ describe("private attachment image reads", () => {
     expect(res.headers.get("content-security-policy")).toBe("sandbox");
   });
 
-  it("returns 404 if the direct read fails", async () => {
+  it("returns non-cacheable 404 for missing blobs and 503 for transient storage errors", async () => {
     mocks.find.mockResolvedValue({ imageStoragePath: "images/owned.png", mimeType: "image/png" });
-    mocks.stream.mockRejectedValueOnce(new Error("missing"));
-    expect((await GET(new Request("http://localhost/image?direct=1"), context)).status).toBe(404);
+    mocks.stream.mockRejectedValueOnce(new StoredImageNotFoundError("missing"));
+    const missing = await GET(new Request("http://localhost/image?direct=1"), context);
+    expect(missing.status).toBe(404);
+    expect(missing.headers.get("cache-control")).toBe("private, no-store");
+    expect(missing.headers.get("vary")).toBe("Cookie");
+
+    mocks.stream.mockRejectedValueOnce(new Error("blob upstream 500"));
+    const failed = await GET(new Request("http://localhost/image?direct=1"), context);
+    expect(failed.status).toBe(503);
+    expect(failed.headers.get("cache-control")).toBe("private, no-store");
+    expect(failed.headers.get("vary")).toBe("Cookie");
   });
 
   it.each(["", "?retry=1", "?direct=1"])("denies missing or other-owner attachments %s", async (query) => {

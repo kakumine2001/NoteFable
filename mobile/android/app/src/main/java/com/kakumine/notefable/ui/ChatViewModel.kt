@@ -217,6 +217,7 @@ data class ChatUiState(
             val last = messages.lastOrNull() ?: return false
             if (last.role != MessageRole.Assistant) return false
             return last.content.isNotEmpty() ||
+                last.generatingImage ||
                 last.images.isNotEmpty() ||
                 last.proposals.isNotEmpty() ||
                 last.activity.any { it is ActivityStep.ProposalStep }

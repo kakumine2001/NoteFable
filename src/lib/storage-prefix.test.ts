@@ -36,7 +36,7 @@ describe("readStoredImage (local storage)", () => {
     await mkdir(path.join(env.root, "app-icons", "u1"), { recursive: true });
     await writeFile(path.join(env.root, "app-icons", "u1", "a.png"), "png");
     expect(await new Response(await openStoredImageStream("app-icons/u1/a.png")).text()).toBe("png");
-    await expect(openStoredImageStream("app-icons/u1/gone.png")).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(openStoredImageStream("app-icons/u1/gone.png")).rejects.toBeInstanceOf(StoredImageNotFoundError);
     expect((await readStoredImage("app-icons/u1/a.png")).toString()).toBe("png");
     await expect(readStoredImage("app-icons/u1/gone.png")).rejects.toBeInstanceOf(StoredImageNotFoundError);
     // フォルダを読もうとした（ENOENT 以外）は「無い」ではない。

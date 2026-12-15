@@ -2521,6 +2521,7 @@ export default function Home() {
   const hasActiveTurnOutput = liveReplyStarted || Boolean(
     lastMessage?.role === "ASSISTANT" && (
       lastMessage.content.length > 0 ||
+      lastMessage.isGeneratingImage ||
       lastMessage.generatedImages?.length ||
       lastMessage.proposals?.length ||
       lastMessage.activity?.some((step) => step.kind === "proposal" || step.kind === "create_proposal")

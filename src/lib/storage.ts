@@ -106,7 +106,8 @@ export class StoredImageNotFoundError extends Error {}
 
 async function openBlobStream(safePath: string, signal?: AbortSignal, useCache = true) {
   const { get } = await import("@vercel/blob");
-  const result = await get(safePath, { access: "private", useCache, abortSignal: signal });
+  const blobPath = safePath.replace(/\\/g, "/");
+  const result = await get(blobPath, { access: "private", useCache, abortSignal: signal });
   if (!result) throw new StoredImageNotFoundError(msg("Stored image not found."));
   if (result.statusCode !== 200) throw new Error(msg("Stored image not found."));
   return result.stream;

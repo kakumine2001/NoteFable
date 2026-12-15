@@ -67,6 +67,9 @@ struct AssistantTurn: View {
             actionRow(citations: answerParts.citations)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear {
+            if message.generatingImage { watchedGeneration = true }
+        }
         .onChange(of: message.generatingImage, initial: true) { _, generating in
             if generating { watchedGeneration = true }
         }
