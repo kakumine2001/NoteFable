@@ -1419,6 +1419,83 @@ final class ChatViewModelTests: XCTestCase {
         vm.stop()
         await clock.advanceUntilIdle()
     }
+
+    @MainActor
+    func testIdentityChangeResetsImportingAndDropsStaleImportAndIncrementsConversationId() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let vm = await newViewModel(backend, clock)
+        let beforeConversation = vm.state.conversationId
+        let copied = ChatDeferred<[LocalFile]>()
+
+        vm.importFiles { try await copied.value() }
+        await clock.runCurrent()
+        XCTAssertEqual(vm.state.importing, 1)
+
+        // 附件拷贝期间切换身份：importing 立即归零，旧附件晚到时不得进入新身份草稿。
+        vm.onIdentityChanged()
+        XCTAssertEqual(vm.state.importing, 0)
+        XCTAssertGreaterThan(vm.state.conversationId, beforeConversation)
+
+        copied.complete([notes])
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(vm.state.importing, 0)
+        XCTAssertTrue(vm.state.files.isEmpty)
+        XCTAssertTrue(backend.uploaded.isEmpty)
+    }
+
+    @MainActor
+    func testIdentityChangeCancelsInFlightBranchJobSoNewIdentityIsNotNavigatedOrBlocked() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let branchGate = ChatDeferred<SessionSummary>()
+        backend.stored = [chatDto("u1", "USER", "hi"), chatDto("a1", "ASSISTANT", "hello")]
+        backend.branchHandler = { _, _, _ in try await branchGate.value() }
+        let vm = await newViewModel(backend, clock)
+        vm.openSession("s1")
+        await clock.advanceUntilIdle()
+
+        vm.branch("a1", title: "Old branch")
+        await clock.runCurrent()
+
+        vm.onIdentityChanged()
+        branchGate.complete(SessionSummary(id: "old-branch", title: "Old branch"))
+        await clock.advanceUntilIdle()
+        XCTAssertNil(vm.state.activeSessionId)
+        XCTAssertFalse(vm.state.sessions.contains { $0.id == "old-branch" })
+    }
+
+    @MainActor
+    func testOnSessionDeletedCancelsInFlightReconcileSoDeletedMessagesAreNotCached() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let reconcileGate = ChatDeferred<[MessageDto]>()
+        let vm = await newViewModel(backend, clock)
+
+        vm.send("hi")
+        backend.events.send(.started(sessionId: "s1"))
+        backend.events.send(.delta(text: "Hello"))
+        await clock.settle()
+
+        // 流结束触发对账读历史，对账尚未返回前用户删掉了该会话。
+        backend.messagesHandler = { id in
+            if id == "s1" { return try await reconcileGate.value() }
+            return []
+        }
+        backend.events.close()
+        await clock.runCurrent()
+
+        vm.onSessionDeleted("s1")
+        reconcileGate.complete([chatDto("db-1", "USER", "hi"), chatDto("db-2", "ASSISTANT", "Hello")])
+        await clock.advanceUntilIdle()
+
+        // 再次尝试打开 s1 时，本地不应命中已删会话被对账回填的旧缓存（会重新向服务端拉取）。
+        backend.messagesHandler = nil
+        backend.storedBySession = ["s1": []]
+        vm.openSession("s1")
+        XCTAssertTrue(vm.state.messages.isEmpty)
+        await clock.advanceUntilIdle()
+    }
 }
 
 /// 闭包里要改的值放在盒子里。

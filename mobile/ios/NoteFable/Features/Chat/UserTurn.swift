@@ -18,18 +18,27 @@ struct UserTurn: View {
     let editDraft: String?
     let busy: Bool
     let maxEditorHeight: CGFloat
+    var onEditingChange: (Bool) -> Void = { _ in }
 
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
     @State private var editing: Bool
     @State private var columnWidth: CGFloat = 345
 
-    init(message: UiMessage, canEdit: Bool, editDraft: String?, busy: Bool, maxEditorHeight: CGFloat) {
+    init(
+        message: UiMessage,
+        canEdit: Bool,
+        editDraft: String?,
+        busy: Bool,
+        maxEditorHeight: CGFloat,
+        onEditingChange: @escaping (Bool) -> Void = { _ in }
+    ) {
         self.message = message
         self.canEdit = canEdit
         self.editDraft = editDraft
         self.busy = busy
         self.maxEditorHeight = maxEditorHeight
+        self.onEditingChange = onEditingChange
         _editing = State(initialValue: editDraft != nil)
     }
 
@@ -105,6 +114,12 @@ struct UserTurn: View {
         // 被拒的改写回来时重新打开编辑框；它被清掉（取消、换了聊天）时关上。
         .onChange(of: editDraft) { _, draft in
             editing = draft != nil
+        }
+        .onChange(of: editing, initial: true) { _, now in
+            onEditingChange(now)
+        }
+        .onDisappear {
+            if editing { onEditingChange(false) }
         }
     }
 

@@ -95,6 +95,9 @@ final class AccountViewModel {
     @ObservationIgnored private var cachedAppleNonce: (value: String, fetchedAt: Date)?
     @ObservationIgnored private var appleNonceTask: Task<String?, Never>?
     @ObservationIgnored private var appleNonceGeneration = 0
+    /// 每次登录成功 / 退出 / 删除账号递增：更早发出的 refresh() 或 retryAccountLater() 晚到时不覆盖最新身份。
+    @ObservationIgnored private var accountGeneration = 0
+    @ObservationIgnored private var retryAccountTask: Task<Void, Never>?
 
     // 和网页 account-store 一样：服务端确认过的资料 + 还没确认的编辑，界面看到的是两者叠起来的结果（先显示，后保存）。
     @ObservationIgnored private var confirmed: AccountUser?
@@ -191,6 +194,13 @@ final class AccountViewModel {
         cachedAppleNonce = nil
     }
 
+    private func beginAuthTransition() -> Int {
+        accountGeneration &+= 1
+        retryAccountTask?.cancel()
+        retryAccountTask = nil
+        return accountGeneration
+    }
+
     private func applyAccount(_ response: AccountResponse) {
         state.loaded = true
         state.configured = response.configured || response.apple == true
@@ -207,9 +217,11 @@ final class AccountViewModel {
     }
 
     func refresh() {
+        let generation = accountGeneration
         let cacheToken = dataCache?.token()
         work.launch { [weak self] in
             guard let self, let response = try? await self.backend.account() else { return }
+            guard generation == self.accountGeneration else { return }
             self.applyAccount(response)
             // 登录过期、账号在别处删了（user 变成 nil）或换了账号：上一个账号的缓存不再给出。
             if let dataCache = self.dataCache, let cacheToken {
@@ -276,7 +288,10 @@ final class AccountViewModel {
     }
 
     /// 先要 nonce，再让用户选账号，最后把令牌交给服务端。用户关掉选择框不算失败，也不通知。
-    func signIn(onSignedIn: @escaping @MainActor () -> Void) {
+    func signIn(
+        beforeIdentityChange: @escaping @MainActor () async throws -> Void = {},
+        onSignedIn: @escaping @MainActor () -> Void
+    ) {
         guard let requestGoogleIdToken, let clientId = state.googleClientId, !state.signingIn else { return }
         state.signingIn = true
         state.signingInProvider = .google
@@ -289,12 +304,17 @@ final class AccountViewModel {
             }
             do {
                 let nonce = try await self.backend.nativeSignInNonce()
-                if let idToken = try await requestGoogleIdToken(clientId, nonce) {
-                    try await self.backend.nativeSignIn(idToken: idToken)
+                guard let idToken = try await requestGoogleIdToken(clientId, nonce) else { return }
+                try await beforeIdentityChange()
+                try await self.backend.nativeSignIn(idToken: idToken)
+                let generation = self.beginAuthTransition()
+                do {
                     let account = try await self.backend.account()
-                    self.applyAccount(account)
-                    onSignedIn()
+                    if generation == self.accountGeneration { self.applyAccount(account) }
+                } catch {
+                    if generation == self.accountGeneration { self.retryAccountLater(generation: generation) }
                 }
+                onSignedIn()
             } catch is CancellationError {
                 // 取消不算失败。
             } catch {
@@ -323,10 +343,12 @@ final class AccountViewModel {
                 guard let value = try await request(nonce) else { return }
                 try await beforeIdentityChange()
                 try await self.backend.appleSignIn(code: value.code, name: value.name)
+                let generation = self.beginAuthTransition()
                 do {
-                    self.applyAccount(try await self.backend.account())
+                    let account = try await self.backend.account()
+                    if generation == self.accountGeneration { self.applyAccount(account) }
                 } catch {
-                    self.retryAccountLater()
+                    if generation == self.accountGeneration { self.retryAccountLater(generation: generation) }
                 }
                 onSignedIn()
             } catch is CancellationError {
@@ -360,11 +382,13 @@ final class AccountViewModel {
         let task = Task { @MainActor [self] () -> SignInError? in
             await self.emailStep {
                 try await self.backend.emailSignInVerify(email: email, code: code)
+                let generation = self.beginAuthTransition()
                 // 读不到账号也算登录成功，不把它报成验证码错误；过一会儿再读，免得侧栏一直停在"登录"。
                 do {
-                    self.applyAccount(try await self.backend.account())
+                    let account = try await self.backend.account()
+                    if generation == self.accountGeneration { self.applyAccount(account) }
                 } catch {
-                    self.retryAccountLater()
+                    if generation == self.accountGeneration { self.retryAccountLater(generation: generation) }
                 }
                 onSignedIn()
             }
@@ -372,18 +396,20 @@ final class AccountViewModel {
         return await task.value
     }
 
-    // 登录成功但账号没读到：隔 2、4、8 秒再读，读到就停。
-    private func retryAccountLater() {
-        work.launch { [weak self] in
+    // 登录成功但账号没读到：隔 2、4、8 秒再读，读到或换了身份就停。
+    private func retryAccountLater(generation: Int) {
+        retryAccountTask?.cancel()
+        retryAccountTask = work.launch { [weak self] in
             for seconds in [2, 4, 8] {
-                guard let self else { return }
+                guard let self, generation == self.accountGeneration else { return }
                 do {
                     try await self.sleep(seconds * 1000)
                 } catch {
                     return
                 }
-                if Task.isCancelled { return }
+                if Task.isCancelled || generation != self.accountGeneration { return }
                 guard let response = try? await self.backend.account() else { continue }
+                guard !Task.isCancelled, generation == self.accountGeneration else { return }
                 self.applyAccount(response)
                 return
             }
@@ -421,6 +447,7 @@ final class AccountViewModel {
             }
         }
         if let failure { return failure }
+        _ = beginAuthTransition()
         await clearDeviceChoice()
         invalidateAppleNonce()
         clearSettingsCache()
@@ -445,6 +472,7 @@ final class AccountViewModel {
             await clearDeviceChoice()
             // 退出不会失败：服务端没应答也照样清掉本机的登录状态。
             try? await self.backend.signOut()
+            _ = self.beginAuthTransition()
             self.state.profileError = nil
             self.state.photoError = nil
             self.state.uploading = false

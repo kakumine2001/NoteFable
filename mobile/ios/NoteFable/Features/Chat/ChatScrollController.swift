@@ -14,8 +14,10 @@ final class ChatScrollController: NSObject {
     /// 正在定位到检索结果 / 链接里的消息：这期间不贴底、也不改跟随状态。
     var revealPending = false
     var hasItems = false
-    /// 聊天内查找开着：到了底部也不恢复跟随（Core `followAction` 的 holdFollow，网页 followHoldRef）。
-    private(set) var holdFollow = false
+    /// 聊天内查找或行内编辑提问开着：到了底部也不恢复跟随（Core `followAction` 的 holdFollow，网页 followHoldRef）。
+    var holdFollow: Bool { findHold || editHold }
+    private var findHold = false
+    private var editHold = false
     /// 用户自己动列表的次数（开始拖、点"滚动到底部"）：查找定位过程中用户一动就不再把命中处拉回来。
     private(set) var interactionCount = 0
     /// 离底部是否不超过 8（"滚动到底部"按钮据此显示 / 隐藏）。下一轮主循环才调用，可以直接改界面状态。
@@ -93,9 +95,17 @@ final class ChatScrollController: NSObject {
 
     /// 聊天内查找打开 / 关闭（网页 page.tsx 的 followHoldRef 那段）：打开时停止跟随；关掉后恢复平常的规则，停在底部的又跟随。
     func setFindHold(_ hold: Bool) {
-        guard hold != holdFollow else { return }
-        holdFollow = hold
+        guard hold != findHold else { return }
+        findHold = hold
         findTarget = nil
+        if hold { following = false }
+        evaluate()
+    }
+
+    /// 正在行内编辑提问：期间键盘弹起 / 安全区变化不再贴回底部，避免把编辑框与「取消 / 发送」滚出顶边。
+    func setEditHold(_ hold: Bool) {
+        guard hold != editHold else { return }
+        editHold = hold
         if hold { following = false }
         evaluate()
     }
@@ -182,7 +192,7 @@ final class ChatScrollController: NSObject {
     // MARK: - 内部
 
     private func keepFindTargetVisible() {
-        guard holdFollow, let view = findTarget, let scrollView, !isUserScrolling(scrollView) else { return }
+        guard findHold, let view = findTarget, let scrollView, !isUserScrolling(scrollView) else { return }
         guard let rect = contentRect(of: view, in: scrollView) else {
             findTarget = nil
             return

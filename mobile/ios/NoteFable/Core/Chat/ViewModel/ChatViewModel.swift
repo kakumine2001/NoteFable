@@ -413,6 +413,7 @@ final class ChatViewModel {
     /// 聊天已删除：从列表去掉；删的是正在看的聊天时回到新聊天（网页 deleteSession）。
     func onSessionDeleted(_ id: String) {
         prefetchJobs.removeValue(forKey: id)?.job.cancel()
+        reconcileJobs.removeValue(forKey: id)?.cancel()
         cache[id] = nil
         serverMessages[id] = nil
         diskShown.remove(id)
@@ -465,10 +466,16 @@ final class ChatViewModel {
         sessionsFromServer = false
         sessionsCacheToken = nil
         loadJob?.cancel()
+        versionJob?.cancel()
+        versionJob = nil
+        branchJob?.cancel()
+        branchJob = nil
+        iconSync.reset()
         let flashing = Array(outcomeJobs.values)
         outcomeJobs = [:]
         flashing.forEach { $0.cancel() }
         outcomes = [:]
+        navigationCount += 1
         newChats += 1
         newChatKey = "\(Self.NEW_CHAT_PREFIX)\(newChats)"
         // 草稿文字留着（网页登录前把它预存起来、回来后放回输入栏）；附件和网页一样不跨登录保留（网页登录会重载页面，
@@ -479,11 +486,13 @@ final class ChatViewModel {
             $0.sessionsFailed = false
             $0.sessionsConfirmed = false
             $0.activeSessionId = nil
+            $0.conversationId = navigationCount
             $0.draftProjectId = nil
             $0.messages = []
             $0.messagesLoading = false
             $0.messagesFailed = false
             $0.files = []
+            $0.importing = 0
             $0.upload = nil
             $0.attachedPages = []
             $0.notice = nil
@@ -513,13 +522,21 @@ final class ChatViewModel {
     }
 
     private func saveIcon(_ sessionId: String, _ icon: String?, current: String?) {
+        let startedEpoch = epoch
         ChatJob.launch { [self] in
             await iconSync.change(
                 sessionId, icon, current: current,
-                show: { value in self.showIcon(sessionId, value) },
-                fail: { self.update { $0.notice = .iconFailed } }
+                show: { value in
+                    guard self.epoch == startedEpoch else { return }
+                    self.showIcon(sessionId, value)
+                },
+                fail: {
+                    guard self.epoch == startedEpoch else { return }
+                    self.update { $0.notice = .iconFailed }
+                }
             )
-            // 写完（或失败退回）之后。
+            // 写完（或失败退回）之后；换过身份不再触发旧回调。
+            guard self.epoch == startedEpoch else { return }
             onSessionIconSaved?()
         }
     }
@@ -899,10 +916,13 @@ final class ChatViewModel {
     /// 读完后在同一次状态更新里减一并加进附件，中间不会有可以发送的空档。
     /// `load` 在主线程上被调用，里面的读写要自己放到后台（调一个不在主线程上的 async 函数即可）。
     func importFiles(_ load: @escaping @MainActor () async throws -> [LocalFile]) {
+        let startedEpoch = epoch
         update { $0.importing += 1 }
         ChatJob.launch { [self] in
             // 读不出来的附件当作没选（和读取函数里返回 nil 的情况一样）。
             let files = (try? await load()) ?? []
+            // 拷贝期间换了身份：旧附件不带进新身份，也不动新身份的 importing 计数。
+            guard epoch == startedEpoch else { return }
             update {
                 $0.importing = max(0, $0.importing - 1)
                 $0 = Self.withFiles($0, files)

@@ -38,7 +38,7 @@ struct SignInDialogHost: View {
                         model: model,
                         width: max(0, min(proxy.size.width - 38, 400)),
                         maxHeight: max(200, proxy.size.height - 38),
-                        onGoogle: { google(model) }
+                        onGoogle: { model.google() }
                     )
                     // 照 `.nfDialog` 的卡片进场：上移 4、缩放 .98 → 1，160ms ease-out。
                     .scaleEffect(shown || reduceMotion ? 1 : 0.98)
@@ -66,15 +66,6 @@ struct SignInDialogHost: View {
             },
             onClose: { router.signInOpen = false }
         )
-    }
-
-    /// "使用 Google 继续"：先把打开的笔记存掉，再发起登录（Android NoteFableRoot 的 signIn）。
-    private func google(_ model: SignInDialogModel) {
-        let app = self.app
-        Task { @MainActor in
-            await app.beforeIdentityChange()
-            model.google()
-        }
     }
 }
 
@@ -120,6 +111,7 @@ private struct SignInDialogCard: View {
                     .frame(width: 34, height: 34)
             }
             .buttonStyle(.pressable(background: closeBg, pressedBackground: Sm.active, cornerRadius: 17, scale: 0.96))
+            .disabled(!model.canClose)
             .accessibilityLabel(L("close"))
             .padding(.top, 14)
             .padding(.trailing, 14)
@@ -185,6 +177,7 @@ private struct SignInDialogCard: View {
                 AppleSignInControl(enabled: !model.locked) { request in
                     model.apple(request: request)
                 }
+                .id(colorScheme)
                 .frame(maxWidth: .infinity)
                 .frame(height: 44)
                 .opacity(model.locked ? 0.55 : 1)
@@ -220,7 +213,7 @@ private struct SignInDialogCard: View {
                 label: L("signin_email"),
                 placeholder: L("signin_email"),
                 isCode: false,
-                enabled: !state.busy,
+                enabled: !model.locked,
                 focus: $focus,
                 field: .email,
                 onSubmit: { model.sendCode() }
@@ -266,7 +259,7 @@ private struct SignInDialogCard: View {
             label: L("signin_code"),
             placeholder: "000000",
             isCode: true,
-            enabled: !state.busy,
+            enabled: !model.locked,
             focus: $focus,
             field: .code,
             onSubmit: { model.verify() }

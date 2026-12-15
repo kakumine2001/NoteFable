@@ -21,10 +21,18 @@ final class SessionIconSync {
 
     private let send: @MainActor (_ sessionId: String, _ icon: String?) async -> Bool
     private var seq = 0
+    private var generation = 0
     private var edits: [String: Edit] = [:]
 
     init(_ send: @escaping @MainActor (_ sessionId: String, _ icon: String?) async -> Bool) {
         self.send = send
+    }
+
+    /// 切换身份后丢弃旧身份的图标状态；正在路上的保存结果返回时也不再覆盖新身份。
+    func reset() {
+        generation &+= 1
+        seq = 0
+        edits.removeAll()
     }
 
     /// 开始读列表之前调用；把返回值交给 `reconcile`。
@@ -61,10 +69,13 @@ final class SessionIconSync {
         show(icon)
         if edit.running { return }
 
+        let startGeneration = generation
         edit.running = true
         while edit.desired != edit.confirmed {
             let sending = edit.desired
-            if await send(sessionId, sending) {
+            let ok = await send(sessionId, sending)
+            guard generation == startGeneration else { return }
+            if ok {
                 edit.confirmed = sending
             } else {
                 edit.desired = edit.confirmed
@@ -73,6 +84,7 @@ final class SessionIconSync {
                 break
             }
         }
+        guard generation == startGeneration else { return }
         edit.running = false
         seq += 1
         edit.seq = seq

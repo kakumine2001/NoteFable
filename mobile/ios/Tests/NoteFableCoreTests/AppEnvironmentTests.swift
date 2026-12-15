@@ -524,6 +524,62 @@ final class AppEnvironmentTests: XCTestCase {
         XCTAssertFalse(called)
     }
 
+    func testStaleWorkspaceLeaveCallbackDoesNotOverwriteLaterSearchTab() async throws {
+        let environment = try makeEnvironment()
+        let router = AppRouter(app: environment)
+        router.openNote("n1", title: "Note", icon: nil)
+        await eventually { environment.notes.state.workspace == .notes && environment.notes.state.open?.id == "n1" }
+
+        let flushGate = TestGate()
+        environment.notes.flushEditor = {
+            await flushGate.pass()
+            return FlushResult(true)
+        }
+        // 先点 Chat（触发异步保存退出），未返回前又切去 Search：保存完后不能把 Search 覆盖回 Chat。
+        router.selectTab(.chat)
+        await flushGate.entered()
+        router.openSearch()
+        XCTAssertEqual(router.selectedTab, .search)
+        flushGate.open()
+        await settleMainActor()
+        XCTAssertEqual(router.selectedTab, .search)
+    }
+
+    func testIncomingShareWhileEnteringWorkspacePreservesPayloadWithoutSplitBrainTab() async throws {
+        let environment = try makeEnvironment()
+        let router = AppRouter(app: environment)
+        let readGate = TestGate()
+        environment.consumeSharePayloads = { _ in
+            await readGate.pass()
+            return [("shared note", [])]
+        }
+
+        let handled = router.handleIncomingURL(try XCTUnwrap(URL(string: "notefable://share?id=abcdef12-9999")))
+        XCTAssertTrue(handled)
+        await readGate.entered()
+
+        // 读取磁盘分享期间用户切进工作区打开了笔记，且该笔记保存失败拦截退出。
+        router.openNote("n2", title: "Unsaved", icon: nil)
+        await eventually { environment.notes.state.workspace == .notes && environment.notes.state.open?.id == "n2" }
+        environment.notes.flushEditor = { FlushResult(false) }
+
+        readGate.open()
+        await eventually { environment.chat.draft == "shared note" }
+        await settleMainActor()
+        // 分享内容已留在聊天草稿不丢，同时未保存的笔记拦截退出时，标签页不会错乱切去 .chat。
+        XCTAssertEqual(environment.notes.state.workspace, .notes)
+        XCTAssertEqual(router.selectedTab, .workspace)
+    }
+
+    func testOnIdentityChangedClosesChatFind() async throws {
+        let environment = try makeEnvironment()
+        let router = AppRouter(app: environment)
+        router.chatFind.open()
+        XCTAssertTrue(router.chatFind.isOpen)
+        router.onIdentityChanged()
+        XCTAssertFalse(router.chatFind.isOpen)
+    }
+
     // MARK: - 打包的资源
 
     func testLoadsBundledAssets() async throws {

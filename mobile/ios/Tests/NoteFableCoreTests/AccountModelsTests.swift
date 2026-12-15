@@ -215,20 +215,27 @@ final class AccountModelsTests: XCTestCase {
         let stub = StubAccount()
         let vm = await account(stub)
         let log = Log()
-        let model = SignInDialogModel(account: vm, beforeIdentityChange: {}, onSignedIn: { log.add("signedIn") }, onClose: {})
+        let model = SignInDialogModel(
+            account: vm,
+            beforeIdentityChange: { log.add("flush") },
+            onSignedIn: { log.add("signedIn") },
+            onClose: { log.add("close") }
+        )
         model.setEmail("a@example.test")
         let gate = TestGate()
         stub.gate = gate
         model.google()
         XCTAssertTrue(model.locked)
+        XCTAssertFalse(model.canClose)
         XCTAssertTrue(model.googleBusy)
         XCTAssertFalse(model.canSendCode)
+        model.close()
         model.sendCode()
         XCTAssertFalse(model.state.busy)
         await gate.entered()
         gate.open()
         await vm.idle()
-        XCTAssertEqual(log.list, ["signedIn"])
+        XCTAssertEqual(log.list, ["flush", "signedIn", "close"])
         XCTAssertEqual(stub.calls, [])
         XCTAssertEqual(model.googleLabelKey, "continue_google")
     }

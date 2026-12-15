@@ -1,0 +1,1 @@
+Edit a sent chat message and verify the editor and Cancel/Send buttons stay visible when the keyboard opens. Test Find in chat and search highlights with combined emoji and voiced kana, sign-in recovery after transient network errors, and sharing HEIC photos or files into NoteFable.
