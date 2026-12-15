@@ -4,7 +4,7 @@ import { msg } from "@/lib/i18n/translate";
 import { noteApiError } from "@/lib/note-api";
 import { NoteValidationError, readNoteRequest } from "@/lib/note-document";
 import { pageKindOf } from "@/lib/page-kinds";
-import { prisma } from "@/lib/prisma";
+import { readSnapshot } from "@/lib/read-snapshot";
 import {
   extractPageCardSummary,
   isValidPageCardId,
@@ -35,7 +35,7 @@ export async function POST(request: Request) {
     if (!uniqueIds.length) {
       return NextResponse.json({ cards: {} }, { headers: { "Cache-Control": "no-store" } });
     }
-    const rows = await prisma.notePage.findMany({
+    const rows = await readSnapshot((tx) => tx.notePage.findMany({
       where: { id: { in: uniqueIds }, userId: user.id, deletedAt: null },
       select: {
         id: true,
@@ -45,7 +45,7 @@ export async function POST(request: Request) {
         blocks: true,
         canvas: { select: { segments: true } },
       },
-    });
+    }));
     const cards: Record<string, PageCardPreview> = {};
     for (const row of rows) {
       const kind = pageKindOf(row);

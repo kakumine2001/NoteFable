@@ -405,6 +405,8 @@ User 1 -> N StoredFile（SetNull）
 
 白板和幻灯片的本体（`20261123000000_page_kinds` 新增）。`noteId` 是主键也是指向 `NotePage` 的外键（`ON DELETE CASCADE`：页面被永久删除时一起删除；放进 Trash 时保留）。`data` 是本体 JSON（最多 2 MB，形状与校验见 [notes-flow.md](notes-flow.md#页面类型笔记--白板--幻灯片)），`segments` 是每次保存时服务端从本体取出的文字 `[{ id, text }]`（`id` 是白板的元素或幻灯片的页），`links` 是同时取出的页面链接（`href` 字符串数组，只留含 `view=pages` 的：白板的元素链接和页面卡片、幻灯片的文字链接；反向链接只读这一列，`20261126000000_note_canvas_links` 新增并回填已有行），`hash` 是本体 JSON 的 SHA-256（判断保存的重发），`size` 是本体的字节数。版本（冲突判断）用 `NotePage.version`：保存在同一事务里先按版本条件更新 `NotePage`（标题、图标、`version + 1`），成功才写这一行。站内搜索、`search_notes`、语义搜索的索引、附加页面和项目参考页面只读 `segments`（SQL 里 `LEFT JOIN NoteCanvas c` 后读 `c."segments"`），列表和一般的页面读取不读这张表。复制页面时用 `INSERT … SELECT` 在数据库里复制。没有 `userId` 列：所有读取都经 `NotePage` 的 `userId` 限定（`note: { userId }` 或 JOIN）。
 
+Prisma 的嵌套 `select` 可能分成多条 SQL。公开分享、白板卡片和页面举报用 `readSnapshot`（PostgreSQL `RepeatableRead`）在同一事务内读取页面和所需的关联行，避免并发保存时把旧标题与新版画布或摘要拼在一起。幻灯片续配图的重放用 `readOwnedPage` 单条 SQL 读取页面和画布。文件访问、发送邮件和模型请求都放在读取事务之外。
+
 ### StoredFile
 
 文件仓库（Private Vercel Blob，本地开发没有 Blob token 时是 `NOTEFABLE_STORAGE_DIR`）里每个文件一行（`20261123000000_stored_files` 新增，代码 `src/lib/stored-files.ts`）。它同时用于**按套餐的存储上限**和**未引用文件的清理**，接替了只管封面的 `NoteCoverAsset`（迁移时连同状态搬进来后删表；部署期间留过一个同名兼容视图，之后已删除，见下方迁移说明）。

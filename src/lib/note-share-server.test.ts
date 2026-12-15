@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // 公開共有の木には、公開用のビューがある種類（ノート・ホワイトボード・スライド）だけを出す。スライドは葉（その下のサブページは出さない）。
-const mocks = vi.hoisted(() => ({ findFirst: vi.fn(), findMany: vi.fn(), queryRaw: vi.fn(), canvasFindFirst: vi.fn(), canvasFindMany: vi.fn() }));
+const mocks = vi.hoisted(() => ({ transaction: vi.fn(), ownerPage: vi.fn(), ownerAncestors: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), queryRaw: vi.fn(), canvasFindFirst: vi.fn(), canvasFindMany: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({
   databaseSchema: "notefable",
-  prisma: { notePage: { findFirst: mocks.findFirst, findMany: mocks.findMany }, noteCanvas: { findFirst: mocks.canvasFindFirst, findMany: mocks.canvasFindMany }, $queryRaw: mocks.queryRaw },
+  prisma: { $transaction: mocks.transaction, notePage: { findFirst: mocks.ownerPage }, $queryRaw: mocks.ownerAncestors },
 }));
-import { generateShareToken, resolveOwnerShareState, resolvePublicShare, resolvePublicShareCards } from "./note-share-server";
+import { generateShareToken, resolveOwnerShareState, resolvePublicFilePage, resolvePublicShare, resolvePublicShareCards, resolvePublicWhiteboard } from "./note-share-server";
 
 const token = generateShareToken();
 const page = (id: string, extra: Record<string, unknown> = {}) => ({
@@ -17,7 +17,19 @@ const page = (id: string, extra: Record<string, unknown> = {}) => ({
 const root = (extra: Record<string, unknown> = {}) => page("root", { shareToken: token, shareEnabled: true, ...extra });
 const ancestor = (id: string, extra: Record<string, unknown> = {}) => ({ ...page(id), depth: 1, ...extra });
 
-beforeEach(() => { vi.clearAllMocks(); mocks.findMany.mockResolvedValue([]); mocks.queryRaw.mockResolvedValue([]); mocks.canvasFindMany.mockResolvedValue([]); });
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.findFirst.mockResolvedValue(null);
+  mocks.findMany.mockResolvedValue([]);
+  mocks.queryRaw.mockResolvedValue([]);
+  mocks.canvasFindFirst.mockResolvedValue(null);
+  mocks.canvasFindMany.mockResolvedValue([]);
+  mocks.transaction.mockImplementation((read) => read({
+    notePage: { findFirst: mocks.findFirst, findMany: mocks.findMany },
+    noteCanvas: { findFirst: mocks.canvasFindFirst, findMany: mocks.canvasFindMany },
+    $queryRaw: mocks.queryRaw,
+  }));
+});
 
 describe("public share tree and page kinds", () => {
   it("lists only shareable kinds among the sub-pages", async () => {
@@ -40,6 +52,8 @@ describe("public share tree and page kinds", () => {
     const resolved = await resolvePublicShare(token);
     expect(resolved?.page).toMatchObject({ id: "root", kind: "slides", data: deck });
     expect(resolved?.children).toEqual([]);
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "RepeatableRead" });
     expect(mocks.findMany).not.toHaveBeenCalled();
     // A deck's own sub-pages are never public, even with "include sub-pages".
     // (It is refused before the sub-page is read, so only the deck is queued.)
@@ -84,28 +98,28 @@ describe("public share tree and page kinds", () => {
   });
 
   it("never reports \"include sub-pages\" for a slide deck (publishing it does not save the pages below first)", async () => {
-    mocks.findFirst.mockResolvedValue(page("deck", { kind: "slides", shareToken: token, shareEnabled: true, shareIncludeSubpages: true }));
+    mocks.ownerPage.mockResolvedValue(page("deck", { kind: "slides", shareToken: token, shareEnabled: true, shareIncludeSubpages: true }));
     expect((await resolveOwnerShareState("owner", "deck", "https://example.com"))?.includeSubpages).toBe(false);
   });
 
   it("does not report a page as published through its parent when a slide deck is in between, but a deck or a whiteboard under the shared page inherits it", async () => {
     const shared = ancestor("root", { shareToken: token, shareEnabled: true, depth: 2 });
-    mocks.findFirst.mockResolvedValue(page("child", { parentId: "deck" }));
-    mocks.queryRaw.mockResolvedValue([ancestor("deck", { kind: "slides", parentId: "root" }), shared]);
+    mocks.ownerPage.mockResolvedValue(page("child", { parentId: "deck" }));
+    mocks.ownerAncestors.mockResolvedValue([ancestor("deck", { kind: "slides", parentId: "root" }), shared]);
     expect((await resolveOwnerShareState("owner", "child", "https://example.com"))?.inheritedFrom).toBeNull();
 
     // スライドそのものは、親の公開を受け継ぐ（公開リンクの中の 1 ページとして開く。その下は出さない）。
-    mocks.findFirst.mockResolvedValue(page("deck", { kind: "slides", parentId: "root" }));
-    mocks.queryRaw.mockResolvedValue([shared]);
+    mocks.ownerPage.mockResolvedValue(page("deck", { kind: "slides", parentId: "root" }));
+    mocks.ownerAncestors.mockResolvedValue([shared]);
     expect((await resolveOwnerShareState("owner", "deck", "https://example.com"))?.inheritedFrom).toMatchObject({ id: "root" });
 
     // ホワイトボードは親の公開を受け継ぐ。
-    mocks.findFirst.mockResolvedValue(page("board", { kind: "whiteboard", parentId: "root" }));
-    mocks.queryRaw.mockResolvedValue([shared]);
+    mocks.ownerPage.mockResolvedValue(page("board", { kind: "whiteboard", parentId: "root" }));
+    mocks.ownerAncestors.mockResolvedValue([shared]);
     expect((await resolveOwnerShareState("owner", "board", "https://example.com"))?.inheritedFrom).toMatchObject({ id: "root" });
 
-    mocks.findFirst.mockResolvedValue(page("child", { parentId: "root" }));
-    mocks.queryRaw.mockResolvedValue([shared]);
+    mocks.ownerPage.mockResolvedValue(page("child", { parentId: "root" }));
+    mocks.ownerAncestors.mockResolvedValue([shared]);
     expect((await resolveOwnerShareState("owner", "child", "https://example.com"))?.inheritedFrom).toMatchObject({ id: "root" });
   });
 
@@ -195,7 +209,45 @@ describe("public share tree and page kinds", () => {
     });
   });
 
+  it("resolves the public scene, linked pages and their canvases in one snapshot", async () => {
+    const data = { elements: [{ type: "rectangle", customData: { notefablePage: { id: "linked", kind: "whiteboard" } } }] };
+    mocks.findFirst.mockResolvedValueOnce(root({ kind: "whiteboard" }));
+    mocks.canvasFindFirst.mockResolvedValueOnce({ data });
+    mocks.findMany.mockResolvedValueOnce([page("linked", { parentId: "root", title: "Linked", kind: "whiteboard" })]);
+    mocks.canvasFindMany.mockResolvedValueOnce([{ noteId: "linked", data: { elements: [{ id: "t", type: "text", text: "Visible" }] } }]);
+    expect(await resolvePublicWhiteboard(token, null)).toMatchObject({
+      pageId: "root", data, cards: { linked: { title: "Linked", summary: "Visible" } },
+    });
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "RepeatableRead" });
+    expect(mocks.canvasFindFirst.mock.calls[0][0].where).toEqual({ noteId: "root", note: { userId: "owner", deletedAt: null } });
+    expect(mocks.canvasFindMany.mock.calls[0][0].where).toEqual({ noteId: { in: ["linked"] }, note: { userId: "owner", deletedAt: null } });
+  });
+
+  it.each(["slides", "whiteboard"])("checks the owner and public tree before resolving %s file references", async (kind) => {
+    mocks.findFirst.mockResolvedValue(root({ kind }));
+    expect(await resolvePublicFilePage(token, null, "other")).toBeNull();
+    expect(mocks.canvasFindFirst).not.toHaveBeenCalled();
+    vi.clearAllMocks();
+    mocks.canvasFindFirst.mockResolvedValueOnce({ data: { version: 1 } });
+    expect(await resolvePublicFilePage(token, null, "owner")).toMatchObject({ kind, data: { version: 1 } });
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "RepeatableRead" });
+    expect(mocks.findMany).not.toHaveBeenCalled();
+  });
+
+  it("does not reuse an earlier sharing decision for a revoked share", async () => {
+    const previous = root();
+    mocks.findFirst.mockResolvedValue(root({ shareEnabled: false }));
+    expect(await resolvePublicShareCards(token, previous, ["root"])).toEqual({});
+    expect(await resolvePublicWhiteboard(token, null)).toBeNull();
+    expect(await resolvePublicFilePage(token, null, "owner")).toBeNull();
+    expect(mocks.findMany).not.toHaveBeenCalled();
+    expect(mocks.canvasFindFirst).not.toHaveBeenCalled();
+  });
+
   it("resolves only same-tree page cards for public whiteboards, strips private canvas internals from summaries, and batches >200 ids", async () => {
+    mocks.findFirst.mockResolvedValue(root());
     const shareRoot = { id: "root", kind: "note" as const, userId: "owner", shareIncludeSubpages: true };
     mocks.findMany.mockResolvedValueOnce([
       { id: "root", kind: "note", parentId: null, title: "Root Page", icon: "upload:page-covers/owner/123e4567-e89b-12d3-a456-426614174000.png", blocks: [{ id: "b1", type: "paragraph", content: [{ type: "text", text: "Root intro" }], children: [] }], shareExcludeFromParent: false },
