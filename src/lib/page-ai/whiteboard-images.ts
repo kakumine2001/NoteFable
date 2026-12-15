@@ -72,13 +72,15 @@ async function clipToFrame(image: sharp.Sharp, clip: FrameClip) {
   return sharp(data, { raw: { width, height, channels } }).extract({ left, top, width: right - left, height: bottom - top });
 }
 
-async function imageCopy(path: string, crop: unknown, clip: FrameClip | null, background: string, signal?: AbortSignal) {
+async function imageCopy(path: string, crop: unknown, clip: FrameClip | null, background: string, { budget, signal }: PageImageContext) {
   const bytes = await readStoredImage(path, MAX_NOTE_FILE_BYTES, signal);
   if (signal?.aborted || !sniffImage(bytes)) return null;
   // 実データをデコードし、GIF は先頭フレームのみ、位置情報などのメタデータを除いて渡す。
   const image = sharp(bytes, { limitInputPixels: 80_000_000 }).autoOrient();
   if (crop != null) {
-    const bounded = cropRegion(crop, (await image.metadata()).autoOrient);
+    const bounds = (await image.metadata()).autoOrient;
+    budget.imageSizes.set(path, bounds);
+    const bounded = cropRegion(crop, bounds);
     if (!bounded) return null;
     image.extract(bounded);
   }
@@ -92,7 +94,8 @@ async function imageCopy(path: string, crop: unknown, clip: FrameClip | null, ba
   return (await prepareClaudeImage(copy, "image/jpeg", MAX_IMAGE_BYTES)).buffer;
 }
 
-export async function readWhiteboardImages(page: AdapterPage, { userId, budget, signal }: PageImageContext) {
+export async function readWhiteboardImages(page: AdapterPage, context: PageImageContext) {
+  const { userId, budget, signal } = context;
   const { elements, files, appState } = storedToScene(page.data);
   const color = appState.viewBackgroundColor;
   const background = color && /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(color) ? color : "#fff";
@@ -119,15 +122,18 @@ export async function readWhiteboardImages(page: AdapterPage, { userId, budget, 
     if (signal?.aborted) return null;
     const file = typeof el.fileId === "string" && Object.hasOwn(files, el.fileId) ? files[el.fileId] : null;
     const ref = parseNoteFileUrl(file?.dataURL);
-    const crop = cropRegion(el.crop);
-    if (!ref || ref === "empty" || ref.ownerId !== userId || !isImageExtension(ref.extension) || crop === false) {
+    if (!ref || ref === "empty" || ref.ownerId !== userId || !isImageExtension(ref.extension)) {
+      failed.push(el.id);
+      continue;
+    }
+    const crop = cropRegion(el.crop, budget.imageSizes.get(ref.path));
+    if (crop === false) {
       failed.push(el.id);
       continue;
     }
     const clip = frameClip(el, box, typeof el.frameId === "string" ? frames.get(el.frameId) : undefined);
     if (clip === false) continue;
-    const bounds = el.crop as Box | null;
-    const key = JSON.stringify([page.id, ref.path, bounds ? [bounds.x, bounds.y, bounds.width, bounds.height] : null, clip, background]);
+    const key = JSON.stringify([page.id, ref.path, crop, clip, background]);
     if (batch.has(key) || budget.sent.has(key)) {
       repeated.set(el.id, key);
       continue;
@@ -149,9 +155,11 @@ export async function readWhiteboardImages(page: AdapterPage, { userId, budget, 
     }
     attempts++;
     // 欠損・破損した 1 枚があっても、ほかの画像とページ本文は返す。
-    const copy = await imageCopy(ref.path, el.crop, clip, background, signal).catch(() => null);
+    const copy = await imageCopy(ref.path, el.crop, clip, background, context).catch(() => null);
     if (!copy) {
-      failedKeys.add(key);
+      // A rejected out-of-bounds crop may round to the same pixel box as a
+      // valid one. Only remember a decode failure against that shared key.
+      if (cropRegion(el.crop, budget.imageSizes.get(ref.path)) !== false) failedKeys.add(key);
       failed.push(el.id);
       continue;
     }

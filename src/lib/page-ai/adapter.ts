@@ -70,6 +70,9 @@ export function createPageImageBudget(availableBytes = Infinity, availableImages
     remainingBytes: Math.max(0, Math.min(10 * 1024 * 1024, availableBytes)),
     maxImages: Math.max(0, Math.min(50, availableImages)),
     sent: new Map<string, string>(),
+    // Oriented dimensions of owned rasters decoded in this answer. A later
+    // crop must pass bounds checks even if its rounded pixels were sent.
+    imageSizes: new Map<string, { width: number; height: number }>(),
     failed: new Set<string>(),
     reported: new Set<string>(),
   };
