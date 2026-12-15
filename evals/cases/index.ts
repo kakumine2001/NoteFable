@@ -1,3 +1,4 @@
+import { EDITOR_CASES } from "./editor";
 import type { EvalCase } from "../harness/types";
 import { LOOP_CASES } from "./loop";
 import { NOTE_CASES } from "./notes";
@@ -12,6 +13,7 @@ export const GOLDEN_CASES: readonly EvalCase[] = [
   ...SLIDES_CASES,
   ...SAFETY_CASES,
   ...LOOP_CASES,
+  ...EDITOR_CASES,
 ];
 
 const seen = new Set<string>();

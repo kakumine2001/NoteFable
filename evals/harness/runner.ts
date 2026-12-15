@@ -432,7 +432,7 @@ export async function executeEvalCase(opts: ExecuteEvalCaseOptions): Promise<Eva
       }
       cursor += 1;
       rounds += 1;
-      const sse = encodeTurnForProvider(provider, turn, rounds);
+      const sse = encodeTurnForProvider(provider, typeof turn === "function" ? turn(toolResults) : turn, rounds);
       const telemetry = extractTelemetryFromUpstreamSse(provider, sse, rounds);
       toolCalls.push(...telemetry.toolCalls);
       tokens = mergeUsage(tokens, telemetry.usage);
