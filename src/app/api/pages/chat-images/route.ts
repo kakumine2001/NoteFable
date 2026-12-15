@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { getOrCreateUser } from "@/lib/auth";
 import { msg } from "@/lib/i18n/translate";
 import { noteApiError } from "@/lib/note-api";
-import { MAX_NOTE_FILE_BYTES, NOTE_IMAGE_EXTENSIONS, noteFileUrl, safeFileName, sniffImage } from "@/lib/note-file-keys";
+import { MAX_NOTE_FILE_BYTES, NOTE_IMAGE_EXTENSIONS, fitNoteFileName, noteFileUrl, sniffImage } from "@/lib/note-file-keys";
 import { prisma } from "@/lib/prisma";
 import { readStoredImage } from "@/lib/storage";
 import { scheduleStorageMaintenance, storeFile } from "@/lib/stored-files";
@@ -14,21 +14,6 @@ export const runtime = "nodejs";
 // POST はその 1 枚をノートのファイル（note-files）へ写して URL を返す（スライドの保存で使用中になる）。
 // 表示中の枝の発言（active）の添付だけ。画像はプレビュー用に /api/attachments/:id/image（持ち主を確かめる）で読む。
 const LIST_LIMIT = 60;
-// URL 全体の上限（parseNoteFileUrl の 600 文字）に収まるよう、長い（CJK などの）ファイル名を縮める。
-const URL_BUDGET = 560;
-// 文字は code point 単位で切る（絵文字などのサロゲートペアを分けると URL にできない）。
-function fitName(path: string, name: string, extension: string) {
-  // 切れた（対になっていない）サロゲートは捨てる。
-  const whole = name.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
-  const dot = whole.lastIndexOf(".");
-  const base = Array.from(dot > 0 ? whole.slice(0, dot) : whole);
-  const suffix = dot > 0 ? whole.slice(dot) : "";
-  for (let length = base.length; length > 0; length = length > 10 ? length - 10 : length - 1) {
-    const candidate = base.slice(0, length).join("") + suffix;
-    if (noteFileUrl(path, candidate).length <= URL_BUDGET) return candidate;
-  }
-  return `image.${extension}`;
-}
 
 export async function GET() {
   try {
@@ -65,7 +50,7 @@ export async function POST(request: Request) {
     if (!mime) return NextResponse.json({ error: msg("Choose a PNG, JPEG, WebP or GIF image.") }, { status: 400 });
     const extension = NOTE_IMAGE_EXTENSIONS[mime];
     const path = `note-files/${user.id}/${randomUUID()}.${extension}`;
-    const name = fitName(path, safeFileName(attachment.filename) || `image.${extension}`, extension);
+    const name = fitNoteFileName(path, attachment.filename, `image.${extension}`);
     // 写しも新しいファイルなので容量に数える。上限なら 413（code: "storage_limit"）。
     await storeFile(user, { path, kind: "NOTE_FILE", buffer, mimeType: mime });
     scheduleStorageMaintenance();

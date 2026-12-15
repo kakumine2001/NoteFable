@@ -3,6 +3,8 @@ import { MAX_UPLOAD_FILES, MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_TOTAL_BYTES, MAX_MU
 import { msg, fmt } from "@/lib/i18n/translate";
 import { defangDelimiters } from "@/lib/context-markers";
 import { safeErrorFields } from "@/lib/harness-log";
+import { safeSlice } from "@/lib/page-ai/clip";
+import { cleanUploadText, decodeUploadText } from "@/lib/upload-text";
 export { MAX_UPLOAD_FILES, MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_TOTAL_BYTES, MAX_MULTIPART_REQUEST_BYTES } from "@/lib/upload-limits";
 
 export type PreparedAttachment = {
@@ -20,7 +22,7 @@ export type PreparedAttachment = {
   imageStoragePath?: string;
   // Size of the provider input copy; the saved size above always describes the original.
   imageInputBytes?: number;
-  // 履歴の文字数の上限で extractedText をさらに切ったとき true（モデルへ渡す文に「途中まで」と書く。DB には保存しない）。
+  // 抽出時または履歴の文字数の上限で切ったとき true（モデルへ渡す文に「途中まで」と書く。DB には保存しない）。
   truncated?: boolean;
 };
 
@@ -30,6 +32,12 @@ export const MAX_TEXT_CHARS = 120_000;
 
 // MIME type が曖昧でもテキストとして読める拡張子。
 const TEXT_EXTENSIONS = [".md", ".markdown", ".json", ".csv", ".tsv", ".txt"];
+
+function extractText(attachment: PreparedAttachment, raw: string) {
+  const text = cleanUploadText(raw);
+  attachment.extractedText = safeSlice(text, MAX_TEXT_CHARS);
+  if (attachment.extractedText.length < text.length) attachment.truncated = true;
+}
 
 export class AttachmentValidationError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -127,14 +135,13 @@ export async function prepareAttachments(files: File[], claudeImageMaxBytes?: nu
       const buffer = Buffer.from(await file.arrayBuffer());
       // どの種類の添付でも共通して DB に残す基本情報。
       const base: PreparedAttachment = {
-        filename: file.name,
+        filename: cleanUploadText(file.name),
         mimeType: file.type || "application/octet-stream",
         size: file.size,
       };
 
       if (isTextLike(file)) {
-        // テキスト系は UTF-8 として読み、プロンプト上限に合わせて切り詰める。
-        base.extractedText = buffer.toString("utf8").slice(0, MAX_TEXT_CHARS);
+        extractText(base, decodeUploadText(buffer));
       } else if (isPdf(file)) {
         // PDF は pdf-parse を遅延 import し、PDF 添付がない通常送信では読み込まない。
         const { PDFParse } = await import("pdf-parse");
@@ -142,7 +149,7 @@ export async function prepareAttachments(files: File[], claudeImageMaxBytes?: nu
         const parser = new PDFParse({ data: buffer });
         try {
           const parsed = await parser.getText();
-          base.extractedText = parsed.text.slice(0, MAX_TEXT_CHARS);
+          extractText(base, parsed.text);
         } finally {
           await parser.destroy();
         }
@@ -200,7 +207,7 @@ export function buildAttachmentPrompt(attachments: PreparedAttachment[]) {
       // MIME type はブラウザから来る値なので、改行などを空白にして見出しの行の中に収める。
       const type = attachment.mimeType.replace(/[^\w.+\-/;= ]/g, " ").replace(/\s+/g, " ").trim().slice(0, 100);
       return [
-        `=== Uploaded file ${index + 1}: ${JSON.stringify(attachment.filename.slice(0, 200))} (${type}) ===`,
+        `=== Uploaded file ${index + 1}: ${JSON.stringify(safeSlice(attachment.filename, 200))} (${type}) ===`,
         defangDelimiters(text),
         ...(truncated ? [`[truncated: only the first ${text.length} characters of this file are shown]`] : []),
         `=== End of uploaded file ${index + 1} ===`,

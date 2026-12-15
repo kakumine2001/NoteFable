@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
-  const stored = { findMany: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn(), create: vi.fn(), createMany: vi.fn() };
+  const stored = { findMany: vi.fn(), updateMany: vi.fn(), updateManyAndReturn: vi.fn(), deleteMany: vi.fn(), create: vi.fn(), createMany: vi.fn() };
   const prisma = {
     storedFile: stored,
     notePage: { findMany: vi.fn() },
     noteRevision: { findMany: vi.fn() },
     attachment: { findMany: vi.fn() },
+    chatProjectFile: { findMany: vi.fn() },
     user: { findMany: vi.fn(), findUnique: vi.fn() },
     maintenanceJob: { createMany: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
     $queryRaw: vi.fn(),
@@ -153,15 +154,25 @@ describe("references", () => {
 
 describe("claiming the files of whiteboards and slide decks", () => {
   it("finds the files inside the content in the database, for the owner's pages only, and claims only released rows", async () => {
-    const tx = { $executeRaw: vi.fn() };
+    const path = `note-files/m1/${uuid(1)}.png`;
+    const tx = mocks.prisma;
+    tx.$queryRaw.mockResolvedValue([{ path, deletingAt: null }]);
+    tx.storedFile.updateMany.mockResolvedValue({ count: 1 });
     await claimCanvasFiles(tx as never, [], "m1");
-    expect(tx.$executeRaw).not.toHaveBeenCalled();
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
     await claimCanvasFiles(tx as never, ["w1", "w2"], "m1");
-    const query = tx.$executeRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
-    expect(query.sql).toContain('UPDATE "notefable"."StoredFile" f SET "releasedAt" = NULL');
+    const query = tx.$queryRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
     expect(query.sql).toContain('f."releasedAt" IS NOT NULL');
+    expect(query.sql).toContain('f."deletingAt" IS NOT NULL');
+    expect(query.sql).toContain('p."deletedAt" IS NULL');
     expect(query.sql).toContain('JOIN "notefable"."NotePage" p ON p."id" = c."noteId" AND p."userId" = ');
     expect(query.values).toEqual(expect.arrayContaining(["m1", "w1", "w2", NOTE_FILE_REFERENCE]));
+    expect(tx.storedFile.updateMany).toHaveBeenCalledWith({
+      where: { path: { in: [path] }, userId: "m1", deletingAt: null },
+      data: { releasedAt: null },
+    });
+    tx.storedFile.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(claimCanvasFiles(tx as never, ["w1"], "m1")).rejects.toMatchObject({ status: 400 });
   });
 
   it("serializes claimStoredFiles and discardUnreferencedNoteFiles with the same user lock and rejects deleting rows", async () => {
@@ -172,7 +183,7 @@ describe("claiming the files of whiteboards and slide decks", () => {
       { path: freePath, userId: "m1", kind: "NOTE_FILE" },
     ]);
     mocks.prisma.$queryRaw.mockResolvedValueOnce([{ id: uuid(1) }]);
-    mocks.prisma.storedFile.updateMany.mockResolvedValueOnce({ count: 1 });
+    mocks.prisma.storedFile.updateManyAndReturn.mockResolvedValueOnce([{ path: freePath }]);
     mocks.prisma.storedFile.deleteMany.mockResolvedValueOnce({ count: 1 });
     mocks.remove.mockResolvedValueOnce(undefined);
 
@@ -182,9 +193,10 @@ describe("claiming the files of whiteboards and slide decks", () => {
     const discardLock = mocks.prisma.$executeRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
     expect(discardLock.sql).toContain("pg_advisory_xact_lock");
     expect(discardLock.values).toEqual(["notefable-note-files:m1"]);
-    expect(mocks.prisma.storedFile.updateMany).toHaveBeenCalledWith({
+    expect(mocks.prisma.storedFile.updateManyAndReturn).toHaveBeenCalledWith({
       where: { path: { in: [freePath] }, userId: "m1", kind: "NOTE_FILE", releasedAt: { not: null }, deletingAt: null },
       data: { deletingAt: expect.any(Date) },
+      select: { path: true },
     });
     expect(mocks.remove).toHaveBeenCalledWith(freePath);
     expect(mocks.remove).not.toHaveBeenCalledWith(keepPath);
@@ -192,12 +204,12 @@ describe("claiming the files of whiteboards and slide decks", () => {
     // すでに deletingAt が立っているファイルを claimStoredFiles で参照しようとしたら保存を拒否する。
     mocks.prisma.$executeRaw.mockClear();
     mocks.prisma.storedFile.updateMany.mockClear();
-    mocks.prisma.storedFile.findMany.mockResolvedValueOnce([{ path: freePath }]);
+    mocks.prisma.storedFile.findMany.mockResolvedValueOnce([{ path: freePath, deletingAt: new Date() }]);
     await expect(claimStoredFiles(mocks.prisma as never, [freePath], "m1"))
       .rejects.toMatchObject({ status: 400, message: "Stored image not found." });
     await expect(
       (async () => {
-        mocks.prisma.storedFile.findMany.mockResolvedValueOnce([{ path: freePath }]);
+        mocks.prisma.storedFile.findMany.mockResolvedValueOnce([{ path: freePath, deletingAt: new Date() }]);
         return claimStoredFiles(mocks.prisma as never, [freePath], "m1");
       })(),
     ).rejects.toBeInstanceOf(NoteValidationError);
@@ -207,12 +219,39 @@ describe("claiming the files of whiteboards and slide decks", () => {
     expect(mocks.prisma.storedFile.updateMany).not.toHaveBeenCalled();
 
     // deletingAt のない通常の行はロックを取った上で使用中へ戻す。
-    mocks.prisma.storedFile.findMany.mockResolvedValueOnce([]);
+    mocks.prisma.storedFile.findMany.mockResolvedValueOnce([{ path: keepPath, deletingAt: null }]);
+    mocks.prisma.storedFile.updateMany.mockResolvedValueOnce({ count: 1 });
     await claimStoredFiles(mocks.prisma as never, [keepPath], "m1");
     expect(mocks.prisma.storedFile.updateMany).toHaveBeenCalledWith({
-      where: { path: { in: [keepPath] }, userId: "m1", deletingAt: null, releasedAt: { not: null } },
+      where: { path: { in: [keepPath] }, userId: "m1", deletingAt: null },
       data: { releasedAt: null },
     });
+  });
+
+  it("rejects partial claims when collection marks or removes a previously observed file", async () => {
+    const paths = [1, 2].map((n) => `note-files/m1/${uuid(n)}.png`);
+    mocks.prisma.storedFile.findMany.mockResolvedValueOnce(paths.map(path => ({ path, deletingAt: null })));
+    mocks.prisma.storedFile.updateMany.mockResolvedValueOnce({ count: 1 });
+    await expect(claimStoredFiles(mocks.prisma as never, paths, "m1")).rejects.toMatchObject({ status: 400 });
+    expect(mocks.prisma.storedFile.findMany).toHaveBeenCalledWith({
+      where: { path: { in: paths }, userId: "m1", OR: [{ releasedAt: { not: null } }, { deletingAt: { not: null } }] },
+      select: { path: true, deletingAt: true },
+    });
+  });
+
+  it("leaves held and untracked legacy files alone", async () => {
+    mocks.prisma.storedFile.findMany.mockResolvedValueOnce([]);
+    await claimStoredFiles(mocks.prisma as never, [`note-files/m1/${uuid(1)}.png`], "m1");
+    expect(mocks.prisma.storedFile.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("never deletes a file reclaimed before immediate cleanup could mark it", async () => {
+    const path = `note-files/m1/${uuid(1)}.png`;
+    mocks.prisma.storedFile.findMany.mockResolvedValueOnce([{ path, userId: "m1", kind: "NOTE_FILE" }]);
+    mocks.prisma.$queryRaw.mockResolvedValueOnce([]);
+    mocks.prisma.storedFile.updateManyAndReturn.mockResolvedValueOnce([]);
+    expect(await discardUnreferencedNoteFiles("m1", [path])).toBe(0);
+    expect(mocks.remove).not.toHaveBeenCalled();
   });
 });
 
@@ -253,6 +292,19 @@ describe("unused file collection", () => {
     expect(mocks.prisma.storedFile.updateMany).toHaveBeenCalledWith({ where: { path: "images/2026/11/01/reused.png", deletingAt: null }, data: { releasedAt: null } });
     expect(mocks.prisma.storedFile.updateMany).toHaveBeenCalledWith({ where: { path: "images/2026/11/01/gone.png", releasedAt: { lt: cutoff }, deletingAt: null }, data: { deletingAt: new Date(now) } });
     expect(mocks.prisma.storedFile.deleteMany.mock.calls).toEqual([[{ where: { path: "images/2026/11/01/gone.png", deletingAt: { not: null } } }]]);
+  });
+
+  it("rechecks project file references after the grace period before deleting", async () => {
+    const live = "project-files/m1/live.txt";
+    const unused = "project-files/m1/unused.txt";
+    queries([], [file(live, "PROJECT_FILE"), file(unused, "PROJECT_FILE")], [unused]);
+    mocks.prisma.chatProjectFile.findMany.mockResolvedValue([{ storagePath: live }]);
+    mocks.prisma.storedFile.updateMany.mockResolvedValue({ count: 1 });
+    expect(await collectUnusedFiles(now)).toEqual({ released: 0, started: 1, deleted: 1 });
+    expect(mocks.prisma.storedFile.updateMany).toHaveBeenCalledWith({
+      where: { path: unused, releasedAt: { lt: cutoff }, deletingAt: null }, data: { deletingAt: new Date(now) },
+    });
+    expect(mocks.remove).toHaveBeenCalledExactlyOnceWith(unused);
   });
 
   it("checks note files of a limited number of owners per batch and leaves the rest unchecked for the next round", () => {

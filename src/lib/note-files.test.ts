@@ -31,6 +31,8 @@ describe("note file URLs", () => {
   it("cleans file names", () => {
     expect(safeFileName("../../a/b\\c:d*e?.txt")).toBe("cde.txt");
     expect(safeFileName("x".repeat(500)).length).toBe(120);
+    expect(safeFileName("x".repeat(115) + "😀.png")).toBe("x".repeat(115) + ".png");
+    expect(safeFileName("ab\ud800c.pdf")).toBe("abc.pdf");
     expect(safeFileName(undefined)).toBe("");
   });
 });
@@ -43,7 +45,9 @@ describe("classifyUpload", () => {
     const text = Buffer.from("hello");
     expect(classifyUpload(text, "notes.PDF")).toEqual({ kind: "file", extension: "pdf" });
     expect(classifyUpload(text, "data.csv")).toEqual({ kind: "file", extension: "csv" });
-    for (const name of ["a.exe", "a.html", "a.svg", "a.js", "a.bat", "noextension", ".pdf.exe"]) expect(classifyUpload(text, name)).toBeNull();
+    for (const name of ["a.exe", "a.html", "a.svg", "a.js", "a.bat", "noextension", ".pdf.exe", "a".repeat(116) + ".pdf.exe", "a".repeat(116) + ".txt" + "x".repeat(15)]) {
+      expect(classifyUpload(text, name)).toBeNull();
+    }
   });
 });
 

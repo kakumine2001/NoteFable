@@ -163,11 +163,12 @@ export async function discardUnreferencedNoteFiles(userId: string, paths: string
     const used = await referencedPaths(rows, tx);
     const unused = rows.filter((row) => !used.has(row.path)).map((row) => row.path);
     if (!unused.length) return [];
-    await tx.storedFile.updateMany({
+    const marked = await tx.storedFile.updateManyAndReturn({
       where: { path: { in: unused }, userId, kind: "NOTE_FILE", releasedAt: { not: null }, deletingAt: null },
       data: { deletingAt: now },
+      select: { path: true },
     });
-    return unused;
+    return marked.map((row) => row.path);
   });
   let deleted = 0;
   for (const path of toDelete) {
@@ -191,28 +192,34 @@ export async function claimStoredFile(tx: Db, path: string, userId: string) {
   return claimed.count > 0;
 }
 
-// ノートの本文に入ったファイルを、保存の処理の中で「使用中」に戻す（参照が付いたので猶予の数え直しを止める）。
-// 行を書き換えるのは参照がないとされていたものだけ。記録のない古いファイルは止めないが、
-// すでに削除中（deletingAt != null）の行を参照しようとした場合は保存を断り、消えるファイルを参照させない。
+type ReleasedFile = { path: string; deletingAt: Date | null };
+
+// 巡回は利用者ロックを取らない。読んだ後に削除中になった行や、行ごと消えたファイルも保存させない。
+// すでに巡回が使用中に戻していたら、その行も更新して数える。
+async function claimReleasedFiles(tx: Db, rows: ReleasedFile[], userId: string) {
+  if (!rows.length) return;
+  if (rows.some((row) => row.deletingAt !== null)) throw new NoteValidationError(msg("Stored image not found."), 400);
+  const claimed = await tx.storedFile.updateMany({
+    where: { path: { in: rows.map((row) => row.path) }, userId, deletingAt: null },
+    data: { releasedAt: null },
+  });
+  if (claimed.count !== rows.length) throw new NoteValidationError(msg("Stored image not found."), 400);
+}
+
+// 記録のない古いファイルは止めず、解放済み・削除中の行だけを確認する。
 export async function claimStoredFiles(tx: Db, paths: string[], userId: string) {
   const unique = [...new Set(paths)];
   if (!unique.length) return;
-  if (typeof tx.$executeRaw === "function") {
-    await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${`notefable-note-files:${userId}`}))`);
-  }
-  if (typeof tx.storedFile?.findMany === "function") {
-    const deleting = await tx.storedFile.findMany({
-      where: { path: { in: unique }, userId, deletingAt: { not: null } },
-      select: { path: true },
-      take: 1,
-    });
-    if (deleting?.length) throw new NoteValidationError(msg("Stored image not found."), 400);
-  }
-  await tx.storedFile.updateMany({ where: { path: { in: unique }, userId, deletingAt: null, releasedAt: { not: null } }, data: { releasedAt: null } });
+  await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${`notefable-note-files:${userId}`}))`);
+  const rows = await tx.storedFile.findMany({
+    where: { path: { in: unique }, userId, OR: [{ releasedAt: { not: null } }, { deletingAt: { not: null } }] },
+    select: { path: true, deletingAt: true },
+  });
+  await claimReleasedFiles(tx, rows, userId);
 }
 
 // 保存するノートの本文に入っている自分のファイルを、同じトランザクションで「使用中」に戻す（後片付けに消させない）。
-// assertNoteFilesOwner を通したあとで呼ぶ。見つからない・消えかけのファイルがあっても保存は止めない。
+// assertNoteFilesOwner を通したあとで呼ぶ。
 export async function claimNoteFiles(tx: Db, blocks: unknown, userId: string) {
   await claimStoredFiles(tx, noteFilePaths(blocks), userId);
 }
@@ -222,15 +229,16 @@ export async function claimNoteFiles(tx: Db, blocks: unknown, userId: string) {
 // 行を書き換えるので、写している間に元のページからファイルが外されても、後片付けの「削除中」への切り替えはこの複製の確定を待つ。
 export async function claimCanvasFiles(tx: Db, noteIds: string[], userId: string) {
   if (!noteIds.length) return;
-  await tx.$executeRaw(Prisma.sql`
-    UPDATE ${table("StoredFile")} f SET "releasedAt" = NULL
-    WHERE f."userId" = ${userId} AND f."kind" = 'NOTE_FILE' AND f."deletingAt" IS NULL AND f."releasedAt" IS NOT NULL
+  const rows = await tx.$queryRaw<ReleasedFile[]>(Prisma.sql`
+    SELECT f."path", f."deletingAt" FROM ${table("StoredFile")} f
+    WHERE f."userId" = ${userId} AND f."kind" = 'NOTE_FILE' AND (f."releasedAt" IS NOT NULL OR f."deletingAt" IS NOT NULL)
       AND lower(substring(f."path" from ${NOTE_FILE_ID_SQL})) IN (
         SELECT lower(m[1]) FROM ${table("NoteCanvas")} c
         JOIN ${table("NotePage")} p ON p."id" = c."noteId" AND p."userId" = ${userId}
         CROSS JOIN LATERAL regexp_matches(c."data"::text, ${NOTE_FILE_REFERENCE}, 'gi') AS m
-        WHERE c."noteId" IN (${Prisma.join(noteIds)})
+        WHERE c."noteId" IN (${Prisma.join(noteIds)}) AND p."deletedAt" IS NULL
       )`);
+  await claimReleasedFiles(tx, rows, userId);
 }
 
 // ---------- 参照の確認 ----------

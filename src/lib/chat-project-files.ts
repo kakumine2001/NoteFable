@@ -1,8 +1,10 @@
 import { randomUUID } from "crypto";
 import { MAX_PROJECT_FILE_BYTES, MAX_PROJECT_FILE_TEXT_CHARS, PROJECT_TEXT_EXTENSIONS } from "@/lib/chat-project-meta";
-import { NOTE_IMAGE_EXTENSIONS, safeFileName, sniffImage } from "@/lib/note-file-keys";
+import { NOTE_IMAGE_EXTENSIONS, safeFileName, sniffImage, uploadFileExtension } from "@/lib/note-file-keys";
 import { NoteValidationError } from "@/lib/note-document";
 import { msg } from "@/lib/i18n/translate";
+import { safeSlice } from "@/lib/page-ai/clip";
+import { cleanUploadText, decodeUploadText } from "@/lib/upload-text";
 
 const TEXT_EXT_SET = new Set<string>(PROJECT_TEXT_EXTENSIONS);
 
@@ -52,8 +54,8 @@ export async function prepareProjectFile(buffer: Buffer, rawName: string, rawMim
     throw new NoteValidationError(msg("Files must be 4 MB or smaller."), 413);
   }
 
-  const filename = (safeFileName(rawName) || "file").slice(0, 180);
-  const ext = filename.includes(".") ? (filename.split(".").pop()?.toLowerCase() ?? "") : "";
+  const filename = safeFileName(rawName) || "file";
+  const ext = uploadFileExtension(rawName);
 
   const sniffedImage = sniffImage(buffer);
   if (sniffedImage) {
@@ -71,7 +73,7 @@ export async function prepareProjectFile(buffer: Buffer, rawName: string, rawMim
       const parser = new PDFParse({ data: buffer });
       try {
         const parsed = await parser.getText();
-        extracted = parsed.text.replace(/\u0000/g, "").trim().slice(0, MAX_PROJECT_FILE_TEXT_CHARS);
+        extracted = safeSlice(cleanUploadText(parsed.text).trim(), MAX_PROJECT_FILE_TEXT_CHARS);
       } finally {
         await parser.destroy();
       }
@@ -84,12 +86,14 @@ export async function prepareProjectFile(buffer: Buffer, rawName: string, rawMim
   const isAllowedTextExt = Boolean(ext && TEXT_EXT_SET.has(ext));
   const isGenericTextMime = Boolean(rawMimeType?.startsWith("text/")) && !ext;
   if (isAllowedTextExt || isGenericTextMime) {
-    if (buffer.includes(0)) {
+    // バイナリ判定は復号後に行う。UTF-16 の ASCII 文字にも 0 バイトは含まれる。
+    const text = decodeUploadText(buffer);
+    if (text.includes("\0")) {
       throw new NoteValidationError(msg("This file type is not supported. Use a PDF, text or code file, or an image (JPEG, PNG, WebP, GIF)."), 400);
     }
     const extension = isAllowedTextExt ? ext : "txt";
     const mimeType = TEXT_MIME_BY_EXT[extension] ?? "text/plain";
-    const extracted = buffer.toString("utf8").replace(/\r\n?/g, "\n").trim().slice(0, MAX_PROJECT_FILE_TEXT_CHARS);
+    const extracted = safeSlice(text.replace(/\r\n?/g, "\n").trim(), MAX_PROJECT_FILE_TEXT_CHARS);
     return { kind: "text", extension, mimeType, filename, extractedText: extracted || null };
   }
 

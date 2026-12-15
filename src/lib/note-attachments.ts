@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NOTE_FENCES, type Fence } from "@/lib/markdown-fences";
 import { ATTACHMENT_IMAGE_LINE } from "@/lib/note-attachment-reference";
-import { MAX_NOTE_FILE_BYTES, NOTE_IMAGE_EXTENSIONS, isNoteImageUrl, noteFileUrl, safeFileName, sniffImage } from "@/lib/note-file-keys";
+import { MAX_NOTE_FILE_BYTES, NOTE_IMAGE_EXTENSIONS, isNoteImageUrl, fitNoteFileName, noteFileUrl, sniffImage } from "@/lib/note-file-keys";
 import { PageEditError } from "@/lib/page-edit";
 import { prisma } from "@/lib/prisma";
 import { readStoredImage } from "@/lib/storage";
@@ -14,8 +14,6 @@ import { StorageLimitError } from "@/lib/usage-plans";
 
 export const MAX_ATTACHMENT_IMAGES_PER_PROPOSAL = 5;
 const LIST_LIMIT = 30;
-// URL 全体の上限（parseNoteFileUrl の 600 文字）に収まるよう、ファイル名を縮める時の目標。
-const URL_BUDGET = 560;
 
 // excludeMessageIds は、再生成で置き換えられる発言（保存するまでは表示中のまま残っている）。その添付は見せない。
 export async function listChatAttachments(userId: string, sessionId: string, excludeMessageIds: string[] = []) {
@@ -62,18 +60,6 @@ function findReferences(lines: string[], imageReferenceLines: ImageReferenceLine
   return found;
 }
 
-// 長い（CJK など）ファイル名で URL が上限を超えて画像として扱われなくならないよう、名前を縮める。
-function fitName(path: string, name: string, extension: string) {
-  const dot = name.lastIndexOf(".");
-  const base = dot > 0 ? name.slice(0, dot) : name;
-  const suffix = dot > 0 ? name.slice(dot) : "";
-  for (let length = base.length; length > 0; length = length > 10 ? length - 10 : length - 1) {
-    const candidate = base.slice(0, length) + suffix;
-    if (noteFileUrl(path, candidate).length <= URL_BUDGET) return candidate;
-  }
-  return `image.${extension}`;
-}
-
 // 複数の markdown（編集案ならすべての edit）をまとめて処理する。
 // 1) 参照を全部集めて検証し（画像を書く前に失敗できる）、2) まとめてコピーし、3) 参照を URL に置き換える。
 // 同じ添付は 1 回だけコピーし、1 回の提案で使える画像は MAX_ATTACHMENT_IMAGES_PER_PROPOSAL 枚まで。
@@ -115,7 +101,7 @@ export function createAttachmentResolver(userId: string, sessionId: string, excl
     for (const image of prepared) {
       const extension = NOTE_IMAGE_EXTENSIONS[image.mime];
       const path = `note-files/${userId}/${randomUUID()}.${extension}`;
-      const name = fitName(path, safeFileName(image.filename) || `image.${extension}`, extension);
+      const name = fitNoteFileName(path, image.filename, `image.${extension}`);
       const url = noteFileUrl(path, name);
       if (!isNoteImageUrl(url)) throw new PageEditError(`attachment:${image.id} cannot be placed in a note.`);
       // コピーも新しいファイルなので、持ち主の容量に数える（入らなければ、モデルに理由を返して提案を作らない）。

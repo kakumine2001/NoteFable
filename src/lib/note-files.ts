@@ -1,5 +1,5 @@
 import { NoteValidationError } from "@/lib/note-document";
-import { NOTE_FILE_TYPES, NOTE_IMAGE_EXTENSIONS, parseNoteFileUrl, safeFileName, sniffImage } from "@/lib/note-file-keys";
+import { NOTE_FILE_TYPES, NOTE_IMAGE_EXTENSIONS, parseNoteFileUrl, sniffImage, uploadFileExtension } from "@/lib/note-file-keys";
 import { msg } from "@/lib/i18n/translate";
 import { isColumnContainer } from "@/lib/note-columns";
 
@@ -8,7 +8,7 @@ export function classifyUpload(buffer: Buffer, originalName: string):
   { kind: "image" | "file"; extension: string } | null {
   const mime = sniffImage(buffer);
   if (mime) return { kind: "image", extension: NOTE_IMAGE_EXTENSIONS[mime] };
-  const extension = safeFileName(originalName).split(".").pop()?.toLowerCase() ?? "";
+  const extension = uploadFileExtension(originalName);
   if (extension && Object.hasOwn(NOTE_FILE_TYPES, extension)) return { kind: "file", extension };
   return null;
 }
