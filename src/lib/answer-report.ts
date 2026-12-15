@@ -5,6 +5,7 @@ import { blocksToMarkdown } from "@/lib/note-markdown";
 import { verifyPageImageReportToken } from "@/lib/page-image-report-token";
 import { isCanvasKind, pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { prisma } from "@/lib/prisma";
+import { readSnapshot } from "@/lib/read-snapshot";
 
 // AI が作った内容の通報（Google Play の AI 生成コンテンツのポリシー：アプリ内で不快な AI 出力を開発者に知らせられること）。
 // 対象は 5 つ：チャットの回答（messageId）、AI の提案カード（proposalId：ページの編集・新規の案）、AI が書いたページ（pageId）、
@@ -209,26 +210,29 @@ export async function findReportedPageImage(userId: string, pageId: string, repo
   return { pageId: page.id, pageKind: pageKindOf(page), path: stored.path, prompt: verified.prompt };
 }
 
-// 自分のチャットの AI の回答だけを通報できる。見つからなければ null。
+// 自分のチャットで表示中の回答と、その枝の質問だけを同じ時点で読む。
 export async function findReportedAnswer(userId: string, messageId: string) {
-  const answer = await prisma.message.findFirst({
-    where: { id: messageId, role: "ASSISTANT", session: { userId } },
-    select: {
-      id: true, sessionId: true, content: true, model: true, createdAt: true, parentId: true,
-      attachments: { where: { imageStoragePath: { not: null } }, select: { id: true, filename: true, imageStoragePath: true } },
-    },
+  return readSnapshot(async (tx) => {
+    const answer = await tx.message.findFirst({
+      where: { id: messageId, role: "ASSISTANT", active: true, session: { userId } },
+      select: {
+        id: true, sessionId: true, content: true, model: true, createdAt: true, parentId: true,
+        attachments: { where: { imageStoragePath: { not: null } }, select: { id: true, filename: true, imageStoragePath: true } },
+      },
+    });
+    if (!answer) return null;
+    // 親の記録がない古い行だけ作成順で探す。指定された親が非表示でも別の質問を付けない。
+    const prompt = answer.parentId === "root" ? null : await tx.message.findFirst({
+      where: {
+        sessionId: answer.sessionId, role: "USER", active: true,
+        ...(answer.parentId === null ? { createdAt: { lte: answer.createdAt } } : { id: answer.parentId }),
+      },
+      orderBy: { createdAt: "desc" },
+      select: { content: true },
+    });
+    const { attachments, ...rest } = answer;
+    return { ...rest, prompt: prompt?.content ?? null, images: attachments.map((image) => ({ id: image.id, filename: image.filename, path: image.imageStoragePath! })) };
   });
-  if (!answer) return null;
-  // 回答が答えた発言。親の記録があればそれ、無い行（古い行）は作成順で直前の自分の発言。
-  const prompt = await prisma.message.findFirst({
-    where: answer.parentId
-      ? { id: answer.parentId, sessionId: answer.sessionId, role: "USER" }
-      : { sessionId: answer.sessionId, role: "USER", active: true, createdAt: { lte: answer.createdAt } },
-    orderBy: { createdAt: "desc" },
-    select: { content: true },
-  });
-  const { attachments, ...rest } = answer;
-  return { ...rest, prompt: prompt?.content ?? null, images: attachments.map((image) => ({ id: image.id, filename: image.filename, path: image.imageStoragePath! })) };
 }
 
 // 自分の AI の提案だけを通報できる。提案を出した回答のモデルも付ける。見つからなければ null。
@@ -239,24 +243,29 @@ export async function findReportedProposal(userId: string, proposalId: string) {
   });
   if (!proposal) return null;
   const message = proposal.messageId
-    ? await prisma.message.findFirst({ where: { id: proposal.messageId, sessionId: proposal.sessionId }, select: { model: true } })
+    ? await prisma.message.findFirst({ where: { id: proposal.messageId, sessionId: proposal.sessionId, role: "ASSISTANT", active: true }, select: { model: true } })
     : null;
   return { ...proposal, model: message?.model ?? null };
 }
 
 // AI が書いた自分のページ（ゴミ箱のものを除く）だけを通報できる。いまの内容と、そのページに当てた AI の提案を付ける。
 export async function findReportedPage(userId: string, pageId: string) {
-  const page = await prisma.notePage.findFirst({
-    where: { id: pageId, userId, deletedAt: null, aiUpdatedAt: { not: null } },
-    select: { id: true, kind: true, title: true, blocks: true, aiUpdatedAt: true, canvas: { select: { segments: true } } },
+  const snapshot = await readSnapshot(async (tx) => {
+    const page = await tx.notePage.findFirst({
+      where: { id: pageId, userId, deletedAt: null, aiUpdatedAt: { not: null } },
+      select: { id: true, kind: true, title: true, blocks: true, aiUpdatedAt: true, canvas: { select: { segments: true } } },
+    });
+    if (!page) return null;
+    const proposals = await tx.noteProposal.findMany({
+      where: { userId, appliedPageId: pageId, status: { in: ["APPLIED", "UNDONE"] } },
+      orderBy: { createdAt: "desc" },
+      take: MAX_PAGE_PROPOSALS,
+      select: { id: true, sessionId: true, messageId: true, kind: true, status: true, autoApplied: true, createdAt: true },
+    });
+    return { page, proposals };
   });
-  if (!page) return null;
-  const proposals = await prisma.noteProposal.findMany({
-    where: { userId, appliedPageId: pageId, status: { in: ["APPLIED", "UNDONE"] } },
-    orderBy: { createdAt: "desc" },
-    take: MAX_PAGE_PROPOSALS,
-    select: { id: true, sessionId: true, messageId: true, kind: true, status: true, autoApplied: true, createdAt: true },
-  });
+  if (!snapshot) return null;
+  const { page, proposals } = snapshot;
   const kind = pageKindOf(page);
   const text = isCanvasKind(kind) ? canvasReadableText(kind, parseCanvasSegments(page.canvas?.segments)) : blocksToMarkdown(page.blocks);
   return { id: page.id, kind, title: page.title, aiUpdatedAt: page.aiUpdatedAt, text, proposals };

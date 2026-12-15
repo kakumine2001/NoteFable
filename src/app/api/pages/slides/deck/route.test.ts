@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  findPage: vi.fn(), findPages: vi.fn(), findGroup: vi.fn(), consume: vi.fn(), refund: vi.fn(), generate: vi.fn(), create: vi.fn(), embed: vi.fn(), readCanvas: vi.fn(),
+  findPage: vi.fn(), findPages: vi.fn(), findGroup: vi.fn(), consume: vi.fn(), refund: vi.fn(), generate: vi.fn(), create: vi.fn(), embed: vi.fn(), readOwnedPage: vi.fn(),
 }));
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "mine", googleSub: null }) }));
-vi.mock("@/lib/canvas-store", () => ({ readCanvasData: mocks.readCanvas }));
+vi.mock("@/lib/canvas-store", () => ({ readOwnedPage: mocks.readOwnedPage }));
 vi.mock("@/lib/prisma", () => ({ prisma: { notePage: { findFirst: mocks.findPage, findMany: mocks.findPages }, chatProject: { findFirst: mocks.findGroup } } }));
 vi.mock("@/lib/usage-limits", () => ({
   clientNetworkKey: () => null,
@@ -36,7 +36,7 @@ describe("POST /api/pages/slides/deck", () => {
     vi.clearAllMocks();
     mocks.findPage.mockReset().mockResolvedValue(null);
     mocks.findGroup.mockReset().mockResolvedValue(null);
-    mocks.readCanvas.mockReset().mockResolvedValue(null);
+    mocks.readOwnedPage.mockReset().mockResolvedValue(null);
     mocks.findPages.mockResolvedValue([{ id: "cnote1", kind: "note", title: "光合作用笔记", blocks: [{ id: "b1", type: "paragraph", props: {}, content: [{ type: "text", text: "光反应和暗反应", styles: {} }], children: [] }] }]);
     mocks.consume.mockResolvedValue({ ok: true, ticket });
     mocks.generate.mockResolvedValue({ text: REPLY, cutOff: false });
@@ -102,6 +102,7 @@ describe("POST /api/pages/slides/deck", () => {
     expect(response.status).toBe(200);
     expect((await response.json()).page).toMatchObject({ id: "cexisting" });
     expect(mocks.findPage.mock.calls[0][0].where).toEqual({ id: aiRequestPageId("mine", "slides", requestId), userId: "mine" });
+    expect(mocks.readOwnedPage).not.toHaveBeenCalled();
     // 材料は読む前に返す。
     expect(mocks.findPages).not.toHaveBeenCalled();
     expect(mocks.consume).not.toHaveBeenCalled();
@@ -301,11 +302,33 @@ describe("POST /api/pages/slides/deck", () => {
     // Replay returns only tasks that still have pendingImagePrompt and no src.
     const savedDeck = mocks.create.mock.calls[0][2].data;
     mocks.findPage.mockResolvedValueOnce({ id: "cexisting", kind: "slides", title: "光合作用", deletedAt: null });
-    mocks.readCanvas.mockResolvedValueOnce(savedDeck);
+    mocks.readOwnedPage.mockResolvedValueOnce({
+      id: "cexisting", kind: "slides", title: "Updated", version: 1, data: savedDeck, shareToken: "private", blocks: [],
+    });
     const replayed = await post(reqBody);
     expect(replayed.status).toBe(200);
     const replayedBody = await replayed.json();
-    expect(mocks.readCanvas).toHaveBeenCalledWith("mine", "cexisting");
+    expect(mocks.readOwnedPage).toHaveBeenCalledWith("mine", "cexisting");
+    expect(replayedBody.page).toEqual({ id: "cexisting", kind: "slides", title: "Updated", version: 1 });
     expect(replayedBody.imageTasks).toEqual(createdBody.imageTasks);
+  });
+
+  it("refuses an image replay trashed after the initial lookup without generating again", async () => {
+    mocks.findPage.mockResolvedValueOnce({ id: "cexisting", kind: "slides", deletedAt: null });
+    mocks.readOwnedPage.mockResolvedValueOnce(null);
+    const response = await post({ ...topicBody, options: { generateImages: true } });
+    expect(response.status).toBe(404);
+    expect(mocks.consume).not.toHaveBeenCalled();
+    expect(mocks.generate).not.toHaveBeenCalled();
+  });
+
+  it("also returns the winning snapshot after a concurrent duplicate create", async () => {
+    mocks.create.mockRejectedValueOnce(Object.assign(new Error("dup"), { code: "P2002" }));
+    mocks.findPage.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "winner", version: 0, deletedAt: null });
+    mocks.readOwnedPage.mockResolvedValueOnce({ id: "winner", version: 1, data: { slides: [] } });
+    const response = await post({ ...topicBody, options: { generateImages: true } });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ page: { id: "winner", version: 1 } });
+    expect(mocks.refund).toHaveBeenCalledTimes(1);
   });
 });

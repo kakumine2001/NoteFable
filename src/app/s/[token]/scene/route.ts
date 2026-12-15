@@ -1,10 +1,8 @@
 import { NextResponse } from "next/server";
-import { readCanvasDataForShare } from "@/lib/canvas-store";
 import { isLocale, LOCALE_COOKIE, parsePreference, resolveLocale } from "@/lib/i18n/locale";
 import { messagesFor } from "@/lib/i18n/messages";
 import { createTranslator } from "@/lib/i18n/translate";
-import { resolvePublicShare, resolvePublicShareCards } from "@/lib/note-share-server";
-import { whiteboardPageCardIds } from "@/lib/whiteboard/links";
+import { resolvePublicWhiteboard } from "@/lib/note-share-server";
 import { publicWhiteboardScene } from "@/lib/whiteboard/public";
 
 export const runtime = "nodejs";
@@ -38,14 +36,11 @@ export async function GET(request: Request, { params }: Params) {
   try {
     const { token } = await params;
     const pageId = new URL(request.url).searchParams.get("page");
-    const resolved = await resolvePublicShare(token, pageId, undefined, { includeEmbeddedWhiteboards: false });
-    if (!resolved || resolved.page.kind !== "whiteboard") return NextResponse.json({ error: "Not found." }, { status: 404, headers: { "Cache-Control": "no-store" } });
-    // ゴミ箱に入ったページの本体は出さない（readCanvasDataForShare は deletedAt: null で読む。読めなければ空の白板）。
-    const data = await readCanvasDataForShare(resolved.page.id) ?? { elements: [] };
-    const cardIds = whiteboardPageCardIds(data);
-    const cards = cardIds.length ? await resolvePublicShareCards(token, resolved.root, cardIds) : {};
+    const resolved = await resolvePublicWhiteboard(token, pageId);
+    if (!resolved) return NextResponse.json({ error: "Not found." }, { status: 404, headers: { "Cache-Control": "no-store" } });
+    const { data, cards } = resolved;
     const t = createTranslator(messagesFor(sceneLocale(request)));
-    const scene = publicWhiteboardScene(data, token, resolved.page.id, {
+    const scene = publicWhiteboardScene(data, token, resolved.pageId, {
       cards,
       t,
       unavailableLabel: t("This page is not available"),
