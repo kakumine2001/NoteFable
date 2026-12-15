@@ -10,6 +10,7 @@ import { discardStoredFiles } from "@/lib/stored-files";
 import { AdapterError, type AdapterPage, type CreateDraft, type EditDraft, type PageAdapter } from "./adapter";
 import { clipWithEllipsis } from "./clip";
 import { delimitPageContent } from "./delimit";
+import { DRAFT_CHECKS } from "./verify";
 
 export const FINISH_DRAFT_TOOL: ToolDefinition = {
   name: "finish_page_draft",
@@ -20,8 +21,9 @@ export const FINISH_DRAFT_TOOL: ToolDefinition = {
       noteId: { type: "string", description: "Temporary draft ID, never a saved page ID." },
       version: { type: "integer", description: "Latest draft version." },
       action: { type: "string", enum: ["submit", "undo", "discard"] },
+      checks: DRAFT_CHECKS,
     },
-    required: ["noteId", "version", "action"],
+    required: ["noteId", "version", "action", "checks"],
     additionalProperties: false,
   },
 };

@@ -162,6 +162,31 @@ describe("answer-scoped edit sessions", () => {
     expect(db.save).toHaveBeenCalledTimes(1);
   });
 
+  it("blocks submission until a slide draft has been measured, corrected and rechecked", async () => {
+    const context = ctx({ autoApply: true });
+    const one = ref(await runPageTool("propose_slides_create", {
+      title: "Shapes", draft: true, slides: [{ layout: "blank", elements: [
+        { elementType: "shape", shape: "rect", x: 35, y: 50, w: 150, h: 64 },
+      ] }],
+    }, context));
+    const [slide] = context.drafts!.read(one.noteId).page.data!.slides as { id: string; elements: { id: string }[] }[];
+    const id = slide.elements[0].id;
+    const checks = [{ target: id, property: "equalSides", expected: "true" }];
+    const rejected = await runPageTool("finish_page_draft", { ...one, action: "submit", checks }, context);
+    expect(rejected).toMatchObject({ isError: true, content: expect.stringContaining("equalSides: got false") });
+    expect(db.save).not.toHaveBeenCalled();
+    expect(db.apply).not.toHaveBeenCalled();
+    const two = ref(await runPageTool("propose_slides_edit", {
+      ...one, operations: [{ op: "update_element", slideId: slide.id, elementId: id, h: 150 }],
+    }, context));
+    const read = await runPageTool("read_note", { noteId: two.noteId, ids: [id] }, context);
+    expect(read.content).toContain('"w":150,"h":150');
+    const submitted = await runPageTool("finish_page_draft", { ...two, action: "submit", checks }, context);
+    expect(submitted.events).toMatchObject([{ type: "notefable.create_proposal", status: "applied" }]);
+    expect(db.save.mock.calls[0][0].data.payload.proposed.data.slides[0].elements).toMatchObject([{ id, w: 150, h: 150 }]);
+    expect(db.apply).toHaveBeenCalledTimes(1);
+  });
+
   it("registers one card with the actual answer runner and prevents a second pending edit", async () => {
     const onProposalId = vi.fn();
     const runner = createToolRunner({

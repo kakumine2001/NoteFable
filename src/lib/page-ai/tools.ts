@@ -17,6 +17,7 @@ import { parseSearchTerms } from "@/types/search";
 import { fmt, msg } from "@/lib/i18n/translate";
 import { AdapterError, createPageImageBudget, MAX_READ_CHARS, MAX_READ_IDS, type AdapterContext, type AdapterPage, type CreateDraft, type EditDraft, type PageAdapter, type PageImageBudget } from "@/lib/page-ai/adapter";
 import { FINISH_DRAFT_TOOL, isDraftId, withDraftOption, type PageDrafts } from "./drafts";
+import { verifyDraft } from "./verify";
 import { safeSlice, safeStart } from "@/lib/page-ai/clip";
 import { applyProposal, proposalView, saveProposal, type ProposalView } from "@/lib/page-ai/proposals";
 import { delimitFileContent, delimitPageContent } from "@/lib/page-ai/delimit";
@@ -721,6 +722,7 @@ async function finishDraft(value: unknown, ctx: ToolContext): Promise<ToolRun> {
   const source = base ? await draftSource(ctx, base) : null;
   if (ctx.signal?.aborted) return answerStopped();
   if (action === "undo") return drafts.undo(adapter, noteId, version);
+  verifyDraft(page, args(value).checks);
   const input = await drafts.take(adapter, noteId, version);
   if (input.kind === "EDIT") return publishEdit(ctx, source!, input.draft);
   return publishCreate(adapter, input.draft, ctx);

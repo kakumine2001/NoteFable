@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import { markdownToBlocks } from "@/lib/note-markdown";
+import { AdapterError, type AdapterPage } from "./adapter";
+import { verifyDraft } from "./verify";
+
+const page: AdapterPage = { id: "d", version: 1, title: "Study", kind: "note", blocks: [], icon: null, updatedAt: new Date() };
+const check = (target: string | null, property: string, expected: string) => ({ target, property, expected });
+
+describe("postconditions on normalized results", () => {
+  it("rejects a labeled rectangular diagram node even when the label promises a square", () => {
+    const conditions = [check("shape", "type", "rectangle"), check("shape", "rounded", "false"), check("shape", "equalSides", "true"), check("shape", "text", "")];
+    const square = { id: "shape", type: "rectangle", x: 0, y: 0, width: 150, height: 150 };
+    const verify = (elements: object[]) => verifyDraft({ ...page, kind: "whiteboard", data: { elements } }, conditions);
+    expect(() => verify([{ ...square, height: 64, roundness: { type: 3 } }, { type: "text", id: "t", containerId: "shape", text: "正方形" }]))
+      .toThrow(/rounded: got true.*equalSides: got false.*text: mismatch/);
+    expect(() => verify([{ ...square, height: 149.99 }])).toThrow("equalSides");
+    expect(() => verify([square])).not.toThrow();
+    expect(() => verify([{ ...square, isDeleted: true }])).toThrow("missing target");
+  });
+
+  it("checks exact unformatted note content and numbered nesting without exposing it in a failure", () => {
+    const note = { ...page, blocks: markdownToBlocks("- Topic\n  - **private** value") };
+    verifyDraft(note, [check(null, "count", "2"), check("2", "text", "private value"), check(null, "contains", "private"), check("3", "exists", "false")]);
+    try {
+      verifyDraft(note, [check("2", "text", "secret")]);
+      expect.fail("A mismatch must stop submission");
+    } catch (error) {
+      expect(error).toBeInstanceOf(AdapterError);
+      expect(String(error)).not.toMatch(/secret|private/);
+    }
+    expect(() => verifyDraft(note, [check("2", "__proto__", "x")])).toThrow("Invalid");
+    expect(() => verifyDraft(note, Array(41).fill(check(null, "count", "1")))).toThrow("40");
+    expect(() => verifyDraft(note, "broken")).toThrow("40");
+  });
+
+  it("checks deck, slide and element facts with stable IDs and logical pixels", () => {
+    const deck = { ...page, kind: "slides" as const, data: { slides: [{ id: "s", layout: "blank", elements: [
+      { type: "shape", shape: "rect", id: "e", x: 100, y: 200, w: 150, h: 150, rotation: 30 },
+    ] }] } };
+    verifyDraft(deck, [check(null, "title", "Study"), check("s", "count", "1"), check("e", "width", "150"), check("e", "rotation", "30"), check("e", "equalSides", "true")]);
+    expect(() => verifyDraft(deck, [check("e", "x", "1"), check("e", "height", "0")])).toThrow(/x: got 100.*height: got 150/);
+  });
+});
