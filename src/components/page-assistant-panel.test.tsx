@@ -20,7 +20,8 @@ vi.mock("@/components/assistant-markdown-body", () => ({ AssistantMarkdownBody: 
 vi.mock("@/components/attach-page-dialog", () => ({ AttachPageDialog: () => null }));
 vi.mock("@/components/attach-sheet", () => ({ AttachMenu: () => null }));
 vi.mock("@/components/chat-message", () => ({
-  ChatMessage: ({ message }: { message: Message }) => <p data-testid="message" data-role={message.role}>{message.content}</p>,
+  ChatMessage: ({ message, renderAnswerActions }: { message: Message; renderAnswerActions?: (message: Message) => ReactNode }) =>
+    <><p data-testid="message" data-role={message.role}>{message.content}</p>{renderAnswerActions?.(message)}</>,
 }));
 vi.mock("@/components/file-attachment", () => ({ FileTypeBadge: () => null, UploadProgressRing: () => null }));
 vi.mock("@/components/model-controls", () => ({ ModelSelect: () => null }));
@@ -100,7 +101,7 @@ describe("page assistant conversations", { timeout: 30_000 }, () => {
       value: { state: null, length: 1, pushState: () => {}, replaceState: () => {}, back: () => {} },
       configurable: true,
     });
-    Object.defineProperty(win, "location", { value: { href: "https://app.notefable.test/en/app", reload: () => {} }, configurable: true });
+    Object.defineProperty(win, "location", { value: { origin: "https://app.notefable.test", href: "https://app.notefable.test/en/app", reload: () => {} }, configurable: true });
     Object.defineProperty(win, "sessionStorage", { value: storage(() => session), configurable: true });
     Object.defineProperty(win, "localStorage", { value: storage(() => local), configurable: true });
     Object.defineProperty(win, "matchMedia", {
@@ -127,6 +128,7 @@ describe("page assistant conversations", { timeout: 30_000 }, () => {
     vi.stubGlobal("window", win);
     vi.stubGlobal("document", doc);
     vi.stubGlobal("HTMLElement", dom.window.HTMLElement);
+    vi.stubGlobal("CustomEvent", dom.window.CustomEvent);
     vi.stubGlobal("Node", dom.window.Node);
     vi.stubGlobal("getComputedStyle", () => ({ fontSize: "16px" }));
     vi.stubGlobal("navigator", { userAgent: "", onLine: true, connection: { saveData: false } });
@@ -276,6 +278,112 @@ describe("page assistant conversations", { timeout: 30_000 }, () => {
       observer.callback([{ isIntersecting: visible, target: element } as unknown as IntersectionObserverEntry], observer as unknown as IntersectionObserver);
     }
   }
+
+  const replyId = "cmgx9k2a00001abcd1234efgh";
+  const insertButton = () => doc.querySelector<HTMLButtonElement>(".note-answer-insert");
+  const copyButton = () => doc.querySelector<HTMLButtonElement>('[aria-label="Copy answer"]');
+  const savedAnswer: Message = { id: replyId, role: "ASSISTANT", content: "# My answer" };
+
+  it("only allows ordinary confirmed note replies, keeps copy while locked, and cancels a pending insert across identities", async () => {
+    const { PageAssistant, cache, dialogCache } = await setup();
+    const noteEditor = { pageId: "page-1", capture: vi.fn(), insert: vi.fn(() => true) };
+    const rows = [
+      savedAnswer,
+      { ...savedAnswer, id: crypto.randomUUID() },
+      { ...savedAnswer, id: replyId + "a", failed: true },
+      { ...savedAnswer, id: replyId + "b", content: " ", generatedImages: [{}] },
+      { ...savedAnswer, id: replyId + "c", activity: [{ kind: "failure" }] },
+      { ...savedAnswer, id: replyId + "d", activity: [{ kind: "create_proposal" }] },
+      { ...savedAnswer, id: replyId + "e", proposals: [{ id: "proposal" }] },
+      { ...savedAnswer, id: replyId + "f", content: "![Diagram](/api/attachments/a/image)" },
+    ] as Message[];
+    await seed(cache, [chat("s1")], { s1: rows });
+    const mounted = await mount(<PageAssistant {...baseProps} noteEditor={noteEditor} />);
+    await click(fab(mounted.container));
+    expect(textarea().getAttribute("placeholder")).toBe("Ask a question or edit this note…");
+    expect(insertButton()).toBeNull();
+    await answer("?noteId=", { sessions: [chat("s1")] });
+    await answer("/s1/messages", { messages: rows });
+    expect(doc.querySelectorAll(".note-answer-insert")).toHaveLength(1);
+    expect(doc.querySelectorAll('[aria-label="Copy answer"]')).toHaveLength(1);
+    await mounted.rerender(<PageAssistant {...baseProps} pageLocked noteEditor={noteEditor} />);
+    expect(textarea().getAttribute("placeholder")).toBe("Ask AI about this note");
+    expect(insertButton()).toBeNull();
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    try {
+      await click(copyButton()!);
+      expect(writeText).toHaveBeenCalledWith(savedAnswer.content);
+    } finally { Reflect.deleteProperty(navigator, "clipboard"); }
+    await mounted.rerender(<PageAssistant {...baseProps} noteEditor={{ ...noteEditor, pageId: "other" }} />);
+    expect(insertButton()).toBeNull();
+    await mounted.rerender(<PageAssistant {...baseProps} pageKind="whiteboard" noteEditor={noteEditor} />);
+    expect(insertButton()).toBeNull();
+    expect(copyButton()).toBeNull();
+    await mounted.rerender(<PageAssistant {...baseProps} noteEditor={noteEditor} />);
+    await act(async () => {
+      insertButton()!.click();
+      dialogCache.clearDialogCaches();
+      await import("@/lib/answer-export");
+    });
+    expect(noteEditor.insert).not.toHaveBeenCalled();
+    expect(insertButton()).toBeNull();
+    await mounted.unmount();
+  });
+
+  it.each(["inactive", "proposal", "partial"])("never inserts a %s reply even if it has text and no activity card", async (reason) => {
+    const { PageAssistant } = await setup();
+    const noteEditor = { pageId: "page-1", capture: vi.fn(), insert: vi.fn(() => true) };
+    const mounted = await mount(<PageAssistant {...baseProps} noteEditor={noteEditor} />);
+    await click(fab(mounted.container));
+    await answer("?noteId=", { sessions: [] });
+    await typeAndEnter("explain");
+    const done = { sessionId: "s1", userMessageId: "user", assistantMessageId: replyId, parentId: "root",
+      active: reason !== "inactive", proposals: reason === "proposal" ? 1 : 0, title: "Plan", updatedAt: chat("s1").updatedAt };
+    await act(async () => {
+      const events = 'data: "Answer"\n\n' + (reason === "partial" ? "" : "data: " + JSON.stringify({ done }) + "\n\n");
+      requests.find((request) => request.url === "/api/chat")!.resolve(new Response(events, { headers: { "X-Session-Id": "s1" } }));
+    });
+    expect(messageTexts()).toContain("Answer");
+    expect(insertButton()).toBeNull();
+    await mounted.unmount();
+  });
+
+  it.each([true, false])("inserts a completed reply once at the original selection and closes the panel (embedded: %s)", async (embedded) => {
+    const { PageAssistant } = await setup();
+    const anchor = { id: "b", type: "paragraph", children: [] };
+    const noteEditor = { pageId: "page-1", capture: vi.fn(() => anchor), insert: vi.fn(() => true) };
+    const mounted = await mount(<PageAssistant {...baseProps} embedded={embedded} noteEditor={noteEditor} selection={{ text: "Q", ids: ["a", "b"] }} />);
+    await click(fab(mounted.container));
+    await answer("?noteId=", { sessions: [] });
+    await typeAndEnter("explain");
+    expect(noteEditor.capture).toHaveBeenCalledWith(["a", "b"]);
+    expect(insertButton()).toBeNull();
+    const done = { sessionId: "s1", userMessageId: "user", assistantMessageId: replyId, parentId: "root",
+      active: true, versions: false, attachments: false, proposals: 0, title: "Plan", updatedAt: chat("s1").updatedAt };
+    await act(async () => {
+      requests.find((request) => request.url === "/api/chat")!.resolve(new Response(
+        'data: "# Heading"\n\ndata: ' + JSON.stringify({ done }) + '\n\n', { headers: { "X-Session-Id": "s1" } },
+      ));
+    });
+    const insert = insertButton()!;
+    expect(insert.textContent).toBe("Insert into note");
+    await act(async () => {
+      insert.click();
+      insert.click();
+      await import("@/lib/answer-export");
+    });
+    expect(noteEditor.insert).toHaveBeenCalledTimes(1);
+    expect(noteEditor.insert).toHaveBeenCalledWith([
+      expect.objectContaining({ type: "heading" }), expect.objectContaining({ type: "divider" }),
+      expect.objectContaining({ content: expect.arrayContaining([expect.objectContaining({ href: "https://app.notefable.test/c/s1?message=" + replyId })]) }),
+    ], anchor, !embedded);
+    expect(chatRequests()).toHaveLength(1);
+    expect(requests.some(({ url }) => url.includes("/api/pages"))).toBe(false);
+    expect(doc.querySelector(".note-ai-panel")).toBeNull();
+    expect(fab(mounted.container).getAttribute("aria-expanded")).toBe("false");
+    await mounted.unmount();
+  });
 
   it.each([true, false])("follows a delayed answer only if the reader stayed at the bottom (%s)", async (follow) => {
     const loader = await import("@/lib/assistant-markdown-loader");

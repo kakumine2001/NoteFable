@@ -2788,7 +2788,7 @@ export default function Home() {
 
         <div className={workspaceView === "pages" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
           {/* 分割表示の間は右側のペインが同じノートを開く。隠れたこちらにも編集画面を作ると、同じブロックが 2 つでき、検索結果の強調が見えない方に当たる。 */}
-          {!splitActive && <NotesWorkspace workspaceHidden={workspaceView !== "pages"} notes={notes} projects={chatProjects} projectsLoaded={chatProjectsLoaded || chatProjectsHydrated} projectsLoading={chatProjectsLoading && !chatProjectsHydrated} projectError={chatProjectError} onRetryProjects={() => void loadChatProjects()} onCreateProject={createChatProjectFromEditor} onOpenProject={(projectId) => openProjectHub(projectId)} listMode={notesList} model={model} reasoning={reasoning} onModelChange={changeModel} onReasoningChange={changeReasoning} onOpen={openNote}
+          {!splitActive && <NotesWorkspace historyPreview={Boolean(historyQueue)} workspaceHidden={workspaceView !== "pages"} notes={notes} projects={chatProjects} projectsLoaded={chatProjectsLoaded || chatProjectsHydrated} projectsLoading={chatProjectsLoading && !chatProjectsHydrated} projectError={chatProjectError} onRetryProjects={() => void loadChatProjects()} onCreateProject={createChatProjectFromEditor} onOpenProject={(projectId) => openProjectHub(projectId)} listMode={notesList} model={model} reasoning={reasoning} onModelChange={changeModel} onReasoningChange={changeReasoning} onOpen={openNote}
             onOpenChat={(id, messageId) => void openChatFromLink(id, messageId)} onCreate={(request) => createNote(request)} onGenerate={(opts) => generatePage(opts)} onImportPptx={() => importPptx()} onImport={(files) => void importMarkdownFiles(files)} onWorkspaceChange={changeWorkspace} />}
         </div>
 

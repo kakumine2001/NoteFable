@@ -9,6 +9,8 @@ import { ANSWER_RESIZED_EVENT } from "@/components/assistant-markdown";
 import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { useAssistantMarkdownStatus } from "@/lib/assistant-markdown-loader";
 import { AttachMenu } from "@/components/attach-sheet";
+import { useNoteAnswerActions } from "@/components/note-answer-actions";
+import type { NoteAnswerEditor } from "@/components/note-answer-insertion";
 import { ChatMessage } from "@/components/chat-message";
 import { ChatStreamContext, type ChatStreamContextValue } from "@/components/chat-stream-context";
 import { appendLiveReply, createChatStreamStore, liveReplyHasOutput, liveReplyOf, withLiveReply } from "@/lib/chat-stream-store";
@@ -172,7 +174,7 @@ const DEFAULT_ACTIONS: Record<PageKind, { quick: readonly QuickAction[]; selecti
 // 種類ごとの文言。
 // パネルの見出し（丸いボタンの名前と同じ）は殻（page-assistant.tsx）が持ち、panelTitle で渡す。
 const KIND_TEXT: Record<PageKind, { placeholder: string; history: string; readOnly: string }> = {
-  note: { placeholder: msg("Ask AI to edit this note…"), history: msg("Chats in this note"), readOnly: "" },
+  note: { placeholder: msg("Ask a question or edit this note…"), history: msg("Chats in this note"), readOnly: "" },
   whiteboard: {
     placeholder: msg("Ask AI to edit this whiteboard…"), history: msg("Chats on this page"),
     readOnly: msg("Ask the AI about this whiteboard. It can read the text on it but can't change it yet."),
@@ -283,6 +285,7 @@ export type PageAssistantPanelProps = {
   pageKind?: PageKind;
   pageTitle: string;
   pageLocked?: boolean;
+  noteEditor?: NoteAnswerEditor;
   model: string;
   reasoning: string;
   // モデルと推論強度を変える（チャットの選択と共通）。渡されないとき（Android アプリの /note-embed）は選択欄を出さない。
@@ -325,7 +328,7 @@ export type PageAssistantPanelProps = {
   onCharacterStateChange: (state: CharacterState) => void;
 };
 
-export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitle: noteTitle, pageLocked = false, model, reasoning, onModelChange, onReasoningChange, flush, embedded = false, selection = null, onClearSelection, openSignal = 0, hidden = false, quickActions, selectionActions, onGenerateImage,
+export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitle: noteTitle, pageLocked = false, noteEditor, model, reasoning, onModelChange, onReasoningChange, flush, embedded = false, selection = null, onClearSelection, openSignal = 0, hidden = false, quickActions, selectionActions, onGenerateImage,
   open, onClose, phone, panelStyle, panelTitle, fabElement, skipEnterMotion = false, selectionText, selectionIds, hasSelection, setRestoredSelectionIds, onCharacterStateChange }: PageAssistantPanelProps) {
   const { t, tag } = useI18n();
   // 提案カードに、このパネルのページを伝える（そのページへの「開く」は出さない）。
@@ -362,6 +365,11 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   // 完了イベントで一覧を直した回数。直す前に読み始めた一覧が後から届いても、直した一覧を古いもので戻さない。
   const chatsPatchRef = useRef(0);
   const [chatId, setChatId] = useState("");
+  const chatTitle = chats?.find((chat) => chat.id === chatId)?.title;
+  const answerActions = useNoteAnswerActions({
+    editor: pageKind === "note" && !pageLocked && noteEditor?.pageId === noteId ? noteEditor : undefined,
+    chatId, chatTitle, touch: phone || embedded, onClose,
+  });
   const [historySignal, setHistorySignal] = useState<number | null>(null);
   const historyOpen = historySignal === openSignal;
   const setHistoryOpen = (show: boolean) => setHistorySignal(show ? openSignal : null);
@@ -1021,6 +1029,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       setHeld(true);
       return;
     }
+    const rememberAnchor = answerActions.capture(selection?.ids?.length ? selection.ids : selectionIds);
     const baseFilesAtSubmit = display === undefined ? filesRef.current : [];
     const pendingAtSubmit = display === undefined ? [...pendingPastesRef.current] : [];
     let addedByPending: UploadFile[] = [];
@@ -1229,6 +1238,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       flashOutcome(streamFailed ? "error" : "completed");
       if (done && !streamFailed && done.sessionId === savedId) {
         turnDone = done;
+        if (pageKind === "note") rememberAnchor(done);
         // 手元の発言と回答を保存済みの ID に替える（表示の key は仮の ID のまま。開き直したときと同じ操作が使える）。
         setMessages((current) => reconcileTurnIds(current, { userId: userMessageId, assistantId }, done) ?? current);
         setActiveTurnAssistantId((current) => (current === assistantId ? done.assistantMessageId : current));
@@ -1336,7 +1346,6 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     onCharacterStateChange(noteCharacterState);
   }, [noteCharacterState, onCharacterStateChange]);
 
-  const chatTitle = chats?.find((chat) => chat.id === chatId)?.title;
   const relative = new Intl.RelativeTimeFormat(tag, { numeric: "auto" });
 
   const panel = (
@@ -1399,6 +1408,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
         ) : <ProposalHostContext.Provider value={proposalHost}><ChatStreamContext.Provider value={chatStream}>{messages.map((message) => (
           <ChatMessage key={message.renderKey ?? message.id} message={message} isStreaming={streaming && message.id === activeTurnAssistantId} thinkingSeconds={seconds}
             live={streaming && message.id === activeTurnAssistantId}
+            renderAnswerActions={pageKind === "note" && confirmedView ? answerActions.renderActions : undefined}
             characterState={message.id === activeTurnAssistantId ? replyCharacterState : undefined} characterSize={28} />
         ))}</ChatStreamContext.Provider></ProposalHostContext.Provider>}
       </div>
@@ -1498,7 +1508,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
               event.preventDefault();
               handlePasteFiles(pasted);
             }}
-            placeholder={t(kindText.placeholder)} aria-label={t("Instruction for the AI")} className="note-ai-input" />
+            placeholder={pageKind === "note" && pageLocked ? t("Ask AI about this note") : t(kindText.placeholder)} aria-label={t("Instruction for the AI")} className="note-ai-input" />
           <div className="note-ai-tools">
             <AttachMenu className="relative" backToClose={phone} constrainToPanel={phone} disabled={busy} onFilesChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }}
               onAttachPages={() => setPageDialogOpen(true)}
