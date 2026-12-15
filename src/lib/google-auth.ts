@@ -1,4 +1,5 @@
 import NextAuth from "next-auth";
+import { NextRequest } from "next/server";
 import type { Account, Profile, Session } from "next-auth";
 import type { JWT } from "next-auth/jwt";
 import Google from "next-auth/providers/google";
@@ -72,3 +73,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   trustHost: true,
   callbacks: authCallbacks,
 });
+
+// auth() maps both a failed Auth.js request and a signed-out user to
+// null. Account verification needs the status before clients clear a
+// session. Run the same session handler in-process, with only its cookie.
+export async function verifiedAccountSession(request: Request): Promise<Session | null> {
+  const sessionRequest = new NextRequest(new URL("/api/auth/session", request.url), {
+    headers: { cookie: request.headers.get("cookie") ?? "" },
+  });
+  const response = await handlers.GET(sessionRequest);
+  if (!response.ok) throw new Error("Session lookup failed");
+  return response.json();
+}

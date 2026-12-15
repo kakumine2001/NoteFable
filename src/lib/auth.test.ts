@@ -31,13 +31,18 @@ vi.mock("@/lib/google-auth", () => ({
   isGoogleLoginConfigured: () => session.configured,
   isEmailLoginConfigured: () => session.emailConfigured,
   isAccountLoginConfigured: () => session.configured || session.emailConfigured,
+  verifiedAccountSession: async () => {
+    session.authCalls();
+    return session.value;
+  },
   auth: async () => {
     session.authCalls();
     return session.value;
   },
 }));
 
-import { findAccountForDeletion, getOrCreateUser, resolveAccountSession } from "@/lib/auth";
+import { findAccountForDeletion, getOrCreateUser, resolveAccountSession as readAccount } from "@/lib/auth";
+const resolveAccountSession = () => readAccount(new Request("http://localhost/api/account"));
 
 const google = { user: { id: "g-1", email: "a@example.com", name: "A", image: null } };
 

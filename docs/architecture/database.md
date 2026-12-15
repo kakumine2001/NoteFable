@@ -365,7 +365,7 @@ User 1 -> N StoredFile（SetNull）
 
 ### DeletedAccount
 
-删除账号的印记，`key`（主键）是登录 ID 的 HMAC（`google:<sub>`、`apple:<sub>` 或 `email:<地址>`，用 Cookie 签名密钥），不存 ID 本身；`deletedAt` 有索引（`20261116300000_deleted_account`）。登录 Cookie 是 JWT、服务端没有记录，删除后其他设备或还在路上的请求仍带着有效 Cookie；`getOrCreateUser` 每次用登录 Cookie 找用户时都和查用户行并行地查这张表（包括删除后用同一身份重新建的账号），Cookie 的 `signedInAt`（秒数，保留毫秒精度，Auth.js 更新 Cookie 时保留，旧 Cookie 没有则按 0 处理）早于或等于 `deletedAt` 就当作未登录，不重建账号（`src/lib/deleted-accounts.ts`）。`GET /api/account` 确认会话失效后返回 `user: null`。会话读取或 Apple 账号核对临时失败时返回不可缓存的 503，客户端不能据此判断账号已经退出。Google 或邮箱登录已有有效会话但暂时读不到数据库时，仍可用会话中的资料显示原账号。原生端确认已回到访客状态后移除失效的登录 Cookie，保留设备 Cookie，先完成新身份的第一个请求再并发加载其余内容。删除后在同一秒内重新登录，只要晚于删除时间也能正常建新账号。邮箱登录按开始校验验证码的时间判断，避免校验期间发生的删除被稍后签发的 Cookie 覆盖。超过 400 天的行在下一次删除账号时顺带删掉。
+删除账号的印记，`key`（主键）是登录 ID 的 HMAC（`google:<sub>`、`apple:<sub>` 或 `email:<地址>`，用 Cookie 签名密钥），不存 ID 本身；`deletedAt` 有索引（`20261116300000_deleted_account`）。登录 Cookie 是 JWT、服务端没有记录，删除后其他设备或还在路上的请求仍带着有效 Cookie；`getOrCreateUser` 每次用登录 Cookie 找用户时都和查用户行并行地查这张表（包括删除后用同一身份重新建的账号），Cookie 的 `signedInAt`（秒数，保留毫秒精度，Auth.js 更新 Cookie 时保留，旧 Cookie 没有则按 0 处理）早于或等于 `deletedAt` 就当作未登录，不重建账号（`src/lib/deleted-accounts.ts`）。`GET /api/account` 确认会话失效后返回 `user: null`。会话读取或 Apple 账号核对临时失败时返回不可缓存的 503，客户端不能据此判断账号已经退出。这里在进程内调用 Auth.js 的会话处理器，先判断原始响应状态，再读取资料，避免把错误响应当成访客。Google 或邮箱登录已有有效会话但暂时读不到数据库时，仍可用会话中的资料显示原账号。原生端确认已回到访客状态后移除失效的登录 Cookie，保留设备 Cookie，先完成新身份的第一个请求再并发加载其余内容。删除后在同一秒内重新登录，只要晚于删除时间也能正常建新账号。邮箱登录按开始校验验证码的时间判断，避免校验期间发生的删除被稍后签发的 Cookie 覆盖。超过 400 天的行在下一次删除账号时顺带删掉。
 
 ### UsageCounter
 

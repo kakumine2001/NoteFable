@@ -1,15 +1,26 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Account, Session } from "next-auth";
 import type { JWT } from "next-auth/jwt";
-import { authCallbacks } from "@/lib/google-auth";
+import { authCallbacks, verifiedAccountSession } from "@/lib/google-auth";
 
 // next-auth 本体は vitest の Node ESM 解決で読み込めないため、コールバックだけを検証する。
+const sessionAction = vi.hoisted(() => vi.fn());
 vi.mock("next-auth", () => ({
-  default: () => ({ handlers: {}, auth: vi.fn(), signIn: vi.fn(), signOut: vi.fn() }),
+  default: () => ({ handlers: { GET: sessionAction }, auth: vi.fn(), signIn: vi.fn(), signOut: vi.fn() }),
 }));
 vi.mock("next-auth/providers/google", () => ({ default: {} }));
 
 const google = { provider: "google", providerAccountId: "109876543210" } as Account;
+
+it("does not interpret an Auth.js error as a guest or reuse the incoming request path", async () => {
+  const request = new Request("https://app.example.test/api/account?q=1", { headers: { cookie: "demo=one" } });
+  sessionAction.mockResolvedValueOnce(Response.json({ message: "configuration error" }, { status: 500 }));
+  await expect(verifiedAccountSession(request)).rejects.toThrow("Session lookup failed");
+  expect(sessionAction.mock.calls[0][0].url).toBe("https://app.example.test/api/auth/session");
+  expect(sessionAction.mock.calls[0][0].headers.get("cookie")).toBe("demo=one");
+  sessionAction.mockResolvedValueOnce(Response.json(null));
+  expect(await verifiedAccountSession(request)).toBeNull();
+});
 
 describe("authCallbacks", () => {
   it("stores the Google account id on sign-in, not the per-login token.sub", () => {

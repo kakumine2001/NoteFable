@@ -105,10 +105,10 @@ export async function getAccountIdentity(): Promise<AccountIdentity | null> {
 
 // Account verification must distinguish an unavailable reader from a
 // confirmed guest. Other routes retain anonymous fallback.
-async function readAccountIdentity(): Promise<AccountIdentity | null> {
+async function readAccountIdentity(request?: Request): Promise<AccountIdentity | null> {
   if (!isAccountLoginConfigured()) return null;
-  const { auth } = await import("@/lib/google-auth");
-  const session = await auth();
+  const { auth, verifiedAccountSession } = await import("@/lib/google-auth");
+  const session = request ? await verifiedAccountSession(request) : await auth();
   if (session?.appleSub && isAppleLoginConfigured()) {
     return { kind: "apple", sub: session.appleSub, signedInAt: session.signedInAt ?? null };
   }
@@ -348,8 +348,8 @@ async function anonymousUser() {
 // 1 回の JWT 解析と 1 回の DB 解決で、ログイン中のプロフィールと User 行をまとめて返す（GET /api/account 用）。
 // Apple は読んだ User 行をプロフィールと状態判定の両方に使い回し、削除・失効・不在時は signed_out を返す。
 // Google / メールは削除済み Cookie なら匿名行を作らず deleted を返し、DB 障害時だけ JWT のプロフィールで表示を続ける。
-export async function resolveAccountSession(): Promise<AccountSession> {
-  const identity = await readAccountIdentity();
+export async function resolveAccountSession(request: Request): Promise<AccountSession> {
+  const identity = await readAccountIdentity(request);
   if (!identity) return { status: "signed_out" };
 
   if (identity.kind === "apple") {

@@ -20,7 +20,7 @@ import { msg } from "@/lib/i18n/translate";
 
 // サイドバーのアカウント / プロフィール表示用。どのログインも未設定ならボタン自体を出さない。
 // google / email はそれぞれのログイン方法が使えるか（使えない方のボタンは出さない）。
-export async function GET() {
+export async function GET(request: Request) {
   if (!isAccountLoginConfigured()) {
     return NextResponse.json({ configured: false, user: null });
   }
@@ -34,7 +34,7 @@ export async function GET() {
   const configured = methods.google || methods.email || methods.appleWeb;
 
   try {
-    const account = await resolveAccountSession();
+    const account = await resolveAccountSession(request);
     // googleClientId は公開しても問題ない値（ログイン画面の URL にも含まれる）。Android アプリの端末側ログインが使う。
     const googleClientId = methods.google ? (optionalEnv("AUTH_GOOGLE_ID") ?? null) : null;
     if (account.status === "signed_out") return NextResponse.json({ configured, ...methods, user: null, googleClientId });

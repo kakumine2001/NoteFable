@@ -36,7 +36,9 @@ vi.mock("@/lib/storage", () => ({ deleteStoredImage: mocks.del }));
 vi.mock("@/lib/stored-files", () => ({
   discardStoredFiles: async (paths: string[]) => { for (const path of paths) await Promise.resolve(mocks.del(path)).catch(() => {}); },
 }));
-import { GET, PATCH } from "./route";
+import { GET as readAccount, PATCH } from "./route";
+
+const GET = () => readAccount(new Request("http://localhost/api/account"));
 
 const google = { id: "sub-1", name: "Mine Kaku", email: "a@example.com", image: "https://example.com/p.png" };
 const row = { id: "u1", googleSub: "sub-1", displayName: null, avatarIcon: null, avatarImage: null, locale: null };
