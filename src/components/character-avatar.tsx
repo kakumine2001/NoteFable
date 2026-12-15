@@ -38,6 +38,7 @@ export type CharacterGraphicProps = {
 const themeListeners = new Set<() => void>();
 let observer: MutationObserver | undefined;
 function subscribeTheme(listener: () => void) {
+  if (typeof MutationObserver === "undefined") return () => {};
   if (!observer) {
     observer = new MutationObserver(() => themeListeners.forEach((notify) => notify()));
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });

@@ -262,14 +262,14 @@ function PaperArtist({ turning }: { turning: boolean }) {
             refresh();
           });
     observer?.observe(el);
-    const theme = new MutationObserver(refresh);
-    theme.observe(document.documentElement, { attributeFilter: ["data-theme"] });
+    const theme = typeof MutationObserver === "undefined" ? null : new MutationObserver(refresh);
+    theme?.observe(document.documentElement, { attributeFilter: ["data-theme"] });
     reduce.addEventListener("change", refresh);
     document.addEventListener("visibilitychange", refresh);
     refresh();
     return () => {
       observer?.disconnect();
-      theme.disconnect();
+      theme?.disconnect();
       reduce.removeEventListener("change", refresh);
       document.removeEventListener("visibilitychange", refresh);
       cancelAnimationFrame(frame);

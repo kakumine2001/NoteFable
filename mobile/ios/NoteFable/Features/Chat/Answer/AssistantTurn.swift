@@ -87,8 +87,10 @@ struct AssistantTurn: View {
             if postcardStart != nil && firstDeliveredImageId == nil { firstDeliveredImageId = id }
         }
         .onDisappear {
-            postcardStart = nil
-            firstDeliveredImageId = nil
+            if !message.drawingImage {
+                postcardStart = nil
+                firstDeliveredImageId = nil
+            }
         }
     }
 

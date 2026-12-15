@@ -7662,6 +7662,11 @@ dialog.notes-dialog.ai-gen-dialog[open] {
   translate: calc(100% * 44 / 312) 0;
   transition: translate 160ms ease-out;
 }
+@media (prefers-reduced-motion: reduce) {
+  :is(.ai-gen-stage-mascot, .ai-gen-header-mascot) .nf-char[data-settled] {
+    transition: none !important;
+  }
+}
 .ai-gen-stage-mascot.is-note { background: var(--kind-note-soft); border-color: var(--kind-note-border); }
 .ai-gen-stage-mascot.is-whiteboard { background: var(--kind-whiteboard-soft); border-color: var(--kind-whiteboard-border); }
 .ai-gen-stage-mascot.is-slides { background: var(--kind-slides-soft); border-color: var(--kind-slides-border); }
