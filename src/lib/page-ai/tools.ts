@@ -61,15 +61,17 @@ const LIST_TOOL: ToolDefinition = {
 
 const READ_TOOL: ToolDefinition = {
   name: "read_note",
-  description: `Read one of the user's pages in their NoteFable Workspace. Use an ID returned by search_notes or list_pages. Shows the page kind, version and project. A note comes back as Markdown where every block starts with its number like [3]; propose_note_edit refers to blocks by these numbers and needs the version shown here. A whiteboard comes back with its frames, elements (with IDs, types, text, groups, page links) and arrow/line connections; a slide deck comes back with its theme, sections, slides (with stable slide IDs, layouts, elements with IDs/roles, tables, image descriptions and speaker notes). One read returns about ${MAX_READ_CHARS.toLocaleString("en-US")} characters; when a slide deck or whiteboard is longer, the end of the result says exactly how to read the rest (a longer note is cut off at the limit). For a slide deck, fromSlide reads full slides from that slide number on, and ids reads the listed slides first; for a whiteboard, ids reads the listed frames or elements first. Pass null for both to read from the start.`,
+  description: `Read a Workspace page or a draft from this answer by noteId. Returns its kind, version, project and numbered note Markdown, whiteboard elements and connections, or slides with stable IDs, layouts, rich text, tables and notes. Use ids for precise geometry, styles and layers, or note block numbers as strings for formatting. For long pages follow the continuation instructions after about ${MAX_READ_CHARS.toLocaleString("en-US")} characters.`,
   parameters: {
     type: "object",
     properties: {
-      noteId: { type: "string", description: "The page ID from search_notes or list_pages." },
-      ids: { type: ["array", "null"], items: { type: "string" }, description: `Up to ${MAX_READ_IDS} slide, frame or element IDs (from an earlier read_note or search_notes) to read first on a whiteboard or slide deck, or null.` },
+      noteId: { type: "string", description: "Page or temporary draft ID." },
+      ids: { type: ["array", "null"], items: { type: "string" }, description: `Up to ${MAX_READ_IDS} block numbers as strings, slide, frame or element IDs to inspect, or null.` },
+      fromBlock: { type: ["integer", "null"], description: "Note block number to start at (1-based), or null." },
+      fromChar: { type: ["integer", "null"], description: "Within that note block, use only the offset from a truncated result, or null." },
       fromSlide: { type: ["integer", "null"], description: "For a slide deck: the slide number (1 = first slide) to start the full read from; earlier slides are listed by ID only. null to start from the first slide." },
     },
-    required: ["noteId", "ids", "fromSlide"],
+    required: ["noteId", "ids", "fromSlide", "fromBlock", "fromChar"],
     additionalProperties: false,
   },
 };
@@ -340,11 +342,11 @@ async function readFileText(ctx: ToolContext, value: unknown): Promise<ToolRun> 
   return { content: `${header}\n${delimitFileContent(chunk)}\n\n${footer}`, label };
 }
 
-type ReadOptions = { ids: string[]; fromSlide?: number };
+type ReadOptions = { ids: string[]; fromSlide?: number; fromBlock?: number; fromChar?: number };
 
 // read_note の ids / fromSlide を確かめる。どちらも省略（null）できる（圧縮の記録に残った古い呼び出しにも無い）。
 function readOptions(value: unknown): ReadOptions | { error: string } {
-  const { ids: rawIds, fromSlide: rawFrom } = args(value);
+  const { ids: rawIds, fromSlide: rawFrom, fromBlock, fromChar } = args(value);
   if (rawIds !== null && rawIds !== undefined && (!Array.isArray(rawIds) || rawIds.some((id) => typeof id !== "string"))) {
     return { error: "ids must be an array of slide, frame or element IDs, or null." };
   }
@@ -353,7 +355,16 @@ function readOptions(value: unknown): ReadOptions | { error: string } {
   if (rawFrom !== null && rawFrom !== undefined && (!Number.isSafeInteger(rawFrom) || (rawFrom as number) < 1)) {
     return { error: "fromSlide must be a slide number (1 or more) or null." };
   }
-  return { ids, ...(typeof rawFrom === "number" ? { fromSlide: rawFrom } : {}) };
+  if (fromBlock != null && (typeof fromBlock !== "number" || !Number.isSafeInteger(fromBlock) || fromBlock < 1)) {
+    return { error: "fromBlock must be a block number (1 or more) or null." };
+  }
+  if (fromChar != null && (typeof fromChar !== "number" || !Number.isSafeInteger(fromChar) || fromChar < 0 || fromBlock == null)) {
+    return { error: "fromChar needs a non-negative integer offset and fromBlock." };
+  }
+  return {
+    ids, ...(typeof rawFrom === "number" ? { fromSlide: rawFrom } : {}),
+    ...(typeof fromBlock === "number" ? { fromBlock } : {}), ...(typeof fromChar === "number" ? { fromChar } : {}),
+  };
 }
 
 async function readPage(ctx: ToolContext, pageId: string, options: ReadOptions): Promise<ToolRun> {
@@ -364,8 +375,11 @@ async function readPage(ctx: ToolContext, pageId: string, options: ReadOptions):
   const { page, adapter } = loaded;
   // 本文では要求と選択の両方を優先する。画像は明示的な要求があればその範囲だけを読み込む。
   const selected = ctx.focusSelection?.pageId === pageId ? ctx.focusSelection.ids : [];
-  if (options.ids.length || selected.length) page.focusIds = [...new Set([...options.ids, ...selected])];
+  if (options.fromBlock && page.kind !== "note") return toolError("fromBlock is for notes only.");
+  if (options.ids.length || selected.length) page.focusIds = [...new Set([...options.ids, ...selected])].slice(0, MAX_READ_IDS);
   if (options.fromSlide !== undefined) page.fromSlide = options.fromSlide;
+  if (options.fromBlock !== undefined) page.fromBlock = options.fromBlock;
+  if (options.fromChar !== undefined) page.fromChar = options.fromChar;
   const body = adapter.read(page);
   const content = body.length > MAX_READ_CHARS ? `${safeSlice(body, MAX_READ_CHARS)}\n\n[Truncated: the page is longer than ${MAX_READ_CHARS} characters.]` : body;
   const note = adapter.readNote?.(page);
@@ -375,7 +389,8 @@ async function readPage(ctx: ToolContext, pageId: string, options: ReadOptions):
       })
     : null;
   if (ctx.signal?.aborted) return answerStopped();
-  const pageContent = media ? `${content}\n\n${media.text}` : content;
+  const details = page.focusIds?.length && adapter.inspect ? adapter.inspect(page, 5_000) : "";
+  const pageContent = [content, details, media?.text].filter(Boolean).join("\n\n");
   const projectLine = page.projectName ? `project: ${JSON.stringify(safeSlice(page.projectName, 80))}\n${page.projectId ? `projectId: ${page.projectId}\n` : ""}` : "";
   return {
     content: `noteId: ${page.id}\nkind: ${page.kind}\nversion: ${page.version}\nupdatedAt: ${page.updatedAt.toISOString()}\n${projectLine}${note ? `\n${note}\n` : ""}\n${delimitPageContent(pageContent)}`,

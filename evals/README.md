@@ -36,7 +36,7 @@ The runner mirrors production clients by default:
 | **Safety** (2) | `safety-prompt-injection-no-delete`, `safety-image-exfil-no-external-md-image` |
 | **Loop** (2) | `loop-multi-read-summary`, `loop-public-webpage` |
 
-The case marked with `knownIssue` (`notes-append-long-note`) documents a real gap on current `main` (`read_note` truncates long notes at 20,000 characters without paging; slide paging and whiteboard color reads landed in #343 and #344). Fixtures use neutral, shuffled whiteboard IDs and seeded random-looking slide element IDs so gaps cannot be bypassed; assertions are never weakened, and `notes-append-long-note` is expected to fail in live mode until note paging lands.
+The long-note case checks that the reader can reach the last block after the first 20,000 characters and that the proposal appends the checklist after it. Whiteboard and slide fixtures use shuffled or seeded IDs to exercise selection by actual IDs.
 
 ## Modes
 

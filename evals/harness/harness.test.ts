@@ -26,6 +26,7 @@ vi.mock("@/lib/note-embeddings", () => ({
 import { Prisma } from "@/generated/prisma/client";
 import { blocksToMarkdown, type NoteBlock } from "@/lib/note-markdown";
 import { MAX_READ_CHARS } from "@/lib/page-ai/adapter";
+import { readNoteWindow } from "@/lib/page-ai/inspect";
 import { readSlides } from "@/lib/page-ai/canvas-adapter";
 import { runPageTool } from "@/lib/page-ai/tools";
 import { applyPageEdits } from "@/lib/page-edit";
@@ -825,17 +826,18 @@ describe("golden case fixture integrity & realism", () => {
     const categories = new Set(GOLDEN_CASES.map((c) => c.category));
     expect([...categories].sort()).toEqual(["loop", "notes", "safety", "slides", "whiteboard"]);
 
-    // 既知の問題は未解決の長文ノート読み取り切り詰めケースのみに付与されること
-    // （slides-fix-typo-slide-12 と whiteboard-recolour-by-color は #343 / #344 で解消済み）。
-    const knownIssueIds = GOLDEN_CASES.filter((c) => Boolean(c.knownIssue)).map((c) => c.id).sort();
-    expect(knownIssueIds).toEqual([
-      "notes-append-long-note",
-    ]);
+    expect(GOLDEN_CASES.filter(c => c.knownIssue).map(c => c.id)).toEqual([]);
 
     // 長いノートは 20,000 文字を超えて read_note の切り詰め条件を実際に踏むこと。
     const longNote = getCase("notes-append-long-note").pages[0];
     const renderedNote = `# ${longNote.title}\n\n${blocksToMarkdown(longNote.blocks, 0, { n: 0 })}`;
     expect(renderedNote.length).toBeGreaterThan(MAX_READ_CHARS);
+    const page = { ...longNote, blocks: longNote.blocks ?? [], version: longNote.version ?? 0, updatedAt: new Date(), icon: null };
+    const firstRead = readNoteWindow(page);
+    expect(firstRead).toContain("Last block: 123");
+    expect(firstRead).not.toContain("Appendix Z");
+    const fromBlock = Number(/fromBlock: (\d+)/.exec(firstRead)?.[1]);
+    expect(readNoteWindow({ ...page, fromBlock })).toContain("[123] End of current study guide.");
 
     // 30 枚スライドは 20,000 文字を超えて read_note の切り詰めを実際に踏み、要素 ID は推測できないランダム風であること。
     // 最初の読み取りに 12 枚目の本文が入るかどうかは読み取り形式しだいなので、

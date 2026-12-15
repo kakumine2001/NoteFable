@@ -11,6 +11,7 @@ import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
 import { msg } from "@/lib/i18n/translate";
 import { AdapterError, type AdapterContext, type PageAdapter } from "@/lib/page-ai/adapter";
 import { noteStorage } from "@/lib/page-ai/storage";
+import { inspectNote, readNoteWindow } from "./inspect";
 
 // ノート（BlockNote の本文）のアダプター。モデルは Markdown で読み書きし、read_note の [n] 番号で場所を指す。
 // ツール名（propose_note_edit・propose_note_create）は会話の履歴に残っているので、変えない。
@@ -84,9 +85,8 @@ export const noteAdapter: PageAdapter = {
   kind: "note",
   ...noteStorage,
 
-  read(page) {
-    return `# ${page.title}\n\n${blocksToMarkdown(page.blocks, 0, { n: 0 }, { whiteboards: page.embeddedWhiteboards })}`;
-  },
+  read: readNoteWindow,
+  inspect: inspectNote,
 
   readNote() {
     return "Keep the [n] block prefixes, noteId, and version header above internal per your system instructions (only quote the note's own text).";

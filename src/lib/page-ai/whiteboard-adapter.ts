@@ -7,6 +7,7 @@ import { opIndexOf } from "@/lib/page-ai/observability";
 import { inlineLine, readWhiteboard } from "@/lib/page-ai/canvas-adapter";
 import { readWhiteboardImages } from "@/lib/page-ai/whiteboard-images";
 import { canvasStorage } from "@/lib/page-ai/storage";
+import { inspectWhiteboard } from "./inspect";
 import { buildWhiteboardScene } from "@/lib/whiteboard/ai-scene";
 import { DRAW_TYPES } from "@/lib/whiteboard/ai-drawing";
 import { WHITEBOARD_TOOL_GUIDANCE } from "@/lib/whiteboard/ai-generate";
@@ -232,6 +233,7 @@ function rejectionCode(error: Error) {
 export const whiteboardAdapter: PageAdapter = {
   kind: "whiteboard",
   needsData: true,
+  inspect: inspectWhiteboard,
   readImages: readWhiteboardImages,
   ...canvasStorage("whiteboard"),
 

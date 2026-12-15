@@ -7,7 +7,7 @@ import type { WhiteboardMetaMap } from "@/lib/whiteboard/frames";
 
 // AI 操控底座（docs/architecture/chat-flow.md の「AI 操控底座」）の、ページの種類ごとのアダプター。
 // 枠組み（tools.ts・proposals.ts）は種類を知らず、読む・操作を提案にする・新しいページを提案する・適用する・画像にするを
-// アダプターに任せる。ノートは note-adapter.ts、ホワイトボード・スライドは canvas-adapter.ts（#153・#150 で操作を足すまで読むだけ）。
+// アダプターに任せる。下書き中も同じ処理を使い、保存と自動適用は提出時だけ行う。
 
 export type Tx = Prisma.TransactionClient;
 
@@ -39,13 +39,22 @@ export type AdapterPage = {
   focusIds?: readonly string[];
   // read_note の fromSlide（1 から）。スライドだけが使う：その枚目から全文を出し、それより前は索引だけにする。
   fromSlide?: number;
+  // ノートの続き。ブロック番号は 1 から、長いブロック内の文字位置は 0 から。
+  fromBlock?: number;
+  fromChar?: number;
   // ノートに埋め込まれたホワイトボード（生きている自分のホワイトボードのみ）の題名と枠名。read_note で人間が読める名前を出す。
   embeddedWhiteboards?: WhiteboardMetaMap;
 };
 
 // ツールを実行するときの文脈。userId はサーバーのセッションのもので、モデルの入力からは決して取らない。
 // excludeMessageIds は再生成で置き換えられる発言（チャットの添付を扱うときに外す）。
-export type AdapterContext = { userId: string; sessionId: string; excludeMessageIds: string[] };
+export type AdapterContext = {
+  userId: string;
+  sessionId: string;
+  excludeMessageIds: string[];
+  // この発言で利用者が書いた依頼だけ。選区の引用・添付・過去の発言は含めない。
+  userRequest?: string;
+};
 
 // 同じ回答ではツールを呼ぶたびに前の結果も送り直す。並列の読み取りを含めて画像の残量を共有する。
 export function createPageImageBudget(availableBytes = Infinity, availableImages = Infinity) {
@@ -112,7 +121,7 @@ export class AdapterError extends Error {
 }
 
 // 画像にする範囲。スライドは slideId の 1 枚、ホワイトボードは elementIds の要素を囲む範囲（空なら全体）。
-export type PreviewTarget = { slideId: string | null; elementIds: string[] };
+export type PreviewTarget = { slideId: string | null; elementIds: string[]; fromBlock?: number };
 
 export interface PageAdapter {
   readonly kind: PageKind;
@@ -121,6 +130,8 @@ export interface PageAdapter {
 
   // 読む：read_note の本文（共通の見出しの後ろ）。安定した ID（ノートはブロック番号、ほかは要素・スライドの ID）と内容。
   read(page: AdapterPage): string;
+  // 対象の実際の寸法・属性など。下書きの検査にも使う。保存先やファイル URL は含めない。
+  inspect?(page: AdapterPage, budget: number): string;
   // read_note に添える画像と本文中の要素との対応。画像を読めるモデルだけに渡す。
   readImages?(page: AdapterPage, ctx: PageImageContext): Promise<{ text: string; images: ToolImage[] } | null>;
   // read_note の最後に添える一文（例：このページは読むだけ）。

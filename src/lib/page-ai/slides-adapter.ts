@@ -8,6 +8,7 @@ import { AdapterError, MAX_READ_CHARS, type AdapterContext, type PageAdapter } f
 import { opIndexOf } from "@/lib/page-ai/observability";
 import { readSlides } from "@/lib/page-ai/canvas-adapter";
 import { canvasStorage } from "@/lib/page-ai/storage";
+import { inspectSlides } from "./inspect";
 import { pendingSlideImageTasks } from "@/lib/slides/ai-build";
 import { cleanText, MAX_SLIDE_IMAGE_PROMPT_CHARS } from "@/lib/slides/ai-wizard";
 import { discardStoredFiles } from "@/lib/stored-files";
@@ -247,6 +248,7 @@ async function withSlideAttachments<T extends object>(
 export const slidesAdapter: PageAdapter = {
   kind: "slides",
   needsData: true,
+  inspect: inspectSlides,
   ...canvasStorage("slides"),
 
   read(page) {
