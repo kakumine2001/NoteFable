@@ -269,7 +269,10 @@ describe("noteAdapter", () => {
     });
     expect(rich.title).toBe("Comparison");
     expect(rich.copiedFiles).toHaveLength(1);
-    expect(rich.changes).toHaveLength(4);
+    expect(rich.changes).toBeUndefined();
+    expect(rich.content).toContain("Underline");
+    expect(rich.content).toContain("Green");
+    expect(rich.content).toContain("2 columns");
     expect(() => validateNoteContent({ title: rich.title, icon: rich.icon, blocks: rich.proposed.blocks })).not.toThrow();
 
     // Shared 5-image cap holds across markdown + edits combined.
@@ -304,6 +307,8 @@ describe("noteAdapter", () => {
       edits: [strictEdit({ op: "replace", block: 1, markdown: "Text only" })],
     });
     expect(replacedAway.copiedFiles).toEqual([]);
+    expect(replacedAway.content).toBe("Text only");
+    expect(JSON.stringify(replacedAway)).not.toMatch(/Temp|note-files|dropsMedia/);
     expect(mocks.discardStoredFiles).toHaveBeenCalledWith([expect.stringMatching(/^note-files\/u1\//)]);
 
     // Non-array edits rejected cleanly.

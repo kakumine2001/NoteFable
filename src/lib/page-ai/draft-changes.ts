@@ -15,12 +15,16 @@ import type { ProposalChange } from "./types";
 
 type Reconcile = NonNullable<PageAdapter["reconcile"]>;
 
+export function newNotePreview(blocks: NoteBlock[], t = english) {
+  return noteExcerpt(noteRangePreview([], blocks, t).after ?? "");
+}
+
 // A correction can renumber blocks, replace several blocks at once or move a
 // subtree. Compare whole top-level ranges between unchanged anchors. Keep the
 // original block numbers on the card and never expose an intermediate draft.
 export const reconcileNote: Reconcile = (base, page, steps, t = english) => {
   const after = page.blocks as NoteBlock[];
-  if (!base) return { content: noteExcerpt(noteRangePreview([], after, t).after ?? ""), changes: [] };
+  if (!base) return { content: newNotePreview(after, t), changes: [] };
   const before = base.blocks as NoteBlock[];
   const kept = new Set(noteFilePaths(after));
   const lostStyles = new Set<unknown>(steps.flatMap(step => step.formattingLossIds ?? []));

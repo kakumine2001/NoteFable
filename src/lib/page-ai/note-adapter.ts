@@ -4,7 +4,7 @@ import { isEmojiIcon } from "@/lib/emoji-icon";
 import { assertNoteFilesOwner, noteFilePaths } from "@/lib/note-files";
 import { blocksToMarkdown, flattenBlocks, type NoteBlock } from "@/lib/note-markdown";
 import { assertNoteWhiteboardsOwner } from "@/lib/note-whiteboards";
-import { applyPageEdits, MAX_EDITS, PageEditError, parseNewPageMarkdown, type PageEditChange } from "@/lib/page-edit";
+import { applyPageEdits, MAX_EDITS, PageEditError, parseNewPageMarkdown } from "@/lib/page-edit";
 import { prisma } from "@/lib/prisma";
 import { sameJson } from "@/lib/same-json";
 import { discardStoredFiles } from "@/lib/stored-files";
@@ -16,7 +16,7 @@ import { opIndexOf } from "@/lib/page-ai/observability";
 import { PAGE_STORAGE } from "@/lib/page-ai/storage";
 import { inspectNote, readNoteWindow } from "./inspect";
 import { noteExcerpt } from "./note-excerpt";
-import { reconcileNote } from "./draft-changes";
+import { newNotePreview, reconcileNote } from "./draft-changes";
 
 // ノート（BlockNote の本文）のアダプター。モデルは Markdown と非破壊の構造/書式操作で編集し、read_note の [n] 番号で場所を指す。
 // ツール名（propose_note_edit・propose_note_create）は会話の履歴に残っているので、変えない。
@@ -191,12 +191,7 @@ export const noteAdapter: PageAdapter = {
         const rawMarkdown = typeof value.markdown === "string" ? value.markdown : undefined;
         const resolved = await resolveEditAttachments(hasEdits ? value.edits : undefined, resolve, rawMarkdown);
         let blocks = parseNewPageMarkdown(rawMarkdown !== undefined ? resolved.markdown : value.markdown);
-        let editChanges: PageEditChange[] | undefined;
-        if (hasEdits) {
-          const applied = applyPageEdits(blocks, resolved.edits, ctx.t);
-          blocks = applied.blocks;
-          editChanges = applied.changes;
-        }
+        if (hasEdits) blocks = applyPageEdits(blocks, resolved.edits, ctx.t).blocks;
         const content = validateNoteContent({ title, icon, blocks });
         assertNoteFilesOwner(content.blocks, ctx.userId);
         await assertNoteWhiteboardsOwner(prisma, content.blocks, ctx.userId);
@@ -204,9 +199,10 @@ export const noteAdapter: PageAdapter = {
           draft: {
             title: content.title,
             icon: content.icon,
-            content: noteExcerpt(blocksToMarkdown(content.blocks)),
+            // There is no saved page to compare against on creation. Only
+            // show what the user will receive, never the model's working text.
+            content: hasEdits ? newNotePreview(content.blocks as NoteBlock[], ctx.t) : noteExcerpt(blocksToMarkdown(content.blocks)),
             parentId, projectId,
-            ...(editChanges?.length ? { changes: editChanges } : {}),
             proposed: { title: content.title, icon: content.icon, blocks: content.blocks },
             ...(hasEdits ? { summary: { blockCount: flattenBlocks(content.blocks).length } } : {}),
           },
