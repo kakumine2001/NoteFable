@@ -142,12 +142,106 @@ describe("billing", () => {
     expect(mocks.update).not.toHaveBeenCalled();
   });
 
-  it("prefers a live subscription when refreshing after checkout", async () => {
-    mocks.list.mockResolvedValue({ data: [subscription("sub_old", "canceled"), subscription("sub_new", "active")] });
-    mocks.findUnique.mockResolvedValue(owner({ subscriptionProvider: "stripe", stripeSubscriptionId: "sub_old", subscriptionStatus: "canceled" }));
+  it.each(["active", "canceled"])("keeps the sole live subscription even if the old one is still %s locally", async (subscriptionStatus) => {
+    mocks.list.mockResolvedValueOnce({ data: [subscription("sub_new", "active")], has_more: true })
+      .mockResolvedValueOnce({ data: [subscription("sub_old", "canceled")], has_more: false });
+    mocks.findUnique.mockResolvedValue(owner({ subscriptionProvider: "stripe", stripeSubscriptionId: "sub_old", subscriptionStatus }));
     await refreshCustomer({ id: "u1", stripeCustomerId: "cus_1" });
     expect(mocks.locks).toEqual([LOCK]);
+    expect(mocks.list.mock.calls[1][0]).toMatchObject({ customer: "cus_1", status: "all", starting_after: "sub_new" });
+    expect(mocks.cancel).not.toHaveBeenCalled();
+    expect(mocks.subUpdate).not.toHaveBeenCalled();
     expect(mocks.update.mock.calls[0][0].data).toMatchObject({ stripeSubscriptionId: "sub_new", plan: "PRO" });
+  });
+
+  it("checks the recorded subscription under lock when the new webhook beats the old cancellation", async () => {
+    const row = owner({ subscriptionProvider: "stripe", stripeSubscriptionId: "sub_old", subscriptionStatus: "active" });
+    mocks.findUnique.mockResolvedValue(row);
+    mocks.update.mockImplementationOnce(async ({ data }) => Object.assign(row, data));
+    mocks.retrieve.mockImplementation(async (id: string) => subscription(id, id === "sub_old" ? "canceled" : "active"));
+    await syncSubscription("sub_new");
+    expect(mocks.retrieve.mock.calls).toEqual([["sub_new"], ["sub_new"], ["sub_old"]]);
+    await syncSubscription("sub_old");
+    expect(mocks.update).toHaveBeenCalledOnce();
+    expect(row).toMatchObject({ stripeSubscriptionId: "sub_new", plan: "PRO" });
+    expect(mocks.cancel).not.toHaveBeenCalled();
+    expect(mocks.refund).not.toHaveBeenCalled();
+  });
+
+  it.each(["offline", "wrong customer"])("does not cancel either subscription when verification fails (%s)", async (reason) => {
+    mocks.findUnique.mockResolvedValue(owner({ subscriptionProvider: "stripe", stripeSubscriptionId: "sub_old", subscriptionStatus: "active" }));
+    mocks.retrieve.mockImplementation(async (id: string) => {
+      if (id === "sub_new") return subscription(id, "active");
+      if (reason === "offline") throw new Error("offline");
+      return subscription(id, "active", { customer: "other" });
+    });
+    await expect(syncSubscription("sub_new")).rejects.toThrow(reason === "offline" ? "offline" : "Could not verify");
+    expect(mocks.cancel).not.toHaveBeenCalled();
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.subUpdate).not.toHaveBeenCalled();
+  });
+
+  it("rechecks an in-flight webhook after a concurrent refresh records the replacement", async () => {
+    const row = owner({ subscriptionProvider: "stripe", stripeSubscriptionId: "sub_old", subscriptionStatus: "active" });
+    mocks.findUnique.mockResolvedValue(row);
+    mocks.update.mockImplementationOnce(async ({ data }) => Object.assign(row, data));
+    const lookup = Promise.withResolvers<ReturnType<typeof subscription>>();
+    const ended = subscription("sub_old", "canceled");
+    mocks.retrieve.mockReturnValueOnce(lookup.promise).mockResolvedValueOnce(ended);
+    const delayed = syncSubscription("sub_old");
+    mocks.list.mockResolvedValueOnce({ data: [subscription("sub_new", "active"), ended] });
+    await refreshCustomer({ id: "u1", stripeCustomerId: "cus_1" });
+    lookup.resolve(subscription("sub_old", "active"));
+    await delayed;
+    expect(mocks.locks).toEqual([LOCK, LOCK]);
+    expect(mocks.retrieve).toHaveBeenCalledTimes(2);
+    expect(mocks.update).toHaveBeenCalledOnce();
+    expect(row).toMatchObject({ stripeSubscriptionId: "sub_new", plan: "PRO" });
+    expect(mocks.cancel).not.toHaveBeenCalled();
+  });
+
+  it("keeps the recorded subscription when both really are Pro, including a concurrent recovery", async () => {
+    mocks.findUnique.mockResolvedValue(owner({ subscriptionProvider: "stripe", stripeSubscriptionId: "sub_old", subscriptionStatus: "unpaid" }));
+    mocks.list.mockResolvedValueOnce({ data: [subscription("sub_new", "active"), subscription("sub_old", "past_due")] });
+    await refreshCustomer({ id: "u1", stripeCustomerId: "cus_1" });
+    expect(mocks.cancel).toHaveBeenCalledExactlyOnceWith("sub_new");
+    expect(mocks.update.mock.lastCall![0].data).toMatchObject({ stripeSubscriptionId: "sub_old", subscriptionStatus: "past_due", plan: "PRO" });
+  });
+
+  it("refreshes the recorded inactive status even with a newer abandoned checkout", async () => {
+    mocks.findUnique.mockResolvedValue(owner({ subscriptionProvider: "stripe", stripeSubscriptionId: "sub_old", subscriptionStatus: "active" }));
+    mocks.list.mockResolvedValueOnce({ data: [subscription("sub_other", "incomplete_expired"), subscription("sub_old", "canceled")] });
+    await refreshCustomer({ id: "u1", stripeCustomerId: "cus_1" });
+    expect(mocks.update.mock.lastCall![0].data).toMatchObject({ stripeSubscriptionId: "sub_old", plan: "FREE" });
+  });
+
+  it("retries marked duplicate refunds across all payment pages even before a first subscription was recorded", async () => {
+    mocks.findUnique.mockResolvedValue(owner({ applePurchaseHoldUntil: new Date(Date.now() + 60_000) }));
+    mocks.retrieve.mockResolvedValue(subscription("sub_dup", "canceled", {
+      latest_invoice: "in_1", metadata: { userId: "u1", notefable_duplicate: "1" },
+    }));
+    mocks.invoicePayments.mockResolvedValueOnce({ data: [{ id: "first", status: "open" }], has_more: true })
+      .mockResolvedValueOnce({ data: [{ id: "second", status: "paid", payment: { payment_intent: "pi_2" } }] });
+    await syncSubscription("sub_dup");
+    expect(mocks.invoicePayments.mock.calls[1][0]).toMatchObject({ invoice: "in_1", starting_after: "first" });
+    expect(mocks.refund).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ payment_intent: "pi_2" }), { idempotencyKey: "notefable-duplicate-refund-second" });
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.cancel).not.toHaveBeenCalled();
+  });
+
+  it("closes every checkout and refuses a new one for a subscription beyond the first page", async () => {
+    mocks.findUnique.mockResolvedValue(owner({ stripeCustomerId: "cus_1" }));
+    mocks.sessionsList.mockResolvedValueOnce({ data: [{ id: "cs_1" }], has_more: true })
+      .mockResolvedValueOnce({ data: [{ id: "cs_2" }] });
+    mocks.list.mockResolvedValueOnce({ data: [subscription("sub_1", "canceled")], has_more: true })
+      .mockResolvedValueOnce({ data: [subscription("sub_2", "active")] });
+    await expect(createCheckoutUrl("u1", "https://example.com")).rejects.toBeInstanceOf(AlreadySubscribedError);
+    expect(mocks.sessionsList.mock.calls[1][0]).toMatchObject({ customer: "cus_1", status: "open", starting_after: "cs_1" });
+    expect(mocks.sessionsExpire.mock.calls).toEqual([["cs_1"], ["cs_2"]]);
+    expect(mocks.sessionsExpire.mock.invocationCallOrder[1]).toBeLessThan(mocks.list.mock.invocationCallOrder[0]);
+    expect(mocks.sessionsCreate).not.toHaveBeenCalled();
+    expect(mocks.update.mock.lastCall![0].data).toMatchObject({ stripeSubscriptionId: "sub_2", plan: "PRO" });
   });
 
   it("opens one checkout per user: closes old pages first, then refuses when Stripe already has a live subscription", async () => {
@@ -221,6 +315,26 @@ describe("billing", () => {
     await expect(cancelCustomerBilling("cus_1")).resolves.toBeUndefined();
     mocks.customersDel.mockRejectedValueOnce(new Error("stripe down"));
     await expect(cancelCustomerBilling("cus_1")).rejects.toThrow("stripe down");
+  });
+
+  it("accepts an already deleted customer on either list but fails on a missing cursor", async () => {
+    const { default: Stripe } = await import("stripe");
+    const missing = (param: string) => new Stripe.errors.StripeInvalidRequestError({ type: "invalid_request_error", code: "resource_missing", param });
+    mocks.sessionsList.mockRejectedValueOnce(missing("customer"));
+    await expect(cancelCustomerBilling("cus_1")).resolves.toBeUndefined();
+    mocks.list.mockRejectedValueOnce(missing("customer"));
+    await expect(cancelCustomerBilling("cus_1")).resolves.toBeUndefined();
+    mocks.list.mockRejectedValueOnce(missing("starting_after"));
+    await expect(cancelCustomerBilling("cus_1")).rejects.toMatchObject({ param: "starting_after" });
+    expect(mocks.customersDel).not.toHaveBeenCalled();
+  });
+
+  it("aborts deletion before mutating an incomplete subscription list", async () => {
+    mocks.list.mockResolvedValueOnce({ data: [subscription("sub_1", "active")], has_more: true })
+      .mockRejectedValueOnce(new Error("page unavailable"));
+    await expect(cancelCustomerBilling("cus_1")).rejects.toThrow("page unavailable");
+    expect(mocks.cancel).not.toHaveBeenCalled();
+    expect(mocks.customersDel).not.toHaveBeenCalled();
   });
 
   it("treats a subscription that ended meanwhile as cancelled, and fails when one is still live", async () => {

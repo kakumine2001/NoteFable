@@ -19,7 +19,7 @@ vi.mock("@/lib/prisma", () => {
   };
 });
 import { exportJWK, generateKeyPair, SignJWT, createLocalJWKSet } from "jose";
-import { cancelPlayRenewal, claimPlayPurchase, playStatus, syncPlayPurchase, verifyPushToken } from "./google-play-billing";
+import { blockApplePurchaseForPlay, cancelPlayRenewal, claimPlayPurchase, playStatus, syncPlayPurchase, verifyPushToken } from "./google-play-billing";
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
 const future = "2099-01-01T00:00:00Z";
@@ -61,9 +61,11 @@ function rows(users: Record<string, unknown>, tokens: Record<string, unknown> = 
 describe("google play billing", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useRealTimers();
     mocks.findUnique.mockReset();
     vi.stubEnv("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON", JSON.stringify({ client_email: "sa@example.iam.gserviceaccount.com", private_key: privateKey }));
     vi.stubEnv("GOOGLE_PLAY_PUSH_SERVICE_ACCOUNT", "pubsub-push@example.iam.gserviceaccount.com");
+    vi.stubEnv("GOOGLE_PLAY_PRODUCT_ID", "notefable_pro");
     mocks.update.mockResolvedValue({});
     rows({ u1: owner });
   });
@@ -100,6 +102,33 @@ describe("google play billing", () => {
     await expect(claimPlayPurchase("u1", "tok")).resolves.toBe("subscribed");
     expect(calls).toEqual(["GET purchases/subscriptionsv2/tokens/tok", "POST purchases/subscriptions/notefable_pro/tokens/tok:acknowledge"]);
     expect(mocks.update.mock.calls[0][0].data).toMatchObject({ plan: "PRO", subscriptionProvider: "google", googlePurchaseToken: "tok", subscriptionStatus: "active" });
+  });
+
+  it.each(["ACTIVE", "IN_GRACE_PERIOD"])("never grants, acknowledges or cancels another product in %s", async (state) => {
+    const other = play(state, {
+      lineItems: [{ productId: "another_product", expiryTime: future }],
+      acknowledgementState: "ACKNOWLEDGEMENT_STATE_PENDING",
+    });
+    expect(playStatus(other).status).toBe("canceled");
+    stubGoogle(other);
+    await expect(claimPlayPurchase("u1", "tok")).resolves.toBe("not-active");
+    await syncPlayPurchase("tok");
+    await cancelPlayRenewal("tok");
+    await expect(blockApplePurchaseForPlay({ user: mocks } as never, "u1", "tok")).resolves.toBe(false);
+    rows({});
+    await syncPlayPurchase("tok");
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(calls.some((call) => call.startsWith("POST"))).toBe(false);
+  });
+
+  it("checks the configured product even if the first line item is for a different product", async () => {
+    vi.stubEnv("GOOGLE_PLAY_PRODUCT_ID", "configured_pro");
+    stubGoogle(play("ACTIVE", {
+      lineItems: [{ productId: "notefable_pro", expiryTime: past }, { productId: "configured_pro", expiryTime: future }],
+      acknowledgementState: "ACKNOWLEDGEMENT_STATE_PENDING",
+    }));
+    await expect(claimPlayPurchase("u1", "tok")).resolves.toBe("subscribed");
+    expect(calls).toContain("POST purchases/subscriptions/configured_pro/tokens/tok:acknowledge");
   });
 
   it("refuses purchases made for another account or already linked to one", async () => {
@@ -145,6 +174,7 @@ describe("google play billing", () => {
   });
 
   it("keeps the usage period start through a grace period and moves it only on a real renewal", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-02T00:00:00Z"), toFake: ["Date"] });
     const start = new Date("2026-11-01T00:00:00Z");
     const end = new Date("2026-12-01T00:00:00Z");
     rows({ u1: { ...owner, subscriptionProvider: "google", googlePurchaseToken: "tok", subscriptionStatus: "active", subscriptionPeriodStart: start, subscriptionPeriodEnd: end } }, { tok: { id: "u1" } });
@@ -154,6 +184,11 @@ describe("google play billing", () => {
     stubGoogle(play("ACTIVE", { lineItems: [{ productId: "notefable_pro", expiryTime: "2027-01-01T00:00:00Z", autoRenewingPlan: { autoRenewEnabled: true } }] }));
     await syncPlayPurchase("tok");
     expect(mocks.update.mock.lastCall![0].data.subscriptionPeriodStart).toEqual(end);
+    // A cancellation can be the first notification processed after renewal.
+    const expiryTime = "2027-01-01T00:00:00Z";
+    stubGoogle(play("CANCELED", { lineItems: [{ productId: "notefable_pro", expiryTime, autoRenewingPlan: { autoRenewEnabled: false } }] }));
+    await syncPlayPurchase("tok");
+    expect(mocks.update.mock.lastCall![0].data).toMatchObject({ plan: "PRO", subscriptionPeriodStart: end, subscriptionCancelAt: new Date(expiryTime) });
   });
 
   it("does not let an old expired token replace a current subscription that is on hold", async () => {
@@ -179,6 +214,7 @@ describe("google play billing", () => {
   });
 
   it("starts a fresh usage period for a purchase made long after the last one expired", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-02T00:00:00Z"), toFake: ["Date"] });
     rows({ u1: { ...owner, subscriptionProvider: "google", googlePurchaseToken: "tok", subscriptionStatus: "canceled",
       subscriptionPeriodStart: new Date("2026-02-01T00:00:00Z"), subscriptionPeriodEnd: new Date("2026-03-01T00:00:00Z") } }, { tok: { id: "u1" } });
     stubGoogle(play("ACTIVE", { lineItems: [{ productId: "notefable_pro", expiryTime: "2026-12-15T00:00:00Z", autoRenewingPlan: { autoRenewEnabled: true } }] }));
@@ -190,6 +226,22 @@ describe("google play billing", () => {
     stubGoogle(play("PENDING"));
     await expect(claimPlayPurchase("u1", "tok")).resolves.toBe("pending");
     expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it.each(["PENDING", "PENDING_PURCHASE_CANCELED"])("does not consume trial eligibility or replace a live token for %s", async (state) => {
+    const pending = play(state, { lineItems: [{ productId: "notefable_pro" }], acknowledgementState: "ACKNOWLEDGEMENT_STATE_PENDING" });
+    stubGoogle(pending);
+    await syncPlayPurchase("new");
+    await expect(blockApplePurchaseForPlay({ user: mocks } as never, "u1", "new")).resolves.toBe(state === "PENDING");
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(calls.some((call) => call.startsWith("POST"))).toBe(false);
+
+    rows({ u1: { ...owner, subscriptionProvider: "google", subscriptionStatus: "active", googlePurchaseToken: "old", subscriptionPeriodEnd: new Date(future) } }, { old: { id: "u1" } });
+    stubGoogle({ ...pending, linkedPurchaseToken: "old" });
+    await syncPlayPurchase("new");
+    await expect(claimPlayPurchase("u1", "new")).resolves.toBe(state === "PENDING" ? "pending" : "not-active");
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(calls.some((call) => call.startsWith("POST"))).toBe(false);
   });
 
   it("syncs notifications by token, by the replaced token, then by account id", async () => {

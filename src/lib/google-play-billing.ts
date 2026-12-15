@@ -119,8 +119,14 @@ export type PlaySubscription = {
   lineItems?: { productId?: string; expiryTime?: string; autoRenewingPlan?: { autoRenewEnabled?: boolean } }[];
 };
 
+function proItem(subscription: PlaySubscription) {
+  return subscription.lineItems?.find((item) => item.productId === googlePlayProduct());
+}
+
 export async function fetchPlaySubscription(purchaseToken: string) {
-  return await call(`purchases/subscriptionsv2/tokens/${encodeURIComponent(purchaseToken)}`) as PlaySubscription;
+  const subscription = await call(`purchases/subscriptionsv2/tokens/${encodeURIComponent(purchaseToken)}`) as PlaySubscription;
+  // トークンだけで取得する API。別の商品の購入を承認・解約・返金したり、PRO として記録したりしない。
+  return proItem(subscription) ? subscription : null;
 }
 
 async function acknowledge(purchaseToken: string, productId: string) {
@@ -140,11 +146,11 @@ const MONTH_MS = 31 * 24 * 60 * 60 * 1000;
 
 // Google Play の状態を、Stripe と同じ言葉（subscriptionStatus）に直す。解約済み（CANCELED）でも期限までは PRO。
 export function playStatus(subscription: PlaySubscription, now = new Date()) {
-  const item = subscription.lineItems?.find((line) => line.productId === googlePlayProduct()) ?? subscription.lineItems?.[0];
+  const item = proItem(subscription);
   const periodEnd = item?.expiryTime ? new Date(item.expiryTime) : null;
   const live = Boolean(periodEnd && periodEnd.getTime() > now.getTime());
   let status: string;
-  switch (subscription.subscriptionState) {
+  switch (item && subscription.subscriptionState) {
     case "SUBSCRIPTION_STATE_ACTIVE": status = live ? "active" : "canceled"; break;
     case "SUBSCRIPTION_STATE_CANCELED": status = live ? "active" : "canceled"; break;
     case "SUBSCRIPTION_STATE_IN_GRACE_PERIOD": status = "past_due"; break;
@@ -171,8 +177,8 @@ const RENEWABLE_STATES = new Set([
 ]);
 
 function renews(subscription: PlaySubscription) {
-  const item = subscription.lineItems?.find((line) => line.productId === googlePlayProduct()) ?? subscription.lineItems?.[0];
-  return RENEWABLE_STATES.has(subscription.subscriptionState ?? "") && item?.autoRenewingPlan?.autoRenewEnabled !== false;
+  const item = proItem(subscription);
+  return Boolean(item) && RENEWABLE_STATES.has(subscription.subscriptionState ?? "") && item?.autoRenewingPlan?.autoRenewEnabled !== false;
 }
 
 // 前の購入トークン: プランの変更（linkedPurchaseToken）か、期限切れの購読を Play ストアで買い直した（outOfAppPurchaseContext）。
@@ -192,14 +198,19 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // 月の上限の区切りが動いて枠が増える）。本当に更新された（期限が前の期限より先に進み、状態が有効）ときだけ、前の期限を新しい初日にする。
 // owner は行のまま（前のトークンへの置き換え前）を渡す: 買い直し（新しいトークン）は新しい期間として数える。
 // 前の期限から間が空いて更新された（期限切れのあとの再開）ときも、前の期限ではなく新しい期間にする。
-function playUpdate(owner: SubscriptionOwner, purchaseToken: string, subscription: PlaySubscription): SubscriptionUpdate {
+function playUpdate(owner: SubscriptionOwner, purchaseToken: string, subscription: PlaySubscription): SubscriptionUpdate | null {
   const state = playStatus(subscription);
+  // 支払い前の購入やその取り消しは、元の購読の置き換えにも初回試用の消化にもならない。
+  if (state.status === "incomplete" || state.status === "incomplete_expired") return null;
   let periodStart = state.periodStart;
   const same = owner.subscriptionProvider === "google" && owner.googlePurchaseToken === purchaseToken;
   const previousStart = owner.subscriptionPeriodStart ?? null;
   const previousEnd = owner.subscriptionPeriodEnd ?? null;
   if (same && previousStart && previousEnd && state.periodEnd && state.periodStart) {
-    const renewed = subscription.subscriptionState === "SUBSCRIPTION_STATE_ACTIVE" && state.periodEnd.getTime() > previousEnd.getTime() + DAY_MS;
+    // 更新の通知を処理する前に解約されても、新しい支払済みの期間は有効。
+    const paidThroughCancellation = subscription.subscriptionState === "SUBSCRIPTION_STATE_CANCELED" && state.status === "active";
+    const renewed = (subscription.subscriptionState === "SUBSCRIPTION_STATE_ACTIVE" || paidThroughCancellation)
+      && state.periodEnd.getTime() > previousEnd.getTime() + DAY_MS;
     const contiguous = state.periodStart.getTime() <= previousEnd.getTime() + DAY_MS;
     periodStart = !renewed ? previousStart : contiguous ? previousEnd : state.periodStart;
   }
@@ -236,8 +247,9 @@ export async function blockApplePurchaseForPlay(tx: BillingTx, userId: string, t
   });
   if (!subscription) return false;
   const update = playUpdate(owner, token, subscription);
+  if (!update) return subscription.subscriptionState === "SUBSCRIPTION_STATE_PENDING";
   if (subscriptionAction(owner, update) === "write") await writeSubscription(tx, owner, update);
-  return isProStatus(update.status) || renews(subscription) || update.status === "incomplete";
+  return isProStatus(update.status) || renews(subscription);
 }
 
 export type ClaimResult = "subscribed" | "pending" | "already-subscribed" | "not-yours" | "not-active";
@@ -250,8 +262,9 @@ export async function claimPlayPurchase(userId: string, purchaseToken: string): 
   const result = await withUserBillingLock(userId, async (tx): Promise<ClaimResult> => {
     const snapshot = await readOwner(tx, { id: userId });
     if (!snapshot) return "not-yours";
-    const owner = await refreshAppleBillingOwner(tx, snapshot);
     const subscription = await fetchPlaySubscription(purchaseToken);
+    if (!subscription) return "not-active";
+    const owner = await refreshAppleBillingOwner(tx, snapshot);
     // この利用者のものと確かめられる購入だけを受け付ける: 購入に付けた利用者 ID が一致するか、
     // このトークン（または前のトークン）がすでにこの利用者に記録されている。ID が無い購入を、ほかの利用者が名乗れないように。
     const accountId = accountIdOf(subscription);
@@ -260,9 +273,9 @@ export async function claimPlayPurchase(userId: string, purchaseToken: string): 
     if (accountId ? accountId !== userId : !recorded) return "not-yours";
     const other = await tx.user.findUnique({ where: { googlePurchaseToken: purchaseToken }, select: { id: true } });
     if (other && other.id !== userId) return "not-yours";
-    const current = asCurrentOwner(owner, purchaseToken, subscription);
     const update = playUpdate(owner, purchaseToken, subscription);
-    if (update.status === "incomplete") return "pending";
+    if (!update) return subscription.subscriptionState === "SUBSCRIPTION_STATE_PENDING" ? "pending" : "not-active";
+    const current = asCurrentOwner(owner, purchaseToken, subscription);
     const action = subscriptionAction(current, update);
     if (action === "duplicate" || (isProStatus(update.status) && !recorded && applePurchasePending(owner))) {
       await stopDuplicate(purchaseToken, subscription);
@@ -285,6 +298,7 @@ export async function claimPlayPurchase(userId: string, purchaseToken: string): 
 // 持ち主の行が無い（アカウントを削除した）のに続いている購読は、更新を止める。
 export async function syncPlayPurchase(purchaseToken: string) {
   const first = await fetchPlaySubscription(purchaseToken);
+  if (!first) return null;
   const previous = previousToken(first);
   const accountId = accountIdOf(first);
   const owner = await prisma.user.findUnique({ where: { googlePurchaseToken: purchaseToken }, select: { id: true } })
@@ -298,11 +312,13 @@ export async function syncPlayPurchase(purchaseToken: string) {
   const id = await withUserBillingLock(owner.id, async (tx) => {
     const snapshot = await readOwner(tx, { id: owner.id });
     if (!snapshot) return null;
-    const current = await refreshAppleBillingOwner(tx, snapshot);
     // ロックを取ってから読み直す（待っている間に状態が変わっていても、最新の状態を書く）。
     const subscription = await fetchPlaySubscription(purchaseToken);
-    const view = asCurrentOwner(current, purchaseToken, subscription);
+    if (!subscription) return null;
+    const current = await refreshAppleBillingOwner(tx, snapshot);
     const update = playUpdate(current, purchaseToken, subscription);
+    if (!update) return current.id;
+    const view = asCurrentOwner(current, purchaseToken, subscription);
     const action = subscriptionAction(view, update);
     if (action === "duplicate" || (isProStatus(update.status) && current.googlePurchaseToken !== purchaseToken && applePurchasePending(current))) {
       await stopDuplicate(purchaseToken, subscription);
