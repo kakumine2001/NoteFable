@@ -39,7 +39,7 @@ import {
   type ProjectsChangedDetail,
 } from "@/lib/dialog-cache";
 import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
-import { getIdentityRevision, hasEstablishedIdentity, identityFetch, markIdentityEstablished, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
+import { getIdentityRevision, hasEstablishedIdentity, identityFetch, isIdentityCurrent, markIdentityEstablished, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import { cacheToken, currentIdentityScope, evictCached, evictCachedBelow, isCachedRow, PAGES_CACHE_KEY, pageCacheKey, persistentCacheReadable, readCached, subscribeNativeCacheScopeChange, subscribePersistentCacheWipe, writeCached, type CacheToken } from "@/lib/persistent-cache";
 import { clearAllUnconfirmedSaves, clearUnconfirmedSave, matchesUnconfirmedSave, recordUnconfirmedSave } from "@/lib/unconfirmed-saves";
 import { fetchWorkspacePageList, markWorkspacePageListMutated, type WorkspacePageListResult } from "@/lib/workspace-page-list";
@@ -440,6 +440,23 @@ export function useNotePages(
   const [error, setError] = useState("");
   // 書き出し・取り込みの失敗。一覧の読み込み失敗（error）と分けて、画面を隠さず、閉じられる帯で出す。
   const [actionError, setActionError] = useState("");
+  const [uploadError, setUploadError] = useState<{ queue: NoteQueueHandle; message: string }>();
+  const [exportError, setExportError] = useState<{ origin: string | null; message: string; waiting?: NoteSaveQueue; failedUpload?: NoteQueueHandle }>();
+  const reportActionError = useCallback((message: string, queue?: NoteQueueHandle) => {
+    if (!queue) return setActionError(message);
+    setUploadError((previous) => message ? { queue, message } : previous?.queue === queue ? undefined : previous);
+    if (!message) setExportError((previous) => previous?.failedUpload === queue ? undefined : previous);
+  }, []);
+  // 書き出しを止めた保存・アップロードが解決した後や、別ページに移った後には案内を残さない。
+  useEffect(() => {
+    if (!exportError) return;
+    const { origin, waiting } = exportError;
+    const clearIfResolved = () => {
+      if (activeId !== origin || waiting?.status === "saved") setExportError(undefined);
+    };
+    clearIfResolved();
+    return waiting?.subscribe(clearIfResolved);
+  }, [activeId, exportError]);
   // ゴミ箱へ移す操作の失敗。確認の小窓の中に出す（一覧の読み込み失敗とは分け、「再試行」で一覧を読み直させない）。
   const [trashError, setTrashError] = useState("");
   const [backupError, setBackupErrorState] = useState("");
@@ -455,7 +472,12 @@ export function useNotePages(
   const invalidateQueueAutoRetry = useCallback(() => {
     identityEpochRef.current += 1;
     clearAllUnconfirmedSaves();
-    for (const queue of queues.current.values()) queue.clearOnlineRetry();
+    setUploadError(undefined);
+    setExportError(undefined);
+    for (const queue of queues.current.values()) {
+      queue.clearOnlineRetry();
+      if (queue.uploadIds.size) queue.notify();
+    }
   }, []);
   // ホバー・フォーカスで先読みしたページ本体（副作用を出さないよう、開くまで NoteSaveQueue は作らない）。
   const prefetched = useRef(new Map<string, { page: NotePage; fetchedAt: number; startedMeta: number }>());
@@ -705,7 +727,7 @@ export function useNotePages(
     const queueCacheEpoch = cacheToken().epoch;
     const isSameIdentity = () =>
       identityEpochRef.current === queueIdentityEpoch
-      && getIdentityRevision() === queueIdentityRev
+      && isIdentityCurrent(queueIdentityRev)
       && cacheToken().epoch === queueCacheEpoch;
     // 前回の保存が通信断で失敗した（サーバーに届いて応答だけ失われたかもしれない）。ホワイトボード・スライドの次の送信では
     // 本体も付けて送り、サーバーが「同じ内容の再送＝保存済み」と判定できるようにする（題名だけの再送は常に 409 になるため）。
@@ -1859,7 +1881,11 @@ export function useNotePages(
       }
     }
     function beforeUnload(event: BeforeUnloadEvent) {
-      if ([...queues.current.values()].some((queue) => queue.dirty)) { event.preventDefault(); }
+      // 切り替え前のページも対象。ファイルは本文の離脱保存やブラウザの下書きでは復元できない。
+      if ([...queues.current.values()].some((queue) => queue.dirty || queue.uploadIds.size)) {
+        event.preventDefault();
+        event.returnValue = true;
+      }
     }
     function onVisibilityChange() {
       if (document.visibilityState === "hidden") flushDirtyQueuesForLeave(false, false);
@@ -2225,13 +2251,30 @@ export function useNotePages(
     if (actionBusy.current) return false;
     actionBusy.current = true;
     setActionError("");
+    setExportError(undefined);
+    const origin = displayedId.current;
+    const epoch = identityEpochRef.current;
+    const isCurrent = () => epoch === identityEpochRef.current && origin === displayedId.current;
+    let waiting: NoteSaveQueue | undefined;
     try {
-      await flushCanvasEditors(id);
+      const ready = await flushCanvasEditors(id);
+      if (epoch !== identityEpochRef.current) return false;
       const queue = queues.current.get(id);
-      if (queue && queue.dirty && !(await queue.flush())) {
+      if (!ready || queue?.uploadIds.size) {
+        if (!flushCanvasEditorsSync(id, true)) {
+          if (isCurrent()) setExportError({ origin, failedUpload: queue, message: msg("Upload failed. Try again.") });
+          return false;
+        }
+        waiting = queue;
+        throw new Error(msg("Wait for images to finish uploading, then try again."));
+      }
+      if (queue && !(await queue.flush())) {
+        waiting = queue;
         throw new Error(msg("Resolve the unsaved draft before exporting this page."));
       }
+      if (epoch !== identityEpochRef.current) return false;
       const data = await pageRequest(`/api/pages/${encodeURIComponent(id)}/export`);
+      if (epoch !== identityEpochRef.current) return false;
       const blob = new Blob([String(data.markdown ?? "")], { type: "text/markdown;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -2245,7 +2288,7 @@ export function useNotePages(
       return true;
     } catch (caught) {
       // メニューは押した時点で閉じているので、メニューの中ではなくノートの上に出す。
-      setActionError(caught instanceof Error && caught.message ? caught.message : msg("Could not export the page."));
+      if (isCurrent()) setExportError({ origin, waiting, message: caught instanceof Error && caught.message ? caught.message : msg("Could not export the page.") });
       return false;
     } finally {
       actionBusy.current = false;
@@ -2349,5 +2392,12 @@ export function useNotePages(
   // 画面へ渡す一覧には、題名の入力中に先に進んでいる題名を重ねる（この描画の時点の値。入力そのものでは描き直さない）。
   const livePages = useLivePageList(pages);
 
-  return { pages: livePages, groupError, reorder, moveNote, moveToPage, setFavorite, updateSettings, applyShareMeta: applyMeta, flushSubtree, duplicate, changeIcon, renamePage, exportPage, importMarkdown, checkImportFiles, ensureListLoaded, activeId, active: active as NoteQueueHandle | undefined, loading, listLoading, listLoaded: listLoaded || listHydrated, openingId, busy, error, actionError, reportActionError: setActionError, dismissActionError: () => setActionError(""), trashError, clearTrashError: () => setTrashError(""), backupError, editorEpoch, select, prefetch, preloadList, prefetchPages, cancelPrefetch, hasCached, cancelPending, deactivate, setPageShown, create, remove, load, loadLatest };
+  const visibleError = actionError || (uploadError && uploadError.queue === active ? uploadError.message : "")
+    || (exportError?.origin === activeId ? exportError.message : "");
+  const dismissActionError = () => {
+    setActionError("");
+    if (uploadError?.queue === active) setUploadError(undefined);
+    setExportError(undefined);
+  };
+  return { pages: livePages, groupError, reorder, moveNote, moveToPage, setFavorite, updateSettings, applyShareMeta: applyMeta, flushSubtree, duplicate, changeIcon, renamePage, exportPage, importMarkdown, checkImportFiles, ensureListLoaded, activeId, active: active as NoteQueueHandle | undefined, loading, listLoading, listLoaded: listLoaded || listHydrated, openingId, busy, error, actionError: visibleError, reportActionError, dismissActionError, trashError, clearTrashError: () => setTrashError(""), backupError, editorEpoch, select, prefetch, preloadList, prefetchPages, cancelPrefetch, hasCached, cancelPending, deactivate, setPageShown, create, remove, load, loadLatest };
 }

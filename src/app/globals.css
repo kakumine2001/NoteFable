@@ -4635,6 +4635,13 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
   border-color: rgba(68, 131, 97, 0.55);
 }
 
+/* アップロード進行中の空ブロック。言語はエディターの装飾から受け取る。 */
+.notes-block-editor [data-note-upload] > .bn-file-block-content-wrapper { display: none; }
+.notes-block-editor [data-note-upload]::before {
+  content: attr(data-note-upload);
+  color: var(--notion-muted);
+}
+
 /* 画像・ファイルの追加パネル: タブは 1 つだけなので隠し、選択ボタンをアプリの見た目にそろえる。 */
 .bn-panel .bn-ak-tab-list { display: none; }
 .note-upload { max-width: 100%; }

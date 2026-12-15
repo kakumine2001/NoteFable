@@ -2,56 +2,57 @@ import { registerCanvasFlusher } from "@/lib/canvas-flush";
 
 const DEFAULT_UPLOAD_FLUSH_WAIT_MS = 10_000;
 
-const pendingPageUploads = new Map<string, Set<Promise<void>>>();
-const pendingPageUploadFlushers = new Map<string, () => void>();
+type PageUploads = {
+  tasks: Set<Promise<void>>;
+  failures: number;
+  unregister: () => void;
+};
+const pendingPageUploads = new Map<string, PageUploads>();
 
-// ページ単位で進行中の画像アップロードを追跡する。
-// ノートやスライドのエディターがアンマウントされてから再開・自動適用・削除が起きても、
-// 完了まで Trash / Proposal の flush が待てるようにモジュール単位で flusher を保持する。
-export function trackPageUpload(
-  pageId: string,
-  task: Promise<void>,
-  waitMs = DEFAULT_UPLOAD_FLUSH_WAIT_MS,
-): Promise<void> {
-  let set = pendingPageUploads.get(pageId);
-  if (!set) {
-    set = new Set();
-    pendingPageUploads.set(pageId, set);
-    const unregister = registerCanvasFlusher(
+// ページを閉じても残る。待っている間に始まったファイルも待ち、1 件でも失敗したら
+// その時点で待っていた操作には失敗を返す。次の操作まで過去の失敗では止めない。
+export function beginPageUpload(pageId: string, waitMs = DEFAULT_UPLOAD_FLUSH_WAIT_MS) {
+  let batch = pendingPageUploads.get(pageId);
+  if (!batch) {
+    const group: PageUploads = { tasks: new Set(), failures: 0, unregister: () => {} };
+    group.unregister = registerCanvasFlusher(
       async () => {
         const deadline = Date.now() + waitMs;
-        while (true) {
-          const tasks = pendingPageUploads.get(pageId);
-          if (!tasks?.size) return true;
+        const failures = group.failures;
+        while (group.tasks.size) {
           const remaining = deadline - Date.now();
           if (remaining <= 0) return false;
           let timer: ReturnType<typeof setTimeout> | undefined;
           await Promise.race([
-            Promise.allSettled([...tasks]),
+            Promise.all(group.tasks),
             new Promise<void>((resolve) => { timer = setTimeout(resolve, remaining); }),
           ]);
           clearTimeout(timer);
-          if ((pendingPageUploads.get(pageId)?.size ?? 0) === 0) return true;
-          if (Date.now() >= deadline) return false;
         }
+        return failures === group.failures && !pendingPageUploads.has(pageId);
       },
-      () => (pendingPageUploads.get(pageId)?.size ?? 0) > 0,
+      () => group.tasks.size > 0,
       pageId,
     );
-    pendingPageUploadFlushers.set(pageId, unregister);
+    pendingPageUploads.set(pageId, group);
+    batch = group;
   }
-
-  const tracked = Promise.resolve(task).finally(() => {
-    const currentSet = pendingPageUploads.get(pageId);
-    if (!currentSet) return;
-    currentSet.delete(tracked);
-    if (!currentSet.size) {
+  let resolve!: () => void;
+  const task = new Promise<void>((done) => { resolve = done; });
+  batch.tasks.add(task);
+  return (ok: boolean) => {
+    if (!batch.tasks.delete(task)) return;
+    if (!ok) batch.failures++;
+    resolve();
+    if (!batch.tasks.size) {
       pendingPageUploads.delete(pageId);
-      pendingPageUploadFlushers.get(pageId)?.();
-      pendingPageUploadFlushers.delete(pageId);
+      batch.unregister();
     }
-  });
-  void tracked.catch(() => undefined);
-  set.add(tracked);
-  return tracked;
+  };
+}
+
+export function trackPageUpload(pageId: string, task: Promise<void>, waitMs = DEFAULT_UPLOAD_FLUSH_WAIT_MS): Promise<void> {
+  const finish = beginPageUpload(pageId, waitMs);
+  void task.then(() => finish(true), () => finish(false));
+  return task;
 }

@@ -1,4 +1,5 @@
 import { INVALID_NOTE_BLOCK, MAX_PAGE_VERSION, noteContentOf } from "@/lib/note-document";
+import { NoteUploads } from "@/lib/note-image-uploads";
 import { isCanvasKind, pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { sameJson } from "@/lib/same-json";
 import type { NoteContent, NotePage, NoteSaveStatus } from "@/types/notes";
@@ -79,6 +80,7 @@ export type NoteQueueSnapshot = Readonly<{
   content: NoteContent;
   version: number;
   status: NoteSaveStatus;
+  uploadIds: ReadonlySet<string>;
   error: string;
   latest: NotePage | undefined;
   gone: boolean;
@@ -93,6 +95,7 @@ export interface NoteQueueHandle {
   // キューの寿命中ずっと変わらないページ ID と種類。
   readonly pageId: string;
   readonly kind: PageKind;
+  readonly uploads: Pick<NoteUploads, "begin" | "beginBatch">;
   isCurrentGeneration(generation: number): boolean;
   canFinishUpload(generation: number): boolean;
   edit(content: NoteContent): void;
@@ -115,14 +118,21 @@ type ExternalSave = { revision: number; outcome: Promise<unknown> };
 type CommitCandidate = { content: NoteContent; version: number };
 const MAX_COMMIT_CANDIDATES = 4;
 
-const SNAPSHOT_KEYS = ["page", "content", "version", "status", "error", "latest", "gone", "generation", "dirty", "hasRejectedBlocks"] as const satisfies readonly (keyof NoteQueueSnapshot)[];
+const SNAPSHOT_KEYS = ["page", "content", "version", "status", "uploadIds", "error", "latest", "gone", "generation", "dirty", "hasRejectedBlocks"] as const satisfies readonly (keyof NoteQueueSnapshot)[];
 
 export class NoteSaveQueue implements NoteQueueHandle {
   readonly pageId: string;
   readonly kind: PageKind;
   content: NoteContent;
   version: number;
-  status: NoteSaveStatus = "saved";
+  readonly uploads = new NoteUploads(this);
+  get uploadIds() { return this.uploads.blockIds; }
+  // dirty は送信可能な本文の差分だけ。空ブロックの保存が済んでもファイルはまだ下書きにもない。
+  private bodyStatus: NoteSaveStatus = "saved";
+  get status(): NoteSaveStatus {
+    return this.bodyStatus === "saved" && this.uploadIds.size ? "pending" : this.bodyStatus;
+  }
+  set status(value: NoteSaveStatus) { this.bodyStatus = value; }
   error = "";
   latest?: NotePage;
   // 最後の保存が 404（別の端末でゴミ箱に入れた・完全に削除した）で失敗した。再送しても通らない。
@@ -260,6 +270,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
 
   // キュー外からの状態変更（裏の再照合による衝突・404・メタデータ同期）を購読者へ知らせる。
   notify() {
+    this.uploads.prune();
     for (const listener of [...this.listeners]) if (this.listeners.has(listener)) listener();
   }
 
@@ -278,6 +289,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
 
   dispose() {
     this.disposed = true;
+    if (this.uploadIds.size) this.notify();
     this.clearExternal();
     this.clearUnconfirmed();
     this.clearOnlineRetry();
@@ -329,7 +341,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
     clearTimeout(this.timer);
     if (this.disposed) return Promise.resolve(true);
     if (this.flight) return this.flight;
-    if (!this.dirty && !this.external) return Promise.resolve(true);
+    if (!this.dirty && !this.external) return Promise.resolve(!this.uploadIds.size);
     if (this.status === "conflict") return Promise.resolve(false);
     this.flight = this.run().finally(() => { this.flight = undefined; });
     return this.flight;
@@ -531,7 +543,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
     this.error = "";
     this.latest = undefined;
     this.emitChanged();
-    return true;
+    return !this.uploadIds.size;
   }
 
   private clearUnconfirmed() {
@@ -665,6 +677,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
     { hasPendingEditorWork = false }: { hasPendingEditorWork?: boolean } = {},
   ): "ignored" | "loaded" | "adopted" | "rebased" | "conflict" {
     if (this.disposed || latestPage.version <= this.version || this.status === "saving") return "ignored";
+    hasPendingEditorWork ||= this.uploadIds.size > 0;
     const hasCompleteBody = !isCanvasKind(this.kind) || latestPage.data !== undefined;
     if (!hasPendingEditorWork && !this.dirty) {
       if (!hasCompleteBody) return "ignored";
