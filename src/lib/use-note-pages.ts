@@ -24,6 +24,7 @@ import {
 import { markAnswerPagesUnavailable, restoreAnswerPage } from "@/lib/answer-save-state";
 import { PAGES_TRASHED_EVENT, PAGES_WILL_CHANGE_EVENT, PAGES_WILL_TRASH_EVENT, type PagesWillTrashDetail } from "@/lib/proposal-sync";
 import { preloadPageEditor } from "@/lib/preload-editor";
+import { requestNoteTitleFocus } from "@/lib/note-position";
 import { takeEarlyPage } from "@/lib/early-page";
 import { MINIMAL_SAVE_HEADERS, noteSavedPage } from "@/lib/note-save-response";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
@@ -1901,6 +1902,7 @@ export function useNotePages(
   // copy（衝突した下書きを新しいページとして保存）は、開いているページと同じ種類で、同じ親の下に作る。
   async function create(copy = false, parentId: string | null = null, kind: PageKind = "note", groupId: string | null = null) {
     if (actionBusy.current) return;
+    const opener = typeof document === "undefined" ? null : document.activeElement;
     actionBusy.current = true;
     setBusy(true);
     setError("");
@@ -1917,6 +1919,7 @@ export function useNotePages(
       // プロジェクトは親がないときだけ（サブページのプロジェクトは親に従う）。競合の副本には付けない：一覧の groupId は
       // 別の端末で消されたプロジェクトを指したままのことがあり、404 で下書きを救えなくなる（副本は今までどおりプロジェクトなし）。
       const group = copy || parent ? null : groupId;
+      if (pageKind === "note") preloadKind(pageKind);
       let createdResponse;
       try {
         createdResponse = await pageRequest("/api/pages", "POST", newPageBody(pageKind, content, parent, group));
@@ -1948,6 +1951,7 @@ export function useNotePages(
       invalidatePageCache(page.id);
       if (!loaded.current) createdWhileLoading.current.push(page);
       const queue = install(page);
+      if (!copy && pageKind === "note") requestNoteTitleFocus(queue, opener);
       runTransition(() => upsertSummary(page), "list");
       const createdProjectId = pageProjectId(page);
       if (createdProjectId) dispatchProjectsChanged({ source: "workspace", action: "pages-moved", projectId: createdProjectId });

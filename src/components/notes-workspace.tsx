@@ -6,8 +6,8 @@ import type { Block } from "@blocknote/core";
 import { LayoutGrid, RefreshCw, Upload } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentType, type RefObject } from "react";
-import type { NoteEditorHandle } from "@/components/note-editor";
-import { isUntitledPageTitle } from "@/lib/page-title";
+import { isImeKeyEvent } from "@/lib/ime";
+import { focusNewNoteTitle, trackNotePosition, type NoteEditorConnection, type NoteEditorHandle } from "@/lib/note-position";
 import { LazyCanvasPagePlaceholder } from "@/lib/lazy-dialogs";
 import { CANVAS_EDITORS, pageEditor, type CanvasEditorProps } from "@/components/canvas-editors";
 import { flushCanvasEditors } from "@/lib/canvas-flush";
@@ -137,28 +137,35 @@ export function NoteSaveWarnings({ notes, wrapperClassName }: { notes: ReturnTyp
 
 // ノートヘッダー（題名・アイコン・カバー）。キューの該当フィールドだけを購読し、本文入力で再描画しない。
 export function SubscribedNotePageHeader({
-  queue, editable, titleRef, editorRef, inlineCover, inlineIcon,
+  queue, editable, titleRef, editorRef, inlineCover, inlineIcon, embedded = false,
 }: {
   queue: NoteQueueHandle;
   editable: boolean;
   inlineCover?: boolean;
   inlineIcon?: boolean;
   titleRef: RefObject<HTMLTextAreaElement | null>;
-  editorRef: RefObject<NoteEditorHandle | null>;
+  editorRef: NoteEditorConnection;
+  embedded?: boolean;
 }) {
   const title = useNoteQueueSelector(queue, (s) => s.content.title);
   const icon = useNoteQueueSelector(queue, (s) => s.content.icon);
   const cover = useNoteQueueSelector(queue, (s) => s.content.cover);
   const coverPosition = useNoteQueueSelector(queue, (s) => s.content.coverPosition);
+  const generation = useNoteQueueSelector(queue, (s) => s.generation);
   // 題名の高さを中身に合わせる（開いたとき・題名が変わったとき）。題名を購読するこの部品で行い、題名の入力で親の NotesWorkspace
   // （エディター列全体）を描き直さない。ページの切り替え・読み込みの後は key でこの部品ごと作り直されるので、開いたときにも合わせる。
-  // 子の layout effect は親より先に走るので、空のページで題名へフォーカスする NotesWorkspace の effect より前に高さが決まる（以前と同じ順）。
   useLayoutEffect(() => {
     const element = titleRef.current;
     if (!element) return;
     element.style.height = "auto";
     element.style.height = `${element.scrollHeight}px`;
   }, [title, titleRef]);
+  useLayoutEffect(() => {
+    if (titleRef.current) return trackNotePosition(queue, generation, titleRef.current, editorRef, embedded);
+  }, [queue, generation, titleRef, editorRef, embedded]);
+  useLayoutEffect(() => {
+    if (editable && titleRef.current) focusNewNoteTitle(queue, titleRef.current, embedded);
+  }, [queue, editable, titleRef, embedded]);
 
   return (
     <NotePageHeader
@@ -171,10 +178,13 @@ export function SubscribedNotePageHeader({
         queue.edit({ ...current, ...patch });
       }}
       onTitleKeyDown={(event) => {
-        if (event.nativeEvent.isComposing) return;
+        if (isImeKeyEvent(event.nativeEvent)) return;
         if (event.key === "Enter" || (event.key === "ArrowDown" && event.currentTarget.selectionStart === event.currentTarget.value.length)) {
           event.preventDefault();
-          editorRef.current?.focusStart();
+          if (editorRef.current) editorRef.current.focusStart();
+          else editorRef.ready = (editor) => {
+            if (document.activeElement === titleRef.current && !editor.locating()) editor.focusStart();
+          };
         }
       }}
     />
@@ -324,7 +334,7 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
     setAiAsk((current) => applyLiveSelection(current, activeId, selection));
   }, [activeId]);
   const titleRef = useRef<HTMLTextAreaElement>(null);
-  const editorRef = useRef<NoteEditorHandle>(null);
+  const editorRef: NoteEditorConnection = useRef<NoteEditorHandle>(null);
   const emptyImportRef = useRef<HTMLInputElement>(null);
   // ページの表示設定（全幅・小さな文字・字体）とロック。一覧の 1 件が持つ（/note-embed では開いたページの 1 件だけ）。
   const activeSummary = activeId ? notes.pages.find((page) => page.id === activeId) : undefined;
@@ -338,12 +348,6 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
   const lockedOverride = activeSummary ? settings.locked : undefined;
   // ページの種類。一覧の 1 件（/note-embed では開いたページの 1 件だけ）か、読み込んだページの行が持つ。
   const activeKind = activeSummary?.kind ? pageKindOf(activeSummary) : (active?.kind ?? "note");
-  // 空のページを開いたときの題名へのフォーカス（下の useLayoutEffect）が使う。本文・題名の入力では、空のページでなくなる 1 回しか変わらない。
-  // 題名の入力欄はノートにしかない（ホワイトボード・スライドでは effect が何もしない）ので、そこでは購読しない。
-  // 題名の高さ合わせは、題名を購読する SubscribedNotePageHeader が行う。
-  const headerQueue = isCanvasKind(activeKind) ? undefined : active;
-  const headerLocked = useNoteQueueLocked(headerQueue, lockedOverride);
-  const emptyPage = useNoteQueueSelector(headerQueue, (s) => isUntitledPageTitle(s.content.title) && !s.content.blocks.length) ?? false;
   // ホワイトボード・スライドのエディター（種類の表でエディターがあり、画面に登録があるときだけ）。
   // 本体を持たないキュー（本体なしの応答から作られたもの）には作らない（空の本体で編集を始めさせない）。
   const hasCanvasData = useNoteQueueSelector(
@@ -356,11 +360,6 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
   const pageClass = active && activeId && !listMode
     ? `${settings.fullWidth ? " is-full-width" : ""}${settings.smallText ? " is-small-text" : ""}${settings.font !== "default" ? ` notes-font-${settings.font}` : ""}${settings.locked ? " is-locked" : ""}${split ? " is-split" : ""}`
     : "";
-  useLayoutEffect(() => {
-    if (!loading && emptyPage && !settings.locked && !document.activeElement?.closest(".sidebar-inline-rename")) {
-      titleRef.current?.focus();
-    }
-  }, [activeId, loading, emptyPage, settings.locked]);
 
   const listPhase = resolveWorkspaceLoadPhase({
     pagesLoaded: notes.listLoaded,
@@ -470,8 +469,8 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
         onGenerateImage={CanvasEditor && editable ? requestPageImageGeneration : undefined} />
     </>
     : active && activeId && !listMode ? <>
-      <SubscribedNotePageHeader key={`header:${activeId}`} queue={active} editable={!busy && !headerLocked} titleRef={titleRef} editorRef={editorRef}
-        inlineCover={embedded || !activeSummary} inlineIcon={embedded ? !nativeCanEditPageMeta() : split && !activeSummary} />
+      <SubscribedNotePageHeader key={`header:${activeId}`} queue={active} editable={editable} titleRef={titleRef} editorRef={editorRef}
+        embedded={embedded} inlineCover={embedded || !activeSummary} inlineIcon={embedded ? !nativeCanEditPageMeta() : split && !activeSummary} />
       <div className="notes-column notes-body">
         <NoteSaveWarnings notes={notes} />
         <SubscribedNoteEditor key={`${activeId}:${notes.editorEpoch}:${locale}`} queue={active} editable={editable}

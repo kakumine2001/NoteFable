@@ -112,9 +112,15 @@ export function takeCanvasReveal(accept: (id: string) => boolean): string | null
 export function cancelCanvasReveal() {
   pendingCanvasReveal = null;
 }
+// 検索やリンクからの移動中は、エディターが遅れて現れても前の読書位置を優先しない。
+let revealing = 0;
+export function isRevealingNoteBlock() {
+  return revealing > 0;
+}
 export function revealNoteBlock(blockId: string, options: RevealOptions = {}) {
   pendingCanvasReveal = { id: blockId, at: Date.now() };
   if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") window.dispatchEvent(new CustomEvent<string>("notefable:reveal-canvas-item", { detail: blockId }));
+  revealing++;
   return reveal(
     () => {
       const element = document.querySelector<HTMLElement>(noteBlockSelector(blockId)) ?? document.querySelector<HTMLElement>(canvasItemSelector(blockId));
@@ -124,7 +130,7 @@ export function revealNoteBlock(blockId: string, options: RevealOptions = {}) {
     // 子ブロックまで光らないよう、そのブロック自身の本文だけを強調する。
     (outer) => outer.querySelector<HTMLElement>(":scope > .bn-block > .bn-block-content") ?? outer,
     options.signal,
-  );
+  ).finally(() => { revealing--; });
 }
 
 // 会話のメッセージ（<article data-message-id>）を画面の中央へ動かして強調する。

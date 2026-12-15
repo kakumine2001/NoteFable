@@ -6,13 +6,16 @@ import { BlockNoteView } from "@blocknote/ariakit";
 import { SideMenuExtension, filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from "@blocknote/core/extensions";
 import { BasicTextStyleButton, BlockColorsItem, ColorStyleButton, CreateLinkButton, DragHandleMenu, FileCaptionButton, FileDeleteButton, FileDownloadButton, FilePanel, FilePanelController, FilePreviewButton, FileRenameButton, FormattingToolbar, FormattingToolbarController, SideMenu, SideMenuController, SuggestionMenuController, TableCellMergeButton, TableColumnHeaderItem, TableRowHeaderItem, getDefaultReactSlashMenuItems, useBlockNoteEditor, useComponentsContext, useCreateBlockNote, useDictionary, useEditorState, useExtensionState, usePortalElement, useVirtualKeyboard, type DefaultReactSuggestionItem, type FilePanelProps, type SuggestionMenuProps } from "@blocknote/react";
 import { CalendarDays, Check, CheckSquare, ChevronRight, Code2, Columns2, Columns3, Columns4, Copy, GripVertical, Heading1, ImagePlus, Lightbulb, ListTree, Loader2, Palette, Radical, Shapes, Sigma, Trash2, Heading2, Heading3, List, ListOrdered, Minus, Plus, Quote, Table, Text, Type, Upload } from "lucide-react";
-import { Fragment, createContext, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref, type RefObject } from "react";
+import { Fragment, createContext, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import "@blocknote/ariakit/style.css";
 import { AppIcon } from "@/components/app-icon";
 import { WorkspaceImageDialog } from "@/components/workspace-image-dialog";
 import type { PageImage } from "@/lib/page-images";
 import { createNotePageFind, notePageFindExtension } from "@/components/note-page-find";
-import { registerPageFind } from "@/lib/page-find";
+import { hasPageFindSession, registerPageFind } from "@/lib/page-find";
+import type { NoteEditorConnection } from "@/lib/note-position";
+import { isRevealingNoteBlock } from "@/lib/search-reveal";
+import { restoreNoteCaret, visibleNoteCaret } from "@/lib/note-caret";
 import { MAX_NOTE_FILE_BYTES } from "@/lib/note-file-keys";
 import { finishDetachedNoteImage, watchNoteImage, type UploadedNoteImage } from "@/lib/note-image-uploads";
 import { trackPageUpload } from "@/lib/page-upload-tracker";
@@ -152,8 +155,6 @@ const schema = BlockNoteSchema.create({
 type Editor = BlockNoteEditor<typeof schema.blockSchema, typeof schema.inlineContentSchema, typeof schema.styleSchema>;
 type NotePartialBlock = PartialBlock<typeof schema.blockSchema, typeof schema.inlineContentSchema, typeof schema.styleSchema>;
 const replaceNoteBlocks = removeAndInsertBlocks<typeof schema.blockSchema, typeof schema.inlineContentSchema, typeof schema.styleSchema>;
-export type NoteEditorHandle = { focusStart: () => void; focusEnd: () => void; openImageGenerator: () => void };
-
 const NoteImageGenContext = createContext<((blockId: string, fromTouch?: boolean) => void) | null>(null);
 
 type BlockSelectionCtx = {
@@ -701,7 +702,7 @@ type NoteEditorProps = {
   embedded?: boolean;
   generateImageSignal?: number;
   onConsumeGenerateImage?: () => void;
-  editorRef: Ref<NoteEditorHandle>; onFocusTitle: () => void; onAskAi?: (selection: PageSelection) => void;
+  editorRef: NoteEditorConnection | null; onFocusTitle: () => void; onAskAi?: (selection: PageSelection) => void;
   onSelectionChange?: (selection: PageSelection | null) => void;
   workspaceRef?: RefObject<HTMLDivElement | null>;
   // 「@」で選べる自分のページ（/note-embed では渡さず、「@」を打った時に読む）と、メンションやページのリンクを押した時に開く処理。
@@ -716,15 +717,6 @@ export default function NoteEditor(props: NoteEditorProps) {
     const hit = cachedBlockNoteDictionary(locale);
     return hit ? { locale, dictionary: hit } : null;
   });
-  const innerRef = useRef<NoteEditorHandle>(null);
-  const pendingFocus = useRef<"start" | "end" | "image" | null>(null);
-
-  useImperativeHandle(props.editorRef, () => ({
-    focusStart: () => { if (innerRef.current) innerRef.current.focusStart(); else pendingFocus.current = "start"; },
-    focusEnd: () => { if (innerRef.current) innerRef.current.focusEnd(); else pendingFocus.current = "end"; },
-    openImageGenerator: () => { if (innerRef.current) innerRef.current.openImageGenerator(); else pendingFocus.current = "image"; },
-  }));
-
   const dictionary = loaded?.locale === locale ? loaded.dictionary : cachedBlockNoteDictionary(locale);
 
   useEffect(() => {
@@ -737,17 +729,8 @@ export default function NoteEditor(props: NoteEditorProps) {
     return () => { live = false; };
   }, [locale, dictionary]);
 
-  useEffect(() => {
-    if (!dictionary || !pendingFocus.current) return;
-    const action = pendingFocus.current;
-    pendingFocus.current = null;
-    if (action === "start") innerRef.current?.focusStart();
-    else if (action === "end") innerRef.current?.focusEnd();
-    else innerRef.current?.openImageGenerator();
-  }, [dictionary]);
-
   if (!dictionary) return <p className="notes-loading">{t("Loading editor…")}</p>;
-  return <NoteEditorBody key={locale} {...props} editorRef={innerRef} base={dictionary} />;
+  return <NoteEditorBody key={locale} {...props} base={dictionary} />;
 }
 
 type MentionItem = DefaultReactSuggestionItem & { key?: string };
@@ -1104,7 +1087,23 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
     }
   }, [editable, editor, activeImageGenTarget, selectedMediaId]);
 
-  useImperativeHandle(editorRef, () => ({ focusStart, focusEnd, openImageGenerator }));
+  useImperativeHandle(editorRef, () => ({
+    focusStart,
+    readCaret: (viewport) => visibleNoteCaret(editor.prosemirrorView, viewport),
+    restoreCaret: (caret, root) => restoreNoteCaret(editor.prosemirrorView, caret, root),
+    locating: () => isRevealingNoteBlock() || Boolean(currentPageId && hasPageFindSession(currentPageId)),
+  }));
+
+  // 本体・辞書・リンク先の予約が揃い、同じ描画での付け直しも済んでから一度だけ実行する。
+  useEffect(() => {
+    if (!editorRef?.ready) return;
+    const ready = editorRef.ready;
+    queueMicrotask(() => {
+      if (!editorRef.current || editorRef.ready !== ready) return;
+      editorRef.ready = undefined;
+      ready(editorRef.current);
+    });
+  }, [editorRef]);
 
   // コードブロックにホバーした時だけ、右上に Notion と同じ「Copy」ボタンを重ねる。
   const [codeHover, setCodeHover] = useState<{ id: string; top: number; right: number } | null>(null);
