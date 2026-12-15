@@ -919,6 +919,8 @@ final class NotesViewModel {
         update { state in
             guard var current = state.aiGenerate, current.request == request else { return }
             current.shown = true
+            // 网页已接收这次输入。重建 WebView 时只恢复位置，避免重发或覆盖用户随后改过的文字和类型。
+            current.target = AiGenerateTarget(groupId: current.target.groupId, parentId: current.target.parentId)
             state.aiGenerate = current
         }
     }
