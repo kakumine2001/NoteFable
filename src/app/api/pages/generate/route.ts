@@ -197,7 +197,7 @@ export async function POST(request: Request) {
       }
 
       try {
-        const built = await parseWhiteboardReply(reply.text, allowedPages);
+        const built = await parseWhiteboardReply(reply.text, allowedPages, prompt);
         sceneData = built.data;
         boardTitle = built.title;
         sceneTrimmed = built.trimmed;
