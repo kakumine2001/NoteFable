@@ -6,7 +6,7 @@ import { AdapterError, MAX_READ_CHARS, type PageAdapter } from "@/lib/page-ai/ad
 import { opIndexOf } from "@/lib/page-ai/observability";
 import { inlineLine, readWhiteboard } from "@/lib/page-ai/canvas-adapter";
 import { readWhiteboardImages } from "@/lib/page-ai/whiteboard-images";
-import { canvasStorage } from "@/lib/page-ai/storage";
+import { PAGE_STORAGE } from "@/lib/page-ai/storage";
 import { inspectWhiteboard } from "./inspect";
 import { reconcileWhiteboard } from "./draft-changes";
 import { withWhiteboardAssets } from "./whiteboard-adapter-assets";
@@ -262,7 +262,7 @@ export const whiteboardAdapter: PageAdapter = {
     const { previewBoard } = await import("./server-board");
     return previewBoard(page, elementIds, userId, signal);
   },
-  ...canvasStorage("whiteboard"),
+  ...PAGE_STORAGE.whiteboard,
 
   read(page) {
     // 題名もページのデータ。改行で見出しや要素の行を作れないよう 1 行にする。

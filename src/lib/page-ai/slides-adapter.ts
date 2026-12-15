@@ -7,7 +7,7 @@ import { PageEditError } from "@/lib/page-edit";
 import { AdapterError, MAX_READ_CHARS, type AdapterContext, type PageAdapter } from "@/lib/page-ai/adapter";
 import { opIndexOf } from "@/lib/page-ai/observability";
 import { readSlides } from "@/lib/page-ai/canvas-adapter";
-import { canvasStorage } from "@/lib/page-ai/storage";
+import { PAGE_STORAGE } from "@/lib/page-ai/storage";
 import { inspectSlides } from "./inspect";
 import { reconcileSlides } from "./draft-changes";
 import { resolveSlideFrames } from "./slide-frames";
@@ -310,7 +310,7 @@ export const slidesAdapter: PageAdapter = {
     const { renderSlidePreview } = await import("./visual-preview");
     return renderSlidePreview(page, slideId, context);
   },
-  ...canvasStorage("slides"),
+  ...PAGE_STORAGE.slides,
 
   read(page) {
     const header = `# ${page.title}\n\n`;

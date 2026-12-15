@@ -12,8 +12,7 @@ import { discardStoredFiles, storeFile } from "@/lib/stored-files";
 import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
 import { fmt, msg } from "@/lib/i18n/translate";
 import type { CreateDraft, EditDraft, ProposalImage, ProposedContent, ValidatedContent } from "@/lib/page-ai/adapter";
-import { adapterFor } from "@/lib/page-ai/registry";
-import { loadFullPage } from "@/lib/page-ai/storage";
+import { loadFullPage, PAGE_STORAGE } from "@/lib/page-ai/storage";
 import type { PageCreateProposal, PageEditProposal, ProposalChange, ProposalStatus } from "@/lib/page-ai/types";
 
 // AI の提案（ページの編集・新規作成）の保存・適用・破棄・元に戻す。ページの種類によらない（内容の検証と書き方はアダプター）。
@@ -252,7 +251,7 @@ export async function applyProposal(userId: string, id: string, { auto = false }
   const edit = row.kind === "EDIT" ? editPayload(row.payload, row.pageKind) : null;
   const create = row.kind === "CREATE" ? createPayload(row.payload, row.pageKind) : null;
   if (!edit && !create) return fail(409, msg("This proposal is no longer valid. Ask again to get a fresh proposal."));
-  const adapter = adapterFor(row.pageKind);
+  const adapter = PAGE_STORAGE[row.pageKind];
 
   // 適用の権利を取れなかった時は、取った相手（または破棄した相手）の結果をもう一度読んで返す。
   const afterLostClaim = async (): Promise<ApplyResult> => {
@@ -333,7 +332,7 @@ export async function undoProposal(userId: string, id: string): Promise<UndoResu
   if (!row) return fail(404, msg("Proposal not found."));
   if (row.status === "UNDONE") return undoneResult(userId, row);
   if (row.status !== "APPLIED") return fail(409, msg("Only an applied change can be undone."), row.status === "DISCARDED" ? finalState(row) : undefined);
-  const adapter = adapterFor(row.pageKind);
+  const adapter = PAGE_STORAGE[row.pageKind];
 
   if (row.kind === "CREATE") {
     try {

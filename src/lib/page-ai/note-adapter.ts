@@ -13,7 +13,7 @@ import { msg } from "@/lib/i18n/translate";
 import { AdapterError, type AdapterContext, type PageAdapter } from "@/lib/page-ai/adapter";
 import { buildNoteCreateTool, buildNoteEditTool } from "@/lib/page-ai/note-schema";
 import { opIndexOf } from "@/lib/page-ai/observability";
-import { noteStorage } from "@/lib/page-ai/storage";
+import { PAGE_STORAGE } from "@/lib/page-ai/storage";
 import { inspectNote, readNoteWindow } from "./inspect";
 import { reconcileNote } from "./draft-changes";
 
@@ -122,7 +122,7 @@ function object(value: unknown): Record<string, unknown> {
 
 export const noteAdapter: PageAdapter = {
   kind: "note",
-  ...noteStorage,
+  ...PAGE_STORAGE.note,
 
   read: readNoteWindow,
   inspect: inspectNote,

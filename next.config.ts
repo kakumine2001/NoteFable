@@ -2,12 +2,21 @@ import type { NextConfig } from "next";
 import { siteApiBlockRewrites, workspaceManifestRewrites } from "./src/lib/hosts";
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ["@napi-rs/canvas"],
+  // Resolve MathJax's private #default-font import with Node. Include the
+  // corresponding SVG glyphs, which tracing cannot follow through that alias.
+  serverExternalPackages: ["@napi-rs/canvas", "@mathjax/src"],
   outputFileTracingIncludes: {
-    "/api/chat": ["./node_modules/@excalidraw/excalidraw/dist/prod/fonts/**/*.woff2"],
+    "/api/chat": [
+      "./node_modules/@excalidraw/excalidraw/dist/prod/fonts/**/*.woff2",
+      "./node_modules/@mathjax/mathjax-newcm-font/package.json",
+      "./node_modules/@mathjax/mathjax-newcm-font/mjs/{package.json,common.js,svg.js,svg/*.js}",
+    ],
   },
   outputFileTracingExcludes: {
     "/api/*": ["./next.config.ts"],
+    // The local-disk storage fallback otherwise traces unrelated client
+    // sources and store screenshots into the server function.
+    "/api/chat": ["./mobile/**/*", "./docs/**/*", "./evals/**/*", "./public/**/*"],
   },
   // Excalidraw のフォントサブセット用 Worker は import.meta.url を使うが、Turbopack のブラウザバンドルでは
   // file:///ROOT/... に展開されて new Worker() が SecurityError になるため、public/whiteboard/subset-worker/ の同源 URL へ差し替える。
