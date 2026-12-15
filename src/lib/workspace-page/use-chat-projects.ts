@@ -10,11 +10,14 @@ import { runTransition } from "@/lib/view-transition";
 import { identityFetch } from "@/lib/web-identity";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import { readJsonObject } from "@/lib/workspace-page/helpers";
+import type { ChatIdentity } from "@/lib/workspace-page/chat-identity";
 import type { ChatProjectSummary } from "@/types/chat";
 
 export function useChatProjects({
+  identity,
   onProjectDeleted,
 }: {
+  identity: ChatIdentity;
   onProjectDeleted: (id: string) => void;
 }) {
   const projectSync = useRef(new ChatProjectSync());
@@ -37,7 +40,23 @@ export function useChatProjects({
   const reorderProjectBusy = useRef(false);
   const [chatProjectError, setChatProjectError] = useState("");
 
+  function resetChatProjects() {
+    projectSync.current = new ChatProjectSync();
+    chatProjectsRef.current = [];
+    chatProjectsLoadedRef.current = false;
+    knownChatProjectIdsRef.current = null;
+    chatProjectsCacheTokenRef.current = null;
+    chatProjectsInflightRef.current = null;
+    reorderProjectBusy.current = false;
+    setChatProjects([]);
+    setChatProjectsLoaded(false);
+    setChatProjectsHydrated(false);
+    setChatProjectsLoading(true);
+    setChatProjectError("");
+  }
+
   const loadChatProjects = useCallback((options?: { background?: boolean; signal?: AbortSignal; initial?: boolean }): Promise<ChatProjectSummary[] | null> => {
+    if (!identity.isCurrent()) return Promise.resolve(null);
     const background = Boolean(options?.background);
     const ticket = projectSync.current.beginRefresh();
     if (!background && !options?.initial) {
@@ -45,10 +64,11 @@ export function useChatProjects({
       setChatProjectsLoading(true);
     }
     const token = cacheToken();
-    const request = identityFetch("/api/chat-projects", { signal: options?.signal, cache: "no-store" })
+    const request = identityFetch("/api/chat-projects", { signal: options?.signal ?? identity.signal, cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) throw new Error();
         const data = await response.json();
+        if (!identity.isCurrent() || options?.signal?.aborted) return null;
         if (!Array.isArray(data.projects)) throw new Error();
         const reconciled = projectSync.current.applyRefresh(data.projects, ticket) as ChatProjectSummary[] | null;
         if (!reconciled) return null;
@@ -62,7 +82,7 @@ export function useChatProjects({
         return reconciled;
       })
       .catch(() => {
-        if (options?.signal?.aborted) return null;
+        if (!identity.isCurrent() || options?.signal?.aborted) return null;
         if (!projectSync.current.isLatestRefresh(ticket.seq)) return null;
         setChatProjectsLoading(false);
         if (!background || !chatProjectsLoadedRef.current) {
@@ -77,12 +97,14 @@ export function useChatProjects({
       });
     chatProjectsInflightRef.current = request;
     return request;
-  }, []);
+  }, [identity]);
   async function ensureChatProjectsLoaded(): Promise<ChatProjectSummary[] | null> {
+    if (!identity.isCurrent()) return null;
     if (chatProjectsLoadedRef.current) return chatProjectsRef.current;
     const inflight = chatProjectsInflightRef.current;
     if (inflight) {
       const result = await inflight;
+      if (!identity.isCurrent()) return null;
       if (result) return result;
       if (chatProjectsLoadedRef.current) return chatProjectsRef.current;
       if (chatProjectsInflightRef.current && chatProjectsInflightRef.current !== inflight) {
@@ -91,6 +113,7 @@ export function useChatProjects({
       return null;
     }
     const fresh = await loadChatProjects();
+    if (!identity.isCurrent()) return null;
     if (fresh) return fresh;
     if (chatProjectsLoadedRef.current) return chatProjectsRef.current;
     if (chatProjectsInflightRef.current) return ensureChatProjectsLoaded();
@@ -102,6 +125,7 @@ export function useChatProjects({
   }, [loadChatProjects]);
 
   async function reorderProjects(move: ReorderRequest): Promise<boolean> {
+    if (!identity.isCurrent()) return false;
     if (reorderProjectBusy.current) throw new Error(msg("Wait for the previous move to finish."));
     reorderProjectBusy.current = true;
     try {
@@ -113,16 +137,18 @@ export function useChatProjects({
           body: JSON.stringify(move),
         });
       } finally {
-        markWorkspacePageListMutated();
+        if (identity.isCurrent()) markWorkspacePageListMutated();
       }
       const data = await readJsonObject(response);
       if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : msg("Could not move the item. Please try again."));
+      if (!identity.isCurrent()) return false;
       const items = Array.isArray(data.items)
         ? (data.items as Array<{ id: string; position: number; pinned?: boolean }>)
         : [];
       projectSync.current.reordered(items);
       const byId = new Map(items.map((item) => [item.id, item]));
       runTransition(() => {
+        if (!identity.isCurrent()) return;
         setChatProjects((list) =>
           sortProjects(
             list.map((project) => {
@@ -139,7 +165,7 @@ export function useChatProjects({
       }, "list");
       return true;
     } finally {
-      reorderProjectBusy.current = false;
+      if (identity.isCurrent()) reorderProjectBusy.current = false;
     }
   }
 
@@ -150,6 +176,7 @@ export function useChatProjects({
     extra?: Partial<ProjectEditorPayload>,
   ) {
     try {
+      if (!identity.isCurrent()) return null;
       const bodyPayload: Record<string, unknown> = {};
       if (name !== undefined) bodyPayload.name = name;
       if (extra) {
@@ -167,13 +194,14 @@ export function useChatProjects({
           ...(method === "DELETE" ? {} : { body: JSON.stringify(bodyPayload) }),
         });
       } finally {
-        markWorkspacePageListMutated();
+        if (identity.isCurrent()) markWorkspacePageListMutated();
       }
       if (!response.ok) {
         const data = await readJsonObject(response);
         throw new Error(typeof data.error === "string" ? data.error : msg("Could not save the project. Please try again."));
       }
       const data = await response.json();
+      if (!identity.isCurrent()) return null;
       if (method === "DELETE") {
         invalidateCachedProjectDetail(id!);
         projectSync.current.removed(id!);
@@ -211,11 +239,13 @@ export function useChatProjects({
 
   // プロジェクトの設定画面で保存した内容（共通指示の有無・参照ノート数）を一覧へ反映する。
   function saveProject(project: ChatProject) {
+    if (!identity.isCurrent()) return;
     projectSync.current.saved(project);
     setChatProjects((list) => sortProjects(list.map((item) => (item.id === project.id ? { ...item, ...project } : item))));
   }
 
   return {
+    resetChatProjects,
     chatProjects,
     setChatProjects,
     chatProjectsRef,

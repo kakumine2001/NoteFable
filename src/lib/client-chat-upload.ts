@@ -318,10 +318,10 @@ export async function uploadChatFile(
 // 送信のときに自動で撮った選区画像を上げる（利用者の添付は入力欄ですでに上がっている）。容量が足りない・上げられないときは
 // 画像だけをあきらめ（null）、文字と利用者の添付で送る。sentFiles はこの送信の添付：その画像と合わせて容量に入るかを確かめる
 // （入らなければ選区画像だけを外す。送ってから /api/chat に断られて、発言ごと戻らないように）。
-export async function uploadOptionalChatFile(file: File, sentFiles: readonly File[] = []): Promise<string | null> {
+export async function uploadOptionalChatFile(file: File, sentFiles: readonly File[] = [], signal?: AbortSignal): Promise<string | null> {
   const pendingImageBytes = sentFiles.filter((item) => isSupportedImageMimeType(item.type)).reduce((sum, item) => sum + item.size, 0);
   try {
-    return (await uploadChatFile(file, { pendingImageBytes })).ticket;
+    return (await uploadChatFile(file, { pendingImageBytes, signal })).ticket;
   } catch {
     return null;
   }
