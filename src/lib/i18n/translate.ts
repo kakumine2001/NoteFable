@@ -88,7 +88,7 @@ export function isBrowserNetworkErrorText(text: string) {
 // 例外：ブラウザーの通信失敗の文（上の BROWSER_NETWORK_ERROR）は、接続の案内（NETWORK_FAILURE_MESSAGE）として訳す。
 export function createTranslator(messages: Messages): Translate {
   return (text, vars) => {
-    if (!vars && isBrowserNetworkErrorText(text)) text = NETWORK_FAILURE_MESSAGE;
+    if (isBrowserNetworkErrorText(text)) text = NETWORK_FAILURE_MESSAGE;
     const template = Object.hasOwn(messages, text) ? messages[text] : text;
     return vars ? fill(template, vars) : template;
   };
