@@ -726,6 +726,7 @@ export const th: Record<string, string> = {
   "Add a TeX equation": "เพิ่มสมการ TeX",
   "New equation": "สมการใหม่",
   "Edit equation": "แก้ไขสมการ",
+  "Convert to text": "แปลงเป็นข้อความ",
   "Enter a TeX equation…": "ป้อนสมการ TeX…",
   "Share": "แชร์",
   "Failed to load share settings.": "ไม่สามารถโหลดการตั้งค่าการแชร์ได้",

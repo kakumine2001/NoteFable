@@ -5,6 +5,7 @@ import { PublicCodeBlock, PublicToggleBlock } from "@/components/public-note-int
 import { PublicMathStyles } from "@/components/public-note-math-styles";
 import { PublicWhiteboardEmbed } from "@/components/whiteboard/public-whiteboard-embed";
 import type { PublicWhiteboardEmbedLabels } from "@/components/whiteboard/public-whiteboard-embed-canvas";
+import { displayPageTitle, pageTitleClassName, untitledPageLabelKey } from "@/lib/page-title";
 import { siteHref } from "@/lib/hosts";
 import { localeDir, type Locale } from "@/lib/i18n/locale";
 import { messagesFor } from "@/lib/i18n/messages";
@@ -73,6 +74,7 @@ type MathRenderer = (latex: string, displayMode: boolean) => string;
 const MAX_PUBLIC_TOC_LINKS = 1000;
 
 type RenderContext = {
+  t: Translate;
   token: string;
   locale: Locale;
   labels: { copy: string; copied: string; download: string };
@@ -140,26 +142,28 @@ function renderMath(latex: string, math: MathRenderer | null, displayMode: boole
     : <span className="notes-math-rendered" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
-function renderInline(nodes: unknown, math: MathRenderer | null): ReactNode {
+function renderInline(nodes: unknown, ctx: RenderContext): ReactNode {
   if (!Array.isArray(nodes) || !nodes.length) return null;
   return nodes.map((raw, index) => {
     const node = raw as InlineNode;
     if (node.type === "link") {
       return (
         <a key={index} href={node.href} target="_blank" rel="noopener noreferrer" className="public-note-link">
-          {renderInline(node.content, math)}
+          {renderInline(node.content, ctx)}
         </a>
       );
     }
     if (node.type === "mention") {
       // 「@」メンション。リンク先のページは公開されていないことがあるので、リンクにせず文字だけ出す（タイトルは書いた時のもの）。
-      return <span key={index} className="public-note-mention">{mentionText(node.props ?? {})}</span>;
+      if (node.props?.kind === "date") return <span key={index} className="public-note-mention">{mentionText(node.props)}</span>;
+      const title = String(node.props?.title ?? "");
+      return <span key={index} className={pageTitleClassName("public-note-mention", title)}>@{displayPageTitle(title, ctx.t)}</span>;
     }
     if (node.type === "mathInline") {
       // 行内の数式。RTL のページでも左から右に固定する。空の数式（エディターでは入力の案内）は閲覧者には出さない。
       const latex = typeof node.props?.latex === "string" ? node.props.latex : "";
       if (!latex.trim()) return null;
-      return <span key={index} dir="ltr" className="notes-math-inline">{renderMath(latex, math, false)}</span>;
+      return <span key={index} dir="ltr" className="notes-math-inline">{renderMath(latex, ctx.math, false)}</span>;
     }
     if (node.type !== "text") return null;
     const styles = node.styles ?? {};
@@ -240,7 +244,7 @@ function renderBlock(block: RenderBlock, numberIndex: number, ctx: RenderContext
 
   switch (block.type) {
     case "paragraph": {
-      const inline = renderInline(block.content, ctx.math);
+      const inline = renderInline(block.content, ctx);
       return (
         <div key={block.id} className="public-note-block public-note-paragraph" style={blockStyle}>
           <p>{inline ?? <br />}</p>
@@ -250,7 +254,7 @@ function renderBlock(block: RenderBlock, numberIndex: number, ctx: RenderContext
     }
     case "heading": {
       const level = props.level === 1 || props.level === 2 || props.level === 3 ? props.level : 1;
-      const inline = renderInline(block.content, ctx.math);
+      const inline = renderInline(block.content, ctx);
       const headingId = `heading-${block.id}`;
       const headingEl =
         level === 1 ? (
@@ -279,7 +283,7 @@ function renderBlock(block: RenderBlock, numberIndex: number, ctx: RenderContext
         <div key={block.id} className="public-note-block public-note-list-item" style={blockStyle}>
           <div className="public-note-list-row">
             <span className="public-note-bullet" aria-hidden="true">•</span>
-            <div className="public-note-list-text">{renderInline(block.content, ctx.math)}</div>
+            <div className="public-note-list-text">{renderInline(block.content, ctx)}</div>
           </div>
           {childrenNode}
         </div>
@@ -289,7 +293,7 @@ function renderBlock(block: RenderBlock, numberIndex: number, ctx: RenderContext
         <div key={block.id} className="public-note-block public-note-list-item" style={blockStyle}>
           <div className="public-note-list-row">
             <span className="public-note-number" aria-hidden="true">{numberIndex}.</span>
-            <div className="public-note-list-text">{renderInline(block.content, ctx.math)}</div>
+            <div className="public-note-list-text">{renderInline(block.content, ctx)}</div>
           </div>
           {childrenNode}
         </div>
@@ -300,7 +304,7 @@ function renderBlock(block: RenderBlock, numberIndex: number, ctx: RenderContext
         <div key={block.id} className={`public-note-block public-note-check-item ${checked ? "is-checked" : ""}`} style={blockStyle}>
           <div className="public-note-list-row">
             <input type="checkbox" checked={checked} readOnly tabIndex={-1} className="public-note-checkbox" aria-label="" />
-            <div className="public-note-list-text">{renderInline(block.content, ctx.math)}</div>
+            <div className="public-note-list-text">{renderInline(block.content, ctx)}</div>
           </div>
           {childrenNode}
         </div>
@@ -309,7 +313,7 @@ function renderBlock(block: RenderBlock, numberIndex: number, ctx: RenderContext
     case "toggleListItem":
       return (
         <div key={block.id} className="public-note-block" style={blockStyle}>
-          <PublicToggleBlock header={<div className="public-note-list-text">{renderInline(block.content, ctx.math)}</div>} revealIds={headingTargetsIn(block.children)}>
+          <PublicToggleBlock header={<div className="public-note-list-text">{renderInline(block.content, ctx)}</div>} revealIds={headingTargetsIn(block.children)}>
             {renderedChildren}
           </PublicToggleBlock>
         </div>
@@ -317,7 +321,7 @@ function renderBlock(block: RenderBlock, numberIndex: number, ctx: RenderContext
     case "quote":
       return (
         <div key={block.id} className="public-note-block" style={blockStyle}>
-          <blockquote className="public-note-quote">{renderInline(block.content, ctx.math)}</blockquote>
+          <blockquote className="public-note-quote">{renderInline(block.content, ctx)}</blockquote>
           {childrenNode}
         </div>
       );
@@ -333,7 +337,7 @@ function renderBlock(block: RenderBlock, numberIndex: number, ctx: RenderContext
           <div className={`public-note-callout ${calloutBg === "default" ? "is-outlined" : ""}`} style={calloutStyle}>
             <span className="public-note-callout-emoji" aria-hidden="true">{emoji}</span>
             <div className="public-note-callout-body">
-              <div>{renderInline(block.content, ctx.math)}</div>
+              <div>{renderInline(block.content, ctx)}</div>
               {childrenNode}
             </div>
           </div>
@@ -392,7 +396,7 @@ function renderBlock(block: RenderBlock, numberIndex: number, ctx: RenderContext
                         rowSpan={cellProps?.rowspan && cellProps.rowspan > 1 ? cellProps.rowspan : undefined}
                         style={cellStyle}
                       >
-                        {renderInline(cellContent, ctx.math)}
+                        {renderInline(cellContent, ctx)}
                       </Tag>
                     );
                   })}
@@ -594,7 +598,7 @@ export async function PublicNoteView({ data, locale }: { data: ResolvedPublicSha
                 <div className="notes-icon public-note-icon" aria-hidden="true"><NoteIcon icon={noteIconText(page.icon)} imageUrl={isUploadedNoteIcon(page.icon) ? shareIconUrl(token, page.id) : null} /></div>
               </div>
             ) : null}
-            <h1 className="notes-title public-note-title">{page.title.trim() || t("Untitled")}</h1>
+            <h1 className={pageTitleClassName("notes-title public-note-title", page.title)}>{displayPageTitle(page.title, t, page.kind)}</h1>
           </div>
         </div>
 
@@ -602,6 +606,7 @@ export async function PublicNoteView({ data, locale }: { data: ResolvedPublicSha
           {renderBlockList(blocks, {
             token,
             locale,
+            t,
             labels: { copy: t("Copy"), copied: t("Copied"), download: t("Download") },
             whiteboardLabels: {
               loading: t("Loading whiteboard…"),
@@ -609,7 +614,7 @@ export async function PublicNoteView({ data, locale }: { data: ResolvedPublicSha
               missingFrame: t("This frame is no longer on the whiteboard."),
               unavailable: t("Whiteboard unavailable"),
               preview: t("Whiteboard preview"),
-              untitled: t("Untitled"),
+              untitled: t(untitledPageLabelKey("whiteboard")),
               frameFallback: t("Frame {number}"),
             },
             embeddedWhiteboards: data.embeddedWhiteboards ?? {},
@@ -630,7 +635,7 @@ export async function PublicNoteView({ data, locale }: { data: ResolvedPublicSha
                     <span className="public-note-subpage-icon" aria-hidden="true">
                       <NoteIcon icon={noteIconText(child.icon)} imageUrl={isUploadedNoteIcon(child.icon) ? shareIconUrl(token, child.id) : null} fallback={<PageKindIcon kind={child.kind} size={16} />} />
                     </span>
-                    <span className="min-w-0 flex-1 truncate">{child.title.trim() || t("Untitled")}</span>
+                    <span className={pageTitleClassName("min-w-0 flex-1 truncate", child.title)}>{displayPageTitle(child.title, t, child.kind)}</span>
                     <ChevronRight size={15} className="public-note-subpage-arrow rtl-mirror" aria-hidden="true" />
                   </Link>
                 </li>
@@ -656,14 +661,14 @@ export function PublicShareTopbar({ data, t }: { data: ResolvedPublicShare; t: T
         {breadcrumbs.map((crumb, index) => {
           const href = crumb.id === root.id ? sharePagePath(token) : sharePagePath(token, crumb.id);
           const isCurrent = index === breadcrumbs.length - 1;
-          const title = crumb.title.trim() || t("Untitled");
+          const title = displayPageTitle(crumb.title, t, crumb.kind);
           return (
             <span key={crumb.id} className="public-note-crumb-item">
               {index > 0 ? <ChevronRight size={14} className="public-note-crumb-sep rtl-mirror" aria-hidden="true" /> : null}
               {isCurrent ? (
-                <span className="public-note-crumb is-current">{crumbIcon(crumb)}<span className="truncate">{title}</span></span>
+                <span className="public-note-crumb is-current">{crumbIcon(crumb)}<span className={pageTitleClassName("truncate", crumb.title)}>{title}</span></span>
               ) : (
-                <Link href={href} className="public-note-crumb">{crumbIcon(crumb)}<span className="truncate">{title}</span></Link>
+                <Link href={href} className="public-note-crumb">{crumbIcon(crumb)}<span className={pageTitleClassName("truncate", crumb.title)}>{title}</span></Link>
               )}
             </span>
           );
@@ -687,7 +692,7 @@ export function PublicWhiteboardView({ data, locale }: { data: ResolvedPublicSha
     <div className="public-note-shell public-whiteboard-shell" lang={locale} dir={dir}>
       <PublicShareTopbar data={data} t={t} />
       <main className="public-whiteboard-main">
-        <h1 className="sr-only">{page.title.trim() || t("Untitled")}</h1>
+        <h1 className="sr-only">{displayPageTitle(page.title, t, page.kind)}</h1>
         <PublicWhiteboardViewer token={token} pageId={page.id} locale={locale} dir={dir} labels={{
           zoomIn: t("Zoom in"), zoomOut: t("Zoom out"), fit: t("Fit to screen"), loading: t("Loading whiteboard…"),
           failed: t("This page is not available"), empty: t("This whiteboard is empty."),
@@ -701,7 +706,7 @@ export function PublicWhiteboardView({ data, locale }: { data: ResolvedPublicSha
                     <span className="public-note-subpage-icon" aria-hidden="true">
                       <NoteIcon icon={noteIconText(child.icon)} imageUrl={isUploadedNoteIcon(child.icon) ? shareIconUrl(token, child.id) : null} fallback={<PageKindIcon kind={child.kind} size={16} />} />
                     </span>
-                    <span className="min-w-0 flex-1 truncate">{child.title.trim() || t("Untitled")}</span>
+                    <span className={pageTitleClassName("min-w-0 flex-1 truncate", child.title)}>{displayPageTitle(child.title, t, child.kind)}</span>
                     <ChevronRight size={15} className="public-note-subpage-arrow rtl-mirror" aria-hidden="true" />
                   </Link>
                 </li>

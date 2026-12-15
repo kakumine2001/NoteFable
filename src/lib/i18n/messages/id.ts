@@ -726,6 +726,7 @@ export const id: Record<string, string> = {
   "Add a TeX equation": "Tambahkan persamaan TeX",
   "New equation": "Persamaan baru",
   "Edit equation": "Edit persamaan",
+  "Convert to text": "Ubah ke teks",
   "Enter a TeX equation…": "Masukkan persamaan TeX…",
   "Share": "Bagikan",
   "Failed to load share settings.": "Gagal memuat pengaturan berbagi.",

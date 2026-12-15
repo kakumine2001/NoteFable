@@ -24,9 +24,9 @@ import { createTocBlockSpec } from "@/components/note-toc";
 import { NoteIcon } from "@/components/note-icon";
 import { NoteMentionContext, createMentionSpec, formatNoteDate, type MentionPage } from "@/components/note-mention";
 import { dateMention, isNoteDate, localDate, notePageIdFromUrl, pageMention } from "@/lib/note-mention";
-import { MathEditorProvider, canInsertInlineMath, convertSelectionToInlineMath, createMathBlockSpec, markNextMathBlockAutoOpen, markNextMathInlineAutoOpen, mathInlineSpec } from "@/components/note-math";
+import { MathEditorProvider, canInsertInlineMath, createMathBlockSpec, isInlineMathOnlySelection, markNextMathBlockAutoOpen, markNextMathInlineAutoOpen, mathInlineSpec, toggleInlineMathSelection } from "@/components/note-math";
 import { NoteWhiteboardProvider, createWhiteboardBlockSpec, markNextWhiteboardBlockAutoOpen } from "@/components/note-whiteboard";
-import { NOTE_TEXT_BLOCKS, blockMatchesTarget, codeBlockText, selectedRootBlocks } from "@/lib/note-block-actions";
+import { NOTE_TEXT_BLOCKS, blockMatchesTarget, canConvertBlock, codeBlockText, selectedRootBlocks } from "@/lib/note-block-actions";
 import { BLOCK_COLORS, NoteBlockSelectionOverlay, blockSelectionExtension, convertBlocks, duplicateBlocks, paintBlocksColor, useNoteBlockSelection, type NoteBlockEditorLike } from "@/components/note-block-selection-ui";
 import { createSideMenuOffsetMiddleware, shouldHideSideMenu } from "@/lib/note-touch-drag";
 import { PHONE_MEDIA_QUERY } from "@/lib/breakpoints";
@@ -43,6 +43,7 @@ import type { Locale, TextDirection } from "@/lib/i18n/locale";
 import { msg } from "@/lib/i18n/translate";
 import { fetchWorkspacePageList } from "@/lib/workspace-page-list";
 import { withLivePageTitles } from "@/lib/live-page-titles";
+import { displayPageTitle } from "@/lib/page-title";
 import { PageKindIcon } from "@/components/page-kind-icon";
 
 export function sideMenuPlacementFor(dir: TextDirection): "left-start" | "right-start" {
@@ -325,7 +326,7 @@ function BlockMenu() {
   const targets = menuTargets(editor, block, selectionCtx);
   const rootTargets = selectedRootBlocks(targets);
   const inMarqueeSelection = Boolean(selectionCtx?.selectedIdSet.has(block.id));
-  const hasConvertible = rootTargets.some((item) => Array.isArray(item.content));
+  const hasConvertible = rootTargets.some(canConvertBlock);
   return <DragHandleMenu>
     {selectionCtx?.onAskAi && <>
       <Components.Generic.Menu.Item className="bn-menu-item" icon={<AppIcon size={16} />} onClick={() => {
@@ -336,7 +337,7 @@ function BlockMenu() {
       </Components.Generic.Menu.Item>
       <Components.Generic.Menu.Divider />
     </>}
-    {/* 「Turn into」は文字のブロックだけ（表・画像・区切り線は変換できない）。 */}
+    {/* 「Turn into」は文字と数式のブロックだけ（表・画像・区切り線は変換できない）。 */}
     {hasConvertible && <Components.Generic.Menu.Root sub position={submenuPositionFor(dir)} portalElement={portalElement}>
       <Components.Generic.Menu.Trigger sub>
         <Components.Generic.Menu.Item className="bn-menu-item" subTrigger icon={<Text size={16} />}>{t("Turn into")}</Components.Generic.Menu.Item>
@@ -544,16 +545,21 @@ function InlineMathToolbarButton() {
   const editor = useBlockNoteEditor(schema);
   const Components = useComponentsContext()!;
   const t = useT();
-  const allowed = useEditorState({ editor, selector: () => canInsertInlineMath(editor) });
+  const { allowed, active } = useEditorState({
+    editor,
+    selector: () => ({ allowed: canInsertInlineMath(editor), active: isInlineMathOnlySelection(editor) }),
+  });
   if (!allowed) return null;
+  const label = active ? t("Convert to text") : t("Inline equation");
   return (
     <Components.FormattingToolbar.Button
       className="bn-button"
-      label={t("Inline equation")}
-      mainTooltip={t("Inline equation")}
+      label={label}
+      mainTooltip={label}
+      isSelected={active}
       secondaryTooltip={`${MOD}+Shift+E`}
       icon={<Radical size={16} />}
-      onClick={() => convertSelectionToInlineMath(editor)}
+      onClick={() => toggleInlineMathSelection(editor)}
     />
   );
 }
@@ -972,7 +978,7 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
     } else if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "e") {
       event.preventDefault(); event.stopPropagation(); editor.toggleStyles({ code: true });
     } else if (mod && event.shiftKey && !event.altKey && event.key.toLowerCase() === "e") {
-      event.preventDefault(); event.stopPropagation(); convertSelectionToInlineMath(editor);
+      event.preventDefault(); event.stopPropagation(); toggleInlineMathSelection(editor);
     } else if (mod && event.shiftKey && !event.altKey && event.key.toLowerCase() === "s") {
       event.preventDefault(); event.stopPropagation(); editor.toggleStyles({ strike: true });
     } else if ((event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey) || (event.metaKey && event.altKey && !event.ctrlKey && !event.shiftKey)) {
@@ -997,8 +1003,9 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
       ...(isNoteDate(typed) ? [{ key: "typed", title: formatNoteDate(typed, locale), date: typed }] : []),
     ].filter((item) => !q || partialDate || item.key === "typed" || item.title.toLowerCase().includes(q) || item.key.includes(q))
       .map((item) => ({ key: `date:${item.key}`, title: item.title, subtext: formatNoteDate(item.date, locale), group: t("Date"), icon: <CalendarDays size={18} />, onItemClick: insert(dateMention(item.date)) }));
-    const pageItems = (pageMentions ? withLivePageTitles(pages ?? []) : []).filter((page) => page.id !== currentPageId && (!q || (page.title || t("Untitled")).toLowerCase().includes(q)))
-      .slice(0, 8).map((page) => ({ key: `page:${page.id}`, title: page.title || t("Untitled"), group: t("Link to page"),
+    const pageItems = (pageMentions ? withLivePageTitles(pages ?? []) : [])
+      .filter((page) => page.id !== currentPageId && (!q || displayPageTitle(page.title, t, page.kind).toLowerCase().includes(q)))
+      .slice(0, 8).map((page) => ({ key: `page:${page.id}`, title: displayPageTitle(page.title, t, page.kind), group: t("Link to page"),
         icon: page.icon ? <span className="notes-mention-menu-emoji"><NoteIcon icon={page.icon} /></span> : <PageKindIcon kind={page.kind} size={18} />, onItemClick: insert(pageMention(page.id, page.title)) }));
     return [...pageItems, ...dates];
   }
@@ -1100,8 +1107,8 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
     insertItems: () => slashItems("").flatMap((item) => item.key ? [{ key: item.key, title: item.title, group: item.group ?? "", aliases: item.aliases ?? [], run: () => item.onItemClick() }] : []),
     insertMath: () => {
       // コードブロックの中など、インライン数式を置けない場所では何もしない。
+      if (!editor.prosemirrorState.selection.empty) { toggleInlineMathSelection(editor); return; }
       if (!canInsertInlineMath(editor)) return;
-      if (!editor.prosemirrorState.selection.empty) { convertSelectionToInlineMath(editor); return; }
       markNextMathInlineAutoOpen();
       editor.insertInlineContent([{ type: "mathInline", props: { latex: "" } }, " "]);
     },

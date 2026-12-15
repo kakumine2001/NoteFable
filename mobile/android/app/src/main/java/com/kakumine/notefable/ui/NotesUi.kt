@@ -1021,7 +1021,8 @@ private fun FavoriteRow(
 ) {
     val shape = RoundedCornerShape(10.dp)
     val iconTint = if (active) Sm.Ink else Sm.Muted
-    val actionsLabel = stringResource(R.string.sb_actions_for_title, page.title)
+    val title = displayPageTitle(page.title, page.kind)
+    val actionsLabel = stringResource(R.string.sb_actions_for_title, title)
     val changeIconLabel = stringResource(R.string.em_change_icon)
     var rowBounds by remember { mutableStateOf(IntRect.Zero) }
     var menuAnchor by remember { mutableStateOf<IntRect?>(null) }
@@ -1066,9 +1067,9 @@ private fun FavoriteRow(
             ) { NoteIcon(page.icon, 15.sp, 15.dp, iconTint, page.kind) }
             Spacer(Modifier.width(6.dp))
             Text(
-                page.title,
+                title,
                 modifier = Modifier.weight(1f),
-                color = if (active) Sm.Ink else Sm.Text,
+                color = pageTitleColor(page.title, if (active) Sm.Ink else Sm.Text),
                 fontSize = 15.sp,
                 lineHeight = 21.sp,
                 fontWeight = if (active) FontWeight(560) else FontWeight(420),
@@ -1124,7 +1125,8 @@ private fun NoteRow(
     val reorderError = rowDrag.errorFor(page.id)
     val rowShape = RoundedCornerShape(10.dp)
     val iconTint = if (active) Sm.Ink else Sm.Muted
-    val actionsLabel = stringResource(R.string.sb_actions_for_title, page.title)
+    val title = displayPageTitle(page.title, page.kind)
+    val actionsLabel = stringResource(R.string.sb_actions_for_title, title)
     val changeIconLabel = stringResource(R.string.em_change_icon)
     var rowBounds by remember { mutableStateOf(IntRect.Zero) }
     var menuAnchor by remember { mutableStateOf<IntRect?>(null) }
@@ -1145,7 +1147,7 @@ private fun NoteRow(
                 .padding(start = 4.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val toggleLabel = if (open) collapseLabel(page.title) else expandLabel(page.title)
+            val toggleLabel = if (open) collapseLabel(title) else expandLabel(title)
             Box(
                 Modifier.padding(start = 2.dp).size(20.dp, 30.dp).clip(RoundedCornerShape(5.dp)).clickable(onClick = onToggle)
                     .semantics { contentDescription = toggleLabel; role = Role.Button },
@@ -1180,13 +1182,13 @@ private fun NoteRow(
                     onStorageLimit = onIconStorageLimit,
                 ) { NoteIcon(page.icon, 15.sp, 15.dp, iconTint, page.kind) }
                 Text(
-                    page.title,
+                    title,
                     // 标题区长按不拖就松手打开页面菜单，长按后拖动排序 / 移入项目。
                     modifier = Modifier.weight(1f).heightIn(min = 44.dp)
                         .noteReorderDrag(page, rowDrag, onHold = { if (!busy) menuAnchor = rowBounds })
                         .wrapContentHeight()
                         .padding(start = 5.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
-                    color = if (active) Sm.Ink else Sm.Text,
+                    color = pageTitleColor(page.title, if (active) Sm.Ink else Sm.Text),
                     fontSize = 15.sp,
                     lineHeight = 21.sp,
                     fontWeight = if (active) FontWeight(560) else FontWeight(420),
@@ -1774,7 +1776,7 @@ private fun RecentNotesCarousel(
                     val shape = RoundedCornerShape(14.dp)
                     val iconShape = RoundedCornerShape(9.dp)
                     val badgeShape = RoundedCornerShape(10.dp)
-                    val title = page.title.ifEmpty { stringResource(R.string.sb_untitled) }
+                    val title = displayPageTitle(page.title, page.kind)
                     Column(
                         Modifier.width(168.dp).heightIn(min = 132.dp)
                             .shadow(1.dp, shape, ambientColor = Color(0x0A0F172A), spotColor = Color(0x0A0F172A))
@@ -1806,7 +1808,7 @@ private fun RecentNotesCarousel(
                             }
                             Text(
                                 title,
-                                color = Sm.Ink, fontSize = 13.5.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold,
+                                color = pageTitleColor(page.title, Sm.Ink), fontSize = 13.5.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold,
                                 minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.offset(y = (-8).dp),
                             )
@@ -2243,11 +2245,11 @@ private fun HomeEmptyCard(text: String) {
 private val HomePageTitleSize = 15.5.sp
 
 @Composable
-private fun HomePageLabel(title: String, modifier: Modifier, detail: @Composable () -> Unit) {
+private fun HomePageLabel(page: NotePageSummary, modifier: Modifier, detail: @Composable () -> Unit) {
     WorkspaceTitleRow(
         modifier = modifier,
         title = {
-            Text(title, color = Sm.Text, fontSize = HomePageTitleSize, lineHeight = 22.sp,
+            Text(displayPageTitle(page.title, page.kind), color = pageTitleColor(page.title), fontSize = HomePageTitleSize, lineHeight = 22.sp,
                 fontWeight = FontWeight(530), maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
         trailing = detail,
@@ -2330,7 +2332,7 @@ private fun FavoriteHomeItem(page: NotePageSummary, busy: Boolean, multiKind: Bo
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         HomeIconTile(page.icon, page.kind)
-        HomePageLabel(page.title, Modifier.weight(1f)) {
+        HomePageLabel(page, Modifier.weight(1f)) {
             if (multiKind) HomeKindBadge(page.kind)
         }
     }
@@ -2341,7 +2343,8 @@ private fun HomeItem(
     page: NotePageSummary, busy: Boolean, rowDrag: NoteRowDrag, onOpen: (String) -> Unit, onMove: (NotePageSummary) -> Unit,
     open: Boolean = false, flat: Boolean = false, showTopDivider: Boolean = false, onToggle: () -> Unit = {},
 ) {
-    val moveLabel = stringResource(R.string.move_title_to_project, page.title)
+    val title = displayPageTitle(page.title, page.kind)
+    val moveLabel = stringResource(R.string.move_title_to_project, title)
     val drag = rowDrag.drag
     val target = drag.target as? DropTarget.Row
     val reorderError = rowDrag.errorFor(page.id)
@@ -2356,7 +2359,7 @@ private fun HomeItem(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (!flat) {
-            val toggleLabel = if (open) collapseLabel(page.title) else expandLabel(page.title)
+            val toggleLabel = if (open) collapseLabel(title) else expandLabel(title)
             Box(
                 Modifier.padding(start = 4.dp).size(26.dp, 40.dp).clip(RoundedCornerShape(6.dp)).clickable(onClick = onToggle)
                     .semantics { contentDescription = toggleLabel; role = Role.Button },
@@ -2370,7 +2373,7 @@ private fun HomeItem(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             HomeIconTile(page.icon, page.kind)
-            HomePageLabel(page.title, Modifier.weight(1f)) {
+            HomePageLabel(page, Modifier.weight(1f)) {
                 Text(shortDate(page.updatedAt), color = Faint, fontSize = 12.5.sp, lineHeight = 18.sp)
             }
         }
@@ -2750,7 +2753,7 @@ fun MoveNoteDialog(
         }
     }
     NotesDialog(onClose) {
-        DialogTitle(stringResource(R.string.move_note_to, page.title))
+        DialogTitle(stringResource(R.string.move_note_to, displayPageTitle(page.title, page.kind)))
         Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             // 子页面不在任何项目的最上层，所以项目都不打勾（网页 !page.parentId）。
             DialogOption(stringResource(R.string.no_project), checked = page.parentId == null && page.resolvedProjectId == null, enabled = !busy) { move(null) }
@@ -2796,7 +2799,9 @@ fun MoveNoteDialog(
                     modifier = Modifier.padding(top = 16.dp))
                 DialogInput(filter, { filter = it }, stringResource(R.string.pg_search_pages), {}, autoFocus = false, maxLength = 200)
                 val query = filter.trim().lowercase()
-                val shown = if (query.isEmpty()) targets else targets.filter { it.first.title.lowercase().contains(query) }.map { it.first to 0 }
+                val shown = if (query.isEmpty()) targets else targets.filter { (target, _) ->
+                    displayPageTitle(target.title, target.kind).lowercase().contains(query)
+                }.map { it.first to 0 }
                 // .notes-move-pages：最高 40dvh（412×915 上约 366）。
                 Column(Modifier.padding(top = 8.dp).heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.4f).dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     shown.forEach { (target, depth) ->
@@ -2820,7 +2825,7 @@ fun MoveNoteDialog(
                             ) {
                                 Box(Modifier.width(20.dp), Alignment.Center) { NoteIcon(target.icon, 15.sp, 15.dp, Sm.Muted, target.kind) }
                                 Spacer(Modifier.width(8.dp))
-                                Text(target.title, modifier = Modifier.weight(1f), color = Sm.Text, fontSize = 15.sp,
+                                Text(displayPageTitle(target.title, target.kind), modifier = Modifier.weight(1f), color = pageTitleColor(target.title), fontSize = 15.sp,
                                     fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (checked) LucideIcon(Lucide.Check, 16.dp, Sm.Text)
                             }
@@ -2978,7 +2983,7 @@ private fun TrashRow(
             Box(Modifier.size(24.dp), Alignment.Center) { NoteIcon(item.icon, 17.sp, 16.dp, Sm.Muted, item.kind) }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.6.dp)) {
-                Text(item.title, color = Sm.Text, fontSize = 15.sp, lineHeight = 22.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(displayPageTitle(item.title, item.kind), color = pageTitleColor(item.title), fontSize = 15.sp, lineHeight = 22.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(trashTimeLabel(item), color = Sm.Muted, fontSize = 12.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }

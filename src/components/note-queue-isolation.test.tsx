@@ -371,7 +371,7 @@ describe("note save-queue subscribed reader isolation", () => {
         <div>
           <span data-title-text="">
             <Profiler id="title-text" onRender={() => { titleTextRenders += 1; }}>
-              <SubscribedPageTitleText queue={queue} fallback="Workspace" />
+              <SubscribedPageTitleText queue={queue} kind="whiteboard" />
             </Profiler>
           </span>
           <div data-wb-title="">
@@ -436,6 +436,14 @@ describe("note save-queue subscribed reader isolation", () => {
     expect(splitLabelRenders).toBe(3);
     expect(view.container.querySelector("[data-icon] button")!.textContent).toBe("🚀");
     expect(view.container.querySelector("[data-split-label]")!.textContent).toBe("🚀Renamed Board");
+
+    await act(async () => { queue.edit({ ...queue.content, title: "Untitled" }); });
+    expect(view.container.querySelector("[data-title-text] .is-untitled")?.textContent).toBe("New whiteboard");
+    expect(view.container.querySelector("[data-split-label] .is-untitled")?.textContent).toBe("New page");
+    const input = view.container.querySelector<HTMLInputElement>("[data-wb-title] input")!;
+    expect(input.value).toBe("");
+    expect(input.getAttribute("placeholder")).toBe("New whiteboard");
+    expect(queue.content.title).toBe("Untitled");
 
     // fallback の page.locked 変化 -> ロック状態を読む 2 部品が更新し、親は再描画しない。
     await act(async () => {

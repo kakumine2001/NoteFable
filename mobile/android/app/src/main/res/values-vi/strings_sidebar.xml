@@ -39,7 +39,7 @@
     <string name="sb_remove_title">Gỡ “%1$s”</string>
     <string name="sb_filter_notes">Lọc trang</string>
     <string name="sb_your_notes">Trang của bạn</string>
-    <string name="sb_untitled">Không có tiêu đề</string>
+    <string name="sb_untitled">Trang mới</string>
     <string name="sb_no_notes_match">Không có trang nào khớp.</string>
     <string name="sb_no_notes_yet">Bạn chưa có trang nào.</string>
     <string name="sb_showing_first_notes">Đang hiển thị %1$d trang đầu tiên. Nhập vào ô lọc để tìm các trang khác.</string>

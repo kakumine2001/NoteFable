@@ -5,6 +5,7 @@ import { useMemo } from "react";
 import { useT } from "@/components/i18n-provider";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { extractCanvasSegments } from "@/lib/canvas-document";
 import { msg } from "@/lib/i18n/translate";
 import type { CanvasKind } from "@/lib/page-kinds";
@@ -27,7 +28,7 @@ export function CanvasPagePlaceholder({ kind, title, icon, data }: { kind: Canva
         <div className="notes-icon canvas-placeholder-icon" aria-hidden="true">
           <NoteIcon icon={icon} fallback={<PageKindIcon kind={kind} size={56} strokeWidth={1.4} />} />
         </div>
-        <h1 className="notes-title canvas-placeholder-title">{title.trim() && title !== "Untitled" ? title : t("Untitled")}</h1>
+        <h1 className={pageTitleClassName("notes-title canvas-placeholder-title", title)}>{displayPageTitle(title, t, kind)}</h1>
       </div>
       <p className="canvas-placeholder-notice" role="status"><Info size={16} aria-hidden="true" />{t(CANVAS_COMING_SOON[kind])}</p>
       <section aria-labelledby="canvas-placeholder-heading">

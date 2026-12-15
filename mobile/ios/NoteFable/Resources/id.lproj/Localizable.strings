@@ -644,7 +644,7 @@
 "sb_remove_title" = "Hapus %1$s";
 "sb_filter_notes" = "Filter halaman Anda";
 "sb_your_notes" = "Halaman Anda";
-"sb_untitled" = "Tanpa judul";
+"sb_untitled" = "Halaman baru";
 "sb_no_notes_match" = "Tidak ada halaman yang cocok.";
 "sb_no_notes_yet" = "Anda belum memiliki halaman.";
 "sb_showing_first_notes" = "Menampilkan %1$d halaman pertama. Ketik di kolom filter untuk mencari lainnya.";

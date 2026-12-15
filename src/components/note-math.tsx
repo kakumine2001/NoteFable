@@ -2,12 +2,16 @@
 
 import { createExtension, defaultProps, type BlockNoteEditor } from "@blocknote/core";
 import { createReactBlockSpec, createReactInlineContentSpec } from "@blocknote/react";
-import { CornerDownLeft, Sigma } from "lucide-react";
+import { closeHistory } from "@tiptap/pm/history";
+import type { Node as PMNode } from "@tiptap/pm/model";
+import { NodeSelection, TextSelection, type Selection } from "@tiptap/pm/state";
+import { CornerDownLeft, Sigma, Trash2, Type } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { type FloatingPosition } from "@/components/emoji-picker";
 import { useT } from "@/components/i18n-provider";
 import { renderKatex, type KatexApi } from "@/lib/katex-render";
+import { mathTextContent } from "@/lib/note-block-actions";
 import { MAX_MATH_LATEX } from "@/lib/note-document";
 import { useBackToClose } from "@/lib/use-back-to-close";
 
@@ -100,6 +104,43 @@ function mathPopoverPosition(anchor: DOMRect, measuredHeight = 148): PopoverLayo
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyEditor = BlockNoteEditor<any, any, any>;
 
+export function revertMathToText(editor: AnyEditor, current: MathSession) {
+  if (!editor.isEditable) return;
+  const { latex } = current;
+  const hasText = latex.trim().length > 0;
+  editor.transact((tr) => {
+    if (current.kind === "inline") {
+      const pos = current.getPos();
+      if (pos === undefined || pos < 0 || pos >= tr.doc.content.size) return;
+      const node = tr.doc.nodeAt(pos);
+      if (node?.type.name !== "mathInline") return;
+      // 直前の TeX 入力とは別の操作として取り消せるようにする。
+      closeHistory(tr);
+      if (hasText) tr.replaceWith(pos, pos + node.nodeSize, tr.doc.type.schema.text(latex));
+      else tr.delete(pos, pos + node.nodeSize);
+      tr.setSelection(TextSelection.create(tr.doc, pos + (hasText ? latex.length : 0)));
+      return;
+    }
+
+    const block = editor.getBlock(current.blockId);
+    if (block?.type !== "mathBlock") return;
+    closeHistory(tr);
+    // 子ブロックや列の最後のブロックを消さない。空の段落ならそのまま入力を続けられる。
+    if (!hasText && !block.children.length) {
+      const next = editor.getNextBlock(block);
+      const neighbor = next ?? editor.getPrevBlock(block);
+      if (neighbor) {
+        editor.removeBlocks([block]);
+        try { editor.setTextCursorPosition(neighbor, next ? "start" : "end"); } catch { /* 隣接が段組みなど文字位置を持たない場合 */ }
+        return;
+      }
+    }
+    // updateBlock は共通の色属性と子ブロックを引き継ぐ。
+    editor.updateBlock(block, { type: "paragraph", content: mathTextContent(latex) });
+    editor.setTextCursorPosition(current.blockId, "end");
+  });
+}
+
 export function MathEditorProvider({ editor, editable, children }: { editor: AnyEditor; editable: boolean; children: ReactNode }) {
   const [session, setSession] = useState<MathSession | null>(null);
   const activeSession = editable ? session : null;
@@ -124,8 +165,15 @@ export function MathEditorProvider({ editor, editable, children }: { editor: Any
     sessionRef.current = null;
     setSession(null);
     // 外側クリック（タイトル欄など）で閉じた時は、クリック先のフォーカスを奪わない。
-    if (restoreFocus) window.setTimeout(() => { if (editor.isEditable) editor.focus(); }, 0);
+    if (restoreFocus) window.setTimeout(() => { if (!sessionRef.current && editor.isEditable) editor.focus(); }, 0);
   }, [editor]);
+
+  const revertToText = useCallback(() => {
+    const current = sessionRef.current;
+    if (!current) return;
+    revertMathToText(editor, current);
+    close(true);
+  }, [editor, close]);
 
   // 端末の戻るキーは画面幅を問わず、ノートから離れる前にポップオーバーだけを閉じる。
   useBackToClose(activeSession !== null, close);
@@ -164,18 +212,20 @@ export function MathEditorProvider({ editor, editable, children }: { editor: Any
   return (
     <MathEditorContext.Provider value={value}>
       {children}
-      {activeSession && <MathEditorPopover session={activeSession} onChange={updateLatex} onClose={close} />}
+      {activeSession && <MathEditorPopover session={activeSession} onChange={updateLatex} onRevert={revertToText} onClose={close} />}
     </MathEditorContext.Provider>
   );
 }
 
-function MathEditorPopover({ session, onChange, onClose }: {
+function MathEditorPopover({ session, onChange, onRevert, onClose }: {
   session: MathSession;
   onChange: (latex: string) => void;
+  onRevert: () => void;
   onClose: (restoreFocus?: boolean) => void;
 }) {
   const t = useT();
-  const katex = useKatex(session.latex.trim().length > 0);
+  const hasText = session.latex.trim().length > 0;
+  const katex = useKatex(hasText);
   const popoverRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [position, setPosition] = useState<PopoverLayout>(() =>
@@ -283,10 +333,12 @@ function MathEditorPopover({ session, onChange, onClose }: {
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={onKeyDown}
       />
-      <div className="notes-math-footer">
-        <span className="notes-math-error" role={parseError ? "alert" : undefined}>
-          {parseError ?? ""}
-        </span>
+      {parseError && <div className="notes-math-error" role="alert">{parseError}</div>}
+      <div className="notes-math-footer" onPointerDown={(event) => event.preventDefault()}>
+        <button type="button" className="notes-math-action" onClick={onRevert}>
+          {hasText ? <><Type size={13} aria-hidden="true" />{t("Convert to text")}</>
+            : <><Trash2 size={13} aria-hidden="true" />{t("Remove")}</>}
+        </button>
         <button type="button" className="notes-math-done" onClick={() => onClose(true)}>
           {t("Done")}
           <CornerDownLeft size={13} aria-hidden="true" />
@@ -460,6 +512,14 @@ export const mathInlineSpec = createReactInlineContentSpec(
   },
 );
 
+// BlockNote は textBetween が空の文字選択ではツールバーを出さない。
+// 数式だけを選んでも操作できるように、行内ノードの文字表現を TeX にする。
+mathInlineSpec.implementation.node = mathInlineSpec.implementation.node.extend({
+  extendNodeSchema(extension) {
+    return extension.name === "mathInline" ? { leafText: (node: PMNode) => String(node.attrs.latex || " ") } : {};
+  },
+});
+
 // ---- 選択テキストを行内数式に変換 / カーソル位置に挿入 ----
 function selectionLatex(view: NonNullable<AnyEditor["prosemirrorView"]>, from: number, to: number) {
   return view.state.doc
@@ -471,10 +531,56 @@ function selectionLatex(view: NonNullable<AnyEditor["prosemirrorView"]>, from: n
 export function canInsertInlineMath(editor: AnyEditor): boolean {
   const view = editor.prosemirrorView;
   if (!editor.isEditable || !view) return false;
-  const { from, to, $from, $to } = view.state.selection;
+  const selection = view.state.selection;
+  if (selection instanceof NodeSelection && selection.node.type.name === "mathInline") return true;
+  const { from, to, $from, $to } = selection;
   if (!$from.sameParent($to) || !$from.parent.inlineContent || $from.parent.type.spec.code) return false;
-  // 上限を超える選択範囲は切り捨てず、変換対象から外す。
-  return selectionLatex(view, from, to).length <= MAX_MATH_LATEX;
+  // 複数の数式を文字へ戻す場合は、合計が 1 式の上限を超えてもよい。
+  return selectionLatex(view, from, to).length <= MAX_MATH_LATEX || isInlineMathOnlySelection(editor);
+}
+
+// selection.content() には親ブロックまで入るため、選択端の文字を含めて行内だけを切り出す。
+function selectedInlineNodes({ $from, $to }: Selection) {
+  return $from.parent.cut($from.parentOffset, $to.parentOffset).children;
+}
+
+export function isInlineMathOnlySelection(editor: AnyEditor): boolean {
+  if (!editor.isEditable || !editor.prosemirrorView) return false;
+  const selection = editor.prosemirrorView.state.selection;
+  if (selection instanceof NodeSelection) return selection.node.type.name === "mathInline";
+  const { $from, $to } = selection;
+  if (selection.empty || !$from.sameParent($to) || !$from.parent.inlineContent) return false;
+  let found = false;
+  for (const node of selectedInlineNodes(selection)) {
+    if (node.type.name === "mathInline") found = true;
+    else if (!node.isText || node.text?.trim()) return false;
+  }
+  return found;
+}
+
+export function unwrapInlineMathSelection(editor: AnyEditor): boolean {
+  if (!isInlineMathOnlySelection(editor)) return false;
+  // ツールバーが閉じても、続けて入力や取り消しができるようにする。
+  editor.focus();
+  editor.transact((tr) => {
+    const { from, to } = tr.selection;
+    const content: PMNode[] = [];
+    for (const node of selectedInlineNodes(tr.selection)) {
+      if (node.isText) content.push(node);
+      else {
+        const latex = String(node.attrs.latex ?? "");
+        if (latex.trim()) content.push(tr.doc.type.schema.text(latex));
+      }
+    }
+    closeHistory(tr);
+    tr.replaceWith(from, to, content);
+    tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(to)));
+  });
+  return true;
+}
+
+export function toggleInlineMathSelection(editor: AnyEditor): boolean {
+  return isInlineMathOnlySelection(editor) ? unwrapInlineMathSelection(editor) : convertSelectionToInlineMath(editor);
 }
 
 export function convertSelectionToInlineMath(editor: AnyEditor): boolean {

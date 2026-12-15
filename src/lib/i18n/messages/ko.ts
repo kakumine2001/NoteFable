@@ -726,6 +726,7 @@ export const ko: Record<string, string> = {
   "Add a TeX equation": "TeX 수식 추가",
   "New equation": "새 수식",
   "Edit equation": "수식 편집",
+  "Convert to text": "텍스트로 변환",
   "Enter a TeX equation…": "TeX 수식을 입력하세요…",
   "Share": "공유",
   "Failed to load share settings.": "공유 설정을 불러오지 못했습니다.",

@@ -43,7 +43,6 @@ struct ProjectHubView: View {
     @State private var knowledgeError: String? = nil
 
     var body: some View {
-        let untitled = L("sb_untitled")
         let projectSessions = orderedSessions(app.chat.state.sessions.filter { $0.projectId == project.id })
         let files = detail?.files ?? []
         let projectPages = detail?.pages ?? []
@@ -314,7 +313,6 @@ struct ProjectHubView: View {
                                         let alwaysIncluded = linkedIds.contains(page.id)
                                         hubKnowledgePageRow(
                                             page,
-                                            untitled: untitled,
                                             showAlwaysIncludedPill: alwaysIncluded,
                                             onRemove: alwaysIncluded ? { removeLinkedNote(page.id) } : nil
                                         )
@@ -328,7 +326,6 @@ struct ProjectHubView: View {
                                     ForEach(externalNotes) { note in
                                         hubKnowledgePageRow(
                                             note,
-                                            untitled: untitled,
                                             showAlwaysIncludedPill: false,
                                             onRemove: { removeLinkedNote(note.id) }
                                         )
@@ -667,13 +664,12 @@ struct ProjectHubView: View {
 
     private func hubKnowledgePageRow(
         _ page: ChatProjectNote,
-        untitled: String,
         showAlwaysIncludedPill: Bool,
         onRemove: (() -> Void)?
     ) -> some View {
         let kindLabel = L(pageKindLabel(page.kind))
         let ago = formatShortRelativeTime(page.updatedAt)
-        let titleText = page.title.isEmpty ? untitled : page.title
+        let titleText = displayPageTitle(page.title, kind: page.kind)
         return HStack(spacing: 4) {
             Button {
                 router.openNote(page.id, title: page.title, icon: page.icon, kind: page.kind)
@@ -683,7 +679,7 @@ struct ProjectHubView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(titleText)
                             .font(.nf(15, weight: 500))
-                            .foregroundStyle(Sm.ink)
+                            .foregroundStyle(isUntitledPageTitle(page.title) ? Sm.muted : Sm.ink)
                             .lineLimit(1)
                         Text(ago.isEmpty ? kindLabel : "\(kindLabel) · \(ago)")
                             .font(.nf(12))

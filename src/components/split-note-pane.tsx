@@ -5,6 +5,7 @@ import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } fro
 import { useI18n } from "@/components/i18n-provider";
 import { NotePageMenu } from "@/components/note-page-menu";
 import { PageFindBar } from "@/components/page-find-bar";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { FIND_BARS_INTENT_HANDLERS } from "@/lib/lazy-dialogs";
 import { NotesWorkspace } from "@/components/notes-workspace";
 import { localizeSystemText } from "@/lib/i18n/translate";
@@ -58,14 +59,15 @@ export function SubscribedSplitPickerLabel({
 }) {
   const liveTitle = useNoteQueueSelector(queue, (s) => s.content.title.trim());
   const liveIcon = useNoteQueueSelector(queue, (s) => s.content.icon);
-  const currentTitle = liveTitle || fallbackTitle;
+  const { t } = useI18n();
+  const currentTitle = liveTitle ?? fallbackTitle;
   const currentIcon = liveIcon ?? fallbackIcon;
   return (
     <>
       <span className="shrink-0 text-[15px] leading-none" aria-hidden="true">
         <NoteIcon icon={currentIcon} fallback={<PageKindIcon kind={kind} size={15} />} />
       </span>
-      <span className="truncate">{currentTitle}</span>
+      <span className={pageTitleClassName("truncate", currentTitle)}>{displayPageTitle(currentTitle, t, kind)}</span>
     </>
   );
 }
@@ -123,8 +125,8 @@ export function SplitNotePane({
   const filteredPages = useMemo(() => {
     const trimmed = query.trim().toLowerCase();
     if (!trimmed) return pages.slice(0, 60);
-    return pages.filter((page) => page.title.toLowerCase().includes(trimmed)).slice(0, 60);
-  }, [pages, query]);
+    return pages.filter((page) => displayPageTitle(page.title, t, page.kind).toLowerCase().includes(trimmed)).slice(0, 60);
+  }, [pages, query, t]);
 
   useEffect(() => {
     if (!pickerOpen) return;
@@ -193,7 +195,7 @@ export function SplitNotePane({
             >
               <SubscribedSplitPickerLabel
                 queue={notes.active}
-                fallbackTitle={activeSummary?.title || t("Workspace")}
+                fallbackTitle={activeSummary?.title ?? t("Workspace")}
                 fallbackIcon={activeSummary?.icon ?? null}
                 kind={currentKind}
               />
@@ -240,7 +242,7 @@ export function SplitNotePane({
                     <span className="shrink-0 text-[14px] leading-none" aria-hidden="true">
                       <NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={14} />} />
                     </span>
-                    <span className="truncate">{page.title}</span>
+                    <span className={pageTitleClassName("truncate", page.title)}>{displayPageTitle(page.title, t, page.kind)}</span>
                   </button>
                 )) : (
                   <p className="px-3 py-2 text-xs text-[var(--notion-muted)]">{t("No results")}</p>
@@ -368,7 +370,7 @@ export function SplitNotePane({
                       onFocus={() => notes.prefetch(page.id, true)}
                       onClick={() => onSelectNote(page.id)}>
                       <span className="shrink-0 text-[14px] leading-none" aria-hidden="true"><NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={14} />} /></span>
-                      <span className="truncate">{page.title}</span>
+                      <span className={pageTitleClassName("truncate", page.title)}>{displayPageTitle(page.title, t, page.kind)}</span>
                     </button>
                   </li>
                 ))}

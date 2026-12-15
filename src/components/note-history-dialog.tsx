@@ -3,6 +3,7 @@
 import { ArrowLeft, History, RotateCcw, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { AssistantMarkdown, PREVIEW_MATH_PIPE } from "@/components/assistant-markdown";
+import { displayPageTitle, isUntitledPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { TABLE_SEPARATOR, blocksToMarkdown, inlineMathEnd, splitTableRow } from "@/lib/note-markdown";
 import { extractCanvasSegments } from "@/lib/canvas-document";
 import { isCanvasKind, type CanvasKind, type PageKind } from "@/lib/page-kinds";
@@ -176,8 +177,9 @@ const failure = (data: { error?: unknown }, fallback: string) => typeof data.err
 
 // ノートの編集履歴。一覧から選んで中身を確かめ、その版へ戻す。戻す前の状態は履歴に残るので、戻した操作も取り消せる。
 // getVersion は呼ぶたびにエディターが持つ現在の版を返し、flush は未保存の編集を送り切る（false なら戻さない）。
-export function NoteHistoryDialog({ noteId, getVersion, flush, onRestored, onClose }: {
+export function NoteHistoryDialog({ noteId, kind, getVersion, flush, onRestored, onClose }: {
   noteId: string;
+  kind?: PageKind;
   getVersion: () => number;
   flush: () => Promise<boolean>;
   onRestored: (page: NotePage) => void;
@@ -376,7 +378,7 @@ export function NoteHistoryDialog({ noteId, getVersion, flush, onRestored, onClo
             <button type="button" className="note-history-item" aria-current={selectedId === entry.id} onClick={() => select(entry.id)}
               title={new Date(entry.createdAt).toLocaleString(tag)}>
               <span className="note-history-when"><span>{relativeTime(entry.createdAt, now, t, tag)}</span><span className="note-history-reason" data-reason={entry.reason}>{t(REVISION_REASON_LABELS[entry.reason])}</span></span>
-              <span className="note-th-row-meta">{entry.title}</span>
+              <span className={pageTitleClassName("note-th-row-meta", entry.title)}>{displayPageTitle(entry.title, t, kind ?? revision?.kind)}</span>
             </button>
           </li>)}
         </ul>}
@@ -388,7 +390,7 @@ export function NoteHistoryDialog({ noteId, getVersion, flush, onRestored, onClo
           {detail?.status === "loading" && <p role="status" className="note-history-preview-empty">{t("Loading version…")}</p>}
           {detail?.status === "error" && <p role="alert" className="note-history-footer-error">{t(detail.message)}</p>}
           {revision && <>
-            <h3 className="note-history-preview-title">{revision.icon && <span aria-hidden="true"><NoteIcon icon={revision.icon} /></span>}{revision.title}</h3>
+            <h3 className="note-history-preview-title">{revision.icon && <span aria-hidden="true"><NoteIcon icon={revision.icon} /></span>}<span className={isUntitledPageTitle(revision.title) ? "is-untitled" : undefined}>{displayPageTitle(revision.title, t, kind ?? revision.kind)}</span></h3>
             {revision.data ? <CanvasRevisionPreview data={revision.data} kind={revision.kind} />
               : <div className="markdown-body"><AssistantMarkdown math="dollars" content={previewMarkdown(revision.blocks) || t("_This version has no text._")} /></div>}
           </>}

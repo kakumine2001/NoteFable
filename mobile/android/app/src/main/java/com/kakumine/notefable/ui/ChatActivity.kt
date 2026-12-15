@@ -267,7 +267,7 @@ private fun StepRow(step: ActivityStep, systemText: SystemTextTranslator, onOpen
                             }
                         }
                         info.notes.forEach { note ->
-                            Chip(Lucide.NotebookText, note.title, onClick = { onOpenNote(note.id) }) {
+                            Chip(Lucide.NotebookText, displayPageTitle(note.title), onClick = { onOpenNote(note.id) }) {
                                 if (note.truncated) {
                                     Text(stringResource(R.string.activity_partial), style = ChipText.copy(fontSize = 11.sp, color = Sm.Faint), maxLines = 1)
                                 }

@@ -6,6 +6,7 @@ import "@/components/chat-project-settings.css";
 
 // 1 回の検索で 20 件近く返ることがあるため、最初は数件だけ見せる。
 const VISIBLE_SOURCES = 6;
+import { displayPageTitle, isUntitledPageTitle } from "@/lib/page-title";
 import { hostOf, splitThought, type ProgressStep } from "@/lib/chat-activity";
 import { useT } from "@/components/i18n-provider";
 import { localizeSystemText, type Translate } from "@/lib/i18n/translate";
@@ -158,11 +159,11 @@ function StepRow({ step }: { step: ProgressStep }) {
                   key={note.id}
                   type="button"
                   className="chat-activity-chip chat-context-chip"
-                  title={note.truncated ? t("{title} (only the beginning was shared)", { title: note.title }) : note.title}
+                  title={note.truncated ? t("{title} (only the beginning was shared)", { title: displayPageTitle(note.title, t) }) : displayPageTitle(note.title, t)}
                   onClick={() => window.dispatchEvent(new CustomEvent("notefable:open-note", { detail: { id: note.id } }))}
                 >
                   <NotebookText size={11} strokeWidth={2} aria-hidden="true" />
-                  <span>{note.title}</span>
+                  <span className={isUntitledPageTitle(note.title) ? "is-untitled" : undefined}>{displayPageTitle(note.title, t)}</span>
                   {note.truncated && <span className="chat-context-partial">{t("partial")}</span>}
                 </button>
               ))}

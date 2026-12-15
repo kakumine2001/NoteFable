@@ -156,7 +156,7 @@ private struct AttachPagesDialogBody: View {
             if !selected.isEmpty {
                 ChatFlowLayout(spacing: 5.6, lineSpacing: 5.6) {
                     ForEach(selected) { note in
-                        AttachPagesChip(title: note.title.isEmpty ? untitled : note.title, kind: note.kind) {
+                        AttachPagesChip(note: note) {
                             selected = toggleProjectNote(selected, note, max: MAX_MESSAGE_NOTES)
                         }
                     }
@@ -207,7 +207,6 @@ private struct AttachPagesDialogBody: View {
                         let checked = ids.contains(page.id)
                         AttachPagesOption(
                             note: page,
-                            title: page.title.isEmpty ? untitled : page.title,
                             checked: checked,
                             blocked: !checked && full
                         ) {
@@ -334,18 +333,18 @@ private struct AttachPagesFilterField: View {
 /// `.project-settings-chip`：全圆角胶囊，13 字、内边距 2.4 / 3.2 / 2.4 / 8.8；页面类型图标 13 + 4.8；
 /// 移除键 28 圆（✕ 12 灰）。标题最宽 220，放不下省略。
 private struct AttachPagesChip: View {
-    let title: String
-    let kind: PageKind
+    let note: ChatProjectNote
     let onRemove: () -> Void
     @Environment(\.nfChromePath) private var chromePath
 
     var body: some View {
         let bg = chromePath == .native ? Color.primary.opacity(0.07) : Sm.sidebar
         HStack(spacing: 4.8) {
-            LucideIcon(pageKindIcon(kind), size: 13, color: Sm.text)
+            let title = displayPageTitle(note.title, kind: note.kind)
+            LucideIcon(pageKindIcon(note.kind), size: 13, color: Sm.text)
             Text(title)
                 .font(.nf(13))
-                .foregroundStyle(Sm.text)
+                .foregroundStyle(isUntitledPageTitle(note.title) ? Sm.muted : Sm.text)
                 .lineLimit(1)
                 .frame(maxWidth: 220, alignment: .leading)
                 .fixedSize(horizontal: true, vertical: false)
@@ -372,7 +371,6 @@ private struct AttachPagesChip: View {
 /// 选中柔底；选满了以后没选的变浅灰且不能点。
 private struct AttachPagesOption: View {
     let note: ChatProjectNote
-    let title: String
     let checked: Bool
     let blocked: Bool
     let onToggle: () -> Void
@@ -384,9 +382,9 @@ private struct AttachPagesOption: View {
             HStack(spacing: 8.8) {
                 AttachPagesCheckbox(checked: checked, enabled: !blocked)
                 NFIconTile(emoji: note.icon, fallback: pageKindIcon(note.kind), box: 20, glyph: 14)
-                Text(title)
+                Text(displayPageTitle(note.title, kind: note.kind))
                     .font(.nf(15))
-                    .foregroundStyle(blocked ? Sm.faint : Sm.text)
+                    .foregroundStyle(blocked ? Sm.faint : (isUntitledPageTitle(note.title) ? Sm.muted : Sm.text))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

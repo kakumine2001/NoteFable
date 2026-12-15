@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useT } from "@/components/i18n-provider";
 import { SlidePlayer } from "@/components/slides/slide-player";
 import { SlideFrame, SlideRenderRoot } from "@/components/slides/slide-render";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { slideTransitionClass, type Deck } from "@/lib/slides/model";
 import { publicImageSrc } from "@/lib/slides/public-deck";
 import { resolveTheme } from "@/lib/slides/themes";
@@ -65,7 +66,7 @@ export function PublicSlidesPlayer({ deck, mathHtml, token, pageId, title, homeH
   return <SlideRenderRoot theme={theme} mode="view" imageSrc={imageSrc} mathHtml={mathHtml}>
     <div className="public-slides">
       <header className="public-slides-topbar">
-        <h1 className="public-slides-title">{title.trim() && title !== "Untitled" ? title : t("Untitled")}</h1>
+        <h1 className={pageTitleClassName("public-slides-title", title)}>{displayPageTitle(title, t, "slides")}</h1>
         <button type="button" className="slides-present-button is-standalone" disabled={!slide} onClick={() => setPresenting(true)}><Play size={16} aria-hidden="true" />{t("Present")}</button>
         <a href={homeHref} className="public-note-brand"><Globe size={14} aria-hidden="true" /><span>{t("Made with NoteFable")}</span></a>
       </header>

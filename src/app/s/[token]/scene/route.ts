@@ -47,7 +47,7 @@ export async function GET(request: Request, { params }: Params) {
     const t = createTranslator(messagesFor(sceneLocale(request)));
     const scene = publicWhiteboardScene(data, token, resolved.page.id, {
       cards,
-      untitled: t("Untitled"),
+      t,
       unavailableLabel: t("This page is not available"),
     });
     return NextResponse.json({ scene, cards }, { headers: { "Cache-Control": "no-store", "X-Robots-Tag": "noindex" } });

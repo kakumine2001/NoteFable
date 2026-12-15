@@ -644,7 +644,7 @@
 "sb_remove_title" = "Gỡ “%1$s”";
 "sb_filter_notes" = "Lọc trang";
 "sb_your_notes" = "Trang của bạn";
-"sb_untitled" = "Không có tiêu đề";
+"sb_untitled" = "Trang mới";
 "sb_no_notes_match" = "Không có trang nào khớp.";
 "sb_no_notes_yet" = "Bạn chưa có trang nào.";
 "sb_showing_first_notes" = "Đang hiển thị %1$d trang đầu tiên. Nhập vào ô lọc để tìm các trang khác.";

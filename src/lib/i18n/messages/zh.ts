@@ -734,6 +734,7 @@ export const zh: Record<string, string> = {
   "Add a TeX equation": "添加 TeX 公式",
   "New equation": "新建公式",
   "Edit equation": "编辑公式",
+  "Convert to text": "转为文本",
   "Enter a TeX equation…": "输入 TeX 公式…",
   "Share": "分享",
   "Failed to load share settings.": "无法加载分享设置。",
@@ -806,7 +807,7 @@ export const zh: Record<string, string> = {
   "Storage": "存储空间",
   "Files you delete free up space about a week later. Files in Trash or in version history still count.": "删除的文件约一周后释放空间。回收站和版本历史中的文件仍计入用量。",
   "New": "新建",
-  "New page": "新建页面",
+  "New page": "新页面",
   // ホワイトボード（#152）
   "Zoom in": "放大",
   "Zoom out": "缩小",

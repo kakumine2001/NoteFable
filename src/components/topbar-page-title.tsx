@@ -5,6 +5,7 @@ import { FloatingEmojiPopover, floatingPositionFor, usePickerBackToClose, type F
 import { useT } from "@/components/i18n-provider";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
+import { editablePageTitle, untitledPageLabelKey } from "@/lib/page-title";
 import type { NoteQueueHandle } from "@/lib/note-save-queue";
 import { editQueueField, useNoteQueueLocked, useNoteQueueSelector } from "@/lib/use-note-queue";
 import type { PageKind } from "@/types/notes";
@@ -29,17 +30,17 @@ export function TopbarPageTitle({
   ariaLabel?: string;
 }) {
   const t = useT();
-  const [draft, setDraft] = useState(title === "Untitled" ? "" : title);
+  const [draft, setDraft] = useState(editablePageTitle(title));
   const [picker, setPicker] = useState<FloatingPosition | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const editing = useRef(false);
   usePickerBackToClose(picker !== null, () => setPicker(null));
 
   useEffect(() => {
-    if (!editing.current) setDraft(title === "Untitled" ? "" : title);
+    if (!editing.current) setDraft(editablePageTitle(title));
   }, [title]);
 
-  const placeholder = t("Untitled");
+  const placeholder = t(untitledPageLabelKey(kind));
 
   return (
     <>
@@ -66,7 +67,7 @@ export function TopbarPageTitle({
           aria-label={ariaLabel ?? t("Whiteboard title")}
           maxLength={200}
           onFocus={() => { editing.current = true; }}
-          onBlur={() => { editing.current = false; setDraft(title === "Untitled" ? "" : title); }}
+          onBlur={() => { editing.current = false; setDraft(editablePageTitle(title)); }}
           onChange={(event) => {
             const next = event.target.value.replace(/\r?\n/g, " ");
             setDraft(next);

@@ -2,6 +2,7 @@
 
 import { Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import {
   getCachedTrash,
@@ -154,23 +155,26 @@ export function NoteTrashDialog({ onClose }: { onClose: () => void }) {
       {loadError && <p role="alert" className="note-th-status">{t(loadError)}<br /><button type="button" className="notion-button" onClick={() => { setLoadError(""); setAttempt((value) => value + 1); }}>{t("Try again")}</button></p>}
       {items && !items.length && <p role="status" className="note-th-status">{t("The trash is empty.")}</p>}
       {!!items?.length && <ul className="note-trash-list" aria-label={t("Pages in the trash")}>
-        {items.map((item) => <li key={item.id} className="note-trash-row">
-          <span className="note-th-icon" aria-hidden="true"><NoteIcon icon={item.icon} fallback={<PageKindIcon kind={item.kind} size={16} />} /></span>
-          <span className="note-trash-text">
-            <span className="note-th-row-title" title={item.title}>{item.title}</span>
-            <span className="note-th-row-meta">{trashTimeLabel(item, now, t)}</span>
-          </span>
-          {confirm?.kind === "one" && confirm.id === item.id
-            ? <span className="note-trash-confirm" role="group" aria-label={t("Delete “{title}” forever?", { title: item.title })}>
-              <span className="note-trash-confirm-text">{t("Delete forever?")}</span>
-              <button autoFocus type="button" className="notion-button" disabled={busy} onClick={() => setConfirm(null)}>{t("Cancel")}</button>
-              <button type="button" className="notion-button notes-delete" disabled={controlsDisabled} onClick={() => void deleteForever(item)}>{t("Delete forever")}</button>
+        {items.map((item) => {
+          const title = displayPageTitle(item.title, t, item.kind);
+          return <li key={item.id} className="note-trash-row">
+            <span className="note-th-icon" aria-hidden="true"><NoteIcon icon={item.icon} fallback={<PageKindIcon kind={item.kind} size={16} />} /></span>
+            <span className="note-trash-text">
+              <span className={pageTitleClassName("note-th-row-title", item.title)} title={title}>{title}</span>
+              <span className="note-th-row-meta">{trashTimeLabel(item, now, t)}</span>
             </span>
-            : <span className="note-trash-actions">
-              <button type="button" className="notion-button" disabled={controlsDisabled} aria-label={t("Restore “{title}”", { title: item.title })} onClick={() => void restore(item)}>{t("Restore")}</button>
-              <button type="button" className="notion-button notes-delete" disabled={controlsDisabled} aria-label={t("Delete “{title}” forever", { title: item.title })} onClick={() => setConfirm({ kind: "one", id: item.id })}>{t("Delete forever")}</button>
-            </span>}
-        </li>)}
+            {confirm?.kind === "one" && confirm.id === item.id
+              ? <span className="note-trash-confirm" role="group" aria-label={t("Delete “{title}” forever?", { title })}>
+                <span className="note-trash-confirm-text">{t("Delete forever?")}</span>
+                <button autoFocus type="button" className="notion-button" disabled={busy} onClick={() => setConfirm(null)}>{t("Cancel")}</button>
+                <button type="button" className="notion-button notes-delete" disabled={controlsDisabled} onClick={() => void deleteForever(item)}>{t("Delete forever")}</button>
+              </span>
+              : <span className="note-trash-actions">
+                <button type="button" className="notion-button" disabled={controlsDisabled} aria-label={t("Restore “{title}”", { title })} onClick={() => void restore(item)}>{t("Restore")}</button>
+                <button type="button" className="notion-button notes-delete" disabled={controlsDisabled} aria-label={t("Delete “{title}” forever", { title })} onClick={() => setConfirm({ kind: "one", id: item.id })}>{t("Delete forever")}</button>
+              </span>}
+          </li>;
+        })}
       </ul>}
     </div>
   </dialog>;

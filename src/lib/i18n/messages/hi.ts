@@ -726,6 +726,7 @@ export const hi: Record<string, string> = {
   "Add a TeX equation": "TeX समीकरण जोड़ें",
   "New equation": "नया समीकरण",
   "Edit equation": "समीकरण संपादित करें",
+  "Convert to text": "टेक्स्ट में बदलें",
   "Enter a TeX equation…": "TeX समीकरण दर्ज करें…",
   "Share": "साझा करें",
   "Failed to load share settings.": "साझाकरण सेटिंग्स लोड नहीं हो सकीं।",

@@ -39,7 +39,7 @@
     <string name="sb_remove_title">إزالة «%1$s»</string>
     <string name="sb_filter_notes">تصفية صفحاتك</string>
     <string name="sb_your_notes">صفحاتك</string>
-    <string name="sb_untitled">بدون عنوان</string>
+    <string name="sb_untitled">صفحة جديدة</string>
     <string name="sb_no_notes_match">لا توجد صفحات مطابقة.</string>
     <string name="sb_no_notes_yet">ليس لديك أي صفحات بعد.</string>
     <string name="sb_showing_first_notes">يتم عرض أول %1$d من الصفحات. اكتب في خانة التصفية للعثور على البقية.</string>

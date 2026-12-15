@@ -43,9 +43,9 @@ describe("page cards", () => {
     expect(pageCardOf({ notefablePage: { id: "p1", kind: "whiteboard" } })).toEqual({ id: "p1", kind: "whiteboard" });
     expect(pageCardOf({ notefablePage: { id: "bad id" } })).toBeNull();
     expect(pageCardOf(null)).toBeNull();
-    expect(pageCardLabel({ title: "Plan", icon: "📘" }, "Untitled")).toBe("📘 Plan");
-    expect(pageCardLabel({ title: "Untitled", icon: null, kind: "whiteboard" }, "Sin título")).toBe("🧩 Sin título");
-    expect(pageCardLabel({ title: "Deck", icon: "upload:page-covers/u/x.png", kind: "slides" }, "Untitled")).toBe("📊 Deck");
+    expect(pageCardLabel({ title: "Plan", icon: "📘" }, (key) => key)).toBe("📘 Plan");
+    expect(pageCardLabel({ title: "Untitled", icon: null, kind: "whiteboard" }, (key) => key)).toBe("🧩 New whiteboard");
+    expect(pageCardLabel({ title: "Deck", icon: "upload:page-covers/u/x.png", kind: "slides" }, (key) => key)).toBe("📊 Deck");
     expect(pageCardMissingLabel("Page does not exist")).toBe("Page does not exist");
   });
 

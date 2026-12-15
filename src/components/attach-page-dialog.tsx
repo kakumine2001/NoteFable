@@ -5,6 +5,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import "@/components/chat-project-settings.css";
 import { useT } from "@/components/i18n-provider";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { useDialogFocusReturn } from "@/lib/use-dialog-focus-return";
@@ -66,7 +67,7 @@ export function AttachPageDialog({ initial, onClose, onAttach }: {
   const listed = useMemo(() => {
     const query = filter.trim().toLowerCase();
     const list = pages ?? [];
-    return query ? list.filter((page) => (page.title || t("Untitled")).toLowerCase().includes(query)) : list;
+    return query ? list.filter((page) => displayPageTitle(page.title, t, page.kind).toLowerCase().includes(query)) : list;
   }, [pages, filter, t]);
 
   function toggle(page: AttachedPage) {
@@ -91,8 +92,8 @@ export function AttachPageDialog({ initial, onClose, onAttach }: {
           {selected.length > 0 && <ul className="project-settings-chips" aria-label={t("Selected pages")}>
             {selected.map((page) => <li key={page.id} className="project-settings-chip">
               <PageKindIcon kind={page.kind} size={13} aria-hidden="true" className="flex-none" />
-              <span className="project-settings-chip-title">{page.title || t("Untitled")}</span>
-              <button type="button" aria-label={t("Remove {title}", { title: page.title || t("Untitled") })} onClick={() => toggle(page)}><X size={12} aria-hidden="true" /></button>
+              <span className={pageTitleClassName("project-settings-chip-title", page.title)}>{displayPageTitle(page.title, t, page.kind)}</span>
+              <button type="button" aria-label={t("Remove {title}", { title: displayPageTitle(page.title, t, page.kind) })} onClick={() => toggle(page)}><X size={12} aria-hidden="true" /></button>
             </li>)}
           </ul>}
           {!pages && !loadError && <p className="project-settings-empty" role="status"><LoaderCircle size={14} className="mr-1 inline animate-spin" aria-hidden="true" />{t("Loading…")}</p>}
@@ -115,7 +116,7 @@ export function AttachPageDialog({ initial, onClose, onAttach }: {
                   <label className={`project-settings-option${checked ? " is-selected" : ""}${blocked ? " is-disabled" : ""}`}>
                     <input type="checkbox" checked={checked} disabled={blocked} onChange={() => toggle(page)} />
                     <span className="project-settings-note-icon" aria-hidden="true"><NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={14} />} /></span>
-                    <span className="project-settings-note-title">{page.title || t("Untitled")}</span>
+                    <span className={pageTitleClassName("project-settings-note-title", page.title)}>{displayPageTitle(page.title, t, page.kind)}</span>
                   </label>
                 </li>;
               })}

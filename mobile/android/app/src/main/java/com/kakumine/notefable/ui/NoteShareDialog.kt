@@ -167,7 +167,7 @@ fun NoteShareDialog(
                                 .padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            val title = inherited.title.ifBlank { stringResource(R.string.sb_untitled) }
+                            val title = displayPageTitle(inherited.title)
                             Text(
                                 stringResource(
                                     if (s.excludeFromParent) R.string.share_excluded_parent else R.string.share_via_parent,

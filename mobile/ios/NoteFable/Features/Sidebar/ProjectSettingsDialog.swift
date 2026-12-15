@@ -169,7 +169,7 @@ struct ProjectSettingsDialog: View {
             let chips = ProjectChipFlow(spacing: 5.6)
             chips {
                 ForEach(state.selected) { note in
-                    ProjectNoteChip(title: note.title.isEmpty ? untitled : note.title, kind: note.kind, enabled: model.canEdit) {
+                    ProjectNoteChip(note: note, enabled: model.canEdit) {
                         model.toggle(note)
                     }
                 }
@@ -192,7 +192,6 @@ struct ProjectSettingsDialog: View {
                     ForEach(listed) { note in
                         ProjectNoteOption(
                             note: note,
-                            title: note.title.isEmpty ? untitled : note.title,
                             inProject: note.projectId == model.project.id || inProjectIds.contains(note.id),
                             checked: model.isChecked(note),
                             blocked: model.isBlocked(note),
@@ -363,17 +362,17 @@ private struct ProjectFilterField: View {
 /// `.project-settings-chip`：Capsule 半透明胶囊标签、13 字、内边距 2.4 / 3.2 / 2.4 / 8.8；页面类型图标 13 + 4.8；
 /// 移除键 28 圆（✕ 12 灰）。标题最宽 220，放不下省略。
 private struct ProjectNoteChip: View {
-    let title: String
-    let kind: PageKind
+    let note: ChatProjectNote
     let enabled: Bool
     let onRemove: () -> Void
 
     var body: some View {
         HStack(spacing: 4.8) {
-            LucideIcon(pageKindIcon(kind), size: 13, color: Sm.text)
+            let title = displayPageTitle(note.title, kind: note.kind)
+            LucideIcon(pageKindIcon(note.kind), size: 13, color: Sm.text)
             Text(title)
                 .font(.nf(13))
-                .foregroundStyle(Sm.text)
+                .foregroundStyle(isUntitledPageTitle(note.title) ? Sm.muted : Sm.text)
                 .lineLimit(1)
                 .frame(maxWidth: 220, alignment: .leading)
                 .fixedSize(horizontal: true, vertical: false)
@@ -397,7 +396,6 @@ private struct ProjectNoteChip: View {
 /// 选中灰底；选满了以后没选的变浅灰且不能点。
 private struct ProjectNoteOption: View {
     let note: ChatProjectNote
-    let title: String
     var inProject: Bool = false
     let checked: Bool
     let blocked: Bool
@@ -409,9 +407,9 @@ private struct ProjectNoteOption: View {
             HStack(spacing: 8.8) {
                 ProjectCheckbox(checked: checked, enabled: !busy && !blocked)
                 NFIconTile(emoji: note.icon, fallback: pageKindIcon(note.kind), box: 20, glyph: 14)
-                Text(title)
+                Text(displayPageTitle(note.title, kind: note.kind))
                     .font(.nf(15))
-                    .foregroundStyle(blocked ? Sm.faint : Sm.text)
+                    .foregroundStyle(blocked ? Sm.faint : (isUntitledPageTitle(note.title) ? Sm.muted : Sm.text))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if inProject {

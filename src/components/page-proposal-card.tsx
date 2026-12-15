@@ -14,6 +14,7 @@ import {
   ProposalHostContext,
   type ProposalStatus,
 } from "@/components/proposal-card-parts";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { isCanvasKind, pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { changeLabel } from "@/lib/page-ai/change-label";
@@ -282,7 +283,7 @@ export function PageCreateProposal({ proposal }: { proposal: CreateProposal }) {
     <Card proposal={proposal} state={state}
       applyLabel={kind === "whiteboard" ? t("Create whiteboard") : kind === "slides" ? t("Create slide deck") : t("Create note")}
       openLabel={kind === "note" ? t("Open the note") : t("Open the page")}>
-      {proposal.parentTitle !== undefined && <div className="page-edit-op">{t("Inside “{title}”", { title: proposal.parentTitle || t("Untitled") })}</div>}
+      {proposal.parentTitle !== undefined && <div className="page-edit-op">{t("Inside “{title}”", { title: displayPageTitle(proposal.parentTitle, t) })}</div>}
       {isCanvasKind(kind) && (
         <CanvasProposalPreview proposalId={proposal.id} pageKind={kind} proposalKind="create_proposal" status={state.status} mode="card" />
       )}
@@ -309,8 +310,8 @@ export function PageEditProposal({ proposal }: { proposal: EditProposal }) {
       {proposal.title && (
         <div className="page-edit-change">
           <div className="page-edit-op">{t("Rename")}</div>
-          <div className="page-edit-before">{proposal.title.before}</div>
-          <div className="page-edit-after">{proposal.title.after}</div>
+          <div className={pageTitleClassName("page-edit-before", proposal.title.before)}>{displayPageTitle(proposal.title.before, t, proposal.pageKind)}</div>
+          <div className={pageTitleClassName("page-edit-after", proposal.title.after)}>{displayPageTitle(proposal.title.after, t, proposal.pageKind)}</div>
         </div>
       )}
       {proposal.changes.map((change, index) => <Change key={index} change={change} kind={kind} />)}

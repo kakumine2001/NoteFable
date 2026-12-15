@@ -7,6 +7,7 @@ import { LayoutGrid, RefreshCw, Upload } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentType, type RefObject } from "react";
 import type { NoteEditorHandle } from "@/components/note-editor";
+import { isUntitledPageTitle } from "@/lib/page-title";
 import { AI_CREATION_INTENT_HANDLERS, LazyCanvasPagePlaceholder } from "@/lib/lazy-dialogs";
 import { CANVAS_EDITORS, pageEditor, type CanvasEditorProps } from "@/components/canvas-editors";
 import { flushCanvasEditors } from "@/lib/canvas-flush";
@@ -335,7 +336,7 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
   // 題名の入力欄はノートにしかない（ホワイトボード・スライドでは effect が何もしない）ので、そこでは購読しない。
   // 題名の高さ合わせは、題名を購読する SubscribedNotePageHeader が行う。
   const headerQueue = isCanvasKind(activeKind) ? undefined : active;
-  const emptyPage = useNoteQueueSelector(headerQueue, (s) => s.content.title === "Untitled" && !s.content.blocks.length) ?? false;
+  const emptyPage = useNoteQueueSelector(headerQueue, (s) => isUntitledPageTitle(s.content.title) && !s.content.blocks.length) ?? false;
   // ホワイトボード・スライドのエディター（種類の表でエディターがあり、画面に登録があるときだけ）。
   // 本体を持たないキュー（本体なしの応答から作られたもの）には作らない（空の本体で編集を始めさせない）。
   const hasCanvasData = useNoteQueueSelector(

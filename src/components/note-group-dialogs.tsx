@@ -4,6 +4,7 @@ import { Check, FolderPlus } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ChatProjectSummary } from "@/types/chat";
 import type { NotePageSummary } from "@/types/notes";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { pageProjectId } from "@/lib/list-order";
 import { useT } from "@/components/i18n-provider";
 import { localizeSystemText } from "@/lib/i18n/translate";
@@ -115,7 +116,7 @@ export function MoveNoteDialog({ page, projects, error, onMove, onCreateProject,
   };
   walk(null, 0);
   const query = filter.trim().toLocaleLowerCase();
-  const shown = query ? targets.filter((target) => target.page.title.toLocaleLowerCase().includes(query)).map((target) => ({ ...target, depth: 0 })) : targets;
+  const shown = query ? targets.filter((target) => displayPageTitle(target.page.title, t, target.page.kind).toLocaleLowerCase().includes(query)).map((target) => ({ ...target, depth: 0 })) : targets;
   async function move(projectId: string | null) {
     setBusy(true);
     setTried(true);
@@ -139,7 +140,7 @@ export function MoveNoteDialog({ page, projects, error, onMove, onCreateProject,
   }
   const shownError = localError || error;
   return <Modal label={t("Move page")} busy={busy} onClose={onClose}>
-    <h2 className="text-base font-semibold">{t("Move “{title}” to", { title: page.title })}</h2>
+    <h2 className="text-base font-semibold">{t("Move “{title}” to", { title: displayPageTitle(page.title, t, page.kind) })}</h2>
     <div className="mt-3 grid gap-0.5" role="radiogroup" aria-label={t("Project")}>
       <button key="none" type="button" role="radio" aria-checked={!page.parentId && currentProjectId === null}
         disabled={busy} className="notes-dialog-option" onClick={() => void move(null)}>
@@ -168,7 +169,7 @@ export function MoveNoteDialog({ page, projects, error, onMove, onCreateProject,
         {shown.map(({ page: target, depth }) => <button key={target.id} type="button" role="radio" aria-checked={page.parentId === target.id}
           disabled={busy} className="notes-dialog-option" style={{ paddingLeft: `${0.75 + depth * 1}rem` }} onClick={() => void moveInto(target.id)}>
           <span className="flex min-w-0 items-center gap-2">
-            <span className="notes-move-icon" aria-hidden="true"><NoteIcon icon={target.icon} fallback={<PageKindIcon kind={target.kind} size={15} />} /></span><span className="truncate">{target.title}</span>
+            <span className="notes-move-icon" aria-hidden="true"><NoteIcon icon={target.icon} fallback={<PageKindIcon kind={target.kind} size={15} />} /></span><span className={pageTitleClassName("truncate", target.title)}>{displayPageTitle(target.title, t, target.kind)}</span>
           </span>{page.parentId === target.id && <Check size={16} />}
         </button>)}
         {!shown.length && <p className="px-3 py-2 text-sm text-[var(--notion-muted)]">{t("No matching pages.")}</p>}

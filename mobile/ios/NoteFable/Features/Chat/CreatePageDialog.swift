@@ -116,7 +116,7 @@ private struct CreatePageDialogBody: View {
                 bodyText(L("create_page_working"))
             }
         case let .done(_, title, partial):
-            bodyText(L("create_page_done", title) + (partial ? " " + L("create_page_partial") : ""))
+            bodyText(L("create_page_done", displayPageTitle(title)) + (partial ? " " + L("create_page_partial") : ""))
         default:
             bodyText(L("create_page_body"))
         }
@@ -153,7 +153,7 @@ private struct CreatePageDialogBody: View {
         case .working:
             text = L("create_page_working")
         case let .done(_, title, partial):
-            text = L("create_page_done", title) + (partial ? " " + L("create_page_partial") : "")
+            text = L("create_page_done", displayPageTitle(title)) + (partial ? " " + L("create_page_partial") : "")
         case let .failed(message):
             text = app.systemText.localize(message)
         case nil:

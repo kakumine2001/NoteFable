@@ -450,7 +450,7 @@
 "page_kind_whiteboard" = "白板";
 "page_kind_slides" = "幻灯片";
 "ws_new" = "新建";
-"ws_new_page" = "新建页面";
+"ws_new_page" = "新页面";
 "ws_new_page_in" = "在 %1$s 中新建页面";
 "ws_section_whiteboards" = "白板";
 "ws_new_slides" = "新幻灯片";
@@ -644,7 +644,7 @@
 "sb_remove_title" = "移除 %1$s";
 "sb_filter_notes" = "筛选页面";
 "sb_your_notes" = "你的页面";
-"sb_untitled" = "无标题";
+"sb_untitled" = "新页面";
 "sb_no_notes_match" = "没有匹配的页面。";
 "sb_no_notes_yet" = "你还没有页面。";
 "sb_showing_first_notes" = "显示前 %1$d 个页面，输入筛选词可查找其他页面。";

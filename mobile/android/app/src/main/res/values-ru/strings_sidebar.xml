@@ -39,7 +39,7 @@
     <string name="sb_remove_title">Убрать «%1$s»</string>
     <string name="sb_filter_notes">Фильтр страниц</string>
     <string name="sb_your_notes">Ваши страницы</string>
-    <string name="sb_untitled">Без названия</string>
+    <string name="sb_untitled">Новая страница</string>
     <string name="sb_no_notes_match">Подходящих страниц не найдено.</string>
     <string name="sb_no_notes_yet">У вас пока нет страниц.</string>
     <string name="sb_showing_first_notes">Показаны первые страницы (%1$d). Введите текст в фильтр, чтобы найти остальные.</string>
