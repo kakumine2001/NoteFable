@@ -37,7 +37,7 @@ const nullableBoolean = { type: ["boolean", "null"] };
 const optionalChoice = (...choices: string[]) => ({ type: ["string", "null"], enum: [...choices, null] });
 const point = { type: "array", items: { type: "number" } };
 const arrowhead = optionalChoice("none", "arrow", "triangle", "dot", "bar");
-const assetGuidance = "Use pageCard with a Workspace pageId, image with attachmentId from list_chat_attachments, or formula with latex (plain TeX, no delimiters). Five distinct images and formulas total. Never pass file paths or URLs for assets.";
+const assetGuidance = "Use pageId to link a drawn or existing element to a Workspace page or insert a pageCard. Use image with attachmentId from list_chat_attachments, or formula with latex (plain TeX, no delimiters). Five distinct images and formulas total. Never pass file paths or URLs for assets.";
 const drawingProperties = {
   pageId: nullableString, attachmentId: nullableString, latex: nullableString,
   x: nullableNumber, y: nullableNumber, width: nullableNumber, height: nullableNumber,
@@ -71,7 +71,7 @@ const transformProperties = {
   align: optionalChoice(...ALIGNMENTS), collapsed: nullableBoolean,
 };
 const elementProperties = {
-  type: { type: "string", enum: [...DRAW_TYPES, ...ASSET_TYPES, "frame", "mindmap", "mermaid"] },
+  type: { type: "string", enum: [...DRAW_TYPES, ...ASSET_TYPES, "frame", "mindmap", "mermaid", "template"] },
   ref: nullableString, frameRef: nullableString, name: nullableString, text: nullableString, color: nullableString,
   source: { ...nullableString, description: "Indented mindmap or Mermaid source." },
   fromRef: nullableString, toRef: nullableString,

@@ -21,6 +21,12 @@ describe("exact primitives", () => {
     expect(direct.data.elements[0]).toMatchObject({ x: 0, y: -50 });
   });
 
+  it("keeps exact coordinates even when the model put the drawing in a board item", async () => {
+    const draft = await parseWhiteboardReply(JSON.stringify({ items: [{ type: "rectangle", text: "正方形", x: 10, y: 20, roundness: "round" }] }), [], "在(-20.25,0)画边长为70的正方形,不要圆角,不要文字");
+    expect(draft.data.elements).toMatchObject([{ type: "rectangle", x: -20.25, y: 0, width: 70, height: 70, roundness: null }]);
+    await expect(buildWhiteboardScene({ elements: [{ type: "square", opacity: 0 }] }, { userRequest: "square" })).rejects.toThrow(/exactly one/);
+  });
+
   it("keeps labels and matching sizes when explicitly requested, rejecting an impossible label", async () => {
     const { data } = await buildWhiteboardScene({ elements: [{ type: "square", height: 101, text: "X", roundness: "round" }] }, { userRequest: "draw a rounded square labeled X" });
     expect(data.elements).toMatchObject([{ type: "rectangle", width: 101, height: 101, roundness: { type: 3 } }, { originalText: "X" }]);

@@ -79,6 +79,17 @@ describe("trusted whiteboard assets", () => {
     expect(mocks.discard).not.toHaveBeenCalled();
   });
 
+  it("resolves page links for new and existing shapes without accepting raw internal URLs", async () => {
+    const made = await create([{ type: "circle", pageId: "source" }]);
+    const circle = (made.proposed.data as StoredWhiteboard).elements[0];
+    expect(circle.link).toBe("/app?view=pages&page=source");
+    const edited = await edit([{ op: "update_element", elementId: circle.id, pageId: "source" }], { elements: [{ ...circle, link: null }] });
+    expect((edited.proposed.data as StoredWhiteboard).elements[0].link).toBe(circle.link);
+    await expect(create([{ type: "square", pageId: "source", link: "https://example.org" }])).rejects.toThrow(AdapterError);
+    mocks.pages.mockResolvedValue([]);
+    await expect(edit([{ op: "update_element", elementId: circle.id, pageId: "deleted" }], { elements: [circle] })).rejects.toThrow(AdapterError);
+  });
+
   it("places assets by ref and updates a formula in place, retaining only referenced files", async () => {
     const out = await edit([
       { op: "add_frame", text: "Group", ref: "f" },

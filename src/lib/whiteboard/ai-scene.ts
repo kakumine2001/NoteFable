@@ -1,9 +1,9 @@
-import { drawAsset, isAsset, type WhiteboardAssets, type AllowedPage } from "./ai-assets";
+import { drawAsset, isAsset, verifiedPageLink, type WhiteboardAssets, type AllowedPage } from "./ai-assets";
 import { validateCanvasData } from "@/lib/canvas-document";
 import { NoteValidationError } from "@/lib/note-document";
 import {
   canvasSettings, checkDrawingBounds, convertSkeletons, drawElement, drawingBounds, drawingGroups, fields,
-  MAX_SCENE_ELEMENTS, nativeMindmap, numberIn, placeBlock, sanitizeText, sourceText, type Fields,
+  MAX_SCENE_ELEMENTS, nativeMindmap, nativeTemplate, numberIn, placeBlock, sanitizeText, sourceText, type Fields,
 } from "./ai-drawing";
 import { AI_FRAME_LAYOUTS, buildStructuredWhiteboard, type StructuredCreateInput } from "./ai-edit";
 import { primitiveInput, requestedPrimitive, verifyPrimitive } from "./ai-geometry";
@@ -21,7 +21,7 @@ function list(value: unknown, name: string): Fields[] {
   return value.map((item) => fields(item, name));
 }
 
-function structuredBoard(input: Fields, request: ReturnType<typeof requestedPrimitive>) {
+function structuredBoard(input: Fields, request: ReturnType<typeof requestedPrimitive>, specs: Fields[]) {
   const board = input.board != null ? fields(input.board, "board") : input;
   const frames = list(board.frames, "frames");
   const items = list(board.items, "items").map((item) => primitiveInput(item, request));
@@ -31,6 +31,12 @@ function structuredBoard(input: Fields, request: ReturnType<typeof requestedPrim
     throw new WhiteboardEditError(`frameLayout must be one of ${AI_FRAME_LAYOUTS.join(", ")}, or null.`);
   }
   if (!frames.length && !items.length && !connections.length) return;
+  // A lone literal drawing sometimes arrives as a structured item. Keep its
+  // original position and drawing style, bypassing semantic node layout.
+  if (request && !frames.length && !connections.length && items.length === 1) {
+    specs.push(items[0]);
+    return;
+  }
   for (const entry of [...frames, ...items, ...connections]) {
     for (const key of ["ref", "frameRef", "fromRef", "toRef", "name", "text", "label", "type", "color"]) {
       if (entry[key] != null && typeof entry[key] !== "string") throw new WhiteboardEditError(`${key} must be a string.`);
@@ -72,7 +78,7 @@ export async function buildWhiteboardScene(value: unknown, options: { allowedPag
   const request = requestedPrimitive(options.userRequest);
   const specs = list(input.elements, "elements").map((spec) => primitiveInput(spec, request));
   if (typeof input.mermaid === "string" && input.mermaid.trim()) specs.push({ type: "mermaid", source: input.mermaid });
-  const board = structuredBoard(input, request);
+  const board = structuredBoard(input, request, specs);
   const refs = new Map(Object.entries(board?.created ?? {}));
   const frames = new Map<string, string>();
   const blocks: Block[] = specs.map((spec) => {
@@ -117,6 +123,7 @@ export async function buildWhiteboardScene(value: unknown, options: { allowedPag
     const parts = isAsset(type)
       ? drawAsset(spec, type, assets, files, id, frameId, groups)
       : drawElement(spec, { id, frameId, groups, resolve: (ref) => byRef.get(ref) });
+    if (type !== "pageCard" && spec.pageId != null) parts.find((el) => el.id === id)!.link = verifiedPageLink(spec, assets);
     assign(block, parts);
     const label = parts.find((el) => el.type === "text")?.originalText;
     if (typeof label === "string" && label.trim()) summaryLines.push(`- ${type === "pageCard" ? "rectangle" : type}: ${shortLabel(label, type)}`);
@@ -136,9 +143,15 @@ export async function buildWhiteboardScene(value: unknown, options: { allowedPag
       connectors.push(block);
       continue;
     }
-    if (spec.type === "mindmap" || spec.type === "mermaid") {
+    if (spec.type === "mindmap" || spec.type === "mermaid" || spec.type === "template") {
       let kind: string;
-      if (spec.type === "mindmap") {
+      if (spec.type === "template") {
+        const template = nativeTemplate(spec.text ?? spec.source, randomElementId);
+        if (block.frameId && template.kind !== "mindmap") throw new WhiteboardEditError("A framed template cannot nest inside another frame.");
+        block.id = template.rootId;
+        assign(block, template.elements);
+        kind = template.kind;
+      } else if (spec.type === "mindmap") {
         const map = nativeMindmap(spec.source, spec.direction, randomElementId);
         block.id = map.rootId;
         assign(block, map.elements);

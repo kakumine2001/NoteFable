@@ -2,7 +2,7 @@ import { WhiteboardEditError } from "./ai-layout";
 import type { WhiteboardElement } from "./scene";
 
 type Shape = "square" | "circle";
-type Request = { shape: Shape; size?: number; rounded: boolean };
+type Request = { shape: Shape; size?: number; rounded: boolean; position?: { x: number; y: number } };
 type Fields = Record<string, unknown>;
 
 export function isEqualShape(type: unknown): type is Shape {
@@ -29,13 +29,20 @@ export function equalShapeSize(input: Fields, fallback = 128) {
 // labels, titles, diagram content, or a sentence merely mentioning a square.
 export function requestedPrimitive(request?: string): Request | undefined {
   if (!request || request.length > 256) return;
-  const text = request.normalize("NFKC").trim().toLowerCase();
+  const text = request.normalize("NFKC").trim().toLowerCase()
+    .replace(/(?:不要|不用|无|無|不带|不帶)(?:任何)?(?:圆角|圓角|文字|文本|标签|標籤|字)|(?:no|without) rounded corners|角丸なし|文字なし/g, "");
   const square = /正方形|正方型|정사각형|\b(?:square|cuadrado|carré|quadrat|quadrado|quadrato|persegi|kare)\b|hình vuông|สี่เหลี่ยมจัตุรัส|वर्ग|مربع|квадрат/u;
   const circle = /圆形?|圓形?|真?円形?|まんまる|정원|원형?|\b(?:circle|círculo|cercle|kreis|cerchio|lingkaran|daire)\b|hình tròn|วงกลม|वृत्त|دائرة|круг/u;
   const shape = square.test(text) ? "square" : circle.test(text) ? "circle" : undefined;
   if (!shape) return;
   const rounded = shape === "square" && /圆角|圓角|角丸|rounded/.test(text);
   let rest = text.replace(/圆角|圓角|角丸|\brounded\b/g, "").replace(shape === "square" ? square : circle, "");
+  let position: Request["position"];
+  const at = /(?:at|top left|左上角|坐标|座標|位置)?\s*[:=]?\s*\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)/.exec(rest);
+  if (at) {
+    position = { x: Number(at[1]), y: Number(at[2]) };
+    rest = rest.replace(at[0], " ");
+  }
   let size: number | undefined;
   const dimensions = /(半径|半徑|radius|直径|直徑|diameter|边长|邊長|一辺|side(?: length)?)?\s*(?:为|是|為|of|=|:)?\s*(\d+(?:\.\d+)?)(?:\s*[x×*]\s*(\d+(?:\.\d+)?))?\s*(?:px|pixels?|像素|ピクセル)?/i;
   const match = dimensions.exec(rest);
@@ -50,13 +57,13 @@ export function requestedPrimitive(request?: string): Request | undefined {
     .replace(/(?:ホワイトボード|キャンバス|に|を|で|つ|だけ|の|描いて|書いて|描く|作って|追加して|ください|下さい|して|くれる|[赤青黒緑]い?|그려줘|그려주세요|을|를|하나)/g, "")
     .replace(/[\s.,、。!?！？，-]/g, "");
   if (rest) return;
-  return { shape, size, rounded };
+  return { shape, size, rounded, position };
 }
 
 export function primitiveInput(spec: Fields, request: Request | undefined, key: "type" | "elementType" = "type"): Fields {
   if (!request || !["rectangle", "ellipse", "square", "circle", "diamond", "stickynote", "text", "line", "freedraw"].includes(String(spec[key]))) return spec;
   return {
-    ...spec, [key]: request.shape, text: null, label: null,
+    ...spec, [key]: request.shape, text: null, label: null, ...request.position,
     roundness: request.rounded ? "round" : "sharp",
     ...(request.size == null ? {} : { width: request.size, height: request.size }),
   };
@@ -68,6 +75,8 @@ export function verifyPrimitive(request: Request | undefined, created: readonly 
   if (created.length !== 1 || el.type !== nativeShape(request.shape)
     || typeof el.width !== "number" || el.width <= 0 || el.width !== el.height
     || (request.size != null && el.width !== Math.round(request.size * 100) / 100)
+    || (request.position && (el.x !== Math.round(request.position.x * 100) / 100 || el.y !== Math.round(request.position.y * 100) / 100))
+    || el.opacity === 0 || (el.strokeColor === "transparent" && el.backgroundColor === "transparent")
     || !!el.roundness !== request.rounded) {
     throw new WhiteboardEditError(`Draw exactly one editable ${request.shape} with equal width and height, no label and ${request.rounded ? "round" : "sharp"} corners. Use draw or elements, without a diagram or other elements.`);
   }

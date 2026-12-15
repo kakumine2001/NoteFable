@@ -32,6 +32,7 @@ export const WHITEBOARD_TOOL_GUIDANCE = [
   "For drawings, people, animals, scenes, objects, icons, wireframes, anatomy, physics, Venn diagrams, coordinate plots and floor plans, draw the actual subject visually with geometry and strokes. Never turn a drawing request into a flowchart, mind map or labeled boxes.",
   "For example, for 'draw a person', draw an ellipse for the head, a silhouette for the torso and connected strokes for the limbs, with appropriate facial features and pose. Group related parts.",
   "Use native mindmap for collapsible branches, Mermaid for standard diagrams, and frames with sticky notes for Kanban, SWOT, brainstorming and comparisons. Mix these with sketches, callouts and highlights as useful.",
+  "For a native template use type template (edit: add_template), text lines: template name, title, then short labels. cornell: header, cues, notes, summary. venn: left, right, overlap. timeline: date label, four events. comparison: aspect, A, B, three criteria. mindmap: three ideas.",
   "Coordinates are canvas pixels, x right, y down. Shapes use top-left x,y and positive width,height. Paths use points as absolute [x,y] pairs unless BOTH x,y are specified, then offsets. Use closed lines for filled polygons and round lines for curves.",
 ].join(" ");
 

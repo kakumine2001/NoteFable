@@ -69,7 +69,8 @@ export function layoutBounds(el: WhiteboardElement): Box {
   const angle = num(el.angle);
   if (!angle) return box;
   const cos = Math.abs(Math.cos(angle)), sin = Math.abs(Math.sin(angle));
-  const width = cos * box.width + sin * box.height, height = sin * box.width + cos * box.height;
+  const extent = el.type === "ellipse" ? Math.hypot : el.type === "diamond" ? Math.max : (x: number, y: number) => x + y;
+  const width = extent(cos * box.width, sin * box.height), height = extent(sin * box.width, cos * box.height);
   return { x: box.x + (box.width - width) / 2, y: box.y + (box.height - height) / 2, width, height };
 }
 

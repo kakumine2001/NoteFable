@@ -11,6 +11,7 @@ import { defaultMindmapDirection } from "./mindmap/layout";
 import { limitMindmapTree } from "./mindmap/model";
 import { isMindmapSource, MindmapParseError, parseMindmap } from "./mindmap/parse";
 import type { WhiteboardAppState, WhiteboardElement } from "./scene";
+import { templateSkeletons, WHITEBOARD_TEMPLATES } from "./templates";
 import { withServerDom } from "./server-dom";
 
 export const DRAW_TYPES = ["rectangle", "ellipse", "square", "circle", "diamond", "stickynote", "text", "line", "freedraw", "highlighter", "arrow"] as const;
@@ -319,7 +320,7 @@ export function drawElement(input: Fields, options: {
   }
   const raw = input.text ?? input.label;
   const text = typeof raw === "string" ? sanitizeText(raw) : "";
-  if ((sticky || type === "text") && !text) throw new WhiteboardEditError(`${type} requires text.`);
+  if (type === "text" && !text) throw new WhiteboardEditError(`${type} requires text.`);
   if (text && (shape || type === "arrow" || type === "text")) {
     const fontSize = drawingFontSize(input.fontSize, sticky ? 18 : type === "arrow" ? 16 : 20);
     const fontFamily = drawingFont(input.fontFamily);
@@ -343,6 +344,28 @@ export function drawElement(input: Fields, options: {
   if (type === "text") Object.assign(main, { x: skeleton.x, y: skeleton.y, originalText: text });
   if (binding) binding.bind(main);
   return parts;
+}
+
+// Reuse the editor's template geometry. The model supplies localized content
+// in display order, so the generated board follows the requested language.
+export function nativeTemplate(source: unknown, newId: () => string) {
+  const [name, ...lines] = sourceText(source).split("\n").map((s) => sanitizeText(s, 120));
+  const kind = choice(name, "template", WHITEBOARD_TEMPLATES);
+  const expected = { cornell: 5, timeline: 6, venn: 4, comparison: 7, mindmap: 4 }[kind];
+  if (lines.length !== expected || lines.some((line) => !line)) throw new WhiteboardEditError(`Provide ${expected} brief labels after the ${kind} template name, one per line.`);
+  const [title, a, b, c, d] = lines;
+  const skeletons = templateSkeletons(kind, {
+    title,
+    mindmap: { central: title, idea: (n) => lines[n] },
+    cornell: { header: a, cues: b, notes: c, summary: d },
+    timeline: { date: a, event: (n) => lines[n + 1] },
+    venn: { left: a, right: b, both: c },
+    comparison: { aspect: a, optionA: b, optionB: c, point: (n) => lines[n + 3] },
+  }, newId);
+  const elements = convertSkeletons(skeletons);
+  const frame = elements.find((el) => el.type === "frame");
+  if (frame) for (const el of elements) if (el !== frame) el.frameId = frame.id;
+  return { elements, rootId: frame?.id ?? skeletons.find((el) => el.type === "rectangle")!.id, kind };
 }
 
 export function nativeMindmap(source: unknown, direction: unknown, newId: () => string) {

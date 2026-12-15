@@ -183,6 +183,18 @@ describe("content and relationship edits", () => {
     expect(get(next.data, a).boundElements).not.toContainEqual({ id: ab, type: "arrow" });
   });
 
+  it("keeps existing bends when switching to a curved arrow and validates pen pressures", async () => {
+    const { data, created: { ab } } = await setup();
+    const arrow = get(data, ab);
+    const points = [[0, 0], [100, -50], [Number(arrow.width), 0]];
+    arrow.points = points;
+    const out = edit(data, [{ op: "update_element", elementId: ab, arrowType: "round" }]);
+    expect(get(out.data, ab)).toMatchObject({ points, roundness: { type: 2 }, startBinding: arrow.startBinding, endBinding: arrow.endBinding });
+    const strokes = [{ op: "draw", elementType: "freedraw", ref: "p", points: [[0, 0], [2, 2]] }];
+    expect(() => edit({}, [...strokes, { op: "update_element", elementId: "p", pressures: [2] }])).toThrow(/pressure/);
+    expect(edit({}, [...strokes, { op: "update_element", elementId: "p", pressures: [0, 0.5] }]).data.elements[0]).toMatchObject({ pressures: [0, 0.5], simulatePressure: false });
+  });
+
   it("redraws and reopens a polygon with validated absolute and relative points", () => {
     const out = edit({ elements: [] }, [
       { op: "draw", elementType: "line", points: [[0, 0], [12, 12]], ref: "line" },
@@ -191,6 +203,25 @@ describe("content and relationship edits", () => {
     expect(out.data.elements[0]).toMatchObject({ polygon: true, x: 13, y: 22, width: 30, height: 20, points: [[0, 0], [10, 20], [30, 0], [0, 0]] });
     const next = edit(out.data, [{ op: "update_element", elementId: out.created.line, closed: false }]);
     expect(next.data.elements[0]).toMatchObject({ polygon: false, x: 13, y: 22, points: [[0, 0], [10, 20], [30, 0]] });
+  });
+
+  it.each([
+    "cornell\n学习笔记\n主题\n线索\n笔记\n总结", "venn\nComparaison\nChat\nChien\nDeux",
+    "comparison\nCompare\nAspect\nA\nB\nSize\nCost\nValue", "timeline\n時系列\n日付\n春\n夏\n秋\n冬",
+    "mindmap\nAnimals\nCats\nDogs\nFish",
+  ])("uses native templates with supplied labels in create and edit: %s", async (source) => {
+    const created = await buildWhiteboardScene({ elements: [{ type: "template", text: source, ref: "t" }] });
+    const inserted = edit({ elements: [] }, [{ op: "add_template", text: source, ref: "t" }]);
+    for (const board of [created, inserted]) {
+      const root = get(board.data, board.created.t);
+      if (source.startsWith("mindmap")) {
+        expect(readMindmapTrees(board.data.elements as SceneElement[]).get(root.id)?.nodes.size).toBe(4);
+      } else {
+        expect(root).toMatchObject({ type: "frame", name: source.split("\n")[1] });
+        expect(board.data.elements.every((el) => el.id === root.id || el.frameId === root.id)).toBe(true);
+      }
+      expect(board.data.elements.some((el) => el.originalText === source.split("\n").at(-1))).toBe(true);
+    }
   });
 
   it("moves and duplicates entire mind maps, with independent hidden topics, and can expand a copy or change direction", async () => {

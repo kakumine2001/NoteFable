@@ -8,7 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { readStoredImage } from "@/lib/storage";
 import { discardStoredFiles } from "@/lib/stored-files";
 import { type AllowedPage, type ResolvedImage, type WhiteboardAssets } from "@/lib/whiteboard/ai-assets";
-import { MAX_SCENE_ELEMENTS, type Fields } from "@/lib/whiteboard/ai-drawing";
+import { DRAW_TYPES, MAX_SCENE_ELEMENTS, type Fields } from "@/lib/whiteboard/ai-drawing";
 import { MAX_AI_WHITEBOARD_OPS, WhiteboardEditError } from "@/lib/whiteboard/ai-edit";
 import { sanitizeFormulaLatex } from "@/lib/whiteboard/formula";
 import { isValidPageCardId } from "@/lib/whiteboard/links";
@@ -31,7 +31,16 @@ function collect(input: Fields, edit: boolean) {
         if (["file", "files", "fileId", "url", "path", "src", "dataURL", "customData"].some((key) => spec[key] != null)) {
           throw new WhiteboardEditError("Only chat attachment IDs, page IDs and formula source are accepted. Omit raw files, paths and metadata.");
         }
-        if ((type !== "image" && spec.attachmentId != null) || (type !== "pageCard" && spec.pageId != null) || (type !== "formula" && spec.latex != null)) {
+        if (spec.pageId != null || type === "pageCard") {
+          const canLink = DRAW_TYPES.includes(type) || type === "image" || type === "formula"
+            || (edit && (spec.op === "update_element" || spec.op === "add_element"));
+          if (type !== "pageCard" && (!canLink || spec.link != null || spec.op === "update_formula")) {
+            throw new WhiteboardEditError("Supply a pageId for a pageCard or as an element's only link.");
+          }
+          if (!isValidPageCardId(spec.pageId)) throw new WhiteboardEditError("Use an active pageId from the user's Workspace.");
+          pages.add(spec.pageId);
+        }
+        if ((type !== "image" && spec.attachmentId != null) || (type !== "formula" && spec.latex != null)) {
           throw new WhiteboardEditError("Supply an asset reference only for its matching type.");
         }
         if (type === "image") {
@@ -45,9 +54,6 @@ function collect(input: Fields, edit: boolean) {
             throw new WhiteboardEditError("Supply valid formula latex without embedded files.");
           }
           formulas.add(latex);
-        } else if (type === "pageCard") {
-          if (!isValidPageCardId(spec.pageId)) throw new WhiteboardEditError("Use an active pageId from the user's Workspace.");
-          pages.add(spec.pageId);
         }
         if (images.size + formulas.size > MAX_ATTACHMENT_IMAGES_PER_PROPOSAL) {
           throw new WhiteboardEditError(`Use at most ${MAX_ATTACHMENT_IMAGES_PER_PROPOSAL} distinct images and formulas per proposal.`);

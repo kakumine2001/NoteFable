@@ -1,8 +1,8 @@
 import {
   canvasSettings, checkDrawingBounds, choice, drawingFontSize, drawingLink, convertSkeletons, drawElement, drawingBounds, drawingColor, drawingFont, drawingGroups,
-  drawingStyle, MAX_AI_TEXT_LENGTH, MAX_SCENE_ELEMENTS, nativeMindmap, numberIn, placeBlock as placeDrawing, sanitizeText, sourceText, type DRAW_TYPES,
+  drawingStyle, MAX_AI_TEXT_LENGTH, MAX_SCENE_ELEMENTS, nativeMindmap, nativeTemplate, numberIn, placeBlock as placeDrawing, sanitizeText, sourceText, type DRAW_TYPES,
 } from "./ai-drawing";
-import { drawAsset, imageFields, isAsset, type ASSET_TYPES, type WhiteboardAssets } from "./ai-assets";
+import { drawAsset, imageFields, isAsset, verifiedPageLink, type ASSET_TYPES, type WhiteboardAssets } from "./ai-assets";
 import { formulaDataOf } from "./formula";
 import { equalShapeSize, isEqualShape, nativeShape, primitiveInput, requestedPrimitive, verifyPrimitive, verifyShapeSize } from "./ai-geometry";
 import { alignSelection, duplicateSelection, layerSelection, redrawPath, selectElements, transformSelection, type ALIGNMENTS, type FLIPS, type LAYERS } from "./ai-transform";
@@ -1022,6 +1022,7 @@ export const AI_EDIT_OPS = [
   "draw",
   "add_mindmap",
   "add_diagram",
+  "add_template",
   "set_canvas",
   "transform_elements",
   "duplicate_elements",
@@ -1793,7 +1794,7 @@ function applyWhiteboardEditsAt(
       continue;
     }
 
-    if (op.op === "draw" || op.op === "add_element" || op.op === "add_mindmap" || op.op === "add_diagram") {
+    if (op.op === "draw" || op.op === "add_element" || op.op === "add_mindmap" || op.op === "add_diagram" || op.op === "add_template") {
       let parts: WhiteboardElement[];
       let frame: WhiteboardElement | null = null;
       let primaryId: string;
@@ -1842,6 +1843,7 @@ function applyWhiteboardEditsAt(
         parts = isAsset(type)
           ? drawAsset(input, type, assets, files, primaryId, frame?.id ?? null, groups)
           : drawElement(input, { id: primaryId, frameId: frame?.id ?? null, groups, resolve: resolveContainer });
+        if (type !== "pageCard" && op.pageId != null) parts.find((el) => el.id === primaryId)!.link = verifiedPageLink(op, assets);
         if ((shape || isAsset(type)) && op.x == null && op.y == null) {
           const { pos, targetFrame } = placeAddition(op, i, drawingBounds(parts));
           placeDrawing(parts, pos);
@@ -1853,7 +1855,12 @@ function applyWhiteboardEditsAt(
         });
       } else {
         let kind: string;
-        if (op.op === "add_mindmap") {
+        if (op.op === "add_template") {
+          const template = nativeTemplate(op.text, newId);
+          parts = template.elements;
+          primaryId = template.rootId;
+          kind = template.kind;
+        } else if (op.op === "add_mindmap") {
           const map = nativeMindmap(op.text, op.direction, newId);
           parts = map.elements;
           primaryId = map.rootId;
@@ -1869,6 +1876,7 @@ function applyWhiteboardEditsAt(
         const { pos, targetFrame } = placeAddition(op, i, drawingBounds(parts));
         placeDrawing(parts, pos);
         frame = targetFrame;
+        if (frame && parts.some((el) => el.type === "frame")) throw new WhiteboardEditError("A framed template cannot nest inside another frame.");
         if (frame) for (const el of parts) el.frameId = frame.id;
         const count = parts.filter((el) => !isBoundText(el)).length;
         changes.push({
@@ -2386,8 +2394,8 @@ function applyWhiteboardEditsAt(
           restyled = true;
         }
       }
-      if (op.link != null) {
-        const link = op.link === "" ? null : drawingLink(op.link);
+      if (op.link != null || op.pageId != null) {
+        const link = op.pageId != null ? verifiedPageLink(op, assets) : op.link === "" ? null : drawingLink(op.link);
         if (target.link !== link) {
           target.link = link;
           restyled = true;
@@ -2410,7 +2418,7 @@ function applyWhiteboardEditsAt(
         afterSummary.push("Style");
       }
 
-      if (self && selfParts.length) {
+      if (self && selfParts.length && [transform.x, transform.y, transform.dx, transform.dy, transform.width, transform.height].every((v) => v == null)) {
         const moves = selfParts.map((el, idx) => ({ before: selfBefore[idx], after: elementBounds(el) }));
         if (moves.some((move) => !containsBox(move.before, move.after))) {
           session.makeRoom(new Set([self.key]), moves, self.scope, { locked: "skip" });
@@ -2426,8 +2434,8 @@ function applyWhiteboardEditsAt(
       if (op.locked != null) {
         if (typeof op.locked !== "boolean") throw new WhiteboardEditError("locked must be a boolean.");
         if (op.locked) {
-          const selection = selectElements(elements, [target], session);
-          for (const item of selection.items) item.locked = true;
+          const members = target.type === "frame" ? [target] : selectElements(elements, [target], session).items;
+          for (const item of members) item.locked = true;
           changed = true;
         }
       }

@@ -21,6 +21,13 @@ export function isAsset(type: unknown): type is (typeof ASSET_TYPES)[number] {
   return ASSET_TYPES.includes(type as (typeof ASSET_TYPES)[number]);
 }
 
+export function verifiedPageLink(spec: Fields, assets: WhiteboardAssets) {
+  if (spec.link != null) throw new WhiteboardEditError("Use either a pageId or an external link.");
+  const page = assets.pages?.find((p) => p.id === spec.pageId);
+  if (!page || !isValidPageCardId(page.id)) throw new WhiteboardEditError("Use an active pageId from this user's Workspace.");
+  return pageLinkUrl(page.id);
+}
+
 export function imageFields(spec: Fields, type: "image" | "formula", assets: WhiteboardAssets, files: WhiteboardFiles) {
   const latex = type === "formula" && typeof spec.latex === "string" ? spec.latex.trim() : "";
   const image = type === "image"

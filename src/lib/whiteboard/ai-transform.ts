@@ -292,6 +292,15 @@ export function redrawPath(
   if (!arrow && target.type !== "freedraw" && target.type !== "line") throw new WhiteboardEditError("Only strokes, lines and arrows have paths.");
   if (mindmapDataOf(target.customData)) throw new WhiteboardEditError("Mind-map connections are managed by the tree.");
   if (session.boundTexts(target.id).some((label) => label.locked)) throw new WhiteboardEditError(`Arrow ${quoteId(target.id)} has locked bound text.`);
+  const editsEnds = [op.fromId, op.toId, op.fromPoint, op.toPoint].some((value) => value != null);
+  if (!arrow && (editsEnds || op.arrowType != null)) throw new WhiteboardEditError("Only an arrow can have arrow endpoints or an arrow type.");
+  if (op.closed != null && (target.type !== "line" || typeof op.closed !== "boolean")) throw new WhiteboardEditError("Use closed only on a line or polygon.");
+  if (op.pressures != null && target.type !== "freedraw") throw new WhiteboardEditError("Use pressures only on a pen stroke.");
+  if (arrow && !editsEnds && !op.points && op.arrowType != null && !target.elbowed && op.arrowType !== "elbowed") {
+    // Switching straight/curved preserves user-defined bends and bindings.
+    target.roundness = choice(op.arrowType, "arrowType", ["sharp", "round"]) === "round" ? { type: 2 } : null;
+    return;
+  }
   if (arrow && (op.fromId != null && op.fromPoint != null || op.toId != null && op.toPoint != null)) {
     throw new WhiteboardEditError("Each end needs either a target ID or a free point.");
   }
@@ -313,7 +322,11 @@ export function redrawPath(
   const start = op.fromPoint ?? absolute(previous[0]);
   const end = op.toPoint ?? absolute(previous.at(-1));
   const reroute = op.fromPoint != null || op.toPoint != null || target.elbowed && op.arrowType != null;
-  const original = !op.closed && op.closed != null && target.polygon ? previous.slice(0, -1) : previous;
+  const original = op.closed === false && target.polygon ? previous.slice(0, -1) : previous;
+  if (op.pressures != null && (!Array.isArray(op.pressures) || op.pressures.length !== (op.points ?? previous).length ||
+    op.pressures.some((v) => typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 1))) {
+    throw new WhiteboardEditError("Provide one pressure from 0 to 1 per point.");
+  }
   const input = {
     type: target.type, points: op.points ?? (reroute ? [start, end] : original),
     x: op.points ? op.x : reroute ? null : target.x, y: op.points ? op.y : reroute ? null : target.y,
