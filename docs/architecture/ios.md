@@ -2,7 +2,19 @@
 
 > 目录：`mobile/ios/`（原生 Swift / SwiftUI）。本文记录 GitHub Actions 的 PR 检查、App Store Connect / TestFlight 自动打包上传流程、云端签名边界、App Store 商店信息的写入，以及注册 Apple Developer 账号后的启用清单。
 
-与 Android 端（[android.md](android.md)）一致，iOS 客户端的应用 ID（Bundle ID）为 `com.kakumine.notefable`，没有实体 Mac 时完全依赖 GitHub Actions 的 macOS runner 和 Apple Cloud Signing 构建并上传到 App Store Connect（进入 TestFlight）。
+与 Android 端（[android.md](android.md)）一致，iOS 客户端的应用 ID（Bundle ID）为 `com.kakumine.notefable`。日常本地编译、模拟器运行、交互测试和界面截图直接在 `dev-01` 上通过 `x86Sim` 完成；正式打包、Apple Cloud Signing 签名与上传 App Store Connect（进入 TestFlight）以及合并前的官方 macOS 检查仍由 GitHub Actions 的 macOS runner 负责。
+
+## 本地开发与模拟器验证（dev-01 / x86Sim）
+
+`dev-01` 已配置完整的 Linux 本地 iOS 构建与模拟器环境（无需 Mac，无需保持 Apple 账号登录）：
+
+- **已装组件**：`~/.local/bin/x86sim`（无 root 模式）、Swift 6.4.3、Swift Build、XcodeGen、iOS 27.3 SDK、iOS 27.2（`24B8117`）模拟器镜像（已生成 AOT 预翻译缓存）以及默认设备 `notefable-dev`（iPhone 17 Pro）。
+- **常用命令**：
+  - 本地编译模拟器包：`x86sim dev build mobile/ios`（自动运行 `xcodegen generate` 并用 Swift Build 构建 `NoteFable.app` 含分享扩展）。
+  - 启动 / 停止模拟器：`x86sim start notefable-dev` / `x86sim stop notefable-dev`，等待桌面就绪：`x86sim --phone notefable-dev wait home`。
+  - 安装并启动：`x86sim --phone notefable-dev install <NoteFable.app>`，`x86sim --phone notefable-dev launch com.kakumine.notefable`。
+  - 界面检查与交互：`x86sim --phone notefable-dev snapshot`（读取无障碍元素树）、`tap @eN`（点击元素）、`io screenshot <out.png>`（截取高清图）。
+- **与 CI 的分工**：日常 iOS 改动和 UI 视觉验收一律在 `dev-01` 本地完成，**不再为常规改动给 PR 打 `ios-screenshots-quick` / `ios-screenshots` 标签**；PR 检查只跑官方 macOS 构建与 Core 单测，正式归档签名和 TestFlight 发布继续走 GitHub Actions macOS。CI 截图工作流保留给跨系统版本（iOS 18 / 26 / 27）大回归或 App Store 商店截图。
 
 ## PR 检查
 
@@ -11,9 +23,9 @@
 - Linux 先测试版本号、截图配置和 TestFlight 脚本，并校验本次版本号。共用的合并来源脚本交给 Web 检查，商店信息单测交给商店检查，不重复执行。
 - **复用同一 PR 的成功结果**。后续推送只改构建号、发版说明等不影响 iOS 的内容时，Linux 任务根据合并后的 iOS 文件、共享资源、检查脚本和截图请求核对上一次推送。仅在同仓同 PR、前一次运行成功、Core 单测与模拟器构建都通过、所需截图产物仍有效时复用，并在任务摘要中链接原图所在的运行。首次检查、手动重跑、商店截图、显式 UI 测试、截图配置变更或证据不全时按正常流程执行。合并时继续核验版本和发布条件。
 - 需要重新构建时，只有校验通过且仓库存在 `mobile/ios/project.yml` 时，才启动两台并行的 `xcode-27` 镜像（macOS + Xcode 27）：`core-tests` 运行 Core 的单元测试（`mobile/ios/scripts/ci-core-tests.sh`：`swift test` 加一个时限，测试挂住时打印卡住的调用栈并提前结束，不把任务时限耗完），`ios` 用 XcodeGen 生成工程并做模拟器无签名构建。PR 检查不接触任何发布凭据。
-- **本机与 CI 分工**：`Core/` 仅导入 `Foundation`，可在本地 Linux 容器用 `swift test` 运行单元测试（见 [mobile/ios/README.md](../../mobile/ios/README.md)）；SwiftUI 代码仅由 macOS PR 检查做类型检查，因此合并前尽量成批推送 iOS 改动以节省 macOS runner 分钟数。
-- **启动预热与面板计时（#310）**：只有 Debug 包在统一日志里记 `NoteEmbedWarmup` 类别（见 [ios-native.md](ios-native.md) 的“启动预热、身份与面板就绪”）；TestFlight 是 Release 包，不记。没有 Mac 时可以用截图任务上传的 Debug `NoteFable-sim.tgz` 在模拟器里量。
-- **模拟器截图（两档，默认不跑）**：两档触发条件都由 `version` 任务在每次运行时向 GitHub 现查，后加标签或改完 PR 描述后推一次提交或重跑本检查即可生效；任一档激活时，`ios` 任务都会把 Debug `NoteFable.app` 打包上传为 `NoteFable-sim.tgz`。
+- **本机与 CI 分工**：日常编译、Core 单测与 SwiftUI 模拟器视觉验证均可在 `dev-01` 上通过 `x86Sim` 本地闭环；合并前尽量成批推送 iOS 改动以节省 GitHub Actions macOS runner 分钟数。
+- **启动预热与面板计时（#310）**：只有 Debug 包在统一日志里记 `NoteEmbedWarmup` 类别（见 [ios-native.md](ios-native.md) 的“启动预热、身份与面板就绪”）；TestFlight 是 Release 包，不记。本地可直接用 `dev-01` 的 `x86Sim` 模拟器或截图任务产物 `NoteFable-sim.tgz` 测量。
+- **模拟器截图（两档，默认不跑；日常改动改走本地 `x86Sim`，仅跨版本回归时按需触发）**：两档触发条件都由 `version` 任务在每次运行时向 GitHub 现查，后加标签或改完 PR 描述后推一次提交或重跑本检查即可生效；任一档激活时，`ios` 任务都会把 Debug `NoteFable.app` 打包上传为 `NoteFable-sim.tgz`。
   - **轻量预览截图（`ios-screenshots-quick`，推荐用于小幅 / 局部 UI 改动）**：在 PR 描述加入 `## iOS Screenshots` 段落（由 `scripts/release/ios-screenshot-config.py` 解析校验，可写 `scenes:`、`variants:`、`devices:`，以空格或逗号分隔；省略项或仅打 `ios-screenshots-quick` 标签时默认 `scenes: chat drawer workspace`、`variants: light dark`、`devices: iphone ipad`）。只在单台 `macos-15`（iOS 26）上先在后台预启动首个目标设备（与编译并行），再顺序截取指定设备与变体的指定场景（`ci-screenshots.sh` 的总览页 `index.html` 仅列出本次请求或拍到的场景），产物上传为 `ios-screenshots-quick`（保留 14 天；截取在任务 25 分钟时限前 150 秒停下〔`NF_CAPTURE_DEADLINE`〕，没拍完的报错，已拍的照常上传；各场景的分段耗时、主线程卡顿和卡住时的 `sample` 调用栈见 [ios-native.md](ios-native.md) 的界面截图一节）；请求所有者审批合并前先下载 PNG 并在聊天中直接展示给所有者。
   - **全量回归截图（`ios-screenshots`，用于大幅 UI / 导航 / 材质改动）**：PR 带 `ios-screenshots` 标签时跑（同时带两标签时跳过轻量任务、以全量为准）。手机端三个矩阵任务分别在 `xcode-27`（iOS 27）与 `macos-15`（iOS 26、iOS 18）上与构建同时启动：先屏蔽生产域名，再在后台用 `mobile/ios/scripts/ci-screenshots.sh --boot-only` 预启动模拟器（托管机器上冷启动要 2～6 分钟，和构建重叠掉），轮询到 `ios` 任务成功后下载安装包并运行 `mobile/ios/scripts/ci-screenshots.sh`（`ios` 任务失败则截图任务直接失败），在屏蔽生产域名的隔离环境下以 Debug fixture 模式（`-NFFixtures YES`、按账号形态同进程批量切换场景，不接触线上接口与真实 Cookie/偏好）截取 PNG：默认变体 `light dark ja ar rt`，`light` 拍全部 31 个场景，`dark` 拍 19 个，`ja`（系统日语）拍 2 个（`drawer` / `drawer-guest`），`ar`（系统阿拉伯语）拍 12 个，`rt`（降低透明度）拍 14 个，每个手机系统共 78 张（各变体拍哪些在脚本的 `variant_scenes` 里，挑外观有差别的：内容从浮动玻璃栏下面滚过、玻璃选择器、提示条等）；`ar-app`（系统英文 + 应用内阿拉伯语，靠 App 自己的窗口同步镜像，4 个）和 `hc`（增强对比度，3 个）只在 `NF_VARIANTS` 点名时拍，`NF_ALL_SCENES=1` 让每种变体都拍全部场景。每个场景的 READY 行要报对外壳走的路径（`glass=`：iOS 26+ 为 `native`、更早的系统为 `material`、`rt` 为 `solid`），`hc` 还要报 `increaseContrast=true`，不符时任务失败；`chat-keyboard` 没报 `keyboard=up`（模拟器没弹出软键盘）只记警告。脚本生成总览页 `index.html`，分别上传为 `ios-screenshots-ios27`、`ios-screenshots-ios26` 与 `ios-screenshots-ios18`（保留 14 天）。同一构建也在 iPad 模拟器上按 `light dark ar rt` 截取常驻侧栏展开、手动收起（`sidebar-collapsed`）与主要页面的截图（`ios-screenshots-ipad`）。
 - **模拟器 UI 测试（`ios-ui-tests`）**：默认不跑，只有 PR 带 `ios-ui-tests` 标签时才跑（由 `version` 任务现查，避免每次推送消耗 macOS 分钟数）。带标签时，`ios` 任务在 `xcode-27` 上追加 `xcodebuild build-for-testing` 编译 `NoteFableUITests` 目标（`mobile/ios/UITests/`），连同 `NoteFable.app`、`NoteFableUITests-Runner.app` 与 `.xctestrun` ad-hoc 签名并打包上传为 `NoteFable-uitests.tgz`；`ios-ui-tests` 任务在 `macos-15`（iOS 26 模拟器）上与构建并行启动，先在 `/etc/hosts` 屏蔽生产域名并用 `ci-screenshots.sh --boot-only` 预启动模拟器，等构建完成后下载并运行 `mobile/ios/scripts/ci-ui-tests.sh`（`xcodebuild test-without-building`，离线 fixture 模式 `-NFFixtures YES`，无密钥），结果 `.xcresult` 与日志上传为 `ios-ui-test-results`（保留 14 天）。
