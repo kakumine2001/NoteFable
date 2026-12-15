@@ -161,16 +161,14 @@ describe("PptxImportHost dialog & entries", () => {
     cleanup();
   });
 
-  it("shows Import PowerPoint in NewPageButton where slides can be created and in NotePageMenu for slides only", () => {
+  it("shows Import PowerPoint in NewPageButton for the Slides section only and in NotePageMenu for slides only", () => {
     const onImportPptx = vi.fn();
     hooks.states = [{ anchor: {}, trigger: {}, focusLast: false }];
     const all = NewPageButton({
       kinds: ["note", "whiteboard", "slides"], busy: false, onCreate: vi.fn(), onGenerate: vi.fn(), onImportPptx,
       className: "c", menuLabel: "New page", children: "+",
     });
-    expect(labels(all)).toEqual(["+", "Note", "Whiteboard", "Slides", "Generate with AI", "Import PowerPoint"]);
-    click(byLabel(all, "Import PowerPoint"));
-    expect(onImportPptx).toHaveBeenCalledTimes(1);
+    expect(labels(all)).toEqual(["+", "Note", "Whiteboard", "Slides", "Generate with AI"]);
 
     hooks.states = [{ anchor: {}, trigger: {}, focusLast: false }];
     const slidesOnly = NewPageButton({
@@ -178,6 +176,8 @@ describe("PptxImportHost dialog & entries", () => {
       className: "c", menuLabel: "New slide deck", children: "+",
     });
     expect(labels(slidesOnly)).toEqual(["+", "New slide deck", "Generate with AI", "Import PowerPoint"]);
+    click(byLabel(slidesOnly, "Import PowerPoint"));
+    expect(onImportPptx).toHaveBeenCalledTimes(1);
 
     hooks.states = [{ anchor: {}, trigger: {}, focusLast: false }, false];
     const slideMenu = NotePageMenu({

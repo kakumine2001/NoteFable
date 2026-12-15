@@ -752,9 +752,9 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                             closeDrawer()
                             openAiGenerate(target)
                         },
-                        onImportPptx = { groupId, parentId ->
+                        onImportPptx = {
                             closeDrawer()
-                            openPptxImport(PptxImportTarget(groupId, parentId))
+                            openPptxImport(PptxImportTarget())
                         },
                     )
                 } else {
@@ -940,10 +940,6 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                             onGeneratePage = {
                                 sidebarViewModel.closeProjectSurface()
                                 openAiGenerate(AiGenerateTarget(groupId = project.id))
-                            },
-                            onImportPptx = {
-                                sidebarViewModel.closeProjectSurface()
-                                openPptxImport(PptxImportTarget(groupId = project.id))
                             },
                         )
                     }

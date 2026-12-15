@@ -8,7 +8,7 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentType, type RefObject } from "react";
 import type { NoteEditorHandle } from "@/components/note-editor";
 import { isUntitledPageTitle } from "@/lib/page-title";
-import { AI_CREATION_INTENT_HANDLERS, LazyCanvasPagePlaceholder } from "@/lib/lazy-dialogs";
+import { LazyCanvasPagePlaceholder } from "@/lib/lazy-dialogs";
 import { CANVAS_EDITORS, pageEditor, type CanvasEditorProps } from "@/components/canvas-editors";
 import { flushCanvasEditors } from "@/lib/canvas-flush";
 import { isChunkLoadFailedMessage, reloadPage } from "@/lib/chunk-load-error";
@@ -522,20 +522,15 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
           <WorkspaceAiEntry kinds={creatablePageKinds()} busy={busy} onOpen={onGenerate} />
         )}
         <NewPageButtons kinds={creatablePageKinds()} busy={busy} className="!mt-0" onCreate={(kind) => onCreate({ kind })} />
-        {(onImport || (onImportPptx && creatablePageKinds().includes("slides"))) && (
+        {onImport && (
           <div className="ws-create-actions">
-            {onImport && <>
-              <input ref={emptyImportRef} type="file" multiple accept=".md,.markdown,.txt,text/markdown,text/plain" className="sr-only"
-                onChange={(event) => {
-                  const picked = Array.from(event.target.files ?? []);
-                  event.target.value = "";
-                  if (picked.length) onImport(picked);
-                }} />
-              <button type="button" disabled={busy} className="ws-util-pill notes-empty-import" onClick={() => emptyImportRef.current?.click()}><Upload size={14} aria-hidden="true" /><span>{t("Import Markdown")}</span></button>
-            </>}
-            {onImportPptx && creatablePageKinds().includes("slides") && (
-              <button type="button" disabled={busy} className="ws-util-pill" aria-haspopup="dialog" {...AI_CREATION_INTENT_HANDLERS} onClick={onImportPptx}><Upload size={14} aria-hidden="true" /><span>{t("Import PowerPoint")}</span></button>
-            )}
+            <input ref={emptyImportRef} type="file" multiple accept=".md,.markdown,.txt,text/markdown,text/plain" className="sr-only"
+              onChange={(event) => {
+                const picked = Array.from(event.target.files ?? []);
+                event.target.value = "";
+                if (picked.length) onImport(picked);
+              }} />
+            <button type="button" disabled={busy} className="ws-util-pill notes-empty-import" onClick={() => emptyImportRef.current?.click()}><Upload size={14} aria-hidden="true" /><span>{t("Import Markdown")}</span></button>
           </div>
         )}
       </div>

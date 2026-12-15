@@ -64,9 +64,9 @@ export function showsImportMarkdownForFilter(activeFilter: PageKind | null): boo
   return activeFilter === null || activeFilter === "note";
 }
 
-// PowerPoint 取り込みはスライド専用のため、スライドが作成可能かつ All（null）または Slides のときだけ出す。
+// PowerPoint 取り込みはスライド専用のため、スライドが作成可能かつ Slides のときだけ出す。
 export function showsImportPowerPointForFilter(kinds: readonly PageKind[], activeFilter: PageKind | null): boolean {
-  return kinds.includes("slides") && (activeFilter === null || activeFilter === "slides");
+  return kinds.includes("slides") && activeFilter === "slides";
 }
 
 // ホームの AI 入力カードで使う生成種別。種類タブの下ではその種類に固定し、All の下では最後に選んだ種類を保つ。

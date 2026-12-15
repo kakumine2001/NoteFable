@@ -512,14 +512,6 @@ private struct DrawerFooter: View {
                 NFMascotMenuLabel(title: L("slides_generate_with_ai"), icon: app.appIcon.icon)
             }
             .disabled(notesBusy)
-            if kinds.contains(.slides) {
-                Button {
-                    router.openPptxImport()
-                } label: {
-                    NFMenuLabel(title: L("slides_import_pptx"), icon: Lucide.upload)
-                }
-                .disabled(notesBusy)
-            }
         } label: {
             HStack(spacing: 6) {
                 LucideIcon(Lucide.penLine, size: 15.5, strokeWidth: 2.1, color: Sm.onInk)
@@ -552,13 +544,6 @@ private struct DrawerFooter: View {
                     router.openAiGenerate()
                 } label: {
                     Text(L("slides_generate_with_ai"))
-                }
-                if kinds.contains(.slides) {
-                    Button {
-                        router.openPptxImport()
-                    } label: {
-                        Text(L("slides_import_pptx"))
-                    }
                 }
             }
         }

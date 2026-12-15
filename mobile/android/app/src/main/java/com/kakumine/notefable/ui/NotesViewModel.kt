@@ -226,9 +226,9 @@ data class NotesUiState(
     /** 首页「导入 Markdown」只对 All 和 Notes 显示（Markdown 仅建笔记，网页 showsImportMarkdownForFilter）。 */
     fun showsImportMarkdownFor(activeFilter: PageKind?): Boolean = activeFilter == null || activeFilter == PageKind.Note
 
-    /** 首页「导入 PowerPoint」只对能建幻灯片且处于 All 或 Slides 时显示（网页 showsImportPowerPointForFilter）。 */
+    /** 首页「导入 PowerPoint」只对能建幻灯片且处于 Slides 时显示（网页 showsImportPowerPointForFilter）。 */
     fun showsImportPowerPointFor(activeFilter: PageKind?): Boolean =
-        PageKind.Slides in kinds && (activeFilter == null || activeFilter == PageKind.Slides)
+        PageKind.Slides in kinds && activeFilter == PageKind.Slides
 
     /** 首页「最近编辑」按筛选标签过滤后的列表，按更新时间倒序取前 [limit] 篇。 */
     fun recentPages(activeFilter: PageKind? = null, limit: Int = 8): List<NotePageSummary> =

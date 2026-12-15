@@ -12,10 +12,11 @@ object WhiteboardProposalText {
     private val elementTypes = mapOf(
         "rectangle" to "Rectangle", "ellipse" to "Ellipse", "diamond" to "Diamond", "stickynote" to "Sticky note",
         "text" to "Text", "arrow" to "Arrow", "line" to "Line", "freedraw" to "Pen", "image" to "Image",
+        "highlighter" to "Highlighter", "Whiteboard" to "Whiteboard",
         // 没有名字的框，服务端（getElementLabel）拿 "Frame" 当名字。
         "Frame" to "Frame",
     )
-    private val shapeTypes = setOf("rectangle", "ellipse", "diamond", "stickynote", "text")
+    private val shapeTypes = setOf("rectangle", "ellipse", "diamond", "stickynote", "text", "line", "arrow", "freedraw", "highlighter")
     private val colorNames = mapOf(
         "default" to "Default", "neutral" to "Default", "yellow" to "Yellow", "blue" to "Blue", "green" to "Green",
         "orange" to "Orange", "red" to "Red", "purple" to "Purple", "teal" to "Teal", "pink" to "Pink", "gray" to "Gray", "grey" to "Gray",
@@ -43,7 +44,7 @@ object WhiteboardProposalText {
     private val deletedList = Regex("""([\s\S]*?)( \(\+[0-9]+\))?""")
     private val diagramText = Regex("""Diagram \(([A-Za-z0-9-]+), ([0-9]+) elements?\)""")
     private val frameLine = Regex("""Frame "([^\n]*)" \(([0-9]+) items?\)""")
-    private val itemLine = Regex("""- (rectangle|ellipse|diamond|stickynote|text): ([^\n]*)""")
+    private val itemLine = Regex("""- (rectangle|ellipse|diamond|stickynote|text|line|arrow|freedraw|highlighter): ([^\n]*)""")
 
     // 局限同网页：文字正好是种类英文名（"image"、"line" 等）的元素，和没有文字的元素分不清。
     // 用户起名 "Frame" 的框（或文字是 "Frame" 的元素）和没有名字的框也分不清，一样翻译。
@@ -76,7 +77,7 @@ object WhiteboardProposalText {
 
     private fun added(change: ProposalChange, target: ProposalTarget.Elements, t: SystemTextTranslator): ProposalChange {
         val after = change.after ?: return change
-        val name = target.name ?: return change
+        val name = target.name ?: return change.copy(after = summary(after, t))
         val quoted = "Frame \"$name\""
         if (after == quoted) return change.copy(after = t.t("Frame “{name}”", mapOf("name" to name)))
         if (after.startsWith("$quoted (")) {
@@ -110,6 +111,10 @@ object WhiteboardProposalText {
         val parts = after.split(" · ").toMutableList()
         val settings = ArrayDeque<String>()
         fun last() = parts.lastOrNull().orEmpty()
+        if (last() == "Style") settings.addFirst(t.t(parts.removeAt(parts.lastIndex)))
+        if (last() == "grid: on" || last() == "grid: off") {
+            settings.addFirst(t.t(if (parts.removeAt(parts.lastIndex) == "grid: on") "Grid on" else "Grid off"))
+        }
         sizeSegment.matchEntire(last())?.let { size ->
             parts.removeAt(parts.lastIndex)
             settings.addFirst(t.t("Text size: {size}", mapOf("size" to t.t(textSizes.getValue(size.groupValues[1])))))
@@ -206,12 +211,12 @@ object WhiteboardProposalText {
 
     /** 新白板提案的概要（Mermaid 图，或框和元素的清单）换成当前语言。 */
     fun summary(content: String, t: SystemTextTranslator): String {
-        diagramText.matchEntire(content)?.let { diagram ->
-            diagramKinds[diagram.groupValues[1]]?.let { kind ->
-                return counted(diagram.groupValues[2], "Diagram ({kind}, 1 element)", "Diagram ({kind}, {count} elements)", t, mapOf("kind" to t.t(kind)))
-            }
-        }
         return content.split("\n").joinToString("\n") { line ->
+            diagramText.matchEntire(line)?.let { diagram ->
+                diagramKinds[diagram.groupValues[1]]?.let { kind ->
+                    return@joinToString counted(diagram.groupValues[2], "Diagram ({kind}, 1 element)", "Diagram ({kind}, {count} elements)", t, mapOf("kind" to t.t(kind)))
+                }
+            }
             val frame = frameLine.matchEntire(line)
             val item = itemLine.matchEntire(line)
             when {

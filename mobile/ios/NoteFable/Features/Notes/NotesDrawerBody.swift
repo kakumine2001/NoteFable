@@ -318,14 +318,6 @@ private struct NotesDrawerList: View {
             NFMascotMenuLabel(title: L("slides_generate_with_ai"), icon: app.appIcon.icon)
         }
         .disabled(busy)
-        if kinds.contains(.slides) {
-            Button {
-                router.openPptxImport(PptxImportTarget(groupId: project.id))
-            } label: {
-                NFMenuLabel(title: L("slides_import_pptx"), icon: Lucide.upload)
-            }
-            .disabled(busy)
-        }
         Divider()
         Button {
             router.openProjectHub(project.id)
@@ -600,14 +592,6 @@ private struct NoteRowMenuItems: View {
                 NFMascotMenuLabel(title: L("slides_generate_with_ai"), icon: app.appIcon.icon)
             }
             .disabled(busy)
-            if kinds.contains(.slides) {
-                Button {
-                    router.openPptxImport(PptxImportTarget(parentId: page.id))
-                } label: {
-                    NFMenuLabel(title: L("slides_import_pptx"), icon: Lucide.upload)
-                }
-                .disabled(busy)
-            }
         } label: {
             NFMenuLabel(title: L("pg_add_page_inside"), icon: Lucide.plus)
         }
