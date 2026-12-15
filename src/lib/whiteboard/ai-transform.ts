@@ -324,14 +324,15 @@ export function redrawPath(
   if ((from || to) && op.points) throw new WhiteboardEditError("For a bound arrow use fromId, toId, fromPoint or toPoint. Supply both free endpoints to detach it.");
   const start = op.fromPoint ?? world[0];
   const end = op.toPoint ?? world.at(-1);
-  const reroute = op.fromPoint != null || op.toPoint != null || op.arrowType === "elbowed" || target.elbowed && op.arrowType != null;
+  const keepWaypoints = op.arrowType === "elbowed" && !editsEnds && !from && !to;
+  const reroute = keepWaypoints || op.fromPoint != null || op.toPoint != null || target.elbowed && op.arrowType != null;
   const original = op.closed === false && target.polygon ? previous.slice(0, -1) : previous;
   if (op.pressures != null && (!Array.isArray(op.pressures) || op.pressures.length !== (op.points ?? previous).length ||
     op.pressures.some((v) => typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 1))) {
     throw new WhiteboardEditError("Provide one pressure from 0 to 1 per point.");
   }
   const input = {
-    type: target.type, points: op.points ?? (reroute ? [start, end] : original),
+    type: target.type, points: op.points ?? (keepWaypoints ? world : reroute ? [start, end] : original),
     x: op.points ? op.x : reroute ? null : target.x, y: op.points ? op.y : reroute ? null : target.y,
     closed: op.closed ?? target.polygon, pressures: op.pressures ?? (op.points ? null : target.pressures),
     fromRef: from ? "start" : null, toRef: to ? "end" : null, fromPoint: start, toPoint: end,

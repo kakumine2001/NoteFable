@@ -64,6 +64,15 @@ describe("selection transforms", () => {
     expect(get(data, "r")).toMatchObject({ angle: 0, x: 70, y: -30, elbowed: true, points: [[0, 0], [0, 100]] });
   });
 
+  it.each([false, true])("keeps all orthogonal waypoints when switching to elbows (loop: %s)", loop => {
+    const points = [[0, 0], [0, 100], [130, 100], [130, 0]];
+    if (loop) points.push([0, 0]);
+    const arrow = { id: "r", type: "arrow", width: 130, height: 100, points, x: 20, y: 20, angle: Math.PI / 2 };
+    const { data } = edit({ elements: [arrow] }, [{ op: "update_element", elementId: "r", arrowType: "elbowed" }]);
+    expect(worldArrowPoints(get(data, "r"))).toEqual(worldArrowPoints(arrow));
+    expect(get(data, "r")).toMatchObject({ elbowed: true, width: 100, height: 130 });
+  });
+
   it("switches stroke variability and smoothing in place while keeping the pressure samples", () => {
     const original = edit({}, [{ op: "draw", elementType: "freedraw", points: [[5, 4], [100, 80]], pressures: [0.3, 0.9], ref: "p" }]);
     const { data } = edit(original.data, [{ op: "update_element", elementId: original.created.p, variability: "constant", streamline: 0.75 }]);
