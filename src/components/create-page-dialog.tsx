@@ -3,6 +3,7 @@
 import { ArrowUpRight, FilePlus, LoaderCircle } from "lucide-react";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useT } from "@/components/i18n-provider";
+import { displayPageTitle } from "@/lib/page-title";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { useDialogFocusReturn } from "@/lib/use-dialog-focus-return";
@@ -105,7 +106,7 @@ export function CreatePageDialog({ sessionId, model, busy, onClose }: { sessionI
       </p>
     ) : job?.status === "done" ? (
       <p role="status" className="mt-3 text-sm text-[var(--notion-muted)]">
-        {t("Created “{title}” in Workspace.", { title: job.page.title })}
+        {t("Created “{title}” in Workspace.", { title: displayPageTitle(job.page.title, t) })}
         {job.partial && <> {t("This chat is long, so some of it was left out.")}</>}
       </p>
     ) : (

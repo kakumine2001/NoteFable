@@ -3,6 +3,7 @@
 import { Loader2, MessageSquareText, Paperclip, Search, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { findTermRanges } from "@/lib/search-fold";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { runProgressiveSearch } from "@/lib/progressive-search";
@@ -77,6 +78,7 @@ function ResultRow({ id, index, result, terms, projectName, active, onHover, onS
 }) {
   const { t, tag } = useI18n();
   const icon = result.kind === "note" ? <NoteIcon icon={result.icon} fallback={<PageKindIcon kind={result.pageKind} size={16} />} /> : result.icon ?? <MessageSquareText size={16} />;
+  const page = result.kind === "note" ? result : null;
   const fileName = result.kind === "chat" ? result.attachmentName : null;
   // 添付ファイルの本文に当たったときは、話し手ではなくファイル名を示す。
   const speaker = result.kind === "chat" && !fileName && result.snippet && result.role ? (result.role === "USER" ? t("You: ") : t("NoteFable: ")) : "";
@@ -87,7 +89,7 @@ function ResultRow({ id, index, result, terms, projectName, active, onHover, onS
       <span className="search-row-icon" aria-hidden="true">{icon}</span>
       <span className="search-row-text">
         <span className="search-row-head">
-          <span className="search-row-title"><Highlight text={result.title} terms={terms} /></span>
+          <span className={page ? pageTitleClassName("search-row-title", page.title) : "search-row-title"}><Highlight text={page ? displayPageTitle(page.title, t, page.pageKind) : result.title} terms={terms} /></span>
           {projectName && <span className="search-row-project" title={projectName}>{projectName}</span>}
           {/* ホワイトボード・スライドは、開くと何が出るか分かるよう種類の名前を添える（ノートは既定なので付けない）。 */}
           {result.kind === "note" && isCanvasKind(result.pageKind) && <span className="search-row-project">{t(PAGE_KIND_LABELS[result.pageKind])}</span>}

@@ -112,7 +112,7 @@
   resize: none; overflow: hidden; background: transparent;
   font-size: 40px; font-weight: 750; letter-spacing: -0.03em; line-height: 1.2; color: var(--nf-ink);
 }
-.notes-title::placeholder { color: rgba(var(--notion-ink-rgb), 0.2); }
+.notes-title::placeholder { color: var(--notion-faint); }
 
 /* アイコン・カバー選択ポップオーバー */
 .notes-popover {
@@ -7774,4 +7774,12 @@ dialog.notes-dialog.ai-gen-dialog[open] {
 @media (prefers-reduced-motion: reduce) {
   /* 動かさず、時間が来るまで一定の強調だけを出す。 */
   .search-reveal-flash, .bn-block-content.search-reveal-flash { animation: none; background-color: rgba(255, 207, 0, 0.42); outline: 2px solid rgba(255, 207, 0, 0.9); }
+}
+
+/* Keep placeholder titles subdued without dimming adjacent icons or actions. */
+:root .is-untitled,
+.sidebar-inline-rename-input::placeholder,
+.slides-title::placeholder,
+.whiteboard-title-input::placeholder {
+  color: var(--notion-faint);
 }

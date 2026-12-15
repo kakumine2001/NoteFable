@@ -139,6 +139,17 @@ beforeEach(() => {
 });
 
 describe("NotesHome page-type order and exclusive filters", () => {
+  it("uses muted, type-specific names in recents, favorites, projects and sections", () => {
+    const tree = renderHome(null, PAGES.map((page) => ({ ...page, title: "Untitled" })));
+    expect(textOf(tree)).not.toContain("Untitled");
+    for (const name of ["notes-recent-name", "notes-home-name"]) {
+      const titles = byClass(tree, name);
+      expect(titles.map(textOf)).toEqual(expect.arrayContaining(["New page", "New whiteboard", "New slide deck"]));
+      expect(titles.every((el) => String(el.props.className).includes("is-untitled"))).toBe(true);
+    }
+    expect(elements(tree).map((el) => el.props["aria-label"])).toContain("Move New slide deck to a project");
+  });
+
   it("lists filter tabs, composer kind chip, create cards, mobile actions, and sections in Notes → Whiteboards → Slides order under All", () => {
     const tree = renderHome(null);
     expect(byClass(tree, "ws-filter-pill").map((el) => textOf(el).trim())).toEqual(["All", "Notes", "Whiteboards", "Slides"]);

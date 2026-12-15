@@ -6,6 +6,7 @@ import { createPortal, flushSync } from "react-dom";
 import { VoiceComposerActions } from "@/components/voice-input-bar";
 import { AppIcon } from "@/components/app-icon";
 import { ANSWER_RESIZED_EVENT } from "@/components/assistant-markdown";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { useAssistantMarkdownStatus } from "@/lib/assistant-markdown-loader";
 import { AttachMenu } from "@/components/attach-sheet";
 import { ChatMessage } from "@/components/chat-message";
@@ -1331,7 +1332,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       {phone && <div className="sheet-grip" {...bind}><div className="model-sheet-grab" aria-hidden="true" /></div>}
       <header className="note-ai-header">
         <AppIcon size={24} state={replyCharacterState} animated={replyCharacterState !== "idle" && replyCharacterState !== "hidden"} />
-        <span className="note-ai-title" title={noteTitle}>{chatTitle || t(panelTitle)}</span>
+        <span className="note-ai-title" title={displayPageTitle(noteTitle, t, pageKind)}>{chatTitle || t(panelTitle)}</span>
         <button type="button" className={`notion-icon-button grid ${historyOpen ? "is-active" : ""}`} aria-label={t(kindText.history)} title={t(kindText.history)} aria-pressed={historyOpen}
           onClick={() => { if (!historyOpen) { setHistoryOpenedAt(Date.now()); void loadChats(); } setHistoryOpen(!historyOpen); }}><History size={16} /></button>
         <button type="button" className="notion-icon-button grid" disabled={busy || (!chatId && messages.length === 0 && !historyOpen && !loadingChat)} aria-label={t("New chat")} title={t("New chat")} onClick={newChat}><SquarePen size={16} /></button>
@@ -1435,10 +1436,10 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
           <ul className="note-ai-attachments" aria-label={t("Attached pages")}>
             {attachedPages.map((page) => (
               <li key={page.id}>
-                <button type="button" className="note-ai-attachment" disabled={busy} aria-label={t("Remove {title}", { title: page.title || t("Untitled") })}
+                <button type="button" className="note-ai-attachment" disabled={busy} aria-label={t("Remove {title}", { title: displayPageTitle(page.title, t, page.kind) })}
                   onClick={() => { setError(""); setAttachedPages((list) => list.filter((item) => item.id !== page.id)); }}>
                   {page.icon ? <span aria-hidden="true"><NoteIcon icon={page.icon} /></span> : <PageKindIcon kind={page.kind} size={13} aria-hidden="true" />}
-                  <span className="truncate">{page.title || t("Untitled")}</span>
+                  <span className={pageTitleClassName("truncate", page.title)}>{displayPageTitle(page.title, t, page.kind)}</span>
                   <X size={13} aria-hidden="true" />
                 </button>
               </li>

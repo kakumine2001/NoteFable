@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, Clock3, Ellipsis, FolderInput, FolderPlus, L
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AnswerMenu } from "@/components/answer-actions";
 import { ReorderRowButton } from "@/components/reorder-row-button";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { pageProjectId, type ReorderRequest } from "@/lib/list-order";
 import { ProjectBadge } from "@/components/project-badge";
 import type { ProjectEditorPayload } from "@/components/project-editor-dialog";
@@ -157,13 +158,14 @@ export function NotesHome({ pages, projects, groupError, busy, onOpen, onPrefetc
     .filter((item) => pageProjectId(item) === pageProjectId(page)).map((item) => item.id);
 
   const item = (page: NotePageSummary, { showKindTag = false, flat = false }: { showKindTag?: boolean; flat?: boolean } = {}) => {
+    const title = displayPageTitle(page.title, t, page.kind);
     const kids = children.get(page.id) ?? [];
     const kind = pageKindOf(page);
     // サイドバーと同じく、どのページにも開閉の矢印を出す（サブページがなければ「No pages inside」）。絞り込み中はフラットに表示する。
     const open = !flat && !!expanded[page.id];
     const rowInner = <>
       <span className={`notes-home-icon${page.icon ? " has-custom" : ` is-${kind}`}`} aria-hidden="true"><NoteIcon icon={page.icon} fallback={<PageKindIcon kind={kind} size={16} />} /></span>
-      <span className="notes-home-name">{page.title}</span>
+      <span className={pageTitleClassName("notes-home-name", page.title)}>{title}</span>
       {showKindTag && multiKind && <span className={`ws-kind-badge is-${kind}`}>{t(PAGE_KIND_LABELS[kind])}</span>}
       <time className="notes-home-date" dateTime={page.updatedAt}>
         {new Date(page.updatedAt).toLocaleDateString(tag, { month: "short", day: "numeric" })}
@@ -174,7 +176,7 @@ export function NotesHome({ pages, projects, groupError, busy, onOpen, onPrefetc
         data-order-id={flat ? undefined : page.id} data-order-scope={flat ? undefined : "note"}
         data-page-kind={flat ? undefined : sectionKindOf(page, kinds)} data-drop-kind={flat ? undefined : sectionOf.get(page.id)?.kind}>
         {!flat && <button type="button" className="notes-home-toggle" aria-expanded={open} onClick={() => toggleExpanded(page.id, !open)}
-          aria-label={open ? t("Collapse {title}", { title: page.title }) : t("Expand {title}", { title: page.title })}>
+          aria-label={open ? t("Collapse {title}", { title }) : t("Expand {title}", { title })}>
           <ChevronRight size={15} className={`sidebar-chevron rtl-mirror${open ? " is-open" : ""}`} />
         </button>}
         {flat ? (
@@ -186,14 +188,14 @@ export function NotesHome({ pages, projects, groupError, busy, onOpen, onPrefetc
             {rowInner}
           </button>
         ) : (
-          <ReorderRowButton id={page.id} title={page.title} scope="note" ids={siblingIds(page)} disabled={busy} onMove={onReorder} onMoveGroup={groupId=>onMoveNote(page.id,groupId)} onOpen={() => onOpen(page.id)}
+          <ReorderRowButton id={page.id} title={title} scope="note" ids={siblingIds(page)} disabled={busy} onMove={onReorder} onMoveGroup={groupId=>onMoveNote(page.id,groupId)} onOpen={() => onOpen(page.id)}
             onPrefetch={onPrefetch ? (immediate) => onPrefetch(page.id, immediate) : undefined}
             onCancelPrefetch={onCancelPrefetch ? () => onCancelPrefetch(page.id) : undefined}
             className="notes-home-row">
             {rowInner}
           </ReorderRowButton>
         )}
-        <button type="button" className="notes-home-move" disabled={busy} {...PAGE_DIALOGS_INTENT_HANDLERS} onClick={() => setMoving(page)} aria-label={t("Move {title} to a project", { title: page.title })} title={t("Move to project")}><FolderInput size={16} /></button>
+        <button type="button" className="notes-home-move" disabled={busy} {...PAGE_DIALOGS_INTENT_HANDLERS} onClick={() => setMoving(page)} aria-label={t("Move {title} to a project", { title })} title={t("Move to project")}><FolderInput size={16} /></button>
       </div>
       {open && (kids.length ? <ul className="notes-home-sub">{kids.map((child) => item(child, { showKindTag }))}</ul> : <p className="notes-home-empty notes-home-sub">{t("No pages inside")}</p>)}
     </li>;
@@ -465,7 +467,7 @@ export function NotesHome({ pages, projects, groupError, busy, onOpen, onPrefetc
                     <span className={`notes-recent-icon${page.icon ? " has-custom" : ` is-${kind}`}`} aria-hidden="true">
                       <NoteIcon icon={page.icon} fallback={<PageKindIcon kind={kind} size={17} strokeWidth={1.85} />} />
                     </span>
-                    <span className="notes-recent-name">{page.title}</span>
+                    <span className={pageTitleClassName("notes-recent-name", page.title)}>{displayPageTitle(page.title, t, page.kind)}</span>
                     <time className="notes-recent-date" dateTime={page.updatedAt}>{relativeTime(page.updatedAt, openedAt, relative)}</time>
                   </button>
                 </li>;
@@ -496,7 +498,7 @@ export function NotesHome({ pages, projects, groupError, busy, onOpen, onPrefetc
               onPointerDown={(event) => { if (event.pointerType !== "touch" && event.button === 0) onPrefetch?.(page.id, true); }}
               onFocus={() => onPrefetch?.(page.id, true)}>
               <span className={`notes-home-icon${page.icon ? " has-custom" : ` is-${kind}`}`} aria-hidden="true"><NoteIcon icon={page.icon} fallback={<PageKindIcon kind={kind} size={16} />} /></span>
-              <span className="notes-home-name">{page.title}</span>
+              <span className={pageTitleClassName("notes-home-name", page.title)}>{displayPageTitle(page.title, t, page.kind)}</span>
               {multiKind && <span className={`ws-kind-badge is-${kind}`}>{t(PAGE_KIND_LABELS[kind])}</span>}
             </button>
           </div></li>;

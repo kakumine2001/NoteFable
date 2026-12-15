@@ -6,6 +6,7 @@ import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, use
 import { ImageGenerationStage } from "@/components/paper-artist";
 import { SentFileCard } from "@/components/file-attachment";
 import type { ViewerImage } from "@/components/image-viewer";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { IMAGE_VIEWER_INTENT_HANDLERS, LazyImageViewer, preloadImageViewerWhenIdle } from "@/lib/lazy-dialogs";
 import { AnswerActions, ReportAnswerButton, isSavedMessageId } from "@/components/answer-actions";
 import { AnswerSources } from "@/components/answer-sources";
@@ -417,7 +418,7 @@ export const ChatMessage = memo(function ChatMessage({
                       className="inline-flex max-w-full items-center gap-1 rounded-lg border border-[var(--notion-border)] bg-[var(--notion-sidebar)] px-2.5 py-1 text-[var(--notion-muted)] hover:bg-[var(--notion-hover)]"
                     >
                       {page.icon ? <span aria-hidden="true"><NoteIcon icon={page.icon} /></span> : <PageKindIcon kind={page.kind} size={12} aria-hidden="true" />}
-                      <span className="truncate">{page.title || t("Untitled")}</span>
+                      <span className={pageTitleClassName("truncate", page.title)}>{displayPageTitle(page.title, t, page.kind)}</span>
                     </button>
                   </li>
                 ))}

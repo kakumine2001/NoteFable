@@ -4,6 +4,7 @@ import { useCallback, useState } from "react";
 import { CanvasProposalPreview } from "@/components/canvas-proposal-preview";
 import { useT } from "@/components/i18n-provider";
 import { PageKindIcon } from "@/components/page-kind-icon";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { changeLabel } from "@/lib/page-ai/change-label";
 import type { ProposalContentPayload } from "@/lib/page-ai/proposals";
 import { localizeWhiteboardChange, localizeWhiteboardSummary } from "@/lib/whiteboard/proposal-text";
@@ -37,9 +38,9 @@ export function ProposalEmbedPreview({ proposalId }: { proposalId: string }) {
   const heading = meta
     ? meta.kind === "create"
       ? (meta.pageKind === "whiteboard"
-        ? t("New whiteboard “{title}”", { title: meta.title })
-        : t("New slide deck “{title}”", { title: meta.title }))
-      : t("Proposed edit to “{title}”", { title: meta.pageTitle || meta.title })
+        ? t("New whiteboard “{title}”", { title: displayPageTitle(meta.title, t, meta.pageKind) })
+        : t("New slide deck “{title}”", { title: displayPageTitle(meta.title, t, meta.pageKind) }))
+      : t("Proposed edit to “{title}”", { title: displayPageTitle(meta.pageTitle ?? meta.title, t, meta.pageKind) })
     : t("Visual preview");
   // 白板の説明の英語は表示のときに訳す（提案カードと同じ）。
   const whiteboard = meta?.pageKind === "whiteboard";
@@ -69,13 +70,13 @@ export function ProposalEmbedPreview({ proposalId }: { proposalId: string }) {
           {meta && (meta.titleDiff || meta.parentTitle !== undefined || meta.content || meta.changes.length > 0) && (
             <section className="proposal-embed-summary" aria-label={t("Proposed page edit")}>
               {meta.parentTitle !== undefined && (
-                <div className="page-edit-op">{t("Inside “{title}”", { title: meta.parentTitle || t("Untitled") })}</div>
+                <div className="page-edit-op">{t("Inside “{title}”", { title: displayPageTitle(meta.parentTitle, t) })}</div>
               )}
               {meta.titleDiff && (
                 <div className="page-edit-change">
                   <div className="page-edit-op">{t("Rename")}</div>
-                  <div className="page-edit-before">{meta.titleDiff.before}</div>
-                  <div className="page-edit-after">{meta.titleDiff.after}</div>
+                  <div className={pageTitleClassName("page-edit-before", meta.titleDiff.before)}>{displayPageTitle(meta.titleDiff.before, t, meta.pageKind)}</div>
+                  <div className={pageTitleClassName("page-edit-after", meta.titleDiff.after)}>{displayPageTitle(meta.titleDiff.after, t, meta.pageKind)}</div>
                 </div>
               )}
               {content && (

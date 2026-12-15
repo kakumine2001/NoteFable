@@ -5,6 +5,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/components/i18n-provider";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { getFileBadgeInfo } from "@/lib/file-badge";
 import { getCachedWorkspacePages, getDialogCacheEpoch, setCachedWorkspacePages } from "@/lib/dialog-cache";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
@@ -135,7 +136,7 @@ export function ProjectKnowledgeDialog({
   const listedPages = useMemo(() => {
     const query = filter.trim().toLowerCase();
     const list = allPages ?? [];
-    return query ? list.filter((page) => (page.title || t("Untitled")).toLowerCase().includes(query)) : list;
+    return query ? list.filter((page) => displayPageTitle(page.title, t, page.kind).toLowerCase().includes(query)) : list;
   }, [allPages, filter, t]);
 
   async function persistNotes(nextNotes: NoteRef[]) {
@@ -241,7 +242,7 @@ export function ProjectKnowledgeDialog({
                         <NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={14} />} />
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13.5px] font-medium text-[var(--nf-ink)]">{page.title || t("Untitled")}</span>
+                        <span className={pageTitleClassName("block truncate text-[13.5px] font-medium text-[var(--nf-ink)]", page.title)}>{displayPageTitle(page.title, t, page.kind)}</span>
                         <span className="block truncate text-[11px] text-[var(--notion-muted)]">
                           {ago ? `${kindLabel} · ${ago}` : kindLabel}
                         </span>

@@ -18,7 +18,7 @@ export type PublicWhiteboardSceneOptions = {
   // 同じ公開ツリー内のページカードだけを入れた辞書。渡されたとき、ツリー内のカードは最新の題名とアイコンに差し替え、
   // ツリー外（非公開・除外・削除済み）のカードは題名・リンク・参照 ID を落として漏らさない。
   cards?: Readonly<Record<string, PageCardPreview>>;
-  untitled?: string;
+  t?: (key: string) => string;
   unavailableLabel?: string;
 };
 
@@ -89,7 +89,7 @@ export function publicWhiteboardScene(
     return { elements: scene.elements.map(publicElement), files, appState: scene.appState };
   }
 
-  const untitled = options.untitled ?? "Untitled";
+  const t = options.t ?? ((key: string) => key);
   const unavailableLabel = options.unavailableLabel ?? "This page is not available";
 
   // ページカード本体（notefablePage を持つ要素）と、そこに結び付く文字要素を把握する。
@@ -119,7 +119,7 @@ export function publicWhiteboardScene(
       cardStateByElementId.set(element.id, { label, inTree: null, preserveLink: true, width, height, y });
     } else {
       const inTree = Object.hasOwn(cardMap, effective.id) ? cardMap[effective.id] : null;
-      const label = inTree ? pageCardLabel(inTree, untitled) : unavailableLabel;
+      const label = inTree ? pageCardLabel(inTree, t) : unavailableLabel;
       cardStateByElementId.set(element.id, { label, inTree, preserveLink: false, width, height, y });
     }
     if (Array.isArray(element.boundElements)) {

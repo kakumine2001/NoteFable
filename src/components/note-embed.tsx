@@ -558,7 +558,7 @@ export function NoteEmbed() {
         </div>
       </section>
       {historyOpen && active && activeId && (
-        <LazyNoteHistoryDialog key={activeId} noteId={activeId} getVersion={() => active.readCurrent().version} flush={async () => { if (!(await flushCanvasEditors(activeId))) return false; return active.flush(); }}
+        <LazyNoteHistoryDialog key={activeId} noteId={activeId} kind={active.kind} getVersion={() => active.readCurrent().version} flush={async () => { if (!(await flushCanvasEditors(activeId))) return false; return active.flush(); }}
           onRestored={() => setHistoryOpen(false)} onClose={() => setHistoryOpen(false)} onLazyDismiss={() => setHistoryOpen(false)} />
       )}
       {/* AI パネルの「画成図」の窓。「Open whiteboard」はアプリにページを開いてもらう（WebView の中では移動しない）。 */}

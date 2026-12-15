@@ -10,6 +10,7 @@ import {
   LazyConfirmDialog, LazyCreatePageDialog, LazyImportTargetDialog, LazyMoveNoteDialog, LazyNoteHistoryDialog, LazyNoteShareDialog,
   useIdlePreloadLazyDialogs,
 } from "@/lib/lazy-dialogs";
+import { displayPageTitle } from "@/lib/page-title";
 import { descendantIdsOf } from "@/lib/note-tree";
 import { TRASH_RETENTION_DAYS, type NotePageSummary } from "@/types/notes";
 import { SearchDialog } from "@/components/search-launcher";
@@ -116,10 +117,10 @@ export function WorkspaceDialogs({
         onCreateProject={(name) => createChatProjectFromEditor({ name, description: null, icon: "folder", color: "blue" })}
         onClose={() => setMovingNoteId(null)} onLazyDismiss={() => setMovingNoteId(null)} />}
       {trashingNote && <LazyConfirmDialog title={t("Move page to Trash?")} confirmLabel={t("Move to Trash")} error={notes.trashError} onClose={() => setTrashingNoteId(null)} onLazyDismiss={() => setTrashingNoteId(null)}
-        body={`${t("“{title}” will be moved to Trash. You can restore it for {count} days.", { title: trashingNote.title, count: TRASH_RETENTION_DAYS })}${descendantIdsOf(notes.pages, trashingNote.id).size ? ` ${t("Its sub-pages move to Trash with it.")}` : ""}`}
+        body={`${t("“{title}” will be moved to Trash. You can restore it for {count} days.", { title: displayPageTitle(trashingNote.title, t, trashingNote.kind), count: TRASH_RETENTION_DAYS })}${descendantIdsOf(notes.pages, trashingNote.id).size ? ` ${t("Its sub-pages move to Trash with it.")}` : ""}`}
         onConfirm={() => deleteNote(trashingNote.id)} />}
       {historyQueue && historyNoteId && (
-        <LazyNoteHistoryDialog key={historyNoteId} noteId={historyNoteId} getVersion={() => historyQueue.readCurrent().version} flush={async () => { if (!(await flushCanvasEditors(historyNoteId))) return false; return historyQueue.flush(); }}
+        <LazyNoteHistoryDialog key={historyNoteId} noteId={historyNoteId} kind={historyQueue.kind} getVersion={() => historyQueue.readCurrent().version} flush={async () => { if (!(await flushCanvasEditors(historyNoteId))) return false; return historyQueue.flush(); }}
           onRestored={() => setHistoryNoteId(null)} onClose={() => setHistoryNoteId(null)} onLazyDismiss={() => setHistoryNoteId(null)} />
       )}
       {shareNoteId && (

@@ -19,6 +19,7 @@ import "@/components/chat-project-settings.css";
 import { AppIcon } from "@/components/app-icon";
 import { GuestLimitPrompt, StorageLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
 import { useT } from "@/components/i18n-provider";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { isChunkLoadFailedMessage, reloadPage } from "@/lib/chunk-load-error";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
@@ -359,7 +360,7 @@ export function AiGenerateDialog({
             <AppIcon size={48} animated state="completed" />
           </div>
           <p role="status" className="ai-gen-stage-title">
-            {t("Created “{title}” in Workspace.", { title: ready.job.page.title })}
+            {t("Created “{title}” in Workspace.", { title: displayPageTitle(ready.job.page.title, t, ready.job.kind) })}
           </p>
           {ready.job.partial && (
             <p className="ai-gen-stage-sub">{t("Part of the content was too long and was left out.")}</p>
@@ -651,10 +652,10 @@ function ComposeView({
                 {draft.notes.map((note) => (
                   <span key={note.id} className="project-settings-chip">
                     <NoteIcon icon={note.icon} fallback={<FileText size={12.5} aria-hidden="true" />} />
-                    <span className="project-settings-chip-title">{note.title || t("Untitled")}</span>
+                    <span className={pageTitleClassName("project-settings-chip-title", note.title)}>{displayPageTitle(note.title, t, "note")}</span>
                     <button
                       type="button"
-                      aria-label={t("Remove {title}", { title: note.title || t("Untitled") })}
+                      aria-label={t("Remove {title}", { title: displayPageTitle(note.title, t, "note") })}
                       onClick={() => updateAiGenerateDraft((current) => ({
                         ...current,
                         notes: current.notes.filter((item) => item.id !== note.id),
@@ -1217,7 +1218,7 @@ function NotePickerView({
   const selectedIds = new Set(selected.map((note) => note.id));
   const full = selected.length >= MAX_AI_SOURCE_NOTES;
   const query = filter.trim().toLowerCase();
-  const listed = (notes ?? []).filter((note) => !query || (note.title || t("Untitled")).toLowerCase().includes(query));
+  const listed = (notes ?? []).filter((note) => !query || displayPageTitle(note.title, t, "note").toLowerCase().includes(query));
 
   function toggle(note: WizardNote) {
     updateAiGenerateDraft((current) => {
@@ -1276,7 +1277,7 @@ function NotePickerView({
                         <span className="project-settings-note-icon" aria-hidden="true">
                           <NoteIcon icon={note.icon} fallback={<PageKindIcon kind="note" size={14} />} />
                         </span>
-                        <span className="project-settings-note-title">{note.title || t("Untitled")}</span>
+                        <span className={pageTitleClassName("project-settings-note-title", note.title)}>{displayPageTitle(note.title, t, "note")}</span>
                       </label>
                     </li>
                   );

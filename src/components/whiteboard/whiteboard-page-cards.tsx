@@ -12,7 +12,7 @@ import { effectivePageCardOf, pageCardLabel, pageCardMissingLabel, type PageCard
 // 2. 要約（summary）は表示専用のオーバーレイ（PageCardOverlay）でカードの直下に重ねて見せる。
 
 export type CardSyncLabels = {
-  untitled: string;
+  t: (key: string) => string;
   missing: string;
 };
 
@@ -41,7 +41,7 @@ export function syncPageCardElements(
     const preview = previews[card.id];
     if (preview === undefined) continue;
 
-    const nextLabel = preview ? pageCardLabel(preview, labels.untitled) : pageCardMissingLabel(labels.missing);
+    const nextLabel = preview ? pageCardLabel(preview, labels.t) : pageCardMissingLabel(labels.missing);
 
     if (preview && preview.kind !== card.kind) {
       patches.set(element.id, {

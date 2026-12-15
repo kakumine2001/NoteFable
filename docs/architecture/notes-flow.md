@@ -4,6 +4,8 @@
 
 ## 页面类型（笔记 / 白板 / 幻灯片）
 
+网页端把空标题、纯空白和去掉首尾空白后等于 `Untitled` 的标题视为未命名。按页面类型用浅色显示当前语言的 `New page`、`New whiteboard` 或 `New slide deck`，重命名时输入框留空。占位文案只用于显示，保存、同步和原生桥接仍用 `Untitled`（见 `src/lib/page-title.ts`）。
+
 工作区的页面有三种类型（`NotePage.kind`，枚举 `PageKind`：`note` / `whiteboard` / `slides`，API 的 JSON 用同样的小写值；旧数据和不带 `kind` 的旧响应一律当作 `note`，见 `pageKindOf`，`src/lib/page-kinds.ts`）。类型在新建时决定，之后不能改。三种类型可以互相嵌套（笔记下面放白板、白板下面放幻灯片……），项目、子页面、收藏、排序、30 天回收站、复制、锁定、编辑历史对三种类型都一样。幻灯片的编辑器、放映、导出和公开放映见 [slides.md](slides.md)；白板的编辑器、导出和公开的只读视图见 [whiteboard.md](whiteboard.md)。侧栏的分区和各处的新建入口按类型做好（见下文“分区与新建”），由下面这张表的 `editor` 开关控制：白板和幻灯片都已打开；开关关着的类型只能通过接口（`POST /api/pages` 带 `kind`）和复制得到。
 
 **各类型能用的功能**只在一张表里定义（`PAGE_KIND_FEATURES`：`editor`、`markdownExport`、`typography`、`publicShare`、`aiEdit`），服务端的拒绝、网页和两个原生应用的菜单都看它。网页直接读这张表；Android / iOS 读 `GET /api/pages` 返回的 `kinds`（同一张表），读到之前用安装包里的 `assets/page-kinds.json`（`scripts/gen-native-page-kinds.ts` 从表生成，iOS 经 `project.yml` 共用同一份；`src/lib/native-page-kinds-asset.test.ts` 在过期时失败），所以开关随网页部署三端一起切换，不用重新发版。`editor` 同时是“能不能新建”的开关（`creatablePageKinds`）。目前笔记、白板与幻灯片三种类型均已打开 `editor`、`publicShare` 与 `aiEdit`；Markdown 导出、字体 / 小字号 / 全宽只对笔记，锁定、收藏、复制、移动、回收站、历史对所有类型。编辑器、公开视图和 AI 操作做好后在这张表里打开。

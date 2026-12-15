@@ -991,7 +991,7 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
     const synced = syncPageCardElements(
       target.getSceneElementsIncludingDeleted(),
       previews,
-      { untitled: t("Untitled"), missing: t("Page does not exist") },
+      { t, missing: t("Page does not exist") },
     );
     if (!synced.changed) return;
     // ロック・閲覧専用のときは表示だけ最新化し、保存（423 競合）を起こさない。
@@ -1286,7 +1286,7 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
       type: "rectangle", x: center.x - 140, y: center.y - 36, width: 280, height: 72,
       strokeColor: "#1971c2", backgroundColor: "#e7f5ff", fillStyle: "solid", roughness: 0, strokeWidth: 1, roundness: { type: 3 },
       link: pageLinkUrl(page.id), customData: { notefablePage: { id: page.id, kind: page.kind ?? "note" } },
-      label: { text: pageCardLabel(page, t("Untitled")), fontSize: 18, fontFamily: FONT_FAMILY.Nunito, textAlign: "left", verticalAlign: "middle" },
+      label: { text: pageCardLabel(page, t), fontSize: 18, fontFamily: FONT_FAMILY.Nunito, textAlign: "left", verticalAlign: "middle" },
     }]);
     api.updateScene({ elements: [...api.getSceneElementsIncludingDeleted(), ...created], captureUpdate: CaptureUpdateAction.IMMEDIATELY });
     api.setActiveTool({ type: "selection" });

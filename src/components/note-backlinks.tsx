@@ -5,6 +5,7 @@ import { useEffect, useId, useState, type MouseEvent } from "react";
 import { useT } from "@/components/i18n-provider";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { NOTE_CHAT_SAVED_EVENT } from "@/lib/page-assistant-events";
 import { BACKLINKS_STALE_EVENT, parseNoteBacklinks, type NoteBacklinks } from "@/lib/note-backlinks";
 import { PAGES_TRASHED_EVENT } from "@/lib/proposal-sync";
@@ -88,12 +89,12 @@ export function NoteBacklinksSection({ pageId, embedded = false, onOpenPage, onO
       <h3 className="notes-backlinks-label">{t("Pages")}</h3>
       <ul className="notes-backlinks-list">
         {shownPages.map((page) => {
-          const title = page.title.trim() && page.title !== "Untitled" ? page.title : t("Untitled");
+          const title = displayPageTitle(page.title, t, page.kind);
           return <li key={page.id}>
             <a className="notes-backlinks-item" href={`/app?view=pages&page=${encodeURIComponent(page.id)}`}
               onClick={(event) => handle(event, () => onOpenPage?.(page.id))}>
               <span className="notes-backlinks-icon" aria-hidden="true"><NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={16} strokeWidth={1.8} />} /></span>
-              <span className="notes-backlinks-name">{title}</span>
+              <span className={pageTitleClassName("notes-backlinks-name", page.title)}>{title}</span>
             </a>
           </li>;
         })}

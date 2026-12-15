@@ -3,6 +3,7 @@
 import { ChevronRight, FilePenLine, FilePlus2 } from "lucide-react";
 import { createContext, type ReactNode } from "react";
 import { PageKindIcon } from "@/components/page-kind-icon";
+import { displayPageTitle } from "@/lib/page-title";
 import type { Translate } from "@/lib/i18n/translate";
 import { noteIconText } from "@/lib/note-icon";
 import { pageKindOf } from "@/lib/page-kinds";
@@ -36,18 +37,19 @@ export function proposalHeading(proposal: StoredProposal, t: Translate): Proposa
   const kind = pageKindOf({ kind: proposal.pageKind });
   if (proposal.kind === "create_proposal") {
     const icon = noteIconText(proposal.icon);
+    const title = displayPageTitle(proposal.title, t, kind);
     return {
       icon: kind === "note" ? <FilePlus2 size={14} strokeWidth={1.9} aria-hidden="true" /> : <PageKindIcon kind={kind} size={14} aria-hidden="true" />,
-      title: kind === "whiteboard" ? t("New whiteboard “{title}”", { title: proposal.title })
-        : kind === "slides" ? t("New slide deck “{title}”", { title: proposal.title })
-        : t("New note{icon} “{title}”", { icon: icon ? ` ${icon}` : "", title: proposal.title }),
+      title: kind === "whiteboard" ? t("New whiteboard “{title}”", { title })
+        : kind === "slides" ? t("New slide deck “{title}”", { title })
+        : t("New note{icon} “{title}”", { icon: icon ? ` ${icon}` : "", title }),
       label: kind === "note" ? t("Proposed new note") : t("Proposed new page"),
       doneBadge: proposal.autoApplied ? t("Created automatically") : t("Created"),
     };
   }
   return {
     icon: kind === "note" ? <FilePenLine size={14} strokeWidth={1.9} aria-hidden="true" /> : <PageKindIcon kind={kind} size={14} aria-hidden="true" />,
-    title: t("Proposed edit to “{title}”", { title: proposal.pageTitle }),
+    title: t("Proposed edit to “{title}”", { title: displayPageTitle(proposal.pageTitle, t, kind) }),
     label: kind === "note" ? t("Proposed note edit") : t("Proposed page edit"),
     doneBadge: proposal.autoApplied ? t("Applied automatically") : t("Applied"),
   };

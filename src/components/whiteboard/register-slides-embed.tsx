@@ -7,6 +7,7 @@ import {
   type WhiteboardFramePickerProps,
   type WhiteboardFrameRefreshResult,
 } from "@/lib/slides/whiteboard-embed";
+import { editablePageTitle } from "@/lib/page-title";
 import { chunkLoadErrorMessage } from "@/lib/chunk-load-error";
 import { StorageLimitError } from "@/lib/usage-plans";
 import { listWhiteboardFrames } from "@/lib/whiteboard/frames";
@@ -42,7 +43,7 @@ async function refreshFrame({ pageId, frameId }: { pageId: string; frameId: stri
     const frameInfo = frameId ? listWhiteboardFrames(page.data).find((item) => item.id === frameId) : null;
     const frameName = frameId
       ? (snapshot.frameName || frameInfo?.name || "")
-      : page.title.trim();
+      : editablePageTitle(page.title).trim();
     return {
       ok: true,
       frame: {
