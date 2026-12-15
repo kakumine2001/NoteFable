@@ -4654,6 +4654,10 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 .notes-block-editor [data-note-upload] > .bn-file-block-content-wrapper { display: none; }
 .notes-block-editor [data-note-upload]::before {
   content: attr(data-note-upload);
+  /* BlockNote's empty-line placeholder normally occupies zero height. */
+  height: auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--notion-muted);
 }
 
