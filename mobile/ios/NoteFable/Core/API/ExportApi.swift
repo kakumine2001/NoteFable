@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// 回答的"…"菜单（网页 answer-actions.tsx）：存到笔记、下载整段对话。
+/// 回答操作行（网页 answer-actions.tsx）：存到笔记、下载整段对话。
 /// 网页在浏览器里用 answer-export.ts 生成笔记块和 Markdown；App 没有这套转换，交给服务端用同一组函数生成：
 /// - `POST /api/pages/from-answer` `{ markdown, sessionId, messageId, savedOn }` → 201 `{ page }`
 /// - `GET /api/sessions/:id/export?date=` → `{ fileName, markdown }`
@@ -110,13 +110,27 @@ func answerSaveError(_ error: Error) -> AnswerSaveError {
 }
 
 /// "存到笔记"的状态按 `会话ID\n消息ID` 存在界面外（网页模块级的 saves Map）：回答重新绘制、切换对话再回来，
-/// 都还是"正在保存 / 已保存"，不会重复建笔记。和网页一样只在本次运行内记住（重开 App 就忘了，服务端不去重）。
+/// 都还是"正在保存 / 已保存"，不会重复建笔记。重开后使用聊天历史里的 savedPageId。
 /// 保存在 Store 自己开的任务里跑，离开对话也不会被取消。建好后通过 [created] 发出新笔记的 ID（网页 notefable:page-created），
 /// 根界面据此刷新笔记列表。回答的 ID 由 ChatViewModel 对账时通过 [rename] 换成服务端 ID。
 @MainActor
 @Observable
 final class AnswerExportStore {
     private(set) var saves: [String: AnswerSave] = [:]
+    private var unavailablePages: Set<String> = []
+
+    /// 历史缓存可能还指向刚移到回收站的笔记。只在确认移除或复原时更新。
+    func setPageAvailability(_ ids: Set<String>, available: Bool) {
+        if available { unavailablePages.subtract(ids) } else { unavailablePages.formUnion(ids) }
+    }
+
+    func answerSave(_ key: String, savedPageId: String? = nil) -> AnswerSave? {
+        let local = saves[current(key)]
+        if local == .saving { return local }
+        if case .saved(let id) = local { return unavailablePages.contains(id) ? nil : local }
+        guard let id = savedPageId, !id.isEmpty, !unavailablePages.contains(id) else { return nil }
+        return .saved(pageId: id)
+    }
 
     /// 每个聊天的「整理成笔记」状态。窗口关掉也继续生成；重开窗口时进行中的还是同样的显示，同一聊天不会重复建。
     private(set) var pageJobs: [String: CreatePageJob] = [:]
@@ -172,13 +186,19 @@ final class AnswerExportStore {
     /// 存到笔记。返回的任务给出结果；状态在 [saves] 里（调用后马上是 `.saving`）。
     @discardableResult
     func save(sessionId: String, messageId: String, markdown: String, savedOn: String) -> Task<AnswerSaveResult, Never> {
-        let key = Self.key(sessionId, messageId)
-        if saves[key] != nil { return Task { AnswerSaveResult.pending } }
+        let key = current(Self.key(sessionId, messageId))
+        let generation = pageGeneration
+        if answerSave(key) != nil { return Task { AnswerSaveResult.pending } }
         saves[key] = .saving
         return Task {
             do {
                 let pageId = try await backend.saveAnswer(markdown: markdown, sessionId: sessionId, messageId: messageId, savedOn: savedOn)
                 saves[key] = nil
+                guard generation == pageGeneration else {
+                    saves[current(key)] = nil
+                    return .pending
+                }
+                unavailablePages.remove(pageId)
                 saves[current(key)] = .saved(pageId: pageId)
                 createdEvents.emit(pageId)
                 return .ok
@@ -224,6 +244,8 @@ final class AnswerExportStore {
     /// 这期间又登回同一个账号时，同一个聊天不会再发一次（重复建笔记、多扣一次额度）。
     func clearPageJobs() {
         pageGeneration += 1
+        saves = saves.filter { $0.value == .saving }
+        unavailablePages.removeAll()
         pageJobs = pageJobs.filter { $0.value == .working }
     }
 

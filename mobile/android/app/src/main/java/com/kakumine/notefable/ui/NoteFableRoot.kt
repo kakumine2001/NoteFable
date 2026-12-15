@@ -293,6 +293,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
             }
         }
         notesViewModel.notifyPagesTrashed = noteEmbedHost::pageTrashed
+        notesViewModel.onAnswerPageAvailability = app.answerExports()::setPageAvailability
         notesViewModel.notifyPageUpdated = { pageId, pageJson -> noteEmbedHost.pageUpdated(pageJson, pageId) }
         notesViewModel.notifyPageSettings = { page ->
             noteEmbedHost.pageSettings(com.kakumine.notefable.data.NoteFableJson.encodeToString(com.kakumine.notefable.data.NotePageSummary.serializer(), page))
@@ -303,6 +304,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
             noteEmbedHost.onAiGenerate = { _, _ -> }
             noteEmbedHost.onPptxImport = { _, _ -> }
             notesViewModel.notifyPagesTrashed = null
+            notesViewModel.onAnswerPageAvailability = null
             notesViewModel.notifyPageUpdated = null
             notesViewModel.notifyPageSettings = null
         }

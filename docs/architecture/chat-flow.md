@@ -229,7 +229,7 @@ POST /api/chat
 ### 界面
 
 - 提问下面：`‹ 2/3 ›`（有别的版本时）、复制、编辑。有鼠标的设备上复制和编辑只在指针移到这一轮上或键盘聚焦时显示，并叠在与下一轮的间距里，不增加高度；触屏上一直显示。提问上方不再有“You”标签。
-- 回答下面：`‹ 2/3 ›`、复制、“…”。菜单最上面是 Regenerate 和 Branch in new chat，只对已保存（cuid）的回答显示。
+- 回答下面：`‹ 2/3 ›`、复制、保存为笔记、“…”。菜单最上面是 Regenerate 和 Branch in new chat，只对已保存（cuid）的回答显示。
 - 当前会话正在发送或生成时，这些操作都不可点。这个状态经 `TurnBusyContext` 传递稳定不变的 `TurnBusyStore`（`src/components/turn-actions.tsx` 的 `useTurnBusy`），只在真正会变禁用的最小叶节点（用户发言的编辑按钮、版本切换 `VersionNav`、以及已打开的回答菜单里的 `TurnBranchMenuItems`）订阅，回答开始 / 结束时不会重绘整段对话或所有旧消息的 `AnswerActions` / `UserTurnActions`。
 
 ## Session 创建
@@ -696,9 +696,11 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 
 ## 回答的复制、保存为笔记与 Markdown 导出
 
-每条已完成、有正文的 AI 回答下面只保留 **Copy** 和三个点 **More options** 两个图标（`src/components/answer-actions.tsx`；重新生成过的回答前面另有版本切换，菜单最上面的 Regenerate / Branch in new chat 见“停止、编辑、重新生成与分支”）。三个点菜单使用现有的菜单样式，里面提供 **Save to page**、保存成功后的 **Open saved page** 和 **Download conversation**；保存时菜单保留进度及错误提示。转换用的 `src/lib/answer-export.ts` 不进首次页面加载，而在打开三个点菜单时预加载、点击保存或下载时按需 `import()`（下载与消息历史请求并行；下载的短暂失败由 `src/lib/chunk-retry.ts` 自动重试，分块已不存在（404 / 410，常见于新部署之后）时立刻放弃；最终失败时保存或下载提示“Check your connection, then reload the page.”，同一页面内再点仍会失败，需重新加载页面）。菜单支持方向键、Home/End、Esc、点外侧及 Android 返回键关闭，并避免超出屏幕。目的是不必再请 AI 重述，就能把好的回答直接用到工作里：复制、存成笔记、导出文件可直接操作。复制和保存页面只处理点选的回答；下载会包含这个聊天从头到尾的全部已保存提问和回答。都使用保存的正文原文（Markdown），不读取渲染后的 HTML。
+普通 AI 回答完成后，操作行从左到右（RTL 镜像）依次是版本切换（有多个版本时）、**Copy**、**Save to page**、**More options**，有联网来源时在行尾显示来源按钮。保存只处理这一条回答的 Markdown 原文，不调用 AI，也不跳走。按钮原位切换为保存中、失败后重试或成功后打开笔记。三个点菜单保留重新生成、在新聊天中分支、画成图、下载整段聊天和报告回答，各项沿用原来的显示条件。转换用的 `src/lib/answer-export.ts` 不进首次页面加载，而在打开三个点菜单时预加载、点击保存或下载时按需 `import()`（下载与消息历史请求并行；下载的短暂失败由 `src/lib/chunk-retry.ts` 自动重试，分块已不存在（404 / 410，常见于新部署之后）时立刻放弃；最终失败时保存或下载提示“Check your connection, then reload the page.”，同一页面内再点仍会失败，需重新加载页面）。菜单支持方向键、Home/End、Esc、点外侧及 Android 返回键关闭，并避免超出屏幕。目的是不必再请 AI 重述，就能把好的回答直接用到工作里：复制、存成笔记、导出文件可直接操作。复制和保存页面只处理点选的回答；下载会包含这个聊天从头到尾的全部已保存提问和回答。都使用保存的正文原文（Markdown），不读取渲染后的 HTML。
 
-显示条件在 `src/components/chat-message.tsx`：角色是 ASSISTANT、有 `sessionId`、不在生成中（`isGenerating`：当前会话正在流式输出，且这是最后一条）、不是失败消息、不是正在生成图片、`content.trim()` 非空。请求失败时 `page.tsx` 把那条 “Request failed: …” 标成 `Message.failed`；这个字段只存在于浏览器当前页面的内存里，不入库，刷新后不再区分。页面里的 AI 面板（`page-assistant.tsx`）不传 `sessionId`，所以没有这一行。行内的状态通过 `role=status` 通知读屏器，错误显示在行内的 `role=alert` 文字里；手机和桌面都只在回答下显示复制与三个点图标，名称保留给读屏器；保存和打开页面等文字只出现在菜单内。
+显示条件在 `src/components/chat-message.tsx`：角色是 ASSISTANT、有 `sessionId`、不在生成中（`isGenerating`：当前会话正在流式输出，且这是最后一条）、不是失败消息、不是正在生成图片、`content.trim()` 非空。请求失败时 `page.tsx` 把那条 “Request failed: …” 标成 `Message.failed`；这个字段只存在于浏览器当前页面的内存里，不入库，刷新后不再区分。页面里的 AI 面板（`page-assistant.tsx`）不传 `sessionId`，所以没有这一行。行内的状态通过 `role=status` 通知读屏器，错误显示在行内的 `role=alert` 文字里；保存按钮按操作行的可用宽度选择完整标签、短标签或单图标，读屏名称始终完整。保存期间禁止重复提交，成功后原位换成带对勾的文件链接。普通点击派发 `notefable:open-note`，沿用分屏或工作区的打开方式；修饰键与中键使用链接 `/?view=pages&page=<id>`。键盘焦点仍在按钮上时会随之转到链接。
+
+浏览器用 `answer-save-state.ts` 记住本次会话中的操作，回答由临时 ID 换成服务端 ID 时同步迁移。三端都从原有按身份隔离的历史缓存和最新历史恢复已保存的链接，无需逐条查页面。确认移入回收站或打开时确认页面不存在，操作恢复为保存；网络失败不清除链接。
 
 - **Copy**：`writeClipboardText`（`src/lib/clipboard.ts`）先用 `navigator.clipboard`，不可用或被拒绝（非安全上下文、应用内浏览器）时退回隐藏 textarea 加 `execCommand("copy")`，并把焦点还给原来的元素。成功后图标变 ✓、标签变 “Copied” 2 秒。代码块的复制按钮（`assistant-markdown-body.tsx`）用同一个函数。
 - **Download conversation**：点击时从现有的 `GET /api/sessions/:sessionId/messages` 获取完整已保存历史（同一套所有权校验，`cache: no-store`，30 秒超时），不受点选的回答位置影响。`conversationToMarkdownFile` 按 API 返回的时间顺序写出所有 USER / ASSISTANT 消息，以 `## You` / `## NoteFable` 区分，不导出内部 SYSTEM 消息或压缩状态。正文不截断，保留代码和出处链接；附件保留名称，图片链接转成本站绝对 URL，仍需原账号或设备权限查看，不打包二进制文件。文件以会话标题命名（沿用 `answerFileName` 的安全文件名规则），末尾附原会话链接，不带单条消息锚点。下载期间菜单显示 Downloading… 并阻止重复点击；读取失败保留菜单并显示可重试错误，离开会话后不触发迟到的下载。文件通过 Markdown Blob 和隐藏的 `<a download>` 下载，10 秒后释放对象 URL。Android App 不在本机拼 Markdown，而是读 `GET /api/sessions/:sessionId/export?date=YYYY-MM-DD`（同一套所有权校验，只读 USER / ASSISTANT，服务端用同一个 `conversationToMarkdownFile` / `answerFileName`，返回 `{ fileName, markdown }`），见 [android-native.md](android-native.md)。

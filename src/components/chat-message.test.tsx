@@ -42,8 +42,8 @@ vi.mock("@/components/chat-activity", () => ({
   ),
 }));
 vi.mock("@/components/answer-actions", () => ({
-  AnswerActions: ({ sources, content }: { sources?: ReactNode; content: string }) => (
-    <div className="answer-actions-mock" data-content={content}>{sources}</div>
+  AnswerActions: ({ sources, content, savedPageId }: { sources?: ReactNode; content: string; savedPageId?: string }) => (
+    <div className="answer-actions-mock" data-content={content} data-saved={savedPageId}>{sources}</div>
   ),
   ReportAnswerButton: () => <button>Report answer</button>,
   isSavedMessageId: () => false,
@@ -106,6 +106,21 @@ describe("ChatMessage live replies", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     document.body.innerHTML = "";
+  });
+
+  it("passes a linked page only to the usual completed answer row", async () => {
+    const view = mount();
+    const message = { ...earlier, savedPageId: "note-one" };
+    const row = () => view.container.querySelector(".answer-actions-mock");
+    await view.render(<ChatMessage message={message} sessionId="s1" isStreaming={false} thinkingSeconds={0} />);
+    expect(row()?.getAttribute("data-saved")).toBe("note-one");
+    await view.render(<ChatMessage message={message} isStreaming={false} thinkingSeconds={0} />);
+    expect(row()).toBeNull();
+    for (const hidden of [{ ...message, failed: true }, { ...message, content: "" }, { ...message, isGeneratingImage: true }]) {
+      await view.render(<ChatMessage message={hidden} sessionId="s1" isStreaming={false} thinkingSeconds={0} />);
+      expect(row()).toBeNull();
+    }
+    await view.unmount();
   });
 
   it("moves citations into one action without changing the content used by copy and save", async () => {

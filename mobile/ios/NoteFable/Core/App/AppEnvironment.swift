@@ -294,6 +294,7 @@ final class AppEnvironment {
                 chat?.onPrefetchEnvironmentChanged()
             }
         }
+        notes.onAnswerPageAvailability = answerExports.setPageAvailability
         notes.onPagesTrashedSidebar = { [weak sidebar] ids in sidebar?.onPagesTrashed(ids) }
         notes.onWorkspacePagesChanged = { [weak sidebar] refreshSummary in
             sidebar?.onWorkspacePagesChanged(refreshSummary: refreshSummary)

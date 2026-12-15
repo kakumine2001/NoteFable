@@ -1,9 +1,12 @@
 "use client";
 
-import { ArrowUpRight, Check, Copy, Download, Ellipsis, FilePlus2, Flag, GitBranch, LoaderCircle, RefreshCw, RotateCw, Workflow } from "lucide-react";
+import { Check, Copy, Download, Ellipsis, FileCheck2, FilePlus2, Flag, GitBranch, LoaderCircle, RefreshCw, RotateCw, Workflow } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import "@/components/answer-actions.css";
+import {
+  answerSave, clearAnswerSaves, finishAnswerSave, isCurrentAnswerSave, renameAnswerSave, SAVING_ANSWER, startAnswerSave, subscribeAnswerSaves,
+} from "@/lib/answer-save-state";
 import type { AnswerSource, ConversationMessage } from "@/lib/answer-export";
 import { chunkLoadErrorMessage, isChunkLoadFailedMessage, reloadPage } from "@/lib/chunk-load-error";
 import { writeClipboardText } from "@/lib/clipboard";
@@ -22,6 +25,8 @@ export { isSavedMessageId };
 type Props = {
   sources?: ReactNode;
   messageId: string;
+  renderKey?: string;
+  savedPageId?: string;
   // この回答の Markdown。コピーとノート保存に使い、ダウンロードは会話全体を別途読み込む。
   content: string;
   sessionId: string;
@@ -32,26 +37,9 @@ type Props = {
   actions?: TurnActions;
 };
 
-// ノートへの保存の状態。保存中や保存済みの回答がまた描画されても（会話を行き来しても）「Save」に戻って二重に作らないよう、画面の外で持つ。
-type SaveState = { status: "saving" } | { status: "saved"; pageId: string };
-const saves = new Map<string, SaveState>();
-const listeners = new Set<() => void>();
-
-function setSave(key: string, next: SaveState | null) {
-  if (next) saves.set(key, next);
-  else saves.delete(key);
-  listeners.forEach((listener) => listener());
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => { listeners.delete(listener); };
-}
-
-
 type AnswerExportModule = Pick<
   typeof import("@/lib/answer-export"),
-  "answerConversationUrl" | "answerFileName" | "answerToNoteContent" | "conversationToMarkdownFile"
+  "answerConversationUrl" | "answerFileName" | "answerToNoteContent" | "conversationToMarkdownFile" | "isStoredMessageId"
 >;
 const defaultImportAnswerExport = (): Promise<AnswerExportModule> => import("@/lib/answer-export");
 let importAnswerExport: () => Promise<AnswerExportModule> = defaultImportAnswerExport;
@@ -90,8 +78,7 @@ export function setAnswerExportLoaderForTests(loader?: () => Promise<AnswerExpor
 }
 
 export function resetAnswerSaveStateForTests() {
-  saves.clear();
-  listeners.forEach((listener) => listener());
+  clearAnswerSaves();
 }
 
 const SAVE_FAILED = msg("Could not save to page. Try again.");
@@ -114,10 +101,11 @@ type SaveAnswerMeta = {
 // 回答から新しいノートを 1 つ作る。サーバーが本文を検証し直す。成功したら一覧に加わるよう "notefable:page-created" を投げる。
 async function saveAnswer(key: string, content: string, meta: SaveAnswerMeta): Promise<{ ok: true | "pending" } | { ok: false; message: string }> {
   // 同じ回答の保存がすでに進行中なら、何もしない（成功とは扱わない）。
-  if (saves.has(key)) return { ok: "pending" };
-  setSave(key, { status: "saving" });
+  const pending = startAnswerSave(key);
+  if (!pending) return { ok: "pending" };
   try {
-    const { answerConversationUrl, answerToNoteContent } = loadedAnswerExport ?? await loadAnswerExport();
+    const { answerConversationUrl, answerToNoteContent, isStoredMessageId } = loadedAnswerExport ?? await loadAnswerExport();
+    if (!isCurrentAnswerSave(pending)) return { ok: "pending" };
     const source: AnswerSource = {
       conversationTitle: meta.conversationTitle,
       conversationUrl: answerConversationUrl(meta.origin, meta.sessionId, meta.messageId),
@@ -129,7 +117,10 @@ async function saveAnswer(key: string, content: string, meta: SaveAnswerMeta): P
       response = await fetch("/api/pages", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, icon: null, cover: null, coverPosition: null, blocks }),
+        body: JSON.stringify({
+          title, icon: null, cover: null, coverPosition: null, blocks,
+          answerSource: isStoredMessageId(meta.messageId) ? { sessionId: meta.sessionId, messageId: meta.messageId } : undefined,
+        }),
         // 応答が来ないまま「保存中」で止まらないよう、時間で打ち切って再試行できる状態に戻す。
         signal: AbortSignal.timeout(30000),
       });
@@ -138,15 +129,15 @@ async function saveAnswer(key: string, content: string, meta: SaveAnswerMeta): P
     }
     const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
     const page = data.page as { id?: unknown } | undefined;
-    if (!response.ok || typeof page?.id !== "string") {
-      setSave(key, null);
+    if (!response.ok || typeof page?.id !== "string" || !page.id) {
+      if (!finishAnswerSave(pending)) return { ok: "pending" };
       return { ok: false, message: saveErrorMessage(response.status, data) };
     }
-    setSave(key, { status: "saved", pageId: page.id });
+    if (!finishAnswerSave(pending, page.id)) return { ok: "pending" };
     window.dispatchEvent(new CustomEvent("notefable:page-created", { detail: page }));
     return { ok: true };
   } catch (caught) {
-    setSave(key, null);
+    if (!finishAnswerSave(pending)) return { ok: "pending" };
     // 変換のコードをダウンロードできなかったときは、同じページでやり直しても読めないので再読み込みを勧める。
     return { ok: false, message: chunkLoadErrorMessage(caught, SAVE_FAILED) };
   }
@@ -328,11 +319,25 @@ function TurnBranchMenuItems({ messageId, actions, onClose }: { messageId: strin
   </>;
 }
 
-// 完了した回答の下はコピーと「…」だけにし、保存・ダウンロードはメニューにまとめる。
-export function AnswerActions({ messageId, sources, content, sessionId, conversationTitle, versions, actions }: Props) {
+// コピーの隣で保存し、同じ場所から保存したノートを開く。
+export function AnswerActions({ messageId, renderKey, savedPageId, sources, content, sessionId, conversationTitle, versions, actions }: Props) {
   const t = useT();
   const key = `${sessionId}\n${messageId}`;
-  const save = useSyncExternalStore(subscribe, () => saves.get(key), () => undefined);
+  const localKey = renderKey && renderKey !== messageId ? `${sessionId}\n${renderKey}` : null;
+  const save = useSyncExternalStore(subscribeAnswerSaves,
+    () => answerSave(key, savedPageId) ?? (localKey ? answerSave(localKey) : undefined), () => savedPageId);
+  useEffect(() => {
+    if (localKey) renameAnswerSave(localKey, key);
+  }, [localKey, key]);
+  const savedLink = useRef<HTMLAnchorElement>(null);
+  const trackSaveFocus = useCallback((node: HTMLButtonElement | null) => {
+    if (!node) return;
+    // React replaces the button with a real link. Keep keyboard focus there
+    // only if the user stayed on the control throughout the save.
+    return () => {
+      if (document.activeElement === node) queueMicrotask(() => savedLink.current?.focus({ preventScroll: true }));
+    };
+  }, []);
   // 「画成図」の要求（保存済みの回答で、メインのチャットのときだけ）。作成中はメニューの項目にも出す。
   const canDraw = !!actions && isSavedMessageId(messageId);
   const diagram = useDiagramJob(canDraw ? diagramKey({ type: "answer", sessionId, messageId }) : null);
@@ -410,7 +415,7 @@ export function AnswerActions({ messageId, sources, content, sessionId, conversa
   }
 
   async function saveToNotes() {
-    // 保存中・保存済みは押しても何もしない（同じ回答から重複してノートを作らない）。
+    // 保存中・保存済みは追加の作成を要求しない。
     if (save) return;
     setError(null);
     // ボタンを押した時点の会話のタイトルと日時で、どこから保存したかを残す。
@@ -434,47 +439,57 @@ export function AnswerActions({ messageId, sources, content, sessionId, conversa
   }
 
   function openNote(event: MouseEvent<HTMLAnchorElement>, pageId: string) {
-    closeMenu();
     // 修飾キー付きや中ボタンは、リンクとして新しいタブで開かせる。
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     window.dispatchEvent(new CustomEvent("notefable:open-note", { detail: { id: pageId } }));
   }
 
+  const saving = save === SAVING_ANSWER;
+  const retry = !save && error?.action === "save";
+  const reload = retry && chunkFailed;
+  const saveLabel = saving ? t("Saving…") : reload ? t("Reload page") : retry ? t("Retry saving to page") : t("Save to page");
+  const saveCaption = (full: string, short: string) => <>
+    <span className="answer-save-label" data-width={t("Save to page")} aria-hidden="true">{full}</span>
+    <span className="answer-save-short" data-width={t("Save")} aria-hidden="true">{short}</span>
+  </>;
+
   return (
     <div className="answer-actions" role="group" aria-label={t("Answer actions")}>
       {versions && actions && <VersionNav versions={versions} onShow={actions.showVersion} />}
-      <button type="button" className="answer-action" onClick={() => void copy()} aria-label={t("Copy answer")} title={t("Copy answer")}>
-        {done === "copy" ? <Check size={16} strokeWidth={2} /> : <Copy size={16} strokeWidth={1.9} />}
-      </button>
-      <button type="button" className="answer-action" aria-label={t("More answer options")} title={t("More options")}
-        aria-haspopup="menu" aria-expanded={!!menu} aria-controls={menuId}
-        onClick={event => openMenu(event.currentTarget, false)}
-        onKeyDown={event => {
-          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-          event.preventDefault();
-          openMenu(event.currentTarget, event.key === "ArrowUp");
-        }}>
-        <Ellipsis size={18} strokeWidth={1.9} />
-      </button>
+      <div className="answer-main-actions">
+        <button type="button" className="answer-action" onClick={() => void copy()} aria-label={t("Copy answer")} title={t("Copy answer")}>
+          {done === "copy" ? <Check size={16} strokeWidth={2} /> : <Copy size={16} strokeWidth={1.9} />}
+        </button>
+        {typeof save === "string" ? (
+          <a ref={savedLink} className="answer-action answer-save" title={t("Open saved page")} aria-label={t("Open saved page")}
+            href={`/?view=pages&page=${encodeURIComponent(save)}`} onClick={event => openNote(event, save)}>
+            <FileCheck2 size={16} strokeWidth={1.9} aria-hidden="true" />
+            {saveCaption(t("Open page"), t("Open"))}
+          </a>
+        ) : (
+          <button ref={trackSaveFocus} type="button" className="answer-action answer-save" title={saveLabel} aria-label={saveLabel}
+            aria-disabled={saving} aria-busy={saving} onClick={reload ? reloadPage : () => void saveToNotes()}>
+            {saving ? <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />
+              : retry ? <RotateCw size={16} aria-hidden="true" /> : <FilePlus2 size={16} strokeWidth={1.9} aria-hidden="true" />}
+            {saveCaption(retry && !reload ? t("Retry") : saveLabel, saving || retry ? "" : t("Save"))}
+          </button>
+        )}
+        <button type="button" className="answer-action" aria-label={t("More answer options")} title={t("More options")}
+          aria-haspopup="menu" aria-expanded={!!menu} aria-controls={menuId}
+          onClick={event => openMenu(event.currentTarget, false)}
+          onKeyDown={event => {
+            if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+            event.preventDefault();
+            openMenu(event.currentTarget, event.key === "ArrowUp");
+          }}>
+          <Ellipsis size={18} strokeWidth={1.9} />
+        </button>
+      </div>
       {sources}
       {menu && <AnswerMenu id={menuId} anchor={menu.anchor} trigger={menu.trigger} focusLast={menu.focusLast} onClose={closeMenu}>
         {/* 作り直しと分岐は、保存済みの回答にだけ出す。会話が返答中の間は押せない。 */}
         {actions && isSavedMessageId(messageId) && <TurnBranchMenuItems messageId={messageId} actions={actions} onClose={closeMenu} />}
-        {/* 保存中もメニューを保ち、同じ項目で進捗と成功を表示する。
-            変換のコードをダウンロードできずに失敗したときは、やり直しても読めないので同じ位置に「ページを再読み込み」を出す。 */}
-        {!save && error?.action === "save" && chunkFailed ? <button type="button" role="menuitem" className="chat-menu-item" onClick={reloadPage}>
-          <RotateCw size={16} aria-hidden="true" />{t("Reload page")}
-        </button> : <button type="button" role="menuitem" className="chat-menu-item" onClick={() => void saveToNotes()}
-          aria-disabled={!!save} aria-busy={save?.status === "saving"}>
-          {save?.status === "saving" ? <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />
-            : save?.status === "saved" ? <Check size={16} aria-hidden="true" /> : <FilePlus2 size={16} aria-hidden="true" />}
-          {save?.status === "saving" ? t("Saving…") : save?.status === "saved" ? t("Saved to page") : error?.action === "save" ? t("Retry saving to page") : t("Save to page")}
-        </button>}
-        {save?.status === "saved" && <a role="menuitem" className="chat-menu-item"
-          href={`/?view=pages&page=${encodeURIComponent(save.pageId)}`} onClick={event => openNote(event, save.pageId)}>
-          <ArrowUpRight size={16} aria-hidden="true" />{t("Open saved page")}
-        </a>}
         {/* 押したらすぐ始め、進み具合の窓を開く。進行中なら同じ要求の窓を開き直す（二重に作らない）。 */}
         {canDraw && <button type="button" role="menuitem" className="chat-menu-item" aria-busy={diagram?.status === "working"}
           onClick={() => { closeMenu(); actions?.drawDiagram(sessionId, messageId); }}>

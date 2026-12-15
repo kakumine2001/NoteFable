@@ -25,7 +25,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URLEncoder
 
 /**
- * 回答的"…"菜单（网页 answer-actions.tsx）：存到笔记、下载整段对话。
+ * 回答操作行（网页 answer-actions.tsx）：存到笔记、下载整段对话。
  * 网页在浏览器里用 answer-export.ts 生成笔记块和 Markdown；App 没有这套转换，交给服务端用同一组函数生成：
  * - `POST /api/pages/from-answer` `{ markdown, sessionId, messageId, savedOn }` → 201 `{ page }`
  * - `GET /api/sessions/:id/export?date=` → `{ fileName, markdown }`
@@ -116,6 +116,12 @@ sealed interface AnswerSave {
     data class Saved(val pageId: String) : AnswerSave
 }
 
+fun answerSave(local: AnswerSave?, savedPageId: String?, unavailable: Set<String>): AnswerSave? {
+    if (local is AnswerSave.Saving) return local
+    val pageId = (local as? AnswerSave.Saved)?.pageId ?: savedPageId
+    return pageId?.takeIf { it.isNotBlank() && it !in unavailable }?.let { AnswerSave.Saved(it) }
+}
+
 /** 存到笔记失败的原因：[serverMessage] 是服务端原句（界面翻译后显示）；否则按 [tooLarge] 选本地文案。 */
 data class AnswerSaveError(val tooLarge: Boolean = false, val serverMessage: String? = null)
 
@@ -137,13 +143,21 @@ fun answerSaveError(error: Throwable): AnswerSaveError {
 
 /**
  * "存到笔记"的状态按 `会话ID\n消息ID` 存在界面外（网页模块级的 saves Map）：回答重新绘制、切换对话再回来，
- * 都还是"正在保存 / 已保存"，不会重复建笔记。和网页一样只在本次运行内记住（重开 App 就忘了，服务端不去重）。
+ * 都还是"正在保存 / 已保存"，不会重复建笔记。重开后使用聊天历史里的 savedPageId。
  * 保存在 App 级的作用域里跑，离开对话也不会被取消。建好后在 [created] 里发出新笔记的 ID（网页 notefable:page-created），
  * NoteFableRoot 据此刷新笔记列表。回答的 ID 由 ChatViewModel 对账时通过 [rename] 换成服务端 ID。
  */
 class AnswerExportStore(private val backend: ExportBackend, private val scope: CoroutineScope) {
     private val _saves = MutableStateFlow<Map<String, AnswerSave>>(emptyMap())
     val saves: StateFlow<Map<String, AnswerSave>> = _saves.asStateFlow()
+    private val _unavailablePages = MutableStateFlow<Set<String>>(emptySet())
+    val unavailablePages = _unavailablePages.asStateFlow()
+
+    /** 历史缓存可能还指向刚移到回收站的笔记。只在确认移除或复原时更新。 */
+    fun setPageAvailability(ids: Set<String>, available: Boolean) {
+        _unavailablePages.update { if (available) it - ids else it + ids }
+    }
+
     private val _created = MutableSharedFlow<String>(extraBufferCapacity = 8)
     /** 存到笔记成功后新笔记的 ID（在后台完成也会发出）。 */
     val created: SharedFlow<String> = _created.asSharedFlow()
@@ -180,13 +194,20 @@ class AnswerExportStore(private val backend: ExportBackend, private val scope: C
     }
 
     fun save(sessionId: String, messageId: String, markdown: String, savedOn: String): Deferred<AnswerSaveResult> {
-        val key = key(sessionId, messageId)
-        if (_saves.value.containsKey(key)) return CompletableDeferred(AnswerSaveResult.Pending)
+        val key = current(key(sessionId, messageId))
+        if (answerSave(_saves.value[key], null, _unavailablePages.value) != null) return CompletableDeferred(AnswerSaveResult.Pending)
+        val generation = pageGeneration
         _saves.update { it + (key to AnswerSave.Saving) }
         val result = CompletableDeferred<AnswerSaveResult>()
         scope.launch {
             try {
                 val pageId = backend.saveAnswer(markdown, sessionId, messageId, savedOn)
+                if (generation != pageGeneration) {
+                    _saves.update { it - current(key) }
+                    result.complete(AnswerSaveResult.Pending)
+                    return@launch
+                }
+                setPageAvailability(setOf(pageId), true)
                 _saves.update { it - key + (current(key) to AnswerSave.Saved(pageId)) }
                 _created.tryEmit(pageId)
                 result.complete(AnswerSaveResult.Ok)
@@ -243,6 +264,8 @@ class AnswerExportStore(private val backend: ExportBackend, private val scope: C
      */
     fun clearPageJobs() {
         pageGeneration++
+        _saves.update { saves -> saves.filterValues { it is AnswerSave.Saving } }
+        _unavailablePages.value = emptySet()
         _pageJobs.update { jobs -> jobs.filterValues { it is CreatePageJob.Working } }
     }
 

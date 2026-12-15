@@ -28,6 +28,19 @@ final class ChatViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testSavedAnswerPageSurvivesHistoryDecodingAndCacheRoundTrip() async throws {
+        let response = try NoteFableJson.decodeFromString(MessagesResponse.self,
+            #"{"messages":[{"id":"m1","role":"ASSISTANT","content":"Plan","savedPageId":"note-1"},{"id":"m2","role":"ASSISTANT","content":"Old"}]}"#)
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        backend.stored = try NoteFableJson.decode([MessageDto].self, from: JSONEncoder().encode(response.messages))
+        let vm = await newViewModel(backend, clock)
+        vm.openSession("s1")
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(vm.state.messages.map(\.savedPageId), ["note-1", nil])
+    }
+
+    @MainActor
     func testStreamsTextIntoTheAssistantBubbleAdoptsTheNewSessionIdAndReconcilesWithTheServer() async {
         let clock = ChatTestClock()
         let backend = newBackend()

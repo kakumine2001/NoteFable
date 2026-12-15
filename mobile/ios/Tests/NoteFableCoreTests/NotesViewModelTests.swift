@@ -769,8 +769,15 @@ final class NotesViewModelTests: XCTestCase {
         XCTAssertEqual(vm.state.open, OpenNote("b", "Japanese verbs", nil))
 
         vm.flushEditor = { FlushResult(true) }
+        var missing = Set<String>()
+        vm.onAnswerPageAvailability = { ids, available in if !available { missing.formUnion(ids) } }
+        backend.failNext = NotesTestIOError()
+        vm.openNoteFromLink("offline")
+        await notesSettle()
+        XCTAssertTrue(missing.isEmpty)
         vm.openNoteFromLink("gone")
         await notesSettle()
+        XCTAssertEqual(missing, ["gone"])
         XCTAssertEqual(vm.state.workspace, .notes)
         XCTAssertNil(vm.state.open)
 

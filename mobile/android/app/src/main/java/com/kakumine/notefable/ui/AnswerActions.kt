@@ -10,6 +10,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,11 +42,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -59,6 +66,7 @@ import com.kakumine.notefable.R
 import com.kakumine.notefable.NoteFableApp
 import com.kakumine.notefable.data.AnswerExportStore
 import com.kakumine.notefable.data.AnswerSave
+import com.kakumine.notefable.data.answerSave
 import com.kakumine.notefable.data.AnswerSaveError
 import com.kakumine.notefable.data.AnswerSaveResult
 import com.kakumine.notefable.data.ExportApi
@@ -69,11 +77,11 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 // 回答操作行的"…"（网页 answer-actions.tsx 的 More options + AnswerMenu，手机 412 宽实测）：
-// 按钮 36x36、圆角 4.8、Ellipsis 18（线宽 1.9）、Muted 色，紧跟在复制键后（间距 2，在 AssistantTurn 的行里）。
+// 按钮 36x36、圆角 4.8、Ellipsis 18（线宽 1.9）、Muted 色，紧跟在保存键后（间距 2，在 AssistantTurn 的行里）。
 // 菜单与侧栏菜单同一外观（.chat-actions-menu：宽 228、内边距 5.6、圆角 12、1px 细线、白底、阴影 0 8 32 #0002），
 // 左边与按钮左边对齐、按钮下方 4；下面放不下就放到按钮上方 4；离窗口边至少 8。点外面或返回键关闭。
 // 项（.chat-menu-item 手机）：最小高 44、内边距 9.6×12、圆角 6.4、图标 16 + 间距 12、14/21、#37352f；
-// 保存中 / 已保存、下载中的项是 aria-disabled：文字和图标变 Muted，不能再点。
+// 下载中的项是 aria-disabled：文字和图标变 Muted，不能再点。
 
 /** 回答所在的对话（`activeSessionId`）。由 NoteFableRoot 提供；没有对话时不显示"…"（网页要求有 sessionId）。 */
 val LocalAnswerSessionId = staticCompositionLocalOf<String?> { null }
@@ -95,7 +103,7 @@ internal sealed interface MenuError {
     data object Download : MenuError
 }
 
-/** 一条回答的"…"的界面状态。AssistantTurn 在行里放 [AnswerMoreButton]，行下放 [AnswerMoreRowError]。 */
+/** 一条回答的"…"的界面状态。AssistantTurn 在行里放 [AnswerSaveButton] 和 [AnswerMoreButton]，行下放 [AnswerMoreRowError]。 */
 @Stable
 internal class AnswerMoreState(val sessionId: String, messageId: String, content: String) {
     var menuOpen by mutableStateOf(false)
@@ -194,6 +202,82 @@ internal fun rememberConversationDownloader(): ConversationDownloader {
     }
 }
 
+/** 复制旁始终是同一个按钮。先给版本、更多和来源留位，再按本机字号与译文宽度选标签。 */
+@Composable
+internal fun AnswerSaveButton(state: AnswerMoreState, savedPageId: String?, modifier: Modifier = Modifier) {
+    val app = LocalContext.current.applicationContext as? NoteFableApp ?: return
+    val store = remember(app) { app.answerExports() }
+    val scope = rememberCoroutineScope()
+    val saves by store.saves.collectAsState()
+    val unavailable by store.unavailablePages.collectAsState()
+    val save = answerSave(saves[AnswerExportStore.key(state.sessionId, state.messageId)], savedPageId, unavailable)
+    val openNote = LocalOpenNote.current
+    val retry = state.error is MenuError.Save
+    val label = stringResource(when (save) {
+        is AnswerSave.Saved -> R.string.answer_open_saved_page
+        AnswerSave.Saving -> R.string.save_saving
+        null -> if (retry) R.string.answer_retry_save else R.string.answer_save_to_page
+    })
+    val color = if (save is AnswerSave.Saved) Sm.Blue else Sm.Muted
+    val style = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
+    val measurer = rememberTextMeasurer()
+    val full = stringResource(R.string.answer_save_to_page)
+    val short = stringResource(R.string.save)
+    val open = stringResource(R.string.open_page)
+    val openShort = stringResource(R.string.proposal_open)
+    val saving = stringResource(R.string.save_saving)
+    val retryText = stringResource(R.string.retry)
+    val (fullWidth, shortWidth) = remember(measurer, full, short, open, openShort, saving, retryText) {
+        fun width(vararg labels: String) = labels.maxOf { measurer.measure(it, style, softWrap = false).size.width }
+        width(full, open, saving, retryText) to width(short, openShort)
+    }
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier) {
+        val available = constraints.maxWidth - with(density) { 41.dp.roundToPx() }
+        val long = fullWidth <= available
+        val compact = !long && shortWidth <= available
+        val caption = when {
+            long && save is AnswerSave.Saved -> open
+            long && save == AnswerSave.Saving -> saving
+            long && retry -> retryText
+            long -> full
+            compact && save is AnswerSave.Saved -> openShort
+            compact && save == null && !retry -> short
+            else -> null
+        }
+        val width = when {
+            long -> 41.dp + with(density) { fullWidth.toDp() }
+            compact -> 41.dp + with(density) { shortWidth.toDp() }
+            else -> 36.dp
+        }
+        Row(
+            Modifier.width(width).heightIn(min = 36.dp).clip(RoundedCornerShape(4.8.dp))
+                .clickable(enabled = save != AnswerSave.Saving, role = Role.Button) {
+                    state.error = null
+                    if (save is AnswerSave.Saved) {
+                        openNote(save.pageId)
+                    } else if (save == null) {
+                        val result = store.save(state.sessionId, state.messageId, state.content, LocalDate.now().toString())
+                        scope.launch {
+                            val outcome = result.await()
+                            if (outcome is AnswerSaveResult.Failed) state.error = MenuError.Save(outcome.error)
+                        }
+                    }
+                }
+                .semantics { contentDescription = label; liveRegion = LiveRegionMode.Polite },
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            when (save) {
+                AnswerSave.Saving -> Spinner(16.dp, color)
+                is AnswerSave.Saved -> LucideIcon(Lucide.FileCheck2, 16.dp, color, strokeWidth = 1.9f)
+                null -> LucideIcon(if (retry) Lucide.RotateCw else Lucide.FilePlus2, 16.dp, color, strokeWidth = 1.9f)
+            }
+            if (caption != null) Text(caption, style = style, color = color, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
+        }
+    }
+}
+
 @Composable
 internal fun AnswerMoreButton(state: AnswerMoreState) {
     val context = LocalContext.current
@@ -201,20 +285,7 @@ internal fun AnswerMoreButton(state: AnswerMoreState) {
     val store = remember(app) { app.answerExports() }
     // 协程放在按钮上（随这条回答存在），不放在菜单里：下载时菜单先关。保存位置选择器在 App 根上（LocalConversationDownloader）。
     val scope = rememberCoroutineScope()
-    val saves by store.saves.collectAsState()
-    val save = saves[AnswerExportStore.key(state.sessionId, state.messageId)]
     val downloader = LocalConversationDownloader.current
-
-    fun saveToNotes() {
-        // 保存中、已保存再点什么也不做（不重复建笔记）。
-        if (save != null) return
-        state.error = null
-        val result = store.save(state.sessionId, state.messageId, state.content, LocalDate.now().toString())
-        scope.launch {
-            val outcome = result.await()
-            if (outcome is AnswerSaveResult.Failed) state.error = MenuError.Save(outcome.error)
-        }
-    }
 
     fun download() {
         if (state.downloading) return
@@ -245,7 +316,7 @@ internal fun AnswerMoreButton(state: AnswerMoreState) {
         Alignment.Center,
     ) {
         LucideIcon(Lucide.Ellipsis, 18.dp, Sm.Muted, strokeWidth = 1.9f)
-        if (state.menuOpen) AnswerMenu(state, save, onSave = ::saveToNotes, onDownload = ::download)
+        if (state.menuOpen) AnswerMenu(state, onDownload = ::download)
     }
     if (state.reporting) ReportDialog(com.kakumine.notefable.data.ReportTarget.Answer(state.messageId), onClose = { state.reporting = false })
 }
@@ -271,9 +342,8 @@ private fun menuErrorText(error: MenuError): String = when (error) {
 }
 
 @Composable
-private fun AnswerMenu(state: AnswerMoreState, save: AnswerSave?, onSave: () -> Unit, onDownload: () -> Unit) {
+private fun AnswerMenu(state: AnswerMoreState, onDownload: () -> Unit) {
     val density = LocalDensity.current
-    val openNote = LocalOpenNote.current
     val close = { state.menuOpen = false }
     val provider = remember(density) { BelowOrAbove(density) }
     val menuLabel = stringResource(R.string.answer_options)
@@ -297,25 +367,6 @@ private fun AnswerMenu(state: AnswerMoreState, save: AnswerSave?, onSave: () -> 
                 MenuEntry(stringResource(R.string.branch_in_new_chat), Lucide.GitBranch, disabled = turn.busy) {
                     close()
                     turn.branch(state.messageId)
-                }
-            }
-            // 保存中也保持菜单打开，在同一项里显示进度和结果。
-            MenuEntry(
-                text = when {
-                    save is AnswerSave.Saving -> stringResource(R.string.save_saving)
-                    save is AnswerSave.Saved -> stringResource(R.string.answer_saved_to_page)
-                    state.error is MenuError.Save -> stringResource(R.string.answer_retry_save)
-                    else -> stringResource(R.string.answer_save_to_page)
-                },
-                icon = if (save is AnswerSave.Saved) Lucide.Check else Lucide.FilePlus2,
-                spinning = save is AnswerSave.Saving,
-                disabled = save != null,
-                onClick = onSave,
-            )
-            if (save is AnswerSave.Saved) {
-                MenuEntry(stringResource(R.string.answer_open_saved_page), Lucide.ArrowUpRight) {
-                    close()
-                    openNote(save.pageId)
                 }
             }
             // 画成图（#153）：服务端读的是已保存的回答，所以只给已换成服务端 ID 的回答；只在主聊天里（NoteFableRoot 提供）。

@@ -500,7 +500,7 @@ export const ChatMessage = memo(function ChatMessage({
         )}
         {shouldShowAnswerActions && sessionId && (
           <AnswerActions messageId={message.id} content={message.content} sessionId={sessionId} conversationTitle={conversationTitle}
-            versions={message.versions} actions={actions} sources={sources} />
+            savedPageId={message.savedPageId} renderKey={message.renderKey} versions={message.versions} actions={actions} sources={sources} />
         )}
         {shouldReserveAnswerActions && (
           <div className="answer-actions answer-actions-placeholder" aria-hidden="true" />

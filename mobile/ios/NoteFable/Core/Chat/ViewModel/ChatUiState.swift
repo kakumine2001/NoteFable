@@ -36,10 +36,11 @@ struct UiMessage: Equatable, Sendable {
     /// 开始等待回答的时刻（毫秒时间戳），进度条的"已等 N 秒"用。
     var startedAt: Int?
     /// 列表项的标识（SwiftUI 的 `ForEach(id: \.key)`）。默认等于 `id`；发送后对账把 `local-N` 换成服务端 ID 时沿用原来的 key，
-    /// 这一回合的界面状态（回答"…"菜单的保存、下载、保存位置选择）就不会因为换 ID 被丢掉（网页的临时 ID 留到切换对话为止）。
+    /// 这一回合的界面状态（回答行的保存、下载、保存位置选择）就不会因为换 ID 被丢掉（网页的临时 ID 留到切换对话为止）。
     var key: String
     /// 这条消息还有别的版本（编辑过的提问、重新生成的回答）时的位置和前后版本；只有一个版本时为空。
     var versions: MessageVersions?
+    var savedPageId: String?
 
     init(
         _ id: String,
@@ -60,7 +61,8 @@ struct UiMessage: Equatable, Sendable {
         proposals: [Proposal] = [],
         startedAt: Int? = nil,
         key: String? = nil,
-        versions: MessageVersions? = nil
+        versions: MessageVersions? = nil,
+        savedPageId: String? = nil
     ) {
         self.id = id
         self.role = role
@@ -81,6 +83,7 @@ struct UiMessage: Equatable, Sendable {
         self.startedAt = startedAt
         self.key = key ?? id
         self.versions = versions
+        self.savedPageId = savedPageId
     }
 
     var drawingImage: Bool { generatingImage && images.isEmpty }

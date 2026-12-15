@@ -21,6 +21,7 @@ import {
   warmLeaveSaveWorker,
   type LeaveSaveDoneMessage,
 } from "@/lib/leave-page-save";
+import { markAnswerPagesUnavailable, restoreAnswerPage } from "@/lib/answer-save-state";
 import { PAGES_TRASHED_EVENT, PAGES_WILL_CHANGE_EVENT, PAGES_WILL_TRASH_EVENT, type PagesWillTrashDetail } from "@/lib/proposal-sync";
 import { preloadPageEditor } from "@/lib/preload-editor";
 import { takeEarlyPage } from "@/lib/early-page";
@@ -1024,6 +1025,7 @@ export function useNotePages(
           if ((invalidationSeq.current.get(id) ?? 0) !== seq) return;
           const currentQueue = queues.current.get(id);
           if (currentQueue !== queue) return;
+          markAnswerPagesUnavailable([id]);
           const hasPendingEditorWork = flushCanvasEditorsSync(id, displayedId.current !== id);
           if (currentQueue?.dirty || hasPendingEditorWork) {
             if (currentQueue) {
@@ -1156,6 +1158,7 @@ export function useNotePages(
       const gone = caught instanceof NoteSaveError && caught.status === 404;
       // 別のタブで捨てた（または削除した）ノートが一覧に残っていたら外す。
       if (gone) {
+        markAnswerPagesUnavailable([id]);
         invalidatePageCache(id);
         writePageList(setPagesState, pageListWrites, (current) => current.filter((page) => page.id !== id));
       }
@@ -1529,6 +1532,7 @@ export function useNotePages(
       const page = (event as CustomEvent<NotePage | undefined>).detail;
       if (!page) return;
       invalidatePageCache(page.id);
+      restoreAnswerPage(page.id);
       // 一覧の取得中に作られたページは、取得結果に含まれないことがあるので覚えておいて合流させる。
       if (loaded.current) {
         const nextProject = pageProjectId(page);
@@ -1592,6 +1596,7 @@ export function useNotePages(
       if (!Array.isArray(ids) || !ids.length) return;
       const preserveDrafts = detail?.preserveDrafts === true;
       const removed = new Set(ids.filter((id): id is string => typeof id === "string"));
+      markAnswerPagesUnavailable(removed);
       for (const id of removed) {
         invalidatePageCache(id);
         // 待っている保存も止める（送ると 404 になり、一覧に戻してしまう）。遅れて完了した処理も再挿入させない。
@@ -2007,6 +2012,7 @@ export function useNotePages(
       dispatchBacklinksStale(id);
       const removed = new Set<string>([id, ...(Array.isArray(data.ids) ? data.ids as string[] : [])]);
       onCachedPagesTrashed(removed);
+      markAnswerPagesUnavailable(removed);
       createdWhileLoading.current = createdWhileLoading.current.filter((page) => !removed.has(page.id));
       for (const removedId of removed) {
         invalidatePageCache(removedId);

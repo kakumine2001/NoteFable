@@ -393,6 +393,9 @@ class NotesViewModel(
     /** 有页面移进回收站时通知侧栏清理项目详情缓存中的已删页面。 */
     var onPagesTrashedSidebar: ((Collection<String>) -> Unit)? = null
 
+    /** 回答行的打开链接只在确认页面已移除时失效；网络错误不算。 */
+    var onAnswerPageAvailability: ((Set<String>, Boolean) -> Unit)? = null
+
     /** 页面创建、移动、改名、恢复等变更时通知侧栏刷新项目详情与计数。 */
     var onWorkspacePagesChanged: ((refreshSummary: Boolean) -> Unit)? = null
 
@@ -525,6 +528,7 @@ class NotesViewModel(
         clearShareCache()
         pickerPagesCache = pickerPagesCache?.filterNot { it.id in removed }
         onPagesTrashedSidebar?.invoke(removed)
+        onAnswerPageAvailability?.invoke(removed, false)
     }
 
     /** 改动完成后调用：还是同一个身份才把结果写进界面，并记一次改动。 */
@@ -730,7 +734,10 @@ class NotesViewModel(
                 }
                 val now = _state.value
                 // 等待期间用户去了别处（回到聊天、打开了别的笔记）就不再打开。
-                if (now.workspace == Workspace.Notes && now.open == null && now.pages.any { it.id == id }) openNote(id)
+                if (now.workspace == Workspace.Notes && now.open == null) {
+                    if (now.pages.any { it.id == id }) openNote(id)
+                    else if (now.pagesConfirmed && now.error == null) onAnswerPageAvailability?.invoke(setOf(id), false)
+                }
             }
         }
     }
@@ -839,6 +846,7 @@ class NotesViewModel(
     /** 笔记不存在、不属于自己、已在回收站或保存时发现已被删：直接关掉（草稿留在 WebView 里），刷新列表。 */
     fun onEditorMissing(editor: String) {
         if (_state.value.open?.editor != editor) return
+        onAnswerPageAvailability?.invoke(setOf(pageOf(editor)), false)
         _state.update { it.copy(open = null, saveState = null) }
         refresh()
     }
@@ -1736,6 +1744,7 @@ class NotesViewModel(
             trashMutationSeq++
             clearShareCache()
             trashCache = trashCache?.filterNot { it.id in restoredIds }
+            onAnswerPageAvailability?.invoke(restoredIds, true)
             _state.update { s ->
                 s.copy(
                     pages = restored.fold(s.pages) { pages, page -> upsert(pages, page) },

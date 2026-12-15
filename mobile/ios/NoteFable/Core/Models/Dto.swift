@@ -164,6 +164,7 @@ struct MessageDto: Encodable, Equatable, Sendable, Identifiable {
     var pages: [ChatProjectNote] = []
     /// 有别的版本时才有；只有一个版本时为空。
     var versions: MessageVersions? = nil
+    var savedPageId: String? = nil
 }
 
 extension MessageDto: Decodable {
@@ -174,7 +175,8 @@ extension MessageDto: Decodable {
             reasoningEffort: try f.opt("reasoningEffort"), thinkingMs: try f.opt("thinkingMs"),
             createdAt: try f.or("createdAt", ""), attachments: try f.or("attachments", []),
             generatedImages: try f.or("generatedImages", []), activity: try f.opt("activity"),
-            proposals: try f.opt("proposals"), pages: try f.or("pages", []), versions: try f.opt("versions")
+            proposals: try f.opt("proposals"), pages: try f.or("pages", []), versions: try f.opt("versions"),
+            savedPageId: try f.opt("savedPageId")
         )
     }
 }

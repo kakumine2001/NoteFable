@@ -416,6 +416,18 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun `saved answer page survives history decoding and cache round trip`() = runTest(dispatcher) {
+        val history = Json.decodeFromString<List<MessageDto>>(
+            """[{"id":"m1","role":"ASSISTANT","content":"Plan","savedPageId":"note-1"},{"id":"m2","role":"ASSISTANT","content":"Old"}]""",
+        )
+        val backend = FakeBackend().apply { stored = Json.decodeFromString<List<MessageDto>>(Json.encodeToString(history)) }
+        val vm = newViewModel(backend)
+        vm.openSession("s1")
+        advanceUntilIdle()
+        assertEquals(listOf("note-1", null), vm.state.value.messages.map { it.savedPageId })
+    }
+
+    @Test
     fun `pages are refused in image mode and over the limit instead of being dropped`() = runTest(dispatcher) {
         val backend = FakeBackend()
         val vm = newViewModel(backend)

@@ -1,3 +1,4 @@
+import { clearAnswerSaves } from "@/lib/answer-save-state";
 import type { PlanInfo } from "@/lib/billing-client";
 import { pageProjectId } from "@/lib/list-order";
 import { PAGES_TRASHED_EVENT } from "@/lib/page-assistant-events";
@@ -161,6 +162,7 @@ export function subscribeDialogCacheClear(listener: () => void) {
 
 export function clearDialogCaches() {
   identityEpoch += 1;
+  clearAnswerSaves();
   workspacePages = null;
   projectDetails.clear();
   cachedPlan = null;

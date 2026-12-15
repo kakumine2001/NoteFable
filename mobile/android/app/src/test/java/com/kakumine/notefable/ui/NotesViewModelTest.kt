@@ -628,6 +628,23 @@ class NotesViewModelTest {
     }
 
     @Test
+    fun `a missing saved answer link is cleared only after a successful lookup`() = runTest(dispatcher) {
+        val backend = FakeNotes()
+        val vm = notesVm(backend)
+        val missing = mutableSetOf<String>()
+        vm.onAnswerPageAvailability = { ids, available -> if (!available) missing.addAll(ids) }
+        backend.failNext = IOException("offline")
+        vm.openNoteFromLink("offline")
+        advanceUntilIdle()
+        assertTrue(missing.isEmpty())
+        vm.openNoteFromLink("gone")
+        advanceUntilIdle()
+        assertEquals(setOf("gone"), missing)
+        vm.onPagesTrashed(listOf("a"))
+        assertTrue("a" in missing)
+    }
+
+    @Test
     fun `missing page closes the editor without flushing and refreshes`() = runTest(dispatcher) {
         val backend = FakeNotes()
         val vm = notesVm(backend)

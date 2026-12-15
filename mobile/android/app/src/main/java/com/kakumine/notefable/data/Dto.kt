@@ -64,6 +64,7 @@ data class MessageDto(
     val pages: List<ChatProjectNote> = emptyList(),
     /** 有别的版本时才有；只有一个版本时为空。 */
     val versions: MessageVersions? = null,
+    val savedPageId: String? = null,
 )
 
 @Serializable
