@@ -8,6 +8,8 @@ import { lineEndpoints } from "@/lib/slides/geometry";
 import { createSlide } from "@/lib/slides/layouts";
 import { normalizeDeck, SHAPE_KINDS, type SlideElement } from "@/lib/slides/model";
 import { richDocText } from "@/lib/slides/rich-text";
+import { contrastRatio, MIN_TEXT_CONTRAST, slideBackgroundHex } from "@/lib/slides/ai-fit";
+import { resolveColor, resolveTheme } from "@/lib/slides/themes";
 
 const asset = "/api/pages/files?key=note-files%2Fmine%2F123e4567-e89b-12d3-a456-426614174000.png&name=cat.png";
 const properties = (values: Record<string, string>) => Object.entries(values).map(([property, value]) => ({ property, value }));
@@ -21,6 +23,73 @@ const arrange = (action: string, elementIds: string[], fields: object = {}) => (
 const rect = (id: string, x: number, y = 100) => ({ ...createShapeElement("rect"), id, x, y, w: 100, h: 100 });
 
 describe("precise slide edits", () => {
+  it("accepts empty provider placeholders without clearing data or selecting a board", () => {
+    const deck = buildAiSlidesDeck({ title: "T", slides: [{ layout: "blank", elements: [
+      { elementType: "text", body: "Example", x: 100, y: 50, group: "", boardId: "", frameId: "" },
+    ] }] }).deck;
+    expect(deck.slides[0].elements[0].group).toBeUndefined();
+    const input = base({ ...createTableElement(2, 2), id: "table", x: 50, y: 50 },
+      { ...createImageElement(asset, 120, 120), id: "im", alt: "Photo" }, rect("box", 1500));
+    const result = applySlidesEdits(input, [
+      update("table", { cells: [{ row: 1, column: 1, text: "Value" }], rows: [], cols: [] }),
+      update("im", { body: "   ", x: 160, alt: "" }),
+      arrange("duplicate", ["box"], { offset: [], ref: "", toSlideId: "" }),
+    ]);
+    const elements = result.deck.slides[0].elements;
+    expect(elements[0]).toMatchObject({ rows: [expect.objectContaining({ cells: [{ text: "Value" }, { text: "" }] }), expect.anything()] });
+    expect(elements[1]).toMatchObject({ alt: "Photo", x: 160 });
+    expect(elements.at(-1)).toMatchObject({ x: 1524 });
+  });
+
+  it("measures dense lists with the actual element style, and allows the same fit tolerance at page edges", () => {
+    const body = Array.from({ length: 16 }, (_, i) => `- Item ${i + 1}: important content`).join("\n");
+    const full = { x: 100, y: 50, w: 1700, h: 900, style: properties({ size: "18" }) };
+    const result = applySlidesEdits(base(), [add("text", { ...full, body })]);
+    const el = result.deck.slides[0].elements[0];
+    if (el.type !== "text") throw Error("missing text");
+    expect(richDocText(el.doc)).toContain("Item 16");
+    expect(() => applySlidesEdits(base(), [add("text", { ...full, h: 90, body })])).toThrow(/overflow/);
+    expect(() => applySlidesEdits(base(), [add("shape", { x: 100, y: 0, w: 400, h: 84, body: "Banner" })])).not.toThrow();
+  });
+
+  it("keeps default text and table colors readable on dark fixed and token backgrounds, respecting explicit styling", () => {
+    const source = base({ ...createTextElement("Readable"), id: "t" });
+    for (const op of [{ op: "update_slide", slideId: "s" }, { op: "update_slides", allSlides: true }]) {
+      for (const background of ["#000000", "heading"]) {
+        const { deck } = applySlidesEdits(source, [{ ...op, background },
+          add("table", { x: 40, y: 40, style: properties({ border: "#556677" }) })]);
+        const [text, table] = deck.slides[0].elements;
+        if (text.type !== "text" || table.type !== "table") throw new Error("missing content");
+        const bg = slideBackgroundHex(deck.slides[0], deck.theme);
+        for (const el of [text, table]) {
+          expect(contrastRatio(resolveColor(el.style.color, resolveTheme(deck.theme)), bg)).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+        }
+        expect(table.style.border).toBe("#556677");
+      }
+    }
+    const defaulted = { ...source, slides: source.slides.map(slide => ({ ...slide, background: null })) };
+    expect(applySlidesEdits(defaulted, [{ op: "update_slides", allSlides: true, background: "background" }]).unchanged).toBe(true);
+  });
+
+  it("clears a singleton group and flags disappearing media even when deleting the whole slide", () => {
+    const source = base({ ...rect("a", 100), group: "pair" }, { ...rect("b", 400), group: "pair" }, createImageElement(asset, 400, 200));
+    const result = applySlidesEdits(source, [{ op: "delete_element", slideId: "s", elementId: "a" }]);
+    expect(result.deck.slides[0].elements[0].group).toBeUndefined();
+    const deleted = applySlidesEdits(source, [{ op: "delete_slides", slideIds: ["s"] }]);
+    expect(deleted.changes[0].dropsMedia).toBe(true);
+  });
+
+  it("allows intentional replacement of overlong table content and image alt, guarding unrelated edits", () => {
+    const source = base({ ...createTableElement(1, 1), id: "table" }, { ...createImageElement(asset, 120, 120), id: "image" });
+    const [table, image] = source.slides[0].elements;
+    if (table.type !== "table" || image.type !== "image") throw Error("missing content");
+    table.rows[0].cells[0].text = "x".repeat(2001);
+    image.alt = "y".repeat(501);
+    expect(() => applySlidesEdits(source, [update("table", { x: 500 })])).toThrow();
+    const repaired = applySlidesEdits(source, [update("table", { rows: [["Fixed"]] }), update("image", { alt: "Photo" })]);
+    expect(repaired.deck.slides[0].elements).toMatchObject([{ rows: [{ cells: [{ text: "Fixed" }] }] }, { alt: "Photo" }]);
+  });
+
   it("builds editable custom slides and maps a local group to an internal ID", () => {
     const out = buildAiSlidesDeck({ title: "Review", slides: [{
       layout: "blank", hidden: true, transition: "slide", background: "#111111", sectionBreak: true,

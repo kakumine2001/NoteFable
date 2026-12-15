@@ -4,7 +4,7 @@ import { createAttachmentResolver } from "@/lib/note-attachments";
 import { NoteValidationError } from "@/lib/note-document";
 import { msg } from "@/lib/i18n/translate";
 import { PageEditError } from "@/lib/page-edit";
-import { AdapterError, MAX_READ_CHARS, type AdapterContext, type PageAdapter } from "@/lib/page-ai/adapter";
+import { AdapterError, MAX_READ_CHARS, type AdapterContext, type AdapterPage, type PageAdapter } from "@/lib/page-ai/adapter";
 import { opIndexOf } from "@/lib/page-ai/observability";
 import { readSlides } from "@/lib/page-ai/canvas-adapter";
 import { PAGE_STORAGE } from "@/lib/page-ai/storage";
@@ -245,6 +245,7 @@ function asObject(value: unknown): Record<string, unknown> {
 async function withSlideAttachments<T extends object>(
   ctx: AdapterContext,
   label: string,
+  page: AdapterPage | null,
   entries: unknown,
   keys: readonly string[],
   work: (resolved: unknown) => { draft: T; filePaths: readonly string[] },
@@ -283,7 +284,7 @@ async function withSlideAttachments<T extends object>(
           if (markdowns[index] !== slot.cleaned) slot.entry[slot.key] = markdowns[index];
         });
       }
-      await resolveSlideFrames(ctx, targets, resolver.copied);
+      await resolveSlideFrames(ctx, targets, resolver.copied, page, label);
       resolved = copies;
     }
     const { draft, filePaths } = work(resolved);
@@ -335,7 +336,7 @@ export const slidesAdapter: PageAdapter = {
       if (value.title !== null && value.title !== undefined && typeof value.title !== "string") {
         throw new AdapterError("title must be a string or null.", label);
       }
-      return withSlideAttachments(ctx, label, value.operations, ["body", "secondBody"], (operations) => {
+      return withSlideAttachments(ctx, label, page, value.operations, ["body", "secondBody"], (operations) => {
         try {
           const result = applySlidesEdits(page.data, operations);
           const requestedTitle = typeof value.title === "string" ? value.title.trim() : "";
@@ -393,7 +394,7 @@ export const slidesAdapter: PageAdapter = {
         throw new AdapterError("theme must be an object or null.", label);
       }
 
-      return withSlideAttachments(ctx, label, value.slides ?? [], ["body"], (slides) => {
+      return withSlideAttachments(ctx, label, null, value.slides ?? [], ["body"], (slides) => {
         try {
           const built = buildAiSlidesDeck({
             title,

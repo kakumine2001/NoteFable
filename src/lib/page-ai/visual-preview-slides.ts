@@ -137,11 +137,10 @@ function inlineToStyledRuns(
       else if (mark.type === "code") {
         code = true;
         fontFamily = FONT_MONO;
-        fontSize = Math.max(10, Math.round(fontSize * 0.88));
         backgroundColor = codeBg;
       } else if (mark.type === "link") {
         underline = true;
-        color = accentColor;
+        if (!node.marks?.some(mark => mark.type === "color")) color = accentColor;
       } else if (mark.type === "color") {
         color = sanitizeOpaqueColor(resolveColor(mark.attrs.color, theme), baseColor);
       } else if (mark.type === "size") {
@@ -149,6 +148,7 @@ function inlineToStyledRuns(
       }
     }
 
+    if (code) fontSize = Math.max(10, Math.round(fontSize * 0.88));
     runs.push({ text: node.text, fontSize, fontFamily, color, backgroundColor, bold, italic, underline, strike, code });
   }
   return runs;
@@ -601,8 +601,8 @@ export function renderSlideSvg(data: unknown, slideNumber?: number, asset?: Asse
           break;
         }
         const clip = nextId();
-        const radius = el.type === "image" ? el.radius : 0;
-        defs.push(`<clipPath id="${clip}"><rect width="${fmt(el.w)}" height="${fmt(el.h)}" rx="${fmt(radius)}"/></clipPath>`);
+        const radius = el.type === "image" ? Math.min(el.radius, el.w / 2, el.h / 2) : 0;
+        defs.push(`<clipPath id="${clip}"><rect width="${fmt(el.w)}" height="${fmt(el.h)}" rx="${fmt(radius)}" ry="${fmt(radius)}"/></clipPath>`);
         const fit = el.type === "image" && el.fit === "cover" ? "slice" : "meet";
         inner = `<image width="${fmt(el.w)}" height="${fmt(el.h)}" clip-path="url(#${clip})" preserveAspectRatio="xMidYMid ${fit}" xlink:href="data:image/png;base64,${photo.base64}"/>`;
         break;

@@ -414,12 +414,22 @@ export function adoptSlideColors(
   source: Slide,
   target: Slide,
   theme: DeckTheme,
-  options: { keepIds?: ReadonlySet<string>; bodySource?: TextElement | null } = {},
+  options: { keepIds?: ReadonlySet<string>; bodySource?: TextElement | null; explicit?: ReadonlySet<string>; backgroundChange?: boolean } = {},
 ): Slide {
   const pinnedText = source.elements.some((el) => el.type === "text" && isHexColor(el.style.color));
-  if (!isHexColor(target.background) && !isHexColor(source.background) && !pinnedText) return target;
+  if (!target.background && !source.background && !pinnedText && !options.explicit) return target;
   const resolved = resolveTheme(theme);
-  const background = slideBackgroundHex({ background: target.background ?? source.background }, theme);
+  const background = slideBackgroundHex(options.backgroundChange ? target : { background: target.background ?? source.background }, theme);
+  const contrasting = (against: string, role: string | undefined) => {
+    // Retain a theme token when switching backgrounds so another change
+    // can adapt it again, without overriding an explicitly pinned color.
+    if (options.backgroundChange) {
+      for (const token of ["heading", "text", "background"] as const) {
+        if (contrastRatio(resolved.palette[token], against) >= MIN_TEXT_CONTRAST) return token;
+      }
+    }
+    return readableColor(source, against, role);
+  };
   const roleSource = (role: string | undefined): TextElement | undefined => {
     if (role === "body" && options.bodySource) return options.bodySource;
     if (!role) return undefined;
@@ -428,26 +438,29 @@ export function adoptSlideColors(
   let changed = false;
   const elements = target.elements.map((el) => {
     if (options.keepIds?.has(el.id)) return el;
-    if (el.type === "text") {
+    if (el.type === "text" || (el.type === "shape" && !isRichDocEmpty(el.doc))) {
+      if (options.explicit?.has("color") || (options.backgroundChange && isHexColor(el.style.color))) return el;
       const from = roleSource(el.role);
       let style = el.style;
-      if (from && isHexColor(from.style.color)) style = { ...style, color: from.style.color, font: from.style.font };
+      if (!options.backgroundChange && !options.explicit && from && isHexColor(from.style.color)) style = { ...style, color: from.style.color, font: from.style.font };
       const against = el.fill ? resolveColor(el.fill, resolved, "surface") : background;
       if (contrastRatio(resolveColor(style.color, resolved, "text"), against) < MIN_TEXT_CONTRAST) {
-        style = { ...style, color: readableColor(source, against, el.role) };
+        style = { ...style, color: contrasting(against, el.role) };
       }
       if (style === el.style) return el;
       changed = true;
       return { ...el, style };
     }
     if (el.type === "table") {
-      if (contrastRatio(resolveColor(el.style.color, resolved, "text"), background) >= MIN_TEXT_CONTRAST) return el;
-      const color = readableColor(source, background, "body");
-      const headerFill = contrastRatio(color as string, resolveColor(el.style.headerFill, resolved, "surface")) >= MIN_TEXT_CONTRAST
-        ? el.style.headerFill
-        : (background as ColorRef);
+      const keep = (field: "color" | "border" | "headerFill") => options.explicit?.has(field) || (options.backgroundChange && isHexColor(el.style[field]));
+      const readable = (color: ColorRef) => contrastRatio(resolveColor(color, resolved, "text"), background) >= MIN_TEXT_CONTRAST;
+      const color = keep("color") || readable(el.style.color) ? el.style.color : contrasting(background, "body");
+      const border = keep("border") || readable(el.style.border) || color === el.style.color ? el.style.border : color;
+      const headerFill = keep("headerFill") || contrastRatio(resolveColor(color, resolved, "text"), resolveColor(el.style.headerFill, resolved, "surface")) >= MIN_TEXT_CONTRAST
+        ? el.style.headerFill : target.background ?? "background";
+      if (color === el.style.color && headerFill === el.style.headerFill && border === el.style.border) return el;
       changed = true;
-      return { ...el, style: { ...el.style, color, border: color, headerFill } };
+      return { ...el, style: { ...el.style, color, border, headerFill } };
     }
     return el;
   });

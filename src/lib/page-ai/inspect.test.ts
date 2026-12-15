@@ -87,4 +87,17 @@ describe("inspection of actual editor content", () => {
     expect(details).toContain('"layer":2');
     expect(details).not.toMatch(/private|secret|shape/);
   });
+
+  it("shows paragraph alignment and marked text without copying link destinations into style metadata", () => {
+    const data = { slides: [{ id: "s", elements: [{ type: "text", id: "t", doc: { type: "doc", content: [
+      { type: "paragraph", attrs: { align: "right" }, content: [{ type: "text", text: "Target", marks: [
+        { type: "underline" }, { type: "color", attrs: { color: "#dc2626" } },
+        { type: "size", attrs: { size: 64 } }, { type: "link", attrs: { href: "https://private.example" } },
+      ] }] },
+    ] } }] }] };
+    const details = inspectSlides({ ...page, data, focusIds: ["t"] }, 2000);
+    expect(details).toContain('"align":"right"');
+    expect(details).toContain('"text":"Target","marks":["underline",{"color":"#dc2626"},{"size":64},"link"]');
+    expect(details).not.toContain("private.example");
+  });
 });

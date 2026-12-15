@@ -59,8 +59,8 @@ import {
   type ThemeMode,
   type WhiteboardElement,
 } from "@/lib/slides/model";
-import { blocksHaveVisibleContent, noteInlineToRich, noteToDeckResult } from "@/lib/slides/note-to-deck";
-import { cloneSlide, deleteSlides, setHidden, setTransition } from "@/lib/slides/ops";
+import { blocksHaveVisibleContent, noteInlineToRich, noteToDeckResult, textBoxContent } from "@/lib/slides/note-to-deck";
+import { cloneSlide, deleteSlides, setHidden, setTransition, ungroupElements } from "@/lib/slides/ops";
 import {
   isRichDocEmpty,
   normalizeRichDoc,
@@ -510,7 +510,7 @@ function applyMetadata(
 }
 
 function backgroundColor(value: unknown): ColorRef | null {
-  if (value == null) return null;
+  if (value == null || (typeof value === "string" && !value.trim())) return null;
   if (!isColorRef(value)) throw new SlidesEditError("background must be a theme color or #rrggbb.");
   return value;
 }
@@ -518,7 +518,7 @@ function backgroundColor(value: unknown): ColorRef | null {
 function withSlideAppearance(slide: Slide, background: ColorRef | null, sectionBreak: boolean | null, section: string | null) {
   if (sectionBreak === false && section) throw new SlidesEditError("A named section requires a section break.");
   let next = slide;
-  if (background !== null) {
+  if (background !== null && (slide.background ?? "background") !== background) {
     next = { ...next };
     if (background === "background") delete next.background;
     else next.background = background;
@@ -1022,7 +1022,11 @@ function editOneElement(slide: Slide, before: SlideElement | undefined, raw: Rec
   const prompt = validateImagePrompt(asOptionalString(raw.imagePrompt, "imagePrompt"), null);
   let dropsFormatting = false;
   const element = editSlideElement(before, raw, body, prompt, (target, text) => {
-    const parsed = singleBodyRichDoc(text, theme);
+    const rawDoc = textBoxContent(parseBodyMarkdown(text));
+    const parsed = rawDoc && normalizeRichDoc(rawDoc);
+    if (parsed && stableStringify(extractLosslessRichDocSignature(parsed)) !== stableStringify(extractLosslessRichDocSignature(rawDoc))) {
+      throw new SlidesEditError("This text is too long or deeply nested for a single element. Split it into multiple elements.");
+    }
     if (!parsed || (text.trim() && isRichDocEmpty(parsed))) {
       throw new SlidesEditError("Element body must fit in a single text box without tables, images or multi-slide overflow. Shorten the text or use update_slide.");
     }
@@ -1031,10 +1035,10 @@ function editOneElement(slide: Slide, before: SlideElement | undefined, raw: Rec
     dropsFormatting = dropsUnwritableFormatting([target.doc], [doc]);
     return doc;
   });
-  if (!before && (element.type === "text" || element.type === "table") &&
-      !(Array.isArray(raw.style) && raw.style.some((item) => ["color", "border", "headerFill"].includes(item.property)))) {
-    // 明示した配色は優先し、既定色で置くときだけ元の固定背景に合わせる。
-    return { element: adoptSlideColors(slide, { ...slide, elements: [element] }, theme).elements[0], dropsFormatting };
+  if (!before && (element.type === "text" || element.type === "table" || element.type === "shape")) {
+    const explicit = new Set(Array.isArray(raw.style) ? raw.style.map(item => item.property) : []);
+    const adapted = adoptSlideColors(slide, { ...slide, elements: [element] }, theme, { explicit });
+    return { element: adapted.elements[0], dropsFormatting };
   }
   return { element, dropsFormatting };
 }
@@ -1877,6 +1881,7 @@ type SlideRawExemptions = {
   tables?: boolean;
   headingRole?: "title" | "attribution";
   elementIds?: Set<string>;
+  imageAltIds?: Set<string>;
 };
 
 function assertRawSlideNotLossy(rawSlide: unknown, initialSlide: Slide, index: number, exemption?: SlideRawExemptions): void {
@@ -1937,7 +1942,7 @@ function assertRawSlideNotLossy(rawSlide: unknown, initialSlide: Slide, index: n
         }
       }
     } else if (initEl.type === "image") {
-      if (typeof rawEl.alt === "string" && rawEl.alt !== initEl.alt) {
+      if (!exemption?.imageAltIds?.has(initEl.id) && typeof rawEl.alt === "string" && rawEl.alt !== initEl.alt) {
         throw new SlidesEditError(`Restyle invariant violated: stored image alt would be truncated on slide ${initialSlide.id} element ${initEl.id}.`);
       }
       if (typeof rawEl.src === "string" && rawEl.src && rawEl.src !== initEl.src) {
@@ -2071,7 +2076,7 @@ export function buildAiSlidesDeck(input: BuildAiSlidesDeckInput): BuildAiSlidesD
         const additions = entry.elements.map((item, j) => {
           requireFields(item, ["elementType", "body", "imagePrompt", "group", ...ELEMENT_PATCH_FIELDS], `slides[${i}].elements[${j}]`);
           const { element } = editOneElement(created[0], undefined, item, theme);
-          if (item.group == null) return element;
+          if (item.group == null || (typeof item.group === "string" && !item.group.trim())) return element;
           if (typeof item.group !== "string" || !item.group.trim() || item.group.length > 120) throw new SlidesEditError("group must be a short nonempty label.");
           const group = groups.get(item.group) ?? newId();
           groups.set(item.group, group);
@@ -2397,7 +2402,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
   let allOpsAreRestyle = rawOperations.length > 0;
   let restyleOpCount = 0;
   const rawExemptions = new Map<string, SlideRawExemptions>();
-  const exemptSlide = (slideId: string, patch: { entireSlide?: boolean; notes?: boolean; section?: boolean; bodyElements?: boolean; freeText?: boolean; tables?: boolean; headingRole?: "title" | "attribution"; elementId?: string }) => {
+  const exemptSlide = (slideId: string, patch: Omit<SlideRawExemptions, "elementIds" | "imageAltIds"> & { elementId?: string; altId?: string }) => {
     if (!initialLayoutById.has(slideId)) return;
     const prev = rawExemptions.get(slideId) ?? {};
     const elementIds = prev.elementIds ? new Set(prev.elementIds) : new Set<string>();
@@ -2412,6 +2417,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
       ...(patch.tables ? { tables: true } : {}),
       ...(patch.headingRole ? { headingRole: patch.headingRole } : {}),
       ...(elementIds.size ? { elementIds } : {}),
+      ...(patch.altId ? { imageAltIds: new Set([...(prev.imageAltIds ?? []), patch.altId]) } : {}),
     });
   };
   // 結果の要約に載せる注意（本文があふれて続きのスライドを足した、など）。スライドは番号ではなく ID で言う（番号は後の操作でずれる）。
@@ -2459,7 +2465,11 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
         const before = deck;
         if (hidden !== null) deck = setHidden(deck, ids, hidden);
         if (transition !== null) deck = setTransition(deck, ids, transition);
-        if (background) deck = { ...deck, slides: deck.slides.map((s) => ids.has(s.id) ? withSlideAppearance(s, background, null, null) : s) };
+        if (background) deck = { ...deck, slides: deck.slides.map((slide) => {
+          if (!ids.has(slide.id)) return slide;
+          const changed = withSlideAppearance(slide, background, null, null);
+          return changed === slide ? slide : adoptSlideColors(slide, changed, deck.theme, { backgroundChange: true });
+        }) };
         const describe = (s: Slide) => [s.hidden ? "hidden" : "visible", s.background ?? "background", s.transition ?? "none"].join(", ");
         deck.slides.forEach((slide, i) => {
           if (!ids.has(slide.id) || describe(before.slides[i]) === describe(slide)) return;
@@ -2508,6 +2518,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
           });
         }
         let updated = withSlideAppearance(applyMetadata(primary, { notes, hidden, transition, section }), background, sectionBreak, section);
+        if (source !== beforeSlide) updated = adoptSlideColors(beforeSlide, updated, deck.theme, { backgroundChange: true });
         if (imageLayout && updated.layout !== imageLayout) {
           updated = layoutUpdatedSlideChecked(beforeSlide, updated, imageLayout, deck.theme);
         } else if (updated.layout === "twoColumn" && body !== null && continuations.length === 0) {
@@ -2569,13 +2580,13 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
         const slideId = resolveSlideId(asOptionalString(rawOp.slideId, "slideId"), deck, refs, "slideId");
         const idx = findSlideIndexOrThrow(deck, slideId);
         const before = deck.slides[idx];
-        const dest = rawOp.toSlideId == null ? idx : findSlideIndexOrThrow(deck, resolveSlideId(asOptionalString(rawOp.toSlideId, "toSlideId"), deck, refs, "toSlideId"));
+        const dest = !hasContent("toSlideId", rawOp.toSlideId) ? idx : findSlideIndexOrThrow(deck, resolveSlideId(asOptionalString(rawOp.toSlideId, "toSlideId"), deck, refs, "toSlideId"));
         if (!Array.isArray(rawOp.elementIds) || !rawOp.elementIds.length || rawOp.elementIds.length > MAX_SLIDE_ELEMENTS) {
           throw new SlidesEditError("arrange_elements requires a non-empty list of elementIds.");
         }
         const ids = new Set(rawOp.elementIds.map((id) => resolveElement(before, id).id));
         if (ids.size !== rawOp.elementIds.length) throw new SlidesEditError("Duplicate elementIds in selection.");
-        const ref = asOptionalString(rawOp.ref, "ref");
+        const ref = asOptionalString(rawOp.ref, "ref")?.trim() || null;
         if (ref !== null && rawOp.action !== "duplicate") throw new SlidesEditError("Only duplicate can name a new element with ref.");
         const { next, target, added, selection } = arrangeSlideElements(before, deck.slides[dest], ids, rawOp);
         if (rawOp.action === "duplicate") {
@@ -2613,7 +2624,11 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
         preciseEdits = true;
         if (rawOp.op === "delete_element" && target) {
           exemptSlide(slideId, { elementId: target.id });
-          const updated = { ...beforeSlide, elements: beforeSlide.elements.filter((el) => el.id !== target.id) };
+          let updated = { ...beforeSlide, elements: beforeSlide.elements.filter((el) => el.id !== target.id) };
+          if (target.group) {
+            const rest = updated.elements.filter(el => el.group === target.group);
+            if (rest.length === 1) updated = ungroupElements(updated, new Set([rest[0].id]));
+          }
           deck = { ...deck, slides: deck.slides.map((s, i) => (i === idx ? updated : s)) };
           addFocus(slideId);
           changes.push({
@@ -2623,7 +2638,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
           break;
         }
         const { element, dropsFormatting } = editOneElement(beforeSlide, target, rawOp, deck.theme);
-        if (!target) recordAdded([element], asOptionalString(rawOp.ref, "ref"));
+        if (!target) recordAdded([element], asOptionalString(rawOp.ref, "ref")?.trim() || null);
         if (element.type === "image" && element.pendingImagePrompt && (target?.type !== "image" || target.pendingImagePrompt !== element.pendingImagePrompt)) {
           warnPendingImage(slideId);
         }
@@ -2633,7 +2648,14 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
         const section = hasContent("section", rawOp.section) ? validateSectionText(asOptionalString(rawOp.section, "section")) : null;
         exemptSlide(slideId, {
           notes: notes !== null, section: section !== null,
-          elementId: target && hasContent("body", rawOp.body) && (target.type === "text" || target.type === "shape") ? target.id : undefined,
+          altId: target?.type === "image" && hasContent("alt", rawOp.alt) ? target.id : undefined,
+          elementId: target && (
+            ((target.type === "text" || target.type === "shape") && rawOp.body != null &&
+              (hasContent("body", rawOp.body) || (element.type === target.type && isRichDocEmpty(element.doc)))) ||
+            (target.type === "table" && hasContent("rows", rawOp.rows)) ||
+            (target.type === "image" && hasContent("body", rawOp.body)) ||
+            (target.type === "whiteboard" && hasContent("boardId", rawOp.boardId))
+          ) ? target.id : undefined,
         });
         const updated = applyMetadata(
           target ? { ...beforeSlide, elements: beforeSlide.elements.map((el) => el.id === target.id ? element : el) } : appendElements(beforeSlide, [element]),
@@ -3022,6 +3044,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
             block: 0,
             target: { type: "slide", number: target.idx + 1 },
             before: slideSummary(target.slide),
+            ...(target.slide.elements.some(isPreservedMediaElement) ? { dropsMedia: true } : {}),
           });
         }
         deck = deleteSlides(deck, new Set(targetIds));

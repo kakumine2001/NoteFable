@@ -3,7 +3,8 @@ import { blocksToMarkdown, flattenBlocks, type NoteBlock } from "@/lib/note-mark
 import { noteFilePaths } from "@/lib/note-files";
 import { createdSlidesPreview, slideSummary } from "@/lib/slides/ai-edit";
 import { pendingSlideImageTasks } from "@/lib/slides/ai-images";
-import { normalizeDeck } from "@/lib/slides/model";
+import { deckImageSources, normalizeDeck } from "@/lib/slides/model";
+import { parseNoteFileUrl } from "@/lib/note-file-keys";
 import { storedToScene, type WhiteboardElement } from "@/lib/whiteboard/scene";
 import type { PageAdapter } from "./adapter";
 import { clipWithEllipsis } from "./clip";
@@ -77,7 +78,12 @@ export const reconcileSlides: Reconcile = (base, page, steps) => {
     changes.push({ op: "update", block: 0, before: theme(previous.theme), after: theme(deck.theme) });
   }
   if (changes.length) {
-    if (steps.some(change => change.dropsMedia)) changes[0].dropsMedia = true;
+    const key = (url: string) => {
+      const parsed = parseNoteFileUrl(url);
+      return parsed && parsed !== "empty" ? parsed.path : url;
+    };
+    const retained = new Set(deckImageSources(deck).map(key));
+    if (deckImageSources(previous).some(url => !retained.has(key(url)))) changes[0].dropsMedia = true;
     if (steps.some(change => change.dropsFormatting)) changes[0].dropsFormatting = true;
   }
   return { changes, summary };

@@ -2,6 +2,7 @@ import { COLUMN, COLUMN_LIST } from "@/lib/note-columns";
 import { MAX_NOTE_BLOCK_DEPTH } from "@/lib/note-document";
 import { blocksToMarkdown, type NoteBlock } from "@/lib/note-markdown";
 import { normalizeDeck, SLIDE_HEIGHT, SLIDE_WIDTH, type SlideElement } from "@/lib/slides/model";
+import type { RichBlock } from "@/lib/slides/rich-text";
 import { storedToScene, type WhiteboardElement } from "@/lib/whiteboard/scene";
 import { AdapterError, MAX_READ_CHARS, MAX_READ_IDS, type AdapterPage } from "./adapter";
 import { clipWithEllipsis, safeSlice, safeStart } from "./clip";
@@ -158,12 +159,36 @@ export function inspectWhiteboard(page: AdapterPage, budget: number) {
   return lines("Exact element geometry (px before rotation, layers back to front):", selected(), budget);
 }
 
+function slideSpans(blocks: RichBlock[]) {
+  const spans: object[] = [];
+  let paragraph = 0;
+  function visit(content: RichBlock[]) {
+    for (const node of content) {
+      if (spans.length >= 16) return;
+      if (node.type === "bullet_list" || node.type === "ordered_list") {
+        for (const item of node.content) visit(item.content);
+      } else if (node.type === "paragraph") {
+        paragraph++;
+        if (node.attrs?.align) spans.push({ paragraph, align: node.attrs.align });
+        for (const run of node.content ?? []) {
+          if (spans.length >= 16) return;
+          if (run.type !== "text" || !run.marks?.length) continue;
+          const marks = run.marks.map(mark => mark.type === "color" || mark.type === "size" ? mark.attrs : mark.type);
+          spans.push({ paragraph, text: clipWithEllipsis(run.text, 80), marks });
+        }
+      }
+    }
+  }
+  visit(blocks);
+  return spans.length ? spans : undefined;
+}
+
 function slideFacts(slideId: string, el: SlideElement, layer: number) {
   const { id, type, x, y, w, h, rotation, opacity, group, role } = el;
   const box = { slideId, id, type, x, y, w, h, rotation, opacity, group, role, layer };
   switch (el.type) {
-    case "text": return { ...box, style: el.style, fill: el.fill, autoHeight: el.autoHeight };
-    case "shape": return { ...box, shape: el.shape, style: el.style, fill: el.fill, stroke: el.stroke, strokeWidth: el.strokeWidth, dash: el.dash };
+    case "text": return { ...box, style: el.style, fill: el.fill, autoHeight: el.autoHeight, spans: slideSpans(el.doc.content) };
+    case "shape": return { ...box, shape: el.shape, style: el.style, fill: el.fill, stroke: el.stroke, strokeWidth: el.strokeWidth, dash: el.dash, spans: slideSpans(el.doc.content) };
     case "line": return { ...box, stroke: el.stroke, strokeWidth: el.strokeWidth, dash: el.dash, start: el.start, end: el.end, flipH: el.flipH, flipV: el.flipV };
     case "image": return { ...box, fit: el.fit, radius: el.radius, empty: !el.src };
     case "table": return { ...box, rows: el.rows.length, cols: el.cols, header: el.header, style: el.style };

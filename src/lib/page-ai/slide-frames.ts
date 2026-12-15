@@ -8,7 +8,8 @@ import { storeFile } from "@/lib/stored-files";
 import { StorageLimitError } from "@/lib/usage-plans";
 import { validWhiteboardEmbedFrameId, validWhiteboardEmbedPageId } from "@/lib/whiteboard/embed-id";
 import { listWhiteboardFrames } from "@/lib/whiteboard/frames";
-import { AdapterError, type AdapterContext } from "./adapter";
+import { normalizeDeck } from "@/lib/slides/model";
+import { AdapterError, type AdapterContext, type AdapterPage } from "./adapter";
 
 // Snapshot the same owned, live saved board the slide editor would pick.
 // The link and source version are generated here, never supplied as data by
@@ -39,27 +40,39 @@ async function capture(ctx: AdapterContext, pageId: string, frameId: string, cop
   };
 }
 
-export async function resolveSlideFrames(ctx: AdapterContext, entries: unknown[], copied: string[]) {
-  const sources = new Map<string, { boardId: string; frameId: string; targets: object[] }>();
-  for (const entry of entries) {
+export async function resolveSlideFrames(ctx: AdapterContext, entries: unknown[], copied: string[], page: AdapterPage | null, label: string) {
+  const sources = new Map<string, { boardId: string; frameId: string; targets: object[]; index: number }>();
+  const invalid = (message: string, index: number) => new AdapterError(message, label, { code: "slide_frame", ...(page ? { opIndex: index } : {}) });
+  let deck: ReturnType<typeof normalizeDeck> | undefined;
+  for (const [index, entry] of entries.entries()) {
     if (!entry || typeof entry !== "object") continue;
-    const { boardId, frameId, elementType, op } = entry as Record<string, unknown>;
-    if (boardId == null && frameId == null) continue;
-    if ((elementType !== "whiteboard" && !(elementType == null && op === "update_element")) ||
+    const { boardId, frameId, elementType, op, slideId, elementId } = entry as Record<string, unknown>;
+    const blank = (value: unknown) => value == null || (typeof value === "string" && !value.trim());
+    if (blank(boardId) && blank(frameId)) continue;
+    if ((elementType !== "whiteboard" && !(blank(elementType) && op === "update_element")) ||
+        (page && op !== "update_element" && op !== "add_element") ||
         !boardId || !validWhiteboardEmbedPageId(boardId) || !validWhiteboardEmbedFrameId(frameId ?? "")) {
-      throw new AdapterError("A whiteboard snapshot needs a saved boardId and an optional frameId from that board.");
+      throw invalid("A whiteboard snapshot needs a saved boardId and an optional frameId from that board.", index);
+    }
+    if (page && op === "update_element") {
+      deck ??= normalizeDeck(page.data);
+      const existing = deck.slides.find(slide => slide.id === slideId)?.elements.find(item => item.id === elementId);
+      if (existing && existing.type !== "whiteboard") throw invalid("Only a whiteboard snapshot can be refreshed.", index);
     }
     const id = typeof frameId === "string" ? frameId : "";
     const key = JSON.stringify([boardId, id]);
-    const source = sources.get(key) ?? { boardId, frameId: id, targets: [] as object[] };
+    const source = sources.get(key) ?? { boardId, frameId: id, targets: [] as object[], index };
     source.targets.push(entry);
     sources.set(key, source);
   }
   if (sources.size + copied.length > MAX_ATTACHMENT_IMAGES_PER_PROPOSAL) {
     throw new AdapterError(`Use at most ${MAX_ATTACHMENT_IMAGES_PER_PROPOSAL} distinct images and whiteboard snapshots per proposal.`);
   }
-  for (const { boardId, frameId, targets } of sources.values()) {
-    const snapshot = await capture(ctx, boardId, frameId, copied);
+  for (const { boardId, frameId, targets, index } of sources.values()) {
+    const snapshot = await capture(ctx, boardId, frameId, copied).catch((error: unknown) => {
+      if (error instanceof AdapterError) throw invalid(error.message, index);
+      throw error;
+    });
     for (const target of targets) Object.assign(target, { [RESOLVED_FRAME]: snapshot });
   }
 }

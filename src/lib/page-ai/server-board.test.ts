@@ -117,6 +117,16 @@ describe("whiteboard pixels and transfer into a slide", () => {
     expect(mocks.discard).toHaveBeenCalledWith([mocks.save.mock.calls[0][1].path]);
   });
 
+  it("ignores blank placeholder IDs and rejects a wrong-kind refresh before rendering or allocating a file", async () => {
+    const draft = await create([{ elementType: "shape", boardId: "", frameId: "", x: 50, y: 50 }]);
+    const slide = normalizeDeck(draft.proposed.data).slides[0];
+    await expect(slidesAdapter.edit!.propose(ctx, { ...board, kind: "slides", data: draft.proposed.data }, {
+      operations: [{ op: "update_element", slideId: slide.id, elementId: slide.elements[0].id, boardId: "board" }],
+    })).rejects.toMatchObject({ label: "Edit proposal rejected", meta: { code: "slide_frame", opIndex: 0 } });
+    expect(mocks.load).not.toHaveBeenCalled();
+    expect(mocks.save).not.toHaveBeenCalled();
+  });
+
   it("handles drawings, bound text, frames and pen strokes with no global DOM and rejects pathological input", async () => {
     const { data } = await buildWhiteboardScene({ elements: [
       { type: "ellipse", ref: "start", x: 20, y: 30, width: 200, height: 110, text: "中文 + 日本語" },

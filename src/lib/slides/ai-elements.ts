@@ -26,7 +26,8 @@ const tableFields = ["rows", "rowCount", "columnCount", "cols", "cells"] as cons
 export const ELEMENT_PATCH_FIELDS = [...geometryFields, ...tableFields, "style", "shape", "spans", "alt", "boardId", "frameId"] as const;
 
 type Input = Record<string, unknown> & { [RESOLVED_FRAME]?: SlideFrameAsset };
-const given = (value: unknown) => value != null && !(Array.isArray(value) && !value.length);
+const given = (value: unknown) => value != null && !(Array.isArray(value) && !value.length) &&
+  !(typeof value === "string" && !value.trim());
 
 function numberInRange(value: unknown, name: string, min: number, max: number): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) {
@@ -48,7 +49,9 @@ function cellText(text: unknown) {
 
 // rows は表全体、cells は一部だけ。サイズだけを変える場合はインスペクターと同じく左上を残す。
 function editTable(before: TableElement | undefined, input: Input) {
-  const { rows, cols, cells, rowCount, columnCount } = input;
+  const { cells, rowCount, columnCount } = input;
+  const rows = given(input.rows) ? input.rows : null;
+  const cols = given(input.cols) ? input.cols : null;
   if (rows != null && (!Array.isArray(rows) || !Array.isArray(rows[0]) || !rows[0].length || rows.length > 50 || rows[0].length > 20)) {
     throw new SlidesEditError("rows must be a nonempty rectangular table (at most 50 rows and 20 columns).");
   }
@@ -111,6 +114,7 @@ export function sameImageFile(a: string, b: string): boolean {
 }
 
 function replaceImage(image: ImageElement, body: string | null, prompt: string | null, alt: unknown): ImageElement {
+  body = body?.trim() || null;
   const result = { ...image };
   if (body && prompt) throw new SlidesEditError("Specify one chat image or imagePrompt.");
   if (body) {
@@ -182,19 +186,19 @@ export function editSlideElement(
   const type = before?.type ?? input.elementType;
   if (!before && !ADD_ELEMENT_TYPES.some((name) => name === type)) throw new SlidesEditError("add_element requires elementType text, shape, line, image, whiteboard or table.");
   const frame = input[RESOLVED_FRAME];
-  if ((input.boardId != null || input.frameId != null) && (!frame || type !== "whiteboard")) {
+  if ((given(input.boardId) || given(input.frameId)) && (!frame || type !== "whiteboard")) {
     throw new SlidesEditError("Only a verified whiteboard element accepts boardId and frameId.");
   }
-  if (before && input.elementType != null && input.elementType !== type) throw new SlidesEditError("elementType does not match the existing element.");
+  if (before && given(input.elementType) && input.elementType !== type) throw new SlidesEditError("elementType does not match the existing element.");
   const tableEdit = tableFields.some((key) => given(input[key]));
   const patch = ELEMENT_PATCH_FIELDS.some((key) => given(input[key]));
   if (before && !patch && body === null && !prompt) throw new SlidesEditError("update_element requires body text, an image, geometry, style, spans or table changes.");
   if (tableEdit && type !== "table") throw new SlidesEditError("Only a table accepts rows, cells, cols or table dimensions.");
-  if (type !== "image" && (prompt || input.alt != null)) throw new SlidesEditError("Only an image accepts imagePrompt or alt.");
+  if (type !== "image" && (prompt || given(input.alt))) throw new SlidesEditError("Only an image accepts imagePrompt or alt.");
   if (type !== "text" && type !== "shape" && given(input.spans)) throw new SlidesEditError("Only text and shape elements accept spans.");
   if (type !== "text" && type !== "shape" && type !== "image" && body?.trim()) throw new SlidesEditError(`A ${type} cannot take body text. For tables use rows or cells.`);
-  if (input.shape != null && (type !== "shape" || !SHAPE_KINDS.some((name) => name === input.shape))) throw new SlidesEditError("shape must be a supported shape kind on a shape element.");
-  const shape = input.shape as ShapeKind | null | undefined;
+  if (given(input.shape) && (type !== "shape" || !SHAPE_KINDS.some((name) => name === input.shape))) throw new SlidesEditError("shape must be a supported shape kind on a shape element.");
+  const shape = given(input.shape) ? input.shape as ShapeKind : null;
   let element = before;
   if (!element) {
     switch (type) {
@@ -206,7 +210,7 @@ export function editSlideElement(
         element = createWhiteboardElement(frame);
         break;
       case "image":
-        if (!body && !prompt) throw new SlidesEditError("An image needs a body image line or imagePrompt.");
+        if (!body?.trim() && !prompt) throw new SlidesEditError("An image needs a body image line or imagePrompt.");
         element = createImageElement("", 0, 0);
         break;
       case "table": element = editTable(undefined, input); break;
@@ -219,7 +223,7 @@ export function editSlideElement(
   }
 
   if (element.type === "shape" && shape) element = { ...element, shape };
-  if (element.type === "image") element = replaceImage(element, body, prompt, input.alt);
+  if (element.type === "image") element = replaceImage(element, body, prompt, !given(input.alt) && patch ? null : input.alt);
   const rewriteBody = body !== null && (body.trim() !== "" || !patch);
   if ((element.type === "text" || element.type === "shape") && rewriteBody) {
     element = { ...element, doc: rewrite(element, body) };
@@ -251,6 +255,12 @@ function projectedContent(slide: Slide, checkIds?: Set<string>) {
     if (el.type !== "table" && el.type !== "text" && el.type !== "shape") continue;
     if (el.type !== "table" && isRichDocEmpty(el.doc)) continue;
     const box = el.type === "table" ? el : contentBox(el.type === "shape" ? { ...el, type: "text", autoHeight: false } : el);
+    // Text-fit includes a small tolerance for estimated font metrics. Do
+    // not let that same margin alone push a valid box past the slide edge.
+    if (el.type !== "table" && box.h > el.h && box.h - 24 <= (el.h - 24) * FIT_TOLERANCE) {
+      box.h = el.h;
+      box.y = el.y;
+    }
     const theta = el.rotation * Math.PI / 180;
     const dx = box.x + box.w / 2 - (el.x + el.w / 2);
     const dy = box.y + box.h / 2 - (el.y + el.h / 2);
@@ -296,7 +306,7 @@ export function arrangeSlideElements(source: Slide, destination: Slide, ids: Set
   let target = destination;
   let added: SlideElement[] = [];
   const transfer = action === "move" || action === "duplicate";
-  if (!transfer && (input.toSlideId != null || given(input.offset))) throw new SlidesEditError("Only move and duplicate use toSlideId or offset.");
+  if (!transfer && (given(input.toSlideId) || given(input.offset))) throw new SlidesEditError("Only move and duplicate use toSlideId or offset.");
   switch (action) {
     case "group":
       if (units.length < 2) throw new SlidesEditError("Grouping requires at least two independent selections.");
@@ -321,7 +331,7 @@ export function arrangeSlideElements(source: Slide, destination: Slide, ids: Set
       break;
     case "move": case "duplicate": {
       const cross = source !== destination;
-      const offset = input.offset ?? (cross ? [0, 0] : action === "duplicate" ? [24, 24] : null);
+      const offset = given(input.offset) ? input.offset : (cross ? [0, 0] : action === "duplicate" ? [24, 24] : null);
       if (!Array.isArray(offset) || offset.length !== 2) throw new SlidesEditError("Provide offset [dx,dy] for the selection.");
       const dx = numberInRange(offset[0], "dx", -SLIDE_WIDTH, SLIDE_WIDTH);
       const dy = numberInRange(offset[1], "dy", -SLIDE_HEIGHT, SLIDE_HEIGHT);
