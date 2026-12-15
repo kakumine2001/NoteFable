@@ -307,6 +307,7 @@ export const zhHant: Record<string, string> = {
   "Color: {color}": "顏色：{color}",
   "Colors": "顏色",
   "Columns": "列",
+  "Coming soon": "即將上線",
   "Commercial disclosure": "特定商交易法標示",
   "Compare": "對比",
   "Comparison table": "對比表",

@@ -426,6 +426,7 @@ export const vi: Record<string, string> = {
   "Open": "Mở",
   "From chat": "Từ trò chuyện",
   "to **notes**.": "đến **ghi chú**.",
+  "Coming soon": "Sắp ra mắt",
   "Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.": "Biến câu trả lời của AI thành ghi chú. Viết tiếp, vẽ sơ đồ hoặc tạo trang chiếu.",
   "Open app": "Mở ứng dụng",
   "Open page": "Mở ghi chú",

@@ -426,6 +426,7 @@ export const th: Record<string, string> = {
   "Open": "เปิด",
   "From chat": "จากแชต",
   "to **notes**.": "สู่**โน้ต**",
+  "Coming soon": "เร็ว ๆ นี้",
   "Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.": "เปลี่ยนคำตอบของ AI เป็นโน้ต แล้วเขียนต่อ วาดแผนภาพ หรือทำสไลด์",
   "Open app": "เปิดแอป",
   "Open page": "เปิดโน้ต",

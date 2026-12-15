@@ -323,20 +323,24 @@ a.tl-brand { min-height: 44px; }
 .tl-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 36px 32px; padding-block: 56px; border-top: 1px solid var(--tl-line); }
 .tl-facts h3 { color: var(--tl-ink); font-size: 17px; font-weight: 650; letter-spacing: -0.015em; }
 .tl-facts p { margin-top: 6px; color: var(--tl-muted); font-size: 15px; }
-.tl-footer { display: flex; height: 88px; align-items: center; justify-content: space-between; border-top: 1px solid var(--tl-line); color: var(--tl-muted); font-size: 14px; }
-.tl-footer .tl-brand { font-size: 15px; }
-.tl-footer nav { display: flex; gap: 24px; }
+.tl-stores { display: grid; grid-template-columns: auto auto; justify-content: center; gap: 6px 10px; width: fit-content; color: var(--tl-muted); font-size: 13px; text-align: center; }
+.tl-stores img { display: block; max-width: none; }
+.tl-stores img[width="155"] { margin: -10px; } /* Transparent padding in the Google Play asset. */
+.tl-stores small { grid-column: 1 / -1; font: inherit; }
+.tl-intro .tl-stores { margin-block-start: 24px; }
+.tl-footer { display: flex; padding-block: 32px; gap: 22px; align-items: center; justify-content: space-between; border-top: 1px solid var(--tl-line); color: var(--tl-muted); font-size: 14px; }
+.tl-footer .tl-brand { font-size: 19px; gap: 8px; }
+.tl-footer nav { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 20px; }
 .tl-footer nav a { display: inline-flex; min-height: 44px; align-items: center; }
 .tl-footer nav a:hover { color: var(--tl-ink); }
-.tl-footer-end { display: flex; align-items: center; gap: 24px; }
+.tl-footer-end { display: flex; flex-direction: column; align-items: flex-end; }
 .tl-language { display: inline-flex; min-height: 44px; align-items: center; gap: 6px; color: inherit; font: inherit; }
 .tl-language:hover { color: var(--tl-ink); }
 .tl-footer-end .language-menu-error { color: #b91c1c; }
-/* スマホの幅では、ブランドの下に言語とリンクの行を回す（言語名や訳の長さで 1 行に収まらないことがある）。 */
-@media (max-width: 520px) {
-  .tl-footer { height: auto; flex-wrap: wrap; gap: 4px 16px; padding: 20px 0; }
-  .tl-footer-end, .tl-footer nav { gap: 0 16px; }
-  .tl-footer-end, .tl-footer nav { flex-wrap: wrap; }
+@media (max-width: 800px) {
+  .tl-footer { flex-direction: column; text-align: center; }
+  .tl-footer-end { align-items: center; }
+  .tl-footer nav { justify-content: center; gap: 0 16px; }
 }
 
 @keyframes tl-rise-s { from { opacity: 0; transform: translateY(8px); } }
@@ -354,7 +358,7 @@ a.tl-brand { min-height: 44px; }
 @media (max-width: 740px) {
   .tl-hero { grid-template-columns: minmax(0, 1fr); gap: 32px; padding-block: 32px 52px; text-align: center; }
   .tl-hero h1 { font-size: clamp(34px, 10.4vw, 58px); }
-  .tl-lede { margin-inline: auto; }
+  .tl-lede, .tl-intro .tl-stores { margin-inline: auto; }
   .tl-illustration { width: min(76vw, 380px); justify-self: center; }
   .tl-nav-cta { padding-inline: 10px; font-size: 13px; }
 }
