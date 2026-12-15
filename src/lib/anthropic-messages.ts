@@ -226,8 +226,8 @@ export class AnthropicStreamTurn {
       }
     }
     if (event.type === "content_block_stop") this.pendingCalls.delete(index);
-    if (event.type === "content_block_stop" && block && this.inputs.has(index)) {
-      const parsed = readToolArguments(this.inputs.get(index));
+    if (event.type === "content_block_stop" && block && (block.type === "tool_use" || this.inputs.has(index))) {
+      const parsed = readToolArguments(this.inputs.get(index) ?? block.input);
       block.input = parsed.input;
       if (parsed.error && typeof block.id === "string") this.argumentErrors.set(block.id, parsed.error);
     }

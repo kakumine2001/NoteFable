@@ -167,6 +167,7 @@ export async function createResponsesToolStream({
 
           const calls: ToolCall[] = roundItems.filter(isFunctionCall).map((item) => {
             const parsed = readToolArguments(item.arguments);
+            if (parsed.error && typeof item.arguments !== "string") item.arguments = "{}";
             return { id: String(item.call_id), name: String(item.name), input: parsed.input, ...(parsed.error ? { argumentsError: parsed.error } : {}) };
           });
           if (!calls.length) {

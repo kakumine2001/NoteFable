@@ -309,17 +309,9 @@ export class GeminiStreamTurn {
     if (eventType === "step.stop" && step) {
       if (step.type === "function_call") {
         this.pendingCalls.delete(index);
-        if (this.argStrings.has(index)) {
-          const parsed = readToolArguments(this.argStrings.get(index));
-          step.arguments = parsed.input;
-          if (parsed.error && typeof step.id === "string") this.argumentErrors.set(step.id, parsed.error);
-        } else if (typeof step.arguments === "string") {
-          const parsed = readToolArguments(step.arguments);
-          step.arguments = parsed.input;
-          if (parsed.error && typeof step.id === "string") this.argumentErrors.set(step.id, parsed.error);
-        } else if (!step.arguments || typeof step.arguments !== "object" || Array.isArray(step.arguments)) {
-          step.arguments = {};
-        }
+        const parsed = readToolArguments(this.argStrings.get(index) ?? step.arguments);
+        step.arguments = parsed.input;
+        if (parsed.error && typeof step.id === "string") this.argumentErrors.set(step.id, parsed.error);
       } else if (step.type === "google_search_result") {
         const callId = typeof step.call_id === "string" ? step.call_id : "";
         const activityId = (callId && this.searchActivityIds.get(callId)) || `gemini-search-${this.turnId}-${index}`;

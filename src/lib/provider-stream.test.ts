@@ -174,3 +174,28 @@ it("retries Gemini interaction faults once and never runs their partial tools", 
   expect(output.map(event => event.delta).join("")).toBe("retried");
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
+
+it.each([
+  ["openai", [{ type: "response.completed", response: { output: [{ ...tool, arguments: ["bad"] }] } }]],
+  ["anthropic", [{ ...claudeTool, content_block: { ...claudeTool.content_block, input: ["bad"] } }, { type: "content_block_stop", index: 0 },
+    { type: "message_delta", delta: { stop_reason: "tool_use" } }, { type: "message_stop" }]],
+  ["gemini", [{ ...geminiTool, step: { ...geminiTool.step, arguments: ["bad"] } }, { event_type: "step.stop", index: 0 }, completed("requires_action")]],
+] as const)("asks %s to repair non-object tool inputs without invoking the tool", async (provider, events) => {
+  fetchMock.mockResolvedValueOnce(new Response(encode([...events]))).mockResolvedValueOnce(new Response(encode(answer(provider, "recovered"))));
+  const runTool = vi.fn().mockResolvedValue({ finishAnswer: true, content: "", label: "" });
+  const output = await run(provider, runTool);
+  expect(runTool).not.toHaveBeenCalled();
+  expect(output.map(event => event.delta).join("")).toBe("recovered");
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it("does not silently drop the second of two different image requests", async () => {
+  const second = { ...tool, call_id: "other", arguments: '{"prompt":"y","answer":"more","source":"none"}' };
+  fetchMock.mockResolvedValueOnce(new Response(encode([{ type: "response.completed", response: { output: [tool, second] } }])))
+    .mockResolvedValueOnce(new Response(encode([{ type: "response.completed", response: { output: [second] } }])));
+  const runTool = vi.fn().mockResolvedValue({ finishAnswer: true, content: "", label: "" });
+  const output = await run("openai", runTool);
+  expect(runTool).toHaveBeenCalledExactlyOnceWith("generate_image", JSON.parse(second.arguments), undefined);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(output.at(-1)).toEqual({ type: "response.completed" });
+});
