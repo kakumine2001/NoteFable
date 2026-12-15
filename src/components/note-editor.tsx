@@ -4,7 +4,7 @@ import { BlockNoteSchema, createCodeBlockSpec, createExtension, createHeadingBlo
 import { codeBlockOptions, syntaxHighlighter } from "@blocknote/code-block";
 import { BlockNoteView } from "@blocknote/ariakit";
 import { SideMenuExtension, SuggestionMenu, filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from "@blocknote/core/extensions";
-import { BasicTextStyleButton, BlockColorsItem, ColorStyleButton, CreateLinkButton, DragHandleButton, DragHandleMenu, FileCaptionButton, FileDeleteButton, FileDownloadButton, FilePanel, FilePanelController, FilePreviewButton, FileRenameButton, FormattingToolbar, FormattingToolbarController, SideMenu, SideMenuController, SuggestionMenuController, TableCellMergeButton, TableColumnHeaderItem, TableRowHeaderItem, getDefaultReactSlashMenuItems, useBlockNoteEditor, useComponentsContext, useCreateBlockNote, useDictionary, useEditorState, useExtensionState, usePortalElement, type DefaultReactSuggestionItem, type FilePanelProps, type SuggestionMenuProps } from "@blocknote/react";
+import { BasicTextStyleButton, BlockColorsItem, ColorStyleButton, CreateLinkButton, DragHandleMenu, FileCaptionButton, FileDeleteButton, FileDownloadButton, FilePanel, FilePanelController, FilePreviewButton, FileRenameButton, FormattingToolbar, FormattingToolbarController, SideMenu, SideMenuController, SuggestionMenuController, TableCellMergeButton, TableColumnHeaderItem, TableRowHeaderItem, getDefaultReactSlashMenuItems, useBlockNoteEditor, useComponentsContext, useCreateBlockNote, useDictionary, useEditorState, useExtensionState, usePortalElement, type DefaultReactSuggestionItem, type FilePanelProps, type SuggestionMenuProps } from "@blocknote/react";
 import { CalendarDays, Check, CheckSquare, ChevronRight, Code2, Columns2, Columns3, Columns4, Copy, GripVertical, Heading1, ImagePlus, Lightbulb, ListTree, Loader2, Palette, Radical, Shapes, Sigma, Trash2, Heading2, Heading3, List, ListOrdered, Minus, Plus, Quote, Table, Text, Type, Upload } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref, type RefObject } from "react";
 import "@blocknote/ariakit/style.css";
@@ -150,7 +150,7 @@ type BlockSelectionCtx = {
   selectedIdSet: ReadonlySet<string>;
   clearSelection: () => void;
   selectBlocks: (ids: string[], anchor?: string | null) => void;
-  startSelectedBlocksDrag: (event: { clientX: number; clientY: number; pointerId?: number; preventDefault: () => void; stopPropagation: () => void }, fromHandle?: boolean) => boolean;
+  startSelectedBlocksDrag: ReturnType<typeof useNoteBlockSelection>["startSelectedBlocksDrag"];
   onAskAi?: (selection: PageSelection) => void;
 };
 const BlockSelectionContext = createContext<BlockSelectionCtx | null>(null);
@@ -378,7 +378,6 @@ function NoteSideMenu() {
   const sideMenu = editor.getExtension(SideMenuExtension);
   const hovered = useExtensionState(SideMenuExtension, { editor, selector: (state) => state?.block });
   const selectionCtx = useContext(BlockSelectionContext);
-  const isHoveredSelected = Boolean(hovered && selectionCtx?.selectedIdSet.has(hovered.id));
   // BlockNote の SideMenuView は document capture で任意の keydown を受けてメニューを隠す（menuFrozen も見ない）。
   // Alt+クリックで上に追加しようとして Alt キーだけ押したときに「+」が消えないようにする。
   useEffect(() => {
@@ -406,7 +405,7 @@ function NoteSideMenu() {
           editor.getExtension(SuggestionMenu)?.openSuggestionMenu("/");
         }} />
     </span>
-    {isHoveredSelected ? (
+    {hovered && (
       <Components.Generic.Menu.Root
         onOpenChange={(open) => { if (open) sideMenu?.freezeMenu(); else sideMenu?.unfreezeMenu(); }}
         position={dir === "rtl" ? "right" : "left"}
@@ -416,7 +415,8 @@ function NoteSideMenu() {
           className="contents"
           onPointerDownCapture={(event) => {
             if (event.button === 0 && event.pointerType !== "touch") {
-              selectionCtx?.startSelectedBlocksDrag(event, true);
+              const targets = menuTargets(editor, hovered, selectionCtx);
+              selectionCtx?.startSelectedBlocksDrag(event, targets.map((block) => block.id));
             }
           }}
         >
@@ -431,13 +431,6 @@ function NoteSideMenu() {
         </span>
         <BlockMenu />
       </Components.Generic.Menu.Root>
-    ) : (
-      <span
-        className="contents"
-        onDragStartCapture={() => selectionCtx?.clearSelection()}
-      >
-        <DragHandleButton dragHandleMenu={BlockMenu} />
-      </span>
     )}
   </SideMenu>;
 }

@@ -31,6 +31,7 @@ import {
   type SelectableBlock,
   type SelectionRect,
 } from "@/lib/note-block-selection";
+import { trackNotePointer } from "@/lib/note-drag-scroll";
 import { blocksToMarkdown, type NoteBlock } from "@/lib/note-markdown";
 import { postToNative } from "@/lib/native-bridge";
 import {
@@ -302,19 +303,6 @@ function contiguousSiblingRun(blocks: readonly SelectableBlock[], rootIds: reado
   };
 }
 
-function computeScrollStep(clientY: number, bounds: SelectionRect): number {
-  const edge = 48;
-  if (clientY < bounds.top + edge) {
-    const ratio = Math.min(1, (bounds.top + edge - clientY) / edge);
-    return -Math.ceil(ratio * 14);
-  }
-  if (clientY > bounds.bottom - edge) {
-    const ratio = Math.min(1, (clientY - (bounds.bottom - edge)) / edge);
-    return Math.ceil(ratio * 14);
-  }
-  return 0;
-}
-
 export function useNoteBlockSelection({
   editor,
   editable,
@@ -451,29 +439,19 @@ export function useNoteBlockSelection({
   }, [editor, commitSelection, emitSelection]);
 
   // 選択中のブロック（本体または ⋮⋮ ハンドル）をドラッグして移動・段組みする。
-  const startSelectedBlocksDrag = useCallback((startEvent: { clientX: number; clientY: number; pointerId?: number; preventDefault: () => void; stopPropagation: () => void }, fromHandle = false): boolean => {
-    if (!editable || !selectedIdsRef.current.length) return false;
+  const startSelectedBlocksDrag = useCallback((startEvent: Pick<PointerEvent, "clientX" | "clientY" | "pointerId" | "preventDefault">, handleIds?: string[]): boolean => {
+    const workspaceEl = workspaceRef?.current ?? editorWrapRef.current;
+    if (!editable || !workspaceEl) return false;
     const doc = editor.document as unknown as SelectableBlock[];
-    const roots = normalizeBlockSelection(doc, selectedIdsRef.current);
+    const roots = normalizeBlockSelection(doc, handleIds ?? selectedIdsRef.current);
     if (!roots.length) return false;
-
-    const startX = startEvent.clientX;
-    const startY = startEvent.clientY;
-    const excludedIds = collectSubtreeIds(doc, roots.map((r) => r.id));
     const rootIds = roots.map((r) => r.id);
+    const excludedIds = collectSubtreeIds(doc, rootIds);
     const label = blockPreviewLabel(roots, t("{count} blocks", { count: roots.length }));
-    let active = false;
-    let latestX = startX;
-    let latestY = startY;
-    let latestDrop: DropTarget | null = null;
-    let rafId = 0;
-
-    const getScrollContainer = () => workspaceRef?.current ?? editorWrapRef.current;
 
     const computeDropAt = (clientX: number, clientY: number): DropTarget | null => {
-      const workspaceEl = workspaceRef?.current ?? editorWrapRef.current;
       const view = editor.prosemirrorView;
-      if (!workspaceEl || !view || view.isDestroyed) return null;
+      if (!view || view.isDestroyed || !view.editable) return null;
       const wsRect = workspaceEl.getBoundingClientRect();
       if (clientX < wsRect.left || clientX > wsRect.right || clientY < wsRect.top || clientY > wsRect.bottom) {
         return null;
@@ -492,19 +470,24 @@ export function useNoteBlockSelection({
       }
       const wrap = editorWrapRef.current;
       if (!wrap) return null;
-      const containers = Array.from(wrap.querySelectorAll<HTMLElement>('.bn-editor [data-node-type="blockContainer"][data-id]'));
-      let best: { id: string; rect: DOMRect; score: number } | null = null;
-      for (const el of containers) {
-        const id = el.getAttribute("data-id");
-        if (!id || excludedIds.has(id)) continue;
+      // 長いノートでは、ポインター直下にブロックがあれば全ブロックのレイアウトを毎フレーム読まない。
+      const selector = '.bn-editor [data-node-type="blockContainer"][data-id]';
+      const hit = underPointer?.closest<HTMLElement>(selector);
+      const candidate = (el: HTMLElement) => {
+        const id = el.dataset.id;
+        if (!id || excludedIds.has(id)) return null;
         const rect = blockContentRect(el);
-        if (rect.width <= 0 || rect.height <= 0) continue;
-        const dy = clientY < rect.top ? rect.top - clientY : clientY > rect.bottom ? clientY - rect.bottom : 0;
-        const dx = clientX < rect.left ? rect.left - clientX : clientX > rect.right ? clientX - rect.right : 0;
-        const score = (dx > 0 ? 10000 + dx : 0) + dy;
-        if (!best || score < best.score) {
-          best = { id, rect, score };
-          if (score === 0) break;
+        if (rect.width <= 0 || rect.height <= 0) return null;
+        const dy = Math.max(0, rect.top - clientY, clientY - rect.bottom);
+        const dx = Math.max(0, rect.left - clientX, clientX - rect.right);
+        return { id, rect, score: (dx > 0 ? 10000 + dx : 0) + dy };
+      };
+      let best = hit && wrap.contains(hit) ? candidate(hit) : null;
+      if (best?.score !== 0) {
+        for (const el of wrap.querySelectorAll<HTMLElement>(selector)) {
+          const next = candidate(el);
+          if (next && (!best || next.score < best.score)) best = next;
+          if (best?.score === 0) break;
         }
       }
       if (!best) return null;
@@ -522,71 +505,25 @@ export function useNoteBlockSelection({
       };
     };
 
-    const tickScroll = () => {
-      rafId = 0;
-      if (!active) return;
-      const scroller = getScrollContainer();
-      if (scroller) {
-        const bounds = scroller.getBoundingClientRect();
-        const dy = computeScrollStep(latestY, bounds);
-        if (dy !== 0) scroller.scrollTop += dy;
-      }
-      latestDrop = computeDropAt(latestX, latestY);
-      setMoveDrag({ active: true, pointerX: latestX, pointerY: latestY, count: roots.length, label, drop: latestDrop });
-      if (scroller) {
-        const bounds = scroller.getBoundingClientRect();
-        if (computeScrollStep(latestY, bounds) !== 0) {
-          rafId = window.requestAnimationFrame(tickScroll);
-        }
-      }
-    };
-
-    const cleanup = () => {
-      if (activeGestureCancelRef.current === cleanup) activeGestureCancelRef.current = null;
-      if (rafId) { window.cancelAnimationFrame(rafId); rafId = 0; }
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onCancel);
-      window.removeEventListener("keydown", onKey, true);
-      document.body.classList.remove("notes-block-dragging");
-      setMoveDrag(null);
-    };
-
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        cleanup();
-      }
-    };
-
-    const onMove = (event: globalThis.PointerEvent) => {
-      latestX = event.clientX;
-      latestY = event.clientY;
-      if (!active) {
-        if (Math.hypot(latestX - startX, latestY - startY) < 5) return;
-        active = true;
+    if (!handleIds) startEvent.preventDefault();
+    activeGestureCancelRef.current?.();
+    activeGestureCancelRef.current = trackNotePointer(workspaceEl, startEvent, {
+      threshold: 5,
+      begin() {
+        if (handleIds && !selectedIdsRef.current.includes(rootIds[0])) clearSelection();
         window.getSelection()?.removeAllRanges();
         document.body.classList.add("notes-block-dragging");
-      }
-      latestDrop = computeDropAt(latestX, latestY);
-      setMoveDrag({ active: true, pointerX: latestX, pointerY: latestY, count: roots.length, label, drop: latestDrop });
-      const scroller = getScrollContainer();
-      if (scroller && !rafId && computeScrollStep(latestY, scroller.getBoundingClientRect()) !== 0) {
-        rafId = window.requestAnimationFrame(tickScroll);
-      }
-    };
-
-    const onCancel = () => {
-      cleanup();
-    };
-
-    const onUp = (event: globalThis.PointerEvent) => {
-      const wasActive = active;
-      const drop = latestDrop;
-      cleanup();
-      if (!wasActive) {
-        if (!fromHandle) {
+      },
+      update(pointerX, pointerY) {
+        setMoveDrag({ active: true, pointerX, pointerY, count: roots.length, label, drop: computeDropAt(pointerX, pointerY) });
+      },
+      finish(event, dragged) {
+        activeGestureCancelRef.current = null;
+        document.body.classList.remove("notes-block-dragging");
+        setMoveDrag(null);
+        if (!event) return;
+        if (!dragged) {
+          if (handleIds) return;
           // 選択中のブロックをドラッグせずクリックしただけなら選択を解除し、クリック位置にカーソルを置く。
           clearSelection();
           const view = editor.prosemirrorView;
@@ -597,47 +534,42 @@ export function useNoteBlockSelection({
               view.focus();
             } catch { /* 非テキスト位置 */ }
           }
+          return;
         }
-        return;
-      }
-      if (fromHandle) {
-        const suppressClick = (clickEvent: MouseEvent) => {
-          clickEvent.preventDefault();
-          clickEvent.stopPropagation();
-        };
-        window.addEventListener("click", suppressClick, { capture: true, once: true });
-        window.setTimeout(() => window.removeEventListener("click", suppressClick, true), 50);
-      }
-      if (!drop) {
-        if (wasActive) focusSelectionSurface();
-        return;
-      }
-      if (drop.kind === "vertical") {
-        const moved = structuredClone(roots);
-        editor.transact(() => {
-          removeBlocksSafely(editor, rootIds);
-          editor.insertBlocks(moved as never[], drop.targetId, drop.placement);
-        });
-        commitSelection(rootIds, rootIds[0], rootIds[rootIds.length - 1]);
-        focusSelectionSurface();
-      } else {
-        const movedIds = moveBlocksBeside(editor, roots as never[], drop.target.blockId, drop.target.before);
-        if (movedIds.length) {
-          commitSelection(movedIds, movedIds[0], movedIds[movedIds.length - 1]);
+        if (handleIds) {
+          const suppressClick = (clickEvent: MouseEvent) => {
+            clickEvent.preventDefault();
+            clickEvent.stopPropagation();
+          };
+          window.addEventListener("click", suppressClick, { capture: true, once: true });
+          window.setTimeout(() => window.removeEventListener("click", suppressClick, true), 50);
+        }
+        // 最後のスクロール通知より先にボタンが離れても、今の画面の落とし先に置く。
+        const drop = computeDropAt(event.clientX, event.clientY);
+        if (!drop) {
           focusSelectionSurface();
+          return;
         }
-      }
-    };
-
-    if (!fromHandle) {
-      startEvent.preventDefault();
-    }
-    activeGestureCancelRef.current?.();
-    activeGestureCancelRef.current = cleanup;
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onCancel);
-    window.addEventListener("keydown", onKey, true);
+        // ドラッグ中に完了した画像アップロードなどを古い内容で上書きしない。
+        const current = normalizeBlockSelection(editor.document as unknown as SelectableBlock[], rootIds);
+        if (current.length !== rootIds.length) return;
+        if (drop.kind === "vertical") {
+          const moved = structuredClone(current);
+          editor.transact(() => {
+            removeBlocksSafely(editor, rootIds);
+            editor.insertBlocks(moved as never[], drop.targetId, drop.placement);
+          });
+          commitSelection(rootIds, rootIds[0], rootIds[rootIds.length - 1]);
+          focusSelectionSurface();
+        } else {
+          const movedIds = moveBlocksBeside(editor, current as never[], drop.target.blockId, drop.target.before);
+          if (movedIds.length) {
+            commitSelection(movedIds, movedIds[0], movedIds[movedIds.length - 1]);
+            focusSelectionSurface();
+          }
+        }
+      },
+    });
     return true;
   }, [clearSelection, commitSelection, editable, editor, editorWrapRef, focusSelectionSurface, t, workspaceRef]);
 
@@ -698,7 +630,7 @@ export function useNoteBlockSelection({
           return;
         }
         if (Boolean(hitBlock?.closest('.bn-block-outer[data-block-selected="true"]'))) {
-          startSelectedBlocksDrag(event, false);
+          startSelectedBlocksDrag(event);
           return;
         }
       }
@@ -718,17 +650,9 @@ export function useNoteBlockSelection({
 
       const startContentX = event.clientX - wsRect.left + workspaceEl.scrollLeft;
       const startContentY = event.clientY - wsRect.top + workspaceEl.scrollTop;
-      const startClientX = event.clientX;
-      const startClientY = event.clientY;
       const baseSelected = event.shiftKey || event.ctrlKey || event.metaKey ? [...selectedIdsRef.current] : [];
 
-      let dragging = false;
-      let latestX = startClientX;
-      let latestY = startClientY;
-      let latestHitIds: string[] = [];
-      let rafId = 0;
-
-      const updateMarquee = () => {
+      const updateMarquee = (latestX: number, latestY: number) => {
         const curWsRect = workspaceEl.getBoundingClientRect();
         const anchorClientX = startContentX - workspaceEl.scrollLeft + curWsRect.left;
         const anchorClientY = startContentY - workspaceEl.scrollTop + curWsRect.top;
@@ -756,44 +680,15 @@ export function useNoteBlockSelection({
           ? (event.ctrlKey || event.metaKey ? [...new Set([...baseSelected, ...hits])] : [...baseSelected, ...hits])
           : hits;
         const roots = normalizeBlockSelection(doc, combined);
-        latestHitIds = roots.map((block) => block.id);
-        syncDomHighlights(latestHitIds);
+        const hitsInOrder = roots.map((block) => block.id);
+        syncDomHighlights(hitsInOrder);
+        return hitsInOrder;
       };
 
-      const tickScroll = () => {
-        rafId = 0;
-        if (!dragging) return;
-        const curWsRect = workspaceEl.getBoundingClientRect();
-        const dy = computeScrollStep(latestY, {
-          left: curWsRect.left,
-          top: curWsRect.top,
-          right: curWsRect.left + workspaceEl.clientWidth,
-          bottom: curWsRect.top + workspaceEl.clientHeight,
-        });
-        if (dy !== 0) {
-          workspaceEl.scrollTop += dy;
-          updateMarquee();
-          rafId = window.requestAnimationFrame(tickScroll);
-        }
-      };
-
-      const cleanup = () => {
-        if (activeGestureCancelRef.current === cleanup) activeGestureCancelRef.current = null;
-        isMarqueeActiveRef.current = false;
-        if (rafId) { window.cancelAnimationFrame(rafId); rafId = 0; }
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-        window.removeEventListener("pointercancel", onCancel);
-        workspaceEl.classList.remove("is-marquee-selecting");
-        setMarquee(null);
-      };
-
-      const onMove = (moveEvent: globalThis.PointerEvent) => {
-        latestX = moveEvent.clientX;
-        latestY = moveEvent.clientY;
-        if (!dragging) {
-          if (Math.hypot(latestX - startClientX, latestY - startClientY) < 4) return;
-          dragging = true;
+      activeGestureCancelRef.current?.();
+      activeGestureCancelRef.current = trackNotePointer(workspaceEl, event, {
+        threshold: 4,
+        begin() {
           isMarqueeActiveRef.current = true;
           didMarqueeDragRef.current = true;
           window.getSelection()?.removeAllRanges();
@@ -801,41 +696,25 @@ export function useNoteBlockSelection({
             document.activeElement.blur();
           }
           workspaceEl.classList.add("is-marquee-selecting");
-        }
-        updateMarquee();
-        const curWsRect = workspaceEl.getBoundingClientRect();
-        if (!rafId && computeScrollStep(latestY, {
-          left: curWsRect.left,
-          top: curWsRect.top,
-          right: curWsRect.left + workspaceEl.clientWidth,
-          bottom: curWsRect.top + workspaceEl.clientHeight,
-        }) !== 0) {
-          rafId = window.requestAnimationFrame(tickScroll);
-        }
-      };
-
-      const onCancel = () => {
-        cleanup();
-        syncDomHighlights(selectedIdsRef.current);
-      };
-
-      const onUp = () => {
-        const wasDragging = dragging;
-        cleanup();
-        if (wasDragging) {
-          window.setTimeout(() => { didMarqueeDragRef.current = false; }, 0);
-          const committed = commitSelection(latestHitIds, latestHitIds[0] ?? null, latestHitIds[latestHitIds.length - 1] ?? null);
-          if (committed.length) focusSelectionSurface();
-        } else if (!event.shiftKey && !event.ctrlKey && !event.metaKey) {
-          clearSelection();
-        }
-      };
-
-      activeGestureCancelRef.current?.();
-      activeGestureCancelRef.current = cleanup;
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
-      window.addEventListener("pointercancel", onCancel);
+        },
+        update: updateMarquee,
+        finish(end, dragged) {
+          activeGestureCancelRef.current = null;
+          isMarqueeActiveRef.current = false;
+          if (dragged) window.setTimeout(() => { didMarqueeDragRef.current = false; }, 0);
+          workspaceEl.classList.remove("is-marquee-selecting");
+          if (!end) {
+            syncDomHighlights(selectedIdsRef.current);
+          } else if (dragged) {
+            const ids = updateMarquee(end.clientX, end.clientY);
+            const committed = commitSelection(ids, ids[0] ?? null, ids.at(-1) ?? null);
+            if (committed.length) focusSelectionSurface();
+          } else if (!event.shiftKey && !event.ctrlKey && !event.metaKey) {
+            clearSelection();
+          }
+          setMarquee(null);
+        },
+      });
     };
 
     workspaceEl.addEventListener("pointerdown", onPointerDown);
@@ -1234,6 +1113,14 @@ export function useNoteBlockSelection({
 
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.isComposing) return;
+      if (activeGestureCancelRef.current) {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          activeGestureCancelRef.current();
+        }
+        return;
+      }
       const doc = editor.document as unknown as SelectableBlock[];
       const currentIds = selectedIdsRef.current;
 
@@ -1909,8 +1796,13 @@ export function NoteBlockSelectionOverlay({
           className="notes-block-drag-ghost"
           aria-hidden="true"
           style={{
-            left: moveDrag.pointerX + 14,
-            top: moveDrag.pointerY + 12,
+            // 右端・下端でもラベルと個数を見せ、落とし先の線を隠さない。
+            ...(window.innerWidth - moveDrag.pointerX < 282
+              ? { right: Math.max(8, window.innerWidth - moveDrag.pointerX + 14) }
+              : { left: moveDrag.pointerX + 14 }),
+            ...(window.innerHeight - moveDrag.pointerY < 60
+              ? { bottom: Math.max(8, window.innerHeight - moveDrag.pointerY + 12) }
+              : { top: moveDrag.pointerY + 12 }),
           }}
         >
           <GripVertical size={14} />
