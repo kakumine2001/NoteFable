@@ -58,6 +58,7 @@ export type SubscriptionOwner = {
   id: string;
   subscriptionProvider: string | null;
   subscriptionStatus: string | null;
+  stripeCustomerId?: string | null;
   stripeSubscriptionId: string | null;
   googlePurchaseToken: string | null;
   appleOriginalTransactionId?: string | null;
@@ -72,7 +73,7 @@ export function applePurchasePending(owner: { applePurchaseHoldUntil?: Date | nu
 }
 
 export const SUBSCRIPTION_OWNER_SELECT = {
-  id: true, subscriptionProvider: true, subscriptionStatus: true, stripeSubscriptionId: true, googlePurchaseToken: true,
+  id: true, subscriptionProvider: true, subscriptionStatus: true, stripeCustomerId: true, stripeSubscriptionId: true, googlePurchaseToken: true,
   appleOriginalTransactionId: true, appleSandboxOriginalTransactionId: true, applePurchaseHoldUntil: true, subscriptionPeriodStart: true, subscriptionPeriodEnd: true,
 } as const;
 
