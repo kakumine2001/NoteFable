@@ -1,4 +1,3 @@
-import type { GenerateImageSize } from "@/lib/page-images";
 import { generatedImageDataOf } from "@/lib/whiteboard/scene";
 
 // ホワイトボードのスケッチ変換（選択した要素の横に完成画像を並べる計算と、読み取り専用時の AI 画像ヒット判定）。
@@ -18,20 +17,9 @@ export type PlacedImageBox = {
   height: number;
 };
 
-const ASPECT_THRESHOLD = 1.2;
 const DEFAULT_GAP = 48;
 const DEFAULT_MIN_SIDE = 220;
 const DEFAULT_MAX_SIDE = 720;
-
-// 選択したスケッチの縦横比から、もっとも近い初期アスペクト比を選ぶ。
-export function chooseSketchAspectSize(width: number, height: number): GenerateImageSize {
-  const safeW = Number.isFinite(width) && width > 0 ? width : 1;
-  const safeH = Number.isFinite(height) && height > 0 ? height : 1;
-  const ratio = safeW / safeH;
-  if (ratio >= ASPECT_THRESHOLD) return "1536x1024";
-  if (ratio <= 1 / ASPECT_THRESHOLD) return "1024x1536";
-  return "1024x1024";
-}
 
 // スケッチから作った画像を、元のスケッチを壊さず右隣に余白を空けて配置する。
 // 画像の自然な縦横比を保ち、元のスケッチの大きさに合わせて [minSide, maxSide] の範囲に収める。
@@ -51,8 +39,8 @@ export function placeSketchGeneratedImage(
 
   const targetMaxSide = Math.min(maxSide, Math.max(minSide, Math.max(safeSelW, safeSelH)));
   const scale = targetMaxSide / Math.max(safeImgW, safeImgH);
-  const width = Math.max(64, Math.round(safeImgW * scale));
-  const height = Math.max(64, Math.round(safeImgH * scale));
+  const width = Math.max(1, Math.round(safeImgW * scale));
+  const height = Math.max(1, Math.round(safeImgH * scale));
   const x = Math.round(selection.x + safeSelW + gap);
   const y = Math.round(selection.y + (safeSelH - height) / 2);
   return { x, y, width, height };

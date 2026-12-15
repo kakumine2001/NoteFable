@@ -925,6 +925,7 @@ export const id: Record<string, string> = {
   "Image description": "Deskripsi gambar",
   "A watercolor illustration of a lighthouse at dawn": "Ilustrasi cat air mercusuar saat fajar",
   "Shape": "Bentuk",
+  "Aspect ratio": "Rasio aspek",
   "Landscape": "Lanskap",
   "Square": "Persegi",
   "Portrait": "Potret",

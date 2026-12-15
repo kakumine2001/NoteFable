@@ -925,6 +925,7 @@ export const es: Record<string, string> = {
   "Image description": "Descripción de la imagen",
   "A watercolor illustration of a lighthouse at dawn": "Una ilustración en acuarela de un faro al amanecer",
   "Shape": "Forma",
+  "Aspect ratio": "Relación de aspecto",
   "Landscape": "Horizontal",
   "Square": "Cuadrada",
   "Portrait": "Vertical",

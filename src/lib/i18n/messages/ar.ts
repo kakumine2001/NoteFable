@@ -925,6 +925,7 @@ export const ar: Record<string, string> = {
   "Image description": "وصف الصورة",
   "A watercolor illustration of a lighthouse at dawn": "رسم بالألوان المائية لمنارة عند الفجر",
   "Shape": "شكل",
+  "Aspect ratio": "نسبة العرض إلى الارتفاع",
   "Landscape": "أفقي",
   "Square": "مربع",
   "Portrait": "عمودي",

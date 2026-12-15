@@ -926,6 +926,7 @@ export const ja: Record<string, string> = {
   "Image description": "画像の説明",
   "A watercolor illustration of a lighthouse at dawn": "夜明けの灯台の水彩画",
   "Shape": "図形",
+  "Aspect ratio": "縦横比",
   "Landscape": "横長",
   "Square": "正方形",
   "Portrait": "縦長",

@@ -70,7 +70,7 @@ export function ChatImagesDialog({ onPicked, onClose }: { onPicked: (image: Slid
 
 // AI で画像を作る（生成の回数を 1 回使う。作った画像は note-files に保存され、プレビュー確認後にスライドへ置かれる）。
 export function GenerateImageDialog({ pageId, embedded = false, mode = "insert", onGenerated, onClose }: { pageId: string; embedded?: boolean; mode?: "insert" | "replace"; onGenerated: (image: SlideImage) => void; onClose: () => void }) {
-  return <WorkspaceImageDialog pageId={pageId} pageKind="slides" embedded={embedded} mode={mode} defaultSize="1536x1024" onInsert={onGenerated} onClose={onClose} />;
+  return <WorkspaceImageDialog pageId={pageId} pageKind="slides" embedded={embedded} mode={mode} onInsert={onGenerated} onClose={onClose} />;
 }
 
 // AI で作った画像を開発者へ報告する（Google Play の AI 生成コンテンツの方針）。

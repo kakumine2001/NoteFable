@@ -925,6 +925,7 @@ export const vi: Record<string, string> = {
   "Image description": "Mô tả hình ảnh",
   "A watercolor illustration of a lighthouse at dawn": "Tranh màu nước vẽ ngọn hải đăng lúc bình minh",
   "Shape": "Hình",
+  "Aspect ratio": "Tỷ lệ khung hình",
   "Landscape": "Ngang",
   "Square": "Vuông",
   "Portrait": "Dọc",
