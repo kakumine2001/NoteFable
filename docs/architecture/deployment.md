@@ -80,6 +80,15 @@ kakumine2001 / NoteFable
 
 不要只看域名。
 
+### 按需触发 PR Preview（节省 Hobby 部署次数）
+
+Vercel 免费版（Hobby）按**每天 100 次创建的部署**限流；Vercel 自带的 Ignored Build Step 仍会先创建部署再取消，照样扣额度，且 Neon 集成在每个新分支首次 Preview 时会先取消初始构建以复制独立分支库再重新部署（占 2 次额度）。
+
+- **关闭非 `main` 自动预览**：`vercel.json` 配置 `git.deploymentEnabled: { "main": true, "**": false }`（`minimatch` 匹配多条规则时只要有一条为 `true` 即部署）。合并进 `main` 仍自动触发 Production 部署（纯文档或纯原生合并进 `main` 也会触发 1 次 Production 部署）；其他所有普通分支的推送和建 PR 都不再自动创建 Preview。（本改动合并前已建好的旧分支需合入 `main` 后才生效。）
+- **何时部署 / 何时跳过**：仅当 PR 改动了用户可见的 **Web UI**（含 `/note-embed` 内嵌编辑器）或所有者明确要求看预览时，在检查通过且审查发现已修完后部署 **1 次**。文档、注释、测试、CI / 脚本、纯原生（`mobile/`）以及不涉及 Web UI 的后端 / 配置 PR 不部署 Preview。若后续提交再次改动了 Web UI，在检查通过后再运行一次。
+- **触发方式**：在干净、已推送且已建好同仓开放 PR 的任务 worktree 里运行 `npm run preview:deploy`（`scripts/deploy-preview.mjs`；支持 `-- --dry-run` 预演、`-- --force` 强制新建）。仅本机使用已登录的 `gh` 与 `vercel` CLI，不往 GitHub 放部署令牌。
+- **为何不用普通 `vercel deploy`**：脚本调用 `POST /v13/deployments` 并传入 `gitSource` 与 `meta.githubPrId`（刻意省略 `target`，按 Vercel 规范创建 `target: null` 的 Preview），让 Neon 集成继续按分支克隆独立预览库，同时保留 `npm run git:cleanup` 识别与清理所需的 Git 元数据。脚本会拒绝 `main`、脏工作区、游离 HEAD、fork、无 PR 或本地与远端提交不一致的情况；同一分支同一提交已有 `READY` / `BUILDING` / `INITIALIZING` / `QUEUED` 预览时直接复用；2 分钟内刚被取消时默认暂停以免与 Neon 首次建库重部署撞车。
+
 ### 合并收尾时清理 Preview
 
 合并后从干净的主工作区运行 `npm run git:cleanup`，更新到 `origin/main` 后顺带清理 NoteFable 的 Vercel Preview。手动盘点加 `-- --dry-run`。使用本机登录的 GitHub CLI 和 Vercel CLI，无需在 GitHub 配置部署令牌。其他工作区只做原有 Git 清理。直接在 GitHub 关闭 PR 时，下一次在主工作区收尾再清理。
