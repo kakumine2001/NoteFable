@@ -393,6 +393,20 @@ describe("copied draft files", () => {
     expect(db.discard.mock.calls.flatMap(([paths]) => paths)).toEqual([path]);
   });
 
+  it.each([true, false])("keeps warnings only for media still present after draft corrections (kept: %s)", async kept => {
+    const context = ctx();
+    const first = ref(await context.drafts!.stage(PAGE_ADAPTERS.note, {
+      kind: "CREATE", draft: { ...draft, fileWarnings: [{ path, message: "Incomplete snapshot" }] },
+    }));
+    const two = ref(await runPageTool("propose_note_edit", kept
+      ? { ...first, edits: [{ op: "insert_after", block: 1, markdown: "Caption" }] } : edit("No image", first), context));
+    const result = await finish(two, context);
+    expect(result.content.includes("Incomplete snapshot")).toBe(kept);
+    expect(result.content).not.toContain(path);
+    const saved = db.save.mock.calls[0][0].data.payload;
+    expect(saved).not.toHaveProperty("fileWarnings");
+  });
+
   it("allows retrying an edit without losing the original version or the held copy", async () => {
     const context = ctx();
     const ref1 = ref(await context.drafts!.stage(PAGE_ADAPTERS.note, {

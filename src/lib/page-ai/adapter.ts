@@ -89,7 +89,14 @@ export type PageSnapshot = { title: string; icon: string | null; blocks: unknown
 // 提案に付ける縮小画像（改前・改後）。change は changes の位置。画像は提案の中に保存し、画面には URL で渡す。
 export type ProposalImage = { change: number; side: "before" | "after"; mimeType: ToolImage["mimeType"]; base64: string };
 
-export type EditDraft = {
+type DraftFiles = {
+  // Held copies and their warnings stay local to the draft. Only the final
+  // referenced files are handed off when the proposal has been saved.
+  copiedFiles?: string[];
+  fileWarnings?: { path: string; message: string }[];
+};
+
+export type EditDraft = DraftFiles & {
   title?: { before: string; after: string };
   changes: ProposalChange[];
   // Internal only. A single conversion can lose formatting in several
@@ -99,15 +106,13 @@ export type EditDraft = {
   images?: ProposalImage[];
   // 変更した要素・スライドの ID（改前/改後プレビューで対象箇所を示すため。画面の提案一覧には載せず content API だけで返す）。
   focusIds?: string[];
-  // この提案のために保存したファイル（チャットの画像の写しなど）。提案を保存できなかったときに消す。
-  copiedFiles?: string[];
   // 内容の変わらない編集案。モデルに作り直させる。
   unchanged?: boolean;
   // ツールの結果でモデルに返す構造の要約（新しいスライドの ID・枚数・注意など。カードには出さない）。小さな JSON に保つ。
   summary?: Record<string, unknown>;
 };
 
-export type CreateDraft = {
+export type CreateDraft = DraftFiles & {
   title: string;
   icon: string | null;
   // カードに出す本文（ノートは Markdown、ほかは読める文字）。
@@ -118,7 +123,6 @@ export type CreateDraft = {
   proposed: ProposedContent;
   images?: ProposalImage[];
   focusIds?: string[];
-  copiedFiles?: string[];
   // ツールの結果でモデルに返す構造の要約（EditDraft と同じ）。
   summary?: Record<string, unknown>;
 };

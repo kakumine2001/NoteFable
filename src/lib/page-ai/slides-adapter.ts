@@ -242,18 +242,19 @@ function asObject(value: unknown): Record<string, unknown> {
 // 本文の「![説明](attachment:ID)」（チャットの画像）をノート用のファイルに写して、その URL の行に置き換えた入力を作る。
 // 写したファイルのうち最終のデッキに残ったものだけを提案と一緒に返し（保存できなければ枠組みが消す）、
 // 使われずに終わったファイルや提案を作れなかったときのファイルはここで消す（容量を占めたままにしない）。
-async function withSlideAttachments<T extends object>(
+async function withSlideAttachments<T extends { summary: { warnings?: string[] } }>(
   ctx: AdapterContext,
   label: string,
   page: AdapterPage | null,
   entries: unknown,
   keys: readonly string[],
   work: (resolved: unknown) => { draft: T; filePaths: readonly string[] },
-): Promise<T & { copiedFiles?: string[] }> {
+): Promise<T & { copiedFiles?: string[]; fileWarnings?: { path: string; message: string }[] }> {
   // 参照は、本文を読む parseBodyMarkdown（slides/ai-edit.ts）が画像として置く行からだけ探す。
   const resolver = createAttachmentResolver(ctx.userId, ctx.sessionId, ctx.excludeMessageIds, slideBodyImageLines);
   try {
     let resolved = entries;
+    let snapshotWarnings: { path: string; message: string }[] = [];
     if (Array.isArray(entries)) {
       const copy = (entry: unknown) => entry && typeof entry === "object" && !Array.isArray(entry) ? { ...(entry as Record<string, unknown>) } : entry;
       const copies = entries.map(copy);
@@ -284,7 +285,7 @@ async function withSlideAttachments<T extends object>(
           if (markdowns[index] !== slot.cleaned) slot.entry[slot.key] = markdowns[index];
         });
       }
-      await resolveSlideFrames(ctx, targets, resolver.copied, page, label);
+      snapshotWarnings = await resolveSlideFrames(ctx, targets, resolver.copied, page, label);
       resolved = copies;
     }
     const { draft, filePaths } = work(resolved);
@@ -294,6 +295,11 @@ async function withSlideAttachments<T extends object>(
     const unused: string[] = [];
     for (const path of resolver.copied) (used.has(path) ? kept : unused).push(path);
     if (unused.length) await discardStoredFiles(unused);
+    const fileWarnings = snapshotWarnings.filter(warning => used.has(warning.path));
+    if (fileWarnings.length) {
+      const warnings = [...new Set([...(draft.summary.warnings ?? []), ...fileWarnings.map(warning => warning.message)])];
+      return { ...draft, copiedFiles: kept, fileWarnings, summary: { ...draft.summary, warnings } };
+    }
     return kept.length ? { ...draft, copiedFiles: kept } : draft;
   } catch (error) {
     await discardStoredFiles(resolver.copied);

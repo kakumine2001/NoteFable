@@ -6,8 +6,9 @@ import rough from "roughjs";
 import sharp from "sharp";
 import { isImageExtension, MAX_NOTE_FILE_BYTES, parseNoteFileUrl, sniffImage } from "@/lib/note-file-keys";
 import { readStoredImage } from "@/lib/storage";
-import { boxesOverlap, layoutBounds, unionBoxes, type Box } from "@/lib/whiteboard/ai-layout";
-import { storedToScene, type WhiteboardElement, type WhiteboardFiles } from "@/lib/whiteboard/scene";
+import { boxesOverlap, layoutBounds, unionBoxes } from "@/lib/whiteboard/ai-layout";
+import { storedToScene, type WhiteboardElement } from "@/lib/whiteboard/scene";
+import { cropRegion } from "./whiteboard-images";
 import type { AdapterPage } from "./adapter";
 import type { ToolImage } from "@/lib/chat-tools";
 
@@ -68,24 +69,46 @@ const supported = (el: WhiteboardElement) => [el.x, el.y, el.width, el.height].e
   && (el.points == null || (Array.isArray(el.points) && el.points.length <= 20_000 &&
     el.points.every(point => Array.isArray(point) && bounded(point[0], 1e6) && bounded(point[1], 1e6))));
 
-async function prepareImage(el: WhiteboardElement, files: WhiteboardFiles, userId: string, signal?: AbortSignal) {
-  const file = typeof el.fileId === "string" && Object.hasOwn(files, el.fileId) && files[el.fileId];
-  const ref = file && parseNoteFileUrl(file.dataURL);
-  if (!ref || ref === "empty" || ref.ownerId !== userId || !isImageExtension(ref.extension)) return null;
-  const bytes = await readStoredImage(ref.path, MAX_NOTE_FILE_BYTES, signal);
+async function prepareImage(el: WhiteboardElement, path: string, signal?: AbortSignal) {
+  const bytes = await readStoredImage(path, MAX_NOTE_FILE_BYTES, signal);
   if (signal?.aborted || !sniffImage(bytes)) return null;
   // Decode and crop locally before the native canvas sees any bytes. Never
   // give loadImage a string (it can load arbitrary filesystem/HTTP sources).
   const image = sharp(bytes, { limitInputPixels: 80_000_000 }).autoOrient();
   if (el.crop != null) {
-    const { x, y, width, height } = el.crop as Box;
-    if (![x, y, width, height].every(Number.isFinite)) return null;
-    const left = Math.ceil(x), top = Math.ceil(y);
-    image.extract({ left, top, width: Math.floor(x + width) - left, height: Math.floor(y + height) - top });
+    const crop = cropRegion(el.crop, (await image.metadata()).autoOrient);
+    if (!crop) return null;
+    image.extract(crop);
   }
   const png = await image.resize({ width: 2000, height: 2000, fit: "inside", withoutEnlargement: true }).png().toBuffer();
   if (signal?.aborted) return null;
   return { image: await loadImage(png), mimeType: "image/png" };
+}
+
+// Draw only a neutral missing-image symbol, in the same frame clip and
+// rotation as the unavailable raster. Never substitute its uncropped source.
+function missingImage(ctx: SKRSContext2D, el: WhiteboardElement) {
+  const w = Number(el.width), h = Number(el.height);
+  ctx.translate(Number(el.x) + w / 2, Number(el.y) + h / 2);
+  ctx.rotate(Number(el.angle ?? 0));
+  ctx.globalAlpha = Math.max(0, Math.min(1, Number(el.opacity ?? 100) / 100));
+  ctx.fillStyle = "#eef1f5";
+  ctx.fillRect(-w / 2, -h / 2, w, h);
+  const unit = Math.min(Math.abs(w), Math.abs(h)) / 8;
+  if (unit <= 0) return;
+  ctx.scale(unit, unit);
+  ctx.strokeStyle = "#64748b";
+  ctx.lineWidth = 0.15;
+  ctx.strokeRect(-1.6, -1.2, 3.2, 2.4);
+  ctx.beginPath();
+  ctx.moveTo(-1.5, 0.9);
+  ctx.lineTo(-0.7, 0.1);
+  ctx.lineTo(-0.3, 0.5);
+  ctx.lineTo(0.5, -0.3);
+  ctx.lineTo(1.5, 0.7);
+  ctx.moveTo(-2, -1.7);
+  ctx.lineTo(2, 1.7);
+  ctx.stroke();
 }
 
 function area(elements: WhiteboardElement[], target: BoardView) {
@@ -158,7 +181,7 @@ export async function renderBoard(page: Pick<AdapterPage, "data">, target: Board
   ctx.fillRect(0, 0, width, height);
   ctx.scale(scale, scale);
   ctx.translate(-box.x, -box.y);
-  let images = 0;
+  let images = 0, missingImages = 0;
   try {
     for (const el of visible) {
       if (signal?.aborted) return null;
@@ -166,9 +189,14 @@ export async function renderBoard(page: Pick<AdapterPage, "data">, target: Board
       if (parent && (parent.type !== "frame" || !supported(parent))) return null;
       if (el.type === "image") {
         if (++images > 16) return null;
-        const image = await prepareImage(el, files, userId, signal);
-        if (!image) return null;
-        imageCache.set(el.fileId, image);
+        const file = typeof el.fileId === "string" && Object.hasOwn(files, el.fileId) ? files[el.fileId] : null;
+        if (file) {
+          const ref = parseNoteFileUrl(file.dataURL);
+          if (!ref || ref === "empty" || ref.ownerId !== userId || !isImageExtension(ref.extension)) return null;
+          const image = await prepareImage(el, ref.path, signal).catch(() => null);
+          if (signal?.aborted) return null;
+          if (image) imageCache.set(el.fileId, image);
+        }
       }
       ctx.save();
       if (parent && isFrameClippable(el as Render[0], map as unknown as Render[2])) {
@@ -177,16 +205,21 @@ export async function renderBoard(page: Pick<AdapterPage, "data">, target: Board
         ctx.rect(clip.x, clip.y, clip.width, clip.height);
         ctx.clip();
       }
-      // Crop has already been applied to the owned file above.
-      const drawable = el.type === "image" ? { ...el, crop: null, scale: el.scale ?? [1, 1] } : el;
-      renderElement(drawable as Render[0], map as unknown as Render[1], map as unknown as Render[2],
-        rc, ctx as unknown as CanvasRenderingContext2D, config, state);
+      if (el.type === "image" && !imageCache.has(el.fileId)) {
+        missingImages++;
+        missingImage(ctx, el);
+      } else {
+        // Crop has already been applied to the owned file above.
+        const drawable = el.type === "image" ? { ...el, crop: null, scale: el.scale ?? [1, 1] } : el;
+        renderElement(drawable as Render[0], map as unknown as Render[1], map as unknown as Render[2],
+          rc, ctx as unknown as CanvasRenderingContext2D, config, state);
+      }
       ctx.restore();
       imageCache.clear();
     }
     if (signal?.aborted) return null;
     const buffer = await canvas.encode("png");
-    return { buffer, width, height };
+    return { buffer, width, height, missingImages };
   } catch {
     return null;
   } finally {

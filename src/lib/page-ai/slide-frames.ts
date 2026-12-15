@@ -14,7 +14,7 @@ import { AdapterError, type AdapterContext, type AdapterPage } from "./adapter";
 // Snapshot the same owned, live saved board the slide editor would pick.
 // The link and source version are generated here, never supplied as data by
 // the model. A temporary draft ID must never become a persistent link.
-async function capture(ctx: AdapterContext, pageId: string, frameId: string, copied: string[]): Promise<SlideFrameAsset> {
+async function capture(ctx: AdapterContext, pageId: string, frameId: string, copied: string[]) {
   const board = await readOwnedPage(ctx.userId, pageId);
   if (!board || board.kind !== "whiteboard" || !("data" in board)) throw new AdapterError("Whiteboard not found. Use an existing whiteboard from read_note.");
   const frame = frameId ? listWhiteboardFrames(board.data).find(item => item.id === frameId) : undefined;
@@ -34,10 +34,11 @@ async function capture(ctx: AdapterContext, pageId: string, frameId: string, cop
     if (error instanceof StorageLimitError) throw new AdapterError("Not enough file storage for the whiteboard snapshot.");
     throw error;
   }
-  return {
+  const asset: SlideFrameAsset = {
     pageId, frameId, frameName: frame ? frame.name ?? "" : board.title, sourceVersion: board.version,
     src: noteFileUrl(path, `whiteboard.${extension}`), width: result.width, height: result.height,
   };
+  return { asset, path, missing: result.missingImages };
 }
 
 export async function resolveSlideFrames(ctx: AdapterContext, entries: unknown[], copied: string[], page: AdapterPage | null, label: string) {
@@ -68,11 +69,16 @@ export async function resolveSlideFrames(ctx: AdapterContext, entries: unknown[]
   if (sources.size + copied.length > MAX_ATTACHMENT_IMAGES_PER_PROPOSAL) {
     throw new AdapterError(`Use at most ${MAX_ATTACHMENT_IMAGES_PER_PROPOSAL} distinct images and whiteboard snapshots per proposal.`);
   }
+  const warnings: { path: string; message: string }[] = [];
   for (const { boardId, frameId, targets, index } of sources.values()) {
     const snapshot = await capture(ctx, boardId, frameId, copied).catch((error: unknown) => {
       if (error instanceof AdapterError) throw invalid(error.message, index);
       throw error;
     });
-    for (const target of targets) Object.assign(target, { [RESOLVED_FRAME]: snapshot });
+    if (snapshot.missing) warnings.push({
+      path: snapshot.path, message: "A whiteboard snapshot contains placeholders for unavailable images. Tell the user that the snapshot is incomplete.",
+    });
+    for (const target of targets) Object.assign(target, { [RESOLVED_FRAME]: snapshot.asset });
   }
+  return warnings;
 }

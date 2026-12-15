@@ -211,10 +211,16 @@ export class PageDrafts {
     const revised = entry.revisions.length > 1;
     const steps = entry.revisions.map(step => step.draft);
     const final = revised ? adapter.reconcile?.(base, page, steps, t) : undefined;
+    const fileWarnings = steps.flatMap(step => step.fileWarnings ?? []).filter(warning => used.has(warning.path));
+    let summary = final?.summary ?? draft.summary;
+    if (revised && fileWarnings.length) {
+      const other = Array.isArray(summary?.warnings) ? summary.warnings : [];
+      summary = { ...summary, warnings: [...new Set([...other, ...fileWarnings.map(warning => warning.message)])] };
+    }
     const focusIds = [...new Set(entry.revisions.flatMap(step => step.draft.focusIds ?? []))];
     const common = {
       ...initial.draft, ...(revised ? { images: undefined, changes: final?.changes ?? steps.flatMap(step => step.changes ?? []) } : {}),
-      proposed: { ...initial.draft.proposed, ...draft.proposed }, copiedFiles, focusIds, summary: final?.summary ?? draft.summary,
+      proposed: { ...initial.draft.proposed, ...draft.proposed }, copiedFiles, fileWarnings, focusIds, summary,
     };
     const result: Initial = initial.kind === "EDIT"
       ? { kind: "EDIT", page: initial.page, draft: {

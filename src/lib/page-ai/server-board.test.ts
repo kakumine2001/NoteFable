@@ -82,6 +82,44 @@ describe("whiteboard pixels and transfer into a slide", () => {
     expect(mocks.read).not.toHaveBeenCalled();
   });
 
+  it("bounds a crop by the oriented source and never widens a subpixel crop to the original", async () => {
+    const cropped = imageBoard(ownedPath);
+    const photo = cropped.data.elements[1];
+    Object.assign(photo, { crop: { x: 100, y: -1e-12, width: 200, height: 100.01 } });
+    const target = { scope: "snapshot" as const, frameId: "f" };
+    const blue = await renderBoard(cropped, target, "u1");
+    expect(blue?.missingImages).toBe(0);
+    expect((await sharp(blue!.buffer).stats()).channels[2].min).toBeGreaterThan(245);
+    for (const crop of [{ x: 0.2, y: 0, width: 0.2, height: 10 }, { x: 300, y: 0, width: 20, height: 90 }]) {
+      Object.assign(photo, { crop });
+      const result = await renderBoard(cropped, target, "u1");
+      expect(result?.missingImages).toBe(1);
+      const { channels } = await sharp(result!.buffer).stats();
+      expect(channels[0].min).toBeGreaterThan(75);
+      expect(channels[2].min).toBeGreaterThan(80);
+    }
+  });
+
+  it("keeps other content for unavailable owned images and reports partial snapshots without exposing file paths", async () => {
+    const { data } = await buildWhiteboardScene({ elements: [
+      { type: "square", x: 30, y: 30, width: 40, backgroundColor: "#00ff00" },
+    ] });
+    const page = imageBoard(ownedPath);
+    const source = { ...page, data: { ...page.data, elements: [...page.data.elements, ...data.elements] } };
+    mocks.read.mockRejectedValue(new Error("Missing private file"));
+    const scene = await renderBoard(source, preview, "u1");
+    expect(scene?.missingImages).toBe(1);
+    const { data: raw, info } = await sharp(scene!.buffer).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    expect(raw.some((v, i) => i % info.channels === 0 && v < 10 && raw[i + 1] > 245 && raw[i + 2] < 10)).toBe(true);
+    mocks.load.mockResolvedValue(source);
+    const draft = await create([embed]);
+    expect(draft.summary?.warnings).toEqual([expect.stringContaining("incomplete")]);
+    expect(JSON.stringify(draft.summary)).not.toContain("note-files");
+    const stop = new AbortController();
+    mocks.read.mockImplementationOnce(async () => { stop.abort(); throw new Error("stopped"); });
+    expect(await renderBoard(source, preview, "u1", stop.signal)).toBeNull();
+  });
+
   it("places and refreshes a snapshot from the actual source version, preserving element identity and geometry", async () => {
     const draft = await create([{ ...embed, group: "pair" }, { ...embed, x: 550, group: "pair" }]);
     expect(mocks.load).toHaveBeenCalledExactlyOnceWith("u1", "board");

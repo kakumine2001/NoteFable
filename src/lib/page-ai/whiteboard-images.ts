@@ -14,15 +14,16 @@ const MAX_IMAGE_BYTES = 1024 * 1024;
 const ids = (values: string[]) => `[${values.map(quoteId).join(", ")}]`;
 
 // Excalidraw の crop は向き補正済みの原画像のピクセル座標。壊れていても元の全体は渡さない。
-function cropRegion(crop: unknown) {
+export function cropRegion(crop: unknown, bounds?: { width: number; height: number }) {
   if (crop == null) return null;
   const { x, y, width, height } = crop as Record<string, number>;
   // 端を元の位置まで戻すと、浮動小数点の誤差で 0 がわずかに負になることがある。
   if (![x, y, width, height].every(Number.isFinite) || x < -1e-6 || y < -1e-6) return false;
   const left = Math.ceil(Math.max(0, x));
   const top = Math.ceil(Math.max(0, y));
-  const w = Math.floor(Math.max(0, x) + width) - left;
-  const h = Math.floor(Math.max(0, y) + height) - top;
+  // Never expand a tiny or corrupt crop to expose pixels outside it.
+  const w = Math.min(Math.floor(Math.max(0, x) + width), bounds?.width ?? Infinity) - left;
+  const h = Math.min(Math.floor(Math.max(0, y) + height), bounds?.height ?? Infinity) - top;
   return w > 0 && h > 0 ? { left, top, width: w, height: h } : false;
 }
 
@@ -74,7 +75,11 @@ async function imageCopy(path: string, crop: Exclude<ReturnType<typeof cropRegio
   if (signal?.aborted || !sniffImage(bytes)) return null;
   // 実データをデコードし、GIF は先頭フレームのみ、位置情報などのメタデータを除いて渡す。
   const image = sharp(bytes, { limitInputPixels: 80_000_000 }).autoOrient();
-  if (crop) image.extract(crop);
+  if (crop) {
+    const bounded = cropRegion({ x: crop.left, y: crop.top, width: crop.width, height: crop.height }, (await image.metadata()).autoOrient);
+    if (!bounded) return null;
+    image.extract(bounded);
+  }
   image.resize({ width: 2000, height: 2000, fit: "inside", withoutEnlargement: true,
     ...(clip ? { kernel: sharp.kernel.nearest, fastShrinkOnLoad: false } : {}) }).flatten({ background });
   const visible = clip ? await clipToFrame(image, clip) : image;
