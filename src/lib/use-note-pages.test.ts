@@ -3441,7 +3441,7 @@ describe("useNotePages render isolation", () => {
         const saved = { ...makeSummary(page1), title: body.title, version: (body.version ?? 1) + 1, updatedAt: "2026-12-10T00:05:00.000Z" };
         return Promise.resolve(jsonResponse({ version: saved.version, page: saved }));
       }
-      if (url === "/api/pages/p1") return Promise.resolve(jsonResponse({ page: page1 }));
+      if (url === "/api/pages/p1") return Promise.resolve(jsonResponse({ page: patchMode === "conflict" ? serverConflict : page1 }));
       return Promise.reject(new Error(`unexpected ${url}`));
     }));
 
@@ -3518,7 +3518,7 @@ describe("useNotePages render isolation", () => {
         }
         return Promise.resolve(jsonResponse({ error: "Conflict", page: serverLatest }, 409));
       }
-      if (url === "/api/pages/p1") return Promise.resolve(jsonResponse({ page: page1 }));
+      if (url === "/api/pages/p1") return Promise.resolve(jsonResponse({ page: patchMode === "conflict" ? serverLatest : page1 }));
       return Promise.reject(new Error(`unexpected ${url}`));
     }));
 
@@ -6006,6 +6006,41 @@ describe("useNotePages leave-page save reliability", () => {
     expect(q1.readCurrent().content).toMatchObject({ title: "Unsaved Title", icon: "🚀" });
   });
 
+  it("fetches the latest note after a conflict, retaining both the draft and conflict on a failed or stale read", async () => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    const page = makePage("p1", "Original", 1);
+    const known = makePage("p1", "Other edit", 2);
+    let read: () => Promise<Response> = async () => jsonResponse({ page });
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/pages" || url === "/api/pages?include=p1") return jsonResponse({ pages: [makeSummary(page)], groups: [], page });
+      if (url === "/api/pages/p1" && init?.method === "PATCH") return jsonResponse({ error: "Conflict", page: known }, 409);
+      if (url === "/api/pages/p1") return read();
+      throw new Error("Unexpected request " + url);
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "My draft" });
+    expect(await queue.flush()).toBe(false);
+    for (const response of [jsonResponse({ error: "offline" }, 503), jsonResponse({ page })]) {
+      read = async () => response;
+      await hook.current.loadLatest();
+      expect(queue.readCurrent()).toMatchObject({ status: "conflict", latest: known, content: { title: "My draft" } });
+      expect(storage.get("notefable:page-draft:v1:p1")).toContain("My draft");
+    }
+    const delayed = deferred<Response>();
+    read = () => delayed.promise;
+    const load = hook.current.loadLatest();
+    queue.edit({ ...queue.readCurrent().content, title: "Even newer draft" });
+    delayed.resolve(jsonResponse({ page: makePage("p1", "Next", 3) }));
+    await load;
+    expect(queue.readCurrent().content.title).toBe("Even newer draft");
+    read = async () => jsonResponse({ page: makePage("p1", "Now latest", 4) });
+    await hook.current.loadLatest();
+    expect(queue.readCurrent()).toMatchObject({ status: "saved", version: 4, content: { title: "Now latest" } });
+    expect(storage.has("notefable:page-draft:v1:p1")).toBe(false);
+  });
+
   it("disposes conflicted canvas queue and retries conflict copy at top level when original parent was deleted (Bug 5b)", async () => {
     const browser = createFakeBrowser("https://app.notefable.com/app?view=pages");
     const boardData = { elements: [{ id: "e1", type: "text", text: "Mine" }] };
@@ -6047,6 +6082,8 @@ describe("useNotePages leave-page save reliability", () => {
     expect(postBodies).toHaveLength(2);
     expect(postBodies[0].parentId).toBe("gone-parent");
     expect(postBodies[1].parentId).toBeUndefined();
+    expect(postBodies[0].clientRequestId).toEqual(expect.any(String));
+    expect(postBodies[1].clientRequestId).toBe(postBodies[0].clientRequestId);
     expect(hook.current.activeId).toBe("copy-1");
     expect(browser.storage.has(UNCONFIRMED_SAVE_PREFIX + "w1")).toBe(false);
     // Old queue must be disposed (editing it is a no-op).

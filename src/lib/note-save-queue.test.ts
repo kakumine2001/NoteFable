@@ -859,6 +859,21 @@ describe("page autosave queue with leave saves sent outside the queue", () => {
     expect(otherTab).not.toHaveBeenCalled();
   });
 
+  it("keeps one copy request through retries and reload, but replaces it when the user changes the draft", () => {
+    const remote = { ...page, title: "Remote", version: 3 };
+    const first = new NoteSaveQueue(remote, vi.fn(), () => {}, { ...content("Local"), version: 1 });
+    const request = first.prepareCopy();
+    expect(first.prepareCopy()).toBe(request);
+    expect(first.draft.copyRequestId).toBe(request);
+    expect(first.content).not.toHaveProperty("copyRequestId");
+    const next = new NoteSaveQueue(remote, vi.fn(), () => {}, first.draft);
+    expect(next.prepareCopy()).toBe(request);
+    next.edit(content("Local + more"));
+    expect(next.draft.copyRequestId).toBeUndefined();
+    expect(next.prepareCopy()).not.toBe(request);
+    next.dispose();
+  });
+
   it.each(["Independent draft", "Older edit"])("keeps a newer conflict when a delayed revalidation contains %s", (title) => {
     const changed = vi.fn();
     const queue = new NoteSaveQueue(page, vi.fn(), changed);

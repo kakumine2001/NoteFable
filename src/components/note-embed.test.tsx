@@ -269,6 +269,7 @@ describe("NoteEmbed native message sequence", () => {
     };
 
     const initial = makePage("p1", "Hello", 1, [paragraph("b1", "init")]);
+    let pageToRead = initial;
     let patchDeferred: Deferred<Response> | null = null;
     let nextPatchHandler: (body: Record<string, unknown>) => Promise<Response> = async (body) => {
       const nextVersion = Number(body.version) + 1;
@@ -287,7 +288,7 @@ describe("NoteEmbed native message sequence", () => {
       const url = String(input);
       const method = init?.method ?? "GET";
       if (method === "GET" && url === "/api/pages/p1") {
-        return jsonResponse({ page: initial });
+        return jsonResponse({ page: pageToRead });
       }
       if (method === "PATCH" && url === "/api/pages/p1") {
         const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
@@ -403,6 +404,7 @@ describe("NoteEmbed native message sequence", () => {
     const afterConflictFlush = mark();
 
     // 5. Load latest -> clears conflict, then edit + 404 gone -> error + missing
+    pageToRead = makePage("p1", "Server Title", 4, [paragraph("b1", "server")]);
     const loadLatestBtn = Array.from(view.container.querySelectorAll("button")).find((btn) => btn.textContent === "Load latest")!;
     win.confirm = () => true;
     await act(async () => {
@@ -410,6 +412,7 @@ describe("NoteEmbed native message sequence", () => {
       await flushMicrotasks();
     });
     const afterLoadLatest = mark();
+    pageToRead = initial;
 
     nextPatchHandler = async () => jsonResponse({ error: "Not found" }, 404);
     await act(async () => {

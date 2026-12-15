@@ -49,7 +49,7 @@ const MAX_UNCONFIRMED_SAVES = 4;
 
 // 書式を直してから復元した場合、修復後に一致しても元の下書きが保存済みとは言えない。
 // この印は復元時だけ使い、次の保存リクエストや端末の下書きには含めない。
-export type NoteDraft = NoteContent & { version: number; repaired?: true; recoveryId?: string };
+export type NoteDraft = NoteContent & { version: number; repaired?: true; recoveryId?: string; copyRequestId?: string };
 
 // 保存したときにサーバーに残る形で、下書きとページの中身が同じか。題名はサーバーと同じく前後の空白を除き、空なら Untitled。
 // アイコン・カバー・カバー位置・ブロック（書式・入れ子・属性・ID まで）・ホワイトボード / スライドの本体をすべて比べる。
@@ -174,6 +174,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
   // A recovered draft can prove ownership of a persisted lost response. Live
   // queues use their own in-memory submissions, never another tab's record.
   private recoveryId?: string;
+  private copyRequest?: { revision: number; id: string };
   // 通信断で失敗した送信（サーバーに届いて応答だけ失われたかもしれない）の中身と、その送信の元にした版。
   // その後の入力を送って 409 になったとき、サーバーの版がこのどれかとまったく同じで版が 1 つだけ進んでいれば、
   // それはこのタブの保存が届いていただけなので、衝突にせずその版の上に保存し直す（別のタブの変更なら中身が違うので衝突のまま）。
@@ -220,6 +221,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
     if (draft && !this.draftAlreadySaved) {
       this.content = noteContentOf(draft);
       this.revision = 1;
+      if (draft.copyRequestId && !draft.repaired) this.copyRequest = { revision: this.revision, id: draft.copyRequestId };
       this.status = draft.version === page.version || rebased ? "pending" : "conflict";
       if (this.status === "conflict") {
         // 衝突中に書き足した下書きも元の版に属する。最新版の番号で端末に書くと、再読み込み時に上書きしてしまう。
@@ -254,7 +256,22 @@ export class NoteSaveQueue implements NoteQueueHandle {
   }
   get draft(): NoteDraft {
     const version = this.status === "conflict" ? this.recoveredBaseVersion ?? this.version : this.version;
-    return { ...this.content, version, ...(this.recoveryId && { recoveryId: this.recoveryId }) };
+    const copyRequestId = this.copyRequestId;
+    return { ...this.content, version, ...(this.recoveryId && { recoveryId: this.recoveryId }), ...(copyRequestId && { copyRequestId }) };
+  }
+
+  get copyRequestId() {
+    return this.copyRequest?.revision === this.revision ? this.copyRequest.id : undefined;
+  }
+
+  // Persist the request before sending. A retry after a lost reply (including
+  // after reload) is the same copy, but a subsequent edit is a new request.
+  prepareCopy() {
+    if (this.copyRequestId) return this.copyRequestId;
+    const id = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    this.copyRequest = { revision: this.revision, id };
+    this.emitChanged();
+    return id;
   }
 
   subscribe(listener: () => void) {
