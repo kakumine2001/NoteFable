@@ -5,6 +5,7 @@ import com.kakumine.notefable.data.AiGenerateTarget
 import com.kakumine.notefable.data.ApiException
 import com.kakumine.notefable.data.ChatProjectSummary
 import com.kakumine.notefable.data.ExportedNote
+import com.kakumine.notefable.data.IdentityGate
 import com.kakumine.notefable.data.IdentitySnapshot
 import com.kakumine.notefable.data.ImportCandidate
 import com.kakumine.notefable.data.ImportMarkdownFile
@@ -30,6 +31,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import okhttp3.Cookie
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1791,6 +1793,50 @@ class NotesViewModelTest {
         vm.takeAiGenerateTarget(request)
         vm.onEditorReady("a", "copy", "Copy", null)
         assertNull(vm.takeAiGenerateTarget(request))
+    }
+
+    @Test
+    fun `generation checks live cookies before first delivery and locks the first guest identity for retries`() = runTest(dispatcher) {
+        fun cookie(name: String, value: String) = Cookie.Builder().name(name).value(value).domain("notes.example").build()
+        val device = cookie(IdentityGate.DEVICE_COOKIE, "first")
+        val other = cookie(IdentityGate.DEVICE_COOKIE, "other")
+        val session = cookie("authjs.session-token.0", "session")
+        val gate = IdentityGate("notes.example")
+        var cookies = emptyList<Cookie>()
+        val vm = NotesViewModel(FakeNotes(), MemoryPrefs()) { gate.aiGenerateIdentity(cookies) }
+        val target = AiGenerateTarget(kind = PageKind.Slides, prompt = "Plan", autoStart = true)
+        for ((before, after) in listOf(
+            listOf(device, session) to listOf(device),
+            listOf(session) to emptyList(),
+            listOf(device) to emptyList(),
+            listOf(other) to listOf(device),
+            emptyList<Cookie>() to listOf(device, session),
+        )) {
+            cookies = before
+            vm.openAiGenerate(target)
+            val request = vm.state.value.aiGenerate!!.request
+            cookies = after
+            assertNull(vm.takeAiGenerateTarget(request))
+            assertNull(vm.state.value.aiGenerate)
+        }
+        for (firstCookieBeforeDispatch in listOf(true, false)) {
+            cookies = emptyList()
+            vm.openAiGenerate(target)
+            val panel = vm.state.value.aiGenerate!!
+            if (firstCookieBeforeDispatch) cookies = listOf(device)
+            assertTrue(vm.takeAiGenerateTarget(panel.request)!!.autoStart)
+            cookies = listOf(device)
+            vm.onAiGenerateShown(panel.request)
+            assertEquals(gate.aiGenerateIdentity(cookies), vm.state.value.aiGenerate?.owner)
+            vm.refresh()
+            advanceUntilIdle()
+            repeat(2) {
+                assertEquals(AiGenerateFallback(PageKind.Slides, "Plan"), vm.takeAiGenerateTarget(panel.request)?.fallback)
+            }
+            cookies = listOf(other)
+            assertNull(vm.takeAiGenerateTarget(panel.request))
+            assertNull(vm.state.value.aiGenerate)
+        }
     }
 
     @Test

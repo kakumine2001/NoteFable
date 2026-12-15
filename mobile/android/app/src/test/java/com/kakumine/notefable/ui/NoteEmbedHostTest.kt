@@ -42,12 +42,16 @@ class NoteEmbedHostTest {
     private val base = "https://notes.example"
     private val page = OpenNote("first", "Test", null, reveal = "hit")
     private var device = "one"
+    private var session: String? = null
     private val jar = object : CookieJar {
         override fun loadForRequest(url: HttpUrl) = cookies()
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) = Unit
     }
 
-    private fun cookies() = listOf(Cookie.Builder().name(IdentityGate.DEVICE_COOKIE).value(device).domain("notes.example").build())
+    private fun cookies() = buildList {
+        add(Cookie.Builder().name(IdentityGate.DEVICE_COOKIE).value(device).domain("notes.example").build())
+        session?.let { add(Cookie.Builder().name("__Secure-authjs.session-token").value(it).domain("notes.example").build()) }
+    }
 
     private fun TestScope.host(takeTarget: (Int) -> AiGenerateTarget? = { null }) = NoteEmbedHost(
         context.cacheDir, backgroundScope, { null }, takeAiGenerateTarget = takeTarget,
@@ -253,6 +257,43 @@ class NoteEmbedHostTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(opening.await())
         assertEquals(1, calls)
+    }
+
+    @Test
+    fun anonymousReplacementCannotReceiveTheUnconfirmedInputFromAnExpiredSession() = runTest {
+        session = "initial"
+        val gate = IdentityGate("notes.example")
+        val vm = NotesViewModel(NotesViewModelTest.FakeNotes(), NotesViewModelTest.MemoryPrefs()) {
+            gate.aiGenerateIdentity(cookies())
+        }
+        vm.openAiGenerate(AiGenerateTarget(kind = PageKind.Note, prompt = "Plan", autoStart = true))
+        val panel = requireNotNull(vm.state.value.aiGenerate)
+        val host = host(vm::takeAiGenerateTarget)
+        fun mount(): WebView = host.attachWebView(context, base, 0).also {
+            host.showAiGenerate(context, "light", "en", 0, null, "$base/note-embed?warm=1", base, jar)
+        }
+        val first = mount()
+        val opening = async { host.openAiGenerate(panel.request, null, null) }
+        runCurrent()
+        session = "renewed"
+        shadowOf(first).lastEvaluatedJavascriptCallback.onReceiveValue("true")
+        runCurrent()
+        assertEquals(
+            Json.parseToJsonElement("""{"action":"open","openId":"${panel.target.openId}","kind":"note","prompt":"Plan","autoStart":true}"""),
+            aiGenerateCommand(shadowOf(first).lastEvaluatedJavascript),
+        )
+        shadowOf(first).lastEvaluatedJavascriptCallback.onReceiveValue("\"open\"")
+        assertTrue(opening.await())
+        first.rendererGone(crashed = false)
+        session = null // 同一设备，没有显式退出，也没有收到草稿落地回执。
+        val replacement = shadowOf(mount())
+        val restoring = async { host.openAiGenerate(panel.request, null, null) }
+        runCurrent()
+        replacement.lastEvaluatedJavascriptCallback.onReceiveValue("true")
+        runCurrent()
+        assertTrue(restoring.isCancelled)
+        assertEquals("!!window.notefableEmbed", replacement.lastEvaluatedJavascript)
+        assertNull(vm.state.value.aiGenerate)
     }
 
     @Test

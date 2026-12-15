@@ -270,8 +270,10 @@ final class AppEnvironment {
             backend: api, profile: accountApi, requestGoogleIdToken: config.googleIOSClientId == nil ? nil : forward,
             dataCache: dataCache
         )
+        let site = URL(string: config.baseURL)
         let notes = NotesViewModel(
-            backend: api, prefs: UserDefaultsNotesPrefs(defaults: defaults), noteIcons: noteIconApi, dataCache: dataCache
+            backend: api, prefs: UserDefaultsNotesPrefs(defaults: defaults), noteIcons: noteIconApi, dataCache: dataCache,
+            aiGenerateIdentity: { identityGate.aiGenerateIdentity(site.map { cookieJar.loadForRequest($0) } ?? []) }
         )
         self.notes = notes
         let sidebar = SidebarViewModel(

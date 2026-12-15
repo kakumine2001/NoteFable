@@ -280,6 +280,83 @@ final class SlidesBridgeTests: XCTestCase {
     }
 
     @MainActor
+    func testAiGenerateBindsFirstGuestCookieAndNeverReplaysAcrossDevices() async throws {
+        let gate = IdentityGate(host: "notefable.test")
+        let guest = StoredCookie(name: IdentityGate.DEVICE_COOKIE, value: "first", domain: "notefable.test")
+        let session = StoredCookie(name: "authjs.session-token", value: "session", domain: "notefable.test")
+        var cookies: [StoredCookie] = []
+        let vm = NotesViewModel(backend: NotesTestBackend(), aiGenerateIdentity: { gate.aiGenerateIdentity(cookies) })
+        let target = AiGenerateTarget(kind: .slides, prompt: "Plan", autoStart: true)
+        for before in [[], [session], [guest]] {
+            cookies = before
+            vm.openAiGenerate(target)
+            let request = try XCTUnwrap(vm.state.aiGenerate?.request)
+            cookies = before.isEmpty ? [guest, session] : []
+            XCTAssertNil(vm.takeAiGenerateOpenScript(request: request, editor: nil))
+            XCTAssertNil(vm.state.aiGenerate)
+        }
+        for beforeDelivery in [true, false] {
+            cookies = []
+            vm.openAiGenerate(target)
+            let panel = try XCTUnwrap(vm.state.aiGenerate)
+            let id = try XCTUnwrap(panel.openId)
+            if beforeDelivery { cookies = [guest] }
+            XCTAssertNotNil(vm.takeAiGenerateOpenScript(request: panel.request, editor: nil))
+            cookies = [guest]
+            vm.onAiGenerateShown(panel.request)
+            XCTAssertEqual(vm.state.aiGenerate?.owner, gate.aiGenerateIdentity(cookies))
+            vm.refresh()
+            await notesSettle()
+            for _ in 0..<2 {
+                XCTAssertEqual(try aiGeneratePayload(vm.takeAiGenerateOpenScript(request: panel.request, editor: nil)), [
+                    "action": "open", "openId": .string(id), "fallback": ["kind": "slides", "prompt": "Plan"],
+                ])
+            }
+            cookies = [StoredCookie(name: IdentityGate.DEVICE_COOKIE, value: "other", domain: "notefable.test")]
+            XCTAssertNil(vm.takeAiGenerateOpenScript(request: panel.request, editor: nil))
+            XCTAssertNil(vm.state.aiGenerate)
+        }
+    }
+
+    @MainActor
+    func testAiGenerateDiscardsOnlyOnConfirmedAccountMismatch() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = makeTestDataCache(directory, CacheTestIdentity())
+        let vm = NotesViewModel(backend: NotesTestBackend(), dataCache: cache)
+        await cache.verifyAccount("user:one", token: cache.token())
+        vm.openAiGenerate(AiGenerateTarget(prompt: "Plan"))
+        let request = try XCTUnwrap(vm.state.aiGenerate?.request)
+        XCTAssertNotNil(vm.takeAiGenerateOpenScript(request: request, editor: nil))
+        await cache.verifyAccount("user:one", token: cache.token())
+        XCTAssertNotNil(vm.state.aiGenerate?.fallback)
+        await cache.verifyAccount("guest", token: cache.token())
+        XCTAssertNil(vm.state.aiGenerate)
+        XCTAssertNil(vm.takeAiGenerateOpenScript(request: request, editor: nil))
+    }
+
+    @MainActor
+    func testAiGenerateCanOpenWithoutPageReadyOnlyOnTheRequestedDocument() async throws {
+        let vm = NotesViewModel(backend: NotesTestBackend())
+        vm.openNote("p1", title: "Parent")
+        await notesSettle()
+        vm.openAiGenerate(AiGenerateTarget(prompt: "Plan"), editor: "p1")
+        let panel = try XCTUnwrap(vm.state.aiGenerate)
+        let previous = URL(string: "https://example.test/note-embed?page=p0")
+        let page = URL(string: "https://example.test/note-embed?lang=en&page=p1")
+        XCTAssertFalse(panel.canOpenOverPage(currentPageId: "p1", awaitingPageId: "p1", documentURL: previous))
+        XCTAssertFalse(panel.canOpenOverPage(currentPageId: "p1", awaitingPageId: "p2", documentURL: page))
+        XCTAssertFalse(panel.canOpenOverPage(currentPageId: "p1", awaitingPageId: "p1", documentURL: nil))
+        // 页面请求 503 不会发 ready，但这个页面的生成桥已经可以用。
+        XCTAssertTrue(panel.canOpenOverPage(currentPageId: "p1", awaitingPageId: "p1", documentURL: page))
+        XCTAssertTrue(panel.canOpenOverPage(currentPageId: "p1", awaitingPageId: nil, documentURL: nil))
+        XCTAssertNotNil(vm.takeAiGenerateOpenScript(request: panel.request, editor: "p1"))
+        vm.openNote("p2", title: "Next")
+        await notesSettle()
+        XCTAssertNil(vm.takeAiGenerateOpenScript(request: panel.request, editor: "p1"))
+    }
+
+    @MainActor
     func testAiGenerateLosingOpenResultNeverReplaysAutoStartAndOnlyReadyClearsFallback() throws {
         let vm = NotesViewModel(backend: NotesTestBackend())
         let target = AiGenerateTarget(kind: .slides, groupId: "g1", prompt: "  Planets \"A\"\nB  ", autoStart: true)

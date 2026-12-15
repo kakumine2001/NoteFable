@@ -117,6 +117,11 @@ final class PersistentCache: @unchecked Sendable {
         return Token(generation: generation, epoch: snapshot.epoch, identity: snapshot.fingerprint, enabled: enabled)
     }
 
+    /// 登录状态重置或账号核对不一致时失效，首次确认访客 Cookie 不改变代数。
+    func accepts(_ token: Token) -> Bool {
+        token.generation == generation && token.epoch == identity().epoch
+    }
+
     // MARK: - 读
 
     /// 存着的、属于现在这个身份的条目；没有、坏了或身份对不上时为 nil。会读磁盘，界面层用 [load]。
@@ -300,10 +305,6 @@ final class PersistentCache: @unchecked Sendable {
         let key: String
         let savedAt: Double
         let value: T
-    }
-
-    private func accepts(_ token: Token) -> Bool {
-        token.generation == generation && token.epoch == identity().epoch
     }
 
     private func bumpGeneration() {

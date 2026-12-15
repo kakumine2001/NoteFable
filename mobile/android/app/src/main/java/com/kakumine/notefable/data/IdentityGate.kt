@@ -73,6 +73,13 @@ class IdentityGate(
      */
     fun webIdentity(): WebIdentity = WebIdentity(settled, runCatching { currentIdentity() }.getOrNull())
 
+    /** 生成面板的输入跟随当前 Cookie，而不是闸门上一次确认的指纹。没有设备 Cookie 时也要区分登录和访客。 */
+    fun aiGenerateIdentity(cookies: List<Cookie>) = AiGenerateIdentity(
+        epoch = synchronized(stateLock) { epoch },
+        fingerprint = identityFingerprint(cookies),
+        signedIn = hasSession(cookies),
+    )
+
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         if (settled || request.url.host != host || isIdentityFreePath(request.url.encodedPath)) return chain.proceed(request)
@@ -117,13 +124,16 @@ class IdentityGate(
         const val DEVICE_COOKIE = "notefable_device"
         private const val SESSION_COOKIE = "authjs.session-token"
 
+        private fun hasSession(cookies: List<Cookie>) =
+            cookies.any { it.name.contains(SESSION_COOKIE) && it.value.isNotEmpty() }
+
         /**
          * 一组 Cookie 的身份指纹：设备 Cookie 的值加上"有没有登录会话"（会话 Cookie 的值会随续期变，只看有没有）。
          * 没有设备 Cookie 时为 null（新装或被清掉，第一个请求一定要单独走）。存的是 64 位 FNV-1a 散列，不是 Cookie 本身。
          */
         fun identityFingerprint(cookies: List<Cookie>): String? {
             val device = cookies.lastOrNull { it.name == DEVICE_COOKIE && it.value.isNotEmpty() }?.value ?: return null
-            val signedIn = cookies.any { it.name.contains(SESSION_COOKIE) && it.value.isNotEmpty() }
+            val signedIn = hasSession(cookies)
             return fnv1a64("$device\n${if (signedIn) "session" else "anonymous"}")
         }
 
@@ -143,6 +153,12 @@ class IdentityGate(
 
 /** [IdentityGate.webIdentity]：闸门是否已确定，和 Cookie jar 里现在的身份指纹（没有设备 Cookie 时为 null）。 */
 data class WebIdentity(val settled: Boolean, val fingerprint: String?)
+
+/** 首次收到设备 Cookie 可以补上指纹，已经绑定的输入不能转交给另一身份。 */
+data class AiGenerateIdentity(val epoch: Int, val fingerprint: String?, val signedIn: Boolean) {
+    fun allows(now: AiGenerateIdentity) =
+        epoch == now.epoch && signedIn == now.signedIn && (fingerprint == null || fingerprint == now.fingerprint)
+}
 
 /** [IdentityGate] 记下的"上次确定的身份指纹"。App 里存在 SharedPreferences（NoteFableApp）。 */
 interface IdentityMemory {
