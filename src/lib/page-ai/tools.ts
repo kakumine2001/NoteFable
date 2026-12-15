@@ -626,7 +626,8 @@ async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext): 
   }
   // 回答がもう待っていなければ、ファイルを写す前に終わる。
   if (ctx.signal?.aborted) return answerStopped();
-  const draft = await adapter.edit!.propose(ctx, page, value);
+  const context = isDraftId(page.id) ? { ...ctx, draftBase: activeDrafts(ctx).read(page.id, page.version).base } : ctx;
+  const draft = await adapter.edit!.propose(context, page, value);
   if (draft.unchanged) {
     if (draft.copiedFiles?.length) await discardStoredFiles(draft.copiedFiles);
     // 何も変わらなかった理由（restyle_deck が収まらない版式を見送った等）の注意は、モデルが直せるように添える。

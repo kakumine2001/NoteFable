@@ -1190,7 +1190,7 @@ type Diagram = Awaited<ReturnType<typeof diagramToWhiteboard>>;
 
 // Mermaid is asynchronous. Convert only those sources up front, then run every
 // operation (including placement, refs and locks) in order in the same transaction.
-export async function applyWhiteboardEditsAsync(currentData: unknown, rawOps: unknown, userRequest?: string, assets?: WhiteboardAssets): Promise<WhiteboardEditResult> {
+export async function applyWhiteboardEditsAsync(currentData: unknown, rawOps: unknown, userRequest?: string, assets?: WhiteboardAssets, originalData: unknown = currentData): Promise<WhiteboardEditResult> {
   const request = requestedPrimitive(userRequest);
   if (request && Array.isArray(rawOps) && rawOps.length <= MAX_AI_WHITEBOARD_OPS) {
     rawOps = rawOps.map((op) => op?.op === "draw" || op?.op === "add_element" ? primitiveInput(op, request, "elementType") : op);
@@ -1212,8 +1212,12 @@ export async function applyWhiteboardEditsAsync(currentData: unknown, rawOps: un
   }
   const result = withOpIndex((at) => applyWhiteboardEditsAt(currentData, rawOps, randomElementId, at, diagrams, assets));
   if (request) {
-    const existing = new Set(storedToScene(currentData).elements.map((el) => el.id));
-    verifyPrimitive(request, result.data.elements.filter((el) => !existing.has(el.id)));
+    const existing = new Set(storedToScene(originalData).elements.map((el) => el.id));
+    const added = result.data.elements.filter((el) => !existing.has(el.id));
+    if (result.data.elements.length - added.length !== existing.size) {
+      throw new WhiteboardEditError("Adding a single shape must not remove any existing elements.");
+    }
+    verifyPrimitive(request, added);
   }
   return result;
 }

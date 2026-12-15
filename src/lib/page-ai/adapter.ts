@@ -55,6 +55,9 @@ export type AdapterContext = {
   // この発言で利用者が書いた依頼だけ。選区の引用・添付・過去の発言は含めない。
   userRequest?: string;
   signal?: AbortSignal;
+  // For corrections, compare the result with the saved original. A new
+  // page being drafted has no original (null). Absent on the first edit.
+  draftBase?: AdapterPage | null;
 };
 
 // 同じ回答ではツールを呼ぶたびに前の結果も送り直す。並列の読み取りを含めて画像の残量を共有する。

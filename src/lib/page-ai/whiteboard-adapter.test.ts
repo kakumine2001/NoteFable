@@ -220,13 +220,13 @@ describe("whiteboardAdapter", () => {
     expect(edited.summary).toEqual({ created: { s2: edited.focusIds![0] } });
   });
 
-  it("offers the mind-map ops with a nullable parentId and tells the model to keep one call per request", () => {
+  it("offers the mind-map ops with a nullable parentId and explains the single submission boundary", () => {
     const params = whiteboardAdapter.edit!.tool.parameters as { properties: { operations: { items: { properties: Record<string, { enum?: unknown[]; type?: unknown }> } } } };
     const op = params.properties.operations.items.properties;
     expect(op.op.enum).toEqual(expect.arrayContaining(["add_mindmap_child", "add_mindmap_sibling", "move_mindmap_node", "draw", "add_mindmap", "add_diagram", "set_canvas"]));
     expect(op.parentId.type).toEqual(["string", "null"]);
     const description = whiteboardAdapter.edit!.tool.description;
-    expect(description).toContain("Put ALL operations for one request in a single call");
+    expect(description).toContain("Correct drafts by their temporary IDs and submit once");
     expect(description).toContain("cannot be applied after the first one");
     expect(description).toContain("result.created");
   });

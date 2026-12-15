@@ -187,6 +187,24 @@ describe("answer-scoped edit sessions", () => {
     expect(db.apply).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps verifying one newly drawn square across corrections without mistaking the draft for the saved original", async () => {
+    const context = ctx({ userRequest: "正方形" });
+    const initial = await runPageTool("propose_whiteboard_create", {
+      draft: true, title: "Geometry", items: [{ ref: "obj", type: "rectangle", text: "正方形", width: 150, height: 64 }],
+    }, context);
+    const one = ref(initial);
+    const id = JSON.parse(initial.content).result.created.obj;
+    const correct = (patch: object) => runPageTool("propose_whiteboard_edit", {
+      ...one, operations: [{ op: "update_element", elementId: id, ...patch }],
+    }, context);
+    expect(await correct({ height: 90 })).toMatchObject({ isError: true });
+    const two = ref(await correct({ backgroundColor: "#00cc88" }));
+    await finish(two, context);
+    expect(db.save.mock.calls[0][0].data.payload.proposed.data.elements).toMatchObject([{
+      type: "rectangle", width: 150, height: 150, roundness: null, backgroundColor: "#00cc88",
+    }]);
+  });
+
   it("registers one card with the actual answer runner and prevents a second pending edit", async () => {
     const onProposalId = vi.fn();
     const runner = createToolRunner({

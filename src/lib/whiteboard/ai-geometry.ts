@@ -31,8 +31,8 @@ export function requestedPrimitive(request?: string): Request | undefined {
   if (!request || request.length > 256) return;
   const text = request.normalize("NFKC").trim().toLowerCase()
     .replace(/(?:不要|不用|无|無|不带|不帶)(?:任何)?(?:圆角|圓角|文字|文本|标签|標籤|字)|(?:no|without) rounded corners|角丸なし|文字なし/g, "");
-  const square = /正方形|正方型|정사각형|\b(?:square|cuadrado|carré|quadrat|quadrado|quadrato|persegi|kare)\b|hình vuông|สี่เหลี่ยมจัตุรัส|वर्ग|مربع|квадрат/u;
-  const circle = /圆形?|圓形?|真?円形?|まんまる|정원|원형?|\b(?:circle|círculo|cercle|kreis|cerchio|lingkaran|daire)\b|hình tròn|วงกลม|वृत्त|دائرة|круг/u;
+  const square = /正方形|正方型|정사각형|\b(?:square|cuadrado|quadrat|quadrado|quadrato|persegi|kare)\b|carré|hình vuông|สี่เหลี่ยมจัตุรัส|वर्ग|مربع|квадрат/u;
+  const circle = /圆形?|圓形?|真?円形?|まんまる|원형?|\b(?:circle|círculo|cercle|kreis|cerchio|lingkaran|daire)\b|hình tròn|วงกลม|वृत्त|دائرة|круг/u;
   const shape = square.test(text) ? "square" : circle.test(text) ? "circle" : undefined;
   if (!shape) return;
   const rounded = shape === "square" && /圆角|圓角|角丸|rounded/.test(text);
@@ -55,6 +55,7 @@ export function requestedPrimitive(request?: string): Request | undefined {
     .replace(/\b(?:can|could|would|you|please|draw|make|create|add|insert|put|sketch|give|me|a|an|one|single|simple|plain|perfect|exact|just|only|on|the|this|whiteboard|canvas|board|for|with|without (?:a )?(?:label|text)|no (?:label|text)|red|orange|yellow|green|blue|purple|pink|gray|black|white|small|large|big|filled|hollow|outline)\b/g, "")
     .replace(/(?:请|請|帮我|幫我|给我|給我|在|这|這|个|個|张|張|白板|画布|畫布|上|面|里|裡|只|就|要|一个|一個|一|1|画|畫|绘制|繪製|添加|加|放|插入|创建|創建|生成|新建|来|來|简单|簡單|标准|標準|空心|实心|實心|不要文字|不要标签|无文字|無文字|的|吧|下|出|[红紅橙黄黃绿綠蓝藍紫粉灰黑白大小]色?)/g, "")
     .replace(/(?:ホワイトボード|キャンバス|に|を|で|つ|だけ|の|描いて|書いて|描く|作って|追加して|ください|下さい|して|くれる|[赤青黒緑]い?|그려줘|그려주세요|을|를|하나)/g, "")
+    .replace(/(?<!\p{L})(?:dibuja|dibujar|un|una|dessine|dessiner|zeichne|ein|einen|desenhe|um|disegna|gambar|buat|satu|vẽ|một|bir|çiz|нарисуй|нарисуйте|ارسم|واحد|एक|बनाओ|बनाइए)(?!\p{L})|(?:วาด|หนึ่งรูป)/gu, "")
     .replace(/[\s.,、。!?！？，-]/g, "");
   if (rest) return;
   return { shape, size, rounded, position };

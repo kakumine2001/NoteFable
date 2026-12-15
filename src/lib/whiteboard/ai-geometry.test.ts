@@ -6,6 +6,17 @@ import { boxesOverlap, elementBounds, WhiteboardEditError } from "./ai-layout";
 import { buildWhiteboardScene } from "./ai-scene";
 
 describe("exact primitives", () => {
+  it("recognizes literal drawing requests across the interface languages without treating other phrases as geometry", () => {
+    for (const prompt of ["正方形", "畫一個正方形", "正方形を描いて", "정사각형을 그려줘", "draw a square", "dibuja un cuadrado",
+      "dessine un carré", "zeichne ein Quadrat", "desenhe um quadrado", "disegna un quadrato", "gambar persegi",
+      "vẽ một hình vuông", "วาดสี่เหลี่ยมจัตุรัส", "एक वर्ग बनाओ", "ارسم مربع", "bir kare çiz", "нарисуй квадрат"]) {
+      expect(requestedPrimitive(prompt)?.shape, prompt).toBe("square");
+    }
+    for (const prompt of ["정원", "dessine une maison carrée", "calculate a square root", "不要画正方形", "> 正方形\n\n解释一下"]) {
+      expect(requestedPrimitive(prompt), prompt).toBeUndefined();
+    }
+  });
+
   it.each([
     ["正方形", "rectangle", 150], ["请在白板上画一个正方形", "rectangle", 150],
     ["正方形を描いて", "rectangle", 150], ["画个边长 87.5 像素的正方形", "rectangle", 87.5],

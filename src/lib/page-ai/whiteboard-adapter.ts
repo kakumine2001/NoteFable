@@ -170,7 +170,7 @@ const WHITEBOARD_EDIT_TOOL = {
     "Propose whiteboard edits. First read_note for noteId, version and IDs. The user reviews a preview unless auto-apply is on. Only claim success if applied.",
     WHITEBOARD_TOOL_GUIDANCE, assetGuidance,
     "Use update_formula with elementId and latex to edit an existing formula.",
-    `Put ALL operations for one request in a single call (up to ${MAX_AI_WHITEBOARD_OPS}). A second proposal on the same version cannot be applied after the first one.`,
+    `Batch related operations (up to ${MAX_AI_WHITEBOARD_OPS} per call). Correct drafts by their temporary IDs and submit once. A second proposal on the same version cannot be applied after the first one.`,
     "draw adds any elementType with geometry and style. add_element auto-sizes labeled nodes. Use x,y for exact placement or nearId/placement for free space. add_frame uses text=name and optional elementIds to wrap. connect uses fromId/toId, optional text and arrow styles.",
     "update_element uses elementId. Change text, shape type, geometry, styles, text alignment, link, or lock. For paths use points. For arrow ends supply fromId/toId or fromPoint/toPoint to detach. Never change locked content.",
     "Use elementIds for transform_elements (x,y or dx,dy, width,height, angle, flip), duplicate_elements (optional position or offset, ref names first copy), layer_elements (layer), align_elements (align: left/center/right/top/middle/bottom), distribute_elements (align: horizontal/vertical). Transform groups, labels, frames together. Angle is absolute for one shape, relative for groups. Move connected shapes to move arrows.",
@@ -296,7 +296,8 @@ export const whiteboardAdapter: PageAdapter = {
       }
       try {
         return await withWhiteboardAssets(ctx, value, page, async (assets) => {
-          const result = await applyWhiteboardEditsAsync(page.data, value.operations, ctx.userRequest, assets);
+          const original = ctx.draftBase === undefined ? page.data : ctx.draftBase?.data ?? null;
+          const result = await applyWhiteboardEditsAsync(page.data, value.operations, ctx.userRequest, assets, original);
           const requestedTitle = typeof value.title === "string" ? value.title.trim() : "";
           const nextTitle = requestedTitle || page.title;
           const checked = validateCanvasPage("whiteboard", { title: nextTitle, icon: null, data: result.data });
