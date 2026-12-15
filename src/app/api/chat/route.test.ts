@@ -2348,15 +2348,15 @@ describe("answer budget and failures in the chat route", () => {
   // 経路の側の失敗でも、実行中の提案のツールに待つのをやめたと知らせる（回答に付かない提案を保存・自動適用させない）。
   it("tells a running proposal tool that nobody waits for it when the answer fails on the route's side", async () => {
     const item = call("c1", "propose_note_create", { title: "New" });
-    // 経路が本文を読み進めるより先に、ツールのループが提案のツールを始める（本文の差分が多いので、経路の読み取りが遅れる）。
-    mocks.fetch.mockResolvedValueOnce(sse([
-      ...Array.from({ length: 200 }, () => ({ type: "response.output_text.delta", delta: "a" })),
-      { type: "response.incomplete" },
-      { type: "response.output_item.done", item },
-      { type: "response.completed", response: { output: [item] } },
-    ]));
+    // Simulate a route-side parser failure as the proposal starts. An upstream
+    // response.incomplete ends the round before the provider can run any tools.
+    const deepseek = await import("@/lib/deepseek-responses");
+    const parse = deepseek.parseDeepSeekResponsesDeltaFromEvent;
+    const parser = vi.spyOn(deepseek, "parseDeepSeekResponsesDeltaFromEvent").mockImplementation(event =>
+      parse(event.type === "notefable.tool" ? { type: "response.incomplete" } : event));
+    mocks.fetch.mockResolvedValueOnce(toolRound([item]));
     const tool = stalledProposal();
-    const raw = await post("deepseek-flash");
+    const raw = await post("deepseek-flash").finally(() => parser.mockRestore());
     expect(mocks.runPageTool).toHaveBeenCalledOnce();
     expect(tool.seen.signal?.aborted).toBe(true);
     expect(raw).toContain("Request failed:");

@@ -1,20 +1,18 @@
 import {
-  MAX_ROUND_RETRIES, MAX_TOOL_ROUNDS, STEP_LIMIT_MESSAGE, isNearDeadline, readToolArguments, runToolCalls, storedToolText,
+  MAX_TOOL_ROUNDS, STEP_LIMIT_MESSAGE, isNearDeadline, readToolArguments, runToolCalls, storedToolText,
   toResponsesToolOutput, withBudgetNote, type ToolCall, type ToolDefinition, type ToolRunner,
 } from "@/lib/chat-tools";
-import { closeQuietly, consumeSseData } from "@/lib/sse";
-import { DISCARD_ACTIVITY_EVENT, retryableActivityId, scopeActivityEvent } from "@/lib/chat-activity";
+import { closeQuietly } from "@/lib/sse";
+import { readProviderStream, retryProviderRound } from "@/lib/provider-stream";
+import { retryableActivityId, scopeActivityEvent } from "@/lib/chat-activity";
 import { msg } from "@/lib/i18n/translate";
 import { addResponsesUsage, failureKind, noteRequestId, type AnswerStats } from "@/lib/answer-stats";
 import { INVALID_TOOL_RESPONSE_MESSAGE } from "@/lib/tool-markup-guard";
-import {
-  UPSTREAM_RETRY, UpstreamError, hasTimeForRetry, logUpstreamError, parseStreamEvent, sleepUnlessAborted, upstreamNetworkError, upstreamStreamError,
-  type UpstreamProvider,
-} from "@/lib/upstream-fetch";
+import { UpstreamError, upstreamStreamError, type UpstreamProvider } from "@/lib/upstream-fetch";
 
 type Item = Record<string, unknown>;
 type ResponsesBody = { input: unknown[]; tools?: unknown[]; tool_choice?: unknown; [key: string]: unknown };
-type StreamEvent = { type?: string; delta?: string; item?: Item; response?: { id?: string; output?: Item[]; usage?: unknown } };
+type StreamEvent = { type?: string; delta?: string; item?: Item; response?: { id?: string; status?: string; error?: unknown; output?: Item[]; usage?: unknown } };
 
 // 自前ツールを Responses API の function ツール形式にする。OpenAI と DeepSeek で共通。
 export function toResponsesTools(tools: ToolDefinition[]) {
@@ -81,40 +79,48 @@ export async function createResponsesToolStream({
       try {
         for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
           // このラウンドで受け取った内容。送り直すたびに作り直す（forward の中から書き込むので、オブジェクトにまとめる）。
-          let got: { items: Item[]; output?: Item[]; completed?: string; incomplete?: boolean } = { items: [] };
+          let got: { items: Item[]; output?: Item[]; completed?: StreamEvent; incomplete?: boolean } = { items: [] };
           for (;;) {
             got = { items: [] };
             // このラウンドで本文・出典を画面へ流したか。流したあとの失敗は送り直さない（同じ文が 2 度出るため）。
             let visible = false;
             // この試行で流した推論・検索の途中経過の ID。送り直すときは、呼び出し側に保存から外させる（重複して残らないように）。
             const shown = new Set<string>();
-            const reader = upstream.getReader();
-            const decoder = new TextDecoder();
-            let buffer = "";
-            const forward = (payloads: string[]) => {
-              for (const payload of payloads) {
-                const event = parseStreamEvent(provider, payload) as StreamEvent;
+            try {
+              await readProviderStream<StreamEvent>(provider, upstream, abort.signal, (event) => {
                 if (event.type === "error" || event.type === "response.failed") throw upstreamStreamError(provider, event);
                 if (event.type === "response.output_item.done" && event.item) got.items.push(event.item);
                 if (event.type === "response.incomplete" || event.type === "response.completed") {
                   addResponsesUsage(stats, event.response?.usage);
                   noteRequestId(stats, event.response?.id);
                 }
-                if (event.type === "response.incomplete") got.incomplete = true;
+                if (event.type === "response.incomplete" || (event.type === "response.completed" && event.response?.status === "incomplete")) {
+                  got.incomplete = true;
+                  send({ ...event, type: "response.incomplete" });
+                  return true;
+                }
                 if (event.type === "response.completed") {
-                  got.completed = payload;
+                  if (event.response?.error || (event.response?.status && event.response.status !== "completed")) {
+                    throw upstreamStreamError(provider, { type: "response.failed", response: event.response });
+                  }
+                  got.completed = event;
                   if (Array.isArray(event.response?.output)) got.output = event.response.output;
-                  continue;
+                  return true;
                 }
                 // notefable.* は自前のツール実行からだけ出す。上流からの同名イベントは通さない。
-                if (event.type?.startsWith("notefable.")) continue;
+                if (event.type?.startsWith("notefable.")) return;
                 // このループは custom_tool_call へ返答できない。どのモデルでもツール実行の前に失敗にする。
                 if (event.item?.type === "custom_tool_call" || event.type?.startsWith("response.custom_tool_call")) {
                   throw new Error(INVALID_TOOL_RESPONSE_MESSAGE);
                 }
-                if (isFunctionCall(event.item) || event.type?.startsWith("response.function_call_arguments.")) continue;
-                if (event.type === "response.output_text.delta" || event.type === "response.output_text.annotation.added") visible = true;
-                if (event.type === "response.output_text.delta" && event.delta) {
+                if (isFunctionCall(event.item) || event.type?.startsWith("response.function_call_arguments.")) return;
+                if (event.type === "response.output_text.annotation.added") visible = true;
+                if (event.type === "response.output_text.delta") {
+                  if (event.delta == null || event.delta === "") return;
+                  if (typeof event.delta !== "string") {
+                    throw new UpstreamError({ provider, category: "network", retryable: true, raw: "invalid text delta" });
+                  }
+                  visible = true;
                   if (separateNextText) checkText?.("\n\n");
                   checkText?.(event.delta);
                   if (separateNextText) send({ type: "response.output_text.delta", delta: "\n\n" });
@@ -126,40 +132,17 @@ export async function createResponsesToolStream({
                 const scoped = scopeActivityEvent(activity, `${round}-${roundRetries}`);
                 const activityId = retryableActivityId(scoped);
                 if (activityId) shown.add(activityId);
-                controller.enqueue(encoder.encode(`data: ${scoped === activity ? payload : JSON.stringify(scoped)}\n\n`));
-              }
-            };
-            try {
-              try {
-                while (true) {
-                  const chunk = await reader.read();
-                  if (chunk.done) break;
-                  buffer += decoder.decode(chunk.value, { stream: true });
-                  const batch = consumeSseData(buffer);
-                  buffer = batch.remainder;
-                  forward(batch.data);
-                }
-                forward(consumeSseData(buffer + decoder.decode(), true).data);
-              } finally {
-                await reader.cancel().catch(() => {});
-                reader.releaseLock();
-              }
+                send(scoped);
+              });
               // 完了も未完了（出力の上限など）も届かずに切れた：接続の途中切断として扱い、何も流していなければ送り直す。
               if (!got.completed && !got.incomplete && !visible) {
                 throw new UpstreamError({ provider, category: "network", retryable: true, raw: "stream ended before response.completed" });
               }
               break;
             } catch (error) {
-              if (abort.signal.aborted) throw error;
-              const failure = upstreamNetworkError(provider, error);
-              if (!failure) throw error;
-              const retry = !visible && failure.retryable && roundRetries < MAX_ROUND_RETRIES && hasTimeForRetry(deadlineAt, UPSTREAM_RETRY.roundBackoffMs);
-              logUpstreamError(failure, { phase: "stream", round, retried: retry });
-              if (!retry) throw failure;
-              if (shown.size) send({ type: DISCARD_ACTIVITY_EVENT, ids: [...shown] });
+              await retryProviderRound(provider, error, { signal: abort.signal, visible, round, roundRetries, deadlineAt, shown, send });
               roundRetries += 1;
               if (stats) stats.retries += 1;
-              await sleepUnlessAborted(UPSTREAM_RETRY.roundBackoffMs * roundRetries, abort.signal);
               upstream = await post(body);
             }
           }
@@ -169,7 +152,14 @@ export async function createResponsesToolStream({
 
           const roundItems = output?.length ? output : items;
           // response.completed の output にだけ custom_tool_call が含まれる場合も、ツール実行の前に止める。
-          if (roundItems.some((item) => item.type === "custom_tool_call")) throw new Error(INVALID_TOOL_RESPONSE_MESSAGE);
+          for (const item of roundItems) {
+            if (!item || item.type === "custom_tool_call") throw new Error(INVALID_TOOL_RESPONSE_MESSAGE);
+            if (!isFunctionCall(item)) continue;
+            if ((item.status != null && item.status !== "completed") ||
+              typeof item.name !== "string" || !item.name || typeof item.call_id !== "string" || !item.call_id) {
+              throw new Error(INVALID_TOOL_RESPONSE_MESSAGE);
+            }
+          }
           if (stats) stats.webSearches += roundItems.filter((item) => item.type === "web_search_call").length;
           const compactIndex = roundItems.findLastIndex((item) => item.type === "compaction");
           if (compactIndex >= 0) context = roundItems.slice(compactIndex);
@@ -177,10 +167,11 @@ export async function createResponsesToolStream({
 
           const calls: ToolCall[] = roundItems.filter(isFunctionCall).map((item) => {
             const parsed = readToolArguments(item.arguments);
+            if (parsed.error && typeof item.arguments !== "string") item.arguments = "{}";
             return { id: String(item.call_id), name: String(item.name), input: parsed.input, ...(parsed.error ? { argumentsError: parsed.error } : {}) };
           });
           if (!calls.length) {
-            controller.enqueue(encoder.encode(`data: ${completed}\n\n`));
+            send(completed);
             if (context) onContext?.(context);
             return closeQuietly(controller);
           }
