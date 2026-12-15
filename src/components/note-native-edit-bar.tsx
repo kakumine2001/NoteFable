@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { getMarkRange } from "@tiptap/core";
 import { redoDepth, undoDepth } from "@tiptap/pm/history";
-import { NOTE_TEXT_BLOCKS, blockMatchesTarget } from "@/lib/note-block-actions";
+import { NOTE_TEXT_BLOCKS, blockMatchesTarget, canConvertBlock } from "@/lib/note-block-actions";
 import { BLOCK_COLORS, convertBlocks, duplicateBlocks, paintBlocksColor, type NoteBlockEditorLike } from "@/components/note-block-selection-ui";
 import { removeBlocksSafely } from "@/components/note-columns";
 import { buildNoteBlockSelection, normalizeBlockSelection, type SelectableBlock } from "@/lib/note-block-selection";
@@ -33,7 +33,7 @@ type Options = {
   onAskAi?: (selection: PageSelection) => void;
   // 「＋」の一覧（スラッシュメニューと同じ項目）。
   insertItems: () => InsertItem[];
-  // カーソル位置にインライン数式を入れる（選択があれば数式に変える）。
+  // カーソル位置にインライン数式を入れる（選択があれば数式とテキストを切り替える）。
   insertMath: () => void;
 };
 
@@ -87,7 +87,7 @@ function readState(editor: NoteBlockEditorLike, editable: boolean, selectedBlock
       const schemaOf = (type: string) => (editor.schema.blockSchema[type]?.propSchema ?? {}) as Record<string, unknown>;
       return {
         ...EMPTY_EDIT_STATE, context: "blocks", count: roots.length, block: blockKey(roots[0]),
-        canTurnInto: roots.some((block) => Array.isArray(block.content)),
+        canTurnInto: roots.some(canConvertBlock),
         canColor: roots.some((block) => "textColor" in schemaOf(block.type) || "backgroundColor" in schemaOf(block.type)),
         textColor: colorOf(props.textColor), backgroundColor: colorOf(props.backgroundColor),
         canUndo: undoDepth(editor.prosemirrorState) > 0, canRedo: redoDepth(editor.prosemirrorState) > 0,
@@ -106,7 +106,7 @@ function readState(editor: NoteBlockEditorLike, editable: boolean, selectedBlock
     marks: EDIT_MARKS.filter((mark) => styles[mark] === true),
     block: blockKey(blocks[0]),
     // 表のセルなど、文字のブロックでない所では種類を変えられない（convertBlocks と同じ条件）。
-    canTurnInto: blocks.some((block) => Array.isArray(block.content)),
+    canTurnInto: blocks.some(canConvertBlock),
     canIndent: editor.canNestBlock(), canOutdent: editor.canUnnestBlock(),
     link: editor.getSelectedLinkUrl() ?? null,
     textColor: colorOf(styles.textColor), backgroundColor: colorOf(styles.backgroundColor),

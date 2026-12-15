@@ -20,6 +20,14 @@ export const NOTE_TEXT_BLOCKS = [
 
 export type NoteBlockTarget = typeof NOTE_TEXT_BLOCKS[number];
 
+export function canConvertBlock(block: { type: string; content?: unknown }) {
+  return Array.isArray(block.content) || block.type === "mathBlock";
+}
+
+export function mathTextContent(latex: string) {
+  return latex.trim() ? [{ type: "text" as const, text: latex, styles: {} }] : [];
+}
+
 // 変換先に付ける props。見出しは通常とトグルを isToggleable で分ける。
 export function targetProps(target: NoteBlockTarget): Record<string, unknown> {
   return target.type === "heading" ? { level: target.level, isToggleable: "toggle" in target } : {};

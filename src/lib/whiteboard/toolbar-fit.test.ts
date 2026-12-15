@@ -8,6 +8,17 @@ import {
 } from "@/lib/whiteboard/toolbar-fit";
 
 describe("whiteboardToolbarLayout", () => {
+  it("keeps Equation out of both toolbar layouts and their overflow lists at every width", () => {
+    expect(REGULAR_ORDER).not.toContain("equation");
+    expect(COMPACT_ORDER).not.toContain("equation");
+    for (let width = 320; width <= 1440; width++) {
+      for (const hasAiSlot of [true, false]) {
+        const { visible, folded } = whiteboardToolbarLayout(width, hasAiSlot);
+        expect([...visible, ...folded]).not.toContain("equation");
+      }
+    }
+  });
+
   it("fits within available width across narrow phone viewports without clipping More tools", () => {
     for (const width of [320, 360, 390, 430, 540, 639]) {
       for (const hasAiSlot of [true, false]) {
