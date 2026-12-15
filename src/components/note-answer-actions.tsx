@@ -8,6 +8,7 @@ import { isSavedMessageId } from "@/lib/chat-message-sync";
 import type { ChatStreamDone } from "@/lib/chat-turn-done";
 import { chunkLoadErrorMessage, isChunkLoadFailedMessage, reloadPage } from "@/lib/chunk-load-error";
 import { writeClipboardText } from "@/lib/clipboard";
+import { answerMarkdown, isFailureInfo } from "@/lib/failure-text";
 import { msg } from "@/lib/i18n/translate";
 import { isTouchPrimaryDevice } from "@/lib/idle-preload";
 import { NoteValidationError } from "@/lib/note-document";
@@ -50,19 +51,24 @@ export function useNoteAnswerActions({ editor, chatId, chatTitle, touch, onClose
     };
   }
   const renderActions = useCallback((message: Message) => {
-    const body = message.content.trim();
-    if (!chatId || !isSavedMessageId(message.id) || message.role !== "ASSISTANT" || message.failed
-      || message.isGeneratingImage || message.isImageTurn || !body || imagesOnly.test(body)
+    if (!chatId || !isSavedMessageId(message.id) || message.role !== "ASSISTANT" || message.usageLimit || message.storageLimit
+      || message.isGeneratingImage || message.isImageTurn
       || ineligibleIds.has(message.id) || message.proposals?.length
-      || message.activity?.some((step) => step.kind === "proposal" || step.kind === "create_proposal" || step.kind === "failure")) return null;
-    return <NoteAnswerActions message={message} chatId={chatId} chatTitle={chatTitle} touch={touch}
+      || message.activity?.some((step) => step.kind === "proposal" || step.kind === "create_proposal")) return null;
+    const failure = message.activity?.find((step) => step.kind === "failure");
+    if (failure && !isFailureInfo(failure)) return null;
+    const markdown = answerMarkdown(message.content, failure);
+    const body = markdown.trim();
+    if (!body || imagesOnly.test(body) || (message.failed && markdown === message.content)) return null;
+    return <NoteAnswerActions messageId={message.id} markdown={markdown} chatId={chatId} chatTitle={chatTitle} touch={touch}
       editor={editor} getAnchor={() => anchors.current.get(message.id)} onClose={onClose} />;
   }, [chatId, chatTitle, touch, editor, onClose, ineligibleIds]);
   return { capture, renderActions };
 }
 
-function NoteAnswerActions({ editor, message, chatId, chatTitle, touch, getAnchor, onClose }: Options & {
-  message: Message;
+function NoteAnswerActions({ editor, messageId, markdown, chatId, chatTitle, touch, getAnchor, onClose }: Options & {
+  messageId: string;
+  markdown: string;
   getAnchor: () => AnswerAnchor | undefined;
 }) {
   const t = useT();
@@ -71,7 +77,7 @@ function NoteAnswerActions({ editor, message, chatId, chatTitle, touch, getAncho
   const [error, setError] = useState("");
   const timer = useRef(0);
   const pending = useRef<AbortController | null>(null);
-  useLayoutEffect(() => () => { pending.current?.abort(); }, [editor, chatId, message.id]);
+  useLayoutEffect(() => () => { pending.current?.abort(); }, [editor, chatId, messageId, markdown]);
   useLayoutEffect(() => () => window.clearTimeout(timer.current), []);
 
   async function insert() {
@@ -84,9 +90,9 @@ function NoteAnswerActions({ editor, message, chatId, chatTitle, touch, getAncho
     try {
       const { answerToInsertableBlocks, answerConversationUrl } = await import("@/lib/answer-export");
       if (request.signal.aborted || generation !== getPageAssistantGeneration()) return;
-      const blocks = answerToInsertableBlocks(message.content, {
+      const blocks = answerToInsertableBlocks(markdown, {
         conversationTitle: chatTitle || t("New chat"),
-        conversationUrl: answerConversationUrl(window.location.origin, chatId, message.id),
+        conversationUrl: answerConversationUrl(window.location.origin, chatId, messageId),
         savedAt: new Date(),
       }, t);
       if (!editor.insert(blocks, getAnchor(), !touch && !isTouchPrimaryDevice())) {
@@ -106,7 +112,7 @@ function NoteAnswerActions({ editor, message, chatId, chatTitle, touch, getAncho
 
   async function copy() {
     setError("");
-    if (!(await writeClipboardText(message.content))) {
+    if (!(await writeClipboardText(markdown))) {
       setError(msg("Could not copy. Select the text and copy it instead."));
       return;
     }

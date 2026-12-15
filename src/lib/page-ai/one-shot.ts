@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { storedAnswerMarkdown } from "@/lib/chat-activity";
 import { buildTranscript, MAX_TRANSCRIPT_MESSAGES } from "@/lib/chat-page";
 import { clip, pageContextText } from "@/lib/chat-project-context";
 import { delimitPageContent } from "@/lib/page-ai/delimit";
@@ -62,7 +63,7 @@ export type Material = {
 export async function readAnswerMaterial(userId: string, messageId: string): Promise<Material | null> {
   const answer = await prisma.message.findFirst({
     where: { id: messageId, role: "ASSISTANT", active: true, session: { userId } },
-    select: { id: true, sessionId: true, content: true, parentId: true, createdAt: true, session: { select: { title: true } } },
+    select: { id: true, sessionId: true, content: true, activity: true, parentId: true, createdAt: true, session: { select: { title: true } } },
   });
   if (!answer) return null;
   // 直前の質問。parentId の無い古い行は、作った順で直前の発言。
@@ -75,7 +76,7 @@ export async function readAnswerMaterial(userId: string, messageId: string): Pro
         select: { content: true },
       })
       : null;
-  const body = clip(answer.content.replace(/\r\n?/g, "\n").trim(), MAX_MATERIAL_CHARS);
+  const body = clip(storedAnswerMarkdown(answer).replace(/\r\n?/g, "\n").trim(), MAX_MATERIAL_CHARS);
   const asked = question ? clip(question.content.replace(/\r\n?/g, "\n").trim(), MAX_QUESTION_CHARS) : null;
   const title = oneLine(answer.session.title) || "Untitled";
   if (!body.text) return { title, text: "", truncated: false };

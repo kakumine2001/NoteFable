@@ -16,6 +16,8 @@ private enum AnswerMenuError: Equatable {
 
 struct AnswerActions: View {
     let message: UiMessage
+    /// 只有系统错误时保留重试和举报，不提供复制或保存。
+    let markdown: String?
     /// 回答所在的对话；没有时不显示"…"（网页要求有 sessionId）。
     let sessionId: String?
     /// 末尾联网搜索出典（Option A：紧贴同一操作行行尾显示单枚紧凑出典按钮）。
@@ -108,19 +110,25 @@ struct AnswerActions: View {
             if showVersions, let versions = message.versions {
                 AnswerVersionNav(versions: versions)
             }
-            NFIconButton(
-                copied ? Lucide.check : Lucide.copy,
-                // 网页复制后有一段读屏才读的"Copied"：复制成功的 2 秒内把按钮的说明换成它。
-                label: copied ? L("answer_copied") : L("copy"),
-                size: 36, iconSize: 16, strokeWidth: copied ? 2 : 1.9
-            ) {
-                menuError = nil
-                UIPasteboard.general.string = message.content
-                Haptics.light()
-                copiedTick += 1
+            if let markdown {
+                NFIconButton(
+                    copied ? Lucide.check : Lucide.copy,
+                    // 网页复制后有一段读屏才读的"Copied"：复制成功的 2 秒内把按钮的说明换成它。
+                    label: copied ? L("answer_copied") : L("copy"),
+                    size: 36, iconSize: 16, strokeWidth: copied ? 2 : 1.9
+                ) {
+                    menuError = nil
+                    UIPasteboard.general.string = markdown
+                    Haptics.light()
+                    copiedTick += 1
+                }
             }
             if let sessionId {
-                saveButton(sessionId: sessionId, layout: layout)
+                let key = AnswerExportStore.key(sessionId, message.id)
+                let save = app.answerExports.answerSave(key, savedPageId: message.savedPageId)
+                if markdown != nil || save != nil {
+                    saveButton(sessionId: sessionId, layout: layout, state: save)
+                }
                 NFIconMenu(Lucide.ellipsis, label: L("answer_more_options"), size: 36, iconSize: 18, strokeWidth: 1.9) {
                     menu(sessionId: sessionId)
                 }
@@ -132,9 +140,7 @@ struct AnswerActions: View {
         }
     }
 
-    private func saveButton(sessionId: String, layout: SaveLayout) -> some View {
-        let key = AnswerExportStore.key(sessionId, message.id)
-        let state = app.answerExports.answerSave(key, savedPageId: message.savedPageId)
+    private func saveButton(sessionId: String, layout: SaveLayout, state: AnswerSave?) -> some View {
         let savedId = Self.savedPageId(state)
         let saving = state == .saving
         let retry: Bool = if case .save? = menuError { state == nil } else { false }
@@ -222,7 +228,7 @@ struct AnswerActions: View {
             }
         }
         NFMenuSection {
-            if stored {
+            if stored && markdown != nil {
                 NFMenuItem(L(drawing ? "diagram_working" : "diagram_draw"), id: "diagram", icon: Lucide.workflow) {
                     menuError = nil
                     router.drawDiagram(.answer(sessionId: sessionId, messageId: message.id))
@@ -281,9 +287,9 @@ struct AnswerActions: View {
     private func saveToNotes(sessionId: String) {
         let exports = app.answerExports
         // 保存中、已保存再点什么也不做（不重复建笔记）。
-        guard exports.answerSave(AnswerExportStore.key(sessionId, message.id), savedPageId: message.savedPageId) == nil else { return }
+        guard let markdown, exports.answerSave(AnswerExportStore.key(sessionId, message.id), savedPageId: message.savedPageId) == nil else { return }
         menuError = nil
-        let saving = exports.save(sessionId: sessionId, messageId: message.id, markdown: message.content, savedOn: answerLocalDate())
+        let saving = exports.save(sessionId: sessionId, messageId: message.id, markdown: markdown, savedOn: answerLocalDate())
         Task { @MainActor in
             switch await saving.value {
             case .failed(let failure):

@@ -339,7 +339,8 @@ export function AnswerActions({ messageId, renderKey, savedPageId, sources, cont
     };
   }, []);
   // 「画成図」の要求（保存済みの回答で、メインのチャットのときだけ）。作成中はメニューの項目にも出す。
-  const canDraw = !!actions && isSavedMessageId(messageId);
+  const hasAnswer = !!content.trim();
+  const canDraw = hasAnswer && !!actions && isSavedMessageId(messageId);
   const diagram = useDiagramJob(canDraw ? diagramKey({ type: "answer", sessionId, messageId }) : null);
   // 押した直後だけアイコンを ✓ にする操作と、スクリーンリーダー向けの通知。
   const [done, setDone] = useState<"copy" | "download" | null>(null);
@@ -458,16 +459,16 @@ export function AnswerActions({ messageId, renderKey, savedPageId, sources, cont
     <div className="answer-actions" role="group" aria-label={t("Answer actions")}>
       {versions && actions && <VersionNav versions={versions} onShow={actions.showVersion} />}
       <div className="answer-main-actions">
-        <button type="button" className="answer-action" onClick={() => void copy()} aria-label={t("Copy answer")} title={t("Copy answer")}>
+        {hasAnswer && <button type="button" className="answer-action" onClick={() => void copy()} aria-label={t("Copy answer")} title={t("Copy answer")}>
           {done === "copy" ? <Check size={16} strokeWidth={2} /> : <Copy size={16} strokeWidth={1.9} />}
-        </button>
+        </button>}
         {typeof save === "string" ? (
           <a ref={savedLink} className="answer-action answer-save" title={t("Open saved page")} aria-label={t("Open saved page")}
             href={`/?view=pages&page=${encodeURIComponent(save)}`} onClick={event => openNote(event, save)}>
             <FileCheck2 size={16} strokeWidth={1.9} aria-hidden="true" />
             {saveCaption(t("Open page"), t("Open"))}
           </a>
-        ) : (
+        ) : hasAnswer && (
           <button ref={trackSaveFocus} type="button" className="answer-action answer-save" title={saveLabel} aria-label={saveLabel}
             aria-disabled={saving} aria-busy={saving} onClick={reload ? reloadPage : () => void saveToNotes()}>
             {saving ? <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />

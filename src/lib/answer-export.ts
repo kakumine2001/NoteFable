@@ -634,13 +634,17 @@ export function answerToInsertableBlocks(markdown: string, source: AnswerSource,
 // 回答の Markdown から、新しいノートの題名とブロックを作る。ノートの上限（2000 ブロック、1 MiB）を超える長い回答は、本文をブロックの区切りで切り詰める。
 // 最初の見出しが題名になったときは、同じ文字が本文の先頭に重ならないよう本文から外す。
 export function answerToNoteContent(markdown: string, source: AnswerSource, t: Translate): { title: string; blocks: NoteBlockNode[] } {
+  return answerNoteWithFooter(markdown, source.conversationTitle, (truncated) => sourceBlocks(source, truncated, t));
+}
+
+export function answerNoteWithFooter(markdown: string, fallbackTitle: string, footer: (truncated: boolean) => NoteBlockNode[]) {
   const lines = normalizeNewlines(markdown).split("\n");
   const found = analyze(lines);
-  const title = pickTitle(found, source.conversationTitle);
+  const title = pickTitle(found, fallbackTitle);
   if (found.heading?.leading && title === found.heading.text) lines.splice(found.heading.line, 1);
   const body = clampDepth(markdownToBlocks(prepareMarkdown(lines.join("\n"))));
 
-  const build = (keep: number, truncated: boolean) => [...takeBlocks(body, keep), ...sourceBlocks(source, truncated, t)];
+  const build = (keep: number, truncated: boolean) => [...takeBlocks(body, keep), ...footer(truncated)];
   const fits = (blocks: NoteBlockNode[]) =>
     countBlocks(blocks) <= MAX_BLOCKS
     && new TextEncoder().encode(JSON.stringify({ title, icon: null, cover: null, coverPosition: null, blocks })).byteLength <= MAX_NOTE_BYTES - BYTE_MARGIN;
