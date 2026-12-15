@@ -21,9 +21,9 @@ export async function reorderList(request: Request, kind: "chat" | "note") {
         : await tx.notePage.findMany({where:{userId:user.id,deletedAt:null},orderBy:[{position:"asc"},{createdAt:"desc"},{id:"desc"}],select:{id:true,position:true,projectId:true,parentId:true}});
       const source=rows.find(row=>row.id===move.id), target=rows.find(row=>row.id===move.targetId);
       if(!source || !target) throw new NoteValidationError(msg("Item not found."),404);
-      // ノート: 動かしたページは目印のページと同じ親の兄弟になる。自分の子孫の横へは動かせない（輪になる）。
-      const subtree=kind==="note" ? await descendantIds(tx,user.id,source.id) : [];
-      if(subtree.includes(target.id)) throw new NoteValidationError(msg("A page cannot be moved into its own sub-page."));
+      // ノート: 動かしたページは目印のページと同じ親の兄弟になる。自分の子孫（ゴミ箱経由も含む）の横へは動かせない（輪になる）。
+      const allDescendants=kind==="note" ? await descendantIds(tx,user.id,source.id,{live:false}) : [];
+      if(allDescendants.includes(target.id)) throw new NoteValidationError(msg("A page cannot be moved into its own sub-page."));
       const ids=reorderedIds(rows.map(row=>row.id),move);
       const table=Prisma.raw(`"${databaseSchema}"."${kind==="chat" ? "Session" : "NotePage"}"`);
       // Raw metadata-only writes avoid changing @updatedAt or note versions during autosave.
@@ -34,10 +34,14 @@ export async function reorderList(request: Request, kind: "chat" | "note") {
         return ids.map((id,index)=>({id,position:index+1,...(id===source.id ? {projectId:targetProjectId,pinned:target.pinned} : {})}));
       }
       const note=target as {projectId:string|null;parentId:string|null};
-      await tx.$executeRaw(Prisma.sql`UPDATE ${table} SET "parentId" = ${note.parentId} WHERE "id" = ${source.id} AND "userId" = ${user.id}`);
-      // 子孫も目印と同じプロジェクトへそろえる。
-      await setSubtreeGroup(tx,user.id,source.id,note.projectId);
-      return ids.map((id,index)=>({id,position:index+1,...(id===source.id ? {groupId:note.projectId,projectId:note.projectId,parentId:note.parentId} : subtree.includes(id) ? {groupId:note.projectId,projectId:note.projectId} : {})}));
+      // 目印の親がゴミ箱に入っている（生きている一覧に無い）場合は、動かしたページを最上位（null）へ正規化する。
+      const liveIds=new Set(rows.map(row=>row.id));
+      const nextParentId=note.parentId && liveIds.has(note.parentId) ? note.parentId : null;
+      await tx.$executeRaw(Prisma.sql`UPDATE ${table} SET "parentId" = ${nextParentId} WHERE "id" = ${source.id} AND "userId" = ${user.id}`);
+      // 生きている子孫も目印と同じプロジェクトへそろえる。
+      const movedSubtree=await setSubtreeGroup(tx,user.id,source.id,note.projectId);
+      const liveChildren=new Set(movedSubtree.filter(id=>id!==source.id));
+      return ids.map((id,index)=>({id,position:index+1,...(id===source.id ? {groupId:note.projectId,projectId:note.projectId,parentId:nextParentId} : liveChildren.has(id) ? {groupId:note.projectId,projectId:note.projectId} : {})}));
     });
     return NextResponse.json({items});
   } catch(error) {

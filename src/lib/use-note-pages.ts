@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { CanvasData } from "@/lib/canvas-document";
-import { INVALID_NOTE_BLOCK, NoteValidationError, validateNoteContent } from "@/lib/note-document";
+import { INVALID_NOTE_BLOCK, MAX_PAGE_VERSION, NoteValidationError, validateNoteContent } from "@/lib/note-document";
 import { repairDraftFormatting } from "@/lib/note-paste-format";
 import { draftSavedIn, isNetworkSaveError, markNetworkSaveError, NoteSaveError, NoteSaveQueue, type NoteDraft, type NoteQueueHandle } from "@/lib/note-save-queue";
 import { flushCanvasEditors, flushCanvasEditorsSync } from "@/lib/canvas-flush";
@@ -269,7 +269,7 @@ function removeRawCanvasDraft(id: string) {
 // ブラウザに残したノートの下書き。新しい項目を持たない旧下書きは、保存済みページの値で補ってから検証する。壊れていれば例外。
 function parseNoteDraft(cached: string, page: NotePage): NoteDraft | undefined {
   const parsed = JSON.parse(cached);
-  if (!Number.isSafeInteger(parsed.version) || parsed.version < 0) return undefined;
+  if (!Number.isSafeInteger(parsed.version) || parsed.version < 0 || parsed.version > MAX_PAGE_VERSION) return undefined;
   const content = { icon: page.icon, cover: page.cover, coverPosition: page.coverPosition, ...parsed };
   try {
     return { ...validateNoteContent(content), version: parsed.version };
@@ -619,7 +619,7 @@ export function useNotePages(
 
   // local: 編集中の内容（queue.page は開いた時点の古い行）から作った 1 件。お気に入り・表示設定は一覧の値を残す。
   // since: 保存を始めた時点の番号。その後にこの画面で設定を変えていたら一覧の値を残し、変えていなければサーバーの値（別のタブ・アプリでの変更）を使う。
-  const upsertSummary = useCallback((page: NotePageSummary, { local = false, since }: { local?: boolean; since?: number } = {}) => {
+  const upsertSummary = useCallback((page: NotePageSummary, { local = false, since, syncTree = false }: { local?: boolean; since?: number; syncTree?: boolean } = {}) => {
     const resolveFields = (existing: NotePageSummary) => {
       const changedLocally = since !== undefined && (metaChanged.current.get(page.id) ?? 0) > since;
       const meta = local || changedLocally || page.locked === undefined
@@ -633,12 +633,15 @@ export function useNotePages(
           };
       const nextCover = page.cover !== undefined ? page.cover : existing.cover;
       const nextCoverPosition = page.cover !== undefined ? (page.coverPosition ?? null) : existing.coverPosition;
+      const nextParentId = syncTree && page.parentId !== undefined ? page.parentId : existing.parentId;
+      const nextProjectId = syncTree && (page.projectId !== undefined || page.groupId !== undefined) ? pageProjectId(page) : pageProjectId(existing);
       const sameExceptTitle = existing.icon === page.icon && existing.cover === nextCover && existing.coverPosition === nextCoverPosition
         && existing.version === page.version && existing.updatedAt === page.updatedAt
+        && existing.parentId === nextParentId && pageProjectId(existing) === nextProjectId
         && existing.favoritedAt === meta.favoritedAt && existing.fullWidth === meta.fullWidth && existing.smallText === meta.smallText && existing.font === meta.font && existing.locked === meta.locked
         && existing.shareEnabled === meta.shareEnabled && existing.shareExpiresAt === meta.shareExpiresAt;
       const unchanged = sameExceptTitle && existing.title === page.title;
-      return { meta, nextCover, nextCoverPosition, unchanged, titleOnly: sameExceptTitle && !unchanged };
+      return { meta, nextCover, nextCoverPosition, nextParentId, nextProjectId, unchanged, titleOnly: sameExceptTitle && !unchanged };
     };
     // 編集中の内容（キュー）が無いページの、先に進んでいた題名は保存されない（競合の副本を作って捨てたなど）。一覧を書く前に消し、
     // 同じ描画でサーバーの行を出す（それ以外の要らなくなった題名は、書いた一覧の行と比べて描画の後に消す）。
@@ -669,15 +672,15 @@ export function useNotePages(
       if (!existing) return [withPageProject(page), ...current].sort(byPosition);
       // 一覧の版より古い応答（遅れて届いたもの）では戻さない。
       if (page.version < existing.version) return current;
-      const { meta, nextCover, nextCoverPosition, unchanged } = resolveFields(existing);
+      const { meta, nextCover, nextCoverPosition, nextParentId, nextProjectId, unchanged } = resolveFields(existing);
       if (unchanged) return current;
-      // 所属グループ・親・位置は移動と並べ替えの操作だけが決める（並べ替えの最中に届いた古い値で戻さない）。
+      // 所属グループ・親・位置は移動と並べ替え（またはゴミ箱復元などの syncTree）の操作だけが決める（並べ替えの最中に届いた古い値で戻さない）。
       // 種類は変わらない。種類を持たない応答で消さない。
       // AI が書いた目印（aiUpdatedAt）も、持たない応答で消さない。
       return current.map((entry) => entry.id === page.id ? withPageProject({
-        ...page, ...meta, cover: nextCover, coverPosition: nextCoverPosition, kind: page.kind ?? entry.kind, position: entry.position, parentId: entry.parentId,
+        ...page, ...meta, cover: nextCover, coverPosition: nextCoverPosition, kind: page.kind ?? entry.kind, position: entry.position, parentId: nextParentId,
         aiUpdatedAt: page.aiUpdatedAt !== undefined ? page.aiUpdatedAt : entry.aiUpdatedAt,
-      }, pageProjectId(entry)) : entry);
+      }, nextProjectId) : entry);
     });
   }, [putLiveTitle, publishPickerPages]);
 
@@ -993,15 +996,13 @@ export function useNotePages(
           if (latestPage.version > currentQueue.version) {
             // ホワイトボード等に 400ms 待ちの未提出の線や、切替後に進行中のアップロードがあれば、先に同期でキューへ渡してから判定する。
             const hasPendingEditorWork = flushCanvasEditorsSync(id, displayedId.current !== id);
-            if (!hasPendingEditorWork && !currentQueue.dirty && currentQueue.status !== "saving") {
-              currentQueue.loadLatest(latestPage);
-              if (displayedId.current === id) setEditorEpoch((value) => value + 1);
-            } else if (currentQueue.status !== "saving") {
-              currentQueue.status = "conflict";
-              currentQueue.latest = latestPage;
-              currentQueue.error = msg("This page was changed in another tab. Save a copy or load the latest version.");
-              currentQueue.notify();
-            }
+            const reconciled = currentQueue.reconcileServerPage(
+              latestPage,
+              msg("This page was changed in another tab. Save a copy or load the latest version."),
+              { hasPendingEditorWork },
+            );
+            if (reconciled === "loaded" && displayedId.current === id) setEditorEpoch((value) => value + 1);
+            if (reconciled === "adopted" && queues.current.get(id) === currentQueue) persistPage(latestPage, cacheToken());
           } else if (currentQueue.status === "error" && !currentQueue.gone && currentQueue.dirty) {
             // 前回の保存が一時失敗して下書きだけ残っていた場合、再表示時の再照合で衝突がなければ自動で再送する。
             void currentQueue.flush();
@@ -1125,15 +1126,13 @@ export function useNotePages(
         queue = existingAfter ?? install(latestPage, recoveredCanvasDraft);
         if (existingAfter && latestPage.version > existingAfter.version) {
           const hasPendingEditorWork = flushCanvasEditorsSync(id, displayedId.current !== id);
-          if (!hasPendingEditorWork && !existingAfter.dirty && existingAfter.status !== "saving") {
-            existingAfter.loadLatest(latestPage);
-            setEditorEpoch((value) => value + 1);
-          } else if (existingAfter.status !== "saving") {
-            existingAfter.status = "conflict";
-            existingAfter.latest = latestPage;
-            existingAfter.error = msg("This page was changed in another tab. Save a copy or load the latest version.");
-            existingAfter.notify();
-          }
+          const reconciled = existingAfter.reconcileServerPage(
+            latestPage,
+            msg("This page was changed in another tab. Save a copy or load the latest version."),
+            { hasPendingEditorWork },
+          );
+          if (reconciled === "loaded") setEditorEpoch((value) => value + 1);
+          if (reconciled === "adopted" && queues.current.get(id) === existingAfter) persistPage(latestPage, cacheToken());
         }
       }
       // 同じ取得に相乗りしていた先読みが、キューを作る前にこのページを先読みの置き場へ入れていることがある。
@@ -1505,6 +1504,7 @@ export function useNotePages(
       // 開いているホワイトボード等に 400ms 待ちの未提出ストローク・ドラッグや、切替後に進行中のアップロードがあれば、先に同期でキューへ渡してから判定する。
       // そうしないと、エディターの再マウント時の unmount flush や遅延アップロードが古い画布を新しい版へ上書きしたり、進行中の画像を失ったりする。
       const hasPendingEditorWork = flushCanvasEditorsSync(page.id, displayedId.current !== page.id);
+      const chatConflictMessage = msg("This page was changed from the chat. Save a copy or load the latest version.");
       if (!hasPendingEditorWork && !queue.dirty && queue.status !== "saving") {
         // ホワイトボード・スライドで本体（data）の無い応答が届いたら、古い本体と新しい版を組み合わせない（別のタブの保存を上書きさせる）。
         // 読み直してから替える。
@@ -1513,37 +1513,43 @@ export function useNotePages(
             const current = queues.current.get(page.id);
             if (!current || data.page.version <= current.version) return;
             const pendingNow = flushCanvasEditorsSync(page.id, displayedId.current !== page.id);
-            if (pendingNow || current.dirty || current.status === "saving") {
-              if (current.status !== "saving") {
-                current.status = "conflict";
-                current.latest = data.page;
-                current.error = msg("This page was changed from the chat. Save a copy or load the latest version.");
-                current.notify();
-              }
-              return;
-            }
-            current.loadLatest(data.page);
-            if (displayedId.current === page.id) setEditorEpoch((value) => value + 1);
+            const reconciled = current.reconcileServerPage(data.page, chatConflictMessage, { hasPendingEditorWork: pendingNow });
+            if (reconciled === "loaded" && displayedId.current === page.id) setEditorEpoch((value) => value + 1);
+            if (reconciled === "adopted" && queues.current.get(page.id) === current) persistPage(data.page, cacheToken());
           }).catch(() => { /* 次に開いた時に読み直す。 */ });
           return;
         }
-        queue.loadLatest(page);
-        if (displayedId.current === page.id) setEditorEpoch((value) => value + 1);
-      } else if (queue.status !== "saving") {
-        // 未保存の編集は消さず、衝突として知らせる。
-        queue.status = "conflict";
-        queue.latest = page;
-        queue.error = msg("This page was changed from the chat. Save a copy or load the latest version.");
-        queue.notify();
       }
+      const reconciled = queue.reconcileServerPage(page, chatConflictMessage, { hasPendingEditorWork });
+      if (reconciled === "loaded" && displayedId.current === page.id) setEditorEpoch((value) => value + 1);
+      if (reconciled === "adopted" && queues.current.get(page.id) === queue) persistPage(page, cacheToken());
     }
-    // チャットで作った新しいページを、読み込み済みの一覧へ加える（未読み込みなら後の取得に含まれる）。
+    // チャットで作った新しいページ・ゴミ箱から復元したページを、読み込み済みの一覧へ加える（未読み込みなら後の取得に含まれる）。
     function onPageCreated(event: Event) {
       const page = (event as CustomEvent<NotePage | undefined>).detail;
       if (!page) return;
+      invalidatePageCache(page.id);
       // 一覧の取得中に作られたページは、取得結果に含まれないことがあるので覚えておいて合流させる。
-      if (loaded.current) upsertSummary(page);
-      else createdWhileLoading.current.push(page);
+      if (loaded.current) {
+        const nextProject = pageProjectId(page);
+        orderSync.current.saved([{
+          id: page.id,
+          ...(page.parentId !== undefined ? { parentId: page.parentId } : {}),
+          ...(page.projectId !== undefined || page.groupId !== undefined ? { groupId: nextProject, projectId: nextProject } : {}),
+        }]);
+        upsertSummary(page, { syncTree: true });
+      } else {
+        createdWhileLoading.current.push(page);
+      }
+      const existingQueue = queues.current.get(page.id);
+      if (existingQueue?.gone) {
+        if (existingQueue.dirty) {
+          existingQueue.markRestored(page);
+        } else {
+          existingQueue.dispose();
+          queues.current.delete(page.id);
+        }
+      }
     }
     // アプリ（/note-embed）や別の画面から届いた表示設定・お気に入り。一覧を読んでいない埋め込みでも、開いたページの 1 件に効く。
     function onPageMeta(event: Event) {
@@ -1727,6 +1733,7 @@ export function useNotePages(
           const current = localStorage.getItem(done.draftKey);
           if (current !== null && draftFingerprint(current) === done.draftFingerprint) {
             localStorage.removeItem(done.draftKey);
+            clearUnconfirmedSave(done.pageId);
           }
         } catch { /* localStorage へのアクセス失敗は無視する。 */ }
       }
@@ -1755,11 +1762,19 @@ export function useNotePages(
 
         const isCanvas = isCanvasKind(queue.kind);
         const sentRevision = queue.currentRevision;
+        const sentGeneration = queue.generation;
         const sentContent = queue.content;
         const sentVersion = queue.version;
         const sentSavedData = queue.page.data;
+        // すでに同じ基準版で別の送信（進行中・先の離脱保存・応答喪失）が走っている場合、キャンバスの題名のみ変更でも
+        // 本体を付けて送り、サーバーの alreadySaved ハッシュ照合で偽の 409 を防ぐ。
+        const includeCanvasData = isCanvas && (
+          Boolean(prev)
+          || Boolean(inFlight)
+          || queue.hasPotentialDuplicateAt(sentVersion)
+        );
         const bodyObj = isCanvas
-          ? canvasSaveBody(sentContent, sentVersion, sentSavedData)
+          ? canvasSaveBody(sentContent, sentVersion, includeCanvasData ? undefined : sentSavedData)
           : { ...sentContent, version: sentVersion };
         let inFlightBody: string | undefined;
         if (inFlight && inFlight.revision !== sentRevision) {
@@ -1807,19 +1822,19 @@ export function useNotePages(
           continue;
         }
         const applied = promise.then((outcome) => {
-          if (queues.current.get(queue.pageId) !== queue) return;
+          if (queues.current.get(queue.pageId) !== queue || queue.generation !== sentGeneration) return;
           if (outcome.ok) {
             if (outcome.page) {
               const savedPage = isCanvas
                 ? canvasSavedPage(queue.page, { version: outcome.version, page: outcome.page }, sentContent, sentSavedData)
                 : noteSavedPage(queue.page, { version: outcome.version, page: outcome.page }, sentContent);
-              queue.applyExternalSave(sentRevision, savedPage);
+              if (!queue.applyExternalSave(sentRevision, savedPage, sentGeneration)) return;
               upsertSummary(outcome.page as NotePageSummary, { since: started });
               dispatchBacklinksStale(queue.pageId);
               persistPage(savedPage, token);
             } else if (typeof outcome.version === "number") {
               const fallbackPage = { ...queue.page, ...sentContent, version: outcome.version };
-              queue.applyExternalSave(sentRevision, fallbackPage);
+              if (!queue.applyExternalSave(sentRevision, fallbackPage, sentGeneration)) return;
               dispatchBacklinksStale(queue.pageId);
               persistPage(fallbackPage, token);
             }
@@ -1830,7 +1845,7 @@ export function useNotePages(
                 current.map((entry) => (entry.id === queue.pageId ? mergeSummaryMeta(entry, outcome.latest!) : entry)),
               );
             }
-            queue.applyExternalFailure(sentRevision, outcome.status, outcome.error, outcome.latest);
+            queue.applyExternalFailure(sentRevision, outcome.status, outcome.error, outcome.latest, sentGeneration);
           }
         });
         // 結果が届くまで、キュー自身は同じ内容を送らない（待ちの自動保存・保存中の次の送信も、この結果の後に正しい版で送る）。
@@ -1890,20 +1905,34 @@ export function useNotePages(
       if (copy && !(await flushCanvasEditors(activeId ?? undefined))) throw new Error(msg("Wait for images to finish uploading, then try again."));
       const current = activeId ? queues.current.get(activeId) : undefined;
       const content: NoteContent = copy && current ? { ...current.content, title: `${current.content.title.slice(0, 185)} (copy)` } : { title: "Untitled", icon: null, cover: null, coverPosition: null, blocks: [] };
-      // 競合の副本は元のページと同じ親の下に作る（サブページなら同じ親、グループも親に従う）。
-      const copyParent = copy && activeId ? pages.find((entry) => entry.id === activeId)?.parentId ?? null : null;
+      // 競合の副本は元のページと同じ親の下に作る（サブページなら同じ親、グループも親に従う）。一覧が無い /note-embed でも元の親を引き継ぐ。
+      const copyParent = copy && activeId ? (pagesRef.current.find((entry) => entry.id === activeId)?.parentId ?? current?.page.parentId ?? null) : null;
       const parent = copy ? copyParent : parentId;
       const pageKind = copy && current ? pageKindOf(current.page) : kind;
       // プロジェクトは親がないときだけ（サブページのプロジェクトは親に従う）。競合の副本には付けない：一覧の groupId は
       // 別の端末で消されたプロジェクトを指したままのことがあり、404 で下書きを救えなくなる（副本は今までどおりプロジェクトなし）。
       const group = copy || parent ? null : groupId;
-      const { page } = await pageRequest("/api/pages", "POST", newPageBody(pageKind, content, parent, group));
+      let createdResponse;
+      try {
+        createdResponse = await pageRequest("/api/pages", "POST", newPageBody(pageKind, content, parent, group));
+      } catch (caught) {
+        // 元の親ページが別の端末でゴミ箱・削除済みだった場合でも、競合した下書きを最上位へ救出できるようにする。
+        if (copy && parent && caught instanceof NoteSaveError && caught.status === 404) {
+          createdResponse = await pageRequest("/api/pages", "POST", newPageBody(pageKind, content, null, null));
+        } else {
+          throw caught;
+        }
+      }
+      const { page } = createdResponse;
       if (copy && current) {
         const latest = current.latest ?? current.page;
         if (isCanvasKind(pageKindOf(current.page)) && latest.data === undefined) {
           // ホワイトボード・スライドの 409 は本体を含まない。古い本体と新しい版を組み合わせないよう、元のページのキューと下書きを捨て、
           // 次に開いたときにサーバーから読み直す。
+          current.dispose();
           queues.current.delete(current.page.id);
+          invalidatePageCache(current.page.id);
+          clearUnconfirmedSave(current.page.id);
           try { localStorage.removeItem(CANVAS_DRAFT_PREFIX + current.page.id); } catch { /* 下書きが残っても、開き直したときに衝突として出るだけ。 */ }
           upsertSummary(latest);
         } else {
@@ -2123,11 +2152,17 @@ export function useNotePages(
     finally { actionBusy.current = false; setBusy(false); }
   }
 
-  // サイドバーのアイコンから変える。開いているノートは編集と同じ経路（自動保存）に乗せ、開いていないノートは専用の API で書く。
+  // サイドバーのアイコンから変える。開いている・キャッシュにあるノートは編集と同じ経路（自動保存）に乗せ、無いノートは専用の API で書く。
   const changeIcon = (id: string, icon: string | null) => groupAction(async () => {
-    // 開いているページは編集と同じ自動保存に載せる。ホワイトボード・スライドはエディターがある種類だけ
+    // 開いている・キャッシュにあるページは編集と同じ自動保存に載せる。ホワイトボード・スライドはエディターがある種類だけ
     // （読み取り専用の仮の画面には保存の失敗・衝突を直す案内が無いので、専用の API で書く）。
-    if (active && id === activeId && (!isCanvasKind(pageKindOf(active.page)) || pageKindFeatures(pageKindOf(active.page)).editor)) { active.edit({ ...active.content, icon }); return true; }
+    const queue = (id === activeId ? active : undefined) ?? queues.current.get(id);
+    if (queue && (!isCanvasKind(pageKindOf(queue.page)) || pageKindFeatures(pageKindOf(queue.page)).editor)) {
+      if (queue.gone) return false;
+      if (queue.status === "conflict") throw new Error(queue.error || msg("This page was changed in another tab."));
+      queue.edit({ ...queue.content, icon });
+      return true;
+    }
     const { page } = await pageRequest(`/api/pages/${id}/icon`, "PUT", { icon });
     // 一覧と、読み込み済みの編集内容を新しい版へそろえる（未保存の編集が残っていれば、上書きせず衝突として知らせる）。
     window.dispatchEvent(new CustomEvent<NotePage>("notefable:page-updated", { detail: page }));

@@ -173,10 +173,13 @@ async function handleLeaveSave(targetUrl, data, port) {
       const probeOutcome = await parseLeaveSaveResponse(probe);
       if (probeOutcome.ok && typeof probeOutcome.version === "number") {
         const nextPayload = JSON.parse(data.body);
-        nextPayload.version = probeOutcome.version;
-        const retry = await patch(JSON.stringify(nextPayload));
-        outcome = await parseLeaveSaveResponse(retry);
-      } else {
+        const originalVersion = typeof nextPayload.version === "number" ? nextPayload.version : -1;
+        if (probeOutcome.version > originalVersion) {
+          nextPayload.version = probeOutcome.version;
+          const retry = await patch(JSON.stringify(nextPayload));
+          outcome = await parseLeaveSaveResponse(retry);
+        }
+      } else if (probeOutcome.status === 404 || (probeOutcome.status === 409 && probeOutcome.latest)) {
         outcome = probeOutcome;
       }
     }

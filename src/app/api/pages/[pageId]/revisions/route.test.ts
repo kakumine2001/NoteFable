@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  pageFind: vi.fn(), pageUpdate: vi.fn(), revFindMany: vi.fn(), revFind: vi.fn(), revCreate: vi.fn(), revDelete: vi.fn(), raw: vi.fn(),
+  pageFind: vi.fn(), pageUpdate: vi.fn(), revFindMany: vi.fn(), revFind: vi.fn(), revCreate: vi.fn(), revDelete: vi.fn(), raw: vi.fn(), queryRaw: vi.fn(),
 }));
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "mine" }) }));
 vi.mock("@/lib/prisma", () => {
   const notePage = { findFirst: mocks.pageFind, updateMany: mocks.pageUpdate };
   const noteRevision = { findMany: mocks.revFindMany, findFirst: mocks.revFind, create: mocks.revCreate, deleteMany: mocks.revDelete };
-  const tx = { notePage, noteRevision, $executeRaw: mocks.raw, $executeRawUnsafe: vi.fn() };
-  return { databaseSchema: "notefable", prisma: { notePage, noteRevision, $transaction: async (fn: (tx: unknown) => unknown) => fn(tx) } };
+  const tx = { notePage, noteRevision, $executeRaw: mocks.raw, $executeRawUnsafe: vi.fn(), $queryRaw: mocks.queryRaw };
+  return { databaseSchema: "notefable", prisma: { notePage, noteRevision, $queryRaw: mocks.queryRaw, $transaction: async (fn: (tx: unknown) => unknown) => fn(tx) } };
 });
 import { AI_PROTECTED_RUNS, MAX_LISTED_REVISIONS, MAX_REVISIONS_PER_NOTE } from "@/lib/note-revisions";
 import { GET as listRevisions } from "./route";
@@ -99,6 +99,7 @@ describe("POST /api/pages/:id/revisions/:revisionId/restore", () => {
   it("answers 409 with the latest page when the client's version is stale, and changes nothing", async () => {
     mocks.pageFind.mockResolvedValue(live);
     mocks.revFind.mockResolvedValue(stored);
+    mocks.queryRaw.mockResolvedValue([{ ...live, kind: "note", canvasData: null }]);
     const response = await restore(restoreRequest({ version: 5 }), context);
     expect(response.status).toBe(409);
     const body = await response.json();
@@ -112,10 +113,19 @@ describe("POST /api/pages/:id/revisions/:revisionId/restore", () => {
     mocks.pageFind.mockResolvedValue(live);
     mocks.revFind.mockResolvedValue(stored);
     mocks.pageUpdate.mockResolvedValue({ count: 0 });
+    mocks.queryRaw.mockResolvedValue([{ ...live, kind: "note", canvasData: null }]);
     const response = await restore(restoreRequest({ version: 6 }), context);
     expect(response.status).toBe(409);
     expect((await response.json()).page.id).toBe("n1");
     expect(mocks.revCreate).toHaveBeenCalledTimes(1); // 実 DB ではトランザクションの巻き戻しで消える
+  });
+
+  it("answers 404 when a stale whiteboard restore finds the page was trashed before the atomic 409 read", async () => {
+    mocks.pageFind.mockResolvedValue({ ...live, kind: "whiteboard" });
+    mocks.revFind.mockResolvedValue(stored);
+    mocks.queryRaw.mockResolvedValue([]);
+    const response = await restore(restoreRequest({ version: 5 }), context);
+    expect(response.status).toBe(404);
   });
 
   it("answers 404 for another user's or a trashed note, and for a revision that is not this note's", async () => {
@@ -130,7 +140,7 @@ describe("POST /api/pages/:id/revisions/:revisionId/restore", () => {
   });
 
   it("requires a valid version in the body", async () => {
-    for (const body of [{}, { version: "6" }, { version: -1 }, { version: 1.5 }, "not json"]) {
+    for (const body of [{}, { version: "6" }, { version: -1 }, { version: 1.5 }, { version: 2_147_483_648 }, "not json"]) {
       expect((await restore(restoreRequest(body), context)).status).toBe(400);
     }
     expect(mocks.pageFind).not.toHaveBeenCalled();

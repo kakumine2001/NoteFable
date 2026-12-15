@@ -65,6 +65,13 @@ vi.mock("@/lib/prisma", () => {
         const [id, userId] = query.values;
         return db.projects.filter(project => project.id === id && project.userId === userId);
       }
+      if (query.sql.includes('LEFT JOIN "notefable"."NoteCanvas" c')) {
+        const [pageId, userId] = query.values as [string, string];
+        const page = db.pages.find((row) => row.id === pageId && row.userId === userId && row.deletedAt === null);
+        if (!page) return [];
+        const canvas = page.kind !== "note" ? db.canvases.find((row) => row.noteId === pageId) : null;
+        return [{ ...page, canvasData: canvas?.data ?? null }];
+      }
       if (query.sql.includes('"NoteProposal"')) {
         const [sessionId, userId] = query.values as [string, string];
         return db.proposals

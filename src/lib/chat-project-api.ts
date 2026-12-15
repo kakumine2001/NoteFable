@@ -87,10 +87,14 @@ export function validProjectNoteIds(value: unknown): string[] {
 
 type ProjectDb = Pick<Prisma.TransactionClient, "chatProject">;
 type ProjectTxDb = Pick<Prisma.TransactionClient, "chatProject" | "$executeRaw">;
+type ProjectDeleteTxDb = Pick<Prisma.TransactionClient, "chatProject" | "chatProjectFile" | "$executeRaw">;
 type ProjectRootDb = {
   chatProject: Prisma.TransactionClient["chatProject"];
   chatProjectFile: Pick<Prisma.TransactionClient["chatProjectFile"], "findMany">;
   $transaction: <T>(work: (tx: ProjectTxDb) => Promise<T>) => Promise<T>;
+};
+type ProjectDeleteRootDb = {
+  $transaction: <T>(work: (tx: ProjectDeleteTxDb) => Promise<T>) => Promise<T>;
 };
 
 // ゴミ箱のページは数えない。指示の本文は一覧に載せないので、有無は null かどうかで見る（保存時に空文字は null にしている）。
@@ -263,18 +267,24 @@ export async function createUnifiedProject(
 
 // 統一プロジェクトの削除。会話（Session.projectId）とページ（NotePage.projectId）は SetNull で残し、
 // アップロード済みファイル（ChatProjectFile）はカスケード削除後に既存のファイル回収へ回す。
+// ページの移動・複製・並べ替え・復元と同じロック順で直列化し、同時の projectId 更新と競合しないようにする。
 export async function deleteUnifiedProject(
-  db: Pick<ProjectRootDb, "chatProject" | "chatProjectFile">,
+  db: ProjectDeleteRootDb,
   userId: string,
   projectId: string,
 ): Promise<boolean> {
-  const files = await db.chatProjectFile.findMany({
-    where: { projectId, project: { userId } },
-    select: { storagePath: true },
+  const paths = await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`note-order:${userId}`}))`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${projectId}))`;
+    const files = await tx.chatProjectFile.findMany({
+      where: { projectId, project: { userId } },
+      select: { storagePath: true },
+    });
+    const result = await tx.chatProject.deleteMany({ where: { id: projectId, userId } });
+    if (!result.count) return null;
+    return files.map((row) => row.storagePath).filter((path): path is string => Boolean(path));
   });
-  const result = await db.chatProject.deleteMany({ where: { id: projectId, userId } });
-  if (!result.count) return false;
-  const paths = files.map((row) => row.storagePath).filter((path): path is string => Boolean(path));
+  if (paths === null) return false;
   if (paths.length) {
     const { discardStoredFiles } = await import("@/lib/stored-files");
     await discardStoredFiles(paths);

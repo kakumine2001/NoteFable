@@ -283,6 +283,12 @@ describe("reading and saving a whiteboard", () => {
     mocks.findFirst.mockResolvedValue(null);
     expect((await save(patch({ title: "x", data: board(), version: 1 }), context)).status).toBe(404);
   });
+
+  it("rejects canvas save versions past PostgreSQL INT4 max with 400 without writing", async () => {
+    mocks.findFirst.mockResolvedValue({ kind: "whiteboard" });
+    expect((await save(patch({ title: "Board", data: board(), version: 2_147_483_648 }), context)).status).toBe(400);
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
 });
 
 describe("restoring a whiteboard revision", () => {
@@ -304,13 +310,19 @@ describe("restoring a whiteboard revision", () => {
 });
 
 describe("changing the icon of a whiteboard", () => {
-  it("returns the content too, read after the page row, so the screen never pairs a new version with old content", async () => {
+  it("reads the page row and canvas content atomically via LEFT JOIN, and answers 404 if trashed concurrently", async () => {
     mocks.updateMany.mockResolvedValue({ count: 1 });
-    mocks.findFirst.mockResolvedValue(row({ icon: "🎨", version: 5 }));
-    mocks.canvasFindFirst.mockResolvedValue({ data: board("Latest") });
+    mocks.queryRaw.mockResolvedValueOnce([{ ...row({ icon: "🎨", version: 5 }), canvasData: board("Latest") }]);
     const response = await changeIcon(new Request("http://localhost/x", { method: "PUT", body: JSON.stringify({ icon: "🎨" }) }), context);
+    expect(response.status).toBe(200);
     expect((await response.json()).page).toMatchObject({ icon: "🎨", version: 5, data: board("Latest") });
-    expect(mocks.findFirst.mock.invocationCallOrder.at(-1)!).toBeLessThan(mocks.canvasFindFirst.mock.invocationCallOrder[0]);
+    expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
+    expect(mocks.findFirst).not.toHaveBeenCalled();
+    expect(mocks.canvasFindFirst).not.toHaveBeenCalled();
+
+    // 更新直後にゴミ箱へ移された場合は空画布ではなく 404 を返す。
+    mocks.queryRaw.mockResolvedValueOnce([]);
+    expect((await changeIcon(new Request("http://localhost/x", { method: "PUT", body: JSON.stringify({ icon: "🎨" }) }), context)).status).toBe(404);
   });
 });
 

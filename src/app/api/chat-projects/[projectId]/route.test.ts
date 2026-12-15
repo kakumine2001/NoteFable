@@ -207,10 +207,15 @@ describe("deleting a unified project via /api/chat-projects/:id", () => {
     expect((await DELETE(new Request("http://localhost/api/chat-projects/p", { method: "DELETE" }), context)).status).toBe(404);
     expect(mocks.discardFiles).not.toHaveBeenCalled();
 
+    mocks.deleteProject.mockClear();
     mocks.deleteProject.mockResolvedValue({ count: 1 });
+    mocks.lock.mockClear();
     const response = await DELETE(new Request("http://localhost/api/chat-projects/p", { method: "DELETE" }), context);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true });
+    // ページの移動・複製・並べ替え・復元と同じロック順で直列化してから削除する。
+    expect(mocks.lock).toHaveBeenCalledTimes(2);
+    expect(mocks.lock.mock.invocationCallOrder[1]).toBeLessThan(mocks.deleteProject.mock.invocationCallOrder[0]);
     expect(mocks.deleteProject).toHaveBeenCalledWith({ where: { id: "p", userId: "mine" } });
     expect(mocks.discardFiles).toHaveBeenCalledWith(["project-files/mine/doc.pdf"]);
   });

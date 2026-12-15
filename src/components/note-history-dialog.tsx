@@ -17,6 +17,7 @@ import {
   getCachedNoteRevisionDetail,
   getCachedNoteRevisions,
   getDialogCacheEpoch,
+  getNoteRevisionsMutationSeq,
   invalidateCachedNoteRevisions,
   setCachedNoteRevisionDetail,
   setCachedNoteRevisions,
@@ -267,6 +268,7 @@ export function NoteHistoryDialog({ noteId, kind, getVersion, flush, onRestored,
   useEffect(() => {
     let cancelled = false;
     const epoch = getDialogCacheEpoch();
+    const mutationSeq = getNoteRevisionsMutationSeq();
     jsonRequest(`/api/pages/${noteId}/revisions`)
       .then(({ response, data }) => {
         if (cancelled) return;
@@ -280,7 +282,7 @@ export function NoteHistoryDialog({ noteId, kind, getVersion, flush, onRestored,
           return;
         }
         const revisions = data.revisions as NoteRevisionSummary[];
-        setCachedNoteRevisions(noteId, revisions, epoch);
+        setCachedNoteRevisions(noteId, revisions, epoch, mutationSeq);
         setList({ status: "ready", revisions });
         setVerified(true);
         const currentSelected = selectedIdRef.current;
