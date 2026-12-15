@@ -7,6 +7,7 @@ import { displayPageTitle } from "@/lib/page-title";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { useDialogFocusReturn } from "@/lib/use-dialog-focus-return";
+import { getIdentityRevision, isIdentityCurrent, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 
 // 「Create page」：会話全体を AI が 1 つのノートに書き直す（POST /api/sessions/:id/page）。
@@ -22,6 +23,18 @@ export type CreatePageJob =
 const FAILED = msg("Could not create a page from this chat. Try again.");
 const jobs = new Map<string, CreatePageJob>();
 const listeners = new Set<() => void>();
+let generation = 0;
+let boundIdentity = false;
+
+function bindIdentity() {
+  if (boundIdentity || typeof window === "undefined") return;
+  boundIdentity = true;
+  subscribeCrossTabIdentityChange(() => {
+    generation += 1;
+    jobs.clear();
+    listeners.forEach((listener) => listener());
+  });
+}
 
 function setJob(sessionId: string, job: CreatePageJob | null) {
   if (job) jobs.set(sessionId, job);
@@ -30,6 +43,7 @@ function setJob(sessionId: string, job: CreatePageJob | null) {
 }
 
 function subscribe(listener: () => void) {
+  bindIdentity();
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
@@ -47,7 +61,12 @@ export function createPageErrorMessage(status: number, data: Record<string, unkn
 }
 
 export async function createPageFromChat(sessionId: string, model: string) {
+  bindIdentity();
   if (jobs.get(sessionId)?.status === "working") return;
+  const startedGen = generation;
+  const identityRev = getIdentityRevision();
+  const live = () => startedGen === generation && isIdentityCurrent(identityRev);
+  if (!live()) return;
   setJob(sessionId, { status: "working" });
   try {
     let response: Response;
@@ -58,9 +77,11 @@ export async function createPageFromChat(sessionId: string, model: string) {
         body: JSON.stringify({ model, savedOn: today() }),
       });
     } finally {
-      markWorkspacePageListMutated();
+      if (live()) markWorkspacePageListMutated();
     }
+    if (!live()) return;
     const data: unknown = await response.json().catch(() => null);
+    if (!live()) return;
     const body = data && typeof data === "object" ? data as Record<string, unknown> : {};
     const page = body.page as { id?: unknown; title?: unknown } | undefined;
     if (!response.ok || typeof page?.id !== "string") {
@@ -70,7 +91,7 @@ export async function createPageFromChat(sessionId: string, model: string) {
     window.dispatchEvent(new CustomEvent("notefable:page-created", { detail: page }));
     setJob(sessionId, { status: "done", page: { id: page.id, title: typeof page.title === "string" ? page.title : "" }, partial: body.partial === true });
   } catch {
-    setJob(sessionId, { status: "error", message: FAILED });
+    if (live()) setJob(sessionId, { status: "error", message: FAILED });
   }
 }
 

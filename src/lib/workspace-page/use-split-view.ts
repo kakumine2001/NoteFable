@@ -135,5 +135,14 @@ export function useSplitView({
     window.addEventListener("pointercancel", onEnd);
   }
 
-  return { splitOpenFailedRef, toggleSplitView, onSplitDividerPointerDown };
+  function resetSplitView() {
+    splitPageIdRef.current = null;
+    splitAutoOpenedRef.current = null;
+    splitOpenFailedRef.current = false;
+    if (splitHydrated) {
+      saveSplitPreference({ open: splitOpen, pageId: null, ratio: splitRatio });
+    }
+  }
+
+  return { splitOpenFailedRef, toggleSplitView, onSplitDividerPointerDown, resetSplitView };
 }

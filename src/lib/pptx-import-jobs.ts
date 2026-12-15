@@ -5,6 +5,7 @@ import type { PptxImportProgress, PptxImportResult } from "@/lib/slides/pptx-imp
 import { PPTX_ERROR_MESSAGES, PptxImportError } from "@/lib/slides/pptx/types";
 import type { StorageLimitDetail } from "@/lib/storage-limit-client";
 import { StorageLimitError } from "@/lib/usage-plans";
+import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 
 // PowerPoint（.pptx）取り込みの窓の状態管理（docs/architecture/slides.md の「PPTX 导入」）。
 // SlidesWizardHost と同じく、画面に 1 つだけ PptxImportHost を置き、新規作成・サイドバー・ホーム・スライドのメニュー・アプリから開く。
@@ -153,6 +154,8 @@ export function clearPptxImportError() {
 export async function startPptxImport(file: File, selectedGroupId?: string | null) {
   if (!state || state.phase === "working") return;
   const runGeneration = generation;
+  const identityRev = getIdentityRevision();
+  if (!isIdentityCurrent(identityRev)) return;
   const runKey = state.key;
   const groupId = state.parentId ? null : (selectedGroupId !== undefined ? selectedGroupId : state.groupId);
   const parentId = state.parentId;
@@ -170,13 +173,14 @@ export async function startPptxImport(file: File, selectedGroupId?: string | nul
   };
   emit();
 
-  const live = () => runGeneration === generation && state?.key === runKey && activeController === controller;
+  const live = () => runGeneration === generation && state?.key === runKey && activeController === controller && isIdentityCurrent(identityRev);
 
   try {
     // 読み込みのコードをダウンロードできなかったときは、同じページでやり直しても読めないので再読み込みを勧める。
     const importPptxFile = cachedImporter ?? await loadPptxImporter().catch((error: unknown) => {
       throw new Error(chunkLoadErrorMessage(error, PPTX_IMPORT_FAILED));
     });
+    if (!live()) return;
     if (controller.signal.aborted) {
       throw new PptxImportError("aborted", PPTX_ERROR_MESSAGES.aborted);
     }

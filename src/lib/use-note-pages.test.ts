@@ -2311,22 +2311,40 @@ describe("useNotePages instant switching & prefetch", () => {
     now.mockRestore();
   });
 
-  it("drops only an unused idle-preloaded list on cross-tab auth change and leaves a used workspace untouched", async () => {
-    const { fakeWindow } = createFakeBrowser("https://app.notefable.com/app");
+  it("clears both idle-preloaded and visited workspace on cross-tab auth change, keeps local drafts, and reloads for the new identity", async () => {
+    const { fakeWindow, storage } = createFakeBrowser("https://app.notefable.com/app?view=pages");
     const anonPage = makePage("anon1", "Anon Note", 1);
     const alicePage = makePage("alice1", "Alice Note", 1);
+    const bobPage = makePage("bob1", "Bob Note", 1);
     const inflightPreload = deferred<Response>();
+    const bobList = deferred<Response>();
     let listCalls = 0;
+    const patchCalls: { url: string; account: string }[] = [];
+    let account: "anon" | "alice" | "bob" = "anon";
 
-    vi.stubGlobal("fetch", vi.fn((url: string) => {
-      if (url === "/api/pages") {
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") {
         listCalls += 1;
         if (listCalls === 1) return Promise.resolve(jsonResponse({ pages: [makeSummary(anonPage)], groups: [] }));
         if (listCalls === 2) return inflightPreload.promise;
+        if (listCalls === 3) return Promise.resolve(jsonResponse({ pages: [makeSummary(alicePage)], groups: [] }));
+        if (listCalls === 4) return bobList.promise;
         return Promise.resolve(jsonResponse({ pages: [makeSummary(alicePage)], groups: [] }));
       }
-      if (url === "/api/pages/alice1") return Promise.resolve(jsonResponse({ page: alicePage }));
-      return Promise.reject(new Error(`unexpected ${url}`));
+      if (url === "/api/pages/alice1" && method === "GET") {
+        return account === "alice"
+          ? Promise.resolve(jsonResponse({ page: alicePage }))
+          : Promise.resolve(jsonResponse({ error: "Page not found." }, 404));
+      }
+      if (url === "/api/pages/bob1" && method === "GET") {
+        return Promise.resolve(jsonResponse({ page: bobPage }));
+      }
+      if (url.startsWith("/api/pages/") && method === "PATCH") {
+        patchCalls.push({ url, account });
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${url}`));
     }));
 
     // 1. Unused idle preload in Chat view -> cross-tab auth change drops it so next Workspace entry loads fresh.
@@ -2353,38 +2371,79 @@ describe("useNotePages instant switching & prefetch", () => {
     await flushMicrotasks();
     expect(hook.current.pages).toEqual([]);
 
-    // 3. Entering Workspace now loads fresh for the new identity.
+    // 3. Entering Workspace now loads fresh for Alice.
+    account = "alice";
     enabled = true;
     hook.rerender();
     await flushMicrotasks();
     expect(listCalls).toBe(3);
     expect(hook.current.pages.map((p) => p.id)).toEqual(["alice1"]);
 
-    // 4. Once Workspace has been used, cross-tab auth change does nothing (main behavior: edits & active page stay intact).
+    // 4. Alice opens her note and makes an offline unsaved edit -> cross-tab switch to Bob exits immediately,
+    // preserves Alice's local draft, clears live title & URL ?page=, and loads Bob's workspace cleanly.
     await hook.current.select("alice1", "push");
     await flushMicrotasks();
+    expect(new URL(fakeWindow.location.href).searchParams.get("page")).toBe("alice1");
     hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: "Unsaved Alice Edit" });
     await flushMicrotasks();
+    expect(readLivePageTitle("alice1")).toBe("Unsaved Alice Edit");
+    expect(storage.get("notefable:page-draft:v1:alice1")).toContain("Unsaved Alice Edit");
 
+    account = "bob";
+    storage.set(IDENTITY_CHANGE_STORAGE_KEY, "bob");
     fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
-    await flushMicrotasks();
-    expect(listCalls).toBe(3);
-    expect(hook.current.pages.map((p) => p.id)).toEqual(["alice1"]);
-    expect(hook.current.activeId).toBe("alice1");
-    expect(hook.current.active?.readCurrent().content.title).toBe("Unsaved Alice Edit");
+    hook.rerender();
+    // Immediately (before Bob's list resolves): Alice's list, active page, live title, URL, and unload guard are cleared.
+    expect(hook.current.pages).toEqual([]);
+    expect(hook.current.activeId).toBeNull();
+    expect(hook.current.active).toBeUndefined();
+    expect(readLivePageTitle("alice1")).toBeUndefined();
+    expect(new URL(fakeWindow.location.href).searchParams.get("page")).toBeNull();
+    expect(storage.get("notefable:page-draft:v1:alice1")).toContain("Unsaved Alice Edit");
     const unloadEvent = new Event("beforeunload", { cancelable: true });
     fakeWindow.dispatchEvent(unloadEvent);
-    expect(unloadEvent.defaultPrevented).toBe(true);
+    expect(unloadEvent.defaultPrevented).toBe(false);
+
+    // Flush microtasks -> Bob's list fetch starts and resolves with Bob's note only.
+    await flushMicrotasks();
+    expect(listCalls).toBe(4);
+    bobList.resolve(jsonResponse({ pages: [makeSummary(bobPage)], groups: [] }));
+    await flushMicrotasks();
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["bob1"]);
+    expect(hook.current.activeId).toBeNull();
+    expect(patchCalls).toEqual([]);
+
+    await hook.current.select("bob1", "push");
+    await flushMicrotasks();
+    expect(hook.current.activeId).toBe("bob1");
+    expect(hook.current.active?.readCurrent().content.title).toBe("Bob Note");
+
+    // 5. Switching back to Alice clears Bob immediately and restores Alice's preserved local draft on revisit.
+    account = "alice";
+    storage.set(IDENTITY_CHANGE_STORAGE_KEY, "alice-2");
+    fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+    await flushMicrotasks();
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["alice1"]);
+    expect(hook.current.activeId).toBeNull();
+    await hook.current.select("alice1", "push");
+    await flushMicrotasks();
+    expect(hook.current.active?.readCurrent().content.title).toBe("Unsaved Alice Edit");
+    expect(hook.current.active?.readCurrent().dirty).toBe(true);
+    expect(patchCalls.some((call) => call.account === "bob")).toBe(false);
   });
 
-  it("does not write old-account workspace pages back into dialog cache after a cross-tab identity change", async () => {
-    const { fakeWindow } = createFakeBrowser("https://app.notefable.com/app?view=pages");
+  it("replaces dialog cache with only the new account's pages after a cross-tab identity change", async () => {
+    const { fakeWindow, storage } = createFakeBrowser("https://app.notefable.com/app?view=pages");
     const userXPage = makePage("x1", "User X Note", 1);
     const createdPage = makePage("y1", "Created Under Y", 1);
+    const userYList = deferred<Response>();
+    let listCalls = 0;
 
     vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
       if (url === "/api/pages" && (!init?.method || init.method === "GET")) {
-        return Promise.resolve(jsonResponse({ pages: [makeSummary(userXPage)], groups: [] }));
+        listCalls += 1;
+        if (listCalls === 1) return Promise.resolve(jsonResponse({ pages: [makeSummary(userXPage)], groups: [] }));
+        return userYList.promise;
       }
       if (url === "/api/pages" && init?.method === "POST") {
         return Promise.resolve(jsonResponse({ page: createdPage }));
@@ -2397,19 +2456,25 @@ describe("useNotePages instant switching & prefetch", () => {
     expect(hook.current.pages.map((p) => p.id)).toEqual(["x1"]);
     expect(getCachedWorkspacePages()?.map((p) => p.id)).toEqual(["x1"]);
 
-    // Another tab switches accounts -> dialog caches clear, while the active used workspace keeps X's list.
+    // Another tab switches accounts -> both dialog cache and active workspace list clear immediately.
+    storage.set(IDENTITY_CHANGE_STORAGE_KEY, "y");
     fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
-    await flushMicrotasks();
     expect(getCachedWorkspacePages()).toBeNull();
-    expect(hook.current.pages.map((p) => p.id)).toEqual(["x1"]);
+    hook.rerender();
+    expect(hook.current.pages).toEqual([]);
+    await flushMicrotasks();
+    expect(listCalls).toBe(2);
 
-    // Creating a page in this tab mutates hook.pages (which still contains X's page),
-    // but must NOT write the mixed/old-identity list back into the dialog cache.
+    // User Y's empty list resolves, then Y creates a page -> neither hook.pages nor dialog cache ever contains X's page.
+    userYList.resolve(jsonResponse({ pages: [], groups: [] }));
+    await flushMicrotasks();
+    expect(hook.current.pages).toEqual([]);
+    expect(getCachedWorkspacePages()).toEqual([]);
+
     await hook.current.create();
     await flushMicrotasks();
-    expect(hook.current.pages.map((p) => p.id)).toContain("x1");
-    expect(hook.current.pages.map((p) => p.id)).toContain("y1");
-    expect(getCachedWorkspacePages()).toBeNull();
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["y1"]);
+    expect(getCachedWorkspacePages()?.map((p) => p.id)).toEqual(["y1"]);
   });
 
   it("keeps groupId and projectId in sync when a stale list reload overlaps a cross-project move", async () => {
@@ -5238,36 +5303,56 @@ describe("useNotePages keeps the page list in step with other tabs", () => {
     expect(hook.current.activeId).toBe("n");
   });
 
-  it("ignores a read that finishes after the identity changed in another tab, and stops reading that list", async () => {
-    const { fakeWindow } = createFakeBrowser();
+  it("ignores a stale revalidation read after cross-tab identity change and reloads cleanly for the new identity", async () => {
+    const { fakeWindow, storage } = createFakeBrowser();
     const alpha = makePage("a", "Alpha", 1);
-    const other = makePage("x", "Other account", 1);
+    const staleOther = makePage("stale-a", "Stale Alpha", 1);
+    const freshB = makePage("b", "Account B", 1);
+    const freshBUpdated = makePage("b2", "Account B 2", 1);
     const pendingList = deferred<Response>();
+    const nextAccountList = deferred<Response>();
     let listCalls = 0;
     vi.stubGlobal("fetch", vi.fn((url: string) => {
       if (url === "/api/pages") {
         listCalls += 1;
         if (listCalls === 1) return Promise.resolve(jsonResponse({ pages: [makeSummary(alpha)], groups: [] }));
         if (listCalls === 2) return pendingList.promise;
-        return Promise.resolve(jsonResponse({ pages: [makeSummary(other)], groups: [] }));
+        if (listCalls === 3) return nextAccountList.promise;
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(freshB), makeSummary(freshBUpdated)], groups: [] }));
       }
       return Promise.reject(new Error(`unexpected ${url}`));
     }));
     const hook = hookRuntime.mount(() => useNotePages(true));
     await flushMicrotasks();
+    expect(ids(hook.current.pages)).toEqual(["a"]);
     await vi.advanceTimersByTimeAsync(2000);
     receiveRemotePageListChangeForTests();
     await settleRead();
     expect(listCalls).toBe(2);
+
+    storage.set(IDENTITY_CHANGE_STORAGE_KEY, "b");
     fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
-    pendingList.resolve(jsonResponse({ pages: [makeSummary(other)], groups: [] }));
+    // Old list clears immediately before the new identity's list arrives.
+    hook.rerender();
+    expect(ids(hook.current.pages)).toEqual([]);
+    await flushMicrotasks();
+    expect(listCalls).toBe(3);
+
+    // Late resolution of A's revalidation read must be discarded.
+    pendingList.resolve(jsonResponse({ pages: [makeSummary(staleOther)], groups: [] }));
     await settleRead(0);
-    expect(ids(hook.current.pages)).toEqual(["a"]);
-    const callsAfter = listCalls;
+    expect(ids(hook.current.pages)).toEqual([]);
+
+    // New identity's list arrives cleanly and subsequent remote updates keep syncing for B.
+    nextAccountList.resolve(jsonResponse({ pages: [makeSummary(freshB)], groups: [] }));
+    await flushMicrotasks();
+    expect(ids(hook.current.pages)).toEqual(["b"]);
+
+    await vi.advanceTimersByTimeAsync(2000);
     receiveRemotePageListChangeForTests();
-    await settleRead(20_000);
-    expect(listCalls).toBe(callsAfter);
-    expect(ids(hook.current.pages)).toEqual(["a"]);
+    await settleRead();
+    expect(listCalls).toBe(4);
+    expect(ids(hook.current.pages)).toEqual(["b", "b2"]);
   });
 
   it("keeps the list without an error banner when a read fails, and retries shortly after", async () => {
@@ -6009,5 +6094,336 @@ describe("useNotePages leave-page save reliability", () => {
     expect(queue.readCurrent().gone).toBe(false);
     expect(await queue.flush()).toBe(true);
     expect(queue.readCurrent()).toMatchObject({ status: "saved", version: 2, dirty: false });
+  });
+
+  it("never saves a conflicted subpage copy into the new account's root before call, during flush, or on 404 parent retry", async () => {
+    for (const phase of ["before-call", "during-flush", "before-404-retry"] as const) {
+      const browser = createFakeBrowser("https://app.notefable.com/app?view=pages");
+      const subpage: NotePage = { ...makePage("subA", "Private Child", 1), parentId: "parentA" };
+      const serverConflict: NotePage = { ...subpage, title: "Server Child", version: 2 };
+      const postBodies: Array<Record<string, unknown>> = [];
+      const flushGate = deferred<boolean>();
+      const firstPost = deferred<Response>();
+
+      vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url === "/api/pages" && method === "GET") return Promise.resolve(jsonResponse({ pages: [makeSummary(subpage)], groups: [] }));
+        if (url === "/api/pages/subA" && method === "GET") return Promise.resolve(jsonResponse({ page: subpage }));
+        if (url === "/api/pages/subA" && method === "PATCH") return Promise.resolve(jsonResponse({ error: "Conflict", page: serverConflict }, 409));
+        if (url === "/api/pages" && method === "POST") {
+          postBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+          if (phase === "before-404-retry") return firstPost.promise;
+          return Promise.resolve(jsonResponse({ page: { ...subpage, id: "leaked", parentId: null, version: 0 } }, 201));
+        }
+        return Promise.reject(new Error(`unexpected ${method} ${url}`));
+      }));
+
+      const hook = hookRuntime.mount(() => useNotePages(true));
+      await settle();
+      await hook.current.select("subA", "push");
+      await settle();
+      const q = hook.current.active!;
+      q.edit({ ...q.readCurrent().content, title: "Private Conflicted Draft" });
+      expect(await q.flush()).toBe(false);
+      expect(q.readCurrent().status).toBe("conflict");
+
+      let offFlusher: (() => void) | undefined;
+      if (phase === "before-call") {
+        // Another tab switched accounts before storage event even arrived in this tab.
+        browser.storage.set(IDENTITY_CHANGE_STORAGE_KEY, `switch-${phase}`);
+        await hook.current.create(true);
+        expect(postBodies).toHaveLength(0);
+      } else if (phase === "during-flush") {
+        offFlusher = registerCanvasFlusher(() => flushGate.promise, () => false, "subA");
+        const copying = hook.current.create(true);
+        await settle();
+        browser.storage.set(IDENTITY_CHANGE_STORAGE_KEY, `switch-${phase}`);
+        browser.fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+        flushGate.resolve(true);
+        await copying;
+        expect(postBodies).toHaveLength(0);
+      } else {
+        const copying = hook.current.create(true);
+        await settle();
+        expect(postBodies).toHaveLength(1);
+        expect(postBodies[0].parentId).toBe("parentA");
+        // Cookie switched to B while first POST was in flight -> server returned 404 for parentA.
+        // Must NOT retry POST with parentId: null into B's root!
+        browser.storage.set(IDENTITY_CHANGE_STORAGE_KEY, `switch-${phase}`);
+        firstPost.resolve(jsonResponse({ error: "Parent page not found." }, 404));
+        await copying;
+        expect(postBodies).toHaveLength(1);
+      }
+      offFlusher?.();
+      hookRuntime.reset();
+    }
+  });
+
+  it("keeps conflict copy at root when the page list explicitly has parentId: null instead of falling back to stale queue.page.parentId", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const child: NotePage = { ...makePage("child1", "Private Note", 1), parentId: "public-shared-parent" };
+    const serverConflict: NotePage = { ...child, title: "Server Note", version: 2 };
+    const postBodies: Array<Record<string, unknown>> = [];
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return Promise.resolve(jsonResponse({ pages: [makeSummary(child)], groups: [] }));
+      if (url === "/api/pages/child1" && method === "GET") return Promise.resolve(jsonResponse({ page: child }));
+      if (url === "/api/pages/child1/parent" && method === "PUT") {
+        return Promise.resolve(jsonResponse({ pages: [{ ...makeSummary(child), parentId: null }] }));
+      }
+      if (url === "/api/pages/child1" && method === "PATCH") {
+        return Promise.resolve(jsonResponse({ error: "Conflict", page: serverConflict }, 409));
+      }
+      if (url === "/api/pages" && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        postBodies.push(body);
+        return Promise.resolve(jsonResponse({ page: { ...child, id: "copy-root", title: String(body.title), parentId: null, version: 0 } }, 201));
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("child1", "push");
+    await settle();
+
+    // Move the page to root -> list entry now explicitly has parentId: null while queue.page.parentId is still "public-shared-parent".
+    await hook.current.moveToPage("child1", null);
+    await settle();
+    expect(hook.current.pages.find((p) => p.id === "child1")?.parentId).toBeNull();
+
+    // Trigger conflict and save as new page -> MUST save at root, NEVER back under "public-shared-parent"!
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Secret Draft" });
+    expect(await queue.flush()).toBe(false);
+    expect(queue.readCurrent().status).toBe("conflict");
+
+    await hook.current.create(true);
+    await settle();
+    expect(postBodies).toHaveLength(1);
+    expect(postBodies[0].parentId).toBeUndefined();
+  });
+
+  it("flushes pending canvas strokes to localStorage on cross-tab switch without leaking to B, and isolates late responses and leave saves", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const boardA: NotePage = {
+      ...makePage("wbA", "Board A", 1),
+      kind: "whiteboard",
+      data: { elements: [{ id: "e1", type: "rectangle" }] } as unknown as NotePage["data"],
+    };
+    const noteB = makePage("noteB", "Note B", 1);
+    const latePatch = deferred<Response>();
+    const lateSelect = deferred<Response>();
+    const patchCalls: Array<{ url: string; account: string }> = [];
+    let account: "A" | "B" = "A";
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") {
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(account === "A" ? boardA : noteB)], groups: [] }));
+      }
+      if (url === "/api/pages/wbA" && method === "GET") {
+        return account === "A"
+          ? Promise.resolve(jsonResponse({ page: boardA }))
+          : Promise.resolve(jsonResponse({ error: "Page not found." }, 404));
+      }
+      if (url === "/api/pages/slowA" && method === "GET") return lateSelect.promise;
+      if (url === "/api/pages/noteB" && method === "GET") return Promise.resolve(jsonResponse({ page: noteB }));
+      if (url === "/api/pages/wbA" && method === "PATCH") {
+        patchCalls.push({ url, account });
+        return latePatch.promise;
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("wbA", "push");
+    await settle();
+    const queueA = hook.current.active!;
+    // Register a pending 400ms whiteboard stroke that has not yet called queue.edit().
+    const pendingCanvasData = { elements: [{ id: "e1", type: "rectangle" }, { id: "e2", type: "text", text: "Private stroke A" }] } as unknown as NotePage["data"];
+    let flushedPending = false;
+    const offCanvas = registerCanvasFlusher(
+      () => true,
+      () => {
+        if (!flushedPending) {
+          flushedPending = true;
+          queueA.edit({ ...queueA.readCurrent().content, data: pendingCanvasData });
+        }
+        return false;
+      },
+      "wbA",
+    );
+    // Start a slow select of another A page as well.
+    const slowOpen = hook.current.select("slowA", "push");
+    await flushMicrotasks();
+
+    // Cross-tab switch to B: pending canvas stroke is persisted into localStorage for A, old state exits, B loads Note B.
+    account = "B";
+    browser.storage.set(IDENTITY_CHANGE_STORAGE_KEY, "B");
+    browser.fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+    expect(flushedPending).toBe(true);
+    expect(browser.storage.get(CANVAS_DRAFT_PREFIX + "wbA")).toContain("Private stroke A");
+    hook.rerender();
+    expect(hook.current.activeId).toBeNull();
+    expect(hook.current.pages).toEqual([]);
+    await settle();
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["noteB"]);
+
+    // Pagehide / visibilitychange / online under B must NEVER dispatch a leave-save or PATCH for A's whiteboard.
+    browser.setDocumentVisibility("hidden");
+    browser.fakeWindow.dispatchEvent(new Event("pagehide"));
+    browser.fakeWindow.dispatchEvent(new Event("online"));
+    await settle();
+    expect(patchCalls).toEqual([]);
+
+    // Late resolution of A's slow select & late PATCH must not pollute B.
+    lateSelect.resolve(jsonResponse({ page: makePage("slowA", "Stale Slow A", 1) }));
+    latePatch.resolve(jsonResponse({ version: 2, page: makeSummary({ ...boardA, version: 2 }) }));
+    await slowOpen;
+    await settle();
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["noteB"]);
+    expect(hook.current.activeId).toBeNull();
+
+    // Even if B opens A's old page id and gets 404, A's local draft stays preserved in localStorage!
+    expect(await hook.current.select("wbA", "none")).toBe(false);
+    expect(browser.storage.get(CANVAS_DRAFT_PREFIX + "wbA")).toContain("Private stroke A");
+
+    offCanvas();
+    // Switching back to A lets A recover the flushed canvas draft cleanly.
+    account = "A";
+    browser.storage.set(IDENTITY_CHANGE_STORAGE_KEY, "A-again");
+    browser.fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+    await settle();
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["wbA"]);
+    await hook.current.select("wbA", "push");
+    await settle();
+    expect(JSON.stringify(hook.current.active?.readCurrent().content.data)).toContain("Private stroke A");
+  });
+
+  it("clears visited workspace silently when returning to Chat view before cross-tab switch, then loads cleanly when re-entering Workspace", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app");
+    const pageA = makePage("pageA", "Page A", 1);
+    const pageB = makePage("pageB", "Page B", 1);
+    let listCalls = 0;
+    let account: "A" | "B" = "A";
+
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") {
+        listCalls += 1;
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(account === "A" ? pageA : pageB)], groups: [] }));
+      }
+      if (url === "/api/pages/pageA") return Promise.resolve(jsonResponse({ page: pageA }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    let enabled = true;
+    const hook = hookRuntime.mount(() => useNotePages(enabled));
+    await settle();
+    await hook.current.select("pageA", "none");
+    await settle();
+    expect(hook.current.activeId).toBe("pageA");
+
+    // User switches back to Chat view (enabled=false), then another tab switches to Account B.
+    enabled = false;
+    hook.rerender();
+    await settle();
+    account = "B";
+    browser.storage.set(IDENTITY_CHANGE_STORAGE_KEY, "B");
+    browser.fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+    await settle();
+    expect(hook.current.pages).toEqual([]);
+    expect(hook.current.activeId).toBeNull();
+    expect(hook.current.active).toBeUndefined();
+    // Must not eagerly fetch /api/pages while still in Chat view.
+    expect(listCalls).toBe(1);
+
+    // Entering Workspace later loads Account B's list cleanly.
+    enabled = true;
+    hook.rerender();
+    await settle();
+    expect(listCalls).toBe(2);
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["pageB"]);
+  });
+
+  it("blocks stale account A mutations and loadLatest during the pre-storage-event identity switch window", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const pageA = makePage("pageA", "Page A", 1);
+    const conflictPage = { ...pageA, title: "Server A", version: 2 };
+    const writes: string[] = [];
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return Promise.resolve(jsonResponse({ pages: [makeSummary(pageA)], groups: [] }));
+      if (url === "/api/pages/pageA" && method === "GET") return Promise.resolve(jsonResponse({ page: pageA }));
+      if (url === "/api/pages/pageA" && method === "PATCH") return Promise.resolve(jsonResponse({ error: "Conflict", page: conflictPage }, 409));
+      writes.push(`${method} ${url}`);
+      return Promise.resolve(jsonResponse({ ok: true }));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("pageA", "push");
+    await settle();
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Conflicted Draft A" });
+    expect(await queue.flush()).toBe(false);
+    expect(queue.readCurrent().status).toBe("conflict");
+
+    // Another tab switches accounts (updates storage marker) before storage event arrives in this tab.
+    browser.storage.set(IDENTITY_CHANGE_STORAGE_KEY, "pre-event-switch-B");
+
+    expect(await hook.current.moveNote("pageA", "projB")).toBeNull();
+    expect(await hook.current.moveToPage("pageA", "parentB")).toBeNull();
+    expect(await hook.current.renamePage("pageA", "Hijacked")).toBeNull();
+    expect(await hook.current.changeIcon("pageA", "🔥")).toBeNull();
+    expect(await hook.current.reorder({ id: "pageA", targetId: "pageB", after: false })).toBe(false);
+    expect(await hook.current.remove("pageA")).toBe(false);
+    expect(await hook.current.duplicate("pageA")).toBe(false);
+    await hook.current.loadLatest();
+    expect(writes).toEqual([]);
+    // Must not overwrite A's conflicted draft during stale loadLatest either.
+    expect(queue.readCurrent().content.title).toBe("Conflicted Draft A");
+  });
+
+  it("aborts conflict copy if source queue generation changes while awaiting canvas flush", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const pageA: NotePage = { ...makePage("subA", "Child A", 1), parentId: "parentA" };
+    const conflictPage: NotePage = { ...pageA, title: "Server A", version: 2 };
+    const postBodies: unknown[] = [];
+    const flushGate = deferred<boolean>();
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return Promise.resolve(jsonResponse({ pages: [makeSummary(pageA)], groups: [] }));
+      if (url === "/api/pages/subA" && method === "GET") return Promise.resolve(jsonResponse({ page: pageA }));
+      if (url === "/api/pages/subA" && method === "PATCH") return Promise.resolve(jsonResponse({ error: "Conflict", page: conflictPage }, 409));
+      if (url === "/api/pages" && method === "POST") {
+        postBodies.push(JSON.parse(String(init?.body ?? "{}")));
+        return Promise.resolve(jsonResponse({ page: { ...pageA, id: "unexpected-copy", version: 0 } }, 201));
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("subA", "push");
+    await settle();
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Conflicted Draft" });
+    expect(await queue.flush()).toBe(false);
+    expect(queue.readCurrent().status).toBe("conflict");
+
+    const offFlusher = registerCanvasFlusher(() => flushGate.promise, () => false, "subA");
+    const copying = hook.current.create(true);
+    await settle();
+    // Source queue is replaced/trashed while flushCanvasEditors is still pending.
+    window.dispatchEvent(new CustomEvent(PAGES_TRASHED_EVENT, { detail: { ids: ["subA"] } }));
+    flushGate.resolve(true);
+    await copying;
+    offFlusher();
+    expect(postBodies).toHaveLength(0);
   });
 });

@@ -42,8 +42,8 @@ import { AccountAppIconSync, AccountLocaleSync } from "@/components/account-butt
 import { preloadEmojiPicker } from "@/components/emoji-picker";
 import { drawAnswerDiagram, drawNoteDiagram, resetDiagramJobs } from "@/lib/draw-diagram-jobs";
 import { openSlidesWizard, resetSlidesWizard } from "@/lib/slides-wizard-jobs";
-import { openAiGenerate } from "@/lib/ai-generate-jobs";
-import { openPptxImport } from "@/lib/pptx-import-jobs";
+import { openAiGenerate, resetAiGenerate } from "@/lib/ai-generate-jobs";
+import { openPptxImport, resetPptxImport } from "@/lib/pptx-import-jobs";
 import { EmptyConversation, StarterPrompts } from "@/components/empty-conversation";
 import { BillingReturnNotice, GuestLimitPrompt, StorageLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
 import { AttachMenu, AttachSheet } from "@/components/attach-sheet";
@@ -376,10 +376,11 @@ export default function Home() {
     if (window.history.state?.notefableSheet) window.history.replaceState(null, "", url);
     else window.history.pushState(null, "", url);
     restoreSheetMarker();
-    if (view === "chat") void chatEditor?.flush();
+    if (view === "chat" && sameIdentity()) void chatEditor?.flush();
   }
 
   function openNote(id: string, reveal?: string) {
+    if (!sameIdentity()) return;
     cancelReveal();
     const isPhone = window.matchMedia(PHONE_MEDIA_QUERY).matches;
     if (!isPhone) {
@@ -387,14 +388,15 @@ export default function Home() {
       // キャッシュ済み（一度開いた・先読み済み）なら即座に切り替え、未キャッシュでも今の画面を保ったまま裏で読んでから差し替える。
       // 表示中のページを選び直したときも select() に通すことで、検索結果の先読み中に変わっていた URL を元のページへ戻す。
       if (notes.hasCached(id)) {
-        void notes.select(id, "push").then((opened) => { if (!opened) forgetMissingNote(id); });
+        void notes.select(id, "push").then((opened) => { if (!opened && sameIdentity()) forgetMissingNote(id); });
         setNotesList(false);
         if (reveal) queueReveal({ kind: "note", noteId: id, blockId: reveal });
         return;
       }
       void notes.select(id, "push").then((opened) => {
+        if (!sameIdentity()) return;
         // ドロワーを閉じた後始末（history.back）を待って URL を書く場合があるので、書き終わってから合わせる。
-        if (opened) afterSheetHistory(syncNotesList);
+        if (opened) afterSheetHistory(() => { if (sameIdentity()) syncNotesList(); });
         else forgetMissingNote(id);
       });
       if (reveal) queueReveal({ kind: "note", noteId: id, blockId: reveal });
@@ -409,7 +411,7 @@ export default function Home() {
       else window.history.pushState(null, "", url);
       restoreSheetMarker();
     }
-    void notes.select(id, "none", { keepCurrent: !notesList }).then((opened) => { if (!opened) forgetMissingNote(id); });
+    void notes.select(id, "none", { keepCurrent: !notesList }).then((opened) => { if (!opened && sameIdentity()) forgetMissingNote(id); });
     // 一覧からノートへは、右から入ってくる動き。
     if (notesList) runTransition(() => setNotesList(false), "forward");
     if (reveal) queueReveal({ kind: "note", noteId: id, blockId: reveal });
@@ -428,15 +430,17 @@ export default function Home() {
   }
 
   async function deleteNote(id: string) {
+    if (!sameIdentity()) return false;
     const removed = await notes.remove(id, () => window.confirm(
       t("Discard the unsaved draft and move this page to Trash? Only the last saved version can be restored."),
     ));
-    if (!removed) return false;
+    if (!removed || !sameIdentity()) return false;
     // 参照ノートに選ばれていたノートがゴミ箱へ入ると、プロジェクトの参照ノート数が変わる。
     refreshChatProjects();
     // 開いていたノートを消したら、URL から page= が外れているのでホームに戻る。
     // ドロワーを閉じた後始末（history.back）を待って URL を書く場合があるので、書き終わってから合わせる。
     afterSheetHistory(() => {
+      if (!sameIdentity()) return;
       if (window.matchMedia(PHONE_MEDIA_QUERY).matches) runTransition(syncNotesList, "back");
       else syncNotesList();
     });
@@ -445,6 +449,7 @@ export default function Home() {
 
   // 新しいページを作って開く。kind は種類（省略はノート）、parentId はそのページの中（サブページ）、groupId はそのプロジェクトの最上位。
   function createNote(request?: NewPageRequest) {
+    if (!sameIdentity()) return;
     cancelReveal();
     if (window.matchMedia(PHONE_MEDIA_QUERY).matches) runTransition(() => setNotesList(false), "forward");
     // ボタンの onClick に直接渡された場合のクリックイベントなど、形の違う値は作り先にしない。
@@ -453,12 +458,13 @@ export default function Home() {
     const parentId = typeof request?.parentId === "string" ? request.parentId : null;
     const groupId = !parentId && typeof request?.groupId === "string" ? request.groupId : null;
     // ドロワーを閉じた後始末を待って URL を書く場合があるので、書き終わってから合わせる。
-    void notes.create(false, parentId, kind, groupId).then(() => afterSheetHistory(syncNotesList));
+    void notes.create(false, parentId, kind, groupId).then(() => { if (sameIdentity()) afterSheetHistory(syncNotesList); });
   }
 
   // プロジェクトがある人には、取り込み先を尋ねてから取り込む（尋ねる前にファイルを確かめ、合わないものは先に断る）。
   const [importingFiles, setImportingFiles] = useState<File[] | null>(null);
   async function importMarkdownFiles(fileList: File[], groupId?: string | null) {
+    if (!sameIdentity()) return;
     setSidebarOpen(false);
     if (!fileList.length) return;
     // 一覧（ページ・プロジェクト）が未読み込み・失敗のままだと、プロジェクトがあっても尋ねずに「プロジェクトなし」へ取り込んでしまう。読めるまで取り込まない。
@@ -470,6 +476,7 @@ export default function Home() {
         projectsCount: chatProjectsRef.current.length,
         ensureProjectsLoaded: ensureChatProjectsLoaded,
       });
+      if (!sameIdentity()) return;
       if (decision === "failed") {
         notes.reportActionError(msg("Could not load projects. Refresh to retry."));
         return;
@@ -480,10 +487,10 @@ export default function Home() {
       }
     }
     const created = await notes.importMarkdown(fileList, groupId ?? null);
-    if (created.length) openNote(created[0].id);
+    if (sameIdentity() && created.length) openNote(created[0].id);
   }
 
-  const { splitOpenFailedRef, toggleSplitView, onSplitDividerPointerDown } = useSplitView({
+  const { splitOpenFailedRef, toggleSplitView, onSplitDividerPointerDown, resetSplitView } = useSplitView({
     dir,
     notes,
     splitActive,
@@ -498,6 +505,7 @@ export default function Home() {
   });
 
   function openNoteFullView(id: string, blockId?: string) {
+    if (!sameIdentity()) return;
     cancelReveal();
     const url = new URL(window.location.href);
     url.searchParams.delete("chat");
@@ -520,19 +528,20 @@ export default function Home() {
     // 初回の Notes は、画面が切り替わったあとの一覧取得が URL の page= を見て開く。すでに開いているノートは取り直さない。
     // ホームやチャットから最後に開いていたページへ戻るときも、select に通して裏で最新版を照合する。
     if (notes.activeId !== id || notes.openingId || workspaceView !== "pages" || notesList) {
-      void notes.select(id, "none", { keepCurrent: workspaceView === "pages" && !notesList }).then((opened) => { if (!opened) forgetMissingNote(id); });
+      void notes.select(id, "none", { keepCurrent: workspaceView === "pages" && !notesList }).then((opened) => { if (!opened && sameIdentity()) forgetMissingNote(id); });
     }
     if (blockId) queueReveal({ kind: "note", noteId: id, blockId });
   }
 
   function openNoteInSplit(id: string, blockId?: string) {
+    if (!sameIdentity()) return;
     cancelReveal();
     splitPageIdRef.current = id;
     setSplitOpen(true);
     // 別のページを読み込み中に元のページを選び直したときも select に通し、後から来る応答で切り替わらないようにする。
     if (notes.activeId !== id || notes.openingId || !splitActive) {
       void notes.select(id, "none", { keepCurrent: splitActive }).then((opened) => {
-        if (opened) return;
+        if (opened || !sameIdentity()) return;
         splitOpenFailedRef.current = true;
         forgetMissingNote(id);
       });
@@ -541,6 +550,7 @@ export default function Home() {
   }
 
   function createNoteInSplit(parentId?: string) {
+    if (!sameIdentity()) return;
     cancelReveal();
     void notes.create(false, typeof parentId === "string" ? parentId : null);
   }
@@ -2324,9 +2334,17 @@ export default function Home() {
   // every pending turn belong to the old account, even while hidden in Notes.
   const resetChat = useEffectEvent(() => {
     identity.abort();
-    setIdentity(createChatIdentity(notes.active?.pageId ?? null));
+    setIdentity(createChatIdentity());
     chatPrefetchRef.current?.cancelAll();
     cancelReveal();
+    resetSplitView();
+    setNotesList(workspaceView === "pages");
+    setFindPageId(null);
+    setHistoryNoteId(null);
+    setShareNoteId(null);
+    setMovingNoteId(null);
+    setTrashingNoteId(null);
+    setImportingFiles(null);
     resetSessions();
     resetChatProjects();
     updateProjectSurface(null);
@@ -2369,6 +2387,8 @@ export default function Home() {
     setCreatePageSessionId(null);
     resetDiagramJobs();
     resetSlidesWizard();
+    resetAiGenerate();
+    resetPptxImport();
     setPageDialogOpen(false);
     setAttachSheetOpen(false);
     setSidebarOpen(false);
@@ -2491,15 +2511,17 @@ export default function Home() {
   const importPptx = (placement?: { groupId?: string; parentId?: string }) => openPptxImport(placement);
   // サーバーは保存済みのノートを読むので、材料に開いているページがあれば、要求の前に入力中の内容を保存する。
   const flushSlidesSource = async (pageIds: string[]) => {
+    if (!sameIdentity()) return false;
     const queue = notes.active;
     if (!queue || !pageIds.includes(queue.pageId)) return true;
     await flushCanvasEditors(pageIds);
+    if (!sameIdentity()) return false;
     return queue.flush();
   };
 
   // デスクトップとモバイルで同じ会話履歴を使い、表示方法だけ切り替える。
   const sidebar = workspaceView === "pages" ? (
-    <NotesSidebar pages={notes.pages} activeId={notes.openingId ?? (notesList ? null : notes.activeId)} busy={notes.busy}
+    <NotesSidebar key={identity.revision} pages={notes.pages} activeId={notes.openingId ?? (notesList ? null : notes.activeId)} busy={notes.busy}
       homeProvidesCreation={!sidebarOpen && notesList && notes.listLoaded && !notes.error && !chatProjectError}
       onCreate={(request) => { setSidebarOpen(false); createNote(request); }}
       onGenerate={(opts) => { setSidebarOpen(false); generatePage(opts); }}
@@ -2911,7 +2933,7 @@ export default function Home() {
 
         <div className={workspaceView === "pages" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
           {/* 分割表示の間は右側のペインが同じノートを開く。隠れたこちらにも編集画面を作ると、同じブロックが 2 つでき、検索結果の強調が見えない方に当たる。 */}
-          {!splitActive && <NotesWorkspace historyPreview={Boolean(historyQueue)} workspaceHidden={workspaceView !== "pages"} notes={notes} projects={chatProjects} projectsLoaded={chatProjectsLoaded || chatProjectsHydrated} projectsLoading={chatProjectsLoading && !chatProjectsHydrated} projectError={chatProjectError} onRetryProjects={() => void loadChatProjects()} onCreateProject={createChatProjectFromEditor} onOpenProject={(projectId) => openProjectHub(projectId)} listMode={notesList} model={model} reasoning={reasoning} onModelChange={changeModel} onReasoningChange={changeReasoning} onOpen={openNote}
+          {!splitActive && <NotesWorkspace key={identity.revision} historyPreview={Boolean(historyQueue)} workspaceHidden={workspaceView !== "pages"} notes={notes} projects={chatProjects} projectsLoaded={chatProjectsLoaded || chatProjectsHydrated} projectsLoading={chatProjectsLoading && !chatProjectsHydrated} projectError={chatProjectError} onRetryProjects={() => void loadChatProjects()} onCreateProject={createChatProjectFromEditor} onOpenProject={(projectId) => openProjectHub(projectId)} listMode={notesList} model={model} reasoning={reasoning} onModelChange={changeModel} onReasoningChange={changeReasoning} onOpen={openNote}
             onOpenChat={(id, messageId) => void openChatFromLink(id, messageId)} onCreate={(request) => createNote(request)} onGenerate={(opts) => generatePage(opts)} onImportPptx={() => importPptx()} onImport={(files) => void importMarkdownFiles(files)} onWorkspaceChange={changeWorkspace} />}
         </div>
 
@@ -3347,6 +3369,7 @@ export default function Home() {
             }}
           />
           <SplitNotePane
+            key={identity.revision}
             notes={notes}
             model={model}
             reasoning={reasoning}

@@ -28,6 +28,7 @@ import { ensureWhiteboardSlidesEmbedRegistered } from "@/components/whiteboard/r
 import { useAccount } from "@/lib/account-store";
 import { MAX_SLIDES, type CanvasData } from "@/lib/canvas-document";
 import { registerCanvasFlusher } from "@/lib/canvas-flush";
+import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 import { getNativeExportEpoch } from "@/lib/export-file";
 import { localizeSystemText } from "@/lib/i18n/translate";
 import { trackSlideUpload } from "@/lib/slides/upload-tracker";
@@ -668,12 +669,17 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
   const uploadFiles = useCallback(async (files: File[], target: string | null, at?: { x: number; y: number }) => {
     const images = files.filter((file) => SLIDE_IMAGE_TYPES.includes(file.type)).slice(0, 10);
     if (!images.length) { setNotice(t("Choose a PNG, JPEG, WebP or GIF image.")); return; }
+    const identityRev = getIdentityRevision();
+    const sameIdentity = () => embedded || isIdentityCurrent(identityRev);
+    if (!sameIdentity()) return;
     setNotice("");
     const slideId = current?.id ?? null;
     const task = (async () => {
       for (const [index, file] of images.entries()) {
+        if (!sameIdentity()) break;
         try {
           const image = await uploadSlideImage(file);
+          if (!sameIdentity()) break;
           const itemTarget = index === 0 ? target : null;
           const itemAt = at ? { x: at.x + index * 24, y: at.y + index * 24 } : undefined;
           if (mounted.current) {
@@ -701,14 +707,14 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
             return nextDeck === latestDeck ? null : (nextDeck as unknown as CanvasData);
           });
         } catch (caught) {
-          if (!mounted.current) return;
+          if (!mounted.current || !sameIdentity()) return;
           if (!(caught instanceof StorageLimitError)) setNotice(caught instanceof Error ? caught.message : t("Upload failed. Try again."));
           return;
         }
       }
     })();
     await trackSlideUpload(pageId, task);
-  }, [applyImageToDeck, current, liveKey, pageId, placeImage, t]);
+  }, [applyImageToDeck, current, embedded, liveKey, pageId, placeImage, t]);
 
   const requestImage = (target: string | null) => {
     imageTarget.current = target;
@@ -883,9 +889,13 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
     const expectedPageId = target.pageId;
     const expectedFrameId = target.frameId;
     const fallbackTitle = t(untitledPageLabelKey("whiteboard"));
+    const identityRev = getIdentityRevision();
+    const sameIdentity = () => embedded || isIdentityCurrent(identityRev);
     const job = (async () => {
       try {
+        if (!sameIdentity()) return;
         const result = await refreshWhiteboardFrame({ pageId: expectedPageId, frameId: expectedFrameId });
+        if (!sameIdentity()) return;
         if (!result.ok) {
           if (!mounted.current) return;
           if (result.reason === "not-found") {
@@ -934,7 +944,7 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
       }
     })();
     await trackSlideUpload(pageId, job);
-  }, [commitWhiteboardRefresh, current, liveKey, pageId, t]);
+  }, [commitWhiteboardRefresh, current, embedded, liveKey, pageId, t]);
 
   const replaceWhiteboardElement = useCallback((elementId: string, frame: WhiteboardFrame) => {
     if (!editableRef.current || !current) return;

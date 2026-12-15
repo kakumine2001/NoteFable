@@ -9,6 +9,7 @@ import {
   type SlideImageJobStatus,
 } from "@/lib/slides-image-jobs-client";
 import { storageLimitErrorFrom, usageLimitErrorFrom } from "@/lib/usage-plans";
+import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import type { NotePage } from "@/types/notes";
 
@@ -144,6 +145,7 @@ async function persistGeneratedImage(
   task: PendingSlideImageTask,
   image: { url: string; name?: string; prompt: string },
   signal: AbortSignal,
+  identityRev: number,
   initialPage?: NotePage,
 ): Promise<{ ok: true; applied: boolean } | { ok: false; status: number; error: string }> {
   const input = { ...image, slideId: task.slideId, elementId: task.elementId, requestedPrompt: task.prompt };
@@ -177,10 +179,11 @@ async function persistGeneratedImage(
         signal,
       });
     } finally {
-      markWorkspacePageListMutated();
+      if (!signal.aborted && isIdentityCurrent(identityRev)) markWorkspacePageListMutated();
     }
     const body = await response.json().catch(() => null) as { version?: number; page?: Partial<NotePage>; error?: string } | null;
     signal.throwIfAborted();
+    if (!isIdentityCurrent(identityRev)) return { ok: false, status: 0, error: SAVE_FAILED };
     if (response.status === 409) {
       // 別タブやエディターが先に保存した：最新版を読み直して、その変更を消さずに画像だけ入れ直す。
       currentPage = undefined;
@@ -220,10 +223,12 @@ async function runTasks(pageId: string, tasks: PendingSlideImageTask[], priorCom
     return;
   }
 
+  const identityRev = getIdentityRevision();
+  if (!isIdentityCurrent(identityRev)) return;
   const controller = new AbortController();
   const run: ActiveRun = { controller, stopRequested: false, aborted: false, generation };
   runs.set(pageId, run);
-  const isAlive = () => !run.aborted && run.generation === generation && runs.get(pageId) === run;
+  const isAlive = () => !run.aborted && run.generation === generation && runs.get(pageId) === run && isIdentityCurrent(identityRev);
 
   let completed = priorCompleted;
   let total = priorCompleted + tasks.length;
@@ -367,6 +372,7 @@ async function runTasks(pageId: string, tasks: PendingSlideImageTask[], priorCom
         task,
         { url: data.url, name: data.name, prompt: data.prompt ?? task.prompt },
         controller.signal,
+        identityRev,
         cachedPage,
       );
       if (!isAlive()) return;
@@ -449,6 +455,8 @@ export function startSlideImageJob(pageId: string, tasks: PendingSlideImageTask[
 export async function resumeSlideImageJob(pageId: string) {
   if (runs.has(pageId)) return;
   const started = generation;
+  const identityRev = getIdentityRevision();
+  if (!isIdentityCurrent(identityRev)) return;
   const previous = jobs.get(pageId);
   const priorCompleted = previous?.completed ?? 0;
 
@@ -474,7 +482,7 @@ export async function resumeSlideImageJob(pageId: string) {
 
   try {
     const loaded = await fetchLivePage(pageId, controller.signal);
-    if (placeholderRun.aborted || placeholderRun.stopRequested || started !== generation || runs.get(pageId) !== placeholderRun) return;
+    if (placeholderRun.aborted || placeholderRun.stopRequested || started !== generation || runs.get(pageId) !== placeholderRun || !isIdentityCurrent(identityRev)) return;
     runs.delete(pageId);
     if (!("page" in loaded)) {
       setJob(pageId, {
@@ -491,7 +499,7 @@ export async function resumeSlideImageJob(pageId: string) {
     const tasks = pendingSlideImageTasks(loaded.deck);
     await runTasks(pageId, tasks, priorCompleted);
   } catch (error) {
-    if (placeholderRun.aborted || placeholderRun.stopRequested || started !== generation || runs.get(pageId) !== placeholderRun) return;
+    if (placeholderRun.aborted || placeholderRun.stopRequested || started !== generation || runs.get(pageId) !== placeholderRun || !isIdentityCurrent(identityRev)) return;
     runs.delete(pageId);
     setJob(pageId, {
       pageId,

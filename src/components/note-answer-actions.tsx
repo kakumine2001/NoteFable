@@ -13,6 +13,7 @@ import { msg } from "@/lib/i18n/translate";
 import { isTouchPrimaryDevice } from "@/lib/idle-preload";
 import { NoteValidationError } from "@/lib/note-document";
 import { getPageAssistantGeneration, subscribePageAssistantReset } from "@/lib/page-assistant-cache";
+import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 import type { Message } from "@/types/chat";
 
 // An image-only reply can also arrive as Markdown with no generatedImages array.
@@ -83,13 +84,15 @@ function NoteAnswerActions({ editor, messageId, markdown, chatId, chatTitle, tou
   async function insert() {
     if (!editor || pending.current) return;
     const generation = getPageAssistantGeneration();
+    const identityRev = getIdentityRevision();
+    if (!isIdentityCurrent(identityRev)) return;
     const request = new AbortController();
     pending.current = request;
     setBusy(true);
     setError("");
     try {
       const { answerToInsertableBlocks, answerConversationUrl } = await import("@/lib/answer-export");
-      if (request.signal.aborted || generation !== getPageAssistantGeneration()) return;
+      if (request.signal.aborted || generation !== getPageAssistantGeneration() || !isIdentityCurrent(identityRev)) return;
       const blocks = answerToInsertableBlocks(markdown, {
         conversationTitle: chatTitle || t("New chat"),
         conversationUrl: answerConversationUrl(window.location.origin, chatId, messageId),
