@@ -394,7 +394,7 @@ export const ChatMessage = memo(function ChatMessage({
             )}
             {markdown && !awaitingMarkdown && (
               // 本文の揃った回答は、本文の一部を選ぶと「NoteFable に聞く」で引用できる（quote-selection.tsx）。提案カードは対象外。
-              <div data-quotable={shouldShowAnswerActions && hasAnswer ? "" : undefined}>
+              <div data-answer-markdown="" data-quotable={shouldShowAnswerActions && hasAnswer ? "" : undefined}>
                 <AssistantMarkdown content={message.usageLimit || message.storageLimit ? t(message.content) : citations?.body ?? markdown} />
               </div>
             )}

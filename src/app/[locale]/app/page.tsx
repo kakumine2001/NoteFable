@@ -1521,7 +1521,10 @@ export default function Home() {
 
     submittedInputRestoreGuardRef.current = null;
     if (characterOutcomes[activeSessionKey] === "error") flashCharacterOutcome(activeSessionKey, null);
-    if (!nextInput.trim() && !rejectedEditRef.current) forgetRejectedDraft();
+    if (!nextInput.trim()) {
+      for (const waiting of preparingInputs.current) waiting.uploadRefused = false;
+      if (!rejectedEditRef.current) forgetRejectedDraft();
+    }
     setInput(nextInput);
   }
 
@@ -1809,8 +1812,9 @@ export default function Home() {
       // restored with Undo while the paste is still being prepared.
       const prefix = liveInputValue.startsWith(preparing.prefix) ? preparing.prefix : "";
       const remainingInput = remainingComposerText(liveInputValue, submittedInputValue, prefix);
-      const refusedFile = preparing.uploadRefused && failedStorageLimit(filesRef.current.map(({ id }) => uploads.get(id)));
-      if (remainingInput.trim() && (prefix || refusedFile)) guestLimitHitRef.current = true;
+      // The user can remove a failed file while keeping the question, or
+      // erase the question while leaving the file. Only the text is backed up.
+      if (remainingInput.trim() && (prefix || preparing.uploadRefused)) guestLimitHitRef.current = true;
       else if (!rejectedEditRef.current) forgetRejectedDraft();
       // 送った本文が入力欄に残っているときだけ外す。別の下書きに書き換わっていたら触らない
       // （値を入れ直すとカーソルや変換中の文字が崩れ、復元ガードが同じ文字の入力を消してしまう）。
@@ -1953,7 +1957,7 @@ export default function Home() {
       const restored = typedMeanwhile.trim() ? [rejectedBody.trimEnd(), typedMeanwhile].join("\n\n") : rejectedBody;
       for (const waiting of preparingInputs.current) {
         const previous = typedMeanwhile.startsWith(waiting.prefix) ? waiting.prefix : "";
-        waiting.prefix = typedMeanwhile.trim() ? rejectedBody.trimEnd() + "\n\n" + previous : restored + "\n\n";
+        waiting.prefix = typedMeanwhile.trim() ? rejectedBody.trimEnd() + "\n\n" + previous : restored;
       }
       // 待つ間に別の画面へ移っていたら、入力欄の代わりに預けておく。
       if (!composerMountedRef.current) keepRejectedDraft("chat", rejectedText);
@@ -2307,7 +2311,8 @@ export default function Home() {
     onStorageLimit: (error) => {
       if (error.tier !== "pro") {
         guestLimitHitRef.current = true;
-        for (const waiting of preparingInputs.current) waiting.uploadRefused = true;
+        const hasQuestion = Boolean((inputRef.current?.value ?? composerText.get()).trim());
+        for (const waiting of preparingInputs.current) waiting.uploadRefused = hasQuestion;
       }
       showLimitPrompt({ storage: error });
     },

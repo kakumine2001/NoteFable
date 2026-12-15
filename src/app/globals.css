@@ -2912,7 +2912,7 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
 
 /* Keep the RTL layout and list markers, but let each paragraph resolve its
    own punctuation. Math and inline code remain isolated below. */
-[dir="rtl"] .markdown-body :is(p, li, h1, h2, h3, h4, h5, h6, th, td),
+[dir="rtl"] [data-answer-markdown] :is(p, li, h1, h2, h3, h4, h5, h6, th, td),
 [dir="rtl"] .notion-user-block .whitespace-pre-wrap,
 [dir="rtl"] .chat-quote-text {
   unicode-bidi: plaintext;

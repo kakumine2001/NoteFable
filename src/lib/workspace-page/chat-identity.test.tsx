@@ -371,7 +371,7 @@ it("still sends the first guest turn once the initial identity request completes
   expect(posts[0].body.get("message")).toBe("guest");
 });
 
-it.each(["keep", "erase", "undo"])("does not consume an earlier conversation's late refusal during a second send (%s)", async (action) => {
+it.each(["keep", "erase", "undo", "empty before refusal"])("does not consume an earlier conversation's late refusal during a second send (%s)", async (action) => {
   url.searchParams.set("chat", "B");
   await mount();
   await submit("Still need help");
@@ -384,23 +384,25 @@ it.each(["keep", "erase", "undo"])("does not consume an earlier conversation's l
       clipboardData: { items: [], files: [file] },
     }));
   });
-  await submit("Second question");
+  const submitted = action === "empty before refusal" ? "Still need" : "Second question";
+  await submit(submitted);
   expect(posts).toHaveLength(1);
+  if (action === "empty before refusal") await typeDraft("");
   await act(async () => posts[0].resolve(quota()));
   expect(input().value).toContain("Still need help");
   const restored = input().value;
-  if (action !== "keep") await typeDraft("Second question");
+  if (action === "erase" || action === "undo") await typeDraft(submitted);
   if (action === "undo") await typeDraft(restored);
   const removed = action === "erase";
   await act(async () => bytes.resolve(new ArrayBuffer(6)));
   expect(posts).toHaveLength(2);
-  expect(posts[1].body.get("message")).toBe("Second question");
+  expect(posts[1].body.get("message")).toBe(submitted);
   window.dispatchEvent(new window.Event("pagehide"));
   expect(input().value).toBe(removed ? "" : "Still need help");
   expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBe(removed ? null : "Still need help");
 });
 
-it.each([false, true])("keeps only a remaining question after a new attachment is refused during a previous paste (removed %s)", async (removed) => {
+it.each(["keep", "remove both", "remove file", "clear text"])("keeps only a remaining question after a new attachment is refused during a previous paste (%s)", async (action) => {
   await mount();
   const bytes = Promise.withResolvers<ArrayBuffer>();
   const file = new File(["sample"], "source.txt", { type: "text/plain" });
@@ -409,7 +411,7 @@ it.each([false, true])("keeps only a remaining question after a new attachment i
     input().dispatchEvent(Object.assign(new window.Event("paste", { bubbles: true }), { clipboardData: { items: [], files: [file] } }));
   });
   await submit("Earlier question");
-  if (!removed) await typeDraft("New question");
+  if (action !== "remove both") await typeDraft("New question");
   upload.mockRejectedValueOnce(new StorageLimitError("No space", "member", 100, 100));
   const replacement = new File(["new"], "new.txt", { type: "text/plain" });
   await act(async () => {
@@ -418,13 +420,18 @@ it.each([false, true])("keeps only a remaining question after a new attachment i
     }));
   });
   expect(upload).toHaveBeenCalledTimes(1);
-  if (removed) await act(async () => query(".remove-file").click());
+  if (action.startsWith("remove")) await act(async () => query(".remove-file").click());
+  if (action === "clear text") {
+    await typeDraft("");
+    await typeDraft("Private text");
+  }
   await act(async () => bytes.resolve(new ArrayBuffer(6)));
   expect(posts[0].body.get("message")).toBe("Earlier question");
-  expect(input().value).toBe(removed ? "" : "New question");
-  if (removed) await typeDraft("Private text");
+  const keep = action === "keep" || action === "remove file";
+  expect(input().value).toBe(keep ? "New question" : action === "clear text" ? "Private text" : "");
+  if (action === "remove both") await typeDraft("Private text");
   window.dispatchEvent(new window.Event("pagehide"));
-  expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBe(removed ? null : "New question");
+  expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBe(keep ? "New question" : null);
 });
 
 it("does not persist private replacement text typed while a refused question is resending", async () => {
