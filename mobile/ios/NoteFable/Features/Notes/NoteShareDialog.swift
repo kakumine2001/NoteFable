@@ -47,7 +47,7 @@ struct NoteShareDialog: View {
                         let title = displayPageTitle(inherited.title)
                         Text(s.excludeFromParent ? L("share_excluded_parent", title) : L("share_via_parent", title))
                             .font(.nf(13, weight: 500))
-                            .foregroundStyle(isUntitledPageTitle(inherited.title) ? Sm.muted : Sm.text)
+                            .foregroundStyle(Sm.text)
                         if let inheritedUrl = s.inheritedUrl, !inheritedUrl.isEmpty {
                             urlRow(url: inheritedUrl, key: "inherited")
                         }

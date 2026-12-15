@@ -173,7 +173,7 @@ fun NoteShareDialog(
                                     if (s.excludeFromParent) R.string.share_excluded_parent else R.string.share_via_parent,
                                     title,
                                 ),
-                                color = pageTitleColor(inherited.title),
+                                color = Sm.Text,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                             )

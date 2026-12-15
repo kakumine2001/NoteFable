@@ -3,7 +3,7 @@
 import { ImageIcon, Smile, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type Ref } from "react";
 import { EmojiPopover, Popover, randomOf, usePickerBackToClose } from "@/components/emoji-picker";
-import { UNTITLED_PAGE_TITLE, untitledPageLabelKey } from "@/lib/page-title";
+import { UNTITLED_PAGE_TITLE, isUntitledPageTitle, untitledPageLabelKey } from "@/lib/page-title";
 import { MAX_COVER_BYTES, NOTE_COVERS, coverImageUrl, isPresetCover, type NoteCover } from "@/lib/note-document";
 import type { NoteContent } from "@/types/notes";
 import { useT } from "@/components/i18n-provider";
@@ -104,6 +104,7 @@ export function NotePageHeader({ content, editable, titleRef, onPatch, onTitleKe
         <textarea ref={titleRef} rows={1} className="notes-title" aria-label={t("Note title")} maxLength={200} placeholder={t(untitledPageLabelKey("note"))}
           value={content.title === UNTITLED_PAGE_TITLE ? "" : content.title} disabled={!editable}
           onChange={(event) => update({ title: event.target.value.replace(/\r?\n/g, " ") })}
+          onBlur={() => { if (content.title !== UNTITLED_PAGE_TITLE && isUntitledPageTitle(content.title)) update({ title: UNTITLED_PAGE_TITLE }); }}
           onKeyDown={onTitleKeyDown} />
       </div>
     </div>

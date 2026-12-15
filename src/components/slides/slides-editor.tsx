@@ -11,7 +11,7 @@ import type { CanvasEditorProps } from "@/components/canvas-editors";
 import { FloatingEmojiPopover, floatingPositionFor, usePickerBackToClose, type FloatingPosition } from "@/components/emoji-picker";
 import { GuestLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
 import { useT } from "@/components/i18n-provider";
-import { UNTITLED_PAGE_TITLE, untitledPageLabelKey } from "@/lib/page-title";
+import { UNTITLED_PAGE_TITLE, isUntitledPageTitle, untitledPageLabelKey } from "@/lib/page-title";
 import { chunkLoadErrorMessage, isChunkLoadFailedMessage, reloadPage } from "@/lib/chunk-load-error";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
@@ -110,7 +110,7 @@ function applyWhiteboardRefreshToDeck(
       return {
         ...element,
         src: frame.src,
-        frameName: (frame.frameName || element.frameName || fallbackTitle).slice(0, 200),
+        frameName: (expectedFrameId ? (frame.frameName || element.frameName || fallbackTitle) : (frame.frameName || fallbackTitle)).slice(0, 200),
         sourceVersion: frame.sourceVersion,
       };
     }));
@@ -1164,7 +1164,8 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
       <NoteIcon icon={icon} fallback={<PageKindIcon kind="slides" size={16} />} />
     </button>
     <input className="slides-title" value={title === UNTITLED_PAGE_TITLE ? "" : title} placeholder={t(untitledPageLabelKey("slides"))} disabled={!editable} maxLength={200} aria-label={t("Title")}
-      onChange={(event) => onTitleChange(event.target.value || UNTITLED_PAGE_TITLE)} />
+      onChange={(event) => onTitleChange(event.target.value || UNTITLED_PAGE_TITLE)}
+      onBlur={() => { if (title !== UNTITLED_PAGE_TITLE && isUntitledPageTitle(title)) onTitleChange(UNTITLED_PAGE_TITLE); }} />
     {iconPicker && <FloatingEmojiPopover position={iconPicker} trigger={iconTriggerRef} current={icon} allowUpload onChange={(next) => { onIconChange?.(next); setIconPicker(null); }} onClose={() => setIconPicker(null)} />}
   </div>;
   const viewGroup = <div className="slides-toolbar-group" role="group" aria-label={t("View")}>
