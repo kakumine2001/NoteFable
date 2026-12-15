@@ -659,14 +659,33 @@ describe("proposals for other page kinds (fake slides adapter)", () => {
     expect(await proposalImage("u1", view.id, 0, "before")).toBeNull();
   });
 
-  it("removes the stored thumbnails when the proposal cannot be saved", async () => {
+  it("recovers the stored card and thumbnail when the acknowledgement is lost after insertion", async () => {
+    files.stored.length = 0;
+    files.discarded.length = 0;
+    const push = db.proposals.push.bind(db.proposals);
+    const insert = vi.spyOn(db.proposals, "push").mockImplementationOnce(row => {
+      push(row);
+      throw new Error("Lost acknowledgement");
+    });
+    try {
+      const view = await saveProposal("u1", "s1", slidesEdit());
+      expect(db.proposals).toHaveLength(1);
+      expect(view).toMatchObject({ id: db.proposals[0].id, status: "pending", kind: "proposal" });
+      expect(await proposalImage("u1", view.id, 0, "after")).toMatchObject({ path: files.stored[0].path });
+      expect(files.discarded).toEqual([]);
+    } finally {
+      insert.mockRestore();
+    }
+  });
+
+  it("removes the stored thumbnails when the database rejects the insert", async () => {
     seedDeck();
     files.stored.length = 0;
     files.discarded.length = 0;
     const create = db.proposals.push;
-    db.proposals.push = () => { throw new Error("db down"); };
+    db.proposals.push = () => { throw Object.assign(new Error("Missing session"), { code: "P2003" }); };
     try {
-      await expect(saveProposal("u1", "s1", slidesEdit())).rejects.toThrow("db down");
+      await expect(saveProposal("u1", "s1", slidesEdit())).rejects.toThrow("Missing session");
     } finally {
       db.proposals.push = create;
     }

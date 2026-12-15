@@ -20,7 +20,7 @@ import { AdapterError, createPageImageBudget, MAX_READ_CHARS, MAX_READ_IDS, pars
 import { FINISH_DRAFT_TOOL, isDraftId, withDraftOption, type DraftSubmission, type PageDrafts } from "./drafts";
 import { verifyDraft } from "./verify";
 import { safeSlice, safeStart } from "@/lib/page-ai/clip";
-import { applyProposal, proposalView, saveProposal, type ProposalView } from "@/lib/page-ai/proposals";
+import { applyProposal, proposalView, saveProposal, type ProposalView, type ProposalWrite, type SaveInput } from "@/lib/page-ai/proposals";
 import { delimitFileContent, delimitPageContent } from "@/lib/page-ai/delimit";
 import { logPageAiEvent, opIndexOf, stackFrames } from "@/lib/page-ai/observability";
 import { adapterFor, allAdapters } from "@/lib/page-ai/registry";
@@ -520,22 +520,24 @@ async function listPages(userId: string, value: unknown): Promise<ToolRun> {
   };
 }
 
-// 提案を保存し、apply（自動適用の対象・確認なしに作るアダプター）ならすぐ適用する。保存できなかったら、提案のために写したファイルを消す。
+// 提案を保存し、apply（自動適用の対象・確認なしに作るアダプター）ならすぐ適用する。未保存が確実なときだけ写したファイルを消す。
 // 回答がもう待っていなければ（ctx.signal）、保存せずに写したファイルを消して null を返す。保存のあいだに待つのをやめられたら、
 // 自動適用もしない（回答に付かない提案のために、元に戻すカードのないままページを変えない）。
 async function saveAndMaybeApply(
-  ctx: ToolContext, save: () => Promise<ProposalView>, copiedFiles: string[] | undefined, apply: boolean, skipped?: string,
+  ctx: ToolContext, input: SaveInput, apply: boolean, skipped?: string,
   submission?: DraftSubmission,
 ) {
+  const { copiedFiles } = input.draft;
   if (ctx.signal?.aborted || submission?.isClosed()) {
     if (!submission && copiedFiles?.length) await discardStoredFiles(copiedFiles);
     return null;
   }
+  const write: ProposalWrite = submission?.write ?? {};
   let view: ProposalView;
   try {
-    view = await save();
+    view = await saveProposal(ctx.userId, ctx.sessionId, input, write);
   } catch (error) {
-    if (!submission && copiedFiles?.length) await discardStoredFiles(copiedFiles);
+    if (!submission && !write.attempt && copiedFiles?.length) await discardStoredFiles(copiedFiles);
     throw error;
   }
   submission?.saved();
@@ -656,7 +658,7 @@ async function publishEdit(ctx: ToolContext, page: AdapterPage, draft: EditDraft
     ? (!own ? "Auto-apply only changes the page the user has open, so this edit to another page waits for the user to apply it."
       : page.locked ? "The page is locked, so the edit was not applied automatically and waits for the user to apply it." : undefined)
     : undefined;
-  const outcome = await saveAndMaybeApply(ctx, () => saveProposal(ctx.userId, ctx.sessionId, { kind: "EDIT", pageKind: page.kind, page, draft }), draft.copiedFiles, own && !page.locked, skipped, submission);
+  const outcome = await saveAndMaybeApply(ctx, { kind: "EDIT", pageKind: page.kind, page, draft }, own && !page.locked, skipped, submission);
   if (!outcome) return answerStopped();
   return {
     content: withResultDetails(proposalResult("edit", outcome), draft.summary, outcome, page.id),
@@ -718,9 +720,9 @@ async function publishCreate(adapter: PageAdapter, draft: CreateDraft, ctx: Tool
     ? "Auto-apply only creates pages at the Workspace root or inside the page the user has open (or its project), so this new page waits for the user to apply it."
     : undefined;
   const apply = direct || Boolean(ctx.autoApply && autoAllowed);
-  const outcome = await saveAndMaybeApply(ctx, () => saveProposal(ctx.userId, ctx.sessionId, {
+  const outcome = await saveAndMaybeApply(ctx, {
     kind: "CREATE", pageKind: adapter.kind, draft, parentTitle: parent?.title, projectId: project?.id, projectName: project?.name,
-  }), draft.copiedFiles, apply, skipped, submission);
+  }, apply, skipped, submission);
   if (!outcome) return answerStopped();
   return {
     content: withResultDetails(proposalResult("create", outcome), draft.summary, outcome, outcome.view.appliedPageId),

@@ -600,13 +600,37 @@ describe("page tools", () => {
         return reason === "missing" ? null : project;
       });
       if (reason === "panel error") mocks.findFirst.mockRejectedValueOnce(new Error("offline"));
-      if (reason === "save error") mocks.createProposal.mockRejectedValueOnce(new Error("offline"));
+      if (reason === "save error") mocks.createProposal.mockRejectedValueOnce(Object.assign(new Error("offline"), { code: "P2034" }));
       const pending = runPageTool("propose_note_create", args, { ...ctx, signal: controller.signal, autoApply: reason === "panel error", panelPageId: "panel" });
       if (reason.endsWith("error")) await expect(pending).rejects.toThrow("offline");
       else if (reason === "abort") expect(await pending).toMatchObject({ isError: true, code: "stopped" });
       else expect(await pending).toMatchObject({ isError: true, label: "Note proposal rejected", content: expect.stringContaining(reason === "missing" ? "project was not found" : "parentId determines") });
       expect(mocks.discard).toHaveBeenCalledWith(copiedFiles);
       if (reason !== "save error") expect(mocks.createProposal).not.toHaveBeenCalled();
+    });
+
+    it.each(["committed", "missing", "unavailable"])("keeps copied files on a lost save acknowledgement (readback: %s)", async state => {
+      const copiedFiles = ["note-files/mine/copied.png"];
+      vi.spyOn(PAGE_ADAPTERS.note.create!, "propose").mockResolvedValueOnce({
+        title: "Plan", icon: null, content: "", proposed: { title: "Plan", blocks: [] }, copiedFiles,
+      });
+      const lost = new Error("Lost acknowledgement");
+      mocks.createProposal.mockImplementationOnce(async ({ data }) => {
+        if (state === "unavailable") mocks.findProposal.mockRejectedValueOnce(new Error("Read failed"));
+        else mocks.findProposal.mockResolvedValueOnce(state === "committed" ? { ...data, status: "PENDING", appliedPageId: null } : null);
+        throw lost;
+      });
+      const result = runPageTool("propose_note_create", args, ctx);
+      if (state === "committed") {
+        expect((await result).events).toMatchObject([{ id: mocks.createProposal.mock.calls[0][0].data.id, status: "pending" }]);
+      } else await expect(result).rejects.toBe(lost);
+      const { id } = mocks.createProposal.mock.calls[0][0].data;
+      expect(id).toEqual(expect.any(String));
+      expect(mocks.findProposal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        where: { id, userId: ctx.userId, sessionId: ctx.sessionId, kind: "CREATE", pageKind: "note" },
+      }));
+      expect(mocks.createProposal).toHaveBeenCalledTimes(1);
+      expect(mocks.discard).not.toHaveBeenCalled();
     });
 
     it("auto-applies only inside the live panel's project", async () => {
