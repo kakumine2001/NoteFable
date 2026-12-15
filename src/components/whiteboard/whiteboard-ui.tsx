@@ -224,9 +224,8 @@ function WhiteboardToolbar({ ui, drawMode, toolbar, onSelectTool, onToolButton, 
   const open = (kind: "shapes" | "image" | "more") => (event: React.MouseEvent<HTMLButtonElement>) =>
     setMenu({ anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, kind });
   // 幅に入り切らない道具は「その他」へ（toolbar-fit.ts）。「その他」のボタンはいつも見える。
-  const folded = new Set(toolbar.folded);
   // 「その他」の中の道具：投げ縄（いつも）と、入り切らなかった道具（図形は 3 種、画像はアップロード）。
-  const moreTools: WhiteboardTool[] = ["lasso", ...toolbar.folded.flatMap((id): WhiteboardTool[] => id === "shapes" ? SHAPES : id === "equation" ? [] : [id])];
+  const moreTools: WhiteboardTool[] = ["lasso", ...toolbar.folded.flatMap((id): WhiteboardTool[] => id === "shapes" ? SHAPES : [id])];
   // 選んでいる道具が「その他」の中にあるときは「その他」のボタンを選択中の見た目にする。
   const moreActive = active !== null && moreTools.includes(active);
   const item = (id: ToolbarItemId) => {
@@ -239,9 +238,6 @@ function WhiteboardToolbar({ ui, drawMode, toolbar, onSelectTool, onToolButton, 
       aria-haspopup="menu" aria-expanded={menu?.kind === "image"} aria-label={t("Image")} title={`${t("Image")} — 9`} data-tool="image"
       onClick={open("image")}>
       {TOOL_ICONS.image}<span className="whiteboard-caret" aria-hidden="true" />
-    </button>;
-    if (id === "equation") return <button key={id} type="button" className="whiteboard-tool" aria-label={t("Equation")} title={t("Equation")} data-tool="formula" onClick={onInsertFormula}>
-      <Sigma size={18} />
     </button>;
     return <ToolButton key={id} tool={id} active={active === id} onSelect={onToolButton} />;
   };
@@ -267,9 +263,9 @@ function WhiteboardToolbar({ ui, drawMode, toolbar, onSelectTool, onToolButton, 
           {TOOL_ICONS[tool]}<span className="flex-1">{t(TOOL_LABELS[tool])}</span>{TOOL_KEYS[tool] && <kbd className="whiteboard-kbd">{TOOL_KEYS[tool]}</kbd>}
         </button>)}
         <hr className="chat-menu-divider" />
-        {/* ツールバーに出ている画像（アップロード・生成）・数式のボタンと同じ操作は、ここに重ねて出さない。 */}
-        {folded.has("image") && <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { close(); onGenerateImage(); }}><ImagePlus size={18} aria-hidden="true" /><span className="flex-1">{t("Generate an image")}</span></button>}
-        {folded.has("equation") && <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { close(); onInsertFormula(); }}><Sigma size={18} aria-hidden="true" /><span className="flex-1">{t("Equation")}</span></button>}
+        {/* ツールバーに出ている画像（アップロード・生成）のボタンと同じ操作は、ここに重ねて出さない。 */}
+        {toolbar.folded.includes("image") && <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { close(); onGenerateImage(); }}><ImagePlus size={18} aria-hidden="true" /><span className="flex-1">{t("Generate an image")}</span></button>}
+        <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { close(); onInsertFormula(); }}><Sigma size={18} aria-hidden="true" /><span className="flex-1">{t("Equation")}</span></button>
         <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { close(); onInsertPageCard(); }}><PageKindIcon kind="note" size={18} /><span className="flex-1">{t("Link to a page")}</span></button>
         {ui.selectedCount > 0 && <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { close(); onLink(); }}><Link2 size={18} /><span className="flex-1">{t("Add link")}</span></button>}
         <hr className="chat-menu-divider" />
