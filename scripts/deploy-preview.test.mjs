@@ -55,7 +55,7 @@ function setupCli({
     status: "INITIALIZING",
     url: "notefable-new-kaku10.vercel.app",
     gitSource: { type: "github", repoId: REPO, ref: BRANCH, sha: SHA },
-    meta: { branchAlias: "notefable-git-feat-ui-polish-kaku10.vercel.app" },
+    meta: { branchAlias: "notefable-git-feat-ui-polish-kaku10.vercel.app", githubPrId: "453" },
   },
 } = {}) {
   const posts = [];
@@ -151,6 +151,39 @@ describe("deployPreview", () => {
     expect(forced.posts[0].args).toContain("/v13/deployments?forceNew=1");
   });
 
+  it("uses cancellation timestamp (ready) and branch-level pending cancel guard", () => {
+    const slowCancel = makePreview({
+      id: "dpl_slow_cancel",
+      readyState: "CANCELED",
+      createdAt: NOW - 5 * 60_000,
+      ready: NOW - 30_000,
+    });
+    const { posts: p1 } = setupCli({ previews: [slowCancel] });
+    expect(() => deployPreview({ now: () => NOW, log: vi.fn() })).toThrow("canceled less than 2 minutes ago");
+    expect(p1).toHaveLength(0);
+
+    const earlierCommitCancel = makePreview({
+      id: "dpl_prev_sha_cancel",
+      readyState: "CANCELED",
+      createdAt: NOW - 40_000,
+      ready: NOW - 20_000,
+      gitSource: { type: "github", repoId: REPO, ref: BRANCH, sha: "b".repeat(40) },
+    });
+    const { posts: p2 } = setupCli({ previews: [earlierCommitCancel] });
+    expect(() => deployPreview({ now: () => NOW, log: vi.fn() })).toThrow("canceled less than 2 minutes ago");
+    expect(p2).toHaveLength(0);
+
+    const replacement = makePreview({
+      id: "dpl_prev_sha_ready",
+      readyState: "READY",
+      createdAt: NOW - 15_000,
+      gitSource: { type: "github", repoId: REPO, ref: BRANCH, sha: "b".repeat(40) },
+    });
+    const { posts: p3 } = setupCli({ previews: [earlierCommitCancel, replacement] });
+    expect(deployPreview({ now: () => NOW, log: vi.fn() }).action).toBe("created");
+    expect(p3).toHaveLength(1);
+  });
+
   it("allows deploying when the previous Preview errored or was canceled more than 2 minutes ago", () => {
     const oldCancel = makePreview({ readyState: "CANCELED", createdAt: NOW - 5 * 60_000 });
     const errored = makePreview({ id: "dpl_err", readyState: "ERROR", createdAt: NOW - 5_000 });
@@ -186,19 +219,69 @@ describe("deployPreview", () => {
     expect(posts).toHaveLength(0);
   });
 
-  it("rejects unexpected production response and strips raw CLI diagnostics", () => {
+  it("revalidates PR head right before POST and rejects stale SHA", () => {
+    let ghCalls = 0;
+    const posts = [];
+    execFileSync.mockImplementation((command, args, options) => {
+      if (command === "git") {
+        const key = args.join(" ");
+        if (key === "remote get-url origin") return ORIGIN;
+        if (key === "status --porcelain") return "";
+        if (key === "symbolic-ref --quiet --short HEAD") return BRANCH;
+        if (key === "rev-parse HEAD") return SHA;
+      }
+      const flatArgs = command === "cmd.exe" ? args[3].split('"').map(s => s.trim()).filter(Boolean) : [command, ...args];
+      if (flatArgs[0] === "gh") {
+        ghCalls += 1;
+        const sha = ghCalls === 1 ? SHA : "d".repeat(40);
+        return JSON.stringify([[makePr({ head: { repo: { id: REPO }, ref: BRANCH, sha } })]]);
+      }
+      if (flatArgs[0] === "vercel") {
+        if (flatArgs.includes("POST")) {
+          posts.push(options.input);
+          return JSON.stringify({});
+        }
+        return JSON.stringify({ deployments: [], pagination: { next: null } });
+      }
+      throw new Error(`unexpected: ${command}`);
+    });
+    expect(() => deployPreview({ now: () => NOW, log: vi.fn() })).toThrow("does not match open PR #453");
+    expect(posts).toHaveLength(0);
+  });
+
+  it("rejects unexpected production, repo, custom env, PR mismatch, terminal state, and strips diagnostics", () => {
     setupCli({
-      postResponse: { id: "dpl_bad", projectId: PROJECT, target: "production", gitSource: { type: "github", repoId: REPO, ref: BRANCH, sha: SHA } },
+      postResponse: { id: "dpl_badprod", projectId: PROJECT, target: "production", gitSource: { type: "github", repoId: REPO, ref: BRANCH, sha: SHA } },
     });
     expect(() => deployPreview({ now: () => NOW, log: vi.fn() })).toThrow("Unexpected Vercel Preview response");
 
     setupCli({
-      postResponse: { id: "dpl_bad_repo", projectId: PROJECT, target: null, gitSource: { type: "github", repoId: 999, ref: BRANCH, sha: SHA } },
+      postResponse: { id: "dpl_badrepo", projectId: PROJECT, target: null, gitSource: { type: "github", repoId: 999, ref: BRANCH, sha: SHA } },
     });
     expect(() => deployPreview({ now: () => NOW, log: vi.fn() })).toThrow("Unexpected Vercel Preview response");
+
+    setupCli({
+      postResponse: { id: "dpl_badenv", projectId: PROJECT, target: null, customEnvironmentId: "env_1", gitSource: { type: "github", repoId: REPO, ref: BRANCH, sha: SHA } },
+    });
+    expect(() => deployPreview({ now: () => NOW, log: vi.fn() })).toThrow("Unexpected Vercel Preview response");
+
+    setupCli({
+      postResponse: { id: "dpl_badpr", projectId: PROJECT, target: null, gitSource: { type: "github", repoId: REPO, ref: BRANCH, sha: SHA }, meta: { githubPrId: "999" } },
+    });
+    expect(() => deployPreview({ now: () => NOW, log: vi.fn() })).toThrow("Unexpected Vercel Preview response");
+
+    setupCli({
+      postResponse: { id: "dpl_blocked", projectId: PROJECT, target: null, status: "BLOCKED", gitSource: { type: "github", repoId: REPO, ref: BRANCH, sha: SHA }, meta: { githubPrId: "453" } },
+    });
+    expect(() => deployPreview({ now: () => NOW, log: vi.fn() })).toThrow("returned terminal state BLOCKED");
 
     setupCli({ postResponse: new Error("secret bearer token") });
     expect(() => deployPreview({ now: () => NOW, log: vi.fn() })).toThrow(/^vercel request failed; check CLI installation, login and access$/);
+
+    execFileSync.mockImplementationOnce(() => {
+      throw new Error("fatal: bad config line 1 https://user:secret@github.com");
+    });
+    expect(() => deployPreview({ now: () => NOW, log: vi.fn() })).toThrow(/^git remote failed; check repository state and git configuration\.$/);
   });
 
   it("uses cmd.exe wrapper with piped stdin on Windows", () => {

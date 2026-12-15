@@ -19,7 +19,32 @@ const PROJECT_NAME = "notefable";
 const SCOPE = "kaku10";
 
 function git(args) {
-  return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  try {
+    return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  } catch {
+    throw new Error(`git ${args[0]} failed; check repository state and git configuration.`);
+  }
+}
+
+function findMatchingPr(branch, sha) {
+  const matchingPrs = openPulls().filter(
+    p => p.head?.ref === branch && (p.head.repo?.id === repo || p.head.repo?.id === String(repo)),
+  );
+  if (!matchingPrs.length) {
+    throw new Error(`No open PR found in kakumine2001/NoteFable for branch "${branch}". Push the branch and open a PR first.`);
+  }
+  const exactPrs = matchingPrs.filter(p => p.head.sha === sha);
+  if (!exactPrs.length) {
+    const remoteSha = matchingPrs[0].head.sha.slice(0, 8);
+    throw new Error(
+      `Local HEAD (${sha.slice(0, 8)}) does not match open PR #${matchingPrs[0].number} head (${remoteSha}). Push your commits before deploying a Preview.`,
+    );
+  }
+  if (exactPrs.length > 1) {
+    const numbers = exactPrs.map(p => `#${p.number}`).join(", ");
+    throw new Error(`Multiple open PRs (${numbers}) match branch "${branch}" at ${sha.slice(0, 8)}.`);
+  }
+  return exactPrs[0];
 }
 
 export function parseArgs(argv) {
@@ -34,12 +59,19 @@ export function parseArgs(argv) {
   return { dryRun, force };
 }
 
-function sameCommitPreview(d, branch, sha) {
+function sameBranchPreview(d, branch) {
   const src = d.gitSource;
   return d.projectId === project && d.ownerId === team && d.target === null &&
     !d.customEnvironmentId && !d.customEnvironment &&
     src?.type === "github" && (src.repoId === repo || src.repoId === String(repo)) &&
-    src.ref === branch && src.sha === sha;
+    src.ref === branch;
+}
+
+function cancelTimestamp(d) {
+  for (const ts of [d.canceledAt, d.ready, d.createdAt]) {
+    if (Number.isSafeInteger(ts)) return ts;
+  }
+  return null;
 }
 
 function deploymentId(d) {
@@ -80,31 +112,15 @@ export function deployPreview({ dryRun = false, force = false, now = () => Date.
     throw new Error("Refusing to deploy Preview: could not resolve a 40-character HEAD commit SHA.");
   }
 
-  const matchingPrs = openPulls().filter(
-    p => p.head?.ref === branch && (p.head.repo?.id === repo || p.head.repo?.id === String(repo)),
-  );
-  if (!matchingPrs.length) {
-    throw new Error(`No open PR found in kakumine2001/NoteFable for branch "${branch}". Push the branch and open a PR first.`);
-  }
-  const exactPrs = matchingPrs.filter(p => p.head.sha === sha);
-  if (!exactPrs.length) {
-    const remoteSha = matchingPrs[0].head.sha.slice(0, 8);
-    throw new Error(
-      `Local HEAD (${sha.slice(0, 8)}) does not match open PR #${matchingPrs[0].number} head (${remoteSha}). Push your commits before deploying a Preview.`,
-    );
-  }
-  if (exactPrs.length > 1) {
-    const numbers = exactPrs.map(p => `#${p.number}`).join(", ");
-    throw new Error(`Multiple open PRs (${numbers}) match branch "${branch}" at ${sha.slice(0, 8)}.`);
-  }
-  const pr = exactPrs[0];
+  const pr = findMatchingPr(branch, sha);
 
-  const existing = listPreviews()
-    .filter(d => sameCommitPreview(d, branch, sha))
+  const branchPreviews = listPreviews()
+    .filter(d => sameBranchPreview(d, branch))
     .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+  const sameCommit = branchPreviews.filter(d => d.gitSource?.sha === sha);
 
   if (!force) {
-    const active = existing.find(d => ACTIVE_STATES.has(deploymentState(d)));
+    const active = sameCommit.find(d => ACTIVE_STATES.has(deploymentState(d)));
     if (active) {
       const id = deploymentId(active);
       const state = deploymentState(active);
@@ -115,9 +131,15 @@ export function deployPreview({ dryRun = false, force = false, now = () => Date.
       return { action: "reused", id, state, url, branchUrl, prNumber: pr.number };
     }
 
-    const recentCancel = existing.find(
-      d => deploymentState(d) === "CANCELED" && Number.isSafeInteger(d.createdAt) && now() - d.createdAt < RECENT_CANCEL_MS,
-    );
+    const recentCancel = branchPreviews.find(d => {
+      if (deploymentState(d) !== "CANCELED") return false;
+      const canceledAt = cancelTimestamp(d);
+      if (canceledAt === null || now() - canceledAt >= RECENT_CANCEL_MS) return false;
+      const hasReplacement = branchPreviews.some(
+        other => other !== d && ACTIVE_STATES.has(deploymentState(other)) && (other.createdAt ?? 0) >= (d.createdAt ?? 0),
+      );
+      return !hasReplacement;
+    });
     if (recentCancel) {
       const id = deploymentId(recentCancel);
       const message = `Preview ${id} for PR #${pr.number} was canceled less than 2 minutes ago (Neon may still be creating the isolated branch database and redeploying). Wait a moment and rerun, or pass --force.`;
@@ -145,6 +167,12 @@ export function deployPreview({ dryRun = false, force = false, now = () => Date.
     return { action: "dry-run", endpoint, body, prNumber: pr.number };
   }
 
+  // Revalidate open PR head right before POST in case the branch was updated while paginating previews.
+  const latestPr = findMatchingPr(branch, sha);
+  if (latestPr.number !== pr.number) {
+    throw new Error(`Open PR for branch "${branch}" changed from #${pr.number} to #${latestPr.number}; rerun to deploy.`);
+  }
+
   const created = request(
     "vercel",
     ["api", endpoint, "--scope", SCOPE, "-X", "POST", "--input", "-"],
@@ -152,13 +180,18 @@ export function deployPreview({ dryRun = false, force = false, now = () => Date.
   );
   const id = deploymentId(created);
   if (!/^dpl_[a-zA-Z0-9]+$/.test(id) || created.projectId !== project || created.target !== null ||
+      created.customEnvironmentId || created.customEnvironment ||
       created.gitSource?.type !== "github" ||
       (created.gitSource.repoId !== repo && created.gitSource.repoId !== String(repo)) ||
-      created.gitSource.ref !== branch || created.gitSource.sha !== sha) {
+      created.gitSource.ref !== branch || created.gitSource.sha !== sha ||
+      (created.meta?.githubPrId !== undefined && String(created.meta.githubPrId) !== String(pr.number))) {
     throw new Error("Unexpected Vercel Preview response; verify deployment target and state in Vercel.");
   }
 
   const state = deploymentState(created);
+  if (state === "ERROR" || state === "BLOCKED") {
+    throw new Error(`Vercel Preview ${id} returned terminal state ${state}; inspect deployment in Vercel.`);
+  }
   const url = formatUrl(created.url);
   const branchUrl = formatUrl(created.meta?.branchAlias);
   log(`Created Preview ${id} (${state}) for PR #${pr.number} (${branch} @ ${sha.slice(0, 8)})`);
