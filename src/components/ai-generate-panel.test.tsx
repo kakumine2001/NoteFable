@@ -140,6 +140,47 @@ async function rejectEmbeddedDraft() {
 }
 
 describe("AiGenerateHost & ai-generate-jobs", () => {
+  it("recovers an interrupted native opening once without generating or overriding a later edit", async () => {
+    bridge.canShowAiGenerate = true;
+    const openId = "opening-1";
+    const fallback = { kind: "slides" as const, prompt: "Prepared on the phone" };
+    const held = Promise.withResolvers<Response>();
+    fetchMock.mockReturnValueOnce(held.promise);
+    openAiGenerate({ openId, ...fallback, autoStart: true });
+    expect(bridge.posted).toEqual([]);
+    expect(storage.size).toBe(0);
+    resetAiGenerate();
+    await openWithScope({ openId, fallback });
+    expect(getAiGenerate()).toMatchObject({ phase: "ready", draft: fallback, job: { state: "idle" } });
+    expect(bridge.posted).toEqual([{ type: "aiGenerateReady", openId }]);
+    expect(storage.size).toBe(1);
+    held.resolve(Response.json({ scope: "stale-owner" }));
+    await flushMicrotasks();
+    updateAiGenerateDraft(draft => ({ ...draft, kind: "whiteboard", prompt: "Newer edit" }));
+    resetAiGenerate();
+    await openWithScope({ openId, fallback });
+    expect(getAiGenerate()).toMatchObject({ draft: { kind: "whiteboard", prompt: "Newer edit" } });
+    expect(fetchMock.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
+  });
+
+  it("does not release the phone's fallback on a scope or disk failure", async () => {
+    bridge.canShowAiGenerate = true;
+    const openId = "opening-2";
+    fetchMock.mockResolvedValueOnce(Response.json({}, { status: 503 }));
+    openAiGenerate({ openId, kind: "note", prompt: "Important", autoStart: true });
+    await flushMicrotasks();
+    expect(bridge.posted).toEqual([]);
+    const save = vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new Error("full"); });
+    fetchMock.mockResolvedValueOnce(Response.json({ scope: "me" }));
+    retryAiGenerateLoad();
+    await flushMicrotasks();
+    expect(getAiGenerate()).toMatchObject({ draft: { kind: "note", prompt: "Important" }, job: { state: "idle" } });
+    expect(bridge.posted).toEqual([]);
+    save.mockRestore();
+    updateAiGenerateDraft(draft => ({ ...draft, prompt: "Written to disk" }));
+    expect(bridge.posted).toEqual([{ type: "aiGenerateReady", openId }]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
   it.each(["memory", "storage"])("requires confirmation before using an edited slides outline from %s", async (source) => {
     const entry = { kind: "slides", prompt: "Our planets", autoStart: true } as const;
     const outline = { title: "Planets", slides: [{ title: "Earth", points: ["Water"] }] };

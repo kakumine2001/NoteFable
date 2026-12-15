@@ -484,6 +484,8 @@ export function NoteEmbed() {
         parentId: command.parentId,
         prompt: command.prompt,
         autoStart: command.autoStart,
+        openId: command.openId,
+        fallback: command.fallback,
         model: modelRef.current,
       });
       return true;

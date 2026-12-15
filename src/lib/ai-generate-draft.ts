@@ -209,7 +209,8 @@ export function writeAiGenerateDraft(scope: string, placementKey: string, draft:
     const added = localStorage.getItem(key) === null;
     localStorage.setItem(key, JSON.stringify({ ...draft, updatedAt: Date.now() }));
     if (added) prune(scope);
-  } catch { /* Private mode or quota error: keep in-memory draft working. */ }
+    return true;
+  } catch { return false; } // Leave the in-memory draft and native fallback intact.
 }
 
 export function removeAiGenerateDraft(scope: string, placementKey: string) {

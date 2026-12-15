@@ -16,7 +16,8 @@ import {
 } from "@/lib/ai-generate-draft";
 import { UNSAVED_NOTE } from "@/lib/draw-diagram-jobs";
 import { msg } from "@/lib/i18n/translate";
-import { nativeCanShowAiGenerate, postToNative } from "@/lib/native-bridge";
+import { nativeCanShowAiGenerate, postToNative, type AiGenerateFallback } from "@/lib/native-bridge";
+import { safeSlice } from "@/lib/page-ai/clip";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import { savePendingDraft, takePendingDraft } from "@/lib/pending-draft";
 import {
@@ -68,6 +69,7 @@ type Session = {
   placement: AiGeneratePlacement;
   draft: AiGenerateDraft;
   job: AiGenerateJob;
+  awaitingOpenId?: string;
 };
 
 type ShownState = {
@@ -76,6 +78,8 @@ type ShownState = {
   initialKind: AiGenerateKind | null;
   initialPrompt: string | null;
   autoStart: boolean;
+  openId?: string;
+  fallback?: AiGenerateFallback;
   model: string;
   picker: boolean;
   failed: boolean;
@@ -141,7 +145,7 @@ function applyInitialToSession(session: Session, target: ShownState, preserveRec
     changed = true;
   }
   if (target.initialPrompt !== null) {
-    const trimmed = target.initialPrompt.slice(0, MAX_AI_PROMPT_CHARS);
+    const trimmed = safeSlice(target.initialPrompt, MAX_AI_PROMPT_CHARS);
     if (trimmed && trimmed !== session.draft.prompt) {
       session.draft = {
         ...session.draft,
@@ -158,7 +162,7 @@ function applyInitialToSession(session: Session, target: ShownState, preserveRec
 }
 
 function isRestoredEntry(draft: AiGenerateDraft, target: ShownState) {
-  const prompt = cleanPromptText(target.initialPrompt?.slice(0, MAX_AI_PROMPT_CHARS) ?? "");
+  const prompt = cleanPromptText(safeSlice(target.initialPrompt ?? "", MAX_AI_PROMPT_CHARS));
   if (!prompt) return target.autoStart;
   const kind = target.initialKind ?? draft.kind;
   const normalize = kind === "slides" && !draft.notes.length ? oneLine : cleanPromptText;
@@ -177,8 +181,15 @@ function isRestoredEntry(draft: AiGenerateDraft, target: ShownState) {
 
 function showSession(session: Session, target: ShownState, preserveRecoveredKind = false) {
   const restored = isRestoredEntry(session.draft, target);
+  session.awaitingOpenId = target.openId;
   if (!restored) applyInitialToSession(session, target, preserveRecoveredKind);
-  const opened = { ...target, initialKind: null, initialPrompt: null, autoStart: false };
+  // 'Open' confirms presentation only. Retire the phone's backup only once
+  // there is a durable draft, or a completed page that must not be replayed.
+  if (session.awaitingOpenId) {
+    if (session.job.state === "done") acknowledgeOpening(session);
+    else persist(target.key, session);
+  }
+  const opened = { ...target, initialKind: null, initialPrompt: null, fallback: undefined, autoStart: false };
   shown = opened;
   const { draft } = session;
   emit();
@@ -238,7 +249,10 @@ async function loadScope() {
     // 上限に達した後の編集をログイン用の古い控えで上書きしない。
     const recovered = limitDraft && (!saved || limitDraft.updatedAt > saved.updatedAt)
       ? limitDraft
-      : saved ?? newAiGenerateDraft(shown.initialKind ?? "note");
+      : saved ?? newAiGenerateDraft(shown.fallback?.kind ?? shown.initialKind ?? "note");
+    if (!saved && !limitDraft && shown.fallback?.prompt) {
+      recovered.prompt = safeSlice(shown.fallback.prompt, MAX_AI_PROMPT_CHARS);
+    }
     if (limitDraft && !saved) writeAiGenerateDraft(next, shown.key, limitDraft);
     const session: Session = { placement: shown.placement, draft: recovered, job: { state: "idle" } };
     sessions.set(shown.key, session);
@@ -261,6 +275,8 @@ export function openAiGenerate({
   parentId = null,
   prompt = null,
   autoStart = false,
+  openId,
+  fallback,
   model = "",
 }: {
   kind?: AiGenerateKind | null;
@@ -268,6 +284,8 @@ export function openAiGenerate({
   parentId?: string | null;
   prompt?: string | null;
   autoStart?: boolean;
+  openId?: string;
+  fallback?: AiGenerateFallback;
   model?: string;
 } = {}) {
   const placement: AiGeneratePlacement = { groupId: groupId ?? null, parentId: parentId ?? null };
@@ -276,9 +294,11 @@ export function openAiGenerate({
   const nextShown: ShownState = {
     key,
     placement,
-    initialKind: kind,
-    initialPrompt: prompt && prompt.trim() ? prompt : null,
-    autoStart: Boolean(autoStart),
+    initialKind: fallback ? null : kind,
+    initialPrompt: !fallback && prompt?.trim() ? prompt : null,
+    autoStart: !fallback && Boolean(autoStart),
+    openId,
+    fallback,
     model,
     picker: false,
     failed: false,
@@ -337,8 +357,13 @@ export function aiGenerateBack(): boolean {
   return closeAiGenerate();
 }
 
+function acknowledgeOpening(session: Session) {
+  const openId = session.awaitingOpenId;
+  if (openId && postToNative({ type: "aiGenerateReady", openId })) session.awaitingOpenId = undefined;
+}
+
 function persist(key: string, session: Session) {
-  if (scope) writeAiGenerateDraft(scope, key, session.draft);
+  if (scope && writeAiGenerateDraft(scope, key, session.draft)) acknowledgeOpening(session);
   // ログイン前に編集した本文や種類を、WebView 再作成用の控えにも反映する。
   if (limitBackup?.session === session) saveAiGenerateLimitDraft(session.draft, limitBackup.persistent);
 }
@@ -575,6 +600,7 @@ export async function submitAiGenerate({
     } else if (response.ok) {
       const page = result.page as NotePageSummary | undefined;
       if (typeof page?.id === "string") {
+        acknowledgeOpening(session);
         if (scope) removeAiGenerateDraft(scope, key);
         const doneKind: AiGenerateKind = stage === "note" ? "note" : stage === "whiteboard" ? "whiteboard" : "slides";
         if (stage === "slides-deck") {
