@@ -18,10 +18,43 @@ enum CharacterState: String, CaseIterable, Sendable {
     case idle
     case typing
     case thinking
+    case searching
+    case reading
     case responding
+    case drafting
     case completed
     case error
     case hidden
+
+    var active: Bool { self == .thinking || self == .searching || self == .reading || self == .responding || self == .drafting }
+    var hasProps: Bool { active || burstMs != nil }
+    var burstMs: Int? {
+        switch self {
+        case .completed: return CharacterOutcome.completed.durationMs
+        case .error: return CharacterOutcome.error.durationMs
+        default: return nil
+        }
+    }
+}
+
+enum CharacterActivityState: String, Sendable {
+    case searching, reading, drafting
+}
+
+func deriveRunningCharacterActivity(_ steps: [ActivityStep]) -> CharacterActivityState? {
+    for step in steps.reversed() {
+        switch step {
+        case .web(_, false, _): return .searching
+        case .tool(_, false, let name, _):
+            return name.hasPrefix("propose_") || name == "finish_page_draft" ? .drafting : .reading
+        default: continue
+        }
+    }
+    return nil
+}
+
+func characterDwellMs(from: CharacterState, to: CharacterState, elapsedMs: Int) -> Int {
+    from != to && from.active && to.active ? max(0, CharacterCatalog.dwellMs - elapsedMs) : 0
 }
 
 enum CharacterOutcome: String, Sendable {
@@ -29,7 +62,7 @@ enum CharacterOutcome: String, Sendable {
     case error
 
     /// 回合结束后短暂反馈停留多久（网页 characterOutcomeDurationMs）。
-    var durationMs: Int { self == .completed ? 650 : 950 }
+    var durationMs: Int { self == .completed ? CharacterCatalog.completedMs : CharacterCatalog.errorMs }
 }
 
 enum CharacterStrokeCap: String, Sendable {
@@ -173,35 +206,22 @@ enum CharacterCatalog {
 
     /// 每个（角色，状态）固定的代表姿态（网页 getCharacterStatePose）：系统关掉动画或不在前台时就画这个，各状态仍然分得清。
     static func pose(_ id: CharacterId, _ state: CharacterState) -> CharacterStatePose {
-        let m = spec(id).motion
-        switch state {
-        case .idle, .hidden:
-            return CharacterStatePose(0, 0, 1, 0, 0, 0, 1)
-        case .typing:
-            return CharacterStatePose(1.5, m.typingTiltDeg, 1, m.typingAccentDeg, 0, m.typingGazeY, 1)
-        case .thinking:
-            return CharacterStatePose(-2, m.thinkingTiltDeg, 1, m.thinkingAccentDeg, m.thinkingGazeX, -2.5, 1)
-        case .responding:
-            return CharacterStatePose(-1, m.respondingTiltDeg, 1.015, m.respondingAccentDeg, 0, 1.5, 1)
-        case .completed:
-            return CharacterStatePose(m.completedNodY * 0.4, 1.2, 1.02, m.completedAccentDeg, 0, 0, 0.72)
-        case .error:
-            return CharacterStatePose(m.errorDropY, m.errorTiltDeg, 0.985, m.errorAccentDeg, 0, 3.5, 0.82)
-        }
+        CharacterMotionTimeline.frame(id, state).pose
     }
 }
 
-/// 语义状态的优先级：hidden > error > responding > thinking > completed > typing > idle。
 func resolveCharacterState(
     hidden: Bool = false,
     hasError: Bool = false,
     isResponding: Bool = false,
     isThinking: Bool = false,
     isCompleted: Bool = false,
-    isTyping: Bool = false
+    isTyping: Bool = false,
+    activityState: CharacterActivityState? = nil
 ) -> CharacterState {
     if hidden { return .hidden }
     if hasError { return .error }
+    if let activityState, let state = CharacterState(rawValue: activityState.rawValue) { return state }
     if isResponding { return .responding }
     if isThinking { return .thinking }
     if isCompleted { return .completed }
@@ -216,7 +236,8 @@ func deriveTurnCharacterState(
     hasOutput: Bool = false,
     outcome: CharacterOutcome? = nil,
     isTyping: Bool = false,
-    hidden: Bool = false
+    hidden: Bool = false,
+    activityState: CharacterActivityState? = nil
 ) -> CharacterState {
     let active = isBusy && !isStopping
     return resolveCharacterState(
@@ -225,297 +246,241 @@ func deriveTurnCharacterState(
         isResponding: active && hasOutput,
         isThinking: active && !hasOutput,
         isCompleted: !active && outcome == .completed,
-        isTyping: isTyping
+        isTyping: isTyping,
+        activityState: active ? activityState : nil
     )
 }
 
-// MARK: - 动画
-
-/// 某一时刻各段动画的相位（Android Mascot.kt 里 InfiniteTransition / Animatable 的当前值）。
-struct CharacterMotionPhases: Equatable, Sendable {
-    /// 浮动：0（原位）…1（最高点）。
-    var floatPhase: Double = 0
-    /// 眨眼：眼睛的纵向缩放，1 = 睁开。
-    var blinkScale: Double = 1
-    /// 待机时饰件偶尔抖一下：idleAccentDeg 的倍数。
-    var idleAccentWave: Double = 0
-    /// 进入 typing 姿态的进度 0…1。
-    var typingProgress: Double = 0
-    /// 思考时左右摆：-1…1。
-    var thinkPhase: Double = 0
-    /// 回答时起伏：0…1。
-    var respondPhase: Double = 0
-    /// completed / error 的单次动作：0 → 1 → 0。
-    var burstBell: Double = 0
-
-    static let rest = CharacterMotionPhases()
+struct PropAnchor: Sendable {
+    let x, y, lens, top, fabX, fabY: Double
 }
 
-/// 当前这一帧要画的姿态（Android computeCharacterDrawPose）：
-/// - 系统降低动画，或者不在播动画（[live] 为 false）时，用 `CharacterCatalog.pose` 的固定姿态；
-/// - hidden 一律归零。
-func computeCharacterDrawPose(
-    characterId: CharacterId,
-    state: CharacterState,
-    hero: Bool,
-    reducedMotion: Bool,
-    live: Bool,
-    phases: CharacterMotionPhases = .rest
-) -> CharacterStatePose {
-    if state == .hidden {
-        return CharacterCatalog.pose(characterId, .hidden)
-    }
-    if reducedMotion || !live {
-        return CharacterCatalog.pose(characterId, state)
-    }
-    let m = CharacterCatalog.spec(characterId).motion
-    // 小图标的位移按比例缩小（网页 floatScale、--cf-nod-completed / --cf-drop-error 的 0.65）。
-    let floatScale = hero ? 1.0 : 0.42
-    let burstScale = hero ? 1.0 : 0.65
-    let p = phases
-    switch state {
-    case .idle:
-        return CharacterStatePose(
-            -m.floatAmplitude * floatScale * p.floatPhase,
-            m.idleBodyTiltDeg * p.floatPhase,
-            1,
-            m.idleAccentDeg * p.idleAccentWave,
-            0,
-            0,
-            p.blinkScale
-        )
-    case .typing:
-        return CharacterStatePose(
-            1.5 * p.typingProgress,
-            m.typingTiltDeg * p.typingProgress,
-            1,
-            m.typingAccentDeg * p.typingProgress,
-            0,
-            m.typingGazeY * p.typingProgress,
-            p.blinkScale
-        )
-    case .thinking:
-        return CharacterStatePose(
-            -4 + 2 * p.thinkPhase,
-            m.thinkingTiltDeg * p.thinkPhase,
-            1,
-            m.thinkingAccentDeg * (0.25 + 0.75 * abs(p.thinkPhase)),
-            m.thinkingGazeX * p.thinkPhase,
-            -2.8,
-            1
-        )
-    case .responding:
-        return CharacterStatePose(
-            -3.5 * p.respondPhase,
-            m.respondingTiltDeg * p.respondPhase,
-            1 + 0.015 * p.respondPhase,
-            m.respondingAccentDeg * p.respondPhase,
-            0,
-            1.5 * p.respondPhase,
-            p.blinkScale
-        )
-    case .completed:
-        return CharacterStatePose(
-            m.completedNodY * burstScale * p.burstBell,
-            0,
-            1 + 0.02 * p.burstBell,
-            m.completedAccentDeg * p.burstBell,
-            0,
-            0,
-            1 - 0.65 * p.burstBell
-        )
-    case .error:
-        return CharacterStatePose(
-            m.errorDropY * burstScale * p.burstBell,
-            m.errorTiltDeg * p.burstBell,
-            1 - 0.015 * p.burstBell,
-            m.errorAccentDeg * p.burstBell,
-            0,
-            5 * p.burstBell,
-            1 - 0.18 * p.burstBell
-        )
-    case .hidden:
-        return CharacterCatalog.pose(characterId, .hidden)
-    }
+struct PropPath: Sendable {
+    let d: String
+    let fill, stroke: String?
+    let width, opacity: Double
 }
 
-/// CSS 的 cubic-bezier(x1, y1, x2, y2)（Compose 的 CubicBezierEasing）。
-struct CharacterEasing: Equatable, Sendable {
-    let x1: Double
-    let y1: Double
-    let x2: Double
-    let y2: Double
-
-    static let linear = CharacterEasing(x1: 0, y1: 0, x2: 1, y2: 1)
-    /// CSS ease-in-out。
-    static let easeInOut = CharacterEasing(x1: 0.42, y1: 0, x2: 0.58, y2: 1)
-    /// CSS ease-out。
-    static let easeOut = CharacterEasing(x1: 0, y1: 0, x2: 0.58, y2: 1)
-    /// 出场的回弹（.nf-char-enter）。
-    static let enter = CharacterEasing(x1: 0.34, y1: 1.56, x2: 0.64, y2: 1)
-
-    /// 进度 `fraction`（0…1）对应的值；y 可以超过 1（回弹）。
-    func value(at fraction: Double) -> Double {
-        let x = min(1, max(0, fraction))
-        if x == 0 || x == 1 { return x }
-        // x(t) 在 0…1 上单调，二分求 t。
-        var low = 0.0
-        var high = 1.0
-        var t = x
-        for _ in 0..<40 {
-            let estimate = Self.bezier(t, x1, x2)
-            if abs(estimate - x) < 1e-7 { break }
-            if estimate < x { low = t } else { high = t }
-            t = (low + high) / 2
-        }
-        return Self.bezier(t, y1, y2)
-    }
-
-    private static func bezier(_ t: Double, _ p1: Double, _ p2: Double) -> Double {
-        let u = 1 - t
-        return 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t
-    }
+struct PropPart: Sendable {
+    let name: String
+    let x, y, angle, sx, sy, opacity: Double
+    let length: Double?
+    let color: String?
 }
 
-/// 把“过了多少毫秒”换成各段动画的相位。时长、延迟和关键帧取自网页 globals.css 的 `nf-char-*`
-/// （Android Mascot.kt 的 InfiniteTransition / Animatable 是同一组数字）。和时钟无关，方便测试。
+struct MascotFrame: Sendable {
+    let pose: CharacterStatePose
+    let bodyX, scaleY, joy, propX, propY: Double
+    let parts: [PropPart]
+}
+
+// Same local coordinates and seconds as character-motion.ts. Children of
+// lens, book and note are drawn in the parent's coordinate system.
 enum CharacterMotionTimeline {
-    struct Keyframe: Equatable, Sendable {
-        let at: Double
-        let value: Double
+    private static func ease(_ value: Double) -> Double {
+        let v = max(0, min(1, value))
+        return v * v * (3 - 2 * v)
     }
 
-    // 出场：560ms、延迟 80ms、回弹。
-    static let enterDelayMs = 80.0
-    static let enterDurationMs = 560.0
-    // 进入 typing 姿态的过渡。
-    static let typingDurationMs = 160.0
-    // 循环动画的周期和起始延迟。
-    static let floatDelayMs = 500.0
-    static let blinkPeriodMs = 5600.0
-    static let blinkDelayMs = 1500.0
-    static let idleAccentPeriodMs = 6400.0
-    static let idleAccentDelayMs = 1800.0
-    static let thinkPeriodMs = 2600.0
-    static let respondPeriodMs = 1900.0
+    private static func ramp(_ p: Double, _ a: Double, _ b: Double) -> Double { ease((p - a) / (b - a)) }
+    private static func bell(_ p: Double, _ mid: Double, _ w: Double) -> Double { 1 - ease(abs(p - mid) / w) }
 
-    static let floatKeyframes = [Keyframe(at: 0, value: 0), Keyframe(at: 0.5, value: 1), Keyframe(at: 1, value: 0)]
-    /// nf-char-blink：一次单眨，过半周期后连眨两下。
-    static let blinkKeyframes = [
-        Keyframe(at: 0, value: 1), Keyframe(at: 0.018, value: 0.12), Keyframe(at: 0.036, value: 1),
-        Keyframe(at: 0.52, value: 1), Keyframe(at: 0.538, value: 0.12), Keyframe(at: 0.556, value: 1),
-        Keyframe(at: 0.574, value: 0.12), Keyframe(at: 0.592, value: 1), Keyframe(at: 1, value: 1),
-    ]
-    /// nf-char-accent-idle：周期开头抖一下，其余时间不动。
-    static let idleAccentKeyframes = [
-        Keyframe(at: 0, value: 0), Keyframe(at: 0.03, value: 1), Keyframe(at: 0.06, value: -0.3),
-        Keyframe(at: 0.08, value: 0.45), Keyframe(at: 0.1, value: 0), Keyframe(at: 1, value: 0),
-    ]
-    static let thinkKeyframes = [Keyframe(at: 0, value: -1), Keyframe(at: 0.5, value: 1), Keyframe(at: 1, value: -1)]
-    static let respondKeyframes = [Keyframe(at: 0, value: 0), Keyframe(at: 0.5, value: 1), Keyframe(at: 1, value: 0)]
-
-    /// 出场进度：0（看不见、缩小、在下方）→ 1；中途会略超过 1。
-    static func enterProgress(elapsedMs: Double) -> Double {
-        let t = (elapsedMs - enterDelayMs) / enterDurationMs
-        if t <= 0 { return 0 }
-        if t >= 1 { return 1 }
-        return CharacterEasing.enter.value(at: t)
-    }
-
-    /// 出场动画总共占多久（之后可以停表）。
-    static let enterTotalMs = enterDelayMs + enterDurationMs
-
-    /// completed / error 的单次动作有多长；其它状态没有。
-    static func burstDurationMs(_ state: CharacterState) -> Double? {
-        switch state {
-        case .completed: return 540
-        case .error: return 600
-        default: return nil
+    // Arc length of the five quadratic waves, up to the nib.
+    private static func inkLength(_ i: Int, _ k: Double) -> Double {
+        func primitive(_ z: Double) -> Double { 0.5 * (z * hypot(12, z) + 144 * asinh(z / 12)) }
+        func segment(_ start: Double, _ delta: Double, _ t: Double) -> Double {
+            (primitive(start + delta * t) - primitive(start)) / delta
         }
+        if i == 0 { return segment(-22, 36, k) }
+        return segment(-22, 36, 1) + Double(i - 1) * segment(-14, 28, 1) + segment(-14, 28, k)
     }
 
-    /// 单次动作的钟形进度：前 40% 升到 1，后 60% 落回 0；播完归 0。
-    static func burstBell(state: CharacterState, elapsedMs: Double) -> Double {
-        guard let duration = burstDurationMs(state), elapsedMs > 0, elapsedMs < duration else { return 0 }
-        let burst = CharacterEasing.easeOut.value(at: elapsedMs / duration)
-        return burst <= 0.4 ? burst / 0.4 : (1 - burst) / 0.6
-    }
-
-    static func typingProgress(elapsedMs: Double) -> Double {
-        if elapsedMs <= 0 { return 0 }
-        if elapsedMs >= typingDurationMs { return 1 }
-        return CharacterEasing.easeOut.value(at: elapsedMs / typingDurationMs)
-    }
-
-    /// 无限循环的关键帧动画在 `elapsedMs` 时的值：先等 `delayMs`（停在第一帧），之后每 `periodMs` 重复，段内用 `easing`。
-    static func loopValue(
-        elapsedMs: Double,
-        delayMs: Double = 0,
-        periodMs: Double,
-        keyframes: [Keyframe],
-        easing: CharacterEasing = .easeInOut
-    ) -> Double {
-        guard let first = keyframes.first else { return 0 }
-        let t = elapsedMs - delayMs
-        guard t > 0, periodMs > 0 else { return first.value }
-        let fraction = t.truncatingRemainder(dividingBy: periodMs) / periodMs
-        var previous = first
-        for frame in keyframes.dropFirst() {
-            if fraction <= frame.at {
-                let span = frame.at - previous.at
-                guard span > 0 else { return frame.value }
-                let local = easing.value(at: (fraction - previous.at) / span)
-                return previous.value + (frame.value - previous.value) * local
+    static func frame(_ id: CharacterId, _ state: CharacterState, seconds: Double? = nil) -> MascotFrame {
+        let m = CharacterCatalog.spec(id).motion
+        let anchor = CharacterCatalog.anchors[id]!
+        let tau = 2 * Double.pi
+        let t = seconds.map { $0 + (state == .responding ? CharacterTiming.writingStart : 0) } ?? CharacterCatalog.stillSeconds[state]!
+        let breath = sin(t * tau / CharacterTiming.breath)
+        var parts: [PropPart] = []
+        func add(_ name: String, _ x: Double, _ y: Double, _ angle: Double = 0,
+                 _ sx: Double = 1, _ sy: Double? = nil, _ opacity: Double = 1,
+                 length: Double? = nil, color: String? = nil) {
+            parts.append(PropPart(name: name, x: x, y: y, angle: angle, sx: sx, sy: sy ?? sx,
+                                  opacity: opacity, length: length, color: color))
+        }
+        func trace(_ name: String, _ length: Double, _ fade: Double, _ x: Double = 0, _ y: Double = 0) {
+            add(name, x, y, 0, 1, 1, fade * min(1, length / 5.5), length: length)
+        }
+        var x = 0.0, y = 0.0, angle = 0.0, sx = 1.0, sy = 1.0, accent = 0.0
+        var dx = 0.0, dy = 0.0, lid = 1.0, joy = 0.0
+        if seconds != nil && state.burstMs == nil && state != .hidden {
+            let blink = (t + Double(CharacterId.allCases.firstIndex(of: id)!) * CharacterTiming.blinkStagger).truncatingRemainder(dividingBy: CharacterTiming.blink)
+            lid = 1 - 0.9 * max(bell(blink, 2.63, 0.105), bell(blink, 5.83, 0.105), bell(blink, 6.1, 0.105))
+        }
+        switch state {
+        case .hidden: break
+        case .idle:
+            let f = 0.5 - 0.5 * cos(t * tau * 1000 / Double(m.floatDurationMs))
+            let u = t.truncatingRemainder(dividingBy: CharacterTiming.idleAccent)
+            y = -m.floatAmplitude * f
+            angle = m.idleBodyTiltDeg * f
+            accent = m.idleAccentDeg * (bell(u, 1.1, 0.21) - 0.36 * bell(u, 1.42, 0.19) + 0.3 * bell(u, 1.67, 0.15))
+        case .typing:
+            y = 2 + breath * 2.7
+            angle = m.typingTiltDeg * 2.45 + breath * 1.25
+            accent = -m.typingAccentDeg * (1.3 + 0.55 * breath)
+            dx = 2
+            dy = m.typingGazeY
+            lid *= 0.93
+        case .thinking:
+            let rock = cos(t * tau / CharacterTiming.thinking)
+            y = -3 - 2.7 * sin(t * tau / CharacterTiming.thinking)
+            angle = m.thinkingTiltDeg * 1.7 * rock
+            accent = m.thinkingAccentDeg * (0.4 + 0.65 * rock)
+            dx = m.thinkingGazeX * tanh(rock * 2)
+            dy = -5.2 + 1.5 * rock
+            for i in 0..<3 {
+                let k = sin((t - Double(i) * CharacterTiming.dotStagger) * tau / CharacterTiming.dots)
+                let z = [0.72, 0.95, 1.15][i] * (1 + k * 0.09)
+                add("dots", 223 + Double(i) * 34, 85 - Double(i) * 22 - k * 7, 0, z, color: i == 2 ? "sun" : "warm")
             }
-            previous = frame
+        case .searching:
+            let w = t * tau / CharacterTiming.searching
+            let scan = sin(w)
+            y = -1 - 4 * cos(w)
+            angle = 1 + 4 * scan
+            accent = m.thinkingAccentDeg * (0.4 + 0.52 * scan)
+            dx = 3 + 5 * scan
+            dy = -3 + 5 * cos(w * 2)
+            add("lens", 252 + 8 * scan + anchor.lens, 112 + 17 * cos(w * 2), 10 + 15 * scan)
+            let pulse = 1 + 0.07 * sin(2 * w)
+            add("signal", 0, 0, 0, pulse, pulse, 0.62 + 0.36 * sin(2 * w))
+        case .reading:
+            let u = t.truncatingRemainder(dividingBy: CharacterTiming.reading) / CharacterTiming.reading
+            let scan = ramp(u, 0, 0.33) - ramp(u, 0.33, 0.41) + ramp(u, 0.42, 0.74) - ramp(u, 0.8, 1)
+            y = 2 + 2.6 * sin(u * 2 * tau)
+            angle = 4 + 1.5 * sin(u * 2 * tau)
+            accent = m.respondingAccentDeg * (0.6 + 0.4 * scan)
+            dx = -4 + 11 * scan
+            dy = 5 + 2 * scan
+            lid *= 0.89
+            add("book", 232, 172 + 2 * breath, -4 + 1.6 * breath)
+            trace("mark", ramp(u, 0.15, 0.48) * 30.8, 1 - ramp(u, 0.71, 0.87))
+            let turn = ramp(u, 0.58, 0.96)
+            add("flap", 0, 0, 0, 1 - 2 * turn, 1 + 0.13 * sin(Double.pi * turn), ramp(u, 0.55, 0.64) * (1 - ramp(u, 0.9, 1)))
+        case .responding:
+            let u = t.truncatingRemainder(dividingBy: CharacterTiming.writing) / CharacterTiming.writing
+            let f = ramp(u, 0.035, 0.78)
+            let back = ramp(u, 0.8, 1)
+            let rhythm = sin(tau * f * 2.5)
+            let lift = sin(Double.pi * back)
+            y = -1 - 3.7 * rhythm - 3 * lift
+            angle = m.respondingTiltDeg * 1.6 + 1.6 * rhythm
+            accent = m.respondingAccentDeg * (0.68 + 0.5 * rhythm)
+            dx = 4 + 4 * (f - back)
+            dy = 6 - 2.5 * lift - rhythm
+            let z = f * 5
+            let i = min(4, Int(z))
+            let k = z - Double(i)
+            let h = i == 0 ? -22 * k * (1 - k) - 4 * k * k : -4 + (i % 2 == 1 ? 14.0 : -14.0) * k * (1 - k)
+            trace("scribble", inkLength(i, k), 1 - ramp(u, 0.77, 0.995), 196, 203)
+            add("pencil", 196 + 60 * (f - back), 203 + h - 30 * lift + 4 * back, 33 - 13 * f + 13 * back + 5 * rhythm - 8 * lift)
+        case .drafting:
+            let u = t.truncatingRemainder(dividingBy: CharacterTiming.drafting) / CharacterTiming.drafting
+            let f = ramp(u, 0.15, 0.67)
+            let back = ramp(u, 0.71, 0.99)
+            let lift = sin(Double.pi * back)
+            let jot = sin(f * tau * 2)
+            y = 1 + 2.7 * jot - 4 * lift
+            angle = 4 + 1.8 * jot
+            accent = m.typingAccentDeg * (0.4 + 0.6 * jot)
+            dx = 2 + 5 * (f - back)
+            dy = 6 - 4 * lift
+            add("note", 240, 150, -8 + 1.4 * breath)
+            trace("edit", f * 42, 1 - ramp(u, 0.8, 1))
+            add("pencil", -21 + 42 * (f - back), 28 - 3 * jot - 26 * lift, 44 + 6 * jot - 7 * lift, 0.75)
+        case .completed:
+            let dip = bell(t, 0.12, 0.12)
+            let jump = bell(t, 0.34, 0.22)
+            let land = bell(t, 0.61, 0.16)
+            y = m.completedNodY * (dip + 0.58 * land) - 9 * jump
+            angle = 3 * dip - 3 * jump + 1.4 * land
+            sx = 1 + 0.055 * dip - 0.028 * jump + 0.028 * land
+            sy = 1 - 0.058 * dip + 0.032 * jump - 0.03 * land
+            accent = m.completedAccentDeg * (dip - 1.2 * jump + 0.4 * land)
+            joy = ramp(t, 0.07, 0.18) * (1 - ramp(t, 0.54, 0.72))
+            for i in 0..<3 {
+                let u = t - Double(i) * CharacterTiming.starStagger
+                let pop = ramp(u, 0.01, 0.23)
+                let fade = 1 - ramp(u, 0.49, 0.86)
+                let fly = ramp(u, 0, 0.8)
+                let scale = [1.0, 0.62, 0.49][i] * (pop + 0.17 * bell(u, 0.23, 0.13)) * (0.7 + 0.3 * fade)
+                let starX = [231.0, 274.0, 257.0][i] + fly * 13
+                let starY = [78.0, 106.0, 42.0][i] - fly * 17
+                add("star", starX, starY, -20 + 40 * fly, scale, scale, fade * pop, color: i == 1 ? "orange" : "sun")
+            }
+        case .error:
+            let drop = ramp(t, 0, 0.28) * (1 - ramp(t, 0.64, CharacterTiming.errorEnd))
+            x = 7 * sin(t * tau * 5.5) * (1 - ramp(t, 0.12, 0.45))
+            y = drop * m.errorDropY * 1.55
+            angle = m.errorTiltDeg * 2 * drop
+            accent = m.errorAccentDeg * drop
+            dy = 6 * drop
+            lid = 1 - 0.36 * drop
+            let f = ramp(t, 0, 0.2) * (1 - ramp(t, 0.66, 0.97))
+            let scale = f + 0.13 * bell(t, 0.22, 0.12)
+            add("bang", 242, 90, 9 + 12 * sin(t * 14) * exp(-t * 2), scale, scale, f)
         }
-        return previous.value
+        if id == .loop {
+            dy *= 0.48
+            dx *= 0.75
+        }
+        if id == .orbit || id == .velo { accent *= 0.46 }
+        let high = state == .thinking || state == .completed || state == .error
+        let pose = CharacterStatePose(y, angle, sx, accent, dx, dy, lid * (1 - 0.8 * joy))
+        return MascotFrame(pose: pose, bodyX: x, scaleY: sy, joy: joy,
+                           propX: anchor.x + (high ? anchor.top : 0), propY: anchor.y, parts: parts)
+    }
+}
+
+extension MascotFrame {
+    func blending(from previous: MascotFrame?, elapsed: Double) -> MascotFrame {
+        guard let previous, elapsed < 0.14 else { return self }
+        let weight = 1 - pow(1 - max(0, elapsed) / 0.14, 3)
+        func mix(_ a: Double, _ b: Double) -> Double { a + (b - a) * weight }
+        let a = previous.pose
+        let b = pose
+        let body = CharacterStatePose(
+            mix(a.bodyOffsetY, b.bodyOffsetY), mix(a.bodyTiltDeg, b.bodyTiltDeg), mix(a.bodyScale, b.bodyScale),
+            mix(a.accentDeg, b.accentDeg), mix(a.gazeX, b.gazeX), mix(a.gazeY, b.gazeY), mix(a.eyeScaleY, b.eyeScaleY)
+        )
+        return MascotFrame(pose: body, bodyX: mix(previous.bodyX, bodyX), scaleY: mix(previous.scaleY, scaleY),
+                           joy: mix(previous.joy, joy), propX: propX, propY: propY, parts: parts)
+    }
+}
+
+struct PostcardPose {
+    let time, u, intro, pencilX, pencilY, angle, blink: Double
+    let hills: Bool
+
+    static func smooth(_ a: Double, _ b: Double, _ x: Double) -> Double {
+        let v = min(1, max(0, (x - a) / (b - a)))
+        return v * v * (3 - 2 * v)
     }
 
-    /// 浮动一个来回的时长（Android：半程至少 900ms）。
-    static func floatPeriodMs(_ motion: CharacterMotionSpec) -> Double {
-        max(1800, Double(motion.floatDurationMs))
-    }
-
-    /// 一帧的全部相位。
-    /// - loopElapsedMs：循环动画（idle / typing / thinking / responding）已经连续播了多久；nil = 没在播。
-    /// - typingElapsedMs：进入 typing 多久了；nil = 一出现就是 typing（直接到位）。
-    /// - burstElapsedMs：进入 completed / error 多久了；nil = 单次动作已经播完或没开始。
-    static func phases(
-        state: CharacterState,
-        motion: CharacterMotionSpec,
-        loopElapsedMs: Double?,
-        typingElapsedMs: Double? = nil,
-        burstElapsedMs: Double? = nil
-    ) -> CharacterMotionPhases {
-        var phases = CharacterMotionPhases.rest
-        if let elapsed = loopElapsedMs {
-            phases.floatPhase = loopValue(
-                elapsedMs: elapsed, delayMs: floatDelayMs, periodMs: floatPeriodMs(motion), keyframes: floatKeyframes
-            )
-            phases.blinkScale = loopValue(
-                elapsedMs: elapsed, delayMs: blinkDelayMs, periodMs: blinkPeriodMs, keyframes: blinkKeyframes
-            )
-            phases.idleAccentWave = loopValue(
-                elapsedMs: elapsed, delayMs: idleAccentDelayMs, periodMs: idleAccentPeriodMs, keyframes: idleAccentKeyframes
-            )
-            phases.thinkPhase = loopValue(elapsedMs: elapsed, periodMs: thinkPeriodMs, keyframes: thinkKeyframes)
-            phases.respondPhase = loopValue(elapsedMs: elapsed, periodMs: respondPeriodMs, keyframes: respondKeyframes)
-        }
-        if state == .typing {
-            phases.typingProgress = typingElapsedMs.map { typingProgress(elapsedMs: $0) } ?? 1
-        }
-        if let elapsed = burstElapsedMs {
-            phases.burstBell = burstBell(state: state, elapsedMs: elapsed)
-        }
-        return phases
-    }
-
-    /// 这些状态下循环动画一直在播（Android needsLoop）。
-    static func loops(_ state: CharacterState) -> Bool {
-        switch state {
-        case .idle, .typing, .thinking, .responding: return true
-        case .completed, .error, .hidden: return false
-        }
+    init(seconds: Double?) {
+        let t = seconds ?? 0
+        let beat = seconds == nil ? 0.681 : t / 8.6 + 0.05
+        time = t
+        u = beat.truncatingRemainder(dividingBy: 1)
+        hills = Int(beat) % 2 == 1
+        intro = seconds == nil ? 0 : 1 - Self.smooth(0, 0.32, t)
+        let f = Self.smooth(0.04, 0.70, u) - Self.smooth(0.795, 1, u)
+        let lift = Self.smooth(0.7, 0.79, u) * (1 - Self.smooth(0.88, 1, u))
+        pencilX = -119 + 237 * f
+        pencilY = -56 + 109 * f + 6 * sin(f * .pi * 4) - 17 * lift
+        angle = 0.66 - 0.17 * f + 0.045 * cos(3 * t)
+        let phase = ((t + 0.8).truncatingRemainder(dividingBy: 4.73) - 3.17) / 0.076
+        blink = seconds == nil ? 1 : 1 - 0.93 * exp(-phase * phase)
     }
 }

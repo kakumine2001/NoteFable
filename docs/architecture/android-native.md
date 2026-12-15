@@ -31,18 +31,18 @@ Markdown 异步解析下一段流式内容时保留上一帧，避免反复显�
 - **文案文件按批次分开**：`strings.xml` 是早期界面的文案，之后每一批功能把新文案放进自己的 `res/values/strings_<批次>.xml`（例如 `strings_answers.xml`、`strings_search.xml`），各语言目录里放同名文件，键一一对应。同一个句子只放一处，后面的批次直接引用已有的键，不重复定义。
 - **服务端发来的文字**不进 `strings*.xml`，见下文“与服务端的约定”里的系统文词典。
 - **颜色**：`ui/Theme.kt` 的 `Sm` 对象，逐项对应 `--nf-*` / `--notion-*`。有浅色、深色两份色板（`LightSmPalette` 取自网页的 `:root`，`DarkSmPalette` 取自 `:root[data-theme="dark"]`），`Sm.*` 读的是当前外观的那一份，只在一种外观下不同的零散颜色用 `Sm.pick(浅, 深)`。**不要把颜色存进文件顶层的 `val`**（只在类加载时读一次，之后不跟着外观变）：写成 `get()` 或在组合里读。外观的选择见“账号头像”一节的“外观”。
-- **图标**：网页用 lucide，原生版 `ui/Lucide.kt` 直接用同一份路径数据绘制；7 个预设 AI 角色（Foldie、Piko、Velo、默认的 Quill、Sora、Loop、Orbit）由 `scripts/gen-native-characters.ts` 从 `src/lib/characters.ts` 生成 `data/Characters.kt`，经 `ui/Mascot.kt` 的 `CharacterGraphic` 绘制；Android 自适应启动图标、网页标签页和官网品牌标志统一使用默认角色 Quill。`/app` 移动端界面 `import` 的图标以及拍照、设置、置顶等后续要用的图标已一次性收进 `Lucide.kt`；没收的是只在 BlockNote 编辑器里用的、落地页 `thread-landing.tsx` 的（ArrowRight、BookOpen、NotebookPen）、桌面端侧栏开关 PanelLeft，以及笔记封面按钮的 ImageIcon（`note-page-header.tsx`，目前在 WebView 里由网页自己画）（从 lucide-react 渲染同名组件，circle / rect / line 换成等价 path），名字与网页的 import 相同；缺新图标时用同样方法补，不手画。
+- **图标**：网页用 lucide，原生版 `ui/Lucide.kt` 直接用同一份路径数据绘制；7 个预设 AI 角色（Foldie、Piko、Velo、默认的 Quill、Sora、Loop、Orbit）由 `scripts/gen-native-characters.ts` 从 `src/lib/characters.ts` 生成 `data/Characters.kt`，共用道具路径、配色、锚点和静帧时刻，`CharacterMotion.kt` 计算动作，`ui/Mascot.kt` 在 Canvas 中绘制。只有生成中的状态切换有 320ms 最短停留，结束反馈播完停表；Android 自适应启动图标、网页标签页和官网品牌标志统一使用默认角色 Quill。`/app` 移动端界面 `import` 的图标以及拍照、设置、置顶等后续要用的图标已一次性收进 `Lucide.kt`；没收的是只在 BlockNote 编辑器里用的、落地页 `thread-landing.tsx` 的（ArrowRight、BookOpen、NotebookPen）、桌面端侧栏开关 PanelLeft，以及笔记封面按钮的 ImageIcon（`note-page-header.tsx`，目前在 WebView 里由网页自己画）（从 lucide-react 渲染同名组件，circle / rect / line 换成等价 path），名字与网页的 import 相同；缺新图标时用同样方法补，不手画。
 - **字体**：网页的字体栈在安卓上落到 Roboto（日文 / 中文用系统 Noto CJK），原生版用系统默认，所以一致。等宽的角色标签网页用 Geist Mono，原生版先用系统等宽，没有内置字体文件。
 
 | 位置 | 现状参考数值（早期实测记录） | 原生 |
 |---|---|---|
 | 顶栏 | 高 56，左右 10.4；图标按钮 40×40、图标 20、圆角 4.8；标题 14 灰 | `TopBar` |
-| 空白首页 | 左右 24，整体左对齐、垂直居中；无聊天图标按钮，改为 AI 角色形象 48 × 51（默认 Quill 或所选角色 / 静态上传图片；角色按 `idle / typing / thinking / responding / completed / error / hidden` 状态机驱动出场、浮动、眨眼与视线反馈，系统关掉动画或退到后台时静止；网页的"眼睛跟鼠标"触屏没有）+ 间距 10 + 标题 32 粗体、字距 −0.04em、行高 36.8 同行排布；说明 17 / 27.2 灰，上距 8.8。网页桌面端（≥ 640）仍保持角色在标题上方居中与起手提示，手机宽度和原生都没有起手提示 | `EmptyState`、`Mascot` |
+| 空白首页 | 左右 24，整体左对齐、垂直居中；无聊天图标按钮，改为 AI 角色形象 48 × 51（默认 Quill 或所选角色 / 静态上传图片；角色按[聊天流程](chat-flow.md)的九种状态浮动、眨眼和使用道具，系统关掉动画或退到后台时保留静态姿态和道具；网页的"眼睛跟鼠标"触屏没有）+ 间距 10 + 标题 32 粗体、字距 −0.04em、行高 36.8 同行排布；说明 17 / 27.2 灰，上距 8.8。网页桌面端（≥ 640）仍保持角色在标题上方居中与起手提示，手机宽度和原生都没有起手提示 | `EmptyState`、`Mascot` |
 | 提问气泡 | 整体靠行尾对齐、上方没有标签；图片、非图片文件卡与页面标签独立排在文字气泡上方（单张图按自然比例限宽限高 18pt 圆角 + 1pt 内细线，两张并排 16pt 圆角，三张及以上紧凑网格 14pt 圆角；纯图不出空气泡）；文字气泡按内容自适应宽度（上限 82% / 560px）、圆角 20、`#F3F5F9`、内边距 10×16、字 **15 / 行高 28** | `UserTurn`、`UserAttachmentLayout`、`SentFileCard` |
 | 提问的操作行 | 靠行尾紧贴气泡下方、整体向行尾偏移 10.4；依次是版本切换、复制、编辑，按钮 36×36、圆角 4.8、间距 2、图标 16（线宽 1.9）灰色；只给已保存的提问显示，生成图片的那一轮没有编辑 | `UserTurnActions` |
 | 版本切换 | `‹ 2/3 ›`：两个 36 的箭头按钮（ChevronLeft / ChevronRight 16）夹着 13 号灰色数字（最小宽 28、居中）；到头或聊天在生成时箭头是 `.36` 灰、不能点 | `VersionNav` |
 | 改写提问 | 在气泡里直接编辑：文字 15 / 28、透明底、最高 40% 屏高；下面靠右“取消”“发送”两个按钮（`.notion-button` / `.notion-button-primary`），上距 8、间距 8；返回键取消 | `UserMessageEditor` |
-| 回答 | 标签 = 角色 / 上传图标 32（默认 Quill，当前回合带实时状态反馈）+ 间距 8 + 模型名（正文字体 13、500 字重、灰色；下距 8.8；不重复显示 `"NOTEFABLE"` 品牌字样，无障碍读屏保留 `"AI reply"`）；正文 16 / 行高 27.52；标题 650 字重；链接蓝色加粗下划线；回合间距 36；复制按钮 36×36，距正文 6.4 | `AssistantTurn`、`AnswerMarkdown` |
+| 回答 | 标签 = 角色 / 上传图标 40dp（默认 Quill，道具只横向扩展，纯图片即使有思考或搜索记录也收起标题，仅保留读屏标签和可展开的记录，图文生成时小头像静止）+ 间距 8 + 模型名（正文字体 13、500 字重、灰色；下距 8.8；不重复显示 `"NOTEFABLE"` 品牌字样，无障碍读屏保留 `"AI reply"`）；正文 16 / 行高 27.52；标题 650 字重；链接蓝色加粗下划线；回合间距 36；复制按钮 36×36，距正文 6.4 | `AssistantTurn`、`AnswerMarkdown` |
 | 输入栏 | 外边距 10.4、上 12、下 max(16, 安全区)；白底、1px `rgba(55,53,47,.18)`、圆角 16、内边距 10、浮起阴影；聚焦时描边变蓝并带 3px 浅蓝光圈；输入框最小高 40，字 16/24 | `Composer` |
 | 输入栏的 ＋ | 40×40 图标按钮、圆角 4.8、图标 18（描边 1.8）灰色；轻点打开 `AttachSheet`，长按触发触感并直达免权限 Android 系统照片选择器 `PickMultipleVisualMedia`（避免申请 `READ_MEDIA_IMAGES` 触碰 Google Play 照片权限政策；与 iOS 长按弹出应用内最近相册条属平台合规差异，网页端受浏览器权限模型限制不提供相册枚举）；右边 6 处接模型按钮 | `Composer`、`rememberQuickPhotoPicker` |
 | ＋ 抽屉 | 与模型抽屉同款外框；行高 ≥60、圆角 11.2、内边距 6.4×13.6、图标 22、间距 14.4；标题 17 半粗、说明 14 灰；打开「生成图片」时该行灰底加 ✓ | `AttachSheet` |
@@ -50,7 +50,7 @@ Markdown 异步解析下一段流式内容时保留上一帧，避免反复显�
 | 附件状态行 | 输入栏下方 8 处、12 灰字：只在发送前重新上传过期附件时显示“正在准备附件…”（每个文件的上传进度在缩略图上；已附数量与总大小不显示，仍保留 10 个附件上限校验） | `ComposerStatus` |
 | 提示条 | 输入栏上方、下距 12；浅红底 `rgba(255,226,221,.65)`、字 12.8 `#933b34`、圆角 4.8、内边距 8.8×10.4 | `ComposerError` |
 | 生成图片标记 | 输入框上方、高 32、全圆角、浅蓝底 `rgba(35,131,226,.12)`、蓝字 14/500，图标 16 + 文字 + ✕ 14，点一下关闭 | `ImageModeChip` |
-| 生成中占位 | 最宽 448、3:2、圆角 16。小纸人画山线，成图载入后翻页，系统关闭动画时静态显示。历史图片读取失败时可重试加载 | `PaperArtist.kt`、`GeneratedImage` |
+| 生成中占位 | 最宽 448、3:2、圆角 16。纯矢量明信片沿用选中的预设角色（上传图片时用 Quill）。自动生图时原头像和模型名一起收起，绘制与成图载入后的翻页共用回合的单调时钟起点，系统关闭动画时静态显示。历史图片读取失败时可重试加载 | `PaperArtist.kt`、`GeneratedImage` |
 | 生成图片与查看器 | 图片加载成功且有模型名时，图下间隔 6dp 显示 12sp 的本地化生图模型说明。卡片最宽 576、圆角 16、无外边框无阴影、1px 淡色内细线（浅 `.06` / 深 `.10`）、浅色加载底 `#fcfcfc`（加载完成后内垫实色白底）；整图可点打开全屏查看器；右下角 36 圆形下载键（44 触控区、距底与行尾 12、黑 `.5` 底、白图标 20、无阴影）。查看器：全屏纯黑边到边 `Dialog`（图片自身矩形垫白底、浅色状态栏/导航栏图标）、顶部安全区行首 44 关闭圆钮、行尾 44 保存圆钮 + 44 白色“分享”胶囊；1×–5× 捏合（松手 ≤1.05× 吸附 1×）、双击 1×↔2.5×、放大平移、1× 上下及斜向二维跟手微缩关闭 | `GeneratedImage`、`ImageViewerDialog`、`ImageViewerMath` |
 | 模型按钮 | 高 40、全圆角、`#F1F1EF`、字 15/500、左右 13.6、"模型名 + 灰色强度 + ⌄" | `ModelPill` |
 | 发送键 | 40 的圆；可发送：深色底白箭头（24，描边 2.1）；不可发送：`.08` 灰底；回答进行中换成停止键：深色底、白色实心方块（边长 12、圆角 1.3） | `SendButton` |
@@ -218,7 +218,7 @@ mobile/android/
 一条回答从上到下和网页 `chat-message.tsx` 相同：标签 → 过程面板 → 生成的图片 → 正文 → 提案卡片 → 失败文 → 操作行（`ui/AssistantTurn.kt`）。
 
 - **过程数据**（`data/Activity.kt`）：移植 `src/lib/chat-activity.ts` 的 `applyActivityEvent`（按 id 合并：推理增量拼接，其它同 id 替换）、`parseStoredActivity` 的校验（不安全的地址、没完成的搜索、坏的项目上下文都丢掉）、`splitThought`、`hostOf`，`ActivityTest` 与 `chat-activity.test.ts` 逐条对应，两边一起改。流里的 `{activity}` 事件在 `ChatViewModel.runStream` 里和正文一起攒着，每次刷新合并一次；历史里的 `activity` / `proposals` 在 `toUiMessage` 里解析。正文开始出现前的时长记为 `thinkingMs`。
-- **过程面板**（`ui/ChatActivity.kt`，网页 `chat-activity.tsx`）：等待中（还没有正文和图片，生成图片时单独显示小纸人）标题行是"当前一步 · N s"并带流动高光、步骤列表自动展开并跟到最新一步；正文来了收起，标题变成"已思考 N s · N 次搜索 · N 个来源 · 查阅了 N 次页面 · N 个项目页面 / 项目指示"。步骤：推理（标题 + 正文）、搜索（搜索词 + 来源标签，先显示 6 个、其余收进"+N"）、读取 / 在页面里查找（地址链接）、笔记工具（进行中转圈，完成后显示服务端的标签，经系统文词典翻译）、项目上下文（笔记标签可点，`partial` 徽标）。来源和链接用系统浏览器打开（`LocalUriHandler`）。
+- **过程面板**（`ui/ChatActivity.kt`，网页 `chat-activity.tsx`）：等待中（还没有正文和图片，生成图片时单独显示矢量明信片）标题行是"当前一步 · N s"并带流动高光、步骤列表自动展开并跟到最新一步；正文来了收起，标题变成"已思考 N s · N 次搜索 · N 个来源 · 查阅了 N 次页面 · N 个项目页面 / 项目指示"。步骤：推理（标题 + 正文）、搜索（搜索词 + 来源标签，先显示 6 个、其余收进"+N"）、读取 / 在页面里查找（地址链接）、笔记工具（进行中转圈，完成后显示服务端的标签，经系统文词典翻译）、项目上下文（笔记标签可点，`partial` 徽标）。来源和链接用系统浏览器打开（`LocalUriHandler`）。
 - **提案卡片**（`ui/ProposalCard.kt`、`data/ProposalApi.kt`，网页 `page-proposal-card.tsx`，数据形状见 `src/lib/page-ai/types.ts`）：笔记、白板、幻灯片共用一张卡片，改前 / 改后（文字和缩略图）直接显示服务端适配器给的 `changes`，原生不按页面类型另做解析（只有白板的英文说明和新白板的概要在显示时翻译：`data/WhiteboardProposalText.kt`，见 [i18n.md](i18n.md#字典编辑器与表情集成)）。`Activity.kt` 读提案的 `pageKind`（没有或不认识按笔记）、`status`（pending / applied / discarded / undone）、`autoApplied`、`undoable`，新建提案的 `parentId` / `parentTitle` / `projectId` / `projectName` / `changes`，每处改动的 `target`（幻灯片第几张 / 白板元素的个数或名字）、`beforeImage` / `afterImage`（只收同源的 `/api/proposals/` 地址）；不认识或没有的操作按 `update`；`proposed.blocks` 现在总是空数组，仍然要求是数组（旧版 App 靠它校验）。
   - 标题行：箭头、图标（笔记 FilePenLine / FilePlus2，白板、幻灯片用页面类型图标）、标题（编辑"对“X”的修改建议"；新建按类型"新笔记 / 新白板 / 新幻灯片“X”"）、徽标（已应用 / 已创建，自动应用的是"已自动应用 / 已自动创建"；已放弃；已撤销）、最小化时的"打开"，最右边是 24 的旗子（Flag 13，`--notion-faint`），打开"报告 AI 内容"（`proposalId`）。无障碍名按类型（笔记的修改 / 新笔记，其它是页面的修改 / 新页面）。
   - 正文：编辑是改名的前后，然后每处改动；新建先有"位于“X”中"（优先显示 `parentTitle`，空标题也按页面规则显示；没有父标题时显示去掉首尾空白的项目原名），再是正文预览或"空白笔记 / 空白页面"（只在没有正文、也没有 `changes` 时，和网页相同），然后 `changes`。改动的标题：幻灯片"操作 · 第 N 张幻灯片"，白板一个元素"操作 · “名字”"、多个"操作 · N 个元素"，其它类型没有对象时只有操作名，笔记照旧"· 第 N 块 / 笔记开头"；操作多了 Add / Update / Move / Reorder。缩略图在改前改后文字上面，改前 / 改后并排（网页 `minmax(8rem, 1fr)`：放不下两张 262.4 时上下排），每张宽占满、最高 176、等比缩放、1px 红 .45 / 绿 .55 边框、圆角 4、`--notion-sidebar` 底，说明是"修改前 / 修改后"；用 Coil 带登录 Cookie 读相对地址（共用 App 的 OkHttp，服务端核对归属）。
@@ -340,7 +340,7 @@ mobile/android/
 - 已知差异：缩放滑块是 Material3 `Slider`（蓝色），没有对照网页 Chrome 的 range 外观逐像素量；裁剪预览的读屏说明沿用网页原句（提到方向键，原生只能拖）。
 ## 首次发送与草稿恢复
 
-普通聊天可直接请求画图、连续改图或图文讲解。收到 `{"generatingImage":true}` 后停止思考计时、显示小纸人，直到首张成图加载成功才翻页。附件读取失败时先用新签名重试，再通过站内流式接口读取，成功后打开和保存都用读通的地址。完成事件的 `generatedImage` 提供校验过的附件地址，图片与正文可以立即显示。收到 `attachments: true` 仍重读历史，暂时读不到也不丢图。只有图片的回答也可以在举报按钮旁切换版本。手动生图继续直达图片接口。详见[自动生图](image-flow.md#普通聊天里的自动生图)。
+普通聊天可直接请求画图、连续改图或图文讲解。收到 `{"generatingImage":true}` 后停止思考计时、显示矢量明信片，直到首张成图加载成功才翻页。附件读取失败时先用新签名重试，再通过站内流式接口读取，成功后打开和保存都用读通的地址。完成事件的 `generatedImage` 提供校验过的附件地址，图片与正文可以立即显示。收到 `attachments: true` 仍重读历史，暂时读不到也不丢图。只有图片的回答也可以在举报按钮旁切换版本。手动生图继续直达图片接口。详见[自动生图](image-flow.md#普通聊天里的自动生图)。
 
 新聊天和项目快捷入口只打开草稿。项目主页发送和项目草稿在没有 `sessionId` 时带上 `projectId`，已有聊天只传 `sessionId`。换项目、删除项目或切换身份时更新或清空草稿目标。聊天收到 `X-Session-Id`、生图收到结果里的 `sessionId` 后才把会话加入列表并迁移临时任务。在收到 ID 前要求停止聊天，会在 ID 到达时发送停止请求。仅在用户仍在查看该草稿时切换当前会话。
 

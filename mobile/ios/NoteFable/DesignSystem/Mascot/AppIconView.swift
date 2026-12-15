@@ -5,20 +5,22 @@ import UIKit
 /// 全应用统一的 AI 角色 / 图标（网页 src/components/app-icon.tsx、character-avatar.tsx 的 ResolvedCharacterAvatar，Android AppIcon）：
 /// 没自定义时是默认角色 Quill；选了别的预设角色就画那个角色（可以带状态动画）；上传了图片就显示圆角 22% 的静态缩略图，
 /// 读不出来的图片退回默认 Quill。`icon` 是 `AppIconStore.icon` 的存储值，设置里的预览直接传要预览的值。
-/// 用到的尺寸：侧栏头部 20、设置预览 24、回答标签 32；空白首页用 `hero`（与标题同行 48 → 48×51，见 `Mascot`）。
+/// 用到的尺寸：侧栏头部 20、设置预览 24、回答标签 40；空白首页用 `hero`（与标题同行 48 → 48×51，见 `Mascot`）。
 /// 纯装饰，需要读屏文字时由调用方加。
 struct AppIconView: View {
     private let icon: AppIconValue?
     private let state: CharacterState
     private let size: CGFloat
     private let hero: Bool
+    private let stage: CharacterStage
     private let animated: Bool
 
-    init(icon: AppIconValue?, state: CharacterState = .idle, size: CGFloat, hero: Bool = false, animated: Bool = false) {
+    init(icon: AppIconValue?, state: CharacterState = .idle, size: CGFloat, hero: Bool = false, stage: CharacterStage = .icon, animated: Bool = false) {
         self.icon = icon
         self.state = state
         self.size = size
         self.hero = hero
+        self.stage = hero ? .hero : stage
         self.animated = animated
     }
 
@@ -28,10 +30,10 @@ struct AppIconView: View {
             if let image = AppIconImageCache.shared.image(for: dataUrl) {
                 uploaded(image)
             } else {
-                CharacterGraphic(id: .default, state: state, size: size, hero: hero, animated: animated)
+                CharacterGraphic(id: .default, state: state, size: size, stage: stage, animated: animated)
             }
         case .character(let characterId):
-            CharacterGraphic(id: characterId, state: state, size: size, hero: hero, animated: animated)
+            CharacterGraphic(id: characterId, state: state, size: size, stage: stage, animated: animated)
         }
     }
 

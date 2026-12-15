@@ -1,200 +1,176 @@
 import SwiftUI
 
-/// 预设 AI 角色的矢量绘制和语义状态动画（网页 src/components/character-avatar.tsx，Android ui/Mascot.kt 的 CharacterGraphic）。
-/// - `hero`：空白首页的大形象，用带地面阴影的 viewBox（宽 `size`、高 `size × 1.0625`，64 → 64×68），出现时有出场动画；
-///   否则是图标 viewBox（`size × size`）。
-/// - `animated`：跟着 `state` 动（浮动、眨眼、思考、回答、完成 / 出错的单次动作）；不传就画固定姿态。
-/// - 系统打开“减弱动态效果”、场景不在前台（scenePhase 不是 active）或 `state == .hidden` 时静止，画 `CharacterCatalog.pose` 的固定姿态。
-/// - completed / error 都只动一次，不循环。
-/// 纯装饰（网页 aria-hidden），需要读屏文字时由调用方加。
+enum CharacterStage { case icon, chat, hero }
+
 struct CharacterGraphic: View {
-    private let characterId: CharacterId
-    private let state: CharacterState
-    private let size: CGFloat
-    private let hero: Bool
-    private let animated: Bool
+    let id: CharacterId
+    let state: CharacterState
+    let size: CGFloat
+    let stage: CharacterStage
+    let animated: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var shown: CharacterState
+    @State private var since = Date()
+    @State private var finished: CharacterState?
+    @State private var previous: MascotFrame?
+    @State private var settling = false
 
-    /// 出场动画从什么时候算起；还没开始时为 nil（这时不画出来，免得先闪一下）。
-    @State private var appearedAt: Date?
-    @State private var enterFinished = false
-    /// 循环动画连续播放的起点（Android 的 InfiniteTransition 何时建的）。
-    @State private var loopStartedAt: Date?
-    /// 什么时候切到 typing 的；一出现就是 typing 时为 nil（姿态直接到位）。
-    @State private var typingStartedAt: Date?
-    /// completed / error 的单次动作的起点；播完或没在播时为 nil。
-    @State private var burstStartedAt: Date?
-
-    init(id: CharacterId, state: CharacterState = .idle, size: CGFloat, hero: Bool = false, animated: Bool = false) {
-        self.characterId = id
+    init(id: CharacterId, state: CharacterState = .idle, size: CGFloat, stage: CharacterStage = .icon, animated: Bool = false) {
+        self.id = id
         self.state = state
         self.size = size
-        self.hero = hero
+        self.stage = stage
         self.animated = animated
-    }
-
-    /// 正在播动画（Android 的 live）。
-    private var live: Bool {
-        animated && !reduceMotion && scenePhase == .active && state != .hidden
-    }
-
-    /// 网页 `.nf-char.is-hero[data-animated="true"] .nf-char-enter`。
-    private var wantsEntrance: Bool {
-        hero && animated && !reduceMotion
+        _shown = State(initialValue: animated ? state : .idle)
     }
 
     var body: some View {
-        let art = MascotArt.art(for: characterId)
-        let live = self.live
-        let looping = live && CharacterMotionTimeline.loops(state)
-        let entering = wantsEntrance && !enterFinished
-        // 没有东西在动就停表，不空耗电量。
-        let ticking = looping || burstStartedAt != nil || entering
+        let enabled = animated && state != .hidden
+        let target: CharacterState = enabled ? state : .idle
+        let current = state == .hidden ? CharacterState.idle : shown
+        let live = enabled && !reduceMotion && scenePhase == .active
+        let ticking = (live && finished != current) || (settling && !reduceMotion && scenePhase == .active)
+        let hero = stage == .hero && enabled
+        let art = MascotArt.art(for: id)
+        let dark = colorScheme == .dark
+        let height = hero ? size * 1.0625 : size
+        let box = stage == .chat || current.hasProps ? CharacterCatalog.propViewBox : (hero ? CharacterCatalog.heroViewBox : CharacterCatalog.iconViewBox)
+        let width = current.hasProps ? height * box.width / box.height : size
 
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !ticking)) { timeline in
-            let current = mascotFrame(at: timeline.date, live: live, looping: looping, entering: entering)
+            let elapsed = shown == current ? max(0, timeline.date.timeIntervalSince(since)) : 0
+            let frame = CharacterMotionTimeline.frame(id, current, seconds: live ? elapsed : nil)
+                .blending(from: ticking ? previous : nil, elapsed: elapsed)
+            let enter = live ? 1 - pow(1 - min(1, elapsed / 0.18), 3) : 1
             Canvas { context, canvasSize in
-                MascotRenderer.draw(art, frame: current, hero: hero, in: context, size: canvasSize)
+                MascotRenderer.draw(art, frame: frame, hero: hero, dark: dark, box: box, chat: stage == .chat, enter: enter, in: context, size: canvasSize)
             }
         }
-        .frame(width: size, height: hero ? size * 1.0625 : size)
+        .frame(width: width, height: height)
+        .animation(stage == .chat && !reduceMotion ? .timingCurve(0.22, 1, 0.36, 1, duration: 0.22) : nil, value: width)
         .accessibilityHidden(true)
-        .onChange(of: looping, initial: true) { _, isLooping in
-            loopStartedAt = isLooping ? Date() : nil
+        .task(id: target) {
+            guard shown != target else { return }
+            let delay = characterDwellMs(from: shown, to: target, elapsedMs: Int(Date().timeIntervalSince(since) * 1000))
+            if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
+            guard !Task.isCancelled else { return }
+            let now = Date()
+            let elapsed = max(0, now.timeIntervalSince(since))
+            previous = reduceMotion || state == .hidden ? nil :
+                CharacterMotionTimeline.frame(id, shown, seconds: stage == .chat && shown == .idle ? nil : elapsed)
+                    .blending(from: previous, elapsed: elapsed)
+            since = now
+            shown = target
+            finished = nil
+            settling = !enabled && previous != nil
         }
-        .onChange(of: state) { _, newState in
-            typingStartedAt = newState == .typing ? Date() : nil
+        .task(id: settling) {
+            guard settling else { return }
+            try? await Task.sleep(for: .milliseconds(140))
+            if !Task.isCancelled { settling = false }
         }
-        .task(id: wantsEntrance) {
-            // 出场只播一次：视图被暂时移出再回来时接着原来的时间算，不重播也不闪。
-            guard wantsEntrance, !enterFinished else { return }
-            let startedAt = appearedAt ?? Date()
-            appearedAt = startedAt
-            let remainingMs = CharacterMotionTimeline.enterTotalMs + 40 - Self.milliseconds(from: startedAt, to: Date())
-            if remainingMs > 0 {
-                try? await Task.sleep(nanoseconds: UInt64(remainingMs) * 1_000_000)
-            }
-            if !Task.isCancelled { enterFinished = true }
+        .task(id: shown) {
+            guard let duration = shown.burstMs else { return }
+            try? await Task.sleep(for: .milliseconds(duration))
+            if !Task.isCancelled { finished = shown }
         }
-        .task(id: BurstTrigger(state: state, live: live)) {
-            burstStartedAt = nil
-            guard live, let duration = CharacterMotionTimeline.burstDurationMs(state) else { return }
-            burstStartedAt = Date()
-            try? await Task.sleep(nanoseconds: UInt64(duration) * 1_000_000)
-            if !Task.isCancelled { burstStartedAt = nil }
-        }
-    }
-
-    private func mascotFrame(at now: Date, live: Bool, looping: Bool, entering: Bool) -> MascotFrame {
-        var phases = CharacterMotionPhases.rest
-        if live {
-            phases = CharacterMotionTimeline.phases(
-                state: state,
-                motion: CharacterCatalog.spec(characterId).motion,
-                loopElapsedMs: looping ? (loopStartedAt.map { Self.milliseconds(from: $0, to: now) } ?? 0) : nil,
-                typingElapsedMs: typingStartedAt.map { Self.milliseconds(from: $0, to: now) },
-                burstElapsedMs: burstStartedAt.map { Self.milliseconds(from: $0, to: now) }
-            )
-        }
-        let pose = computeCharacterDrawPose(
-            characterId: characterId,
-            state: state,
-            hero: hero,
-            reducedMotion: reduceMotion,
-            live: live,
-            phases: phases
-        )
-        var enter = 1.0
-        if entering {
-            enter = appearedAt.map { CharacterMotionTimeline.enterProgress(elapsedMs: Self.milliseconds(from: $0, to: now)) } ?? 0
-        }
-        return MascotFrame(pose: pose, enter: enter, shadowFactor: live && state == .idle ? phases.floatPhase : 0)
-    }
-
-    private static func milliseconds(from start: Date, to end: Date) -> Double {
-        end.timeIntervalSince(start) * 1000
     }
 }
 
-/// 状态或 live 一变就重新决定要不要播单次动作。
-private struct BurstTrigger: Equatable {
-    let state: CharacterState
-    let live: Bool
-}
-
-/// 一帧要画的全部参数。
-struct MascotFrame {
-    let pose: CharacterStatePose
-    /// 出场进度：0 = 透明、缩小、在下方；1 = 到位（中途略超过 1）。
-    let enter: Double
-    /// 浮到最高点时地面阴影最窄最淡：0…1。
-    let shadowFactor: Double
-}
-
-/// 把一帧画进 `Canvas`（Android Mascot.kt 里 Canvas 的那段）。变换的嵌套顺序和网页的 SVG 分组相同：
-/// 出场 → 身体（位移、缩放、倾斜，支点在脚下）→ 饰件绕各自的支点转 → 眼睛跟着视线平移、各自眨眼。
 enum MascotRenderer {
-    /// 身体缩放 / 倾斜的支点（网页 .nf-char-actor 的 transform-origin）。
-    private static let bodyPivot = CGPoint(x: 120, y: 195)
-    /// 出场缩放的支点（.nf-char-enter）。
-    private static let enterPivot = CGPoint(x: 120, y: 206)
-
-    static func draw(_ art: MascotArt, frame: MascotFrame, hero: Bool, in context: GraphicsContext, size: CGSize) {
-        let box = hero ? CharacterCatalog.heroViewBox : CharacterCatalog.iconViewBox
-        let width = Double(size.width)
-        let height = Double(size.height)
-        guard width > 0, height > 0 else { return }
-        let pose = frame.pose
-
-        // viewBox 等比放进画布并居中（SVG 默认的 preserveAspectRatio）。
-        let fit = min(width / box.width, height / box.height)
+    static func draw(_ art: MascotArt, frame: MascotFrame, hero: Bool, dark: Bool, box: CharacterViewBox,
+                     chat: Bool, enter: Double, in context: GraphicsContext, size: CGSize) {
+        let fit = size.height / box.height
         var canvas = context
-        canvas.translateBy(x: CGFloat((width - box.width * fit) / 2), y: CGFloat((height - box.height * fit) / 2))
-        canvas.scaleBy(x: CGFloat(fit), y: CGFloat(fit))
-        canvas.translateBy(x: CGFloat(-box.x), y: CGFloat(-box.y))
-
-        let alpha = min(1, max(0, frame.enter))
-
+        canvas.translateBy(x: chat ? 0 : (size.width - box.width * fit) / 2, y: 0)
+        canvas.scaleBy(x: fit, y: fit)
+        canvas.translateBy(x: -box.x, y: -box.y)
+        let pose = frame.pose
         if hero {
-            // 地面阴影：椭圆中心 (120, 226)、纵向半径 7.5；浮起来时变窄变淡。
-            let rx = art.spec.shadowRx * (1 - 0.16 * frame.shadowFactor)
-            let shadow = Path(ellipseIn: CGRect(x: 120 - rx, y: 218.5, width: rx * 2, height: 15))
-            canvas.fill(shadow, with: .color(Sm.ink.opacity((0.1 - 0.04 * frame.shadowFactor) * alpha)))
+            let rx = art.spec.shadowRx * (1 + pose.bodyOffsetY * 0.012)
+            let shadow = Path(ellipseIn: CGRect(x: 120 - rx, y: 220.5, width: rx * 2, height: 13))
+            let color = Color(argb: dark ? 0xFFAAB9D2 : 0xFF13233F)
+            canvas.fill(shadow, with: .color(color.opacity(0.105 + pose.bodyOffsetY * 0.003)))
         }
+        drawBody(art, frame: frame, dark: dark, in: canvas)
+        canvas.translateBy(x: frame.propX, y: frame.propY)
+        let scale = 0.86 + 0.14 * enter
+        canvas.scale(x: scale, y: scale, around: CGPoint(x: 244, y: 120))
+        drawProps(frame.parts, dark: dark, opacity: enter, in: canvas)
+    }
 
-        let enterScale = hero ? 0.62 + 0.38 * frame.enter : 1
-        let enterOffsetY = hero ? 34 * (1 - frame.enter) : 0
-
+    static func drawBody(_ art: MascotArt, frame: MascotFrame, dark: Bool, in canvas: GraphicsContext) {
+        let pose = frame.pose
+        let pivot = CharacterCatalog.pivots["body"]!
         var figure = canvas
-        figure.opacity = alpha
-        figure.translateBy(x: 0, y: CGFloat(enterOffsetY + pose.bodyOffsetY))
-        figure.scale(by: enterScale, around: enterPivot)
-        figure.scale(by: pose.bodyScale, around: bodyPivot)
-        figure.rotate(degrees: pose.bodyTiltDeg, around: bodyPivot)
-
+        figure.translateBy(x: frame.bodyX, y: pose.bodyOffsetY)
+        figure.rotate(degrees: pose.bodyTiltDeg, around: pivot)
+        figure.scale(x: pose.bodyScale, y: frame.scaleY, around: pivot)
         var accent = figure
         accent.rotate(degrees: pose.accentDeg, around: art.accentPivot)
-
-        drawLayers(art.backAccents, in: accent)
-        drawLayers(art.body, in: figure)
-        drawLayers(art.frontAccents, in: accent)
-
-        var gaze = figure
-        gaze.translateBy(x: CGFloat(pose.gazeX), y: CGFloat(pose.gazeY))
+        let rim = dark && CharacterCatalog.darkBodies.contains(art.spec.id)
+        drawLayers(art.backAccents, rim: rim, in: accent)
+        drawLayers(art.body, rim: rim, in: figure)
+        drawLayers(art.frontAccents, rim: rim, in: accent)
+        figure.translateBy(x: pose.gazeX, y: pose.gazeY)
         for eye in art.eyes {
-            var blink = gaze
+            var blink = figure
+            blink.rotate(degrees: eye.rotation, around: eye.center)
             blink.scale(x: 1, y: pose.eyeScaleY, around: eye.center)
-            blink.fill(eye.path, with: .color(eye.fill))
+            blink.fill(eye.path, with: .color(eye.fill.opacity(1 - frame.joy)))
+            if frame.joy > 0 {
+                var smile = figure
+                smile.translateBy(x: eye.center.x, y: eye.center.y)
+                smile.scaleBy(x: 1, y: frame.joy)
+                smile.stroke(MascotArt.smile, with: .color(eye.fill.opacity(frame.joy)), style: roundStroke(7))
+            }
         }
     }
 
-    private static func drawLayers(_ layers: [MascotLayer], in context: GraphicsContext) {
-        for layer in layers {
-            if let fill = layer.fill {
-                context.fill(layer.path, with: .color(fill), style: layer.fillStyle)
+    private static func roundStroke(_ width: Double) -> StrokeStyle {
+        StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
+    }
+
+    static func drawProps(_ parts: [PropPart], dark: Bool, opacity: Double = 1, in context: GraphicsContext) {
+        let palette = dark ? CharacterCatalog.dark : CharacterCatalog.light
+        var parent = context
+        for part in parts where part.opacity > 0 {
+            var layer = parent
+            layer.translateBy(x: part.x, y: part.y)
+            layer.rotate(by: .degrees(part.angle))
+            layer.scaleBy(x: part.sx, y: part.sy)
+            layer.opacity = part.opacity * opacity
+            if ["lens", "book", "note"].contains(part.name) { parent = layer }
+            for (index, pair) in MascotArt.props[part.name]!.enumerated() {
+                let (spec, path) = pair
+                if dark && index == 0 && ["book", "note", "pencil"].contains(part.name) {
+                    layer.stroke(path, with: .color(Color(argb: palette["ink"]!)), style: roundStroke(13))
+                }
+                if let fill = part.color ?? spec.fill {
+                    layer.fill(path, with: .color(Color(argb: palette[fill]!).opacity(spec.opacity)))
+                }
+                if let stroke = spec.stroke {
+                    // Path.trimmedPath takes a fraction. The timeline gives absolute SVG arc lengths.
+                    let length = part.name == "scribble" ? 73.300113 : (part.name == "mark" ? 28.228064 : 42)
+                    let segment = part.length.map { path.trimmedPath(from: 0, to: min(1, $0 / length)) } ?? path
+                    layer.stroke(segment, with: .color(Color(argb: palette[stroke]!).opacity(spec.opacity)), style: roundStroke(spec.width))
+                }
             }
+        }
+    }
+
+    private static func drawLayers(_ layers: [MascotLayer], rim: Bool, in context: GraphicsContext) {
+        if rim {
+            for layer in layers where layer.fill != nil {
+                context.stroke(layer.path, with: .color(Color(argb: 0xFF98ABC5).opacity(0.78)),
+                               style: roundStroke((layer.strokeStyle?.lineWidth ?? 0) + 6))
+            }
+        }
+        for layer in layers {
+            if let fill = layer.fill { context.fill(layer.path, with: .color(fill), style: layer.fillStyle) }
             if let stroke = layer.stroke, let style = layer.strokeStyle {
                 context.stroke(layer.path, with: .color(stroke), style: style)
             }
@@ -208,10 +184,6 @@ private extension GraphicsContext {
         translateBy(x: pivot.x, y: pivot.y)
         scaleBy(x: CGFloat(x), y: CGFloat(y))
         translateBy(x: -pivot.x, y: -pivot.y)
-    }
-
-    mutating func scale(by factor: Double, around pivot: CGPoint) {
-        scale(x: factor, y: factor, around: pivot)
     }
 
     /// 顺时针为正（坐标系 y 朝下，和 SVG 的 rotate 一样）。

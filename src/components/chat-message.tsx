@@ -19,8 +19,9 @@ import { PageProposal } from "@/components/page-proposal";
 import { isImageMimeType } from "@/lib/client-files";
 import { useModels } from "@/components/models-provider";
 import { AppIcon } from "@/components/app-icon";
-import type { CharacterState } from "@/lib/characters";
+import { deriveRunningCharacterActivity, type CharacterState } from "@/lib/characters";
 import type { Message, StoredProposal } from "@/types/chat";
+import { useExitValue } from "@/lib/use-exit-value";
 import { useT } from "@/components/i18n-provider";
 import { localizeFailureText } from "@/lib/failure-text";
 import { splitQuotedMessage } from "@/lib/chat-quote";
@@ -28,6 +29,9 @@ import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { ChatStreamContext } from "@/components/chat-stream-context";
 import { withLiveReply, type LiveReply } from "@/lib/chat-stream-store";
+
+// Keep the SVG tree intact while the active reply receives text deltas.
+const ReplyAvatar = memo(AppIcon);
 
 type GeneratedImage = NonNullable<Message["generatedImages"]>[number];
 
@@ -157,7 +161,7 @@ type ChatMessageProps = {
   editDraft?: string;
   // 最新のアシスタント回答にだけ渡す AI キャラクターのリアルタイム状態。
   characterState?: CharacterState;
-  // 回答の頭に出すキャラクターの大きさ。チャットは 32px、幅の狭いノートの AI パネルは小さくする。
+  // 回答の頭に出すキャラクターの大きさ。チャットは 40px、幅の狭いノートの AI パネルは 28px。
   characterSize?: number;
 };
 
@@ -234,7 +238,7 @@ export const ChatMessage = memo(function ChatMessage({
   canEdit = false,
   editDraft,
   characterState,
-  characterSize = 32,
+  characterSize = 40,
 }: ChatMessageProps) {
   const t = useT();
   const message = useLiveMessage(baseMessage, live);
@@ -305,9 +309,17 @@ export const ChatMessage = memo(function ChatMessage({
   // 回答したモデルの表示名。未知の ID（廃止したモデルなど）は誤った名前を出さないよう省く。
   // 画像は選んだチャットモデルに関係なく OpenAI の画像 API で作るので、生成成功・生成中・失敗のいずれでも画像の回答には出さない。
   const isImageAnswer = hasGeneratedImages || !!message.isGeneratingImage || !!message.isImageTurn;
+  const hideAssistantHeader = isImageAnswer && !message.failed && !message.content.trim();
+  const avatarState = shouldShowImagePreview ? "idle"
+    : characterState === "thinking" || characterState === "responding"
+      ? deriveRunningCharacterActivity(message.activity) ?? characterState
+      : characterState ?? "idle";
   const modelLabel = message.role === "ASSISTANT" && message.model && !isImageAnswer
     ? modelOptions.find((option) => option.id === message.model)?.label
     : undefined;
+  const retainedLabel = useExitValue(hideAssistantHeader ? null : modelLabel ?? "", 260);
+  const waitingSeconds = useExitValue(shouldShowThinking && !activity.length ? activitySeconds ?? -1 : null, 260);
+  const fadingWait = shouldShowImagePreview && !shouldShowActivity && waitingSeconds !== null;
 
   const userImages =
     message.role === "USER"
@@ -341,18 +353,28 @@ export const ChatMessage = memo(function ChatMessage({
       <div className={message.role === "USER" ? "user-turn-column w-full min-w-0" : "w-full min-w-0"}>
         {/* 自分の発言にはラベルを付けない。回答の上は製品名を繰り返さず、選んだ AI キャラクターと必要なモデル名だけを出す。 */}
         {message.role === "ASSISTANT" && (
-          <div className="notion-role-label is-assistant">
-            <AppIcon
-              size={characterSize}
-              state={characterState ?? "idle"}
-              animated={characterState !== undefined && characterState !== "idle" && characterState !== "hidden"}
-            />
+          <>
             <span className="sr-only">{t("AI reply")}</span>
-            {modelLabel && <span className="notion-role-model">{modelLabel}</span>}
-          </div>
-        )}
-        {shouldShowActivity && (
-          <ChatActivity steps={activity} isThinking={shouldShowThinking} seconds={activitySeconds} />
+            <div className="reply-header-slot" aria-hidden={hideAssistantHeader} inert={hideAssistantHeader}>
+              <div>
+                {retainedLabel !== null && (
+                  <div className="notion-role-label is-assistant">
+                    <ReplyAvatar size={characterSize} layout="chat" state={avatarState}
+                      animated={avatarState !== "idle" && avatarState !== "hidden"} />
+                    {retainedLabel && <span className="notion-role-model">{retainedLabel}</span>}
+                  </div>
+                )}
+              </div>
+            </div>
+            {(shouldShowActivity || fadingWait) && (
+              <div className="reply-header-slot" aria-hidden={fadingWait} inert={fadingWait}>
+                <div>
+                  <ChatActivity steps={activity} drawingImage={shouldShowImagePreview} isThinking={shouldShowThinking || fadingWait}
+                    seconds={fadingWait ? (waitingSeconds < 0 ? null : waitingSeconds) : activitySeconds} />
+                </div>
+              </div>
+            )}
+          </>
         )}
         {message.role === "ASSISTANT" ? (
           <div className="markdown-body">

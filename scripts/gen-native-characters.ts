@@ -4,17 +4,32 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   CHARACTER_DEFINITIONS,
+  CHARACTER_DWELL_MS,
+  CHARACTER_STATES,
+  characterOutcomeDurationMs,
   CHARACTER_HERO_VIEWBOX,
   CHARACTER_ICON_VIEWBOX,
   type CharacterEye,
   type CharacterLayerPath,
 } from "../src/lib/characters";
+import {
+  CHARACTER_ART,
+  POSTCARD_PATHS,
+  POSTCARD_COLORS,
+  CHARACTER_TIMING,
+  CHARACTER_PROP_VIEWBOX,
+  CHARACTER_FAB_VIEWBOX,
+  DARK_BODIES,
+  STILL_SECONDS,
+  propPalette,
+  type PropPath,
+} from "../src/lib/character-art";
 
 function hexToKotlinArgb(hex: string | undefined): string {
   if (!hex || hex === "none") return "null";
   const clean = hex.replace(/^#/, "").toUpperCase();
   if (clean.length === 6) return `0xFF${clean}L`;
-  if (clean.length === 8) return `0x${clean}L`;
+  if (clean.length === 8) return `0x${clean.slice(6)}${clean.slice(0, 6)}L`;
   throw new Error(`Unsupported color hex: ${hex}`);
 }
 
@@ -100,19 +115,94 @@ ${enumEntries}
     }
 }
 
-enum class CharacterState {
-    Idle,
-    Typing,
-    Thinking,
-    Responding,
-    Completed,
-    Error,
-    Hidden,
+enum class CharacterState(val stillSeconds: Float) {
+${CHARACTER_STATES.map((state) => `    ${enumName(state)}(${floatLit(STILL_SECONDS[state])}),`).join("\n")}
+    ;
+
+    val active get() = this == Thinking || this == Searching || this == Reading || this == Responding || this == Drafting
+    val hasProps get() = active || this == Completed || this == Error
+    val burstMs get() = when (this) {
+        Completed -> CharacterOutcome.Completed.durationMs
+        Error -> CharacterOutcome.Error.durationMs
+        else -> null
+    }
 }
 
-enum class CharacterOutcome {
-    Completed,
-    Error,
+enum class CharacterOutcome(val durationMs: Long) {
+    Completed(${characterOutcomeDurationMs("completed")}L),
+    Error(${characterOutcomeDurationMs("error")}L),
+}
+
+enum class CharacterActivityState(val state: CharacterState) {
+    Searching(CharacterState.Searching), Reading(CharacterState.Reading), Drafting(CharacterState.Drafting),
+}
+
+fun deriveRunningCharacterActivity(steps: List<ActivityStep>): CharacterActivityState? {
+    for (step in steps.asReversed()) {
+        when (step) {
+            is ActivityStep.Web -> if (!step.done) return CharacterActivityState.Searching
+            is ActivityStep.Tool -> if (!step.done) return if (step.name.startsWith("propose_") || step.name == "finish_page_draft")
+                CharacterActivityState.Drafting else CharacterActivityState.Reading
+            else -> Unit
+        }
+    }
+    return null
+}
+
+fun characterDwellMs(from: CharacterState, to: CharacterState, elapsedMs: Long): Long =
+    if (from != to && from.active && to.active) (${CHARACTER_DWELL_MS}L - elapsedMs).coerceAtLeast(0L) else 0L
+
+data class PropAnchor(val x: Float, val y: Float, val lens: Float, val top: Float, val fabX: Float, val fabY: Float)
+data class PropPath(val d: String, val fill: String?, val stroke: String?, val width: Float, val opacity: Float)
+data class CharacterViewBox(val x: Float, val y: Float, val width: Float, val height: Float)
+
+object PostcardArt {
+    val paths = mapOf(
+${Object.entries(POSTCARD_PATHS).map(([key, path]) => `        "${key}" to "${path}",`).join("\n")}
+    )
+${Object.entries(POSTCARD_COLORS).map(([mode, colors]) => `    val ${mode} = mapOf(\n${Object.entries(colors)
+    .map(([key, color]) => `        "${key}" to ${hexToKotlinArgb(color)},`).join("\n")}\n    )`).join("\n")}
+}
+
+object CharacterTiming {
+${Object.entries(CHARACTER_TIMING)
+  .map(([key, value]) => `    const val ${key} = ${floatLit(value)}`)
+  .join("\n")}
+}
+
+object CharacterProps {
+    val stage = CharacterViewBox(${CHARACTER_PROP_VIEWBOX.split(" ").map(Number).map(floatLit).join(", ")})
+    val fab = CharacterViewBox(${CHARACTER_FAB_VIEWBOX.split(" ").map(Number).map(floatLit).join(", ")})
+    val darkBodies = setOf(${DARK_BODIES.map((id) => `CharacterId.${enumName(id)}`).join(", ")})
+    val pivots = mapOf(
+${Object.entries(CHARACTER_ART.pivot)
+  .map(([name, [x, y]]) => `        "${name}" to (${floatLit(x)} to ${floatLit(y)}),`)
+  .join("\n")}
+    )
+    val anchors = mapOf(
+${Object.entries(CHARACTER_ART.anchors)
+  .map(([id, a]) => {
+    const fab = "fabOffset" in a ? a.fabOffset : { x: 0, y: 0 };
+    return `        CharacterId.${enumName(id)} to PropAnchor(${[a.propOffset.x, a.propOffset.y, a.lens, a.top, fab.x, fab.y].map(floatLit).join(", ")}),`;
+  })
+  .join("\n")}
+    )
+${[false, true]
+  .map(
+    (dark) =>
+      `    val ${dark ? "dark" : "light"} = mapOf(\n${Object.entries(propPalette(dark))
+        .map(([name, color]) => `        "${name}" to ${hexToKotlinArgb(color)},`)
+        .join("\n")}\n    )`,
+  )
+  .join("\n")}
+    val paths = mapOf(
+${Object.entries(CHARACTER_ART.paths)
+  .map(
+    ([name, paths]) =>
+      `        "${name}" to listOf(\n${paths.map(([d, fill, stroke, width = 0, opacity = 1]: PropPath) => `            PropPath("${d}", ${JSON.stringify(fill)}, ${JSON.stringify(stroke ?? null)}, ${floatLit(width)}, ${floatLit(opacity)}),`).join("\n")}\n        ),`,
+  )
+  .join("\n")}
+    )
 }
 
 data class CharacterPath(
@@ -211,20 +301,9 @@ ${defs}
 
     fun spec(id: CharacterId): CharacterArtSpec = specs.getValue(id)
 
-    fun pose(id: CharacterId, state: CharacterState): CharacterStatePose {
-        val m = spec(id).motion
-        return when (state) {
-            CharacterState.Idle, CharacterState.Hidden -> CharacterStatePose(0f, 0f, 1f, 0f, 0f, 0f, 1f)
-            CharacterState.Typing -> CharacterStatePose(1.5f, m.typingTiltDeg, 1f, m.typingAccentDeg, 0f, m.typingGazeY, 1f)
-            CharacterState.Thinking -> CharacterStatePose(-2f, m.thinkingTiltDeg, 1f, m.thinkingAccentDeg, m.thinkingGazeX, -2.5f, 1f)
-            CharacterState.Responding -> CharacterStatePose(-1f, m.respondingTiltDeg, 1.015f, m.respondingAccentDeg, 0f, 1.5f, 1f)
-            CharacterState.Completed -> CharacterStatePose(m.completedNodY * 0.4f, 1.2f, 1.02f, m.completedAccentDeg, 0f, 0f, 0.72f)
-            CharacterState.Error -> CharacterStatePose(m.errorDropY, m.errorTiltDeg, 0.985f, m.errorAccentDeg, 0f, 3.5f, 0.82f)
-        }
-    }
+    fun pose(id: CharacterId, state: CharacterState): CharacterStatePose = characterFrame(id, state).pose
 }
 
-/** Semantic state priority: Hidden > Error > Responding > Thinking > Completed > Typing > Idle. */
 fun resolveCharacterState(
     hidden: Boolean = false,
     hasError: Boolean = false,
@@ -232,9 +311,11 @@ fun resolveCharacterState(
     isThinking: Boolean = false,
     isCompleted: Boolean = false,
     isTyping: Boolean = false,
+    activityState: CharacterActivityState? = null,
 ): CharacterState = when {
     hidden -> CharacterState.Hidden
     hasError -> CharacterState.Error
+    activityState != null -> activityState.state
     isResponding -> CharacterState.Responding
     isThinking -> CharacterState.Thinking
     isCompleted -> CharacterState.Completed
@@ -250,10 +331,12 @@ fun deriveTurnCharacterState(
     outcome: CharacterOutcome? = null,
     isTyping: Boolean = false,
     hidden: Boolean = false,
+    activityState: CharacterActivityState? = null,
 ): CharacterState {
     val active = isBusy && !isStopping
     return resolveCharacterState(
         hidden = hidden,
+        activityState = if (active) activityState else null,
         hasError = outcome == CharacterOutcome.Error,
         isResponding = active && hasOutput,
         isThinking = active && !hasOutput,

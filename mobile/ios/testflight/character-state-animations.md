@@ -1,0 +1,1 @@
+Check character gestures while searching, reading and writing. Ask for an image in regular chat and in image mode. Check the smooth transition to the postcard, the selected character and the page turn. Try dark mode and Reduce Motion.

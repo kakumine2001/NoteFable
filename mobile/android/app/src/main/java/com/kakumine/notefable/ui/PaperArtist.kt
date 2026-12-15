@@ -1,10 +1,11 @@
 package com.kakumine.notefable.ui
 
 import android.animation.ValueAnimator
-import android.graphics.BitmapFactory
 import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -17,53 +18,74 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kakumine.notefable.R
-import java.lang.ref.WeakReference
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.kakumine.notefable.data.CharacterId
+import com.kakumine.notefable.data.CharacterStatePose
+import com.kakumine.notefable.data.MascotFrame
+import com.kakumine.notefable.data.PostcardArt
+import com.kakumine.notefable.data.PostcardPose
+import com.kakumine.notefable.data.PropPart
+import com.kakumine.notefable.data.ResolvedAppIcon
+import com.kakumine.notefable.data.postcardPose
+import com.kakumine.notefable.data.resolveAppIcon
 import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.exp
 import kotlin.math.sin
 
+private val arrivalEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
 @Composable
-internal fun GeneratingImagePreview() {
+internal fun GeneratingImagePreview(startedAt: Long) {
+    val animate = ValueAnimator.areAnimatorsEnabled()
+    val arrival = remember(startedAt, animate) {
+        Animatable(if (animate) ((SystemClock.uptimeMillis() - startedAt) / 300f).coerceIn(0f, 1f) else 1f)
+    }
+    LaunchedEffect(arrival) {
+        if (arrival.value < 1f) arrival.animateTo(1f, tween((300 * (1 - arrival.value)).toInt(), easing = androidx.compose.animation.core.LinearEasing))
+    }
     val shape = RoundedCornerShape(16.dp)
     Box(
-        Modifier.widthIn(max = 448.dp).fillMaxWidth().aspectRatio(1.5f).clip(shape)
+        Modifier.widthIn(max = 448.dp).fillMaxWidth().aspectRatio(1.5f)
+            .graphicsLayer {
+                alpha = arrivalEase.transform(arrival.value)
+                scaleX = 0.98f + 0.02f * alpha
+                scaleY = scaleX
+            }.clip(shape)
             .border(1.dp, Sm.pick(Color(0x0F0F172A), Color(0x1AFFFFFF)), shape),
     ) {
-        PaperArtist(Modifier.matchParentSize())
+        PaperArtist(Modifier.matchParentSize(), startedAt)
         Text(
             stringResource(R.string.generating_image),
             modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 8.dp, vertical = 20.dp)
@@ -75,47 +97,26 @@ internal fun GeneratingImagePreview() {
 }
 
 @Composable
-internal fun PaperReveal(modifier: Modifier) {
+internal fun PaperReveal(modifier: Modifier, startedAt: Long) {
     if (!ValueAnimator.areAnimatorsEnabled()) return
     val fold = remember { Animatable(0f) }
     LaunchedEffect(fold) { fold.animateTo(1f, tween(840)) }
-    if (fold.value < 1f) PaperArtist(modifier, fold)
+    if (fold.value < 1f) PaperArtist(modifier, startedAt, fold)
 }
 
-// Reuse the already decoded artwork during the handoff from the placeholder to the fold.
-private var cachedArt = WeakReference<ImageBitmap>(null)
-
-private fun sketchTime(millis: Long) = (millis * 0.00082 % 1000).toFloat()
-
+// Placeholder, image decoding and the diagonal fold share one monotonic origin.
 @Composable
-private fun PaperArtist(modifier: Modifier, fold: Animatable<Float, *>? = null) {
-    val assets = LocalContext.current.assets
-    val art = produceState(cachedArt.get(), assets) {
-        if (value == null) {
-            val bitmap = withContext(Dispatchers.IO) {
-                assets.open("paper_artist.png").use { BitmapFactory.decodeStream(it).asImageBitmap() }
-            }
-            cachedArt = WeakReference(bitmap)
-            value = bitmap
-        }
-    }
+private fun PaperArtist(modifier: Modifier, startedAt: Long, fold: Animatable<Float, *>? = null) {
+    val icon = resolveAppIcon(currentAppIcon())
+    val id = (icon as? ResolvedAppIcon.Character)?.characterId ?: CharacterId.Default
     val dark = Sm.isDark
-    // Seed each handoff from the frame clock's time base, before the first callback.
     val animate = ValueAnimator.areAnimatorsEnabled()
-    val time = remember(animate) {
-        mutableFloatStateOf(if (animate) sketchTime(SystemClock.uptimeMillis()) else 0f)
-    }
-    if (animate) {
-        LaunchedEffect(Unit) {
-            var last = 0L
-            while (true) {
-                withFrameMillis { now ->
-                    if (now - last >= 30) {
-                        time.floatValue = sketchTime(now)
-                        last = now
-                    }
-                }
-            }
+    val live = animate && rememberLifecycleResumed()
+    val time = remember(startedAt) { mutableFloatStateOf((SystemClock.uptimeMillis() - startedAt) / 1000f) }
+    LaunchedEffect(live, startedAt) {
+        if (!live) return@LaunchedEffect
+        while (true) withInfiniteAnimationFrameMillis { now ->
+            time.floatValue = (now - startedAt).coerceAtLeast(0L) / 1000f
         }
     }
     Canvas(modifier) {
@@ -128,7 +129,7 @@ private fun PaperArtist(modifier: Modifier, fold: Animatable<Float, *>? = null) 
             drawRect(if (dark) Color(0xFF242322) else Color(0xFFFCF8EF))
             translate((w - scale * 600) / 2, (h - scale * 400) / 2) {
                 scale(scale, pivot = Offset.Zero) {
-                    art.value?.let { drawArtist(it, dark, time.floatValue + 2.66f) }
+                    drawPostcard(id, dark, postcardPose(if (animate) time.floatValue else null))
                 }
             }
             if (fold != null) {
@@ -142,48 +143,117 @@ private fun PaperArtist(modifier: Modifier, fold: Animatable<Float, *>? = null) 
     }
 }
 
-// The sheet has two 600 × 400 landscapes, then the two expressions, shadow and spark (all at 2×).
-private fun DrawScope.drawArtist(art: ImageBitmap, dark: Boolean, clock: Float) {
-    fun sprite(x: Int, y: Int, w: Int, h: Int, left: Int, top: Int, width: Int = w, height: Int = h, alpha: Float = 1f) {
-        drawImage(art, IntOffset(2 * x, 2 * y), IntSize(2 * w, 2 * h), IntOffset(left, top), IntSize(width, height), alpha)
-    }
-    fun height(u: Float, ridge: Boolean): Float {
-        val a = PI * u
-        return (253 - sin(a) * (if (ridge) 49 - 25 * cos(6.4 * a) + 15 * sin(3 * a) else 44 + 17 * sin(3 * a))).toFloat()
-    }
-    val phase = clock % 5f
-    val forward = clock % 10 < 5
-    val t = phase / 5
-    val progress = t * t * (3 - 2 * t)
-    val u = if (forward) progress else 1 - progress
-    val edge = minOf(phase, 5f - phase)
-    val lift = exp(-40f * edge * edge)
-    val x = 123 + 394 * u
-    val y = height(u, forward) - 21 * lift
-    val ink = if (dark) Color(0xFFFF9A52) else Color(0xFFE46732)
-    fun trace(ridge: Boolean, start: Float, end: Float, opacity: Float) {
-        val path = Path()
-        for (i in 0..120) {
-            val p = start + (end - start) * i / 120
-            if (i == 0) path.moveTo(123 + 394 * p, height(p, ridge)) else path.lineTo(123 + 394 * p, height(p, ridge))
-        }
-        drawPath(path, ink, alpha = opacity, style = Stroke(3.35f, cap = StrokeCap.Round))
-    }
-    sprite(0, if (dark) 400 else 0, 600, 400, 0, 0)
-    trace(!forward, 0f, 1f, 1f - progress)
-    trace(forward, if (forward) 0f else u, if (forward) u else 1f, 1f)
-    translate(x, y) {
-        sprite(300, 860, 170, 40, -131, (270 - y).toInt())
-        val tilt = .068 * sin(clock * 3.6) + .05 * sin(clock * PI / 5)
-        rotate(Math.toDegrees(tilt).toFloat(), pivot = Offset.Zero) {
-            sprite(if (clock % 3.62f < .14f) 150 else 0, 800, 150, 160, -105, -138)
-        }
-        repeat(3) {
-            val age = (clock * 1.5f + it / 3f) % 1f
-            val r = (1 - age) * 6
-            val dx = (if (forward) -1 else 1) * (7 + age * 29)
-            val side = (2 * r).toInt()
-            if (side > 0) sprite(472, 868, 24, 24, (dx - r).toInt(), (-27 * age - r).toInt(), side, side, (1 - age) * (1 - lift))
+private val scenery by lazy { PostcardArt.paths.mapValues { PathParser().parsePathString(it.value).toPath() } }
+private val dots by lazy {
+    Path().apply {
+        for (x in 10 until 600 step 20) for (y in 10 until 400 step 20) {
+            addOval(Rect(Offset(x.toFloat(), y.toFloat()), 1.25f))
         }
     }
+}
+
+private fun DrawScope.place(x: Float, y: Float, radians: Float, k: Float, paint: DrawScope.() -> Unit) =
+    withTransform({
+        translate(x, y)
+        rotate(Math.toDegrees(radians.toDouble()).toFloat(), Offset.Zero)
+        scale(k, k, Offset.Zero)
+    }, paint)
+
+private fun DrawScope.drawPostcard(id: CharacterId, dark: Boolean, frame: PostcardPose) {
+    val palette = if (dark) PostcardArt.dark else PostcardArt.light
+    fun color(name: String) = Color(palette.getValue(name))
+    val ink = color("ink")
+    val sky = color("sky")
+    val sun = color("sun")
+    val paper = color("paper")
+    val wash = color("wash")
+    val guide = color("guide")
+    val t = frame.time
+    val u = frame.u
+    fun smooth(a: Float, b: Float, p: Float = u): Float {
+        val v = ((p - a) / (b - a)).coerceIn(0f, 1f)
+        return v * v * (3 - 2 * v)
+    }
+    fun stroke(w: Float) = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    fun paint(name: String, fill: Color? = null, width: Float = 4f, outline: Color = ink, alpha: Float = 1f) {
+        val path = scenery.getValue(name)
+        if (fill != null) drawPath(path, fill, alpha)
+        drawPath(path, outline, alpha, style = stroke(width))
+    }
+    fun star(x: Float, y: Float, r: Float, fill: Color) = place(x, y, 0f, r / 26) {
+        val path = propPaths.getValue("star").first().second
+        drawPath(path, fill)
+        drawPath(path, ink, style = stroke(6.2f))
+    }
+    drawPath(dots, guide, alpha = 0.46f)
+    val peek = sin(t * 1.55f)
+    val look = sin(PI.toFloat() * u)
+    val gaze = if (id == CharacterId.Loop) 0.46f else 1f
+    place(115 - 4 * peek + frame.intro * 9, 207 + 6 * peek + frame.intro * 12, -0.29f + 0.05f * peek + 0.06f * frame.intro, 0.76f) {
+        translate(-120f, -120f) {
+            val pose = CharacterStatePose(0f, 0f, 1f, 0f, (3 + 5 * look) * gaze, (-8 + 7 * look) * gaze, frame.blink)
+            drawCharacterBody(id, MascotFrame(pose, 0f, 1f, 0f, 0f, 0f, emptyList()), dark)
+        }
+    }
+    paint("peek")
+    place(314f, 175 + 8 * frame.intro, -0.083f, 1f) {
+        drawRoundRect(color("shadow"), Offset(-144f, -99f), Size(310f, 225f), CornerRadius(8f))
+        paint("frame", paper, 5.4f)
+        val inset = Path().apply { addRoundRect(RoundRect(Rect(-136f, -92f, 134f, 76f), CornerRadius(2f))) }
+        drawPath(inset, color("leaf"))
+        clipPath(inset) {
+            paint("grid", width = 1.4f, outline = guide)
+            val fade = 1 - smooth(0.81f, 0.99f)
+            val open = smooth(0.01f, 0.42f)
+            drawOval(wash, Offset(-76 - open * 265, 61 - open * 191), Size(open * 530, open * 382), alpha = fade)
+            val radius = smooth(0.18f, 0.43f) * 26
+            if (radius >= 0.1f) place(if (frame.hills) -54f else 37f, -18f, 0f, radius / 30) {
+                drawCircle(sun, 30f, Offset.Zero, alpha = fade)
+                drawCircle(ink, 30f, Offset.Zero, alpha = fade, style = stroke(3.8f))
+                repeat(8) { i -> rotate(45f * i, Offset.Zero) { paint("ray", width = 3.6f, alpha = fade) } }
+            }
+            val m = smooth(0.275f, 0.655f)
+            if (m > 0f) clipRect(-138f, -93f, -138 + 276 * m, 77f) {
+                if (frame.hills) {
+                    paint("hills", paper, alpha = fade)
+                    paint("river", sky, 4.5f, alpha = fade)
+                    fun pine(x: Float, y: Float, k: Float) = place(x, y, 0f, k) {
+                        paint("trunk", width = 5f, alpha = fade)
+                        paint("pine", ink, 3.4f, alpha = fade)
+                    }
+                    pine(74f, 12f, 0.9f)
+                    pine(41f, 24f, 0.63f)
+                    pine(-96f, 64f, 0.55f)
+                } else {
+                    paint("mountain", paper, 4.8f, alpha = fade)
+                    paint("snow", wash, 3.7f, alpha = fade)
+                    paint("ridge", sky, 4.5f, alpha = fade)
+                    paint("water", wash, alpha = fade)
+                    paint("ripple", outline = sky, alpha = fade)
+                }
+            }
+            val f = smooth(0.47f, 0.8f)
+            if (f > 0.01f) place(-24 + 138 * f, -53 - 16 * f - 6 * sin(PI.toFloat() * f), 0f, smooth(0f, 0.18f, f)) {
+                drawPath(scenery.getValue("trail"), sky, fade,
+                    style = Stroke(2.8f, cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 6f))))
+                place(0f, 0f, 0.27f, 0.35f) {
+                    paint("plane", paper, 5.5f, alpha = fade)
+                    paint("folds", width = 5.5f, alpha = fade)
+                }
+            }
+            for (x in listOf(-46f, 44f)) for (y in listOf(-36f, 20f)) {
+                translate(x, y) { paint("cross", width = 1.7f, alpha = 0.18f) }
+            }
+        }
+        drawPath(inset, ink, style = stroke(3.4f))
+        paint("caption", outline = guide)
+        listOf(sky, sun, color("orange")).forEachIndexed { i, c -> drawCircle(c, 3.7f, Offset(105f + i * 13, 93f)) }
+        place(-130f, -100f, -0.44f, 1f) {
+            paint("tape", sun, 2.8f, alpha = 0.91f)
+            paint("shine", width = 3f, outline = paper, alpha = 0.35f)
+        }
+        place(frame.pencilX, frame.pencilY, frame.angle, 0.84f) { drawProps(listOf(PropPart("pencil", 0f, 0f)), dark) }
+    }
+    star(503f, 89f, 16 + 2 * sin(t * 1.6f), sun)
+    star(527f, 115f, 8f, color("orange"))
 }

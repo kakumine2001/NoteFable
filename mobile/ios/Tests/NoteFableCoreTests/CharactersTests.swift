@@ -1,7 +1,7 @@
 import XCTest
 @testable import NoteFableCore
 
-/// Android CharactersTest 的移植，加上动画时间线（Mascot.kt 的 InfiniteTransition / Animatable）的数值检查。
+/// 与 Android CharactersTest 共用的状态优先级、静帧、道具和动画时间线检查。
 /// Android 那条经 ChatUiState 的用例在这里直接喂同样的回合信号给 deriveTurnCharacterState。
 final class CharactersTests: XCTestCase {
     func testAllSevenCharactersAreRegisteredWithQuillAsTheDefaultAndContrastFixed() {
@@ -130,197 +130,76 @@ final class CharactersTests: XCTestCase {
         XCTAssertEqual(deriveTurnCharacterState(isBusy: false, outcome: .error, isTyping: true), .error)
         XCTAssertEqual(deriveTurnCharacterState(isBusy: false, outcome: .error, isTyping: true, hidden: true), .hidden)
 
-        XCTAssertEqual(CharacterOutcome.completed.durationMs, 650)
-        XCTAssertEqual(CharacterOutcome.error.durationMs, 950)
+        XCTAssertEqual(CharacterOutcome.completed.durationMs, 1000)
+        XCTAssertEqual(CharacterOutcome.error.durationMs, 1100)
     }
 
-    func testReducedMotionPreservesDistinctStaticPosesAcrossAllSevenCharacters() {
-        let visibleStates: [CharacterState] = [.idle, .typing, .thinking, .responding, .completed, .error]
-        let phases = CharacterMotionPhases(floatPhase: 0.8, thinkPhase: -0.6, respondPhase: 0.7, burstBell: 1)
+    func testPropsAndReducedMotionForEveryCharacter() {
+        for paths in CharacterCatalog.paths.values {
+            for path in paths { XCTAssertTrue(SVGPathData.isValid(path.d), path.d) }
+        }
         for id in CharacterId.allCases {
-            for hero in [false, true] {
-                let poses = visibleStates.map { state -> CharacterStatePose in
-                    let drawPose = computeCharacterDrawPose(
-                        characterId: id, state: state, hero: hero, reducedMotion: true, live: false, phases: phases
-                    )
-                    XCTAssertEqual(drawPose, CharacterCatalog.pose(id, state))
-                    // 降低动画优先于 live。
-                    XCTAssertEqual(
-                        computeCharacterDrawPose(
-                            characterId: id, state: state, hero: hero, reducedMotion: true, live: true, phases: phases
-                        ),
-                        drawPose
-                    )
-                    return drawPose
+            let poses = CharacterState.allCases.filter { $0 != .hidden }.map { CharacterCatalog.pose(id, $0) }
+            XCTAssertEqual(Set(poses).count, 9)
+            for state in CharacterState.allCases {
+                let frame = CharacterMotionTimeline.frame(id, state)
+                XCTAssertEqual(!frame.parts.isEmpty, state.hasProps)
+                XCTAssertTrue(frame.parts.allSatisfy { CharacterCatalog.paths[$0.name] != nil })
+                if let ms = state.burstMs {
+                    let end = CharacterMotionTimeline.frame(id, state, seconds: Double(ms) / 1000)
+                    XCTAssertEqual(end.pose, poses[0])
+                    XCTAssertTrue(end.parts.allSatisfy { $0.opacity == 0 })
+                    XCTAssertEqual(CharacterMotionTimeline.frame(id, state, seconds: 4.9).pose, poses[0])
                 }
-                XCTAssertEqual(Set(poses).count, visibleStates.count, "\(id) hero=\(hero)")
-                XCTAssertEqual(
-                    computeCharacterDrawPose(characterId: id, state: .hidden, hero: hero, reducedMotion: true, live: false),
-                    CharacterStatePose(0, 0, 1, 0, 0, 0, 1)
-                )
-                XCTAssertEqual(
-                    computeCharacterDrawPose(characterId: id, state: .hidden, hero: hero, reducedMotion: false, live: true, phases: phases),
-                    CharacterStatePose(0, 0, 1, 0, 0, 0, 1)
-                )
             }
+            XCTAssertEqual(CharacterMotionTimeline.frame(id, .drafting).parts.first?.x, 240)
+            XCTAssertEqual(CharacterMotionTimeline.frame(id, .completed).joy, 1)
         }
     }
 
-    func testLivePosesFollowThePhasesWithSmallerTravelForIcons() {
-        let m = CharacterCatalog.spec(.quill).motion
-        let top = CharacterMotionPhases(floatPhase: 1, blinkScale: 0.12, idleAccentWave: 1)
-
-        let hero = computeCharacterDrawPose(characterId: .quill, state: .idle, hero: true, reducedMotion: false, live: true, phases: top)
-        XCTAssertEqual(hero, CharacterStatePose(-m.floatAmplitude, m.idleBodyTiltDeg, 1, m.idleAccentDeg, 0, 0, 0.12))
-        let icon = computeCharacterDrawPose(characterId: .quill, state: .idle, hero: false, reducedMotion: false, live: true, phases: top)
-        XCTAssertEqual(icon.bodyOffsetY, -m.floatAmplitude * 0.42, accuracy: 1e-9)
-
-        // 静止相位下的 idle 就是原位。
-        XCTAssertEqual(
-            computeCharacterDrawPose(characterId: .quill, state: .idle, hero: true, reducedMotion: false, live: true),
-            CharacterStatePose(0, 0, 1, 0, 0, 0, 1)
-        )
-
-        let typing = computeCharacterDrawPose(
-            characterId: .quill, state: .typing, hero: true, reducedMotion: false, live: true,
-            phases: CharacterMotionPhases(typingProgress: 1)
-        )
-        XCTAssertEqual(typing, CharacterCatalog.pose(.quill, .typing))
-
-        let thinking = computeCharacterDrawPose(
-            characterId: .quill, state: .thinking, hero: true, reducedMotion: false, live: true,
-            phases: CharacterMotionPhases(thinkPhase: 1)
-        )
-        XCTAssertEqual(thinking.bodyOffsetY, -2)
-        XCTAssertEqual(thinking.bodyTiltDeg, m.thinkingTiltDeg)
-        XCTAssertEqual(thinking.accentDeg, m.thinkingAccentDeg)
-        XCTAssertEqual(thinking.gazeX, m.thinkingGazeX)
-
-        let nodHero = computeCharacterDrawPose(
-            characterId: .quill, state: .completed, hero: true, reducedMotion: false, live: true,
-            phases: CharacterMotionPhases(burstBell: 1)
-        )
-        XCTAssertEqual(nodHero.bodyOffsetY, m.completedNodY)
-        XCTAssertEqual(nodHero.eyeScaleY, 0.35, accuracy: 1e-9)
-        let dropIcon = computeCharacterDrawPose(
-            characterId: .quill, state: .error, hero: false, reducedMotion: false, live: true,
-            phases: CharacterMotionPhases(burstBell: 1)
-        )
-        XCTAssertEqual(dropIcon.bodyOffsetY, m.errorDropY * 0.65, accuracy: 1e-9)
-        XCTAssertEqual(dropIcon.gazeY, 5)
-    }
-
-    func testEasingMatchesCssCubicBezier() {
-        XCTAssertEqual(CharacterEasing.linear.value(at: 0.3), 0.3, accuracy: 1e-6)
-        XCTAssertEqual(CharacterEasing.easeInOut.value(at: 0), 0)
-        XCTAssertEqual(CharacterEasing.easeInOut.value(at: 1), 1)
-        XCTAssertEqual(CharacterEasing.easeInOut.value(at: 0.5), 0.5, accuracy: 1e-6)
-        XCTAssertEqual(CharacterEasing.easeInOut.value(at: 0.25), 0.129, accuracy: 0.002)
-        // ease-in-out 是对称的：正放和倒放同一条曲线。
-        XCTAssertEqual(
-            CharacterEasing.easeInOut.value(at: 0.2) + CharacterEasing.easeInOut.value(at: 0.8), 1, accuracy: 1e-6
-        )
-        XCTAssertGreaterThan(CharacterEasing.easeOut.value(at: 0.5), 0.5)
-        // 出场曲线会冲过 1 再落回来。
-        let peak = stride(from: 0.0, through: 1.0, by: 0.01).map { CharacterEasing.enter.value(at: $0) }.max() ?? 0
-        XCTAssertGreaterThan(peak, 1.05)
-        XCTAssertLessThan(peak, 1.2)
-        XCTAssertEqual(CharacterEasing.enter.value(at: -1), 0)
-        XCTAssertEqual(CharacterEasing.enter.value(at: 2), 1)
-    }
-
-    func testEntranceWaitsEightyMillisecondsThenTakesFiveHundredSixty() {
-        XCTAssertEqual(CharacterMotionTimeline.enterProgress(elapsedMs: 0), 0)
-        XCTAssertEqual(CharacterMotionTimeline.enterProgress(elapsedMs: 80), 0)
-        XCTAssertGreaterThan(CharacterMotionTimeline.enterProgress(elapsedMs: 200), 0)
-        XCTAssertGreaterThan(CharacterMotionTimeline.enterProgress(elapsedMs: 500), 1)
-        XCTAssertEqual(CharacterMotionTimeline.enterProgress(elapsedMs: 640), 1)
-        XCTAssertEqual(CharacterMotionTimeline.enterProgress(elapsedMs: 5000), 1)
-        XCTAssertEqual(CharacterMotionTimeline.enterTotalMs, 640)
-    }
-
-    func testLoopsUseTheWebKeyframeTimings() {
-        let quill = CharacterCatalog.spec(.quill).motion // 浮动周期 4300ms
-        func phases(_ ms: Double, _ state: CharacterState = .idle) -> CharacterMotionPhases {
-            CharacterMotionTimeline.phases(state: state, motion: quill, loopElapsedMs: ms)
+    func testActivityOverridesOutputAndDwellOnlyAppliesMidTurn() {
+        let web = ActivityStep.web(id: "a", done: false)
+        let read = ActivityStep.tool(id: "b", done: false, name: "read_note")
+        XCTAssertEqual(deriveRunningCharacterActivity([web]), .searching)
+        XCTAssertEqual(deriveRunningCharacterActivity([web, read, .web(id: "c", done: true)]), .reading)
+        for name in ["finish_page_draft", "propose_note_edit"] {
+            let write = ActivityStep.tool(id: "c", done: false, name: name)
+            let activity = deriveRunningCharacterActivity([web, read, write])
+            XCTAssertEqual(deriveTurnCharacterState(isBusy: true, hasOutput: true, activityState: activity), .drafting)
+            XCTAssertEqual(deriveTurnCharacterState(isBusy: true, isStopping: true, activityState: activity), .idle)
         }
-
-        // 浮动：等 500ms，再用半个周期升到最高点、半个周期落回。
-        XCTAssertEqual(phases(0).floatPhase, 0)
-        XCTAssertEqual(phases(500).floatPhase, 0)
-        XCTAssertEqual(phases(500 + 2150).floatPhase, 1, accuracy: 1e-6)
-        XCTAssertEqual(phases(500 + 1075).floatPhase, 0.5, accuracy: 1e-6)
-        XCTAssertEqual(phases(500 + 4300 + 2150).floatPhase, 1, accuracy: 1e-6)
-        XCTAssertEqual(phases(500 + 4300 * 3).floatPhase, 0, accuracy: 1e-6)
-
-        // 眨眼：等 1500ms；周期 5600ms 里 1.8% 处闭一次，53.8% 和 57.4% 处连闭两次。
-        XCTAssertEqual(phases(1000).blinkScale, 1)
-        XCTAssertEqual(phases(1500 + 5600 * 0.018).blinkScale, 0.12, accuracy: 1e-6)
-        XCTAssertEqual(phases(1500 + 5600 * 0.036).blinkScale, 1, accuracy: 1e-6)
-        XCTAssertEqual(phases(1500 + 2000).blinkScale, 1, accuracy: 1e-6)
-        XCTAssertEqual(phases(1500 + 5600 * 0.538).blinkScale, 0.12, accuracy: 1e-6)
-        XCTAssertEqual(phases(1500 + 5600 * 0.574).blinkScale, 0.12, accuracy: 1e-6)
-        XCTAssertEqual(phases(1500 + 5600 * 1.018).blinkScale, 0.12, accuracy: 1e-6)
-
-        // 饰件：等 1800ms；周期 6400ms 的前 10% 抖一下（1 → -0.3 → 0.45 → 0）。
-        XCTAssertEqual(phases(1800).idleAccentWave, 0)
-        XCTAssertEqual(phases(1800 + 192).idleAccentWave, 1, accuracy: 1e-6)
-        XCTAssertEqual(phases(1800 + 384).idleAccentWave, -0.3, accuracy: 1e-6)
-        XCTAssertEqual(phases(1800 + 512).idleAccentWave, 0.45, accuracy: 1e-6)
-        XCTAssertEqual(phases(1800 + 3000).idleAccentWave, 0, accuracy: 1e-6)
-
-        // 思考：-1 → 1 → -1，一个来回 2.6s；回答：0 → 1 → 0，一个来回 1.9s。都不延迟。
-        XCTAssertEqual(phases(0).thinkPhase, -1)
-        XCTAssertEqual(phases(650).thinkPhase, 0, accuracy: 1e-6)
-        XCTAssertEqual(phases(1300).thinkPhase, 1, accuracy: 1e-6)
-        XCTAssertEqual(phases(2600 + 1300).thinkPhase, 1, accuracy: 1e-6)
-        XCTAssertEqual(phases(0).respondPhase, 0)
-        XCTAssertEqual(phases(950).respondPhase, 1, accuracy: 1e-6)
-        XCTAssertEqual(phases(1900 + 475).respondPhase, 0.5, accuracy: 1e-6)
-
-        // 没在循环时全部归位。
-        XCTAssertEqual(CharacterMotionTimeline.phases(state: .idle, motion: quill, loopElapsedMs: nil), .rest)
-        for state in CharacterState.allCases {
-            XCTAssertEqual(CharacterMotionTimeline.loops(state), [.idle, .typing, .thinking, .responding].contains(state))
+        XCTAssertEqual(characterDwellMs(from: .thinking, to: .reading, elapsedMs: 70), 250)
+        for state in CharacterState.allCases where !state.active {
+            XCTAssertEqual(characterDwellMs(from: .reading, to: state, elapsedMs: 10), 0)
+            XCTAssertEqual(characterDwellMs(from: state, to: .reading, elapsedMs: 10), 0)
         }
     }
 
-    func testTypingEasesInAndOneShotsRiseThenSettleBackToRest() {
-        let motion = CharacterCatalog.spec(.piko).motion
+    func testPureImageHeader() {
+        var message = UiMessage("a", .assistant, "", generatingImage: true)
+        XCTAssertTrue(message.hideAssistantHeader(body: ""))
+        message.generatingImage = false
+        XCTAssertTrue(message.hideAssistantHeader(body: " "))
+        message.activity = [.thought(id: "t", text: "Thinking")]
+        XCTAssertTrue(message.hideAssistantHeader(body: ""))
+        message.generatingImage = true
+        XCTAssertTrue(message.drawingImage)
+        XCTAssertFalse(message.hideAssistantHeader(body: "Text"))
+        message.errorDetail = "Failed"
+        XCTAssertFalse(message.hideAssistantHeader(body: ""))
+    }
 
-        // typing：160ms 过渡；一出现就是 typing 时直接到位。
-        XCTAssertEqual(CharacterMotionTimeline.phases(state: .typing, motion: motion, loopElapsedMs: 0).typingProgress, 1)
-        XCTAssertEqual(
-            CharacterMotionTimeline.phases(state: .typing, motion: motion, loopElapsedMs: 0, typingElapsedMs: 0).typingProgress, 0
-        )
-        let halfway = CharacterMotionTimeline.phases(state: .typing, motion: motion, loopElapsedMs: 0, typingElapsedMs: 80).typingProgress
-        XCTAssertGreaterThan(halfway, 0.5)
-        XCTAssertLessThan(halfway, 1)
-        XCTAssertEqual(
-            CharacterMotionTimeline.phases(state: .typing, motion: motion, loopElapsedMs: 0, typingElapsedMs: 160).typingProgress, 1
-        )
-        XCTAssertEqual(
-            CharacterMotionTimeline.phases(state: .idle, motion: motion, loopElapsedMs: 0, typingElapsedMs: 160).typingProgress, 0
-        )
-
-        // completed 540ms、error 600ms：升到顶再落回 0，只播一次。
-        XCTAssertEqual(CharacterMotionTimeline.burstDurationMs(.completed), 540)
-        XCTAssertEqual(CharacterMotionTimeline.burstDurationMs(.error), 600)
-        XCTAssertNil(CharacterMotionTimeline.burstDurationMs(.idle))
-        for state in [CharacterState.completed, .error] {
-            let duration = CharacterMotionTimeline.burstDurationMs(state) ?? 0
-            XCTAssertEqual(CharacterMotionTimeline.burstBell(state: state, elapsedMs: 0), 0)
-            let samples = stride(from: 0.0, through: duration, by: 1).map {
-                CharacterMotionTimeline.burstBell(state: state, elapsedMs: $0)
-            }
-            XCTAssertEqual(samples.max() ?? 0, 1, accuracy: 0.05)
-            XCTAssertTrue(samples.allSatisfy { $0 >= 0 && $0 <= 1 })
-            XCTAssertEqual(CharacterMotionTimeline.burstBell(state: state, elapsedMs: duration), 0)
-            XCTAssertEqual(CharacterMotionTimeline.burstBell(state: state, elapsedMs: duration + 1000), 0)
-            XCTAssertEqual(
-                CharacterMotionTimeline.phases(state: state, motion: motion, loopElapsedMs: nil, burstElapsedMs: nil).burstBell, 0
-            )
-        }
-        XCTAssertEqual(CharacterMotionTimeline.burstBell(state: .idle, elapsedMs: 100), 0)
+    func testPostcardAndBodyTransitions() {
+        let still = PostcardPose(seconds: nil)
+        XCTAssertEqual(still.u, 0.681)
+        XCTAssertFalse(still.hills)
+        XCTAssertEqual(still.intro, 0)
+        XCTAssertEqual(PostcardPose(seconds: 0).u, 0.05)
+        XCTAssertTrue(PostcardPose(seconds: 8.6).hills)
+        for path in PostcardArt.paths.values { XCTAssertTrue(SVGPathData.isValid(path), path) }
+        let from = CharacterMotionTimeline.frame(.loop, .searching, seconds: 0.8)
+        let to = CharacterMotionTimeline.frame(.loop, .reading, seconds: 0.4)
+        XCTAssertEqual(to.blending(from: from, elapsed: 0).pose, from.pose)
+        XCTAssertEqual(to.blending(from: from, elapsed: 0.14).pose, to.pose)
     }
 }

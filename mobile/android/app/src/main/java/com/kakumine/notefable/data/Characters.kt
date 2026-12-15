@@ -17,19 +17,225 @@ enum class CharacterId(val id: String, val displayName: String, val isDefault: B
     }
 }
 
-enum class CharacterState {
-    Idle,
-    Typing,
-    Thinking,
-    Responding,
-    Completed,
-    Error,
-    Hidden,
+enum class CharacterState(val stillSeconds: Float) {
+    Idle(0f),
+    Typing(0.85f),
+    Thinking(0.38f),
+    Searching(0.5f),
+    Reading(1.2f),
+    Responding(0.82f),
+    Drafting(1.12f),
+    Completed(0.36f),
+    Error(0.52f),
+    Hidden(0f),
+    ;
+
+    val active get() = this == Thinking || this == Searching || this == Reading || this == Responding || this == Drafting
+    val hasProps get() = active || this == Completed || this == Error
+    val burstMs get() = when (this) {
+        Completed -> CharacterOutcome.Completed.durationMs
+        Error -> CharacterOutcome.Error.durationMs
+        else -> null
+    }
 }
 
-enum class CharacterOutcome {
-    Completed,
-    Error,
+enum class CharacterOutcome(val durationMs: Long) {
+    Completed(1000L),
+    Error(1100L),
+}
+
+enum class CharacterActivityState(val state: CharacterState) {
+    Searching(CharacterState.Searching), Reading(CharacterState.Reading), Drafting(CharacterState.Drafting),
+}
+
+fun deriveRunningCharacterActivity(steps: List<ActivityStep>): CharacterActivityState? {
+    for (step in steps.asReversed()) {
+        when (step) {
+            is ActivityStep.Web -> if (!step.done) return CharacterActivityState.Searching
+            is ActivityStep.Tool -> if (!step.done) return if (step.name.startsWith("propose_") || step.name == "finish_page_draft")
+                CharacterActivityState.Drafting else CharacterActivityState.Reading
+            else -> Unit
+        }
+    }
+    return null
+}
+
+fun characterDwellMs(from: CharacterState, to: CharacterState, elapsedMs: Long): Long =
+    if (from != to && from.active && to.active) (320L - elapsedMs).coerceAtLeast(0L) else 0L
+
+data class PropAnchor(val x: Float, val y: Float, val lens: Float, val top: Float, val fabX: Float, val fabY: Float)
+data class PropPath(val d: String, val fill: String?, val stroke: String?, val width: Float, val opacity: Float)
+data class CharacterViewBox(val x: Float, val y: Float, val width: Float, val height: Float)
+
+object PostcardArt {
+    val paths = mapOf(
+        "plane" to "M-49-12 Q-6-23 51-31 L7 33 -12 10 -31 29 -24 2 Z",
+        "folds" to "M-24 2 51-31 M-31 29 -6 18",
+        "ray" to "M0-42V-50",
+        "trunk" to "M0 0V-27",
+        "pine" to "M0-63L-15-32H-8L-23-10H22L9-32H15Z",
+        "peek" to "M69 139l-12-12M88 125l-4-18",
+        "frame" to "M-153-109Q-1-113 150-109L154 109Q48 114-154 110Z",
+        "hills" to "M-142 2Q-84-20-12 23Q70 56 141-5V85H-142Z",
+        "river" to "M-140 67C-74 67 66-53 147 13V90H-140Z",
+        "mountain" to "M-144 39L-63-46L23 37L74 1L149 53V90H-144Z",
+        "snow" to "M-91-16L-63-46L-35-19L-54-22L-62-12L-71-24Z",
+        "ridge" to "M-154 73Q-82 14-25 36Q9 50 49 21Q89-6 143 32V94H-154Z",
+        "water" to "M-140 70Q-52 28 18 55T147 51V93H-140Z",
+        "ripple" to "M-58 67Q-14 56 18 67",
+        "trail" to "M-56 5Q-31-7-13 0",
+        "cross" to "M-7 0H7M0-7V7",
+        "caption" to "M-135 93H-63M-49 93H-36",
+        "tape" to "M-54-14L55-16L52-9L56-3L53 3L56 9L53 15L-56 16L-53 10L-57 4L-53-2L-56-8Z",
+        "shine" to "M-32-6H25",
+        "grid" to "M-120 -92v169M-96 -92v169M-72 -92v169M-48 -92v169M-24 -92v169M0 -92v169M24 -92v169M48 -92v169M72 -92v169M96 -92v169M120 -92v169M-136 -75h270M-136 -51h270M-136 -27h270M-136 -3h270M-136 21h270M-136 45h270M-136 69h270",
+    )
+    val light = mapOf(
+        "ink" to 0xFF081832L,
+        "sky" to 0xFF408CE2L,
+        "sun" to 0xFFFFE878L,
+        "orange" to 0xFFE8612CL,
+        "wash" to 0xFFDCEBFFL,
+        "paper" to 0xFFFFFFFFL,
+        "leaf" to 0xFFF7F6F2L,
+        "guide" to 0x24574A3DL,
+        "shadow" to 0x1613233FL,
+    )
+    val dark = mapOf(
+        "ink" to 0xFFE1ECFFL,
+        "sky" to 0xFF5BA3F5L,
+        "sun" to 0xFFC7A942L,
+        "orange" to 0xFFFF854FL,
+        "wash" to 0xFF243850L,
+        "paper" to 0xFF2F2E31L,
+        "leaf" to 0xFF343539L,
+        "guide" to 0x1FF4EDDBL,
+        "shadow" to 0x45000000L,
+    )
+}
+
+object CharacterTiming {
+    const val breath = 2.3f
+    const val blink = 7.8f
+    const val blinkStagger = 0.18f
+    const val idleAccent = 5.6f
+    const val thinking = 3.3f
+    const val dots = 1.65f
+    const val dotStagger = 0.19f
+    const val searching = 2.5f
+    const val reading = 2.9f
+    const val writing = 1.62f
+    const val writingStart = 0.44f
+    const val drafting = 2.2f
+    const val starStagger = 0.057f
+    const val errorEnd = 1.04f
+}
+
+object CharacterProps {
+    val stage = CharacterViewBox(8f, 0f, 312f, 222f)
+    val fab = CharacterViewBox(5f, 0f, 296f, 222f)
+    val darkBodies = setOf(CharacterId.Foldie, CharacterId.Loop, CharacterId.Piko, CharacterId.Orbit, CharacterId.Velo)
+    val pivots = mapOf(
+        "body" to (120f to 195f),
+        "pencil" to (0f to 0f),
+        "book" to (0f to 0f),
+        "lens" to (0f to 0f),
+        "note" to (0f to 0f),
+        "star" to (0f to 0f),
+        "bang" to (0f to 0f),
+    )
+    val anchors = mapOf(
+        CharacterId.Quill to PropAnchor(0f, 0f, 0f, 0f, 0f, 0f),
+        CharacterId.Foldie to PropAnchor(2f, 0f, 3f, 5f, 0f, 0f),
+        CharacterId.Piko to PropAnchor(-12f, -4f, -4f, -4f, 0f, 0f),
+        CharacterId.Velo to PropAnchor(5f, 0f, 9f, 6f, 0f, 0f),
+        CharacterId.Sora to PropAnchor(10f, 1f, 2f, 0f, 0f, 0f),
+        CharacterId.Loop to PropAnchor(6f, -3f, 11f, 5f, 0f, 0f),
+        CharacterId.Orbit to PropAnchor(16f, 1f, -21f, -29f, 24f, -10f),
+    )
+    val light = mapOf(
+        "edge" to 0xFF0F172AL,
+        "paper" to 0xFFFFFFFFL,
+        "leaf" to 0xFFF7F6F2L,
+        "wood" to 0xFFFFEBC6L,
+        "shade" to 0xFF2A6FC0L,
+        "shine" to 0xFF85C5FFL,
+        "ink" to 0xFF0F172AL,
+        "sky" to 0xFF408CE2L,
+        "sun" to 0xFFFFE878L,
+        "orange" to 0xFFE8612CL,
+        "lens" to 0xFFB9E3FFL,
+        "warm" to 0xFFFFEBC6L,
+    )
+    val dark = mapOf(
+        "edge" to 0xFF0F172AL,
+        "paper" to 0xFFFFFFFFL,
+        "leaf" to 0xFFF7F6F2L,
+        "wood" to 0xFFFFEBC6L,
+        "shade" to 0xFF2A6FC0L,
+        "shine" to 0xFF85C5FFL,
+        "ink" to 0xFFE1ECFFL,
+        "sky" to 0xFF5BA3F5L,
+        "sun" to 0xFFE0C258L,
+        "orange" to 0xFFFF854FL,
+        "lens" to 0xFF549FE3L,
+        "warm" to 0xFFFFD8ABL,
+    )
+    val paths = mapOf(
+        "pencil" to listOf(
+            PropPath("M-17-110 Q-17-121-6-121 H6 Q17-121 17-110 V-36 L0 0 -17-36Z", "paper", null, 0f, 1f),
+            PropPath("M-17-94 H17 V-36 L0 0 -17-36Z", "sky", null, 0f, 1f),
+            PropPath("M6-94H16V-36L6-32Z", "shade", null, 0f, 1f),
+            PropPath("M-9-86V-46", null, "shine", 5f, 1f),
+            PropPath("M-17-36 Q-10-41-6-35 Q0-42 6-35 Q11-40 17-36 L0 0Z", "wood", "edge", 5f, 1f),
+            PropPath("M-7-14Q0-18 7-14L0 0Z", "edge", "edge", 4f, 1f),
+            PropPath("M-17-95H17M-17-104H17", null, "edge", 6f, 1f),
+            PropPath("M-17-110 Q-17-121-6-121 H6 Q17-121 17-110 V-36 L0 0 -17-36Z", null, "edge", 8f, 1f),
+        ),
+        "lens" to listOf(
+            PropPath("M23 24L35 36", null, "ink", 12f, 1f),
+            PropPath("M28 40Q24 36 30 30Q36 24 41 29L65 53Q73 61 66 68Q59 75 51 67Z", "sky", "ink", 8f, 1f),
+            PropPath("M0-36A36 36 0 1 0 0 36A36 36 0 1 0 0-36Z", "lens", null, 0f, 0.82f),
+            PropPath("M0-36A36 36 0 1 0 0 36A36 36 0 1 0 0-36Z", null, "ink", 9f, 1f),
+            PropPath("M-20 0Q-17-13-6-18", null, "paper", 8f, 1f),
+        ),
+        "signal" to listOf(
+            PropPath("M13-49Q29-46 38-34", null, "sky", 8f, 1f),
+            PropPath("M17-65Q40-61 52-44", null, "sky", 8f, 1f),
+        ),
+        "book" to listOf(
+            PropPath("M-60-28Q-32-30 0-15Q30-31 60-28L68 36Q23 32 6 46H-6Q-27 35-68 36Z", "edge", "edge", 8f, 1f),
+            PropPath("M0-23Q-23-40-54-39L-62 25Q-20 25 0 39Z", "leaf", "edge", 7.5f, 1f),
+            PropPath("M0-23Q24-40 54-39L62 25Q20 25 0 39Z", "paper", "edge", 7.5f, 1f),
+            PropPath("M-40-16Q-28-15-16-9M-42 1Q-32 1-23 6M16-9Q29-16 40-16", null, "edge", 6f, 1f),
+        ),
+        "mark" to listOf(
+            PropPath("M16 11Q28 4 43 4", null, "sun", 13f, 1f),
+        ),
+        "flap" to listOf(
+            PropPath("M0-22Q18-25 43-53Q62-22 47 11Q30 17 0 39Z", "leaf", "edge", 7.5f, 1f),
+        ),
+        "note" to listOf(
+            PropPath("M-41-51Q-41-59-31-59H13L43-30V50Q43 58 35 58H-33Q-41 58-41 50Z", "leaf", "edge", 8f, 1f),
+            PropPath("M13-59V-37Q13-30 21-30H43Z", "warm", "edge", 7.5f, 1f),
+            PropPath("M-23-15H20M-23 3H5", null, "edge", 7.5f, 1f),
+        ),
+        "edit" to listOf(
+            PropPath("M-21 28H21", null, "sun", 15f, 1f),
+        ),
+        "scribble" to listOf(
+            PropPath("M0 0Q6-11 12-4T24-4T36-4T48-4T60-4", null, "sky", 8f, 1f),
+        ),
+        "star" to listOf(
+            PropPath("M0-26C5-8 8-5 25 0C8 5 5 8 0 26C-5 8-8 5-25 0C-8-5-5-8 0-26Z", "sun", "ink", 7.5f, 1f),
+        ),
+        "bang" to listOf(
+            PropPath("M-12 11L-18-37Q-20-53 0-53Q20-53 18-37L12 11Q10 21 0 21Q-10 21-12 11ZM0 32A13 13 0 1 0 .01 32Z", "orange", "ink", 8f, 1f),
+        ),
+        "dots" to listOf(
+            PropPath("M0-12A12 12 0 1 0 .01-12Z", "warm", "ink", 7.5f, 1f),
+        ),
+    )
 }
 
 data class CharacterPath(
@@ -413,20 +619,9 @@ object CharacterCatalog {
 
     fun spec(id: CharacterId): CharacterArtSpec = specs.getValue(id)
 
-    fun pose(id: CharacterId, state: CharacterState): CharacterStatePose {
-        val m = spec(id).motion
-        return when (state) {
-            CharacterState.Idle, CharacterState.Hidden -> CharacterStatePose(0f, 0f, 1f, 0f, 0f, 0f, 1f)
-            CharacterState.Typing -> CharacterStatePose(1.5f, m.typingTiltDeg, 1f, m.typingAccentDeg, 0f, m.typingGazeY, 1f)
-            CharacterState.Thinking -> CharacterStatePose(-2f, m.thinkingTiltDeg, 1f, m.thinkingAccentDeg, m.thinkingGazeX, -2.5f, 1f)
-            CharacterState.Responding -> CharacterStatePose(-1f, m.respondingTiltDeg, 1.015f, m.respondingAccentDeg, 0f, 1.5f, 1f)
-            CharacterState.Completed -> CharacterStatePose(m.completedNodY * 0.4f, 1.2f, 1.02f, m.completedAccentDeg, 0f, 0f, 0.72f)
-            CharacterState.Error -> CharacterStatePose(m.errorDropY, m.errorTiltDeg, 0.985f, m.errorAccentDeg, 0f, 3.5f, 0.82f)
-        }
-    }
+    fun pose(id: CharacterId, state: CharacterState): CharacterStatePose = characterFrame(id, state).pose
 }
 
-/** Semantic state priority: Hidden > Error > Responding > Thinking > Completed > Typing > Idle. */
 fun resolveCharacterState(
     hidden: Boolean = false,
     hasError: Boolean = false,
@@ -434,9 +629,11 @@ fun resolveCharacterState(
     isThinking: Boolean = false,
     isCompleted: Boolean = false,
     isTyping: Boolean = false,
+    activityState: CharacterActivityState? = null,
 ): CharacterState = when {
     hidden -> CharacterState.Hidden
     hasError -> CharacterState.Error
+    activityState != null -> activityState.state
     isResponding -> CharacterState.Responding
     isThinking -> CharacterState.Thinking
     isCompleted -> CharacterState.Completed
@@ -452,10 +649,12 @@ fun deriveTurnCharacterState(
     outcome: CharacterOutcome? = null,
     isTyping: Boolean = false,
     hidden: Boolean = false,
+    activityState: CharacterActivityState? = null,
 ): CharacterState {
     val active = isBusy && !isStopping
     return resolveCharacterState(
         hidden = hidden,
+        activityState = if (active) activityState else null,
         hasError = outcome == CharacterOutcome.Error,
         isResponding = active && hasOutput,
         isThinking = active && !hasOutput,

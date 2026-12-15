@@ -1,204 +1,358 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ResolvedAppIcon } from "@/lib/app-icon";
 import {
   CHARACTER_HERO_VIEWBOX,
   CHARACTER_ICON_VIEWBOX,
   DEFAULT_CHARACTER_ID,
+  characterDwellMs,
+  characterOutcomeDurationMs,
   getCharacterDefinition,
   type CharacterId,
   type CharacterLayerPath,
   type CharacterState,
 } from "@/lib/characters";
+import {
+  CHARACTER_ART,
+  CHARACTER_PROP_VIEWBOX,
+  CHARACTER_FAB_VIEWBOX,
+  DARK_BODIES,
+  propPalette,
+  type PropPath,
+} from "@/lib/character-art";
+import { useExitValue } from "@/lib/use-exit-value";
+import { blendCharacterFrame, characterFrame, type CharacterFrame, type PropTransform } from "@/lib/character-motion";
 
-function PathItem({ item }: { item: CharacterLayerPath }) {
-  return (
-    <path
-      d={item.d}
-      fill={item.fill ?? "none"}
-      stroke={item.stroke}
-      strokeWidth={item.strokeWidth}
-      strokeLinecap={item.strokeLinecap}
-      strokeLinejoin={item.strokeLinejoin}
-      fillRule={item.fillRule}
-    />
-  );
-}
-
+export type CharacterLayout = "icon" | "chat" | "fab" | "hero";
 export type CharacterGraphicProps = {
   characterId: CharacterId;
   size?: number;
   state?: CharacterState;
   hero?: boolean;
+  layout?: CharacterLayout;
   animated?: boolean;
   className?: string;
 };
 
-// 全 7 キャラクター共通のベクター描画＋状態アニメーションコンポーネント。
-// 飾り要素のため aria-hidden="true" とし、呼び出し側で必要なラベルを付与する。
+const themeListeners = new Set<() => void>();
+let observer: MutationObserver | undefined;
+function subscribeTheme(listener: () => void) {
+  if (typeof MutationObserver === "undefined") return () => {};
+  if (!observer) {
+    observer = new MutationObserver(() => themeListeners.forEach((notify) => notify()));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  }
+  themeListeners.add(listener);
+  return () => {
+    themeListeners.delete(listener);
+    if (!themeListeners.size) {
+      observer?.disconnect();
+      observer = undefined;
+    }
+  };
+}
+const readDark = () => document.documentElement.dataset.theme === "dark";
+
+function useDisplayState(target: CharacterState) {
+  const [shown, setShown] = useState(target);
+  const since = useRef(0);
+  useEffect(() => {
+    if (!since.current) since.current = performance.now();
+    if (shown === target) return;
+    const delay = characterDwellMs(shown, target, performance.now() - since.current);
+    const timer = setTimeout(() => {
+      since.current = performance.now();
+      setShown(target);
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [shown, target]);
+  return characterDwellMs(shown, target, 0) ? shown : target;
+}
+
+const fmt = (n: number) => Math.round(n * 1000) / 1000;
+function transform({ x, y, angle, sx, sy }: PropTransform, px = 0, py = 0) {
+  return `translate(${fmt(x + px)} ${fmt(y + py)}) rotate(${fmt(angle)}) scale(${fmt(sx)} ${fmt(sy)}) translate(${-px} ${-py})`;
+}
+
+// React owns the paths. Only numeric attributes on this SVG change on a clock tick.
+function draw(svg: SVGSVGElement, def: ReturnType<typeof getCharacterDefinition>) {
+  const nodes = new Map(Array.from(svg.querySelectorAll<SVGElement>("[data-part]"), (n) => [n.dataset.part!, n]));
+  function attr(node: Element | undefined, key: string, value: string) {
+    if (node && node.getAttribute(key) !== value) node.setAttribute(key, value);
+  }
+  function set(name: string, value: string, opacity?: number) {
+    const node = nodes.get(name);
+    attr(node, "transform", value);
+    if (opacity !== undefined) attr(node, "opacity", String(fmt(opacity)));
+  }
+  return ({ pose, parts, bodyX, scaleY, joy }: CharacterFrame) => {
+    set(
+      "body",
+      transform(
+        { x: bodyX, y: pose.bodyOffsetY, angle: pose.bodyTiltDeg, sx: pose.bodyScale, sy: scaleY },
+        ...CHARACTER_ART.pivot.body,
+      ),
+    );
+    const turn = `rotate(${fmt(pose.accentDeg)} ${def.accentPivot.x} ${def.accentPivot.y})`;
+    set("rear", turn);
+    set("front", turn);
+    set("gaze", `translate(${fmt(pose.gazeX)} ${fmt(pose.gazeY)})`);
+    def.eyes.forEach((eye, i) => {
+      set(
+        "eye" + i,
+        transform(
+          { x: 0, y: 0, angle: eye.kind === "capsule" ? (eye.rotation ?? 0) : 0, sx: 1, sy: pose.eyeScaleY },
+          eye.cx,
+          eye.cy,
+        ),
+        1 - joy,
+      );
+      set("smile" + i, `translate(${eye.cx} ${eye.cy}) scale(1 ${fmt(joy)})`, joy);
+    });
+    set(
+      "shadow",
+      `translate(120 227) scale(${fmt(def.shadowRx * (1 + pose.bodyOffsetY * 0.012))} 6.5)`,
+      0.105 + pose.bodyOffsetY * 0.003,
+    );
+    parts.forEach((part, i) => {
+      set("prop" + i, transform(part), part.opacity);
+      if (part.length !== undefined)
+        attr(
+          nodes.get("prop" + i)?.firstElementChild ?? undefined,
+          "stroke-dashoffset",
+          String(fmt(110 - part.length)),
+        );
+    });
+  };
+}
+
+function animateCharacter(
+  svg: SVGSVGElement,
+  def: ReturnType<typeof getCharacterDefinition>,
+  state: CharacterState,
+  isHero: boolean,
+  fab: boolean,
+  live: boolean,
+  last: { current: CharacterFrame | null },
+) {
+  const previous = last.current;
+  if (!live && !previous && !svg.querySelector('[data-part="body"][transform]')) {
+    last.current = characterFrame(def, "idle");
+    return;
+  }
+  const paint = draw(svg, def);
+  if (!window.matchMedia || (!live && !previous)) {
+    last.current = characterFrame(def, state, undefined, fab);
+    paint(last.current);
+    return;
+  }
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const pointer = isHero && state === "idle" && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+  const duration = !live
+    ? 140
+    : state === "completed" || state === "error"
+      ? characterOutcomeDurationMs(state)
+      : Infinity;
+  const start = performance.now();
+  let raf = 0,
+    gx = 0,
+    gy = 0;
+  const move = (event: PointerEvent) => {
+    if (document.hidden || reduced.matches) return;
+    const rect = svg.getBoundingClientRect();
+    const x = event.clientX - rect.left - rect.width / 2,
+      y = event.clientY - rect.top - rect.height * 0.56;
+    const reach = 1 / Math.max(240, Math.hypot(x, y));
+    gx = x * reach * 7.5;
+    gy = y * reach * 6.2;
+  };
+  function tick(now: number) {
+    if (document.hidden) return;
+    const elapsed = Math.max(0, now - start);
+    const next = characterFrame(def, state, reduced.matches || !live ? undefined : elapsed / 1000, fab);
+    if (pointer && !reduced.matches) {
+      next.pose.gazeX += gx;
+      next.pose.gazeY += gy;
+    }
+    last.current = previous && !reduced.matches ? blendCharacterFrame(previous, next, elapsed) : next;
+    paint(last.current);
+    if (!reduced.matches && elapsed < duration) raf = requestAnimationFrame(tick);
+    // A generation dialog can stay open after the stars or warning have faded.
+    if (live && duration !== Infinity) svg.toggleAttribute("data-settled", !reduced.matches && elapsed >= duration);
+  }
+  const refresh = () => {
+    cancelAnimationFrame(raf);
+    tick(performance.now());
+  };
+  if (!live) {
+    refresh();
+    return () => cancelAnimationFrame(raf);
+  }
+  if (pointer) window.addEventListener("pointermove", move, { passive: true });
+  reduced.addEventListener("change", refresh);
+  document.addEventListener("visibilitychange", refresh);
+  refresh();
+  return () => {
+    cancelAnimationFrame(raf);
+    svg.removeAttribute("data-settled");
+    window.removeEventListener("pointermove", move);
+    reduced.removeEventListener("change", refresh);
+    document.removeEventListener("visibilitychange", refresh);
+  };
+}
+
 export function CharacterGraphic({
   characterId,
   size = 24,
-  state = "idle",
+  state: target = "idle",
   hero = false,
+  layout = hero ? "hero" : "icon",
   animated = false,
   className,
 }: CharacterGraphicProps) {
   const ref = useRef<SVGSVGElement>(null);
+  const last = useRef<CharacterFrame | null>(null);
+  const dark = useSyncExternalStore(subscribeTheme, readDark, () => false);
   const def = getCharacterDefinition(characterId);
-  const { motion } = def;
-  const effectiveAnimated = animated && state !== "hidden";
+  const hidden = target === "hidden";
+  const live = animated && !hidden;
+  const state = useDisplayState(live ? target : "idle");
+  const fab = layout === "fab",
+    isHero = layout === "hero" && live;
+  const expanded = state !== "idle" && state !== "typing" && state !== "hidden";
+  const propState = useExitValue(expanded ? state : null, 140);
+  const frame = characterFrame(def, propState ?? state, undefined, fab);
+  const palette = propPalette(dark);
+  const rim = dark && DARK_BODIES.includes(characterId);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const svg = ref.current;
-    if (!svg || !hero || !effectiveAnimated || state !== "idle") return;
-    if (typeof window.matchMedia !== "function") return;
-    if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!svg) return;
+    if (hidden) last.current = null;
+    return animateCharacter(svg, def, state, isHero, fab, live, last);
+  }, [def, live, state, isHero, fab, hidden]);
 
-    let frame = 0;
-    let pointerX = 0;
-    let pointerY = 0;
-    const update = () => {
-      frame = 0;
-      const rect = svg.getBoundingClientRect();
-      if (!rect.width) return;
-      const dx = pointerX - (rect.left + rect.width / 2);
-      const dy = pointerY - (rect.top + rect.height * 0.56);
-      const distance = Math.hypot(dx, dy);
-      const reach = Math.min(1, distance / 240) / (distance || 1);
-      svg.style.setProperty("--ex", (dx * reach * 7.5).toFixed(2));
-      svg.style.setProperty("--ey", (dy * reach * 6.2).toFixed(2));
-    };
-    const onMove = (event: PointerEvent) => {
-      pointerX = event.clientX;
-      pointerY = event.clientY;
-      if (!frame) frame = window.requestAnimationFrame(update);
-    };
-    window.addEventListener("pointermove", onMove, { passive: true });
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.cancelAnimationFrame(frame);
-      svg.style.removeProperty("--ex");
-      svg.style.removeProperty("--ey");
-    };
-  }, [hero, effectiveAnimated, state]);
-
-  const floatScale = hero ? 1 : 0.42;
-  const style = {
-    "--cf-float-y": `${-(motion.floatAmplitude * floatScale).toFixed(2)}px`,
-    "--cf-float-ms": `${motion.floatDurationMs}ms`,
-    "--cf-idle-tilt": `${motion.idleBodyTiltDeg}deg`,
-    "--cf-accent-idle": `${motion.idleAccentDeg}deg`,
-    "--cf-tilt-typing": `${motion.typingTiltDeg}deg`,
-    "--cf-accent-typing": `${motion.typingAccentDeg}deg`,
-    "--cf-gaze-typing": `${motion.typingGazeY}px`,
-    "--cf-tilt-thinking": `${motion.thinkingTiltDeg}deg`,
-    "--cf-accent-thinking": `${motion.thinkingAccentDeg}deg`,
-    "--cf-gaze-thinking": `${motion.thinkingGazeX}px`,
-    "--cf-tilt-responding": `${motion.respondingTiltDeg}deg`,
-    "--cf-accent-responding": `${motion.respondingAccentDeg}deg`,
-    "--cf-nod-completed": `${(motion.completedNodY * (hero ? 1 : 0.65)).toFixed(2)}px`,
-    "--cf-accent-completed": `${motion.completedAccentDeg}deg`,
-    "--cf-drop-error": `${(motion.errorDropY * (hero ? 1 : 0.65)).toFixed(2)}px`,
-    "--cf-tilt-error": `${motion.errorTiltDeg}deg`,
-    "--cf-accent-error": `${motion.errorAccentDeg}deg`,
-  } as CSSProperties;
-
-  const pivotStyle: CSSProperties = {
-    transformOrigin: `${def.accentPivot.x}px ${def.accentPivot.y}px`,
-    transformBox: "view-box",
-  };
-  const bodyOriginStyle: CSSProperties = {
-    transformOrigin: "120px 195px",
-    transformBox: "view-box",
-  };
-
-  const content = (
-    <g className="nf-char-actor" style={bodyOriginStyle}>
-      {def.backAccentPaths.length > 0 && (
-        <g className="nf-char-accent" style={pivotStyle}>
-          {def.backAccentPaths.map((item, idx) => (
-            <PathItem key={idx} item={item} />
-          ))}
-        </g>
-      )}
-      <g className="nf-char-body">
-        {def.bodyPaths.map((item, idx) => (
-          <PathItem key={idx} item={item} />
+  function layer(paths: readonly CharacterLayerPath[], key: string) {
+    if (!paths.length) return null;
+    return (
+      <g data-part={key}>
+        {rim &&
+          paths
+            .filter((p) => p.fill)
+            .map((p, i) => (
+              <path key={i} d={p.d} stroke="#98ABC5" strokeWidth={(p.strokeWidth ?? 0) + 6} opacity={0.78} />
+            ))}
+        {paths.map((p, i) => (
+          <path key={i} {...p} />
         ))}
       </g>
-      {def.frontAccentPaths.length > 0 && (
-        <g className="nf-char-accent" style={pivotStyle}>
-          {def.frontAccentPaths.map((item, idx) => (
-            <PathItem key={idx} item={item} />
-          ))}
-        </g>
-      )}
-      <g className="nf-char-gaze">
-        {def.eyes.map((eye, idx) => {
-          const eyeOrigin: CSSProperties = {
-            transformOrigin: `${eye.cx}px ${eye.cy}px`,
-            transformBox: "view-box",
-          };
-          if (eye.kind === "capsule") {
-            return (
-              <g key={idx} className="nf-char-eye" style={eyeOrigin}>
-                <rect
-                  x={eye.x}
-                  y={eye.y}
-                  width={eye.width}
-                  height={eye.height}
-                  rx={eye.rx}
-                  fill={eye.fill}
-                  transform={eye.rotation ? `rotate(${eye.rotation} ${eye.cx} ${eye.cy})` : undefined}
-                />
-              </g>
-            );
-          }
-          return (
-            <g key={idx} className="nf-char-eye" style={eyeOrigin}>
-              <path d={eye.d} fill={eye.fill} />
-            </g>
-          );
-        })}
+    );
+  }
+  function prop(i: number) {
+    const part = frame.parts[i];
+    const paths: readonly PropPath[] = CHARACTER_ART.paths[part.name];
+    const outline = dark && ["book", "note", "pencil"].includes(part.name);
+    return (
+      <g key={i} data-part={"prop" + i} data-prop={part.name} transform={transform(part)} opacity={part.opacity}>
+        {outline && <path d={paths[0][0]} stroke={palette.ink} strokeWidth={13} />}
+        {paths.map(([d, fill, stroke, width, opacity], index) => (
+          <path
+            key={index}
+            d={d}
+            fill={part.color ? palette[part.color] : fill ? palette[fill] : "none"}
+            stroke={stroke ? palette[stroke] : undefined}
+            strokeWidth={width}
+            opacity={opacity}
+            strokeDasharray={part.length === undefined ? undefined : "110 110"}
+            strokeDashoffset={part.length === undefined ? undefined : 110 - part.length}
+          />
+        ))}
+        {i === 0 && ["book", "note", "lens"].includes(part.name) && frame.parts.slice(1).map((_, j) => prop(j + 1))}
       </g>
-    </g>
-  );
-
-  return (
+    );
+  }
+  const height = isHero ? size * 1.0625 : size;
+  const width = expanded ? (height * (fab ? 296 : 312)) / 222 : size;
+  const nested = propState === "reading" || propState === "drafting" || propState === "searching";
+  const fixedStage = layout === "chat" || fab;
+  const canvasWidth = fixedStage ? (size * (fab ? 296 : 312)) / 222 : width;
+  const art = (
     <svg
       ref={ref}
-      className={`nf-char${hero ? " is-hero" : ""}${className ? ` ${className}` : ""}`}
+      className={`nf-char${isHero ? " is-hero" : ""}${className ? " " + className : ""}`}
       data-character={characterId}
-      data-state={state}
-      data-animated={effectiveAnimated ? "true" : "false"}
-      width={size}
-      height={hero ? size * 1.0625 : size}
-      viewBox={hero ? CHARACTER_HERO_VIEWBOX : CHARACTER_ICON_VIEWBOX}
+      data-state={live ? state : target}
+      data-animated={live ? "true" : "false"}
+      width={canvasWidth}
+      height={height}
+      viewBox={
+        expanded || fixedStage
+          ? fab
+            ? CHARACTER_FAB_VIEWBOX
+            : CHARACTER_PROP_VIEWBOX
+          : isHero
+            ? CHARACTER_HERO_VIEWBOX
+            : CHARACTER_ICON_VIEWBOX
+      }
       fill="none"
-      style={style}
+      strokeLinecap="round"
+      strokeLinejoin="round"
       aria-hidden="true"
     >
-      {hero ? (
-        <>
-          <ellipse
-            className="nf-char-shadow"
-            cx="120"
-            cy="226"
-            rx={def.shadowRx}
-            ry="7.5"
-            style={{ transformOrigin: "120px 226px", transformBox: "view-box" }}
-          />
-          <g className="nf-char-enter" style={{ transformOrigin: "120px 206px", transformBox: "view-box" }}>
-            {content}
+      {isHero && (
+        <circle
+          data-part="shadow"
+          r={1}
+          fill={dark ? "#AAB9D2" : "#13233F"}
+          opacity={0.105}
+          transform={`translate(120 227) scale(${def.shadowRx} 6.5)`}
+        />
+      )}
+      <g className={fab ? "nf-fab-body" : undefined} style={fab ? { translate: expanded ? "0" : "33px" } : undefined}>
+        <g data-part="body">
+          {layer(def.backAccentPaths, "rear")}
+          {layer(def.bodyPaths, "paper")}
+          {layer(def.frontAccentPaths, "front")}
+          <g data-part="gaze">
+            {def.eyes.map((eye, i) => (
+              <g key={i}>
+                <g
+                  data-part={"eye" + i}
+                  fill={eye.fill}
+                  transform={
+                    eye.kind === "capsule" && eye.rotation ? `rotate(${eye.rotation} ${eye.cx} ${eye.cy})` : undefined
+                  }
+                >
+                  {eye.kind === "capsule" ? (
+                    <rect x={eye.x} y={eye.y} width={eye.width} height={eye.height} rx={eye.rx} />
+                  ) : (
+                    <path d={eye.d} />
+                  )}
+                </g>
+                {(live || propState !== null) && (
+                  <path data-part={"smile" + i} d="M-9 3Q0-11 9 3" stroke={eye.fill} strokeWidth={7} opacity={0} />
+                )}
+              </g>
+            ))}
           </g>
-        </>
-      ) : (
-        content
+        </g>
+      </g>
+      {propState !== null && !hidden && (
+        <g key={propState} className={expanded ? "nf-prop-enter" : "nf-prop-exit"}>
+          <g transform={transform(frame.offset, 211, frame.pivotY)}>
+            {nested ? prop(0) : frame.parts.map((_, i) => prop(i))}
+          </g>
+        </g>
       )}
     </svg>
+  );
+  return layout === "chat" ? (
+    <span className="nf-chat-avatar" style={{ width, height }} aria-hidden="true">
+      {art}
+    </span>
+  ) : (
+    art
   );
 }
 
@@ -212,6 +366,7 @@ function CustomCharacterImageOrFallback({
   size,
   state,
   hero,
+  layout,
   animated,
   className,
 }: {
@@ -219,16 +374,20 @@ function CustomCharacterImageOrFallback({
   size: number;
   state: CharacterState;
   hero: boolean;
+  layout?: CharacterLayout;
   animated: boolean;
   className?: string;
 }) {
   const [failedDataUrl, setFailedDataUrl] = useState<string | null>(null);
   const markFailed = useCallback(() => setFailedDataUrl(dataUrl), [dataUrl]);
-  const checkImmediateFailure = useCallback((img: HTMLImageElement | null) => {
-    if (img && img.complete && img.naturalWidth === 0) {
-      setFailedDataUrl(dataUrl);
-    }
-  }, [dataUrl]);
+  const checkImmediateFailure = useCallback(
+    (img: HTMLImageElement | null) => {
+      if (img && img.complete && img.naturalWidth === 0) {
+        setFailedDataUrl(dataUrl);
+      }
+    },
+    [dataUrl],
+  );
 
   if (!hasDataUrlPayload(dataUrl) || failedDataUrl === dataUrl) {
     return (
@@ -236,7 +395,8 @@ function CustomCharacterImageOrFallback({
         characterId={DEFAULT_CHARACTER_ID}
         size={size}
         state={state}
-        hero={hero}
+        hero={hero || layout === "hero"}
+        layout={layout}
         animated={animated}
         className={className}
       />
@@ -287,6 +447,7 @@ export function ResolvedCharacterAvatar({
   size = 24,
   state = "idle",
   hero = false,
+  layout,
   animated = false,
   className,
 }: {
@@ -294,6 +455,7 @@ export function ResolvedCharacterAvatar({
   size?: number;
   state?: CharacterState;
   hero?: boolean;
+  layout?: CharacterLayout;
   animated?: boolean;
   className?: string;
 }) {
@@ -303,7 +465,8 @@ export function ResolvedCharacterAvatar({
         dataUrl={resolved.dataUrl}
         size={size}
         state={state}
-        hero={hero}
+        hero={hero || layout === "hero"}
+        layout={layout}
         animated={animated}
         className={className}
       />
@@ -315,7 +478,8 @@ export function ResolvedCharacterAvatar({
       characterId={resolved.characterId}
       size={size}
       state={state}
-      hero={hero}
+      hero={hero || layout === "hero"}
+      layout={layout}
       animated={animated}
       className={className}
     />

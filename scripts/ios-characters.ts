@@ -1,15 +1,30 @@
 // iOS 端 7 个预设 AI 角色的数据文件（mobile/ios/NoteFable/Core/Support/CharactersData.generated.swift）的内容。
 // 和 Android 的 scripts/gen-native-characters.ts 一样从 src/lib/characters.ts 生成：CharacterId、各角色的图层路径、
-// 眼睛、动作参数和两个 viewBox。模型类型、状态机和姿态计算手写在 Core/Support/Characters.swift。
+// 眼睛、道具、动作参数和各个 viewBox。模型类型、状态机和姿态计算手写在 Core/Support/Characters.swift。
 // 生成：npx tsx scripts/gen-ios-characters.ts；src/lib/ios-characters.test.ts 在文件过期时让测试失败。
 import {
   CHARACTER_DEFINITIONS,
+  CHARACTER_DWELL_MS,
+  CHARACTER_STATES,
+  characterOutcomeDurationMs,
   CHARACTER_HERO_VIEWBOX,
   CHARACTER_ICON_VIEWBOX,
   DEFAULT_CHARACTER_ID,
   type CharacterEye,
   type CharacterLayerPath,
 } from "../src/lib/characters";
+import {
+  CHARACTER_ART,
+  POSTCARD_PATHS,
+  POSTCARD_COLORS,
+  CHARACTER_TIMING,
+  CHARACTER_PROP_VIEWBOX,
+  CHARACTER_FAB_VIEWBOX,
+  DARK_BODIES,
+  STILL_SECONDS,
+  propPalette,
+  type PropPath,
+} from "../src/lib/character-art";
 
 export const IOS_CHARACTERS_SWIFT = "mobile/ios/NoteFable/Core/Support/CharactersData.generated.swift";
 
@@ -156,9 +171,62 @@ ${defaults}
     }
 }
 
+enum PostcardArt {
+    static let paths: [String: String] = [
+${Object.entries(POSTCARD_PATHS).map(([key, path]) => `        "${key}": ${swiftString(path)},`).join("\n")}
+    ]
+${Object.entries(POSTCARD_COLORS).map(([mode, colors]) => `    static let ${mode}: [String: UInt32] = [\n${Object.entries(colors)
+    .map(([key, color]) => `        "${key}": ${requiredArgb(color)},`).join("\n")}\n    ]`).join("\n")}
+}
+
+enum CharacterTiming {
+${Object.entries(CHARACTER_TIMING)
+  .map(([key, value]) => `    static let ${key} = ${num(value)}`)
+  .join("\n")}
+}
+
 extension CharacterCatalog {
     static let iconViewBox = ${renderViewBox(CHARACTER_ICON_VIEWBOX)}
     static let heroViewBox = ${renderViewBox(CHARACTER_HERO_VIEWBOX)}
+
+    static let propViewBox = ${renderViewBox(CHARACTER_PROP_VIEWBOX)}
+    static let fabViewBox = ${renderViewBox(CHARACTER_FAB_VIEWBOX)}
+    static let dwellMs = ${CHARACTER_DWELL_MS}
+    static let completedMs = ${characterOutcomeDurationMs("completed")}
+    static let errorMs = ${characterOutcomeDurationMs("error")}
+    static let darkBodies: Set<CharacterId> = [${DARK_BODIES.map((id) => `.${id}`).join(", ")}]
+    static let stillSeconds: [CharacterState: Double] = [
+${CHARACTER_STATES.map((state) => `        .${state}: ${num(STILL_SECONDS[state])},`).join("\n")}
+    ]
+    static let pivots: [String: CGPoint] = [
+${Object.entries(CHARACTER_ART.pivot)
+  .map(([name, [x, y]]) => `        "${name}": CGPoint(x: ${x}, y: ${y}),`)
+  .join("\n")}
+    ]
+    static let anchors: [CharacterId: PropAnchor] = [
+${Object.entries(CHARACTER_ART.anchors)
+  .map(([id, a]) => {
+    const fab = "fabOffset" in a ? a.fabOffset : { x: 0, y: 0 };
+    return `        .${id}: PropAnchor(x: ${a.propOffset.x}, y: ${a.propOffset.y}, lens: ${a.lens}, top: ${a.top}, fabX: ${fab.x}, fabY: ${fab.y}),`;
+  })
+  .join("\n")}
+    ]
+${[false, true]
+  .map(
+    (dark) =>
+      `    static let ${dark ? "dark" : "light"}: [String: UInt32] = [\n${Object.entries(propPalette(dark))
+        .map(([name, color]) => `        "${name}": ${requiredArgb(color)},`)
+        .join("\n")}\n    ]`,
+  )
+  .join("\n")}
+    static let paths: [String: [PropPath]] = [
+${Object.entries(CHARACTER_ART.paths)
+  .map(
+    ([name, paths]) =>
+      `        "${name}": [\n${paths.map(([d, fill, stroke, width = 0, opacity = 1]: PropPath) => `            PropPath(d: "${d}", fill: ${fill ? swiftString(fill) : "nil"}, stroke: ${stroke ? swiftString(stroke) : "nil"}, width: ${width}, opacity: ${opacity}),`).join("\n")}\n        ],`,
+  )
+  .join("\n")}
+    ]
 
     static let specs: [CharacterId: CharacterArtSpec] = [
 ${table}

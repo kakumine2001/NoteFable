@@ -10,13 +10,14 @@ import UIKit
 /// .generated-image-grid：最宽 576、间距 12、下距 13.6。
 struct GeneratedImageGrid: View {
     let images: [GeneratedImageDto]
+    let postcardStart: Date?
     let freshDeliveryID: String?
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(images) { image in
-                GeneratedImageView(image: image, freshDelivery: image.id == freshDeliveryID)
+                GeneratedImageView(image: image, postcardStart: image.id == freshDeliveryID ? postcardStart : nil)
                     .id(app.identityGeneration)
             }
         }
@@ -30,7 +31,7 @@ struct GeneratedImageGrid: View {
 @MainActor
 private struct GeneratedImageView: View {
     let image: GeneratedImageDto
-    let freshDelivery: Bool
+    let postcardStart: Date?
 
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
@@ -41,22 +42,22 @@ private struct GeneratedImageView: View {
     @State private var failed = false
     @State private var attempt = 0
 
-    init(image: GeneratedImageDto, freshDelivery: Bool) {
+    init(image: GeneratedImageDto, postcardStart: Date?) {
         self.image = image
-        self.freshDelivery = freshDelivery
+        self.postcardStart = postcardStart
         _source = State(initialValue: image)
     }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         let effectiveSource = source.readSource(attempt: attempt, baseURL: app.config.baseURL)
-        let fresh = freshDelivery && attempt <= 2
+        let fresh = attempt <= 2 ? postcardStart : nil
         Group {
             if let shown = loaded ?? RemoteImageLoader.cachedImage(effectiveSource.dataUrl, app: app) {
                 VStack(alignment: .leading, spacing: 6) {
                     picture(shown, source: effectiveSource, shape: shape)
                         .overlay {
-                            if fresh { PaperReveal().clipShape(shape).allowsHitTesting(false) }
+                            if let fresh { PaperReveal(startedAt: fresh).clipShape(shape).allowsHitTesting(false) }
                         }
                     if let label = image.modelLabel ?? source.modelLabel {
                         Text(L("generated_by_model", label))
@@ -75,8 +76,8 @@ private struct GeneratedImageView: View {
                         .background(Sm.sidebar, in: shape)
                 }
                 .buttonStyle(.plain)
-            } else if fresh {
-                GeneratingImagePreview()
+            } else if let fresh {
+                GeneratingImagePreview(startedAt: fresh)
             } else {
                 Color(light: 0xFFFCFCFC, dark: 0xFF202020)
                     .aspectRatio(1, contentMode: .fit)

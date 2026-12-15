@@ -1,5 +1,6 @@
 // NoteFable AI Character System — canonical registry, production vector art, and state machine.
-// Android mirrors this registry via scripts/gen-native-characters.ts -> ui/CharacterArt.kt.
+import type { ActivityStep } from "./chat-activity";
+import { characterFrame } from "./character-motion";
 
 export const CHARACTER_IDS = [
   "quill",
@@ -19,7 +20,10 @@ export const CHARACTER_STATES = [
   "idle",
   "typing",
   "thinking",
+  "searching",
+  "reading",
   "responding",
+  "drafting",
   "completed",
   "error",
   "hidden",
@@ -600,9 +604,23 @@ export function getCharacterDefinition(id: CharacterId): CharacterDefinition {
   return CHARACTER_BY_ID.get(id) ?? CHARACTER_BY_ID.get(DEFAULT_CHARACTER_ID)!;
 }
 
-// ---- Semantic State Machine (priority: hidden > error > responding > thinking > completed > typing > idle) ----
+export type CharacterActivityState = "searching" | "reading" | "drafting";
+
+export function deriveRunningCharacterActivity(steps?: readonly ActivityStep[]): CharacterActivityState | null {
+  const step = steps?.findLast((item) => "status" in item && item.status === "running");
+  if (step?.kind === "web") return "searching";
+  if (step?.kind !== "tool") return null;
+  return step.name.startsWith("propose_") || step.name === "finish_page_draft" ? "drafting" : "reading";
+}
+
+export const CHARACTER_DWELL_MS = 320;
+export function characterDwellMs(from: CharacterState, to: CharacterState, elapsedMs: number) {
+  const active = (s: CharacterState) => s === "thinking" || s === "searching" || s === "reading" || s === "responding" || s === "drafting";
+  return from !== to && active(from) && active(to) ? Math.max(0, CHARACTER_DWELL_MS - elapsedMs) : 0;
+}
 
 export type CharacterStateInput = {
+  activityState?: CharacterActivityState | null;
   hidden?: boolean;
   hasError?: boolean;
   isResponding?: boolean;
@@ -614,6 +632,7 @@ export type CharacterStateInput = {
 export function resolveCharacterState(input: CharacterStateInput): CharacterState {
   if (input.hidden) return "hidden";
   if (input.hasError) return "error";
+  if (input.activityState) return input.activityState;
   if (input.isResponding) return "responding";
   if (input.isThinking) return "thinking";
   if (input.isCompleted) return "completed";
@@ -624,7 +643,7 @@ export function resolveCharacterState(input: CharacterStateInput): CharacterStat
 export type CharacterTurnOutcome = "completed" | "error";
 
 export function characterOutcomeDurationMs(kind: CharacterTurnOutcome): number {
-  return kind === "completed" ? 650 : 950;
+  return kind === "completed" ? 1000 : 1100;
 }
 
 // Per-session transient outcome tracker so clearing or starting one chat never cancels another chat's outcome timer.
@@ -692,6 +711,7 @@ export type TurnOutputSignals = {
   hasOutput: boolean;
   outcome?: CharacterTurnOutcome | null;
   isTyping?: boolean;
+  activityState?: CharacterActivityState | null;
   hidden?: boolean;
 };
 
@@ -700,6 +720,7 @@ export type TurnOutputSignals = {
 export function deriveTurnCharacterState(signals: TurnOutputSignals): CharacterState {
   const active = signals.isBusy && !signals.isStopping;
   return resolveCharacterState({
+    activityState: active ? signals.activityState : null,
     hidden: signals.hidden,
     hasError: signals.outcome === "error",
     isResponding: active && signals.hasOutput,
@@ -712,68 +733,5 @@ export function deriveTurnCharacterState(signals: TurnOutputSignals): CharacterS
 // Deterministic resting/representative pose for each (character, state) pair.
 // Used for reduced-motion posture cues and state-completeness verification.
 export function getCharacterStatePose(id: CharacterId, state: CharacterState): CharacterStatePose {
-  const { motion } = getCharacterDefinition(id);
-  switch (state) {
-    case "idle":
-    case "hidden":
-      return {
-        bodyOffsetY: 0,
-        bodyTiltDeg: 0,
-        bodyScale: 1,
-        accentDeg: 0,
-        gazeX: 0,
-        gazeY: 0,
-        eyeScaleY: 1,
-      };
-    case "typing":
-      return {
-        bodyOffsetY: 1.5,
-        bodyTiltDeg: motion.typingTiltDeg,
-        bodyScale: 1,
-        accentDeg: motion.typingAccentDeg,
-        gazeX: 0,
-        gazeY: motion.typingGazeY,
-        eyeScaleY: 1,
-      };
-    case "thinking":
-      return {
-        bodyOffsetY: -2,
-        bodyTiltDeg: motion.thinkingTiltDeg,
-        bodyScale: 1,
-        accentDeg: motion.thinkingAccentDeg,
-        gazeX: motion.thinkingGazeX,
-        gazeY: -2.5,
-        eyeScaleY: 1,
-      };
-    case "responding":
-      return {
-        bodyOffsetY: -1,
-        bodyTiltDeg: motion.respondingTiltDeg,
-        bodyScale: 1.015,
-        accentDeg: motion.respondingAccentDeg,
-        gazeX: 0,
-        gazeY: 1.5,
-        eyeScaleY: 1,
-      };
-    case "completed":
-      return {
-        bodyOffsetY: motion.completedNodY * 0.4,
-        bodyTiltDeg: 1.2,
-        bodyScale: 1.02,
-        accentDeg: motion.completedAccentDeg,
-        gazeX: 0,
-        gazeY: 0,
-        eyeScaleY: 0.72,
-      };
-    case "error":
-      return {
-        bodyOffsetY: motion.errorDropY,
-        bodyTiltDeg: motion.errorTiltDeg,
-        bodyScale: 0.985,
-        accentDeg: motion.errorAccentDeg,
-        gazeX: 0,
-        gazeY: 3.5,
-        eyeScaleY: 0.82,
-      };
-  }
+  return characterFrame(getCharacterDefinition(id), state).pose;
 }

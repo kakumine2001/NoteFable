@@ -37,9 +37,193 @@ enum CharacterId: String, CaseIterable, Sendable {
     }
 }
 
+enum PostcardArt {
+    static let paths: [String: String] = [
+        "plane": "M-49-12 Q-6-23 51-31 L7 33 -12 10 -31 29 -24 2 Z",
+        "folds": "M-24 2 51-31 M-31 29 -6 18",
+        "ray": "M0-42V-50",
+        "trunk": "M0 0V-27",
+        "pine": "M0-63L-15-32H-8L-23-10H22L9-32H15Z",
+        "peek": "M69 139l-12-12M88 125l-4-18",
+        "frame": "M-153-109Q-1-113 150-109L154 109Q48 114-154 110Z",
+        "hills": "M-142 2Q-84-20-12 23Q70 56 141-5V85H-142Z",
+        "river": "M-140 67C-74 67 66-53 147 13V90H-140Z",
+        "mountain": "M-144 39L-63-46L23 37L74 1L149 53V90H-144Z",
+        "snow": "M-91-16L-63-46L-35-19L-54-22L-62-12L-71-24Z",
+        "ridge": "M-154 73Q-82 14-25 36Q9 50 49 21Q89-6 143 32V94H-154Z",
+        "water": "M-140 70Q-52 28 18 55T147 51V93H-140Z",
+        "ripple": "M-58 67Q-14 56 18 67",
+        "trail": "M-56 5Q-31-7-13 0",
+        "cross": "M-7 0H7M0-7V7",
+        "caption": "M-135 93H-63M-49 93H-36",
+        "tape": "M-54-14L55-16L52-9L56-3L53 3L56 9L53 15L-56 16L-53 10L-57 4L-53-2L-56-8Z",
+        "shine": "M-32-6H25",
+        "grid": "M-120 -92v169M-96 -92v169M-72 -92v169M-48 -92v169M-24 -92v169M0 -92v169M24 -92v169M48 -92v169M72 -92v169M96 -92v169M120 -92v169M-136 -75h270M-136 -51h270M-136 -27h270M-136 -3h270M-136 21h270M-136 45h270M-136 69h270",
+    ]
+    static let light: [String: UInt32] = [
+        "ink": 0xFF081832,
+        "sky": 0xFF408CE2,
+        "sun": 0xFFFFE878,
+        "orange": 0xFFE8612C,
+        "wash": 0xFFDCEBFF,
+        "paper": 0xFFFFFFFF,
+        "leaf": 0xFFF7F6F2,
+        "guide": 0x24574A3D,
+        "shadow": 0x1613233F,
+    ]
+    static let dark: [String: UInt32] = [
+        "ink": 0xFFE1ECFF,
+        "sky": 0xFF5BA3F5,
+        "sun": 0xFFC7A942,
+        "orange": 0xFFFF854F,
+        "wash": 0xFF243850,
+        "paper": 0xFF2F2E31,
+        "leaf": 0xFF343539,
+        "guide": 0x1FF4EDDB,
+        "shadow": 0x45000000,
+    ]
+}
+
+enum CharacterTiming {
+    static let breath = 2.3
+    static let blink = 7.8
+    static let blinkStagger = 0.18
+    static let idleAccent = 5.6
+    static let thinking = 3.3
+    static let dots = 1.65
+    static let dotStagger = 0.19
+    static let searching = 2.5
+    static let reading = 2.9
+    static let writing = 1.62
+    static let writingStart = 0.44
+    static let drafting = 2.2
+    static let starStagger = 0.057
+    static let errorEnd = 1.04
+}
+
 extension CharacterCatalog {
     static let iconViewBox = CharacterViewBox(x: 16, y: 14, width: 208, height: 212)
     static let heroViewBox = CharacterViewBox(x: 12, y: 10, width: 216, height: 229.5)
+
+    static let propViewBox = CharacterViewBox(x: 8, y: 0, width: 312, height: 222)
+    static let fabViewBox = CharacterViewBox(x: 5, y: 0, width: 296, height: 222)
+    static let dwellMs = 320
+    static let completedMs = 1000
+    static let errorMs = 1100
+    static let darkBodies: Set<CharacterId> = [.foldie, .loop, .piko, .orbit, .velo]
+    static let stillSeconds: [CharacterState: Double] = [
+        .idle: 0,
+        .typing: 0.85,
+        .thinking: 0.38,
+        .searching: 0.5,
+        .reading: 1.2,
+        .responding: 0.82,
+        .drafting: 1.12,
+        .completed: 0.36,
+        .error: 0.52,
+        .hidden: 0,
+    ]
+    static let pivots: [String: CGPoint] = [
+        "body": CGPoint(x: 120, y: 195),
+        "pencil": CGPoint(x: 0, y: 0),
+        "book": CGPoint(x: 0, y: 0),
+        "lens": CGPoint(x: 0, y: 0),
+        "note": CGPoint(x: 0, y: 0),
+        "star": CGPoint(x: 0, y: 0),
+        "bang": CGPoint(x: 0, y: 0),
+    ]
+    static let anchors: [CharacterId: PropAnchor] = [
+        .quill: PropAnchor(x: 0, y: 0, lens: 0, top: 0, fabX: 0, fabY: 0),
+        .foldie: PropAnchor(x: 2, y: 0, lens: 3, top: 5, fabX: 0, fabY: 0),
+        .piko: PropAnchor(x: -12, y: -4, lens: -4, top: -4, fabX: 0, fabY: 0),
+        .velo: PropAnchor(x: 5, y: 0, lens: 9, top: 6, fabX: 0, fabY: 0),
+        .sora: PropAnchor(x: 10, y: 1, lens: 2, top: 0, fabX: 0, fabY: 0),
+        .loop: PropAnchor(x: 6, y: -3, lens: 11, top: 5, fabX: 0, fabY: 0),
+        .orbit: PropAnchor(x: 16, y: 1, lens: -21, top: -29, fabX: 24, fabY: -10),
+    ]
+    static let light: [String: UInt32] = [
+        "edge": 0xFF0F172A,
+        "paper": 0xFFFFFFFF,
+        "leaf": 0xFFF7F6F2,
+        "wood": 0xFFFFEBC6,
+        "shade": 0xFF2A6FC0,
+        "shine": 0xFF85C5FF,
+        "ink": 0xFF0F172A,
+        "sky": 0xFF408CE2,
+        "sun": 0xFFFFE878,
+        "orange": 0xFFE8612C,
+        "lens": 0xFFB9E3FF,
+        "warm": 0xFFFFEBC6,
+    ]
+    static let dark: [String: UInt32] = [
+        "edge": 0xFF0F172A,
+        "paper": 0xFFFFFFFF,
+        "leaf": 0xFFF7F6F2,
+        "wood": 0xFFFFEBC6,
+        "shade": 0xFF2A6FC0,
+        "shine": 0xFF85C5FF,
+        "ink": 0xFFE1ECFF,
+        "sky": 0xFF5BA3F5,
+        "sun": 0xFFE0C258,
+        "orange": 0xFFFF854F,
+        "lens": 0xFF549FE3,
+        "warm": 0xFFFFD8AB,
+    ]
+    static let paths: [String: [PropPath]] = [
+        "pencil": [
+            PropPath(d: "M-17-110 Q-17-121-6-121 H6 Q17-121 17-110 V-36 L0 0 -17-36Z", fill: "paper", stroke: nil, width: 0, opacity: 1),
+            PropPath(d: "M-17-94 H17 V-36 L0 0 -17-36Z", fill: "sky", stroke: nil, width: 0, opacity: 1),
+            PropPath(d: "M6-94H16V-36L6-32Z", fill: "shade", stroke: nil, width: 0, opacity: 1),
+            PropPath(d: "M-9-86V-46", fill: nil, stroke: "shine", width: 5, opacity: 1),
+            PropPath(d: "M-17-36 Q-10-41-6-35 Q0-42 6-35 Q11-40 17-36 L0 0Z", fill: "wood", stroke: "edge", width: 5, opacity: 1),
+            PropPath(d: "M-7-14Q0-18 7-14L0 0Z", fill: "edge", stroke: "edge", width: 4, opacity: 1),
+            PropPath(d: "M-17-95H17M-17-104H17", fill: nil, stroke: "edge", width: 6, opacity: 1),
+            PropPath(d: "M-17-110 Q-17-121-6-121 H6 Q17-121 17-110 V-36 L0 0 -17-36Z", fill: nil, stroke: "edge", width: 8, opacity: 1),
+        ],
+        "lens": [
+            PropPath(d: "M23 24L35 36", fill: nil, stroke: "ink", width: 12, opacity: 1),
+            PropPath(d: "M28 40Q24 36 30 30Q36 24 41 29L65 53Q73 61 66 68Q59 75 51 67Z", fill: "sky", stroke: "ink", width: 8, opacity: 1),
+            PropPath(d: "M0-36A36 36 0 1 0 0 36A36 36 0 1 0 0-36Z", fill: "lens", stroke: nil, width: 0, opacity: 0.82),
+            PropPath(d: "M0-36A36 36 0 1 0 0 36A36 36 0 1 0 0-36Z", fill: nil, stroke: "ink", width: 9, opacity: 1),
+            PropPath(d: "M-20 0Q-17-13-6-18", fill: nil, stroke: "paper", width: 8, opacity: 1),
+        ],
+        "signal": [
+            PropPath(d: "M13-49Q29-46 38-34", fill: nil, stroke: "sky", width: 8, opacity: 1),
+            PropPath(d: "M17-65Q40-61 52-44", fill: nil, stroke: "sky", width: 8, opacity: 1),
+        ],
+        "book": [
+            PropPath(d: "M-60-28Q-32-30 0-15Q30-31 60-28L68 36Q23 32 6 46H-6Q-27 35-68 36Z", fill: "edge", stroke: "edge", width: 8, opacity: 1),
+            PropPath(d: "M0-23Q-23-40-54-39L-62 25Q-20 25 0 39Z", fill: "leaf", stroke: "edge", width: 7.5, opacity: 1),
+            PropPath(d: "M0-23Q24-40 54-39L62 25Q20 25 0 39Z", fill: "paper", stroke: "edge", width: 7.5, opacity: 1),
+            PropPath(d: "M-40-16Q-28-15-16-9M-42 1Q-32 1-23 6M16-9Q29-16 40-16", fill: nil, stroke: "edge", width: 6, opacity: 1),
+        ],
+        "mark": [
+            PropPath(d: "M16 11Q28 4 43 4", fill: nil, stroke: "sun", width: 13, opacity: 1),
+        ],
+        "flap": [
+            PropPath(d: "M0-22Q18-25 43-53Q62-22 47 11Q30 17 0 39Z", fill: "leaf", stroke: "edge", width: 7.5, opacity: 1),
+        ],
+        "note": [
+            PropPath(d: "M-41-51Q-41-59-31-59H13L43-30V50Q43 58 35 58H-33Q-41 58-41 50Z", fill: "leaf", stroke: "edge", width: 8, opacity: 1),
+            PropPath(d: "M13-59V-37Q13-30 21-30H43Z", fill: "warm", stroke: "edge", width: 7.5, opacity: 1),
+            PropPath(d: "M-23-15H20M-23 3H5", fill: nil, stroke: "edge", width: 7.5, opacity: 1),
+        ],
+        "edit": [
+            PropPath(d: "M-21 28H21", fill: nil, stroke: "sun", width: 15, opacity: 1),
+        ],
+        "scribble": [
+            PropPath(d: "M0 0Q6-11 12-4T24-4T36-4T48-4T60-4", fill: nil, stroke: "sky", width: 8, opacity: 1),
+        ],
+        "star": [
+            PropPath(d: "M0-26C5-8 8-5 25 0C8 5 5 8 0 26C-5 8-8 5-25 0C-8-5-5-8 0-26Z", fill: "sun", stroke: "ink", width: 7.5, opacity: 1),
+        ],
+        "bang": [
+            PropPath(d: "M-12 11L-18-37Q-20-53 0-53Q20-53 18-37L12 11Q10 21 0 21Q-10 21-12 11ZM0 32A13 13 0 1 0 .01 32Z", fill: "orange", stroke: "ink", width: 8, opacity: 1),
+        ],
+        "dots": [
+            PropPath(d: "M0-12A12 12 0 1 0 .01-12Z", fill: "warm", stroke: "ink", width: 7.5, opacity: 1),
+        ],
+    ]
 
     static let specs: [CharacterId: CharacterArtSpec] = [
         .quill: quillSpec,

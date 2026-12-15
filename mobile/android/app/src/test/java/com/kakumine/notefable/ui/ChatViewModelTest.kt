@@ -1477,7 +1477,7 @@ class ChatViewModelTest {
         vm.openSession("s1")
         advanceUntilIdle()
 
-        // Chat s1 fails -> 950ms error cue starts on s1.
+        // Chat s1 fails -> 1100ms error cue starts on s1.
         backend.streamError = IOException("network down")
         vm.send("fail in s1")
         runCurrent()
@@ -1505,8 +1505,8 @@ class ChatViewModelTest {
             assertEquals(CharacterOutcome.Error, vm.state.value.characterOutcome)
             assertEquals(CharacterState.Error, vm.state.value.activeReplyCharacterState())
 
-            // At 950ms total for s1 (350ms more), s1's own timer expires even while s2 is still waiting.
-            advanceTimeBy(350)
+            // At 1100ms total for s1 (500ms more), s1's own timer expires even while s2 is still waiting.
+            advanceTimeBy(500)
             runCurrent()
             assertNull(vm.state.value.characterOutcome)
             assertEquals(CharacterState.Idle, vm.state.value.activeReplyCharacterState())

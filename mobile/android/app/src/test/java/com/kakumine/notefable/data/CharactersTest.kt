@@ -3,7 +3,6 @@ package com.kakumine.notefable.data
 import com.kakumine.notefable.ui.ChatUiState
 import com.kakumine.notefable.ui.MessageRole
 import com.kakumine.notefable.ui.UiMessage
-import com.kakumine.notefable.ui.computeCharacterDrawPose
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -109,42 +108,68 @@ class CharactersTest {
     }
 
     @Test
-    fun `reduced motion preserves distinct static poses for idle, typing, thinking, responding, completed, and error across all 7 characters`() {
-        val visibleStates = listOf(
-            CharacterState.Idle,
-            CharacterState.Typing,
-            CharacterState.Thinking,
-            CharacterState.Responding,
-            CharacterState.Completed,
-            CharacterState.Error,
-        )
+    fun `all nine static frames are distinct and bursts stop at rest`() {
         for (id in CharacterId.entries) {
-            for (hero in listOf(false, true)) {
-                val poses = visibleStates.map { state ->
-                    val drawPose = computeCharacterDrawPose(
-                        characterId = id,
-                        state = state,
-                        hero = hero,
-                        reducedMotion = true,
-                        live = false,
-                        floatPhase = 0.8f,
-                        thinkPhase = -0.6f,
-                        respondPhase = 0.7f,
-                        burstBell = 1f,
-                    )
-                    assertEquals(CharacterCatalog.pose(id, state), drawPose)
-                    drawPose
+            val visible = CharacterState.entries.filter { it != CharacterState.Hidden }
+            assertEquals(9, visible.map { CharacterCatalog.pose(id, it) }.toSet().size)
+            for (state in visible) {
+                val frame = characterFrame(id, state)
+                assertEquals(state.hasProps, frame.parts.isNotEmpty())
+                assertTrue(frame.parts.all { it.name in CharacterProps.paths })
+                state.burstMs?.let {
+                    for (time in listOf(it / 1000f, 4.9f)) {
+                        val end = characterFrame(id, state, time)
+                        assertTrue(end.parts.all { part -> part.opacity == 0f })
+                        assertTrue(end.bodyX == 0f && end.pose.bodyOffsetY == 0f && end.pose.bodyTiltDeg == 0f)
+                    }
                 }
-                assertEquals(
-                    "expected all 6 visible states to have distinct reduced-motion static poses for $id (hero=$hero)",
-                    visibleStates.size,
-                    poses.toSet().size,
-                )
-                assertEquals(
-                    CharacterStatePose(0f, 0f, 1f, 0f, 0f, 0f, 1f),
-                    computeCharacterDrawPose(id, CharacterState.Hidden, hero = hero, reducedMotion = true, live = false),
-                )
             }
+            assertEquals(240f, characterFrame(id, CharacterState.Drafting).parts.first().x)
+            assertEquals(1f, characterFrame(id, CharacterState.Completed).joy)
         }
+    }
+
+    @Test
+    fun `last running step overrides output and only active transitions dwell`() {
+        val web = ActivityStep.Web("a", false)
+        val read = ActivityStep.Tool("b", false, "read_note")
+        assertEquals(CharacterActivityState.Searching, deriveRunningCharacterActivity(listOf(web)))
+        assertEquals(CharacterActivityState.Reading, deriveRunningCharacterActivity(listOf(web, read, ActivityStep.Web("c", true))))
+        for (name in listOf("propose_note_create", "finish_page_draft")) {
+            val message = UiMessage("a", MessageRole.Assistant, "Text", activity = listOf(web, read, ActivityStep.Tool("d", false, name)))
+            val state = ChatUiState(sending = true, messages = listOf(message))
+            assertEquals(CharacterState.Drafting, state.activeReplyCharacterState())
+            assertEquals(CharacterState.Idle, state.copy(stopping = true).activeReplyCharacterState())
+        }
+        assertEquals(250L, characterDwellMs(CharacterState.Thinking, CharacterState.Reading, 70))
+        for (state in CharacterState.entries.filterNot { it.active }) {
+            assertEquals(0L, characterDwellMs(CharacterState.Reading, state, 10))
+            assertEquals(0L, characterDwellMs(state, CharacterState.Reading, 10))
+        }
+    }
+
+    @Test
+    fun `pure image headers stay hidden with reasoning but return for text or failure`() {
+        val image = UiMessage("a", MessageRole.Assistant, "", generatingImage = true)
+        assertTrue(image.hideAssistantHeader(""))
+        assertTrue(image.copy(generatingImage = false).hideAssistantHeader(" "))
+        assertTrue(!image.hideAssistantHeader("Text"))
+        assertTrue(image.copy(activity = listOf(ActivityStep.Thought("a", "Wait"))).hideAssistantHeader(""))
+        assertTrue(image.copy(content = "Text").drawingImage)
+        assertTrue(!image.copy(errorDetail = "Failed").hideAssistantHeader(""))
+    }
+
+    @Test
+    fun `postcard has a composed still frame and a continuous live cycle`() {
+        val still = postcardPose(null)
+        assertEquals(0.681f, still.u)
+        assertEquals(0f, still.intro)
+        assertTrue(!still.hills)
+        assertEquals(0.05f, postcardPose(0f).u)
+        assertTrue(postcardPose(8.6f).hills)
+        val from = characterFrame(CharacterId.Loop, CharacterState.Searching, 0.8f)
+        val to = characterFrame(CharacterId.Loop, CharacterState.Reading, 0.4f)
+        assertEquals(from.pose, to.blendFrom(from, 0).pose)
+        assertEquals(to, to.blendFrom(from, 140))
     }
 }
