@@ -279,19 +279,44 @@ function closesLater(line: string, from: number, run: number) {
   return false;
 }
 
-// 表ブロックの content から、行ごとのセルの本文（インライン配列）を取り出す。結合セルはそのまま 1 セルとして並べる。
+// GFM has no spans. Write the content once at the origin and reserve empty
+// cells for every covered position so later values stay under their headers.
 function tableRows(content: unknown): unknown[][] {
   const rows = (content as { rows?: unknown } | null)?.rows;
   if (!Array.isArray(rows)) return [];
-  return rows.map((row) => {
-    const cells = (row as { cells?: unknown } | null)?.cells;
-    return Array.isArray(cells) ? cells.map((cell) => Array.isArray(cell) ? cell : (cell as { content?: unknown } | null)?.content) : [];
-  });
+  type Cell = unknown[] | { props?: { colspan?: number; rowspan?: number }; content?: unknown };
+  const cells = rows.map((row): Cell[] => Array.isArray(row?.cells) ? row.cells : []);
+  const inline = (cell: Cell) => Array.isArray(cell) ? cell : cell?.content;
+  // Preserve the stored text without expanding malformed or oversized grids.
+  const compact = () => cells.map((row) => row.map(inline));
+  if (cells.length > MAX_PARSED_TABLE_CELLS) return compact();
+  const grid = cells.map(() => [] as unknown[]);
+  let columns = 1;
+  for (const [r, row] of cells.entries()) {
+    let c = 0;
+    for (const cell of row) {
+      while (grid[r][c] !== undefined) c++;
+      const { colspan = 1, rowspan = 1 } = (!Array.isArray(cell) && cell?.props) || {};
+      if (!Number.isSafeInteger(colspan) || colspan < 1 || (c + colspan) * cells.length > MAX_PARSED_TABLE_CELLS
+        || !Number.isSafeInteger(rowspan) || rowspan < 1 || rowspan > cells.length - r) return compact();
+      for (let y = r; y < r + rowspan; y++) {
+        for (let x = c; x < c + colspan; x++) {
+          if (grid[y][x] !== undefined) return compact();
+          grid[y][x] = null;
+        }
+      }
+      grid[r][c] = inline(cell) ?? null;
+      c += colspan;
+      columns = Math.max(columns, c);
+    }
+  }
+  for (const row of grid) row.length = columns;
+  return grid;
 }
 
 // GFM の表の 1 行。セルの中の改行は空白に、| は \| にする（行内の数式の中の | は、数式ごと残るのでそのまま）。
-function tableRowMarkdown(cells: unknown[], columns: number, forPreview = false) {
-  const texts = Array.from({ length: columns }, (_, index) => inlineToMarkdown(cells[index], false, true, forPreview).replace(/\n/g, " ").trim());
+function tableRowMarkdown(cells: unknown[], forPreview = false) {
+  const texts = Array.from(cells, (cell) => inlineToMarkdown(cell, false, true, forPreview).replace(/\n/g, " ").trim());
   return `| ${texts.join(" | ")} |`;
 }
 
@@ -409,12 +434,11 @@ export function blocksToMarkdown(blocks: unknown, depth = 0, counter?: { n: numb
     } else if (block.type === "table") {
       // 表は GFM の表として書く（1 行目を見出し行にする。行は番号を持たず、表全体が 1 ブロック）。
       const rows = tableRows(block.content);
-      const columns = rows.reduce((max, row) => Math.max(max, row.length), 1);
       if (rows.length) {
         // 表が続く時は空行で区切る（詰めて書くと、読み戻した時に 1 つの表になる）。番号付きの時は [n] が区切りになる。
         if (!counter && previousType === "table") lines.push("");
-        lines.push(`${indent}${label}${tableRowMarkdown(rows[0], columns, forPreview)}`, `${indent}| ${Array.from({ length: columns }, () => "---").join(" | ")} |`,
-          ...rows.slice(1).map((row) => indent + tableRowMarkdown(row, columns, forPreview)));
+        lines.push(`${indent}${label}${tableRowMarkdown(rows[0], forPreview)}`, `${indent}| ${Array.from(rows[0], () => "---").join(" | ")} |`);
+        for (let r = 1; r < rows.length; r++) lines.push(indent + tableRowMarkdown(rows[r], forPreview));
       } else if (counter) lines.push(`${indent}${label}`);
     } else if (block.type === "image" || block.type === "file") {
       // アップロードされた画像・ファイルは中身を読めないので、名前と説明だけを書いた目印にする（編集では置換・削除できる。その場合は提案の画面で警告する）。

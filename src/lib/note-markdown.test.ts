@@ -167,6 +167,33 @@ describe("toggles, callouts and tables", () => {
     expect(blocksToMarkdown(markdownToBlocks("| a |\n| --- |\n| b |\nnext"), 0, { n: 0 })).toBe("[1] | a |\n| --- |\n| b |\n[2] next");
   });
 
+  it("reserves covered positions in merged rows and columns without repeating the content", () => {
+    const text = (value: string) => [{ type: "text", text: value, styles: {} }];
+    const merged = { type: "tableCell", props: { rowspan: 2, colspan: 2 }, content: text("Group") };
+    const rows = [
+      { cells: [text("ID"), text("Day"), text("Item"), text("Price")] },
+      { cells: [text("1"), merged, text("20")] },
+      { cells: [text("2"), text("10")] },
+    ];
+    const blocks = [{ id: "t", type: "table", props: {}, content: { type: "tableContent", rows }, children: [] }];
+    validateNoteContent({ title: "Prices", blocks });
+    const expected = "| ID | Day | Item | Price |\n| --- | --- | --- | --- |\n| 1 | Group |  | 20 |\n| 2 |  |  | 10 |";
+    expect(blocksToMarkdown(blocks, 0, { n: 0 })).toBe("[1] " + expected);
+    expect(blocksToMarkdown(markdownToBlocks(blocksToMarkdown(blocks)))).toBe(expected);
+  });
+
+  it("keeps stored text without expanding oversized spans or padding an unbounded grid", () => {
+    const cell = [{ type: "text", text: "A", styles: {} }];
+    const render = (rows: unknown[]) => blocksToMarkdown([{ type: "table", content: { rows } }]);
+    for (const prop of ["colspan", "rowspan"]) {
+      const huge = { props: { [prop]: Number.MAX_SAFE_INTEGER }, content: cell };
+      expect(render([{ cells: [huge, cell] }])).toBe("| A | A |\n| --- | --- |");
+    }
+    const ragged = [{ cells: Array(200).fill(cell) }, ...Array(200).fill({ cells: [cell] })];
+    expect(render(ragged).match(/A/g)).toHaveLength(400);
+    expect(render(ragged).length).toBeLessThan(5_000);
+  });
+
   it("keeps look-alike text as plain blocks", () => {
     const paragraph = (value: string) => ({ id: value, type: "paragraph", props: {}, content: [{ type: "text", text: value, styles: {} }], children: [] });
     const heading = { id: "h", type: "heading", props: { level: 1 }, content: [{ type: "text", text: "▸ not a toggle", styles: {} }], children: [] };
