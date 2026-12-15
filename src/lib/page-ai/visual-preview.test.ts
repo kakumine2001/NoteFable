@@ -2,7 +2,8 @@ import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
 import { blocksToMarkdown } from "@/lib/note-markdown";
 import type { AdapterPage } from "@/lib/page-ai/adapter";
-import { PREVIEW_LIMITATIONS, renderPagePreview } from "@/lib/page-ai/visual-preview";
+import { PREVIEW_LIMITATIONS, renderPagePreview, renderSlidePreview } from "@/lib/page-ai/visual-preview";
+import { noteFileUrl } from "@/lib/note-file-keys";
 import { renderNoteSvg } from "@/lib/page-ai/visual-preview-note";
 import { renderSlideSvg } from "@/lib/page-ai/visual-preview-slides";
 import {
@@ -13,11 +14,11 @@ import {
   formatMathDisplay,
   parseSafeColor,
 } from "@/lib/page-ai/visual-preview-svg";
-import { renderWhiteboardSvg } from "@/lib/page-ai/visual-preview-whiteboard";
 import { SHAPE_KINDS } from "@/lib/slides/model";
 import { SLIDE_THEMES } from "@/lib/slides/themes";
-import { buildWhiteboardScene } from "@/lib/whiteboard/ai-scene";
-import { makeFormulaCustomData } from "@/lib/whiteboard/formula";
+
+const readImage = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/storage", () => ({ readStoredImage: readImage }));
 
 function makePage(overrides: Partial<AdapterPage>): AdapterPage {
   return {
@@ -71,6 +72,37 @@ function hasPixelNear(
 }
 
 describe("visual-preview contract and helpers", () => {
+  it("reads only the visible owned assets and never transfers source URLs or bytes from other pages", async () => {
+    const ctx = { userId: "mine" };
+    const file = "note-files/mine/12121212-1212-1212-1212-121212121212.png";
+    const src = noteFileUrl(file, "photo.png");
+    const own = { type: "image", x: 0, y: 0, w: 600, h: 600, src, id: "image", fit: "cover" };
+    const foreign = { ...own, x: 700, id: "other", src: src.replace("mine", "someoneelse") };
+    const deck = makePage({ kind: "slides", data: { slides: [
+      { id: "cover", layout: "blank", elements: [own] },
+      { id: "selected", layout: "blank", elements: [foreign, { ...own, id: "visible" }] },
+    ] } });
+    readImage.mockResolvedValue(await sharp({ create: { width: 40, height: 80, channels: 3, background: "#ab01ed" } }).png().toBuffer());
+    expect(await renderSlidePreview(deck, "missing", ctx)).toBeNull();
+    expect(readImage).not.toHaveBeenCalled();
+    const slide = await decodeImage(await renderSlidePreview(deck, "selected", ctx));
+    expect(hasPixelNear(slide.raw, [171, 1, 237], 4)).toBe(true);
+    expect(readImage).toHaveBeenCalledExactlyOnceWith(file, expect.any(Number), undefined);
+    const note = makePage({ blocks: [
+      { id: "hidden", type: "image", props: { url: src, showPreview: false } },
+      { id: "shown", type: "image", props: { url: src } },
+      { id: "url", type: "image", props: { url: "https://example.org/secret.png" } },
+    ] });
+    const seen = await decodeImage(await renderPagePreview(note, {}, ctx));
+    expect(hasPixelNear(seen.raw, [171, 1, 237], 4)).toBe(true);
+    expect(readImage).toHaveBeenCalledTimes(2);
+    readImage.mockRejectedValueOnce(new Error("Unavailable"));
+    const fallback = await decodeImage(await renderPagePreview(note, {}, ctx));
+    expect(hasPixelNear(fallback.raw, [171, 1, 237], 4)).toBe(false);
+    expect(await renderPagePreview(note, {}, { ...ctx, signal: AbortSignal.abort() })).toBeNull();
+    expect(readImage).toHaveBeenCalledTimes(3);
+  });
+
   it("discloses server-side omissions in PREVIEW_LIMITATIONS", () => {
     expect(Array.isArray(PREVIEW_LIMITATIONS)).toBe(true);
     expect(PREVIEW_LIMITATIONS.length).toBeGreaterThanOrEqual(3);
@@ -99,383 +131,6 @@ describe("visual-preview contract and helpers", () => {
     expect(await renderPagePreview(null as unknown as AdapterPage, {})).toBeNull();
     expect(await renderPagePreview(makePage({ kind: "unknown" as AdapterPage["kind"] }), {})).toBeNull();
     expect(await renderPagePreview(makePage({ kind: "note", blocks: [] }), "bad" as unknown as never)).toBeNull();
-  });
-});
-
-describe("whiteboard visual preview", () => {
-  const richWhiteboardData = {
-    appState: { viewBackgroundColor: "#fdfcf7", gridModeEnabled: true, gridSize: 20, gridStep: 5 },
-    files: {
-      "file-photo": {
-        id: "file-photo",
-        mimeType: "image/png",
-        dataURL: "/api/pages/files?key=note-files/u1/secret-photo.png",
-      },
-      "file-formula": {
-        id: "file-formula",
-        mimeType: "image/png",
-        dataURL: "/api/pages/files?key=note-files/u1/formula.png",
-      },
-    },
-    elements: [
-      {
-        id: "frame-1",
-        type: "frame",
-        x: 40,
-        y: 60,
-        width: 460,
-        height: 280,
-        angle: 0,
-        name: "Architecture Flow",
-        opacity: 100,
-      },
-      {
-        id: "rect-1",
-        type: "rectangle",
-        x: 70,
-        y: 100,
-        width: 150,
-        height: 80,
-        angle: 0,
-        strokeColor: "#1971c2",
-        backgroundColor: "#d0ebff",
-        fillStyle: "hachure",
-        strokeWidth: 2,
-        strokeStyle: "dashed",
-        roughness: 1,
-        opacity: 100,
-        roundness: { type: 3 },
-        seed: 101,
-        frameId: "frame-1",
-        boundElements: [{ id: "rect-1-txt", type: "text" }, { id: "arrow-1", type: "arrow" }],
-      },
-      {
-        id: "rect-1-txt",
-        type: "text",
-        x: 95,
-        y: 128,
-        width: 100,
-        height: 25,
-        angle: 0,
-        strokeColor: "#1e1e1e",
-        text: "Client App",
-        originalText: "Client App",
-        fontSize: 20,
-        fontFamily: 6,
-        lineHeight: 1.25,
-        textAlign: "center",
-        verticalAlign: "middle",
-        containerId: "rect-1",
-        frameId: "frame-1",
-        opacity: 100,
-      },
-      {
-        id: "diamond-1",
-        type: "diamond",
-        x: 310,
-        y: 90,
-        width: 140,
-        height: 100,
-        angle: 0,
-        strokeColor: "#e03131",
-        backgroundColor: "#ffc9c9",
-        fillStyle: "solid",
-        strokeWidth: 2,
-        strokeStyle: "solid",
-        roughness: 0,
-        opacity: 100,
-        seed: 102,
-        frameId: "frame-1",
-        boundElements: [{ id: "arrow-1", type: "arrow" }],
-      },
-      {
-        id: "arrow-1",
-        type: "arrow",
-        x: 220,
-        y: 140,
-        width: 90,
-        height: 0,
-        angle: 0,
-        points: [[0, 0], [45, -18], [90, 0]],
-        strokeColor: "#2f9e44",
-        strokeWidth: 2,
-        strokeStyle: "solid",
-        roughness: 0,
-        roundness: { type: 2 },
-        startArrowhead: "dot",
-        endArrowhead: "triangle",
-        opacity: 100,
-        seed: 103,
-        boundElements: [{ id: "arrow-1-txt", type: "text" }],
-      },
-      {
-        id: "arrow-1-txt",
-        type: "text",
-        x: 245,
-        y: 112,
-        width: 40,
-        height: 20,
-        angle: 0,
-        strokeColor: "#2f9e44",
-        text: "API",
-        originalText: "API",
-        fontSize: 16,
-        fontFamily: 6,
-        lineHeight: 1.25,
-        textAlign: "center",
-        verticalAlign: "middle",
-        containerId: "arrow-1",
-        opacity: 100,
-      },
-      {
-        // Protruding child inside frame-1 to verify frame clipPath is active.
-        id: "clipped-child",
-        type: "rectangle",
-        x: 420,
-        y: 260,
-        width: 200,
-        height: 60,
-        angle: 0,
-        strokeColor: "#9c36b5",
-        backgroundColor: "#f3d9fa",
-        fillStyle: "solid",
-        strokeWidth: 2,
-        opacity: 100,
-        frameId: "frame-1",
-      },
-      {
-        id: "sticky-1",
-        type: "stickynote",
-        x: 560,
-        y: 80,
-        width: 190,
-        height: 170,
-        angle: 0.06,
-        strokeColor: "#1e1e1e",
-        backgroundColor: "#ffdf6b",
-        opacity: 100,
-        created: Date.UTC(2026, 8, 7),
-        boundElements: [{ id: "sticky-1-txt", type: "text" }],
-      },
-      {
-        id: "sticky-1-txt",
-        type: "text",
-        x: 576,
-        y: 130,
-        width: 158,
-        height: 50,
-        angle: 0.06,
-        strokeColor: "#1e1e1e",
-        text: "Review latency\nbudgets",
-        originalText: "Review latency budgets",
-        fontSize: 18,
-        fontFamily: 6,
-        lineHeight: 1.25,
-        textAlign: "left",
-        verticalAlign: "top",
-        containerId: "sticky-1",
-        opacity: 100,
-      },
-      {
-        id: "ellipse-rot",
-        type: "ellipse",
-        x: 570,
-        y: 290,
-        width: 160,
-        height: 80,
-        angle: Math.PI / 6,
-        strokeColor: "#0c8599",
-        backgroundColor: "#c5f6fa",
-        fillStyle: "cross-hatch",
-        strokeWidth: 2,
-        roughness: 1,
-        opacity: 100,
-        seed: 104,
-      },
-      {
-        id: "poly-line",
-        type: "line",
-        x: 80,
-        y: 380,
-        width: 100,
-        height: 70,
-        angle: 0,
-        points: [[0, 0], [100, 10], [60, 70], [0, 0]],
-        polygon: true,
-        strokeColor: "#e8590c",
-        backgroundColor: "#ffe8cc",
-        fillStyle: "solid",
-        strokeWidth: 2,
-        opacity: 100,
-        seed: 105,
-      },
-      {
-        id: "freedraw-pen",
-        type: "freedraw",
-        x: 230,
-        y: 390,
-        width: 120,
-        height: 50,
-        angle: 0,
-        points: [[0, 20], [30, 0], [60, 40], [90, 10], [120, 30]],
-        pressures: [0.3, 0.7, 0.9, 0.6, 0.2],
-        simulatePressure: false,
-        strokeColor: "#e03131",
-        strokeWidth: 4,
-        opacity: 100,
-      },
-      {
-        id: "freedraw-hl",
-        type: "freedraw",
-        x: 230,
-        y: 440,
-        width: 120,
-        height: 10,
-        angle: 0,
-        points: [[0, 0], [60, 5], [120, 0]],
-        pressures: [0.5, 0.5, 0.5],
-        strokeColor: "#ffd43b",
-        strokeWidth: 12,
-        opacity: 40,
-      },
-      {
-        id: "img-formula",
-        type: "image",
-        x: 400,
-        y: 390,
-        width: 150,
-        height: 60,
-        angle: 0,
-        fileId: "file-formula",
-        scale: [1, 1],
-        opacity: 100,
-        customData: makeFormulaCustomData(String.raw`E = mc^2`),
-      },
-      {
-        id: "img-photo",
-        type: "image",
-        x: 800,
-        y: 80,
-        width: 180,
-        height: 120,
-        angle: 0,
-        fileId: "file-photo",
-        scale: [1, 1],
-        opacity: 100,
-        roundness: { type: 3 },
-        customData: { generated: { prompt: "Isometric system diagram" } },
-      },
-      {
-        // Far away element used to verify focused bbox crops to focus + surroundings instead of whole board.
-        id: "far-away",
-        type: "rectangle",
-        x: 4500,
-        y: 4200,
-        width: 220,
-        height: 120,
-        angle: 0,
-        strokeColor: "#000000",
-        backgroundColor: "#00ff00",
-        fillStyle: "solid",
-        strokeWidth: 2,
-        opacity: 100,
-      },
-      {
-        id: "far-away-txt",
-        type: "text",
-        x: 4520,
-        y: 4240,
-        width: 180,
-        height: 30,
-        angle: 0,
-        strokeColor: "#000000",
-        text: "DISTANT_NODE_MARKER",
-        originalText: "DISTANT_NODE_MARKER",
-        fontSize: 20,
-        fontFamily: 6,
-        containerId: "far-away",
-        opacity: 100,
-      },
-    ],
-  };
-
-  it("renders a full whiteboard with shapes, arrows, freedraw, sticky notes, frames, formulas, and placeholders", async () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
-      throw new Error("Visual preview must never fetch external or stored files");
-    });
-    try {
-      const rendered = renderWhiteboardSvg(richWhiteboardData);
-      expect(rendered).not.toBeNull();
-      // Uses safe internal IDs, clipPath for frames, mask for arrow bound text, never leaks stored file keys.
-      expect(rendered!.svg).toContain("<clipPath");
-      expect(rendered!.svg).toContain("<mask");
-      expect(rendered!.svg).toContain("Architecture Flow");
-      expect(rendered!.svg).toContain("Client App");
-      expect(rendered!.svg).toContain("E = mc²");
-      expect(rendered!.svg).toContain("AI Image");
-      expect(rendered!.svg).not.toContain("/api/pages/files");
-      expect(rendered!.svg).not.toContain("secret-photo.png");
-      expect(rendered!.svg).not.toContain("<image");
-
-      const page = makePage({ kind: "whiteboard", title: "Arch Board", data: richWhiteboardData });
-      const result = await renderPagePreview(page, {});
-      const { raw } = await decodeImage(result);
-      // Verify canvas background tint, red diamond fill, yellow sticky note, and blue stroke/fill are present in rasterized pixels.
-      expect(hasPixelNear(raw, [0xfd, 0xfc, 0xf7], 8)).toBe(true);
-      expect(hasPixelNear(raw, [0xff, 0xc9, 0xc9], 20)).toBe(true);
-      expect(hasPixelNear(raw, [0xff, 0xdf, 0x6b], 20)).toBe(true);
-      expect(fetchSpy).not.toHaveBeenCalled();
-    } finally {
-      fetchSpy.mockRestore();
-    }
-  });
-
-  it("renders a focused bbox with surroundings while excluding distant elements", async () => {
-    const focused = renderWhiteboardSvg(richWhiteboardData, ["rect-1"]);
-    expect(focused).not.toBeNull();
-    // Focused element and its nearby surroundings (arrow, diamond, frame) are present.
-    expect(focused!.svg).toContain("Client App");
-    expect(focused!.svg).toContain("API");
-    expect(focused!.svg).toContain("Architecture Flow");
-    // Distant element at (4500, 4200) is outside the focused viewport + surroundings.
-    expect(focused!.svg).not.toContain("DISTANT_NODE_MARKER");
-
-    const page = makePage({ kind: "whiteboard", data: richWhiteboardData });
-    const fullImg = await decodeImage(await renderPagePreview(page, {}));
-    const focusedImg = await decodeImage(await renderPagePreview(page, { elementIds: ["rect-1"] }));
-    // Focused crop should not contain bright green pixels from far-away box.
-    expect(hasPixelNear(focusedImg.raw, [0, 255, 0], 15)).toBe(false);
-    expect(hasPixelNear(focusedImg.raw, [0x19, 0x71, 0xc2], 24)).toBe(true);
-    expect(focusedImg.buf.equals(fullImg.buf)).toBe(false);
-  });
-
-  it("supports AI-generated whiteboard scenes from buildWhiteboardScene end-to-end", async () => {
-    const built = await buildWhiteboardScene({
-      canvas: { backgroundColor: "#ffffff", grid: false },
-      elements: [
-        { type: "rectangle", ref: "a", x: 0, y: 0, width: 180, height: 80, text: "Start", color: "blue" },
-        { type: "ellipse", ref: "b", x: 300, y: 0, width: 160, height: 80, text: "Finish", color: "green" },
-        { type: "arrow", fromRef: "a", toRef: "b", text: "next", endArrowhead: "arrow" },
-      ],
-    });
-    const page = makePage({ kind: "whiteboard", data: built.data });
-    const img = await decodeImage(await renderPagePreview(page, {}));
-    expect(hasPixelNear(img.raw, [0xd0, 0xeb, 0xff], 20)).toBe(true);
-    expect(hasPixelNear(img.raw, [0xd3, 0xf9, 0xd8], 20)).toBe(true);
-  });
-
-  it("rejects empty whiteboards and invalid elementIds targets", async () => {
-    const emptyPage = makePage({ kind: "whiteboard", data: { elements: [] } });
-    expect(await renderPagePreview(emptyPage, {})).toBeNull();
-    expect(await renderPagePreview(makePage({ kind: "whiteboard", data: null }), {})).toBeNull();
-
-    const page = makePage({ kind: "whiteboard", data: richWhiteboardData });
-    expect(await renderPagePreview(page, { elementIds: ["non-existent-id"] })).toBeNull();
-    expect(await renderPagePreview(page, { elementIds: ["   "] })).toBeNull();
-    expect(await renderPagePreview(page, { elementIds: [123 as unknown as string] })).toBeNull();
-    expect(await renderPagePreview(page, { elementIds: "rect-1" as unknown as string[] })).toBeNull();
-    // Empty elementIds array renders full scene.
-    expect(await renderPagePreview(page, { elementIds: [] })).not.toBeNull();
   });
 });
 
@@ -1058,7 +713,7 @@ describe("note visual preview", () => {
 });
 
 describe("security, pathological inputs, resource caps, and global DOM isolation", () => {
-  it("neutralizes SVG/HTML injection payloads, control characters, and lone surrogates across all page kinds", async () => {
+  it("neutralizes SVG/HTML injection payloads, control characters, and lone surrogates for notes and slides", async () => {
     const xss = `</text><script>alert(1)</script><image href="https://evil.example/pwn.png"/><text onload="x">`;
     const evilId = `id"><script>alert(2)</script><g id="`;
     const dirtyChars = `ok\u0000\u0007\u000C\uD800end`;
@@ -1082,52 +737,6 @@ describe("security, pathological inputs, resource caps, and global DOM isolation
       expect(svg).not.toContain("\u0007");
       expect(svg).not.toContain("\u000C");
     };
-
-    const wbSvg = renderWhiteboardSvg({
-      appState: { viewBackgroundColor: `url(https://evil.example/bg.svg)` },
-      elements: [
-        {
-          id: evilId,
-          type: "frame",
-          x: 0,
-          y: 0,
-          width: 300,
-          height: 200,
-          name: xss,
-        },
-        {
-          id: "rect-xss",
-          type: "rectangle",
-          x: 20,
-          y: 20,
-          width: 240,
-          height: 120,
-          strokeColor: `#000" onload="alert(1)`,
-          backgroundColor: `url(https://evil.example/fill.svg)`,
-          frameId: evilId,
-          boundElements: [{ id: "txt-xss", type: "text" }],
-        },
-        {
-          id: "txt-xss",
-          type: "text",
-          x: 30,
-          y: 40,
-          width: 200,
-          height: 60,
-          text: `${xss} ${dirtyChars}`,
-          fontSize: 18,
-          containerId: "rect-xss",
-        },
-      ],
-    });
-    expect(wbSvg).not.toBeNull();
-    assertSafeSvgMarkup(wbSvg!.svg);
-    await decodeImage(await renderPagePreview(makePage({
-      kind: "whiteboard",
-      data: {
-        elements: [{ id: evilId, type: "text", x: 10, y: 10, width: 200, height: 40, text: `${xss} ${dirtyChars}`, fontSize: 18 }],
-      },
-    }), {}));
 
     const slideData = {
       format: 1,
@@ -1183,41 +792,6 @@ describe("security, pathological inputs, resource caps, and global DOM isolation
     expect(noteSvg).not.toBeNull();
     assertSafeSvgMarkup(noteSvg!.svg);
     await decodeImage(await renderPagePreview(notePage, {}));
-  });
-
-  it("handles pathological whiteboard inputs within resource caps without throwing", async () => {
-    // 1) Massive scene (4,000 rectangles) + massive freedraw stroke (12,000 points) + corrupt NaN/Infinity elements.
-    const hugePoints: [number, number][] = Array.from({ length: 12_000 }, (_, i) => [i * 0.05, Math.sin(i * 0.1) * 40]);
-    const elements: Record<string, unknown>[] = [
-      { id: "nan-el", type: "rectangle", x: Number.NaN, y: 10, width: 100, height: 100 },
-      { id: "inf-el", type: "rectangle", x: Number.POSITIVE_INFINITY, y: 10, width: 100, height: 100 },
-      { id: "zero-line", type: "line", x: 10, y: 10, points: [] },
-      { id: "mega-freedraw", type: "freedraw", x: 0, y: 0, width: 600, height: 80, points: hugePoints, strokeColor: "#1971c2", strokeWidth: 3 },
-      ...Array.from({ length: 4_000 }, (_, i) => ({
-        id: `box-${i}`,
-        type: "rectangle",
-        x: (i % 80) * 30,
-        y: Math.floor(i / 80) * 30,
-        width: 24,
-        height: 24,
-        strokeColor: "#1e1e1e",
-        backgroundColor: i % 2 === 0 ? "#d0ebff" : "#fff3bf",
-        fillStyle: "solid",
-      })),
-    ];
-    const page = makePage({ kind: "whiteboard", data: { elements } });
-    const img = await decodeImage(await renderPagePreview(page, {}));
-    expect(img.buf.byteLength).toBeLessThanOrEqual(MAX_PREVIEW_BYTES);
-
-    // 2) Extreme 1000:1 aspect ratio single horizontal line still produces readable bounded dimensions.
-    const thinLinePage = makePage({
-      kind: "whiteboard",
-      data: {
-        elements: [{ id: "wide-line", type: "line", x: 0, y: 0, width: 20_000, height: 2, points: [[0, 0], [20_000, 2]], strokeColor: "#111111" }],
-      },
-    });
-    const thinImg = await decodeImage(await renderPagePreview(thinLinePage, {}));
-    expect(thinImg.meta.height!).toBeGreaterThanOrEqual(32);
   });
 
   it("handles pathological note structures (deep nesting, cycles, huge tables, long code) safely", async () => {
@@ -1278,7 +852,7 @@ describe("security, pathological inputs, resource caps, and global DOM isolation
     await decodeImage(await renderPagePreview(page, {}));
   });
 
-  it("does not pollute globalThis with DOM globals across all page kinds", async () => {
+  it("does not pollute globalThis with DOM globals for notes and slides", async () => {
     const before = {
       hasDocument: Object.prototype.hasOwnProperty.call(globalThis, "document"),
       hasWindow: Object.prototype.hasOwnProperty.call(globalThis, "window"),
@@ -1287,10 +861,6 @@ describe("security, pathological inputs, resource caps, and global DOM isolation
       windowType: typeof (globalThis as Record<string, unknown>).window,
     };
 
-    await decodeImage(await renderPagePreview(makePage({
-      kind: "whiteboard",
-      data: { elements: [{ id: "r1", type: "rectangle", x: 0, y: 0, width: 100, height: 60, backgroundColor: "#d0ebff", fillStyle: "solid" }] },
-    }), {}));
     await decodeImage(await renderPagePreview(makePage({
       kind: "slides",
       data: { format: 1, theme: { id: "simple", mode: "light" }, slides: [{ id: "s1", layout: "blank", elements: [{ id: "e1", type: "shape", shape: "rect", x: 50, y: 50, w: 300, h: 200, rotation: 0, fill: "accent", stroke: null, strokeWidth: 0, dash: "solid", doc: { type: "doc", content: [{ type: "paragraph" }] }, style: { font: "body", size: 32, color: "background", align: "center", valign: "middle", lineHeight: 1.2, bold: false, italic: false } }] }] },

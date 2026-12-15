@@ -127,6 +127,10 @@ export const noteAdapter: PageAdapter = {
   read: readNoteWindow,
   inspect: inspectNote,
   reconcile: reconcileNote,
+  async preview(page, { fromBlock }, context) {
+    const { renderPagePreview } = await import("./visual-preview");
+    return renderPagePreview(page, { fromBlock }, context);
+  },
 
   readNote() {
     return "Keep the [n] block prefixes, noteId, and version header above internal per your system instructions (only quote the note's own text).";

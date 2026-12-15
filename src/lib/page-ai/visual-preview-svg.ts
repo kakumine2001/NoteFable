@@ -7,6 +7,10 @@ import { estimateLineWidth, isWideCodePoint } from "@/lib/whiteboard/text-measur
 // and bounded PNG/WebP rasterization via sharp (librsvg + pango).
 // Never fetches external resources, never touches global DOM, and rejects/sanitizes untrusted SVG tokens.
 
+export type RenderedSvg = { svg: string; width: number; height: number };
+export type PreviewAsset = { base64: string; width: number; height: number };
+export type AssetLookup = (src: string) => PreviewAsset | undefined;
+
 export const MAX_PREVIEW_WIDTH = 1568;
 export const MAX_PREVIEW_HEIGHT = 1568;
 export const MAX_PREVIEW_PIXELS = MAX_PREVIEW_WIDTH * MAX_PREVIEW_HEIGHT;

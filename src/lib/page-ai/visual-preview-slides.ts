@@ -37,7 +37,7 @@ import {
   type SvgBudget,
   type WrappedLine,
 } from "@/lib/page-ai/visual-preview-svg";
-import type { RenderedSvg } from "@/lib/page-ai/visual-preview-whiteboard";
+import type { AssetLookup, RenderedSvg } from "./visual-preview-svg";
 
 // Server-side slides visual preview renderer.
 // Uses NoteFable's persisted slide deck model, themes, and exact PPTX-aligned shape paths.
@@ -538,7 +538,6 @@ function renderMediaElement(el: ImageElement | WhiteboardElement, theme: Resolve
     : el.generated
       ? "AI Image"
       : "Image";
-  const subtitle = !el.alt.trim() && el.generated?.prompt ? el.generated.prompt : undefined;
   return renderPlaceholderCardSvg({
     x: 0,
     y: 0,
@@ -546,7 +545,6 @@ function renderMediaElement(el: ImageElement | WhiteboardElement, theme: Resolve
     h: el.h,
     kind: "image",
     title: label,
-    subtitle,
     radius: el.radius || 8,
     bg,
     border,
@@ -556,7 +554,7 @@ function renderMediaElement(el: ImageElement | WhiteboardElement, theme: Resolve
   });
 }
 
-export function renderSlideSvg(data: unknown, slideNumber?: number): RenderedSvg | null {
+export function renderSlideSvg(data: unknown, slideNumber?: number, asset?: AssetLookup): RenderedSvg | null {
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
   const deck = normalizeDeck(data);
   if (!deck.slides.length) return null;
@@ -596,9 +594,19 @@ export function renderSlideSvg(data: unknown, slideNumber?: number): RenderedSvg
         inner = renderTableElement(el, theme, defs, nextId, budget);
         break;
       case "image":
-      case "whiteboard":
-        inner = renderMediaElement(el, theme);
+      case "whiteboard": {
+        const photo = el.src ? asset?.(el.src) : undefined;
+        if (!photo) {
+          inner = renderMediaElement(el, theme);
+          break;
+        }
+        const clip = nextId();
+        const radius = el.type === "image" ? el.radius : 0;
+        defs.push(`<clipPath id="${clip}"><rect width="${fmt(el.w)}" height="${fmt(el.h)}" rx="${fmt(radius)}"/></clipPath>`);
+        const fit = el.type === "image" && el.fit === "cover" ? "slice" : "meet";
+        inner = `<image width="${fmt(el.w)}" height="${fmt(el.h)}" clip-path="url(#${clip})" preserveAspectRatio="xMidYMid ${fit}" xlink:href="data:image/png;base64,${photo.base64}"/>`;
         break;
+      }
     }
     if (!inner) continue;
 
@@ -612,7 +620,7 @@ export function renderSlideSvg(data: unknown, slideNumber?: number): RenderedSvg
   // Subtle 1px frame border for contrast on light-on-light or dark-on-dark previews.
   const borderColor = hexLuminance(bg) < 0.35 ? "#2e3440" : "#e2e8f0";
   const svg = [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${SLIDE_PREVIEW_WIDTH}" height="${SLIDE_PREVIEW_HEIGHT}" viewBox="0 0 ${SLIDE_WIDTH} ${SLIDE_HEIGHT}">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${SLIDE_PREVIEW_WIDTH}" height="${SLIDE_PREVIEW_HEIGHT}" viewBox="0 0 ${SLIDE_WIDTH} ${SLIDE_HEIGHT}">`,
     defs.length ? `<defs>${defs.join("")}</defs>` : "",
     `<rect x="0" y="0" width="${SLIDE_WIDTH}" height="${SLIDE_HEIGHT}" fill="${bg}"/>`,
     body.join(""),

@@ -306,6 +306,10 @@ export const slidesAdapter: PageAdapter = {
   needsData: true,
   inspect: inspectSlides,
   reconcile: reconcileSlides,
+  async preview(page, { slideId }, context) {
+    const { renderSlidePreview } = await import("./visual-preview");
+    return renderSlidePreview(page, slideId, context);
+  },
   ...canvasStorage("slides"),
 
   read(page) {

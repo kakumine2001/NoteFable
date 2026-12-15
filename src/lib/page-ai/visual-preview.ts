@@ -1,57 +1,79 @@
+import sharp from "sharp";
 import type { ToolImage } from "@/lib/chat-tools";
-import type { AdapterPage } from "@/lib/page-ai/adapter";
-import { renderNoteSvg } from "@/lib/page-ai/visual-preview-note";
-import { renderSlideSvg } from "@/lib/page-ai/visual-preview-slides";
-import { rasterizeSvgToToolImage } from "@/lib/page-ai/visual-preview-svg";
-import { renderWhiteboardSvg, type RenderedSvg } from "@/lib/page-ai/visual-preview-whiteboard";
+import { isImageExtension, MAX_NOTE_FILE_BYTES, parseNoteFileUrl, sniffImage } from "@/lib/note-file-keys";
+import { normalizeDeck } from "@/lib/slides/model";
+import { readStoredImage } from "@/lib/storage";
+import type { AdapterContext, AdapterPage } from "./adapter";
+import { renderNoteSvg } from "./visual-preview-note";
+import { renderSlideSvg } from "./visual-preview-slides";
+import { rasterizeSvgToToolImage, type AssetLookup, type PreviewAsset } from "./visual-preview-svg";
 
-// Self-contained server-side visual previews for AI models inspecting NoteFable pages
-// (whiteboards, slide decks, and notes). Never fetches external/remote assets, never
-// mutates global DOM, and bounds SVG/raster/byte output via sharp.
-
-export type PreviewTarget = {
-  elementIds?: string[];
-  slideNumber?: number;
-  fromBlock?: number;
-};
+type PreviewContext = Pick<AdapterContext, "userId" | "signal">;
+type Target = { slideNumber?: number; fromBlock?: number };
 
 export const PREVIEW_LIMITATIONS = [
-  "External and stored binary assets (uploaded images, PDF page images, attached files, slide whiteboard snapshots, note embedded whiteboards, and uploaded page icons/covers) are rendered as labeled vector placeholders and are never fetched.",
-  "Web fonts (Excalidraw hand-drawn fonts and Google Fonts slide themes) fall back to server-installed sans-serif, serif, monospace, and CJK/emoji system fonts, so glyph metrics and exact line wraps may differ slightly from client browsers.",
-  "LaTeX math equations (note mathBlock/mathInline, slide math blocks/inline math, and whiteboard formula cards) are rendered as simplified formatted Unicode math text rather than full KaTeX layout.",
-  "Code blocks are rendered in monospace without syntax-highlighting colors.",
-  "Very large or pathological inputs are bounded by element, point, block, table, line, SVG-node, dimension (<=1568px), and byte (<=512 KiB) caps; collapsed mindmap stashes, slide speaker notes, and dynamic page-card summaries are not drawn.",
+  "Files, embedded boards, unavailable images and pending images use placeholders.",
+  "Font metrics and line breaks are approximate.",
+  "Math uses simplified Unicode. Code does not include syntax highlighting.",
 ] as const;
 
-export async function renderPagePreview(
-  page: AdapterPage,
-  target: PreviewTarget = {},
-): Promise<ToolImage | null> {
-  if (!page || typeof page !== "object") return null;
-  if (target !== undefined && target !== null && (typeof target !== "object" || Array.isArray(target))) {
-    return null;
-  }
-  const safeTarget: PreviewTarget = target ?? {};
+export async function renderSlidePreview(page: AdapterPage, slideId: string | null, ctx: PreviewContext) {
+  const slideNumber = slideId === null ? 1 : 1 + normalizeDeck(page.data).slides.findIndex(slide => slide.id === slideId);
+  if (!slideNumber) return null;
+  return renderPagePreview(page, { slideNumber }, ctx);
+}
 
-  let rendered: RenderedSvg | null = null;
-  try {
-    switch (page.kind) {
-      case "whiteboard":
-        rendered = renderWhiteboardSvg(page.data, safeTarget.elementIds);
-        break;
-      case "slides":
-        rendered = renderSlideSvg(page.data, safeTarget.slideNumber);
-        break;
-      case "note":
-        rendered = renderNoteSvg(page, safeTarget.fromBlock);
-        break;
-      default:
-        return null;
+// First lay out the actual requested note excerpt or slide. Only the assets
+// used in that layout can be requested. Decode only owned raster files, strip
+// metadata and re-encode locally. Never interpolate file URLs in the SVG.
+async function loadAssets(urls: Set<string>, ctx: PreviewContext) {
+  const images = new Map<string, PreviewAsset>();
+  for (const url of urls) {
+    if (ctx.signal?.aborted) break;
+    const ref = parseNoteFileUrl(url);
+    if (!ref || ref === "empty" || ref.ownerId !== ctx.userId || !isImageExtension(ref.extension)) continue;
+    try {
+      const bytes = await readStoredImage(ref.path, MAX_NOTE_FILE_BYTES, ctx.signal);
+      if (ctx.signal?.aborted || !sniffImage(bytes)) continue;
+      const { data, info } = await sharp(bytes, { limitInputPixels: 80_000_000 }).autoOrient()
+        .resize({ width: 840, height: 840, fit: "inside", withoutEnlargement: true })
+        .png({ palette: true, colours: 128, effort: 2 }).toBuffer({ resolveWithObject: true });
+      images.set(url, { base64: data.toString("base64"), width: info.width, height: info.height });
+    } catch {
+      // Keep the labelled placeholder when a file is unavailable or corrupt.
     }
+  }
+  return images;
+}
+
+export async function renderPagePreview(page: AdapterPage, target: Target = {}, ctx?: PreviewContext): Promise<ToolImage | null> {
+  if (!page || !target || typeof target !== "object" || Array.isArray(target) || ctx?.signal?.aborted) return null;
+  try {
+    const render = (lookup?: AssetLookup) => page.kind === "slides" ? renderSlideSvg(page.data, target.slideNumber, lookup)
+      : page.kind === "note" ? renderNoteSvg(page, target.fromBlock, lookup) : null;
+    const requests = new Set<string>();
+    const first = render(src => {
+      if (requests.size < 8) requests.add(src);
+      return undefined;
+    });
+    if (!first) return null;
+    if (ctx && requests.size) {
+      const images = await loadAssets(requests, ctx);
+      if (ctx.signal?.aborted) return null;
+      let left = 1024 * 1024;
+      const actual = images.size ? render(src => {
+        const photo = images.get(src);
+        if (!photo || photo.base64.length > left) return undefined;
+        left -= photo.base64.length;
+        return photo;
+      }) : null;
+      if (actual) {
+        const image = await rasterizeSvgToToolImage(actual.svg, actual.width, actual.height);
+        if (image) return image;
+      }
+    }
+    return rasterizeSvgToToolImage(first.svg, first.width, first.height);
   } catch {
     return null;
   }
-
-  if (!rendered) return null;
-  return rasterizeSvgToToolImage(rendered.svg, rendered.width, rendered.height);
 }

@@ -25,7 +25,7 @@ import {
   type SvgBudget,
   type WrappedLine,
 } from "@/lib/page-ai/visual-preview-svg";
-import type { RenderedSvg } from "@/lib/page-ai/visual-preview-whiteboard";
+import type { AssetLookup, RenderedSvg } from "./visual-preview-svg";
 
 // Server-side note visual preview renderer.
 // Numbers blocks identically to read_note / blocksToMarkdown ([n], 1-based depth-first,
@@ -258,6 +258,7 @@ function plainTextOfInline(nodes: unknown, depth = 0): string {
 }
 
 type RenderState = {
+  asset?: AssetLookup;
   fromBlock: number;
   maxY: number;
   defs: string[];
@@ -716,8 +717,18 @@ function renderIndexedItem(
           : typeof props.previewWidth === "number" && Number.isFinite(props.previewWidth)
             ? Math.max(140, Math.min(contentW, props.previewWidth))
             : Math.min(contentW, 440);
-        const cardH = asFile ? 44 : 120;
+        const photo = !asFile && typeof props.url === "string" ? state.asset?.(props.url) : undefined;
+        const cardH = photo ? Math.min(480, cardW * photo.height / photo.width) : asFile ? 44 : 120;
         parts.push(renderBlockNumberTag(item.num, bx, cursorY + 22, inColumn));
+        if (photo) {
+          parts.push(`<image x="${fmt(contentX)}" y="${fmt(cursorY)}" width="${fmt(cardW)}" height="${fmt(cardH)}" preserveAspectRatio="xMinYMid meet" xlink:href="data:image/png;base64,${photo.base64}"/>`);
+          cursorY += cardH + 10;
+          if (caption) {
+            parts.push(`<text x="${fmt(contentX)}" y="${fmt(cursorY + 9)}" font-family="${FONT_SANS}" font-size="12.5" fill="${MUTED}">${escapeXml(clipLabelToWidth(caption, contentW, 12.5))}</text>`);
+            cursorY += 18;
+          }
+          break;
+        }
         parts.push(renderPlaceholderCardSvg({
           x: contentX,
           y: cursorY,
@@ -839,7 +850,7 @@ function extractTocFromIndexed(items: readonly IndexedBlock[]): TocHeading[] {
   return headings;
 }
 
-export function renderNoteSvg(page: AdapterPage, fromBlock?: number): RenderedSvg | null {
+export function renderNoteSvg(page: AdapterPage, fromBlock?: number, asset?: AssetLookup): RenderedSvg | null {
   if (!Array.isArray(page.blocks)) return null;
   const startBlock = fromBlock === undefined ? 1 : fromBlock;
   if (typeof startBlock !== "number" || !Number.isSafeInteger(startBlock) || startBlock < 1) {
@@ -856,6 +867,7 @@ export function renderNoteSvg(page: AdapterPage, fromBlock?: number): RenderedSv
   const title = cleanXmlText((page.title || "Untitled").trim() || "Untitled", 200);
   const iconEmoji = isEmojiIcon(page.icon) ? page.icon : null;
   const state: RenderState = {
+    asset,
     fromBlock: startBlock,
     maxY: NOTE_MAX_HEIGHT - FOOTER_HEIGHT - 16,
     defs: [],
@@ -928,7 +940,7 @@ export function renderNoteSvg(page: AdapterPage, fromBlock?: number): RenderedSv
     : "";
 
   const svg = [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${NOTE_WIDTH}" height="${finalH}" viewBox="0 0 ${NOTE_WIDTH} ${finalH}">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${NOTE_WIDTH}" height="${finalH}" viewBox="0 0 ${NOTE_WIDTH} ${finalH}">`,
     state.defs.length ? `<defs>${state.defs.join("")}</defs>` : "",
     `<rect x="0" y="0" width="${NOTE_WIDTH}" height="${finalH}" fill="#ffffff"/>`,
     `<g clip-path="url(#${bodyClipId})">${parts.join("")}</g>`,
