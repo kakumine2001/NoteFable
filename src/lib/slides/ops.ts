@@ -1,5 +1,6 @@
+import { safeSlice } from "@/lib/page-ai/clip";
 import { createSlide } from "@/lib/slides/layouts";
-import { isColorRef, newId, normalizeElement, slideRows, slidesFromRows, type ColorRef, type Deck, type LayoutId, type Slide, type SlideElement, type SlideTransition } from "@/lib/slides/model";
+import { newId, normalizeDeck, normalizeElement, slideRows, slidesFromRows, type Deck, type LayoutId, type Slide, type SlideElement, type SlideTransition } from "@/lib/slides/model";
 import { MAX_SLIDE_ELEMENTS, MAX_SLIDES } from "@/lib/canvas-document";
 
 // スライドの本体を変える純粋な関数（元のオブジェクトは書き換えず、新しいものを返す。取り消し・やり直しは前の値を持つだけ）。
@@ -113,6 +114,11 @@ export function moveSlides(deck: Deck, ids: Set<string>, index: number): Deck {
   // index の位置にある枚（その前に入れる）と、それが属する行。末尾なら最後の行の後ろ。
   const target = deck.slides[index];
   const moving = deck.slides.filter((slide) => ids.has(slide.id));
+  // 連続した選択を元の位置に落としただけなら、章の境目や末尾でも行を併合しない。
+  if (!moving.length) return deck;
+  const first = deck.slides.indexOf(moving[0]);
+  const last = deck.slides.indexOf(moving[moving.length - 1]);
+  if (last - first + 1 === moving.length && index >= first && index <= last + 1) return deck;
   for (const row of rows) row.slides = row.slides.filter((slide) => !ids.has(slide.id));
   if (target && !ids.has(target.id)) {
     const row = rows.find((entry) => entry.slides.some((slide) => slide.id === target.id))!;
@@ -162,7 +168,7 @@ export function joinRowAt(deck: Deck, slideId: string): Deck {
   });
 }
 export function renameRow(deck: Deck, slideId: string, title: string): Deck {
-  return updateSlide(deck, slideId, (slide) => ({ ...slide, section: title.slice(0, 200) }));
+  return updateSlide(deck, slideId, (slide) => ({ ...slide, section: safeSlice(title, 200) }));
 }
 
 // ---- 要素 ----
@@ -233,21 +239,9 @@ export function parseClipboard(text: string): { elements: SlideElement[]; slides
   if (!value || typeof value !== "object" || (value as { notefableSlides?: unknown }).notefableSlides !== 1) return null;
   const payload = value as { elements?: unknown; slides?: unknown };
   // グループも付け直す（写した元と同じグループのままだと、貼った要素と元の要素が一緒に選ばれて動く）。
-  const elements = cloneElements((Array.isArray(payload.elements) ? payload.elements : []).slice(0, MAX_SLIDE_ELEMENTS)
-    .map((element) => normalizeElement(element, newId())).filter((element): element is SlideElement => element !== null));
-  const slides = (Array.isArray(payload.slides) ? payload.slides : []).slice(0, MAX_SLIDES).flatMap((raw) => {
-    if (!raw || typeof raw !== "object") return [];
-    const source = raw as { elements?: unknown; background?: unknown; hidden?: unknown; transition?: unknown };
-    const slideElements = (Array.isArray(source.elements) ? source.elements : []).slice(0, MAX_SLIDE_ELEMENTS).map((element) => normalizeElement(element, newId())).filter((element): element is SlideElement => element !== null);
-    const layout = (raw as { layout?: unknown }).layout;
-    const notes = (raw as { notes?: unknown }).notes;
-    const slide: Slide = { ...createSlide("blank"), elements: cloneElements(slideElements) };
-    if (typeof layout === "string") slide.layout = (["title", "section", "bullets", "twoColumn", "imageText", "quote", "fullImage", "blank"].includes(layout) ? layout : "blank") as LayoutId;
-    if (typeof notes === "string" && notes) slide.notes = notes.slice(0, 20_000);
-    if (source.hidden === true) slide.hidden = true;
-    if (source.background === null || isColorRef(source.background)) slide.background = source.background as ColorRef | null;
-    if (source.transition === "fade" || source.transition === "slide") slide.transition = source.transition;
-    return [slide];
-  });
-  return { elements: cloneElements(elements), slides };
+  // 読み込みと同じ正規化を使い、章名、空の区切り、ノートなど枚ごとの設定を落とさない。
+  const { slides } = normalizeDeck({ slides: payload.slides });
+  const elements = (Array.isArray(payload.elements) ? payload.elements : []).slice(0, MAX_SLIDE_ELEMENTS)
+    .map((element) => normalizeElement(element, newId())).filter((element): element is SlideElement => element !== null);
+  return { elements: cloneElements(elements), slides: slides.map(cloneSlide) };
 }

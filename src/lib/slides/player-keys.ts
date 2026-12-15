@@ -1,3 +1,10 @@
+import type { Slide } from "@/lib/slides/model";
+
+// 明示的に開いた非表示の枚だけを、今見ている間だけ順序に含める。
+export function playOrder(slides: Slide[], currentId: string | null) {
+  return slides.filter((slide) => !slide.hidden || slide.id === currentId);
+}
+
 // 放映中のキー操作（PowerPoint・Google スライドと同じ）。純粋な関数（テストあり）。
 //   次へ: → ↓ スペース PageDown Enter N   前へ: ← ↑ PageUp Backspace P   最初・最後: Home End
 //   数字 + Enter: その番号の枚へ   B / . : 黒い画面   W / , : 白い画面   Esc: 終わる（数字を打っている途中なら数字を消す）

@@ -25,13 +25,13 @@
 
 - **两种视图**：总览（行 = 章；行名可改；拖动可跨行，拖到下面的空白处开新行）和单页编辑（缩略图带：桌面在左、手机在下）。缩略图拖动排序：鼠标移动 6 px 开始，触摸要先长按。
 - **页操作**：新建（选版式）、复制、删除、隐藏 / 显示、分章 / 合并章、拖动排序，可多选（Shift / Ctrl）。
-- **版式**（8 种，`src/lib/slides/layouts.ts`）：标题、章节、要点、两栏、图文、引用、全幅图片、空白。每个版式有按角色（title / subtitle / body / body2 / image / quote / attribution / caption）的占位。换版式时把角色对得上的元素移到新占位并套用尺寸和格式；对不上的有内容就留在原地变成自由元素，空的才删掉——内容不会丢。空占位只在编辑时显示提示，放映和导出不画。
+- **版式**（8 种，`src/lib/slides/layouts.ts`）：标题、章节、要点、两栏、图文、引用、全幅图片、空白。每个版式有按角色（title / subtitle / body / body2 / image / quote / attribution / caption）的占位。换版式时把角色对得上的元素移到新占位并套用尺寸和格式；对不上的有内容就留在原地变成自由元素，空的才删掉——内容不会丢。同一位置有多个候选时优先用有内容的元素，保留新版式有专属位置的角色。单页到 1,000 个元素时只省略放不下的新空占位。空占位只在编辑时显示提示，放映和导出不画。
 - **主题**（8 种，`src/lib/slides/themes.ts`）：标题和正文的字体组合 + 浅色 / 深色配色，一键切换整套。字体全部是 Google Fonts（SIL OFL），用 `next/font` 在构建时取入、自己分发（`slide-fonts.ts`，不 preload，只下载用到的字体）。
 - **元素**：文字框、形状、线 / 箭头、表格、图片（上传、粘贴、从聊天里选、AI 生成）、白板框（由白板端注册选框组件后在工具栏提供，见“与其他功能的接口”）。拖动、八个手柄缩放（Shift 保持比例，图片的角默认保持）、旋转（Shift 每 15 度）、吸附到页边 / 中线 / 其他元素并显示参考线、框选、对齐、等间距分布（3 个以上）、层级、组合 / 取消组合。
 - **文字**：ProseMirror（`text-editor.tsx`）。输入法（中日韩）组字期间不从外面替换内容。输入规则：行首 `- ` / `1. ` 列表、` ``` ` 代码块、`$…$` 行内公式、行首 `$$ ` 块级公式。编辑文字时上方出现格式栏。公式用 KaTeX，有公式的页才加载（与笔记的公式相同的延迟加载）。
 - **演讲者备注**：每页一段纯文字（最多 20,000 字符），在单页编辑下方。
 - **撤销 / 重做**：编辑器自己保存之前的本体（连续的同类操作——打字、备注、方向键移动——合并成一步）。保存交给 `NotesWorkspace` 的保存队列（`onChange(data)`）。
-- **快捷键**：Ctrl/⌘+Z / Shift+Z / Y 撤销重做，Ctrl/⌘+M 新页，Ctrl/⌘+D 复制，Ctrl/⌘+G / Shift+G 组合 / 取消，Ctrl/⌘+] / [（加 Shift 到最前 / 最后）层级，Delete 删除，方向键微移（Shift 大步），Enter 编辑文字，Esc 取消选择，T / R / O / L 插入文字 / 矩形 / 椭圆 / 线，Ctrl/⌘+C / X / V 复制粘贴元素或页（也能粘贴图片和纯文字），F5 从头放映、Shift+F5 从当前页放映。作用对象按焦点决定（`src/lib/slides/editor-keys.ts`）：在总览或页带（缩略图列表）里，以及页的右键菜单，Delete / Ctrl/⌘+D / C / X / A 只作用于所选页，绝不落到元素选择上；在单页画面才作用于所选元素。切到总览、在缩略图上选页（含 Shift / Ctrl 多选）时清掉元素选择和文字编辑。
+- **快捷键**：Ctrl/⌘+Z / Shift+Z / Y 撤销重做，Ctrl/⌘+M 新页，Ctrl/⌘+D 复制，Ctrl/⌘+G / Shift+G 组合 / 取消，Ctrl/⌘+] / [（加 Shift 到最前 / 最后）层级，Delete 删除，方向键微移（Shift 大步），Enter 编辑文字，Esc 取消选择，T / R / O / L 插入文字 / 矩形 / 椭圆 / 线，Ctrl/⌘+C / X / V 复制粘贴元素或页（也能粘贴图片和纯文字），F5 从头放映、Shift+F5 从当前页放映。作用对象按焦点决定（`src/lib/slides/editor-keys.ts`）：在总览或页带（缩略图列表）里，以及页的右键菜单，Delete / Ctrl/⌘+D / C / X / A 只作用于所选页，绝不落到元素选择上；在单页画面才作用于所选元素。切到总览、在缩略图上选页（含 Shift / Ctrl 多选）时清掉元素选择和文字编辑。整页粘贴保留章名和无名分隔，插在最后一张选中页后。剪切后焦点留在编辑器内，剪空整套也能直接粘贴或撤销。
 - **拖动**：移动 / 缩放 / 旋转 / 线端点的草稿只记几何差分（`GeometryPatch`：x、y、w、h、rotation，文字框的 autoHeight，线的 flipH / flipV），预览和松手提交都叠到最新的元素上（提交以函数形式交给 `commitSlide`，按保存时最新的页计算，`replaceSlide`），拖动中送达的 AI 配图（`src`、清掉 `pendingImagePrompt`）不会被拖动开始时的旧占位覆盖。
 - **只读**：锁定的页面、Trash 里的页面和历史预览不能编辑（`editable: false`），仍可放映和导出。
 - **检索跳转**：搜索命中幻灯片时 `blockId` 是页的 ID；`revealNoteBlock` 发 `notefable:reveal-canvas-item`，编辑器打开那一页并高亮缩略图（`src/lib/search-reveal.ts` 的 `canvasItemSelector`）。
@@ -45,7 +45,7 @@
 
 ## 放映
 
-- 全屏一页一页放（`slide-player.tsx`），键位与 PowerPoint / Google 幻灯片相同（`player-keys.ts`）：下一页 → ↓ 空格 PageDown Enter N，上一页 ← ↑ PageUp Backspace P，Home / End，数字 + Enter 跳页，B / . 黑屏，W / , 白屏，Esc 结束（正在输入数字时先清数字）。点击、滑动也能翻页。隐藏的页跳过（从隐藏页开始或按数字跳转时仍显示）。
+- 全屏一页一页放（`slide-player.tsx`），键位与 PowerPoint / Google 幻灯片相同（`player-keys.ts`）：下一页 → ↓ 空格 PageDown Enter N，上一页 ← ↑ PageUp Backspace P，Home / End，数字 + Enter 跳页，B / . 黑屏，W / , 白屏，Esc 结束（正在输入数字时先清数字）。点击、滑动也能翻页。隐藏的页跳过（从隐藏页开始或按数字跳转时仍显示，离开后再前后翻页仍跳过它，Home / End 只定位可见页）。
 - **转场动画**：全屏放映（`SlidePlayer`）与公开放映页（`PublicSlidesPlayer`）按目标页的 `transition` 播放淡入或方向感知的滑入动画（首次挂载不播放；`[dir="rtl"]` 下自动镜像滑入方向；系统开启 `prefers-reduced-motion: reduce` 时完全禁用）。
 - **笔记一键放映**：普通笔记的“…”菜单提供 **Present**（锁定页面也可放映），不写库、按需动态加载 `src/components/slides/note-present-player.tsx`（常规浏览笔记不拉入幻灯片代码与 CSS）。纯函数 `src/lib/slides/note-to-deck.ts`（`noteToDeck` / `noteToDeckResult`）把 BlockNote 块就地转为临时 `Deck`：优先按 `divider` 分页，其次按顶层 H1 分页，否则封面 + 正文；支持标题（按宽度自适应字号与高度）、列表、引用、Callout、公式（KaTeX）、代码块、表格（展开 `colspan`/`rowspan` 并对 >20 列横向分页）、站内图片、分栏与文件，单页内容超出安全高度时自动拆出续页（标题带 `(2)` 等序号）；超过 500 页上限时在放映顶栏提示并在另存前二次确认。放映顶栏提供 **Save as slide deck**（`POST /api/pages` 建同级 `kind: "slides"` 页面，派发 `notefable:page-created` 后打开新建幻灯片；原生端经 `openPage` 打开）。
 - 放映时请求 Wake Lock（屏幕常亮）；触摸设备全屏后尝试锁定横屏（浏览器不支持就算了）。
@@ -54,9 +54,9 @@
 
 ## 导出
 
-全部在浏览器里生成（`src/lib/slides/export-files.ts`），重的库只在导出时加载：modern-screenshot（DOM → 图片）、jsPDF、JSZip、PptxGenJS（都是 MIT）。每页在屏幕外按原尺寸画（`slide-capture.tsx`），等图片、字体、公式就绪后截图。
+全部在浏览器里生成（`src/lib/slides/export-files.ts`），重的库只在导出时加载：modern-screenshot（DOM → 图片）、jsPDF、JSZip、PptxGenJS（都是 MIT）。每页在屏幕外按原尺寸画（`slide-capture.tsx`），等图片、字体、公式就绪后截图。页面中已放入的图片读取失败会中止导出并报错，避免保存缺图文件。放映和各格式导出都不显示全幅图片默认的空说明底色。
 
-- **PDF**：一页一张图（16:9）；“带演讲者备注”是 A4 竖版，上面是页图、下面是备注。隐藏页不导出。
+- **PDF**：一页一张图（16:9）；“带演讲者备注”是 A4 竖版，上面是页图、下面是备注。备注超出一页时按实际换行位置续页，续页保留标题和原幻灯片页码。隐藏页不导出。
 - **PNG**：一页一张，两页以上打成 ZIP。隐藏页不导出。
 - **PPTX**：文字、形状、线、表格是 PowerPoint / Google 幻灯片里可编辑的对象（主题字体写字体名，没装时 PowerPoint 用替代字体）；图片按框裁切（cover）或缩放（contain）后放入；隐藏页标为隐藏；备注写进备注页。公式写成 TeX 文字（`$…$`），不转成 PowerPoint 公式；幻灯片转场不包含在 PPTX 导出中（网页导出菜单与 Android / iOS “…”菜单均注明）。
 - 文件交给 `saveExportFile(blob, name)`（`src/lib/export-file.ts`，白板的导出也用它）：浏览器里是下载（`download`）；App 里分块交给原生保存（`app`，见下）；不能收文件的旧版 App 返回 `unsupported`，编辑器提示 “Update the app to save exported files.”（WebView 处理不了 `blob:` 下载）；超过 64 MiB（`MAX_APP_FILE_BYTES`）不交给 App，返回 `tooLarge`（“This file is too large to save in the app.”）；发送途中失败是 `failed`（“Could not save the file.”）。

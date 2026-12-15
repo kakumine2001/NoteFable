@@ -1,5 +1,6 @@
 "use client";
 
+import { safeSlice } from "@/lib/page-ai/clip";
 import "@/components/slides/slides.css";
 import {
   ArrowUpRight, ChevronDown, Copy, Download, Eye, EyeOff, FileImage, FileText, Flag, Frame, Image as ImageIcon, ImagePlus, LayoutGrid, LayoutTemplate, LoaderCircle, MessageSquareText, Minus, Monitor, MoveRight, Palette, PenTool,
@@ -110,7 +111,7 @@ function applyWhiteboardRefreshToDeck(
       return {
         ...element,
         src: frame.src,
-        frameName: (expectedFrameId ? (frame.frameName || element.frameName || fallbackTitle) : (frame.frameName || fallbackTitle)).slice(0, 200),
+        frameName: safeSlice(frame.frameName || (expectedFrameId && element.frameName) || fallbackTitle, 200),
         sourceVersion: frame.sourceVersion,
       };
     }));
@@ -225,40 +226,6 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
     deckRef.current = nextDeck;
     setHistory(nextHistory);
   }, []);
-  // 文字の編集中は閉じてから戻す（開いている文字の編集は外からの変更を取り込まない）。
-  const undo = useCallback(() => {
-    setEditing(null);
-    const current = historyRef.current;
-    if (!current.past.length) return;
-    const nextDeck = current.past[current.past.length - 1];
-    const nextHistory: History = {
-      deck: nextDeck,
-      past: current.past.slice(0, -1),
-      future: [current.deck, ...current.future],
-      merge: null,
-      mergedAt: 0,
-    };
-    historyRef.current = nextHistory;
-    deckRef.current = nextDeck;
-    setHistory(nextHistory);
-  }, []);
-  const redo = useCallback(() => {
-    setEditing(null);
-    const current = historyRef.current;
-    if (!current.future.length) return;
-    const nextDeck = current.future[0];
-    const nextHistory: History = {
-      deck: nextDeck,
-      past: [...current.past, current.deck],
-      future: current.future.slice(1),
-      merge: null,
-      mergedAt: 0,
-    };
-    historyRef.current = nextHistory;
-    deckRef.current = nextDeck;
-    setHistory(nextHistory);
-  }, []);
-
   // AI スライド生成の逐页配図（slides-image-jobs.ts）と同期する：開いている間はエディターの commit 経由で差し込み、409 競合や再マウントを防ぐ。
   const { account } = useAccount();
   const imageJob = useSyncExternalStore(subscribeSlideImageJobs, () => getSlideImageJob(pageId), () => null);
@@ -348,12 +315,69 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
     commit((latest) => replaceSlide(latest, slideId, next), merge);
   }, [commit, current]);
 
-  const openSlide = useCallback((id: string) => {
+  const openSlide = useCallback((id: string | null) => {
     setCurrentId(id);
-    setSelectedSlides(new Set([id]));
+    setSelectedSlides(new Set(id ? [id] : []));
     setSelection(new Set());
     setEditing(null);
   }, []);
+
+  // 削除した縮小図と一緒にフォーカスが body に落ちると、続けて貼り付け・取り消しができない。
+  const focusAfterRemoval = useRef(false);
+  useLayoutEffect(() => {
+    if (!focusAfterRemoval.current) return;
+    focusAfterRemoval.current = false;
+    const button = root.current?.querySelector<HTMLButtonElement>(".slides-thumb.is-current .slides-thumb-button");
+    (button ?? root.current)?.focus({ preventScroll: true });
+  }, [deck]);
+
+  // 取り消し・やり直しで消えた枚は選択からも外す。複製を取り消したら元の枚に戻る。
+  const restoreSlideSelection = useCallback((nextDeck: Deck) => {
+    const ids = new Set(nextDeck.slides.map((slide) => slide.id));
+    if (current && ids.has(current.id)) {
+      if ([...selectedSlides].some((id) => !ids.has(id))) setSelectedSlides(new Set([...selectedSlides].filter((id) => ids.has(id))));
+      return;
+    }
+    focusAfterRemoval.current = document.activeElement === root.current || inSlideList("slide", document.activeElement);
+    const near = deck.slides.slice(0, currentIndex).reverse().find((slide) => ids.has(slide.id)) ?? nextDeck.slides[0];
+    openSlide(near?.id ?? null);
+  }, [current, currentIndex, deck, openSlide, selectedSlides]);
+
+  // 文字の編集中は閉じてから戻す（開いている文字の編集は外からの変更を取り込まない）。
+  const undo = useCallback(() => {
+    setEditing(null);
+    const current = historyRef.current;
+    if (!current.past.length) return;
+    const nextDeck = current.past[current.past.length - 1];
+    restoreSlideSelection(nextDeck);
+    const nextHistory: History = {
+      deck: nextDeck,
+      past: current.past.slice(0, -1),
+      future: [current.deck, ...current.future],
+      merge: null,
+      mergedAt: 0,
+    };
+    historyRef.current = nextHistory;
+    deckRef.current = nextDeck;
+    setHistory(nextHistory);
+  }, [restoreSlideSelection]);
+  const redo = useCallback(() => {
+    setEditing(null);
+    const current = historyRef.current;
+    if (!current.future.length) return;
+    const nextDeck = current.future[0];
+    restoreSlideSelection(nextDeck);
+    const nextHistory: History = {
+      deck: nextDeck,
+      past: [...current.past, current.deck],
+      future: current.future.slice(1),
+      merge: null,
+      mergedAt: 0,
+    };
+    historyRef.current = nextHistory;
+    deckRef.current = nextDeck;
+    setHistory(nextHistory);
+  }, [restoreSlideSelection]);
 
   // 検索で一致した枚を開く（search-reveal.ts が知らせる）。
   // エディターは遅れて読み込まれるので、開く前に届いた依頼も（少しの間）受け取る（takeCanvasReveal）。
@@ -488,6 +512,7 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
 
   // ---- 枚の操作 ----
   const addSlide = useCallback((layout: LayoutId = "bullets", index?: number) => {
+    if (deck.slides.length >= MAX_SLIDES) return;
     const slide = createSlide(layout);
     const at = index ?? (current ? currentIndex + 1 : deck.slides.length);
     commit(insertSlides(deck, at, [slide]));
@@ -496,16 +521,19 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
   const slideTargets = () => (selectedSlides.size ? selectedSlides : current ? new Set([current.id]) : new Set<string>());
   const duplicateSelectedSlides = () => {
     const { deck: next, created } = duplicateSlides(deck, slideTargets());
+    if (!created.length) return;
     commit(next);
-    if (created[0]) openSlide(created[0]);
+    openSlide(created[0]);
   };
   const deleteSelectedSlides = () => {
     const targets = slideTargets();
     if (!targets.size) return;
     const remaining = deck.slides.filter((slide) => !targets.has(slide.id));
-    const nextCurrent = remaining[Math.min(currentIndex, remaining.length - 1)];
+    const first = deck.slides.findIndex((slide) => targets.has(slide.id));
+    const nextCurrent = remaining[Math.min(first, remaining.length - 1)];
+    focusAfterRemoval.current = true;
     commit(deleteSlides(deck, targets));
-    if (nextCurrent) openSlide(nextCurrent.id); else setCurrentId(null);
+    openSlide(nextCurrent?.id ?? null);
   };
   const toggleHidden = () => {
     const targets = slideTargets();
@@ -519,17 +547,20 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
     if (mode === "single") { openSlide(id); return; }
     setSelection(new Set());
     setEditing(null);
-    setSelectedSlides((currentSet) => {
-      if (mode === "toggle") {
-        const next = new Set(currentSet);
-        if (next.has(id) && next.size > 1) next.delete(id); else next.add(id);
-        return next;
+    if (mode === "toggle") {
+      const next = new Set(selectedSlides);
+      if (next.has(id) && next.size > 1) {
+        next.delete(id);
+        if (current?.id === id) setCurrentId([...next].at(-1)!);
+      } else {
+        next.add(id);
+        setCurrentId(id);
       }
-      const from = currentIndex;
-      const to = deck.slides.findIndex((slide) => slide.id === id);
-      return new Set(deck.slides.slice(Math.min(from, to), Math.max(from, to) + 1).map((slide) => slide.id));
-    });
-    if (mode === "toggle") setCurrentId(id);
+      setSelectedSlides(next);
+      return;
+    }
+    const to = deck.slides.findIndex((slide) => slide.id === id);
+    setSelectedSlides(new Set(deck.slides.slice(Math.min(currentIndex, to), Math.max(currentIndex, to) + 1).map((slide) => slide.id)));
   };
 
   // ---- 要素の操作 ----
@@ -558,8 +589,8 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
   // 画像は待ったあと（アップロード・生成の完了）に置くので、その時点の最新の本体に対して変更する（途中の編集や、続けて置いた画像を消さない）。
   // slideId は置く枚（既定は今の枚）。
   const applyImageToDeck = useCallback((latest: Deck, image: SlideImage, target: string | null, at: { x: number; y: number } | undefined, slideId: string | null): { nextDeck: Deck; selectedId: string | null; createdSlideId: string | null } => {
-    const alt = image.name.replace(/\.[a-z0-9]+$/i, "");
-    const generated = image.prompt ? { generated: { prompt: image.prompt.slice(0, 4000) } } : {};
+    const alt = safeSlice(image.name.replace(/\.[a-z0-9]+$/i, ""), 500);
+    const generated = image.prompt ? { generated: { prompt: safeSlice(image.prompt, 4000) } } : {};
     const fresh: ImageElement = { ...createImageElement(image.url, image.width, image.height, alt, at), ...generated };
     if (!slideId) {
       if (latest.slides.length >= MAX_SLIDES) return { nextDeck: latest, selectedId: null, createdSlideId: null };
@@ -913,9 +944,9 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
         ? {
             ...element,
             src: frame.src,
-            pageId: frame.pageId.slice(0, 64),
-            frameId: frame.frameId.slice(0, 120),
-            frameName: frame.frameName.slice(0, 200),
+            pageId: safeSlice(frame.pageId, 64),
+            frameId: safeSlice(frame.frameId, 120),
+            frameName: safeSlice(frame.frameName, 200),
             ...(typeof frame.sourceVersion === "number" ? { sourceVersion: frame.sourceVersion } : {}),
           }
         : element))));
@@ -992,15 +1023,16 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
       if (parsed) {
         event.preventDefault();
         if (parsed.elements.length && current) insertElements(parsed.elements);
-        else if (parsed.slides.length) {
-          commit(insertSlides(deck, current ? currentIndex + 1 : deck.slides.length, parsed.slides));
+        else if (parsed.slides.length && deck.slides.length < MAX_SLIDES) {
+          const last = deck.slides.findLastIndex((slide) => selectedSlides.has(slide.id));
+          commit(insertSlides(deck, last + 1, parsed.slides));
           openSlide(parsed.slides[0].id);
         }
         return;
       }
       if (files.length) { event.preventDefault(); void uploadFiles(files, null); return; }
       const text = data?.getData("text/plain")?.trim();
-      if (text && current) { event.preventDefault(); insertElements([{ ...createTextElement(""), doc: richDocFromText(text.slice(0, 20_000)) }]); }
+      if (text && current) { event.preventDefault(); insertElements([{ ...createTextElement(""), doc: richDocFromText(safeSlice(text, 20_000)) }]); }
     };
     const copy = (event: ClipboardEvent) => onCopy(event, false);
     const cut = (event: ClipboardEvent) => onCopy(event, true);
@@ -1333,7 +1365,7 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
     onAskSelection={onAskAi && compact && aiSlot ? () => askAi() : undefined} /> : null;
 
   return <SlideRenderRoot theme={theme} mode="view">
-    <div ref={root} className={`slides-editor${phone ? " is-phone" : ""}${embedded ? " is-embedded" : ""}`} onKeyDown={onKeyDown} data-theme-mode={theme.mode}>
+    <div ref={root} tabIndex={-1} className={`slides-editor${phone ? " is-phone" : ""}${embedded ? " is-embedded" : ""}`} onKeyDown={onKeyDown} data-theme-mode={theme.mode}>
       {toolbar}
       {textCommands && <TextFormatBar commands={textCommands} tick={formatTick} theme={theme} />}
       {notice && <div className="slides-notice" role="alert">{localizeSystemText(notice, t)}<button type="button" className="notion-button" onClick={() => setNotice("")}>{t("Close")}</button>
