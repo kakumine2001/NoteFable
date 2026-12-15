@@ -120,6 +120,22 @@ describe("NoteEditor per-locale dictionary lazy loading and RTL side-menu placem
     });
   });
 
+  it("leaves the loading screen when prefetch finishes between the first render and its effect", async () => {
+    mockLocale.current = "ja";
+    expect(cachedBlockNoteDictionary("ja")).toBeNull();
+    const setLoaded = vi.fn();
+    vi.mocked(useState).mockImplementation((initial?: unknown): ReturnType<typeof useState> => [
+      typeof initial === "function" ? initial() : initial,
+      setLoaded,
+    ]);
+    const first = NoteEditor({ blocks: [], onChange: vi.fn(), editable: true, editorRef: null, onFocusTitle: vi.fn() });
+    expect(first.type).toBe("p");
+    const dictionary = await loadBlockNoteDictionary("ja");
+    vi.mocked(useEffect).mock.calls[0][0]();
+    await Promise.resolve();
+    expect(setLoaded).toHaveBeenCalledWith({ locale: "ja", dictionary });
+  });
+
   it("hides SideMenuController on coarse-pointer or narrow mobile viewports", () => {
     const prevWindow = globalThis.window;
     try {

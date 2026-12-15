@@ -661,13 +661,14 @@ export default function NoteEditor(props: NoteEditorProps) {
   const dictionary = loaded?.locale === locale ? loaded.dictionary : cachedBlockNoteDictionary(locale);
 
   useEffect(() => {
-    if (cachedBlockNoteDictionary(locale)) return;
+    // 描画後から effect までの間に先読みが完了しても、その描画が待機中なら必ず再描画する。
+    if (dictionary) return;
     let live = true;
     void loadBlockNoteDictionary(locale)
       .then((next) => { if (live) setLoaded({ locale, dictionary: next }); })
       .catch(() => { if (live) setLoaded({ locale, dictionary: fallbackBlockNoteDictionary() }); });
     return () => { live = false; };
-  }, [locale]);
+  }, [locale, dictionary]);
 
   useEffect(() => {
     if (!dictionary || !pendingFocus.current) return;
