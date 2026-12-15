@@ -923,6 +923,7 @@ export const hi: Record<string, string> = {
   "Image description": "इमेज का विवरण",
   "A watercolor illustration of a lighthouse at dawn": "भोर के समय एक लाइटहाउस का वॉटरकलर चित्र",
   "Shape": "आकृति",
+  "Aspect ratio": "आस्पेक्ट रेशियो",
   "Landscape": "लैंडस्केप",
   "Square": "वर्गाकार",
   "Portrait": "पोर्ट्रेट",

@@ -923,6 +923,7 @@ export const ptBR: Record<string, string> = {
   "Image description": "Descrição da imagem",
   "A watercolor illustration of a lighthouse at dawn": "Uma ilustração em aquarela de um farol ao amanhecer",
   "Shape": "Forma",
+  "Aspect ratio": "Proporção",
   "Landscape": "Paisagem",
   "Square": "Quadrada",
   "Portrait": "Retrato",

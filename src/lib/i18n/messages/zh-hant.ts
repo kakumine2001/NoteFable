@@ -143,6 +143,7 @@ export const zhHant: Record<string, string> = {
   "Ask the AI about this slide deck. It can read the text on it but can't change it yet.": "向 AI 詢問這套投影片。AI 可以讀取上面的文字，但暫時還不能修改。",
   "Ask the AI about this whiteboard. It can read the text on it but can't change it yet.": "向 AI 詢問這個白板。AI 可以讀取上面的文字，但暫時還不能修改。",
   "Aspect": "方面",
+  "Aspect ratio": "畫面比例",
   "Attach": "新增",
   "Attach pages": "新增頁面",
   "Attach pages to your chat, or ask AI inside any page to propose edits you can apply or undo in one tap.": "聊天時可附上頁面提問，或在頁面裡直接讓 AI 給修改建議，一鍵應用或撤銷。",
