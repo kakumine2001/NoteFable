@@ -56,6 +56,23 @@ describe("markdownToBlocks", () => {
     expect(nodes.map((node) => node.text).join("")).toBe("2 * 3 * 4, **open, snake_case, [x](javascript:alert(1)) and *literal*");
   });
 
+  it("reads the entire link destination and leaves surrounding punctuation outside", () => {
+    const href = "https://example.com/Foo_(v2(test))?q=$shop";
+    const [paragraph] = markdownToBlocks(`Pay $5 [details](${href}). $x$`);
+    expect(paragraph.content).toEqual([
+      { type: "text", text: "Pay $5 ", styles: {} },
+      { type: "link", href, content: [{ type: "text", text: "details", styles: {} }] },
+      { type: "text", text: ". ", styles: {} },
+      { type: "mathInline", props: { latex: "x" } },
+    ]);
+    const [escaped, older] = markdownToBlocks("[a](https://x.test/a\\)b)\n[b](https://x.test/Foo_(film%29)");
+    expect(escaped.content).toMatchObject([{ href: "https://x.test/a)b" }]);
+    expect(older.content).toMatchObject([{ href: "https://x.test/Foo_(film%29" }]);
+    expect(markdownToBlocks("[`a[b]`](https://x.test/a(b))")[0].content).toMatchObject([{
+      href: "https://x.test/a(b)", content: [{ text: "a[b]", styles: { code: true } }],
+    }]);
+  });
+
   it("handles code fences with indentation, blank lines and no language", () => {
     const [list] = markdownToBlocks("- item\n  ```\n  a\n\n  b\n  ```");
     const code = (list.children as { type: string; props: object; content: { text: string }[] }[])[0];
@@ -92,6 +109,32 @@ describe("markdown round trips", () => {
   it("moves whitespace outside emphasis markers", () => {
     const blocks = [block("paragraph", [text("a "), text("bold ", { bold: true }), text("b")])];
     expect(blocksToMarkdown(blocks)).toBe("a **bold** b");
+  });
+
+  it("preserves adjacent styles without injecting separators or literal Markdown", () => {
+    const keys = ["bold", "italic", "strike", "code"];
+    const styles = Array.from({ length: 16 }, (_, mask) =>
+      Object.fromEntries(keys.filter((_, bit) => mask & (1 << bit)).map(key => [key, true])));
+    for (const left of styles) for (const right of styles) {
+      const runs = [text("本", left), text("文", right)];
+      const md = blocksToMarkdown([block("paragraph", runs)]);
+      expect(markdownToBlocks(md)[0].content, md).toEqual(left === right ? [text("本文", left)] : runs);
+      expect(runs.map(run => run.text)).toEqual(["本", "文"]);
+    }
+    const split = [text("A", { italic: true }), text(""), text("B", { italic: true, underline: true })];
+    expect(blocksToMarkdown([block("paragraph", split)])).toBe("*AB*");
+  });
+
+  it("keeps nested emphasis, independent code spans and literal tildes in their own runs", () => {
+    const blocks = [
+      block("paragraph", [text("a``b", { code: true })]),
+      block("paragraph", [text("本", { italic: true }), text("文", { code: true }), text("~"), text("次", { code: true, strike: true })]),
+      block("paragraph", [text("a", { italic: true, bold: true }), text("b", { italic: true }), text("c", { bold: true })]),
+    ];
+    expect(roundTrip(blocks)).toEqual(plain(blocks));
+    expect(markdownToBlocks("*one **two** three*")[0].content).toEqual([
+      text("one ", { italic: true }), text("two", { italic: true, bold: true }), text(" three", { italic: true }),
+    ]);
   });
 
   it("keeps children of headings and paragraphs, empty list items and numbered starts", () => {
