@@ -17,7 +17,7 @@ import { MAX_NOTE_BLOCK_DEPTH, NOTE_MEDIA_TEXT_LIMITS } from "@/lib/note-documen
 import { isColumnContainer } from "@/lib/note-columns";
 import { flattenNoteLevel, normalizeNoteProps } from "@/lib/note-paste-format";
 import { safeSlice } from "@/lib/page-ai/clip";
-import { externalFilesGuard, isImageFileTransfer } from "@/components/note-external-files";
+import { externalFilesGuard, imageOnlyHtml, isImageFileTransfer } from "@/components/note-external-files";
 import { storageLimitFromUpload } from "@/lib/storage-limit-client";
 import { StorageLimitError } from "@/lib/usage-plans";
 import { normalizeQuote } from "@/lib/chat-quote";
@@ -795,11 +795,19 @@ function NoteEditorBody({ blocks, onChange, onUploadError, editable, embedded = 
     // ウェブページからコピーした画像は外部 URL の画像ブロックになり、保存が拒否される。画像だけ含む HTML は文字だけ貼り付ける（スクリーンショットなどのファイルは uploadFile に回る）。
     pasteHandler: ({ event, editor: target, defaultPasteHandler }) => {
       const data = event.clipboardData;
-      if (data && !data.files.length && /<img[\s>]/i.test(data.getData("text/html"))) {
+      const html = data?.getData("text/html");
+      if (data && html && /<img[\s>]/i.test(html) && !data.types.includes("blocknote/html") && !data.types.includes("text/markdown")) {
         const text = data.getData("text/plain");
-        event.preventDefault();
-        if (text) target.pasteText(text);
-        return true;
+        if (!data.files.length) {
+          if (text) target.pasteText(text);
+          return true;
+        }
+        // HTML が画像だけでも、別形式に本文がある場合はそちらを残す。画像単体は capture で処理済み。
+        if (text && imageOnlyHtml(html)) {
+          if (target.prosemirrorState.selection.$from.parent.type.spec.code) target.pasteText(text);
+          else target.pasteMarkdown(text);
+          return true;
+        }
       }
       return defaultPasteHandler();
     },

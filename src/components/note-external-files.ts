@@ -19,15 +19,16 @@ export function isImageFileTransfer(data: DataTransfer) {
   const text = data.getData("text/plain").trim();
   if (text && text !== data.files[0].name && text !== data.getData("text/uri-list").trim()) return false;
   const html = data.getData("text/html");
-  if (html) {
-    // template の中では画像の URL を読み込まない。
-    const template = document.createElement("template");
-    template.innerHTML = html;
-    template.content.querySelectorAll("style,script,title").forEach((node) => node.remove());
-    return !!template.content.querySelector("img") && !Array.from(template.content.childNodes)
-      .some((node) => node.nodeType !== 8 && node.textContent?.trim());
-  }
-  return true;
+  return !html || imageOnlyHtml(html);
+}
+
+export function imageOnlyHtml(html: string) {
+  // template の中では画像の URL を読み込まない。
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  template.content.querySelectorAll("style,script,title").forEach((node) => node.remove());
+  return !!template.content.querySelector("img") && !Array.from(template.content.childNodes)
+    .some((node) => node.nodeType !== 8 && node.textContent?.trim());
 }
 
 const FILE_BLOCKS = new Set(["image", "file"]);

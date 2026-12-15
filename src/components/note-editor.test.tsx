@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { parseHTML } from "linkedom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Dictionary } from "@blocknote/core";
 
@@ -134,6 +135,31 @@ describe("NoteEditor per-locale dictionary lazy loading and RTL side-menu placem
     vi.mocked(useEffect).mock.calls[0][0]();
     await Promise.resolve();
     expect(setLoaded).toHaveBeenCalledWith({ locale: "ja", dictionary });
+  });
+
+  it("keeps independent clipboard text when the HTML representation is only an image", () => {
+    vi.mocked(useState).mockImplementation((initial?: unknown): ReturnType<typeof useState> => [
+      typeof initial === "function" ? initial() : initial,
+      vi.fn(),
+    ]);
+    const tree = NoteEditor({ blocks: [], onChange: vi.fn(), editable: true, editorRef: null, onFocusTitle: vi.fn() }) as { type: (...args: unknown[]) => unknown; props: Record<string, unknown> };
+    tree.type(tree.props);
+    const { pasteHandler } = createBlockNoteSpy.mock.calls[0][0] as { pasteHandler: (args: unknown) => boolean };
+    const editor = { pasteMarkdown: vi.fn(), pasteText: vi.fn(), prosemirrorState: { selection: { $from: { parent: { type: { spec: { code: false } } } } } } };
+    const clipboardData = {
+      types: ["text/plain", "text/html", "Files"], files: [{}],
+      getData: (type: string) => type === "text/html" ? '<img src="blob:local">' : "Keep **this** text",
+    };
+    const defaultPasteHandler = vi.fn();
+    vi.stubGlobal("document", parseHTML("<html><body></body></html>").document);
+    try {
+      expect(pasteHandler({ editor, event: { clipboardData }, defaultPasteHandler })).toBe(true);
+      expect(editor.pasteMarkdown).toHaveBeenCalledWith("Keep **this** text");
+      editor.prosemirrorState.selection.$from.parent.type.spec.code = true;
+      pasteHandler({ editor, event: { clipboardData }, defaultPasteHandler });
+      expect(editor.pasteText).toHaveBeenCalledWith("Keep **this** text");
+      expect(defaultPasteHandler).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("hides SideMenuController on coarse-pointer or narrow mobile viewports", () => {
