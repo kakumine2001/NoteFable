@@ -36,7 +36,7 @@ export const reconcileNote: Reconcile = (base, page, steps, t = english) => {
     beforeEnd--;
     afterEnd--;
   }
-  let old = 0, next = 0, block = 0;
+  let old = 0, next = 0, block = 0, finalBlock = 0;
   for (let i = 0; i <= beforeEnd; i++) {
     const j = i === beforeEnd ? afterEnd : positions.get(before[i].id);
     if (j === undefined || j < next || (i < beforeEnd && !isDeepStrictEqual(before[i], after[j]))) continue;
@@ -51,12 +51,13 @@ export const reconcileNote: Reconcile = (base, page, steps, t = english) => {
       changes.push(compactNoteChange({
         op: !removed.length ? "insert_after" : !added.length ? "delete" : "replace",
         block: removed.length ? block + 1 : block,
-        ...noteRangePreview(removed, added, t),
+        ...noteRangePreview(removed, added, t, block, finalBlock),
         ...(dropsMedia ? { dropsMedia: true } : {}),
         ...(dropsFormatting ? { dropsFormatting: true } : {}),
       }));
     }
     block += flattenBlocks(before.slice(old, i + 1)).length;
+    finalBlock += flattenBlocks(after.slice(next, j + 1)).length;
     old = i + 1;
     next = j + 1;
   }

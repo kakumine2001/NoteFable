@@ -1,4 +1,5 @@
 import type { Translate } from "@/lib/i18n/translate";
+import { MAX_READ_IDS } from "@/lib/page-ai/adapter";
 import { english, propertyText } from "@/lib/page-ai/change-text";
 import { isEmojiIcon } from "@/lib/emoji-icon";
 import { canConvertBlock, codeBlockText, copyNoteBlocks, mathTextContent, selectedRootBlocks } from "@/lib/note-block-actions";
@@ -1012,7 +1013,7 @@ function insertAtTarget(
 
 // ブロック一覧を、read_note 時点のブロック番号と衝突検査つきで編集する。
 export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Translate = english): {
-  blocks: NoteBlock[]; changes: PageEditChange[]; formattingLossIds?: string[];
+  blocks: NoteBlock[]; changes: PageEditChange[]; focusIds: string[]; formattingLossIds?: string[];
 } {
   const flat = flattenBlocks(blocks);
   const edits = parseEdits(rawEdits, flat.length);
@@ -1656,8 +1657,22 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
   if (countAllBlocks(cleaned) > MAX_NOTE_BLOCKS) {
     throw new PageEditError(`The note would exceed the maximum of ${MAX_NOTE_BLOCKS} blocks.`);
   }
+  // Card numbers refer to the original read. Draft inspection needs IDs in
+  // the resulting document. Follow moved/updated nodes by identity. New
+  // descendants, replacements and copies have fresh IDs, unlike anchors.
+  const originalIds = new Set(flat.map(node => node.id));
+  const currentIds = flattenBlocks(cleaned).map(node => String(node.id));
+  const surviving = new Set(currentIds);
+  const focused = new Set<string>();
+  for (const edit of edits) {
+    if (edit.op === "duplicate" || edit.op.startsWith("insert_") || (edit.op === "columns" && edit.action === "create")) continue;
+    for (const n of edit.blocks ?? [edit.block]) {
+      if (n > 0 && surviving.has(idOf(n))) focused.add(idOf(n));
+    }
+  }
+  for (const id of currentIds) if (!originalIds.has(id)) focused.add(id);
   return {
-    blocks: cleaned, changes: fitNoteChanges(changes),
+    blocks: cleaned, changes: fitNoteChanges(changes), focusIds: [...focused].slice(0, MAX_READ_IDS),
     ...(formattingLossIds.size ? { formattingLossIds: [...formattingLossIds] } : {}),
   };
 }

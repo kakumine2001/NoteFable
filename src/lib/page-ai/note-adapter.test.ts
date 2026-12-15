@@ -254,6 +254,17 @@ describe("noteAdapter", () => {
     expect(cancelOut.unchanged).toBe(true);
   });
 
+  it("disambiguates the final block being styled on a new note without displaying intermediate text", async () => {
+    const create = (block: number) => noteAdapter.create!.propose(ctx, {
+      title: "Review", markdown: "Good\nBad", edits: [{ op: "update_block", block, textColor: "green" }],
+    });
+    const first = await create(1), second = await create(2);
+    expect(first.content).toContain("Green · block 1");
+    expect(second.content).toContain("Green · block 2");
+    expect(first.changes).toBeUndefined();
+    expect(second.changes).toBeUndefined();
+  });
+
   it("supports rich propose_note_create with optional edits, columns, styled tables, and shared attachment cap", async () => {
     const rich = await noteAdapter.create!.propose(ctx, {
       title: "Comparison",

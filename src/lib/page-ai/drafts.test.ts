@@ -99,6 +99,46 @@ describe("answer-scoped edit sessions", () => {
     expect(whole.content).toContain("[2] Corrected");
   });
 
+  it("focuses a moved block by its final identity and keeps the card anchored to the old number", async () => {
+    const original = markdownToBlocks(`${"Intro ".repeat(450)}\nLeave alone\nMove me`);
+    db.find.mockResolvedValue({ ...page, blocks: original });
+    const context = ctx();
+    const result = await runPageTool("propose_note_edit", {
+      noteId: "note", version: 4, draft: true, edits: [{ op: "move", block: 3, target: 1, position: "before" }],
+    }, context);
+    const preview = JSON.parse(result.content).preview;
+    expect(preview).toContain("[1] Move me");
+    expect(preview).toContain('"block":1');
+    expect(preview).not.toContain("Leave alone");
+    await finish(ref(result), context);
+    const payload = db.save.mock.calls[0][0].data.payload;
+    expect(payload.changes[0]).toMatchObject({ op: "move", block: 3 });
+    expect(payload).not.toHaveProperty("focusIds");
+  });
+
+  it("previews the affected late block on creation and follows it through renumbering", async () => {
+    const context = ctx();
+    const markdown = ["Intro ".repeat(500), "Two", "Three", "Four", "Five", "Focus"].join("\n");
+    const result = await runPageTool("propose_note_create", {
+      title: "Six", draft: true, markdown, edits: [{ op: "update_block", block: 6, textColor: "green" }],
+    }, context);
+    const preview = JSON.parse(result.content).preview;
+    expect(preview).toContain("[6] Focus");
+    expect(preview).toContain('"block":6');
+    expect(preview).toContain('"textColor":"green"');
+    const revised = await runPageTool("propose_note_edit", {
+      ...ref(result), edits: [
+        { op: "insert_before", block: 1, markdown: "Added" }, { op: "edit_inline", block: 6, addStyles: ["underline"] },
+      ],
+    }, context);
+    expect(JSON.parse(revised.content).preview).toContain("[7] Focus");
+    await finish(ref(revised), context);
+    const payload = db.save.mock.calls[0][0].data.payload;
+    expect(payload.content).toContain("Text color · Green · block 7");
+    expect(payload).not.toHaveProperty("changes");
+    expect(payload).not.toHaveProperty("focusIds");
+  });
+
   it("describes only final formatting, including changes invisible in Markdown, in the request locale", async () => {
     const t = createTranslator(await loadMessages("zh"));
     const context = ctx({ t });

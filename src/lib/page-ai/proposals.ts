@@ -155,7 +155,9 @@ function keptFocusIds(focusIds: string[] | undefined): string[] | undefined {
 
 export async function saveProposal(userId: string, sessionId: string, input: SaveInput): Promise<ProposalView> {
   const images = await storeImages(userId, keptImages(input.draft.images));
-  const focusIds = keptFocusIds(input.draft.focusIds);
+  // Note block IDs guide the model's private draft excerpt only. Canvas
+  // comparisons use their own element and slide IDs on the proposal.
+  const focusIds = input.pageKind === "note" ? undefined : keptFocusIds(input.draft.focusIds);
   // 作成先は下書きで決め、プロジェクト名はその作成先を確認したときのものだけを使う。
   const projectId = input.kind === "CREATE" && !input.draft.parentId ? input.draft.projectId : null;
   const projectName = input.kind === "CREATE" && (input.projectId === undefined || input.projectId === projectId) ? input.projectName?.trim() : undefined;

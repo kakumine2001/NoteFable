@@ -83,8 +83,7 @@ function snapshot(adapter: PageAdapter, id: string, version: number, content: Re
 }
 
 function draftResult(adapter: PageAdapter, { page, draft }: Revision): ToolRun {
-  const focusIds = draft.focusIds?.length ? draft.focusIds : draft.changes?.flatMap(change => change.block ? [String(change.block)] : []);
-  const focused = { ...page, focusIds };
+  const focused = { ...page, focusIds: draft.focusIds };
   const details = adapter.inspect?.(focused, 2_400);
   const excerpt = clipWithEllipsis(adapter.read(focused, 2_400), 2_400);
   const feedback = [excerpt, details].filter(Boolean).join("\n\n");

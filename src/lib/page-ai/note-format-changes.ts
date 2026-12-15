@@ -1,5 +1,5 @@
 import type { Translate } from "@/lib/i18n/translate";
-import { COLUMN_LIST } from "@/lib/note-columns";
+import { COLUMN_LIST, isColumnContainer } from "@/lib/note-columns";
 import { blocksToMarkdown, type NoteBlock } from "@/lib/note-markdown";
 import { markLabel, propertyText } from "./change-text";
 import { clipWithEllipsis } from "./clip";
@@ -9,10 +9,12 @@ import { toTableModel } from "./note-table";
 
 // A multi-step correction can change block numbers and revert earlier edits.
 // Derive annotations from the two actual documents. Never copy draft text.
-function annotations(blocks: NoteBlock[], t: Translate) {
+function annotations(blocks: NoteBlock[], t: Translate, offset: number) {
   const result = new Map<string, string>();
+  let number = offset;
+  const showNumber = offset > 0 || blocks.length > 1 || blocks.some(block => Array.isArray(block.children) && block.children.length);
   function add(key: string, description: string) {
-    if (description) result.set(key, description);
+    if (description) result.set(key, showNumber ? t("{op} · block {block}", { op: description, block: number }) : description);
   }
   function properties(props: Record<string, unknown>, keys: string[]) {
     return keys.filter(key => props[key] != null && props[key] !== "default" && !(key === "textAlignment" && props[key] === "left"))
@@ -37,9 +39,12 @@ function annotations(blocks: NoteBlock[], t: Translate) {
     for (const [index, block] of nodes.entries()) {
       const key = path + "/" + index;
       const children = Array.isArray(block.children) ? block.children as NoteBlock[] : [];
+      if (!isColumnContainer(block)) number++;
       if (block.type === COLUMN_LIST) {
         const widths = children.map(col => col.props?.width ?? 1).join(" : ");
-        add(key, `${t("{count} columns", { count: children.length })} · ${widths}`);
+        // Containers have no number. Their first child is the anchor.
+        const op = `${t("{count} columns", { count: children.length })} · ${widths}`;
+        result.set(key, t("{op} · block {block}", { op, block: number + 1 }));
       }
       const props = properties(block.props ?? {}, ["textColor", "backgroundColor", "textAlignment", "previewWidth", "showPreview"]);
       if (props.length) add(key + "/props", props.join(", "));
@@ -70,9 +75,9 @@ function annotations(blocks: NoteBlock[], t: Translate) {
   return result;
 }
 
-export function noteRangePreview(removed: NoteBlock[], added: NoteBlock[], t: Translate) {
-  const old = annotations(removed, t);
-  const next = annotations(added, t);
+export function noteRangePreview(removed: NoteBlock[], added: NoteBlock[], t: Translate, beforeOffset = 0, afterOffset = 0) {
+  const old = annotations(removed, t, beforeOffset);
+  const next = annotations(added, t, afterOffset);
   function describe(nodes: NoteBlock[], here: Map<string, string>, other: Map<string, string>) {
     const tags: string[] = [];
     for (const [key, label] of here) {

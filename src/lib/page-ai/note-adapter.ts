@@ -149,7 +149,7 @@ export const noteAdapter: PageAdapter = {
       return withAttachments(ctx, label, existingCount, async (resolve) => {
         // 添付画像の参照は、すべての edit をまとめて検証・コピーしてから URL に置き換える（順番に処理し、並列にはしない）。
         const { edits } = await resolveEditAttachments(value.edits, resolve);
-        const { blocks, changes, formattingLossIds } = applyPageEdits(page.blocks as NoteBlock[], edits, ctx.t);
+        const { blocks, changes, focusIds, formattingLossIds } = applyPageEdits(page.blocks as NoteBlock[], edits, ctx.t);
         const requested = typeof value.title === "string" ? value.title.trim() : "";
         const content = validateNoteContent({ title: requested || page.title, blocks });
         assertNoteFilesOwner(content.blocks, ctx.userId);
@@ -159,7 +159,7 @@ export const noteAdapter: PageAdapter = {
         return {
           draft: {
             ...(titleChanged ? { title: { before: page.title, after: content.title } } : {}),
-            changes,
+            changes, focusIds,
             ...(formattingLossIds ? { formattingLossIds } : {}),
             proposed: { title: content.title, blocks: content.blocks },
             unchanged: blocksUnchanged && !titleChanged,
@@ -190,9 +190,9 @@ export const noteAdapter: PageAdapter = {
         const hasEdits = Array.isArray(value.edits) && value.edits.length > 0;
         const rawMarkdown = typeof value.markdown === "string" ? value.markdown : undefined;
         const resolved = await resolveEditAttachments(hasEdits ? value.edits : undefined, resolve, rawMarkdown);
-        let blocks = parseNewPageMarkdown(rawMarkdown !== undefined ? resolved.markdown : value.markdown);
-        if (hasEdits) blocks = applyPageEdits(blocks, resolved.edits, ctx.t).blocks;
-        const content = validateNoteContent({ title, icon, blocks });
+        const blocks = parseNewPageMarkdown(rawMarkdown !== undefined ? resolved.markdown : value.markdown);
+        const edited = hasEdits ? applyPageEdits(blocks, resolved.edits, ctx.t) : undefined;
+        const content = validateNoteContent({ title, icon, blocks: edited?.blocks ?? blocks });
         assertNoteFilesOwner(content.blocks, ctx.userId);
         await assertNoteWhiteboardsOwner(prisma, content.blocks, ctx.userId);
         return {
@@ -204,7 +204,7 @@ export const noteAdapter: PageAdapter = {
             content: hasEdits ? newNotePreview(content.blocks as NoteBlock[], ctx.t) : noteExcerpt(blocksToMarkdown(content.blocks)),
             parentId, projectId,
             proposed: { title: content.title, icon: content.icon, blocks: content.blocks },
-            ...(hasEdits ? { summary: { blockCount: flattenBlocks(content.blocks).length } } : {}),
+            ...(edited ? { focusIds: edited.focusIds, summary: { blockCount: flattenBlocks(content.blocks).length } } : {}),
           },
           blocks: content.blocks,
         };
