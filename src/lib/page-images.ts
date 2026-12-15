@@ -5,7 +5,7 @@ import { usageLimitErrorFrom } from "@/lib/usage-plans";
 // ワークスペース（ノート・ホワイトボード・スライド）共通の AI 画像生成クライアント。
 // 既存の /api/pages/images を使い、チャットの画像生成と同じ利用上限・note-files 保存経路を共有する。
 
-export type GenerateImageSize = "1536x1024" | "1024x1024" | "1024x1536";
+export type GenerateImageSize = "auto" | "1536x1024" | "1024x1024" | "1024x1536";
 
 export type PageImage = {
   url: string;
@@ -18,14 +18,15 @@ export type PageImage = {
   reportToken?: string;
 };
 
-export const PAGE_IMAGE_SIZES: readonly { key: GenerateImageSize; label: string }[] = [
-  { key: "1536x1024", label: msg("Landscape") },
-  { key: "1024x1024", label: msg("Square") },
-  { key: "1024x1536", label: msg("Portrait") },
+export const PAGE_IMAGE_SIZES: readonly { key: GenerateImageSize; label: string; ratio: string | null }[] = [
+  { key: "auto", label: msg("Auto"), ratio: null },
+  { key: "1536x1024", label: msg("Landscape"), ratio: "3:2" },
+  { key: "1024x1024", label: msg("Square"), ratio: "1:1" },
+  { key: "1024x1536", label: msg("Portrait"), ratio: "2:3" },
 ];
 
 export function defaultDimensionsFor(size: GenerateImageSize): { width: number; height: number } {
-  if (size === "1024x1024") return { width: 1024, height: 1024 };
+  if (size === "auto" || size === "1024x1024") return { width: 1024, height: 1024 };
   if (size === "1024x1536") return { width: 1024, height: 1536 };
   return { width: 1536, height: 1024 };
 }
@@ -65,7 +66,7 @@ export function fitWhiteboardImageSize(naturalWidth: number, naturalHeight: numb
 // referenceImage があるとき（ホワイトボードのスケッチ変換）は multipart/form-data で送り、参照画像自体はサーバーへ保存しない。
 export async function generatePageImage(
   prompt: string,
-  size: GenerateImageSize,
+  size: GenerateImageSize = "auto",
   options?: { referenceImage?: Blob | File },
 ): Promise<PageImage> {
   const reference = options?.referenceImage;
@@ -91,14 +92,18 @@ export async function generatePageImage(
       body: JSON.stringify({ prompt, size }),
     });
   }
-  const data = await response.json().catch(() => null) as { url?: string; name?: string; mimeType?: string; error?: string; prompt?: string; modelLabel?: string; reportToken?: string } | null;
+  const data = await response.json().catch(() => null) as (Partial<PageImage> & { error?: string }) | null;
   const usage = usageLimitErrorFrom(response.status, data);
   if (usage) throw usage;
   const storage = storageLimitFromUpload(response.status, data);
   if (storage) throw storage;
   if (!response.ok || !data?.url) throw new Error(data?.error || msg("Could not create the image. Try again."));
   const name = data.name ?? "ai-image.png";
-  const dims = await measurePageImage(data.url, defaultDimensionsFor(size));
+  const { width, height } = data;
+  const dims = typeof width === "number" && Number.isFinite(width) && width > 0
+    && typeof height === "number" && Number.isFinite(height) && height > 0
+    ? { width, height }
+    : await measurePageImage(data.url, defaultDimensionsFor(size));
   return {
     url: data.url,
     name,

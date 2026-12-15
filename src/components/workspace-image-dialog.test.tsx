@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PageImage } from "@/lib/page-images";
-import { StorageLimitError } from "@/lib/usage-plans";
+import { StorageLimitError, UsageLimitError } from "@/lib/usage-plans";
 
 const hooks = vi.hoisted(() => ({
   values: [] as unknown[],
@@ -15,6 +15,7 @@ vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useId: () => "ws-img-id",
   useEffect: vi.fn(),
+  useLayoutEffect: vi.fn(),
   useRef: (initial: unknown) => ({ current: initial }),
   useState: (initial: unknown) => {
     const slot = hooks.index++;
@@ -82,6 +83,127 @@ describe("WorkspaceImageDialog", () => {
     hooks.keepRejectedDraft.mockReset();
   });
 
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("offers an optional ratio menu, supports keyboard navigation and submits the chosen preset", async () => {
+    const onClose = vi.fn();
+    hooks.takePendingDraft.mockReturnValue("coast");
+    hooks.generatePageImage.mockResolvedValue({ url: "/coast" });
+    const render = () => {
+      hooks.index = 0;
+      return WorkspaceImageDialog({ pageId: "s1", pageKind: "slides", mode: "replace", onInsert: vi.fn(), onClose });
+    };
+    const trigger = () => findNode(render(), (el) => el.props?.["aria-haspopup"] === "menu")!;
+    const initial = render();
+    expect(initial.props["aria-labelledby"]).toBe(findNode(initial, (el) => el.type === "h2")?.props?.id);
+    expect(findNode(initial, (el) => el.type === "footer" || el.type === "input")).toBeNull();
+    expect(findNode(initial, (el) => el.props?.["aria-label"] === "Close")).not.toBeNull();
+    expect(collectText(initial)).not.toContain("Cancel");
+    expect(collectText(trigger())).toContain("Auto");
+    expect(trigger().props).toMatchObject({ "aria-label": "Aspect ratio", "aria-expanded": false });
+    (trigger().props?.onClick as () => void)();
+    expect(trigger().props?.["aria-expanded"]).toBe(true);
+    const menu = findNode(render(), (el) => el.props?.role === "menu")!;
+    expect(menu.props?.["aria-label"]).toBe("Aspect ratio");
+    const items = menu.props?.children as ElementLike[];
+    expect(items.map((item) => item.props?.role)).toEqual(Array(4).fill("menuitemradio"));
+    expect(items.map((item) => item.props?.["aria-checked"])).toEqual([true, false, false, false]);
+    expect(items.map((item) => collectText(item).trim().replace(/\s+/g, " "))).toEqual([
+      "Auto", "Landscape 3:2", "Square 1:1", "Portrait 2:3",
+    ]);
+    for (const item of items.slice(1)) {
+      expect(findNode(item, (el) => el.props?.dir === "ltr")).not.toBeNull();
+    }
+    const buttons = items.map(() => ({ focus: vi.fn() }));
+    for (const [key, start, end] of [["ArrowUp", 0, 3], ["ArrowDown", 3, 0], ["End", 1, 3], ["Home", 2, 0]] as const) {
+      const preventDefault = vi.fn();
+      buttons[end].focus.mockClear();
+      (menu.props?.onKeyDown as (event: unknown) => void)({
+        key, target: buttons[start], currentTarget: { querySelectorAll: () => buttons }, preventDefault,
+      });
+      expect(preventDefault).toHaveBeenCalled();
+      expect(buttons[end].focus).toHaveBeenCalled();
+    }
+    (items[3].props?.onClick as () => void)();
+    expect(collectText(trigger())).toContain("Portrait");
+    expect(trigger().props?.className).toContain("is-custom");
+    expect(trigger().props?.["aria-expanded"]).toBe(false);
+    const form = findNode(render(), (el) => el.type === "form");
+    await (form?.props?.onSubmit as (event: unknown) => void)({ preventDefault: vi.fn() });
+    expect(hooks.generatePageImage).toHaveBeenCalledWith("coast", "1024x1536");
+    expect(collectText(findNode(render(), (el) => el.type === "footer"))).toContain("Replace");
+  });
+
+  it("dismisses the menu before the dialog on cancel and outside clicks, and prevents dismissal while generating", () => {
+    const onClose = vi.fn();
+    hooks.takePendingDraft.mockReturnValue("a tree");
+    hooks.generatePageImage.mockReturnValue(new Promise(() => {}));
+    const render = () => {
+      hooks.index = 0;
+      return WorkspaceImageDialog({ pageId: "n1", pageKind: "note", onInsert: vi.fn(), onClose });
+    };
+    const toggle = () => (findNode(render(), (el) => el.props?.["aria-haspopup"] === "menu")?.props?.onClick as () => void)();
+    const dialog = { getBoundingClientRect: () => ({ top: 20, left: 20, bottom: 300, right: 300 }) };
+    const outside = { target: dialog, currentTarget: dialog, clientX: 15, clientY: 60, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    toggle();
+    render().props.onCancel(outside);
+    expect(findNode(render(), (el) => el.props?.role === "menu")).toBeNull();
+    toggle();
+    render().props.onClickCapture(outside);
+    expect(outside.stopPropagation).toHaveBeenCalledOnce();
+    expect(findNode(render(), (el) => el.props?.role === "menu")).toBeNull();
+    render().props.onClick({ ...outside, clientX: 25 });
+    expect(onClose).not.toHaveBeenCalled();
+    render().props.onClick(outside);
+    expect(onClose).toHaveBeenCalledOnce();
+
+    const form = findNode(render(), (el) => el.type === "form");
+    (form?.props?.onSubmit as (event: unknown) => void)(outside);
+    const busy = render();
+    expect(collectText(busy)).toContain("Generating…");
+    expect(findNode(busy, (el) => el.props?.["aria-label"] === "Close")?.props?.disabled).toBe(true);
+    busy.props.onClick(outside);
+    busy.props.onCancel(outside);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { touch: false, keys: {}, submits: true },
+    { touch: false, keys: { shiftKey: true }, submits: false },
+    { touch: false, keys: { nativeEvent: { isComposing: true } }, submits: false },
+    { touch: false, keys: { nativeEvent: { keyCode: 229 } }, submits: false },
+    { touch: true, keys: {}, submits: false },
+    { touch: true, keys: { ctrlKey: true }, submits: true },
+    { touch: true, keys: { metaKey: true }, submits: true },
+  ])("handles Enter with touch=$touch and keys=$keys", async ({ touch, keys, submits }) => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: touch }) });
+    hooks.takePendingDraft.mockReturnValue("  a lighthouse  ");
+    hooks.generatePageImage.mockResolvedValue({ url: "/lighthouse" });
+    const tree = WorkspaceImageDialog({ pageId: "p1", pageKind: "note", onInsert: vi.fn(), onClose: vi.fn() });
+    const field = findNode(tree, (el) => el.type === "textarea")!;
+    expect(field.props).toMatchObject({ dir: "auto", maxLength: 4000, rows: 3, "aria-label": "Image description" });
+    const preventDefault = vi.fn();
+    await (field.props?.onKeyDown as (event: unknown) => void)({ key: "Enter", nativeEvent: {}, preventDefault, ...keys });
+    expect(preventDefault).toHaveBeenCalledTimes(submits ? 1 : 0);
+    expect(hooks.generatePageImage).toHaveBeenCalledTimes(submits ? 1 : 0);
+    if (submits) expect(hooks.generatePageImage).toHaveBeenCalledWith("a lighthouse", "auto");
+  });
+
+  it("keeps the guest sign-in prompt outside the generation form", async () => {
+    hooks.takePendingDraft.mockReturnValue("a tree");
+    hooks.generatePageImage.mockRejectedValue(new UsageLimitError("Limit reached", "guest", "image"));
+    const render = () => {
+      hooks.index = 0;
+      return WorkspaceImageDialog({ pageId: "p1", pageKind: "note", onInsert: vi.fn(), onClose: vi.fn() });
+    };
+    const form = findNode(render(), (el) => el.type === "form");
+    await (form?.props?.onSubmit as (event: unknown) => void)({ preventDefault: vi.fn() });
+    const tree = render();
+    const isPrompt = (el: ElementLike) => el.props?.kind === "image" && Boolean(el.props?.onBeforeSignIn);
+    expect(findNode(tree, isPrompt)).not.toBeNull();
+    expect(findNode(findNode(tree, (el) => el.type === "form"), isPrompt)).toBeNull();
+  });
+
   it("shows preview after generation and inserts only when user confirms", async () => {
     const generated: PageImage = {
       url: "/api/pages/files?key=note-files%2Fu1%2Fpic.png&name=ai-image.png",
@@ -115,7 +237,7 @@ describe("WorkspaceImageDialog", () => {
     const form = findNode(withPrompt, (el) => el.type === "form");
     await (form?.props?.onSubmit as (e: { preventDefault: () => void }) => Promise<void>)({ preventDefault: vi.fn() });
 
-    expect(hooks.generatePageImage).toHaveBeenCalledWith("A sunny garden", "1536x1024");
+    expect(hooks.generatePageImage).toHaveBeenCalledWith("A sunny garden", "auto");
     expect(onInsert).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
 
@@ -249,7 +371,6 @@ describe("WorkspaceImageDialog", () => {
       return WorkspaceImageDialog({
         pageId: "wb2",
         pageKind: "whiteboard",
-        defaultSize: "1024x1024",
         referenceImage: { blob: sketchBlob, previewUrl: "blob:sketch-preview" },
         onInsert,
         onClose,
@@ -260,14 +381,19 @@ describe("WorkspaceImageDialog", () => {
     expect(collectText(initialTree)).toContain("Turn sketch into image");
     const sketchImg = findNode(initialTree, (el) => el.type === "img" && el.props?.src === "blob:sketch-preview");
     expect(sketchImg).not.toBeNull();
+    const composer = findNode(initialTree, (el) => el.props?.className === "ws-image-composer");
+    expect(findNode(composer, (el) => el.props?.className === "ws-image-reference")).not.toBeNull();
+    expect(findNode(composer, (el) => el.type === "textarea")?.props?.rows).toBe(2);
     const generateBtn = findNode(initialTree, (el) => el.type === "button" && collectText(el.props?.children).includes("Generate"));
     expect(generateBtn?.props?.disabled).toBe(false);
 
     const form = findNode(initialTree, (el) => el.type === "form");
     await (form?.props?.onSubmit as (e: { preventDefault: () => void }) => Promise<void>)({ preventDefault: vi.fn() });
 
-    expect(hooks.generatePageImage).toHaveBeenCalledWith("", "1024x1024", { referenceImage: sketchBlob });
+    expect(hooks.generatePageImage).toHaveBeenCalledWith("", "auto", { referenceImage: sketchBlob });
     const previewTree = render();
+    expect(findNode(previewTree, (el) => el.type === "img")?.props?.src).toBe(generated.url);
+    expect(findNode(previewTree, (el) => el.props?.className === "ws-image-reference is-compact")).not.toBeNull();
     (findNode(previewTree, (el) => el.type === "img" && el.props?.src === generated.url)?.props?.onLoad as () => void)();
     const insertButton = findNode(render(), (el) => el.type === "button" && collectText(el.props?.children).includes("Insert"));
     (insertButton?.props?.onClick as () => void)();

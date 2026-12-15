@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -74,6 +75,34 @@ describe("POST /api/pages/images", () => {
     mocks.findGeneratedImage.mockReturnValue(SAMPLE_PNG_BASE64);
     mocks.storeFile.mockResolvedValue(undefined);
     mocks.refundUsage.mockResolvedValue(undefined);
+  });
+
+  it.each([undefined, "auto", "unknown", 42])("lets the model choose the ratio for size %s", async (size) => {
+    const response = await POST(makeRequest({ prompt: "coast", size }));
+    expect(response.status).toBe(201);
+    expect(mocks.createImageApiGeneration).toHaveBeenCalledWith("coast", "auto", "auto", expect.anything());
+    expect(await response.json()).toMatchObject({ width: 1, height: 1, size: SAMPLE_PNG_BYTES.length });
+  });
+
+  it("returns displayed dimensions for a rotated JPEG", async () => {
+    const jpeg = await sharp({ create: { width: 120, height: 45, channels: 3, background: "white" } })
+      .withMetadata({ orientation: 6 }).jpeg().toBuffer();
+    mocks.findGeneratedImage.mockReturnValue(jpeg.toString("base64"));
+    const response = await POST(makeRequest({ prompt: "a tower" }));
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({ width: 45, height: 120, mimeType: "image/jpeg" });
+  });
+
+  it("measures the stored output after fitting an oversized, rotated PNG", async () => {
+    const png = await sharp({ create: { width: 1800, height: 900, channels: 3, background: "white" } })
+      .withMetadata({ orientation: 8 }).png({ compressionLevel: 0 }).toBuffer();
+    expect(png.byteLength).toBeGreaterThan(4 * 1024 * 1024);
+    mocks.findGeneratedImage.mockReturnValue(png.toString("base64"));
+    const response = await POST(makeRequest({ prompt: "skyscraper" }));
+    expect(response.status).toBe(201);
+    const stored = mocks.storeFile.mock.calls[0][1].buffer;
+    expect(await sharp(stored).metadata()).toMatchObject({ width: 900, height: 1800, format: "webp" });
+    expect(await response.json()).toMatchObject({ width: 900, height: 1800, mimeType: "image/webp", size: stored.byteLength });
   });
 
   it("refunds a truncated image instead of saving a broken preview", async () => {
@@ -153,9 +182,9 @@ describe("POST /api/pages/images", () => {
     );
   });
 
-  it("allows omitting the prompt when referenceImage is present and accepts size auto", async () => {
+  it.each([undefined, "auto", "invalid"])("accepts a sketch without a prompt and uses auto for size %s", async (size) => {
     const sketch = new File([SAMPLE_JPEG_BYTES], "board.jpg", { type: "image/jpeg" });
-    const response = await POST(makeMultipartRequest({ size: "auto", referenceImage: sketch }));
+    const response = await POST(makeMultipartRequest({ size, referenceImage: sketch }));
     expect(response.status).toBe(201);
     const json = await response.json();
     expect(json.prompt.length).toBeGreaterThan(10);

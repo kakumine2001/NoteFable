@@ -38,7 +38,7 @@ type ParsedPageImageRequest =
   | { ok: false; status: number; error: string };
 
 function normalizeSize(value: unknown): GenerationSize {
-  return typeof value === "string" && SIZES.includes(value as GenerationSize) ? (value as GenerationSize) : "1536x1024";
+  return typeof value === "string" && SIZES.includes(value as GenerationSize) ? (value as GenerationSize) : "auto";
 }
 
 function extensionForMime(mime: string): string {
@@ -105,7 +105,7 @@ async function fitGeneratedImage(buffer: Buffer): Promise<{ buffer: Buffer; mime
   if (!mime) return null;
   if (buffer.byteLength <= MAX_NOTE_FILE_BYTES) return { buffer, mime, extension: mime === "image/png" ? "png" : mime === "image/jpeg" ? "jpg" : mime === "image/webp" ? "webp" : "gif" };
   for (const [width, quality] of [[undefined, 90], [1280, 85], [1024, 80]] as const) {
-    const pipeline = sharp(buffer);
+    const pipeline = sharp(buffer).autoOrient();
     const out = await (width ? pipeline.resize({ width, withoutEnlargement: true }) : pipeline).webp({ quality }).toBuffer();
     if (out.byteLength <= MAX_NOTE_FILE_BYTES) return { buffer: out, mime: "image/webp", extension: "webp" };
   }
@@ -174,6 +174,7 @@ export async function POST(request: Request) {
       ticket = null;
       return NextResponse.json({ error: msg("Could not create the image. Try again.") }, { status: 502 });
     }
+    const { autoOrient: { width, height } } = await sharp(stored.buffer).metadata();
     const name = `ai-image.${stored.extension}`;
     const path = `note-files/${user.id}/${randomUUID()}.${stored.extension}`;
     await storeFile(user, { path, kind: "NOTE_FILE", buffer: stored.buffer, mimeType: stored.mime }, { enforce: false });
@@ -181,7 +182,7 @@ export async function POST(request: Request) {
     const reportToken = await issuePageImageReportToken(user.id, { path, prompt: displayPrompt });
     scheduleStorageMaintenance();
     return NextResponse.json(
-      { url: noteFileUrl(path, name), name, modelLabel: imageModelLabel(resolveImageModel(model)), mimeType: stored.mime, size: stored.buffer.byteLength, prompt: displayPrompt, reportToken },
+      { url: noteFileUrl(path, name), name, modelLabel: imageModelLabel(resolveImageModel(model)), mimeType: stored.mime, width, height, size: stored.buffer.byteLength, prompt: displayPrompt, reportToken },
       { status: 201, headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {

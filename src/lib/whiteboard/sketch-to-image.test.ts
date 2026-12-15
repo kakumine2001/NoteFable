@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { chooseSketchAspectSize, hitTestGeneratedImage, placeSketchGeneratedImage } from "@/lib/whiteboard/sketch-to-image";
+import { hitTestGeneratedImage, placeSketchGeneratedImage } from "@/lib/whiteboard/sketch-to-image";
 
 describe("sketch-to-image helpers", () => {
-  it("picks the closest aspect ratio preset from sketch dimensions", () => {
-    expect(chooseSketchAspectSize(400, 200)).toBe("1536x1024");
-    expect(chooseSketchAspectSize(200, 400)).toBe("1024x1536");
-    expect(chooseSketchAspectSize(300, 300)).toBe("1024x1024");
-    expect(chooseSketchAspectSize(330, 300)).toBe("1024x1024");
-    expect(chooseSketchAspectSize(0, 0)).toBe("1024x1024");
+  it("keeps a non-preset portrait output beside a wide sketch", () => {
+    const placed = placeSketchGeneratedImage({ x: 0, y: 0, width: 480, height: 100 }, 900, 1600);
+    expect(placed).toEqual({ x: 528, y: -190, width: 270, height: 480 });
   });
 
   it("places generated images to the right of the selection without overlapping, scaled proportionally", () => {
