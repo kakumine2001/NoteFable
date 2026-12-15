@@ -428,4 +428,50 @@ describe("WorkspaceImageDialog", () => {
     expect(collectText(afterTree)).not.toContain("AI consent declined");
     expect(collectText(afterTree)).not.toContain("Could not create the image");
   });
+
+  it("ignores backdrop clicks that started from a pointer drag inside the dialog, and gates spinner motion with motion-safe", () => {
+    const onClose = vi.fn();
+    let resolveImage!: (image: PageImage) => void;
+    hooks.generatePageImage.mockReturnValueOnce(new Promise<PageImage>((resolve) => { resolveImage = resolve; }));
+
+    const render = () => {
+      hooks.index = 0;
+      return WorkspaceImageDialog({
+        pageId: "wb3",
+        pageKind: "whiteboard",
+        onInsert: vi.fn(),
+        onClose,
+      });
+    };
+
+    const initial = render();
+    const dialog = findNode(initial, (el) => el.type === "dialog")!;
+    const rect = { left: 100, right: 500, top: 100, bottom: 400 };
+    const currentTarget = { getBoundingClientRect: () => rect };
+
+    // Drag starts inside dialog and ends outside on backdrop -> must NOT close.
+    (dialog.props?.onPointerDown as (e: unknown) => void)({ target: {}, currentTarget, clientX: 200, clientY: 200 });
+    (dialog.props?.onClick as (e: unknown) => void)({ target: currentTarget, currentTarget, clientX: 10, clientY: 10 });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Pointer starts and ends on backdrop -> closes cleanly.
+    (dialog.props?.onPointerDown as (e: unknown) => void)({ target: currentTarget, currentTarget, clientX: 10, clientY: 10 });
+    (dialog.props?.onClick as (e: unknown) => void)({ target: currentTarget, currentTarget, clientX: 10, clientY: 10 });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // Pending spinner uses motion-safe:animate-spin.
+    const textarea = findNode(render(), (el) => el.type === "textarea");
+    (textarea?.props?.onChange as (e: { target: { value: string } }) => void)({ target: { value: "Map" } });
+    const form = findNode(render(), (el) => el.type === "form");
+    void (form?.props?.onSubmit as (e: { preventDefault: () => void }) => Promise<void>)({ preventDefault: vi.fn() });
+    const pendingTree = render();
+    expect(findNode(pendingTree, (el) => el.props?.className === "motion-safe:animate-spin")).not.toBeNull();
+    resolveImage({
+      url: "/api/pages/files?key=note-files%2Fu1%2Fmap.png&name=ai-image.png",
+      name: "ai-image.png",
+      width: 1024,
+      height: 1024,
+      mimeType: "image/png",
+    });
+  });
 });

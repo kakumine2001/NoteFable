@@ -39,8 +39,8 @@ export function placeSketchGeneratedImage(
 
   const targetMaxSide = Math.min(maxSide, Math.max(minSide, Math.max(safeSelW, safeSelH)));
   const scale = targetMaxSide / Math.max(safeImgW, safeImgH);
-  const width = Math.max(64, Math.round(safeImgW * scale));
-  const height = Math.max(64, Math.round(safeImgH * scale));
+  const width = Math.max(1, Math.round(safeImgW * scale));
+  const height = Math.max(1, Math.round(safeImgH * scale));
   const x = Math.round(selection.x + safeSelW + gap);
   const y = Math.round(selection.y + (safeSelH - height) / 2);
   return { x, y, width, height };

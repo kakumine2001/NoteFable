@@ -9,7 +9,7 @@ import { imageModelLabel, resolveImageModel } from "@/lib/image-model";
 import { chooseImageModel } from "@/lib/image-routing";
 import { noteApiError } from "@/lib/note-api";
 import sharp from "sharp";
-import { MAX_NOTE_FILE_BYTES, noteFileUrl, sniffImage } from "@/lib/note-file-keys";
+import { MAX_NOTE_FILE_BYTES, noteFileUrl } from "@/lib/note-file-keys";
 import { issuePageImageReportToken } from "@/lib/page-image-report-token";
 import { assertStorageRoom, scheduleStorageMaintenance, storeFile } from "@/lib/stored-files";
 import { clientNetworkKey, consumeUsage, refundUsage, usageLimitResponse, type UsageTicket } from "@/lib/usage-limits";
@@ -82,12 +82,12 @@ async function parsePageImageRequest(request: Request): Promise<ParsedPageImageR
       if (buffer.byteLength > MAX_REFERENCE_IMAGE_BYTES) {
         return { ok: false, status: 413, error: msg("Files must be 4 MB or smaller.") };
       }
-      const sniffed = sniffImage(buffer);
-      if (!sniffed || !SUPPORTED_REFERENCE_TYPES.has(sniffed)) {
+      const decoded = await generatedImageType(buffer);
+      if (!decoded || !SUPPORTED_REFERENCE_TYPES.has(decoded)) {
         return { ok: false, status: 400, error: msg("Image generation accepts PNG, JPEG, or WebP reference images only.") };
       }
-      const ext = extensionForMime(sniffed);
-      referenceImage = { filename: `sketch.${ext}`, mimeType: sniffed, buffer };
+      const ext = extensionForMime(decoded);
+      referenceImage = { filename: `sketch.${ext}`, mimeType: decoded, buffer };
     }
     return { ok: true, prompt, size, referenceImage };
   }
@@ -183,9 +183,9 @@ export async function POST(request: Request) {
       : {};
     const name = `ai-image.${stored.extension}`;
     const path = `note-files/${user.id}/${randomUUID()}.${stored.extension}`;
+    const reportToken = await issuePageImageReportToken(user.id, { path, prompt: displayPrompt });
     await storeFile(user, { path, kind: "NOTE_FILE", buffer: stored.buffer, mimeType: stored.mime }, { enforce: false });
     ticket = null;
-    const reportToken = await issuePageImageReportToken(user.id, { path, prompt: displayPrompt });
     scheduleStorageMaintenance();
     return NextResponse.json(
       { url: noteFileUrl(path, name), name, modelLabel: imageModelLabel(resolveImageModel(model)), mimeType: stored.mime, ...dimensions, size: stored.buffer.byteLength, prompt: displayPrompt, reportToken },

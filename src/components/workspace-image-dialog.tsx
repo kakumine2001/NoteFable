@@ -41,8 +41,11 @@ export function WorkspaceImageDialog({
   const sizeLabelId = useId();
   const bodyRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const submitButtonRef = useRef<HTMLButtonElement>(null);
+  const feedbackRef = useRef<HTMLDivElement>(null);
   const sizeTriggerRef = useRef<HTMLButtonElement>(null);
   const sizeMenuRef = useRef<HTMLDivElement>(null);
+  const pointerDownInsideRef = useRef(false);
   const [sizeMenuOpen, setSizeMenuOpen] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const insertButtonRef = useRef<HTMLButtonElement>(null);
@@ -102,7 +105,14 @@ export function WorkspaceImageDialog({
     menu.style.left = `${Math.max(edge, Math.min(left, window.innerWidth - menu.offsetWidth - edge))}px`;
     menu.style.maxHeight = `${Math.max(0, flip ? above : below)}px`;
     menu.style.top = `${flip ? rect.top - gap - menu.offsetHeight : rect.bottom + gap}px`;
-    menu.querySelector<HTMLElement>('[aria-checked="true"]')?.focus({ preventScroll: true });
+    const active = menu.querySelector<HTMLElement>('[aria-checked="true"]');
+    active?.focus({ preventScroll: true });
+    if (active) {
+      const top = active.offsetTop;
+      const bottom = top + active.offsetHeight;
+      if (bottom > menu.scrollTop + menu.clientHeight) menu.scrollTop = bottom - menu.clientHeight;
+      else if (top < menu.scrollTop) menu.scrollTop = top;
+    }
 
     function dismiss(event: Event) {
       if (event.target instanceof Node && menu?.contains(event.target)) return;
@@ -122,14 +132,31 @@ export function WorkspaceImageDialog({
   }, [embedded, draftScope, prompt]);
 
   useEffect(() => {
-    if (preview && generation === "idle" && previewStatus === "ready" && !sizeMenuRef.current && !window.matchMedia("(pointer: coarse)").matches) {
-      insertButtonRef.current?.focus({ preventScroll: true });
-    }
+    if (!preview || generation !== "idle" || previewStatus !== "ready" || sizeMenuRef.current) return;
+    if (window.matchMedia("(pointer: coarse)").matches) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== dialogRef.current && active !== submitButtonRef.current) return;
+    insertButtonRef.current?.focus({ preventScroll: true });
   }, [preview, generation, previewStatus]);
 
   const showGuestPrompt = !embedded && usageLimit?.tier === "guest" && Boolean(account?.configured && !account.user);
   const showUpgradePrompt = !embedded && usageLimit?.tier === "member" && Boolean(account?.billing && account.user);
   const limitFallbackMessage = usageLimit && !showGuestPrompt && !showUpgradePrompt ? usageLimit.message : "";
+  const hasFeedback = Boolean(error || limitFallbackMessage || showGuestPrompt || showUpgradePrompt);
+
+  useEffect(() => {
+    if (!hasFeedback) return;
+    const body = bodyRef.current;
+    const feedback = feedbackRef.current;
+    if (!body || !feedback) return;
+    const bodyRect = body.getBoundingClientRect();
+    const fbRect = feedback.getBoundingClientRect();
+    if (fbRect.bottom > bodyRect.bottom || fbRect.top < bodyRect.top) {
+      const target = body.scrollTop + (fbRect.top - bodyRect.top) - 12;
+      const maxScroll = Math.max(0, body.scrollHeight - body.clientHeight);
+      body.scrollTop = Math.min(maxScroll, Math.max(0, target));
+    }
+  }, [hasFeedback, error, limitFallbackMessage, usageLimit]);
 
   async function generate() {
     const trimmed = prompt.trim();
@@ -246,8 +273,21 @@ export function WorkspaceImageDialog({
         event.stopPropagation();
         closeSizeMenu();
       }}
+      onPointerDown={(event) => {
+        if (event.target !== event.currentTarget) {
+          pointerDownInsideRef.current = true;
+          return;
+        }
+        const rect = event.currentTarget.getBoundingClientRect();
+        pointerDownInsideRef.current = event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom;
+      }}
+      onPointerCancel={() => {
+        pointerDownInsideRef.current = false;
+      }}
       onClick={(event) => {
-        if (busy || event.target !== event.currentTarget) return;
+        const startedInside = pointerDownInsideRef.current;
+        pointerDownInsideRef.current = false;
+        if (startedInside || busy || event.target !== event.currentTarget) return;
         const rect = event.currentTarget.getBoundingClientRect();
         if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) {
           onClose();
@@ -389,8 +429,8 @@ export function WorkspaceImageDialog({
               <span id={sizeLabelId}>{t(selectedSize.label)}</span>
               <ChevronDown size={14} aria-hidden="true" />
             </button>
-            <button type="submit" className={`notion-button${preview ? "" : " notion-button-primary"}`} disabled={!canGenerate}>
-              {busy ? <LoaderCircle className="animate-spin" size={15} aria-hidden="true" />
+            <button ref={submitButtonRef} type="submit" className={`notion-button${preview ? "" : " notion-button-primary"}`} disabled={!canGenerate}>
+              {busy ? <LoaderCircle className="motion-safe:animate-spin" size={15} aria-hidden="true" />
                 : preview ? <RefreshCw size={15} aria-hidden="true" /> : <ImagePlus size={16} aria-hidden="true" />}
               <span>{busy ? t("Generating…") : preview ? t("Generate again") : t("Generate")}</span>
             </button>
@@ -398,10 +438,14 @@ export function WorkspaceImageDialog({
         </form>
 
         {/* メールログインの入力フォームを画像生成フォームに入れ子にしないよう、上限の案内は form の外に出す。 */}
-        {showGuestPrompt && <GuestLimitPrompt kind="image" onClose={() => setUsageLimit(null)} onBeforeSignIn={() => savePendingDraft(draftScope, prompt)} />}
-        {showUpgradePrompt && <UpgradePrompt kind="image" onClose={() => setUsageLimit(null)} onBeforeUpgrade={() => savePendingDraft(draftScope, prompt)} />}
-        {(error || limitFallbackMessage) && (
-          <p role="alert" className="ws-image-error">{localizeSystemText(error || limitFallbackMessage, t)}</p>
+        {hasFeedback && (
+          <div ref={feedbackRef}>
+            {showGuestPrompt && <GuestLimitPrompt kind="image" onClose={() => setUsageLimit(null)} onBeforeSignIn={() => savePendingDraft(draftScope, prompt)} />}
+            {showUpgradePrompt && <UpgradePrompt kind="image" onClose={() => setUsageLimit(null)} onBeforeUpgrade={() => savePendingDraft(draftScope, prompt)} />}
+            {(error || limitFallbackMessage) && (
+              <p role="alert" className="ws-image-error">{localizeSystemText(error || limitFallbackMessage, t)}</p>
+            )}
+          </div>
         )}
       </div>
 

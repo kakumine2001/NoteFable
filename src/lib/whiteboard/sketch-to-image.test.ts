@@ -7,6 +7,11 @@ describe("sketch-to-image helpers", () => {
     expect(placed).toEqual({ x: 528, y: -190, width: 270, height: 480 });
   });
 
+  it("preserves extreme wide and tall aspect ratios without distorting the short side", () => {
+    expect(placeSketchGeneratedImage({ x: 0, y: 0, width: 100, height: 100 }, 2048, 512)).toMatchObject({ width: 220, height: 55 });
+    expect(placeSketchGeneratedImage({ x: 0, y: 0, width: 100, height: 100 }, 512, 2048)).toMatchObject({ width: 55, height: 220 });
+  });
+
   it("places generated images to the right of the selection without overlapping, scaled proportionally", () => {
     const selection = { x: 100, y: 200, width: 400, height: 300 };
     const placed = placeSketchGeneratedImage(selection, 1536, 1024);

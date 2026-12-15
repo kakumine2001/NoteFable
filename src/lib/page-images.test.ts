@@ -15,6 +15,9 @@ describe("page-images", () => {
     expect(fitWhiteboardImageSize(1536, 1024)).toEqual({ width: 560, height: 373 });
     expect(fitWhiteboardImageSize(1024, 1024)).toEqual({ width: 560, height: 560 });
     expect(fitWhiteboardImageSize(1024, 1536)).toEqual({ width: 373, height: 560 });
+    expect(fitWhiteboardImageSize(2048, 512)).toEqual({ width: 560, height: 140 });
+    expect(fitWhiteboardImageSize(512, 2048)).toEqual({ width: 140, height: 560 });
+    expect(fitWhiteboardImageSize(16, 16)).toEqual({ width: 64, height: 64 });
     expect(fitWhiteboardImageSize(300, 200)).toEqual({ width: 300, height: 200 });
     expect(fitWhiteboardImageSize(0, 0)).toEqual({ width: 560, height: 373 });
   });

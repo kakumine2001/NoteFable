@@ -55,10 +55,11 @@ export function measurePageImage(url: string, fallback: { width: number; height:
 export function fitWhiteboardImageSize(naturalWidth: number, naturalHeight: number, maxSide = 560): { width: number; height: number } {
   const safeW = naturalWidth > 0 ? naturalWidth : 1536;
   const safeH = naturalHeight > 0 ? naturalHeight : 1024;
-  const scale = Math.min(1, maxSide / Math.max(safeW, safeH));
+  const maxDim = Math.max(safeW, safeH);
+  const scale = maxDim < 64 ? 64 / maxDim : Math.min(1, maxSide / maxDim);
   return {
-    width: Math.max(64, Math.round(safeW * scale)),
-    height: Math.max(64, Math.round(safeH * scale)),
+    width: Math.max(1, Math.round(safeW * scale)),
+    height: Math.max(1, Math.round(safeH * scale)),
   };
 }
 
