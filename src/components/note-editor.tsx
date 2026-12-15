@@ -13,7 +13,7 @@ import { WorkspaceImageDialog } from "@/components/workspace-image-dialog";
 import type { PageImage } from "@/lib/page-images";
 import { createDomPageFind, registerPageFind } from "@/lib/page-find";
 import { MAX_NOTE_FILE_BYTES } from "@/lib/note-file-keys";
-import { finishDetachedNoteImage, type UploadedNoteImage } from "@/lib/note-image-uploads";
+import { finishDetachedNoteImage, watchNoteImage, type UploadedNoteImage } from "@/lib/note-image-uploads";
 import { trackPageUpload } from "@/lib/page-upload-tracker";
 import type { NoteQueueHandle } from "@/lib/note-save-queue";
 import { MAX_NOTE_BLOCK_DEPTH, NOTE_MEDIA_TEXT_LIMITS } from "@/lib/note-document";
@@ -164,15 +164,15 @@ type BlockSelectionCtx = {
 const BlockSelectionContext = createContext<BlockSelectionCtx | null>(null);
 
 // パネル・画像挿入側で失敗の処理を引き受けているアップロード。
-const managedUploads = new Set<string>();
+const managedUploads = new Map<string, AbortSignal | undefined>();
 // ページを開き直した場合は新しいエディターへ渡す。ページ ID が同じでも別キューには渡さない。
 const imageEditors = new WeakMap<NoteQueueHandle, Editor>();
 
 // 画像・ファイルを自分のサービスへアップロードし、ブロックに入れる URL と表示名を返す。
-async function uploadNoteFile(file: File) {
+async function uploadNoteFile(file: File, signal?: AbortSignal) {
   const form = new FormData();
   form.append("file", file);
-  const response = await fetch("/api/pages/files", { method: "POST", body: form });
+  const response = await fetch("/api/pages/files", { method: "POST", body: form, signal });
   const data = await response.json().catch(() => null) as { url?: string; name?: string; error?: string } | null;
   // 容量の上限なら、ノートの画面に案内を出す（貼り付け・ドロップのときは、ここで投げた文がどこにも出ないため）。
   const storage = storageLimitFromUpload(response.status, data);
@@ -470,7 +470,7 @@ function NoteUploadTab({ blockId, onUploaded, fromTouch = false }: FilePanelProp
       return;
     }
     setState({ phase: "uploading" });
-    managedUploads.add(blockId);
+    managedUploads.set(blockId, undefined);
     try {
       // editor.uploadFile を通すので、ブロック側の「読み込み中」表示も BlockNote に任せられる。
       const result = await editor.uploadFile?.(file, blockId);
@@ -768,7 +768,7 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
     tables: { headers: true, splitCells: true, cellBackgroundColor: true, cellTextColor: true },
     uploadFile: async (file: File, blockId?: string) => {
       try {
-        return await uploadNoteFile(file);
+        return await uploadNoteFile(file, blockId ? managedUploads.get(blockId) : undefined);
       } catch (error) {
         // 容量の上限で断られたとき、貼り付け・ドロップで作られた空のブロック（「Loading...」のまま）は残さない。理由はノートの上の案内に出る。
         // BlockNote は貼り付け・ドロップのアップロードで投げた例外を受け止めないので、何も変えない結果を返してから、そのブロックを消す。
@@ -862,29 +862,36 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
     }));
     const replace = reference.type === "paragraph" && !reference.content.length && !reference.children.length ? reference : null;
     const generation = uploadQueue?.readCurrent().generation ?? 0;
+    const canFinish = () => !uploadQueue || uploadQueue.canFinishUpload(generation);
+    if (!canFinish()) {
+      onUploadError?.(msg("Upload failed. Try again."));
+      return;
+    }
     editor.transact((tr) => {
       if (replace) replaceNoteBlocks(tr, [replace.id], images, { fixColumns: false });
       else editor.insertBlocks(images, reference, placement);
     });
 
     const currentEditor = () => uploadQueue ? imageEditors.get(uploadQueue) : uploadEditorRef.current;
-    const canFinish = () => !uploadQueue || uploadQueue.canFinishUpload(generation);
     const task = (async () => {
       for (const [index, { id }] of images.entries()) {
         if (!canFinish()) return;
         const source = currentEditor();
-        if (source && source.getBlock(id)?.type !== "image") continue;
-        managedUploads.add(id);
+        const watch = uploadQueue && watchNoteImage(uploadQueue, generation, id);
+        if (uploadQueue && !watch) continue;
+        managedUploads.set(id, watch?.signal);
         let image: UploadedNoteImage | null = null;
         let failure: string | undefined;
         try {
-          const result = source?.uploadFile ? await source.uploadFile(files[index], id) : await uploadNoteFile(files[index]);
+          const result = source?.uploadFile ? await source.uploadFile(files[index], id) : await uploadNoteFile(files[index], watch?.signal);
           image = typeof result === "string" ? { url: result, name: images[index].props.name } : result.props as UploadedNoteImage;
         } catch (error) {
           if (!(error instanceof StorageLimitError)) failure = error instanceof Error ? error.message : msg("Upload failed. Try again.");
         } finally {
+          watch?.stop();
           managedUploads.delete(id);
         }
+        if (watch?.signal.aborted) continue;
         if (!canFinish()) return;
         const target = currentEditor();
         const original = index === 0 ? replace : null;

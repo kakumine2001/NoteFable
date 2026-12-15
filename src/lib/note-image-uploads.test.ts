@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { NoteSaveQueue } from "./note-save-queue";
 import { validateNoteContent } from "./note-document";
-import { finishDetachedNoteImage } from "./note-image-uploads";
+import { finishDetachedNoteImage, watchNoteImage } from "./note-image-uploads";
 import { noteFileUrl } from "./note-file-keys";
 
 const image = { name: "uploaded.png", url: noteFileUrl("note-files/user1/00000000-0000-0000-0000-000000000000.png", "uploaded.png") };
@@ -34,6 +34,18 @@ describe("image transfers after navigating away from a note", () => {
     finishDetachedNoteImage(queue, 0, "pasted", null, old);
     finishDetachedNoteImage(queue, 0, "extra", null);
     expect(queue.content.blocks).toEqual([paragraph("empty"), paragraph("body")]);
+    queue.dispose();
+  });
+
+  it("cancels an undone transfer and skips its remaining files even after the editor detaches", () => {
+    const queue = queueWith([paragraph("first", [placeholder("a"), placeholder("b")])]);
+    const watch = watchNoteImage(queue, 0, "a")!;
+    queue.edit({ ...queue.content, title: "Keep uploading during edits" });
+    expect(watch.signal.aborted).toBe(false);
+    queue.edit({ ...queue.content, blocks: [] });
+    expect(watch.signal.aborted).toBe(true);
+    expect(watchNoteImage(queue, 0, "b")).toBeNull();
+    watch.stop();
     queue.dispose();
   });
 
