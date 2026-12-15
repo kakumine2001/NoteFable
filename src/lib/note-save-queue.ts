@@ -229,7 +229,9 @@ export class NoteSaveQueue implements NoteQueueHandle {
       this.editId = draft.editId;
       this.repaired = Boolean(draft.repaired);
       this.revision = 1;
-      if (draft.copyRequestId && !draft.repaired) this.copyRequest = { revision: this.revision, id: draft.copyRequestId };
+      // The parser drops a pre-repair ID. An ID on the validated draft was
+      // requested for this exact revision and must survive a lost reply.
+      if (draft.copyRequestId) this.copyRequest = { revision: this.revision, id: draft.copyRequestId };
       this.status = draft.version === page.version || rebased ? "pending" : "conflict";
       if (this.status === "conflict") {
         // 衝突中に書き足した下書きも元の版に属する。最新版の番号で端末に書くと、再読み込み時に上書きしてしまう。

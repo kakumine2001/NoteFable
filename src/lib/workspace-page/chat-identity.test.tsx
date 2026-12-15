@@ -60,7 +60,10 @@ vi.mock("@/components/attach-sheet", () => ({
   AttachMenu: ({ onToggleImageMode }: { onToggleImageMode: () => void }) =>
     <button className="image-mode" type="button" onClick={onToggleImageMode} />,
 }));
-vi.mock("@/components/file-attachment", () => ({ SubscribedComposerFileCard: ({ filename }: { filename: string }) => filename }));
+vi.mock("@/components/file-attachment", () => ({
+  SubscribedComposerFileCard: ({ filename, onRemove }: { filename: string; onRemove: () => void }) =>
+    <button type="button" className="remove-file" onClick={onRemove}>{filename}</button>,
+}));
 const upload = vi.hoisted(() => vi.fn(async () => ({ ticket: "ticket", path: "upload" })));
 vi.mock("@/lib/client-chat-upload", () => ({ uploadChatFile: upload, cleanupClientUploads: async () => {} }));
 
@@ -368,7 +371,7 @@ it("still sends the first guest turn once the initial identity request completes
   expect(posts[0].body.get("message")).toBe("guest");
 });
 
-it.each([false, true])("does not consume an earlier conversation's late refusal during a second send (removed %s)", async (removed) => {
+it.each(["keep", "erase", "undo"])("does not consume an earlier conversation's late refusal during a second send (%s)", async (action) => {
   url.searchParams.set("chat", "B");
   await mount();
   await submit("Still need help");
@@ -385,7 +388,10 @@ it.each([false, true])("does not consume an earlier conversation's late refusal 
   expect(posts).toHaveLength(1);
   await act(async () => posts[0].resolve(quota()));
   expect(input().value).toContain("Still need help");
-  if (removed) await typeDraft("Second question");
+  const restored = input().value;
+  if (action !== "keep") await typeDraft("Second question");
+  if (action === "undo") await typeDraft(restored);
+  const removed = action === "erase";
   await act(async () => bytes.resolve(new ArrayBuffer(6)));
   expect(posts).toHaveLength(2);
   expect(posts[1].body.get("message")).toBe("Second question");
@@ -394,7 +400,7 @@ it.each([false, true])("does not consume an earlier conversation's late refusal 
   expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBe(removed ? null : "Still need help");
 });
 
-it("keeps the new question when its own attachment is refused during a previous paste", async () => {
+it.each([false, true])("keeps only a remaining question after a new attachment is refused during a previous paste (removed %s)", async (removed) => {
   await mount();
   const bytes = Promise.withResolvers<ArrayBuffer>();
   const file = new File(["sample"], "source.txt", { type: "text/plain" });
@@ -403,7 +409,7 @@ it("keeps the new question when its own attachment is refused during a previous 
     input().dispatchEvent(Object.assign(new window.Event("paste", { bubbles: true }), { clipboardData: { items: [], files: [file] } }));
   });
   await submit("Earlier question");
-  await typeDraft("New question");
+  if (!removed) await typeDraft("New question");
   upload.mockRejectedValueOnce(new StorageLimitError("No space", "member", 100, 100));
   const replacement = new File(["new"], "new.txt", { type: "text/plain" });
   await act(async () => {
@@ -412,11 +418,13 @@ it("keeps the new question when its own attachment is refused during a previous 
     }));
   });
   expect(upload).toHaveBeenCalledTimes(1);
+  if (removed) await act(async () => query(".remove-file").click());
   await act(async () => bytes.resolve(new ArrayBuffer(6)));
   expect(posts[0].body.get("message")).toBe("Earlier question");
-  expect(input().value).toBe("New question");
+  expect(input().value).toBe(removed ? "" : "New question");
+  if (removed) await typeDraft("Private text");
   window.dispatchEvent(new window.Event("pagehide"));
-  expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBe("New question");
+  expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBe(removed ? null : "New question");
 });
 
 it("does not persist private replacement text typed while a refused question is resending", async () => {

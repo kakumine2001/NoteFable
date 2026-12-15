@@ -1521,11 +1521,6 @@ export default function Home() {
 
     submittedInputRestoreGuardRef.current = null;
     if (characterOutcomes[activeSessionKey] === "error") flashCharacterOutcome(activeSessionKey, null);
-    // While a paste finishes, the user can remove just the refused question
-    // prepended by a different conversation. The submitted portion remains.
-    for (const waiting of preparingInputs.current) {
-      if (waiting.prefix && composerText.get() === waiting.prefix + nextInput) waiting.prefix = "";
-    }
     if (!nextInput.trim() && !rejectedEditRef.current) forgetRejectedDraft();
     setInput(nextInput);
   }
@@ -1810,8 +1805,13 @@ export default function Home() {
         },
       ]);
       const liveInputValue = inputRef.current?.value ?? composerText.get();
-      const remainingInput = remainingComposerText(liveInputValue, submittedInputValue, preparing.prefix);
-      if (!preparing.prefix && !preparing.uploadRefused && !rejectedEditRef.current) forgetRejectedDraft();
+      // Check the final text and files. A returned question can be erased and
+      // restored with Undo while the paste is still being prepared.
+      const prefix = liveInputValue.startsWith(preparing.prefix) ? preparing.prefix : "";
+      const remainingInput = remainingComposerText(liveInputValue, submittedInputValue, prefix);
+      const refusedFile = preparing.uploadRefused && failedStorageLimit(filesRef.current.map(({ id }) => uploads.get(id)));
+      if (remainingInput.trim() && (prefix || refusedFile)) guestLimitHitRef.current = true;
+      else if (!rejectedEditRef.current) forgetRejectedDraft();
       // 送った本文が入力欄に残っているときだけ外す。別の下書きに書き換わっていたら触らない
       // （値を入れ直すとカーソルや変換中の文字が崩れ、復元ガードが同じ文字の入力を消してしまう）。
       if (remainingInput !== liveInputValue) {
@@ -1952,7 +1952,8 @@ export default function Home() {
       const rejectedBody = submittedQuote ? restoreComposerText(userContent) : submittedInputValue;
       const restored = typedMeanwhile.trim() ? [rejectedBody.trimEnd(), typedMeanwhile].join("\n\n") : rejectedBody;
       for (const waiting of preparingInputs.current) {
-        waiting.prefix = typedMeanwhile.trim() ? rejectedBody.trimEnd() + "\n\n" + waiting.prefix : restored + "\n\n";
+        const previous = typedMeanwhile.startsWith(waiting.prefix) ? waiting.prefix : "";
+        waiting.prefix = typedMeanwhile.trim() ? rejectedBody.trimEnd() + "\n\n" + previous : restored + "\n\n";
       }
       // 待つ間に別の画面へ移っていたら、入力欄の代わりに預けておく。
       if (!composerMountedRef.current) keepRejectedDraft("chat", rejectedText);

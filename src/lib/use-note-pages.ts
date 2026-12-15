@@ -297,9 +297,15 @@ function parseNoteDraft(cached: string, page: NotePage): NoteDraft | undefined {
     const recoveryId = typeof parsed.recoveryId === "string" && parsed.recoveryId.length <= 64 ? parsed.recoveryId : undefined;
     const copyRequestId = isClientRequestId(parsed.copyRequestId) ? parsed.copyRequestId : undefined;
     const editId = isClientRequestId(parsed.editId) ? parsed.editId : undefined;
-    return { ...validateNoteContent(content), version: parsed.version, ...(recoveryId && { recoveryId }), ...(copyRequestId && { copyRequestId }), ...(editId && { editId }) };
+    return {
+      ...validateNoteContent(content), version: parsed.version,
+      ...(parsed.repaired === true && { repaired: true }),
+      ...(recoveryId && { recoveryId }), ...(copyRequestId && { copyRequestId }), ...(editId && { editId }),
+    };
   } catch (error) {
     if (!(error instanceof NoteValidationError) || error.message !== INVALID_NOTE_BLOCK) throw error;
+    // A copy request made for the invalid input must not be replayed with
+    // repaired blocks. A later request for the repaired draft gets its own ID.
     content.blocks = repairDraftFormatting(content.blocks);
     return { ...validateNoteContent(content), version: parsed.version, repaired: true };
   }

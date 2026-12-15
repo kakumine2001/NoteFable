@@ -6071,6 +6071,34 @@ describe("useNotePages leave-page save reliability", () => {
     expect(storage.get(key)).toBe(original);
   });
 
+  it("reuses a copy ID created after repair but drops the one from the invalid input", async () => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    storage.set(IDENTITY_HINT_KEY, "1");
+    verifyPersistentCacheAccount("user:0000000000000001");
+    const server = makePage("p1", "Server", 2);
+    const original = JSON.stringify({ title: "Local", version: 1, copyRequestId: "pre-repair", blocks: [
+      { id: "p", type: "paragraph", props: { textColor: "#333" }, content: [], children: [] },
+    ] });
+    storage.set("notefable:page-draft:v1:p1", original);
+    const copies: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        copies.push(JSON.parse(String(init.body)).clientRequestId);
+        throw new TypeError("Lost response");
+      }
+      return jsonResponse({ pages: [makeSummary(server)], groups: [], page: server });
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.create(true);
+    expect(copies).toHaveLength(1);
+    expect(copies[0]).not.toBe("pre-repair");
+    expect(verifyPersistentCacheAccount("guest")).toBe(true);
+    await settle();
+    await hook.current.create(true);
+    expect(copies).toEqual([copies[0], copies[0]]);
+  });
+
   it.each(["alternate", "oversize"])("retains the exact live %s draft on revalidation despite an unusable disk recovery path", async (mode) => {
     const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
     storage.set(IDENTITY_HINT_KEY, "1");
