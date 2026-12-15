@@ -1,5 +1,6 @@
 import { createHmac } from "crypto";
 import { getCookieSecret } from "@/lib/env";
+import { loginTimestamp } from "@/lib/login-time";
 import { prisma } from "@/lib/prisma";
 
 // 削除したアカウントの印（DeletedAccount）。ログイン Cookie は JWT でサーバーに記録が無いので、削除しても別の端末や
@@ -28,5 +29,5 @@ export function deletedAccountKeys(user: { googleSub: string | null; verifiedEma
 export async function isDeletedLogin(id: LoginId, signedInAt: number | null) {
   const row = await prisma.deletedAccount.findUnique({ where: { key: deletedAccountKey(id) } });
   if (!row) return false;
-  return (signedInAt ?? 0) * 1000 < row.deletedAt.getTime();
+  return (signedInAt ?? 0) <= loginTimestamp(row.deletedAt.getTime());
 }

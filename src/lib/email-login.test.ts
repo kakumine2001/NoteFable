@@ -133,6 +133,45 @@ describe("verifyLoginCode", () => {
     expect(await verifyLoginCode("a@example.com", "123456", now)).toBe("expired");
   });
 
+  it("serializes two different valid codes for one address before reading either set of attempts", async () => {
+    const email = "a@example.com";
+    const codes = [row(0, "123456", "old"), row(0, "999999", "new")];
+    const consumed = new Set<string>();
+    // Model a transaction-scoped address lock. Each reader gets a snapshot of the unconsumed rows.
+    let available = Promise.resolve();
+    prismaMock.$transaction.mockImplementation(async (work) => {
+      let release: (() => void) | undefined;
+      try {
+        return await work({
+          emailLoginCode: prismaMock.emailLoginCode,
+          $executeRaw: async (_sql: unknown, key: string) => {
+            expect(key).toBe("email-login:a@example.com");
+            const previous = available;
+            available = new Promise<void>((resolve) => { release = resolve; });
+            await previous;
+          },
+        });
+      } finally {
+        release?.();
+      }
+    });
+    prismaMock.emailLoginCode.findMany.mockImplementation(async () => codes.filter((code) => !consumed.has(code.id)));
+    prismaMock.emailLoginCode.updateMany.mockImplementation(async ({ where }) => {
+      const open = codes.filter((code) => (!where.id || where.id === code.id) && !consumed.has(code.id));
+      for (const code of open) consumed.add(code.id);
+      return { count: open.length };
+    });
+    const results = await Promise.all([verifyLoginCode(email, "123456", now), verifyLoginCode(email, "999999", now)]);
+    expect(results).toEqual(["ok", "expired"]);
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not issue a successful login if invalidating the other codes fails", async () => {
+    prismaMock.emailLoginCode.findMany.mockResolvedValue([row()]);
+    prismaMock.emailLoginCode.updateMany.mockResolvedValueOnce({ count: 1 }).mockRejectedValueOnce(new Error("db down"));
+    await expect(verifyLoginCode("a@example.com", "123456", now)).rejects.toThrow("db down");
+  });
+
   it("counts a wrong code against every open code and locks after the limit", async () => {
     prismaMock.emailLoginCode.findMany.mockResolvedValue([row(0, "123456", "a"), row(2, "222222", "b")]);
     prismaMock.emailLoginCode.updateMany.mockResolvedValue({ count: 2 });

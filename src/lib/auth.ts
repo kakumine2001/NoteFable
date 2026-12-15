@@ -5,6 +5,7 @@ import { getCookieSecret } from "@/lib/env";
 import { isAccountLoginConfigured, isEmailLoginConfigured, isGoogleLoginConfigured } from "@/lib/google-auth";
 import { normalizeEmail } from "@/lib/email-address";
 import { isDeletedLogin } from "@/lib/deleted-accounts";
+import { loginTimestamp } from "@/lib/login-time";
 import { prisma } from "@/lib/prisma";
 import { DEVICE_COOKIE } from "@/lib/cookie-names";
 
@@ -273,6 +274,22 @@ export function isAccountUser(user: { googleSub: string | null; verifiedEmail?: 
   return Boolean(user.googleSub || user.verifiedEmail || user.appleSub);
 }
 
+// 削除の確認中に別のタブでログイン先が変わっても、その人のプロフィール更新・匿名データの引き継ぎをしない。
+// 先に対象の行を確定してから削除印を確認する。途中で同じログイン ID が再登録されても、古い Cookie で新しい行を選ばない。
+export async function findAccountForDeletion() {
+  const identity = await getAccountIdentity();
+  if (!identity) return null;
+  const where = identity.kind === "email" ? { verifiedEmail: identity.email }
+    : identity.kind === "google" ? { googleSub: identity.sub } : { appleSub: identity.sub };
+  const user = await prisma.user.findUnique({
+    where,
+    select: { id: true, googleSub: true, verifiedEmail: true, appleSub: true, appleRevokedAt: true },
+  });
+  if (!user || (await isDeletedLogin(identity, identity.signedInAt))) return null;
+  if (identity.kind === "apple" && appleSessionRevoked(identity, user.appleRevokedAt)) return null;
+  return user;
+}
+
 export async function getOrCreateUser() {
   // ログイン済みならそのアカウントの利用者を返す。
   const identity = await getAccountIdentity();
@@ -283,6 +300,10 @@ export async function getOrCreateUser() {
   return anonymousUser();
 }
 
+function appleSessionRevoked(identity: AppleIdentity, revokedAt: Date | null) {
+  return Boolean(revokedAt && (!identity.signedInAt || identity.signedInAt <= loginTimestamp(revokedAt.getTime())));
+}
+
 async function findAppleSessionUser(identity: AppleIdentity) {
   // 削除済み印と利用者行を並列に読む。削除済み・失効済みの記録は常に優先して否決する。
   const [user, deleted] = await Promise.all([
@@ -290,7 +311,7 @@ async function findAppleSessionUser(identity: AppleIdentity) {
     isDeletedLogin({ kind: "apple", sub: identity.sub }, identity.signedInAt),
   ]);
   if (deleted) return null;
-  if (user?.appleRevokedAt && (!identity.signedInAt || identity.signedInAt * 1000 <= user.appleRevokedAt.getTime())) return null;
+  if (user && appleSessionRevoked(identity, user.appleRevokedAt)) return null;
   return user;
 }
 

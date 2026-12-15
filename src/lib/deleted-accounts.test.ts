@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({ findUnique: vi.fn() }));
 vi.mock("@/lib/env", () => ({ getCookieSecret: () => "secret" }));
 vi.mock("@/lib/prisma", () => ({ prisma: { deletedAccount: { findUnique: mocks.findUnique } } }));
 import { deletedAccountKey, deletedAccountKeys, isDeletedLogin } from "./deleted-accounts";
+import { loginTimestamp } from "./login-time";
 
 describe("deleted account marks", () => {
   beforeEach(() => vi.clearAllMocks());
@@ -27,5 +28,14 @@ describe("deleted account marks", () => {
   it("allows logins that were never deleted", async () => {
     mocks.findUnique.mockResolvedValue(null);
     expect(await isDeletedLogin({ kind: "email", email: "b@example.com" }, null)).toBe(false);
+  });
+
+  it("accepts only a later login even when both timestamps fall in the same second", async () => {
+    const when = Date.parse("2026-12-01T00:00:00.100Z");
+    mocks.findUnique.mockResolvedValue({ deletedAt: new Date(when) });
+    const id = { kind: "email", email: "a@example.com" } as const;
+    expect(await isDeletedLogin(id, loginTimestamp(when - 1))).toBe(true);
+    expect(await isDeletedLogin(id, loginTimestamp(when))).toBe(true);
+    expect(await isDeletedLogin(id, loginTimestamp(when + 1))).toBe(false);
   });
 });
