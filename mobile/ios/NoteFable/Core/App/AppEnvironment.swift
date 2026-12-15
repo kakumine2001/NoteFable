@@ -65,6 +65,7 @@ final class AppEnvironment {
     let recentEmoji: RecentEmojiStore
     /// 第三方 AI 数据共享同意状态（App Store 审核指南 5.1.2(i)）。
     let aiConsent: AiConsentStore
+    let onboarding: OnboardingStore
 
     // MARK: - ViewModel
 
@@ -167,6 +168,7 @@ final class AppEnvironment {
         imageDiskCache = ImageDiskCache(root: dataDirectory.map { $0.appendingPathComponent("image-cache", isDirectory: true) } ?? ImageDiskCache.defaultRoot())
         let aiConsent = AiConsentStore(defaults: defaults)
         self.aiConsent = aiConsent
+        onboarding = OnboardingStore(defaults: defaults)
         let aiConsentFlag = aiConsent.flag
         let api = NoteFableApi(
             baseUrl: config.baseURL,

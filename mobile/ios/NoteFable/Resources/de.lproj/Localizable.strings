@@ -432,6 +432,19 @@
 "language_effective" = "Aktuelle Sprache";
 "language_no_results" = "Keine Sprachen gefunden.";
 
+/* strings_onboarding.xml */
+"onboarding_entry" = "Kurzanleitung";
+"onboarding_skip" = "Überspringen";
+"onboarding_continue" = "Weiter";
+"onboarding_done" = "Loslegen";
+"onboarding_step_label" = "Schritt %1$d von %2$d";
+"onboarding_step1_title" = "Frag, was du möchtest";
+"onboarding_step1_body" = "Wechsle das Modell, durchsuche das Web, erstelle Bilder oder hänge Dateien an. Leg direkt los, ganz ohne Anmeldung.";
+"onboarding_step2_title" = "Speichere alles in deinem Arbeitsbereich";
+"onboarding_step2_body" = "Erstelle Notizen, Whiteboards und Folien an einem Ort oder verwandle eine Antwort oder einen ganzen Chat in eine übersichtliche Seite.";
+"onboarding_step3_title" = "Bearbeite Seiten mit KI";
+"onboarding_step3_body" = "Hänge Seiten an deinen Chat an oder lass dir auf jeder Seite von der KI Änderungen vorschlagen. Mit einem Tippen kannst du sie übernehmen oder rückgängig machen.";
+
 /* strings_page_kinds.xml */
 "page_kind_note" = "Notiz";
 "page_kind_whiteboard" = "Whiteboard";

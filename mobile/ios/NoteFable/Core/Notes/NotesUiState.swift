@@ -139,6 +139,7 @@ struct NotesUiState: Equatable, Sendable {
     /// 还没读到过列表（首次加载中）。
     var loading: Bool = false
     var loaded: Bool = false
+    var pagesConfirmed: Bool = false
     var error: NotesError? = nil
     /// 新建、移到回收站进行中：和网页一样期间禁用列表操作。
     var busy: Bool = false

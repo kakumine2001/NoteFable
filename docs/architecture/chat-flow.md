@@ -878,3 +878,11 @@ ASSISTANT Message
 - **写入守卫**：每个请求发出前先拿凭证（Web `cacheToken()`，原生 `token()`：缓存世代、身份闸门的代数和当时确定的指纹），结果回来后带着它写；期间换过身份就不写。Web 在本标签页清过、或别的标签页换了身份后，这个标签页在重新读之前不再写。
 - **什么时候写**：服务端的读取（列表、打开 / 预读 / 后台对账 / 切换版本后的历史）；本机改动成功后的列表（改名、置顶、移动、排序、删除、图标，Web / Android 防抖 300 ms）；会话列表读到后删掉已经不在列表里的聊天历史；`404` 或删除时删掉那一份。完成事件按上一节本机对上的普通回合，把这一回合（提问、回答、思考时长、模型、可还原的途中经过）接在**服务端版本**后面存（前面接不上，或这一回合有失败、图片、提案、附件时不存，下次照常重读）。
 - **显示**：磁盘来的会话列表、项目列表先显示（列表不再是 `Loading…`）；打开没有内存缓存的聊天时，网络请求先发出，再读磁盘（Web 的读不排在写入后面，读得慢就不等），网络还没回来就先显示磁盘里的历史。形状不对（没有 `id` 的行）的条目不用。服务端的版本回来后照常替换；读取失败时保留磁盘内容并显示读取失败提示；`404` 时和以前一样解除绑定。正在回答、本机先放上的消息、用户刚改的名字 / 排序不会被磁盘或旧应答盖掉。
+
+## 新手引导（Quick guide，Web / Android / iOS，#261）
+
+三端为首次使用且尚无历史数据的新用户提供轻量 3 步产品介绍（随手开始聊、沉淀到工作区、让 AI 陪你一起改），全程不设登录门槛、不预置示例数据、不触发任何 AI 请求（与 iOS 首次 AI 同意弹窗天然错开），支持全部 17 种语言（含阿拉伯语 RTL 与大字号滚动防裁切）：
+
+- **统一自动弹出条件**：纯策略函数位于 Web `src/lib/onboarding.ts`（`resolveOnboardingAutoAction`）、Android `data/OnboardingPrefs.kt` 与 iOS `Core/App/OnboardingState.swift`（`OnboardingPolicy.resolve`）。本机未标记看过、会话列表与工作区页面列表均已由服务端确认加载成功且无错误、且两者条数都为 0，同时用户未停留在深链 / 活跃会话 / 打开的页面 / 未发送草稿 / 其它浮层或系统分享接收中时，才自动打开一次；网页端从介绍页点进 `/app` 的首次用户同样弹出。已有任意聊天或页面的用户自动静默标为已看过，避免后续删光内容时误弹。
+- **本机持久化与重看入口**：关闭、跳过或走完后只在本机记为已看过（Web `localStorage` `notefable:onboarding-seen`，Android `SharedPreferences("onboarding")` `seen_v1`，iOS `UserDefaults` `notefable.onboarding.seen.v1`）。主界面不常驻帮助按钮；登录用户与访客均可在「设置 → 帮助 → 新手引导（Quick guide）」中随时从第 1 步重新打开。
+- **三端原生实现**：Web 为按需加载的模态 `<dialog>`（`src/components/onboarding-dialog.tsx` + `onboarding-dialog.css`，接入 `useBackToClose`、触控左右滑页、方向键与 Esc）；Android 为 Material 3 圆角 `Dialog` + `HorizontalPager` + `BackHandler`（`ui/OnboardingDialog.kt`）；iOS 为自适应 `.sheet` + `TabView(.page)` + Liquid Glass / Material / 降低透明度三路径（`Features/Root/OnboardingSheet.swift`，独立 `onboarding` 截图场景，其余 fixture 场景默认标为已看过不阻塞）。

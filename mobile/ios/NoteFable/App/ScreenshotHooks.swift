@@ -60,6 +60,7 @@ enum ScreenshotScene: String, CaseIterable, Sendable {
     case search
     case modelSheet = "model-sheet"
     case settings
+    case onboarding = "onboarding"
     case settingsPlan = "settings-plan"
     case signIn = "sign-in"
     // #195 Phase 2a：内容从浮动栏下面滚过、玻璃菜单 / 选择器、提示条的位置。

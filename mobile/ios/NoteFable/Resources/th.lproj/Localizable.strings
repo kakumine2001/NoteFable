@@ -432,6 +432,19 @@
 "language_effective" = "ภาษาปัจจุบัน";
 "language_no_results" = "ไม่พบภาษา";
 
+/* strings_onboarding.xml */
+"onboarding_entry" = "คู่มือฉบับย่อ";
+"onboarding_skip" = "ข้าม";
+"onboarding_continue" = "ถัดไป";
+"onboarding_done" = "เริ่มใช้งาน";
+"onboarding_step_label" = "ขั้นตอนที่ %1$d จาก %2$d";
+"onboarding_step1_title" = "อยากคุยเรื่องไหนก็ได้";
+"onboarding_step1_body" = "สลับโมเดล ค้นเว็บ สร้างรูปภาพ หรือแนบไฟล์ได้ทันทีโดยไม่ต้องเข้าสู่ระบบ";
+"onboarding_step2_title" = "เก็บไว้ในพื้นที่ทำงาน";
+"onboarding_step2_body" = "สร้างโน้ต ไวท์บอร์ด และสไลด์ในที่เดียว หรือจัดคำตอบหรือแชททั้งบทสนทนาให้เป็นหน้าเดียวที่อ่านง่าย";
+"onboarding_step3_title" = "แก้ไขหน้าด้วย AI";
+"onboarding_step3_body" = "แนบหน้าในแชท หรือขอให้ AI เสนอการแก้ไขได้จากทุกหน้า แตะครั้งเดียวเพื่อนำการแก้ไขไปใช้หรือเลิกทำ";
+
 /* strings_page_kinds.xml */
 "page_kind_note" = "โน้ต";
 "page_kind_whiteboard" = "ไวท์บอร์ด";

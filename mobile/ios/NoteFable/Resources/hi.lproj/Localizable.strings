@@ -432,6 +432,19 @@
 "language_effective" = "वर्तमान भाषा";
 "language_no_results" = "कोई भाषा नहीं मिली।";
 
+/* strings_onboarding.xml */
+"onboarding_entry" = "त्वरित गाइड";
+"onboarding_skip" = "छोड़ें";
+"onboarding_continue" = "जारी रखें";
+"onboarding_done" = "शुरू करें";
+"onboarding_step_label" = "चरण %1$d / %2$d";
+"onboarding_step1_title" = "किसी भी विषय पर चैट करें";
+"onboarding_step1_body" = "मॉडल बदलें, वेब पर खोजें, इमेज बनाएँ या फ़ाइलें अटैच करें। साइन इन किए बिना तुरंत शुरू करें।";
+"onboarding_step2_title" = "अपने वर्कस्पेस में सेव करें";
+"onboarding_step2_body" = "एक ही जगह पर नोट्स, व्हाइटबोर्ड और स्लाइड बनाएँ या किसी भी जवाब या पूरी चैट को एक व्यवस्थित पेज में बदलें।";
+"onboarding_step3_title" = "AI की मदद से पेज संपादित करें";
+"onboarding_step3_body" = "चैट में पेज अटैच करें या किसी भी पेज पर AI से बदलाव सुझाने को कहें। एक टैप में बदलाव लागू करें या उन्हें पूर्ववत करें।";
+
 /* strings_page_kinds.xml */
 "page_kind_note" = "नोट";
 "page_kind_whiteboard" = "व्हाइटबोर्ड";

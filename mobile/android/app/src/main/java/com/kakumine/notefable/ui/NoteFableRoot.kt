@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -79,10 +82,13 @@ import com.kakumine.notefable.data.ChatProjectSummary
 import com.kakumine.notefable.data.EmbedMessage
 import com.kakumine.notefable.data.NoteEmbedPoolPolicy
 import com.kakumine.notefable.data.NotePageSummary
+import com.kakumine.notefable.data.OnboardingAutoAction
+import com.kakumine.notefable.data.OnboardingPrefs
 import com.kakumine.notefable.data.PageKind
 import com.kakumine.notefable.data.PptxImportTarget
 import com.kakumine.notefable.data.SlidesWizardSource
 import com.kakumine.notefable.data.TRASH_RETENTION_DAYS
+import com.kakumine.notefable.data.resolveOnboardingAutoAction
 import kotlinx.coroutines.launch
 
 /** 侧栏里打开的笔记与统一项目对话框（网页 NotesSidebar / NotesHome 里的同名对话框）。 */
@@ -465,9 +471,21 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         }
     }
 
+    val onboardingPrefs = remember(app) { OnboardingPrefs.forDevice(app) }
+    var onboardingOpen by rememberSaveable { mutableStateOf(false) }
+    var onboardingAutoDone by rememberSaveable { mutableStateOf(false) }
+    var onboardingRequestedPages by rememberSaveable { mutableStateOf(false) }
+    var externalRequest by rememberSaveable { mutableStateOf(false) }
+    // A launch from a share or link belongs to that action, even after its draft is cleared.
+    fun handleExternalRequest() {
+        externalRequest = true
+        onboardingOpen = false
+    }
+
     // 外部链接（MainActivity 的 VIEW intent）：和网页打开新页面一样，先关掉检索面板和抽屉，再切到那段聊天。
     LaunchedEffect(viewModel) {
         viewModel.linkRequests.collect { link ->
+            handleExternalRequest()
             searchOpen = false
             sidebarViewModel.closeProjectSurface()
             notesViewModel.dismissFullScreenSlidesWizard()
@@ -483,6 +501,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     var deferredShares by remember { mutableStateOf<List<com.kakumine.notefable.data.IncomingShareRequest>>(emptyList()) }
     LaunchedEffect(viewModel) {
         viewModel.shareRequests.collect { share ->
+            handleExternalRequest()
             searchOpen = false
             sidebarViewModel.closeProjectSurface()
             notesViewModel.dismissFullScreenSlidesWizard()
@@ -537,6 +556,63 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         )
     }
 
+    // Wait for server confirmation before treating cached empty lists as a brand-new user.
+    // A stale empty disk cache can mark notes.loaded=true without pagesConfirmed; refresh once in that case.
+    val needsOnboardingPagesRefresh = !onboardingAutoDone && !onboardingRequestedPages && appStarted &&
+        !onboardingPrefs.seen && state.sessionsConfirmed && state.sessions.isEmpty() &&
+        !notes.pagesConfirmed && !notes.loading && notes.error == null
+    LaunchedEffect(needsOnboardingPagesRefresh) {
+        if (needsOnboardingPagesRefresh) {
+            onboardingRequestedPages = true
+            notesViewModel.refresh()
+        }
+    }
+    if (!onboardingAutoDone && appStarted && LocalWindowInfo.current.isWindowFocused) {
+        val confirmedExisting = !onboardingPrefs.seen && (
+            (state.sessionsConfirmed && state.sessions.isNotEmpty()) ||
+                (notes.pagesConfirmed && notes.pages.isNotEmpty())
+            )
+        val action = if (confirmedExisting) {
+            OnboardingAutoAction.MarkSeen
+        } else {
+            resolveOnboardingAutoAction(
+                alreadySeen = onboardingPrefs.seen,
+                sessionsLoaded = !state.sessionsLoading && state.sessionsConfirmed,
+                sessionsError = state.sessionsFailed,
+                sessionCount = state.sessions.size,
+                notesLoaded = notes.loaded && notes.pagesConfirmed,
+                notesError = notes.error != null,
+                pageCount = notes.pages.size,
+                hasActiveSession = state.activeSessionId != null || state.messages.isNotEmpty() || state.sending,
+                hasOpenNote = notes.open != null || notes.workspace != Workspace.Chat,
+                hasDraft = viewModel.draft.isNotEmpty() || state.files.isNotEmpty() || state.attachedPages.isNotEmpty() ||
+                    state.quote != null || state.rejectedEdit != null || state.imageMode || state.draftProjectId != null,
+                hasOpenOverlay = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open || side.surface != null ||
+                    searchOpen || signInOpen || account.signingIn || account.signingOut || dialog != null ||
+                    state.guestLimit != null || state.upgradeLimit != null || state.storageLimit != null ||
+                    notes.trash != null || notes.importTarget || notes.slidesWizard != null || notes.aiGenerate != null ||
+                    notes.pptxImport != null || createPageSessionId != null || diagramKey != null || previewProposal != null,
+                hasPendingShare = externalRequest || deferredShares.isNotEmpty() || state.importing > 0 || state.upload != null,
+            )
+        }
+        LaunchedEffect(action) {
+            when (action) {
+                OnboardingAutoAction.Wait -> return@LaunchedEffect
+                OnboardingAutoAction.MarkSeen -> onboardingPrefs.markSeen()
+                // A queued intent can be delivered after composition but before this effect runs.
+                OnboardingAutoAction.Show -> if (!externalRequest) onboardingOpen = true
+                OnboardingAutoAction.Skip -> Unit
+            }
+            onboardingAutoDone = true
+        }
+    }
+    if (onboardingOpen) {
+        OnboardingDialog(onDismiss = {
+            onboardingPrefs.markSeen()
+            onboardingOpen = false
+        })
+    }
+
     val switchWorkspace: (Workspace) -> Unit = { target ->
         // 网页从抽屉里切换时先关抽屉。
         closeDrawer()
@@ -567,6 +643,11 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                 onSwitch = switchWorkspace,
                 onSearch = openSearch,
                 onClose = closeDrawer,
+                onOpenQuickGuide = {
+                    closeDrawer()
+                    onboardingAutoDone = true
+                    onboardingOpen = true
+                },
                 footer = {
                     SidebarFooter(
                         account = account,
@@ -1299,6 +1380,7 @@ internal fun AppDrawer(
     onSwitch: (Workspace) -> Unit,
     onSearch: () -> Unit,
     onClose: () -> Unit,
+    onOpenQuickGuide: () -> Unit,
     footer: @Composable () -> Unit,
     body: @Composable ColumnScope.() -> Unit,
 ) {
@@ -1333,7 +1415,7 @@ internal fun AppDrawer(
                 DrawerNavRow(stringResource(R.string.note_mode), Lucide.LayoutGrid, workspace == Workspace.Notes) { onSwitch(Workspace.Notes) }
             }
             body()
-            footer()
+            CompositionLocalProvider(LocalOpenQuickGuide provides onOpenQuickGuide) { footer() }
         }
     }
 }

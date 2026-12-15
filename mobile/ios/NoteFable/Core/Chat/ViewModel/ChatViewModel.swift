@@ -377,6 +377,7 @@ final class ChatViewModel {
                     $0.sessions = list
                     $0.sessionsLoading = false
                     $0.sessionsFailed = false
+                    $0.sessionsConfirmed = true
                 }
                 scheduleIdlePrefetch()
             case .failure:
@@ -476,6 +477,7 @@ final class ChatViewModel {
             $0.sessions = []
             $0.sessionsLoading = true
             $0.sessionsFailed = false
+            $0.sessionsConfirmed = false
             $0.activeSessionId = nil
             $0.draftProjectId = nil
             $0.messages = []

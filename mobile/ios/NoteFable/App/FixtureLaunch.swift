@@ -110,8 +110,9 @@ final class FixtureLaunch {
 
         let defaults = UserDefaults(suiteName: Self.suiteName) ?? .standard
         defaults.removePersistentDomain(forName: Self.suiteName)
-        // 截图与 UI 测试场景不阻塞在首次第三方 AI 同意弹窗上。
+        // 截图与 UI 测试只有在场景要求时才展示首次使用弹窗。
         defaults.set(true, forKey: AiConsentDefaults.defaultsKey)
+        defaults.set(true, forKey: OnboardingDefaults.defaultsKey)
         if let appLanguage {
             // 必须在构造 AppEnvironment（及其 LanguageController）之前写入，保持首帧即目标语言。
             defaults.set(appLanguage, forKey: "notefable.language")
@@ -352,6 +353,10 @@ final class FixtureLaunch {
             router.openSidebar()
             try? await Task.sleep(for: .milliseconds(350))
         }
+        if app.onboarding.isPresented {
+            app.onboarding.dismiss()
+            try? await Task.sleep(for: .milliseconds(450))
+        }
         if router.settingsOpen {
             router.settingsOpen = false
             try? await Task.sleep(for: .milliseconds(350))
@@ -398,6 +403,14 @@ final class FixtureLaunch {
         deadline: Date
     ) async -> Bool {
         switch target {
+        case .onboarding:
+            router.selectTab(.chat)
+            app.chat.newChat()
+            app.onboarding.openManually()
+            return await poll(until: deadline) {
+                app.onboarding.isPresented && ScreenshotHooks.isReady(.onboarding)
+            }
+
         case .chatEmpty:
             router.selectTab(.chat)
             if app.chat.state.activeSessionId != nil {

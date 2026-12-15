@@ -432,6 +432,19 @@
 "language_effective" = "Geçerli dil";
 "language_no_results" = "Dil bulunamadı.";
 
+/* strings_onboarding.xml */
+"onboarding_entry" = "Hızlı başlangıç rehberi";
+"onboarding_skip" = "Atla";
+"onboarding_continue" = "Devam et";
+"onboarding_done" = "Başla";
+"onboarding_step_label" = "Adım %1$d / %2$d";
+"onboarding_step1_title" = "Dilediğiniz konuda sohbet edin";
+"onboarding_step1_body" = "Giriş yapmadan hemen başlayın. Model değiştirin, web’de arama yapın, görsel oluşturun veya dosya ekleyin.";
+"onboarding_step2_title" = "Çalışma alanınıza kaydedin";
+"onboarding_step2_body" = "Notları, beyaz tahtaları ve slaytları tek bir yerde oluşturun veya herhangi bir yanıtı ya da sohbetin tamamını düzenli bir sayfaya dönüştürün.";
+"onboarding_step3_title" = "Sayfaları yapay zekâyla düzenleyin";
+"onboarding_step3_body" = "Sohbete sayfa ekleyin veya herhangi bir sayfada yapay zekâdan değişiklik önermesini isteyin. Değişiklikleri tek dokunuşla uygulayın ya da geri alın.";
+
 /* strings_page_kinds.xml */
 "page_kind_note" = "Not";
 "page_kind_whiteboard" = "Beyaz tahta";

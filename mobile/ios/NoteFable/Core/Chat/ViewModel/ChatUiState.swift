@@ -129,6 +129,7 @@ struct ChatUiState: Equatable, Sendable {
     var sessions: [SessionSummary] = []
     var sessionsLoading = true
     var sessionsFailed = false
+    var sessionsConfirmed = false
     /// 空表示还没读到（或服务端没有 /api/models）；这时请求不带模型，由服务端用默认值。
     var models: [ModelInfo] = []
     var defaultModelId: String? = nil
