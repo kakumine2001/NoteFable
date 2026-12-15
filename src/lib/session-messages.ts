@@ -12,7 +12,7 @@ export async function loadPublicSessionMessages(
   sessionId: string,
   { includeVersions = true }: { includeVersions?: boolean } = {},
 ) {
-  const [messages, proposals, branchTree] = await Promise.all([
+  const [messages, proposals, branchTree, savedPages] = await Promise.all([
     prisma.message.findMany({
       where: { sessionId, active: true },
       orderBy: [{ createdAt: "asc" }, { role: "asc" }, { id: "asc" }],
@@ -45,9 +45,18 @@ export async function loadPublicSessionMessages(
     }),
     proposalsByMessage(userId, sessionId),
     includeVersions ? loadBranchTree(sessionId) : Promise.resolve(null),
+    // 保存先の ID だけを並行で取得する。発言への添付やモデル用の履歴には混ぜない。
+    prisma.savedAnswerPage.findMany({
+      where: {
+        message: { sessionId, session: { userId }, role: "ASSISTANT", active: true },
+        page: { userId, deletedAt: null, kind: "note" },
+      },
+      select: { messageId: true, pageId: true },
+    }),
   ]);
 
   const versions = branchTree ? versionsOf(branchTree) : new Map();
+  const savedByMessage = new Map(savedPages.map(({ messageId, pageId }) => [messageId, pageId]));
 
   return messages.map((message) => {
     const generatedImages =
@@ -63,8 +72,10 @@ export async function loadPublicSessionMessages(
         : [];
 
     const { notes, ...rest } = message;
+    const savedPageId = message.role === "ASSISTANT" && savedByMessage.get(message.id);
     return {
       ...rest,
+      ...(savedPageId ? { savedPageId } : {}),
       pages: notes.map(({ note }) => note),
       activity: parseStoredActivity(message.activity),
       thinkingMs: message.thinkingMs ?? undefined,

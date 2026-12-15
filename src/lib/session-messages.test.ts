@@ -3,6 +3,7 @@ import { buildTree } from "@/lib/chat-branches";
 
 const mocks = vi.hoisted(() => ({
   findMany: vi.fn(),
+  savedPages: vi.fn(),
   transaction: vi.fn(),
   proposalsByMessage: vi.fn(),
   loadBranchTree: vi.fn(),
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     message: { findMany: mocks.findMany },
+    savedAnswerPage: { findMany: mocks.savedPages },
     $transaction: mocks.transaction,
   },
 }));
@@ -34,6 +36,7 @@ function deferred<T>() {
 describe("loadPublicSessionMessages", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.savedPages.mockResolvedValue([]);
   });
 
   it("loads active messages, proposals, and branch tree concurrently via Promise.all without a transaction", async () => {
@@ -44,13 +47,21 @@ describe("loadPublicSessionMessages", () => {
     mocks.findMany.mockReturnValue(messagesDeferred.promise);
     mocks.proposalsByMessage.mockReturnValue(proposalsDeferred.promise);
     mocks.loadBranchTree.mockReturnValue(branchTreeDeferred.promise);
+    mocks.savedPages.mockResolvedValue([{ messageId: "m3", pageId: "saved" }]);
 
     const pending = loadPublicSessionMessages("u1", "s1", { includeVersions: true });
 
-    // All three queries must start in parallel before any of them resolves.
+    // The saved-page lookup starts without waiting for messages, proposals or versions.
     expect(mocks.findMany).toHaveBeenCalledTimes(1);
     expect(mocks.proposalsByMessage).toHaveBeenCalledExactlyOnceWith("u1", "s1");
     expect(mocks.loadBranchTree).toHaveBeenCalledExactlyOnceWith("s1");
+    expect(mocks.savedPages).toHaveBeenCalledExactlyOnceWith({
+      where: {
+        message: { sessionId: "s1", session: { userId: "u1" }, role: "ASSISTANT", active: true },
+        page: { userId: "u1", deletedAt: null, kind: "note" },
+      },
+      select: { messageId: true, pageId: true },
+    });
     expect(mocks.transaction).not.toHaveBeenCalled();
 
     const findArg = mocks.findMany.mock.calls[0][0];
@@ -115,6 +126,7 @@ describe("loadPublicSessionMessages", () => {
       attachments: [{ id: "a1", filename: "photo.png", mimeType: "image/png", size: 123, dataUrl: "/api/attachments/a1/image" }],
     });
     expect(result[0]).not.toHaveProperty("versions");
+    expect(result[0]).not.toHaveProperty("savedPageId");
     expect(result[0].attachments[0]).not.toHaveProperty("imageStoragePath");
 
     expect(result[0].attachments[0]).not.toHaveProperty("imageModel");
@@ -127,11 +139,21 @@ describe("loadPublicSessionMessages", () => {
     ]);
     expect(result[1]).toMatchObject({
       id: "m3",
+      savedPageId: "saved",
+      pages: [],
       thinkingMs: 420,
       attachments: [],
       proposals: [{ kind: "proposal", id: "p1", status: "pending" }],
       versions: { index: 2, total: 2, prevId: "m2", nextId: null },
     });
+  });
+
+  it("omits savedPageId entirely if the answer has no live owned page", async () => {
+    mocks.findMany.mockResolvedValue([{ id: "m1", role: "ASSISTANT", notes: [], attachments: [] }]);
+    mocks.proposalsByMessage.mockResolvedValue(new Map());
+
+    const result = await loadPublicSessionMessages("u1", "s1", { includeVersions: false });
+    expect(result[0]).not.toHaveProperty("savedPageId");
   });
 
   it("skips loading the branch tree when includeVersions is false", async () => {

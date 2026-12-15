@@ -1,3 +1,4 @@
+import { isStoredMessageId } from "@/lib/answer-export";
 import { NoteValidationError } from "@/lib/note-document";
 import { msg } from "@/lib/i18n/translate";
 
@@ -20,6 +21,18 @@ export function savedAtFrom(value: unknown, now = new Date()) {
 // /api/sessions/... の ID と同じ形。
 export function isSessionId(value: unknown): value is string {
   return typeof value === "string" && /^[\w-]{1,64}$/.test(value);
+}
+
+export type SavedAnswerSource = { sessionId: string; messageId: string };
+
+// ブラウザは保存済みの回答にだけ指定する。誤った指定を普通の新規作成として処理すると、再試行で重複する。
+export function readAnswerSource(value: unknown): SavedAnswerSource | undefined {
+  if (value == null) return undefined;
+  const { sessionId, messageId } = value as Partial<SavedAnswerSource>;
+  if (!isSessionId(sessionId) || typeof messageId !== "string" || !isStoredMessageId(messageId)) {
+    throw new NoteValidationError(msg("Invalid JSON request."));
+  }
+  return { sessionId, messageId };
 }
 
 export type FromAnswerRequest = { markdown: string; sessionId: string; messageId: string | null; savedOn: unknown };
