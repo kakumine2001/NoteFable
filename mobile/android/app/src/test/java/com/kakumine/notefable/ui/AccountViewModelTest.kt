@@ -9,18 +9,27 @@ import com.kakumine.notefable.data.AppIconBackend
 import com.kakumine.notefable.data.AppIconResponse
 import com.kakumine.notefable.data.AppIconStore
 import com.kakumine.notefable.data.AppIconSync
+import com.kakumine.notefable.data.ChatProjectNote
+import com.kakumine.notefable.data.IdentityGate
+import com.kakumine.notefable.data.IdentityMemory
 import com.kakumine.notefable.data.InMemoryAppIconSyncMemory
+import com.kakumine.notefable.data.LocalFile
+import com.kakumine.notefable.data.MessageDto
 import com.kakumine.notefable.data.NoteFableJson
 import com.kakumine.notefable.data.ProfileEdit
+import com.kakumine.notefable.data.SessionSummary
 import com.kakumine.notefable.data.applyProfileEdit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,6 +50,10 @@ class AccountViewModelTest {
     fun tearDown() = Dispatchers.resetMain()
 
     private class FakeAccount : AccountBackend {
+        override val hasSessionCookie get() = user != null
+        override val identityGate = IdentityGate("example.test", { "signed-in" }, object : IdentityMemory {
+            override var settledIdentity: String? = "signed-in"
+        })
         var user: AccountUser? = null
         var userId: String? = null
         val calls = mutableListOf<String>()
@@ -49,6 +62,7 @@ class AccountViewModelTest {
         /** 接下来这么多次读账号会失败（模拟登录后那一下网络不通）。 */
         var failAccountTimes = 0
         var accountGate: CompletableDeferred<Unit>? = null
+        var ignoreCancellation = false
         var signOutGate: CompletableDeferred<Unit>? = null
 
         override suspend fun account(): AccountResponse {
@@ -56,8 +70,9 @@ class AccountViewModelTest {
             if (gate != null) {
                 accountGate = null
                 val snapshot = user
-                gate.await()
-                return AccountResponse(configured = true, user = snapshot, googleClientId = "web-client")
+                val id = userId
+                if (ignoreCancellation) withContext(NonCancellable) { gate.await() } else gate.await()
+                return AccountResponse(configured = true, user = snapshot, googleClientId = "web-client", userId = id)
             }
             if (failAccountTimes > 0) {
                 failAccountTimes--
@@ -334,6 +349,284 @@ class AccountViewModelTest {
         assertNull(vm.state.value.user)
         assertFalse(identityChanged)
         assertFalse(vm.state.value.signingIn)
+    }
+
+    @Test
+    fun `expired login closes the identity gate before any guest reload`() = runTest(dispatcher) {
+        val backend = FakeAccount().apply { user = AccountUser(name = "Ann") }
+        val vm = model(backend)
+        advanceUntilIdle()
+        assertTrue(backend.identityGate.isSettled)
+
+        backend.user = null
+        var gateAtReload: Boolean? = null
+        vm.refresh { gateAtReload = backend.identityGate.isSettled }
+        advanceUntilIdle()
+        assertEquals(false, gateAtReload)
+        assertEquals(1, backend.identityGate.snapshot().epoch)
+    }
+
+    @Test
+    fun `guest after exhausted login retries evicts server confirmed account chats exactly once`() = runTest(dispatcher) {
+        val backend = FakeAccount()
+        val vm = model(backend)
+        val chats = ChatViewModelTest.FakeBackend().apply {
+            sessionsHandler = { if (backend.user != null) listOf(SessionSummary("s1", "Private")) else emptyList() }
+            stored = listOf(MessageDto("m1", "USER", "Private"))
+        }
+        val chat = ChatViewModel(chats, ChatViewModelTest.MemorySettings())
+        advanceUntilIdle()
+        backend.failAccountTimes = 4
+        vm.signIn({ _, _ -> "ok" }, chat::onIdentityChanged)
+        advanceUntilIdle()
+        assertNull(vm.state.value.user)
+        assertTrue(chat.state.value.sessionsConfirmed)
+        assertEquals("s1", chat.state.value.sessions.single().id)
+        chat.openSession("s1")
+        advanceUntilIdle()
+        assertEquals("Private", chat.state.value.messages.single().content)
+
+        backend.user = null
+        vm.observeSession(chat::setCheckingSession, chat::onIdentityChanged)
+        vm.onForeground()
+        advanceUntilIdle()
+        assertTrue(chat.state.value.messages.isEmpty())
+        assertTrue(chat.state.value.sessions.isEmpty())
+        assertNull(chat.state.value.activeSessionId)
+        vm.refresh { error("a genuine guest must not be reset") }
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `immediate send while checking expiry keeps only the typed text after switching`() = runTest(dispatcher) {
+        val backend = FakeAccount().apply { user = AccountUser(name = "Ann") }
+        val vm = model(backend)
+        val chats = ChatViewModelTest.FakeBackend()
+        val chat = ChatViewModel(chats, ChatViewModelTest.MemorySettings())
+        chat.updateDraft("my draft")
+        chat.setQuote("private quote")
+        chat.setAttachedPages(listOf(ChatProjectNote("private")))
+        chat.addFiles(listOf(LocalFile("content://private", "private.txt", "text/plain", 128)))
+        advanceUntilIdle()
+        assertFalse(chat.state.value.uploadsPending)
+        val gate = CompletableDeferred<Unit>()
+        backend.accountGate = gate
+        backend.user = null
+        vm.observeSession(chat::setCheckingSession, chat::onIdentityChanged)
+        vm.onForeground()
+        assertTrue(chat.state.value.checkingSession)
+        assertFalse(chat.sendWhenReady(chat.draft) { error("must not leave a project during verification") })
+        chat.send(chat.draft)
+        chat.updateDraft("my draft and more")
+        chat.addFiles(listOf(LocalFile("content://later", "later.txt", "text/plain", 128)))
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("my draft and more", chat.draft)
+        assertTrue(chats.requests.isEmpty())
+        assertFalse(chat.state.value.checkingSession)
+        assertNull(chat.state.value.quote)
+        assertTrue(chat.state.value.attachedPages.isEmpty())
+        assertTrue(chat.state.value.files.isEmpty())
+        assertTrue(chat.state.value.uploads.isEmpty())
+        assertEquals(1, chats.uploaded.size)
+        chats.events.close()
+        chat.send(chat.draft)
+        advanceUntilIdle()
+        assertEquals("my draft and more", chats.requests.single().message)
+        assertTrue(chats.requests.single().uploads.isEmpty())
+    }
+
+    @Test
+    fun `a cold signed-in start survives an unreadable profile and detects expiry after recreation`() = runTest(dispatcher) {
+        val backend = FakeAccount().apply {
+            user = AccountUser(name = "Ann")
+            failAccountTimes = 1
+        }
+        val vm = model(backend)
+        advanceUntilIdle()
+        assertFalse(vm.state.value.loaded)
+        val checks = mutableListOf<Boolean>()
+        val detach = vm.observeSession({ checks += it }) { error("detached screen") }
+        backend.user = null
+        val gate = CompletableDeferred<Unit>()
+        backend.accountGate = gate
+        vm.onForeground()
+        assertTrue(checks.last())
+        detach()
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        var resets = 0
+        vm.observeSession({ checks += it }) { resets++ }
+        vm.onForeground()
+        advanceUntilIdle()
+        assertEquals(1, resets)
+        assertEquals(listOf(false, true, false), checks)
+        assertTrue(vm.state.value.loaded)
+        assertNull(vm.state.value.user)
+    }
+
+    @Test
+    fun `dismissed email sign-in still clears the account if a delayed retry finds a guest`() = runTest(dispatcher) {
+        val backend = FakeAccount()
+        val vm = model(backend)
+        advanceUntilIdle()
+        var signIns = 0
+        var resets = 0
+        vm.observeSession({}) { resets++ }
+        val gate = CompletableDeferred<Unit>()
+        backend.accountGate = gate
+        val dialog = async { vm.verifyEmailCode("ann@example.test", "123456", {}, { signIns++ }) }
+        testScheduler.runCurrent()
+        assertTrue(backend.hasSessionCookie)
+        dialog.cancel()
+        gate.completeExceptionally(IOException("offline"))
+        testScheduler.runCurrent()
+        assertEquals(1, signIns)
+        assertEquals(0, resets)
+        backend.user = null
+        advanceUntilIdle()
+        assertEquals(1, resets)
+        assertEquals(1, signIns)
+        assertNull(vm.state.value.user)
+    }
+
+    @Test
+    fun `a superseded check cannot unlock sends or accept an old guest response`() = runTest(dispatcher) {
+        val ann = AccountUser(name = "Ann")
+        val backend = FakeAccount().apply { user = ann }
+        val vm = model(backend)
+        val chat = ChatViewModel(ChatViewModelTest.FakeBackend(), ChatViewModelTest.MemorySettings())
+        advanceUntilIdle()
+        vm.observeSession(chat::setCheckingSession) { error("same account") }
+        backend.user = null
+        backend.ignoreCancellation = true
+        val stale = CompletableDeferred<Unit>()
+        backend.accountGate = stale
+        vm.onForeground()
+        val current = CompletableDeferred<Unit>()
+        backend.user = ann
+        backend.accountGate = current
+        vm.refresh()
+        stale.complete(Unit)
+        testScheduler.runCurrent()
+        assertTrue(chat.state.value.checkingSession)
+        assertFalse(chat.sendWhenReady("still waiting") { error("must not send") })
+        current.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(chat.state.value.checkingSession)
+        assertEquals(ann, vm.state.value.user)
+        assertEquals(0, backend.identityGate.snapshot().epoch)
+    }
+
+    @Test
+    fun `offline and cancelled checks unblock sending and keep the same account draft`() = runTest(dispatcher) {
+        val backend = FakeAccount().apply { user = AccountUser(name = "Ann") }
+        val vm = model(backend)
+        val chats = ChatViewModelTest.FakeBackend().apply { events.close() }
+        val chat = ChatViewModel(chats, ChatViewModelTest.MemorySettings())
+        advanceUntilIdle()
+        vm.observeSession(chat::setCheckingSession) { error("no confirmed identity change") }
+        chat.updateDraft("keep me")
+        for (cancel in listOf(false, true)) {
+            val gate = CompletableDeferred<Unit>()
+            backend.accountGate = gate
+            vm.refresh()
+            assertTrue(chat.state.value.checkingSession)
+            chat.send(chat.draft)
+            if (cancel) gate.cancel() else gate.completeExceptionally(IOException("offline"))
+            advanceUntilIdle()
+            assertFalse(chat.state.value.checkingSession)
+            assertEquals("keep me", chat.draft)
+            assertEquals("Ann", vm.state.value.user?.name)
+        }
+        chat.send(chat.draft)
+        advanceUntilIdle()
+        assertEquals("keep me", chats.requests.single().message)
+    }
+
+    @Test
+    fun `a missing session cookie and failed refresh never send account attachments as guest`() = runTest(dispatcher) {
+        val backend = FakeAccount().apply { user = AccountUser(name = "Ann") }
+        val vm = model(backend)
+        val chats = ChatViewModelTest.FakeBackend().apply { events.close() }
+        val chat = ChatViewModel(chats, ChatViewModelTest.MemorySettings())
+        vm.observeSession(chat::setCheckingSession, chat::onIdentityChanged)
+        chat.updateDraft("typed")
+        chat.addFiles(listOf(LocalFile("content://private", "private.txt", "text/plain", 128)))
+        advanceUntilIdle()
+
+        backend.user = null
+        backend.failAccountTimes = 1
+        vm.onForeground()
+        advanceUntilIdle()
+        assertFalse(chat.state.value.checkingSession)
+        assertEquals("typed", chat.draft)
+        assertTrue(chat.state.value.files.isEmpty())
+        chat.send(chat.draft)
+        advanceUntilIdle()
+        assertTrue(chats.requests.single().uploads.isEmpty())
+        assertEquals(1, backend.identityGate.snapshot().epoch)
+    }
+
+    @Test
+    fun `a new account icon queue uses the reset gate epoch immediately`() = runTest(dispatcher) {
+        val backend = FakeAccount().apply {
+            user = AccountUser(name = "Ann")
+            userId = "first"
+        }
+        val reads = mutableListOf<Int>()
+        val icons = AppIconSync(AppIconStore({ null }, { true }), object : AppIconBackend {
+            override suspend fun accountAppIcon(): AppIconResponse {
+                reads += backend.identityGate.snapshot().epoch
+                return AppIconResponse(account = backend.userId)
+            }
+            override suspend fun saveAccountAppIcon(icon: String?, expectedUserId: String?) = AppIconResponse(account = expectedUserId)
+        }) { backend.identityGate.snapshot().epoch.takeIf { backend.hasSessionCookie } }
+        val vm = AccountViewModel(backend, FakeProfile(backend), appIconSync = icons)
+        advanceUntilIdle()
+        backend.userId = "second"
+        vm.refresh()
+        advanceUntilIdle()
+        assertEquals(listOf(0, 1), reads)
+        assertFalse(icons.onForeground())
+        assertTrue(icons.signedIn)
+        backend.user = null
+        vm.onForeground()
+        advanceUntilIdle()
+        assertFalse(icons.signedIn)
+        assertFalse(icons.onForeground())
+        assertEquals(2, backend.identityGate.snapshot().epoch)
+    }
+
+    @Test
+    fun `a new guest can send during initial load and after rejected or cancelled sign-in`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val backend = FakeAccount().apply { accountGate = gate }
+        val vm = model(backend)
+        val chats = ChatViewModelTest.FakeBackend().apply { events.close() }
+        val chat = ChatViewModel(chats, ChatViewModelTest.MemorySettings())
+        vm.observeSession(chat::setCheckingSession) { error("guest must not be reset") }
+        vm.onForeground()
+        chat.send("first")
+        advanceUntilIdle()
+        assertEquals("first", chats.requests.single().message)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        backend.failSignIn = true
+        vm.signIn({ _, _ -> "bad" }, { error("sign-in rejected") })
+        advanceUntilIdle()
+        vm.signIn({ _, _ -> null }, { error("picker cancelled") })
+        advanceUntilIdle()
+        backend.failEmail = ApiException(400, "Invalid code")
+        assertTrue(vm.verifyEmailCode("a@example.test", "000000", {}, {}) is SignInError.Server)
+        vm.onForeground()
+        chat.newChat()
+        chat.send("second")
+        advanceUntilIdle()
+        assertEquals(listOf("first", "second"), chats.requests.map { it.message })
+        assertEquals(0, backend.identityGate.snapshot().epoch)
     }
 
     @Test
@@ -634,21 +927,27 @@ class AccountViewModelTest {
     fun `stale refresh returning after sign-out does not resurrect the signed-out user`() = runTest(dispatcher) {
         val backend = FakeAccount().apply { user = AccountUser(name = "Ann", googleName = "Ann") }
         val vm = model(backend)
+        val chat = ChatViewModel(ChatViewModelTest.FakeBackend(), ChatViewModelTest.MemorySettings())
+        vm.observeSession(chat::setCheckingSession) { error("the explicit sign-out already changed identity") }
         advanceUntilIdle()
         assertEquals("Ann", vm.state.value.user?.name)
 
         val staleGate = CompletableDeferred<Unit>()
+        backend.ignoreCancellation = true
         backend.accountGate = staleGate
         vm.refresh()
         testScheduler.runCurrent()
+        assertFalse(chat.state.value.canStartTurn)
 
-        vm.signOut(clearDeviceChoice = {}, onSignedOut = {})
+        vm.signOut(clearDeviceChoice = {}, onSignedOut = chat::onIdentityChanged)
         advanceUntilIdle()
         assertNull(vm.state.value.user)
+        assertTrue(chat.state.value.canStartTurn)
 
         staleGate.complete(Unit)
         advanceUntilIdle()
         assertNull(vm.state.value.user)
+        assertTrue(chat.state.value.canStartTurn)
     }
 
     @Test

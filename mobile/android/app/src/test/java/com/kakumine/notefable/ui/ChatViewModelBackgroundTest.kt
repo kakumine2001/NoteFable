@@ -6,6 +6,7 @@ import com.kakumine.notefable.data.ChatRequest
 import com.kakumine.notefable.data.ChatStreamEvent
 import com.kakumine.notefable.data.GeneratedImagePayload
 import com.kakumine.notefable.data.ImageResult
+import com.kakumine.notefable.data.IncomingShareRequest
 import com.kakumine.notefable.data.LocalFile
 import com.kakumine.notefable.data.MessageDto
 import com.kakumine.notefable.data.ModelsResponse
@@ -17,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -695,6 +697,37 @@ class ChatViewModelBackgroundTest {
         assertTrue(vm.state.value.files.isEmpty())
         assertNull(vm.state.value.notice)
         assertEquals(listOf("ticket-0"), backend.discarded)
+    }
+
+    @Test
+    fun `identity change keeps queued handwritten text but not old quotes or shared files`() = test {
+        val backend = Backend()
+        var now = 0L
+        val vm = newViewModel(backend) { now }
+        vm.setQuote("private quote")
+        vm.send("first draft")
+        settle()
+        vm.newChat()
+        val file = LocalFile("content://notes", "notes.txt", "text/plain", 1200)
+        vm.addFiles(listOf(file))
+        backend.uploadGate.complete(Unit)
+        settle()
+        now = EAGER_UPLOAD_MAX_AGE_MS + 1
+        backend.uploadGate = CompletableDeferred()
+        vm.updateDraft("second draft")
+        vm.send(vm.draft)
+        settle()
+        assertTrue(vm.state.value.upload != null)
+        backend.streams.single().close(java.io.IOException("offline"))
+        settle()
+        vm.applyIncomingShare(IncomingShareRequest("queued") { listOf(file) })
+        vm.requestShare(IncomingShareRequest("deferred") { listOf(file) })
+        vm.onIdentityChanged()
+        vm.applyIncomingShare(vm.shareRequests.first())
+        advanceUntilIdle()
+        assertNull(vm.state.value.quote)
+        assertTrue(vm.state.value.files.isEmpty())
+        assertEquals("first draft\n\nsecond draft\n\nqueued\n\ndeferred", vm.draft)
     }
 
     @Test

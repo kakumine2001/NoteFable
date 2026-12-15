@@ -59,6 +59,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -178,6 +179,8 @@ data class ChatUiState(
     val messagesFailed: Boolean = false,
     /** 当前看着的聊天正在发送（上传附件或等待 / 接收回答）；别的聊天在后台生成时不影响这里。 */
     val sending: Boolean = false,
+    /** 会话需要重新核对。可以继续打字，确认前不发送，也不显示停止键。 */
+    val checkingSession: Boolean = false,
     /** 已经按了停止，正在等服务端把已生成的部分存好、结束回答：停止键这时不能再点（网页的 stopping）。 */
     val stopping: Boolean = false,
     /** 正在切换消息版本（showVersion）：期间不能同时发送或再次编辑。 */
@@ -267,6 +270,10 @@ data class ChatUiState(
     val uploadsPending: Boolean
         get() = files.any { uploads[it.uri] !is FileUpload.Ready }
 
+    /** 发送按钮和真正发出请求前都检查，避免界面更新前的点击绕过重新核对。 */
+    val canStartTurn: Boolean
+        get() = !checkingSession && !sending && !versionSwitching && !messagesLoading && !messagesFailed && upload == null
+
     /** 有附件上传失败了：要先重试或移除它。 */
     val uploadFailed: Boolean
         get() = files.any { uploads[it.uri] is FileUpload.Failed }
@@ -349,7 +356,10 @@ class ChatViewModel(
         scope = viewModelScope,
         backend = backend,
         now = uploadClock,
-        beforeUpload = { awaitSessionsRequest() },
+        beforeUpload = {
+            awaitSessionsRequest()
+            state.first { !it.checkingSession }
+        },
         // 存储空间不够：说明原因并给登录 / 升级的入口（网页 StorageLimitPrompt）；那个附件标成失败。
         onStorageLimit = { info -> _state.update { it.copy(storageLimit = info) } },
         onChange = { snapshot -> _state.update { it.copy(uploads = snapshot) } },
@@ -707,6 +717,10 @@ class ChatViewModel(
         }
     }
 
+    internal fun setCheckingSession(checking: Boolean) {
+        _state.update { it.copy(checkingSession = checking) }
+    }
+
     /** 登录或退出后身份变了：停掉所有聊天的回答，清掉缓存和列表，按新身份重新加载。 */
     fun onIdentityChanged() {
         voice.cancel()
@@ -714,6 +728,7 @@ class ChatViewModel(
         cacheEpoch++
         // 等着放回的提问：文字留着，附件和待发送附件一样不跨登录保留。
         pendingRestores.replaceAll { Restore(it.text, emptyList(), emptyList()) }
+        pendingShares.replaceAll { IncomingShareRequest(it.text) }
         // 被拒的改写：输入栏空着时把那段文字放进输入栏，登录后还在（网页登录前把它预存为草稿）。
         _state.value.rejectedEdit?.let { if (draft.isBlank()) updateDraft(it.text) }
         streams.values.flatten().forEach { it.cancel() }
@@ -911,7 +926,12 @@ class ChatViewModel(
     val shareRequests: Flow<IncomingShareRequest> = externalShares.receiveAsFlow()
 
     fun requestShare(share: IncomingShareRequest) {
-        externalShares.trySend(share)
+        // 分享可能还在 Channel 里，也可能为了等笔记保存而暂存在界面里。延迟导入时再核对一次归属。
+        val started = epoch
+        val files = share.loadFiles
+        externalShares.trySend(if (files == null) share else IncomingShareRequest(share.text) {
+            if (started == epoch) files() else emptyList()
+        })
     }
 
     private val pendingShares = mutableListOf<IncomingShareRequest>()
@@ -1399,8 +1419,7 @@ class ChatViewModel(
         val prompt = text.trim()
         val initial = _state.value
         // 历史还在加载、或加载失败时发送，新消息会插进空列表（失败页还会盖住它们）；而回答结束后的对账又会换掉整个列表。读到历史再发。
-        if (prompt.isEmpty() || initial.sending || initial.versionSwitching || initial.messagesLoading || initial.messagesFailed) return false
-        if (initial.upload != null || initial.filesError != null || initial.importing > 0) return false
+        if (prompt.isEmpty() || !initial.canStartTurn || initial.filesError != null || initial.importing > 0) return false
         val initialKey = keyOf(initial)
         // 附件在后台上传：有失败的先提示（重试或移除），还在传的等传完（发送键这时本来就不可用）。
         if (initial.uploadFailed) {
@@ -1438,7 +1457,7 @@ class ChatViewModel(
         // 有引用时，引用块放在提问前面一起发（网页 composeQuotedMessage）。被拒时整段放回，引用回到输入栏上方。
         val quote = current.quote
         val message = ChatQuote.compose(quote, prompt)
-        val rawText = if (quote != null) message else text
+        val restore = Restore(text, files, pages, quote)
         val request = ChatRequest(
             message = message,
             sessionId = current.activeSessionId,
@@ -1453,7 +1472,7 @@ class ChatViewModel(
         if (files.isEmpty()) {
             // 提问立即出现在对话里（不等任务被调度）。
             val run = firstSendRun(key, message, request)
-            val turn = beginTurn(run, message, rawText, files, pages, imageMode, modelId)
+            val turn = beginTurn(run, message, restore, imageMode, modelId)
             launchTurn(run) { runTurn(run, turn, request, imageMode) }
             return true
         }
@@ -1463,7 +1482,7 @@ class ChatViewModel(
         if (uploads.freshTickets(uris) != null) {
             val tickets = uploads.detach(uris)
             val run = firstSendRun(key, message, request)
-            val turn = beginTurn(run, message, rawText, files, pages, imageMode, modelId)
+            val turn = beginTurn(run, message, restore, imageMode, modelId)
             launchTurn(run) { runTurn(run, turn, request.copy(uploads = tickets), imageMode) }
             return true
         }
@@ -1477,12 +1496,15 @@ class ChatViewModel(
             val tickets = try {
                 uploads.prepareSend(uris)
             } catch (cancelled: CancellationException) {
-                _state.update { it.copy(upload = null) }
-                flushRestores()
+                if (run.epoch == epoch) {
+                    _state.update { it.copy(upload = null) }
+                    flushRestores()
+                }
                 throw cancelled
             }
+            if (run.epoch != epoch) return@launchTurn null
             // 期间去了别的聊天：和网页一样不发了；附件还在输入栏，传好的留着下次用。
-            if (tickets == null || navigation != navigationCount) {
+            if (tickets == null || navigation != navigationCount || _state.value.checkingSession) {
                 val report = tickets == null && navigation == navigationCount &&
                     uris.none { uri -> (uploads.state(uri) as? FileUpload.Failed)?.storageLimit != null } &&
                     uris.any { uploads.state(it) is FileUpload.Failed }
@@ -1494,7 +1516,7 @@ class ChatViewModel(
             }
             uploads.detach(uris)
             // 准备期间笔记不能改（按钮不可用），所以发的还是按下发送时的这组。
-            val turn = beginTurn(run, message, rawText, files, pages, imageMode, modelId)
+            val turn = beginTurn(run, message, restore, imageMode, modelId)
             runTurn(run, turn, request.copy(uploads = tickets), imageMode)
         }
         return true
@@ -1628,9 +1650,7 @@ class ChatViewModel(
     private class Turn(
         val assistantId: String,
         val userId: String,
-        val rawText: String,
-        val files: List<LocalFile>,
-        val pages: List<ChatProjectNote>,
+        val restore: Restore,
         /** 编辑 / 重新生成：开始前这个聊天显示的消息。没开始就失败时退回它（提问不放回输入栏）。 */
         val before: List<UiMessage>? = null,
         /** 编辑：改写的是哪条提问、改成了什么。被拒绝时把这段文字放回那条提问的编辑框。 */
@@ -1645,9 +1665,7 @@ class ChatViewModel(
     private fun beginTurn(
         run: TurnRun,
         prompt: String,
-        rawText: String,
-        files: List<LocalFile>,
-        pages: List<ChatProjectNote>,
+        restore: Restore,
         imageMode: Boolean,
         modelId: String?,
     ): Turn {
@@ -1656,8 +1674,8 @@ class ChatViewModel(
         val userMessage = UiMessage(
             userId, MessageRole.User, prompt,
             // 发送后先用本机文件显示缩略图，回答结束后换成服务器保存的版本。
-            attachments = files.map { AttachmentDto(it.uri, it.name, it.mimeType, it.size, it.uri.takeIf { _ -> it.isImage }) },
-            pages = pages,
+            attachments = restore.files.map { AttachmentDto(it.uri, it.name, it.mimeType, it.size, it.uri.takeIf { _ -> it.isImage }) },
+            pages = restore.pages,
         )
         val assistantMessage = UiMessage(
             assistantId, MessageRole.Assistant, "", streaming = true,
@@ -1671,7 +1689,7 @@ class ChatViewModel(
         updateDraft("")
         // 准备附件期间别的聊天退回来的提问，等这里清空输入栏后再放回去。
         flushRestores()
-        return Turn(assistantId, userId, rawText, files, pages, titleMark = titleEditSeq, cacheToken = dataCache?.token())
+        return Turn(assistantId, userId, restore, titleMark = titleEditSeq, cacheToken = dataCache?.token())
     }
 
     private suspend fun runTurn(run: TurnRun, turn: Turn, request: ChatRequest, imageMode: Boolean): TurnOutcome =
@@ -1796,8 +1814,8 @@ class ChatViewModel(
         if (error.tier == "member") _state.update { it.copy(upgradeLimit = kind) }
     }
 
-    /** 要放回输入栏的原文、附件和笔记。 */
-    private class Restore(val text: String, val files: List<LocalFile>, val pages: List<ChatProjectNote>)
+    /** 引用和手写原文分开保留，切换身份时只恢复手写部分。 */
+    private class Restore(val text: String, val files: List<LocalFile>, val pages: List<ChatProjectNote>, val quote: String? = null)
 
     /**
      * 当前聊天正在发送前重传附件（[UploadProgress.Preparing]）时退回来的提问：之后 [beginTurn] 会清空输入栏，现在放回去会被一起清掉，
@@ -1805,7 +1823,7 @@ class ChatViewModel(
      */
     private val pendingRestores = mutableListOf<Restore>()
 
-    private fun restoreDraft(turn: Turn) = restoreDraft(Restore(turn.rawText, turn.files, turn.pages))
+    private fun restoreDraft(turn: Turn) = restoreDraft(turn.restore)
 
     /** 没发出去的原文和附件放回输入栏，排在等待期间新写的字和新加的附件前面。 */
     private fun restoreDraft(restore: Restore) {
@@ -1815,12 +1833,11 @@ class ChatViewModel(
         }
         // 带引用的提问：引用回到输入栏上方，输入栏只放提问。等待期间已经选了别的引用时留着它，
         // 被拒的提问连同引用块整段放回输入栏（网页 restoreComposerText 同样）。
-        val keepQuote = _state.value.quote != null
-        val (quote, text) = if (keepQuote) null to restore.text else ChatQuote.split(restore.text)
+        val text = if (_state.value.quote != null && restore.quote != null) ChatQuote.compose(restore.quote, restore.text) else restore.text
         updateDraft(mergeRejectedDraft(text, draft))
         _state.update { state ->
             state.copy(
-                quote = quote ?: state.quote,
+                quote = state.quote ?: restore.quote,
                 files = if (restore.files.isEmpty()) state.files
                 else restore.files + state.files.filterNot { current -> restore.files.any { it.uri == current.uri } },
                 // 笔记也排在前面；合起来超过上限也不删减（发送前提示用户移除，网页同样）。
@@ -1894,7 +1911,7 @@ class ChatViewModel(
     private fun rerun(messageId: String, text: String?) {
         val current = _state.value
         val sessionId = current.activeSessionId ?: return
-        if (current.sending || current.messagesLoading || current.messagesFailed || current.upload != null) return
+        if (!current.canStartTurn) return
         if (versionJob?.isActive == true) return
         val before = cache[sessionId].orEmpty()
         val index = before.indexOfFirst { it.id == messageId }
@@ -1926,7 +1943,7 @@ class ChatViewModel(
         )
         val run = TurnRun(sessionId, epoch)
         val turn = Turn(
-            assistantId, userId, rawText = "", files = emptyList(), pages = emptyList(), before = before,
+            assistantId, userId, Restore("", emptyList(), emptyList()), before = before,
             edit = text?.let { RejectedEdit(messageId, it) },
         )
         launchTurn(run) { runStream(run, turn, request) }
@@ -2028,7 +2045,7 @@ class ChatViewModel(
             onMessageIdChanged(key, turn.assistantId, done.assistantMessageId)
             return false
         }
-        if (!done.reconcilesLocally || turn.files.isNotEmpty() || turn.before != null) return false
+        if (!done.reconcilesLocally || turn.restore.files.isNotEmpty() || turn.before != null) return false
         val userIndex = list.indexOfFirst { it.id == turn.userId }
         if (userIndex < 0 || list.none { it.id == turn.assistantId }) return false
         // 提问前面那条要和服务端的父节点一致：前一回合的对账被取消（还是本机 ID）、别的设备加了消息时就重读。

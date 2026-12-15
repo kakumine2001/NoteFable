@@ -11,7 +11,6 @@ import com.kakumine.notefable.data.AppIconStore
 import com.kakumine.notefable.data.AppThemeStore
 import com.kakumine.notefable.data.AppIconSync
 import com.kakumine.notefable.data.AppIconSyncMemory
-import com.kakumine.notefable.data.IdentityGate
 import com.kakumine.notefable.data.IdentityMemory
 import com.kakumine.notefable.data.ImageCaches
 import com.kakumine.notefable.data.PersistentCache
@@ -21,7 +20,6 @@ import com.kakumine.notefable.data.ProposalStore
 import com.kakumine.notefable.data.PlayBilling
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import com.kakumine.notefable.data.NoteFableApi
 import com.kakumine.notefable.data.SystemText
 import com.kakumine.notefable.data.VoiceRecorder
@@ -100,9 +98,8 @@ class NoteFableApp : Application(), SingletonImageLoader.Factory {
                 get() = prefs.getBoolean("pending", false)
                 set(value) { prefs.edit().putBoolean("pending", value).commit() }
         }
-        val site = BuildConfig.BASE_URL.toHttpUrl()
         AppIconSync(appIcon, AccountApi(api.http), memory) {
-            if (IdentityGate.hasSession(cookieJar.loadForRequest(site))) api.identityGate.snapshot().epoch else null
+            if (api.hasSessionCookie) api.identityGate.snapshot().epoch else null
         }
     }
 

@@ -64,12 +64,12 @@ class ChatViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    private class MemorySettings : SettingsStore {
+    internal class MemorySettings : SettingsStore {
         override var modelId: String? = null
         override var reasoning: String? = null
     }
 
-    private class FakeBackend : ChatBackend {
+    internal class FakeBackend : ChatBackend {
         val requests = mutableListOf<ChatRequest>()
         var models: ModelsResponse? = ModelsResponse(
             defaultModel = "a",

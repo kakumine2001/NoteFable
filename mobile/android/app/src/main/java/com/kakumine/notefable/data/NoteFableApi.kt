@@ -69,7 +69,9 @@ class NoteFableApi(
     private val streamClient: OkHttpClient get() = http.streamClient
     private val uploadClient: OkHttpClient get() = http.uploadClient
     /** 身份没确定前只放一个请求（见 [IdentityGate]）；所有客户端都由 http.client 派生，都经过它。 */
-    val identityGate: IdentityGate get() = http.identityGate
+    override val identityGate: IdentityGate get() = http.identityGate
+    private val site = baseUrl.toHttpUrl()
+    override val hasSessionCookie: Boolean get() = IdentityGate.hasSession(cookieJar.loadForRequest(site))
 
     val httpClient: OkHttpClient get() = http.client
 

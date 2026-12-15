@@ -429,10 +429,11 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         pptxImportStorageLimit = null
     }
     val onSessionChanged by rememberUpdatedState(onIdentityChanged)
-    DisposableEffect(lifecycleOwner, noteEmbedHost, accountViewModel) {
+    DisposableEffect(lifecycleOwner, noteEmbedHost, accountViewModel, viewModel) {
+        val stopObserving = accountViewModel.observeSession(viewModel::setCheckingSession) { onSessionChanged() }
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) {
-                if (app.appIconSync.onForeground()) accountViewModel.refresh { onSessionChanged() }
+                accountViewModel.onForeground()
                 noteEmbedHost.onForeground()
                 appStarted = true
             }
@@ -442,7 +443,10 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            stopObserving()
+        }
     }
     // AI 生成幻灯片的向导：聊天的“＋”、笔记“…”菜单从这里打开。
     val openSlidesWizard: (SlidesWizardSource) -> Unit = { source ->
@@ -840,7 +844,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         }
         // 消息上的编辑、重新生成、版本切换、分支。分支出的新聊天叫「分支 · 原标题」（网页 branchChat）。
         val branchTitle = stringResource(R.string.branch_title, state.activeTitle ?: stringResource(R.string.new_chat))
-        val turnBusy = state.sending || state.versionSwitching || state.upload != null || state.messagesLoading
+        val turnBusy = !state.canStartTurn
         val turnActions = remember(viewModel, turnBusy, branchTitle) {
             TurnActions(
                 regenerate = viewModel::regenerate,
@@ -853,7 +857,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         }
         val showRecentNotes = notes.workspace == Workspace.Chat && state.messages.isEmpty() &&
             !state.messagesLoading && !state.messagesFailed && !state.sessionsLoading
-        val recentNotes = if (showRecentNotes) key(account.user?.email) {
+        val recentNotes = if (showRecentNotes) key(identityTick) {
             // An export or applied proposal refreshes notes.pages, including while chat stays open.
             val recent by produceState<List<NotePageSummary>>(emptyList(), notes.pages) {
                 try {

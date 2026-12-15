@@ -2,6 +2,10 @@ package com.kakumine.notefable.data
 
 /** 账号相关的服务端能力（Google 登录、读取资料、退出）。改资料和头像在 AccountApi（AccountProfileBackend）。拆成接口便于单元测试。 */
 interface AccountBackend {
+    /** 会话可能已经可以读取账号数据，而资料还没读到。无法判断时不能把网络失败当作退出。 */
+    val hasSessionCookie: Boolean? get() = null
+    val identityGate: IdentityGate? get() = null
+
     suspend fun account(): AccountResponse
 
     /** 第一步：向服务端要一次性 nonce（服务端同时写入签名 Cookie）。 */
