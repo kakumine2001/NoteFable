@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
   findFirst: vi.fn(), create: vi.fn(), updateMany: vi.fn(),
   canvasFindFirst: vi.fn(), canvasFindUnique: vi.fn(), canvasUpsert: vi.fn(),
   revisionCreate: vi.fn(), revisionFindFirst: vi.fn(), revisionFindMany: vi.fn(), revisionDeleteMany: vi.fn(),
-  raw: vi.fn(), unsafe: vi.fn(), queryRaw: vi.fn(), resolveParent: vi.fn(), schedule: vi.fn(), claim: vi.fn(), claimFiles: vi.fn(),
+  raw: vi.fn(), unsafe: vi.fn(), queryRaw: vi.fn(), resolveParent: vi.fn(), schedule: vi.fn(), claim: vi.fn(), claimFiles: vi.fn(), rollback: vi.fn(),
 }));
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "mine" }) }));
 vi.mock("@/lib/note-embeddings", () => ({ scheduleNoteEmbeddingSync: mocks.schedule }));
@@ -18,11 +18,13 @@ vi.mock("@/lib/prisma", () => {
   const noteCanvas = { findFirst: mocks.canvasFindFirst, findUnique: mocks.canvasFindUnique, upsert: mocks.canvasUpsert };
   const noteRevision = { create: mocks.revisionCreate, findFirst: mocks.revisionFindFirst, findMany: mocks.revisionFindMany, deleteMany: mocks.revisionDeleteMany };
   const storedFile = {
-    findMany: async ({ where }: { where: { path: { in: string[] } } }) => where.path.in.map(path => ({ path, deletingAt: null })),
+    findMany: async ({ where }: { where: { path: { in: string[] } } }) => where.path.in.map(path => ({ path, releasedAt: new Date(), deletingAt: null })),
     updateMany: mocks.claimFiles,
   };
   const tx = { notePage, noteCanvas, noteRevision, storedFile, $executeRaw: mocks.raw, $executeRawUnsafe: mocks.unsafe, $queryRaw: mocks.queryRaw };
-  return { databaseSchema: "notefable", prisma: { ...tx, $transaction: async (fn: (client: unknown) => unknown) => fn(tx) } };
+  return { databaseSchema: "notefable", prisma: { ...tx, $transaction: async (fn: (client: unknown) => unknown) => {
+    try { return await fn(tx); } catch (error) { mocks.rollback(); throw error; }
+  } } };
 });
 import { POST as create } from "./route";
 import { GET as read, PATCH as save } from "./[pageId]/route";
@@ -197,7 +199,7 @@ describe("reading and saving a whiteboard", () => {
     mocks.updateMany.mockResolvedValue({ count: 1 });
     const data = { elements: [{ id: "i1", type: "image", fileId: "f1" }], files: { f1: { dataURL: fileUrl("mine") }, f2: { url: fileUrl("mine") } } };
     expect((await save(patch({ title: "Board", data, version: 3 }), context)).status).toBe(200);
-    expect(mocks.claimFiles).toHaveBeenCalledWith({ where: { path: { in: ["note-files/mine/123e4567-e89b-12d3-a456-426614174000.png"] }, userId: "mine", deletingAt: null }, data: { releasedAt: null } });
+    expect(mocks.claimFiles).toHaveBeenCalledWith({ where: { path: { in: ["note-files/mine/123e4567-e89b-12d3-a456-426614174000.png"] }, userId: "mine", kind: "NOTE_FILE", deletingAt: null }, data: { releasedAt: null } });
     expect(mocks.claimFiles.mock.invocationCallOrder[0]).toBeLessThan(mocks.updateMany.mock.invocationCallOrder[0]);
     // 作成と履歴の復元でも同じく使用中へ戻す。
     vi.clearAllMocks();
@@ -249,6 +251,50 @@ describe("reading and saving a whiteboard", () => {
     mocks.findFirst.mockResolvedValueOnce({ kind: "whiteboard" }).mockResolvedValue({ id: "w1", kind: "whiteboard", title: "Board", icon: null, version: 4 });
     mocks.canvasFindUnique.mockResolvedValue({ hash: canvasHash(board()) });
     expect((await save(patch({ title: "Board", data: board(), version: 3 }), context)).status).toBe(200);
+    expect(mocks.canvasFindFirst).toHaveBeenCalledOnce();
+    expect(mocks.rollback).toHaveBeenCalledTimes(2);
+  });
+
+  it("compares JSONB when key order changes and requires the same live version for both checks", async () => {
+    const data = board("Reordered");
+    mocks.findFirst.mockResolvedValueOnce({ kind: "whiteboard" }).mockResolvedValue(row({ version: 4 }));
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    mocks.canvasFindUnique.mockResolvedValue({ hash: "writer-key-order" });
+    mocks.canvasFindFirst.mockResolvedValueOnce({ noteId: "w1" }).mockResolvedValueOnce(null);
+    const retry = () => save(patch({ title: "Board", data, version: 3 }), context);
+    expect((await retry()).status).toBe(200);
+    const where = { noteId: "w1", note: { id: "w1", userId: "mine", deletedAt: null, kind: "whiteboard", version: 4 } };
+    expect(mocks.canvasFindUnique).toHaveBeenCalledWith({ where, select: { hash: true } });
+    expect(mocks.canvasFindFirst).toHaveBeenCalledWith({ where: { ...where, data: { equals: data } }, select: { noteId: true } });
+    expect((await retry()).status).toBe(409);
+    mocks.canvasFindUnique.mockResolvedValueOnce(null);
+    expect((await retry()).status).toBe(409);
+    expect(mocks.canvasFindFirst).toHaveBeenCalledTimes(2);
+    expect(mocks.schedule).not.toHaveBeenCalled();
+  });
+
+  it.each(["note", "whiteboard", "slides"])("rolls back image and icon claims on unwritten %s saves", async (kind) => {
+    const icon = "upload:page-covers/mine/123e4567-e89b-12d3-a456-426614174001.png";
+    const image = { id: "i", type: "image", props: { url: fileUrl("mine"), name: "a.png" }, children: [] };
+    const content = kind === "note" ? { blocks: [image], cover: icon } : {
+      data: kind === "whiteboard" ? { elements: [], files: { f: { dataURL: fileUrl("mine") } } } : { slides: [{ id: "s", elements: [{ id: "i", src: fileUrl("mine") }] }] },
+    };
+    const { canvasHash } = await import("@/lib/canvas-store");
+    if (content.data) mocks.canvasFindUnique.mockResolvedValue({ hash: canvasHash(content.data) });
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    for (const status of [409, 404, 200, ...(kind === "note" ? [] : [423])]) {
+      vi.clearAllMocks();
+      const current = row({ kind, ...content, title: status === 200 ? "Saved" : "Newer", icon, locked: status === 423 });
+      mocks.findFirst.mockResolvedValueOnce({ kind }).mockResolvedValueOnce(status === 404 ? null : current);
+      const response = await save(patch({ ...content, title: "Saved", version: 1, icon }), context);
+      expect(response.status).toBe(status);
+      expect(mocks.claim).toHaveBeenCalledWith(expect.anything(), icon, "mine", "icon");
+      if (kind === "note") expect(mocks.claim).toHaveBeenCalledWith(expect.anything(), icon, "mine");
+      expect(mocks.claimFiles).toHaveBeenCalledOnce();
+      expect(mocks.rollback).toHaveBeenCalledOnce();
+      expect(mocks.schedule).not.toHaveBeenCalled();
+      expect(mocks.canvasUpsert).not.toHaveBeenCalled();
+    }
   });
 
   it("rejects canvas saves with 423 PAGE_LOCKED when the page was locked in another tab and does not overwrite content", async () => {

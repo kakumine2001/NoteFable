@@ -320,6 +320,7 @@ readStoredImage(storagePath, maxBytes?): Promise<Buffer>
 deleteStoredImage(storagePath): Promise<void>
 deleteStoredPrefix(prefix): Promise<void>
 listStoredFiles(prefix, cursor?, limit?): Promise<{ files, cursor? }>
+storedFileMetadata(storagePath): Promise<StoredFileListing | null>
 getStoredImageReadUrl(storagePath): Promise<string | null>
 getStoredImageReadGrant(storagePath, options?: { fresh?: boolean }): Promise<{ url, expiresAt } | null>
 storedImageRedirect(grant, now?, options?: { noStore?: boolean }): Response
@@ -327,6 +328,6 @@ openStoredImageStream(storagePath, signal?): Promise<ReadableStream<Uint8Array>>
 sharesForeignStorage(): boolean
 ```
 
-新文件不直接调用 `writeStoredImageAt`，而是经 `src/lib/stored-files.ts` 的 `storeFile()`：先检查存储上限并登记 `StoredFile` 行，再写文件；不用了的文件用 `discardStoredFiles()` 删除（文件和行一起）。`listStoredFiles` 只给清理任务的盘点和临时上传的清理用；`sharesForeignStorage()` 为真（本地开发用着与生产共享的 Blob token）时不运行清理。
+新文件不直接调用 `writeStoredImageAt`，而是经 `src/lib/stored-files.ts` 的 `storeFile()`：先检查存储上限并登记 `StoredFile` 行，再写文件；不用了的文件用 `discardStoredFiles()` 删除（文件和行一起）。写完会核对登记，账号已删除则清理迟到的文件。`storedFileMetadata` 用于核对未登记的旧文件，只读取大小和上传时间，确认文件不存在时返回 `null`，临时故障抛错。`listStoredFiles` 只给清理任务的盘点和临时上传的清理用；`sharesForeignStorage()` 为真（本地开发用着与生产共享的 Blob token）时不运行清理。
 
 上层 `/api/chat`、`/api/images`、封面/笔记文件/头像路由与账号删除等逻辑尽量不直接依赖具体供应商，这样未来从 Vercel Blob 换 S3 / R2 时不需要重写业务流程。

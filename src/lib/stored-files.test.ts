@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
-  const stored = { findMany: vi.fn(), updateMany: vi.fn(), updateManyAndReturn: vi.fn(), deleteMany: vi.fn(), create: vi.fn(), createMany: vi.fn() };
+  const stored = { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), updateManyAndReturn: vi.fn(), deleteMany: vi.fn(), create: vi.fn(), createMany: vi.fn() };
   const prisma = {
     storedFile: stored,
     notePage: { findMany: vi.fn() },
@@ -14,10 +14,10 @@ const mocks = vi.hoisted(() => {
     $executeRaw: vi.fn(),
     $transaction: vi.fn(),
   };
-  return { prisma, remove: vi.fn(), write: vi.fn(), list: vi.fn(), foreign: vi.fn(), after: vi.fn() };
+  return { prisma, remove: vi.fn(), write: vi.fn(), list: vi.fn(), metadata: vi.fn(), foreign: vi.fn(), after: vi.fn() };
 });
 vi.mock("@/lib/prisma", () => ({ databaseSchema: "notefable", prisma: mocks.prisma }));
-vi.mock("@/lib/storage", () => ({ deleteStoredImage: mocks.remove, writeStoredImageAt: mocks.write, listStoredFiles: mocks.list, sharesForeignStorage: mocks.foreign }));
+vi.mock("@/lib/storage", () => ({ deleteStoredImage: mocks.remove, writeStoredImageAt: mocks.write, listStoredFiles: mocks.list, storedFileMetadata: mocks.metadata, sharesForeignStorage: mocks.foreign }));
 vi.mock("next/server", () => ({ after: mocks.after }));
 import {
   FILE_GRACE_MS, NOTE_FILE_OWNERS_PER_BATCH, NOTE_FILE_REFERENCE, assertStorageRoom, claimCanvasFiles, claimStoredFiles, collectUnusedFiles, discardUnreferencedNoteFiles, inventoryStoredFiles, limitNoteFileOwners,
@@ -89,6 +89,39 @@ describe("storage quota", () => {
     await expect(storeFile(member, { path: "note-files/m1/a.png", kind: "NOTE_FILE", buffer: Buffer.alloc(3), mimeType: "image/png" })).rejects.toThrow("blob down");
     expect(mocks.prisma.storedFile.updateMany).toHaveBeenCalledWith({ where: { path: "note-files/m1/a.png" }, data: { releasedAt: expect.any(Date), deletingAt: expect.any(Date) } });
   });
+
+  const upload = { path: "note-files/m1/a.png", kind: "NOTE_FILE" as const, buffer: Buffer.alloc(3), mimeType: "image/png" };
+
+  it.each([null, { userId: null, deletingAt: new Date() }, { userId: member.id, deletingAt: new Date() }])("cleans up late writes if deletion won the race (%o)", async (row) => {
+    used(0);
+    mocks.write.mockResolvedValue(upload.path);
+    mocks.prisma.storedFile.findUnique.mockResolvedValue(row);
+    await expect(storeFile(member, upload)).rejects.toMatchObject({ status: 404 });
+    expect(mocks.prisma.storedFile.findUnique.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.write.mock.invocationCallOrder[0]);
+    expect(mocks.remove).toHaveBeenCalledWith(upload.path);
+  });
+
+  it("keeps a deletion record if cleanup of a late upload fails", async () => {
+    used(0);
+    mocks.prisma.storedFile.findUnique.mockResolvedValue(null);
+    mocks.remove.mockRejectedValue(new Error("storage unavailable"));
+    await expect(storeFile(member, upload)).rejects.toThrow("storage unavailable");
+    expect(mocks.prisma.storedFile.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ path: upload.path, userId: null, deletingAt: expect.any(Date) })], skipDuplicates: true,
+    });
+  });
+
+  it("keeps a completed upload intact on transient verification errors", async () => {
+    used(0);
+    mocks.write.mockResolvedValue(upload.path);
+    mocks.prisma.storedFile.findUnique.mockRejectedValueOnce(new Error("connection lost"))
+      .mockResolvedValueOnce({ userId: "another", deletingAt: null }).mockResolvedValue({ userId: member.id, deletingAt: null });
+    await expect(storeFile(member, upload)).rejects.toThrow("connection lost");
+    await expect(storeFile(member, upload)).rejects.toMatchObject({ status: 404 });
+    await expect(storeFile(member, upload)).resolves.toBe(upload.path);
+    expect(mocks.remove).not.toHaveBeenCalled();
+    expect(mocks.prisma.storedFile.updateMany).not.toHaveBeenCalled();
+  });
 });
 
 describe("references", () => {
@@ -99,6 +132,12 @@ describe("references", () => {
       { type: "file", props: { url: `/api/pages/files?key=note-files/m1/${uuid(2).toUpperCase()}.pdf&name=b` } },
     ]);
     expect([...body.matchAll(pattern)].map((match) => match[1].toLowerCase())).toEqual([uuid(1), uuid(2)]);
+    const path = `note-files/m1/${uuid(3)}.pdf`;
+    const encoded = [...path].map((c) => `%${c.charCodeAt(0).toString(16)}`).join("");
+    for (const key of [encoded, path.replace("note-files", "note%2Dfiles").replace("m1", "m%31")]) {
+      expect(decodeURIComponent(pattern.exec(key)![1])).toBe(uuid(3));
+      pattern.lastIndex = 0;
+    }
   });
 
   it("checks each kind of file in its own place", async () => {
@@ -168,7 +207,7 @@ describe("claiming the files of whiteboards and slide decks", () => {
     expect(query.sql).toContain('JOIN "notefable"."NotePage" p ON p."id" = c."noteId" AND p."userId" = ');
     expect(query.values).toEqual(expect.arrayContaining(["m1", "w1", "w2", NOTE_FILE_REFERENCE]));
     expect(tx.storedFile.updateMany).toHaveBeenCalledWith({
-      where: { path: { in: [path] }, userId: "m1", deletingAt: null },
+      where: { path: { in: [path] }, userId: "m1", kind: "NOTE_FILE", deletingAt: null },
       data: { releasedAt: null },
     });
     tx.storedFile.updateMany.mockResolvedValueOnce({ count: 0 });
@@ -219,29 +258,69 @@ describe("claiming the files of whiteboards and slide decks", () => {
     expect(mocks.prisma.storedFile.updateMany).not.toHaveBeenCalled();
 
     // deletingAt のない通常の行はロックを取った上で使用中へ戻す。
-    mocks.prisma.storedFile.findMany.mockResolvedValueOnce([{ path: keepPath, deletingAt: null }]);
+    mocks.prisma.storedFile.findMany.mockResolvedValueOnce([{ path: keepPath, releasedAt: new Date(), deletingAt: null }]);
     mocks.prisma.storedFile.updateMany.mockResolvedValueOnce({ count: 1 });
     await claimStoredFiles(mocks.prisma as never, [keepPath], "m1");
     expect(mocks.prisma.storedFile.updateMany).toHaveBeenCalledWith({
-      where: { path: { in: [keepPath] }, userId: "m1", deletingAt: null },
+      where: { path: { in: [keepPath] }, userId: "m1", kind: "NOTE_FILE", deletingAt: null },
       data: { releasedAt: null },
     });
   });
 
   it("rejects partial claims when collection marks or removes a previously observed file", async () => {
     const paths = [1, 2].map((n) => `note-files/m1/${uuid(n)}.png`);
-    mocks.prisma.storedFile.findMany.mockResolvedValueOnce(paths.map(path => ({ path, deletingAt: null })));
+    mocks.prisma.storedFile.findMany.mockResolvedValueOnce(paths.map(path => ({ path, releasedAt: new Date(), deletingAt: null })));
     mocks.prisma.storedFile.updateMany.mockResolvedValueOnce({ count: 1 });
     await expect(claimStoredFiles(mocks.prisma as never, paths, "m1")).rejects.toMatchObject({ status: 400 });
     expect(mocks.prisma.storedFile.findMany).toHaveBeenCalledWith({
-      where: { path: { in: paths }, userId: "m1", OR: [{ releasedAt: { not: null } }, { deletingAt: { not: null } }] },
-      select: { path: true, deletingAt: true },
+      where: { path: { in: paths }, userId: "m1", kind: "NOTE_FILE" },
+      select: { path: true, releasedAt: true, deletingAt: true },
     });
   });
 
-  it("leaves held and untracked legacy files alone", async () => {
+  it("uses only one metadata query for tracked files, even when a Preview has no matching bytes", async () => {
+    const path = `note-files/m1/${uuid(1)}.png`;
+    const current = vi.fn();
+    mocks.prisma.storedFile.findMany.mockResolvedValueOnce([{ path, releasedAt: null, deletingAt: null }]);
+    await claimStoredFiles(mocks.prisma as never, [path, path], "m1", current);
+    expect(mocks.prisma.storedFile.findMany).toHaveBeenCalledOnce();
+    expect(current).not.toHaveBeenCalled();
+    expect(mocks.metadata).not.toHaveBeenCalled();
+    expect(mocks.prisma.storedFile.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("allows a missing reference to stay in place, but rejects new missing files including a different extension", async () => {
+    const path = `note-files/m1/${uuid(1)}.png`;
+    const fresh = path.replace(".png", ".pdf");
+    const current = vi.fn(async () => [path]);
+    mocks.prisma.storedFile.findMany.mockResolvedValue([]);
+    mocks.metadata.mockResolvedValue(null);
+    await claimStoredFiles(mocks.prisma as never, [path], "m1", current);
+    expect(mocks.metadata).not.toHaveBeenCalled();
+    await expect(claimStoredFiles(mocks.prisma as never, [path, fresh], "m1", current)).rejects.toMatchObject({ status: 400 });
+    expect(mocks.metadata).toHaveBeenCalledExactlyOnceWith(fresh);
+    expect(mocks.prisma.storedFile.createMany).not.toHaveBeenCalled();
+  });
+
+  it("adopts untracked legacy bytes once, and rechecks a concurrent inventory registration", async () => {
+    const path = `note-files/m1/${uuid(1)}.png`;
+    const uploadedAt = new Date(10);
+    mocks.prisma.storedFile.findMany.mockResolvedValue([]);
+    mocks.metadata.mockResolvedValue({ path, size: 18, uploadedAt });
+    mocks.prisma.storedFile.createMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    await claimStoredFiles(mocks.prisma as never, [path, path], "m1");
+    expect(mocks.metadata).toHaveBeenCalledExactlyOnceWith(path);
+    expect(mocks.prisma.storedFile.createMany).toHaveBeenCalledWith({
+      data: [{ path, userId: "m1", kind: "NOTE_FILE", size: 18, createdAt: uploadedAt }], skipDuplicates: true,
+    });
+    expect(mocks.prisma.storedFile.updateMany).not.toHaveBeenCalled();
+    await expect(claimStoredFiles(mocks.prisma as never, [path], "m1")).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("does not probe a foreign legacy key", async () => {
     mocks.prisma.storedFile.findMany.mockResolvedValueOnce([]);
-    await claimStoredFiles(mocks.prisma as never, [`note-files/m1/${uuid(1)}.png`], "m1");
+    await expect(claimStoredFiles(mocks.prisma as never, [`note-files/m2/${uuid(1)}.png`], "m1")).rejects.toMatchObject({ status: 400 });
+    expect(mocks.metadata).not.toHaveBeenCalled();
     expect(mocks.prisma.storedFile.updateMany).not.toHaveBeenCalled();
   });
 
@@ -340,15 +419,47 @@ describe("inventory of files from before the records", () => {
       where.path.in.includes(`note-files/m1/${uuid(3)}.png`) ? [{ path: `note-files/m1/${uuid(3)}.png`, size: null }] : []);
     mocks.prisma.user.findMany.mockResolvedValue([{ id: "m1" }]);
     mocks.prisma.attachment.findMany.mockResolvedValue([{ imageStoragePath: "images/2026/01/01/a.png", message: { session: { userId: "m1" } } }]);
+    mocks.metadata.mockResolvedValueOnce({ path: `note-files/m1/${uuid(1)}.png`, size: 10, uploadedAt: new Date(1) })
+      .mockResolvedValueOnce({ path: "images/2026/01/01/a.png", size: 40, uploadedAt: new Date(4) });
     const now = new Date(Date.UTC(2026, 10, 23));
 
     const state = await inventoryStoredFiles(null, Date.now() + 60_000, now);
     expect(state).toEqual({ index: 0, finishedAt: now.toISOString() });
+    expect(mocks.metadata).toHaveBeenCalledTimes(2);
     expect(mocks.prisma.storedFile.updateMany).toHaveBeenCalledWith({ where: { path: `note-files/m1/${uuid(3)}.png`, size: null }, data: { size: 30 } });
     expect(mocks.prisma.storedFile.createMany.mock.calls.map(([args]) => args.data)).toEqual([
       [{ path: `note-files/m1/${uuid(1)}.png`, userId: "m1", kind: "NOTE_FILE", size: 10, releasedAt: null, checkedAt: null, createdAt: new Date(1) }],
       [{ path: "images/2026/01/01/a.png", userId: "m1", kind: "CHAT_IMAGE", size: 40, releasedAt: null, checkedAt: null, createdAt: new Date(4) }],
     ]);
+  });
+
+  it("skips a stale listing when immediate cleanup removed the unclaimed upload", async () => {
+    const path = `note-files/m1/${uuid(1)}.png`;
+    mocks.list.mockResolvedValueOnce({ files: [{ path, size: 42, uploadedAt: new Date(1) }] }).mockResolvedValue({ files: [] });
+    mocks.prisma.storedFile.findMany.mockResolvedValue([]);
+    mocks.prisma.user.findMany.mockResolvedValue([{ id: "m1" }]);
+    mocks.metadata.mockResolvedValue(null);
+    await inventoryStoredFiles(null, Date.now() + 10_000);
+    expect(mocks.metadata).toHaveBeenCalledExactlyOnceWith(path);
+    expect(mocks.prisma.storedFile.createMany).not.toHaveBeenCalled();
+  });
+
+  it("revisits a partially verified inventory page without advancing the cursor", async () => {
+    const files = Array.from({ length: 9 }, (_, n) => ({ path: `note-files/m1/${uuid(n)}.png`, size: 42, uploadedAt: new Date(1) }));
+    const deadline = Date.now() + 1000;
+    mocks.list.mockResolvedValue({ files, cursor: "next" });
+    mocks.prisma.storedFile.findMany.mockResolvedValue([]);
+    mocks.prisma.user.findMany.mockResolvedValue([{ id: "m1" }]);
+    mocks.metadata.mockImplementation(async (path: string) => {
+      vi.setSystemTime(deadline + 1);
+      return files.find((file) => file.path === path);
+    });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const state = { index: 0, cursor: "here" };
+      expect(await inventoryStoredFiles(state, deadline)).toEqual(state);
+      expect(mocks.prisma.storedFile.createMany.mock.calls[0][0].data).toHaveLength(8);
+    } finally { vi.useRealTimers(); }
   });
 
   it("continues from the saved position when time runs out", async () => {
