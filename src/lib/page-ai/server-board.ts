@@ -1,7 +1,7 @@
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { createCanvas, GlobalFonts, Image, loadImage, Path2D, type SKRSContext2D } from "@napi-rs/canvas";
-import { renderElement, type RenderEnvironment } from "@excalidraw/element";
+import { getElementsOverlappingFrame, isFrameClippable, renderElement, type RenderEnvironment } from "@excalidraw/element";
 import rough from "roughjs";
 import sharp from "sharp";
 import { isImageExtension, MAX_NOTE_FILE_BYTES, parseNoteFileUrl, sniffImage } from "@/lib/note-file-keys";
@@ -110,8 +110,21 @@ export async function renderBoard(page: Pick<AdapterPage, "data">, target: Board
     (typeof el.frameId !== "string" || (frames.has(el.frameId) && frames.get(el.frameId)?.opacity !== 0)));
   const box = area(board, target);
   if (!box || box.width <= 0 || box.height <= 0 || !Object.values(box).every(Number.isFinite)) return null;
-  const isFrame = target.scope === "snapshot" && target.frameId;
-  const visible = board.filter(el => (!isFrame || el.frameId === isFrame) && boxesOverlap(layoutBounds(el), box, 5));
+  const map = new Map(board.map(el => [el.id, el]));
+  const frame = target.scope === "snapshot" && target.frameId ? map.get(target.frameId) : undefined;
+  let visible: WhiteboardElement[];
+  if (frame) {
+    // Match the editor export: a frame can contain unassigned shapes and
+    // crossing arrows, including their bound text, not just its children.
+    if (!board.every(supported)) return null;
+    try {
+      type Overlap = Parameters<typeof getElementsOverlappingFrame>;
+      visible = (getElementsOverlappingFrame(board as unknown as Overlap[0], frame as unknown as Overlap[1],
+        map as unknown as Overlap[2]) as unknown as WhiteboardElement[]).filter(el => el.id !== frame.id);
+    } catch {
+      return null;
+    }
+  } else visible = board.filter(el => boxesOverlap(layoutBounds(el), box, 5));
   if (!visible.length || visible.length > 3000 || !visible.every(supported)) return null;
   // Bound expensive rough hachure fills, long text and strokes independently
   // of output resolution. A tiny preview may still represent a huge scene.
@@ -129,7 +142,6 @@ export async function renderBoard(page: Pick<AdapterPage, "data">, target: Board
   const ctx = canvas.getContext("2d");
   configureBoardFonts(ctx);
   const rc = rough.canvas(canvas as unknown as HTMLCanvasElement);
-  const map = new Map(board.map(el => [el.id, el]));
   const background = appState.viewBackgroundColor ?? "#ffffff";
   const imageCache = new Map();
   const config = {
@@ -139,7 +151,7 @@ export async function renderBoard(page: Pick<AdapterPage, "data">, target: Board
   } as Render[5];
   const state = {
     theme: "light", zoom: { value: 1 }, scrollX: 0, scrollY: 0,
-    frameRendering: { enabled: true, outline: !isFrame, clip: true },
+    frameRendering: { enabled: true, outline: !frame, clip: true },
   } as Render[6];
 
   ctx.fillStyle = background;
@@ -159,7 +171,7 @@ export async function renderBoard(page: Pick<AdapterPage, "data">, target: Board
         imageCache.set(el.fileId, image);
       }
       ctx.save();
-      if (parent) {
+      if (parent && isFrameClippable(el as Render[0], map as unknown as Render[2])) {
         const clip = layoutBounds(parent);
         ctx.beginPath();
         ctx.rect(clip.x, clip.y, clip.width, clip.height);

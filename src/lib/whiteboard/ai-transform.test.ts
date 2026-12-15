@@ -16,6 +16,29 @@ const setup = async () => buildWhiteboardScene({ elements: [
 ] });
 
 describe("selection transforms", () => {
+  it("attaches to the actual edge of a rotated thin shape, including after subsequent moves", async () => {
+    const { data, created: { a, b, edge } } = await buildWhiteboardScene({ elements: [
+      { type: "rectangle", ref: "a", x: 0, y: 0, width: 200, height: 20, angle: 45 },
+      { type: "rectangle", ref: "b", x: 350, y: 0, width: 50, height: 20 },
+      { type: "arrow", ref: "edge", fromRef: "a", toRef: "b" },
+    ] });
+    expect(get(data, edge).x).toBeCloseTo(100 + 10 * Math.SQRT2 + 6, 1);
+    expect(get(data, edge).startBinding).toMatchObject({ elementId: a, fixedPoint: [0.55, 0] });
+    const moved = edit(data, [{ op: "update_element", elementId: b, x: 420 }]);
+    expect(get(moved.data, edge).x).toBeCloseTo(120.14, 1);
+  });
+
+  it("updates one free end of a rotated arrow without moving its other end", () => {
+    const arrow = { id: "r", type: "arrow", width: 100, height: 0, points: [[0, 0], [100, 0]], x: 20, y: 20, angle: Math.PI / 2 };
+    const { data } = edit({ elements: [arrow] }, [{ op: "update_element", elementId: "r", toPoint: [200, 150] }]);
+    expect(get(data, "r")).toMatchObject({ angle: 0, x: 70, y: -30, points: [[0, 0], [130, 180]] });
+  });
+
+  it("switches stroke variability and smoothing in place while keeping the pressure samples", () => {
+    const original = edit({}, [{ op: "draw", elementType: "freedraw", points: [[5, 4], [100, 80]], pressures: [0.3, 0.9], ref: "p" }]);
+    const { data } = edit(original.data, [{ op: "update_element", elementId: original.created.p, variability: "constant", streamline: 0.75 }]);
+    expect(data.elements[0]).toMatchObject({ pressures: [0.3, 0.9], strokeOptions: { variability: "constant", streamline: 0.75 } });
+  });
   it("moves, resizes and rotates exact geometry, recenters labels, and keeps the bound arrow attached", async () => {
     const { data, created: { a, b, ab } } = await setup();
     const result = edit(data, [

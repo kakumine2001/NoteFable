@@ -227,12 +227,11 @@ function boundPath(input: Fields, resolve: (ref: string) => WhiteboardElement | 
   const start = !from ? point(input.fromPoint) : null;
   const end = !to ? point(input.toPoint) : null;
   const box = ([x, y]: Point) => ({ x, y, width: 0, height: 0 });
-  const geom = computeArrowGeometry(from ? layoutBounds(from) : box(start!), to ? layoutBounds(to) : box(end!));
+  const geom = computeArrowGeometry(from ?? box(start!), to ?? box(end!));
   const { x, y, points: [, [dx, dy]] } = geom;
-  const anchorFixed = from ? geom.startFixedPoint : geom.endFixedPoint;
   return {
     points: [start ?? [x, y], end ?? [x + dx, y + dy]],
-    horizontal: anchorFixed[0] === 0 || anchorFixed[0] === 1,
+    horizontal: geom.horizontal,
     bind(arrow: WhiteboardElement) {
       if (from) {
         arrow.startBinding = { elementId: from.id, fixedPoint: geom.startFixedPoint, mode: "orbit" };
@@ -272,6 +271,9 @@ export function drawElement(input: Fields, options: {
   const kind = choice(input.type, "type", DRAW_TYPES);
   const highlighter = kind === "highlighter";
   const type = highlighter ? "freedraw" : nativeShape(kind);
+  if (type !== "freedraw" && (input.variability != null || input.streamline != null || input.pressures != null)) {
+    throw new WhiteboardEditError("Pressure and smoothing are for pen or highlighter strokes only.");
+  }
   const fixed = isEqualShape(kind) ? equalShapeSize(input) : null;
   const sticky = type === "stickynote";
   const path = type === "line" || type === "arrow" || type === "freedraw";
@@ -302,7 +304,10 @@ export function drawElement(input: Fields, options: {
         && pressures.every((v) => typeof v === "number" && v >= 0 && v <= 1);
       skeleton.pressures = valid ? pressures : [];
       skeleton.simulatePressure = !valid;
-      skeleton.strokeOptions = { variability: highlighter ? "constant" : "variable", streamline: 0.5 };
+      skeleton.strokeOptions = {
+        variability: choice(input.variability ?? (highlighter ? "constant" : "variable"), "variability", ["constant", "variable"]),
+        streamline: numberIn(input.streamline ?? 0.5, "streamline", 0, 1),
+      };
     } else if (type === "arrow") {
       skeleton.elbowed = elbowed;
       skeleton.roundness = arrowType === "round" ? { type: 2 } : null;

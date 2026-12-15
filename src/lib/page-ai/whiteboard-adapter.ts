@@ -48,6 +48,8 @@ const drawingProperties = {
   fromPoint: { ...point, type: ["array", "null"] },
   toPoint: { ...point, type: ["array", "null"] },
   pressures: { type: ["array", "null"], items: { type: "number" }, description: "Pen pressure 0–1 per point." },
+  variability: { ...optionalChoice("variable", "constant"), description: "Pen width: pressure-sensitive or constant. Can be changed without redrawing the stroke." },
+  streamline: { ...nullableNumber, description: "Stroke smoothing 0–1." },
   closed: nullableBoolean,
   strokeColor: nullableString, backgroundColor: nullableString, textColor: nullableString,
   strokeWidth: { type: ["number", "null"], description: "Stroke width in px: shapes/lines 1–16 (thin=1, medium=2, bold=4); pen/highlighter 0.5–16 (thin=0.5, medium=1, bold=2, extraBold=4)." },

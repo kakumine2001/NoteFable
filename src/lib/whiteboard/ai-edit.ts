@@ -1056,6 +1056,8 @@ export type WhiteboardEditOp = {
   fromPoint?: [number, number] | null;
   toPoint?: [number, number] | null;
   pressures?: number[] | null;
+  variability?: "variable" | "constant" | null;
+  streamline?: number | null;
   closed?: boolean | null;
   group?: string | string[] | null;
   strokeColor?: string | null;
@@ -1295,6 +1297,7 @@ function applyWhiteboardEditsAt(
 
   const groups = drawingGroups(newId);
   let drawingCount = 0;
+  let duplicatedBytes = 0;
   const refMap = new Map<string, string>();
   const changes: ProposalChange[] = [];
   const focusIds = new Set<string>();
@@ -2081,7 +2084,8 @@ function applyWhiteboardEditsAt(
       let focused = selection.items;
       let change: ProposalChange["op"] = "move";
       if (op.op === "duplicate_elements") {
-        const { copies, primaryId } = duplicateSelection(selection, op, newId, MAX_SCENE_ELEMENTS - drawingCount);
+        const { copies, primaryId, bytes } = duplicateSelection(selection, op, newId, MAX_SCENE_ELEMENTS - drawingCount, MAX_CANVAS_BYTES.whiteboard - duplicatedBytes);
+        duplicatedBytes += bytes;
         drawingCount += copies.length;
         for (const copy of copies) {
           if (usedIds.has(copy.id)) throw new WhiteboardEditError("Duplicate element ID.");
@@ -2378,6 +2382,14 @@ function applyWhiteboardEditsAt(
         changed = true;
       }
       const style = target.type === "frame" ? {} : drawingStyle(target.type, op);
+      if (op.variability != null || op.streamline != null) {
+        if (target.type !== "freedraw") throw new WhiteboardEditError("Pressure and smoothing are for pen or highlighter strokes only.");
+        const options = target.strokeOptions as { variability?: string; streamline?: number } | undefined;
+        style.strokeOptions = {
+          variability: choice(op.variability ?? options?.variability ?? "variable", "variability", ["constant", "variable"]),
+          streamline: numberIn(op.streamline ?? options?.streamline ?? 0.5, "streamline", 0, 1),
+        };
+      }
       // Apply geometry once, with the whole selection and its lock checks.
       delete style.angle;
       // strokeStyle was already applied and summarized above.

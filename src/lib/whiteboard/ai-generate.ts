@@ -46,7 +46,7 @@ export function whiteboardGenerateInstructions(hasMaterial: boolean): string {
     "rectangle, ellipse, diamond, square, circle: optional x,y,width,height. Optional bound text (or label). Text options: fontSize 10–120 or small/medium/large/xl, fontFamily normal/hand/code, textAlign left/center/right, verticalAlign top/middle/bottom.",
     "text: x,y,text and optional wrapping width. stickynote: x,y,text and optional width,height.",
     'line: points (2–2000 pairs), optional closed. Example {"type":"line","points":[[40,90],[80,20],[120,90]],"closed":true,"backgroundColor":"#90cdf4"}.',
-    "freedraw (pen, default strokeWidth 1; 0.5 thin/1 medium/2 bold) and highlighter (default translucent yellow, strokeWidth 4): points, strokeWidth 0.5–16, optional pressures (0–1 per point).",
+    "freedraw (pen, default strokeWidth 1; 0.5 thin/1 medium/2 bold) and highlighter (default translucent yellow, strokeWidth 4): points, strokeWidth 0.5–16, optional pressures (0–1 per point), variability variable/constant and streamline 0–1.",
     "arrow: use fromRef + toRef to bind shapes, fromRef + toPoint or fromPoint + toRef to bind one end, or points for a free path. Optional text, arrowType sharp/round/elbowed, startArrowhead/endArrowhead none/arrow/triangle/dot/bar.",
     "frame: ref,name and either x,y,width,height or omit all four to fit its children. Children set frameRef.",
     'mindmap: source as indented text, one root and two more spaces per level, e.g. "Energy\\n  Kinetic\\n  Potential"; optional direction right/both.',

@@ -39,6 +39,16 @@ beforeEach(async () => {
 });
 
 describe("whiteboard pixels and transfer into a slide", () => {
+  it("matches manual export for unassigned shapes inside the frame without including distant content", async () => {
+    const { data } = await buildWhiteboardScene({ elements: [
+      { type: "square", x: 40, y: 30, width: 40, backgroundColor: "#ff0000" },
+      { type: "square", x: 400, y: 30, width: 40, backgroundColor: "#0000ff" },
+    ] });
+    const result = await renderBoard({ data: { elements: [frame, ...data.elements] } }, { scope: "snapshot", frameId: "f" }, "u1");
+    const pixel = await sharp(result!.buffer).extract({ left: 120, top: 100, width: 1, height: 1 }).removeAlpha().raw().toBuffer();
+    expect([...pixel]).toEqual([255, 0, 0]);
+  });
+
   it("renders a mislabeled diagram request as an actual sharp square with no label", async () => {
     const draft = await whiteboardAdapter.edit!.propose({ ...ctx, userRequest: "正方形" }, { ...board, data: { elements: [] } }, {
       operations: [{ op: "add_element", elementType: "rectangle", text: "正方形", width: 150, height: 64, color: "blue" }],

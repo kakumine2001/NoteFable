@@ -136,6 +136,7 @@ function shapeFacts(el: WhiteboardElement, layer: number) {
     ...(type === "rectangle" || type === "diamond" ? { rounded: !!el.roundness } : {}),
     frameId, groupIds, locked, strokeColor, backgroundColor, fillStyle, strokeWidth, strokeStyle, roughness,
     opacity, fontSize, textAlign, containerId, startArrowhead, endArrowhead,
+    ...(el.type === "freedraw" ? { strokeOptions: el.strokeOptions, simulatePressure: el.simulatePressure } : {}),
     ...(Array.isArray(el.points) ? { points: el.points.length, first: el.points[0], last: el.points.at(-1) } : {}),
   };
 }

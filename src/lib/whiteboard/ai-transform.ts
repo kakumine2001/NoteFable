@@ -4,12 +4,12 @@ import type { WhiteboardEditOp } from "./ai-edit";
 import { verifyShapeSize } from "./ai-geometry";
 import { fitContainerLabel, fitFreeText, fitStickyNoteLabel } from "./ai-label";
 import {
-  bindingId, buildUnitIndex, containsBox, layoutBounds, isBoundText, quoteId, elementBounds, unionBoxes,
+  bindingId, buildUnitIndex, containsBox, layoutBounds, worldArrowPoints, isBoundText, quoteId, elementBounds, unionBoxes,
   WhiteboardEditError, type LayoutSession, type LayoutUnit,
 } from "./ai-layout";
 import { remapMindmapDuplicates, type SceneElement } from "./mindmap/editing";
 import { mindmapDataOf } from "./mindmap/model";
-import type { WhiteboardElement } from "./scene";
+import { storedSize, type WhiteboardElement } from "./scene";
 import { withServerDom } from "./server-dom";
 
 export const LAYERS = ["front", "forward", "backward", "back"] as const;
@@ -126,7 +126,7 @@ export function layerSelection({ units, elements, ids, index }: Selection, op: W
   return elements.map((el) => !el.isDeleted && owner.has(el.id) ? ordered[n++] : el);
 }
 
-export function duplicateSelection(selection: Selection, op: WhiteboardEditOp, newId: () => string, remaining: number) {
+export function duplicateSelection(selection: Selection, op: WhiteboardEditOp, newId: () => string, remaining: number, remainingBytes: number) {
   const { items, elements, ids, targets, session } = selection;
   // Include the connectors of a duplicated diagram even if the model only
   // supplied the shapes. Never attach the copies to an original endpoint.
@@ -141,6 +141,9 @@ export function duplicateSelection(selection: Selection, op: WhiteboardEditOp, n
   }
   if (included.size > remaining) throw new WhiteboardEditError("Too many elements to duplicate in one call.");
   const source = included.size === items.length ? items : elements.filter((el) => !el.isDeleted && included.has(el.id));
+  // A collapsed mind map can carry a large hidden subtree in one element.
+  const bytes = storedSize({ elements: source });
+  if (bytes > remainingBytes) throw new WhiteboardEditError("Duplicating this selection would exceed the board size limit.");
   const locked = source.find((el) => el.locked);
   if (locked) throw new WhiteboardEditError(`Cannot duplicate locked element ${quoteId(locked.id)}.`);
   const original = source.map((el) => ({ ...el, version: num(el.version, 1), groupIds: groups(el) }));
@@ -167,7 +170,7 @@ export function duplicateSelection(selection: Selection, op: WhiteboardEditOp, n
     copy.y = num(copy.y) + dy;
   }
   checkDrawingBounds(copies);
-  return { copies, primaryId: result.origIdToDuplicateId.get(targets[0].id)! };
+  return { copies, primaryId: result.origIdToDuplicateId.get(targets[0].id)!, bytes };
 }
 
 function delta(absolute: unknown, offset: unknown, start: number, axis: string, fallback = 0) {
@@ -307,7 +310,7 @@ export function redrawPath(
   session.syncArrows();
   session.noteBefore(target);
   const previous = Array.isArray(target.points) ? target.points : [];
-  const absolute = (p: unknown) => Array.isArray(p) ? [num(target.x) + num(p[0]), num(target.y) + num(p[1])] : null;
+  const world = arrow ? worldArrowPoints(target) : [];
   const originalStart = bindingId(target.startBinding), originalEnd = bindingId(target.endBinding);
   const endpoint = (id: unknown, point: unknown, original: string | null) => {
     if (point != null) return;
@@ -319,8 +322,8 @@ export function redrawPath(
   const from = arrow ? endpoint(op.fromId, op.fromPoint, originalStart) : undefined;
   const to = arrow ? endpoint(op.toId, op.toPoint, originalEnd) : undefined;
   if ((from || to) && op.points) throw new WhiteboardEditError("For a bound arrow use fromId, toId, fromPoint or toPoint. Supply both free endpoints to detach it.");
-  const start = op.fromPoint ?? absolute(previous[0]);
-  const end = op.toPoint ?? absolute(previous.at(-1));
+  const start = op.fromPoint ?? world[0];
+  const end = op.toPoint ?? world.at(-1);
   const reroute = op.fromPoint != null || op.toPoint != null || target.elbowed && op.arrowType != null;
   const original = op.closed === false && target.polygon ? previous.slice(0, -1) : previous;
   if (op.pressures != null && (!Array.isArray(op.pressures) || op.pressures.length !== (op.points ?? previous).length ||

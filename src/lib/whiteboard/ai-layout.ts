@@ -998,49 +998,45 @@ export function shortLabel(text: string, fallback: string): string {
 
 // ---- 矢印 ----
 
-export function computeArrowGeometry(from: Box, to: Box) {
-  const fromCx = from.x + from.width / 2;
-  const fromCy = from.y + from.height / 2;
-  const toCx = to.x + to.width / 2;
-  const toCy = to.y + to.height / 2;
-  const dx = toCx - fromCx;
-  const dy = toCy - fromCy;
-
-  let startX: number;
-  let startY: number;
-  let endX: number;
-  let endY: number;
-  let startFixedPoint: [number, number];
-  let endFixedPoint: [number, number];
-
-  if (Math.abs(dx) >= Math.abs(dy)) {
-    const goRight = dx >= 0;
-    startX = goRight ? from.x + from.width + EDGE_GAP : from.x - EDGE_GAP;
-    startY = fromCy;
-    endX = goRight ? to.x - EDGE_GAP : to.x + to.width + EDGE_GAP;
-    endY = toCy;
-    startFixedPoint = goRight ? [1, 0.5001] : [0, 0.5001];
-    endFixedPoint = goRight ? [0, 0.5001] : [1, 0.5001];
-  } else {
-    const goDown = dy >= 0;
-    startX = fromCx;
-    startY = goDown ? from.y + from.height + EDGE_GAP : from.y - EDGE_GAP;
-    endX = toCx;
-    endY = goDown ? to.y - EDGE_GAP : to.y + to.height + EDGE_GAP;
-    startFixedPoint = goDown ? [0.5001, 1] : [0.5001, 0];
-    endFixedPoint = goDown ? [0.5001, 0] : [0.5001, 1];
-  }
-
-  const relDx = endX - startX;
-  const relDy = endY - startY;
+// Intersect a world-space horizontal/vertical ray with the actual outline.
+// A rotated rectangle's bounding box can be much wider than its centerline.
+// Excalidraw expects a local (unrotated) fixedPoint for the same attachment.
+function anchor(target: Box | WhiteboardElement, vx: number, vy: number) {
+  const element = "type" in target ? target : null;
+  const box = element ? elementBounds(element) : target as Box;
+  const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+  const angle = num(element?.angle);
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const x = vx * cos + vy * sin;
+  const y = vy * cos - vx * sin;
+  const a = 2 * x / (box.width || 1), b = 2 * y / (box.height || 1);
+  const radius = !box.width || !box.height ? 0 : 1 / (
+    element?.type === "ellipse" ? Math.hypot(a, b)
+      : element?.type === "diamond" ? Math.abs(a) + Math.abs(b)
+        : Math.max(Math.abs(a), Math.abs(b))
+  );
+  const fixed = (delta: number) => Math.abs(delta) < 0.00001 ? 0.5001 : Math.max(0, Math.min(1, (1 + delta) / 2));
   return {
-    x: startX,
-    y: startY,
-    width: Math.abs(relDx),
-    height: Math.abs(relDy),
+    x: cx + vx * (radius + EDGE_GAP), y: cy + vy * (radius + EDGE_GAP),
+    fixedPoint: [fixed(a * radius), fixed(b * radius)] as Point,
+  };
+}
+
+export function computeArrowGeometry(from: Box | WhiteboardElement, to: Box | WhiteboardElement) {
+  const a = "type" in from ? elementBounds(from) : from;
+  const b = "type" in to ? elementBounds(to) : to;
+  const dx = b.x + b.width / 2 - a.x - a.width / 2;
+  const dy = b.y + b.height / 2 - a.y - a.height / 2;
+  const horizontal = Math.abs(dx) >= Math.abs(dy);
+  const vx = horizontal ? (dx >= 0 ? 1 : -1) : 0;
+  const vy = horizontal ? 0 : (dy >= 0 ? 1 : -1);
+  const start = anchor(from, vx, vy);
+  const end = anchor(to, -vx, -vy);
+  const relDx = end.x - start.x, relDy = end.y - start.y;
+  return {
+    x: start.x, y: start.y, width: Math.abs(relDx), height: Math.abs(relDy), horizontal,
     points: [[0, 0], [relDx, relDy]] as Point[],
-    startFixedPoint,
-    endFixedPoint,
+    startFixedPoint: start.fixedPoint, endFixedPoint: end.fixedPoint,
   };
 }
 
@@ -1052,7 +1048,7 @@ export function addBoundRef(el: WhiteboardElement, ref: { id: string; type: stri
 
 // まっすぐな矢印を、2 つの図形の向かい合う辺どうしで結ぶ。
 export function bindArrowEndpoints(arrow: WhiteboardElement, from: WhiteboardElement, to: WhiteboardElement) {
-  const geom = computeArrowGeometry(layoutBounds(from), layoutBounds(to));
+  const geom = computeArrowGeometry(from, to);
   arrow.x = geom.x;
   arrow.y = geom.y;
   arrow.width = geom.width;
@@ -1110,6 +1106,17 @@ function absolutePoints(arrow: WhiteboardElement): Point[] {
   return Array.isArray(arrow.points)
     ? (arrow.points as unknown[]).filter((p): p is Point => Array.isArray(p) && typeof p[0] === "number" && typeof p[1] === "number").map((p) => [x + p[0], y + p[1]])
     : [];
+}
+
+// Convert a rotated free arrow to world coordinates before replacing one
+// endpoint. The new path has angle 0, so its untouched endpoint must not jump.
+export function worldArrowPoints(arrow: WhiteboardElement): Point[] {
+  const points = absolutePoints(arrow);
+  const angle = num(arrow.angle);
+  if (!angle || !points.length) return points;
+  const [cx, cy] = pointsCenter(points);
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  return points.map(([x, y]) => [cx + (x - cx) * cos - (y - cy) * sin, cy + (x - cx) * sin + (y - cy) * cos]);
 }
 
 function writePoints(arrow: WhiteboardElement, points: readonly Point[]) {
@@ -1209,8 +1216,12 @@ export class LayoutSession {
     return unionBoxes(boxes);
   }
 
+  private readonly originalAngles = new Map<string, number>();
   noteBefore(el: WhiteboardElement) {
-    if (!this.before.has(el.id)) this.before.set(el.id, layoutBounds(el));
+    if (!this.before.has(el.id)) {
+      this.before.set(el.id, layoutBounds(el));
+      this.originalAngles.set(el.id, num(el.angle));
+    }
   }
 
   // この呼び出しで動かす・大きさを変える前の箱（触っていなければ今の箱）。
@@ -1234,11 +1245,15 @@ export class LayoutSession {
     return new Set([...this.before.keys(), ...this.fresh]);
   }
 
+  private rotated(el: WhiteboardElement) {
+    return this.originalAngles.has(el.id) && this.originalAngles.get(el.id) !== num(el.angle);
+  }
+
   private changed(el: WhiteboardElement) {
     const before = this.before.get(el.id);
     if (!before) return false;
     const now = layoutBounds(el);
-    return Math.abs(now.x - before.x) > 0.01 || Math.abs(now.y - before.y) > 0.01
+    return this.rotated(el) || Math.abs(now.x - before.x) > 0.01 || Math.abs(now.y - before.y) > 0.01
       || Math.abs(now.width - before.width) > 0.01 || Math.abs(now.height - before.height) > 0.01;
   }
 
@@ -1331,10 +1346,10 @@ export class LayoutSession {
       const straight = points.length === 2 && arrow.elbowed !== true;
 
       let next: Point[];
-      const rebind = !!start && !!end && straight && (this.fresh.has(arrow.id) || !samePoint(ds, de));
+      const rebind = !!start && !!end && straight && (this.fresh.has(arrow.id) || this.rotated(start) || this.rotated(end) || !samePoint(ds, de));
       if (rebind) {
         // 作ったばかりの直線矢印と、直線矢印の片側だけが動いたとき：向かい合う辺どうしで結び直す（書くのは鍵を確かめてから）。
-        const geom = computeArrowGeometry(layoutBounds(start!), layoutBounds(end!));
+        const geom = computeArrowGeometry(start!, end!);
         next = geom.points.map((p) => [geom.x + p[0], geom.y + p[1]] as Point);
       } else if (samePoint(ds, de)) {
         next = points.map((p) => [p[0] + sh[0] + ds[0], p[1] + sh[1] + ds[1]] as Point);
