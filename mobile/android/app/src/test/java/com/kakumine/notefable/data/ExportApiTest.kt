@@ -283,6 +283,57 @@ class ExportApiTest {
     }
 
     @Test
+    fun `only newer history can replace remove and restore a completed save`() = runTest {
+        val store = AnswerExportStore(FakeBackend(), this)
+        val key = AnswerExportStore.key("s1", "m1")
+        fun action() = answerSave(store.saves.value[key], "cached", store.unavailablePages.value)
+        fun apply(mark: Long, page: String?) = store.reconcileHistory(
+            "s1", listOf(MessageDto("m1", "ASSISTANT", savedPageId = page)), mark,
+        ).single().savedPageId
+        val beforeSave = store.beginHistory()
+        store.save("s1", "m1", "A", "2026-11-14").await()
+        assertEquals("page-1", apply(beforeSave, "old"))
+        assertEquals(AnswerSave.Saved("page-1"), action())
+        val older = store.beginHistory()
+        assertEquals("page-2", apply(store.beginHistory(), "page-2"))
+        store.setPageAvailability(setOf("page-1"), true)
+        assertEquals("page-2", apply(older, "page-1"))
+        assertEquals(AnswerSave.Saved("page-2"), action())
+        val beforeRemoval = store.beginHistory()
+        assertEquals(null, apply(store.beginHistory(), null))
+        assertEquals(null, apply(beforeRemoval, "page-2"))
+        assertEquals(null, action())
+        assertEquals("page-2", apply(store.beginHistory(), "page-2"))
+        assertEquals(AnswerSave.Saved("page-2"), action())
+    }
+
+    @Test
+    fun `failed save exposes the newest history and stale history cannot undo trash restore or account change`() = runTest {
+        val backend = FakeBackend().apply { gate = CompletableDeferred(); fail = IOException("offline") }
+        val store = AnswerExportStore(backend, this)
+        val key = AnswerExportStore.key("s1", "m1")
+        fun apply(mark: Long, page: String?) = store.reconcileHistory(
+            "s1", listOf(MessageDto("m1", "ASSISTANT", savedPageId = page)), mark,
+        ).single().savedPageId
+        val saving = store.save("s1", "m1", "A", "2026-11-14")
+        assertEquals("new", apply(store.beginHistory(), "new"))
+        assertEquals(AnswerSave.Saving, store.saves.value[key])
+        backend.gate!!.complete(Unit)
+        saving.await()
+        assertEquals(AnswerSave.Saved("new"), store.saves.value[key])
+        val beforeTrash = store.beginHistory()
+        store.setPageAvailability(setOf("new"), false)
+        assertEquals(null, apply(beforeTrash, "new"))
+        val beforeRestore = store.beginHistory()
+        store.setPageAvailability(setOf("new"), true)
+        assertEquals("new", apply(beforeRestore, null))
+        val beforeSwitch = store.beginHistory()
+        store.clearForIdentityChange()
+        apply(beforeSwitch, "new")
+        assertTrue(store.saves.value.isEmpty())
+    }
+
+    @Test
     fun `identity changes skip queued saves and generation before any network call`() = runTest {
         val backend = FakeBackend().apply { gate = CompletableDeferred() }
         val store = AnswerExportStore(backend, this)

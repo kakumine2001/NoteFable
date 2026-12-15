@@ -11,6 +11,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
 import com.kakumine.notefable.NoteFableApp
+import com.kakumine.notefable.data.AnswerExportStore
 import com.kakumine.notefable.data.ApiException
 import com.kakumine.notefable.data.AttachError
 import com.kakumine.notefable.data.AttachmentDto
@@ -319,11 +320,14 @@ class ChatViewModel(
     private val savedState: androidx.lifecycle.SavedStateHandle = androidx.lifecycle.SavedStateHandle(),
     /** 保存聊天图标（PATCH /api/sessions/:id {icon}），返回是否成功。 */
     saveIcon: suspend (sessionId: String, icon: String?) -> Boolean = { _, _ -> false },
+    private val answerExports: AnswerExportStore? = null,
     /**
      * 对账把一条消息的本地 ID（`local-N`）换成服务端 ID 时调用（会话 ID、旧 ID、新 ID）。后台聊天的对账也会调用。
      * "存到笔记"的状态据此搬到新 ID 下，不依赖那条回答此刻是否在屏幕上（AnswerExportStore.rename）。主线程调用。
      */
-    private val onMessageIdChanged: (sessionId: String, from: String, to: String) -> Unit = { _, _, _ -> },
+    private val onMessageIdChanged: (sessionId: String, from: String, to: String) -> Unit = { sessionId, from, to ->
+        answerExports?.rename(sessionId, from, to)
+    },
     /** 网络策略（联网且非流量节省模式时才允许空闲预读）。 */
     private val allowPrefetch: () -> Boolean = { true },
     /** 会话列表返回后等待界面空闲的延迟；测试中可调整。 */
@@ -428,9 +432,19 @@ class ChatViewModel(
     private var sessionsJob: Job? = null
     private var localIds = 0L
 
+    private class History(val startedAt: Long, val messages: List<MessageDto>)
+
+    private suspend fun readHistory(sessionId: String): History {
+        val startedAt = answerExports?.beginHistory() ?: 0L
+        return History(startedAt, backend.messages(sessionId))
+    }
+
+    private fun resolvedMessages(sessionId: String, history: History): List<MessageDto> =
+        answerExports?.reconcileHistory(sessionId, history.messages, history.startedAt) ?: history.messages
+
     private class InflightPrefetch(
         val epoch: Long,
-        val deferred: CompletableDeferred<Result<List<MessageDto>>>,
+        val deferred: CompletableDeferred<Result<History>>,
         val job: Job,
     )
 
@@ -465,7 +479,8 @@ class ChatViewModel(
      * 服务器版本换掉某个聊天的缓存（打开时的读取、重试、检索前补读、回答结束后的对账，前台后台都一样）：
      * 沿用本地 key 并报告换掉的 ID，行不会重建，"已存到笔记"也不会挂在旧 ID 上。
      */
-    private fun applyLoaded(sessionId: String, list: List<MessageDto>, cacheToken: PersistentCache.Token? = null) {
+    private fun applyLoaded(sessionId: String, history: History, cacheToken: PersistentCache.Token? = null) {
+        val list = resolvedMessages(sessionId, history)
         val old = cache[sessionId].orEmpty()
         val messages = carryLocalKeys(old, list.map(::toUiMessage))
         replacedLocalIds(old, messages).forEach { (from, to) -> onMessageIdChanged(sessionId, from, to) }
@@ -951,10 +966,10 @@ class ChatViewModel(
                         adopted.deferred.await()
                     } catch (_: CancellationException) {
                         ensureActive()
-                        runCatching { backend.messages(sessionId) }
+                        runCatching { readHistory(sessionId) }
                     }
                 } else {
-                    runCatching { backend.messages(sessionId) }
+                    runCatching { readHistory(sessionId) }
                 }
             }
             val disk = if (!quiet && dataCache != null && sessionId !in cache) {
@@ -983,10 +998,10 @@ class ChatViewModel(
             var fromDisk = false
             var diskStored: List<MessageDto>? = null
             var diskDone = disk == null
-            val result: Result<List<MessageDto>> = if (disk == null) {
+            val result: Result<History> = if (disk == null) {
                 network.await()
             } else {
-                val networkFirst = select<Result<List<MessageDto>>?> {
+                val networkFirst = select<Result<History>?> {
                     network.onAwait { it }
                     disk.onAwait { stored ->
                         diskStored = stored
@@ -1016,7 +1031,7 @@ class ChatViewModel(
                     if (current) {
                         applyLoaded(sessionId, list, cacheToken)
                     } else if (cacheToken != null && sessionId !in streams) {
-                        dataCache?.store(PersistentCache.Kind.Messages, sessionId, list, MESSAGE_LIST, cacheToken)
+                        dataCache?.store(PersistentCache.Kind.Messages, sessionId, resolvedMessages(sessionId, list), MESSAGE_LIST, cacheToken)
                     }
                     _state.update { if (it.activeSessionId == sessionId) it.copy(messagesLoading = false, messagesFailed = false) else it }
                 }
@@ -1135,15 +1150,15 @@ class ChatViewModel(
     }
 
     private fun startPrefetch(sessionId: String, startedEpoch: Long): InflightPrefetch {
-        val deferred = CompletableDeferred<Result<List<MessageDto>>>()
+        val deferred = CompletableDeferred<Result<History>>()
         lateinit var entry: InflightPrefetch
         val cacheToken = dataCache?.token()
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
-                val result = runCatching { backend.messages(sessionId) }
+                val result = runCatching { readHistory(sessionId) }
                 ensureActive()
                 deferred.complete(result)
-                result.onSuccess { list ->
+                result.onSuccess { history ->
                     val sessionIds = _state.value.sessions.mapTo(HashSet()) { it.id }
                     if (
                         canCommitChatPrefetch(
@@ -1156,6 +1171,7 @@ class ChatViewModel(
                             isBusy = sessionId in streams,
                         )
                     ) {
+                        val list = resolvedMessages(sessionId, history)
                         cache[sessionId] = list.map(::toUiMessage)
                         rememberServer(sessionId, list, cacheToken)
                     }
@@ -1849,11 +1865,11 @@ class ChatViewModel(
             for (wait in STOP_SYNC_WAITS) {
                 delay(wait)
                 val cacheToken = dataCache?.token()
-                val list = runCatching { backend.messages(finished) }.getOrNull()
+                val list = runCatching { readHistory(finished) }.getOrNull()
                 ensureActive()
                 if (startedEpoch != epoch || finished in streams) return@launch
                 if (list == null) continue
-                val last = list.lastOrNull()
+                val last = list.messages.lastOrNull()
                 if (!(last != null && last.role.equals("ASSISTANT", ignoreCase = true) && last.id !in known)) continue
                 applyLoaded(finished, list, cacheToken)
                 break
@@ -1937,7 +1953,7 @@ class ChatViewModel(
                 val cacheToken = dataCache?.token()
                 val result = runCatching {
                     backend.showVersion(sessionId, messageId)
-                    backend.messages(sessionId)
+                    readHistory(sessionId)
                 }
                 ensureActive()
                 if (identity != epoch) return@launch
@@ -2102,10 +2118,10 @@ class ChatViewModel(
         val startedEpoch = epoch
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             val cacheToken = dataCache?.token()
-            val list = runCatching { backend.messages(finished) }.getOrNull()
+            val list = runCatching { readHistory(finished) }.getOrNull()
             ensureActive()
             // 这期间换了身份或又在这个聊天里发了新消息：快照是旧的，不用；空列表也不冲掉本机已收到的回答。
-            if (startedEpoch == epoch && !list.isNullOrEmpty() && finished !in streams) applyLoaded(finished, list, cacheToken)
+            if (startedEpoch == epoch && list != null && list.messages.isNotEmpty() && finished !in streams) applyLoaded(finished, list, cacheToken)
         }
         reconcileJobs[finished] = job
         job.invokeOnCompletion { if (reconcileJobs[finished] === job) reconcileJobs.remove(finished) }
@@ -2299,7 +2315,7 @@ class ChatViewModel(
                     },
                     savedState = extras.createSavedStateHandle(),
                     saveIcon = com.kakumine.notefable.data.SessionsApi(app.api.http)::updateSessionIcon,
-                    onMessageIdChanged = app.answerExports()::rename,
+                    answerExports = app.answerExports(),
                     allowPrefetch = { isPrefetchAllowedOnDevice(app) },
                     dataCache = app.dataCache,
                 ) as T

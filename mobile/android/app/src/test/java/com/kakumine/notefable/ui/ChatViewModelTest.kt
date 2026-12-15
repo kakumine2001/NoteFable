@@ -1,6 +1,10 @@
 package com.kakumine.notefable.ui
 
+import com.kakumine.notefable.data.AnswerExportStore
+import com.kakumine.notefable.data.AnswerSave
 import com.kakumine.notefable.data.ApiException
+import com.kakumine.notefable.data.ExportBackend
+import com.kakumine.notefable.data.answerSave
 import com.kakumine.notefable.data.ChatBackend
 import com.kakumine.notefable.data.CharacterOutcome
 import com.kakumine.notefable.data.CharacterState
@@ -413,6 +417,42 @@ class ChatViewModelTest {
         backend.events.close()
         advanceUntilIdle()
         assertEquals(listOf(planNote), vm.state.value.messages.first().pages)
+    }
+
+    @Test
+    fun `a history load started before a save cannot erase it but the next refresh can replace it`() = runTest(dispatcher) {
+        val exports = AnswerExportStore(object : ExportBackend {
+            override suspend fun saveAnswer(markdown: String, sessionId: String, messageId: String, savedOn: String) = "page-1"
+            override suspend fun exportConversation(sessionId: String, date: String) = error("unexpected export")
+            override suspend fun createPageFromChat(sessionId: String, model: String?, savedOn: String) = error("unexpected page")
+        }, this)
+        val backend = FakeBackend()
+        val gate = CompletableDeferred<Unit>()
+        backend.messagesHandler = {
+            gate.await()
+            backend.stored
+        }
+        backend.stored = listOf(MessageDto("m1", "ASSISTANT", savedPageId = "old"))
+        val vm = ChatViewModel(backend, MemorySettings(), answerExports = exports, allowPrefetch = { false })
+        advanceUntilIdle()
+        vm.openSession("s1")
+        runCurrent()
+        exports.save("s1", "m1", "A", "2026-11-14").await()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        val key = AnswerExportStore.key("s1", "m1")
+        fun action() = answerSave(exports.saves.value[key], vm.state.value.messages.single().savedPageId, exports.unavailablePages.value)
+        assertEquals("page-1", vm.state.value.messages.single().savedPageId)
+        assertEquals(AnswerSave.Saved("page-1"), action())
+        backend.stored = listOf(MessageDto("m1", "ASSISTANT", savedPageId = "page-2"))
+        vm.refreshActiveQuietly()
+        advanceUntilIdle()
+        exports.setPageAvailability(setOf("page-1"), true)
+        assertEquals(AnswerSave.Saved("page-2"), action())
+        backend.stored = listOf(MessageDto("m1", "ASSISTANT"))
+        vm.refreshActiveQuietly()
+        advanceUntilIdle()
+        assertNull(action())
     }
 
     @Test
