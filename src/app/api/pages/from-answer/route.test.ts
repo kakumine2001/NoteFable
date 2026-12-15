@@ -5,7 +5,7 @@ import { validateNoteContent } from "@/lib/note-document";
 
 const mocks = vi.hoisted(() => ({
   session: vi.fn(), create: vi.fn(), transaction: vi.fn(), lock: vi.fn(), answer: vi.fn(),
-  saved: vi.fn(), link: vi.fn(), schedule: vi.fn(),
+  saved: vi.fn(), link: vi.fn(), schedule: vi.fn(), order: vi.fn(),
 }));
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "mine" }) }));
 vi.mock("@/lib/note-embeddings", () => ({ scheduleNoteEmbeddingSync: mocks.schedule }));
@@ -42,7 +42,7 @@ describe("POST /api/pages/from-answer", () => {
     mocks.answer.mockResolvedValue({ id: messageId });
     mocks.saved.mockResolvedValue(null);
     mocks.transaction.mockImplementation(async (run: (tx: unknown) => unknown) => run({
-      $queryRaw: mocks.lock, $executeRaw: vi.fn(), message: { findFirst: mocks.answer },
+      $queryRaw: mocks.lock, $executeRaw: mocks.order, message: { findFirst: mocks.answer },
       notePage: { create: mocks.create, findFirst: mocks.saved }, savedAnswerPage: { upsert: mocks.link },
     }));
   });
@@ -53,6 +53,8 @@ describe("POST /api/pages/from-answer", () => {
     expect(response.status).toBe(201);
     const { page } = await response.json();
     expect(page.id).toBe("page1");
+    expect(mocks.order.mock.calls[0][1]).toBe("note-order:mine");
+    expect(mocks.order.mock.invocationCallOrder[0]).toBeLessThan(mocks.lock.mock.invocationCallOrder[0]);
     expect(mocks.session).toHaveBeenCalledWith({ where: { id: sessionId, userId: "mine" }, select: { title: true } });
     expect(mocks.link).toHaveBeenCalledExactlyOnceWith({
       where: { messageId }, create: { messageId, pageId: page.id }, update: { pageId: page.id },

@@ -37,14 +37,15 @@ export async function createOrReuseNotePage(
   return prisma.$transaction(async (tx) => {
     if (answerSource) {
       const { sessionId, messageId } = answerSource;
+      // Deleting a project locks page order before detaching its sessions.
+      // Use the same order here, even for a save to the Workspace root.
+      await lockNoteOrder(tx, userId);
       // 版の切り替えと同じロック。待ち終えてから表示中の回答を確認し、先に保存した端末の結果も読み直す。
       if (!await lockSession(tx, sessionId, userId)) throw new NoteValidationError(msg("Session not found."), 404);
       const answer = await tx.message.findFirst({
         where: { id: messageId, sessionId, role: "ASSISTANT", active: true }, select: { id: true },
       });
       if (!answer) throw new NoteValidationError(msg("Message not found."), 404);
-      // ゴミ箱への移動・復元と順序をそろえる。既存ページの編集内容もバージョンもそのまま返す。
-      await lockNoteOrder(tx, userId);
       const saved = await tx.notePage.findFirst({
         where: { answerSource: { messageId }, userId, deletedAt: null, kind: "note" }, select: PAGE_FULL_SELECT,
       });
