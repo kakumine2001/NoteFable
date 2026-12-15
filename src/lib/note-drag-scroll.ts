@@ -38,11 +38,9 @@ function trackNoteDragScroll(workspace: HTMLElement, refresh: () => void, signal
     }
   };
 
-  const move = (event: PointerEvent) => {
-    y = event.clientY;
-    // 複数ボタンを同時に押すと、2 個目以降は pointerdown/up ではなく pointermove で届く。
-    if (event.pointerType === "mouse" && (event.buttons & 4)) middleOrigin ??= y;
-    else middleOrigin = null;
+  const move = (clientY: number, origin: number | null) => {
+    y = clientY;
+    middleOrigin = origin;
     if (!frame) {
       lastTime = 0;
       frame = window.requestAnimationFrame(tick);
@@ -55,15 +53,33 @@ function trackNoteDragScroll(workspace: HTMLElement, refresh: () => void, signal
     event.preventDefault();
     workspace.scrollTop += wheelScrollPixels(event.deltaY, event.deltaMode, workspace.clientHeight);
   };
-  const preventMiddle = (event: MouseEvent) => {
-    if (event.button === 1) event.preventDefault();
-  };
   workspace.addEventListener("scroll", refresh, { passive: true, signal });
   window.addEventListener("wheel", onWheel, { capture: true, passive: false, signal });
-  window.addEventListener("mousedown", preventMiddle, { capture: true, signal });
-  window.addEventListener("auxclick", preventMiddle, { capture: true, signal });
   signal.addEventListener("abort", () => window.cancelAnimationFrame(frame), { once: true });
   return move;
+}
+
+function preventMiddle(event: MouseEvent) {
+  if (event.button !== 1) return;
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+// 左を先に離すと、中ボタンの auxclick はドラッグ終了後の pointerup よりも後に届く。
+// 次の独立したクリックは妨げず、ウィンドウ外で離した場合にもガードを残さない。
+function guardTrailingMiddleClick() {
+  const controller = new AbortController();
+  const options = { capture: true, signal: controller.signal };
+  const clear = () => { controller.abort(); clearTimeout(timer); };
+  const timer = setTimeout(clear, 2000);
+  window.addEventListener("auxclick", (event) => {
+    if (event.button !== 1) return;
+    preventMiddle(event);
+    clear();
+  }, options);
+  window.addEventListener("pointerdown", clear, options);
+  window.addEventListener("blur", clear, { signal: controller.signal });
+  window.addEventListener("pagehide", clear, { signal: controller.signal });
 }
 
 // マウス・ペンの主ボタンだけで開始/確定し、中ボタンを離してもドラッグを継続する。
@@ -82,11 +98,13 @@ export function trackNotePointer(
   let x = start.clientX;
   let y = start.clientY;
   let scroll: ReturnType<typeof trackNoteDragScroll> | undefined;
+  let middleOrigin: number | null = null;
   const refresh = () => handlers.update(x, y);
 
   const end = (event: PointerEvent | null) => {
     if (signal.aborted) return;
     controller.abort();
+    if (event && (event.buttons & 4)) guardTrailingMiddleClick();
     handlers.finish(event, !!scroll);
   };
   const cancel = () => end(null);
@@ -105,14 +123,23 @@ export function trackNotePointer(
     }
     x = event.clientX;
     y = event.clientY;
+    // 2 個目のボタンは pointermove として届く。しきい値に達する前の押下位置も覚える。
+    if (event.pointerType === "mouse" && (event.buttons & 4)) middleOrigin ??= y;
+    else middleOrigin = null;
     if (!scroll) {
       if (Math.hypot(x - start.clientX, y - start.clientY) < handlers.threshold) return;
       handlers.begin();
       scroll = trackNoteDragScroll(workspace, refresh, signal);
     }
-    scroll(event);
+    scroll(y, middleOrigin);
     refresh();
   };
+  // マウスがまだ動いていないときもネイティブのオートスクロールを開始させない。
+  window.addEventListener("mousedown", (event) => {
+    if (event.button === 1) middleOrigin ??= event.clientY;
+    preventMiddle(event);
+  }, { capture: true, signal });
+  window.addEventListener("auxclick", preventMiddle, { capture: true, signal });
   window.addEventListener("pointermove", onMove, { capture: true, signal });
   window.addEventListener("pointerup", onUp, { capture: true, signal });
   window.addEventListener("pointercancel", onCancel, { capture: true, signal });

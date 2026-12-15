@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { dragScrollStep, trackNotePointer, wheelScrollPixels } from "./note-drag-scroll";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("scrolling while dragging note blocks", () => {
   it("ramps up at either edge of the note pane and stops in the middle", () => {
@@ -25,6 +25,42 @@ describe("scrolling while dragging note blocks", () => {
     expect(wheelScrollPixels(-40, 0, 600)).toBe(-40);
     expect(wheelScrollPixels(3, 1, 600)).toBe(48);
     expect(wheelScrollPixels(-1, 2, 600)).toBe(-600);
+  });
+
+  it("prevents native middle-click scrolling before the drag threshold, then restores it on cancellation", () => {
+    const win = new EventTarget();
+    vi.stubGlobal("window", win);
+    const handlers = { threshold: 5, begin: vi.fn(), update: vi.fn(), finish: vi.fn() };
+    const cancel = trackNotePointer(new EventTarget() as HTMLElement, { clientX: 5, clientY: 300, pointerId: 1 }, handlers);
+    const down = (button: number) => Object.assign(new Event("mousedown", { cancelable: true }), { button, clientY: 300 });
+    expect(win.dispatchEvent(down(0))).toBe(true);
+    expect(win.dispatchEvent(down(1))).toBe(false);
+    expect(handlers.begin).not.toHaveBeenCalled();
+    cancel();
+    expect(win.dispatchEvent(down(1))).toBe(true);
+  });
+
+  it("guards just the trailing middle click when the primary button is released first", () => {
+    vi.useFakeTimers();
+    const win = new EventTarget();
+    vi.stubGlobal("window", win);
+    const release = () => {
+      trackNotePointer(new EventTarget() as HTMLElement, { clientX: 5, clientY: 300, pointerId: 1 },
+        { threshold: 5, begin: vi.fn(), update: vi.fn(), finish: vi.fn() });
+      win.dispatchEvent(Object.assign(new Event("pointermove"), { pointerId: 1, pointerType: "mouse", button: 0, buttons: 4 }));
+      win.dispatchEvent(Object.assign(new Event("pointerup"), { pointerId: 1, pointerType: "mouse", button: 1, buttons: 0 }));
+    };
+    const click = (button: number) => Object.assign(new Event("auxclick", { cancelable: true }), { button });
+    release();
+    expect(win.dispatchEvent(click(2))).toBe(true);
+    expect(win.dispatchEvent(click(1))).toBe(false);
+    expect(win.dispatchEvent(click(1))).toBe(true);
+    release();
+    win.dispatchEvent(new Event("pointerdown"));
+    expect(win.dispatchEvent(click(1))).toBe(true);
+    release();
+    vi.runAllTimers();
+    expect(win.dispatchEvent(click(1))).toBe(true);
   });
 
   it("refreshes a stationary pointer, ignores other pointers and releases only on primary up", () => {

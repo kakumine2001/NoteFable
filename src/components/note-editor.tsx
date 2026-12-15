@@ -26,7 +26,7 @@ import { StorageLimitError } from "@/lib/usage-plans";
 import { normalizeQuote } from "@/lib/chat-quote";
 import { useTheme } from "@/lib/theme";
 import { createCalloutBlockSpec } from "@/components/note-callout";
-import { canInsertColumns, columnListSpec, columnSpec, computeColumnDropPosition, insertColumns, removeBlocksSafely } from "@/components/note-columns";
+import { canInsertColumns, columnListSpec, columnSpec, computeColumnDropPosition, imageDropReference, insertColumns, removeBlocksSafely } from "@/components/note-columns";
 import { createTocBlockSpec } from "@/components/note-toc";
 import { NoteIcon } from "@/components/note-icon";
 import { NoteMentionContext, createMentionSpec, formatNoteDate, type MentionPage } from "@/components/note-mention";
@@ -838,20 +838,23 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
     if (!editable || !editor.isEditable || !data || !isImageFileTransfer(data)) return;
     const view = editor.prosemirrorView;
     if (!(event.target instanceof Node) || !view.dom.contains(event.target)) return;
-    let reference = editor.getTextCursorPosition().block;
+    let reference: Editor["document"][number];
     let placement: "before" | "after" = "after";
     if ("dataTransfer" in event) {
       const pos = view.posAtCoords({ left: event.clientX, top: event.clientY });
       if (!pos) return;
       const { bnBlock } = getBlockInfoAtNearest(view.state, pos.pos);
-      const block = editor.getBlock(bnBlock.node.attrs.id);
-      if (!block) return;
-      reference = block;
       const element = view.nodeDOM(bnBlock.beforePos);
       if (element instanceof HTMLElement) {
         const rect = element.getBoundingClientRect();
         if (event.clientY < (rect.top + rect.bottom) / 2) placement = "before";
       }
+      const id = imageDropReference(bnBlock.node, placement);
+      const block = id && editor.getBlock(id);
+      if (!block) return;
+      reference = block;
+    } else {
+      reference = editor.getTextCursorPosition().block;
     }
     event.preventDefault();
     event.stopPropagation();

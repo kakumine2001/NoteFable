@@ -53,6 +53,13 @@ const ColumnNode = Node.create({
   },
 });
 
+// 段の余白を指したとき、位置検索は本文ではなく column 自体を返す。
+// columnList の直下には画像を挿入できないため、段内の先頭/末尾ブロックを基準にする。
+export function imageDropReference(node: PMNode, placement: "before" | "after"): string | undefined {
+  const target = node.type.name !== COLUMN ? node : placement === "before" ? node.firstChild : node.lastChild;
+  return typeof target?.attrs.id === "string" ? target.attrs.id : undefined;
+}
+
 // 段組みの処理はスキーマの型に依存しないので、エディターの型は広く取る。
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyEditor = BlockNoteEditor<any, any, any>;

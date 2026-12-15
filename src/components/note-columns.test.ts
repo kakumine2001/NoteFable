@@ -1,9 +1,9 @@
-import { BlockNoteEditor, BlockNoteSchema, defaultBlockSpecs } from "@blocknote/core";
+import { BlockNoteEditor, BlockNoteSchema, defaultBlockSpecs, getBlockInfoAtNearest, getNodeById } from "@blocknote/core";
 import { history, undo, undoDepth } from "@tiptap/pm/history";
 import { describe, expect, it } from "vitest";
 import { normalizeBlockSelection, type SelectableBlock } from "@/lib/note-block-selection";
 import { validateNoteContent } from "@/lib/note-document";
-import { columnListSpec, columnSpec, moveBlocksBeside, moveNoteBlocks } from "./note-columns";
+import { columnListSpec, columnSpec, imageDropReference, moveBlocksBeside, moveNoteBlocks } from "./note-columns";
 
 const schema = BlockNoteSchema.create({ blockSpecs: { ...defaultBlockSpecs, columnList: columnListSpec, column: columnSpec } });
 const paragraph = (id: string, content = id) => ({ id, type: "paragraph" as const, content });
@@ -64,5 +64,22 @@ describe("moving note blocks around empty columns", () => {
     moveNoteBlocks(editor, ids, () => editor.insertBlocks(selection as never[], "tail", "after"));
     expect(editor.document.map((b) => b.id)).toEqual(["b", "tail", "start", "a", "end"]);
     expect(editor.getBlock("a")?.children).toHaveLength(2);
+  });
+});
+
+describe("image drops on column padding", () => {
+  it.each(["before", "after"] as const)("places the image %s the outermost block inside the hit column", (placement) => {
+    const editor = setup();
+    const { node, posBeforeNode } = getNodeById("al", editor.prosemirrorState.doc)!;
+    const boundary = placement === "before" ? posBeforeNode : posBeforeNode + node.nodeSize - 1;
+    const { bnBlock } = getBlockInfoAtNearest(editor.prosemirrorState, boundary);
+    expect(bnBlock.node.type.name).toBe("column");
+    const id = imageDropReference(bnBlock.node, placement)!;
+    expect(id).toBe(placement === "before" ? "a1" : "a2");
+    editor.insertBlocks([{ type: "image", id: "pasted", props: { name: "screenshot.png" } }], id, placement);
+    const expected = placement === "before" ? ["pasted", "a1", "a2"] : ["a1", "a2", "pasted"];
+    expect(editor.getBlock("al")?.children.map((b) => b.id)).toEqual(expected);
+    expect(editor.getBlock("ar")?.children.map((b) => b.id)).toEqual(["a3"]);
+    expect(() => validateNoteContent({ title: "", blocks: JSON.parse(JSON.stringify(editor.document)) })).not.toThrow();
   });
 });

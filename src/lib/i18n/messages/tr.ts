@@ -368,7 +368,7 @@ export const tr: Record<string, string> = {
   "Move page": "Sayfayı taşı",
   "Move page to Trash?": "Sayfa Çöp Kutusu'na taşınsın mı?",
   "Move to": "Şuraya taşı",
-  "Discard the unsaved draft and move this page to Trash? Only the last saved version can be restored.": "Kaydedilmemiş taslak silinsin ve bu sayfa çöp kutusuna taşınsın mı? Yalnızca son kaydedilen sürümü geri yükleyebilirsin.",
+  "Discard the unsaved draft and move this page to Trash? Only the last saved version can be restored.": "Kaydedilmemiş taslak silinsin ve bu sayfa Çöp Kutusu'na taşınsın mı? Yalnızca son kaydedilen sürümü geri yükleyebilirsiniz.",
   "Move to Trash": "Çöp Kutusu'na taşı",
   "Move to project": "Projeye taşı",
   "Move {title} to Trash": "{title} sayfasını Çöp Kutusu'na taşı",
