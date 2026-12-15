@@ -471,6 +471,7 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
           generateImageSignal={pageGenerateImageSignal}
           onConsumeGenerateImage={consumePageImageGeneration}
           workspaceRef={rootRef}
+          onUploadError={notes.reportActionError}
           // 埋め込み（/note-embed）は一覧を持たないので、エディターが自分で読む。メンションを押したらアプリに開いてもらう。
           // 一覧の読み込み中（まだ空）は「不明」として渡さない。空の一覧を渡すと、すべてのメンションが「開けない」表示になる。
           pages={embedded || (listLoading && !notes.pages.length) ? undefined : notes.pages} currentPageId={activeId} pageMentions={!embedded || nativeCanOpenPage()}

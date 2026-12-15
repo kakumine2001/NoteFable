@@ -12,11 +12,12 @@ import { validNoteColor, validNoteHref } from "@/lib/note-document";
 import { normalizeNoteProps } from "@/lib/note-paste-format";
 
 // スクリーンショットが File と <img> の両方で来ると BlockNote は HTML を優先する。
-// 画像だけの入力ならファイルだけを渡し直し、いつものアップロード・所有者確認・ドロップ位置の処理を通す。
-// 文章を含むコピー、アプリ内のブロック移動、ファイルだけの入力には介入しない。
+// 画像単体の入力はファイルとして受け取る。別の本文や内部ブロックがあるときは通常の貼り付けを優先する。
 export function isImageFileTransfer(data: DataTransfer) {
   if (!data.files.length || data.types.includes("blocknote/html") || data.types.includes("text/markdown")
     || data.types.includes(NOTEFABLE_BLOCKS_MIME) || !Array.from(data.files).every((file) => Object.hasOwn(NOTE_IMAGE_EXTENSIONS, file.type))) return false;
+  const text = data.getData("text/plain").trim();
+  if (text && text !== data.files[0].name && text !== data.getData("text/uri-list").trim()) return false;
   const html = data.getData("text/html");
   if (html) {
     // template の中では画像の URL を読み込まない。
@@ -26,23 +27,7 @@ export function isImageFileTransfer(data: DataTransfer) {
     return !!template.content.querySelector("img") && !Array.from(template.content.childNodes)
       .some((node) => node.nodeType !== 8 && node.textContent?.trim());
   }
-  const text = data.getData("text/plain").trim();
-  return data.types.includes("text/plain") && (!text || text === data.files[0].name || text === data.getData("text/uri-list").trim());
-}
-
-export function preferNoteImageFiles(event: ClipboardEvent | DragEvent) {
-  const data = "clipboardData" in event ? event.clipboardData : event.dataTransfer;
-  if (!event.target || !data || !isImageFileTransfer(data) || typeof DataTransfer === "undefined") return;
-  const transfer = new DataTransfer();
-  for (const file of data.files) transfer.items.add(file);
-  const options = { bubbles: true, cancelable: true };
-  const imageEvent = "clipboardData" in event
-    ? new ClipboardEvent("paste", { ...options, clipboardData: transfer })
-    : new DragEvent("drop", { ...options, dataTransfer: transfer, clientX: event.clientX, clientY: event.clientY });
-  if (!event.target.dispatchEvent(imageEvent)) {
-    event.preventDefault();
-    event.stopPropagation();
-  }
+  return true;
 }
 
 const FILE_BLOCKS = new Set(["image", "file"]);

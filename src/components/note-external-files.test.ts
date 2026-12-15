@@ -134,6 +134,7 @@ describe("screen captures supplied as both files and HTML", () => {
     expect(isImageFileTransfer(clip({ "text/html": html, "blocknote/html": "private" }))).toBe(false);
     expect(isImageFileTransfer(clip({ "text/html": html }, []))).toBe(false);
     expect(isImageFileTransfer(clip({ "text/html": html }, [new File(["doc"], "doc.pdf", { type: "application/pdf" })]))).toBe(false);
-    expect(isImageFileTransfer(clip({}))).toBe(false);
+    expect(isImageFileTransfer(clip({}))).toBe(true);
+    expect(isImageFileTransfer(clip({ "text/plain": "# User answer", "text/html": html }))).toBe(false);
   });
 });

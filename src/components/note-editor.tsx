@@ -1,6 +1,6 @@
 "use client";
 
-import { BlockNoteSchema, createCodeBlockSpec, createExtension, createHeadingBlockSpec, defaultBlockSpecs, defaultInlineContentSpecs, type BlockNoteEditor, type Dictionary, type PartialBlock } from "@blocknote/core";
+import { BlockNoteSchema, createCodeBlockSpec, createExtension, createHeadingBlockSpec, defaultBlockSpecs, defaultInlineContentSpecs, getBlockInfoAtNearest, type BlockNoteEditor, type Dictionary, type PartialBlock } from "@blocknote/core";
 import { codeBlockOptions, syntaxHighlighter } from "@blocknote/code-block";
 import { BlockNoteView } from "@blocknote/ariakit";
 import { SideMenuExtension, SuggestionMenu, filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from "@blocknote/core/extensions";
@@ -16,7 +16,8 @@ import { MAX_NOTE_FILE_BYTES } from "@/lib/note-file-keys";
 import { MAX_NOTE_BLOCK_DEPTH, NOTE_MEDIA_TEXT_LIMITS } from "@/lib/note-document";
 import { isColumnContainer } from "@/lib/note-columns";
 import { flattenNoteLevel, normalizeNoteProps } from "@/lib/note-paste-format";
-import { externalFilesGuard, preferNoteImageFiles } from "@/components/note-external-files";
+import { safeSlice } from "@/lib/page-ai/clip";
+import { externalFilesGuard, isImageFileTransfer } from "@/components/note-external-files";
 import { storageLimitFromUpload } from "@/lib/storage-limit-client";
 import { StorageLimitError } from "@/lib/usage-plans";
 import { normalizeQuote } from "@/lib/chat-quote";
@@ -158,8 +159,8 @@ type BlockSelectionCtx = {
 };
 const BlockSelectionContext = createContext<BlockSelectionCtx | null>(null);
 
-// ファイルの追加パネルから始めたアップロードのブロック。失敗してもブロックを残す（パネルが理由を出し、やり直せる）。
-const panelUploads = new Set<string>();
+// パネル・画像挿入側で失敗の処理を引き受けているアップロード。
+const managedUploads = new Set<string>();
 
 // 画像・ファイルを自分のサービスへアップロードし、ブロックに入れる URL と表示名を返す。
 async function uploadNoteFile(file: File) {
@@ -463,7 +464,7 @@ function NoteUploadTab({ blockId, onUploaded, fromTouch = false }: FilePanelProp
       return;
     }
     setState({ phase: "uploading" });
-    panelUploads.add(blockId);
+    managedUploads.add(blockId);
     try {
       // editor.uploadFile を通すので、ブロック側の「読み込み中」表示も BlockNote に任せられる。
       const result = await editor.uploadFile?.(file, blockId);
@@ -475,7 +476,7 @@ function NoteUploadTab({ blockId, onUploaded, fromTouch = false }: FilePanelProp
     } catch (error) {
       setState({ phase: "failed", message: error instanceof Error && error.message ? error.message : msg("Upload failed. Try again.") });
     } finally {
-      panelUploads.delete(blockId);
+      managedUploads.delete(blockId);
     }
   }
 
@@ -630,6 +631,7 @@ function NativeMediaToolbar() {
 }
 
 type NoteEditorProps = {
+  onUploadError?: (error: string) => void;
   blocks: NoteContent["blocks"]; onChange: (blocks: NoteContent["blocks"]) => void; editable: boolean;
   embedded?: boolean;
   generateImageSignal?: number;
@@ -725,7 +727,7 @@ function useMentionPages(given: MentionPage[] | undefined, blocks: NoteContent["
   return { pages: given ?? fetched, loadPages };
 }
 
-function NoteEditorBody({ blocks, onChange, editable, embedded = false, generateImageSignal = 0, onConsumeGenerateImage, editorRef, onFocusTitle, onAskAi, onSelectionChange, workspaceRef, base, pages: givenPages, currentPageId, onOpenPage, pageMentions = true }: NoteEditorProps & { base: Dictionary }) {
+function NoteEditorBody({ blocks, onChange, onUploadError, editable, embedded = false, generateImageSignal = 0, onConsumeGenerateImage, editorRef, onFocusTitle, onAskAi, onSelectionChange, workspaceRef, base, pages: givenPages, currentPageId, onOpenPage, pageMentions = true }: NoteEditorProps & { base: Dictionary }) {
   const { t, dir, locale } = useI18n();
   const { resolved: resolvedTheme } = useTheme();
   const { pages, loadPages } = useMentionPages(givenPages, blocks);
@@ -750,7 +752,7 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
     [dir],
   );
   // 下の uploadFile から、作ったエディターを参照する（設定は作る前に渡すため）。
-  const uploadEditorRef = useRef<{ getBlock: (id: string) => { props: unknown } | undefined; removeBlocks: (ids: string[]) => unknown } | null>(null);
+  const uploadEditorRef = useRef<Editor | null>(null);
   const editor = useCreateBlockNote({
     schema,
     extensions: [syntaxHighlighter, externalFilesGuard, blockSelectionExtension(), nodeSelectionInputGuard(), mediaSelectionDecorationExtension()],
@@ -766,11 +768,13 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
         // 中身のあるブロックの差し替え（Replace）は投げ直して、開いているパネルに理由を出す。
         const current = blockId ? uploadEditorRef.current?.getBlock(blockId)?.props as { url?: unknown } | undefined : undefined;
         const placeholder = current !== undefined && !current.url;
-        if (error instanceof StorageLimitError && blockId && !panelUploads.has(blockId) && placeholder) {
+        if (error instanceof StorageLimitError && blockId && !managedUploads.has(blockId) && placeholder) {
           setTimeout(() => {
             const target = uploadEditorRef.current;
-            const props = target?.getBlock(blockId)?.props as { url?: unknown } | undefined;
-            if (target && props && !props.url) target.removeBlocks([blockId]);
+            const block = target?.getBlock(blockId);
+            if (!target || !block || (block.type !== "file" && block.type !== "image") || block.props.url) return;
+            if (block.children.length) target.updateBlock(blockId, { type: "paragraph", content: [] });
+            else target.removeBlocks([blockId]);
           }, 0);
           return { props: {} };
         }
@@ -803,7 +807,69 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
     dictionary: { ...base, placeholders: { ...base.placeholders, emptyDocument: t("Press '/' for commands…"), default: t("Press '/' for commands…"), heading: t("Heading") } },
     initialContent: blocks.length ? normalizeCodeLanguages(blocks) as NotePartialBlock[] : undefined,
   });
-  useEffect(() => { uploadEditorRef.current = editor; }, [editor]);
+  useEffect(() => {
+    uploadEditorRef.current = editor;
+    return () => { uploadEditorRef.current = null; };
+  }, [editor]);
+
+  // HTML が同時に来るスクリーンショットも、実体のある画像だけを通常どおりアップロードする。
+  // 子のある空段落や折りたたみ・見出しは置換しない。失敗しても元のブロックを巻き込まない。
+  function insertImages(event: ClipboardEvent | DragEvent) {
+    const data = "clipboardData" in event ? event.clipboardData : event.dataTransfer;
+    if (!editable || !editor.isEditable || !data || !isImageFileTransfer(data)) return;
+    const view = editor.prosemirrorView;
+    if (!(event.target instanceof Node) || !view.dom.contains(event.target)) return;
+    let reference = editor.getTextCursorPosition().block;
+    let placement: "before" | "after" = "after";
+    if ("dataTransfer" in event) {
+      const pos = view.posAtCoords({ left: event.clientX, top: event.clientY });
+      if (!pos) return;
+      const { bnBlock } = getBlockInfoAtNearest(view.state, pos.pos);
+      const block = editor.getBlock(bnBlock.node.attrs.id);
+      if (!block) return;
+      reference = block;
+      const element = view.nodeDOM(bnBlock.beforePos);
+      if (element instanceof HTMLElement) {
+        const rect = element.getBoundingClientRect();
+        if (event.clientY < (rect.top + rect.bottom) / 2) placement = "before";
+      }
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const files = Array.from(data.files);
+    const images = files.map((file) => ({
+      type: "image" as const, props: { name: safeSlice(file.name, NOTE_MEDIA_TEXT_LIMITS.name) },
+    }));
+    const replace = reference.type === "paragraph" && !reference.content.length && !reference.children.length ? reference : null;
+    const inserted = editor.transact(() => {
+      if (!replace) return editor.insertBlocks(images, reference, placement);
+      const first = editor.updateBlock(reference, images[0]);
+      return [first, ...(images.length > 1 ? editor.insertBlocks(images.slice(1), first, "after") : [])];
+    });
+    void (async () => {
+      for (const [index, { id }] of inserted.entries()) {
+        const pending = () => {
+          const block = uploadEditorRef.current === editor && editor.getBlock(id);
+          return block && block.type === "image" && !block.props.url ? block : null;
+        };
+        if (!pending()) continue;
+        managedUploads.add(id);
+        try {
+          const result = await editor.uploadFile!(files[index], id);
+          if (pending()) editor.updateBlock(id, typeof result === "string" ? { props: { url: result } } : result);
+        } catch (error) {
+          const block = pending();
+          if (!block) continue;
+          if (replace && index === 0) editor.updateBlock(id, { type: "paragraph", props: replace.props, content: [] });
+          else if (block.children.length) editor.updateBlock(id, { type: "paragraph", content: [] });
+          else editor.removeBlocks([id]);
+          if (!(error instanceof StorageLimitError)) onUploadError?.(error instanceof Error ? error.message : msg("Upload failed. Try again."));
+        } finally {
+          managedUploads.delete(id);
+        }
+      }
+    })();
+  }
   const editorWrapRef = useRef<HTMLDivElement>(null);
   // ページ内検索（page-find.ts）：このエディターの中の文字を探す。
   useEffect(() => currentPageId ? registerPageFind(currentPageId, createDomPageFind(() => editorWrapRef.current)) : undefined, [currentPageId]);
@@ -1122,8 +1188,8 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
       if (input.name === "file-caption") input.maxLength = NOTE_MEDIA_TEXT_LIMITS.caption;
       if (input.name === "file-name") input.maxLength = NOTE_MEDIA_TEXT_LIMITS.name;
     }}
-    onPasteCapture={(event) => { if (editable && event.target instanceof Element && event.target.closest(".bn-editor")) preferNoteImageFiles(event.nativeEvent); }}
-    onDropCapture={(event) => { if (editable && event.target instanceof Element && event.target.closest(".bn-editor")) preferNoteImageFiles(event.nativeEvent); }}
+    onPasteCapture={(event) => insertImages(event.nativeEvent)}
+    onDropCapture={(event) => insertImages(event.nativeEvent)}
     onClickCapture={onClickCapture} onKeyDownCapture={onKeyDown} onMouseMove={trackCodeHover} onFocus={trackCodeHover} onMouseLeave={() => setCodeHover(null)}>
     <MathEditorProvider editor={editor} editable={editable}>
     <NoteWhiteboardProvider editor={editor} editable={editable} pages={pages} openPage={openPage}>
