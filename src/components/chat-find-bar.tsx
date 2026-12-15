@@ -42,6 +42,12 @@ export function ChatFindBar({ sessionId, root, contentKey, onReveal, onClose }: 
       event.stopPropagation();
       onClose();
     }}>
+    {/* These native highlight selectors are only needed during Find. Pass them directly to the browser
+        because the stylesheet optimizer treats ::highlight() as an unknown pseudo-element. */}
+    <style>{`
+      ::highlight(chat-find) { background-color: rgba(255, 207, 0, 0.4); color: inherit; }
+      ::highlight(chat-find-current) { background-color: rgba(255, 138, 0, 0.75); color: inherit; }
+    `}</style>
     <LazyChatFindBarBody sessionId={sessionId} root={root} contentKey={contentKey} onReveal={onReveal} onClose={onClose} canTakeFocus={canTakeFocus} />
   </div>;
 }

@@ -1772,9 +1772,6 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 @container page-find (width < 20rem) {
   .page-find-icon { display: none; }
 }
-/* 聊天の一致（CSS Custom Highlight API）。ページ内検索と同じ色で、名前だけ分ける（分割表示で両方開ける）。 */
-::highlight(chat-find) { background-color: rgba(255, 207, 0, 0.4); color: inherit; }
-::highlight(chat-find-current) { background-color: rgba(255, 138, 0, 0.75); color: inherit; }
 /* 検索欄の中身（find-bars.tsx）が届くまでの読み込み中・失敗（lazy-ui.tsx の LazyFrameFallback）。欄の枠の中に出す。 */
 .page-find-bar > .lazy-frame-fallback,
 .chat-find-bar > .lazy-frame-fallback { min-width: 0; flex: 1; padding: 0; }
