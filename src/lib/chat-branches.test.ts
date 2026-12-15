@@ -83,6 +83,34 @@ describe("chat branches", () => {
     expect(tree.parent.get("u2")).toBe("a1");
   });
 
+  it("preserves explicit parent links between same-millisecond messages regardless of role or ID order", () => {
+    const t = new Date("2026-12-01T00:00:00.000Z");
+    const u1: BranchNode = { id: "u1", parentId: ROOT_PARENT, active: true, role: "USER", createdAt: new Date(t.getTime() - 1000) };
+    const a1: BranchNode = { id: "a1", parentId: "u1", active: true, role: "ASSISTANT", createdAt: t };
+    const u2: BranchNode = { id: "u2", parentId: "a1", active: true, role: "USER", createdAt: t };
+    const tree = buildTree([u2, a1, u1]);
+    expect(tree.order.map((item) => item.id)).toEqual(["u1", "a1", "u2"]);
+    expect(tree.parent.get("u2")).toBe("a1");
+    expect(pathTo(tree, "u2")).toEqual(["u1", "a1", "u2"]);
+    expect(activeLeafId(tree)).toBe("u2");
+    expect(versionsOf(tree).size).toBe(0);
+
+    // Same-role rapid sends where child ID sorts before parent ID.
+    const parentUser: BranchNode = { id: "z-parent", parentId: ROOT_PARENT, active: true, role: "USER", createdAt: t };
+    const childUser: BranchNode = { id: "a-child", parentId: "z-parent", active: true, role: "USER", createdAt: t };
+    const rapidTree = buildTree([childUser, parentUser]);
+    expect(rapidTree.order.map((item) => item.id)).toEqual(["z-parent", "a-child"]);
+    expect(rapidTree.parent.get("a-child")).toBe("z-parent");
+    expect(versionsOf(rapidTree).size).toBe(0);
+
+    // Same-millisecond cycle falls back cleanly without looping.
+    const cycleA: BranchNode = { id: "a", parentId: "b", active: true, role: "USER", createdAt: t };
+    const cycleB: BranchNode = { id: "b", parentId: "a", active: true, role: "USER", createdAt: t };
+    const cycleTree = buildTree([cycleB, cycleA]);
+    expect(cycleTree.parent.get("a")).toBe(ROOT_PARENT);
+    expect(cycleTree.parent.get("b")).toBe("a");
+  });
+
   it("uses the conversation start when nothing is displayed", () => {
     expect(activeLeafId(buildTree([]))).toBe(ROOT_PARENT);
     expect(activeLeafId(buildTree([node("u1", null, false)]))).toBe(ROOT_PARENT);

@@ -23,8 +23,50 @@ export function buildTree(nodes: BranchNode[]): BranchTree {
   // A manual image prompt and its result can share a timestamp. Mirror
   // PostgreSQL MessageRole ordering so their random IDs never invert them.
   const roleOrder = (role: string) => role === "USER" ? 0 : role === "ASSISTANT" ? 1 : 2;
-  const order = [...nodes].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()
+  const baseOrder = [...nodes].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()
     || roleOrder(a.role) - roleOrder(b.role) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  // 同じミリ秒に保存された親子（例：回答直後の同一ミリ秒の返信や連続送信）は、role や ID の順で親子が逆転して
+  // 明示された parentId が落ちないよう、同時刻グループ内だけ親子順へ並べる（循環があれば元の順で切る）。
+  const order: BranchNode[] = [];
+  for (let start = 0; start < baseOrder.length; ) {
+    const time = baseOrder[start].createdAt.getTime();
+    let end = start + 1;
+    while (end < baseOrder.length && baseOrder[end].createdAt.getTime() === time) end += 1;
+    if (end - start === 1) {
+      order.push(baseOrder[start]);
+    } else {
+      const group = baseOrder.slice(start, end);
+      const groupIndex = new Map(group.map((node, position) => [node.id, position]));
+      const indegree = new Array<number>(group.length).fill(0);
+      const dependents = Array.from({ length: group.length }, () => [] as number[]);
+      group.forEach((node, position) => {
+        if (node.parentId === null || node.parentId === ROOT_PARENT) return;
+        const parentPos = groupIndex.get(node.parentId);
+        if (parentPos !== undefined && parentPos !== position) {
+          indegree[position] += 1;
+          dependents[parentPos].push(position);
+        }
+      });
+      const placed = new Array<boolean>(group.length).fill(false);
+      for (let count = 0; count < group.length; count++) {
+        let next = -1;
+        for (let position = 0; position < group.length; position++) {
+          if (!placed[position] && indegree[position] === 0) {
+            next = position;
+            break;
+          }
+        }
+        if (next === -1) break;
+        placed[next] = true;
+        order.push(group[next]);
+        for (const child of dependents[next]) indegree[child] -= 1;
+      }
+      for (let position = 0; position < group.length; position++) {
+        if (!placed[position]) order.push(group[position]);
+      }
+    }
+    start = end;
+  }
   const index = new Map(order.map((node, position) => [node.id, position]));
   const parent = new Map<string, string>();
   const children = new Map<string, string[]>();

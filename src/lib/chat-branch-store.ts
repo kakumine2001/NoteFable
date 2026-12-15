@@ -62,21 +62,41 @@ export function newRowId() {
 export async function switchMessageVersion(userId: string, sessionId: string, messageId: string) {
   return prisma.$transaction(async (tx) => {
     if (!await lockSession(tx, sessionId, userId)) return false;
-    const ids = activationFor(await loadBranchTree(sessionId, tx), messageId);
+    const tree = await loadBranchTree(sessionId, tx);
+    const ids = activationFor(tree, messageId);
     if (!ids) return false;
     const active = [...ids];
     await tx.message.updateMany({ where: { sessionId, active: true, id: { notIn: active } }, data: { active: false } });
     await tx.message.updateMany({ where: { sessionId, active: false, id: { in: active } }, data: { active: true } });
     // 選んだ版を覚えておく（上の版を切り替え直したときに、この版へ戻る）。
-    await tx.message.updateMany({ where: { sessionId, id: messageId }, data: { selectedAt: new Date() } });
+    // サーバー間の時刻ずれや同一ミリ秒の切り替えでも選んだ版が必ず勝つよう、兄弟の最大時刻より進める。
+    const byId = new Map(tree.order.map((node) => [node.id, node]));
+    const siblings = tree.children.get(tree.parent.get(messageId) ?? "") ?? [];
+    const maxSiblingAt = siblings.reduce((max, id) => {
+      const node = byId.get(id);
+      return node ? Math.max(max, node.createdAt.getTime(), node.selectedAt?.getTime() ?? 0) : max;
+    }, 0);
+    await tx.message.updateMany({
+      where: { sessionId, id: messageId },
+      data: { selectedAt: new Date(Math.max(Date.now(), maxSiblingAt + 1)) },
+    });
     return true;
   });
 }
 
 // 生成中の応答へ「停止」を伝える。応答の側は stopRequestedAt が変わったのを見て止まる。自分の会話でなければ false。
+// 同一ミリ秒の連打やサーバー間の時刻ずれでも必ず値が進むよう DB 側で単調増加させ、一覧の並び順（updatedAt）は動かさない。
 export async function requestStop(userId: string, sessionId: string) {
-  const updated = await prisma.session.updateMany({ where: { id: sessionId, userId }, data: { stopRequestedAt: new Date() } });
-  return updated.count > 0;
+  const table = Prisma.raw(`"${databaseSchema}"."Session"`);
+  const updated = await prisma.$executeRaw(Prisma.sql`
+    UPDATE ${table}
+    SET "stopRequestedAt" = GREATEST(
+      date_trunc('milliseconds', clock_timestamp() AT TIME ZONE 'UTC'),
+      COALESCE("stopRequestedAt", TIMESTAMP '1970-01-01 00:00:00') + interval '1 millisecond'
+    )
+    WHERE "id" = ${sessionId} AND "userId" = ${userId}
+  `);
+  return updated > 0;
 }
 
 // ここまでの会話を新しいチャットに複製する（表示中の枝の、その発言まで）。元の会話は変えない。

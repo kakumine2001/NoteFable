@@ -31,7 +31,7 @@ vi.mock("@/lib/prisma", () => {
   };
 });
 
-import { forkSession } from "./chat-branch-store";
+import { forkSession, requestStop, switchMessageVersion } from "./chat-branch-store";
 
 describe("forkSession", () => {
   const date = new Date("2026-11-10T01:02:03.000Z");
@@ -137,5 +137,59 @@ describe("forkSession", () => {
     expect(mocks.findMessages).toHaveBeenCalledTimes(1);
     expect(mocks.createSession).not.toHaveBeenCalled();
     expect(mocks.createManyMessages).not.toHaveBeenCalled();
+  });
+});
+
+describe("switchMessageVersion", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.queryRaw.mockResolvedValue([{ id: "s1" }]);
+  });
+
+  it("advances selectedAt strictly past a sibling with a later clock timestamp", async () => {
+    const future = new Date(Date.now() + 60_000);
+    const earlier = new Date(Date.now() - 5_000);
+    mocks.findMessages.mockResolvedValue([
+      { id: "u1", parentId: "root", active: true, role: "USER", createdAt: earlier, selectedAt: null },
+      { id: "a1", parentId: "u1", active: false, role: "ASSISTANT", createdAt: earlier, selectedAt: null },
+      { id: "a2", parentId: "u1", active: true, role: "ASSISTANT", createdAt: future, selectedAt: null },
+    ]);
+
+    expect(await switchMessageVersion("u1", "s1", "a1")).toBe(true);
+    const selectCall = mocks.updateManyMessages.mock.calls.at(-1)![0] as { where: { id: string }; data: { selectedAt: Date } };
+    expect(selectCall.where.id).toBe("a1");
+    expect(selectCall.data.selectedAt.getTime()).toBeGreaterThan(future.getTime());
+  });
+
+  it("returns false without updating messages when the session cannot be locked or target is missing", async () => {
+    mocks.queryRaw.mockResolvedValueOnce([]);
+    expect(await switchMessageVersion("u1", "s1", "a1")).toBe(false);
+    expect(mocks.findMessages).not.toHaveBeenCalled();
+
+    mocks.findMessages.mockResolvedValueOnce([]);
+    expect(await switchMessageVersion("u1", "s1", "missing")).toBe(false);
+    expect(mocks.updateManyMessages).not.toHaveBeenCalled();
+  });
+});
+
+describe("requestStop", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("monotonically advances stopRequestedAt in SQL without touching updatedAt", async () => {
+    mocks.executeRaw.mockResolvedValueOnce(1).mockResolvedValueOnce(0);
+
+    expect(await requestStop("user-1", "session-1")).toBe(true);
+    expect(await requestStop("user-1", "missing")).toBe(false);
+
+    const query = mocks.executeRaw.mock.calls[0][0] as { strings?: string[]; values?: unknown[] };
+    const sql = (query.strings ?? []).join("?");
+    expect(sql).toContain('"stopRequestedAt"');
+    expect(sql).toContain("GREATEST(");
+    expect(sql).toContain("interval '1 millisecond'");
+    expect(sql).not.toContain('"updatedAt"');
+    expect(query.values).toContain("session-1");
+    expect(query.values).toContain("user-1");
   });
 });
