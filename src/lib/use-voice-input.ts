@@ -17,6 +17,31 @@ const emptyLevels = Array<number>(60).fill(0);
 const failed = msg("Could not transcribe audio. Please try again.");
 const tooLong = msg("Recording is too long. Please keep it under 5 minutes.");
 
+function startRecorder(stream: MediaStream) {
+  // Some mobile browsers advertise an encoder but reject its options. Keep the
+  // bitrate hint when possible so a five-minute take fits the upload limit.
+  const audioBitsPerSecond = 32_000;
+  const options: MediaRecorderOptions[] = [{ audioBitsPerSecond }];
+  try {
+    const mimeType = mimeTypes.find(type => MediaRecorder.isTypeSupported?.(type));
+    if (mimeType) options.unshift({ mimeType, audioBitsPerSecond });
+  } catch { /* Let the browser choose its own encoder. */ }
+  for (const config of options) {
+    let recorder: MediaRecorder | undefined;
+    try {
+      recorder = new MediaRecorder(stream, config);
+      recorder.start();
+      return recorder;
+    } catch (error) {
+      // Some browsers defer format validation to start(). Never retry a live capture.
+      if (recorder && (recorder.state !== "inactive" || (error as Error)?.name !== "NotSupportedError")) throw error;
+    }
+  }
+  const recorder = new MediaRecorder(stream);
+  recorder.start();
+  return recorder;
+}
+
 function microphoneError(error: unknown) {
   switch ((error as { name?: string } | null)?.name) {
     case "NotAllowedError":
@@ -121,11 +146,16 @@ export function useVoiceInput(onTranscript: (text: string) => void, phone: boole
 
     async function transcribe(audio: Blob) {
       if (signal.aborted) return;
-      if (!audio.size) return done(msg("No audio was recorded."));
+      // A few bytes of container signature alone cannot contain an audio packet.
+      if (audio.size < 32) return done(msg("No audio was recorded."));
       if (audio.size > MAX_VOICE_AUDIO_BYTES) return done(tooLong);
-      const body = new FormData();
-      body.append("audio", audio, "recording");
+      // Include waiting for identity and reading the response. Reset the composer
+      // directly even if a stalled fetch never settles after cancellation.
+      const timeout = setTimeout(() => done(failed), 70_000);
+      signal.addEventListener("abort", () => clearTimeout(timeout), { once: true });
       try {
+        const body = new FormData();
+        body.append("audio", audio, "recording");
         const response = await identityFetch("/api/transcribe", { method: "POST", body, signal, redirect: "error" });
         const result = await response.json();
         if (signal.aborted) return;
@@ -144,7 +174,9 @@ export function useVoiceInput(onTranscript: (text: string) => void, phone: boole
       if (signal.aborted) return;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       let released = false;
+      let flushTimeout: ReturnType<typeof setTimeout> | undefined;
       const release = () => {
+        clearTimeout(flushTimeout);
         if (released) return;
         released = true;
         stream.getTracks().forEach((track) => track.stop());
@@ -153,8 +185,9 @@ export function useVoiceInput(onTranscript: (text: string) => void, phone: boole
       if (signal.aborted) return release();
       signal.addEventListener("abort", release, { once: true });
 
-      const mimeType = mimeTypes.find((type) => MediaRecorder.isTypeSupported?.(type));
-      const recorder = new MediaRecorder(stream, { audioBitsPerSecond: 32_000, ...(mimeType && { mimeType }) });
+      // MediaRecorder queues events, so handlers installed in the same task
+      // still receive every chunk, including on a very short take.
+      const recorder = startRecorder(stream);
       const chunks: Blob[] = [];
       let confirmed = false;
       recorder.ondataavailable = (event) => {
@@ -165,13 +198,13 @@ export function useVoiceInput(onTranscript: (text: string) => void, phone: boole
         done(microphoneError(null));
       };
       recorder.onstop = () => {
+        recorder.onstop = null;
         release();
         if (signal.aborted) return;
         // A disconnected microphone must never submit an unconfirmed recording.
         if (!confirmed) return done(microphoneError(null));
         void transcribe(new Blob(chunks, { type: recorder.mimeType }));
       };
-      recorder.start();
       const started = Date.now();
       const elapsed = () => Math.min(MAX_VOICE_DURATION_SEC, Math.floor((Date.now() - started) / 1000));
       setState({ ...idle, status: "recording" });
@@ -187,21 +220,21 @@ export function useVoiceInput(onTranscript: (text: string) => void, phone: boole
         clearTimeout(timeout);
         clearInterval(tick);
         stopMeter();
-        if (recorder.state !== "inactive") recorder.stop();
+        try {
+          if (recorder.state !== "inactive") recorder.stop();
+        } catch {
+          done(microphoneError(null));
+        }
       }
-      function abortRecording() {
-        stopCapture();
-        release();
-      }
-      signal.removeEventListener("abort", release);
-      signal.addEventListener("abort", abortRecording, { once: true });
+      signal.addEventListener("abort", stopCapture, { once: true });
       current.finish = () => {
         if (confirmed || signal.aborted) return;
+        if (recorder.state === "inactive") return done(microphoneError(null));
         confirmed = true;
-        signal.removeEventListener("abort", abortRecording);
+        signal.removeEventListener("abort", stopCapture);
         // Keep tracks alive until onstop flushes the final audio chunk (Safari/WebKit),
-        // while still releasing immediately if canceled before onstop fires.
-        signal.addEventListener("abort", release, { once: true });
+        // but release them on cancellation or if that event never arrives.
+        flushTimeout = setTimeout(() => done(failed), 5_000);
         setState((prev) => ({ ...prev, status: "transcribing", elapsedSeconds: elapsed() }));
         stopCapture();
       };

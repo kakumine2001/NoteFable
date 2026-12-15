@@ -88,7 +88,7 @@ const CONTEXT_MESSAGE = /prompt is too long|maximum context length|context (?:le
 const QUOTA_MESSAGE = /credit balance|insufficient[_ ]quota|billing|exceeded your current quota/i;
 // Google Gemini は通常の RPM / TPM の 429 RESOURCE_EXHAUSTED でも "You exceeded your current quota, please check your plan and billing details..." と返す。
 // 課金・残高不足や上限 0 だけを設定エラー（再送なし）とし、通常のレート制限は一時的な 429 として再送する。
-const GEMINI_HARD_QUOTA_MESSAGE = /prepaid credits|billing account|limit:\s*0\b/i;
+const GEMINI_HARD_QUOTA_MESSAGE = /prepaid credits|billing account|limit:\s*0\b|\bspend(?:ing)?[ -](?:caps?|limits?)\b/i;
 // Anthropic は残高不足を HTTP 400 の invalid_request_error で返す。400 では入力の誤りと混ざらないよう、決まった言い回しだけを見る。
 const CREDIT_MESSAGE_400 = /credit balance is too low|insufficient[_ ]quota|exceeded your current quota/i;
 // Google API は無効な API キーを HTTP 400 INVALID_ARGUMENT + API_KEY_INVALID で返す。
@@ -97,7 +97,9 @@ const INVALID_KEY_400 = /api[_ ]key[_ ]not[_ ]valid|api_key_invalid/i;
 type ErrorFields = { status?: number; type?: string; code?: string; param?: string; message?: string };
 
 function classify(provider: UpstreamProvider, fields: ErrorFields): { category: UpstreamCategory; retryable: boolean } {
-  const { status, type = "", code = "", param = "", message = "" } = fields;
+  const { type = "", code = "", param = "", message = "" } = fields;
+  // An interaction can report the HTTP code in error.code inside a 200 response.
+  const status = fields.status ?? (provider === "gemini" && /^[45]\d\d$/.test(code) ? Number(code) : undefined);
   const kind = `${type} ${code}`;
   const isPromptLengthError =
     CONTEXT_CODES.test(kind)
@@ -109,13 +111,13 @@ function classify(provider: UpstreamProvider, fields: ErrorFields): { category: 
   const isQuotaError =
     QUOTA_CODES.test(kind)
     || (provider === "gemini"
-      ? (status === 429 || status === undefined) && GEMINI_HARD_QUOTA_MESSAGE.test(message)
+      ? /spend(?:ing)?_(?:cap|limit)/i.test(kind) || (status === 429 || status === undefined) && GEMINI_HARD_QUOTA_MESSAGE.test(message)
       : (status === 429 && QUOTA_MESSAGE.test(message)) || (status === 400 && CREDIT_MESSAGE_400.test(message)));
   if (isQuotaError) {
     return { category: "config", retryable: false };
   }
   if (/overloaded|service_unavailable|\bunavailable\b/i.test(kind)) return { category: "busy", retryable: true };
-  if (/rate_limit|resource_exhausted/i.test(kind)) return { category: "rate_limited", retryable: true };
+  if (/rate_limit|resource_exhausted|too_many_requests/i.test(kind)) return { category: "rate_limited", retryable: true };
   if (/deadline_exceeded/i.test(kind)) return { category: "timeout", retryable: true };
   if (/api_error|server_error|internal_error|timeout_error|\binternal\b/i.test(kind)) return { category: "server", retryable: true };
   if (/authentication|unauthenticated|permission|not_found|billing_error|api_key_invalid/i.test(kind) || (status === 400 && INVALID_KEY_400.test(message))) return { category: "config", retryable: false };
@@ -234,8 +236,8 @@ export function sleepUnlessAborted(ms: number, signal?: AbortSignal) {
 }
 
 // 回答の期限までに、さらに待って送り直す余裕があるか。
-export function hasTimeForRetry(deadlineAt: number | undefined, waitMs = 0) {
-  return deadlineAt === undefined || deadlineAt - Date.now() - waitMs >= UPSTREAM_RETRY.minRemainingMs;
+export function hasTimeForRetry(deadlineAt: number | undefined, waitMs = 0, minRemainingMs = UPSTREAM_RETRY.minRemainingMs) {
+  return deadlineAt === undefined || deadlineAt - Date.now() - waitMs >= minRemainingMs;
 }
 
 export function logUpstreamError(error: UpstreamError, extra: Record<string, string | number | boolean | undefined>) {
@@ -251,34 +253,49 @@ export type UpstreamRequestOptions = {
   // 送る回数の上限（1 なら送り直さない。タイトル生成は 6 秒しか待たないので 1）。
   maxAttempts?: number;
   // 送り直すとき（待つ前）に呼ぶ。回答の集計（answer-stats.ts）に数える。
-  onRetry?: () => void;
+  onRetry?: (failure: UpstreamError) => void;
   // 成功した応答の要求 ID（request-id / x-request-id）を渡す。
   onRequestId?: (id: string) => void;
 };
 
+type FetchOptions = UpstreamRequestOptions & {
+  signal?: AbortSignal;
+  // 音声のように上流エラーに入力が含まれ得る場合、呼び出し元でメタデータだけを記録する。
+  logErrors?: boolean;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  minRemainingMs?: number;
+  onAttempt?: (attempt: number) => void;
+};
+
 // 上流へ POST し、成功した Response を返す。失敗は分類した UpstreamError にする。停止（signal）の中断はそのまま投げる。
-export async function fetchUpstream(
+export function fetchUpstream(
   provider: UpstreamProvider,
   url: string,
   init: Omit<RequestInit, "signal">,
-  { signal, deadlineAt, maxAttempts = 3, sleep = sleepUnlessAborted, onRetry, onRequestId, logErrors = true }: UpstreamRequestOptions & {
-    signal?: AbortSignal;
-    // 音声のように上流エラーに入力が含まれ得る場合、呼び出し元でメタデータだけを記録する。
-    logErrors?: boolean;
-    sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
-  } = {},
+  options: FetchOptions = {},
 ): Promise<Response> {
+  return fetchUpstreamResult(provider, url, init, response => response, options);
+}
+
+// Non-streaming callers can read the body inside the same retry budget as the HTTP request.
+export async function fetchUpstreamResult<T>(
+  provider: UpstreamProvider,
+  url: string,
+  init: Omit<RequestInit, "signal">,
+  read: (response: Response) => T | Promise<T>,
+  { signal, deadlineAt, minRemainingMs, maxAttempts = 3, sleep = sleepUnlessAborted, onAttempt, onRetry, onRequestId, logErrors = true }: FetchOptions,
+): Promise<T> {
   for (let attempt = 1; ; attempt++) {
+    onAttempt?.(attempt);
     let failure: UpstreamError;
-    let headers: Headers | undefined;
+    let response: Response | undefined;
     try {
-      const response = await fetch(url, { ...init, signal });
+      response = await fetch(url, { ...init, signal });
       if (response.ok) {
         const id = requestIdOf(response.headers);
         if (id) onRequestId?.(id);
-        return response;
+        return await read(response);
       }
-      headers = response.headers;
       failure = await upstreamHttpError(provider, response);
     } catch (error) {
       if (signal?.aborted) throw error;
@@ -286,14 +303,18 @@ export async function fetchUpstream(
     }
     if (logErrors) logUpstreamError(failure, { phase: "request", attempt });
     // 上流が送り直しの可否を指示していれば従う（公式 SDK と同じ）。
-    const hint = headers?.get("x-should-retry");
-    const retry = hint === "true" ? true : hint === "false" ? false : failure.retryable;
+    const hint = response?.headers.get("x-should-retry");
+    const retry = hint !== "false" && (failure.retryable || (hint === "true" && !response?.ok && failure.category !== "config"));
     if (!retry || attempt >= maxAttempts) throw failure;
-    if (failure.retryAfterMs !== undefined && failure.retryAfterMs > UPSTREAM_RETRY.maxRetryAfterMs) throw failure;
+    const retryAfterMs = failure.retryAfterMs ?? (response?.ok ? parseRetryAfter(response.headers) : undefined);
+    if (retryAfterMs !== undefined && retryAfterMs > UPSTREAM_RETRY.maxRetryAfterMs) throw failure;
     const base = UPSTREAM_RETRY.backoffMs[Math.min(attempt, UPSTREAM_RETRY.backoffMs.length) - 1] ?? 0;
-    const wait = failure.retryAfterMs ?? Math.round(base * (1 + Math.random() * 0.25));
-    if (!hasTimeForRetry(deadlineAt, wait)) throw failure;
-    onRetry?.();
+    const wait = retryAfterMs ?? Math.round(base * (1 + Math.random() * 0.25));
+    if (!hasTimeForRetry(deadlineAt, wait, minRemainingMs)) throw failure;
+    onRetry?.(failure);
     await sleep(wait, signal);
+    // Timers can resume late under load. Check again immediately before dispatch.
+    signal?.throwIfAborted();
+    if (!hasTimeForRetry(deadlineAt, 0, minRemainingMs)) throw failure;
   }
 }

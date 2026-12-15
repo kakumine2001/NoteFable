@@ -470,9 +470,9 @@ READY / ERROR
 
 | 事件 | 时机 | 主要字段 |
 | --- | --- | --- |
-| `voice.transcribe` | 每次语音转写结束（函数上限 60 秒，上游合计 45 秒） | 仅 `model`、`mimeType`、`bytes`、`durationMs`、`outcome`、`textChars` |
+| `voice.transcribe` | 每次语音转写结束（函数上限 60 秒，上游合计 45 秒） | `model`、`mimeType`、`bytes`、`durationMs`、`outcome`、`textChars`。失败、取消和超时另记 `attempts`、`errorCategory`，可用时附末次 `upstreamStatus`、白名单内的 `upstreamCode` 和格式受限的 `requestId`。不记错误原文、录音或转写内容 |
 | `chat.answer` | 每个回答结束时一行（成功、停止、失败都写） | `sessionId`、`messageId`、`provider`、`model`、`upstreamModel`、`effort`、`panel`（来自页面 AI 面板）、`outcome`（`completed` / `stopped` / `deadline` / `disconnected` / `save_failed` / `failed:<种类>`）、`compactionRestored`、`requests`（上游请求数，含轮次重发）、`retries`（请求级和轮次级的重试）、`webSearches`、`toolCalls`（每个工具调用的名字、`ok`、失败种类 `code`、毫秒）、`usage`（`input` 是含缓存读写的输入合计，`cachedInput` / `cacheWrite` / `output` / `reasoning`）、`requestIds`（上游的 request-id 或 `resp_…`，最多 10 个）、`delivered`、`proposals`、`textChars`、`drainCut`（停止、期限或断开之后等提案工具到了上限、不再等时才有，为 `true`）、`ttftMs`、`totalMs`。`failed`、`save_failed`、`deadline` 为 error 级 |
-| `upstream.error` | 上游每次失败（含随后会重试的） | `provider`、`category`、`retryable`、`status`、`type`、`code`、`requestId`、`detail`（上游错误文字前 240 字符）、`phase`（`request` / `stream`）、`attempt` 或 `round`、`retried` |
+| `upstream.error` | 上游每次失败（含随后会重试的，语音除外） | `provider`、`category`、`retryable`、`status`、`type`、`code`、`requestId`、`detail`（上游错误文字前 240 字符）、`phase`（`request` / `stream`）、`attempt` 或 `round`、`retried` |
 | `chat.deadline` | 回答到了 270 秒期限 | `provider`、`model`、`delivered`、`proposals` |
 | `chat.tool_threw` | 工具抛出异常 | `tool`、`transient` 和错误字段 |
 | `chat.history_trimmed` | DeepSeek / Gemini 的历史超出预算、去掉了旧消息 | `provider`、`model`、`dropped`（去掉的条数）、`kept` |

@@ -107,6 +107,10 @@ internal class VoiceInput(private val scope: CoroutineScope, private val backend
                     levels = levels.takeLast(159) + sample
                 }
                 ensureActive()
+                if (audio.isEmpty()) {
+                    notice = VoiceNotice.Local(R.string.voice_no_speech)
+                    return@launch
+                }
                 transcribing = true
                 val text = backend.transcribe(audio, "audio/mp4", "voice.m4a")
                 ensureActive()

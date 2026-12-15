@@ -3,6 +3,7 @@ import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/
 import { getOrCreateUser } from "@/lib/auth";
 import { msg } from "@/lib/i18n/translate";
 import { isSameOrigin } from "@/lib/native-google-login";
+import { UPSTREAM_ERROR_SENTENCES, UpstreamError } from "@/lib/upstream-fetch";
 import { clientNetworkKey, consumeVoiceQuota, refundUsage, usageTier, type UsageTicket } from "@/lib/usage-limits";
 import { checkVoiceDuration } from "@/lib/voice-duration";
 import { MAX_VOICE_AUDIO_BYTES } from "@/lib/voice-text";
@@ -56,9 +57,19 @@ export async function POST(request: Request) {
     const text = await transcribeVoice(buffer, mimeType, request.signal);
     request.signal.throwIfAborted();
     return Response.json({ text }, { headers: noStore });
-  } catch {
+  } catch (error) {
     if (ticket) await refundUsage(ticket);
-    return fail(request.signal.aborted ? 499 : 502, msg("Could not transcribe audio. Please try again."));
+    if (request.signal.aborted) return fail(499, msg("Could not transcribe audio. Please try again."));
+    // Reserve 429 for NoteFable's own quota. Never expose provider details or chat-specific suggestions.
+    if (error instanceof UpstreamError) {
+      const { category } = error;
+      if (category === "config" || category === "busy" || category === "rate_limited") {
+        return fail(503, UPSTREAM_ERROR_SENTENCES[category]);
+      }
+      if (category === "timeout") return fail(504, UPSTREAM_ERROR_SENTENCES.timeout);
+      if (category === "network" || category === "server") return fail(502, UPSTREAM_ERROR_SENTENCES[category]);
+    }
+    return fail(502, msg("Could not transcribe audio. Please try again."));
   } finally {
     cleanup.resolve();
   }

@@ -41,7 +41,8 @@ class VoiceApiTest {
             val failures = mapOf(
                 429 to "You've used today's voice inputs. Try again tomorrow.",
                 413 to "Recording is too long. Please keep it under 5 minutes.",
-                503 to "Voice input is not configured.",
+                503 to "The AI service is not available right now. Please try again later.",
+                504 to "The AI service stopped responding. Please try again.",
             )
             for ((status, message) in failures) {
                 server.enqueue(MockResponse().setResponseCode(status).setHeader("Retry-After", "0").setBody("""{"error":"$message"}"""))

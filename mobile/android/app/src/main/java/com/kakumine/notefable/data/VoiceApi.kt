@@ -17,9 +17,10 @@ internal class VoiceApi(private val http: NoteFableHttp) {
     private val client = http.client.newBuilder()
         .retryOnConnectionFailure(false)
         .followRedirects(false)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
-        .callTimeout(60, TimeUnit.SECONDS)
+        // Allow for mobile upload time and the server's 60 s deadline (including refunds).
+        .readTimeout(70, TimeUnit.SECONDS)
+        .writeTimeout(70, TimeUnit.SECONDS)
+        .callTimeout(70, TimeUnit.SECONDS)
         .build()
 
     suspend fun transcribe(audio: ByteArray, mimeType: String, filename: String): String = withContext(Dispatchers.IO) {
