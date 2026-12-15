@@ -17,6 +17,12 @@ export function normalizeNoteProps(type: string, props: Props): Props {
   if (typeof props.textAlignment === "string" && !validNoteAlignment(props.textAlignment)) set("textAlignment", "left");
   if (type === "heading" && typeof props.level === "number" && [4, 5, 6].includes(props.level)) set("level", 3);
   if (type === "numberedListItem" && typeof props.start === "number" && (!Number.isInteger(props.start) || props.start < 1)) set("start", 1);
+  if (type === "image" || type === "file") {
+    for (const key of ["name", "caption"]) {
+      const value = props[key];
+      if (typeof value === "string" && /[\u0000-\u001f\u007f]/.test(value)) set(key, value.replace(/[\u0000-\u001f\u007f]/g, " "));
+    }
+  }
   if (type === "image" && typeof props.previewWidth === "number" && (props.previewWidth < 16 || props.previewWidth > 4000)) {
     set("previewWidth", Math.max(16, Math.min(props.previewWidth, 4000)));
   }

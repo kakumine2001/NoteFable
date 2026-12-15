@@ -13,9 +13,9 @@ import { WorkspaceImageDialog } from "@/components/workspace-image-dialog";
 import type { PageImage } from "@/lib/page-images";
 import { createDomPageFind, registerPageFind } from "@/lib/page-find";
 import { MAX_NOTE_FILE_BYTES } from "@/lib/note-file-keys";
-import { MAX_NOTE_BLOCK_DEPTH } from "@/lib/note-document";
+import { MAX_NOTE_BLOCK_DEPTH, NOTE_MEDIA_TEXT_LIMITS } from "@/lib/note-document";
 import { isColumnContainer } from "@/lib/note-columns";
-import { flattenNoteLevel } from "@/lib/note-paste-format";
+import { flattenNoteLevel, normalizeNoteProps } from "@/lib/note-paste-format";
 import { externalFilesGuard, preferNoteImageFiles } from "@/components/note-external-files";
 import { storageLimitFromUpload } from "@/lib/storage-limit-client";
 import { StorageLimitError } from "@/lib/usage-plans";
@@ -1115,6 +1115,13 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
   const imageGenMode: "insert" | "replace" = imageGenBlock?.type === "image" && Boolean(imageGenBlock.props.url) ? "replace" : "insert";
 
   return <NoteMentionContext.Provider value={mentionContext}><NoteAskAiContext.Provider value={onAskAi ?? null}><NoteImageGenContext.Provider value={editable ? openImageGenForBlock : null}><BlockSelectionContext.Provider value={blockSelectionCtx}><div ref={editorWrapRef} className="notes-block-editor"
+    onFocusCapture={(event) => {
+      // BlockNote の標準ポップオーバーには maxLength 用の props がないので、入力開始時に揃える。
+      const input = event.target;
+      if (!(input instanceof HTMLInputElement)) return;
+      if (input.name === "file-caption") input.maxLength = NOTE_MEDIA_TEXT_LIMITS.caption;
+      if (input.name === "file-name") input.maxLength = NOTE_MEDIA_TEXT_LIMITS.name;
+    }}
     onPasteCapture={(event) => { if (editable && event.target instanceof Element && event.target.closest(".bn-editor")) preferNoteImageFiles(event.nativeEvent); }}
     onDropCapture={(event) => { if (editable && event.target instanceof Element && event.target.closest(".bn-editor")) preferNoteImageFiles(event.nativeEvent); }}
     onClickCapture={onClickCapture} onKeyDownCapture={onKeyDown} onMouseMove={trackCodeHover} onFocus={trackCodeHover} onMouseLeave={() => setCodeHover(null)}>
@@ -1122,27 +1129,33 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
     <NoteWhiteboardProvider editor={editor} editable={editable} pages={pages} openPage={openPage}>
     <BlockNoteView editor={editor} theme={resolvedTheme} editable={editable} slashMenu={false} sideMenu={false} formattingToolbar={false} filePanel={false} onChange={() => {
       // 入力ルールで未知の言語が入った場合も、保存前に Plain Text へ直す。
-      const unknown: string[] = [];
+      const corrections: Array<() => void> = [];
       const overflow: typeof editor.document = [];
       const visit = (list: typeof editor.document, depth: number) => list.forEach((block) => {
-        if (block.type === "codeBlock" && !isKnownLanguage(block.props.language)) unknown.push(block.id);
+        if (block.type === "codeBlock" && !isKnownLanguage(block.props.language)) {
+          corrections.push(() => editor.updateBlock(block.id, { props: { language: "text" } }));
+        } else if (block.type === "numberedListItem" || block.type === "image" || block.type === "file") {
+          // 「0. 」の自動変換やプレビューのリサイズは貼り付け時の検査を通らない。
+          const props = normalizeNoteProps(block.type, block.props);
+          if (props !== block.props) corrections.push(() => editor.updateBlock(block.id, { props }));
+        }
         if (!block.children.length) return;
         const next = isColumnContainer(block) ? depth : depth + 1;
         if (next > MAX_NOTE_BLOCK_DEPTH) overflow.push(block);
         else visit(block.children, next);
       });
       visit(editor.document, 0);
-      if (overflow.length || unknown.length) {
+      if (overflow.length || corrections.length) {
         editor.transact(() => {
           for (const block of overflow) editor.replaceBlocks([block.id], flattenNoteLevel(block));
-          for (const id of unknown) editor.updateBlock(id, { props: { language: "text" } });
+          for (const correct of corrections) correct();
         });
         return;
       }
       // 型の上の Block は BlockNote 既定のスキーマ。コールアウトを含むこのエディターの文書も、保存する JSON としては同じ形。
       onChange(editor.document as unknown as NoteContent["blocks"]);
     }}>
-      <FormattingToolbarController formattingToolbar={nativeEditBar ? NativeMediaToolbar : NoteFormattingToolbar} />
+      {!selectedMediaId && <FormattingToolbarController formattingToolbar={nativeEditBar ? NativeMediaToolbar : NoteFormattingToolbar} />}
       <FilePanelController filePanel={NoteFilePanel} />
       {!hideSideMenu && <SideMenuController sideMenu={NoteSideMenu} floatingUIOptions={sideMenuFloatingOptions} />}
       <SuggestionMenuController triggerCharacter="/" suggestionMenuComponent={SlashMenu} getItems={async (query): Promise<SlashItem[]> => slashItems(query)} />

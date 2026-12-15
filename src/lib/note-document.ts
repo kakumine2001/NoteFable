@@ -11,6 +11,7 @@ import { msg, fmt } from "@/lib/i18n/translate";
 export const NOTE_BLOCK_TYPES = ["paragraph", "heading", "bulletListItem", "numberedListItem", "checkListItem", "toggleListItem", "quote", "callout", "codeBlock", "divider", "tableOfContents", "table", "image", "file", "mathBlock", "whiteboard", "columnList", "column"] as const;
 export const MAX_NOTE_BYTES = 1024 * 1024;
 export const MAX_NOTE_BLOCK_DEPTH = 8;
+export const NOTE_MEDIA_TEXT_LIMITS = { name: 200, caption: 500 } as const;
 export const INVALID_NOTE_BLOCK = msg("This note contains an unsupported or invalid block.");
 // 数式（TeX）1 つのソースの長さの上限。ブロックの数式も行内の数式も同じ。
 export const MAX_MATH_LATEX = 10_000;
@@ -168,7 +169,7 @@ export function validateNoteContent(value: unknown): NoteContent {
         // 画像・ファイルブロック。url は自分のサービスのファイルだけ（空はアップロード前の空ブロック）。
         const media = block.type === "image" || block.type === "file";
         if (key === "url") return media && parseNoteFileUrl(entry) !== null;
-        if (key === "name" || key === "caption") return media && typeof entry === "string" && entry.length <= (key === "name" ? 200 : 500) && !/[\u0000-\u001f\u007f]/.test(entry);
+        if (key === "name" || key === "caption") return media && typeof entry === "string" && entry.length <= NOTE_MEDIA_TEXT_LIMITS[key] && !/[\u0000-\u001f\u007f]/.test(entry);
         if (key === "showPreview") return block.type === "image" && typeof entry === "boolean";
         if (key === "latex") return block.type === "mathBlock" && validLatex(entry);
         if (key === "pageId") return block.type === "whiteboard" && validWhiteboardEmbedPageId(entry);

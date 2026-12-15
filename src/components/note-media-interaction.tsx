@@ -10,6 +10,7 @@ import { createPortal, flushSync } from "react-dom";
 import type { NoteBlockEditorLike } from "@/components/note-block-selection-ui";
 import { removeBlocksSafely } from "@/components/note-columns";
 import { useT } from "@/components/i18n-provider";
+import { NOTE_MEDIA_TEXT_LIMITS } from "@/lib/note-document";
 import { AI_PANEL_EVENT, isAiPanelOpen } from "@/lib/note-edit-bridge";
 import {
   computeMediaPopoverPosition,
@@ -739,6 +740,7 @@ export function TouchMediaToolbar({
                 className="notes-media-popover-input"
                 aria-label={popover === "caption" ? captionLabel : renameLabel}
                 placeholder={popover === "caption" ? captionPlaceholder : renamePlaceholder}
+                maxLength={popover === "caption" ? NOTE_MEDIA_TEXT_LIMITS.caption : NOTE_MEDIA_TEXT_LIMITS.name}
                 value={popover === "caption" ? (block.props.caption ?? "") : (block.props.name ?? "")}
                 onChange={(event) => {
                   const value = event.currentTarget.value;

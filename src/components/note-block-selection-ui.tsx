@@ -257,10 +257,13 @@ function getCollapsedBlockIds(wrap: HTMLElement | null): Set<string> {
   return collapsed;
 }
 
-function blockPreviewLabel(blocks: readonly SelectableBlock[], fallback: string): string {
+function blockPreviewLabel(blocks: readonly SelectableBlock[], t: ReturnType<typeof useT>): string {
+  const fallback = t("{count} blocks", { count: blocks.length });
   const first = blocks[0];
   if (!first) return fallback;
-  const text = blocksToMarkdown([first as unknown as NoteBlock]).replace(/\s+/g, " ").trim();
+  const text = first.type === "image" || first.type === "file"
+    ? String(first.props?.name || first.props?.caption || (first.type === "image" ? t("Image") : t("File")))
+    : blocksToMarkdown([first as unknown as NoteBlock]).replace(/\s+/g, " ").trim();
   if (!text) return fallback;
   return text.length > 36 ? `${text.slice(0, 36)}…` : text;
 }
@@ -447,7 +450,7 @@ export function useNoteBlockSelection({
     if (!roots.length) return false;
     const rootIds = roots.map((r) => r.id);
     const excludedIds = collectSubtreeIds(doc, rootIds);
-    const label = blockPreviewLabel(roots, t("{count} blocks", { count: roots.length }));
+    const label = blockPreviewLabel(roots, t);
 
     const computeDropAt = (clientX: number, clientY: number): DropTarget | null => {
       const view = editor.prosemirrorView;
