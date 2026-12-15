@@ -3,7 +3,7 @@ import type { ExcalidrawElementSkeleton } from "@excalidraw/element/transform";
 import { safeSlice } from "@/lib/page-ai/clip";
 import { equalShapeSize, isEqualShape, nativeShape, verifyShapeSize } from "./ai-geometry";
 import { ensureTextMetrics, freeTextLayout } from "./ai-label";
-import { addBoundRef, computeArrowGeometry, elementBounds, isArrowBindableElement, quoteId, unionBoxes, WhiteboardEditError, type Box } from "./ai-layout";
+import { addBoundRef, computeArrowGeometry, layoutBounds, isArrowBindableElement, quoteId, unionBoxes, WhiteboardEditError, type Box } from "./ai-layout";
 import { FONT_SIZE_PX, HEX_COLOR, NAMED_COLORS, STICKY_DEFAULT } from "./ai-style";
 import { normalizeExternalLink } from "./links";
 import { mindmapSkeletons } from "./mindmap/elements";
@@ -226,7 +226,7 @@ function boundPath(input: Fields, resolve: (ref: string) => WhiteboardElement | 
   const start = !from ? point(input.fromPoint) : null;
   const end = !to ? point(input.toPoint) : null;
   const box = ([x, y]: Point) => ({ x, y, width: 0, height: 0 });
-  const geom = computeArrowGeometry(from ? elementBounds(from) : box(start!), to ? elementBounds(to) : box(end!));
+  const geom = computeArrowGeometry(from ? layoutBounds(from) : box(start!), to ? layoutBounds(to) : box(end!));
   const { x, y, points: [, [dx, dy]] } = geom;
   const anchorFixed = from ? geom.startFixedPoint : geom.endFixedPoint;
   return {
@@ -360,13 +360,7 @@ export function nativeMindmap(source: unknown, direction: unknown, newId: () => 
 }
 
 export function drawingBounds(elements: readonly WhiteboardElement[]): Box {
-  const bounds = unionBoxes(elements.map((el) => {
-    const box = elementBounds(el);
-    if (!el.angle || typeof el.angle !== "number") return box;
-    const cos = Math.abs(Math.cos(el.angle)), sin = Math.abs(Math.sin(el.angle));
-    const width = cos * box.width + sin * box.height, height = sin * box.width + cos * box.height;
-    return { x: box.x + (box.width - width) / 2, y: box.y + (box.height - height) / 2, width, height };
-  }));
+  const bounds = unionBoxes(elements.map(layoutBounds));
   if (!bounds) throw new WhiteboardEditError("The block has no elements.");
   return bounds;
 }

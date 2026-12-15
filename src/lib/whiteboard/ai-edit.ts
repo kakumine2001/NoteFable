@@ -1,8 +1,9 @@
 import {
-  canvasSettings, checkDrawingBounds, drawingFontSize, convertSkeletons, drawElement, drawingBounds, drawingColor, drawingFont, drawingGroups,
+  canvasSettings, checkDrawingBounds, choice, drawingFontSize, drawingLink, convertSkeletons, drawElement, drawingBounds, drawingColor, drawingFont, drawingGroups,
   drawingStyle, MAX_AI_TEXT_LENGTH, MAX_SCENE_ELEMENTS, nativeMindmap, numberIn, placeBlock as placeDrawing, sanitizeText, sourceText, type DRAW_TYPES,
 } from "./ai-drawing";
 import { equalShapeSize, isEqualShape, nativeShape, primitiveInput, requestedPrimitive, verifyPrimitive, verifyShapeSize } from "./ai-geometry";
+import { alignSelection, duplicateSelection, layerSelection, redrawPath, selectElements, transformSelection, type ALIGNMENTS, type FLIPS, type LAYERS } from "./ai-transform";
 import { diagramToWhiteboard } from "./diagram";
 import { MAX_CANVAS_BYTES, MAX_WHITEBOARD_ELEMENTS, validateCanvasData } from "@/lib/canvas-document";
 import { NoteValidationError } from "@/lib/note-document";
@@ -17,7 +18,7 @@ import {
   buildUnitIndex,
   containsBox,
   ELEMENT_GAP,
-  elementBounds,
+  layoutBounds as elementBounds,
   elementUnit,
   findFreePosition,
   findFreeSpot,
@@ -48,7 +49,10 @@ import { NUNITO_FONT_FAMILY, randomElementId } from "@/lib/whiteboard/mindmap/el
 import {
   addMindmapChild,
   addMindmapSibling,
+  collapseMindmapNode,
   composeMindmapScene,
+  expandMindmapNode,
+  setMindmapDirection,
   deleteMindmapNodes,
   exceedsWhiteboardLimit,
   mindmapFinder,
@@ -60,7 +64,7 @@ import {
   type SceneTree,
 } from "@/lib/whiteboard/mindmap/editing";
 import { mindmapNodeBox } from "@/lib/whiteboard/mindmap/layout";
-import { MAX_MINDMAP_DEPTH, MAX_MINDMAP_NODES, MAX_MINDMAP_TEXT, mindmapDataOf, type StashedElement } from "@/lib/whiteboard/mindmap/model";
+import { MAX_MINDMAP_DEPTH, MAX_MINDMAP_NODES, MAX_MINDMAP_TEXT, MINDMAP_DATA_KEY, mindmapDataOf, type StashedElement } from "@/lib/whiteboard/mindmap/model";
 import { sceneToStored, storedSize, storedToScene, type StoredWhiteboard, type WhiteboardElement } from "@/lib/whiteboard/scene";
 import { estimateLineWidth, wrapText } from "@/lib/whiteboard/text-measure";
 
@@ -1017,6 +1021,12 @@ export const AI_EDIT_OPS = [
   "add_mindmap",
   "add_diagram",
   "set_canvas",
+  "transform_elements",
+  "duplicate_elements",
+  "layer_elements",
+  "align_elements",
+  "distribute_elements",
+  "set_mindmap",
 ] as const;
 
 export type WhiteboardEditOp = {
@@ -1025,6 +1035,12 @@ export type WhiteboardEditOp = {
   elementType?: (typeof DRAW_TYPES)[number] | null;
   x?: number | null;
   y?: number | null;
+  dx?: number | null;
+  dy?: number | null;
+  flip?: (typeof FLIPS)[number] | null;
+  layer?: (typeof LAYERS)[number] | null;
+  align?: (typeof ALIGNMENTS)[number] | null;
+  collapsed?: boolean | null;
   width?: number | null;
   height?: number | null;
   angle?: number | null;
@@ -1940,6 +1956,16 @@ function applyWhiteboardEditsAt(
         frameBox = { x: pos.x, y: pos.y, width: DEFAULT_FRAME_WIDTH, height: DEFAULT_FRAME_HEIGHT };
       }
 
+      const width = op.width == null ? frameBox.width : numberIn(op.width, "width", 0.01);
+      const height = op.height == null ? frameBox.height : numberIn(op.height, "height", 0.01);
+      if (childUnits.length && (width < frameBox.width - FRAME_PADDING || height < frameBox.height - FRAME_PADDING)) {
+        throw new WhiteboardEditError("The frame is too small for the selected contents.");
+      }
+      const x = op.x == null ? frameBox.x : numberIn(op.x, "x");
+      const y = op.y == null ? frameBox.y : numberIn(op.y, "y");
+      session.translate(framedIds, x - frameBox.x, y - frameBox.y);
+      if (x !== frameBox.x || y !== frameBox.y) contentBox = null;
+      frameBox = { x, y, width, height };
       const [frameEl] = convertSkeletons([{
         id,
         type: "frame",
@@ -1950,6 +1976,8 @@ function applyWhiteboardEditsAt(
         height: frameBox.height,
         children: [],
       }]);
+      if (op.locked === true) frameEl.locked = true;
+      checkDrawingBounds([frameEl]);
       addElements([frameEl]);
       setUnitsFrame(childUnits, id);
       // 子の周りに付けた余白が新しく重なる、まわりの要素・枠をよける。
@@ -1996,18 +2024,12 @@ function applyWhiteboardEditsAt(
       const arrowId = newId();
       const label = typeof op.text === "string" && op.text.trim() ? sanitizeText(op.text, 200) : "";
       const sharedFrame = typeof fromEl.frameId === "string" && fromEl.frameId === toEl.frameId ? fromEl.frameId : null;
-      const converted = convertSkeletons([makeArrowSkeleton({
-        id: arrowId,
-        from: fromEl,
-        to: toEl,
-        label,
-        color: op.color,
-        strokeStyle: op.strokeStyle,
-        frameId: sharedFrame,
-      })]);
-      const arrowEl = converted.find((el) => el.id === arrowId)!;
-      bindArrowEndpoints(arrowEl, fromEl, toEl);
-      centerArrowLabels(arrowEl, converted);
+      if (op.locked && (fromEl.locked || toEl.locked)) throw new WhiteboardEditError("Cannot bind a locked arrow to a locked element.");
+      const converted = drawElement({
+        ...op, type: "arrow", text: label, fromRef: op.fromId, toRef: op.toId,
+        arrowType: op.arrowType ?? op.roundness ?? "round",
+      }, { id: arrowId, frameId: sharedFrame, groups, resolve: resolveContainer });
+      centerArrowLabels(converted.find((el) => el.id === arrowId)!, converted);
       for (const part of converted) {
         if (sharedFrame) part.frameId = sharedFrame;
       }
@@ -2022,6 +2044,87 @@ function applyWhiteboardEditsAt(
         target: { type: "elements", count: 1, name: label || `${fromName} -> ${toName}` },
         after: label ? `${fromName} -> ${toName} ("${label}")` : `${fromName} -> ${toName}`,
       });
+      continue;
+    }
+
+    if (op.op === "transform_elements" || op.op === "duplicate_elements" || op.op === "layer_elements" || op.op === "align_elements" || op.op === "distribute_elements") {
+      const ids = op.elementIds ?? (op.elementId ? [op.elementId] : []);
+      if (!Array.isArray(ids) || !ids.length) throw new WhiteboardEditError(`Operation #${i + 1} (${op.op}): provide elementIds.`);
+      const targets = ids.map((value) => {
+        const target = typeof value === "string" && resolveContainer(value.trim());
+        if (!target) throw notFound(i, op.op, "element", value);
+        return target;
+      });
+      const selection = selectElements(elements, targets, session);
+      let focused = selection.items;
+      let change: ProposalChange["op"] = "move";
+      if (op.op === "duplicate_elements") {
+        const { copies, primaryId } = duplicateSelection(selection, op, newId, MAX_SCENE_ELEMENTS - drawingCount);
+        drawingCount += copies.length;
+        for (const copy of copies) {
+          if (usedIds.has(copy.id)) throw new WhiteboardEditError("Duplicate element ID.");
+          usedIds.add(copy.id);
+        }
+        addElements(copies);
+        registerRef(op.ref, primaryId);
+        focused = copies;
+        change = "add";
+      } else if (op.op === "layer_elements") {
+        const next = layerSelection(selection, op);
+        if (next === elements) continue;
+        elements = next;
+        change = "reorder";
+      } else if (op.op === "transform_elements") {
+        transformSelection(selection, op);
+      } else {
+        alignSelection(selection, op);
+        checkDrawingBounds(selection.items);
+      }
+      const visible = focused.filter((el) => !isBoundText(el));
+      for (const item of visible) focusIds.add(item.id);
+      changes.push({ op: change, block: 0, target: { type: "elements", count: visible.length } });
+      continue;
+    }
+
+    if (op.op === "set_mindmap") {
+      const found = typeof op.elementId === "string" && mindmapNodeOf(op.elementId);
+      if (!found) throw notFound(i, op.op, "mind-map topic", op.elementId);
+      if (op.collapsed == null && op.direction == null) throw new WhiteboardEditError("Supply collapsed or direction for this mind map.");
+      const root = found.tree.root.id;
+      const scene = elements as SceneElement[];
+      let change: MindmapChange = { patches: new Map(), added: [], restored: [] };
+      if (op.collapsed != null && op.collapsed !== !!found.node.data.collapsed) {
+        if (typeof op.collapsed !== "boolean") throw new WhiteboardEditError("collapsed must be a boolean.");
+        const locked = lockedInBranch(found.node);
+        if (locked) throw new WhiteboardEditError(`Cannot hide or reveal locked element ${quoteId(locked.elementId)}.`);
+        change = op.collapsed ? collapseMindmapNode(scene, found.node.id) : expandMindmapNode(scene, found.node.id);
+        if (!change.patches.size) throw new WhiteboardEditError("Only a topic with unlocked descendants can be collapsed.");
+        if (op.collapsed) {
+          const hidden = new Set([...change.patches].filter(([, patch]) => patch.isDeleted).map(([id]) => id));
+          if (scene.some((el) => !el.isDeleted && !hidden.has(el.id) && [bindingId(el.startBinding), bindingId(el.endBinding)].some((end) => end && hidden.has(end)))) {
+            throw new WhiteboardEditError("A separate arrow is bound to a subtopic. Disconnect it before collapsing this branch.");
+          }
+        }
+        if (exceedsWhiteboardLimit(scene, change)) throw new WhiteboardEditError("Expanding this branch would exceed the whiteboard element limit.");
+      }
+      if (op.direction != null) {
+        const direction = choice(op.direction, "direction", ["right", "both"]);
+        const patch = setMindmapDirection(scene, root, direction).patches.get(root);
+        if (patch) {
+          const collapsedRoot = change.patches.get(root);
+          if (collapsedRoot) {
+            const mark = mindmapDataOf(collapsedRoot.customData);
+            collapsedRoot.customData = { ...(collapsedRoot.customData as object), [MINDMAP_DATA_KEY]: { ...mark, direction } };
+          } else change.patches.set(root, patch);
+        }
+      }
+      if (!change.patches.size) continue;
+      rememberTree(root);
+      composeMindmap(change, [root], `Operation #${i + 1} (set_mindmap)`);
+      keepTreeInFrame(root);
+      session.relayoutRoots.add(root);
+      focusIds.add(found.node.id);
+      changes.push({ op: "update", block: 0, target: { type: "elements", count: 1, name: nodeName(found.node) } });
       continue;
     }
 
@@ -2044,7 +2147,7 @@ function applyWhiteboardEditsAt(
       const lockedBoundText = target.type === "frame" || target.type === "text"
         ? undefined
         : session.boundTexts(target.id).find((item) => item.locked === true);
-      if (lockedBoundText && (op.text != null || op.fontSize != null || op.fontFamily != null || op.textColor != null || op.angle != null || op.opacity != null)) {
+      if (lockedBoundText && (op.text != null || op.fontSize != null || op.fontFamily != null || op.textColor != null || op.textAlign != null || op.verticalAlign != null || op.angle != null || op.opacity != null)) {
         throw new WhiteboardEditError(`Operation #${i + 1} (update_element): element ${quoteId(target.id)} has locked bound text ${quoteId(lockedBoundText.id)}. Unlock it first.`);
       }
 
@@ -2112,7 +2215,10 @@ function applyWhiteboardEditsAt(
           const bound = elements.find((item) => item.isDeleted !== true && item.type === "text" && item.containerId === target.id);
           if (bound) {
             if (prevText !== nextText) {
-              relabel(bound, nextText, explicitPx);
+              if (!nextText && !isMindmapNode && target.type !== "stickynote") {
+                bound.isDeleted = true;
+                removeBoundRefs(target, new Set([bound.id]));
+              } else relabel(bound, nextText, explicitPx);
               beforeSummary.push(prevText || "(empty)");
               afterSummary.push(nextText || "(empty)");
               changed = true;
@@ -2193,7 +2299,32 @@ function applyWhiteboardEditsAt(
         }
       }
 
+      const pathEdit = [op.points, op.pressures, op.closed, op.arrowType, op.fromId, op.toId, op.fromPoint, op.toPoint].some((v) => v != null);
+      if (pathEdit) {
+        redrawPath(target, session, op, resolveContainer, removeBoundRefs);
+        changed = true;
+      }
+      let transform = op;
+      if (op.elementType != null && (isEqualShape(op.elementType) || nativeShape(op.elementType) !== target.type)) {
+        const supported = ["rectangle", "diamond", "ellipse"];
+        const type = nativeShape(op.elementType);
+        if (!supported.includes(target.type) || !supported.includes(type) || isMindmapNode) {
+          throw new WhiteboardEditError("Only simple shapes can change shape type.");
+        }
+        const selection = selectElements(elements, [target], session);
+        if (selection.items.some((el) => el.id !== target.id && !isBoundText(el))) {
+          throw new WhiteboardEditError("Ungroup this shape before changing its type.");
+        }
+        session.noteBefore(target);
+        target.type = type;
+        target.roundness = null;
+        const size = isEqualShape(op.elementType) ? equalShapeSize(op, num(target.width, 128)) : { width: op.width ?? num(target.width), height: op.height ?? num(target.height) };
+        transform = { ...op, ...size };
+        changed = true;
+      }
       const style = target.type === "frame" ? {} : drawingStyle(target.type, op);
+      // Apply geometry once, with the whole selection and its lock checks.
+      delete style.angle;
       // strokeStyle was already applied and summarized above.
       delete style.strokeStyle;
       if (target.type === "text") {
@@ -2211,11 +2342,8 @@ function applyWhiteboardEditsAt(
       let restyled = false;
       for (const [key, value] of Object.entries(style)) {
         if (storedEqual(target[key], value)) continue;
-        if (key === "angle" || key === "opacity") {
-          if (key === "angle") session.noteBefore(target);
-          for (const label of session.boundTexts(target.id)) {
-            if (key === "opacity" || target.type !== "arrow") label[key] = value;
-          }
+        if (key === "opacity") {
+          for (const label of session.boundTexts(target.id)) label.opacity = value;
         }
         target[key] = value;
         restyled = true;
@@ -2236,6 +2364,25 @@ function applyWhiteboardEditsAt(
           restyled = true;
         }
       }
+      if (op.link != null) {
+        const link = op.link === "" ? null : drawingLink(op.link);
+        if (target.link !== link) {
+          target.link = link;
+          restyled = true;
+        }
+      }
+      if (op.textAlign != null || op.verticalAlign != null) {
+        const label = textElementOf();
+        if (!label) throw new WhiteboardEditError("Text alignment requires text or a bound label.");
+        const horizontal = op.textAlign == null ? label.textAlign : choice(op.textAlign, "textAlign", ["left", "center", "right"]);
+        const vertical = op.verticalAlign == null ? label.verticalAlign : choice(op.verticalAlign, "verticalAlign", ["top", "middle", "bottom"]);
+        if (horizontal !== label.textAlign || vertical !== label.verticalAlign) {
+          label.textAlign = horizontal;
+          label.verticalAlign = vertical;
+          if (label !== target) relabel(label, String(label.originalText ?? label.text ?? ""), null);
+          restyled = true;
+        }
+      }
       if (restyled) {
         changed = true;
         afterSummary.push("Style");
@@ -2245,6 +2392,21 @@ function applyWhiteboardEditsAt(
         const moves = selfParts.map((el, idx) => ({ before: selfBefore[idx], after: elementBounds(el) }));
         if (moves.some((move) => !containsBox(move.before, move.after))) {
           session.makeRoom(new Set([self.key]), moves, self.scope, { locked: "skip" });
+        }
+      }
+
+      if (op.points) transform = { ...transform, x: null, y: null };
+      if (target.type === "frame") transform = { ...transform, angle: null };
+      if ([transform.x, transform.y, transform.dx, transform.dy, transform.width, transform.height, transform.angle, transform.flip].some((v) => v != null)) {
+        transformSelection(selectElements(elements, [target], session), transform);
+        changed = true;
+      }
+      if (op.locked != null) {
+        if (typeof op.locked !== "boolean") throw new WhiteboardEditError("locked must be a boolean.");
+        if (op.locked) {
+          const selection = selectElements(elements, [target], session);
+          for (const item of selection.items) item.locked = true;
+          changed = true;
         }
       }
 
@@ -2971,9 +3133,9 @@ function applyWhiteboardEditsAt(
 
   if (drawingCount) checkDrawingBounds(elements.filter((el) => !el.isDeleted && session.fresh.has(el.id)));
   const data = finalizeWhiteboard(elements, files, appState);
-  const unchanged = JSON.stringify(data) === beforeJson && !changes.length;
+  const unchanged = JSON.stringify(data) === beforeJson;
   // 同じ呼び出しの中で消したものは、作ったものとして返さない。
-  const liveIds = new Set(elements.filter((el) => el.isDeleted !== true).map((el) => el.id));
+  const liveIds = new Set(data.elements.map((el) => el.id));
   const created = Object.fromEntries([...refMap].filter(([, id]) => liveIds.has(id)));
-  return { data, changes, focusIds: [...focusIds], unchanged, created, notes };
+  return { data, changes: unchanged ? [] : changes, focusIds: [...focusIds], unchanged, created, notes };
 }
