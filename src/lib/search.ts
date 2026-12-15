@@ -228,7 +228,8 @@ export async function searchChats(userId: string, terms: string[], options: Chat
   const count = needles.length;
   const full = literal((1 << count) - 1);
   const inProject = (alias: string) => (options.projectId ? Prisma.sql`AND ${Prisma.raw(alias)}."projectId" = ${options.projectId}` : Prisma.empty);
-  // 最も手前の一致の位置を探す正規表現（全部の語の候補をまとめたもの）。一致した文字列を本文から探し直して位置にする。
+  // 条件を満たす最初の一致の直前までを取り出す。文字だけで再検索すると、たとえば
+  // 「ｶﾞ … ｶ」の後ろの ｶ に当たったのに前の ｶﾞ の位置で抜粋してしまう。
   const anyTerm = needles.map((term) => `(?:${termMatcher(term).regex})`).join("|");
   const rows = await prisma.$queryRaw<ChatRow[]>(Prisma.sql`
     WITH "hit" AS (
@@ -273,15 +274,15 @@ export async function searchChats(userId: string, terms: string[], options: Chat
       LIMIT ${SEARCH_RESULT_LIMIT}
     ) r
     LEFT JOIN LATERAL (
-      SELECT c."text", c."attachmentName", c."role", strpos(c."text", substring(c."text" FROM ${anyTerm})) AS "pos"
+      SELECT c."text", c."attachmentName", c."role", length(substring(c."text" FROM ${`^(.*?)(?:${anyTerm})`})) + 1 AS "pos"
       FROM (
         SELECT t.*, ${termMask('t."text"', needles)} AS "mask" FROM (
           SELECT 0 AS "rank", m."content" AS "text", NULL::text AS "attachmentName", m."role"::text AS "role", m."createdAt" AS "at"
-          FROM ${table("Message")} m WHERE m."id" = r."messageId"
+          FROM ${table("Message")} m WHERE m."id" = r."messageId" AND m."active"
           UNION ALL
           SELECT 1, a."extractedText", a."filename", m."role"::text, a."createdAt"
           FROM ${table("Attachment")} a JOIN ${table("Message")} m ON m."id" = a."messageId"
-          WHERE a."messageId" = r."messageId" AND a."extractedText" IS NOT NULL
+          WHERE a."messageId" = r."messageId" AND m."active" AND a."extractedText" IS NOT NULL
         ) t
         OFFSET 0
       ) c

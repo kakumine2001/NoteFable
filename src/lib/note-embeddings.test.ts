@@ -395,6 +395,38 @@ describe("note-embeddings", () => {
     expect(hits[0].chunkText.startsWith("开头的无关内容开头的无关内容")).toBe(false);
   });
 
+  it.each(["cancel", "timeout"])("does not spend query budget after %s during the index read", async (reason) => {
+    vi.stubEnv("OPENAI_API_KEY", "sk-test");
+    globalThis.fetch = vi.fn().mockResolvedValue(mockEmbeddingsResponse([makeUnitVector(0)]));
+    const pending = Promise.withResolvers<unknown[]>();
+    const started = Promise.withResolvers<void>();
+    mocks.queryRaw.mockImplementationOnce(() => { started.resolve(); return pending.promise; }).mockResolvedValueOnce([]);
+    const controller = new AbortController();
+    const result = semanticSearchNotes("u1", "会議", {
+      limit: 10, minSimilarity: 0.34, timeoutMs: reason === "timeout" ? 15 : 2500, signal: controller.signal,
+    });
+    await started.promise;
+    if (reason === "cancel") controller.abort();
+    else await result;
+    pending.resolve([{ noteId: "n1", vector: encodeVector(Float32Array.from(makeUnitVector(0))) }]);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(mocks.executeRaw).not.toHaveBeenCalled();
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(await result).toEqual({ hits: [], hasMoreBackfill: false, unavailable: true });
+  });
+
+  it("aborts an in-flight embedding when the total search deadline expires", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "sk-test");
+    mocks.queryRaw.mockResolvedValueOnce([{ noteId: "n1" }]).mockResolvedValueOnce([]);
+    const aborted = vi.fn();
+    globalThis.fetch = vi.fn((_url, init) => new Promise<Response>((_resolve, reject) => {
+      init.signal.addEventListener("abort", () => { aborted(); reject(init.signal.reason); });
+    }));
+    const result = await semanticSearchNotes("u1", "会議", { limit: 10, minSimilarity: 0.34, timeoutMs: 15 });
+    expect(result.unavailable).toBe(true);
+    expect(aborted).toHaveBeenCalledOnce();
+  });
+
   it("degrades cleanly on API failure and skips 1-character queries", async () => {
     vi.stubEnv("OPENAI_API_KEY", "sk-test");
     const updatedAt = new Date("2026-11-01T00:00:00Z");

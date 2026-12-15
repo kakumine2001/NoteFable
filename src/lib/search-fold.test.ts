@@ -85,6 +85,10 @@ describe("findTermRanges", () => {
     expect(marked("売上は12％増", ["12%"])).toEqual(["12％"]);
   });
 
+  it("keeps emoji modifiers, flags and joined sequences intact when highlighting a component", () => {
+    expect(marked("中👩🏾‍💻🇯🇵👍🏽文", ["💻", "🇯", "👍"])).toEqual(["👩🏾‍💻", "🇯🇵", "👍🏽"]);
+  });
+
   it("returns ranges in the original text, left to right", () => {
     expect(findTermRanges("ﾃﾞｰﾀ と データ", ["データ"])).toEqual([{ start: 0, end: 4 }, { start: 7, end: 10 }]);
   });
@@ -150,6 +154,17 @@ describe("buildSearchSnippet", () => {
     expect(buildSearchSnippet("でーたの話", ["データ"])).toBe("でーたの話");
   });
 
+  it("preserves composed characters at snippet edges and the full half-width match", () => {
+    for (const cluster of ["👩🏾‍💻", "🇯🇵", "ﾃﾞ", "e" + ACUTE]) {
+      const body = "x".repeat(159) + cluster + "y".repeat(50);
+      expect(buildSearchSnippet(body, [])).toBe("x".repeat(159) + cluster + "…");
+      const before = cluster + "前".repeat(39);
+      expect(buildSearchSnippet("x".repeat(100) + before + "会議", ["会議"])).toBe("…" + before + "会議");
+    }
+    const long = "ﾃﾞ".repeat(80);
+    expect(buildSearchSnippet("前".repeat(100) + long, ["デ".repeat(80)])).toContain(long);
+  });
+
   it("does not split a surrogate pair at either end", () => {
     const text = `${"😀".repeat(100)} api ${"😀".repeat(100)}`;
     const snippet = buildSearchSnippet(text, ["api"]);
@@ -189,6 +204,29 @@ describe("termMatcher", () => {
     expect(regexOf("2024-2025").test("(2024–2025)")).toBe(true);
     expect(regexOf("multi-head").test("Multi‐head attention")).toBe(true);
     expect(regexOf("multi-head").test("multi head")).toBe(false);
+  });
+
+  it("finds compact spellings in the original body even when the query expands them", () => {
+    for (const compact of ["5㌔先", "㈱東京", "㍿東京", "oﬃce", "İstanbul", "㌔".repeat(100)]) {
+      const term = foldSearchText(compact);
+      expect(termMatcher(term).literal).toBe(false);
+      expect(regexOf(term).test(compact), compact).toBe(true);
+      expect(regexOf(term).test(term), term).toBe(true);
+      expect(findTermRanges(compact, [term])).toEqual([{ start: 0, end: compact.length }]);
+    }
+  });
+
+  it("agrees with highlighting for decomposed accents, kana, and Hangul at word ends", () => {
+    const spellings = ["cafe", "café", "tấm", "tâ", "ta", "か", "が", "は", "ぱ", "ワ", "ヷ", "가", "갓"];
+    const samples = [...spellings.map((word) => word.normalize("NFD")), "tâ\u0301m", "わﾞ", "ﾜﾞ", "ﾊﾟ", "ｶﾞ", "갓"];
+    for (const word of spellings) {
+      const term = foldSearchText(word);
+      const regex = regexOf(term);
+      for (const sample of samples) {
+        expect(regex.test(sample), `${word} in ${sample}`).toBe(findTermRanges(sample, [term]).length > 0);
+      }
+    }
+    for (const sample of samples) expect(regexOf(foldSearchText(sample)).test(sample), sample).toBe(true);
   });
 
   it("escapes characters that mean something in a regular expression", () => {

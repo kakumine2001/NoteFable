@@ -18,18 +18,22 @@ const TYPOGRAPHY = new Map<string, string>([
 ]);
 const TYPOGRAPHY_PATTERN = new RegExp(`[${[...TYPOGRAPHY.keys()].join("")}]`, "g");
 
-// NFKC で前の文字と合成される文字。ここまでを 1 かたまりにして畳み込み、元の文字列の位置との対応を保つ。
-// 結合文字、半角の濁点・半濁点、ハングル字母の母音・終声。
+// 合成文字・半角濁点・ハングル字母や、肌の色・国旗・ZWJ で連なる絵文字は表示上の 1 文字ごとに位置を記録する。
+// 単純な英数字・漢字・かなだけの長い文は、Segmenter を通さずそのままコードポイント単位で読める。
 const CONTINUATION = /[\p{M}\u{1160}-\u{11ff}\u{d7b0}-\u{d7ff}\u{ff9e}\u{ff9f}]/u;
+const COMPLEX_EMOJI = /[\u200d\p{Emoji_Modifier}\p{Regional_Indicator}\u{e0020}-\u{e007f}]/u;
+const graphemes = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
 
 function foldCluster(cluster: string) {
   // ASCII 1 文字は NFKC で変わらない（長い英文でも normalize() を何千回も呼ばないための近道）。
   if (cluster.length === 1 && cluster.charCodeAt(0) < 0x80) return cluster.toLowerCase();
-  return cluster
+  const folded = cluster
     .normalize("NFKC")
     .toLowerCase()
     .replace(HIRAGANA_PATTERN, (char) => String.fromCharCode(char.charCodeAt(0) + KANA_OFFSET))
     .replace(TYPOGRAPHY_PATTERN, (char) => TYPOGRAPHY.get(char) ?? char);
+  // わ + 濁点は片仮名に変換して初めて 1 文字の ヷ になる。
+  return folded.includes("\u3099") ? folded.normalize("NFC") : folded;
 }
 
 export type FoldMap = {
@@ -51,17 +55,20 @@ export function foldWithMap(text: string): FoldMap {
       ends.push(to);
     }
   };
-  let from = 0;
-  let at = 0;
-  for (const char of text) {
-    // 結合する文字でなければ、ここまでのかたまりを確定して次を始める（先頭の文字は始めるだけ）。
-    if (at > from && !CONTINUATION.test(char)) {
-      flush(from, at);
-      from = at;
+  if (graphemes && COMPLEX_EMOJI.test(text)) {
+    for (const { index, segment } of graphemes.segment(text)) flush(index, index + segment.length);
+  } else {
+    let from = 0;
+    let at = 0;
+    for (const char of text) {
+      if (at > from && !CONTINUATION.test(char)) {
+        flush(from, at);
+        from = at;
+      }
+      at += char.length;
     }
-    at += char.length;
+    if (at > from) flush(from, at);
   }
-  if (at > from) flush(from, at);
   return { folded, starts: Uint32Array.from(starts), ends: Uint32Array.from(ends) };
 }
 
@@ -136,16 +143,24 @@ export function findTermRanges(text: string, terms: string[]): TextRange[] {
 
 // 一致した語の周辺だけを返す。語が無いときは先頭。空白は 1 つにまとめる。表記ゆれで一致した場合も、元の文字のまま抜き出す。
 const SNIPPET_CHARS = 160;
-const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+const MAX_EDGE_CLUSTER = 32;
 
 export function buildSearchSnippet(body: string | null, terms: string[]) {
   const text = (body ?? "").replace(/\s+/g, " ").trim();
-  const at = findTermRanges(text, terms)[0]?.start ?? 0;
-  let start = Math.max(0, at - SNIPPET_CHARS / 4);
-  let end = start + SNIPPET_CHARS;
-  // サロゲートペア（絵文字など）を途中で切らない。
-  if (start > 0 && isLowSurrogate(text.charCodeAt(start))) start--;
-  if (end < text.length && isLowSurrogate(text.charCodeAt(end))) end++;
+  if (text.length <= SNIPPET_CHARS / 4) return text;
+  const match = findTermRanges(text, terms)[0];
+  let start = Math.max(0, (match?.start ?? 0) - SNIPPET_CHARS / 4);
+  // 半角濁点などで元の一致が長くなる場合にも語尾を残す。極端に長い結合列は抜粋の外に置く。
+  let end = Math.max(start + SNIPPET_CHARS, Math.min(match?.end ?? 0, start + SNIPPET_CHARS * 2));
+  const segments = graphemes?.segment(text);
+  if (!segments) {
+    if (/[\udc00-\udfff]/.test(text[start])) start--;
+    if (/[\udc00-\udfff]/.test(text[end])) end++;
+  }
+  const left = segments?.containing(start);
+  if (left && left.index < start) start = left.segment.length <= MAX_EDGE_CLUSTER ? left.index : left.index + left.segment.length;
+  const right = segments?.containing(end);
+  if (right && right.index < end) end = right.segment.length <= MAX_EDGE_CLUSTER ? right.index + right.segment.length : right.index;
   return (start > 0 ? "…" : "") + text.slice(start, end) + (end < text.length ? "…" : "");
 }
 
@@ -157,23 +172,34 @@ export function likePattern(term: string) {
 }
 // 本文を畳み込む代わりに、語のほうを「その語に畳み込まれる元の表記すべて」に広げる。語の 1 文字ごとに、
 //  ・同じ文字に畳み込まれる別の 1 文字（A/Ａ/ａ、2/２/²、ア/あ/ｱ、%/％ など）の集合
-//  ・「元の字 + 結合記号」の 2 文字で書かれた形（ガ ← カ+゛、ｶ+ﾞ、か+゛。é ← e+´）
+//  ・「元の字 + 結合記号」で書かれた形（ガ ← カ+゛、ｶ+ﾞ、か+゛。é ← e+´）
 // のどちらかに当たる正規表現にする。集合は JS の畳み込み（foldCluster）から BMP を走査して作るので、JS 側の規則と食い違わない。
-// NFKC が 1 文字を複数文字に展開するもの（㌔→キロ、㈱→(株) など）と BMP 外の文字は、DB の検索には当たらない（抜粋・ハイライトは JS で畳み込むので効く）。
+// NFKC で複数文字に展開するものは、展開後の並びが語の中にあるときにまとめて扱う。
 
 // 走査しない範囲。NFKC・小文字化で変わらない大きなブロック（漢字・ハングル音節・私用領域）とサロゲート。
 const STABLE_RANGES: [number, number][] = [[0xd800, 0xdfff], [0x3400, 0x4dbf], [0x4e00, 0x9fff], [0xac00, 0xd7a3], [0xe000, 0xf8ff]];
 let sourceMap: Map<string, string[]> | null = null;
+const combiningSuffixes = new Map<string, Set<string>>();
+let maxExpansion = 1;
 
-// 畳み込み後の 1 文字 → それに畳み込まれる、別の元の 1 文字。初回だけ 20ms ほどかけて作り、使い回す。
+// 畳み込み後の文字列 → それに畳み込まれる元の 1 文字。初回だけ作り、使い回す。
 function foldSources() {
   if (sourceMap) return sourceMap;
   const map = new Map<string, string[]>();
   for (let code = 0; code <= 0xffff; code++) {
     if (STABLE_RANGES.some(([from, to]) => code >= from && code <= to)) continue;
     const raw = String.fromCharCode(code);
+    const parts = [...raw.normalize("NFD")];
+    if (parts.length > 1 && raw.normalize("NFC") === raw) {
+      const mark = parts.pop()!;
+      const base = parts.join("").normalize("NFC");
+      const marks = combiningSuffixes.get(base) ?? new Set<string>();
+      marks.add(mark);
+      combiningSuffixes.set(base, marks);
+    }
     const folded = foldCluster(raw);
-    if (folded.length !== 1 || folded === raw) continue;
+    if (folded === raw || /\s/.test(folded)) continue;
+    maxExpansion = Math.max(maxExpansion, folded.length);
     const list = map.get(folded);
     if (list) list.push(raw);
     else map.set(folded, [raw]);
@@ -192,13 +218,33 @@ function classOf(char: string) {
   return sources ? `[${[char, ...sources].map(escapeInside).join("")}]` : escapeOutside(char);
 }
 
-const COMBINING = /^\p{M}$/u;
-
-function pieceOf(char: string) {
+// 合成途中の綴りも含む（ấ = â + ´ = a + ̂ + ´、각 = 가 + ᆨ = ᄀ + ᅡ + ᆨ）。
+function pieceOf(char: string): string {
   const plain = classOf(char);
   const parts = [...char.normalize("NFD")];
-  // ガ = カ + ゛、é = e + ´ のように、基本の字と結合記号に分けて書かれた形（半角カナの ｶﾞ もここに入る）。
-  return parts.length === 2 && COMBINING.test(parts[1]) ? `(?:${plain}|${classOf(parts[0])}${classOf(parts[1])})` : plain;
+  if (parts.length < 2) return plain;
+  const last = parts.pop()!;
+  const prefix = parts.join("").normalize("NFC");
+  const base = [...prefix].length === 1 ? pieceOf(prefix) : parts.map(classOf).join("");
+  return `(?:${plain}|${base}${classOf(last)})`;
+}
+
+// 「距離は㌔」に「距離はキロ」が当たるよう、展開後の連続した部分だけに別表記を足す。
+// 重なる展開は左から最長のものを選ぶ。全組み合わせを列挙せず、正規表現の大きさは語の長さに比例させる。
+function patternPieces(chars: string[]) {
+  const sources = foldSources();
+  const pieces = chars.map(pieceOf);
+  for (let start = 0; start < chars.length; start++) {
+    for (let end = Math.min(start + maxExpansion, chars.length); end > start + 1; end--) {
+      const alternatives = sources.get(chars.slice(start, end).join(""));
+      if (!alternatives) continue;
+      pieces[start] = `(?:${pieces.slice(start, end).join("")}|[${alternatives.map(escapeInside).join("")}])`;
+      pieces.fill("", start + 1, end);
+      start = end - 1;
+      break;
+    }
+  }
+  return pieces;
 }
 
 let wordClass: string | null = null;
@@ -212,10 +258,17 @@ function asciiWordClass() {
   return wordClass;
 }
 
-// 濁点・半濁点（結合記号と半角）。語の最後の字が、これを付けて濁音になる字（カ→ガ）なら、直後にこれが続く本文には当てない
-// （語「ガキ」が「ｶﾞｷﾞ」の ｶﾞ+ｷ に当たってしまうのを防ぐ）。
-const VOICE_MARKS = String.fromCharCode(0x3099, 0x309a, 0xff9e, 0xff9f);
-const canTakeMark = (char: string) => [0x3099, 0x309a].some((mark) => (char + String.fromCharCode(mark)).normalize("NFC").length === 1);
+// 語尾の直後に結合すると別の字になる記号があれば、途中までの一致は認めない。
+// 「カ」に対する ｶﾞ や、「cafe」に対する分解形の café で、抜粋に一致のない結果を返さない。
+function suffixGuard(char: string) {
+  // ハングルの「初声 + 母音」の直後に終声が来る場合。
+  const code = char.charCodeAt(0);
+  if (code >= 0xac00 && code <= 0xd7a3 && (code - 0xac00) % 28 === 0) return "(?![\u11a8-\u11c2])";
+  const marks = combiningSuffixes.get(char);
+  if (!marks) return "";
+  const variants = [...marks].flatMap((mark) => [mark, ...(foldSources().get(mark) ?? [])]);
+  return `(?![${variants.map(escapeInside).join("")}])`;
+}
 
 export type TermMatcher = {
   // true なら、他の表記が無い語（漢字など）で、LIKE '%語%' で足りる。false なら regex を使う。
@@ -227,9 +280,10 @@ export type TermMatcher = {
 // terms は畳み込み済み。
 export function termMatcher(term: string): TermMatcher {
   const chars = [...term];
-  const pieces = chars.map(pieceOf);
+  const pieces = patternPieces(chars);
   const short = isShortAsciiTerm(term);
-  const literal = !short && chars.every((char, index) => pieces[index] === escapeOutside(char));
-  const body = pieces.join("") + (chars.length && canTakeMark(chars[chars.length - 1]) ? `(?![${VOICE_MARKS}])` : "");
+  const guard = chars.length ? suffixGuard(chars[chars.length - 1]) : "";
+  const literal = !short && !guard && chars.every((char, index) => pieces[index] === escapeOutside(char));
+  const body = pieces.join("") + guard;
   return { literal, regex: short ? `(?:^|[^${asciiWordClass()}])${body}` : body };
 }
