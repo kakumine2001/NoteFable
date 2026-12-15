@@ -3,7 +3,7 @@
 import { BlockNoteSchema, createCodeBlockSpec, createExtension, createHeadingBlockSpec, defaultBlockSpecs, defaultInlineContentSpecs, getBlockInfoAtNearest, removeAndInsertBlocks, type BlockNoteEditor, type Dictionary, type PartialBlock } from "@blocknote/core";
 import { codeBlockOptions, syntaxHighlighter } from "@blocknote/code-block";
 import { BlockNoteView } from "@blocknote/ariakit";
-import { SideMenuExtension, SuggestionMenu, filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from "@blocknote/core/extensions";
+import { SideMenuExtension, filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from "@blocknote/core/extensions";
 import { BasicTextStyleButton, BlockColorsItem, ColorStyleButton, CreateLinkButton, DragHandleMenu, FileCaptionButton, FileDeleteButton, FileDownloadButton, FilePanel, FilePanelController, FilePreviewButton, FileRenameButton, FormattingToolbar, FormattingToolbarController, SideMenu, SideMenuController, SuggestionMenuController, TableCellMergeButton, TableColumnHeaderItem, TableRowHeaderItem, getDefaultReactSlashMenuItems, useBlockNoteEditor, useComponentsContext, useCreateBlockNote, useDictionary, useEditorState, useExtensionState, usePortalElement, useVirtualKeyboard, type DefaultReactSuggestionItem, type FilePanelProps, type SuggestionMenuProps } from "@blocknote/react";
 import { CalendarDays, Check, CheckSquare, ChevronRight, Code2, Columns2, Columns3, Columns4, Copy, GripVertical, Heading1, ImagePlus, Lightbulb, ListTree, Loader2, Palette, Radical, Shapes, Sigma, Trash2, Heading2, Heading3, List, ListOrdered, Minus, Plus, Quote, Table, Text, Type, Upload } from "lucide-react";
 import { Fragment, createContext, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref, type RefObject } from "react";
@@ -27,6 +27,7 @@ import { StorageLimitError } from "@/lib/usage-plans";
 import { isNodeSelectionLike } from "@/lib/note-media-interaction";
 import { normalizeQuote } from "@/lib/chat-quote";
 import { useTheme } from "@/lib/theme";
+import { noteBlockCommands } from "@/components/note-block-commands";
 import { createCalloutBlockSpec } from "@/components/note-callout";
 import { canInsertColumns, columnListSpec, columnSpec, computeColumnDropPosition, imageDropReference, insertColumns, removeBlocksSafely } from "@/components/note-columns";
 import { createTocBlockSpec } from "@/components/note-toc";
@@ -231,6 +232,19 @@ export function scrollSelectedOptionIntoView(list: HTMLElement | null) {
 }
 
 function SlashMenu({ items, selectedIndex, onItemClick }: SuggestionMenuProps<SlashItem>) {
+  const editor = useBlockNoteEditor(schema);
+  useEffect(() => {
+    const view = editor.prosemirrorView;
+    const onEnter = (event: InputEvent) => {
+      if (!event.cancelable || event.isComposing || view.composing || !editor.getExtension(noteBlockCommands)?.active()) return;
+      if (event.inputType !== "insertParagraph" && event.inputType !== "insertLineBreak") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (selectedIndex !== undefined && items[selectedIndex]) onItemClick?.(items[selectedIndex]);
+    };
+    view.dom.addEventListener("beforeinput", onEnter, true);
+    return () => view.dom.removeEventListener("beforeinput", onEnter, true);
+  }, [editor, items, onItemClick, selectedIndex]);
   const t = useT();
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -409,12 +423,7 @@ function NoteSideMenu() {
           const block = hovered && editor.getBlock(hovered.id);
           if (!block) return;
           selectionCtx?.clearSelection();
-          const empty = Array.isArray(block.content) && block.content.length === 0;
-          const target = !event.altKey && empty ? block : editor.insertBlocks([{ type: "paragraph" }], block, event.altKey ? "before" : "after")[0];
-          // 先にカーソルを挿入先へ移してからフォーカスし、前のカーソル位置（文書先頭など）へスクロールさせない。
-          editor.setTextCursorPosition(target);
-          editor.focus();
-          editor.getExtension(SuggestionMenu)?.openSuggestionMenu("/");
+          editor.getExtension(noteBlockCommands)?.add(block.id, event.altKey);
         }} />
     </span>
     {hovered && (
@@ -811,7 +820,7 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
   const uploadEditorRef = useRef<Editor | null>(null);
   const editor = useCreateBlockNote({
     schema,
-    extensions: [syntaxHighlighter, externalFilesGuard, blockSelectionExtension(), nodeSelectionInputGuard(), mediaSelectionDecorationExtension(), notePageFindExtension()],
+    extensions: [syntaxHighlighter, externalFilesGuard, noteBlockCommands(), blockSelectionExtension(), nodeSelectionInputGuard(), mediaSelectionDecorationExtension(), notePageFindExtension()],
     tabBehavior: "prefer-indent",
     // 表: 見出しの行・列、セルの結合と分割、セルごとの文字色・背景色（いずれも BlockNote の既定では無効）。
     tables: { headers: true, splitCells: true, cellBackgroundColor: true, cellTextColor: true },
@@ -1123,7 +1132,19 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (!editable || event.nativeEvent.isComposing || !(event.target instanceof HTMLElement) || !event.target.closest(".bn-editor")) return;
+    if (!editable || !(event.target instanceof HTMLElement) || !event.target.closest(".bn-editor")) return;
+    if (commands().active()) {
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || editor.prosemirrorView.composing) {
+        event.stopPropagation();
+        return;
+      }
+      if (event.key === "Escape" || (event.key === "Backspace" && commands().empty()) || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z")) {
+        if (commands().cancel()) { event.preventDefault(); event.stopPropagation(); }
+        return;
+      }
+      if (event.key === "ArrowUp") return;
+    }
+    if (event.nativeEvent.isComposing) return;
     if (event.key === "ArrowUp" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
       const selection = window.getSelection();
       // 先頭が段組みなら、左の段の最初のブロックが「最初のブロック」。
@@ -1189,6 +1210,8 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
     event.preventDefault();
     event.stopPropagation();
   }
+
+  const commands = () => editor.getExtension(noteBlockCommands)!;
 
   // スラッシュメニューの項目（ネイティブアプリの編集バーの「＋」も同じ一覧を使う）。
   const slashItems = (query: string): SlashItem[] => {
@@ -1271,7 +1294,7 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
   useNativeEditBar({
     enabled: nativeEditBar, editor: editor as NoteBlockEditorLike, editable,
     selectedBlockIds, selectBlocks: selectNoteBlocks, clearBlockSelection, clearMediaSelection, onAskAi,
-    insertItems: () => slashItems("").flatMap((item) => item.key ? [{ key: item.key, title: item.title, group: item.group ?? "", aliases: item.aliases ?? [], run: () => item.onItemClick() }] : []),
+    insertItems: () => slashItems("").flatMap((item) => item.key ? [{ key: item.key, title: item.title, group: item.group ?? "", aliases: item.aliases ?? [], run: () => commands().run(item.onItemClick) }] : []),
     insertMath: () => {
       // コードブロックの中など、インライン数式を置けない場所では何もしない。
       if (!editor.prosemirrorState.selection.empty) { toggleInlineMathSelection(editor); return; }
@@ -1314,7 +1337,8 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
         if (next > MAX_NOTE_BLOCK_DEPTH) overflow.push(block);
         else visit(block.children, next);
       });
-      visit(editor.document, 0);
+      const savedBlocks = commands().documentForSave() as typeof editor.document;
+      visit(savedBlocks, 0);
       if (overflow.length || corrections.length) {
         editor.transact(() => {
           for (const block of overflow) editor.replaceBlocks([block.id], flattenNoteLevel(block));
@@ -1323,12 +1347,19 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
         return;
       }
       // 型の上の Block は BlockNote 既定のスキーマ。コールアウトを含むこのエディターの文書も、保存する JSON としては同じ形。
-      onChange(editor.document as unknown as NoteContent["blocks"]);
+      onChange(savedBlocks as unknown as NoteContent["blocks"]);
     }}>
       <NoteFormattingToolbarController nativeEditBar={nativeEditBar} hidden={Boolean(selectedMediaId)} />
       <FilePanelController filePanel={NoteFilePanel} />
       {!hideSideMenu && <SideMenuController sideMenu={NoteSideMenu} floatingUIOptions={sideMenuFloatingOptions} />}
-      <SuggestionMenuController triggerCharacter="/" suggestionMenuComponent={SlashMenu} getItems={async (query): Promise<SlashItem[]> => slashItems(query)} />
+      <SuggestionMenuController triggerCharacter="/" suggestionMenuComponent={SlashMenu}
+        shouldOpen={(tr) => commands().shouldOpen(tr)}
+        onItemClick={(item) => commands().accept(item.onItemClick)}
+        getItems={async (query): Promise<SlashItem[]> => {
+          const items = slashItems(query);
+          // Don't auto-close on a long, unfinished pinyin / kana composition.
+          return !items.length && editor.prosemirrorView.composing ? slashItems("") : items;
+        }} />
       <SuggestionMenuController triggerCharacter="@" suggestionMenuComponent={MentionMenu} getItems={async (query) => mentionItems(query)} />
       <TouchMediaToolbar
         editor={editor as NoteBlockEditorLike}
