@@ -1853,10 +1853,17 @@ private fun WorkspaceAiEntryCard(
     var rememberedKind by remember { mutableStateOf(available.first()) }
     var prompt by remember { mutableStateOf("") }
     var openingText by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(panel?.request, panel?.shown) {
-        // Keep the original in the card through a failed load or cancelled handoff.
-        if (panel?.shown == true && openingText == prompt) prompt = ""
-        if (panel == null || panel.shown) openingText = null
+    LaunchedEffect(panel?.request, panel?.dispatched, panel?.target?.openId) {
+        // The panel being visible does not mean its first scope read succeeded.
+        // Retain the input until the matching web draft is durably available.
+        val original = openingText ?: return@LaunchedEffect
+        val initial = panel?.target?.prompt ?: panel?.target?.fallback?.prompt
+        if (panel == null || (initial != null && initial != original.trim())) {
+            openingText = null
+        } else if (panel.dispatched && panel.target.openId == null) {
+            if (original == prompt) prompt = ""
+            openingText = null
+        }
     }
     var focused by remember { mutableStateOf(false) }
     var kindAnchor by remember { mutableStateOf<IntRect?>(null) }

@@ -46,7 +46,7 @@ import { closeDiagramDialog } from "@/lib/draw-diagram-jobs";
 import { SlidesWizardHost } from "@/components/slides-wizard";
 import { getSlidesWizard, hideSlidesWizard, openSlidesWizard, slidesWizardBack } from "@/lib/slides-wizard-jobs";
 import { AiGenerateHost } from "@/components/ai-generate-panel";
-import { getAiGenerate, hideAiGenerate, openAiGenerate, aiGenerateBack } from "@/lib/ai-generate-jobs";
+import { getAiGenerate, hideAiGenerate, openAiGenerate, aiGenerateBack, resetAiGenerate } from "@/lib/ai-generate-jobs";
 import { PptxImportHost } from "@/components/pptx-import-dialog";
 import { getPptxImport, hidePptxImport, openPptxImport, pptxImportBack } from "@/lib/pptx-import-jobs";
 import { afterSheetHistory } from "@/lib/use-back-to-close";
@@ -331,6 +331,7 @@ export function NoteEmbed() {
   // アプリで識別子が替わったら、先読み中の内容も表示済みのプレビューも引き継がない。
   useEffect(() => subscribeNativeCacheScopeChange(() => {
     clearInlinePreview();
+    resetAiGenerate();
     if (proposalPreviewId) {
       dropPrefetchedProposalContent(proposalPreviewId);
       setProposalPreviewId(null);

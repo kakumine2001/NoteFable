@@ -785,6 +785,14 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             if editor == Self.proposalPreviewEditorId { return }
             if let expected = self.awaitingPageId {
                 switch message {
+                case .openPage, .usageLimit(_, _, nil), .storageLimit:
+                    // The generation panel has its own delivery handshake. A
+                    // failed page read never produces ready, but must not trap
+                    // a generated page or its quota prompt behind this gate.
+                    guard self.aiGenerateVisible, let panel = self.deliveredAiGenerate,
+                          panel.editor == editor, self.app.notes.currentAiGenerate(panel.request) != nil,
+                          panel.canOpenOverPage(currentPageId: self.currentPageId, awaitingPageId: expected, documentURL: self.webView?.url)
+                    else { return }
                 case .ready(let id, _, _, _, _):
                     if id != expected { return }
                     self.hasEverResponded = true

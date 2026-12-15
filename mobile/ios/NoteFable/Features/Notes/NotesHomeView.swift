@@ -1007,13 +1007,11 @@ private struct WorkspaceAiEntryView: View {
         let target = autoStart
             ? AiGenerateTarget(kind: effectiveKind, prompt: trimmed, autoStart: true)
             : AiGenerateTarget(kind: effectiveKind, prompt: trimmed.isEmpty ? nil : trimmed, autoStart: false)
-        let identity = app.identityGeneration
-        app.aiConsent.require {
-            guard app.identityGeneration == identity, app.notes.state.visibleEditor == nil,
-                  prompt.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else { return }
-            openingText = trimmed.isEmpty ? nil : prompt
-            onOpen(target)
-        }
+        // The router captures the current owner, page and cache token before
+        // presenting consent. Do not put a second consent gate in front of it.
+        guard app.notes.state.visibleEditor == nil else { return }
+        openingText = trimmed.isEmpty ? nil : prompt
+        onOpen(target)
     }
 
     var body: some View {
@@ -1081,8 +1079,15 @@ private struct WorkspaceAiEntryView: View {
         .onChange(of: app.notes.state.aiGenerate) { _, panel in
             // A timeout before the web panel appears must leave the input here.
             guard let original = openingText else { return }
-            if let panel, !panel.shown { return }
-            if panel != nil, prompt == original { prompt = "" }
+            if let panel {
+                guard panel.openId != nil else { openingText = nil; return }
+                if let initial = panel.target.prompt ?? panel.fallback?.prompt {
+                    if initial != original.trimmingCharacters(in: .whitespacesAndNewlines) { openingText = nil }
+                    return
+                }
+                if panel.fallback != nil || panel.target.prefill != nil { return }
+                if prompt == original { prompt = "" }
+            }
             openingText = nil
         }
     }
