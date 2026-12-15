@@ -282,6 +282,8 @@ export function SplitNotePane({
           {activeSummary && (
             <NotePageMenu
               page={activeSummary}
+              queue={notes.active}
+              split
               busy={notes.busy}
               error={notes.groupError}
               onSettings={(settings) => void notes.updateSettings(activeSummary.id, settings)}

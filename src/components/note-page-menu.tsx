@@ -1,7 +1,10 @@
 "use client";
 
-import { Copy, Download, Ellipsis, FilePlus2, Flag, FolderInput, Globe, History, LoaderCircle, Lock, Presentation, Star, StarOff, Trash2, Upload, Workflow } from "lucide-react";
+import { Copy, Download, Ellipsis, FilePlus2, Flag, FolderInput, Globe, History, ImageIcon, LoaderCircle, Lock, Presentation, Smile, Star, StarOff, Trash2, Upload, Workflow } from "lucide-react";
 import { useCallback, useId, useState, type ReactNode } from "react";
+import { NoteDecorationPicker, type NoteDecoration } from "@/components/note-page-header";
+import type { NoteQueueHandle } from "@/lib/note-save-queue";
+import { useNoteQueueSelector } from "@/lib/use-note-queue";
 import { AnswerMenu, ReportDialog } from "@/components/answer-actions";
 import { useDiagramJob } from "@/components/draw-diagram-dialog";
 import { diagramKey } from "@/lib/draw-diagram-jobs";
@@ -29,13 +32,34 @@ function ToggleItem({ icon, label, checked, onToggle }: { icon?: ReactNode; labe
   </button>;
 }
 
+// 未保存の変更も含めて、まだない装飾だけを追加できる。分割表示の上部バーはページ切り替え用。
+function AddDecorationItems({ queue, split, onAdd }: {
+  queue: NoteQueueHandle;
+  split: boolean;
+  onAdd: (field: NoteDecoration) => void;
+}) {
+  const t = useT();
+  const icon = useNoteQueueSelector(queue, (s) => s.content.icon);
+  const cover = useNoteQueueSelector(queue, (s) => s.content.cover);
+  return <>
+    {split && !icon && <button type="button" role="menuitem" className="chat-menu-item" aria-haspopup="dialog" onClick={() => onAdd("icon")}>
+      <Smile size={16} aria-hidden="true" />{t("Add icon")}
+    </button>}
+    {!cover && <button type="button" role="menuitem" className="chat-menu-item" aria-haspopup="dialog" onClick={() => onAdd("cover")}>
+      <ImageIcon size={16} aria-hidden="true" />{t("Add cover")}
+    </button>}
+  </>;
+}
+
 // ノートの上部バーの「…」（Notion のページメニュー）。
-// グループ順：お気に入り・ロック → スタイル（書体・小さい文字・全幅、ノートだけ）→ 放映・公開共有 →
+// グループ順：お気に入り・ロック・装飾 → スタイル（書体・小さい文字・全幅、ノートだけ）→ 放映・公開共有 →
 // 変更履歴・複製・サブページ・移動 → AI 変換（画成図・スライド生成、ノートだけ）→ 取り込み・書き出し → AI 報告・ゴミ箱。
 // ページの種類で出す項目を変える（PAGE_KIND_FEATURES）。
 // AI が内容を書いたページ（aiUpdatedAt あり）には「AI の内容を報告」を出す（Google Play の AI 生成コンテンツのポリシー）。
-export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExportSlides, slidesReady = true, onShare, onHistory, onFavorite, onDuplicate, onAddSubpage, onDrawDiagram, onGenerateSlides, onImportPptx, onMove, onExport, onTrash }: {
+export function NotePageMenu({ page, queue, split = false, busy, error, onSettings, onPresent, onExportSlides, slidesReady = true, onShare, onHistory, onFavorite, onDuplicate, onAddSubpage, onDrawDiagram, onGenerateSlides, onImportPptx, onMove, onExport, onTrash }: {
   page: NotePageSummary;
+  queue?: NoteQueueHandle;
+  split?: boolean;
   busy: boolean;
   error: string;
   onSettings: (settings: Partial<NotePageSettings>) => void;
@@ -61,6 +85,9 @@ export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExpor
   const settings = pageSettingsOf(page);
   const kind = pageKindOf(page);
   const features = pageKindFeatures(kind);
+  const [adding, setAdding] = useState<{ field: NoteDecoration; button: HTMLButtonElement; queue: NoteQueueHandle; generation: number } | null>(null);
+  const editableNote = kind === "note" && !busy && !settings.locked && queue?.pageId === page.id ? queue : undefined;
+  if (adding && adding.queue !== editableNote) setAdding(null);
   const canPresent = Boolean(onPresent && (kind === "note" || kind === "slides"));
   const canShare = Boolean(onShare && features.publicShare);
   const shared = canShare && isPageShared(page);
@@ -79,6 +106,7 @@ export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExpor
     if (canDraw || canGenerate || canImportPptx) void preloadAiCreationDialogs();
     // 共有・移動・ゴミ箱へ（確認）の小窓。移動とゴミ箱へは必ずメニューにある。
     void preloadPageDialogs();
+    setAdding(null);
     setMenu({ anchor, trigger, focusLast });
   };
   return <>
@@ -98,6 +126,10 @@ export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExpor
         {page.favoritedAt ? t("Remove from Favorites") : t("Add to Favorites")}
       </button>
       <ToggleItem icon={<Lock size={16} aria-hidden="true" />} label={t("Lock page")} checked={settings.locked} onToggle={() => onSettings({ locked: !settings.locked })} />
+      {editableNote && <AddDecorationItems queue={editableNote} split={split} onAdd={(field) => {
+        close();
+        setAdding({ field, button: menu.trigger, queue: editableNote, generation: editableNote.readCurrent().generation });
+      }} />}
       {features.typography && <>
         <hr className="chat-menu-divider" />
         <div className="notes-menu-label">{t("Style")}</div>
@@ -162,6 +194,11 @@ export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExpor
       <button type="button" role="menuitem" className="chat-menu-item is-danger" onClick={run(onTrash)}><Trash2 size={16} aria-hidden="true" />{t("Move to Trash")}</button>
       {error && <p role="alert" className="answer-menu-error">{localizeSystemText(error, t)}</p>}
     </AnswerMenu>}
+    {adding && editableNote && <NoteDecorationPicker field={adding.field} button={adding.button} current={null} onClose={() => setAdding(null)}
+      onPatch={(patch) => {
+        const { content, generation } = editableNote.readCurrent();
+        if (generation === adding.generation && !content[adding.field]) editableNote.edit({ ...content, ...patch });
+      }} />}
     {reporting && <ReportDialog target={{ pageId: page.id }} onClose={() => setReporting(false)} />}
   </>;
 }
