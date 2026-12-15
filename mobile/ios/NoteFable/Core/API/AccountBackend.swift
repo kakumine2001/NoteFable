@@ -2,6 +2,7 @@ import Foundation
 
 /// 账号相关的服务端能力（Google 登录、读取资料、退出）。改资料和头像在 AccountApi（AccountProfileBackend）。拆成协议便于单元测试。
 protocol AccountBackend {
+    func resetSession(guest: Bool)
     func account() async throws -> AccountResponse
     func appleSignInNonce() async throws -> String
     func appleSignIn(code: String, name: String?) async throws
@@ -25,6 +26,7 @@ protocol AccountBackend {
 }
 
 extension AccountBackend {
+    func resetSession(guest: Bool) {}
     func appleSignInNonce() async throws -> String { throw UnsupportedOperationError() }
     func appleSignIn(code: String, name: String?) async throws { throw UnsupportedOperationError() }
 }

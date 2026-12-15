@@ -472,6 +472,7 @@ final class ChatViewModel {
         epoch += 1
         // 等着放回的提问：文字留着，附件和待发送附件一样不跨登录保留。
         pendingRestores = pendingRestores.map { Restore(text: $0.text, files: [], pages: []) }
+        pendingShares = pendingShares.map { PendingShare(text: $0.text, loadFiles: nil) }
         // 被拒的改写：输入栏空着时把那段文字放进输入栏，登录后还在（网页登录前把它预存为草稿）。
         if let rejected = state.rejectedEdit, ApiText.isBlank(draft) { updateDraft(rejected.text) }
         let running = streams.values.flatMap { $0 }
@@ -532,6 +533,7 @@ final class ChatViewModel {
             $0.characterOutcome = nil
         }
         saveQuote()
+        flushRestores()
         syncBusy()
         refreshSessions()
     }
@@ -1141,8 +1143,12 @@ final class ChatViewModel {
 
     func setSessionVerification(_ next: SessionVerification) {
         guard state.sessionVerification != next else { return }
+        if next != .ready { uploads.setPaused(true) }
         update { $0.sessionVerification = next }
-        if next == .ready { syncUploads() }
+        if next == .ready {
+            syncUploads()
+            uploads.setPaused(false)
+        }
     }
 
     func send(_ text: String) {
@@ -1198,7 +1204,7 @@ final class ChatViewModel {
         // 有引用时，引用块放在提问前面一起发（网页 composeQuotedMessage）。被拒时整段放回，引用回到输入栏上方。
         let quote = current.quote
         let message = ChatQuote.compose(quote: quote, body: prompt)
-        let rawText = quote != nil ? message : text
+        let restore = Restore(text: text, files: files, pages: pages, quote: quote)
         let request = ChatRequest(
             message: message,
             sessionId: current.activeSessionId,
@@ -1212,7 +1218,7 @@ final class ChatViewModel {
         let run = TurnRun(key: key, epoch: epoch, firstMessage: request.sessionId == nil ? message : nil, projectId: request.projectId)
         if files.isEmpty {
             // 提问立即出现在对话里（不等任务被调度）。
-            let turn = beginTurn(run, prompt: message, rawText: rawText, files: files, pages: pages, imageMode: imageMode, modelId: modelId)
+            let turn = beginTurn(run, prompt: message, restore: restore, imageMode: imageMode, modelId: modelId)
             launchTurn(run) { [self] in await runTurn(run, turn, request, imageMode: imageMode) }
             return
         }
@@ -1223,7 +1229,7 @@ final class ChatViewModel {
             var withUploads = request
             withUploads.uploads = uploads.detach(uris)
             let sending = withUploads
-            let turn = beginTurn(run, prompt: message, rawText: rawText, files: files, pages: pages, imageMode: imageMode, modelId: modelId)
+            let turn = beginTurn(run, prompt: message, restore: restore, imageMode: imageMode, modelId: modelId)
             launchTurn(run) { [self] in await runTurn(run, turn, sending, imageMode: imageMode) }
             return
         }
@@ -1237,6 +1243,7 @@ final class ChatViewModel {
         let navigation = navigationCount
         launchTurn(run) { [self] in
             let tickets = await uploads.prepareSend(uris)
+            guard run.epoch == epoch else { return nil }
             if Task.isCancelled {
                 update { $0.upload = nil }
                 flushRestores()
@@ -1258,7 +1265,7 @@ final class ChatViewModel {
             }
             uploads.detach(uris)
             // 准备期间笔记不能改（按钮不可用），所以发的还是按下发送时的这组。
-            let turn = beginTurn(run, prompt: message, rawText: rawText, files: files, pages: pages, imageMode: imageMode, modelId: modelId)
+            let turn = beginTurn(run, prompt: message, restore: restore, imageMode: imageMode, modelId: modelId)
             var withUploads = request
             withUploads.uploads = tickets
             return await runTurn(run, turn, withUploads, imageMode: imageMode)
@@ -1397,9 +1404,7 @@ final class ChatViewModel {
     private struct Turn {
         let assistantId: String
         let userId: String
-        let rawText: String
-        let files: [LocalFile]
-        let pages: [ChatProjectNote]
+        let restore: Restore
         /// 编辑 / 重新生成：开始前这个聊天显示的消息。没开始就失败时退回它（提问不放回输入栏）。
         var before: [UiMessage]? = nil
         /// 编辑：改写的是哪条提问、改成了什么。被拒绝时把这段文字放回那条提问的编辑框。
@@ -1414,9 +1419,7 @@ final class ChatViewModel {
     private func beginTurn(
         _ run: TurnRun,
         prompt: String,
-        rawText: String,
-        files: [LocalFile],
-        pages: [ChatProjectNote],
+        restore: Restore,
         imageMode: Bool,
         modelId: String?
     ) -> Turn {
@@ -1425,10 +1428,10 @@ final class ChatViewModel {
         let userMessage = UiMessage(
             userId, .user, prompt,
             // 发送后先用本机文件显示缩略图，回答结束后换成服务器保存的版本。
-            attachments: files.map {
+            attachments: restore.files.map {
                 AttachmentDto(id: $0.uri, filename: $0.name, mimeType: $0.mimeType, size: $0.size, dataUrl: $0.isImage ? $0.uri : nil)
             },
-            pages: pages
+            pages: restore.pages
         )
         let assistantMessage = UiMessage(
             assistantId, .assistant, "", streaming: true,
@@ -1450,7 +1453,7 @@ final class ChatViewModel {
         // 准备附件期间别的聊天退回来的提问，等这里清空输入栏后再放回去。
         flushRestores()
         return Turn(
-            assistantId: assistantId, userId: userId, rawText: rawText, files: files, pages: pages,
+            assistantId: assistantId, userId: userId, restore: restore,
             titleMark: titleEditSeq, cacheToken: dataCache?.token()
         )
     }
@@ -1599,10 +1602,11 @@ final class ChatViewModel {
         let text: String
         let files: [LocalFile]
         let pages: [ChatProjectNote]
+        var quote: String? = nil
     }
 
     private func restoreDraft(_ turn: Turn) {
-        restoreDraft(Restore(text: turn.rawText, files: turn.files, pages: turn.pages))
+        restoreDraft(turn.restore)
     }
 
     /// 没发出去的原文和附件放回输入栏，排在等待期间新写的字和新加的附件前面。
@@ -1613,11 +1617,11 @@ final class ChatViewModel {
         }
         // 带引用的提问：引用回到输入栏上方，输入栏只放提问。等待期间已经选了别的引用时留着它，
         // 被拒的提问连同引用块整段放回输入栏（网页 restoreComposerText 同样）。
-        let keepQuote = state.quote != nil
-        let split: (quote: String?, body: String) = keepQuote ? (nil, restore.text) : ChatQuote.split(restore.text)
-        updateDraft(Self.mergeRejectedDraft(split.body, draft))
+        let text = state.quote != nil && restore.quote != nil
+            ? ChatQuote.compose(quote: restore.quote, body: restore.text) : restore.text
+        updateDraft(Self.mergeRejectedDraft(text, draft))
         update { state in
-            state.quote = split.quote ?? state.quote
+            state.quote = state.quote ?? restore.quote
             if !restore.files.isEmpty {
                 state.files = restore.files + state.files.filter { current in !restore.files.contains { $0.uri == current.uri } }
             }
@@ -1729,7 +1733,7 @@ final class ChatViewModel {
         )
         let run = TurnRun(key: sessionId, epoch: epoch)
         let turn = Turn(
-            assistantId: assistantId, userId: userId, rawText: "", files: [], pages: [], before: before,
+            assistantId: assistantId, userId: userId, restore: Restore(text: "", files: [], pages: []), before: before,
             edit: text.map { RejectedEdit(messageId: messageId, text: $0) }
         )
         launchTurn(run) { [self] in await runStream(run, turn, request) }
@@ -1848,7 +1852,7 @@ final class ChatViewModel {
             onMessageIdChanged(key, turn.assistantId, done.assistantMessageId)
             return false
         }
-        guard done.reconcilesLocally, turn.files.isEmpty, turn.before == nil, done.sessionId == key,
+        guard done.reconcilesLocally, turn.restore.files.isEmpty, turn.before == nil, done.sessionId == key,
               let list = cache[key], let userIndex = list.firstIndex(where: { $0.id == turn.userId }),
               list.contains(where: { $0.id == turn.assistantId }) else { return false }
         // 提问前面那条要和服务端的父节点一致：前一回合的对账被取消（还是本机 ID）、别的设备加了消息时就重读。

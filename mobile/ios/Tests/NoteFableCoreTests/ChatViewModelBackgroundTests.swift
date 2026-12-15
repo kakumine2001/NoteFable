@@ -624,6 +624,41 @@ final class ChatViewModelBackgroundTests: XCTestCase {
     }
 
     @MainActor
+    func testChangingIdentityKeepsOnlyHandwrittenTextFromDeferredRestoresAndShares() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let vm = await newViewModel(backend, clock)
+        vm.setQuote("Private quote")
+        vm.send("First draft")
+        await clock.runCurrent()
+        vm.newChat()
+        let first = ChatDeferred<Void>()
+        backend.uploadHandler = { try await first.value() }
+        vm.addFiles([notes])
+        first.complete()
+        await clock.settle()
+        let retry = ChatDeferred<Void>()
+        backend.uploadHandler = { try await retry.value() }
+        await clock.advance(by: EAGER_UPLOAD_MAX_AGE_MS + 1)
+        vm.updateDraft("Second draft")
+        vm.send(vm.draft)
+        await clock.settle()
+        XCTAssertNotNil(vm.state.upload)
+        backend.streams[0].close(ChatTestError("offline"))
+        await clock.settle()
+        vm.applyIncomingShare(text: "Queued share") {
+            XCTFail("Files queued by the old account must not be imported")
+            return [self.notes]
+        }
+        vm.onIdentityChanged()
+        retry.complete()
+        await clock.advanceUntilIdle()
+        XCTAssertNil(vm.state.quote)
+        XCTAssertTrue(vm.state.files.isEmpty)
+        XCTAssertEqual(vm.draft, "First draft\n\nSecond draft\n\nQueued share")
+    }
+
+    @MainActor
     func testAPromptPutBackWhileStaleAttachmentsReUploadSurvivesThatSend() async {
         let clock = ChatTestClock()
         let backend = newBackend()

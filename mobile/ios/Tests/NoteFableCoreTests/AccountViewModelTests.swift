@@ -20,8 +20,10 @@ private final class FakeAccount: AccountBackend {
     /// 设了以后退出登录要等它。
     var signOutGate: TestGate?
     var deleteGate: TestGate?
+    var accountGate: TestGate?
 
     func account() async throws -> AccountResponse {
+        await accountGate?.pass()
         if failAccountTimes > 0 {
             failAccountTimes -= 1
             throw TestIOError()
@@ -524,6 +526,38 @@ final class AccountViewModelTests: XCTestCase {
         await vm.idle()
         XCTAssertTrue(profile.edits.isEmpty)
         XCTAssertEqual(vm.state.user, AccountUser(email: "b@example.test"))
+    }
+
+    @MainActor
+    func testFailedDeletionCannotLeaveVerificationWaitingForADiscardedRead() async {
+        for failRead in [false, true] {
+            let backend = FakeAccount()
+            backend.user = AccountUser(email: "a@example.test")
+            var verification = SessionVerification.ready
+            let vm = AccountViewModel(backend: backend, profile: FakeProfile(backend), verification: { verification = $0 })
+            await vm.idle()
+            let read = TestGate()
+            let deletion = TestGate()
+            backend.accountGate = read
+            backend.deleteGate = deletion
+            backend.failDelete = TestIOError()
+            backend.failAccountTimes = failRead ? 1 : 0
+            vm.refresh(checkIdentity: true)
+            await read.entered()
+            XCTAssertEqual(verification, .checking)
+            let operation = Task { @MainActor in await vm.deleteAccount(clearDeviceChoice: {}) }
+            await deletion.entered()
+            read.open()
+            await settleMainActor()
+            deletion.open()
+            let result = await operation.value
+            XCTAssertNotNil(result)
+            XCTAssertEqual(verification, .retry)
+            backend.accountGate = nil
+            vm.refresh(checkIdentity: true)
+            await vm.idle()
+            XCTAssertEqual(verification, .ready)
+        }
     }
 
     @MainActor

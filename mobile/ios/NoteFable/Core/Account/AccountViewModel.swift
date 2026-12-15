@@ -108,7 +108,13 @@ final class AccountViewModel {
     @ObservationIgnored private var awaitingAuthenticatedProfile: Bool
     @ObservationIgnored var onSessionChanged: (@MainActor (_ guest: Bool) -> Void)?
     @ObservationIgnored private var refreshSequence = 0
-    private let verification: @MainActor (SessionVerification) -> Void
+    private let onVerification: @MainActor (SessionVerification) -> Void
+    @ObservationIgnored private var verificationState = SessionVerification.ready
+
+    private func verification(_ value: SessionVerification) {
+        verificationState = value
+        onVerification(value)
+    }
     @ObservationIgnored private var pending: [(id: Int, edit: ProfileEdit)] = []
     @ObservationIgnored private var nextEditId = 0
 
@@ -167,7 +173,7 @@ final class AccountViewModel {
         self.dataCache = dataCache
         self.appIconSync = appIconSync
         self.awaitingAuthenticatedProfile = expectsAuthenticatedProfile
-        self.verification = verification
+        self.onVerification = verification
         self.backend = backend
         self.profile = profile
         self.requestGoogleIdToken = requestGoogleIdToken
@@ -230,7 +236,12 @@ final class AccountViewModel {
         let changed = (confirmed != nil && confirmedKey != key) || (awaitingAuthenticatedProfile && response.user == nil)
         if changed {
             _ = beginAuthTransition()
+            backend.resetSession(guest: response.user == nil)
             onSessionChanged?(response.user == nil)
+        } else if state.signingIn && response.user == nil {
+            // The initial lookup can already reject a just-issued session.
+            // The sign-in completion will refresh the workspace exactly once.
+            backend.resetSession(guest: true)
         }
         awaitingAuthenticatedProfile = false
         confirmedKey = key
@@ -257,7 +268,7 @@ final class AccountViewModel {
         guard !state.signingOut else { return }
         refreshSequence &+= 1
         let sequence = refreshSequence
-        let protected = checkIdentity || awaitingAuthenticatedProfile
+        let protected = checkIdentity || awaitingAuthenticatedProfile || verificationState != .ready
         if protected { verification(.checking) }
         let generation = accountGeneration
         let cacheToken = dataCache?.token()
@@ -512,6 +523,12 @@ final class AccountViewModel {
         }
         if let failure {
             state.signingOut = false
+            // A profile lookup may have returned while deletion was in
+            // progress and been ignored. Don't leave the composer waiting.
+            if verificationState == .checking {
+                refreshSequence &+= 1
+                verification(.retry)
+            }
             if let appIconSync, appIconSync.resume() {
                 work.launch { await appIconSync.pull() }
             }

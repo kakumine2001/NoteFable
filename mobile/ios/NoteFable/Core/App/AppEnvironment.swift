@@ -315,13 +315,7 @@ final class AppEnvironment {
         sidebar.onSessionMutated = { [weak self] in self?.editorBridge?.refreshBacklinks() }
         // /api/account 说账号不同、磁盘缓存清掉了：笔记编辑器的网页也换掉自己的页面缓存分区。
         dataCache.addWipeListener { [weak self] in self?.onDataCacheScopeChanged?() }
-        account.onSessionChanged = { [weak self] guest in
-            guard let self else { return }
-            // The first request establishes the new guest device before
-            // the workspace, sidebar and chat can reload in parallel.
-            self.api.resetSession(guest: guest)
-            self.onIdentityChanged()
-        }
+        account.onSessionChanged = { [weak self] _ in self?.onIdentityChanged() }
     }
 
     /// 全屏检索的 ViewModel：每次打开检索建一个（Android 的 SearchViewModel.Factory）。
