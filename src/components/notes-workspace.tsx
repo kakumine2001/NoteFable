@@ -117,16 +117,18 @@ export function NoteSaveWarnings({ notes, wrapperClassName }: { notes: ReturnTyp
   const { active, busy, backupError } = notes;
   const error = useNoteQueueSelector(active, (s) => s.error) ?? "";
   const isConflict = useNoteQueueSelector(active, (s) => s.status === "conflict") ?? false;
+  const rejectedBlocks = useNoteQueueSelector(active, (s) => s.hasRejectedBlocks) ?? false;
   if (!active || (!backupError && !error)) return null;
   const content = <>
     {backupError && <div className="notion-warning mb-4" role="alert">{t(backupError)}</div>}
     {!!error && <div className="notion-warning mb-5" role="alert">
       <p>{localizeSystemText(error, t)}</p>
       <div className="mt-3 flex flex-wrap gap-2">
-        {isConflict ? <>
-          <button type="button" className="notion-button" disabled={busy} onClick={() => void notes.create(true)}>{t("Save as new page")}</button>
-          <button type="button" className="notion-button" onClick={() => { if (window.confirm(t("Discard this unsaved draft and load the latest version?"))) void notes.loadLatest(); }}>{t("Load latest")}</button>
-        </> : <button type="button" className="notion-button inline-flex items-center gap-2" onClick={() => void active.flush()}><RefreshCw size={13} />{t("Retry save")}</button>}
+        {isConflict
+          ? <button type="button" className="notion-button" disabled={busy} onClick={() => void notes.create(true)}>{t("Save as new page")}</button>
+          : <button type="button" className="notion-button inline-flex items-center gap-2" disabled={busy} onClick={() => void active.flush()}><RefreshCw size={13} />{t("Retry save")}</button>}
+        {(isConflict || rejectedBlocks) && <button type="button" className="notion-button" disabled={busy}
+          onClick={() => { if (window.confirm(t("Discard this unsaved draft and load the latest version?"))) void notes.loadLatest(); }}>{t("Load latest")}</button>}
       </div>
     </div>}
   </>;

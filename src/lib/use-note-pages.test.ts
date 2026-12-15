@@ -1261,7 +1261,7 @@ describe("useNotePages instant switching & prefetch", () => {
     const trash = vi.fn().mockResolvedValueOnce(jsonResponse({ error: "Unavailable" }, 503)).mockResolvedValueOnce(jsonResponse({ ids: ["a"] }));
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
       if (url === "/api/pages") return jsonResponse({ pages: [makeSummary(page)], groups: [] });
-      if (init?.method === "DELETE") return trash();
+      if (init?.method === "DELETE") return trash(url);
       if (init?.method === "PATCH") return jsonResponse({ error: INVALID_NOTE_BLOCK }, 400);
       return jsonResponse({ page });
     }));
@@ -1283,6 +1283,7 @@ describe("useNotePages instant switching & prefetch", () => {
     expect(storage.get(key)).toContain("Rejected edit");
     expect(await hook.current.remove("a", confirm)).toBe(true);
     expect(confirm).toHaveBeenCalledTimes(3);
+    expect(trash).toHaveBeenLastCalledWith("/api/pages/a?version=1");
     expect(storage.has(key)).toBe(false);
     expect(hook.current.activeId).toBeNull();
   });
@@ -1342,6 +1343,75 @@ describe("useNotePages instant switching & prefetch", () => {
     expect(confirm).not.toHaveBeenCalled();
     expect(trash).not.toHaveBeenCalled();
     expect(storage.get("notefable:page-draft:v1:b")).toContain("Unsaved child");
+  });
+
+  it("protects unopened child drafts and concurrent changes during rejected-draft deletion", async () => {
+    const { storage } = createFakeBrowser();
+    const page = makePage("a", "Parent", 5);
+    const child = { ...makePage("b", "Child", 1), parentId: "a" };
+    const deleting = deferred<Response>();
+    const trash = vi.fn(() => deleting.promise);
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/pages") return jsonResponse({ pages: [makeSummary(page), makeSummary(child)], groups: [] });
+      if (init?.method === "DELETE") return trash();
+      if (init?.method === "PATCH") return jsonResponse({ error: INVALID_NOTE_BLOCK }, 400);
+      return jsonResponse({ page });
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("a", "push");
+    await flushMicrotasks();
+    const active = hook.current.active!;
+    const key = "notefable:page-draft:v1:";
+    active.edit({ ...active.readCurrent().content, title: "Rejected" });
+    const confirm = vi.fn(() => true);
+    storage.set(key + "b", "unopened");
+    expect(await hook.current.remove("a", confirm)).toBe(false);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(storage.get(key + "b")).toBe("unopened");
+    storage.delete(key + "b");
+    expect(await hook.current.remove("a", () => {
+      active.edit({ ...active.readCurrent().content, title: "A different draft" });
+      return true;
+    })).toBe(false);
+    expect(trash).not.toHaveBeenCalled();
+    const removed = hook.current.remove("a", confirm);
+    await flushMicrotasks();
+    expect(trash).toHaveBeenCalledOnce();
+    storage.set(key + "a", "another tab");
+    storage.set(key + "b", "new child draft");
+    deleting.resolve(jsonResponse({ ids: ["a", "b"] }));
+    expect(await removed).toBe(true);
+    expect(storage.get(key + "a")).toBe("another tab");
+    expect(storage.get(key + "b")).toBe("new child draft");
+  });
+
+  it("can explicitly reload a rejected embedded note and never discards edits made during the read", async () => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/note-embed?page=a");
+    const page = makePage("a", "Original", 1);
+    const read = deferred<Response>();
+    let waiting = false;
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") return jsonResponse({ error: INVALID_NOTE_BLOCK }, 400);
+      return waiting ? read.promise : jsonResponse({ page });
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(false, { embedded: true }));
+    await hook.current.select("a", "none");
+    await flushMicrotasks();
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Unsaveable" });
+    expect(await queue.flush()).toBe(false);
+    expect(queue.readCurrent().hasRejectedBlocks).toBe(true);
+    waiting = true;
+    const pending = hook.current.loadLatest();
+    queue.edit({ ...queue.readCurrent().content, title: "New edit" });
+    read.resolve(jsonResponse({ page }));
+    await pending;
+    expect(queue.readCurrent().content.title).toBe("New edit");
+    expect(await queue.flush()).toBe(false);
+    await hook.current.loadLatest();
+    expect(queue.readCurrent()).toMatchObject({ dirty: false, content: { title: "Original" }, status: "saved" });
+    expect(storage.has("notefable:page-draft:v1:a")).toBe(false);
   });
 
   it("keeps pages created or renamed while a trash request is in flight", async () => {
@@ -4198,6 +4268,16 @@ describe("useNotePages recovered drafts the server already holds", () => {
     expect(hook.current.active?.readCurrent()).toMatchObject({ status: "conflict", latest: server, dirty: true });
     expect(patches).toEqual([]);
     expect(storage.get(NOTE_KEY)).toBe(raw);
+    const active = hook.current.active!;
+    active.edit({ ...active.readCurrent().content, title: "Edited in conflict" });
+    const persisted = JSON.parse(storage.get(NOTE_KEY)!);
+    expect(persisted.version).toBe(2);
+    expect(active.readCurrent().version).toBe(3);
+    const reopened = new NoteSaveQueue(server, vi.fn(), () => {}, persisted);
+    expect(reopened.status).toBe("conflict");
+    expect(await reopened.flush()).toBe(false);
+    reopened.loadLatest(server);
+    expect(reopened.draft.version).toBe(3);
   });
 
   it("opens on the saved version without a conflict, drops the leftover draft and autosaves new input on top", async () => {

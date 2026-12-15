@@ -84,6 +84,7 @@ export type NoteQueueSnapshot = Readonly<{
   gone: boolean;
   generation: number;
   dirty: boolean;
+  hasRejectedBlocks: boolean;
 }>;
 
 // 画面側へ渡す保存キューの狭いハンドル。
@@ -112,7 +113,7 @@ type ExternalSave = { revision: number; outcome: Promise<unknown> };
 type CommitCandidate = { content: NoteContent; version: number };
 const MAX_COMMIT_CANDIDATES = 4;
 
-const SNAPSHOT_KEYS = ["page", "content", "version", "status", "error", "latest", "gone", "generation", "dirty"] as const satisfies readonly (keyof NoteQueueSnapshot)[];
+const SNAPSHOT_KEYS = ["page", "content", "version", "status", "error", "latest", "gone", "generation", "dirty", "hasRejectedBlocks"] as const satisfies readonly (keyof NoteQueueSnapshot)[];
 
 export class NoteSaveQueue implements NoteQueueHandle {
   readonly pageId: string;
@@ -137,8 +138,9 @@ export class NoteSaveQueue implements NoteQueueHandle {
   private commitCandidates: CommitCandidate[] = [];
   // 今の error / conflict の原因になった保存のリビジョン（離脱保存の古い結果で新しい失敗・衝突を消さない、またその逆）。
   private failedRevision = 0;
-  // 現在のノート本文が 400 で明示的に拒否された場合だけ、ゴミ箱に移す際に下書き破棄を選べる。
+  private recoveredBaseVersion?: number;
   private failedStatus?: number;
+  // 現在のノート本文が 400 で明示的に拒否された場合だけ、ゴミ箱に移す際に下書き破棄を選べる。
   get hasRejectedBlocks() {
     return this.kind === "note" && this.status === "error" && this.dirty && this.failedRevision === this.revision
       && this.failedStatus === 400 && this.error === INVALID_NOTE_BLOCK;
@@ -202,6 +204,8 @@ export class NoteSaveQueue implements NoteQueueHandle {
       this.revision = 1;
       this.status = draft.version === page.version || rebased ? "pending" : "conflict";
       if (this.status === "conflict") {
+        // 衝突中に書き足した下書きも元の版に属する。最新版の番号で端末に書くと、再読み込み時に上書きしてしまう。
+        this.recoveredBaseVersion = draft.version;
         this.latest = page;
         this.failedRevision = 1;
         this.error = msg("A recovered draft differs from the latest saved page. Save a copy or load the latest version.");
@@ -218,7 +222,10 @@ export class NoteSaveQueue implements NoteQueueHandle {
   get inFlight(): Readonly<{ content: NoteContent; revision: number; version: number }> | undefined { return this.inFlightState; }
   // 結果待ちの離脱保存のリビジョン（無ければ undefined）。
   get externalRevision(): number | undefined { return this.external?.revision; }
-  get draft(): NoteDraft { return { ...this.content, version: this.version }; }
+  get draft(): NoteDraft {
+    const version = this.status === "conflict" ? this.recoveredBaseVersion ?? this.version : this.version;
+    return { ...this.content, version };
+  }
 
   subscribe(listener: () => void) {
     this.listeners.add(listener);
@@ -608,6 +615,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
   loadLatest(page: NotePage) {
     clearTimeout(this.timer);
     this.generation++;
+    this.recoveredBaseVersion = undefined;
     this.commitCandidates = [];
     this.page = page;
     this.version = page.version;
