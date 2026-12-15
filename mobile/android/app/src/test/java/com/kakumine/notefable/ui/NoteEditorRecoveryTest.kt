@@ -2,6 +2,10 @@ package com.kakumine.notefable.ui
 
 import android.app.Application
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.assertIsDisplayed
@@ -12,6 +16,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.kakumine.notefable.R
+import com.kakumine.notefable.data.AiGenerateTarget
+import com.kakumine.notefable.data.PageKind
 import com.kakumine.notefable.data.WebIdentity
 import okhttp3.CookieJar
 import org.junit.Assert.assertEquals
@@ -32,14 +38,24 @@ class NoteEditorRecoveryTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val base = "https://notes.example"
+    private val vm = NotesViewModel(NotesViewModelTest.FakeNotes(), NotesViewModelTest.MemoryPrefs())
     private lateinit var host: NoteEmbedHost
     private var back = 0
 
-    private fun openEditor() {
+    @Composable
+    private fun rememberHost(): NoteEmbedHost {
         val activity = compose.activity
+        val scope = rememberCoroutineScope()
+        return remember {
+            NoteEmbedHost(activity.cacheDir, scope, { null }, takeAiGenerateTarget = vm::takeAiGenerateTarget) {
+                WebIdentity(true, null)
+            }
+        }
+    }
+
+    private fun openEditor() {
         compose.setContent {
-            val scope = rememberCoroutineScope()
-            host = remember { NoteEmbedHost(activity.cacheDir, scope, { null }) { WebIdentity(true, null) } }
+            host = rememberHost()
             NoteFableTheme(darkTheme = false) {
                 NoteEditorScreen(
                     host = host, open = OpenNote("first", "旅行计划", null), saveState = null, notice = null,
@@ -51,9 +67,74 @@ class NoteEditorRecoveryTest {
                         back++
                     }, onDismissNotice = {},
                     onDownload = {}, onMessage = { _, _ -> }, registerFlush = {}, onExportFile = {},
+                    aiGenerate = vm.state.collectAsState().value.aiGenerate,
+                    onAiGenerateShown = vm::onAiGenerateShown, onAiGenerateDismiss = vm::dismissAiGenerate,
                 )
             }
         }
+    }
+
+    private fun answerMountProbe(expected: AiGenerateTarget) {
+        val browser = compose.runOnIdle { shadowOf(requireNotNull(host.webView)) }
+        compose.runOnIdle {
+            assertEquals("!!window.notefableEmbed", browser.lastEvaluatedJavascript)
+            browser.lastEvaluatedJavascriptCallback.onReceiveValue("true")
+        }
+        compose.runOnIdle {
+            assertEquals(NoteEmbedBridge.aiGenerateOpenScript(expected), browser.lastEvaluatedJavascript)
+        }
+    }
+
+    @Test
+    fun fullScreenGenerationSurvivesRendererAndHostReplacementWithoutReplayingTheIntent() {
+        val target = AiGenerateTarget(kind = PageKind.Slides, prompt = "Plan", autoStart = true)
+        vm.openAiGenerate(target)
+        val instance = mutableIntStateOf(0)
+        compose.setContent {
+            key(instance.intValue) {
+                host = rememberHost()
+                NoteFableTheme(darkTheme = false) {
+                    AiGenerateScreen(
+                        host, requireNotNull(vm.state.collectAsState().value.aiGenerate),
+                        embedUrl = { _, _ -> "$base/note-embed?warm=1" },
+                        model = null, reasoning = null, baseUrl = base, cookieJar = CookieJar.NO_COOKIES,
+                        onShown = vm::onAiGenerateShown, onDismiss = vm::dismissAiGenerate,
+                    )
+                }
+            }
+        }
+        answerMountProbe(target)
+        // 脚本已发出，尚未收到任何回执时渲染进程被系统回收。
+        val late = compose.runOnIdle {
+            val first = requireNotNull(host.webView)
+            shadowOf(first).lastEvaluatedJavascriptCallback.also { first.rendererGone(crashed = false) }
+        }
+        compose.runOnIdle { late.onReceiveValue("\"open\"") }
+        answerMountProbe(AiGenerateTarget())
+        compose.runOnIdle { shadowOf(requireNotNull(host.webView)).lastEvaluatedJavascriptCallback.onReceiveValue("\"open\"") }
+        compose.runOnIdle {
+            assertEquals(true, vm.state.value.aiGenerate?.shown)
+            host.destroy()
+            instance.intValue++
+        }
+        answerMountProbe(AiGenerateTarget())
+        compose.runOnIdle { vm.openAiGenerate(target) }
+        answerMountProbe(target)
+    }
+
+    @Test
+    fun editorCrashAndManualRetryRestoreThePanelWithoutOverwritingTheDraft() {
+        openEditor()
+        val options = AiGenerateTarget(kind = PageKind.Whiteboard, parentId = "first", prompt = "Plan")
+        compose.runOnIdle { vm.openNote("first", "旅行计划") }
+        compose.runOnIdle { vm.openAiGenerate(options) }
+        answerMountProbe(options)
+        compose.runOnIdle { shadowOf(requireNotNull(host.webView)).lastEvaluatedJavascriptCallback.onReceiveValue("\"open\"") }
+        compose.runOnIdle { requireNotNull(host.webView).rendererGone() }
+        answerMountProbe(AiGenerateTarget(parentId = "first"))
+        compose.runOnIdle { requireNotNull(host.webView).rendererGone() }
+        compose.onNodeWithText(compose.activity.getString(R.string.retry)).performClick()
+        answerMountProbe(AiGenerateTarget(parentId = "first"))
     }
 
     @Test

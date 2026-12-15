@@ -218,10 +218,11 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     // 整个工作区共用的常驻 /note-embed WebView 宿主：列表读到后在后台预热，切页与返回列表/聊天时保留热缓存，
     // 退到后台保留约 5 分钟宽限期，换身份、系统内存压力或界面销毁时立刻释放，前台停靠超过 30 分钟换一个新的。
     val iconStore = appIconStore()
-    val noteEmbedHost = remember(app, activity) {
+    val noteEmbedHost = remember(app, activity, notesViewModel) {
         NoteEmbedHost(
             cacheDir = activity.cacheDir, hostScope = scope, currentIcon = { iconStore?.icon?.value },
             cacheScope = app.dataCache::webScope,
+            takeAiGenerateTarget = notesViewModel::takeAiGenerateTarget,
             webIdentity = { app.api.identityGate.webIdentity() },
         )
     }

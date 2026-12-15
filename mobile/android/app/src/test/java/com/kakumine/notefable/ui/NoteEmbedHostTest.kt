@@ -4,7 +4,10 @@ import android.app.Application
 import android.os.Looper
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
+import com.kakumine.notefable.data.AiGenerateTarget
 import com.kakumine.notefable.data.IdentityGate
+import com.kakumine.notefable.data.PageKind
+import com.kakumine.notefable.data.SlidesWizardSource
 import com.kakumine.notefable.data.WebIdentity
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -43,7 +46,9 @@ class NoteEmbedHostTest {
 
     private fun cookies() = listOf(Cookie.Builder().name(IdentityGate.DEVICE_COOKIE).value(device).domain("notes.example").build())
 
-    private fun TestScope.host() = NoteEmbedHost(context.cacheDir, backgroundScope, { null }) {
+    private fun TestScope.host(takeTarget: (Int) -> AiGenerateTarget? = { null }) = NoteEmbedHost(
+        context.cacheDir, backgroundScope, { null }, takeAiGenerateTarget = takeTarget,
+    ) {
         WebIdentity(true, IdentityGate.identityFingerprint(cookies()))
     }
 
@@ -220,6 +225,73 @@ class NoteEmbedHostTest {
         assertFalse(saving.isCompleted)
         host.bridge.postMessage("""{"type":"flushed","requestId":"$request","ok":false,"kept":true}""")
         assertEquals(FlushResult(false, draftKept = true), saving.await())
+    }
+
+    @Test
+    fun missingAiGenerateCallbackDoesNotResendThePrompt() = runTest {
+        val target = AiGenerateTarget(kind = PageKind.Note, prompt = "Plan", autoStart = true)
+        var calls = 0
+        val host = host { calls++; target }
+        val view = host.open()
+        val browser = shadowOf(view)
+        val opening = async { host.openAiGenerate(1, null, null) }
+        runCurrent()
+        assertEquals("!!window.notefableEmbed", browser.lastEvaluatedJavascript)
+        browser.lastEvaluatedJavascriptCallback.onReceiveValue("false")
+        advanceTimeBy(2_101)
+        assertEquals(0, calls)
+        browser.lastEvaluatedJavascriptCallback.onReceiveValue("true")
+        runCurrent()
+        assertTrue(browser.lastEvaluatedJavascript.contains(""""autoStart":true"""))
+        val lost = browser.lastEvaluatedJavascriptCallback
+        advanceTimeBy(2_051)
+        assertSame(lost, browser.lastEvaluatedJavascriptCallback)
+        host.bridge.postMessage("""{"type":"aiGenerate","state":"open"}""")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(opening.await())
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun timeoutBeforeAndAfterDispatchNeverRepeatsGeneration() = runTest {
+        val vm = NotesViewModel(NotesViewModelTest.FakeNotes(), NotesViewModelTest.MemoryPrefs())
+        val target = AiGenerateTarget(kind = PageKind.Whiteboard, prompt = "Plan", autoStart = true)
+        vm.openAiGenerate(target)
+        val request = vm.state.value.aiGenerate!!.request
+        val host = host(vm::takeAiGenerateTarget)
+        val view = host.attachWebView(context, base, 0)
+        host.showAiGenerate(context, "light", "en", 0, null, "$base/note-embed?warm=1", base, jar)
+        val browser = shadowOf(view)
+
+        // 网页还没挂好，不消耗首次启动参数。
+        assertFalse(host.openAiGenerate(request, null, null))
+        assertEquals(target, vm.state.value.aiGenerate!!.target)
+        val opening = async { host.openAiGenerate(request, null, null) }
+        runCurrent()
+        browser.lastEvaluatedJavascriptCallback.onReceiveValue("true")
+        runCurrent()
+        assertEquals(NoteEmbedBridge.aiGenerateOpenScript(target), browser.lastEvaluatedJavascript)
+        val lost = browser.lastEvaluatedJavascriptCallback
+        assertFalse(opening.await())
+        assertSame(lost, browser.lastEvaluatedJavascriptCallback)
+        assertEquals(AiGenerateTarget(), vm.takeAiGenerateTarget(request))
+    }
+
+    @Test
+    fun slowSlidesWizardCallbackStillAcknowledgesTheSingleOpenCommand() = runTest {
+        val host = host()
+        val browser = shadowOf(host.open())
+        val command = requireNotNull(NoteEmbedBridge.slidesWizardOpenScript(SlidesWizardSource.Note("first")))
+        val opening = async { host.openSlidesWizard(command) }
+        runCurrent()
+        browser.lastEvaluatedJavascriptCallback.onReceiveValue("true")
+        runCurrent()
+        assertEquals(command, browser.lastEvaluatedJavascript)
+        val slow = browser.lastEvaluatedJavascriptCallback
+        advanceTimeBy(4_500)
+        assertSame(slow, browser.lastEvaluatedJavascriptCallback)
+        slow.onReceiveValue("\"open\"")
+        assertTrue(opening.await())
     }
 
     @Test

@@ -112,6 +112,7 @@ import com.kakumine.notefable.data.PageKind
 import com.kakumine.notefable.data.PptxImportTarget
 import com.kakumine.notefable.data.SlidesWizardSource
 import com.kakumine.notefable.data.WebIdentity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -822,6 +823,8 @@ class NoteEmbedHost(
     currentIcon: () -> String?,
     /** 网页页面缓存的分区（[NoteEmbedBridge.cacheScope]）。 */
     private val cacheScope: () -> String = { "" },
+    /** 向当前 ViewModel 领取一次启动参数，避免使用重建前的 Compose 快照。 */
+    private val takeAiGenerateTarget: (Int) -> AiGenerateTarget? = { null },
     /** App 现在的身份（[IdentityGate.webIdentity]）：WebView 只在身份确定后加载，接着用之前比对加载时同步进去的身份。 */
     private val webIdentity: () -> WebIdentity,
 ) {
@@ -864,6 +867,8 @@ class NoteEmbedHost(
     /** 网页现在显示着统一「用 AI 生成」面板；WebView 换掉后是 false。 */
     var aiGenerateVisible = false
         private set
+
+    private var onGenerationPanelOpened: ((EmbedRoute) -> Unit)? = null
 
     /** 网页现在显示着 PPTX 导入窗口；WebView 换掉后是 false。 */
     var pptxImportVisible = false
@@ -1068,6 +1073,7 @@ class NoteEmbedHost(
             slidesWizardVisible = message.open
             if (message.open) {
                 slidesWizardBusy = false
+                onGenerationPanelOpened?.invoke(EmbedRoute.Wizard)
             } else {
                 slidesWizardBusy = message.busy
                 // 停靠中才到的（离开页面时网页收起向导）：按现在的时限重新计时。
@@ -1091,6 +1097,7 @@ class NoteEmbedHost(
             aiGenerateVisible = message.open
             if (message.open) {
                 aiGenerateBusy = false
+                onGenerationPanelOpened?.invoke(EmbedRoute.AiGenerate)
             } else {
                 aiGenerateBusy = message.busy
                 if (isParked && webView != null) scheduleIdle()
@@ -1588,27 +1595,38 @@ class NoteEmbedHost(
         }
     }
 
-    /**
-     * 用 [script]（[NoteEmbedBridge.slidesWizardOpenScript]）打开向导：网页加载完才有 window.notefableEmbed，
-     * 每 50 毫秒问一次（预热的网页壳一挂好就接上），最多 20 秒。旧服务端没有向导、一直等不到时返回 false。
-     */
-    suspend fun openSlidesWizard(script: String): Boolean {
+    // 只轮询网页是否挂好，不能轮询打开指令。脚本可能已经触发生成，但回调迟到或丢失，此时也接受网页的 open 消息。
+    private suspend fun openGenerationPanel(route: EmbedRoute, script: () -> String?): Boolean {
         if (failedEditor != null) return false
-        val started = SystemClock.elapsedRealtime()
+        val view = webView ?: throw CancellationException("WebView detached")
         val opened = withTimeoutOrNull(WIZARD_OPEN_TIMEOUT_MS) {
-            var answer: Boolean? = null
-            while (answer == null) {
-                val result = webView?.let { view -> withTimeoutOrNull(WIZARD_ASK_TIMEOUT_MS) { view.evaluate(script) } }
-                answer = NoteEmbedBridge.slidesWizardAnswer(result)
-                if (answer == null) delay(WIZARD_POLL_MS)
+            while (webView === view) {
+                val mounted = withTimeoutOrNull(WIZARD_ASK_TIMEOUT_MS) { view.evaluate(EMBED_MOUNTED_SCRIPT) }
+                if (mounted == "true") break
+                delay(WIZARD_POLL_MS)
             }
-            answer
+            if (webView !== view) return@withTimeoutOrNull false
+            val command = script() ?: return@withTimeoutOrNull false
+            val reply = CompletableDeferred<Boolean>()
+            val onOpen: (EmbedRoute) -> Unit = { if (it == route) reply.complete(true) }
+            onGenerationPanelOpened = onOpen
+            try {
+                view.evaluateJavascript(command) { result -> NoteEmbedBridge.slidesWizardAnswer(result)?.let(reply::complete) }
+                reply.await()
+            } finally {
+                if (onGenerationPanelOpened === onOpen) onGenerationPanelOpened = null
+            }
         } ?: false
-        // 网页本来就显示着时不会再发 open。
-        if (opened) {
-            hasEverResponded = true
-            slidesWizardVisible = true
-        }
+        // 旧视图的结果不能更新新宿主，也不能让旧的失败处理关掉正在恢复的面板。
+        if (webView !== view) throw CancellationException("WebView replaced")
+        if (opened) hasEverResponded = true
+        return opened
+    }
+
+    suspend fun openSlidesWizard(script: String): Boolean {
+        val started = SystemClock.elapsedRealtime()
+        val opened = openGenerationPanel(EmbedRoute.Wizard) { script }
+        if (opened) slidesWizardVisible = true
         debugLog("openSlidesWizard opened=$opened after ${SystemClock.elapsedRealtime() - started}ms")
         return opened
     }
@@ -1770,22 +1788,13 @@ class NoteEmbedHost(
         }
     }
 
-    suspend fun openAiGenerate(script: String): Boolean {
-        if (failedEditor != null) return false
+    suspend fun openAiGenerate(request: Int, model: String?, reasoning: String?): Boolean {
         val started = SystemClock.elapsedRealtime()
-        val opened = withTimeoutOrNull(WIZARD_OPEN_TIMEOUT_MS) {
-            var answer: Boolean? = null
-            while (answer == null) {
-                val result = webView?.let { view -> withTimeoutOrNull(WIZARD_ASK_TIMEOUT_MS) { view.evaluate(script) } }
-                answer = NoteEmbedBridge.slidesWizardAnswer(result)
-                if (answer == null) delay(WIZARD_POLL_MS)
-            }
-            answer
-        } ?: false
-        if (opened) {
-            hasEverResponded = true
-            aiGenerateVisible = true
+        val opened = openGenerationPanel(EmbedRoute.AiGenerate) {
+            val target = takeAiGenerateTarget(request) ?: throw CancellationException("AI generation dismissed")
+            NoteEmbedBridge.aiGenerateOpenScript(target, model, reasoning)
         }
+        if (opened) aiGenerateVisible = true
         debugLog("openAiGenerate opened=$opened after ${SystemClock.elapsedRealtime() - started}ms")
         return opened
     }
@@ -1954,6 +1963,7 @@ class NoteEmbedHost(
         slidesWizardBusy = false
         aiGenerateVisible = false
         aiGenerateBusy = false
+        onGenerationPanelOpened = null
         pptxImportVisible = false
         generatingSlides = emptySet()
         bridge.activeEditor = null
@@ -2132,12 +2142,6 @@ fun NoteEditorScreen(
     val aiGenerateShown = aiGenerate?.shown == true
     val pptxImportShown = pptxImport?.shown == true
     val modalOverlayShown = !failed && (wizardShown || aiGenerateShown || pptxImportShown)
-    if (slidesWizard != null) {
-        LaunchSlidesWizard(host, slidesWizard, model, reasoning, onSlidesWizardShown, onSlidesWizardDismiss)
-    }
-    if (aiGenerate != null) {
-        LaunchAiGenerate(host, aiGenerate, model, reasoning, onAiGenerateShown, onAiGenerateDismiss)
-    }
     if (pptxImport != null) {
         LaunchPptxImport(host, pptxImport, onPptxImportShown, onPptxImportDismiss)
     }
@@ -2408,6 +2412,13 @@ fun NoteEditorScreen(
                 baseUrl = baseUrl,
                 cookieJar = cookieJar,
             )
+        }
+        // 先挂载并加载这次的编辑器。连续崩溃停在重试画面时保留向导，等用户重试后再恢复。
+        if (slidesWizard != null) {
+            LaunchSlidesWizard(host, slidesWizard, model, reasoning, onSlidesWizardShown, onSlidesWizardDismiss)
+        }
+        if (aiGenerate != null) {
+            LaunchAiGenerate(host, aiGenerate, model, reasoning, onAiGenerateShown, onAiGenerateDismiss)
         }
     }
 }

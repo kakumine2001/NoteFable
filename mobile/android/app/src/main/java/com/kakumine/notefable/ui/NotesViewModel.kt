@@ -30,6 +30,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.FlowPreview
@@ -106,7 +107,13 @@ data class AiGenerateUi(
     val request: Int,
     val editor: String? = null,
     val shown: Boolean = false,
-)
+) {
+    // 网页按创建位置恢复草稿。再次指定类型或提示词会覆盖在面板里改过的内容，甚至清掉大纲。
+    internal fun forRecovery(shown: Boolean = this.shown) = copy(
+        target = AiGenerateTarget(groupId = target.groupId, parentId = target.parentId),
+        shown = shown,
+    )
+}
 
 /**
  * 开着的 PowerPoint（.pptx）导入窗口（#154）。窗口本身是网页（常驻 /note-embed WebView 里的 `notefableEmbed.pptxImport`）。
@@ -1221,9 +1228,19 @@ class NotesViewModel(
         _state.update { it.copy(aiGenerate = AiGenerateUi(target, request, editor = it.visibleEditor), slidesWizard = null, pptxImport = null) }
     }
 
+    /** 在脚本交给 WebView 前就消耗首次启动参数。回执丢失、渲染进程退出或 Activity 重建后只能恢复面板。 */
+    internal fun takeAiGenerateTarget(request: Int): AiGenerateTarget? {
+        val before = _state.getAndUpdate { state ->
+            val current = state.aiGenerate?.takeIf { it.request == request && it.editor == state.visibleEditor }
+                ?: return null
+            state.copy(aiGenerate = current.forRecovery())
+        }
+        return before.aiGenerate?.target
+    }
+
     fun onAiGenerateShown(request: Int) = _state.update { state ->
         val current = state.aiGenerate?.takeIf { it.request == request } ?: return@update state
-        state.copy(aiGenerate = current.copy(shown = true))
+        state.copy(aiGenerate = current.forRecovery(shown = true))
     }
 
     fun onAiGenerateOpened(editor: String?) {
