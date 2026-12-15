@@ -115,6 +115,25 @@ describe("trusted whiteboard assets", () => {
     expect(mocks.discard).toHaveBeenCalledTimes(1);
   });
 
+  it("replaces the entire card identity on retarget, clears inherited labels on external links, and respects label locks", async () => {
+    const initial = (await create([card])).proposed.data as StoredWhiteboard;
+    const elementId = initial.elements[0].id;
+    const retarget = (attrs: object) => edit([{ op: "update_element", elementId, ...attrs }], initial);
+    const external = (await retarget({ link: "https://example.org/guide" })).proposed.data as StoredWhiteboard;
+    expect(external.elements[0].link).toBe("https://example.org/guide");
+    expect(external.elements[1].originalText).toBe("example.org");
+    expect(JSON.stringify(external)).not.toMatch(/Owned|notefablePage/);
+    const removed = (await retarget({ link: "" })).proposed.data as StoredWhiteboard;
+    expect(removed.elements).toHaveLength(1);
+    expect(JSON.stringify(removed)).not.toMatch(/Owned|notefablePage/);
+    mocks.pages.mockResolvedValue([{ id: "new", title: "Target", icon: "📕", kind: "note" }]);
+    const updated = (await retarget({ pageId: "new" })).proposed.data as StoredWhiteboard;
+    expect(updated.elements[0].customData).toEqual({ notefablePage: { id: "new", kind: "note" } });
+    expect(updated.elements[1].originalText).toBe("📕 Target");
+    initial.elements[1].locked = true;
+    await expect(retarget({ link: "https://example.org" })).rejects.toThrow(/locked/);
+  });
+
   it("verifies access before copying and rejects file path injection and over-limit proposals", async () => {
     mocks.pages.mockResolvedValue([]);
     await expect(create([image, card])).rejects.toThrow(AdapterError);

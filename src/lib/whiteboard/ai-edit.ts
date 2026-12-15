@@ -4,6 +4,7 @@ import {
 } from "./ai-drawing";
 import { drawAsset, imageFields, isAsset, verifiedPageLink, type ASSET_TYPES, type WhiteboardAssets } from "./ai-assets";
 import { formulaDataOf } from "./formula";
+import { pageCardLabel, pageCardOf } from "./links";
 import { equalShapeSize, isEqualShape, nativeShape, primitiveInput, requestedPrimitive, verifyPrimitive, verifyShapeSize } from "./ai-geometry";
 import { alignSelection, duplicateSelection, layerSelection, redrawPath, selectElements, transformSelection, type ALIGNMENTS, type FLIPS, type LAYERS } from "./ai-transform";
 import { diagramToWhiteboard } from "./diagram";
@@ -2181,7 +2182,10 @@ function applyWhiteboardEditsAt(
       const lockedBoundText = target.type === "frame" || target.type === "text"
         ? undefined
         : session.boundTexts(target.id).find((item) => item.locked === true);
-      if (lockedBoundText && (op.text != null || op.fontSize != null || op.fontFamily != null || op.textColor != null || op.textAlign != null || op.verticalAlign != null || op.angle != null || op.opacity != null)) {
+      const nextLink = op.pageId != null ? verifiedPageLink(op, assets)
+        : op.link == null ? undefined : op.link === "" ? null : drawingLink(op.link);
+      const retargetCard = nextLink !== undefined && !!pageCardOf(target.customData);
+      if (lockedBoundText && (retargetCard || op.text != null || op.fontSize != null || op.fontFamily != null || op.textColor != null || op.textAlign != null || op.verticalAlign != null || op.angle != null || op.opacity != null)) {
         throw new WhiteboardEditError(`Operation #${i + 1} (update_element): element ${quoteId(target.id)} has locked bound text ${quoteId(lockedBoundText.id)}. Unlock it first.`);
       }
 
@@ -2221,9 +2225,24 @@ function applyWhiteboardEditsAt(
         }
       };
 
-      if (op.text !== null && op.text !== undefined) {
-        if (typeof op.text !== "string") throw new WhiteboardEditError(`Operation #${i + 1} (update_element): text must be a string or null.`);
-        const nextText = sanitizeText(op.text, target.type === "frame" ? MAX_FRAME_NAME_LENGTH : MAX_AI_TEXT_LENGTH);
+      let replacement = op.text;
+      if (retargetCard) {
+        // A page card's bound label is private data from the original page.
+        // Never turn that label into ordinary text just by changing its URL.
+        const page = assets.pages?.find(item => item.id === op.pageId);
+        const metadata = { ...(target.customData as Record<string, unknown>) };
+        if (page) metadata.notefablePage = { id: page.id, kind: page.kind };
+        else delete metadata.notefablePage;
+        if (Object.keys(metadata).length) target.customData = metadata;
+        else delete target.customData;
+        delete target.originalText;
+        delete target.text;
+        replacement = page ? pageCardLabel(page, key => key) : nextLink ? new URL(nextLink).hostname || "↗" : "";
+        changed = true;
+      }
+      if (replacement != null) {
+        if (typeof replacement !== "string") throw new WhiteboardEditError(`Operation #${i + 1} (update_element): text must be a string or null.`);
+        const nextText = sanitizeText(replacement, target.type === "frame" ? MAX_FRAME_NAME_LENGTH : MAX_AI_TEXT_LENGTH);
         const prevText = getElementLabel(elements, target);
         if (target.type === "frame") {
           if (prevText !== nextText) {
@@ -2398,12 +2417,9 @@ function applyWhiteboardEditsAt(
           restyled = true;
         }
       }
-      if (op.link != null || op.pageId != null) {
-        const link = op.pageId != null ? verifiedPageLink(op, assets) : op.link === "" ? null : drawingLink(op.link);
-        if (target.link !== link) {
-          target.link = link;
-          restyled = true;
-        }
+      if (nextLink !== undefined && target.link !== nextLink) {
+        target.link = nextLink;
+        restyled = true;
       }
       if (op.textAlign != null || op.verticalAlign != null) {
         const label = textElementOf();

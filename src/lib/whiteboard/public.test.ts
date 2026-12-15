@@ -8,6 +8,17 @@ const otherUrl = `/api/pages/files?key=${encodeURIComponent(otherKey)}&name=othe
 const image = (id: string, fileId: string, extra: Record<string, unknown> = {}) => ({ id, type: "image", fileId, ...extra });
 
 describe("public whiteboards", () => {
+  it("keeps an external destination without exposing a legacy page card's private title or ID", () => {
+    const scene = publicWhiteboardScene({ elements: [
+      { id: "ext", type: "rectangle", link: "https://example.org", customData: { notefablePage: { id: "hidden123", kind: "note" } },
+        boundElements: [{ type: "text", id: "t" }] },
+      { id: "t", type: "text", containerId: "ext", text: "Private title", originalText: "Private title" },
+    ] }, "token", "board", { cards: {}, unavailableLabel: "Unavailable" });
+    expect(scene.elements[0].link).toBe("https://example.org");
+    expect(scene.elements[1].originalText).toBe("Unavailable");
+    expect(JSON.stringify(scene)).not.toMatch(/Private title|hidden123/);
+  });
+
   it("lists only the note files that live image elements use", () => {
     const keys = whiteboardFileKeys({
       elements: [image("i1", "a"), image("i2", "b"), image("i3", "c")],
