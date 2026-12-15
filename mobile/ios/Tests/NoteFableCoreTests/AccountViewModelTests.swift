@@ -5,6 +5,7 @@ import XCTest
 @MainActor
 private final class FakeAccount: AccountBackend {
     var user: AccountUser?
+    var userId: String?
     var calls: [String] = []
     var failSignIn = false
     /// 接下来这么多次读账号会失败（模拟登录后那一下网络不通）。
@@ -25,7 +26,7 @@ private final class FakeAccount: AccountBackend {
             failAccountTimes -= 1
             throw TestIOError()
         }
-        return AccountResponse(configured: true, user: user, googleClientId: "web-client", email: emailEnabled, apple: appleEnabled)
+        return AccountResponse(configured: true, user: user, googleClientId: "web-client", email: emailEnabled, apple: appleEnabled, userId: userId)
     }
 
     func nativeSignInNonce() async throws -> String {
@@ -523,6 +524,32 @@ final class AccountViewModelTests: XCTestCase {
         await vm.idle()
         XCTAssertTrue(profile.edits.isEmpty)
         XCTAssertEqual(vm.state.user, AccountUser(email: "b@example.test"))
+    }
+
+    @MainActor
+    func testDifferentAccountsWithTheSameEmailCannotInheritEditsOnRefresh() async {
+        let backend = FakeAccount()
+        backend.user = AccountUser(name: "First", email: "same@example.test")
+        backend.userId = "acct-a"
+        let profile = FakeProfile(backend)
+        let gate = TestGate()
+        profile.gate = gate
+        profile.failEdit = TestIOError()
+        let vm = model(backend, profile)
+        await vm.idle()
+        vm.saveName("For A")
+        vm.setLocale("ja")
+        await gate.entered()
+        backend.userId = "acct-b"
+        backend.user = AccountUser(name: "Second", email: "same@example.test")
+        vm.refresh()
+        await settleMainActor()
+        let afterRefresh = vm.state.user
+        gate.open()
+        await vm.idle()
+        XCTAssertEqual(afterRefresh, backend.user)
+        XCTAssertNil(vm.state.profileError)
+        XCTAssertEqual(profile.edits, [.name("For A")])
     }
 
     @MainActor

@@ -122,6 +122,7 @@ final class AppIconSync {
     @discardableResult
     func setAccount(signedIn: Bool, key: String? = nil) -> Bool {
         let nextEpoch = signedIn ? sessionEpoch() : nil
+        if signedIn && nextEpoch == nil { expireSession(); return false }
         let nextKey = nextEpoch == nil ? nil : key.flatMap { ApiText.isBlank($0) ? nil : $0 }
         if canChoose, epoch == nextEpoch, account == nextKey, !signedIn || nextKey != nil,
            phase != .initial || !hasAccountIcon {
@@ -134,17 +135,28 @@ final class AppIconSync {
         return resume()
     }
 
+    // An expired cookie is not evidence that the visible settings belong to
+    // a guest. Only the account refresh can enable guest choices again.
+    private func expireSession() {
+        pause()
+        epoch = nil
+        account = nil
+        phase = .verifying
+    }
+
     private func current(_ started: Int) -> Bool {
         guard generation == started, phase != .paused, let epoch else { return false }
         guard epoch == sessionEpoch() else {
-            setAccount(signedIn: false)
+            expireSession()
             return false
         }
         return true
     }
 
-    func onForeground() {
+    @discardableResult
+    func onForeground() -> Bool {
         _ = current(generation) // 会话可能在后台自然过期。
+        return phase == .verifying
     }
 
     /// 回执表明登录账号不符时立即停止后续发送，等重新读到原账号再重试。
@@ -205,7 +217,7 @@ final class AppIconSync {
             } catch {
                 guard self.current(started) else { return true }
                 if (error as? ApiException)?.status == 401 {
-                    self.setAccount(signedIn: false)
+                    self.expireSession()
                     return true
                 }
                 return edit != self.edits
@@ -229,7 +241,7 @@ final class AppIconSync {
             remote = try await backend.accountAppIcon()
         } catch {
             if current(started), edits == before, pulls == mine, (error as? ApiException)?.status == 401 {
-                setAccount(signedIn: false)
+                expireSession()
             }
             return
         }

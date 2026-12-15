@@ -103,6 +103,7 @@ final class AccountViewModel {
 
     // 和网页 account-store 一样：服务端确认过的资料 + 还没确认的编辑，界面看到的是两者叠起来的结果（先显示，后保存）。
     @ObservationIgnored private var confirmed: AccountUser?
+    @ObservationIgnored private var confirmedKey: String?
     @ObservationIgnored private var pending: [(id: Int, edit: ProfileEdit)] = []
     @ObservationIgnored private var nextEditId = 0
 
@@ -207,15 +208,18 @@ final class AccountViewModel {
         state.profileError = nil
         state.photoError = nil
         state.uploading = false
+        confirmedKey = nil
         setConfirmed(nil)
         return accountGeneration
     }
 
     private func applyAccount(_ response: AccountResponse) {
         // 刷新也可能发现会话过期或账号已换。首次读到访客、同账号资料变更都不换身份。
-        if confirmed != nil, Self.cacheAccountKey(confirmed) != Self.cacheAccountKey(response.user) {
+        let key = Self.cacheAccountKey(response)
+        if confirmed != nil, confirmedKey != key {
             _ = beginAuthTransition()
         }
+        confirmedKey = key
         state.loaded = true
         state.configured = response.configured || response.apple == true
         state.googleClientId = response.googleClientId
@@ -243,14 +247,15 @@ final class AccountViewModel {
             self.applyAccount(response)
             // 登录过期、账号在别处删了（user 变成 nil）或换了账号：上一个账号的缓存不再给出。
             if let dataCache = self.dataCache, let cacheToken {
-                await dataCache.verifyAccount(PersistentCache.accountTag(Self.cacheAccountKey(response.user)), token: cacheToken)
+                await dataCache.verifyAccount(PersistentCache.accountTag(Self.cacheAccountKey(response)), token: cacheToken)
             }
         }
     }
 
     /// 磁盘缓存记的账号（不随头像、显示名变）：未登录为 nil。
-    private static func cacheAccountKey(_ user: AccountUser?) -> String? {
-        guard let user else { return nil }
+    private static func cacheAccountKey(_ response: AccountResponse) -> String? {
+        guard let user = response.user else { return nil }
+        if let id = response.userId, !ApiText.isBlank(id) { return "id:\(id)" }
         return "user:\(user.email ?? user.googleName ?? "")"
     }
 

@@ -257,6 +257,34 @@ class AccountViewModelTest {
     private fun model(backend: FakeAccount, profile: FakeProfile = FakeProfile(backend)) = AccountViewModel(backend, profile)
 
     @Test
+    fun `refresh separates two account keys sharing an email while profile writes are pending`() = runTest {
+        val backend = FakeAccount().apply {
+            user = AccountUser(name = "First", email = "same@example.test")
+            userId = "acct-a"
+        }
+        val gate = CompletableDeferred<Unit>()
+        val profile = FakeProfile(backend).apply {
+            this.gate = gate
+            failEdit = IOException("offline")
+        }
+        val vm = model(backend, profile)
+        advanceUntilIdle()
+        vm.saveName("For A")
+        vm.setLocale("ja")
+        testScheduler.runCurrent()
+        backend.userId = "acct-b"
+        backend.user = AccountUser(name = "Second", email = "same@example.test")
+        vm.refresh()
+        testScheduler.runCurrent()
+        val shown = vm.state.value.user
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(backend.user, shown)
+        assertNull(vm.state.value.profileError)
+        assertEquals(listOf(ProfileEdit.name("For A")), profile.edits)
+    }
+
+    @Test
     fun `sign in asks for a nonce, then the token, then the server, and reports the new identity`() = runTest(dispatcher) {
         val backend = FakeAccount()
         val vm = model(backend)

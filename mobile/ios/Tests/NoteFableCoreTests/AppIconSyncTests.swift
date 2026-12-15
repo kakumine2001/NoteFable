@@ -126,8 +126,9 @@ final class AppIconSyncTests: XCTestCase {
         let queued = sync.choose("data:image/png;base64,PHOTO")!
         let picker = sync.beginPicking()
         epoch = nil
-        sync.onForeground()
+        XCTAssertTrue(sync.onForeground())
         XCTAssertFalse(sync.isPicking(picker))
+        XCTAssertNil(sync.choose("data:image/png;base64,EXPIRED"))
         XCTAssertNil(store.icon)
         XCTAssertTrue(memory.pending)
         XCTAssertEqual(memory.owner, "acct-a")
@@ -323,6 +324,10 @@ final class AppIconSyncTests: XCTestCase {
         let signedOut = await sync.choose("character:velo")!.value
         XCTAssertTrue(signedOut)
         XCTAssertEqual(backend.saved, ["character:sora", "character:loop", "character:velo"])
+        // A 401 for the icon alone must not turn the still-visible profile into a guest.
+        XCTAssertNil(sync.choose("data:image/png;base64,PRIVATE"))
+        sync.setAccount(signedIn: false)
+        XCTAssertNotNil(sync.choose("character:loop"))
     }
 
     func testAChoiceMadeWhileReadingIsNotOverwrittenByTheAccountValue() async {

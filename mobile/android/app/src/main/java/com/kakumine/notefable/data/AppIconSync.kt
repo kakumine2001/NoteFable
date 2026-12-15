@@ -118,6 +118,10 @@ class AppIconSync(
     /** /api/account 的 userId 和图标接口的 account 是同一个不透明键。 */
     fun setAccount(signedIn: Boolean, key: String? = null): Boolean {
         val nextEpoch = if (signedIn) sessionEpoch() else null
+        if (signedIn && nextEpoch == null) {
+            expireSession()
+            return false
+        }
         val nextKey = key?.takeIf { nextEpoch != null && it.isNotBlank() }
         if (canChoose && epoch == nextEpoch && account == nextKey && (!signedIn || nextKey != null) &&
             (phase != Phase.Initial || !hasAccountIcon)
@@ -131,15 +135,24 @@ class AppIconSync(
         return resume()
     }
 
+    // 会话过期不代表设置页已切换到访客，等账号刷新确认后才能接受无归属的新选择。
+    private fun expireSession() {
+        pause()
+        epoch = null
+        account = null
+        phase = Phase.Verifying
+    }
+
     private fun current(started: Int): Boolean {
         if (generation != started || phase == Phase.Paused || !signedIn) return false
         if (epoch == sessionEpoch()) return true
-        setAccount(false)
+        expireSession()
         return false
     }
 
-    fun onForeground() {
+    fun onForeground(): Boolean {
         current(generation) // 会话可能在后台自然过期。
+        return phase == Phase.Verifying
     }
 
     /** 回执表明登录账号不符时立即停止后续发送，等重新读到原账号再重试。 */
@@ -188,7 +201,7 @@ class AppIconSync(
                 if (!current(started)) return@withLock true
                 if (error is CancellationException) throw error
                 if (error is ApiException && error.status == 401) {
-                    setAccount(false)
+                    expireSession()
                     return@withLock true
                 }
                 edit != edits
@@ -211,7 +224,7 @@ class AppIconSync(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
-            if (current(started) && edits == before && pulls == mine && error is ApiException && error.status == 401) setAccount(false)
+            if (current(started) && edits == before && pulls == mine && error is ApiException && error.status == 401) expireSession()
             return
         }
         if (!current(started) || edits != before || pulls != mine) return

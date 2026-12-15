@@ -338,7 +338,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     DisposableEffect(lifecycleOwner, noteEmbedHost) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) {
-                app.appIconSync.onForeground()
+                if (app.appIconSync.onForeground()) accountViewModel.refresh()
                 noteEmbedHost.onForeground()
                 appStarted = true
             }

@@ -125,17 +125,21 @@ class AppIconSyncTest {
         val first = async(start = CoroutineStart.UNDISPATCHED) { sync.choose("character:loop") }
         val queued = async(start = CoroutineStart.UNDISPATCHED) { sync.choose("data:image/png;base64,PHOTO") }
         val picker = sync.beginPicking()
-        epoch = null
-        sync.onForeground()
-        assertFalse(sync.isPicking(picker))
-        assertNull(store.icon.value)
-        assertTrue(memory.pending)
-        assertEquals("acct-a", memory.owner)
-        epoch = 1
-        sync.setAccount(true, "acct-b")
-        assertFalse(sync.isPicking(picker))
-        assertNull(store.icon.value)
-        gate.complete(Unit)
+        try {
+            epoch = null
+            assertTrue(sync.onForeground())
+            assertNull(sync.choose("data:image/png;base64,EXPIRED"))
+            assertFalse(sync.isPicking(picker))
+            assertNull(store.icon.value)
+            assertTrue(memory.pending)
+            assertEquals("acct-a", memory.owner)
+            epoch = 1
+            sync.setAccount(true, "acct-b")
+            assertFalse(sync.isPicking(picker))
+            assertNull(store.icon.value)
+        } finally {
+            gate.complete(Unit)
+        }
         first.await()
         queued.await()
         assertEquals(listOf("character:loop"), backend.saved)
@@ -327,6 +331,9 @@ class AppIconSyncTest {
         backend.failSaves = { throw ApiException(401, "Sign in to sync your icon.") }
         assertEquals(true, sync.choose("character:velo"))
         assertEquals(listOf<String?>("character:sora", "character:loop", "character:velo"), backend.saved)
+        assertNull(sync.choose("data:image/png;base64,PRIVATE"))
+        sync.setAccount(false)
+        assertEquals(true, sync.choose("character:loop"))
     }
 
     @Test

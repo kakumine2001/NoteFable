@@ -127,6 +127,10 @@ class AccountViewModel(
     private fun identityKeyOf(user: AccountUser?): String =
         user?.let { "user:${it.email ?: it.googleName ?: ""}" } ?: "guest"
 
+    private fun accountKey(response: AccountResponse): String? = response.user?.let { user ->
+        response.userId?.takeIf { it.isNotBlank() }?.let { "id:$it" } ?: identityKeyOf(user)
+    }
+
     fun cachedPlan(): PlanInfo? = cachedPlan
 
     fun cachedCustomInstructions(): String? = cachedCustomInstructions
@@ -149,8 +153,7 @@ class AccountViewModel(
         _state.update { it.copy(user = user) }
     }
 
-    private fun setConfirmed(user: AccountUser?) {
-        val nextKey = identityKeyOf(user)
+    private fun setConfirmed(user: AccountUser?, nextKey: String = identityKeyOf(user)) {
         if (settingsIdentityKey != null && settingsIdentityKey != nextKey) {
             clearSettingsCache()
         }
@@ -161,6 +164,12 @@ class AccountViewModel(
     }
 
     private fun applyAccount(response: AccountResponse) {
+        val key = accountKey(response) ?: "guest"
+        if (confirmed != null && key != settingsIdentityKey) {
+            identityGen++
+            pending.clear()
+            _state.update { it.copy(profileError = null, photoError = null, uploading = false) }
+        }
         _state.update {
             it.copy(
                 loaded = true,
@@ -174,7 +183,7 @@ class AccountViewModel(
         if (!_state.value.signingOut && appIconSync?.setAccount(response.user != null, response.userId) == true) {
             viewModelScope.launch { appIconSync.pull() }
         }
-        setConfirmed(response.user)
+        setConfirmed(response.user, key)
     }
 
     fun refresh() {
@@ -187,7 +196,7 @@ class AccountViewModel(
                 applyAccount(response)
                 // 登录过期、账号在别处删了（user 变成 null）或换了账号：上一个账号的缓存不再给出。
                 if (cacheToken != null) {
-                    dataCache?.verifyAccount(com.kakumine.notefable.data.PersistentCache.accountTag(response.user?.let(::identityKeyOf)), cacheToken)
+                    dataCache.verifyAccount(com.kakumine.notefable.data.PersistentCache.accountTag(accountKey(response)), cacheToken)
                 }
             }
         }
@@ -292,7 +301,7 @@ class AccountViewModel(
                 if (gen != identityGen) return@launch
                 applyAccount(response)
                 if (cacheToken != null) {
-                    dataCache?.verifyAccount(com.kakumine.notefable.data.PersistentCache.accountTag(response.user?.let(::identityKeyOf)), cacheToken)
+                    dataCache.verifyAccount(com.kakumine.notefable.data.PersistentCache.accountTag(accountKey(response)), cacheToken)
                 }
                 return@launch
             }
