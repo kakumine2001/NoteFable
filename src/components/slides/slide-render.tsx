@@ -5,7 +5,7 @@ import { createContext, Fragment, memo, useContext, useMemo, type CSSProperties,
 import { useT } from "@/components/i18n-provider";
 import { SLIDE_FONT_CLASSES } from "@/components/slides/slide-fonts";
 import { slideMathHtml, useSlideKatex } from "@/components/slides/slide-math";
-import { ROLE_HINTS } from "@/lib/slides/layouts";
+import { isHiddenInView, ROLE_HINTS } from "@/lib/slides/layouts";
 import {
   SLIDE_HEIGHT, SLIDE_WIDTH, type ImageElement, type LineElement, type ShapeElement, type Slide, type SlideElement, type TableElement, type TextElement, type TextStyle,
   type WhiteboardElement,
@@ -234,14 +234,6 @@ export function elementBoxStyle(element: SlideElement): CSSProperties {
     transform: element.rotation ? `rotate(${element.rotation}deg)` : undefined,
     opacity: element.opacity ?? undefined,
   };
-}
-
-// 放映・書き出しで出さない要素（空の置き場所）。
-export function isHiddenInView(element: SlideElement) {
-  if (!element.role) return false;
-  if (element.type === "text") return isRichDocEmpty(element.doc) && !docHasMath(element.doc) && !element.fill;
-  if (element.type === "image" || element.type === "whiteboard") return !element.src;
-  return false;
 }
 
 // 1920 × 1080 の 1 枚。children は編集の操作など、上に重ねるもの。skip は描かない要素（文字を編集中の要素）。

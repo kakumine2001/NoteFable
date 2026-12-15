@@ -54,9 +54,9 @@
 
 ## 导出
 
-全部在浏览器里生成（`src/lib/slides/export-files.ts`），重的库只在导出时加载：modern-screenshot（DOM → 图片）、jsPDF、JSZip、PptxGenJS（都是 MIT）。每页在屏幕外按原尺寸画（`slide-capture.tsx`），等图片、字体、公式就绪后截图。
+全部在浏览器里生成（`src/lib/slides/export-files.ts`），重的库只在导出时加载：modern-screenshot（DOM → 图片）、jsPDF、JSZip、PptxGenJS（都是 MIT）。每页在屏幕外按原尺寸画（`slide-capture.tsx`），等图片、字体、公式就绪后截图。页面中已放入的图片读取失败会中止导出并报错，避免保存缺图文件。放映和各格式导出都不显示全幅图片默认的空说明底色。
 
-- **PDF**：一页一张图（16:9）；“带演讲者备注”是 A4 竖版，上面是页图、下面是备注。隐藏页不导出。
+- **PDF**：一页一张图（16:9）；“带演讲者备注”是 A4 竖版，上面是页图、下面是备注。备注超出一页时按实际换行位置续页，续页保留标题和原幻灯片页码。隐藏页不导出。
 - **PNG**：一页一张，两页以上打成 ZIP。隐藏页不导出。
 - **PPTX**：文字、形状、线、表格是 PowerPoint / Google 幻灯片里可编辑的对象（主题字体写字体名，没装时 PowerPoint 用替代字体）；图片按框裁切（cover）或缩放（contain）后放入；隐藏页标为隐藏；备注写进备注页。公式写成 TeX 文字（`$…$`），不转成 PowerPoint 公式；幻灯片转场不包含在 PPTX 导出中（网页导出菜单与 Android / iOS “…”菜单均注明）。
 - 文件交给 `saveExportFile(blob, name)`（`src/lib/export-file.ts`，白板的导出也用它）：浏览器里是下载（`download`）；App 里分块交给原生保存（`app`，见下）；不能收文件的旧版 App 返回 `unsupported`，编辑器提示 “Update the app to save exported files.”（WebView 处理不了 `blob:` 下载）；超过 64 MiB（`MAX_APP_FILE_BYTES`）不交给 App，返回 `tooLarge`（“This file is too large to save in the app.”）；发送途中失败是 `failed`（“Could not save the file.”）。

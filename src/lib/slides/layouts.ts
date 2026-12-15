@@ -123,6 +123,13 @@ export function placeholderHasContent(element: SlideElement): boolean {
   return true;
 }
 
+// 放映・書き出しで隠す空枠。全面画像の説明欄は初期状態から背景色を持つが、空なら写真に重ねない。
+export function isHiddenInView(element: SlideElement): boolean {
+  if (element.type === "image" || element.type === "whiteboard") return !element.src;
+  if (element.type !== "text" || !element.role) return false;
+  return (!element.fill || (element.role === "caption" && element.fill === "surface")) && isRichDocEmpty(element.doc);
+}
+
 // 版式を替える。新しい版式の置き場所ごとに、役目の合う要素（なければ候補の役目）を移して大きさと書式を合わせる。
 // 移らなかった置き場所の要素は、中身があればその場に残して自由な要素にし（中身を消さない）、空なら消す。自由に置いた要素はそのまま。
 export function applyLayout(slide: Slide, layout: LayoutId): Slide {
