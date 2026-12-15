@@ -42,6 +42,8 @@ describe("GET /api/sessions/:id/export", () => {
     const query = mocks.messages.mock.calls[0][0];
     // 表示中の枝だけを書き出す（編集・再生成で置き換えられた版は含めない）。
     expect(query.where).toEqual({ sessionId, active: true, role: { in: ["USER", "ASSISTANT"] } });
+    expect(query.orderBy).toEqual([{ createdAt: "asc" }, { role: "asc" }, { id: "asc" }]);
+    expect(query.select.attachments.orderBy).toEqual([{ createdAt: "asc" }, { id: "asc" }]);
     expect(Object.keys(query.select).sort()).toEqual(["attachments", "content", "role"]);
   });
 

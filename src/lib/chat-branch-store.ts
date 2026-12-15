@@ -93,6 +93,8 @@ export async function forkSession(userId: string, sessionId: string, messageId: 
     const target = tree.order.find((node) => node.id === messageId);
     if (!target?.active) return null;
     const path = pathTo(tree, messageId);
+    const activeIds = new Set(tree.order.filter((node) => node.active).map((node) => node.id));
+    if (!path.length || path.some((id) => !activeIds.has(id))) return null;
     const rows = await tx.message.findMany({
       where: { sessionId, id: { in: path }, active: true },
       select: {
@@ -101,21 +103,22 @@ export async function forkSession(userId: string, sessionId: string, messageId: 
         notes: { select: { noteId: true, position: true, selectionIds: true } },
       },
     });
-    if (!rows.length) return null;
+    // 木の読み込みと本文の読み込みの間に別の端末が枝を切り替えた（または発言を消した）場合は、欠けた会話を作らず中断する。
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    if (path.some((id) => !byId.has(id))) return null;
     const session = await tx.session.create({
       // ノートの AI パネルで始めた会話の複製は、同じノートの会話のままにする（パネルの履歴に出て、どのノートの話かも引き継ぐ）。
       data: { userId, title, titleManual: true, icon: source.icon, projectId: source.projectId, noteId: source.noteId },
       select: { id: true, title: true, icon: true, pinned: true, position: true, projectId: true, noteId: true, createdAt: true, updatedAt: true },
     });
     // 木の順（先頭から）に並べ、親を 1 つずつつなぐ。作成時刻は元のまま（日付を保つ）。
-    const byId = new Map(rows.map((row) => [row.id, row]));
     // 表示は作成時刻の順なので、同じ時刻の発言が並んでいたら 1 ミリ秒ずつずらして順番を保つ。
-    let previousAt = 0;
-    const copies = path.flatMap((id) => {
-      const row = byId.get(id);
-      if (!row) return [];
-      previousAt = Math.max(row.createdAt.getTime(), previousAt + 1);
-      return [{ row, id: newRowId(), createdAt: new Date(previousAt) }];
+    let previousAt: number | undefined;
+    const copies = path.map((id) => {
+      const row = byId.get(id)!;
+      const originalAt = row.createdAt.getTime();
+      previousAt = previousAt === undefined ? originalAt : Math.max(originalAt, previousAt + 1);
+      return { row, id: newRowId(), createdAt: new Date(previousAt) };
     });
     await tx.message.createMany({
       data: copies.map(({ row, id, createdAt }, index) => ({
@@ -124,7 +127,13 @@ export async function forkSession(userId: string, sessionId: string, messageId: 
         parentId: index === 0 ? ROOT_PARENT : copies[index - 1].id,
       })),
     });
-    const attachments = copies.flatMap(({ row, id }) => row.attachments.map((attachment) => ({ ...attachment, id: newRowId(), messageId: id })));
+    // 添付も同じ時刻のままランダムな ID を振り直すと、読み込み・編集・再生成の並び順（createdAt, id）が入れ替わるため 1 ミリ秒ずつずらす。
+    let previousAttachmentAt: number | undefined;
+    const attachments = copies.flatMap(({ row, id }) => row.attachments.map((attachment) => {
+      const originalAt = attachment.createdAt.getTime();
+      previousAttachmentAt = previousAttachmentAt === undefined ? originalAt : Math.max(originalAt, previousAttachmentAt + 1);
+      return { ...attachment, id: newRowId(), messageId: id, createdAt: new Date(previousAttachmentAt) };
+    }));
     if (attachments.length) await tx.attachment.createMany({ data: attachments });
     const notes = copies.flatMap(({ row, id }) => row.notes.map((note) => ({ ...note, messageId: id })));
     if (notes.length) await tx.messageNote.createMany({ data: notes });

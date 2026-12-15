@@ -50,9 +50,9 @@ export async function POST(request: Request, context: RouteContext) {
     // 使うのは新しい方の発言だけなので、新しい順に上限 + 1 件まで読み、時系列に戻す（1 件多ければ、もっと古い発言がある）。
     const newest = await prisma.message.findMany({
       where: { sessionId, active: true, role: { in: ["USER", "ASSISTANT"] } },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      orderBy: [{ createdAt: "desc" }, { role: "desc" }, { id: "desc" }],
       take: MAX_TRANSCRIPT_MESSAGES + 1,
-      select: { role: true, content: true, attachments: { select: { filename: true } } },
+      select: { role: true, content: true, attachments: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { filename: true } } },
     });
     const earlierLeftOut = newest.length > MAX_TRANSCRIPT_MESSAGES;
     const transcript = buildTranscript(session.title, newest.slice(0, MAX_TRANSCRIPT_MESSAGES).reverse(), earlierLeftOut);

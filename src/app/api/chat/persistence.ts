@@ -160,6 +160,7 @@ export async function prepareRerunTurn({
     const originalNotes = original?.notes ?? [];
     const keptPages = await liveOwnedNoteIds(userId, originalNotes.map((item) => item.noteId), tx);
     const selectionByNoteId = new Map(originalNotes.map((item) => [item.noteId, item.selectionIds ?? null]));
+    const attachmentBaseAt = Date.now();
     await tx.message.updateMany({ where: { sessionId, id: { in: below }, active: true }, data: { active: false } });
     const created = await tx.message.create({
       data: {
@@ -169,7 +170,14 @@ export async function prepareRerunTurn({
         model,
         reasoningEffort: toDbReasoning(reasoning),
         parentId: tree.parent.get(target.id),
-        ...(original?.attachments.length ? { attachments: { create: original.attachments } } : {}),
+        ...(original?.attachments.length ? {
+          attachments: {
+            create: original.attachments.map((attachment, index) => ({
+              ...attachment,
+              createdAt: new Date(attachmentBaseAt + index),
+            })),
+          },
+        } : {}),
         ...(keptPages.length ? {
           notes: {
             create: keptPages.map((attachedNoteId, position) => {
@@ -210,6 +218,7 @@ async function createUserTurn(
   sessionId: string,
   { message, model, reasoning, attachments, pageIds, selectionPageId, selectionIds }: UserTurn,
 ) {
+  const attachmentBaseAt = Date.now();
   return tx.message.create({
     data: {
       sessionId,
@@ -219,12 +228,13 @@ async function createUserTurn(
       reasoningEffort: toDbReasoning(reasoning),
       parentId: await loadActiveLeafId(sessionId, tx),
       attachments: {
-        create: attachments.map((attachment) => ({
+        create: attachments.map((attachment, index) => ({
           filename: attachment.filename,
           mimeType: attachment.mimeType,
           size: attachment.size,
           extractedText: attachment.extractedText,
           imageStoragePath: attachment.imageStoragePath,
+          createdAt: new Date(attachmentBaseAt + index),
         })),
       },
       ...(pageIds.length ? {

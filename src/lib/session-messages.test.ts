@@ -55,6 +55,7 @@ describe("loadPublicSessionMessages", () => {
 
     const findArg = mocks.findMany.mock.calls[0][0];
     expect(findArg.where).toEqual({ sessionId: "s1", active: true });
+    expect(findArg.select.attachments.orderBy).toEqual([{ createdAt: "asc" }, { id: "asc" }]);
     expect(findArg.select.attachments.select.imageModel).toBe(true);
     expect(findArg.select.notes.where).toEqual({ note: { userId: "u1", deletedAt: null } });
 

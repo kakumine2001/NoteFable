@@ -487,15 +487,7 @@ export async function prepareChatTurn(
         // 回答を作ったモデル。DeepSeek の回答だけ、行頭の <tool_result> も壊れた記法として履歴から外す。
         model: true,
         providerContext: true,
-        attachments: {
-          select: {
-            filename: true,
-            mimeType: true,
-            size: true,
-            extractedText: true,
-            imageStoragePath: true,
-          },
-        },
+        attachments: CHAT_ATTACHMENT_SELECT,
       },
     }),
   ]).catch(async (error: unknown) => {
@@ -598,7 +590,7 @@ export async function prepareChatTurn(
             optimizeInlineImages,
             true,
           );
-          return { content: rebuilt?.content ?? prompt.content, message: prompt.content };
+          return { content: rebuilt?.content ?? prompt.content, message: prompt.content, hasAttachments: prompt.attachments.length > 0 };
         })()
       : Promise.resolve(null),
   ]);
@@ -644,7 +636,7 @@ export async function prepareChatTurn(
       stopBaseline: session.stopRequestedAt?.getTime() ?? 0,
       contextNote,
       projectContext,
-      hasAttachments: attachments.length > 0,
+      hasAttachments: attachments.length > 0 || Boolean(rerunContent?.hasAttachments),
       userMessageId: userMessage.id,
       replacedIds,
       rerunSelection,

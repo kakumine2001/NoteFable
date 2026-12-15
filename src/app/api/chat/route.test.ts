@@ -1848,6 +1848,39 @@ describe("editing a message and regenerating an answer", () => {
     expect(mocks.createMessage.mock.calls[0][0].data).toMatchObject({ role: "USER", content: "書き直した質問", parentId: "a1", attachments: { create: [attachment] } });
     expect(mocks.createMessage.mock.calls[1][0].data).toMatchObject({ role: "ASSISTANT", parentId: "created" });
     expect(historyQuery().where).toEqual({ sessionId: "session", active: true, id: { notIn: ["created"] } });
+    expect(historyQuery().select.attachments).toMatchObject({ orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+  });
+
+  it("staggers attachment timestamps on initial send and edit so read, history and rerun orders stay identical", async () => {
+    const files = [
+      { filename: "first.png", mimeType: "image/png", size: 3, extractedText: null, imageStoragePath: "images/1.png", imageInputDataUrl: "data:image/png;base64,AQID", imageInputBytes: 3 },
+      { filename: "second.png", mimeType: "image/png", size: 4, extractedText: null, imageStoragePath: "images/2.png", imageInputDataUrl: "data:image/png;base64,AQIDBA==", imageInputBytes: 4 },
+      { filename: "third.txt", mimeType: "text/plain", size: 5, extractedText: "hello", imageStoragePath: null },
+    ];
+    mocks.prepareAttachments.mockResolvedValueOnce(files);
+    await post({ message: "compare these" });
+    const initialCreates = mocks.createMessage.mock.calls[0][0].data.attachments.create as { filename: string; createdAt: Date }[];
+    expect(initialCreates.map((item) => item.filename)).toEqual(["first.png", "second.png", "third.txt"]);
+    expect(initialCreates[1].createdAt.getTime()).toBeGreaterThan(initialCreates[0].createdAt.getTime());
+    expect(initialCreates[2].createdAt.getTime()).toBeGreaterThan(initialCreates[1].createdAt.getTime());
+    expect(historyQuery().select.attachments).toMatchObject({ orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+
+    mocks.createMessage.mockClear();
+    mocks.findMessage.mockResolvedValue({
+      id: "created",
+      role: "USER",
+      content: "edited compare",
+      attachments: files.map(({ filename, mimeType, size, extractedText, imageStoragePath }) => ({
+        filename, mimeType, size, extractedText, imageStoragePath,
+      })),
+      notes: [],
+    });
+    const { text } = await post({ edit: "u2", message: "edited compare" });
+    const editCreates = mocks.createMessage.mock.calls[0][0].data.attachments.create as { filename: string; createdAt: Date }[];
+    expect(editCreates.map((item) => item.filename)).toEqual(["first.png", "second.png", "third.txt"]);
+    expect(editCreates[1].createdAt.getTime()).toBeGreaterThan(editCreates[0].createdAt.getTime());
+    expect(editCreates[2].createdAt.getTime()).toBeGreaterThan(editCreates[1].createdAt.getTime());
+    expect(text).toContain('"attachments":true');
   });
 
   it("does not re-read hidden attachments or send a stale selection if a branch switches during regeneration", async () => {
