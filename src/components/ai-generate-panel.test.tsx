@@ -140,6 +140,88 @@ async function rejectEmbeddedDraft() {
 }
 
 describe("AiGenerateHost & ai-generate-jobs", () => {
+  it("keeps the completed deck and its image controls on a kind-only reopen", async () => {
+    const images = await import("@/lib/slides-image-jobs-client");
+    const working = vi.spyOn(images, "isSlideImageJobWorkingOnUse").mockImplementation(id => id === "deck");
+    try {
+      const outline = { title: "Slides", slides: [{ title: "First", points: ["Point"] }] };
+      await openWithScope({ kind: "slides", prompt: "Outline", autoStart: true }, "scope-1", Response.json({ outline }));
+      fetchMock.mockResolvedValueOnce(Response.json({ page: { id: "deck", title: "Slides" } }));
+      await submitAiGenerate();
+      closeAiGenerate();
+      await openWithScope({ kind: "slides" });
+      expect(getAiGenerate()).toMatchObject({ job: { state: "done", page: { id: "deck" } } });
+    } finally { working.mockRestore(); }
+  });
+
+  it.each(["review", "retry", "restart"])("retains the earlier request while the next prompt waits (%s)", async (path) => {
+    const first = { kind: "slides" as const, prompt: "First outline" };
+    const second = { kind: "note" as const, prompt: "Next note" };
+    const held = Promise.withResolvers<Response>();
+    await openWithScope(first);
+    fetchMock.mockReturnValueOnce(held.promise);
+    const saving = submitAiGenerate();
+    const original = JSON.parse(fetchMock.mock.calls[1][1].body);
+    closeAiGenerate();
+    await openWithScope({ ...second, autoStart: true, openId: "opening-next" });
+    if (path === "restart") {
+      resetAiGenerate();
+      await openWithScope();
+    }
+    const outline = { title: "First outline", slides: [{ title: "Physics", points: ["Introduction"] }] };
+    held.resolve(path === "review" ? Response.json({ outline }) : Response.json({}, { status: 503 }));
+    await saving;
+    if (path !== "review") {
+      expect(getAiGenerate()).toMatchObject({
+        draft: { ...first, request: { clientRequestId: original.clientRequestId } },
+        job: { state: path === "retry" ? "error" : "idle" },
+      });
+      fetchMock.mockResolvedValueOnce(Response.json({ outline }));
+      await submitAiGenerate();
+      expect(JSON.parse(fetchMock.mock.calls.at(-1)![1].body).clientRequestId).toBe(original.clientRequestId);
+    }
+    expect(getAiGenerate()).toMatchObject({ draft: { ...first, slidesStep: "outline", slidesOutline: outline } });
+    fetchMock.mockResolvedValueOnce(Response.json({ page: { id: "slides" } }));
+    await submitAiGenerate();
+    expect(getAiGenerate()).toMatchObject({ draft: second, job: { state: "idle" } });
+    expect(fetchMock.mock.calls.filter(([path, init]) => init.method === "POST" && path === "/api/pages/generate")).toHaveLength(0);
+  });
+
+  it.each(["reset", "submit"])("retires the waiting slot after a failed promotion write and explicit %s", async (action) => {
+    await openWithScope({ kind: "note", prompt: "First" });
+    const held = Promise.withResolvers<Response>();
+    fetchMock.mockReturnValueOnce(held.promise);
+    const saving = submitAiGenerate();
+    closeAiGenerate();
+    await openWithScope({ kind: "whiteboard", prompt: "Second", openId: "waiting-1" });
+    const blocked = vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new Error("quota"); });
+    held.resolve(Response.json({ page: { id: "one" } }));
+    await saving;
+    expect(getAiGenerate()).toMatchObject({ draft: { prompt: "Second" } });
+    if (action === "reset") startOverAiGenerate();
+    else {
+      fetchMock.mockResolvedValueOnce(Response.json({ page: { id: "two" } }));
+      await submitAiGenerate();
+    }
+    blocked.mockRestore();
+    resetAiGenerate();
+    await openWithScope();
+    expect(getAiGenerate()).toMatchObject({ draft: { prompt: "" } });
+  });
+
+  it("compares a newer guest handoff with an older rejected member draft", async () => {
+    Object.assign(window, { localStorage });
+    await openWithScope({ kind: "note", prompt: "Old member" }, "member", undefined, true);
+    fetchMock.mockResolvedValueOnce(Response.json({ error: "Limit", code: "usage_limit", tier: "member" }, { status: 429 }));
+    await submitAiGenerate({ embedded: true });
+    resetAiGenerate();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
+    await rejectEmbeddedDraft();
+    resetAiGenerate();
+    await openWithScope({}, "member", undefined, true);
+    clock.mockRestore();
+    expect(getAiGenerate()).toMatchObject({ draft: { prompt: "Optics" }, job: { state: "idle" } });
+  });
   it("never adopts a member's rejected prompt in another account or destination", async () => {
     Object.assign(window, { localStorage });
     await openWithScope({ kind: "note", groupId: "private", prompt: "Confidential" }, "account-a", undefined, true);
