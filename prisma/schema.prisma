@@ -190,6 +190,7 @@ model NotePage {
   revisions         NoteRevision[]
   projectRefs       ChatProjectNote[]
   messageRefs       MessageNote[]
+  answerSource      SavedAnswerPage?
   embeddings        NoteEmbedding[]
   canvas            NoteCanvas?
 
@@ -386,8 +387,19 @@ model Message {
   attachments Attachment[]
   // 利用者がこの発言に添付した自分のノート（ID だけ。本文は送信のたびにノートから読み直す）。
   notes       MessageNote[]
+  savedPage   SavedAnswerPage?
 
   @@index([sessionId, createdAt])
+}
+
+// 「回答をノートに保存」で開く 1 ページ。発言の添付と違い、モデルの履歴や会話の複製には含めない。
+// 回答を消してもノートは残る。ゴミ箱にある間に保存し直したら、新しいページに付け替える。
+model SavedAnswerPage {
+  messageId String @id
+  pageId    String @unique
+
+  message Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  page    NotePage @relation(fields: [pageId], references: [id], onDelete: Cascade)
 }
 
 // チャットの発言に添付したノート。ノートの本文はコピーしない。ノートが完全に削除されると一緒に消える。

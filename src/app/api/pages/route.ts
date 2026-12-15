@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
+import { readAnswerSource } from "@/lib/answer-export-server";
 import { getOrCreateUser } from "@/lib/auth";
 import { CANVAS_TOO_LARGE, MAX_CANVAS_REQUEST_BYTES, validateCanvasPage } from "@/lib/canvas-document";
 import { readOwnedPage } from "@/lib/canvas-store";
 import { PROJECT_ORDER_BY } from "@/lib/chat-project-api";
 import { noteApiError } from "@/lib/note-api";
-import { createCanvasPage, createNotePage } from "@/lib/note-create";
+import { createCanvasPage, createOrReuseNotePage } from "@/lib/note-create";
 import { NoteValidationError, readNoteRequest, topLevelJsonFields, validateNoteContent } from "@/lib/note-document";
 import { scheduleNoteEmbeddingSync } from "@/lib/note-embeddings";
 import { isCanvasKind, isPageKind, PAGE_KIND_FEATURES } from "@/lib/page-kinds";
@@ -76,10 +77,12 @@ export async function POST(request: Request) {
     if (!isPageKind(rawKind)) throw new NoteValidationError(msg("Unknown page kind."));
     const parentId = (body as { parentId?: unknown } | null)?.parentId ?? null;
     if (parentId !== null && (typeof parentId !== "string" || !parentId || parentId.length > 64)) throw new NoteValidationError("parentId must be a note ID or null.");
-    const parsedBody = body as { groupId?: unknown; projectId?: unknown } | null;
+    const parsedBody = body as { groupId?: unknown; projectId?: unknown; answerSource?: unknown } | null;
+    const answerSource = readAnswerSource(parsedBody?.answerSource);
     const groupId = parsedBody?.groupId !== undefined ? parsedBody.groupId : (parsedBody?.projectId ?? null);
     if (groupId !== null && (typeof groupId !== "string" || !groupId || groupId.length > 64)) throw new NoteValidationError(msg("Project not found."));
     if (isCanvasKind(rawKind)) {
+      if (answerSource) throw new NoteValidationError(msg("Invalid JSON request."));
       const input = validateCanvasPage(rawKind, body);
       const user = await getOrCreateUser();
       const { page, data } = await createCanvasPage(user.id, rawKind, input, { parentId, groupId });
@@ -88,8 +91,8 @@ export async function POST(request: Request) {
     }
     const content = validateNoteContent(body);
     const user = await getOrCreateUser();
-    const page = await createNotePage(user.id, content, { parentId, groupId });
-    scheduleNoteEmbeddingSync(user.id, [page.id]);
+    const { page, created } = await createOrReuseNotePage(user.id, content, { parentId, groupId, answerSource });
+    if (created) scheduleNoteEmbeddingSync(user.id, [page.id]);
     return NextResponse.json({ page }, { status: 201 });
   } catch (error) { return noteApiError(error); }
 }

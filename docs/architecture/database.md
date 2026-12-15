@@ -69,6 +69,8 @@ erDiagram
     NotePage ||--o{ ChatProjectNote : "referenced by (cascade)"
     Message ||--o{ MessageNote : "attaches (cascade)"
     NotePage ||--o{ MessageNote : "attached to (cascade)"
+    Message ||--o| SavedAnswerPage : "saved answer (cascade)"
+    NotePage ||--o| SavedAnswerPage : "saved note (cascade)"
     User ||--o{ NoteProposal : owns
     Session ||--o{ NoteProposal : proposes
 
@@ -241,6 +243,11 @@ erDiagram
         string noteId PK, FK
         int position
         string selectionIds "nullable JSON array of selected canvas IDs"
+    }
+
+    SavedAnswerPage {
+        string messageId PK, FK
+        string pageId UK, FK
     }
 
     NoteProposal {
@@ -563,6 +570,12 @@ Session 1 -> N Message
 
 聊天发言附加的页面（`20261116100000_message_notes` 新增），只存引用不存正文。主键 `(messageId, noteId)`，`position` 是附加顺序，索引 `(noteId)`。每条发言最多 5 篇（`MAX_MESSAGE_NOTES`），发送时 `/api/chat` 只保留属于当前用户且不在 Trash（`deletedAt: null`）的页面，与用户消息在同一个 `create` 里写入。两个外键都是 `ON DELETE CASCADE`：消息（会话）被删除或页面被**永久**删除时关联行消失；页面放进 Trash 时关联行保留，但聊天的上下文加载和 `GET /api/sessions/:id/messages` 都带 `note.userId` 与 `note.deletedAt: null`，Trash 里的页面既不发给模型也不显示，复原后自动回来。用法见 [chat-flow.md](chat-flow.md#发言附加的页面)。
 
+### SavedAnswerPage
+
+“Save to page” 记录一条回答当前对应的笔记。迁移 `20261215171500_saved_answer_page` 只新建这张表，不从历史笔记的文字或链接推断来源。`messageId` 是主键，`pageId` 唯一，两个外键都只级联删除关联行。它和用户发言附加的 `MessageNote` 独立，模型上下文、会话复制、导出和公开分享都不读取这张表。
+
+网页与原生 App 在同一事务里按本人 ID 锁定会话，再核对回答属于该会话、`role = ASSISTANT` 且 `active = true`。随后按移动到回收站和恢复时的规则锁住本人的页面顺序，查询本人未删除的已存笔记。若已存在，直接返回当前版本。否则新建笔记并写入或更新关联，两步一起提交或回滚。旧笔记还在回收站时，重新保存只把关联改指向新笔记，恢复旧笔记不会改回关联。
+
 ### Attachment
 
 属于某一条 Message 的附件。
@@ -641,11 +654,12 @@ StoredFileKind
 
 | 数据 | 保留规则 | 删除时的级联 |
 | --- | --- | --- |
-| Trash 里的页面（`NotePage.deletedAt`） | 30 天。期内可复原；超期的页面不再列出，复原被拒绝（404），并在下一次惰性清理时永久删除 | 永久删除一个页面会级联删除它的 `NoteRevision`、`NoteCanvas`、`NoteEmbedding`、`ChatProjectNote`、`MessageNote`；在这个页面里开始的 `Session` 保留（`noteId` 置空），仍在 Chats 里 |
+| Trash 里的页面（`NotePage.deletedAt`） | 30 天。期内可复原；超期的页面不再列出，复原被拒绝（404），并在下一次惰性清理时永久删除 | 永久删除一个页面会级联删除它的 `NoteRevision`、`NoteCanvas`、`NoteEmbedding`、`ChatProjectNote`、`MessageNote`、`SavedAnswerPage`；在这个页面里开始的 `Session` 保留（`noteId` 置空），仍在 Chats 里 |
 | 编辑历史（`NoteRevision`） | 每篇笔记最多 50 份（`AUTO` 30 份且不超过 90 天，`AI_EDIT` / `RESTORE` 合计 20 份）；自动快照最短间隔 10 分钟；白板 / 幻灯片最多 10 份（5 + 5），间隔 30 分钟；超出时删最旧的（连续 AI 编辑开始前的那份等除外，最多多 8 份） | 随页面或用户级联删除 |
 | 白板 / 幻灯片的本体（`NoteCanvas`） | 每页一行，随保存覆盖；Trash 里的页面保留 | 随页面的永久删除、用户删除级联删除 |
 | 项目参考页面（`ChatProjectNote`） | 每个项目最多 5 篇；Trash 里的页面保留关联但不使用 | 随项目、随页面的永久删除级联删除 |
 | 发言附加的页面（`MessageNote`） | 每条发言最多 5 篇；Trash 里的页面保留关联但不使用、不显示 | 随消息（会话）、随页面的永久删除级联删除 |
+| 回答保存的笔记（`SavedAnswerPage`） | 每条回答最多关联一篇。Trash 里的笔记不显示，若未重新保存，恢复后继续可用 | 删除消息或会话只删除关联，保留笔记。永久删除笔记只删除关联，保留消息 |
 | 存储中的文件（`StoredFile`） | 被引用期间保留（页面、Trash、编辑历史、待确认提案、聊天附件、头像 / 图标）；不再被引用 7 天后删除文件和行 | 删除用户时行保留（`userId` 置空、标为删除中），文件删掉后删行 |
 
 **没有定时任务清理 Trash。** 超期页面在三个时机被永久删除：用户打开 Trash 列表（`GET /api/pages/trash`，列表查询本身只返回保留期内的页面，并在响应之后经 `after()` 异步清理超期页面，不阻塞打开回收站，清理失败也不会把超期页面列出来）、把某个页面放进 Trash（`DELETE /api/pages/:id`，尽力清理，失败只记日志）、清空 Trash（`DELETE /api/pages/trash`，删除 Trash 页面，不论是否超期；界面带 `before` 只删到用户确认时看到的最新一条）。长期不操作的用户，其超期页面会一直留在库里直到下一次这样的操作，但任何接口都看不到它们。若将来要定时清理，复用 `purgeExpiredNotes()`（`src/lib/note-trash.ts`）即可。页面的图片和文件由 `StoredFile` 的清理任务回收，它的引用统计包括 Trash 里的页面、`NoteRevision.blocks`、白板 / 幻灯片的本体 `NoteCanvas.data` 和它们的历史 `NoteRevision.data`，所以历史恢复后不会出现指向已删除文件的块。

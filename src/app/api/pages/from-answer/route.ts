@@ -1,18 +1,18 @@
 import { NextResponse } from "next/server";
 import { getOrCreateUser } from "@/lib/auth";
-import { answerConversationUrl, answerToNoteContent } from "@/lib/answer-export";
+import { answerConversationUrl, answerToNoteContent, isStoredMessageId } from "@/lib/answer-export";
 import { readFromAnswer, savedAtFrom } from "@/lib/answer-export-server";
 import { noteApiError } from "@/lib/note-api";
-import { createNotePage } from "@/lib/note-create";
+import { createOrReuseNotePage } from "@/lib/note-create";
 import { readNoteRequest, validateNoteContent } from "@/lib/note-document";
 import { scheduleNoteEmbeddingSync } from "@/lib/note-embeddings";
 import { prisma } from "@/lib/prisma";
 import { msg } from "@/lib/i18n/translate";
 
-// 回答の Markdown から新しいノートを作る（Android App の「…」→ Save to page）。
+// 回答の Markdown からノートを作る（Android / iOS の「…」→ Save to page）。
 // ブラウザは answerToNoteContent で作ったブロックを POST /api/pages に送る。App には同じ変換が無いので、ここで同じ関数を使って組み立てる。
 // 本文は App が表示している回答そのもの（POST /api/pages と同じく、自分のノートに自分の文を入れるだけ）。
-// 会話はタイトルと戻りリンクのためだけに読み、現在のユーザーの Chats の会話でなければ 404 にする。
+// 保存済みの ID なら本人の表示中の回答だけが対象。ID なし・仮 ID の旧アプリも会話の所有者は必ず確認する。
 // body: { markdown, sessionId, messageId?, savedOn?: "YYYY-MM-DD" } → 201 { page }
 export async function POST(request: Request) {
   try {
@@ -30,8 +30,10 @@ export async function POST(request: Request) {
     };
     const { title, blocks } = answerToNoteContent(body.markdown, source);
     const content = validateNoteContent({ title, icon: null, cover: null, coverPosition: null, blocks });
-    const page = await createNotePage(user.id, content);
-    scheduleNoteEmbeddingSync(user.id, [page.id]);
+    const answerSource = body.messageId && isStoredMessageId(body.messageId)
+      ? { sessionId: body.sessionId, messageId: body.messageId } : undefined;
+    const { page, created } = await createOrReuseNotePage(user.id, content, { answerSource });
+    if (created) scheduleNoteEmbeddingSync(user.id, [page.id]);
     return NextResponse.json({ page }, { status: 201 });
   } catch (error) { return noteApiError(error); }
 }

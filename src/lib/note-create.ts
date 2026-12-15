@@ -1,8 +1,12 @@
 import type { Prisma } from "@/generated/prisma/client";
+import type { SavedAnswerSource } from "@/lib/answer-export-server";
 import { assertCanvasFilesOwner, emptyCanvasData, type CanvasPageInput } from "@/lib/canvas-document";
 import { prepareCanvas, writeCanvas } from "@/lib/canvas-store";
+import { lockSession } from "@/lib/chat-branch-store";
 import { lockOwnedProject } from "@/lib/chat-project-api";
+import { msg } from "@/lib/i18n/translate";
 import { assertCoverOwner, claimCover } from "@/lib/note-covers";
+import { NoteValidationError } from "@/lib/note-document";
 import { assertNoteFilesOwner } from "@/lib/note-files";
 import { assertNoteWhiteboardsOwner } from "@/lib/note-whiteboards";
 import { claimNoteFiles, claimStoredFiles } from "@/lib/stored-files";
@@ -14,32 +18,59 @@ import { prisma } from "@/lib/prisma";
 // 作り先。parentId を渡すとそのページのサブページになり、プロジェクトは親と同じになる（groupId / projectId は見ない）。
 // 親がないときは groupId（または projectId）の統一プロジェクト（本人のもの）の最上位、どちらもなければプロジェクトなしの最上位。
 type CreatePlacement = { parentId?: string | null; groupId?: string | null; projectId?: string | null };
+type CreateNoteOptions = CreatePlacement & { ai?: boolean; id?: string };
 
-// 検証済みの本文から新しいページを作る。POST /api/pages と回答からの保存（/api/pages/from-answer）が同じ手順を通る。
-// parentId / groupId / projectId は CreatePlacement を見る。
 // ai は AI が書いた本文（Create page）。ページの「AI の内容を報告」の目印（aiUpdatedAt）を付ける（AI の提案で作るページは page-ai/storage.ts が付ける）。
-export async function createNotePage(
-  userId: string, content: NoteContent, { parentId = null, groupId = null, projectId = null, ai = false, id }: CreatePlacement & { ai?: boolean; id?: string } = {},
+export async function createNotePage(userId: string, content: NoteContent, options: CreateNoteOptions = {}) {
+  return (await createOrReuseNotePage(userId, content, options)).page;
+}
+
+// POST /api/pages と /api/pages/from-answer で共通。回答の保存以外は常に新規作成。
+export async function createOrReuseNotePage(
+  userId: string, content: NoteContent,
+  { parentId = null, groupId = null, projectId = null, ai = false, id, answerSource }: CreateNoteOptions & { answerSource?: SavedAnswerSource } = {},
 ) {
   assertCoverOwner(content.cover, userId);
   assertCoverOwner(content.icon, userId, "icon");
   assertNoteFilesOwner(content.blocks, userId);
   const requestedProjectId = projectId ?? groupId;
-  const created = await prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx) => {
+    if (answerSource) {
+      const { sessionId, messageId } = answerSource;
+      // 版の切り替えと同じロック。待ち終えてから表示中の回答を確認し、先に保存した端末の結果も読み直す。
+      if (!await lockSession(tx, sessionId, userId)) throw new NoteValidationError(msg("Session not found."), 404);
+      const answer = await tx.message.findFirst({
+        where: { id: messageId, sessionId, role: "ASSISTANT", active: true }, select: { id: true },
+      });
+      if (!answer) throw new NoteValidationError(msg("Message not found."), 404);
+      // ゴミ箱への移動・復元と順序をそろえる。既存ページの編集内容もバージョンもそのまま返す。
+      await lockNoteOrder(tx, userId);
+      const saved = await tx.notePage.findFirst({
+        where: { answerSource: { messageId }, userId, deletedAt: null, kind: "note" }, select: PAGE_FULL_SELECT,
+      });
+      if (saved) return { page: serializePageRow(saved), created: false };
+    }
     const resolvedProjectId = await placementProject(tx, userId, parentId, requestedProjectId);
     await claimCover(tx, content.cover, userId);
     await claimCover(tx, content.icon, userId, "icon");
     await claimNoteFiles(tx, content.blocks, userId);
     await assertNoteWhiteboardsOwner(tx, content.blocks, userId);
-    return tx.notePage.create({
+    const page = await tx.notePage.create({
       data: {
         ...(id ? { id } : {}), userId, parentId, projectId: resolvedProjectId, title: content.title, icon: content.icon, cover: content.cover, coverPosition: content.coverPosition,
         blocks: content.blocks as unknown as Prisma.InputJsonValue, ...(ai ? { aiUpdatedAt: new Date() } : {}),
       },
       select: PAGE_FULL_SELECT,
     });
+    if (answerSource) {
+      const { messageId } = answerSource;
+      // 元のページがゴミ箱にあれば参照だけを付け替える。作成と同じトランザクションで確定する。
+      await tx.savedAnswerPage.upsert({
+        where: { messageId }, create: { messageId, pageId: page.id }, update: { pageId: page.id },
+      });
+    }
+    return { page: serializePageRow(page), created: true };
   });
-  return serializePageRow(created);
 }
 
 // 親の移動・ゴミ箱と同時に作られても、ゴミ箱の親の下に作らない。種類が違うページの下にも作れる（ノートの下のホワイトボードなど）。
