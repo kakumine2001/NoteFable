@@ -22,18 +22,21 @@ sequenceDiagram
     alt 已超限
         Transcribe-->>Browser: 429 voice_limit + tier
     else 还有额度
-        Transcribe->>Gemini: 仅发送录音，不保存
+        Transcribe->>Gemini: 仅发送录音，不保存，45 秒内最多 3 次
         alt 成功
             Gemini-->>Transcribe: 转写完成（无声时无输出）
             Transcribe-->>Browser: text，禁止缓存
             Browser-->>User: 更新草稿或提示未检测到语音
         else 上游失败或交付前取消
             Transcribe->>UsageCounter: 退回本次全部计数
+            Transcribe-->>Browser: 503 不可用或繁忙、504 超时、502 其他失败、499 取消
         end
     end
 ```
 
-录音最大 4 MiB，服务端按文件头识别 WebM、Ogg、MP4/M4A、WAV、FLAC、MP3 或 ADTS AAC。扣额度前用 Mediabunny 在内存中检查单条音轨的时长，超过 300 秒返回 413（压缩音频额外容纳 250 毫秒编码填充）。服务端只在请求内存中处理音频，不进入附件、消息、Blob 或日志。详见 [转写请求](provider-requests.md#语音转写) 和 [每日限额](database.md#usagecounter)。
+网页录音器若拒绝首选编码或码率，依次改用浏览器默认编码和默认参数。确认后最多等 5 秒收齐最后一段，出错、超时或取消时释放麦克风。三端上传限时 70 秒，不自动重发，服务端重试共用一次额度。上游限流返回 503，429 只表示用户的当日语音次数已用完。
+
+录音最大 4 MiB，服务端按文件头识别 WebM、Ogg、MP4/M4A、WAV、FLAC、MP3 或 ADTS AAC。扣额度前拒绝拼接的 WebM、Ogg 和 MP4/M4A 文件，用 Mediabunny 在内存中检查单条音轨的时长，超过 300 秒返回 413（压缩音频额外容纳 250 毫秒编码填充）。服务端只在请求内存中处理音频，不进入附件、消息、Blob 或日志。详见 [转写请求](provider-requests.md#语音转写) 和 [每日限额](database.md#usagecounter)。
 
 ## 普通聊天
 

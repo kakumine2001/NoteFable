@@ -1,7 +1,7 @@
 import { optionalEnv, requireEnv } from "@/lib/env";
-import { extractGeminiText } from "@/lib/gemini-interactions";
+import { extractGeminiText, type GeminiStep } from "@/lib/gemini-interactions";
 import { logHarness } from "@/lib/harness-log";
-import { fetchUpstream } from "@/lib/upstream-fetch";
+import { fetchUpstreamResult, UpstreamError, upstreamStreamError } from "@/lib/upstream-fetch";
 
 export function isVoiceInputConfigured() {
   return Boolean(optionalEnv("GEMINI_API_KEY"));
@@ -31,37 +31,110 @@ export function sniffAudio(buffer: Uint8Array) {
   return "audio/mpeg";
 }
 
+const TRANSCRIBE_TIMEOUT_MS = 45_000;
+
+function validStep(step: GeminiStep) {
+  if (typeof step?.type !== "string" || !step.type.trim()) return false;
+  if (step.type !== "model_output") return true;
+  return Array.isArray(step.content) && step.content.every(part =>
+    typeof part?.type === "string" && part.type.trim() && (part.type !== "text" || typeof part.text === "string"));
+}
+
+async function readTranscription(response: Response) {
+  let data: { status?: string; steps?: GeminiStep[]; error?: unknown } | null;
+  try {
+    data = await response.json();
+  } catch (error) {
+    // A JSON parser exception can quote the transcript. Discard it even on the last attempt.
+    throw new UpstreamError({
+      provider: "gemini", category: "network", retryable: true,
+      code: error instanceof SyntaxError ? "invalid_json" : "body_read",
+    });
+  }
+  if (data?.status === "failed" || data?.error) {
+    const failure = upstreamStreamError("gemini", { error: data.error });
+    throw new UpstreamError({
+      provider: "gemini", category: failure.category, retryable: failure.retryable,
+      code: failure.code ?? failure.type ?? "failed_status",
+    });
+  }
+  if (data?.status !== "completed" || (data.steps != null && (!Array.isArray(data.steps) || !data.steps.every(validStep)))) {
+    throw new UpstreamError({ provider: "gemini", category: "unknown", retryable: false, code: "incomplete" });
+  }
+  return extractGeminiText(data).trim();
+}
+
+// Error bodies and parser messages may echo private input. Only known codes and opaque request IDs are useful here.
+const safeCode = /^(?:[45]\d\d|too_many_requests|resource_exhausted|unavailable|service_unavailable|deadline_exceeded|internal|internal_error|server_error|invalid_argument|api_key_invalid|permission_denied|unauthenticated|not_found|invalid_json|body_read|failed_status|incomplete)$/i;
+const safeRequestId = /^[a-zA-Z0-9_.:-]{1,128}$/;
+
 export async function transcribeVoice(audio: Buffer, mimeType: NonNullable<ReturnType<typeof sniffAudio>>, signal: AbortSignal) {
   const base = (optionalEnv("GEMINI_BASE_URL") || "https://generativelanguage.googleapis.com").replace(/\/+$/, "");
   const versioned = /\/v\d+[a-z0-9]*$/i.test(base) ? base : base + "/v1beta";
   const model = optionalEnv("GEMINI_TRANSCRIBE_MODEL")?.trim() || "gemini-transcribe-1";
   const start = Date.now();
-  const timeout = AbortSignal.timeout(45_000);
+  const timeout = AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS);
   const combined = AbortSignal.any([signal, timeout]);
   let outcome = "failed";
   let textChars = 0;
+  let attempts = 0;
+  let requestId: string | undefined;
+  let upstreamStatus: number | undefined;
+  let upstreamCode: string | undefined;
+  let failure: UpstreamError | undefined;
   try {
     combined.throwIfAborted();
-    const response = await fetchUpstream("gemini", versioned + "/interactions", {
+    const text = await fetchUpstreamResult("gemini", versioned + "/interactions", {
       method: "POST",
       headers: { "x-goog-api-key": requireEnv("GEMINI_API_KEY"), "Content-Type": "application/json" },
       redirect: "error",
       // The default transcription mode returns no steps on silence. Smart mode may invent speech.
       body: JSON.stringify({
         model,
-        input: [{ type: "audio", mime_type: mimeType, data: audio.toString("base64") }],
+        // The Interactions API lists the audio-only MP4 container as audio/m4a.
+        input: [{ type: "audio", mime_type: mimeType === "audio/mp4" ? "audio/m4a" : mimeType, data: audio.toString("base64") }],
         store: false,
       }),
-    }, { signal: combined, maxAttempts: 2, logErrors: false });
-    const data = await response.json();
+    }, response => {
+      upstreamStatus = response.status;
+      return readTranscription(response);
+    }, {
+      signal: combined, deadlineAt: start + TRANSCRIBE_TIMEOUT_MS, minRemainingMs: 1_000, maxAttempts: 3, logErrors: false,
+      onAttempt(attempt) {
+        attempts = attempt;
+        requestId = undefined;
+        upstreamStatus = undefined;
+        upstreamCode = undefined;
+      },
+      onRequestId(id) { requestId = id; },
+      // Cancellation during backoff still belongs to the last completed attempt.
+      onRetry(error) {
+        upstreamStatus = error.status ?? upstreamStatus;
+        requestId = error.requestId ?? requestId;
+        upstreamCode = error.code;
+      },
+    });
     combined.throwIfAborted();
-    if (data?.status !== "completed") throw new Error("Incomplete transcription");
-    const text = extractGeminiText(data).trim();
     textChars = text.length;
     outcome = text ? "completed" : "silence";
     return text;
+  } catch (error) {
+    signal.throwIfAborted();
+    failure = timeout.aborted ? new UpstreamError({ provider: "gemini", category: "timeout", retryable: false })
+      : error instanceof UpstreamError ? error : undefined;
+    throw failure ?? error;
   } finally {
     if (combined.aborted) outcome = signal.aborted ? "aborted" : "timeout";
-    logHarness("voice.transcribe", { model, mimeType, bytes: audio.length, durationMs: Date.now() - start, outcome, textChars });
+    const id = failure?.requestId ?? requestId;
+    const code = failure?.code ?? upstreamCode;
+    logHarness("voice.transcribe", {
+      model, mimeType, bytes: audio.length, durationMs: Date.now() - start, outcome, textChars,
+      ...(outcome === "failed" || combined.aborted ? {
+        attempts, errorCategory: failure?.category ?? (signal.aborted ? "aborted" : "unknown"),
+        upstreamStatus: failure?.status ?? upstreamStatus,
+        upstreamCode: code && safeCode.test(code) ? code : undefined,
+        requestId: id && safeRequestId.test(id) ? id : undefined,
+      } : {}),
+    });
   }
 }

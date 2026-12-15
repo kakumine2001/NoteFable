@@ -159,6 +159,15 @@ describe("fetchUpstream", () => {
     expect(hasTimeForRetry(undefined)).toBe(true);
   });
 
+  it("does not start a new attempt after backoff resumes late", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+    sleep.mockImplementationOnce(async () => { now.mockReturnValue(3200); });
+    fetchMock.mockResolvedValueOnce(json(503, {}, { "retry-after": "2" }));
+    await expect(post({ deadlineAt: 4100, minRemainingMs: 1000 })).rejects.toMatchObject({ category: "busy" });
+    expect(sleep).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it("stops waiting as soon as the answer is stopped", async () => {
     const abort = new AbortController();
     fetchMock.mockResolvedValueOnce(json(503, { error: { message: "unavailable" } }));
@@ -224,6 +233,20 @@ describe("fetchUpstream", () => {
       .rejects.toMatchObject({ provider: "gemini", category: "config", retryable: false, code: "API_KEY_INVALID" });
   });
 
+  it.each([
+    ["too_many_requests", "Your project has exceeded its monthly spending cap. Please go to AI Studio at https://aistudio.google.com/spend to manage your project spend cap."],
+    ["RESOURCE_EXHAUSTED", "Monthly spend limit reached"],
+    ["PROJECT_SPEND_CAP_EXCEEDED", "Quota exceeded"],
+  ])("does not retry Gemini hard quota %s even with a retry hint", async (code, message) => {
+    const event = { error: { code, message } };
+    fetchMock.mockResolvedValueOnce(json(429, event, { "x-should-retry": "true" }));
+    await expect(fetchUpstream("gemini", "https://api.example.test", {}, { sleep }))
+      .rejects.toMatchObject({ category: "config", retryable: false, code });
+    expect(upstreamStreamError("gemini", event)).toMatchObject({ category: "config", retryable: false });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
   it("does not show an HTML error page to the user", async () => {
     fetchMock.mockImplementation(async () => new Response("<html><body>Bad gateway</body></html>", { status: 502 }));
     const error = await post({ maxAttempts: 1 }).catch((caught: unknown) => caught) as UpstreamError;
@@ -244,6 +267,8 @@ describe("upstream error classification", () => {
     ["Gemini DEADLINE_EXCEEDED in stream", "gemini", { event_type: "error", error: { status: "DEADLINE_EXCEEDED", message: "deadline" } }, "timeout", true],
     ["Gemini RPM RESOURCE_EXHAUSTED in stream", "gemini", { event_type: "error", error: { status: "RESOURCE_EXHAUSTED", message: "You exceeded your current quota, please check your plan and billing details." } }, "rate_limited", true],
     ["Gemini prepaid RESOURCE_EXHAUSTED in stream", "gemini", { event_type: "error", error: { status: "RESOURCE_EXHAUSTED", message: "Quota exceeded for prepaid credits" } }, "config", false],
+    ["Gemini temporary interaction limit", "gemini", { error: { code: "too_many_requests", message: "Please slow down" } }, "rate_limited", true],
+    ["Gemini numeric interaction failure", "gemini", { error: { code: 503 } }, "busy", true],
     ["OpenAI stream error mentioning billing without quota code", "openai", { type: "error", error: { message: "Temporary billing telemetry hiccup" } }, "unknown", false],
     ["unknown error", "openai", { type: "error", error: { message: "weird" } }, "unknown", false],
   ] as const)("classifies %s", (_, provider, event, category, retryable) => {

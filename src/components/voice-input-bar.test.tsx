@@ -79,7 +79,7 @@ describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
     consent.mockResolvedValue(true);
     getUserMedia.mockResolvedValue(stream);
     Recorder.isTypeSupported.mockReturnValue(true);
-    audio = new Blob(["OggS"]);
+    audio = new Blob(["OggS", new Uint8Array(64)]);
     close.mockResolvedValue(undefined);
     upload.mockResolvedValue(Response.json({ text: " green " }));
     const dom = parseHTML("<html><body><div></div></body></html>");
@@ -129,7 +129,7 @@ describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
     expect(url).toBe("/api/transcribe");
     expect(init.method).toBe("POST");
     expect(init.redirect).toBe("error");
-    expect(await init.body.get("audio").text()).toBe("OggS");
+    expect(await init.body.get("audio").text()).toBe(await audio.text());
     expect(stop).toHaveBeenCalledOnce();
     expect(close).toHaveBeenCalledOnce();
     expect(input().value).toBe("a green tree");
@@ -146,6 +146,92 @@ describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
     await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(upload).toHaveBeenCalledOnce();
     expect(input().value).toBe("a green tree");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([1, 2])("can record when the browser rejects %i sets of recorder options", async (rejections) => {
+    for (let i = 0; i < rejections; i++) options.mockImplementationOnce(() => { throw new TypeError("unsupported"); });
+    await start();
+    expect(options).toHaveBeenLastCalledWith(rejections === 1 ? { audioBitsPerSecond: 32000 } : undefined);
+    await confirm();
+    expect(input().value).toBe("a green tree");
+    expect(upload).toHaveBeenCalledOnce();
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])("only falls back after a startup rejection before capture starts (live=%s)", async (live) => {
+    const startup = vi.spyOn(Recorder.prototype, "start").mockImplementationOnce(function (this: Recorder) {
+      if (live) this.state = "recording";
+      throw new DOMException("unsupported", "NotSupportedError");
+    });
+    try {
+      await start();
+      if (live) {
+        expect(options).toHaveBeenCalledOnce();
+        expect(button(".voice-bar")).toBeNull();
+        expect(upload).not.toHaveBeenCalled();
+      } else {
+        expect(options).toHaveBeenLastCalledWith({ audioBitsPerSecond: 32000 });
+        await confirm();
+        expect(upload).toHaveBeenCalledOnce();
+        expect(input().value).toBe("a green tree");
+      }
+      expect(stop).toHaveBeenCalledOnce();
+    } finally {
+      startup.mockRestore();
+    }
+  });
+
+  it.each(["throws", "hangs", "inactive", "cancel"])("releases the mic when stop %s and ignores a late final chunk", async (scenario) => {
+    await start();
+    const recorder = recorders[0];
+    if (scenario === "inactive") recorder.state = "inactive";
+    recorder.stop = () => { if (scenario === "throws") throw new Error("stop failed"); };
+    await confirm();
+    if (scenario === "cancel") await cancel();
+    if (scenario === "hangs") await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(stop).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+    expect(button(".voice-bar")).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => {
+      recorder.ondataavailable?.({ data: audio });
+      recorder.onstop?.();
+    });
+    expect(upload).not.toHaveBeenCalled();
+    expect(input().value).toBe("a red tree");
+  });
+
+  it("keeps the microphone alive through an asynchronous final chunk", async () => {
+    await start();
+    const recorder = recorders[0];
+    recorder.stop = () => { recorder.state = "inactive"; };
+    await confirm();
+    expect(stop).not.toHaveBeenCalled();
+    await act(async () => {
+      recorder.ondataavailable?.({ data: audio });
+      recorder.onstop?.();
+    });
+    expect(stop).toHaveBeenCalledOnce();
+    expect(upload).toHaveBeenCalledOnce();
+    expect(input().value).toBe("a green tree");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("times out a stalled transcription even if the network ignores cancellation", async () => {
+    const response = Promise.withResolvers<Response>();
+    upload.mockReturnValue(response.promise);
+    await start();
+    await confirm();
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(button(".voice-spinner")).toBeTruthy();
+    await act(async () => vi.advanceTimersByTimeAsync(10_000));
+    expect(button(".voice-bar")).toBeNull();
+    expect(upload.mock.calls[0][1].signal.aborted).toBe(true);
+    expect(button('[role="alert"]').textContent).toContain("Could not transcribe");
+    await act(async () => response.resolve(Response.json({ text: "late" })));
+    expect(input().value).toBe("a red tree");
+    expect(upload).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -265,12 +351,12 @@ describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
     expect(button('[role="alert"]').textContent).toContain(name === "NotFoundError" ? "No microphone" : "access was denied");
   });
 
-  it.each([0, MAX_VOICE_AUDIO_BYTES + 1])("discards unusable recordings of %i bytes", async (size) => {
+  it.each([0, 4, MAX_VOICE_AUDIO_BYTES + 1])("discards unusable recordings of %i bytes", async (size) => {
     audio = new Blob([new Uint8Array(size)]);
     await start();
     await confirm();
     expect(upload).not.toHaveBeenCalled();
-    expect(button('[role="alert"]').textContent).toContain(size ? "too long" : "No audio");
+    expect(button('[role="alert"]').textContent).toContain(size > MAX_VOICE_AUDIO_BYTES ? "too long" : "No audio");
   });
 
   it("shows a notice for silence and a safe error for an unsuccessful request", async () => {
