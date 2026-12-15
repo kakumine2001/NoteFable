@@ -740,4 +740,107 @@ final class AccountViewModelTests: XCTestCase {
         XCTAssertEqual(received.last, "an5")
         XCTAssertFalse(vm.state.signInFailed)
     }
+
+    @MainActor
+    func testGoogleSignInStillSucceedsAndRetriesAccountWhenAccountFetchFailsAfterAuth() async {
+        let backend = FakeAccount()
+        let sleeps = Events()
+        let vm = model(backend, sleeps: sleeps)
+        await vm.idle()
+
+        backend.failAccountTimes = 2
+        let events = Events()
+        vm.signIn(beforeIdentityChange: { events.add("flush") }, onSignedIn: { events.add("signedIn") })
+        await vm.idle()
+
+        XCTAssertEqual(events.list, ["flush", "signedIn"])
+        XCTAssertFalse(vm.state.signInFailed)
+        XCTAssertEqual(sleeps.list, ["2000", "4000"])
+        XCTAssertEqual(vm.state.user?.email, "a@example.test")
+    }
+
+    @MainActor
+    func testGoogleSignInStopsBeforeServerAuthWhenBeforeIdentityChangeThrows() async {
+        let backend = FakeAccount()
+        let vm = model(backend)
+        await vm.idle()
+
+        let events = Events()
+        vm.signIn(beforeIdentityChange: { throw TestIOError(message: "flush failed") }, onSignedIn: { events.add("signedIn") })
+        await vm.idle()
+
+        XCTAssertEqual(backend.calls, ["nonce"])
+        XCTAssertEqual(events.list, [])
+        XCTAssertTrue(vm.state.signInFailed)
+        XCTAssertNil(vm.state.user)
+    }
+
+    @MainActor
+    func testStaleRefreshAndRetryWithOldUserResponseCannotOverwriteSignedOutState() async {
+        @MainActor
+        final class StaleAccountBackend: AccountBackend {
+            var signedIn = true
+            let staleGate = TestGate()
+            var accountCalls = 0
+            func account() async throws -> AccountResponse {
+                accountCalls += 1
+                let call = accountCalls
+                if call == 2 {
+                    // 第二次（慢 refresh）拿到旧的已登录快照，等退出完成后再返回。
+                    let stale = AccountResponse(configured: true, user: AccountUser(name: "Stale", email: "stale@example.test"), googleClientId: "web-client")
+                    await staleGate.pass()
+                    return stale
+                }
+                let user = signedIn ? AccountUser(name: "Ann", email: "a@example.test") : nil
+                return AccountResponse(configured: true, user: user, googleClientId: "web-client")
+            }
+            func nativeSignInNonce() async throws -> String { "n1" }
+            func nativeSignIn(idToken: String) async throws { signedIn = true }
+            func appleSignInNonce() async throws -> String { "an1" }
+            func appleSignIn(code: String, name: String?) async throws { signedIn = true }
+            func emailSignInStart(email: String, locale: String) async throws {}
+            func emailSignInVerify(email: String, code: String) async throws { signedIn = true }
+            func signOut() async throws { signedIn = false }
+            func deleteAccount() async throws { signedIn = false }
+        }
+        let backend = StaleAccountBackend()
+        let vm = AccountViewModel(backend: backend, profile: FakeProfile(FakeAccount()), sleep: { _ in })
+        await vm.idle()
+        XCTAssertEqual(vm.state.user?.email, "a@example.test")
+
+        vm.refresh()
+        await backend.staleGate.entered()
+
+        let signedOut = Events()
+        vm.signOut(clearDeviceChoice: {}, onSignedOut: { signedOut.add("out") })
+        while signedOut.list.isEmpty { await Task.yield() }
+        backend.staleGate.open()
+        await vm.idle()
+        XCTAssertNil(vm.state.user)
+    }
+
+    @MainActor
+    func testSignOutCancelsPendingAccountRetryFromEarlierSignIn() async {
+        let backend = FakeAccount()
+        let retrySleepGate = TestGate()
+        let vm = AccountViewModel(
+            backend: backend,
+            profile: FakeProfile(backend),
+            requestGoogleIdToken: { _, _ in "tok" },
+            sleep: { _ in
+                await retrySleepGate.pass()
+                try Task.checkCancellation()
+            }
+        )
+        await vm.idle()
+        backend.failAccountTimes = 1
+        vm.signIn(onSignedIn: {})
+        await retrySleepGate.entered()
+
+        // 在登录后重试读账号的等待期间退出登录：旧重试应取消且不得把状态写回已登录。
+        vm.signOut(clearDeviceChoice: {}, onSignedOut: {})
+        retrySleepGate.open()
+        await vm.idle()
+        XCTAssertNil(vm.state.user)
+    }
 }

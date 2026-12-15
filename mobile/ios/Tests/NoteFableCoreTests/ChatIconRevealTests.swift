@@ -114,6 +114,28 @@ final class ChatIconTests: XCTestCase {
     }
 
     @MainActor
+    func testIdentityChangeIgnoresInFlightIconSaveFailureAndResetsSync() async {
+        let clock = ChatTestClock()
+        let sessions = ChatTestBox([SessionSummary(id: "s1", title: "Old", icon: "📘")])
+        let backend = newBackend(sessions)
+        let saver = Saver()
+        saver.result = false
+        let gate = ChatDeferred<Void>()
+        saver.gate = gate
+        let vm = await newViewModel(backend, saver, clock)
+
+        vm.changeSessionIcon("s1", "📕")
+        await clock.runCurrent()
+        // 图标保存尚在路上时切换身份：新身份不应收到旧身份的 iconFailed 提示或旧图标覆盖。
+        sessions.value = [SessionSummary(id: "s1", title: "New", icon: "📗")]
+        vm.onIdentityChanged()
+        gate.complete()
+        await clock.advanceUntilIdle()
+        XCTAssertNil(vm.state.notice)
+        XCTAssertEqual(vm.state.sessions.map(\.icon), ["📗"])
+    }
+
+    @MainActor
     func testIconSyncReconcilesOnlyEditsMadeAfterTheRefreshStarted() async {
         let sync = SessionIconSync { _, _ in true }
         let shown = ChatTestBox<[String: String?]>([:])

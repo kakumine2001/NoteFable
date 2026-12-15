@@ -27,6 +27,20 @@ final class ChatFindTests: XCTestCase {
         XCTAssertEqual(ranges("🖼️ 美術館と美術館", "美術館"), [[4, 7], [8, 11]])
     }
 
+    func testRangesKeepComplexEmojiIntactAndUnifyVoicedHiraganaWa() {
+        let emoji = "👩🏾‍💻"
+        let text = "\(emoji)漢字"
+        XCTAssertEqual(ranges(text, "👩"), [[0, emoji.utf16.count]])
+        XCTAssertEqual(ranges(text, "💻"), [[0, emoji.utf16.count]])
+        XCTAssertEqual(ranges(text, "漢字"), [[emoji.utf16.count, emoji.utf16.count + 2]])
+        let slices = ChatFindSpan.slices(text, base: 0, spans: [ChatFindSpan(start: 0, end: emoji.utf16.count, current: true)])
+        XCTAssertEqual(slices.map(\.text), [emoji, "漢字"])
+        XCTAssertEqual(slices.map { $0.span != nil }, [true, false])
+        // わﾞ / わ + U+3099 / ﾜﾞ / ヷ match each other in chat find.
+        XCTAssertEqual(ranges("わﾞ と ﾜﾞ と ヷ", "ヷ"), [[0, 2], [5, 7], [10, 11]])
+        XCTAssertEqual(ranges("わﾞ と ﾜﾞ と ヷ", "わﾞ"), [[0, 2], [5, 7], [10, 11]])
+    }
+
     func testSearchableTextSkipsMathAndUsesImageAlt() {
         let pieces: [AnswerInlinePiece] = [
             .text("x", AnswerInlineAttributes()),

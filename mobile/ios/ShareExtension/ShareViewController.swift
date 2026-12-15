@@ -149,7 +149,13 @@ final class ShareViewController: UIViewController {
     private func loadWebURL(_ provider: NSItemProvider) async -> String? {
         guard let item = try? await provider.loadItem(forTypeIdentifier: UTType.url.identifier, options: nil) else { return nil }
         if let url = item as? URL { return url.isFileURL ? nil : url.absoluteString }
-        if let string = item as? String { return string }
+        if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+            return url.isFileURL ? nil : url.absoluteString
+        }
+        if let string = item as? String {
+            if let url = URL(string: string), url.isFileURL { return nil }
+            return string
+        }
         return nil
     }
 
@@ -184,8 +190,25 @@ final class ShareViewController: UIViewController {
         guard let source = fileURL, source.isFileURL else { return nil }
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-        let size = (try? source.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        let values = try? source.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
+        if values?.isDirectory == true { return nil }
+        let size = values?.fileSize ?? 0
         let inferredType = UTType(filenameExtension: source.pathExtension.lowercased()) ?? .data
+        // 只提供 public.file-url 的 HEIC / GIF 等非直通图片同样转成 JPEG，避免主 App 附件校验拒绝。
+        if inferredType.conforms(to: .image), ![UTType.png, .jpeg, .webP].contains(inferredType) {
+            let stem = (source.lastPathComponent as NSString).deletingPathExtension
+            let name = Self.baseName(of: provider, fallback: stem.isEmpty ? "image" : stem) + ".jpg"
+            if size > Self.maxFileBytes {
+                return SharedFileInput(name: name, mimeType: "image/jpeg", size: size)
+            }
+            guard let jpeg = Self.transcodeToJpeg(url: source) else { return nil }
+            if jpeg.count > Self.maxFileBytes {
+                return SharedFileInput(name: name, mimeType: "image/jpeg", size: jpeg.count)
+            }
+            let target = staging.appendingPathComponent("\(UUID().uuidString)-image.jpg")
+            guard (try? jpeg.write(to: target)) != nil else { return nil }
+            return Self.input(name: name, mimeType: "image/jpeg", copiedTo: target)
+        }
         let name = Self.fileName(of: provider, url: source, type: inferredType)
         let mime = inferredType.preferredMIMEType ?? "application/octet-stream"
         if size > Self.maxFileBytes {
@@ -254,7 +277,12 @@ final class ShareViewController: UIViewController {
                     continuation.resume(returning: nil)
                     return
                 }
-                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+                let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
+                if values?.isDirectory == true {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let size = values?.fileSize ?? 0
                 let name = Self.fileName(of: provider, url: url, type: type)
                 let mime = type.preferredMIMEType ?? "application/octet-stream"
                 if size > Self.maxFileBytes {
