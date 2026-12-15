@@ -514,4 +514,53 @@ describe("public/sw.js BroadcastChannel leave saves", () => {
     expect(held).toBe(false);
     expect(sw.broadcasts).toEqual([expect.objectContaining({ type: "notefable:leave-save-done", pageId: "p1", savedVersion: 1 })]);
   });
+
+  it("preserves the original 409 conflict and latest page when probing a stale inFlightBody fails with 400 or 500", async () => {
+    const latest = makePage({ title: "Other Tab", version: 5 });
+    for (const probeStatus of [400, 500]) {
+      // 1. Direct keepalive path (leave-page-save.ts)
+      let call = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+          call += 1;
+          if (call === 1) {
+            return new Response(JSON.stringify({ error: "Changed in another tab", page: latest }), { status: 409 });
+          }
+          return new Response(JSON.stringify({ error: "Stale in-flight body rejected" }), { status: probeStatus });
+        }),
+      );
+      const { dispatchLeavePageSave } = await import("./leave-page-save");
+      const direct = dispatchLeavePageSave({
+        pageId: "p1",
+        url: "/api/pages/p1",
+        body: JSON.stringify({ title: "Fixed", version: 1 }),
+        inFlightBody: JSON.stringify({ title: "Broken", version: 1 }),
+        draftKey: "k",
+        persisted: true,
+      });
+      const directOutcome = await direct.promise;
+      expect(directOutcome).toMatchObject({ ok: false, status: 409, latest });
+
+      // 2. Service Worker path (public/sw.js)
+      let swCall = 0;
+      const sw = createSwHarness(async () => {
+        swCall += 1;
+        if (swCall === 1) {
+          return new Response(JSON.stringify({ error: "Changed in another tab", page: latest }), { status: 409 });
+        }
+        return new Response(JSON.stringify({ error: "Stale in-flight body rejected" }), { status: probeStatus });
+      });
+      const swMessage = sw.sendMessage({
+        type: "notefable:leave-save",
+        pageId: "p1",
+        url: "/api/pages/p1",
+        body: JSON.stringify({ title: "Fixed", version: 1 }),
+        inFlightBody: JSON.stringify({ title: "Broken", version: 1 }),
+        draftKey: "k",
+      });
+      await swMessage.settle();
+      expect(await swMessage.reply).toMatchObject({ ok: false, status: 409, latest });
+    }
+  });
 });

@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ updateMany: vi.fn(), findFirst: vi.fn(), claim: vi.fn() }));
+const mocks = vi.hoisted(() => ({ updateMany: vi.fn(), queryRaw: vi.fn(), claim: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "mine" }) }));
 vi.mock("@/lib/prisma", () => ({ databaseSchema: "notefable", prisma: {
-  notePage: { updateMany: mocks.updateMany, findFirst: mocks.findFirst },
+  notePage: { updateMany: mocks.updateMany },
+  $queryRaw: mocks.queryRaw,
   $transaction: async (run: (tx: unknown) => unknown) => run({ notePage: { updateMany: mocks.updateMany }, storedFile: { updateMany: mocks.claim } }),
 } }));
 import { PUT } from "./route";
@@ -16,7 +17,7 @@ describe("PUT /api/pages/:id/icon", () => {
 
   it("sets the icon on an owned, live note and bumps the version so stale saves conflict", async () => {
     mocks.updateMany.mockResolvedValue({ count: 1 });
-    mocks.findFirst.mockResolvedValue({ id: "n1", icon: "📚", version: 4 });
+    mocks.queryRaw.mockResolvedValue([{ id: "n1", kind: "note", icon: "📚", version: 4, canvasData: null }]);
     const response = await call({ icon: "📚" });
     expect(response.status).toBe(200);
     expect((await response.json()).page).toMatchObject({ id: "n1", icon: "📚", version: 4 });
@@ -25,7 +26,7 @@ describe("PUT /api/pages/:id/icon", () => {
 
   it("removes the icon with null", async () => {
     mocks.updateMany.mockResolvedValue({ count: 1 });
-    mocks.findFirst.mockResolvedValue({ id: "n1", icon: null, version: 5 });
+    mocks.queryRaw.mockResolvedValue([{ id: "n1", kind: "note", icon: null, version: 5, canvasData: null }]);
     expect((await call({ icon: null })).status).toBe(200);
     expect(mocks.updateMany.mock.calls[0][0].data.icon).toBeNull();
   });
@@ -39,16 +40,20 @@ describe("PUT /api/pages/:id/icon", () => {
     const key = "upload:page-covers/mine/0e111e3a-9e25-4944-ade7-b460580fa921.png";
     mocks.updateMany.mockResolvedValue({ count: 1 });
     mocks.claim.mockResolvedValue({ count: 1 });
-    mocks.findFirst.mockResolvedValue({ id: "n1", icon: key, version: 6 });
+    mocks.queryRaw.mockResolvedValue([{ id: "n1", kind: "note", icon: key, version: 6, canvasData: null }]);
     expect((await call({ icon: key })).status).toBe(200);
     expect(mocks.claim).toHaveBeenCalledWith({ where: { path: key.slice(7), userId: "mine", deletingAt: null }, data: { releasedAt: null } });
     expect((await call({ icon: key.replace("/mine/", "/other/") })).status).toBe(400);
     expect(mocks.updateMany).toHaveBeenCalledTimes(1);
   });
 
-  it("answers 404 for another user's, a missing or a trashed note", async () => {
+  it("answers 404 for another user's, a missing or a trashed note (including concurrent trash before read)", async () => {
     mocks.updateMany.mockResolvedValue({ count: 0 });
     expect((await call({ icon: "📚" })).status).toBe(404);
-    expect(mocks.findFirst).not.toHaveBeenCalled();
+    expect(mocks.queryRaw).not.toHaveBeenCalled();
+
+    mocks.updateMany.mockResolvedValue({ count: 1 });
+    mocks.queryRaw.mockResolvedValue([]);
+    expect((await call({ icon: "📚" })).status).toBe(404);
   });
 });

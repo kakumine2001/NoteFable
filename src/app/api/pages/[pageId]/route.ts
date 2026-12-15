@@ -9,7 +9,7 @@ import { assertCoverOwner, claimCover } from "@/lib/note-covers";
 import { assertNoteFilesOwner } from "@/lib/note-files";
 import { assertNoteWhiteboardsOwner } from "@/lib/note-whiteboards";
 import { claimNoteFiles, claimStoredFiles } from "@/lib/stored-files";
-import { NoteValidationError, readNoteRequest, validateNoteUpdate } from "@/lib/note-document";
+import { MAX_PAGE_VERSION, NoteValidationError, readNoteRequest, validateNoteUpdate } from "@/lib/note-document";
 import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
 import { scheduleNoteEmbeddingSync } from "@/lib/note-embeddings";
 import { snapshotBeforeSave } from "@/lib/note-revisions";
@@ -107,7 +107,9 @@ export async function PATCH(request: Request, context: Context) {
 async function saveCanvas(body: unknown, userId: string, pageId: string, kind: CanvasKind) {
   const input = validateCanvasPage(kind, body);
   const value = body as { version?: unknown; icon?: unknown };
-  if (!Number.isSafeInteger(value.version) || Number(value.version) < 0) throw new NoteValidationError(msg("A valid page version is required."));
+  if (!Number.isSafeInteger(value.version) || Number(value.version) < 0 || Number(value.version) > MAX_PAGE_VERSION) {
+    throw new NoteValidationError(msg("A valid page version is required."));
+  }
   const version = value.version as number;
   const iconPresent = "icon" in value;
   if (iconPresent) assertCoverOwner(input.icon, userId, "icon");
@@ -155,28 +157,31 @@ export async function DELETE(request: Request, context: Context) {
     const { pageId } = await context.params;
     const versions = new URL(request.url).searchParams.getAll("version");
     const expected = versions.length ? Number(versions[0]) : null;
-    if (expected !== null && (versions.length !== 1 || !/^\d+$/.test(versions[0]) || !Number.isSafeInteger(expected) || expected > 2147483647)) {
+    if (expected !== null && (versions.length !== 1 || !/^\d+$/.test(versions[0]) || !Number.isSafeInteger(expected) || expected > MAX_PAGE_VERSION)) {
       throw new NoteValidationError(msg("A valid page version is required."));
     }
     const ids = await prisma.$transaction(async (tx) => {
       // 同時に別のページをこのページの下へ移されても、取り残さない。
       await lockNoteOrder(tx, user.id);
-      const subtree = [pageId, ...await descendantIds(tx, user.id, pageId)];
       const data = { deletedAt: new Date() };
       const owner = { userId: user.id, deletedAt: null };
-      if (expected !== null) {
-        // 無効ブロックを破棄する操作。直前に別端末で更新されていれば子ページも含めてゴミ箱へ移さない。
-        const changed = await tx.notePage.updateMany({ where: { ...owner, id: pageId, version: expected }, data });
-        if (!changed.count) {
+      // まず対象ルートが生きていること（version 指定時は版一致も）を原子的に確かめてから子孫をゴミ箱へ移す。
+      // すでにゴミ箱にあるルートに対する再 DELETE で、別経路で生き残った子ページを巻き込まない。
+      const changed = await tx.notePage.updateMany({
+        where: expected !== null ? { ...owner, id: pageId, version: expected } : { ...owner, id: pageId },
+        data,
+      });
+      if (!changed.count) {
+        if (expected !== null) {
           const current = await tx.notePage.findFirst({ where: { ...owner, id: pageId }, select: { id: true } });
           if (!current) return null;
           throw new NoteValidationError(msg("This page was changed in another tab."), 409);
         }
-        if (subtree.length > 1) await tx.notePage.updateMany({ where: { ...owner, id: { in: subtree.slice(1) } }, data });
-        return subtree;
+        return null;
       }
-      const result = await tx.notePage.updateMany({ where: { ...owner, id: { in: subtree } }, data });
-      return result.count && subtree;
+      const children = await descendantIds(tx, user.id, pageId);
+      if (children.length) await tx.notePage.updateMany({ where: { ...owner, id: { in: children } }, data });
+      return [pageId, ...children];
     });
     if (!ids) return NextResponse.json({ error: msg("Page not found.") }, { status: 404 });
     // 期限切れのゴミ箱の掃除は応答後に回し、この操作の応答時間と成否に影響させない。

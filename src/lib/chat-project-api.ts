@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { Prisma } from "@/generated/prisma/client";
 import { NoteValidationError } from "@/lib/note-document";
+import { lockNoteOrder } from "@/lib/note-order-lock";
 import { MAX_GROUP_NAME, MAX_NOTE_GROUPS } from "@/lib/note-groups";
 import { DATABASE_SCHEMA } from "@/lib/database-url";
 import { StorageLimitError, STORAGE_LIMIT_CODE } from "@/lib/usage-plans";
@@ -281,6 +282,9 @@ export async function deleteUnifiedProject(
   projectId: string,
 ): Promise<boolean> {
   return db.$transaction(async (tx) => {
+    // Match legacy deletion, page moves and reference updates before locking the file list.
+    await lockNoteOrder(tx, userId);
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${projectId}))`;
     await lockProjectFiles(tx, projectId);
     const files = await tx.chatProjectFile.findMany({
       where: { projectId, project: { userId } },

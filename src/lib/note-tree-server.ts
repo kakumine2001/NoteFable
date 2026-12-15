@@ -84,17 +84,14 @@ export async function descendantIds(tx: Tx, userId: string, rootId: string, { li
   return rows.map((row) => row.id).filter((id) => id !== rootId);
 }
 
-// 並べ替え・移動・作成・複製で、同じ利用者の一覧の操作を順番に行う（並べ替えの API と同じ鍵）。
-export async function lockNoteOrder(tx: Tx, userId: string) {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`note-order:${userId}`}))`;
-}
+export { lockNoteOrder } from "@/lib/note-order-lock";
 
 // 親として使えるか確かめ、その親のプロジェクトを返す。自分自身・自分の子孫は親にできない（輪になる）。
 export async function resolveParent(tx: Tx, userId: string, pageId: string | null, parentId: string) {
   if (pageId && parentId === pageId) throw new NoteValidationError(msg("A page cannot be moved into itself."));
   const parent = await tx.notePage.findFirst({ where: { id: parentId, userId, deletedAt: null }, select: { id: true, projectId: true } });
   if (!parent) throw new NoteValidationError(msg("Page not found."), 404);
-  if (pageId && (await descendantIds(tx, userId, pageId)).includes(parentId)) throw new NoteValidationError(msg("A page cannot be moved into its own sub-page."));
+  if (pageId && (await descendantIds(tx, userId, pageId, { live: false })).includes(parentId)) throw new NoteValidationError(msg("A page cannot be moved into its own sub-page."));
   return parent;
 }
 

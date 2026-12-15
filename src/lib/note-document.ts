@@ -16,6 +16,8 @@ export const INVALID_NOTE_BLOCK = msg("This note contains an unsupported or inva
 // 数式（TeX）1 つのソースの長さの上限。ブロックの数式も行内の数式も同じ。
 export const MAX_MATH_LATEX = 10_000;
 export const MAX_NOTE_TITLE = 200;
+// PostgreSQL INT4 の上限。これを超える版番号を DB 問い合わせへ渡すと型溢れで 503 になるため、検証段階で 400 にする。
+export const MAX_PAGE_VERSION = 2_147_483_647;
 
 // Notion のカバーギャラリーに近いプリセット。任意 URL は受け付けず、キーだけを保存する。
 export const NOTE_COVERS = {
@@ -306,7 +308,9 @@ export function topLevelJsonFields(text: string): { keys: Set<string>; strings: 
 
 export function validateNoteUpdate(value: unknown) {
   const content = validateNoteContent(value);
-  if (!object(value) || !Number.isSafeInteger(value.version) || Number(value.version) < 0) throw new NoteValidationError(msg("A valid page version is required."));
+  if (!object(value) || !Number.isSafeInteger(value.version) || Number(value.version) < 0 || Number(value.version) > MAX_PAGE_VERSION) {
+    throw new NoteValidationError(msg("A valid page version is required."));
+  }
   // 旧クライアントや旧下書きは icon/cover/coverPosition を送らない。送られた項目だけを更新し、
   // 省略された項目は保存済みの値を残す（null で上書きしない）。
   const present = NOTE_META_FIELDS.filter((key) => key in value);

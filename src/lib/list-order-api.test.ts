@@ -55,4 +55,33 @@ describe("owned list reordering", () => {
     expect((await reorderList(req({ id: "a", targetId: "b", after: "yes" }), "chat")).status).toBe(400);
     expect(mocks.find).not.toHaveBeenCalled();
   });
+
+  it("clamps a trashed target.parentId (absent from live rows) to null instead of attaching the moved page to a trashed parent", async () => {
+    mocks.find.mockResolvedValue([
+      { id: "a", position: 1, projectId: null, parentId: null },
+      { id: "b", position: 2, projectId: "proj-1", parentId: "trashed-parent" },
+    ]);
+    mocks.queryRaw.mockResolvedValue([]);
+    const response = await reorderList(req({ id: "a", targetId: "b", after: true }), "note");
+    expect(response.status).toBe(200);
+    expect((await response.json()).items).toEqual([
+      { id: "b", position: 1 },
+      { id: "a", position: 2, groupId: "proj-1", projectId: "proj-1", parentId: null },
+    ]);
+    const parentWrite = mocks.sql.mock.calls.find(([arg]) => (arg as { sql?: string }).sql?.includes('SET "parentId"'))?.[0] as { values: unknown[] };
+    expect(parentWrite.values[0]).toBeNull();
+  });
+
+  it("rejects reordering next to a descendant reachable through a trashed intermediate node", async () => {
+    mocks.find.mockResolvedValue([
+      { id: "root", position: 1, projectId: null, parentId: null },
+      { id: "grandchild", position: 2, projectId: null, parentId: "trashed-mid" },
+    ]);
+    mocks.queryRaw.mockImplementation(async (query: { sql: string }) => (
+      query.sql.includes('c."deletedAt" IS NULL') ? [] : [{ id: "trashed-mid" }, { id: "grandchild" }]
+    ));
+    const response = await reorderList(req({ id: "root", targetId: "grandchild", after: true }), "note");
+    expect(response.status).toBe(400);
+    expect(mocks.sql).toHaveBeenCalledTimes(1); // Only the advisory lock, no writes.
+  });
 });

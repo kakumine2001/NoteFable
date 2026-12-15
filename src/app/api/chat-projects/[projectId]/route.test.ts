@@ -207,12 +207,16 @@ describe("deleting a unified project via /api/chat-projects/:id", () => {
     expect((await DELETE(new Request("http://localhost/api/chat-projects/p", { method: "DELETE" }), context)).status).toBe(404);
     expect(mocks.releaseFiles).not.toHaveBeenCalled();
 
+    mocks.deleteProject.mockClear();
     mocks.deleteProject.mockResolvedValue({ count: 1 });
+    mocks.lock.mockClear();
     const response = await DELETE(new Request("http://localhost/api/chat-projects/p", { method: "DELETE" }), context);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true });
+    // ページの移動・複製・並べ替え・復元と同じロック順で直列化してから削除する。
+    expect(mocks.lock.mock.calls.map(call => call[1])).toEqual(["note-order:mine", "p", "notefable-project-files:p"]);
+    expect(mocks.lock.mock.invocationCallOrder[2]).toBeLessThan(mocks.deleteProject.mock.invocationCallOrder[0]);
     expect(mocks.deleteProject).toHaveBeenCalledWith({ where: { id: "p", userId: "mine" } });
-    expect(mocks.lock.mock.calls.at(-1)?.[1]).toBe("notefable-project-files:p");
     expect(mocks.findFiles).toHaveBeenCalledWith({ where: { projectId: "p", project: { userId: "mine" } }, select: { storagePath: true } });
     expect(mocks.releaseFiles).toHaveBeenCalledExactlyOnceWith({
       where: { userId: "mine", kind: "PROJECT_FILE", path: { in: ["project-files/mine/doc.pdf"] }, deletingAt: null },

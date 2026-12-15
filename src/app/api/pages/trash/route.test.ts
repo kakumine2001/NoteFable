@@ -1,7 +1,7 @@
 import type * as NextServer from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ findMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn(), descendants: vi.fn(), setGroup: vi.fn(), after: [] as (() => unknown)[] }));
+const mocks = vi.hoisted(() => ({ findMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn(), lockNoteOrder: vi.fn(), descendants: vi.fn(), setGroup: vi.fn(), after: [] as (() => unknown)[] }));
 vi.mock("next/server", async (load) => ({ ...(await load<typeof NextServer>()), after: (task: () => unknown) => { mocks.after.push(task); } }));
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "mine" }) }));
 vi.mock("@/lib/prisma", () => {
@@ -10,7 +10,7 @@ vi.mock("@/lib/prisma", () => {
 });
 // サブページの探索（再帰の SQL）とグループの書き込みは note-tree-server に任せる。
 vi.mock("@/lib/note-tree-server", async (original) => ({
-  ...(await original<typeof import("@/lib/note-tree-server")>()), lockNoteOrder: async () => {}, descendantIds: mocks.descendants, setSubtreeGroup: mocks.setGroup,
+  ...(await original<typeof import("@/lib/note-tree-server")>()), lockNoteOrder: mocks.lockNoteOrder, descendantIds: mocks.descendants, setSubtreeGroup: mocks.setGroup,
 }));
 import { DELETE as emptyTrash, GET as listTrash } from "./route";
 import { DELETE as deleteForever, POST as restore } from "./[pageId]/route";
@@ -81,10 +81,11 @@ describe("DELETE /api/pages/trash (empty the trash)", () => {
 
   const empty = (query = "") => emptyTrash(new Request(`http://localhost/api/pages/trash${query}`, { method: "DELETE" }));
 
-  it("permanently deletes only this user's trashed notes and reports how many", async () => {
+  it("permanently deletes only this user's trashed notes under the per-user order lock and reports how many", async () => {
     mocks.deleteMany.mockResolvedValue({ count: 4 });
     const response = await empty();
     expect(await response.json()).toEqual({ ok: true, count: 4 });
+    expect(mocks.lockNoteOrder).toHaveBeenCalledWith(expect.anything(), "mine");
     expect(mocks.deleteMany).toHaveBeenCalledWith({ where: { userId: "mine", deletedAt: { not: null } } });
   });
 
@@ -133,6 +134,9 @@ describe("POST /api/pages/trash/:pageId (restore)", () => {
     });
     const response = await restore(call("POST"), context);
     expect(response.status).toBe(200);
+    // 親子関係の検証クエリにも userId を付けて他ユーザーの行に触れないようにする。
+    const parentCheck = mocks.findMany.mock.calls.find(([arg]) => arg.select?.parentId && !arg.select?.title)?.[0];
+    expect(parentCheck?.where).toEqual({ id: { in: ["c1"] }, userId: "mine" });
     expect(mocks.updateMany).toHaveBeenCalledWith({ where: { id: { in: ["n1", "c1"] }, userId: "mine" }, data: { deletedAt: null } });
     expect(mocks.updateMany).toHaveBeenCalledWith({ where: { id: "n1", userId: "mine" }, data: { parentId: null } });
     expect(mocks.setGroup).not.toHaveBeenCalled();
@@ -165,9 +169,18 @@ describe("DELETE /api/pages/trash/:pageId (delete forever)", () => {
     mocks.deleteMany.mockResolvedValue({ count: 2 });
     const response = await deleteForever(call("DELETE"), context);
     expect(await response.json()).toEqual({ ok: true, ids: ["n1", "c1"] });
+    expect(mocks.lockNoteOrder).toHaveBeenCalledWith(expect.anything(), "mine");
     expect(mocks.findFirst).toHaveBeenCalledWith({ where: { id: "n1", userId: "mine", deletedAt: { not: null } }, select: { id: true } });
     expect(mocks.descendants).toHaveBeenCalledWith(expect.anything(), "mine", "n1", { live: false });
     expect(mocks.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ["n1", "c1"] }, userId: "mine", deletedAt: { not: null } } });
+  });
+
+  it("answers 404 when deleteMany removes 0 rows (e.g. restored concurrently)", async () => {
+    mocks.findFirst.mockResolvedValue({ id: "n1" });
+    mocks.findMany.mockResolvedValue([{ id: "n1" }]);
+    mocks.deleteMany.mockResolvedValue({ count: 0 });
+    expect((await deleteForever(call("DELETE"), context)).status).toBe(404);
+    expect(mocks.lockNoteOrder).toHaveBeenCalledWith(expect.anything(), "mine");
   });
 
   it("cannot delete a live note or another user's note through the trash", async () => {

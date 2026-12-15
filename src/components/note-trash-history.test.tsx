@@ -7,7 +7,7 @@ import { createPageFromChat } from "./create-page-dialog";
 import { NoteHistoryDialog, previewMarkdown, REVISION_REASON_LABELS, relativeTime } from "./note-history-dialog";
 import { NoteShareDialog } from "./note-share-dialog";
 import { NoteTrashDialog, trashTimeLabel } from "./note-trash-dialog";
-import { resetDialogCaches } from "@/lib/dialog-cache";
+import { getCachedNoteRevisions, invalidateCachedNoteRevisions, resetDialogCaches } from "@/lib/dialog-cache";
 import { fetchWorkspacePageList, resetWorkspacePageListForTests } from "@/lib/workspace-page-list";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -260,6 +260,36 @@ describe("dialog mutation hooks detach shared workspace page list coalescing", (
       await expect(postCall).resolves.toEqual({ status: "ok", pages: postRows });
       await act(async () => { root.unmount(); await settle(); });
     }
+  });
+
+  it("does not repopulate the revisions cache when a mutation invalidates revisions while GET /revisions is in flight", async () => {
+    resetDialogCaches();
+    const { root } = setupDom();
+    let resolveList!: (res: Response) => void;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages/n1/revisions" && method === "GET") {
+        return new Promise<Response>((resolve) => { resolveList = resolve; });
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${url}`));
+    }));
+
+    await act(async () => {
+      root.render(<NoteHistoryDialog noteId="n1" getVersion={() => 1} flush={async () => true} onRestored={() => {}} onClose={() => {}} />);
+      await settle();
+    });
+
+    // While GET /revisions is still in flight, another edit / restore invalidates the revisions cache.
+    invalidateCachedNoteRevisions("n1");
+    await act(async () => {
+      resolveList(Response.json({
+        revisions: [{ id: "r1", title: "Stale Snapshot", reason: "AUTO", version: 1, createdAt: iso(now) }],
+      }));
+      await settle();
+    });
+
+    expect(getCachedNoteRevisions("n1")).toBeNull();
+    await act(async () => { root.unmount(); await settle(); });
   });
 
   it("detaches in-flight page list reads when NoteShareDialog PUT /api/pages/:id/share settles (fulfilled or rejected)", async () => {

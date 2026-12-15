@@ -312,7 +312,7 @@ export async function applyProposal(userId: string, id: string, { auto = false, 
         await lockNoteOrder(tx, userId);
         const parent = create!.parentId ? await resolveParent(tx, userId, null, create!.parentId) : null;
         const projectId = parent ? parent.projectId : create!.projectId ?? null;
-        // Project deletion clears projectId without taking the page-order lock.
+        // Keep the resolved project live through insertion, including FK updates.
         if (projectId) await lockOwnedProject(tx, userId, projectId);
         if (!await autoApplyCreateAllowed(tx, { userId, panelPageId }, parent, projectId)) {
           throw new NoteValidationError("The destination is no longer within the open page or its project. The proposal is waiting for the user to apply it.", 409);

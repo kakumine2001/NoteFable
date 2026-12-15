@@ -1,15 +1,13 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { assertCanvasFilesOwner, emptyCanvasData, validateCanvasData, type CanvasData } from "@/lib/canvas-document";
-import { prepareCanvas, readCanvasData, writeCanvas } from "@/lib/canvas-store";
+import { prepareCanvas, readOwnedPage, writeCanvas } from "@/lib/canvas-store";
 import { placementProject } from "@/lib/note-create";
 import { assertCoverOwner, claimCover } from "@/lib/note-covers";
 import { isEmojiIcon } from "@/lib/emoji-icon";
 import { MAX_NOTE_TITLE, NoteValidationError, uploadedCoverPath, validateNoteContent } from "@/lib/note-document";
 import { assertNoteFilesOwner } from "@/lib/note-files";
 import { assertNoteWhiteboardsOwner } from "@/lib/note-whiteboards";
-import { PAGE_FULL_SELECT, serializePageRow } from "@/lib/note-tree-server";
-import { isCanvasKind, pageKindOf, type CanvasKind, type PageKind } from "@/lib/page-kinds";
-import { prisma } from "@/lib/prisma";
+import type { CanvasKind, PageKind } from "@/lib/page-kinds";
 import { claimNoteFiles, claimStoredFiles } from "@/lib/stored-files";
 import { fmt, msg } from "@/lib/i18n/translate";
 import type { PageAdapter, PageSnapshot, ProposedContent } from "@/lib/page-ai/adapter";
@@ -148,12 +146,7 @@ function byteLength(data: CanvasData) {
   return new TextEncoder().encode(JSON.stringify(data)).byteLength;
 }
 
-// 応答に返すページ（GET /api/pages/:id と同じ形）。ホワイトボード・スライドは版を読んでから本体を読む（版より新しい本体を返さない）。
+// 応答に返すページ（GET /api/pages/:id と同じ形）。ホワイトボード・スライドも 1 本の SQL（LEFT JOIN）で原子的に読む。
 export async function loadFullPage(userId: string, pageId: string) {
-  const rawPage = await prisma.notePage.findFirst({ where: { id: pageId, userId, deletedAt: null }, select: PAGE_FULL_SELECT });
-  if (!rawPage) return null;
-  const page = serializePageRow(rawPage);
-  const kind = pageKindOf(page);
-  if (!isCanvasKind(kind)) return page;
-  return { ...page, data: await readCanvasData(userId, pageId) ?? emptyCanvasData(kind) };
+  return readOwnedPage(userId, pageId);
 }

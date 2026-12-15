@@ -1,6 +1,6 @@
 import { validateCanvasData } from "@/lib/canvas-document";
 import { isEmojiIcon } from "@/lib/emoji-icon";
-import { MAX_NOTE_TITLE, uploadedCoverPath } from "@/lib/note-document";
+import { MAX_NOTE_TITLE, MAX_PAGE_VERSION, uploadedCoverPath } from "@/lib/note-document";
 import type { CanvasKind } from "@/lib/page-kinds";
 import type { NoteContent, NotePage } from "@/types/notes";
 
@@ -11,7 +11,7 @@ export function parseCanvasDraft(kind: CanvasKind, cached: string, page: Pick<No
   try { parsed = JSON.parse(cached); } catch { return undefined; }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
   const draft = parsed as { title?: unknown; icon?: unknown; data?: unknown; version?: unknown };
-  if (!Number.isSafeInteger(draft.version) || typeof draft.title !== "string" || draft.title.length > MAX_NOTE_TITLE) return undefined;
+  if (!Number.isSafeInteger(draft.version) || (draft.version as number) < 0 || (draft.version as number) > MAX_PAGE_VERSION || typeof draft.title !== "string" || draft.title.length > MAX_NOTE_TITLE) return undefined;
   const icon = draft.icon === null || (typeof draft.icon === "string" && (isEmojiIcon(draft.icon) || uploadedCoverPath(draft.icon))) ? draft.icon as string | null : page.icon ?? null;
   try {
     const { data } = validateCanvasData(kind, draft.data);
