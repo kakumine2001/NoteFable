@@ -41,7 +41,7 @@ import {
 import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
 import { getIdentityRevision, hasEstablishedIdentity, identityFetch, isIdentityCurrent, markIdentityEstablished, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import { cacheToken, currentIdentityScope, evictCached, evictCachedBelow, isCachedRow, PAGES_CACHE_KEY, pageCacheKey, persistentCacheReadable, readCached, subscribeNativeCacheScopeChange, subscribePersistentCacheWipe, writeCached, type CacheToken } from "@/lib/persistent-cache";
-import { clearAllUnconfirmedSaves, clearLegacyUnconfirmedSave, clearPageUnconfirmedSaves, clearUnconfirmedSave, matchesUnconfirmedSave, recordUnconfirmedSave } from "@/lib/unconfirmed-saves";
+import { clearAllUnconfirmedSaves, clearLegacyUnconfirmedSave, clearPageUnconfirmedSaves, clearUnconfirmedSave, hasUnconfirmedSave, matchesUnconfirmedSave, recordUnconfirmedSave } from "@/lib/unconfirmed-saves";
 import { draftEntries, NoteDraftStorage, storedDraft } from "@/lib/note-draft-storage";
 import { safeSlice } from "@/lib/page-ai/clip";
 import { isClientRequestId } from "@/lib/page-ai/ids";
@@ -319,9 +319,11 @@ function recoverDraft(page: NotePage, primary: string, previous?: NotePage) {
       if (!draft) continue;
       // An older confirmed body can still prove that its own backup was
       // saved, even when a different tab has since saved a new version.
-      if (!draftSavedIn(draft, page) && !(previous && previous.version < page.version && draftSavedIn(draft, previous))) {
-        return { backup, draft };
-      }
+      // A lost response followed by Undo can also look just like the old
+      // page. Only the fresh body can settle that outstanding write.
+      const confirmedEarlier = previous && previous.version < page.version && draftSavedIn(draft, previous)
+        && !(draft.recoveryId && hasUnconfirmedSave(currentIdentityScope(), page.id, draft.version, draft.recoveryId));
+      if (!confirmedEarlier && !draftSavedIn(draft, page)) return { backup, draft };
       backup.clear();
       if (draft.recoveryId) clearUnconfirmedSave(page.id, draft.recoveryId);
     }
@@ -331,14 +333,20 @@ function recoverDraft(page: NotePage, primary: string, previous?: NotePage) {
 
 // この端末に残るページの下書き（ノート・ホワイトボード・スライド）が、version より新しい版を元に書かれているか。そうなら、別のタブが
 // version より新しい版を保存し、その上の未保存の編集（取り消しなど）を下書きに残している。version までの本文（先読み・端末キャッシュ・
-// このタブの保存済みのキュー）では、その下書きを復元することも、保存済みと判断することもできない。版だけを見て、中身の検証は
-// サーバーから読み直したあとのいつもの復元に任せる。読めない下書きは無視する（通常の復元と同じ）。
-function storedDraftNewerThan(id: string, kind: PageKind, version: number): boolean {
+// このタブの保存済みのキュー）では、その下書きを復元することも、保存済みと判断することもできない。
+function draftNeedsRefresh(page: NotePage, cached: boolean): boolean {
+  const kind = pageKindOf(page);
   try {
-    for (const { raw } of draftEntries((isCanvasKind(kind) ? CANVAS_DRAFT_PREFIX : DRAFT_PREFIX) + id)) {
-      let base: unknown;
-      try { base = JSON.parse(raw)?.version; } catch { continue; }
-      if (typeof base === "number" && Number.isSafeInteger(base) && base > version && base <= MAX_PAGE_VERSION) return true;
+    for (const { raw } of draftEntries((isCanvasKind(kind) ? CANVAS_DRAFT_PREFIX : DRAFT_PREFIX) + page.id)) {
+      let parsed: { version?: unknown; recoveryId?: unknown } | null;
+      try { parsed = JSON.parse(raw); } catch { continue; }
+      const base = parsed?.version;
+      if (typeof base !== "number" || !Number.isSafeInteger(base) || base < page.version || base > MAX_PAGE_VERSION) continue;
+      if (base === page.version && !(cached && typeof parsed?.recoveryId === "string"
+        && hasUnconfirmedSave(currentIdentityScope(), page.id, base, parsed.recoveryId))) continue;
+      // An unusable backup must not prevent opening a valid cached page offline.
+      if (isCanvasKind(kind) && loadedCanvasDraftParser && !loadedCanvasDraftParser.parseCanvasDraft(kind, raw, page)) continue;
+      return true;
     }
   } catch { /* Storage may be unavailable. */ }
   return false;
@@ -1034,7 +1042,7 @@ export function useNotePages(
     // 保存・違えば衝突）に任せる。読み直せなければ下書きを残したまま開かない。このタブの未保存の編集があるキューはそのまま使う。
     let previousSavedPage: NotePage | undefined;
     if (usableExisting && !usableExisting.dirty && usableExisting.status === "saved" && usableExisting.externalRevision === undefined
-      && storedDraftNewerThan(id, pageKindOf(usableExisting.page), usableExisting.version)
+      && draftNeedsRefresh(usableExisting.page, true)
       && !flushCanvasEditorsSync(id, displayedId.current !== id) && !usableExisting.dirty) {
       previousSavedPage = usableExisting.page;
       usableExisting.dispose();
@@ -1048,7 +1056,7 @@ export function useNotePages(
       existing = undefined;
       usableExisting = undefined;
     }
-    if (!usableExisting && prefetchedEntry && storedDraftNewerThan(id, pageKindOf(prefetchedEntry.page), prefetchedEntry.page.version)) {
+    if (!usableExisting && prefetchedEntry && draftNeedsRefresh(prefetchedEntry.page, true)) {
       previousSavedPage = prefetchedEntry.page;
       prefetched.current.delete(id);
       diskPages.current.delete(id);
@@ -1188,7 +1196,7 @@ export function useNotePages(
         }
         // 下書きを復元する取得が、下書きの元の版より古い本文を返した（別のタブが保存する前に始まった先読みに相乗りした）。
         // 一度だけ取り直す。それでも古ければ（サーバーが知らない版の下書き）、下書きを残したまま衝突として開く。
-        if (!refetchedForDraft && (!existingNow || existingNow.gone) && !hasGoneDirty && storedDraftNewerThan(id, kind, fetched.page.version)) {
+        if (!refetchedForDraft && (!existingNow || existingNow.gone) && !hasGoneDirty && draftNeedsRefresh(fetched.page, false)) {
           previousSavedPage ??= fetched.page;
           refetchedForDraft = true;
           continue;

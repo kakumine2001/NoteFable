@@ -196,6 +196,7 @@ import {
   cacheToken,
   flushPersistentCacheForTests,
   memoryCacheBackend,
+  currentIdentityScope,
   NATIVE_CACHE_SCOPE_EVENT,
   PAGES_CACHE_KEY,
   pageCacheKey,
@@ -207,7 +208,7 @@ import {
 } from "./persistent-cache";
 import { fetchWorkspacePageList, resetWorkspacePageListForTests } from "./workspace-page-list";
 import { draftFingerprint, resetLeaveSaveBridgeForTests, type LeaveSaveDoneMessage } from "./leave-page-save";
-import { UNCONFIRMED_SAVE_PREFIX } from "./unconfirmed-saves";
+import { recordUnconfirmedSave, UNCONFIRMED_SAVE_PREFIX } from "./unconfirmed-saves";
 import { PAGE_LIST_SYNC_TIMING, receiveRemotePageListChangeForTests, resetPageListSyncForTests } from "./page-list-sync";
 
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void };
@@ -4896,6 +4897,49 @@ describe("useNotePages recovered drafts the server already holds", () => {
     expect(server.patches[0]).toMatchObject({ version: 6, blocks: oldPage.blocks });
     expect(storage.has(alternate)).toBe(false);
     expect(storage.has(NOTE_KEY)).toBe(first === "unreadable");
+  });
+
+  it.each([false, true])("preserves an undo to the cached content after a lost acknowledgement (second slot %s)", async second => {
+    const { storage } = createFakeBrowser();
+    resetPersistentCacheForTests({ backend: memoryCacheBackend() });
+    try {
+      const x = savedNote(5);
+      const server = stubVersionedServer(x);
+      const hook = hookRuntime.mount(() => useNotePages(true));
+      await flushMicrotasks();
+      hook.current.prefetch("a", true);
+      await flushMicrotasks();
+      expect(hook.current.hasCached("a")).toBe(true);
+      server.page = withText(x, "Save landed but the reply was lost", 6);
+      const scope = currentIdentityScope();
+      expect(scope).toBeTruthy();
+      recordUnconfirmedSave(scope, "a", 5, server.page, "undo");
+      storage.set(NOTE_KEY, JSON.stringify({ ...JSON.parse(draftJson(x, 5)), recoveryId: "undo" }));
+      if (second) storage.set(NOTE_KEY + ":tab:other", draftJson(server.page, 6));
+      await hook.current.select("a", "push");
+      await flushMicrotasks();
+      expect(hook.current.active!.readCurrent()).toMatchObject({ version: 6, status: "pending", content: { blocks: x.blocks } });
+      await vi.advanceTimersByTimeAsync(1200);
+      expect(server.page).toMatchObject({ version: 7, blocks: x.blocks });
+    } finally { resetPersistentCacheForTests(); }
+  });
+
+  it.each(["", ":tab:other"])("can open a prefetched board offline despite an invalid higher draft (slot %s)", async suffix => {
+    const { storage } = createFakeBrowser();
+    const board: NotePage = { ...makePage("w", "Board", 5), kind: "whiteboard", data: { elements: [] } };
+    stubVersionedServer(board);
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    hook.current.prefetch("w", true);
+    await flushMicrotasks();
+    expect(hook.current.hasCached("w")).toBe(true);
+    const key = CANVAS_DRAFT_PREFIX + "w" + suffix;
+    storage.set(key, JSON.stringify({ version: 6, title: "Board", data: null }));
+    vi.mocked(fetch).mockRejectedValue(new TypeError("offline"));
+    await hook.current.select("w", "push");
+    await flushMicrotasks();
+    expect(hook.current.active?.readCurrent()).toMatchObject({ version: 5, status: "saved", dirty: false });
+    expect(storage.has(key)).toBe(false);
   });
 
   it("keeps both tabs' work when neither backup matches a confirmed page", async () => {

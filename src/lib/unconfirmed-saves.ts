@@ -168,11 +168,19 @@ export function recordUnconfirmedSave(scope: string | null, pageId: string, vers
   }
 }
 
+function confirmation(scope: string | null, pageId: string, version: number, recoveryId: string) {
+  if (!scope) return null;
+  const record = readRecord(pageId, recoveryId);
+  return record && record.scope === scope && record.pageId === pageId && record.version === version && record.recoveryId === recoveryId ? record : null;
+}
+
+export function hasUnconfirmedSave(scope: string | null, pageId: string, version: number, recoveryId: string): boolean {
+  return confirmation(scope, pageId, version, recoveryId) !== null;
+}
+
 export function matchesUnconfirmedSave(scope: string | null, page: NotePage, baseVersion: number, recoveryId: string): boolean {
-  if (!scope || page.version !== baseVersion + 1) return false;
-  const record = readRecord(page.id, recoveryId);
-  if (!record || record.scope !== scope || record.pageId !== page.id || record.version !== baseVersion || record.recoveryId !== recoveryId) return false;
-  return record.digests.includes(savedContentDigest(page));
+  if (page.version !== baseVersion + 1) return false;
+  return confirmation(scope, page.id, baseVersion, recoveryId)?.digests.includes(savedContentDigest(page)) ?? false;
 }
 
 export function clearUnconfirmedSave(pageId: string, recoveryId: string) {
