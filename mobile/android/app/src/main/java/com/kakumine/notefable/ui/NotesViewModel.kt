@@ -500,6 +500,10 @@ class NotesViewModel(
         if (owner == identity) pickerPagesCache = pages
     }
 
+    fun invalidatePickerPagesCache() {
+        pickerPagesCache = null
+    }
+
     private fun putShareCache(pageId: String, share: com.kakumine.notefable.data.NoteShareState, owner: Int) {
         if (owner != identity) return
         shareCache.remove(pageId)

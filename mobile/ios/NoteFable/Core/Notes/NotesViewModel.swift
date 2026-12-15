@@ -122,6 +122,10 @@ final class NotesViewModel {
         }
     }
 
+    func invalidatePickerPagesCache() {
+        pickerPagesCache = nil
+    }
+
     private func putShareCache(_ pageId: String, _ share: NoteShareState, owner: Int) {
         guard owner == identity else { return }
         shareCache[pageId] = share
@@ -592,6 +596,7 @@ final class NotesViewModel {
 
     /// 编辑器停靠时也可能收到后台完成的页面变更。
     func onEmbedPagesChanged() {
+        invalidatePickerPagesCache()
         refresh()
         onWorkspacePagesChanged?(true)
     }
