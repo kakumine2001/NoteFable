@@ -368,6 +368,7 @@ export const id: Record<string, string> = {
   "Move page": "Pindahkan halaman",
   "Move page to Trash?": "Pindahkan halaman ke Sampah?",
   "Move to": "Pindahkan ke",
+  "Discard the unsaved draft and move this page to Trash? Only the last saved version can be restored.": "Buang draf yang belum disimpan dan pindahkan halaman ini ke Sampah? Hanya versi terakhir yang disimpan yang dapat dipulihkan.",
   "Move to Trash": "Pindahkan ke Sampah",
   "Move to project": "Pindahkan ke proyek",
   "Move {title} to Trash": "Pindahkan {title} ke Sampah",

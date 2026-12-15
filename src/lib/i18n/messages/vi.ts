@@ -368,6 +368,7 @@ export const vi: Record<string, string> = {
   "Move page": "Di chuyển trang",
   "Move page to Trash?": "Chuyển trang vào Thùng rác?",
   "Move to": "Di chuyển đến",
+  "Discard the unsaved draft and move this page to Trash? Only the last saved version can be restored.": "Bỏ bản nháp chưa lưu và chuyển trang này vào thùng rác? Bạn chỉ có thể khôi phục phiên bản đã lưu gần nhất.",
   "Move to Trash": "Chuyển vào Thùng rác",
   "Move to project": "Chuyển vào dự án",
   "Move {title} to Trash": "Chuyển “{title}” vào Thùng rác",

@@ -496,6 +496,7 @@ export const zhHant: Record<string, string> = {
   "Diamond": "菱形",
   "Didn't get it?": "沒收到？",
   "Discard": "放棄",
+  "Discard the unsaved draft and move this page to Trash? Only the last saved version can be restored.": "要放棄未儲存的草稿並將此頁面移到回收站嗎？恢復時只能找回上次儲存的版本。",
   "Discard this unsaved draft and load the latest version?": "放棄尚未儲存的草稿，載入最新版本？",
   "Discarded": "已放棄",
   "Dismiss": "關閉提示",

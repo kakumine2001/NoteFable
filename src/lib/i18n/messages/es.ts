@@ -368,6 +368,7 @@ export const es: Record<string, string> = {
   "Move page": "Mover página",
   "Move page to Trash?": "¿Mover la página a la papelera?",
   "Move to": "Mover a",
+  "Discard the unsaved draft and move this page to Trash? Only the last saved version can be restored.": "¿Descartar el borrador sin guardar y mover esta página a la papelera? Solo podrás restaurar la última versión guardada.",
   "Move to Trash": "Mover a la papelera",
   "Move to project": "Mover al proyecto",
   "Move {title} to Trash": "Mover {title} a la papelera",

@@ -368,6 +368,7 @@ export const th: Record<string, string> = {
   "Move page": "ย้ายหน้า",
   "Move page to Trash?": "ย้ายหน้าไปที่ถังขยะหรือไม่?",
   "Move to": "ย้ายไปยัง",
+  "Discard the unsaved draft and move this page to Trash? Only the last saved version can be restored.": "ทิ้งฉบับร่างที่ยังไม่ได้บันทึกและย้ายหน้านี้ไปที่ถังขยะไหม คุณจะกู้คืนได้เฉพาะเวอร์ชันที่บันทึกล่าสุดเท่านั้น",
   "Move to Trash": "ย้ายไปที่ถังขยะ",
   "Move to project": "ย้ายไปยังโปรเจกต์",
   "Move {title} to Trash": "ย้าย {title} ไปที่ถังขยะ",

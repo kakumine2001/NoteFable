@@ -77,7 +77,7 @@ AI 工具读写这些块时用的 Markdown（`src/lib/note-markdown.ts`）：页
 
 **存储上限。** 笔记文件、封面和图片图标都计入用户的文件存储用量（与聊天图片、生成的图片、头像合计；游客 100 MB、登录免费 500 MB、Pro 10 GB，数值在 `usage-plans.ts` 的 `STORAGE_LIMITS`，规则见 [database.md](database.md#storedfile)）。`POST /api/pages/files` / `POST /api/pages/covers` 放不下时返回 413 `{ error, code: "storage_limit", tier, used, limit }`，什么都不写。网页的上传入口收到它时都派发 `notefable:storage-limit`（`src/lib/storage-limit-client.ts`）：从上传面板（`/image`、`/file`、替换）、封面和图片图标选的文件在原处显示服务端的说明；粘贴、拖入时新建的空块直接删掉（不留“Loading...”），原因只由下面的提示说明。`NotesWorkspace` 在页面上方显示 `StorageLimitPrompt`（吸附在滚动区域顶端，长笔记下方粘贴时也看得见）：用量、游客的登录按钮、免费用户的 Pro 升级按钮（启用 Stripe 时）和“删除不需要的文件”。`/note-embed` 里不显示按钮：App 声明了 `canShowStorageLimit()` 时把 `storageLimit` 消息交给 App 用原生提示显示，旧版 App 只在编辑器里显示原因。页面 AI 面板的附件同样处理。已有的文件不受影响。
 
-图片块和文件块的 `props.url` 只能是 `/api/pages/files?key=…&name=…`（`parseNoteFileUrl`，`src/lib/note-file-keys.ts`），不接受任意外部 URL；上传前的空块 `url` 为空字符串。所以新建和替换（选中图片 / 文件时格式工具栏的“替换图片 / 替换文件”，`NoteFileReplaceButton`）都只打开上传面板 `NoteFilePanel`，不出现 BlockNote 默认面板的 Embed（外部链接）标签；图片块面板内与斜杠菜单（`/generate image`）另外提供“生成图片（Generate an image）”入口（不用星标图标，与工作区统一 AI 生成页面区分），打开共享的 `WorkspaceImageDialog`（`POST /api/pages/images`），生成后先预览再插入或替换图片块。从别的网页拖进来或贴进来的内容里，指向外部 URL 的图片块 / 文件块会被去掉（`src/components/note-external-files.ts`，ProseMirror 的 `transformPasted`，对贴入和拖放都生效；自己的文件和等待上传的空块照常通过，拖动移动图片块不受影响），否则笔记会因为无效的块而保存失败；只含 HTML 图片的贴入仍由 `pasteHandler` 改为纯文本。文件保存在 `note-files/<用户ID>/<uuid>.<扩展名>`，与封面、聊天图片共用 `src/lib/storage.ts`。保存页面时 `assertNoteFilesOwner` 检查所有被引用的键都在当前用户目录下，否则返回 400。
+图片块和文件块的 `props.url` 只能是 `/api/pages/files?key=…&name=…`（`parseNoteFileUrl`，`src/lib/note-file-keys.ts`），不接受任意外部 URL；上传前的空块 `url` 为空字符串。所以新建和替换（选中图片 / 文件时格式工具栏的“替换图片 / 替换文件”，`NoteFileReplaceButton`）都只打开上传面板 `NoteFilePanel`，不出现 BlockNote 默认面板的 Embed（外部链接）标签；图片块面板内与斜杠菜单（`/generate image`）另外提供“生成图片（Generate an image）”入口（不用星标图标，与工作区统一 AI 生成页面区分），打开共享的 `WorkspaceImageDialog`（`POST /api/pages/images`），生成后先预览再插入或替换图片块。从别的网页拖进来或贴进来的内容里，指向外部 URL 的图片块 / 文件块会被去掉（`src/components/note-external-files.ts`，ProseMirror 的 `transformPasted`，对贴入和拖放都生效；自己的文件和等待上传的空块照常通过，拖动移动图片块不受影响），否则笔记会因为无效的块而保存失败；剪贴板或拖放同时包含图片文件和图片的 HTML 或文件名时，优先上传实际图片文件，避免 HTML 中的临时地址被过滤后只留下空白。带正文的富文本、内部块剪贴板和仅含文件的输入沿用原处理，只有 HTML 图片且没有文件的贴入仍由 `pasteHandler` 改为纯文本。文件保存在 `note-files/<用户ID>/<uuid>.<扩展名>`，与封面、聊天图片共用 `src/lib/storage.ts`。保存页面时 `assertNoteFilesOwner` 检查所有被引用的键都在当前用户目录下，否则返回 400。
 
 `POST /api/pages/files` 只收一个 `file` 字段，最大 4 MiB（Vercel 请求体上限 4.5 MB），按实际接收字节数限制。图片按文件头判断（JPEG/PNG/WebP/GIF）；其他文件按扩展名白名单（pdf、txt、md、csv、json、doc/docx、xls/xlsx、ppt/pptx、zip、mp3、wav、mp4），可执行文件、HTML 等被拒绝（400）。`GET /api/pages/files?key=&name=` 只返回当前用户自己的文件：图片内联显示，其他类型以 `attachment` 下载，并带 `nosniff` 和 `Content-Security-Policy: sandbox`。
 
@@ -121,7 +121,9 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 
 代码块的外观仿 Notion：浅米色底、圆角 10px、左 32px / 右 16px / 上下 32px 的内边距，长行自动折行。语言选择和复制按钮平时隐藏，鼠标移到代码块上（或键盘聚焦）时才在右上角出现，复制后图标变成对勾。BlockNote 自带的 CSS 在 `globals.css` 之后加载且选择器权重相同，所以覆盖它的选择器必须带上 `.bn-block-content`（例如 `.notes-block-editor .bn-block-content[data-content-type="codeBlock"] > pre`），否则会被静默覆盖。
 
-数据库保存 `editor.document` 原生 JSON，标题、页面图标和封面单独保存；旧草稿或旧客户端缺少 `icon`/`cover` 时按 null 处理。`src/lib/note-document.ts` 校验区块类型、稳定 ID、文字样式、链接协议、区块数量与深度，拒绝不支持的区块和脚本链接。请求流读取上限为 1 MiB，不仅依赖 Content-Length。标题最长 200 字符，正文最多 2,000 个块、8 层嵌套。
+数据库保存 `editor.document` 原生 JSON，标题、页面图标和封面单独保存；旧草稿或旧客户端缺少 `icon`/`cover` 时按 null 处理。`src/lib/note-document.ts` 校验区块类型、稳定 ID、文字样式、链接协议、区块数量与深度，拒绝不支持的区块和脚本链接。请求流读取上限为 1 MiB，不仅依赖 Content-Length。标题最长 200 字符，正文最多 2,000 个块、8 层嵌套（最外层为 0，第 8 层可带空子数组）。超过第 8 层的内容按原来的阅读顺序并列在第 8 层，保留正文块 ID 和格式，分栏容器不计入层数。
+
+**粘贴、拖入和旧草稿。** 编辑器在接收富文本时将 H4–H6 转为 H3，修正不支持的列表起始编号、对齐和图片预览宽度，去掉不支持的颜色与链接目标，保留显示文字、受支持的样式和合法链接。块、行内文字和表格单元格与服务端共用格式判断。旧草稿的块校验失败时先在内存中修复上述格式，再做完整校验，禁止的文件引用、未知块和重复 ID 仍然不接受。修复后的草稿只有基准版本相同才会续存，版本不同保留两份、按冲突处理，即使修复后两份看起来一样也不会静默清掉原稿。旧请求因无效块被拒时，若已有更新的编辑，队列继续提交新修订。
 
 `src/lib/note-block-actions.ts` 维护现有文字区块的转换名称与快捷键、复制 ID 规则和代码转换的文字提取。手柄、斜杠菜单和快捷键使用同一份转换定义。复制时递归生成新 ID；转成代码时保留链接显示文字并移除链接和装饰，保持服务器校验兼容。页面列表按可拖动保存的 `position` 顺序排列（同序时按创建时间倒序），修改正文不会改变顺序，标题立即更新；切换页面和模式写入浏览器历史，后退/前进恢复对应页面。
 
@@ -206,7 +208,7 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 - **复原**（`POST /api/pages/trash/:id`）把 `deletedAt` 清空，页面保留原来的 `position` 值和分组（分组在此期间被删，则回到“无项目”；列表顺序见“页面排序”）。只在保留期内才允许，边界与清理共用 `trashCutoff()`。对话框随后派发 `notefable:page-created`（detail 是返回的摘要），`useNotePages` 据此把它加进侧栏列表，不需要重新拉取列表。复原不弹确认，因为它可逆。
 - **永久删除**有三条路径：单篇“Delete forever”、“Empty trash”（两者都有行内二次确认）和超期清理。永久删除会级联删除这个页面的编辑历史和项目参考关联，不可恢复；在这个页面的 AI 面板里开始的聊天保留在 Chats 里（只解除与页面的关联）。
 - **没有定时清理。** 超期页面在三个时机被删：打开 Trash 列表时、把另一个页面放进 Trash 时（两者均在响应后经 `after()` 异步调用 `schedulePurgeExpiredNotes`，失败只记日志、不影响原操作）、清空 Trash 时。超期页面在被真正删除之前也不会在任何接口里出现，复原会被拒绝。
-- 放进 Trash 前，`remove()` 先把该页面的未保存编辑 flush；flush 失败则不删除，并提示先处理未保存草稿。成功后丢弃该页的本地队列和 `notefable:page-draft:v1:<pageId>` 草稿缓存，所以复原后看到的是服务端保存的正文，不会被旧草稿覆盖。
+- 放进 Trash 前，`remove()` 先保存当前页和子页面。仅当 Web 用户直接移除的笔记因无效块被服务端明确拒绝（400），且被拒的修订未改变、所有子页都能保存时，才二次确认是否放弃这份草稿并将上次保存的版本移到回收站。取消或删除失败会保留草稿。断网、版本冲突、权限错误、子页面未保存等仍然阻止删除。移入成功后才清理对应队列与本机草稿，复原时显示服务端保存的正文。
 - Trash 里的页面仍引用它的上传封面和文件，因此保留期内它们不会被回收（见 [database.md](database.md#storedfile)）。
 
 ## 编辑历史与恢复

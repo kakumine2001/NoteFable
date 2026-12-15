@@ -1,6 +1,7 @@
 import { normalizeQuote } from "@/lib/chat-quote";
 import { selectedRootBlocks } from "@/lib/note-block-actions";
 import { COLUMN, COLUMN_LIST } from "@/lib/note-columns";
+import { MAX_NOTE_BLOCK_DEPTH } from "@/lib/note-document";
 import { blocksToMarkdown, type NoteBlock } from "@/lib/note-markdown";
 import type { PageSelection } from "@/lib/page-ai/types";
 
@@ -36,7 +37,6 @@ export function clampRect(rect: SelectionRect, bounds: SelectionRect): Selection
   return { left, top, right, bottom };
 }
 
-export const MAX_NOTE_BLOCK_DEPTH = 8;
 export const NOTEFABLE_BLOCKS_MIME = "application/x-notefable-blocks";
 
 export function isContainerOnlyBlock(type: string): boolean {

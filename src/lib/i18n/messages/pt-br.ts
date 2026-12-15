@@ -368,6 +368,7 @@ export const ptBR: Record<string, string> = {
   "Move page": "Mover página",
   "Move page to Trash?": "Mover página para a Lixeira?",
   "Move to": "Mover para",
+  "Discard the unsaved draft and move this page to Trash? Only the last saved version can be restored.": "Descartar o rascunho não salvo e mover esta página para a lixeira? Só será possível restaurar a última versão salva.",
   "Move to Trash": "Mover para a Lixeira",
   "Move to project": "Mover para projeto",
   "Move {title} to Trash": "Mover {title} para a Lixeira",

@@ -13,7 +13,10 @@ import { WorkspaceImageDialog } from "@/components/workspace-image-dialog";
 import type { PageImage } from "@/lib/page-images";
 import { createDomPageFind, registerPageFind } from "@/lib/page-find";
 import { MAX_NOTE_FILE_BYTES } from "@/lib/note-file-keys";
-import { externalFilesGuard } from "@/components/note-external-files";
+import { MAX_NOTE_BLOCK_DEPTH } from "@/lib/note-document";
+import { isColumnContainer } from "@/lib/note-columns";
+import { flattenNoteLevel } from "@/lib/note-paste-format";
+import { externalFilesGuard, preferNoteImageFiles } from "@/components/note-external-files";
 import { storageLimitFromUpload } from "@/lib/storage-limit-client";
 import { StorageLimitError } from "@/lib/usage-plans";
 import { normalizeQuote } from "@/lib/chat-quote";
@@ -1110,18 +1113,31 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
   const imageGenBlock = activeImageGenTarget?.kind === "block" ? editor.getBlock(activeImageGenTarget.blockId) : undefined;
   const imageGenMode: "insert" | "replace" = imageGenBlock?.type === "image" && Boolean(imageGenBlock.props.url) ? "replace" : "insert";
 
-  return <NoteMentionContext.Provider value={mentionContext}><NoteAskAiContext.Provider value={onAskAi ?? null}><NoteImageGenContext.Provider value={editable ? openImageGenForBlock : null}><BlockSelectionContext.Provider value={blockSelectionCtx}><div ref={editorWrapRef} className="notes-block-editor" onClickCapture={onClickCapture} onKeyDownCapture={onKeyDown} onMouseMove={trackCodeHover} onFocus={trackCodeHover} onMouseLeave={() => setCodeHover(null)}>
+  return <NoteMentionContext.Provider value={mentionContext}><NoteAskAiContext.Provider value={onAskAi ?? null}><NoteImageGenContext.Provider value={editable ? openImageGenForBlock : null}><BlockSelectionContext.Provider value={blockSelectionCtx}><div ref={editorWrapRef} className="notes-block-editor"
+    onPasteCapture={(event) => { if (editable && event.target instanceof Element && event.target.closest(".bn-editor")) preferNoteImageFiles(event.nativeEvent); }}
+    onDropCapture={(event) => { if (editable && event.target instanceof Element && event.target.closest(".bn-editor")) preferNoteImageFiles(event.nativeEvent); }}
+    onClickCapture={onClickCapture} onKeyDownCapture={onKeyDown} onMouseMove={trackCodeHover} onFocus={trackCodeHover} onMouseLeave={() => setCodeHover(null)}>
     <MathEditorProvider editor={editor} editable={editable}>
     <NoteWhiteboardProvider editor={editor} editable={editable} pages={pages} openPage={openPage}>
     <BlockNoteView editor={editor} theme={resolvedTheme} editable={editable} slashMenu={false} sideMenu={false} formattingToolbar={false} filePanel={false} onChange={() => {
       // 入力ルールで未知の言語が入った場合も、保存前に Plain Text へ直す。
       const unknown: string[] = [];
-      const visit = (list: typeof editor.document) => list.forEach((block) => {
+      const overflow: typeof editor.document = [];
+      const visit = (list: typeof editor.document, depth: number) => list.forEach((block) => {
         if (block.type === "codeBlock" && !isKnownLanguage(block.props.language)) unknown.push(block.id);
-        visit(block.children);
+        if (!block.children.length) return;
+        const next = isColumnContainer(block) ? depth : depth + 1;
+        if (next > MAX_NOTE_BLOCK_DEPTH) overflow.push(block);
+        else visit(block.children, next);
       });
-      visit(editor.document);
-      if (unknown.length) { editor.transact(() => unknown.forEach((id) => editor.updateBlock(id, { props: { language: "text" } }))); return; }
+      visit(editor.document, 0);
+      if (overflow.length || unknown.length) {
+        editor.transact(() => {
+          for (const block of overflow) editor.replaceBlocks([block.id], flattenNoteLevel(block));
+          for (const id of unknown) editor.updateBlock(id, { props: { language: "text" } });
+        });
+        return;
+      }
       // 型の上の Block は BlockNote 既定のスキーマ。コールアウトを含むこのエディターの文書も、保存する JSON としては同じ形。
       onChange(editor.document as unknown as NoteContent["blocks"]);
     }}>

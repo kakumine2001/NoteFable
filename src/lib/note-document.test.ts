@@ -94,6 +94,20 @@ describe("page document boundary", () => {
     expect(() => validateNoteContent({ title: "Test", blocks: [{ ...paragraph, type: "heading", props: { level: 6 } }] })).toThrow();
   });
 
+  it("accepts the eighth indentation level including its empty children, but not a ninth", () => {
+    const nested = (depth: number): unknown => ({
+      ...paragraph, id: "nested-" + depth, children: depth > 0 ? [nested(depth - 1)] : [],
+    });
+    expect(() => validateNoteContent({ title: "Deep", blocks: [nested(8)] })).not.toThrow();
+    expect(() => validateNoteContent({ title: "Too deep", blocks: [nested(9)] })).toThrow("unsupported");
+  });
+
+  it("still rejects unsupported formatting in untrusted requests", () => {
+    for (const props of [{ textColor: "url(bad)" }, { backgroundColor: "rgb(1,2,3)" }, { textAlignment: ["left"] }]) {
+      expect(() => validateNoteContent({ title: "Invalid", blocks: [{ ...paragraph, props }] })).toThrow("unsupported");
+    }
+  });
+
   it("requires a valid optimistic version", () => {
     expect(validateNoteUpdate({ title: "", blocks: [], version: 0 }).title).toBe("Untitled");
     expect(() => validateNoteUpdate({ title: "Test", blocks: [], version: -1 })).toThrow("version");

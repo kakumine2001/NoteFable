@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { CanvasData } from "@/lib/canvas-document";
-import { validateNoteContent } from "@/lib/note-document";
+import { INVALID_NOTE_BLOCK, NoteValidationError, validateNoteContent } from "@/lib/note-document";
+import { repairDraftFormatting } from "@/lib/note-paste-format";
 import { draftSavedIn, isNetworkSaveError, markNetworkSaveError, NoteSaveError, NoteSaveQueue, type NoteDraft, type NoteQueueHandle } from "@/lib/note-save-queue";
 import { flushCanvasEditors, flushCanvasEditorsSync } from "@/lib/canvas-flush";
 import { byPosition, OrderRefreshSync, pageProjectId, type ReorderRequest, withPageProject } from "@/lib/list-order";
@@ -262,8 +263,15 @@ function removeRawCanvasDraft(id: string) {
 // ブラウザに残したノートの下書き。新しい項目を持たない旧下書きは、保存済みページの値で補ってから検証する。壊れていれば例外。
 function parseNoteDraft(cached: string, page: NotePage): NoteDraft | undefined {
   const parsed = JSON.parse(cached);
-  if (!Number.isSafeInteger(parsed.version)) return undefined;
-  return { ...validateNoteContent({ icon: page.icon, cover: page.cover, coverPosition: page.coverPosition, ...parsed }), version: parsed.version };
+  if (!Number.isSafeInteger(parsed.version) || parsed.version < 0) return undefined;
+  const content = { icon: page.icon, cover: page.cover, coverPosition: page.coverPosition, ...parsed };
+  try {
+    return { ...validateNoteContent(content), version: parsed.version };
+  } catch (error) {
+    if (!(error instanceof NoteValidationError) || error.message !== INVALID_NOTE_BLOCK) throw error;
+    content.blocks = repairDraftFormatting(content.blocks);
+    return { ...validateNoteContent(content), version: parsed.version, repaired: true };
+  }
 }
 
 // 復元しようとした下書きが、すでにサーバーに保存されたページと同じ中身だったときに消す（NoteSaveQueue.draftAlreadySaved）。
@@ -1922,7 +1930,7 @@ export function useNotePages(
 
   // ノートをゴミ箱へ移す（サーバーの DELETE は deletedAt を付けるだけで、30 日間は復元できる）。名前は従来どおり remove。
   // 失敗の理由は trashError に出す（確認の小窓の中に出す）。一覧の読み込み失敗（error）に出すと、その「再試行」が一覧の読み直しになってしまう。
-  async function remove(id: string): Promise<boolean> {
+  async function remove(id: string, confirmDiscardRejectedDraft?: () => boolean): Promise<boolean> {
     if (actionBusy.current) return false;
     actionBusy.current = true;
     setBusy(true);
@@ -1933,12 +1941,22 @@ export function useNotePages(
       const targetTreeIds = [id, ...descendantIdsOf(pagesRef.current, id)];
       if (!(await flushCanvasEditors(targetTreeIds))) throw new Error(msg("Wait for images to finish uploading, then try again."));
       const queue = queues.current.get(id);
-      if (queue && !(await queue.flush())) throw new Error(msg("Resolve the unsaved draft before moving this page to Trash."));
+      const unsaved = msg("Resolve the unsaved draft before moving this page to Trash.");
+      const rejected = queue && !(await queue.flush()) ? queue : undefined;
+      if (rejected && !rejected.hasRejectedBlocks) throw new Error(unsaved);
+      const rejectedRevision = rejected?.currentRevision;
       // サブページも一緒にゴミ箱へ入る。開いている（未保存の）サブページも先に保存する。
       // 待っている間に増えた・動いたサブページも含めるよう、最新の一覧（pagesRef）から辿る。
       for (const childId of descendantIdsOf(pagesRef.current, id)) {
         const child = queues.current.get(childId);
-        if (child && !(await child.flush())) throw new Error(msg("Resolve the unsaved draft before moving this page to Trash."));
+        if (child && !(await child.flush())) throw new Error(unsaved);
+      }
+      // 失敗した本人のノートだけ、かつ同じ編集がまだ拒否されている場合だけ二度目の確認を出す。
+      // キャンセル・DELETE 失敗時には、端末の下書きもキューもそのまま残す。
+      if (rejected) {
+        if (queues.current.get(id) !== rejected || rejected.currentRevision !== rejectedRevision
+          || !rejected.hasRejectedBlocks || !confirmDiscardRejectedDraft) throw new Error(unsaved);
+        if (!confirmDiscardRejectedDraft()) return false;
       }
       const data = await pageRequest(`/api/pages/${id}`, "DELETE");
       // 開いている別のページのバックリンクから、ゴミ箱へ移ったページ（とサブページ）を外す。
