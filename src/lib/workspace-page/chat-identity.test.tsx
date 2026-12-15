@@ -100,6 +100,12 @@ beforeEach(async () => {
   upload.mockClear();
   url.search = "?lang=en";
   const storage = new Map([["notefable:onboarding-seen", "1"]]);
+  const drafts = new Map<string, string>();
+  vi.stubGlobal("sessionStorage", {
+    getItem: (key: string) => drafts.get(key) ?? null,
+    setItem: (key: string, value: string) => drafts.set(key, value),
+    removeItem: (key: string) => drafts.delete(key),
+  });
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => storage.get(key) ?? null,
     setItem: (key: string, value: string) => storage.set(key, value),
@@ -198,6 +204,8 @@ it.each(["", "Newer draft"])("keeps an already refused guest edit across sign-in
   await switchToA();
   expect(input().value).toBe(draft ? "My guest rewrite\n\nNewer draft" : "My guest rewrite");
   expect(text()).not.toMatch(/Saved B|Guest quota/);
+  window.dispatchEvent(new window.Event("pagehide"));
+  expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBe(input().value);
 });
 
 it("discards a late refusal and its attachments without changing new typing or displaying a limit", async () => {
@@ -231,6 +239,11 @@ it("still restores same-account rejections and fresh typing but drops files and 
   expect(input().value).toBe("My question\n\nand more");
   expect(text()).not.toMatch(/B rejected|Quota|Memo B|local.txt/);
   expect(upload).toHaveBeenCalledTimes(2);
+  window.dispatchEvent(new window.Event("pagehide"));
+  expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBe("My question\n\nand more");
+  await typeDraft("");
+  window.dispatchEvent(new window.Event("pagehide"));
+  expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBeNull();
 });
 
 it.each(["chat", "image"])("never adopts a late %s id, even if a new send is running", async (kind) => {

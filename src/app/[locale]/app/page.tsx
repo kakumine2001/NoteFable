@@ -2375,7 +2375,9 @@ export default function Home() {
       setInput(restored);
       if (inputRef.current) inputRef.current.value = restored;
     }
-    guestLimitHitRef.current = false;
+    // A refused draft can outlive both the login and a subsequent reload.
+    // The normal leave handler removes its backup when the composer is empty.
+    guestLimitHitRef.current = Boolean(rejectedEdit?.guestLimit || (guestLimitHitRef.current && (inputRef.current?.value ?? composerText.get()).trim()));
     rejectedEditRef.current = null;
     setRejectedEdit(null);
     setSendError("");

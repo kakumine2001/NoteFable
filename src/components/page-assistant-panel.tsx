@@ -938,6 +938,11 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     uploads.activate();
     setAttachedPages([]);
     setPageDialogOpen(false);
+    // The workspace may unmount immediately after this reset. Keep only the
+    // author's rejected text, scoped to the old page, without a selection.
+    if (guestLimitHitRef.current) {
+      savePendingDraft(`note:${noteId}`, inputValueRef.current, { persistent: embedded, selectionIds: [] });
+    }
     guestLimitHitRef.current = false;
     showLimitPrompt({});
     setUploadProgress(null);

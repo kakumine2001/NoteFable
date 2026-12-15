@@ -901,6 +901,28 @@ describe("page assistant conversations", { timeout: 30_000 }, () => {
     await mounted.unmount();
   });
 
+  it("keeps only the handwritten refused question under the original page on cross-tab sign-in", async () => {
+    const { PageAssistant } = await setup();
+    const { IDENTITY_CHANGE_STORAGE_KEY } = await import("@/lib/web-identity");
+    const { takePendingDraft, takePendingDraftSelection } = await import("@/lib/pending-draft");
+    const mounted = await mount(<PageAssistant {...baseProps} selection={{ text: "private excerpt", ids: ["shape-a"] }} />);
+    await click(fab(mounted.container));
+    await answer("?noteId=", { sessions: [] });
+    await typeAndEnter("Please summarize");
+    await answer("/api/chat", { error: "Quota", code: "usage_limit", tier: "guest", kind: "chat", turnStored: false }, 429);
+    expect(textarea().value).toBe("Please summarize");
+    await act(async () => {
+      local.set(IDENTITY_CHANGE_STORAGE_KEY, "account-b");
+      const event = makeEvent("storage");
+      Object.defineProperty(event, "key", { value: IDENTITY_CHANGE_STORAGE_KEY });
+      win.dispatchEvent(event);
+    });
+    await mounted.unmount();
+    expect(takePendingDraft("note:page-1")).toBe("Please summarize");
+    expect(takePendingDraftSelection("note:page-1")).toEqual([]);
+    expect(takePendingDraft("note:other")).toBe("");
+  });
+
   it("aborts an in-flight assistant stream on cross-tab switch and prevents late chunks or rejections from polluting the new account", async () => {
     const { PageAssistant } = await setup();
     const { IDENTITY_CHANGE_STORAGE_KEY } = await import("@/lib/web-identity");
