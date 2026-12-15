@@ -939,6 +939,24 @@ describe("page assistant conversations", { timeout: 30_000 }, () => {
     expect(takePendingDraft("note:page-1")).toBe("");
   });
 
+  it("retains a new selection after the earlier sign-in attempt stayed on this page", async () => {
+    const { PageAssistant, dialogCache } = await setup();
+    const { takePendingDraft, takePendingDraftSelection } = await import("@/lib/pending-draft");
+    const mounted = await mount(<PageAssistant {...baseProps} selection={{ text: "First", ids: ["old"] }} />);
+    await click(fab(mounted.container));
+    await answer("?noteId=", { sessions: [] });
+    await typeAndEnter("Explain");
+    await answer("/api/chat", { error: "Quota", code: "usage_limit", tier: "guest", kind: "chat", turnStored: false }, 429);
+    await act(async () => { dialogCache.clearDialogCaches(); });
+    await answer("?noteId=", { sessions: [] });
+    await mounted.rerender(<PageAssistant {...baseProps} selection={{ text: "Second", ids: ["new"] }} />);
+    await typeAndEnter("Explain");
+    await answer("/api/chat", { error: "Quota", code: "usage_limit", tier: "guest", kind: "chat", turnStored: false }, 429);
+    await mounted.unmount();
+    expect(takePendingDraft("note:page-1")).toBe("> Second\n\nExplain");
+    expect(takePendingDraftSelection("note:page-1")).toEqual(["new"]);
+  });
+
   it.each([true, false])("strips only a generated quote on a restored refusal (selection %s)", async (selected) => {
     const { PageAssistant } = await setup();
     const { IDENTITY_CHANGE_STORAGE_KEY } = await import("@/lib/web-identity");

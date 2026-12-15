@@ -11,6 +11,9 @@ const PERSISTENT_TTL_MS = 2 * 60 * 60 * 1000;
 export type PendingDraftOptions = { persistent?: boolean; selectionIds?: string[]; quotePrefix?: string };
 
 const SELECTION_SUFFIX = ":selection";
+// Ordinary session drafts are raw strings, including pasted JSON. Only a
+// generated excerpt needs an envelope so its length travels with its text.
+const QUOTED_DRAFT = "\u0000quoted:";
 
 function storageOf(kind: "session" | "local"): Storage | null {
   try {
@@ -21,12 +24,14 @@ function storageOf(kind: "session" | "local"): Storage | null {
   }
 }
 
-function readPersistentDraft(raw: string | null): string {
+function readDraftRecord(raw: string | null, onQuote?: (prefix: string) => void): string {
   if (!raw) return "";
   try {
-    const parsed = JSON.parse(raw) as { text?: unknown; expiresAt?: unknown };
+    const parsed = JSON.parse(raw) as { text?: unknown; expiresAt?: unknown; quoteLength?: unknown };
     if (parsed && typeof parsed === "object" && typeof parsed.text === "string") {
       if (typeof parsed.expiresAt === "number" && Date.now() > parsed.expiresAt) return "";
+      const n = parsed.quoteLength;
+      if (typeof n === "number" && Number.isInteger(n) && n > 0 && n < parsed.text.length) onQuote?.(parsed.text.slice(0, n));
       return parsed.text;
     }
   } catch {
@@ -35,38 +40,38 @@ function readPersistentDraft(raw: string | null): string {
   return raw;
 }
 
-type DraftSelection = { ids: string[]; quotePrefix: string };
-
-function parseSelection(raw: string | null): DraftSelection | undefined {
-  if (!raw) return;
+function parseSelectionIds(raw: string | null): string[] {
+  if (!raw) return [];
   try {
-    const parsed = JSON.parse(raw);
-    const record = Array.isArray(parsed) ? { ids: parsed } : parsed;
-    if (!record || !Array.isArray(record.ids)) return;
-    if (typeof record.expiresAt === "number" && Date.now() > record.expiresAt) return;
-    return {
-      ids: record.ids.filter((id: unknown): id is string => typeof id === "string" && id.length > 0),
-      quotePrefix: typeof record.quotePrefix === "string" ? record.quotePrefix : "",
-    };
+    const parsed = JSON.parse(raw) as unknown;
+    const list = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === "object"
+        ? (() => {
+            const record = parsed as { ids?: unknown; expiresAt?: unknown };
+            if (typeof record.expiresAt === "number" && Date.now() > record.expiresAt) return [];
+            return Array.isArray(record.ids) ? record.ids : [];
+          })()
+        : [];
+    return list.filter((id): id is string => typeof id === "string" && id.length > 0);
   } catch {
-    return;
+    return [];
   }
 }
 
-export function savePendingDraftSelection(scope: string, ids: string[], options?: PendingDraftOptions) {
+export function savePendingDraftSelection(scope: string, ids: string[], options?: { persistent?: boolean }) {
   const key = PREFIX + scope + SELECTION_SUFFIX;
   const session = storageOf("session");
   const local = storageOf("local");
   const clean = [...new Set(ids.filter((id) => typeof id === "string" && id.length > 0))];
-  const quotePrefix = options?.quotePrefix;
-  if (!clean.length && !quotePrefix) {
+  if (!clean.length) {
     try { session?.removeItem(key); } catch { /* noop */ }
     try { local?.removeItem(key); } catch { /* noop */ }
     return;
   }
   if (options?.persistent && local) {
     try {
-      local.setItem(key, JSON.stringify({ ids: clean, quotePrefix, expiresAt: Date.now() + PERSISTENT_TTL_MS }));
+      local.setItem(key, JSON.stringify({ ids: clean, expiresAt: Date.now() + PERSISTENT_TTL_MS }));
       try { session?.removeItem(key); } catch { /* noop */ }
       return;
     } catch {
@@ -74,7 +79,7 @@ export function savePendingDraftSelection(scope: string, ids: string[], options?
     }
   }
   try {
-    session?.setItem(key, JSON.stringify(quotePrefix ? { ids: clean, quotePrefix } : clean));
+    session?.setItem(key, JSON.stringify(clean));
     try { local?.removeItem(key); } catch { /* noop */ }
   } catch {
     // 保存できない環境では預からない。
@@ -82,27 +87,23 @@ export function savePendingDraftSelection(scope: string, ids: string[], options?
 }
 
 export function peekPendingDraftSelection(scope: string): string[] {
-  return readDraftSelection(scope, false).ids;
+  return readDraftSelection(scope, false);
 }
 
 export function takePendingDraftSelection(scope: string): string[] {
-  return takeDraftSelection(scope).ids;
-}
-
-export function takeDraftSelection(scope: string) {
   return readDraftSelection(scope, true);
 }
 
-function readDraftSelection(scope: string, consume: boolean): DraftSelection {
+function readDraftSelection(scope: string, consume: boolean): string[] {
   const key = PREFIX + scope + SELECTION_SUFFIX;
-  let selection: DraftSelection | undefined;
+  let ids: string[] = [];
   const session = storageOf("session");
   if (session) {
     try {
-      selection = parseSelection(session.getItem(key));
+      ids = parseSelectionIds(session.getItem(key));
       if (consume) session.removeItem(key);
     } catch {
-      selection = undefined;
+      ids = [];
     }
   }
   const local = storageOf("local");
@@ -110,12 +111,12 @@ function readDraftSelection(scope: string, consume: boolean): DraftSelection {
     try {
       const raw = local.getItem(key);
       if (consume) local.removeItem(key);
-      selection ??= parseSelection(raw);
+      if (!ids.length) ids = parseSelectionIds(raw);
     } catch {
       // 保存できない環境ではそのまま。
     }
   }
-  return selection ?? { ids: [], quotePrefix: "" };
+  return ids;
 }
 
 export function savePendingDraft(scope: string, text: string, options?: PendingDraftOptions) {
@@ -128,33 +129,43 @@ export function savePendingDraft(scope: string, text: string, options?: PendingD
     savePendingDraftSelection(scope, []);
     return;
   }
-  if (options?.selectionIds !== undefined || options?.quotePrefix) {
-    savePendingDraftSelection(scope, options.selectionIds ?? [], options);
-  }
+  const quoteLength = options?.quotePrefix && text.startsWith(options.quotePrefix) ? options.quotePrefix.length : undefined;
+  // Free old selection metadata first. The actual question takes priority if
+  // the WebView has room for only one record when it is about to be destroyed.
+  if (options?.selectionIds !== undefined) savePendingDraftSelection(scope, []);
   if (options?.persistent && local) {
     try {
-      local.setItem(key, JSON.stringify({ text, expiresAt: Date.now() + PERSISTENT_TTL_MS }));
+      const expiresAt = Date.now() + PERSISTENT_TTL_MS;
+      try {
+        local.setItem(key, JSON.stringify({ text, expiresAt, quoteLength }));
+      } catch (error) {
+        if (!quoteLength || !text.slice(quoteLength).trim()) throw error;
+        local.setItem(key, JSON.stringify({ text: text.slice(quoteLength), expiresAt }));
+      }
       try { session?.removeItem(key); } catch { /* noop */ }
+      if (options.selectionIds?.length) savePendingDraftSelection(scope, options.selectionIds, { persistent: true });
       return;
     } catch {
       // localStorage が使えないときは sessionStorage にフォールバックする。
     }
   }
   try {
-    session?.setItem(key, text);
+    session?.setItem(key, quoteLength ? QUOTED_DRAFT + JSON.stringify({ text, quoteLength }) : text);
     try { local?.removeItem(key); } catch { /* noop */ }
+    if (options?.selectionIds?.length) savePendingDraftSelection(scope, options.selectionIds);
   } catch {
     // 保存できない環境（プライベートモードなど）では預からない。
   }
 }
 
-export function takePendingDraft(scope: string) {
+export function takePendingDraft(scope: string, onQuote?: (prefix: string) => void) {
   const key = PREFIX + scope;
   let text = "";
   const session = storageOf("session");
   if (session) {
     try {
       text = session.getItem(key) ?? "";
+      if (text.startsWith(QUOTED_DRAFT)) text = readDraftRecord(text.slice(QUOTED_DRAFT.length), onQuote);
       session.removeItem(key);
     } catch {
       text = "";
@@ -165,7 +176,7 @@ export function takePendingDraft(scope: string) {
     try {
       const raw = local.getItem(key);
       local.removeItem(key);
-      if (!text) text = readPersistentDraft(raw);
+      if (!text) text = readDraftRecord(raw, onQuote);
     } catch {
       // 保存できない環境ではそのまま。
     }
@@ -185,7 +196,7 @@ export function hasPendingDraft(scope: string): boolean {
   const local = storageOf("local");
   try {
     const raw = local?.getItem(key) ?? null;
-    if (readPersistentDraft(raw)) return true;
+    if (readDraftRecord(raw)) return true;
     if (raw !== null) {
       local?.removeItem(key);
       local?.removeItem(key + SELECTION_SUFFIX);

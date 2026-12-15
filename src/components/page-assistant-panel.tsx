@@ -25,7 +25,7 @@ import { EagerUploads, failedStorageLimit, failedUploadMessage } from "@/lib/eag
 import { getIdentityRevision, identityFetch, isIdentityCurrent, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
 import { GuestLimitPrompt, StorageLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
-import { keepRejectedDraft, savePendingDraft, takePendingDraft, takeDraftSelection, takeReloadDraft, useKeepDraftOnLeave, useKeepDraftOnReload } from "@/lib/pending-draft";
+import { keepRejectedDraft, savePendingDraft, takePendingDraft, takePendingDraftSelection, takeReloadDraft, useKeepDraftOnLeave, useKeepDraftOnReload } from "@/lib/pending-draft";
 import { applyActivityEvent, type ActivityEvent } from "@/lib/chat-activity";
 import { readChatEventStream } from "@/lib/chat-stream";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
@@ -485,9 +485,11 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     return (quote ? quote + "\n\n" : "") + previous;
   };
   const draftSelection = () => keepTextOnly.current ? [] : selectionIdsRef.current;
-  const saveQuestion = () => savePendingDraft(`note:${noteId}`, draftToKeep(inputValueRef.current), {
-    persistent: embedded, selectionIds: draftSelection(), quotePrefix: draftPrefix(),
-  });
+  const saveQuestion = () => {
+    const text = draftToKeep(inputValueRef.current);
+    guestLimitHitRef.current = Boolean(text.trim());
+    savePendingDraft(`note:${noteId}`, text, { persistent: embedded, selectionIds: draftSelection(), quotePrefix: draftPrefix() });
+  };
   const editQuestion = (text: string) => {
     if (!text.startsWith(restoredPrefix.current)) restoredPrefix.current = "";
     if (!text.trim() && guestLimitHitRef.current) {
@@ -550,6 +552,9 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   // アプリの WebView はログイン成功時に破棄・再作成される（pagehide が走らないこともある）ため、
   // 上限到達後は下書きと選区 ID の変化をその都度 localStorage に反映しておく。
   const selectionIdsKey = selectionIds.join(",");
+  // A cancelled redirect can leave this panel alive. A new selection on the
+  // same page belongs to the next question, not the identity that was reset.
+  useLayoutEffect(() => { keepTextOnly.current = false; }, [selectionText, selectionIdsKey]);
   const syncPendingQuestion = useEffectEvent(saveQuestion);
   useEffect(() => {
     if (embedded && guestLimitHitRef.current) syncPendingQuestion();
@@ -644,9 +649,10 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     // 上限の案内からログインして戻ってきたら、このノートで送れなかった本文を入力欄へ戻す。
     // 分割表示で隠れている間は取り出さない（見えない入力欄に入れると、預けた本文が失われる）。
     if (hidden) return;
-    const pending = takePendingDraft(`note:${noteId}`);
-    const pendingSelection = takeDraftSelection(`note:${noteId}`);
-    const pendingSelectionIds = pendingSelection.ids.filter(isSelectionId).slice(0, MAX_SELECTION_IDS);
+    const pending = takePendingDraft(`note:${noteId}`, (prefix) => {
+      if (!inputValueRef.current) restoredPrefix.current = prefix;
+    });
+    const pendingSelectionIds = takePendingDraftSelection(`note:${noteId}`).filter(isSelectionId).slice(0, MAX_SELECTION_IDS);
     // コードのダウンロードに失敗して勧めた再読み込みのあとなら、そのとき入力欄にあった本文を戻す（同じ URL の再読み込みだけ）。
     const reloaded = takeReloadDraft(`note:${noteId}`);
     const restored = pending || reloaded;
@@ -655,10 +661,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       return;
     }
     // ログインの往復で戻した本文は、送るか消すまで次に離れるときも預け続ける（再読み込みで戻した本文は預け続けない）。
-    if (pending) {
-      guestLimitHitRef.current = true;
-      if (!inputValueRef.current && pending.startsWith(pendingSelection.quotePrefix)) restoredPrefix.current = pendingSelection.quotePrefix;
-    }
+    if (pending) guestLimitHitRef.current = true;
     // 預けた本文に引用として入っている範囲が画面にも残っていたら（パネルを閉じて開き直したとき）、二重に送らないよう画面の方を外す。
     const kept = selectionRef.current?.trim();
     if (kept && restored.startsWith(composeQuotedMessage(kept, ""))) onClearSelection?.();
@@ -972,7 +975,6 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       restoredPrefix.current = "";
       keepTextOnly.current = true;
       saveQuestion();
-      guestLimitHitRef.current = Boolean(inputValueRef.current.trim());
     }
     showLimitPrompt({});
     setUploadProgress(null);
