@@ -26,12 +26,15 @@ import {
   shrinkPlacedText,
   slideFitProblems,
 } from "@/lib/slides/ai-fit";
+import { requireFields, SlidesEditError } from "@/lib/slides/ai-edit-error";
+import { appendElements, arrangeSlideElements, checkElementLayout, editSlideElement, ELEMENT_PATCH_FIELDS, sameImageFile } from "@/lib/slides/ai-elements";
 import { dropsUnwritableFormatting, transferUnwritableMarks } from "@/lib/slides/ai-marks";
 import { cleanText, MAX_SLIDE_IMAGE_PROMPT_CHARS, oneLine } from "@/lib/slides/ai-wizard";
 import { applyLayout, createSlide, layoutDefinition, placeholderHasContent } from "@/lib/slides/layouts";
 import {
   DECK_FORMAT,
   DEFAULT_THEME,
+  isColorRef,
   isLayoutId,
   isSlideTransition,
   LAYOUT_IDS,
@@ -42,6 +45,7 @@ import {
   SLIDE_WIDTH,
   slideRows,
   slidesFromRows,
+  type ColorRef,
   type Deck,
   type DeckTheme,
   type ImageElement,
@@ -56,7 +60,7 @@ import {
   type WhiteboardElement,
 } from "@/lib/slides/model";
 import { blocksHaveVisibleContent, noteInlineToRich, noteToDeckResult } from "@/lib/slides/note-to-deck";
-import { cloneSlide, deleteSlides } from "@/lib/slides/ops";
+import { cloneSlide, deleteSlides, setHidden, setTransition } from "@/lib/slides/ops";
 import {
   isRichDocEmpty,
   normalizeRichDoc,
@@ -69,7 +73,7 @@ import {
 import { SLIDE_THEMES } from "@/lib/slides/themes";
 
 // スライド（幻灯片）の AI 作成・編集・一括スタイル変更（SA2）の決定論的エンジン。
-// モデルは座標を一切出力しない。Markdown の本文や版式・テーマ・操作だけを受け取り、
+// 本文と版式からの自動配置と、要素ごとの手動配置・装飾に対応。
 // noteToDeckResult・applyLayout・normalizeDeck・validateCanvasData で安全な Deck を組み立てる。
 // prisma・DOM には依存しない純粋なモジュール。
 
@@ -86,12 +90,7 @@ export const SLIDE_THEME_MODES = ["light", "dark"] as const;
 
 export { measureRichDocHeight } from "@/lib/slides/ai-fit";
 
-export class SlidesEditError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "SlidesEditError";
-  }
-}
+export { SlidesEditError };
 
 // 新しく作ったスライドが指定の版式に収まらない（版式が「できれば」のときは、版式を決めずに組み直す）。
 class SlideFitError extends SlidesEditError {}
@@ -104,6 +103,11 @@ export type CreateSlideInput = {
   section?: string | null;
   // 画像の版式の画像の置き場所に置く、まだ作っていない画像の説明（利用者がエディターで再開したときに作る）。
   imagePrompt?: string | null;
+  background?: string | null;
+  hidden?: boolean | null;
+  transition?: string | null;
+  sectionBreak?: boolean | null;
+  elements?: readonly Record<string, unknown>[] | null;
 };
 
 export type BuildAiSlidesDeckInput = {
@@ -134,6 +138,8 @@ export type SlidesEditSummary = {
   slides: number;
   created?: { id: string; slide: number; title: string; ref?: string }[];
   moreCreated?: number;
+  createdElements?: { slideId: string; id: string; ref?: string }[];
+  moreCreatedElements?: number;
   deleted?: number;
   warnings?: string[];
 };
@@ -501,6 +507,25 @@ function applyMetadata(
     else out = stripSection(out);
   }
   return out;
+}
+
+function backgroundColor(value: unknown): ColorRef | null {
+  if (value == null) return null;
+  if (!isColorRef(value)) throw new SlidesEditError("background must be a theme color or #rrggbb.");
+  return value;
+}
+
+function withSlideAppearance(slide: Slide, background: ColorRef | null, sectionBreak: boolean | null, section: string | null) {
+  if (sectionBreak === false && section) throw new SlidesEditError("A named section requires a section break.");
+  let next = slide;
+  if (background !== null) {
+    next = { ...next };
+    if (background === "background") delete next.background;
+    else next.background = background;
+  }
+  if (sectionBreak === false) return stripSection(next);
+  if (sectionBreak === true) return { ...next, section: section ?? next.section ?? "" };
+  return next;
 }
 
 function alignRichDoc(doc: RichDoc, align: string | null): RichDoc {
@@ -989,6 +1014,36 @@ function singleBodyRichDoc(body: string, theme: DeckTheme): RichDoc | null {
     return normalizeRichDoc(elements[0].doc);
   }
   return null;
+}
+
+// 位置・書式だけの変更は Markdown に戻さない（数式、文字ごとの色、画像メタ等を保持）。
+function editOneElement(slide: Slide, before: SlideElement | undefined, raw: Record<string, unknown>, theme: DeckTheme) {
+  const body = validateBodyText(asOptionalString(raw.body, "body"));
+  const prompt = validateImagePrompt(asOptionalString(raw.imagePrompt, "imagePrompt"), null);
+  let dropsFormatting = false;
+  const element = editSlideElement(before, raw, body, prompt, (target, text) => {
+    const parsed = singleBodyRichDoc(text, theme);
+    if (!parsed || (text.trim() && isRichDocEmpty(parsed))) {
+      throw new SlidesEditError("Element body must fit in a single text box without tables, images or multi-slide overflow. Shorten the text or use update_slide.");
+    }
+    const titleLike = target.type === "text" && (target.role === "title" || target.role === "attribution") && !text.includes("\n");
+    const doc = transferUnwritableMarks(target.doc, titleLike ? titleDoc(text, target.style.align) : parsed);
+    dropsFormatting = dropsUnwritableFormatting([target.doc], [doc]);
+    return doc;
+  });
+  if (!before && (element.type === "text" || element.type === "table") &&
+      !(Array.isArray(raw.style) && raw.style.some((item) => ["color", "border", "headerFill"].includes(item.property)))) {
+    // 明示した配色は優先し、既定色で置くときだけ元の固定背景に合わせる。
+    return { element: adoptSlideColors(slide, { ...slide, elements: [element] }, theme).elements[0], dropsFormatting };
+  }
+  return { element, dropsFormatting };
+}
+
+function elementSummary(el: SlideElement) {
+  if (el.type === "text" || el.type === "shape") return safeSlice(richDocText(el.doc).trim(), 360) || `(${el.type})`;
+  if (el.type === "table") return `Table (${el.rows.length}x${el.cols.length})`;
+  if (el.type === "image" && el.pendingImagePrompt) return "(image to generate)";
+  return `(${el.type})`;
 }
 
 const REVERSE_NOTE_TEXT_COLORS: Record<string, string> = {
@@ -2002,6 +2057,33 @@ export function buildAiSlidesDeck(input: BuildAiSlidesDeckInput): BuildAiSlidesD
         { title: slideTitle, body: slideBody, notes: slideNotes, layout: slideLayout, section: slideSection, imagePrompt: slideImagePrompt },
         theme,
       );
+      const background = backgroundColor(entry.background);
+      const sectionBreak = asOptionalBoolean(entry.sectionBreak, "sectionBreak");
+      const hidden = asOptionalBoolean(entry.hidden, "hidden");
+      const transition = asOptionalTransition(entry.transition);
+      for (const [index, slide] of created.entries()) {
+        const styled = withSlideAppearance(applyMetadata(slide, { hidden, transition }), background, index ? null : sectionBreak, slideSection);
+        created[index] = background ? adoptSlideColors(slide, styled, theme) : styled;
+      }
+      if (entry.elements != null) {
+        if (!Array.isArray(entry.elements) || entry.elements.length > MAX_SLIDE_ELEMENTS) throw new SlidesEditError(`slides[${i}].elements must be an array of at most ${MAX_SLIDE_ELEMENTS} entries.`);
+        const groups = new Map<string, string>();
+        const additions = entry.elements.map((item, j) => {
+          requireFields(item, ["elementType", "body", "imagePrompt", "group", ...ELEMENT_PATCH_FIELDS], `slides[${i}].elements[${j}]`);
+          const { element } = editOneElement(created[0], undefined, item, theme);
+          if (item.group == null) return element;
+          if (typeof item.group !== "string" || !item.group.trim() || item.group.length > 120) throw new SlidesEditError("group must be a short nonempty label.");
+          const group = groups.get(item.group) ?? newId();
+          groups.set(item.group, group);
+          return { ...element, group };
+        });
+        const counts = new Map<string, number>();
+        for (const el of additions) if (el.group) counts.set(el.group, (counts.get(el.group) ?? 0) + 1);
+        if ([...counts.values()].includes(1)) throw new SlidesEditError("Each new group must contain at least two elements.");
+        const next = appendElements(created[0], additions);
+        checkElementLayout(created[0], next, new Set(additions.map((el) => el.id)));
+        created[0] = next;
+      }
       if (builtSlides.length + created.length > MAX_SLIDES) {
         throw new SlidesEditError(`Slide deck exceeds the maximum of ${MAX_SLIDES} slides.`);
       }
@@ -2178,24 +2260,27 @@ function validateAnchorArgs(afterRaw: string | null, atStart: boolean | null): {
   return { afterRaw, atStart: atStart === true };
 }
 
-// 各操作が読む中身の欄（ID・位置の欄は数えない）。ここに無い欄に中身があれば、黙って捨てずに断る。
-const CONTENT_FIELDS = [
-  "title", "body", "notes", "layout", "transition", "section", "imagePrompt",
-  "secondTitle", "secondBody", "secondNotes", "secondLayout", "themeId", "themeMode", "slideLayouts",
-] as const;
+// 使わない項目は捨てずに断る。プロバイダーの strict 検査を通らない経路でも同じ契約にする。
+const ELEMENT_FIELDS = ["elementType", "body", "imagePrompt", ...ELEMENT_PATCH_FIELDS];
+const SLIDE_FIELDS = ["title", "body", "notes", "layout", "hidden", "transition", "section", "imagePrompt", "background", "sectionBreak"];
 const OP_CONTENT_FIELDS: Record<string, readonly string[]> = {
-  update_slide: ["title", "body", "notes", "layout", "transition", "section", "imagePrompt"],
-  update_element: ["body", "notes", "transition", "section"],
-  delete_element: [],
-  set_layout: ["layout", "imagePrompt"],
-  split_slide: ["title", "body", "notes", "layout", "secondTitle", "secondBody", "secondNotes", "secondLayout"],
-  merge_slides: ["title", "body", "notes", "layout", "transition", "section"],
-  add_slide: ["title", "body", "notes", "layout", "transition", "section", "imagePrompt"],
-  duplicate_slide: [],
-  delete_slides: [],
-  reorder_slides: [],
+  update_slide: ["slideId", ...SLIDE_FIELDS],
+  update_slides: ["slideIds", "allSlides", "hidden", "transition", "background"],
+  add_element: ["slideId", "ref", ...ELEMENT_FIELDS],
+  update_element: ["slideId", "elementId", "notes", "hidden", "transition", "section", ...ELEMENT_FIELDS],
+  arrange_elements: ["slideId", "elementIds", "action", "toSlideId", "offset", "ref"],
+  delete_element: ["slideId", "elementId"],
+  set_layout: ["slideId", "layout", "imagePrompt"],
+  split_slide: ["slideId", "ref", "title", "body", "notes", "layout", "secondTitle", "secondBody", "secondNotes", "secondLayout"],
+  merge_slides: ["slideIds", "title", "body", "notes", "layout", "hidden", "transition", "section"],
+  add_slide: ["afterSlideId", "atStart", "ref", ...SLIDE_FIELDS],
+  duplicate_slide: ["slideId", "afterSlideId", "atStart", "ref"],
+  delete_slides: ["slideIds"],
+  reorder_slides: ["slideIds", "afterSlideId", "atStart"],
   restyle_deck: ["themeId", "themeMode", "slideLayouts"],
 };
+export const SLIDES_EDIT_OPS = Object.keys(OP_CONTENT_FIELDS);
+const ALL_FIELDS = ["op", ...new Set(Object.values(OP_CONTENT_FIELDS).flat())];
 
 // strict のスキーマでは、使わない欄に null の代わりに ""・"none"・[] を入れるモデルがある。それは中身と見なさない。
 function hasContent(field: string, value: unknown): boolean {
@@ -2223,15 +2308,16 @@ function routeSlidesOp(rawOp: Record<string, unknown> & { op: string }): Record<
 function ignoredFieldHint(op: string, fields: readonly string[]): string {
   if (fields.some((field) => field.startsWith("second"))) return "only split_slide uses the second* fields";
   if (fields.some((field) => field === "themeId" || field === "themeMode" || field === "slideLayouts")) return "only restyle_deck uses themeId, themeMode and slideLayouts";
-  if (fields.includes("imagePrompt")) return "imagePrompt works with update_slide, add_slide and set_layout";
-  if (op === "update_element") return "update_element rewrites one element's text from body; use update_slide to change the slide title or layout";
+  if (fields.includes("imagePrompt")) return "imagePrompt works with update_slide, add_slide, set_layout and image elements";
+  if (op === "update_element") return "update_element changes one element only; use update_slide to change the slide title or layout";
   return "use update_slide to change an existing slide's title, body, notes, layout, transition or section";
 }
 
 function assertNoIgnoredFields(rawOp: Record<string, unknown> & { op: string }) {
+  if (!Object.hasOwn(OP_CONTENT_FIELDS, rawOp.op)) throw new SlidesEditError(`Unsupported slides operation: ${rawOp.op}`);
+  requireFields(rawOp, ALL_FIELDS, rawOp.op);
   const used = OP_CONTENT_FIELDS[rawOp.op];
-  if (!used) return;
-  const ignored = CONTENT_FIELDS.filter((field) => !used.includes(field) && hasContent(field, rawOp[field]));
+  const ignored = Object.keys(rawOp).filter((field) => field !== "op" && !used.includes(field) && hasContent(field, rawOp[field]));
   if (ignored.length) {
     throw new SlidesEditError(`${rawOp.op} does not use ${ignored.join(", ")}; pass null for them (${ignoredFieldHint(rawOp.op, ignored)}).`);
   }
@@ -2282,6 +2368,32 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
   const refs = new Map<string, string>();
   const initialLayoutById = new Map<string, LayoutId>(initialDeck.slides.map((slide) => [slide.id, slide.layout]));
   const knownSlideIds = new Set<string>(initialDeck.slides.map((slide) => slide.id));
+  const elementRefs = new Map<string, string>();
+  const knownElements = new Set(initialDeck.slides.flatMap((slide) => slide.elements.map((el) => el.id)));
+  const createdElements = new Set<string>();
+  // 複製した枚では、同じ呼び出し中に元の要素 ID で複製先の対応する要素を指せる。
+  const copiedIds = new Map<string, Map<string, string>>();
+  function resolveElement(slide: Slide, rawId: unknown): SlideElement {
+    if (typeof rawId !== "string" || !rawId.trim()) throw new SlidesEditError("A non-empty elementId is required.");
+    const id = elementRefs.get(rawId) ?? rawId;
+    const copy = copiedIds.get(slide.id)?.get(id);
+    const target = slide.elements.find((el) => el.id === id) ?? slide.elements.find((el) => el.id === copy);
+    if (!target) throw new SlidesEditError(`Element "${rawId}" was not found on slide "${slide.id}". Use element IDs from read_note.`);
+    return target;
+  }
+  function recordAdded(elements: SlideElement[], ref: string | null) {
+    for (const el of elements) {
+      knownElements.add(el.id);
+      createdElements.add(el.id);
+    }
+    if (ref === null) return;
+    if (elements.length !== 1) throw new SlidesEditError("An element ref requires exactly one new element.");
+    if (!ref || ref.trim() !== ref || ref.length > 120 || knownElements.has(ref) || elementRefs.has(ref)) {
+      throw new SlidesEditError("Element ref must be unique, at most 120 characters and cannot shadow an existing element ID.");
+    }
+    elementRefs.set(ref, elements[0].id);
+  }
+  let preciseEdits = false;
   let allOpsAreRestyle = rawOperations.length > 0;
   let restyleOpCount = 0;
   const rawExemptions = new Map<string, SlideRawExemptions>();
@@ -2335,6 +2447,28 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
     else allOpsAreRestyle = false;
 
     switch (rawOp.op) {
+      case "update_slides": {
+        const all = asOptionalBoolean(rawOp.allSlides, "allSlides");
+        if (all && hasContent("slideIds", rawOp.slideIds)) throw new SlidesEditError("Use either allSlides=true or slideIds.");
+        const ids = new Set(all ? deck.slides.map((slide) => slide.id) : parseSlideIdList(rawOp.slideIds, deck, refs, "slideIds", 1));
+        for (const id of ids) findSlideIndexOrThrow(deck, id);
+        const background = backgroundColor(rawOp.background);
+        const hidden = asOptionalBoolean(rawOp.hidden, "hidden");
+        const transition = asOptionalTransition(rawOp.transition);
+        if (background === null && hidden === null && transition === null) throw new SlidesEditError("update_slides requires background, hidden or transition.");
+        const before = deck;
+        if (hidden !== null) deck = setHidden(deck, ids, hidden);
+        if (transition !== null) deck = setTransition(deck, ids, transition);
+        if (background) deck = { ...deck, slides: deck.slides.map((s) => ids.has(s.id) ? withSlideAppearance(s, background, null, null) : s) };
+        const describe = (s: Slide) => [s.hidden ? "hidden" : "visible", s.background ?? "background", s.transition ?? "none"].join(", ");
+        deck.slides.forEach((slide, i) => {
+          if (!ids.has(slide.id) || describe(before.slides[i]) === describe(slide)) return;
+          addFocus(slide.id);
+          changes.push({ op: "update", block: 0, target: { type: "slide", number: i + 1 }, before: describe(before.slides[i]), after: describe(slide) });
+        });
+        preciseEdits = true;
+        break;
+      }
       case "update_slide": {
         const slideId = resolveSlideId(asOptionalString(rawOp.slideId, "slideId"), deck, refs, "slideId");
         const idx = findSlideIndexOrThrow(deck, slideId);
@@ -2348,15 +2482,19 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
         const section = validateSectionText(asOptionalString(rawOp.section, "section"));
         const imagePrompt = validateImagePrompt(asOptionalString(rawOp.imagePrompt ?? null, "imagePrompt"), layout);
 
-        if (title === null && body === null && notes === null && layout === null && hidden === null && transition === null && section === null && imagePrompt === null) {
-          throw new SlidesEditError("update_slide requires at least one field to update (title, body, notes, layout, hidden, transition, section, or imagePrompt).");
+        const background = backgroundColor(rawOp.background);
+        const sectionBreak = asOptionalBoolean(rawOp.sectionBreak, "sectionBreak");
+        if (background || sectionBreak !== null) preciseEdits = true;
+        if (title === null && body === null && notes === null && layout === null && hidden === null && transition === null && section === null && imagePrompt === null && !background && sectionBreak === null) {
+          throw new SlidesEditError("update_slide requires at least one field to update (title, body, notes, layout, hidden, transition, section, sectionBreak, background or imagePrompt).");
         }
 
         const beforeSummary = slideSummary(beforeSlide);
         // 生成待ちの画像を足すのに画像の版式でなければ、imageText にする（画像の版式で置き場所だけ消したときは placePendingImage が作り直す）。
         const hasImageSlot = beforeSlide.elements.some((el) => el.type === "image" && el.role === "image");
         const imageLayout = layout ?? (imagePrompt && !hasImageSlot && !IMAGE_LAYOUTS.has(beforeSlide.layout) ? "imageText" : null);
-        const { primary, continuations } = applyContentUpdateToSlide(beforeSlide, { title, body, targetLayout: imageLayout }, deck.theme);
+        const source = withSlideAppearance(beforeSlide, background, null, null);
+        const { primary, continuations } = applyContentUpdateToSlide(source, { title, body, targetLayout: imageLayout }, deck.theme);
         const initLayout = initialLayoutById.get(slideId);
         if (initLayout) {
           const primaryIds = new Set(primary.elements.map((el) => el.id));
@@ -2369,7 +2507,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
             headingRole: title !== null ? ((imageLayout ?? initLayout) === "quote" ? "attribution" : "title") : undefined,
           });
         }
-        let updated = applyMetadata(primary, { notes, hidden, transition, section });
+        let updated = withSlideAppearance(applyMetadata(primary, { notes, hidden, transition, section }), background, sectionBreak, section);
         if (imageLayout && updated.layout !== imageLayout) {
           updated = layoutUpdatedSlideChecked(beforeSlide, updated, imageLayout, deck.theme);
         } else if (updated.layout === "twoColumn" && body !== null && continuations.length === 0) {
@@ -2403,7 +2541,8 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
         if (imagePrompt) metaNotes.push("image to generate");
         if (hidden !== null && Boolean(beforeSlide.hidden) !== Boolean(updated.hidden)) metaNotes.push(updated.hidden ? "hidden" : "visible");
         if (transition !== null && (beforeSlide.transition ?? "none") !== (updated.transition ?? "none")) metaNotes.push(`transition: ${updated.transition ?? "none"}`);
-        if (section !== null && beforeSlide.section !== updated.section) metaNotes.push(updated.section === undefined ? "section break removed" : `section: ${updated.section || "(unnamed)"}`);
+        if (background && beforeSlide.background !== updated.background) metaNotes.push(`background: ${background}`);
+        if ((section !== null || sectionBreak !== null) && beforeSlide.section !== updated.section) metaNotes.push(updated.section === undefined ? "section break removed" : `section: ${updated.section || "(unnamed)"}`);
         const afterText = metaNotes.length ? `${slideSummary(updated)}\n[${metaNotes.join(", ")}]` : slideSummary(updated);
 
         changes.push({
@@ -2425,114 +2564,89 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
         break;
       }
 
-      case "update_element": {
+      case "arrange_elements": {
+        preciseEdits = true;
         const slideId = resolveSlideId(asOptionalString(rawOp.slideId, "slideId"), deck, refs, "slideId");
-        const elementId = asOptionalString(rawOp.elementId, "elementId");
-        if (elementId === null || !elementId.trim()) {
-          throw new SlidesEditError("update_element requires a non-empty elementId.");
-        }
-        const body = validateBodyText(asOptionalString(rawOp.body, "body"));
-        if (body === null) {
-          throw new SlidesEditError("update_element requires body text.");
-        }
-
         const idx = findSlideIndexOrThrow(deck, slideId);
-        const beforeSlide = deck.slides[idx];
-        const elIdx = beforeSlide.elements.findIndex((el) => el.id === elementId);
-        if (elIdx < 0) {
-          throw new SlidesEditError(`Element "${elementId}" was not found on slide "${slideId}". Use element IDs from read_note.`);
+        const before = deck.slides[idx];
+        const dest = rawOp.toSlideId == null ? idx : findSlideIndexOrThrow(deck, resolveSlideId(asOptionalString(rawOp.toSlideId, "toSlideId"), deck, refs, "toSlideId"));
+        if (!Array.isArray(rawOp.elementIds) || !rawOp.elementIds.length || rawOp.elementIds.length > MAX_SLIDE_ELEMENTS) {
+          throw new SlidesEditError("arrange_elements requires a non-empty list of elementIds.");
         }
-        const targetEl = beforeSlide.elements[elIdx];
-        if (targetEl.type !== "text" && targetEl.type !== "shape") {
-          throw new SlidesEditError(`Element "${elementId}" is a ${targetEl.type} element and cannot be rewritten with update_element.`);
+        const ids = new Set(rawOp.elementIds.map((id) => resolveElement(before, id).id));
+        if (ids.size !== rawOp.elementIds.length) throw new SlidesEditError("Duplicate elementIds in selection.");
+        const ref = asOptionalString(rawOp.ref, "ref");
+        if (ref !== null && rawOp.action !== "duplicate") throw new SlidesEditError("Only duplicate can name a new element with ref.");
+        const { next, target, added, selection } = arrangeSlideElements(before, deck.slides[dest], ids, rawOp);
+        if (rawOp.action === "duplicate") {
+          recordAdded(added, ref);
         }
-        exemptSlide(slideId, { elementId });
-
-        const parsedDoc = singleBodyRichDoc(body, deck.theme);
-        if (!parsedDoc) {
-          throw new SlidesEditError("update_element body must fit in a single text box without tables or multi-slide overflow. Shorten the text or use update_slide.");
+        if (added.some((el) => el.type === "image" && el.pendingImagePrompt)) warnPendingImage(target.id);
+        const deleted = rawOp.action === "delete";
+        if (deleted) for (const elementId of selection) exemptSlide(slideId, { elementId });
+        const dropsMedia = deleted && before.elements.some((el) => selection.has(el.id) && isPreservedMediaElement(el));
+        const slides = [...deck.slides];
+        slides[idx] = next;
+        slides[dest] = target;
+        for (const index of new Set([idx, dest])) {
+          const prior = deck.slides[index];
+          const after = slides[index];
+          if (prior === after) continue;
+          addFocus(after.id);
+          changes.push({
+            op: "update", block: 0, target: { type: "slide", number: index + 1 },
+            before: slideSummary(prior), after: slideSummary(after),
+            ...(dropsMedia ? { dropsMedia: true } : {}),
+          });
         }
-        // 題名の置き場所は、ほかの経路と同じく titleDoc で読む（1 行の題名に箇条書きの記号などを付けない）。
-        const titleLike = targetEl.type === "text" && (targetEl.role === "title" || targetEl.role === "attribution") && !body.includes("\n");
-        // 変わっていない文字には、Markdown で書けない元の書式（下線・文字色・文字サイズ）と段落の配置を残す。
-        const nextDoc = transferUnwritableMarks(targetEl.doc, titleLike ? titleDoc(body, targetEl.style.align) : parsedDoc);
-
-        let updatedEl: SlideElement = { ...targetEl, doc: nextDoc };
-        if (targetEl.type === "shape") {
-          if (!fitsInTextBox(nextDoc, targetEl)) {
-            throw new SlidesEditError(`update_element body overflows shape element "${elementId}". Shorten the text or use update_slide.`);
-          }
-        } else {
-          const { requiredHeight, innerHeight } = measureRichDocHeight(nextDoc, targetEl);
-          if (requiredHeight > innerHeight * 1.05) {
-            if (targetEl.autoHeight) {
-              const neededBoxHeight = Math.ceil(requiredHeight + 24);
-              const maxAllowedHeight = Math.max(0, SLIDE_HEIGHT - Math.max(0, targetEl.y) - 24);
-              if (neededBoxHeight > maxAllowedHeight) {
-                throw new SlidesEditError(`update_element body overflows slide bounds for text element "${elementId}". Shorten the text or use update_slide.`);
-              }
-              updatedEl = { ...updatedEl, h: Math.max(targetEl.h, neededBoxHeight) };
-            } else {
-              throw new SlidesEditError(`update_element body overflows text box "${elementId}". Shorten the text or use update_slide.`);
-            }
-          }
-        }
-
-        // 同じ操作に添えたスライドの発表者ノート・表示・切り替え・章名も反映する（空の notes / section と transition "none" は「使わない」と取る）。
-        const metaNotes = hasContent("notes", rawOp.notes) ? validateNotes(asOptionalString(rawOp.notes, "notes")) : null;
-        const metaHidden = asOptionalBoolean(rawOp.hidden, "hidden");
-        const metaTransition = hasContent("transition", rawOp.transition) ? asOptionalTransition(rawOp.transition) : null;
-        const metaSection = hasContent("section", rawOp.section) ? validateSectionText(asOptionalString(rawOp.section, "section")) : null;
-        exemptSlide(slideId, { notes: metaNotes !== null, section: metaSection !== null });
-
-        const beforeText = richDocText(targetEl.doc).trim() || `(${targetEl.type})`;
-        const afterText = richDocText(nextDoc).trim() || "(empty)";
-        const updatedSlide: Slide = applyMetadata({
-          ...beforeSlide,
-          elements: beforeSlide.elements.map((el) => (el.id === elementId ? updatedEl : el)),
-        }, { notes: metaNotes, hidden: metaHidden, transition: metaTransition, section: metaSection });
-        // 伸びた枠や長くなった文字が、ほかの文字・表に新しく重ならないか。
-        assertReadableSlide(beforeSlide, updatedSlide);
-        deck = { ...deck, slides: deck.slides.map((s, i) => (i === idx ? updatedSlide : s)) };
-        addFocus(updatedSlide.id);
-        changes.push({
-          op: "update",
-          block: 0,
-          target: { type: "slide", number: idx + 1 },
-          before: beforeText,
-          after: afterText,
-          ...(dropsUnwritableFormatting([targetEl.doc], [nextDoc]) ? { dropsFormatting: true as const } : {}),
-        });
+        deck = { ...deck, slides };
         break;
       }
 
+      case "add_element":
+      case "update_element":
       case "delete_element": {
         const slideId = resolveSlideId(asOptionalString(rawOp.slideId, "slideId"), deck, refs, "slideId");
-        const elementId = asOptionalString(rawOp.elementId, "elementId")?.trim() ?? "";
-        if (!elementId) throw new SlidesEditError("delete_element requires elementId.");
         const idx = findSlideIndexOrThrow(deck, slideId);
         const beforeSlide = deck.slides[idx];
-        const targetEl = beforeSlide.elements.find((el) => el.id === elementId);
-        if (!targetEl) {
-          throw new SlidesEditError(`Element "${elementId}" does not exist on slide "${slideId}".`);
+        const target = rawOp.op === "add_element" ? undefined : resolveElement(beforeSlide, rawOp.elementId);
+        preciseEdits = true;
+        if (rawOp.op === "delete_element" && target) {
+          exemptSlide(slideId, { elementId: target.id });
+          const updated = { ...beforeSlide, elements: beforeSlide.elements.filter((el) => el.id !== target.id) };
+          deck = { ...deck, slides: deck.slides.map((s, i) => (i === idx ? updated : s)) };
+          addFocus(slideId);
+          changes.push({
+            op: "delete", block: 0, target: { type: "slide", number: idx + 1 }, before: elementSummary(target),
+            ...(isPreservedMediaElement(target) ? { dropsMedia: true } : {}),
+          });
+          break;
         }
-        exemptSlide(slideId, { elementId });
-        const beforeDesc = targetEl.type === "text" || targetEl.type === "shape"
-          ? (richDocText(targetEl.doc).trim() || `(${targetEl.type})`)
-          : targetEl.type === "table"
-            ? `Table (${targetEl.rows.length}x${targetEl.cols.length})`
-            : `(${targetEl.type})`;
-        const updatedSlide: Slide = {
-          ...beforeSlide,
-          elements: beforeSlide.elements.filter((el) => el.id !== elementId),
-        };
-        deck = { ...deck, slides: deck.slides.map((s, i) => (i === idx ? updatedSlide : s)) };
-        addFocus(updatedSlide.id);
+        const { element, dropsFormatting } = editOneElement(beforeSlide, target, rawOp, deck.theme);
+        if (!target) recordAdded([element], asOptionalString(rawOp.ref, "ref"));
+        if (element.type === "image" && element.pendingImagePrompt && (target?.type !== "image" || target.pendingImagePrompt !== element.pendingImagePrompt)) {
+          warnPendingImage(slideId);
+        }
+        const notes = hasContent("notes", rawOp.notes) ? validateNotes(asOptionalString(rawOp.notes, "notes")) : null;
+        const hidden = asOptionalBoolean(rawOp.hidden, "hidden");
+        const transition = hasContent("transition", rawOp.transition) ? asOptionalTransition(rawOp.transition) : null;
+        const section = hasContent("section", rawOp.section) ? validateSectionText(asOptionalString(rawOp.section, "section")) : null;
+        exemptSlide(slideId, {
+          notes: notes !== null, section: section !== null,
+          elementId: target && hasContent("body", rawOp.body) && (target.type === "text" || target.type === "shape") ? target.id : undefined,
+        });
+        const updated = applyMetadata(
+          target ? { ...beforeSlide, elements: beforeSlide.elements.map((el) => el.id === target.id ? element : el) } : appendElements(beforeSlide, [element]),
+          { notes, hidden, transition, section },
+        );
+        checkElementLayout(beforeSlide, updated, new Set([element.id]));
+        deck = { ...deck, slides: deck.slides.map((s, i) => (i === idx ? updated : s)) };
+        addFocus(slideId);
         changes.push({
-          op: "delete",
-          block: 0,
-          target: { type: "slide", number: idx + 1 },
-          before: beforeDesc,
+          op: target ? "update" : "add", block: 0, target: { type: "slide", number: idx + 1 },
+          ...(target ? { before: elementSummary(target) } : {}), after: elementSummary(element),
+          ...(dropsFormatting ? { dropsFormatting: true } : {}),
+          ...(target?.type === "image" && target.src && element.type === "image" && !sameImageFile(element.src, target.src) ? { dropsMedia: true } : {}),
         });
         break;
       }
@@ -2830,6 +2944,13 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
           { title, body, notes, layout, section, hidden, transition, imagePrompt },
           deck.theme,
         );
+        const background = backgroundColor(rawOp.background);
+        const sectionBreak = asOptionalBoolean(rawOp.sectionBreak, "sectionBreak");
+        if (background || sectionBreak !== null) preciseEdits = true;
+        created.forEach((slide, i) => {
+          const styled = withSlideAppearance(slide, background, i ? null : sectionBreak, section);
+          created[i] = background ? adoptSlideColors(slide, styled, deck.theme) : styled;
+        });
         if (imagePrompt) warnPendingImage(created[0].id);
         if (deck.slides.length + created.length > MAX_SLIDES) {
           throw new SlidesEditError(`Slide deck exceeds the maximum of ${MAX_SLIDES} slides.`);
@@ -2867,6 +2988,8 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
           throw new SlidesEditError(`Slide deck exceeds the maximum of ${MAX_SLIDES} slides.`);
         }
         const copy = stripSection(cloneSlide(deck.slides[idx]));
+        copiedIds.set(copy.id, new Map(deck.slides[idx].elements.map((el, i) => [el.id, copy.elements[i].id])));
+        if (copy.elements.some((el) => el.type === "image" && el.pendingImagePrompt)) warnPendingImage(copy.id);
         const insertAt = afterRaw !== null
           ? findSlideIndexOrThrow(deck, resolveSlideId(afterRaw, deck, refs, "afterSlideId")) + 1
           : atStart ? 0 : idx + 1;
@@ -3106,7 +3229,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
         ? { allowPlaceholderToDemotedStyleChange: true, allowSameLayoutStyleChange: true }
         : undefined,
     );
-  } else if (restyleOpCount > 0) {
+  } else if (restyleOpCount > 0 || preciseEdits) {
     // 複合操作でも、書き換えていない既存フィールド・要素が生データ正規化で黙って切り詰められていないか確かめる。
     assertRawStoredDeckNotLossyForRestyle(rawData, initialDeck, rawExemptions);
   }
@@ -3127,10 +3250,16 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
   if (changes.some((change) => change.dropsFormatting)) {
     warn("Some underline, text color or text size formatting on rewritten text could not be kept; the card warns the user. Keep unchanged words as they are to keep it.");
   }
+  const elementRefOf = new Map([...elementRefs].map(([ref, id]) => [id, ref]));
+  const additions = normalizedDeck.slides.flatMap((slide) => slide.elements.filter((el) => createdElements.has(el.id)).map((el) => ({
+    slideId: slide.id, id: el.id, ...(elementRefOf.has(el.id) ? { ref: elementRefOf.get(el.id)! } : {}),
+  })));
   const summary: SlidesEditSummary = {
     slides: normalizedDeck.slides.length,
     ...(created.length ? { created: created.slice(0, MAX_SUMMARY_CREATED) } : {}),
     ...(created.length > MAX_SUMMARY_CREATED ? { moreCreated: created.length - MAX_SUMMARY_CREATED } : {}),
+    ...(additions.length ? { createdElements: additions.slice(0, MAX_SUMMARY_CREATED) } : {}),
+    ...(additions.length > MAX_SUMMARY_CREATED ? { moreCreatedElements: additions.length - MAX_SUMMARY_CREATED } : {}),
     ...(deleted ? { deleted } : {}),
     ...(warnings.length ? { warnings } : {}),
   };
