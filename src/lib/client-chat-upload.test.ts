@@ -254,6 +254,22 @@ describe("cancelling an eager upload", () => {
 describe("uploadOptionalChatFile", () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
+  it("drops a selection screenshot when the account changes during ticket preparation", async () => {
+    const slot = Promise.withResolvers<Response>();
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === "POST" ? slot.promise : Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const identity = new AbortController();
+    const file = new File(["private"], "selection.png", { type: "image/png" });
+    const pending = uploadOptionalChatFile(file, [], identity.signal);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    identity.abort();
+    slot.resolve(Response.json({ mode: "local", uploads: [{ path: "private/file", ticket: "temp" }] }));
+    await expect(pending).resolves.toBeNull();
+    expect(fetchMock.mock.calls.map(([, init]) => init?.method)).toEqual(["POST", "DELETE"]);
+    expect(sdk.upload).not.toHaveBeenCalled();
+  });
+
   it("rechecks the other image bytes when a selection screenshot retries on a fresh slot", async () => {
     const sizes: number[] = [];
     const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {

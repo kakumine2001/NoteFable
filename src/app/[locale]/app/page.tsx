@@ -41,8 +41,8 @@ import { serviceWorkerUrl } from "@/lib/hosts";
 import type { TurnActions } from "@/components/turn-actions";
 import { AccountAppIconSync, AccountLocaleSync } from "@/components/account-button";
 import { preloadEmojiPicker } from "@/components/emoji-picker";
-import { drawAnswerDiagram, drawNoteDiagram } from "@/lib/draw-diagram-jobs";
-import { openSlidesWizard } from "@/lib/slides-wizard-jobs";
+import { drawAnswerDiagram, drawNoteDiagram, resetDiagramJobs } from "@/lib/draw-diagram-jobs";
+import { openSlidesWizard, resetSlidesWizard } from "@/lib/slides-wizard-jobs";
 import { openAiGenerate } from "@/lib/ai-generate-jobs";
 import { openPptxImport } from "@/lib/pptx-import-jobs";
 import { EmptyConversation, StarterPrompts } from "@/components/empty-conversation";
@@ -69,7 +69,6 @@ import { isTouchPrimaryDevice, planTouchEditorWarmupKinds, scheduleIdleTask, sch
 import {
   createChatPrefetchCoordinator,
   IDLE_CHAT_PREFETCH_LIMIT,
-  pruneCachedMessagesOnIdentityChange,
   selectTopChatSessionIds,
   type ChatPrefetchCoordinator,
 } from "@/lib/chat-prefetch";
@@ -151,7 +150,8 @@ import {
 } from "@/lib/workspace-page/use-chat-attachments";
 import { useLimitPrompts, usePendingDraftRestore } from "@/lib/workspace-page/use-limit-prompts";
 import { useActiveSessionIdSync, useMessageCache } from "@/lib/workspace-page/use-message-cache";
-import { iconSync, useSessionList, useSessionListCachePersist, useSessionListInitialLoad } from "@/lib/workspace-page/use-session-list";
+import { createChatIdentity } from "@/lib/workspace-page/chat-identity";
+import { useSessionList, useSessionListCachePersist, useSessionListInitialLoad } from "@/lib/workspace-page/use-session-list";
 import { useSplitView, useSplitViewState } from "@/lib/workspace-page/use-split-view";
 import { WorkspaceMessageList } from "@/components/workspace-page/workspace-message-list";
 import { WorkspaceDialogs } from "@/components/workspace-page/workspace-dialogs";
@@ -174,6 +174,7 @@ function persistSessionMessages(sessionId: string, messages: readonly Message[],
 
 async function fetchSessionMessages(sessionId: string, signal?: AbortSignal) {
   // 取得を始める前の世代。取得中に識別子が変わったら、この応答は端末に残さない。
+  const revision = getIdentityRevision();
   const token = cacheToken();
   try {
     // 冷たい ?chat= のリンクでも、識別子の確立前に別の匿名 ID を発行させない（identityFetch）。
@@ -183,6 +184,7 @@ async function fetchSessionMessages(sessionId: string, signal?: AbortSignal) {
     });
 
     // 存在しない・他人の会話（404）は、一時的な失敗と区別する。呼び出し側が、消えた会話に入力欄を結びつけたままにしないため。
+    if (!isIdentityCurrent(revision) || signal?.aborted) return null;
     if (response.status === 404) {
       void evictCached(messagesCacheKey(sessionId));
       return "missing" as const;
@@ -190,6 +192,7 @@ async function fetchSessionMessages(sessionId: string, signal?: AbortSignal) {
     if (!response.ok) return null;
 
     const data = await readJsonObject(response);
+    if (!isIdentityCurrent(revision) || signal?.aborted) return null;
     const messages = Array.isArray(data.messages) ? (data.messages as Message[]) : [];
     persistSessionMessages(sessionId, messages, token);
     return messages;
@@ -206,6 +209,8 @@ function computeNotesList() {
 
 export default function Home() {
   const { t, dir, locale } = useI18n();
+  const [identity, setIdentity] = useState(createChatIdentity);
+  const sameIdentity = identity.isCurrent;
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const onboardingHandled = useRef(false);
   const initialUrlTarget = useRef(false);
@@ -248,6 +253,9 @@ export default function Home() {
   const slidesPhone = useMediaQuery(SLIDES_PHONE_QUERY);
   const notes = useNotePages(workspaceView === "pages" || splitActive, { locale });
   const { preloadList } = notes;
+  // A split or recently hidden editor may outlive the chat. Do not flush or
+  // attach that previous account's open page on behalf of the new account.
+  const chatEditor = notes.active?.pageId === identity.previousEditorId ? undefined : notes.active;
   // 絵文字ピッカー本体（+ 選択中の言語キーワード）は初回描画のあとの空き時間に先読みする（省データ回線はスキップ）。
   useEffect(() => scheduleIdleTask(() => {
     void preloadEmojiPicker(locale);
@@ -363,7 +371,7 @@ export default function Home() {
     if (window.history.state?.notefableSheet) window.history.replaceState(null, "", url);
     else window.history.pushState(null, "", url);
     restoreSheetMarker();
-    if (view === "chat") void notes.active?.flush();
+    if (view === "chat") void chatEditor?.flush();
   }
 
   function openNote(id: string, reveal?: string) {
@@ -544,6 +552,7 @@ export default function Home() {
 
   // 検索結果・プロジェクトの参照元から会話を開く。messageId があれば、読み込み後にそのメッセージまで動かす。
   async function openChatFromLink(id: string, messageId?: string) {
+    if (!sameIdentity()) return;
     if (workspaceView !== "chat") changeWorkspace("chat");
     const loading = loadMessages(id);
     // 末尾へ寄せる処理（会話を開いた直後の固定）が、一致したメッセージへの移動を打ち消さないようにする。
@@ -552,7 +561,7 @@ export default function Home() {
       followBottomRef.current = false;
     }
     await loading;
-    if (!messageId || activeSessionIdRef.current !== id) return;
+    if (!sameIdentity() || !messageId || activeSessionIdRef.current !== id) return;
     pinToBottomRef.current = null;
     followBottomRef.current = false;
     queueReveal({ kind: "chat", sessionId: id, messageId });
@@ -575,6 +584,8 @@ export default function Home() {
   }
 
   const {
+    iconSync,
+    resetSessions,
     organizationSync,
     sessionsReady,
     setSessionsReady,
@@ -588,7 +599,7 @@ export default function Home() {
     loadSessions,
     reorderChat,
     updateSession,
-  } = useSessionList();
+  } = useSessionList(identity);
   // Prioritize the existing, deduplicated Workspace preload only for potentially new users.
   const checkEmptyWorkspace = sessionsLoaded && sessions.length === 0;
   useEffect(() => {
@@ -631,37 +642,15 @@ export default function Home() {
     storageLimitHandlerRef,
     uploads,
     uploadsPending,
-    uploadsEpoch,
-    setUploadsEpoch,
     files,
     setFiles,
     filesRef,
     pendingPastesRef,
   } = useChatAttachmentsState();
-  useEffect(() => subscribeCrossTabIdentityChange(() => {
-    chatPrefetchRef.current?.cancelAll();
-    // 入力欄で上げ終わった添付は前の身元の凭证なので、片付けて新しい身元で上げ直す。
-    uploads.dispose();
-    uploads.activate();
-    setUploadsEpoch((current) => current + 1);
-    // 入力欄に付けたページも前の身元のもの：題名を残さず、新しい身元へ送らない（入力した文は残す）。
-    setAttachedPages([]);
-    setSplitSelection(null);
-    setQuote(null);
-    sessionMessagesRef.current = pruneCachedMessagesOnIdentityChange(sessionMessagesRef.current, {
-      activeSessionKey: activeMessagesKey(),
-      isBusy: (key) => Boolean(
-        streamingSessionsRef.current[key] ||
-        submittingSessionKeysRef.current.has(key) ||
-        notePanelTurns.has(key),
-      ),
-    });
-  // setUploadsEpoch は useChatAttachmentsState 内の useState setter で固定のため依存配列に含めない。
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [uploads]);
   // 会話の一覧が変わった（送信・名前の変更・削除など）ら、開いているノートのバックリンク（このページを使った会話）を読み直す。
   useEffect(() => { dispatchBacklinksStale(); }, [sessions]);
   const {
+    resetChatProjects,
     chatProjects,
     setChatProjects,
     chatProjectsRef,
@@ -683,6 +672,7 @@ export default function Home() {
     createChatProjectFromEditor,
     saveProject,
   } = useChatProjects({
+    identity,
     onProjectDeleted: (id) => {
       if (draftProjectIdRef.current === id) setDraftProjectId(null);
       setSessions((list) => detachSessionsFromProject(list, id, organizationSync.current));
@@ -715,13 +705,13 @@ export default function Home() {
   useEffect(() => {
     let cancelled = false;
     void readCached<Session[]>(SESSIONS_CACHE_KEY).then((cached) => {
-      if (cancelled || !Array.isArray(cached) || !cached.every(isCachedRow) || sessionsFromServerRef.current || sessionsRef.current.length > 0) return;
+      if (cancelled || !sameIdentity() || !Array.isArray(cached) || !cached.every(isCachedRow) || sessionsFromServerRef.current || sessionsRef.current.length > 0) return;
       sessionsRef.current = cached;
       setSessions(cached);
       setSessionsReady(true);
     });
     void readCached<ChatProjectSummary[]>(PROJECTS_CACHE_KEY).then((cached) => {
-      if (cancelled || !Array.isArray(cached) || !cached.every(isCachedRow) || chatProjectsLoadedRef.current || chatProjectsRef.current.length > 0) return;
+      if (cancelled || !sameIdentity() || !Array.isArray(cached) || !cached.every(isCachedRow) || chatProjectsLoadedRef.current || chatProjectsRef.current.length > 0) return;
       chatProjectsRef.current = cached;
       setChatProjects(cached);
       setChatProjectsHydrated(true);
@@ -852,7 +842,7 @@ export default function Home() {
   const streamingSessionsRef = useRef<Record<string, number>>({});
   // 生成中の回答の届いた分（chat-stream-store.ts）。届くたびに会話の state を書き換えると画面全体が描き直されるので、外に置く。
   // 描き直すのは、生成中の 1 件の発言（ChatMessage の live）だけ。回答が終わったら発言の一覧へ移す（commitLiveReply）。
-  const [chatStream] = useState<ChatStreamContextValue>(() => ({
+  const [chatStream, setChatStream] = useState<ChatStreamContextValue>(() => ({
     store: createChatStreamStore(),
     onLiveRender,
   }));
@@ -868,6 +858,7 @@ export default function Home() {
   const docHidden = useDocumentHidden();
   const { characterOutcomes, flashCharacterOutcome, migrateCharacterOutcome } = useCharacterOutcomes();
   const {
+    resetMessages,
     diskMessagesRef,
     activeSessionId,
     setActiveSessionId,
@@ -980,8 +971,8 @@ export default function Home() {
   }
 
   async function refreshSessionMessages(sessionId: string, handoffIds?: readonly string[]) {
-    const fetchedMessages = await fetchSessionMessages(sessionId);
-    if (!fetchedMessages || fetchedMessages === "missing") return false;
+    const fetchedMessages = await fetchSessionMessages(sessionId, identity.signal);
+    if (!sameIdentity() || !fetchedMessages || fetchedMessages === "missing") return false;
     if (fetchedMessages.length === 0 && (sessionMessagesRef.current[sessionId]?.length ?? 0) > 0) return false;
 
     applyFetchedMessages(sessionId, fetchedMessages, handoffIds);
@@ -992,8 +983,8 @@ export default function Home() {
   // 読む間にこの会話で次の送信・作り直しが始まった、または別の読み直しが先に反映されたら、古い発言で上書きしない。
   async function syncSessionAfterTurn(sessionId: string, handoffIds?: readonly string[]) {
     const seq = sessionSyncSeqRef.current[sessionId] ?? 0;
-    const [, fetchedMessages] = await Promise.all([loadSessions(), fetchSessionMessages(sessionId)]);
-    if (!fetchedMessages || fetchedMessages === "missing") return false;
+    const [, fetchedMessages] = await Promise.all([loadSessions(), fetchSessionMessages(sessionId, identity.signal)]);
+    if (!sameIdentity() || !fetchedMessages || fetchedMessages === "missing") return false;
     if (
       (sessionSyncSeqRef.current[sessionId] ?? 0) !== seq ||
       streamingSessionsRef.current[sessionId] ||
@@ -1049,6 +1040,7 @@ export default function Home() {
   // 返答を止める。サーバーに「停止」を伝えると、応答の側がそこまでの回答を保存してストリームを閉じる（通常の完了と同じ経路で終わる）。
   // 接続を切るだけではサーバーに伝わるとは限らないので、伝えられなかった・閉じてこないときだけ、こちらから切る。
   async function stopGenerating() {
+    if (!sameIdentity()) return;
     const sessionKey = activeMessagesKey();
     const controller = streamAbortsRef.current[sessionKey];
     if (!controller || controller.signal.aborted || stopStates[sessionKey] === "stopping") return;
@@ -1067,6 +1059,7 @@ export default function Home() {
 
   // サーバーに「停止」を伝える。伝えられなかったら、こちらから切る。
   async function requestServerStop(sessionId: string, controller: AbortController) {
+    if (!sameIdentity()) return;
     let acknowledged = false;
     try {
       const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/stop`, { method: "POST", signal: AbortSignal.timeout(5000) });
@@ -1106,6 +1099,10 @@ export default function Home() {
       signal: controller.signal,
     });
 
+    if (!sameIdentity()) {
+      void response.body?.cancel().catch(() => {});
+      return { sessionId: null, streamFailed: false, done: null };
+    }
     if (!response.ok || !response.body) {
       const data = await response.json().catch(() => ({}));
       throw sendErrorFrom(response.status, data, msg("Failed to send message."));
@@ -1134,15 +1131,16 @@ export default function Home() {
     // 終わり方（完了・失敗・停止）を問わず、呼び出し側が続きを処理する前に発言の一覧へ移す。
     try {
       const { streamFailed, done } = await readChatEventStream(response.body, (chunk, activityEvents, receivedAt, generatingImage) => {
+        if (!sameIdentity()) return;
         chatStream.store.update(sessionKey, assistantMessageId, (current) => {
           const base = current
             ?? liveReplyOf((sessionMessagesRef.current[sessionKey] ?? []).find((message) => message.id === assistantMessageId));
           // chunk は AI が追加で生成した本文の差分。既存 content の末尾へ連結する。
           return appendLiveReply(base, chunk, activityEvents, receivedAt - startedAt, generatingImage);
         });
-      });
+      }, { isCurrent: sameIdentity });
       const image = done?.generatedImage;
-      if (image && done?.sessionId === resolvedSessionId && done.active && !streamFailed) {
+      if (sameIdentity() && image && done?.sessionId === resolvedSessionId && done.active && !streamFailed) {
         // Swap the live preview for the saved image in one render, including on reruns.
         const live = chatStream.store.get(sessionKey, assistantMessageId);
         const commit = () => updateCachedMessages(sessionKey, (current) => current.map((message) => {
@@ -1161,7 +1159,7 @@ export default function Home() {
       }
       return { sessionId: resolvedSessionId, streamFailed, done };
     } finally {
-      commitLiveReply(sessionKey, assistantMessageId);
+      if (sameIdentity()) commitLiveReply(sessionKey, assistantMessageId);
     }
   }
 
@@ -1194,7 +1192,9 @@ export default function Home() {
     const known = new Set([...(sessionMessagesRef.current[sessionKey] ?? []), ...knownBefore].map((message) => message.id));
     for (const delay of [500, 1000, 2000]) {
       await new Promise((resolve) => setTimeout(resolve, delay));
-      const fetched = await fetchSessionMessages(sessionKey);
+      if (!sameIdentity()) return false;
+      const fetched = await fetchSessionMessages(sessionKey, identity.signal);
+      if (!sameIdentity()) return false;
       if (!fetched || fetched === "missing") continue;
       const last = fetched.at(-1);
       if (!(last?.role === "ASSISTANT" && !known.has(last.id))) continue;
@@ -1205,6 +1205,7 @@ export default function Home() {
   }
 
   function quoteSelection(text: string) {
+    if (!sameIdentity()) return;
     setSplitSelection(null);
     setQuote(text);
     setSendError("");
@@ -1215,6 +1216,7 @@ export default function Home() {
 
   // 分割表示の右側ページで「Ask AI」を押したとき：選択抜粋を左チャットの引用に入れ、そのページと選区（要素 ID・画像キャプチャ）も渡す。
   function askSplitNoteSelectionInChat(selection: PageSelection) {
+    if (!sameIdentity() || !chatEditor) return;
     const id = notes.activeId;
     const summary = id ? notes.pages.find((page) => page.id === id) : undefined;
     const activeSnap = notes.active?.readCurrent();
@@ -1245,6 +1247,7 @@ export default function Home() {
   }
 
   async function loadMessages(sessionId: string) {
+    if (!sameIdentity()) return;
     cancelReveal();
     updateProjectSurface(null);
     const intent = sessionNavigationIntentRef.current + 1;
@@ -1290,7 +1293,7 @@ export default function Home() {
         network.then(() => null, () => null),
       ]);
       if (
-        Array.isArray(stored) &&
+        sameIdentity() && Array.isArray(stored) &&
         stored.every(isCachedRow) &&
         !networkSettled &&
         !controller.signal.aborted &&
@@ -1305,6 +1308,7 @@ export default function Home() {
       }
     }
     const fetchedMessages = await network;
+    if (!sameIdentity()) return;
     // 別の会話へ移っていたら、その会話の読み込みが自分の ID を入れているので触らない。
     setHistoryPendingId((current) => (current === sessionId ? null : current));
     if (
@@ -1371,16 +1375,18 @@ export default function Home() {
   }
 
   function changeSessionIcon(sessionId: string, icon: string | null) {
+    if (!sameIdentity()) return;
     const current = sessions.find((session) => session.id === sessionId)?.icon ?? null;
     const show = (value: string | null) =>
-      setSessions((list) => list.map((session) => (session.id === sessionId ? { ...session, icon: value } : session)));
+      sameIdentity() && setSessions((list) => list.map((session) => (session.id === sessionId ? { ...session, icon: value } : session)));
     // 画面へ先に反映し、保存は会話ごとに順番に送る。失敗したら最後に保存できた値へ戻す。
-    void iconSync.change(sessionId, icon, current, show, () => setSendError(msg("Failed to change the chat icon.")));
+    void iconSync.change(sessionId, icon, current, show, () => sameIdentity() && setSendError(msg("Failed to change the chat icon.")));
   }
 
   function openProjectHub(projectId: string, focusComposer = false) {
+    if (!sameIdentity()) return;
     if (workspaceView !== "chat") {
-      void notes.active?.flush();
+      void chatEditor?.flush();
       changeWorkspace("chat");
     }
     cancelReveal();
@@ -1413,6 +1419,7 @@ export default function Home() {
   }
 
   function openProjectsOverview() {
+    if (!sameIdentity()) return;
     cancelReveal();
     sessionNavigationIntentRef.current += 1;
     sessionLoadAbortRef.current?.abort();
@@ -1425,6 +1432,7 @@ export default function Home() {
   }
 
   async function deleteSession(sessionId: string) {
+    if (!sameIdentity()) return false;
     if (streamingSessionsRef.current[sessionId] || submittingSessionKeysRef.current.has(sessionId) || notePanelTurns.has(sessionId)) { throw new Error(msg("Wait for the reply to finish before deleting this chat.")); }
     // 削除 API はサーバー側で現在ユーザーの所有セッションか確認する。
     let response: Response;
@@ -1434,6 +1442,7 @@ export default function Home() {
       throw new Error(msg("Failed to delete conversation. Please try again."));
     }
     if (!response.ok) { const data=await readJsonObject(response); throw new Error(typeof data.error==="string" ? data.error : msg("Failed to delete conversation. Please try again.")); }
+    if (!sameIdentity()) return false;
     forgetDeletedSession(sessionId);
     return true;
   }
@@ -1500,14 +1509,13 @@ export default function Home() {
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
 
-    if (voiceActive) return;
+    if (voiceActive || !sameIdentity()) return;
     const submittedInputValue = inputRef.current?.value ?? composerText.get();
     const submittedQuote = submittedInputValue.trim() ? quoteRef.current : null;
     const userContent = composeQuotedMessage(submittedQuote, submittedInputValue);
     const submittedPages = attachedPages;
-    // 送っている間に別タブで身元が変わったら、送れなかったページを入力欄へ戻さない（前の身元のページの引用）。
-    const submittedIdentityRev = getIdentityRevision();
-    const sameIdentity = () => isIdentityCurrent(submittedIdentityRev);
+    // A late preparation must release only its own account's locks.
+    const submitting = submittingSessionKeysRef.current;
     let requestSessionId = activeSessionIdRef.current;
     let requestSessionKey = getMessagesKey(requestSessionId, draftKeysRef.current.current);
     const initialRequestSessionKey = requestSessionKey;
@@ -1517,7 +1525,7 @@ export default function Home() {
       !userContent ||
       sendPreparingRef.current ||
       streamingSessionsRef.current[requestSessionKey] ||
-      submittingSessionKeysRef.current.has(requestSessionKey)
+      submitting.has(requestSessionKey)
     ) {
       return;
     }
@@ -1534,18 +1542,18 @@ export default function Home() {
       const pendingAtSubmit = [...pendingPastesRef.current];
       let addedByPending: UploadFile[] = [];
       if (pendingAtSubmit.length) {
-        submittingSessionKeysRef.current.add(initialRequestSessionKey);
+        submitting.add(initialRequestSessionKey);
         const pasteNavigationIntent = sessionNavigationIntentRef.current;
         try {
           addedByPending = (await Promise.all(pendingAtSubmit)).flat();
         } finally {
-          submittingSessionKeysRef.current.delete(initialRequestSessionKey);
+          submitting.delete(initialRequestSessionKey);
         }
         if (
           !mountedRef.current || !sameIdentity() ||
           pasteNavigationIntent !== sessionNavigationIntentRef.current ||
           streamingSessionsRef.current[requestSessionKey] ||
-          submittingSessionKeysRef.current.has(requestSessionKey)
+          submitting.has(requestSessionKey)
         ) {
           return null;
         }
@@ -1594,19 +1602,19 @@ export default function Home() {
       setSendNotice("");
       flashCharacterOutcome(requestSessionKey, null);
       stopRequestedRef.current.delete(requestSessionKey);
-      submittingSessionKeysRef.current.add(requestSessionKey);
+      submitting.add(requestSessionKey);
 
       // 保存を待つ間に別の会話へ移ったことも下の確認で分かるよう、待つ前に控える。
       const navigationIntent = sessionNavigationIntentRef.current;
       // 分割表示の右側ノートに未保存の編集があれば、AI が最新の本文を読めるよう先に保存する（失敗しても送信は止めない）。
       // ホワイトボードなどがまだ保存キューへ渡していない変更（描き終わり・文字の確定の直後）も先に渡してもらう。
-      const splitPage = splitActive ? notes.active : undefined;
+      const splitPage = splitActive ? chatEditor : undefined;
       if (splitPage) {
         await flushCanvasEditors(splitPage.pageId);
         if (sameIdentity() && splitPage.readCurrent().dirty) await splitPage.flush().catch(() => {});
       }
       if (!sameIdentity()) {
-        submittingSessionKeysRef.current.delete(initialRequestSessionKey);
+        submitting.delete(initialRequestSessionKey);
         return null;
       }
 
@@ -1640,7 +1648,7 @@ export default function Home() {
             }
             flashCharacterOutcome(requestSessionKey, "error");
           }
-          submittingSessionKeysRef.current.delete(initialRequestSessionKey);
+          submitting.delete(initialRequestSessionKey);
           return null;
         }
         // 待ち終わったその場で凭证を受け取る（この間に × で外されても、送る凭证は消されない）。
@@ -1650,43 +1658,41 @@ export default function Home() {
           setSendPreparing(true);
           try {
             const blob = await activeSplitSelection.captureImage();
-            if (blob && blob.size > 0) {
+            if (sameIdentity() && blob && blob.size > 0) {
               const imageFile = new File([blob], "selection.png", { type: "image/png" });
               const candidateFiles = [...rawSubmittedFiles, imageFile];
               const selectionProblem = getUploadValidationError(candidateFiles, uploadOptions, t) || getUploadRequestError(candidateFiles, userContent, t);
               if (!selectionProblem) {
                 selectionUpload = createUploadFile(imageFile);
                 if (selectionUpload.previewUrl) selectionPreviewsRef.current.add(selectionUpload.previewUrl);
-              } else {
-                setSendNotice(msg("Could not attach the selection screenshot this time."));
               }
-            } else {
-              setSendNotice(msg("Could not attach the selection screenshot this time."));
             }
           } catch {
-            setSendNotice(msg("Could not attach the selection screenshot this time."));
+            // The screenshot is optional. Report it only if this send proceeds.
           }
           // 選区画像は送信のときに撮るので、ここで上げる。容量が足りない・上げられないときは画像だけあきらめて送る。
           if (selectionUpload && sameIdentity() && navigationIntent === sessionNavigationIntentRef.current) {
-            selectionTicket = await uploadOptionalChatFile(selectionUpload.file, rawSubmittedFiles);
+            selectionTicket = await uploadOptionalChatFile(selectionUpload.file, rawSubmittedFiles, identity.signal);
             if (!selectionTicket) {
               releaseSelectionPreview();
               selectionUpload = null;
-              setSendNotice(msg("Could not attach the selection screenshot this time."));
             }
           }
         }
         if (!sameIdentity() || navigationIntent !== sessionNavigationIntentRef.current) {
           releaseSelectionPreview();
           if (selectionTicket) void cleanupClientUploads([selectionTicket]);
-          uploads.reattach(detachedUploads, (id) => filesRef.current.some((item) => item.id === id));
-          submittingSessionKeysRef.current.delete(initialRequestSessionKey);
+          uploads.reattach(detachedUploads, (id) => sameIdentity() && filesRef.current.some((item) => item.id === id));
+          submitting.delete(initialRequestSessionKey);
           return null;
         }
         if (selectionTicket) uploadedTickets = [...uploadedTickets, selectionTicket];
+        else if (willCaptureSelection) setSendNotice(msg("Could not attach the selection screenshot this time."));
       } finally {
-        sendPreparingRef.current = false;
-        setSendPreparing(false);
+        if (sameIdentity()) {
+          sendPreparingRef.current = false;
+          setSendPreparing(false);
+        }
       }
       return { submittedFiles, submittedIdList, activeSplitSelection, selectionUpload, releaseSelectionPreview, uploadedTickets };
     };
@@ -1695,7 +1701,7 @@ export default function Home() {
     const { submittedFiles, submittedIdList, activeSplitSelection, selectionUpload, releaseSelectionPreview, uploadedTickets } = prepared;
     if (!sameIdentity()) {
       releaseSelectionPreview();
-      submittingSessionKeysRef.current.delete(initialRequestSessionKey);
+      submitting.delete(initialRequestSessionKey);
       uploads.release(submittedIdList);
       void cleanupClientUploads(uploadedTickets);
       return;
@@ -1723,8 +1729,8 @@ export default function Home() {
         if (isDraftMessagesKey(requestSessionKey)) {
           const accepted = acceptedDraftSession(sessionId, userContent, newChatProjectId);
           setSessions((current) => (current.some((item) => item.id === sessionId) ? current : [accepted, ...current]));
-          submittingSessionKeysRef.current.add(sessionId);
-          submittingSessionKeysRef.current.delete(initialRequestSessionKey);
+          submitting.add(sessionId);
+          submitting.delete(initialRequestSessionKey);
           holdsInitialKey = false;
         }
         requestSessionId = sessionId;
@@ -1841,6 +1847,7 @@ export default function Home() {
       const response = await identityFetch("/api/images", {
         method: "POST",
         body: imageBody,
+        signal: identity.signal,
       });
 
       if (!response.ok) {
@@ -1849,6 +1856,7 @@ export default function Home() {
       }
 
       const event = (await response.json()) as ImageGenerationResult;
+      if (!sameIdentity()) return null;
       let completedSessionId = requestSessionId;
 
       if (event.error) {
@@ -1911,9 +1919,8 @@ export default function Home() {
       // 引用を付けて送った本文は、引用を入力欄の上へ戻し、質問だけを入力欄に戻す。引用が無ければ打ったままの原文を戻す。
       // 待つ間に別の引用・選区が選ばれていたらそちらを優先し、古い選区メタデータで上書きしない。
       const hadNewerQuote = Boolean(quoteRef.current);
-      const restoreQuote = submittedQuote && sameIdentity();
-      const rejectedText = restoreQuote ? userContent : submittedInputValue;
-      const rejectedBody = restoreQuote ? restoreComposerText(userContent) : submittedInputValue;
+      const rejectedText = submittedQuote ? userContent : submittedInputValue;
+      const rejectedBody = submittedQuote ? restoreComposerText(userContent) : submittedInputValue;
       const restored = typedMeanwhile.trim() ? [rejectedBody.trimEnd(), typedMeanwhile].join("\n\n") : rejectedBody;
       // 待つ間に別の画面へ移っていたら、入力欄の代わりに預けておく。
       if (!composerMountedRef.current) keepRejectedDraft("chat", rejectedText);
@@ -1921,12 +1928,6 @@ export default function Home() {
       if (inputRef.current) inputRef.current.value = restored;
       // 戻した添付の凭证はもう使えない（サーバーが受け取って消した）。入力欄に戻ったら上げ直す（sync）。
       uploads.release(submittedIdList);
-      // Keep what the user typed, but never re-upload a previous account's
-      // rejected files or reattach its page or selection to the next account.
-      if (!sameIdentity()) {
-        revokeUploadPreviews(submittedFiles);
-        return;
-      }
       if (submittedFiles.length) setFiles((current) => [...submittedFiles, ...current.filter((item) => !submittedFiles.some((sent) => sent.id === item.id))]);
       // 合わせて上限を超えても切り捨てない（送る前に知らせて、利用者に外してもらう）。
       if (submittedPages.length) setAttachedPages((current) => [...submittedPages, ...current.filter((item) => !submittedPages.some((sent) => sent.id === item.id))]);
@@ -1942,10 +1943,16 @@ export default function Home() {
       const releaseSubmittedPreviews = () => {
         revokeUploadPreviews(submittedFiles);
         releaseSelectionPreview();
+        if (!sameIdentity()) return;
         updateCachedMessages(sessionKeyAtEnd, (current) =>
           current.map(stripAttachmentPreviewUrls),
         );
       };
+      if (!sameIdentity()) {
+        releaseSubmittedPreviews();
+        uploads.release(submittedIdList);
+        return;
+      }
       if (shouldCleanupSubmittedPreviews) releaseSubmittedPreviews();
       stopRequestedRef.current.delete(requestSessionKey);
       registerStop(requestSessionKey, null);
@@ -1954,8 +1961,8 @@ export default function Home() {
       // 送信ロックはコントロールが使えるようになった時点で外す。cleanup（最大 10 秒）の完了を待つと、
       // その間 Send を押しても無言で弾かれてしまう。
       // 手放した新規チャットのロックは、その後に新規チャットから始めた別の送信のものなので触らない。
-      if (holdsInitialKey) submittingSessionKeysRef.current.delete(initialRequestSessionKey);
-      submittingSessionKeysRef.current.delete(requestSessionKey);
+      if (holdsInitialKey) submitting.delete(initialRequestSessionKey);
+      submitting.delete(requestSessionKey);
       // 読み直しは入力欄を使えるようにしたあとで、待たずに裏で行う（一覧と発言を並行して読む）。
       if (postTurnSync) {
         const { sessionId: syncSessionId, handoffIds } = postTurnSync;
@@ -1991,6 +1998,7 @@ export default function Home() {
         onSessionKey: adoptSessionKey,
       });
 
+      if (!sameIdentity()) return;
       const stopped = stopRequestedRef.current.has(requestSessionKey);
       const reconciled = Boolean(
         done && !streamFailed && !stopped && done.sessionId === resolvedSessionId &&
@@ -2007,6 +2015,7 @@ export default function Home() {
         pendingOutcome = "completed";
       }
     } catch (error) {
+      if (!sameIdentity()) return;
       if (chatController?.signal.aborted) {
         // 利用者が止めた。失敗ではないので、届いた分をそのまま残す。
         shouldCleanupSubmittedPreviews = await finishStoppedStream(requestSessionKey, assistantMessageId, [], [localUserMessage.id, assistantMessageId]);
@@ -2041,6 +2050,7 @@ export default function Home() {
   // 回答の再生成と、自分の発言の編集。どちらも元の版はサーバーに残り、「‹ 2/3 ›」で戻せる。
   // いま選んでいるモデルと推論強度で作り直す（別のモデルで試すときは、先にモデルを選び直す）。
   async function rerunTurn(kind: "regenerate" | "edit", messageId: string, text = "") {
+    if (!sameIdentity()) return;
     const sessionId = activeSessionIdRef.current;
     if (!sessionId || sendPreparingRef.current || streamingSessionsRef.current[sessionId] || submittingSessionKeysRef.current.has(sessionId)) return;
     if (notePanelTurns.has(sessionId)) { setSendError(msg("Wait for the current reply to finish.")); return; }
@@ -2089,8 +2099,10 @@ export default function Home() {
         pendingRerunOutcome = "completed";
       }
     } catch (error) {
+      if (!sameIdentity()) return;
       if (controller.signal.aborted) {
         const synced = await finishStoppedStream(sessionId, assistantMessageId, before, rerunHandoffIds);
+        if (!sameIdentity()) return;
         // 何も届く前に切った再生成は、サーバーでは元の回答が表示のまま残っている。画面も元に戻す。
         if (!synced && kind === "regenerate" && !(sessionMessagesRef.current[sessionId] ?? []).some((message) => message.id === assistantMessageId)) {
           replaceCachedMessages(sessionId, before);
@@ -2114,7 +2126,9 @@ export default function Home() {
           : message));
       } else {
         // 何も届く前に断られた（上限・通信の失敗など）。サーバーの状態に合わせ直し、読めなければ元の表示に戻す。
-        if (!await refreshSessionMessages(sessionId)) replaceCachedMessages(sessionId, before);
+        const refreshed = await refreshSessionMessages(sessionId);
+        if (!sameIdentity()) return;
+        if (!refreshed) replaceCachedMessages(sessionId, before);
         setSendError(detail);
         // 書き直した文は捨てない：その発言がまだ表示されていれば、編集欄に戻す。
         if (kind === "edit" && (sessionMessagesRef.current[sessionId] ?? []).some((message) => message.id === messageId)) {
@@ -2122,17 +2136,20 @@ export default function Home() {
         }
       }
     } finally {
-      stopRequestedRef.current.delete(sessionId);
-      registerStop(sessionId, null);
-      finishStreamingSession(sessionId);
-      if (pendingRerunOutcome) flashCharacterOutcome(sessionId, pendingRerunOutcome);
-      submittingSessionKeysRef.current.delete(sessionId);
-      if (syncAfterRerun) void syncSessionAfterTurn(sessionId, rerunHandoffIds);
+      if (sameIdentity()) {
+        stopRequestedRef.current.delete(sessionId);
+        registerStop(sessionId, null);
+        finishStreamingSession(sessionId);
+        if (pendingRerunOutcome) flashCharacterOutcome(sessionId, pendingRerunOutcome);
+        submittingSessionKeysRef.current.delete(sessionId);
+        if (syncAfterRerun) void syncSessionAfterTurn(sessionId, rerunHandoffIds);
+      }
     }
   }
 
   // 別の版（編集前の発言・前の回答）を表示する。その版から先の会話も一緒に切り替わる。
   async function showVersion(messageId: string) {
+    if (!sameIdentity()) return;
     const sessionId = activeSessionIdRef.current;
     if (!sessionId || streamingSessionsRef.current[sessionId] || submittingSessionKeysRef.current.has(sessionId)) return;
     submittingSessionKeysRef.current.add(sessionId);
@@ -2144,19 +2161,21 @@ export default function Home() {
         body: JSON.stringify({ messageId }),
       });
       if (!response.ok) throw new Error(readErrorMessage(await readJsonObject(response), msg("Could not switch versions. Try again.")));
+      if (!sameIdentity()) return;
       // 表示中の版が替わると、このページを添付した発言（active）も替わる。
       dispatchBacklinksStale();
       cancelReveal();
       if (!await refreshSessionMessages(sessionId)) throw new Error(msg("Failed to load conversation."));
     } catch (error) {
-      setSendError(error instanceof Error && error.message ? error.message : msg("Could not switch versions. Try again."));
+      if (sameIdentity()) setSendError(error instanceof Error && error.message ? error.message : msg("Could not switch versions. Try again."));
     } finally {
-      submittingSessionKeysRef.current.delete(sessionId);
+      if (sameIdentity()) submittingSessionKeysRef.current.delete(sessionId);
     }
   }
 
   // ここまでの会話を新しいチャットに複製して開く。元の会話は変わらない。
   async function branchChat(messageId: string) {
+    if (!sameIdentity()) return;
     const sessionId = activeSessionIdRef.current;
     if (!sessionId || branchingRef.current) return;
     branchingRef.current = true;
@@ -2171,17 +2190,18 @@ export default function Home() {
         body: JSON.stringify({ messageId, title: t("Branch · {title}", { title: sourceTitle }) }),
       });
       const data = await readJsonObject(response);
+      if (!sameIdentity()) return;
       const session = data.session as Session | undefined;
       if (!response.ok || !session?.id) throw new Error(readErrorMessage(data, msg("Could not branch this chat. Try again.")));
       setSessions((current) => (current.some((item) => item.id === session.id) ? current : [session, ...current]));
       void loadSessions();
       if (navigationIntent === sessionNavigationIntentRef.current) await loadMessages(session.id);
     } catch (error) {
-      if (navigationIntent === sessionNavigationIntentRef.current) {
+      if (sameIdentity() && navigationIntent === sessionNavigationIntentRef.current) {
         setSendError(error instanceof Error && error.message ? error.message : msg("Could not branch this chat. Try again."));
       }
     } finally {
-      branchingRef.current = false;
+      if (sameIdentity()) branchingRef.current = false;
     }
   }
 
@@ -2218,13 +2238,13 @@ export default function Home() {
   useEffect(() => {
     // 外部からのリンクは useWorkspaceEvents が一度だけ消費する。自分で追加した chat だけを入れ替える。
     replaceSheetUrl((url) => {
-      if (activeSessionIdRef.current !== activeSessionId) return false;
+      if (!sameIdentity() || activeSessionIdRef.current !== activeSessionId) return false;
       const target = workspaceView === "chat" && activeSessionId && createdHere.current.has(activeSessionId) ? activeSessionId : null;
       return updateDraftChatUrl(url, target, createdHere.current);
     });
   // activeSessionIdRef / createdHere は useMessageCache 内の useRef で固定のため依存配列に含めない。
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeSessionId, workspaceView]);
+  }, [activeSessionId, workspaceView, sameIdentity]);
 
   const {
     uploadError,
@@ -2236,7 +2256,7 @@ export default function Home() {
     removeUploadFile,
   } = useChatAttachments({
     uploads,
-    uploadsEpoch,
+    identity,
     storageLimitHandlerRef,
     files,
     setFiles,
@@ -2265,7 +2285,6 @@ export default function Home() {
       mountedRef.current = false;
       sessionLoadAbortRef.current?.abort();
       chatPrefetchRef.current?.cancelAll();
-      // eslint-disable-next-line react-hooks/exhaustive-deps
       revokeUploadPreviews(filesRef.current);
     };
   // filesRef は useChatAttachmentsState 内の useRef で固定のため依存配列に含めない。
@@ -2296,12 +2315,73 @@ export default function Home() {
     chatScrollRef,
   });
 
+  // Keep the local text draft. Files, references, dialogs, session targets and
+  // every pending turn belong to the old account, even while hidden in Notes.
+  const resetChat = useEffectEvent(() => {
+    identity.abort();
+    setIdentity(createChatIdentity(notes.active?.pageId ?? null));
+    chatPrefetchRef.current?.cancelAll();
+    cancelReveal();
+    resetSessions();
+    resetChatProjects();
+    updateProjectSurface(null);
+    const oldChats = createdHere.current;
+    replaceSheetUrl((url) => updateDraftChatUrl(url, null, oldChats));
+    resetMessages();
+    for (const [key, controller] of Object.entries(streamAbortsRef.current)) {
+      chatsTurns.delete(key);
+      controller.abort();
+    }
+    streamAbortsRef.current = {};
+    stopRequestedRef.current.clear();
+    setStopStates({});
+    streamingSessionsRef.current = {};
+    setStreamingSessions({});
+    setChatStream({ store: createChatStreamStore(), onLiveRender });
+    submittingSessionKeysRef.current = new Set();
+    sendPreparingRef.current = false;
+    setSendPreparing(false);
+    branchingRef.current = false;
+    submittedInputRestoreGuardRef.current = null;
+    rejectedEditRef.current = null;
+    setRejectedEdit(null);
+    setSendError("");
+    setSendNotice("");
+    showLimitPrompt({});
+    setImageGenerationMode(false);
+    setSearchOpen(false);
+    setChatFindKey(null);
+    setCreatePageSessionId(null);
+    resetDiagramJobs();
+    resetSlidesWizard();
+    setPageDialogOpen(false);
+    setAttachSheetOpen(false);
+    setSidebarOpen(false);
+    setFileDragActive(false);
+    fileDragDepthRef.current = 0;
+    uploads.dispose();
+    pendingPastesRef.current.clear();
+    revokeUploadPreviews(filesRef.current);
+    filesRef.current = [];
+    setFiles([]);
+    for (const url of selectionPreviewsRef.current) URL.revokeObjectURL(url);
+    selectionPreviewsRef.current.clear();
+    setAttachedPages([]);
+    setSplitSelection(null);
+    quoteRef.current = null;
+    setQuote(null);
+  });
+
+  // Remove old controls before the new account can interact with them.
+  useEffect(() => subscribeCrossTabIdentityChange(() => flushSync(() => resetChat())), []);
+
   // プロジェクトの参照ノートのチップなどが投げる "notefable:open-note" / "notefable:open-chat" を、検索結果と同じ開き方に流す。
   // ノートの AI パネルで会話が増えた・進んだとき。一覧を読み直し、その会話をここでも開いていたら（読み込み済みなら）発言も読み直す。
   // 読み直している間にここから送り始めたら、古い一覧で送信中の表示を上書きしない。
   // done は、ページの AI パネルの回答が保存されたときの完了イベント。2 回目以降の発言で一覧にその会話があれば、更新日時（並び）だけ直して
   // 一覧は読み直さない。題名・アイコンが付く最初の発言は読み直す（パネルの送信中にここで変えた題名・アイコンを、古い題名で戻さないため）。
   async function refreshAfterNoteChat(sessionId?: string, done?: ChatStreamDone) {
+    if (!sameIdentity()) return;
     const patched = done && done.sessionId === sessionId && !done.title && !done.icon ? patchSessionsWithDone(sessionsRef.current, done) : null;
     if (patched && done) {
       donePatches.current.remember(done);
@@ -2314,8 +2394,8 @@ export default function Home() {
     if (!sessionId || !sessionMessagesRef.current[sessionId]) return;
     const busy = () => Boolean(streamingSessionsRef.current[sessionId] || submittingSessionKeysRef.current.has(sessionId) || streamAbortsRef.current[sessionId]);
     if (busy()) return;
-    const fetched = await fetchSessionMessages(sessionId);
-    if (!fetched || fetched === "missing" || busy()) return;
+    const fetched = await fetchSessionMessages(sessionId, identity.signal);
+    if (!sameIdentity() || !fetched || fetched === "missing" || busy()) return;
     applyFetchedMessages(sessionId, fetched);
   }
 
@@ -2372,7 +2452,7 @@ export default function Home() {
       setQuote(null);
       setSplitSelection(null);
       void consumeWebShare(shareId).then((shared) => {
-        if (cancelled || !shared || sessionNavigationIntentRef.current !== shareIntent || activeSessionIdRef.current !== null) return;
+        if (cancelled || !sameIdentity() || !shared || sessionNavigationIntentRef.current !== shareIntent || activeSessionIdRef.current !== null) return;
         const combined = mergeDraftWithShare(savedDraft, shared.text);
         if (combined) composerText.set((current) => mergeDraftWithShare(current, combined));
         if (shared.files.length) addUploadFilesRef.current(shared.files);
@@ -2424,6 +2504,7 @@ export default function Home() {
       onMoveToPage={notes.moveToPage} onFavorite={notes.setFavorite} />
   ) : (
     <ChatSidebar
+      key={identity.revision}
       sessions={sessions}
       activeSessionId={activeSessionId}
       activeProjectId={activeHubProject?.id ?? null}
@@ -2531,8 +2612,9 @@ export default function Home() {
   const historyPending = historyPendingId !== null && historyPendingId === activeSessionId;
   const historyReady = !historyPending && (!activeSessionId || activeSessionId !== historyFailedId);
   const recentNoteCards = workspaceView === "chat" && emptyState && historyReady && sessionsReady && (
-    <ChatRecentNotes selected={attachedPages} disabled={false} lastEditor={notes.active}
+    <ChatRecentNotes selected={attachedPages} disabled={false} lastEditor={chatEditor}
       onToggle={(page) => {
+        if (!sameIdentity()) return;
         setAttachedPages((list) => toggleAttachedPage(list, page));
         setSendError("");
         inputRef.current?.focus();
@@ -2813,7 +2895,7 @@ export default function Home() {
 
         <div className={workspaceView === "chat" ? `notion-chat-workspace${emptyState ? " is-empty" : ""}` : "hidden"}
         >
-        <QuoteSelectionButton container={chatScrollRef} disabled={workspaceView !== "chat"} onQuote={quoteSelection} />
+        <QuoteSelectionButton key={identity.revision} container={chatScrollRef} disabled={workspaceView !== "chat"} onQuote={quoteSelection} />
         <div ref={chatScrollRef} className="notion-chat-scroll relative z-0 flex-1 overflow-y-auto">
           <div
             className="notion-page-column flex min-h-full flex-col px-6 pb-12 sm:px-12"
@@ -3040,6 +3122,7 @@ export default function Home() {
                 </button>
               ) : (
                 <AttachMenu
+                  key={identity.revision}
                   disabled={false}
                   onFilesChange={handleFileSelect}
                   imageMode={imageGenerationMode}
@@ -3123,6 +3206,7 @@ export default function Home() {
               </div>
               <div className="composer-model-area col-start-2 row-start-2 flex min-w-0 items-center gap-0.5 overflow-visible">
                 <ModelSelect
+                  key={identity.revision}
                   value={model}
                   reasoning={reasoning}
                   onModelChange={changeModel}
@@ -3210,7 +3294,11 @@ export default function Home() {
           />
           {pageDialogOpen && (
             <LazyAttachPageDialog initial={attachedPages} onClose={() => setPageDialogOpen(false)} onLazyDismiss={() => setPageDialogOpen(false)}
-              onAttach={(pages) => { setSendError(""); setAttachedPages(pages); }} />
+              onAttach={(pages) => {
+                if (!sameIdentity()) return;
+                setSendError("");
+                setAttachedPages(pages);
+              }} />
           )}
         </div>}
         </div>

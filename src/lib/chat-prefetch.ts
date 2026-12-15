@@ -104,27 +104,6 @@ export function selectIdleChatPrefetchIds(
   );
 }
 
-// 別タブでログイン・ログアウト・アカウント削除が起きたとき、非アクティブかつ生成／送信中でない
-// 会話キャッシュ（先読み済みを含む）をメモリから即座に落とす。
-export function pruneCachedMessagesOnIdentityChange<TMessage>(
-  cache: Readonly<Record<string, TMessage[]>>,
-  {
-    activeSessionKey,
-    isBusy,
-  }: {
-    activeSessionKey: string | null;
-    isBusy: (sessionKey: string) => boolean;
-  },
-): Record<string, TMessage[]> {
-  const next: Record<string, TMessage[]> = {};
-  for (const key of Object.keys(cache)) {
-    if (key === activeSessionKey || isBusy(key)) {
-      next[key] = cache[key];
-    }
-  }
-  return next;
-}
-
 export function canStartChatPrefetch(sessionId: string, state: ChatPrefetchStartInput): boolean {
   if (!sessionId) return false;
   if (!state.sessionIdsInList.has(sessionId)) return false;

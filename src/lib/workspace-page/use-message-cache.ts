@@ -83,6 +83,26 @@ export function useMessageCache({
     setMessages(sessionMessagesRef.current[draftKeysRef.current.current] ?? []);
   }
 
+  function resetMessages() {
+    createdHere.current = new Set();
+    sessionNavigationIntentRef.current += 1;
+    sessionLoadAbortRef.current?.abort();
+    sessionLoadAbortRef.current = null;
+    diskMessagesRef.current.clear();
+    sessionSyncSeqRef.current = {};
+    for (const releases of Object.values(pendingPreviewReleasesRef.current)) {
+      for (const release of releases) release();
+    }
+    pendingPreviewReleasesRef.current = {};
+    sessionMessagesRef.current = {};
+    // Even an unused draft gets a fresh key so old UI and timers cannot follow it.
+    draftKeysRef.current.renew(() => true);
+    setDraftKey(draftKeysRef.current.current);
+    enterDraft();
+    setHistoryFailedId(null);
+    setHistoryPendingId(null);
+  }
+
   function replaceCachedMessages(sessionKey: string, nextMessages: Message[]) {
     sessionMessagesRef.current = {
       ...sessionMessagesRef.current,
@@ -168,6 +188,7 @@ export function useMessageCache({
   }
 
   return {
+    resetMessages,
     diskMessagesRef,
     activeSessionId,
     setActiveSessionId,

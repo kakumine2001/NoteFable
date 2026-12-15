@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { SessionDonePatches } from "@/lib/chat-turn-done";
 import { msg } from "@/lib/i18n/translate";
 import type { ReorderRequest } from "@/lib/list-order";
@@ -6,11 +6,13 @@ import { dispatchBacklinksStale } from "@/lib/note-backlinks";
 import { cacheToken, pruneCachedMessages, SESSIONS_CACHE_KEY, writeCached, type CacheToken } from "@/lib/persistent-cache";
 import { SessionIconSync } from "@/lib/session-icon-sync";
 import { SessionOrganizationSync } from "@/lib/session-organization-sync";
-import { getIdentityRevision, identityFetch, markIdentityEstablished } from "@/lib/web-identity";
+import { identityFetch, markIdentityEstablished } from "@/lib/web-identity";
 import { readJsonObject } from "@/lib/workspace-page/helpers";
+import type { ChatIdentity } from "@/lib/workspace-page/chat-identity";
 import type { Session } from "@/types/chat";
 
-async function saveSessionIcon(sessionId: string, icon: string | null) {
+async function saveSessionIcon(identity: ChatIdentity, sessionId: string, icon: string | null) {
+  if (!identity.isCurrent()) return false;
   try {
     const response = await fetch(`/api/sessions/${sessionId}`, {
       method: "PATCH",
@@ -18,18 +20,17 @@ async function saveSessionIcon(sessionId: string, icon: string | null) {
       body: JSON.stringify({ icon }),
     });
     // 一覧のアイコンは保存の前に替わるので、保存できた後にもう一度、開いているノートのバックリンクを読み直させる。
-    if (response.ok) dispatchBacklinksStale();
+    if (response.ok && identity.isCurrent()) dispatchBacklinksStale();
     return response.ok;
   } catch {
     return false;
   }
 }
 
-// 会話アイコンの保存と一覧の再取得を突き合わせる。画面の状態を持たないので、ページ全体で 1 つを使う。
-const iconSync = new SessionIconSync(saveSessionIcon);
-
 // 会話の一覧（読み込み・題名・ピン留め・並べ替え・完了イベントで直した行）。会話を作る・消すのは、表示中の会話を持つ呼び出し元が行う。
-export function useSessionList() {
+export function useSessionList(identity: ChatIdentity) {
+  // A queued icon edit must not run under another account, even on switching back.
+  const iconSync = useMemo(() => new SessionIconSync((id, icon) => saveSessionIcon(identity, id, icon)), [identity]);
   // 左サイドバーに表示するチャットセッション一覧。
   const organizationSync = useRef(new SessionOrganizationSync());
   const [sessionsReady, setSessionsReady] = useState(false);
@@ -44,22 +45,36 @@ export function useSessionList() {
   const donePatches = useRef(new SessionDonePatches());
 
   const listRequest = useRef(0);
-  async function loadSessions() {
+  const reorderChatBusy = useRef(false);
+  function resetSessions() {
+    listRequest.current++;
+    organizationSync.current = new SessionOrganizationSync();
+    donePatches.current = new SessionDonePatches();
+    sessionsRef.current = [];
+    sessionsFromServerRef.current = false;
+    sessionsCacheTokenRef.current = null;
+    reorderChatBusy.current = false;
+    setSessions([]);
+    setSessionsLoaded(false);
+    setSessionsReady(false);
+  }
+
+  const loadSessions = useCallback(async () => {
+    if (!identity.isCurrent()) return false;
     const request = ++listRequest.current;
     // cache: no-store にして、直前に作成・更新されたセッション一覧を常に取りに行く。
     try {
       const startedAt = iconSync.mark();
       const organizationMark = organizationSync.current.mark();
       const doneMark = donePatches.current.mark();
-      const identityRev = getIdentityRevision();
       const token = cacheToken();
       // 最初の 1 回は /app の HTML が先に始めた取得（early-workspace.ts）を受け取る。識別子を確立する 1 本目でもある。
-      const response = await identityFetch("/api/sessions", { cache: "no-store" });
-      if (!response.ok) return false;
-      markIdentityEstablished(identityRev);
+      const response = await identityFetch("/api/sessions", { cache: "no-store", signal: identity.signal });
+      if (!response.ok || !identity.isCurrent()) return false;
+      markIdentityEstablished(identity.revision);
 
       const data = await readJsonObject(response);
-      if (!Array.isArray(data.sessions) || request !== listRequest.current || identityRev !== getIdentityRevision()) return false;
+      if (!Array.isArray(data.sessions) || request !== listRequest.current || !identity.isCurrent()) return false;
 
       // 取得中に変えたアイコンが古い一覧で巻き戻らないよう、動いたものを重ねる。
       // 取得中に完了イベントで直した行（AI のアイコン・並び）も重ねる。
@@ -77,29 +92,32 @@ export function useSessionList() {
       // 一時的な同期失敗では、現在表示している一覧を消さない。
       return false;
     } finally {
-      setSessionsReady(true);
+      if (identity.isCurrent()) setSessionsReady(true);
     }
-  }
+  }, [identity, iconSync]);
 
-  const reorderChatBusy=useRef(false);
   async function reorderChat(move: ReorderRequest) {
+    if (!identity.isCurrent()) return false;
     if(reorderChatBusy.current) throw new Error(msg("Wait for the previous move to finish."));
     reorderChatBusy.current=true;
     try {
       const response=await fetch("/api/sessions/reorder",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(move)});
       const data=await readJsonObject(response);
       if(!response.ok) throw new Error(typeof data.error==="string" ? data.error : msg("Could not move the chat."));
+      if (!identity.isCurrent()) return false;
       const updates=data.items as Array<{id:string;position:number;pinned?:boolean;projectId?:string|null}>;
       for(const {id,...changes} of updates) organizationSync.current.saved(id,changes);
       setSessions(list=>list.map(session=>({...session,...updates.find(update=>update.id===session.id)})));
       return true;
-    } finally {reorderChatBusy.current=false;}
+    } finally { if (identity.isCurrent()) reorderChatBusy.current = false; }
   }
 
   async function updateSession(sessionId: string, changes: Partial<Pick<Session, "title" | "pinned" | "projectId">>) {
     try {
+      if (!identity.isCurrent()) return false;
       const response = await fetch(`/api/sessions/${sessionId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(changes) });
       if (!response.ok) {const data=await readJsonObject(response);throw new Error(typeof data.error==="string" ? data.error : msg("Could not save the chat. Please try again."));}
+      if (!identity.isCurrent()) return false;
       organizationSync.current.saved(sessionId,changes);
       setSessions(list => list.map(session => session.id === sessionId ? { ...session, ...changes } : session));
       return true;
@@ -107,6 +125,8 @@ export function useSessionList() {
   }
 
   return {
+    iconSync,
+    resetSessions,
     organizationSync,
     sessionsReady,
     setSessionsReady,
@@ -149,9 +169,5 @@ export function useSessionListInitialLoad(loadSessions: () => Promise<boolean>) 
     queueMicrotask(() => {
       void loadSessions();
     });
-  // 初回マウント時だけ実行する（loadSessions は最初の描画のものを 1 回だけ使う）。
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [loadSessions]);
 }
-
-export { iconSync };
