@@ -76,7 +76,7 @@ final class ChatViewModel {
     @ObservationIgnored private var epoch = 0
 
     @ObservationIgnored private var loadJob: ChatJob?
-    @ObservationIgnored private var latestLoadApplied = false
+    @ObservationIgnored private var versionReloads = 0
     @ObservationIgnored private var sessionsJob: ChatJob?
     @ObservationIgnored private var versionJob: ChatJob?
     @ObservationIgnored private var versionSessionId: String?
@@ -734,7 +734,6 @@ final class ChatViewModel {
         loadJob?.cancel()
         let job = ChatJob()
         loadJob = job
-        latestLoadApplied = false
         job.start { [self] in
             if !quiet {
                 update {
@@ -782,7 +781,7 @@ final class ChatViewModel {
             switch result {
             case .success(let list):
                 if current {
-                    latestLoadApplied = true
+                    if versionSessionId == sessionId { versionReloads &+= 1 }
                     applyLoaded(sessionId, list, cacheToken: cacheToken)
                 } else if let cacheToken, streams[sessionId] == nil {
                     dataCache?.store(.messages, sessionId, resolvedMessages(sessionId, list), token: cacheToken)
@@ -1133,6 +1132,10 @@ final class ChatViewModel {
         update { $0.rejectedEdit = nil }
     }
 
+    func setVerifyingIdentity(_ checking: Bool) {
+        update { $0.verifyingIdentity = checking }
+    }
+
     func send(_ text: String) {
         sendWhenReady(text) {}
     }
@@ -1142,7 +1145,7 @@ final class ChatViewModel {
         let prompt = ApiText.trim(text)
         var current = state
         // 历史还在加载、或加载失败时发送，新消息会插进空列表（失败页还会盖住它们）；而回答结束后的对账又会换掉整个列表。读到历史再发。
-        if prompt.isEmpty || current.sending || current.versionSwitching || current.messagesLoading || current.messagesFailed { return }
+        if prompt.isEmpty || current.sending || current.verifyingIdentity || current.versionSwitching || current.messagesLoading || current.messagesFailed { return }
         if current.upload != nil || current.filesError != nil || current.importing > 0 { return }
         var key = keyOf(current)
         // 附件在后台上传：有失败的先提示（重试或移除），还在传的等传完（发送键这时本来就不可用）。
@@ -1231,7 +1234,7 @@ final class ChatViewModel {
                 return nil
             }
             // 期间去了别的聊天：和网页一样不发了；附件还在输入栏，传好的留着下次用。
-            guard let tickets, navigation == navigationCount else {
+            guard let tickets, navigation == navigationCount, !state.verifyingIdentity else {
                 let failed = uris.compactMap { uploads.state($0) }.filter(\.isFailed)
                 let storage = failed.contains { if case .failed(.some) = $0 { return true } else { return false } }
                 let report = tickets == nil && navigation == navigationCount && !failed.isEmpty && !storage
@@ -1676,7 +1679,7 @@ final class ChatViewModel {
     private func rerun(_ messageId: String, text: String?) -> Bool {
         let current = state
         guard let sessionId = current.activeSessionId else { return false }
-        if current.sending || current.messagesLoading || current.messagesFailed || current.upload != nil { return false }
+        if current.verifyingIdentity || current.sending || current.messagesLoading || current.messagesFailed || current.upload != nil { return false }
         if versionJob?.isActive == true { return false }
         let before = cache[sessionId] ?? []
         guard let index = before.firstIndex(where: { $0.id == messageId }) else { return false }
@@ -1734,7 +1737,7 @@ final class ChatViewModel {
     func showVersion(_ messageId: String) {
         let current = state
         guard let sessionId = current.activeSessionId else { return }
-        if current.sending || current.messagesLoading || streams[sessionId] != nil || versionJob?.isActive == true { return }
+        if current.verifyingIdentity || current.sending || current.messagesLoading || streams[sessionId] != nil || versionJob?.isActive == true { return }
         loadJob?.cancel()
         reconcileJobs.removeValue(forKey: sessionId)?.cancel()
         flashOutcome(sessionId, nil)
@@ -1756,30 +1759,28 @@ final class ChatViewModel {
                 }
             }
             let cacheToken = dataCache?.token()
-            let result = await attempt { () -> (History, ChatJob?) in
+            let result = await attempt { () -> (History, ChatJob?, Int) in
                 try await backend.showVersion(sessionId: sessionId, messageId: messageId)
                 try Task.checkCancellation()
                 let earlierLoad = loadJob
-                return (try await readHistory(sessionId), earlierLoad)
+                let appliedBeforeRead = versionReloads
+                return (try await readHistory(sessionId), earlierLoad, appliedBeforeRead)
             }
             if job.isCancelled || identity != epoch { return }
             switch result {
-            case .success(let (list, earlierLoad)):
-                guard streams[sessionId] == nil else { return }
+            case .success(let (list, earlierLoad, appliedBeforeRead)):
+                guard streams[sessionId] == nil, versionReloads == appliedBeforeRead else { return }
                 // 只取消切换成功前的旧读取。之后重新打开触发的更新读取（包括 404）优先。
-                if state.activeSessionId == sessionId {
-                    if loadJob === earlierLoad {
-                        earlierLoad?.cancel()
-                    } else if latestLoadApplied {
-                        return
-                    }
-                    // 新的静默重读未结束或失败时先显示已确认的版本，保留其后的更新或删除结果。
+                if state.activeSessionId == sessionId, loadJob === earlierLoad {
+                    earlierLoad?.cancel()
                     update {
                         $0.messagesLoading = false
                         $0.messagesFailed = false
                         if $0.notice == .loadFailed { $0.notice = nil }
                     }
                 }
+                // A newer read may still be locating a linked message.
+                // Display this version without clearing its loading state.
                 applyLoaded(sessionId, list, cacheToken: cacheToken)
             case .failure(let error):
                 let detail = (error as? ApiException)?.message ?? Self.VERSION_SWITCH_FAILED

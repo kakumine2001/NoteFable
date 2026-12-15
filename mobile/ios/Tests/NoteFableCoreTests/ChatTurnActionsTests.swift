@@ -391,6 +391,57 @@ final class ChatTurnActionsTests: XCTestCase {
     }
 
     @MainActor
+    func testMoreThanOneReopenRemembersTheNewestAppliedHistoryWhileSwitching() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let vm = await openChat(backend, clock)
+        let version = ChatDeferred<[MessageDto]>()
+        backend.messagesHandler = { _ in try await version.value() }
+        vm.showVersion("a0")
+        await clock.runCurrent()
+        vm.newChat()
+        backend.messagesHandler = { _ in [chatDto("u2", "USER", "newer question")] }
+        vm.openSession("s1")
+        await clock.runCurrent()
+        XCTAssertEqual(contents(vm), ["newer question"])
+        vm.newChat()
+        let last = ChatDeferred<[MessageDto]>()
+        backend.messagesHandler = { _ in try await last.value() }
+        vm.openSession("s1")
+        await clock.runCurrent()
+        version.complete([chatDto("u1", "USER", "older question")])
+        await clock.runCurrent()
+        XCTAssertEqual(contents(vm), ["newer question"])
+        last.fail(ChatTestError("offline"))
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(contents(vm), ["newer question"])
+    }
+
+    @MainActor
+    func testAReopenedMessageLinkWaitsForTheRequestThatCanFindItsTarget() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let vm = await openChat(backend, clock)
+        let version = ChatDeferred<[MessageDto]>()
+        backend.messagesHandler = { _ in try await version.value() }
+        vm.showVersion("a0")
+        await clock.runCurrent()
+        vm.newChat()
+        let newer = ChatDeferred<[MessageDto]>()
+        backend.messagesHandler = { _ in try await newer.value() }
+        vm.openSessionAt("s1", messageId: "a12")
+        await clock.runCurrent()
+        version.complete([chatDto("u1", "USER", "selected")])
+        await clock.runCurrent()
+        XCTAssertTrue(vm.state.messagesLoading)
+        XCTAssertEqual(vm.state.reveal?.messageId, "a12")
+        newer.complete([chatDto("u1", "USER", "question"), chatDto("a12", "ASSISTANT", "target")])
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(contents(vm), ["question", "target"])
+        XCTAssertFalse(vm.state.messagesLoading)
+    }
+
+    @MainActor
     func testSelectedVersionSurvivesAQuietReloadFailureButNotANewerSuccess() async {
         for online in [true, false] {
             let clock = ChatTestClock()

@@ -104,6 +104,9 @@ final class AccountViewModel {
     // 和网页 account-store 一样：服务端确认过的资料 + 还没确认的编辑，界面看到的是两者叠起来的结果（先显示，后保存）。
     @ObservationIgnored private var confirmed: AccountUser?
     @ObservationIgnored private var confirmedKey: String?
+    // A login can already own chats before its profile has loaded.
+    @ObservationIgnored private var awaitingAuthenticatedProfile: Bool
+    @ObservationIgnored var onSessionChanged: (@MainActor () -> Void)?
     @ObservationIgnored private var pending: [(id: Int, edit: ProfileEdit)] = []
     @ObservationIgnored private var nextEditId = 0
 
@@ -155,10 +158,12 @@ final class AccountViewModel {
         sleep: @escaping (Int) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64(max($0, 0)) * 1_000_000) },
         now: @escaping () -> Date = Date.init,
         dataCache: PersistentCache? = nil,
-        appIconSync: AppIconSync? = nil
+        appIconSync: AppIconSync? = nil,
+        expectsAuthenticatedProfile: Bool = false
     ) {
         self.dataCache = dataCache
         self.appIconSync = appIconSync
+        self.awaitingAuthenticatedProfile = expectsAuthenticatedProfile
         self.backend = backend
         self.profile = profile
         self.requestGoogleIdToken = requestGoogleIdToken
@@ -209,16 +214,21 @@ final class AccountViewModel {
         state.photoError = nil
         state.uploading = false
         confirmedKey = nil
+        awaitingAuthenticatedProfile = false
         setConfirmed(nil)
         return accountGeneration
     }
 
-    private func applyAccount(_ response: AccountResponse) {
+    @discardableResult
+    private func applyAccount(_ response: AccountResponse) -> Bool {
         // 刷新也可能发现会话过期或账号已换。首次读到访客、同账号资料变更都不换身份。
         let key = Self.cacheAccountKey(response)
-        if confirmed != nil, confirmedKey != key {
+        let changed = (confirmed != nil && confirmedKey != key) || (awaitingAuthenticatedProfile && response.user == nil)
+        if changed {
             _ = beginAuthTransition()
+            onSessionChanged?()
         }
+        awaitingAuthenticatedProfile = false
         confirmedKey = key
         state.loaded = true
         state.configured = response.configured || response.apple == true
@@ -235,18 +245,24 @@ final class AccountViewModel {
             work.launch { await appIconSync.pull() }
         }
         setConfirmed(response.user)
+        return changed
     }
 
-    func refresh(onIdentityChange: @escaping @MainActor () -> Void = {}) {
-        guard !state.signingOut else { return }
+    func refresh(onSettled: @escaping @MainActor () -> Void = {}) {
+        guard !state.signingOut else { onSettled(); return }
         let generation = accountGeneration
         let cacheToken = dataCache?.token()
         work.launch { [weak self] in
-            guard let self, let response = try? await self.backend.account() else { return }
+            defer { onSettled() }
+            guard let self else { return }
+            guard let response = try? await self.backend.account() else {
+                if generation == self.accountGeneration, self.awaitingAuthenticatedProfile, !self.state.signingOut {
+                    self.appIconSync?.verificationNeededAfterLogin()
+                }
+                return
+            }
             guard generation == self.accountGeneration, !self.state.signingOut else { return }
-            let changed = self.confirmed != nil && self.confirmedKey != Self.cacheAccountKey(response)
-            self.applyAccount(response)
-            if changed { onIdentityChange() }
+            let changed = self.applyAccount(response)
             // 登录过期、账号在别处删了（user 变成 nil）或换了账号：上一个账号的缓存不再给出。
             if let dataCache = self.dataCache, let cacheToken {
                 await dataCache.verifyAccount(PersistentCache.accountTag(Self.cacheAccountKey(response)), token: changed ? dataCache.token() : cacheToken)
@@ -426,6 +442,7 @@ final class AccountViewModel {
 
     // 登录成功但账号没读到：隔 2、4、8 秒再读，读到或换了身份就停。
     private func retryAccountLater(generation: Int) {
+        awaitingAuthenticatedProfile = true
         retryAccountTask?.cancel()
         retryAccountTask = work.launch { [weak self] in
             for seconds in [2, 4, 8] {

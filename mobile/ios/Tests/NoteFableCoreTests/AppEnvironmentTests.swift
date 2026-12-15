@@ -279,11 +279,18 @@ final class AppEnvironmentTests: XCTestCase {
         app.chat.openSession("s1")
         await eventually { app.chat.state.messages.first?.content == "Private text" }
         app.chat.updateDraft("Still typing")
+        let epochBeforeExpiry = app.api.identityGate.snapshot().epoch
         app.cookieJar.clear()
         app.refreshSessionOnForeground()
+        var beganTurn = false
+        app.chat.sendWhenReady("Still typing") { beganTurn = true }
+        XCTAssertFalse(beganTurn)
+        XCTAssertEqual(app.chat.draft, "Still typing")
         await app.account.idle()
         XCTAssertTrue(app.account.state.guest)
         XCTAssertEqual(app.identityGeneration, 1)
+        XCTAssertEqual(app.api.identityGate.snapshot().epoch, epochBeforeExpiry + 1)
+        XCTAssertFalse(app.chat.state.verifyingIdentity)
         XCTAssertTrue(app.chat.state.messages.isEmpty)
         XCTAssertNil(app.chat.state.activeSessionId)
         XCTAssertEqual(app.chat.draft, "Still typing")

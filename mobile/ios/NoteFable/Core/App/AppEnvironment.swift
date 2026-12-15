@@ -271,7 +271,8 @@ final class AppEnvironment {
         }
         account = AccountViewModel(
             backend: api, profile: accountApi, requestGoogleIdToken: config.googleIOSClientId == nil ? nil : forward,
-            dataCache: dataCache, appIconSync: appIconSync
+            dataCache: dataCache, appIconSync: appIconSync,
+            expectsAuthenticatedProfile: site.map { IdentityGate.hasSession(cookieJar.loadForRequest($0)) } ?? false
         )
         let notes = NotesViewModel(
             backend: api, prefs: UserDefaultsNotesPrefs(defaults: defaults), noteIcons: noteIconApi, dataCache: dataCache,
@@ -313,6 +314,13 @@ final class AppEnvironment {
         sidebar.onSessionMutated = { [weak self] in self?.editorBridge?.refreshBacklinks() }
         // /api/account 说账号不同、磁盘缓存清掉了：笔记编辑器的网页也换掉自己的页面缓存分区。
         dataCache.addWipeListener { [weak self] in self?.onDataCacheScopeChanged?() }
+        account.onSessionChanged = { [weak self] in
+            guard let self else { return }
+            // The first request establishes the new guest device before
+            // the workspace, sidebar and chat can reload in parallel.
+            self.api.identityGate.reset()
+            self.onIdentityChanged()
+        }
     }
 
     /// 全屏检索的 ViewModel：每次打开检索建一个（Android 的 SearchViewModel.Factory）。
@@ -356,9 +364,9 @@ final class AppEnvironment {
     // MARK: - 换身份（NoteFableRoot.kt 的 onIdentityChanged）
 
     func refreshSessionOnForeground() {
-        if appIconSync.onForeground() {
-            account.refresh { [weak self] in self?.onIdentityChanged() }
-        }
+        guard !chat.state.verifyingIdentity, appIconSync.onForeground() else { return }
+        chat.setVerifyingIdentity(true)
+        account.refresh { [weak self] in self?.chat.setVerifyingIdentity(false) }
     }
 
     /// 登录、退出、删除账号之前调用：趁网页编辑器还带着旧身份的 Cookie，把打开的笔记存掉。

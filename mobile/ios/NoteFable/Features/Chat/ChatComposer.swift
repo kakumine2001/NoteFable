@@ -171,7 +171,7 @@ struct ChatComposer: View {
     private func inputControls(_ state: ChatUiState, uploading: Bool) -> some View {
         let draft = app.chat.draft
         // 历史还没读到、附件不合格、附件还在上传（或失败）或拷贝时不能发送。
-        let canSend = !state.messagesLoading && !state.messagesFailed && !state.versionSwitching && state.filesError == nil
+        let canSend = !state.verifyingIdentity && !state.messagesLoading && !state.messagesFailed && !state.versionSwitching && state.filesError == nil
             && state.upload == nil && state.importing == 0 && !state.uploadsPending
         // 已经按了停止、在等回答结束时不能再点。
         let sendEnabled = state.sending ? !state.stopping : (canSend && !ApiText.isBlank(draft))

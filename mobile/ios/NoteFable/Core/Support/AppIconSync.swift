@@ -138,7 +138,7 @@ final class AppIconSync {
     }
 
     func verificationNeededAfterLogin() {
-        if phase == .paused { expireSession() }
+        if phase == .paused || phase == .initial { expireSession() }
     }
 
     // An expired cookie is not evidence that the visible settings belong to
