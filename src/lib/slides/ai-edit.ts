@@ -16,6 +16,7 @@ import { safeSlice } from "@/lib/page-ai/clip";
 import { withOpIndex, type OpCursor } from "@/lib/page-ai/observability";
 import type { ProposalChange } from "@/lib/page-ai/types";
 import {
+  adaptFixedBackgrounds,
   adoptSlideColors,
   boxesOverlap,
   contentBox,
@@ -3268,7 +3269,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
     throw new SlidesEditError("A slide deck must keep at least one slide.");
   }
 
-  const { deck: normalizedDeck, data } = finalizeDeck(deck);
+  let { deck: normalizedDeck, data } = finalizeDeck(deck);
   if (allOpsAreRestyle) {
     // 全体の最終検証結果についても、生データからの切り詰めや変質が無いことを再確認する（複数回の段組変更による降格も含む）。
     assertRawStoredDeckNotLossyForRestyle(rawData, initialDeck);
@@ -3282,6 +3283,14 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
   } else if (restyleOpCount > 0 || preciseEdits) {
     // 複合操作でも、書き換えていない既存フィールド・要素が生データ正規化で黙って切り詰められていないか確かめる。
     assertRawStoredDeckNotLossyForRestyle(rawData, initialDeck, rawExemptions);
+  }
+  // Keep the lossless restyle checks above strict. Only after they succeed
+  // can the deterministic contrast pass adjust theme-dependent foregrounds.
+  if (initialDeck.theme.id !== normalizedDeck.theme.id || initialDeck.theme.mode !== normalizedDeck.theme.mode) {
+    const slides = normalizedDeck.slides.map(slide => adaptFixedBackgrounds(slide, initialDeck.theme, normalizedDeck.theme));
+    if (slides.some((slide, index) => slide !== normalizedDeck.slides[index])) {
+      ({ deck: normalizedDeck, data } = finalizeDeck({ ...normalizedDeck, slides }));
+    }
   }
   const unchanged = JSON.stringify(initialDeck) === JSON.stringify(normalizedDeck);
 

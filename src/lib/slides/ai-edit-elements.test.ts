@@ -9,7 +9,7 @@ import { createSlide } from "@/lib/slides/layouts";
 import { normalizeDeck, SHAPE_KINDS, type SlideElement } from "@/lib/slides/model";
 import { richDocText } from "@/lib/slides/rich-text";
 import { contrastRatio, MIN_TEXT_CONTRAST, slideBackgroundHex } from "@/lib/slides/ai-fit";
-import { resolveColor, resolveTheme } from "@/lib/slides/themes";
+import { resolveColor, resolveTheme, SLIDE_THEMES } from "@/lib/slides/themes";
 
 const asset = "/api/pages/files?key=note-files%2Fmine%2F123e4567-e89b-12d3-a456-426614174000.png&name=cat.png";
 const properties = (values: Record<string, string>) => Object.entries(values).map(([property, value]) => ({ property, value }));
@@ -205,6 +205,31 @@ describe("precise slide edits", () => {
     }
     expect(deck.slides[0].elements[1]).toMatchObject({ style: { color: "accent" } });
     expect(() => buildAiSlidesDeck({ title: "Pitch", slides: [{ elements: [{ elementType: "shape", group: "solo" }] }] })).toThrow(/two elements/);
+  });
+
+  it("retains contrast through theme and mode changes against fixed backgrounds without changing pinned colors", () => {
+    const { deck } = buildAiSlidesDeck({ title: "Contrast", theme: { themeId: "simple", mode: "light" }, slides: [{
+      layout: "blank", background: "#000000", elements: [
+        { elementType: "text", body: "Auto", x: 50, y: 50, w: 500, h: 140 },
+        { elementType: "text", body: "Pinned", x: 650, y: 50, w: 500, h: 140, style: properties({ color: "#ffcc55" }) },
+        { elementType: "shape", body: "Shape", x: 50, y: 400, w: 500, h: 220, style: properties({ fill: "#ffffff" }) },
+        { elementType: "table", x: 650, y: 400, w: 900, h: 450, rows: [["A", "B"], ["1", "2"]] },
+      ],
+    }] });
+    for (const theme of SLIDE_THEMES) {
+      let current = deck;
+      for (const themeMode of ["dark", "light"]) {
+        current = applySlidesEdits(current, [{ op: "restyle_deck", themeId: theme.id, themeMode }]).deck;
+        const palette = resolveTheme(current.theme);
+        const [auto, pinned, shape, table] = current.slides[0].elements;
+        for (const el of [auto, shape, table]) {
+          if (!("style" in el)) throw Error("missing style");
+          const bg = el.type === "shape" ? "#ffffff" : "#000000";
+          expect(contrastRatio(resolveColor(el.style.color, palette), bg)).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+        }
+        expect(pinned).toMatchObject({ style: { color: "#ffcc55" } });
+      }
+    }
   });
 
   it.each(["text", "shape"])("distinguishes an explicit clear from a null body when moving a %s", elementType => {

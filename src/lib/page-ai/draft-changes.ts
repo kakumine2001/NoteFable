@@ -3,6 +3,7 @@ import { flattenBlocks, type NoteBlock } from "@/lib/note-markdown";
 import { noteFilePaths } from "@/lib/note-files";
 import { createdSlidesPreview, formattingFlag, slideMediaRemoval, slideSummary } from "@/lib/slides/ai-edit";
 import { pendingSlideImageTasks } from "@/lib/slides/ai-images";
+import { dropsUnwritableFormatting } from "@/lib/slides/ai-marks";
 import { normalizeDeck } from "@/lib/slides/model";
 import { storedToScene, type WhiteboardElement } from "@/lib/whiteboard/scene";
 import type { PageAdapter } from "./adapter";
@@ -72,6 +73,7 @@ export const reconcileSlides: Reconcile = (base, page, steps, t = english) => {
   const kept = new Set(deck.slides.map(slide => slide.id));
   const remaining = new Map(deck.slides.flatMap(slide => slide.elements.map(el => [el.id, el] as const)));
   const checkFormatting = steps.some(step => step.changes?.some(change => change.dropsFormatting));
+  const priorElements = new Map(previous.slides.flatMap(slide => slide.elements.map(el => [el.id, el] as const)));
   for (const [index, slide] of previous.slides.entries()) {
     if (!kept.has(slide.id)) changes.push({
       op: "delete", block: 0, target: { type: "slide", number: index + 1 },
@@ -81,12 +83,20 @@ export const reconcileSlides: Reconcile = (base, page, steps, t = english) => {
   for (const [index, slide] of deck.slides.entries()) {
     const old = before.get(slide.id);
     const target = { type: "slide" as const, number: index + 1 };
-    if (!old) changes.push({ op: "add", block: 0, target, after: slideSummary(slide) });
+    // Surviving text can move between slides during a correction. Warn on
+    // its final slide, even if the original slide has since been deleted.
+    const lostMark = checkFormatting && slide.elements.some(el => {
+      const prior = priorElements.get(el.id);
+      return prior && "doc" in prior && "doc" in el && dropsUnwritableFormatting([prior.doc], [el.doc]);
+    });
+    const flag = lostMark ? { dropsFormatting: true as const }
+      : checkFormatting && old ? formattingFlag([old.slide], [slide]) : {};
+    if (!old) changes.push({ op: "add", block: 0, target, after: slideSummary(slide), ...flag });
     else if (!isDeepStrictEqual(old.slide, slide)) {
       changes.push({
         op: "update", block: 0, target,
         before: slideSummary(old.slide) + slideMediaRemoval(old.slide.elements, t, remaining), after: slideSummary(slide),
-        ...(checkFormatting ? formattingFlag([old.slide], [slide]) : {}),
+        ...flag,
       });
     }
   }

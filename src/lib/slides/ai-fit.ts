@@ -390,6 +390,25 @@ export function slideBackgroundHex(slide: Pick<Slide, "background">, theme: Deck
   return resolveColor(slide.background ?? "background", resolveTheme(theme), "background");
 }
 
+// A fixed slide background or shape fill does not follow a theme switch.
+// Re-evaluate only the default foreground tokens that lose contrast during
+// this switch. Preserve pinned colors, accents and inline marks.
+export function adaptFixedBackgrounds(slide: Slide, before: DeckTheme, after: DeckTheme): Slide {
+  const prev = resolveTheme(before), next = resolveTheme(after);
+  const keepIds = new Set<string>();
+  for (const el of slide.elements) {
+    if (el.type !== "text" && el.type !== "shape" && el.type !== "table") continue;
+    const bg = (el.type !== "table" && el.fill) || slide.background;
+    const color = el.style.color;
+    if (!isHexColor(bg) || !["text", "heading", "background"].includes(color) ||
+        contrastRatio(resolveColor(color, prev), bg) < MIN_TEXT_CONTRAST ||
+        contrastRatio(resolveColor(color, next), bg) >= MIN_TEXT_CONTRAST) {
+      keepIds.add(el.id);
+    }
+  }
+  return adoptSlideColors(slide, slide, after, { keepIds, backgroundChange: true });
+}
+
 // 元のスライドで使っている固定の文字色のうち、背景の上で読めるもの（同じ役目のものを先に、次に多く使われている順）。
 function readablePinnedColors(source: Slide, against: string, role: string | undefined): string[] {
   const counts = new Map<string, number>();
@@ -417,7 +436,7 @@ export function adoptSlideColors(
   options: { keepIds?: ReadonlySet<string>; bodySource?: TextElement | null; explicit?: ReadonlySet<string>; backgroundChange?: boolean } = {},
 ): Slide {
   const pinnedText = source.elements.some((el) => el.type === "text" && isHexColor(el.style.color));
-  if (!target.background && !source.background && !pinnedText && !options.explicit) return target;
+  if (!target.background && !source.background && !pinnedText && !options.explicit && !options.backgroundChange) return target;
   const resolved = resolveTheme(theme);
   const background = slideBackgroundHex(options.backgroundChange ? target : { background: target.background ?? source.background }, theme);
   const contrasting = (against: string, role: string | undefined) => {

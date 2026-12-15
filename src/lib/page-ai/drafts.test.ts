@@ -251,6 +251,27 @@ describe("answer-scoped edit sessions", () => {
     expect(db.apply).toHaveBeenCalledTimes(1);
   });
 
+  it("tracks lost inline formatting by element ID across slides and does not warn for a restored style", () => {
+    const item = (color: boolean) => ({
+      id: "moving", type: "text", x: 50, y: 40, w: 500, h: 120,
+      doc: { type: "doc", content: [{ type: "paragraph", content: [
+        { type: "text", text: "Revenue", ...(color ? { marks: [{ type: "color", attrs: { color: "#ff2211" } }] } : {}) },
+      ] }] },
+    });
+    const deck = (moved: boolean, color: boolean): AdapterPage => ({
+      ...page, kind: "slides", data: { slides: [
+        { id: "s", layout: "blank", elements: moved ? [] : [item(color)] },
+        { id: "d", layout: "blank", elements: moved ? [item(color)] : [] },
+      ] },
+    });
+    const compare = (color: boolean) => PAGE_ADAPTERS.slides.reconcile!(deck(false, true), deck(true, color), [
+      { changes: [{ op: "update", block: 0, dropsFormatting: true }] },
+      { changes: [{ op: "move", block: 0 }] },
+    ]).changes.filter(change => change.dropsFormatting);
+    expect(compare(false)).toMatchObject([{ target: { type: "slide", number: 2 } }]);
+    expect(compare(true)).toEqual([]);
+  });
+
   it("keeps verifying one newly drawn square across corrections without mistaking the draft for the saved original", async () => {
     const context = ctx({ userRequest: "正方形" });
     const initial = await runPageTool("propose_whiteboard_create", {
