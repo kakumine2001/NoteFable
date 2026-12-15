@@ -456,7 +456,11 @@ final class AppEnvironment {
 
     private func onProposalChange(_ change: ProposalChangeEvent) {
         // 撤销新建提案移进回收站的页面先从列表里拿掉（开着的关掉），再按服务端的列表刷新。
-        notes.onPagesTrashed(change.trashedIds)
+        if change.trashedIds.isEmpty {
+            sidebar.onWorkspacePagesChanged(refreshSummary: change.created)
+        } else {
+            notes.onPagesTrashed(change.trashedIds)
+        }
         notes.refresh()
         if !change.created, let page = change.page {
             if let warm = warmPageUpdated {

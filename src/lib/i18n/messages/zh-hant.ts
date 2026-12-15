@@ -843,6 +843,7 @@ export const zhHant: Record<string, string> = {
   "Linked page": "連結的頁面",
   "Listed attached files": "列出了附件",
   "Listed pages": "列出了頁面",
+  "Listed projects": "列出了專案",
   "Listed recent notes": "列出了最近的筆記",
   "Listed recent pages": "列出了最近的頁面",
   "Load latest": "載入最新版本",

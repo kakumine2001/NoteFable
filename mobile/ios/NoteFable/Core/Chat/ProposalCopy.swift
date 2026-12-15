@@ -74,10 +74,11 @@ enum ProposalCopy {
         L(kind == .note ? "proposal_empty_note" : "proposal_empty_page")
     }
 
-    /// 建成子页面时正文上面的"在“…”里"；不是子页面是 nil。
+    /// 新建提案优先显示父页面，否则显示项目原名。
     static func inside(_ create: Proposal.Create) -> String? {
-        guard let parent = create.parentTitle else { return nil }
-        return L("proposal_inside", displayPageTitle(parent))
+        if let parent = create.parentTitle { return L("proposal_inside", displayPageTitle(parent)) }
+        guard let project = create.projectName?.trimmingCharacters(in: .whitespacesAndNewlines), !project.isEmpty else { return nil }
+        return L("proposal_inside", project)
     }
 
     /// 一处改动的小标题（操作和对象）：笔记是第几块 / 开头，幻灯片是第几张，白板是元素（一个时写它的文字，几个时写个数）。

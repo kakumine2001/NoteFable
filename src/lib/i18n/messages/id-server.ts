@@ -277,6 +277,7 @@ export const idServer: Record<string, string> = {
   "The page was locked, so the change was not applied automatically.": "Halaman dikunci, jadi perubahan tidak diterapkan secara otomatis.",
   "Invalid page list": "Daftar halaman tidak valid",
   "Listed pages": "Halaman dicantumkan",
+  "Listed projects": "Proyek dicantumkan",
   "Applied edits to “{title}”": "Edit diterapkan ke “{title}”",
   "Created page “{title}”": "Halaman “{title}” dibuat",
   "Preview failed": "Pratinjau gagal",

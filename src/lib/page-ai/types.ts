@@ -67,6 +67,8 @@ export type PageCreateProposal = ProposalState & {
   // サブページとして作るときの親ページ。
   parentId?: string | null;
   parentTitle?: string;
+  projectId?: string | null;
+  projectName?: string;
   // ホワイトボード・スライドの縮小画像など、本文以外に見せる変更。
   changes?: ProposalChange[];
   proposed: { title: string; icon: string | null; blocks: unknown[] };

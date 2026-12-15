@@ -234,7 +234,10 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         onDispose { remove() }
     }
     DisposableEffect(notesViewModel, noteEmbedHost) {
-        noteEmbedHost.onPagesChanged = notesViewModel::refresh
+        noteEmbedHost.onPagesChanged = {
+            notesViewModel.refresh()
+            sidebarViewModel.onWorkspacePagesChanged(refreshSummary = true)
+        }
         noteEmbedHost.onSlidesWizard = { editor, message ->
             when (message) {
                 is EmbedMessage.SlidesWizard ->
@@ -803,7 +806,8 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         }
         LaunchedEffect(app, noteEmbedHost) {
             app.proposals.changes.collect { change ->
-                notesViewModel.onPagesTrashed(change.trashed)
+                if (change.trashed.isEmpty()) sidebarViewModel.onWorkspacePagesChanged(refreshSummary = change.created)
+                else notesViewModel.onPagesTrashed(change.trashed)
                 notesViewModel.refresh()
                 val page = change.page
                 if (!change.created && page != null) {

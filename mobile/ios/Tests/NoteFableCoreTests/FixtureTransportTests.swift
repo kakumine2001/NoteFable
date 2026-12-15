@@ -39,7 +39,18 @@ final class FixtureTransportTests: XCTestCase {
         }
         let afterRejection = try await api.sessions()
         XCTAssertEqual(before, afterRejection)
-        for try await _ in api.streamChat(ChatRequest(message: FixtureCatalog.Prompts.streamed, projectId: FixtureCatalog.IDs.appProject)) {}
+        let request = ChatRequest(message: FixtureCatalog.Prompts.projectNote, projectId: FixtureCatalog.IDs.appProject)
+        var streamed: Proposal?
+        for try await event in api.streamChat(request) {
+            if case .activity(let payload) = event, case .proposal(let proposal)? = Activity.parseEvent(payload) {
+                streamed = proposal
+            }
+        }
+        guard case .create(let card)? = streamed else { return XCTFail("Expected a project note proposal") }
+        XCTAssertEqual(card.projectId, FixtureCatalog.IDs.appProject)
+        XCTAssertEqual(card.projectName, "NoteFable iOS")
+        let history = try await api.messages(sessionId: FixtureCatalog.IDs.liveSession)
+        XCTAssertEqual(Activity.parseStoredProposals(history.last?.proposals), [.create(card)])
         let afterSend = try await api.sessions()
         XCTAssertEqual(afterSend.count, before.count + 1)
         XCTAssertEqual(afterSend.first?.projectId, FixtureCatalog.IDs.appProject)

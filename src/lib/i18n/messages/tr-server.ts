@@ -277,6 +277,7 @@ export const trServer: Record<string, string> = {
   "The page was locked, so the change was not applied automatically.": "Sayfa kilitliydi, bu yüzden değişiklik otomatik olarak uygulanmadı.",
   "Invalid page list": "Geçersiz sayfa listesi",
   "Listed pages": "Sayfalar listelendi",
+  "Listed projects": "Projeler listelendi",
   "Applied edits to “{title}”": "“{title}” düzenlemeleri uygulandı",
   "Created page “{title}”": "“{title}” sayfası oluşturuldu",
   "Preview failed": "Önizleme başarısız",

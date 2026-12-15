@@ -53,6 +53,7 @@ function describeCurrent(steps: ProgressStep[], t: Translate) {
 }
 
 function toolRunningLabel(name: string, t: Translate) {
+  if (name === "list_projects") return t("Projects");
   return name === "search_notes" ? t("Searching your pages") : t("Reading your page");
 }
 
@@ -65,7 +66,7 @@ function summarize(steps: ProgressStep[], t: Translate) {
   let projectInstructions = false;
   const pages = new Set<string>();
   for (const step of steps) {
-    if (step.kind === "tool") notes++;
+    if (step.kind === "tool" && step.name !== "list_projects") notes++;
     if (step.kind === "context") {
       projectNotes = step.notes.length;
       projectFiles = step.files?.length ?? 0;
@@ -175,7 +176,7 @@ function StepRow({ step }: { step: ProgressStep }) {
   }
 
   if (step.kind === "tool") {
-    const Icon = step.status === "running" ? LoaderCircle : step.name === "search_notes" ? FileSearch : NotebookText;
+    const Icon = step.status === "running" ? LoaderCircle : step.name === "list_projects" ? FolderOpen : step.name === "search_notes" ? FileSearch : NotebookText;
     return (
       <li className="chat-activity-step">
         <span className="chat-activity-icon">

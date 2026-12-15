@@ -275,6 +275,7 @@ final class SidebarViewModel {
 
     /// 工作区页面新建 / 移动 / 排序 / 改名 / 换图标 / 复原后调用：刷新开着的项目主页详情，并在数量可能变化时同步项目摘要计数。
     func onWorkspacePagesChanged(refreshSummary: Bool = true) {
+        pickerPagesCache = nil
         projectDetailCache.removeAll()
         projectDetailOrder.removeAll()
         state.detailRevision &+= 1

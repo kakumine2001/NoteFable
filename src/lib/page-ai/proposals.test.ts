@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
   proposals: [] as Record<string, unknown>[], pages: [] as Record<string, unknown>[], revisions: [] as Record<string, unknown>[], canvases: [] as Record<string, unknown>[], next: 1,
+  projects: [] as { id: string; userId: string }[],
   beforeClaim: undefined as (() => void) | undefined,
   // 別のリクエストが、ノートの書き込みの直前に割り込む。
   beforePageWrite: undefined as (() => void) | undefined,
@@ -60,6 +61,10 @@ vi.mock("@/lib/prisma", () => {
     $executeRaw: async () => 0,
     $queryRaw: async (query: { sql: string; values: unknown[] }) => {
       db.rawQueries.push({ sql: query.sql, values: [...query.values] });
+      if (query.sql.includes('"ChatProject"')) {
+        const [id, userId] = query.values;
+        return db.projects.filter(project => project.id === id && project.userId === userId);
+      }
       if (query.sql.includes('"NoteProposal"')) {
         const [sessionId, userId] = query.values as [string, string];
         return db.proposals
@@ -151,6 +156,7 @@ const create = (): Extract<SaveInput, { kind: "CREATE" }> => ({
 const reset = () => {
   db.proposals.length = 0; db.pages.length = 0; db.revisions.length = 0; db.canvases.length = 0; db.next = 1;
   db.beforeClaim = undefined; db.beforePageWrite = undefined; db.childrenOf = undefined;
+  db.projects.length = 0;
   db.rawQueries.length = 0;
 };
 
@@ -235,6 +241,50 @@ describe("note proposals", () => {
     expect(second).toMatchObject({ ok: true, page: { id: db.pages[0].id } });
     expect((first as { page: { id: string } }).page.id).toBe((second as { page: { id: string } }).page.id);
     expect(db.proposals[0]).toMatchObject({ status: "APPLIED", appliedPageId: db.pages[0].id });
+  });
+
+  it("locks the owned destination and preserves the project name through chat history", async () => {
+    db.projects.push({ id: "pr", userId: "u1" });
+    const view = await saveProposal("u1", "s1", { ...create(), draft: { ...create().draft, projectId: "pr" }, projectName: "  Mail  " });
+    expect(view).toMatchObject({ projectId: "pr", projectName: "Mail" });
+    await attachProposals("u1", [view.id], "m1");
+    expect((await proposalsByMessage("u1", "s1")).get("m1")).toEqual([view]);
+    expect(await applyProposal("u1", view.id)).toMatchObject({ ok: true, page: { parentId: null, projectId: "pr", groupId: "pr" } });
+    expect(db.rawQueries).toContainEqual({ sql: expect.stringContaining('"notefable"."ChatProject" WHERE "id" = ? AND "userId" = ? FOR KEY SHARE'), values: ["pr", "u1"] });
+  });
+
+  it("rolls back the apply claim when the target project was deleted or belongs to another user", async () => {
+    db.projects.push({ id: "pr", userId: "u1" });
+    const view = await saveProposal("u1", "s1", { ...create(), draft: { ...create().draft, projectId: "pr" }, projectName: "Mail" });
+    db.projects.length = 0;
+    for (const projects of [[], [{ id: "pr", userId: "other" }]]) {
+      db.projects.push(...projects);
+      expect(await applyProposal("u1", view.id)).toEqual({ ok: false, httpStatus: 404, error: "Project not found." });
+      expect(db.proposals[0]).toMatchObject({ status: "PENDING", appliedPageId: null });
+      expect(db.pages).toHaveLength(0);
+    }
+  });
+
+  it.each(["moved", "trashed", "foreign", "missing"])("keeps project creation pending when the auto-apply panel is %s", async reason => {
+    db.projects.push({ id: "pr", userId: "u1" });
+    db.pages.push({ id: "panel", userId: reason === "foreign" ? "other" : "u1", deletedAt: null, projectId: "pr" });
+    const view = await saveProposal("u1", "s1", { ...create(), draft: { ...create().draft, projectId: "pr" } });
+    db.beforeClaim = () => {
+      if (reason === "trashed") db.pages[0].deletedAt = new Date();
+      if (reason === "moved") db.pages[0].projectId = "other";
+    };
+    const result = await applyProposal("u1", view.id, { auto: true, panelPageId: reason === "missing" ? undefined : "panel" });
+    expect(result).toMatchObject({ ok: false, httpStatus: 409, error: expect.stringContaining("open page") });
+    expect(db.proposals[0]).toMatchObject({ status: "PENDING", appliedPageId: null, autoApplied: false });
+    expect(db.pages).toHaveLength(1);
+    expect(await applyProposal("u1", view.id)).toMatchObject({ ok: true, page: { projectId: "pr" } });
+  });
+
+  it.each([{ projectId: 123 }, { projectName: null }])("rejects malformed stored placement %j", async invalid => {
+    const view = await saveProposal("u1", "s1", create());
+    Object.assign(db.proposals[0].payload as object, invalid);
+    expect(await applyProposal("u1", view.id)).toMatchObject({ ok: false, httpStatus: 409 });
+    expect(db.pages).toHaveLength(0);
   });
 
   it("applies concurrent requests only once", async () => {
@@ -531,9 +581,12 @@ describe("auto-apply and undo", () => {
 
   it("creates a sub-page inside the requested parent", async () => {
     db.pages.push({ kind: "note", id: "parent", userId: "u1", title: "Parent", blocks: [], version: 0, deletedAt: null, projectId: "g1" });
-    const view = await saveProposal("u1", "s1", { ...create(), draft: { ...create().draft, parentId: "parent" }, parentTitle: "Parent" });
+    const view = await saveProposal("u1", "s1", { ...create(), draft: { ...create().draft, parentId: "parent", projectId: "g1" }, parentTitle: "Parent", projectName: "Original" });
     expect(view).toMatchObject({ parentId: "parent", parentTitle: "Parent" });
-    expect(await applyProposal("u1", view.id)).toMatchObject({ ok: true, page: { parentId: "parent", groupId: "g1", projectId: "g1" } });
+    expect(view).not.toHaveProperty("projectId");
+    expect(view).not.toHaveProperty("projectName");
+    db.pages[0].projectId = "moved";
+    expect(await applyProposal("u1", view.id)).toMatchObject({ ok: true, page: { parentId: "parent", groupId: "moved", projectId: "moved" } });
   });
 });
 
@@ -610,10 +663,12 @@ describe("proposals for other page kinds (fake slides adapter)", () => {
     expect(db.canvases[0].data).toEqual(deck(["Intro", "End"]));
   });
 
-  it("creates a slide deck with its canvas data", async () => {
-    const view = await saveProposal("u1", "s1", { kind: "CREATE", pageKind: "slides", draft: { title: "Plan", icon: null, content: "Slide 1: A", proposed: { title: "Plan", icon: null, data: deck(["A"]) } } });
-    const applied = await applyProposal("u1", view.id, { auto: true });
-    expect(applied).toMatchObject({ ok: true, kind: "create", page: { kind: "slides", title: "Plan", blocks: [], data: deck(["A"]) } });
+  it("creates a slide deck in a project with its canvas data", async () => {
+    db.pages.push({ id: "panel", userId: "u1", deletedAt: null, projectId: "pr" });
+    db.projects.push({ id: "pr", userId: "u1" });
+    const view = await saveProposal("u1", "s1", { kind: "CREATE", pageKind: "slides", draft: { projectId: "pr", title: "Plan", icon: null, content: "Slide 1: A", proposed: { title: "Plan", icon: null, data: deck(["A"]) } } });
+    const applied = await applyProposal("u1", view.id, { auto: true, panelPageId: "panel" });
+    expect(applied).toMatchObject({ ok: true, kind: "create", page: { kind: "slides", projectId: "pr", title: "Plan", blocks: [], data: deck(["A"]) } });
     expect(db.canvases).toHaveLength(1);
   });
 });
@@ -774,15 +829,16 @@ describe("canvas proposal before/after versioned preview (proposalContent)", () 
     const wbCreate = await saveProposal("u1", "s1", {
       kind: "CREATE",
       pageKind: "whiteboard",
-      draft: { title: "Fresh Board", icon: null, content: "Item", proposed: { title: "Fresh Board", icon: null, data: wbAfter } },
+      projectName: "Mail",
+      draft: { projectId: "pr", title: "Fresh Board", icon: null, content: "Item", proposed: { title: "Fresh Board", icon: null, data: wbAfter } },
     });
     expect(await proposalContent("u1", wbCreate.id, "before")).toMatchObject({
       ok: true,
-      content: { kind: "create", pageKind: "whiteboard", empty: true },
+      content: { kind: "create", pageKind: "whiteboard", projectName: "Mail", empty: true },
     });
     expect(await proposalContent("u1", wbCreate.id, "after")).toMatchObject({
       ok: true,
-      content: { kind: "create", pageKind: "whiteboard", data: wbAfter },
+      content: { kind: "create", pageKind: "whiteboard", projectName: "Mail", data: wbAfter },
     });
 
     const noteProp = await saveProposal("u1", "s1", create());

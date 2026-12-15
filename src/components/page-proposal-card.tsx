@@ -17,7 +17,8 @@ import {
 import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { isCanvasKind, pageKindOf, type PageKind } from "@/lib/page-kinds";
-import { changeLabel } from "@/lib/page-ai/change-label";
+import { postToNative } from "@/lib/native-bridge";
+import { changeLabel, proposalLocation } from "@/lib/page-ai/change-label";
 import { PAGES_TRASHED_EVENT, saveBeforePageChange, saveBeforeTrash } from "@/lib/proposal-sync";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import { localizeWhiteboardChange, localizeWhiteboardSummary } from "@/lib/whiteboard/proposal-text";
@@ -133,6 +134,7 @@ async function apply(proposal: Proposal) {
     setState(proposal.id, { status: "applied", error: "", pageId, undoable: true });
     // 開いているページの編集の状態（版と本文）や一覧を最新にそろえる。
     window.dispatchEvent(new CustomEvent(proposal.kind === "proposal" ? "notefable:page-updated" : "notefable:page-created", { detail: data.page }));
+    postToNative({ type: "pagesChanged" });
   } catch (caught) {
     if (settledByServer(proposal, caught)) return;
     setState(proposal.id, { ...current(proposal), status: "idle", error: caught instanceof Error ? caught.message : msg("Could not apply the proposal.") });
@@ -171,6 +173,7 @@ async function undo(proposal: Proposal) {
     setState(proposal.id, { ...before, status: "undone", error: "", undoable: false });
     if (proposal.kind === "proposal") window.dispatchEvent(new CustomEvent("notefable:page-updated", { detail: data.page }));
     else window.dispatchEvent(new CustomEvent(PAGES_TRASHED_EVENT, { detail: { ids: Array.isArray(data.ids) ? data.ids : [] } }));
+    postToNative({ type: "pagesChanged" });
   } catch (caught) {
     if (caught instanceof ProposalActionError && (caught.final?.status === "discarded" || caught.final?.status === "undone")) { settledByServer(proposal, caught); return; }
     setState(proposal.id, { ...before, error: caught instanceof Error ? caught.message : msg("Could not undo the change.") });
@@ -278,12 +281,13 @@ export function PageCreateProposal({ proposal }: { proposal: CreateProposal }) {
   const t = useT();
   const state = useProposalState(proposal);
   const kind = pageKindOf({ kind: proposal.pageKind });
+  const location = proposalLocation(proposal, t);
   const content = kind === "whiteboard" ? localizeWhiteboardSummary(proposal.content, t) : proposal.content;
   return (
     <Card proposal={proposal} state={state}
       applyLabel={kind === "whiteboard" ? t("Create whiteboard") : kind === "slides" ? t("Create slide deck") : t("Create note")}
       openLabel={kind === "note" ? t("Open the note") : t("Open the page")}>
-      {proposal.parentTitle !== undefined && <div className="page-edit-op">{t("Inside “{title}”", { title: displayPageTitle(proposal.parentTitle, t) })}</div>}
+      {location && <div className="page-edit-op">{location}</div>}
       {isCanvasKind(kind) && (
         <CanvasProposalPreview proposalId={proposal.id} pageKind={kind} proposalKind="create_proposal" status={state.status} mode="card" />
       )}

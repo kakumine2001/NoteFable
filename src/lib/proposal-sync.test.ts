@@ -11,7 +11,8 @@ describe("auto-applied proposals in the chat stream", () => {
     const fetchMock = vi.fn<(input: string) => Promise<Response>>(async () => new Response(JSON.stringify({ page: { id: "pg", version: 4 } })));
     const dispatch = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
-    vi.stubGlobal("window", { dispatchEvent: dispatch });
+    const postMessage = vi.fn();
+    vi.stubGlobal("window", { dispatchEvent: dispatch, NoteFableNative: { postMessage } });
     vi.stubGlobal("CustomEvent", class { constructor(public type: string, public init: { detail: unknown }) {} });
     const edit: ActivityEvent = { type: "proposal", id: "sync-1", pageId: "pg", pageTitle: "T", baseVersion: 3, changes: [], proposed: { title: "T", blocks: [] }, status: "applied", autoApplied: true };
     syncAutoAppliedProposal(edit);
@@ -24,6 +25,7 @@ describe("auto-applied proposals in the chat stream", () => {
     syncAutoAppliedProposal({ type: "create_proposal", id: "sync-2", title: "N", icon: null, content: "", proposed: { title: "N", icon: null, blocks: [] }, status: "applied", autoApplied: true, appliedPageId: "pg" });
     await flush();
     expect(dispatch.mock.calls[1][0]).toMatchObject({ type: "notefable:page-created" });
+    expect(postMessage.mock.calls).toEqual([[JSON.stringify({ type: "pagesChanged" })], [JSON.stringify({ type: "pagesChanged" })]]);
   });
 
   it("tries again after a failed read, stops on 404, and never re-adds a page that was moved to the trash meanwhile", async () => {

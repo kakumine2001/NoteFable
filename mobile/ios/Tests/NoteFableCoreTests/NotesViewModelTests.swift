@@ -59,6 +59,17 @@ final class NotesViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testEmbeddedPageChangesAlsoRefreshProjectCounts() async {
+        let vm = await notesVm()
+        var changes: [Bool] = []
+        vm.onWorkspacePagesChanged = { changes.append($0) }
+        vm.onEditorMessage("editor", .pagesChanged)
+        vm.onEmbedPagesChanged()
+        await notesSettle()
+        XCTAssertEqual(changes, [true, true])
+    }
+
+    @MainActor
     func testWorkspaceLoadPhaseWaitsForProjectsAndRefreshNotifiesProjects() async {
         let vm = await notesVm()
         // 页面已加载但项目尚未加载：保持 loading，避免项目内页面静默消失。

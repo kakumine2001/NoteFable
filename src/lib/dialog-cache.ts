@@ -1,6 +1,6 @@
 import type { PlanInfo } from "@/lib/billing-client";
 import { pageProjectId } from "@/lib/list-order";
-import { PAGES_TRASHED_EVENT } from "@/lib/proposal-sync";
+import { PAGES_TRASHED_EVENT } from "@/lib/page-assistant-events";
 import type { AccountUser } from "@/lib/user-profile";
 import { subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import type { AttachedPage, ChatProjectDetail } from "@/types/chat";

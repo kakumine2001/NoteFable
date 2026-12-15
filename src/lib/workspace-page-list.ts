@@ -1,7 +1,7 @@
 import { getDialogCacheEpoch, PROJECTS_CHANGED_EVENT } from "@/lib/dialog-cache";
 import { announcePageListChanged, subscribeRemotePageListChanges } from "@/lib/page-list-sync";
 import { NATIVE_CACHE_SCOPE_EVENT, subscribePersistentCacheWipe } from "@/lib/persistent-cache";
-import { PAGES_TRASHED_EVENT } from "@/lib/proposal-sync";
+import { PAGES_TRASHED_EVENT } from "@/lib/page-assistant-events";
 import { getIdentityRevision, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import type { NotePageSummary } from "@/types/notes";
 

@@ -1,4 +1,5 @@
 import { msg, type Translate } from "@/lib/i18n/translate";
+import { displayPageTitle } from "@/lib/page-title";
 import type { PageKind } from "@/lib/page-kinds";
 import type { ProposalChange, ProposalOp } from "@/lib/page-ai/types";
 
@@ -18,4 +19,9 @@ export function changeLabel(change: ProposalChange, t: Translate, kind: PageKind
   if (target?.type === "elements") return target.name ? t("{op} · “{name}”", { op, name: target.name }) : t("{op} · {count} elements", { op, count: target.count });
   if (kind !== "note") return op;
   return change.block ? t("{op} · block {block}", { op, block: change.block }) : t("{op} · start of note", { op });
+}
+
+export function proposalLocation(placement: { parentTitle?: string; projectName?: string }, t: Translate) {
+  const title = placement.parentTitle !== undefined ? displayPageTitle(placement.parentTitle, t) : placement.projectName?.trim();
+  return title ? t("Inside “{title}”", { title }) : null;
 }

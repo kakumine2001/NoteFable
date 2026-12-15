@@ -5,7 +5,7 @@ import { CanvasProposalPreview } from "@/components/canvas-proposal-preview";
 import { useT } from "@/components/i18n-provider";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
-import { changeLabel } from "@/lib/page-ai/change-label";
+import { changeLabel, proposalLocation } from "@/lib/page-ai/change-label";
 import type { ProposalContentPayload } from "@/lib/page-ai/proposals";
 import { localizeWhiteboardChange, localizeWhiteboardSummary } from "@/lib/whiteboard/proposal-text";
 
@@ -44,6 +44,7 @@ export function ProposalEmbedPreview({ proposalId }: { proposalId: string }) {
     : t("Visual preview");
   // 白板の説明の英語は表示のときに訳す（提案カードと同じ）。
   const whiteboard = meta?.pageKind === "whiteboard";
+  const location = meta && proposalLocation(meta, t);
   const content = meta?.content && whiteboard ? localizeWhiteboardSummary(meta.content, t) : meta?.content;
   const changes = (whiteboard ? meta?.changes.map((change) => localizeWhiteboardChange(change, t)) : meta?.changes) ?? [];
 
@@ -67,11 +68,9 @@ export function ProposalEmbedPreview({ proposalId }: { proposalId: string }) {
             onLoaded={handleLoaded}
           />
 
-          {meta && (meta.titleDiff || meta.parentTitle !== undefined || meta.content || meta.changes.length > 0) && (
+          {meta && (meta.titleDiff || location || meta.content || meta.changes.length > 0) && (
             <section className="proposal-embed-summary" aria-label={t("Proposed page edit")}>
-              {meta.parentTitle !== undefined && (
-                <div className="page-edit-op">{t("Inside “{title}”", { title: displayPageTitle(meta.parentTitle, t) })}</div>
-              )}
+              {location && <div className="page-edit-op">{location}</div>}
               {meta.titleDiff && (
                 <div className="page-edit-change">
                   <div className="page-edit-op">{t("Rename")}</div>

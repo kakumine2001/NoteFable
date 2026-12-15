@@ -56,11 +56,11 @@ describe("chat activity", () => {
   });
 
   it("turns a new page proposal into a step and ignores malformed ones", () => {
-    const proposal = { type: "notefable.create_proposal", id: "np1", title: "Plan", icon: null, content: "- a", proposed: { title: "Plan", icon: null, blocks: [] } };
+    const proposal = { type: "notefable.create_proposal", id: "np1", title: "Plan", projectId: "p1", projectName: "Mail", icon: null, content: "- a", proposed: { title: "Plan", icon: null, blocks: [] } };
     const event = parseActivityEvent(proposal)!;
     expect(event.type).toBe("create_proposal");
     expect([event].reduce(applyActivityEvent, [] as ActivityStep[])).toEqual([
-      { kind: "create_proposal", id: "np1", title: "Plan", icon: null, content: "- a", proposed: proposal.proposed },
+      { kind: "create_proposal", id: "np1", title: "Plan", projectId: "p1", projectName: "Mail", icon: null, content: "- a", proposed: proposal.proposed },
     ]);
     expect(parseActivityEvent({ ...proposal, content: 1 })).toBeNull();
     expect(parseActivityEvent({ ...proposal, proposed: { title: "Plan" } })).toBeNull();

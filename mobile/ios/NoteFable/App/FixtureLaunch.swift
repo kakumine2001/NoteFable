@@ -500,7 +500,7 @@ final class FixtureLaunch {
             guard await poll(until: deadline, condition: {
                 app.sidebar.state.projects.contains { $0.id == id } && app.sidebar.state.surface == .hub(projectId: id, focusTick: 0)
             }) else { return false }
-            app.chat.updateDraft(FixtureCatalog.Prompts.streamed)
+            app.chat.updateDraft(FixtureCatalog.Prompts.projectNote)
             if target == .chatProjectDraft {
                 return app.chat.state.activeSessionId == nil && !app.chat.state.sessions.contains { $0.id == FixtureCatalog.IDs.liveSession }
             }

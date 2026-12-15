@@ -22,6 +22,7 @@ struct FixtureCatalog: Sendable {
     enum Prompts {
         static let rejected = "Check this route against my notes."
         static let streaming = "Compare Liquid Glass and earlier blur materials on iOS."
+        static let projectNote = "Make a note comparing Liquid Glass and blur in this project."
         static let streamed = "Summarize Liquid Glass and blur materials on iOS."
         /// 截图场景 chat-find-narrow 的检索词：`findSession` 里有五千多处（数到上限 `ChatFind.maxMatches`）。
         static let findStress = "step"
@@ -142,7 +143,7 @@ struct FixtureCatalog: Sendable {
             let original = sessionsPayload()
             guard projectChatSent else { return jsonReply(original) }
             let row: JSONValue = [
-                "id": .string(IDs.liveSession), "title": .string(Prompts.streamed),
+                "id": .string(IDs.liveSession), "title": .string(Prompts.projectNote),
                 "projectId": .string(IDs.appProject), "updatedAt": .string(iso(0)),
             ]
             return jsonReply(["sessions": .array([row] + (original["sessions"]?.arrayValue ?? []))])
@@ -522,6 +523,18 @@ struct FixtureCatalog: Sendable {
         return jsonReply(["items": .array(items)])
     }
 
+    // chat-project-sent 同时检查新建提案的项目位置。流与历史用同一份卡片。
+    private static let projectNoteAnswer = "Review the note below to add it to NoteFable iOS."
+    private static func projectNoteProposal(key: String) -> JSONValue {
+        [
+            key: "create_proposal", "id": "fx-project-proposal", "pageKind": "note", "status": "pending",
+            "title": "Liquid Glass and blur", "icon": .null,
+            "content": "Liquid Glass refracts the content behind it. Blur softens the background.",
+            "projectId": .string(IDs.appProject), "projectName": "NoteFable iOS",
+            "proposed": ["title": "Liquid Glass and blur", "icon": .null, "blocks": []],
+        ]
+    }
+
     private func messagesReply(sessionId: String) -> FixtureTransport.Reply {
         switch sessionId {
         case IDs.kyotoSession:
@@ -532,7 +545,7 @@ struct FixtureCatalog: Sendable {
                     [
                         "id": "fx-msg-live-1",
                         "role": "USER",
-                        "content": .string(Prompts.streamed),
+                        "content": .string(projectChatSent ? Prompts.projectNote : Prompts.streamed),
                         "createdAt": .string(iso(-120)),
                         "attachments": [],
                         "generatedImages": [],
@@ -541,7 +554,7 @@ struct FixtureCatalog: Sendable {
                     [
                         "id": "fx-msg-live-2",
                         "role": "ASSISTANT",
-                        "content": .string(Self.answerLead + Self.answerBody),
+                        "content": .string(projectChatSent ? Self.projectNoteAnswer : Self.answerLead + Self.answerBody),
                         "model": "gpt-6-luna",
                         "reasoningEffort": "medium",
                         "thinkingMs": 2100,
@@ -555,7 +568,7 @@ struct FixtureCatalog: Sendable {
                         ],
                         "attachments": [],
                         "generatedImages": [],
-                        "proposals": [],
+                        "proposals": projectChatSent ? [Self.projectNoteProposal(key: "kind")] : [],
                         "pages": [],
                     ],
                 ],
@@ -1260,16 +1273,22 @@ struct FixtureCatalog: Sendable {
         if message == Prompts.rejected {
             return jsonReply(["error": "Failed to send message.", "turnStored": false], status: 500)
         }
-        if message == Prompts.streamed, extractMultipartField("projectId", from: request.body) == IDs.appProject {
-            projectChatSent = true
-        }
+        let projectNote = message == Prompts.projectNote && extractMultipartField("projectId", from: request.body) == IDs.appProject
+        if sessionId == IDs.liveSession { projectChatSent = projectNote }
         // 长聊天的回答（chat-regenerate）保持生成中：结束的话对账会换回原来的长回答。
-        let hold = (streamHoldsOpen && message != Prompts.streamed) || sessionId == IDs.longSession
+        let hold = (streamHoldsOpen && message != Prompts.streamed && !projectNote) || sessionId == IDs.longSession
         var chunks: [Data] = [
             Data("data: {\"activity\":{\"type\":\"thought\",\"id\":\"fx-thought-live\",\"delta\":\"**Comparing materials**\\n\\nGlass refracts the content behind it while blur only frosts.\"}}\n\n".utf8),
             Data("data: \(JSONValue.string(Self.answerLead).encodedString())\n\n".utf8),
             Data("data: \(JSONValue.string(Self.answerBody).encodedString())\n\n".utf8),
         ]
+        if projectNote {
+            let event: JSONValue = ["activity": Self.projectNoteProposal(key: "type")]
+            chunks = [
+                Data("data: \(event.encodedString())\n\n".utf8),
+                Data("data: \(JSONValue.string(Self.projectNoteAnswer).encodedString())\n\n".utf8),
+            ]
+        }
         if !hold {
             chunks.append(Data("data: [DONE]\n\n".utf8))
         }

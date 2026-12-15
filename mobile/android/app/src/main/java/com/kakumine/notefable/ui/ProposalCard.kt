@@ -153,8 +153,9 @@ internal fun ProposalCard(
             openLabel = openLabel,
             actions = actions,
         ) {
-            // 建成子页面时，先说建在哪一页里。
-            proposal.parentTitle?.let { parent -> Op(stringResource(R.string.proposal_inside, displayPageTitle(parent))) }
+            // 有父页面时优先显示父标题，否则原样显示项目名。
+            val location = proposal.parentTitle?.let { displayPageTitle(it) } ?: proposal.projectName?.trim()?.takeIf { it.isNotEmpty() }
+            if (location != null) Op(stringResource(R.string.proposal_inside, location))
             val content = if (kind == PageKind.Whiteboard) WhiteboardProposalText.summary(proposal.content, rememberSystemText()) else proposal.content
             // 空のページの一行は、本文も改动（缩略图）も無いときだけ（网页と同じ）。
             if (content.isNotEmpty() || proposal.changes.isEmpty()) Change {

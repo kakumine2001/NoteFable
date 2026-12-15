@@ -4,6 +4,7 @@ import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/components/answer-actions", () => ({ ReportDialog: () => null }));
 import { initialState, openPageId, PageProposalCard, resolveProposalState, type ProposalCardState } from "./page-proposal-card";
+import { ProposalEmbedPreview } from "./proposal-embed-preview";
 import { changeLabel } from "@/lib/page-ai/change-label";
 import { createTranslator } from "@/lib/i18n/translate";
 import { restoreNoteChatMessages } from "./page-assistant-panel";
@@ -80,10 +81,45 @@ describe("proposal action hook detaches shared workspace page list coalescing", 
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    [undefined, "  Untitled  ", "Inside “Untitled”"],
+    ["", "Project", "Inside “New page”"],
+    ["Parent", "Project", "Inside “Parent”"],
+    [undefined, "  ", undefined],
+  ])("shows the same destination for parent %s and project %s in the card and embed", async (parentTitle, projectName, label) => {
+    const dom = parseHTML("<!doctype html><html><body><div></div></body></html>");
+    vi.stubGlobal("window", dom.window);
+    vi.stubGlobal("document", dom.document);
+    vi.stubGlobal("navigator", { onLine: true });
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const placement = { parentTitle, projectName };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      kind: "create", pageKind: "whiteboard", title: "Plan", changes: [], ...placement,
+    })));
+    const card = dom.document.querySelector("div")!;
+    const embed = dom.document.createElement("div");
+    dom.document.body.appendChild(embed);
+    const cardRoot = createRoot(card);
+    const embedRoot = createRoot(embed);
+    await act(async () => {
+      cardRoot.render(createElement(PageProposalCard, { proposal: {
+        kind: "create_proposal", id: "project", title: "Plan", content: "Body", icon: null,
+        proposed: { title: "Plan", icon: null, blocks: [] }, ...placement,
+      } }));
+      embedRoot.render(createElement(ProposalEmbedPreview, { proposalId: "project" }));
+    });
+    expect(card.querySelector(".page-edit-op")?.textContent).toBe(label);
+    expect(embed.querySelector(".proposal-embed-summary .page-edit-op")?.textContent).toBe(label);
+    expect(!!embed.querySelector(".proposal-embed-summary")).toBe(!!label);
+    await act(async () => { cardRoot.unmount(); embedRoot.unmount(); });
+  });
+
   it("detaches in-flight page list reads on apply and undo (fulfilled or rejected) while leaving discard coalesced", async () => {
     for (const action of ["apply-ok", "apply-reject", "undo-ok", "undo-reject", "discard"] as const) {
       resetWorkspacePageListForTests();
       const dom = parseHTML("<!doctype html><html><body></body></html>");
+      const postMessage = vi.fn();
+      Object.assign(dom.window, { NoteFableNative: { postMessage } });
       vi.stubGlobal("window", dom.window);
       vi.stubGlobal("document", dom.document);
       vi.stubGlobal("HTMLElement", dom.window.HTMLElement);
@@ -171,6 +207,7 @@ describe("proposal action hook detaches shared workspace page list coalescing", 
         await settle();
       });
 
+      expect(postMessage.mock.calls).toEqual(action.endsWith("-ok") ? [[JSON.stringify({ type: "pagesChanged" })]] : []);
       const postCall = fetchWorkspacePageList();
       if (action === "discard") {
         expect(listResolvers, "discard does not mutate pages and keeps coalescing").toHaveLength(1);
