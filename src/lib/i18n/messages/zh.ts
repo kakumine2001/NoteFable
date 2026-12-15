@@ -304,6 +304,7 @@ export const zh: Record<string, string> = {
   "Loading emoji…": "正在加载表情…",
   "Loading history…": "正在加载历史记录…",
   "Loading pages…": "正在加载页面…",
+  "Update Android System WebView or Chrome, then reopen this page.": "请更新 Android 系统 WebView 或 Chrome，然后重新打开此页面。",
   "Loading page…": "正在加载页面…",
   "Loading trash…": "正在加载回收站…",
   "Loading version…": "正在加载版本…",

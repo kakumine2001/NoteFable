@@ -335,6 +335,7 @@ export const tr: Record<string, string> = {
   "Loading emoji…": "Emojiler yükleniyor…",
   "Loading history…": "Geçmiş yükleniyor…",
   "Loading pages…": "Sayfalar yükleniyor…",
+  "Update Android System WebView or Chrome, then reopen this page.": "Android System WebView veya Chrome’u güncelleyip bu sayfayı yeniden açın.",
   "Loading page…": "Sayfa yükleniyor…",
   "Loading trash…": "Çöp Kutusu yükleniyor…",
   "Loading version…": "Sürüm yükleniyor…",

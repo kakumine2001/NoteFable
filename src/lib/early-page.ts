@@ -8,8 +8,13 @@ type EarlyWindow = { __nfEarlyPage?: EarlyPage | null };
 // この時間を過ぎた応答は古いとみなして使わない（その間にアプリのチャットで編集案を適用した、など）。
 const EARLY_PAGE_MAX_AGE_MS = 15_000;
 
+// 古い Android WebView ではアプリの JS 自体を解析できない。静的 HTML の時点で案内を出す。
 // ID の形は native-bridge.ts の REVEAL_TARGET と同じ。提案プレビュー（proposal=）はページを開かないので取らない。
-export const EARLY_PAGE_SCRIPT = `(function(){try{var p=new URLSearchParams(location.search);var id=p.get("page");if(!id||p.get("proposal")||!/^[A-Za-z0-9_-]{1,120}$/.test(id))return;window.__nfEarlyPage={id:id,at:Date.now(),response:fetch("/api/pages/"+id,{cache:"no-store"}).then(function(r){return r},function(){return null})}}catch(e){}})();`;
+export const EARLY_PAGE_SCRIPT = `(function(){try{
+if(window.NoteFableNative&&(!window.globalThis||!window.ResizeObserver||!Promise.allSettled)){
+  document.documentElement.setAttribute("data-update-webview","");return;
+}
+var p=new URLSearchParams(location.search);var id=p.get("page");if(!id||p.get("proposal")||!/^[A-Za-z0-9_-]{1,120}$/.test(id))return;window.__nfEarlyPage={id:id,at:Date.now(),response:fetch("/api/pages/"+id,{cache:"no-store"}).then(function(r){return r},function(){return null})}}catch(e){}})();`;
 
 // 先に始めていた取得を 1 回だけ渡す。別のページ宛て・古い・無いときは null。
 export function takeEarlyPage(id: string, target: EarlyWindow | undefined = typeof window === "undefined" ? undefined : (window as unknown as EarlyWindow)): Promise<Response | null> | null {

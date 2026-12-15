@@ -335,6 +335,7 @@ export const ar: Record<string, string> = {
   "Loading emoji…": "جارٍ تحميل الرموز التعبيرية…",
   "Loading history…": "جارٍ تحميل السجل…",
   "Loading pages…": "جارٍ تحميل الصفحات…",
+  "Update Android System WebView or Chrome, then reopen this page.": "حدّث Android System WebView أو Chrome، ثم افتح هذه الصفحة مجددًا.",
   "Loading page…": "جارٍ تحميل الصفحة…",
   "Loading trash…": "جارٍ تحميل سلة المهملات…",
   "Loading version…": "جارٍ تحميل الإصدار…",

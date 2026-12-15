@@ -335,6 +335,7 @@ export const ptBR: Record<string, string> = {
   "Loading emoji…": "Carregando emojis…",
   "Loading history…": "Carregando histórico…",
   "Loading pages…": "Carregando páginas…",
+  "Update Android System WebView or Chrome, then reopen this page.": "Atualize o Android System WebView ou o Chrome e abra esta página novamente.",
   "Loading page…": "Carregando página…",
   "Loading trash…": "Carregando lixeira…",
   "Loading version…": "Carregando versão…",

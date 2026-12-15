@@ -335,6 +335,7 @@ export const ko: Record<string, string> = {
   "Loading emoji…": "이모지 불러오는 중…",
   "Loading history…": "버전 기록 불러오는 중…",
   "Loading pages…": "페이지 불러오는 중…",
+  "Update Android System WebView or Chrome, then reopen this page.": "Android 시스템 WebView 또는 Chrome을 업데이트한 후 이 페이지를 다시 여세요.",
   "Loading page…": "페이지 불러오는 중…",
   "Loading trash…": "휴지통 불러오는 중…",
   "Loading version…": "버전 불러오는 중…",

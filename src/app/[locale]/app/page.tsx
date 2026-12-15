@@ -357,7 +357,11 @@ export default function Home() {
       url.searchParams.set("view", "pages");
       url.searchParams.delete("page");
     }
-    else url.searchParams.delete("view");
+    else {
+      // The previous note is already in the Back entry, not part of a chat link.
+      url.searchParams.delete("view");
+      url.searchParams.delete("page");
+    }
     // ドロワーは切り替えの動きの外で閉じる。動きの中（runTransition の更新）に入れると、直後の別の画面更新で
     // その更新ごと取り消されたとき、透明になったドロワーが開いたまま画面を覆い、次のタップで履歴を戻してしまう。
     setSidebarOpen(false);

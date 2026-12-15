@@ -335,6 +335,7 @@ export const de: Record<string, string> = {
   "Loading emoji…": "Emojis werden geladen…",
   "Loading history…": "Verlauf wird geladen…",
   "Loading pages…": "Seiten werden geladen…",
+  "Update Android System WebView or Chrome, then reopen this page.": "Aktualisiere Android System WebView oder Chrome und öffne diese Seite erneut.",
   "Loading page…": "Seite wird geladen…",
   "Loading trash…": "Papierkorb wird geladen…",
   "Loading version…": "Version wird geladen…",

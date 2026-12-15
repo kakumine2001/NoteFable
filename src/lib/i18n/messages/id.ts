@@ -335,6 +335,7 @@ export const id: Record<string, string> = {
   "Loading emoji…": "Memuat emoji…",
   "Loading history…": "Memuat riwayat…",
   "Loading pages…": "Memuat halaman…",
+  "Update Android System WebView or Chrome, then reopen this page.": "Perbarui Android System WebView atau Chrome, lalu buka kembali halaman ini.",
   "Loading page…": "Memuat halaman…",
   "Loading trash…": "Memuat sampah…",
   "Loading version…": "Memuat versi…",

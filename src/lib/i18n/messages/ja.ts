@@ -244,6 +244,7 @@ export const ja: Record<string, string> = {
   "Loading emoji…": "絵文字を読み込み中…",
   "Loading history…": "履歴を読み込み中…",
   "Loading pages…": "ページを読み込み中…",
+  "Update Android System WebView or Chrome, then reopen this page.": "Android システムの WebView または Chrome を更新してから、このページを開き直してね。",
   "Loading page…": "ページを読み込み中…",
   "Loading trash…": "ゴミ箱を読み込み中…",
   "Loading version…": "履歴を読み込み中…",

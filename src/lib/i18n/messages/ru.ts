@@ -335,6 +335,7 @@ export const ru: Record<string, string> = {
   "Loading emoji…": "Загрузка эмодзи…",
   "Loading history…": "Загрузка истории…",
   "Loading pages…": "Загрузка страниц…",
+  "Update Android System WebView or Chrome, then reopen this page.": "Обновите Android System WebView или Chrome и снова откройте эту страницу.",
   "Loading page…": "Загрузка страницы…",
   "Loading trash…": "Загрузка корзины…",
   "Loading version…": "Загрузка версии…",

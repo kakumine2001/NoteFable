@@ -570,6 +570,7 @@ export function NoteEmbed() {
   );
 
   return <>
+    <p className="note-embed-update" hidden role="status">{t("Update Android System WebView or Chrome, then reopen this page.")}</p>
     {page}
     {/* ページの有無で作り直されないよう、いつも同じ位置に置く（窓の open / closed の知らせと入力中の内容を保つ）。 */}
     <SlidesWizardHost embedded flush={flushSlidesSource} />

@@ -335,6 +335,7 @@ export const vi: Record<string, string> = {
   "Loading emoji…": "Đang tải biểu tượng cảm xúc…",
   "Loading history…": "Đang tải lịch sử…",
   "Loading pages…": "Đang tải các trang…",
+  "Update Android System WebView or Chrome, then reopen this page.": "Hãy cập nhật Android System WebView hoặc Chrome rồi mở lại trang này.",
   "Loading page…": "Đang tải trang…",
   "Loading trash…": "Đang tải thùng rác…",
   "Loading version…": "Đang tải phiên bản…",

@@ -1640,6 +1640,7 @@ export const zhHant: Record<string, string> = {
   "Up to 4 MB.": "最大 4 MB。",
   "Up to 50 MB and 200 slides.": "最大 50 MB，最多 200 頁。",
   "Update": "更新",
+  "Update Android System WebView or Chrome, then reopen this page.": "請更新 Android 系統 WebView 或 Chrome，然後重新開啟此頁面。",
   "Update the app to save exported files.": "請更新應用後再儲存匯出的檔案。",
   "Upgrade to Pro": "升級到 Pro",
   "Upload": "上傳",

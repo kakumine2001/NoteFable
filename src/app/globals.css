@@ -46,6 +46,9 @@
 .notes-save-status.has-error .notes-save-dot { background: #d97706; }
 @keyframes notes-dot-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.8); } }
 .notes-loading { font-size: 14px; color: var(--notion-muted); padding: 1rem 0; }
+/* Remain readable before hydration, including in WebViews without CSS layers or logical padding. */
+[data-update-webview] .note-embed-update { display: block; margin: 0; padding: 32px 24px; font-size: 16px; line-height: 1.55; }
+[data-update-webview] .note-embed-update + .notion-workspace { display: none; }
 /* 未キャッシュのページ切り替え中、150ms 以上かかるときだけ作業領域の上端に細い進捗線を出す（画面は白くしない）。 */
 .notes-switch-progress {
   position: sticky;

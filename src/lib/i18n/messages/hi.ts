@@ -335,6 +335,7 @@ export const hi: Record<string, string> = {
   "Loading emoji…": "इमोजी लोड हो रहे हैं…",
   "Loading history…": "इतिहास लोड हो रहा है…",
   "Loading pages…": "पेज लोड हो रहे हैं…",
+  "Update Android System WebView or Chrome, then reopen this page.": "Android System WebView या Chrome अपडेट करें, फिर यह पेज दोबारा खोलें।",
   "Loading page…": "पेज लोड हो रहा है…",
   "Loading trash…": "ट्रैश लोड हो रहा है…",
   "Loading version…": "वर्ज़न लोड हो रहा है…",

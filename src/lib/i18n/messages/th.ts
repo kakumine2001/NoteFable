@@ -335,6 +335,7 @@ export const th: Record<string, string> = {
   "Loading emoji…": "กำลังโหลดอิโมจิ…",
   "Loading history…": "กำลังโหลดประวัติ…",
   "Loading pages…": "กำลังโหลดหน้า…",
+  "Update Android System WebView or Chrome, then reopen this page.": "อัปเดต Android System WebView หรือ Chrome แล้วเปิดหน้านี้อีกครั้ง",
   "Loading page…": "กำลังโหลดหน้า…",
   "Loading trash…": "กำลังโหลดถังขยะ…",
   "Loading version…": "กำลังโหลดเวอร์ชัน…",
