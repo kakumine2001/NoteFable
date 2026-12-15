@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createToolRunner } from "@/app/api/chat/tool-runner";
 import { isReadOnlyTool } from "@/lib/chat-tools";
+import { createTranslator } from "@/lib/i18n/translate";
+import { loadMessages } from "@/lib/i18n/messages/load";
 import { blocksToMarkdown, markdownToBlocks } from "@/lib/note-markdown";
 import { createPageImageBudget, type AdapterPage, type CreateDraft } from "./adapter";
 import { PageDrafts } from "./drafts";
@@ -82,6 +84,42 @@ describe("answer-scoped edit sessions", () => {
     expect(db.save).toHaveBeenCalledTimes(1);
     expect(db.apply).not.toHaveBeenCalled();
     expect(blocksToMarkdown(page.blocks)).toBe("Original\nKeep this");
+  });
+
+  it("describes only final formatting, including changes invisible in Markdown, in the request locale", async () => {
+    const t = createTranslator(await loadMessages("zh"));
+    const context = ctx({ t });
+    const step = (target: object, fields: object) => runPageTool("propose_note_edit", {
+      ...target, draft: true, edits: [{ op: "edit_inline", block: 1, match: "Original", ...fields }],
+    }, context);
+    const one = ref(await step({ noteId: "note", version: 4 }, { addStyles: ["underline"], textColor: "red" }));
+    const two = ref(await step(one, { textColor: "blue" }));
+    await finish(two, context);
+    const [change] = db.save.mock.calls[0][0].data.payload.changes;
+    expect(change.before).toBe("Original");
+    expect(change.after).toContain(t("Underline"));
+    expect(change.after).toContain(t("Blue"));
+    expect(change.after).not.toContain(t("Red"));
+    expect(change.dropsFormatting).toBeUndefined();
+  });
+
+  it("ties formatting and file removals to their original ranges after a numbering shift", async () => {
+    const blocks = markdownToBlocks("First\nKeep\nRich\nAnchor");
+    blocks[2].content = [{ type: "text", text: "Rich", styles: { underline: true } }];
+    blocks.push({ id: "image", type: "image", props: {
+      url: "/api/pages/files?key=note-files/own/11111111-1111-1111-1111-111111111111.png", name: "image.png",
+    }, children: [] });
+    db.find.mockResolvedValue({ ...page, blocks });
+    const context = ctx();
+    const one = ref(await runPageTool("propose_note_edit", edit("Changed\nAdded"), context));
+    const two = ref(await runPageTool("propose_note_edit", {
+      ...one, edits: [{ op: "replace", block: 4, markdown: "Plain" }, { op: "delete", block: 6 }],
+    }, context));
+    await finish(two, context);
+    const changes = db.save.mock.calls[0][0].data.payload.changes;
+    expect(changes).toMatchObject([{ block: 1 }, { block: 3, dropsFormatting: true }, { block: 5, dropsMedia: true }]);
+    expect(changes.filter((c: { dropsFormatting?: boolean }) => c.dropsFormatting)).toHaveLength(1);
+    expect(changes.filter((c: { dropsMedia?: boolean }) => c.dropsMedia)).toHaveLength(1);
   });
 
   it("does not let a wrong kind, malformed flag, another answer, account or chat use the draft", async () => {

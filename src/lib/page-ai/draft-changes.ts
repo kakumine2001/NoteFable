@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { blocksToMarkdown, flattenBlocks, type NoteBlock } from "@/lib/note-markdown";
+import { flattenBlocks, type NoteBlock } from "@/lib/note-markdown";
 import { noteFilePaths } from "@/lib/note-files";
 import { createdSlidesPreview, slideSummary } from "@/lib/slides/ai-edit";
 import { pendingSlideImageTasks } from "@/lib/slides/ai-images";
@@ -8,6 +8,9 @@ import { parseNoteFileUrl } from "@/lib/note-file-keys";
 import { storedToScene, type WhiteboardElement } from "@/lib/whiteboard/scene";
 import type { PageAdapter } from "./adapter";
 import { clipWithEllipsis } from "./clip";
+import { english } from "./change-text";
+import { compactNoteChange, fitNoteChanges, noteExcerpt } from "./note-excerpt";
+import { noteRangePreview } from "./note-format-changes";
 import type { ProposalChange } from "./types";
 
 type Reconcile = NonNullable<PageAdapter["reconcile"]>;
@@ -15,36 +18,49 @@ type Reconcile = NonNullable<PageAdapter["reconcile"]>;
 // A correction can renumber blocks, replace several blocks at once or move a
 // subtree. Compare whole top-level ranges between unchanged anchors. Keep the
 // original block numbers on the card and never expose an intermediate draft.
-export const reconcileNote: Reconcile = (base, page, steps) => {
+export const reconcileNote: Reconcile = (base, page, steps, t = english) => {
   const after = page.blocks as NoteBlock[];
-  if (!base) return { content: blocksToMarkdown(after), changes: [] };
+  if (!base) return { content: noteExcerpt(noteRangePreview([], after, t).after ?? ""), changes: [] };
   const before = base.blocks as NoteBlock[];
+  const kept = new Set(noteFilePaths(after));
+  const lostStyles = new Set<unknown>();
+  for (const step of steps) {
+    const losses = step.changes.filter(change => change.dropsFormatting);
+    if (!losses.length || !step.before) continue;
+    const source = flattenBlocks(step.before.blocks);
+    for (const loss of losses) {
+      const id = source[loss.block - 1]?.id;
+      if (id) lostStyles.add(id);
+    }
+  }
+  const finalBlocks = new Map(flattenBlocks(after).map(node => [node.id, node]));
   const positions = new Map(after.map((block, index) => [block.id, index]));
   const changes: ProposalChange[] = [];
   let old = 0, next = 0, block = 0;
   for (let i = 0; i <= before.length; i++) {
     const j = i === before.length ? after.length : positions.get(before[i].id);
     if (j === undefined || j < next || (i < before.length && !isDeepStrictEqual(before[i], after[j]))) continue;
+    // Once there is one preview slot left, fold only the remaining edits
+    // into it. Don't turn an unchanged tail into a spurious replacement.
+    if (changes.length === 49 && i < before.length && (old !== i || next !== j)) continue;
     const removed = before.slice(old, i);
     const added = after.slice(next, j);
     if (removed.length || added.length) {
-      changes.push({
+      const dropsMedia = noteFilePaths(removed).some(path => !kept.has(path));
+      const dropsFormatting = flattenBlocks(removed).some(node => lostStyles.has(node.id) && !isDeepStrictEqual(node, finalBlocks.get(node.id)));
+      changes.push(compactNoteChange({
         op: !removed.length ? "insert_after" : !added.length ? "delete" : "replace",
         block: removed.length ? block + 1 : block,
-        ...(removed.length ? { before: blocksToMarkdown(removed) } : {}),
-        ...(added.length ? { after: blocksToMarkdown(added) } : {}),
-      });
+        ...noteRangePreview(removed, added, t),
+        ...(dropsMedia ? { dropsMedia: true } : {}),
+        ...(dropsFormatting ? { dropsFormatting: true } : {}),
+      }));
     }
     block += flattenBlocks(before.slice(old, i + 1)).length;
     old = i + 1;
     next = j + 1;
   }
-  if (changes.length) {
-    const kept = new Set(noteFilePaths(after));
-    if (noteFilePaths(before).some(path => !kept.has(path))) changes[0].dropsMedia = true;
-    if (steps.some(change => change.dropsFormatting)) changes[0].dropsFormatting = true;
-  }
-  return { changes };
+  return { changes: fitNoteChanges(changes) };
 };
 
 export const reconcileSlides: Reconcile = (base, page, steps) => {
@@ -84,7 +100,7 @@ export const reconcileSlides: Reconcile = (base, page, steps) => {
     };
     const retained = new Set(deckImageSources(deck).map(key));
     if (deckImageSources(previous).some(url => !retained.has(key(url)))) changes[0].dropsMedia = true;
-    if (steps.some(change => change.dropsFormatting)) changes[0].dropsFormatting = true;
+    if (steps.some(step => step.changes.some(change => change.dropsFormatting))) changes[0].dropsFormatting = true;
   }
   return { changes, summary };
 };

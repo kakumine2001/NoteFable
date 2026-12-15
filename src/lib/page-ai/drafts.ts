@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { extractCanvasSegments } from "@/lib/canvas-document";
 import type { ToolDefinition, ToolRun } from "@/lib/chat-tools";
-import { fmt } from "@/lib/i18n/translate";
+import { fmt, type Translate } from "@/lib/i18n/translate";
 import { MAX_ATTACHMENT_IMAGES_PER_PROPOSAL } from "@/lib/note-attachments";
 import { NoteValidationError } from "@/lib/note-document";
 import { noteFilePaths } from "@/lib/note-files";
@@ -189,7 +189,7 @@ export class PageDrafts {
 
   // Transfer custody of only the files in the final result to the normal
   // save/auto-apply path. That path owns cleanup from this point on.
-  async take(adapter: PageAdapter, id: string, version: number): Promise<Initial> {
+  async take(adapter: PageAdapter, id: string, version: number, t?: Translate): Promise<Initial> {
     const entry = this.get(id, version);
     const { initial } = entry;
     const { page, draft } = current(entry);
@@ -204,11 +204,13 @@ export class PageDrafts {
     const copiedFiles = files.filter(path => used.has(path));
     const unused = files.filter(path => !used.has(path));
     const revised = entry.revisions.length > 1;
-    const changes = entry.revisions.flatMap(step => step.draft.changes ?? []);
-    const final = revised ? adapter.reconcile?.(base, page, changes) : undefined;
+    const steps = entry.revisions.map((step, index) => ({
+      before: index ? entry.revisions[index - 1].page : base, changes: step.draft.changes ?? [],
+    }));
+    const final = revised ? adapter.reconcile?.(base, page, steps, t) : undefined;
     const focusIds = [...new Set(entry.revisions.flatMap(step => step.draft.focusIds ?? []))];
     const common = {
-      ...initial.draft, ...(revised ? { images: undefined, changes: final?.changes ?? changes } : {}),
+      ...initial.draft, ...(revised ? { images: undefined, changes: final?.changes ?? steps.flatMap(step => step.changes) } : {}),
       proposed: { ...initial.draft.proposed, ...draft.proposed }, copiedFiles, focusIds, summary: final?.summary ?? draft.summary,
     };
     const result: Initial = initial.kind === "EDIT"

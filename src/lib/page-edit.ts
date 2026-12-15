@@ -59,6 +59,7 @@ import {
   type NoteTableAction,
 } from "@/lib/page-ai/note-schema";
 import { applyTableCellInlineEdit, applyTableEdit } from "@/lib/page-ai/note-table";
+import { compactNoteChange, fitNoteChanges } from "@/lib/page-ai/note-excerpt";
 import type { ProposalChange } from "@/lib/page-ai/types";
 
 // モデルが出す編集案を、ページのブロック列へ適用する。ページ自体は変更せず、結果を返すだけ。
@@ -1093,6 +1094,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
   // 作業ツリー（入力は変更しない）。
   let tree = cloneTree(blocks);
   const changes: PageEditChange[] = [];
+  const recordChange = (change: PageEditChange) => changes.push(compactNoteChange(change));
   const afterCursor = new Map<string, string>();
   let headCursor: string | null = null;
   const insideStartCursor = new Map<string, string>();
@@ -1130,7 +1132,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
         const after = blocksToMarkdown(parsed);
         loc.list.splice(loc.index, 1, ...parsed, makeTombstone(origId));
 
-        changes.push({
+        recordChange({
           op: "replace",
           block: edit.block,
           before,
@@ -1166,7 +1168,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
           afterCursor.set(origId, parsed[parsed.length - 1].id);
         }
 
-        changes.push({ op: "insert_after", block: edit.block, after });
+        recordChange({ op: "insert_after", block: edit.block, after });
         continue;
       }
 
@@ -1178,7 +1180,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
         if (!parsed.length) throw new PageEditError(`The markdown for block ${edit.block} produced no blocks.`);
         checkPlacementDepth(parsed, loc.depth, edit.where);
         loc.list.splice(loc.index, 0, ...parsed);
-        changes.push({ op: "add", block: edit.block, after: blocksToMarkdown(parsed) });
+        recordChange({ op: "add", block: edit.block, after: blocksToMarkdown(parsed) });
         continue;
       }
 
@@ -1201,7 +1203,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
         } else {
           loc.node.children.push(...parsed);
         }
-        changes.push({ op: "add", block: edit.block, after: blocksToMarkdown(parsed) });
+        recordChange({ op: "add", block: edit.block, after: blocksToMarkdown(parsed) });
         continue;
       }
 
@@ -1216,7 +1218,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
           loc.list.splice(loc.index, 1, makeTombstone(id));
         }
         if (deletedNodes.length) {
-          changes.push({
+          recordChange({
             op: "delete",
             block: targetNums[0],
             before: blocksToMarkdown(deletedNodes),
@@ -1248,7 +1250,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
           }
         }
         if (mutated) {
-          changes.push({
+          recordChange({
             op: "update",
             block: targetNums[0],
             before: beforeParts.join("\n"),
@@ -1282,7 +1284,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
           }
         }
         if (mutated) {
-          changes.push({
+          recordChange({
             op: "update",
             block: targetNums[0],
             before: beforeParts.join("\n"),
@@ -1353,7 +1355,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
           }
         }
         if (mutated) {
-          changes.push({
+          recordChange({
             op: "update",
             block: targetNums[0],
             before: beforeParts.join("\n"),
@@ -1391,7 +1393,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
           const placement = { before: "↑", after: "↓", inside: "↳", inside_start: "↱", beside_left: "←", beside_right: "→" };
           const destText = edit.target === 0 ? "⇈" : `${placement[edit.position!]} #${edit.target}`;
           const preview = blocksToMarkdown(movingNodes);
-          changes.push({
+          recordChange({
             op: "move",
             block: targetNums[0],
             before: preview,
@@ -1417,7 +1419,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
         const position: NotePosition = edit.target === null ? "after" : (edit.position ?? "after");
 
         tree = insertAtTarget(tree, clones, targetId, position, edit.where, targetBlock);
-        changes.push({
+        recordChange({
           op: "add",
           block: targetBlock,
           after: blocksToMarkdown(clones),
@@ -1456,7 +1458,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
         }
 
         if (!sameJson(beforeSnapshot, tree)) {
-          changes.push({
+          recordChange({
             op: "move",
             block: targetNums[0],
             before: blocksToMarkdown(movedPreviews),
@@ -1493,7 +1495,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
         }
 
         if (!sameJson(beforeSnapshot, tree)) {
-          changes.push({
+          recordChange({
             op: "move",
             block: targetNums[0],
             before: blocksToMarkdown(movedPreviews, 1),
@@ -1540,7 +1542,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
 
           const ratio = columnList.children.map((col) => String(col.props.width)).join(":");
           const summary = parsedCols.map((colBlocks, idx) => `${idx + 1}. ${blocksToMarkdown(colBlocks)}`).join("\n");
-          changes.push({
+          recordChange({
             op: "add",
             block: edit.block,
             after: `[${t("{count} columns", { count: parsedCols.length })} · ${ratio}]\n${summary}`,
@@ -1562,7 +1564,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
           const changed = beforeWidths.some((w, idx) => w !== edit.widths![idx]);
           if (changed) {
             colList.children.forEach((col, idx) => { col.props = { width: edit.widths![idx] }; });
-            changes.push({
+            recordChange({
               op: "update",
               block: edit.block,
               before: `${t("Width")} · ${beforeWidths.join(" : ")}`,
@@ -1576,7 +1578,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
         const flattened = colList.children.flatMap((col) => col.children);
         const beforeText = `[${t("{count} columns", { count: colList.children.length })}]\n${blocksToMarkdown(flattened)}`;
         loc.columnListLoc.list.splice(loc.columnListLoc.index, 1, ...flattened);
-        changes.push({
+        recordChange({
           op: "reorder",
           block: edit.block,
           before: beforeText,
@@ -1621,7 +1623,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
         if (!sameJson(beforeClone, loc.node)) {
           const beforeMd = blocksToMarkdown([beforeClone]);
           const afterMd = blocksToMarkdown([loc.node]);
-          changes.push({
+          recordChange({
             op: "update",
             block: edit.block,
             before: beforeMd,
@@ -1639,5 +1641,5 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
   if (countAllBlocks(cleaned) > MAX_NOTE_BLOCKS) {
     throw new PageEditError(`The note would exceed the maximum of ${MAX_NOTE_BLOCKS} blocks.`);
   }
-  return { blocks: cleaned, changes };
+  return { blocks: cleaned, changes: fitNoteChanges(changes) };
 }

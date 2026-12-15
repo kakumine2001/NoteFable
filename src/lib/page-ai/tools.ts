@@ -749,7 +749,7 @@ async function finishDraft(value: unknown, ctx: ToolContext): Promise<ToolRun> {
   if (ctx.signal?.aborted) return answerStopped();
   if (action === "undo") return drafts.undo(adapter, noteId, version);
   verifyDraft(page, args(value).checks);
-  const input = await drafts.take(adapter, noteId, version);
+  const input = await drafts.take(adapter, noteId, version, ctx.t);
   if (input.kind === "EDIT") return publishEdit(ctx, source!, input.draft);
   return publishCreate(adapter, input.draft, ctx);
 }

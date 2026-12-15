@@ -15,6 +15,7 @@ import { buildNoteCreateTool, buildNoteEditTool } from "@/lib/page-ai/note-schem
 import { opIndexOf } from "@/lib/page-ai/observability";
 import { PAGE_STORAGE } from "@/lib/page-ai/storage";
 import { inspectNote, readNoteWindow } from "./inspect";
+import { noteExcerpt } from "./note-excerpt";
 import { reconcileNote } from "./draft-changes";
 
 // ノート（BlockNote の本文）のアダプター。モデルは Markdown と非破壊の構造/書式操作で編集し、read_note の [n] 番号で場所を指す。
@@ -202,7 +203,7 @@ export const noteAdapter: PageAdapter = {
           draft: {
             title: content.title,
             icon: content.icon,
-            content: blocksToMarkdown(content.blocks),
+            content: noteExcerpt(blocksToMarkdown(content.blocks)),
             parentId, projectId,
             ...(editChanges?.length ? { changes: editChanges } : {}),
             proposed: { title: content.title, icon: content.icon, blocks: content.blocks },

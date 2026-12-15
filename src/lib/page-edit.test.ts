@@ -9,6 +9,27 @@ const page = () => markdownToBlocks("# Title\nintro\n- a\n  - a1\n- b\nlast") as
 const md = (blocks: NoteBlock[]) => blocksToMarkdown(blocks);
 
 describe("applyPageEdits", () => {
+  it("bounds the UTF-8 approval excerpt around each small change without clipping the submitted text", () => {
+    const body = "x".repeat(499_999);
+    const edits = Array.from("abcdef", (letter, i) => ({
+      op: "edit_inline", block: 1, match: i === 0 ? "原" : "abcdef"[i - 1], markdown: letter,
+    }));
+    const { changes, blocks } = applyPageEdits(markdownToBlocks(body + "原"), edits);
+    expect(Buffer.byteLength(JSON.stringify(changes))).toBeLessThanOrEqual(64 * 1024);
+    expect(changes[0].before).toMatch(/…x+原$/);
+    expect(changes[0].after).toMatch(/…x+a$/);
+    expect(md(blocks)).toBe(body + "f");
+    const repeated = applyPageEdits(markdownToBlocks("🙂\\\"".repeat(2200)), Array.from({ length: MAX_EDITS }, (_, i) => ({
+      op: "update_block", block: 1, textAlignment: i % 2 ? "left" : "right",
+    })));
+    expect(Buffer.byteLength(JSON.stringify(repeated.changes))).toBeLessThanOrEqual(64 * 1024);
+    expect(repeated.changes).toHaveLength(MAX_EDITS);
+    for (const change of repeated.changes) {
+      expect(change.after?.isWellFormed()).toBe(true);
+      expect(change.before).not.toEqual(change.after);
+    }
+  });
+
   it.each(["delete", "replace"])("rejects an indent that would lose the new child on %s", op => {
     const original = markdownToBlocks("Parent\nKeep this\nTail");
     expect(() => applyPageEdits(original, [
