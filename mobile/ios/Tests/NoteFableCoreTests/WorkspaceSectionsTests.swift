@@ -100,7 +100,7 @@ final class WorkspaceSectionsTests: XCTestCase {
         XCTAssertFalse(state.showsImportMarkdown(for: .whiteboard))
         XCTAssertFalse(state.showsImportMarkdown(for: .slides))
 
-        XCTAssertTrue(state.showsImportPowerPoint(for: nil))
+        XCTAssertFalse(state.showsImportPowerPoint(for: nil))
         XCTAssertFalse(state.showsImportPowerPoint(for: .note))
         XCTAssertFalse(state.showsImportPowerPoint(for: .whiteboard))
         XCTAssertTrue(state.showsImportPowerPoint(for: .slides))

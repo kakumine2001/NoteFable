@@ -7,16 +7,29 @@ import { whiteboardAdapter } from "@/lib/page-ai/whiteboard-adapter";
 const ctx = { userId: "u1", sessionId: "s1", excludeMessageIds: [] };
 const updatedAt = new Date("2026-11-26T00:00:00Z");
 
-// OpenAI / DeepSeek strict: true requires every object schema to set additionalProperties: false and list every property in required.
+// OpenAI / DeepSeek strict: true, Anthropic, and Gemini Interactions require single non-null types (or [T, "null"]),
+// non-nullable objects with additionalProperties: false and full required lists, array-only items, and string-only enums.
 function assertStrictSchema(schema: Record<string, unknown>, path = "$") {
-  if (schema.type === "object") {
+  const types = Array.isArray(schema.type) ? schema.type : typeof schema.type === "string" ? [schema.type] : [];
+  const nonNullTypes = types.filter((t) => t !== "null");
+  expect(nonNullTypes.length, `${path}.type must have exactly one non-null type`).toBe(1);
+  if (Array.isArray(schema.type)) {
+    expect(types.length, `${path}.type array must be [<type>, "null"]`).toBe(2);
+    expect(types, `${path}.type array must include "null"`).toContain("null");
+    expect(nonNullTypes[0], `${path} must not be a nullable object`).not.toBe("object");
+  }
+  if ("items" in schema) {
+    expect(nonNullTypes[0], `${path}.items requires array type`).toBe("array");
+  }
+  if (Array.isArray(schema.enum)) {
+    expect(nonNullTypes[0], `${path}.enum is only portable on string schemas`).toBe("string");
+  }
+  if (nonNullTypes[0] === "object") {
     expect(schema.additionalProperties, `${path}.additionalProperties`).toBe(false);
     const props = Object.keys((schema.properties ?? {}) as Record<string, unknown>).sort();
     const req = [...((schema.required ?? []) as string[])].sort();
     expect(req, `${path}.required`).toEqual(props);
     for (const [k, v] of Object.entries((schema.properties ?? {}) as Record<string, Record<string, unknown>>)) {
-      // Never ask the model for raw pixel coordinates!
-      expect(["x", "y", "width", "height"], `${path}.${k} must not expose raw coordinates`).not.toContain(k);
       assertStrictSchema(v, `${path}.${k}`);
     }
   }
@@ -26,7 +39,7 @@ function assertStrictSchema(schema: Record<string, unknown>, path = "$") {
 }
 
 describe("whiteboardAdapter", () => {
-  it("uses fixed tool names and OpenAI/DeepSeek strict-compatible schemas with zero coordinate parameters", () => {
+  it("uses fixed tool names and OpenAI/DeepSeek strict-compatible schemas including nullable objects and drawing coordinates", () => {
     expect(whiteboardAdapter.kind).toBe("whiteboard");
     expect(whiteboardAdapter.needsData).toBe(true);
     expect(whiteboardAdapter.create?.tool.name).toBe("propose_whiteboard_create");
@@ -76,17 +89,59 @@ describe("whiteboardAdapter", () => {
     });
     expect(empty.proposed.data).toEqual({ elements: [] });
 
-    await expect(
-      whiteboardAdapter.create!.propose(ctx, {
-        title: "Mixed",
-        icon: null,
-        parentId: null,
-        mermaid: "flowchart LR\n  A --> B",
-        frames: null,
-        items: [{ ref: "i1", type: "rectangle", text: "X", color: null, frameRef: null }],
-        connections: null,
-      }),
-    ).rejects.toThrow(AdapterError);
+    const mixed = await whiteboardAdapter.create!.propose(ctx, {
+      title: "Mixed", icon: null, parentId: null,
+      mermaid: "flowchart LR\n  A --> B",
+      canvas: { backgroundColor: "#eef", grid: true },
+      elements: [{ type: "line", ref: "mark", points: [[20, 40], [50, 90]] }],
+      items: [{ ref: "i1", type: "rectangle", text: "X", color: null, frameRef: null }],
+    });
+    expect(mixed.summary).toMatchObject({ created: { i1: expect.any(String), mark: expect.any(String) } });
+    expect(mixed.proposed.data).toMatchObject({ appState: { viewBackgroundColor: "#eef", gridModeEnabled: true } });
+    expect(mixed.content).toContain("Diagram (flowchart");
+    await expect(whiteboardAdapter.create!.propose(ctx, {
+      title: "Private", elements: [{ type: "pageCard", x: 0, y: 0, pageId: "untrusted" }],
+    })).rejects.toThrow(AdapterError);
+  });
+
+  it("applies strict tool payloads with explicit nulls and reports the index of a rejected diagram", async () => {
+    const create = whiteboardAdapter.create!;
+    const edit = whiteboardAdapter.edit!;
+    type Fields = { properties: Record<string, { items: { required: string[] } }> };
+    const blank = (tool: { parameters: unknown }, field: string) => Object.fromEntries(
+      (tool.parameters as Fields).properties[field].items.required.map((key) => [key, null]),
+    );
+    const el = blank(create.tool, "elements");
+    const op = blank(edit.tool, "operations");
+    const built = await create.propose(ctx, {
+      title: "Person", icon: null, parentId: null, mermaid: null, frames: null, frameLayout: null, items: null, connections: null,
+      canvas: { grid: true, backgroundColor: null },
+      elements: [
+        { ...el, type: "ellipse", ref: "head", x: 100, y: 0, width: 50, height: 50, group: ["head"] },
+        { ...el, type: "arrow", fromRef: "head", toPoint: [220, 25], endArrowhead: null },
+      ],
+    });
+    const builtArrow = (built.proposed.data as { elements: { type: string; endArrowhead?: unknown }[] }).elements.find((e) => e.type === "arrow");
+    expect(builtArrow?.endArrowhead).toBe("arrow");
+    const page: AdapterPage = { id: "person", kind: "whiteboard", title: "Person", icon: null, version: 1, updatedAt, blocks: [], data: built.proposed.data };
+    const args = { noteId: page.id, version: page.version, title: null };
+    const ops = [
+      { ...op, op: "draw", elementType: "line", points: [[125, 50], [125, 100]], ref: "body" },
+      { ...op, op: "draw", elementType: "text", x: 10, y: 10, text: "Label", fontSize: "24" },
+      { ...op, op: "update_element", elementId: "body", strokeWidth: 4, roughness: 1, opacity: 75 },
+      { ...op, op: "set_canvas", grid: false, color: "#eee" },
+      { ...op, op: "add_mindmap", text: "Sport\n  Running", nearId: "body" },
+      { ...op, op: "add_diagram", text: "flowchart LR\n A --> B" },
+    ];
+    const edited = await edit.propose(ctx, page, { ...args, operations: ops });
+    expect(edited.changes).toHaveLength(6);
+    const drawnText = (edited.proposed.data as { elements: { type: string; originalText?: string; fontSize?: number }[] }).elements
+      .find((e) => e.type === "text" && e.originalText === "Label");
+    expect(drawnText?.fontSize).toBe(24);
+    expect(edited.proposed.data).toMatchObject({ appState: { viewBackgroundColor: "#eee", gridModeEnabled: false } });
+    expect(edited.summary).toMatchObject({ created: { body: expect.any(String) } });
+    await expect(edit.propose(ctx, page, { ...args, operations: [...ops, { ...op, op: "add_diagram", text: "unknown" }] }))
+      .rejects.toMatchObject({ meta: { code: "diagram_source", opIndex: 6 } });
   });
 
   it("proposes edits, tracks focusIds, supports renaming, and flags no-ops as unchanged", async () => {
@@ -155,7 +210,7 @@ describe("whiteboardAdapter", () => {
   it("offers the mind-map ops with a nullable parentId and tells the model to keep one call per request", () => {
     const params = whiteboardAdapter.edit!.tool.parameters as { properties: { operations: { items: { properties: Record<string, { enum?: unknown[]; type?: unknown }> } } } };
     const op = params.properties.operations.items.properties;
-    expect(op.op.enum).toEqual(expect.arrayContaining(["add_mindmap_child", "add_mindmap_sibling", "move_mindmap_node"]));
+    expect(op.op.enum).toEqual(expect.arrayContaining(["add_mindmap_child", "add_mindmap_sibling", "move_mindmap_node", "draw", "add_mindmap", "add_diagram", "set_canvas"]));
     expect(op.parentId.type).toEqual(["string", "null"]);
     const description = whiteboardAdapter.edit!.tool.description;
     expect(description).toContain("Put ALL operations for one request in a single call");

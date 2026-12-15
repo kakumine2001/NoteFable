@@ -19,14 +19,10 @@ import { aiRequestPageId, findRequestedPage, isDuplicateCreate, readNotesMateria
 import { prisma } from "@/lib/prisma";
 import { clientNetworkKey, consumeUsage, refundUsage, usageLimitResponse, type UsageTicket } from "@/lib/usage-limits";
 import { WhiteboardEditError } from "@/lib/whiteboard/ai-edit";
-import {
-  parseStructuredBoardReply,
-  whiteboardBoardInstructions,
-  whiteboardBoardRetryPrompt,
-  whiteboardDiagramInstructions,
-  whiteboardGenerateInput,
-} from "@/lib/whiteboard/ai-generate";
-import { clipTitle, DiagramSourceError, diagramRetryPrompt, diagramToWhiteboard, parseDiagramReply } from "@/lib/whiteboard/diagram";
+import { parseWhiteboardReply, whiteboardGenerateInstructions, whiteboardGenerateInput, whiteboardRetryPrompt } from "@/lib/whiteboard/ai-generate";
+import type { AllowedPage } from "@/lib/whiteboard/ai-scene";
+import type { StoredWhiteboard } from "@/lib/whiteboard/scene";
+import { clipTitle, DiagramSourceError } from "@/lib/whiteboard/diagram";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -71,7 +67,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: msg("Invalid JSON request.") }, { status: 400 });
   }
 
-  const { kind, prompt, noteIds, language, noteStyle, whiteboardStructure, groupId, parentId, clientRequestId } = parsed;
+  const { kind, prompt, noteIds, language, noteStyle, groupId, parentId, clientRequestId } = parsed;
   const failedMessage = kind === "note" ? NOTE_FAILED : WHITEBOARD_FAILED;
 
   let ticket: UsageTicket | undefined;
@@ -92,12 +88,14 @@ export async function POST(request: Request) {
       if (!project) return NextResponse.json({ error: msg("Project not found.") }, { status: 404 });
     }
 
+    let allowedPages: AllowedPage[] = [];
     let materialText = "";
     let materialTitle = "";
     let materialTruncated = false;
     if (noteIds.length > 0) {
       const material = await readNotesMaterial(user.id, noteIds);
       if (!material) return NextResponse.json({ error: msg("Note not found.") }, { status: 404 });
+      allowedPages = material.pages;
       materialText = material.text;
       materialTitle = material.title;
       materialTruncated = material.truncated;
@@ -163,16 +161,13 @@ export async function POST(request: Request) {
 
     // kind === "whiteboard": 編集可能な要素だけを生成（画像は作らない）。
     const limit = Math.min(MAX_WHITEBOARD_OUTPUT_TOKENS, option.tokenLimits?.maxOutputTokens || MAX_WHITEBOARD_OUTPUT_TOKENS);
-    const isBoard = whiteboardStructure === "board";
-    const instructions = isBoard
-      ? whiteboardBoardInstructions(Boolean(materialText))
-      : whiteboardDiagramInstructions(whiteboardStructure, Boolean(materialText));
+    const instructions = whiteboardGenerateInstructions(allowedPages.length > 0);
     const turns: OneShotTurn[] = [{
       role: "user",
-      content: whiteboardGenerateInput({ prompt, materialText: materialText || undefined, language }),
+      content: whiteboardGenerateInput({ prompt, pageIds: noteIds, materialText: materialText || undefined, language }),
     }];
 
-    let sceneData: Awaited<ReturnType<typeof diagramToWhiteboard>>["data"] | null = null;
+    let sceneData: StoredWhiteboard | null = null;
     let sceneTrimmed = false;
     let boardTitle: string | null = null;
     let lastError = "";
@@ -202,23 +197,16 @@ export async function POST(request: Request) {
       }
 
       try {
-        if (isBoard) {
-          const built = parseStructuredBoardReply(reply.text);
-          sceneData = built.data;
-          boardTitle = built.title;
-        } else {
-          const parsedDiagram = parseDiagramReply(reply.text);
-          const converted = await diagramToWhiteboard(parsedDiagram.source);
-          sceneData = converted.data;
-          sceneTrimmed = converted.trimmed;
-          boardTitle = parsedDiagram.title;
-        }
+        const built = await parseWhiteboardReply(reply.text, allowedPages);
+        sceneData = built.data;
+        boardTitle = built.title;
+        sceneTrimmed = built.trimmed;
       } catch (error) {
         if (!(error instanceof DiagramSourceError) && !(error instanceof WhiteboardEditError)) throw error;
         lastError = error.message;
         turns.push(
           { role: "assistant", content: reply.text },
-          { role: "user", content: isBoard ? whiteboardBoardRetryPrompt(error.message) : diagramRetryPrompt(error.message) },
+          { role: "user", content: whiteboardRetryPrompt(error.message) },
         );
       }
     }

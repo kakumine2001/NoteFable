@@ -24,6 +24,13 @@ const EMOJI_CUT = `${"x".repeat(46)}😀 and more words after the cut`;
 const EMOJI_CUT_NAME = `${"x".repeat(46)}…`;
 
 const CHANGES: ProposalChange[] = [
+  change("add", one("highlighter"), { after: "highlighter: (empty)" }),
+  change("add", one("freedraw"), { after: "freedraw: (empty)" }),
+  change("add", one("Next"), { after: "arrow: Next" }),
+  change("add", one(undefined, 3), { after: "Diagram (mindmap, 3 elements)" }),
+  change("update", one("Whiteboard"), { after: "color: #eeeeee · grid: on" }),
+  change("update", one("Whiteboard"), { after: "grid: off" }),
+  change("update", one("line"), { after: "style: dashed · Style" }),
   change("add", one("Interview users"), { after: "stickynote: Interview users" }),
   change("add", one("rectangle"), { after: "rectangle: (empty)" }),
   change("add", one("(empty)"), { after: "text: (empty)" }),
@@ -97,6 +104,7 @@ const CHANGES: ProposalChange[] = [
 ];
 
 const SUMMARIES = [
+  "- highlighter: ×1\nDiagram (mindmap, 3 elements)\n- line: ×2\n- freedraw: ×4\n- arrow: Next",
   "Diagram (flowchart, 5 elements)",
   "Diagram (graph, 1 element)",
   "Diagram (stateDiagram-v2, 12 elements)",

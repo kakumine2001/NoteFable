@@ -1,14 +1,11 @@
 import {
   DEFAULT_NOTE_GENERATE_OPTIONS,
-  DEFAULT_WHITEBOARD_GENERATE_OPTIONS,
   isAiGenerateKind,
   MAX_AI_PROMPT_CHARS,
   MAX_AI_SOURCE_NOTES,
   parseNoteGenerateOptions,
-  parseWhiteboardGenerateOptions,
   type AiGenerateKind,
   type NoteGenerateStyle,
-  type WhiteboardGenerateStructure,
 } from "@/lib/ai-generate";
 import { isLocale, type Locale } from "@/lib/i18n/locale";
 import { isClientRequestId, isRecordId } from "@/lib/page-ai/ids";
@@ -49,7 +46,6 @@ export type AiGenerateDraft = {
   notes: WizardNote[];
   language: "auto" | Locale;
   noteStyle: NoteGenerateStyle;
-  whiteboardStructure: WhiteboardGenerateStructure;
   slidesOptions: SlidesOptions;
   slidesStep: "compose" | "outline";
   slidesOutline: SlidesOutline | null;
@@ -82,7 +78,6 @@ export function newAiGenerateDraft(kind: AiGenerateKind = "note"): AiGenerateDra
     notes: [],
     language: "auto",
     noteStyle: DEFAULT_NOTE_GENERATE_OPTIONS.style,
-    whiteboardStructure: DEFAULT_WHITEBOARD_GENERATE_OPTIONS.structure,
     slidesOptions: defaultSlidesOptions(),
     slidesStep: "compose",
     slidesOutline: null,
@@ -136,9 +131,8 @@ export function parseAiGenerateDraft(raw: string | null): AiGenerateDraft | null
   if (!notes) return null;
   const language = value.language === "auto" || isLocale(value.language) ? value.language : "auto";
   const noteOpt = parseNoteGenerateOptions({ style: value.noteStyle, language });
-  const wbOpt = parseWhiteboardGenerateOptions({ structure: value.whiteboardStructure, language });
   const slidesOptions = parseOptions(value.slidesOptions);
-  if (!noteOpt || !wbOpt || !slidesOptions) return null;
+  if (!noteOpt || !slidesOptions) return null;
   const slidesOutline = readOutline(value.slidesOutline);
   const draft: AiGenerateDraft = {
     v: 1,
@@ -148,7 +142,6 @@ export function parseAiGenerateDraft(raw: string | null): AiGenerateDraft | null
     notes,
     language,
     noteStyle: noteOpt.style,
-    whiteboardStructure: wbOpt.structure,
     slidesOptions,
     slidesStep: value.slidesStep === "outline" && slidesOutline ? "outline" : "compose",
     slidesOutline,
@@ -161,7 +154,18 @@ export function parseAiGenerateDraft(raw: string | null): AiGenerateDraft | null
     && isClientRequestId(req.clientRequestId)
     && typeof req.key === "string"
   ) {
-    draft.request = { stage: req.stage, clientRequestId: req.clientRequestId, key: req.key };
+    // Preserve the idempotency key of an in-flight request saved by the old dialog.
+    let key = req.key;
+    if (req.stage === "whiteboard" && key.includes("whiteboardStructure")) {
+      try {
+        const payload = JSON.parse(key);
+        if (isObject(payload)) {
+          delete payload.whiteboardStructure;
+          key = JSON.stringify(payload);
+        }
+      } catch { /* An unrecognized key will not match a new request. */ }
+    }
+    draft.request = { stage: req.stage, clientRequestId: req.clientRequestId, key };
   }
   return draft;
 }

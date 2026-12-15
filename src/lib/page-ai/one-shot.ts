@@ -132,10 +132,10 @@ export function readTopicMaterial(topic: string): Material {
 
 // ノートを 1 つ以上（渡した順）。本人の、ゴミ箱にないノートの種類だけを読み直す。1 つでも無ければ null。
 // 本文がどれも空なら text が空。ノートごとと合計の上限で切る（切った・入らなかったときは truncated）。
-export async function readNotesMaterial(userId: string, pageIds: readonly string[]): Promise<Material | null> {
+export async function readNotesMaterial(userId: string, pageIds: readonly string[]): Promise<(Material & { pages: { id: string; title: string; icon: string | null; kind: "note" }[] }) | null> {
   const rows = await prisma.notePage.findMany({
     where: { id: { in: [...pageIds] }, userId, deletedAt: null, kind: "note" },
-    select: { id: true, kind: true, title: true, blocks: true },
+    select: { id: true, kind: true, title: true, icon: true, blocks: true },
   });
   const pages = pageIds.map((id) => rows.find((row) => row.id === id)).filter((page) => page !== undefined);
   if (!pages.length || pages.length !== pageIds.length) return null;
@@ -154,6 +154,7 @@ export async function readNotesMaterial(userId: string, pageIds: readonly string
     parts.push(`A note titled ${title}.${cutNote}\n${delimitPageContent(neutralizeSlidesTags(body.text))}`);
   }
   return {
+    pages: pages.map(({ id, title, icon }) => ({ id, title, icon, kind: "note" })),
     title: oneLine(pages[0].title) || "Untitled",
     text: parts.length ? `<material>\nThe material is the user's notes.\n${parts.join("\n")}\n</material>` : "",
     truncated,

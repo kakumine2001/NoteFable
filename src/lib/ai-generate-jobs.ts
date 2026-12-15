@@ -430,7 +430,7 @@ export async function submitAiGenerate({
       prompt: cleaned,
       ...(noteIds.length ? { noteIds } : {}),
       language: draft.language,
-      ...(stage === "note" ? { noteStyle: draft.noteStyle } : { whiteboardStructure: draft.whiteboardStructure }),
+      ...(stage === "note" ? { noteStyle: draft.noteStyle } : {}),
       ...(placement.parentId ? { parentId: placement.parentId } : placement.groupId ? { groupId: placement.groupId } : {}),
       ...(model ? { model } : {}),
     };

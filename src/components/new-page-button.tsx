@@ -14,7 +14,7 @@ import { preloadPageEditor } from "@/lib/preload-editor";
 // 新しいページを作るボタン（#168）。作れる種類（kinds、creatablePageKinds）が 1 つで追加メニューも無ければ押すとすぐ作成。
 // 2 つ以上、または onGenerate / onImportPptx があるときはメニューを開く。
 // サイドバーの「新建」、プロジェクトの「+」、ページ行の「+」、各分区（ノート・ホワイトボード・スライド）の「+」が使う。
-// onGenerate はすべての種類で「Generate with AI」を出し、onImportPptx はスライドを作れる所だけで「Import PowerPoint」を出す。
+// onGenerate はすべての種類で「Generate with AI」を出し、onImportPptx はスライド分区だけで「Import PowerPoint」を出す。
 // onOpenChange はメニューの開閉を知らせる（行の「+」で開いている間、その行の操作ボタンを出したままにする）。
 export function NewPageButton({ kinds, busy, onCreate, onGenerate, onImportPptx, onOpenChange, className, label, title = label, menuLabel, children }: {
   kinds: readonly PageKind[];
@@ -49,7 +49,7 @@ export function NewPageButton({ kinds, busy, onCreate, onGenerate, onImportPptx,
     );
   }, [menu, kindsKey]);
   const generate = onGenerate ?? null;
-  const importPptx = onImportPptx && kinds.includes("slides") ? onImportPptx : null;
+  const importPptx = onImportPptx && kinds.length === 1 && kinds[0] === "slides" ? onImportPptx : null;
   const multiple = kinds.length > 1 || generate !== null || importPptx !== null;
   // 種類が 1 つだけのメニュー（各分区）は「New note」「New whiteboard」「New slide deck」と作る操作の名前にする。
   const labels = kinds.length > 1 ? PAGE_KIND_LABELS : PAGE_KIND_NEW_LABELS;

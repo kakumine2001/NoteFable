@@ -779,7 +779,6 @@ describe("focus returns to the opener when a modal dialog closes", () => {
               onOpenNote={() => {}}
               onCreatePage={() => {}}
               onGeneratePage={() => {}}
-              onImportPptx={() => {}}
               onProjectSaved={() => {}}
               onUpdateProject={async () => null}
               onDeleteProject={async () => true}
@@ -953,7 +952,7 @@ describe("focus returns to the opener when a modal dialog closes", () => {
     const hubProject = { id: "p1", name: "Launch", pinned: false, description: null, icon: null, color: null, instructions: "", updatedAt: "2026-12-01T00:00:00.000Z" } as unknown as import("@/types/chat").ChatProjectSummary;
     const otherProject = { ...hubProject, id: "p2", name: "Garden", updatedAt: "2026-11-01T00:00:00.000Z" } as unknown as import("@/types/chat").ChatProjectSummary;
     const hubCallbacks = {
-      sessions: [], onOpenChat: () => {}, onOpenNote: () => {}, onCreatePage: () => {}, onGeneratePage: () => {}, onImportPptx: () => {}, onProjectSaved: () => {},
+      sessions: [], onOpenChat: () => {}, onOpenNote: () => {}, onCreatePage: () => {}, onGeneratePage: () => {}, onProjectSaved: () => {},
     };
     const DESCRIPTION_PLACEHOLDER = "What is this project about? (optional)";
 

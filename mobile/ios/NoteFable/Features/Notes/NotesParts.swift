@@ -126,7 +126,7 @@ struct NotesCountPill: View {
 
 /// 行右侧的小按钮（网页 .chat-row-action）：25.6 见方、圆角 4、灰色图标，右距 3.2。触屏上常显。
 /// 新建按钮外面的一层（网页 NewPageButton，Android `NewPageMenuAnchor`，#168）：能新建的类型（[kinds]）只有一种且无附加项时
-/// 点击直接建它，否则使用系统原生 Liquid Glass 菜单（笔记 / 白板 / 幻灯片 / 用 AI 生成 / 导入 PowerPoint）。
+/// 点击直接建它，否则使用系统原生 Liquid Glass 菜单（笔记 / 白板 / 幻灯片 / 用 AI 生成；仅幻灯片分区可导入 PowerPoint）。
 @MainActor
 struct NewPageMenuAnchor<LabelContent: View>: View {
     private let kinds: [PageKind]
@@ -155,7 +155,7 @@ struct NewPageMenuAnchor<LabelContent: View>: View {
 
     var body: some View {
         let showGenerate = onGenerate != nil
-        let showImportPptx = onImportPptx != nil && kinds.contains(.slides)
+        let showImportPptx = onImportPptx != nil && kinds == [.slides]
         if kinds.count > 1 || showGenerate || showImportPptx {
             Menu {
                 ForEach(kinds, id: \.self) { kind in

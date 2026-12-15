@@ -1,11 +1,13 @@
-import { convertToExcalidrawElements } from "@excalidraw/element";
-import type { ExcalidrawElementSkeleton } from "@excalidraw/element/transform";
+import {
+  canvasSettings, checkDrawingBounds, convertSkeletons, drawElement, drawingBounds, drawingColor, drawingFont, drawingGroups,
+  drawingStyle, MAX_AI_TEXT_LENGTH, MAX_SCENE_ELEMENTS, nativeMindmap, numberIn, placeBlock as placeDrawing, sanitizeText, sourceText, type DRAW_TYPES,
+} from "./ai-drawing";
+import { diagramToWhiteboard } from "./diagram";
 import { MAX_CANVAS_BYTES, MAX_WHITEBOARD_ELEMENTS, validateCanvasData } from "@/lib/canvas-document";
 import { NoteValidationError } from "@/lib/note-document";
-import { safeSlice } from "@/lib/page-ai/clip";
 import { withOpIndex, type OpCursor } from "@/lib/page-ai/observability";
 import type { ProposalChange } from "@/lib/page-ai/types";
-import { containerSizeForLabel, ensureTextMetrics, fitContainerLabel, fitFreeText, fitStickyNoteLabel, freeTextLayout } from "@/lib/whiteboard/ai-label";
+import { containerSizeForLabel, fitContainerLabel, fitFreeText, fitStickyNoteLabel, freeTextLayout } from "@/lib/whiteboard/ai-label";
 import {
   addBoundRef,
   bindArrowEndpoints,
@@ -59,13 +61,11 @@ import {
 import { mindmapNodeBox } from "@/lib/whiteboard/mindmap/layout";
 import { MAX_MINDMAP_DEPTH, MAX_MINDMAP_NODES, MAX_MINDMAP_TEXT, mindmapDataOf, type StashedElement } from "@/lib/whiteboard/mindmap/model";
 import { sceneToStored, storedSize, storedToScene, type StoredWhiteboard, type WhiteboardElement } from "@/lib/whiteboard/scene";
-import { withServerDom } from "@/lib/whiteboard/server-dom";
 import { estimateLineWidth, wrapText } from "@/lib/whiteboard/text-measure";
 
 export { elementBounds, WhiteboardEditError, type AiLayout } from "@/lib/whiteboard/ai-layout";
 
-// AI のホワイトボード作成・編集エンジン（純粋 TS、座標はすべてサーバー側で決定論的に計算）。
-// モデルはピクセル座標を一切出さず、構造化された操作（要素の追加・接続・更新・削除・枠への移動・整列・グループ化）だけを渡す。
+// Auto-layout operations and explicit drawing operations share one edit session and lock guard.
 // 新規要素は @excalidraw/element の convertToExcalidrawElements（withServerDom 内）で本物の Excalidraw 要素として生成し、
 // sceneToStored + validateCanvasData("whiteboard", ...) を通して保存時と完全に同じ検証をかける。
 // 置き場所・押し出し・枠の広げ方・矢印の合わせ方は ai-layout.ts、文字の折り返しと大きさは ai-label.ts。
@@ -76,16 +76,12 @@ export const MAX_AI_WHITEBOARD_OPS = 200;
 export const MAX_AI_CREATE_ITEMS = 120;
 export const MAX_AI_CREATE_FRAMES = 24;
 export const MAX_AI_CREATE_CONNECTIONS = 150;
-export const MAX_AI_TEXT_LENGTH = 2_000;
+export { MAX_AI_TEXT_LENGTH } from "./ai-drawing";
 const MAX_FRAME_NAME_LENGTH = 120;
 const DEFAULT_FRAME_WIDTH = 480;
 const DEFAULT_FRAME_HEIGHT = 320;
 // 「まとめて整理」で作る枠どうしの間隔。
 const BLOCK_GAP = 48;
-const INLINE_DATA = /^\s*data:/i;
-const FILE_URL = /^\s*\/api\/pages\/files\?/i;
-const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
-
 // エラーの文に入れる、モデルが渡した値（ID・ref・種類・色など。白板の ID を写したものもある）。ID と同じ JSON の文字列にする
 // （quoteId。引用符・改行・行区切りで文の形を崩させない）。文字列でない値は文字列にしてから（無ければ空）。
 const quoteValue = (value: unknown) => quoteId(typeof value === "string" ? value : String(value ?? ""));
@@ -99,21 +95,10 @@ export const AI_PLACEMENTS = ["right", "below", "left", "above"] as const;
 export type AiPlacement = (typeof AI_PLACEMENTS)[number];
 export const AI_LAYOUTS = ["row", "column", "grid", "cluster"] as const;
 
-function sanitizeText(raw: string, maxLength = MAX_AI_TEXT_LENGTH): string {
-  const cleaned = raw.replace(/\r\n?/g, "\n").replace(/\u0000/g, "").replace(LONE_SURROGATE, "").trim();
-  const guarded = INLINE_DATA.test(cleaned)
-    ? cleaned.replace(/data:/i, "data :")
-    : FILE_URL.test(cleaned)
-      ? cleaned.replace(/files\?/i, "files ?")
-      : cleaned;
-  // 絵文字の途中では切らない（半分の絵文字は保存の検証で断られる）。
-  return guarded.length > maxLength ? safeSlice(guarded, maxLength).trimEnd() : guarded;
-}
-
 // 文字の大きさ・線の種類は名前の表にあるものだけ（スキーマを強制しない呼び出しでも、表に無い値を書き込んだり、大きさを決められずに
 // 図形の大きさが壊れたりしないよう、何かを変える前に断る）。
-function checkChoice(i: number, opName: string, field: string, value: unknown, allowed: readonly string[]) {
-  if (value === null || value === undefined || allowed.includes(value as string)) return;
+function checkChoice<T extends string>(i: number, opName: string, field: string, value: unknown, allowed: readonly T[]): T | null | undefined {
+  if (value === null || value === undefined || allowed.includes(value as T)) return value as T | null | undefined;
   throw new WhiteboardEditError(`Operation #${i + 1} (${opName}): invalid ${field} ${quoteValue(value)}. Use one of ${allowed.join(", ")}, or null.`);
 }
 
@@ -123,13 +108,13 @@ function resolveColors(type: string, color: string | null | undefined): { stroke
     if (type === "stickynote") return { strokeColor: STICKY_DEFAULT.stroke, backgroundColor: STICKY_DEFAULT.fill };
     return { strokeColor: "#1e1e1e", backgroundColor: "transparent" };
   }
-  const named = NAMED_COLORS[key];
+  const named = Object.hasOwn(NAMED_COLORS, key) ? NAMED_COLORS[key] : null;
   if (named) {
-    if (type === "text" || type === "arrow" || type === "line") return { strokeColor: named.stroke, backgroundColor: "transparent" };
+    if (type === "text" || type === "arrow" || type === "line" || type === "freedraw") return { strokeColor: named.stroke, backgroundColor: "transparent" };
     return { strokeColor: named.stroke, backgroundColor: named.fill };
   }
   if (HEX_COLOR.test(key)) {
-    if (type === "text" || type === "arrow" || type === "line") return { strokeColor: key, backgroundColor: "transparent" };
+    if (type === "text" || type === "arrow" || type === "line" || type === "freedraw") return { strokeColor: key, backgroundColor: "transparent" };
     return { strokeColor: "#1e1e1e", backgroundColor: key };
   }
   throw new WhiteboardEditError(`Unsupported color ${quoteValue(color)}. Use a color name (default, yellow, blue, green, orange, red, purple, teal, pink, gray) or a hex color like #d0ebff.`);
@@ -286,18 +271,6 @@ function makeArrowSkeleton(opts: {
     };
   }
   return skeleton;
-}
-
-function convertSkeletons(skeletons: readonly Record<string, unknown>[]): WhiteboardElement[] {
-  ensureTextMetrics();
-  return withServerDom(() => {
-    const raw = convertToExcalidrawElements(skeletons as unknown as ExcalidrawElementSkeleton[], { regenerateIds: false });
-    const fixedWidths = new Map(skeletons
-      .filter((s) => s.type === "text" && s.autoResize === false && typeof s.width === "number")
-      .map((s) => [s.id as string, s.width as number]));
-    // 幅を固定した文字は、変換が文字から測った幅ではなく、折り返した幅にする。
-    return (raw as unknown as WhiteboardElement[]).map((el) => ({ ...el, roughness: 0, ...(fixedWidths.has(el.id) ? { width: fixedWidths.get(el.id) } : {}) }));
-  });
 }
 
 function removeBoundRefs(el: WhiteboardElement, removedIds: ReadonlySet<string>) {
@@ -1017,18 +990,51 @@ export const AI_EDIT_OPS = [
   "add_mindmap_child",
   "add_mindmap_sibling",
   "move_mindmap_node",
+  "draw",
+  "add_mindmap",
+  "add_diagram",
+  "set_canvas",
 ] as const;
 
 export type WhiteboardEditOp = {
   op: (typeof AI_EDIT_OPS)[number];
   ref?: string | null;
-  elementType?: AiShapeType | null;
+  elementType?: (typeof DRAW_TYPES)[number] | null;
+  x?: number | null;
+  y?: number | null;
+  width?: number | null;
+  height?: number | null;
+  angle?: number | null;
+  points?: [number, number][] | null;
+  fromPoint?: [number, number] | null;
+  toPoint?: [number, number] | null;
+  pressures?: number[] | null;
+  closed?: boolean | null;
+  group?: string | string[] | null;
+  strokeColor?: string | null;
+  backgroundColor?: string | null;
+  fillStyle?: "solid" | "hachure" | "cross-hatch" | null;
+  strokeWidth?: number | "thin" | "medium" | "bold" | "extraBold" | null;
+  roughness?: 0 | 1 | 2 | null;
+  roundness?: "sharp" | "round" | null;
+  opacity?: number | null;
+  fontFamily?: "normal" | "hand" | "code" | null;
+  textColor?: string | null;
+  textAlign?: "left" | "center" | "right" | null;
+  verticalAlign?: "top" | "middle" | "bottom" | null;
+  startArrowhead?: string | null;
+  endArrowhead?: string | null;
+  arrowType?: "sharp" | "round" | "elbowed" | null;
+  direction?: "right" | "both" | null;
+  link?: string | null;
+  locked?: boolean | null;
+  grid?: boolean | null;
   elementId?: string | null;
   elementIds?: string[] | null;
   text?: string | null;
   color?: string | null;
   strokeStyle?: AiStrokeStyle | null;
-  fontSize?: AiFontSize | null;
+  fontSize?: AiFontSize | number | null;
   fromId?: string | null;
   toId?: string | null;
   frameId?: string | null;
@@ -1134,6 +1140,29 @@ function readingOrder(units: readonly LayoutUnit[]): LayoutUnit[] {
 type RegroupPlan = { origin: { x: number; y: number } | null; cols: number; placed: number; rowX: number; rowY: number; rowBottom: number };
 
 // 途中で投げたエラーには、何番目の操作だったかをログのために付ける（observability.ts の withOpIndex）。
+type Diagram = Awaited<ReturnType<typeof diagramToWhiteboard>>;
+
+// Mermaid is asynchronous. Convert only those sources up front, then run every
+// operation (including placement, refs and locks) in order in the same transaction.
+export async function applyWhiteboardEditsAsync(currentData: unknown, rawOps: unknown): Promise<WhiteboardEditResult> {
+  const diagrams = new Map<number, Diagram>();
+  if (Array.isArray(rawOps) && rawOps.length <= MAX_AI_WHITEBOARD_OPS) {
+    let total = 0;
+    for (const [index, op] of rawOps.entries()) {
+      if (op?.op !== "add_diagram") continue;
+      try {
+        const diagram = await diagramToWhiteboard(sourceText(op.text));
+        total += diagram.data.elements.length;
+        if (total > MAX_SCENE_ELEMENTS) throw new WhiteboardEditError("Use at most 3,000 new elements.");
+        diagrams.set(index, diagram);
+      } catch (error) {
+        return withOpIndex((at) => { at.opIndex = index; throw error; });
+      }
+    }
+  }
+  return withOpIndex((at) => applyWhiteboardEditsAt(currentData, rawOps, randomElementId, at, diagrams));
+}
+
 export function applyWhiteboardEdits(
   currentData: unknown,
   rawOps: unknown,
@@ -1147,6 +1176,7 @@ function applyWhiteboardEditsAt(
   rawOps: unknown,
   rawNewId: () => string,
   at: OpCursor,
+  diagrams?: ReadonlyMap<number, Diagram>,
 ): WhiteboardEditResult {
   if (!Array.isArray(rawOps)) {
     throw new WhiteboardEditError("operations must be an array.");
@@ -1200,6 +1230,8 @@ function applyWhiteboardEditsAt(
     return candidate;
   };
 
+  const groups = drawingGroups(newId);
+  let drawingCount = 0;
   const refMap = new Map<string, string>();
   const changes: ProposalChange[] = [];
   const focusIds = new Set<string>();
@@ -1637,6 +1669,52 @@ function applyWhiteboardEditsAt(
     return pos;
   };
 
+  const placeAddition = (op: WhiteboardEditOp, i: number, box: { width: number; height: number }) => {
+    let targetFrame: WhiteboardElement | null = null;
+    if (typeof op.frameId === "string" && op.frameId.trim()) {
+      const frame = findLive(op.frameId.trim());
+      if (!frame) throw notFound(i, op.op, "frame", op.frameId);
+      if (frame.type !== "frame") throw new WhiteboardEditError(`Operation #${i + 1} (${op.op}): ${quoteId(op.frameId.trim())} is not a frame.`);
+      targetFrame = frame;
+    }
+    const hasNear = typeof op.nearId === "string" && op.nearId.trim().length > 0;
+    const anchor = hasNear ? resolveContainer(op.nearId!.trim()) : undefined;
+    if (hasNear && !anchor) throw notFound(i, op.op, "nearId", op.nearId);
+    // 思考マップの節の隣に置いた図形は、マップの節にならない（エラーにはせず、結果で知らせる）。
+    if (op.op === "add_element" && anchor && mindmapDataOf(anchor.customData)?.role === "node") {
+      notes.push(`Operation #${i + 1} (add_element) placed a separate shape next to mind-map topic ${quoteId(anchor.id)}; it is not part of the mind map. To add a topic to the mind map, use add_mindmap_child or add_mindmap_sibling.`);
+    }
+    // 枠の中の要素の隣に置くなら、枠を指定しなくても同じ枠に入れる。
+    if (!targetFrame && anchor && anchor.type !== "frame") targetFrame = frameOf(anchor);
+    const placement: AiPlacement = op.placement ?? "right";
+    const besideAnchor = (aBox: Box) => placement === "below"
+      ? { x: aBox.x, y: aBox.y + aBox.height + ELEMENT_GAP }
+      : placement === "above"
+        ? { x: aBox.x, y: aBox.y - box.height - ELEMENT_GAP }
+        : placement === "left"
+          ? { x: aBox.x - box.width - ELEMENT_GAP, y: aBox.y }
+          : { x: aBox.x + aBox.width + ELEMENT_GAP, y: aBox.y };
+    let pos: { x: number; y: number };
+    if (op.op !== "add_element" && (op.x != null || op.y != null)) {
+      pos = { x: numberIn(op.x ?? 0, "x"), y: numberIn(op.y ?? 0, "y") };
+    } else if (targetFrame) {
+      const insideObstacles = buildScopeIndex(elements, targetFrame.id).inScope(targetFrame.id).map((unit) => unit.box);
+      if (anchor && frameOf(anchor)?.id === targetFrame.id) {
+        pos = findFreePosition(besideAnchor(elementBounds(anchor)), box, insideObstacles, placement);
+      } else {
+        pos = session.nextSlot(targetFrame.id, box);
+      }
+    } else if (anchor) {
+      pos = findFreePosition(besideAnchor(elementBounds(anchor)), box, obstacleBoxes(), placement);
+    } else {
+      const allBoxes = obstacleBoxes();
+      const union = unionBoxes(allBoxes);
+      const desired = union ? { x: union.x, y: union.y + union.height + ELEMENT_GAP * 1.5 } : { x: 100, y: 100 };
+      pos = findFreePosition(desired, box, allBoxes, "right");
+    }
+    return { pos, targetFrame };
+  };
+
   for (let i = 0; i < rawOps.length; i++) {
     at.opIndex = i;
     const raw = rawOps[i];
@@ -1645,62 +1723,106 @@ function applyWhiteboardEditsAt(
     }
     const op = raw as WhiteboardEditOp;
 
+    if (op.op === "set_canvas") {
+      const settings = canvasSettings({ backgroundColor: op.color ?? op.backgroundColor, grid: op.grid });
+      const after: string[] = [];
+      if (settings.viewBackgroundColor != null && settings.viewBackgroundColor !== appState.viewBackgroundColor) {
+        appState.viewBackgroundColor = settings.viewBackgroundColor;
+        after.push(`color: ${settings.viewBackgroundColor}`);
+      }
+      if (settings.gridModeEnabled != null && settings.gridModeEnabled !== appState.gridModeEnabled) {
+        appState.gridModeEnabled = settings.gridModeEnabled;
+        after.push(settings.gridModeEnabled ? "grid: on" : "grid: off");
+      }
+      if (after.length) changes.push({ op: "update", block: 0, target: { type: "elements", count: 1, name: "Whiteboard" }, after: after.join(" · ") });
+      continue;
+    }
+
+    if (op.op === "draw" || op.op === "add_mindmap" || op.op === "add_diagram") {
+      let parts: WhiteboardElement[];
+      let frame: WhiteboardElement | null = null;
+      let primaryId: string;
+      if (op.op === "draw") {
+        if (op.frameId != null) {
+          const found = typeof op.frameId === "string" && findLive(op.frameId.trim());
+          if (!found || found.type !== "frame") throw notFound(i, op.op, "frame", op.frameId);
+          frame = found;
+        }
+        if (op.elementType === "arrow" && op.locked === true) {
+          for (const ref of [op.fromId, op.toId]) {
+            if (typeof ref === "string" && ref.trim()) {
+              const target = resolveContainer(ref.trim());
+              if (target?.locked === true) {
+                throw new WhiteboardEditError(`Operation #${i + 1} (draw): cannot bind a locked arrow to locked element ${quoteId(target.id)}. Unlock one of them first.`);
+              }
+            }
+          }
+        }
+        primaryId = newId();
+        parts = drawElement({ ...op, type: op.elementType, fromRef: op.fromId, toRef: op.toId }, {
+          id: primaryId, frameId: frame?.id ?? null, groups, resolve: resolveContainer,
+        });
+        const type = op.elementType!;
+        const supportsText = type !== "line" && type !== "freedraw" && type !== "highlighter";
+        const text = supportsText && typeof op.text === "string" ? sanitizeText(op.text) : "";
+        changes.push({
+          op: "add", block: 0, target: { type: "elements", count: 1, name: shortLabel(text, type) },
+          after: `${type}: ${text || "(empty)"}`,
+        });
+      } else {
+        let kind: string;
+        if (op.op === "add_mindmap") {
+          const map = nativeMindmap(op.text, op.direction, newId);
+          parts = map.elements;
+          primaryId = map.rootId;
+          kind = "mindmap";
+          if (map.trimmed) notes.push(`Operation #${i + 1}: the mind map was trimmed to its size limits.`);
+        } else {
+          const diagram = diagrams?.get(i);
+          if (!diagram) throw new WhiteboardEditError("Use the asynchronous editor for Mermaid diagrams.");
+          parts = diagram.data.elements;
+          kind = diagram.kind;
+          primaryId = parts.find((el) => isArrowBindableElement(el))?.id ?? parts[0].id;
+        }
+        const { pos, targetFrame } = placeAddition(op, i, drawingBounds(parts));
+        placeDrawing(parts, pos);
+        frame = targetFrame;
+        if (frame) for (const el of parts) el.frameId = frame.id;
+        const count = parts.filter((el) => !isBoundText(el)).length;
+        changes.push({
+          op: "add", block: 0, target: { type: "elements", count },
+          after: `Diagram (${kind}, ${count} element${count === 1 ? "" : "s"})`,
+        });
+      }
+      drawingCount += parts.length;
+      if (drawingCount > MAX_SCENE_ELEMENTS) throw new WhiteboardEditError("Use at most 3,000 new elements.");
+      checkDrawingBounds(parts);
+      for (const el of parts) {
+        if (session.live(el.id)) throw new WhiteboardEditError("Duplicate diagram element ID.");
+        usedIds.add(el.id);
+        if (!isBoundText(el)) focusIds.add(el.id);
+      }
+      addElements(parts);
+      if (frame) session.growFrame(frame.id);
+      registerRef(op.ref, primaryId);
+      continue;
+    }
+
     if (op.op === "add_element") {
       if (!op.elementType || !(AI_SHAPE_TYPES as readonly string[]).includes(op.elementType)) {
         throw new WhiteboardEditError(`Operation #${i + 1} (add_element): elementType must be one of ${AI_SHAPE_TYPES.join(", ")}.`);
       }
-      checkChoice(i, "add_element", "fontSize", op.fontSize, AI_FONT_SIZES);
+      const fontPreset = checkChoice(i, "add_element", "fontSize", op.fontSize, AI_FONT_SIZES);
       checkChoice(i, "add_element", "strokeStyle", op.strokeStyle, AI_STROKE_STYLES);
       const text = typeof op.text === "string" ? sanitizeText(op.text) : "";
-      const fSize = fontSizePx(op.fontSize, op.elementType === "stickynote" ? 18 : 20);
-      const box = measureBox(op.elementType, text, fSize);
+      const fSize = fontSizePx(fontPreset, op.elementType === "stickynote" ? 18 : 20);
+      const box = measureBox(op.elementType as AiShapeType, text, fSize);
       const id = newId();
 
-      let targetFrame: WhiteboardElement | null = null;
-      if (typeof op.frameId === "string" && op.frameId.trim()) {
-        const frame = findLive(op.frameId.trim());
-        if (!frame) throw notFound(i, "add_element", "frame", op.frameId);
-        if (frame.type !== "frame") throw new WhiteboardEditError(`Operation #${i + 1} (add_element): ${quoteId(op.frameId.trim())} is not a frame.`);
-        targetFrame = frame;
-      }
-      const hasNear = typeof op.nearId === "string" && op.nearId.trim().length > 0;
-      const anchor = hasNear ? resolveContainer(op.nearId!.trim()) : undefined;
-      if (hasNear && !anchor) throw notFound(i, "add_element", "nearId", op.nearId);
-      // 思考マップの節の隣に置いた図形は、マップの節にならない（エラーにはせず、結果で知らせる）。
-      if (anchor && mindmapDataOf(anchor.customData)?.role === "node") {
-        notes.push(`Operation #${i + 1} (add_element) placed a separate shape next to mind-map topic ${quoteId(anchor.id)}; it is not part of the mind map. To add a topic to the mind map, use add_mindmap_child or add_mindmap_sibling.`);
-      }
-      // 枠の中の要素の隣に置くなら、枠を指定しなくても同じ枠に入れる。
-      if (!targetFrame && anchor && anchor.type !== "frame") targetFrame = frameOf(anchor);
-      const placement: AiPlacement = op.placement ?? "right";
-      const besideAnchor = (aBox: Box) => placement === "below"
-        ? { x: aBox.x, y: aBox.y + aBox.height + ELEMENT_GAP }
-        : placement === "above"
-          ? { x: aBox.x, y: aBox.y - box.height - ELEMENT_GAP }
-          : placement === "left"
-            ? { x: aBox.x - box.width - ELEMENT_GAP, y: aBox.y }
-            : { x: aBox.x + aBox.width + ELEMENT_GAP, y: aBox.y };
-
-      let pos: { x: number; y: number };
-      if (targetFrame) {
-        const insideObstacles = buildScopeIndex(elements, targetFrame.id).inScope(targetFrame.id).map((unit) => unit.box);
-        if (anchor && frameOf(anchor)?.id === targetFrame.id) {
-          pos = findFreePosition(besideAnchor(elementBounds(anchor)), box, insideObstacles, placement);
-        } else {
-          pos = session.nextSlot(targetFrame.id, box);
-        }
-      } else if (anchor) {
-        pos = findFreePosition(besideAnchor(elementBounds(anchor)), box, obstacleBoxes(), placement);
-      } else {
-        const allBoxes = obstacleBoxes();
-        const union = unionBoxes(allBoxes);
-        const desired = union ? { x: union.x, y: union.y + union.height + ELEMENT_GAP * 1.5 } : { x: 100, y: 100 };
-        pos = findFreePosition(desired, box, allBoxes, "right");
-      }
-
+      const { targetFrame, pos } = placeAddition(op, i, box);
       const created = convertSkeletons([makeShapeSkeleton({
         id,
-        type: op.elementType,
+        type: op.elementType as AiShapeType,
         x: pos.x,
         y: pos.y,
         width: box.width,
@@ -1890,7 +2012,7 @@ function applyWhiteboardEditsAt(
       if (typeof op.elementId !== "string" || !op.elementId.trim()) {
         throw new WhiteboardEditError(`Operation #${i + 1} (update_element): elementId is required.`);
       }
-      checkChoice(i, "update_element", "fontSize", op.fontSize, AI_FONT_SIZES);
+      const fontPreset = checkChoice(i, "update_element", "fontSize", op.fontSize, AI_FONT_SIZES);
       checkChoice(i, "update_element", "strokeStyle", op.strokeStyle, AI_STROKE_STYLES);
       const rawId = op.elementId.trim();
       const direct = findLive(rawId);
@@ -1905,7 +2027,7 @@ function applyWhiteboardEditsAt(
       const lockedBoundText = target.type === "frame" || target.type === "text"
         ? undefined
         : session.boundTexts(target.id).find((item) => item.locked === true);
-      if (lockedBoundText && ((op.text !== null && op.text !== undefined) || (op.fontSize !== null && op.fontSize !== undefined))) {
+      if (lockedBoundText && (op.text != null || op.fontSize != null || op.fontFamily != null || op.textColor != null || op.angle != null || op.opacity != null)) {
         throw new WhiteboardEditError(`Operation #${i + 1} (update_element): element ${quoteId(target.id)} has locked bound text ${quoteId(lockedBoundText.id)}. Unlock it first.`);
       }
 
@@ -1959,7 +2081,7 @@ function applyWhiteboardEditsAt(
         } else if (target.type === "text") {
           if (prevText !== nextText) {
             session.noteBefore(target);
-            fitFreeText(target, nextText || " ", fontSizePx(op.fontSize, num(target.fontSize, 20)));
+            fitFreeText(target, nextText || " ", fontSizePx(fontPreset, num(target.fontSize, 20)));
             target.originalText = nextText;
             beforeSummary.push(prevText || "(empty)");
             afterSummary.push(nextText || "(empty)");
@@ -1971,7 +2093,7 @@ function applyWhiteboardEditsAt(
             throw new WhiteboardEditError(`Operation #${i + 1} (update_element): element type "${target.type}" cannot hold a bound text label.`);
           }
           const bound = elements.find((item) => item.isDeleted !== true && item.type === "text" && item.containerId === target.id);
-          const explicitPx = op.fontSize ? FONT_SIZE_PX[op.fontSize] : null;
+          const explicitPx = fontPreset ? FONT_SIZE_PX[fontPreset] : null;
           if (bound) {
             if (prevText !== nextText) {
               relabel(bound, nextText, explicitPx);
@@ -1998,6 +2120,8 @@ function applyWhiteboardEditsAt(
             createdText.containerId = target.id;
             if (typeof target.frameId === "string") createdText.frameId = target.frameId;
             if (Array.isArray(target.groupIds) && target.groupIds.length) createdText.groupIds = [...(target.groupIds as string[])];
+            if (typeof target.opacity === "number") createdText.opacity = target.opacity;
+            if (target.type !== "arrow" && typeof target.angle === "number") createdText.angle = target.angle;
             relabel(createdText, nextText, explicitPx ?? (target.type === "stickynote" ? fSize : null));
             addBoundRef(target, { id: textId, type: "text" });
             addElements([createdText]);
@@ -2013,7 +2137,7 @@ function applyWhiteboardEditsAt(
           const colors = resolveColors(target.type, op.color);
           const prevColor = `${target.strokeColor ?? ""}/${target.backgroundColor ?? ""}`;
           target.strokeColor = colors.strokeColor;
-          if (target.type !== "text" && target.type !== "arrow" && target.type !== "line") {
+          if (target.type !== "text" && target.type !== "arrow" && target.type !== "line" && target.type !== "freedraw") {
             target.backgroundColor = colors.backgroundColor;
             if (!target.fillStyle) target.fillStyle = "solid";
           }
@@ -2033,8 +2157,8 @@ function applyWhiteboardEditsAt(
         }
       }
 
-      if (op.fontSize !== null && op.fontSize !== undefined) {
-        const px = FONT_SIZE_PX[op.fontSize];
+      if (fontPreset !== null && fontPreset !== undefined) {
+        const px = FONT_SIZE_PX[fontPreset];
         const textTarget = textElementOf();
         if (textTarget && ceilingOf(textTarget) !== px) {
           const currentText = typeof textTarget.originalText === "string" ? textTarget.originalText : typeof textTarget.text === "string" ? textTarget.text : "";
@@ -2048,9 +2172,57 @@ function applyWhiteboardEditsAt(
         }
         // 前からあった文字の大きさが変わるときだけ書く（今ここで作ったラベルには前の大きさが無い）。
         if (textBefore && sizeBefore !== px) {
-          afterSummary.push(`size: ${op.fontSize}`);
+          afterSummary.push(`size: ${fontPreset}`);
           changed = true;
         }
+      }
+
+      const style = target.type === "frame" ? {} : drawingStyle(target.type, op);
+      // strokeStyle was already applied and summarized above.
+      delete style.strokeStyle;
+      if (target.type === "text") {
+        delete style.backgroundColor;
+        delete style.fillStyle;
+        delete style.strokeWidth;
+        delete style.roundness;
+      } else if (target.type === "image") {
+        delete style.backgroundColor;
+        delete style.strokeColor;
+        delete style.fillStyle;
+        delete style.strokeWidth;
+        delete style.roughness;
+      }
+      let restyled = false;
+      for (const [key, value] of Object.entries(style)) {
+        if (storedEqual(target[key], value)) continue;
+        if (key === "angle" || key === "opacity") {
+          if (key === "angle") session.noteBefore(target);
+          for (const label of session.boundTexts(target.id)) {
+            if (key === "opacity" || target.type !== "arrow") label[key] = value;
+          }
+        }
+        target[key] = value;
+        restyled = true;
+      }
+      if (op.fontFamily != null) {
+        const label = textElementOf();
+        const family = drawingFont(op.fontFamily);
+        if (label && label.fontFamily !== family) {
+          label.fontFamily = family;
+          restyled = true;
+        }
+      }
+      if (op.textColor != null) {
+        const label = textElementOf();
+        const ink = drawingColor(op.textColor, "stroke");
+        if (label && label.strokeColor !== ink) {
+          label.strokeColor = ink;
+          restyled = true;
+        }
+      }
+      if (restyled) {
+        changed = true;
+        afterSummary.push("Style");
       }
 
       if (self && selfParts.length) {
@@ -2781,6 +2953,7 @@ function applyWhiteboardEditsAt(
   // 呼び出し開始時に鍵が掛かっていたすべての要素を最終シーンと照合・整合する（全経路の最終防衛網）。
   reconcileAndGuardLockedElements(elements, initialLocked, initialLockedRefElements);
 
+  if (drawingCount) checkDrawingBounds(elements.filter((el) => !el.isDeleted && session.fresh.has(el.id)));
   const data = finalizeWhiteboard(elements, files, appState);
   const unchanged = JSON.stringify(data) === beforeJson && !changes.length;
   // 同じ呼び出しの中で消したものは、作ったものとして返さない。

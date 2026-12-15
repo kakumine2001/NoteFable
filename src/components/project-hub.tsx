@@ -15,7 +15,6 @@ import {
   Plus,
   SlidersHorizontal,
   Trash2,
-  Upload,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -219,7 +218,6 @@ export function ProjectHub({
   onOpenNote,
   onCreatePage,
   onGeneratePage,
-  onImportPptx,
   onProjectSaved,
   onUpdateProject,
   onDeleteProject,
@@ -231,7 +229,6 @@ export function ProjectHub({
   onOpenNote: (noteId: string) => void;
   onCreatePage?: (request: NewPageRequest) => void;
   onGeneratePage?: (opts: { groupId: string }) => void;
-  onImportPptx?: (placement: { groupId: string }) => void;
   onProjectSaved: (project: ChatProjectSummary) => void;
   onUpdateProject: (id: string, patch: Partial<ProjectEditorPayload>) => Promise<ChatProjectSummary | null>;
   onDeleteProject: (id: string) => Promise<boolean>;
@@ -387,7 +384,6 @@ export function ProjectHub({
   const filesFull = files.length >= MAX_PROJECT_FILES;
   const activeKnowledgeError = knowledgeError?.projectId === project.id ? knowledgeError.message : "";
   const pageKindLabels = kinds.length > 1 ? PAGE_KIND_LABELS : PAGE_KIND_NEW_LABELS;
-  const showImportPptx = Boolean(onImportPptx && kinds.includes("slides"));
   const canAddKnowledge = Boolean(onCreatePage || detail);
 
   async function handleFileUpload(fileList: FileList | null) {
@@ -622,13 +618,13 @@ export function ProjectHub({
               aria-expanded={Boolean(activeAddMenu)}
               aria-controls={activeAddMenu ? addMenuId : undefined}
               onClick={(event) => {
-                if (onCreatePage && (onGeneratePage || showImportPptx)) void preloadAiCreationDialogs();
+                if (onCreatePage && onGeneratePage) void preloadAiCreationDialogs();
                 setAddMenu({ projectId: project.id, anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: false });
               }}
               onKeyDown={(event) => {
                 if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
                 event.preventDefault();
-                if (onCreatePage && (onGeneratePage || showImportPptx)) void preloadAiCreationDialogs();
+                if (onCreatePage && onGeneratePage) void preloadAiCreationDialogs();
                 setAddMenu({ projectId: project.id, anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: event.key === "ArrowUp" });
               }}
             >
@@ -659,35 +655,20 @@ export function ProjectHub({
                     {t(pageKindLabels[kind])}
                   </button>
                 ))}
-                {onCreatePage && (onGeneratePage || showImportPptx) && (
+                {onCreatePage && onGeneratePage && (
                   <>
                     <hr className="chat-menu-divider" />
-                    {onGeneratePage && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="chat-menu-item"
-                        aria-haspopup="dialog"
-                        {...AI_CREATION_INTENT_HANDLERS}
-                        onClick={() => { closeAddMenu(); onGeneratePage({ groupId: project.id }); }}
-                      >
-                        <AppIcon size={16} />
-                        {t("Generate with AI")}
-                      </button>
-                    )}
-                    {showImportPptx && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="chat-menu-item"
-                        aria-haspopup="dialog"
-                        {...AI_CREATION_INTENT_HANDLERS}
-                        onClick={() => { closeAddMenu(); onImportPptx!({ groupId: project.id }); }}
-                      >
-                        <Upload size={16} aria-hidden="true" />
-                        {t("Import PowerPoint")}
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="chat-menu-item"
+                      aria-haspopup="dialog"
+                      {...AI_CREATION_INTENT_HANDLERS}
+                      onClick={() => { closeAddMenu(); onGeneratePage({ groupId: project.id }); }}
+                    >
+                      <AppIcon size={16} />
+                      {t("Generate with AI")}
+                    </button>
                   </>
                 )}
                 {onCreatePage && detail && <hr className="chat-menu-divider" />}

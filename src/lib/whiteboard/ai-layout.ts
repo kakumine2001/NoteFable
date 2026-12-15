@@ -1308,9 +1308,9 @@ export class LayoutSession {
       const straight = points.length === 2 && arrow.elbowed !== true;
 
       let next: Point[];
-      const rebind = !!start && !!end && (this.fresh.has(arrow.id) || (straight && !samePoint(ds, de)));
+      const rebind = !!start && !!end && straight && (this.fresh.has(arrow.id) || !samePoint(ds, de));
       if (rebind) {
-        // 作ったばかりの矢印と、まっすぐな矢印の片側だけが動いたとき：向かい合う辺どうしで結び直す（書くのは鍵を確かめてから）。
+        // 作ったばかりの直線矢印と、直線矢印の片側だけが動いたとき：向かい合う辺どうしで結び直す（書くのは鍵を確かめてから）。
         const geom = computeArrowGeometry(elementBounds(start!), elementBounds(end!));
         next = geom.points.map((p) => [geom.x + p[0], geom.y + p[1]] as Point);
       } else if (samePoint(ds, de)) {
