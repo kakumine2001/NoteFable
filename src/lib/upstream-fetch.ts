@@ -88,7 +88,7 @@ const CONTEXT_MESSAGE = /prompt is too long|maximum context length|context (?:le
 const QUOTA_MESSAGE = /credit balance|insufficient[_ ]quota|billing|exceeded your current quota/i;
 // Google Gemini は通常の RPM / TPM の 429 RESOURCE_EXHAUSTED でも "You exceeded your current quota, please check your plan and billing details..." と返す。
 // 課金・残高不足や上限 0 だけを設定エラー（再送なし）とし、通常のレート制限は一時的な 429 として再送する。
-const GEMINI_HARD_QUOTA_MESSAGE = /prepaid credits|billing account|limit:\s*0\b|\bspend(?:ing)?[ -](?:caps?|limit)\b/i;
+const GEMINI_HARD_QUOTA_MESSAGE = /prepaid credits|billing account|limit:\s*0\b|\bspend(?:ing)?[ -](?:caps?|limits?)\b/i;
 // Anthropic は残高不足を HTTP 400 の invalid_request_error で返す。400 では入力の誤りと混ざらないよう、決まった言い回しだけを見る。
 const CREDIT_MESSAGE_400 = /credit balance is too low|insufficient[_ ]quota|exceeded your current quota/i;
 // Google API は無効な API キーを HTTP 400 INVALID_ARGUMENT + API_KEY_INVALID で返す。

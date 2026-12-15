@@ -267,6 +267,7 @@ describe("upstream error classification", () => {
     ["Gemini DEADLINE_EXCEEDED in stream", "gemini", { event_type: "error", error: { status: "DEADLINE_EXCEEDED", message: "deadline" } }, "timeout", true],
     ["Gemini RPM RESOURCE_EXHAUSTED in stream", "gemini", { event_type: "error", error: { status: "RESOURCE_EXHAUSTED", message: "You exceeded your current quota, please check your plan and billing details." } }, "rate_limited", true],
     ["Gemini prepaid RESOURCE_EXHAUSTED in stream", "gemini", { event_type: "error", error: { status: "RESOURCE_EXHAUSTED", message: "Quota exceeded for prepaid credits" } }, "config", false],
+    ["Gemini plural spending limits in stream", "gemini", { error: { code: "too_many_requests", message: "Project exceeded monthly spending limits" } }, "config", false],
     ["Gemini temporary interaction limit", "gemini", { error: { code: "too_many_requests", message: "Please slow down" } }, "rate_limited", true],
     ["Gemini numeric interaction failure", "gemini", { error: { code: 503 } }, "busy", true],
     ["OpenAI stream error mentioning billing without quota code", "openai", { type: "error", error: { message: "Temporary billing telemetry hiccup" } }, "unknown", false],

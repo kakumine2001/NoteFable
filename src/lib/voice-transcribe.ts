@@ -111,7 +111,7 @@ export async function transcribeVoice(audio: Buffer, mimeType: NonNullable<Retur
       onRetry(error) {
         upstreamStatus = error.status ?? upstreamStatus;
         requestId = error.requestId ?? requestId;
-        upstreamCode = error.code;
+        upstreamCode = error.code ?? error.type;
       },
     });
     combined.throwIfAborted();
@@ -126,7 +126,7 @@ export async function transcribeVoice(audio: Buffer, mimeType: NonNullable<Retur
   } finally {
     if (combined.aborted) outcome = signal.aborted ? "aborted" : "timeout";
     const id = failure?.requestId ?? requestId;
-    const code = failure?.code ?? upstreamCode;
+    const code = failure?.code ?? failure?.type ?? upstreamCode;
     logHarness("voice.transcribe", {
       model, mimeType, bytes: audio.length, durationMs: Date.now() - start, outcome, textChars,
       ...(outcome === "failed" || combined.aborted ? {

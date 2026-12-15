@@ -208,7 +208,7 @@ describe("transcribeVoice", () => {
   it("retains safe metadata from the last HTTP failure when cancelled during backoff", async () => {
     vi.useFakeTimers();
     const abort = new AbortController();
-    fetchMock.mockResolvedValueOnce(Response.json({ error: { code: "UNAVAILABLE", message: "private" } }, {
+    fetchMock.mockResolvedValueOnce(Response.json({ error: { status: "UNAVAILABLE", message: "private" } }, {
       status: 503, headers: { "x-goog-request-id": "last-id", "retry-after": "2" },
     }));
     const result = run(abort.signal);
@@ -218,6 +218,16 @@ describe("transcribeVoice", () => {
     const log = vi.mocked(console.info).mock.calls[0][0];
     expect(JSON.parse(log)).toMatchObject({
       outcome: "aborted", attempts: 1, errorCategory: "aborted", upstreamStatus: 503, upstreamCode: "UNAVAILABLE", requestId: "last-id",
+    });
+    expect(log).not.toContain("private");
+  });
+
+  it("logs allowlisted HTTP error status types when error.code is omitted", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ error: { status: "INVALID_ARGUMENT", message: "private input" } }, { status: 400 }));
+    await expect(run()).rejects.toMatchObject({ category: "invalid", retryable: false });
+    const log = vi.mocked(console.info).mock.calls[0][0];
+    expect(JSON.parse(log)).toMatchObject({
+      outcome: "failed", attempts: 1, errorCategory: "invalid", upstreamStatus: 400, upstreamCode: "INVALID_ARGUMENT",
     });
     expect(log).not.toContain("private");
   });

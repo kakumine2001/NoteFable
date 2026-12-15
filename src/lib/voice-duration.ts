@@ -32,11 +32,18 @@ function singleRecording(audio: Uint8Array, format: typeof OGG | typeof WEBM | t
       if (next + 4 <= bytes.length && bytes.readUInt32BE(next) === 0x18538067) return false; // Segment
     }
   } else {
-    // Fragmented MP4 has multiple moof/mdat pairs, but a single file header.
+    // Fragmented MP4 has multiple moof/mdat pairs, but a single file header and moov box.
+    let seenMoov = false;
     for (let pos = 0; pos + 8 <= bytes.length;) {
-      if (pos && bytes.readUInt32BE(pos + 4) === 0x66747970) return false; // ftyp
+      const box = bytes.readUInt32BE(pos + 4);
+      if (pos && box === 0x66747970) return false; // ftyp
+      if (box === 0x6d6f6f76) { // moov
+        if (seenMoov) return false;
+        seenMoov = true;
+      }
       const size = bytes.readUInt32BE(pos);
       if (size === 0) break; // Last box extends to EOF.
+      if (size === 1 && pos + 16 > bytes.length) return false;
       const length = size === 1 ? Number(bytes.readBigUInt64BE(pos + 8)) : size;
       if (length < (size === 1 ? 16 : 8) || length > bytes.length - pos) return false;
       pos += length;

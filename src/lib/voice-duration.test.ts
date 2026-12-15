@@ -42,6 +42,16 @@ describe("checkVoiceDuration", () => {
     await expect(checkVoiceDuration(await recording(new Mp4OutputFormat(), 2))).resolves.toBe("invalid");
   });
 
+  it("rejects a second MP4 moov box even without a second ftyp and rejects truncated 64-bit box headers", async () => {
+    const take = await recording(new Mp4OutputFormat());
+    const ftypSize = take.readUInt32BE(0);
+    await expect(checkVoiceDuration(Buffer.concat([take, take.subarray(ftypSize)]))).resolves.toBe("invalid");
+    const truncated = Buffer.alloc(12);
+    truncated.writeUInt32BE(1, 0);
+    truncated.write("free", 4, "ascii");
+    await expect(checkVoiceDuration(Buffer.concat([take, truncated]))).resolves.toBe("invalid");
+  });
+
   it("rejects a second streaming WebM even when EBML padding pushes DocType past byte 128", async () => {
     const take = await recording(new WebMOutputFormat({ appendOnly: true }));
     expect(take[4]).toBe(0x9f); // One-byte size encoding, 31-byte header payload.
