@@ -17,10 +17,13 @@ import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.kakumine.notefable.R
 import com.kakumine.notefable.data.AiGenerateTarget
+import com.kakumine.notefable.data.EmbedMessage
 import com.kakumine.notefable.data.PageKind
 import com.kakumine.notefable.data.WebIdentity
+import kotlinx.serialization.json.Json
 import okhttp3.CookieJar
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -49,6 +52,10 @@ class NoteEditorRecoveryTest {
         return remember {
             NoteEmbedHost(activity.cacheDir, scope, { null }, takeAiGenerateTarget = vm::takeAiGenerateTarget) {
                 WebIdentity(true, null)
+            }.apply {
+                onAiGenerate = { editor, message ->
+                    if (message is EmbedMessage.AiGenerateReady) vm.onAiGenerateReady(editor, message.openId)
+                }
             }
         }
     }
@@ -74,21 +81,24 @@ class NoteEditorRecoveryTest {
         }
     }
 
-    private fun answerMountProbe(expected: AiGenerateTarget) {
+    private fun answerMountProbe(expected: String) {
         val browser = compose.runOnIdle { shadowOf(requireNotNull(host.webView)) }
         compose.runOnIdle {
             assertEquals("!!window.notefableEmbed", browser.lastEvaluatedJavascript)
             browser.lastEvaluatedJavascriptCallback.onReceiveValue("true")
         }
         compose.runOnIdle {
-            assertEquals(NoteEmbedBridge.aiGenerateOpenScript(expected), browser.lastEvaluatedJavascript)
+            assertEquals(Json.parseToJsonElement(expected), aiGenerateCommand(browser.lastEvaluatedJavascript))
         }
     }
 
     @Test
     fun fullScreenGenerationSurvivesRendererAndHostReplacementWithoutReplayingTheIntent() {
-        val target = AiGenerateTarget(kind = PageKind.Slides, prompt = "Plan", autoStart = true)
+        val target = AiGenerateTarget(kind = PageKind.Slides, groupId = "g1", prompt = "Plan", autoStart = true)
         vm.openAiGenerate(target)
+        val id = requireNotNull(vm.state.value.aiGenerate?.target?.openId)
+        fun initial(openId: String) = """{"action":"open","openId":"$openId","groupId":"g1","kind":"slides","prompt":"Plan","autoStart":true}"""
+        val recovery = """{"action":"open","openId":"$id","groupId":"g1","fallback":{"kind":"slides","prompt":"Plan"}}"""
         val instance = mutableIntStateOf(0)
         compose.setContent {
             key(instance.intValue) {
@@ -103,23 +113,29 @@ class NoteEditorRecoveryTest {
                 }
             }
         }
-        answerMountProbe(target)
-        // 脚本已发出，尚未收到任何回执时渲染进程被系统回收。
+        answerMountProbe(initial(id))
+        // 脚本已发出，旧进程排队中的消息和回调都不能清除新视图要恢复的输入。
         val late = compose.runOnIdle {
             val first = requireNotNull(host.webView)
+            host.bridge.postMessage("""{"type":"aiGenerateReady","openId":"$id"}""")
             shadowOf(first).lastEvaluatedJavascriptCallback.also { first.rendererGone(crashed = false) }
         }
         compose.runOnIdle { late.onReceiveValue("\"open\"") }
-        answerMountProbe(AiGenerateTarget())
+        answerMountProbe(recovery)
         compose.runOnIdle { shadowOf(requireNotNull(host.webView)).lastEvaluatedJavascriptCallback.onReceiveValue("\"open\"") }
         compose.runOnIdle {
             assertEquals(true, vm.state.value.aiGenerate?.shown)
             host.destroy()
             instance.intValue++
         }
-        answerMountProbe(AiGenerateTarget())
+        answerMountProbe(recovery)
+        compose.runOnIdle { host.bridge.postMessage("""{"type":"aiGenerateReady","openId":"$id"}""") }
+        compose.runOnIdle { requireNotNull(host.webView).rendererGone(crashed = false) }
+        answerMountProbe("""{"action":"open","groupId":"g1"}""")
         compose.runOnIdle { vm.openAiGenerate(target) }
-        answerMountProbe(target)
+        val nextId = requireNotNull(vm.state.value.aiGenerate?.target?.openId)
+        assertNotEquals(id, nextId)
+        answerMountProbe(initial(nextId))
     }
 
     @Test
@@ -128,13 +144,15 @@ class NoteEditorRecoveryTest {
         val options = AiGenerateTarget(kind = PageKind.Whiteboard, parentId = "first", prompt = "Plan")
         compose.runOnIdle { vm.openNote("first", "旅行计划") }
         compose.runOnIdle { vm.openAiGenerate(options) }
-        answerMountProbe(options)
+        val id = requireNotNull(vm.state.value.aiGenerate?.target?.openId)
+        answerMountProbe("""{"action":"open","openId":"$id","parentId":"first","kind":"whiteboard","prompt":"Plan"}""")
         compose.runOnIdle { shadowOf(requireNotNull(host.webView)).lastEvaluatedJavascriptCallback.onReceiveValue("\"open\"") }
         compose.runOnIdle { requireNotNull(host.webView).rendererGone() }
-        answerMountProbe(AiGenerateTarget(parentId = "first"))
+        answerMountProbe("""{"action":"open","openId":"$id","parentId":"first","fallback":{"kind":"whiteboard","prompt":"Plan"}}""")
+        compose.runOnIdle { host.bridge.postMessage("""{"type":"aiGenerateReady","openId":"$id"}""") }
         compose.runOnIdle { requireNotNull(host.webView).rendererGone() }
         compose.onNodeWithText(compose.activity.getString(R.string.retry)).performClick()
-        answerMountProbe(AiGenerateTarget(parentId = "first"))
+        answerMountProbe("""{"action":"open","parentId":"first"}""")
     }
 
     @Test

@@ -1,9 +1,11 @@
 package com.kakumine.notefable.ui
 
+import com.kakumine.notefable.data.AiGenerateFallback
 import com.kakumine.notefable.data.AiGenerateTarget
 import com.kakumine.notefable.data.ApiException
 import com.kakumine.notefable.data.ChatProjectSummary
 import com.kakumine.notefable.data.ExportedNote
+import com.kakumine.notefable.data.IdentitySnapshot
 import com.kakumine.notefable.data.ImportCandidate
 import com.kakumine.notefable.data.ImportMarkdownFile
 import com.kakumine.notefable.data.NoteImport
@@ -1661,20 +1663,35 @@ class NotesViewModelTest {
     }
 
     @Test
-    fun `shown generation panels keep only the placement for recovery`() = runTest(dispatcher) {
+    fun `visibility keeps a fallback until the matching draft is ready`() = runTest(dispatcher) {
         val vm = notesVm()
         val target = AiGenerateTarget(kind = PageKind.Slides, groupId = "g1", prompt = "Topic", autoStart = true)
         vm.openAiGenerate(target)
         val first = vm.state.value.aiGenerate!!
+        val firstId = requireNotNull(first.target.openId)
+        assertEquals(first.target, vm.takeAiGenerateTarget(first.request))
         vm.onAiGenerateOpened(null)
-        assertEquals(AiGenerateTarget(groupId = "g1"), vm.state.value.aiGenerate!!.target)
+        val recovery = AiGenerateTarget(groupId = "g1", openId = firstId, fallback = AiGenerateFallback(PageKind.Slides, "Topic"))
+        assertEquals(recovery, vm.state.value.aiGenerate!!.target)
 
         vm.openAiGenerate(target)
         val next = vm.state.value.aiGenerate!!
+        val nextId = requireNotNull(next.target.openId)
+        assertNotEquals(firstId, nextId)
         vm.onAiGenerateShown(first.request)
-        assertEquals(target, vm.state.value.aiGenerate!!.target)
+        vm.onAiGenerateOpened(null) // 上一次打开晚到的 open 也不能消耗这一次的自动生成。
+        vm.onAiGenerateReady(null, firstId)
+        assertEquals(next, vm.state.value.aiGenerate)
+        assertEquals(target.copy(openId = nextId), vm.takeAiGenerateTarget(next.request))
         vm.onAiGenerateShown(next.request)
-        assertEquals(AiGenerateTarget(groupId = "g1"), vm.state.value.aiGenerate!!.target)
+        vm.onAiGenerateReady(null, firstId)
+        vm.onAiGenerateReady("other", nextId)
+        assertEquals(recovery.copy(openId = nextId), vm.takeAiGenerateTarget(next.request))
+        vm.onAiGenerateReady(null, nextId)
+        vm.onAiGenerateReady(null, nextId)
+        vm.onAiGenerateShown(next.request)
+        assertTrue(vm.state.value.aiGenerate!!.shown)
+        assertEquals(AiGenerateTarget(groupId = "g1"), vm.takeAiGenerateTarget(next.request))
     }
 
     @Test
@@ -1684,17 +1701,48 @@ class NotesViewModelTest {
             val target = AiGenerateTarget(kind = kind, prompt = "Same prompt", autoStart = true)
             vm.openAiGenerate(target)
             val first = vm.state.value.aiGenerate!!.request
-            assertEquals(target, vm.takeAiGenerateTarget(first))
+            val firstId = requireNotNull(vm.state.value.aiGenerate!!.target.openId)
+            assertTrue(firstId.matches(Regex("[A-Za-z0-9_-]{8,64}")))
+            assertEquals(target.copy(openId = firstId), vm.takeAiGenerateTarget(first))
             assertFalse(vm.state.value.aiGenerate!!.shown)
             vm.onAiGenerateClosed()
-            assertEquals(AiGenerateTarget(), vm.takeAiGenerateTarget(first))
+            val recovery = AiGenerateTarget(openId = firstId, fallback = AiGenerateFallback(kind, "Same prompt"))
+            assertEquals(recovery, vm.takeAiGenerateTarget(first))
+            assertEquals(recovery, vm.takeAiGenerateTarget(first))
 
             vm.openAiGenerate(target)
             val next = vm.state.value.aiGenerate!!.request
             assertNull(vm.takeAiGenerateTarget(first))
-            assertEquals(target, vm.takeAiGenerateTarget(next))
+            val nextId = requireNotNull(vm.state.value.aiGenerate!!.target.openId)
+            assertNotEquals(firstId, nextId)
+            assertEquals(target.copy(openId = nextId), vm.takeAiGenerateTarget(next))
             vm.dismissAiGenerate(next)
+            vm.onAiGenerateReady(null, nextId)
             assertNull(vm.takeAiGenerateTarget(next))
+        }
+    }
+
+    @Test
+    fun `only initial text or a page kind needs a handoff and ready never marks the panel shown`() = runTest(dispatcher) {
+        val vm = notesVm()
+        val placement = AiGenerateTarget(groupId = "g1", parentId = "p1")
+        vm.openAiGenerate(placement)
+        val plain = vm.state.value.aiGenerate!!.request
+        repeat(2) { assertEquals(placement, vm.takeAiGenerateTarget(plain)) }
+        for (target in listOf(placement.copy(kind = PageKind.Note), placement.copy(prompt = "Plan"))) {
+            vm.openAiGenerate(target)
+            val request = vm.state.value.aiGenerate!!.request
+            val first = requireNotNull(vm.takeAiGenerateTarget(request))
+            val id = requireNotNull(first.openId)
+            assertEquals(target.copy(openId = id), first)
+            assertEquals(
+                placement.copy(openId = id, fallback = AiGenerateFallback(target.kind, target.prompt)),
+                vm.takeAiGenerateTarget(request),
+            )
+            vm.onAiGenerateReady(null, id)
+            vm.onAiGenerateClosed()
+            assertFalse(vm.state.value.aiGenerate!!.shown)
+            assertEquals(placement, vm.takeAiGenerateTarget(request))
         }
     }
 
@@ -1706,18 +1754,70 @@ class NotesViewModelTest {
         val options = AiGenerateTarget(kind = PageKind.Whiteboard, parentId = "a", prompt = "Options")
         vm.openAiGenerate(options)
         val first = vm.state.value.aiGenerate!!.request
-        assertEquals(options, vm.takeAiGenerateTarget(first))
+        val id = requireNotNull(vm.state.value.aiGenerate!!.target.openId)
+        assertEquals(options.copy(openId = id), vm.takeAiGenerateTarget(first))
+        val recovery = AiGenerateTarget(parentId = "a", openId = id, fallback = AiGenerateFallback(PageKind.Whiteboard, "Options"))
+        assertEquals(recovery, vm.takeAiGenerateTarget(first))
+        vm.onAiGenerateReady(null, id)
+        assertEquals(recovery, vm.takeAiGenerateTarget(first))
+        vm.onAiGenerateReady("a", id)
         assertEquals(AiGenerateTarget(parentId = "a"), vm.takeAiGenerateTarget(first))
 
         vm.openAiGenerate(options)
         val next = vm.state.value.aiGenerate!!.request
+        vm.takeAiGenerateTarget(next)
         vm.closeNote()
         advanceUntilIdle()
         assertNull(vm.takeAiGenerateTarget(next))
         vm.openAiGenerate(options)
         val pending = vm.state.value.aiGenerate!!.request
+        val pendingId = requireNotNull(vm.takeAiGenerateTarget(pending)?.openId)
         vm.onIdentityChanged()
         assertNull(vm.takeAiGenerateTarget(pending))
+        vm.openAiGenerate(options)
+        val fresh = vm.state.value.aiGenerate!!.request
+        vm.takeAiGenerateTarget(fresh)
+        vm.onAiGenerateReady(null, pendingId)
+        assertEquals(recovery.fallback, vm.takeAiGenerateTarget(fresh)?.fallback)
+    }
+
+    @Test
+    fun `saving as a new page drops the old backup even if the editor is reused`() = runTest(dispatcher) {
+        val vm = notesVm()
+        vm.openNote("a")
+        advanceUntilIdle()
+        vm.openAiGenerate(AiGenerateTarget(prompt = "Plan", parentId = "a"))
+        val request = vm.state.value.aiGenerate!!.request
+        vm.takeAiGenerateTarget(request)
+        vm.onEditorReady("a", "copy", "Copy", null)
+        assertNull(vm.takeAiGenerateTarget(request))
+    }
+
+    @Test
+    fun `generation cannot carry input across an identity reset or a server account mismatch`() = runTest(dispatcher) {
+        val root = java.nio.file.Files.createTempDirectory("notes-cache").toFile()
+        try {
+            var epoch = 1
+            val cache = testDataCache(root) { IdentitySnapshot(epoch, "fp") }
+            val vm = NotesViewModel(FakeNotes(), MemoryPrefs(), dataCache = cache)
+            val target = AiGenerateTarget(kind = PageKind.Note, prompt = "Plan", autoStart = true)
+            for (dispatched in listOf(false, true)) {
+                vm.openAiGenerate(target)
+                val request = vm.state.value.aiGenerate!!.request
+                if (dispatched) assertTrue(vm.takeAiGenerateTarget(request)!!.autoStart)
+                epoch++ // 身份已变，资料请求尚未结束，界面还没调 onIdentityChanged。
+                assertNull(vm.takeAiGenerateTarget(request))
+                assertNull(vm.state.value.aiGenerate)
+            }
+            assertFalse(cache.verifyAccount("user:first", cache.token()))
+            vm.openAiGenerate(target)
+            val request = vm.state.value.aiGenerate!!.request
+            vm.takeAiGenerateTarget(request)
+            assertTrue(cache.verifyAccount("user:second", cache.token()))
+            assertNull(vm.takeAiGenerateTarget(request))
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     @Test
@@ -1727,12 +1827,13 @@ class NotesViewModelTest {
         vm.openAiGenerate(target)
         val first = vm.state.value.aiGenerate!!
         assertNull(first.editor)
-        assertEquals(target, first.target)
+        assertEquals(target, first.target.copy(openId = null))
         assertFalse(first.shown)
         // 还没 shown 之前，旧的 closed 不关掉新的面板。
         vm.onAiGenerateClosed()
         assertEquals(first.request, vm.state.value.aiGenerate?.request)
 
+        vm.takeAiGenerateTarget(first.request)
         vm.onAiGenerateOpened(null)
         assertTrue(vm.state.value.aiGenerate!!.shown)
         vm.onAiGenerateClosed()
