@@ -69,7 +69,7 @@ private struct ChatRecentNoteCard: View {
     @Environment(\.nfChromePath) private var chromePath
 
     var body: some View {
-        let title = page.title.isEmpty ? L("sb_untitled") : page.title
+        let title = displayPageTitle(page.title, kind: page.kind)
         let shape = RoundedRectangle(cornerRadius: 14.4)
         let iconShape = RoundedRectangle(cornerRadius: 8)
         Button(action: onToggle) {
@@ -83,7 +83,7 @@ private struct ChatRecentNoteCard: View {
                     Text(title)
                         .font(.nf(14, weight: 600))
                         .nfLineHeight(21, fontSize: 14)
-                        .foregroundStyle(Sm.text)
+                        .foregroundStyle(isUntitledPageTitle(page.title) ? Sm.muted : Sm.text)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     HStack(spacing: 4) {

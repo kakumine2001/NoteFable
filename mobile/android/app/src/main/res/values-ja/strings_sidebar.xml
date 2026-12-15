@@ -39,7 +39,7 @@
     <string name="sb_remove_title">「%1$s」を削除</string>
     <string name="sb_filter_notes">ページを絞り込む</string>
     <string name="sb_your_notes">あなたのページ</string>
-    <string name="sb_untitled">無題</string>
+    <string name="sb_untitled">新規ページ</string>
     <string name="sb_no_notes_match">一致するページはありません。</string>
     <string name="sb_no_notes_yet">ページはまだありません。</string>
     <string name="sb_showing_first_notes">最初の%1$d件を表示しています。他のページは絞り込み欄から探せます。</string>

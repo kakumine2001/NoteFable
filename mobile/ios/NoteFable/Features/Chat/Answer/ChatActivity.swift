@@ -264,7 +264,7 @@ private struct ActivityStepRow: View {
                             ActivityChip(icon: Lucide.fileText, text: file.filename, badge: file.truncated ? L("activity_partial") : nil) {}
                         }
                         ForEach(info.notes, id: \.id) { note in
-                            ActivityChip(icon: Lucide.notebookText, text: note.title, badge: note.truncated ? L("activity_partial") : nil) {
+                            ActivityChip(icon: Lucide.notebookText, text: displayPageTitle(note.title), badge: note.truncated ? L("activity_partial") : nil) {
                                 onOpenNote(note.id)
                             }
                         }

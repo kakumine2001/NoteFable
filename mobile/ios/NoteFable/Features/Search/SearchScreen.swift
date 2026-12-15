@@ -592,9 +592,10 @@ private struct SearchResultRow: View {
 
                 VStack(alignment: .leading, spacing: 2.4) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(searchHighlighted(hit.title, terms))
+                        let title = hit.pageKind.map { displayPageTitle(hit.title, kind: $0) } ?? hit.title
+                        Text(searchHighlighted(title, terms))
                             .font(.nf(15, weight: 500))
-                            .foregroundStyle(Sm.text)
+                            .foregroundStyle(!hit.isChat && isUntitledPageTitle(hit.title) ? Sm.muted : Sm.text)
                             .lineLimit(1)
                         if let projectName {
                             headLabel(projectName)

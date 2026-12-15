@@ -7,6 +7,7 @@ import { useState } from "react";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import type { PublicWhiteboardEmbedLabels } from "@/components/whiteboard/public-whiteboard-embed-canvas";
+import { isUntitledPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { noteIconText } from "@/lib/note-icon";
 
 // 公開ノートに埋め込まれた、同じ公開ツリー内のホワイトボード。
@@ -38,7 +39,7 @@ export function PublicWhiteboardEmbed({
   labels: PublicWhiteboardEmbedLabels;
 }) {
   const [frameName, setFrameName] = useState<string | null>(null);
-  const displayTitle = title.trim() || labels.untitled;
+  const displayTitle = isUntitledPageTitle(title) ? labels.untitled : title.trim();
 
   return (
     <Link href={href} className="note-whiteboard-embed is-public">
@@ -47,7 +48,7 @@ export function PublicWhiteboardEmbed({
           <NoteIcon icon={noteIconText(icon)} imageUrl={iconUrl} fallback={<PageKindIcon kind="whiteboard" size={15} />} />
         </span>
         <span className="note-whiteboard-embed-title">
-          <span className="truncate">{displayTitle}</span>
+          <span className={pageTitleClassName("truncate", title)}>{displayTitle}</span>
           {frameName ? (
             <>
               <span className="note-whiteboard-embed-sep" aria-hidden="true">/</span>

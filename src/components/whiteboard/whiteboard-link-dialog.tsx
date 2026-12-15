@@ -6,6 +6,7 @@ import { useT } from "@/components/i18n-provider";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import type { MentionPage } from "@/components/note-mention";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { fetchWorkspacePageList } from "@/lib/workspace-page-list";
 import { normalizeExternalLink } from "@/lib/whiteboard/links";
@@ -46,7 +47,7 @@ export function WhiteboardLinkDialog({ mode, pages: given, currentPageId, initia
   }, [given]);
   const pages = (given ?? fetched ?? []).filter((page) => page.id !== currentPageId);
   const query = filter.trim().toLocaleLowerCase();
-  const shown = (query ? pages.filter((page) => page.title.toLocaleLowerCase().includes(query)) : pages).slice(0, 80);
+  const shown = (query ? pages.filter((page) => displayPageTitle(page.title, t, page.kind).toLocaleLowerCase().includes(query)) : pages).slice(0, 80);
   const loading = !given && !fetched && !failed;
   return <dialog ref={ref} onCancel={(event) => { event.preventDefault(); onClose(); }} aria-label={mode === "card" ? t("Link to a page") : t("Add link")} className="notes-dialog whiteboard-link-dialog">
     <h2 className="text-base font-semibold">{mode === "card" ? t("Link to a page") : t("Add link")}</h2>
@@ -58,7 +59,7 @@ export function WhiteboardLinkDialog({ mode, pages: given, currentPageId, initia
       {!loading && !failed && shown.map((page) => <button key={page.id} type="button" role="option" aria-selected={false} className="notes-dialog-option" onClick={() => onPickPage(page)}>
         <span className="flex min-w-0 items-center gap-2">
           <span className="notes-move-icon" aria-hidden="true"><NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={15} />} /></span>
-          <span className="truncate">{page.title.trim() && page.title !== "Untitled" ? page.title : t("Untitled")}</span>
+          <span className={pageTitleClassName("truncate", page.title)}>{displayPageTitle(page.title, t, page.kind)}</span>
         </span>
       </button>)}
       {!loading && !failed && !shown.length && <p className="px-3 py-2 text-sm text-[var(--notion-muted)]">{t("No matching pages.")}</p>}

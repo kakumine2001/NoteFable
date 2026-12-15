@@ -1,3 +1,4 @@
+import { displayPageTitle } from "@/lib/page-title";
 import { parseCanvasSegments } from "@/lib/canvas-document";
 import { notePageIdFromUrl } from "@/lib/note-mention";
 import { leadingText } from "@/lib/note-text";
@@ -77,8 +78,8 @@ export function effectivePageCardOf(element: { link?: unknown; customData?: unkn
 
 // カードに出す文字：アイコン（絵文字のときだけ）と題名。アップロードした画像のアイコンは文字にできないので、種類の記号を使う。
 const KIND_GLYPHS: Record<string, string> = { note: "📄", whiteboard: "🧩", slides: "📊" };
-export function pageCardLabel(page: { title: string; icon: string | null; kind?: string }, untitled: string) {
-  const title = page.title.trim() && page.title !== "Untitled" ? page.title.trim() : untitled;
+export function pageCardLabel(page: { title: string; icon: string | null; kind?: PageKind }, t: (key: string) => string) {
+  const title = displayPageTitle(page.title, t, page.kind);
   const icon = page.icon && !page.icon.startsWith("upload:") ? page.icon : KIND_GLYPHS[page.kind ?? "note"] ?? KIND_GLYPHS.note;
   return `${icon} ${title}`;
 }

@@ -11,6 +11,7 @@ import { AppIcon } from "@/components/app-icon";
 import { useT } from "@/components/i18n-provider";
 import { ColorPicker, MenuButton } from "@/components/slides/slide-menus";
 import type { TextCommands } from "@/components/slides/text-editor";
+import { displayPageTitle, isUntitledPageTitle } from "@/lib/page-title";
 import { alignElements, distributeElements, selectionUnits, type AlignMode } from "@/lib/slides/geometry";
 import { LAYOUTS } from "@/lib/slides/layouts";
 import { SHAPE_KINDS, SLIDE_TRANSITIONS, type ColorRef, type FontRole, type LayoutId, type LineCap, type Slide, type SlideElement, type SlideTransition, type TableElement, type TextStyle } from "@/lib/slides/model";
@@ -313,16 +314,16 @@ export function SlideInspector({
       const refreshing = Boolean(refreshingWhiteboardIds?.has(single.id));
       const missing = status?.state === "missing" || !single.pageId;
       const outdated = status?.state === "outdated";
-      const sourceTitle = status && (status.state === "current" || status.state === "outdated")
-        ? ((status.boardTitle ?? "").trim() || t("Untitled"))
-        : "";
-      const frameLabel = (single.frameName ?? "").trim();
-      const subtitle = sourceTitle && frameLabel && sourceTitle !== frameLabel
-        ? `${sourceTitle} / ${frameLabel}`
-        : (frameLabel || sourceTitle || t("Whiteboard"));
+      const boardTitle = status && "boardTitle" in status ? status.boardTitle : single.frameId ? undefined : single.frameName;
+      const sourceTitle = boardTitle === undefined ? "" : displayPageTitle(boardTitle, t, "whiteboard");
+      const frameLabel = single.frameId ? single.frameName.trim() : "";
+      const suffix = sourceTitle && frameLabel && sourceTitle !== frameLabel ? ` / ${frameLabel}` : "";
+      const subtitle = sourceTitle || frameLabel || t("Whiteboard");
       return <Section title={t("Whiteboard frame")}>
         <div className="slides-wb-meta">
-          <span className="slides-wb-source truncate" title={subtitle}>{subtitle}</span>
+          <span className="slides-wb-source truncate" title={subtitle + suffix}>
+            <span className={sourceTitle && isUntitledPageTitle(boardTitle) ? "is-untitled" : undefined}>{subtitle}</span>{suffix}
+          </span>
           {outdated && <span className="slides-wb-badge">{t("Refresh available")}</span>}
           {missing && <span className="slides-wb-missing">{t("Source whiteboard unavailable")}</span>}
         </div>

@@ -644,7 +644,7 @@
 "sb_remove_title" = "นำ %1$s ออก";
 "sb_filter_notes" = "กรองหน้าของคุณ";
 "sb_your_notes" = "หน้าของคุณ";
-"sb_untitled" = "ไม่มีชื่อ";
+"sb_untitled" = "หน้าใหม่";
 "sb_no_notes_match" = "ไม่พบหน้าที่ตรงกัน";
 "sb_no_notes_yet" = "คุณยังไม่มีหน้าเลย";
 "sb_showing_first_notes" = "กำลังแสดงหน้า %1$d รายการแรก พิมพ์ในช่องกรองเพื่อค้นหาหน้าอื่นๆ";

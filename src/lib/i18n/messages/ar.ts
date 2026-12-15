@@ -726,6 +726,7 @@ export const ar: Record<string, string> = {
   "Add a TeX equation": "إضافة معادلة TeX",
   "New equation": "معادلة جديدة",
   "Edit equation": "تعديل المعادلة",
+  "Convert to text": "تحويل إلى نص",
   "Enter a TeX equation…": "أدخل معادلة TeX…",
   "Share": "مشاركة",
   "Failed to load share settings.": "تعذر تحميل إعدادات المشاركة.",

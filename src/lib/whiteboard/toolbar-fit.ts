@@ -4,7 +4,7 @@
 
 export type ToolbarItemId =
   | "select" | "hand" | "pen" | "highlighter" | "laser" | "eraser"
-  | "shapes" | "line" | "arrow" | "text" | "sticky" | "image" | "frame" | "equation";
+  | "shapes" | "line" | "arrow" | "text" | "sticky" | "image" | "frame";
 
 // 区切り線の前（選ぶ・描く・消す）と後ろ（図形・挿入）。
 const LEADING: ReadonlySet<ToolbarItemId> = new Set(["select", "hand", "pen", "highlighter", "laser", "eraser"]);
@@ -13,14 +13,14 @@ const CARET: ReadonlySet<ToolbarItemId> = new Set(["shapes", "image"]);
 
 // 並び順。スマホは指で動かす手のひらが既定なので先頭。
 export const COMPACT_ORDER: readonly ToolbarItemId[] = [
-  "hand", "select", "pen", "highlighter", "eraser", "shapes", "text", "sticky", "line", "arrow", "image", "frame", "equation", "laser",
+  "hand", "select", "pen", "highlighter", "eraser", "shapes", "text", "sticky", "line", "arrow", "image", "frame", "laser",
 ];
 export const REGULAR_ORDER: readonly ToolbarItemId[] = [
-  "select", "hand", "pen", "highlighter", "laser", "eraser", "shapes", "line", "arrow", "text", "sticky", "image", "frame", "equation",
+  "select", "hand", "pen", "highlighter", "laser", "eraser", "shapes", "line", "arrow", "text", "sticky", "image", "frame",
 ];
 // 狭いときに残す順（先頭ほど残る）。蛍光ペンはペンの色違いなので、文字・図形より先に「その他」へ移す。
 const PRIORITY: readonly ToolbarItemId[] = [
-  "hand", "select", "pen", "eraser", "text", "shapes", "highlighter", "sticky", "arrow", "line", "image", "frame", "equation", "laser",
+  "hand", "select", "pen", "eraser", "text", "shapes", "highlighter", "sticky", "arrow", "line", "image", "frame", "laser",
 ];
 
 export const TOOLBAR_METRICS = {

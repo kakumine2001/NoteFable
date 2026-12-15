@@ -2,7 +2,10 @@ import type { Metadata } from "next";
 import { cookies, headers } from "next/headers";
 import { PublicNoteUnavailable, PublicNoteView, PublicWhiteboardView } from "@/components/public-note-view";
 import { PublicSlidesView } from "@/components/public-slides-view";
+import { displayPageTitle } from "@/lib/page-title";
 import { LOCALE_COOKIE, parsePreference, resolveLocale } from "@/lib/i18n/locale";
+import { messagesFor } from "@/lib/i18n/messages";
+import { createTranslator } from "@/lib/i18n/translate";
 import { resolvePublicShare } from "@/lib/note-share-server";
 
 export const dynamic = "force-dynamic";
@@ -21,7 +24,8 @@ async function requestLocale() {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { token } = await params;
   const resolved = await resolvePublicShare(token, undefined, undefined, { includeEmbeddedWhiteboards: false });
-  const title = resolved ? `${resolved.page.title.trim() || "Untitled"} — NoteFable` : "NoteFable";
+  const t = createTranslator(messagesFor(await requestLocale()));
+  const title = resolved ? `${displayPageTitle(resolved.page.title, t, resolved.page.kind)} — NoteFable` : "NoteFable";
   return {
     title,
     robots: { index: false, follow: false },

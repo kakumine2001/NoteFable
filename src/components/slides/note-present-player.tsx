@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@/components/i18n-provider";
 import { SlidePlayer, type PlayerControl } from "@/components/slides/slide-player";
 import { SlideRenderRoot } from "@/components/slides/slide-render";
+import { UNTITLED_PAGE_TITLE, untitledPageLabelKey } from "@/lib/page-title";
 import { MAX_SLIDES, type CanvasData } from "@/lib/canvas-document";
 import { newPageBody } from "@/lib/canvas-save";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
@@ -42,7 +43,7 @@ export default function NotePresentPlayer({
     title,
     blocks,
     theme: { id: "simple", mode: documentThemeMode() },
-    labels: { untitled: t("Untitled"), file: t("File"), image: t("Image"), whiteboard: t("Whiteboard") },
+    labels: { untitled: t(untitledPageLabelKey("note")), file: t("File"), image: t("Image"), whiteboard: t("Whiteboard") },
   }));
   const theme = useMemo(() => resolveTheme(deck.theme), [deck.theme]);
   const playerControl = useRef<PlayerControl | null>(null);
@@ -104,7 +105,7 @@ export default function NotePresentPlayer({
     setSaving(true);
     setSaveError("");
     try {
-      const cleanTitle = (title.trim() || "Untitled").slice(0, MAX_NOTE_TITLE);
+      const cleanTitle = (title.trim() || UNTITLED_PAGE_TITLE).slice(0, MAX_NOTE_TITLE);
       const body = newPageBody(
         "slides",
         {

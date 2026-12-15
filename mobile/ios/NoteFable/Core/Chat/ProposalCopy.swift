@@ -8,17 +8,18 @@ enum ProposalCopy {
     static func title(_ proposal: Proposal) -> String {
         switch proposal {
         case .edit(let edit):
-            return L("proposal_edit_title", edit.pageTitle)
+            return L("proposal_edit_title", displayPageTitle(edit.pageTitle, kind: edit.pageKind))
         case .create(let create):
+            let title = displayPageTitle(create.title, kind: create.pageKind)
             switch create.pageKind {
             case .whiteboard:
-                return L("proposal_new_whiteboard_title", create.title)
+                return L("proposal_new_whiteboard_title", title)
             case .slides:
-                return L("proposal_new_slides_title", create.title)
+                return L("proposal_new_slides_title", title)
             case .note:
                 // 上传的图片图标写不进文字（网页 noteIconText）。
                 let icon = NoteIcons.text(create.icon).flatMap { $0.isEmpty ? nil : " \($0)" } ?? ""
-                return L("proposal_new_title", icon, create.title)
+                return L("proposal_new_title", icon, title)
             }
         }
     }
@@ -73,10 +74,10 @@ enum ProposalCopy {
         L(kind == .note ? "proposal_empty_note" : "proposal_empty_page")
     }
 
-    /// 建成子页面时正文上面的"在“…”里"（父页面没有标题时写 Untitled）；不是子页面是 nil。
+    /// 建成子页面时正文上面的"在“…”里"；不是子页面是 nil。
     static func inside(_ create: Proposal.Create) -> String? {
         guard let parent = create.parentTitle else { return nil }
-        return L("proposal_inside", parent.isEmpty ? L("sb_untitled") : parent)
+        return L("proposal_inside", displayPageTitle(parent))
     }
 
     /// 一处改动的小标题（操作和对象）：笔记是第几块 / 开头，幻灯片是第几张，白板是元素（一个时写它的文字，几个时写个数）。

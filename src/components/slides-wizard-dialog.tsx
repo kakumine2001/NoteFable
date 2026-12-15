@@ -7,6 +7,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNod
 import "@/components/chat-project-settings.css";
 import { GuestLimitPrompt, StorageLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
 import { useT } from "@/components/i18n-provider";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { isChunkLoadFailedMessage, reloadPage } from "@/lib/chunk-load-error";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
@@ -165,7 +166,7 @@ export function SlidesWizardDialog({ view, embedded, flush }: { view: SlidesWiza
     <>
       <div className="slides-wizard-body">
         <p role="status" className="text-sm text-[var(--notion-muted)]">
-          {t("Created “{title}” in Workspace.", { title: ready.job.page.title })}
+          {t("Created “{title}” in Workspace.", { title: displayPageTitle(ready.job.page.title, t, "slides") })}
           {ready.job.partial && <> {t("Part of the content was too long and was left out.")}</>}
         </p>
         {imageJob && imageJob.status === "working" && (
@@ -319,10 +320,10 @@ function SourceStep({ draft, entry, job, flush, prompts }: StepProps) {
             {source.notes.length > 0 && <ul className="project-settings-chips" aria-label={t("Selected notes")}>
               {source.notes.map((note) => <li key={note.id} className="project-settings-chip">
                 <NoteIcon icon={note.icon} fallback={<FileText size={13} aria-hidden="true" />} />
-                <span className="project-settings-chip-title">{note.title || t("Untitled")}</span>
+                <span className={pageTitleClassName("project-settings-chip-title", note.title)}>{displayPageTitle(note.title, t, "note")}</span>
                 {/* ノートから開いた窓では、そのノートは外せない。 */}
                 {entry.type === "note" && entry.pageId === note.id ? <span aria-hidden="true" className="w-1" />
-                  : <button type="button" aria-label={t("Remove {title}", { title: note.title || t("Untitled") })} onClick={() => removeNote(note.id)}><X size={12} aria-hidden="true" /></button>}
+                  : <button type="button" aria-label={t("Remove {title}", { title: displayPageTitle(note.title, t, "note") })} onClick={() => removeNote(note.id)}><X size={12} aria-hidden="true" /></button>}
               </li>)}
             </ul>}
             <button type="button" className="ws-util-pill mt-2" aria-haspopup="dialog" onClick={() => setSlidesPicker(true)}>
@@ -549,7 +550,7 @@ function NotePicker({ draft, entry, notes, error, onRetry }: { draft: SlidesDraf
   const selectedIds = new Set(selected.map((note) => note.id));
   const full = selected.length >= MAX_SLIDES_SOURCE_NOTES;
   const query = filter.trim().toLowerCase();
-  const listed = (notes ?? []).filter((note) => !query || (note.title || t("Untitled")).toLowerCase().includes(query));
+  const listed = (notes ?? []).filter((note) => !query || displayPageTitle(note.title, t, "note").toLowerCase().includes(query));
   function toggle(note: WizardNote) {
     updateSlidesDraft((current) => {
       const chosen = current.source.notes;
@@ -580,7 +581,7 @@ function NotePicker({ draft, entry, notes, error, onRetry }: { draft: SlidesDraf
               <label className={`project-settings-option${checked ? " is-selected" : ""}${blocked ? " is-disabled" : ""}`}>
                 <input type="checkbox" checked={checked} disabled={blocked} onChange={() => toggle(note)} />
                 <span className="project-settings-note-icon" aria-hidden="true"><NoteIcon icon={note.icon} fallback={<PageKindIcon kind="note" size={14} />} /></span>
-                <span className="project-settings-note-title">{note.title || t("Untitled")}</span>
+                <span className={pageTitleClassName("project-settings-note-title", note.title)}>{displayPageTitle(note.title, t, "note")}</span>
               </label>
             </li>;
           })}

@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.kakumine.notefable.R
+import com.kakumine.notefable.data.isUntitledPageTitle
 import com.kakumine.notefable.data.ATTACHMENT_PICKER_TYPES
 import com.kakumine.notefable.data.AttachError
 import com.kakumine.notefable.data.AttachmentDto
@@ -681,7 +682,7 @@ fun PendingPages(pages: List<ChatProjectNote>, enabled: Boolean, onRemove: (Stri
  */
 @Composable
 internal fun PageChip(page: ChatProjectNote, removable: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
-    val title = page.title.ifEmpty { stringResource(R.string.sb_untitled) }
+    val title = displayPageTitle(page.title, page.kind)
     val remove = stringResource(R.string.sb_remove_title, title)
     val iconSize = if (removable) 13.dp else 12.dp
     val shape = RoundedCornerShape(4.dp)
@@ -696,7 +697,8 @@ internal fun PageChip(page: ChatProjectNote, removable: Boolean, enabled: Boolea
         Box(Modifier.heightIn(min = with(androidx.compose.ui.platform.LocalDensity.current) { 16.sp.toDp() }), Alignment.Center) { NoteIcon(page.icon, 12.sp, iconSize, Sm.Muted, page.kind) }
         Text(
             title, Modifier.weight(1f, fill = false),
-            color = Sm.Muted, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = if (isUntitledPageTitle(page.title)) Sm.Faint else Sm.Muted,
+            fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         if (removable) LucideIcon(Lucide.X, 13.dp, Sm.Muted)
     }

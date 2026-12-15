@@ -43,6 +43,14 @@ describe("sidebar inline rename helpers", () => {
 });
 
 describe("SidebarInlineRename markup", () => {
+  it("keeps placeholder text separate from an empty initial value", () => {
+    const html = renderToStaticMarkup(
+      <SidebarInlineRename initialValue="" placeholder="新規ページ" label="Page title" maxLength={200} onCommit={vi.fn()} onClose={vi.fn()} />,
+    );
+    expect(html).toContain('placeholder="新規ページ"');
+    expect(html).toContain('value=""');
+  });
+
   it("renders an accessible inline text input with initial value and maxLength", () => {
     const html = renderToStaticMarkup(
       <SidebarInlineRename

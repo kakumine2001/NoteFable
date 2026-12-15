@@ -4,6 +4,7 @@ import { LoaderCircle, Search, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import "@/components/chat-project-settings.css";
 import type { ChatProject } from "@/components/chat-actions";
+import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import {
   getCachedProjectDetail,
@@ -152,7 +153,7 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
   const listed = useMemo(() => {
     const query = filter.trim().toLowerCase();
     const pages = loaded?.pages ?? [];
-    return query ? pages.filter((page) => (page.title || t("Untitled")).toLowerCase().includes(query)) : pages;
+    return query ? pages.filter((page) => displayPageTitle(page.title, t, page.kind).toLowerCase().includes(query)) : pages;
   }, [loaded, filter, t]);
 
   function toggle(note: NoteRef) {
@@ -229,8 +230,8 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
             {selected.length > 0 && <ul className="project-settings-chips" aria-label={t("Selected pages")}>
               {selected.map((note) => <li key={note.id} className="project-settings-chip">
                 <PageKindIcon kind={note.kind} size={13} aria-hidden="true" className="flex-none" />
-                <span className="project-settings-chip-title">{note.title || t("Untitled")}</span>
-                <button type="button" disabled={busy || !verified} aria-label={t("Remove {title}", { title: note.title || t("Untitled") })} onClick={() => toggle(note)}><X size={12} aria-hidden="true" /></button>
+                <span className={pageTitleClassName("project-settings-chip-title", note.title)}>{displayPageTitle(note.title, t, note.kind)}</span>
+                <button type="button" disabled={busy || !verified} aria-label={t("Remove {title}", { title: displayPageTitle(note.title, t, note.kind) })} onClick={() => toggle(note)}><X size={12} aria-hidden="true" /></button>
               </li>)}
             </ul>}
             <label className="project-settings-search">
@@ -247,7 +248,7 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
                   <label className={`project-settings-option${checked ? " is-selected" : ""}${blocked ? " is-disabled" : ""}`}>
                     <input type="checkbox" checked={checked} disabled={busy || !verified || blocked} onChange={() => toggle(page)} />
                     <span className="project-settings-note-icon" aria-hidden="true"><NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={14} />} /></span>
-                    <span className="project-settings-note-title">{page.title || t("Untitled")}</span>
+                    <span className={pageTitleClassName("project-settings-note-title", page.title)}>{displayPageTitle(page.title, t, page.kind)}</span>
                     {page.inProject && <span className="project-knowledge-pill is-in-project">{t("In this project")}</span>}
                   </label>
                 </li>;

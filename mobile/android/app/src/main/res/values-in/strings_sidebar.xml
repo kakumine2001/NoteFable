@@ -39,7 +39,7 @@
     <string name="sb_remove_title">Hapus %1$s</string>
     <string name="sb_filter_notes">Filter halaman Anda</string>
     <string name="sb_your_notes">Halaman Anda</string>
-    <string name="sb_untitled">Tanpa judul</string>
+    <string name="sb_untitled">Halaman baru</string>
     <string name="sb_no_notes_match">Tidak ada halaman yang cocok.</string>
     <string name="sb_no_notes_yet">Anda belum memiliki halaman.</string>
     <string name="sb_showing_first_notes">Menampilkan %1$d halaman pertama. Ketik di kolom filter untuk mencari lainnya.</string>

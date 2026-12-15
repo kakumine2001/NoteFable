@@ -127,6 +127,20 @@ describe("dialog mutation hooks detach shared workspace page list coalescing", (
     vi.unstubAllGlobals();
   });
 
+  it("localizes trash row text, tooltip and actions by page type", async () => {
+    const { container, root } = setupDom();
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      pages: [{ id: "t1", kind: "slides", title: "Untitled", icon: null, deletedAt: iso(now), purgeAt: iso(now + 30 * DAY) }],
+    })));
+    await act(async () => { root.render(<NoteTrashDialog onClose={vi.fn()} />); });
+    const title = container.querySelector(".note-th-row-title.is-untitled");
+    expect(title?.textContent).toBe("New slide deck");
+    expect(title?.getAttribute("title")).toBe("New slide deck");
+    expect(container.querySelector('[aria-label="Restore “New slide deck”"]')).toBeTruthy();
+    expect(container.innerHTML).not.toContain("Untitled");
+    await act(async () => root.unmount());
+  });
+
   it("detaches in-flight page list reads when NoteTrashDialog restore settles (fulfilled or rejected) while GET /api/pages/trash keeps coalescing", async () => {
     for (const outcome of ["ok", "reject"] as const) {
       resetWorkspacePageListForTests();

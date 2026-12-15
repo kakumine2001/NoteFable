@@ -2,6 +2,7 @@
 
 import { Check, Copy, ExternalLink, Globe, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { displayPageTitle } from "@/lib/page-title";
 import type { PageKind } from "@/lib/page-kinds";
 import { useI18n } from "@/components/i18n-provider";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
@@ -210,8 +211,8 @@ export function NoteShareDialog({
             <div className="notes-share-inherited">
               <p className="notes-share-inherited-text">
                 {share.excludeFromParent
-                  ? t("Excluded from parent share ({title})", { title: share.inheritedFrom.title || t("Untitled") })
-                  : t("Shared via parent page ({title})", { title: share.inheritedFrom.title || t("Untitled") })}
+                  ? t("Excluded from parent share ({title})", { title: displayPageTitle(share.inheritedFrom.title, t) })
+                  : t("Shared via parent page ({title})", { title: displayPageTitle(share.inheritedFrom.title, t) })}
               </p>
               {share.inheritedUrl ? (
                 <div className="notes-share-url-row">
