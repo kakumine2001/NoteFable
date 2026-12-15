@@ -23,6 +23,7 @@ type PendingFile = {
   generation: number;
   controller: AbortController;
   settle: (ok: boolean) => void;
+  onReplaced?: () => void;
 };
 
 // キューごとに、ファイル本体を持たずに対象ブロックと通信の寿命だけを管理する。
@@ -53,12 +54,14 @@ export class NoteUploads {
   private register(target: UploadTarget, generation: number) {
     const { id } = target;
     const prior = this.pending.get(id);
-    const entry = { target, generation, controller: new AbortController(), settle: beginPageUpload(this.queue.pageId) };
+    const entry: PendingFile = { target, generation, controller: new AbortController(), settle: beginPageUpload(this.queue.pageId) };
     this.pending.set(id, entry);
+    prior?.onReplaced?.();
     prior?.controller.abort();
     prior?.settle(true);
     return {
       signal: entry.controller.signal,
+      onReplaced: (release: () => void) => { entry.onReplaced = release; },
       current: () => this.pending.get(id) === entry && this.queue.canFinishUpload(generation),
       // ブロックを書き換える間は自身の変更を撤回と見なさない。結果をキューに渡し切ってから待機を解く。
       finish: (ok: boolean, apply?: () => void) => {

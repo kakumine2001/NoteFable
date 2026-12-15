@@ -64,6 +64,32 @@ function pasteEditor() {
 }
 
 describe("paste and drop history", () => {
+  it.each(["rejected", "undone"])("never resubmits a discarded photo after a replacement is %s", async outcome => {
+    const { editor, requests, paste, queue, close } = pasteEditor();
+    try {
+      const initial = paste(["old"]);
+      const replacement = uploadNoteFiles(queue, [job("old", "new.png")]);
+      expect(requests[0].signal.aborted).toBe(true);
+      if (outcome === "rejected") {
+        requests[1].reject(new TypeError("offline"));
+        await replacement;
+        editor.removeBlocks(["old"]);
+        editor.undo();
+      } else {
+        editor.undo();
+        expect(requests[1].signal.aborted).toBe(true);
+        editor.redo();
+        requests[1].resolve(Response.json(upload("new.png")));
+      }
+      await Promise.resolve();
+      // The abandoned response can arrive after the user has already redone the edit.
+      requests[0].resolve(Response.json(upload("old.png")));
+      await Promise.all([initial, replacement]);
+      expect(requests).toHaveLength(2);
+      expect(editor.getBlock("old")?.props).toMatchObject({ url: "" });
+    } finally { close(); }
+  });
+
   it.each([false, true])("keeps the final image when undoing a move made during upload (replace %s)", async replace => {
     const { editor, requests, paste, close } = pasteEditor();
     try {

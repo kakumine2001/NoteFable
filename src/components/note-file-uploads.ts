@@ -22,7 +22,7 @@ type PastedFile = FileJob & { insertion: Insertion };
 // Only the exact placeholder retained by Undo can restart an interrupted
 // paste. Serialized drafts, copies and blocks with a reused id cannot.
 type CompletedPaste = { target: UploadTarget; insertion: Insertion; result: UploadedNoteFile | null };
-const pastes = new WeakMap<PMNode, { queue: NoteQueueHandle; generation: number; job: PastedFile | CompletedPaste }>();
+const pastes = new WeakMap<PMNode, { queue: NoteQueueHandle; generation: number; job?: PastedFile | CompletedPaste }>();
 
 export function pasteNoteFiles(editor: FileEditor, queue: NoteQueueHandle, jobs: PastedFile[], insert: (tr: Transaction) => void, report?: UploadNotice) {
   const { generation } = queue.readCurrent();
@@ -94,7 +94,7 @@ export function attachUploadEditor(queue: NoteQueueHandle, apply: ApplyFile, edi
     for (const id of uploadIds) {
       const prior = getNodeById(id, transaction.before)?.node.firstChild;
       const entry = prior && pastes.get(prior);
-      if (entry?.queue !== queue || entry.generation !== generation) continue;
+      if (entry?.queue !== queue || entry.generation !== generation || !entry.job) continue;
       const next = getNodeById(id, transaction.doc)?.node.firstChild;
       if (next && next !== prior && next.type.name === entry.job.target.type && !next.attrs.url) pastes.set(next, entry);
     }
@@ -102,7 +102,7 @@ export function attachUploadEditor(queue: NoteQueueHandle, apply: ApplyFile, edi
     const restored: (PastedFile | CompletedPaste)[] = [];
     transaction.doc.descendants(block => {
       const entry = block.firstChild && pastes.get(block.firstChild);
-      if (entry?.queue === queue && entry.generation === generation && entry.job.target.id === block.attrs.id
+      if (entry?.queue === queue && entry.generation === generation && entry.job && entry.job.target.id === block.attrs.id
         && !uploadIds.has(block.attrs.id) && getNodeById(block.attrs.id, transaction.before)?.node.firstChild !== block.firstChild) {
         restored.push(entry.job);
       }
@@ -184,6 +184,12 @@ async function sendFile(file: File, type: UploadTarget["type"], signal: AbortSig
 export function uploadNoteFiles(queue: NoteQueueHandle, jobs: FileJob[], report?: UploadNotice) {
   const { generation } = queue.readCurrent();
   const pending = queue.uploads.beginBatch(jobs.map(({ target }) => target), generation);
+  // Choosing another file deliberately discards the previous selection.
+  // Revoke it in all history positions, including files still awaiting their turn.
+  jobs.forEach(({ insertion }, index) => {
+    const entry = insertion?.placeholder && pastes.get(insertion.placeholder);
+    if (entry) pending[index]?.onReplaced(() => { entry.job = undefined; });
+  });
   report?.("", queue);
   // 処理済みのファイルを後続の通信が終わるまで保持しない。
   return runUploads(queue, generation, jobs.map((job, index) => ({ ...job, task: pending[index] })).reverse(), report);
