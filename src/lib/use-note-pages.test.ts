@@ -6067,6 +6067,56 @@ describe("useNotePages leave-page save reliability", () => {
     expect(storage.get(key)).toBe(original);
   });
 
+  it.each(["alternate", "oversize"])("retains the exact live %s draft on revalidation despite an unusable disk recovery path", async (mode) => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    storage.set(IDENTITY_HINT_KEY, "1");
+    verifyPersistentCacheAccount("user:0000000000000001");
+    const page = makePage("p1", "Initial");
+    const key = "notefable:page-draft:v1:p1";
+    const blocked = deferred<Response>();
+    let verifying = false;
+    const listing = () => jsonResponse({ pages: [makeSummary(page)], groups: [], page });
+    vi.stubGlobal("fetch", vi.fn(async () => verifying ? blocked.promise : listing()));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    if (mode === "alternate") storage.set(key, JSON.stringify({ title: "Other tab", version: 1, blocks: [] }));
+    const q = hook.current.active!;
+    const content = q.readCurrent().content;
+    const blocks = mode === "oversize" ? [{ type: "paragraph", id: "large", props: {}, children: [],
+      content: [{ type: "text", text: "a".repeat(MAX_NOTE_BYTES), styles: {} }] }] as unknown as NotePage["blocks"] : [];
+    q.edit({ ...content, title: "My edit", blocks });
+    await settle();
+    const keys = [...storage.keys()].filter(k => k.startsWith(key));
+    expect(keys).toHaveLength(mode === "alternate" ? 2 : 1);
+    verifying = true;
+    expect(verifyPersistentCacheAccount("guest")).toBe(true);
+    await settle();
+    const leaving = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    expect.soft(leaving.defaultPrevented).toBe(true);
+    blocked.resolve(listing());
+    await settle();
+    expect(hook.current.active?.readCurrent().content.title).toBe("My edit");
+    expect(hook.current.active?.readCurrent().content.blocks.length).toBe(blocks.length);
+    if (mode === "alternate") expect(storage.get(key)).toContain("Other tab");
+  });
+
+  it.each([false, true])("removes exactly the disk predecessor of a confirmed unbacked save (replaced %s)", async (replaced) => {
+    const { storage } = createFakeBrowser();
+    stubServiceWorker();
+    const key = "notefable:page-draft:v1:p1";
+    hookRuntime.mount(() => useNotePages(false));
+    await settle();
+    const old = JSON.stringify({ title: "Older", blocks: [], version: 1 });
+    const incoming = JSON.stringify({ title: "Newer", blocks: [], version: 1 });
+    const other = JSON.stringify({ title: "Independent", blocks: [], version: 1 });
+    storage.set(key, replaced ? other : old);
+    sendDone({ pageId: "p1", savedVersion: 2, draftKey: key,
+      draftFingerprint: draftFingerprint(incoming), supersededFingerprint: draftFingerprint(old) });
+    await settle();
+    expect(storage.get(key)).toBe(replaced ? other : undefined);
+  });
+
   it("retires a confirmed background draft even during a delayed ownership check", async () => {
     const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages");
     storage.set(IDENTITY_HINT_KEY, "1");

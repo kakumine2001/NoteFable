@@ -772,7 +772,7 @@ export function useNotePages(
     const draftKey = (isCanvasKind(kind) ? CANVAS_DRAFT_PREFIX : DRAFT_PREFIX) + page.id;
     const pending = awaitingOwner.current.get(page.id);
     awaitingOwner.current.delete(page.id);
-    const resume = pending?.kind === kind && !draftSavedIn(pending.draft, page) ? pending : undefined;
+    const resume = pending?.kind === kind ? pending : undefined;
     const { draft, backup } = resume ?? recoverDraft(page, draftKey, recoveredDraft);
     // 最後に書いた下書きの内容。保存の状態だけが変わった通知で、同じ（ホワイトボード・スライドでは最大 2 MB の）内容を書き直さない。
     let writtenDraft: { content: unknown; version: number; recoveryId?: string; copyRequestId?: string } | null = null;
@@ -895,7 +895,9 @@ export function useNotePages(
     draftStorage.set(queue, backup);
     // 応答喪失後に続けて入力して閉じた下書きを、確認済みの自分の版（version + 1）へ付け替えた。
     // 1 秒の自動保存を待たず再び閉じても整合が保てるよう、下書きの基準版もここで更新しておく。
-    if (queue.draftRebased || resume) {
+    if (resume && queue.draftAlreadySaved) {
+      try { backup.clear(); } catch { /* A reload will recheck the same backup. */ }
+    } else if (queue.draftRebased || (resume && !backup.hasCurrentBackup())) {
       try {
         const draft = queue.draft;
         backup.write(JSON.stringify(draft));
@@ -1545,9 +1547,9 @@ export function useNotePages(
       if (keepRequestedPage) {
         for (const [id, queue] of queues.current) {
           const backup = draftStorage.get(queue);
-          // Leave durable drafts in their original slot. This preserves repaired
-          // source bytes and lets a matching late save retire the slot normally.
-          if (queue.dirty && backup && !backup.hasCurrentBackup()) {
+          // Keep both the live draft and its exact slot. Validation cannot
+          // restore oversized edits and a different tab may own the primary key.
+          if (queue.dirty && backup) {
             awaitingOwner.current.set(id, { draft: queue.draft, backup, kind: queue.kind });
           }
         }
@@ -1938,12 +1940,13 @@ export function useNotePages(
       // すでに別の新しい編集が入っていたら（dirty なキューがある・指紋が異なる）絶対に消さない。
       if (done.draftKey && done.draftFingerprint && !queues.current.get(done.pageId)?.dirty) {
         const held = awaitingOwner.current.get(done.pageId);
-        if (held && held.backup.draftKey === done.draftKey && draftFingerprint(JSON.stringify(held.draft)) === done.draftFingerprint) {
+        if (held && held.backup.draftKey === done.draftKey && held.backup.leaveFingerprints(held.draft).draftFingerprint === done.draftFingerprint) {
           awaitingOwner.current.delete(done.pageId);
         }
         try {
           const current = localStorage.getItem(done.draftKey);
-          if (current !== null && draftFingerprint(current) === done.draftFingerprint) {
+          const fp = current === null ? null : draftFingerprint(current);
+          if (current !== null && (fp === done.draftFingerprint || fp === done.supersededFingerprint)) {
             localStorage.removeItem(done.draftKey);
             const recoveryId: unknown = JSON.parse(current)?.recoveryId;
             if (typeof recoveryId === "string") clearUnconfirmedSave(done.pageId, recoveryId);
@@ -2009,7 +2012,7 @@ export function useNotePages(
         // different tab can already have edited this page by the time we leave.
         const backup = draftStorage.get(queue);
         const draftKey = backup?.draftKey ?? (isCanvas ? CANVAS_DRAFT_PREFIX : DRAFT_PREFIX) + queue.pageId;
-        const fp = backup?.fingerprint();
+        const fingerprints = backup?.leaveFingerprints(queue.draft);
 
         const started = metaSequence.current;
         const token = cacheToken();
@@ -2022,7 +2025,7 @@ export function useNotePages(
             ...(inFlightBody !== undefined ? { inFlightBody } : {}),
             ...(isCanvas ? {} : { prefer: "return=minimal" as const }),
             draftKey,
-            ...(fp ? { draftFingerprint: fp } : {}),
+            ...fingerprints,
             ...(persisted ? { persisted: true } : {}),
           },
           remainingKeepalive,

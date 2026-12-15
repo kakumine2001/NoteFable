@@ -140,6 +140,7 @@ async function notifyLeaveSaveDone(data, outcome) {
     pageId: data.pageId,
     draftKey: data.draftKey,
     draftFingerprint: data.draftFingerprint,
+    ...(data.supersededFingerprint ? { supersededFingerprint: data.supersededFingerprint } : {}),
     savedVersion: outcome.version,
     page: outcome.page ?? null,
   };

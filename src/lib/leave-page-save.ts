@@ -9,6 +9,7 @@ export type LeaveSaveDoneMessage = {
   pageId: string;
   draftKey?: string;
   draftFingerprint?: string;
+  supersededFingerprint?: string;
   savedVersion?: number;
   page?: NotePageSummary | null;
 };
@@ -21,6 +22,7 @@ export type LeavePageSaveRequest = {
   prefer?: "return=minimal";
   draftKey: string;
   draftFingerprint?: string;
+  supersededFingerprint?: string;
   // pagehide の event.persisted === true（BFCache 突入時）。
   // Chromium では BFCache 突入時の ServiceWorker.postMessage が凍結されるため、
   // 60 KiB 以下は keepalive fetch、超過時は BroadcastChannel 経由で SW へ渡す。
@@ -249,6 +251,7 @@ export function dispatchLeavePageSave(
     ...(request.prefer ? { prefer: request.prefer } : {}),
     draftKey: request.draftKey,
     ...(request.draftFingerprint ? { draftFingerprint: request.draftFingerprint } : {}),
+    ...(request.supersededFingerprint ? { supersededFingerprint: request.supersededFingerprint } : {}),
   };
 
   const bytes = utf8ByteLength(request.body);

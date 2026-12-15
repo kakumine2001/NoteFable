@@ -216,8 +216,12 @@ describe("dispatchLeavePageSave", () => {
       body: largeBody,
       draftKey: "k1",
       draftFingerprint: draftFingerprint(largeBody),
+      supersededFingerprint: "older-backup",
     });
     expect(viaSw.transport).toBe("sw");
+    expect(posted).toContainEqual(expect.objectContaining({
+      draftFingerprint: draftFingerprint(largeBody), supersededFingerprint: "older-backup",
+    }));
     expect(await viaSw.promise).toMatchObject({ ok: true, version: 2 });
 
     // 未保存の編集の間の「起きていて」は、確かめた SW にだけ、間引いて送る。
@@ -375,6 +379,7 @@ describe("public/sw.js leave-save handler", () => {
       body: JSON.stringify({ content: longText, version: 0 }),
       draftKey: "notefable:canvas-draft:v1:p1",
       draftFingerprint: "fp1",
+      supersededFingerprint: "fp0",
     });
     expect(await r1.reply).toMatchObject({ ok: true, version: 1 });
     await r1.settle();
@@ -386,12 +391,13 @@ describe("public/sw.js leave-save handler", () => {
       pageId: "p1",
       draftKey: "notefable:canvas-draft:v1:p1",
       draftFingerprint: "fp1",
+      supersededFingerprint: "fp0",
       savedVersion: 1,
     });
     // Subsequent ping from a newly navigated page receives recentDone so already-saved drafts are cleaned up.
     expect(await sw.sendMessage({ type: "notefable:ping" }).reply).toMatchObject({
       type: "notefable:pong",
-      recentDone: [{ pageId: "p1", draftKey: "notefable:canvas-draft:v1:p1", draftFingerprint: "fp1", savedVersion: 1 }],
+      recentDone: [{ pageId: "p1", draftKey: "notefable:canvas-draft:v1:p1", draftFingerprint: "fp1", supersededFingerprint: "fp0", savedVersion: 1 }],
     });
 
     // 2) In-flight save (editA) already bumped server to v2; leaving with editB at v1 supersedes cleanly to v3.

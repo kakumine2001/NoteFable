@@ -65,4 +65,19 @@ describe.each(["notefable:page-draft:v1:n1", "notefable:canvas-draft:v1:n1"])("c
     expect(storedDraft(primary)).toBe("from elsewhere");
     expect(localStorage.getItem(primary + "0")).toBe("other page");
   });
+
+  it("distinguishes an unbacked send from its superseded disk copy", () => {
+    const slot = new NoteDraftStorage(primary);
+    const previous = JSON.stringify({ title: "Older edit" });
+    slot.write(previous);
+    const newer = { title: "Current" };
+    vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => { throw new Error("Full"); });
+    expect(() => slot.write(JSON.stringify(newer))).toThrow("Full");
+    expect(slot.leaveFingerprints(newer)).toEqual({
+      draftFingerprint: draftFingerprint(JSON.stringify(newer)),
+      supersededFingerprint: draftFingerprint(previous),
+    });
+    slot.write(JSON.stringify(newer));
+    expect(slot.leaveFingerprints(newer)).toEqual({ draftFingerprint: draftFingerprint(JSON.stringify(newer)) });
+  });
 });

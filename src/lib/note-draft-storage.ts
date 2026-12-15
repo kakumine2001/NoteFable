@@ -64,6 +64,7 @@ export class NoteDraftStorage {
     if (stored !== null && stored !== this.last) {
       const id = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       this.key = alternatePrefix(this.primary) + id;
+      this.last = null;
     }
     localStorage.setItem(this.key, raw);
     this.last = raw;
@@ -74,7 +75,15 @@ export class NoteDraftStorage {
   }
 
   fingerprint() {
-    return this.writeFailed || this.last === null ? undefined : draftFingerprint(this.last);
+    return this.last === null ? undefined : draftFingerprint(this.last);
+  }
+
+  // The submitted revision can be newer than the last successful disk write.
+  // Only that particular predecessor is safe to remove on acknowledgement.
+  leaveFingerprints(draft: unknown) {
+    const previous = this.fingerprint();
+    const sent = this.writeFailed || !previous ? draftFingerprint(JSON.stringify(draft)) : previous;
+    return { draftFingerprint: sent, ...(previous && previous !== sent ? { supersededFingerprint: previous } : {}) };
   }
 
   clear() {
