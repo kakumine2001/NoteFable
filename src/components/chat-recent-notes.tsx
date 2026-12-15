@@ -1,4 +1,4 @@
-import { ArrowUpRight, Check, ChevronRight } from "lucide-react";
+import { Check, ChevronRight, Paperclip } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/components/i18n-provider";
 import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
@@ -137,25 +137,26 @@ export function ChatRecentNotes({ selected, disabled, lastEditor, onToggle, onOp
     </header>
     <ul>{pages.map(({ id, kind, title, icon, cover, coverPosition }) => {
       const attached = selected.some((page) => page.id === id);
+      const action = attached ? t("Attached") : t("Attach");
+      const ActionIcon = attached ? Check : Paperclip;
       const name = displayPageTitle(title, t, kind);
       const resolvedKind = pageKindOf({ kind });
       const preset = isPresetCover(cover) ? NOTE_COVERS[cover] : null;
       const imageUrl = coverImageUrl(cover);
       // Every card keeps the same strip (the cover, or a kind-tinted one) so the row stays one size.
       return <li key={id}>
-        <button type="button" className="notes-recent-card" aria-pressed={attached}
-          disabled={disabled || (!attached && selected.length >= MAX_MESSAGE_NOTES)}
-          onClick={() => onToggle({ id, kind, title, icon })}>
+        <button type="button" className="chat-recent-open" aria-label={t("Open {title}", { title: name })} onClick={() => onOpen(id)}>
           <span className={`chat-recent-cover is-${resolvedKind}`} style={preset ? { background: preset } : undefined} aria-hidden="true">
             {/* eslint-disable-next-line @next/next/no-img-element -- 所有者確認付き API から返す private 画像のため next/image の最適化は使わない */}
             {imageUrl ? <img src={imageUrl} alt="" draggable={false} loading="lazy" className="notes-recent-cover-image" style={{ objectPosition: `center ${coverPosition ?? 50}%` }} /> : null}
           </span>
           <span aria-hidden="true" className="chat-recent-icon"><NoteIcon icon={icon} fallback={<PageKindIcon kind={resolvedKind} size={17} />} /></span>
-          <span className={pageTitleClassName("chat-recent-title", title)}>{name}</span>
-          <span className="chat-recent-action">{attached && <Check size={12} aria-hidden="true" />}<span>{attached ? t("Attached") : t("Attach")}</span></span>
+          <span dir="auto" className={pageTitleClassName("chat-recent-title", title)}>{name}</span>
         </button>
-        <button type="button" className="chat-recent-open" aria-label={t("Open {title}", { title: name })} onClick={() => onOpen(id)}>
-          <span className="chat-recent-open-chip"><ArrowUpRight size={14} aria-hidden="true" /></span>
+        <button type="button" className="chat-recent-action" aria-pressed={attached} aria-label={`${action} ${name}`}
+          disabled={disabled || (!attached && selected.length >= MAX_MESSAGE_NOTES)}
+          onClick={() => onToggle({ id, kind, title, icon })}>
+          <ActionIcon size={14} aria-hidden="true" /><span>{action}</span>
         </button>
       </li>;
     })}</ul>
