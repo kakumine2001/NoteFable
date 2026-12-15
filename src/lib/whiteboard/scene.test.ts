@@ -141,6 +141,20 @@ describe("pickWhiteboardAppState", () => {
 });
 
 describe("freehand simplification", () => {
+  it("keeps turnarounds and pressure when saving and reloading a retraced pen stroke", () => {
+    for (const [dx, dy] of [[1, 0], [0, -1], [3, 4], [-4, 3]]) {
+      const points = [0, 500, 1000, 600, -200, -100, 1].map((t) => [dx * t, dy * t]);
+      const stroke = element("pen", { type: "freedraw", points, pressures: [0, 0.1, 0.7, 0.3, 1, 0.5, 0.4] });
+      const { data } = sceneToStored({ elements: [stroke], files: {}, appState: {} });
+      const saved = fitStoredWhiteboard(data, storedSize(data) - 1);
+      const reloaded = storedToScene(JSON.parse(JSON.stringify(saved.data)));
+      expect(reloaded.elements[0]).toMatchObject({
+        points: [0, 2, 4, 6].map((i) => (data.elements[0].points as number[][])[i]),
+        pressures: [0, 0.7, 1, 0.4],
+      });
+    }
+  });
+
   it("keeps the end points and the corners, and drops points on a straight run", () => {
     const points = [[0, 0], [1, 0], [2, 0], [3, 0], [3, 1], [3, 2]] as const;
     expect(simplifyIndexes(points, 0.1)).toEqual([0, 3, 5]);

@@ -210,12 +210,15 @@ export function storedSize(data: StoredWhiteboard) {
 
 type Point = readonly [number, number];
 
-function perpendicularDistance(point: Point, start: Point, end: Point) {
+// 無限直線までの距離では、同じ線上を折り返す筆跡が両端だけに縮んでしまう。線分の外では近い端点までを測る。
+function squaredSegmentDistance(point: Point, start: Point, end: Point) {
   const dx = end[0] - start[0];
   const dy = end[1] - start[1];
-  const length = Math.hypot(dx, dy);
-  if (length === 0) return Math.hypot(point[0] - start[0], point[1] - start[1]);
-  return Math.abs(dy * point[0] - dx * point[1] + end[0] * start[1] - end[1] * start[0]) / length;
+  const px = point[0] - start[0];
+  const py = point[1] - start[1];
+  const lengthSquared = dx * dx + dy * dy;
+  const t = lengthSquared ? Math.max(0, Math.min(1, (px * dx + py * dy) / lengthSquared)) : 0;
+  return (px - t * dx) ** 2 + (py - t * dy) ** 2;
 }
 
 // Ramer–Douglas–Peucker。残す点の位置（添字）を返す。再帰を使わない。
@@ -228,9 +231,9 @@ export function simplifyIndexes(points: readonly Point[], tolerance: number): nu
   while (stack.length) {
     const [first, last] = stack.pop()!;
     let farthest = -1;
-    let distance = tolerance;
+    let distance = tolerance * tolerance;
     for (let index = first + 1; index < last; index++) {
-      const current = perpendicularDistance(points[index], points[first], points[last]);
+      const current = squaredSegmentDistance(points[index], points[first], points[last]);
       if (current > distance) { distance = current; farthest = index; }
     }
     if (farthest !== -1) {
