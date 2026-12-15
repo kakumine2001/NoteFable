@@ -37,7 +37,14 @@ vi.mock("@/components/chat-sidebar", () => ({
     <aside>{sessions.map((item) => item.title)}{projects.map((item) => item.name)}</aside>,
 }));
 vi.mock("@/components/workspace-page/workspace-message-list", () => ({
-  WorkspaceMessageList: ({ messages }: { messages: Message[] }) => <article>{JSON.stringify(messages)}</article>,
+  WorkspaceMessageList: ({ messages, turnActions, rejectedEdit }: {
+    messages: Message[];
+    turnActions: { edit: (id: string, text: string) => void };
+    rejectedEdit: { text: string } | null;
+  }) => <article>{JSON.stringify(messages)}
+    <button className="rewrite" onClick={() => turnActions.edit("q", "My guest rewrite")}>Rewrite</button>
+    {rejectedEdit && <span className="rejected">{rejectedEdit.text}</span>}
+  </article>,
 }));
 vi.mock("@/lib/lazy-dialogs", async (original) => ({
   ...await original<typeof import("@/lib/lazy-dialogs")>(),
@@ -177,6 +184,21 @@ async function typeDraft(value: string) {
   });
   expect(input().value).toBe(value);
 }
+
+it.each(["", "Newer draft"])("keeps an already refused guest edit across sign-in along with %s", async (draft) => {
+  url.searchParams.set("chat", "B");
+  await mount();
+  await act(async () => query(".rewrite").click());
+  expect(posts[0].body.get("edit")).toBe("q");
+  await act(async () => posts[0].resolve(Response.json(
+    { error: "Daily limit reached.", code: "usage_limit", tier: "guest", kind: "chat", turnStored: false }, { status: 429 },
+  )));
+  expect(query(".rejected").textContent).toBe("My guest rewrite");
+  if (draft) await typeDraft(draft);
+  await switchToA();
+  expect(input().value).toBe(draft ? "My guest rewrite\n\nNewer draft" : "My guest rewrite");
+  expect(text()).not.toMatch(/Saved B|Guest quota/);
+});
 
 it("discards a late refusal and its attachments without changing new typing or displaying a limit", async () => {
   await mount();

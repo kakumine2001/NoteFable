@@ -33,7 +33,7 @@ import { NoteSaveStatusBadge, SubscribedPageTitleText, SubscribedPageTopbarIcon 
 import { SubscribedComposerFileCard, SubscribedUploadTileStatus } from "@/components/file-attachment";
 import { QuoteSelectionButton } from "@/components/quote-selection";
 import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
-import { composeQuotedMessage, normalizeQuote } from "@/lib/chat-quote";
+import { composeQuotedMessage, normalizeQuote, splitQuotedMessage } from "@/lib/chat-quote";
 import { isRestoredSentText, remainingComposerText, withoutSent } from "@/lib/composer-after-send";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
 import { serviceWorkerUrl } from "@/lib/hosts";
@@ -901,7 +901,7 @@ export default function Home() {
     migrateCharacterOutcome,
   });
   // 送ったが断られた発言の書き直し（上限・通信の失敗など）。その発言の編集欄に戻して、書いた文を失わない。
-  const [rejectedEdit, setRejectedEdit] = useState<{ messageId: string; text: string } | null>(null);
+  const [rejectedEdit, setRejectedEdit] = useState<{ messageId: string; text: string; guestLimit: boolean } | null>(null);
   // 「新しいチャットで分岐」の作成中（二重に作らない）。
   const branchingRef = useRef(false);
   // 送信直後にブラウザや IME が送った本文を書き戻したときだけ、その部分を捨てる。
@@ -2135,7 +2135,7 @@ export default function Home() {
         setSendError(detail);
         // 書き直した文は捨てない：その発言がまだ表示されていれば、編集欄に戻す。
         if (kind === "edit" && (sessionMessagesRef.current[sessionId] ?? []).some((message) => message.id === messageId)) {
-          setRejectedEdit({ messageId, text: content });
+          setRejectedEdit({ messageId, text: content, guestLimit: error instanceof UsageLimitError && error.tier === "guest" });
         }
       }
     } finally {
@@ -2346,6 +2346,16 @@ export default function Home() {
     setSendPreparing(false);
     branchingRef.current = false;
     submittedInputRestoreGuardRef.current = null;
+    // Signing in from another tab removes the guest message and its inline
+    // editor. Preserve the refused rewrite without carrying over the quote.
+    if (rejectedEdit?.guestLimit) {
+      const { body } = splitQuotedMessage(rejectedEdit.text);
+      const current = inputRef.current?.value ?? composerText.get();
+      const restored = current.trim() && current !== body ? `${body}\n\n${current}` : body;
+      setInput(restored);
+      if (inputRef.current) inputRef.current.value = restored;
+    }
+    guestLimitHitRef.current = false;
     rejectedEditRef.current = null;
     setRejectedEdit(null);
     setSendError("");
