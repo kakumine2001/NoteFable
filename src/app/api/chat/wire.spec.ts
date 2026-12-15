@@ -70,6 +70,7 @@ describe("chat wire helpers", () => {
       expect(makeTitle("> quoted line\n\nActual question?")).toBe("Actual question?");
       expect(makeTitle("a".repeat(42))).toBe("a".repeat(42));
       expect(makeTitle("a".repeat(43))).toBe(`${"a".repeat(42)}...`);
+      expect(makeTitle("字".repeat(41) + "🦉复习")).toBe("字".repeat(41) + "...");
       expect(makeTitle("   \n\t  ")).toBe("New chat");
     });
   });

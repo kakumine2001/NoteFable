@@ -1,5 +1,5 @@
 import { isSelectionId, MAX_SELECTION_IDS } from "@/lib/page-ai/types";
-import { splitQuotedMessage } from "@/lib/chat-quote";
+export { placeholderChatTitle as makeTitle } from "@/lib/placeholder-chat-title";
 import type { ActivityEvent } from "@/lib/chat-activity";
 import type { ChatStreamDone } from "@/lib/chat-turn-done";
 import { INVALID_TOOL_RESPONSE_MESSAGE } from "@/lib/tool-markup-guard";
@@ -48,14 +48,6 @@ export function storedSelectionFrom(
     if (ids.length) return { pageId: item.noteId, ids };
   }
   return null;
-}
-
-export function makeTitle(message: string) {
-  // 改行や連続スペースを 1 つの空白にして、一覧表示で崩れないタイトルにする。
-  // 回答から引用して聞いた発言は、引用ではなく質問の部分から作る。
-  const compact = splitQuotedMessage(message).body.replace(/\s+/g, " ").trim();
-  // 長すぎるタイトルはサイドバーで読みにくいため、先頭だけを使う。
-  return compact.length > 42 ? `${compact.slice(0, 42)}...` : compact || "New chat";
 }
 
 export function getWebCitation(event: ResponsesStreamEvent) {

@@ -19,7 +19,7 @@ const LIST_LIMIT = 30;
 export async function listChatAttachments(userId: string, sessionId: string, excludeMessageIds: string[] = []) {
   const rows = await prisma.attachment.findMany({
     where: { message: { active: true, ...(excludeMessageIds.length ? { id: { notIn: excludeMessageIds } } : {}), session: { id: sessionId, userId } } },
-    orderBy: { createdAt: "desc" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: LIST_LIMIT,
     select: { id: true, filename: true, mimeType: true, size: true, imageStoragePath: true },
   });

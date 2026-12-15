@@ -1,3 +1,4 @@
+import { safeSlice } from "@/lib/page-ai/clip";
 import { optionalEnv, requireEnv } from "@/lib/env";
 import { openaiShortKey } from "@/lib/openai-responses";
 import type { ModelProvider } from "@/lib/models";
@@ -50,7 +51,7 @@ export function cleanTitle(raw: string) {
     .replace(/\s+/g, " ")
     .trim();
   if (!title) return null;
-  return title.length > MAX_TITLE_CHARS ? `${title.slice(0, MAX_TITLE_CHARS)}...` : title;
+  return title.length > MAX_TITLE_CHARS ? `${safeSlice(title, MAX_TITLE_CHARS)}...` : title;
 }
 
 export type ChatTitle = { title: string | null; icon: string | null };
@@ -93,7 +94,7 @@ export async function generateChatTitle({
   message: string;
   userId: string;
 }) {
-  const input = message.slice(0, MAX_INPUT_CHARS);
+  const input = safeSlice(message, MAX_INPUT_CHARS);
   const signal = AbortSignal.timeout(TITLE_TIMEOUT_MS);
 
   if (provider === "anthropic") {

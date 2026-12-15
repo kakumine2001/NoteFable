@@ -256,6 +256,18 @@ describe("image generation conversation wiring", () => {
     expect(mocks.createMessage.mock.calls[0][0].data.attachments).toBeUndefined();
   });
 
+  it("keeps the user's reference order even when uploads arrive in one millisecond", async () => {
+    const body = new FormData();
+    body.set("prompt", "Use the second picture as a background for the first.");
+    for (const name of ["subject.png", "background.png"]) {
+      body.append("files", new File([name], name, { type: "image/png" }));
+    }
+    expect((await POST(new Request("http://localhost/api/images", { method: "POST", body }))).status).toBe(200);
+    const references = mocks.createMessage.mock.calls[0][0].data.attachments.create as { filename: string; createdAt: Date }[];
+    expect(references.map(item => item.filename)).toEqual(["subject.png", "background.png"]);
+    expect(references[1].createdAt.getTime()).toBeGreaterThan(references[0].createdAt.getTime());
+  });
+
   it("does not read unrelated history for a new chat", async () => {
     expect((await POST(request())).status).toBe(200);
     expect(mocks.history).not.toHaveBeenCalled();

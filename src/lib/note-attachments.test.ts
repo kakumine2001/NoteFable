@@ -39,6 +39,7 @@ describe("chat attachments in the note tools", () => {
     mocks.findMany.mockResolvedValue([]);
     const { listChatAttachments, createAttachmentResolver } = await import("./note-attachments");
     await listChatAttachments("mine", "s1", ["m9"]);
+    expect(mocks.findMany.mock.calls.at(-1)?.[0].orderBy).toEqual([{ createdAt: "desc" }, { id: "desc" }]);
     expect(mocks.findMany.mock.calls.at(-1)?.[0].where).toEqual({ message: { active: true, id: { notIn: ["m9"] }, session: { id: "s1", userId: "mine" } } });
     mocks.findFirst.mockResolvedValue(null);
     await expect(createAttachmentResolver("mine", "s1", ["m9"])(["![x](attachment:att1)"])).rejects.toThrow();
