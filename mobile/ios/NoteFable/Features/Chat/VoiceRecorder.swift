@@ -173,6 +173,22 @@ final class VoiceRecorder {
         stop()
     }
 
+    func audioRouteChanged(_ notification: Notification) {
+        guard state.phase == .recording,
+              let value = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              let reason = AVAudioSession.RouteChangeReason(rawValue: value) else { return }
+        let session = AVAudioSession.sharedInstance()
+        // Ignore category changes from our own activation and output-only changes. Never
+        // silently switch to the built-in microphone after an input device disconnects.
+        if reason == .noSuitableRouteForCategory || !session.isInputAvailable {
+            cancel()
+        } else if reason == .oldDeviceUnavailable,
+                  let previous = notification.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription {
+            let inputs = session.currentRoute.inputs.map(\.uid)
+            if previous.inputs.contains(where: { !inputs.contains($0.uid) }) { cancel() }
+        }
+    }
+
     func cancel() {
         generation += 1
         task?.cancel()
@@ -194,6 +210,11 @@ final class VoiceRecorder {
     private func takeRecording() throws -> Data? {
         defer { releaseRecording() }
         guard let file else { return nil }
+        // confirm() calls stop(), which closes the M4A. An immediate stop can leave
+        // a nonempty container without any audio frames. Keep valid short clips.
+        if state.seconds == 0, (try? AVAudioFile(forReading: file).length) ?? 0 == 0 {
+            return Data()
+        }
         return try Data(contentsOf: file)
     }
 

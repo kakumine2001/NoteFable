@@ -92,10 +92,15 @@ struct ChatComposer: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
             .receive(on: RunLoop.main)) { notification in
-            if let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+            if voice.state.phase == .recording,
+               let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                type == AVAudioSession.InterruptionType.began.rawValue {
                 voice.cancel()
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
+            .receive(on: RunLoop.main)) { notification in
+            voice.audioRouteChanged(notification)
         }
         .onChange(of: uploading) { _, nowUploading in
             if nowUploading && recentPhotosOpen {

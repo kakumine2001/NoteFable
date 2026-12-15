@@ -193,7 +193,8 @@ final class NoteFableApi: ChatBackend, AccountBackend, NotesBackend, @unchecked 
         struct Transcript: Decodable { let text: String }
         var form = MultipartBody()
         form.addFormDataPart("audio", filename: filename, contentType: mimeType, data: audio)
-        var request = try http.request("POST", "/api/transcribe", timeout: HTTPTimeout(idle: 60, total: 60))
+        // Leave room for the upload and the server's 60 s deadline, including quota refunds.
+        var request = try http.request("POST", "/api/transcribe", timeout: HTTPTimeout(idle: 70, total: 70))
         request.followRedirects = false // Never forward a recording to a redirect target.
         request.body = .data(form.encoded())
         request.setHeader("Content-Type", form.contentType)

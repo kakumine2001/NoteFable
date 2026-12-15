@@ -104,6 +104,7 @@ final class VoiceInputTests: XCTestCase {
         XCTAssertEqual(result, "Good morning!")
         let first = transport.next()
         XCTAssertEqual(first.path, "/api/transcribe")
+        XCTAssertEqual(first.request.timeout, HTTPTimeout(idle: 70, total: 70))
         XCTAssertEqual(first.method, "POST")
         XCTAssertEqual(first.header("Accept-Language"), "ja")
         XCTAssertNil(first.header("X-NoteFable-AI-Consent"))
@@ -129,13 +130,13 @@ final class VoiceInputTests: XCTestCase {
         let transport = FakeTransport()
         let api = NoteFableApi(baseUrl: testBaseUrl, cookieStore: MemoryCookieStore(), transport: transport,
                               acceptLanguage: { "en" }, aiConsentGranted: { false })
-        for status in [403, 413, 429, 503] {
+        for status in [403, 413, 429, 503, 504] {
             transport.enqueue(#"{"error":"Server message"}"#, status: status)
             let error = await errorThrown(try await api.transcribe(audio: Data([5]), mimeType: "audio/mp4", filename: "voice.m4a"))
             XCTAssertEqual((error as? ApiException)?.status, status)
             XCTAssertEqual((error as? ApiException)?.message, "Server message")
             XCTAssertEqual(transport.next().header("X-NoteFable-AI-Consent"), "denied")
         }
-        XCTAssertEqual(transport.requestCount, 4)
+        XCTAssertEqual(transport.requestCount, 5)
     }
 }

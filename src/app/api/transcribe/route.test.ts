@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_VOICE_AUDIO_BYTES } from "@/lib/voice-text";
+import { UPSTREAM_ERROR_SENTENCES, UpstreamError } from "@/lib/upstream-fetch";
 
 const mocks = vi.hoisted(() => ({ after: vi.fn(), user: vi.fn(), consume: vi.fn(), refund: vi.fn(), transcribe: vi.fn() }));
 vi.mock("next/server", async (load) => ({ ...(await load<typeof import("next/server")>()), after: mocks.after }));
@@ -157,6 +158,19 @@ describe("POST /api/transcribe", () => {
     const response = await POST(request());
     expect(response.status).toBe(502);
     expect(await response.json()).toEqual({ error: "Could not transcribe audio. Please try again." });
+    expect(mocks.refund).toHaveBeenCalledExactlyOnceWith(ticket);
+  });
+
+  it.each([
+    ["config", 503], ["busy", 503], ["rate_limited", 503], ["timeout", 504], ["network", 502], ["server", 502],
+  ] as const)("refunds %s once and returns only its translated sentence", async (category, status) => {
+    mocks.transcribe.mockRejectedValueOnce(new UpstreamError({
+      provider: "gemini", category, retryable: false, raw: "private", message: "secret",
+    }));
+    const response = await POST(request());
+    expect(response.status).toBe(status);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({ error: UPSTREAM_ERROR_SENTENCES[category] });
     expect(mocks.refund).toHaveBeenCalledExactlyOnceWith(ticket);
   });
 
