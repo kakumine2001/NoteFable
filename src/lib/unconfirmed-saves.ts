@@ -117,10 +117,10 @@ export function savedContentDigest(content: NoteContent): string {
   }));
 }
 
-function readRecord(pageId: string): UnconfirmedSaveRecord | null {
+function readRecord(pageId: string, recoveryId: string): UnconfirmedSaveRecord | null {
   try {
     if (typeof localStorage === "undefined") return null;
-    const raw = localStorage.getItem(UNCONFIRMED_SAVE_PREFIX + pageId);
+    const raw = localStorage.getItem(UNCONFIRMED_SAVE_PREFIX + pageId + ":" + recoveryId);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<UnconfirmedSaveRecord>;
     if (
@@ -152,7 +152,7 @@ export function recordUnconfirmedSave(scope: string | null, pageId: string, vers
   if (!scope || typeof localStorage === "undefined") return;
   try {
     const digest = savedContentDigest(content);
-    const existing = readRecord(pageId);
+    const existing = readRecord(pageId, recoveryId);
     const digests = existing && existing.scope === scope && existing.version === version && existing.recoveryId === recoveryId
       ? [...existing.digests]
       : [];
@@ -162,7 +162,7 @@ export function recordUnconfirmedSave(scope: string | null, pageId: string, vers
       if (digests.length > MAX_PERSISTED_DIGESTS) digests.splice(1, 1);
     }
     const next: UnconfirmedSaveRecord = { scope, recoveryId, pageId, version, digests };
-    localStorage.setItem(UNCONFIRMED_SAVE_PREFIX + pageId, JSON.stringify(next));
+    localStorage.setItem(UNCONFIRMED_SAVE_PREFIX + pageId + ":" + recoveryId, JSON.stringify(next));
   } catch {
     // ストレージ不可でも保存キュー自体は継続する。
   }
@@ -170,7 +170,7 @@ export function recordUnconfirmedSave(scope: string | null, pageId: string, vers
 
 export function matchesUnconfirmedSave(scope: string | null, page: NotePage, baseVersion: number, recoveryId: string): boolean {
   if (!scope || page.version !== baseVersion + 1) return false;
-  const record = readRecord(page.id);
+  const record = readRecord(page.id, recoveryId);
   if (!record || record.scope !== scope || record.pageId !== page.id || record.version !== baseVersion || record.recoveryId !== recoveryId) return false;
   return record.digests.includes(savedContentDigest(page));
 }
@@ -178,8 +178,16 @@ export function matchesUnconfirmedSave(scope: string | null, page: NotePage, bas
 export function clearUnconfirmedSave(pageId: string, recoveryId?: string) {
   try {
     if (typeof localStorage === "undefined") return;
-    if (recoveryId && readRecord(pageId)?.recoveryId !== recoveryId) return;
-    localStorage.removeItem(UNCONFIRMED_SAVE_PREFIX + pageId);
+    const base = UNCONFIRMED_SAVE_PREFIX + pageId;
+    if (recoveryId) {
+      localStorage.removeItem(base + ":" + recoveryId);
+      return;
+    }
+    localStorage.removeItem(base);
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(base + ":")) localStorage.removeItem(key);
+    }
   } catch {
     // 無視。
   }

@@ -42,6 +42,7 @@ import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreShee
 import { getIdentityRevision, hasEstablishedIdentity, identityFetch, isIdentityCurrent, markIdentityEstablished, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import { cacheToken, currentIdentityScope, evictCached, evictCachedBelow, isCachedRow, PAGES_CACHE_KEY, pageCacheKey, persistentCacheReadable, readCached, subscribeNativeCacheScopeChange, subscribePersistentCacheWipe, writeCached, type CacheToken } from "@/lib/persistent-cache";
 import { clearAllUnconfirmedSaves, clearUnconfirmedSave, matchesUnconfirmedSave, recordUnconfirmedSave } from "@/lib/unconfirmed-saves";
+import { draftEntries, NoteDraftStorage, removeDrafts, storedDraft } from "@/lib/note-draft-storage";
 import { fetchWorkspacePageList, markWorkspacePageListMutated, type WorkspacePageListResult } from "@/lib/workspace-page-list";
 import { mergeRevalidatedPages, usePageListRevalidation, type PageListRevalidateOutcome } from "@/lib/page-list-sync";
 import { readLivePageTitle, setLivePageTitle, useLivePageList, withLivePageTitles } from "@/lib/live-page-titles";
@@ -50,6 +51,7 @@ import type { NoteContent, NotePage, NotePageSettings, NotePageSummary } from "@
 import { fmt, msg } from "@/lib/i18n/translate";
 
 const DRAFT_PREFIX = "notefable:page-draft:v1:";
+const draftStorage = new WeakMap<NoteSaveQueue, NoteDraftStorage>();
 const VALID_PAGE_ID = /^[A-Za-z0-9_-]{1,120}$/;
 // 空き時間に先読みした一覧をそのまま使ってよい時間。これより古ければ、初めてワークスペースを開くときに捨てて main と同じく読み直す。
 const PRELOADED_LIST_MAX_AGE_MS = 5 * 60_000;
@@ -207,14 +209,17 @@ function persistPage(page: NotePage | null | undefined, token: CacheToken) {
 }
 
 // ダイアログを開いた後に別タブが同じキーを更新していたら、その編集は破棄対象ではない。
-function readStoredNoteDraft(id: string): string | null | undefined {
-  try { return localStorage.getItem(DRAFT_PREFIX + id); }
+function readStoredNoteDraft(id: string, queue?: NoteSaveQueue): string | null | undefined {
+  try {
+    const slot = queue && draftStorage.get(queue);
+    return slot ? localStorage.getItem(slot.draftKey) : storedDraft(DRAFT_PREFIX + id);
+  }
   catch { return undefined; }
 }
 
 function hasLocalDraft(id: string) {
   try {
-    return localStorage.getItem(DRAFT_PREFIX + id) !== null || localStorage.getItem(CANVAS_DRAFT_PREFIX + id) !== null;
+    return storedDraft(DRAFT_PREFIX + id) !== null || storedDraft(CANVAS_DRAFT_PREFIX + id) !== null;
   } catch {
     return true;
   }
@@ -255,16 +260,18 @@ export function setCanvasDraftParserLoaderForTests(loader?: () => Promise<Canvas
 
 function readRawCanvasDraft(id: string): string | null {
   try {
-    const cached = localStorage.getItem(CANVAS_DRAFT_PREFIX + id);
+    const cached = storedDraft(CANVAS_DRAFT_PREFIX + id);
     return cached ? cached : null;
   } catch {
     return null;
   }
 }
 
-function removeRawCanvasDraft(id: string) {
+function removeRawCanvasDraft(id: string, raw: string) {
   try {
-    localStorage.removeItem(CANVAS_DRAFT_PREFIX + id);
+    const key = CANVAS_DRAFT_PREFIX + id;
+    const entry = draftEntries(key).next().value;
+    if (entry?.raw === raw) new NoteDraftStorage(key, entry).clear();
   } catch { /* 壊れた端末キャッシュの削除失敗は DB の本文に影響させない。 */ }
 }
 
@@ -283,20 +290,25 @@ function parseNoteDraft(cached: string, page: NotePage): NoteDraft | undefined {
   }
 }
 
-// 復元しようとした下書きが、すでにサーバーに保存されたページと同じ中身だったときに消す（NoteSaveQueue.draftAlreadySaved）。
-// 残すと次に開くたびに同じ判定をやり直し、端末の本文キャッシュも使えない。消す直前に読み直し、別のタブがその間に
-// 違う中身の下書き、または同じ中身でもこのページより新しい版を元にした下書きを書いていたら残す（そのタブの未保存の編集を消さない）。
-function dropSavedDraft(kind: PageKind, page: NotePage) {
-  const key = (isCanvasKind(kind) ? CANVAS_DRAFT_PREFIX : DRAFT_PREFIX) + page.id;
+// Skip backups the server has already confirmed, including a completed save
+// from the original tab that would hide a second editor's still-unsaved draft.
+function recoverDraft(page: NotePage, primary: string, canvasDraft?: NoteDraft) {
+  const kind = pageKindOf(page);
   try {
-    const cached = localStorage.getItem(key);
-    if (!cached) return;
-    const current = isCanvasKind(kind) ? loadedCanvasDraftParser?.parseCanvasDraft(kind, cached, page) : parseNoteDraft(cached, page);
-    if (current && draftSavedIn(current, page)) {
-      localStorage.removeItem(key);
-      clearUnconfirmedSave(page.id);
+    for (const entry of draftEntries(primary)) {
+      const backup = new NoteDraftStorage(primary, entry);
+      let draft: NoteDraft | undefined;
+      try {
+        draft = isCanvasKind(kind) ? canvasDraft ?? loadedCanvasDraftParser?.parseCanvasDraft(kind, entry.raw, page) : parseNoteDraft(entry.raw, page);
+      } catch { continue; }
+      canvasDraft = undefined;
+      if (!draft) continue;
+      if (!draftSavedIn(draft, page)) return { backup, draft };
+      backup.clear();
+      if (draft.recoveryId) clearUnconfirmedSave(page.id, draft.recoveryId);
     }
-  } catch { /* 読めない下書きは消さない（通常の復元と同じく、開いたときの処理に任せる）。 */ }
+  } catch { /* Opening still works if storage is unavailable. */ }
+  return { backup: new NoteDraftStorage(primary), draft: undefined };
 }
 
 // この端末に残るページの下書き（ノート・ホワイトボード・スライド）が、version より新しい版を元に書かれているか。そうなら、別のタブが
@@ -305,7 +317,7 @@ function dropSavedDraft(kind: PageKind, page: NotePage) {
 // サーバーから読み直したあとのいつもの復元に任せる。読めない下書きは無視する（通常の復元と同じ）。
 function storedDraftNewerThan(id: string, kind: PageKind, version: number): boolean {
   try {
-    const cached = localStorage.getItem((isCanvasKind(kind) ? CANVAS_DRAFT_PREFIX : DRAFT_PREFIX) + id);
+    const cached = storedDraft((isCanvasKind(kind) ? CANVAS_DRAFT_PREFIX : DRAFT_PREFIX) + id);
     if (!cached) return false;
     const draftVersion: unknown = JSON.parse(cached)?.version;
     return Number.isSafeInteger(draftVersion) && (draftVersion as number) > version;
@@ -711,16 +723,13 @@ export function useNotePages(
 
   const install = useCallback((page: NotePage, recoveredDraft?: NoteDraft) => {
     const kind = pageKindOf(page);
-    let draft: NoteDraft | undefined = recoveredDraft;
     if (isCanvasKind(kind)) {
       // ホワイトボード・スライドにノートの下書きは無い（古い画面が残したものは、ノートの本文として送ると断られ続けるので捨てる）。
       // 本体の下書き（CANVAS_DRAFT_PREFIX）は select 側で必要時だけ canvas-draft-parser を動的に読み込んで復元する。
       try { localStorage.removeItem(DRAFT_PREFIX + page.id); } catch { /* 壊れた端末キャッシュは DB の本文に影響させない。 */ }
-    } else if (!draft) try {
-      const cached = localStorage.getItem(DRAFT_PREFIX + page.id);
-      if (cached) draft = parseNoteDraft(cached, page);
-    } catch { /* 壊れた端末キャッシュは DB の本文に影響させない。 */ }
+    }
     const draftKey = (isCanvasKind(kind) ? CANVAS_DRAFT_PREFIX : DRAFT_PREFIX) + page.id;
+    const { draft, backup } = recoverDraft(page, draftKey, recoveredDraft);
     // 最後に書いた下書きの内容。保存の状態だけが変わった通知で、同じ（ホワイトボード・スライドでは最大 2 MB の）内容を書き直さない。
     let writtenDraft: { content: unknown; version: number } | null = null;
     const queueIdentityEpoch = identityEpochRef.current;
@@ -793,11 +802,11 @@ export function useNotePages(
       if (queue.dirty) warmLeaveSaveWorker();
       try {
         if (!queue.dirty) {
-          if (!preserveBackup) localStorage.removeItem(draftKey);
+          if (!preserveBackup) backup.clear();
           writtenDraft = null;
         }
         else if (!isCanvasKind(kind) || writtenDraft?.content !== queue.content || writtenDraft.version !== queue.version) {
-          localStorage.setItem(draftKey, JSON.stringify(queue.draft));
+          backup.write(JSON.stringify(queue.draft));
           writtenDraft = { content: queue.content, version: queue.version };
         }
         setBackupError("");
@@ -819,13 +828,12 @@ export function useNotePages(
       matchesUnconfirmedSave: (serverPage, baseVersion, recoveryId) =>
         isSameIdentity() && matchesUnconfirmedSave(currentIdentityScope(), serverPage, baseVersion, recoveryId),
     });
-    // 閉じる・再読み込みの直前の保存が届いて、古い版の下書きだけが残っていた。サーバーの版で開き、その下書きは片付ける。
-    if (queue.draftAlreadySaved) dropSavedDraft(kind, page);
+    draftStorage.set(queue, backup);
     // 応答喪失後に続けて入力して閉じた下書きを、確認済みの自分の版（version + 1）へ付け替えた。
     // 1 秒の自動保存を待たず再び閉じても整合が保てるよう、下書きの基準版もここで更新しておく。
     if (queue.draftRebased) {
       try {
-        localStorage.setItem(draftKey, JSON.stringify(queue.draft));
+        backup.write(JSON.stringify(queue.draft));
         writtenDraft = { content: queue.content, version: queue.version };
       } catch { /* 保存自体は queue.schedule() で続行し、旧版指紋も保存成功まで残る。 */ }
     }
@@ -924,7 +932,7 @@ export function useNotePages(
       if (rawDraft !== null) {
         if (loadedCanvasDraftParser) {
           prefetchedCanvasDraft = loadedCanvasDraftParser.parseCanvasDraft(prefetchedKind as CanvasKind, rawDraft, prefetchedEntry.page);
-          if (!prefetchedCanvasDraft) removeRawCanvasDraft(id);
+          if (!prefetchedCanvasDraft) removeRawCanvasDraft(id, rawDraft);
         } else {
           const prefetchSeq = invalidationSeq.current.get(id) ?? 0;
           pendingId.current = id;
@@ -949,7 +957,7 @@ export function useNotePages(
                 const rawAfter = readRawCanvasDraft(id);
                 if (rawAfter !== null) {
                   prefetchedCanvasDraft = parser.parseCanvasDraft(prefetchedKind as CanvasKind, rawAfter, prefetchedEntry.page);
-                  if (!prefetchedCanvasDraft) removeRawCanvasDraft(id);
+                  if (!prefetchedCanvasDraft) removeRawCanvasDraft(id, rawAfter);
                 }
               }
             }
@@ -1127,7 +1135,7 @@ export function useNotePages(
             const rawAfter = readRawCanvasDraft(id);
             if (rawAfter !== null) {
               recoveredCanvasDraft = parser.parseCanvasDraft(kind, rawAfter, fetched.page);
-              if (!recoveredCanvasDraft) removeRawCanvasDraft(id);
+              if (!recoveredCanvasDraft) removeRawCanvasDraft(id, rawAfter);
             }
           }
         }
@@ -1633,8 +1641,8 @@ export function useNotePages(
         // ネイティブの常駐キャッシュ通知（preserveDrafts）では未保存の下書きを消さない（ゴミ箱から復元したときに戻せるようにする）。
         if (!preserveDrafts) {
           try {
-            localStorage.removeItem(DRAFT_PREFIX + id);
-            localStorage.removeItem(CANVAS_DRAFT_PREFIX + id);
+            removeDrafts(DRAFT_PREFIX + id);
+            removeDrafts(CANVAS_DRAFT_PREFIX + id);
           } catch { /* 古い下書きを、復元後の本文に重ねない。 */ }
           clearUnconfirmedSave(id);
         }
@@ -1762,7 +1770,8 @@ export function useNotePages(
           const current = localStorage.getItem(done.draftKey);
           if (current !== null && draftFingerprint(current) === done.draftFingerprint) {
             localStorage.removeItem(done.draftKey);
-            clearUnconfirmedSave(done.pageId);
+            const recoveryId: unknown = JSON.parse(current)?.recoveryId;
+            if (typeof recoveryId === "string") clearUnconfirmedSave(done.pageId, recoveryId);
           }
         } catch { /* localStorage へのアクセス失敗は無視する。 */ }
       }
@@ -1821,12 +1830,11 @@ export function useNotePages(
               : { ...inFlight.content, version: inFlight.version },
           );
         }
-        const draftKey = (isCanvas ? CANVAS_DRAFT_PREFIX : DRAFT_PREFIX) + queue.pageId;
-        let fp: string | undefined;
-        try {
-          const rawDraft = localStorage.getItem(draftKey);
-          if (rawDraft !== null) fp = draftFingerprint(rawDraft);
-        } catch { /* localStorage が使えない環境でも保存自体は送る。 */ }
+        // Bind the worker acknowledgement to this queue's exact backup. A
+        // different tab can already have edited this page by the time we leave.
+        const backup = draftStorage.get(queue);
+        const draftKey = backup?.draftKey ?? (isCanvas ? CANVAS_DRAFT_PREFIX : DRAFT_PREFIX) + queue.pageId;
+        const fp = backup?.fingerprint();
 
         const started = metaSequence.current;
         const token = cacheToken();
@@ -1968,7 +1976,7 @@ export function useNotePages(
           queues.current.delete(current.page.id);
           invalidatePageCache(current.page.id);
           clearUnconfirmedSave(current.page.id);
-          try { localStorage.removeItem(CANVAS_DRAFT_PREFIX + current.page.id); } catch { /* 下書きが残っても、開き直したときに衝突として出るだけ。 */ }
+          try { draftStorage.get(current)?.clear(); } catch { /* Keep the backup if storage is unavailable. */ }
           upsertSummary(latest);
         } else {
           current.loadLatest(latest);
@@ -2020,7 +2028,7 @@ export function useNotePages(
       if (rejected && !rejected.hasRejectedBlocks) throw new Error(unsaved);
       const rejectedRevision = rejected?.currentRevision;
       const rejectedDraft = rejected ? JSON.stringify(rejected.draft) : undefined;
-      const backup = rejected ? readStoredNoteDraft(id) : undefined;
+      const backup = rejected ? readStoredNoteDraft(id, rejected) : undefined;
       // サブページも一緒にゴミ箱へ入る。開いている（未保存の）サブページも先に保存する。
       // 待っている間に増えた・動いたサブページも含めるよう、最新の一覧（pagesRef）から辿る。
       for (const childId of descendantIdsOf(pagesRef.current, id)) {
@@ -2032,7 +2040,7 @@ export function useNotePages(
       // キャンセル・DELETE 失敗時には、端末の下書きもキューもそのまま残す。
       if (rejected) {
         const unchanged = () => queues.current.get(id) === rejected && rejected.currentRevision === rejectedRevision
-          && rejected.hasRejectedBlocks && readStoredNoteDraft(id) === backup;
+          && rejected.hasRejectedBlocks && readStoredNoteDraft(id, rejected) === backup;
         if (!confirmDiscardRejectedDraft || !unchanged()) throw new Error(unsaved);
         if (!confirmDiscardRejectedDraft()) return false;
         if (!unchanged()) throw new Error(unsaved);
@@ -2056,8 +2064,8 @@ export function useNotePages(
         if (pendingId.current === removedId) cancelPending();
         // 確認後に届いた別タブの編集、未読の子ページの下書きは、復元時に回収できるよう残す。
         // 通常の flush に成功した下書きは保存キュー自身がすでに片付けている。
-        if (removedId === id && rejectedDraft !== undefined && readStoredNoteDraft(id) === rejectedDraft) {
-          try { localStorage.removeItem(DRAFT_PREFIX + id); } catch { /* ストレージが使用不能なら残す */ }
+        if (removedId === id && rejectedDraft !== undefined && readStoredNoteDraft(id, rejected) === rejectedDraft) {
+          try { if (rejected) draftStorage.get(rejected)?.clear(); } catch { /* ストレージが使用不能なら残す */ }
         }
         if (hasLocalDraft(removedId)) continue;
         clearUnconfirmedSave(removedId);

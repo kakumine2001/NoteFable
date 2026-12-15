@@ -332,6 +332,8 @@ function createFakeBrowser(initialHref = "https://app.notefable.com/app?view=pag
   };
 
   const fakeStorage = {
+    get length() { return storage.size; },
+    key: (index: number) => [...storage.keys()][index] ?? null,
     getItem: (key: string) => storage.get(key) ?? null,
     setItem: (key: string, value: string) => { storage.set(key, value); },
     removeItem: (key: string) => { storage.delete(key); },
@@ -5861,7 +5863,8 @@ describe("useNotePages leave-page save reliability", () => {
     const draftKey = "notefable:page-draft:v1:p1";
     const rawDraft = browser.storage.get(draftKey)!;
     expect(rawDraft).toBeTruthy();
-    expect(browser.storage.has(UNCONFIRMED_SAVE_PREFIX + "p1")).toBe(true);
+    const confirmation = UNCONFIRMED_SAVE_PREFIX + "p1:" + JSON.parse(rawDraft).recoveryId;
+    expect(browser.storage.has(confirmation)).toBe(true);
 
     // Unmount and remount cleanly on the workspace root (no dirty queue in memory), then SW delivers leave-save-done for that exact draft.
     hookRuntime.reset();
@@ -5873,7 +5876,7 @@ describe("useNotePages leave-page save reliability", () => {
     await settle();
 
     expect(browser.storage.has(draftKey)).toBe(false);
-    expect(browser.storage.has(UNCONFIRMED_SAVE_PREFIX + "p1")).toBe(false);
+    expect(browser.storage.has(confirmation)).toBe(false);
   });
 
   it("routes changeIcon through a cached background queue instead of bypassing to PUT /icon and causing a self-inflicted 409 (Bug 5a)", async () => {

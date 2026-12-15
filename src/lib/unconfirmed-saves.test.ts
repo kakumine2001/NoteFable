@@ -88,7 +88,9 @@ describe("unconfirmed-saves", () => {
     recordUnconfirmedSave("scope", basePage.id, 1, first, "queue-a");
     expect(matchesUnconfirmedSave("scope", first, 1, "queue-b")).toBe(false);
     recordUnconfirmedSave("scope", basePage.id, 1, second, "queue-b");
+    expect(matchesUnconfirmedSave("scope", first, 1, "queue-a")).toBe(true);
     clearUnconfirmedSave(basePage.id, "queue-a");
+    expect(matchesUnconfirmedSave("scope", first, 1, "queue-a")).toBe(false);
     expect(matchesUnconfirmedSave("scope", first, 1, "queue-b")).toBe(false);
     expect(matchesUnconfirmedSave("scope", second, 1, "queue-b")).toBe(true);
   });
@@ -104,10 +106,10 @@ describe("unconfirmed-saves", () => {
 
     recordUnconfirmedSave("scope-a", "page-2", 1, basePage, "queue-a");
     clearUnconfirmedSave("page-1");
-    expect(localStorage.getItem(UNCONFIRMED_SAVE_PREFIX + "page-1")).toBeNull();
-    expect(localStorage.getItem(UNCONFIRMED_SAVE_PREFIX + "page-2")).not.toBeNull();
+    expect(localStorage.getItem(UNCONFIRMED_SAVE_PREFIX + "page-1:queue-a")).toBeNull();
+    expect(localStorage.getItem(UNCONFIRMED_SAVE_PREFIX + "page-2:queue-a")).not.toBeNull();
 
     clearAllUnconfirmedSaves();
-    expect(localStorage.getItem(UNCONFIRMED_SAVE_PREFIX + "page-2")).toBeNull();
+    expect(localStorage.getItem(UNCONFIRMED_SAVE_PREFIX + "page-2:queue-a")).toBeNull();
   });
 });

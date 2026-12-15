@@ -216,6 +216,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
       && options?.matchesUnconfirmedSave?.(page, draft.version, draft.recoveryId),
     );
     this.draftRebased = rebased;
+    if (rebased) this.recoveryId = draft?.recoveryId;
     if (draft && !this.draftAlreadySaved) {
       this.content = noteContentOf(draft);
       this.revision = 1;
