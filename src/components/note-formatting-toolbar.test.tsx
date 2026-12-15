@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NoteFormattingToolbar, NoteFormattingToolbarController } from "./note-editor";
 import { readState } from "./note-native-edit-bar";
 
-const state = vi.hoisted(() => ({ ask: vi.fn(), hasAsk: true }));
+const state = vi.hoisted(() => ({ ask: vi.fn(), hasAsk: true, useVirtualKeyboard: vi.fn(() => false) }));
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useContext: () => state.hasAsk ? state.ask : null,
@@ -20,6 +20,7 @@ vi.mock("@blocknote/react", async (original) => ({
   useComponentsContext: () => ({ FormattingToolbar: { Select: "select" } }),
   useEditorState: ({ selector }: { selector: () => unknown }) => selector(),
   usePortalElement: () => undefined,
+  useVirtualKeyboard: () => state.useVirtualKeyboard(),
 }));
 vi.mock("@/components/i18n-provider", () => ({ useT: () => (key: string) => key }));
 vi.mock("@/lib/theme", () => ({ useTheme: vi.fn() }));
@@ -86,7 +87,7 @@ function expectGroups(...groups: string[]) {
     .toEqual(groups.flatMap((name, index) => index ? ["|", name] : [name]));
   return items;
 }
-const controller = (nativeEditBar = false) => NoteFormattingToolbarController({ nativeEditBar });
+const controller = (nativeEditBar = false, hidden = false) => NoteFormattingToolbarController({ nativeEditBar, hidden });
 function expectHidden() {
   expect(NoteFormattingToolbar()).toBeNull();
   expect(controller()).toBeNull();
@@ -96,6 +97,7 @@ beforeEach(() => {
   editor.prosemirrorState = textState();
   state.hasAsk = true;
   state.ask.mockClear();
+  state.useVirtualKeyboard.mockClear();
 });
 
 describe("note formatting toolbar", () => {
@@ -151,6 +153,14 @@ describe("note formatting toolbar", () => {
     expect(state.ask).toHaveBeenCalledWith({ text: "Hello" });
     state.hasAsk = false;
     expectHidden();
+  });
+  it("keeps useVirtualKeyboard subscribed while hiding the controller for dividers, touch media, and native edit bars", () => {
+    editor.prosemirrorState = nodeState("divider");
+    expect(controller()).toBeNull();
+    editor.prosemirrorState = textState();
+    expect(controller(false, true)).toBeNull();
+    expect(controller(true)).toBeNull();
+    expect(state.useVirtualKeyboard).toHaveBeenCalledTimes(3);
   });
 });
 

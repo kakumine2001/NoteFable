@@ -4,7 +4,7 @@ import { BlockNoteSchema, createCodeBlockSpec, createExtension, createHeadingBlo
 import { codeBlockOptions, syntaxHighlighter } from "@blocknote/code-block";
 import { BlockNoteView } from "@blocknote/ariakit";
 import { SideMenuExtension, SuggestionMenu, filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from "@blocknote/core/extensions";
-import { BasicTextStyleButton, BlockColorsItem, ColorStyleButton, CreateLinkButton, DragHandleMenu, FileCaptionButton, FileDeleteButton, FileDownloadButton, FilePanel, FilePanelController, FilePreviewButton, FileRenameButton, FormattingToolbar, FormattingToolbarController, SideMenu, SideMenuController, SuggestionMenuController, TableCellMergeButton, TableColumnHeaderItem, TableRowHeaderItem, getDefaultReactSlashMenuItems, useBlockNoteEditor, useComponentsContext, useCreateBlockNote, useDictionary, useEditorState, useExtensionState, usePortalElement, type DefaultReactSuggestionItem, type FilePanelProps, type SuggestionMenuProps } from "@blocknote/react";
+import { BasicTextStyleButton, BlockColorsItem, ColorStyleButton, CreateLinkButton, DragHandleMenu, FileCaptionButton, FileDeleteButton, FileDownloadButton, FilePanel, FilePanelController, FilePreviewButton, FileRenameButton, FormattingToolbar, FormattingToolbarController, SideMenu, SideMenuController, SuggestionMenuController, TableCellMergeButton, TableColumnHeaderItem, TableRowHeaderItem, getDefaultReactSlashMenuItems, useBlockNoteEditor, useComponentsContext, useCreateBlockNote, useDictionary, useEditorState, useExtensionState, usePortalElement, useVirtualKeyboard, type DefaultReactSuggestionItem, type FilePanelProps, type SuggestionMenuProps } from "@blocknote/react";
 import { CalendarDays, Check, CheckSquare, ChevronRight, Code2, Columns2, Columns3, Columns4, Copy, GripVertical, Heading1, ImagePlus, Lightbulb, ListTree, Loader2, Palette, Radical, Shapes, Sigma, Trash2, Heading2, Heading3, List, ListOrdered, Minus, Plus, Quote, Table, Text, Type, Upload } from "lucide-react";
 import { Fragment, createContext, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref, type RefObject } from "react";
 import "@blocknote/ariakit/style.css";
@@ -670,15 +670,17 @@ function NativeMediaToolbar() {
   return action === "merge" ? <FormattingToolbar><TableCellMergeButton /></FormattingToolbar> : null;
 }
 
-export function NoteFormattingToolbarController({ nativeEditBar }: { nativeEditBar: boolean }) {
+export function NoteFormattingToolbarController({ nativeEditBar, hidden = false }: { nativeEditBar: boolean; hidden?: boolean }) {
   const editor = useBlockNoteEditor(schema);
   const onAskAi = useContext(NoteAskAiContext);
+  // 最後の useVirtualKeyboard が外れると BlockNote がキーボードの高さ基準を 0 に戻すため、隠している間も購読を保つ。
+  useVirtualKeyboard();
   const visible = useEditorState({ editor, selector: () => {
     const state = readFormattingToolbarState(editor, !nativeEditBar && Boolean(onAskAi));
     return nativeEditBar ? state.media || (state.isEditable && state.cellSelection) : state.visible;
   } });
   // 中身だけ消すと BlockNote のポップオーバーが前の表示と Escape の処理を残す。
-  if (!visible) return null;
+  if (hidden || !visible) return null;
   return <FormattingToolbarController formattingToolbar={nativeEditBar ? NativeMediaToolbar : NoteFormattingToolbar} />;
 }
 
@@ -1312,7 +1314,7 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
       // 型の上の Block は BlockNote 既定のスキーマ。コールアウトを含むこのエディターの文書も、保存する JSON としては同じ形。
       onChange(editor.document as unknown as NoteContent["blocks"]);
     }}>
-      {!selectedMediaId && <NoteFormattingToolbarController nativeEditBar={nativeEditBar} />}
+      <NoteFormattingToolbarController nativeEditBar={nativeEditBar} hidden={Boolean(selectedMediaId)} />
       <FilePanelController filePanel={NoteFilePanel} />
       {!hideSideMenu && <SideMenuController sideMenu={NoteSideMenu} floatingUIOptions={sideMenuFloatingOptions} />}
       <SuggestionMenuController triggerCharacter="/" suggestionMenuComponent={SlashMenu} getItems={async (query): Promise<SlashItem[]> => slashItems(query)} />
