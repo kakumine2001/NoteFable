@@ -43,7 +43,7 @@ const drawingProperties = {
   pressures: { type: ["array", "null"], items: { type: "number" }, description: "Pen pressure 0–1 per point." },
   closed: nullableBoolean,
   strokeColor: nullableString, backgroundColor: nullableString, textColor: nullableString,
-  strokeWidth: { type: ["number", "string", "null"], description: "1–16 (up to 32 for pen/highlighter), or thin, medium, bold." },
+  strokeWidth: { type: ["number", "string", "null"], description: "Shapes/lines: 1–16 or thin/medium/bold. Pen/highlighter: 0.5–16 or thin(0.5)/medium(1)/bold(2)/extraBold(4)." },
   strokeStyle: optionalChoice(...AI_STROKE_STYLES),
   fillStyle: optionalChoice("solid", "hachure", "cross-hatch"),
   roughness: { type: ["integer", "null"], enum: [0, 1, 2, null] },

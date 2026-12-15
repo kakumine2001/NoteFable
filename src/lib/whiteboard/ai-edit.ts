@@ -1,5 +1,5 @@
 import {
-  canvasSettings, checkDrawingBounds, convertSkeletons, drawElement, drawingBounds, drawingFont, drawingGroups,
+  canvasSettings, checkDrawingBounds, convertSkeletons, drawElement, drawingBounds, drawingColor, drawingFont, drawingGroups,
   drawingStyle, MAX_AI_TEXT_LENGTH, MAX_SCENE_ELEMENTS, nativeMindmap, numberIn, placeBlock as placeDrawing, sanitizeText, sourceText, type DRAW_TYPES,
 } from "./ai-drawing";
 import { diagramToWhiteboard } from "./diagram";
@@ -2016,7 +2016,7 @@ function applyWhiteboardEditsAt(
       const lockedBoundText = target.type === "frame" || target.type === "text"
         ? undefined
         : session.boundTexts(target.id).find((item) => item.locked === true);
-      if (lockedBoundText && (op.text != null || op.fontSize != null || op.fontFamily != null || op.angle != null || op.opacity != null)) {
+      if (lockedBoundText && (op.text != null || op.fontSize != null || op.fontFamily != null || op.textColor != null || op.angle != null || op.opacity != null)) {
         throw new WhiteboardEditError(`Operation #${i + 1} (update_element): element ${quoteId(target.id)} has locked bound text ${quoteId(lockedBoundText.id)}. Unlock it first.`);
       }
 
@@ -2164,9 +2164,21 @@ function applyWhiteboardEditsAt(
         }
       }
 
-      const style = drawingStyle(target.type, op);
+      const style = target.type === "frame" ? {} : drawingStyle(target.type, op);
       // strokeStyle was already applied and summarized above.
       delete style.strokeStyle;
+      if (target.type === "text") {
+        delete style.backgroundColor;
+        delete style.fillStyle;
+        delete style.strokeWidth;
+        delete style.roundness;
+      } else if (target.type === "image") {
+        delete style.backgroundColor;
+        delete style.strokeColor;
+        delete style.fillStyle;
+        delete style.strokeWidth;
+        delete style.roughness;
+      }
       let restyled = false;
       for (const [key, value] of Object.entries(style)) {
         if (storedEqual(target[key], value)) continue;
@@ -2184,6 +2196,14 @@ function applyWhiteboardEditsAt(
         const family = drawingFont(op.fontFamily);
         if (label && label.fontFamily !== family) {
           label.fontFamily = family;
+          restyled = true;
+        }
+      }
+      if (op.textColor != null) {
+        const label = textElementOf();
+        const ink = drawingColor(op.textColor, "stroke");
+        if (label && label.strokeColor !== ink) {
+          label.strokeColor = ink;
           restyled = true;
         }
       }

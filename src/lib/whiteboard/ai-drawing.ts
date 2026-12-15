@@ -3,7 +3,7 @@ import type { ExcalidrawElementSkeleton } from "@excalidraw/element/transform";
 import { safeSlice } from "@/lib/page-ai/clip";
 import { ensureTextMetrics, freeTextLayout } from "./ai-label";
 import { addBoundRef, computeArrowGeometry, elementBounds, isArrowBindableElement, quoteId, unionBoxes, WhiteboardEditError, type Box } from "./ai-layout";
-import { FONT_SIZE_PX, HEX_COLOR, NAMED_COLORS } from "./ai-style";
+import { FONT_SIZE_PX, HEX_COLOR, NAMED_COLORS, STICKY_DEFAULT } from "./ai-style";
 import { normalizeExternalLink } from "./links";
 import { mindmapSkeletons } from "./mindmap/elements";
 import { defaultMindmapDirection } from "./mindmap/layout";
@@ -19,6 +19,7 @@ const MAX_POINTS = 2_000;
 const LIMIT = 50_000;
 const FONT_FAMILIES = { normal: 6, hand: 5, code: 8 };
 const STROKE_WIDTHS = { thin: 1, medium: 2, bold: 4 };
+const FREEDRAW_STROKE_WIDTHS = { thin: 0.5, medium: 1, bold: 2, extraBold: 4 };
 const ARROWHEADS = ["none", "arrow", "triangle", "dot", "bar"] as const;
 
 export type Fields = Record<string, unknown>;
@@ -31,9 +32,12 @@ export function fields(value: unknown, name: string): Fields {
 
 export function sanitizeText(raw: string, maxLength = MAX_AI_TEXT_LENGTH): string {
   const cleaned = raw.replace(/\r\n?/g, "\n").replace(/\u0000/g, "")
-    .replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "")
-    .replace(/\bdata:/gi, "data :").replace(/\/api\/pages\/files\?/gi, "/api/pages/files ?").trim();
-  return safeSlice(cleaned, maxLength).trimEnd();
+    .replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "").trim();
+  const guarded = cleaned
+    .replace(/^data:/i, "data :")
+    .replace(/\bdata:([a-z]+\/[a-z0-9.+-]+[;,])/gi, "data :$1")
+    .replace(/\/api\/pages\/files\?/gi, "/api/pages/files ?");
+  return safeSlice(guarded, maxLength).trimEnd();
 }
 
 export function sourceText(value: unknown): string {
@@ -70,12 +74,20 @@ function color(value: unknown, channel: "stroke" | "fill"): string {
 export function canvasSettings(value: unknown): WhiteboardAppState {
   const input = fields(value, "canvas");
   const result: WhiteboardAppState = {};
-  if (input.backgroundColor != null) result.viewBackgroundColor = color(input.backgroundColor, "fill");
+  if (input.backgroundColor != null) {
+    const bg = color(input.backgroundColor, "fill");
+    if (bg === "transparent") throw new WhiteboardEditError("Canvas backgroundColor must be opaque.");
+    result.viewBackgroundColor = bg;
+  }
   if (input.grid != null) {
     if (typeof input.grid !== "boolean") throw new WhiteboardEditError("grid must be a boolean.");
     result.gridModeEnabled = input.grid;
   }
   return result;
+}
+
+export function drawingColor(value: unknown, channel: "stroke" | "fill" = "stroke"): string {
+  return color(value, channel);
 }
 
 export function drawingFontSize(value: unknown, fallback: number): number {
@@ -96,8 +108,8 @@ export function drawingStyle(type: string, input: Fields): Fields {
   if (input.strokeStyle != null) style.strokeStyle = choice(input.strokeStyle, "strokeStyle", ["solid", "dashed", "dotted"]);
   if (input.strokeWidth != null) {
     style.strokeWidth = typeof input.strokeWidth === "string"
-      ? preset(STROKE_WIDTHS, input.strokeWidth, "strokeWidth")
-      : numberIn(input.strokeWidth, "strokeWidth", 1, type === "freedraw" ? 32 : 16);
+      ? preset(type === "freedraw" ? FREEDRAW_STROKE_WIDTHS : STROKE_WIDTHS, input.strokeWidth, "strokeWidth")
+      : numberIn(input.strokeWidth, "strokeWidth", type === "freedraw" ? 0.5 : 1, 16);
   }
   if (input.roughness != null) {
     if (![0, 1, 2].includes(input.roughness as number)) throw new WhiteboardEditError("roughness must be 0, 1 or 2.");
@@ -250,9 +262,9 @@ export function drawElement(input: Fields, options: {
   const skeleton: Fields = {
     type, id: options.id, frameId: options.frameId, groupIds: options.groups(input.group, options.frameId),
     locked: input.locked === true, roughness: 0, fillStyle: "solid", strokeStyle: "solid",
-    strokeWidth: highlighter ? 16 : sticky ? 1 : 2, opacity: highlighter ? 40 : 100,
-    strokeColor: palette != null ? color(palette, "stroke") : highlighter ? "#ffd43b" : sticky ? "#ffdf6b" : "#1e1e1e",
-    backgroundColor: shape && palette != null ? color(palette, "fill") : sticky ? "#fff3bf" : "transparent",
+    strokeWidth: highlighter ? 4 : type === "freedraw" ? 1 : sticky ? 1 : 2, opacity: highlighter ? 40 : 100,
+    strokeColor: palette != null ? color(palette, "stroke") : highlighter ? "#ffd43b" : sticky ? STICKY_DEFAULT.stroke : "#1e1e1e",
+    backgroundColor: shape && palette != null ? color(palette, "fill") : sticky ? STICKY_DEFAULT.fill : "transparent",
     ...style,
   };
   if (input.link != null) {
@@ -262,7 +274,7 @@ export function drawElement(input: Fields, options: {
   }
   const binding = type === "arrow" ? boundPath(input, options.resolve) : undefined;
   if (path) {
-    const arrowType = choice(input.arrowType ?? "sharp", "arrowType", ["sharp", "round", "elbowed"]);
+    const arrowType = choice(input.arrowType ?? (type === "arrow" && input.roundness === "round" ? "round" : "sharp"), "arrowType", ["sharp", "round", "elbowed"]);
     const elbowed = type === "arrow" && arrowType === "elbowed";
     const geometry = pathGeometry(binding ? { points: binding.points } : input, type === "line", elbowed);
     Object.assign(skeleton, geometry);
@@ -272,7 +284,7 @@ export function drawElement(input: Fields, options: {
         && pressures.every((v) => typeof v === "number" && v >= 0 && v <= 1);
       skeleton.pressures = valid ? pressures : [];
       skeleton.simulatePressure = !valid;
-      skeleton.strokeOptions = { variability: highlighter ? "none" : "variable", streamline: 0.5 };
+      skeleton.strokeOptions = { variability: highlighter ? "constant" : "variable", streamline: 0.5 };
     } else if (type === "arrow") {
       skeleton.elbowed = elbowed;
       skeleton.roundness = arrowType === "round" ? { type: 2 } : null;

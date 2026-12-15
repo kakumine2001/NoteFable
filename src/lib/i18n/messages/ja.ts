@@ -1371,7 +1371,7 @@ export const ja: Record<string, string> = {
   "Drawings, diagrams, and boards": "イラスト、図解、ボード",
   "Outline and slide deck": "構成案とスライド",
   "What should the note cover? Write a topic, outline, or instructions…": "ノートに何を書きますか？テーマ、構成、指示を入力…",
-  "What should AI draw or organize on the whiteboard? Describe a sketch, diagram, mind map, or board…": "AI にホワイトボードで何を描いたり整理したりしてほしい？ スケッチ、図解、マインドマップ、ボードなどを説明してね…",
+  "What should AI draw or organize on the whiteboard? Describe a sketch, diagram, mind map, or board…": "ホワイトボードに何を描いたり整理したりしますか？スケッチ、図解、マインドマップ、ボードなどを入力…",
   "What should the slides be about? Write a topic or key instructions…": "スライドの内容は？テーマや主な指示を入力…",
   "Study guide": "学習ガイド",
   "Outline": "アウトライン",

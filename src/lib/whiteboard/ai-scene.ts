@@ -99,7 +99,10 @@ export async function buildWhiteboardScene(value: unknown, options: { allowedPag
   const byRef = new Map<string, WhiteboardElement>();
   if (board) {
     const byId = new Map(board.data.elements.map((el) => [el.id, el]));
-    for (const [ref, id] of refs) byRef.set(ref, byId.get(id)!);
+    for (const [ref, id] of Object.entries(board.created)) {
+      const target = byId.get(id);
+      if (target) byRef.set(ref, target);
+    }
   }
   const summaryLines: string[] = [];
   const counts = new Map<string, number>();
@@ -166,7 +169,7 @@ export async function buildWhiteboardScene(value: unknown, options: { allowedPag
   // Explicit frames reserve their own area. Find a spot *inside* for children
   // without coordinates, otherwise Excalidraw would clip them out of view.
   const frameBlocks = blocks.filter((b) => b.spec.type === "frame");
-  const explicit = frameBlocks.filter(({ spec }) => spec.width != null);
+  const explicit = frameBlocks.filter(({ spec }) => ["x", "y", "width", "height"].some((key) => spec[key] != null));
   for (const frame of explicit) {
     const box = frameBox(frame.spec, []);
     const children = blocks.filter((b) => b.frameId === frame.id);

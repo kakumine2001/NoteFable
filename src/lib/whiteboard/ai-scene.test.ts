@@ -91,17 +91,17 @@ describe("editable whiteboard scenes", () => {
     const [pen, marker, fallback] = await draw(
       { type: "freedraw", points, pressures: [0.2, 1, 0.1] },
       { type: "highlighter", points, x: 5, y: -10 },
-      { type: "freedraw", points, pressures: [1, 2], strokeWidth: 32, opacity: 0 },
+      { type: "freedraw", points, pressures: [1, 2], strokeWidth: "thin", opacity: 0 },
     );
     expect(pen).toMatchObject({
-      type: "freedraw", x: 10, y: 20, width: 20, height: 35, strokeWidth: 2, opacity: 100,
+      type: "freedraw", x: 10, y: 20, width: 20, height: 35, strokeWidth: 1, opacity: 100,
       pressures: [0.2, 1, 0.1], simulatePressure: false, strokeOptions: { variability: "variable", streamline: 0.5 },
     });
     expect(marker).toMatchObject({
-      type: "freedraw", x: 15, y: 10, width: 20, height: 35, strokeWidth: 16, opacity: 40, strokeColor: "#ffd43b",
-      pressures: [], simulatePressure: true, strokeOptions: { variability: "none", streamline: 0.5 },
+      type: "freedraw", x: 15, y: 10, width: 20, height: 35, strokeWidth: 4, opacity: 40, strokeColor: "#ffd43b",
+      pressures: [], simulatePressure: true, strokeOptions: { variability: "constant", streamline: 0.5 },
     });
-    expect(fallback).toMatchObject({ strokeWidth: 32, opacity: 0, simulatePressure: true, pressures: [] });
+    expect(fallback).toMatchObject({ strokeWidth: 0.5, opacity: 0, simulatePressure: true, pressures: [] });
   });
 
   it("binds either or both ends, including forward refs, and preserves free points, labels and arrowheads", async () => {
@@ -139,7 +139,7 @@ describe("editable whiteboard scenes", () => {
     expect(free).toMatchObject({ x: 0, y: 40, originalText: text, fontFamily: 8, width: 130, autoResize: false, link: "mailto:user@example.com" });
     expect(free.text).toContain("\n");
     expect(free.height).toBeGreaterThan(25);
-    expect(sticky).toMatchObject({ strokeColor: "#ffdf6b", backgroundColor: "#fff3bf" });
+    expect(sticky).toMatchObject({ strokeColor: "#e67700", backgroundColor: "#fff3bf" });
     expect(label).toMatchObject({ containerId: sticky.id, fontFamily: 6, originalText: "Reminder" });
   });
 
@@ -285,7 +285,7 @@ describe("drawing edits", () => {
   it("rejects updates to locked elements, bound text and drawing outside a locked frame", async () => {
     const [shape, label] = await draw({ ...rectangle, text: "Test" });
     const update = (elements: WhiteboardElement[], style: object) => applyWhiteboardEdits({ elements }, [{ op: "update_element", elementId: shape.id, ...style }]);
-    for (const style of [{ fontFamily: "code" }, { angle: 30 }]) {
+    for (const style of [{ fontFamily: "code" }, { textColor: "#ffffff" }, { angle: 30 }]) {
       expect(() => update([shape, { ...label, locked: true }], style)).toThrow(/locked/);
     }
     expect(() => update([{ ...shape, locked: true }, label], { opacity: 1 })).toThrow(/locked/);
@@ -293,5 +293,39 @@ describe("drawing edits", () => {
     expect(() => applyWhiteboardEdits({ elements: [frame] }, [
       { op: "draw", elementType: "line", frameId: frame.id, points: [[100, 100], [250, 250]] },
     ])).toThrow(/locked/);
+  });
+
+  it("preserves ordinary mid-text 'data:', supports textColor/round arrows, rejects transparent canvas, and ignores incompatible frame/text styles", async () => {
+    const { data } = await buildWhiteboardScene({
+      elements: [
+        { type: "text", x: 10, y: 10, text: "Raw data: 42" },
+        { type: "stickynote", x: 10, y: 80, text: "Note" },
+        { type: "arrow", points: [[0, 0], [100, 50]], roundness: "round" },
+      ],
+    });
+    checkScene(data);
+    expect(data.elements[0]).toMatchObject({ originalText: "Raw data: 42" });
+    expect(data.elements[1]).toMatchObject({ type: "stickynote", strokeColor: "#e67700", backgroundColor: "#fff3bf" });
+    const arrow = data.elements.find((el) => el.type === "arrow")!;
+    expect(arrow.roundness).toEqual({ type: 2 });
+
+    await expect(buildWhiteboardScene({ canvas: { backgroundColor: "transparent" }, elements: [rectangle] })).rejects.toThrow(/opaque/i);
+
+    const edited = applyWhiteboardEdits({ elements: [] }, [
+      { op: "draw", elementType: "rectangle", ref: "r", x: 0, y: 0, width: 140, height: 80, text: "Box" },
+      { op: "draw", elementType: "text", ref: "t", x: 0, y: 120, text: "Label" },
+      { op: "add_frame", ref: "f", text: "Group" },
+      { op: "update_element", elementId: "r", textColor: "#ffffff" },
+      { op: "update_element", elementId: "t", backgroundColor: "#ff0000", fillStyle: "hachure", strokeWidth: 4, roundness: "round" },
+      { op: "update_element", elementId: "f", backgroundColor: "#ff0000", angle: 45, opacity: 50 },
+    ]);
+    checkScene(edited.data);
+    const boxLabel = edited.data.elements.find((el) => el.type === "text" && el.containerId);
+    expect(boxLabel?.strokeColor).toBe("#ffffff");
+    const freeText = edited.data.elements.find((el) => el.type === "text" && !el.containerId);
+    expect(freeText?.backgroundColor).toBe("transparent");
+    const frameEl = edited.data.elements.find((el) => el.type === "frame");
+    expect(frameEl?.angle).toBe(0);
+    expect(frameEl?.opacity).toBe(100);
   });
 });
