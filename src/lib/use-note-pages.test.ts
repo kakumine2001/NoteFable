@@ -6047,6 +6047,64 @@ describe("useNotePages leave-page save reliability", () => {
     expect(requests).toHaveBeenCalledTimes(2);
   });
 
+  it("preserves the original bytes of a repaired conflict while verifying the owner", async () => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    storage.set(IDENTITY_HINT_KEY, "1");
+    verifyPersistentCacheAccount("user:0000000000000001");
+    const server = makePage("p1", "Server", 2);
+    const original = JSON.stringify({ title: "Local", version: 1, blocks: [
+      { id: "p", type: "paragraph", props: { textColor: "#333" }, content: [], children: [] },
+    ] });
+    const key = "notefable:page-draft:v1:p1";
+    storage.set(key, original);
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ pages: [makeSummary(server)], groups: [], page: server })));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    expect(hook.current.active?.readCurrent().status).toBe("conflict");
+    expect(verifyPersistentCacheAccount("guest")).toBe(true);
+    await settle();
+    expect(hook.current.active?.readCurrent().status).toBe("conflict");
+    expect(storage.get(key)).toBe(original);
+  });
+
+  it("retires a confirmed background draft even during a delayed ownership check", async () => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    storage.set(IDENTITY_HINT_KEY, "1");
+    stubServiceWorker();
+    verifyPersistentCacheAccount("user:0000000000000001");
+    const page = makePage("p1", "Initial");
+    const other = makePage("p2", "Second");
+    const next = makePage("p1", "After confirmation", 3);
+    const blocked = deferred<Response>();
+    let verifying = false;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url === "/api/pages/p1") return jsonResponse({ page: verifying ? next : page });
+      if (url === "/api/pages/p2") return jsonResponse({ page: other });
+      return verifying ? blocked.promise : jsonResponse({ pages: [page, other].map(makeSummary), groups: [] });
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("p1", "none");
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Sent before revalidation" });
+    await hook.current.select("p2", "none");
+    const draftKey = "notefable:page-draft:v1:p1";
+    const fp = draftFingerprint(storage.get(draftKey)!);
+    verifying = true;
+    expect(verifyPersistentCacheAccount("guest")).toBe(true);
+    await settle();
+    sendDone({ pageId: "p1", savedVersion: 2, draftKey, draftFingerprint: fp });
+    await settle();
+    blocked.resolve(jsonResponse({ pages: [next, other].map(makeSummary), groups: [] }));
+    await settle();
+    const after = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(after);
+    expect(after.defaultPrevented).toBe(false);
+    await hook.current.select("p1", "none");
+    await settle();
+    expect(hook.current.active?.readCurrent()).toMatchObject({ status: "saved", content: { title: "After confirmation" } });
+  });
+
   it.each(["same", "different", "conflict", "split"])("rechecks a %s page before restoring memory-only edits after a cache mismatch", async (mode) => {
     const split = mode === "split";
     const { storage } = createFakeBrowser("https://app.notefable.com/app" + (split ? "?chat=x" : "?view=pages&page=p1"));

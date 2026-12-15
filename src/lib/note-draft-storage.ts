@@ -44,6 +44,7 @@ export function storedDraft(primary: string) {
 export class NoteDraftStorage {
   private key: string;
   private last: string | null = null;
+  private writeFailed = false;
 
   constructor(private readonly primary: string, recovered?: DraftEntry) {
     this.key = recovered?.key ?? primary;
@@ -52,7 +53,13 @@ export class NoteDraftStorage {
 
   get draftKey() { return this.key; }
 
+  hasCurrentBackup() {
+    try { return !this.writeFailed && this.last !== null && localStorage.getItem(this.key) === this.last; }
+    catch { return false; }
+  }
+
   write(raw: string) {
+    this.writeFailed = true;
     const stored = localStorage.getItem(this.key);
     if (stored !== null && stored !== this.last) {
       const id = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -60,13 +67,14 @@ export class NoteDraftStorage {
     }
     localStorage.setItem(this.key, raw);
     this.last = raw;
+    this.writeFailed = false;
     if (this.key !== this.primary) {
       try { sessionStorage.setItem(this.primary, this.key); } catch { /* Optional. */ }
     }
   }
 
   fingerprint() {
-    return this.last === null ? undefined : draftFingerprint(this.last);
+    return this.writeFailed || this.last === null ? undefined : draftFingerprint(this.last);
   }
 
   clear() {

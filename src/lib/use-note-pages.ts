@@ -1545,7 +1545,11 @@ export function useNotePages(
       if (keepRequestedPage) {
         for (const [id, queue] of queues.current) {
           const backup = draftStorage.get(queue);
-          if (queue.dirty && backup) awaitingOwner.current.set(id, { draft: queue.draft, backup, kind: queue.kind });
+          // Leave durable drafts in their original slot. This preserves repaired
+          // source bytes and lets a matching late save retire the slot normally.
+          if (queue.dirty && backup && !backup.hasCurrentBackup()) {
+            awaitingOwner.current.set(id, { draft: queue.draft, backup, kind: queue.kind });
+          }
         }
       }
       identityAbortRef.current.abort();
@@ -1933,6 +1937,10 @@ export function useNotePages(
       // 離脱保存がサーバーで確定した場合、送った時点と同一の下書きだけが localStorage に残っていれば掃除する。
       // すでに別の新しい編集が入っていたら（dirty なキューがある・指紋が異なる）絶対に消さない。
       if (done.draftKey && done.draftFingerprint && !queues.current.get(done.pageId)?.dirty) {
+        const held = awaitingOwner.current.get(done.pageId);
+        if (held && held.backup.draftKey === done.draftKey && draftFingerprint(JSON.stringify(held.draft)) === done.draftFingerprint) {
+          awaitingOwner.current.delete(done.pageId);
+        }
         try {
           const current = localStorage.getItem(done.draftKey);
           if (current !== null && draftFingerprint(current) === done.draftFingerprint) {
