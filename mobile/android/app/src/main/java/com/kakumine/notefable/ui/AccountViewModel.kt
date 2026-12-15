@@ -10,6 +10,7 @@ import com.kakumine.notefable.data.AccountBackend
 import com.kakumine.notefable.data.AccountProfileBackend
 import com.kakumine.notefable.data.AccountResponse
 import com.kakumine.notefable.data.AccountUser
+import com.kakumine.notefable.data.AppIconSync
 import com.kakumine.notefable.data.PlanInfo
 import com.kakumine.notefable.data.ApiException
 import com.kakumine.notefable.data.ProfileEdit
@@ -94,6 +95,7 @@ class AccountViewModel(
     private val profile: AccountProfileBackend,
     /** 侧栏列表和聊天历史的磁盘缓存：/api/account 说的账号和缓存存的时候不同就清掉（data/PersistentCache.kt）。 */
     private val dataCache: com.kakumine.notefable.data.PersistentCache? = null,
+    private val appIconSync: AppIconSync? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow(AccountUiState())
     val state: StateFlow<AccountUiState> = _state.asStateFlow()
@@ -169,6 +171,9 @@ class AccountViewModel(
                 emailEnabled = response.email == true,
             )
         }
+        if (!_state.value.signingOut && appIconSync?.setAccount(response.user != null, response.userId) == true) {
+            viewModelScope.launch { appIconSync.pull() }
+        }
         setConfirmed(response.user)
     }
 
@@ -202,6 +207,7 @@ class AccountViewModel(
                 val idToken = fetchIdToken(clientId, nonce)
                 if (idToken != null) {
                     backend.nativeSignIn(idToken)
+                    appIconSync?.pause()
                     identityGen++
                     refreshJob?.cancel()
                     retryJob?.cancel()
@@ -248,6 +254,7 @@ class AccountViewModel(
         return viewModelScope.async {
             emailStep {
                 backend.emailSignInVerify(email, code)
+                appIconSync?.pause()
                 identityGen++
                 refreshJob?.cancel()
                 retryJob?.cancel()
@@ -314,6 +321,7 @@ class AccountViewModel(
     suspend fun deleteAccount(clearDeviceChoice: suspend () -> Unit, onDeleted: () -> Unit = {}): Throwable? {
         // 保存の列が空くのを待ち、削除が終わるまで列を持ったままにする（削除の後に PATCH が届くと空のアカウントができる）。
         val failure = saves.withLock {
+            appIconSync?.pause()
             val err = runCatching { backend.deleteAccount() }.exceptionOrNull()
             if (err == null) {
                 identityGen++
@@ -321,7 +329,10 @@ class AccountViewModel(
                 retryJob?.cancel()
                 _state.update { it.copy(profileError = null, photoError = null, uploading = false) }
                 clearSettingsCache()
+                appIconSync?.forgetAccount()
                 setConfirmed(null)
+            } else if (appIconSync?.resume() == true) {
+                viewModelScope.launch { appIconSync.pull() }
             }
             err
         }
@@ -335,6 +346,7 @@ class AccountViewModel(
     fun signOut(clearDeviceChoice: suspend () -> Unit, onSignedOut: () -> Unit) {
         if (_state.value.signingOut) return
         _state.update { it.copy(signingOut = true) }
+        appIconSync?.pause()
         viewModelScope.launch {
             try {
                 // 网页 settled()：刚改的名字 / 图标 / 照片先送完再退出，退出期间占住队列防止新编辑在退出后发 401。
@@ -346,6 +358,7 @@ class AccountViewModel(
                     retryJob?.cancel()
                     _state.update { it.copy(profileError = null, photoError = null, uploading = false) }
                     clearSettingsCache()
+                    appIconSync?.forgetAccount()
                     setConfirmed(null)
                 }
                 onSignedOut()
@@ -523,7 +536,7 @@ class AccountViewModel(
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
                 val app = extras[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as NoteFableApp
-                return AccountViewModel(app.api, AccountApi(app.api.http), app.dataCache) as T
+                return AccountViewModel(app.api, AccountApi(app.api.http), app.dataCache, app.appIconSync) as T
             }
         }
     }

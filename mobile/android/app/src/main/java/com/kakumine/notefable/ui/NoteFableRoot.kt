@@ -338,6 +338,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     DisposableEffect(lifecycleOwner, noteEmbedHost) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) {
+                app.appIconSync.onForeground()
                 noteEmbedHost.onForeground()
                 appStarted = true
             }
@@ -542,8 +543,6 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
 
     // 界面语言跟着账号上的语言走（网页 /app 里唯一的 AccountLocaleSync）。
     AccountLocaleSync(account)
-    // 设置里的"图标"跟着账号走（网页 AccountAppIconSync，只在登录时）。
-    AccountAppIconSync(account)
 
     val openSignIn: () -> Unit = { signInOpen = true }
     // 登录成功（账号里有了用户）就关掉窗口。
@@ -675,8 +674,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                                 accountViewModel.signOut(
                                     clearDeviceChoice = { clearGoogleCredentialState(activity) },
                                     // 退出后按系统语言显示（网页 forgetLocaleChoice）。未登录时语言同步不再清本机的选择，所以在这里清。
-                                    // 账号的图标也不留给下一个用这台设备的人（恢复成默认）。
-                                    onSignedOut = { forgetLanguageChoice(); app.appIconSync.forgetAccount(); onIdentityChanged() },
+                                    onSignedOut = { forgetLanguageChoice(); onIdentityChanged() },
                                 )
                             }
                         },
@@ -685,7 +683,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                         deleteAccount = {
                             accountViewModel.deleteAccount(
                                 clearDeviceChoice = { clearGoogleCredentialState(activity) },
-                                onDeleted = { forgetLanguageChoice(); app.appIconSync.forgetAccount(); onIdentityChanged() },
+                                onDeleted = { forgetLanguageChoice(); onIdentityChanged() },
                             )
                         },
                         primaryAction = if (notes.workspace == Workspace.Chat) {

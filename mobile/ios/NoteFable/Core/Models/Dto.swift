@@ -347,6 +347,8 @@ struct AccountResponse: Encodable, Equatable, Sendable {
     var email: Bool? = nil
     var apple: Bool? = nil
     var appStoreBilling: Bool? = nil
+    /// 和 AppIconResponse.account 相同的不透明键。
+    var userId: String? = nil
 }
 
 extension AccountResponse: Decodable {
@@ -354,7 +356,8 @@ extension AccountResponse: Decodable {
         let f = try DtoFields(decoder)
         self.init(
             configured: try f.or("configured", false), user: try f.opt("user"), googleClientId: try f.opt("googleClientId"),
-            google: try f.opt("google"), email: try f.opt("email"), apple: try f.opt("apple"), appStoreBilling: try f.opt("appStoreBilling")
+            google: try f.opt("google"), email: try f.opt("email"), apple: try f.opt("apple"), appStoreBilling: try f.opt("appStoreBilling"),
+            userId: try f.opt("userId")
         )
     }
 }

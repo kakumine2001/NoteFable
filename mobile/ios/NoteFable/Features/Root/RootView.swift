@@ -109,6 +109,7 @@ struct RootView: View {
             if phase == .background {
                 noteEditorPool.onBackground()
             } else if phase == .active {
+                app.appIconSync.onForeground()
                 noteEditorPool.onForeground()
             }
         }

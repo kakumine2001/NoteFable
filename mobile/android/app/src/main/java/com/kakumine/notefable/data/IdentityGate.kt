@@ -124,7 +124,7 @@ class IdentityGate(
         const val DEVICE_COOKIE = "notefable_device"
         private const val SESSION_COOKIE = "authjs.session-token"
 
-        private fun hasSession(cookies: List<Cookie>) =
+        internal fun hasSession(cookies: List<Cookie>) =
             cookies.any { it.name.contains(SESSION_COOKIE) && it.value.isNotEmpty() }
 
         /**

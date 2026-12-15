@@ -8,8 +8,10 @@ final class AppIconSyncTests: XCTestCase {
     private static let updated = "2026-11-22T00:00:00.000Z"
 
     /// 服务端的替身：GET 返回 remote，PUT 存下来并返回 account。
-    private final class FakeBackend: AppIconBackend, @unchecked Sendable {
-        var account = "acct-a"
+    @MainActor
+    private final class FakeBackend: AppIconBackend {
+        var account: String? = "acct-a"
+        var saving: TestGate?
         var remote = AppIconResponse()
         var failReads = false
         var saveError: Error?
@@ -25,15 +27,18 @@ final class AppIconSyncTests: XCTestCase {
         }
 
         func saveAccountAppIcon(_ icon: String?) async throws -> AppIconResponse {
+            let owner = account
             saved.append(icon)
+            await saving?.pass()
             if let saveError { throw saveError }
             remote = AppIconResponse(icon: icon, updatedAt: AppIconSyncTests.updated)
             var response = remote
-            response.account = account
+            response.account = owner
             return response
         }
     }
 
+    private var epoch: Int? = 0
     private var stored: String?
     private var store: AppIconStore!
     private var backend: FakeBackend!
@@ -45,8 +50,216 @@ final class AppIconSyncTests: XCTestCase {
         store = AppIconStore(read: { nil }, write: { [unowned self] icon in self.stored = icon; return true })
         backend = FakeBackend()
         memory = InMemoryAppIconSyncMemory()
-        sync = AppIconSync(store: store, backend: backend, memory: memory)
-        sync.signedIn = true
+        sync = AppIconSync(store: store, backend: backend, memory: memory) { [unowned self] in self.epoch }
+        sync.setAccount(signedIn: true, key: "acct-a")
+    }
+
+    func testQueuedPhotoNeverFollowsTheNextLoginOrAnOldWriteResponse() async {
+        let gate = TestGate()
+        backend.saving = gate
+        let first = sync.choose("character:loop")!
+        await gate.entered()
+        let queued = sync.choose("data:image/png;base64,PHOTO")!
+        XCTAssertEqual(memory.owner, "acct-a")
+        XCTAssertTrue(memory.pending)
+        XCTAssertEqual(backend.saved, ["character:loop"])
+        sync.forgetAccount()
+        backend.account = "acct-b"
+        sync.setAccount(signedIn: true, key: "acct-b")
+        backend.remote = AppIconResponse(icon: "character:piko", updatedAt: Self.updated)
+        await sync.pull()
+        XCTAssertEqual(store.icon, "character:piko")
+        gate.open()
+        _ = await first.value
+        _ = await queued.value
+        XCTAssertEqual(backend.saved, ["character:loop"])
+        XCTAssertEqual(store.icon, "character:piko")
+        XCTAssertEqual(memory.owner, "acct-b")
+    }
+
+    func testUnownedPendingImageIsNeverAGuestSeed() async {
+        memory.pending = true
+        store.save("data:image/png;base64,PHOTO")
+        await sync.pull()
+        XCTAssertTrue(backend.saved.isEmpty)
+        XCTAssertNil(store.icon)
+        XCTAssertFalse(memory.pending)
+    }
+
+    func testMissingAccountConfirmationCannotTriggerAnOfflineRetry() async {
+        memory.owner = "acct-a"
+        memory.pending = true
+        store.save("data:image/png;base64,PHOTO")
+        backend.account = nil
+        await sync.pull()
+        XCTAssertTrue(backend.saved.isEmpty)
+        XCTAssertTrue(memory.pending)
+    }
+
+    func testRestartedOfflineChoiceStaysHiddenUntilItsOwnAccountReturns() async {
+        let photo = "data:image/png;base64,PHOTO"
+        backend.saveError = Offline()
+        _ = await sync.choose(photo)!.value
+        sync.setAccount(signedIn: false)
+        XCTAssertNil(store.icon)
+        let restored = AppIconStore(read: { stored }, write: { [unowned self] in self.stored = $0; return true })
+        let restarted = AppIconSync(store: restored, backend: backend, memory: memory)
+        XCTAssertNil(restored.icon)
+        restarted.setAccount(signedIn: true, key: "acct-a")
+        XCTAssertEqual(restored.icon, photo)
+        XCTAssertTrue(memory.pending)
+        backend.saveError = nil
+        backend.remote = AppIconResponse(icon: "character:loop", updatedAt: Self.updated)
+        await restarted.pull()
+        XCTAssertEqual(backend.saved, [photo, photo])
+        XCTAssertFalse(memory.pending)
+    }
+
+    func testExpiredSessionInvalidatesPickerAndQueuedWrites() async {
+        let gate = TestGate()
+        backend.saving = gate
+        let first = sync.choose("character:loop")!
+        await gate.entered()
+        let queued = sync.choose("data:image/png;base64,PHOTO")!
+        let picker = sync.beginPicking()
+        epoch = nil
+        sync.onForeground()
+        XCTAssertFalse(sync.isPicking(picker))
+        XCTAssertNil(store.icon)
+        XCTAssertTrue(memory.pending)
+        XCTAssertEqual(memory.owner, "acct-a")
+        epoch = 1
+        sync.setAccount(signedIn: true, key: "acct-b")
+        XCTAssertFalse(sync.isPicking(picker))
+        XCTAssertNil(store.icon)
+        gate.open()
+        _ = await first.value
+        _ = await queued.value
+        XCTAssertEqual(backend.saved, ["character:loop"])
+        XCTAssertFalse(memory.pending)
+    }
+
+    func testPickerResultBelongsToTheOriginalLoginAndChoice() async {
+        let picker = sync.beginPicking()
+        XCTAssertTrue(sync.isPicking(picker))
+        sync.setAccount(signedIn: true, key: "acct-b")
+        XCTAssertFalse(sync.isPicking(picker))
+        let next = sync.beginPicking()
+        sync.setAccount(signedIn: true, key: "acct-b")
+        XCTAssertTrue(sync.isPicking(next))
+        backend.account = "acct-b"
+        _ = await sync.choose("character:velo")!.value
+        XCTAssertFalse(sync.isPicking(next))
+        let last = sync.beginPicking()
+        sync.forgetAccount()
+        XCTAssertFalse(sync.isPicking(last))
+    }
+
+    func testOlderReadCannotAdoptANewAccountsOfflineEdit() async {
+        let gate = TestGate()
+        backend.reading = { await gate.pass() }
+        let oldRead = Task { await sync.pull() }
+        await gate.entered()
+        sync.setAccount(signedIn: false)
+        sync.setAccount(signedIn: true, key: "acct-b")
+        backend.saveError = Offline()
+        _ = await sync.choose("character:velo")!.value
+        backend.saveError = nil
+        gate.open()
+        await oldRead.value
+        XCTAssertEqual(backend.saved, ["character:velo"])
+        XCTAssertEqual(store.icon, "character:velo")
+        XCTAssertTrue(memory.pending)
+        XCTAssertEqual(memory.owner, "acct-b")
+    }
+
+    func testServerMustConfirmTheSameAccountToAcknowledgeOrReplayAChoice() async {
+        backend.account = "acct-b"
+        let saved = await sync.choose("character:loop")!.value
+        XCTAssertFalse(saved)
+        XCTAssertTrue(memory.pending)
+        XCTAssertEqual(memory.owner, "acct-a")
+        await sync.pull()
+        XCTAssertEqual(backend.saved, ["character:loop"])
+        XCTAssertNil(store.icon)
+        XCTAssertTrue(memory.pending)
+        XCTAssertEqual(memory.owner, "acct-a")
+        backend.account = "acct-a"
+        await sync.pull()
+        XCTAssertEqual(store.icon, "character:loop")
+        XCTAssertFalse(memory.pending)
+    }
+
+    func testMismatchedAcknowledgementBlocksQueuedPhotoBeforeProfileRefresh() async {
+        let gate = TestGate()
+        backend.account = "acct-b"
+        backend.saving = gate
+        let first = sync.choose("character:loop")!
+        await gate.entered()
+        let queued = sync.choose("data:image/png;base64,PHOTO")!
+        gate.open()
+        _ = await first.value
+        _ = await queued.value
+        XCTAssertEqual(backend.saved, ["character:loop"])
+        XCTAssertNil(store.icon)
+        XCTAssertTrue(memory.pending)
+        XCTAssertEqual(memory.owner, "acct-a")
+    }
+
+    func testColdChoiceWithSessionIsPrivateButRealGuestChoiceCanSeedAnEmptyAccount() async {
+        let cold = AppIconSync(store: store, backend: backend, memory: memory) { [unowned self] in self.epoch }
+        _ = await cold.choose("data:image/png;base64,PHOTO")!.value
+        XCTAssertTrue(memory.pending)
+        cold.setAccount(signedIn: false)
+        XCTAssertNil(store.icon)
+        cold.setAccount(signedIn: true, key: "acct-a")
+        await cold.pull()
+        XCTAssertTrue(backend.saved.isEmpty)
+        XCTAssertNil(store.icon)
+        epoch = nil
+        let guest = AppIconSync(store: store, backend: backend, memory: memory) { [unowned self] in self.epoch }
+        _ = await guest.choose("character:piko")!.value
+        XCTAssertFalse(memory.pending)
+        epoch = 1
+        guest.setAccount(signedIn: true, key: "acct-a")
+        await guest.pull()
+        XCTAssertEqual(backend.saved, ["character:piko"])
+    }
+
+    func testLocalWriteIsProtectedBeforePersistenceAndFailureRestoresGuestChoice() {
+        let failing = AppIconStore(read: { "character:piko" }, write: { [unowned self] _ in
+            XCTAssertTrue(self.memory.pending)
+            return false
+        })
+        let edits = AppIconSync(store: failing, backend: backend, memory: memory)
+        edits.setAccount(signedIn: true, key: "acct-a")
+        XCTAssertNil(edits.choose("data:image/png;base64,PHOTO"))
+        XCTAssertEqual(failing.icon, "character:piko")
+        XCTAssertNil(memory.owner)
+        XCTAssertFalse(memory.pending)
+        XCTAssertTrue(backend.saved.isEmpty)
+    }
+
+    func testSameOwnerSendsInOrderAndOnlyTheLastEditCanClearPending() async {
+        let gate = TestGate()
+        backend.saving = gate
+        let first = sync.choose("character:loop")!
+        await gate.entered()
+        let queued = sync.choose(nil)!
+        XCTAssertEqual(backend.saved, ["character:loop"])
+        let last = TestGate()
+        backend.saving = last
+        gate.open()
+        _ = await first.value
+        await last.entered()
+        XCTAssertTrue(memory.pending)
+        backend.saveError = Offline()
+        last.open()
+        let sent = await queued.value
+        XCTAssertFalse(sent)
+        XCTAssertEqual(backend.saved, ["character:loop", nil])
+        XCTAssertTrue(memory.pending)
+        XCTAssertNil(store.icon)
     }
 
     func testAccountValueWinsOverThisDeviceAndRecordsItsOwner() async {
@@ -89,22 +302,22 @@ final class AppIconSyncTests: XCTestCase {
 
     func testGuestsStayLocalOnlyAndTheirChoiceBelongsToNobody() async {
         memory.owner = "acct-a"
-        sync.signedIn = false
+        sync.setAccount(signedIn: false)
         await sync.pull()
-        let pushed = await sync.push("character:sora")
+        let pushed = await sync.choose("character:sora")!.value
         XCTAssertTrue(pushed)
         XCTAssertTrue(backend.saved.isEmpty)
         XCTAssertNil(memory.owner)
     }
 
     func testPushReportsFailuresButNotASignOut() async {
-        let first = await sync.push("character:sora")
+        let first = await sync.choose("character:sora")!.value
         XCTAssertTrue(first)
         backend.saveError = Offline()
-        let offline = await sync.push("character:loop")
+        let offline = await sync.choose("character:loop")!.value
         XCTAssertFalse(offline)
         backend.saveError = ApiException(status: 401, message: "Sign in to sync your icon.")
-        let signedOut = await sync.push("character:velo")
+        let signedOut = await sync.choose("character:velo")!.value
         XCTAssertTrue(signedOut)
         XCTAssertEqual(backend.saved, ["character:sora", "character:loop", "character:velo"])
     }
@@ -115,7 +328,7 @@ final class AppIconSyncTests: XCTestCase {
             // 读的途中又在设置里选了一次。
             self.backend.reading = nil
             self.store.save("character:velo")
-            _ = await self.sync.push("character:velo")
+            _ = await self.sync.choose("character:velo")!.value
             self.backend.remote = AppIconResponse(icon: "character:sora", updatedAt: Self.updated)
         }
         await sync.pull()
@@ -127,7 +340,7 @@ final class AppIconSyncTests: XCTestCase {
         backend.remote = AppIconResponse(icon: "character:sora", updatedAt: Self.updated)
         backend.saveError = Offline()
         store.save("character:loop")
-        let pushed = await sync.push("character:loop")
+        let pushed = await sync.choose("character:loop")!.value
         XCTAssertFalse(pushed)
         XCTAssertTrue(memory.pending)
 
@@ -154,6 +367,7 @@ final class AppIconSyncTests: XCTestCase {
         memory.owner = "acct-a"
         store.save("data:image/png;base64,PHOTO")
         backend.account = "acct-b"
+        sync.setAccount(signedIn: true, key: "acct-b")
         await sync.pull()
         XCTAssertTrue(backend.saved.isEmpty)
         XCTAssertNil(store.icon)
@@ -165,6 +379,7 @@ final class AppIconSyncTests: XCTestCase {
         memory.pending = true
         store.save("data:image/png;base64,PHOTO")
         backend.account = "acct-b"
+        sync.setAccount(signedIn: true, key: "acct-b")
         backend.remote = AppIconResponse(icon: "character:piko", updatedAt: Self.updated)
         await sync.pull()
         XCTAssertTrue(backend.saved.isEmpty)

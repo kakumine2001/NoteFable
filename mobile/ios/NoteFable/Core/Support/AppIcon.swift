@@ -109,11 +109,19 @@ final class AppIconStore {
     /// 归一化后的存储值；nil = 默认角色 Quill。
     private(set) var icon: AppIconValue?
 
+    @ObservationIgnored private var stored: AppIconValue?
     @ObservationIgnored private let write: (AppIconValue?) throws -> Bool
 
     init(read: () throws -> String?, write: @escaping (AppIconValue?) throws -> Bool) {
-        self.icon = normalizeAppIcon(try? read())
+        let value = normalizeAppIcon(try? read())
+        self.icon = value
+        self.stored = value
         self.write = write
+    }
+
+    /// 会话过期或冷启动尚未核实归属时不展示账号图片，仍保留原账号的离线选择。
+    func setHidden(_ hidden: Bool) {
+        icon = hidden ? nil : stored
     }
 
     @discardableResult
@@ -130,6 +138,7 @@ final class AppIconStore {
             next = nil
         }
         guard (try? write(next)) == true else { return false }
+        stored = next
         self.icon = next
         return true
     }

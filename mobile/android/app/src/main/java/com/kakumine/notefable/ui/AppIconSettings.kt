@@ -59,7 +59,6 @@ import com.kakumine.notefable.NoteFableApp
 import com.kakumine.notefable.R
 import com.kakumine.notefable.data.APP_ICON_IMAGE_SIZE
 import com.kakumine.notefable.data.AppIconStore
-import com.kakumine.notefable.data.AppIconSync
 import com.kakumine.notefable.data.CharacterId
 import com.kakumine.notefable.data.CharacterState
 import com.kakumine.notefable.data.ResolvedAppIcon
@@ -69,6 +68,7 @@ import com.kakumine.notefable.data.appIconImageBytes
 import com.kakumine.notefable.data.appIconSampleSize
 import com.kakumine.notefable.data.resolveAppIcon
 import com.kakumine.notefable.data.toCharacterIcon
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,29 +82,21 @@ internal fun appIconStore(): AppIconStore? = (LocalContext.current.applicationCo
 @Composable
 private fun noteFableApp(): NoteFableApp? = LocalContext.current.applicationContext as? NoteFableApp
 
-/**
- * 图标跟着账号走（网页 account-button.tsx 的 AccountAppIconSync，App 里只放一个）：登录后（含启动时已登录）读账号上的图标。
- * 未登录或正在退出时不同步，图标只存在这台设备上。
- */
-@Composable
-internal fun AccountAppIconSync(account: AccountUiState) {
-    val sync: AppIconSync = noteFableApp()?.appIconSync ?: return
-    val signedIn = account.user != null && !account.signingOut
-    LaunchedEffect(signedIn) {
-        sync.signedIn = signedIn
-        if (signedIn) sync.pull()
-    }
-}
-
 /** 先存到这台设备、再在登录时送到账号（网页 app-icon-settings.tsx 的 apply）。送不上只提示，本机的选择保留。 */
 private fun applyAppIcon(app: NoteFableApp?, editor: AppIconEditor, next: String?) {
-    if (app == null || !app.appIcon.save(next)) {
+    if (app == null) {
         editor.error = AppIconError.NotSaved
         return
     }
     editor.error = null
-    // 用 App 级作用域送：关掉设置也会送完。
-    app.scope.launch { if (!app.appIconSync.push(next)) editor.error = AppIconError.NotSynced }
+    // 立即记下选择和归属，关掉设置也会送完。
+    app.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        when (app.appIconSync.choose(next)) {
+            null -> editor.error = AppIconError.NotSaved
+            false -> editor.error = AppIconError.NotSynced
+            true -> Unit
+        }
+    }
 }
 
 /** 现在的图标存储值：null 表示默认角色 Quill。 */
@@ -197,11 +189,15 @@ internal fun rememberAppIconImagePicker(editor: AppIconEditor, onPickerOpen: (Bo
     val context = LocalContext.current
     val app = noteFableApp()
     val scope = rememberCoroutineScope()
+    var picker by rememberSaveable { mutableStateOf<String?>(null) }
     val launcher = rememberLauncherForActivityResult(PickAvatarPhoto()) { uri ->
         onPickerOpen(false)
-        if (uri == null || app == null) return@rememberLauncherForActivityResult
+        val token = picker ?: return@rememberLauncherForActivityResult
+        picker = null
+        if (uri == null || app == null || !app.appIconSync.isPicking(token)) return@rememberLauncherForActivityResult
         scope.launch {
             val icon = readAppIconImage(context.contentResolver, uri)
+            if (!app.appIconSync.isPicking(token)) return@launch
             if (icon == null) {
                 editor.error = AppIconError.NotImage
             } else {
@@ -211,6 +207,7 @@ internal fun rememberAppIconImagePicker(editor: AppIconEditor, onPickerOpen: (Bo
         }
     }
     return {
+        picker = app?.appIconSync?.beginPicking()
         onPickerOpen(true)
         try {
             launcher.launch("image/*")

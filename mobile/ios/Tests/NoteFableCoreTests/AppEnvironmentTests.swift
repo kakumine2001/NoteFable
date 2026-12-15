@@ -258,6 +258,61 @@ final class AppEnvironmentTests: XCTestCase {
         XCTAssertEqual(log.count(image), 2, "the other identity's images are not reused")
     }
 
+    func testIconAccountRefreshHidesExpiredPhotosAndSwitchesOwnersEvenWithIdenticalProfiles() async throws {
+        let requests = PathLog()
+        transport.respond { request in
+            guard request.path == "/api/account" else { return FakeTransport.Reply("{}", status: 503) }
+            if request.method == "DELETE" {
+                requests.add("delete")
+                return FakeTransport.Reply("{}", status: requests.count("delete") == 1 ? 503 : 200)
+            }
+            requests.add("account")
+            switch requests.count("account") {
+            case 1, 3: return FakeTransport.Reply(#"{"user":{"name":"Ann"},"userId":"acct-a"}"#)
+            case 4: return FakeTransport.Reply(#"{"user":{"name":"Ann"},"userId":"acct-b"}"#)
+            default: return FakeTransport.Reply(#"{"user":null}"#)
+            }
+        }
+        let app = try makeEnvironment()
+        let site = try XCTUnwrap(URL(string: testBaseUrl))
+        app.cookieJar.saveFromResponse(site, [
+            StoredCookie(name: "__Secure-authjs.session-token.0", value: "test", domain: "notefable.test")
+        ])
+        await app.account.idle()
+        let memory = UserDefaultsAppIconSyncMemory(defaults: defaults)
+        let photo = "data:image/png;base64,PHOTO"
+        let upload = try XCTUnwrap(app.appIconSync.choose(photo))
+        _ = await upload.value
+        XCTAssertEqual(memory.owner, "acct-a")
+        app.account.refresh()
+        await app.account.idle()
+        XCTAssertNil(app.appIcon.icon)
+        XCTAssertTrue(memory.pending)
+        app.account.refresh()
+        await app.account.idle()
+        XCTAssertEqual(app.appIcon.icon, photo)
+
+        let failed = await app.deleteAccount()
+        XCTAssertNotNil(failed)
+        await app.account.idle()
+        XCTAssertEqual(app.appIcon.icon, photo)
+        XCTAssertTrue(memory.pending)
+        app.account.refresh()
+        await app.account.idle()
+        XCTAssertNil(app.appIcon.icon)
+        XCTAssertFalse(memory.pending)
+
+        let another = try XCTUnwrap(app.appIconSync.choose(photo))
+        _ = await another.value
+        XCTAssertEqual(memory.owner, "acct-b")
+        let error = await app.deleteAccount()
+        XCTAssertNil(error)
+        await app.account.idle()
+        XCTAssertNil(app.appIcon.icon)
+        XCTAssertNil(memory.owner)
+        XCTAssertFalse(memory.pending)
+    }
+
     func testSignOutBlocksProfileWritesWhileSavingAnOpenNote() async throws {
         let requests = PathLog()
         transport.respond { request in

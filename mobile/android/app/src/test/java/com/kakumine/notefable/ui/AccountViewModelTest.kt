@@ -5,6 +5,12 @@ import com.kakumine.notefable.data.AccountProfileBackend
 import com.kakumine.notefable.data.AccountResponse
 import com.kakumine.notefable.data.AccountUser
 import com.kakumine.notefable.data.ApiException
+import com.kakumine.notefable.data.AppIconBackend
+import com.kakumine.notefable.data.AppIconResponse
+import com.kakumine.notefable.data.AppIconStore
+import com.kakumine.notefable.data.AppIconSync
+import com.kakumine.notefable.data.InMemoryAppIconSyncMemory
+import com.kakumine.notefable.data.NoteFableJson
 import com.kakumine.notefable.data.ProfileEdit
 import com.kakumine.notefable.data.applyProfileEdit
 import kotlinx.coroutines.CompletableDeferred
@@ -36,6 +42,7 @@ class AccountViewModelTest {
 
     private class FakeAccount : AccountBackend {
         var user: AccountUser? = null
+        var userId: String? = null
         val calls = mutableListOf<String>()
         var failSignIn = false
 
@@ -56,7 +63,7 @@ class AccountViewModelTest {
                 failAccountTimes--
                 throw IOException("offline")
             }
-            return AccountResponse(configured = true, user = user, googleClientId = "web-client")
+            return AccountResponse(configured = true, user = user, googleClientId = "web-client", userId = userId)
         }
 
         override suspend fun nativeSignInNonce(): String {
@@ -299,6 +306,53 @@ class AccountViewModelTest {
         assertNull(vm.state.value.user)
         assertFalse(identityChanged)
         assertFalse(vm.state.value.signingIn)
+    }
+
+    @Test
+    fun `account refresh hides expired icons and switches owners even if the profiles look identical`() = runTest(dispatcher) {
+        val account = NoteFableJson.decodeFromString<AccountResponse>("""{"user":{"name":"Ann"},"userId":"acct-a"}""")
+        val backend = FakeAccount().apply { user = account.user; userId = account.userId }
+        val memory = InMemoryAppIconSyncMemory()
+        val store = AppIconStore({ null }, { true })
+        val icons = AppIconSync(store, object : AppIconBackend {
+            override suspend fun accountAppIcon(): AppIconResponse = throw IOException("offline")
+            override suspend fun saveAccountAppIcon(icon: String?): AppIconResponse = throw IOException("offline")
+        }, memory)
+        val vm = AccountViewModel(backend, FakeProfile(backend), appIconSync = icons)
+        advanceUntilIdle()
+        val photo = "data:image/png;base64,PHOTO"
+        assertEquals(false, icons.choose(photo))
+        assertEquals("acct-a", memory.owner)
+
+        backend.user = null
+        vm.refresh()
+        advanceUntilIdle()
+        assertNull(store.icon.value)
+        assertTrue(memory.pending)
+        backend.user = account.user
+        vm.refresh()
+        advanceUntilIdle()
+        assertEquals(photo, store.icon.value)
+
+        backend.failDelete = IOException("offline")
+        assertTrue(vm.deleteAccount({}) is IOException)
+        advanceUntilIdle()
+        assertEquals(photo, store.icon.value)
+        assertTrue(memory.pending)
+        backend.userId = "acct-b"
+        vm.refresh()
+        advanceUntilIdle()
+        assertNull(store.icon.value)
+        assertFalse(memory.pending)
+
+        assertEquals(false, icons.choose(photo))
+        assertEquals("acct-b", memory.owner)
+        backend.failDelete = null
+        assertNull(vm.deleteAccount({}))
+        advanceUntilIdle()
+        assertNull(store.icon.value)
+        assertNull(memory.owner)
+        assertFalse(memory.pending)
     }
 
     @Test

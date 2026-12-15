@@ -86,6 +86,7 @@ final class AccountViewModel {
     @ObservationIgnored private let backend: AccountBackend
     /// 侧栏列表和聊天历史的磁盘缓存（Core/Support/PersistentCache.swift）：/api/account 说的账号和存的时候不同就清掉。
     @ObservationIgnored private let dataCache: PersistentCache?
+    @ObservationIgnored private let appIconSync: AppIconSync?
     @ObservationIgnored private let profile: AccountProfileBackend
     @ObservationIgnored private let requestGoogleIdToken: GoogleIdTokenRequest?
     @ObservationIgnored private let sleep: (Int) async throws -> Void
@@ -152,9 +153,11 @@ final class AccountViewModel {
         requestGoogleIdToken: GoogleIdTokenRequest? = nil,
         sleep: @escaping (Int) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64(max($0, 0)) * 1_000_000) },
         now: @escaping () -> Date = Date.init,
-        dataCache: PersistentCache? = nil
+        dataCache: PersistentCache? = nil,
+        appIconSync: AppIconSync? = nil
     ) {
         self.dataCache = dataCache
+        self.appIconSync = appIconSync
         self.backend = backend
         self.profile = profile
         self.requestGoogleIdToken = requestGoogleIdToken
@@ -196,6 +199,7 @@ final class AccountViewModel {
     }
 
     private func beginAuthTransition() -> Int {
+        appIconSync?.pause()
         accountGeneration &+= 1
         retryAccountTask?.cancel()
         retryAccountTask = nil
@@ -222,6 +226,9 @@ final class AccountViewModel {
         state.appStoreBilling = response.appStoreBilling == true
         if response.user != nil || !state.appleEnabled {
             invalidateAppleNonce()
+        }
+        if let appIconSync, appIconSync.setAccount(signedIn: response.user != nil, key: response.userId) {
+            work.launch { await appIconSync.pull() }
         }
         setConfirmed(response.user)
     }
@@ -455,6 +462,7 @@ final class AccountViewModel {
     ) async -> Error? {
         guard !changingIdentity else { return CancellationError() }
         state.signingOut = true
+        appIconSync?.pause()
         let failure: Error? = await saves.run { [self] in
             do {
                 try await backend.deleteAccount()
@@ -466,6 +474,9 @@ final class AccountViewModel {
         }
         if let failure {
             state.signingOut = false
+            if let appIconSync, appIconSync.resume() {
+                work.launch { await appIconSync.pull() }
+            }
             return failure
         }
         await clearDeviceChoice()
@@ -480,6 +491,7 @@ final class AccountViewModel {
     ) {
         guard !changingIdentity else { return }
         state.signingOut = true
+        appIconSync?.pause()
         invalidateAppleNonce()
         clearSettingsCache()
         // 已经接受的名字 / 图标 / 照片先送完，退出期间不再接受新编辑。
@@ -497,6 +509,7 @@ final class AccountViewModel {
 
     private func finishSignOut(_ onSignedOut: @MainActor () -> Void) {
         // 先清旧缓存，再让 refresh 拿新分区的凭证核对访客。
+        appIconSync?.forgetAccount()
         onSignedOut()
         state.signingOut = false
         refresh()

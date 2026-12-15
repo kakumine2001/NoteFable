@@ -194,7 +194,7 @@ final class IdentityGate: @unchecked Sendable {
 }
 
 extension IdentityGate {
-    private static func hasSession(_ cookies: [StoredCookie]) -> Bool {
+    static func hasSession(_ cookies: [StoredCookie]) -> Bool {
         cookies.contains { $0.name.contains(SESSION_COOKIE) && !$0.value.isEmpty }
     }
 

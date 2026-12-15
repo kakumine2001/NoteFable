@@ -132,7 +132,6 @@ final class AppEnvironment {
     @ObservationIgnored private var listeners: [Task<Void, Never>] = []
     @ObservationIgnored private var started = false
     @ObservationIgnored private var lastLocaleSyncKey: AccountLocaleSyncKey?
-    @ObservationIgnored private var lastAppIconSignedIn: Bool?
     @ObservationIgnored private var imageCache = DataCache()
     @ObservationIgnored private var imageLoads: [String: Task<Data, Error>] = [:]
     /// 换身份时加一：旧身份发出的图片请求回来后不进缓存。
@@ -233,7 +232,11 @@ final class AppEnvironment {
         // ---- App 级的 Store ----
         let appIcon = AppIconDefaults.store(defaults)
         self.appIcon = appIcon
-        appIconSync = AppIconSync(store: appIcon, backend: accountApi, memory: UserDefaultsAppIconSyncMemory(defaults: defaults))
+        let site = URL(string: config.baseURL)
+        appIconSync = AppIconSync(store: appIcon, backend: accountApi, memory: UserDefaultsAppIconSyncMemory(defaults: defaults)) {
+            guard let site, IdentityGate.hasSession(cookieJar.loadForRequest(site)) else { return nil }
+            return identityGate.snapshot().epoch
+        }
         appTheme = AppThemeDefaults.store(defaults)
         proposals = ProposalStore(backend: proposalApi)
         let answerExports = AnswerExportStore(backend: exportApi)
@@ -268,9 +271,8 @@ final class AppEnvironment {
         }
         account = AccountViewModel(
             backend: api, profile: accountApi, requestGoogleIdToken: config.googleIOSClientId == nil ? nil : forward,
-            dataCache: dataCache
+            dataCache: dataCache, appIconSync: appIconSync
         )
-        let site = URL(string: config.baseURL)
         let notes = NotesViewModel(
             backend: api, prefs: UserDefaultsNotesPrefs(defaults: defaults), noteIcons: noteIconApi, dataCache: dataCache,
             aiGenerateIdentity: { identityGate.aiGenerateIdentity(site.map { cookieJar.loadForRequest($0) } ?? []) }
@@ -406,8 +408,6 @@ final class AppEnvironment {
 
     private func onSignedOut() {
         language.forgetChoice()
-        // 账号的图标也不留给下一个用这台设备的人（恢复成默认）。
-        appIconSync.forgetAccount()
         onIdentityChanged()
     }
 
@@ -425,8 +425,7 @@ final class AppEnvironment {
     /// - 回答"存到笔记" / 「整理成笔记」建好了笔记、「画成图」建好了白板 → 刷新笔记列表（网页 notefable:page-created）；
     /// - 应用 / 撤销了提案 → 刷新笔记列表；改动的页面正开在编辑器里时把新版本交给网页编辑器（不然下次保存会 409）；
     ///   撤销新建提案时，移进回收站的页面从列表里拿掉，开着的关掉；
-    /// - 界面语言跟着账号上的语言走（AccountLocaleSync，整个 App 只这一处，界面不用再做）；
-    /// - 设置里的图标跟着账号走（网页 AccountAppIconSync，只在登录时）。
+    /// - 界面语言跟着账号上的语言走（AccountLocaleSync，整个 App 只这一处，界面不用再做）。
     func start() {
         if started { return }
         started = true
@@ -452,7 +451,6 @@ final class AppEnvironment {
             },
         ]
         syncLanguageWithAccount()
-        syncAppIconWithAccount()
     }
 
     /// 停掉 [start] 开的监听（测试收尾用；App 里不用调）。
@@ -462,7 +460,6 @@ final class AppEnvironment {
         listeners = []
         networkMonitor.cancel()
         lastLocaleSyncKey = nil
-        lastAppIconSignedIn = nil
     }
 
     private func onProposalChange(_ change: ProposalChangeEvent) {
@@ -495,23 +492,6 @@ final class AppEnvironment {
         if key != lastLocaleSyncKey {
             lastLocaleSyncKey = key
             language.syncWithAccount(account.state)
-        }
-    }
-
-    /// 登录状态变了就同步一次图标：登录后（含启动时已登录）读账号上的图标；未登录或正在退出时只存在这台设备上。
-    private func syncAppIconWithAccount() {
-        guard started else { return }
-        let signedIn = withObservationTracking {
-            account.state.user != nil && !account.state.signingOut
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in self?.syncAppIconWithAccount() }
-        }
-        guard signedIn != lastAppIconSignedIn else { return }
-        lastAppIconSignedIn = signedIn
-        appIconSync.signedIn = signedIn
-        if signedIn {
-            let sync = appIconSync
-            Task { @MainActor in await sync.pull() }
         }
     }
 
