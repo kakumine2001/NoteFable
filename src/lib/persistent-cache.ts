@@ -21,6 +21,7 @@
 // - このタブで消した後・別のタブで識別子が変わった後は、読み直すまでこのタブからは書かない（古い画面の状態を残さないため）。
 
 import { IDENTITY_HINT_KEY } from "@/lib/early-workspace";
+import { SESSION_MAX_AGE_SECONDS } from "@/lib/cookie-names";
 
 export const PERSISTENT_CACHE_DB = "notefable-data-cache";
 // アプリの WebView で、アプリが cacheScope() の値を替えたときに送ってくるイベント。
@@ -41,9 +42,8 @@ export const MAX_MESSAGE_BYTES = 12 * 1024 * 1024;
 export const MAX_LIST_BYTES = 4 * 1024 * 1024;
 // 1 件でこれを超えるもの（大きなホワイトボードなど）は残さない。
 export const MAX_ENTRY_BYTES = 8 * 1024 * 1024;
-// ログイン中のアカウントのキャッシュは、最後にそのアカウントを確かめてからこれ（Auth.js のセッションの最長、auth.ts の MAX_AGE）
-// より経っていたら、セッションが切れているかもしれないので使わない。
-export const SIGNED_IN_CACHE_MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
+// 最後のアカウント確認からログインセッションの有効期間が過ぎたら先読み表示しない。
+export const SIGNED_IN_CACHE_MAX_AGE_MS = SESSION_MAX_AGE_SECONDS * 1000;
 
 export type CacheKind = "list" | "messages" | "page";
 export type CacheMeta = { key: string; scope: string; kind: CacheKind; bytes: number; usedAt: number; version?: number };
@@ -207,7 +207,7 @@ function init() {
   const record = readScope();
   if (!record) return;
   const nativeTag = ctx.kind === "native" ? ctx.tag : undefined;
-  const expired = record.account?.startsWith("user:") && (record.confirmedAt ?? 0) + SIGNED_IN_CACHE_MAX_AGE_MS < now();
+  const expired = record.account?.startsWith("user:") && (record.confirmedAt ?? 0) + SIGNED_IN_CACHE_MAX_AGE_MS <= now();
   if (record.native === nativeTag && !expired) {
     adoptedScope = record.id;
     return;

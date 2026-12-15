@@ -6,6 +6,7 @@ import { isAuthoritativeGoogleEmail } from "@/lib/email-address";
 import { optionalEnv } from "@/lib/env";
 import { isAppleLoginConfigured } from "@/lib/apple-identity-config";
 import { loginTimestamp } from "@/lib/login-time";
+import { SESSION_MAX_AGE_SECONDS } from "@/lib/cookie-names";
 
 // Google ログインに必要な環境変数がそろっているか。未設定でも匿名利用はそのまま動かす。
 export function isGoogleLoginConfigured() {
@@ -67,7 +68,7 @@ export const authCallbacks = {
 // セッションは JWT Cookie に持たせる。利用者データは User 側に保存するので DB adapter は使わない。
 export const { handlers, auth, signIn, signOut } = NextAuth({
   providers: [Google],
-  session: { strategy: "jwt" },
+  session: { strategy: "jwt", maxAge: SESSION_MAX_AGE_SECONDS },
   trustHost: true,
   callbacks: authCallbacks,
 });

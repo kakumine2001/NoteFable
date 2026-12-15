@@ -44,7 +44,7 @@ final class PersistentCache: @unchecked Sendable {
     static let pagesKey = "pages"
 
     /// 登录用户的缓存多久没被 /api/account 确认过就不用（Auth.js 会话的最长期限，网页 SIGNED_IN_CACHE_MAX_AGE_MS）。
-    static let signedInMaxAge: TimeInterval = 365 * 24 * 60 * 60
+    static let signedInMaxAge: TimeInterval = 30 * 24 * 60 * 60
     /// 单个条目的上限。
     static let maxEntryBytes = 8 * 1024 * 1024
     /// 和网页、Android 一样：列表 8 份 / 4 MB，聊天历史 24 份 / 12 MB。
@@ -101,7 +101,7 @@ final class PersistentCache: @unchecked Sendable {
         root: URL,
         identity: @escaping @Sendable () -> IdentitySnapshot,
         limits: [Kind: Limit] = PersistentCache.defaultLimits,
-        now: @escaping @Sendable () -> Date = Date.init,
+        now: @escaping @Sendable () -> Date = { Date() },
         enabled: Bool = true
     ) {
         self.root = root
@@ -327,7 +327,7 @@ final class PersistentCache: @unchecked Sendable {
     private func expired(_ record: ScopeRecord) -> Bool {
         guard let account = record.account, account.hasPrefix("user:") else { return false }
         guard let confirmedAt = record.confirmedAt else { return true }
-        return now().timeIntervalSince1970 - confirmedAt > Self.signedInMaxAge
+        return now().timeIntervalSince1970 - confirmedAt >= Self.signedInMaxAge
     }
 
     private func storeNow<T: Encodable>(_ kind: Kind, _ key: String, _ value: T, token: Token) {
