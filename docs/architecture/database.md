@@ -421,7 +421,7 @@ User 1 -> N StoredFile（SetNull）
 
 索引：`(userId)`（用量合计）、`(releasedAt)`、`(checkedAt)`。
 
-**先建行再写文件。** 所有写入经 `storeFile()`：在按用户的 advisory lock（`notefable-storage:<userId>`）里合计用量、检查上限、建行（`releasedAt` = 现在），提交后才写文件；写失败就把行标成删除中。所以文件仓库里不会出现没有行的文件（`chat-uploads/` 的临时上传除外，见下）。
+**先建行再写文件。** 所有写入经 `storeFile()`：在按用户的 advisory lock（`notefable-storage:<userId>`）里合计用量、检查上限、建行（`releasedAt` = 现在），提交后才写文件；写失败就把行标成删除中。写完再按路径核对登记。若账号在传输中删除，登记已消失、没有持有者或已进入删除状态，就清理迟到的文件，清理失败保留删除记录供巡查重试。核对时数据库暂时不可用则请求失败，保留文件和登记。
 
 **存储上限。** 用量 = 这个用户 `deletingAt` 为空的行的 `size` 合计（SQL `SUM`，可以超过 2³¹）。上限在 `src/lib/usage-plans.ts` 的 `STORAGE_LIMITS`（游客 100 MiB、登录免费 500 MiB、Pro 10 GiB，显示为 MB / GB），工作区上传的单文件上限 `MAX_STORED_FILE_BYTES`（4 MiB）也在那里；聊天附件仍按 `upload-limits.ts`（每个 20 MiB）。超出时抛 `StorageLimitError`，接口返回 413 `{ error, code: "storage_limit", tier, used, limit }`（`storageLimitResponse`，`noteApiError` 也认它）。检查点：
 
@@ -436,11 +436,15 @@ User 1 -> N StoredFile（SetNull）
 
 已有的文件在超限后照常可读、可用；复制页面、分支聊天、编辑发言共用原文件，不增加用量。
 
-**引用（使用中）。** 只上传、引用要等之后保存的文件（笔记文件、封面）登记时就记 `releasedAt`（未使用，宽限期从上传算）；同一请求里就会被引用的文件（聊天附件和生成图、头像、图标、AI 提案里的复制）用 `storeFile(..., { held: true })` 直接登记为使用中，没用上时由巡查释放。保存页面的各个路径在同一事务里把引用到的文件设为使用中：封面和图标用 `claimCover`（行不在或在删除中就拒绝保存），正文的图片块、文件块用 `claimNoteFiles`（只改 `releasedAt` 不为空的行；找不到不阻止保存，已在删除中的行拒绝保存，并与即时清理 `discardUnreferencedNoteFiles` 共用按用户的 `notefable-note-files:<userId>` 事务锁）——`PATCH /api/pages/:id`、`createNotePage`（新建、Save to page、Create page）、复制笔记、导入、历史恢复、适用 AI 提案（先锁文件行、后锁页面行，与 `PATCH` 同序）。白板 / 幻灯片的图片也放在 `note-files/`（`NOTE_FILE`）：保存、新建、历史恢复时 `validateCanvasData` 收集本体里的文件路径，同样在更新页面行之前用 `claimStoredFiles` 设为使用中；复制白板 / 幻灯片不把本体读进应用，而是在创建复制品之前用 `claimCanvasFiles` 在数据库里从 `NoteCanvas.data` 取出文件 UUID 并设为使用中（这样复制途中原页面去掉了文件，清理也要等复制提交后再判断）。各类文件“被谁引用”由 `REFERENCE_CHECKS` 判断：
+**引用（使用中）。** 只上传、引用要等之后保存的文件（笔记文件、封面）登记时就记 `releasedAt`（未使用，宽限期从上传算）；同一请求里就会被引用的文件（聊天附件和生成图、头像、图标、AI 提案里的复制）用 `storeFile(..., { held: true })` 直接登记为使用中，没用上时由巡查释放。保存页面的各个路径在同一事务里把引用到的文件设为使用中：封面和图标用 `claimCover`（行不在或在删除中就拒绝保存），正文的图片块、文件块用 `claimNoteFiles`（批量核对登记，只改 `releasedAt` 不为空的行，已在删除中的行拒绝保存，并与即时清理 `discardUnreferencedNoteFiles` 共用按用户的 `notefable-note-files:<userId>` 事务锁）——`PATCH /api/pages/:id`、`createNotePage`（新建、Save to page、Create page）、复制笔记、导入、历史恢复、适用 AI 提案（先锁文件行、后锁页面行，与 `PATCH` 同序）。白板 / 幻灯片的图片也放在 `note-files/`（`NOTE_FILE`）：保存、新建、历史恢复时 `validateCanvasData` 收集本体里的文件路径，同样在更新页面行之前用 `claimStoredFiles` 设为使用中；复制白板 / 幻灯片不把本体读进应用，而是在创建复制品之前用 `claimCanvasFiles` 在数据库里从 `NoteCanvas.data` 取出文件 UUID 并设为使用中（这样复制途中原页面去掉了文件，清理也要等复制提交后再判断）。
+
+**未登记的笔记文件。** 只在缺少登记时，PATCH 才按本人、未删除的页面和请求版本核对原正文的完整路径。原有引用可以保留。其他未登记的路径按文件查元数据（Blob `head` 或本地 `stat`），文件存在时在同一事务里补登记并计入用量，确认不存在则拒绝保存。普通保存无需访问文件仓库，包括 Preview 中已有登记但没有对应图片的情况。PATCH 没有写入页面时，附件、封面、图标的认领和历史的增删一并回滚。
+
+各类文件的引用来源由 `REFERENCE_CHECKS` 判断。
 
 | kind | 引用来源 |
 | --- | --- |
-| `NOTE_FILE` | 持有者的全部 `NotePage.blocks`（含 Trash）、`NoteRevision.blocks`、白板 / 幻灯片的本体 `NoteCanvas.data`（经 `NotePage` 定持有者，含 Trash）和历史 `NoteRevision.data`、`PENDING` 的 `NoteProposal.payload`：把 JSON 转成文本，用 `NOTE_FILE_REFERENCE` 正则取出文件 UUID（编码与否、大小写都认）。将来再有内容把文件 URL 存在别的表时，加进 `NOTE_FILE_SOURCES` |
+| `NOTE_FILE` | 持有者的全部 `NotePage.blocks`（含 Trash）、`NoteRevision.blocks`、白板 / 幻灯片的本体 `NoteCanvas.data`（经 `NotePage` 定持有者，含 Trash）和历史 `NoteRevision.data`、`PENDING` 的 `NoteProposal.payload`：把 JSON 转成文本，用 `NOTE_FILE_REFERENCE` 正则取出文件 UUID（支持斜线、目录名、用户 ID 和 UUID 的混合百分号编码，兼容旧内容）。将来再有内容把文件 URL 存在别的表时，加进 `NOTE_FILE_SOURCES` |
 | `NOTE_COVER` | `NotePage.cover` / `NotePage.icon`（含 Trash）、`NoteRevision.icon` |
 | `CHAT_IMAGE` | 任意 `Attachment.imageStoragePath`（含切换版本可回去的非 active 消息；分支、编辑的复制行共用路径）；`Attachment` 为此加了 `(imageStoragePath)` 索引 |
 | `AVATAR` / `APP_ICON` | 所属用户的 `User.avatarImage` / `User.appIconImage` |
@@ -450,7 +454,7 @@ User 1 -> N StoredFile（SetNull）
 
 **清理（`collectUnusedFiles`）。** ① `userId` 为空（账号已删）的行直接标成删除中；② 使用中的行按 `checkedAt` 从旧到新巡查（每次最多 4×500 行），没有引用的记 `releasedAt`，记完再确认一次，期间被引用的改回使用中；③ `releasedAt` 超过 7 天（`FILE_GRACE_MS`）的再确认引用，仍没有就用条件更新设 `deletingAt`（与保存的 claim 抢同一行的锁：保存在前则条件不成立，清理在前则保存被拒或不再认领）；④ 删除中的行先删文件、成功后删行，失败的下次重试。所以从页面里删掉的图片在编辑历史、Trash、待确认提案都不再引用它之后约一周被删；删掉的聊天的图片也一样。
 
-**盘点（`inventoryStoredFiles`）。** 按 kind 的目录分页列出文件仓库（Blob `list()`，每页 1,000 个），把没有行的旧文件补成行（使用中、`checkedAt` 为空：巡查最先确认它们的引用，没有引用的从那时起才算宽限期，不会因为文件本身旧而少给宽限），给 `size` 为 null 的行补上大小。只补持有者在本数据库里能确定的文件（用户目录的用户存在、聊天图片有本库的附件指向），别的环境放进同一仓库的文件不碰。盘点做完一轮后 7 天再做下一轮，进度存在 `MaintenanceJob.state`。
+**盘点（`inventoryStoredFiles`）。** 按 kind 的目录分页列出文件仓库（Blob `list()`，每页 1,000 个），对没有行且能确认持有者的文件再次查询元数据，跳过列出后已被丢弃的文件。只把仍存在的旧文件补成行（使用中、`checkedAt` 为空：巡查最先确认它们的引用，没有引用的从那时起才算宽限期，不会因为文件本身旧而少给宽限），给 `size` 为 null 的行补上大小。只补持有者在本数据库里能确定的文件（用户目录的用户存在、聊天图片有本库的附件指向），别的环境放进同一仓库的文件不碰。盘点做完一轮后 7 天再做下一轮，进度存在 `MaintenanceJob.state`。
 
 **什么时候运行（没有 Cron）。** `runStorageMaintenance()` 在请求之后（`after()`）尝试运行：封面、笔记文件上传、聊天附件凭证和 `GET /api/billing`（打开设置的方案页）都会触发；用 `MaintenanceJob` 行做租约（同一时刻只有一个、两次之间至少 6 小时、每次最多约 20 秒，超时的部分下次继续）。每次依次：删掉超过 2 小时的 `chat-uploads/` 临时上传（全站，补充每个用户下次上传时的清理）、盘点、清理。**本地开发用着与生产共享的 Blob token 时（有 token 但 `VERCEL_ENV` 不是 production / preview）完全不运行**，避免用本地数据库的引用去删生产的文件（`sharesForeignStorage`）。Preview 有自己的 Blob store，照常运行。
 

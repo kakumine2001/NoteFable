@@ -1,16 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Private Blob の 1 枚だけを読める短い期限の URL（getStoredImageReadGrant）と、その転送（storedImageRedirect）。
-const blob = vi.hoisted(() => ({ issue: vi.fn(), presign: vi.fn(), del: vi.fn(), list: vi.fn(), get: vi.fn() }));
+const blob = vi.hoisted(() => ({ issue: vi.fn(), presign: vi.fn(), del: vi.fn(), list: vi.fn(), get: vi.fn(), head: vi.fn(), BlobNotFoundError: class extends Error {} }));
 vi.mock("@/lib/env", () => ({ optionalEnv: (key: string) => (key === "BLOB_READ_WRITE_TOKEN" ? "blob-token" : undefined) }));
-vi.mock("@vercel/blob", () => ({ issueSignedToken: blob.issue, presignUrl: blob.presign, del: blob.del, list: blob.list, get: blob.get }));
+vi.mock("@vercel/blob", () => ({ issueSignedToken: blob.issue, presignUrl: blob.presign, del: blob.del, list: blob.list, get: blob.get, head: blob.head, BlobNotFoundError: blob.BlobNotFoundError }));
 import {
   deleteStoredImage, deleteStoredPrefix, getStoredImageReadGrant, getStoredImageReadUrl, READ_REDIRECT_MAX_AGE_SECONDS,
-  openStoredImageStream, readStoredImage, resetStoredImageReadGrants, storedImageRedirect,
+  openStoredImageStream, readStoredImage, resetStoredImageReadGrants, storedFileMetadata, storedImageRedirect,
 } from "./storage";
 
 const NOW = new Date("2026-12-01T00:00:00Z").getTime();
 let issued = 0;
+
+it("checks legacy file metadata without downloading bytes, distinguishing a confirmed 404 from temporary failures", async () => {
+  const path = "note-files/u1/page.png";
+  const uploadedAt = new Date(NOW);
+  blob.head.mockResolvedValueOnce({ pathname: path, size: 200, uploadedAt })
+    .mockRejectedValueOnce(new blob.BlobNotFoundError()).mockRejectedValueOnce(new Error("network offline"));
+  await expect(storedFileMetadata(path)).resolves.toEqual({ path, size: 200, uploadedAt });
+  await expect(storedFileMetadata(path)).resolves.toBeNull();
+  await expect(storedFileMetadata(path)).rejects.toThrow("network offline");
+  expect(blob.head).toHaveBeenCalledWith(path, { abortSignal: expect.any(AbortSignal) });
+  expect(blob.get).not.toHaveBeenCalled();
+});
 
 it("cancels a private image download on stop and does not start one after cancellation", async () => {
   const controller = new AbortController();
