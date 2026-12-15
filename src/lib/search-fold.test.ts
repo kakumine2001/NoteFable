@@ -66,6 +66,25 @@ describe("foldWithMap", () => {
     expect([...expanded.ends]).toEqual([1, 2, 2, 3]);
   });
 
+  it("rejoins only composable Hangul, without borrowing the preceding letter or next syllable", () => {
+    for (const input of ["ㄱㅏㄴㅏ", "ﾡￂﾤￂ", "ᄀㅏ㉡ᅡ", "㉠ￂㄴᅡ"]) {
+      const map = foldWithMap(input);
+      expect(map.folded).toBe("가나");
+      expect([...map.starts]).toEqual([0, 2]);
+      expect([...map.ends]).toEqual([2, 4]);
+      expect(findTermRanges(input, ["가", "나"])).toEqual([{ start: 0, end: 2 }, { start: 2, end: 4 }]);
+    }
+    for (const prefix of ["x", "👩🏾‍💻"]) {
+      const text = prefix + "ᅡㄱᅡᆪㄴㅏᄀ나ᅡ";
+      const offset = prefix.length;
+      expect(foldSearchText(text)).toBe(prefix + "ᅡ갃나ᄀ나ᅡ");
+      expect(findTermRanges(text, ["ᅡ", "갃", "나"])).toEqual(
+        [[0, 1], [1, 4], [4, 6], [7, 9], [9, 10]].map(([start, end]) => ({ start: start + offset, end: end + offset })),
+      );
+      expect(countMatchedTerms(text, ["갃", "나", "가"])).toBe(2);
+    }
+  });
+
   it("keeps surrogate pairs together", () => {
     const { folded, starts, ends } = foldWithMap("a𠮷B");
     expect(folded).toBe("a𠮷b");
@@ -155,7 +174,7 @@ describe("buildSearchSnippet", () => {
   });
 
   it("preserves composed characters at snippet edges and the full half-width match", () => {
-    for (const cluster of ["👩🏾‍💻", "🇯🇵", "ﾃﾞ", "e" + ACUTE]) {
+    for (const cluster of ["👩🏾‍💻", "🇯🇵", "ﾃﾞ", "e" + ACUTE, "ㄱㅏㄳ", "ﾡￂﾣ", "ㄱᅡᆪ"]) {
       const body = "x".repeat(159) + cluster + "y".repeat(50);
       expect(buildSearchSnippet(body, [])).toBe("x".repeat(159) + cluster + "…");
       const before = cluster + "前".repeat(39);
@@ -163,6 +182,11 @@ describe("buildSearchSnippet", () => {
     }
     const long = "ﾃﾞ".repeat(80);
     expect(buildSearchSnippet("前".repeat(100) + long, ["デ".repeat(80)])).toContain(long);
+    const jamo = "ㄱㅏㄳ".repeat(100);
+    const terms = ["갃".repeat(100)];
+    const snippet = buildSearchSnippet("前".repeat(100) + jamo + "後", terms);
+    expect(snippet).toContain(jamo);
+    expect(findTermRanges(snippet, terms)).toEqual([{ start: 41, end: 341 }]);
   });
 
   it("does not split a surrogate pair at either end", () => {
@@ -227,6 +251,81 @@ describe("termMatcher", () => {
       }
     }
     for (const sample of samples) expect(regexOf(foldSearchText(sample)).test(sample), sample).toBe(true);
+  });
+
+  it("keeps SQL hits and original ranges in sync for adjacent, halfwidth and enclosed Hangul", () => {
+    const spellings = ["가나", "ㄱㅏㄴㅏ", "가나", "㉮㉯", "㉠ㅏ㉡ㅏ", "ﾡￂﾤￂ", "ᄀￂㄴᅡ"];
+    const samples = [...spellings, "갃나", "ㄱㅏㄳㄴㅏ", "㉮ﾣ㉯", "ㄱᅡᆪㄴㅏ", "각", "각", "ㄱㅏㄱ", "ㄱㅏㅄ", "ㄳ", "ᅡ", "ᄀ", "ᆨ", "ㄳㄱㅏ", "ᄀ가ᅡ", "ㄱㅏᆪᆪ"];
+    for (const raw of spellings) {
+      const term = foldSearchText(raw);
+      expect(term).toBe("가나");
+      for (const sample of spellings) {
+        expect(regexOf(term).test(sample)).toBe(true);
+        expect(findTermRanges(sample, [term])).toEqual([{ start: 0, end: sample.length }]);
+      }
+    }
+    for (const word of ["가", "나", "가나", "갃", "갃나", "각", "ㄱ", "ㅏ", "ㄳ", "ᆨ", "ㄳㄱㅏ"]) {
+      const term = foldSearchText(word);
+      const regex = regexOf(term);
+      for (const sample of samples) {
+        const expected = sample.normalize("NFKC").includes(term);
+        const label = `${word} in ${sample}`;
+        expect(regex.test(sample), label).toBe(expected);
+        expect(findTermRanges(sample, [term]).length > 0, label).toBe(expected);
+        expect(countMatchedTerms(sample, [term]), label).toBe(Number(expected));
+      }
+    }
+  });
+
+  it("guards every modern final consonant including compatibility and halfwidth clusters", () => {
+    for (const final of [..."ᆨᆩᆪᆫᆬᆭᆮᆯᆰᆱᆲᆳᆴᆵᆶᆷᆸᆹᆺᆻᆼᆽᆾᆿᇀᇁᇂㄳㄵㄶㄺㄻㄼㄽㄾㄿﾣﾥﾦﾪﾫﾬﾭﾮﾯ"]) {
+      const word = ("가" + final).normalize("NFKC");
+      expect(word).toHaveLength(1);
+      for (const base of ["가", "가", "㉮", "ㄱㅏ", "ﾡￂ"]) {
+        const sample = base + final;
+        expect(foldSearchText(sample), sample).toBe(word);
+        expect(regexOf(word).test(sample), sample).toBe(true);
+        expect(regexOf("가").test(sample), sample).toBe(false);
+        expect(regexOf(foldSearchText(final)).test(sample), sample).toBe(false);
+        expect(findTermRanges("左" + sample + "右", [word])).toEqual([{ start: 1, end: 1 + sample.length }]);
+      }
+    }
+  });
+
+  it("matches nested ligatures and marks on their last letter with a bounded pattern per group", () => {
+    for (const [word, variants] of [
+      ["office", ["oﬃce", "oﬀice", "ofﬁce"]],
+      ["ffí", ["ﬃ\u0301", "fﬁ\u0301", "ﬀí"]],
+      ["キログラム", ["㌕", "㌔㌘", "ｷﾛ㌘", "㌔グラム"]],
+      ["참곣", ["㉼ㄳ", "㉼ᆪ", "㉼ﾣ"]],
+    ] as const) {
+      for (const sample of variants) {
+        expect(regexOf(word).test(sample), sample).toBe(true);
+        expect(foldSearchText(sample)).toBe(word);
+        expect(findTermRanges(sample, [word])).toEqual([{ start: 0, end: sample.length }]);
+      }
+    }
+    for (const sample of ["ﬃai", "㎞ai", "⑳ai"]) {
+      expect(regexOf("ai").test(sample)).toBe(false);
+      expect(findTermRanges(sample, ["ai"])).toEqual([]);
+    }
+    for (const raw of ["ﬃ", "㌕", "갃", "Ⅷ"]) {
+      const unit = foldSearchText(raw);
+      const pattern = termMatcher(unit.repeat(100)).regex;
+      expect(pattern.length).toBeLessThanOrEqual(termMatcher(unit).regex.length * 100);
+      expect(new RegExp(pattern, "u").test(raw.repeat(100))).toBe(true);
+    }
+  });
+
+  it("does not return invisible matches for marks absorbed by a base or a ligature", () => {
+    for (const [term, samples] of [
+      [VOICED, ["ｶﾞ", "わﾞ", "ﾃﾞ", "テ" + VOICED, "ﾞ", "xﾞ"]],
+      [ACUTE, ["a\u0301", "ﬃ\u0301", "a\u0302\u0301", "â\u0301", "x\u0301", ACUTE]],
+    ] as const) {
+      for (const raw of samples) {
+        expect(regexOf(term).test(raw), raw).toBe(findTermRanges(raw, [term]).length > 0);
+      }
+    }
   });
 
   it("escapes characters that mean something in a regular expression", () => {

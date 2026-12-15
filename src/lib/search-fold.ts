@@ -20,9 +20,43 @@ const TYPOGRAPHY_PATTERN = new RegExp(`[${[...TYPOGRAPHY.keys()].join("")}]`, "g
 
 // 合成文字・半角濁点・ハングル字母や、肌の色・国旗・ZWJ で連なる絵文字は表示上の 1 文字ごとに位置を記録する。
 // 単純な英数字・漢字・かなだけの長い文は、Segmenter を通さずそのままコードポイント単位で読める。
-const CONTINUATION = /[\p{M}\u{1160}-\u{11ff}\u{d7b0}-\u{d7ff}\u{ff9e}\u{ff9f}]/u;
+const CONTINUATION = /^[\p{M}\uff9e\uff9f]/u;
+const JAMO = /[\u1100-\u11ff]/u;
+const HANGUL_SUFFIX = /[\u1161-\u1175\u11a8-\u11c2\u3131-\u3163\uffa1-\uffdc]/u;
 const COMPLEX_EMOJI = /[\u200d\p{Emoji_Modifier}\p{Regional_Indicator}\u{e0020}-\u{e007f}]/u;
 const graphemes = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
+
+// NFKC で初声 + 母音、または終声のない音節 + 終声になるときだけ繋げる。
+// 互換字母・半角字母は元の字素境界をまたぐ。逆に孤立した母音や次の初声を巻き込まない。
+// 候補は 1 文字に正規化されるため、付け足しても長さが増えないときだけ合成された。
+function joinsHangul(text: string, from: number, at: number) {
+  if (at - from > 2 || !HANGUL_SUFFIX.test(text[at])) return false;
+  return text.slice(from, at + 1).normalize("NFKC").length === text.slice(from, at).normalize("NFKC").length;
+}
+
+function forEachCluster(text: string, emit: (from: number, to: number) => void, through?: number) {
+  let from = 0;
+  let at = 0;
+  const consume = (part: string) => {
+    if (at > from && !CONTINUATION.test(part) && !joinsHangul(text, from, at)) {
+      emit(from, at);
+      from = at;
+    }
+    at += part.length;
+  };
+  if (graphemes && (through !== undefined || COMPLEX_EMOJI.test(text))) {
+    for (const { segment } of graphemes.segment(text)) {
+      // 例: ㄱᅡᆨ の字素は「ㄱ」「ᅡᆨ」。絵文字の有無によらず字母だけは同じ規則で再分割する。
+      if (segment.length > 1 && JAMO.test(segment)) {
+        for (const char of segment) consume(char);
+      } else consume(segment);
+      if (through !== undefined && from >= through) return;
+    }
+  } else {
+    for (const char of text) consume(char);
+  }
+  if (at > from) emit(from, at);
+}
 
 function foldCluster(cluster: string) {
   // ASCII 1 文字は NFKC で変わらない（長い英文でも normalize() を何千回も呼ばないための近道）。
@@ -47,28 +81,14 @@ export function foldWithMap(text: string): FoldMap {
   const starts: number[] = [];
   const ends: number[] = [];
   let folded = "";
-  const flush = (from: number, to: number) => {
+  forEachCluster(text, (from, to) => {
     const piece = foldCluster(text.slice(from, to));
     folded += piece;
     for (let index = 0; index < piece.length; index++) {
       starts.push(from);
       ends.push(to);
     }
-  };
-  if (graphemes && COMPLEX_EMOJI.test(text)) {
-    for (const { index, segment } of graphemes.segment(text)) flush(index, index + segment.length);
-  } else {
-    let from = 0;
-    let at = 0;
-    for (const char of text) {
-      if (at > from && !CONTINUATION.test(char)) {
-        flush(from, at);
-        from = at;
-      }
-      at += char.length;
-    }
-    if (at > from) flush(from, at);
-  }
+  });
   return { folded, starts: Uint32Array.from(starts), ends: Uint32Array.from(ends) };
 }
 
@@ -150,17 +170,12 @@ export function buildSearchSnippet(body: string | null, terms: string[]) {
   if (text.length <= SNIPPET_CHARS / 4) return text;
   const match = findTermRanges(text, terms)[0];
   let start = Math.max(0, (match?.start ?? 0) - SNIPPET_CHARS / 4);
-  // 半角濁点などで元の一致が長くなる場合にも語尾を残す。極端に長い結合列は抜粋の外に置く。
-  let end = Math.max(start + SNIPPET_CHARS, Math.min(match?.end ?? 0, start + SNIPPET_CHARS * 2));
-  const segments = graphemes?.segment(text);
-  if (!segments) {
-    if (/[\udc00-\udfff]/.test(text[start])) start--;
-    if (/[\udc00-\udfff]/.test(text[end])) end++;
-  }
-  const left = segments?.containing(start);
-  if (left && left.index < start) start = left.segment.length <= MAX_EDGE_CLUSTER ? left.index : left.index + left.segment.length;
-  const right = segments?.containing(end);
-  if (right && right.index < end) end = right.segment.length <= MAX_EDGE_CLUSTER ? right.index + right.segment.length : right.index;
+  // 100 音節が 300 字母になっても語尾を残す。結合列の上限に前後の文脈は含めない。
+  let end = Math.max(start + SNIPPET_CHARS, Math.min(match?.end ?? 0, (match?.start ?? 0) + SNIPPET_CHARS * 2));
+  forEachCluster(text, (from, to) => {
+    if (from < start && start < to) start = to - from <= MAX_EDGE_CLUSTER ? from : to;
+    if (from < end && end < to) end = to - from <= MAX_EDGE_CLUSTER ? to : from;
+  }, end);
   return (start > 0 ? "…" : "") + text.slice(start, end) + (end < text.length ? "…" : "");
 }
 
@@ -229,16 +244,42 @@ function pieceOf(char: string): string {
   return `(?:${plain}|${base}${classOf(last)})`;
 }
 
-// 「距離は㌔」に「距離はキロ」が当たるよう、展開後の連続した部分だけに別表記を足す。
-// 重なる展開は左から最長のものを選ぶ。全組み合わせを列挙せず、正規表現の大きさは語の長さに比例させる。
+// 「㌕」の中に「㌔㌘」、「ﬃ」の中に「ﬀi」「fﬁ」もある。語全体で組み合わせると
+// 指数的に増えるので、左から最長の展開を選び、その 1 文字分の内側だけで別表記を組み合わせる。
 function patternPieces(chars: string[]) {
   const sources = foldSources();
   const pieces = chars.map(pieceOf);
+  // 互換文字の末尾と直後の字が合成される場合もある（㉼ + ᆨ → 참곡、ﬃ + ´ → ffí）。
+  const compact = (start: number, end: number) => {
+    const head = chars.slice(start, end - 1).join("");
+    let tail = chars[end - 1];
+    let suffix = "";
+    for (;;) {
+      const raw = sources.get(head + tail);
+      if (raw) return `[${raw.map(escapeInside).join("")}]` + suffix;
+      const parts = [...tail.normalize("NFD")];
+      if (parts.length < 2) return;
+      const mark = parts.pop()!;
+      tail = parts.join("").normalize("NFC");
+      suffix = classOf(mark) + suffix;
+    }
+  };
+  const expand = (start: number, end: number): string => {
+    const alternatives: string[] = [];
+    let prefix = "";
+    for (let at = start; at < end; at++) {
+      for (let next = at + 2; next <= end; next++) {
+        const variant = compact(at, next);
+        if (variant) alternatives.push(prefix + variant + expand(next, end));
+      }
+      prefix += pieces[at];
+    }
+    return alternatives.length ? `(?:${prefix}|${alternatives.join("|")})` : prefix;
+  };
   for (let start = 0; start < chars.length; start++) {
     for (let end = Math.min(start + maxExpansion, chars.length); end > start + 1; end--) {
-      const alternatives = sources.get(chars.slice(start, end).join(""));
-      if (!alternatives) continue;
-      pieces[start] = `(?:${pieces.slice(start, end).join("")}|[${alternatives.map(escapeInside).join("")}])`;
+      if (!compact(start, end)) continue;
+      pieces[start] = expand(start, end);
       pieces.fill("", start + 1, end);
       start = end - 1;
       break;
@@ -247,23 +288,66 @@ function patternPieces(chars: string[]) {
   return pieces;
 }
 
-let wordClass: string | null = null;
+// 直前の 1 文字の展開結果は末尾だけを見る（ﬃai の ai は語頭ではない）。
+function endingSources(accepts: (last: string) => boolean) {
+  const chars: string[] = [];
+  for (const [folded, sources] of foldSources()) {
+    if (accepts(folded.slice(-1))) chars.push(...sources);
+  }
+  return chars.map(escapeInside).join("");
+}
 
-// 英数字（a-z、0-9）に畳み込まれる文字すべて。1〜2 文字の語の「単語の先頭」判定に使う。
+let wordClass: string | null = null;
 function asciiWordClass() {
-  if (wordClass) return wordClass;
-  const sources = foldSources();
-  const chars = [..."abcdefghijklmnopqrstuvwxyz0123456789"].flatMap((char) => [char, ...(sources.get(char) ?? [])]);
-  wordClass = chars.map(escapeInside).join("");
-  return wordClass;
+  return wordClass ??= "abcdefghijklmnopqrstuvwxyz0123456789" + endingSources((char) => /[a-z0-9]/.test(char));
+}
+
+const isLeading = (char: string) => /[\u1100-\u1112]/.test(char);
+const isVowel = (char: string) => /[\u1161-\u1175]/.test(char);
+const isTrailing = (char: string) => /[\u11a8-\u11c2]/.test(char);
+const isOpenSyllable = (char: string) => {
+  const code = char.charCodeAt(0);
+  return code >= 0xac00 && code <= 0xd7a3 && (code - 0xac00) % 28 === 0;
+};
+
+// 初声・母音・終声の別表記は pieceOf と同じ表から取る（半角・互換字母の複合終声も含む）。
+let jamoClasses: { leading: string; vowel: string; trailing: string } | undefined;
+function jamo() {
+  return jamoClasses ??= {
+    leading: `[\u1100-\u1112${endingSources(isLeading)}]`,
+    vowel: `[\u1161-\u1175${endingSources(isVowel)}]`,
+    trailing: `[\u11a8-\u11c2${endingSources(isTrailing)}]`,
+  };
+}
+
+// 単独の結合記号を探したとき、直前の字や合字の末尾と合成されて消えた記号には当てない。
+function markPrefixGuard(mark: string) {
+  const bases = new Set<string>();
+  for (const [base, suffixes] of combiningSuffixes) {
+    if (suffixes.has(mark) && !foldCluster(base + mark).includes(mark)) bases.add(foldCluster(base));
+  }
+  if (!bases.size) return "";
+  const variants = [...bases].map(pieceOf);
+  const compact = endingSources((last) => bases.has(last));
+  if (compact) variants.push(`[${compact}]`);
+  return `(?<!${variants.join("|")})`;
+}
+
+// 独立した字母を探すときだけ、直前と合成されて音節の一部になったものを除く。
+let openSyllables: string | undefined;
+function prefixGuard(char: string) {
+  if (/\p{M}/u.test(char)) return markPrefixGuard(char);
+  if (isVowel(char)) return `(?<!${jamo().leading})`;
+  if (!isTrailing(char)) return "";
+  openSyllables ??= range(0, 19 * 21 - 1).map((i) => String.fromCharCode(0xac00 + i * 28)).join("") + endingSources(isOpenSyllable);
+  return `(?<![${openSyllables}]|${jamo().leading}${jamo().vowel})`;
 }
 
 // 語尾の直後に結合すると別の字になる記号があれば、途中までの一致は認めない。
 // 「カ」に対する ｶﾞ や、「cafe」に対する分解形の café で、抜粋に一致のない結果を返さない。
 function suffixGuard(char: string) {
-  // ハングルの「初声 + 母音」の直後に終声が来る場合。
-  const code = char.charCodeAt(0);
-  if (code >= 0xac00 && code <= 0xd7a3 && (code - 0xac00) % 28 === 0) return "(?![\u11a8-\u11c2])";
+  if (isLeading(char)) return `(?!${jamo().vowel})`;
+  if (isOpenSyllable(char)) return `(?!${jamo().trailing})`;
   const marks = combiningSuffixes.get(char);
   if (!marks) return "";
   const variants = [...marks].flatMap((mark) => [mark, ...(foldSources().get(mark) ?? [])]);
@@ -282,8 +366,9 @@ export function termMatcher(term: string): TermMatcher {
   const chars = [...term];
   const pieces = patternPieces(chars);
   const short = isShortAsciiTerm(term);
-  const guard = chars.length ? suffixGuard(chars[chars.length - 1]) : "";
-  const literal = !short && !guard && chars.every((char, index) => pieces[index] === escapeOutside(char));
-  const body = pieces.join("") + guard;
+  const before = chars.length ? prefixGuard(chars[0]) : "";
+  const after = chars.length ? suffixGuard(chars[chars.length - 1]) : "";
+  const literal = !short && !before && !after && chars.every((char, index) => pieces[index] === escapeOutside(char));
+  const body = before + pieces.join("") + after;
   return { literal, regex: short ? `(?:^|[^${asciiWordClass()}])${body}` : body };
 }
