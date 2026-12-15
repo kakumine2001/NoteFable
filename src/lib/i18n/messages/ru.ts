@@ -426,6 +426,7 @@ export const ru: Record<string, string> = {
   "Open": "Открыть",
   "From chat": "Из чата",
   "to **notes**.": "в **заметки**.",
+  "Coming soon": "Скоро",
   "Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.": "Превратите ответы ИИ в заметки. Продолжайте писать, рисуйте схемы или создавайте слайды.",
   "Open app": "Открыть приложение",
   "Open page": "Открыть заметку",
