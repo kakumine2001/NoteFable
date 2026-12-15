@@ -1,6 +1,6 @@
 import { msg } from "@/lib/i18n/translate";
 import { dispatchPageUpdated, postToNative } from "@/lib/native-bridge";
-import { applyGeneratedSlideImage, pendingSlideImageTasks, type PendingSlideImageTask } from "@/lib/slides/ai-images";
+import { applyGeneratedSlideImage, pendingImageSlot, pendingSlideImageTasks, type PendingSlideImageTask } from "@/lib/slides/ai-images";
 import { normalizeDeck, type Deck } from "@/lib/slides/model";
 import {
   parseSlideImageTasks,
@@ -20,7 +20,7 @@ export { parseSlideImageTasks, type SlideImageJob, type SlideImageJobStatus };
 
 export type SlideImageEditorHandle = {
   getDeck: () => Deck;
-  applyImage: (input: { slideId: string; elementId: string; url: string; name?: string; prompt: string }) => boolean;
+  applyImage: (input: { slideId: string; elementId: string; url: string; name?: string; prompt: string; requestedPrompt: string }) => boolean;
 };
 
 type ActiveRun = {
@@ -127,9 +127,7 @@ function isAbortError(error: unknown): boolean {
 
 function hasPendingSlot(deck: Deck, task: PendingSlideImageTask): boolean {
   const slide = deck.slides.find((entry) => entry.id === task.slideId);
-  if (!slide) return false;
-  const element = slide.elements.find((entry) => entry.id === task.elementId && entry.type === "image");
-  return Boolean(element && element.type === "image" && !element.src && element.pendingImagePrompt?.trim());
+  return Boolean(slide && pendingImageSlot(slide, task.elementId, task.prompt));
 }
 
 async function fetchLivePage(pageId: string, signal: AbortSignal): Promise<{ page: NotePage; deck: Deck } | { status: number; error: string }> {
@@ -148,33 +146,21 @@ async function persistGeneratedImage(
   signal: AbortSignal,
   initialPage?: NotePage,
 ): Promise<{ ok: true; applied: boolean } | { ok: false; status: number; error: string }> {
-  const liveEditor = editors.get(pageId);
-  if (liveEditor) {
-    const applied = liveEditor.applyImage({
-      slideId: task.slideId,
-      elementId: task.elementId,
-      url: image.url,
-      name: image.name,
-      prompt: image.prompt,
-    });
-    return { ok: true, applied };
-  }
-
+  const input = { ...image, slideId: task.slideId, elementId: task.elementId, requestedPrompt: task.prompt };
   let currentPage = initialPage;
   for (let attempt = 0; attempt < MAX_PATCH_RETRIES; attempt++) {
-    if (!currentPage) {
+    if (!currentPage && !editors.has(pageId)) {
       const loaded = await fetchLivePage(pageId, signal);
       if (!("page" in loaded)) return { ok: false, status: loaded.status, error: loaded.error };
       currentPage = loaded.page;
     }
+    signal.throwIfAborted();
+    // The editor may have opened while we were waiting for a conflict read.
+    const editor = editors.get(pageId);
+    if (editor) return { ok: true, applied: hasPendingSlot(editor.getDeck(), task) && editor.applyImage(input) };
+    if (!currentPage) continue;
     const deck = normalizeDeck(currentPage.data);
-    const { deck: nextDeck, applied } = applyGeneratedSlideImage(deck, {
-      slideId: task.slideId,
-      elementId: task.elementId,
-      url: image.url,
-      name: image.name,
-      prompt: image.prompt,
-    });
+    const { deck: nextDeck, applied } = applyGeneratedSlideImage(deck, input);
     if (!applied) return { ok: true, applied: false };
 
     let response: Response;
@@ -194,6 +180,7 @@ async function persistGeneratedImage(
       markWorkspacePageListMutated();
     }
     const body = await response.json().catch(() => null) as { version?: number; page?: Partial<NotePage>; error?: string } | null;
+    signal.throwIfAborted();
     if (response.status === 409) {
       // 別タブやエディターが先に保存した：最新版を読み直して、その変更を消さずに画像だけ入れ直す。
       currentPage = undefined;
@@ -312,7 +299,7 @@ async function runTasks(pageId: string, tasks: PendingSlideImageTask[], priorCom
           });
           return;
         }
-        if (!hasPendingSlot(loaded.deck, task)) {
+        if (!hasPendingSlot(editors.get(pageId)?.getDeck() ?? loaded.deck, task)) {
           remaining = Math.max(0, remaining - 1);
           total = Math.max(completed, total - 1);
           continue;
