@@ -14,6 +14,7 @@ import { withWhiteboardAssets } from "./whiteboard-adapter-assets";
 import { ASSET_TYPES } from "@/lib/whiteboard/ai-assets";
 import { buildWhiteboardScene } from "@/lib/whiteboard/ai-scene";
 import { DRAW_TYPES } from "@/lib/whiteboard/ai-drawing";
+import { requestedPrimitive } from "@/lib/whiteboard/ai-geometry";
 import { ALIGNMENTS, FLIPS, LAYERS } from "@/lib/whiteboard/ai-transform";
 import { WHITEBOARD_TOOL_GUIDANCE } from "@/lib/whiteboard/ai-generate";
 import { DiagramSourceError } from "@/lib/whiteboard/diagram";
@@ -302,7 +303,7 @@ export const whiteboardAdapter: PageAdapter = {
           const original = ctx.draftBase === undefined ? page.data : ctx.draftBase?.data ?? null;
           const result = await applyWhiteboardEditsAsync(page.data, value.operations, ctx.userRequest, assets, original);
           const requestedTitle = typeof value.title === "string" ? value.title.trim() : "";
-          const nextTitle = requestedTitle || page.title;
+          const nextTitle = requestedTitle && !requestedPrimitive(ctx.userRequest) ? requestedTitle : page.title;
           const checked = validateCanvasPage("whiteboard", { title: nextTitle, icon: null, data: result.data });
           const renamed = checked.title !== page.title;
           const draft = {

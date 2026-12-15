@@ -73,6 +73,17 @@ describe("exact primitives", () => {
       { op: "delete_elements", elementIds: [created.old] }, draw,
     ], "正方形")).rejects.toThrow("preserve existing");
     await expect(applyWhiteboardEditsAsync(data, [
+      { op: "set_canvas", color: "#303030", grid: true }, draw,
+    ], "正方形")).rejects.toThrow("preserve existing");
+    const plain = await applyWhiteboardEditsAsync(data, [
+      { ...draw, locked: true, link: "https://example.org" },
+    ], "正方形");
+    expect(plain.data.elements.at(-1)?.locked).toBeFalsy();
+    expect(plain.data.elements.at(-1)?.link).toBeFalsy();
+    await expect(applyWhiteboardEditsAsync(data, [
+      { ...draw, ref: "s" }, { op: "update_element", elementId: "s", locked: true },
+    ], "正方形")).rejects.toThrow("exactly one");
+    await expect(applyWhiteboardEditsAsync(data, [
       { ...draw, strokeColor: "#00aabb00", backgroundColor: "#00000000" },
     ], "正方形")).rejects.toThrow("exactly one");
   });

@@ -68,7 +68,7 @@ export function requestedPrimitive(request?: string): Request | undefined {
 export function primitiveInput(spec: Fields, request: Request | undefined, key: "type" | "elementType" = "type"): Fields {
   if (!request || !["rectangle", "ellipse", "square", "circle", "diamond", "stickynote", "text", "line", "freedraw"].includes(String(spec[key]))) return spec;
   return {
-    ...spec, [key]: request.shape, text: null, label: null, ...request.position,
+    ...spec, [key]: request.shape, text: null, label: null, locked: false, link: null, ...request.position,
     roundness: request.rounded ? "round" : "sharp",
     ...(request.size == null ? {} : { width: request.size, height: request.size }),
   };
@@ -82,9 +82,9 @@ export function verifyPrimitive(request: Request | undefined, created: readonly 
     || typeof el.width !== "number" || el.width <= 0 || el.width !== el.height
     || (request.size != null && el.width !== Math.round(request.size * 100) / 100)
     || (request.position && (el.x !== Math.round(request.position.x * 100) / 100 || el.y !== Math.round(request.position.y * 100) / 100))
-    || el.opacity === 0 || (transparent(el.strokeColor) && transparent(el.backgroundColor))
+    || el.locked === true || !!el.link || el.opacity === 0 || (transparent(el.strokeColor) && transparent(el.backgroundColor))
     || !!el.roundness !== request.rounded) {
-    throw new WhiteboardEditError(`Draw exactly one editable ${request.shape} with equal width and height, no label and ${request.rounded ? "round" : "sharp"} corners. Use draw or elements, without a diagram or other elements.`);
+    throw new WhiteboardEditError(`Draw exactly one editable ${request.shape} with equal width and height, no label or link and ${request.rounded ? "round" : "sharp"} corners. Use draw or elements, without a diagram or other elements.`);
   }
 }
 

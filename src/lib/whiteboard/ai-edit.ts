@@ -1219,8 +1219,11 @@ export async function applyWhiteboardEditsAsync(currentData: unknown, rawOps: un
     const existing = new Map(original.elements.map((el) => [el.id, el]));
     const added = result.data.elements.filter((el) => !existing.has(el.id));
     const retained = result.data.elements.filter(el => existing.has(el.id));
-    if (retained.length !== existing.size || retained.some((el, i) => !storedEqual(original.elements[i], el))) {
-      throw new WhiteboardEditError("Adding a single shape must preserve existing elements. Only draw the requested shape.");
+    // A new page draft has no saved original, but may already have canvas defaults.
+    const settings = originalData == null ? storedToScene(currentData).appState : original.appState;
+    if (!storedEqual(settings ?? {}, result.data.appState ?? {}) ||
+        retained.length !== existing.size || retained.some((el, i) => !storedEqual(original.elements[i], el))) {
+      throw new WhiteboardEditError("Adding a single shape must preserve existing elements and canvas settings. Only draw the requested shape.");
     }
     verifyPrimitive(request, added);
   }
