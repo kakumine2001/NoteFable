@@ -1784,6 +1784,7 @@ private struct NotesHomeFavoriteItem: View {
 /// 一篇笔记都没有（网页 NotesWorkspace 的空状态，手机）：居中 Studio 徽章（LayoutGrid）、标题、说明、Quick-Create Deck 卡片、Import 胶囊。
 @MainActor
 private struct NotesEmptyView: View {
+    @Environment(AppEnvironment.self) private var app
     let kinds: [PageKind]
     let busy: Bool
     @Binding var aiPrompt: String
@@ -1828,14 +1829,16 @@ private struct NotesEmptyView: View {
                 .padding(.top, 14)
             NotesHomeUtilPill(icon: Lucide.upload, title: L("import_markdown"), busy: busy, action: onImport)
                 .padding(.top, 14)
-            Text(L("notes_storage_hint"))
-                .font(.nf(12))
-                .nfLineHeight(19, fontSize: 12)
-                .foregroundStyle(Sm.faint)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 384)
-                .padding(.top, 36)
+            if app.account.state.loaded && app.account.state.configured && app.account.state.user == nil {
+                Text(L("notes_storage_hint"))
+                    .font(.nf(12))
+                    .nfLineHeight(19, fontSize: 12)
+                    .foregroundStyle(Sm.faint)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 384)
+                    .padding(.top, 36)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 56)

@@ -80,6 +80,7 @@ private struct ChatRecentNoteCard: View {
                         .lineLimit(2, reservesSpace: true)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
+                        .frame(minHeight: 42, alignment: .topLeading)
                         .padding(.horizontal, 12)
                         .padding(.top, 20)
                         .padding(.bottom, 8)
