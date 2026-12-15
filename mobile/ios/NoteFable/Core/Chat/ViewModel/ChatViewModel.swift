@@ -76,7 +76,8 @@ final class ChatViewModel {
     @ObservationIgnored private var epoch = 0
 
     @ObservationIgnored private var loadJob: ChatJob?
-    @ObservationIgnored private var versionReloads = 0
+    @ObservationIgnored private var historySequence = 0
+    @ObservationIgnored private var latestReloadDuringSwitch = 0
     @ObservationIgnored private var sessionsJob: ChatJob?
     @ObservationIgnored private var versionJob: ChatJob?
     @ObservationIgnored private var versionSessionId: String?
@@ -302,13 +303,16 @@ final class ChatViewModel {
     }
 
     private struct History: Sendable {
+        let sequence: Int
         let startedAt: Int
         let messages: [MessageDto]
     }
 
     private func readHistory(_ sessionId: String) async throws -> History {
+        historySequence &+= 1
+        let sequence = historySequence
         let startedAt = answerExports?.beginHistory() ?? 0
-        return History(startedAt: startedAt, messages: try await backend.messages(sessionId: sessionId))
+        return History(sequence: sequence, startedAt: startedAt, messages: try await backend.messages(sessionId: sessionId))
     }
 
     private func resolvedMessages(_ sessionId: String, _ history: History) -> [MessageDto] {
@@ -781,7 +785,9 @@ final class ChatViewModel {
             switch result {
             case .success(let list):
                 if current {
-                    if versionSessionId == sessionId { versionReloads &+= 1 }
+                    if versionSessionId == sessionId {
+                        latestReloadDuringSwitch = max(latestReloadDuringSwitch, list.sequence)
+                    }
                     applyLoaded(sessionId, list, cacheToken: cacheToken)
                 } else if let cacheToken, streams[sessionId] == nil {
                     dataCache?.store(.messages, sessionId, resolvedMessages(sessionId, list), token: cacheToken)
@@ -1000,7 +1006,7 @@ final class ChatViewModel {
 
     /// 上传失败的附件点了重试。
     func retryUpload(_ uri: String) {
-        guard state.files.contains(where: { $0.uri == uri }) else { return }
+        guard !state.verifyingIdentity, state.files.contains(where: { $0.uri == uri }) else { return }
         uploads.retry(uri)
         update { if $0.notice == .uploadFailed { $0.notice = nil } }
     }
@@ -1009,6 +1015,7 @@ final class ChatViewModel {
     /// 不在输入栏的停掉，新加的开始传；当前模型读不了的图片先不传。
     private func syncUploads() {
         let current = state
+        guard !current.verifyingIdentity else { return }
         uploads.sync(current.files) { current.supportsImages || !$0.isImage }
     }
 
@@ -1132,8 +1139,10 @@ final class ChatViewModel {
         update { $0.rejectedEdit = nil }
     }
 
-    func setVerifyingIdentity(_ checking: Bool) {
-        update { $0.verifyingIdentity = checking }
+    func setSessionVerification(_ next: SessionVerification) {
+        guard state.sessionVerification != next else { return }
+        update { $0.sessionVerification = next }
+        if next == .ready { syncUploads() }
     }
 
     func send(_ text: String) {
@@ -1759,17 +1768,18 @@ final class ChatViewModel {
                 }
             }
             let cacheToken = dataCache?.token()
-            let result = await attempt { () -> (History, ChatJob?, Int) in
+            let result = await attempt { () -> (History, ChatJob?) in
                 try await backend.showVersion(sessionId: sessionId, messageId: messageId)
                 try Task.checkCancellation()
                 let earlierLoad = loadJob
-                let appliedBeforeRead = versionReloads
-                return (try await readHistory(sessionId), earlierLoad, appliedBeforeRead)
+                return (try await readHistory(sessionId), earlierLoad)
             }
             if job.isCancelled || identity != epoch { return }
             switch result {
-            case .success(let (list, earlierLoad, appliedBeforeRead)):
-                guard streams[sessionId] == nil, versionReloads == appliedBeforeRead else { return }
+            case .success(let (list, earlierLoad)):
+                // Compare when each request began. A response from the old
+                // branch may arrive after this version's read has started.
+                guard streams[sessionId] == nil, list.sequence > latestReloadDuringSwitch else { return }
                 // 只取消切换成功前的旧读取。之后重新打开触发的更新读取（包括 404）优先。
                 if state.activeSessionId == sessionId, loadJob === earlierLoad {
                     earlierLoad?.cancel()

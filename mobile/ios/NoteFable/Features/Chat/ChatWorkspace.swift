@@ -278,7 +278,7 @@ struct ChatWorkspace: View {
         } else {
             ChatMessageList(
                 // 这个聊天在发送、上传或读取：提问下面的编辑、版本切换不能点（Android turnBusy）。
-                busy: state.sending || state.upload != nil || state.messagesLoading,
+                busy: answerTurnBusy(state),
                 maxEditorHeight: maxEditorHeight
             )
             // iOS 27 起每段对话一个新的消息列表（ChatListRepair）。

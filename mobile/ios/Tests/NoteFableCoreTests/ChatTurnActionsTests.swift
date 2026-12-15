@@ -391,6 +391,32 @@ final class ChatTurnActionsTests: XCTestCase {
     }
 
     @MainActor
+    func testPreSwitchReloadThatFinishesDuringTheVersionReadCannotOverrideIt() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let vm = await openChat(backend, clock)
+        let switching = ChatDeferred<Void>()
+        let old = ChatDeferred<[MessageDto]>()
+        let selected = ChatDeferred<[MessageDto]>()
+        backend.showGate = switching
+        vm.showVersion("a0")
+        await clock.runCurrent()
+        vm.newChat()
+        backend.messagesHandler = { _ in try await old.value() }
+        vm.openSession("s1")
+        await clock.runCurrent()
+        backend.messagesHandler = { _ in try await selected.value() }
+        switching.complete()
+        await clock.runCurrent()
+        old.complete([chatDto("u1", "USER", "previous branch")])
+        await clock.runCurrent()
+        selected.complete([chatDto("u1", "USER", "selected branch")])
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(contents(vm), ["selected branch"])
+        XCTAssertFalse(vm.state.versionSwitching)
+    }
+
+    @MainActor
     func testMoreThanOneReopenRemembersTheNewestAppliedHistoryWhileSwitching() async {
         let clock = ChatTestClock()
         let backend = newBackend()

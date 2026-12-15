@@ -299,6 +299,42 @@ final class AppEnvironmentTests: XCTestCase {
         XCTAssertEqual(calls.count("account"), 2)
     }
 
+    func testColdStartPreservesAnUnsentDraftUntilTheStoredSessionIsVerified() async throws {
+        let site = try XCTUnwrap(URL(string: testBaseUrl))
+        let installed = try makeEnvironment()
+        await installed.account.idle()
+        installed.chat.updateDraft("Unsent question")
+        installed.cookieJar.saveFromResponse(site, [
+            StoredCookie(name: IdentityGate.DEVICE_COOKIE, value: "old-device", domain: "notefable.test"),
+            StoredCookie(name: "authjs.session-token", value: "revoked", domain: "notefable.test"),
+        ])
+        let calls = PathLog()
+        transport.respond { request in
+            guard request.path == "/api/account" else { return FakeTransport.Reply("{}", status: 503) }
+            calls.add("profile")
+            if calls.count("profile") == 1 { return FakeTransport.Reply("{}", status: 503) }
+            return FakeTransport.Reply(#"{"user":null}"#)
+        }
+        let app = try makeEnvironment()
+        XCTAssertEqual(app.chat.state.sessionVerification, .checking)
+        app.chat.sendWhenReady(app.chat.draft) { XCTFail("must wait for account") }
+        await app.account.idle()
+        XCTAssertEqual(app.identityGeneration, 0)
+        XCTAssertEqual(app.chat.state.sessionVerification, .retry)
+        XCTAssertTrue(IdentityGate.hasSession(app.cookieJar.loadForRequest(site)))
+        app.chat.sendWhenReady(app.chat.draft) { XCTFail("unconfirmed session") }
+        app.refreshSessionOnForeground()
+        await app.account.idle()
+        XCTAssertEqual(app.chat.state.sessionVerification, .ready)
+        XCTAssertEqual(app.identityGeneration, 1)
+        XCTAssertEqual(app.chat.draft, "Unsent question")
+        XCTAssertFalse(IdentityGate.hasSession(app.cookieJar.loadForRequest(site)))
+        XCTAssertEqual(app.cookieJar.loadForRequest(site).first { $0.name == IdentityGate.DEVICE_COOKIE }?.value, "old-device")
+        let next = try makeEnvironment()
+        await next.account.idle()
+        XCTAssertEqual(next.identityGeneration, 0)
+    }
+
     func testIconAccountRefreshHidesExpiredPhotosAndSwitchesOwnersEvenWithIdenticalProfiles() async throws {
         let requests = PathLog()
         transport.respond { request in
@@ -329,6 +365,11 @@ final class AppEnvironmentTests: XCTestCase {
         await app.account.idle()
         XCTAssertNil(app.appIcon.icon)
         XCTAssertTrue(memory.pending)
+        XCTAssertFalse(IdentityGate.hasSession(app.cookieJar.loadForRequest(site)))
+        // Signing back in supplies a fresh session. The revoked one is gone.
+        app.cookieJar.saveFromResponse(site, [
+            StoredCookie(name: "__Secure-authjs.session-token.0", value: "renewed", domain: "notefable.test")
+        ])
         app.account.refresh()
         await app.account.idle()
         XCTAssertEqual(app.appIcon.icon, photo)

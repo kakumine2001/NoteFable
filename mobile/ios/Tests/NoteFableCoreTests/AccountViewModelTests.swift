@@ -529,20 +529,23 @@ final class AccountViewModelTests: XCTestCase {
     @MainActor
     func testAnUnverifiedLoginThatReturnsAsGuestStillInvalidatesPrivateContent() async {
         let backend = FakeAccount()
-        let vm = model(backend)
+        var verification = SessionVerification.ready
+        let vm = AccountViewModel(backend: backend, profile: FakeProfile(backend), sleep: { _ in }, verification: { verification = $0 })
         await vm.idle()
         var resets = 0
-        vm.onSessionChanged = { resets += 1 }
+        vm.onSessionChanged = { _ in resets += 1 }
         backend.failAccountTimes = 4
         let error = await vm.verifyEmailCode("a@example.test", "123456", beforeIdentityChange: {}, onSignedIn: {})
         XCTAssertNil(error)
         await vm.idle()
         XCTAssertNil(vm.state.user)
         XCTAssertEqual(resets, 0)
+        XCTAssertEqual(verification, .retry)
         backend.user = nil
         vm.refresh()
         await vm.idle()
         XCTAssertEqual(resets, 1)
+        XCTAssertEqual(verification, .ready)
         vm.refresh()
         await vm.idle()
         XCTAssertEqual(resets, 1)

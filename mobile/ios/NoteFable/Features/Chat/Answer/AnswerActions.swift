@@ -381,7 +381,7 @@ struct AnswerVersionNav: View {
 
 /// 这个聊天在发送、上传或读取：不能重新生成、分支、切换版本（Android NoteFableRoot 的 turnBusy）。
 func answerTurnBusy(_ state: ChatUiState) -> Bool {
-    state.sending || state.upload != nil || state.messagesLoading
+    state.verifyingIdentity || state.sending || state.upload != nil || state.messagesLoading
 }
 
 // MARK: - 只有"报告"的操作行

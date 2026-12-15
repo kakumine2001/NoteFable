@@ -102,6 +102,11 @@ enum ChatUploadProgress: Equatable, Sendable {
     case preparing
 }
 
+/// 身份未确认时保留输入，重试只重读账号。
+enum SessionVerification: Equatable, Sendable {
+    case ready, checking, retry
+}
+
 /// 输入栏上方的提示。
 enum ComposerNotice: Equatable, Sendable {
     /// 新选的文件整批没有加进去。
@@ -154,7 +159,8 @@ struct ChatUiState: Equatable, Sendable {
     var messagesFailed = false
     /// 切换版本时仍显示原内容，收到新消息列表后才能继续该对话。
     var versionSwitching = false
-    var verifyingIdentity = false
+    var sessionVerification: SessionVerification = .ready
+    var verifyingIdentity: Bool { sessionVerification != .ready }
     /// 当前看着的聊天正在发送（上传附件或等待 / 接收回答）；别的聊天在后台生成时不影响这里。
     var sending = false
     /// 已经按了停止，正在等服务端把已生成的部分存好、结束回答：停止键这时不能再点（网页的 stopping）。

@@ -106,7 +106,9 @@ final class AccountViewModel {
     @ObservationIgnored private var confirmedKey: String?
     // A login can already own chats before its profile has loaded.
     @ObservationIgnored private var awaitingAuthenticatedProfile: Bool
-    @ObservationIgnored var onSessionChanged: (@MainActor () -> Void)?
+    @ObservationIgnored var onSessionChanged: (@MainActor (_ guest: Bool) -> Void)?
+    @ObservationIgnored private var refreshSequence = 0
+    private let verification: @MainActor (SessionVerification) -> Void
     @ObservationIgnored private var pending: [(id: Int, edit: ProfileEdit)] = []
     @ObservationIgnored private var nextEditId = 0
 
@@ -159,11 +161,13 @@ final class AccountViewModel {
         now: @escaping () -> Date = Date.init,
         dataCache: PersistentCache? = nil,
         appIconSync: AppIconSync? = nil,
-        expectsAuthenticatedProfile: Bool = false
+        expectsAuthenticatedProfile: Bool = false,
+        verification: @escaping @MainActor (SessionVerification) -> Void = { _ in }
     ) {
         self.dataCache = dataCache
         self.appIconSync = appIconSync
         self.awaitingAuthenticatedProfile = expectsAuthenticatedProfile
+        self.verification = verification
         self.backend = backend
         self.profile = profile
         self.requestGoogleIdToken = requestGoogleIdToken
@@ -226,7 +230,7 @@ final class AccountViewModel {
         let changed = (confirmed != nil && confirmedKey != key) || (awaitingAuthenticatedProfile && response.user == nil)
         if changed {
             _ = beginAuthTransition()
-            onSessionChanged?()
+            onSessionChanged?(response.user == nil)
         }
         awaitingAuthenticatedProfile = false
         confirmedKey = key
@@ -245,23 +249,28 @@ final class AccountViewModel {
             work.launch { await appIconSync.pull() }
         }
         setConfirmed(response.user)
+        verification(.ready)
         return changed
     }
 
-    func refresh(onSettled: @escaping @MainActor () -> Void = {}) {
-        guard !state.signingOut else { onSettled(); return }
+    func refresh(checkIdentity: Bool = false) {
+        guard !state.signingOut else { return }
+        refreshSequence &+= 1
+        let sequence = refreshSequence
+        let protected = checkIdentity || awaitingAuthenticatedProfile
+        if protected { verification(.checking) }
         let generation = accountGeneration
         let cacheToken = dataCache?.token()
         work.launch { [weak self] in
-            defer { onSettled() }
             guard let self else { return }
             guard let response = try? await self.backend.account() else {
-                if generation == self.accountGeneration, self.awaitingAuthenticatedProfile, !self.state.signingOut {
+                if protected, generation == self.accountGeneration, sequence == self.refreshSequence, !self.state.signingOut {
                     self.appIconSync?.verificationNeededAfterLogin()
+                    self.verification(.retry)
                 }
                 return
             }
-            guard generation == self.accountGeneration, !self.state.signingOut else { return }
+            guard generation == self.accountGeneration, sequence == self.refreshSequence, !self.state.signingOut else { return }
             let changed = self.applyAccount(response)
             // 登录过期、账号在别处删了（user 变成 nil）或换了账号：上一个账号的缓存不再给出。
             if let dataCache = self.dataCache, let cacheToken {
@@ -443,6 +452,7 @@ final class AccountViewModel {
     // 登录成功但账号没读到：隔 2、4、8 秒再读，读到或换了身份就停。
     private func retryAccountLater(generation: Int) {
         awaitingAuthenticatedProfile = true
+        verification(.checking)
         retryAccountTask?.cancel()
         retryAccountTask = work.launch { [weak self] in
             for seconds in [2, 4, 8] {
@@ -460,6 +470,7 @@ final class AccountViewModel {
             }
             if let self, generation == self.accountGeneration, !self.state.signingOut {
                 self.appIconSync?.verificationNeededAfterLogin()
+                self.verification(.retry)
             }
         }
     }
@@ -538,6 +549,7 @@ final class AccountViewModel {
         // 先清旧缓存，再让 refresh 拿新分区的凭证核对访客。
         appIconSync?.forgetAccount()
         onSignedOut()
+        verification(.ready)
         state.signingOut = false
         refresh()
     }
