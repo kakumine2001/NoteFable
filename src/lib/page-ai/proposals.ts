@@ -5,7 +5,8 @@ import { readCanvasData } from "@/lib/canvas-store";
 import { lockOwnedProject } from "@/lib/chat-project-api";
 import { NoteValidationError } from "@/lib/note-document";
 import { createRevision } from "@/lib/note-revisions";
-import { descendantIds, lockNoteOrder } from "@/lib/note-tree-server";
+import { descendantIds, lockNoteOrder, resolveParent } from "@/lib/note-tree-server";
+import { autoApplyCreateAllowed } from "./creation-scope";
 import { isCanvasKind, NOT_A_NOTE_ERRORS, pageKindOf, type CanvasKind, type PageKind } from "@/lib/page-kinds";
 import { databaseSchema, prisma } from "@/lib/prisma";
 import { getImageExtension } from "@/lib/storage";
@@ -307,15 +308,14 @@ export async function applyProposal(userId: string, id: string, { auto = false, 
       }
       // 提案の保存中にパネルのページが移動・削除されたら、自動適用せず待確認に戻す。
       // 手動の移動と同じく、ページの並びを先にロックしてから作成先プロジェクトを確かめる。
-      if (auto && !create!.parentId && create!.projectId) {
+      if (auto && (create!.parentId || create!.projectId)) {
         await lockNoteOrder(tx, userId);
-        const panel = panelPageId && await tx.notePage.findFirst({
-          where: { id: panelPageId, userId, deletedAt: null, projectId: create!.projectId }, select: { id: true },
-        });
-        if (!panel) {
-          // プロジェクト自体が消えていれば、手動適用と同じ 404。
-          await lockOwnedProject(tx, userId, create!.projectId);
-          throw new NoteValidationError("The open page is no longer in this project. The proposal is waiting for the user to apply it.", 409);
+        const parent = create!.parentId ? await resolveParent(tx, userId, null, create!.parentId) : null;
+        const projectId = parent ? parent.projectId : create!.projectId ?? null;
+        // Project deletion clears projectId without taking the page-order lock.
+        if (projectId) await lockOwnedProject(tx, userId, projectId);
+        if (!await autoApplyCreateAllowed(tx, { userId, panelPageId }, parent, projectId)) {
+          throw new NoteValidationError("The destination is no longer within the open page or its project. The proposal is waiting for the user to apply it.", 409);
         }
       }
       const created = await adapter.createPage(tx, userId, content, create!.parentId ?? null, create!.projectId ?? null);
@@ -623,10 +623,15 @@ export async function proposalsByMessage(userId: string, sessionId: string) {
         )
         ELSE NULL
       END AS "images"
-    FROM ${proposalTable()}
+    FROM ${proposalTable()} AS p
     WHERE "sessionId" = ${sessionId}
       AND "userId" = ${userId}
       AND "messageId" IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM ${Prisma.raw(`"${databaseSchema}"."Message"`)} AS m
+        WHERE m."id" = p."messageId" AND m."sessionId" = p."sessionId"
+          AND m."active" = true AND m."role" = 'ASSISTANT'
+      )
     ORDER BY "createdAt" ASC
   `);
   const grouped = new Map<string, ProposalView[]>();

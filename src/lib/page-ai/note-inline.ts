@@ -1,4 +1,5 @@
 import { english, markLabel, propertyText } from "./change-text";
+import { clipWithEllipsis } from "./clip";
 import { MAX_NOTE_BYTES, validNoteColor, validNoteHref } from "@/lib/note-document";
 import { blocksToMarkdown, parseInline } from "@/lib/note-markdown";
 import { mentionText, type MentionProps } from "@/lib/note-mention";
@@ -200,8 +201,7 @@ function inheritedBaseHref(slice: Segment[]): string | null {
 }
 
 function previewMatch(text: string): string {
-  const single = text.replace(/\s+/g, " ");
-  return single.length > 40 ? `${single.slice(0, 39)}…` : single;
+  return clipWithEllipsis(text.replace(/\s+/g, " "), 40);
 }
 
 export function validateInlineEditSpec(spec: InlineEditSpec, where: string): void {

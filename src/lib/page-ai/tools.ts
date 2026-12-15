@@ -11,7 +11,7 @@ import { databaseSchema, prisma } from "@/lib/prisma";
 import { isPageKind, PAGE_KINDS, pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { canvasBodyValues, findMatchingBlock, noteBodyValues, termHit } from "@/lib/search";
 import { buildSearchSnippet, foldSearchText, likePattern } from "@/lib/search-fold";
-import { descendantIds } from "@/lib/note-tree-server";
+import { autoApplyCreateAllowed } from "./creation-scope";
 import { discardStoredFiles } from "@/lib/stored-files";
 import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
 import { parseSearchTerms } from "@/types/search";
@@ -553,7 +553,7 @@ async function saveAndMaybeApply(
   let result: Awaited<ReturnType<typeof applyProposal>>;
   try {
     result = await applyProposal(ctx.userId, view.id, {
-      auto: true, ...(view.kind === "create_proposal" && view.projectId ? { panelPageId: ctx.panelPageId } : {}),
+      auto: true, ...(view.kind === "create_proposal" && (view.parentId || view.projectId) ? { panelPageId: ctx.panelPageId } : {}),
     });
   } catch (error) {
     console.error("Failed to auto-apply a page proposal", error);
@@ -685,21 +685,6 @@ export async function resolveCreatePlacement(
   return { parent, project: parent ? null : project };
 }
 
-// 自動適用で新しいページを作ってよい場所：最上位か、利用者が開いているページ（AI パネル）の中（子孫を含む）か、そのページと同じプロジェクトの中。
-// ほかのページの下に作るのは、待確認の提案のまま（開いていないページの中身を、確かめないまま増やさない）。
-export async function autoApplyCreateAllowed(
-  ctx: ToolContext, parent: { id: string; projectId: string | null } | null, project: { id: string } | null,
-): Promise<boolean> {
-  if (!parent && !project) return true;
-  if (!ctx.panelPageId) return false;
-  if (parent?.id === ctx.panelPageId) return true;
-  const panel = await prisma.notePage.findFirst({ where: { id: ctx.panelPageId, userId: ctx.userId, deletedAt: null }, select: { projectId: true } });
-  if (!panel) return false;
-  if (!parent) return Boolean(panel.projectId && panel.projectId === project?.id);
-  if (panel.projectId && parent.projectId === panel.projectId) return true;
-  return (await descendantIds(prisma, ctx.userId, ctx.panelPageId)).includes(parent.id);
-}
-
 async function runCreate(adapter: PageAdapter, value: unknown, ctx: ToolContext): Promise<ToolRun> {
   // 回答がもう待っていなければ、ファイルを写す前に終わる。
   if (ctx.signal?.aborted) return answerStopped();
@@ -728,7 +713,7 @@ async function publishCreate(adapter: PageAdapter, draft: CreateDraft, ctx: Tool
     throw error;
   };
   const { parent, project } = await resolveCreatePlacement(ctx.userId, draft, adapter.kind).catch(discardOnError);
-  const autoAllowed = ctx.autoApply && !direct ? await autoApplyCreateAllowed(ctx, parent, project).catch(discardOnError) : true;
+  const autoAllowed = ctx.autoApply && !direct ? await autoApplyCreateAllowed(prisma, ctx, parent, project?.id ?? null).catch(discardOnError) : true;
   const skipped = ctx.autoApply && !direct && !autoAllowed
     ? "Auto-apply only creates pages at the Workspace root or inside the page the user has open (or its project), so this new page waits for the user to apply it."
     : undefined;

@@ -173,7 +173,7 @@ sequenceDiagram
     Database-->>MessagesAPI: Return attachment metadata
     MessagesAPI-->>Browser: Return protected image route
     Browser->>ImageRoute: Request image
-    ImageRoute->>Database: Check ownership
+    ImageRoute->>Database: Check ownership and active message
     alt Attachment fallback after failed redirects (direct=1)
         ImageRoute->>Storage: Open private origin stream
         ImageRoute-->>Browser: Stream image (private, no-store)
@@ -194,7 +194,7 @@ sequenceDiagram
     end
 ```
 
-该 API 先检查当前用户归属，再签发单张图片的短时读取权限。Blob 模式下浏览器会看到签名后的读取 URL，但拿不到 Blob 写入密钥或其他图片的访问权限；本地模式直接返回文件字节。
+聊天附件读取先检查当前用户归属和消息是否在当前分支，再签发单张图片的短时读取权限。切回旧版本后可重新读取那一版的图。Blob 模式下浏览器会看到签名后的读取 URL，但拿不到 Blob 写入密钥或其他图片的访问权限；本地模式直接返回文件字节。
 
 `/api/attachments/:id/image` 与 `/api/proposals/:id/image` 共用 `src/lib/storage.ts` 的 `getStoredImageReadGrant` + `storedImageRedirect`：
 

@@ -479,7 +479,7 @@ DeepSeek 正文通过跨 chunk 的工具记法检查（`src/lib/tool-markup-guar
 
 每轮工具循环都要重发此前全部内容。Claude 请求带顶层 `cache_control`（自动提示缓存），重复的前缀按缓存读取计费；OpenAI 带 `prompt_cache_key`（会话 ID），让同一会话的请求落到同一份缓存；DeepSeek 与 Gemini 的前缀缓存由厂商自动处理。
 
-- **三种页面的新建位置**：`propose_note_create`、`propose_whiteboard_create` 和 `propose_slides_create` 都接收可空的 `parentId` 与 `projectId`（旧调用缺字段按空处理）。两者都空时建在工作区顶层。用项目文脉或 `list_projects` 给的 `projectId` 可建在本人项目顶层，提案保留项目 ID 与名称。指定 `parentId` 则建为本人活页面的子页面，随父页面所在项目；同时指定项目时必须匹配，提案只保留父页面位置。应用时在同一事务内重新确认归属，子页面随父页面的最新位置，项目顶层创建用 `FOR KEY SHARE` 锁定项目；项目已删除则返回 404、提案仍待确认。项目顶层自动应用还会在事务内锁定页面顺序，复查面板页面是否仍在该项目中；已移走或移入回收站时保留为待确认。三端卡片和内嵌预览优先显示父页面标题（含空标题的占位名），否则显示项目原名。
+- **三种页面的新建位置**：`propose_note_create`、`propose_whiteboard_create` 和 `propose_slides_create` 都接收可空的 `parentId` 与 `projectId`（旧调用缺字段按空处理）。两者都空时建在工作区顶层。用项目文脉或 `list_projects` 给的 `projectId` 可建在本人项目顶层，提案保留项目 ID 与名称。指定 `parentId` 则建为本人活页面的子页面，随父页面所在项目；同时指定项目时必须匹配，提案只保留父页面位置。应用时在同一事务内重新确认归属，子页面随父页面的最新位置，项目顶层创建用 `FOR KEY SHARE` 锁定项目；项目已删除则返回 404、提案仍待确认。自动应用到子页面或项目顶层时，在同一事务内锁定页面顺序和目标项目，复查面板页、父页的归属和存活状态。只有面板页本身、其后代或同一非空项目仍允许自动写入。位置超出范围时，提案留待用户确认。手动应用仍跟随父页的最新位置。三端卡片和内嵌预览优先显示父页面标题（含空标题的占位名），否则显示项目原名。
 - `propose_note_create({ title, markdown, icon, parentId, projectId, edits, draft })`：**只提议新建，不直接创建笔记**（AI 面板开着“自动应用”时除外）。`markdown` 用与编辑相同的格式转成块（为 null 时是空笔记，最长 60,000 字符），`icon` 是一个 emoji 或 null，`parentId` 是本人不在 Trash 的页面（建成它的子页面，项目随父页面）或 null；`edits` 可在 Markdown 解析完成后按新笔记的编号补充结构和格式。整体用保存笔记时同一个 `validateNoteContent` 校验。工具接收服务端识别的 `userId` 和 `sessionId`；Markdown 含 `attachment:ID` 时会查库验证附件归属，并把图片复制到用户的笔记文件目录，再校验文件引用归属。成功后保存 `NoteProposal`，用户确认时才创建 `NotePage`；校验或附件处理失败作为工具错误返回给模型。
 
 ### 在一次回答里检查和修正
@@ -496,7 +496,7 @@ flowchart TD
     K -->|未满足| D
     K -->|满足| V
     V --> P["每页一张最终提案卡"]
-    P -->|手动确认或允许的自动应用| W["重新检查归属、版本和锁定 · 同事务保存历史与页面"]
+    P -->|手动确认或允许的自动应用| W["复查位置、版本和锁定 · 覆盖前保存历史"]
     W --> U["可撤销"]
     D -->|放弃或回答结束| X["清理未提交副本"]
 ```

@@ -789,6 +789,7 @@ describe("page tools", () => {
       mocks.findFirst.mockResolvedValueOnce({ id: "sibling", title: "Sibling", projectId: "proj" }).mockResolvedValueOnce({ projectId: "proj" });
       expect(JSON.parse((await create("sibling")).content)).toMatchObject({ status: "applied" });
       expect(mocks.apply).toHaveBeenCalledTimes(3);
+      for (const call of mocks.apply.mock.calls) expect(call[2]).toEqual({ auto: true, panelPageId: "panel" });
 
       // 関係のないページの下は、待確認の提案のまま。
       mocks.apply.mockClear();

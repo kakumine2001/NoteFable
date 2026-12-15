@@ -83,11 +83,11 @@ describe("private attachment image reads", () => {
     expect(failed.headers.get("vary")).toBe("Cookie");
   });
 
-  it.each(["", "?retry=1", "?direct=1"])("denies missing or other-owner attachments %s", async (query) => {
+  it.each(["", "?retry=1", "?direct=1"])("denies missing, inactive or other-owner attachments %s", async (query) => {
     mocks.find.mockResolvedValue(null);
     expect((await GET(new Request("http://localhost/image" + query), context)).status).toBe(404);
     expect(mocks.find.mock.calls[0][0].where).toEqual({
-      id: "attachment", message: { session: { userId: "owner" } }, imageStoragePath: { not: null },
+      id: "attachment", message: { active: true, session: { userId: "owner" } }, imageStoragePath: { not: null },
     });
     expect(mocks.read).not.toHaveBeenCalled();
     expect(mocks.stream).not.toHaveBeenCalled();
