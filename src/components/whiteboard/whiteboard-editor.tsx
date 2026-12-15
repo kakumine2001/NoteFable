@@ -27,7 +27,7 @@ import { importPdfPages, MAX_PDF_IMPORT_PAGES, type PdfImportResult } from "@/li
 import { pageFindMatches, registerPageFind } from "@/lib/page-find";
 import { consumeWhiteboardReveal, WHITEBOARD_REVEAL_EVENT, type WhiteboardRevealDetail } from "@/lib/whiteboard/reveal";
 import { fitStoredWhiteboard, generatedImageDataOf, isStoredFileUrl, sceneToStored, storedToScene, type StoredWhiteboard, type WhiteboardElement } from "@/lib/whiteboard/scene";
-import { chooseSketchAspectSize, hitTestGeneratedImage, placeSketchGeneratedImage, type SketchBounds } from "@/lib/whiteboard/sketch-to-image";
+import { hitTestGeneratedImage, placeSketchGeneratedImage, type SketchBounds } from "@/lib/whiteboard/sketch-to-image";
 import { MAX_CANVAS_BYTES, MAX_WHITEBOARD_ELEMENTS } from "@/lib/canvas-document";
 import { uploadWhiteboardImage } from "@/lib/whiteboard/upload";
 import { whiteboardToolbarLayout } from "@/lib/whiteboard/toolbar-fit";
@@ -38,7 +38,7 @@ import { WhiteboardLinkDialog } from "@/components/whiteboard/whiteboard-link-di
 import { PageCardOverlay, syncPageCardElements } from "@/components/whiteboard/whiteboard-page-cards";
 import { WhiteboardReportImageDialog } from "@/components/whiteboard/whiteboard-report-dialog";
 import { WorkspaceImageDialog } from "@/components/workspace-image-dialog";
-import { fitWhiteboardImageSize, type GenerateImageSize, type PageImage } from "@/lib/page-images";
+import { fitWhiteboardImageSize, type PageImage } from "@/lib/page-images";
 import { excalidrawLang, useKeepDocumentLanguage } from "@/components/whiteboard/excalidraw-locale";
 import { WhiteboardMinimap } from "@/components/whiteboard/whiteboard-minimap";
 import type { MentionPage } from "@/components/note-mention";
@@ -211,7 +211,7 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
   const lastCardFetchAt = useRef(0);
   const prevPagesRef = useRef<Map<string, MentionPage> | null>(null);
   const [generateImageOpen, setGenerateImageOpen] = useState(false);
-  const [sketchDialog, setSketchDialog] = useState<{ blob: Blob; previewUrl: string; bounds: SketchBounds; defaultSize: GenerateImageSize } | null>(null);
+  const [sketchDialog, setSketchDialog] = useState<{ blob: Blob; previewUrl: string; bounds: SketchBounds } | null>(null);
   const [reportTarget, setReportTarget] = useState<{ elementId: string; fallbackReportToken?: string } | null>(null);
   const [readonlyReportImageId, setReadonlyReportImageId] = useState<string | null>(null);
   const sessionReportTokens = useRef(new Map<string, string>());
@@ -1532,7 +1532,6 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
         blob,
         previewUrl: URL.createObjectURL(blob),
         bounds,
-        defaultSize: chooseSketchAspectSize(bounds.width, bounds.height),
       });
     } catch {
       if (mounted.current) setNotice({ text: msg("Could not capture the selected sketch. Try again.") });
@@ -1737,7 +1736,6 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
           pageId={pageId}
           pageKind="whiteboard"
           embedded={embedded}
-          defaultSize={sketchDialog.defaultSize}
           referenceImage={{ blob: sketchDialog.blob, previewUrl: sketchDialog.previewUrl }}
           onInsert={(image) => insertGeneratedImage(image, sketchDialog.bounds)}
           onClose={() => setSketchDialog(null)}

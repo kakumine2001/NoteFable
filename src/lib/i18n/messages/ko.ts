@@ -923,6 +923,7 @@ export const ko: Record<string, string> = {
   "Image description": "이미지 설명",
   "A watercolor illustration of a lighthouse at dawn": "새벽녘 등대를 그린 수채화 일러스트",
   "Shape": "도형",
+  "Aspect ratio": "화면 비율",
   "Landscape": "가로",
   "Square": "정사각형",
   "Portrait": "세로",
