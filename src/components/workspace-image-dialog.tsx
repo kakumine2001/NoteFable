@@ -13,6 +13,7 @@ import { generatePageImage, PAGE_IMAGE_SIZES, type GenerateImageSize, type PageI
 import type { PageKind } from "@/lib/page-kinds";
 import { keepRejectedDraft, savePendingDraft, takePendingDraft, useKeepDraftOnLeave } from "@/lib/pending-draft";
 import { useBackToClose } from "@/lib/use-back-to-close";
+import { getIdentityRevision, isIdentityCurrent, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import { StorageLimitError, UsageLimitError } from "@/lib/usage-plans";
 
 // ワークスペース（ノート・ホワイトボード・スライド）共通の AI 画像生成ダイアログ。
@@ -157,9 +158,17 @@ export function WorkspaceImageDialog({
     }
   }, [hasFeedback, error, limitFallbackMessage, usageLimit]);
 
+  useEffect(() => {
+    if (embedded) return;
+    return subscribeCrossTabIdentityChange(() => { limitHitRef.current = false; });
+  }, [embedded]);
+
   async function generate() {
     const trimmed = prompt.trim();
     if ((!trimmed && !isSketch) || busy) return;
+    const identityRev = getIdentityRevision();
+    const sameIdentity = () => embedded || isIdentityCurrent(identityRev);
+    if (!sameIdentity()) return;
     setSizeMenuOpen(false);
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
     setGeneration("pending");
@@ -171,7 +180,7 @@ export function WorkspaceImageDialog({
       const image = referenceImage
         ? await generatePageImage(trimmed, size, { referenceImage: referenceImage.blob })
         : await generatePageImage(trimmed, size);
-      if (!dialogMountedRef.current) return;
+      if (!sameIdentity() || !dialogMountedRef.current) return;
       limitHitRef.current = false;
       savePendingDraft(draftScope, "", { persistent: embedded });
       setGeneration("idle");
@@ -181,6 +190,7 @@ export function WorkspaceImageDialog({
       setReportState("idle");
       setReportReason("");
     } catch (caught) {
+      if (!sameIdentity()) return;
       // A previous preview may still be usable. Don't reveal or focus it as a new result.
       if (dialogMountedRef.current) setGeneration("failed");
       if (caught instanceof StorageLimitError) {

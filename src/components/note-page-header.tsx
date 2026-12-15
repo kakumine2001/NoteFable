@@ -12,6 +12,7 @@ import { msg } from "@/lib/i18n/translate";
 import { NoteIcon } from "@/components/note-icon";
 import { watchMenuDismiss } from "@/lib/menu-dismiss";
 import { storageLimitFromUpload } from "@/lib/storage-limit-client";
+import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 
 const COVER_LABELS: Record<NoteCover, string> = {
   "gradient-sunset": msg("Sunset"), "gradient-peach": msg("Peach"), "gradient-mint": msg("Mint"), "gradient-ocean": msg("Ocean"),
@@ -159,6 +160,8 @@ function CoverPicker({ current, onPick }: { current: string | null; onPick: (cov
   async function upload(file: File) {
     setError("");
     if (file.size > MAX_COVER_BYTES) { setError(msg("Cover images must be 4 MB or smaller.")); return; }
+    const identityRev = getIdentityRevision();
+    if (!isIdentityCurrent(identityRev)) return;
     uploadRef.current?.abort();
     const controller = new AbortController();
     uploadRef.current = controller;
@@ -168,14 +171,14 @@ function CoverPicker({ current, onPick }: { current: string | null; onPick: (cov
       body.append("file", file);
       const response = await fetch("/api/pages/covers", { method: "POST", body, signal: controller.signal });
       const data = await response.json().catch(() => ({}));
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || !isIdentityCurrent(identityRev)) return;
       // 容量の上限なら、ノートの画面に案内も出す（ここには理由の文を出す）。
       const storage = storageLimitFromUpload(response.status, data);
       if (storage) throw storage;
       if (!response.ok || !coverImageUrl(data.cover)) throw new Error(data.error || t("Upload failed. Try again."));
       onPick(data.cover);
     } catch (caught) {
-      if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : msg("Upload failed. Try again."));
+      if (!controller.signal.aborted && isIdentityCurrent(identityRev)) setError(caught instanceof Error ? caught.message : msg("Upload failed. Try again."));
     } finally { if (uploadRef.current === controller) { uploadRef.current = null; setUploading(false); } }
   }
 

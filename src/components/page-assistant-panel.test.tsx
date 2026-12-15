@@ -17,8 +17,17 @@ vi.mock("@/components/i18n-provider", () => ({
 vi.mock("@/components/app-icon", () => ({ AppIcon: () => null }));
 vi.mock("@/components/assistant-markdown", () => ({ ANSWER_RESIZED_EVENT: "notefable:answer-resized" }));
 vi.mock("@/components/assistant-markdown-body", () => ({ AssistantMarkdownBody: () => null }));
+const mockUploadChatFile = vi.hoisted(() => vi.fn(async () => ({ ticket: "ticket", path: "upload" })));
+const mockCleanupClientUploads = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("@/components/attach-page-dialog", () => ({ AttachPageDialog: () => null }));
-vi.mock("@/components/attach-sheet", () => ({ AttachMenu: () => null }));
+vi.mock("@/components/attach-sheet", () => ({
+  AttachMenu: ({ onFilesChange, onAttachPages }: { onFilesChange?: (event: { target: { files: FileList | File[] | null; value: string } }) => void; onAttachPages?: () => void }) => (
+    <>
+      <input data-testid="assistant-file-input" type="file" onChange={(event) => onFilesChange?.(event)} />
+      <button type="button" data-testid="assistant-attach-pages" onClick={() => onAttachPages?.()} />
+    </>
+  ),
+}));
 vi.mock("@/components/chat-message", () => ({
   ChatMessage: ({ message, renderAnswerActions }: { message: Message; renderAnswerActions?: (message: Message) => ReactNode }) =>
     <><p data-testid="message" data-role={message.role}>{message.content}</p>{renderAnswerActions?.(message)}</>,
@@ -45,10 +54,17 @@ vi.mock("@/lib/native-bridge", () => ({
 }));
 vi.mock("@/lib/draw-diagram-jobs", () => ({ drawNoteDiagram: () => {} }));
 vi.mock("@/lib/slides-wizard-jobs", () => ({ openSlidesWizard: () => {} }));
-vi.mock("@/lib/lazy-dialogs", () => ({ AI_CREATION_INTENT_HANDLERS: {} }));
+vi.mock("@/lib/lazy-dialogs", () => ({
+  AI_CREATION_INTENT_HANDLERS: {},
+  LazyAttachPageDialog: ({ onAttach, onClose }: { onAttach: (pages: Array<{ id: string; title: string; kind: string; icon: null }>) => void; onClose: () => void }) => (
+    <div data-testid="assistant-page-dialog">
+      <button type="button" data-testid="assistant-pick-page" onClick={() => { onAttach([{ id: "ref-A", title: "Ref Page A", kind: "note", icon: null }]); onClose(); }}>Pick Ref A</button>
+    </div>
+  ),
+}));
 vi.mock("@/lib/client-chat-upload", () => ({
-  cleanupClientUploads: async () => {},
-  uploadChatFile: async () => "ticket",
+  cleanupClientUploads: mockCleanupClientUploads,
+  uploadChatFile: mockUploadChatFile,
   uploadOptionalChatFile: async () => null,
 }));
 
@@ -161,6 +177,8 @@ describe("page assistant conversations", { timeout: 30_000 }, () => {
 
   beforeEach(() => {
     vi.resetModules();
+    mockUploadChatFile.mockClear();
+    mockCleanupClientUploads.mockClear();
     doc.body.innerHTML = "";
     activeEl = doc.body as unknown as HTMLElement;
     requests = [];
@@ -813,6 +831,129 @@ describe("page assistant conversations", { timeout: 30_000 }, () => {
     await answer("/api/sessions/s1/messages", { messages: conversation("continued in chats") });
     await click(fab(mounted.container));
     expect(messageTexts()[0]).toBe("continued in chats");
+    await mounted.unmount();
+  });
+
+  it("drops local files, attached pages, open picker and slow pastes on cross-tab identity change without re-uploading under the new account", async () => {
+    const { PageAssistant } = await setup();
+    const { IDENTITY_CHANGE_STORAGE_KEY } = await import("@/lib/web-identity");
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    await answer("/api/sessions?noteId=page-1", { sessions: [] });
+
+    // Attach a local file under account A -> eagerly uploaded once.
+    const secretFile = new File(["account-a-secret"], "secret-a.txt", { type: "text/plain" });
+    const fileInput = doc.querySelector<HTMLInputElement>('[data-testid="assistant-file-input"]')!;
+    Object.defineProperty(fileInput, "files", { value: [secretFile], configurable: true });
+    await act(async () => {
+      fileInput.dispatchEvent(makeEvent("change", { bubbles: true }));
+    });
+    await flush();
+    expect(mockUploadChatFile).toHaveBeenCalledTimes(1);
+    expect(doc.body.textContent).toContain("secret-a.txt");
+
+    // Attach a page and leave the page picker open as well.
+    await click(doc.querySelector<HTMLButtonElement>('[data-testid="assistant-attach-pages"]')!);
+    await click(doc.querySelector<HTMLButtonElement>('[data-testid="assistant-pick-page"]')!);
+    expect(doc.body.textContent).toContain("Ref Page A");
+    await click(doc.querySelector<HTMLButtonElement>('[data-testid="assistant-attach-pages"]')!);
+    expect(doc.querySelector('[data-testid="assistant-page-dialog"]')).not.toBeNull();
+
+    // Also start a slow clipboard paste under account A that resolves only after switching accounts.
+    let resolvePaste!: (buf: ArrayBuffer) => void;
+    const pastedFile = new File(["paste-a"], "pasted-a.txt", { type: "text/plain" });
+    vi.spyOn(pastedFile, "arrayBuffer").mockReturnValue(new Promise<ArrayBuffer>((resolve) => { resolvePaste = resolve; }));
+    await act(async () => {
+      const pasteEvent = makeEvent("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(pasteEvent, "clipboardData", { value: { items: [], files: [pastedFile] } });
+      textarea().dispatchEvent(pasteEvent);
+    });
+
+    // Cross-tab switch to account B: files, attached pages, and open picker clear immediately with ZERO re-upload.
+    await act(async () => {
+      local.set(IDENTITY_CHANGE_STORAGE_KEY, "account-b");
+      const ev = makeEvent("storage");
+      Object.defineProperty(ev, "key", { value: IDENTITY_CHANGE_STORAGE_KEY });
+      win.dispatchEvent(ev);
+    });
+    await flush();
+    expect(doc.body.textContent).not.toContain("secret-a.txt");
+    expect(doc.body.textContent).not.toContain("Ref Page A");
+    expect(doc.querySelector('[data-testid="assistant-page-dialog"]')).toBeNull();
+    expect(mockUploadChatFile).toHaveBeenCalledTimes(1);
+
+    // Late resolution of account A's clipboard paste must neither attach nor upload under account B.
+    await act(async () => { resolvePaste(new ArrayBuffer(7)); });
+    await flush();
+    expect(doc.body.textContent).not.toContain("pasted-a.txt");
+    expect(mockUploadChatFile).toHaveBeenCalledTimes(1);
+
+    // Account B's fresh session list finishes loading and B can send cleanly without A's files/pages.
+    await answer("/api/sessions?noteId=page-1", { sessions: [] });
+    await typeAndEnter("Hello from B");
+    const chats = requests.filter((req) => req.url === "/api/chat");
+    expect(chats).toHaveLength(1);
+    const body = chats[0].init?.body as FormData;
+    expect(body.get("uploads")).toBeNull();
+    expect(body.get("pages")).toBeNull();
+    expect(body.get("message")).toBe("Hello from B");
+
+    await mounted.unmount();
+  });
+
+  it("aborts an in-flight assistant stream on cross-tab switch and prevents late chunks or rejections from polluting the new account", async () => {
+    const { PageAssistant } = await setup();
+    const { IDENTITY_CHANGE_STORAGE_KEY } = await import("@/lib/web-identity");
+    const { notePanelTurns } = await import("@/lib/session-turns");
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    await answer("/api/sessions?noteId=page-1", { sessions: [chat("sess-a", "A Thread")] });
+    await answer("/api/sessions/sess-a/messages", { messages: conversation("old A") });
+
+    // Start sending a message under account A.
+    await typeAndEnter("Secret follow-up A");
+    const reqA = requests.find((req) => req.url === "/api/chat");
+    expect(reqA).toBeDefined();
+    expect(notePanelTurns.has("sess-a")).toBe(true);
+    let streamController!: ReadableStreamDefaultController<Uint8Array>;
+    const streamA = new ReadableStream<Uint8Array>({ start(c) { streamController = c; } });
+    await act(async () => {
+      reqA!.answered = true;
+      reqA!.resolve(new Response(streamA, { status: 200, headers: { "X-Session-Id": "sess-a" } }));
+    });
+    await flush();
+
+    // Cross-tab switch to account B while stream A is active.
+    await act(async () => {
+      local.set(IDENTITY_CHANGE_STORAGE_KEY, "account-b");
+      const ev = makeEvent("storage");
+      Object.defineProperty(ev, "key", { value: IDENTITY_CHANGE_STORAGE_KEY });
+      win.dispatchEvent(ev);
+    });
+    await flush();
+    expect(reqA!.init?.signal?.aborted).toBe(true);
+    expect(notePanelTurns.has("sess-a")).toBe(false);
+    expect(messageTexts()).toEqual([]);
+    expect(title()).not.toBe("A Thread");
+
+    // Account B loads and starts its own turn.
+    await answer("/api/sessions?noteId=page-1", { sessions: [] });
+    await typeAndEnter("Question from B");
+    const reqB = requests.filter((req) => req.url === "/api/chat")[1];
+    expect(reqB).toBeDefined();
+    expect((reqB.init?.body as FormData).get("sessionId")).toBeNull();
+
+    // Late chunks and close on A's old stream must NOT appear in B's messages or clear B's busy state.
+    await act(async () => {
+      streamController.enqueue(new TextEncoder().encode('data: "Leaked A reply"\n\n'));
+      streamController.close();
+    });
+    await flush();
+    expect(doc.body.textContent).not.toContain("Leaked A reply");
+    expect(doc.body.textContent).not.toContain("Secret follow-up A");
+    expect(doc.body.textContent).toContain("Question from B");
+    expect(sendButton().disabled).toBe(true);
+
     await mounted.unmount();
   });
 });

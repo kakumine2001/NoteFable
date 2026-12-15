@@ -31,12 +31,14 @@ import {
   isSlideImageJobWorkingOnUse as isSlideImageJobWorking,
   parseSlideImageTasks,
   preloadSlideImageJobs,
+  resetSlideImageJobsOnUse as resetSlideImageJobs,
   startSlideImageJobOnUse as startSlideImageJob,
   subscribeSlideImageJobsOnUse as subscribeSlideImageJobs,
 } from "@/lib/slides-image-jobs-client";
 import type { WizardNote } from "@/lib/slides-wizard-draft";
 import type { SlidesFlush } from "@/lib/slides-wizard-jobs";
 import { usageLimitErrorFrom, type UsageTier } from "@/lib/usage-plans";
+import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 import type { NotePageSummary } from "@/types/notes";
 
 // 統合「AI で生成」パネル（ノート・ホワイトボード・スライド）の画面外状態と要求。
@@ -458,7 +460,9 @@ export async function submitAiGenerate({
   if (!payload) return;
 
   const started = generation;
-  const live = () => started === generation && sessions.get(key) === session;
+  const identityRev = getIdentityRevision();
+  const live = () => started === generation && sessions.get(key) === session && (embedded || isIdentityCurrent(identityRev));
+  if (!live()) return;
   const finish = (job: AiGenerateJob) => {
     session.job = job;
     emit();
@@ -504,7 +508,7 @@ export async function submitAiGenerate({
         body: JSON.stringify({ ...payload, clientRequestId }),
       });
     } finally {
-      if (stage !== "slides-outline") markWorkspacePageListMutated();
+      if (stage !== "slides-outline" && live()) markWorkspacePageListMutated();
     }
     const data: unknown = await response.json().catch(() => null);
     if (!live()) return;
@@ -561,5 +565,6 @@ export function resetAiGenerate() {
   scope = null;
   shown = null;
   loadingUi = false;
+  resetSlideImageJobs();
   emit();
 }

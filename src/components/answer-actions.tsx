@@ -21,6 +21,7 @@ import { isSavedMessageId } from "@/lib/chat-message-sync";
 import { useDiagramJob } from "@/components/draw-diagram-dialog";
 import { diagramKey } from "@/lib/draw-diagram-jobs";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
+import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 export { isSavedMessageId };
 type Props = {
   sources?: ReactNode;
@@ -100,12 +101,14 @@ type SaveAnswerMeta = {
 
 // 回答から新しいノートを 1 つ作る。サーバーが本文を検証し直す。成功したら一覧に加わるよう "notefable:page-created" を投げる。
 async function saveAnswer(key: string, content: string, meta: SaveAnswerMeta): Promise<{ ok: true | "pending" } | { ok: false; message: string }> {
+  const identityRev = getIdentityRevision();
+  if (!isIdentityCurrent(identityRev)) return { ok: "pending" };
   // 同じ回答の保存がすでに進行中なら、何もしない（成功とは扱わない）。
   const pending = startAnswerSave(key);
   if (!pending) return { ok: "pending" };
   try {
     const { answerConversationUrl, answerToNoteContent, isStoredMessageId } = loadedAnswerExport ?? await loadAnswerExport();
-    if (!isCurrentAnswerSave(pending)) return { ok: "pending" };
+    if (!isCurrentAnswerSave(pending) || !isIdentityCurrent(identityRev)) return { ok: "pending" };
     const source: AnswerSource = {
       conversationTitle: meta.conversationTitle,
       conversationUrl: answerConversationUrl(meta.origin, meta.sessionId, meta.messageId),
@@ -125,9 +128,10 @@ async function saveAnswer(key: string, content: string, meta: SaveAnswerMeta): P
         signal: AbortSignal.timeout(30000),
       });
     } finally {
-      markWorkspacePageListMutated();
+      if (isCurrentAnswerSave(pending) && isIdentityCurrent(identityRev)) markWorkspacePageListMutated();
     }
     const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!isIdentityCurrent(identityRev)) return { ok: "pending" };
     const page = data.page as { id?: unknown } | undefined;
     if (!response.ok || typeof page?.id !== "string" || !page.id) {
       if (!finishAnswerSave(pending)) return { ok: "pending" };
@@ -137,7 +141,7 @@ async function saveAnswer(key: string, content: string, meta: SaveAnswerMeta): P
     window.dispatchEvent(new CustomEvent("notefable:page-created", { detail: page }));
     return { ok: true };
   } catch (caught) {
-    if (!finishAnswerSave(pending)) return { ok: "pending" };
+    if (!isIdentityCurrent(identityRev) || !finishAnswerSave(pending)) return { ok: "pending" };
     // 変換のコードをダウンロードできなかったときは、同じページでやり直しても読めないので再読み込みを勧める。
     return { ok: false, message: chunkLoadErrorMessage(caught, SAVE_FAILED) };
   }

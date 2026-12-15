@@ -32,6 +32,7 @@ import { MAX_CANVAS_BYTES, MAX_WHITEBOARD_ELEMENTS } from "@/lib/canvas-document
 import { uploadWhiteboardImage } from "@/lib/whiteboard/upload";
 import { whiteboardToolbarLayout } from "@/lib/whiteboard/toolbar-fit";
 import { registerCanvasFlusher } from "@/lib/canvas-flush";
+import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 import { WhiteboardChrome, toolType, type WhiteboardTool, type WhiteboardUiState } from "@/components/whiteboard/whiteboard-ui";
 import { WhiteboardFormulaDialog, type WhiteboardFormulaResult } from "@/components/whiteboard/whiteboard-formula-dialog";
 import { WhiteboardLinkDialog } from "@/components/whiteboard/whiteboard-link-dialog";
@@ -459,6 +460,9 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
   }, [liveKey, scheduleSave]);
 
   const startUploads = useCallback((elements: readonly ExcalidrawElement[], files: BinaryFiles) => {
+    const identityRev = getIdentityRevision();
+    const sameIdentity = () => embedded || isIdentityCurrent(identityRev);
+    if (!sameIdentity()) return;
     const used = new Set(elements.filter((element) => !element.isDeleted && element.type === "image").map((element) => (element as { fileId?: string | null }).fileId).filter(Boolean));
     for (const [fileId, file] of Object.entries(files)) {
       // 自分の note-files の URL（保存済み・PDF の取り込み）でなければアップロードする。data: のほか、ほかの URL の画像
@@ -473,6 +477,7 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
         verifying.current.add(fileId);
         const check: Promise<void> = fetch(url, { cache: "no-store", credentials: "same-origin" }).then((response) => {
           void response.body?.cancel();
+          if (!sameIdentity()) return;
           if (!response.ok) throw new Error("unreadable");
           verifying.current.delete(fileId);
           knownFiles.current.add(fileId);
@@ -480,7 +485,7 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
           handUpload(fileId, { url, mimeType: file.mimeType });
         }).catch(() => {
           uploads.current.delete(fileId);
-          if (!mounted.current) return;
+          if (!mounted.current || !sameIdentity()) return;
           setNotice({ text: msg("This image can't be copied here.") });
           removeImagesOf(fileId);
         }).finally(() => { uploadTasks.current.delete(check); });
@@ -489,11 +494,12 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
       }
       uploads.current.set(fileId, { status: "uploading" });
       const task: Promise<void> = uploadWhiteboardImage(file.dataURL, file.mimeType, fileId).then((result) => {
+        if (!sameIdentity()) { uploads.current.delete(fileId); return; }
         uploads.current.set(fileId, { status: "done", ...result });
         uploadedUrls.current.set(fileId, result);
         handUpload(fileId, result);
       }).catch((error: unknown) => {
-        if (!mounted.current) { uploads.current.delete(fileId); return; }
+        if (!mounted.current || !sameIdentity()) { uploads.current.delete(fileId); return; }
         // 容量の上限は NotesWorkspace の案内（storage-limit-client）が出す。ここは画像を取り除くだけ。
         if (!(error instanceof StorageLimitError)) setNotice({ text: error instanceof Error && error.message ? error.message : msg("Upload failed. Try again.") });
         removeImagesOf(fileId);
@@ -502,7 +508,7 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
       }).finally(() => { uploadTasks.current.delete(task); });
       uploadTasks.current.add(task);
     }
-  }, [handUpload, removeImagesOf]);
+  }, [embedded, handUpload, removeImagesOf]);
 
   // ---- 画面の状態（自前のツールバー・パネルに出すもの）。変わった時だけ描き直す。 ----
   const uiKey = useRef("");
@@ -1476,6 +1482,9 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
 
   const importPdf = useCallback(async (file: File) => {
     if (!api || busy) return;
+    const identityRev = getIdentityRevision();
+    const sameIdentity = () => embedded || isIdentityCurrent(identityRev);
+    if (!sameIdentity()) return;
     setNotice(null);
     setBusy(t("Importing PDF…"));
     // 閉じたら（ページの切り替えなど）やめる：残りのページを描かず、閉じたエディターにも入れない。
@@ -1483,12 +1492,12 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
     pdfAbort.current = controller;
     try {
       const result = await importPdfPages(file, { signal: controller.signal, onProgress: (done, total) => setBusy(t("Importing page {done} of {total}…", { done: Math.min(done + 1, total), total })) });
-      if (controller.signal.aborted || !mounted.current) return;
+      if (controller.signal.aborted || !mounted.current || !sameIdentity()) return;
       insertPdf(result);
       // 途中のページで失敗した（容量の上限・通信など）ときは、そこまでのページだけが入っている。容量の上限は NotesWorkspace の案内も出る。
       if (result.failed !== undefined || result.total > MAX_PDF_IMPORT_PAGES) setNotice({ text: msg("Only the first {max} pages were imported."), vars: { max: result.pages.length } });
     } catch (error) {
-      if (controller.signal.aborted || !mounted.current) return;
+      if (controller.signal.aborted || !mounted.current || !sameIdentity()) return;
       // PDF を読むコード（pdf.js）をダウンロードできなかったときは、英語のエラー文ではなく再読み込みを勧める。
       if (!(error instanceof StorageLimitError)) {
         const message = error instanceof Error ? error.message : "";
@@ -1498,9 +1507,9 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
       }
     } finally {
       if (pdfAbort.current === controller) pdfAbort.current = null;
-      if (mounted.current) setBusy(null);
+      if (mounted.current && sameIdentity()) setBusy(null);
     }
-  }, [api, busy, insertPdf, t]);
+  }, [api, busy, embedded, insertPdf, t]);
 
   // ---- 選択したスケッチを浅色 PNG にして画像生成ダイアログを開く ----
   const startTurnIntoImage = useCallback(async () => {

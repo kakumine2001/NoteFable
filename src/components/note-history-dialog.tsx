@@ -12,6 +12,7 @@ import dynamic from "next/dynamic";
 // ホワイトボードの版の絵（Excalidraw を使うので、ホワイトボードの版を開いた時だけ読む）。
 const WhiteboardThumbnail = dynamic(() => import("@/components/whiteboard/whiteboard-thumbnail"), { ssr: false });
 import { useBackToClose } from "@/lib/use-back-to-close";
+import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import {
   getCachedNoteRevisionDetail,
@@ -164,12 +165,12 @@ export function previewMarkdown(blocks: unknown) {
 type ListState = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; revisions: NoteRevisionSummary[] };
 type DetailState = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; revision: NoteRevisionDetail };
 
-async function jsonRequest(url: string, init?: RequestInit) {
+async function jsonRequest(url: string, init?: RequestInit, isCurrent?: () => boolean) {
   let response: Response;
   try {
     response = await fetch(url, { cache: "no-store", ...init });
   } finally {
-    if ((init?.method ?? "GET").toUpperCase() !== "GET") markWorkspacePageListMutated();
+    if ((init?.method ?? "GET").toUpperCase() !== "GET" && (isCurrent?.() ?? true)) markWorkspacePageListMutated();
   }
   const data = await response.json().catch(() => ({}));
   return { response, data };
@@ -233,17 +234,18 @@ export function NoteHistoryDialog({ noteId, kind, getVersion, flush, onRestored,
       return;
     }
     const epoch = getDialogCacheEpoch();
+    const identityRev = getIdentityRevision();
     setDetail({ status: "loading" });
     jsonRequest(`/api/pages/${noteId}/revisions/${id}`)
       .then(({ response, data }) => {
-        if (request !== requested.current) return;
+        if (request !== requested.current || !isIdentityCurrent(identityRev)) return;
         if (!response.ok) { setDetail({ status: "error", message: failure(data, msg("Could not load this version.")) }); return; }
         const loaded = data.revision as NoteRevisionDetail;
         details.current.set(id, loaded);
         setCachedNoteRevisionDetail(noteId, id, loaded, epoch);
         setDetail({ status: "ready", revision: loaded });
       })
-      .catch(() => { if (request === requested.current) setDetail({ status: "error", message: msg("Could not load this version.") }); });
+      .catch(() => { if (request === requested.current && isIdentityCurrent(identityRev)) setDetail({ status: "error", message: msg("Could not load this version.") }); });
   }, [noteId]);
 
   // 宽屏下命中版本列表缓存但最新一版详情未缓存时，与列表刷新并行拉取最新一版详情（selectedId 与 detail 已初始化）。
@@ -319,15 +321,23 @@ export function NoteHistoryDialog({ noteId, kind, getVersion, flush, onRestored,
 
   async function restore() {
     if (!selectedId || !verified || locked.current) return;
+    const identityRev = getIdentityRevision();
+    const sameIdentity = () => isIdentityCurrent(identityRev);
+    if (!sameIdentity()) return;
     locked.current = true;
     setBusy(true);
     setRestoreError("");
     try {
       // 未保存の編集を先に保存する。保存できなければ、その編集を失わないよう戻さない。
-      if (!(await flush())) { setRestoreError(msg("Your latest edits could not be saved, so nothing was restored. Resolve the save problem on the page, then try again.")); return; }
+      if (!(await flush())) {
+        if (sameIdentity()) setRestoreError(msg("Your latest edits could not be saved, so nothing was restored. Resolve the save problem on the page, then try again."));
+        return;
+      }
+      if (!sameIdentity()) return;
       const { response, data } = await jsonRequest(`/api/pages/${noteId}/revisions/${selectedId}/restore`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version: getVersion() }),
-      });
+      }, sameIdentity);
+      if (!sameIdentity()) return;
       if (response.status === 409) {
         invalidateCachedNoteRevisions(noteId);
         setOutdated(true);
@@ -342,8 +352,8 @@ export function NoteHistoryDialog({ noteId, kind, getVersion, flush, onRestored,
       window.dispatchEvent(new CustomEvent("notefable:page-updated", { detail: page }));
       onRestored(page);
       onClose();
-    } catch { setRestoreError(msg("Could not restore this version. Check your connection and try again.")); }
-    finally { locked.current = false; setBusy(false); }
+    } catch { if (sameIdentity()) setRestoreError(msg("Could not restore this version. Check your connection and try again.")); }
+    finally { if (sameIdentity()) { locked.current = false; setBusy(false); } }
   }
 
   // 一覧は上下キーで項目間を移動できる（選択は Enter / クリック）。

@@ -16,6 +16,7 @@ import { SLIDES_EVENTS } from "@/lib/slides/ai-context";
 import { noteToDeckResult } from "@/lib/slides/note-to-deck";
 import { resolveTheme } from "@/lib/slides/themes";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
+import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 import type { NotePage } from "@/types/notes";
 
 function documentThemeMode(): "light" | "dark" {
@@ -101,6 +102,9 @@ export default function NotePresentPlayer({
     ) {
       return;
     }
+    const identityRev = getIdentityRevision();
+    const sameIdentity = () => embedded || isIdentityCurrent(identityRev);
+    if (!sameIdentity()) return;
     savingRef.current = true;
     setSaving(true);
     setSaveError("");
@@ -128,9 +132,11 @@ export default function NotePresentPlayer({
           body: JSON.stringify(body),
         });
       } finally {
-        markWorkspacePageListMutated();
+        if (sameIdentity()) markWorkspacePageListMutated();
       }
+      if (!sameIdentity()) return;
       const data = await response.json().catch(() => ({})) as { page?: NotePage; error?: unknown };
+      if (!sameIdentity()) return;
       if (!response.ok || !data.page?.id) {
         const message = typeof data.error === "string" && data.error.trim()
           ? localizeSystemText(data.error, t)
@@ -149,7 +155,7 @@ export default function NotePresentPlayer({
         onSaved(data.page.id);
       }
     } catch {
-      if (mountedRef.current) setSaveError(t(msg("Could not save as slide deck.")));
+      if (mountedRef.current && sameIdentity()) setSaveError(t(msg("Could not save as slide deck.")));
     } finally {
       savingRef.current = false;
       if (mountedRef.current) setSaving(false);

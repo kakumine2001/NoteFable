@@ -16,6 +16,7 @@ import {
   subscribeSlideImageJobsOnUse as subscribeSlideImageJobs,
 } from "@/lib/slides-image-jobs-client";
 import { usageLimitErrorFrom, type UsageTier } from "@/lib/usage-plans";
+import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import { readLivePageTitle } from "@/lib/live-page-titles";
 import type { NotePageSummary } from "@/types/notes";
@@ -282,7 +283,9 @@ export async function requestSlides(stage: SlidesStage, { flush, fresh = false }
   const input = slidesRequestInput(stage, session.draft, session.entry);
   if (!input) return;
   const started = generation;
-  const live = () => started === generation && sessions.get(key) === session;
+  const identityRev = getIdentityRevision();
+  const live = () => started === generation && sessions.get(key) === session && isIdentityCurrent(identityRev);
+  if (!live()) return;
   const finish = (job: SlidesJob) => { session.job = job; emit(); };
   const fail = (message: string, status: number, tier?: UsageTier) => finish({ state: "error", stage, message, status, ...(tier ? { limit: { tier } } : {}) });
 
@@ -318,7 +321,7 @@ export async function requestSlides(stage: SlidesStage, { flush, fresh = false }
         body: JSON.stringify({ ...body, clientRequestId }),
       });
     } finally {
-      if (stage === "deck") markWorkspacePageListMutated();
+      if (stage === "deck" && live()) markWorkspacePageListMutated();
     }
     const data: unknown = await response.json().catch(() => null);
     if (!live()) return;
