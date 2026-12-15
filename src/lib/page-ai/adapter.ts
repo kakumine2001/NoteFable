@@ -92,6 +92,9 @@ export type ProposalImage = { change: number; side: "before" | "after"; mimeType
 export type EditDraft = {
   title?: { before: string; after: string };
   changes: ProposalChange[];
+  // Internal only. A single conversion can lose formatting in several
+  // disjoint blocks, even after another step changes their block numbers.
+  formattingLossIds?: string[];
   proposed: ProposedContent;
   images?: ProposalImage[];
   // 変更した要素・スライドの ID（改前/改後プレビューで対象箇所を示すため。画面の提案一覧には載せず content API だけで返す）。
@@ -158,7 +161,7 @@ export interface PageAdapter {
   // 対象の実際の寸法・属性など。下書きの検査にも使う。保存先やファイル URL は含めない。
   inspect?(page: AdapterPage, budget: number): string;
   // 複数回直した下書きのカード。途中の案を出さず、元のページ（新規なら null）と最終結果を比べる。
-  reconcile?(base: AdapterPage | null, page: AdapterPage, steps: { before: AdapterPage | null; changes: ProposalChange[] }[], t?: Translate): {
+  reconcile?(base: AdapterPage | null, page: AdapterPage, steps: { formattingLossIds?: string[]; changes?: ProposalChange[] }[], t?: Translate): {
     changes: ProposalChange[]; content?: string; summary?: Record<string, unknown>;
   };
   // read_note に添える画像と本文中の要素との対応。画像を読めるモデルだけに渡す。

@@ -30,6 +30,20 @@ describe("applyPageEdits", () => {
     }
   });
 
+  it("keeps the modified text on both sides after a second budget cut with unequal lengths", () => {
+    const paragraphs = Array.from({ length: 15 }, (_, i) => i + "0123中🙂".repeat(1_200) + " TARGET here");
+    const { changes } = applyPageEdits(markdownToBlocks(paragraphs.join("\n")), paragraphs.map((_, i) => ({
+      op: "edit_inline", block: i + 1, match: "TARGET", markdown: "FIX",
+    })));
+    expect(changes).toHaveLength(15);
+    expect(Buffer.byteLength(JSON.stringify(changes))).toBeLessThanOrEqual(64 * 1024);
+    for (const change of changes) {
+      expect(change.before).toContain("TARGET here");
+      expect(change.after).toContain("FIX here");
+      expect(change.before?.isWellFormed() && change.after?.isWellFormed()).toBe(true);
+    }
+  });
+
   it.each(["delete", "replace"])("rejects an indent that would lose the new child on %s", op => {
     const original = markdownToBlocks("Parent\nKeep this\nTail");
     expect(() => applyPageEdits(original, [

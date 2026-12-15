@@ -252,23 +252,72 @@ function segmentRanges(segments: Segment[]) {
   return { ranges, fullText };
 }
 
+function* inlineMatches(
+  { fullText, ranges }: ReturnType<typeof segmentRanges>, match: string | null, occurrence: number | null, targetLabel: string,
+): Generator<{ start: number; end: number }, void> {
+  const atoms = ranges.filter(entry => entry.seg.kind !== "text");
+  let atom = 0;
+  const partiallyOverlapsAtomic = (start: number, end: number) => {
+    while (atom < atoms.length && atoms[atom].end <= start) atom++;
+    for (let i = atom; i < atoms.length && atoms[i].start < end; i++) {
+      if (atoms[i].start < start || atoms[i].end > end) return true;
+    }
+    return false;
+  };
+
+  // Offsets refer to the original text. Walking matches and segments in the
+  // same direction avoids splitting and copying the whole block per match.
+  if (match === null) {
+    yield { start: 0, end: fullText.length };
+    return;
+  }
+  if (!match || !match.isWellFormed()) throw new PageEditError("match needs a non-empty Unicode string.");
+  let count = 0, partial = false, cursor = 0;
+  let selected: { start: number; end: number } | undefined;
+  while (cursor < fullText.length) {
+    const start = fullText.indexOf(match, cursor);
+    if (start < 0) break;
+    const end = start + match.length;
+    if (partiallyOverlapsAtomic(start, end)) {
+      partial = true;
+      cursor = start + 1;
+      continue;
+    }
+    count++;
+    if (occurrence === 0) yield { start, end };
+    else if (count === (occurrence ?? 1)) selected = { start, end };
+    cursor = end;
+  }
+  const label = `"${previewMatch(match)}"`;
+  if (!count) {
+    if (partial) throw new PageEditError(`Match ${label} overlaps part of an inline equation or mention in ${targetLabel}; include the full equation or mention.`);
+    throw new PageEditError(`Text ${label} not found in ${targetLabel}.`);
+  }
+  if (occurrence === null && count > 1) throw new PageEditError(`Text ${label} appears ${count} times in ${targetLabel}; specify occurrence (1-${count}) or 0 for all matches.`);
+  if (occurrence && !selected) throw new PageEditError(`occurrence ${occurrence} is out of range; ${label} appears ${count} time(s) in ${targetLabel}.`);
+  if (selected) yield selected;
+}
+
 // Measurements use exactly the same offsets as edit_inline, including text
 // inside links. A missing, ambiguous or mixed result must not pass as false.
 export function measureInlineStyles(content: unknown) {
-  const { fullText, ranges } = segmentRanges(toSegments(content));
+  const indexed = segmentRanges(toSegments(content));
   return (key: keyof InlineStyleMap, match?: string | null) => {
-    const start = match ? fullText.indexOf(match) : 0;
-    if (start < 0 || (match && fullText.indexOf(match, start + match.length) >= 0)) return;
-    const end = match ? start + match.length : fullText.length;
+    let span;
+    try {
+      span = inlineMatches(indexed, match ?? null, null, "target").next().value;
+    } catch (error) {
+      if (error instanceof PageEditError) return;
+      throw error;
+    }
+    if (!span) return;
+    const { start, end } = span;
     const fallback = key === "textColor" || key === "backgroundColor" ? "default" : false;
     let value: string | boolean | undefined;
-    for (const range of ranges) {
+    for (const range of indexed.ranges) {
       if (range.start >= end) break;
       if (range.end <= start) continue;
-      if (range.seg.kind !== "text") {
-        if (match) return;
-        continue;
-      }
+      if (range.seg.kind !== "text") continue;
       const style = range.seg.styles[key] ?? fallback;
       if (value !== undefined && style !== value) return;
       value = style;
@@ -303,52 +352,8 @@ export function applyInlineEdit(content: unknown, spec: InlineEditSpec, targetLa
   }
 
   // 各セグメントの文字範囲を構築して検索する。
-  const { ranges, fullText } = segmentRanges(segments);
-
-  const atoms = ranges.filter(entry => entry.seg.kind !== "text");
-  let atom = 0;
-  const partiallyOverlapsAtomic = (start: number, end: number) => {
-    while (atom < atoms.length && atoms[atom].end <= start) atom++;
-    for (let i = atom; i < atoms.length && atoms[i].start < end; i++) {
-      if (atoms[i].start < start || atoms[i].end > end) return true;
-    }
-    return false;
-  };
-
-  // Offsets refer to the original text. Walking matches and segments in the
-  // same direction avoids splitting and copying the whole block per match.
-  function* matches() {
-    const { match, occurrence } = spec;
-    if (match === null) {
-      yield { start: 0, end: fullText.length };
-      return;
-    }
-    if (!match || !match.isWellFormed()) throw new PageEditError("match needs a non-empty Unicode string.");
-    let count = 0, partial = false, cursor = 0;
-    let selected: { start: number; end: number } | undefined;
-    while (cursor < fullText.length) {
-      const start = fullText.indexOf(match, cursor);
-      if (start < 0) break;
-      const end = start + match.length;
-      if (partiallyOverlapsAtomic(start, end)) {
-        partial = true;
-        cursor = start + 1;
-        continue;
-      }
-      count++;
-      if (occurrence === 0) yield { start, end };
-      else if (count === (occurrence ?? 1)) selected = { start, end };
-      cursor = end;
-    }
-    const label = `"${previewMatch(match)}"`;
-    if (!count) {
-      if (partial) throw new PageEditError(`Match ${label} overlaps part of an inline equation or mention in ${targetLabel}; include the full equation or mention.`);
-      throw new PageEditError(`Text ${label} not found in ${targetLabel}.`);
-    }
-    if (occurrence === null && count > 1) throw new PageEditError(`Text ${label} appears ${count} times in ${targetLabel}; specify occurrence (1-${count}) or 0 for all matches.`);
-    if (occurrence && !selected) throw new PageEditError(`occurrence ${occurrence} is out of range; ${label} appears ${count} time(s) in ${targetLabel}.`);
-    if (selected) yield selected;
-  }
+  const indexed = segmentRanges(segments);
+  const { ranges, fullText } = indexed;
 
   let index = 0, cursor = 0;
   function consume(until: number) {
@@ -379,7 +384,7 @@ export function applyInlineEdit(content: unknown, spec: InlineEditSpec, targetLa
     }
   }
   const parsed = spec.markdown === null ? null : toSegments(parseInlineMarkdown(spec.markdown));
-  for (const { start, end } of matches()) {
+  for (const { start, end } of inlineMatches(indexed, spec.match, spec.occurrence, targetLabel)) {
     append(consume(start));
     const slice = consume(end);
     let nextSlice: Segment[];

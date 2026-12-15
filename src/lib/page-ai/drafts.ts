@@ -204,13 +204,11 @@ export class PageDrafts {
     const copiedFiles = files.filter(path => used.has(path));
     const unused = files.filter(path => !used.has(path));
     const revised = entry.revisions.length > 1;
-    const steps = entry.revisions.map((step, index) => ({
-      before: index ? entry.revisions[index - 1].page : base, changes: step.draft.changes ?? [],
-    }));
+    const steps = entry.revisions.map(step => step.draft);
     const final = revised ? adapter.reconcile?.(base, page, steps, t) : undefined;
     const focusIds = [...new Set(entry.revisions.flatMap(step => step.draft.focusIds ?? []))];
     const common = {
-      ...initial.draft, ...(revised ? { images: undefined, changes: final?.changes ?? steps.flatMap(step => step.changes) } : {}),
+      ...initial.draft, ...(revised ? { images: undefined, changes: final?.changes ?? steps.flatMap(step => step.changes ?? []) } : {}),
       proposed: { ...initial.draft.proposed, ...draft.proposed }, copiedFiles, focusIds, summary: final?.summary ?? draft.summary,
     };
     const result: Initial = initial.kind === "EDIT"

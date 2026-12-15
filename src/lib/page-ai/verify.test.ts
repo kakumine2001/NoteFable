@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { markdownToBlocks } from "@/lib/note-markdown";
+import { applyPageEdits } from "@/lib/page-edit";
+import { validateNoteContent } from "@/lib/note-document";
 import { AdapterError, type AdapterPage } from "./adapter";
 import { verifyDraft } from "./verify";
 
@@ -86,5 +88,34 @@ describe("postconditions on normalized results", () => {
       check("3:1:2", "backgroundColor", "green"), check("3:1:2", "bold", "true"), check("3:3:1", "exists", "false"),
     ]);
     expect(() => verifyDraft(note, [check("3:1:2", "rowspan", "2")])).toThrow("rowspan: got 1");
+  });
+
+  it("matches the same editable text next to an equation and mention as edit_inline", () => {
+    const input = markdownToBlocks("Compare $energy$ and [@energy](page:law) with energy.");
+    const { blocks } = applyPageEdits(input, [{ op: "edit_inline", block: 1, match: "energy", addStyles: ["bold"] }]);
+    verifyDraft({ ...page, blocks }, [{ ...check("1", "bold", "true"), match: "energy" }]);
+    expect(() => verifyDraft({ ...page, blocks }, [{ ...check("1", "bold", "false"), match: "$energy$" }])).toThrow("uniform formatting");
+  });
+
+  it("measures supported block properties independently of inline content and table grid limits", () => {
+    const { blocks } = applyPageEdits(markdownToBlocks("| A | B |\n| --- | --- |\n| X | Y |"), [
+      { op: "edit_table", action: "set_table", block: 1, textColor: "red" },
+    ]);
+    const note = { ...page, blocks: [
+      ...blocks,
+      { type: "mathBlock", props: { latex: "x", textColor: "blue" } },
+      { type: "tableOfContents", props: { backgroundColor: "green" } },
+      { type: "image", props: { textAlignment: "center" } },
+      { type: "file", props: { backgroundColor: "red" } },
+    ] };
+    verifyDraft(note, [check("1", "textColor", "red"), check("2", "textColor", "blue"), check("3", "backgroundColor", "green"),
+      check("4", "textAlignment", "center"), check("5", "backgroundColor", "red")]);
+    expect(() => verifyDraft(note, [check("1", "textAlignment", "left")])).toThrow("unsupported");
+    const large = { ...page, blocks: [{ id: "table", type: "table", props: {}, children: [], content: {
+      type: "tableContent", rows: Array.from({ length: 201 }, () => ({ cells: Array.from({ length: 100 }, () => []) })),
+    } }] };
+    validateNoteContent(large);
+    verifyDraft(large, [check("1", "type", "table"), check("1", "exists", "true"), check("1", "textColor", "default")]);
+    expect(() => verifyDraft(large, [check("1", "cols", "100")])).toThrow(/cell limit/);
   });
 });

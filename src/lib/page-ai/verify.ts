@@ -6,7 +6,7 @@ import { formulaDataOf } from "@/lib/whiteboard/formula";
 import { storedToScene } from "@/lib/whiteboard/scene";
 import { AdapterError, type AdapterPage } from "./adapter";
 import { measureInlineStyles, type InlineStyleMap } from "./note-inline";
-import { NOTE_INLINE_STYLES, PageEditError } from "./note-schema";
+import { BLOCK_ALLOWED_PROPS, NOTE_INLINE_STYLES, PageEditError } from "./note-schema";
 import { toTableModel } from "./note-table";
 
 const PROPERTIES = [
@@ -34,12 +34,14 @@ type Property = typeof PROPERTIES[number];
 type Facts = Partial<Record<Property, string | boolean | number>> & { inline?: ReturnType<typeof measureInlineStyles> };
 type Targets = Map<string | null, Facts>;
 
-function noteStyle(props: Record<string, unknown> = {}): Facts {
-  return {
-    textColor: typeof props.textColor === "string" ? props.textColor : "default",
-    backgroundColor: typeof props.backgroundColor === "string" ? props.backgroundColor : "default",
-    textAlignment: typeof props.textAlignment === "string" ? props.textAlignment : "left",
-  };
+function noteStyle(props: Record<string, unknown> = {}, type = "tableCell"): Facts {
+  const style: Facts = {};
+  for (const key of ["textColor", "backgroundColor", "textAlignment"] as const) {
+    if (type !== "tableCell" && !BLOCK_ALLOWED_PROPS[type]?.has(key)) continue;
+    const fallback = key === "textAlignment" ? "left" : key === "backgroundColor" && type === "callout" ? "gray" : "default";
+    style[key] = typeof props[key] === "string" ? props[key] : fallback;
+  }
+  return style;
 }
 
 function tableFacts(targets: Targets, requested: Set<string>, content: unknown, n: number) {
@@ -74,7 +76,7 @@ function elementText(element: SlideElement) {
   }
 }
 
-function factsOf(page: AdapterPage, requested: Set<string>): Targets {
+function factsOf(page: AdapterPage, requested: Set<string>, grids: Set<string>): Targets {
   const targets: Targets = new Map();
   const text: string[] = [];
   let count: number;
@@ -85,11 +87,11 @@ function factsOf(page: AdapterPage, requested: Set<string>): Targets {
       const content = blockText(block);
       text.push(content);
       const key = String(index + 1);
-      const table = block.type === "table" ? tableFacts(targets, requested, block.content, index + 1) : {};
+      const table = block.type === "table" && grids.size ? tableFacts(targets, grids, block.content, index + 1) : {};
       if (!requested.has(key)) return;
       targets.set(key, {
-        type: String(block.type), text: content, ...table,
-        ...(Array.isArray(block.content) ? { ...noteStyle(block.props), inline: measureInlineStyles(block.content) } : {}),
+        type: String(block.type), text: content, ...table, ...noteStyle(block.props, String(block.type)),
+        ...(Array.isArray(block.content) ? { inline: measureInlineStyles(block.content) } : {}),
         ...(block.type === "checkListItem" ? { checked: block.props?.checked === true } : {}),
         ...(block.type === "heading" ? { level: Number(block.props?.level ?? 1) } : {}),
       });
@@ -153,6 +155,7 @@ export function verifyDraft(page: AdapterPage, checks: unknown) {
   if (!Array.isArray(checks) || checks.length > MAX_CHECKS) throw new AdapterError(`checks must contain at most ${MAX_CHECKS} conditions.`);
   if (!checks.length) return;
   const requested = new Set<string>();
+  const grids = new Set<string>();
   for (const [index, check] of checks.entries()) {
     const { target, property, match, expected } = check ?? {};
     if ((target !== null && (typeof target !== "string" || !target || target.length > 120)) ||
@@ -162,8 +165,9 @@ export function verifyDraft(page: AdapterPage, checks: unknown) {
       throw new AdapterError(`Invalid draft check #${index + 1}. Use a target, supported property and expected value as a string.`);
     }
     if (target) requested.add(target);
+    if (target && (target.includes(":") || ["rows", "cols", "headerRows", "headerCols"].includes(property))) grids.add(target);
   }
-  const targets = factsOf(page, requested);
+  const targets = factsOf(page, requested, grids);
   const failures: string[] = [];
   for (const [index, { target, property, match, expected }] of checks.entries()) {
     const facts = targets.get(target);

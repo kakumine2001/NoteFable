@@ -122,6 +122,32 @@ describe("answer-scoped edit sessions", () => {
     expect(changes.filter((c: { dropsMedia?: boolean }) => c.dropsMedia)).toHaveLength(1);
   });
 
+  it("retains each actual formatting loss in a disjoint multi-block conversion", async () => {
+    const blocks = markdownToBlocks("```\nCode\n```\nKeep\nRich\nAnchor\nAlso rich\nKeep too\nTail");
+    for (const i of [2, 4]) blocks[i].content = [{ type: "text", text: "Rich" + i, styles: { underline: true } }];
+    db.find.mockResolvedValue({ ...page, blocks });
+    const context = ctx();
+    const one = ref(await runPageTool("propose_note_edit", {
+      noteId: "note", version: 4, draft: true,
+      edits: [{ op: "convert", block: 1, blocks: [1, 3, 5], blockType: "codeBlock" }],
+    }, context));
+    const two = ref(await runPageTool("propose_note_edit", { ...one, edits: [{ op: "replace", block: 7, markdown: "Final" }] }, context));
+    await finish(two, context);
+    const payload = db.save.mock.calls[0][0].data.payload;
+    const changed = payload.changes.filter((entry: { dropsFormatting?: boolean }) => entry.dropsFormatting);
+    expect(changed).toMatchObject([{ block: 3 }, { block: 5 }]);
+    expect(JSON.stringify(payload)).not.toContain("formattingLossIds");
+  });
+
+  it("excludes the unchanged suffix when the last preview slot is a deletion", () => {
+    const blocks = markdownToBlocks(Array.from({ length: 110 }, (_, i) => "Line " + (i + 1)).join("\n"));
+    const after = blocks.map((block, i) => i < 98 && i % 2 === 0 ? markdownToBlocks("New")[0] : block);
+    after.splice(98, 1);
+    const preview = PAGE_ADAPTERS.note.reconcile!({ ...page, blocks }, { ...page, blocks: after }, []);
+    expect(preview.changes).toHaveLength(50);
+    expect(preview.changes.at(-1)).toEqual({ op: "delete", block: 99, before: "Line 99" });
+  });
+
   it("does not let a wrong kind, malformed flag, another answer, account or chat use the draft", async () => {
     const context = ctx();
     const target = ref(await runPageTool("propose_note_edit", edit("private"), context));

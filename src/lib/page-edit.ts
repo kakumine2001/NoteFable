@@ -1011,7 +1011,9 @@ function insertAtTarget(
 }
 
 // ブロック一覧を、read_note 時点のブロック番号と衝突検査つきで編集する。
-export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Translate = english): { blocks: NoteBlock[]; changes: PageEditChange[] } {
+export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Translate = english): {
+  blocks: NoteBlock[]; changes: PageEditChange[]; formattingLossIds?: string[];
+} {
   const flat = flattenBlocks(blocks);
   const edits = parseEdits(rawEdits, flat.length);
   const idOf = (number: number) => String(flat[number - 1].id);
@@ -1094,6 +1096,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
   // 作業ツリー（入力は変更しない）。
   let tree = cloneTree(blocks);
   const changes: PageEditChange[] = [];
+  const formattingLossIds = new Set<string>();
   const recordChange = (change: PageEditChange) => changes.push(compactNoteChange(change));
   const afterCursor = new Map<string, string>();
   let headCursor: string | null = null;
@@ -1132,12 +1135,14 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
         const after = blocksToMarkdown(parsed);
         loc.list.splice(loc.index, 1, ...parsed, makeTombstone(origId));
 
+        const dropsFormatting = losesFormatting(target, carried);
+        if (dropsFormatting) formattingLossIds.add(target.id);
         recordChange({
           op: "replace",
           block: edit.block,
           before,
           after,
-          ...(losesFormatting(target, carried) ? { dropsFormatting: true as const } : {}),
+          ...(dropsFormatting ? { dropsFormatting: true } : {}),
           ...(containsMedia(target) ? { dropsMedia: true as const } : {}),
         });
         continue;
@@ -1274,7 +1279,10 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
           const res = convertBlockNode(loc.node, edit, num);
           if (!sameJson(beforeClone, loc.node)) {
             mutated = true;
-            if (res.dropsFormatting) dropsFormatting = true;
+            if (res.dropsFormatting) {
+              dropsFormatting = true;
+              formattingLossIds.add(beforeClone.id);
+            }
             const beforeMd = blockPreviewLine(beforeClone);
             const afterMd = blockPreviewLine(loc.node);
             const beforeTag = formatChangedProps(beforeClone.props, res.changedNonMarkdownKeys, t);
@@ -1623,6 +1631,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
         if (!sameJson(beforeClone, loc.node)) {
           const beforeMd = blocksToMarkdown([beforeClone]);
           const afterMd = blocksToMarkdown([loc.node]);
+          if (result.dropsFormatting) formattingLossIds.add(beforeClone.id);
           recordChange({
             op: "update",
             block: edit.block,
@@ -1641,5 +1650,8 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
   if (countAllBlocks(cleaned) > MAX_NOTE_BLOCKS) {
     throw new PageEditError(`The note would exceed the maximum of ${MAX_NOTE_BLOCKS} blocks.`);
   }
-  return { blocks: cleaned, changes: fitNoteChanges(changes) };
+  return {
+    blocks: cleaned, changes: fitNoteChanges(changes),
+    ...(formattingLossIds.size ? { formattingLossIds: [...formattingLossIds] } : {}),
+  };
 }

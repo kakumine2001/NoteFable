@@ -22,26 +22,22 @@ export const reconcileNote: Reconcile = (base, page, steps, t = english) => {
   if (!base) return { content: noteExcerpt(noteRangePreview([], after, t).after ?? ""), changes: [] };
   const before = base.blocks as NoteBlock[];
   const kept = new Set(noteFilePaths(after));
-  const lostStyles = new Set<unknown>();
-  for (const step of steps) {
-    const losses = step.changes.filter(change => change.dropsFormatting);
-    if (!losses.length || !step.before) continue;
-    const source = flattenBlocks(step.before.blocks);
-    for (const loss of losses) {
-      const id = source[loss.block - 1]?.id;
-      if (id) lostStyles.add(id);
-    }
-  }
+  const lostStyles = new Set<unknown>(steps.flatMap(step => step.formattingLossIds ?? []));
   const finalBlocks = new Map(flattenBlocks(after).map(node => [node.id, node]));
   const positions = new Map(after.map((block, index) => [block.id, index]));
   const changes: ProposalChange[] = [];
+  let beforeEnd = before.length, afterEnd = after.length;
+  while (beforeEnd && afterEnd && isDeepStrictEqual(before[beforeEnd - 1], after[afterEnd - 1])) {
+    beforeEnd--;
+    afterEnd--;
+  }
   let old = 0, next = 0, block = 0;
-  for (let i = 0; i <= before.length; i++) {
-    const j = i === before.length ? after.length : positions.get(before[i].id);
-    if (j === undefined || j < next || (i < before.length && !isDeepStrictEqual(before[i], after[j]))) continue;
+  for (let i = 0; i <= beforeEnd; i++) {
+    const j = i === beforeEnd ? afterEnd : positions.get(before[i].id);
+    if (j === undefined || j < next || (i < beforeEnd && !isDeepStrictEqual(before[i], after[j]))) continue;
     // Once there is one preview slot left, fold only the remaining edits
     // into it. Don't turn an unchanged tail into a spurious replacement.
-    if (changes.length === 49 && i < before.length && (old !== i || next !== j)) continue;
+    if (changes.length === 49 && i < beforeEnd && (old !== i || next !== j)) continue;
     const removed = before.slice(old, i);
     const added = after.slice(next, j);
     if (removed.length || added.length) {
@@ -75,7 +71,7 @@ export const reconcileSlides: Reconcile = (base, page, steps, t = english) => {
   const before = new Map(previous.slides.map((slide, index) => [slide.id, { slide, index }]));
   const kept = new Set(deck.slides.map(slide => slide.id));
   const remaining = new Map(deck.slides.flatMap(slide => slide.elements.map(el => [el.id, el] as const)));
-  const checkFormatting = steps.some(step => step.changes.some(change => change.dropsFormatting));
+  const checkFormatting = steps.some(step => step.changes?.some(change => change.dropsFormatting));
   for (const [index, slide] of previous.slides.entries()) {
     if (!kept.has(slide.id)) changes.push({
       op: "delete", block: 0, target: { type: "slide", number: index + 1 },

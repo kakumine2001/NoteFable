@@ -7,21 +7,30 @@ const MAX_SIDE_BYTES = 4096;
 const MAX_CHANGE_BYTES = 64 * 1024;
 const bytes = (text: string) => Buffer.byteLength(JSON.stringify(text));
 
-export function noteExcerpt(text: string, limit = 16 * 1024, focus = 0) {
-  if (text.length <= limit && bytes(text) <= limit) return text;
-  let lo = 0, hi = Math.min(text.length, limit), result = "…";
+// Keep both sides on the very same window. Independent cuts shift the common
+// prefix if an edit changes length, obscuring the real diff on a second pass.
+function excerpts(inputs: string[], limit: number, focus: number) {
+  if (inputs.every(text => text.length <= limit && bytes(text) <= limit)) return inputs;
+  const longest = inputs.reduce((a, b) => a.length >= b.length ? a : b);
+  let lo = 0, hi = Math.min(longest.length, limit), result = inputs.map(() => "…");
   while (lo < hi) {
     const size = Math.ceil((lo + hi) / 2);
-    const start = safeStart(text, Math.min(text.length - size, focus - Math.floor(size / 3)));
-    const part = safeSlice(text.slice(start), size);
-    const excerpt = (start ? "…" : "") + part + (start + part.length < text.length ? "…" : "");
-    if (bytes(excerpt) <= limit) {
-      result = excerpt;
+    const start = safeStart(longest, Math.min(longest.length - size, focus - Math.floor(size / 3)));
+    const parts = inputs.map(text => {
+      const part = safeSlice(text.slice(start), size);
+      return (start ? "…" : "") + part + (start + part.length < text.length ? "…" : "");
+    });
+    if (parts.every(part => bytes(part) <= limit)) {
+      result = parts;
       lo = size;
     } else hi = size - 1;
   }
   // Don't retain a reference to a megabyte-long source via a sliced string.
-  return Buffer.from(result).toString();
+  return result.map(part => Buffer.from(part).toString());
+}
+
+export function noteExcerpt(text: string) {
+  return excerpts([text], 16 * 1024, 0)[0];
 }
 
 export function compactNoteChange(change: ProposalChange, limit = MAX_SIDE_BYTES): ProposalChange {
@@ -31,10 +40,11 @@ export function compactNoteChange(change: ProposalChange, limit = MAX_SIDE_BYTES
     const max = Math.min(before.length, after.length);
     while (focus < max && before.charCodeAt(focus) === after.charCodeAt(focus)) focus++;
   }
+  const [left, right] = excerpts([before ?? "", after ?? ""], limit, focus);
   return {
     ...change,
-    ...(before !== undefined ? { before: noteExcerpt(before, limit, focus) } : {}),
-    ...(after !== undefined ? { after: noteExcerpt(after, limit, focus) } : {}),
+    ...(before !== undefined ? { before: left } : {}),
+    ...(after !== undefined ? { after: right } : {}),
   };
 }
 
