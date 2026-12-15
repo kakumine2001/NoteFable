@@ -296,7 +296,8 @@ function parseNoteDraft(cached: string, page: NotePage): NoteDraft | undefined {
   try {
     const recoveryId = typeof parsed.recoveryId === "string" && parsed.recoveryId.length <= 64 ? parsed.recoveryId : undefined;
     const copyRequestId = isClientRequestId(parsed.copyRequestId) ? parsed.copyRequestId : undefined;
-    return { ...validateNoteContent(content), version: parsed.version, ...(recoveryId && { recoveryId }), ...(copyRequestId && { copyRequestId }) };
+    const editId = isClientRequestId(parsed.editId) ? parsed.editId : undefined;
+    return { ...validateNoteContent(content), version: parsed.version, ...(recoveryId && { recoveryId }), ...(copyRequestId && { copyRequestId }), ...(editId && { editId }) };
   } catch (error) {
     if (!(error instanceof NoteValidationError) || error.message !== INVALID_NOTE_BLOCK) throw error;
     content.blocks = repairDraftFormatting(content.blocks);
@@ -775,7 +776,7 @@ export function useNotePages(
     const resume = pending?.kind === kind ? pending : undefined;
     const { draft, backup } = resume ?? recoverDraft(page, draftKey, recoveredDraft);
     // 最後に書いた下書きの内容。保存の状態だけが変わった通知で、同じ（ホワイトボード・スライドでは最大 2 MB の）内容を書き直さない。
-    let writtenDraft: { content: unknown; version: number; recoveryId?: string; copyRequestId?: string } | null = null;
+    let writtenDraft: NoteDraft | null = null;
     const queueIdentityEpoch = identityEpochRef.current;
     const queueIdentityRev = getIdentityRevision();
     const queueCacheEpoch = cacheToken().epoch;
@@ -866,10 +867,10 @@ export function useNotePages(
         }
         else {
           const draft = queue.draft;
-          if (!isCanvasKind(kind) || writtenDraft?.content !== queue.content || writtenDraft.version !== draft.version
+          if (!isCanvasKind(kind) || !writtenDraft || writtenDraft.editId !== draft.editId || writtenDraft.version !== draft.version
             || writtenDraft.copyRequestId !== draft.copyRequestId || writtenDraft.recoveryId !== draft.recoveryId) {
             backup.write(JSON.stringify(draft));
-            writtenDraft = { content: queue.content, version: draft.version, recoveryId: draft.recoveryId, copyRequestId: draft.copyRequestId };
+            writtenDraft = draft;
           }
         }
         if (sameOwner) setBackupError("");
@@ -901,7 +902,7 @@ export function useNotePages(
       try {
         const draft = queue.draft;
         backup.write(JSON.stringify(draft));
-        writtenDraft = { content: queue.content, version: draft.version, recoveryId: draft.recoveryId, copyRequestId: draft.copyRequestId };
+        writtenDraft = draft;
       } catch { setBackupError(msg("Browser draft backup is unavailable. Keep this tab open until Saved appears.")); }
     }
     touchQueue(page.id, queue);

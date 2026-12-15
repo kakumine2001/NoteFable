@@ -6047,7 +6047,7 @@ describe("useNotePages leave-page save reliability", () => {
     expect(requests).toHaveBeenCalledTimes(2);
   });
 
-  it("preserves the original bytes of a repaired conflict while verifying the owner", async () => {
+  it.each([false, true])("preserves the original bytes of a repaired conflict while verifying the owner (same as remote %s)", async (matches) => {
     const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
     storage.set(IDENTITY_HINT_KEY, "1");
     verifyPersistentCacheAccount("user:0000000000000001");
@@ -6055,6 +6055,10 @@ describe("useNotePages leave-page save reliability", () => {
     const original = JSON.stringify({ title: "Local", version: 1, blocks: [
       { id: "p", type: "paragraph", props: { textColor: "#333" }, content: [], children: [] },
     ] });
+    if (matches) {
+      server.title = "Local";
+      server.blocks = [{ id: "p", type: "paragraph", props: { textColor: "default" }, content: [], children: [] }] as unknown as NotePage["blocks"];
+    }
     const key = "notefable:page-draft:v1:p1";
     storage.set(key, original);
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ pages: [makeSummary(server)], groups: [], page: server })));
@@ -6099,6 +6103,40 @@ describe("useNotePages leave-page save reliability", () => {
     expect(hook.current.active?.readCurrent().content.title).toBe("My edit");
     expect(hook.current.active?.readCurrent().content.blocks.length).toBe(blocks.length);
     if (mode === "alternate") expect(storage.get(key)).toContain("Other tab");
+  });
+
+  it("preserves a newer undo even if it looks exactly like an older backup superseded by a leave save", async () => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    stubServiceWorker();
+    const key = "notefable:page-draft:v1:p1";
+    const server = makePage("p1", "Initial", 1);
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => init?.method === "PATCH"
+      ? jsonResponse({ error: "Undo not saved" }, 503)
+      : jsonResponse({ pages: [makeSummary(server)], groups: [], page: server })));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    const queue = hook.current.active!;
+    const first = { ...queue.readCurrent().content, title: "A" };
+    queue.edit(first);
+    const old = storage.get(key)!;
+    const write = localStorage.setItem;
+    localStorage.setItem = (k, v) => {
+      if (k === key) throw new Error("Full");
+      write(k, v);
+    };
+    queue.edit({ ...first, title: "B" });
+    const sent = JSON.stringify((queue as NoteSaveQueue).draft);
+    localStorage.setItem = write;
+    queue.edit(first);
+    const undo = storage.get(key)!;
+    hookRuntime.reset();
+    hookRuntime.mount(() => useNotePages(false));
+    await settle();
+    expect(storage.get(key)).toBe(undo);
+    sendDone({ pageId: "p1", savedVersion: 2, draftKey: key, draftFingerprint: draftFingerprint(sent), supersededFingerprint: draftFingerprint(old) });
+    await settle();
+    expect(undo).not.toEqual(old);
+    expect(storage.get(key)).toBe(undo);
   });
 
   it.each([false, true])("removes exactly the disk predecessor of a confirmed unbacked save (replaced %s)", async (replaced) => {

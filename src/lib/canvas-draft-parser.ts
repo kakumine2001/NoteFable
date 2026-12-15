@@ -12,15 +12,16 @@ export function parseCanvasDraft(kind: CanvasKind, cached: string, page: Pick<No
   let parsed: unknown;
   try { parsed = JSON.parse(cached); } catch { return undefined; }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
-  const draft = parsed as { title?: unknown; icon?: unknown; data?: unknown; version?: unknown; recoveryId?: unknown; copyRequestId?: unknown };
+  const draft = parsed as { title?: unknown; icon?: unknown; data?: unknown; version?: unknown; recoveryId?: unknown; copyRequestId?: unknown; editId?: unknown };
   if (!Number.isSafeInteger(draft.version) || (draft.version as number) < 0 || (draft.version as number) > MAX_PAGE_VERSION || typeof draft.title !== "string" || draft.title.length > MAX_NOTE_TITLE) return undefined;
   const icon = draft.icon === null || (typeof draft.icon === "string" && (isEmojiIcon(draft.icon) || uploadedCoverPath(draft.icon))) ? draft.icon as string | null : page.icon ?? null;
   try {
     const { data } = validateCanvasData(kind, draft.data);
     const recoveryId = typeof draft.recoveryId === "string" && draft.recoveryId.length <= 64 ? draft.recoveryId : undefined;
     const copyRequestId = isClientRequestId(draft.copyRequestId) ? draft.copyRequestId : undefined;
+    const editId = isClientRequestId(draft.editId) ? draft.editId : undefined;
     return { title: draft.title, icon, cover: null, coverPosition: null, blocks: [], data, version: draft.version as number,
-      ...(recoveryId && { recoveryId }), ...(copyRequestId && { copyRequestId }) };
+      ...(recoveryId && { recoveryId }), ...(copyRequestId && { copyRequestId }), ...(editId && { editId }) };
   } catch {
     return undefined;
   }

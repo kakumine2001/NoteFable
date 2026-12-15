@@ -49,7 +49,11 @@ const MAX_UNCONFIRMED_SAVES = 4;
 
 // 書式を直してから復元した場合、修復後に一致しても元の下書きが保存済みとは言えない。
 // この印は復元時だけ使い、次の保存リクエストや端末の下書きには含めない。
-export type NoteDraft = NoteContent & { version: number; repaired?: true; recoveryId?: string; copyRequestId?: string };
+export type NoteDraft = NoteContent & { version: number; repaired?: true; recoveryId?: string; copyRequestId?: string; editId?: string };
+
+function localId() {
+  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
 
 // 保存したときにサーバーに残る形で、下書きとページの中身が同じか。題名はサーバーと同じく前後の空白を除き、空なら Untitled。
 // アイコン・カバー・カバー位置・ブロック（書式・入れ子・属性・ID まで）・ホワイトボード / スライドの本体をすべて比べる。
@@ -174,6 +178,8 @@ export class NoteSaveQueue implements NoteQueueHandle {
   // A recovered draft can prove ownership of a persisted lost response. Live
   // queues use their own in-memory submissions, never another tab's record.
   private recoveryId?: string;
+  private editId?: string;
+  private repaired = false;
   private copyRequest?: { revision: number; id: string };
   // 通信断で失敗した送信（サーバーに届いて応答だけ失われたかもしれない）の中身と、その送信の元にした版。
   // その後の入力を送って 409 になったとき、サーバーの版がこのどれかとまったく同じで版が 1 つだけ進んでいれば、
@@ -220,6 +226,8 @@ export class NoteSaveQueue implements NoteQueueHandle {
     if (rebased) this.recoveryId = draft?.recoveryId;
     if (draft && !this.draftAlreadySaved) {
       this.content = noteContentOf(draft);
+      this.editId = draft.editId;
+      this.repaired = Boolean(draft.repaired);
       this.revision = 1;
       if (draft.copyRequestId && !draft.repaired) this.copyRequest = { revision: this.revision, id: draft.copyRequestId };
       this.status = draft.version === page.version || rebased ? "pending" : "conflict";
@@ -257,7 +265,13 @@ export class NoteSaveQueue implements NoteQueueHandle {
   get draft(): NoteDraft {
     const version = this.status === "conflict" ? this.recoveredBaseVersion ?? this.version : this.version;
     const copyRequestId = this.copyRequestId;
-    return { ...this.content, version, ...(this.recoveryId && { recoveryId: this.recoveryId }), ...(copyRequestId && { copyRequestId }) };
+    return {
+      ...this.content, version,
+      ...(this.repaired && { repaired: true }),
+      ...(this.recoveryId && { recoveryId: this.recoveryId }),
+      ...(copyRequestId && { copyRequestId }),
+      ...(this.editId && { editId: this.editId }),
+    };
   }
 
   get copyRequestId() {
@@ -268,7 +282,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
   // after reload) is the same copy, but a subsequent edit is a new request.
   prepareCopy() {
     if (this.copyRequestId) return this.copyRequestId;
-    const id = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const id = localId();
     this.copyRequest = { revision: this.revision, id };
     this.emitChanged();
     return id;
@@ -345,6 +359,10 @@ export class NoteSaveQueue implements NoteQueueHandle {
 
   edit(content: NoteContent) {
     if (this.disposed) return;
+    // An undo back to identical text is a distinct edit. A delayed receipt for
+    // the original backup must never erase the user's newer decision.
+    this.editId = localId();
+    this.repaired = false;
     this.content = content;
     this.revision++;
     if (this.status !== "conflict") { this.clearOnlineRetry(); this.status = "pending"; this.error = ""; this.schedule(); }
@@ -581,7 +599,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
     // 最初の 1 件（切断の瞬間に送っていて届いた可能性が最も高い）は残し、間のものから捨てる。
     if (contents.length > MAX_UNCONFIRMED_SAVES) contents.splice(1, 1);
     if (this.onUnconfirmedSave) {
-      this.recoveryId ??= globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      this.recoveryId ??= localId();
       this.onUnconfirmedSave(content, version, this.recoveryId);
     }
   }
@@ -791,6 +809,8 @@ export class NoteSaveQueue implements NoteQueueHandle {
 
   loadLatest(page: NotePage, { preserveBackup = false } = {}) {
     clearTimeout(this.timer);
+    this.editId = undefined;
+    this.repaired = false;
     this.generation++;
     this.clearExternal();
     this.recoveredBaseVersion = undefined;
