@@ -242,6 +242,21 @@ it("still restores same-account rejections and fresh typing but drops files and 
   window.dispatchEvent(new window.Event("pagehide"));
   expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBe("My question\n\nand more");
   await typeDraft("");
+  await typeDraft("New private draft");
+  window.dispatchEvent(new window.Event("pagehide"));
+  expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBeNull();
+});
+
+it("stops carrying drafts over after a refused message has been resubmitted", async () => {
+  await mount();
+  await submit("Please try again");
+  await act(async () => posts[0].resolve(quota()));
+  await switchToA();
+  expect(input().value).toBe("Please try again");
+  window.dispatchEvent(new window.Event("pagehide"));
+  await submit(input().value);
+  await act(async () => posts[1].resolve(new Response('data: {"type":"done"}\n\n', { headers: { "X-Session-Id": "A" } })));
+  await typeDraft("Unrelated private text");
   window.dispatchEvent(new window.Event("pagehide"));
   expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBeNull();
 });

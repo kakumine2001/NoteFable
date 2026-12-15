@@ -806,6 +806,7 @@ export default function Home() {
     setStorageLimit,
     showLimitPrompt,
     guestLimitHitRef,
+    forgetRejectedDraft,
     composerMountedRef,
     restoreComposerText,
     saveDraftBeforeLeaving,
@@ -1508,6 +1509,7 @@ export default function Home() {
         const nextRecoveredInput =
           recoveredInput === "\n" || recoveredInput === "\r\n" ? "" : recoveredInput;
         element.value = nextRecoveredInput;
+        if (!nextRecoveredInput.trim() && !rejectedEditRef.current) forgetRejectedDraft();
         setInput(nextRecoveredInput);
         if (nextRecoveredInput) {
           submittedInputRestoreGuardRef.current = null;
@@ -1518,6 +1520,7 @@ export default function Home() {
 
     submittedInputRestoreGuardRef.current = null;
     if (characterOutcomes[activeSessionKey] === "error") flashCharacterOutcome(activeSessionKey, null);
+    if (!nextInput.trim() && !rejectedEditRef.current) forgetRejectedDraft();
     setInput(nextInput);
   }
 
@@ -1798,6 +1801,7 @@ export default function Home() {
       ]);
       const liveInputValue = inputRef.current?.value ?? composerText.get();
       const remainingInput = remainingComposerText(liveInputValue, submittedInputValue);
+      if (submittedInputValue.trim() && !rejectedEditRef.current) forgetRejectedDraft();
       // 送った本文が入力欄に残っているときだけ外す。別の下書きに書き換わっていたら触らない
       // （値を入れ直すとカーソルや変換中の文字が崩れ、復元ガードが同じ文字の入力を消してしまう）。
       if (remainingInput !== liveInputValue) {
@@ -2076,6 +2080,7 @@ export default function Home() {
     if (!target || target.role !== (kind === "edit" ? "USER" : "ASSISTANT") || (kind === "edit" && !content)) return;
 
     setSendError("");
+    if (rejectedEditRef.current && !composerText.get().trim()) forgetRejectedDraft();
     setRejectedEdit(null);
     flashCharacterOutcome(sessionId, null);
     stopRequestedRef.current.delete(sessionId);
@@ -2233,8 +2238,11 @@ export default function Home() {
     showVersion: (messageId) => void turnHandlersRef.current.showVersion(messageId),
     branch: (messageId) => void turnHandlersRef.current.branchChat(messageId),
     drawDiagram: (sessionId, messageId) => turnHandlersRef.current.drawDiagram(sessionId, messageId),
-    dismissEditDraft: () => setRejectedEdit(null),
-  }), []);
+    dismissEditDraft: () => {
+      if (rejectedEditRef.current && !composerText.get().trim()) forgetRejectedDraft();
+      setRejectedEdit(null);
+    },
+  }), [composerText, forgetRejectedDraft]);
   useEffect(() => {
     rejectedEditRef.current = rejectedEdit;
   }, [rejectedEdit]);
