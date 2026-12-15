@@ -21,6 +21,7 @@ const FOLD_INPUTS = [
   "ＡＰＩ２０２６年", "Hello WORLD", "１２％", "（ａ＿ｂ）！", "ﾃﾞｰﾀﾍﾞｰｽ", "ﾊﾟｿｺﾝ", "ｱｲｳ", "でーた", "あるごりずむ", "ぁゔゝゞ", "ひらがなカタカナ",
   "Don’t ‘quote’ “this” — 2024–2025 ‐ ‑ −", "multi‐head", `か${VOICED}`, `e${ACUTE}`, "会議　資料", `a${NUL}B`, NUL, "复习提纲", "😀𠮷", "",
   "Ünï", "㌔㈱", "x", "a㌔b", "a𠮷B", "ＵＮＩＣＯＤＥ", "ｶﾞｷﾞ", `ﾃ${HALF_VOICED}ｰﾀ`, "한국어 가", "İstanbul ǅ ß",
+  "わﾞ ヷ ゐﾞ ヸ をﾞ ヺ", "👩🏾‍💻と🇯🇵 👍🏽", "🧑‍🚀👨‍👨‍👧‍👦",
 ];
 
 const RANGE_CASES: [string, string[]][] = [
@@ -29,11 +30,14 @@ const RANGE_CASES: [string, string[]][] = [
   ["a+b (c) [d] a.b aab", ["a+b", "(c)", "[d]", "a.b"]], ["単位は㌔です", ["キロ"]], ["Don’t worry (2024–2025)", ["don't", "2024-2025"]],
   ["detail sustainable AI活用 ai、AIs Ａｉ", ["ai"]], ["cell 2024 12", ["2"]], ["", ["a"]], ["abc", []], ["abc", [""]], ["abc", ["zzz"]],
   ["ｶﾞｷﾞ", ["ガキ"]], ["ｶﾞｷ", ["ガキ"]], ["😀 api 😀", ["api"]], ["x(y) ー ｰ", ["(y)", "ー"]],
+  ["わﾞたしとヷ", ["ヷ"]], ["👩🏾‍💻🇯🇵👍🏽", ["👩", "🇯", "👍"]], ["左👩🏾‍💻右", ["💻"]],
 ];
 
 const SNIPPET_CASES: [string | null, string[]][] = [
   ["  one\n\n two\tthree ", ["zzz"]], [null, ["a"]], ["hello", []], [`${"x".repeat(200)} ＡＰＩ ${"y".repeat(200)}`, ["api"]],
   ["でーたの話", ["データ"]], [`${"😀".repeat(100)} api ${"😀".repeat(100)}`, ["api"]], [`${"a".repeat(30)}　データ end`, ["データ"]],
+  [`${"👩🏾‍💻".repeat(31)}わﾞ${"🇯🇵👍🏽".repeat(30)}`, ["ヷ"]],
+  [`abc${ACUTE.repeat(200)} tail`, ["tail"]],
 ];
 
 const QUERIES = ["ＡＰＩ　でーた api", "  a b a c d e f g h i j ", "", "Don’t ﾃﾞｰﾀ"];
