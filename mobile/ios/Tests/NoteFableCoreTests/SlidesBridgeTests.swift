@@ -258,6 +258,118 @@ final class SlidesBridgeTests: XCTestCase {
 
     // ---- 工作区统一「用 AI 生成」（#254） ----
 
+    private func aiGeneratePayload(_ script: String?) throws -> JSONValue {
+        let source = try XCTUnwrap(script)
+        let start = try XCTUnwrap(source.range(of: "return e.aiGenerate(")).upperBound
+        let end = try XCTUnwrap(source.range(of: ")===true", options: .backwards)).lowerBound
+        return try XCTUnwrap(JSONValue.parse(String(source[start..<end])))
+    }
+
+    func testAiGenerateReadyValidatesOpenIdAndProbeNeverOpens() {
+        XCTAssertTrue(NoteEmbedScripts.aiGenerateProbe.contains("typeof e.aiGenerate"))
+        XCTAssertFalse(NoteEmbedScripts.aiGenerateProbe.contains("e.aiGenerate("))
+        for id in ["aB30-_Z9", String(repeating: "z", count: 64)] {
+            XCTAssertEqual(EmbedMessage.parse(#"{"type":"aiGenerateReady","openId":"\#(id)"}"#), .aiGenerateReady(openId: id))
+        }
+        for id in ["", "1234567", "bad/path", "abcdefgh ", "aB3汉字_-Z9", String(repeating: "z", count: 65)] {
+            XCTAssertNil(EmbedMessage.parse(#"{"type":"aiGenerateReady","openId":"\#(id)"}"#))
+            XCTAssertNil(NoteEmbedScripts.aiGenerateOpen(openId: id))
+        }
+        XCTAssertNil(EmbedMessage.parse(#"{"type":"aiGenerateReady"}"#))
+        XCTAssertNil(EmbedMessage.parse(#"{"type":"aiGenerateReady","openId":12345678}"#))
+    }
+
+    @MainActor
+    func testAiGenerateLosingOpenResultNeverReplaysAutoStartAndOnlyReadyClearsFallback() throws {
+        let vm = NotesViewModel(backend: NotesTestBackend())
+        let target = AiGenerateTarget(kind: .slides, groupId: "g1", prompt: "  Planets \"A\"\nB  ", autoStart: true)
+        vm.openAiGenerate(target)
+        let panel = try XCTUnwrap(vm.state.aiGenerate)
+        let id = try XCTUnwrap(panel.openId)
+        XCTAssertNotNil(UUID(uuidString: id))
+        XCTAssertNil(vm.takeAiGenerateOpenScript(request: panel.request, editor: "wrong"))
+        XCTAssertEqual(vm.state.aiGenerate, panel)
+
+        let first = try aiGeneratePayload(vm.takeAiGenerateOpenScript(request: panel.request, editor: nil, model: "m1", reasoning: "high"))
+        XCTAssertEqual(first, [
+            "action": "open", "groupId": "g1", "openId": .string(id), "model": "m1", "reasoning": "high",
+            "kind": "slides", "prompt": "Planets \"A\"\nB", "autoStart": true,
+        ])
+        XCTAssertEqual(vm.state.aiGenerate?.shown, false)
+        XCTAssertEqual(vm.state.aiGenerate?.target, AiGenerateTarget(groupId: "g1"))
+
+        // 送出脚本后进程立即退出，没收到任何回执。
+        let restored: JSONValue = [
+            "action": "open", "groupId": "g1", "openId": .string(id),
+            "fallback": ["kind": "slides", "prompt": "Planets \"A\"\nB"],
+        ]
+        XCTAssertEqual(try aiGeneratePayload(vm.takeAiGenerateOpenScript(request: panel.request, editor: nil)), restored)
+        vm.onAiGenerateShown(panel.request)
+        vm.onAiGenerateOpened(editor: nil)
+        XCTAssertEqual(try aiGeneratePayload(vm.takeAiGenerateOpenScript(request: panel.request, editor: nil)), restored)
+        vm.onAiGenerateReady(openId: id, editor: nil)
+        vm.onAiGenerateShown(panel.request)
+        XCTAssertEqual(vm.state.aiGenerate?.shown, true)
+        XCTAssertEqual(try aiGeneratePayload(vm.takeAiGenerateOpenScript(request: panel.request, editor: nil)), [
+            "action": "open", "groupId": "g1", "openId": .string(id),
+        ])
+    }
+
+    @MainActor
+    func testAiGenerateReadyIsScopedToTheOpenEditorAndRequest() async throws {
+        let vm = NotesViewModel(backend: NotesTestBackend())
+        vm.openNote("p1", title: "Parent")
+        await notesSettle()
+        let target = AiGenerateTarget(parentId: "p1", prompt: "Optics")
+        vm.openAiGenerate(target, editor: "p1")
+        let old = try XCTUnwrap(vm.state.aiGenerate)
+        let oldId = try XCTUnwrap(old.openId)
+        XCTAssertNotNil(vm.takeAiGenerateOpenScript(request: old.request, editor: "p1"))
+        vm.openAiGenerate(target, editor: "p1")
+        let panel = try XCTUnwrap(vm.state.aiGenerate)
+        let id = try XCTUnwrap(panel.openId)
+        XCTAssertNotEqual(id, oldId)
+        XCTAssertNil(vm.takeAiGenerateOpenScript(request: old.request, editor: "p1"))
+        XCTAssertEqual(try aiGeneratePayload(vm.takeAiGenerateOpenScript(request: panel.request, editor: "p1")), [
+            "action": "open", "parentId": "p1", "openId": .string(id), "prompt": "Optics",
+        ])
+        let bridge = NoteEmbedBridge { vm.onEditorMessage("p1", $0) }
+        bridge.postMessage(#"{"type":"aiGenerateReady","openId":"\#(oldId)"}"#)
+        vm.onEditorMessage("other", .aiGenerateReady(openId: id))
+        XCTAssertEqual(try aiGeneratePayload(vm.takeAiGenerateOpenScript(request: panel.request, editor: "p1")), [
+            "action": "open", "parentId": "p1", "openId": .string(id), "fallback": ["prompt": "Optics"],
+        ])
+        bridge.postMessage(#"{"type":"aiGenerateReady","openId":"\#(id)"}"#)
+        XCTAssertEqual(vm.state.aiGenerate?.shown, false)
+        XCTAssertNil(vm.state.aiGenerate?.fallback)
+        vm.onAiGenerateOpened(editor: "p1")
+        XCTAssertNil(vm.state.aiGenerate?.fallback)
+        vm.onEditorReady("p1", pageId: "copy", title: "Saved copy", icon: nil)
+        XCTAssertNil(vm.state.aiGenerate)
+        XCTAssertNil(vm.takeAiGenerateOpenScript(request: panel.request, editor: "p1"))
+    }
+
+    @MainActor
+    func testAiGenerateKindOnlyAndPlacementOnlyOnIdentityChange() throws {
+        let vm = NotesViewModel(backend: NotesTestBackend())
+        vm.openAiGenerate(AiGenerateTarget(kind: .whiteboard))
+        let panel = try XCTUnwrap(vm.state.aiGenerate)
+        let id = try XCTUnwrap(panel.openId)
+        XCTAssertNotNil(vm.takeAiGenerateOpenScript(request: panel.request, editor: nil))
+        XCTAssertEqual(try aiGeneratePayload(vm.takeAiGenerateOpenScript(request: panel.request, editor: nil)), [
+            "action": "open", "openId": .string(id), "fallback": ["kind": "whiteboard"],
+        ])
+        vm.onIdentityChanged()
+        XCTAssertNil(vm.state.aiGenerate)
+        vm.openAiGenerate(AiGenerateTarget(parentId: "p2"))
+        let request = try XCTUnwrap(vm.state.aiGenerate?.request)
+        XCTAssertNil(vm.takeAiGenerateOpenScript(request: panel.request, editor: nil))
+        vm.onAiGenerateShown(panel.request)
+        vm.onAiGenerateReady(openId: id, editor: nil)
+        XCTAssertEqual(vm.state.aiGenerate?.shown, false)
+        XCTAssertEqual(try aiGeneratePayload(vm.takeAiGenerateOpenScript(request: request, editor: nil)), ["action": "open", "parentId": "p2"])
+    }
+
     @MainActor
     func testAiGenerateReopenKeepsOnlyPlacementAfterFirstOpen() throws {
         let vm = NotesViewModel(backend: NotesTestBackend())

@@ -117,10 +117,26 @@ struct SlidesWizardUi: Equatable, Sendable {
 
 /// 开着的工作区统一「用 AI 生成」面板（#254；Android `AiGenerateUi`）。运行在常驻 `/note-embed` WKWebView 里的 `notefableEmbed.aiGenerate`。
 struct AiGenerateUi: Equatable, Sendable {
-    var target: AiGenerateTarget
-    var request: Int
-    var editor: String? = nil
+    private(set) var target: AiGenerateTarget
+    let request: Int
+    let editor: String?
+    let openId: String?
+    var fallback: AiGenerateTarget.Prefill?
     var shown: Bool = false
+
+    init(target: AiGenerateTarget, request: Int, editor: String? = nil) {
+        self.target = target
+        self.request = request
+        self.editor = editor
+        openId = target.prefill == nil ? nil : UUID().uuidString
+    }
+
+    /// 在脚本送出前消费一次。之后的 open 消息、脚本返回和重建都不能重置草稿交接进度。
+    mutating func consumeInitialInput() {
+        guard target.kind != nil || target.prompt != nil || target.autoStart else { return }
+        fallback = target.prefill
+        target = AiGenerateTarget(groupId: target.groupId, parentId: target.parentId)
+    }
 }
 
 /// 开着的 PowerPoint（.pptx）导入窗口（#154）。窗口本身是网页（常驻 `/note-embed` WKWebView 里的 `notefableEmbed.pptxImport`）。

@@ -49,6 +49,8 @@ struct NotesHomeView: View {
         .noteMarkdownImporter(isPresented: $importing)
         .onChange(of: app.identityGeneration) { _, _ in
             settleToken &+= 1
+            aiPrompt = ""
+            aiRememberedKind = nil
             kindFilter = nil
             pagerPosition = 0
             isDraggingPager = false
@@ -1004,7 +1006,10 @@ private struct WorkspaceAiEntryView: View {
         let target = autoStart
             ? AiGenerateTarget(kind: effectiveKind, prompt: trimmed, autoStart: true)
             : AiGenerateTarget(kind: effectiveKind, prompt: trimmed.isEmpty ? nil : trimmed, autoStart: false)
+        let identity = app.identityGeneration
         app.aiConsent.require {
+            guard app.identityGeneration == identity, app.notes.state.visibleEditor == nil,
+                  prompt.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else { return }
             if !trimmed.isEmpty { prompt = "" }
             onOpen(target)
         }

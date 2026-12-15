@@ -653,6 +653,8 @@ enum EmbedMessage: Equatable, Sendable {
     /// 工作区统一「用 AI 生成」面板（#254，网页 AiGenerateHost）出现（[open]）或消失。[busy]：消失时还有生成没完成。
     /// 只有 bootstrap 里声明了 `canShowAiGenerate()` 的 App 才会收到。
     case aiGenerate(open: Bool, busy: Bool = false)
+    /// 网页已接管这次打开的草稿。与面板是否可见、页面是否已生成无关。
+    case aiGenerateReady(openId: String)
     /// PowerPoint（.pptx）导入窗口（#154，网页 PptxImportHost）出现（[open]）或消失。
     /// 只有 bootstrap 里声明了 `canShowPptxImport()` 的 App 才会收到。
     case pptxImport(open: Bool)
@@ -740,6 +742,9 @@ enum EmbedMessage: Equatable, Sendable {
                 default:
                     return nil
                 }
+            case "aiGenerateReady":
+                guard let id = fields["openId"]?.stringValue, NoteEmbedScripts.isValidAiGenerateOpenId(id) else { return nil }
+                return .aiGenerateReady(openId: id)
             case "pptxImport":
                 switch try text(fields["state"]) {
                 case "open":
@@ -862,4 +867,16 @@ struct AiGenerateTarget: Equatable, Sendable {
     var parentId: String? = nil
     var prompt: String? = nil
     var autoStart: Bool = false
+
+    /// 重建时仅可用来补空草稿，绝不包含自动提交指令。
+    struct Prefill: Equatable, Sendable {
+        let kind: PageKind?
+        let prompt: String?
+    }
+
+    var prefill: Prefill? {
+        let text = prompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard kind != nil || !text.isEmpty else { return nil }
+        return Prefill(kind: kind, prompt: text.isEmpty ? nil : String(text.prefix(2000)))
+    }
 }

@@ -240,7 +240,8 @@ final class NotesViewModel {
             next.wizardStorageLimit = nil
         }
         // 画面上的编辑器换了：盖在别的编辑器上的统一 AI 生成面板、有了编辑器时的全屏画面都不再算数。
-        if let aiGen = next.aiGenerate, aiGen.editor != nil, aiGen.editor != next.visibleEditor {
+        if let aiGen = next.aiGenerate, aiGen.editor != nil,
+           aiGen.editor != next.visibleEditor || next.open?.id != state.open?.id {
             next.aiGenerate = nil
             next.aiGenerateUsageLimit = nil
             next.aiGenerateStorageLimit = nil
@@ -642,7 +643,10 @@ final class NotesViewModel {
             if open { onSlidesWizardOpened(editor: editor) } else { onSlidesWizardClosed() }
         // aiGenerate 同样在 NoteEditorController 层处理，这里兜底保持穷举。
         case .aiGenerate(let open, _):
+            guard state.aiGenerate?.editor == editor else { return }
             if open { onAiGenerateOpened(editor: editor) } else { onAiGenerateClosed() }
+        case .aiGenerateReady(let openId):
+            onAiGenerateReady(openId: openId, editor: editor)
         // pptxImport 也在 NoteEditorController 层处理，同样兜底。
         case .pptxImport(let open):
             if open { onPptxImportOpened(editor: editor) } else { onPptxImportClosed() }
@@ -915,12 +919,29 @@ final class NotesViewModel {
         }
     }
 
+    /// 网页已挂载时才从当前状态取脚本，不能复用 SwiftUI 任务启动时捕获的入口参数。
+    /// 不等 JS 回执：脚本一旦送出，即使进程在回执前退出，之后也只能补空草稿。
+    func takeAiGenerateOpenScript(request: Int, editor: String?, model: String? = nil, reasoning: String? = nil) -> String? {
+        guard let current = state.aiGenerate, current.request == request,
+              current.editor == editor, state.visibleEditor == editor,
+              let script = NoteEmbedScripts.aiGenerateOpen(
+                  target: current.target, openId: current.openId, fallback: current.fallback, model: model, reasoning: reasoning
+              ) else { return nil }
+        update { $0.aiGenerate?.consumeInitialInput() }
+        return script
+    }
+
+    func onAiGenerateReady(openId: String, editor: String?) {
+        guard let current = state.aiGenerate, current.editor == editor, current.openId == openId,
+              current.fallback != nil else { return }
+        update { $0.aiGenerate?.fallback = nil }
+    }
+
     func onAiGenerateShown(_ request: Int) {
         update { state in
             guard var current = state.aiGenerate, current.request == request else { return }
             current.shown = true
-            // 网页已接收这次输入。重建 WebView 时只恢复位置，避免重发或覆盖用户随后改过的文字和类型。
-            current.target = AiGenerateTarget(groupId: current.target.groupId, parentId: current.target.parentId)
+            current.consumeInitialInput()
             state.aiGenerate = current
         }
     }

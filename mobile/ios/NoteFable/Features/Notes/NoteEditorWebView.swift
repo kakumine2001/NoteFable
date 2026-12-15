@@ -367,12 +367,12 @@ final class NoteEditorPool {
         return false
     }
 
-    /// 用 `NoteEmbedScripts.aiGenerateOpen` 打开工作区统一 AI 生成面板。
-    func openAiGenerate(script: String) async -> Bool {
+    /// 等 WebView 和生成面板挂载。在轮询期间不持有可重发的生成脚本。
+    func openAiGenerate(request: Int, generation: Int, model: String?, reasoning: String?) async -> Bool {
         let started = ContinuousClock.now
         let deadline = started + NoteEditorController.wizardOpenTimeout
-        while !Task.isCancelled && ContinuousClock.now < deadline {
-            if let controller, let answer = await controller.tryOpenAiGenerate(script: script) {
+        while !Task.isCancelled && self.generation == generation && ContinuousClock.now < deadline {
+            if let controller, let answer = await controller.tryOpenAiGenerate(request: request, model: model, reasoning: reasoning) {
                 noteEmbedWarmupLog("openAiGenerate opened=\(answer) after \((ContinuousClock.now - started))")
                 return answer
             }
@@ -597,7 +597,15 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     /// 关掉向导时还有 AI 生成在后台跑。
     private(set) var slidesWizardBusy = false
     /// 网页里的工作区统一 AI 生成面板现在是否可见。
-    private(set) var aiGenerateVisible = false
+    private var aiGenerateVisible = false
+    /// 旧版 open / closed 消息没有 openId，只认当前挂载期间已送出的请求。
+    private var aiGenerateDelivery: (request: Int, epoch: Int)?
+    private var deliveredAiGenerate: AiGenerateUi? {
+        guard let delivery = aiGenerateDelivery, delivery.epoch == showEpoch,
+              let panel = app.notes.state.aiGenerate, panel.request == delivery.request,
+              activeEditor == (panel.editor ?? Self.aiGenerateEditorId), isLoaded, identityCurrent() else { return nil }
+        return panel
+    }
     /// 关掉统一 AI 生成面板时还有生成在后台跑。
     private(set) var aiGenerateBusy = false
     /// 网页里的 PowerPoint 导入窗口现在是否可见。
@@ -691,16 +699,23 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
                 }
                 return
             }
+            if case .aiGenerateReady(let openId) = message {
+                guard let panel = self.deliveredAiGenerate else { return }
+                self.app.notes.onAiGenerateReady(openId: openId, editor: panel.editor)
+                return
+            }
             if case .aiGenerate(let open, let busy) = message {
-                guard self.webView != nil else { return }
+                guard self.webView != nil, self.identityCurrent() else { return }
+                let panel = self.deliveredAiGenerate
+                if open && panel == nil { return }
+                let wasVisible = self.aiGenerateVisible
                 self.hasEverResponded = true
                 self.aiGenerateVisible = open
                 self.aiGenerateBusy = open ? false : busy
                 self.onWizardBusyChanged()
-                if open {
-                    let editorForOpen = self.activeEditor.flatMap { Self.screenEditorIds.contains($0) ? nil : $0 }
-                    self.app.notes.onAiGenerateOpened(editor: editorForOpen)
-                } else {
+                if let panel, open {
+                    self.app.notes.onAiGenerateShown(panel.request)
+                } else if panel != nil, wasVisible {
                     self.app.notes.onAiGenerateClosed()
                 }
                 return
@@ -738,10 +753,11 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
                 return
             }
             if editor == Self.aiGenerateEditorId {
+                guard let panel = self.deliveredAiGenerate else { return }
                 switch message {
                 case .openPage(let id):
                     self.aiGenerateVisible = false
-                    self.app.notes.dismissAiGenerate()
+                    self.app.notes.dismissAiGenerate(panel.request)
                     self.router.openNote(id)
                 case .usageLimit(let tier, let kind, _):
                     self.app.notes.onAiGenerateUsageLimit(tier: tier, kind: kind)
@@ -1119,13 +1135,32 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         }
     }
 
-    func tryOpenAiGenerate(script: String) async -> Bool? {
-        guard let webView else { return nil }
-        let raw: String? = await withCheckedContinuation { (done: CheckedContinuation<String?, Never>) in
-            webView.evaluateJavaScript(script) { result, _ in
-                done.resume(returning: result as? String)
-            }
+    func tryOpenAiGenerate(request: Int, model: String?, reasoning: String?) async -> Bool? {
+        guard let webView, !webView.isLoading, let panel = app.notes.state.aiGenerate,
+              panel.request == request else { return nil }
+        let epoch = showEpoch
+        let run = loadRun
+        func isCurrent() -> Bool {
+            !Task.isCancelled && self.webView === webView && showEpoch == epoch && loadRun == run
+                && isLoaded && identityCurrent() && app.notes.state.aiGenerate?.request == request
+                && activeEditor == (panel.editor ?? Self.aiGenerateEditorId) && awaitingPageId == nil
         }
+        guard isCurrent() else { return nil }
+        if aiGenerateVisible, deliveredAiGenerate?.request == request { return true }
+
+        let probe = try? await webView.evaluateJavaScript(NoteEmbedScripts.aiGenerateProbe) as? String
+        guard isCurrent(), !webView.isLoading else { return nil }
+        if probe == "unsupported" { return false }
+        guard probe == "ready" else { return nil }
+
+        guard let script = app.notes.takeAiGenerateOpenScript(
+            request: request, editor: panel.editor, model: model, reasoning: reasoning
+        ) else { return false }
+        aiGenerateDelivery = (request, epoch)
+        aiGenerateVisible = false
+        let raw = try? await webView.evaluateJavaScript(script) as? String
+        guard isCurrent() else { return nil }
+        if aiGenerateVisible { return true }
         guard let answer = NoteEmbedScripts.slidesWizardAnswer(raw) else { return nil }
         if answer {
             aiGenerateVisible = true
@@ -1889,9 +1924,10 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         // 统一 AI 生成面板开着：优先关面板最上面一层（草稿保留），不离开笔记。
         if let aiGen = notes.state.aiGenerate {
             if aiGen.shown {
+                let epoch = showEpoch
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    if !(await self.aiGenerateBack()) {
+                    guard let self, self.showEpoch == epoch, self.app.notes.state.aiGenerate?.request == aiGen.request else { return }
+                    if !(await self.aiGenerateBack()), self.showEpoch == epoch {
                         self.app.notes.dismissAiGenerate(aiGen.request)
                     }
                 }
