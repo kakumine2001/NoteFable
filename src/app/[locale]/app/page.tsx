@@ -74,7 +74,7 @@ import {
   type ChatPrefetchCoordinator,
 } from "@/lib/chat-prefetch";
 import { isPageEditorPreloaded, preloadPageEditor } from "@/lib/preload-editor";
-import { getIdentityRevision, hasEstablishedIdentity, identityFetch, subscribeCrossTabIdentityChange, subscribeIdentityReady } from "@/lib/web-identity";
+import { getIdentityRevision, hasEstablishedIdentity, identityFetch, isIdentityCurrent, subscribeCrossTabIdentityChange, subscribeIdentityReady } from "@/lib/web-identity";
 import {
   cacheToken,
   evictCached,
@@ -646,6 +646,8 @@ export default function Home() {
     setUploadsEpoch((current) => current + 1);
     // 入力欄に付けたページも前の身元のもの：題名を残さず、新しい身元へ送らない（入力した文は残す）。
     setAttachedPages([]);
+    setSplitSelection(null);
+    setQuote(null);
     sessionMessagesRef.current = pruneCachedMessagesOnIdentityChange(sessionMessagesRef.current, {
       activeSessionKey: activeMessagesKey(),
       isBusy: (key) => Boolean(
@@ -1505,6 +1507,7 @@ export default function Home() {
     const submittedPages = attachedPages;
     // 送っている間に別タブで身元が変わったら、送れなかったページを入力欄へ戻さない（前の身元のページの引用）。
     const submittedIdentityRev = getIdentityRevision();
+    const sameIdentity = () => isIdentityCurrent(submittedIdentityRev);
     let requestSessionId = activeSessionIdRef.current;
     let requestSessionKey = getMessagesKey(requestSessionId, draftKeysRef.current.current);
     const initialRequestSessionKey = requestSessionKey;
@@ -1539,7 +1542,7 @@ export default function Home() {
           submittingSessionKeysRef.current.delete(initialRequestSessionKey);
         }
         if (
-          !mountedRef.current ||
+          !mountedRef.current || !sameIdentity() ||
           pasteNavigationIntent !== sessionNavigationIntentRef.current ||
           streamingSessionsRef.current[requestSessionKey] ||
           submittingSessionKeysRef.current.has(requestSessionKey)
@@ -1600,7 +1603,11 @@ export default function Home() {
       const splitPage = splitActive ? notes.active : undefined;
       if (splitPage) {
         await flushCanvasEditors(splitPage.pageId);
-        if (splitPage.readCurrent().dirty) await splitPage.flush().catch(() => {});
+        if (sameIdentity() && splitPage.readCurrent().dirty) await splitPage.flush().catch(() => {});
+      }
+      if (!sameIdentity()) {
+        submittingSessionKeysRef.current.delete(initialRequestSessionKey);
+        return null;
       }
 
       const activeSplitSelection = !imageGenerationMode && splitSelection && submittedPages.some((page) => page.id === splitSelection.pageId)
@@ -1624,10 +1631,10 @@ export default function Home() {
         // 上げ終わるのを待つ・古い凭证を上げ直すあいだは、入力欄の下に「準備中」を出す。
         if (uploads.needsWait(submittedIdList)) setSendPreparing(true);
         const prepared = await uploads.prepareSend(submittedIdList);
-        if (!prepared.ok) {
+        if (!prepared.ok || !sameIdentity()) {
           // 待つ間に失敗した・外された添付があった。本文と残りの添付は入力欄にある。
           // 容量不足（413 storage_limit）は onStorageLimit が案内を出しているので、一般の失敗文を重ねない（Android / iOS と同じ）。
-          if (prepared.reason === "failed" && navigationIntent === sessionNavigationIntentRef.current) {
+          if (!prepared.ok && prepared.reason === "failed" && sameIdentity() && navigationIntent === sessionNavigationIntentRef.current) {
             if (!failedStorageLimit(submittedIdList.map((id) => uploads.get(id)))) {
               setSendError(failedUploadMessage(submittedIdList.map((id) => uploads.get(id))));
             }
@@ -1660,7 +1667,7 @@ export default function Home() {
             setSendNotice(msg("Could not attach the selection screenshot this time."));
           }
           // 選区画像は送信のときに撮るので、ここで上げる。容量が足りない・上げられないときは画像だけあきらめて送る。
-          if (selectionUpload) {
+          if (selectionUpload && sameIdentity() && navigationIntent === sessionNavigationIntentRef.current) {
             selectionTicket = await uploadOptionalChatFile(selectionUpload.file, rawSubmittedFiles);
             if (!selectionTicket) {
               releaseSelectionPreview();
@@ -1669,7 +1676,7 @@ export default function Home() {
             }
           }
         }
-        if (navigationIntent !== sessionNavigationIntentRef.current) {
+        if (!sameIdentity() || navigationIntent !== sessionNavigationIntentRef.current) {
           releaseSelectionPreview();
           if (selectionTicket) void cleanupClientUploads([selectionTicket]);
           uploads.reattach(detachedUploads, (id) => filesRef.current.some((item) => item.id === id));
@@ -1686,6 +1693,13 @@ export default function Home() {
     const prepared = await prepareUploadsAndSelection();
     if (!prepared) return;
     const { submittedFiles, submittedIdList, activeSplitSelection, selectionUpload, releaseSelectionPreview, uploadedTickets } = prepared;
+    if (!sameIdentity()) {
+      releaseSelectionPreview();
+      submittingSessionKeysRef.current.delete(initialRequestSessionKey);
+      uploads.release(submittedIdList);
+      void cleanupClientUploads(uploadedTickets);
+      return;
+    }
 
     // 送り先の会話を決める（新しいチャットなら、会話 ID が届いたときに移す手順も用意する）。
     const ensureSession = () => {
@@ -1897,8 +1911,9 @@ export default function Home() {
       // 引用を付けて送った本文は、引用を入力欄の上へ戻し、質問だけを入力欄に戻す。引用が無ければ打ったままの原文を戻す。
       // 待つ間に別の引用・選区が選ばれていたらそちらを優先し、古い選区メタデータで上書きしない。
       const hadNewerQuote = Boolean(quoteRef.current);
-      const rejectedText = submittedQuote ? userContent : submittedInputValue;
-      const rejectedBody = submittedQuote ? restoreComposerText(userContent) : submittedInputValue;
+      const restoreQuote = submittedQuote && sameIdentity();
+      const rejectedText = restoreQuote ? userContent : submittedInputValue;
+      const rejectedBody = restoreQuote ? restoreComposerText(userContent) : submittedInputValue;
       const restored = typedMeanwhile.trim() ? [rejectedBody.trimEnd(), typedMeanwhile].join("\n\n") : rejectedBody;
       // 待つ間に別の画面へ移っていたら、入力欄の代わりに預けておく。
       if (!composerMountedRef.current) keepRejectedDraft("chat", rejectedText);
@@ -1906,9 +1921,15 @@ export default function Home() {
       if (inputRef.current) inputRef.current.value = restored;
       // 戻した添付の凭证はもう使えない（サーバーが受け取って消した）。入力欄に戻ったら上げ直す（sync）。
       uploads.release(submittedIdList);
+      // Keep what the user typed, but never re-upload a previous account's
+      // rejected files or reattach its page or selection to the next account.
+      if (!sameIdentity()) {
+        revokeUploadPreviews(submittedFiles);
+        return;
+      }
       if (submittedFiles.length) setFiles((current) => [...submittedFiles, ...current.filter((item) => !submittedFiles.some((sent) => sent.id === item.id))]);
       // 合わせて上限を超えても切り捨てない（送る前に知らせて、利用者に外してもらう）。
-      if (submittedPages.length && submittedIdentityRev === getIdentityRevision()) setAttachedPages((current) => [...submittedPages, ...current.filter((item) => !submittedPages.some((sent) => sent.id === item.id))]);
+      if (submittedPages.length) setAttachedPages((current) => [...submittedPages, ...current.filter((item) => !submittedPages.some((sent) => sent.id === item.id))]);
       if (activeSplitSelection && !hadNewerQuote) {
         setSplitSelection((current) => current ?? activeSplitSelection);
       }

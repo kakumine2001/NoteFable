@@ -22,7 +22,7 @@ import { composeQuotedMessage, splitQuotedMessage } from "@/lib/chat-quote";
 import { cleanupClientUploads, uploadOptionalChatFile } from "@/lib/client-chat-upload";
 import { useChatAttachmentsState } from "@/lib/workspace-page/use-chat-attachments";
 import { EagerUploads, failedStorageLimit, failedUploadMessage } from "@/lib/eager-uploads";
-import { subscribeCrossTabIdentityChange } from "@/lib/web-identity";
+import { getIdentityRevision, isIdentityCurrent, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
 import { GuestLimitPrompt, StorageLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
 import { keepRejectedDraft, savePendingDraft, takePendingDraft, takePendingDraftSelection, takeReloadDraft, useKeepDraftOnLeave, useKeepDraftOnReload } from "@/lib/pending-draft";
@@ -1021,7 +1021,8 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     // 送り先は、押したときに画面に出ている会話（"" は新しい会話）。ここで決めて、あとで読み直さない。
     const target = sessionId.current;
     const generation = getPageAssistantGeneration();
-    const sameIdentity = () => generation === getPageAssistantGeneration();
+    const identityRevision = getIdentityRevision();
+    const sameIdentity = () => generation === getPageAssistantGeneration() && isIdentityCurrent(identityRevision);
     const sameTarget = () => sameIdentity() && sessionId.current === target && confirmedRef.current;
     // 控えから先に見せている会話は、サーバーが確かめるまで送らずに預かる（確かめた会話が同じなら、そのとき送る）。
     if (!confirmedRef.current) {
@@ -1150,7 +1151,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
         setNotice(msg("Could not attach the selection screenshot this time."));
       }
       // 選区画像は送信のときに撮るので、ここで上げる。容量が足りない・上げられないときは画像だけあきらめて送る。
-      if (selectionUpload) {
+      if (selectionUpload && sameTarget()) {
         const selectionTicket = await uploadOptionalChatFile(selectionUpload.file, rawFiles);
         if (selectionTicket) tickets = [...tickets, selectionTicket];
         else {
