@@ -2040,8 +2040,8 @@ class ChatViewModel(
         val startedAt = System.currentTimeMillis()
         updateAssistant(run, assistantId) { it.copy(startedAt = startedAt) }
 
-        fun flush() {
-            if (pending.isEmpty() && activityEvents.isEmpty()) return
+        fun flush(startImage: Boolean = false) {
+            if (!startImage && pending.isEmpty() && activityEvents.isEmpty()) return
             val chunk = pending.toString()
             pending.setLength(0)
             val events = activityEvents.toList()
@@ -2051,8 +2051,9 @@ class ChatViewModel(
                 it.copy(
                     content = it.content + chunk,
                     activity = Activity.apply(it.activity, events),
-                    // 正文开始出现前的时间就是"思考了多久"。
-                    thinkingMs = it.thinkingMs ?: if (chunk.isNotEmpty()) receivedAt - startedAt else null,
+                    generatingImage = it.generatingImage || startImage,
+                    imageTurn = it.imageTurn || startImage,
+                    thinkingMs = it.thinkingMs ?: if (startImage || chunk.isNotEmpty()) receivedAt - startedAt else null,
                 )
             }
         }
@@ -2076,6 +2077,7 @@ class ChatViewModel(
                                 refreshSessions()
                             }
                             is ChatStreamEvent.Delta -> pending.append(event.text)
+                            ChatStreamEvent.ImageGenerating -> flush(startImage = true)
                             // 进度条与提案卡片的事件；服务端追加的失败文的位置另外记下，并把本回合标为出错（不播完成反馈）。
                             is ChatStreamEvent.Activity -> {
                                 val parsed = Activity.parseEvent(event.payload)
@@ -2098,9 +2100,10 @@ class ChatViewModel(
                                     image.id.matches(Regex("[a-zA-Z0-9_-]+")) &&
                                     image.dataUrl == "/api/attachments/${image.id}/image"
                                 ) {
+                                    flush()
                                     val saved = image.copy(dataUrl = backend.absoluteUrl(image.dataUrl))
                                     updateAssistant(run, assistantId) {
-                                        it.copy(images = listOf(saved), imageTurn = true, thinkingMs = info.thinkingMs ?: it.thinkingMs)
+                                        it.copy(generatingImage = false, images = listOf(saved), imageTurn = true, thinkingMs = info.thinkingMs ?: it.thinkingMs)
                                     }
                                 }
                             }
@@ -2286,12 +2289,17 @@ internal fun newChatTitle(message: String): String {
  * 旧列表里还是本地 ID 且角色相同的消息，把它的 key 交给服务端的那条（见 [UiMessage.key]）。
  */
 internal fun carryLocalKeys(old: List<UiMessage>, loaded: List<UiMessage>): List<UiMessage> {
-    val keysById = old.asSequence().filter { !it.id.startsWith("local-") && it.key != it.id }.associate { it.id to it.key }
-    val result = loaded.mapTo(mutableListOf()) { m -> keysById[m.id]?.let { m.copy(key = it) } ?: m }
+    // Failed or stopped image turns have no attachment in history.
+    fun UiMessage.carryFrom(previous: UiMessage) = copy(
+        key = previous.key,
+        imageTurn = imageTurn || (previous.imageTurn && previous.images.isEmpty() && previous.content == content),
+    )
+    val byId = old.asSequence().filter { !it.id.startsWith("local-") && it.key != it.id }.associateBy { it.id }
+    val result = loaded.mapTo(mutableListOf()) { m -> byId[m.id]?.let { m.carryFrom(it) } ?: m }
     var i = old.lastIndex
     var j = result.lastIndex
     while (i >= 0 && j >= 0 && old[i].id.startsWith("local-") && old[i].role == result[j].role) {
-        result[j] = result[j].copy(key = old[i].key)
+        result[j] = result[j].carryFrom(old[i])
         i--
         j--
     }

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const env = vi.hoisted(() => ({ root: "" }));
 vi.mock("@/lib/env", () => ({ optionalEnv: (key: string) => (key === "NOTEFABLE_STORAGE_DIR" ? env.root : undefined) }));
-import { StoredImageNotFoundError, deleteStoredPrefix, readStoredImage } from "./storage";
+import { StoredImageNotFoundError, deleteStoredPrefix, openStoredImageStream, readStoredImage } from "./storage";
 
 describe("deleteStoredPrefix (local storage)", () => {
   afterEach(() => { env.root = ""; });
@@ -35,6 +35,8 @@ describe("readStoredImage (local storage)", () => {
     env.root = await mkdtemp(path.join(os.tmpdir(), "notefable-storage-"));
     await mkdir(path.join(env.root, "app-icons", "u1"), { recursive: true });
     await writeFile(path.join(env.root, "app-icons", "u1", "a.png"), "png");
+    expect(await new Response(await openStoredImageStream("app-icons/u1/a.png")).text()).toBe("png");
+    await expect(openStoredImageStream("app-icons/u1/gone.png")).rejects.toMatchObject({ code: "ENOENT" });
     expect((await readStoredImage("app-icons/u1/a.png")).toString()).toBe("png");
     await expect(readStoredImage("app-icons/u1/gone.png")).rejects.toBeInstanceOf(StoredImageNotFoundError);
     // フォルダを読もうとした（ENOENT 以外）は「無い」ではない。

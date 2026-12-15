@@ -21,6 +21,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.unit.dp
+import com.kakumine.notefable.BuildConfig
 import com.kakumine.notefable.R
 import com.kakumine.notefable.data.GeneratedImageDto
 import org.junit.Rule
@@ -59,6 +60,38 @@ class GeneratedImageCardTest {
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/auto-image-versions.png")
         compose.onNodeWithContentDescription(app.getString(R.string.previous_version)).performClick()
         assertEquals("first", selected)
+    }
+
+    @Test
+    fun `attachment retries refresh the grant then switch to direct reads`() {
+        val path = "/api/attachments/pic-1/image"
+        for (url in listOf(path, BuildConfig.BASE_URL + path)) {
+            assertEquals(url, effectiveUrl(url, 0))
+            assertEquals("$url?retry=1", effectiveUrl(url, 1))
+            assertEquals("$url?retry=2&direct=1", effectiveUrl(url, 2))
+            assertEquals("$url?retry=3&direct=1", effectiveUrl(url, 3))
+        }
+        for (url in listOf(inlinePng, "/api/pages/files?key=x", "https://external.invalid$path")) {
+            assertEquals(url, effectiveUrl(url, 2))
+        }
+    }
+
+    @Test
+    fun `mid-chat generation keeps the drawing during attachment loading`() {
+        val status = RuntimeEnvironment.getApplication().getString(R.string.generating_image)
+        var message by mutableStateOf(UiMessage("local-1", MessageRole.Assistant, "", streaming = true))
+        compose.mainClock.autoAdvance = false
+        compose.setContent { NoteFableTheme { AssistantTurn(message, modelLabel = null) } }
+        compose.onAllNodesWithText(status).assertCountEquals(0)
+        message = message.copy(generatingImage = true, imageTurn = true)
+        compose.mainClock.advanceTimeByFrame()
+        compose.onAllNodesWithText(status).assertCountEquals(1)
+        message = message.copy(
+            id = "saved", generatingImage = false, streaming = false,
+            images = listOf(GeneratedImageDto("pic", BuildConfig.BASE_URL + "/api/attachments/pic/image")),
+        )
+        compose.mainClock.advanceTimeByFrame()
+        compose.onAllNodesWithText(status).assertCountEquals(1)
     }
 
     @Test

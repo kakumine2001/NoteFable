@@ -39,16 +39,44 @@ function GeneratedImageCard({ image, onOpen }: {
   // bytes for this mounted card (including opening and saving) even if the network goes away.
   const [source, setSource] = useState(image);
   const [state, setState] = useState<"loading" | "loaded" | "error">("loading");
+  const [watchedGeneration, setWatchedGeneration] = useState(!image);
+  const [firstDeliveredId, setFirstDeliveredId] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
+  const [retryPending, setRetryPending] = useState(false);
   if (source?.id !== image?.id) {
+    if (!image) {
+      setWatchedGeneration(true);
+      setFirstDeliveredId(undefined);
+    } else if (watchedGeneration && !firstDeliveredId) {
+      setFirstDeliveredId(image.id);
+    }
+    setAttempt(0);
+    setRetryPending(false);
     setSource(image);
     setState("loading");
   }
+  const isFreshReveal = watchedGeneration && image && image.id === firstDeliveredId;
+  const attachment = source && source.dataUrl === `/api/attachments/${source.id}/image`;
+  const effectiveSrc = attachment && attempt > 0
+    ? `${source.dataUrl}?retry=${attempt}${attempt >= 2 ? "&direct=1" : ""}`
+    : source?.dataUrl;
+  useEffect(() => {
+    if (!retryPending) return;
+    const timer = setTimeout(() => {
+      setRetryPending(false);
+      setAttempt(attempt + 1);
+    }, attempt === 0 ? 500 : 800);
+    return () => clearTimeout(timer);
+  }, [retryPending, attempt, source?.id]);
+  const checkCached = useCallback((img: HTMLImageElement | null) => {
+    if (img?.complete && img.naturalWidth > 0) setState("loaded");
+  }, []);
   const loaded = state === "loaded";
   const modelLabel = image?.modelLabel ?? source?.modelLabel;
   const inline = source?.dataUrl.startsWith("data:");
   if (state === "error" && image) {
     return (
-      <button className="image-load-retry" type="button" onClick={() => { setSource(image); setState("loading"); }}>
+      <button className="image-load-retry" type="button" onClick={() => { setSource(image); setAttempt(attempt + 1); setState("loading"); }}>
         <RefreshCw size={16} aria-hidden="true" />{t("Retry")}
       </button>
     );
@@ -56,8 +84,8 @@ function GeneratedImageCard({ image, onOpen }: {
   return (
     <figure className="generated-image-card">
       {/* A saved attachment replacing a legacy, temporary ID must not restart the page turn. */}
-      <ImageGenerationStage key={source && !inline ? "history" : "live"} busy={!image} ready={loaded}>
-        {source && (
+      <ImageGenerationStage key={!image || isFreshReveal ? "live" : "history"} busy={!image} ready={loaded}>
+        {source && effectiveSrc && (
           <div className="generated-image-shell">
             <button
               type="button"
@@ -65,25 +93,30 @@ function GeneratedImageCard({ image, onOpen }: {
               aria-label={t("Open image")}
               {...IMAGE_VIEWER_INTENT_HANDLERS}
               onClick={(event) => onOpen({
-                id: source.id, src: source.dataUrl, alt: t("Generated image"),
+                id: source.id, src: effectiveSrc, alt: t("Generated image"),
                 mimeType: source.mimeType, downloadName: `notefable-${source.id}.png`,
               }, event.currentTarget)}
             >
               {/* eslint-disable-next-line @next/next/no-img-element -- The original is private or already inline. */}
               <img
-                src={source.dataUrl}
+                key={source.id + ":" + attempt}
+                ref={checkCached}
+                src={effectiveSrc}
                 alt={t("Generated image")}
                 width={1024}
                 height={1024}
-                loading={inline ? "eager" : "lazy"}
+                loading={inline || isFreshReveal ? "eager" : "lazy"}
                 className="generated-image"
                 data-loaded={loaded}
-                onLoad={() => setState("loaded")}
-                onError={() => setState("error")}
+                onLoad={() => { setRetryPending(false); setState("loaded"); }}
+                onError={() => {
+                  if (attachment && attempt < 2) setRetryPending(true);
+                  else setState("error");
+                }}
               />
             </button>
             {loaded && (
-              <a href={source.dataUrl} download={`notefable-${source.id}.png`} className="generated-image-download"
+              <a href={effectiveSrc} download={`notefable-${source.id}.png`} className="generated-image-download"
                 aria-label={t("Download image")} title={t("Download")}>
                 <span className="generated-image-download-circle" aria-hidden="true"><Download size={20} /></span>
               </a>

@@ -233,10 +233,19 @@ class ChatViewModelTest {
             var refreshes = 0
             backend.messagesHandler = { refreshes++; throw IOException("offline") }
             vm.send("Draw a diagram")
+            backend.events.send(ChatStreamEvent.ImageGenerating)
+            runCurrent()
+            val pending = vm.state.value.messages.last()
+            assertTrue(pending.generatingImage && pending.imageTurn)
+            assertNotNull(pending.thinkingMs)
+            assertTrue(pending.activity.isEmpty())
             if (text.isNotEmpty()) backend.events.send(ChatStreamEvent.Delta(text))
+            advanceTimeBy(100)
+            assertEquals(pending.thinkingMs, vm.state.value.messages.last().thinkingMs)
+            assertTrue(vm.state.value.messages.last().generatingImage)
             backend.events.send(checkNotNull(ChatStreamParser.parseLine(
                 """data: {"done":{"sessionId":"s1","userMessageId":"cu","assistantMessageId":"ca","attachments":true,"versions":false,"proposals":0,""" +
-                    """"generatedImage":{"id":"pic","dataUrl":"/api/attachments/pic/image","mimeType":"image/png","modelLabel":"Nano Banana 3"}}}""",
+                    """"thinkingMs":1234,"generatedImage":{"id":"pic","dataUrl":"/api/attachments/pic/image","mimeType":"image/png","modelLabel":"Nano Banana 3"}}}""",
             )))
             backend.events.close(IOException("reset after done"))
             advanceUntilIdle()
@@ -245,8 +254,30 @@ class ChatViewModelTest {
             assertEquals(listOf("cu", "ca"), messages.map { it.id })
             assertEquals(text, messages.last().content)
             assertFalse(messages.last().streaming)
+            assertFalse(messages.last().generatingImage)
+            assertTrue(messages.last().imageTurn)
+            assertEquals(1234L, messages.last().thinkingMs)
             assertEquals(GeneratedImageDto("pic", "https://example.test/api/attachments/pic/image", modelLabel = "Nano Banana 3"), messages.last().images.single())
         }
+    }
+
+    @Test
+    fun `image stage flushes pending text and ends on disconnect without losing it`() = runTest(dispatcher) {
+        val backend = FakeBackend()
+        val vm = newViewModel(backend)
+        vm.send("Explain")
+        backend.events.send(ChatStreamEvent.Started("s1"))
+        backend.events.send(ChatStreamEvent.Delta("Caption"))
+        backend.events.send(ChatStreamEvent.ImageGenerating)
+        runCurrent()
+        assertEquals("Caption", vm.state.value.messages.last().content)
+        assertTrue(vm.state.value.messages.last().generatingImage)
+        backend.events.close(IOException("offline"))
+        advanceUntilIdle()
+        val result = vm.state.value.messages.last()
+        assertTrue(result.imageTurn)
+        assertFalse(result.generatingImage)
+        assertEquals("Caption", result.content)
     }
 
     @Test
@@ -1226,6 +1257,17 @@ class ChatViewModelTest {
         first.updateDraft("keep me")
         val second = ChatViewModel(FakeBackend(), MemorySettings(), flushIntervalMs = 10, savedState = saved)
         assertEquals("keep me", second.draft)
+    }
+
+    @Test
+    fun `history keeps a failed image turn without reviving the drawing or changing another reply`() {
+        val local = UiMessage("local-1", MessageRole.Assistant, "Caption", imageTurn = true)
+        val saved = UiMessage("saved", MessageRole.Assistant, "Caption")
+        val merged = carryLocalKeys(listOf(local), listOf(saved))
+        assertTrue(merged.single().imageTurn)
+        assertFalse(merged.single().generatingImage)
+        assertTrue(carryLocalKeys(merged, listOf(saved)).single().imageTurn)
+        assertFalse(carryLocalKeys(listOf(local), listOf(saved.copy(content = "Earlier"))).single().imageTurn)
     }
 
     @Test

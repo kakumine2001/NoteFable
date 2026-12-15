@@ -57,7 +57,7 @@ Claude 使用独立的模型输入副本（`src/lib/claude-image.ts`、Sharp）�
 
 这些是应用内部传输预算。Claude 直连 API 的官方单图限制按 Base64 后计算（10 MB），标准请求上限为 32 MB；Base64 约增加三分之一体积，因此服务端预留文字、历史和工具内容空间。见 [Claude Vision 文档](https://platform.claude.com/docs/en/build-with-claude/vision)。
 
-历史预览从附件图片 API 开始：确认当前用户拥有该附件后，Blob 存储使用限单文件、5 分钟有效的签名 GET URL 重定向；大图不经 Vercel Function 代理回传。签名令牌只授予该图片的读取操作，私有存储访问凭据保留在服务器。
+历史预览从附件图片 API 开始：确认当前用户拥有该附件后，Blob 存储使用限单文件、5 分钟有效的签名 GET URL 重定向；普通读取不经 Vercel Function 代理回传。只有客户端连续两次无法读图时，才通过下文的站内流式响应兜底。签名令牌只授予该图片的读取操作，私有存储访问凭据保留在服务器。
 
 ## 2. 图片生成
 
@@ -66,9 +66,10 @@ Claude 使用独立的模型输入副本（`src/lib/claude-image.ts`、Sharp）�
 Web、Android 和 iOS 沿用普通聊天的发送和停止流程。当前聊天模型只在用户要求生成或修改实际图片时调用 `generate_image`。介绍图片、点评构图、撰写提示词都用文字回答。意图或参考对象不清楚时先追问。普通文字回答不会调用 Decisions。手动「生成图片」和工作区生图入口保持独立。
 
 - 工具作为最后一步单独调用。参数是最多 4,000 字符的画面描述、参考来源和配套正文（纯图为空）。有正文时先经聊天的正文过滤再发送。上游完整结束后才开始生图，避免工具重试重复生成。没有额外一轮模型解说，也不保存缺少配对结果的压缩记录。
+- 模型完成工具调用后，服务端先固定 `thinkingMs`（首段正文与开始画图取较早者），发送临时 SSE 事件 `data: {"generatingImage":true}`，再发送过滤后的配套正文、开始生图。事件不写入 `Message.activity`。新会话此时就能拿到响应头里的会话 ID 并停止生成。Web、Android 和 iOS 从思考状态切到 3:2 的小纸人（PaperArtist），正文显示在卡片下方。收到成图时一次性替换生成状态和图片，等图片加载成功再翻页。停止或失败会结束动画，保留已经交付的文字。
 - 新图不带历史图片。改图可以使用本轮上传、最近有图片的历史消息、最近一次历史上传，或上一组图片加本轮上传。按发言快照、当前活动分支和会话所有者查询，排除被拒请求和重生成时即将被替换的消息。同一时间保存的原图和成图按父子关系区分。工具不接受文件路径、网址或附件 ID。参考图最多 10 张、合计 100 MiB。指定参考图缺失或超限时停止，不改成无参考生图。
 - 先预占聊天次数。要画图时检查存储和图片额度，再走与手动模式共用的选模、重试和 PNG 验证。只交付图片时退还聊天次数，图文各计一次。失败、停止或未能保存时退还未交付的额度，清理没有引用的成图。流已开始后的额度错误通过回答失败事件返回。聊天已满时仍可用手动入口单独使用图片额度。
-- 成图和正文保存在同一条助手消息中。完成事件带 `attachments: true`，当前分支另带 `generatedImage`（附件 ID、仅指向该附件的站内地址、PNG 类型、可选模型名）。三端先展示再同步历史，同步失败仍可读取图片。生成期间显示普通聊天的等待状态。纯图与图文回答均会向后续对话标明已有成图，供“再亮一点”等追问使用。
+- 成图和正文保存在同一条助手消息中。完成事件带 `attachments: true`，当前分支另带 `generatedImage`（附件 ID、仅指向该附件的站内地址、PNG 类型、可选模型名）。三端先展示再同步历史，同步失败仍可读取图片。纯图与图文回答均会向后续对话标明已有成图，供“再亮一点”等追问使用。
 
 ### 手动生图与工作区
 
@@ -169,7 +170,15 @@ sequenceDiagram
     MessagesAPI-->>Browser: Return protected image route
     Browser->>ImageRoute: Request image
     ImageRoute->>Database: Check ownership
-    alt Private Blob
+    alt Attachment fallback after failed redirects (direct=1)
+        ImageRoute->>Storage: Open private origin stream
+        ImageRoute-->>Browser: Stream image (private, no-store)
+    else Private Blob attachment under 60 seconds old or retry
+        ImageRoute->>Storage: Sign one origin read (cache=0)
+        ImageRoute-->>Browser: 302 redirect (private, no-store)
+        Browser->>Storage: Fetch image from origin
+        Storage-->>Browser: Return image bytes
+    else Normal Private Blob read
         ImageRoute->>Storage: Create or reuse single-image read URL (5 minutes)
         ImageRoute-->>Browser: 302 redirect (private, max-age up to 240, Vary Cookie)
         Browser->>Storage: Fetch image with short-lived URL
@@ -188,6 +197,11 @@ sequenceDiagram
 - **签名 URL 复用**：签发单图读取权限要往返一次 Blob API（`issueSignedToken`），所以同一存储路径（规范化后的 pathname）的签名 URL 在本实例内存里复用：有效期仍是 5 分钟，只在剩余 ≥ 90 秒（签发后 210 秒内）时复用；同时发起的同一张只签发一次；最多 500 条，超出时先丢不能再复用的、再按最久未用丢弃；`deleteStoredImage` / `deleteStoredPrefix`（含签发中的）立刻作废对应条目。缓存的只是“这一张图”的签名 URL，从不签发通配符权限；归属检查在每次请求、签发或复用之前都会执行。
 - **浏览器私有缓存**：302 的 `Cache-Control` 是 `private, max-age=<N>`，`N = min(240, 签名 URL 剩余秒数 − 60)`（全新签发时 240；剩余不足 60 秒时退回 `private, no-store`），所以同一会话里反复渲染同一张图不再每次往返服务器、数据库和 Blob，而浏览器也不会在签名过期后还沿用缓存的跳转。带 `Vary: Cookie`（登录、退出、切换账号后 Cookie 变化，不复用旧身份缓存的跳转，重新走归属检查）和 `Referrer-Policy: no-referrer`。绝不使用 `public` / `s-maxage`，CDN 等共享缓存不会保存。本地文件存储模式仍直接返回字节（`private, max-age=3600`）。
 
+以下例外只适用于聊天附件，每次请求都先按附件、会话和当前用户核对归属：
+
+- 附件创建不满 60 秒或带非空 `retry` 时，跳过内存里已签发和正在签发的链接，单独签发 `useCache: false`（`cache=0`，从源站读取）的单图链接，不覆盖普通缓存。302 使用 `private, no-store`，仍带 `Vary: Cookie` 和 `Referrer-Policy: no-referrer`。
+- 三端生成图首次读取失败后等 500 毫秒加 `?retry=1` 重试，仍失败再等 800 毫秒用 `?retry=2&direct=1`，可绕过网络对跨域跳转的拦截。此时才由站内接口直接从源站流式回传，响应为 `private, no-store`，只允许受支持的图片类型，其他类型按二进制返回，禁用类型嗅探并启用沙箱。直接读取仍失败才显示重试按钮，之后每次点击递增 `retry` 并保留 `direct=1`。放大和保存沿用成功的地址。内联图片不加参数。读图重试不调用生成服务、不扣次数。
+
 原生客户端另有内容由地址决定的本站图片的磁盘缓存（iOS `Core/Support/ImageDiskCache.swift`，见 [ios-native.md](ios-native.md)；Android `data/ImageDiskCache.kt`，见 [android-native.md](android-native.md#图片缓存磁盘与内存)），两端同一套规则：
 
 - 只存图片的原始字节，键是本站的那个稳定地址（`/api/attachments/<id>/image`、`/api/proposals/<id>/image?change=&side=` 存 7 天；`/api/pages/covers?key=`、`/api/pages/files?key=`、带 `v` 的 `/api/account/avatar` 存 30 天）。302 转去的短时签名地址只在那一次请求里用，从不落盘，也不需要通配符读取权限：命中时不发请求，过期后重新走本站接口的归属检查、拿新的签名地址。
@@ -196,7 +210,7 @@ sequenceDiagram
 
 ### 聊天图片卡片与全屏查看器（Web / Android / iOS）
 
-手动图片模式与工作区预览在生成时显示 3:2 的小纸人画山线动画，适配浅色与深色，等成图加载完成才翻页，开启减少动态效果时显示静态插画并直接切到成图。打开历史记录不重播。聊天同步到同一附件的历史地址后，当前卡片继续使用已收到的原图来显示、打开和下载。历史图片或工作区预览加载失败时可单独重试读图，不再生图或扣次数。工作区只有成功加载的预览可以插入。
+普通聊天自动生图、手动图片模式与工作区预览在生成时显示 3:2 的小纸人画山线动画，适配浅色与深色，等成图加载完成才翻页，开启减少动态效果时显示静态插画并直接切到成图。打开历史记录不重播。聊天同步到同一附件的历史地址后，当前卡片继续使用已收到的原图来显示、打开和下载。历史图片或工作区预览加载失败时可单独重试读图，不再生图或扣次数。工作区只有成功加载的预览可以插入。
 
 聊天图片和工作区预览加载成功后，图下方间隔 6 显示一行次要文字「由 {model} 生成」。按当前界面语言即时翻译，模型商品名保持原样。服务端根据本次实际生图模型提供 `modelLabel`，聊天另在助手附件的 `imageModel` 记录模型 ID，历史和分支都从该字段取名。旧图或未识别的模型不显示图注，不从聊天模型推断。图注不写入图片或工作区文档。
 
@@ -303,8 +317,9 @@ deleteStoredImage(storagePath): Promise<void>
 deleteStoredPrefix(prefix): Promise<void>
 listStoredFiles(prefix, cursor?, limit?): Promise<{ files, cursor? }>
 getStoredImageReadUrl(storagePath): Promise<string | null>
-getStoredImageReadGrant(storagePath): Promise<{ url, expiresAt } | null>
-storedImageRedirect(grant, now?): Response
+getStoredImageReadGrant(storagePath, options?: { fresh?: boolean }): Promise<{ url, expiresAt } | null>
+storedImageRedirect(grant, now?, options?: { noStore?: boolean }): Response
+openStoredImageStream(storagePath, signal?): Promise<ReadableStream<Uint8Array>>
 sharesForeignStorage(): boolean
 ```
 

@@ -787,12 +787,16 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 
 ## 回答前的途中经过
 
-`/api/chat` 的 SSE 里有三种 `data`：JSON 字符串是正文增量；`{ "done": ... }` 是回答保存后的完成事件（见下文“完成事件”）；`{ "activity": ... }` 是途中经过，由 `src/lib/chat-activity.ts` 处理。除了服务端添加的项目 `context` 事件（见上文）和失败 `failure` 元数据，其余从上游事件转换而来：
+`/api/chat` 的 SSE 里有四种 `data`：JSON 字符串是正文增量；`{"generatingImage":true}` 是开始生成图片的临时信号；`{ "done": ... }` 是回答保存后的完成事件（见下文“完成事件”）；`{ "activity": ... }` 是途中经过，由 `src/lib/chat-activity.ts` 处理。除了服务端添加的项目 `context` 事件（见上文）和失败 `failure` 元数据，其余从上游事件转换而来：
 
 - OpenAI 推理强度不是 `none` 时请求 `reasoning.summary: "auto"`，转发推理摘要；DeepSeek 转发 `reasoning_text` 推理正文；Claude 请求 `thinking.display: summarized` 并转发 thinking 摘要；Gemini 流式聊天请求 `thinking_summaries: "auto"` 并转发 thought 摘要（thought 签名仅在当前回答的多轮工具续传中保留，不落库）。
 - GPT 启用搜索时请求 `include: ["web_search_call.action.sources"]`（DeepSeek 默认即在 `web_search_call` 中返回 `sources`，Gemini 将 `google_search_call` / `google_search_result` 转为 `web_search_call` 并转发 `url_citation` 注释），四家模型均转发每次 `web_search_call` 的搜索词、来源 URL、打开的页面（`open_page`）和页内查找（`find_in_page`）。只保留 http(s) URL。
 
-前端把它们显示为可折叠的时间线：思考中自动展开并显示当前动作，正文开始后折叠为 `Thought for Ns · N searches · N sources`。服务端用同一个 `applyActivityEvent` 累积途中经过，回答保存时（含失败分支）一并写入 `Message.activity` 和 `Message.thinkingMs`，刷新页面或换设备后仍可展开查看。保存前由 `serializeActivity` 去掉提案（已存于 `NoteProposal`）并把推理文本总量限制在 2 万字符；读取时由 `parseStoredActivity` 校验，坏数据直接丢弃。保存的是各家公开的推理内容：OpenAI、Claude 与 Gemini 只有摘要，DeepSeek 为推理正文；`reasoning.encrypted_content` 仍只存于 `providerContext`，不可读也不显示。推理内容仅用于显示，不会回传给模型。
+前端把它们显示为可折叠的时间线：思考中自动展开并显示当前动作，正文或生图开始后折叠为 `Thought for Ns · N searches · N sources`。服务端用同一个 `applyActivityEvent` 累积途中经过，回答保存时（含失败分支）一并写入 `Message.activity` 和 `Message.thinkingMs`，刷新页面或换设备后仍可展开查看。保存前由 `serializeActivity` 去掉提案（已存于 `NoteProposal`）并把推理文本总量限制在 2 万字符；读取时由 `parseStoredActivity` 校验，坏数据直接丢弃。保存的是各家公开的推理内容：OpenAI、Claude 与 Gemini 只有摘要，DeepSeek 为推理正文；`reasoning.encrypted_content` 仍只存于 `providerContext`，不可读也不显示。推理内容仅用于显示，不会回传给模型。
+
+普通聊天的 `generate_image` 在模型完整结束后、发送配套正文和调用生图服务前，发出 `data: {"generatingImage":true}`。此时固定 `thinkingMs`，此前已有正文则沿用首段正文的时间。该信号不写入 `Message.activity`。Web、Android 和 iOS 立即显示 3:2 的小纸人（PaperArtist），配套文字在下方。收到同一会话活动分支的 `done.generatedImage` 后，卡片等到第一张成图加载完成再翻页，历史同步不重播。停止和失败都会退出生成状态。
+
+完成事件只传附件地址。创建不满 60 秒或重试读取的附件使用 `useCache: false`（`cache=0`）和 `Cache-Control: private, no-store`。首次读取失败后自动重试签名跳转，仍失败时用 `?retry=2&direct=1` 让站内接口核对归属后流式回传，详见[历史图片怎么显示](image-flow.md#3-历史图片怎么显示)。
 
 ## 完成事件
 
