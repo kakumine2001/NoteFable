@@ -214,16 +214,22 @@ describe("answer-scoped edit sessions", () => {
   it("carries placement and icon through a creation, refreshes the preview and rechecks the destination at submission", async () => {
     const context = ctx();
     const create = { title: "New", markdown: "first", icon: "📒", parentId: "folder", draft: true };
+    db.find.mockResolvedValueOnce({ id: "folder", title: "Old name", projectId: null });
     const one = ref(await runPageTool("propose_note_create", create, context));
     const two = ref(await runPageTool("propose_note_edit", { ...edit("fixed", one), title: "Updated" }, context));
     db.find.mockResolvedValueOnce({ id: "folder", title: "Folder", projectId: null });
     const submitted = await finish(two, context);
     expect(submitted.events).toMatchObject([{ type: "notefable.create_proposal", parentId: "folder", parentTitle: "Folder", icon: "📒", title: "Updated", content: "fixed" }]);
     expect(db.save.mock.calls[0][0].data.payload.proposed.icon).toBe("📒");
+    db.find.mockResolvedValueOnce({ id: "folder", title: "Folder", projectId: null });
     const another = ref(await runPageTool("propose_note_create", create, context));
     db.find.mockResolvedValueOnce(null);
     expect(await finish(another, context)).toMatchObject({ isError: true });
     expect(db.save).toHaveBeenCalledTimes(1);
+    expect(context.drafts!.pending).toBe(1);
+    db.find.mockResolvedValueOnce({ id: "folder", title: "Restored", projectId: null });
+    expect((await finish(another, context)).events).toMatchObject([{ parentTitle: "Restored" }]);
+    expect(context.drafts!.pending).toBe(0);
   });
 
   it("blocks submission until a slide draft has been measured, corrected and rechecked", async () => {
@@ -352,7 +358,7 @@ describe("copied draft files", () => {
     expect(db.discard).toHaveBeenCalledTimes(4);
   });
 
-  it("frees erased files on submit, keeps referenced files, and cleans up if saving fails", async () => {
+  it("releases superseded copies on success, keeping the final files and draft through transient failures", async () => {
     const context = ctx();
     const first = ref(await start(context));
     const fixed = ref(await runPageTool("propose_note_edit", edit("no picture", first), context));
@@ -366,6 +372,62 @@ describe("copied draft files", () => {
     const last = ref(await start(failing));
     db.save.mockRejectedValueOnce(new Error("Offline"));
     await expect(finish(last, failing)).rejects.toThrow("Offline");
-    expect(db.discard.mock.calls.flatMap(([paths]) => paths)).toEqual([path, path]);
+    expect(db.discard.mock.calls.flatMap(([paths]) => paths)).toEqual([path]);
+    expect(failing.drafts!.pending).toBe(1);
+    expect((await finish(last, failing)).events).toMatchObject([{ type: "notefable.create_proposal" }]);
+    expect(failing.drafts!.pending).toBe(0);
+    await failing.drafts!.close();
+    expect(db.discard.mock.calls.flatMap(([paths]) => paths)).toEqual([path]);
+  });
+
+  it("keeps superseded files available for undo after a rejected save", async () => {
+    const context = ctx();
+    const first = ref(await start(context));
+    const fixed = ref(await runPageTool("propose_note_edit", edit("removed", first), context));
+    db.save.mockRejectedValueOnce(new Error("Offline"));
+    await expect(finish(fixed, context)).rejects.toThrow("Offline");
+    expect(db.discard.mock.calls.flatMap(([paths]) => paths)).toEqual([]);
+    const restored = ref(await finish(fixed, context, "undo"));
+    expect(context.drafts!.read(restored.noteId).page.blocks).toMatchObject([{ type: "image" }]);
+    await context.drafts!.close();
+    expect(db.discard.mock.calls.flatMap(([paths]) => paths)).toEqual([path]);
+  });
+
+  it("allows retrying an edit without losing the original version or the held copy", async () => {
+    const context = ctx();
+    const ref1 = ref(await context.drafts!.stage(PAGE_ADAPTERS.note, {
+      kind: "EDIT", page, draft: { ...draft, title: undefined, changes: [{ op: "replace", block: 1 }] },
+    }));
+    db.save.mockRejectedValueOnce(new Error("Offline"));
+    await expect(finish(ref1, context)).rejects.toThrow("Offline");
+    expect(db.discard.mock.calls.flatMap(([paths]) => paths)).toEqual([]);
+    expect((await finish(ref1, context)).events).toMatchObject([{ type: "notefable.proposal", baseVersion: page.version }]);
+    expect(await finish(ref1, context)).toMatchObject({ isError: true });
+    expect(db.save).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([true, false])("keeps files reserved through a concurrent close (save succeeds: %s)", async succeeds => {
+    const context = ctx({ autoApply: true });
+    const target = ref(await start(context));
+    const entered = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    db.save.mockImplementationOnce(async ({ data }) => {
+      entered.resolve();
+      await resume.promise;
+      if (!succeeds) throw new Error("Offline");
+      return { ...data, id: "p", status: "PENDING" };
+    });
+    const pending = finish(target, context);
+    await entered.promise;
+    expect(await finish(target, context)).toMatchObject({ isError: true });
+    expect(await finish(target, context, "discard")).toMatchObject({ isError: true });
+    await context.drafts!.close();
+    expect(db.discard).not.toHaveBeenCalled();
+    resume.resolve();
+    if (succeeds) expect((await pending).events).toMatchObject([{ status: "pending" }]);
+    else await expect(pending).rejects.toThrow("Offline");
+    expect(db.discard.mock.calls.flatMap(([paths]) => paths)).toEqual(succeeds ? [] : [path]);
+    expect(db.apply).not.toHaveBeenCalled();
+    expect(db.save).toHaveBeenCalledTimes(1);
   });
 });

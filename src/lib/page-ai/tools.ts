@@ -16,8 +16,8 @@ import { discardStoredFiles } from "@/lib/stored-files";
 import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
 import { parseSearchTerms } from "@/types/search";
 import { fmt, msg } from "@/lib/i18n/translate";
-import { AdapterError, createPageImageBudget, MAX_READ_CHARS, MAX_READ_IDS, type AdapterContext, type AdapterPage, type CreateDraft, type EditDraft, type PageAdapter, type PageImageBudget } from "@/lib/page-ai/adapter";
-import { FINISH_DRAFT_TOOL, isDraftId, withDraftOption, type PageDrafts } from "./drafts";
+import { AdapterError, createPageImageBudget, MAX_READ_CHARS, MAX_READ_IDS, parseOptionalId, type AdapterContext, type AdapterPage, type CreateDraft, type EditDraft, type PageAdapter, type PageImageBudget } from "@/lib/page-ai/adapter";
+import { FINISH_DRAFT_TOOL, isDraftId, withDraftOption, type DraftSubmission, type PageDrafts } from "./drafts";
 import { verifyDraft } from "./verify";
 import { safeSlice, safeStart } from "@/lib/page-ai/clip";
 import { applyProposal, proposalView, saveProposal, type ProposalView } from "@/lib/page-ai/proposals";
@@ -525,19 +525,21 @@ async function listPages(userId: string, value: unknown): Promise<ToolRun> {
 // 自動適用もしない（回答に付かない提案のために、元に戻すカードのないままページを変えない）。
 async function saveAndMaybeApply(
   ctx: ToolContext, save: () => Promise<ProposalView>, copiedFiles: string[] | undefined, apply: boolean, skipped?: string,
+  submission?: DraftSubmission,
 ) {
-  if (ctx.signal?.aborted) {
-    if (copiedFiles?.length) await discardStoredFiles(copiedFiles);
+  if (ctx.signal?.aborted || submission?.isClosed()) {
+    if (!submission && copiedFiles?.length) await discardStoredFiles(copiedFiles);
     return null;
   }
   let view: ProposalView;
   try {
     view = await save();
   } catch (error) {
-    if (copiedFiles?.length) await discardStoredFiles(copiedFiles);
+    if (!submission && copiedFiles?.length) await discardStoredFiles(copiedFiles);
     throw error;
   }
-  if (!apply || ctx.signal?.aborted) return { view, applied: false as const, ...(skipped ? { failure: skipped } : {}) };
+  submission?.saved();
+  if (!apply || ctx.signal?.aborted || submission?.isClosed()) return { view, applied: false as const, ...(skipped ? { failure: skipped } : {}) };
   // 適用に失敗しても（DB の一時的な失敗を含む）、保存した提案はカードとして出し、利用者が自分で適用・破棄できるようにする。
   // ただし、書き込みは済んだ後の読み直しで失敗したときは、適用済みとして扱う（待確認として出すと、モデルも画面も食い違う）。
   const committed = async () => {
@@ -647,14 +649,14 @@ async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext): 
   return publishEdit(ctx, page, draft);
 }
 
-async function publishEdit(ctx: ToolContext, page: AdapterPage, draft: EditDraft): Promise<ToolRun> {
+async function publishEdit(ctx: ToolContext, page: AdapterPage, draft: EditDraft, submission?: DraftSubmission): Promise<ToolRun> {
   // 自動適用は、AI パネルのページそのもので、ロックしていないときだけ。ほかのページ・ロックしたページは待確認の提案のまま。
   const own = Boolean(ctx.autoApply && ctx.panelPageId === page.id);
   const skipped = ctx.autoApply
     ? (!own ? "Auto-apply only changes the page the user has open, so this edit to another page waits for the user to apply it."
       : page.locked ? "The page is locked, so the edit was not applied automatically and waits for the user to apply it." : undefined)
     : undefined;
-  const outcome = await saveAndMaybeApply(ctx, () => saveProposal(ctx.userId, ctx.sessionId, { kind: "EDIT", pageKind: page.kind, page, draft }), draft.copiedFiles, own && !page.locked, skipped);
+  const outcome = await saveAndMaybeApply(ctx, () => saveProposal(ctx.userId, ctx.sessionId, { kind: "EDIT", pageKind: page.kind, page, draft }), draft.copiedFiles, own && !page.locked, skipped, submission);
   if (!outcome) return answerStopped();
   return {
     content: withResultDetails(proposalResult("edit", outcome), draft.summary, outcome, page.id),
@@ -701,16 +703,28 @@ export async function autoApplyCreateAllowed(
 async function runCreate(adapter: PageAdapter, value: unknown, ctx: ToolContext): Promise<ToolRun> {
   // 回答がもう待っていなければ、ファイルを写す前に終わる。
   if (ctx.signal?.aborted) return answerStopped();
-  const staging = args(value).draft === true ? activeDrafts(ctx) : undefined;
+  const raw = args(value);
+  const staging = raw.draft === true ? activeDrafts(ctx) : undefined;
+  if (staging) {
+    // Check ownership and placement before rendering or copying assets. A
+    // project or parent can change during drafting, so publish checks again.
+    const label = adapter.kind === "note" ? msg("Note proposal rejected") : msg("Page proposal rejected");
+    await resolveCreatePlacement(ctx.userId, {
+      parentId: parseOptionalId(raw.parentId, "parentId", label),
+      projectId: parseOptionalId(raw.projectId, "projectId", label),
+    }, adapter.kind);
+    if (ctx.signal?.aborted) return answerStopped();
+    staging.assertOwner(ctx.userId, ctx.sessionId);
+  }
   const draft = await adapter.create!.propose(ctx, value);
   if (staging) return staging.stage(adapter, { kind: "CREATE", draft }, ctx.signal);
   return publishCreate(adapter, draft, ctx);
 }
 
-async function publishCreate(adapter: PageAdapter, draft: CreateDraft, ctx: ToolContext): Promise<ToolRun> {
+async function publishCreate(adapter: PageAdapter, draft: CreateDraft, ctx: ToolContext, submission?: DraftSubmission): Promise<ToolRun> {
   const direct = Boolean(adapter.create!.direct);
   const discardOnError = async (error: unknown): Promise<never> => {
-    if (draft.copiedFiles?.length) await discardStoredFiles(draft.copiedFiles);
+    if (!submission && draft.copiedFiles?.length) await discardStoredFiles(draft.copiedFiles);
     throw error;
   };
   const { parent, project } = await resolveCreatePlacement(ctx.userId, draft, adapter.kind).catch(discardOnError);
@@ -721,7 +735,7 @@ async function publishCreate(adapter: PageAdapter, draft: CreateDraft, ctx: Tool
   const apply = direct || Boolean(ctx.autoApply && autoAllowed);
   const outcome = await saveAndMaybeApply(ctx, () => saveProposal(ctx.userId, ctx.sessionId, {
     kind: "CREATE", pageKind: adapter.kind, draft, parentTitle: parent?.title, projectId: project?.id, projectName: project?.name,
-  }), draft.copiedFiles, apply, skipped);
+  }), draft.copiedFiles, apply, skipped, submission);
   if (!outcome) return answerStopped();
   return {
     content: withResultDetails(proposalResult("create", outcome), draft.summary, outcome, outcome.view.appliedPageId),
@@ -749,9 +763,9 @@ async function finishDraft(value: unknown, ctx: ToolContext): Promise<ToolRun> {
   if (ctx.signal?.aborted) return answerStopped();
   if (action === "undo") return drafts.undo(adapter, noteId, version);
   verifyDraft(page, args(value).checks);
-  const input = await drafts.take(adapter, noteId, version, ctx.t);
-  if (input.kind === "EDIT") return publishEdit(ctx, source!, input.draft);
-  return publishCreate(adapter, input.draft, ctx);
+  return drafts.submit(adapter, noteId, version, (input, submission) =>
+    input.kind === "EDIT" ? publishEdit(ctx, source!, input.draft, submission)
+      : publishCreate(adapter, input.draft, ctx, submission), ctx.t);
 }
 
 async function runPreview(value: unknown, ctx: ToolContext): Promise<ToolRun> {

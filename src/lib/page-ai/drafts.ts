@@ -51,7 +51,8 @@ const MAX_BYTES = 16 * 1024 * 1024;
 
 type Initial = { kind: "EDIT"; page: AdapterPage; draft: EditDraft } | { kind: "CREATE"; draft: CreateDraft };
 type Revision = { page: AdapterPage; draft: EditDraft | CreateDraft; bytes: number };
-type Entry = { initial: Initial; revisions: Revision[] };
+type Entry = { initial: Initial; revisions: Revision[]; submitting?: boolean };
+export type DraftSubmission = { isClosed: () => boolean; saved: () => void };
 
 function current(entry: Entry) {
   return entry.revisions[entry.revisions.length - 1];
@@ -122,6 +123,7 @@ export class PageDrafts {
   private get(id: string, version?: number) {
     const entry = this.entries.get(id);
     if (!entry) throw new AdapterError("Draft not found. Drafts last only for the current answer. Read the saved page again if needed.");
+    if (entry.submitting) throw new AdapterError("This draft is already being submitted. Wait for the submission result.");
     if (version !== undefined && current(entry).page.version !== version) throw new AdapterError("Draft version changed. Call read_note on this draft and use its latest version.");
     return entry;
   }
@@ -187,9 +189,12 @@ export class PageDrafts {
     if (files.length) await discardStoredFiles(files);
   }
 
-  // Transfer custody of only the files in the final result to the normal
-  // save/auto-apply path. That path owns cleanup from this point on.
-  async take(adapter: PageAdapter, id: string, version: number, t?: Translate): Promise<Initial> {
+  // Reserve the revision for a single writer. A failed placement lookup or
+  // save leaves the draft and its undo history intact for a retry.
+  async submit(
+    adapter: PageAdapter, id: string, version: number,
+    publish: (input: Initial, submission: DraftSubmission) => Promise<ToolRun>, t?: Translate,
+  ): Promise<ToolRun> {
     const entry = this.get(id, version);
     const { initial } = entry;
     const { page, draft } = current(entry);
@@ -219,14 +224,29 @@ export class PageDrafts {
       : { kind: "CREATE", draft: {
         ...common, title: page.title, icon: page.icon, content: final?.content ?? initial.draft.content,
       } };
-    this.remove(id, entry);
-    if (unused.length) await discardStoredFiles(unused);
-    return result;
+    let saved = false;
+    entry.submitting = true;
+    try {
+      return await publish(result, {
+        isClosed: () => this.closed,
+        saved: () => {
+          // A stored proposal owns its referenced copies, even if automatic
+          // application fails later or the answer closes during the save.
+          saved = true;
+          if (!this.closed) this.remove(id, entry);
+        },
+      });
+    } finally {
+      entry.submitting = false;
+      const release = saved ? unused : this.closed ? files : [];
+      if (release.length) await discardStoredFiles(release);
+    }
   }
 
   async close() {
     this.closed = true;
-    const files = [...this.entries.values()].flatMap(copied);
+    // An in-flight save decides which files to release when it settles.
+    const files = [...this.entries.values()].filter(entry => !entry.submitting).flatMap(copied);
     this.entries.clear();
     this.bytes = 0;
     if (files.length) await discardStoredFiles(files);
