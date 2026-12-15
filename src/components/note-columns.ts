@@ -252,6 +252,13 @@ export function moveNoteBlocks(editor: AnyEditor, ids: readonly string[], insert
         return false;
       });
       removeAndInsertBlocks(tr, [...ids], [], { fixColumns: false });
+      // 空段に ProseMirror が補う段落には dispatch まで ID がない。後続の replaceBlocks が
+      // その段落の先を検索できるよう、同じ移動トランザクション内で先に割り当てる。
+      for (const id of sourceColumns) {
+        const col = getNodeById(id, tr.doc);
+        const child = col?.node.firstChild;
+        if (col && child && !child.attrs.id) tr.setNodeAttribute(col.posBeforeNode + 1, "id", crypto.randomUUID());
+      }
     }
     insert();
     for (const id of sourceColumns) {

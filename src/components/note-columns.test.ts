@@ -46,6 +46,16 @@ describe("moving note blocks around empty columns", () => {
     expect(editor.getBlock("a")?.children.map((c) => c.children.map((b) => b.id))).toEqual([["a2"], ["a1"], ["a3"]]);
   });
 
+  it("moves the sole block of a column beside a later paragraph in one undo step", () => {
+    const editor = setup();
+    const before = editor.document;
+    expect(moveBlocksBeside(editor, [editor.getBlock("a3")!], "end", true)).toEqual(["a3"]);
+    expect(editor.getBlock("a3")).toBeDefined();
+    expect(editor.getParentBlock("a3")?.type).toBe("column");
+    expect(editor.exec(undo)).toBe(true);
+    expect(editor.document).toEqual(before);
+  });
+
   it("carries a complete column group inside a handle-dragged text selection", () => {
     const editor = setup();
     const selection = normalizeBlockSelection(editor.document as unknown as SelectableBlock[], ["start", "a", "a1", "end"], true);

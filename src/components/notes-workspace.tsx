@@ -189,6 +189,7 @@ function SubscribedNoteEditor({
   return (
     <NoteEditor
       {...rest}
+      uploadQueue={queue}
       blocks={blocks}
       // 作成・削除の間（busy）に editable が切り替わると、エディターは内容が同じでも変更通知を出す。編集として扱うと、不要な保存（ゴミ箱へ移したノートへの保存を含む）が走る。
       onChange={(nextBlocks) => {

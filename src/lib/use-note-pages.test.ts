@@ -1414,6 +1414,34 @@ describe("useNotePages instant switching & prefetch", () => {
     expect(storage.has("notefable:page-draft:v1:a")).toBe(false);
   });
 
+  it.each(["load", "trash"])("allows confirmed %s when the current draft could not be backed up, preserving an older backup", async (action) => {
+    const { storage } = createFakeBrowser();
+    const page = makePage("a", "Remote", 3);
+    const key = "notefable:page-draft:v1:a";
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/pages") return jsonResponse({ pages: [makeSummary(page)], groups: [] });
+      if (init?.method === "DELETE") return jsonResponse({ ids: ["a"] });
+      if (init?.method === "PATCH") return jsonResponse({ error: INVALID_NOTE_BLOCK }, 400);
+      return jsonResponse({ page });
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("a", "push");
+    await flushMicrotasks();
+    const active = hook.current.active!;
+    storage.set(key, "previous backup");
+    vi.stubGlobal("localStorage", { ...globalThis.localStorage, setItem: () => { throw new Error("Quota exceeded"); } });
+    active.edit({ ...active.readCurrent().content, title: "Rejected edit" });
+    expect(await active.flush()).toBe(false);
+    if (action === "load") {
+      await hook.current.loadLatest();
+      expect(active.readCurrent()).toMatchObject({ dirty: false, status: "saved", content: { title: "Remote" } });
+    } else {
+      expect(await hook.current.remove("a", () => true)).toBe(true);
+    }
+    expect(storage.get(key)).toBe("previous backup");
+  });
+
   it("keeps pages created or renamed while a trash request is in flight", async () => {
     createFakeBrowser();
     const pageA = makePage("a", "Alpha", 1);

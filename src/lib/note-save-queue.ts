@@ -93,6 +93,7 @@ export interface NoteQueueHandle {
   // キューの寿命中ずっと変わらないページ ID と種類。
   readonly pageId: string;
   readonly kind: PageKind;
+  canFinishUpload(generation: number): boolean;
   edit(content: NoteContent): void;
   flush(): Promise<boolean>;
   // イベントハンドラ（クリック・送信・履歴復元・ネイティブ橋渡し等）でその瞬間の値を読むための同期読み取り。
@@ -175,7 +176,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
   constructor(
     public page: NotePage,
     private save: (content: NoteContent, version: number) => Promise<NotePage>,
-    private changed: () => void,
+    private changed: (preserveBackup?: boolean) => void,
     draft?: NoteDraft,
     options?: NoteSaveQueueOptions,
   ) {
@@ -218,6 +219,9 @@ export class NoteSaveQueue implements NoteQueueHandle {
   }
 
   get dirty() { return this.revision !== this.savedRevision; }
+  canFinishUpload(generation: number) {
+    return !this.disposed && !this.gone && !this.page.locked && this.generation === generation && this.canAutoRetry();
+  }
   get currentRevision() { return this.revision; }
   get inFlight(): Readonly<{ content: NoteContent; revision: number; version: number }> | undefined { return this.inFlightState; }
   // 結果待ちの離脱保存のリビジョン（無ければ undefined）。
@@ -247,8 +251,8 @@ export class NoteSaveQueue implements NoteQueueHandle {
   }
 
   // 一覧の更新・下書きの退避・退避エラーの反映（changed）を先に済ませてから購読者へ通知する。
-  private emitChanged() {
-    this.changed();
+  private emitChanged(preserveBackup?: boolean) {
+    this.changed(preserveBackup);
     this.notify();
   }
 
@@ -612,7 +616,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
     this.emitChanged();
   }
 
-  loadLatest(page: NotePage) {
+  loadLatest(page: NotePage, { preserveBackup = false } = {}) {
     clearTimeout(this.timer);
     this.generation++;
     this.recoveredBaseVersion = undefined;
@@ -627,6 +631,6 @@ export class NoteSaveQueue implements NoteQueueHandle {
     this.gone = false;
     this.clearUnconfirmed();
     this.clearOnlineRetry();
-    this.emitChanged();
+    this.emitChanged(preserveBackup);
   }
 }
