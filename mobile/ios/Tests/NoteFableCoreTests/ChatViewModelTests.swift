@@ -284,7 +284,7 @@ final class ChatViewModelTests: XCTestCase {
         let vm = await newViewModel(backend, clock)
         vm.setAttachedPages([planNote])
         vm.setImageMode(true)
-        vm.send("draw it")
+        vm.sendWhenReady("draw it") { XCTFail("Stay in the project until the request is valid") }
         await clock.advanceUntilIdle()
         XCTAssertEqual(vm.state.notice, .pagesInImageMode)
         XCTAssertTrue(backend.imageRequests.isEmpty)
@@ -319,8 +319,7 @@ final class ChatViewModelTests: XCTestCase {
         let listed = ChatDeferred<[SessionSummary]>()
         backend.sessionsHandler = { call in call == 1 ? [] : try await listed.value() }
         let vm = await newViewModel(backend, clock)
-        vm.newChatInProject("p1")
-        vm.send("Plan the   trip")
+        vm.sendWhenReady("Plan the   trip") { vm.newChatInProject("p1") }
         await clock.settle()
         XCTAssertEqual(backend.requests.first?.projectId, "p1")
         XCTAssertNil(backend.requests.first?.sessionId)
@@ -362,9 +361,11 @@ final class ChatViewModelTests: XCTestCase {
         vm.newChat()
         XCTAssertNil(vm.state.draftProjectId)
         vm.newChatInProject("p2")
+        vm.setQuote("From the old conversation")
         vm.onIdentityChanged()
         await clock.advanceUntilIdle()
         XCTAssertNil(vm.state.draftProjectId)
+        XCTAssertNil(vm.state.quote)
         XCTAssertEqual(vm.draft, "Plan the trip")
     }
 

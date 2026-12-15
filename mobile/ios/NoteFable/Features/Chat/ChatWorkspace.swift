@@ -288,11 +288,10 @@ struct ChatWorkspace: View {
 
     /// 项目里的第一条发送和普通聊天共用同一个请求。
     private func sendInProject(_ projectId: String) {
-        let draft = app.chat.draft
-        guard !ApiText.isBlank(draft) else { return }
-        app.sidebar.newChatInProject(projectId)
-        app.sidebar.closeProjectSurface()
-        app.chat.send(draft)
+        app.chat.sendWhenReady(app.chat.draft) {
+            app.sidebar.newChatInProject(projectId)
+            app.sidebar.closeProjectSurface()
+        }
     }
 
     /// 读历史失败：居中的一句 15 灰字 + 蓝色的"重试"（Android 的 TextButton：14 / 500、最小高 40、左右 12）。四周留 24。

@@ -267,14 +267,22 @@ final class ChatTurnActionsTests: XCTestCase {
             chatDto("a0", "ASSISTANT", "older answer", versions: MessageVersions(index: 1, total: 2, nextId: "a1")),
         ]
         vm.showVersion("a0")
+        XCTAssertTrue(vm.state.versionSwitching)
+        vm.updateDraft("continue on the selected version")
+        vm.send(vm.draft)
+        XCTAssertTrue(backend.requests.isEmpty)
+        XCTAssertEqual(vm.draft, "continue on the selected version")
+        XCTAssertEqual(contents(vm), ["question", "first answer", "follow-up", "second answer"])
         await clock.advanceUntilIdle()
         XCTAssertEqual(backend.shown, [["s1", "a0"]])
+        XCTAssertFalse(vm.state.versionSwitching)
         XCTAssertEqual(contents(vm), ["question", "older answer"])
 
         backend.showError = ChatTestError("offline")
         vm.showVersion("a1")
         await clock.advanceUntilIdle()
         XCTAssertEqual(vm.state.notice, .failed(detail: ChatViewModel.VERSION_SWITCH_FAILED))
+        XCTAssertFalse(vm.state.versionSwitching)
         XCTAssertEqual(contents(vm), ["question", "older answer"])
     }
 

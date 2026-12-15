@@ -77,6 +77,7 @@ final class ChatViewModel {
     @ObservationIgnored private var loadJob: ChatJob?
     @ObservationIgnored private var sessionsJob: ChatJob?
     @ObservationIgnored private var versionJob: ChatJob?
+    @ObservationIgnored private var versionSessionId: String?
     @ObservationIgnored private var branchJob: ChatJob?
 
     @MainActor
@@ -312,6 +313,7 @@ final class ChatViewModel {
         update {
             let key = keyOf($0)
             $0.sending = streams[key] != nil
+            $0.versionSwitching = versionSessionId == key
             $0.stopping = stopping.contains(key)
             $0.generatingSessionIds = generating
         }
@@ -468,6 +470,7 @@ final class ChatViewModel {
         loadJob?.cancel()
         versionJob?.cancel()
         versionJob = nil
+        versionSessionId = nil
         branchJob?.cancel()
         branchJob = nil
         iconSync.reset()
@@ -495,6 +498,7 @@ final class ChatViewModel {
             $0.importing = 0
             $0.upload = nil
             $0.attachedPages = []
+            $0.quote = nil
             $0.notice = nil
             $0.guestLimit = nil
             $0.upgradeLimit = nil
@@ -503,6 +507,7 @@ final class ChatViewModel {
             $0.rejectedEdit = nil
             $0.characterOutcome = nil
         }
+        saveQuote()
         syncBusy()
         refreshSessions()
     }
@@ -1094,12 +1099,17 @@ final class ChatViewModel {
     }
 
     func send(_ text: String) {
+        sendWhenReady(text) {}
+    }
+
+    /// 项目页的首条消息只有通过检查才离开项目，失败时保留当前草稿和上下文。
+    func sendWhenReady(_ text: String, beforeStart: () -> Void) {
         let prompt = ApiText.trim(text)
-        let current = state
+        var current = state
         // 历史还在加载、或加载失败时发送，新消息会插进空列表（失败页还会盖住它们）；而回答结束后的对账又会换掉整个列表。读到历史再发。
-        if prompt.isEmpty || current.sending || current.messagesLoading || current.messagesFailed { return }
+        if prompt.isEmpty || current.sending || current.versionSwitching || current.messagesLoading || current.messagesFailed { return }
         if current.upload != nil || current.filesError != nil || current.importing > 0 { return }
-        let key = keyOf(current)
+        var key = keyOf(current)
         // 附件在后台上传：有失败的先提示（重试或移除），还在传的等传完（发送键这时本来就不可用）。
         if current.uploadFailed {
             // 存储空间不够而失败的：再显示一次存储提示（重试没用，要先腾出空间或升级），而不是"上传失败"。
@@ -1126,6 +1136,9 @@ final class ChatViewModel {
             flashOutcome(key, .error)
             return
         }
+        beforeStart()
+        current = state
+        key = keyOf(current)
         flashOutcome(key, nil)
         // 正在进行的静默对账返回的是发送前的快照，会抹掉刚加进去的消息，所以先取消。
         loadJob?.cancel()
@@ -1689,10 +1702,20 @@ final class ChatViewModel {
         let identity = epoch
         let job = ChatJob()
         versionJob = job
+        versionSessionId = sessionId
+        syncBusy()
         job.start { [self] in
+            defer {
+                if versionJob === job {
+                    versionJob = nil
+                    versionSessionId = nil
+                    syncBusy()
+                }
+            }
             let cacheToken = dataCache?.token()
             let result = await attempt { () -> [MessageDto] in
                 try await backend.showVersion(sessionId: sessionId, messageId: messageId)
+                try Task.checkCancellation()
                 return try await backend.messages(sessionId: sessionId)
             }
             if job.isCancelled || identity != epoch { return }

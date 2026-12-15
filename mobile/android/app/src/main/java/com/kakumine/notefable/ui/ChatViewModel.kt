@@ -736,11 +736,12 @@ class ChatViewModel(
             it.copy(
                 sessions = emptyList(), sessionsLoading = true, sessionsFailed = false, sessionsConfirmed = false,
                 activeSessionId = null, draftProjectId = null, messages = emptyList(), messagesLoading = false, messagesFailed = false,
-                files = emptyList(), attachedPages = emptyList(), upload = null, importing = 0,
+                files = emptyList(), attachedPages = emptyList(), quote = null, upload = null, importing = 0,
                 notice = null, guestLimit = null, upgradeLimit = null, storageLimit = null, reveal = null, rejectedEdit = null,
                 characterOutcome = null,
             )
         }
+        saveQuote()
         flushRestores()
         syncBusy()
         refreshSessions()

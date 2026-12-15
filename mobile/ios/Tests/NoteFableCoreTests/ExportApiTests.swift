@@ -66,6 +66,8 @@ final class ExportApiTests: XCTestCase {
     private final class FakeBackend: ExportBackend {
         var saves: [String] = []
         var gate: AsyncSignal?
+        let saveStarted = AsyncSignal()
+        let pageStarted = AsyncSignal()
         var fail: Error?
         var pages: [String] = []
         var pageGate: AsyncSignal?
@@ -74,6 +76,7 @@ final class ExportApiTests: XCTestCase {
         func saveAnswer(markdown: String, sessionId: String, messageId: String, savedOn: String) async throws -> String {
             saves.append("\(sessionId)/\(messageId)")
             let number = saves.count
+            saveStarted.signal()
             await gate?.wait()
             if let fail { throw fail }
             return "page-\(number)"
@@ -86,6 +89,7 @@ final class ExportApiTests: XCTestCase {
         func createPageFromChat(sessionId: String, model: String?, savedOn: String) async throws -> CreatedPage {
             pages.append("\(sessionId)/\(model ?? "nil")/\(savedOn)")
             let number = pages.count
+            pageStarted.signal()
             await pageGate?.wait()
             if let pageFail { throw pageFail }
             return CreatedPage(id: "note-\(number)", title: "Plan", partial: false)
@@ -122,6 +126,7 @@ final class ExportApiTests: XCTestCase {
         backend.pageGate = AsyncSignal()
         let store = AnswerExportStore(backend: backend)
         let job = store.createPage(sessionId: "s1", model: nil, savedOn: "2026-11-15")
+        await backend.pageStarted.wait()
         store.clearPageJobs()
         XCTAssertEqual(store.pageJobs["s1"], .working)
         XCTAssertNil(store.createPage(sessionId: "s1", model: nil, savedOn: "2026-11-15"))
@@ -228,16 +233,38 @@ final class ExportApiTests: XCTestCase {
     }
 
     @MainActor
+    func testChangingAccountDropsExportsAndDoesNotStartQueuedJobs() async {
+        let backend = FakeBackend()
+        let store = AnswerExportStore(backend: backend)
+        store.holdExport(sessionId: "s1", markdown: "private draft")
+        let saving = store.save(sessionId: "s1", messageId: "m1", markdown: "Old", savedOn: "2026-12-14")
+        let creating = store.createPage(sessionId: "s1", model: nil, savedOn: "2026-12-14")
+        store.clearPageJobs()
+        XCTAssertNil(store.takeExport(sessionId: "s1"))
+        _ = await saving.value
+        await creating?.value
+        XCTAssertTrue(backend.saves.isEmpty)
+        XCTAssertTrue(backend.pages.isEmpty)
+        XCTAssertTrue(store.saves.isEmpty)
+        XCTAssertTrue(store.pageJobs.isEmpty)
+    }
+
+    @MainActor
     func testIdentityChangesDiscardLateSaveResults() async {
         let backend = FakeBackend()
         backend.gate = AsyncSignal()
         let store = AnswerExportStore(backend: backend)
         let saving = store.save(sessionId: "s1", messageId: "m1", markdown: "Hi", savedOn: "2026-11-14")
+        await backend.saveStarted.wait()
         store.clearPageJobs()
+        XCTAssertTrue(store.saves.isEmpty)
+        let newSave = store.save(sessionId: "s1", messageId: "m1", markdown: "New", savedOn: "2026-11-15")
         backend.gate?.signal()
         let result = await saving.value
         XCTAssertEqual(result, .pending)
-        XCTAssertTrue(store.saves.isEmpty)
+        let current = await newSave.value
+        XCTAssertEqual(current, .ok)
+        XCTAssertEqual(store.answerSave(AnswerExportStore.key("s1", "m1")), .saved(pageId: "page-2"))
     }
 
     @MainActor

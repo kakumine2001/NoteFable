@@ -191,18 +191,17 @@ final class AnswerExportStore {
         if answerSave(key) != nil { return Task { AnswerSaveResult.pending } }
         saves[key] = .saving
         return Task {
+            guard generation == pageGeneration else { return .pending }
             do {
                 let pageId = try await backend.saveAnswer(markdown: markdown, sessionId: sessionId, messageId: messageId, savedOn: savedOn)
+                guard generation == pageGeneration else { return .pending }
                 saves[key] = nil
-                guard generation == pageGeneration else {
-                    saves[current(key)] = nil
-                    return .pending
-                }
                 unavailablePages.remove(pageId)
                 saves[current(key)] = .saved(pageId: pageId)
                 createdEvents.emit(pageId)
                 return .ok
             } catch {
+                guard generation == pageGeneration else { return .pending }
                 saves[key] = nil
                 saves[current(key)] = nil
                 return .failed(error is CancellationError ? AnswerSaveError() : answerSaveError(error))
@@ -219,10 +218,14 @@ final class AnswerExportStore {
         pageJobs[sessionId] = .working
         let generation = pageGeneration
         return Task {
+            guard generation == pageGeneration else {
+                pageJobs[sessionId] = nil
+                return
+            }
             let next: CreatePageJob
             do {
                 let page = try await backend.createPageFromChat(sessionId: sessionId, model: model, savedOn: savedOn)
-                createdEvents.emit(page.id)
+                if generation == pageGeneration { createdEvents.emit(page.id) }
                 next = .done(pageId: page.id, title: page.title, partial: page.partial)
             } catch is CancellationError {
                 pageJobs[sessionId] = nil
@@ -244,7 +247,9 @@ final class AnswerExportStore {
     /// 这期间又登回同一个账号时，同一个聊天不会再发一次（重复建笔记、多扣一次额度）。
     func clearPageJobs() {
         pageGeneration += 1
-        saves = saves.filter { $0.value == .saving }
+        saves.removeAll()
+        renamed.removeAll()
+        heldExports.removeAll()
         unavailablePages.removeAll()
         pageJobs = pageJobs.filter { $0.value == .working }
     }

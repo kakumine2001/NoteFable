@@ -23,6 +23,7 @@ final class ProposalStoreTests: XCTestCase {
     @MainActor
     private final class FakeBackend: ProposalBackend {
         var calls: [String] = []
+        let started = AsyncSignal()
         var gate: AsyncSignal?
         var fail: Error?
         var createdId: String? = "new-page"
@@ -30,6 +31,7 @@ final class ProposalStoreTests: XCTestCase {
 
         func apply(proposalId: String) async throws -> AppliedPage {
             calls.append("apply:\(proposalId)")
+            started.signal()
             await gate?.wait()
             if let fail { throw fail }
             return AppliedPage(id: createdId, json: createdId.map { #"{"id":"\#($0)","version":3}"# })
@@ -37,15 +39,49 @@ final class ProposalStoreTests: XCTestCase {
 
         func discard(proposalId: String) async throws {
             calls.append("discard:\(proposalId)")
+            started.signal()
             await gate?.wait()
             if let fail { throw fail }
         }
 
         func undo(proposalId: String) async throws -> UndoneProposal {
             calls.append("undo:\(proposalId)")
+            started.signal()
             await gate?.wait()
             if let fail { throw fail }
             return undone
+        }
+    }
+
+    @MainActor
+    func testAccountChangeDiscardsQueuedAndLateOperationsIncludingErrors() async {
+        for action in ["apply", "discard", "undo"] {
+            for fail in [false, true] {
+                let backend = FakeBackend()
+                backend.gate = AsyncSignal()
+                if fail { backend.fail = URLError(.notConnectedToInternet) }
+                let store = ProposalStore(backend: backend)
+                let applied = TestProposal(id: "old", status: "applied", appliedPageId: "old-page", undoable: true)
+                var changes = store.changes().makeAsyncIterator()
+                let task = switch action {
+                case "apply": store.apply(edit)
+                case "discard": store.discard(edit)
+                default: store.undo(applied)
+                }
+                await backend.started.wait()
+                let queued = store.apply(create)
+                store.clearForIdentityChange()
+                backend.gate?.signal()
+                await task?.value
+                await queued?.value
+                XCTAssertTrue(store.states.isEmpty)
+                XCTAssertEqual(backend.calls.count, 1)
+                backend.fail = nil
+                await store.apply(TestProposal(id: "next", editedPageId: "new-page"))?.value
+                let first = await changes.next()
+                XCTAssertEqual(first?.pageId, "new-page")
+                XCTAssertEqual(first?.generation, store.generation)
+            }
         }
     }
 

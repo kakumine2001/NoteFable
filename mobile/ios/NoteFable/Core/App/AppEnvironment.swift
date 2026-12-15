@@ -366,6 +366,7 @@ final class AppEnvironment {
         sidebar.onIdentityChanged()
         // 旧身份整理好的笔记、画好的白板打不开了（网页登录 / 退出会重新加载页面）。
         answerExports.clearPageJobs()
+        proposals.clearForIdentityChange()
         diagrams.clearJobs()
         // 图片按归属校验：旧身份读到的不留给新身份，还在路上的回来也不存。
         imageGeneration += 1
@@ -462,6 +463,7 @@ final class AppEnvironment {
     }
 
     private func onProposalChange(_ change: ProposalChangeEvent) {
+        guard change.generation == proposals.generation else { return }
         // 撤销新建提案移进回收站的页面先从列表里拿掉（开着的关掉），再按服务端的列表刷新。
         if change.trashedIds.isEmpty {
             notes.invalidatePickerPagesCache()

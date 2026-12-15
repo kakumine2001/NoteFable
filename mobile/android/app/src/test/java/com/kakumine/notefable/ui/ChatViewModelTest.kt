@@ -525,9 +525,11 @@ class ChatViewModelTest {
         vm.onProjectDeleted("p1")
         assertNull(vm.state.value.draftProjectId)
         vm.newChatInProject("p2")
+        vm.setQuote("From the old conversation")
         vm.onIdentityChanged()
         advanceUntilIdle()
         assertNull(vm.state.value.draftProjectId)
+        assertNull(vm.state.value.quote)
         assertEquals("keep me", vm.draft)
     }
 
