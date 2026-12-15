@@ -7,7 +7,7 @@ protocol AppIconBackend: Sendable {
     func accountAppIcon() async throws -> AppIconResponse
 
     /// `PUT /api/app-icon`：整体替换，nil 是默认角色 Quill。
-    func saveAccountAppIcon(_ icon: String?) async throws -> AppIconResponse
+    func saveAccountAppIcon(_ icon: String?, expectedUserId: String?) async throws -> AppIconResponse
 }
 
 /// 和图标一起记在本机的两项（网页 localStorage 的 `notefable:app-icon-owner` / `notefable:app-icon-pending`，
@@ -189,9 +189,10 @@ final class AppIconSync {
         let task = Task { [weak self] () -> Bool in
             _ = await previous?.value
             guard let self, self.current(started) else { return true }
+            let owner = self.account
             let request = Task {
                 try Task.checkCancellation()
-                return try await self.backend.saveAccountAppIcon(icon)
+                return try await self.backend.saveAccountAppIcon(icon, expectedUserId: owner)
             }
             self.sending = request
             defer { if self.generation == started { self.sending = nil } }

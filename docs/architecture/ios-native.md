@@ -175,7 +175,7 @@ mobile/ios/
 | 系统分享接收 | `MainActivity` 的 `ACTION_SEND` / `ACTION_SEND_MULTIPLE` | 独立扩展 `NoteFableShareExtension`（`ShareExtension/ShareViewController.swift`）把内容写入 App Group（`group.com.kakumine.notefable`）共享目录（`ShareInboxStore`），尝试经 `extensionContext.open` 打开 `notefable://share?id=…`；若系统拒绝直接拉起主 App，则展示已保存勾标后收起，用户回到 NoteFable 时由 `AppRouter.consumePendingShares` 按顺序自动取走全部待处理分享 |
 | 返回键 | 系统返回键、预测性返回 | 没有返回键：抽屉、面板、编辑页用边缘滑动或各自的关闭按钮（白板页没有边缘返回，用顶栏的“<”） |
 
-设置里的“图标”和 Android 一样先存在本机（`UserDefaults` 的 `app_icon.icon`，`AppIconStore`），登录时随账号同步（`Core/Support/AppIconSync.swift`，Android `AppIconSync.kt` 的移植；`AppEnvironment.start()` 跟着登录状态读，`Features/Settings/AppIconSettings.swift` 打开时读、选了以后送；图标属于哪个账号和待发送存在 `UserDefaults` 的 `app_icon.owner` / `app_icon.pending`，退出登录 / 删除账号后由 `AppEnvironment.onSignedOut` 调 `forgetAccount`），规则见 [image-flow.md](image-flow.md) 的“设置里的图标”。单元测试 `AppIconSyncTests`。
+设置里的“图标”先存在本机（`UserDefaults` 的 `app_icon.icon`、`app_icon.owner` 和 `app_icon.pending`）。`AccountViewModel` 把已确认的账号键交给 `AppIconSync`，设置打开时再次读取。账号变化时取消排队任务，废弃旧相册选择，回到前台时核对会话。退出或删除账号时清除对应图片，删除失败后恢复原账号的待同步选择。详见 [image-flow.md](image-flow.md) 的“设置里的图标”和 `AppIconSyncTests`。
 
 ### 和 Android 行为不同的地方
 

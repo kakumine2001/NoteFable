@@ -316,7 +316,7 @@ class AccountViewModelTest {
         val store = AppIconStore({ null }, { true })
         val icons = AppIconSync(store, object : AppIconBackend {
             override suspend fun accountAppIcon(): AppIconResponse = throw IOException("offline")
-            override suspend fun saveAccountAppIcon(icon: String?): AppIconResponse = throw IOException("offline")
+            override suspend fun saveAccountAppIcon(icon: String?, expectedUserId: String?): AppIconResponse = throw IOException("offline")
         }, memory)
         val vm = AccountViewModel(backend, FakeProfile(backend), appIconSync = icons)
         advanceUntilIdle()

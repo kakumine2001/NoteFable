@@ -103,8 +103,11 @@ class AccountApi internal constructor(private val http: NoteFableHttp) : Account
 
     override suspend fun accountAppIcon(): AppIconResponse = http.getJson<AppIconResponse>("/api/app-icon")
 
-    override suspend fun saveAccountAppIcon(icon: String?): AppIconResponse {
-        val body = buildJsonObject { put("icon", icon?.let(::JsonPrimitive) ?: JsonNull) }.toString()
+    override suspend fun saveAccountAppIcon(icon: String?, expectedUserId: String?): AppIconResponse {
+        val body = buildJsonObject {
+            put("icon", icon?.let(::JsonPrimitive) ?: JsonNull)
+            if (expectedUserId != null) put("expectedUserId", JsonPrimitive(expectedUserId))
+        }.toString()
         return http.send<AppIconResponse>(
             Request.Builder().url(http.absoluteUrl("/api/app-icon")).put(body.toRequestBody(NoteFableHttp.JSON)),
         )

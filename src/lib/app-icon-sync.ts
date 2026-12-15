@@ -97,7 +97,10 @@ async function send(icon: string | null, mine: number, edit: number): Promise<st
   if (!isCurrent(mine)) return "";
   const failed = msg("Could not save your icon. Please try again.");
   try {
-    const response = await fetch(ENDPOINT, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ icon }) });
+    const response = await fetch(ENDPOINT, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ icon, expectedUserId: currentAccount ?? undefined }),
+    });
     const data: unknown = await response.json().catch(() => null);
     if (!isCurrent(mine)) return "";
     if (response.ok) {

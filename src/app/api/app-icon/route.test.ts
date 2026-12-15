@@ -103,8 +103,16 @@ describe("reading the account icon", () => {
 });
 
 describe("saving the account icon", () => {
+  it.each([appIconAccountKey("other"), "", null, 42])("refuses another or malformed owner %j before storing image bytes", async expectedUserId => {
+    const response = await put({ icon: PNG_URL, expectedUserId });
+    expect(response.status).toBe(409);
+    expect(mocks.write).not.toHaveBeenCalled();
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(mocks.del).not.toHaveBeenCalled();
+  });
+
   it("saves a character on the user's own row", async () => {
-    const response = await put({ icon: "character:loop" });
+    const response = await put({ icon: "character:loop", expectedUserId: MINE });
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body.icon).toBe("character:loop");

@@ -17,6 +17,7 @@ final class AppIconSyncTests: XCTestCase {
         var saveError: Error?
         var reading: (@MainActor () async -> Void)?
         var saved: [String?] = []
+        var expectedOwners: [String?] = []
 
         func accountAppIcon() async throws -> AppIconResponse {
             await reading?()
@@ -26,8 +27,9 @@ final class AppIconSyncTests: XCTestCase {
             return response
         }
 
-        func saveAccountAppIcon(_ icon: String?) async throws -> AppIconResponse {
+        func saveAccountAppIcon(_ icon: String?, expectedUserId: String?) async throws -> AppIconResponse {
             let owner = account
+            expectedOwners.append(expectedUserId)
             saved.append(icon)
             await saving?.pass()
             if let saveError { throw saveError }
@@ -63,6 +65,7 @@ final class AppIconSyncTests: XCTestCase {
         XCTAssertEqual(memory.owner, "acct-a")
         XCTAssertTrue(memory.pending)
         XCTAssertEqual(backend.saved, ["character:loop"])
+        XCTAssertEqual(backend.expectedOwners, ["acct-a"])
         sync.forgetAccount()
         backend.account = "acct-b"
         sync.setAccount(signedIn: true, key: "acct-b")

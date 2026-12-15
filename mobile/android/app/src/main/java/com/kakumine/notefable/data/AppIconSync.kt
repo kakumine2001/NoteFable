@@ -17,7 +17,7 @@ interface AppIconBackend {
     suspend fun accountAppIcon(): AppIconResponse
 
     /** `PUT /api/app-icon`：整体替换，null 是默认角色 Quill。 */
-    suspend fun saveAccountAppIcon(icon: String?): AppIconResponse
+    suspend fun saveAccountAppIcon(icon: String?, expectedUserId: String?): AppIconResponse
 }
 
 /**
@@ -178,7 +178,7 @@ class AppIconSync(
             try {
                 val response = coroutineScope {
                     sending = coroutineContext.job
-                    backend.saveAccountAppIcon(icon)
+                    backend.saveAccountAppIcon(icon, account)
                 }
                 if (!current(started)) return@withLock true
                 val key = confirmedKey(response.account) ?: return@withLock edit != edits

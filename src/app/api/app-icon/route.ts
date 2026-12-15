@@ -78,6 +78,11 @@ export async function PUT(request: Request) {
     // 先にログインを確かめる（未ログインには、本文の内容に関わらず 401 を返す）。
     const user = await signedInUser();
     const body = await readSmallJson(request, MAX_BODY_CHARS);
+    // A login response in another tab can change the cookie before this
+    // tab sees the account change. Reject before writing even a temporary file.
+    if ("expectedUserId" in body && body.expectedUserId !== appIconAccountKey(user.id)) {
+      return NextResponse.json({ error: msg("Your profile changed somewhere else. Try again.") }, { status: 409 });
+    }
     if (!("icon" in body)) throw new NoteValidationError(msg("Nothing to update."));
     const input = parseAppIconInput(body.icon);
 

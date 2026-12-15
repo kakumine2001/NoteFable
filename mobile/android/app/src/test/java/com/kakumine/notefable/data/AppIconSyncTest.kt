@@ -26,6 +26,7 @@ class AppIconSyncTest {
         var failSaves: (() -> Nothing)? = null
         var gate: CompletableDeferred<Unit>? = null
         val saved = ArrayList<String?>()
+        val expectedOwners = ArrayList<String?>()
 
         override suspend fun accountAppIcon(): AppIconResponse {
             gate?.await()
@@ -33,8 +34,9 @@ class AppIconSyncTest {
             return remote.copy(account = account)
         }
 
-        override suspend fun saveAccountAppIcon(icon: String?): AppIconResponse {
+        override suspend fun saveAccountAppIcon(icon: String?, expectedUserId: String?): AppIconResponse {
             val owner = account
+            expectedOwners += expectedUserId
             saved += icon
             saving?.let { withContext(NonCancellable) { it.await() } }
             failSaves?.invoke()
@@ -60,6 +62,7 @@ class AppIconSyncTest {
         assertEquals("acct-a", memory.owner)
         assertTrue(memory.pending)
         assertEquals(listOf("character:loop"), backend.saved)
+        assertEquals(listOf("acct-a"), backend.expectedOwners)
         sync.forgetAccount()
         backend.account = "acct-b"
         sync.setAccount(true, "acct-b")

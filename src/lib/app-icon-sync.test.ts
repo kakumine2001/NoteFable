@@ -47,6 +47,15 @@ beforeEach(() => {
   setAppIconAccount(true);
 });
 
+it("binds the write to the original account even if the session cookie changes before delivery", async () => {
+  setAppIconAccount(true, "acct-a");
+  fetchMock.mockResolvedValue(json({ error: "Account changed." }, 409));
+  expect(await pushAppIconToAccount("character:loop")).toBe("Account changed.");
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ icon: "character:loop", expectedUserId: "acct-a" });
+  expect(storage.get(OWNER_KEY)).toBe("acct-a");
+  expect(storage.has(PENDING_KEY)).toBe(true);
+});
+
 describe("choosing before the account key is known", () => {
   it("keeps the stored owner so another account never receives the pending choice", async () => {
     storage.set(OWNER_KEY, "acct-a");
