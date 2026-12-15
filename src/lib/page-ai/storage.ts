@@ -1,29 +1,23 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { assertCanvasFilesOwner, emptyCanvasData, validateCanvasData, type CanvasData } from "@/lib/canvas-document";
 import { prepareCanvas, readCanvasData, writeCanvas } from "@/lib/canvas-store";
+import { placementProject } from "@/lib/note-create";
 import { assertCoverOwner, claimCover } from "@/lib/note-covers";
 import { isEmojiIcon } from "@/lib/emoji-icon";
 import { MAX_NOTE_TITLE, NoteValidationError, uploadedCoverPath, validateNoteContent } from "@/lib/note-document";
 import { assertNoteFilesOwner } from "@/lib/note-files";
 import { assertNoteWhiteboardsOwner } from "@/lib/note-whiteboards";
-import { lockNoteOrder, PAGE_FULL_SELECT, resolveParent, serializePageRow } from "@/lib/note-tree-server";
+import { PAGE_FULL_SELECT, serializePageRow } from "@/lib/note-tree-server";
 import { isCanvasKind, pageKindOf, type CanvasKind, type PageKind } from "@/lib/page-kinds";
 import { prisma } from "@/lib/prisma";
 import { claimNoteFiles, claimStoredFiles } from "@/lib/stored-files";
 import { fmt, msg } from "@/lib/i18n/translate";
-import type { PageAdapter, PageSnapshot, ProposedContent, Tx } from "@/lib/page-ai/adapter";
+import type { PageAdapter, PageSnapshot, ProposedContent } from "@/lib/page-ai/adapter";
 
 // アダプターの「適用」の部分（保存と同じ検証・書き込み・作成・履歴の内容）。置き場所はページの種類で決まる：
 // ノートは NotePage.blocks、ホワイトボード・スライドは NoteCanvas.data。どちらも手動の保存（PATCH /api/pages/:id）と同じ検証を通る。
 
 type Storage = Pick<PageAdapter, "validate" | "claim" | "write" | "createPage" | "snapshot" | "fromSnapshot">;
-
-// サブページとして作るときの親とプロジェクト。親の移動・ゴミ箱と同時に作られても、ゴミ箱の親の下には作らない。
-async function parentProject(tx: Tx, userId: string, parentId: string | null) {
-  if (!parentId) return { parentId: null, projectId: null };
-  await lockNoteOrder(tx, userId);
-  return { parentId, projectId: (await resolveParent(tx, userId, null, parentId)).projectId };
-}
 
 // アイコンは絵文字 1 つか、自分のアップロード画像（保存・作成と同じ規則）。undefined は「変えない」。
 function checkIcon(icon: unknown, userId: string) {
@@ -63,14 +57,14 @@ export const noteStorage: Storage = {
     });
     return changed.count > 0;
   },
-  async createPage(tx, userId, content, parentId) {
-    const parent = await parentProject(tx, userId, parentId);
+  async createPage(tx, userId, content, parentId, projectId = null) {
+    const resolvedProjectId = await placementProject(tx, userId, parentId, projectId);
     if (content.icon) await claimCover(tx, content.icon, userId, "icon");
     await claimNoteFiles(tx, content.blocks as never, userId);
     await assertNoteWhiteboardsOwner(tx, content.blocks, userId);
     const page = await tx.notePage.create({
       data: {
-        userId, ...parent, title: content.title, icon: content.icon ?? null, cover: null, coverPosition: null,
+        userId, parentId, projectId: resolvedProjectId, title: content.title, icon: content.icon ?? null, cover: null, coverPosition: null,
         blocks: content.blocks as Prisma.InputJsonValue, aiUpdatedAt: new Date(),
       },
       select: { id: true, version: true },
@@ -120,12 +114,12 @@ export function canvasStorage(kind: CanvasKind): Storage {
       await writeCanvas(tx, target.id, prepareCanvas(kind, data, content.size ?? byteLength(data), content.filePaths));
       return true;
     },
-    async createPage(tx, userId, content, parentId) {
-      const parent = await parentProject(tx, userId, parentId);
+    async createPage(tx, userId, content, parentId, projectId = null) {
+      const resolvedProjectId = await placementProject(tx, userId, parentId, projectId);
       if (content.icon) await claimCover(tx, content.icon, userId, "icon");
       await claimStoredFiles(tx, content.filePaths ?? [], userId);
       const page = await tx.notePage.create({
-        data: { userId, kind, ...parent, title: content.title, icon: content.icon ?? null, cover: null, coverPosition: null, blocks: [], aiUpdatedAt: new Date() },
+        data: { userId, kind, parentId, projectId: resolvedProjectId, title: content.title, icon: content.icon ?? null, cover: null, coverPosition: null, blocks: [], aiUpdatedAt: new Date() },
         select: { id: true, version: true },
       });
       const data = content.data ?? emptyCanvasData(kind);

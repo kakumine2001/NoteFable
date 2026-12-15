@@ -266,7 +266,7 @@ final class ProposalStore {
                     // 和应用后一样：刷新列表，开着的那个页面换成恢复后的版本。
                     changeEvents.emit(ProposalChangeEvent(pageId: editedPageId, created: false, page: undone.page?.json))
                 } else {
-                    changeEvents.emit(ProposalChangeEvent(pageId: applied.pageId, created: false, trashedIds: undone.trashedIds))
+                    changeEvents.emit(ProposalChangeEvent(pageId: applied.pageId, created: true, trashedIds: undone.trashedIds))
                 }
             } catch is CancellationError {
                 states[id] = applied

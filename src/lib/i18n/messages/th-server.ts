@@ -277,6 +277,7 @@ export const thServer: Record<string, string> = {
   "The page was locked, so the change was not applied automatically.": "หน้านี้ถูกล็อกอยู่ จึงไม่ได้นำการเปลี่ยนแปลงไปใช้โดยอัตโนมัติ",
   "Invalid page list": "รายการหน้าไม่ถูกต้อง",
   "Listed pages": "แสดงรายการหน้าแล้ว",
+  "Listed projects": "แสดงรายการโปรเจกต์แล้ว",
   "Applied edits to “{title}”": "นำการแก้ไขไปใช้กับ “{title}” แล้ว",
   "Created page “{title}”": "สร้างหน้า “{title}” แล้ว",
   "Preview failed": "สร้างตัวอย่างไม่สำเร็จ",

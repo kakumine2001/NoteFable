@@ -123,6 +123,13 @@ class ActivityTest {
     }
 
     @Test
+    fun `reads a project destination for a top level proposal`() {
+        val json = """{"type":"create_proposal","id":"np","title":"Plan","content":"","projectId":"p1","projectName":"Untitled","proposed":{"title":"Plan","blocks":[]}}"""
+        val proposal = (apply(json).single() as ActivityStep.ProposalStep).proposal
+        assertEquals(Proposal.Create("np", "Plan", content = "", projectId = "p1", projectName = "Untitled"), proposal)
+    }
+
+    @Test
     fun `reads the parent, kind and changes of a generic create proposal`() {
         val json = """{"type":"create_proposal","id":"np2","title":"Roadmap","icon":null,"content":"Q1 · Q2","pageKind":"whiteboard",""" +
             """"parentId":"p1","parentTitle":"","status":"undone","appliedPageId":"w9","changes":[""" +
@@ -289,6 +296,7 @@ class ActivityTest {
             """{"type":"web","id":"w1","status":"done","action":{"kind":"search","queries":["a","b"],"sources":["https://x.com/1","https://x.com/2"]}}""",
             """{"type":"web","id":"w2","status":"done","action":{"kind":"open_page","url":"https://x.com/1"}}""",
             """{"type":"web","id":"w3","status":"done","action":{"kind":"search","queries":[],"sources":[]}}""",
+            """{"type":"tool","id":"t2","name":"list_projects","status":"done"}""",
             """{"type":"tool","id":"t1","name":"search_notes","status":"done"}""",
         )
         assertEquals(ActivitySummary(searches = 3, sources = 2, noteLookups = 1, projectNotes = 2, projectInstructions = true), ActivitySummary.of(steps))

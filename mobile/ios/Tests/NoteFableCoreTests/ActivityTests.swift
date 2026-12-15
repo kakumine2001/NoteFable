@@ -123,6 +123,14 @@ final class ActivityTests: XCTestCase {
         XCTAssertEqual(ProposalOp.allCases.map(\.rawValue), ["replace", "insert_after", "delete", "add", "update", "move", "reorder"])
     }
 
+    func testReadsANewPageInAProject() {
+        let json = #"{"type":"create_proposal","id":"np","title":"Plan","content":"","projectId":"p1","projectName":"Untitled","proposed":{"title":"Plan","blocks":[]}}"#
+        let expected = Proposal.Create(id: "np", title: "Plan", content: "", projectId: "p1", projectName: "Untitled")
+        XCTAssertEqual(apply(json), [.proposal(.create(expected))])
+        XCTAssertEqual(ProposalCopy.inside(expected), "proposal_inside")
+        XCTAssertNil(ProposalCopy.inside(Proposal.Create(id: "np", title: "Plan", content: "", projectName: "  ")))
+    }
+
     func testReadsANewPageInsideAParentWithItsThumbnails() {
         let json = #"{"type":"create_proposal","id":"np2","title":"Board","icon":"🎨","content":"Ideas","parentId":"p9","parentTitle":"","# +
             #""pageKind":"whiteboard","status":"undone","appliedPageId":"w1","# +
@@ -324,6 +332,7 @@ final class ActivityTests: XCTestCase {
             #"{"type":"web","id":"w1","status":"done","action":{"kind":"search","queries":["a","b"],"sources":["https://x.com/1","https://x.com/2"]}}"#,
             #"{"type":"web","id":"w2","status":"done","action":{"kind":"open_page","url":"https://x.com/1"}}"#,
             #"{"type":"web","id":"w3","status":"done","action":{"kind":"search","queries":[],"sources":[]}}"#,
+            #"{"type":"tool","id":"t2","name":"list_projects","status":"done"}"#,
             #"{"type":"tool","id":"t1","name":"search_notes","status":"done"}"#
         )
         XCTAssertEqual(

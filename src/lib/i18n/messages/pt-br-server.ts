@@ -277,6 +277,7 @@ export const ptBRServer: Record<string, string> = {
   "The page was locked, so the change was not applied automatically.": "A página estava bloqueada, então a alteração não foi aplicada automaticamente.",
   "Invalid page list": "Lista de páginas inválida",
   "Listed pages": "Páginas listadas",
+  "Listed projects": "Projetos listados",
   "Applied edits to “{title}”": "Edições aplicadas a “{title}”",
   "Created page “{title}”": "Página “{title}” criada",
   "Preview failed": "Falha na pré-visualização",

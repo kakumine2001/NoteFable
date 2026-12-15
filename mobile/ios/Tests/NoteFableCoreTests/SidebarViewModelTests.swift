@@ -538,6 +538,18 @@ final class SidebarViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testWorkspacePageChangesInvalidateCachedDetailAndPicker() async throws {
+        let (_, sidebar, _) = await setup([])
+        _ = try await sidebar.loadProjectDetail("p1").get()
+        _ = try await sidebar.loadNotesForPicker().get()
+        XCTAssertNotNil(sidebar.cachedProjectDetail("p1"))
+        XCTAssertNotNil(sidebar.cachedPickerPages())
+        sidebar.onWorkspacePagesChanged(refreshSummary: false)
+        XCTAssertNil(sidebar.cachedProjectDetail("p1"))
+        XCTAssertNil(sidebar.cachedPickerPages())
+    }
+
+    @MainActor
     func testProjectSettingsLoadSaveOnlyChangesAndCloseWhenNothingChanged() async {
         let (_, sidebar, _) = await setup([])
         var closed = 0

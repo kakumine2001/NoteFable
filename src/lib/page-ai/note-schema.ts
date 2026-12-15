@@ -1,3 +1,4 @@
+import { CREATE_PLACEMENT, CREATE_PROJECT_ID } from "./adapter";
 import type { ToolDefinition } from "@/lib/chat-tools";
 
 export class PageEditError extends Error {}
@@ -316,7 +317,7 @@ export function buildNoteCreateTool(maxEdits: number): ToolDefinition {
     description: [
       "Propose a new note only on request. Use propose_note_edit Markdown, including ![caption](attachment:ID). Do not repeat the title in the body.",
       `Up to ${maxEdits} optional edits use the same operations as propose_note_edit against the new Markdown's 1-based depth-first blocks. Pass null for unused fields.`,
-      `icon is one emoji or null. parentId puts the new note inside another page as a sub-page (an ID from search_notes, list_pages or read_note); null makes a top-level note.`,
+      `icon is one emoji or null. ${CREATE_PLACEMENT}`,
     ].join(" "),
     parameters: {
       type: "object",
@@ -324,6 +325,7 @@ export function buildNoteCreateTool(maxEdits: number): ToolDefinition {
         title: { type: "string", description: "The note title (at most 200 characters)." },
         markdown: { type: ["string", "null"], description: "The note body, or null for an empty note." },
         icon: { type: ["string", "null"], description: "A single emoji for the note icon, or null." },
+        projectId: CREATE_PROJECT_ID,
         parentId: { type: ["string", "null"], description: "The page to put the new note inside, or null for a top-level note." },
         edits: {
           type: ["array", "null"],
@@ -331,7 +333,7 @@ export function buildNoteCreateTool(maxEdits: number): ToolDefinition {
           description: "As in propose_note_edit.",
         },
       },
-      required: ["title", "markdown", "icon", "parentId", "edits"],
+      required: ["title", "markdown", "icon", "parentId", "projectId", "edits"],
       additionalProperties: false,
     },
   };

@@ -277,6 +277,7 @@ export const viServer: Record<string, string> = {
   "The page was locked, so the change was not applied automatically.": "Trang đã bị khóa nên thay đổi không được áp dụng tự động.",
   "Invalid page list": "Yêu cầu danh sách trang không hợp lệ",
   "Listed pages": "Đã liệt kê các trang",
+  "Listed projects": "Đã liệt kê các dự án",
   "Applied edits to “{title}”": "Đã áp dụng chỉnh sửa cho “{title}”",
   "Created page “{title}”": "Đã tạo trang “{title}”",
   "Preview failed": "Không tạo được bản xem trước",

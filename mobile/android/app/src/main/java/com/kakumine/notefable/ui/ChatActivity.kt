@@ -198,7 +198,11 @@ private fun describeCurrent(steps: List<ActivityStep>, systemText: SystemTextTra
 
 @Composable
 private fun toolRunningLabel(name: String): String =
-    stringResource(if (name == "search_notes") R.string.activity_searching_notes else R.string.activity_reading_note)
+    stringResource(when (name) {
+        "list_projects" -> R.string.projects
+        "search_notes" -> R.string.activity_searching_notes
+        else -> R.string.activity_reading_note
+    })
 
 // 完成后的统计（网页 summarize）：搜索次数、来源数、笔记查询、项目笔记 / 项目指示。
 @Composable
@@ -280,6 +284,7 @@ private fun StepRow(step: ActivityStep, systemText: SystemTextTranslator, onOpen
         is ActivityStep.Tool -> {
             val icon = when {
                 !step.done -> Lucide.LoaderCircle
+                step.name == "list_projects" -> Lucide.FolderOpen
                 step.name == "search_notes" -> Lucide.FileSearch
                 else -> Lucide.NotebookText
             }

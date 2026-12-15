@@ -59,6 +59,29 @@ final class NotesViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testEmbeddedPageChangesAlsoRefreshProjectCounts() async {
+        let vm = await notesVm()
+        var changes: [Bool] = []
+        vm.onWorkspacePagesChanged = { changes.append($0) }
+        vm.onEditorMessage("editor", .pagesChanged)
+        vm.onEmbedPagesChanged()
+        await notesSettle()
+        XCTAssertEqual(changes, [true, true])
+
+        // 列表尚未加载时，内嵌页面变更也清掉挑选页缓存，避免选页弹窗继续显示旧列表。
+        let unloadedBackend = NotesTestBackend()
+        unloadedBackend.failNext = URLError(.cannotConnectToHost)
+        let unloaded = NotesViewModel(backend: unloadedBackend, prefs: MemoryNotesPrefs())
+        unloaded.cachePickerPages([ChatProjectNote(id: "a", title: "Stale", icon: nil, kind: .note)])
+        XCTAssertEqual(unloaded.cachedPickerPages()?.map(\.id), ["a"])
+        unloaded.onEmbedPagesChanged()
+        XCTAssertNil(unloaded.cachedPickerPages())
+        await notesSettle()
+        XCTAssertFalse(unloaded.state.loaded)
+        XCTAssertNil(unloaded.cachedPickerPages())
+    }
+
+    @MainActor
     func testWorkspaceLoadPhaseWaitsForProjectsAndRefreshNotifiesProjects() async {
         let vm = await notesVm()
         // 页面已加载但项目尚未加载：保持 loading，避免项目内页面静默消失。

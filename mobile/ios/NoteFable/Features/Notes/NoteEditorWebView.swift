@@ -660,7 +660,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             if case .pagesChanged = message {
                 // 笔记 AI 面板的后台画成图、AI 生成幻灯片可能在离开编辑页（常驻 WKWebView 停靠中）或切页途中完成：只要 WKWebView 还在就刷新列表。
                 if self.webView != nil {
-                    self.app.notes.refresh()
+                    self.app.notes.onEmbedPagesChanged()
                 }
                 return
             }

@@ -1459,7 +1459,7 @@ describe("useNotePages instant switching & prefetch", () => {
     const removing = hook.current.remove("a");
     await flushMicrotasks();
     // 待っている間に、チャットから新しいページが作られ、別のページの名前が変わった。
-    window.dispatchEvent(new CustomEvent("notefable:page-created", { detail: makePage("n", "New", 1) }));
+    window.dispatchEvent(new CustomEvent("notefable:page-created", { detail: { ...makePage("n", "New", 1), projectId: "pr" } }));
     window.dispatchEvent(new CustomEvent("notefable:page-updated", { detail: makePage("b", "Beta renamed", 2) }));
     await flushMicrotasks();
     deleteA.resolve(jsonResponse({ ids: ["c"] }));
@@ -1468,6 +1468,7 @@ describe("useNotePages instant switching & prefetch", () => {
     const byId = new Map(hook.current.pages.map((page) => [page.id, page]));
     expect([...byId.keys()].sort()).toEqual(["b", "n"]);
     expect(byId.get("b")?.title).toBe("Beta renamed");
+    expect(byId.get("n")).toMatchObject({ projectId: "pr", groupId: "pr" });
   });
 
   it("removes the trashed note from the URL without dropping the drawer's Back marker", async () => {

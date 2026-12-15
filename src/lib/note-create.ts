@@ -51,7 +51,7 @@ async function parentProject(tx: Prisma.TransactionClient, userId: string, paren
 // 作るページのプロジェクト。親があれば親のもの。なければ指定した統一プロジェクト（本人のものでなければ 404）。
 // プロジェクトの行は FOR KEY SHARE で押さえ、同時に消されても作ったページの projectId が消えたプロジェクトを指さないようにする
 // （削除は作成の確定を待ってから、作ったページも外部キーの SetNull で「プロジェクトなし」に戻す）。
-async function placementProject(tx: Prisma.TransactionClient, userId: string, parentId: string | null, projectId: string | null) {
+export async function placementProject(tx: Prisma.TransactionClient, userId: string, parentId: string | null, projectId: string | null) {
   if (parentId) return parentProject(tx, userId, parentId);
   if (!projectId) return null;
   return lockOwnedProject(tx, userId, projectId);

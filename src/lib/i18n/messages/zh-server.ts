@@ -277,6 +277,7 @@ export const zhServer: Record<string, string> = {
   "The page was locked, so the change was not applied automatically.": "页面已锁定，所以这项修改没有自动应用。",
   "Invalid page list": "页面列表请求无效",
   "Listed pages": "列出了页面",
+  "Listed projects": "列出了项目",
   "Applied edits to “{title}”": "已修改“{title}”",
   "Created page “{title}”": "已创建页面“{title}”",
   "Preview failed": "无法生成预览",

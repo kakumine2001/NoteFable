@@ -277,6 +277,7 @@ export const jaServer: Record<string, string> = {
   "The page was locked, so the change was not applied automatically.": "ページがロックされていたため、変更は自動では適用されませんでした。",
   "Invalid page list": "ページ一覧の指定が不正です",
   "Listed pages": "ページを一覧しました",
+  "Listed projects": "プロジェクトを一覧しました",
   "Applied edits to “{title}”": "「{title}」に変更を適用しました",
   "Created page “{title}”": "ページ「{title}」を作成しました",
   "Preview failed": "プレビューを作れませんでした",

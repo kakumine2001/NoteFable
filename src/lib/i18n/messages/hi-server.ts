@@ -277,6 +277,7 @@ export const hiServer: Record<string, string> = {
   "The page was locked, so the change was not applied automatically.": "पेज लॉक था, इसलिए बदलाव अपने-आप लागू नहीं हुआ।",
   "Invalid page list": "अमान्य पेज सूची",
   "Listed pages": "पेज सूचीबद्ध किए",
+  "Listed projects": "प्रोजेक्ट सूचीबद्ध किए",
   "Applied edits to “{title}”": "“{title}” में बदलाव लागू किए",
   "Created page “{title}”": "पेज “{title}” बनाया",
   "Preview failed": "पूर्वावलोकन विफल",

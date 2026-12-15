@@ -40,7 +40,7 @@ describe("AI harness framework with a fake slides adapter", () => {
 
   it("defines every tool once: the shared ones, then each adapter's edit and create tools, and the preview tool only for vision models", () => {
     const names = (vision: boolean) => pageToolDefinitions({ vision }).map((tool) => tool.name);
-    expect(names(false)).toEqual(["search_notes", "list_pages", "read_note", "list_chat_attachments", "read_file", "propose_note_edit", "propose_fake_slides_edit", "propose_note_create", "propose_fake_slides_create", "finish_page_draft"]);
+    expect(names(false)).toEqual(["search_notes", "list_pages", "list_projects", "read_note", "list_chat_attachments", "read_file", "propose_note_edit", "propose_fake_slides_edit", "propose_note_create", "propose_fake_slides_create", "finish_page_draft"]);
     expect(names(true)).toEqual([...names(false), "preview_page"]);
     for (const tool of pageToolDefinitions({ vision: true })) {
       expect(tool.parameters).toMatchObject({ type: "object", additionalProperties: false });

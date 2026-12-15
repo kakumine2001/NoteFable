@@ -48,6 +48,7 @@ final class AppEnvironmentTests: XCTestCase {
             switch request.path {
             case "/api/proposals/pr1/apply": return FakeTransport.Reply(#"{"page":{"id":"p1","title":"T"}}"#)
             case "/api/proposals/np1/undo": return FakeTransport.Reply(#"{"status":"undone","kind":"create","ids":["n1","n2"]}"#)
+            case "/api/proposals/np-empty/undo": return FakeTransport.Reply(#"{"status":"undone","kind":"create","ids":[]}"#)
             case "/api/attachments/a1/image": return FakeTransport.Reply("image-bytes", headers: ["Content-Type": "image/png"])
             case "/api/sessions/s-find/messages":
                 return FakeTransport.Reply(#"{"messages":[{"id":"m1","role":"USER","content":"Which museum?"},{"id":"m2","role":"ASSISTANT","content":"The **museum** near the station."}]}"#)
@@ -259,6 +260,25 @@ final class AppEnvironmentTests: XCTestCase {
         await eventually { environment.notes.state.open == nil }
         await eventually { self.log.count("/api/pages") > before }
         XCTAssertEqual(log.count("/api/proposals/np1/undo"), 1)
+    }
+
+    func testUndoingAnAlreadyTrashedNewPageRefreshesProjectsAndClearsPickerCache() async throws {
+        let environment = try makeEnvironment()
+        environment.start()
+        defer { environment.stop() }
+
+        environment.notes.cachePickerPages([ChatProjectNote(id: "n1", title: "Old", icon: nil, kind: .note)])
+        XCTAssertEqual(environment.notes.cachedPickerPages()?.map(\.id), ["n1"])
+        XCTAssertEqual(environment.sidebar.cachedPickerPages()?.map(\.id), ["n1"])
+
+        let projectsBefore = log.count("/api/chat-projects")
+        let proposal = TestProposal(id: "np-empty", status: "applied", appliedPageId: "n1", undoable: true)
+        let task = try XCTUnwrap(environment.proposals.undo(proposal))
+        await task.value
+        XCTAssertEqual(environment.proposals.stateOf(proposal).status, .undone)
+        await eventually { self.log.count("/api/chat-projects") > projectsBefore }
+        XCTAssertNil(environment.notes.cachedPickerPages())
+        XCTAssertNil(environment.sidebar.cachedPickerPages())
     }
 
     // MARK: - AppRouter

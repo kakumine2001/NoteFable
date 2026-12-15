@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Prisma } from "@/generated/prisma/client";
 import { emptyCanvasData, type CanvasData } from "@/lib/canvas-document";
 import { readCanvasData } from "@/lib/canvas-store";
+import { lockOwnedProject } from "@/lib/chat-project-api";
 import { NoteValidationError } from "@/lib/note-document";
 import { createRevision } from "@/lib/note-revisions";
 import { descendantIds, lockNoteOrder } from "@/lib/note-tree-server";
@@ -34,6 +35,7 @@ type EditPayload = {
 };
 type CreatePayload = {
   title: string; icon: string | null; content: string; parentId?: string | null; parentTitle?: string;
+  projectId?: string | null; projectName?: string;
   changes?: ProposalChange[]; proposed: ProposedContent; images?: StoredImage[]; focusIds?: string[];
 };
 
@@ -111,7 +113,10 @@ function editPayload(payload: unknown, kind: PageKind): EditPayload | null {
 }
 function createPayload(payload: unknown, kind: PageKind): CreatePayload | null {
   const p = payload as Partial<CreatePayload> | null;
-  return p && contentFits(p.proposed, kind) && (p.parentId === undefined || p.parentId === null || typeof p.parentId === "string") ? p as CreatePayload : null;
+  return p && contentFits(p.proposed, kind)
+    && (p.parentId == null || typeof p.parentId === "string")
+    && (p.projectId == null || typeof p.projectId === "string")
+    && (p.projectName === undefined || typeof p.projectName === "string") ? p as CreatePayload : null;
 }
 
 const PROPOSAL_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
@@ -140,7 +145,7 @@ async function storeImages(userId: string, images: ProposalImage[]): Promise<Sto
 
 export type SaveInput =
   | { kind: "EDIT"; pageKind: PageKind; page: { id: string; title: string; version: number }; draft: EditDraft }
-  | { kind: "CREATE"; pageKind: PageKind; draft: CreateDraft; parentTitle?: string };
+  | { kind: "CREATE"; pageKind: PageKind; draft: CreateDraft; parentTitle?: string; projectId?: string | null; projectName?: string };
 
 function keptFocusIds(focusIds: string[] | undefined): string[] | undefined {
   if (!Array.isArray(focusIds) || !focusIds.length) return undefined;
@@ -151,6 +156,9 @@ function keptFocusIds(focusIds: string[] | undefined): string[] | undefined {
 export async function saveProposal(userId: string, sessionId: string, input: SaveInput): Promise<ProposalView> {
   const images = await storeImages(userId, keptImages(input.draft.images));
   const focusIds = keptFocusIds(input.draft.focusIds);
+  // 作成先は下書きで決め、プロジェクト名はその作成先を確認したときのものだけを使う。
+  const projectId = input.kind === "CREATE" && !input.draft.parentId ? input.draft.projectId : null;
+  const projectName = input.kind === "CREATE" && (input.projectId === undefined || input.projectId === projectId) ? input.projectName?.trim() : undefined;
   const payload: EditPayload | CreatePayload = input.kind === "EDIT"
     ? {
         pageId: input.page.id, pageTitle: input.page.title, baseVersion: input.page.version,
@@ -161,6 +169,7 @@ export async function saveProposal(userId: string, sessionId: string, input: Sav
     : {
         title: input.draft.title, icon: input.draft.icon, content: input.draft.content,
         ...(input.draft.parentId ? { parentId: input.draft.parentId, ...(input.parentTitle !== undefined ? { parentTitle: input.parentTitle } : {}) } : {}),
+        ...(projectId ? { projectId, ...(projectName ? { projectName } : {}) } : {}),
         ...(input.draft.changes?.length ? { changes: input.draft.changes } : {}), proposed: input.draft.proposed,
         ...(images.length ? { images } : {}),
         ...(focusIds ? { focusIds } : {}),
@@ -242,7 +251,7 @@ async function editConflict(userId: string, row: Row, pageId: string): Promise<A
 }
 
 // auto は AI パネルの「自動適用」（利用者が確認せずに適用した）。
-export async function applyProposal(userId: string, id: string, { auto = false }: { auto?: boolean } = {}): Promise<ApplyResult> {
+export async function applyProposal(userId: string, id: string, { auto = false, panelPageId }: { auto?: boolean; panelPageId?: string } = {}): Promise<ApplyResult> {
   const row = await findProposal(userId, id);
   if (!row) return fail(404, msg("Proposal not found."));
   if (row.status === "DISCARDED") return fail(409, msg("This proposal was discarded."), finalState(row));
@@ -294,7 +303,20 @@ export async function applyProposal(userId: string, id: string, { auto = false }
         await tx.noteProposal.update({ where: { id }, data: { appliedPageId: current.id, appliedVersion: version + 1, revisionId } });
         return { id: current.id, version: version + 1 };
       }
-      const created = await adapter.createPage(tx, userId, content, create!.parentId ?? null);
+      // 提案の保存中にパネルのページが移動・削除されたら、自動適用せず待確認に戻す。
+      // 手動の移動と同じく、ページの並びを先にロックしてから作成先プロジェクトを確かめる。
+      if (auto && !create!.parentId && create!.projectId) {
+        await lockNoteOrder(tx, userId);
+        const panel = panelPageId && await tx.notePage.findFirst({
+          where: { id: panelPageId, userId, deletedAt: null, projectId: create!.projectId }, select: { id: true },
+        });
+        if (!panel) {
+          // プロジェクト自体が消えていれば、手動適用と同じ 404。
+          await lockOwnedProject(tx, userId, create!.projectId);
+          throw new NoteValidationError("The open page is no longer in this project. The proposal is waiting for the user to apply it.", 409);
+        }
+      }
+      const created = await adapter.createPage(tx, userId, content, create!.parentId ?? null, create!.projectId ?? null);
       await tx.noteProposal.update({ where: { id }, data: { appliedPageId: created.id, appliedVersion: created.version } });
       return { id: created.id, version: created.version };
     }, { timeout: 20_000 });
@@ -439,6 +461,7 @@ export type ProposalContentPayload = {
   titleDiff?: { before: string; after: string };
   content?: string;
   parentTitle?: string;
+  projectName?: string;
   changes: ProposalChange[];
   focusIds?: string[];
   data?: CanvasData;
@@ -480,6 +503,7 @@ export async function proposalContent(userId: string, id: string, side: "before"
     changes,
     ...(focusIds ? { focusIds } : {}),
     ...(edit ? { pageTitle: edit.pageTitle, ...(edit.title ? { titleDiff: edit.title } : {}) } : {}),
+    ...(create?.projectName ? { projectName: create.projectName } : {}),
     ...(create ? { content: create.content, ...(create.parentTitle !== undefined ? { parentTitle: create.parentTitle } : {}) } : {}),
   };
 

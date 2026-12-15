@@ -1,11 +1,12 @@
 import type { ActivityEvent } from "@/lib/chat-activity";
+import { postToNative } from "@/lib/native-bridge";
+import { PAGES_TRASHED_EVENT } from "@/lib/page-assistant-events";
 
 // 「自動適用」で、確認なしに適用された AI の提案がチャットの流れで届いたとき、開いているページの編集と一覧を最新にそろえる。
 // カードの「適用」を押したときと同じブラウザのイベント（use-note-pages.ts が受け取る）を出す。
 // 適用はサーバーで済んでいるので、ここではページを読み直すだけ。同じ提案は 1 回だけ。
 
-// AI の提案を元に戻して、作ったページ（とサブページ）がゴミ箱へ移ったことを知らせるイベント。detail は { ids }。
-export const PAGES_TRASHED_EVENT = "notefable:pages-trashed";
+export { PAGES_TRASHED_EVENT };
 
 // AI の提案で作ったページを元に戻す（ゴミ箱へ移す）前に出すイベント。受け手（use-note-pages.ts）は、そのページとサブページの
 // 入力中の内容を保存する Promise（保存できたら true）を waits に入れる。
@@ -73,5 +74,6 @@ export function syncAutoAppliedProposal(event: ActivityEvent) {
     // 読んでいる間に元に戻して（ゴミ箱へ移して）いたら、一覧や編集に戻さない。
     if (trashedPages.has(pageId)) return;
     window.dispatchEvent(new CustomEvent(event.type === "proposal" ? "notefable:page-updated" : "notefable:page-created", { detail: page }));
+    postToNative({ type: "pagesChanged" });
   });
 }

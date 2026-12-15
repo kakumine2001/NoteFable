@@ -10,7 +10,7 @@ import { sameJson } from "@/lib/same-json";
 import { discardStoredFiles } from "@/lib/stored-files";
 import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
 import { msg } from "@/lib/i18n/translate";
-import { AdapterError, type AdapterContext, type PageAdapter } from "@/lib/page-ai/adapter";
+import { AdapterError, parseOptionalId, type AdapterContext, type PageAdapter } from "@/lib/page-ai/adapter";
 import { buildNoteCreateTool, buildNoteEditTool } from "@/lib/page-ai/note-schema";
 import { opIndexOf } from "@/lib/page-ai/observability";
 import { PAGE_STORAGE } from "@/lib/page-ai/storage";
@@ -179,8 +179,8 @@ export const noteAdapter: PageAdapter = {
       if (value.icon !== null && value.icon !== undefined && typeof value.icon !== "string") throw new AdapterError("icon must be a single emoji or null.", label);
       const icon = typeof value.icon === "string" && value.icon.trim() ? value.icon.trim() : null;
       if (icon !== null && !isEmojiIcon(icon)) throw new AdapterError("icon must be a single emoji or null.", label);
-      if (value.parentId !== null && value.parentId !== undefined && typeof value.parentId !== "string") throw new AdapterError("parentId must be a page ID or null.", label);
-      const parentId = typeof value.parentId === "string" && value.parentId.trim() ? value.parentId.trim().slice(0, 200) : null;
+      const parentId = parseOptionalId(value.parentId, "parentId", label);
+      const projectId = parseOptionalId(value.projectId, "projectId", label);
       if (value.edits !== null && value.edits !== undefined && !Array.isArray(value.edits)) {
         throw new AdapterError("edits must be an array or null.", label);
       }
@@ -203,7 +203,7 @@ export const noteAdapter: PageAdapter = {
             title: content.title,
             icon: content.icon,
             content: blocksToMarkdown(content.blocks),
-            parentId,
+            parentId, projectId,
             ...(editChanges?.length ? { changes: editChanges } : {}),
             proposed: { title: content.title, icon: content.icon, blocks: content.blocks },
             ...(hasEdits ? { summary: { blockCount: flattenBlocks(content.blocks).length } } : {}),

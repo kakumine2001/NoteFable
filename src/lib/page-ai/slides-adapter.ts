@@ -4,7 +4,7 @@ import { createAttachmentResolver } from "@/lib/note-attachments";
 import { NoteValidationError } from "@/lib/note-document";
 import { msg } from "@/lib/i18n/translate";
 import { PageEditError } from "@/lib/page-edit";
-import { AdapterError, MAX_READ_CHARS, type AdapterContext, type AdapterPage, type PageAdapter } from "@/lib/page-ai/adapter";
+import { AdapterError, CREATE_PLACEMENT, CREATE_PROJECT_ID, parseOptionalId, MAX_READ_CHARS, type AdapterContext, type AdapterPage, type PageAdapter } from "@/lib/page-ai/adapter";
 import { opIndexOf } from "@/lib/page-ai/observability";
 import { readSlides } from "@/lib/page-ai/canvas-adapter";
 import { PAGE_STORAGE } from "@/lib/page-ai/storage";
@@ -95,13 +95,14 @@ const CREATE_ELEMENTS = optionalArray(strictObject({
 
 const SLIDES_CREATE_TOOL = {
   name: "propose_slides_create",
-  description: `Propose a slide deck of up to ${MAX_AI_CREATE_SLIDES} entries. Layout and overflow pages are automatic. Use layout title for a cover or blank with elements for a custom 1920×1080 design. Element fields and image rules match propose_slides_edit. Body supports Markdown, lists, code, GFM tables, LaTeX math $...$ / $$...$$. ${LAYOUT_ROLES}. \`icon\` is a single emoji or null; \`parentId\` puts the deck inside another page or null for top-level.`,
+  description: `Propose a slide deck of up to ${MAX_AI_CREATE_SLIDES} entries. Layout and overflow pages are automatic. Use layout title for a cover or blank with elements for a custom 1920×1080 design. Element fields and image rules match propose_slides_edit. Body supports Markdown, lists, code, GFM tables, LaTeX math $...$ / $$...$$. ${LAYOUT_ROLES}. \`icon\` is a single emoji or null. ${CREATE_PLACEMENT}`,
   parameters: {
     type: "object",
     properties: {
       title: { type: "string", description: "Slide deck title (at most 200 characters)." },
       icon: { type: ["string", "null"], description: "A single emoji icon, or null." },
       parentId: { type: ["string", "null"], description: "Parent page ID to place the slide deck inside, or null." },
+      projectId: CREATE_PROJECT_ID,
       theme: {
         type: "object",
         description: "Deck theme selection. Pass null for themeId or mode to use defaults (simple, light).",
@@ -147,7 +148,7 @@ const SLIDES_CREATE_TOOL = {
         },
       },
     },
-    required: ["title", "icon", "parentId", "theme", "slides"],
+    required: ["title", "icon", "parentId", "projectId", "theme", "slides"],
     additionalProperties: false,
   },
 };
@@ -382,10 +383,8 @@ export const slidesAdapter: PageAdapter = {
       if (icon !== null && !isEmojiIcon(icon)) {
         throw new AdapterError("icon must be a single emoji or null.", label);
       }
-      if (value.parentId !== null && value.parentId !== undefined && typeof value.parentId !== "string") {
-        throw new AdapterError("parentId must be a page ID or null.", label);
-      }
-      const parentId = typeof value.parentId === "string" && value.parentId.trim() ? value.parentId.trim().slice(0, 200) : null;
+      const parentId = parseOptionalId(value.parentId, "parentId", label);
+      const projectId = parseOptionalId(value.projectId, "projectId", label);
       if (value.slides !== null && value.slides !== undefined && !Array.isArray(value.slides)) {
         throw new AdapterError("slides must be an array.", label);
       }
@@ -409,6 +408,7 @@ export const slidesAdapter: PageAdapter = {
               icon: checked.icon,
               content: built.content,
               parentId,
+              projectId,
               changes: built.changes,
               focusIds: built.focusIds,
               proposed: { title: checked.title, icon: checked.icon, data: checked.data },

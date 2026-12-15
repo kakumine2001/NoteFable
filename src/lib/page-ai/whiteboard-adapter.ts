@@ -2,7 +2,7 @@ import { isEmojiIcon } from "@/lib/emoji-icon";
 import { validateCanvasPage } from "@/lib/canvas-document";
 import { NoteValidationError } from "@/lib/note-document";
 import { msg } from "@/lib/i18n/translate";
-import { AdapterError, MAX_READ_CHARS, type PageAdapter } from "@/lib/page-ai/adapter";
+import { AdapterError, CREATE_PLACEMENT, CREATE_PROJECT_ID, parseOptionalId, MAX_READ_CHARS, type PageAdapter } from "@/lib/page-ai/adapter";
 import { opIndexOf } from "@/lib/page-ai/observability";
 import { inlineLine, readWhiteboard } from "@/lib/page-ai/canvas-adapter";
 import { readWhiteboardImages } from "@/lib/page-ai/whiteboard-images";
@@ -86,13 +86,14 @@ const elementProperties = {
 
 const WHITEBOARD_CREATE_TOOL = {
   name: "propose_whiteboard_create",
-  description: "Propose an editable whiteboard. Use elements for drawings (square or circle with a width, no label unless requested), native templates, mind maps, verified assets and page cards as in propose_whiteboard_edit. Use mermaid for diagrams or frames/items/connections for automatic layout. Combine modes or use all null for a blank board. `icon` is a single emoji or null; `parentId` puts it inside another page or null for top-level. Applied results include noteId and version.",
+  description: "Propose an editable whiteboard. Use elements for drawings (square or circle with a width, no label unless requested), native templates, mind maps, verified assets and page cards as in propose_whiteboard_edit. Use mermaid for diagrams or frames/items/connections for automatic layout. Combine modes or use all null for a blank board. `icon` is a single emoji or null. " + CREATE_PLACEMENT + " Applied results include noteId and version.",
   parameters: {
     type: "object",
     properties: {
       title: { type: "string", description: "Whiteboard title (at most 200 characters)." },
       icon: { type: ["string", "null"], description: "A single emoji icon, or null." },
       parentId: { type: ["string", "null"], description: "Parent page ID to place the whiteboard inside, or null." },
+      projectId: CREATE_PROJECT_ID,
       canvas: {
         type: "object",
         description: "Canvas background and grid. Pass null for backgroundColor or grid to use defaults.",
@@ -161,7 +162,7 @@ const WHITEBOARD_CREATE_TOOL = {
         },
       },
     },
-    required: ["title", "icon", "parentId", "canvas", "elements", "mermaid", "frames", "frameLayout", "items", "connections"],
+    required: ["title", "icon", "parentId", "projectId", "canvas", "elements", "mermaid", "frames", "frameLayout", "items", "connections"],
     additionalProperties: false,
   },
 };
@@ -343,10 +344,8 @@ export const whiteboardAdapter: PageAdapter = {
       if (icon !== null && !isEmojiIcon(icon)) {
         throw new AdapterError("icon must be a single emoji or null.", label);
       }
-      if (value.parentId !== null && value.parentId !== undefined && typeof value.parentId !== "string") {
-        throw new AdapterError("parentId must be a page ID or null.", label);
-      }
-      const parentId = typeof value.parentId === "string" && value.parentId.trim() ? value.parentId.trim().slice(0, 200) : null;
+      const parentId = parseOptionalId(value.parentId, "parentId", label);
+      const projectId = parseOptionalId(value.projectId, "projectId", label);
 
       if (value.mermaid !== null && value.mermaid !== undefined && typeof value.mermaid !== "string") {
         throw new AdapterError("mermaid must be a string or null.", label);
@@ -361,7 +360,7 @@ export const whiteboardAdapter: PageAdapter = {
             title: checked.title,
             icon: checked.icon,
             content,
-            parentId,
+            parentId, projectId,
             focusIds,
             proposed: { title: checked.title, icon: checked.icon, data: checked.data },
             ...(summary ?? {}),

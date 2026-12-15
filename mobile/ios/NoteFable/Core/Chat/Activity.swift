@@ -103,9 +103,11 @@ enum Proposal: Equatable, Identifiable, Sendable {
         let content: String
         var status: String? = nil
         var appliedPageId: String? = nil
-        /// 建成子页面时的父页面。[parentTitle] 有值（可以是空字符串）才显示"在“…”里"。
+        /// 建成子页面时的父页面。[parentTitle] 有值（可以是空字符串）时优先于项目名。
         var parentId: String? = nil
         var parentTitle: String? = nil
+        var projectId: String? = nil
+        var projectName: String? = nil
         /// 正文以外要给人看的改动（白板、幻灯片的缩略图等）。
         var changes: [ProposalChange] = []
         /// 要建的页面的类型（旧服务端不给：笔记）。
@@ -489,6 +491,8 @@ enum Activity {
             appliedPageId: string(json, "appliedPageId"),
             parentId: string(json, "parentId"),
             parentTitle: string(json, "parentTitle"),
+            projectId: string(json, "projectId"),
+            projectName: string(json, "projectName"),
             changes: parseChanges(json["changes"]?.arrayValue ?? []),
             pageKind: PageKind.of(string(json, "pageKind")),
             autoApplied: json["autoApplied"]?.boolValue == true,
@@ -570,8 +574,8 @@ struct ActivitySummary: Equatable, Sendable {
         var pages = Set<String>()
         for step in steps {
             switch step {
-            case .tool:
-                notes += 1
+            case .tool(_, _, let name, _):
+                if name != "list_projects" { notes += 1 }
             case .context(_, let info):
                 projectNotes = info.notes.count
                 projectFiles = info.files.count

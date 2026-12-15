@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { termMatcher } from "../search-fold";
 
 const mocks = vi.hoisted(() => ({
-  queryRaw: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), findProject: vi.fn(), canvas: vi.fn(), createProposal: vi.fn(), semanticSearch: vi.fn(), apply: vi.fn(), view: vi.fn(), sync: vi.fn(),
+  queryRaw: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), findProject: vi.fn(), projects: vi.fn(), canvas: vi.fn(), createProposal: vi.fn(), semanticSearch: vi.fn(), apply: vi.fn(), view: vi.fn(), sync: vi.fn(),
   attachment: vi.fn(), session: vi.fn(), projectFile: vi.fn(), findProposal: vi.fn(),
   discard: vi.fn(async () => {}),
   readStoredImage: vi.fn(),
@@ -13,7 +13,7 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     $queryRaw: mocks.queryRaw,
     notePage: { findFirst: mocks.findFirst, findMany: mocks.findMany },
-    chatProject: { findFirst: mocks.findProject },
+    chatProject: { findFirst: mocks.findProject, findMany: mocks.projects },
     noteCanvas: { findFirst: mocks.canvas },
     noteProposal: { create: mocks.createProposal, findFirst: mocks.findProposal },
     attachment: { findFirst: mocks.attachment },
@@ -457,6 +457,135 @@ describe("page tools", () => {
       });
       const anthropicTool = anthropicBody.tools?.find((tool) => "name" in tool && tool.name === "list_pages") as { input_schema?: unknown } | undefined;
       expect(anthropicTool?.input_schema).toEqual(responsesTool?.parameters);
+    });
+  });
+
+  it("lists only the owner's project metadata, in sidebar order, with no private instructions or files", async () => {
+    const project = { id: "pr", name: "Mail", description: "Inbox", pinned: true, updatedAt,
+      icon: "book", color: "red", position: 2, instructions: "private", files: ["secret"],
+      _count: { notes: 1, pages: 2, files: 3 }, notes: [{ note: { projectId: "pr" } }] };
+    mocks.projects.mockResolvedValueOnce([project]).mockResolvedValueOnce([{ id: "pr" }]);
+    const result = await runPageTool("list_projects", { userId: "other" }, ctx);
+    expect(mocks.projects.mock.calls.map(([q]) => q.where.userId)).toEqual(["mine", "mine"]);
+    expect(mocks.projects.mock.calls[0][0].orderBy[0]).toEqual({ pinned: "desc" });
+    expect(mocks.projects.mock.calls[0][0].select).not.toHaveProperty("instructions");
+    expect(mocks.projects.mock.calls[1][0].select).toEqual({ id: true });
+    expect(JSON.parse(result.content)).toEqual({ projects: [{
+      id: "pr", name: "Mail", description: "Inbox", pinned: true, pageCount: 2, noteCount: 1, fileCount: 3,
+      knowledgeCount: 5, hasInstructions: true, updatedAt: updatedAt.toISOString(),
+    }] });
+    expect(result.label).toBe("Listed projects");
+    // Migrated accounts can exceed the creation limit. Empty projects have no other discovery path.
+    const migrated = Array.from({ length: 51 }, (_, id) => ({ ...project, id: String(id) }));
+    mocks.projects.mockResolvedValueOnce(migrated).mockResolvedValueOnce([]);
+    expect(JSON.parse((await runPageTool("list_projects", {}, ctx)).content).projects.at(-1)).toMatchObject({ id: "50" });
+    mocks.projects.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    expect(JSON.parse((await runPageTool("list_projects", {}, ctx)).content)).toEqual({ projects: [], note: "No projects." });
+  });
+
+  it("exposes strict schemas for browsing projects and choosing a project for every new page kind", () => {
+    const tools = toResponsesTools(pageToolDefinitions());
+    expect(tools.find(t => t.name === "list_projects")).toMatchObject({
+      strict: true, parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
+    });
+    for (const kind of ["note", "whiteboard", "slides"]) {
+      expect(tools.find(t => t.name === `propose_${kind}_create`)).toMatchObject({
+        strict: true, parameters: { required: expect.arrayContaining(["parentId", "projectId"]),
+          properties: { projectId: { type: ["string", "null"], description: expect.stringContaining("list_projects") } } },
+      });
+    }
+  });
+
+  describe("project destinations", () => {
+    const project = { id: "pr", name: "  Mail  " };
+    const args = { title: "Plan", parentId: null, projectId: " pr " };
+    it.each(["note", "whiteboard", "slides"])("validates and persists the project for %s, including old calls without an ID", async (kind) => {
+      const tool = `propose_${kind}_create`;
+      const value = { ...args, ...(kind === "slides" ? { slides: [{ title: "Introduction", body: "Hello" }] } : {}) };
+      expect(await runPageTool(tool, { ...value, projectId: false }, ctx)).toMatchObject({ isError: true, content: "projectId must be a project ID or null." });
+      mocks.findProject.mockResolvedValueOnce(project);
+      const result = await runPageTool(tool, value, ctx);
+      expect(mocks.findProject).toHaveBeenCalledWith({ where: { id: "pr", userId: "mine" }, select: { id: true, name: true } });
+      expect(result.events?.[0]).toMatchObject({ type: "notefable.create_proposal", pageKind: kind, projectId: "pr", projectName: "Mail" });
+      for (const projectId of [undefined, null, "  "]) {
+        const legacy = await runPageTool(tool, { ...value, projectId }, ctx);
+        expect(legacy.events?.[0]).toMatchObject({ type: "notefable.create_proposal" });
+        expect(legacy.events?.[0]).not.toHaveProperty("projectId");
+      }
+      expect(mocks.findProject).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(["note", "whiteboard", "slides"])("maintains project through a revised %s creation draft", async kind => {
+      const { PageDrafts } = await import("./drafts");
+      const context = { ...ctx, drafts: new PageDrafts(ctx.userId, ctx.sessionId), autoApply: true, panelPageId: "panel" };
+      const tool = `propose_${kind}_create`;
+      const value = { ...args, draft: true, ...(kind === "slides" ? { slides: [{ title: "Introduction", body: "Hello" }] } : {}) };
+      const one = await runPageTool(tool, value, context);
+      expect(one.events).toBeUndefined();
+      const { noteId, version } = JSON.parse(one.content);
+      const two = await runPageTool(`propose_${kind}_edit`, { noteId, version, title: "Final", edits: [], operations: [] }, context);
+      expect(two.isError).toBeFalsy();
+      expect(mocks.createProposal).not.toHaveBeenCalled();
+      mocks.findProject.mockResolvedValueOnce(project);
+      mocks.findFirst.mockResolvedValueOnce({ projectId: "otherProject" });
+      const result = await runPageTool("finish_page_draft", { noteId, version: JSON.parse(two.content).version, action: "submit" }, context);
+      expect(result.events?.[0]).toMatchObject({ title: "Final", pageKind: kind, projectName: "Mail", projectId: "pr", status: "pending" });
+      expect(mocks.apply).not.toHaveBeenCalled();
+      expect(mocks.createProposal).toHaveBeenCalledTimes(1);
+    });
+
+    it("caps IDs before checking ownership and rejects an unknown or unowned ID", async () => {
+      mocks.findProject.mockResolvedValueOnce(null);
+      const result = await runPageTool("propose_whiteboard_create", { ...args, projectId: "  " + "x".repeat(201) }, ctx);
+      expect(mocks.findProject).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "x".repeat(200), userId: "mine" } }));
+      expect(result).toMatchObject({ isError: true, label: "Page proposal rejected", content: expect.stringContaining("list_projects") });
+      expect(mocks.createProposal).not.toHaveBeenCalled();
+    });
+
+    it("retains only the parent when the project matches", async () => {
+      mocks.findFirst.mockResolvedValueOnce({ id: "p", title: "", projectId: "pr" });
+      mocks.findProject.mockResolvedValueOnce(project);
+      const result = await runPageTool("propose_note_create", { ...args, parentId: "p" }, ctx);
+      expect(result.events?.[0]).toMatchObject({ parentId: "p", parentTitle: "" });
+      expect(result.events?.[0]).not.toHaveProperty("projectId");
+      expect(result.events?.[0]).not.toHaveProperty("projectName");
+    });
+
+    it.each(["missing", "conflict", "no project", "query error", "panel error", "save error", "abort"])("discards copied files on %s", async reason => {
+      const copiedFiles = ["user/mine/notes/copied.png"];
+      const controller = new AbortController();
+      const parentId = reason === "conflict" || reason === "no project" ? "p" : null;
+      vi.spyOn(PAGE_ADAPTERS.note.create!, "propose").mockResolvedValueOnce({
+        title: "Plan", icon: null, content: "", parentId, projectId: "pr", proposed: { title: "Plan", blocks: [] }, copiedFiles,
+      });
+      if (parentId) mocks.findFirst.mockResolvedValueOnce({ id: "p", title: "Parent", projectId: reason === "conflict" ? "other" : null });
+      if (reason === "query error") mocks.findProject.mockRejectedValueOnce(new Error("offline"));
+      else mocks.findProject.mockImplementationOnce(async () => {
+        if (reason === "abort") controller.abort();
+        return reason === "missing" ? null : project;
+      });
+      if (reason === "panel error") mocks.findFirst.mockRejectedValueOnce(new Error("offline"));
+      if (reason === "save error") mocks.createProposal.mockRejectedValueOnce(new Error("offline"));
+      const pending = runPageTool("propose_note_create", args, { ...ctx, signal: controller.signal, autoApply: reason === "panel error", panelPageId: "panel" });
+      if (reason.endsWith("error")) await expect(pending).rejects.toThrow("offline");
+      else if (reason === "abort") expect(await pending).toMatchObject({ isError: true, code: "stopped" });
+      else expect(await pending).toMatchObject({ isError: true, label: "Note proposal rejected", content: expect.stringContaining(reason === "missing" ? "project was not found" : "parentId determines") });
+      expect(mocks.discard).toHaveBeenCalledWith(copiedFiles);
+      if (reason !== "save error") expect(mocks.createProposal).not.toHaveBeenCalled();
+    });
+
+    it("auto-applies only inside the live panel's project", async () => {
+      mocks.apply.mockResolvedValue({ ok: true, status: "applied", kind: "create", page: { id: "new1" } });
+      for (const panelProject of ["pr", "other", null, "missing", "no panel"]) {
+        mocks.findProject.mockResolvedValueOnce(project);
+        const panelPageId = panelProject === "no panel" ? undefined : "panel";
+        if (panelPageId) mocks.findFirst.mockResolvedValueOnce(panelProject === "missing" ? null : { projectId: panelProject });
+        const result = await runPageTool("propose_note_create", args, { ...ctx, autoApply: true, panelPageId });
+        expect(JSON.parse(result.content).applied).toBe(panelProject === "pr");
+      }
+      expect(mocks.apply).toHaveBeenCalledTimes(1);
+      expect(mocks.apply).toHaveBeenCalledWith("mine", "prop1", { auto: true, panelPageId: "panel" });
+      expect(mocks.findFirst).toHaveBeenCalledWith({ where: { id: "panel", userId: "mine", deletedAt: null }, select: { projectId: true } });
     });
   });
 

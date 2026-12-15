@@ -277,6 +277,7 @@ export const ruServer: Record<string, string> = {
   "The page was locked, so the change was not applied automatically.": "Страница была заблокирована, поэтому изменение не было применено автоматически.",
   "Invalid page list": "Неверный запрос списка страниц",
   "Listed pages": "Список страниц получен",
+  "Listed projects": "Список проектов получен",
   "Applied edits to “{title}”": "Изменения в «{title}» применены",
   "Created page “{title}”": "Создана страница «{title}»",
   "Preview failed": "Не удалось создать превью",

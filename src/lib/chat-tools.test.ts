@@ -201,7 +201,7 @@ describe("tool budget", () => {
     expect(isNearDeadline(undefined)).toBe(false);
     expect(isNearDeadline(Date.now() + 30_000)).toBe(true);
     expect(isNearDeadline(Date.now() + 120_000)).toBe(false);
-    expect(["search_notes", "list_pages", "read_note", "list_chat_attachments", "preview_page"].every(isReadOnlyTool)).toBe(true);
+    expect(["search_notes", "list_pages", "list_projects", "read_note", "list_chat_attachments", "preview_page"].every(isReadOnlyTool)).toBe(true);
     expect(["propose_note_edit", "propose_slides_create"].some(isReadOnlyTool)).toBe(false);
   });
 });

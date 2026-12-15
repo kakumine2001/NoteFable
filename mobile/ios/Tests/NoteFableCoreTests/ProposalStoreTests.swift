@@ -220,7 +220,7 @@ final class ProposalStoreTests: XCTestCase {
         // 页面在回收站里：不给"打开"。
         XCTAssertNil(state.openPageId(isEdit: false))
         let change = await changes.next()
-        XCTAssertEqual(change, ProposalChangeEvent(pageId: "new-page", created: false, trashedIds: ["new-page", "child"]))
+        XCTAssertEqual(change, ProposalChangeEvent(pageId: "new-page", created: true, trashedIds: ["new-page", "child"]))
     }
 
     @MainActor
