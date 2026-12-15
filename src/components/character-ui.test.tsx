@@ -194,7 +194,7 @@ describe("product-wide character touchpoints & AI reply de-branding", () => {
     expect(failedImageReplyHtml).not.toContain(">NoteFable<");
   });
 
-  it("keeps a single accessible label on pure images but preserves illustrated and activity headers", () => {
+  it("hides pure image headers even with activity and keeps illustrated avatars still", () => {
     const render = (content: string, search: boolean, image: boolean) => renderToStaticMarkup(
       createElement(ChatMessage, {
         message: {
@@ -208,11 +208,25 @@ describe("product-wide character touchpoints & AI reply de-branding", () => {
     expect(pure).not.toContain("notion-role-label");
     expect(pure.match(/AI reply/g)).toHaveLength(1);
     expect(render("Text",false,true)).toContain("notion-role-label");
-    expect(render("",true,true)).toContain('data-state="searching"');
+    expect(render("",true,true)).not.toContain("notion-role-label");
+    expect(render("Text",true,true)).toContain('data-state="idle"');
+    expect(render("Text",true,true)).toContain('data-animated="false"');
     const search = render("Text",true,false);
     expect(search).toContain('data-prop="lens"');
     expect(search).toContain('height="28"');
     expect(render("Text",false,false)).toContain('data-prop="pencil"');
+  });
+
+  it("uses the selected preset for the postcard and Quill for uploaded images", () => {
+    for (const [icon, id] of [["character:loop", "loop"], ["character:orbit", "orbit"], ["data:image/png;base64,AAAA", "quill"]]) {
+      mockSavedIcon.current = icon;
+      const html = renderToStaticMarkup(createElement(ChatMessage, {
+        message: {id:"m",role:"ASSISTANT",content:"",isGeneratingImage:true},
+        isStreaming:true,thinkingSeconds:0,
+      }));
+      expect(html).toContain(`data-artist="${id}"`);
+      expect(html).not.toContain("notion-role-label");
+    }
   });
 
   it("falls back to Quill when a custom image data URL fails to decode, and retries when the saved image changes", () => {

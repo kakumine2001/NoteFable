@@ -196,3 +196,37 @@ fun characterFrame(id: CharacterId, state: CharacterState, seconds: Float? = nul
     val pose = CharacterStatePose(y, angle, sx, accent, dx, dy, lid * (1 - 0.8f * joy))
     return MascotFrame(pose, x, sy, joy, anchor.x + (if (high) anchor.top else 0f), anchor.y, parts)
 }
+
+fun MascotFrame.blendFrom(prior: MascotFrame?, elapsedMs: Long): MascotFrame {
+    if (prior == null || elapsedMs >= 140) return this
+    val v = 1 - elapsedMs.coerceAtLeast(0L) / 140f
+    fun mix(a: Float, b: Float) = a + (b - a) * (1 - v * v * v)
+    val a = prior.pose
+    val b = pose
+    return copy(
+        bodyX = mix(prior.bodyX, bodyX), scaleY = mix(prior.scaleY, scaleY), joy = mix(prior.joy, joy),
+        pose = CharacterStatePose(
+            mix(a.bodyOffsetY, b.bodyOffsetY), mix(a.bodyTiltDeg, b.bodyTiltDeg), mix(a.bodyScale, b.bodyScale),
+            mix(a.accentDeg, b.accentDeg), mix(a.gazeX, b.gazeX), mix(a.gazeY, b.gazeY), mix(a.eyeScaleY, b.eyeScaleY),
+        ),
+    )
+}
+
+data class PostcardPose(
+    val time: Float, val u: Float, val hills: Boolean, val intro: Float,
+    val pencilX: Float, val pencilY: Float, val angle: Float, val blink: Float,
+)
+
+fun postcardPose(seconds: Float?): PostcardPose {
+    val t = seconds ?: 0f
+    val beat = if (seconds == null) 0.681f else t / 8.6f + 0.05f
+    val u = beat % 1f
+    val f = ramp(u, 0.04f, 0.70f) - ramp(u, 0.795f, 1f)
+    val lift = ramp(u, 0.7f, 0.79f) * (1 - ramp(u, 0.88f, 1f))
+    val blink = ((t + 0.8f) % 4.73f - 3.17f) / 0.076f
+    return PostcardPose(
+        t, u, beat.toInt() % 2 == 1, if (seconds == null) 0f else 1 - ramp(t, 0f, 0.32f),
+        -119 + 237 * f, -56 + 109 * f + 6 * sin(f * PI.toFloat() * 4) - 17 * lift,
+        0.66f - 0.17f * f + 0.045f * cos(3 * t), if (seconds == null) 1f else 1 - 0.93f * exp(-blink * blink),
+    )
+}

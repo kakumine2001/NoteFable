@@ -1,15 +1,26 @@
 package com.kakumine.notefable.ui
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,13 +40,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.ui.platform.LocalTextToolbar
-import androidx.compose.runtime.key
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,7 +55,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,8 +67,10 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -68,8 +80,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import coil3.compose.AsyncImage
 import com.kakumine.notefable.BuildConfig
-import com.kakumine.notefable.R
 import com.kakumine.notefable.NoteFableApp
+import com.kakumine.notefable.R
 import com.kakumine.notefable.data.ActivityStep
 import com.kakumine.notefable.data.CharacterState
 import com.kakumine.notefable.data.GeneratedImageDto
@@ -79,10 +91,10 @@ import com.kakumine.notefable.data.ReportTarget
 import com.kakumine.notefable.data.WebCitation
 import com.kakumine.notefable.data.mergeProposals
 import com.kakumine.notefable.data.progressSteps
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 // 回答一回合（网页 chat-message.tsx 的助手部分），从上到下：
 // 标签 → 过程面板（等待中或有步骤时）→ 生成的图片 / 生成中占位 → 正文 → 提案卡片 → 失败文 → 操作行。
@@ -105,10 +117,10 @@ internal fun AssistantTurn(
     val saveImage = rememberImageSaver()
     // A remounted, already finished row may still have an inline source. Only reveal a
     // result in a row that was showing its generation placeholder.
-    var watchedGeneration by remember(message.key) { mutableStateOf(message.generatingImage) }
     var firstDeliveredImageId by remember(message.key) { mutableStateOf<String?>(null) }
-    if (message.generatingImage) watchedGeneration = true
-    if (watchedGeneration && firstDeliveredImageId == null && message.images.isNotEmpty()) {
+    var postcardStart by remember(message.key) { mutableStateOf<Long?>(null) }
+    if (message.drawingImage && postcardStart == null) postcardStart = SystemClock.uptimeMillis()
+    if (postcardStart != null && firstDeliveredImageId == null && message.images.isNotEmpty()) {
         firstDeliveredImageId = message.images.first().id
     }
     // 网页 shouldShowThinking：还在等、没有正文也没有图片。
@@ -129,31 +141,55 @@ internal fun AssistantTurn(
     val aiReplyLabel = stringResource(R.string.ai_reply)
     val headerLabel = if (modelLabel != null) "$aiReplyLabel · $modelLabel" else aiReplyLabel
 
-    val hideHeader = message.hideAssistantHeader(displayed.body, thinking || progress.isNotEmpty())
+    val hideHeader = message.hideAssistantHeader(displayed.body)
+    val animate = ValueAnimator.areAnimatorsEnabled()
+    val visibility = remember(message.key) { MutableTransitionState(!hideHeader) }
+    visibility.targetState = !hideHeader
+    var lastLabel by remember(message.key) { mutableStateOf(modelLabel) }
+    if (!hideHeader) lastLabel = modelLabel
+    val avatar = if (message.drawingImage || hideHeader) CharacterState.Idle else characterState
+    val duration = if (animate) 260 else 0
     Column(Modifier.fillMaxWidth().semantics { if (hideHeader) contentDescription = headerLabel }) {
         // AI 回答顶部只显示选中的角色与模型名（不再重复 NOTEFABLE 文字），保留无障碍说明。
         // 网页 .notion-role-label.is-assistant：角色 40px、间距 8、下距 8.8；模型名用正文字体 13px、500、灰色。
-        if (!hideHeader) Row(
-            Modifier.padding(bottom = 8.8.dp).semantics(mergeDescendants = true) { contentDescription = headerLabel },
-            verticalAlignment = Alignment.CenterVertically,
+        AnimatedVisibility(
+            visibleState = visibility,
+            modifier = if (hideHeader) Modifier.clearAndSetSemantics { } else Modifier,
+            enter = fadeIn(tween(duration)) + expandVertically(tween(duration, easing = FastOutSlowInEasing), expandFrom = Alignment.Top),
+            exit = fadeOut(tween(duration)) + shrinkVertically(tween(duration, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top),
         ) {
-            AppIcon(
-                40.dp,
-                Sm.Ink,
-                stage = CharacterStage.Chat,
-                state = characterState,
-                animated = characterState != CharacterState.Idle && characterState != CharacterState.Hidden,
-            )
-            if (modelLabel != null) {
-                Spacer(Modifier.width(8.dp))
-                Text(modelLabel, style = AssistantModelLabel)
+            Row(
+                Modifier.padding(bottom = 8.8.dp).semantics(mergeDescendants = true) { contentDescription = headerLabel },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AppIcon(
+                    40.dp,
+                    Sm.Ink,
+                    stage = CharacterStage.Chat,
+                    state = avatar,
+                    animated = avatar != CharacterState.Idle && avatar != CharacterState.Hidden,
+                )
+                lastLabel?.let { label ->
+                    Spacer(Modifier.width(8.dp))
+                    Text(label, style = AssistantModelLabel)
+                }
             }
         }
-        if (thinking || progress.isNotEmpty()) {
+        AnimatedVisibility(
+            visible = thinking || progress.isNotEmpty(),
+            enter = androidx.compose.animation.EnterTransition.None,
+            exit = if (message.drawingImage && animate) {
+                fadeOut(tween(260)) + shrinkVertically(tween(260), shrinkTowards = Alignment.Top)
+            } else androidx.compose.animation.ExitTransition.None,
+        ) {
             // 等待中是已等的秒数，完成后是正文出现前用的秒数（最少 1 秒）。
-            val seconds = if (thinking) rememberWaitingSeconds(message.startedAt)
+            val waiting = thinking || (message.drawingImage && progress.isEmpty())
+            val seconds = if (waiting) rememberWaitingSeconds(message.startedAt)
             else message.thinkingMs?.let { maxOf(1, (it / 1000.0).roundToInt()) }
-            ChatActivity(progress, thinking, seconds, onOpenNote = openNote)
+            // The steps can close while their summary remains tappable.
+            Box(Modifier.animateContentSize(tween(if (message.drawingImage) duration else 0))) {
+                ChatActivity(progress, waiting, seconds, onOpenNote = openNote)
+            }
         }
         if (message.images.isNotEmpty()) {
             // .generated-image-grid：最宽 576、间距 12、下距 13.6；每张圆角 16、极淡内细线，点击打开全屏查看器，右下角是下载键。
@@ -164,7 +200,7 @@ internal fun AssistantTurn(
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         GeneratedImage(
                             image = image,
-                            isFreshDelivery = watchedGeneration && image.id == firstDeliveredImageId,
+                            postcardStart = postcardStart.takeIf { image.id == firstDeliveredImageId },
                             onOpen = { displayedImage ->
                                 openViewer(
                                     ViewerImage(
@@ -181,8 +217,8 @@ internal fun AssistantTurn(
                 }
             }
         }
-        if (message.generatingImage && message.images.isEmpty()) {
-            Box(Modifier.padding(bottom = 13.6.dp)) { GeneratingImagePreview() }
+        if (message.drawingImage) {
+            Box(Modifier.padding(bottom = 13.6.dp)) { GeneratingImagePreview(requireNotNull(postcardStart)) }
         }
         if (displayed.body.isNotEmpty()) {
             val answer = @Composable { menu: Modifier ->
@@ -416,7 +452,7 @@ internal fun effectiveUrl(baseUrl: String, attempt: Int): String {
 @Composable
 private fun GeneratedImage(
     image: GeneratedImageDto,
-    isFreshDelivery: Boolean,
+    postcardStart: Long?,
     onOpen: (GeneratedImageDto) -> Unit,
     onSave: (GeneratedImageDto) -> Unit,
 ) {
@@ -431,7 +467,7 @@ private fun GeneratedImage(
     var failed by remember(image.id, attempt) { mutableStateOf(false) }
     val requestUrl = remember(source.dataUrl, attempt) { effectiveUrl(source.dataUrl, attempt) }
     val displayedSource = source.copy(dataUrl = requestUrl)
-    val fresh = isFreshDelivery && attempt <= 2
+    val fresh = postcardStart?.takeIf { attempt <= 2 }
     if (failed && attempt < 2 && effectiveUrl(source.dataUrl, 1) != source.dataUrl) {
         LaunchedEffect(image.id, attempt) {
             delay(if (attempt == 0) 500L else 800L)
@@ -449,7 +485,7 @@ private fun GeneratedImage(
         Box(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = if (!loaded && !fresh) 144.dp else 0.dp)
+                .heightIn(min = if (!loaded && fresh == null) 144.dp else 0.dp)
                 .clip(shape)
                 .background(Sm.pick(Color(0xFFFCFCFC), Sm.Sidebar))
                 .clickable(enabled = loaded, role = Role.Button) { onOpen(displayedSource) }
@@ -477,7 +513,7 @@ private fun GeneratedImage(
             )
         }
         if (!loaded) {
-            if (fresh) GeneratingImagePreview()
+            if (fresh != null) GeneratingImagePreview(fresh)
             return@Box
         }
         // 44dp 触控区包裹居中 36dp 圆形，视觉边缘距底与末端均为 12dp。
@@ -501,7 +537,7 @@ private fun GeneratedImage(
                 LucideIcon(Lucide.Download, 20.dp, Color.White)
             }
         }
-        if (fresh) PaperReveal(Modifier.matchParentSize())
+        if (fresh != null) PaperReveal(Modifier.matchParentSize(), fresh)
     }
     if (loaded) {
         (image.modelLabel ?: source.modelLabel)?.let { label ->

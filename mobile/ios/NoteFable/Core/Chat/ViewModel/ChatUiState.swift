@@ -83,8 +83,10 @@ struct UiMessage: Equatable, Sendable {
         self.versions = versions
     }
 
-    func hideAssistantHeader(body: String, hasActivity: Bool) -> Bool {
-        isImageAnswer && failure == nil && errorDetail == nil && !usageLimit && ChatText.isBlank(body) && !hasActivity
+    var drawingImage: Bool { generatingImage && images.isEmpty }
+
+    func hideAssistantHeader(body: String) -> Bool {
+        isImageAnswer && failure == nil && errorDetail == nil && !usageLimit && ChatText.isBlank(body)
     }
 
     /// 图片生成回合（生成中、已完成或生成失败）：回答顶部不标文字聊天模型名，提问不开放按文字改写。

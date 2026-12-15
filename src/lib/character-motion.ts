@@ -32,13 +32,19 @@ const bell = (p: number, mid: number, w: number) => 1 - ease(Math.abs(p - mid) /
 // four units below the other endpoints. Each later wave is a reflection.
 function inkLength(i: number, k: number) {
   const primitive = (z: number) => 0.5 * (z * Math.hypot(12, z) + 144 * Math.asinh(z / 12));
-  const segment = (start: number, delta: number, t: number) => (primitive(start + delta * t) - primitive(start)) / delta;
+  const segment = (start: number, delta: number, t: number) =>
+    (primitive(start + delta * t) - primitive(start)) / delta;
   return i === 0 ? segment(-22, 36, k) : segment(-22, 36, 1) + (i - 1) * segment(-14, 28, 1) + segment(-14, 28, k);
 }
 
 // An omitted clock selects the representative reduced-motion frame. Prop parts
 // following a book, note or lens are relative to that first part, in paint order.
-export function characterFrame(c: CharacterDefinition, s: CharacterState, seconds?: number, fab = false): CharacterFrame {
+export function characterFrame(
+  c: CharacterDefinition,
+  s: CharacterState,
+  seconds?: number,
+  fab = false,
+): CharacterFrame {
   const still = seconds === undefined;
   const t = still ? STILL_SECONDS[s] : seconds + (s === "responding" ? CharacterTiming.writingStart : 0);
   const m = c.motion,
@@ -152,7 +158,12 @@ export function characterFrame(c: CharacterDefinition, s: CharacterState, second
         k = z - i;
       const h = i === 0 ? -22 * k * (1 - k) - 4 * k * k : -4 + (i % 2 ? 14 : -14) * k * (1 - k);
       trace("scribble", inkLength(i, k), 1 - ramp(u, 0.77, 0.995), 196, 203);
-      add("pencil", 196 + 60 * (f - back), 203 + h - 30 * lift + 4 * back, 33 - 13 * f + 13 * back + 5 * rhythm - 8 * lift);
+      add(
+        "pencil",
+        196 + 60 * (f - back),
+        203 + h - 30 * lift + 4 * back,
+        33 - 13 * f + 13 * back + 5 * rhythm - 8 * lift,
+      );
       break;
     }
     case "drafting": {
@@ -257,5 +268,23 @@ export function characterFrame(c: CharacterDefinition, s: CharacterState, second
       sy: scale,
     },
     pivotY: highProp ? 70 : 151,
+  };
+}
+
+// Blend body and gaze only. Prop coordinates are local to each tool.
+export function blendCharacterFrame(previous: CharacterFrame, next: CharacterFrame, elapsedMs: number): CharacterFrame {
+  if (elapsedMs >= 140) return next;
+  const amount = 1 - (1 - Math.max(0, elapsedMs) / 140) ** 3;
+  const mix = (a: number, b: number) => a + (b - a) * amount;
+  const pose = { ...next.pose };
+  for (const key of Object.keys(pose) as Array<keyof CharacterStatePose>) {
+    pose[key] = mix(previous.pose[key], pose[key]);
+  }
+  return {
+    ...next,
+    pose,
+    bodyX: mix(previous.bodyX, next.bodyX),
+    scaleY: mix(previous.scaleY, next.scaleY),
+    joy: mix(previous.joy, next.joy),
   };
 }

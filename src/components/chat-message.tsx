@@ -21,6 +21,7 @@ import { useModels } from "@/components/models-provider";
 import { AppIcon } from "@/components/app-icon";
 import { deriveRunningCharacterActivity, type CharacterState } from "@/lib/characters";
 import type { Message, StoredProposal } from "@/types/chat";
+import { useExitValue } from "@/lib/use-exit-value";
 import { useT } from "@/components/i18n-provider";
 import { localizeFailureText } from "@/lib/failure-text";
 import { splitQuotedMessage } from "@/lib/chat-quote";
@@ -308,13 +309,17 @@ export const ChatMessage = memo(function ChatMessage({
   // 回答したモデルの表示名。未知の ID（廃止したモデルなど）は誤った名前を出さないよう省く。
   // 画像は選んだチャットモデルに関係なく OpenAI の画像 API で作るので、生成成功・生成中・失敗のいずれでも画像の回答には出さない。
   const isImageAnswer = hasGeneratedImages || !!message.isGeneratingImage || !!message.isImageTurn;
-  const hideAssistantHeader = isImageAnswer && !message.failed && !message.content.trim() && !shouldShowActivity;
-  const avatarState = characterState === "thinking" || characterState === "responding"
-    ? deriveRunningCharacterActivity(message.activity) ?? characterState
-    : characterState ?? "idle";
+  const hideAssistantHeader = isImageAnswer && !message.failed && !message.content.trim();
+  const avatarState = shouldShowImagePreview ? "idle"
+    : characterState === "thinking" || characterState === "responding"
+      ? deriveRunningCharacterActivity(message.activity) ?? characterState
+      : characterState ?? "idle";
   const modelLabel = message.role === "ASSISTANT" && message.model && !isImageAnswer
     ? modelOptions.find((option) => option.id === message.model)?.label
     : undefined;
+  const retainedLabel = useExitValue(hideAssistantHeader ? null : modelLabel ?? "", 260);
+  const waitingSeconds = useExitValue(shouldShowThinking && !activity.length ? activitySeconds ?? 0 : null, 260);
+  const fadingWait = shouldShowImagePreview && !shouldShowActivity && waitingSeconds !== null;
 
   const userImages =
     message.role === "USER"
@@ -348,20 +353,28 @@ export const ChatMessage = memo(function ChatMessage({
       <div className={message.role === "USER" ? "user-turn-column w-full min-w-0" : "w-full min-w-0"}>
         {/* 自分の発言にはラベルを付けない。回答の上は製品名を繰り返さず、選んだ AI キャラクターと必要なモデル名だけを出す。 */}
         {message.role === "ASSISTANT" && (
-          hideAssistantHeader ? <span className="sr-only">{t("AI reply")}</span> :
-          <div className="notion-role-label is-assistant">
-            <ReplyAvatar
-              size={characterSize}
-              layout="chat"
-              state={avatarState}
-              animated={avatarState !== "idle" && avatarState !== "hidden"}
-            />
+          <>
             <span className="sr-only">{t("AI reply")}</span>
-            {modelLabel && <span className="notion-role-model">{modelLabel}</span>}
-          </div>
-        )}
-        {shouldShowActivity && (
-          <ChatActivity steps={activity} isThinking={shouldShowThinking} seconds={activitySeconds} />
+            <div className="reply-header-slot" aria-hidden={hideAssistantHeader} inert={hideAssistantHeader}>
+              <div>
+                {retainedLabel !== null && (
+                  <div className="notion-role-label is-assistant">
+                    <ReplyAvatar size={characterSize} layout="chat" state={avatarState}
+                      animated={avatarState !== "idle" && avatarState !== "hidden"} />
+                    {retainedLabel && <span className="notion-role-model">{retainedLabel}</span>}
+                  </div>
+                )}
+              </div>
+            </div>
+            {(shouldShowActivity || fadingWait) && (
+              <div className="reply-header-slot" aria-hidden={fadingWait} inert={fadingWait}>
+                <div>
+                  <ChatActivity steps={activity} drawingImage={shouldShowImagePreview} isThinking={shouldShowThinking || fadingWait}
+                    seconds={fadingWait ? waitingSeconds : activitySeconds} />
+                </div>
+              </div>
+            )}
+          </>
         )}
         {message.role === "ASSISTANT" ? (
           <div className="markdown-body">

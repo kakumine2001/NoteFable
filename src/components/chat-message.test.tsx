@@ -16,7 +16,7 @@ vi.mock("@/components/i18n-provider", async () => {
   const { createTranslator } = await import("@/lib/i18n/translate");
   return { useT: () => createTranslator({}) };
 });
-vi.mock("@/components/models-provider", () => ({ useModels: () => ({ options: [] }) }));
+vi.mock("@/components/models-provider", () => ({ useModels: () => ({ options: [{id:"test-model",label:"Test model"}] }) }));
 vi.mock("@/components/app-icon", () => ({ AppIcon: () => null }));
 // 回答の Markdown の描き手の断片。開けるまで読み込みが終わらない（読み込み中の表示を確かめる）。
 let bodyGate: { ready: Promise<void>; open: () => void };
@@ -104,6 +104,7 @@ describe("ChatMessage live replies", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     document.body.innerHTML = "";
   });
 
@@ -202,6 +203,67 @@ describe("ChatMessage live replies", () => {
     await view.unmount();
   });
 
+  it("collapses a live text header as one unit, keeps thought steps accessible and restores on failure", async () => {
+    vi.useFakeTimers();
+    const view = mount();
+    const show = (patch:Partial<Message>) => view.render(<ChatMessage isStreaming={!patch.failed} thinkingSeconds={3}
+      message={{...reply,model:"test-model",activity:[{id:"thought",kind:"thought",text:"Thinking"}],...patch}} />);
+    await show({});
+    expect(view.container.textContent).toContain("Test model");
+    await show({isGeneratingImage:true});
+    const label = () => view.container.querySelector(".notion-role-label");
+    expect(label()?.closest("[inert]")?.getAttribute("aria-hidden")).toBe("true");
+    expect(label()?.textContent).toContain("Test model");
+    expect(view.container.querySelector(".paper-artist")).not.toBeNull();
+    expect(view.container.querySelector(".activity")?.closest("[inert]")).toBeNull();
+    await act(async () => { vi.advanceTimersByTime(260); });
+    expect(label()).toBeNull();
+    expect(view.container.querySelector(".activity")).not.toBeNull();
+    await show({isImageTurn:true,failed:true});
+    expect(label()).not.toBeNull();
+    expect(label()?.closest("[inert]")).toBeNull();
+    expect(view.container.textContent).not.toContain("Test model");
+    await view.unmount();
+  });
+
+  it("does not flash a header on manual generation or leave a ghost on reduced-motion transitions", async () => {
+    vi.stubGlobal("matchMedia", () => ({matches:true}));
+    const view = mount();
+    const show = (image: boolean, content = "") => view.render(
+      <ChatMessage isStreaming thinkingSeconds={1} message={{...reply,model:"test-model",content,isGeneratingImage:image}} />,
+    );
+    await show(true);
+    expect(view.container.querySelector(".notion-role-label")).toBeNull();
+    expect(view.container.querySelector(".paper-artist")?.getAttribute("data-artist")).toBe("quill");
+    await show(false);
+    expect(view.container.textContent).toContain("Test model");
+    await show(true);
+    expect(view.container.querySelector(".notion-role-label")).toBeNull();
+    expect(view.container.querySelector(".activity")).toBeNull();
+    await show(true,"Text");
+    expect(view.container.querySelector(".notion-role-label")).not.toBeNull();
+    await view.unmount();
+  });
+
+  it("keeps Loop's stroke-only inner seam out of the dark silhouette", async () => {
+    const { CharacterGraphic } = await import("./character-avatar");
+    const { getCharacterDefinition } = await import("@/lib/characters");
+    vi.stubGlobal("MutationObserver", window.MutationObserver);
+    const view = mount();
+    document.documentElement.dataset.theme = "dark";
+    try {
+      await view.render(<CharacterGraphic characterId="loop" />);
+      const loop = getCharacterDefinition("loop");
+      const layers = [...loop.backAccentPaths, ...loop.bodyPaths, ...loop.frontAccentPaths];
+      const rims = [...view.container.querySelectorAll('[stroke="#98ABC5"]')].map(p => p.getAttribute("d"));
+      expect(rims).toEqual(layers.filter(layer => layer.fill).map(layer => layer.d));
+      expect(rims).not.toContain(loop.bodyPaths.find(layer => !layer.fill)?.d);
+    } finally {
+      delete document.documentElement.dataset.theme;
+      await view.unmount();
+    }
+  });
+
   it("keeps the delivered image through history sync and retries a failed read without regenerating", async () => {
     const view = mount();
     const show = (id?: string, dataUrl = "", modelLabel?: string) => view.render(
@@ -271,6 +333,8 @@ describe("ChatMessage live replies", () => {
     });
     const drawing = view.container.querySelector(".paper-artist");
     expect(drawing).not.toBeNull();
+    expect(view.container.querySelector('.activity')?.closest('[inert]')).not.toBeNull();
+    await act(async () => { vi.advanceTimersByTime(260); });
     expect(view.container.querySelector(".activity")).toBeNull();
     const url = "/api/attachments/pic/image";
     await show({ ...reply, id: "saved", content: "Caption", generatedImages: [{ id: "pic", dataUrl: url, mimeType: "image/png" }] });

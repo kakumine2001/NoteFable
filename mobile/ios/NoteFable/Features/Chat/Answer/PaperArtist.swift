@@ -1,10 +1,13 @@
 import SwiftUI
-import UIKit
 
 struct GeneratingImagePreview: View {
+    let startedAt: Date
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var arrived = false
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        PaperArtist()
+        let entering = !arrived && !reduceMotion && Date().timeIntervalSince(startedAt) < 0.3
+        PaperArtist(startedAt: startedAt)
             .aspectRatio(1.5, contentMode: .fit)
             .frame(maxWidth: 448)
             .overlay(alignment: .bottom) {
@@ -17,18 +20,24 @@ struct GeneratingImagePreview: View {
             }
             .clipShape(shape)
             .overlay { shape.strokeBorder(Color(light: 0x0F0F172A, dark: 0x1AFFFFFF), lineWidth: 1) }
+            .opacity(entering ? 0 : 1)
+            .scaleEffect(entering ? 0.98 : 1)
+            .onAppear {
+                withAnimation(reduceMotion ? nil : .timingCurve(0.22, 1, 0.36, 1, duration: 0.3)) { arrived = true }
+            }
     }
 }
 
 /// Only a newly delivered image turns the page. Reopening a conversation skips this overlay.
 struct PaperReveal: View {
+    let startedAt: Date
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var start = Date()
     @State private var finished = false
 
     var body: some View {
         if !reduceMotion && !finished {
-            PaperArtist(turn: start)
+            PaperArtist(startedAt: startedAt, turn: start)
                 .task {
                     try? await Task.sleep(for: .milliseconds(850))
                     if !Task.isCancelled { finished = true }
@@ -38,14 +47,21 @@ struct PaperReveal: View {
 }
 
 private struct PaperArtist: View {
+    let startedAt: Date
     var turn: Date? = nil
+    @Environment(AppEnvironment.self) private var app
+    private var character: CharacterId {
+        if case .character(let id) = resolveAppIcon(app.appIcon.icon) { return id }
+        return .default
+    }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || phase != .active)) { frame in
-            let seconds = reduceMotion ? 0 : frame.date.timeIntervalSinceReferenceDate
+        let actor = MascotArt.art(for: character)
+        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion || phase != .active)) { frame in
+            let pose = PostcardPose(seconds: reduceMotion ? nil : max(0, frame.date.timeIntervalSince(startedAt)))
             let t = turn.map { min(1, max(0, frame.date.timeIntervalSince($0) / 0.84)) } ?? 0
             Canvas { context, size in
                 let w = size.width
@@ -63,7 +79,7 @@ private struct PaperArtist: View {
                 var art = context
                 art.translateBy(x: (w - scale * 600) / 2, y: (h - scale * 400) / 2)
                 art.scaleBy(x: scale, y: scale)
-                Self.draw(in: art, dark: dark, clock: seconds * 0.82 + 2.66)
+                Self.draw(in: art, actor: actor, dark: dark, frame: pose)
 
                 if turn != nil {
                     let colors: [UInt32] = dark ? [0xFF45403A, 0xFF6C5C4B, 0xFF3E3936] : [0xFFDEC7A8, 0xFFFFF9E9, 0xFFFCF2DC]
@@ -80,66 +96,126 @@ private struct PaperArtist: View {
         .accessibilityHidden(true)
     }
 
-    // Crop the shared 2× artwork once. Only the pencil path, tilt and glints change each frame.
-    private static let sheet = UIImage(named: "paper_artist")?.cgImage
-    private static func sprite(_ x: Int, _ y: Int, _ width: Int, _ height: Int) -> Image? {
-        let rect = CGRect(x: x * 2, y: y * 2, width: width * 2, height: height * 2)
-        return sheet?.cropping(to: rect).map { Image(decorative: $0, scale: 2) }
-    }
-    private static let day = sprite(0, 0, 600, 400)
-    private static let night = sprite(0, 400, 600, 400)
-    private static let open = sprite(0, 800, 150, 160)
-    private static let blink = sprite(150, 800, 150, 160)
-    private static let shadow = sprite(300, 860, 170, 40)
-    private static let glint = sprite(472, 868, 24, 24)
-
-    private static func draw(in context: GraphicsContext, dark: Bool, clock: Double) {
-        if let background = dark ? night : day {
-            context.draw(background, in: CGRect(x: 0, y: 0, width: 600, height: 400))
-        }
-        let phase = clock.truncatingRemainder(dividingBy: 5)
-        let forward = clock.truncatingRemainder(dividingBy: 10) < 5
-        let t = phase / 5
-        let progress = t * t * (3 - 2 * t)
-        let u = forward ? progress : 1 - progress
-        let edge = min(phase, 5 - phase)
-        let lift = exp(-40 * edge * edge)
-        func height(_ p: Double, _ ridge: Bool) -> Double {
-            let a = Double.pi * p
-            let amplitude = ridge ? 49 - 25 * cos(6.4 * a) + 15 * sin(3 * a) : 44 + 17 * sin(3 * a)
-            return 253 - sin(a) * amplitude
-        }
-        let ink = Color(argb: dark ? 0xFFFF9A52 : 0xFFE46732)
-        func trace(_ ridge: Bool, from start: Double, to end: Double, opacity: Double) {
-            var path = Path()
-            path.move(to: CGPoint(x: 123 + 394 * start, y: height(start, ridge)))
-            for index in 1...120 {
-                let p = start + (end - start) * Double(index) / 120
-                path.addLine(to: CGPoint(x: 123 + 394 * p, y: height(p, ridge)))
-            }
-            context.stroke(path, with: .color(ink.opacity(opacity)), style: StrokeStyle(lineWidth: 3.35, lineCap: .round))
-        }
-        trace(!forward, from: 0, to: 1, opacity: 1 - progress)
-        trace(forward, from: forward ? 0 : u, to: forward ? u : 1, opacity: 1)
-
-        let x = 123 + 394 * u
-        let y = height(u, forward) - 21 * lift
-        if let shadow { context.draw(shadow, in: CGRect(x: x - 131, y: 270, width: 170, height: 40)) }
-        if let face = clock.truncatingRemainder(dividingBy: 3.62) < 0.14 ? blink : open {
-            var artist = context
-            artist.translateBy(x: x, y: y)
-            artist.rotate(by: .radians(0.068 * sin(clock * 3.6) + 0.05 * sin(clock * .pi / 5)))
-            artist.draw(face, in: CGRect(x: -105, y: -138, width: 150, height: 160))
-        }
-        if let glint {
-            var spark = context
-            for index in 0..<3 {
-                let age = (clock * 1.5 + Double(index) / 3).truncatingRemainder(dividingBy: 1)
-                let side = (1 - age) * 12
-                let dx = (forward ? -1.0 : 1.0) * (7 + 29 * age)
-                spark.opacity = (1 - age) * (1 - lift)
-                spark.draw(glint, in: CGRect(x: x + dx - side / 2, y: y - 27 * age - side / 2, width: side, height: side))
+    private static let paths = PostcardArt.paths.mapValues { SVGPath.path($0) }
+    private static let dots: Path = {
+        var path = Path()
+        for y in stride(from: 10, to: 400, by: 20) {
+            for x in stride(from: 10, to: 600, by: 20) {
+                path.addEllipse(in: CGRect(x: Double(x) - 1.25, y: Double(y) - 1.25, width: 2.5, height: 2.5))
             }
         }
+        return path
+    }()
+
+    private static func draw(in context: GraphicsContext, actor: MascotArt, dark: Bool, frame: PostcardPose) {
+        let colors = dark ? PostcardArt.dark : PostcardArt.light
+        func color(_ name: String) -> Color { Color(argb: colors[name]!) }
+        let ink = color("ink"), sky = color("sky"), sun = color("sun")
+        let paper = color("paper"), wash = color("wash"), guide = color("guide")
+        let t = frame.time, u = frame.u
+        func smooth(_ a: Double, _ b: Double) -> Double { PostcardPose.smooth(a, b, u) }
+        func stroke(_ w: Double, _ dash: [CGFloat] = []) -> StrokeStyle {
+            StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round, dash: dash)
+        }
+        func paint(_ c: GraphicsContext, _ name: String, _ fill: Color? = nil, _ w: Double = 4, _ edge: Color? = nil) {
+            let path = paths[name]!
+            if let fill { c.fill(path, with: .color(fill)) }
+            c.stroke(path, with: .color(edge ?? ink), style: stroke(w))
+        }
+        func place(_ parent: GraphicsContext, _ x: Double, _ y: Double, _ angle: Double = 0, _ scale: Double = 1) -> GraphicsContext {
+            var c = parent
+            c.translateBy(x: x, y: y)
+            c.rotate(by: .radians(angle))
+            c.scaleBy(x: scale, y: scale)
+            return c
+        }
+        func star(_ x: Double, _ y: Double, _ radius: Double, _ fill: Color) {
+            let c = place(context, x, y, 0, radius / 26)
+            let path = MascotArt.props["star"]![0].1
+            c.fill(path, with: .color(fill))
+            c.stroke(path, with: .color(ink), style: stroke(6.2))
+        }
+        context.fill(dots, with: .color(guide.opacity(0.46)))
+        let peek = sin(t * 1.55), look = sin(.pi * u)
+        let gaze = actor.spec.id == .loop ? 0.46 : 1.0
+        var figure = place(context, 115 - 4 * peek + 9 * frame.intro, 207 + 6 * peek + 12 * frame.intro,
+                           -0.29 + 0.05 * peek + 0.06 * frame.intro, 0.76)
+        figure.translateBy(x: -120, y: -120)
+        let pose = CharacterStatePose(0, 0, 1, 0, (3 + 5 * look) * gaze, (-8 + 7 * look) * gaze, frame.blink)
+        let body = MascotFrame(pose: pose, bodyX: 0, scaleY: 1, joy: 0, propX: 0, propY: 0, parts: [])
+        MascotRenderer.drawBody(actor, frame: body, dark: dark, in: figure)
+        paint(context, "peek")
+
+        let card = place(context, 314, 175 + 8 * frame.intro, -0.083)
+        let shadow = Path(roundedRect: CGRect(x: -144, y: -99, width: 310, height: 225), cornerRadius: 8, style: .circular)
+        card.fill(shadow, with: .color(color("shadow")))
+        paint(card, "frame", paper, 5.4)
+        let inset = Path(roundedRect: CGRect(x: -136, y: -92, width: 270, height: 168), cornerRadius: 2, style: .circular)
+        card.fill(inset, with: .color(color("leaf")))
+        var grid = card
+        grid.clip(to: inset)
+        paint(grid, "grid", nil, 1.4, guide)
+        var scene = grid
+        scene.opacity = 1 - smooth(0.81, 0.99)
+        let open = smooth(0.01, 0.42)
+        let skyRect = CGRect(x: -76 - open * 265, y: 61 - open * 191, width: open * 530, height: open * 382)
+        scene.fill(Path(ellipseIn: skyRect), with: .color(wash))
+        let radius = smooth(0.18, 0.43) * 26
+        if radius >= 0.1 {
+            let light = place(scene, frame.hills ? -54 : 37, -18, 0, radius / 30)
+            let circle = Path(ellipseIn: CGRect(x: -30, y: -30, width: 60, height: 60))
+            light.fill(circle, with: .color(sun))
+            light.stroke(circle, with: .color(ink), style: stroke(3.8))
+            for i in 0..<8 { paint(place(light, 0, 0, Double.pi * Double(i) / 4), "ray", nil, 3.6) }
+        }
+        let m = smooth(0.275, 0.655)
+        var land = scene
+        land.clip(to: Path(CGRect(x: -138, y: -93, width: 276 * m, height: 170)))
+        if frame.hills {
+            paint(land, "hills", paper)
+            paint(land, "river", sky, 4.5)
+            func pine(_ x: Double, _ y: Double, _ k: Double) {
+                let c = place(land, x, y, 0, k)
+                paint(c, "trunk", nil, 5)
+                paint(c, "pine", ink, 3.4)
+            }
+            pine(74, 12, 0.9)
+            pine(41, 24, 0.63)
+            pine(-96, 64, 0.55)
+        } else {
+            paint(land, "mountain", paper, 4.8)
+            paint(land, "snow", wash, 3.7)
+            paint(land, "ridge", sky, 4.5)
+            paint(land, "water", wash)
+            paint(land, "ripple", nil, 4, sky)
+        }
+        let f = smooth(0.47, 0.8)
+        if f > 0.01 {
+            let flight = place(scene, -24 + 138 * f, -53 - 16 * f - 6 * sin(.pi * f), 0, PostcardPose.smooth(0, 0.18, f))
+            flight.stroke(paths["trail"]!, with: .color(sky), style: stroke(2.8, [4, 6]))
+            let plane = place(flight, 0, 0, 0.27, 0.35)
+            paint(plane, "plane", paper, 5.5)
+            paint(plane, "folds", nil, 5.5)
+        }
+        grid.opacity = 0.18
+        for x in [-46.0, 44.0] {
+            for y in [-36.0, 20.0] { paint(place(grid, x, y), "cross", nil, 1.7) }
+        }
+        card.stroke(inset, with: .color(ink), style: stroke(3.4))
+        paint(card, "caption", nil, 4, guide)
+        for (i, tint) in [sky, sun, color("orange")].enumerated() {
+            let dot = CGRect(x: 101.3 + Double(i) * 13, y: 89.3, width: 7.4, height: 7.4)
+            card.fill(Path(ellipseIn: dot), with: .color(tint))
+        }
+        var tape = place(card, -130, -100, -0.44)
+        tape.opacity = 0.91
+        paint(tape, "tape", sun, 2.8)
+        tape.opacity = 0.35
+        paint(tape, "shine", nil, 3, paper)
+        let pencil = PropPart(name: "pencil", x: frame.pencilX, y: frame.pencilY, angle: frame.angle * 180 / .pi,
+                              sx: 0.84, sy: 0.84, opacity: 1, length: nil, color: nil)
+        MascotRenderer.drawProps([pencil], dark: dark, in: card)
+        star(503, 89, 16 + 2 * sin(t * 1.6), sun)
+        star(527, 115, 8, color("orange"))
     }
 }

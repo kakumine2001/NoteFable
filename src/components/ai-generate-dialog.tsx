@@ -18,6 +18,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNod
 import "@/components/chat-project-settings.css";
 import { AppIcon } from "@/components/app-icon";
 import { GuestLimitPrompt, StorageLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
+import { useExitValue } from "@/lib/use-exit-value";
 import { useT } from "@/components/i18n-provider";
 import { displayPageTitle, pageTitleClassName } from "@/lib/page-title";
 import { isChunkLoadFailedMessage, reloadPage } from "@/lib/chunk-load-error";
@@ -196,6 +197,8 @@ export function AiGenerateDialog({
   const ready = view.phase === "ready" ? view : null;
   const screen = screenOf(view);
   const mascotState = mascotStateOf(view, screen);
+  const stageVisible = ["loading", "working", "working-outline", "done"].includes(screen);
+  const headerState = useExitValue(stageVisible ? null : mascotState, 220);
   const activeKind: AiGenerateKind = ready
     ? (kinds.includes(ready.draft.kind) ? ready.draft.kind : kinds[0])
     : kinds[0];
@@ -325,7 +328,7 @@ export function AiGenerateDialog({
         {view.phase === "loading" ? (
           <div className="ai-gen-stage">
             <div className="ai-gen-stage-mascot is-working">
-              <AppIcon size={44} animated state="thinking" />
+              <AppIcon size={44} layout="chat" animated state="thinking" />
             </div>
             <p role="status" className="ai-gen-stage-title">{t("Loading…")}</p>
           </div>
@@ -346,7 +349,7 @@ export function AiGenerateDialog({
       <div className="ai-gen-body">
         <div className={`ai-gen-stage is-${ready.job.kind}`}>
           <div className={`ai-gen-stage-mascot is-done is-${ready.job.kind}`}>
-            <AppIcon size={48} animated state="completed" />
+            <AppIcon size={48} layout="chat" animated state="completed" />
           </div>
           <p role="status" className="ai-gen-stage-title">
             {t("Created “{title}” in Workspace.", { title: displayPageTitle(ready.job.page.title, t, ready.job.kind) })}
@@ -438,7 +441,7 @@ export function AiGenerateDialog({
         <div className="ai-gen-body">
           <div className={`ai-gen-stage is-${activeKind}`}>
             <div className={`ai-gen-stage-mascot is-working is-${activeKind}`}>
-              <AppIcon size={52} animated state={mascotState} />
+              <AppIcon size={52} layout="chat" animated state={mascotState} />
             </div>
             <p role="status" className="ai-gen-stage-title">{status.title}</p>
             <p className="ai-gen-stage-sub">{status.subtitle}</p>
@@ -530,9 +533,13 @@ export function AiGenerateDialog({
             >
               <ArrowLeft size={16} className="rtl-mirror" />
             </button>
-          ) : ["loading", "working", "working-outline", "done"].includes(screen) ? null : (
-            <span className="ai-gen-header-mascot" aria-hidden="true">
-              <AppIcon size={28} animated state={mascotState} />
+          ) : (
+            <span className="ai-gen-icon-slot" data-closed={stageVisible} aria-hidden="true">
+              <span>{headerState !== null && (
+                <span className="ai-gen-header-mascot">
+                  <AppIcon size={28} animated={!stageVisible} state={headerState} layout="chat" />
+                </span>
+              )}</span>
             </span>
           )}
           <h2 id={titleId} className="ai-gen-title">{headerTitle}</h2>

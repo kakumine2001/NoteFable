@@ -177,12 +177,29 @@ final class CharactersTests: XCTestCase {
 
     func testPureImageHeader() {
         var message = UiMessage("a", .assistant, "", generatingImage: true)
-        XCTAssertTrue(message.hideAssistantHeader(body: "", hasActivity: false))
+        XCTAssertTrue(message.hideAssistantHeader(body: ""))
         message.generatingImage = false
-        XCTAssertTrue(message.hideAssistantHeader(body: " ", hasActivity: false))
-        XCTAssertFalse(message.hideAssistantHeader(body: "", hasActivity: true))
-        XCTAssertFalse(message.hideAssistantHeader(body: "Text", hasActivity: false))
+        XCTAssertTrue(message.hideAssistantHeader(body: " "))
+        message.activity = [.thought(id: "t", text: "Thinking")]
+        XCTAssertTrue(message.hideAssistantHeader(body: ""))
+        message.generatingImage = true
+        XCTAssertTrue(message.drawingImage)
+        XCTAssertFalse(message.hideAssistantHeader(body: "Text"))
         message.errorDetail = "Failed"
-        XCTAssertFalse(message.hideAssistantHeader(body: "", hasActivity: false))
+        XCTAssertFalse(message.hideAssistantHeader(body: ""))
+    }
+
+    func testPostcardAndBodyTransitions() {
+        let still = PostcardPose(seconds: nil)
+        XCTAssertEqual(still.u, 0.681)
+        XCTAssertFalse(still.hills)
+        XCTAssertEqual(still.intro, 0)
+        XCTAssertEqual(PostcardPose(seconds: 0).u, 0.05)
+        XCTAssertTrue(PostcardPose(seconds: 8.6).hills)
+        for path in PostcardArt.paths.values { XCTAssertTrue(SVGPathData.isValid(path), path) }
+        let from = CharacterMotionTimeline.frame(.loop, .searching, seconds: 0.8)
+        let to = CharacterMotionTimeline.frame(.loop, .reading, seconds: 0.4)
+        XCTAssertEqual(to.blending(from: from, elapsed: 0).pose, from.pose)
+        XCTAssertEqual(to.blending(from: from, elapsed: 0.14).pose, to.pose)
     }
 }

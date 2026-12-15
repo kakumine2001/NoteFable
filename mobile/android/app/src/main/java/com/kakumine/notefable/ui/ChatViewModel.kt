@@ -119,8 +119,10 @@ data class UiMessage(
     val isImageAnswer: Boolean
         get() = imageTurn || generatingImage || images.isNotEmpty()
 
-    fun hideAssistantHeader(body: String, hasActivity: Boolean) =
-        isImageAnswer && errorDetail == null && failure == null && !usageLimit && body.isBlank() && !hasActivity
+    val drawingImage: Boolean get() = generatingImage && images.isEmpty()
+
+    fun hideAssistantHeader(body: String) =
+        isImageAnswer && errorDetail == null && failure == null && !usageLimit && body.isBlank()
 }
 
 /**

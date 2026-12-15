@@ -14,6 +14,8 @@ import {
 } from "../src/lib/characters";
 import {
   CHARACTER_ART,
+  POSTCARD_PATHS,
+  POSTCARD_COLORS,
   CHARACTER_TIMING,
   CHARACTER_PROP_VIEWBOX,
   CHARACTER_FAB_VIEWBOX,
@@ -27,7 +29,7 @@ function hexToKotlinArgb(hex: string | undefined): string {
   if (!hex || hex === "none") return "null";
   const clean = hex.replace(/^#/, "").toUpperCase();
   if (clean.length === 6) return `0xFF${clean}L`;
-  if (clean.length === 8) return `0x${clean}L`;
+  if (clean.length === 8) return `0x${clean.slice(6)}${clean.slice(0, 6)}L`;
   throw new Error(`Unsupported color hex: ${hex}`);
 }
 
@@ -153,6 +155,14 @@ fun characterDwellMs(from: CharacterState, to: CharacterState, elapsedMs: Long):
 data class PropAnchor(val x: Float, val y: Float, val lens: Float, val top: Float, val fabX: Float, val fabY: Float)
 data class PropPath(val d: String, val fill: String?, val stroke: String?, val width: Float, val opacity: Float)
 data class CharacterViewBox(val x: Float, val y: Float, val width: Float, val height: Float)
+
+object PostcardArt {
+    val paths = mapOf(
+${Object.entries(POSTCARD_PATHS).map(([key, path]) => `        "${key}" to "${path}",`).join("\n")}
+    )
+${Object.entries(POSTCARD_COLORS).map(([mode, colors]) => `    val ${mode} = mapOf(\n${Object.entries(colors)
+    .map(([key, color]) => `        "${key}" to ${hexToKotlinArgb(color)},`).join("\n")}\n    )`).join("\n")}
+}
 
 object CharacterTiming {
 ${Object.entries(CHARACTER_TIMING)

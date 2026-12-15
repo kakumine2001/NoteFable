@@ -2,6 +2,7 @@ package com.kakumine.notefable.ui
 
 import android.os.SystemClock
 import android.provider.Settings
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
@@ -54,8 +55,10 @@ import com.kakumine.notefable.data.CharacterPath
 import com.kakumine.notefable.data.CharacterProps
 import com.kakumine.notefable.data.CharacterState
 import com.kakumine.notefable.data.CharacterViewBox
+import com.kakumine.notefable.data.MascotFrame
 import com.kakumine.notefable.data.PropPart
 import com.kakumine.notefable.data.ResolvedAppIcon
+import com.kakumine.notefable.data.blendFrom
 import com.kakumine.notefable.data.characterDwellMs
 import com.kakumine.notefable.data.characterFrame
 import com.kakumine.notefable.data.resolveAppIcon
@@ -145,6 +148,7 @@ private fun parseCharacter(characterId: CharacterId): ParsedCharacter {
 
 private fun DrawScope.drawLayers(layers: List<ParsedLayer>, rim: Boolean) {
     if (rim) layers.forEach { layer ->
+        if (layer.fill == null) return@forEach
         drawPath(layer.path, Color(0xFF98ABC5), alpha = 0.78f, style = roundStroke((layer.strokeStyle?.width ?: 0f) + 6f))
     }
     layers.forEach { layer ->
@@ -166,7 +170,7 @@ internal fun rememberReducedMotion(): Boolean {
 }
 
 @Composable
-private fun rememberLifecycleResumed(): Boolean {
+internal fun rememberLifecycleResumed(): Boolean {
     val owner = LocalLifecycleOwner.current
     var resumed by remember(owner) { mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     DisposableEffect(owner) {
@@ -179,10 +183,55 @@ private fun rememberLifecycleResumed(): Boolean {
     return resumed
 }
 
+private val parsedCharacters by lazy { CharacterId.entries.associateWith(::parseCharacter) }
+
+internal fun DrawScope.drawCharacterBody(characterId: CharacterId, frame: MascotFrame, dark: Boolean) {
+    val spec = CharacterCatalog.spec(characterId)
+    val parsed = parsedCharacters.getValue(characterId)
+    val rim = dark && characterId in CharacterProps.darkBodies
+    val pose = frame.pose
+    val (px, py) = CharacterProps.pivots.getValue("body")
+    val pivot = Offset(px, py)
+    val accent = Offset(spec.accentPivotX, spec.accentPivotY)
+    withTransform({
+        translate(frame.bodyX, pose.bodyOffsetY)
+        rotate(pose.bodyTiltDeg, pivot)
+        scale(pose.bodyScale, frame.scaleY, pivot)
+    }) {
+        rotate(pose.accentDeg, accent) { drawLayers(parsed.backAccents, rim) }
+        drawLayers(parsed.body, rim)
+        rotate(pose.accentDeg, accent) { drawLayers(parsed.frontAccents, rim) }
+        translate(pose.gazeX, pose.gazeY) {
+            parsed.eyes.forEach { eye ->
+                val center = Offset(eye.cx, eye.cy)
+                rotate((eye as? ParsedEye.Capsule)?.rotation ?: 0f, center) {
+                    scale(1f, pose.eyeScaleY, center) {
+                        when (eye) {
+                            is ParsedEye.Capsule -> drawRoundRect(
+                                eye.fill, Offset(eye.x, eye.y), Size(eye.width, eye.height),
+                                CornerRadius(eye.rx, eye.rx), alpha = 1 - frame.joy,
+                            )
+                            is ParsedEye.Polygon -> drawPath(eye.path, eye.fill, alpha = 1 - frame.joy)
+                        }
+                    }
+                }
+                if (frame.joy > 0f) translate(eye.cx, eye.cy) {
+                    scale(1f, frame.joy, Offset.Zero) { drawPath(smile, eye.fill, frame.joy, style = roundStroke(7f)) }
+                }
+            }
+        }
+    }
+}
+
+// Draw-only history. Reading and updating this never schedules recomposition.
+private class PoseHistory {
+    var last: MascotFrame? = null
+}
+
 enum class CharacterStage { Icon, Chat, Hero }
 
 private val smile by lazy { PathParser().parsePathString("M-9 3Q0-11 9 3").toPath() }
-private val propPaths by lazy {
+internal val propPaths by lazy {
     CharacterProps.paths.mapValues { (_, paths) ->
         paths.map { spec -> spec to PathParser().parsePathString(spec.d).toPath() }
     }
@@ -190,7 +239,7 @@ private val propPaths by lazy {
 
 private fun roundStroke(width: Float) = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
-private fun DrawScope.drawProps(parts: List<PropPart>, dark: Boolean) {
+internal fun DrawScope.drawProps(parts: List<PropPart>, dark: Boolean, opacity: Float = 1f) {
     val palette = if (dark) CharacterProps.dark else CharacterProps.light
     fun paint(part: PropPart, children: Boolean = false) {
         if (part.opacity <= 0f) return
@@ -201,13 +250,13 @@ private fun DrawScope.drawProps(parts: List<PropPart>, dark: Boolean) {
         }) {
             propPaths.getValue(part.name).forEachIndexed { index, (spec, original) ->
                 if (dark && index == 0 && part.name in listOf("book", "note", "pencil")) {
-                    drawPath(original, Color(palette.getValue("ink")), style = roundStroke(13f))
+                    drawPath(original, Color(palette.getValue("ink")), alpha = opacity, style = roundStroke(13f))
                 }
                 val path = if (part.length == null) original else {
                     val measure = PathMeasure().apply { setPath(original, false) }
                     Path().apply { measure.getSegment(0f, min(part.length, measure.length), this, true) }
                 }
-                val alpha = spec.opacity * part.opacity
+                val alpha = spec.opacity * part.opacity * opacity
                 (part.color ?: spec.fill)?.let { drawPath(path, Color(palette.getValue(it)), alpha) }
                 spec.stroke?.let { drawPath(path, Color(palette.getValue(it)), alpha, style = roundStroke(spec.width)) }
             }
@@ -243,20 +292,21 @@ fun CharacterGraphic(
     animated: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val spec = remember(characterId) { CharacterCatalog.spec(characterId) }
-    val parsed = remember(characterId) { parseCharacter(characterId) }
+    val spec = CharacterCatalog.spec(characterId)
     val enabled = animated && state != CharacterState.Hidden
     val shown = displayState(if (enabled) state else CharacterState.Idle)
     val hero = enabled && stage == CharacterStage.Hero
     val dark = Sm.isDark
-    val rim = dark && characterId in CharacterProps.darkBodies
     val reduced = rememberReducedMotion()
     val live = enabled && !reduced && rememberLifecycleResumed()
     // Read the frame clock inside Canvas so ticks only invalidate drawing.
+    val history = remember(characterId) { PoseHistory() }
+    val previous = remember(shown, characterId) { history.last }
+    val settling = !enabled && previous != null && state != CharacterState.Hidden && !reduced
     val elapsed = remember(shown) { mutableLongStateOf(0L) }
-    LaunchedEffect(shown, live) {
-        if (!live) return@LaunchedEffect
-        val limit = shown.burstMs
+    LaunchedEffect(shown, live, settling) {
+        if (!live && !settling) return@LaunchedEffect
+        val limit = if (settling) 140L else shown.burstMs
         val start = withFrameMillis { it } - elapsed.longValue
         if (limit == null) {
             // Respect Compose's InfiniteAnimationPolicy (including UI test clocks).
@@ -267,20 +317,22 @@ fun CharacterGraphic(
     }
     val height = if (hero) size * 1.0625f else size
     val box = when {
-        shown.hasProps -> CharacterProps.stage
+        stage == CharacterStage.Chat || shown.hasProps -> CharacterProps.stage
         hero -> CharacterViewBox(CharacterCatalog.HERO_VIEW_X, CharacterCatalog.HERO_VIEW_Y, CharacterCatalog.HERO_VIEW_W, CharacterCatalog.HERO_VIEW_H)
         else -> CharacterViewBox(CharacterCatalog.ICON_VIEW_X, CharacterCatalog.ICON_VIEW_Y, CharacterCatalog.ICON_VIEW_W, CharacterCatalog.ICON_VIEW_H)
     }
     val width = if (shown.hasProps) height * (box.width / box.height) else size
     val slotWidth = if (stage == CharacterStage.Chat && !reduced) {
-        animateDpAsState(width, tween(160), label = "avatar-width").value
+        animateDpAsState(width, tween(220, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)), label = "avatar-width").value
     } else width
     Canvas(modifier.size(slotWidth, height)) {
         val frame = characterFrame(characterId, shown, if (live) elapsed.longValue / 1000f else null)
+            .blendFrom(previous, if (live || settling) elapsed.longValue else 140L)
+        history.last = frame
         val pose = frame.pose
         val fit = this.size.height / box.height
         withTransform({
-            translate((this@Canvas.size.width - box.width * fit) / 2f, 0f)
+            translate(if (stage == CharacterStage.Chat) 0f else (this@Canvas.size.width - box.width * fit) / 2f, 0f)
             scale(fit, fit, Offset.Zero)
             translate(-box.x, -box.y)
         }) {
@@ -289,38 +341,14 @@ fun CharacterGraphic(
                 drawOval(if (dark) Color(0xFFAAB9D2) else Color(0xFF13233F),
                     Offset(120 - rx, 220.5f), Size(rx * 2, 13f), alpha = 0.105f + pose.bodyOffsetY * 0.003f)
             }
-            val (px, py) = CharacterProps.pivots.getValue("body")
-            val pivot = Offset(px, py)
-            val accent = Offset(spec.accentPivotX, spec.accentPivotY)
-            withTransform({
-                translate(frame.bodyX, pose.bodyOffsetY)
-                rotate(pose.bodyTiltDeg, pivot)
-                scale(pose.bodyScale, frame.scaleY, pivot)
-            }) {
-                rotate(pose.accentDeg, accent) { drawLayers(parsed.backAccents, rim) }
-                drawLayers(parsed.body, rim)
-                rotate(pose.accentDeg, accent) { drawLayers(parsed.frontAccents, rim) }
-                translate(pose.gazeX, pose.gazeY) {
-                    parsed.eyes.forEach { eye ->
-                        val center = Offset(eye.cx, eye.cy)
-                        rotate((eye as? ParsedEye.Capsule)?.rotation ?: 0f, center) {
-                            scale(1f, pose.eyeScaleY, center) {
-                                when (eye) {
-                                    is ParsedEye.Capsule -> drawRoundRect(
-                                        eye.fill, Offset(eye.x, eye.y), Size(eye.width, eye.height),
-                                        CornerRadius(eye.rx, eye.rx), alpha = 1 - frame.joy,
-                                    )
-                                    is ParsedEye.Polygon -> drawPath(eye.path, eye.fill, alpha = 1 - frame.joy)
-                                }
-                            }
-                        }
-                        if (frame.joy > 0f) translate(eye.cx, eye.cy) {
-                            scale(1f, frame.joy, Offset.Zero) { drawPath(smile, eye.fill, frame.joy, style = roundStroke(7f)) }
-                        }
-                    }
+            drawCharacterBody(characterId, frame, dark)
+            val enter = if (live) (elapsed.longValue / 180f).coerceIn(0f, 1f) else 1f
+            val opacity = 1 - (1 - enter) * (1 - enter) * (1 - enter)
+            if (frame.parts.isNotEmpty() && opacity > 0f) translate(frame.propX, frame.propY) {
+                scale(0.86f + 0.14f * opacity, pivot = Offset(244f, 120f)) {
+                    drawProps(frame.parts, dark, opacity)
                 }
             }
-            if (frame.parts.isNotEmpty()) translate(frame.propX, frame.propY) { drawProps(frame.parts, dark) }
         }
     }
 }

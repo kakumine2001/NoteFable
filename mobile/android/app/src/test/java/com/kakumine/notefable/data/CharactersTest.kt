@@ -149,12 +149,27 @@ class CharactersTest {
     }
 
     @Test
-    fun `pure image headers stay hidden until text activity or failure`() {
+    fun `pure image headers stay hidden with reasoning but return for text or failure`() {
         val image = UiMessage("a", MessageRole.Assistant, "", generatingImage = true)
-        assertTrue(image.hideAssistantHeader("", false))
-        assertTrue(image.copy(generatingImage = false).hideAssistantHeader(" ", false))
-        assertTrue(!image.hideAssistantHeader("Text", false))
-        assertTrue(!image.hideAssistantHeader("", true))
-        assertTrue(!image.copy(errorDetail = "Failed").hideAssistantHeader("", false))
+        assertTrue(image.hideAssistantHeader(""))
+        assertTrue(image.copy(generatingImage = false).hideAssistantHeader(" "))
+        assertTrue(!image.hideAssistantHeader("Text"))
+        assertTrue(image.copy(activity = listOf(ActivityStep.Thought("a", "Wait"))).hideAssistantHeader(""))
+        assertTrue(image.copy(content = "Text").drawingImage)
+        assertTrue(!image.copy(errorDetail = "Failed").hideAssistantHeader(""))
+    }
+
+    @Test
+    fun `postcard has a composed still frame and a continuous live cycle`() {
+        val still = postcardPose(null)
+        assertEquals(0.681f, still.u)
+        assertEquals(0f, still.intro)
+        assertTrue(!still.hills)
+        assertEquals(0.05f, postcardPose(0f).u)
+        assertTrue(postcardPose(8.6f).hills)
+        val from = characterFrame(CharacterId.Loop, CharacterState.Searching, 0.8f)
+        val to = characterFrame(CharacterId.Loop, CharacterState.Reading, 0.4f)
+        assertEquals(from.pose, to.blendFrom(from, 0).pose)
+        assertEquals(to, to.blendFrom(from, 140))
     }
 }

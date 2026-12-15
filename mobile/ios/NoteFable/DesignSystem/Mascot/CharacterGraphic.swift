@@ -15,6 +15,8 @@ struct CharacterGraphic: View {
     @State private var shown: CharacterState
     @State private var since = Date()
     @State private var finished: CharacterState?
+    @State private var previous: MascotFrame?
+    @State private var settling = false
 
     init(id: CharacterId, state: CharacterState = .idle, size: CGFloat, stage: CharacterStage = .icon, animated: Bool = false) {
         self.id = id
@@ -28,34 +30,47 @@ struct CharacterGraphic: View {
     var body: some View {
         let enabled = animated && state != .hidden
         let target: CharacterState = enabled ? state : .idle
-        let current = target.active && shown.active ? shown : target
+        let current = state == .hidden ? CharacterState.idle : shown
         let live = enabled && !reduceMotion && scenePhase == .active
-        let ticking = live && finished != current
+        let ticking = (live && finished != current) || (settling && !reduceMotion && scenePhase == .active)
         let hero = stage == .hero && enabled
         let art = MascotArt.art(for: id)
         let dark = colorScheme == .dark
         let height = hero ? size * 1.0625 : size
-        let box = current.hasProps ? CharacterCatalog.propViewBox : (hero ? CharacterCatalog.heroViewBox : CharacterCatalog.iconViewBox)
+        let box = stage == .chat || current.hasProps ? CharacterCatalog.propViewBox : (hero ? CharacterCatalog.heroViewBox : CharacterCatalog.iconViewBox)
         let width = current.hasProps ? height * box.width / box.height : size
 
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !ticking)) { timeline in
             let elapsed = shown == current ? max(0, timeline.date.timeIntervalSince(since)) : 0
             let frame = CharacterMotionTimeline.frame(id, current, seconds: live ? elapsed : nil)
+                .blending(from: ticking ? previous : nil, elapsed: elapsed)
+            let enter = live ? 1 - pow(1 - min(1, elapsed / 0.18), 3) : 1
             Canvas { context, canvasSize in
-                MascotRenderer.draw(art, frame: frame, hero: hero, dark: dark, box: box, in: context, size: canvasSize)
+                MascotRenderer.draw(art, frame: frame, hero: hero, dark: dark, box: box, chat: stage == .chat, enter: enter, in: context, size: canvasSize)
             }
         }
         .frame(width: width, height: height)
-        .animation(stage == .chat && !reduceMotion ? .easeOut(duration: 0.16) : nil, value: width)
+        .animation(stage == .chat && !reduceMotion ? .timingCurve(0.22, 1, 0.36, 1, duration: 0.22) : nil, value: width)
         .accessibilityHidden(true)
         .task(id: target) {
             guard shown != target else { return }
             let delay = characterDwellMs(from: shown, to: target, elapsedMs: Int(Date().timeIntervalSince(since) * 1000))
             if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
             guard !Task.isCancelled else { return }
-            since = Date()
+            let now = Date()
+            let elapsed = max(0, now.timeIntervalSince(since))
+            previous = reduceMotion || state == .hidden ? nil :
+                CharacterMotionTimeline.frame(id, shown, seconds: stage == .chat && shown == .idle ? nil : elapsed)
+                    .blending(from: previous, elapsed: elapsed)
+            since = now
             shown = target
             finished = nil
+            settling = !enabled && previous != nil
+        }
+        .task(id: settling) {
+            guard settling else { return }
+            try? await Task.sleep(for: .milliseconds(140))
+            if !Task.isCancelled { settling = false }
         }
         .task(id: shown) {
             guard let duration = shown.burstMs else { return }
@@ -67,10 +82,10 @@ struct CharacterGraphic: View {
 
 enum MascotRenderer {
     static func draw(_ art: MascotArt, frame: MascotFrame, hero: Bool, dark: Bool, box: CharacterViewBox,
-                     in context: GraphicsContext, size: CGSize) {
+                     chat: Bool, enter: Double, in context: GraphicsContext, size: CGSize) {
         let fit = size.height / box.height
         var canvas = context
-        canvas.translateBy(x: (size.width - box.width * fit) / 2, y: 0)
+        canvas.translateBy(x: chat ? 0 : (size.width - box.width * fit) / 2, y: 0)
         canvas.scaleBy(x: fit, y: fit)
         canvas.translateBy(x: -box.x, y: -box.y)
         let pose = frame.pose
@@ -80,6 +95,15 @@ enum MascotRenderer {
             let color = Color(argb: dark ? 0xFFAAB9D2 : 0xFF13233F)
             canvas.fill(shadow, with: .color(color.opacity(0.105 + pose.bodyOffsetY * 0.003)))
         }
+        drawBody(art, frame: frame, dark: dark, in: canvas)
+        canvas.translateBy(x: frame.propX, y: frame.propY)
+        let scale = 0.86 + 0.14 * enter
+        canvas.scale(x: scale, y: scale, around: CGPoint(x: 244, y: 120))
+        drawProps(frame.parts, dark: dark, opacity: enter, in: canvas)
+    }
+
+    static func drawBody(_ art: MascotArt, frame: MascotFrame, dark: Bool, in canvas: GraphicsContext) {
+        let pose = frame.pose
         let pivot = CharacterCatalog.pivots["body"]!
         var figure = canvas
         figure.translateBy(x: frame.bodyX, y: pose.bodyOffsetY)
@@ -104,15 +128,13 @@ enum MascotRenderer {
                 smile.stroke(MascotArt.smile, with: .color(eye.fill.opacity(frame.joy)), style: roundStroke(7))
             }
         }
-        canvas.translateBy(x: frame.propX, y: frame.propY)
-        drawProps(frame.parts, dark: dark, in: canvas)
     }
 
     private static func roundStroke(_ width: Double) -> StrokeStyle {
         StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
     }
 
-    private static func drawProps(_ parts: [PropPart], dark: Bool, in context: GraphicsContext) {
+    static func drawProps(_ parts: [PropPart], dark: Bool, opacity: Double = 1, in context: GraphicsContext) {
         let palette = dark ? CharacterCatalog.dark : CharacterCatalog.light
         var parent = context
         for part in parts where part.opacity > 0 {
@@ -120,7 +142,7 @@ enum MascotRenderer {
             layer.translateBy(x: part.x, y: part.y)
             layer.rotate(by: .degrees(part.angle))
             layer.scaleBy(x: part.sx, y: part.sy)
-            layer.opacity = part.opacity
+            layer.opacity = part.opacity * opacity
             if ["lens", "book", "note"].contains(part.name) { parent = layer }
             for (index, pair) in MascotArt.props[part.name]!.enumerated() {
                 let (spec, path) = pair
@@ -142,7 +164,7 @@ enum MascotRenderer {
 
     private static func drawLayers(_ layers: [MascotLayer], rim: Bool, in context: GraphicsContext) {
         if rim {
-            for layer in layers {
+            for layer in layers where layer.fill != nil {
                 context.stroke(layer.path, with: .color(Color(argb: 0xFF98ABC5).opacity(0.78)),
                                style: roundStroke((layer.strokeStyle?.lineWidth ?? 0) + 6))
             }

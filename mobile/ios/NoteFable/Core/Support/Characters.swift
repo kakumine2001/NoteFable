@@ -442,3 +442,45 @@ enum CharacterMotionTimeline {
                            propX: anchor.x + (high ? anchor.top : 0), propY: anchor.y, parts: parts)
     }
 }
+
+extension MascotFrame {
+    func blending(from previous: MascotFrame?, elapsed: Double) -> MascotFrame {
+        guard let previous, elapsed < 0.14 else { return self }
+        let weight = 1 - pow(1 - max(0, elapsed) / 0.14, 3)
+        func mix(_ a: Double, _ b: Double) -> Double { a + (b - a) * weight }
+        let a = previous.pose
+        let b = pose
+        let body = CharacterStatePose(
+            mix(a.bodyOffsetY, b.bodyOffsetY), mix(a.bodyTiltDeg, b.bodyTiltDeg), mix(a.bodyScale, b.bodyScale),
+            mix(a.accentDeg, b.accentDeg), mix(a.gazeX, b.gazeX), mix(a.gazeY, b.gazeY), mix(a.eyeScaleY, b.eyeScaleY)
+        )
+        return MascotFrame(pose: body, bodyX: mix(previous.bodyX, bodyX), scaleY: mix(previous.scaleY, scaleY),
+                           joy: mix(previous.joy, joy), propX: propX, propY: propY, parts: parts)
+    }
+}
+
+struct PostcardPose {
+    let time, u, intro, pencilX, pencilY, angle, blink: Double
+    let hills: Bool
+
+    static func smooth(_ a: Double, _ b: Double, _ x: Double) -> Double {
+        let v = min(1, max(0, (x - a) / (b - a)))
+        return v * v * (3 - 2 * v)
+    }
+
+    init(seconds: Double?) {
+        let t = seconds ?? 0
+        let beat = seconds == nil ? 0.681 : t / 8.6 + 0.05
+        time = t
+        u = beat.truncatingRemainder(dividingBy: 1)
+        hills = Int(beat) % 2 == 1
+        intro = seconds == nil ? 0 : 1 - Self.smooth(0, 0.32, t)
+        let f = Self.smooth(0.04, 0.70, u) - Self.smooth(0.795, 1, u)
+        let lift = Self.smooth(0.7, 0.79, u) * (1 - Self.smooth(0.88, 1, u))
+        pencilX = -119 + 237 * f
+        pencilY = -56 + 109 * f + 6 * sin(f * .pi * 4) - 17 * lift
+        angle = 0.66 - 0.17 * f + 0.045 * cos(3 * t)
+        let phase = ((t + 0.8).truncatingRemainder(dividingBy: 4.73) - 3.17) / 0.076
+        blink = seconds == nil ? 1 : 1 - 0.93 * exp(-phase * phase)
+    }
+}

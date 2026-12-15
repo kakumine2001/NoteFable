@@ -11,8 +11,9 @@ struct AssistantTurn: View {
     private let message: UiMessage
     private let sessionId: String?
     private let isLatest: Bool
-    @State private var watchedGeneration: Bool
     @State private var firstDeliveredImageId: String?
+    @State private var postcardStart: Date?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Environment(AppEnvironment.self) private var app
 
@@ -20,7 +21,7 @@ struct AssistantTurn: View {
         self.message = message
         self.sessionId = sessionId
         self.isLatest = isLatest
-        _watchedGeneration = State(initialValue: message.generatingImage)
+        _postcardStart = State(initialValue: message.drawingImage ? Date() : nil)
     }
 
     var body: some View {
@@ -30,24 +31,30 @@ struct AssistantTurn: View {
         let progress = message.activity.progressSteps()
         let proposals = mergeProposals(message.proposals, message.activity)
         let answerParts = message.displayedAnswerParts(systemText)
-        let hideHeader = message.hideAssistantHeader(body: answerParts.body, hasActivity: thinking || !progress.isEmpty)
+        let hideHeader = message.hideAssistantHeader(body: answerParts.body)
         VStack(alignment: .leading, spacing: 0) {
             if !hideHeader {
-                AssistantLabelRow(modelId: message.modelId, imageAnswer: message.isImageAnswer, isLatest: isLatest)
+                AssistantLabelRow(modelId: message.modelId, imageAnswer: message.isImageAnswer,
+                                  isLatest: isLatest && !message.drawingImage)
+                    .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .top)))
             }
             if thinking || !progress.isEmpty {
                 // 等待中是已等的秒数，完成后是正文出现前用的秒数（最少 1 秒）。
                 ChatActivity(steps: progress, thinking: thinking, startedAt: message.startedAt, thinkingMs: message.thinkingMs)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.26), value: message.drawingImage)
+                    .transition(.opacity)
             }
             if !message.images.isEmpty {
                 // Use the first ID on the delivery frame too, before onChange records it.
                 GeneratedImageGrid(
                     images: message.images,
-                    freshDeliveryID: watchedGeneration ? (firstDeliveredImageId ?? message.images.first?.id) : nil
+                    postcardStart: postcardStart,
+                    freshDeliveryID: postcardStart != nil ? (firstDeliveredImageId ?? message.images.first?.id) : nil
                 )
             }
-            if message.generatingImage && message.images.isEmpty {
-                GeneratingImagePreview()
+            if message.drawingImage {
+                GeneratingImagePreview(startedAt: postcardStart ?? Date())
+                    .transition(.identity)
                     .padding(.bottom, 13.6)
             }
             if !answerParts.body.isEmpty {
@@ -70,19 +77,17 @@ struct AssistantTurn: View {
             actionRow(citations: answerParts.citations)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.26), value: hideHeader)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(hideHeader ? L("ai_reply") : "")
-        .onAppear {
-            if message.generatingImage { watchedGeneration = true }
-        }
-        .onChange(of: message.generatingImage, initial: true) { _, generating in
-            if generating { watchedGeneration = true }
+        .onChange(of: message.drawingImage, initial: true) { _, drawing in
+            if drawing && postcardStart == nil { postcardStart = Date() }
         }
         .onChange(of: message.images.first?.id, initial: true) { _, id in
-            if watchedGeneration && firstDeliveredImageId == nil { firstDeliveredImageId = id }
+            if postcardStart != nil && firstDeliveredImageId == nil { firstDeliveredImageId = id }
         }
         .onDisappear {
-            watchedGeneration = false
+            postcardStart = nil
             firstDeliveredImageId = nil
         }
     }

@@ -78,6 +78,31 @@ class GeneratedImageCardTest {
     }
 
     @Test
+    fun `an automatic image collapses its label once and leaves thought steps accessible`() {
+        val app = RuntimeEnvironment.getApplication()
+        var message by mutableStateOf(UiMessage("a", MessageRole.Assistant, "", streaming = true,
+            activity = listOf(ActivityStep.Thought("t", "A thought"))))
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            NoteFableTheme {
+                AssistantTurn(message, if (message.isImageAnswer) null else "Model",
+                    com.kakumine.notefable.data.CharacterState.Responding)
+            }
+        }
+        compose.onNodeWithText("Model", useUnmergedTree = true).assertExists()
+        message = message.copy(generatingImage = true, imageTurn = true)
+        compose.mainClock.advanceTimeBy(360)
+        compose.onNodeWithText("Model", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription(app.getString(R.string.ai_reply)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.activity_thought_process)).assertIsDisplayed().performClick()
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithText("A thought", substring = true).assertExists()
+        message = message.copy(generatingImage = false, streaming = false, errorDetail = "Failed")
+        compose.mainClock.advanceTimeBy(320)
+        compose.onNodeWithContentDescription(app.getString(R.string.ai_reply)).assertIsDisplayed()
+    }
+
+    @Test
     fun `mid-chat generation keeps the drawing during attachment loading`() {
         val status = RuntimeEnvironment.getApplication().getString(R.string.generating_image)
         var message by mutableStateOf(UiMessage("local-1", MessageRole.Assistant, "", streaming = true))
@@ -161,7 +186,7 @@ class GeneratedImageCardTest {
                 Box(Modifier.padding(16.dp)) { AssistantTurn(message, modelLabel = null) }
             }
         }
-        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeBy(420)
         compose.onNodeWithText(app.getString(R.string.generating_image)).assertIsDisplayed()
         compose.onNodeWithText("NoteFable の構成を1枚にまとめた図を作ったよ。", substring = true).assertIsDisplayed()
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/auto-image-generating-caption.png")

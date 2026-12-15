@@ -8,6 +8,7 @@ import "@/components/chat-project-settings.css";
 const VISIBLE_SOURCES = 6;
 import { displayPageTitle, isUntitledPageTitle } from "@/lib/page-title";
 import { hostOf, splitThought, type ProgressStep } from "@/lib/chat-activity";
+import { useExitValue } from "@/lib/use-exit-value";
 import { useT } from "@/components/i18n-provider";
 import { localizeSystemText, type Translate } from "@/lib/i18n/translate";
 
@@ -17,6 +18,7 @@ type ChatActivityProps = {
   isThinking: boolean;
   // 待機中は経過秒数、完了後は本文が届くまでの秒数。
   seconds: number | null;
+  drawingImage?: boolean;
 };
 
 function shortUrl(url: string) {
@@ -231,11 +233,13 @@ function StepRow({ step }: { step: ProgressStep }) {
   );
 }
 
-export function ChatActivity({ steps, isThinking, seconds }: ChatActivityProps) {
+export function ChatActivity({ steps, isThinking, seconds, drawingImage }: ChatActivityProps) {
   const t = useT();
   // null は「ユーザーがまだ触っていない」。その間は考え中だけ開き、本文が来たら自動で畳む。
   const [manualOpen, setManualOpen] = useState<boolean | null>(null);
   const open = steps.length > 0 && (manualOpen ?? isThinking);
+  const autoOpen = useExitValue(isThinking && open ? "open" : null, 260);
+  const collapsing = Boolean(drawingImage && !isThinking && !open && autoOpen);
   const listRef = useRef<HTMLOListElement>(null);
 
   useEffect(() => {
@@ -262,10 +266,14 @@ export function ChatActivity({ steps, isThinking, seconds }: ChatActivityProps) 
           <ChevronRight size={14} strokeWidth={2} className={`chat-activity-chevron ${open ? "is-open" : ""}`} aria-hidden="true" />
         )}
       </button>
-      {open && (
-        <ol ref={listRef} className="chat-activity-steps">
-          {steps.map((step) => <StepRow key={step.id} step={step} />)}
-        </ol>
+      {(open || collapsing) && (
+        <div className="reply-header-slot" aria-hidden={collapsing} inert={collapsing}>
+          <div>
+            <ol ref={listRef} className="chat-activity-steps">
+              {steps.map((step) => <StepRow key={step.id} step={step} />)}
+            </ol>
+          </div>
+        </div>
       )}
     </div>
   );

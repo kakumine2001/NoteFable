@@ -3,7 +3,8 @@ import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { characterFrame } from "./character-motion";
+import { postcardPose } from "@/components/paper-artist";
+import { blendCharacterFrame, characterFrame } from "./character-motion";
 import { CHARACTER_ART, propPalette } from "./character-art";
 import { CharacterGraphic } from "@/components/character-avatar";
 import { renderNativeCharactersKotlin } from "../../scripts/gen-native-characters";
@@ -270,6 +271,18 @@ describe("character semantic state machine", () => {
       expect(characterDwellMs("reading", state, 20)).toBe(0);
       expect(characterDwellMs(state, "reading", 20)).toBe(0);
     }
+  });
+
+  it("starts on a complete reduced-motion postcard and blends body changes without moving the nib", () => {
+    expect(postcardPose()).toMatchObject({u:0.681,hills:0,intro:0});
+    expect(postcardPose(0)).toMatchObject({u:0.05,hills:0,intro:1});
+    expect(postcardPose(8.6)).toMatchObject({hills:1,intro:0});
+    const actor = getCharacterDefinition("loop");
+    const from = characterFrame(actor,"reading",0.7);
+    const to = characterFrame(actor,"responding",0.1);
+    expect(blendCharacterFrame(from,to,0).pose).toEqual(from.pose);
+    expect(blendCharacterFrame(from,to,70).parts).toBe(to.parts);
+    expect(blendCharacterFrame(from,to,140)).toBe(to);
   });
 
   it("holds a distinct still frame for every state and lets both bursts finish once", () => {

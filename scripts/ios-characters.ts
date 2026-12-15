@@ -15,6 +15,8 @@ import {
 } from "../src/lib/characters";
 import {
   CHARACTER_ART,
+  POSTCARD_PATHS,
+  POSTCARD_COLORS,
   CHARACTER_TIMING,
   CHARACTER_PROP_VIEWBOX,
   CHARACTER_FAB_VIEWBOX,
@@ -167,6 +169,14 @@ ${names}
 ${defaults}
         }
     }
+}
+
+enum PostcardArt {
+    static let paths: [String: String] = [
+${Object.entries(POSTCARD_PATHS).map(([key, path]) => `        "${key}": ${swiftString(path)},`).join("\n")}
+    ]
+${Object.entries(POSTCARD_COLORS).map(([mode, colors]) => `    static let ${mode}: [String: UInt32] = [\n${Object.entries(colors)
+    .map(([key, color]) => `        "${key}": ${requiredArgb(color)},`).join("\n")}\n    ]`).join("\n")}
 }
 
 enum CharacterTiming {

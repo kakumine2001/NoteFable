@@ -1,1 +1,1 @@
-Check character animations during search, reading, writing and page edits. Check reduced motion, dark mode and image replies without a duplicate header.
+Check character gestures while searching, reading and writing. Ask for an image in regular chat and in image mode. Check the smooth transition to the postcard, the selected character and the page turn. Try dark mode and Reduce Motion.

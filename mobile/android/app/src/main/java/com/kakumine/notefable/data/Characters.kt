@@ -67,6 +67,53 @@ data class PropAnchor(val x: Float, val y: Float, val lens: Float, val top: Floa
 data class PropPath(val d: String, val fill: String?, val stroke: String?, val width: Float, val opacity: Float)
 data class CharacterViewBox(val x: Float, val y: Float, val width: Float, val height: Float)
 
+object PostcardArt {
+    val paths = mapOf(
+        "plane" to "M-49-12 Q-6-23 51-31 L7 33 -12 10 -31 29 -24 2 Z",
+        "folds" to "M-24 2 51-31 M-31 29 -6 18",
+        "ray" to "M0-42V-50",
+        "trunk" to "M0 0V-27",
+        "pine" to "M0-63L-15-32H-8L-23-10H22L9-32H15Z",
+        "peek" to "M69 139l-12-12M88 125l-4-18",
+        "frame" to "M-153-109Q-1-113 150-109L154 109Q48 114-154 110Z",
+        "hills" to "M-142 2Q-84-20-12 23Q70 56 141-5V85H-142Z",
+        "river" to "M-140 67C-74 67 66-53 147 13V90H-140Z",
+        "mountain" to "M-144 39L-63-46L23 37L74 1L149 53V90H-144Z",
+        "snow" to "M-91-16L-63-46L-35-19L-54-22L-62-12L-71-24Z",
+        "ridge" to "M-154 73Q-82 14-25 36Q9 50 49 21Q89-6 143 32V94H-154Z",
+        "water" to "M-140 70Q-52 28 18 55T147 51V93H-140Z",
+        "ripple" to "M-58 67Q-14 56 18 67",
+        "trail" to "M-56 5Q-31-7-13 0",
+        "cross" to "M-7 0H7M0-7V7",
+        "caption" to "M-135 93H-63M-49 93H-36",
+        "tape" to "M-54-14L55-16L52-9L56-3L53 3L56 9L53 15L-56 16L-53 10L-57 4L-53-2L-56-8Z",
+        "shine" to "M-32-6H25",
+        "grid" to "M-120 -92v169M-96 -92v169M-72 -92v169M-48 -92v169M-24 -92v169M0 -92v169M24 -92v169M48 -92v169M72 -92v169M96 -92v169M120 -92v169M-136 -75h270M-136 -51h270M-136 -27h270M-136 -3h270M-136 21h270M-136 45h270M-136 69h270",
+    )
+    val light = mapOf(
+        "ink" to 0xFF081832L,
+        "sky" to 0xFF408CE2L,
+        "sun" to 0xFFFFE878L,
+        "orange" to 0xFFE8612CL,
+        "wash" to 0xFFDCEBFFL,
+        "paper" to 0xFFFFFFFFL,
+        "leaf" to 0xFFF7F6F2L,
+        "guide" to 0x24574A3DL,
+        "shadow" to 0x1613233FL,
+    )
+    val dark = mapOf(
+        "ink" to 0xFFE1ECFFL,
+        "sky" to 0xFF5BA3F5L,
+        "sun" to 0xFFC7A942L,
+        "orange" to 0xFFFF854FL,
+        "wash" to 0xFF243850L,
+        "paper" to 0xFF2F2E31L,
+        "leaf" to 0xFF343539L,
+        "guide" to 0x1FF4EDDBL,
+        "shadow" to 0x45000000L,
+    )
+}
+
 object CharacterTiming {
     const val breath = 2.3f
     const val blink = 7.8f

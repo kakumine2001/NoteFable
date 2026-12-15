@@ -128,8 +128,9 @@ POST /api/chat
 ### 输入框与滚动（`page.tsx`）
 
 - 模型与推理强度：最后一次选择保存在浏览器 `localStorage`（`src/lib/model-preference.ts`，键 `notefable:model-preference`），页面显示后读取。`/app` 是静态页面，所以不能在服务端决定。保存的模型不在服务端当前给出的列表里时用默认模型；该模型不支持保存的强度时用它的默认强度（`resolveModelPreference`）。只按浏览器保存，登录后也不跨设备同步。
-- AI 角色形象：空对话首页与非纯图片回答标签显示当前选择的预设 AI 角色（`src/lib/characters.ts` 共 7 个：默认 `quill`、以及 `foldie`、`piko`、`velo`、`sora`、`loop`、`orbit`）或上传图片（`src/lib/app-icon.ts`，存本机 `localStorage`），由 `src/components/character-avatar.tsx` 按 `idle / typing / thinking / searching / reading / responding / drafting / completed / error` 九种状态绘制，隐藏时停表。聊天回答高 40px，页面 AI 面板内高 28px，道具只向横向扩展。上传图片始终静止，预设角色在减少动态效果时保留对应姿态和道具。空对话首页由 `src/components/empty-conversation.tsx` 渲染角色、标题与桌面端起手提示。
+- AI 角色形象：空对话首页与有文字或失败的回答标签显示当前选择的预设 AI 角色（`src/lib/characters.ts` 共 7 个：默认 `quill`、以及 `foldie`、`piko`、`velo`、`sora`、`loop`、`orbit`）或上传图片（`src/lib/app-icon.ts`，存本机 `localStorage`），由 `src/components/character-avatar.tsx` 按 `idle / typing / thinking / searching / reading / responding / drafting / completed / error` 九种状态绘制，隐藏时停表。聊天回答高 40px，页面 AI 面板内高 28px，道具只向横向扩展，固定纵向比例，姿态用 140ms 衔接，道具用 180ms 淡入。上传图片始终静止，预设角色在减少动态效果时保留对应姿态和道具。空对话首页由 `src/components/empty-conversation.tsx` 渲染角色、标题与桌面端起手提示。
 - 生成时取最后一个运行中的步骤，优先于已输出的文字。联网搜索用放大镜，`propose_*` 和 `finish_page_draft` 用编辑卡片，其余工具用书。工具结束后按是否已有输出显示铅笔或思考点。只在五个生成状态间保留至少 320ms，停止、隐藏、出错或完成立即切换。完成与出错分别只播一次（1000 / 1100ms）。
+- 自动生图开始时，若没有正文，原回答标签连同模型名一起收起（约 260ms），保留可展开的思考和搜索记录。直接进入纯图片生成或打开历史时不播放收起动画。有正文或失败时显示回答标签，绘制明信片期间小头像静止。详见[图片流程](image-flow.md)。
 - 页面 AI 收起时由悬浮按钮反馈状态，展开后按钮静止，有消息时由当前回复接手，标题栏静止。工作区首页提示框随输入切换待机和打字。生成弹窗加载及起草幻灯片大纲时思考，制作页面时编辑，完成时庆祝。中央角色出现时标题栏不再显示角色。
 - 输入框高度随行数增长，上限是 CSS 的 `max-h-40`，超过后在框内滚动；宽度变化时重新计算。
 - Enter 发送、Shift+Enter 换行。触摸为主的设备（`(hover: none) and (pointer: coarse)`）没有 Shift+Enter，所以 Enter 换行，用发送按钮发送；外接键盘可用 Ctrl/Cmd+Enter 发送。IME 确定用的 Enter 不发送。
@@ -826,7 +827,7 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 
 前端把它们显示为可折叠的时间线：思考中自动展开并显示当前动作，正文或生图开始后折叠为 `Thought for Ns · N searches · N sources`。服务端用同一个 `applyActivityEvent` 累积途中经过，回答保存时（含失败分支）一并写入 `Message.activity` 和 `Message.thinkingMs`，刷新页面或换设备后仍可展开查看。保存前由 `serializeActivity` 去掉提案（已存于 `NoteProposal`）并把推理文本总量限制在 2 万字符；读取时由 `parseStoredActivity` 校验，坏数据直接丢弃。保存的是各家公开的推理内容：OpenAI、Claude 与 Gemini 只有摘要，DeepSeek 为推理正文；`reasoning.encrypted_content` 仍只存于 `providerContext`，不可读也不显示。推理内容仅用于显示，不会回传给模型。
 
-普通聊天的 `generate_image` 在模型完整结束后、发送配套正文和调用生图服务前，发出 `data: {"generatingImage":true}`。此时固定 `thinkingMs`，此前已有正文则沿用首段正文的时间。该信号不写入 `Message.activity`。Web、Android 和 iOS 立即显示 3:2 的小纸人（PaperArtist），配套文字在下方。收到同一会话活动分支的 `done.generatedImage` 后，卡片等到第一张成图加载完成再翻页，历史同步不重播。停止和失败都会退出生成状态。
+普通聊天的 `generate_image` 在模型完整结束后、发送配套正文和调用生图服务前，发出 `data: {"generatingImage":true}`。此时固定 `thinkingMs`，此前已有正文则沿用首段正文的时间。该信号不写入 `Message.activity`。Web、Android 和 iOS 立即显示 3:2 的矢量明信片（PaperArtist），配套文字在下方。收到同一会话活动分支的 `done.generatedImage` 后，卡片等到第一张成图加载完成再翻页，历史同步不重播。停止和失败都会退出生成状态。
 
 完成事件只传附件地址。创建不满 60 秒或重试读取的附件使用 `useCache: false`（`cache=0`）和 `Cache-Control: private, no-store`。首次读取失败后自动重试签名跳转，仍失败时用 `?retry=2&direct=1` 让站内接口核对归属后流式回传，详见[历史图片怎么显示](image-flow.md#3-历史图片怎么显示)。
 

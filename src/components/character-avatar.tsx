@@ -21,7 +21,8 @@ import {
   propPalette,
   type PropPath,
 } from "@/lib/character-art";
-import { characterFrame, type CharacterFrame, type PropTransform } from "@/lib/character-motion";
+import { useExitValue } from "@/lib/use-exit-value";
+import { blendCharacterFrame, characterFrame, type CharacterFrame, type PropTransform } from "@/lib/character-motion";
 
 export type CharacterLayout = "icon" | "chat" | "fab" | "hero";
 export type CharacterGraphicProps = {
@@ -84,7 +85,7 @@ function draw(svg: SVGSVGElement, def: ReturnType<typeof getCharacterDefinition>
     attr(node, "transform", value);
     if (opacity !== undefined) attr(node, "opacity", String(fmt(opacity)));
   }
-  return ({ pose, parts, bodyX, scaleY, joy }: CharacterFrame, gazeX = 0, gazeY = 0) => {
+  return ({ pose, parts, bodyX, scaleY, joy }: CharacterFrame) => {
     set(
       "body",
       transform(
@@ -95,7 +96,7 @@ function draw(svg: SVGSVGElement, def: ReturnType<typeof getCharacterDefinition>
     const turn = `rotate(${fmt(pose.accentDeg)} ${def.accentPivot.x} ${def.accentPivot.y})`;
     set("rear", turn);
     set("front", turn);
-    set("gaze", `translate(${fmt(pose.gazeX + gazeX)} ${fmt(pose.gazeY + gazeY)})`);
+    set("gaze", `translate(${fmt(pose.gazeX)} ${fmt(pose.gazeY)})`);
     def.eyes.forEach((eye, i) => {
       set(
         "eye" + i,
@@ -131,15 +132,27 @@ function animateCharacter(
   state: CharacterState,
   isHero: boolean,
   fab: boolean,
+  live: boolean,
+  last: { current: CharacterFrame | null },
 ) {
+  const previous = last.current;
+  if (!live && !previous && !svg.querySelector('[data-part="body"][transform]')) {
+    last.current = characterFrame(def, "idle");
+    return;
+  }
   const paint = draw(svg, def);
-  if (!window.matchMedia) {
-    paint(characterFrame(def, state, undefined, fab));
+  if (!window.matchMedia || (!live && !previous)) {
+    last.current = characterFrame(def, state, undefined, fab);
+    paint(last.current);
     return;
   }
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   const pointer = isHero && state === "idle" && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
-  const duration = state === "completed" || state === "error" ? characterOutcomeDurationMs(state) : Infinity;
+  const duration = !live
+    ? 140
+    : state === "completed" || state === "error"
+      ? characterOutcomeDurationMs(state)
+      : Infinity;
   const start = performance.now();
   let raf = 0,
     gx = 0,
@@ -156,19 +169,25 @@ function animateCharacter(
   function tick(now: number) {
     if (document.hidden) return;
     const elapsed = Math.max(0, now - start);
-    paint(
-      characterFrame(def, state, reduced.matches ? undefined : elapsed / 1000, fab),
-      reduced.matches ? 0 : gx,
-      reduced.matches ? 0 : gy,
-    );
+    const next = characterFrame(def, state, reduced.matches || !live ? undefined : elapsed / 1000, fab);
+    if (pointer && !reduced.matches) {
+      next.pose.gazeX += gx;
+      next.pose.gazeY += gy;
+    }
+    last.current = previous && !reduced.matches ? blendCharacterFrame(previous, next, elapsed) : next;
+    paint(last.current);
     if (!reduced.matches && elapsed < duration) raf = requestAnimationFrame(tick);
     // A generation dialog can stay open after the stars or warning have faded.
-    if (duration !== Infinity) svg.toggleAttribute("data-settled", !reduced.matches && elapsed >= duration);
+    if (live && duration !== Infinity) svg.toggleAttribute("data-settled", !reduced.matches && elapsed >= duration);
   }
   const refresh = () => {
     cancelAnimationFrame(raf);
     tick(performance.now());
   };
+  if (!live) {
+    refresh();
+    return () => cancelAnimationFrame(raf);
+  }
   if (pointer) window.addEventListener("pointermove", move, { passive: true });
   reduced.addEventListener("change", refresh);
   document.addEventListener("visibilitychange", refresh);
@@ -192,31 +211,37 @@ export function CharacterGraphic({
   className,
 }: CharacterGraphicProps) {
   const ref = useRef<SVGSVGElement>(null);
+  const last = useRef<CharacterFrame | null>(null);
   const dark = useSyncExternalStore(subscribeTheme, readDark, () => false);
   const def = getCharacterDefinition(characterId);
-  const live = animated && target !== "hidden";
+  const hidden = target === "hidden";
+  const live = animated && !hidden;
   const state = useDisplayState(live ? target : "idle");
   const fab = layout === "fab",
     isHero = layout === "hero" && live;
-  const frame = characterFrame(def, state, undefined, fab);
-  const expanded = frame.parts.length > 0;
+  const expanded = state !== "idle" && state !== "typing" && state !== "hidden";
+  const propState = useExitValue(expanded ? state : null, 140);
+  const frame = characterFrame(def, propState ?? state, undefined, fab);
   const palette = propPalette(dark);
   const rim = dark && DARK_BODIES.includes(characterId);
 
   useLayoutEffect(() => {
     const svg = ref.current;
-    if (!svg || !live) return;
-    return animateCharacter(svg, def, state, isHero, fab);
-  }, [def, live, state, isHero, fab]);
+    if (!svg) return;
+    if (hidden) last.current = null;
+    return animateCharacter(svg, def, state, isHero, fab, live, last);
+  }, [def, live, state, isHero, fab, hidden]);
 
   function layer(paths: readonly CharacterLayerPath[], key: string) {
     if (!paths.length) return null;
     return (
       <g data-part={key}>
         {rim &&
-          paths.map((p, i) => (
-            <path key={i} d={p.d} stroke="#98ABC5" strokeWidth={(p.strokeWidth ?? 0) + 6} opacity={0.78} />
-          ))}
+          paths
+            .filter((p) => p.fill)
+            .map((p, i) => (
+              <path key={i} d={p.d} stroke="#98ABC5" strokeWidth={(p.strokeWidth ?? 0) + 6} opacity={0.78} />
+            ))}
         {paths.map((p, i) => (
           <path key={i} {...p} />
         ))}
@@ -248,7 +273,9 @@ export function CharacterGraphic({
   }
   const height = isHero ? size * 1.0625 : size;
   const width = expanded ? (height * (fab ? 296 : 312)) / 222 : size;
-  const nested = state === "reading" || state === "drafting" || state === "searching";
+  const nested = propState === "reading" || propState === "drafting" || propState === "searching";
+  const fixedStage = layout === "chat" || fab;
+  const canvasWidth = fixedStage ? (size * (fab ? 296 : 312)) / 222 : width;
   const art = (
     <svg
       ref={ref}
@@ -256,10 +283,10 @@ export function CharacterGraphic({
       data-character={characterId}
       data-state={live ? state : target}
       data-animated={live ? "true" : "false"}
-      width={width}
+      width={canvasWidth}
       height={height}
       viewBox={
-        expanded
+        expanded || fixedStage
           ? fab
             ? CHARACTER_FAB_VIEWBOX
             : CHARACTER_PROP_VIEWBOX
@@ -281,36 +308,40 @@ export function CharacterGraphic({
           transform={`translate(120 227) scale(${def.shadowRx} 6.5)`}
         />
       )}
-      <g data-part="body" key={live ? state : "static"}>
-        {layer(def.backAccentPaths, "rear")}
-        {layer(def.bodyPaths, "paper")}
-        {layer(def.frontAccentPaths, "front")}
-        <g data-part="gaze">
-          {def.eyes.map((eye, i) => (
-            <g key={i}>
-              <g
-                data-part={"eye" + i}
-                fill={eye.fill}
-                transform={
-                  eye.kind === "capsule" && eye.rotation ? `rotate(${eye.rotation} ${eye.cx} ${eye.cy})` : undefined
-                }
-              >
-                {eye.kind === "capsule" ? (
-                  <rect x={eye.x} y={eye.y} width={eye.width} height={eye.height} rx={eye.rx} />
-                ) : (
-                  <path d={eye.d} />
+      <g className={fab ? "nf-fab-body" : undefined} style={fab ? { translate: expanded ? "0" : "33px" } : undefined}>
+        <g data-part="body">
+          {layer(def.backAccentPaths, "rear")}
+          {layer(def.bodyPaths, "paper")}
+          {layer(def.frontAccentPaths, "front")}
+          <g data-part="gaze">
+            {def.eyes.map((eye, i) => (
+              <g key={i}>
+                <g
+                  data-part={"eye" + i}
+                  fill={eye.fill}
+                  transform={
+                    eye.kind === "capsule" && eye.rotation ? `rotate(${eye.rotation} ${eye.cx} ${eye.cy})` : undefined
+                  }
+                >
+                  {eye.kind === "capsule" ? (
+                    <rect x={eye.x} y={eye.y} width={eye.width} height={eye.height} rx={eye.rx} />
+                  ) : (
+                    <path d={eye.d} />
+                  )}
+                </g>
+                {(live || propState !== null) && (
+                  <path data-part={"smile" + i} d="M-9 3Q0-11 9 3" stroke={eye.fill} strokeWidth={7} opacity={0} />
                 )}
               </g>
-              {state === "completed" && (
-                <path data-part={"smile" + i} d="M-9 3Q0-11 9 3" stroke={eye.fill} strokeWidth={7} opacity={0} />
-              )}
-            </g>
-          ))}
+            ))}
+          </g>
         </g>
       </g>
-      {expanded && (
-        <g transform={transform(frame.offset, 211, frame.pivotY)}>
-          {nested ? prop(0) : frame.parts.map((_, i) => prop(i))}
+      {propState !== null && !hidden && (
+        <g key={propState} className={expanded ? "nf-prop-enter" : "nf-prop-exit"}>
+          <g transform={transform(frame.offset, 211, frame.pivotY)}>
+            {nested ? prop(0) : frame.parts.map((_, i) => prop(i))}
+          </g>
         </g>
       )}
     </svg>
