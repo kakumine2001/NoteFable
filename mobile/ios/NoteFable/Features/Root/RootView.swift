@@ -50,7 +50,7 @@ struct RootView: View {
                 onDockedChange: { docked, width in router.setSidebarDocked(docked, width: width) },
                 onCollapseDocked: { router.closeSidebar() }
             ) {
-                DrawerPanel()
+                DrawerPanel(showSearch: hideTabBar || !router.isSidebarDockedVisible)
             } content: {
                 mainTabs(hideTabBar: hideTabBar)
             }
@@ -332,6 +332,7 @@ private enum DrawerSection: Hashable {
 /// 现代极简侧边栏：全高贴边实色表面（不透出背后 Tab Bar），顶/底浮动交互控件克制使用 Liquid Glass；
 /// 目录内容自动跟随原生 Liquid Glass 标签栏切换（iPhone 底部 / iPad 顶部），侧栏内不再重复放置 Chat / Workspace 切换。
 private struct DrawerPanel: View {
+    let showSearch: Bool
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
     @State private var section: DrawerSection = .chat
@@ -385,19 +386,21 @@ private struct DrawerPanel: View {
             Spacer(minLength: 0)
             NFGlassContainer(spacing: 8) {
                 HStack(spacing: 8) {
-                    NFGlassIconButton(
-                        Lucide.search,
-                        label: L("search"),
-                        size: 36,
-                        iconSize: 16,
-                        strokeWidth: 1.9,
-                        solidFill: Sm.surface,
-                        stroke: Sm.border
-                    ) {
-                        router.dismissDrawer()
-                        router.selectTab(.search)
+                    if showSearch {
+                        NFGlassIconButton(
+                            Lucide.search,
+                            label: L("search"),
+                            size: 36,
+                            iconSize: 16,
+                            strokeWidth: 1.9,
+                            solidFill: Sm.surface,
+                            stroke: Sm.border
+                        ) {
+                            router.dismissDrawer()
+                            router.selectTab(.search)
+                        }
+                        .accessibilityIdentifier("sidebar.searchButton")
                     }
-                    .accessibilityIdentifier("sidebar.searchButton")
                     NFGlassIconButton(
                         Lucide.panelLeftClose,
                         label: L("sb_close_sidebar"),

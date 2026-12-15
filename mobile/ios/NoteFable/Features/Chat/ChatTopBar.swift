@@ -37,9 +37,10 @@ struct ChatTopBar: View {
         let leadingReserve: CGFloat = leadingButtonsCount > 0
             ? CGFloat(leadingButtonsCount) * NFChromeMetrics.control + CGFloat(leadingButtonsCount) * NFChromeMetrics.gap
             : 0
-        let trailingReserve: CGFloat = showTrailing
-            ? (NFChromeMetrics.control + (session != nil ? NFChromeMetrics.gap + NFChromeMetrics.control : 0) + NFChromeMetrics.gap)
-            : 0
+        // 常驻侧栏底部已有「新建聊天」。收起后才在消息顶栏补上入口。
+        let showsNewChat = showTrailing && !router.isSidebarDockedVisible
+        let trailingButtonsCount = (showsNewChat ? 1 : 0) + (showTrailing && session != nil ? 1 : 0)
+        let trailingReserve = CGFloat(trailingButtonsCount) * (NFChromeMetrics.control + NFChromeMetrics.gap)
         ZStack {
             HStack(spacing: NFChromeMetrics.gap) {
                 if showsSidebarToggle || showsProjectBackChip {
@@ -68,13 +69,15 @@ struct ChatTopBar: View {
                     .accessibilitySortPriority(2)
                 }
                 Spacer(minLength: 0)
-                if showTrailing {
+                if trailingButtonsCount > 0 {
                     HStack(spacing: NFChromeMetrics.gap) {
-                        NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
-                            NFGlassIconButton(Lucide.plus, label: L("new_chat"), size: NFChromeMetrics.control, iconSize: 20) {
-                                app.chat.newChat()
+                        if showsNewChat {
+                            NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
+                                NFGlassIconButton(Lucide.plus, label: L("new_chat"), size: NFChromeMetrics.control, iconSize: 20) {
+                                    app.chat.newChat()
+                                }
+                                .accessibilityIdentifier("chat.newChatButton")
                             }
-                            .accessibilityIdentifier("chat.newChatButton")
                         }
                         if let session {
                             moreButton(session)
