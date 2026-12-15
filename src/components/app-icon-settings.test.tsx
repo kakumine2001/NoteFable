@@ -1,11 +1,13 @@
 import { createElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHARACTER_IDS } from "@/lib/characters";
+import { notifyOtherTabsIdentityChanged, resetWebIdentityForTests } from "@/lib/web-identity";
 
 const uiState = vi.hoisted(() => ({
   picking: false,
   hoveredId: null as string | null,
   error: "",
+  imageFileToIcon: vi.fn(),
 }));
 
 vi.mock("react", async (original) => {
@@ -56,11 +58,14 @@ const saveSpy = vi.fn((next: string | null) => {
 vi.mock("@/components/i18n-provider", () => ({
   useT: () => (key: string) => key,
 }));
+vi.mock("@/components/character-avatar", () => ({ CharacterGraphic: () => null }));
+vi.mock("@/components/app-icon", () => ({ AppIcon: () => null }));
 
 vi.mock("@/lib/app-icon", async (original) => {
   const actual = await original<typeof import("@/lib/app-icon")>();
   return {
     ...actual,
+    imageFileToIcon: uiState.imageFileToIcon,
     useAppIcon: () => savedIcon.current,
     saveAppIcon: (next: string | null) => saveSpy(next),
   };
@@ -106,6 +111,19 @@ describe("AppIconSettings character picker behaviour", () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+    resetWebIdentityForTests();
+  });
+
+  it("drops an image prepared for the previous identity before saving or uploading it", async () => {
+    const input = collectElements(AppIconSettings({}), (el) => el.type === "input")[0]!;
+    const file = new File(["photo"], "photo.png", { type: "image/png" });
+    uiState.imageFileToIcon.mockResolvedValueOnce("data:image/png;base64,AAAA");
+    const choose = input.props.onChange as (event: { target: { files: File[]; value: string } }) => Promise<void>;
+    const converting = choose({ target: { files: [file], value: file.name } });
+    notifyOtherTabsIdentityChanged();
+    await converting;
+    expect(uiState.imageFileToIcon).toHaveBeenCalledWith(file);
+    expect(saveSpy).not.toHaveBeenCalled();
   });
 
   it("toggles the 7-character preset picker, marks Quill as Default & selected, and saves character choices", () => {

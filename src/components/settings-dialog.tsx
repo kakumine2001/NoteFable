@@ -13,7 +13,7 @@ import { PlanSettings } from "@/components/plan-settings";
 import { forgetLocaleChoice, useI18n } from "@/components/i18n-provider";
 import { ProfileSettings } from "@/components/profile-settings";
 import { UserAvatar } from "@/components/user-avatar";
-import { saveProfile, settled, uploadPhoto, useAccount } from "@/lib/account-store";
+import { accountActionGuard, saveProfile, settled, uploadPhoto, useAccount } from "@/lib/account-store";
 import {
   accountIdentityKey,
   clearDialogCaches,
@@ -91,8 +91,13 @@ function LanguageSettings({ user }: { user: AccountUser | null }) {
 }
 
 // アカウントの完全削除（Google Play のアカウント削除要件）。押すとその場で確認を出し、もう一度押したら消す。
-// 消えたらログインと端末の Cookie もサーバーが消すので、言語の選択を忘れてトップページから読み直す。
-function DeleteAccount({ disabled, onBusyChange }: { disabled: boolean; onBusyChange: (busy: boolean) => void }) {
+// 消えたらサーバーがログイン Cookie を消すので、言語の選択を忘れてトップページから読み直す。
+function DeleteAccount({ disabled, onBusyChange, expectedUserId, isCurrent }: {
+  disabled: boolean;
+  onBusyChange: (busy: boolean) => void;
+  expectedUserId?: string;
+  isCurrent: () => boolean;
+}) {
   const { t } = useI18n();
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -100,18 +105,27 @@ function DeleteAccount({ disabled, onBusyChange }: { disabled: boolean; onBusyCh
   const warningId = useId();
 
   async function remove() {
+    const failed = msg("Could not delete your account. Please try again.");
+    // 確認した本人のキーがないときは、あとから読み直した別の利用者で削除しない。
+    if (typeof expectedUserId !== "string" || !expectedUserId.trim()) return setError(failed);
     setDeleting(true); setError(""); onBusyChange(true);
     try {
       // 送信中・待ち行列の名前や言語の保存を先に終わらせる（削除の後に届くと、空のアカウントを作り直してしまう）。
       await settled();
+      if (!isCurrent()) throw new Error(failed);
       let response: Response;
       try {
-        response = await fetch("/api/account", { method: "DELETE" });
+        response = await fetch("/api/account", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ expectedUserId }),
+        });
       } finally {
-        markWorkspacePageListMutated();
+        if (isCurrent()) markWorkspacePageListMutated();
       }
       const data = await readJson(response);
-      if (!response.ok) throw new Error(errorOf(data, msg("Could not delete your account. Please try again.")));
+      if (!isCurrent()) throw new Error(failed);
+      if (!response.ok) throw new Error(errorOf(data, failed));
       forgetLocaleChoice();
       // 消したアカウントのアイコンは、この端末に残さない（既定に戻す）。
       forgetAccountAppIcon();
@@ -119,7 +133,7 @@ function DeleteAccount({ disabled, onBusyChange }: { disabled: boolean; onBusyCh
       notifyOtherTabsIdentityChanged();
       window.location.replace(siteHref(INTRO_HREF));
     } catch (reason) {
-      setError(reason instanceof Error && reason.message ? reason.message : msg("Could not delete your account. Please try again."));
+      setError(reason instanceof Error && reason.message ? reason.message : failed);
       setDeleting(false); onBusyChange(false);
     }
   }
@@ -139,7 +153,7 @@ function DeleteAccount({ disabled, onBusyChange }: { disabled: boolean; onBusyCh
       {error && <p role="alert" className="project-settings-error">{localizeSystemText(error, t)}</p>}
       <div className="settings-delete-actions">
         <button type="button" autoFocus className="notion-button" disabled={deleting} onClick={() => { setConfirming(false); setError(""); }}>{t("Cancel")}</button>
-        <button type="button" className="notion-button notes-delete" disabled={deleting} onClick={() => void remove()}>
+        <button type="button" className="notion-button notes-delete" disabled={deleting || disabled} onClick={() => void remove()}>
           {deleting ? t("Deleting…") : t("Delete permanently")}
         </button>
       </div>
@@ -182,7 +196,10 @@ export function SettingsDialog({ user, onSignOut, onClose, onOpenOnboarding }: {
   onOpenOnboarding?: () => void;
 }) {
   const { t } = useI18n();
-  const { saveError } = useAccount();
+  const snapshot = useAccount();
+  const { saveError } = snapshot;
+  // 閉じた画面の名前の確定・写真の変換が、新しい利用者の読み込みより後になることもある。
+  const isCurrent = accountActionGuard(snapshot);
   const signedIn = user !== null;
   const visibleTabIds = settingsVisibleTabs(signedIn);
   const homeTabIds = settingsHomeTabs(signedIn);
@@ -238,7 +255,7 @@ export function SettingsDialog({ user, onSignOut, onClose, onOpenOnboarding }: {
   const [justSaved, setJustSaved] = useState(false);
   // 未保存のまま閉じようとした回数。変わるたびにバーを揺らして知らせる。
   const [attention, setAttention] = useState(0);
-  const [signingOut, setSigningOut] = useState(false);
+  const [endingSession, setEndingSession] = useState(false);
   const [signOutError, setSignOutError] = useState("");
   // 写真を切り抜き中・送信中。その間は閉じない（切り抜いた写真や失敗の知らせが消えないように）。
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -336,7 +353,7 @@ export function SettingsDialog({ user, onSignOut, onClose, onOpenOnboarding }: {
   }, [attempt, signedIn]);
 
   async function save() {
-    if (locked.current || !verified || !dirty) return;
+    if (locked.current || !verified || !dirty || !isCurrent()) return;
     const text = instructions.trim();
     const epoch = getDialogCacheEpoch();
     locked.current = true; setBusy(true); setError("");
@@ -355,7 +372,7 @@ export function SettingsDialog({ user, onSignOut, onClose, onOpenOnboarding }: {
     } finally { locked.current = false; setBusy(false); }
   }
 
-  const accountBusy = busy || signingOut || photoBusy;
+  const accountBusy = busy || endingSession || photoBusy;
   const tabLabel = t(TABS.find((entry) => entry.id === activeTab)!.label);
   const name = user ? (user.name ?? user.email ?? t("Account")) : "";
   // デスクトップ幅では、ナビで選んだ欄（is-active）だけを出す。
@@ -413,7 +430,10 @@ export function SettingsDialog({ user, onSignOut, onClose, onOpenOnboarding }: {
           {user && (
             <section className={group("account")} aria-label={t("Profile")}>
               <div className="settings-card settings-card-padded">
-                <ProfileSettings user={user} onSave={saveProfile} onUpload={uploadPhoto} closeGuardRef={profileGuard} nameFlushRef={nameFlush} onPhotoBusyChange={setPhotoBusy} />
+                <ProfileSettings user={user}
+                  onSave={(patch) => { if (isCurrent()) void saveProfile(patch); }}
+                  onUpload={(photo) => isCurrent() ? uploadPhoto(photo) : Promise.resolve("")}
+                  closeGuardRef={profileGuard} nameFlushRef={nameFlush} onPhotoBusyChange={setPhotoBusy} />
               </div>
             </section>
           )}
@@ -465,12 +485,13 @@ export function SettingsDialog({ user, onSignOut, onClose, onOpenOnboarding }: {
               <div className="settings-card">
                 <button type="button" className="settings-row settings-row-button" disabled={accountBusy}
                   onClick={async () => {
-                    setSigningOut(true); setSignOutError("");
+                    setEndingSession(true); setSignOutError("");
                     const failure = (await onSignOut?.(() => signOut())) ?? "";
-                    setSigningOut(false); setSignOutError(failure);
+                    setEndingSession(false); setSignOutError(failure);
                   }}><LogOut size={16} aria-hidden="true" /><span className="settings-row-title">{t("Sign out")}</span></button>
                 {signOutError && <div className="settings-row-note"><p role="alert" className="project-settings-error">{localizeSystemText(signOutError, t)}</p></div>}
-                <DeleteAccount disabled={accountBusy} onBusyChange={(value) => { locked.current = value; }} />
+                <DeleteAccount disabled={accountBusy} expectedUserId={snapshot.account?.userId} isCurrent={isCurrent}
+                  onBusyChange={(value) => { locked.current = value; setEndingSession(value); }} />
               </div>
             </section>
           )}

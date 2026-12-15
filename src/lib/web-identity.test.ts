@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDENTITY_HINT_KEY, type EarlyWorkspace } from "./early-workspace";
+import { shouldRestoreSend } from "./rejected-send";
 import {
   consumeAuthRedirectPending,
   getIdentityRevision,
@@ -350,5 +351,95 @@ describe("identityFetch (the start-up identity gate)", () => {
     await expect(identityFetch("/api/sessions", { signal: controller.signal })).rejects.toThrow();
     void identityFetch("/api/sessions", { method: "POST" });
     expect(started).toEqual(["/api/sessions"]);
+  });
+
+  it.each(["another tab", "this tab"])("drops queued writes and retries reads when %s changes identity", async (source) => {
+    const { fakeWindow } = installFakeDom();
+    const { started, pending } = installFetch();
+    const old = identityFetch("/api/sessions");
+    const write = identityFetch("/api/chat", { method: "POST", body: "old draft" }).catch((error: unknown) => error);
+    const read = identityFetch("/api/pages");
+    if (source === "this tab") notifyOtherTabsIdentityChanged();
+    else fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+
+    // The new identity can start even if the old request never finishes.
+    await flush();
+    expect(started).toEqual(["/api/sessions", "/api/pages"]);
+    expect(shouldRestoreSend(await write)).toBe(true);
+    const fresh = identityFetch("/api/chat", { method: "POST", body: "new draft" });
+    pending[0].resolve(new Response("{}"));
+    await old;
+    await flush();
+    expect(isIdentityGateSettled()).toBe(false);
+    expect(started).toEqual(["/api/sessions", "/api/pages"]);
+    pending[1].resolve(new Response("{}"));
+    await read;
+    await flush();
+    expect(started).toEqual(["/api/sessions", "/api/pages", "/api/chat"]);
+    pending[2].resolve(new Response("{}"));
+    await fresh;
+  });
+
+  it("checks the shared marker before a queued write even if the storage event has not arrived", async () => {
+    const { localMap } = installFakeDom();
+    const { started, pending } = installFetch();
+    const first = identityFetch("/api/sessions");
+    const write = identityFetch("/api/uploads", { method: "post" });
+    localMap.set(IDENTITY_CHANGE_STORAGE_KEY, "changed");
+    pending[0].resolve(new Response("{}"));
+    await first;
+    await expect(write).rejects.toThrow();
+    expect(started).toEqual(["/api/sessions"]);
+  });
+
+  it("aborts a queued upload immediately without sending it when the stalled first request finishes", async () => {
+    installFakeDom();
+    const { started, pending } = installFetch();
+    const first = identityFetch("/api/sessions");
+    const controller = new AbortController();
+    const send = identityFetch("/api/uploads", { method: "POST", body: "x", signal: controller.signal });
+    controller.abort();
+    await expect(send).rejects.toMatchObject({ name: "AbortError" });
+    pending[0].resolve(new Response("{}"));
+    await first;
+    await flush();
+    expect(started).toEqual(["/api/sessions"]);
+  });
+
+  it("aborts a claimed early GET without cancelling the shared identity check or sending a fallback GET", async () => {
+    const { fakeWindow } = installFakeDom();
+    const { started, pending } = installFetch();
+    const early = deferred<Response | null>();
+    installEarly(fakeWindow, { "/api/sessions": early.promise });
+    const controller = new AbortController();
+    const call = identityFetch("/api/sessions", { signal: controller.signal });
+    const read = identityFetch("/api/pages");
+    controller.abort();
+    await expect(call).rejects.toMatchObject({ name: "AbortError" });
+    expect(started).toEqual([]);
+    early.resolve(null);
+    await flush();
+    expect(started).toEqual(["/api/pages"]);
+    pending[0].resolve(new Response("{}"));
+    await read;
+  });
+
+  it("re-fetches a claimed early GET instead of returning the previous account's response", async () => {
+    const { fakeWindow } = installFakeDom();
+    const { started, pending } = installFetch();
+    const early = deferred<Response | null>();
+    installEarly(fakeWindow, { "/api/sessions": early.promise });
+    const read = identityFetch("/api/sessions");
+    fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+    await flush();
+    expect(started).toEqual(["/api/sessions"]);
+    const fresh = new Response("fresh");
+    pending[0].resolve(fresh);
+    expect(await read).toBe(fresh);
+    const abandoned = new Response("old");
+    early.resolve(abandoned);
+    await flush();
+    expect(abandoned.bodyUsed).toBe(true);
+    expect(started).toHaveLength(1);
   });
 });

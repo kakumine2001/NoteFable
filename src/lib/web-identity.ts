@@ -8,7 +8,9 @@
 // 識別子を確立した目印（IDENTITY_HINT_KEY）があれば最初から並行に送る。ログイン・ログアウト・削除（この・別のタブ）で閂を閉じ直し、目印も消す。
 
 import { discardEarlyWorkspace, earlyIdentityRequest, IDENTITY_HINT_KEY, takeEarlyWorkspaceResponse } from "@/lib/early-workspace";
+import { msg } from "@/lib/i18n/translate";
 import { wipePersistentCache } from "@/lib/persistent-cache";
+import { RejectedSendError } from "@/lib/rejected-send";
 
 export const IDENTITY_CHANGE_STORAGE_KEY = "notefable:identity-change:v1";
 export const AUTH_REDIRECT_PENDING_KEY = "notefable:auth-redirect:v1";
@@ -20,12 +22,21 @@ const readyListeners = new Set<() => void>();
 const crossTabListeners = new Set<() => void>();
 const localChangeListeners = new Set<() => void>();
 let storageBound = false;
+let identityMarker: string | null = null;
 
-// 起動時の要求の閂（identityFetch）。gateEpoch は閉じ直すたびに進め、閉じる前に出た 1 本の応答で開かないようにする。
+// 起動時の要求の閂（identityFetch）。閉じる前に出た 1 本の応答で開かないようにする。
 let gateStarted = false;
 let gateSettled = false;
-let gateEpoch = 0;
 let gateRunning: Promise<void> | null = null;
+const gateWaiters = new Set<() => void>();
+
+function readIdentityMarker() {
+  try {
+    return localStorage.getItem(IDENTITY_CHANGE_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
 
 function readIdentityHint() {
   try {
@@ -49,10 +60,10 @@ function writeIdentityHint(on: boolean) {
 // 次回の読み込み用に目印を残す。通信エラーや失敗の応答（利用者の行を作る前に DB が落ちた 5xx など、Cookie が
 // 発行されていないかもしれない）では開かない：待っていた要求のうち 1 本が、また 1 本だけで行く。
 function trackAlone(response: Promise<Response | null>) {
-  const epoch = gateEpoch;
+  const epoch = identityRevision;
   const done: Promise<void> = response
     .then((result) => {
-      if (!result?.ok || epoch !== gateEpoch) return;
+      if (!result?.ok || !isIdentityCurrent(epoch)) return;
       gateSettled = true;
       writeIdentityHint(true);
     }, () => undefined)
@@ -64,6 +75,7 @@ function trackAlone(response: Promise<Response | null>) {
 
 function startGate() {
   if (gateStarted) return;
+  ensureStorageSubscription();
   gateStarted = true;
   if (readIdentityHint()) gateSettled = true;
   const early = earlyIdentityRequest();
@@ -72,14 +84,39 @@ function startGate() {
 
 // 識別子が変わった（ログイン・ログアウト・削除）：次の起動時の要求はまた 1 本だけで行き、次回の読み込みも目印なしで始める。
 function closeGate() {
-  gateEpoch += 1;
+  identityRevision += 1;
   gateSettled = false;
+  gateRunning = null;
   writeIdentityHint(false);
   discardEarlyWorkspace();
+  for (const wake of gateWaiters) wake();
 }
 
-function abortError(signal: AbortSignal) {
-  return signal.reason instanceof Error ? signal.reason : new DOMException("The operation was aborted.", "AbortError");
+function abortError(signal?: AbortSignal | null) {
+  return signal?.reason ?? new DOMException("The operation was aborted.", "AbortError");
+}
+
+// 先頭の通信を止めず、この呼び出しの待ち合わせだけをやめる。身元が変わったら古い通信の完了を待たずに判断し直す。
+function waitForIdentity<T>(pending: Promise<T>, signal?: AbortSignal | null) {
+  return new Promise<T | null>((resolve, reject) => {
+    function detach() {
+      gateWaiters.delete(wake);
+      signal?.removeEventListener("abort", abort);
+    }
+    function wake() { detach(); resolve(null); }
+    function abort() { detach(); reject(abortError(signal)); }
+    gateWaiters.add(wake);
+    signal?.addEventListener("abort", abort, { once: true });
+    pending.then(
+      (value) => {
+        // 待つのをやめた先取りの本文は、届き次第手放す。
+        if (!gateWaiters.has(wake) && value instanceof Response) void value.body?.cancel().catch(() => undefined);
+        detach();
+        resolve(value);
+      },
+      (error) => { detach(); reject(error); },
+    );
+  });
 }
 
 // 識別子を発行しうる要求に使う fetch。GET なら HTML が先に始めた同じ URL の応答を 1 回だけ返す（GET 以外は先取りを見ない）。
@@ -87,12 +124,14 @@ function abortError(signal: AbortSignal) {
 // 確立後・1 本目は fetch の Promise をそのまま返す（待ち合わせのための余計な非同期の段を挟まない）。
 export function identityFetch(url: string, init: RequestInit = {}): Promise<Response> {
   startGate();
+  if (init.signal?.aborted) return Promise.reject(abortError(init.signal));
   if ((init.method ?? "GET").toUpperCase() === "GET") {
     const early = takeEarlyWorkspaceResponse(url);
     if (early) {
-      return early.then((response) => {
-        if (!response) return gatedFetch(url, init);
+      const revision = identityRevision;
+      return waitForIdentity(early, init.signal).then((response) => {
         if (init.signal?.aborted) throw abortError(init.signal);
+        if (!response || !isIdentityCurrent(revision)) return gatedFetch(url, init);
         return response;
       });
     }
@@ -100,10 +139,16 @@ export function identityFetch(url: string, init: RequestInit = {}): Promise<Resp
   return gatedFetch(url, init);
 }
 
-function gatedFetch(url: string, init: RequestInit): Promise<Response> {
+function gatedFetch(url: string, init: RequestInit, revision = identityRevision): Promise<Response> {
+  if (init.signal?.aborted) return Promise.reject(abortError(init.signal));
+  // 読み取りだけは新しい身元で送ってよい。書き込みはまだ送っていないので、下書きを復元できる失敗として扱う。
+  const method = (init.method ?? "GET").toUpperCase();
+  if (method !== "GET" && method !== "HEAD" && !isIdentityCurrent(revision)) {
+    return Promise.reject(new RejectedSendError(msg("Failed to send message."), false));
+  }
   if (gateSettled) return fetch(url, init);
   // 1 本目の応答を待ってから判断し直す（1 本目が通信エラーなら、待っていたうちの 1 本が次の 1 本目になる）。
-  if (gateRunning) return gateRunning.then(() => gatedFetch(url, init));
+  if (gateRunning) return waitForIdentity(gateRunning, init.signal).then(() => gatedFetch(url, init, revision));
   const request = fetch(url, init);
   trackAlone(request.then((response) => response, () => null));
   return request;
@@ -118,10 +163,10 @@ function emitReady() {
 }
 
 function onStorageEvent(event: StorageEvent) {
-  if (event.key !== IDENTITY_CHANGE_STORAGE_KEY) return;
+  if (event.key !== IDENTITY_CHANGE_STORAGE_KEY && !(event.key === null && identityMarker !== null)) return;
   // 別タブで認証状態が変わったため、確立済みフラグを同期的に下げて世代を進める
   // （変更前に開始していた応答が後から確立済みへ書き戻さないようにする）。
-  identityRevision += 1;
+  identityMarker = readIdentityMarker();
   closeGate();
   // 残しておいた一覧・会話・ページ（persistent-cache.ts）は知らせたタブが消している。このタブは書くのをやめ、まだ確かめていない表示を外す。
   wipePersistentCache({ shared: false });
@@ -133,6 +178,7 @@ function onStorageEvent(event: StorageEvent) {
 
 function ensureStorageSubscription() {
   if (storageBound || typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+  identityMarker = readIdentityMarker();
   window.addEventListener("storage", onStorageEvent);
   storageBound = true;
 }
@@ -140,6 +186,7 @@ function ensureStorageSubscription() {
 function maybeReleaseStorageSubscription() {
   if (
     !storageBound ||
+    gateStarted ||
     readyListeners.size > 0 ||
     crossTabListeners.size > 0 ||
     typeof window === "undefined" ||
@@ -153,6 +200,11 @@ function maybeReleaseStorageSubscription() {
 
 export function getIdentityRevision(): number {
   return identityRevision;
+}
+
+// 別タブが localStorage を更新してから、このタブに storage イベントが届くまでの間にも送らない。
+export function isIdentityCurrent(revision: number) {
+  return revision === identityRevision && (!storageBound || readIdentityMarker() === identityMarker);
 }
 
 export function hasEstablishedIdentity(): boolean {
@@ -181,7 +233,9 @@ export function notifyOtherTabsIdentityChanged(options: { thisTabIsCurrent?: boo
   if (typeof localStorage === "undefined") return;
   try {
     changeCounter += 1;
-    localStorage.setItem(IDENTITY_CHANGE_STORAGE_KEY, `${Date.now()}:${changeCounter}`);
+    const marker = `${Date.now()}:${changeCounter}`;
+    localStorage.setItem(IDENTITY_CHANGE_STORAGE_KEY, marker);
+    identityMarker = marker;
   } catch {
     // ストレージ不可の環境でも同一タブのリロード自体は妨げない。
   }
@@ -244,7 +298,8 @@ export function resetWebIdentityForTests() {
   changeCounter = 0;
   gateStarted = false;
   gateSettled = false;
-  gateEpoch = 0;
+  identityMarker = null;
+  gateWaiters.clear();
   gateRunning = null;
   readyListeners.clear();
   crossTabListeners.clear();
