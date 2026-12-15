@@ -89,6 +89,24 @@ describe("note visits", () => {
     expect(embed.editor.restoreCaret).not.toHaveBeenCalled();
   });
 
+  it("uses the latest position when chat keeps the original editor mounted, unless another action already won", async () => {
+    const queue = queueFor();
+    const first = mount(queue);
+    first.write();
+    first.root.scrollTop = 744;
+    first.leave();
+    const returned = mount(queue);
+    await Promise.resolve();
+    expect(returned.root.scrollTop).toBe(744);
+    expect(returned.editor.restoreCaret).toHaveBeenCalledOnce();
+    returned.ready();
+    expect(returned.editor.restoreCaret).toHaveBeenCalledOnce();
+    const interrupted = mount(queue);
+    interrupted.root.dispatchEvent(new window.Event("pointerdown"));
+    await Promise.resolve();
+    expect(interrupted.root.scrollTop).toBe(0);
+  });
+
   it.each(["search", "scroll", "pointer", "dialog", "workspace", "identity", "deleted", "replaced"])("yields to %s", (reason) => {
     let current = true;
     const queue = queueFor(() => current);

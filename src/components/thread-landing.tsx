@@ -347,7 +347,8 @@ export function ThreadLanding() {
               {before}<span className="tl-mark">{keyword}</span>{after}
             </h1>
             <p className="tl-lede">{t("Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.")}</p>
-            {/* The workspace starts its first requests in the HTML, including on single-host previews. */}
+            {/* Load the workspace document so its startup requests run even on single-host previews. */}
+            {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
             <a className="tl-nav-cta" href="/app">{t("Start in browser")} <ArrowRight size={18} aria-hidden="true" /></a>
           </div>
           <LandingQuill />

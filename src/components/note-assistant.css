@@ -83,6 +83,11 @@ body:has(.bn-mobile-formatting-toolbar .notes-toolbar-ask-ai) .notes-workspace >
   /* forwards/both にすると transform の終了フレームが残り続け、中の position: fixed な「＋」メニューがスクロールに引きずられる。 */
   padding-bottom: env(safe-area-inset-bottom); animation: model-sheet-up 200ms ease-out backwards;
 }
+/* Paint an opaque surface behind the scroll layer as well as the rounded
+   sheet. WKWebView can composite the sheet before painting its background. */
+.note-ai-panel.is-sheet > :is(.sheet-grip, .note-ai-header, .note-ai-list, .note-ai-form, .note-ai-history) {
+  background-color: var(--notion-bg);
+}
 /* 読み込み中の枠（page-assistant.tsx）から本体へ差し替えたときは、パネル・シート・背景の出てくる動きを繰り返さない。 */
 .note-ai-panel.is-revealed,
 .model-sheet-root .note-ai-panel.is-sheet.is-revealed,

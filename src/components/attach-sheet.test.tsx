@@ -54,6 +54,16 @@ describe("AttachMenu and AttachSheet Create page item", () => {
     vi.stubGlobal("document", { body: {} });
   });
 
+  it("keeps files discoverable without offering an empty page picker", () => {
+    const menu = AttachMenu({ disabled: false, onFilesChange: vi.fn(), showFileLabel: true });
+    expect(findButton(menu, "Add files or photos")?.props?.["aria-haspopup"]).toBe("menu");
+    const sheet = AttachSheet({
+      open: true, onClose: vi.fn(), onFilesChange: vi.fn(), imageMode: false, onToggleImageMode: vi.fn(),
+    });
+    expect(findButton(sheet, "Attach pages")).toBeNull();
+    expect(collectText(sheet)).toContain("Add files or photos");
+  });
+
   it("omits Create page from AttachMenu when onCreatePage is not provided", () => {
     const tree = AttachMenu({ disabled: false, onFilesChange: vi.fn(), onToggleImageMode: vi.fn() });
     expect(findButton(tree, "Create page")).toBeNull();

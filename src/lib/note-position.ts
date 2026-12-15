@@ -91,9 +91,16 @@ export function trackNotePosition(queue: NoteQueueHandle, generation: number, ti
     cancel();
   };
   if (saved && generation === saved.generation) {
-    connection.ready = (editor) => {
+    const ready = (editor: NoteEditorHandle) => {
       if (queue.isCurrentGeneration(generation)) restore(root, title, editor, saved, embedded);
     };
+    connection.ready = ready;
+    // When returning from chat the editor can still be mounted, so its mount effect won't run again.
+    if (connection.current) queueMicrotask(() => {
+      if (connection.ready !== ready || !connection.current) return;
+      connection.ready = undefined;
+      ready(connection.current);
+    });
   }
   root.addEventListener("focusin", onFocus);
   root.addEventListener("pointerdown", cancel, true);

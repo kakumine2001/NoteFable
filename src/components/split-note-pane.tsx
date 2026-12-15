@@ -2,6 +2,9 @@
 
 import { ChevronDown, FileText, Lock, Maximize2, Plus, Search, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
+import { useBackToClose } from "@/lib/use-back-to-close";
+import { foldSearchText } from "@/lib/search-fold";
 import { useI18n } from "@/components/i18n-provider";
 import { NotePageMenu } from "@/components/note-page-menu";
 import { PageFindBar } from "@/components/page-find-bar";
@@ -92,6 +95,7 @@ export function SplitNotePane({
 }: SplitNotePaneProps) {
   const { t } = useI18n();
   const [pickerOpen, setPickerOpen] = useState(false);
+  useBackToClose(pickerOpen, () => setPickerOpen(false));
   // ページ内検索（PageFindBar）を開いたページ。別のページに替えたら消える。
   const [findPageId, setFindPageId] = useState<string | null>(null);
   const findOpen = findPageId !== null && findPageId === notes.activeId;
@@ -123,9 +127,9 @@ export function SplitNotePane({
   const recent = useMemo(() => recentPages(pages, 8), [pages]);
 
   const filteredPages = useMemo(() => {
-    const trimmed = query.trim().toLowerCase();
+    const trimmed = foldSearchText(query.trim());
     if (!trimmed) return pages.slice(0, 60);
-    return pages.filter((page) => displayPageTitle(page.title, t, page.kind).toLowerCase().includes(trimmed)).slice(0, 60);
+    return pages.filter((page) => foldSearchText(displayPageTitle(page.title, t, page.kind)).includes(trimmed)).slice(0, 60);
   }, [pages, query, t]);
 
   useEffect(() => {
@@ -147,15 +151,16 @@ export function SplitNotePane({
 
   const currentKind = activeSummary?.kind ?? notes.active?.kind;
 
-  // 右上の × で閉じるとき、フォーカスがペインと一緒に消えて body に落ちないよう、先に上部バーの分割表示のボタン（開き直す場所）へ移す。
+  // 閉じるとチャット側に「分割表示」ボタンが戻る。ペインにあったフォーカスをそこへ返す。
   // フォーカスがペインの外（左のチャットなど）にあるときは動かさない。
   const closePane = () => {
     const pane = paneRef.current;
     const active = document.activeElement;
-    if (pane && (!active || active === document.body || pane.contains(active))) {
+    const restore = pane && (!active || active === document.body || pane.contains(active));
+    flushSync(onClose);
+    if (restore) {
       document.querySelector<HTMLElement>("[data-split-view-toggle]")?.focus({ preventScroll: true });
     }
-    onClose();
   };
 
   return (
@@ -319,6 +324,7 @@ export function SplitNotePane({
             type="button"
             className="notion-icon-button grid"
             onClick={closePane}
+            data-close-split=""
             aria-label={t("Close split view")}
             title={t("Close split view")}
           >

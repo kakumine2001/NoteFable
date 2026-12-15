@@ -541,7 +541,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 .notes-block-editor .bn-block-content[data-content-type="codeBlock"] > pre code { color: inherit; background: none; font: inherit; }
 
 /* インラインのコード・リンク・区切り線 */
-.notes-block-editor .bn-inline-content code {
+.notes-block-editor .bn-inline-content code:not(.notes-math-fallback) {
   direction: ltr; unicode-bidi: isolate; padding: 0.2em 0.4em; border-radius: 4px; background: rgba(135, 131, 120, 0.15); color: #eb5757;
   font-family: SFMono-Regular, Menlo, Consolas, "Liberation Mono", var(--font-geist-mono), monospace; font-size: 85%;
 }
@@ -656,8 +656,8 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 }
 .notes-math-inline-placeholder { font-family: var(--font-ui); font-size: 13px; color: rgba(var(--notion-ink-rgb), 0.55); }
 .notes-math-fallback {
-  font-family: SFMono-Regular, Menlo, Consolas, "Liberation Mono", var(--font-geist-mono), monospace;
-  font-size: 0.9em; color: inherit; background: none; padding: 0;
+  font-family: "STIX Two Math", "Cambria Math", Georgia, serif;
+  font-size: 1em; color: inherit; background: none; padding: 0;
 }
 .notes-math-popover {
   z-index: 60; display: flex; flex-direction: column; gap: 8px; padding: 10px; overflow: hidden;
@@ -775,7 +775,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 @media (width < 40rem) {
   .notes-column { padding-inline: 24px; }
   .notes-header-inner { --notes-header-space: 48px; }
-  .notes-title { font-size: 32px; }
+  .notes-title { font-size: clamp(26px, 8.2vw, 32px); }
   .notes-icon { width: 60px; height: 60px; font-size: 52px; }
   .notes-page-header.has-cover .notes-icon-wrap { margin-top: -32px; }
   .notes-workspace .notes-header-inner { --notes-header-space: 24px; }
@@ -2785,6 +2785,9 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
 
 /* A desktop split pane can be narrower than a phone, with Attach pages still visible. */
 @media (width >= 40rem) {
+  .notion-composer .composer-file-menu { height: auto; min-height: 2rem; max-width: min(15rem, 34cqi); text-align: start; }
+  .composer-file-menu svg { flex: none; }
+  .composer-file-menu span { overflow-wrap: anywhere; }
   .notion-composer .composer-model-area { flex-wrap: wrap; }
   @container composer (width < 28rem) {
     .notion-composer .composer-model-area { display: contents; }
@@ -5685,8 +5688,14 @@ dialog.notes-dialog.ws-image-dialog:focus { outline: none; }
   }
 }
 
-/* 警告の帯は明るい地のままなので、中のボタンの文字もライトと同じ濃い色にする（--notion-text はダークで明るくなる）。 */
-:root[data-theme="dark"] .notion-warning .notion-button { color: #37352f; }
+:root[data-theme="dark"] .notion-warning {
+  background: rgba(245, 158, 11, 0.13);
+  color: #fcd493;
+}
+:root[data-theme="dark"] .notion-warning .notion-button {
+  background: var(--notion-surface);
+  color: var(--notion-text);
+}
 
 /* チャット回答のコードブロックとハイライト */
 :root[data-theme="dark"] .markdown-body pre { color: var(--notion-text); }

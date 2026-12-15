@@ -1387,10 +1387,8 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       <div ref={listRef} className="note-ai-list" onScroll={onListScroll}>
         {loadingChat ? <p className="note-ai-history-empty" role="status">{t("Loading…")}</p> : messages.length === 0 ? (
           <div className="note-ai-empty">
-            <p>{!editable ? t(kindText.readOnly)
-              : autoApplyOn ? t("Tell the AI how to change this page. Its changes are applied right away, and you can undo them.")
-              : pageKind === "note" ? t("Tell the AI how to change this note. You review its proposal before anything changes.")
-              : t("Tell the AI how to change this page. You review its proposal before anything changes.")}</p>
+            {!editable ? <p>{t(kindText.readOnly)}</p>
+              : autoApplyOn && <p>{t("Tell the AI how to change this page. Its changes are applied right away, and you can undo them.")}</p>}
             {/* 範囲を選んでいる間は、範囲用のボタン（入力欄の上）だけを出す。 */}
             {!hasSelection && <div className="note-ai-chips">
               {actions.map((action) => (

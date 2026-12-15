@@ -48,7 +48,7 @@ import { buildNoteBlockSelection, normalizeBlockSelection, type SelectableBlock 
 import { COLORS_DEFAULT } from "@blocknote/core";
 import type { PageSelection } from "@/lib/page-ai/types";
 import { nativeCanShowEditBar } from "@/lib/native-bridge";
-import { focusNoteEnd, NoteEditorTail } from "@/components/note-editor-tail";
+import { NoteEditorTail } from "@/components/note-editor-tail";
 import { useNoteWritingViewport } from "@/components/note-writing-viewport";
 import { useNativeEditBar } from "@/components/note-native-edit-bar";
 import { TouchMediaToolbar, mediaSelectionDecorationExtension, nodeSelectionInputGuard, useTouchMediaSelection } from "@/components/note-media-interaction";
@@ -1021,9 +1021,6 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onAnswerEditor, onOpenC
     const first = editor.document[0];
     editor.focus();
     editor.setTextCursorPosition(first, "start");
-  }
-  function focusEnd() {
-    if (editable) focusNoteEnd(editor);
   }
   const [imageGenTarget, setImageGenTarget] = useState<{ kind: "new"; anchorBlockId: string | null } | { kind: "block"; blockId: string; fromTouch?: boolean } | null>(null);
   // 初期値を 0 にすることで、動的読み込み中に AI パネルから送られた要求もマウント直後に開ける。

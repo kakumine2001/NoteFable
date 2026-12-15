@@ -7,6 +7,7 @@ import { LayoutGrid, RefreshCw, Upload } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentType, type RefObject } from "react";
 import { isImeKeyEvent } from "@/lib/ime";
+import { useAccount } from "@/lib/account-store";
 import { focusNewNoteTitle, trackNotePosition, type NoteEditorConnection, type NoteEditorHandle } from "@/lib/note-position";
 import type { NoteAnswerEditor } from "@/components/note-answer-insertion";
 import { LazyCanvasPagePlaceholder } from "@/lib/lazy-dialogs";
@@ -136,9 +137,15 @@ export function NoteSaveWarnings({ notes, wrapperClassName }: { notes: ReturnTyp
   return wrapperClassName ? <div className={wrapperClassName}>{content}</div> : content;
 }
 
+function fitNoteTitle(element: HTMLTextAreaElement) {
+  if (!element.clientWidth) return;
+  element.style.height = "auto";
+  element.style.height = `${element.scrollHeight}px`;
+}
+
 // ノートヘッダー（題名・アイコン・カバー）。キューの該当フィールドだけを購読し、本文入力で再描画しない。
 export function SubscribedNotePageHeader({
-  queue, editable, titleRef, editorRef, inlineCover, inlineIcon, embedded = false,
+  queue, editable, titleRef, editorRef, inlineCover, inlineIcon, embedded = false, workspaceHidden = false,
 }: {
   queue: NoteQueueHandle;
   editable: boolean;
@@ -147,6 +154,7 @@ export function SubscribedNotePageHeader({
   titleRef: RefObject<HTMLTextAreaElement | null>;
   editorRef: NoteEditorConnection;
   embedded?: boolean;
+  workspaceHidden?: boolean;
 }) {
   const title = useNoteQueueSelector(queue, (s) => s.content.title);
   const icon = useNoteQueueSelector(queue, (s) => s.content.icon);
@@ -156,14 +164,28 @@ export function SubscribedNotePageHeader({
   // 題名の高さを中身に合わせる（開いたとき・題名が変わったとき）。題名を購読するこの部品で行い、題名の入力で親の NotesWorkspace
   // （エディター列全体）を描き直さない。ページの切り替え・読み込みの後は key でこの部品ごと作り直されるので、開いたときにも合わせる。
   useLayoutEffect(() => {
-    const element = titleRef.current;
-    if (!element) return;
-    element.style.height = "auto";
-    element.style.height = `${element.scrollHeight}px`;
-  }, [title, titleRef]);
+    if (!workspaceHidden && titleRef.current) fitNoteTitle(titleRef.current);
+  }, [title, titleRef, workspaceHidden]);
+  // 回転、分割の幅変更、サイドバーの開閉でも折り返し行数が変わる。
   useLayoutEffect(() => {
-    if (titleRef.current) return trackNotePosition(queue, generation, titleRef.current, editorRef, embedded);
-  }, [queue, generation, titleRef, editorRef, embedded]);
+    const element = titleRef.current;
+    if (workspaceHidden || !element || typeof ResizeObserver === "undefined") return;
+    let width = element.clientWidth;
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      if (element.clientWidth === width) return;
+      width = element.clientWidth;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => fitNoteTitle(element));
+    });
+    observer.observe(element);
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
+  }, [titleRef, workspaceHidden]);
+  useLayoutEffect(() => {
+    // チャットへ切り替えると裏のエディターは残る。非表示で高さが 0 になる前に位置を記録する。
+    if (workspaceHidden || !titleRef.current) return;
+    return trackNotePosition(queue, generation, titleRef.current, editorRef, embedded);
+  }, [queue, generation, titleRef, editorRef, embedded, workspaceHidden]);
   useLayoutEffect(() => {
     if (editable && titleRef.current) focusNewNoteTitle(queue, titleRef.current, embedded);
   }, [queue, editable, titleRef, embedded]);
@@ -476,7 +498,7 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
     </>
     : active && activeId && !listMode ? <>
       <SubscribedNotePageHeader key={`header:${activeId}`} queue={active} editable={editable} titleRef={titleRef} editorRef={editorRef}
-        embedded={embedded} inlineCover={embedded || !activeSummary} inlineIcon={embedded ? !nativeCanEditPageMeta() : split && !activeSummary} />
+        embedded={embedded} workspaceHidden={workspaceHidden} inlineCover={embedded || !activeSummary} inlineIcon={embedded ? !nativeCanEditPageMeta() : split && !activeSummary} />
       <div className="notes-column notes-body">
         <NoteSaveWarnings notes={notes} />
         <SubscribedNoteEditor onAnswerEditor={setAnswerEditor} onOpenChat={openChat} key={`${activeId}:${notes.editorEpoch}:${locale}`} queue={active} editable={editable}
@@ -548,7 +570,14 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
           </div>
         )}
       </div>
-      <p className="notes-empty-footnote">{t("Your Workspace is saved on the server and linked to this device. Sign in to open it on other devices. If you clear app or site data before signing in, you lose access to it.")}</p>
+      <GuestWorkspaceNotice />
     </div></>}
   </div>;
+}
+
+function GuestWorkspaceNotice() {
+  const { account } = useAccount();
+  const t = useT();
+  if (!account?.configured || account.user) return null;
+  return <p className="notes-empty-footnote">{t("Your Workspace is saved on the server and linked to this device. Sign in to open it on other devices. If you clear app or site data before signing in, you lose access to it.")}</p>;
 }
