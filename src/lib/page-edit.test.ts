@@ -69,6 +69,18 @@ describe("applyPageEdits", () => {
     expect(() => validateNoteContent({ title: "Test", blocks: multi.blocks })).not.toThrow();
   });
 
+  it.each(["insert_after", "insert_before"])("keeps a deleted sibling as a legal %s anchor after lifting a table", op => {
+    const input = markdownToBlocks("Parent\nLast");
+    input[0].children = markdownToBlocks("| Item | Qty |\n| --- | --- |\n| A | 2 |\nDeleted");
+    const { blocks } = applyPageEdits(input, [
+      { op: "delete", block: 3 }, { op: "outdent", block: 2 }, { op, block: 3, markdown: "New" },
+    ]);
+    validateNoteContent({ title: "Lift", blocks });
+    expect(blocks.map(b => b.type)).toEqual(["paragraph", "table", "paragraph", "paragraph"]);
+    expect(blocks[1].children).toEqual([]);
+    expect(md(blocks.slice(2))).toBe("New\nLast");
+  });
+
   it("replaces, inserts and deletes against the numbering of the original read", () => {
     const { blocks, changes } = applyPageEdits(page(), [
       { op: "replace", block: 2, markdown: "**new intro**" },

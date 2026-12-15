@@ -1496,9 +1496,15 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
           if (loc.node.type === "table" && following.some(node => node.type !== TOMBSTONE_TYPE)) {
             throw new PageEditError(`${edit.where}: a table cannot contain the following blocks. Outdent them together.`);
           }
-          loc.node.children.push(...following);
           loc.list.pop();
-          parentLoc.list.splice(parentLoc.index + 1, 0, loc.node);
+          if (loc.node.type === "table") {
+            // Deleted siblings remain insertion anchors. Keep those anchors
+            // beside the lifted table, which can never have child blocks.
+            parentLoc.list.splice(parentLoc.index + 1, 0, loc.node, ...following);
+          } else {
+            loc.node.children.push(...following);
+            parentLoc.list.splice(parentLoc.index + 1, 0, loc.node);
+          }
           movedPreviews.unshift(loc.node);
         }
 
