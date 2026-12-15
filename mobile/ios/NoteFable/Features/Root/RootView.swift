@@ -50,7 +50,7 @@ struct RootView: View {
                 onDockedChange: { docked, width in router.setSidebarDocked(docked, width: width) },
                 onCollapseDocked: { router.closeSidebar() }
             ) {
-                DrawerPanel(showSearch: hideTabBar || !router.isSidebarDockedVisible)
+                DrawerPanel(showSearch: hideTabBar || !router.isSidebarDockedVisible || router.canFindInChat)
             } content: {
                 mainTabs(hideTabBar: hideTabBar)
             }
@@ -126,13 +126,14 @@ struct RootView: View {
                 .environment(noteEditorPool)
         }
         // 首次使用第三方 AI 前的明确告知与同意弹窗（App Store 审核指南 5.1.2(i)）。
-        .sheet(
+        .nfSheet(
             isPresented: Binding(
                 get: { app.aiConsent.isPromptPresented },
                 set: { presented in
                     if !presented { app.aiConsent.decline() }
                 }
-            )
+            ),
+            contentInsets: EdgeInsets(top: 24, leading: 20, bottom: 20, trailing: 20)
         ) {
             AiConsentSheet()
         }
