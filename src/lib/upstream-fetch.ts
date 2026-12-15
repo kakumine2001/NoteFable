@@ -219,10 +219,11 @@ export function upstreamNetworkError(provider: UpstreamProvider, error: unknown)
 // パーサーの文（受け取った本文の一部を含む）は利用者に出さない。
 export function parseStreamEvent(provider: UpstreamProvider, payload: string): unknown {
   try {
-    return JSON.parse(payload);
-  } catch {
-    throw new UpstreamError({ provider, category: "network", retryable: true, raw: `malformed stream event (${payload.length} chars)` });
-  }
+    const event = JSON.parse(payload);
+    const type = provider === "gemini" ? event?.event_type ?? event?.type : event?.type;
+    if (typeof type === "string" && type) return event;
+  } catch { /* Never echo the payload or the parser message. */ }
+  throw new UpstreamError({ provider, category: "network", retryable: true, raw: `malformed stream event (${payload.length} chars)` });
 }
 
 // 停止で中断できる待ち時間。中断されたら reject する。

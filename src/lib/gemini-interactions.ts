@@ -1,18 +1,17 @@
 import { optionalEnv, requireEnv } from "@/lib/env";
-import { closeQuietly, consumeSseData } from "@/lib/sse";
-import { DISCARD_ACTIVITY_EVENT, retryableActivityId } from "@/lib/chat-activity";
+import { closeQuietly } from "@/lib/sse";
+import { INVALID_TOOL_RESPONSE_MESSAGE } from "@/lib/tool-markup-guard";
+import { readProviderStream, retryProviderRound } from "@/lib/provider-stream";
+import { retryableActivityId } from "@/lib/chat-activity";
 import type { ReasoningEffort } from "@/lib/models";
 import type { WebSearchMode } from "@/lib/web-search";
 import {
-  MAX_ROUND_RETRIES, MAX_TOOL_ROUNDS, MAX_WEB_SEARCHES_PER_ANSWER, STEP_LIMIT_MESSAGE, isNearDeadline, readToolArguments, runToolCalls,
+  MAX_TOOL_ROUNDS, MAX_WEB_SEARCHES_PER_ANSWER, STEP_LIMIT_MESSAGE, isNearDeadline, readToolArguments, runToolCalls,
   toGeminiToolResult, withBudgetNote, type ToolCall, type ToolDefinition, type ToolRunner,
 } from "@/lib/chat-tools";
 import { msg } from "@/lib/i18n/translate";
 import { addGeminiUsage, failureKind, noteRequestId, upstreamHooks, type AnswerStats } from "@/lib/answer-stats";
-import {
-  UPSTREAM_RETRY, UpstreamError, fetchUpstream, hasTimeForRetry, logUpstreamError, parseStreamEvent, sleepUnlessAborted,
-  upstreamNetworkError, upstreamStreamError, type UpstreamRequestOptions,
-} from "@/lib/upstream-fetch";
+import { UpstreamError, fetchUpstream, upstreamStreamError, type UpstreamRequestOptions } from "@/lib/upstream-fetch";
 
 // Gemini Interactions API（POST /v1/interactions、store: false）への要求・ストリーム解析・ツールループ。
 // 上流の step.start / step.delta / step.stop / interaction.completed を、フロントエンド・chat route 共通の
@@ -222,6 +221,7 @@ export class GeminiStreamTurn {
   interactionId?: string;
   usage?: GeminiUsage;
   argumentErrors = new Map<string, string>();
+  private pendingCalls = new Set<number>();
   private argStrings = new Map<number, string>();
   private searchActivityIds = new Map<string, string>();
 
@@ -238,8 +238,10 @@ export class GeminiStreamTurn {
     const index = event.index ?? 0;
     if (eventType === "step.start" && event.step) {
       const step = structuredClone(event.step);
-      if (step.type === "function_call" && (typeof step.id !== "string" || !step.id)) {
-        step.id = `gcall-${this.turnId}-${index}`;
+      if (step.type === "function_call") {
+        if (typeof step.name !== "string" || !step.name) throw new Error(INVALID_TOOL_RESPONSE_MESSAGE);
+        if (typeof step.id !== "string" || !step.id) step.id = `gcall-${this.turnId}-${index}`;
+        this.pendingCalls.add(index);
       }
       this.steps[index] = step;
       if (step.type === "google_search_call") {
@@ -265,10 +267,10 @@ export class GeminiStreamTurn {
     const step = this.steps[index];
     if (eventType === "step.delta" && step && event.delta) {
       const delta = event.delta;
-      if (delta.type === "text" && typeof delta.text === "string") {
+      if (step.type === "model_output" && delta.type === "text" && typeof delta.text === "string") {
         appendTextContent(step, delta.text);
         if (delta.text) output.push({ type: "response.output_text.delta", delta: delta.text });
-      } else if (delta.type === "text_annotation_delta" && Array.isArray(delta.annotations)) {
+      } else if (step.type === "model_output" && delta.type === "text_annotation_delta" && Array.isArray(delta.annotations)) {
         for (const annotation of delta.annotations) {
           if (annotation?.type === "url_citation" && typeof annotation.url === "string" && annotation.url) {
             output.push({
@@ -305,6 +307,7 @@ export class GeminiStreamTurn {
 
     if (eventType === "step.stop" && step) {
       if (step.type === "function_call") {
+        this.pendingCalls.delete(index);
         if (this.argStrings.has(index)) {
           const parsed = readToolArguments(this.argStrings.get(index));
           step.arguments = parsed.input;
@@ -364,6 +367,10 @@ export class GeminiStreamTurn {
           type: this.status || undefined,
           raw: `Gemini interaction ended with status ${this.status || "unknown"}`,
         });
+      }
+      // Only a finished function step paired with requires_action can request work.
+      if (this.pendingCalls.size || (this.status !== "requires_action" && this.steps.some(step => step?.type === "function_call"))) {
+        throw new Error(INVALID_TOOL_RESPONSE_MESSAGE);
       }
       this.completed = true;
     }
@@ -461,13 +468,9 @@ export async function createGeminiStream(
             let visible = false;
             const shown = new Set<string>();
             try {
-              if (!response.body) throw new Error(msg("Response stream ended before completion. Please retry."));
-              const reader = response.body.getReader();
-              const decoder = new TextDecoder();
-              let buffer = "";
-              const forward = (payloads: string[]) => {
-                for (const payload of payloads) {
-                  for (const event of turn.push(parseStreamEvent("gemini", payload) as GeminiStreamEvent)) {
+              try {
+                await readProviderStream<GeminiStreamEvent>("gemini", response.body, abort.signal, (upstream) => {
+                  for (const event of turn.push(upstream)) {
                     const type = (event as { type?: string }).type;
                     if (type === "response.output_text.delta" || type === "response.output_text.annotation.added") visible = true;
                     if (type === "response.output_text.delta") {
@@ -482,42 +485,21 @@ export async function createGeminiStream(
                     if (activityId) shown.add(activityId);
                     send(event);
                   }
-                }
-              };
-              try {
-                while (true) {
-                  const chunk = await reader.read();
-                  if (chunk.done) break;
-                  buffer += decoder.decode(chunk.value, { stream: true });
-                  const batch = consumeSseData(buffer);
-                  buffer = batch.remainder;
-                  forward(batch.data);
-                }
-                forward(consumeSseData(buffer + decoder.decode(), true).data);
+                  return turn.completed;
+                });
               } finally {
-                await reader.cancel().catch(() => {});
-                reader.releaseLock();
                 addGeminiUsage(stats, turn.usage);
                 noteRequestId(stats, turn.interactionId);
               }
               turn.finish();
               break;
             } catch (error) {
-              if (abort.signal.aborted) throw error;
-              const failure = upstreamNetworkError("gemini", error);
-              if (!failure) throw error;
-              const retry = !visible && failure.retryable && roundRetries < MAX_ROUND_RETRIES && hasTimeForRetry(deadlineAt, UPSTREAM_RETRY.roundBackoffMs);
-              logUpstreamError(failure, {
-                phase: "stream",
-                round: attempt,
-                retried: retry,
+              await retryProviderRound("gemini", error, {
+                signal: abort.signal, visible, round: attempt, roundRetries, deadlineAt, shown, send,
                 requestId: turn.interactionId ?? response.headers.get("x-goog-request-id") ?? undefined,
               });
-              if (!retry) throw failure;
-              if (shown.size) send({ type: DISCARD_ACTIVITY_EVENT, ids: [...shown] });
               roundRetries += 1;
               if (stats) stats.retries += 1;
-              await sleepUnlessAborted(UPSTREAM_RETRY.roundBackoffMs * roundRetries, abort.signal);
               response = await request();
             }
           }

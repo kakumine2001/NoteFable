@@ -1,19 +1,18 @@
 import { createHash } from "node:crypto";
 import { optionalEnv, requireEnv } from "@/lib/env";
-import { closeQuietly, consumeSseData } from "@/lib/sse";
-import { DISCARD_ACTIVITY_EVENT, retryableActivityId } from "@/lib/chat-activity";
+import { closeQuietly } from "@/lib/sse";
+import { INVALID_TOOL_RESPONSE_MESSAGE } from "@/lib/tool-markup-guard";
+import { readProviderStream, retryProviderRound } from "@/lib/provider-stream";
+import { retryableActivityId } from "@/lib/chat-activity";
 import { ANTHROPIC_HAIKU_LIMITS, type ReasoningEffort } from "@/lib/models";
 import type { WebSearchMode } from "@/lib/web-search";
 import {
-  MAX_ROUND_RETRIES, MAX_TOOL_ROUNDS, MAX_WEB_SEARCHES_PER_ANSWER, MAX_WEB_SEARCHES_PER_REQUEST, STEP_LIMIT_MESSAGE, isNearDeadline, readToolArguments, runToolCalls, storedToolText,
+  MAX_TOOL_ROUNDS, MAX_WEB_SEARCHES_PER_ANSWER, MAX_WEB_SEARCHES_PER_REQUEST, STEP_LIMIT_MESSAGE, isNearDeadline, readToolArguments, runToolCalls, storedToolText,
   toAnthropicToolContent, withBudgetNote, type ToolCall, type ToolDefinition, type ToolRunner,
 } from "@/lib/chat-tools";
 import { msg, fmt } from "@/lib/i18n/translate";
 import { addAnthropicUsage, failureKind, mergeAnthropicUsage, upstreamHooks, type AnswerStats, type AnthropicUsage } from "@/lib/answer-stats";
-import {
-  UPSTREAM_RETRY, UpstreamError, fetchUpstream, hasTimeForRetry, logUpstreamError, parseStreamEvent, sleepUnlessAborted, upstreamNetworkError,
-  upstreamStreamError, type UpstreamRequestOptions,
-} from "@/lib/upstream-fetch";
+import { UpstreamError, fetchUpstream, upstreamStreamError, type UpstreamRequestOptions } from "@/lib/upstream-fetch";
 
 type Block = {
   type: string;
@@ -165,6 +164,7 @@ export class AnthropicStreamTurn {
   refusalCategory?: string;
   // 引数が JSON として読めなかった tool_use（id → パーサーの説明）。tool_use 自体は {} の入力のまま送り返す。
   argumentErrors = new Map<string, string>();
+  private pendingCalls = new Set<number>();
   // この要求のトークン数（ログの集計用）。
   usage: AnthropicUsage = {};
   private inputs = new Map<number, string>();
@@ -178,6 +178,12 @@ export class AnthropicStreamTurn {
     if (event.type === "content_block_start" && event.content_block) {
       const block = structuredClone(event.content_block);
       this.blocks[index] = block;
+      if (block.type === "tool_use") {
+        if (typeof block.name !== "string" || !block.name || typeof block.id !== "string" || !block.id) {
+          throw new Error(INVALID_TOOL_RESPONSE_MESSAGE);
+        }
+        this.pendingCalls.add(index);
+      }
       if (block.type === "text" && block.text) output.push({ type: "response.output_text.delta", delta: block.text });
       if (block.type === "server_tool_use" && block.name === "web_search") {
         output.push({ type: "response.output_item.added", item: { type: "web_search_call", id: block.id } });
@@ -204,7 +210,7 @@ export class AnthropicStreamTurn {
       const delta = event.delta;
       if (delta?.type === "text_delta" && block.type === "text") {
         block.text = (block.text ?? "") + (delta.text ?? "");
-        output.push({ type: "response.output_text.delta", delta: delta.text ?? "" });
+        if (delta.text) output.push({ type: "response.output_text.delta", delta: delta.text });
       } else if (delta?.type === "compaction_delta" && block.type === "compaction") {
         block.content = (typeof block.content === "string" ? block.content : "") + (delta.content ?? "");
       } else if (delta?.type === "thinking_delta" && block.type === "thinking") {
@@ -219,6 +225,7 @@ export class AnthropicStreamTurn {
         output.push({ type: "response.output_text.annotation.added", annotation: { type: "url_citation", url: delta.citation.url, title: delta.citation.title } });
       }
     }
+    if (event.type === "content_block_stop") this.pendingCalls.delete(index);
     if (event.type === "content_block_stop" && block && this.inputs.has(index)) {
       const parsed = readToolArguments(this.inputs.get(index));
       block.input = parsed.input;
@@ -243,6 +250,8 @@ export class AnthropicStreamTurn {
           message: fmt("Claude response stopped: {reason}. Please retry.", { reason: this.stopReason || "unknown reason" }),
         });
       }
+      // A missing block stop leaves the placeholder input, even when fragments arrived.
+      if (this.pendingCalls.size) throw new Error(INVALID_TOOL_RESPONSE_MESSAGE);
       this.completed = true;
     }
     return output;
@@ -270,21 +279,6 @@ export type AnthropicStreamOptions = {
   // 回答の集計（要求・送り直し・トークン・ツールの結果）。ループが書き込み、呼び出し側がログに書く。
   stats?: AnswerStats;
 };
-
-// 次の chunk を読む。idleMs のあいだ何も届かなければ、一時的な失敗（timeout）として投げる。
-async function readWithIdleTimeout(reader: ReadableStreamDefaultReader<Uint8Array>, idleMs: number) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      reader.read(),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new UpstreamError({ provider: "anthropic", category: "timeout", retryable: true, raw: `no data for ${idleMs} ms` })), idleMs);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 // 中断した pause_turn の最後に、結果がまだ無いサーバーツール（検索）の呼び出しが残っているか。
 // 残っているときは、続きの要求でサーバーがそれを実行するので、ツールを禁止しない。
@@ -336,13 +330,9 @@ export async function createAnthropicStream(
             // この試行で流した推論・検索の途中経過の ID。送り直すときは、呼び出し側に保存から外させる（重複して残らないように）。
             const shown = new Set<string>();
             try {
-              if (!response.body) throw new Error(msg("Anthropic response has no stream body."));
-              const reader = response.body.getReader();
-              const decoder = new TextDecoder();
-              let buffer = "";
-              const forward = (payloads: string[]) => {
-                for (const payload of payloads) {
-                  for (const event of turn.push(parseStreamEvent("anthropic", payload) as Event)) {
+              try {
+                await readProviderStream<Event>("anthropic", response.body, abort.signal, (upstream) => {
+                  for (const event of turn.push(upstream)) {
                     const type = (event as { type?: string }).type;
                     if (type === "response.output_text.delta" || type === "response.output_text.annotation.added") visible = true;
                     if (type === "response.output_text.delta") {
@@ -358,37 +348,21 @@ export async function createAnthropicStream(
                     if (activityId) shown.add(activityId);
                     send(event);
                   }
-                }
-              };
-              try {
-                while (true) {
-                  const chunk = await readWithIdleTimeout(reader, idleTimeoutMs);
-                  if (chunk.done) break;
-                  buffer += decoder.decode(chunk.value, { stream: true });
-                  const batch = consumeSseData(buffer);
-                  buffer = batch.remainder;
-                  forward(batch.data);
-                }
-                forward(consumeSseData(buffer + decoder.decode(), true).data);
+                  return turn.completed;
+                }, idleTimeoutMs);
               } finally {
-                await reader.cancel().catch(() => {});
-                reader.releaseLock();
                 // 途中で失敗した要求の分も、上流は数えている。
                 addAnthropicUsage(stats, turn.usage);
               }
               turn.finish();
               break;
             } catch (error) {
-              if (abort.signal.aborted) throw error;
-              const failure = upstreamNetworkError("anthropic", error);
-              if (!failure) throw error;
-              const retry = !visible && failure.retryable && roundRetries < MAX_ROUND_RETRIES && hasTimeForRetry(deadlineAt, UPSTREAM_RETRY.roundBackoffMs);
-              logUpstreamError(failure, { phase: "stream", round: attempt, retried: retry, requestId: response.headers.get("request-id") ?? undefined });
-              if (!retry) throw failure;
-              if (shown.size) send({ type: DISCARD_ACTIVITY_EVENT, ids: [...shown] });
+              await retryProviderRound("anthropic", error, {
+                signal: abort.signal, visible, round: attempt, roundRetries, deadlineAt, shown, send,
+                requestId: response.headers.get("request-id") ?? undefined,
+              });
               roundRetries += 1;
               if (stats) stats.retries += 1;
-              await sleepUnlessAborted(UPSTREAM_RETRY.roundBackoffMs * roundRetries, abort.signal);
               response = await request();
             }
           }
