@@ -95,8 +95,7 @@ const CREATE_ELEMENTS = optionalArray(strictObject({
 
 const SLIDES_CREATE_TOOL = {
   name: "propose_slides_create",
-  description:
-    `Propose a brand-new slide deck in the user's NoteFable Workspace. This does NOT create anything unless the user turned on auto-apply: the user sees a visual preview and must approve it, so never say the slide deck was created unless the tool result says it was applied. Layout and pagination are automatic. For a custom design use layout blank and elements. ${ELEMENT_GUIDE} Pass up to ${MAX_AI_CREATE_SLIDES} entries in \`slides\`; each entry becomes one slide (plus automatic continuation slides if body content overflows; put a cover slide first with layout="title" if desired). \`body\` supports Markdown (bullets, numbered lists, code blocks, LaTeX math $...$ / $$...$$, and GFM tables). ${TEXT_FORMAT} ${IMAGES} ${FIT_RULES} Where title and body go on each layout: ${LAYOUT_ROLES}. \`theme\` picks one of the 8 built-in themes (${THEME_NAMES}) and mode ("light" or "dark"). \`icon\` is a single emoji or null; \`parentId\` puts the deck inside another page or null for top-level.`,
+  description: `Propose a slide deck of up to ${MAX_AI_CREATE_SLIDES} entries. Layout and overflow pages are automatic. Use layout title for a cover or blank with elements for a custom 1920×1080 design. Element fields and image rules match propose_slides_edit. Body supports Markdown, lists, code, GFM tables, LaTeX math $...$ / $$...$$. ${LAYOUT_ROLES}. \`icon\` is a single emoji or null; \`parentId\` puts the deck inside another page or null for top-level.`,
   parameters: {
     type: "object",
     properties: {
@@ -156,12 +155,12 @@ const SLIDES_CREATE_TOOL = {
 const SLIDES_EDIT_TOOL = {
   name: "propose_slides_edit",
   description:
-    `Propose changes to one slide deck after read_note, using its noteId, version and exact slide/element IDs (never slide numbers). Only say changes were applied when the result confirms it. Put all edits in one call (max ${MAX_AI_SLIDES_OPS} operations). Pass null for unused fields. ` +
+    `Edit a deck after read_note. Use stable slide and element IDs, never page numbers. Up to ${MAX_AI_SLIDES_OPS} operations per call. Keep unused fields null. ` +
     `update_slide changes title, body, notes, layout, hidden, transition, section ("" removes break), background or imagePrompt. It keeps media and free elements, replaces tables only with new tables, rewrites a single large imported body box in place. update_slides sets hidden, background or transition for slideIds or allSlides=true. set_layout preserves content. ` +
     `add_element needs slideId and elementType. update_element changes only the given elementId on slideId, keeping omitted properties and text (body null). It also accepts slide notes, hidden, transition, section. delete_element removes just elementId. ${ELEMENT_GUIDE} ` +
     `arrange_elements uses slideId, elementIds and action, expanding whole groups. Align a single unit to the slide or multiple to each other. Distribute at least three units. Move or duplicate selections with offset [dx,dy] and optional toSlideId, including existing whiteboard frames. ` +
     `add_slide inserts after afterSlideId, atStart=true or at end. duplicate_slide defaults to after its source, with fresh IDs. In this call target copied elements by source ID on the copy. split_slide rewrites slideId and creates a second slide from second* fields. merge_slides combines slideIds (2+), delete_slides removes slideIds, reorder_slides uses a full permutation or subset plus afterSlideId/atStart. ` +
-    `restyle_deck changes themeId (${THEME_NAMES}), themeMode or slideLayouts, preserving text, formatting, tables, media and notes. Fixed colors stay. Ill-fitting layouts are skipped with warnings. ${TEXT_FORMAT} ${IMAGES} ${FIT_RULES} Layouts: ${LAYOUT_ROLES}.`,
+    `restyle_deck changes themeId (${THEME_NAMES}), themeMode or slideLayouts, preserving text, formatting, tables, media and notes. Fixed colors stay. Ill-fitting layouts are skipped with warnings. ${TEXT_FORMAT} ${IMAGES} ${FIT_RULES}`,
   parameters: {
     type: "object",
     properties: {
@@ -186,24 +185,24 @@ const SLIDES_EDIT_TOOL = {
             action: optionalChoice(ELEMENT_ACTIONS),
             offset: optionalArray({ type: "number" }, "Move/duplicate by [dx,dy]. For duplicate, choose an offset that avoids text overlaps."),
             toSlideId: { ...optionalString, description: "Move/duplicate to another slide ID or ref." },
-            elementId: { type: ["string", "null"], description: "Element ID or earlier element ref for update_element or delete_element." },
-            slideIds: { type: ["array", "null"], items: { type: "string" }, description: "Target stable slide IDs for update_slides, merge_slides (2+), delete_slides (1+), or reorder_slides; null otherwise." },
-            afterSlideId: { type: ["string", "null"], description: "For add_slide / reorder_slides / duplicate_slide: insert immediately after this stable slide ID, or null." },
-            atStart: { type: ["boolean", "null"], description: "For add_slide / reorder_slides / duplicate_slide when afterSlideId is null: true to insert at start; false/null appends at the end (duplicate_slide: right after the original)." },
-            ref: { type: ["string", "null"], description: "Temporary name for the new element (add_element or single duplicate) or slide (add_slide, duplicate_slide, second slide of split_slide)." },
-            title: { type: ["string", "null"], description: "Slide title (inline Markdown and $math$; for update_slide, add_slide, merge_slides, or first slide of split_slide), or null." },
-            body: { type: ["string", "null"], description: "Slide or element body Markdown (bullets, numbered lists, code blocks, math, tables, and `![caption](attachment:ID)` lines for chat images), or null." },
-            notes: { type: ["string", "null"], description: "Plain-text speaker notes (pass empty string to clear, null to keep unchanged), or null." },
-            layout: { type: ["string", "null"], enum: [...LAYOUT_IDS, null], description: `Slide layout (${LAYOUT_IDS.join(", ")}), or null.` },
-            hidden: { type: ["boolean", "null"], description: "For update_slide / add_slide / update_element / merge_slides: hide or show the slide, or null." },
-            transition: { type: ["string", "null"], enum: [...SLIDE_TRANSITIONS, null], description: "Slide transition (none, fade, slide), or null." },
-            section: { type: ["string", "null"], description: "Section row title starting at this slide (\"\" on update_slide removes the section break at this slide), or null." },
-            secondTitle: { type: ["string", "null"], description: "For split_slide: title of the second slide, or null." },
-            secondBody: { type: ["string", "null"], description: "For split_slide: body Markdown of the second slide (chat image lines allowed), or null." },
-            secondNotes: { type: ["string", "null"], description: "For split_slide: speaker notes of the second slide, or null." },
-            secondLayout: { type: ["string", "null"], enum: [...LAYOUT_IDS, null], description: "For split_slide: layout of the second slide, or null." },
-            themeId: { type: ["string", "null"], enum: [...SLIDE_THEME_IDS, null], description: `For restyle_deck: built-in theme (${THEME_NAMES}), or null.` },
-            themeMode: { type: ["string", "null"], enum: [...SLIDE_THEME_MODES, null], description: 'For restyle_deck: "light" or "dark", or null.' },
+            elementId: { type: ["string", "null"], description: "Stable ID or earlier element ref." },
+            slideIds: { type: ["array", "null"], items: { type: "string" }, description: "Stable IDs for batch slide edits, merges, deletion and reordering." },
+            afterSlideId: { type: ["string", "null"], description: "Insert after this slide." },
+            atStart: { type: ["boolean", "null"], description: "Insert at the start instead of afterSlideId." },
+            ref: { type: ["string", "null"], description: "Temporary ID for a newly added or copied item, or second slide of split_slide." },
+            title: { type: ["string", "null"], description: "Inline Markdown. Empty clears." },
+            body: { type: ["string", "null"], description: "Markdown. Empty clears, null keeps existing text." },
+            notes: { type: ["string", "null"], description: "Speaker notes. Empty clears." },
+            layout: { type: ["string", "null"], enum: [...LAYOUT_IDS, null] },
+            hidden: { type: ["boolean", "null"] },
+            transition: { type: ["string", "null"], enum: [...SLIDE_TRANSITIONS, null] },
+            section: { type: ["string", "null"], description: "Section label. Empty removes a break." },
+            secondTitle: { type: ["string", "null"] },
+            secondBody: { type: ["string", "null"] },
+            secondNotes: { type: ["string", "null"] },
+            secondLayout: { type: ["string", "null"], enum: [...LAYOUT_IDS, null] },
+            themeId: { type: ["string", "null"], enum: [...SLIDE_THEME_IDS, null] },
+            themeMode: { type: ["string", "null"], enum: [...SLIDE_THEME_MODES, null] },
             slideLayouts: {
               type: ["array", "null"],
               description: "For restyle_deck: optional per-slide layout changes using stable slide IDs, or null.",

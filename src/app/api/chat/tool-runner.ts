@@ -162,7 +162,7 @@ export function createToolRunner({
         else pendingEditPages.add(pageId);
       }
     }
-    return run;
+    return drafts.pending ? { ...run, hasDrafts: true } : run;
   };
   return Object.assign(run, { close: () => drafts.close() });
 }

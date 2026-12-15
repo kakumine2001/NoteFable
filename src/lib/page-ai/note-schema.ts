@@ -151,70 +151,67 @@ export const NOTE_EDIT_ITEM_SCHEMA = {
     op: {
       type: "string",
       enum: [...NOTE_EDIT_OPS],
-      description: "Edit operation.",
     },
     block: {
       type: "integer",
-      description: "1-based block number from read_note; 0 for start of note (insert_after, columns create) or when targeting via blocks.",
+      description: "Original [n]. Use 0 for start or blocks[].",
     },
     markdown: {
       ...nullableString,
-      description: "Block Markdown for replace/insert_*; inline Markdown replacement for edit_inline or edit_table set_cell/merge_cells (empty string clears a cell or deletes a matched inline span); null otherwise.",
+      description: "Block Markdown for replace/insert. Inline Markdown for edit_inline or cells. Empty string clears the range.",
     },
     blocks: {
       type: ["array", "null"],
       items: { type: "integer" },
-      description: "Optional multiple 1-based block numbers for delete, update_block, convert, edit_inline, move, duplicate, indent, or outdent; null for a single block.",
+      description: "Multiple [n] for styling, conversion, deletion, movement, nesting or duplication.",
     },
     target: {
       ...nullableInteger,
-      description: "Destination 1-based block number for move/duplicate (0 with position 'after' = start of note), or destination 1-based row/col index for edit_table move_row/move_column; null otherwise.",
+      description: "Destination block (0 + after = start) or destination table row/column.",
     },
     position: {
       ...optionalChoice(NOTE_POSITIONS),
-      description: "Placement for move/duplicate (before, after, inside, inside_start, beside_left, beside_right) or insert_inside (inside, inside_start); null for default.",
+      description: "For move/duplicate, or inside/inside_start for insert_inside.",
     },
     action: {
       ...optionalChoice(NOTE_SUB_ACTIONS),
-      description: "Sub-action for columns (create, resize, unwrap) or edit_table (set_cell, add_row, delete_row, move_row, add_column, delete_column, move_column, merge_cells, split_cell, set_table); null otherwise.",
+      description: "Sub-action for columns or edit_table.",
     },
     blockType: {
       ...optionalChoice(NOTE_CONVERTIBLE_TYPES),
-      description: "Target block type for convert; null otherwise.",
+      description: "For convert.",
     },
     textColor: {
       ...optionalChoice(NOTE_COLOR_NAMES),
-      description: "Text color (default clears) for update_block, convert, edit_inline, or edit_table set_cell/set_table; null to leave unchanged.",
+      description: "Use default to reset.",
     },
     backgroundColor: {
       ...optionalChoice(NOTE_COLOR_NAMES),
-      description: "Background/highlight color (default clears) for update_block, convert, edit_inline, or edit_table set_cell; null to leave unchanged.",
+      description: "Highlight or block fill. default resets.",
     },
     textAlignment: {
       ...optionalChoice(NOTE_ALIGNMENTS),
-      description: "Alignment (left, center, right, justify) for update_block, convert, or edit_table set_cell; null to leave unchanged.",
+      description: "Block or cell alignment.",
     },
     match: {
       ...nullableString,
-      description: "For edit_inline: exact substring to target (equations match as $latex$, mentions as @label), or null for the whole block/cell.",
+      description: "Exact substring ($latex$ or @label for atoms), null for whole block or cell.",
     },
     occurrence: {
       ...nullableInteger,
-      description: "For edit_inline when match is set: 1..N for the Nth match, 0 for all matches, or null to require a unique match.",
+      description: "1-based, 0 = all, null requires a unique match.",
     },
     addStyles: {
       type: ["array", "null"],
       items: { type: "string", enum: [...NOTE_INLINE_STYLES] },
-      description: "For edit_inline: inline styles to turn on (bold, italic, underline, strike, code); null if none.",
     },
     removeStyles: {
       type: ["array", "null"],
       items: { type: "string", enum: [...NOTE_INLINE_STYLES] },
-      description: "For edit_inline: inline styles to turn off (bold, italic, underline, strike, code); null if none.",
     },
     link: {
       ...nullableString,
-      description: "For edit_inline: http/https/mailto/tel URL to set a link, empty string \"\" to unlink, or null to leave links unchanged.",
+      description: "http, https, mailto or tel. Empty string unlinks.",
     },
     props: {
       type: ["array", "null"],
@@ -227,33 +224,33 @@ export const NOTE_EDIT_ITEM_SCHEMA = {
         required: ["key", "value"],
         additionalProperties: false,
       },
-      description: "Optional block/table properties for update_block, convert, or edit_table set_table (level, isToggleable, checked, start, emoji, language, latex, caption, name, showPreview, previewWidth, pageId, frameId, headerRows, headerCols); null if none.",
+      description: "For update_block, convert or set_table.",
     },
     row: {
       ...nullableInteger,
-      description: "1-based table row for edit_table or edit_inline inside a table cell (null appends for add_row); null otherwise.",
+      description: "1-based. Null appends for add_row.",
     },
     col: {
       ...nullableInteger,
-      description: "1-based table column for edit_table or edit_inline inside a table cell (null appends for add_column); null otherwise.",
+      description: "1-based. Null appends for add_column.",
     },
     endRow: {
       ...nullableInteger,
-      description: "1-based inclusive end row for edit_table merge_cells or range styling in set_cell; null otherwise.",
+      description: "Last row inclusive.",
     },
     endCol: {
       ...nullableInteger,
-      description: "1-based inclusive end column for edit_table merge_cells or range styling in set_cell; null otherwise.",
+      description: "Last column inclusive.",
     },
     items: {
       type: ["array", "null"],
       items: { type: "string" },
-      description: "Markdown items: 2–5 column bodies for columns create, or cell inline Markdown strings for edit_table add_row/add_column; null otherwise.",
+      description: "2–5 Markdown columns or inline cells in a new row or column.",
     },
     widths: {
       type: ["array", "null"],
       items: { type: "number" },
-      description: "Widths: flex ratios (0.05–20) for columns create/resize, or pixel widths (1–4000; 0 = auto) for edit_table set_table/add_column; null otherwise.",
+      description: "Columns: ratios 0.05–20. Table: pixels 1–4000, 0 = auto.",
     },
   },
   required: [
@@ -290,25 +287,11 @@ export function buildNoteEditTool(maxEdits: number): ToolDefinition {
   return {
     name: "propose_note_edit",
     description: [
-      `Propose changes to one of the user's notes in their NoteFable Workspace (kind note only: whiteboards and slide decks cannot be changed with it).`,
-      `This does NOT change the note unless the user turned on auto-apply: the user sees the proposal and must approve it, so never say the note was changed unless the tool result says it was applied.`,
-      `Call read_note first and pass its noteId and version; if the note changed since then the proposal is rejected and you must read again.`,
-      `All block numbers refer to the [n] numbering from that read_note call (pass null for unused fields).`,
-      `Prefer non-destructive ops over replace whenever you only need to change styles, props, types, structure, or table cells (so existing inline colors, underlines, links, media, and children stay intact):`,
-      `- "replace": swap block n and its children for markdown.`,
-      `- "insert_after" / "insert_before": insert markdown as siblings after/before block n (insert_after block 0 = start of note).`,
-      `- "insert_inside": insert markdown as children of block n (position "inside" appends, "inside_start" prepends).`,
-      `- "delete": remove block n (or blocks[]) and nested children (warns if uploads are removed).`,
-      `- "update_block": non-destructively change textColor, backgroundColor, textAlignment, or props[] (level, isToggleable, checked, start, emoji, language, latex, caption, name, showPreview, previewWidth, pageId, frameId) on block n or blocks[].`,
-      `- "convert": turn block n or blocks[] into blockType (paragraph, heading, bulletListItem, numberedListItem, checkListItem, toggleListItem, quote, callout, codeBlock, mathBlock) with optional props[]/colors/alignment while keeping children and inline formatting.`,
-      `- "edit_inline": non-destructively addStyles/removeStyles (bold, italic, underline, strike, code), set textColor/backgroundColor, set/clear link (http/https/mailto/tel, or "" to unlink), or replace inline markdown on block n (or blocks[], or table cell row/col) for match (with optional occurrence: 1..N, 0=all, null=unique) or null for the whole block/cell.`,
-      `- "move": move block n (or blocks[]) with children/formatting intact to target + position (before, after, inside, inside_start, beside_left, beside_right; target 0 with after = start).`,
-      `- "duplicate": copy block n (or blocks[]) with fresh IDs; target null inserts right after source, or pass target + position.`,
-      `- "indent" / "outdent": nest block n (or blocks[]) under its previous sibling or lift out of its parent.`,
-      `- "columns": action "create" inserts 2–5 columns from items[] (+ optional widths[]) after block n (0=start); "resize" updates widths[] of the column layout containing block n; "unwrap" flattens the column layout containing block n.`,
-      `- "edit_table": non-destructive edits on table block n — action "set_cell" (row, col, optional endRow/endCol, markdown, textColor, backgroundColor, textAlignment), "add_row" (optional row, items[]), "delete_row" (row), "move_row" (row, target), "add_column" (optional col, items[], optional 1-element widths[]), "delete_column" (col), "move_column" (col, target), "merge_cells" (row, col, endRow, endCol, optional markdown), "split_cell" (row, col), "set_table" (props[] headerRows/headerCols, widths[], textColor).`,
-      `To include an image the user sent in this chat, put \`![caption](attachment:ID)\` on its own line in block markdown (replace, insert_*, or columns create items) with an ID from list_chat_attachments.`,
-      `Markdown: ${MARKDOWN_FORMAT}. Up to ${maxEdits} edits per call. Use title to rename the note (null keeps it).`,
+      `Edit a note after read_note. Pass its noteId, version and original block numbers for all ${maxEdits} edits at most. Null keeps existing properties. Only report success when applied.`,
+      "Prefer focused edits. replace/delete include descendants. insert_after or insert_before adds sibling blocks, insert_inside adds children. move/duplicate use target+position (duplicate with no target copies after the selected roots). indent/outdent match the editor.",
+      "update_block sets properties; convert changes blockType and keeps children. edit_inline changes text, marks, colors or links at match in a block or table cell (row/col).",
+      "columns uses create with items, resize with widths, or unwrap. edit_table uses action: set_cell for content/formatting including ranges; add, delete or move rows/columns; merge_cells through endRow/endCol; split_cell at its top left; set_table for headerRows/headerCols in props and widths.",
+      `Use ![caption](attachment:ID) from list_chat_attachments on a separate line for images. Markdown: ${MARKDOWN_FORMAT}.`,
     ].join(" "),
     parameters: {
       type: "object",
@@ -331,12 +314,8 @@ export function buildNoteCreateTool(maxEdits: number): ToolDefinition {
   return {
     name: "propose_note_create",
     description: [
-      `Propose a brand-new note in the user's NoteFable Workspace.`,
-      `This does NOT create anything unless the user turned on auto-apply: the user sees the proposal and must approve it, so never say the note was created unless the tool result says it was applied.`,
-      `Use it only when the user asks for a new note (to change an existing note use propose_note_edit).`,
-      `markdown is the note body (${MARKDOWN_FORMAT}). Do not repeat the title as a heading in the body.`,
-      `Optional edits (up to ${maxEdits}, same format as propose_note_edit) run right after markdown is parsed (targeting its 1-based depth-first blocks, or block 0 for columns create), so a brand-new note can include colors, underline, alignment, columns, and styled/merged tables in one proposal; pass null when markdown alone is enough.`,
-      `To include an image the user sent in this chat, put \`![caption](attachment:ID)\` on its own line, with an ID from list_chat_attachments.`,
+      "Propose a new note only on request. Use propose_note_edit Markdown, including ![caption](attachment:ID). Do not repeat the title in the body.",
+      `Up to ${maxEdits} optional edits use the same operations as propose_note_edit against the new Markdown's 1-based depth-first blocks. Pass null for unused fields.`,
       `icon is one emoji or null. parentId puts the new note inside another page as a sub-page (an ID from search_notes, list_pages or read_note); null makes a top-level note.`,
     ].join(" "),
     parameters: {
@@ -349,7 +328,7 @@ export function buildNoteCreateTool(maxEdits: number): ToolDefinition {
         edits: {
           type: ["array", "null"],
           items: NOTE_EDIT_ITEM_SCHEMA,
-          description: `Optional follow-up edits (up to ${maxEdits}) applied to the parsed markdown blocks for rich formatting, columns, or table styling/merges; null if unused.`,
+          description: "As in propose_note_edit.",
         },
       },
       required: ["title", "markdown", "icon", "parentId", "edits"],

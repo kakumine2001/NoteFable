@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  MAX_TOOL_CALLS_PER_ROUND, isNearDeadline, isReadOnlyTool, readToolArguments, runToolCalls, toolStepsLeft, withBudgetNote,
+  MAX_TOOL_CALLS_PER_ROUND, MAX_TOOL_ROUNDS, isNearDeadline, isReadOnlyTool, readToolArguments, runToolCalls, toolStepsLeft, withBudgetNote,
   type ToolCall, type ToolRun,
 } from "./chat-tools";
 import type { ToolOutcome } from "./answer-stats";
@@ -178,6 +178,12 @@ describe("tool outcomes for the answer log", () => {
 });
 
 describe("tool budget", () => {
+  it("reserves time for submission and explicitly distinguishes expired drafts from real proposals", () => {
+    const runs = [{ content: "draft", label: "Previewed", hasDrafts: true }];
+    expect(withBudgetNote(runs, { round: MAX_TOOL_ROUNDS - 3, wrapUp: false })[0].content).toContain("finish_page_draft");
+    expect(withBudgetNote(runs, { round: 1, wrapUp: true })[0].content).toContain("left unsubmitted");
+    expect(runs[0].content).toBe("draft");
+  });
   it("adds the steps left to the last result once few are left, and the wrap-up note on the last step", () => {
     const runs = [done("first"), { ...done("second"), images: [{ mimeType: "image/png" as const, base64: "AAAA" }] }];
     expect(toolStepsLeft(0)).toBe(6);

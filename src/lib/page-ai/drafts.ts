@@ -36,7 +36,7 @@ export function withDraftOption(tool: ToolDefinition): ToolDefinition {
       ...tool.parameters,
       properties: {
         ...properties,
-        draft: { type: ["boolean", "null"], description: "true to stage privately for inspection and correction before finish_page_draft; null to propose directly. Edits to temporary IDs always stay drafts." },
+        draft: { type: ["boolean", "null"], description: "true to stage for finish_page_draft, null to propose now. Temporary IDs always stay drafts." },
       },
       required: [...required, "draft"],
     },
@@ -104,6 +104,10 @@ export class PageDrafts {
   private closed = false;
 
   constructor(private readonly userId: string, private readonly sessionId: string) {}
+
+  get pending() {
+    return this.entries.size;
+  }
 
   assertOwner(userId: string, sessionId: string) {
     if (this.closed || userId !== this.userId || sessionId !== this.sessionId) throw new AdapterError("Draft session unavailable.");

@@ -86,8 +86,7 @@ const elementProperties = {
 
 const WHITEBOARD_CREATE_TOOL = {
   name: "propose_whiteboard_create",
-  description:
-    WHITEBOARD_TOOL_GUIDANCE + " " + assetGuidance + " Propose a brand-new whiteboard in the user's NoteFable Workspace. This does NOT create anything unless the user turned on auto-apply: the user sees a visual preview and must approve it, so never say the whiteboard was created unless the tool result says it was applied. Combine freeform elements, a `mermaid` diagram string (flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, timeline, gantt, quadrantChart, or mindmap) and structured `frames` / `items` / `connections` (or all null for an empty whiteboard). Structured boards are laid out for you: frames in a row (or `frameLayout` column/grid), items inside their frame, and connected items outside frames in left-to-right layers. Use plain Unicode in labels. `icon` is a single emoji or null; `parentId` puts it inside another page or null for top-level. When the board is created right away, the result includes its noteId, version and result.created (ref -> element ID) so you can edit it in the same answer.",
+  description: "Propose an editable whiteboard. Use elements for drawings (square or circle with a width, no label unless requested), native templates, mind maps, verified assets and page cards as in propose_whiteboard_edit. Use mermaid for diagrams or frames/items/connections for automatic layout. Combine modes or use all null for a blank board. `icon` is a single emoji or null; `parentId` puts it inside another page or null for top-level. Applied results include noteId and version.",
   parameters: {
     type: "object",
     properties: {
