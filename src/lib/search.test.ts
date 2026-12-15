@@ -409,10 +409,18 @@ describe("searchChats", () => {
     mocks.queryRaw.mockResolvedValue([]);
     await searchChats("mine", ["alpha", "beta"]);
     const { sql, values } = lastSql();
-    expect(sql).toContain('strpos(c."text", substring(c."text" FROM ?))');
-    expect(values).toContain(`(?:${regexOf("alpha")})|(?:${regexOf("beta")})`);
+    expect(sql).toContain('length(substring(c."text" FROM ?)) + 1');
+    expect(values).toContain(`^(.*?)(?:(?:${regexOf("alpha")})|(?:${regexOf("beta")}))`);
     expect(sql).toContain('FROM "notefable"."Attachment" a JOIN "notefable"."Message" m ON m."id" = a."messageId"');
     expect(sql).toContain('a."filename"');
+  });
+
+  it("positions the excerpt at the first valid match past a similar voiced kana", async () => {
+    mocks.queryRaw.mockResolvedValue([]);
+    await searchChats("mine", ["か"]);
+    const pattern = lastSql().values.find((value) => typeof value === "string" && value.startsWith("^(.*?)"));
+    const prefix = `ｶﾞ\n${"奥".repeat(1200)}`;
+    expect(new RegExp(String(pattern), "su").exec(`${prefix}ｶとカ`)?.[1]).toBe(prefix);
   });
 
   it("maps a message hit, an attachment hit, a title-only hit and unknown roles", async () => {

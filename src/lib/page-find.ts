@@ -186,11 +186,18 @@ function collectSegments(root: HTMLElement, groupSelector: string, excludeSelect
   let atom: Element | null = null;
   let cut = true;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-    acceptNode: (node) => (node.nodeType === Node.ELEMENT_NODE && (node as Element).matches(excludeSelector) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    acceptNode(node) {
+      if (node.nodeType === Node.ELEMENT_NODE && (node as Element).matches(excludeSelector)) {
+        // 数式などの両側をつなぐと、一致範囲が飛ばした要素まで含んでしまう。
+        cut = true;
+        return NodeFilter.FILTER_REJECT;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    },
   });
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (node.nodeType === Node.ELEMENT_NODE) {
-      if ((node as Element).tagName === "BR") cut = true;
+      if ((node as Element).matches('br, img, [contenteditable="false"]')) cut = true;
       continue;
     }
     const text = node as Text;
