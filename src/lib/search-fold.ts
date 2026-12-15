@@ -244,8 +244,8 @@ function pieceOf(char: string): string {
   return `(?:${plain}|${base}${classOf(last)})`;
 }
 
-// 「㌕」の中に「㌔㌘」、「ﬃ」の中に「ﬀi」「fﬁ」もある。語全体で組み合わせると
-// 指数的に増えるので、左から最長の展開を選び、その 1 文字分の内側だけで別表記を組み合わせる。
+// 「㌕」の中に「㌔㌘」、「ﬃ」の中に「ﬀi」「fﬁ」もある。「センドル」は
+// 「㌣ + 濁点 + ル」と「セン㌦」が同じ位置で重なる。重なる区間だけをまとめて展開する。
 function patternPieces(chars: string[]) {
   const sources = foldSources();
   const pieces = chars.map(pieceOf);
@@ -264,25 +264,48 @@ function patternPieces(chars: string[]) {
       suffix = classOf(mark) + suffix;
     }
   };
-  const expand = (start: number, end: number): string => {
-    const alternatives: string[] = [];
-    let prefix = "";
-    for (let at = start; at < end; at++) {
-      for (let next = at + 2; next <= end; next++) {
-        const variant = compact(at, next);
-        if (variant) alternatives.push(prefix + variant + expand(next, end));
-      }
-      prefix += pieces[at];
-    }
-    return alternatives.length ? `(?:${prefix}|${alternatives.join("|")})` : prefix;
-  };
-  for (let start = 0; start < chars.length; start++) {
+  const matches = chars.map((_, start) => {
+    const variants: { end: number; pattern: string }[] = [];
     for (let end = Math.min(start + maxExpansion, chars.length); end > start + 1; end--) {
-      if (!compact(start, end)) continue;
-      pieces[start] = expand(start, end);
-      pieces.fill("", start + 1, end);
-      start = end - 1;
-      break;
+      const pattern = compact(start, end);
+      if (pattern) variants.push({ end, pattern });
+    }
+    return variants;
+  });
+  // A spelling either splits at the middle, or has exactly one compact
+  // character spanning it. Factor the two sides instead of listing every path.
+  const expand = (start: number, end: number): string => {
+    if (end <= start) return "";
+    if (end === start + 1) return pieces[start];
+    const middle = Math.floor((start + end) / 2);
+    const plain = expand(start, middle) + expand(middle, end);
+    const alternatives: string[] = [];
+    for (let at = start; at < middle; at++) {
+      for (const variant of matches[at]) {
+        if (variant.end > middle && variant.end <= end) {
+          alternatives.push(expand(start, at) + variant.pattern + expand(variant.end, end));
+        }
+      }
+    }
+    return alternatives.length ? `(?:${plain}|${alternatives.join("|")})` : plain;
+  };
+  for (let start = 0; start < chars.length;) {
+    if (!matches[start].length) { start++; continue; }
+    let end = matches[start][0].end;
+    for (let at = start + 1; at < end; at++) {
+      if (matches[at].length) end = Math.max(end, matches[at][0].end);
+    }
+    // Cover both sides of an overlap, even when one compact form is
+    // itself a sequence of others. Dense chains of repeated numerals can
+    // be arbitrarily long, so bound each independent expansion.
+    const whole = end - start < 2 * maxExpansion;
+    while (start < end) {
+      const stop = whole ? end : matches[start][0]?.end ?? start + 1;
+      if (stop > start + 1) {
+        pieces[start] = expand(start, stop);
+        pieces.fill("", start + 1, stop);
+      }
+      start = stop;
     }
   }
   return pieces;
