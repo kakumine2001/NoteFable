@@ -53,6 +53,7 @@ vi.mock("@/lib/slides-wizard-jobs", () => ({
 }));
 vi.mock("@/lib/ai-generate-jobs", () => ({
   getAiGenerate: () => panels.aiGenerate,
+  resetAiGenerate: () => { panels.aiGenerate = null; },
   hideAiGenerate: () => false,
   openAiGenerate: () => {},
   aiGenerateBack: () => false,
@@ -155,8 +156,10 @@ describe("note-embed in-place proposal preview", () => {
     await settle();
     expect(fetched).toHaveLength(6);
     expect(shownPreview()).toBe("first");
+    panels.aiGenerate = { key: "root", draft: { prompt: "Private draft from this account" } };
     await act(async () => { window.dispatchEvent(new Event("notefable:cache-scope")); });
     expect(shownPreview()).toBeNull();
+    expect(panels.aiGenerate).toBeNull();
     await act(async () => { open("first"); });
     expect(fetched).toHaveLength(8);
   });
