@@ -153,6 +153,7 @@ data class ChatUiState(
     val sessions: List<SessionSummary> = emptyList(),
     val sessionsLoading: Boolean = true,
     val sessionsFailed: Boolean = false,
+    val sessionsConfirmed: Boolean = false,
     /** 空表示还没读到（或服务端没有 /api/models）；这时请求不带模型，由服务端用默认值。 */
     val models: List<ModelInfo> = emptyList(),
     val defaultModelId: String? = null,
@@ -595,7 +596,7 @@ class ChatViewModel(
                     val list = iconSync.reconcile(fetched, iconMark)
                     sessionsFromServer = true
                     sessionsCacheToken = cacheToken
-                    _state.update { it.copy(sessions = list, sessionsLoading = false, sessionsFailed = false) }
+                    _state.update { it.copy(sessions = list, sessionsLoading = false, sessionsFailed = false, sessionsConfirmed = true) }
                     // 已经不在列表里的聊天（别处删了）的历史不再留在磁盘上。
                     // 首发没拿到 ID 就失败时，用户也许已经从列表打开了那一行。只有消息接口也确认 404 才退出。
                     if (verifyMissing != null && _state.value.activeSessionId == verifyMissing &&
@@ -693,7 +694,7 @@ class ChatViewModel(
         // 登录提示里也写着"登录时不会保留附件"）。
         _state.update {
             it.copy(
-                sessions = emptyList(), sessionsLoading = true, sessionsFailed = false,
+                sessions = emptyList(), sessionsLoading = true, sessionsFailed = false, sessionsConfirmed = false,
                 activeSessionId = null, draftProjectId = null, messages = emptyList(), messagesLoading = false, messagesFailed = false,
                 files = emptyList(), attachedPages = emptyList(), upload = null,
                 notice = null, guestLimit = null, upgradeLimit = null, storageLimit = null, reveal = null, rejectedEdit = null,

@@ -432,6 +432,19 @@
 "language_effective" = "Ngôn ngữ hiện tại";
 "language_no_results" = "Không tìm thấy ngôn ngữ nào.";
 
+/* strings_onboarding.xml */
+"onboarding_entry" = "Hướng dẫn nhanh";
+"onboarding_skip" = "Bỏ qua";
+"onboarding_continue" = "Tiếp tục";
+"onboarding_done" = "Bắt đầu";
+"onboarding_step_label" = "Bước %1$d/%2$d";
+"onboarding_step1_title" = "Trò chuyện về bất cứ điều gì";
+"onboarding_step1_body" = "Đổi mô hình, tìm kiếm trên web, tạo hình ảnh hoặc đính kèm tệp. Bắt đầu ngay mà không cần đăng nhập.";
+"onboarding_step2_title" = "Lưu vào Không gian của bạn";
+"onboarding_step2_body" = "Tạo ghi chú, bảng trắng và bản trình chiếu ở cùng một nơi hoặc biến câu trả lời hay cả đoạn chat thành một trang có bố cục rõ ràng.";
+"onboarding_step3_title" = "Chỉnh sửa trang cùng AI";
+"onboarding_step3_body" = "Đính kèm trang vào đoạn chat hoặc nhờ AI đề xuất chỉnh sửa ngay trên bất kỳ trang nào. Chỉ cần một lần chạm để áp dụng hoặc hoàn tác.";
+
 /* strings_page_kinds.xml */
 "page_kind_note" = "Ghi chú";
 "page_kind_whiteboard" = "Bảng trắng";

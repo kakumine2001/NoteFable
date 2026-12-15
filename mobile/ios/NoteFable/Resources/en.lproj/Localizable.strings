@@ -432,6 +432,19 @@
 "language_effective" = "Current language";
 "language_no_results" = "No languages found.";
 
+/* strings_onboarding.xml */
+"onboarding_entry" = "Quick guide";
+"onboarding_skip" = "Skip";
+"onboarding_continue" = "Continue";
+"onboarding_done" = "Get started";
+"onboarding_step_label" = "Step %1$d of %2$d";
+"onboarding_step1_title" = "Chat with anything";
+"onboarding_step1_body" = "Switch models, search the web, generate images, or attach files — start right away, no sign-in needed.";
+"onboarding_step2_title" = "Keep it in your Workspace";
+"onboarding_step2_body" = "Create notes, whiteboards, and slides in one place, or turn any reply or chat into a structured page.";
+"onboarding_step3_title" = "Edit pages with AI";
+"onboarding_step3_body" = "Attach pages to your chat, or ask AI inside any page to propose edits you can apply or undo in one tap.";
+
 /* strings_page_kinds.xml */
 "page_kind_note" = "Note";
 "page_kind_whiteboard" = "Whiteboard";

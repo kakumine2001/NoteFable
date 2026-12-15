@@ -432,6 +432,19 @@
 "language_effective" = "当前语言";
 "language_no_results" = "未找到语言。";
 
+/* strings_onboarding.xml */
+"onboarding_entry" = "新手引导";
+"onboarding_skip" = "跳过";
+"onboarding_continue" = "继续";
+"onboarding_done" = "开始使用";
+"onboarding_step_label" = "第 %1$d / %2$d 步";
+"onboarding_step1_title" = "随手开始聊";
+"onboarding_step1_body" = "自由切换模型、联网查资料、直接画图或传文件，免注册打开就能用。";
+"onboarding_step2_title" = "沉淀到工作区";
+"onboarding_step2_body" = "笔记、白板、幻灯片都在这里，聊天里的好回答也能一键整理成页面。";
+"onboarding_step3_title" = "让 AI 陪你一起改";
+"onboarding_step3_body" = "聊天时随时附上页面提问，或在页面里直接让 AI 给修改建议，一键应用或撤销。";
+
 /* strings_page_kinds.xml */
 "page_kind_note" = "笔记";
 "page_kind_whiteboard" = "白板";

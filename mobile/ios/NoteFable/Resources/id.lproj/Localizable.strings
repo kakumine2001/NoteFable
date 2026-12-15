@@ -432,6 +432,19 @@
 "language_effective" = "Bahasa saat ini";
 "language_no_results" = "Bahasa tidak ditemukan.";
 
+/* strings_onboarding.xml */
+"onboarding_entry" = "Panduan singkat";
+"onboarding_skip" = "Lewati";
+"onboarding_continue" = "Lanjutkan";
+"onboarding_done" = "Mulai";
+"onboarding_step_label" = "Langkah %1$d dari %2$d";
+"onboarding_step1_title" = "Bahas apa saja";
+"onboarding_step1_body" = "Ganti model, cari informasi di web, buat gambar, atau lampirkan file. Langsung mulai tanpa perlu masuk.";
+"onboarding_step2_title" = "Simpan di Ruang kerja";
+"onboarding_step2_body" = "Buat catatan, papan tulis, dan slide di satu tempat, atau ubah balasan maupun seluruh chat menjadi halaman yang terstruktur.";
+"onboarding_step3_title" = "Edit halaman dengan AI";
+"onboarding_step3_body" = "Lampirkan halaman ke chat atau minta AI menyarankan perubahan langsung di halaman mana pun. Terapkan atau urungkan perubahan dengan sekali ketuk.";
+
 /* strings_page_kinds.xml */
 "page_kind_note" = "Catatan";
 "page_kind_whiteboard" = "Papan tulis";

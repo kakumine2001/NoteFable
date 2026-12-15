@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="onboarding_entry">使い方ガイド</string>
+    <string name="onboarding_skip">スキップ</string>
+    <string name="onboarding_continue">次へ</string>
+    <string name="onboarding_done">はじめる</string>
+    <string name="onboarding_step_label">ステップ %1$d / %2$d</string>
+    <string name="onboarding_step1_title">気軽にチャットを始めよう</string>
+    <string name="onboarding_step1_body">モデル切替、Web検索、画像生成、ファイル添付まで。登録なしですぐ始められます。</string>
+    <string name="onboarding_step2_title">ワークスペースに残そう</string>
+    <string name="onboarding_step2_body">ノート・ホワイトボード・スライドを一つに。チャットの回答もそのままページに整理できます。</string>
+    <string name="onboarding_step3_title">AI と一緒にページを磨く</string>
+    <string name="onboarding_step3_body">チャットにページを添えて質問したり、ページ内で AI の編集案をワンタップで反映・取り消しできます。</string>
+</resources>

@@ -124,6 +124,7 @@ data class NotesUiState(
     /** 还没读到过列表（首次加载中）。 */
     val loading: Boolean = false,
     val loaded: Boolean = false,
+    val pagesConfirmed: Boolean = false,
     val error: NotesError? = null,
     /** 新建、移到回收站进行中：和网页一样期间禁用列表操作。 */
     val busy: Boolean = false,
@@ -564,7 +565,7 @@ class NotesViewModel(
                     pageKinds = list.kinds
                     // 页面类型的功能表（分区、新建菜单的开关）：服务端发来就用服务端的（网页 PAGE_KIND_FEATURES）。
                     PageKindTable.update(list.kinds)
-                    _state.update { it.copy(pages = list.pages, loading = false, loaded = true, error = null) }
+                    _state.update { it.copy(pages = list.pages, loading = false, loaded = true, pagesConfirmed = true, error = null) }
                 }
                 .onFailure { e -> _state.update { it.copy(loading = false, error = errorOf(NotesError.Kind.Load, e)) } }
         }

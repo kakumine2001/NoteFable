@@ -136,6 +136,7 @@ struct RootView: View {
         ) {
             AiConsentSheet()
         }
+        .modifier(OnboardingPresenter())
         .nfOverlayHost()
         .imageViewerPresenter()
         // 提示条按当前标签页量到的底部遮挡（标签栏 + 悬浮底栏）摆放，宽屏常驻侧栏展开时在详情栏中水平居中；全屏向导盖住整窗时不偏移。
@@ -227,6 +228,88 @@ struct RootView: View {
         app.notes.refresh()
         // 网页的 iconError 是侧栏组件自己的状态，抽屉关掉就没了：重新打开时不再显示上次的失败。
         app.notes.dismissIconError()
+    }
+}
+
+/// 只在启动时两份列表都就绪后判断一次，不在用户清空草稿或关掉别的面板时突然弹出。
+private struct OnboardingPresenter: ViewModifier {
+    @Environment(AppEnvironment.self) private var app
+    @Environment(AppRouter.self) private var router
+    @Environment(NFOverlayCenter.self) private var overlays: NFOverlayCenter?
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var checked = false
+    @State private var requestedPages = false
+
+    private enum Check: Equatable {
+        case wait, markExisting, loadPages, evaluate
+    }
+
+    private var check: Check {
+        guard !checked, !app.onboarding.hasSeen, !app.onboarding.isPresented, scenePhase == .active else { return .wait }
+        let chat = app.chat.state
+        let notes = app.notes.state
+        if (chat.sessionsConfirmed && !chat.sessions.isEmpty) || (notes.pagesConfirmed && !notes.pages.isEmpty) {
+            return .markExisting
+        }
+        guard !chat.sessionsLoading, !chat.sessionsFailed, chat.sessionsConfirmed, !notes.loading else { return .wait }
+        if !notes.pagesConfirmed && chat.sessions.isEmpty && !requestedPages { return .loadPages }
+        return notes.loaded && notes.pagesConfirmed && notes.error == nil ? .evaluate : .wait
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: Binding(
+                get: { app.onboarding.isPresented },
+                set: { if !$0 { app.onboarding.dismiss() } }
+            )) {
+                OnboardingSheet()
+            }
+            .task(id: check) {
+                guard check != .wait else { return }
+                if check == .markExisting {
+                    app.onboarding.markSeen()
+                    checked = true
+                    return
+                }
+                // 磁盘缓存也会提前结束 sessionsLoading，等当前这次列表请求落定。
+                await app.chat.awaitSessionsRequest()
+                guard !Task.isCancelled else { return }
+                if app.chat.state.sessionsConfirmed && !app.chat.state.sessions.isEmpty {
+                    app.onboarding.markSeen()
+                    checked = true
+                    return
+                }
+                if check == .loadPages {
+                    requestedPages = true
+                    app.notes.refresh()
+                    return
+                }
+                guard check == .evaluate else { return }
+                let pendingShare = await app.hasPendingShare(nil)
+                guard !Task.isCancelled, check == .evaluate else { return }
+                evaluate(pendingShare: pendingShare)
+            }
+    }
+
+    private func evaluate(pendingShare: Bool) {
+        let chat = app.chat.state
+        let notes = app.notes.state
+        let hasDraft = !app.chat.draft.isEmpty || !chat.files.isEmpty || !chat.attachedPages.isEmpty
+            || chat.quote != nil || chat.draftProjectId != nil || chat.importing > 0 || chat.imageMode || chat.upload != nil
+        // 等待分享目录期间用户可能已进入向导，读取当前状态。
+        let hasFullScreenOverlay = notes.slidesWizard != nil || notes.aiGenerate != nil || notes.pptxImport != nil
+        let hasOverlay = router.settingsOpen || router.signInOpen || app.aiConsent.isPromptPresented
+            || hasFullScreenOverlay || router.previewProposal != nil || router.viewingImage != nil
+            || router.drawerOpen || router.selectedTab != .chat || app.sidebar.state.surface != nil
+            || router.createPageSessionId != nil || router.diagramSource != nil || notes.trash != nil
+            || !(overlays?.ids.isEmpty ?? true)
+        checked = app.onboarding.evaluateAutoShow(
+            sessionsLoaded: !chat.sessionsLoading && chat.sessionsConfirmed, sessionsError: chat.sessionsFailed, sessionCount: chat.sessions.count,
+            notesLoaded: notes.loaded && notes.pagesConfirmed, notesError: notes.error != nil, pageCount: notes.pages.count,
+            hasActiveSession: chat.activeSessionId != nil || chat.sending || !chat.messages.isEmpty,
+            hasOpenNote: notes.open != nil || notes.busy, hasDraft: hasDraft,
+            hasOpenOverlay: hasOverlay, hasPendingShare: pendingShare
+        ) != .wait
     }
 }
 

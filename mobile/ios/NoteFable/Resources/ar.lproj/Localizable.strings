@@ -432,6 +432,19 @@
 "language_effective" = "اللغة الحالية";
 "language_no_results" = "لم يتم العثور على لغات.";
 
+/* strings_onboarding.xml */
+"onboarding_entry" = "دليل سريع";
+"onboarding_skip" = "تخطّي";
+"onboarding_continue" = "متابعة";
+"onboarding_done" = "ابدأ الآن";
+"onboarding_step_label" = "الخطوة %1$d من %2$d";
+"onboarding_step1_title" = "تحدّث عن أي موضوع";
+"onboarding_step1_body" = "بدّل بين النماذج وابحث في الويب وأنشئ صورًا أو أرفق ملفات. ابدأ فورًا دون تسجيل الدخول.";
+"onboarding_step2_title" = "احفظ كل شيء في مساحة العمل";
+"onboarding_step2_body" = "أنشئ ملاحظات وسبورات وشرائح في مكان واحد، أو حوّل أي رد أو محادثة كاملة إلى صفحة منظّمة.";
+"onboarding_step3_title" = "عدّل الصفحات بالذكاء الاصطناعي";
+"onboarding_step3_body" = "أرفق صفحات بالمحادثة أو اطلب من الذكاء الاصطناعي اقتراح تعديلات من داخل أي صفحة. يمكنك تطبيقها أو التراجع عنها بنقرة واحدة.";
+
 /* strings_page_kinds.xml */
 "page_kind_note" = "ملاحظة";
 "page_kind_whiteboard" = "السبورة";

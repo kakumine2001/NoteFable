@@ -432,6 +432,19 @@
 "language_effective" = "Текущий язык";
 "language_no_results" = "Языки не найдены.";
 
+/* strings_onboarding.xml */
+"onboarding_entry" = "Краткое руководство";
+"onboarding_skip" = "Пропустить";
+"onboarding_continue" = "Продолжить";
+"onboarding_done" = "Начать";
+"onboarding_step_label" = "Шаг %1$d из %2$d";
+"onboarding_step1_title" = "Обсуждайте что угодно";
+"onboarding_step1_body" = "Меняйте модели, ищите в интернете, создавайте изображения или прикрепляйте файлы. Можно начать сразу, без входа в аккаунт.";
+"onboarding_step2_title" = "Сохраняйте всё в «Пространстве»";
+"onboarding_step2_body" = "Создавайте заметки, доски и слайды в одном месте. Любой ответ или целый чат можно превратить в страницу с чёткой структурой.";
+"onboarding_step3_title" = "Редактируйте страницы с ИИ";
+"onboarding_step3_body" = "Прикрепляйте страницы к чату или просите ИИ предложить правки прямо на странице. Применяйте или отменяйте их одним касанием.";
+
 /* strings_page_kinds.xml */
 "page_kind_note" = "Заметка";
 "page_kind_whiteboard" = "Доска";

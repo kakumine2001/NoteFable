@@ -1,5 +1,16 @@
 // 英文界面文案为键；{name} 等占位符由 createTranslator 插入。
 export const zh: Record<string, string> = {
+  "Quick guide": "新手引导",
+  "Skip": "跳过",
+  "Continue": "继续",
+  "Get started": "开始使用",
+  "Step {current} of {total}": "第 {current} / {total} 步",
+  "Chat with anything": "随手开始聊",
+  "Switch models, search the web, generate images, or attach files — start right away, no sign-in needed.": "自由切换模型、联网查资料、直接画图或传文件，免注册打开就能用。",
+  "Keep it in your Workspace": "沉淀到工作区",
+  "Create notes, whiteboards, and slides in one place, or turn any reply or chat into a structured page.": "笔记、白板、幻灯片都在这里，聊天里的好回答也能一键整理成页面。",
+  "Edit pages with AI": "让 AI 陪你一起改",
+  "Attach pages to your chat, or ask AI inside any page to propose edits you can apply or undo in one tap.": "聊天时随时附上页面提问，或在页面里直接让 AI 给修改建议，一键应用或撤销。",
   "Deleting your NoteFable account does not cancel an App Store subscription. Cancel it in the App Store to avoid renewal.": "删除 NoteFable 账号不会取消 App Store 订阅。请在 App Store 取消订阅，以免续费。",
   "Manage App Store Subscription": "管理 App Store 订阅",
   "Add headings to create a table of contents.": "添加标题即可生成目录。",

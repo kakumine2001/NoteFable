@@ -102,12 +102,14 @@ class ParseQuickScreenshotConfigTests(unittest.TestCase):
         self.assertEqual(cfg.devices, ("iphone", "ipad"))
 
     def test_partial_override_keeps_defaults_for_omitted_fields(self) -> None:
-        body = "## Quick Screenshots\nscene: drawer-guest\n"
-        cfg = cfg_mod.parse_quick_screenshot_config(body)
-        self.assertTrue(cfg.enabled)
-        self.assertEqual(cfg.scenes, ("drawer-guest",))
-        self.assertEqual(cfg.variants, cfg_mod.DEFAULT_VARIANTS)
-        self.assertEqual(cfg.devices, cfg_mod.DEFAULT_DEVICES)
+        for scene in ("drawer-guest", "onboarding"):
+            with self.subTest(scene=scene):
+                body = f"## Quick Screenshots\nscene: {scene}\n"
+                cfg = cfg_mod.parse_quick_screenshot_config(body)
+                self.assertTrue(cfg.enabled)
+                self.assertEqual(cfg.scenes, (scene,))
+                self.assertEqual(cfg.variants, cfg_mod.DEFAULT_VARIANTS)
+                self.assertEqual(cfg.devices, cfg_mod.DEFAULT_DEVICES)
 
     def test_bare_default_and_default_keyword_values(self) -> None:
         cfg_bare = cfg_mod.parse_quick_screenshot_config("## iOS Screenshots\ndefault\n")
