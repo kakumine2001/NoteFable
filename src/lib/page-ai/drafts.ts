@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { extractCanvasSegments } from "@/lib/canvas-document";
 import type { ToolDefinition, ToolRun } from "@/lib/chat-tools";
+import { logHarness, safeErrorFields } from "@/lib/harness-log";
 import { fmt, type Translate } from "@/lib/i18n/translate";
 import { MAX_ATTACHMENT_IMAGES_PER_PROPOSAL } from "@/lib/note-attachments";
 import { NoteValidationError } from "@/lib/note-document";
@@ -85,7 +86,7 @@ function draftResult(adapter: PageAdapter, { page, draft }: Revision): ToolRun {
   const focusIds = draft.focusIds?.length ? draft.focusIds : draft.changes?.flatMap(change => change.block ? [String(change.block)] : []);
   const focused = { ...page, focusIds };
   const details = adapter.inspect?.(focused, 2_400);
-  const excerpt = clipWithEllipsis(adapter.read(focused), 2_400);
+  const excerpt = clipWithEllipsis(adapter.read(focused, 2_400), 2_400);
   const feedback = [excerpt, details].filter(Boolean).join("\n\n");
   return {
     content: JSON.stringify({
@@ -101,6 +102,7 @@ function draftResult(adapter: PageAdapter, { page, draft }: Revision): ToolRun {
 // the draft, and an aborted late write cannot resurrect a closed session.
 export class PageDrafts {
   private readonly entries = new Map<string, Entry>();
+  private readonly cleanups: Promise<void>[] = [];
   private bytes = 0;
   private closed = false;
 
@@ -245,7 +247,14 @@ export class PageDrafts {
     } finally {
       entry.submitting = false;
       const release = saved ? unused : this.closed ? files : [];
-      if (release.length) await discardStoredFiles(release);
+      if (release.length) {
+        // Never delay recording the proposal ID (and its undo card) behind
+        // blob deletion. The stream joins these jobs after saving the answer.
+        const cleanup = Promise.resolve().then(() => discardStoredFiles(release))
+          .catch((error: unknown) => logHarness("chat.draft_cleanup_failed", safeErrorFields(error), "error"));
+        if (this.closed) await cleanup;
+        else this.cleanups.push(cleanup);
+      }
     }
   }
 
@@ -255,6 +264,7 @@ export class PageDrafts {
     const files = [...this.entries.values()].filter(entry => !entry.submitting).flatMap(copied);
     this.entries.clear();
     this.bytes = 0;
-    if (files.length) await discardStoredFiles(files);
+    if (files.length) this.cleanups.push(discardStoredFiles(files));
+    await Promise.all(this.cleanups);
   }
 }

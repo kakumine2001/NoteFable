@@ -86,6 +86,19 @@ describe("answer-scoped edit sessions", () => {
     expect(blocksToMarkdown(page.blocks)).toBe("Original\nKeep this");
   });
 
+  it("focuses a draft excerpt on the edit even when the entire note fits only the larger read budget", async () => {
+    const opening = "Intro ".repeat(550);
+    db.find.mockResolvedValue({ ...page, blocks: markdownToBlocks(opening + "\nOld") });
+    const context = ctx();
+    const staged = await runPageTool("propose_note_edit", {
+      noteId: "note", version: 4, draft: true, edits: [{ op: "replace", block: 2, markdown: "Corrected" }],
+    }, context);
+    expect(JSON.parse(staged.content).preview).toContain("[2] Corrected");
+    const whole = await runPageTool("read_note", { ...ref(staged), ids: ["2"] }, context);
+    expect(whole.content).toContain("[1] Intro");
+    expect(whole.content).toContain("[2] Corrected");
+  });
+
   it("describes only final formatting, including changes invisible in Markdown, in the request locale", async () => {
     const t = createTranslator(await loadMessages("zh"));
     const context = ctx({ t });
@@ -356,6 +369,42 @@ describe("copied draft files", () => {
     expect(db.discard).toHaveBeenCalledTimes(3);
     await expect(ctx().drafts!.stage(PAGE_ADAPTERS.note, { kind: "CREATE", draft }, AbortSignal.abort())).rejects.toThrow();
     expect(db.discard).toHaveBeenCalledTimes(4);
+  });
+
+  it("registers auto-applied cards before slow cleanup and drains that cleanup on close", async () => {
+    const registered = vi.fn();
+    let closed = false;
+    const runner = createToolRunner({
+      userId: "own", sessionId: "chat", replacedIds: [], autoApply: true, vision: false, panelPageId: "note",
+      imageInput: { provider: "openai", messages: [] }, focusSelection: undefined, cutoffSignal: AbortSignal.timeout(20_000),
+      isClosed: () => closed, onProposalId: registered,
+    });
+    const mock = vi.spyOn(PAGE_ADAPTERS.note.create!, "propose").mockResolvedValueOnce(draft);
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    try {
+      const one = ref(await runner("propose_note_create", { title: draft.title, draft: true }));
+      const two = ref(await runner("propose_note_edit", edit("no picture", one)));
+      db.discard.mockImplementationOnce(() => { started.resolve(); return resume.promise; });
+      const submit = runner("finish_page_draft", { ...two, action: "submit" });
+      await started.promise;
+      await new Promise<void>(resolve => setImmediate(resolve));
+      closed = true;
+      expect(registered).toHaveBeenCalledExactlyOnceWith("p");
+      expect((await submit).events).toMatchObject([{ status: "applied", undoable: true }]);
+      let drained = false;
+      const closing = runner.close().then(() => { drained = true; });
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(drained).toBe(false);
+      resume.resolve();
+      await closing;
+      expect(drained).toBe(true);
+      expect(db.discard).toHaveBeenCalledExactlyOnceWith([path]);
+    } finally {
+      resume.resolve();
+      await runner.close();
+      mock.mockRestore();
+    }
   });
 
   it("releases superseded copies on success, keeping the final files and draft through transient failures", async () => {

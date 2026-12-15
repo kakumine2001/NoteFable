@@ -36,7 +36,7 @@ function focusedBlockIds(entries: IndexedBlock[], ids: readonly string[]) {
   return ids.map((id) => byId.get(id) ?? (/^\d+$/.test(id) ? Number(id) : 0)).filter(n => n > 0 && n <= entries.length);
 }
 
-export function readNoteWindow(page: AdapterPage) {
+export function readNoteWindow(page: AdapterPage, budget = MAX_READ_CHARS) {
   const entries = indexNote(page.blocks);
   const header = `# ${page.title}\n\n`;
   const cache = new Map<number, string>();
@@ -56,13 +56,13 @@ export function readNoteWindow(page: AdapterPage) {
     // context when it fits, even if the selected blocks are out of order.
     const focus = [...new Set(focusedBlockIds(entries, page.focusIds))].sort((a, b) => a - b);
     let full = header;
-    for (let n = 1; n <= entries.length && full.length <= MAX_READ_CHARS; n++) {
+    for (let n = 1; n <= entries.length && full.length <= budget; n++) {
       full += (n > 1 ? "\n" : "") + lineAt(n);
     }
-    if (full.length <= MAX_READ_CHARS) return full;
+    if (full.length <= budget) return full;
     if (focus.length > 1) {
       const intro = header + "[Selected block excerpts only. Other blocks omitted. Use fromBlock: 1 for the full note or the block number for a longer excerpt.]\n";
-      const perBlock = Math.floor((MAX_READ_CHARS - intro.length) / focus.length) - 1;
+      const perBlock = Math.floor((budget - intro.length) / focus.length) - 1;
       return intro + focus.map(n => clipWithEllipsis(lineAt(n), perBlock)).join("\n");
     }
     first = focus[0] ?? 1;
@@ -76,13 +76,13 @@ export function readNoteWindow(page: AdapterPage) {
     const start = safeStart(line, offset);
     const chunk = line.slice(start);
     const prefix = start ? `[${n}] (continued) ` : n === first ? "" : "\n";
-    if (text.length + prefix.length + chunk.length <= MAX_READ_CHARS - (n === entries.length ? 0 : 160)) {
+    if (text.length + prefix.length + chunk.length <= budget - (n === entries.length ? 0 : 160)) {
       text += prefix + chunk;
       continue;
     }
     // Prefer a complete block in the next window. A single block can be up
     // to 1 MiB, so support a cursor inside it as well.
-    const part = n === first ? safeSlice(chunk, MAX_READ_CHARS - text.length - prefix.length - 160) : "";
+    const part = n === first ? safeSlice(chunk, budget - text.length - prefix.length - 160) : "";
     if (part) text += prefix + part;
     const next = part ? `, fromChar: ${start + part.length}` : "";
     return `${text}\n\n[Truncated: call read_note again with fromBlock: ${n}${next} to continue. Last block: ${entries.length}.]`;

@@ -161,7 +161,7 @@ export interface PageAdapter {
   readonly needsData?: boolean;
 
   // 読む：read_note の本文（共通の見出しの後ろ）。安定した ID（ノートはブロック番号、ほかは要素・スライドの ID）と内容。
-  read(page: AdapterPage): string;
+  read(page: AdapterPage, budget?: number): string;
   // 対象の実際の寸法・属性など。下書きの検査にも使う。保存先やファイル URL は含めない。
   inspect?(page: AdapterPage, budget: number): string;
   // 複数回直した下書きのカード。途中の案を出さず、元のページ（新規なら null）と最終結果を比べる。
