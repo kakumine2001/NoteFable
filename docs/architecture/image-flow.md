@@ -95,7 +95,7 @@ Web、Android 和 iOS 沿用普通聊天的发送和停止流程。当前聊天�
 
 [Google 生图](https://ai.google.dev/gemini-api/docs/image-generation)使用 Interactions API，`store: false`，请求单张不透明背景的 1K PNG（`background: "opaque"`），按传入尺寸映射到 1:1、3:2 或 2:3，自动比例时不指定。参考图只在模型副本上按需等比压缩，合计最多 12 MiB，传输顺序不变。参考图处理失败时，返回通用错误，不重试。Google 返回 429 时，余额耗尽、账单账号错误、额度上限为零或明确的每日额度耗尽不重试，临时限流仍可重试一次。聊天与工作区保存前验证返回图片能解码。聊天通过流式 JSON 返回原图与附件 ID，客户端仍一次读取完整结果。
 
-OpenAI 图片生成和编辑与 GPT-6 Luna 聊天共用服务端 `OPENAI_API_KEY`，默认接入点为 `https://api.openai.com/v1`（可通过 `OPENAI_BASE_URL` 覆盖）。单次 prompt 最多 4,000 字符（超出返回 413），可选 `size`（`1024x1024 | 1024x1536 | 1536x1024 | auto`，默认 `auto`）与 `quality`（`low | medium | high | auto`，默认 `auto`），固定 `background: "opaque"`、`output_format: "png"`、`n: 1`（避免模型在流程图 / 示意图等场景下擅自输出透明或半透明 PNG），上游临时失败自动重试一次（最多 2 次尝试；只重试网络失败、超时、408/409、限流的 429 和 5xx，安全拒绝、参数错误等其他 4xx 和余额不足的 429 不重试，工作区生图 `/api/pages/images` 同样）；当前上传参考图只接受 PNG / JPEG / WebP（其他格式返回 400）。模型访问权限取决于各供应商的项目设置。
+OpenAI 图片生成和编辑与 GPT-6 Luna 聊天共用服务端 `OPENAI_API_KEY`，默认接入点为 `https://api.openai.com/v1`（可通过 `OPENAI_BASE_URL` 覆盖）。手动图片模式输入上限为 4,000 字符（超出返回 413）。工作区 `/api/pages/images` 的上限也是 4,000 字符，超出返回 400。OpenAI 请求可选 `size`（`1024x1024 | 1024x1536 | 1536x1024 | auto`，默认 `auto`）与 `quality`（`low | medium | high | auto`，默认 `auto`），固定 `background: "opaque"`、`output_format: "png"`、`n: 1`（避免模型在流程图 / 示意图等场景下擅自输出透明或半透明 PNG），上游临时失败自动重试一次（最多 2 次尝试；只重试网络失败、超时、408/409、限流的 429 和 5xx，安全拒绝、参数错误等其他 4xx 和余额不足的 429 不重试，工作区生图 `/api/pages/images` 同样）；当前上传参考图只接受 PNG / JPEG / WebP（其他格式返回 400）。模型访问权限取决于各供应商的项目设置。
 
 前端开启：
 
@@ -229,7 +229,7 @@ sequenceDiagram
 
 已登录时随账号同步（网页 `src/lib/app-icon-sync.ts`，Android `data/AppIconSync.kt`，iOS `Core/Support/AppIconSync.swift`，规则相同）：
 
-- 本机除了图标还记两项（网页 `localStorage` 的 `notefable:app-icon-owner` / `notefable:app-icon-pending`，Android `SharedPreferences` `app_icon` 的 `owner` / `pending`，iOS `UserDefaults` 的 `app_icon.owner` / `app_icon.pending`）：**归属账号**是本机的图标属于哪个账号（`GET` / `PUT` 返回的 `account`，账号的不透明键，不是用户 ID；未登录时选的没有归属账号），**待发送**是登录时选了、还没送到账号。账号状态里没有用户 ID（`AccountUser` 只有名字、邮箱、头像等，邮箱也不能区分账号：同一个邮箱可能是两个账号），所以用这个键。
+- 本机除了图标还记两项（网页 `localStorage` 的 `notefable:app-icon-owner` / `notefable:app-icon-pending`，Android `SharedPreferences` `app_icon` 的 `owner` / `pending`，iOS `UserDefaults` 的 `app_icon.owner` / `app_icon.pending`）：**归属账号**是本机的图标属于哪个账号（`GET` / `PUT` 返回的 `account`，账号的不透明键，不是用户 ID；未登录时选的没有归属账号），**待发送**是登录时选了、还没送到账号。`GET /api/account` 在顶层 `userId` 返回相同的不透明键。网页用它检查删除确认时的账号，账号不一致时中止。换号后撤销排队中的图标写入，丢弃过期响应。
 - 启动（或登录）后和打开设置时 `GET /api/app-icon`，按顺序判断：
   1. 本机的图标的归属账号是别的账号：不送进这个账号，先恢复成默认（同一台设备换账号时，不把前一个人的照片放进新账号），清掉待发送。
   2. 有待发送：不用账号上的旧值覆盖，把本机的值再 `PUT` 一次；送不上就继续等下一次。

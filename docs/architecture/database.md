@@ -345,13 +345,15 @@ erDiagram
 - `locale`：可空，已登录用户在“设置”里选的界面语言（`src/lib/i18n/locale.ts` 的全部 17 种已启用内部代码之一）。`null` 表示明确的自动检测（按浏览器语言和地区显示）。`PATCH /api/account` 的 `locale` 接受这 17 个代码或 `null`（显式恢复自动）；读出时不认识的值当作 `null`。浏览器端把它同步到语言 Cookie，见 [i18n.md](i18n.md)。字段通过 `20261116200000_user_locale` migration 部署
 
 - `plan`：`FREE`（默认）或 `PRO`。决定用量上限的档位（见下方 `UsageCounter`）。`PRO` 由 Stripe、Google Play 或 App Store 订阅经 `src/lib/subscription-state.ts` 同步写入（有效订阅期间），也可以手动改库设置；见 [billing.md](billing.md)。字段通过 `20261113000000_usage_limits` migration 部署
-- `subscriptionProvider`：可空，当前订阅在哪里买的（`stripe` = 网页、`google` = Android 的 Google Play、`apple` = iOS 的 App Store）；下面的状态和账期都属于这份订阅。`googlePurchaseToken`：可空且唯一，Google Play 订阅的购买令牌。
+- `subscriptionProvider`：可空，当前订阅在哪里买的（`stripe` = 网页、`google` = Android 的 Google Play、`apple` = App Store 正式交易、`apple_sandbox` = 沙盒）；下面的状态和账期都属于这份订阅。`googlePurchaseToken`：可空且唯一，Google Play 订阅的购买令牌。
 - `stripeCustomerId` / `stripeSubscriptionId`：可空且唯一，Stripe 的客户和当前（或最近一次）订阅。`subscriptionStatus` 保存订阅状态（Stripe 的状态原文，或 Google Play 经 `playStatus`、App Store 经 `applePlanStatus` 映射后的等价状态，如 `active`、`past_due`、`canceled` 等；`null` 表示没订阅过），`subscriptionPeriodStart` / `subscriptionPeriodEnd` 是当前账期（Pro 的月上限按它计），`subscriptionCancelAt` 是预约解约的日期（`null` 为没有预约）。都由 `src/lib/billing.ts`（Stripe）、`src/lib/google-play-billing.ts`（Google Play）或 `src/lib/apple-app-store.ts`（App Store）从外部取回后经 `src/lib/subscription-state.ts` 写入，不由用户直接修改。字段通过 `20261118000000_subscription` migration 部署
 
 关系：
 
 ```text
 User 1 -> N Session / ChatProject / NotePage / NoteProposal / NoteRevision
+ChatProject 1 -> N ChatProjectFile
+Message 1 -> 0..1 SavedAnswerPage 0..1 <- 1 NotePage
 User 1 -> N StoredFile（SetNull）
 ```
 
@@ -415,7 +417,7 @@ Prisma 的嵌套 `select` 可能分成多条 SQL。公开分享、白板卡片�
 | --- | --- |
 | `path` | 主键，存储路径 |
 | `userId` | 所属用户，可空；外键 `ON DELETE SET NULL`：删除账号后行留下（等文件删掉再删行） |
-| `kind` | `StoredFileKind`：`NOTE_FILE`（`note-files/<用户>/`，笔记的图片块、文件块）、`NOTE_COVER`（`page-covers/<用户>/`，封面和页面图片图标）、`CHAT_IMAGE`（`images/YYYY/MM/DD/`，聊天附件图片和生成的图片）、`AVATAR`（`avatars/<用户>/`）、`APP_ICON`（`app-icons/<用户>/`）、`PROPOSAL_IMAGE`（`proposal-images/<用户>/`，AI 提案卡片的缩略图；写入时不检查容量上限，和生成的图片一样） |
+| `kind` | `StoredFileKind`：`NOTE_FILE`（`note-files/<用户>/`，笔记的图片块、文件块）、`NOTE_COVER`（`page-covers/<用户>/`，封面和页面图片图标）、`CHAT_IMAGE`（`images/YYYY/MM/DD/`，聊天附件图片和生成的图片）、`AVATAR`（`avatars/<用户>/`）、`APP_ICON`（`app-icons/<用户>/`）、`PROPOSAL_IMAGE`（`proposal-images/<用户>/`，AI 提案卡片的缩略图；写入时不检查容量上限，和生成的图片一样）、`PROJECT_FILE`（`project-files/<用户>/`，项目原始文件） |
 | `size` | 字节数。可空：迁移时搬来的封面和后来盘点到的旧文件在盘点补上之前为 null，用量按 0 算 |
 | `releasedAt` | 确认不再被引用（或刚上传、还没被引用）的时刻；null 是使用中 |
 | `deletingAt` | 开始删除的时刻：之后不能再被引用，文件删掉后删行 |
@@ -450,6 +452,7 @@ Prisma 的嵌套 `select` 可能分成多条 SQL。公开分享、白板卡片�
 | `NOTE_COVER` | `NotePage.cover` / `NotePage.icon`（含 Trash）、`NoteRevision.icon` |
 | `CHAT_IMAGE` | 任意 `Attachment.imageStoragePath`（含切换版本可回去的非 active 消息；分支、编辑的复制行共用路径）；`Attachment` 为此加了 `(imageStoragePath)` 索引 |
 | `AVATAR` / `APP_ICON` | 所属用户的 `User.avatarImage` / `User.appIconImage` |
+| `PROJECT_FILE` | `ChatProjectFile.storagePath` 仍被项目引用。移除单个文件和删除整个项目都在事务中释放引用，再留 7 天宽限期 |
 | `PROPOSAL_IMAGE` | 所属用户的任何状态的 `NoteProposal.payload` 里写着这个路径（提案留着，卡片就要显示；提案随会话、账号一起删除后不再被引用） |
 
 新增一种存文件的内容时：在 `StoredFileKind` 和 `STORED_FILE_PREFIXES` 加一项、在 `REFERENCE_CHECKS` 写它的引用来源，写入一律用 `storeFile`，保存时用 `claimStoredFiles` 设为使用中，用量和清理随之生效。
@@ -506,7 +509,7 @@ AI 提出的页面修改或新建提案（AI 操控底座，[chat-flow.md](chat-
 
 ### ChatProjectFile
 
-项目知识库中用户上传的文件（`20261203000000_project_hub_and_files` 新增）。每个项目最多 10 个文件（`MAX_PROJECT_FILES`），单个文件最大 4 MiB（`MAX_PROJECT_FILE_BYTES`），支持 PDF、文本/代码文件与常见图片（JPEG / PNG / WebP / GIF）。外键 `projectId` 为 `ON DELETE CASCADE`，索引 `(projectId, position)` 与 `(storagePath)`。文本与 PDF 经既有提取管线抽取为 `extractedText`（截断至上限），图片及原始文件写入私有存储（`project-files/<userId>/...`，登记 `StoredFile` 的 `PROJECT_FILE` 计入用户存储配额，经 `GET /api/chat-projects/:id/files/:fileId` 按本人归属签发短期单文件重定向，绝不发放通配读令牌）。删除文件、删除项目或删除账号时同步释放 `StoredFile` 引用，由统一存储维护流程在宽限期后清理。
+项目知识库中用户上传的文件（`20261203000000_project_hub_and_files` 新增）。每个项目最多 10 个文件（`MAX_PROJECT_FILES`），单个文件最大 4 MiB（`MAX_PROJECT_FILE_BYTES`），支持 PDF、文本/代码文件与常见图片（JPEG / PNG / WebP / GIF）。外键 `projectId` 为 `ON DELETE CASCADE`，索引 `(projectId, position)` 与 `(storagePath)`。文本与 PDF 经既有提取管线抽取为 `extractedText`（截断至上限），图片及原始文件写入私有存储（`project-files/<userId>/...`，登记 `StoredFile` 的 `PROJECT_FILE` 计入用户存储配额，由 `GET /api/chat-projects/:id/files/:fileId` 校验项目与文件归属）。图片在有私有签名地址时返回 307 单文件跳转，本地直接显示。其他文件由服务器返回附件下载，使用沙箱和禁止缓存的响应头。删除单个文件或整个项目会在同一事务中释放引用，7 天后可由维护任务清理。删除账号走独立清理流程。
 
 ### Session
 
@@ -656,6 +659,7 @@ StoredFileKind
 - AVATAR
 - APP_ICON
 - PROPOSAL_IMAGE
+- PROJECT_FILE
 ```
 
 ## 保留与级联

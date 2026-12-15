@@ -89,10 +89,10 @@ model User {
   appIcon            String?
   appIconImage       String?
   appIconUpdatedAt   DateTime?
-  // ログインした利用者が設定画面で選んだ表示言語（en / zh / zh-Hant / ja）。null は選んでいない（環境の言語に従う）。匿名の行では使わない。
+  // ログインした利用者が設定画面で選んだ表示言語（src/lib/i18n/locale.ts の 17 言語）。null は選んでいない（環境の言語に従う）。匿名の行では使わない。
   locale             String?
   plan               UserPlan @default(FREE)
-  // いまの購読をどこで買ったか（stripe = ウェブ、google = Android の Google Play）。下の状態と期間はこの購読のもの。
+  // いまの購読をどこで買ったか（stripe = ウェブ、google = Google Play、apple / apple_sandbox = App Store の本番 / サンドボックス）。下の状態と期間はこの購読のもの。
   subscriptionProvider          String?
   // Stripe の顧客と購読（src/lib/billing.ts）。購読の状態は Webhook と決済後の確認で Stripe から写す。
   stripeCustomerId              String?   @unique
@@ -103,7 +103,7 @@ model User {
   appleSandboxOriginalTransactionId String?   @unique
   appleAppAccountToken          String?   @unique @db.Uuid
   applePurchaseHoldUntil        DateTime?
-  // Stripe の購読の状態（active / past_due / canceled など）。null は購読したことがない。
+  // 各決済元から同期した購読の状態（active / past_due / canceled など）。null は購読したことがない。
   subscriptionStatus            String?
   // いまの請求期間。PRO の月の上限はこの期間ごとに数える。
   subscriptionPeriodStart       DateTime?
@@ -122,7 +122,7 @@ model User {
   noteEmbeddings NoteEmbedding[]
 }
 
-// メールでのログイン用の確認コード。コードそのものは保存せず、HMAC だけを持つ。使ったら消す。
+// メールでのログイン用の確認コード。コードそのものは保存せず、HMAC だけを持つ。利用時に使用済みとして記録し、再利用を防ぐ。
 model EmailLoginCode {
   id            String   @id @default(cuid())
   email         String

@@ -1,6 +1,6 @@
 # 付费方案（Pro）与用量上限
 
-NoteFable 的收费只有一种：月额订阅 **Pro**，每月 ¥500（税込），第一次订阅先免费试用 30 天（见“免费试用”）。目标是用订阅费大致抵消 API 费用，不追求利润。网页用 Stripe（Checkout 与 Customer Portal），Android App 用 Google Play 结算（见下面的“Android”）；iOS 用 App Store（StoreKit 2），月价由 App Store 商品决定（见下面的“iOS”）。服务端只保存客户 ID、订阅 ID / 购买令牌和订阅状态，不接触卡号。
+NoteFable 的收费只有一种：月额订阅 **Pro**，每月 ¥500（税込），试用取决于账号和购买渠道的资格（见“免费试用”）。目标是用订阅费大致抵消 API 费用，不追求利润。网页用 Stripe（Checkout 与 Customer Portal），Android App 用 Google Play 结算（见下面的“Android”）；iOS 用 App Store（StoreKit 2），月价由 App Store 商品决定（见下面的“iOS”）。服务端只保存客户 ID、订阅 ID / 购买令牌和订阅状态，不接触卡号。
 
 ## 档位与上限
 
@@ -12,13 +12,13 @@ NoteFable 的收费只有一种：月额订阅 **Pro**，每月 ¥500（税込�
 | member | 已登录、免费 | 40 / 天 | 20 / 月，且 5 / 天 | 500 MB |
 | pro | `User.plan = PRO` | 2,000 / 账期 | 60 / 账期，且 10 / 天 | 10 GB |
 
-- “天”是日本时间的一天；免费的“月”是日本时间的自然月；Pro 的“账期”是当前订阅（Stripe / Google Play / App Store）的计费周期（`subscriptionPeriodStart`〜`subscriptionPeriodEnd`），续费时重新计算。账期已过但续费通知还没到时，先按自然月计（不会被上一期用满的计数卡住）。Pro 和免费的月计数是不同的行（`chat:pro` / `image:pro` 与 `image:month`），所以升级时免费额度的用量不带进 Pro，回到免费时也不按旧账期算。
+- “天”是日本时间的一天；免费的“月”是日本时间的自然月；Pro 的“账期”是当前订阅（Stripe / Google Play / App Store）的计费周期（`subscriptionPeriodStart`〜`subscriptionPeriodEnd`），续费时重新计算。Stripe 或 Google Play 已过账期但仍有有效权益标记时，先按自然月计。App Store 正式或沙盒订阅到期且未确认续期时立即按当前身份回到免费档，确认有效后再恢复 Pro。Pro 和免费的月计数是不同的行（`chat:pro` / `image:pro` 与 `image:month`），所以升级时免费额度的用量不带进 Pro，回到免费时也不按旧账期算。
 - 语音输入使用独立的每日额度（`VOICE_LIMITS`）。访客每人 20 次且同一网络合计 60 次，免费会员 60 次，Pro 300 次。转写不占聊天次数。[Gemini Transcribe 1](https://aistudio.google.com/docs/pricing#gemini-transcribe-1) 约 $0.0032 / 分钟，录满 5 分钟约 $0.016。
 - 普通聊天里要求画图会先占用一次聊天额度，实际调用生图前再检查图片额度。只交付图片时退回聊天次数，图文回答各计一次。未交付的图片退回图片额度。聊天已满时可直接使用「生成图片」。
 - 图片有两层上限：月（账期）总量和每日张数，任何一层满了就拒绝，提示句会说明是今天的还是本月的。每日上限让用户每天都能用，月总量控制成本（一张图约 ¥4–8，是聊天的几十倍）。设置的“方案”里 Pro 显示两条图片生成用量（本期 / 今日），免费方案平时只显示今日图片生成（后台仍执行月总量上限，触顶时补显示满额的本月条）。
 - 同一网络的未登录用户另有共同上限：聊天 100 / 天，图片 30 / 月（未登录清 Cookie 就是新用户，图片靠这个上限兜底；登录后不受限）。网络按 IPv4 地址或 IPv6 的前 64 位计（`networkAddress`）。IPv4 映射地址的点分与十六进制写法都计入同一个 IPv4 地址。普通 IPv6 在自己的 /64 里换地址逃不掉；换 IP（代理）仍然逃得掉，没有全站的未登录总量上限。
 - 免费的月用量（40 × 31 = 1,240 条）低于 Pro，测试会检查。
-- **文件存储**是这个用户放在文件仓库里的全部文件的合计（聊天附件图片、生成的图片、工作区页面的图片和文件、封面和页面图标、头像、设置里的图标；1 MB = 1 MiB，界面写作 MB / GB）。工作区上传（笔记文件、封面、图标，以及白板 / 幻灯片的图片）单个最多 4 MB，聊天附件仍是单个 20 MB。放不下时新的上传（和图片生成）被拒绝：413 `{ error, code: "storage_limit", tier, used, limit }`，三端显示用量和原因，游客另有登录按钮、免费用户另有 Pro 升级按钮（网页 Stripe、Android Play；iOS App Store）；服务端的句子不提升级。已有的文件不受影响。删掉的文件在不再被引用约一周后才释放空间（编辑历史、Trash 里的页面仍算引用）。设置的“方案”页显示“存储”用量条（`GET /api/billing` 的 `storage: { used, limit }`，字节）。成本参考：Vercel Blob 按存储量和操作次数计费，Pro 的 10 GB 存满时主要是存储费；清理任务每天的 `list()` 次数很少（[database.md](database.md#storedfile)）。
+- **文件存储**是这个用户放在文件仓库里的全部文件的合计（聊天附件图片、生成的图片、工作区页面的图片和文件、封面、页面图标、头像、设置里的图标、项目文件及 AI 提案预览图。1 MB = 1 MiB，界面写作 MB / GB）。工作区上传（笔记文件、封面、图标，以及白板 / 幻灯片的图片）单个最多 4 MB，聊天附件仍是单个 20 MB。放不下时新的上传（和图片生成）被拒绝：413 `{ error, code: "storage_limit", tier, used, limit }`，三端显示用量和原因，游客另有登录按钮、免费用户另有 Pro 升级按钮（网页 Stripe、Android Play；iOS App Store）；服务端的句子不提升级。已有的文件不受影响。删掉的文件在不再被引用约一周后才释放空间（编辑历史、Trash 里的页面仍算引用）。设置的“方案”页显示“存储”用量条（`GET /api/billing` 的 `storage: { used, limit }`，字节）。成本参考：Vercel Blob 按存储量和操作次数计费，Pro 的 10 GB 存满时主要是存储费；清理任务每天的 `list()` 次数很少（[database.md](database.md#storedfile)）。
 
 ### 定价依据（2026-11 查价）
 
@@ -39,7 +39,7 @@ NoteFable 的收费只有一种：月额订阅 **Pro**，每月 ¥500（税込�
 
 ## 免费试用
 
-第一次订阅 Pro 的用户先免费用 30 天（`PRO_TRIAL_DAYS`），要先登记付款方式，到期自动开始按月扣费；试用期间解约不扣费，Pro 用到试用结束。每个账号一次。
+网页与 Google Play 为符合条件的首次订阅用户提供 30 天试用。App Store 的试用资格和期限由 StoreKit 返回的商品及优惠决定。各渠道的续费金额、日期和试用资格以结账页为准。
 
 - **资格**：`isTrialEligible`（`src/lib/billing.ts`）= 用户行的 `subscriptionStatus` 为 null（各来源都没订阅过；订阅过一次这个字段就一直留着）。`GET /api/billing` 返回 `trialDays`（有资格是 30，否则 0）；`GET /api/account` 只在 Stripe 计费已配置且有资格时返回 30（否则 0）。界面据此把按钮写成“开始 30 天免费试用”并加一行“前 30 天免费，之后每月 ¥500。试用结束前取消就不会扣费。”
 - **网页（Stripe）**：建 Checkout Session 时，有资格且这个 Stripe 客户没有任何过往订阅，就在 `subscription_data` 里加 `trial_period_days` 和 `trial_settings.end_behavior.missing_payment_method = cancel`。Checkout 默认要求登记付款方式，并在页面上显示“30 天免费，之后每月 ¥500”。试用中的订阅状态是 `trialing`（算 Pro），账期就是试用期，月上限按它计；设置里显示“免费试用将于…结束，之后 Pro 每月 ¥500”。
@@ -121,7 +121,7 @@ GOOGLE_PLAY_PRODUCT_ID            # 可选，默认 notefable_pro
 
 已经建好的（2026-11-17）：
 
-- Play Console：App `NoteFable`（`com.kakumine.notefable`），已不再是草稿应用（2026-11-20 发布 1.0.12 至内部测试与 Alpha，仓库当前版本为 1.0.29 / versionCode 39，Play 上的实际版本以 Console 为准），之后的版本由 GitHub Actions 同时发布到内部测试、Alpha 和开放测试（beta）（见 [android.md](android.md#正式签名与-google-play)）；订阅 `notefable_pro` 的基础方案 `monthly`（按月自动续订、宽限期 7 天、日本 ¥500，其他国家按汇率换算），已启用；上面有免费试用优惠 `free-trial-30d`（资格“新客户获取：没用过这个订阅”，30 天，已启用）；收益化设置里开了实时通知，主题 `projects/studymate-511413/topics/play-rtdn`。
+- Play Console：App `NoteFable`（`com.kakumine.notefable`），已不再是草稿应用（2026-11-20 发布 1.0.12 至内部测试与 Alpha，仓库版本见 `mobile/android/app/build.gradle.kts`，Play 上的实际版本以 Console 为准），之后的版本由 GitHub Actions 同时发布到内部测试、Alpha 和开放测试（beta）（见 [android.md](android.md#正式签名与-google-play)）；订阅 `notefable_pro` 的基础方案 `monthly`（按月自动续订、宽限期 7 天、日本 ¥500，其他国家按汇率换算），已启用；上面有免费试用优惠 `free-trial-30d`（资格“新客户获取：没用过这个订阅”，30 天，已启用）；收益化设置里开了实时通知，主题 `projects/studymate-511413/topics/play-rtdn`。
 - Play Console 用户：`play-billing@studymate-511413.iam.gserviceaccount.com`，权限“查看销售数据…”和“管理订单和订阅”。这个账号只用于订阅结算；发布版本和写商店资料用另一个服务账号 `play-release`（权限和密钥见 [android.md](android.md#正式签名与-google-play)）。
 - Google Cloud 项目 `studymate-511413`：开了 Google Play Android Developer API 和 Pub/Sub；服务账号 `play-billing`（JSON 密钥已下载，只放 Vercel）、`pubsub-push`（无密钥，Pub/Sub 服务代理有它的 Token Creator）；主题 `play-rtdn`（`google-play-developer-notifications@system.gserviceaccount.com` 是发布者）；push 订阅 `play-rtdn-push` → `https://app.notefable.com/api/billing/google/notify`，用 `pubsub-push` 做 OIDC 认证，audience 同地址。
 - 测试：把测试账号加到“许可测试”，App 必须从 Play 的测试轨道安装（Drive 的 APK 不能购买）。

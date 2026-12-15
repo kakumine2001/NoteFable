@@ -116,7 +116,7 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 - **分区与新建规则**在 `src/lib/workspace-sections.ts`（`workspaceSections`、`sectionKindOf`、`canDropIn`、`workspaceCreateKinds`、`workspaceQuickCreateKind`、`showsImportMarkdownForFilter`、`showsImportPowerPointForFilter`、`resolveAiEntryKind`、`aiEntryKindLocked`），Android（`NotesUiState`）和 iOS（`NotesUiState`、`noteDropRules`）照同一套规则。
 
 - **能新建的类型**：`creatablePageKinds()` = `PAGE_KIND_FEATURES` 里 `editor` 为 true 的类型，按笔记、白板、幻灯片的顺序（`PAGE_KIND_ORDER`），笔记总在。下面所有“按类型出现”的东西都只看它：开关关着的类型的分区、新建选项、首页按钮和检索筛选完全不出现。
-- **新建**：侧栏最上面的按钮在只能建笔记时是 “New note”，一点就建（和以前一样）；能建两种以上时是 “New”，点了打开类型菜单（笔记 / 白板 / 幻灯片，带类型图标；`NewPageButton`）。项目行和页面行的 “+” 同样：一种时直接建，两种以上时先选类型；项目的 “+” 建在该项目的最上层（`POST /api/pages` 带 `groupId`），页面行的 “+” 建子页面。分区标题的 “+” 打开该类型的轻量菜单（新建空白页 + “Generate with AI” 预选该类型；幻灯片分区额外带 “Import PowerPoint”）。所有新建菜单末尾提供 “Generate with AI”（打开统一的 AI 生成面板，见下文“工作区统一 AI 生成”）。通用新建、页面行、项目行与项目主页不提供 PowerPoint 导入。新建到折叠着的项目或分区时先把它展开。页面 “…” 菜单的 “Add a page inside” 和分屏里的 “New note” 仍只建笔记。
+- **新建页面。** 网页优先使用工作区首页的类型按钮。在编辑器、抽屉或首页尚不可用时，侧栏底部提供 “New”。项目行的加号在该项目顶层创建，页面行的加号创建子页面，支持空白页面和 AI 生成。只提供笔记时直达新笔记。新建到折叠的项目或分区时先展开。网页不再为每种类型重复放置加号。原生侧栏沿用各自的分区菜单。PowerPoint 只从[幻灯片专用入口](slides.md)导入。
 - **分区**：Projects 下面是笔记、白板、幻灯片三个分区（只出能新建的类型），每个分区列出不在项目里的最上层页面（项目被删后残留的 `groupId` 也算不在项目里）；标题是 Projects 同款的等宽小字，后面是折叠箭头，点标题折叠，状态存在 `notefable:workspace-sections-collapsed:v1`（类型 → true；Android `NotesPrefs.collapsedSections`、iOS `notes.collapsedSections`）。项目里三种类型按原来的顺序混排，每行前面是页面图标，没有图标时是类型图标。子页面不论类型都跟着父页面显示，不在自己类型的分区里出现。还不能新建的类型（开关关着）的页面放在笔记分区里，不会看不到。
 - **拖动**：分区标题和分区里最上层的行带 `data-drop-kind`，被拖的行带 `data-page-kind`（它会进的分区，`sectionKindOf`），`ReorderRowButton` 只把同一分区的页面当作可放的目标（`canDropIn`）：可以在同一分区里排序、拖到自己类型的分区标题上移出项目；拖到别的类型的分区（标题或其中的行）上什么都不发生，因为类型不能改。项目标题、项目里的行和子页面的行接受所有类型（拖进项目、在项目里排序、成为子页面的兄弟）。拖出项目的页面回到自己类型的分区（分区折叠着就展开）。键盘的 Alt+↑/↓ 在分区里也只在同一分区内移动。
 - **首页（#263 内容优先重做）**：只能建笔记时和以前一样（有项目才显示 “No project” 小标题）；能建两种以上时，不在项目里的页面按分区显示小标题（名字和含子页面的数量，只显示有页面的分区）。
@@ -127,7 +127,7 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 
 ### 工作区统一 AI 生成（#254）
 
-从工作区首页、空状态以及各处新建菜单（侧栏 New、项目 `+`、页面 `+`、笔记 / 白板 / 幻灯片分区 `+`）进入统一的 AI 生成面板（`src/components/ai-generate-panel.tsx` 保留轻量的 `WorkspaceAiEntry` 与常驻 `AiGenerateHost`、`src/lib/ai-generate-jobs.ts`、`src/lib/ai-generate-draft.ts`；对话框本体抽至 `src/components/ai-generate-dialog.tsx`，与 `SlidesWizardDialog` / `PptxImportDialog` / `DrawDiagramDialog` 共用同一懒加载分包 `src/components/ai-creation-dialogs.ts`），支持直接生成**笔记**、**可编辑白板**或**幻灯片**三种页面（顺序：Note → Whiteboard → Slides，全程零 Sparkles 图标，展示动态角色 `AppIcon`）：
+从工作区首页、空状态以及新建菜单（侧栏 New、项目 `+`、页面 `+`）进入统一的 AI 生成面板（`src/components/ai-generate-panel.tsx` 保留轻量的 `WorkspaceAiEntry` 与常驻 `AiGenerateHost`、`src/lib/ai-generate-jobs.ts`、`src/lib/ai-generate-draft.ts`；对话框本体抽至 `src/components/ai-generate-dialog.tsx`，与 `SlidesWizardDialog` / `PptxImportDialog` / `DrawDiagramDialog` 共用同一懒加载分包 `src/components/ai-creation-dialogs.ts`），支持直接生成**笔记**、**可编辑白板**或**幻灯片**三种页面（顺序：Note → Whiteboard → Slides，全程零 Sparkles 图标，展示动态角色 `AppIcon`）：
 
 - **前端交互**：工作区首页和空状态的内嵌入口卡片以输入框为主体（1–4 行自动增高，单行按类型占位符），All 下经类型胶囊菜单选类型（记住上次选择）、单类型标签下锁定为该类型纯说明；输入非空后点圆形发送键直接启动（空输入时发送键禁用；笔记 / 白板直接生成；幻灯片无损带着输入文字直接开始生成大纲，大纲生成后在同一面板内编辑并生成整套幻灯片，复用现有 `POST /api/pages/slides/outline` 与 `/deck`、逐页配图和草稿状态），点 Options 则带着输入文字和类型打开完整面板补充参考笔记（最多 5 篇，只选 `note`）与各类型选项（笔记：风格 auto / study_guide / outline / checklist + 语言；白板：仅输出语言；幻灯片：沿用原有页数 / 语气 / 受众 / 语言 / 文字处理 / 逐页配图 / 主题）。草稿按用户隔离存在 `localStorage`（`notefable:ai-generate:v1:<scope>:<target>`），按目标键跟踪后台任务，关闭窗口任务继续、完成后派发 `notefable:page-created` / `pagesChanged`。
 - **服务端（`GET / POST /api/pages/generate`）**：`GET` 返回草稿隔离 `scope`（`Cache-Control: private, no-store`）；`POST` 受理 `kind: "note" | "whiteboard"`（幻灯片仍走 `/api/pages/slides/outline` 与 `/deck`，已扩充主题上限至 2,000 字符并支持 `notes` 来源附带额外 `instructions`）。共用校验（`src/lib/ai-generate.ts`）：要求至少提供 `prompt`（≤ 2,000 字符）或 1–5 篇参考笔记；验证 `groupId` / `parentId` 归属且 `deletedAt: null`；经 `getModelRegistry()` 解析模型；幂等键经 `aiRequestPageId(user.id, "ai-generate-note" | "ai-generate-whiteboard", clientRequestId)` 防重复建页（已进回收站时 404）。参考笔记经 `readOneShotMaterial` 现读、`delimitPageContent` 随机界定符隔离私有资料且不联网搜索。先扣 1 条聊天额度，任何失败全额退还，429 返回 `usage_limit` 并保留前端草稿。
@@ -151,6 +151,8 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 - 切换已缓存或预加载的页面时立即更新画面和 URL，不清空编辑器也不禁用侧栏，再在后台静默核对服务端 `version`（仅在服务端版本更新时刷新或标记冲突，404 时按是否有未保存修改提示或移除，网络错误保留缓存）；切换未缓存页面时，桌面端和分屏保留当前内容并在工作区顶端延迟 150ms 显示 2px 进度线（`.notes-switch-progress`），不整页白屏。桌面端与平板宽度的页面切换、返回首页、新建与删除原地切换内容区，不触发整页水平滑动 View Transition（稳住左侧栏）；手机端（≤639px）保留「首页 ⇄ 页面」的 `forward` / `back` 滑动动画。
 
 ### 新建笔记和切页续写
+
+切换到聊天会在工作区隐藏前记录位置。从聊天的「最近编辑」打开同一篇时，分屏会回到刚才阅读的段落。拖动分隔线、打开侧栏或旋转屏幕时，标题框按新的宽度重新计算高度，长标题可以换行。
 
 桌面新建空白笔记时，创建请求和编辑器预加载并行。等首页收起、标题框可编辑后才聚焦一次。Enter 或在标题末尾按 ↓ 进入正文，输入法确认候选不算。正文或字典还没加载好时，等它就绪再转移焦点。期间点别处、继续改标题或移动光标会取消这次转移。
 
@@ -328,6 +330,8 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 AI 的修改默认仍然只是“编辑案”：面板里显示同样的提案卡片，点 Apply 才会写入，写入走 `/api/proposals/:id/apply`，打开的编辑器通过 `notefable:page-updated` 事件更新到最新内容；AI 在读完之后页面又被改过（或页面已进 Trash），则应用时返回 409（或 404），需要重新要求。打开“自动应用”时，对这篇（没有锁定的）页面的编辑案，以及在工作区顶层、该页面下或同一项目内（含项目顶层）新建的页面立即写入。写入时再次检查父页面和项目位置，范围已变则保留提案。修改别的页面或在其他位置新建也要用户确认。编辑已有页面会核对版本，覆盖前保存 `AI_EDIT` 历史，Undo 可恢复原内容。新建没有旧版本，Undo 会把仍未编辑且没有子页面的新页移入回收站。AI 写过的页面（`aiUpdatedAt`）在“…”菜单里多一项 “Report AI content”。
 
 ## 保存与恢复
+
+**图片和文件上传。** 从文件选择器插入或替换、粘贴和拖放的上传都与原始页面和块绑定。切换页面后继续写回原页。同一块重新选择时以最后一次为准，删除、撤销、锁定或切换身份后失效的结果不能再写回。上传中的页面保留待保存状态，离开时请求浏览器确认。导出须等相关上传和保存完成，超时或失败时中止下载，成功恢复或换页后清理过期提示。草稿没有文件二进制数据。浏览器未触发确认、强行关页或系统终止进程时，尚未传完的文件无法保证找回。
 
 `NoteSaveQueue` 在停止输入一秒后保存。同一页面最多一个保存请求进行中，输入期间的新版本等前一个完成后再提交。只有最后一次修改获得服务端确认后才显示 Saved。
 

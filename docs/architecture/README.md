@@ -1,6 +1,6 @@
 # NoteFable Architecture
 
-这个目录的目的不是写“漂亮的设计文档”，而是让未来的自己在几个月没有维护之后，能快速恢复对系统的理解。
+从这里了解功能入口、数据流和发布流程。首次运行可直接看[本地上手指南](../setup.md#简体中文)。
 
 先读入门版：[项目全景图](../project-map.md)，用大白话讲整体结构、签名、发布和收费。
 
@@ -43,6 +43,7 @@ flowchart LR
     Images["Image API"]
     Sessions["Session APIs"]
     Pages["Page APIs"]
+    Saved["SavedAnswerPage · 回答关联笔记"]
     Search["Search API"]
     Billing["Billing & Account APIs"]
     Neon["Neon PostgreSQL"]
@@ -59,6 +60,9 @@ flowchart LR
     App --> Images
     App --> Sessions
     App --> Pages
+    Sessions --> Saved
+    Pages --> Saved
+    Saved --> Neon
     App --> Search
     App --> Billing
     Chat --> Neon
@@ -68,6 +72,7 @@ flowchart LR
     Chat --> Gemini
     Chat --> Blob
     Images --> OpenAI
+    Images --> Gemini
     Images --> Neon
     Images --> Blob
     Sessions --> Neon
@@ -92,7 +97,7 @@ flowchart LR
 | `src/app/api/images/route.ts` | 图片生成 / 图片编辑主流程 |
 | `src/app/privacy/page.tsx`、`src/app/terms/page.tsx`、`src/app/legal-notice/page.tsx`、`src/app/delete-account/page.tsx` | 公开的隐私权政策、服务条款、特定商取引法に基づく表記（日文）与账号删除说明页 |
 | `src/app/api/sessions/*` | 会话列表、历史消息、会话图标、拖动重排、停止生成（`stop`）、版本切换（`versions`）、分支（`branch`）、导出（`export`）与整理成笔记（`page`） |
-| `src/app/api/pages/*` | 工作区页面 CRUD、版本检查、分组（`groups`）、拖动重排、子页面/收藏/页面设置/复制/图标、侧栏改名（`[pageId]/title`）、公开分享（`[pageId]/share`）、封面与附件（`covers`、`files`）、幻灯片用的聊天图片（`chat-images`）、工作区 AI 生图（`images`）、画成图（`diagram`）、AI 生成幻灯片（`slides/outline`、`slides/deck`）、反向链接（`[pageId]/backlinks`）、原生回答保存（`from-answer`）、回收站（`trash`）、编辑历史（`revisions`）、Markdown 导出（`export`）与导入（`import`）；页面 AI 面板的对话恢复走 `GET /api/sessions?noteId=` |
+| `src/app/api/pages/*` | 工作区页面 CRUD、版本检查、分组（`groups`）、拖动重排、子页面/收藏/页面设置/复制/图标、侧栏改名（`[pageId]/title`）、公开分享（`[pageId]/share`）、封面与附件（`covers`、`files`）、幻灯片用的聊天图片（`chat-images`）、工作区 AI 生图（`images`）、画成图（`diagram`）、AI 生成幻灯片（`slides/outline`、`slides/deck`）、反向链接（`[pageId]/backlinks`）、回答保存（网页 `answerSource`、原生 `from-answer`，统一去重）、回收站（`trash`）、编辑历史（`revisions`）、Markdown 导出（`export`）与导入（`import`）；页面 AI 面板的对话恢复走 `GET /api/sessions?noteId=` |
 | `src/lib/note-io.ts`、`src/lib/note-import-limits.ts` | 笔记的 Markdown 导出格式、标题提取与导入上限（`note-import-limits.ts` 仅含纯常量与扩展名检查，供前端无副作用复用并由 `note-io.ts` 统一再导出，[notes-flow.md](notes-flow.md#markdown-导出与导入)） |
 | `src/lib/session-messages.ts` | 读取一个会话当前显示的消息（附件、附加页面、提案）的函数，`GET /api/sessions/:id/messages` 使用 |
 | `src/components/split-note-pane.tsx`、`src/lib/split-view.ts` | 桌面端聊天右侧的页面面板，以及分屏开关、所开页面和比例的本机保存（[chat-flow.md](chat-flow.md#聊天与页面分屏)） |
@@ -118,7 +123,7 @@ flowchart LR
 | `src/lib/google-auth.ts`、`src/app/api/auth/[...nextauth]/route.ts` | Auth.js（JWT 会话）的 Google 登录；未配置环境变量时停用 |
 | `src/lib/email-login.ts`、`src/app/api/auth/email/*`、`src/components/sign-in-button.tsx`、`src/components/sign-in-dialog.tsx` | 邮箱验证码登录（发码、校验、签发同样的会话 Cookie）、“登录”按钮（首屏）和按需加载的登录弹窗（Google / 邮箱）；配置见 [deployment.md](deployment.md) |
 | `src/lib/native-google-login.ts`、`src/app/api/native-auth/*` | Android / iOS 原生 App 内的 Google 登录：校验端侧 ID 令牌后签发同样的会话 Cookie（见 [android.md](android.md)、[ios-native.md](ios-native.md)） |
-| `src/lib/native-apple-login.ts`、`src/app/api/native-auth/apple` | iOS 原生 App 内的 Apple 登录（服务端配置齐全时开放，生产环境已配置）；账户按 `appleSub` 单独识别（见 [ios-native.md](ios-native.md)） |
+| `src/lib/native-apple-login.ts`、`src/app/api/native-auth/apple`、`src/app/api/auth/apple/` | iOS 原生与按配置开放的网页 Apple 登录；账户按 `appleSub` 单独识别（见 [ios-native.md](ios-native.md)） |
 | `src/lib/usage-plans.ts`、`src/lib/usage-limits.ts`、`src/lib/billing.ts`、`src/lib/google-play-billing.ts`、`src/lib/apple-app-store.ts`、`src/lib/subscription-state.ts`、`src/app/api/billing/*` | 各档位用量上限计数、Stripe 网页订阅、Google Play 订阅与 RTDN 同步、App Store 订阅（[billing.md](billing.md)） |
 | `src/lib/models.ts`、`src/lib/model-registry.ts`、`src/app/api/models/route.ts` | 内置模型能力、推理档位与 `NOTEFABLE_MODELS` 服务端模型注册表 |
 | `src/lib/claude-image.ts` | Claude 模型图片副本压缩与尺寸控制，原图保留 |
@@ -145,4 +150,4 @@ Vercel Function
 
 ## 文档更新时间
 
-本轮文档与主分支代码核对：**2026-11-27**，覆盖产品定位、分域、17 语言、计费与用量、登录与删号、工作区页面（笔记 / 白板 / 幻灯片）、Android / iOS 客户端、上游请求示例和图片读取。生产数据库连接方式与本地数据库的运行核验仍为 **2026-09-16**，Neon 项目资源核验为 **2026-09-05**；文档同步不代表重新验证了所有线上功能或已交付安装包。
+本轮于 **2026-12-15 UTC** 对照集成分支核对三端操作、登录与账务、模型请求、存储、搜索和部署流程。运行验证使用隔离的 PostgreSQL、模拟模型回复与测试设备。线上数据库连接与 Neon 资源的历史核验日期仍分别为 2026-09-16 和 2026-09-05。实际发布以部署记录和商店后台为准。

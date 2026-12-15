@@ -2,6 +2,12 @@
 
 > 目录：`mobile/android/`。这是唯一的 Android 客户端；原来的 Capacitor 外壳已删除，原生版的应用 ID 是 `com.kakumine.notefable`。开发环境与安装包交付（Play 的内部测试 / Alpha 轨道）见 [android.md](android.md)。
 
+## 账号与编辑连续性
+
+- 登录成功后，即使首次资料请求暂时失败，也先切换到新身份再重试。准备登录、读取语言或账号信息都不会提前确认访客设备身份。切换身份时清除旧引用、附件、提案状态、保存关联和待导出的内容，保留输入框中手写的草稿。等候中的旧结果不能通知新账号打开笔记。
+- 项目里的首条消息在附件、数量和图片模式检查通过后才离开项目。切换版本期间暂停向这一段对话发送，切换到别的聊天仍可继续。分享文件按接收顺序处理，搜索高亮遵循完整字素边界。
+- 空工作区的登录提示只在支持登录的访客状态显示。嵌入编辑器会在无法运行应用脚本的旧 Android WebView 上提示更新系统组件。旧 WebView 上仍可使用原生聊天，编辑页面需兼容的浏览器内核。
+
 ## 为什么是"混合原生"，不是全部重写
 
 结论：**聊天和导航原生化，笔记、白板和幻灯片的编辑器继续用 WebView**。
@@ -229,7 +235,7 @@ mobile/android/
   - 单元测试：`ActivityTest`（新字段、对象、缩略图地址、旧提案）、`ProposalStoreTest`（撤销的状态、幂等、失败、优先级、`/undo` 的请求和应答）、`NotesViewModelTest`（`onPagesTrashed`）。
 - **代码块**（`ui/CodeBlock.kt`，网页 `MarkdownCodeBlock` + `.markdown-code-*`）：头部 Code2 + 语言名（围栏语言含别名 → `guessLanguage` 的 Python 规则 → 自动识别，识别不出显示"代码"）+ 复制键（✓ 停 1.2 秒）；代码不折行、横向滚动。网页用 highlight.js，原生是自带的小词法高亮器，覆盖同样 17 种语言、用同一套颜色类别；逐个记号和自动识别结果是近似，不保证与 highlight.js 完全一致。行内代码按 `.markdown-inline-code`（#e2e8f0 底、13.6）。
 - **表格**（`AnswerMarkdown` 的 `AnswerTable`）：渲染库自带的表格是固定列宽、只有分隔线，和网页不同，所以自己排：1px 边框、内边距 7.2×11.2、表头浅蓝灰底 + 600，左上对齐；列宽按浏览器自动表格布局分配（每列最窄 88 或最长的词，放得下用自然宽度，否则按比例分，最窄都放不下时横向滚动）。
-- **操作行**：只给完成、没有失败、有正文的回答显示（生成中、只有图片、失败时不显示）。复制后图标换成 ✓ 停 2 秒；复制失败在下面显示"无法复制，请选中文字后手动复制。"。有会话时，复制键后面依次是“保存为笔记”和“…”菜单，见下文“回答导出”。
+- **操作行**：生成结束后，复制和保存只处理有效回答文字。断流时去掉有失败记录且能精确确认的错误后缀，纯错误保留可用的重试、版本和举报操作。复制后图标换成 ✓ 停 2 秒；复制失败在下面显示"无法复制，请选中文字后手动复制。"。有会话时，复制键后面依次是“保存为笔记”和“…”菜单，见下文“回答导出”。
 - **联网出典（Option A）**（`data/ChatCitations.kt`、`ui/CitationSourcesUi.kt`、`NoteFableImageLoader.kt`）：仅对正常完成的助手回答（含旧对话），精确解析服务端 `formatWebCitations`（`src/app/api/chat/wire.ts`）追加在末尾的 `\n\nSources:\n- [title](<url>)` 块（不碰普通 Markdown、未闭合代码围栏内内容、非 `http(s)` 或带凭证的链接，并按规范化 URL 去重）；渲染正文与聊天内查找使用去掉该末尾块后的内容，复制、存到笔记、导出与原始消息文本均原样保留。有出典时，在与复制、保存和“…”同一操作行的末端常驻显示单个紧凑按钮（最多 3 个不同站点的重叠圆形站点图标 + 本地化 `chat_sources` 与篇数 + 箭头；窄屏大字号下同一行放不下时自然折到下一行末尾不裁切）。站点图标通过独立无 Cookie 的 Coil / OkHttp 客户端（`NoteFableApp.faviconImageLoader`，`CookieJar.NO_COOKIES`、无磁盘缓存）仅向与 Web 相同的 `https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&size=64&url=https://<公开 DNS 主机名>` 请求，绝不发送完整 URL、本地/内网主机名或 IP；针对以目标域名作为标题的 Google 重定向链接（如 `vertexaisearch.cloud.google.com`、`google.com/url`），将校验通过的公开域名作为展示主机与图标域名，同时保留原始安全重定向链接用于点击跳转；加载前、失败或非公开主机回退到本地首字母或地球图标。点按按钮弹出原生 Material 3 `ModalBottomSheet` 出典列表（标题、主机名、外链箭头，支持深色与大字号，点击安全 `http(s)` 链接用系统浏览器打开）。单元测试：`ChatCitationsTest`、`CitationSourcesRoborazziTest`。
 - **生成图片与全屏查看器**：卡片圆角 16、仅留极淡内细线（浅 `.06` / 深 `.10`），加载底浅色 `#fcfcfc` / 深色 `Sm.Sidebar`（图片加载完成后在 1px 内细线内垫实色白底，避免深色模式下透明/半透明 PNG 变暗）；整张生成图片与用户消息的图片附件缩略图均可点开全屏 `ImageViewerDialog`（边到边纯黑背景、图片自身显示矩形背后垫实色白底、浅色系统栏图标、系统返回与预测性返回关闭、1×–5× 双指捏合围绕中心且松手 `<= 1.05×` 自动吸附回 1×、双击 1× ↔ 2.5×、放大平移约束与 1× 上下/斜向二维跟手微缩关闭和平滑进出动效，遵循系统动画开关；纯计算与单元测试在 `ImageViewerMath` / `ImageViewerMathTest`）。卡片右下角 36 圆形下载键（44 触控区、视觉距底与行尾 12、半透明黑 `.5`、白色 20 图标、无阴影）与查看器顶部保存键共用 `rememberImageSaver` 存进相册 Pictures（`data/ImageSaver.kt`，文件名 `notefable-<id>.<扩展名>`，扩展名按原图字节或 MIME 识别，下载在 `NoteFableApp.scope` 里跑，Android 10+ 用 MediaStore、8–9 先申请 `WRITE_EXTERNAL_STORAGE`）。查看器顶部白色“分享”胶囊经 `ImageSaver.prepareShareUri` 将原图字节写入缓存 `attachments/share/` 并通过现有 FileProvider 授予 `FLAG_GRANT_READ_URI_PERMISSION` 发起 `ACTION_SEND` 系统分享。
 - **停止、重新生成、编辑、版本切换、分支**（`ui/TurnActions.kt`、`ChatViewModel` 的 `regenerate` / `editMessage` / `showVersion` / `branch`，网页 `turn-actions.tsx` 和 `page.tsx` 的 `rerunTurn` / `showVersion` / `branchChat`；服务端的规则见 [chat-flow.md](chat-flow.md#停止编辑重新生成与分支)）：回答的“…”菜单最上面是“重新生成”“在新聊天中分支”；提问下面是版本切换、复制、编辑，编辑在气泡里直接改写。重新生成和编辑请求 `/api/chat` 时带 `regenerate` / `edit`（`ChatRequest`），先从画面上拿掉那条消息之后的对话；没开始就被拒绝（上限、断网）时退回原样并在输入栏上方显示原因，输入栏里的草稿不动。版本切换调用 `POST /api/sessions/:id/versions` 后重读消息；分支调用 `POST /api/sessions/:id/branch`（标题由界面拼成“分支 · 原标题”）并打开新聊天。没开始就被拒绝的改写，那条提问的编辑框会带着刚写的文字重新打开（`ChatUiState.rejectedEdit`）；登录 / 退出时输入栏空着的话把它放进输入栏。点停止不再直接断开连接：先请求 `POST /api/sessions/:id/stop`（`ChatBackend.stopSession`），服务端存好已生成的部分后自己结束流，这边按正常结束对账，所以停下的回答随后就能重新生成或分支；等待期间停止键不能点（`ChatUiState.stopping`）。请求没成功、或 8 秒内流没结束才自己取消，这时收到过正文的话再读几次消息（500 / 1000 / 2000 ms），等到新回答出现才换成服务端的版本。上传附件中、生成图片、新聊天还没拿到会话 ID 时仍是直接取消。
@@ -351,7 +357,7 @@ mobile/android/
 
 和网页、iOS 一样做 stale-while-revalidate（规则见 [chat-flow.md](chat-flow.md#列表与聊天历史的持久缓存web--android--ios)）：`data/PersistentCache.kt`（`NoteFableApp.dataCache`，`noBackupFilesDir/data-cache`）存会话列表、项目列表、页面列表（连同服务端的页面类型功能表）和最近 24 个聊天的历史。
 
-- 身份：条目放在 `v1-<命名空间>/`，`scope.json` 记着写入时 `IdentityGate.snapshot()` 确定的指纹（Cookie 的散列）和 `/api/account` 的账号标记（散列）。冷启动时指纹对不上、还没确定或登录账号超过 365 天没确认就整个移走不读；`NoteFableRoot.onIdentityChanged` 最先调 `removeAll()`；`AccountViewModel.refresh` 拿到账号后调 `verifyAccount`，不同就清掉并通知 `ChatViewModel` / `SidebarViewModel` / `NotesViewModel` 丢掉磁盘来的、还没被服务端确认的内容后重读。清之前先当场调 `addWipeHook` 接上的 App 级缓存（图片，见下面“图片缓存”）。
+- 身份：条目放在 `v1-<命名空间>/`，`scope.json` 记着写入时 `IdentityGate.snapshot()` 确定的指纹（Cookie 的散列）和 `/api/account` 的账号标记（散列）。冷启动时指纹对不上、还没确定或登录账号已满 30 天未确认就整个移走不读；`NoteFableRoot.onIdentityChanged` 最先调 `removeAll()`；`AccountViewModel.refresh` 拿到账号后调 `verifyAccount`，不同就清掉并通知 `ChatViewModel` / `SidebarViewModel` / `NotesViewModel` 丢掉磁盘来的、还没被服务端确认的内容后重读。清之前先当场调 `addWipeHook` 接上的 App 级缓存（图片，见下面“图片缓存”）。
 - 写入：请求前拿 `token()`（缓存世代 + 闸门代数 + 当时的指纹），回来后带着它 `store`；期间换过身份就不写。写入经公平的 `Mutex` 按调用顺序在 `Dispatchers.IO` 上做（临时文件再改名），按最近使用（修改时间）淘汰。
 - `ChatViewModel`：`serverMessages` 记每个聊天最近一次的服务端 DTO，完成事件对上时把这一回合接在后面存（`persistDoneTurn`，`Activity.encodeStored` 把途中经过还原成服务端的 JSON；有失败、提案、图片、附件时不存）；`diskShown` 记着正在显示磁盘版本的聊天；磁盘来的列表还没被服务端确认时不做空闲预读。打开未进内存缓存的聊天时并行读网络与磁盘：网络先成功时直接取消磁盘读并采用服务端版本；网络因断网等可恢复错误先于磁盘失败时仍等待磁盘读完，经 `epoch` / `cacheEpoch` / `PersistentCache.isCurrent` 核对身份未变且未被清除后恢复显示并提示加载失败；`404`（删除）或 `401` / `403`（登录失效 / 权限撤销）绝不还原并清除本地缓存。
 - `/note-embed`：`NoteEmbedBridge.cacheScope()` 返回 `PersistentCache.webScope()`（指纹 + 命名空间），网页的页面正文缓存按它分区（[notes-flow.md](notes-flow.md#页面列表与正文的持久缓存web--android--ios)）。`verifyAccount` 清缓存时 `NoteFableRoot` 的清除监听让常驻 WebView 发 `notefable:cache-scope` 事件（`NoteEmbedHost.cacheScopeChanged`），开着的网页马上清掉自己存的；换身份时 WebView 直接销毁。
