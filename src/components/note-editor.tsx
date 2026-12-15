@@ -17,7 +17,7 @@ import type { NoteEditorConnection } from "@/lib/note-position";
 import { isRevealingNoteBlock } from "@/lib/search-reveal";
 import { restoreNoteCaret, visibleNoteCaret } from "@/lib/note-caret";
 import { MAX_NOTE_FILE_BYTES, NOTE_IMAGE_EXTENSIONS, safeFileName } from "@/lib/note-file-keys";
-import { attachUploadEditor, noteUploadLabels, uploadNoteFiles, type UploadNotice } from "@/components/note-file-uploads";
+import { attachUploadEditor, noteUploadLabels, pasteNoteFiles, rollbackNotePaste, uploadNoteFiles, type UploadNotice } from "@/components/note-file-uploads";
 import { noteAnswerSource, useNoteAnswerEditor, type NoteAnswerEditor } from "@/components/note-answer-insertion";
 import { noteSourceDates } from "@/components/note-source-dates";
 import type { NoteQueueHandle } from "@/lib/note-save-queue";
@@ -841,12 +841,9 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onAnswerEditor, onOpenC
       if (!block || block.type !== type || block.props.url !== url) return;
       if (file) editor.updateBlock(id, { props: file });
       else if (block.children.length) editor.updateBlock(id, { type: "paragraph", content: [] });
-      else editor.transact((tr) => {
-        // ロールバックで隣の空欄を畳まない。
-        replaceNoteBlocks(tr, [id], original ? [original as NotePartialBlock] : [], { fixColumns: false });
-      });
-    });
-  }, [editor, uploadQueue]);
+      else editor.transact(tr => rollbackNotePaste(tr, id, original));
+    }, editor, onUploadError);
+  }, [editor, uploadQueue, onUploadError]);
 
   // HTML が同時に来るスクリーンショットも、実体のある画像だけを通常どおりアップロードする。
   // 子のある空段落や折りたたみ・見出しは置換しない。失敗しても元のブロックを巻き込まない。
@@ -886,14 +883,13 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onAnswerEditor, onOpenC
       if (uploadQueue) onUploadError?.(msg("Upload failed. Try again."), uploadQueue);
       return;
     }
-    editor.transact((tr) => {
-      if (replace) replaceNoteBlocks(tr, [replace.id], placeholders, { fixColumns: false });
-      else editor.insertBlocks(placeholders, reference, placement);
-    });
-    void uploadNoteFiles(uploadQueue, placeholders.map(({ id, type }, index) => ({
+    void pasteNoteFiles(editor, uploadQueue, placeholders.map(({ id, type }, index) => ({
       file: files[index], target: { id, type, url: "" },
       insertion: { original: index === 0 && replace ? replace as NoteContent["blocks"][number] : undefined },
-    })), onUploadError);
+    })), tr => {
+      if (replace) replaceNoteBlocks(tr, [replace.id], placeholders, { fixColumns: false });
+      else editor.insertBlocks(placeholders, reference, placement);
+    }, onUploadError);
   }
   const editorWrapRef = useRef<HTMLDivElement>(null);
   // ページ内検索（page-find.ts）：このエディターの中の文字を探す。

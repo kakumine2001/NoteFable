@@ -1,3 +1,5 @@
+import { BlockNoteEditor, removeAndInsertBlocks } from "@blocknote/core";
+import { history, undoDepth } from "@tiptap/pm/history";
 import { Schema } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
@@ -7,7 +9,7 @@ import { flushCanvasEditors, flushCanvasEditorsSync } from "@/lib/canvas-flush";
 import { validateNoteContent } from "@/lib/note-document";
 import { noteFileUrl } from "@/lib/note-file-keys";
 import { NoteSaveQueue } from "@/lib/note-save-queue";
-import { attachUploadEditor, noteUploadLabels, uploadNoteFiles } from "./note-file-uploads";
+import { attachUploadEditor, noteUploadLabels, pasteNoteFiles, rollbackNotePaste, uploadNoteFiles } from "./note-file-uploads";
 
 const image = (id: string, url = "") => ({ id, type: "image" as const, url });
 const upload = (name: string) => ({
@@ -30,6 +32,152 @@ function uploads() {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+function pasteEditor() {
+  const requests = uploads();
+  const editor = BlockNoteEditor.create({
+    initialContent: [{ id: "p", type: "paragraph", content: "Before" }, { id: "q", type: "paragraph" }],
+  });
+  editor._tiptapEditor.registerPlugin(history());
+  const queue = new NoteSaveQueue({
+    ...validateNoteContent({ title: "Photo", blocks: editor.document }),
+    id: "page", version: 1, createdAt: "", updatedAt: "", groupId: null,
+  }, vi.fn(), vi.fn());
+  const stop = editor.onChange(() => queue.edit(validateNoteContent({ title: "Photo", blocks: editor.document })));
+  const detach = attachUploadEditor(queue, ({ id }, file, original) => {
+    if (file) editor.updateBlock(id, { props: file });
+    else editor.transact(tr => rollbackNotePaste(tr, id, original));
+  }, editor);
+  const paste = (ids: string[], replace = false) => {
+    const placeholders = ids.map(id => ({ id, type: "image" as const, props: { name: id + ".png" } }));
+    const original = replace ? queue.content.blocks.find(block => block.id === "q") : undefined;
+    return pasteNoteFiles(editor, queue, ids.map((id, i) => ({ ...job(id, id + ".png"), insertion: { original: i === 0 ? original : undefined } })), tr => {
+      if (replace) removeAndInsertBlocks<typeof editor.schema.blockSchema, typeof editor.schema.inlineContentSchema, typeof editor.schema.styleSchema>(
+        tr, ["q"], placeholders, { fixColumns: false },
+      );
+      else editor.insertBlocks(placeholders, "p", "after");
+    });
+  };
+  const close = () => { detach(); stop(); queue.dispose(); };
+  return { editor, queue, requests, paste, close };
+}
+
+describe("paste and drop history", () => {
+  it.each([true, false])("undoes the entire paste and redoes the completed image without uploading again (empty paragraph %s)", async replace => {
+    const { editor, requests, paste, close } = pasteEditor();
+    try {
+      const before = editor.document;
+      const done = paste(["a"], replace);
+      requests[0].resolve(Response.json(upload("a.png")));
+      await done;
+      const after = editor.document;
+      expect(editor.getBlock("a")?.props).toMatchObject(upload("a.png"));
+      expect(undoDepth(editor.prosemirrorState)).toBe(1);
+      editor.undo();
+      expect(editor.document).toEqual(before);
+      editor.redo();
+      await Promise.resolve();
+      expect(editor.document).toEqual(after);
+      expect(requests).toHaveLength(1);
+    } finally { close(); }
+  });
+
+  it("keeps typing after a paste independently undoable when the URL arrives late", async () => {
+    const { editor, requests, paste, close } = pasteEditor();
+    try {
+      const before = editor.document;
+      const done = paste(["a"]);
+      editor.updateBlock("p", { content: "Typed during upload" });
+      requests[0].resolve(Response.json(upload("a.png")));
+      await done;
+      editor.undo();
+      expect(editor.getBlock("a")?.props).toMatchObject(upload("a.png"));
+      expect(editor.getBlock("p")).toEqual(before[0]);
+      editor.undo();
+      expect(editor.document).toEqual(before);
+    } finally { close(); }
+  });
+
+  it.each([false, true])("does not consume the next undo or resurrect a failed paste (empty paragraph %s)", async replace => {
+    const { editor, requests, paste, close } = pasteEditor();
+    try {
+      const before = editor.document;
+      editor.updateBlock("p", { content: "Typed before the paste" });
+      const typed = editor.document;
+      const done = paste(["a"], replace);
+      requests[0].reject(new TypeError("offline"));
+      await done;
+      expect(editor.document).toEqual(typed);
+      editor.undo();
+      expect(editor.document).toEqual(before);
+      editor.redo();
+      expect(editor.document).toEqual(typed);
+      editor.redo();
+      expect(editor.document).toEqual(typed);
+      expect(requests).toHaveLength(1);
+    } finally { close(); }
+  });
+
+  it("restarts only unfinished files on explicit redo and ignores the abandoned upload", async () => {
+    const { editor, requests, paste, close } = pasteEditor();
+    try {
+      const before = editor.document;
+      const done = paste(["a", "b"]);
+      requests[0].resolve(Response.json(upload("a.png")));
+      await vi.waitFor(() => expect(requests).toHaveLength(2));
+      editor.undo();
+      expect(requests[1].signal.aborted).toBe(true);
+      expect(editor.document).toEqual(before);
+      editor.redo();
+      await vi.waitFor(() => expect(requests).toHaveLength(3));
+      requests[1].resolve(Response.json(upload("discarded.png")));
+      await done;
+      requests[2].resolve(Response.json(upload("b.png")));
+      await vi.waitFor(() => expect(editor.getBlock("b")?.props).toMatchObject(upload("b.png")));
+      expect(editor.getBlock("a")?.props).toMatchObject(upload("a.png"));
+      editor.undo();
+      expect(editor.document).toEqual(before);
+      editor.redo();
+      await Promise.resolve();
+      expect(requests).toHaveLength(3);
+    } finally { close(); }
+  });
+
+  it.each([0, 1])("undoes a partial batch without duplicating the original paragraph (failed index %s)", async failed => {
+    const { editor, requests, paste, close } = pasteEditor();
+    try {
+      const before = editor.document;
+      const ids = ["a", "b"];
+      const done = paste(ids, true);
+      for (const [index, id] of ids.entries()) {
+        await vi.waitFor(() => expect(requests[index]).toBeDefined());
+        if (index === failed) requests[index].reject(new TypeError("offline"));
+        else requests[index].resolve(Response.json(upload(id + ".png")));
+      }
+      await done;
+      const saved = editor.document;
+      expect(editor.getBlock(ids[failed])).toBeUndefined();
+      expect(editor.getBlock(ids[1 - failed])?.props).toMatchObject(upload(ids[1 - failed] + ".png"));
+      editor.undo();
+      expect(editor.document).toEqual(before);
+      editor.redo();
+      expect(editor.document).toEqual(saved);
+    } finally { close(); }
+  });
+
+  it("does not restart an interrupted paste after the editor loses its owner", async () => {
+    const { editor, requests, paste, queue, close } = pasteEditor();
+    try {
+      const pending = paste(["a"]);
+      editor.undo();
+      editor.redo();
+      queue.dispose();
+      requests[0].resolve(Response.json(upload("late.png")));
+      await pending;
+      expect(requests).toHaveLength(1);
+    } finally { close(); }
+  });
+});
 
 describe("note uploads from the file panel and clipboard", () => {
   it("decorates pending empty blocks with the localized label even on remount, without changing the document", async () => {
