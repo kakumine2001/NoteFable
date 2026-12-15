@@ -53,7 +53,8 @@ export async function GET() {
     const userId = row ? appIconAccountKey(row.id) : undefined;
     return NextResponse.json({ configured: true, ...methods, user, userId, googleClientId, billing, trialDays });
   } catch {
-    return NextResponse.json({ configured: false, user: null });
+    // A transient lookup failure must not be mistaken for a verified logout.
+    return NextResponse.json({ configured: false, user: null }, { status: 503, headers: { "Cache-Control": "no-store" } });
   }
 }
 

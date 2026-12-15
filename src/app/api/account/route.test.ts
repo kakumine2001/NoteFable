@@ -74,6 +74,14 @@ describe("account profile", () => {
     expect((await PATCH(patch({ icon: "🚀" }))).status).toBe(404);
   });
 
+  it("does not claim the user signed out when their session could not be checked", async () => {
+    mocks.resolveAccountSession.mockRejectedValueOnce(new Error("Account store temporarily unavailable"));
+    const response = await GET();
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await response.text()).not.toContain("Account store");
+  });
+
   it("shows no user when signed out", async () => {
     mocks.auth.mockResolvedValue(null);
     expect(await (await GET()).json()).toEqual({ configured: true, google: true, email: false, apple: false, appleWeb: false, appStoreBilling: false, user: null, googleClientId: "client-id" });

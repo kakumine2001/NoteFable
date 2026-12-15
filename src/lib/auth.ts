@@ -100,32 +100,33 @@ export { normalizeEmail };
 // ログイン Cookie（Auth.js の JWT）から、Google かメールのどちらでログインしているかを読む。
 // 設定が無い環境や Auth.js の失敗では匿名利用に戻し、既存の API を止めない。
 export async function getAccountIdentity(): Promise<AccountIdentity | null> {
-  if (!isAccountLoginConfigured()) return null;
+  try { return await readAccountIdentity(); } catch { return null; }
+}
 
-  try {
-    const { auth } = await import("@/lib/google-auth");
-    const session = await auth();
-    if (session?.appleSub && isAppleLoginConfigured()) {
-      return { kind: "apple", sub: session.appleSub, signedInAt: session.signedInAt ?? null };
-    }
-    const sub = session?.user?.id;
-    if (sub && isGoogleLoginConfigured()) {
-      const email = session.user?.email ?? null;
-      return {
-        kind: "google",
-        signedInAt: session.signedInAt ?? null,
-        sub,
-        email,
-        verifiedEmail: email && session.googleEmailVerified ? normalizeEmail(email) : null,
-        name: session.user?.name ?? null,
-        image: session.user?.image ?? null,
-      };
-    }
-    if (session?.loginEmail && isEmailLoginConfigured()) return { kind: "email", email: normalizeEmail(session.loginEmail), signedInAt: session.signedInAt ?? null };
-    return null;
-  } catch {
-    return null;
+// Account verification must distinguish an unavailable reader from a
+// confirmed guest. Other routes retain anonymous fallback.
+async function readAccountIdentity(): Promise<AccountIdentity | null> {
+  if (!isAccountLoginConfigured()) return null;
+  const { auth } = await import("@/lib/google-auth");
+  const session = await auth();
+  if (session?.appleSub && isAppleLoginConfigured()) {
+    return { kind: "apple", sub: session.appleSub, signedInAt: session.signedInAt ?? null };
   }
+  const sub = session?.user?.id;
+  if (sub && isGoogleLoginConfigured()) {
+    const email = session.user?.email ?? null;
+    return {
+      kind: "google",
+      signedInAt: session.signedInAt ?? null,
+      sub,
+      email,
+      verifiedEmail: email && session.googleEmailVerified ? normalizeEmail(email) : null,
+      name: session.user?.name ?? null,
+      image: session.user?.image ?? null,
+    };
+  }
+  if (session?.loginEmail && isEmailLoginConfigured()) return { kind: "email", email: normalizeEmail(session.loginEmail), signedInAt: session.signedInAt ?? null };
+  return null;
 }
 
 function isUniqueViolation(error: unknown) {
@@ -348,7 +349,7 @@ async function anonymousUser() {
 // Apple は読んだ User 行をプロフィールと状態判定の両方に使い回し、削除・失効・不在時は signed_out を返す。
 // Google / メールは削除済み Cookie なら匿名行を作らず deleted を返し、DB 障害時だけ JWT のプロフィールで表示を続ける。
 export async function resolveAccountSession(): Promise<AccountSession> {
-  const identity = await getAccountIdentity();
+  const identity = await readAccountIdentity();
   if (!identity) return { status: "signed_out" };
 
   if (identity.kind === "apple") {

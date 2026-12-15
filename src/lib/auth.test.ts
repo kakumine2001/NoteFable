@@ -455,6 +455,12 @@ describe("resolveAccountSession", () => {
     deleted.isDeletedLogin.mockResolvedValue(false);
   });
 
+  it("distinguishes an unavailable session reader from a verified guest for the account endpoint", async () => {
+    session.authCalls.mockImplementationOnce(() => { throw new Error("session temporarily unavailable"); });
+    await expect(resolveAccountSession()).rejects.toThrow("session temporarily unavailable");
+    expect(cookieStore.set).not.toHaveBeenCalled();
+  });
+
   it("parses Auth.js JWT once and resolves an Apple session with a single parallel DB check", async () => {
     session.value = { appleSub: "apple-1", signedInAt: 200 };
     const appleRow = { id: "u-apple", appleSub: "apple-1", googleSub: null, verifiedEmail: null, name: "Taro", email: "taro@privaterelay.appleid.com", appleRevokedAt: null };
