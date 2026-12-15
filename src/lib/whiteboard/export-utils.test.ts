@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boundsRelation, exportFileName, frameOrder, planPdfPages, type PdfPagePlan } from "@/lib/whiteboard/export-utils";
+import { boundsRelation, exportFileName, frameOrder, includeOverflowingArrows, planPdfPages, rasterScale, type PdfPagePlan } from "@/lib/whiteboard/export-utils";
 
 type Box = { id: string; type: string; x: number; y: number; width: number; height: number; frameId?: string | null; containerId?: string | null };
 
@@ -8,6 +8,31 @@ const box = (id: string, type: string, x: number, y: number, width: number, heig
 // テスト用の位置の関係（外接矩形 = x, y, width, height）。
 const boundsOf = (element: Box) => [element.x, element.y, element.x + element.width, element.y + element.height] as const;
 const relation = (element: Box, frame: Box) => boundsRelation(boundsOf(element), boundsOf(frame));
+
+it("includes framed arrows and their labels in the whole board bounds without changing the scene", () => {
+  const elements = [
+    box("f", "frame", 0, 0, 250, 150),
+    box("from", "rectangle", 5, 40, 40, 50, { frameId: "f" }),
+    box("to", "arrow", 60, 75, 520, 0, { frameId: "f" }),
+    box("label", "text", 280, 65, 80, 20, { frameId: "f", containerId: "to" }),
+  ];
+  const rendered = includeOverflowingArrows(elements);
+  expect(rendered.map((element) => element.frameId)).toEqual([undefined, "f", null, null]);
+  expect(elements.map((element) => element.frameId)).toEqual([undefined, "f", "f", "f"]);
+  expect(planPdfPages(rendered, relation).map((p) => p.kind)).toEqual(["frame", "rest"]);
+});
+
+it.each([[16_000, 16_000_000], [2400, 4_800_000]])("keeps rounded canvas dimensions within the %i side and %i pixel limits", (side, pixels) => {
+  const scale = rasterScale(2, side, pixels);
+  expect(scale(1, 1)).toBe(2);
+  for (let w = 1995; w <= 2250; w++) {
+    const h = 2632;
+    const k = scale(w, h);
+    expect(Math.round(w * k) * Math.round(h * k)).toBeLessThanOrEqual(pixels);
+    expect(Math.round(Math.max(w, h) * k)).toBeLessThanOrEqual(side);
+    expect(k).toBeGreaterThan(0);
+  }
+});
 
 describe("boundsRelation", () => {
   it("tells inside, overlap and none apart; touching edges do not overlap (as in Excalidraw's frame export)", () => {

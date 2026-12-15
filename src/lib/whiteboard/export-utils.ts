@@ -2,6 +2,47 @@
 
 export type WhiteboardExportFormat = "png" | "svg" | "pdf";
 
+// Excalidraw は枠の子を除いて全体の描画範囲を測るが、矢印とその文字は枠で切らずに描く。
+// 書き出し用の写しだけ枠から外し、枠の外の矢じりや文字も範囲に含める。単一枠の書き出しには使わない。
+export function includeOverflowingArrows<T extends { id: string; type: string; frameId?: string | null; containerId?: string | null }>(elements: readonly T[]): readonly T[] {
+  if (!elements.some((element) => element.type === "frame")) return elements;
+  const arrows = new Set(elements.filter((element) => element.type === "arrow").map((element) => element.id));
+  if (!arrows.size) return elements;
+  return elements.map((element) => element.frameId &&
+    (element.type === "arrow" || (element.type === "text" && element.containerId && arrows.has(element.containerId)))
+    ? { ...element, frameId: null } : element);
+}
+
+// canvas の幅・高さは個別に四捨五入される。面積で決めた倍率をそのまま使うと丸めで上限を超えることがある。
+export function rasterScale(preferred: number, maxSide: number, maxPixels: number) {
+  return (width: number, height: number) => {
+    const scale = Math.min(preferred, Math.sqrt(maxPixels / Math.max(1, width * height)), maxSide / Math.max(1, width, height));
+    if (Math.round(width * scale) * Math.round(height * scale) <= maxPixels) return scale;
+    return Math.min(Math.floor(width * scale) / width, Math.floor(height * scale) / height);
+  };
+}
+
+// Excalidraw の SVG は枠・画像の切り取り属性にも SVG の名前空間を付ける。XML にすると
+// ns1:clip-path になり、ビューアーに無視される。画像の使い回しは保ちつつ、100% の基準が
+// 文書全体になるビューアーでも <use> の幅・高さに合わせる（切り抜き済み画像は実寸指定なので触らない）。
+export function normalizeWhiteboardSvg(svg: SVGSVGElement) {
+  const ns = "http://www.w3.org/2000/svg";
+  for (const group of svg.querySelectorAll("g")) {
+    const clip = group.getAttributeNS(ns, "clip-path");
+    if (!clip) continue;
+    group.removeAttributeNS(ns, "clip-path");
+    group.setAttribute("clip-path", clip);
+  }
+  for (const image of svg.querySelectorAll('symbol > image[width="100%"][height="100%"]')) {
+    const symbol = image.parentElement;
+    if (!symbol || symbol.hasAttribute("viewBox")) continue;
+    symbol.setAttribute("viewBox", "0 0 1 1");
+    symbol.setAttribute("preserveAspectRatio", "none");
+    image.setAttribute("width", "1");
+    image.setAttribute("height", "1");
+  }
+}
+
 // ファイル名に使えない文字を落とす。空なら Whiteboard。
 export function exportFileName(title: string, format: WhiteboardExportFormat) {
   const base = title.replace(/[\u0000-\u001f\u007f\\/:*?"<>|]/g, "").replace(/\s+/g, " ").trim().slice(0, 120) || "Whiteboard";

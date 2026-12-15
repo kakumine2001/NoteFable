@@ -48,7 +48,7 @@
 ## 导入 PDF 与导出
 
 - **导入 PDF**（右上选项菜单）：pdf.js（`pdfjs-dist`，Apache-2.0）在浏览器里逐页渲染成 JPEG（长边最多 2000px、约 350 万像素，超过 4 MiB 再压），逐页上传，每页放进一个框（“文件名 · 页码”），图片锁定以便直接在上面批注。最多 50 页、文件最多 50 MB；为了手机内存，一次只渲染一页、渲染完立刻释放画布。中途某一页失败（存储空间不够、网络）时，已经上传的页照样放进白板，并提示“只导入了前 N 页”。
-- **导出**：PNG（2 倍，像素上限 1600 万）、SVG（图片内嵌成 data URL、字体内嵌）、PDF（每个有内容的框一页，按从上到下、从左到右排；不在任何框里的内容放在最后一页，空框跳过；没有框、或者只有空框时整块一页。`planPdfPages` 在 `export-utils.ts`，框的内容和 Excalidraw 的按框导出一致：框的子元素和与框重叠的散元素；只有一部分压在框上的散元素两页都有，不会被裁掉；图形和箭头里的文字跟着它的图形 / 箭头走；箭头不会被框裁掉（Excalidraw 的 `isFrameClippable`），所以从框里画出框外的箭头也会完整地出现在最后一页；只碰到框边的元素不算重叠（和 Excalidraw 的 `doBoundsIntersect` 一样，压在框边上的直线放进最后一页）；框被删掉后留下 `frameId` 的元素也放进最后一页；外接矩形碰到了框、实际却没画进去时，画出来只有画布底色的那页框也跳过，按画布颜色判断）。导出总是整块白板（选中的部分不影响），一律浅色。PDF 由自写的小写入器生成（`pdf-writer.ts`，每页一张图，可逆的 Flate，不支持时用 JPEG；照片、导入的 PDF 这类 Flate 超过 2 MiB 且 JPEG 不到一半时改用 JPEG），没有新增依赖。文件交给 `saveExportFile`（`src/lib/export-file.ts`）：浏览器里下载；App 里分块交给原生保存（见下）。
+- **导出**：PNG（2 倍，像素上限 1600 万）、SVG（图片内嵌成 data URL、字体内嵌）、PDF（每个有内容的框一页，按从上到下、从左到右排；不在任何框里的内容放在最后一页，空框跳过；没有框、或者只有空框时整块一页。`planPdfPages` 在 `export-utils.ts`，框的内容和 Excalidraw 的按框导出一致：框的子元素和与框重叠的散元素；只有一部分压在框上的散元素两页都有，不会被裁掉；图形和箭头里的文字跟着它的图形 / 箭头走；箭头不会被框裁掉（Excalidraw 的 `isFrameClippable`），所以从框里画出框外的箭头也会完整地出现在最后一页；只碰到框边的元素不算重叠（和 Excalidraw 的 `doBoundsIntersect` 一样，压在框边上的直线放进最后一页）；框被删掉后留下 `frameId` 的元素也放进最后一页；外接矩形碰到了框、实际却没画进去时，画出来只有画布底色的那页框也跳过，按画布颜色判断）。导出总是整块白板（选中的部分不影响），一律浅色。整板和选区的导出、预览与快照在计算边界时包含框外的箭头和箭头文字，不移动原图。SVG 使用普通的 `clip-path` 属性，并给复用的图片指定独立的 `viewBox`，防止外部查看器忽略框裁切或截掉公式图片。缺少图片文件、下载或解码失败时停止导出并提示，避免交付缺图文件。PDF 由自写的小写入器生成（`pdf-writer.ts`，每页一张图，可逆的 Flate，不支持时用 JPEG；照片、导入的 PDF 这类 Flate 超过 2 MiB 且 JPEG 不到一半时改用 JPEG），没有新增依赖。文件交给 `saveExportFile`（`src/lib/export-file.ts`）：浏览器里下载；App 里分块交给原生保存（见下）。
 
 ## 搜索、历史、公开链接
 
@@ -130,7 +130,7 @@
 
 ## 嵌入笔记与幻灯片（#154 PR 10）
 
-- **共用按框渲染模块**：`src/lib/whiteboard/frames.ts`（纯 TS，服务端与浏览器共用：框列表排序 `listWhiteboardFrames`、安全转换 `toRenderableScene({ fileUrlMode: "owner" | "public" })`、嵌入引用提取）与 `src/lib/whiteboard/render-frame.ts`（浏览器离屏渲染，不挂载完整 Excalidraw 编辑器，调用 `restoreElements` + `exportScene` 产出整板或单个框的 SVG `renderWhiteboardSvg` 与浅色快照图片 `renderWhiteboardSnapshot`，后者上限 2400px / 480 万像素 / 4 MiB 并在 `finally` 中释放画布）。`whiteboard-thumbnail.tsx` 同步委托给该模块。
+- **共用按框渲染模块**：`src/lib/whiteboard/frames.ts`（纯 TS，服务端与浏览器共用：框列表排序 `listWhiteboardFrames`、安全转换 `toRenderableScene({ fileUrlMode: "owner" | "public" })`、嵌入引用提取）与 `src/lib/whiteboard/render-frame.ts`（浏览器离屏渲染，不挂载完整 Excalidraw 编辑器，调用 `restoreElements` + `exportScene` 产出整板或单个框的 SVG `renderWhiteboardSvg` 与浅色快照图片 `renderWhiteboardSnapshot`，后者上限 2400px / 480 万像素 / 4 MiB，缩小后返回实际输出尺寸，超限则返回失败，并在 `finally` 中释放画布）。`whiteboard-thumbnail.tsx` 同步委托给该模块。
 - **共用白板预览缓存（#310 第六节，仅内存、不落盘）**：
   - **白板本体**（`src/lib/whiteboard/preview-cache.ts`，不引入 Excalidraw，笔记编辑器可静态引用）：笔记里的嵌入块、框选择器和幻灯片的手动刷新共用同一份 `GET /api/pages/:id` 结果。读过的白板立即显示，后台再读一次替换（SWR）；刚读过（1.5 秒内）或列表里的版本号与缓存一致时不再读；读到 404 或不是白板就丢掉缓存里的本体并显示“不可用”；网络失败、服务端出错或响应读不出来时保留已有内容；版本号没变时不替换本体对象（显示中的缩略图不重建）。`notefable:page-updated`（带本体和版本号时直接写入，不回退到旧版本）、`notefable:page-meta`、`notefable:pages-trashed`（之后才到的旧响应不写回；随后从回收站恢复时另发新请求）、`notefable:page-created`、工作区页面列表（`syncWhiteboardPreviewsWithPages`）以及窗口重新获得焦点时同步。上限 12 块白板、约 16M 字符，从最久没用的开始丢；正显示在画面上的不丢。
   - **框选择器**（`whiteboard-frame-picker.tsx`）：白板列表先用父组件传入的 `pages`，没有时用弹窗共用的页面列表（`dialog-cache.ts` 的 `getCachedWorkspacePages`），同时后台必定重读 `GET /api/pages`；选中的白板从上面的缓存读，所以已读过的白板点开不出现“加载中”。插入幻灯片（`mode="snapshot"`）时，点选后先重新读取白板，再用读到的最新内容和版本号生成快照，不用缓存里的旧内容。
