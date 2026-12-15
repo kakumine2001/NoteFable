@@ -2,6 +2,8 @@ import {
   canvasSettings, checkDrawingBounds, choice, drawingFontSize, drawingLink, convertSkeletons, drawElement, drawingBounds, drawingColor, drawingFont, drawingGroups,
   drawingStyle, MAX_AI_TEXT_LENGTH, MAX_SCENE_ELEMENTS, nativeMindmap, numberIn, placeBlock as placeDrawing, sanitizeText, sourceText, type DRAW_TYPES,
 } from "./ai-drawing";
+import { drawAsset, imageFields, isAsset, type ASSET_TYPES, type WhiteboardAssets } from "./ai-assets";
+import { formulaDataOf } from "./formula";
 import { equalShapeSize, isEqualShape, nativeShape, primitiveInput, requestedPrimitive, verifyPrimitive, verifyShapeSize } from "./ai-geometry";
 import { alignSelection, duplicateSelection, layerSelection, redrawPath, selectElements, transformSelection, type ALIGNMENTS, type FLIPS, type LAYERS } from "./ai-transform";
 import { diagramToWhiteboard } from "./diagram";
@@ -1027,12 +1029,16 @@ export const AI_EDIT_OPS = [
   "align_elements",
   "distribute_elements",
   "set_mindmap",
+  "update_formula",
 ] as const;
 
 export type WhiteboardEditOp = {
   op: (typeof AI_EDIT_OPS)[number];
   ref?: string | null;
-  elementType?: (typeof DRAW_TYPES)[number] | null;
+  elementType?: (typeof DRAW_TYPES)[number] | (typeof ASSET_TYPES)[number] | null;
+  pageId?: string | null;
+  attachmentId?: string | null;
+  latex?: string | null;
   x?: number | null;
   y?: number | null;
   dx?: number | null;
@@ -1183,7 +1189,7 @@ type Diagram = Awaited<ReturnType<typeof diagramToWhiteboard>>;
 
 // Mermaid is asynchronous. Convert only those sources up front, then run every
 // operation (including placement, refs and locks) in order in the same transaction.
-export async function applyWhiteboardEditsAsync(currentData: unknown, rawOps: unknown, userRequest?: string): Promise<WhiteboardEditResult> {
+export async function applyWhiteboardEditsAsync(currentData: unknown, rawOps: unknown, userRequest?: string, assets?: WhiteboardAssets): Promise<WhiteboardEditResult> {
   const request = requestedPrimitive(userRequest);
   if (request && Array.isArray(rawOps) && rawOps.length <= MAX_AI_WHITEBOARD_OPS) {
     rawOps = rawOps.map((op) => op?.op === "draw" || op?.op === "add_element" ? primitiveInput(op, request, "elementType") : op);
@@ -1203,7 +1209,7 @@ export async function applyWhiteboardEditsAsync(currentData: unknown, rawOps: un
       }
     }
   }
-  const result = withOpIndex((at) => applyWhiteboardEditsAt(currentData, rawOps, randomElementId, at, diagrams));
+  const result = withOpIndex((at) => applyWhiteboardEditsAt(currentData, rawOps, randomElementId, at, diagrams, assets));
   if (request) {
     const existing = new Set(storedToScene(currentData).elements.map((el) => el.id));
     verifyPrimitive(request, result.data.elements.filter((el) => !existing.has(el.id)));
@@ -1225,6 +1231,7 @@ function applyWhiteboardEditsAt(
   rawNewId: () => string,
   at: OpCursor,
   diagrams?: ReadonlyMap<number, Diagram>,
+  assets: WhiteboardAssets = {},
 ): WhiteboardEditResult {
   if (!Array.isArray(rawOps)) {
     throw new WhiteboardEditError("operations must be an array.");
@@ -1827,15 +1834,15 @@ function applyWhiteboardEditsAt(
             }
           }
         }
-        if (shape && !frame && typeof op.nearId === "string" && op.nearId.trim()) {
+        if ((shape || isAsset(type)) && !frame && typeof op.nearId === "string" && op.nearId.trim()) {
           const anchor = resolveContainer(op.nearId.trim());
           if (anchor) frame = frameOf(anchor);
         }
         primaryId = newId();
-        parts = drawElement(input, {
-          id: primaryId, frameId: frame?.id ?? null, groups, resolve: resolveContainer,
-        });
-        if (shape && op.x == null && op.y == null) {
+        parts = isAsset(type)
+          ? drawAsset(input, type, assets, files, primaryId, frame?.id ?? null, groups)
+          : drawElement(input, { id: primaryId, frameId: frame?.id ?? null, groups, resolve: resolveContainer });
+        if ((shape || isAsset(type)) && op.x == null && op.y == null) {
           const { pos, targetFrame } = placeAddition(op, i, drawingBounds(parts));
           placeDrawing(parts, pos);
           frame = targetFrame;
@@ -2125,6 +2132,21 @@ function applyWhiteboardEditsAt(
       session.relayoutRoots.add(root);
       focusIds.add(found.node.id);
       changes.push({ op: "update", block: 0, target: { type: "elements", count: 1, name: nodeName(found.node) } });
+      continue;
+    }
+
+    if (op.op === "update_formula") {
+      const target = typeof op.elementId === "string" && findLive(op.elementId.trim());
+      if (!target || target.type !== "image" || !formulaDataOf(target.customData)) {
+        throw new WhiteboardEditError("update_formula needs the elementId of an existing formula.");
+      }
+      if (target.locked) throw lockedError(i, op.op);
+      const next = imageFields(op, "formula", assets, files);
+      session.noteBefore(target);
+      Object.assign(target, next, { customData: { ...(target.customData as object), ...next.customData } });
+      checkDrawingBounds([target]);
+      focusIds.add(target.id);
+      changes.push({ op: "update", block: 0, target: { type: "elements", count: 1 } });
       continue;
     }
 

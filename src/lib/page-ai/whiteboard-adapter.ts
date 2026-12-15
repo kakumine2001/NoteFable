@@ -7,6 +7,8 @@ import { opIndexOf } from "@/lib/page-ai/observability";
 import { inlineLine, readWhiteboard } from "@/lib/page-ai/canvas-adapter";
 import { readWhiteboardImages } from "@/lib/page-ai/whiteboard-images";
 import { canvasStorage } from "@/lib/page-ai/storage";
+import { withWhiteboardAssets } from "./whiteboard-adapter-assets";
+import { ASSET_TYPES } from "@/lib/whiteboard/ai-assets";
 import { buildWhiteboardScene } from "@/lib/whiteboard/ai-scene";
 import { DRAW_TYPES } from "@/lib/whiteboard/ai-drawing";
 import { ALIGNMENTS, FLIPS, LAYERS } from "@/lib/whiteboard/ai-transform";
@@ -35,7 +37,9 @@ const nullableBoolean = { type: ["boolean", "null"] };
 const optionalChoice = (...choices: string[]) => ({ type: ["string", "null"], enum: [...choices, null] });
 const point = { type: "array", items: { type: "number" } };
 const arrowhead = optionalChoice("none", "arrow", "triangle", "dot", "bar");
+const assetGuidance = "Use pageCard with a Workspace pageId, image with attachmentId from list_chat_attachments, or formula with latex (plain TeX, no delimiters). Five distinct images and formulas total. Never pass file paths or URLs for assets.";
 const drawingProperties = {
+  pageId: nullableString, attachmentId: nullableString, latex: nullableString,
   x: nullableNumber, y: nullableNumber, width: nullableNumber, height: nullableNumber,
   angle: { ...nullableNumber, description: "Clockwise degrees." },
   points: { type: ["array", "null"], items: point, description: "2–2000 [x,y] pairs. Absolute unless both x and y are specified." },
@@ -67,7 +71,7 @@ const transformProperties = {
   align: optionalChoice(...ALIGNMENTS), collapsed: nullableBoolean,
 };
 const elementProperties = {
-  type: { type: "string", enum: [...DRAW_TYPES, "frame", "mindmap", "mermaid"] },
+  type: { type: "string", enum: [...DRAW_TYPES, ...ASSET_TYPES, "frame", "mindmap", "mermaid"] },
   ref: nullableString, frameRef: nullableString, name: nullableString, text: nullableString, color: nullableString,
   source: { ...nullableString, description: "Indented mindmap or Mermaid source." },
   fromRef: nullableString, toRef: nullableString,
@@ -78,7 +82,7 @@ const elementProperties = {
 const WHITEBOARD_CREATE_TOOL = {
   name: "propose_whiteboard_create",
   description:
-    WHITEBOARD_TOOL_GUIDANCE + " Propose a brand-new whiteboard in the user's NoteFable Workspace. This does NOT create anything unless the user turned on auto-apply: the user sees a visual preview and must approve it, so never say the whiteboard was created unless the tool result says it was applied. Combine freeform elements, a `mermaid` diagram string (flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, timeline, gantt, quadrantChart, or mindmap) and structured `frames` / `items` / `connections` (or all null for an empty whiteboard). Structured boards are laid out for you: frames in a row (or `frameLayout` column/grid), items inside their frame, and connected items outside frames in left-to-right layers. Use plain Unicode for math (no LaTeX). `icon` is a single emoji or null; `parentId` puts it inside another page or null for top-level. When the board is created right away, the result includes its noteId, version and result.created (ref -> element ID) so you can edit it in the same answer.",
+    WHITEBOARD_TOOL_GUIDANCE + " " + assetGuidance + " Propose a brand-new whiteboard in the user's NoteFable Workspace. This does NOT create anything unless the user turned on auto-apply: the user sees a visual preview and must approve it, so never say the whiteboard was created unless the tool result says it was applied. Combine freeform elements, a `mermaid` diagram string (flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, timeline, gantt, quadrantChart, or mindmap) and structured `frames` / `items` / `connections` (or all null for an empty whiteboard). Structured boards are laid out for you: frames in a row (or `frameLayout` column/grid), items inside their frame, and connected items outside frames in left-to-right layers. Use plain Unicode in labels. `icon` is a single emoji or null; `parentId` puts it inside another page or null for top-level. When the board is created right away, the result includes its noteId, version and result.created (ref -> element ID) so you can edit it in the same answer.",
   parameters: {
     type: "object",
     properties: {
@@ -162,7 +166,8 @@ const WHITEBOARD_EDIT_TOOL = {
   name: "propose_whiteboard_edit",
   description: [
     "Propose whiteboard edits. First read_note for noteId, version and IDs. The user reviews a preview unless auto-apply is on. Only claim success if applied.",
-    WHITEBOARD_TOOL_GUIDANCE,
+    WHITEBOARD_TOOL_GUIDANCE, assetGuidance,
+    "Use update_formula with elementId and latex to edit an existing formula.",
     `Put ALL operations for one request in a single call (up to ${MAX_AI_WHITEBOARD_OPS}). A second proposal on the same version cannot be applied after the first one.`,
     "draw adds any elementType with geometry and style. add_element auto-sizes labeled nodes. Use x,y for exact placement or nearId/placement for free space. add_frame uses text=name and optional elementIds to wrap. connect uses fromId/toId, optional text and arrow styles.",
     "update_element uses elementId. Change text, shape type, geometry, styles, text alignment, link, or lock. For paths use points. For arrow ends supply fromId/toId or fromPoint/toPoint to detach. Never change locked content.",
@@ -189,7 +194,7 @@ const WHITEBOARD_EDIT_TOOL = {
               description: "Operation type.",
             },
             ref: { type: ["string", "null"], description: "Temporary local ref ID for an element/frame created by this op, or null." },
-            elementType: { type: ["string", "null"], enum: [...DRAW_TYPES, null], description: "For draw: drawing tool. For add_element: rectangle, square, ellipse, circle, diamond, stickynote or text." },
+            elementType: { type: ["string", "null"], enum: [...DRAW_TYPES, ...ASSET_TYPES, null], description: "For draw: drawing tool. For add_element: rectangle, square, ellipse, circle, diamond, stickynote or text." },
             elementId: { type: ["string", "null"], description: "For update_element and the mind-map ops: existing element/topic ID or local ref; null otherwise." },
             elementIds: { type: ["array", "null"], items: { type: "string" }, description: "Selection IDs or earlier refs." },
             text: { type: ["string", "null"], description: "Label text, frame name, or arrow label (plain Unicode, no LaTeX), or null." },
@@ -282,19 +287,22 @@ export const whiteboardAdapter: PageAdapter = {
         throw new AdapterError("title must be a string or null.", label);
       }
       try {
-        const result = await applyWhiteboardEditsAsync(page.data, value.operations, ctx.userRequest);
-        const requestedTitle = typeof value.title === "string" ? value.title.trim() : "";
-        const nextTitle = requestedTitle || page.title;
-        const checked = validateCanvasPage("whiteboard", { title: nextTitle, icon: null, data: result.data });
-        const renamed = checked.title !== page.title;
-        return {
-          ...(renamed ? { title: { before: page.title, after: checked.title } } : {}),
-          changes: result.changes,
-          focusIds: result.focusIds,
-          proposed: { title: checked.title, data: checked.data },
-          unchanged: result.unchanged && !renamed,
-          ...(resultSummary(result.created, result.notes) ?? {}),
-        };
+        return await withWhiteboardAssets(ctx, value, page, async (assets) => {
+          const result = await applyWhiteboardEditsAsync(page.data, value.operations, ctx.userRequest, assets);
+          const requestedTitle = typeof value.title === "string" ? value.title.trim() : "";
+          const nextTitle = requestedTitle || page.title;
+          const checked = validateCanvasPage("whiteboard", { title: nextTitle, icon: null, data: result.data });
+          const renamed = checked.title !== page.title;
+          const draft = {
+            ...(renamed ? { title: { before: page.title, after: checked.title } } : {}),
+            changes: result.changes,
+            focusIds: result.focusIds,
+            proposed: { title: checked.title, data: checked.data },
+            unchanged: result.unchanged && !renamed,
+            ...(resultSummary(result.created, result.notes) ?? {}),
+          };
+          return { checked, draft };
+        });
       } catch (error) {
         if (error instanceof DiagramSourceError || error instanceof WhiteboardEditError || error instanceof NoteValidationError) {
           // ログには、ボードの大きさ（消していない要素の数）だけを添える。
@@ -333,19 +341,22 @@ export const whiteboardAdapter: PageAdapter = {
         throw new AdapterError("mermaid must be a string or null.", label);
       }
       try {
-        const { data, summaryLines, focusIds, created } = await buildWhiteboardScene(value, { allowEmpty: true, userRequest: ctx.userRequest });
-        const content = summaryLines.slice(0, 12).join("\n");
-        const summary = resultSummary(created, []);
-        const checked = validateCanvasPage("whiteboard", { title, icon, data });
-        return {
-          title: checked.title,
-          icon: checked.icon,
-          content,
-          parentId,
-          focusIds,
-          proposed: { title: checked.title, icon: checked.icon, data: checked.data },
-          ...(summary ?? {}),
-        };
+        return await withWhiteboardAssets(ctx, value, null, async (assets) => {
+          const { data, summaryLines, focusIds, created } = await buildWhiteboardScene(value, { allowEmpty: true, userRequest: ctx.userRequest, assets });
+          const content = summaryLines.slice(0, 12).join("\n");
+          const summary = resultSummary(created, []);
+          const checked = validateCanvasPage("whiteboard", { title, icon, data });
+          const draft = {
+            title: checked.title,
+            icon: checked.icon,
+            content,
+            parentId,
+            focusIds,
+            proposed: { title: checked.title, icon: checked.icon, data: checked.data },
+            ...(summary ?? {}),
+          };
+          return { checked, draft };
+        });
       } catch (error) {
         if (error instanceof DiagramSourceError || error instanceof WhiteboardEditError || error instanceof NoteValidationError) {
           throw new AdapterError(error.message, label, { code: rejectionCode(error), opIndex: opIndexOf(error) });

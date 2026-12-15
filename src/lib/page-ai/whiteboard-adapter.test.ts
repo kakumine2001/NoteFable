@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-vi.mock("@/lib/prisma", () => ({ prisma: {}, databaseSchema: "notefable" }));
+vi.mock("@/lib/prisma", () => ({ prisma: { notePage: { findMany: vi.fn().mockResolvedValue([]) } }, databaseSchema: "notefable" }));
 import { validateCanvasData } from "@/lib/canvas-document";
 import { AdapterError, type AdapterPage } from "@/lib/page-ai/adapter";
 import { whiteboardAdapter } from "@/lib/page-ai/whiteboard-adapter";

@@ -1,3 +1,4 @@
+import { drawAsset, isAsset, type WhiteboardAssets, type AllowedPage } from "./ai-assets";
 import { validateCanvasData } from "@/lib/canvas-document";
 import { NoteValidationError } from "@/lib/note-document";
 import {
@@ -8,11 +9,10 @@ import { AI_FRAME_LAYOUTS, buildStructuredWhiteboard, type StructuredCreateInput
 import { primitiveInput, requestedPrimitive, verifyPrimitive } from "./ai-geometry";
 import { containsBox, findFreeSpot, FRAME_PADDING, FRAME_TOP_PADDING, isBoundText, quoteId, shortLabel, unionBoxes, WhiteboardEditError, type Box } from "./ai-layout";
 import { diagramToWhiteboard } from "./diagram";
-import { isValidPageCardId, pageCardLabel, pageLinkUrl, type PageCardData } from "./links";
 import { randomElementId } from "./mindmap/elements";
-import { sceneToStored, type StoredWhiteboard, type WhiteboardElement } from "./scene";
+import { sceneToStored, type StoredWhiteboard, type WhiteboardFiles, type WhiteboardElement } from "./scene";
 
-export type AllowedPage = PageCardData & { title: string; icon: string | null };
+export type { AllowedPage } from "./ai-assets";
 
 function list(value: unknown, name: string): Fields[] {
   if (value == null) return [];
@@ -61,24 +61,13 @@ function frameBox(spec: Fields, children: WhiteboardElement[]): Box {
   };
 }
 
-function pageCard(spec: Fields, allowedPages: readonly AllowedPage[], id: string, frameId: string | null, groups: ReturnType<typeof drawingGroups>) {
-  const page = allowedPages.find((p) => p.id === spec.pageId);
-  if (!page || !isValidPageCardId(page.id)) throw new WhiteboardEditError("pageCard requires a pageId from the supplied reference notes.");
-  const parts = drawElement({
-    type: "rectangle", x: spec.x, y: spec.y, width: spec.width ?? 280, height: spec.height ?? 96,
-    text: pageCardLabel(page, (key) => key), fontSize: 18, roundness: "round", color: "blue", group: spec.group,
-  }, { id, frameId, groups, resolve: () => undefined });
-  const card = parts.find((el) => el.id === id)!;
-  card.link = pageLinkUrl(page.id);
-  card.customData = { notefablePage: { id: page.id, kind: page.kind } };
-  return parts;
-}
-
 type Block = { spec: Fields; id: string; parts: WhiteboardElement[]; frameId: string | null; auto?: boolean };
 
 // Keep a slot per input so forward references, frame fitting and automatic layout never reorder the drawing.
-export async function buildWhiteboardScene(value: unknown, options: { allowedPages?: readonly AllowedPage[]; allowEmpty?: boolean; userRequest?: string } = {}) {
+export async function buildWhiteboardScene(value: unknown, options: { allowedPages?: readonly AllowedPage[]; allowEmpty?: boolean; userRequest?: string; assets?: WhiteboardAssets } = {}) {
   const input = fields(value, "scene");
+  const files: WhiteboardFiles = {};
+  const assets = options.assets ?? { pages: options.allowedPages };
   const appState = canvasSettings(input.canvas ?? {});
   const request = requestedPrimitive(options.userRequest);
   const specs = list(input.elements, "elements").map((spec) => primitiveInput(spec, request));
@@ -125,8 +114,8 @@ export async function buildWhiteboardScene(value: unknown, options: { allowedPag
   const draw = (block: Block) => {
     const { spec, id, frameId } = block;
     const type = typeof spec.type === "string" ? spec.type : "";
-    const parts = type === "pageCard"
-      ? pageCard(spec, options.allowedPages ?? [], id, frameId, groups)
+    const parts = isAsset(type)
+      ? drawAsset(spec, type, assets, files, id, frameId, groups)
       : drawElement(spec, { id, frameId, groups, resolve: (ref) => byRef.get(ref) });
     assign(block, parts);
     const label = parts.find((el) => el.type === "text")?.originalText;
@@ -227,10 +216,11 @@ export async function buildWhiteboardScene(value: unknown, options: { allowedPag
   if (!elements.length && !options.allowEmpty) throw new WhiteboardEditError("Draw at least one element or board item.");
   if (new Set(elements.map((el) => el.id)).size !== elements.length) throw new WhiteboardEditError("Duplicate diagram element ID.");
   checkDrawingBounds(elements);
-  const data = JSON.parse(JSON.stringify(sceneToStored({ elements, files: {}, appState }).data)) as StoredWhiteboard;
+  const data = JSON.parse(JSON.stringify(sceneToStored({ elements, files, appState }).data)) as StoredWhiteboard;
   verifyPrimitive(request, data.elements);
   try {
-    if (validateCanvasData("whiteboard", data).filePaths.length) throw new WhiteboardEditError("Generated whiteboards cannot reference files.");
+    const checked = validateCanvasData("whiteboard", data);
+    if (!options.assets && checked.filePaths.length) throw new WhiteboardEditError("Generated whiteboards cannot reference files.");
   } catch (error) {
     if (error instanceof NoteValidationError) throw new WhiteboardEditError(error.message);
     throw error;
