@@ -162,3 +162,15 @@ it("never forwards diagnostics from a failed body reader after text", async () =
   ]);
   expect(fetchMock).toHaveBeenCalledOnce();
 });
+
+it("retries Gemini interaction faults once and never runs their partial tools", async () => {
+  fetchMock.mockResolvedValueOnce(new Response(encode([
+    geminiTool, { event_type: "step.stop", index: 0 },
+    { event_type: "interaction.completed", interaction: { status: "requires_action", errors: [{ code: "gateway_timeout" }] } },
+  ]))).mockResolvedValueOnce(new Response(encode(answer("gemini", "retried"))));
+  const runTool = vi.fn().mockResolvedValue({ finishAnswer: true, content: "", label: "" });
+  const output = await run("gemini", runTool);
+  expect(runTool).not.toHaveBeenCalled();
+  expect(output.map(event => event.delta).join("")).toBe("retried");
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});

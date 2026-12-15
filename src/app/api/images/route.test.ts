@@ -156,6 +156,22 @@ describe("image generation conversation wiring", () => {
     expect(mocks.refundUsage).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [400, { error: { message: "private organization details" } }],
+    [429, { error: { type: "insufficient_quota", code: "rate_limit_exceeded", message: "private billing details" } }],
+    [200, { error: { code: "moderation_blocked", message: "private" }, data: [{ b64_json: generatedPng }] }],
+  ] as const)("keeps OpenAI image errors private and refunds once without resending HTTP %i", async (status, data) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.fetch.mockResolvedValueOnce(Response.json(data, { status }));
+    const response = await POST(request());
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain("private");
+    expect(JSON.stringify(log.mock.calls)).not.toContain("private");
+    expect(mocks.fetch).toHaveBeenCalledOnce();
+    expect(mocks.write).not.toHaveBeenCalled();
+    expect(mocks.refundUsage).toHaveBeenCalledOnce();
+  });
+
   it("returns a Nano Banana result through the same attachment and PNG delivery path", async () => {
     mocks.geminiKey = "test-key";
     mocks.fetch.mockResolvedValueOnce(Response.json({ answers: { generator: { type: "choice", choice: "nano_banana" } } }))

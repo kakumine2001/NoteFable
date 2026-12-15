@@ -51,6 +51,7 @@ export async function chooseImageModel(prompt: string, referenceCount: number, s
       await response.body?.cancel();
     } else {
       const answer = (await response.json())?.answers?.generator;
+      timeout.throwIfAborted();
       if (answer?.type === "choice" && typeof answer.choice === "string" && Object.hasOwn(IMAGE_MODELS, answer.choice)) {
         model = answer.choice;
         if (typeof answer.confidence === "number" && answer.confidence >= 0 && answer.confidence <= 1) {

@@ -11,7 +11,7 @@ import {
 } from "@/lib/chat-tools";
 import { msg } from "@/lib/i18n/translate";
 import { addGeminiUsage, failureKind, noteRequestId, upstreamHooks, type AnswerStats } from "@/lib/answer-stats";
-import { UpstreamError, fetchUpstream, upstreamStreamError, type UpstreamRequestOptions } from "@/lib/upstream-fetch";
+import { UpstreamError, fetchUpstream, geminiInteractionError, upstreamStreamError, type UpstreamRequestOptions } from "@/lib/upstream-fetch";
 
 // Gemini Interactions API（POST /v1/interactions、store: false）への要求・ストリーム解析・ツールループ。
 // 上流の step.start / step.delta / step.stop / interaction.completed を、フロントエンド・chat route 共通の
@@ -70,6 +70,7 @@ type GeminiStreamEvent = {
     id?: string;
     status?: string;
     usage?: GeminiUsage;
+    errors?: unknown;
     error?: { code?: string | number; status?: string; message?: string };
   };
   error?: { code?: string | number; status?: string; message?: string };
@@ -347,9 +348,8 @@ export class GeminiStreamTurn {
       if (typeof event.interaction?.id === "string") this.interactionId = event.interaction.id;
       if (event.interaction?.usage) this.usage = event.interaction.usage;
       this.status = event.interaction?.status ?? "";
-      if (this.status === "failed" || this.status === "cancelled") {
-        throw upstreamStreamError("gemini", event.interaction?.error ? { error: event.interaction.error } : { type: this.status });
-      }
+      const failure = geminiInteractionError(event.interaction);
+      if (failure) throw failure;
       if (this.status === "incomplete") {
         throw new UpstreamError({
           provider: "gemini",
