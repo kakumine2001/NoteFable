@@ -258,6 +258,76 @@ final class AppEnvironmentTests: XCTestCase {
         XCTAssertEqual(log.count(image), 2, "the other identity's images are not reused")
     }
 
+    func testSignOutBlocksProfileWritesWhileSavingAnOpenNote() async throws {
+        let requests = PathLog()
+        transport.respond { request in
+            requests.add(request.method + " " + request.path)
+            if request.path == "/api/account", request.method == "GET" {
+                return requests.count("GET /api/auth/csrf") == 0
+                    ? FakeTransport.Reply(#"{"configured":true,"user":{"email":"a@example.test","locale":"en"}}"#)
+                    : FakeTransport.Reply(#"{"configured":true,"user":null}"#)
+            }
+            return FakeTransport.Reply("{}", status: 503)
+        }
+        let app = try makeEnvironment()
+        await app.account.idle()
+        app.notes.openNote("n1", title: "Draft", icon: nil, kind: .note)
+        await eventually { app.notes.state.open?.id == "n1" }
+        let flush = TestGate()
+        app.notes.flushEditor = {
+            await flush.pass()
+            return FlushResult(true)
+        }
+        let signOut = Task { await app.signOut() }
+        await eventually { flush.entries == 1 }
+        app.account.setLocale("ja")
+        XCTAssertTrue(app.account.state.signingOut)
+        XCTAssertEqual(app.account.state.user?.locale, "en")
+        XCTAssertEqual(requests.count("GET /api/auth/csrf"), 0)
+        flush.open()
+        await signOut.value
+        await app.account.idle()
+        XCTAssertEqual(requests.count("PATCH /api/account"), 0)
+        XCTAssertEqual(requests.count("GET /api/auth/csrf"), 1)
+        XCTAssertTrue(app.account.state.guest, "sign out locally even when the server is offline")
+        XCTAssertEqual(app.identityGeneration, 1)
+    }
+
+    func testDeletionVerifiesTheGuestInTheNewCacheScope() async throws {
+        let guest = TestGate()
+        let requests = PathLog()
+        transport.respond { request in
+            guard request.path == "/api/account" else { return FakeTransport.Reply("{}") }
+            requests.add(request.method)
+            if request.method == "DELETE" { return FakeTransport.Reply("{}") }
+            if requests.count("DELETE") == 0 {
+                return FakeTransport.Reply(#"{"configured":true,"user":{"email":"a@example.test"}}"#)
+            }
+            await guest.pass()
+            return FakeTransport.Reply(#"{"configured":true,"user":null}"#)
+        }
+        let app = try makeEnvironment()
+        await app.account.idle()
+        XCTAssertNotNil(app.account.state.user)
+        let site = try XCTUnwrap(URL(string: testBaseUrl))
+        app.cookieJar.saveFromResponse(site, [
+            StoredCookie(name: IdentityGate.DEVICE_COOKIE, value: "device", domain: "notefable.test")
+        ])
+
+        let failure = await app.deleteAccount()
+        XCTAssertNil(failure)
+        await eventually { guest.entries == 1 }
+        // 先由列表请求确认设备身份，随后 /api/account 的访客响应应能写入新缓存。
+        try await app.api.identityGate.run(for: site.appendingPathComponent("api/pages")) {}
+        XCTAssertNotNil(app.api.identityGate.confirmedIdentity())
+        guest.open()
+        await app.account.idle()
+        XCTAssertEqual(requests.count("GET"), 2)
+        XCTAssertTrue(app.account.state.guest)
+        let wiped = await app.dataCache.verifyAccount("user:other", token: app.dataCache.token())
+        XCTAssertTrue(wiped, "the new namespace must already be tagged as guest")
+    }
+
     func testIdentityChangeWipesTheImageDiskCache() async throws {
         let environment = try makeEnvironment()
         let cache = environment.imageDiskCache

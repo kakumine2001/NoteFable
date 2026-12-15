@@ -387,9 +387,9 @@ final class AppEnvironment {
 
     /// 退出登录（NoteFableRoot.kt 侧栏底部的 onSignOut）：退出后按系统语言显示（网页 forgetLocaleChoice）。
     func signOut() async {
-        await beforeIdentityChange()
         let google = self.google
         account.signOut(
+            beforeIdentityChange: { [weak self] in await self?.beforeIdentityChange() },
             clearDeviceChoice: { await google.clearDeviceChoice?() },
             onSignedOut: { [weak self] in self?.onSignedOut() }
         )
@@ -398,9 +398,10 @@ final class AppEnvironment {
     /// 设置里的"删除账号"：成功（返回 nil）后和退出一样换成新的匿名身份。打开的笔记属于被删的账号，不再保存。
     func deleteAccount() async -> Error? {
         let google = self.google
-        let failure = await account.deleteAccount(clearDeviceChoice: { await google.clearDeviceChoice?() })
-        if failure == nil { onSignedOut() }
-        return failure
+        return await account.deleteAccount(
+            clearDeviceChoice: { await google.clearDeviceChoice?() },
+            onDeleted: { self.onSignedOut() }
+        )
     }
 
     private func onSignedOut() {

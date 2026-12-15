@@ -248,9 +248,7 @@ final class AccountModelsTests: XCTestCase {
             account: vm,
             onSignOut: { log.add("signOut") },
             deleteAccount: {
-                let failure = await vm.deleteAccount(clearDeviceChoice: { log.add("cleared") })
-                if failure == nil { log.add("deleted") }
-                return failure
+                await vm.deleteAccount(clearDeviceChoice: { log.add("cleared") }, onDeleted: { log.add("deleted") })
             },
             onClose: { log.add("close") }
         )
