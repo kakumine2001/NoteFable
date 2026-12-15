@@ -1,4 +1,5 @@
 import { createTranslator, type Translate } from "@/lib/i18n/translate";
+import type { WhiteboardAppState } from "@/lib/whiteboard/scene";
 import type { NoteInlineStyle } from "./note-schema";
 import type { ProposalChange } from "./types";
 
@@ -42,6 +43,7 @@ function drawingName(type: string, t: Translate) {
 
 export function describeDrawingChange(change: ProposalChange, t = english) {
   if (change.op !== "add" || change.target?.type !== "elements" || !change.after) return change;
+  if (change.target.name === undefined) return { ...change, after: describeDrawingSummary(change.after, t) };
   const match = /^(square|circle|formula|image|pageCard): ([\s\S]+)$/.exec(change.after);
   if (!match) return change;
   const type = drawingName(match[1], t);
@@ -54,5 +56,23 @@ export function describeDrawingChange(change: ProposalChange, t = english) {
 }
 
 export function describeDrawingSummary(line: string, t = english) {
+  // Installed clients recognize the older diagram names. Supply new
+  // template names in the request language, just like square and circle.
+  const template = /^Diagram \((cornell|venn|comparison), (\d+) elements?\)$/.exec(line);
+  if (template) {
+    const kind = template[1] === "cornell" ? t("Cornell notes") : template[1] === "venn" ? t("Venn diagram") : t("Comparison table");
+    return template[2] === "1" ? t("Diagram ({kind}, 1 element)", { kind })
+      : t("Diagram ({kind}, {count} elements)", { kind, count: template[2] });
+  }
   return line.replace(/^- (square|circle|formula|image|pageCard): /, (_, type: string) => `- ${drawingName(type, t)} · `);
+}
+
+// Use the same client-localizable fields for direct and revised edits.
+export function canvasChange(before: WhiteboardAppState, after: WhiteboardAppState): ProposalChange | undefined {
+  const details: string[] = [];
+  if (after.viewBackgroundColor !== before.viewBackgroundColor) details.push(`color: ${after.viewBackgroundColor ?? "#ffffff"}`);
+  if (after.gridModeEnabled !== before.gridModeEnabled) details.push(after.gridModeEnabled ? "grid: on" : "grid: off");
+  if (details.length) return {
+    op: "update", block: 0, target: { type: "elements", count: 1, name: "Whiteboard" }, after: details.join(" · "),
+  };
 }

@@ -12,6 +12,7 @@ import { MAX_CANVAS_BYTES, MAX_WHITEBOARD_ELEMENTS, validateCanvasData } from "@
 import { NoteValidationError } from "@/lib/note-document";
 import { withOpIndex, type OpCursor } from "@/lib/page-ai/observability";
 import type { ProposalChange } from "@/lib/page-ai/types";
+import { canvasChange } from "@/lib/page-ai/change-text";
 import { containerSizeForLabel, fitContainerLabel, fitFreeText, fitStickyNoteLabel, freeTextLayout } from "@/lib/whiteboard/ai-label";
 import {
   addBoundRef,
@@ -1794,16 +1795,9 @@ function applyWhiteboardEditsAt(
 
     if (op.op === "set_canvas") {
       const settings = canvasSettings({ backgroundColor: op.color ?? op.backgroundColor, grid: op.grid });
-      const after: string[] = [];
-      if (settings.viewBackgroundColor != null && settings.viewBackgroundColor !== appState.viewBackgroundColor) {
-        appState.viewBackgroundColor = settings.viewBackgroundColor;
-        after.push(`color: ${settings.viewBackgroundColor}`);
-      }
-      if (settings.gridModeEnabled != null && settings.gridModeEnabled !== appState.gridModeEnabled) {
-        appState.gridModeEnabled = settings.gridModeEnabled;
-        after.push(settings.gridModeEnabled ? "grid: on" : "grid: off");
-      }
-      if (after.length) changes.push({ op: "update", block: 0, target: { type: "elements", count: 1, name: "Whiteboard" }, after: after.join(" · ") });
+      const change = canvasChange(appState, { ...appState, ...settings });
+      Object.assign(appState, settings);
+      if (change) changes.push(change);
       continue;
     }
 

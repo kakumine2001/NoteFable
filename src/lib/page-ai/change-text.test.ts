@@ -6,6 +6,9 @@ import { markdownToBlocks } from "@/lib/note-markdown";
 import { applyPageEdits } from "@/lib/page-edit";
 import { slideMediaRemoval } from "@/lib/slides/ai-edit";
 import { createImageElement, createWhiteboardElement } from "@/lib/slides/factory";
+import { localizeWhiteboardChange } from "@/lib/whiteboard/proposal-text";
+import { reconcileWhiteboard } from "./draft-changes";
+import type { AdapterPage } from "./adapter";
 import { describeDrawingChange, describeDrawingSummary } from "./change-text";
 
 describe.each(LOCALES)("generated edit descriptions in %s", locale => {
@@ -18,6 +21,25 @@ describe.each(LOCALES)("generated edit descriptions in %s", locale => {
       }
     }
     expect(describeDrawingSummary("- circle: Copy", t)).toBe(`- ${t("Circle")} · Copy`);
+    for (const [type, name] of [["cornell", "Cornell notes"], ["venn", "Venn diagram"], ["comparison", "Comparison table"]]) {
+      if (locale !== "en") expect(messages[name]).toBeTruthy();
+      const line = `Diagram (${type}, 5 elements)`;
+      const summary = t("Diagram ({kind}, {count} elements)", { kind: t(name), count: 5 });
+      expect(describeDrawingSummary(line, t)).toBe(summary);
+      expect(describeDrawingChange({ op: "add", block: 0, target: { type: "elements", count: 5 }, after: line }, t).after).toBe(summary);
+      expect(describeDrawingChange({ op: "add", block: 0, target: { type: "elements", count: 1, name: line }, after: line }, t).after).toBe(line);
+    }
+    const board = (gridModeEnabled: boolean): AdapterPage => ({
+      id: "board", version: 1, kind: "whiteboard", title: "", blocks: [], icon: null, updatedAt: new Date(),
+      data: { elements: [], appState: { viewBackgroundColor: "#ffffff", gridModeEnabled } },
+    });
+    for (const next of [true, false]) {
+      const changes = reconcileWhiteboard(board(!next), board(next), [], t).changes;
+      expect(changes).toHaveLength(1);
+      expect(localizeWhiteboardChange(changes[0], t)).toMatchObject({
+        target: { type: "elements", name: t("Whiteboard") }, after: t(next ? "Grid on" : "Grid off"),
+      });
+    }
     expect(describeDrawingChange({ op: "add", block: 0, target: { type: "elements", count: 1, name: "square" }, after: "square: (empty)" }, t))
       .toMatchObject({ target: { name: t("Square") } });
     const { changes } = applyPageEdits(markdownToBlocks("Copy\n| A | B |\n| --- | --- |\n| 1 | 2 |"), [

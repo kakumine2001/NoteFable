@@ -8,7 +8,7 @@ import { normalizeDeck } from "@/lib/slides/model";
 import { storedToScene, type WhiteboardElement } from "@/lib/whiteboard/scene";
 import type { PageAdapter } from "./adapter";
 import { clipWithEllipsis } from "./clip";
-import { english } from "./change-text";
+import { canvasChange, english } from "./change-text";
 import { compactNoteChange, fitNoteChanges, noteExcerpt } from "./note-excerpt";
 import { noteRangePreview } from "./note-format-changes";
 import type { ProposalChange } from "./types";
@@ -142,8 +142,7 @@ export const reconcileWhiteboard: Reconcile = (base, page) => {
   const oldOrder = original.elements.filter(el => after.has(el.id)).map(el => el.id);
   const newOrder = scene.elements.filter(el => before.has(el.id)).map(el => el.id);
   if (!isDeepStrictEqual(oldOrder, newOrder)) changes.push({ op: "reorder", block: 0, target: { type: "elements", count: newOrder.length } });
-  if (!isDeepStrictEqual(original.appState, scene.appState)) {
-    changes.push({ op: "update", block: 0, before: original.appState.viewBackgroundColor, after: scene.appState.viewBackgroundColor });
-  }
+  const settings = canvasChange(original.appState, scene.appState);
+  if (settings) changes.push(settings);
   return { changes };
 };
