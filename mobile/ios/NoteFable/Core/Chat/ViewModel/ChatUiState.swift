@@ -130,6 +130,8 @@ struct MessageReveal: Equatable, Sendable {
 
 /// 被拒绝的改写：哪条提问、写了什么。
 struct RejectedEdit: Equatable, Sendable {
+    /// 同一条消息用相同文字重试，即使两次界面刷新合并了，也要重新打开编辑框。
+    let token = UUID()
     let messageId: String
     let text: String
 }

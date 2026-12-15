@@ -15,7 +15,7 @@ struct UserTurn: View {
     /// 生成图片的提问不能编辑。
     let canEdit: Bool
     /// 被拒绝的改写（上限、断网）：编辑框带着这段文字重新打开（网页 rejectedEdit）。
-    let editDraft: String?
+    let editDraft: RejectedEdit?
     let busy: Bool
     let maxEditorHeight: CGFloat
     var onEditingChange: (Bool) -> Void = { _ in }
@@ -28,7 +28,7 @@ struct UserTurn: View {
     init(
         message: UiMessage,
         canEdit: Bool,
-        editDraft: String?,
+        editDraft: RejectedEdit?,
         busy: Bool,
         maxEditorHeight: CGFloat,
         onEditingChange: @escaping (Bool) -> Void = { _ in }
@@ -72,7 +72,7 @@ struct UserTurn: View {
             if editing {
                 let editShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
                 UserMessageEditor(
-                    initial: editDraft ?? message.content,
+                    initial: editDraft?.text ?? message.content,
                     busy: busy,
                     maxHeight: maxEditorHeight,
                     onCancel: {
@@ -81,8 +81,7 @@ struct UserTurn: View {
                     },
                     onSubmit: { text in
                         app.aiConsent.require {
-                            editing = false
-                            app.chat.editMessage(message.id, text: text)
+                            if app.chat.editMessage(message.id, text: text) { editing = false }
                         }
                     }
                 )
@@ -112,8 +111,8 @@ struct UserTurn: View {
             }
         }
         // 被拒的改写回来时重新打开编辑框；它被清掉（取消、换了聊天）时关上。
-        .onChange(of: editDraft) { _, draft in
-            editing = draft != nil
+        .onChange(of: editDraft?.token) { _, token in
+            editing = token != nil
         }
         .onChange(of: editing, initial: true) { _, now in
             onEditingChange(now)

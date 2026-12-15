@@ -210,7 +210,7 @@ struct ChatMessageList: View {
                 UserTurn(
                     message: message,
                     canEdit: !imageReply,
-                    editDraft: rejectedEdit?.messageId == message.id ? rejectedEdit?.text : nil,
+                    editDraft: rejectedEdit?.messageId == message.id ? rejectedEdit : nil,
                     busy: busy,
                     maxEditorHeight: maxEditorHeight
                 ) { isEditing in

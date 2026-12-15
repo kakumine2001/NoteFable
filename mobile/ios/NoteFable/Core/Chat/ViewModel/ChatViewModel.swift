@@ -126,7 +126,7 @@ final class ChatViewModel {
     /// 输入栏附件的后台上传（加进来就传，发送时只交凭证）。在 init 的最后建好。
     @ObservationIgnored private var uploads: EagerUploads!
 
-    /// 每次换到别的聊天（新聊天、打开历史聊天、打开刚建的聊天）加一，用来判断慢请求回来时用户是否已经去了别处。
+    /// 每次换聊天或更改新聊天的目标项目时加一，慢请求回来时据此判断用户是否已经去了别处。
     @ObservationIgnored private(set) var navigationCount = 0
 
     // 外部链接（通用链接 / URL scheme）：交给根界面，先关掉检索面板和抽屉再打开（它们是界面状态，不在 ViewModel 里）。
@@ -434,6 +434,7 @@ final class ChatViewModel {
 
     /// 聊天已删除：从列表去掉；删的是正在看的聊天时回到新聊天（网页 deleteSession）。
     func onSessionDeleted(_ id: String) {
+        if versionSessionId == id { cancelVersionSwitch() }
         prefetchJobs.removeValue(forKey: id)?.job.cancel()
         reconcileJobs.removeValue(forKey: id)?.cancel()
         cache[id] = nil
@@ -488,9 +489,7 @@ final class ChatViewModel {
         sessionsFromServer = false
         sessionsCacheToken = nil
         loadJob?.cancel()
-        versionJob?.cancel()
-        versionJob = nil
-        versionSessionId = nil
+        cancelVersionSwitch()
         branchJob?.cancel()
         branchJob = nil
         iconSync.reset()
@@ -613,19 +612,30 @@ final class ChatViewModel {
 
     func newChat() {
         if state.activeSessionId == nil && state.messages.isEmpty {
-            if state.draftProjectId != nil { update { $0.draftProjectId = nil } }
+            changeDraftProject(nil)
             return
         }
         show(nil)
     }
 
     func newChatInProject(_ projectId: String) {
-        if state.activeSessionId != nil || !state.messages.isEmpty { show(nil) }
+        if state.activeSessionId == nil && state.messages.isEmpty {
+            changeDraftProject(projectId)
+            return
+        }
+        show(nil)
         update { $0.draftProjectId = projectId }
     }
 
     func onProjectDeleted(_ id: String) {
-        if state.draftProjectId == id { update { $0.draftProjectId = nil } }
+        if state.draftProjectId == id { changeDraftProject(nil) }
+    }
+
+    /// 复用空聊天和附件，只有目标确实变了才作废正在等重传的发送。
+    private func changeDraftProject(_ projectId: String?) {
+        guard state.draftProjectId != projectId else { return }
+        navigationCount += 1
+        update { $0.draftProjectId = projectId }
     }
 
     func openSession(_ id: String) {
@@ -782,17 +792,18 @@ final class ChatViewModel {
                 }
             case .failure(let error):
                 if let api = error as? ApiException, api.status == 404 {
+                    if current {
+                        // 别处删了这段聊天，也要取消仍在读取该会话的版本切换。
+                        onSessionDeleted(sessionId)
+                        update { $0.notice = .loadFailed }
+                        return
+                    }
                     serverMessages[sessionId] = nil
                     diskShown.remove(sessionId)
                     dataCache?.evict(.messages, sessionId)
                 }
                 if !current {
                     update { $0.messagesLoading = false }
-                } else if let api = error as? ApiException, api.status == 404 {
-                    // 会话已不存在（别处删了）：和网页一样解除绑定，当作新聊天用，并提示读取失败。
-                    cache[sessionId] = nil
-                    show(nil)
-                    update { $0.notice = .loadFailed }
                 } else if quiet || fromDisk {
                     // 已显示缓存（内存或磁盘里的）：保留它，只在输入栏上方提示（网页 setSendError）。
                     update {
@@ -1649,24 +1660,25 @@ final class ChatViewModel {
 
     /// 用现在选的模型和推理强度重做这条回答。原来的回答留在服务端，用「‹ 2/3 ›」切回去。
     func regenerate(_ messageId: String) {
-        rerun(messageId, text: nil)
+        _ = rerun(messageId, text: nil)
     }
 
-    /// 改写自己的提问并重新回答。原来的提问和它后面的对话留在服务端，用「‹ 2/3 ›」切回去。
-    func editMessage(_ messageId: String, text: String) {
+    /// 只有成功开始改写才收起编辑框。等待 AI 同意时，会话可能已经开始切换版本或生成回答。
+    @discardableResult
+    func editMessage(_ messageId: String, text: String) -> Bool {
         let content = ApiText.trim(text)
-        if !content.isEmpty { rerun(messageId, text: content) }
+        return !content.isEmpty && rerun(messageId, text: content)
     }
 
-    private func rerun(_ messageId: String, text: String?) {
+    private func rerun(_ messageId: String, text: String?) -> Bool {
         let current = state
-        guard let sessionId = current.activeSessionId else { return }
-        if current.sending || current.messagesLoading || current.messagesFailed || current.upload != nil { return }
-        if versionJob?.isActive == true { return }
+        guard let sessionId = current.activeSessionId else { return false }
+        if current.sending || current.messagesLoading || current.messagesFailed || current.upload != nil { return false }
+        if versionJob?.isActive == true { return false }
         let before = cache[sessionId] ?? []
-        guard let index = before.firstIndex(where: { $0.id == messageId }) else { return }
+        guard let index = before.firstIndex(where: { $0.id == messageId }) else { return false }
         let target = before[index]
-        if target.role != (text != nil ? MessageRole.user : MessageRole.assistant) { return }
+        if target.role != (text != nil ? MessageRole.user : MessageRole.assistant) { return false }
         loadJob?.cancel()
         reconcileJobs.removeValue(forKey: sessionId)?.cancel()
         flashOutcome(sessionId, nil)
@@ -1706,6 +1718,13 @@ final class ChatViewModel {
             edit: text.map { RejectedEdit(messageId: messageId, text: $0) }
         )
         launchTurn(run) { [self] in await runStream(run, turn, request) }
+        return true
+    }
+
+    private func cancelVersionSwitch() {
+        versionJob?.cancel()
+        versionJob = nil
+        versionSessionId = nil
     }
 
     /// 显示另一个版本（编辑前的提问、之前的回答），它后面的对话一起换。
@@ -1742,7 +1761,17 @@ final class ChatViewModel {
             if job.isCancelled || identity != epoch { return }
             switch result {
             case .success(let list):
-                if streams[sessionId] == nil { applyLoaded(sessionId, list, cacheToken: cacheToken) }
+                guard streams[sessionId] == nil else { return }
+                // 切换期间离开又回来会另读一次旧历史，不能让它盖回已选版本。后台完成时不碰当前聊天的读取。
+                if state.activeSessionId == sessionId {
+                    loadJob?.cancel()
+                    update {
+                        $0.messagesLoading = false
+                        $0.messagesFailed = false
+                        if $0.notice == .loadFailed { $0.notice = nil }
+                    }
+                }
+                applyLoaded(sessionId, list, cacheToken: cacheToken)
             case .failure(let error):
                 let detail = (error as? ApiException)?.message ?? Self.VERSION_SWITCH_FAILED
                 update { if $0.activeSessionId == sessionId { $0.notice = .failed(detail: detail) } }

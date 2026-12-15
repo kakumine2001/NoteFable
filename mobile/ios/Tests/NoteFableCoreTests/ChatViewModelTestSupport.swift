@@ -233,6 +233,7 @@ final class ChatFakeBackend: ChatBackend {
     var uploadHandler: (@MainActor () async throws -> Void)?
     var uploadError: Error?
     var stopAcknowledged = false
+    var showGate: ChatDeferred<Void>?
     var showError: Error?
     var baseUrl = "https://example.test"
     private var sessionsCalls = 0
@@ -307,6 +308,7 @@ final class ChatFakeBackend: ChatBackend {
     }
 
     func showVersion(sessionId: String, messageId: String) async throws {
+        if let showGate { try await showGate.value() }
         if let error = showError { throw error }
         shown.append([sessionId, messageId])
     }

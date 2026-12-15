@@ -97,7 +97,7 @@ final class ChatTurnActionsTests: XCTestCase {
         let backend = newBackend()
         let vm = await openChat(backend, clock)
 
-        vm.editMessage("u2", text: "  rewritten  ")
+        XCTAssertTrue(vm.editMessage("u2", text: "  rewritten  "))
         XCTAssertEqual(contents(vm), ["question", "first answer", "rewritten", ""])
         backend.events.send(.started(sessionId: "s1"))
         await clock.settle()
@@ -119,8 +119,9 @@ final class ChatTurnActionsTests: XCTestCase {
         let vm = await openChat(backend, clock)
 
         vm.regenerate("u1")
-        vm.editMessage("a1", text: "x")
-        vm.editMessage("u1", text: "   ")
+        XCTAssertFalse(vm.editMessage("a1", text: "x"))
+        XCTAssertFalse(vm.editMessage("u1", text: "   "))
+        XCTAssertFalse(vm.editMessage("missing", text: "x"))
         vm.regenerate("missing")
         await clock.advanceUntilIdle()
         XCTAssertTrue(backend.requests.isEmpty)
@@ -210,13 +211,38 @@ final class ChatTurnActionsTests: XCTestCase {
         backend.streamError = ChatTestError("offline")
         let vm = await openChat(backend, clock)
 
+        vm.updateDraft("unrelated draft")
         vm.editMessage("u2", text: "rewritten")
         await clock.advanceUntilIdle()
         XCTAssertEqual(contents(vm), ["question", "first answer", "follow-up", "second answer"])
-        XCTAssertEqual(vm.state.rejectedEdit, RejectedEdit(messageId: "u2", text: "rewritten"))
+        let first = vm.state.rejectedEdit
+        XCTAssertEqual(first?.messageId, "u2")
+        XCTAssertEqual(first?.text, "rewritten")
         XCTAssertEqual(vm.state.notice, .failed(detail: "offline"))
+
+        // SwiftUI 可能把清空和再次拒绝合并成一次刷新，同样的文字也要能重新打开编辑框。
+        vm.editMessage("u2", text: "rewritten")
+        await clock.advanceUntilIdle()
+        XCTAssertNotEqual(vm.state.rejectedEdit?.token, first?.token)
+        XCTAssertEqual(vm.state.rejectedEdit?.messageId, "u2")
+        XCTAssertEqual(vm.state.rejectedEdit?.text, "rewritten")
+        XCTAssertEqual(vm.draft, "unrelated draft")
         vm.dismissRejectedEdit()
         XCTAssertNil(vm.state.rejectedEdit)
+    }
+
+    @MainActor
+    func testAnEditIsDeclinedDuringVersionSwitchingAndLeavesTheComposerAlone() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let vm = await openChat(backend, clock)
+        vm.updateDraft("unrelated draft")
+        vm.showVersion("a0")
+        XCTAssertFalse(vm.editMessage("u2", text: "keep typing"))
+        XCTAssertFalse(vm.state.sending)
+        await clock.advanceUntilIdle()
+        XCTAssertTrue(backend.requests.isEmpty)
+        XCTAssertEqual(vm.draft, "unrelated draft")
     }
 
     @MainActor
@@ -284,6 +310,123 @@ final class ChatTurnActionsTests: XCTestCase {
         XCTAssertEqual(vm.state.notice, .failed(detail: ChatViewModel.VERSION_SWITCH_FAILED))
         XCTAssertFalse(vm.state.versionSwitching)
         XCTAssertEqual(contents(vm), ["question", "older answer"])
+    }
+
+    @MainActor
+    func testABackgroundVersionSwitchStillFinishesWhenAnotherChatIsDeleted() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let vm = await openChat(backend, clock)
+        let history = ChatDeferred<[MessageDto]>()
+        let other = ChatDeferred<[MessageDto]>()
+        backend.messagesHandler = { id in
+            if id == "s1" { return try await history.value() }
+            return try await other.value()
+        }
+        vm.showVersion("a0")
+        await clock.runCurrent()
+        vm.openSession("s2")
+        await clock.runCurrent()
+        vm.onSessionDeleted("unrelated")
+        history.complete([chatDto("u1", "USER", "selected version")])
+        await clock.runCurrent()
+        XCTAssertTrue(vm.state.messagesLoading)
+        other.complete([chatDto("u3", "USER", "other")])
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(contents(vm), ["other"])
+        XCTAssertNil(vm.state.notice)
+        vm.openSession("s1")
+        XCTAssertEqual(contents(vm), ["selected version"])
+        XCTAssertFalse(vm.state.versionSwitching)
+        await clock.advanceUntilIdle()
+    }
+
+    @MainActor
+    func testReturningToASwitchingChatCannotReplaceTheSelectedVersionWithAnOlderReload() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let vm = await openChat(backend, clock)
+        let switching = ChatDeferred<Void>()
+        backend.showGate = switching
+        vm.showVersion("a0")
+        await clock.runCurrent()
+        vm.newChat()
+        let stale = ChatDeferred<[MessageDto]>()
+        backend.messagesHandler = { _ in try await stale.value() }
+        vm.openSession("s1")
+        await clock.runCurrent()
+        XCTAssertTrue(vm.state.versionSwitching)
+        backend.messagesHandler = { _ in [chatDto("u1", "USER", "selected version")] }
+        switching.complete()
+        await clock.runCurrent()
+        XCTAssertEqual(contents(vm), ["selected version"])
+        stale.complete([chatDto("u1", "USER", "pre-switch version")])
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(contents(vm), ["selected version"])
+        XCTAssertFalse(vm.state.messagesLoading)
+    }
+
+    @MainActor
+    func testDeletingTheSourceOfABackgroundVersionSwitchReleasesItAndIgnoresLateHistory() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let vm = await openChat(backend, clock)
+        let old = ChatDeferred<Void>()
+        let next = ChatDeferred<[MessageDto]>()
+        backend.messagesHandler = { id in
+            if id == "s1" {
+                // 即使网络层忽略取消、返回删除前的历史，也不能重新填入缓存。
+                try? await old.value()
+                return [chatDto("u1", "USER", "deleted")]
+            }
+            return [chatDto("u3", "USER", "other")]
+        }
+        vm.showVersion("a0")
+        await clock.runCurrent()
+        vm.openSession("s2")
+        await clock.runCurrent()
+        XCTAssertFalse(vm.state.versionSwitching)
+        XCTAssertEqual(contents(vm), ["other"])
+
+        vm.onSessionDeleted("s1")
+        backend.messagesHandler = { _ in try await next.value() }
+        vm.showVersion("a3")
+        XCTAssertTrue(vm.state.versionSwitching)
+        old.complete()
+        await clock.runCurrent()
+        XCTAssertTrue(vm.state.versionSwitching)
+        XCTAssertEqual(backend.shown, [["s1", "a0"], ["s2", "a3"]])
+        next.fail(ChatTestError("offline"))
+        await clock.advanceUntilIdle()
+        XCTAssertFalse(vm.state.versionSwitching)
+        XCTAssertEqual(vm.state.notice, .failed(detail: ChatViewModel.VERSION_SWITCH_FAILED))
+        XCTAssertEqual(contents(vm), ["other"])
+
+        backend.messagesHandler = { _ in [] }
+        vm.openSession("s1")
+        XCTAssertTrue(vm.state.messages.isEmpty)
+        await clock.advanceUntilIdle()
+    }
+
+    @MainActor
+    func testAMissingChatDuringAVersionSwitchCannotReturnFromCache() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let vm = await openChat(backend, clock)
+        let old = ChatDeferred<[MessageDto]>()
+        backend.messagesHandler = { _ in try await old.value() }
+        vm.showVersion("a0")
+        await clock.runCurrent()
+        backend.messagesHandler = { _ in throw ApiException(status: 404, message: "Session not found") }
+        vm.refreshActiveQuietly()
+        await clock.runCurrent()
+        XCTAssertNil(vm.state.activeSessionId)
+        XCTAssertEqual(vm.state.notice, .loadFailed)
+        old.complete([chatDto("u1", "USER", "deleted")])
+        await clock.advanceUntilIdle()
+        vm.openSession("s1")
+        XCTAssertTrue(vm.state.messages.isEmpty)
+        await clock.advanceUntilIdle()
     }
 
     @MainActor

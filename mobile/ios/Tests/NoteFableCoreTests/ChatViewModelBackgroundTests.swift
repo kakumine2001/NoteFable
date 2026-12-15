@@ -525,6 +525,105 @@ final class ChatViewModelBackgroundTests: XCTestCase {
     }
 
     @MainActor
+    private func preparingProjectSend(_ backend: ChatFakeBackend, _ clock: ChatTestClock) async -> (ChatViewModel, ChatDeferred<Void>) {
+        let vm = await newViewModel(backend, clock)
+        vm.newChatInProject("p1")
+        vm.addFiles([notes])
+        await clock.advance(by: EAGER_UPLOAD_MAX_AGE_MS + 1)
+        let upload = ChatDeferred<Void>()
+        backend.uploadHandler = { try await upload.value() }
+        vm.updateDraft("for p1")
+        vm.send(vm.draft)
+        await clock.runCurrent()
+        XCTAssertEqual(vm.state.upload, .preparing)
+        return (vm, upload)
+    }
+
+    @MainActor
+    func testChangingTheProjectDuringReuploadKeepsTheDraftAndDoesNotSend() async {
+        let clock = ChatTestClock()
+        let changes: [(String, String?, @MainActor (ChatViewModel) -> Void)] = [
+            ("another project", "p2", { $0.newChatInProject("p2") }),
+            ("plain chat", nil, { $0.newChat() }),
+            ("project deleted", nil, { $0.onProjectDeleted("p1") }),
+            ("away and back", "p1", {
+                $0.newChat()
+                $0.newChatInProject("p1")
+            }),
+        ]
+        for (name, destination, change) in changes {
+            let backend = newBackend()
+            let (vm, upload) = await preparingProjectSend(backend, clock)
+            change(vm)
+            upload.complete()
+            await clock.advanceUntilIdle()
+            XCTAssertTrue(backend.requests.isEmpty, name)
+            XCTAssertEqual(vm.state.draftProjectId, destination, name)
+            XCTAssertNil(vm.state.upload, name)
+            XCTAssertFalse(vm.state.sending, name)
+            XCTAssertEqual(vm.draft, "for p1", name)
+            XCTAssertEqual(vm.state.files, [notes], name)
+            XCTAssertEqual(vm.state.uploads[notes.uri]?.ticket, "ticket-0", name)
+
+            vm.send(vm.draft)
+            await clock.runCurrent()
+            XCTAssertEqual(backend.requests.count, 1, name)
+            XCTAssertEqual(backend.requests.first?.projectId, destination, name)
+            backend.streams.first?.close()
+            await clock.advanceUntilIdle()
+        }
+    }
+
+    @MainActor
+    func testAFailedReuploadAfterChangingProjectsKeepsTheFileWithoutAnOldSendError() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let (vm, upload) = await preparingProjectSend(backend, clock)
+        vm.newChatInProject("p2")
+        upload.fail(ChatTestError("offline"))
+        await clock.advanceUntilIdle()
+        XCTAssertTrue(backend.requests.isEmpty)
+        XCTAssertNil(vm.state.notice)
+        XCTAssertNil(vm.state.upload)
+        XCTAssertTrue(vm.state.uploadFailed)
+        XCTAssertEqual(vm.state.files, [notes])
+        XCTAssertEqual(vm.draft, "for p1")
+    }
+
+    @MainActor
+    func testStoppingAPreparingSendLeavesTheReuploadedFileForTheDraft() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let (vm, upload) = await preparingProjectSend(backend, clock)
+        vm.stop()
+        await clock.runCurrent()
+        XCTAssertNil(vm.state.upload)
+        XCTAssertFalse(vm.state.sending)
+        upload.complete()
+        await clock.advanceUntilIdle()
+        XCTAssertTrue(backend.requests.isEmpty)
+        XCTAssertEqual(vm.state.uploads[notes.uri]?.ticket, "ticket-0")
+        XCTAssertEqual(vm.state.draftProjectId, "p1")
+        XCTAssertEqual(vm.draft, "for p1")
+    }
+
+    @MainActor
+    func testReopeningTheSameProjectDuringReuploadStillSendsOnce() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let (vm, upload) = await preparingProjectSend(backend, clock)
+        vm.newChatInProject("p1")
+        vm.onProjectDeleted("p2")
+        upload.complete()
+        await clock.runCurrent()
+        XCTAssertEqual(backend.requests.count, 1)
+        XCTAssertEqual(backend.requests.first?.projectId, "p1")
+        XCTAssertEqual(backend.requests.first?.message, "for p1")
+        backend.streams.first?.close()
+        await clock.advanceUntilIdle()
+    }
+
+    @MainActor
     func testAPromptPutBackWhileStaleAttachmentsReUploadSurvivesThatSend() async {
         let clock = ChatTestClock()
         let backend = newBackend()
