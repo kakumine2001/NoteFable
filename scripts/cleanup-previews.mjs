@@ -1,16 +1,17 @@
 // Local only. Use the signed-in CLIs, never a token in the repo or PR jobs.
 import { execFileSync } from "node:child_process";
 
-const project = "prj_Zejp6FeNKA9IaENTYNGWtz650UCj";
-const team = "team_QHYvkIu0T4UZkL9tAJCB2diU";
-const repo = 1248199372;
+export const project = "prj_Zejp6FeNKA9IaENTYNGWtz650UCj";
+export const team = "team_QHYvkIu0T4UZkL9tAJCB2diU";
+export const repo = 1248199372;
 const finished = new Set(["READY", "ERROR", "CANCELED", "BLOCKED"]);
 const hour = 60 * 60 * 1000;
 
-function request(command, args) {
+export function request(command, args, input) {
   try {
     const options = { encoding: "utf8", timeout: 30000, maxBuffer: 32 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "pipe"] };
+      stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+      ...(input === undefined ? {} : { input }) };
     // Windows npm installs vercel.cmd. Quote the entire URL so query separators
     // remain literal and reject expansions or escapes before invoking cmd.
     const windows = process.platform === "win32" && command === "vercel";
@@ -31,7 +32,7 @@ function vercel(endpoint, remove = false) {
     ...(remove ? ["--method", "DELETE", "--dangerously-skip-permissions"] : [])]);
 }
 
-function openPulls() {
+export function openPulls() {
   const pages = request("gh", ["api", "--hostname", "github.com", "--paginate", "--slurp",
     "repos/kakumine2001/NoteFable/pulls?state=open&per_page=100"]);
   if (!Array.isArray(pages) || !pages.length || !pages.every(Array.isArray))
@@ -59,7 +60,7 @@ function inUse(d, pulls) {
     String(p.number) === String(d.meta.githubPrId) || String(p.number) === String(prId));
 }
 
-function listPreviews() {
+export function listPreviews() {
   const deployments = [];
   let until = null;
   do {

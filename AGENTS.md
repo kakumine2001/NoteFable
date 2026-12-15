@@ -28,7 +28,7 @@ Next.js 16 App Router, React 19, Tailwind v4, Prisma 7, Neon PostgreSQL, Vercel,
   - For mixed authorship or an unavailable reviewer, use a fresh GPT or Antigravity session independent of all writers. Verify a clean worktree, address valid findings and re-review only new scope or behavior.
 - **UI** — Exercise changed interactions on affected platforms only. Do not add E2E suites unless requested.
   - **Look yourself**: whenever visuals are involved, check the real rendered screen on every affected platform yourself, small changes included. On Web, look at desktop and mobile in a browser (including touch); on Android, use an emulator or device; without a Mac, iOS can only be seen through CI screenshots, so add the label or PR-body marker when opening the PR (focused scenes via `## iOS Screenshots` or `ios-screenshots-quick`, full `ios-screenshots` for broad changes); adding it later needs a push or a rerun of the check.
-  - **For the owner**: share the PR Preview before merging; share Android screenshots and iOS CI PNGs only when necessary.
+  - **For the owner**: share the PR Preview before merging when the PR changes user-visible Web UI (including `/note-embed`) or the owner asks for a preview; share Android screenshots and iOS CI PNGs only when necessary. Automatic Vercel Previews are off for non-`main` branches (`vercel.json`; only `main` auto-deploys Production). Run `npm run preview:deploy` from the clean, pushed task worktree once checks pass and review findings are fixed — **only** for those PRs. Skip Previews for docs, comments, tests, CI/scripts, native-only (`mobile/`), and non-UI backend/config PRs. Never upload local files with plain `vercel deploy`; rerun `npm run preview:deploy` only after a later commit changes Web UI (`docs/architecture/deployment.md`).
   - Inspect artifacts before sharing, fix visible defects and disclose any missing coverage.
 
 ## Delivery
@@ -38,7 +38,7 @@ Next.js 16 App Router, React 19, Tailwind v4, Prisma 7, Neon PostgreSQL, Vercel,
 - Except for UI changes, which need owner approval, merge directly once verification is done (checks pass and valid review findings, where review applies, are addressed); do not wait for approval.
 - Merge only with a merge commit (`gh pr merge --merge`), otherwise `npm run git:cleanup` cannot recognize the branch as merged.
 - After merging, clean up locally in the same turn from the main checkout with `npm run git:cleanup` (resolve anything skipped; never reuse a merged branch).
-- **Report** — Every final report states up front whether the self-review and the cross-review ran: for each, the tool, the effort and the result. If either was skipped, say why. For UI changes, then give the PR Preview link, and finally briefly state what changed.
+- **Report** — Every final report states up front whether the self-review and the cross-review ran: for each, the tool, the effort and the result. If either was skipped, say why. For Web UI changes (or when the owner asked for a preview), then give the PR Preview link, and finally briefly state what changed.
 
 ## System Invariants
 
