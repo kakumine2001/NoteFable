@@ -12,6 +12,7 @@ import {
 } from "@/lib/note-columns";
 import {
   MAX_MATH_LATEX,
+  MAX_NOTE_BYTES,
   MAX_NOTE_BLOCK_DEPTH,
   NOTE_MEDIA_TEXT_LIMITS,
 } from "@/lib/note-document";
@@ -636,11 +637,15 @@ function normalizeNode(raw: NoteBlock): TreeNode {
 }
 
 function copyTreeBlocks(nodes: TreeNode[]): TreeNode[] {
-  return nodes.map((node) => ({
-    ...structuredClone(node),
-    id: crypto.randomUUID(),
-    children: copyTreeBlocks(node.children),
-  }));
+  const copy = structuredClone(nodes);
+  const assignIds = (list: TreeNode[]) => {
+    for (const node of list) {
+      node.id = crypto.randomUUID();
+      assignIds(node.children);
+    }
+  };
+  assignIds(copy);
+  return copy;
 }
 
 function makeTombstone(originalId: string): TreeNode {
@@ -1120,6 +1125,11 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown): { blocks
     for (const edit of edits) {
       at.opIndex = edit.index;
 
+      // A sequence of duplicates or bulk replacements can grow far beyond
+      // the final document limit before validateNoteContent sees the result.
+      if (edit.index && (countAllBlocks(tree) > MAX_NOTE_BLOCKS || JSON.stringify(tree).length > MAX_NOTE_BYTES * 2)) {
+        throw new PageEditError("The intermediate note is too large. Reduce the edits or remove unneeded content first.");
+      }
       if (edit.op === "replace") {
         const origId = idOf(edit.block);
         const loc = findLocation(tree, origId);
@@ -1318,6 +1328,11 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown): { blocks
           link: edit.link,
           markdown: edit.markdown,
         };
+        let outputLength = 0;
+        const checkContent = (content: unknown) => {
+          outputLength += JSON.stringify(content).length;
+          if (outputLength > MAX_NOTE_BYTES) throw new PageEditError(`${edit.where}: the edited blocks exceed the note size limit.`);
+        };
         const targetNums = edit.blocks ?? [edit.block];
         const beforeParts: string[] = [];
         const afterParts: string[] = [];
@@ -1333,6 +1348,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown): { blocks
               throw new PageEditError(`${edit.where}: edit_inline on table block ${num} requires row and col.`);
             }
             const res = applyTableCellInlineEdit(loc.node.content, edit.row, edit.col, inlineSpec, num, edit.where);
+            checkContent(res.content);
             loc.node.content = res.content;
             if (!sameJson(beforeClone, loc.node)) {
               mutated = true;
@@ -1350,6 +1366,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown): { blocks
           }
 
           loc.node.content = applyInlineEdit(loc.node.content, inlineSpec, `block ${num}`);
+          checkContent(loc.node.content);
           if (!sameJson(beforeClone, loc.node)) {
             mutated = true;
             const beforeMd = blocksToMarkdown([{ ...beforeClone, children: [] }]);

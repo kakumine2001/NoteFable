@@ -5,6 +5,8 @@ import { normalizeDeck, SLIDE_HEIGHT, SLIDE_WIDTH, type SlideElement } from "@/l
 import { storedToScene, type WhiteboardElement } from "@/lib/whiteboard/scene";
 import { AdapterError, MAX_READ_CHARS, MAX_READ_IDS, type AdapterPage } from "./adapter";
 import { clipWithEllipsis, safeSlice, safeStart } from "./clip";
+import { toTableModel } from "./note-table";
+import { PageEditError } from "./note-schema";
 
 // Keep the same depth-first numbering as blocksToMarkdown/flattenBlocks. A code
 // block can itself contain a line starting with "[n]", so never parse the text
@@ -77,6 +79,37 @@ function lines(header: string, rows: Iterable<unknown>, budget: number) {
   return count ? text : "";
 }
 
+function runStyles(content: unknown, nested = false): unknown[] | undefined {
+  if (!Array.isArray(content)) return;
+  return content.slice(0, 24).map(item => ({
+    type: item?.type, length: typeof item?.text === "string" ? item.text.length : undefined,
+    ...(item?.styles && Object.keys(item.styles).length ? { styles: item.styles } : {}),
+    ...(item?.type === "link" && !nested ? { runs: runStyles(item.content, true) } : {}),
+  }));
+}
+
+function tableDetails(block: NoteBlock, n: number) {
+  try {
+    const { grid, headerRows, headerCols, rowCount, colCount, columnWidths } = toTableModel(block.content, n);
+    const cells = [];
+    for (const row of grid) {
+      for (const { cell, isOrigin } of row) {
+        if (!isOrigin) continue;
+        const { originRow, originCol, rowspan, colspan, props, content } = cell;
+        const marked = content.some(run => run.type !== "text" || Object.keys(run.styles).length > 0);
+        if (rowspan === 1 && colspan === 1 && !marked && props.backgroundColor === "default" &&
+            props.textColor === "default" && props.textAlignment === "left") continue;
+        if (cells.length === 20) return { rowCount, colCount, headerRows, headerCols, columnWidths, cells, moreCells: true };
+        cells.push({ row: originRow + 1, col: originCol + 1, rowspan, colspan, ...props, runs: marked ? runStyles(content) : undefined });
+      }
+    }
+    return { rowCount, colCount, headerRows, headerCols, columnWidths, cells };
+  } catch (error) {
+    if (error instanceof PageEditError) return { warning: error.message };
+    throw error;
+  }
+}
+
 export function inspectNote(page: AdapterPage, budget: number) {
   const entries = indexNote(page.blocks);
   const focus = focusedBlockIds(entries, page.focusIds ?? []);
@@ -86,16 +119,11 @@ export function inspectNote(page: AdapterPage, budget: number) {
     const props = { ...block.props };
     delete props.url;
     delete props.latex;
-    const table = block.type === "table" ? block.content as { headerRows?: number; headerCols?: number; columnWidths?: unknown[]; rows?: unknown[] } : null;
+    const table = block.type === "table" ? tableDetails(block, n) : undefined;
     const inline = Array.isArray(block.content) ? block.content : [];
-    const styles = inline.slice(0, 24).map(item => ({
-      type: item?.type, length: typeof item?.text === "string" ? item.text.length : undefined,
-      ...(item?.styles && Object.keys(item.styles).length ? { styles: item.styles } : {}),
-    }));
     return {
-      block: n, type: block.type, depth, column, props,
-      ...(table ? { rows: table.rows?.length, headerRows: table.headerRows, headerCols: table.headerCols, widths: table.columnWidths } : {}),
-      ...(styles.length ? { runs: styles, moreRuns: inline.length > styles.length } : {}),
+      block: n, type: block.type, depth, column, props, table,
+      ...(inline.length ? { runs: runStyles(inline), moreRuns: inline.length > 24 } : {}),
     };
   }), budget);
 }

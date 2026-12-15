@@ -61,6 +61,22 @@ describe("inspection of actual editor content", () => {
     expect(inspectWhiteboard(board, 120).length).toBeLessThanOrEqual(120);
   });
 
+  it("shows cell spans, widths and formatting hidden by the Markdown representation", () => {
+    const blocks = [{
+      id: "t", type: "table", content: {
+        type: "tableContent", headerCols: 1, columnWidths: [120, 200], rows: [{ cells: [{
+          type: "tableCell", props: { textColor: "green", colspan: 2 },
+          content: [{ type: "text", text: "value", styles: { underline: true } }],
+        }] }],
+      },
+    }];
+    const facts = inspectNote({ ...page, blocks, focusIds: ["1"] }, 1500);
+    expect(facts).toContain('"columnWidths":[120,200]');
+    expect(facts).toContain('"colspan":2');
+    expect(facts).toContain('"textColor":"green"');
+    expect(facts).toContain('"underline":true');
+  });
+
   it("inspects a slide by element ID without exposing an image path or prompt", () => {
     const data = { slides: [{ id: "s", elements: [
       { type: "shape", id: "a", shape: "rect", x: 0, y: 0, w: 200, h: 200 },

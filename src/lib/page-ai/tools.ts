@@ -839,8 +839,10 @@ function logToolError(name: string, value: unknown, error: unknown) {
       ...(error instanceof AdapterError ? error.meta?.counts : undefined),
     };
     const opIndex = error instanceof AdapterError ? error.meta?.opIndex : opIndexOf(error);
-    const rawOp = opIndex !== undefined && Array.isArray(raw.operations) ? (raw.operations[opIndex] as { op?: unknown } | undefined)?.op : undefined;
-    const op = typeof rawOp === "string" && known.operations?.items?.properties?.op?.enum?.includes(rawOp) ? rawOp : undefined;
+    const field = known.edits ? "edits" : "operations";
+    const operations = raw[field];
+    const rawOp = opIndex !== undefined && Array.isArray(operations) ? (operations[opIndex] as { op?: unknown } | undefined)?.op : undefined;
+    const op = typeof rawOp === "string" && known[field]?.items?.properties?.op?.enum?.includes(rawOp) ? rawOp : undefined;
     const rejected = error instanceof AdapterError;
     logPageAiEvent({
       evt: rejected ? "page_tool.rejected" : "page_tool.failed",

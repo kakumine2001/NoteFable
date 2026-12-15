@@ -644,7 +644,7 @@ function unescapeLabel(text: string) {
 }
 
 // **太字** *斜体* ***両方*** ~~取り消し~~ `コード` [リンク](URL) だけを解釈する。それ以外は文字のまま残す。
-function parseInline(src: string, styles: Styles = {}, allowLinks = true, depth = 0): InlineNode[] {
+export function parseInline(src: string, styles: Styles = {}, allowLinks = true, depth = 0): InlineNode[] {
   const out: InlineNode[] = [];
   const finder = new Finder(src);
   let buffer = "";

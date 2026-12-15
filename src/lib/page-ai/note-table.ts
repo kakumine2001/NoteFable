@@ -1,4 +1,5 @@
 import { MAX_PARSED_TABLE_CELLS } from "@/lib/note-markdown";
+import { MAX_NOTE_BYTES } from "@/lib/note-document";
 import {
   applyInlineEdit,
   describeInlineEdit,
@@ -114,7 +115,7 @@ function normalizeRawCell(raw: unknown): { props: TableCellProps; content: RichI
   };
 }
 
-function toTableModel(content: unknown, blockNumber: number): TableModel {
+export function toTableModel(content: unknown, blockNumber: number): TableModel {
   const table = content as {
     type?: unknown;
     rows?: { cells?: unknown[] }[];
@@ -136,6 +137,11 @@ function toTableModel(content: unknown, blockNumber: number): TableModel {
     for (const rawCell of cells) {
       while (grid[r][c]) c += 1;
       const { props, content: inline } = normalizeRawCell(rawCell);
+      // A small stored JSON document can still describe an enormous logical
+      // table via spans. Check its dimensions before allocating any slots.
+      if (props.rowspan > table.rows.length - r || (c + props.colspan) * table.rows.length > MAX_PARSED_TABLE_CELLS) {
+        throw new PageEditError(`Block ${blockNumber} has invalid spans or exceeds the ${MAX_PARSED_TABLE_CELLS}-cell limit.`);
+      }
       const cell: GridCell = {
         originRow: r,
         originCol: c,
@@ -151,6 +157,7 @@ function toTableModel(content: unknown, blockNumber: number): TableModel {
       for (let dr = 0; dr < cell.rowspan; dr += 1) {
         if (!grid[r + dr]) grid[r + dr] = [];
         for (let dc = 0; dc < cell.colspan; dc += 1) {
+          if (grid[r + dr][c + dc]) throw new PageEditError(`Block ${blockNumber} contains overlapping merged cells.`);
           grid[r + dr][c + dc] = { cell, isOrigin: dr === 0 && dc === 0 };
         }
       }
@@ -337,6 +344,9 @@ export function applyTableEdit(
 
       let dropsFormatting = false;
       const parsedContent = spec.markdown !== null ? parseInlineMarkdown(spec.markdown) : null;
+      if (parsedContent && JSON.stringify(parsedContent).length * targets.length > MAX_NOTE_BYTES) {
+        throw new PageEditError(`${where}: the edited cells alone would exceed the note size limit.`);
+      }
       for (const cell of targets) {
         if (parsedContent !== null) {
           if (cellHasRichInlineFormatting(cell.content)) dropsFormatting = true;

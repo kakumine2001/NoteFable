@@ -30,6 +30,19 @@ const validateTable = (content: TableContentObj, props: Record<string, unknown> 
   });
 
 describe("applyTableEdit", () => {
+  it("bounds grid expansion before materializing spans and rejects overlapping merged cells", () => {
+    const edit = (table: TableContentObj) => applyTableEdit(table, tableSpec({ action: "split_cell", row: 1, col: 1 }), 1, "test");
+    for (const field of ["rowspan", "colspan"] as const) {
+      const table = makeTable();
+      table.rows[0].cells[0].props[field] = Number.MAX_SAFE_INTEGER;
+      expect(() => edit(table)).toThrow(/invalid spans/);
+    }
+    const overlapping = makeTable();
+    overlapping.rows[0].cells[1].props.rowspan = 2;
+    overlapping.rows[1].cells[0].props.colspan = 2;
+    expect(() => edit(overlapping)).toThrow(/overlapping/);
+  });
+
   it("updates single cells and rectangular ranges non-destructively while flagging lost inline formatting", () => {
     let table = makeTable();
 

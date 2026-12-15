@@ -59,6 +59,14 @@ describe("parseInlineMarkdown", () => {
 });
 
 describe("applyInlineEdit", () => {
+  it("changes many matches in one pass and rejects a replacement larger than the note can store", () => {
+    const input = [{ type: "text", text: "ab".repeat(30_000), styles: { underline: true } }];
+    const edited = applyInlineEdit(input, baseSpec({ match: "a", occurrence: 0, markdown: "✅" }), "b1");
+    expect(edited).toEqual([{ type: "text", text: "✅b".repeat(30_000), styles: { underline: true } }]);
+    expect(() => applyInlineEdit(input, baseSpec({ match: "b", occurrence: 0, markdown: "x".repeat(20_000) }), "b1")).toThrow(/size limit/);
+    expect(() => applyInlineEdit(input, baseSpec({ match: "", occurrence: 0, markdown: "abc" }), "b1")).toThrow(/non-empty/);
+  });
+
   it("applies and removes inline styles and colors on targeted substrings without touching other spans", () => {
     const initial = [
       { type: "text", text: "Important ", styles: { textColor: "red" } },

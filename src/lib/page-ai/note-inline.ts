@@ -1,5 +1,5 @@
-import { validNoteHref } from "@/lib/note-document";
-import { blocksToMarkdown, markdownToBlocks } from "@/lib/note-markdown";
+import { MAX_NOTE_BYTES, validNoteHref } from "@/lib/note-document";
+import { blocksToMarkdown, parseInline } from "@/lib/note-markdown";
 import { mentionText, type MentionProps } from "@/lib/note-mention";
 import {
   NOTE_COLOR_NAMES,
@@ -77,34 +77,15 @@ function mathMatchText(latex: string): string {
   return rendered || `$${latex}$`;
 }
 
-// 既存の markdownToBlocks（note-markdown.ts）を使って 1 行のインライン Markdown を解析する。
-// 先頭・末尾に安全な番兵 "X " / " X" を挟むことで、# や - や | や空白から始まっても常に段落のインラインとして解釈される。
-function parseInlineLine(line: string): RichInlineNode[] {
-  if (!line) return [];
-  const parsed = markdownToBlocks(`X ${line} X`);
-  const raw = Array.isArray(parsed[0]?.content) ? parsed[0].content : [];
-  const nodes = raw.map((node) => structuredClone(node) as RichInlineNode);
-  const first = nodes[0];
-  if (first?.type === "text" && first.text.startsWith("X ")) {
-    first.text = first.text.slice(2);
-    if (!first.text) nodes.shift();
-  }
-  const last = nodes[nodes.length - 1];
-  if (last?.type === "text" && last.text.endsWith(" X")) {
-    last.text = last.text.slice(0, -2);
-    if (!last.text) nodes.pop();
-  }
-  return nodes;
-}
-
+// ブロック先頭の記号や空白を保つため、段落そのものを組み立てずに本文のパーサーを共有する。
 export function parseInlineMarkdown(markdown: string): RichInlineNode[] {
   if (!markdown) return [];
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
-  if (lines.length === 1) return normalizeInlineNodes(parseInlineLine(lines[0]));
+  if (lines.length === 1) return normalizeInlineNodes(parseInline(lines[0]));
   const out: RichInlineNode[] = [];
   lines.forEach((line, index) => {
     if (index > 0) out.push({ type: "text", text: "\n", styles: {} });
-    out.push(...parseInlineLine(line));
+    out.push(...normalizeInlineNodes(parseInline(line)));
   });
   return normalizeInlineNodes(out);
 }
@@ -217,48 +198,6 @@ function inheritedBaseHref(slice: Segment[]): string | null {
   return slice.every((seg) => (seg as TextSegment).href === href) ? href : null;
 }
 
-function splitAtOffsets(segments: Segment[], start: number, end: number): { segments: Segment[]; fromIndex: number; toIndex: number } {
-  const result: Segment[] = [];
-  let cursor = 0;
-  let fromIndex = -1;
-  let toIndex = -1;
-
-  for (const seg of segments) {
-    const len = seg.kind === "text" ? seg.text.length : seg.matchText.length;
-    const segStart = cursor;
-    const segEnd = cursor + len;
-    cursor = segEnd;
-
-    if (seg.kind !== "text") {
-      if (fromIndex < 0 && segStart >= start) fromIndex = result.length;
-      result.push(seg);
-      if (segStart >= start && segEnd <= end) toIndex = result.length;
-      continue;
-    }
-
-    const cutPoints: number[] = [];
-    if (start > segStart && start < segEnd) cutPoints.push(start - segStart);
-    if (end > segStart && end < segEnd && !cutPoints.includes(end - segStart)) cutPoints.push(end - segStart);
-
-    let local = 0;
-    const pieces = [...cutPoints, seg.text.length];
-    for (const cut of pieces) {
-      const pieceStart = segStart + local;
-      const pieceEnd = segStart + cut;
-      const pieceText = seg.text.slice(local, cut);
-      local = cut;
-      if (!pieceText) continue;
-      if (fromIndex < 0 && pieceStart >= start) fromIndex = result.length;
-      result.push({ kind: "text", text: pieceText, styles: { ...seg.styles }, href: seg.href });
-      if (pieceStart >= start && pieceEnd <= end) toIndex = result.length;
-    }
-  }
-
-  if (fromIndex < 0) fromIndex = result.length;
-  if (toIndex < fromIndex) toIndex = fromIndex;
-  return { segments: result, fromIndex, toIndex };
-}
-
 function previewMatch(text: string): string {
   const single = text.replace(/\s+/g, " ");
   return single.length > 40 ? `${single.slice(0, 39)}…` : single;
@@ -302,7 +241,7 @@ export function validateInlineEditSpec(spec: InlineEditSpec, where: string): voi
 }
 
 export function applyInlineEdit(content: unknown, spec: InlineEditSpec, targetLabel: string): RichInlineNode[] {
-  let segments = toSegments(content);
+  const segments = toSegments(content);
 
   // 空ブロック / 空セルの場合。
   if (!segments.length) {
@@ -336,65 +275,87 @@ export function applyInlineEdit(content: unknown, spec: InlineEditSpec, targetLa
     ranges.push({ seg, start, end: fullText.length });
   }
 
-  const partiallyOverlapsAtomic = (start: number, end: number) => ranges.some((entry) =>
-    entry.seg.kind !== "text"
-    && entry.start < end
-    && entry.end > start
-    && !(start <= entry.start && end >= entry.end),
-  );
+  const atoms = ranges.filter(entry => entry.seg.kind !== "text");
+  let atom = 0;
+  const partiallyOverlapsAtomic = (start: number, end: number) => {
+    while (atom < atoms.length && atoms[atom].end <= start) atom++;
+    for (let i = atom; i < atoms.length && atoms[i].start < end; i++) {
+      if (atoms[i].start < start || atoms[i].end > end) return true;
+    }
+    return false;
+  };
 
-  let targets: { start: number; end: number }[];
-  if (spec.match === null) {
-    targets = [{ start: 0, end: fullText.length }];
-  } else {
-    const validMatches: { start: number; end: number }[] = [];
-    let partialAtomicHits = 0;
-    let cursor = 0;
-    while (cursor <= fullText.length) {
-      const found = fullText.indexOf(spec.match, cursor);
-      if (found < 0) break;
-      const end = found + spec.match.length;
-      if (partiallyOverlapsAtomic(found, end)) {
-        partialAtomicHits += 1;
-        cursor = found + 1;
+  // Offsets refer to the original text. Walking matches and segments in the
+  // same direction avoids splitting and copying the whole block per match.
+  function* matches() {
+    const { match, occurrence } = spec;
+    if (match === null) {
+      yield { start: 0, end: fullText.length };
+      return;
+    }
+    if (!match || !match.isWellFormed()) throw new PageEditError("match needs a non-empty Unicode string.");
+    let count = 0, partial = false, cursor = 0;
+    let selected: { start: number; end: number } | undefined;
+    while (cursor < fullText.length) {
+      const start = fullText.indexOf(match, cursor);
+      if (start < 0) break;
+      const end = start + match.length;
+      if (partiallyOverlapsAtomic(start, end)) {
+        partial = true;
+        cursor = start + 1;
         continue;
       }
-      validMatches.push({ start: found, end });
+      count++;
+      if (occurrence === 0) yield { start, end };
+      else if (count === (occurrence ?? 1)) selected = { start, end };
       cursor = end;
     }
-    if (!validMatches.length) {
-      if (partialAtomicHits > 0) {
-        throw new PageEditError(`Match "${previewMatch(spec.match)}" overlaps part of an inline equation or mention in ${targetLabel}; include the full $equation$ or @mention.`);
-      }
-      throw new PageEditError(`Text "${previewMatch(spec.match)}" not found in ${targetLabel}.`);
+    const label = `"${previewMatch(match)}"`;
+    if (!count) {
+      if (partial) throw new PageEditError(`Match ${label} overlaps part of an inline equation or mention in ${targetLabel}; include the full equation or mention.`);
+      throw new PageEditError(`Text ${label} not found in ${targetLabel}.`);
     }
-    if (spec.occurrence === null) {
-      if (validMatches.length > 1) {
-        throw new PageEditError(`Text "${previewMatch(spec.match)}" appears ${validMatches.length} times in ${targetLabel}; specify occurrence (1-${validMatches.length}) or 0 for all matches.`);
-      }
-      targets = [validMatches[0]];
-    } else if (spec.occurrence === 0) {
-      targets = validMatches;
-    } else {
-      if (spec.occurrence > validMatches.length) {
-        throw new PageEditError(`occurrence ${spec.occurrence} is out of range; "${previewMatch(spec.match)}" appears ${validMatches.length} time(s) in ${targetLabel}.`);
-      }
-      targets = [validMatches[spec.occurrence - 1]];
-    }
+    if (occurrence === null && count > 1) throw new PageEditError(`Text ${label} appears ${count} times in ${targetLabel}; specify occurrence (1-${count}) or 0 for all matches.`);
+    if (occurrence && !selected) throw new PageEditError(`occurrence ${occurrence} is out of range; ${label} appears ${count} time(s) in ${targetLabel}.`);
+    if (selected) yield selected;
   }
 
-  // 右から左へ適用することで、置換で長さが変わっても手前のオフセットがずれない。
-  for (let idx = targets.length - 1; idx >= 0; idx -= 1) {
-    const { start, end } = targets[idx];
-    const split = splitAtOffsets(segments, start, end);
-    segments = split.segments;
-    const slice = segments.slice(split.fromIndex, split.toIndex);
+  let index = 0, cursor = 0;
+  function consume(until: number) {
+    const out: Segment[] = [];
+    while (index < ranges.length && cursor < until) {
+      const { seg, start, end } = ranges[index];
+      const next = Math.min(until, end);
+      out.push(seg.kind === "text" ? { ...seg, text: seg.text.slice(cursor - start, next - start) } : seg);
+      cursor = next;
+      if (cursor === end) index++;
+    }
+    return out;
+  }
 
+  const result: Segment[] = [];
+  let size = 0;
+  function append(pieces: Segment[]) {
+    for (const piece of pieces) {
+      const prev = result.at(-1);
+      if (piece.kind === "text" && prev?.kind === "text" && piece.href === prev.href && sameStyles(piece.styles, prev.styles)) {
+        prev.text += piece.text;
+        size += piece.text.length;
+      } else {
+        size += piece.kind === "text" ? 36 + piece.text.length + (piece.href?.length ?? 0) : piece.matchText.length;
+        result.push(piece);
+      }
+      if (size > MAX_NOTE_BYTES) throw new PageEditError(`The result in ${targetLabel} would exceed the note size limit.`);
+    }
+  }
+  const parsed = spec.markdown === null ? null : toSegments(parseInlineMarkdown(spec.markdown));
+  for (const { start, end } of matches()) {
+    append(consume(start));
+    const slice = consume(end);
     let nextSlice: Segment[];
-    if (spec.markdown !== null) {
+    if (parsed) {
       const baseStyles = inheritedBaseStyles(slice);
       const baseHref = spec.link === null ? inheritedBaseHref(slice) : null;
-      const parsed = toSegments(parseInlineMarkdown(spec.markdown));
       if (spec.link !== null && spec.link !== "" && parsed.some((seg) => seg.kind !== "text")) {
         throw new PageEditError(`Links cannot contain inline equations or mentions in ${targetLabel}.`);
       }
@@ -434,14 +395,10 @@ export function applyInlineEdit(content: unknown, spec: InlineEditSpec, targetLa
       });
     }
 
-    segments = [
-      ...segments.slice(0, split.fromIndex),
-      ...nextSlice,
-      ...segments.slice(split.toIndex),
-    ];
+    append(nextSlice);
   }
-
-  return fromSegments(segments);
+  append(consume(fullText.length));
+  return fromSegments(result);
 }
 
 // 提案カードで、Markdown だけでは見えないインライン書式変更（下線・色・リンク）を簡潔に示す。
