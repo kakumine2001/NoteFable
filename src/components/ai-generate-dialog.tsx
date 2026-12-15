@@ -205,7 +205,45 @@ export function AiGenerateDialog({
 
   useBackToClose(true, () => { closeAiGenerate(); });
   useBackToClose(screen === "picker", () => { setAiGeneratePicker(false); });
-  useEffect(() => { ref.current?.showModal(); }, []);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    dialog.showModal();
+    // A keyboard or its accessory bar can shrink only the visual viewport
+    // in WebKit. Leave the browser in charge of panning during pinch zoom.
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    let frame = 0;
+    const fit = () => {
+      const available = Math.floor(viewport.height);
+      const top = Math.max(0, Math.floor(viewport.offsetTop));
+      if (viewport.scale !== 1 || available <= 0 || available >= window.innerHeight - 1) {
+        dialog.style.removeProperty("--ai-visible-height");
+        dialog.style.removeProperty("top");
+        dialog.style.removeProperty("bottom");
+        dialog.removeAttribute("data-short-viewport");
+        return;
+      }
+      dialog.style.setProperty("--ai-visible-height", `${available}px`);
+      dialog.style.top = `${top}px`;
+      dialog.style.bottom = `${Math.max(0, window.innerHeight - top - available)}px`;
+      dialog.toggleAttribute("data-short-viewport", available < 320);
+    };
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(fit);
+    };
+    fit();
+    viewport.addEventListener("resize", schedule);
+    viewport.addEventListener("scroll", schedule);
+    window.addEventListener("resize", schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      viewport.removeEventListener("resize", schedule);
+      viewport.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+    };
+  }, []);
 
   useEffect(() => {
     const target = ref.current?.querySelector<HTMLElement>("[data-autofocus]");

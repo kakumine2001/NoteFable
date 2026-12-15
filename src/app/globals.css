@@ -7507,7 +7507,7 @@ dialog.notes-dialog.slides-wizard[open] { display: flex; flex-direction: column;
 /* 統合 AI 生成スタジオダイアログ */
 dialog.notes-dialog.ai-gen-dialog {
   width: min(calc(100% - 2.5rem), 40rem);
-  max-height: min(48rem, calc(100dvh - 2.5rem));
+  max-height: min(48rem, calc(var(--ai-visible-height, 100dvh) - 2.5rem));
   padding: 0;
   overflow: hidden;
   border-radius: 1.15rem;
@@ -7855,15 +7855,26 @@ dialog.notes-dialog.ai-gen-dialog[open] {
 }
 .ai-gen-dialog .guest-limit-prompt { width: 100%; max-width: none; margin-bottom: 0; }
 
+/* Keep iOS from zooming the panel when a text field gets focus. */
+@media (pointer: coarse) {
+  .ai-gen-dialog :is(textarea, input:not([type="checkbox"], [type="radio"]), select),
+  .ws-ai-studio .ws-ai-studio-textarea { font-size: max(1rem, 16px); }
+}
+
 @media (width < 40rem) {
   .ws-ai-studio { margin-bottom: 1.125rem; }
-  dialog.notes-dialog.ai-gen-dialog { width: 100%; max-width: 100%; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; }
+  dialog.notes-dialog.ai-gen-dialog { width: 100%; max-width: 100%; height: var(--ai-visible-height, 100dvh); max-height: var(--ai-visible-height, 100dvh); margin: 0; border-radius: 0; }
   .ai-gen-header { padding-block-start: calc(0.75rem + env(safe-area-inset-top)); padding-inline: 1rem 0.6rem; }
   .ai-gen-body, .ai-gen-footer { padding-inline: 1rem; }
   .ai-gen-kind-grid { grid-template-columns: 1fr; gap: 0.45rem; }
   .ai-gen-kind-card { align-items: center; padding: 0.55rem 0.7rem; }
   .ai-gen-footer .notion-button { min-height: 2.5rem; }
 }
+
+/* When there is too little height for fixed controls, scroll the entire
+   dialog so both the focused field and the last action remain reachable. */
+dialog.notes-dialog.ai-gen-dialog[data-short-viewport] { overflow-y: auto; overscroll-behavior: contain; }
+.ai-gen-dialog[data-short-viewport] > :is(.ai-gen-header, .ai-gen-body, .ai-gen-footer) { flex: none; overflow: visible; }
 
 /* 検索結果から開いたノートのブロック・会話のメッセージを少しの間だけ目立たせる（search-reveal.ts が付け外しする）。
    背景が白でも暗くても見える半透明の黄色。BlockNote の CSS は後から同じ詳細度で読み込まれ、コードブロックの背景指定も強いので、
