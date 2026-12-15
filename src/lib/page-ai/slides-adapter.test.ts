@@ -33,14 +33,19 @@ const NULL_OP = {
 
 // OpenAI / DeepSeek strict: true requires every object schema to set additionalProperties: false and list every property in required.
 function assertStrictSchema(schema: Record<string, unknown>, path = "$") {
-  if (schema.type === "object" || (Array.isArray(schema.type) && schema.type.includes("object"))) {
+  const types = Array.isArray(schema.type) ? schema.type : [schema.type];
+  expect(types.filter((t) => t !== "null"), path).toHaveLength(1);
+  if (types.length > 1) expect(types, path).toEqual([expect.any(String), "null"]);
+  if (schema.items) expect(types[0], path).toBe("array");
+  if (schema.enum) expect(types[0], path).toBe("string");
+  if (types.includes("object")) {
+    expect(schema.type, path).toBe("object");
     expect(schema.additionalProperties, `${path}.additionalProperties`).toBe(false);
     const props = Object.keys((schema.properties ?? {}) as Record<string, unknown>).sort();
     const req = [...((schema.required ?? []) as string[])].sort();
     expect(req, `${path}.required`).toEqual(props);
     for (const [k, v] of Object.entries((schema.properties ?? {}) as Record<string, Record<string, unknown>>)) {
-      // Never ask the model for raw pixel coordinates!
-      expect(["x", "y", "w", "h", "width", "height", "rotation"], `${path}.${k} must not expose raw coordinates`).not.toContain(k);
+      expect(["src", "generated", "pendingImagePrompt", "pageId", "frameId", "dataURL"], path).not.toContain(k);
       assertStrictSchema(v, `${path}.${k}`);
     }
   }
@@ -50,7 +55,7 @@ function assertStrictSchema(schema: Record<string, unknown>, path = "$") {
 }
 
 describe("slidesAdapter", () => {
-  it("uses fixed tool names and OpenAI/DeepSeek/Anthropic strict-compatible schemas with zero coordinate parameters", () => {
+  it("uses fixed tool names and portable strict schemas for both automatic and precise edits", () => {
     expect(slidesAdapter.kind).toBe("slides");
     expect(slidesAdapter.needsData).toBe(true);
     expect(slidesAdapter.create?.tool.name).toBe("propose_slides_create");
@@ -59,6 +64,16 @@ describe("slidesAdapter", () => {
 
     assertStrictSchema(slidesAdapter.create!.tool.parameters);
     assertStrictSchema(slidesAdapter.edit!.tool.parameters);
+    const edit = slidesAdapter.edit!.tool.parameters as { properties: { operations: { items: { properties: Record<string, { enum?: string[] }> } } } };
+    const fields = edit.properties.operations.items.properties;
+    expect(fields.op.enum).toEqual(expect.arrayContaining(["add_element", "arrange_elements", "update_element", "update_slides", "restyle_deck"]));
+    expect(fields.action.enum).toEqual(expect.arrayContaining(["group", "ungroup", "duplicate", "move", "front", "distribute_x"]));
+    expect(fields.x).toEqual({ type: ["number", "null"] });
+    expect(Object.keys(fields).length).toBeLessThan(50);
+    for (const tool of [slidesAdapter.create!.tool, slidesAdapter.edit!.tool]) {
+      expect(tool.description).toContain("1920×1080");
+      expect(tool.description).not.toContain("Never output pixel coordinates");
+    }
   });
 
   it("names both inline and display math in the create tool description", () => {
