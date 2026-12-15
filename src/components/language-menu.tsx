@@ -49,7 +49,7 @@ export function useLanguageChoice(onChoose?: LanguageChoiceHandler) {
   return { current, choose, failed: saveError || changeError || null };
 }
 
-export function LanguageMenu({ className, onChoose }: { className?: string; onChoose?: LanguageChoiceHandler }) {
+export function LanguageMenu({ className, onChoose, compact = false }: { className?: string; onChoose?: LanguageChoiceHandler; compact?: boolean }) {
   const { t, locale, preference, switching } = useI18n();
   const { anchor, triggerRef, toggle, close } = useLanguageMenuAnchor();
   const { current, choose, failed } = useLanguageChoice(onChoose);
@@ -58,7 +58,7 @@ export function LanguageMenu({ className, onChoose }: { className?: string; onCh
     <>
       <button ref={triggerRef} type="button" className={className} aria-haspopup="dialog" aria-expanded={anchor !== null}
         aria-label={t("Language: {language}", { language: label })} aria-busy={switching} onClick={toggle}>
-        <Languages size={14} aria-hidden="true" /><span>{label}</span>
+        <Languages size={compact ? 17 : 14} aria-hidden="true" /><span>{compact ? LOCALE_NAMES[locale] : label}</span>
       </button>
       {failed && <span role="alert" className="language-menu-error">{t(failed)}</span>}
       {anchor && <LanguageMenuPanel anchor={anchor} current={current} onChoose={(next) => { close(); void choose(next); }} onClose={close} />}
@@ -97,14 +97,16 @@ export function LanguageMenuPanel({ anchor, current, align = "start", onChoose, 
   const filtered = options.filter((option) => option === "auto" || `${LOCALE_NAMES[option]} ${option} ${LOCALE_TAGS[option]}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const width = Math.min(320, viewport.width - 16);
   const height = Math.min(368, viewport.height - 16);
-  const opensBelow = anchor.bottom + 4 + height <= viewport.height - 8;
+  const below = viewport.height - anchor.bottom - 12;
+  const above = anchor.top - 12;
+  const opensBelow = below >= height || below >= above;
   const alignRight = (dir === "ltr") === (align === "end");
   const style = {
     width,
     left: Math.max(8, Math.min(alignRight ? anchor.right - width : anchor.left, viewport.width - width - 8)),
     ...(opensBelow
-      ? { top: anchor.bottom + 4, maxHeight: height }
-      : { top: "auto", bottom: window.innerHeight - anchor.top + 4, maxHeight: Math.max(0, Math.min(height, anchor.top - 12)) }),
+      ? { top: anchor.bottom + 4, maxHeight: Math.max(0, Math.min(height, below)) }
+      : { top: "auto", bottom: window.innerHeight - anchor.top + 4, maxHeight: Math.max(0, Math.min(height, above)) }),
   };
   function keyboard(event: KeyboardEvent<HTMLDialogElement>) {
     if (event.nativeEvent.isComposing) return;

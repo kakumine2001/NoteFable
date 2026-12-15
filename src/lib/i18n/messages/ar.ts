@@ -428,7 +428,7 @@ export const ar: Record<string, string> = {
   "to **notes**.": "إلى **ملاحظاتك**.",
   "Coming soon": "قريبًا",
   "Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.": "حوّل إجابات الذكاء الاصطناعي إلى ملاحظات. واصل الكتابة أو ارسم مخططًا أو أنشئ شرائح.",
-  "Open app": "افتح التطبيق",
+  "Start in browser": "ابدأ في المتصفح",
   "Open page": "فتح الملاحظة",
   "Open saved page": "فتح الملاحظة المحفوظة",
   "Open sidebar": "فتح الشريط الجانبي",

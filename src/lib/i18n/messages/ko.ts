@@ -428,7 +428,7 @@ export const ko: Record<string, string> = {
   "to **notes**.": "**노트**로.",
   "Coming soon": "출시 예정",
   "Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.": "AI 답변을 노트에 담아 글을 이어 쓰고, 도표나 슬라이드로 만들어 보세요.",
-  "Open app": "앱 열기",
+  "Start in browser": "브라우저에서 시작하기",
   "Open page": "노트 열기",
   "Open saved page": "저장된 노트 열기",
   "Open sidebar": "사이드바 열기",

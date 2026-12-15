@@ -428,7 +428,7 @@ export const id: Record<string, string> = {
   "to **notes**.": "ke **catatan**.",
   "Coming soon": "Segera hadir",
   "Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.": "Ubah jawaban AI menjadi catatan. Lanjutkan menulis, buat diagram, atau susun slide.",
-  "Open app": "Buka aplikasi",
+  "Start in browser": "Mulai di browser",
   "Open page": "Buka catatan",
   "Open saved page": "Buka catatan yang disimpan",
   "Open sidebar": "Buka bilah samping",

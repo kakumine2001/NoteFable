@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  ArrowRight, ArrowUpRight, BookOpen, Check, Copy, FilePenLine, FileText, Folder, Globe, History,
+  ArrowRight, BookOpen, Check, Copy, FilePenLine, FileText, Folder, Globe, History,
   MessageSquareText, MoreHorizontal, NotebookPen, Paperclip, Presentation, Search, Shapes,
 } from "lucide-react";
 import Image from "next/image";
@@ -336,7 +336,7 @@ export function ThreadLanding() {
 
       <header className="tl-nav tl-wrap">
         <Link className="tl-brand" href={INTRO_HREF} aria-label={t("NoteFable home")}><CharacterGraphic characterId={DEFAULT_CHARACTER_ID} size={38} /><span>NoteFable</span></Link>
-        <Link className="tl-nav-cta" href="/app" prefetch={false}>{t("Open app")}{" "}<ArrowUpRight size={16} aria-hidden="true" /></Link>
+        <div className="tl-locale"><LanguageMenu compact className="tl-language" onChoose={onLandingLocale} /></div>
       </header>
 
       <main id="tl-main">
@@ -347,7 +347,8 @@ export function ThreadLanding() {
               {before}<span className="tl-mark">{keyword}</span>{after}
             </h1>
             <p className="tl-lede">{t("Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.")}</p>
-            <StoreBadges />
+            {/* The workspace starts its first requests in the HTML, including on single-host previews. */}
+            <a className="tl-nav-cta" href="/app">{t("Start in browser")} <ArrowRight size={18} aria-hidden="true" /></a>
           </div>
           <LandingQuill />
         </section>
@@ -389,10 +390,7 @@ export function ThreadLanding() {
       <footer className="tl-footer tl-wrap">
         <span className="tl-brand"><CharacterGraphic characterId={DEFAULT_CHARACTER_ID} size={26} /><span>NoteFable</span></span>
         <StoreBadges />
-        <div className="tl-footer-end">
-          <LanguageMenu className="tl-language" onChoose={onLandingLocale} />
-          <nav aria-label={t("Legal")}><Link href="/privacy">{t("Privacy")}</Link><Link href="/terms">{t("Terms")}</Link><Link href="/legal-notice">{t("Commercial disclosure")}</Link></nav>
-        </div>
+        <nav aria-label={t("Legal")}><Link href="/privacy">{t("Privacy")}</Link><Link href="/terms">{t("Terms")}</Link><Link href="/legal-notice">{t("Commercial disclosure")}</Link></nav>
       </footer>
     </div>
   );

@@ -428,7 +428,7 @@ export const fr: Record<string, string> = {
   "to **notes**.": "aux **notes**.",
   "Coming soon": "Bientôt disponible",
   "Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.": "Transformez les réponses de l’IA en notes. Poursuivez la rédaction, dessinez un schéma ou créez des diapositives.",
-  "Open app": "Ouvrir l’appli",
+  "Start in browser": "Commencer dans le navigateur",
   "Open page": "Ouvrir la note",
   "Open saved page": "Ouvrir la note enregistrée",
   "Open sidebar": "Ouvrir la barre latérale",

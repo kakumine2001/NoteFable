@@ -40,7 +40,11 @@ describe("ThreadLanding", () => {
       expect(html).toContain('id="tl-keep"');
       expect(html).toContain('class="tl-illustration"');
       expect(html).not.toContain("tl-composer");
-      expect(html, `${locale}: nav CTA`).toContain(escapeHtmlText(t("Open app")));
+      expect(html, `${locale}: browser CTA`).toContain(escapeHtmlText(t("Start in browser")));
+      expect(html.match(/href="\/app"/g)).toHaveLength(1);
+      expect(html.indexOf('href="/app"')).toBeLessThan(html.indexOf('id="tl-keep"'));
+      expect(html.match(/class="tl-stores"/g)).toHaveLength(1);
+      expect(html.indexOf('class="tl-stores"')).toBeGreaterThan(html.indexOf('<footer'));
       expect(html, `${locale}: revise station title`).toContain(escapeHtmlText(t("Let the AI edit your pages with you.")));
       expect(html, `${locale}: revise proposal card`).toContain(escapeHtmlText(t("{op} · start of note", { op: t("Insert") })));
       expect(html, `${locale}: whiteboard station title`).toContain(escapeHtmlText(t("Map ideas out on a whiteboard.")));
