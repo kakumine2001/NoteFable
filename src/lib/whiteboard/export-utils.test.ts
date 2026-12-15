@@ -174,6 +174,8 @@ describe("exportFileName", () => {
     expect(exportFileName("Plan: Q4/Q1 *draft*", "png")).toBe("Plan Q4Q1 draft.png");
     expect(exportFileName("Untitled", "pdf")).toBe("Whiteboard.pdf");
     expect(exportFileName("  ", "svg")).toBe("Whiteboard.svg");
+    expect(exportFileName("A".repeat(119) + "📖", "png")).toBe("A".repeat(119) + ".png");
+    expect(exportFileName("A".repeat(118) + "📖", "png")).toBe("A".repeat(118) + "📖.png");
   });
 });
 

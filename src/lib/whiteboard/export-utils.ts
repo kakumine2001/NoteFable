@@ -45,7 +45,7 @@ export function normalizeWhiteboardSvg(svg: SVGSVGElement) {
 
 // ファイル名に使えない文字を落とす。空なら Whiteboard。
 export function exportFileName(title: string, format: WhiteboardExportFormat) {
-  const base = title.replace(/[\u0000-\u001f\u007f\\/:*?"<>|]/g, "").replace(/\s+/g, " ").trim().slice(0, 120) || "Whiteboard";
+  const base = title.replace(/[\u0000-\u001f\u007f\\/:*?"<>|]/g, "").replace(/\s+/g, " ").trim().slice(0, 120).replace(/[\uD800-\uDBFF]$/, "") || "Whiteboard";
   return `${base === "Untitled" ? "Whiteboard" : base}.${format}`;
 }
 
