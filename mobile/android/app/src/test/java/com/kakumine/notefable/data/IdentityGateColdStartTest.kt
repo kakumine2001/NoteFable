@@ -264,6 +264,8 @@ class IdentityGateColdStartTest {
 
     @Test
     fun `auth and native-auth endpoints do not prematurely settle the identity gate`() {
+        assertFalse(IdentityGate.isIdentityFreePath("/api/native-auth/apple"))
+        assertFalse(IdentityGate.isIdentityFreePath("/api/auth/apple/callback"))
         val host = "notefable.test"
         val memory = Memory()
         val gate = IdentityGate(host, currentIdentity = { "old-device" }, memory = memory)

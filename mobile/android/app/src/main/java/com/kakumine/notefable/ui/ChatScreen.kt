@@ -366,7 +366,7 @@ internal fun ChatScreen(
                 onInputChange = onInputChange,
                 sending = state.sending,
                 stopping = state.stopping,
-                canSend = !state.messagesLoading && !state.messagesFailed && state.filesError == null && state.upload == null &&
+                canSend = !state.messagesLoading && !state.messagesFailed && !state.versionSwitching && state.filesError == null && state.upload == null &&
                     state.importing == 0 && !state.uploadsPending,
                 modelLabel = state.selectedModel?.label,
                 effortLabel = state.selectedReasoning?.let { reasoningLabel(it) },
