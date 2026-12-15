@@ -3,7 +3,7 @@ import { validateNoteContent } from "@/lib/note-document";
 import { blocksToMarkdown, markdownToBlocks } from "@/lib/note-markdown";
 import { codeBlockText } from "@/lib/note-block-actions";
 import { inlineText } from "@/lib/note-text";
-import { noteToMarkdownFile } from "@/lib/note-io";
+import { markdownFileToNoteContent, noteToMarkdownFile } from "@/lib/note-io";
 import { nativeCanOpenPage } from "@/lib/native-bridge";
 import { dateMention, isNoteDate, localDate, notePageIdFromUrl, pageMention, validMention } from "@/lib/note-mention";
 
@@ -71,7 +71,12 @@ describe("note mentions", () => {
 
   it("writes mentions as plain @text in exported Markdown", () => {
     const file = noteToMarkdownFile({ title: "T", blocks: [paragraph([{ type: "text", text: "See ", styles: {} }, pageMention("cm1", "Day [1]"), { type: "text", text: " ", styles: {} }, dateMention("2026-11-05")])] });
-    expect(file.markdown).toContain("See @Day \\[1\\] @2026-11-05");
+    // A literal backslash-bracket pair would be interpreted as display math on import.
+    expect(file.markdown).toContain("See @Day &#91;1\\] @2026-11-05");
+    const imported = markdownFileToNoteContent(file.fileName, file.markdown);
+    expect(imported.content.blocks[0]).toMatchObject({
+      type: "paragraph", content: [{ type: "text", text: "See @Day [1] @2026-11-05", styles: {} }],
+    });
     expect(file.markdown).not.toContain("page:");
   });
 
