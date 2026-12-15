@@ -415,6 +415,11 @@ class NoteFableApi(
 
     override suspend fun account(): AccountResponse = getJson("/api/account")
 
+    override fun resetSession(guest: Boolean) {
+        if (guest) (cookieJar as? PersistentCookieJar)?.removeWhere { it.name.contains("authjs.session-token") }
+        identityGate.reset()
+    }
+
     override suspend fun nativeSignInNonce(): String =
         send<NonceResponse>(Request.Builder().url(absoluteUrl("/api/native-auth/nonce")).post(ByteArray(0).toRequestBody(null))).nonce
 
@@ -451,9 +456,8 @@ class NoteFableApi(
             val response = client.newCall(Request.Builder().url(absoluteUrl("/api/auth/signout")).post(form).build()).await()
             response.close()
         } finally {
-            (cookieJar as? PersistentCookieJar)?.removeWhere { it.name.contains("authjs.session-token") }
             // 设备 Cookie 指向的是已绑定 Google 的用户，服务端会给下一个请求签发新的匿名身份：让它单独走。
-            identityGate.reset()
+            resetSession(guest = true)
         }
     }
 

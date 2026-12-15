@@ -5,6 +5,7 @@ interface AccountBackend {
     /** 会话可能已经可以读取账号数据，而资料还没读到。无法判断时不能把网络失败当作退出。 */
     val hasSessionCookie: Boolean? get() = null
     val identityGate: IdentityGate? get() = null
+    fun resetSession(guest: Boolean) { identityGate?.reset() }
 
     suspend fun account(): AccountResponse
 

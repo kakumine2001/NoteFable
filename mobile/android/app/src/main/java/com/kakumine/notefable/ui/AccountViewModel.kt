@@ -273,7 +273,7 @@ class AccountViewModel(
             val changed = if (key == null) signedIn else confirmed != null && settingsIdentityKey != key
             if (changed) {
                 // /api/account 不签发访客 Cookie。先关闸，再让图标队列和各列表使用新身份。
-                backend.identityGate?.reset()
+                backend.resetSession(guest = key == null)
                 identityGen++
                 pending.clear()
                 _state.update { it.copy(profileError = null, photoError = null, uploading = false) }
