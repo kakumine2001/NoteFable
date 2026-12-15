@@ -78,7 +78,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 // null. Account verification needs the status before clients clear a
 // session. Run the same session handler in-process, with only its cookie.
 export async function verifiedAccountSession(request: Request): Promise<Session | null> {
-  const sessionRequest = new NextRequest(new URL("/api/auth/session", request.url), {
+  const url = new URL("/api/auth/session", request.url);
+  // The native login routes also use the public scheme when TLS terminates upstream.
+  if (request.headers.get("x-forwarded-proto") === "https") url.protocol = "https:";
+  const sessionRequest = new NextRequest(url, {
     headers: { cookie: request.headers.get("cookie") ?? "" },
   });
   const response = await handlers.GET(sessionRequest);

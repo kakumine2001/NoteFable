@@ -22,6 +22,16 @@ it("does not interpret an Auth.js error as a guest or reuse the incoming request
   expect(await verifiedAccountSession(request)).toBeNull();
 });
 
+it("reads the secure session when TLS terminates at the proxy", async () => {
+  const cookie = "__Secure-authjs.session-token.0=sample";
+  const request = new Request("http://app.example.test/api/account", { headers: { cookie, "x-forwarded-proto": "https" } });
+  sessionAction.mockResolvedValueOnce(Response.json({ user: { id: "verified" } }));
+  expect(await verifiedAccountSession(request)).toEqual({ user: { id: "verified" } });
+  const forwarded = sessionAction.mock.lastCall![0] as Request;
+  expect(forwarded.url).toBe("https://app.example.test/api/auth/session");
+  expect(forwarded.headers.get("cookie")).toBe(cookie);
+});
+
 describe("authCallbacks", () => {
   it("stores the Google account id on sign-in, not the per-login token.sub", () => {
     const token = authCallbacks.jwt({ token: { sub: "random-per-login" } as JWT, account: google });
