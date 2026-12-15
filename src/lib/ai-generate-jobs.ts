@@ -72,7 +72,9 @@ type Session = {
   job: AiGenerateJob;
   awaitingOpenId?: string;
   limit?: { persistent: boolean; guest: boolean };
-  waiting?: { draft: AiGenerateDraft; awaitingOpenId?: string };
+  backup?: string;
+  promotedBackup?: string;
+  waiting?: { draft: AiGenerateDraft; awaitingOpenId?: string; backup?: string };
 };
 
 type ShownState = {
@@ -187,19 +189,25 @@ const waitingKey = (key: string) => `waiting:${key}`;
 
 function showSession(session: Session, target: ShownState, preserveRecoveredKind = false) {
   const restored = session.job.state !== "done" && isRestoredEntry(session.draft, target);
-  if (session.job.state === "working" && target.initialPrompt && !restored) {
+  const unfinished = session.job.state !== "done" && Boolean(session.draft.request || session.draft.slidesOutline);
+  if ((session.job.state === "working" || (unfinished && session.waiting)) && target.initialPrompt && !restored) {
     // A second input at this destination must not inherit the running job's
     // receipt or submit behind the user's back. Keep it separate until ready.
-    const draft = newAiGenerateDraft(target.initialKind ?? session.draft.kind);
-    draft.prompt = safeSlice(target.initialPrompt, MAX_AI_PROMPT_CHARS);
+    const previous = session.waiting;
+    const draft = previous && isRestoredEntry(previous.draft, target)
+      ? previous.draft
+      : { ...newAiGenerateDraft(target.initialKind ?? session.draft.kind), prompt: safeSlice(target.initialPrompt, MAX_AI_PROMPT_CHARS) };
     session.waiting = { draft, awaitingOpenId: target.openId };
-    if (scope && writeAiGenerateDraft(scope, waitingKey(target.key), draft)) acknowledgeOpening(session.waiting);
+    if (scope) {
+      session.waiting.backup = writeAiGenerateDraft(scope, waitingKey(target.key), draft);
+      if (session.waiting.backup) acknowledgeOpening(session.waiting);
+    }
     shown = { ...target, initialKind: null, initialPrompt: null, fallback: undefined, autoStart: false };
     emit();
     return;
   }
   session.awaitingOpenId = target.openId;
-  if (!restored) applyInitialToSession(session, target, preserveRecoveredKind);
+  if (!restored) applyInitialToSession(session, target, preserveRecoveredKind || (unfinished && !target.initialPrompt));
   // 'Open' confirms presentation only. Retire the phone's backup only once
   // there is a durable draft, or a completed page that must not be replayed.
   if (session.awaitingOpenId) {
@@ -300,21 +308,23 @@ async function loadScope() {
     const limit = restoreLimitDraft(next, shown.key);
     const limitDraft = limit?.draft;
     const waiting = readAiGenerateDraft(next, waitingKey(shown.key));
-    const saved = readAiGenerateDraft(next, shown.key);
+    const record = readAiGenerateDraft(next, shown.key);
+    const saved = record?.draft;
     // 上限に達した後の編集をログイン用の古い控えで上書きしない。
     const first = limitDraft && (!saved || limitDraft.updatedAt >= saved.updatedAt) ? limitDraft : saved;
     // An unacknowledged request or an outline is still the active task. Its
     // retry ID and review step survive a reload independently of later input.
     const unfinished = Boolean(first?.request || first?.slidesOutline);
-    const prior = unfinished ? first : waiting ?? first;
+    const prior = unfinished ? first : waiting?.draft ?? first;
     const recovered = prior ?? newAiGenerateDraft(shown.fallback?.kind ?? shown.initialKind ?? "note");
     if (shown.fallback && !hasGenerationContent(recovered)) {
       recovered.kind = shown.fallback.kind ?? recovered.kind;
       recovered.prompt = safeSlice(shown.fallback.prompt ?? "", MAX_AI_PROMPT_CHARS);
     }
-    const session: Session = { placement: shown.placement, draft: recovered, job: { state: "idle" } };
+    const session: Session = { placement: shown.placement, draft: recovered, job: { state: "idle" }, backup: record?.raw };
     sessions.set(shown.key, session);
-    if (waiting && unfinished) session.waiting = { draft: waiting };
+    if (waiting && unfinished) session.waiting = { draft: waiting.draft, backup: waiting.raw };
+    else if (waiting) session.promotedBackup = waiting.raw;
     if (limit && prior === first) session.limit = { persistent: limit.persistent, guest: limit.guest };
     if (waiting || limit) persist(shown.key, session);
     showSession(session, shown, Boolean(limitDraft && !shown.initialPrompt));
@@ -424,8 +434,11 @@ function acknowledgeOpening(session: { awaitingOpenId?: string }) {
 }
 
 function persist(key: string, session: Session) {
-  if (scope && writeAiGenerateDraft(scope, key, session.draft)) {
-    if (!session.waiting) removeAiGenerateDraft(scope, waitingKey(key));
+  const backup = scope ? writeAiGenerateDraft(scope, key, session.draft) : undefined;
+  if (scope && backup) {
+    session.backup = backup;
+    removeAiGenerateDraft(scope, waitingKey(key), session.promotedBackup);
+    delete session.promotedBackup;
     acknowledgeOpening(session);
   }
   // ログイン前に編集した本文や種類を、WebView 再作成用の控えにも反映する。
@@ -439,7 +452,8 @@ function current() {
 
 function promoteWaitingDraft(key: string, session: Session): boolean {
   if (!session.waiting) return false;
-  const next: Session = { ...session.waiting, placement: session.placement, job: { state: "idle" } };
+  const { draft, backup, awaitingOpenId } = session.waiting;
+  const next: Session = { draft, promotedBackup: backup, awaitingOpenId, placement: session.placement, job: { state: "idle" } };
   delete session.waiting;
   sessions.set(key, next);
   persist(key, next);
@@ -450,8 +464,10 @@ function retireDraft(key: string, session: Session) {
   acknowledgeOpening(session);
   discardLimitBackup(session);
   if (scope) {
-    removeAiGenerateDraft(scope, key);
-    if (!session.waiting) removeAiGenerateDraft(scope, waitingKey(key));
+    removeAiGenerateDraft(scope, key, session.backup);
+    removeAiGenerateDraft(scope, waitingKey(key), session.promotedBackup);
+    delete session.backup;
+    delete session.promotedBackup;
   }
 }
 

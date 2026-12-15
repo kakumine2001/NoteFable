@@ -140,6 +140,45 @@ async function rejectEmbeddedDraft() {
 }
 
 describe("AiGenerateHost & ai-generate-jobs", () => {
+  it.each(["memory", "reload"])("keeps the outline active when the next prompt is submitted a second time (%s)", async (source) => {
+    const second = { kind: "note" as const, prompt: "Waiting", autoStart: true };
+    await openWithScope({ kind: "slides", prompt: "First" });
+    const held = Promise.withResolvers<Response>();
+    fetchMock.mockReturnValueOnce(held.promise);
+    const sending = submitAiGenerate();
+    closeAiGenerate();
+    await openWithScope(second);
+    const outline = { title: "Preserve me", slides: [{ title: "First", points: [] }] };
+    held.resolve(Response.json({ outline }));
+    await sending;
+    closeAiGenerate();
+    if (source === "reload") resetAiGenerate();
+    await openWithScope({ kind: "note" });
+    expect(getAiGenerate()).toMatchObject({ draft: { kind: "slides", slidesOutline: outline, prompt: "First" } });
+    closeAiGenerate();
+    await openWithScope(second);
+    expect(getAiGenerate()).toMatchObject({ draft: { kind: "slides", slidesOutline: outline, prompt: "First" } });
+    expect(fetchMock.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(1);
+    startOverAiGenerate();
+    expect(getAiGenerate()).toMatchObject({ draft: { prompt: second.prompt }, job: { state: "idle" } });
+  });
+
+  it("does not remove independent or replaced disk records on a late success in another tab", async () => {
+    await openWithScope({ kind: "note", prompt: "Tab A" });
+    const held = Promise.withResolvers<Response>();
+    fetchMock.mockReturnValueOnce(held.promise);
+    const sending = submitAiGenerate();
+    closeAiGenerate();
+    const primary = "notefable:ai-generate:v1:scope-1:root";
+    const waiting = "notefable:ai-generate:v1:scope-1:waiting:root";
+    const elsewhere = { ...JSON.parse(storage.get(primary)!), prompt: "Tab B" };
+    storage.set(primary, JSON.stringify(elsewhere));
+    storage.set(waiting, JSON.stringify({ ...elsewhere, prompt: "Tab B queued" }));
+    held.resolve(Response.json({ page: { id: "done" } }));
+    await sending;
+    expect(storage.get(primary)).toContain("Tab B");
+    expect(storage.get(waiting)).toContain("Tab B queued");
+  });
   it("keeps the completed deck and its image controls on a kind-only reopen", async () => {
     const images = await import("@/lib/slides-image-jobs-client");
     const working = vi.spyOn(images, "isSlideImageJobWorkingOnUse").mockImplementation(id => id === "deck");
