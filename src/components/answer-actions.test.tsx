@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as realAnswerExport from "@/lib/answer-export";
+import { zh } from "@/lib/i18n/messages/zh";
+import { createTranslator } from "@/lib/i18n/translate";
 
 const hookRuntime = vi.hoisted(() => {
   type EffectRecord = { deps?: unknown[]; cleanup?: (() => void) | void; fn: () => (() => void) | void };
@@ -143,9 +145,8 @@ vi.mock("react-dom", async (original) => ({
   ...await original<typeof import("react-dom")>(),
   createPortal: (node: unknown) => node,
 }));
-vi.mock("@/components/i18n-provider", () => ({
-  useT: () => (key: string) => key,
-}));
+let t = createTranslator({});
+vi.mock("@/components/i18n-provider", () => ({ useT: () => t }));
 vi.mock("@/lib/use-back-to-close", () => ({
   useBackToClose: vi.fn(),
 }));
@@ -241,13 +242,14 @@ function installBrowserStubs() {
 }
 
 function openOptionsMenu(mounted: { tree: unknown }) {
-  const triggerButton = findElement(mounted.tree, (el) => el.type === "button" && el.props?.["aria-label"] === "More answer options")!;
+  const triggerButton = findElement(mounted.tree, (el) => el.type === "button" && el.props?.["aria-label"] === t("More answer options"))!;
   const fakeTrigger = { getBoundingClientRect: () => ({ left: 0, right: 24, top: 0, bottom: 24 } as DOMRect) };
   (triggerButton.props?.onClick as (event: { currentTarget: unknown }) => void)({ currentTarget: fakeTrigger });
 }
 
 describe("AnswerActions lazy answer-export loading", () => {
   beforeEach(() => {
+    t = createTranslator({});
     hookRuntime.reset();
     resetAnswerSaveStateForTests();
     setAnswerExportLoaderForTests();
@@ -263,7 +265,8 @@ describe("AnswerActions lazy answer-export loading", () => {
     vi.unstubAllGlobals();
   });
 
-  it("does not load answer-export on render, preloads on menu open, and saves the exact note content as before", async () => {
+  it("defers answer-export until menu open and saves with the current UI language without fetching a dictionary", async () => {
+    t = createTranslator(zh);
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-10T09:00:00.000Z"));
     const { dispatched } = installBrowserStubs();
@@ -286,11 +289,12 @@ describe("AnswerActions lazy answer-export loading", () => {
     await flushMicrotasks();
     expect(loader).toHaveBeenCalledTimes(1);
 
-    const saveButton = findElement(mounted.tree, (el) => el.type === "button" && textOf(el).includes("Save to page"))!;
+    const saveButton = findElement(mounted.tree, (el) => el.type === "button" && textOf(el).includes(t("Save to page")))!;
     (saveButton.props?.onClick as () => void)();
     await flushMicrotasks();
 
     expect(loader).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/pages",
       expect.objectContaining({ method: "POST" }),
@@ -300,13 +304,13 @@ describe("AnswerActions lazy answer-export loading", () => {
       conversationTitle: props.conversationTitle,
       conversationUrl: realAnswerExport.answerConversationUrl("https://app.notefable.com", props.sessionId, props.messageId),
       savedAt: new Date("2026-12-10T09:00:00.000Z"),
-    });
+    }, t);
     expect(posted.title).toBe(expected.title);
     expect(posted.blocks.map((b) => ({ ...(b as Record<string, unknown>), id: "x" }))).toEqual(
       expected.blocks.map((b) => ({ ...b, id: "x" })),
     );
     expect(dispatched.some((event) => event.type === "notefable:page-created")).toBe(true);
-    expect(findElement(mounted.tree, (el) => el.type === "a" && textOf(el).includes("Open saved page"))).not.toBeNull();
+    expect(findElement(mounted.tree, (el) => el.type === "a" && textOf(el).includes(t("Open saved page")))).not.toBeNull();
   });
 
   it("downloads the exact conversation Markdown file as before and loads answer-export in parallel with the history fetch", async () => {

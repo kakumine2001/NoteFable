@@ -1071,6 +1071,7 @@ export const es: Record<string, string> = {
   "Grid view": "Vista de cuadrícula",
   "Text box": "Cuadro de texto",
   "Upload image": "Subir imagen",
+  "From chat “{title}” · {date}": "Del chat «{title}» · {date}",
   "From chats": "Desde los chats",
   "Generate with AI": "Generar con IA",
   "Design": "Diseño",

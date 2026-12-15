@@ -10,6 +10,9 @@ import {
   prepareNoteMarkdown,
   type AnswerSource,
 } from "./answer-export";
+import { LOCALES } from "./i18n/locale";
+import { messagesFor } from "./i18n/messages";
+import { createTranslator } from "./i18n/translate";
 import { MAX_NOTE_BYTES, validateNoteContent } from "./note-document";
 import { markdownToBlocks } from "./note-markdown";
 
@@ -25,7 +28,8 @@ type Inline = { type: string; text?: string; href?: string; content?: Inline[]; 
 const inline = (block: Node) => (block.content ?? []) as Inline[];
 const textOf = (block: Node) => inline(block).map((entry) => entry.text ?? inline({ content: entry.content } as Node).map((item) => item.text).join("")).join("");
 const flat = (blocks: Node[]): Node[] => blocks.flatMap((block) => [block, ...flat(block.children)]);
-const build = (markdown: string, overrides: Partial<AnswerSource> = {}) => answerToNoteContent(markdown, { ...source, ...overrides }) as { title: string; blocks: Node[] };
+const build = (markdown: string, overrides: Partial<AnswerSource> = {}, t = createTranslator({})) =>
+  answerToNoteContent(markdown, { ...source, ...overrides }, t) as { title: string; blocks: Node[] };
 const expectValid = (result: { title: string; blocks: unknown[] }) =>
   expect(() => validateNoteContent({ title: result.title, icon: null, cover: null, coverPosition: null, blocks: result.blocks })).not.toThrow();
 const wellFormed = (text: string) => expect(() => encodeURIComponent(text)).not.toThrow();
@@ -361,9 +365,9 @@ describe("answerToNoteContent", () => {
     expect(divider.type).toBe("divider");
     expect(divider.content).toBeUndefined();
     expect(inline(paragraph)).toEqual([
-      expect.objectContaining({ type: "text", text: 'Saved from the conversation "' }),
+      expect.objectContaining({ type: "text", text: "From chat “" }),
       expect.objectContaining({ type: "link", href: source.conversationUrl, content: [expect.objectContaining({ text: "Weekly sync" })] }),
-      expect.objectContaining({ type: "text", text: '" on 2026-10-16.' }),
+      expect.objectContaining({ type: "text", text: "” · 2026-10-16" }),
     ]);
     expectValid(result);
   });
@@ -371,8 +375,29 @@ describe("answerToNoteContent", () => {
   it("writes the source as plain text when the link is unusable", () => {
     const result = build("Hello", { conversationUrl: "javascript:alert(1)" });
     expect(inline(result.blocks.at(-1)!).some((entry) => entry.type === "link")).toBe(false);
-    expect(textOf(result.blocks.at(-1)!)).toBe('Saved from the conversation "Weekly sync" on 2026-10-16.');
+    expect(textOf(result.blocks.at(-1)!)).toBe("From chat “Weekly sync” · 2026-10-16");
     expectValid(result);
+  });
+
+  it.each(LOCALES)("writes the %s source and only warns on incomplete notes", (locale) => {
+    const t = createTranslator(messagesFor(locale));
+    const conversationTitle = "章 [x](url) * {date} {title} $&";
+    const footer = t("From chat “{title}” · {date}", { title: conversationTitle, date: "2026-10-16" });
+    const notice = t("Part of the content was too long and was left out.");
+    for (const cutOff of [false, true]) {
+      const result = build("Original", { conversationTitle, cutOff }, t);
+      const last = result.blocks.at(-1)!;
+      expect(textOf(result.blocks[0])).toBe("Original");
+      expect(textOf(last)).toBe(cutOff ? `${footer} · ${notice}` : footer);
+      expect(inline(last)[1]).toMatchObject({ type: "link", href: source.conversationUrl, content: [{ text: conversationTitle }] });
+      expectValid(result);
+    }
+  });
+
+  it("localizes a missing chat title without turning an unsafe URL into a link", () => {
+    const result = build("Hello", { conversationTitle: " ", conversationUrl: "javascript:alert(1)" }, createTranslator(messagesFor("zh")));
+    expect(textOf(result.blocks.at(-1)!)).toBe("来自对话「无标题」 · 2026-10-16");
+    expect(inline(result.blocks.at(-1)!).some((entry) => entry.type === "link")).toBe(false);
   });
 
   it("stays valid with an empty answer", () => {
@@ -387,7 +412,7 @@ describe("answerToNoteContent", () => {
     expectValid(result);
     expect(flat(result.blocks).length).toBeLessThanOrEqual(2000);
     const last = result.blocks.at(-1)!;
-    expect(textOf(last)).toContain("too long to save in full");
+    expect(textOf(last)).toContain("Part of the content was too long and was left out.");
     // 先頭から順に残っている。
     expect(textOf(result.blocks[0])).toBe("Paragraph 0");
     expect(textOf(result.blocks.at(-3)!)).toBe(`Paragraph ${flat(result.blocks).length - 3}`);
@@ -395,19 +420,19 @@ describe("answerToNoteContent", () => {
 
   it("truncates at the size limit and says so", () => {
     const markdown = Array.from({ length: 400 }, () => "x".repeat(5000)).join("\n\n");
-    const result = build(markdown);
+    const result = build(markdown, { cutOff: true }, createTranslator(messagesFor("zh")));
     expectValid(result);
     expect(result.blocks.length).toBeLessThan(400);
     expect(result.blocks.length).toBeGreaterThan(100);
-    expect(new TextEncoder().encode(JSON.stringify({ title: result.title, icon: null, cover: null, coverPosition: null, blocks: result.blocks })).byteLength).toBeLessThanOrEqual(MAX_NOTE_BYTES);
-    expect(textOf(result.blocks.at(-1)!)).toContain("too long to save in full");
+    expect(new TextEncoder().encode(JSON.stringify({ title: result.title, icon: null, cover: null, coverPosition: null, blocks: result.blocks })).byteLength).toBeLessThanOrEqual(MAX_NOTE_BYTES - 2048);
+    expect(textOf(result.blocks.at(-1)!)).toBe("来自对话「Weekly sync」 · 2026-10-16 · 内容太长，超出的部分已省略。");
   });
 
   it("does not fail on a single block larger than the limit", () => {
     const result = build(`\`\`\`\n${"y".repeat(MAX_NOTE_BYTES)}\n\`\`\``);
     expectValid(result);
     expect(result.blocks.map((block) => block.type)).toEqual(["divider", "paragraph"]);
-    expect(textOf(result.blocks[1])).toContain("too long to save in full");
+    expect(textOf(result.blocks[1])).toContain("Part of the content was too long and was left out.");
   });
 
   it("flattens nesting that is deeper than a note can hold", () => {

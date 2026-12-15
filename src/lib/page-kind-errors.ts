@@ -27,8 +27,12 @@ export function requestLocale(request: Request): Locale {
   });
 }
 
+export function translatorForRequest(request: Request) {
+  return createTranslator(messagesFor(requestLocale(request)));
+}
+
 export function translateForRequest(request: Request, text: string) {
-  return createTranslator(messagesFor(requestLocale(request)))(text);
+  return translatorForRequest(request)(text);
 }
 
 export const WRONG_PAGE_KIND = "wrong_page_kind";

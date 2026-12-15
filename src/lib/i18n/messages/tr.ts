@@ -1071,6 +1071,7 @@ export const tr: Record<string, string> = {
   "Grid view": "Izgara görünümü",
   "Text box": "Metin kutusu",
   "Upload image": "Görsel yükle",
+  "From chat “{title}” · {date}": "“{title}” sohbetinden · {date}",
   "From chats": "Sohbetlerden",
   "Generate with AI": "Yapay zekâyla oluştur",
   "Design": "Tasarım",

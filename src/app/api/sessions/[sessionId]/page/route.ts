@@ -11,6 +11,7 @@ import { noteApiError } from "@/lib/note-api";
 import { createNotePage } from "@/lib/note-create";
 import { scheduleNoteEmbeddingSync } from "@/lib/note-embeddings";
 import { NoteValidationError, readNoteRequest, validateNoteContent } from "@/lib/note-document";
+import { translatorForRequest } from "@/lib/page-kind-errors";
 import { prisma } from "@/lib/prisma";
 import { clientNetworkKey, consumeUsage, refundUsage, usageLimitResponse, type UsageTicket } from "@/lib/usage-limits";
 
@@ -88,9 +89,8 @@ export async function POST(request: Request, context: RouteContext) {
       conversationTitle: session.title,
       conversationUrl: answerConversationUrl(new URL(request.url).origin, sessionId),
       savedAt: savedAtFrom(body.savedOn),
-      subject: "page",
       cutOff: generated.cutOff,
-    });
+    }, translatorForRequest(request));
     const content = validateNoteContent({ title, icon: null, cover: null, coverPosition: null, blocks });
     // AI が書いたページなので、ページのメニューから AI の内容として報告できるようにする。
     const page = await createNotePage(user.id, content, { ai: true });

@@ -1079,6 +1079,7 @@ export const zh: Record<string, string> = {
   "Grid view": "网格视图",
   "Text box": "文本框",
   "Upload image": "上传图片",
+  "From chat “{title}” · {date}": "来自对话「{title}」 · {date}",
   "From chats": "从聊天中选择",
   "Generate with AI": "用 AI 生成",
   "Design": "设计",

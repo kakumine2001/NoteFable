@@ -1071,6 +1071,7 @@ export const ko: Record<string, string> = {
   "Grid view": "그리드 보기",
   "Text box": "텍스트 상자",
   "Upload image": "이미지 업로드",
+  "From chat “{title}” · {date}": "‘{title}’ 대화에서 저장 · {date}",
   "From chats": "채팅에서",
   "Generate with AI": "AI로 생성",
   "Design": "디자인",

@@ -20,8 +20,8 @@ import { MAX_TRANSCRIPT_MESSAGES } from "@/lib/chat-page";
 
 const sessionId = "chat12345678901234567890";
 const ticket = { buckets: [{ key: "user:mine", kind: "chat", day: "2026-11-15" }] };
-function post(body: unknown = { model: "claude-haiku-5-5", savedOn: "2026-11-15" }, id = sessionId) {
-  return POST(new Request(`https://notefable.example/api/sessions/${id}/page`, { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) }),
+function post(body: unknown = { model: "claude-haiku-5-5", savedOn: "2026-11-15" }, id = sessionId, headers?: HeadersInit) {
+  return POST(new Request(`https://notefable.example/api/sessions/${id}/page`, { method: "POST", headers, body: typeof body === "string" ? body : JSON.stringify(body) }),
     { params: Promise.resolve({ sessionId: id }) });
 }
 
@@ -67,7 +67,23 @@ describe("POST /api/sessions/:id/page", () => {
     expect(mocks.generate.mock.calls[0][0].transcript).toContain("Earlier messages were left out");
     expect(mocks.generate.mock.calls[0][0].transcript).not.toContain(`m${MAX_TRANSCRIPT_MESSAGES}\n`);
     const last = mocks.create.mock.calls[0][0].data.blocks.at(-1);
-    expect(last.content.at(-1).text).toContain("The page was too long to save in full");
+    expect(last.content.at(-1).text).toContain("Part of the content was too long and was left out.");
+  });
+
+  it.each([
+    [{ "Accept-Language": "ja-JP" }, "チャット「", "」より · 2026-11-15 · 内容が長すぎるため、一部は省略しました。"],
+    [{ "Accept-Language": "ja-JP", cookie: "notefable-locale=zh" }, "来自对话「", "」 · 2026-11-15 · 内容太长，超出的部分已省略。"],
+  ] as const)("localizes the model cutoff notice and chat link for %j", async (headers, before, after) => {
+    mocks.generate.mockResolvedValue({ markdown: "# Kanji basics\n\nPart one", cutOff: true });
+    const response = await post(undefined, sessionId, headers);
+    expect(response.status).toBe(201);
+    expect((await response.json()).partial).toBe(false);
+    const blocks = mocks.create.mock.calls[0][0].data.blocks;
+    expect(blocks.at(-1).content).toMatchObject([
+      { text: before },
+      { type: "link", href: `https://notefable.example/c/${sessionId}`, content: [{ text: "Kanji study" }] },
+      { text: after },
+    ]);
   });
 
   it("rejects a request body over 1 MiB", async () => {

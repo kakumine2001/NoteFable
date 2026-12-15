@@ -6,6 +6,7 @@ import { noteApiError } from "@/lib/note-api";
 import { createNotePage } from "@/lib/note-create";
 import { readNoteRequest, validateNoteContent } from "@/lib/note-document";
 import { scheduleNoteEmbeddingSync } from "@/lib/note-embeddings";
+import { translatorForRequest } from "@/lib/page-kind-errors";
 import { prisma } from "@/lib/prisma";
 import { msg } from "@/lib/i18n/translate";
 
@@ -28,7 +29,7 @@ export async function POST(request: Request) {
       conversationUrl: answerConversationUrl(new URL(request.url).origin, body.sessionId, body.messageId),
       savedAt: savedAtFrom(body.savedOn),
     };
-    const { title, blocks } = answerToNoteContent(body.markdown, source);
+    const { title, blocks } = answerToNoteContent(body.markdown, source, translatorForRequest(request));
     const content = validateNoteContent({ title, icon: null, cover: null, coverPosition: null, blocks });
     const page = await createNotePage(user.id, content);
     scheduleNoteEmbeddingSync(user.id, [page.id]);
