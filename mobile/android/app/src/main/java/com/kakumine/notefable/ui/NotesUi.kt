@@ -387,7 +387,7 @@ internal fun newPageLabel(kind: PageKind): Int = when (kind) {
 
 /**
  * 新建按钮外面的一层（网页 NewPageButton）：[kinds] 只有一种且没有附加菜单项时直接建它，否则在按钮下方开菜单。
- * 给了 [onGenerate] 时菜单末尾有「用 AI 生成」（适用于全部类型）；能建幻灯片且给了 [onImportPptx] 时还有「导入 PowerPoint」。
+ * 给了 [onGenerate] 时菜单末尾有「用 AI 生成」（适用于全部类型）；仅幻灯片分区给了 [onImportPptx] 时还有「导入 PowerPoint」。
  * [label] 是菜单的读屏名字。
  */
 @Composable
@@ -398,7 +398,7 @@ internal fun NewPageMenuAnchor(
     content: @Composable (onClick: () -> Unit) -> Unit,
 ) {
     val generate = onGenerate
-    val importPptx = onImportPptx?.takeIf { PageKind.Slides in kinds }
+    val importPptx = onImportPptx?.takeIf { kinds.singleOrNull() == PageKind.Slides }
     var anchor by remember { mutableStateOf<IntRect?>(null) }
     var open by remember { mutableStateOf(false) }
     Box(modifier.onGloballyPositioned { coords ->
@@ -474,8 +474,7 @@ fun NotesDrawerBody(
     onToggleFavorite: (NotePageSummary) -> Unit = {},
     /** 新建处的统一「用 AI 生成」（笔记 / 白板 / 幻灯片）：分区"+"带 kind，项目"+"带 groupId，页面行"+"带 parentId；null 是没有这个入口。 */
     onGenerate: ((AiGenerateTarget) -> Unit)? = null,
-    /** 新建处的「导入 PowerPoint」（PPTX 导入）：项目的"+"带 groupId，页面行的"+"带 parentId；null 是没有这个入口。 */
-    onImportPptx: ((groupId: String?, parentId: String?) -> Unit)? = null,
+    onImportPptx: (() -> Unit)? = null,
 ) {
     val phase = state.workspaceLoadPhase(projects, projectsLoaded, projectsFailed)
     val busy = state.busy || state.loading || phase == WorkspaceLoadPhase.Loading
@@ -483,7 +482,7 @@ fun NotesDrawerBody(
     val drag = remember(scroll) { DragState(scroll) }
     val projectDrag = remember(scroll) { DragState(scroll) }
     val rowDrag = NoteRowDrag(drag, state, busy, reorder, NoteListSurface.Drawer)
-    val tree = NoteTreeActions(state, onOpen, onMove, onTrash, onChangeIcon, onUploadIcon, onIconStorageLimit, onToggleExpanded, onCreateInside, onRenamePage, onToggleFavorite, onGenerate, onImportPptx)
+    val tree = NoteTreeActions(state, onOpen, onMove, onTrash, onChangeIcon, onUploadIcon, onIconStorageLimit, onToggleExpanded, onCreateInside, onRenamePage, onToggleFavorite, onGenerate)
     val kinds = state.kinds
     val knownProjectIds = remember(projects, projectsLoaded) { if (projectsLoaded) projects.mapTo(HashSet()) { it.id } else null }
     val sections = state.sections(knownProjectIds)
@@ -498,7 +497,7 @@ fun NotesDrawerBody(
             NewPageMenuAnchor(kinds, stringResource(R.string.ws_new_page), { kind -> onCreate(kind, null) },
                 Modifier.padding(horizontal = 10.dp).fillMaxWidth(),
                 onGenerate = onGenerate?.let { { it(AiGenerateTarget()) } },
-                onImportPptx = onImportPptx?.let { { it(null, null) } }) { open ->
+            ) { open ->
                 Row(
                     Modifier.fillMaxWidth().height(42.dp)
                         .clip(RoundedCornerShape(10.dp))
@@ -619,7 +618,6 @@ fun NotesDrawerBody(
                             busy = busy,
                             onCreate = { kind -> onCreate(kind, project.id) },
                             onGenerate = onGenerate?.let { { it(AiGenerateTarget(groupId = project.id)) } },
-                            onImportPptx = onImportPptx?.let { { it(project.id, null) } },
                         )
                         if (open) {
                             Column(
@@ -659,7 +657,7 @@ fun NotesDrawerBody(
                         section.kind, open, busy, onToggle = { onToggleSection(section.kind) }, onCreate = { onCreate(section.kind, null) },
                         modifier = Modifier.dropZone(drag.targetZone == zone).onGloballyPositioned { drag.zones[zone] = it.boundsInWindow() },
                         onGenerate = onGenerate?.let { { it(AiGenerateTarget(kind = section.kind)) } },
-                        onImportPptx = onImportPptx?.takeIf { section.kind == PageKind.Slides }?.let { { it(null, null) } },
+                        onImportPptx = onImportPptx?.takeIf { section.kind == PageKind.Slides },
                     )
                 }
                 if (open) {
@@ -715,12 +713,10 @@ private fun WorkspaceProjectRow(
     busy: Boolean = false,
     onCreate: (PageKind) -> Unit = {},
     onGenerate: (() -> Unit)? = null,
-    onImportPptx: (() -> Unit)? = null,
 ) {
     var moreBounds by remember { mutableStateOf<IntRect?>(null) }
     var rowAnchor by remember { mutableStateOf(IntRect.Zero) }
     var menuAnchor by remember { mutableStateOf<IntRect?>(null) }
-    val importPptx = onImportPptx?.takeIf { PageKind.Slides in kinds }
     val target = projectDrag.target as? DropTarget.Row
     val lineBefore = target?.id == project.id && !target.after
     val lineAfter = target?.id == project.id && target.after
@@ -802,12 +798,6 @@ private fun WorkspaceProjectRow(
                     MenuItem(stringResource(R.string.slides_generate_with_ai), Lucide.FileText, enabled = !busy && idle, leading = { AppIcon(16.dp) }) {
                         menuAnchor = null
                         onGenerate()
-                    }
-                }
-                if (importPptx != null) {
-                    MenuItem(stringResource(R.string.slides_import_pptx), Lucide.Upload, enabled = !busy && idle) {
-                        menuAnchor = null
-                        importPptx()
                     }
                 }
                 Box(Modifier.padding(horizontal = 8.dp, vertical = 4.8.dp).fillMaxWidth().height(1.dp).background(Sm.Border))
@@ -968,7 +958,6 @@ private class NoteTreeActions(
     val onRename: (NotePageSummary) -> Unit,
     val onToggleFavorite: (NotePageSummary) -> Unit,
     val onGenerate: ((AiGenerateTarget) -> Unit)? = null,
-    val onImportPptx: ((groupId: String?, parentId: String?) -> Unit)? = null,
 ) {
     val openAncestors: Set<String> = state.open?.let { open -> state.ancestors(open.id).mapTo(HashSet()) { it.id } } ?: emptySet()
     fun isOpen(id: String, hasChildren: Boolean) = id in state.expanded || (hasChildren && id in openAncestors)
@@ -985,7 +974,7 @@ private fun NoteTree(page: NotePageSummary, busy: Boolean, rowDrag: NoteRowDrag,
         open = open, onToggle = { tree.onToggle(page.id) }, onCreateInside = { kind -> tree.onCreateInside(page, kind) },
         onRename = tree.onRename, onToggleFavorite = tree.onToggleFavorite,
         onGenerateInside = tree.onGenerate?.let { { it(AiGenerateTarget(parentId = page.id)) } },
-        onImportPptxInside = tree.onImportPptx?.let { { it(null, page.id) } })
+    )
     if (open) {
         Column(
             Modifier.padding(start = 12.dp).fillMaxWidth()
@@ -1115,7 +1104,6 @@ private fun NoteRow(
     onRename: (NotePageSummary) -> Unit = {},
     onToggleFavorite: (NotePageSummary) -> Unit = {},
     onGenerateInside: (() -> Unit)? = null,
-    onImportPptxInside: (() -> Unit)? = null,
 ) {
     val drag = rowDrag.drag
     val target = drag.target as? DropTarget.Row
@@ -1210,13 +1198,6 @@ private fun NoteRow(
                     MenuItem(stringResource(R.string.slides_generate_with_ai), Lucide.FileText, enabled = !busy, leading = { AppIcon(16.dp) }) {
                         menuAnchor = null
                         onGenerateInside()
-                    }
-                }
-                val importPptxInside = onImportPptxInside?.takeIf { PageKind.Slides in kinds }
-                if (importPptxInside != null) {
-                    MenuItem(stringResource(R.string.slides_import_pptx), Lucide.Upload, enabled = !busy) {
-                        menuAnchor = null
-                        importPptxInside()
                     }
                 }
                 Box(Modifier.padding(horizontal = 8.dp, vertical = 4.8.dp).fillMaxWidth().height(1.dp).background(Sm.Border))
@@ -1378,7 +1359,7 @@ fun NotesHome(
                 Text(stringResource(R.string.loading_notes), color = Sm.Muted, fontSize = 14.sp,
                     modifier = Modifier.padding(top = 96.dp, bottom = 16.dp))
             WorkspaceLoadPhase.Error -> Unit
-            WorkspaceLoadPhase.Empty -> if (state.error == null && !projectsFailed) NotesEmpty(state.kinds, busy, onCreate, onImport, onGenerate, onImportPptx)
+            WorkspaceLoadPhase.Empty -> if (state.error == null && !projectsFailed) NotesEmpty(state.kinds, busy, onCreate, onImport, onGenerate)
             WorkspaceLoadPhase.Ready -> NotesHomeList(state, projects, projectsLoaded, busy, rowDrag, onOpen, onCreate, onMove, onOpenProject, onNewProject, onToggleExpanded, onImport, onGenerate, onImportPptx)
         }
     }
@@ -2404,7 +2385,7 @@ private fun shortDate(iso: String): String {
 @Composable
 private fun NotesEmpty(
     kinds: List<PageKind>, busy: Boolean, onCreate: (PageKind) -> Unit, onImport: () -> Unit,
-    onGenerate: ((AiGenerateTarget) -> Unit)?, onImportPptx: (() -> Unit)?,
+    onGenerate: ((AiGenerateTarget) -> Unit)?,
 ) {
     val emblemShape = RoundedCornerShape(16.dp)
     Column(Modifier.fillMaxWidth().padding(top = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -2452,9 +2433,6 @@ private fun NotesEmpty(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             HomeUtilPill(Lucide.Upload, stringResource(R.string.import_markdown), enabled = !busy, onClick = onImport)
-            if (PageKind.Slides in kinds && onImportPptx != null) {
-                HomeUtilPill(Lucide.Upload, stringResource(R.string.slides_import_pptx), enabled = !busy, onClick = onImportPptx)
-            }
         }
         Text(stringResource(R.string.notes_storage_hint), modifier = Modifier.padding(top = 36.dp).widthIn(max = 384.dp),
             color = Faint, fontSize = 12.sp, lineHeight = 19.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)

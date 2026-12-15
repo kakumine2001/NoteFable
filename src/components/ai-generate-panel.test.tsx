@@ -126,6 +126,13 @@ describe("AiGenerateHost & ai-generate-jobs", () => {
     const tree = renderHost();
     expect(tree).not.toBeNull();
     expect(names(tree)).not.toContain("Sparkles");
+    const compose = elements(tree).find((el) => typeof el.type === "function" && el.type.name === "ComposeView")!;
+    const body = (compose.type as (props: unknown) => ReactNode)(compose.props);
+    expect(textOf(body)).toContain("Drawings, diagrams, and boards");
+    expect(elements(body).some((el) => el.type === "select")).toBe(false);
+    expect(elements(body).find((el) => el.type === "textarea")?.props.placeholder).toContain("What should AI draw or organize");
+    const options = elements(body).find((el) => el.props.className === "ai-gen-options-grid is-single")!;
+    expect(names(options).filter(Boolean)).toEqual(["LanguageSelect"]);
 
     const view = getAiGenerate();
     expect(view?.phase).toBe("ready");
@@ -138,6 +145,19 @@ describe("AiGenerateHost & ai-generate-jobs", () => {
     updateAiGenerateDraft((draft) => ({ ...draft, kind: "slides" }));
     const afterSwitch = getAiGenerate();
     expect(afterSwitch?.phase === "ready" && afterSwitch.draft.prompt).toBe("Map photosynthesis");
+  });
+
+  it("sends a freeform whiteboard request without a structure preference", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ scope: "scope-1" }));
+    openAiGenerate({ kind: "whiteboard", prompt: "Draw a person" });
+    await flushMicrotasks();
+    fetchMock.mockResolvedValueOnce(Response.json({ page: { id: "cwb1", kind: "whiteboard", title: "Person" } }, { status: 201 }));
+    await submitAiGenerate();
+    const [url, init] = fetchMock.mock.calls[1];
+    expect(url).toBe("/api/pages/generate");
+    const payload = JSON.parse(init.body);
+    expect(payload).toMatchObject({ kind: "whiteboard", prompt: "Draw a person", language: "auto" });
+    expect(payload).not.toHaveProperty("whiteboardStructure");
   });
 
   it("generates a note via /api/pages/generate and prevents duplicate submit while working", async () => {

@@ -87,11 +87,11 @@ describe("workspace sections", () => {
     expect(showsImportMarkdownForFilter("whiteboard")).toBe(false);
     expect(showsImportMarkdownForFilter("slides")).toBe(false);
 
-    expect(showsImportPowerPointForFilter(all, null)).toBe(true);
+    expect(showsImportPowerPointForFilter(all, null)).toBe(false);
     expect(showsImportPowerPointForFilter(all, "note")).toBe(false);
     expect(showsImportPowerPointForFilter(all, "whiteboard")).toBe(false);
     expect(showsImportPowerPointForFilter(all, "slides")).toBe(true);
-    expect(showsImportPowerPointForFilter(["note", "whiteboard"], null)).toBe(false);
+    expect(showsImportPowerPointForFilter(["note", "whiteboard"], "slides")).toBe(false);
   });
 
   it("locks AI entry kind to the active type tab and restores remembered kind under All", () => {

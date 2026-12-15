@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, ChevronDown, ChevronRight, Ellipsis, FolderInput, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, Smile, Star, StarOff, Trash2, Upload } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronRight, Ellipsis, FolderInput, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, Smile, Star, StarOff, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { AnswerMenu } from "@/components/answer-actions";
 import { AppIcon, NoteFableLogo } from "@/components/app-icon";
@@ -118,7 +118,7 @@ export function NotesSidebar({
   onCreate: (request?: NewPageRequest) => void;
   // 統合「AI で生成」とスライド専用の PowerPoint 取り込みを開く。作り先（種類・プロジェクト・親ページ）はそのまま渡す。
   onGenerate?: (opts?: { kind?: PageKind; groupId?: string; parentId?: string }) => void;
-  onImportPptx?: (placement?: { groupId?: string; parentId?: string }) => void;
+  onImportPptx?: () => void;
   onSearch: () => void;
   onSelect: (id: string) => void;
   onPrefetch?: (id: string, immediate?: boolean) => void;
@@ -243,7 +243,6 @@ export function NotesSidebar({
     onCreate(request);
   };
   const generate = (opts?: { kind?: PageKind; groupId?: string; parentId?: string }) => (onGenerate ? () => onGenerate(opts) : undefined);
-  const importPptx = (placement?: { groupId?: string; parentId?: string }) => (onImportPptx ? () => onImportPptx(placement) : undefined);
   const tree = (page: NotePageSummary): ReactNode => {
     const kids = children.get(page.id) ?? [];
     // Notion と同じく、どのページにも開閉の矢印を出す（サブページがなければ「No pages inside」）。
@@ -319,7 +318,7 @@ export function NotesSidebar({
             }}>
             <Ellipsis size={14} />
           </button>
-          <NewPageButton kinds={kinds} busy={busy} onCreate={(kind) => create({ kind, parentId: page.id })} onGenerate={generate({ parentId: page.id })} onImportPptx={importPptx({ parentId: page.id })} onOpenChange={setAddMenuOpen(`page:${page.id}`)} className="notion-row-action"
+          <NewPageButton kinds={kinds} busy={busy} onCreate={(kind) => create({ kind, parentId: page.id })} onGenerate={generate({ parentId: page.id })} onOpenChange={setAddMenuOpen(`page:${page.id}`)} className="notion-row-action"
             label={t("Add a page inside {title}", { title: page.title })} title={t("Add a page inside")} menuLabel={t("Add a page inside {title}", { title: page.title })}><Plus size={14} /></NewPageButton>
         </span>
       )}
@@ -487,14 +486,14 @@ export function NotesSidebar({
                       aria-expanded={menuOpen}
                       aria-controls={menuOpen ? projectMenuId : undefined}
                       onClick={(event) => {
-                        if (onGenerate || (onImportPptx && kinds.includes("slides"))) void preloadAiCreationDialogs();
+                        if (onGenerate) void preloadAiCreationDialogs();
                         setProjectMenuError("");
                         setProjectMenu({ project, anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: false });
                       }}
                       onKeyDown={(event) => {
                         if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
                         event.preventDefault();
-                        if (onGenerate || (onImportPptx && kinds.includes("slides"))) void preloadAiCreationDialogs();
+                        if (onGenerate) void preloadAiCreationDialogs();
                         setProjectMenuError("");
                         setProjectMenu({ project, anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: event.key === "ArrowUp" });
                       }}
@@ -524,7 +523,7 @@ export function NotesSidebar({
                 <ChevronRight size={12} strokeWidth={2} className={`sidebar-chevron rtl-mirror${open ? " is-open" : ""}`} aria-hidden="true" />
               </button>
               {/* 各分区（ノート・ホワイトボード・スライド）の「+」は、新規作成とその種類を初期選択した「Generate with AI」を出す（スライドは PowerPoint 取り込みも）。 */}
-              <NewPageButton kinds={[section.kind]} busy={busy} onCreate={(kind) => create({ kind })} onGenerate={generate({ kind: section.kind })} onImportPptx={importPptx()} className="notion-icon-button sidebar-heading-add"
+              <NewPageButton kinds={[section.kind]} busy={busy} onCreate={(kind) => create({ kind })} onGenerate={generate({ kind: section.kind })} onImportPptx={section.kind === "slides" ? onImportPptx : undefined} className="notion-icon-button sidebar-heading-add"
                 label={t(PAGE_KIND_NEW_LABELS[section.kind])} menuLabel={t(PAGE_KIND_NEW_LABELS[section.kind])}><Plus size={14.5} strokeWidth={1.9} /></NewPageButton>
             </div>
             {open && section.roots.map(tree)}
@@ -582,7 +581,6 @@ export function NotesSidebar({
           setProjectMenu(null);
         };
         const pinned = Boolean(target.pinned);
-        const canImportPptx = Boolean(onImportPptx && kinds.includes("slides"));
         return (
           <AnswerMenu id={projectMenuId} label={t("Actions for project {name}", { name: target.name })} className="chat-row-menu"
             anchor={projectMenu.anchor} trigger={projectMenu.trigger} focusLast={projectMenu.focusLast} onClose={() => { if (!projectMenuBusy) closeMenu(); }}>
@@ -594,11 +592,6 @@ export function NotesSidebar({
             {onGenerate && (
               <button type="button" role="menuitem" disabled={busy || projectMenuBusy} className="chat-menu-item" aria-haspopup="dialog" {...AI_CREATION_INTENT_HANDLERS} onClick={() => { closeMenu(); onGenerate({ groupId: target.id }); }}>
                 <AppIcon size={15} />{t("Generate with AI")}
-              </button>
-            )}
-            {canImportPptx && onImportPptx && (
-              <button type="button" role="menuitem" disabled={busy || projectMenuBusy} className="chat-menu-item" aria-haspopup="dialog" {...AI_CREATION_INTENT_HANDLERS} onClick={() => { closeMenu(); onImportPptx({ groupId: target.id }); }}>
-                <Upload size={15} aria-hidden="true" />{t("Import PowerPoint")}
               </button>
             )}
             <hr className="chat-menu-divider" />
@@ -669,7 +662,7 @@ export function NotesSidebar({
         }} />}
       <SidebarFooter
         primaryAction={(
-          <NewPageButton kinds={kinds} busy={busy} onCreate={(kind) => create({ kind })} onGenerate={generate()} onImportPptx={importPptx()} className="sidebar-footer-cta" menuLabel={t("New page")}>
+          <NewPageButton kinds={kinds} busy={busy} onCreate={(kind) => create({ kind })} onGenerate={generate()} className="sidebar-footer-cta" menuLabel={t("New page")}>
             <Plus size={15.5} strokeWidth={2.2} aria-hidden="true" />
             <span>{kinds.length > 1 ? t("New") : t("New note")}</span>
             {kinds.length > 1 && <ChevronDown size={13.5} aria-hidden="true" />}

@@ -113,7 +113,6 @@ struct NotesHomeView: View {
                                     aiRememberedKind: $aiRememberedKind,
                                     onCreate: { notes.createNote(kind: $0) },
                                     onGenerate: { router.openAiGenerate($0) },
-                                    onImportPptx: { router.openPptxImport() },
                                     onImport: { importing = true }
                                 )
                             }
@@ -1791,7 +1790,6 @@ private struct NotesEmptyView: View {
     @Binding var aiRememberedKind: PageKind?
     let onCreate: (PageKind) -> Void
     let onGenerate: (AiGenerateTarget) -> Void
-    let onImportPptx: () -> Void
     let onImport: () -> Void
     @Environment(\.layoutDirection) private var layoutDirection
 
@@ -1828,13 +1826,8 @@ private struct NotesEmptyView: View {
             .padding(.top, 24)
             CreateDeckCards(kinds: kinds, busy: busy, onCreate: onCreate)
                 .padding(.top, 14)
-            ChatFlowLayout(spacing: 8, lineSpacing: 8) {
-                NotesHomeUtilPill(icon: Lucide.upload, title: L("import_markdown"), busy: busy, action: onImport)
-                if kinds.contains(.slides) {
-                    NotesHomeUtilPill(icon: Lucide.upload, title: L("slides_import_pptx"), busy: busy, action: onImportPptx)
-                }
-            }
-            .padding(.top, 14)
+            NotesHomeUtilPill(icon: Lucide.upload, title: L("import_markdown"), busy: busy, action: onImport)
+                .padding(.top, 14)
             Text(L("notes_storage_hint"))
                 .font(.nf(12))
                 .nfLineHeight(19, fontSize: 12)

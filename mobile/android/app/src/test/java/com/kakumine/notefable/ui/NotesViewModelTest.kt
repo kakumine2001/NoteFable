@@ -320,7 +320,7 @@ class NotesViewModelTest {
         assertFalse(state.showsImportMarkdownFor(PageKind.Whiteboard))
         assertFalse(state.showsImportMarkdownFor(PageKind.Slides))
 
-        assertTrue(state.showsImportPowerPointFor(null))
+        assertFalse(state.showsImportPowerPointFor(null))
         assertFalse(state.showsImportPowerPointFor(PageKind.Note))
         assertFalse(state.showsImportPowerPointFor(PageKind.Whiteboard))
         assertTrue(state.showsImportPowerPointFor(PageKind.Slides))

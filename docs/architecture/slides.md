@@ -145,7 +145,7 @@
 - **明确兼容边界与逐页报告**：图表（`c:chart`）、SmartArt（`dgm:*`）、视频/音频、动画（`p:timing`）、不支持的转场（`fade` / `push` / `cover` / `uncover` 之外）、EMF/WMF/SVG 图片、外部链接图片、超限图片（单张超 32 MiB 或超像素上限时仅跳过该图而不中止整份导入）、嵌入式 OLE 对象以及单页超出 1,000 元素上限时被省略的额外元素（优先保留幻灯片正文元素而非母版/版式装饰，并裁剪被省略元素引用的图片）均不静默忽略，导入后在完成界面**按页列出**；若文件内含静态预览图（如 `<mc:Fallback><p:pic>`、视频封面或 OLE 预览图），自动按原框位置放入静态图片并注明“已放置静态预览图”。
 - **安全与硬上限**：文件大小上限 50 MB、页数上限 200 页；流式校验解压后总字节数不超过 160 MiB（防 ZIP 炸弹）；拒绝含 `<!DOCTYPE` / `<!ENTITY` 的 XML（防 XXE / 实体扩展）；忽略所有 `TargetMode="External"` 媒体/资源关系（仅允许安全协议超链接），绝不发起外部请求；按二进制魔数识别图片，仅接收 PNG / JPEG / GIF / WebP，解码前解析文件头拒绝超过 2500 万像素或单边超过 10,000 px 的超大图片；最终 `CanvasData` 序列化后不得超过 2 MiB。
 - **原子建页与清理**：所有图片先经 `POST /api/pages/files` 上传为当前用户的 `NOTE_FILE`（计入存储额度，单张超 4 MiB 时在客户端无损缩图/转码）并在全部转换成功后一次性 `POST /api/pages` 建页，不留半成品页面；用户取消、遇到 413 `storage_limit` 或任一步失败时调用 `DELETE /api/pages/files` 清理本次已上传但未被任何页面引用的文件（只删本人且未被引用的 `NOTE_FILE`）。
-- **入口**：网页、Android、iOS 所有“新建幻灯片”入口（侧栏新建、项目 `+`、页面 `+`、幻灯片分区 `+`、工作区首页顶部工具区［仅 All 与 Slides 显示］与空状态）以及幻灯片编辑器顶栏“…”菜单与工具栏均提供 **Import PowerPoint**；Android（`PptxImportScreen.kt` + `RememberWebFileChooser`）与 iOS（`PptxImportScreen.swift` + `NoteEditorWebView`）通过常驻 `/note-embed` 承载同一导入窗口。
+- **入口**：网页、Android、iOS 仅在侧栏幻灯片分区 `+`、工作区首页 Slides 标签、幻灯片编辑器的“…”菜单提供 **Import PowerPoint**，网页桌面端另保留幻灯片工具栏入口。All、空状态、通用新建菜单、页面行 `+`、项目行与项目主页不显示导入。Android（`PptxImportScreen.kt` + `RememberWebFileChooser`）与 iOS（`PptxImportScreen.swift` + `NoteEditorWebView`）通过常驻 `/note-embed` 承载同一导入窗口。
 
 ## 已知限制
 

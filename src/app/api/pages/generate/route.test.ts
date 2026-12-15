@@ -141,9 +141,9 @@ describe("POST /api/pages/generate", () => {
     expect(mocks.embed).toHaveBeenCalledWith("mine", [page.id]);
   });
 
-  it("generates an editable mindmap whiteboard by default and marks ai: true", async () => {
+  it("generates an editable native mindmap and marks ai: true", async () => {
     mocks.generate.mockResolvedValueOnce({
-      text: "# Neural Networks\n\n```mermaid\nmindmap\n  root((Neural Networks))\n    Layers\n      Input\n      Hidden\n    Training\n      Backprop\n```",
+      text: JSON.stringify({ title: "Neural Networks", elements: [{ type: "mindmap", source: "Neural Networks\n  Layers\n    Input\n    Hidden\n  Training\n    Backprop" }] }),
       cutOff: false,
     });
     const res = await post({
@@ -166,7 +166,7 @@ describe("POST /api/pages/generate", () => {
     expect(elementTypes).not.toContain("image");
   });
 
-  it("generates a structured sticky-note board when whiteboardStructure is board", async () => {
+  it("generates a structured sticky-note board for a legacy client", async () => {
     mocks.generate.mockResolvedValueOnce({
       text: JSON.stringify({
         title: "Product SWOT",
@@ -187,6 +187,41 @@ describe("POST /api/pages/generate", () => {
     const elementTypes = (mocks.createCanvas.mock.calls[0][2].data.elements as { type: string }[]).map((e) => e.type);
     expect(elementTypes).toContain("frame");
     expect(elementTypes).toContain("stickynote");
+  });
+
+  it("retries invalid drawings once with feedback, accepting only owned page cards", async () => {
+    mocks.findPages.mockResolvedValueOnce([{ id: "cnote1", kind: "note", title: "Sketch", icon: "🎨", blocks: [] }]);
+    const scene = (pageId: string) => ({ cutOff: false, text: JSON.stringify({ title: "Drawing", elements: [
+      { type: "line", points: [[10, 5], [20, 6]] }, { type: "pageCard", x: 30, y: 40, pageId },
+    ] }) });
+    mocks.generate.mockResolvedValueOnce(scene("unknown")).mockResolvedValueOnce(scene("cnote1"));
+    const res = await post({ kind: "whiteboard", prompt: "Sketch", noteIds: ["cnote1"], clientRequestId: requestId });
+    expect(res.status).toBe(201);
+    expect(mocks.generate).toHaveBeenCalledTimes(2);
+    const retry = mocks.generate.mock.calls[1][0];
+    expect(retry.instructions).toContain("draw a person");
+    expect(retry.input[0].content).toContain("cnote1");
+    expect(retry.input.at(-1).content).toContain("pageCard");
+    expect(mocks.createCanvas).toHaveBeenCalledTimes(1);
+    expect(mocks.createCanvas.mock.calls[0][2].data.elements).toContainEqual(expect.objectContaining({ link: "/app?view=pages&page=cnote1" }));
+    expect(mocks.refund).not.toHaveBeenCalled();
+  });
+
+  it("refunds a rejected scene without creating a partial whiteboard", async () => {
+    const invalid = { text: '{"elements":[{"type":"image"}]}', cutOff: false };
+    mocks.generate.mockResolvedValueOnce(invalid).mockResolvedValueOnce(invalid);
+    const res = await post({ kind: "whiteboard", prompt: "Sketch", clientRequestId: requestId });
+    expect(res.status).toBe(422);
+    expect(mocks.generate).toHaveBeenCalledTimes(2);
+    expect(mocks.refund).toHaveBeenCalledTimes(1);
+    expect(mocks.createCanvas).not.toHaveBeenCalled();
+  });
+
+  it("rejects missing reference notes before consuming quota", async () => {
+    const res = await post({ kind: "whiteboard", prompt: "Sketch", noteIds: ["cnote1"], clientRequestId: requestId });
+    expect(res.status).toBe(404);
+    expect(mocks.consume).not.toHaveBeenCalled();
+    expect(mocks.generate).not.toHaveBeenCalled();
   });
 
   it("delimits referenced notes as private data and verifies ownership with deletedAt: null", async () => {

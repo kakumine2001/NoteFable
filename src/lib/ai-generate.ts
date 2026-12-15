@@ -15,9 +15,6 @@ export type AiDirectGenerateKind = (typeof AI_DIRECT_GENERATE_KINDS)[number];
 export const NOTE_GENERATE_STYLES = ["auto", "study-guide", "outline", "summary", "checklist"] as const;
 export type NoteGenerateStyle = (typeof NOTE_GENERATE_STYLES)[number];
 
-export const WHITEBOARD_GENERATE_STRUCTURES = ["auto", "mindmap", "flowchart", "sequence", "timeline", "board"] as const;
-export type WhiteboardGenerateStructure = (typeof WHITEBOARD_GENERATE_STRUCTURES)[number];
-
 export const MAX_AI_PROMPT_CHARS = MAX_TOPIC_CHARS;
 export const MAX_AI_SOURCE_NOTES = MAX_MESSAGE_NOTES;
 
@@ -26,18 +23,8 @@ export type NoteGenerateOptions = {
   language: "auto" | Locale;
 };
 
-export type WhiteboardGenerateOptions = {
-  structure: WhiteboardGenerateStructure;
-  language: "auto" | Locale;
-};
-
 export const DEFAULT_NOTE_GENERATE_OPTIONS: NoteGenerateOptions = {
   style: "auto",
-  language: "auto",
-};
-
-export const DEFAULT_WHITEBOARD_GENERATE_OPTIONS: WhiteboardGenerateOptions = {
-  structure: "auto",
   language: "auto",
 };
 
@@ -47,7 +34,6 @@ export type AiGenerateRequest = {
   noteIds: string[];
   language: "auto" | Locale;
   noteStyle: NoteGenerateStyle;
-  whiteboardStructure: WhiteboardGenerateStructure;
   groupId: string | null;
   parentId: string | null;
   model: string | null;
@@ -73,16 +59,6 @@ export function parseNoteGenerateOptions(value: unknown): NoteGenerateOptions | 
   if (!(NOTE_GENERATE_STYLES as readonly string[]).includes(style as string)) return null;
   if (language !== "auto" && !isLocale(language)) return null;
   return { style: style as NoteGenerateStyle, language };
-}
-
-export function parseWhiteboardGenerateOptions(value: unknown): WhiteboardGenerateOptions | null {
-  if (value === undefined) return { ...DEFAULT_WHITEBOARD_GENERATE_OPTIONS };
-  if (!isObject(value)) return null;
-  const structure = value.structure ?? DEFAULT_WHITEBOARD_GENERATE_OPTIONS.structure;
-  const language = value.language ?? DEFAULT_WHITEBOARD_GENERATE_OPTIONS.language;
-  if (!(WHITEBOARD_GENERATE_STRUCTURES as readonly string[]).includes(structure as string)) return null;
-  if (language !== "auto" && !isLocale(language)) return null;
-  return { structure: structure as WhiteboardGenerateStructure, language };
 }
 
 function parsePlacement(value: unknown): string | null | undefined {
@@ -118,8 +94,8 @@ export function parseAiGenerateRequest(value: unknown): AiGenerateRequest | null
   const noteStyle = value.noteStyle ?? DEFAULT_NOTE_GENERATE_OPTIONS.style;
   if (!(NOTE_GENERATE_STYLES as readonly string[]).includes(noteStyle as string)) return null;
 
-  const whiteboardStructure = value.whiteboardStructure ?? DEFAULT_WHITEBOARD_GENERATE_OPTIONS.structure;
-  if (!(WHITEBOARD_GENERATE_STRUCTURES as readonly string[]).includes(whiteboardStructure as string)) return null;
+  // Older tabs still send a structure preference. The scene prompt chooses the tools.
+  if (value.whiteboardStructure != null && typeof value.whiteboardStructure !== "string") return null;
 
   const groupId = parsePlacement(value.groupId !== undefined ? value.groupId : value.projectId);
   const parentId = parsePlacement(value.parentId);
@@ -133,7 +109,6 @@ export function parseAiGenerateRequest(value: unknown): AiGenerateRequest | null
     noteIds,
     language,
     noteStyle: noteStyle as NoteGenerateStyle,
-    whiteboardStructure: whiteboardStructure as WhiteboardGenerateStructure,
     groupId,
     parentId,
     model,

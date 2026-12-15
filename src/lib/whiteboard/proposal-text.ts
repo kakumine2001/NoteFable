@@ -16,10 +16,10 @@ const ELEMENT_TYPES: Record<string, string> = {
   rectangle: msg("Rectangle"), ellipse: msg("Ellipse"), diamond: msg("Diamond"), stickynote: msg("Sticky note"),
   text: msg("Text"), arrow: msg("Arrow"), line: msg("Line"), freedraw: msg("Pen"), image: msg("Image"),
   // 名前の無い枠は、サーバー（getElementLabel）が "Frame" を名前にする。
-  Frame: msg("Frame"),
+  Frame: msg("Frame"), highlighter: msg("Highlighter"), Whiteboard: msg("Whiteboard"),
 };
-// AI が足せる種類（ai-edit.ts の AI_SHAPE_TYPES）。
-const SHAPE_TYPES = new Set(["rectangle", "ellipse", "diamond", "stickynote", "text"]);
+// AI が足せる種類（ai-drawing.ts の DRAW_TYPES）。
+const SHAPE_TYPES = new Set(["rectangle", "ellipse", "diamond", "stickynote", "text", "line", "arrow", "freedraw", "highlighter"]);
 const COLOR_NAMES: Record<string, string> = {
   default: msg("Default"), neutral: msg("Default"), yellow: msg("Yellow"), blue: msg("Blue"), green: msg("Green"),
   orange: msg("Orange"), red: msg("Red"), purple: msg("Purple"), teal: msg("Teal"), pink: msg("Pink"), gray: msg("Gray"), grey: msg("Gray"),
@@ -53,6 +53,7 @@ const TEXT = {
   ungroup: msg("Ungroup {count} elements"),
   labelled: msg("{type}: {text}"),
   empty: msg("(empty)"),
+  style: msg("Style"), gridOn: msg("Grid on"), gridOff: msg("Grid off"),
   unnamed: msg("(unnamed)"),
   color: msg("Color: {color}"),
   strokeStyle: msg("Line style: {style}"),
@@ -104,7 +105,8 @@ function endpoints(pair: string, t: Translate) {
 function added(change: ProposalChange, target: ElementsTarget, t: Translate): ProposalChange {
   const { after } = change;
   const { name } = target;
-  if (after === undefined || name === undefined) return change;
+  if (after === undefined) return change;
+  if (name === undefined) return { ...change, after: localizeWhiteboardSummary(after, t) };
   const quoted = `Frame "${name}"`;
   if (after === quoted) return { ...change, after: t(TEXT.frame, { name }) };
   if (after.startsWith(`${quoted} (`)) {
@@ -141,6 +143,8 @@ function updateSummary(after: string, t: Translate) {
   const parts = after.split(" · ");
   const settings: string[] = [];
   const last = () => parts[parts.length - 1] ?? "";
+  if (last() === "Style") { parts.pop(); settings.unshift(t(TEXT.style)); }
+  if (last() === "grid: on" || last() === "grid: off") settings.unshift(t(parts.pop() === "grid: on" ? TEXT.gridOn : TEXT.gridOff));
   const size = /^size: (small|medium|large|xl)$/.exec(last());
   if (size) { parts.pop(); settings.unshift(t(TEXT.textSize, { size: t(TEXT_SIZES[size[1]]) })); }
   const style = /^style: (solid|dashed|dotted)$/.exec(last());
@@ -233,13 +237,13 @@ export function localizeWhiteboardChange(change: ProposalChange, t: Translate): 
 
 // 新しい白板の提案の概要（Mermaid の図、または枠と要素の一覧）を表示用に訳す。
 export function localizeWhiteboardSummary(content: string, t: Translate): string {
-  const diagram = /^Diagram \(([A-Za-z0-9-]+), ([0-9]+) elements?\)$/.exec(content);
-  const kind = diagram ? lookup(DIAGRAM_KINDS, diagram[1]) : undefined;
-  if (diagram && kind) return counted(diagram[2], TEXT.diagramOne, TEXT.diagram, t, { kind: t(kind) });
   return content.split("\n").map((line) => {
+    const diagram = /^Diagram \(([A-Za-z0-9-]+), ([0-9]+) elements?\)$/.exec(line);
+    const kind = diagram ? lookup(DIAGRAM_KINDS, diagram[1]) : undefined;
+    if (diagram && kind) return counted(diagram[2], TEXT.diagramOne, TEXT.diagram, t, { kind: t(kind) });
     const frame = /^Frame "([^\n]*)" \(([0-9]+) items?\)$/.exec(line);
     if (frame) return counted(frame[2], TEXT.frameItemOne, TEXT.frameItems, t, { name: frame[1] });
-    const item = /^- (rectangle|ellipse|diamond|stickynote|text): ([^\n]*)$/.exec(line);
+    const item = /^- (rectangle|ellipse|diamond|stickynote|text|line|arrow|freedraw|highlighter): ([^\n]*)$/.exec(line);
     if (item) return `- ${t(TEXT.labelled, { type: typeName(item[1], t), text: item[2] })}`;
     return line;
   }).join("\n");

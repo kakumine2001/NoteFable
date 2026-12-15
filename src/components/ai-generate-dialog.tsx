@@ -28,10 +28,8 @@ import {
   MAX_AI_PROMPT_CHARS,
   MAX_AI_SOURCE_NOTES,
   NOTE_GENERATE_STYLES,
-  WHITEBOARD_GENERATE_STRUCTURES,
   type AiGenerateKind,
   type NoteGenerateStyle,
-  type WhiteboardGenerateStructure,
 } from "@/lib/ai-generate";
 import { newAiGenerateDraft, type AiGenerateDraft } from "@/lib/ai-generate-draft";
 import {
@@ -97,13 +95,13 @@ const MAX_LISTED_NOTES = 100;
 
 const KIND_SUBTITLES: Record<AiGenerateKind, string> = {
   note: msg("Structured document"),
-  whiteboard: msg("Editable mind map or diagram"),
+  whiteboard: msg("Drawings, diagrams, and boards"),
   slides: msg("Outline and slide deck"),
 };
 
 const KIND_PLACEHOLDERS: Record<AiGenerateKind, string> = {
   note: msg("What should the note cover? Write a topic, outline, or instructions…"),
-  whiteboard: msg("What should the whiteboard map out? Write a topic, process, or structure…"),
+  whiteboard: msg("What should AI draw or organize on the whiteboard? Describe a sketch, diagram, mind map, or board…"),
   slides: msg("What should the slides be about? Write a topic or key instructions…"),
 };
 
@@ -113,15 +111,6 @@ const NOTE_STYLE_LABELS: Record<NoteGenerateStyle, string> = {
   outline: msg("Outline"),
   summary: msg("Summary"),
   checklist: msg("Checklist"),
-};
-
-const WHITEBOARD_STRUCTURE_LABELS: Record<WhiteboardGenerateStructure, string> = {
-  auto: msg("Auto (mind map)"),
-  mindmap: msg("Mind map"),
-  flowchart: msg("Flowchart"),
-  sequence: msg("Sequence diagram"),
-  timeline: msg("Timeline"),
-  board: msg("Sticky-note board"),
 };
 
 const TONE_LABELS: Record<SlidesTone, string> = {
@@ -574,7 +563,6 @@ function hasDraftContent(draft: AiGenerateDraft): boolean {
     || Boolean(draft.slidesOutline)
     || draft.language !== fresh.language
     || draft.noteStyle !== fresh.noteStyle
-    || draft.whiteboardStructure !== fresh.whiteboardStructure
     || JSON.stringify(draft.slidesOptions) !== JSON.stringify(fresh.slidesOptions);
 }
 
@@ -739,22 +727,7 @@ function ComposeView({
           )}
 
           {activeKind === "whiteboard" && (
-            <div className="ai-gen-options-grid">
-              <label className="slides-wizard-field">
-                <span className="slides-wizard-label">{t("Structure")}</span>
-                <select
-                  className="notes-dialog-input"
-                  value={draft.whiteboardStructure}
-                  onChange={(event) => updateAiGenerateDraft((current) => ({
-                    ...current,
-                    whiteboardStructure: event.target.value as WhiteboardGenerateStructure,
-                  }))}
-                >
-                  {WHITEBOARD_GENERATE_STRUCTURES.map((structure) => (
-                    <option key={structure} value={structure}>{t(WHITEBOARD_STRUCTURE_LABELS[structure])}</option>
-                  ))}
-                </select>
-              </label>
+            <div className="ai-gen-options-grid is-single">
               <LanguageSelect
                 label={t("Output language")}
                 value={draft.language}

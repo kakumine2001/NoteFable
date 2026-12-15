@@ -10,10 +10,11 @@ enum WhiteboardProposalText {
     private static let elementTypes = [
         "rectangle": "Rectangle", "ellipse": "Ellipse", "diamond": "Diamond", "stickynote": "Sticky note",
         "text": "Text", "arrow": "Arrow", "line": "Line", "freedraw": "Pen", "image": "Image",
+        "highlighter": "Highlighter", "Whiteboard": "Whiteboard",
         // 没有名字的框，服务端（getElementLabel）拿 "Frame" 当名字。
         "Frame": "Frame",
     ]
-    private static let shapeTypes = ["rectangle", "ellipse", "diamond", "stickynote", "text"]
+    private static let shapeTypes = ["rectangle", "ellipse", "diamond", "stickynote", "text", "line", "arrow", "freedraw", "highlighter"]
     private static let colorNames = [
         "default": "Default", "neutral": "Default", "yellow": "Yellow", "blue": "Blue", "green": "Green",
         "orange": "Orange", "red": "Red", "purple": "Purple", "teal": "Teal", "pink": "Pink", "gray": "Gray", "grey": "Gray",
@@ -39,7 +40,7 @@ enum WhiteboardProposalText {
     private static let deletedList = ChatRegex(#"\A([\s\S]*?)( \(\+[0-9]+\))?\z"#)
     private static let diagramText = ChatRegex(#"\ADiagram \(([A-Za-z0-9-]+), ([0-9]+) elements?\)\z"#)
     private static let frameLine = ChatRegex(#"\AFrame "([^\n]*)" \(([0-9]+) items?\)\z"#)
-    private static let itemLine = ChatRegex(#"\A- (rectangle|ellipse|diamond|stickynote|text): ([^\n]*)\z"#)
+    private static let itemLine = ChatRegex(#"\A- (rectangle|ellipse|diamond|stickynote|text|line|arrow|freedraw|highlighter): ([^\n]*)\z"#)
 
     /// 白板提案的一处改动换成当前语言（只用于 pageKind 是白板的提案）。
     static func change(_ change: ProposalChange, _ system: SystemTextTranslator) -> ProposalChange {
@@ -58,10 +59,10 @@ enum WhiteboardProposalText {
 
     /// 新白板提案的概要（Mermaid 图，或框和元素的清单）换成当前语言。
     static func summary(_ content: String, _ system: SystemTextTranslator) -> String {
-        if let diagram = groups(diagramText, content), let kind = diagramKinds[diagram[1] ?? ""] {
-            return counted(diagram[2] ?? "", "Diagram ({kind}, 1 element)", "Diagram ({kind}, {count} elements)", system, ["kind": system.t(kind)])
-        }
         return content.components(separatedBy: "\n").map { line -> String in
+            if let diagram = groups(diagramText, line), let kind = diagramKinds[diagram[1] ?? ""] {
+                return counted(diagram[2] ?? "", "Diagram ({kind}, 1 element)", "Diagram ({kind}, {count} elements)", system, ["kind": system.t(kind)])
+            }
             if let frame = groups(frameLine, line) {
                 return counted(frame[2] ?? "", "Frame “{name}” (1 item)", "Frame “{name}” ({count} items)", system, ["name": frame[1] ?? ""])
             }
@@ -141,8 +142,12 @@ enum WhiteboardProposalText {
     }
 
     private static func added(_ change: ProposalChange, count: Int, name: String?, _ system: SystemTextTranslator) -> ProposalChange {
-        guard let after = change.after, let name else { return change }
+        guard let after = change.after else { return change }
         var next = change
+        guard let name else {
+            next.after = summary(after, system)
+            return next
+        }
         let quoted = "Frame \"\(name)\""
         if same(after, quoted) {
             next.after = system.t("Frame “{name}”", ["name": name])
@@ -184,6 +189,10 @@ enum WhiteboardProposalText {
         var parts = after.components(separatedBy: " · ")
         var settings: [String] = []
         func last() -> String { parts.last ?? "" }
+        if last() == "Style" { settings.insert(system.t(parts.removeLast()), at: 0) }
+        if last() == "grid: on" || last() == "grid: off" {
+            settings.insert(system.t(parts.removeLast() == "grid: on" ? "Grid on" : "Grid off"), at: 0)
+        }
         if let size = groups(sizeSegment, last()) {
             parts.removeLast()
             settings.insert(system.t("Text size: {size}", ["size": system.t(textSizes[size[1] ?? ""] ?? "")]), at: 0)

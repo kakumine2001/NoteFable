@@ -10,6 +10,8 @@
   "Pen",
   "Image",
   "Frame",
+  "Highlighter",
+  "Whiteboard",
   "Default",
   "Yellow",
   "Blue",
@@ -59,12 +61,167 @@
   "Ungroup {count} elements",
   "{type}: {text}",
   "(empty)",
+  "Style",
+  "Grid on",
+  "Grid off",
   "(unnamed)",
   "Color: {color}",
   "Line style: {style}",
   "Text size: {size}"
  ],
  "changes": [
+  {
+   "input": {
+    "op": "add",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "highlighter"
+    },
+    "after": "highlighter: (empty)"
+   },
+   "expected": {
+    "op": "add",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "‹Highlighter›"
+    },
+    "after": "‹‹Highlighter›: ‹(empty)››"
+   }
+  },
+  {
+   "input": {
+    "op": "add",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "freedraw"
+    },
+    "after": "freedraw: (empty)"
+   },
+   "expected": {
+    "op": "add",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "‹Pen›"
+    },
+    "after": "‹‹Pen›: ‹(empty)››"
+   }
+  },
+  {
+   "input": {
+    "op": "add",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "Next"
+    },
+    "after": "arrow: Next"
+   },
+   "expected": {
+    "op": "add",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "Next"
+    },
+    "after": "‹‹Arrow›: Next›"
+   }
+  },
+  {
+   "input": {
+    "op": "add",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 3
+    },
+    "after": "Diagram (mindmap, 3 elements)"
+   },
+   "expected": {
+    "op": "add",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 3
+    },
+    "after": "‹Diagram (‹mind map›, 3 elements)›"
+   }
+  },
+  {
+   "input": {
+    "op": "update",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "Whiteboard"
+    },
+    "after": "color: #eeeeee · grid: on"
+   },
+   "expected": {
+    "op": "update",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "‹Whiteboard›"
+    },
+    "after": "‹Color: #eeeeee› · ‹Grid on›"
+   }
+  },
+  {
+   "input": {
+    "op": "update",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "Whiteboard"
+    },
+    "after": "grid: off"
+   },
+   "expected": {
+    "op": "update",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "‹Whiteboard›"
+    },
+    "after": "‹Grid off›"
+   }
+  },
+  {
+   "input": {
+    "op": "update",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "line"
+    },
+    "after": "style: dashed · Style"
+   },
+   "expected": {
+    "op": "update",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "‹Line›"
+    },
+    "after": "‹Line style: ‹Dashed›› · ‹Style›"
+   }
+  },
   {
    "input": {
     "op": "add",
@@ -1519,6 +1676,10 @@
   }
  ],
  "summaries": [
+  {
+   "input": "- highlighter: ×1\nDiagram (mindmap, 3 elements)\n- line: ×2\n- freedraw: ×4\n- arrow: Next",
+   "expected": "- ‹‹Highlighter›: ×1›\n‹Diagram (‹mind map›, 3 elements)›\n- ‹‹Line›: ×2›\n- ‹‹Pen›: ×4›\n- ‹‹Arrow›: Next›"
+  },
   {
    "input": "Diagram (flowchart, 5 elements)",
    "expected": "‹Diagram (‹flowchart›, 5 elements)›"

@@ -2379,7 +2379,7 @@ export default function Home() {
     <NotesSidebar pages={notes.pages} activeId={notes.openingId ?? (notesList ? null : notes.activeId)} busy={notes.busy}
       onCreate={(request) => { setSidebarOpen(false); createNote(request); }}
       onGenerate={(opts) => { setSidebarOpen(false); generatePage(opts); }}
-      onImportPptx={(placement) => { setSidebarOpen(false); importPptx(placement); }} onSearch={() => setSearchOpen(true)} onSelect={(id) => { setSidebarOpen(false); openNote(id); }}
+      onImportPptx={() => { setSidebarOpen(false); importPptx(); }} onSearch={() => setSearchOpen(true)} onSelect={(id) => { setSidebarOpen(false); openNote(id); }}
       onPrefetch={notes.prefetch} onCancelPrefetch={notes.cancelPrefetch}
       onDelete={deleteNote} deleteError={notes.trashError} onClose={closeSidebar} onWorkspaceChange={changeWorkspace}
       projects={chatProjects} projectsLoaded={chatProjectsLoaded || chatProjectsHydrated} projectsLoading={chatProjectsLoading && !chatProjectsHydrated}
@@ -2811,7 +2811,6 @@ export default function Home() {
                 onOpenNote={(noteId) => openNoteFromLink(noteId)}
                 onCreatePage={createPageFromProjectHub}
                 onGeneratePage={(opts) => generatePage(opts)}
-                onImportPptx={(placement) => importPptx(placement)}
                 onProjectSaved={saveProject}
                 onUpdateProject={patchChatProject}
                 onDeleteProject={async (projectId) => Boolean(await changeChatProject("DELETE", undefined, projectId))}

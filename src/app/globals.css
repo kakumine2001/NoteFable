@@ -7665,6 +7665,7 @@ dialog.notes-dialog.ai-gen-dialog[open] {
   grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
   gap: 0.75rem;
 }
+.ai-gen-options-grid.is-single { grid-template-columns: minmax(0, 1fr); }
 .ai-gen-slides-options {
   display: flex;
   flex-direction: column;

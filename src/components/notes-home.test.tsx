@@ -151,7 +151,6 @@ describe("NotesHome page-type order and exclusive filters", () => {
     expect(byClass(tree, "ws-home-utils").flatMap((el) => elements(el).filter((c) => c.type === "button").map((c) => textOf(c).trim()))).toEqual([
       "New project",
       "Import Markdown",
-      "Import PowerPoint",
     ]);
     expect(byClass(tree, "notes-recent-name").map((el) => textOf(el).trim())).toEqual([
       "Loose Board",
@@ -177,7 +176,6 @@ describe("NotesHome page-type order and exclusive filters", () => {
     expect(byClass(allMenu, "ws-menu-item").map((el) => textOf(el).trim())).toEqual([
       "New project",
       "Import Markdown",
-      "Import PowerPoint",
     ]);
 
     const noteMenu = renderHome("note", PAGES, PROJECTS, { moreMenuOpen: true });

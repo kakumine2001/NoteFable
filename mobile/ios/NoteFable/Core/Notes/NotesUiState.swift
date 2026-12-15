@@ -277,9 +277,9 @@ struct NotesUiState: Equatable, Sendable {
         activeFilter == nil || activeFilter == .note
     }
 
-    /// 首页「导入 PowerPoint」仅对 All 和 Slides 且开放幻灯片时显示（网页 showsImportPowerPointForFilter，Android `showsImportPowerPointFor`）。
+    /// 首页「导入 PowerPoint」仅对 Slides 且开放幻灯片时显示（网页 showsImportPowerPointForFilter，Android `showsImportPowerPointFor`）。
     func showsImportPowerPoint(for activeFilter: PageKind?) -> Bool {
-        kinds.contains(.slides) && (activeFilter == nil || activeFilter == .slides)
+        kinds.contains(.slides) && activeFilter == .slides
     }
 
     /// 首页「最近编辑」按筛选标签过滤后的列表，按更新时间倒序取前 [limit] 篇。

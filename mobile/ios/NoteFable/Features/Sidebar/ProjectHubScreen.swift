@@ -492,7 +492,6 @@ struct ProjectHubView: View {
     }
 
     private func knowledgeAddMenu(kinds: [PageKind], notesBusy: Bool, filesCount: Int) -> some View {
-        let showImportPptx = kinds.contains(.slides)
         let filesFull = filesCount >= MAX_PROJECT_FILES
         return Menu {
             ForEach(kinds, id: \.self) { kind in
@@ -510,14 +509,6 @@ struct ProjectHubView: View {
                 NFMascotMenuLabel(title: L("slides_generate_with_ai"), icon: app.appIcon.icon)
             }
             .disabled(notesBusy)
-            if showImportPptx {
-                Button {
-                    _ = Task { @MainActor in router.openPptxImport(PptxImportTarget(groupId: project.id)) }
-                } label: {
-                    NFMenuLabel(title: L("slides_import_pptx"), icon: Lucide.upload)
-                }
-                .disabled(notesBusy)
-            }
             if detail != nil {
                 Divider()
                 Button {

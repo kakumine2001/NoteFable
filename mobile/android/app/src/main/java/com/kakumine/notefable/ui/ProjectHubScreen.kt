@@ -99,7 +99,6 @@ internal fun ProjectHubBody(
     kinds: List<PageKind> = listOf(PageKind.Note),
     onCreatePage: ((PageKind) -> Unit)? = null,
     onGeneratePage: (() -> Unit)? = null,
-    onImportPptx: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val downloadFile = rememberNoteFileDownloader((context.applicationContext as NoteFableApp).api)
@@ -571,7 +570,6 @@ internal fun ProjectHubBody(
     }
 
     addMenuAnchor?.let { anchor ->
-        val importPptx = onImportPptx?.takeIf { PageKind.Slides in kinds }
         val filesFull = files.size >= MAX_PROJECT_FILES
         ActionsMenu(anchor, stringResource(R.string.attach_add), { addMenuAnchor = null }, animated = true) {
             if (onCreatePage != null) {
@@ -582,19 +580,11 @@ internal fun ProjectHubBody(
                         onCreatePage(kind)
                     }
                 }
-                if (onGeneratePage != null || importPptx != null) {
-                    Box(Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth().height(1.dp).background(Sm.Border))
-                }
                 if (onGeneratePage != null) {
+                    Box(Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth().height(1.dp).background(Sm.Border))
                     MenuItem(stringResource(R.string.slides_generate_with_ai), Lucide.FileText, leading = { AppIcon(16.dp) }) {
                         addMenuAnchor = null
                         onGeneratePage()
-                    }
-                }
-                if (importPptx != null) {
-                    MenuItem(stringResource(R.string.slides_import_pptx), Lucide.Upload) {
-                        addMenuAnchor = null
-                        importPptx()
                     }
                 }
             }
