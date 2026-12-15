@@ -856,7 +856,7 @@ private struct RecentNotesCarousel: View {
                     ForEach(recent) { page in
                         let shape = RoundedRectangle(cornerRadius: 14)
                         let iconShape = RoundedRectangle(cornerRadius: 9)
-                        let title = page.title.isEmpty ? L("sb_untitled") : page.title
+                        let title = displayPageTitle(page.title, kind: page.kind)
                         Button {
                             onOpen(page.id)
                         } label: {
@@ -885,7 +885,7 @@ private struct RecentNotesCarousel: View {
                                     Text(title)
                                         .font(.nf(13.5, weight: 600))
                                         .nfLineHeight(18, fontSize: 13.5)
-                                        .foregroundStyle(Sm.ink)
+                                        .foregroundStyle(isUntitledPageTitle(page.title) ? Sm.muted : Sm.ink)
                                         .lineLimit(2)
                                         .multilineTextAlignment(.leading)
                                         .offset(y: -8)
@@ -1685,17 +1685,17 @@ private struct NotesHomeItem: View {
                 }
                 .buttonStyle(.pressable(cornerRadius: 6))
                 .padding(.leading, 4)
-                .accessibilityLabel(expanded ? L("pg_collapse_title", page.title) : L("pg_expand_title", page.title))
+                .accessibilityLabel(L(expanded ? "pg_collapse_title" : "pg_expand_title", displayPageTitle(page.title, kind: page.kind)))
             }
             Button {
                 if !reorder.swallowsTap() { notes.openNote(pageId) }
             } label: {
                 HStack(spacing: 10) {
                     NotesHomeIconTile(icon: page.icon, kind: page.kind)
-                    Text(page.title)
+                    Text(displayPageTitle(page.title, kind: page.kind))
                         .font(.nf(15.5, weight: 530))
                         .nfLineHeight(22, fontSize: 15.5)
-                        .foregroundStyle(Sm.text)
+                        .foregroundStyle(isUntitledPageTitle(page.title) ? Sm.muted : Sm.text)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(noteShortDate(page.updatedAt))
@@ -1723,7 +1723,7 @@ private struct NotesHomeItem: View {
             .buttonStyle(.pressable(cornerRadius: 7))
             .padding(.trailing, 4)
             .disabled(busy)
-            .accessibilityLabel(L("move_title_to_project", page.title))
+            .accessibilityLabel(L("move_title_to_project", displayPageTitle(page.title, kind: page.kind)))
         }
         .overlay(alignment: .top) {
             if showTopDivider { NFDivider() }
@@ -1757,10 +1757,10 @@ private struct NotesHomeFavoriteItem: View {
         } label: {
             HStack(spacing: 10) {
                 NotesHomeIconTile(icon: page.icon, kind: page.kind)
-                Text(page.title)
+                Text(displayPageTitle(page.title, kind: page.kind))
                     .font(.nf(15.5, weight: 530))
                     .nfLineHeight(22, fontSize: 15.5)
-                    .foregroundStyle(Sm.text)
+                    .foregroundStyle(isUntitledPageTitle(page.title) ? Sm.muted : Sm.text)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if multiKind {

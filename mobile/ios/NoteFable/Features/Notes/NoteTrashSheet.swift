@@ -182,10 +182,10 @@ private struct NoteTrashRow: View {
                 NoteIconGlyph(item.icon, emojiSize: 17, iconSize: 16, kind: item.kind)
                     .frame(width: 24, height: 24)
                 VStack(alignment: .leading, spacing: 1.6) {
-                    Text(item.title)
+                    Text(displayPageTitle(item.title, kind: item.kind))
                         .font(.nf(15, weight: 500))
                         .nfLineHeight(22.5, fontSize: 15)
-                        .foregroundStyle(Sm.text)
+                        .foregroundStyle(isUntitledPageTitle(item.title) ? Sm.muted : Sm.text)
                         .lineLimit(1)
                     Text(trashTimeLabel(item))
                         .font(.nf(12))

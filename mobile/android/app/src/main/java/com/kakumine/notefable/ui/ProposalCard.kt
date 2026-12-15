@@ -111,7 +111,7 @@ internal fun ProposalCard(
             proposal = proposal,
             state = state,
             icon = if (note) Lucide.FilePenLine else pageKindIcon(kind),
-            title = stringResource(R.string.proposal_edit_title, proposal.pageTitle),
+            title = stringResource(R.string.proposal_edit_title, displayPageTitle(proposal.pageTitle, kind)),
             label = stringResource(if (note) R.string.proposal_edit_label else R.string.proposal_edit_page_label),
             applyLabel = stringResource(R.string.proposal_apply),
             doneBadge = stringResource(if (proposal.autoApplied) R.string.proposal_applied_auto else R.string.proposal_applied),
@@ -121,8 +121,8 @@ internal fun ProposalCard(
             if (proposal.titleBefore != null || proposal.titleAfter != null) {
                 Change {
                     Op(stringResource(R.string.proposal_rename))
-                    Before(proposal.titleBefore.orEmpty())
-                    After(proposal.titleAfter.orEmpty())
+                    Before(displayPageTitle(proposal.titleBefore, kind))
+                    After(displayPageTitle(proposal.titleAfter, kind))
                 }
             }
             proposal.changes.forEach { ChangeItem(it, kind) }
@@ -132,13 +132,13 @@ internal fun ProposalCard(
             state = state,
             icon = if (note) Lucide.FilePlus2 else pageKindIcon(kind),
             title = when (kind) {
-                PageKind.Whiteboard -> stringResource(R.string.proposal_new_whiteboard_title, proposal.title)
-                PageKind.Slides -> stringResource(R.string.proposal_new_slides_title, proposal.title)
+                PageKind.Whiteboard -> stringResource(R.string.proposal_new_whiteboard_title, displayPageTitle(proposal.title, kind))
+                PageKind.Slides -> stringResource(R.string.proposal_new_slides_title, displayPageTitle(proposal.title, kind))
                 // 上传的图片图标放不进标题，只放表情（网页 noteIconText）。
                 PageKind.Note -> stringResource(
                     R.string.proposal_new_title,
                     NoteIcons.text(proposal.icon)?.takeIf { it.isNotEmpty() }?.let { " $it" }.orEmpty(),
-                    proposal.title,
+                    displayPageTitle(proposal.title, kind),
                 )
             },
             label = stringResource(if (note) R.string.proposal_new_label else R.string.proposal_new_page_label),
@@ -153,8 +153,8 @@ internal fun ProposalCard(
             openLabel = openLabel,
             actions = actions,
         ) {
-            // 建成子页面时，先说建在哪一页里（标题是空的显示 Untitled）。
-            proposal.parentTitle?.let { parent -> Op(stringResource(R.string.proposal_inside, parent.ifEmpty { stringResource(R.string.sb_untitled) })) }
+            // 建成子页面时，先说建在哪一页里。
+            proposal.parentTitle?.let { parent -> Op(stringResource(R.string.proposal_inside, displayPageTitle(parent))) }
             val content = if (kind == PageKind.Whiteboard) WhiteboardProposalText.summary(proposal.content, rememberSystemText()) else proposal.content
             // 空のページの一行は、本文も改动（缩略图）も無いときだけ（网页と同じ）。
             if (content.isNotEmpty() || proposal.changes.isEmpty()) Change {

@@ -104,7 +104,6 @@ internal fun ProjectHubBody(
     val context = LocalContext.current
     val downloadFile = rememberNoteFileDownloader((context.applicationContext as NoteFableApp).api)
     val scope = rememberCoroutineScope()
-    val untitled = stringResource(R.string.sb_untitled)
     val initialDetail = remember(project.id) { sidebar.cachedProjectDetail(project.id) }
     var detail by remember(project.id) { mutableStateOf(initialDetail) }
     var detailVerified by remember(project.id) { mutableStateOf(false) }
@@ -523,7 +522,6 @@ internal fun ProjectHubBody(
                                     val alwaysIncluded = page.id in linkedNoteIds
                                     HubKnowledgePageRow(
                                         note = page,
-                                        untitled = untitled,
                                         badge = if (alwaysIncluded) stringResource(R.string.sb_always_included) else null,
                                         onClick = { onOpenNote(page.id) },
                                         onRemove = if (alwaysIncluded) ({ removeLinkedNote(page.id) }) else null,
@@ -541,7 +539,6 @@ internal fun ProjectHubBody(
                                 externalNotes.forEach { note ->
                                     HubKnowledgePageRow(
                                         note = note,
-                                        untitled = untitled,
                                         badge = null,
                                         onClick = { onOpenNote(note.id) },
                                         onRemove = { removeLinkedNote(note.id) },
@@ -970,7 +967,6 @@ private fun KnowledgeSectionHeader(title: String, hint: String? = null) {
 @Composable
 private fun HubKnowledgePageRow(
     note: ChatProjectNote,
-    untitled: String,
     badge: String?,
     onClick: () -> Unit,
     onRemove: (() -> Unit)? = null,
@@ -978,7 +974,7 @@ private fun HubKnowledgePageRow(
 ) {
     val kindLabel = stringResource(pageKindLabel(note.kind))
     val ago = formatShortRelativeTime(note.updatedAt)
-    val noteTitle = note.title.ifBlank { untitled }
+    val noteTitle = displayPageTitle(note.title, note.kind)
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)),
         verticalAlignment = Alignment.CenterVertically,
@@ -996,7 +992,7 @@ private fun HubKnowledgePageRow(
             Column(Modifier.weight(1f)) {
                 Text(
                     noteTitle,
-                    color = Sm.Ink,
+                    color = pageTitleColor(note.title, Sm.Ink),
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,

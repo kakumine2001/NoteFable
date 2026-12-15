@@ -162,8 +162,8 @@ private struct NotesDialogContent: View {
             EmptyView()
         case .renamePage(let page):
             GroupNameDialog(
-                title: L("pg_rename_page"), initial: page.title, submitLabel: L("save"),
-                placeholder: L("pg_page_title"), maxLength: 200, busy: $busy, close: close,
+                title: L("pg_rename_page"), initial: editablePageTitle(page.title), submitLabel: L("save"),
+                placeholder: L(untitledPageTitleKey(for: page.kind)), maxLength: 200, busy: $busy, close: close,
                 onSubmit: { title in await notes.renamePage(page.id, title: title) }
             )
         case .deleteProject(let project):
@@ -171,7 +171,7 @@ private struct NotesDialogContent: View {
         case .trashNote(let page):
             NotesConfirmDialog(
                 title: L("trash_note_title"),
-                message: L("trash_note_body", page.title, TRASH_RETENTION_DAYS)
+                message: L("trash_note_body", displayPageTitle(page.title, kind: page.kind), TRASH_RETENTION_DAYS)
                     + (notes.state.children(page.id).isEmpty ? "" : " " + L("pg_subpages_to_trash")),
                 confirmLabel: L("move_to_trash"),
                 error: notes.state.error,
@@ -400,7 +400,7 @@ private struct MoveNoteDialog: View {
     var body: some View {
         let state = app.notes.state
         let projects = app.sidebar.state.projects
-        NFDialogTitle(L("move_note_to", page.title))
+        NFDialogTitle(L("move_note_to", displayPageTitle(page.title, kind: page.kind)))
         VStack(spacing: 2) {
             // 子页面不在任何项目的最上层，所以项目都不打勾（noteMoveGroupChecked）。
             NFOptionRow(L("no_project"), isSelected: noteMoveGroupChecked(page, groupId: nil)) { move(nil) }
@@ -480,9 +480,9 @@ private struct MoveNoteDialog: View {
         } label: {
             HStack(spacing: 8) {
                 NFIconTile(emoji: target.page.icon, fallback: pageKindIcon(target.page.kind), box: 20, glyph: 15)
-                Text(target.page.title)
+                Text(displayPageTitle(target.page.title, kind: target.page.kind))
                     .font(.nf(15, weight: checked ? 600 : 400))
-                    .foregroundStyle(Sm.text)
+                    .foregroundStyle(isUntitledPageTitle(target.page.title) ? Sm.muted : Sm.text)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if checked {

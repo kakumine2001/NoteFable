@@ -92,7 +92,7 @@ internal fun ChatRecentNotes(
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 3.2.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (page in recent) {
-                val title = page.title.ifEmpty { stringResource(R.string.sb_untitled) }
+                val title = displayPageTitle(page.title, page.kind)
                 val attached = selected.any { it.id == page.id }
                 val canToggle = enabled && (attached || selected.size < MAX_MESSAGE_NOTES)
                 val shape = RoundedCornerShape(14.4.dp)
@@ -116,7 +116,7 @@ internal fun ChatRecentNotes(
                             }
                             // The icon overlaps the strip by 16dp, so the title starts 4dp below it.
                             Column(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 20.dp, bottom = 10.dp)) {
-                                Text(title, color = Sm.Text, fontSize = 14.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold,
+                                Text(title, color = pageTitleColor(page.title), fontSize = 14.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Spacer(Modifier.weight(1f))
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -249,6 +249,8 @@ mobile/android/
 
 ## 笔记
 
+空白标题和去除首尾空白后恰为 `Untitled` 的标题都视为未命名。原生界面按笔记、白板、幻灯片分别用浅色显示本地化的 `sb_untitled`、`ws_new_whiteboard`、`ws_new_slides`，读屏和页面选择器筛选也用同一名称。重命名时输入框留空，以该名称作占位符。新建请求仍发送 `Untitled`，不把占位文案写回页面或草稿。
+
 列表、项目和回收站是原生界面，直接调用网页用的接口（`data/Notes.kt`、`NoteFableApi`）：`GET /api/pages`、新建 `POST /api/pages`（和网页一样发空白的 Untitled）、移到回收站 `DELETE /api/pages/:id`、移到项目 `PUT /api/pages/:id/group`、回收站 `GET / DELETE /api/pages/trash`（清空时带 `before=` 最新一条的删除时间）、`POST / DELETE /api/pages/trash/:id`。项目列表、新建、编辑、置顶、重排与删除全部统一走 `SidebarViewModel` 与 `/api/chat-projects*`（工作区不再维护第二份 `groups` 模型，也不再调用旧的 `/api/pages/groups*` 写接口）。项目折叠状态存在本机（网页存在 localStorage）。
 
 - 拖动排序（网页 `ReorderRowButton`）：侧栏和首页的页面行以及侧栏的项目行都没有单独的把手，长按行主体后拖（与聊天侧栏共用 `ui/ReorderDrag.kt`）。页面放到别的页面前 / 后走 `POST /api/pages/reorder`（目标在别的项目里时服务端顺便把它移过去，返回新顺序，`NotesViewModel.applyOrder` 按网页 `byPosition` 重排）；页面放到项目行 / 项目小标题上移进该项目，放到侧栏的分区标题、首页的 "Workspace" 标题或 "No project" 小标题上移出项目，走 `PUT /api/pages/:id/group`，侧栏里移进折叠着的项目时把它展开。项目行在聊天侧栏或工作区侧栏拖动到另一个项目前 / 后走 `POST /api/chat-projects/reorder`，两边立刻共享新顺序。排序请求同一时间只做一次，上一次没完时提示 "Wait for the previous move to finish."；新建 / 移到回收站进行中和正在移动的那一篇不能拖。失败时在那一行下面显示服务端原句（经词典翻译）或 "Could not move the item. Try again."，只显示在发起拖动的那个列表里（抽屉盖在首页上时两个列表同时在组合里）。网页的键盘上下移动在原生版没有。单元测试：`NotesViewModelTest`、`NotesApiTest`、`SidebarViewModelTest`。

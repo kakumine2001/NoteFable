@@ -44,10 +44,10 @@ struct NoteShareDialog: View {
             } else if let s = activeShare {
                 if let inherited = s.inheritedFrom {
                     VStack(alignment: .leading, spacing: 8) {
-                        let title = inherited.title.isEmpty ? L("sb_untitled") : inherited.title
+                        let title = displayPageTitle(inherited.title)
                         Text(s.excludeFromParent ? L("share_excluded_parent", title) : L("share_via_parent", title))
                             .font(.nf(13, weight: 500))
-                            .foregroundStyle(Sm.text)
+                            .foregroundStyle(isUntitledPageTitle(inherited.title) ? Sm.muted : Sm.text)
                         if let inheritedUrl = s.inheritedUrl, !inheritedUrl.isEmpty {
                             urlRow(url: inheritedUrl, key: "inherited")
                         }

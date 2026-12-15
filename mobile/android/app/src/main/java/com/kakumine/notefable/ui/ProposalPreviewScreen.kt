@@ -80,8 +80,8 @@ internal fun ProposalPreviewScreen(
     BackHandler(onBack = onClose)
 
     val title = when (proposal) {
-        is Proposal.Edit -> stringResource(R.string.proposal_edit_title, proposal.pageTitle)
-        is Proposal.Create -> proposal.title
+        is Proposal.Edit -> stringResource(R.string.proposal_edit_title, displayPageTitle(proposal.pageTitle, proposal.pageKind))
+        is Proposal.Create -> displayPageTitle(proposal.title, proposal.pageKind)
     }
 
     Column(
@@ -103,7 +103,7 @@ internal fun ProposalPreviewScreen(
             LucideIcon(pageKindIcon(proposal.pageKind), 16.dp, Sm.Text, strokeWidth = 2f)
             Text(
                 title,
-                color = Sm.Text,
+                color = if (proposal is Proposal.Create) pageTitleColor(proposal.title) else Sm.Text,
                 fontSize = 15.sp,
                 lineHeight = 20.sp,
                 fontWeight = FontWeight.SemiBold,

@@ -119,7 +119,7 @@ func noteMoveTargets(_ state: NotesUiState, moving pageId: String) -> [NoteMoveT
 func filterNoteMoveTargets(_ targets: [NoteMoveTarget], _ filter: String) -> [NoteMoveTarget] {
     let query = ApiText.trim(filter).lowercased()
     if query.isEmpty { return targets }
-    return targets.filter { $0.page.title.lowercased().contains(query) }.map { NoteMoveTarget(page: $0.page, depth: 0) }
+    return targets.filter { displayPageTitle($0.page.title, kind: $0.page.kind).lowercased().contains(query) }.map { NoteMoveTarget(page: $0.page, depth: 0) }
 }
 
 /// 首页「最近编辑」的卡片列表（网页 notes-home-text.ts 的 recentPages）：按更新时间倒序取前几篇。
