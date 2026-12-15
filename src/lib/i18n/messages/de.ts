@@ -924,6 +924,7 @@ export const de: Record<string, string> = {
   "Image description": "Bildbeschreibung",
   "A watercolor illustration of a lighthouse at dawn": "Ein Aquarell von einem Leuchtturm im Morgengrauen",
   "Shape": "Form",
+  "Aspect ratio": "Seitenverhältnis",
   "Landscape": "Querformat",
   "Square": "Quadratisch",
   "Portrait": "Hochformat",

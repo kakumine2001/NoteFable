@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -12,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   consumeUsage: vi.fn(),
   refundUsage: vi.fn(),
   usageLimitResponse: vi.fn(),
+  issuePageImageReportToken: vi.fn(),
 }));
 
 vi.mock("@/lib/image-routing", () => ({ chooseImageModel: mocks.chooseImageModel }));
@@ -22,6 +24,13 @@ vi.mock("@/lib/image-generation", async (load) => ({
   createImageApiEdit: mocks.createImageApiEdit,
   findGeneratedImage: mocks.findGeneratedImage,
 }));
+vi.mock("@/lib/page-image-report-token", async (load) => {
+  const actual = await load<typeof import("@/lib/page-image-report-token")>();
+  return {
+    ...actual,
+    issuePageImageReportToken: mocks.issuePageImageReportToken.mockImplementation(actual.issuePageImageReportToken),
+  };
+});
 vi.mock("@/lib/stored-files", () => ({
   assertStorageRoom: mocks.assertStorageRoom,
   storeFile: mocks.storeFile,
@@ -39,7 +48,7 @@ import { POST } from "./route";
 
 const SAMPLE_PNG_BYTES = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC", "base64");
 const SAMPLE_PNG_BASE64 = SAMPLE_PNG_BYTES.toString("base64");
-const SAMPLE_JPEG_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+const TRUNCATED_JPEG_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
 const SAMPLE_GIF_BYTES = Buffer.from("GIF89a\x01\x00\x01\x00", "latin1");
 
 function makeRequest(body: unknown) {
@@ -74,6 +83,34 @@ describe("POST /api/pages/images", () => {
     mocks.findGeneratedImage.mockReturnValue(SAMPLE_PNG_BASE64);
     mocks.storeFile.mockResolvedValue(undefined);
     mocks.refundUsage.mockResolvedValue(undefined);
+  });
+
+  it.each([undefined, "auto", "unknown", 42])("lets the model choose the ratio for size %s", async (size) => {
+    const response = await POST(makeRequest({ prompt: "coast", size }));
+    expect(response.status).toBe(201);
+    expect(mocks.createImageApiGeneration).toHaveBeenCalledWith("coast", "auto", "auto", expect.anything());
+    expect(await response.json()).toMatchObject({ width: 1, height: 1, size: SAMPLE_PNG_BYTES.length });
+  });
+
+  it("returns displayed dimensions for a rotated JPEG", async () => {
+    const jpeg = await sharp({ create: { width: 120, height: 45, channels: 3, background: "white" } })
+      .withMetadata({ orientation: 6 }).jpeg().toBuffer();
+    mocks.findGeneratedImage.mockReturnValue(jpeg.toString("base64"));
+    const response = await POST(makeRequest({ prompt: "a tower" }));
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({ width: 45, height: 120, mimeType: "image/jpeg" });
+  });
+
+  it("measures the stored output after fitting an oversized, rotated PNG", async () => {
+    const png = await sharp({ create: { width: 1800, height: 900, channels: 3, background: "white" } })
+      .withMetadata({ orientation: 8 }).png({ compressionLevel: 0 }).toBuffer();
+    expect(png.byteLength).toBeGreaterThan(4 * 1024 * 1024);
+    mocks.findGeneratedImage.mockReturnValue(png.toString("base64"));
+    const response = await POST(makeRequest({ prompt: "skyscraper" }));
+    expect(response.status).toBe(201);
+    const stored = mocks.storeFile.mock.calls[0][1].buffer;
+    expect(await sharp(stored).metadata()).toMatchObject({ width: 900, height: 1800, format: "webp" });
+    expect(await response.json()).toMatchObject({ width: 900, height: 1800, mimeType: "image/webp", size: stored.byteLength });
   });
 
   it("refunds a truncated image instead of saving a broken preview", async () => {
@@ -153,9 +190,10 @@ describe("POST /api/pages/images", () => {
     );
   });
 
-  it("allows omitting the prompt when referenceImage is present and accepts size auto", async () => {
-    const sketch = new File([SAMPLE_JPEG_BYTES], "board.jpg", { type: "image/jpeg" });
-    const response = await POST(makeMultipartRequest({ size: "auto", referenceImage: sketch }));
+  it.each([undefined, "auto", "invalid"])("accepts a sketch without a prompt and uses auto for size %s", async (size) => {
+    const validJpeg = await sharp({ create: { width: 4, height: 4, channels: 3, background: "white" } }).jpeg().toBuffer();
+    const sketch = new File([new Uint8Array(validJpeg)], "board.jpg", { type: "image/jpeg" });
+    const response = await POST(makeMultipartRequest({ size, referenceImage: sketch }));
     expect(response.status).toBe(201);
     const json = await response.json();
     expect(json.prompt.length).toBeGreaterThan(10);
@@ -168,9 +206,12 @@ describe("POST /api/pages/images", () => {
     );
   });
 
-  it("rejects unsupported reference formats (GIF / non-image) and oversized sketches before consuming usage", async () => {
+  it("rejects unsupported, corrupted, and oversized reference sketches before consuming usage", async () => {
     const gif = new File([SAMPLE_GIF_BYTES], "anim.gif", { type: "image/png" });
     expect((await POST(makeMultipartRequest({ referenceImage: gif }))).status).toBe(400);
+
+    const corruptedJpeg = new File([TRUNCATED_JPEG_BYTES], "corrupted.jpg", { type: "image/jpeg" });
+    expect((await POST(makeMultipartRequest({ referenceImage: corruptedJpeg }))).status).toBe(400);
 
     const text = new File([Buffer.from("not an image")], "fake.png", { type: "image/png" });
     expect((await POST(makeMultipartRequest({ referenceImage: text }))).status).toBe(400);
@@ -183,6 +224,15 @@ describe("POST /api/pages/images", () => {
 
     expect(mocks.consumeUsage).not.toHaveBeenCalled();
     expect(mocks.createImageApiEdit).not.toHaveBeenCalled();
+  });
+
+  it("refunds usage and avoids storing an orphan file when report token signing fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.issuePageImageReportToken.mockRejectedValueOnce(new Error("Missing signing secret"));
+    const response = await POST(makeRequest({ prompt: "A calm lighthouse" }));
+    expect(response.status).toBeGreaterThanOrEqual(500);
+    expect(mocks.storeFile).not.toHaveBeenCalled();
+    expect(mocks.refundUsage).toHaveBeenCalledWith({ id: "ticket-1" });
   });
 
   it("retries createImageApiEdit once on transient failure and refunds quota when both attempts fail", async () => {

@@ -924,6 +924,7 @@ export const th: Record<string, string> = {
   "Image description": "คำอธิบายรูปภาพ",
   "A watercolor illustration of a lighthouse at dawn": "ภาพสีน้ำของประภาคารยามรุ่งอรุณ",
   "Shape": "รูปทรง",
+  "Aspect ratio": "อัตราส่วนภาพ",
   "Landscape": "แนวนอน",
   "Square": "สี่เหลี่ยมจัตุรัส",
   "Portrait": "แนวตั้ง",

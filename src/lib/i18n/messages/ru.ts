@@ -924,6 +924,7 @@ export const ru: Record<string, string> = {
   "Image description": "Описание изображения",
   "A watercolor illustration of a lighthouse at dawn": "Акварельная иллюстрация маяка на рассвете",
   "Shape": "Фигура",
+  "Aspect ratio": "Соотношение сторон",
   "Landscape": "Альбомная",
   "Square": "Квадрат",
   "Portrait": "Книжная",

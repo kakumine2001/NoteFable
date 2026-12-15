@@ -932,6 +932,7 @@ export const zh: Record<string, string> = {
   "Image description": "图片描述",
   "A watercolor illustration of a lighthouse at dawn": "黎明时分灯塔的水彩插画",
   "Shape": "形状",
+  "Aspect ratio": "画面比例",
   "Landscape": "横向",
   "Square": "方形",
   "Portrait": "纵向",

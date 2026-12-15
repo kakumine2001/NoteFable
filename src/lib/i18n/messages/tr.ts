@@ -924,6 +924,7 @@ export const tr: Record<string, string> = {
   "Image description": "Görsel açıklaması",
   "A watercolor illustration of a lighthouse at dawn": "Şafakta bir deniz fenerinin suluboya çizimi",
   "Shape": "Şekil",
+  "Aspect ratio": "En boy oranı",
   "Landscape": "Yatay",
   "Square": "Kare",
   "Portrait": "Dikey",
