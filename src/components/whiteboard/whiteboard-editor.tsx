@@ -26,7 +26,7 @@ import { effectivePageCardOf, MAX_PAGE_CARD_BATCH, pageCardLabel, pageCardOf, pa
 import { importPdfPages, MAX_PDF_IMPORT_PAGES, type PdfImportResult } from "@/lib/whiteboard/pdf-import";
 import { pageFindMatches, registerPageFind } from "@/lib/page-find";
 import { consumeWhiteboardReveal, WHITEBOARD_REVEAL_EVENT, type WhiteboardRevealDetail } from "@/lib/whiteboard/reveal";
-import { fitStoredWhiteboard, generatedImageDataOf, isStoredFileUrl, sceneToStored, storedToScene, type StoredWhiteboard, type WhiteboardElement } from "@/lib/whiteboard/scene";
+import { fitStoredWhiteboard, generatedImageDataOf, isStoredFileUrl, sceneToStored, storedToScene, type StoredWhiteboard } from "@/lib/whiteboard/scene";
 import { hitTestGeneratedImage, placeSketchGeneratedImage, type SketchBounds } from "@/lib/whiteboard/sketch-to-image";
 import { MAX_CANVAS_BYTES, MAX_WHITEBOARD_ELEMENTS } from "@/lib/canvas-document";
 import { uploadWhiteboardImage } from "@/lib/whiteboard/upload";
@@ -46,7 +46,7 @@ import { applyMindmapChange, fitMindmapNodeToText, MindmapOverlay, templateLabel
 import {
   addMindmapChild, addMindmapSibling, collapsedMindmapNodes, collapseMindmapNode, deleteMindmapNodes, exceedsWhiteboardLimit, expandMindmapNode, expandWithFrameChildren,
   findMindmapNode, includesMindmapNode, liveMindmapNodeIds, mindmapCutExtras, mindmapDropTarget, mindmapFinder, mindmapRemovalCleanup, mindmapRootsOf, mindmapSelection,
-  prepareMindmapRestore, remapMindmapDuplicateScene, reparentMindmapNode, setMindmapDirection,
+  prepareMindmapRestore, remapMindmapDuplicateScene, rememberHiddenBindings, reparentMindmapNode, setMindmapDirection,
   type MindmapChange, type SceneElement,
 } from "@/lib/whiteboard/mindmap/editing";
 import { MINDMAP_DATA_KEY, mindmapDataOf, type MindmapDirection } from "@/lib/whiteboard/mindmap/model";
@@ -245,6 +245,8 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
   }, []);
 
   // ---- 保存 ----
+  const initialBindings = useMemo(() => rememberHiddenBindings(asScene(initial.elements)), [initial]);
+  const hiddenBindings = useRef(initialBindings);
   const uploads = useRef(new Map<string, UploadState>());
   const uploadedUrls = useRef(new Map<string, { url: string; mimeType: string }>());
   // 開いた時からこの白板が持っている note-files のファイル（サーバーが持ち主を確かめ済み）。貼り付けで来た note-files の URL は、
@@ -301,8 +303,10 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
 
   // scene から保存の形を作って渡す。
   const emit = useCallback(({ elements, files, appState }: SceneRefs) => {
+    const scene = asScene(elements);
+    const bindings = hiddenBindings.current(scene);
     const { data: stored } = sceneToStored({
-      elements: elements as unknown as WhiteboardElement[],
+      elements: bindings.size ? scene.map((item) => bindings.has(item.id) ? { ...item, ...bindings.get(item.id) } : item) : scene,
       files: files as unknown as Parameters<typeof sceneToStored>[0]["files"],
       appState,
       uploaded: uploadedUrls.current,
@@ -693,6 +697,9 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
     if (exceedsWhiteboardLimit(elements, prepared)) {
       setNotice({ text: msg("This branch can't be expanded: a whiteboard can hold up to {max} elements."), vars: { max: MAX_WHITEBOARD_ELEMENTS } });
       return false;
+    }
+    for (const [id, binding] of hiddenBindings.current(elements, prepared.restored)) {
+      prepared.patches.set(id, { ...prepared.patches.get(id), ...binding });
     }
     const applied = applyMindmapChange(api, prepared, roots, options);
     if (applied && change.edit) startEditingNode(change.edit, true);
@@ -1172,6 +1179,7 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
     if (touched.current || latestData.current === appliedData.current) return null;
     appliedData.current = latestData.current;
     const scene = storedToScene(latestData.current);
+    hiddenBindings.current = rememberHiddenBindings(scene.elements as SceneElement[]);
     for (const id of Object.keys(scene.files)) knownFiles.current.add(id);
     target.addFiles(Object.values(scene.files) as unknown as BinaryFileData[]);
     target.updateScene({ elements: scene.elements as unknown as ExcalidrawElement[], appState: scene.appState as Partial<AppState> as never, captureUpdate: CaptureUpdateAction.NEVER });

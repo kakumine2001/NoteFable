@@ -4,7 +4,7 @@ import { MAX_WHITEBOARD_ELEMENTS, validateCanvasData } from "@/lib/canvas-docume
 import {
   addMindmapChild, addMindmapSibling, bindMindmapEdges, collapsedMindmapNodes, collapseMindmapNode, composeMindmapScene, deleteMindmapNodes, detachMindmapEdges, exceedsWhiteboardLimit,
   expandMindmapNode, expandWithFrameChildren, includesMindmapNode, insertMindmapElements, liveMindmapNodeIds, mindmapCutExtras, mindmapDropTarget, mindmapRemovalCleanup,
-  mindmapRootsOf, mindmapSelection, prepareMindmapRestore, readMindmapTrees, relayoutMindmap, remapMindmapDuplicates, remapMindmapDuplicateScene, reparentMindmapNode, setMindmapDirection,
+  mindmapRootsOf, mindmapSelection, prepareMindmapRestore, readMindmapTrees, relayoutMindmap, remapMindmapDuplicates, remapMindmapDuplicateScene, rememberHiddenBindings, reparentMindmapNode, setMindmapDirection,
   type MindmapChange, type MindmapSceneTools, type SceneElement,
 } from "@/lib/whiteboard/mindmap/editing";
 import { mindmapSkeletons, type MindmapSkeleton } from "@/lib/whiteboard/mindmap/elements";
@@ -150,6 +150,27 @@ describe("reparenting", () => {
 });
 
 describe("collapsing", () => {
+  it("preserves manual arrow ends over repeated saves and restores only unchanged ends of expanding topics", () => {
+    const { elements } = sample();
+    const startBinding = { elementId: "n3", mode: "orbit", fixedPoint: [1, 0.5] };
+    const endBinding = { elementId: "n4", mode: "orbit", fixedPoint: [0, 0.5] };
+    elements.push({ ...userArrow("manual", "n3", "n4"), startBinding, endBinding, points: [[0, 0], [50, 20]] });
+    const collapsed = live(apply(elements, collapseMindmapNode(elements, "n2")));
+    const remembered = rememberHiddenBindings(collapsed);
+    // 読み込みで Excalidraw が畳んだ節への両端を解除する。
+    const loaded = collapsed.map((el) => el.id === "manual" ? { ...el, startBinding: null, endBinding: null } : el);
+    expect(remembered(loaded).get("manual")).toEqual({ startBinding, endBinding });
+    const restored = expandMindmapNode(loaded, "n2").restored;
+    expect(remembered(loaded, restored).get("manual")).toEqual({ startBinding, endBinding });
+    expect(remembered(loaded, restored.filter((el) => el.id === "n4")).get("manual")).toEqual({ endBinding });
+    const changed = loaded.map((el) => el.id === "manual" ? { ...el, points: [[0, 0], [100, 20]] } : el);
+    expect(remembered(changed, restored).get("manual")).toEqual({ startBinding });
+    const rebound = changed.map((el) => el.id === "manual" ? { ...el, startBinding: { elementId: "n1" } } : el);
+    expect(remembered(rebound, restored).size).toBe(0);
+    expect(remembered(loaded.filter((el) => el.id !== "n2")).size).toBe(0);
+    expect(remembered(loaded.filter((el) => el.id !== "manual"), restored).size).toBe(0);
+  });
+
   it("stashes the descendants in the node and puts them back with the same ids", () => {
     const { elements, rootId } = sample();
     const collapsed = apply(elements, collapseMindmapNode(elements, "n2"));

@@ -595,6 +595,58 @@ export function reparentMindmapNode(elements: readonly SceneElement[], nodeId: s
 
 // ---- 畳む・広げる ----
 
+// 開いたとき Excalidraw は、畳んで場面に居ない節への矢印を解除する。読み込み前にその端を控えておき、
+// 畳んだまま保存する時と、展開でその節が戻る時だけ補う。別の節につなぎ直した端や移動した端は戻さない。
+function hiddenTopics(elements: readonly SceneElement[]) {
+  const topics = new Set<string>();
+  for (const element of elements) {
+    if (!live(element)) continue;
+    const data = mindmapDataOf(element.customData);
+    if (data?.role !== "node" || !data.stash) continue;
+    for (const item of data.stash) if (mindmapDataOf(item.customData)?.role === "node") topics.add(item.id);
+  }
+  if (topics.size) for (const element of elements) if (live(element)) topics.delete(element.id);
+  return topics;
+}
+
+type ArrowEnd = "startBinding" | "endBinding";
+function arrowEnd(arrow: SceneElement, key: ArrowEnd) {
+  const point = Array.isArray(arrow.points) ? arrow.points.at(key === "startBinding" ? 0 : -1) : null;
+  if (!Array.isArray(point) || !Number.isFinite(point[0]) || !Number.isFinite(point[1])) return null;
+  return { x: arrow.x + point[0], y: arrow.y + point[1] };
+}
+
+export function rememberHiddenBindings(initial: readonly SceneElement[]) {
+  const hidden = hiddenTopics(initial);
+  const saved = new Map<string, { key: ArrowEnd; target: string; binding: object; x: number; y: number }[]>();
+  if (hidden.size) for (const arrow of initial) {
+    if (arrow.type !== "arrow" || !live(arrow) || mindmapDataOf(arrow.customData)) continue;
+    for (const key of ["startBinding", "endBinding"] as const) {
+      const binding = arrow[key] as { elementId?: string; fixedPoint?: unknown; mode?: string } | null;
+      if (!binding?.elementId || !hidden.has(binding.elementId) || !Array.isArray(binding.fixedPoint)
+        || binding.fixedPoint.length !== 2 || !binding.fixedPoint.every(Number.isFinite) || !["orbit", "inside", "skip"].includes(binding.mode ?? "")) continue;
+      const point = arrowEnd(arrow, key);
+      if (point) saved.set(arrow.id, [...(saved.get(arrow.id) ?? []), { key, target: binding.elementId, binding, ...point }]);
+    }
+  }
+  return (elements: readonly SceneElement[], restored?: readonly StashedElement[]) => {
+    const patches: MindmapChange["patches"] = new Map();
+    if (!saved.size || restored?.length === 0) return patches;
+    const targets = restored ? new Set(restored.map((item) => item.id)) : hiddenTopics(elements);
+    for (const arrow of elements) {
+      if (!live(arrow) || arrow.type !== "arrow") continue;
+      for (const { key, target, binding, x, y } of saved.get(arrow.id) ?? []) {
+        if (arrow[key] || !targets.has(target)) continue;
+        const point = arrowEnd(arrow, key);
+        if (point && Math.hypot(point.x - x, point.y - y) < 0.02) {
+          patches.set(arrow.id, { ...patches.get(arrow.id), [key]: binding });
+        }
+      }
+    }
+    return patches;
+  };
+}
+
 // 畳むと白板から外す要素：子孫の節・節の文字・子孫への線・その線の上の文字。
 function hiddenByCollapse(elements: readonly SceneElement[], node: SceneNode) {
   const hiddenIds = new Set(descendants(node).map((item) => item.id));
