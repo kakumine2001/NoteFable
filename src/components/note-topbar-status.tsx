@@ -8,13 +8,14 @@ import type { NoteQueueHandle } from "@/lib/note-save-queue";
 import { useNoteQueueLocked, useNoteQueueSelector } from "@/lib/use-note-queue";
 import type { PageKind } from "@/types/notes";
 
-// 上部バー・分割表示の保存状態バッジ。保存キューの status だけを購読し、親を再描画させない。
+// 上部バー・分割表示の保存状態バッジ。保存とアップロードの状態だけを購読し、親を再描画させない。
 export function NoteSaveStatusBadge({ queue }: { queue: NoteQueueHandle }) {
   const t = useT();
   const status = useNoteQueueSelector(queue, (s) => s.status);
+  const uploading = useNoteQueueSelector(queue, (s) => s.uploadIds.size > 0);
   const failed = status === "error" || status === "conflict";
-  const labels = { saved: t("Saved"), saving: t("Saving…"), error: t("Not saved"), conflict: t("Conflict") };
-  const label = labels[status === "pending" ? "saving" : status];
+  const labels = { saved: t("Saved"), saving: t("Saving…"), uploading: t("Uploading…"), error: t("Not saved"), conflict: t("Conflict") };
+  const label = uploading && !failed ? labels.uploading : labels[status === "pending" ? "saving" : status];
   const Icon = failed ? CloudAlert : status === "saved" ? CloudCheck : CloudUpload;
   return (
     <span

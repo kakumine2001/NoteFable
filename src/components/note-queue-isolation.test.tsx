@@ -279,6 +279,22 @@ describe("note save-queue subscribed reader isolation", () => {
     document.body.innerHTML = "";
   });
 
+  it("labels pending uploads and keeps the conflict warning ahead of progress", async () => {
+    const media = { id: "a", type: "image", props: { url: "" }, children: [] } as unknown as Block;
+    const page = makePage("p1", "Title", { blocks: [media] });
+    const queue = new NoteSaveQueue(page, vi.fn(), vi.fn());
+    const view = mount(<NoteSaveStatusBadge queue={queue} />);
+    await view.render();
+    await act(async () => { queue.uploads.begin({ id: "a", type: "image", url: "" }, 0); });
+    expect(view.container.textContent).toBe("Uploading…");
+    expect(view.container.querySelector(".notes-save-status")?.getAttribute("data-status")).toBe("pending");
+    await act(async () => { queue.markConflict(page, "Conflict"); });
+    expect(view.container.textContent).toBe("Conflict");
+    await act(async () => { queue.loadLatest(page); });
+    expect(view.container.textContent).toBe("Saved");
+    await view.unmount();
+  });
+
   it("NoteSaveStatusBadge updates across saved/pending/saving/error/conflict without re-rendering its parent or on repeated body edits", async () => {
     vi.useFakeTimers();
     let rejectSave: ((err: unknown) => void) | null = null;

@@ -175,6 +175,8 @@ import { createSlide } from "@/lib/slides/layouts";
 import { DECK_FORMAT, normalizeDeck } from "@/lib/slides/model";
 import { trackSlideUpload } from "@/lib/slides/upload-tracker";
 import { NoteSaveQueue } from "./note-save-queue";
+import { noteFileUrl } from "./note-file-keys";
+import { finishDetachedNoteFile } from "./note-image-uploads";
 import { INVALID_NOTE_BLOCK, validateNoteUpdate } from "./note-document";
 import * as realCanvasDraftParser from "@/lib/canvas-draft-parser";
 import { CANVAS_DRAFT_PREFIX } from "@/lib/canvas-save";
@@ -357,6 +359,143 @@ describe("useNotePages instant switching & prefetch", () => {
     resetWebIdentityForTests();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  async function openUploadNote() {
+    const { fakeWindow } = createFakeBrowser();
+    const target = { id: "media", type: "file" as const, url: "" };
+    const pageA = makePage("a", "Alpha");
+    pageA.blocks = [{ id: target.id, type: target.type, props: { url: "", backgroundColor: "default", name: "", caption: "" }, content: undefined, children: [] }];
+    const pageB = makePage("b", "Beta");
+    const patch = vi.fn(async (sent: NotePage) => {
+      Object.assign(pageA, sent, { version: sent.version + 1 });
+      return jsonResponse({ page: makeSummary(pageA), version: pageA.version });
+    });
+    const download = vi.fn(async () => jsonResponse({ markdown: "saved" }));
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/pages") return jsonResponse({ pages: [makeSummary(pageA), makeSummary(pageB)], groups: [] });
+      if (url === "/api/pages/a/export") return download();
+      if (url === "/api/pages/a" && init?.method === "PATCH") return patch(JSON.parse(String(init.body)));
+      if (url === "/api/pages/a") return jsonResponse({ page: { ...pageA } });
+      if (url === "/api/pages/b") return jsonResponse({ page: pageB });
+      throw new Error("Unexpected request " + url);
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("a", "push");
+    await flushMicrotasks();
+    const queue = hook.current.active!;
+    const guarded = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      fakeWindow.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    return { hook, queue, target, patch, download, guarded };
+  }
+
+  it("keeps beforeunload guarded after the placeholder saves and after a page switch, through the final PATCH", async () => {
+    const { hook, queue, target, patch, guarded } = await openUploadNote();
+    expect(guarded()).toBe(false);
+    const task = queue.uploads.begin(target, 0)!;
+    queue.edit({ ...queue.readCurrent().content, title: "edited" });
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(patch).toHaveBeenCalledOnce();
+    expect(queue.readCurrent()).toMatchObject({ dirty: false, status: "pending" });
+    expect(guarded()).toBe(true);
+    await hook.current.select("b", "push");
+    await flushMicrotasks();
+    expect(hook.current.active?.readCurrent().status).toBe("saved");
+    expect(guarded()).toBe(true);
+    const file = { name: "resume.pdf", url: noteFileUrl("note-files/u/00000000-0000-0000-0000-000000000000.pdf", "resume.pdf") };
+    task.finish(true, () => finishDetachedNoteFile(queue, 0, target, file));
+    expect(guarded()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(patch).toHaveBeenCalledTimes(2);
+    expect(patch.mock.calls[1][0]).toMatchObject({ title: "edited", version: 2, blocks: [{ props: file }] });
+    expect(guarded()).toBe(false);
+  });
+
+  it("exports only after the chooser result has been written back to the server", async () => {
+    const { hook, queue, target, patch, download } = await openUploadNote();
+    const click = vi.fn();
+    Object.assign(document, { createElement: () => ({ click, style: {}, remove: vi.fn() }), body: { append: vi.fn() } });
+    Object.assign(window, { setTimeout });
+    const task = queue.uploads.begin(target, 0)!;
+    const result = hook.current.exportPage("a");
+    await flushMicrotasks();
+    expect(download).not.toHaveBeenCalled();
+    const file = { name: "doc.pdf", url: noteFileUrl("note-files/u/00000000-0000-0000-0000-000000000000.pdf", "doc.pdf") };
+    task.finish(true, () => finishDetachedNoteFile(queue, 0, target, file));
+    expect(await result).toBe(true);
+    expect(patch).toHaveBeenCalledBefore(download);
+    expect(patch.mock.calls[0][0]).toMatchObject({ blocks: [{ props: file }] });
+    expect(click).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(10_001);
+  });
+
+  it("stops export after the upload deadline, then clears the warning on recovery", async () => {
+    const { hook, queue, target, download, guarded } = await openUploadNote();
+    const task = queue.uploads.begin(target, 0)!;
+    const result = hook.current.exportPage("a");
+    await vi.advanceTimersByTimeAsync(10_001);
+    expect(await result).toBe(false);
+    expect(download).not.toHaveBeenCalled();
+    expect(hook.current.actionError).toBe("Wait for images to finish uploading, then try again.");
+    expect(guarded()).toBe(true);
+    task.finish(true);
+    await flushMicrotasks();
+    expect(hook.current.actionError).toBe("");
+    expect(guarded()).toBe(false);
+  });
+
+  it("does not download a saved placeholder on failure or report a late export error on another page", async () => {
+    const { hook, queue, target, download } = await openUploadNote();
+    const first = queue.uploads.begin(target, 0)!;
+    const failed = hook.current.exportPage("a");
+    first.finish(false);
+    expect(await failed).toBe(false);
+    await flushMicrotasks();
+    expect(hook.current.actionError).toBe("Upload failed. Try again.");
+    hook.current.reportActionError("", queue);
+    await flushMicrotasks();
+    expect(hook.current.actionError).toBe("");
+    const second = queue.uploads.begin(target, 0)!;
+    const secondExport = hook.current.exportPage("a");
+    await hook.current.select("b", "push");
+    await flushMicrotasks();
+    second.finish(false);
+    expect(await secondExport).toBe(false);
+    await flushMicrotasks();
+    expect(hook.current.actionError).toBe("");
+    expect(download).not.toHaveBeenCalled();
+  });
+
+  it("dismisses a blocked export once online retry saves the page", async () => {
+    const { hook, queue, patch, download } = await openUploadNote();
+    patch.mockRejectedValueOnce(new TypeError("offline"));
+    queue.edit({ ...queue.readCurrent().content, title: "offline" });
+    expect(await hook.current.exportPage("a")).toBe(false);
+    await flushMicrotasks();
+    expect(hook.current.actionError).toBe("Resolve the unsaved draft before exporting this page.");
+    window.dispatchEvent(new Event("online"));
+    await flushMicrotasks();
+    expect(queue.readCurrent().status).toBe("saved");
+    expect(hook.current.actionError).toBe("");
+    expect(download).not.toHaveBeenCalled();
+  });
+
+  it("removes unload and export guards on identity invalidation without accepting old results", async () => {
+    const { hook, queue, target, patch, guarded } = await openUploadNote();
+    const task = queue.uploads.begin(target, 0)!;
+    const exporting = hook.current.exportPage("a");
+    window.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+    expect(task.signal.aborted).toBe(true);
+    expect(await exporting).toBe(false);
+    expect(guarded()).toBe(false);
+    expect(hook.current.actionError).toBe("");
+    task.finish(true, () => queue.edit({ ...queue.readCurrent().content, title: "stale" }));
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(patch).not.toHaveBeenCalled();
   });
 
   it("switches to a previously visited page immediately from cache without loading flash, then revalidates in background", async () => {

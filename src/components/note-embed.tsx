@@ -370,8 +370,11 @@ export function NoteEmbed() {
       return handed && saved;
     },
     // 衝突ではなく一時的な失敗（オフライン・サーバーエラー）で、下書きを localStorage に退避できているときだけ。/app と同じく離れても後で送り直せる。
-    // ホワイトボードの画像がまだアップロード中（下書きにも入っていない）なら、離れると失うので「残っている」とは言わない。
-    draftKept: () => canvasHanded.current && activeRef.current?.readCurrent().status === "error" && !backupErrorRef.current,
+    // ファイルがまだアップロード中（下書きにも入っていない）なら、離れると失うので「残っている」とは言わない。
+    draftKept: () => {
+      const snapshot = activeRef.current?.readCurrent();
+      return canvasHanded.current && snapshot?.status === "error" && !snapshot.uploadIds.size && !backupErrorRef.current;
+    },
     openHistory: () => { if (activeRef.current) setHistoryOpen(true); },
     // アプリの頂欄・サイドバーから開いているページのアイコンを変える（自動保存キューに乗せる）。
     pageIcon: (icon, expectedId) => {

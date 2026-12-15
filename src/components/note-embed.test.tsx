@@ -2,12 +2,14 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { parseHTML } from "linkedom";
 import type { ReactNode } from "react";
 import type { Block } from "@blocknote/core";
+import type { NoteQueueHandle } from "@/lib/note-save-queue";
 import type { NotePage } from "@/types/notes";
 import type { EmbedApi, NativeMessage } from "@/lib/native-bridge";
 
 // NoteEditor / PageAssistant / バックリンク / 遅延ダイアログは本体テスト対象外なので軽量スタブに差し替え、
 // NoteEmbed 本体のメッセージ橋渡し（ready / meta / saveState / flushed / missing）と描画回数だけを切り出して検証する。
 const editorBridge = vi.hoisted(() => ({
+  queue: null as NoteQueueHandle | null,
   onChange: null as ((blocks: Block[]) => void) | null,
   lastBlocks: null as Block[] | null,
   noteEmbedRenders: 0,
@@ -18,8 +20,9 @@ const editorBridge = vi.hoisted(() => ({
 
 vi.mock("@/components/canvas-editors", () => ({
   CANVAS_EDITORS: {},
-  pageEditor: () => function StubNoteEditor(props: { blocks: Block[]; onChange: (blocks: Block[]) => void }) {
+  pageEditor: () => function StubNoteEditor(props: { uploadQueue: NoteQueueHandle; blocks: Block[]; onChange: (blocks: Block[]) => void }) {
     editorBridge.noteEditorRenders += 1;
+    editorBridge.queue = props.uploadQueue;
     editorBridge.onChange = props.onChange;
     editorBridge.lastBlocks = props.blocks;
     return null;
@@ -199,6 +202,7 @@ describe("NoteEmbed native message sequence", () => {
   const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
+    editorBridge.queue = null;
     editorBridge.onChange = null;
     editorBridge.lastBlocks = null;
     editorBridge.noteEmbedRenders = 0;
@@ -227,6 +231,30 @@ describe("NoteEmbed native message sequence", () => {
     expect(input.value).toBe("");
     expect(input.getAttribute("placeholder")).toBe("New page");
     expect(messages).toContainEqual(expect.objectContaining({ type: "ready", page: expect.objectContaining({ title: "Untitled" }) }));
+    await view.unmount();
+  });
+
+  it("reports unsaved and never claims the pending file as a recoverable draft when flush times out", async () => {
+    vi.useFakeTimers();
+    const { win } = installDom("https://app.notefable.com/note-embed?page=p1");
+    const messages: NativeMessage[] = [];
+    win.NoteFableNative = { postMessage: (json: string) => { messages.push(JSON.parse(json)); } };
+    const block = { id: "a", type: "image", props: { url: "" }, children: [] } as unknown as Block;
+    globalThis.fetch = vi.fn(async () => jsonResponse({ page: makePage("p1", "Saved", 1, [block]) }));
+    const view = mount(<NoteEmbed />);
+    await act(async () => { view.render(); await flushMicrotasks(); });
+    const queue = editorBridge.queue!;
+    let task!: NonNullable<ReturnType<typeof queue.uploads.begin>>;
+    await act(async () => { task = queue.uploads.begin({ id: "a", type: "image", url: "" }, 0)!; });
+    expect(messages.at(-1)).toEqual({ type: "saveState", state: "unsaved" });
+    await act(async () => {
+      const result = win.notefableEmbed!.flush("uploading");
+      await vi.advanceTimersByTimeAsync(10_001);
+      expect(await result).toBe(false);
+    });
+    expect(messages.at(-1)).toEqual({ type: "flushed", requestId: "uploading", ok: false, kept: false });
+    await act(async () => { task.finish(true); });
+    expect(messages.at(-1)).toEqual({ type: "saveState", state: "saved" });
     await view.unmount();
   });
 
