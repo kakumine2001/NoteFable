@@ -441,6 +441,29 @@ describe("App Store entitlement", () => {
     });
   });
 
+  it.each(["Production", "Sandbox"] as const)("transfers a %s original ID only for an active resubscription", async (env) => {
+    stubAppleEnv();
+    const field = env === "Production" ? "appleOriginalTransactionId" : "appleSandboxOriginalTransactionId";
+    const provider = env === "Production" ? "apple" : "apple_sandbox";
+    const txn = setupSubscriptionApi(env, "A");
+    for (const active of [false, true]) {
+      if (env === "Sandbox") {
+        mockAppleLib.byEnv.Production.verifyAndDecodeTransaction.mockRejectedValueOnce(new VerificationException(VerificationStatus.INVALID_ENVIRONMENT));
+      }
+      mockAppleLib.byEnv[env].verifyAndDecodeTransaction.mockResolvedValue(active ? txn : { ...txn, expiresDate: Date.now() - 1 });
+      mockAppleLocks.withAppleBillingLocks.mockImplementationOnce(async (_id, _env, _userId, work) => work({ user: mockUsers }, "old"));
+      mockUsers.findUnique
+        .mockResolvedValueOnce({ id: "new", appleAppAccountToken: ACCOUNT_TOKEN })
+        .mockResolvedValueOnce({ appleAppAccountToken: ACCOUNT_TOKEN })
+        .mockResolvedValueOnce({ id: "new", subscriptionProvider: null, subscriptionStatus: null, [field]: null });
+      if (active) mockUsers.findUnique.mockResolvedValueOnce({ id: "old", subscriptionProvider: provider, [field]: "A" });
+      expect(await claimApplePurchase("new", "jws")).toBe(active ? "subscribed" : "inactive");
+      if (!active) expect(mockUsers.update).not.toHaveBeenCalled();
+    }
+    expect(mockUsers.update).toHaveBeenNthCalledWith(1, { where: { id: "old" }, data: expect.objectContaining({ [field]: null, plan: "FREE" }) });
+    expect(mockUsers.update).toHaveBeenNthCalledWith(2, { where: { id: "new" }, data: expect.objectContaining({ [field]: "A", plan: "PRO" }) });
+  });
+
   it("reserves one Apple checkout and only releases the matching reservation", async () => {
     mockUsers.findUnique.mockResolvedValueOnce({ plan: "FREE", appleAppAccountToken: ACCOUNT_TOKEN });
     const prepared = await prepareApplePurchase("owner", async () => false);

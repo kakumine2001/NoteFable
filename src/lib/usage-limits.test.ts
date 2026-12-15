@@ -82,6 +82,12 @@ describe("usage limits", () => {
     // IPv4 を包んだ形は IPv4 と同じ枠。読めない形はそのまま。
     expect(networkAddress("::ffff:1.2.3.4")).toBe("1.2.3.4");
     expect(keyOf("::ffff:1.2.3.4")).toBe(keyOf("1.2.3.4"));
+    for (const mapped of ["::ffff:c000:201", "0:0:0:0:0:FFFF:C000:0201", "0:0:0:0:0:ffff:192.0.2.1"]) {
+      expect(keyOf(mapped)).toBe(keyOf("192.0.2.1"));
+    }
+    expect(keyOf("::ffff:c000:201")).not.toBe(keyOf("::ffff:c000:202"));
+    expect(networkAddress("::ffff:0:c000:201")).toBe("0:0:0:0::/64");
+    expect(networkAddress("::ffff:256.0.0.1")).toBe("::ffff:256.0.0.1");
     expect(networkAddress("1.2.3.4")).toBe("1.2.3.4");
     expect(networkAddress("2001:db8:::1")).toBe("2001:db8:::1");
     expect(networkAddress("64:ff9b::1.2.3.4")).toBe("64:ff9b::1.2.3.4");
@@ -201,6 +207,18 @@ describe("usage limits", () => {
     // 同じ要求の送り直しの印は、日ごとの行と同じ日数で消す。
     expect(where.OR[1]).toEqual({ kind: { startsWith: "req:" }, day: { lt: where.OR[0].day.lt } });
     expect(where.OR[2].day.lt.getTime()).toBeLessThan(Date.now() - 40 * 24 * 60 * 60 * 1000);
+  });
+
+  it.each(["apple", "apple_sandbox"])("uses the requested instant for both %s entitlement and usage", async (subscriptionProvider) => {
+    const user = { ...pro, subscriptionProvider };
+    const end = pro.subscriptionPeriodEnd;
+    vi.useFakeTimers({ now: end, toFake: ["Date"] });
+    mocks.findMany.mockResolvedValue([]);
+    const before = await usageSummary(user, new Date(end.getTime() - 1));
+    expect(before.tier).toBe("pro");
+    expect(before.usage.chat.resetsAt).toBe(end.toISOString());
+    vi.setSystemTime(end.getTime() - 1);
+    expect((await usageSummary(user, end)).tier).toBe("member");
   });
 
   it("summarizes this period's use per kind", async () => {

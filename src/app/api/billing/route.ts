@@ -7,7 +7,7 @@ import { msg } from "@/lib/i18n/translate";
 import { applePurchasePending, isAppleSubscriptionProvider } from "@/lib/subscription-state";
 import { prisma } from "@/lib/prisma";
 import { scheduleStorageMaintenance, storageSummary } from "@/lib/stored-files";
-import { usageSummary, usageTier } from "@/lib/usage-limits";
+import { usageSummary } from "@/lib/usage-limits";
 import { PRO_PRICE_JPY, PRO_TRIAL_DAYS } from "@/lib/usage-plans";
 
 // 設定の「プラン」用。いまのプラン、購読の状態、この期間の使用量、ファイル置き場の使用量を返す。
@@ -20,7 +20,8 @@ export async function GET(request: Request) {
   const configured = isBillingConfigured();
   const googlePlay = isGooglePlayConfigured();
   const refresh = new URL(request.url).searchParams.get("refresh") === "1";
-  const refreshStripe = refresh && configured && Boolean(user.stripeCustomerId);
+  const stripeManagement = isWebhookConfigured();
+  const refreshStripe = refresh && stripeManagement && Boolean(user.stripeCustomerId);
   const refreshPlayToken = refresh && googlePlay ? user.googlePurchaseToken : null;
   const appStoreProduct = appleStoreProduct();
   const refreshApple = Boolean(appStoreProduct && (user.appleOriginalTransactionId || user.appleSandboxOriginalTransactionId) && (refresh || appleStatusNeedsRefresh(user)));
@@ -36,7 +37,9 @@ export async function GET(request: Request) {
         console.warn("Failed to refresh subscription", error instanceof Error ? error.name : "unknown");
       });
     }
-    row = await prisma.user.findUnique({ where: { id: user.id } }) ?? user;
+    const refreshed = await prisma.user.findUnique({ where: { id: user.id } });
+    if (!refreshed) return NextResponse.json({ error: msg("Sign in to see your plan.") }, { status: 401 });
+    row = refreshed;
   }
 
   const [summary, storage] = await Promise.all([usageSummary(row), storageSummary(row)]);
@@ -57,7 +60,7 @@ export async function GET(request: Request) {
     priceJpy: PRO_PRICE_JPY,
     // 無料の試用を出せる日数（初めての申し込みだけ。出せなければ 0）。
     trialDays: isTrialEligible(row) ? PRO_TRIAL_DAYS : 0,
-    plan: usageTier(row) === "pro" ? "pro" : "free",
+    plan: summary.tier === "pro" ? "pro" : "free",
     // 購読がある（解約済みも含む）ときだけ。Stripe の画面で管理できるのは顧客がいるとき。
     subscription: row.subscriptionStatus ? {
       status: provider === "apple" && row.subscriptionStatus === "trialing" ? "active" : row.subscriptionStatus,
@@ -66,7 +69,7 @@ export async function GET(request: Request) {
     } : null,
     // Stripe の Customer Portal で管理できるか（ウェブで買った購読）。Google Play で買った購読は manageUrl（Play ストアの購読画面）で管理する。
     // 新規の申し込みを止めている（価格を外した）間も、続いている購読は解約できるようにする。
-    canManage: isWebhookConfigured() && Boolean(row.stripeCustomerId) && provider !== "google" && provider !== "apple",
+    canManage: stripeManagement && Boolean(row.stripeCustomerId) && provider !== "google" && provider !== "apple",
     manageUrl: provider === "google" ? googlePlayManageUrl() : null,
     appStoreManageUrl: hasApplePurchase ? APPLE_MANAGE_URL : null,
     usage: summary.usage,

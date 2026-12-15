@@ -152,6 +152,8 @@ async function sync(userId: string, token: string, originalId: string, environme
       : owner.appleOriginalTransactionId === originalId;
     const update = await currentSubscription(originalId, token, environment, knownBinding);
     if (!update || update === "different-account") return "not-yours";
+    // Only a live resubscription transfers the unique original ID from another account.
+    if (previousUserId && !isProStatus(update.status)) return "inactive";
     const isLegacySandbox = isSandbox
       && owner.subscriptionProvider === "apple"
       && owner.appleOriginalTransactionId === originalId
@@ -161,7 +163,7 @@ async function sync(userId: string, token: string, originalId: string, environme
       : owner;
     const action = subscriptionAction(arbitrationOwner, update);
     const canRecordBinding = action === "write" || (action === "duplicate" && !isSandbox && !owner.appleOriginalTransactionId && owner.subscriptionProvider !== "apple");
-    if (previousUserId && canRecordBinding && isProStatus(update.status)) {
+    if (previousUserId && canRecordBinding) {
       const previous = await readOwner(tx, { id: previousUserId });
       if (isSandbox && previous?.appleSandboxOriginalTransactionId === originalId) {
         await tx.user.update({

@@ -79,14 +79,9 @@ function customerIdOf(subscription: Stripe.Subscription) {
   return typeof subscription.customer === "string" ? subscription.customer : subscription.customer.id;
 }
 
-// 購読を持ち主の行に写す。ロックの中で、持ち主を読み直してから。
-// 別の購読（Google Play も含む）が PRO の間にもう 1 つ課金の続く Stripe の購読ができていたら、二重課金なのでその新しい方を止める。
-async function applySubscription(tx: BillingTx, userId: string, subscription: Stripe.Subscription) {
-  const snapshot = await readOwner(tx, { id: userId });
-  if (!snapshot) return null;
-  const owner = await refreshAppleBillingOwner(tx, snapshot);
+function stripeUpdate(subscription: Stripe.Subscription) {
   const period = subscriptionPeriod(subscription);
-  const update = {
+  return {
     provider: "stripe" as const,
     stripeSubscriptionId: subscription.id,
     status: subscription.status,
@@ -94,13 +89,41 @@ async function applySubscription(tx: BillingTx, userId: string, subscription: St
     periodEnd: period.end,
     cancelAt: scheduledEnd(subscription, period.end),
   };
+}
+
+// ロック内で取り直した購読（Webhook なら通知された 1 件、更新なら顧客の一覧）を持ち主の行に写す。
+async function applySubscription(tx: BillingTx, userId: string, subscriptions: Stripe.Subscription[]) {
+  const snapshot = await readOwner(tx, { id: userId });
+  if (!snapshot) return null;
+  const currentId = snapshot.subscriptionProvider === "stripe" ? snapshot.stripeSubscriptionId : null;
+  const recorded = subscriptions.find((sub) => sub.id === currentId);
+  const subscription = subscriptions.find((sub) => isProStatus(sub.status)) ?? recorded ?? subscriptions[0];
+  if (!subscription) return snapshot.id;
+
+  // Apple の購入予約で止めた場合は、まだ行に購読が無い。返金の再試行は行の状態に依存させない。
+  if (ENDED_STATUSES.has(subscription.status) && subscription.metadata?.[DUPLICATE_MARK] === "1") {
+    await refundDuplicate(subscription);
+    if (currentId !== subscription.id) return snapshot.id;
+  }
+
+  let owner = await refreshAppleBillingOwner(tx, snapshot);
+  const update = stripeUpdate(subscription);
+  // 古い購読の終了通知が遅れていても、新しい唯一の購読を取り消さない。
+  // 一覧に無いとき（Webhook など）も、Stripe で同じ顧客の現状を確認できてから重複を判定する。
+  let current: Stripe.Subscription | undefined;
+  if (currentId && currentId !== subscription.id && isProStatus(subscription.status)) {
+    current = recorded ?? await stripe().subscriptions.retrieve(currentId);
+    if (current.id !== currentId || customerIdOf(current) !== customerIdOf(subscription)) {
+      throw new Error("Could not verify the current Stripe subscription.");
+    }
+    owner = { ...owner, subscriptionStatus: current.status };
+  }
   const action = subscriptionAction(owner, update);
   if (action === "duplicate" || (isProStatus(update.status) && owner.stripeSubscriptionId !== subscription.id && applePurchasePending(owner))) {
     await stopDuplicate(subscription);
+    if (current) await writeSubscription(tx, owner, stripeUpdate(current));
     return owner.id;
   }
-  // 止めた 2 つ目の購読の返金が前回失敗していたら、ここでやり直す（取り消したあとは PRO でないので stale になる）。
-  if (action === "stale" && subscription.metadata?.[DUPLICATE_MARK] === "1") await refundDuplicate(subscription);
   if (action === "write") await writeSubscription(tx, owner, update);
   return owner.id;
 }
@@ -115,32 +138,41 @@ export async function syncSubscription(subscriptionId: string) {
     return null;
   }
   // ロックを取ってから取り直す（待っている間に状態が変わっていても、最新の状態を書く）。
-  return withUserBillingLock(owner.id, async (tx) => applySubscription(tx, owner.id, await stripe().subscriptions.retrieve(subscriptionId)));
+  return withUserBillingLock(owner.id, async (tx) => applySubscription(tx, owner.id, [await stripe().subscriptions.retrieve(subscriptionId)]));
 }
 
-async function customerSubscriptions(customer: string) {
-  return (await stripe().subscriptions.list({ customer, status: "all", limit: 20 })).data;
+// 状態を変える前に全ページを読む（open の決済画面は閉じると一覧から消える）。
+async function stripePages<T extends { id: string }>(list: (cursor: { starting_after?: string }) => Promise<Stripe.ApiList<T>>) {
+  const items: T[] = [];
+  let after: string | undefined;
+  for (;;) {
+    const page = await list(after ? { starting_after: after } : {});
+    items.push(...page.data);
+    if (!page.has_more) return items;
+    const last = page.data.at(-1)?.id;
+    if (!last || last === after) throw new Error("Could not advance Stripe pagination.");
+    after = last;
+  }
 }
 
-function preferred(subscriptions: Stripe.Subscription[]) {
-  return subscriptions.find((subscription) => isProStatus(subscription.status)) ?? subscriptions[0];
+function customerSubscriptions(customer: string) {
+  return stripePages((cursor) => stripe().subscriptions.list({ customer, status: "all", limit: 100, ...cursor }));
 }
 
-// 決済から戻ったときなど、Webhook を待たずに顧客の購読を取り直す。有効な購読があればそれを、なければいちばん新しいものを写す。
+// 決済から戻ったときなど、Webhook を待たずに顧客の購読を取り直す。
 export async function refreshCustomer(user: { id: string; stripeCustomerId: string | null }) {
   const customer = user.stripeCustomerId;
   if (!customer) return;
   await withUserBillingLock(user.id, async (tx) => {
-    const best = preferred(await customerSubscriptions(customer));
-    if (best) await applySubscription(tx, user.id, best);
+    await applySubscription(tx, user.id, await customerSubscriptions(customer));
   });
 }
 
 // 開いたままの決済画面を閉じる（あとから支払われて、2 つ目の購読ができないように）。
 // 閉じられなかったら、その画面がもう開いていない（支払われた・期限切れ）ことを確かめ、まだ開いていれば失敗にする。
 async function expireOpenCheckouts(customer: string) {
-  const sessions = await stripe().checkout.sessions.list({ customer, status: "open", limit: 20 });
-  for (const session of sessions.data) {
+  const sessions = await stripePages((cursor) => stripe().checkout.sessions.list({ customer, status: "open", limit: 100, ...cursor }));
+  for (const session of sessions) {
     try {
       await stripe().checkout.sessions.expire(session.id);
     } catch (error) {
@@ -155,7 +187,7 @@ export async function blockApplePurchaseForStripe(tx: BillingTx, userId: string,
   await expireOpenCheckouts(customer);
   const live = (await customerSubscriptions(customer)).filter((subscription) => !ENDED_STATUSES.has(subscription.status));
   if (!live.length) return false;
-  await applySubscription(tx, userId, preferred(live));
+  await applySubscription(tx, userId, live);
   return true;
 }
 
@@ -176,7 +208,7 @@ export async function createCheckoutUrl(userId: string, origin: string) {
     const past = await customerSubscriptions(customer);
     const live = past.filter((subscription) => !ENDED_STATUSES.has(subscription.status));
     if (live.length) {
-      await applySubscription(tx, userId, preferred(live));
+      await applySubscription(tx, userId, live);
       return { conflict: true };
     }
     // 無料の試用は初めての申し込みだけ（行にも Stripe にも、過去の購読が無い）。支払い方法は決済画面で登録する。
@@ -250,8 +282,8 @@ async function stopDuplicate(subscription: Stripe.Subscription) {
 async function refundDuplicate(subscription: Stripe.Subscription) {
   const invoice = typeof subscription.latest_invoice === "string" ? subscription.latest_invoice : subscription.latest_invoice?.id;
   if (!invoice) return;
-  const payments = await stripe().invoicePayments.list({ invoice, limit: 10 });
-  for (const payment of payments.data) {
+  const payments = await stripePages((cursor) => stripe().invoicePayments.list({ invoice, limit: 10, ...cursor }));
+  for (const payment of payments) {
     if (payment.status !== "paid") continue;
     const target = payment.payment.payment_intent
       ? { payment_intent: typeof payment.payment.payment_intent === "string" ? payment.payment.payment_intent : payment.payment.payment_intent.id }
@@ -281,9 +313,15 @@ async function cancelSubscription(id: string) {
 // 呼び出し側は、この利用者の withUserBillingLock の中で、止めてから行を消すまでを行う（申し込みと重ならないように）。
 export async function cancelCustomerBilling(customer: string | null) {
   if (!customer) return;
-  await expireOpenCheckouts(customer);
-  for (const subscription of await customerSubscriptions(customer)) {
-    if (!ENDED_STATUSES.has(subscription.status)) await cancelSubscription(subscription.id);
+  try {
+    await expireOpenCheckouts(customer);
+    for (const subscription of await customerSubscriptions(customer)) {
+      if (!ENDED_STATUSES.has(subscription.status)) await cancelSubscription(subscription.id);
+    }
+  } catch (error) {
+    // 削除の再試行で顧客がすでに無いときだけ。カーソル等の resource_missing は処理を中断する。
+    if (error instanceof Stripe.errors.StripeInvalidRequestError && error.code === "resource_missing" && error.param === "customer") return;
+    throw error;
   }
   try {
     await stripe().customers.del(customer);
