@@ -160,7 +160,7 @@ Vercel 的 `vercel.json` build command 会先运行 `npm run prisma:migrate`，�
 
 ### 编辑器视觉检查依赖
 
-`/api/chat` 按需加载白板渲染和数学排版。`@napi-rs/canvas` 和 `@mathjax/src` 由 Node 解析，部署清单显式包含 Excalidraw 的 WOFF2 字体和 MathJax New Computer Modern 字形。KaTeX 解析受限的公式，只把 MathML 交给 MathJax 生成路径，再由 sharp 输出 PNG。部署时无需加载外部字体、远程图片或浏览器。聊天服务不打包移动端源码和商店素材。提案应用、撤销和消息历史仅使用保存模块，无需加载编辑引擎。没有新增环境变量。
+`/api/chat` 按需加载白板渲染和数学排版。`@napi-rs/canvas` 和 `@mathjax/src` 由 Node 解析，部署清单显式包含 Excalidraw 的 WOFF2 字体和 MathJax New Computer Modern 字形（含按需加载的双线体、花体和哥特体等动态字形）。数学渲染器只允许从随包提供的本地 SVG 字形目录加载模块。KaTeX 解析受限的公式，只把 MathML 交给 MathJax 生成路径，再由 sharp 输出 PNG。部署时无需加载外部字体、远程图片或浏览器。API 服务的部署清单排除移动端源码与商店素材、文档、评测样例和单独部署的静态资源。提案应用、撤销和消息历史仅使用保存模块，无需加载编辑引擎。没有新增环境变量。
 
 ### Web PR 检查（`.github/workflows/web-pr.yml`）
 

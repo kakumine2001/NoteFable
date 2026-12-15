@@ -1,7 +1,3 @@
-import { liteAdaptor } from "@mathjax/src/js/adaptors/liteAdaptor.js";
-import { HTMLHandler } from "@mathjax/src/js/handlers/html/HTMLHandler.js";
-import { MathML } from "@mathjax/src/js/input/mathml.js";
-import { SVG } from "@mathjax/src/js/output/svg.js";
 import katex from "katex";
 import sharp from "sharp";
 import { fitFormulaDisplaySize, MAX_WHITEBOARD_FORMULA_LATEX } from "@/lib/whiteboard/formula";
@@ -13,6 +9,25 @@ import { AdapterError } from "./adapter";
 const invalid = () => new AdapterError("Cannot render this equation. Use valid KaTeX without links, images or HTML, or simplify the expression.");
 const MAX_SIDE = 2560;
 const FONT_SIZE = 22;
+
+// MathJax registers the extra glyph ranges on its font class. Use one ESM
+// instance for both the renderer and the lazily imported font files, even
+// when invoked from CommonJS. No extension, URL or arbitrary path is loaded.
+async function loadRenderer() {
+  const [{ liteAdaptor }, { HTMLHandler }, { MathML }, { mathjax }, { SVG }] = await Promise.all([
+    import("@mathjax/src/js/adaptors/liteAdaptor.js"),
+    import("@mathjax/src/js/handlers/html/HTMLHandler.js"),
+    import("@mathjax/src/js/input/mathml.js"),
+    import("@mathjax/src/js/mathjax.js"),
+    import("@mathjax/src/js/output/svg.js"),
+  ]);
+  mathjax.asyncLoad = name => {
+    if (!/^@mathjax\/mathjax-newcm-font\/js\/svg\/dynamic\/[a-zA-Z0-9-]+\.js$/.test(name)) throw invalid();
+    return import(/* turbopackIgnore: true */ /* @vite-ignore */ name);
+  };
+  return { liteAdaptor, HTMLHandler, MathML, SVG };
+}
+let renderer: ReturnType<typeof loadRenderer> | undefined;
 
 export async function renderFormulaPng(latex: string) {
   if (!latex.trim() || latex.length > MAX_WHITEBOARD_FORMULA_LATEX || latex.includes("\0") || !latex.isWellFormed()) throw invalid();
@@ -27,6 +42,7 @@ export async function renderFormulaPng(latex: string) {
     const end = html.indexOf("</math>");
     if (untrusted || start < 0 || end < start || html.length > 160_000) throw invalid();
     const math = html.slice(start, end + 7).replace(/<annotation\b[^>]*>[\s\S]*?<\/annotation>/g, "");
+    const { liteAdaptor, HTMLHandler, MathML, SVG } = await (renderer ??= loadRenderer());
     const adaptor = liteAdaptor();
     const document = new HTMLHandler(adaptor).create("", { InputJax: new MathML(), OutputJax: new SVG({ fontCache: "none" }) });
     const result = await document.convertPromise(math, { display: true, em: FONT_SIZE, ex: FONT_SIZE / 2, containerWidth: 1280 });

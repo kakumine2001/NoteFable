@@ -13,6 +13,29 @@ const context = { userId: "u1", sessionId: "chat", excludeMessageIds: [] };
 describe("whiteboard equations", () => {
   beforeEach(() => save.mockReset());
 
+  it("loads mathematical alphabets and less common symbols locally, including on concurrent first use", async () => {
+    const network = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("No network"));
+    const warnings = vi.spyOn(console, "warn");
+    try {
+      const formulas = [
+        String.raw`\mathbb{R}^n`, String.raw`\forall x \in \mathbb{R}`,
+        String.raw`\mathcal{F}\{f\}(\omega)`, String.raw`\mathfrak{g}`,
+        String.raw`\mathsf{ABC} \Longrightarrow \mathtt{XYZ}`,
+      ];
+      await Promise.all(formulas.map(tex => renderFormulaFile(context, tex)));
+      expect(save).toHaveBeenCalledTimes(formulas.length);
+      for (const [, file] of save.mock.calls) {
+        const { channels } = await sharp(file.buffer).stats();
+        expect(channels[0].min).toBeLessThan(70);
+      }
+      expect(network).not.toHaveBeenCalled();
+      expect(warnings).not.toHaveBeenCalled();
+    } finally {
+      warnings.mockRestore();
+      network.mockRestore();
+    }
+  });
+
   it("rasterizes real formulas into nonempty bounded images without registering browser globals", async () => {
     const formulas = [String.raw`\int_0^1 \sqrt{x}\,dx=\frac{2}{3}`, String.raw`\begin{pmatrix}a&b\\c&d\end{pmatrix}`, String.raw`\sum_{i=1}^n i^2`];
     const results = await Promise.all(formulas.map(tex => renderFormulaFile(context, tex)));
