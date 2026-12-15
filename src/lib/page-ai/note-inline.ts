@@ -1,5 +1,5 @@
 import { english, markLabel, propertyText } from "./change-text";
-import { MAX_NOTE_BYTES, validNoteHref } from "@/lib/note-document";
+import { MAX_NOTE_BYTES, validNoteColor, validNoteHref } from "@/lib/note-document";
 import { blocksToMarkdown, parseInline } from "@/lib/note-markdown";
 import { mentionText, type MentionProps } from "@/lib/note-mention";
 import {
@@ -59,7 +59,7 @@ export function cleanInlineStyles(raw: unknown): InlineStyleMap {
   }
   for (const key of ["textColor", "backgroundColor"] as const) {
     const value = input[key];
-    if (typeof value === "string" && value !== "default" && COLOR_SET.has(value)) out[key] = value;
+    if (typeof value === "string" && value !== "default" && validNoteColor(value)) out[key] = value;
   }
   return out;
 }

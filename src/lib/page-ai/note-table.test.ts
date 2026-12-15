@@ -30,6 +30,16 @@ const validateTable = (content: TableContentObj, props: Record<string, unknown> 
   });
 
 describe("applyTableEdit", () => {
+  it("keeps pasted cell and text colors outside the AI palette during structural edits", () => {
+    const table = makeTable();
+    const cell = table.rows[0].cells[0];
+    Object.assign(cell.props, { backgroundColor: "mint", textColor: "teal" });
+    cell.content = [{ type: "text", text: "A", styles: { textColor: "navy" } }];
+    validateTable(table);
+    const result = applyTableEdit(table, tableSpec({ action: "add_row", row: 2 }), 1, "edits[0]");
+    expect(result.content.rows[0].cells[0]).toEqual(cell);
+  });
+
   it("bounds grid expansion before materializing spans and rejects overlapping merged cells", () => {
     const edit = (table: TableContentObj) => applyTableEdit(table, tableSpec({ action: "split_cell", row: 1, col: 1 }), 1, "test");
     for (const field of ["rowspan", "colspan"] as const) {

@@ -59,6 +59,17 @@ describe("parseInlineMarkdown", () => {
 });
 
 describe("applyInlineEdit", () => {
+  it("retains editor-valid colors that are not new tool choices", () => {
+    const content = [
+      { type: "text", text: "untouched", styles: { textColor: "teal", backgroundColor: "mint" } },
+      { type: "text", text: " change", styles: {} },
+    ];
+    validateInlineBlock(content);
+    const edited = applyInlineEdit(content, baseSpec({ match: "change", addStyles: ["italic"] }), "paragraph");
+    expect(edited[0]).toEqual(content[0]);
+    expect(() => validateInlineEditSpec(baseSpec({ textColor: "teal" as never }), "paragraph")).toThrow("textColor");
+  });
+
   it("changes many matches in one pass and rejects a replacement larger than the note can store", () => {
     const input = [{ type: "text", text: "ab".repeat(30_000), styles: { underline: true } }];
     const edited = applyInlineEdit(input, baseSpec({ match: "a", occurrence: 0, markdown: "✅" }), "b1");

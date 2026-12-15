@@ -1574,7 +1574,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
 
         // action === "unwrap"
         const flattened = colList.children.flatMap((col) => col.children);
-        const beforeText = `[${colList.children.length} columns]\n${blocksToMarkdown(flattened)}`;
+        const beforeText = `[${t("{count} columns", { count: colList.children.length })}]\n${blocksToMarkdown(flattened)}`;
         loc.columnListLoc.list.splice(loc.columnListLoc.index, 1, ...flattened);
         changes.push({
           op: "reorder",

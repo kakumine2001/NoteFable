@@ -1,6 +1,6 @@
 import { MAX_PARSED_TABLE_CELLS } from "@/lib/note-markdown";
 import { english, propertyText } from "./change-text";
-import { MAX_NOTE_BYTES } from "@/lib/note-document";
+import { MAX_NOTE_BYTES, validNoteColor } from "@/lib/note-document";
 import {
   applyInlineEdit,
   describeInlineEdit,
@@ -11,7 +11,6 @@ import {
 } from "@/lib/page-ai/note-inline";
 import {
   NOTE_ALIGNMENTS,
-  NOTE_COLOR_NAMES,
   PageEditError,
   type NoteAlignment,
   type NoteColorName,
@@ -84,7 +83,6 @@ export type TableEditSpec = {
   headerCols: number | null;
 };
 
-const COLOR_SET = new Set<string>(NOTE_COLOR_NAMES);
 const ALIGN_SET = new Set<string>(NOTE_ALIGNMENTS);
 const MAX_COLUMN_WIDTH_PX = 4000;
 
@@ -105,8 +103,8 @@ function normalizeRawCell(raw: unknown): { props: TableCellProps; content: RichI
   }
   const cell = (raw && typeof raw === "object" ? raw : {}) as { props?: Record<string, unknown>; content?: unknown };
   const props = cell.props ?? {};
-  const backgroundColor = typeof props.backgroundColor === "string" && COLOR_SET.has(props.backgroundColor) ? props.backgroundColor : "default";
-  const textColor = typeof props.textColor === "string" && COLOR_SET.has(props.textColor) ? props.textColor : "default";
+  const backgroundColor = typeof props.backgroundColor === "string" && validNoteColor(props.backgroundColor) ? props.backgroundColor : "default";
+  const textColor = typeof props.textColor === "string" && validNoteColor(props.textColor) ? props.textColor : "default";
   const textAlignment = typeof props.textAlignment === "string" && ALIGN_SET.has(props.textAlignment) ? props.textAlignment : "left";
   const colspan = Number.isSafeInteger(props.colspan) && Number(props.colspan) >= 1 ? Number(props.colspan) : 1;
   const rowspan = Number.isSafeInteger(props.rowspan) && Number(props.rowspan) >= 1 ? Number(props.rowspan) : 1;

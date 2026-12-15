@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { validateNoteContent } from "./note-document";
+import { createTranslator } from "./i18n/translate";
 import { blocksToMarkdown, markdownToBlocks, type NoteBlock } from "./note-markdown";
 import { applyPageEdits, MAX_EDITS, PageEditError } from "./page-edit";
 
@@ -376,7 +377,8 @@ describe("applyPageEdits", () => {
     expect(() => validateNoteContent({ title: "Swapped", blocks: swapped.blocks })).not.toThrow();
 
     // Unwrapping columns restores flat sequential blocks.
-    const unwrapped = applyPageEdits(twoCol.blocks, [{ op: "columns", block: 2, action: "unwrap" }]);
+    const unwrapped = applyPageEdits(twoCol.blocks, [{ op: "columns", block: 2, action: "unwrap" }], createTranslator({ "{count} columns": "{count} 栏" }));
+    expect(unwrapped.changes[0].before).toContain("[2 栏]");
     expect(unwrapped.blocks.map((b) => b.type)).toEqual(["heading", "paragraph", "paragraph"]);
     expect(() => validateNoteContent({ title: "Flat", blocks: unwrapped.blocks })).not.toThrow();
 
