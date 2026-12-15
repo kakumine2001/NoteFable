@@ -652,6 +652,7 @@ export const zhHant: Record<string, string> = {
   "Free to start, with optional Pro": "免費起步，按需升級 Pro",
   "Friendly": "親切",
   "From chat": "聊到好點子，",
+  "From chat “{title}” · {date}": "來自對話「{title}」 · {date}",
   "From chats": "從聊天中選擇",
   "Full image": "整頁圖",
   "Full width": "全寬",

@@ -1072,6 +1072,7 @@ export const ja: Record<string, string> = {
   "Grid view": "グリッド表示",
   "Text box": "テキストボックス",
   "Upload image": "画像をアップロード",
+  "From chat “{title}” · {date}": "チャット「{title}」より · {date}",
   "From chats": "チャットから",
   "Generate with AI": "AI で生成",
   "Design": "デザイン",

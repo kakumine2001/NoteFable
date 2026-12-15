@@ -1071,6 +1071,7 @@ export const hi: Record<string, string> = {
   "Grid view": "ग्रिड दृश्य",
   "Text box": "टेक्स्ट बॉक्स",
   "Upload image": "इमेज अपलोड करें",
+  "From chat “{title}” · {date}": "“{title}” चैट से · {date}",
   "From chats": "चैट से",
   "Generate with AI": "AI से बनाएं",
   "Design": "डिज़ाइन",

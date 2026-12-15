@@ -11,7 +11,7 @@ import { useBackToClose } from "@/lib/use-back-to-close";
 import { watchMenuDismiss } from "@/lib/menu-dismiss";
 import { menuPosition } from "@/lib/menu-position";
 import { useT } from "@/components/i18n-provider";
-import { localizeSystemText, msg } from "@/lib/i18n/translate";
+import { localizeSystemText, msg, type Translate } from "@/lib/i18n/translate";
 import { VersionNav, useTurnBusy, type TurnActions } from "@/components/turn-actions";
 import type { MessageVersions } from "@/lib/chat-branches";
 import { isSavedMessageId } from "@/lib/chat-message-sync";
@@ -103,6 +103,7 @@ function saveErrorMessage(status: number, data: Record<string, unknown>) {
 }
 
 type SaveAnswerMeta = {
+  t: Translate;
   origin: string;
   sessionId: string;
   messageId: string;
@@ -122,7 +123,7 @@ async function saveAnswer(key: string, content: string, meta: SaveAnswerMeta): P
       conversationUrl: answerConversationUrl(meta.origin, meta.sessionId, meta.messageId),
       savedAt: meta.savedAt,
     };
-    const { title, blocks } = answerToNoteContent(content, source);
+    const { title, blocks } = answerToNoteContent(content, source, meta.t);
     let response: Response;
     try {
       response = await fetch("/api/pages", {
@@ -414,6 +415,7 @@ export function AnswerActions({ messageId, sources, content, sessionId, conversa
     setError(null);
     // ボタンを押した時点の会話のタイトルと日時で、どこから保存したかを残す。
     const result = await saveAnswer(key, content, {
+      t,
       origin: window.location.origin,
       sessionId,
       messageId,

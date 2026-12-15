@@ -1071,6 +1071,7 @@ export const th: Record<string, string> = {
   "Grid view": "มุมมองตาราง",
   "Text box": "กล่องข้อความ",
   "Upload image": "อัปโหลดรูปภาพ",
+  "From chat “{title}” · {date}": "จากแชต “{title}” · {date}",
   "From chats": "จากแชต",
   "Generate with AI": "สร้างด้วย AI",
   "Design": "ดีไซน์",

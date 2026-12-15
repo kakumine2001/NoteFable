@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { answerToNoteContent } from "@/lib/answer-export";
+import { createTranslator } from "@/lib/i18n/translate";
 import { validateNoteContent } from "@/lib/note-document";
 
 const mocks = vi.hoisted(() => ({ session: vi.fn(), create: vi.fn(), transaction: vi.fn() }));
@@ -42,13 +43,13 @@ describe("POST /api/pages/from-answer", () => {
       conversationTitle: "Weekly sync",
       conversationUrl: `https://notefable.example/c/${sessionId}?message=${messageId}`,
       savedAt: new Date(2026, 9, 16, 12),
-    });
+    }, createTranslator({}));
     expect(data.title).toBe("Plan");
     expect(stripIds(data.blocks)).toEqual(stripIds(expected.blocks));
     expect(() => validateNoteContent({ title: data.title, icon: null, cover: null, coverPosition: null, blocks: data.blocks })).not.toThrow();
     const sourceBlock = (data.blocks as Block[]).at(-1)!;
     expect(sourceBlock.content?.[1]).toMatchObject({ type: "link", href: `https://notefable.example/c/${sessionId}?message=${messageId}` });
-    expect(sourceBlock.content?.[2].text).toBe("\" on 2026-10-16.");
+    expect(sourceBlock.content?.[2].text).toBe("” · 2026-10-16");
   });
 
   it("links only to the chat for a message that is not stored yet", async () => {
@@ -83,11 +84,18 @@ describe("POST /api/pages/from-answer", () => {
     expect(response.status).toBe(413);
   });
 
-  it("truncates a very long answer instead of failing", async () => {
+  it("uses the app language for the source and truncation notice on a long answer", async () => {
     const markdown = Array.from({ length: 2600 }, (_, index) => `Line ${index}`).join("\n\n");
-    expect((await POST(post({ markdown, sessionId }))).status).toBe(201);
+    const request = post({ markdown, sessionId, messageId, savedOn: "2026-10-16" });
+    request.headers.set("Accept-Language", "zh-TW");
+    expect((await POST(request)).status).toBe(201);
     const blocks = mocks.create.mock.calls[0][0].data.blocks as Block[];
     expect(blocks.length).toBeLessThanOrEqual(2000);
+    expect(blocks.at(-1)?.content).toMatchObject([
+      { text: "來自對話「" },
+      { type: "link", href: `https://notefable.example/c/${sessionId}?message=${messageId}`, content: [{ text: "Weekly sync" }] },
+      { text: "」 · 2026-10-16 · 內容太長，超出的部分已省略。" },
+    ]);
   });
 
   it("returns 503 when the database fails", async () => {

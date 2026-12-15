@@ -1071,6 +1071,7 @@ export const ar: Record<string, string> = {
   "Grid view": "عرض الشبكة",
   "Text box": "مربع نص",
   "Upload image": "تحميل صورة",
+  "From chat “{title}” · {date}": "من محادثة «{title}» · {date}",
   "From chats": "من المحادثات",
   "Generate with AI": "إنشاء بالذكاء الاصطناعي",
   "Design": "التصميم",
