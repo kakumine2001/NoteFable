@@ -253,7 +253,7 @@ final class AppEnvironment {
             },
             savedState: UserDefaultsChatSavedState(defaults: defaults),
             saveIcon: { sessionId, icon in (try? await sessionsApi.updateSessionIcon(id: sessionId, icon: icon)) ?? false },
-            onMessageIdChanged: { sessionId, from, to in answerExports.rename(sessionId: sessionId, from: from, to: to) },
+            answerExports: answerExports,
             allowPrefetch: { [weak networkMonitor] in networkMonitor?.allowsPrefetch() ?? false },
             dataCache: dataCache
         )

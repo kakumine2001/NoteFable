@@ -233,6 +233,71 @@ final class ExportApiTests: XCTestCase {
     }
 
     @MainActor
+    func testHistoryReplacesALocalLinkOnlyAfterTheSaveAndCanRemoveAndRestoreIt() async {
+        let backend = ChatFakeBackend()
+        let clock = ChatTestClock()
+        let store = AnswerExportStore(backend: FakeBackend())
+        let key = AnswerExportStore.key("s1", "m1")
+        let vm = ChatViewModel(backend: backend, settings: ChatMemorySettings(), answerExports: store, allowPrefetch: { false })
+        func target() -> AnswerSave? { store.answerSave(key, savedPageId: vm.state.messages.first?.savedPageId) }
+        let gate = ChatDeferred<Void>()
+        backend.messagesGate = gate
+        backend.stored = [MessageDto(id: "m1", role: "ASSISTANT", savedPageId: "stale")]
+        vm.openSession("s1")
+        await clock.runCurrent()
+        XCTAssertEqual(backend.messageCalls, ["s1"])
+        _ = await store.save(sessionId: "s1", messageId: "m1", markdown: "A", savedOn: "2026-11-14").value
+        gate.complete(())
+        await clock.runCurrent()
+        XCTAssertEqual(vm.state.messages.first?.savedPageId, "page-1")
+        XCTAssertEqual(target(), .saved(pageId: "page-1"))
+        backend.stored[0].savedPageId = "page-2"
+        vm.refreshActiveQuietly()
+        await clock.runCurrent()
+        store.setPageAvailability(["page-1"], available: true)
+        XCTAssertEqual(target(), .saved(pageId: "page-2"))
+        backend.stored[0].savedPageId = nil
+        vm.refreshActiveQuietly()
+        await clock.runCurrent()
+        XCTAssertNil(target())
+        backend.stored[0].savedPageId = "page-2"
+        vm.refreshActiveQuietly()
+        await clock.runCurrent()
+        XCTAssertEqual(target(), .saved(pageId: "page-2"))
+    }
+
+    @MainActor
+    func testOutOfOrderHistoryAndFailedSaveKeepTheNewestConfirmedPage() async {
+        let backend = FakeBackend()
+        backend.gate = AsyncSignal()
+        backend.fail = ChatTestError("offline")
+        let store = AnswerExportStore(backend: backend)
+        let key = AnswerExportStore.key("s1", "m1")
+        func apply(_ mark: Int, _ page: String?) -> String? {
+            let rows = [MessageDto(id: "m1", role: "ASSISTANT", savedPageId: page)]
+            return store.reconcileHistory("s1", rows, startedAt: mark)[0].savedPageId
+        }
+        let old = store.beginHistory()
+        let saving = store.save(sessionId: "s1", messageId: "m1", markdown: "A", savedOn: "2026-11-14")
+        XCTAssertEqual(apply(store.beginHistory(), "new"), "new")
+        XCTAssertEqual(store.answerSave(key), .saving)
+        backend.gate?.signal()
+        _ = await saving.value
+        XCTAssertEqual(apply(old, "old"), "new")
+        XCTAssertEqual(store.answerSave(key, savedPageId: "cached"), .saved(pageId: "new"))
+        let beforeTrash = store.beginHistory()
+        store.setPageAvailability(["new"], available: false)
+        XCTAssertNil(apply(beforeTrash, "new"))
+        let beforeRestore = store.beginHistory()
+        store.setPageAvailability(["new"], available: true)
+        XCTAssertEqual(apply(beforeRestore, nil), "new")
+        let beforeSwitch = store.beginHistory()
+        store.clearPageJobs()
+        _ = apply(beforeSwitch, "new")
+        XCTAssertNil(store.answerSave(key))
+    }
+
+    @MainActor
     func testChangingAccountDropsExportsAndDoesNotStartQueuedJobs() async {
         let backend = FakeBackend()
         let store = AnswerExportStore(backend: backend)

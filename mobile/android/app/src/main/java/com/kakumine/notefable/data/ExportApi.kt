@@ -153,9 +153,51 @@ class AnswerExportStore(private val backend: ExportBackend, private val scope: C
     private val _unavailablePages = MutableStateFlow<Set<String>>(emptySet())
     val unavailablePages = _unavailablePages.asStateFlow()
 
-    /** 历史缓存可能还指向刚移到回收站的笔记。只在确认移除或复原时更新。 */
+    // 保存期间只显示 Saving，失败才露出期间从历史确认的关联。回收站里的旧目标也保留，
+    // 直到复原或被新目标替换。替换后即使复原旧页，也不会再跳回去。
+    private data class Link(val pageId: String, val revision: Long)
+    private val links = mutableMapOf<String, Link>()
+    private val availabilityChanged = mutableMapOf<String, Long>()
+    private val lastHistory = mutableMapOf<String, Long>()
+    private var revision = 0L
+    private var clearedAt = 0L
+
     fun setPageAvailability(ids: Set<String>, available: Boolean) {
+        revision++
+        ids.forEach { availabilityChanged[it] = revision }
         _unavailablePages.update { if (available) it - ids else it + ids }
+    }
+
+    /** 在实际发起请求时取号，复用预读也沿用原序号。内存和磁盘缓存不参与对账。 */
+    fun beginHistory(): Long = ++revision
+
+    fun reconcileHistory(sessionId: String, messages: List<MessageDto>, startedAt: Long): List<MessageDto> {
+        if (startedAt <= clearedAt) return messages
+        val fresh = startedAt > (lastHistory[sessionId] ?: 0L)
+        if (fresh) lastHistory[sessionId] = startedAt
+        val saves = _saves.value.toMutableMap()
+        val unavailable = _unavailablePages.value.toMutableSet()
+        val resolved = messages.map { row ->
+            if (!row.role.equals("ASSISTANT", ignoreCase = true)) return@map row
+            val key = key(sessionId, row.id)
+            val previous = links[key]
+            if (fresh && startedAt > (previous?.revision ?: 0L)) {
+                val id = row.savedPageId
+                if (!id.isNullOrBlank()) {
+                    links[key] = Link(id, startedAt)
+                    if (saves[key] != AnswerSave.Saving) saves[key] = AnswerSave.Saved(id)
+                    if (startedAt > (availabilityChanged[id] ?: 0L)) unavailable.remove(id)
+                } else if (previous != null && startedAt > (availabilityChanged[previous.pageId] ?: 0L)) {
+                    unavailable.add(previous.pageId)
+                }
+            }
+            // 迟到的历史不能把旧链接写回消息或磁盘。
+            val target = links[key]?.pageId?.takeUnless { it in unavailable }
+            if (target == row.savedPageId) row else row.copy(savedPageId = target)
+        }
+        _saves.value = saves
+        _unavailablePages.value = unavailable
+        return resolved
     }
 
     private val _created = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -182,15 +224,25 @@ class AnswerExportStore(private val backend: ExportBackend, private val scope: C
         val old = key(sessionId, from)
         val new = key(sessionId, to)
         renamed[old] = new
+        val link = links.remove(old)
+        if (link != null && link.revision > (links[new]?.revision ?: 0L)) links[new] = link
         _saves.update { saves ->
             val value = saves[old] ?: return@update saves
-            if (saves.containsKey(new)) saves - old else saves - old + (new to value)
+            val next = if (value == AnswerSave.Saving || saves[new] == AnswerSave.Saving) AnswerSave.Saving
+                else links[new]?.let { AnswerSave.Saved(it.pageId) } ?: value
+            saves - old + (new to next)
         }
     }
 
     private fun current(key: String): String {
         var k = key
         while (true) k = renamed[k] ?: return k
+    }
+
+    private fun saveFailed(key: String) {
+        val target = current(key)
+        val link = links[target]
+        _saves.update { if (link == null) it - target else it + (target to AnswerSave.Saved(link.pageId)) }
     }
 
     fun save(sessionId: String, messageId: String, markdown: String, savedOn: String): Deferred<AnswerSaveResult> {
@@ -210,16 +262,17 @@ class AnswerExportStore(private val backend: ExportBackend, private val scope: C
                     result.complete(AnswerSaveResult.Pending)
                     return@launch
                 }
-                setPageAvailability(setOf(pageId), true)
+                links[current(key)] = Link(pageId, ++revision)
+                _unavailablePages.update { it - pageId }
                 _saves.update { it - key + (current(key) to AnswerSave.Saved(pageId)) }
                 _created.tryEmit(pageId)
                 result.complete(AnswerSaveResult.Ok)
             } catch (e: CancellationException) {
-                if (generation == pageGeneration) _saves.update { it - key - current(key) }
+                if (generation == pageGeneration) saveFailed(key)
                 result.complete(AnswerSaveResult.Failed(AnswerSaveError()))
                 throw e
             } catch (e: Throwable) {
-                if (generation == pageGeneration) _saves.update { it - key - current(key) }
+                if (generation == pageGeneration) saveFailed(key)
                 result.complete(if (generation == pageGeneration) AnswerSaveResult.Failed(answerSaveError(e)) else AnswerSaveResult.Pending)
             }
         }
@@ -269,6 +322,10 @@ class AnswerExportStore(private val backend: ExportBackend, private val scope: C
      * 直到原请求结束，防止短时间重新登录时重复生成和扣费。 */
     fun clearForIdentityChange() {
         pageGeneration++
+        clearedAt = ++revision
+        links.clear()
+        lastHistory.clear()
+        availabilityChanged.clear()
         _saves.value = emptyMap()
         _unavailablePages.value = emptySet()
         renamed.clear()

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { markAnswerPagesUnavailable, restoreAnswerPage } from "@/lib/answer-save-state";
+import { beginAnswerHistory, markAnswerPagesUnavailable, restoreAnswerPage } from "@/lib/answer-save-state";
 import { persistableMessages } from "@/lib/persistent-cache";
 import * as realAnswerExport from "@/lib/answer-export";
 import { zh } from "@/lib/i18n/messages/zh";
@@ -366,6 +366,29 @@ describe("AnswerActions lazy answer-export loading", () => {
     restoreAnswerPage("note-one");
     await flushMicrotasks();
     expect(link()).not.toBeNull();
+  });
+
+  it("opens the replacement from another device even if the old page is restored and a slow history arrives", async () => {
+    const { dispatched } = installBrowserStubs();
+    setAnswerExportLoaderForTests(async () => realAnswerExport);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ page: { id: "p1" } })));
+    const id = "c123456789012345678909";
+    const mounted = hookRuntime.mount(() => AnswerActions({
+      sessionId: "s1", messageId: id, content: "Answer", conversationTitle: "Chat",
+    }));
+    const save = findElement(mounted.tree, el => el.props?.["aria-label"] === "Save to page");
+    (save?.props?.onClick as () => void)();
+    await flushMicrotasks();
+    const link = () => findElement(mounted.tree, el => el.type === "a" && el.props?.["aria-label"] === "Open saved page");
+    expect(link()?.props?.href).toBe("/?view=pages&page=p1");
+    const slow = beginAnswerHistory("s1");
+    beginAnswerHistory("s1")([{ id, role: "ASSISTANT", content: "Answer", savedPageId: "p2" }]);
+    restoreAnswerPage("p1");
+    slow([{ id, role: "ASSISTANT", content: "Answer", savedPageId: "p1" }]);
+    await flushMicrotasks();
+    expect(link()?.props?.href).toBe("/?view=pages&page=p2");
+    (link()?.props?.onClick as (event: object) => void)({ button: 0, preventDefault: vi.fn() });
+    expect(dispatched.at(-1)).toMatchObject({ type: "notefable:open-note", detail: { id: "p2" } });
   });
 
   it("blocks double saves across reconciliation, omits temporary IDs and allows re-saving after trash", async () => {

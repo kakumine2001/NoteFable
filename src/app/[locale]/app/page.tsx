@@ -71,6 +71,7 @@ import {
   selectTopChatSessionIds,
   type ChatPrefetchCoordinator,
 } from "@/lib/chat-prefetch";
+import { beginAnswerHistory } from "@/lib/answer-save-state";
 import { isPageEditorPreloaded, preloadPageEditor } from "@/lib/preload-editor";
 import { getIdentityRevision, hasEstablishedIdentity, identityFetch, isIdentityCurrent, subscribeCrossTabIdentityChange, subscribeIdentityReady } from "@/lib/web-identity";
 import {
@@ -175,6 +176,7 @@ async function fetchSessionMessages(sessionId: string, signal?: AbortSignal) {
   // 取得を始める前の世代。取得中に識別子が変わったら、この応答は端末に残さない。
   const revision = getIdentityRevision();
   const token = cacheToken();
+  const reconcileAnswerHistory = beginAnswerHistory(sessionId);
   try {
     // 冷たい ?chat= のリンクでも、識別子の確立前に別の匿名 ID を発行させない（identityFetch）。
     const response = await identityFetch(`/api/sessions/${sessionId}/messages`, {
@@ -192,7 +194,7 @@ async function fetchSessionMessages(sessionId: string, signal?: AbortSignal) {
 
     const data = await readJsonObject(response);
     if (!isIdentityCurrent(revision) || signal?.aborted) return null;
-    const messages = Array.isArray(data.messages) ? (data.messages as Message[]) : [];
+    const messages = Array.isArray(data.messages) ? reconcileAnswerHistory(data.messages as Message[]) : [];
     persistSessionMessages(sessionId, messages, token);
     return messages;
   } catch {

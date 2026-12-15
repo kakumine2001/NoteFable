@@ -118,10 +118,54 @@ func answerSaveError(_ error: Error) -> AnswerSaveError {
 final class AnswerExportStore {
     private(set) var saves: [String: AnswerSave] = [:]
     private var unavailablePages: Set<String> = []
+    // 保存期间只显示 .saving，失败才露出期间从历史确认的关联。回收站里的旧目标也保留，
+    // 直到复原或被新目标替换。替换后即使复原旧页，也不会再跳回去。
+    private struct Link {
+        let pageId: String
+        let revision: Int
+    }
+    @ObservationIgnored private var links: [String: Link] = [:]
+    @ObservationIgnored private var availabilityChanged: [String: Int] = [:]
+    @ObservationIgnored private var lastHistory: [String: Int] = [:]
+    @ObservationIgnored private var revision = 0
+    @ObservationIgnored private var clearedAt = 0
 
-    /// 历史缓存可能还指向刚移到回收站的笔记。只在确认移除或复原时更新。
     func setPageAvailability(_ ids: Set<String>, available: Bool) {
+        revision += 1
+        for id in ids { availabilityChanged[id] = revision }
         if available { unavailablePages.subtract(ids) } else { unavailablePages.formUnion(ids) }
+    }
+
+    /// 在实际发起请求时取号，复用预读也沿用原序号。内存和磁盘缓存不参与对账。
+    func beginHistory() -> Int {
+        revision += 1
+        return revision
+    }
+
+    func reconcileHistory(_ sessionId: String, _ messages: [MessageDto], startedAt: Int) -> [MessageDto] {
+        guard startedAt > clearedAt else { return messages }
+        let fresh = startedAt > (lastHistory[sessionId] ?? 0)
+        if fresh { lastHistory[sessionId] = startedAt }
+        return messages.map { row in
+            guard row.role.uppercased() == "ASSISTANT" else { return row }
+            let key = Self.key(sessionId, row.id)
+            let previous = links[key]
+            if fresh, startedAt > (previous?.revision ?? 0) {
+                if let id = row.savedPageId, !id.isEmpty {
+                    links[key] = Link(pageId: id, revision: startedAt)
+                    if saves[key] != .saving, previous?.pageId != id { saves[key] = .saved(pageId: id) }
+                    if startedAt > (availabilityChanged[id] ?? 0), unavailablePages.contains(id) {
+                        unavailablePages.remove(id)
+                    }
+                } else if let id = previous?.pageId, startedAt > (availabilityChanged[id] ?? 0) {
+                    unavailablePages.insert(id)
+                }
+            }
+            // 迟到的历史不能把旧链接写回消息或磁盘。
+            var resolved = row
+            resolved.savedPageId = links[key].flatMap { unavailablePages.contains($0.pageId) ? nil : $0.pageId }
+            return resolved
+        }
     }
 
     func answerSave(_ key: String, savedPageId: String? = nil) -> AnswerSave? {
@@ -173,8 +217,14 @@ final class AnswerExportStore {
         let old = Self.key(sessionId, from)
         let new = Self.key(sessionId, to)
         renamed[old] = new
-        guard let value = saves.removeValue(forKey: old) else { return }
-        if saves[new] == nil { saves[new] = value }
+        if let link = links.removeValue(forKey: old), link.revision > (links[new]?.revision ?? 0) {
+            links[new] = link
+        }
+        if saves.removeValue(forKey: old) == .saving {
+            saves[new] = .saving
+        } else if saves[new] != .saving, let link = links[new] {
+            saves[new] = .saved(pageId: link.pageId)
+        }
     }
 
     private func current(_ key: String) -> String {
@@ -195,15 +245,15 @@ final class AnswerExportStore {
             do {
                 let pageId = try await backend.saveAnswer(markdown: markdown, sessionId: sessionId, messageId: messageId, savedOn: savedOn)
                 guard generation == pageGeneration else { return .pending }
-                saves[key] = nil
+                revision += 1
                 unavailablePages.remove(pageId)
+                links[current(key)] = Link(pageId: pageId, revision: revision)
                 saves[current(key)] = .saved(pageId: pageId)
                 createdEvents.emit(pageId)
                 return .ok
             } catch {
                 guard generation == pageGeneration else { return .pending }
-                saves[key] = nil
-                saves[current(key)] = nil
+                saves[current(key)] = links[current(key)].map { .saved(pageId: $0.pageId) }
                 return .failed(error is CancellationError ? AnswerSaveError() : answerSaveError(error))
             }
         }
@@ -247,6 +297,11 @@ final class AnswerExportStore {
     /// 这期间又登回同一个账号时，同一个聊天不会再发一次（重复建笔记、多扣一次额度）。
     func clearPageJobs() {
         pageGeneration += 1
+        revision += 1
+        clearedAt = revision
+        links.removeAll()
+        lastHistory.removeAll()
+        availabilityChanged.removeAll()
         saves.removeAll()
         renamed.removeAll()
         heldExports.removeAll()
