@@ -2,11 +2,34 @@
 // （validateNoteContent）。ほかのページから画像をドラッグ・ドロップすると、外部の URL を持つ画像ブロックができて
 // ノートが保存できなくなるので、貼り付け・ドロップされる内容からそういうブロックを取り除く。
 // 自分のファイルの画像（ブロックのドラッグでの移動、ノート間のコピー）と、アップロード待ちの空のブロックはそのまま通す。
-// HTML の画像を含む貼り付けは、エディターの pasteHandler が先に文字だけにする。
+// 画像ファイルのない HTML だけの貼り付けは、エディターの pasteHandler が先に文字だけにする。
 import { createExtension } from "@blocknote/core";
 import { Fragment, Slice, type Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
-import { parseNoteFileUrl } from "@/lib/note-file-keys";
+import { NOTEFABLE_BLOCKS_MIME } from "@/lib/note-block-selection";
+import { NOTE_IMAGE_EXTENSIONS, parseNoteFileUrl } from "@/lib/note-file-keys";
+import { validNoteColor, validNoteHref } from "@/lib/note-document";
+import { normalizeNoteProps } from "@/lib/note-paste-format";
+
+// スクリーンショットが File と <img> の両方で来ると BlockNote は HTML を優先する。
+// 画像単体の入力はファイルとして受け取る。別の本文や内部ブロックがあるときは通常の貼り付けを優先する。
+export function isImageFileTransfer(data: DataTransfer) {
+  if (!data.files.length || data.types.includes("blocknote/html") || data.types.includes("text/markdown")
+    || data.types.includes(NOTEFABLE_BLOCKS_MIME) || !Array.from(data.files).every((file) => Object.hasOwn(NOTE_IMAGE_EXTENSIONS, file.type))) return false;
+  const text = data.getData("text/plain").trim();
+  if (text && text !== data.files[0].name && text !== data.getData("text/uri-list").trim()) return false;
+  const html = data.getData("text/html");
+  return !html || imageOnlyHtml(html);
+}
+
+export function imageOnlyHtml(html: string) {
+  // template の中では画像の URL を読み込まない。
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  template.content.querySelectorAll("style,script,title").forEach((node) => node.remove());
+  return !!template.content.querySelector("img") && !Array.from(template.content.childNodes)
+    .some((node) => node.nodeType !== 8 && node.textContent?.trim());
+}
 
 const FILE_BLOCKS = new Set(["image", "file"]);
 
@@ -20,11 +43,26 @@ function dropped(node: PMNode) {
   return isExternalFile(node) || (node.type.name === "blockContainer" && !!node.firstChild && isExternalFile(node.firstChild));
 }
 
+// Web ページの RGB 色、相対リンク、H4 以降などでノート全体が保存できなくなるのを防ぐ。
+// リンク先を受け入れられない場合も表示文字と太字などはそのまま残す。
+function normalizeFormatting(node: PMNode) {
+  const marks = node.marks.filter((mark) => {
+    if (mark.type.name === "link") return validNoteHref(mark.attrs.href);
+    if (mark.type.name === "textColor" || mark.type.name === "backgroundColor") return validNoteColor(mark.attrs.stringValue);
+    return true;
+  });
+  const attrs = normalizeNoteProps(node.type.name, node.attrs);
+  if (attrs !== node.attrs) return node.type.create(attrs, node.content, marks);
+  return marks.length === node.marks.length ? node : node.mark(marks);
+}
+
 function clean(fragment: Fragment): Fragment | null {
   let changed = false;
   const kept: PMNode[] = [];
-  fragment.forEach((node) => {
-    if (dropped(node)) { changed = true; return; }
+  fragment.forEach((original) => {
+    if (dropped(original)) { changed = true; return; }
+    const node = normalizeFormatting(original);
+    if (node !== original) changed = true;
     const inner = node.isLeaf ? null : clean(node.content);
     if (!inner) { kept.push(node); return; }
     changed = true;

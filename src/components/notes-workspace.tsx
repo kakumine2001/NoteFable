@@ -117,16 +117,18 @@ export function NoteSaveWarnings({ notes, wrapperClassName }: { notes: ReturnTyp
   const { active, busy, backupError } = notes;
   const error = useNoteQueueSelector(active, (s) => s.error) ?? "";
   const isConflict = useNoteQueueSelector(active, (s) => s.status === "conflict") ?? false;
+  const rejectedBlocks = useNoteQueueSelector(active, (s) => s.hasRejectedBlocks) ?? false;
   if (!active || (!backupError && !error)) return null;
   const content = <>
     {backupError && <div className="notion-warning mb-4" role="alert">{t(backupError)}</div>}
     {!!error && <div className="notion-warning mb-5" role="alert">
       <p>{localizeSystemText(error, t)}</p>
       <div className="mt-3 flex flex-wrap gap-2">
-        {isConflict ? <>
-          <button type="button" className="notion-button" disabled={busy} onClick={() => void notes.create(true)}>{t("Save as new page")}</button>
-          <button type="button" className="notion-button" onClick={() => { if (window.confirm(t("Discard this unsaved draft and load the latest version?"))) void notes.loadLatest(); }}>{t("Load latest")}</button>
-        </> : <button type="button" className="notion-button inline-flex items-center gap-2" onClick={() => void active.flush()}><RefreshCw size={13} />{t("Retry save")}</button>}
+        {isConflict
+          ? <button type="button" className="notion-button" disabled={busy} onClick={() => void notes.create(true)}>{t("Save as new page")}</button>
+          : <button type="button" className="notion-button inline-flex items-center gap-2" disabled={busy} onClick={() => void active.flush()}><RefreshCw size={13} />{t("Retry save")}</button>}
+        {(isConflict || rejectedBlocks) && <button type="button" className="notion-button" disabled={busy}
+          onClick={() => { if (window.confirm(t("Discard this unsaved draft and load the latest version?"))) void notes.loadLatest(); }}>{t("Load latest")}</button>}
       </div>
     </div>}
   </>;
@@ -187,6 +189,7 @@ function SubscribedNoteEditor({
   return (
     <NoteEditor
       {...rest}
+      uploadQueue={queue}
       blocks={blocks}
       // 作成・削除の間（busy）に editable が切り替わると、エディターは内容が同じでも変更通知を出す。編集として扱うと、不要な保存（ゴミ箱へ移したノートへの保存を含む）が走る。
       onChange={(nextBlocks) => {
@@ -471,6 +474,7 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
           generateImageSignal={pageGenerateImageSignal}
           onConsumeGenerateImage={consumePageImageGeneration}
           workspaceRef={rootRef}
+          onUploadError={notes.reportActionError}
           // 埋め込み（/note-embed）は一覧を持たないので、エディターが自分で読む。メンションを押したらアプリに開いてもらう。
           // 一覧の読み込み中（まだ空）は「不明」として渡さない。空の一覧を渡すと、すべてのメンションが「開けない」表示になる。
           pages={embedded || (listLoading && !notes.pages.length) ? undefined : notes.pages} currentPageId={activeId} pageMentions={!embedded || nativeCanOpenPage()}

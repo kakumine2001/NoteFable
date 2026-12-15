@@ -368,6 +368,7 @@ export const ru: Record<string, string> = {
   "Move page": "Переместить страницу",
   "Move page to Trash?": "Переместить страницу в корзину?",
   "Move to": "Переместить в",
+  "Discard the unsaved draft and move this page to Trash? Only the last saved version can be restored.": "Отменить несохранённые изменения и переместить страницу в корзину? Восстановить можно будет только последнюю сохранённую версию.",
   "Move to Trash": "Переместить в корзину",
   "Move to project": "Переместить в проект",
   "Move {title} to Trash": "Переместить «{title}» в корзину",

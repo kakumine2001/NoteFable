@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { parseHTML } from "linkedom";
 import { Fragment, Schema, Slice } from "@tiptap/pm/model";
 import { noteFileUrl } from "@/lib/note-file-keys";
-import { withoutExternalFiles } from "./note-external-files";
+import { isImageFileTransfer, withoutExternalFiles } from "./note-external-files";
 
 // BlockNote の文書と同じ形（blockGroup > blockContainer > 中身 + 子の blockGroup）の最小の schema。
 const schema = new Schema({
@@ -12,9 +13,16 @@ const schema = new Schema({
     column: { content: "blockContainer+" },
     blockContainer: { content: "blockContent blockGroup?" },
     paragraph: { group: "blockContent", content: "text*" },
-    image: { group: "blockContent", attrs: { url: { default: "" } } },
+    heading: { group: "blockContent", content: "text*", attrs: { level: { default: 1 }, textColor: { default: "default" } } },
+    image: { group: "blockContent", attrs: { url: { default: "" }, previewWidth: { default: undefined } } },
     file: { group: "blockContent", attrs: { url: { default: "" } } },
     text: {},
+  },
+  marks: {
+    bold: {},
+    link: { attrs: { href: {} } },
+    textColor: { attrs: { stringValue: {} } },
+    backgroundColor: { attrs: { stringValue: {} } },
   },
 });
 const own = noteFileUrl("note-files/user1/00000000-0000-0000-0000-000000000000.png", "a.png");
@@ -81,5 +89,52 @@ describe("pasted or dropped files from outside the app", () => {
 
   it("gives an empty slice when only external files were dropped", () => {
     expect(withoutExternalFiles(new Slice(Fragment.from(image("https://example.com/cat.png")), 0, 0))).toBe(Slice.empty);
+  });
+});
+
+describe("pasted or dropped note formatting", () => {
+  it("keeps rich text and uploads while removing only unsupported formatting", () => {
+    const heading = schema.node("heading", { level: 4, textColor: "rgb(0, 0, 0)" }, [
+      schema.text("Chat", [schema.mark("bold"), schema.mark("link", { href: "/c/123" }), schema.mark("textColor", { stringValue: "#333" })]),
+      schema.text(" reply", [schema.mark("link", { href: "https://example.test" }), schema.mark("backgroundColor", { stringValue: "yellow" })]),
+    ]);
+    const media = schema.node("image", { url: own, previewWidth: 8000 });
+    const cleaned = withoutExternalFiles(new Slice(Fragment.fromArray([container(heading), container(media)]), 0, 0));
+    const title = cleaned.content.firstChild!.firstChild!;
+    expect(title.attrs).toMatchObject({ level: 3, textColor: "default" });
+    expect(title.textContent).toBe("Chat reply");
+    expect(title.firstChild!.marks).toEqual([schema.mark("bold")]);
+    expect(title.lastChild!.marks).toEqual(heading.lastChild!.marks);
+    expect(cleaned.content.lastChild!.firstChild!.attrs).toMatchObject({ url: own, previewWidth: 4000 });
+    expect(heading.attrs.level).toBe(4);
+    expect(withoutExternalFiles(cleaned)).toBe(cleaned);
+  });
+
+  it("never turns an unsafe link into a clickable URL", () => {
+    const text = schema.text("keep this", [schema.mark("link", { href: "javascript:alert(1)" })]);
+    const cleaned = withoutExternalFiles(new Slice(Fragment.from(text), 0, 0));
+    expect(cleaned.content.firstChild?.marks).toEqual([]);
+    expect(cleaned.content.firstChild?.textContent).toBe("keep this");
+  });
+});
+
+describe("screen captures supplied as both files and HTML", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("prefers actual image bytes only when doing so will not replace a text or block selection", () => {
+    vi.stubGlobal("document", parseHTML("<html><body></body></html>").document);
+    const image = new File(["data"], "Screenshot.png", { type: "image/png" });
+    const clip = (formats: Record<string, string>, files: File[] = [image]) => ({
+      files, types: [...Object.keys(formats), "Files"], getData: (type: string) => formats[type] ?? "",
+    }) as unknown as DataTransfer;
+    const html = '<!--StartFragment--><style>img {width: 20px}</style><p><img src="file:///screenshot.png"></p><!--EndFragment-->';
+    expect(isImageFileTransfer(clip({ "text/html": html }))).toBe(true);
+    expect(isImageFileTransfer(clip({ "text/plain": "Screenshot.png" }))).toBe(true);
+    expect(isImageFileTransfer(clip({ "text/html": html + "<p>A chat message</p>" }))).toBe(false);
+    expect(isImageFileTransfer(clip({ "text/html": html, "blocknote/html": "private" }))).toBe(false);
+    expect(isImageFileTransfer(clip({ "text/html": html }, []))).toBe(false);
+    expect(isImageFileTransfer(clip({ "text/html": html }, [new File(["doc"], "doc.pdf", { type: "application/pdf" })]))).toBe(false);
+    expect(isImageFileTransfer(clip({}))).toBe(true);
+    expect(isImageFileTransfer(clip({ "text/plain": "# User answer", "text/html": html }))).toBe(false);
   });
 });

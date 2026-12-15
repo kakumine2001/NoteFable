@@ -149,15 +149,33 @@ async function saveCanvas(body: unknown, userId: string, pageId: string, kind: C
 
 // ノートをゴミ箱へ移す（deletedAt を付けるだけで、位置・グループ・本文はそのまま）。復元は /api/pages/trash/:id。
 // サブページも同じ時刻で一緒にゴミ箱へ入る（復元するとまとめて戻る）。応答の ids はゴミ箱へ入れたすべてのページ。種類は問わない。
-export async function DELETE(_request: Request, context: Context) {
+export async function DELETE(request: Request, context: Context) {
   try {
     const user = await getOrCreateUser();
     const { pageId } = await context.params;
+    const versions = new URL(request.url).searchParams.getAll("version");
+    const expected = versions.length ? Number(versions[0]) : null;
+    if (expected !== null && (versions.length !== 1 || !/^\d+$/.test(versions[0]) || !Number.isSafeInteger(expected) || expected > 2147483647)) {
+      throw new NoteValidationError(msg("A valid page version is required."));
+    }
     const ids = await prisma.$transaction(async (tx) => {
       // 同時に別のページをこのページの下へ移されても、取り残さない。
       await lockNoteOrder(tx, user.id);
       const subtree = [pageId, ...await descendantIds(tx, user.id, pageId)];
-      const result = await tx.notePage.updateMany({ where: { id: { in: subtree }, userId: user.id, deletedAt: null }, data: { deletedAt: new Date() } });
+      const data = { deletedAt: new Date() };
+      const owner = { userId: user.id, deletedAt: null };
+      if (expected !== null) {
+        // 無効ブロックを破棄する操作。直前に別端末で更新されていれば子ページも含めてゴミ箱へ移さない。
+        const changed = await tx.notePage.updateMany({ where: { ...owner, id: pageId, version: expected }, data });
+        if (!changed.count) {
+          const current = await tx.notePage.findFirst({ where: { ...owner, id: pageId }, select: { id: true } });
+          if (!current) return null;
+          throw new NoteValidationError(msg("This page was changed in another tab."), 409);
+        }
+        if (subtree.length > 1) await tx.notePage.updateMany({ where: { ...owner, id: { in: subtree.slice(1) } }, data });
+        return subtree;
+      }
+      const result = await tx.notePage.updateMany({ where: { ...owner, id: { in: subtree } }, data });
       return result.count && subtree;
     });
     if (!ids) return NextResponse.json({ error: msg("Page not found.") }, { status: 404 });

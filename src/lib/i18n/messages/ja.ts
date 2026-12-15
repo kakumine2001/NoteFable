@@ -257,6 +257,7 @@ export const ja: Record<string, string> = {
   "More options": "その他のオプション",
   "Move page": "ページを移動",
   "Move page to Trash?": "ページをゴミ箱に移動しますか？",
+  "Discard the unsaved draft and move this page to Trash? Only the last saved version can be restored.": "未保存の下書きを破棄して、このページをゴミ箱に移動しますか？ 復元できるのは最後に保存した内容のみです。",
   "Move to Trash": "ゴミ箱に移動",
   "Move to project": "プロジェクトに移動",
   "Move {title} to Trash": "「{title}」をゴミ箱に移動",

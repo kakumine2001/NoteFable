@@ -178,6 +178,34 @@ describe("trashed notes", () => {
     expect(mocks.purge).toHaveBeenCalledTimes(1);
   });
 
+  const guardedDelete = (query: string) => DELETE(new Request("http://localhost/api/pages/p1?" + query, { method: "DELETE" }), context);
+
+  it("checks the rejected draft version atomically before trashing any descendants", async () => {
+    mocks.update.mockResolvedValue({ count: 1 });
+    const response = await guardedDelete("version=0");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, ids: ["p1", "c1"] });
+    const [root, children] = mocks.update.mock.calls.map(([args]) => args);
+    expect(root.where).toEqual({ id: "p1", userId: "mine", version: 0, deletedAt: null });
+    expect(children.where).toEqual({ id: { in: ["c1"] }, userId: "mine", deletedAt: null });
+    expect(children.data.deletedAt).toBe(root.data.deletedAt);
+  });
+
+  it.each([true, false])("stops before touching children when the root version does not match (owned=%s)", async (owned) => {
+    mocks.update.mockResolvedValue({ count: 0 });
+    mocks.find.mockResolvedValueOnce(owned ? { id: "p1" } : null);
+    const response = await guardedDelete("version=1");
+    expect(response.status).toBe(owned ? 409 : 404);
+    expect(mocks.find).toHaveBeenCalledWith({ where: { id: "p1", userId: "mine", deletedAt: null }, select: { id: true } });
+    expect(mocks.update).toHaveBeenCalledOnce();
+    expect(mocks.after).not.toHaveBeenCalled();
+  });
+
+  it.each(["version=", "version=-1", "version=1.1", "version=2147483648", "version=1&version=2"])("rejects malformed deletion guards (%s)", async (query) => {
+    expect((await guardedDelete(query)).status).toBe(400);
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
   it("still succeeds when scheduling or running the expired-notes purge fails", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.update.mockResolvedValue({ count: 1 });

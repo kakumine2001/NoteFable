@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { CanvasData } from "@/lib/canvas-document";
-import { validateNoteContent } from "@/lib/note-document";
+import { INVALID_NOTE_BLOCK, NoteValidationError, validateNoteContent } from "@/lib/note-document";
+import { repairDraftFormatting } from "@/lib/note-paste-format";
 import { draftSavedIn, isNetworkSaveError, markNetworkSaveError, NoteSaveError, NoteSaveQueue, type NoteDraft, type NoteQueueHandle } from "@/lib/note-save-queue";
 import { flushCanvasEditors, flushCanvasEditorsSync } from "@/lib/canvas-flush";
 import { byPosition, OrderRefreshSync, pageProjectId, type ReorderRequest, withPageProject } from "@/lib/list-order";
@@ -203,6 +204,12 @@ function persistPage(page: NotePage | null | undefined, token: CacheToken) {
   void writeCached(pageCacheKey(page.id), page, token, { version: page.version });
 }
 
+// ダイアログを開いた後に別タブが同じキーを更新していたら、その編集は破棄対象ではない。
+function readStoredNoteDraft(id: string): string | null | undefined {
+  try { return localStorage.getItem(DRAFT_PREFIX + id); }
+  catch { return undefined; }
+}
+
 function hasLocalDraft(id: string) {
   try {
     return localStorage.getItem(DRAFT_PREFIX + id) !== null || localStorage.getItem(CANVAS_DRAFT_PREFIX + id) !== null;
@@ -262,8 +269,15 @@ function removeRawCanvasDraft(id: string) {
 // ブラウザに残したノートの下書き。新しい項目を持たない旧下書きは、保存済みページの値で補ってから検証する。壊れていれば例外。
 function parseNoteDraft(cached: string, page: NotePage): NoteDraft | undefined {
   const parsed = JSON.parse(cached);
-  if (!Number.isSafeInteger(parsed.version)) return undefined;
-  return { ...validateNoteContent({ icon: page.icon, cover: page.cover, coverPosition: page.coverPosition, ...parsed }), version: parsed.version };
+  if (!Number.isSafeInteger(parsed.version) || parsed.version < 0) return undefined;
+  const content = { icon: page.icon, cover: page.cover, coverPosition: page.coverPosition, ...parsed };
+  try {
+    return { ...validateNoteContent(content), version: parsed.version };
+  } catch (error) {
+    if (!(error instanceof NoteValidationError) || error.message !== INVALID_NOTE_BLOCK) throw error;
+    content.blocks = repairDraftFormatting(content.blocks);
+    return { ...validateNoteContent(content), version: parsed.version, repaired: true };
+  }
 }
 
 // 復元しようとした下書きが、すでにサーバーに保存されたページと同じ中身だったときに消す（NoteSaveQueue.draftAlreadySaved）。
@@ -573,7 +587,7 @@ export function useNotePages(
     for (const [candidateId, candidate] of queues.current) {
       if (queues.current.size <= MAX_EMBEDDED_CACHED_QUEUES) break;
       if (candidateId === id || candidateId === displayedId.current || candidateId === pendingId.current) continue;
-      if (candidate.dirty || candidate.status === "saving") continue;
+      if (candidate.dirty || candidate.status === "saving" || flushCanvasEditorsSync(candidateId, true)) continue;
       candidate.dispose();
       queues.current.delete(candidateId);
     }
@@ -738,7 +752,7 @@ export function useNotePages(
         }
         throw caught;
       }
-    }, () => {
+    }, (preserveBackup) => {
       upsertSummary({
         ...queue.page,
         title: queue.content.title.trim() || "Untitled",
@@ -750,7 +764,10 @@ export function useNotePages(
       // BroadcastChannel が届かない）。間引いて送るので入力のたびには送らない。
       if (queue.dirty) warmLeaveSaveWorker();
       try {
-        if (!queue.dirty) { localStorage.removeItem(draftKey); writtenDraft = null; }
+        if (!queue.dirty) {
+          if (!preserveBackup) localStorage.removeItem(draftKey);
+          writtenDraft = null;
+        }
         else if (!isCanvasKind(kind) || writtenDraft?.content !== queue.content || writtenDraft.version !== queue.version) {
           localStorage.setItem(draftKey, JSON.stringify(queue.draft));
           writtenDraft = { content: queue.content, version: queue.version };
@@ -1922,7 +1939,7 @@ export function useNotePages(
 
   // ノートをゴミ箱へ移す（サーバーの DELETE は deletedAt を付けるだけで、30 日間は復元できる）。名前は従来どおり remove。
   // 失敗の理由は trashError に出す（確認の小窓の中に出す）。一覧の読み込み失敗（error）に出すと、その「再試行」が一覧の読み直しになってしまう。
-  async function remove(id: string): Promise<boolean> {
+  async function remove(id: string, confirmDiscardRejectedDraft?: () => boolean): Promise<boolean> {
     if (actionBusy.current) return false;
     actionBusy.current = true;
     setBusy(true);
@@ -1933,14 +1950,30 @@ export function useNotePages(
       const targetTreeIds = [id, ...descendantIdsOf(pagesRef.current, id)];
       if (!(await flushCanvasEditors(targetTreeIds))) throw new Error(msg("Wait for images to finish uploading, then try again."));
       const queue = queues.current.get(id);
-      if (queue && !(await queue.flush())) throw new Error(msg("Resolve the unsaved draft before moving this page to Trash."));
+      const unsaved = msg("Resolve the unsaved draft before moving this page to Trash.");
+      const rejected = queue && !(await queue.flush()) ? queue : undefined;
+      if (rejected && !rejected.hasRejectedBlocks) throw new Error(unsaved);
+      const rejectedRevision = rejected?.currentRevision;
+      const rejectedDraft = rejected ? JSON.stringify(rejected.draft) : undefined;
+      const backup = rejected ? readStoredNoteDraft(id) : undefined;
       // サブページも一緒にゴミ箱へ入る。開いている（未保存の）サブページも先に保存する。
       // 待っている間に増えた・動いたサブページも含めるよう、最新の一覧（pagesRef）から辿る。
       for (const childId of descendantIdsOf(pagesRef.current, id)) {
         const child = queues.current.get(childId);
-        if (child && !(await child.flush())) throw new Error(msg("Resolve the unsaved draft before moving this page to Trash."));
+        if (child && !(await child.flush())) throw new Error(unsaved);
+        if (rejected && hasLocalDraft(childId)) throw new Error(unsaved);
       }
-      const data = await pageRequest(`/api/pages/${id}`, "DELETE");
+      // 失敗した本人のノートだけ、かつ同じ編集がまだ拒否されている場合だけ二度目の確認を出す。
+      // キャンセル・DELETE 失敗時には、端末の下書きもキューもそのまま残す。
+      if (rejected) {
+        const unchanged = () => queues.current.get(id) === rejected && rejected.currentRevision === rejectedRevision
+          && rejected.hasRejectedBlocks && readStoredNoteDraft(id) === backup;
+        if (!confirmDiscardRejectedDraft || !unchanged()) throw new Error(unsaved);
+        if (!confirmDiscardRejectedDraft()) return false;
+        if (!unchanged()) throw new Error(unsaved);
+      }
+      // 400 は版番号の比較より先に返る。破棄する場合は DELETE の書き込み時にも元の版を照合する。
+      const data = await pageRequest(`/api/pages/${id}${rejected ? `?version=${rejected.version}` : ""}`, "DELETE");
       // 開いている別のページのバックリンクから、ゴミ箱へ移ったページ（とサブページ）を外す。
       dispatchBacklinksStale(id);
       const removed = new Set<string>([id, ...(Array.isArray(data.ids) ? data.ids as string[] : [])]);
@@ -1955,10 +1988,12 @@ export function useNotePages(
         }
         queues.current.delete(removedId);
         if (pendingId.current === removedId) cancelPending();
-        try {
-          localStorage.removeItem(DRAFT_PREFIX + removedId);
-          localStorage.removeItem(CANVAS_DRAFT_PREFIX + removedId);
-        } catch { /* ゴミ箱へ移した後の古い下書きは、復元後の本文に重ねない。 */ }
+        // 確認後に届いた別タブの編集、未読の子ページの下書きは、復元時に回収できるよう残す。
+        // 通常の flush に成功した下書きは保存キュー自身がすでに片付けている。
+        if (removedId === id && rejectedDraft !== undefined && readStoredNoteDraft(id) === rejectedDraft) {
+          try { localStorage.removeItem(DRAFT_PREFIX + id); } catch { /* ストレージが使用不能なら残す */ }
+        }
+        if (hasLocalDraft(removedId)) continue;
         clearUnconfirmedSave(removedId);
       }
       // 保存・DELETE を待っている間に作られた・復元された・名前や並びが変わったページを、古い一覧で上書きしない。
@@ -2245,17 +2280,22 @@ export function useNotePages(
 
   async function loadLatest() {
     const queue = active;
-    const conflict = queue?.latest;
+    if (!queue) return;
+    const conflict = queue.latest;
+    const rejected = queue.hasRejectedBlocks;
+    const revision = queue.currentRevision;
+    const backup = rejected ? readStoredNoteDraft(queue.pageId) : undefined;
     let latest = conflict;
-    if (!queue || !latest) return;
-    // ホワイトボード・スライドの 409 は本体を含まない。新しい版と古い本体を組み合わせないよう、読み直してから替える。
-    if (isCanvasKind(pageKindOf(queue.page)) && latest.data === undefined) {
+    if (!rejected && !latest) return;
+    // 無効ブロックで拒否されたノートと、本体のないキャンバスの 409 は、完全な最新版を取り直す。
+    if (rejected || (isCanvasKind(queue.kind) && latest?.data === undefined)) {
       try { latest = (await pageRequest(`/api/pages/${queue.page.id}`)).page as NotePage; }
       catch (caught) { setActionError(caught instanceof Error && caught.message ? caught.message : msg("Failed to open page.")); return; }
-      // 読み直している間に、別の操作（もう一度押した・新しいページとして保存した）で衝突が片付いていたら、その後の編集を消さない。
-      if (queues.current.get(queue.page.id) !== queue || queue.latest !== conflict) return;
+      if (queues.current.get(queue.pageId) !== queue || queue.latest !== conflict || queue.currentRevision !== revision) return;
+      if (rejected && (!queue.hasRejectedBlocks || readStoredNoteDraft(queue.pageId) !== backup)) return;
     }
-    queue.loadLatest(latest);
+    if (!latest || latest.id !== queue.pageId || !Array.isArray(latest.blocks)) return;
+    queue.loadLatest(latest, { preserveBackup: rejected && backup !== JSON.stringify(queue.draft) });
     upsertSummary(queue.page);
     // 読み直している間に別のページへ移っていたら、そのページのエディターは作り直さない。
     if (displayedId.current === queue.page.id) setEditorEpoch((value) => value + 1);

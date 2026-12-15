@@ -368,6 +368,7 @@ export const ar: Record<string, string> = {
   "Move page": "نقل الصفحة",
   "Move page to Trash?": "هل تريد نقل الصفحة إلى سلة المهملات؟",
   "Move to": "نقل إلى",
+  "Discard the unsaved draft and move this page to Trash? Only the last saved version can be restored.": "هل تريد تجاهل المسودة غير المحفوظة ونقل هذه الصفحة إلى سلة المهملات؟ لن تتمكن من استعادة سوى آخر نسخة محفوظة.",
   "Move to Trash": "نقل إلى سلة المهملات",
   "Move to project": "نقل إلى مشروع",
   "Move {title} to Trash": "نقل «{title}» إلى سلة المهملات",

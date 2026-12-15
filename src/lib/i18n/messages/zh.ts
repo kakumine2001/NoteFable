@@ -317,6 +317,7 @@ export const zh: Record<string, string> = {
   "More options": "更多选项",
   "Move page": "移动页面",
   "Move page to Trash?": "将页面移到回收站？",
+  "Discard the unsaved draft and move this page to Trash? Only the last saved version can be restored.": "要放弃未保存的草稿并将此页面移到回收站吗？恢复时只能找回上次保存的版本。",
   "Move to Trash": "移到回收站",
   "Move to project": "移到项目",
   "Move {title} to Trash": "将 {title} 移到回收站",

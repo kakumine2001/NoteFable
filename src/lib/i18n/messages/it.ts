@@ -368,6 +368,7 @@ export const it: Record<string, string> = {
   "Move page": "Sposta pagina",
   "Move page to Trash?": "Spostare la pagina nel Cestino?",
   "Move to": "Sposta in",
+  "Discard the unsaved draft and move this page to Trash? Only the last saved version can be restored.": "Vuoi scartare la bozza non salvata e spostare questa pagina nel cestino? Potrai ripristinare solo l’ultima versione salvata.",
   "Move to Trash": "Sposta nel Cestino",
   "Move to project": "Sposta nel progetto",
   "Move {title} to Trash": "Sposta “{title}” nel Cestino",

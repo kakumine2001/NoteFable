@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { draftSavedIn, EXTERNAL_SAVE_WAIT_MS, isNetworkSaveError, markNetworkSaveError, NoteSaveError, NoteSaveQueue, ONLINE_FOLLOW_UP_DELAYS_MS } from "./note-save-queue";
 import type { NotePage } from "@/types/notes";
+import { INVALID_NOTE_BLOCK } from "./note-document";
 
 const page: NotePage = { id: "page", title: "First", icon: null, cover: null, coverPosition: null, blocks: [], version: 0, groupId: null, createdAt: "2026-09-30", updatedAt: "2026-09-30" };
 afterEach(() => { vi.useRealTimers(); });
@@ -22,6 +23,23 @@ describe("page autosave queue", () => {
     expect(queue.content.title).toBe("Third");
     expect(queue.dirty).toBe(false);
     expect(queue.version).toBe(2);
+  });
+
+  it("sends a correction made while a bad block was being rejected instead of leaving it stuck", async () => {
+    let rejectFirst!: (error: Error) => void;
+    const save = vi.fn()
+      .mockImplementationOnce(() => new Promise<NotePage>((_, reject) => { rejectFirst = reject; }))
+      .mockResolvedValueOnce({ ...page, title: "Corrected", version: 1 });
+    const queue = new NoteSaveQueue(page, save, () => {});
+    queue.edit({ ...queue.content, title: "Rejected" });
+    const saving = queue.flush();
+    queue.edit({ ...queue.content, title: "Corrected" });
+    rejectFirst(new NoteSaveError(INVALID_NOTE_BLOCK, 400));
+    expect(await saving).toBe(true);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Corrected" }), 0);
+    expect(queue.hasRejectedBlocks).toBe(false);
+    expect(queue.dirty).toBe(false);
   });
 
   it("debounces typing and preserves a failed draft for retry", async () => {

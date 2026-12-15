@@ -10,6 +10,9 @@ import { msg, fmt } from "@/lib/i18n/translate";
 
 export const NOTE_BLOCK_TYPES = ["paragraph", "heading", "bulletListItem", "numberedListItem", "checkListItem", "toggleListItem", "quote", "callout", "codeBlock", "divider", "tableOfContents", "table", "image", "file", "mathBlock", "whiteboard", "columnList", "column"] as const;
 export const MAX_NOTE_BYTES = 1024 * 1024;
+export const MAX_NOTE_BLOCK_DEPTH = 8;
+export const NOTE_MEDIA_TEXT_LIMITS = { name: 200, caption: 500 } as const;
+export const INVALID_NOTE_BLOCK = msg("This note contains an unsupported or invalid block.");
 // 数式（TeX）1 つのソースの長さの上限。ブロックの数式も行内の数式も同じ。
 export const MAX_MATH_LATEX = 10_000;
 export const MAX_NOTE_TITLE = 200;
@@ -59,11 +62,26 @@ function object(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+export function validNoteColor(value: unknown) {
+  return typeof value === "string" && value.length <= 32 && /^[a-zA-Z]+$/.test(value);
+}
+
+export function validNoteAlignment(value: unknown) {
+  return typeof value === "string" && ["left", "center", "right", "justify"].includes(value);
+}
+
+export function validNoteHref(value: unknown) {
+  if (typeof value !== "string") return false;
+  try {
+    return ["http:", "https:", "mailto:", "tel:"].includes(new URL(value).protocol);
+  } catch { return false; }
+}
+
 function validStyles(value: unknown) {
   if (!object(value)) return false;
   return Object.entries(value).every(([key, entry]) =>
     ["bold", "italic", "underline", "strike", "code"].includes(key) ? typeof entry === "boolean" :
-      ["textColor", "backgroundColor"].includes(key) && typeof entry === "string" && /^[a-zA-Z]+$/.test(entry) && entry.length <= 32,
+      ["textColor", "backgroundColor"].includes(key) && validNoteColor(entry),
   );
 }
 
@@ -77,12 +95,7 @@ function validInline(value: unknown, rich = true): boolean {
   return value.every((entry) => {
     if (!object(entry)) return false;
     if (entry.type === "text") return typeof entry.text === "string" && validStyles(entry.styles);
-    if (rich && entry.type === "link" && typeof entry.href === "string") {
-      try {
-        const url = new URL(entry.href);
-        return ["http:", "https:", "mailto:", "tel:"].includes(url.protocol) && validInline(entry.content, false);
-      } catch { return false; }
-    }
+    if (rich && entry.type === "link") return validNoteHref(entry.href) && validInline(entry.content, false);
     // 行内の数式。本文は持たず、TeX は props.latex だけに入れる。
     if (rich && entry.type === "mathInline") {
       return entry.content === undefined && Object.keys(entry).every((key) => ["type", "props", "content"].includes(key))
@@ -93,9 +106,6 @@ function validInline(value: unknown, rich = true): boolean {
     return false;
   });
 }
-
-const validColor = (entry: unknown) => typeof entry === "string" && /^[a-zA-Z]+$/.test(entry) && entry.length <= 32;
-const ALIGNMENTS = ["left", "center", "right", "justify"];
 
 // 表ブロックの content（BlockNote の tableContent）。セルは本文の配列か、色・配置・結合を持つ tableCell。
 // 行数・列数には上限を置かない（エディターで作れる・貼り付けられる表を保存で弾かない）。大きさはノート全体の 1 MiB で抑える。
@@ -117,8 +127,8 @@ function validTable(content: unknown) {
       if (!object(cell) || cell.type !== "tableCell" || !validInline(cell.content) || !Object.keys(cell).every((key) => ["type", "props", "content"].includes(key))) return false;
       if (cell.props === undefined) return true;
       return object(cell.props) && Object.entries(cell.props).every(([key, entry]) =>
-        key === "backgroundColor" || key === "textColor" ? validColor(entry) :
-          key === "textAlignment" ? ALIGNMENTS.includes(String(entry)) :
+        key === "backgroundColor" || key === "textColor" ? validNoteColor(entry) :
+          key === "textAlignment" ? validNoteAlignment(entry) :
             (key === "colspan" || key === "rowspan") && span(entry));
     }));
 }
@@ -131,7 +141,7 @@ export function validateNoteContent(value: unknown): NoteContent {
   let count = 0;
   // parent は親ブロックの種類（最上位は null）。段組み（columnList）の子は段（column）だけ、段の子は本文のブロックだけ。
   function validBlocks(blocks: unknown, depth: number, parent: unknown = null): boolean {
-    if (!Array.isArray(blocks) || depth > 8) return false;
+    if (!Array.isArray(blocks) || (depth > MAX_NOTE_BLOCK_DEPTH && blocks.length > 0)) return false;
     return blocks.every((block) => {
       if (++count > 2000 || !object(block) || typeof block.id !== "string" || !block.id || block.id.length > 120 || ids.has(block.id)) return false;
       ids.add(block.id);
@@ -148,8 +158,8 @@ export function validateNoteContent(value: unknown): NoteContent {
       }
       const props = block.props;
       const validProps = Object.entries(props).every(([key, entry]) => {
-        if (["backgroundColor", "textColor"].includes(key)) return typeof entry === "string" && /^[a-zA-Z]+$/.test(entry) && entry.length <= 32;
-        if (key === "textAlignment") return ["left", "center", "right", "justify"].includes(String(entry));
+        if (["backgroundColor", "textColor"].includes(key)) return validNoteColor(entry);
+        if (key === "textAlignment") return validNoteAlignment(entry);
         if (key === "level") return block.type === "heading" && [1, 2, 3].includes(Number(entry)) && typeof entry === "number";
         if (key === "isToggleable") return block.type === "heading" && typeof entry === "boolean";
         if (key === "emoji") return block.type === "callout" && isEmojiIcon(entry);
@@ -159,7 +169,7 @@ export function validateNoteContent(value: unknown): NoteContent {
         // 画像・ファイルブロック。url は自分のサービスのファイルだけ（空はアップロード前の空ブロック）。
         const media = block.type === "image" || block.type === "file";
         if (key === "url") return media && parseNoteFileUrl(entry) !== null;
-        if (key === "name" || key === "caption") return media && typeof entry === "string" && entry.length <= (key === "name" ? 200 : 500) && !/[\u0000-\u001f\u007f]/.test(entry);
+        if (key === "name" || key === "caption") return media && typeof entry === "string" && entry.length <= NOTE_MEDIA_TEXT_LIMITS[key] && !/[\u0000-\u001f\u007f]/.test(entry);
         if (key === "showPreview") return block.type === "image" && typeof entry === "boolean";
         if (key === "latex") return block.type === "mathBlock" && validLatex(entry);
         if (key === "pageId") return block.type === "whiteboard" && validWhiteboardEmbedPageId(entry);
@@ -189,7 +199,7 @@ export function validateNoteContent(value: unknown): NoteContent {
       return validBlocks(block.children ?? [], depth + 1, block.type);
     });
   }
-  if (!validBlocks(value.blocks, 0)) throw new NoteValidationError(msg("This note contains an unsupported or invalid block."));
+  if (!validBlocks(value.blocks, 0)) throw new NoteValidationError(INVALID_NOTE_BLOCK);
   // 旧クライアントや旧下書きには icon/cover がないため、未指定は null として扱う。
   const icon = value.icon ?? null;
   const cover = value.cover ?? null;

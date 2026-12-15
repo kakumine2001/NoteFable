@@ -5,7 +5,7 @@
 // ブロックを左右へドロップして段を作る処理、段の境目をドラッグして幅を変える処理を自前で用意する。
 // 公式の @blocknote/xl-multi-column（GPL または有償）は使わない。
 
-import { createBlockSpecFromTiptapNode, createExtension, fixColumnList, fragmentToBlocks, getNodeById, type BlockNoteEditor, type ComputeDropPositionContext } from "@blocknote/core";
+import { createBlockSpecFromTiptapNode, createExtension, fixColumnList, fragmentToBlocks, getNodeById, removeAndInsertBlocks, type BlockNoteEditor, type ComputeDropPositionContext } from "@blocknote/core";
 import { Node, mergeAttributes } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { NodeSelection, Plugin, PluginKey } from "@tiptap/pm/state";
@@ -52,6 +52,13 @@ const ColumnNode = Node.create({
     return ["div", mergeAttributes(HTMLAttributes, { class: "bn-block-column", "data-node-type": COLUMN }), 0];
   },
 });
+
+// 段の余白を指したとき、位置検索は本文ではなく column 自体を返す。
+// columnList の直下には画像を挿入できないため、段内の先頭/末尾ブロックを基準にする。
+export function imageDropReference(node: PMNode, placement: "before" | "after"): string | undefined {
+  const target = node.type.name !== COLUMN ? node : placement === "before" ? node.firstChild : node.lastChild;
+  return typeof target?.attrs.id === "string" ? target.attrs.id : undefined;
+}
 
 // 段組みの処理はスキーマの型に依存しないので、エディターの型は広く取る。
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -239,6 +246,39 @@ export function removeBlocksSafely(editor: AnyEditor, ids: readonly string[]) {
   }
 }
 
+// 削除と違って、移動中は空の段が落とし先かもしれない。core の途中の自動整理を止めて、
+// 挿入した後に移動元のうち実際に空になった段だけを畳む。元の ID と Undo 単位を保つ。
+export function moveNoteBlocks(editor: AnyEditor, ids: readonly string[], insert: () => void) {
+  editor.transact((tr) => {
+    const moving = new Set(ids);
+    const sourceColumns = new Set<string>();
+    if (ids.length) {
+      tr.doc.descendants((node, _pos, parent) => {
+        if (!moving.has(node.attrs.id)) return true;
+        if (parent?.type.name === COLUMN) sourceColumns.add(parent.attrs.id);
+        return false;
+      });
+      removeAndInsertBlocks(tr, [...ids], [], { fixColumns: false });
+      // 空段に ProseMirror が補う段落には dispatch まで ID がない。後続の replaceBlocks が
+      // その段落の先を検索できるよう、同じ移動トランザクション内で先に割り当てる。
+      for (const id of sourceColumns) {
+        const col = getNodeById(id, tr.doc);
+        const child = col?.node.firstChild;
+        if (col && child && !child.attrs.id) tr.setNodeAttribute(col.posBeforeNode + 1, "id", crypto.randomUUID());
+      }
+    }
+    insert();
+    for (const id of sourceColumns) {
+      const source = getNodeById(id, tr.doc);
+      if (!source || source.node.type.name !== COLUMN || !isEmptyColumn(source.node)) continue;
+      const pos = source.posBeforeNode;
+      const $pos = tr.doc.resolve(pos);
+      if ($pos.parent.childCount > 2) tr.delete(pos, pos + source.node.nodeSize);
+      else fixColumnList(tr, $pos.before());
+    }
+  });
+}
+
 export function moveBlocksBeside(
   editor: AnyEditor,
   dragged: JsonBlock[],
@@ -246,17 +286,12 @@ export function moveBlocksBeside(
   before: boolean,
   removeOriginal = true,
 ): string[] {
-  if (!dragged.length) return [];
+  if (!dragged.length || !editor.getBlock(targetBlockId) || (removeOriginal && collectAllBlockIds(dragged).includes(targetBlockId))) return [];
   const unwrapped = unwrapColumns(dragged);
   const moving = removeOriginal ? structuredClone(unwrapped) : withoutIds(unwrapped);
   let insertedIds: string[] = [];
-  editor.transact(() => {
-    if (removeOriginal) {
-      const toRemove = dragged.map((block) => block.id).filter((id): id is string => typeof id === "string");
-      removeBlocksSafely(editor, toRemove);
-    }
-    const targetBlock = editor.getBlock(targetBlockId);
-    if (!targetBlock) return;
+  moveNoteBlocks(editor, removeOriginal ? collectJsonIds(dragged) : [], () => {
+    const targetBlock = editor.getBlock(targetBlockId)!;
     const parent = editor.getParentBlock(targetBlockId);
     if (parent?.type === COLUMN) {
       const list = editor.getParentBlock(parent.id);
@@ -282,8 +317,7 @@ function dropBeside(editor: AnyEditor, view: EditorView, target: SideTarget, mov
   const dragged = fragmentToBlocks(slice.content) as unknown as JsonBlock[];
   if (!dragged.length) return false;
   // この文書から運んだ（コピーではない）ブロックは元の場所から外す。
-  // 先に新しい位置へ（新しい ID で）入れてから元を外す。先に外すと、元の段が空になって段組みごと片付けられ、
-  // 置き先の段組みが消えたり崩れたりする。外した後で元の段が空になれば core が片付ける。
+  // 内部の移動では ID を保ち、空の段の整理は挿入の後にする。
   const local = moved && dragStartedIn(view) && dragged.every((block) => block.id && editor.getBlock(block.id));
   const [firstMoved] = moveBlocksBeside(editor, dragged, target.blockId, target.before, local);
   // 運んだ先頭のブロックにキャレットを置く（文字を持たないブロックなら何もしない）。

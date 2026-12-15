@@ -415,7 +415,9 @@ export default function Home() {
   }
 
   async function deleteNote(id: string) {
-    const removed = await notes.remove(id);
+    const removed = await notes.remove(id, () => window.confirm(
+      t("Discard the unsaved draft and move this page to Trash? Only the last saved version can be restored."),
+    ));
     if (!removed) return false;
     // 参照ノートに選ばれていたノートがゴミ箱へ入ると、プロジェクトの参照ノート数が変わる。
     refreshChatProjects();

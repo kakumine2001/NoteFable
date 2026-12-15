@@ -368,6 +368,7 @@ export const ko: Record<string, string> = {
   "Move page": "페이지 이동",
   "Move page to Trash?": "페이지를 휴지통으로 이동할까요?",
   "Move to": "이동 위치",
+  "Discard the unsaved draft and move this page to Trash? Only the last saved version can be restored.": "저장하지 않은 초안을 버리고 이 페이지를 휴지통으로 이동할까요? 마지막으로 저장한 버전만 복원할 수 있어요.",
   "Move to Trash": "휴지통으로 이동",
   "Move to project": "프로젝트로 이동",
   "Move {title} to Trash": "‘{title}’ 휴지통으로 이동",

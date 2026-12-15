@@ -368,6 +368,7 @@ export const fr: Record<string, string> = {
   "Move page": "Déplacer la page",
   "Move page to Trash?": "Déplacer la page dans la corbeille ?",
   "Move to": "Déplacer vers",
+  "Discard the unsaved draft and move this page to Trash? Only the last saved version can be restored.": "Supprimer le brouillon non enregistré et placer cette page dans la corbeille ? Seule la dernière version enregistrée pourra être restaurée.",
   "Move to Trash": "Déplacer dans la corbeille",
   "Move to project": "Déplacer vers un projet",
   "Move {title} to Trash": "Déplacer « {title} » dans la corbeille",

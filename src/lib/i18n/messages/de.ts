@@ -368,6 +368,7 @@ export const de: Record<string, string> = {
   "Move page": "Seite verschieben",
   "Move page to Trash?": "Seite in den Papierkorb verschieben?",
   "Move to": "Verschieben nach",
+  "Discard the unsaved draft and move this page to Trash? Only the last saved version can be restored.": "Ungespeicherten Entwurf verwerfen und diese Seite in den Papierkorb verschieben? Nur die zuletzt gespeicherte Version kann wiederhergestellt werden.",
   "Move to Trash": "In den Papierkorb verschieben",
   "Move to project": "In Projekt verschieben",
   "Move {title} to Trash": "„{title}“ in den Papierkorb verschieben",

@@ -1,6 +1,7 @@
 import { normalizeQuote } from "@/lib/chat-quote";
 import { selectedRootBlocks } from "@/lib/note-block-actions";
 import { COLUMN, COLUMN_LIST } from "@/lib/note-columns";
+import { MAX_NOTE_BLOCK_DEPTH } from "@/lib/note-document";
 import { blocksToMarkdown, type NoteBlock } from "@/lib/note-markdown";
 import type { PageSelection } from "@/lib/page-ai/types";
 
@@ -36,7 +37,6 @@ export function clampRect(rect: SelectionRect, bounds: SelectionRect): Selection
   return { left, top, right, bottom };
 }
 
-export const MAX_NOTE_BLOCK_DEPTH = 8;
 export const NOTEFABLE_BLOCKS_MIME = "application/x-notefable-blocks";
 
 export function isContainerOnlyBlock(type: string): boolean {
@@ -82,13 +82,14 @@ export function collectSubtreeIds(blocks: readonly SelectableBlock[], rootIds: r
   return out;
 }
 
-export function normalizeBlockSelection(blocks: readonly SelectableBlock[], rawIds: readonly string[]): SelectableBlock[] {
+export function normalizeBlockSelection(blocks: readonly SelectableBlock[], rawIds: readonly string[], keepColumnLists = false): SelectableBlock[] {
   if (!rawIds.length) return [];
   const wanted = new Set(rawIds);
   const ordered: SelectableBlock[] = [];
   const visit = (list: readonly SelectableBlock[]) => {
     for (const block of list) {
-      if (!isContainerOnlyBlock(block.type) && wanted.has(block.id)) {
+      // テキスト選択をハンドルから動かす場合だけ、選択に含まれる段組みも構造ごと運ぶ。
+      if (wanted.has(block.id) && (!isContainerOnlyBlock(block.type) || (keepColumnLists && block.type === COLUMN_LIST))) {
         ordered.push(block);
       }
       if (block.children.length) {

@@ -368,6 +368,7 @@ export const hi: Record<string, string> = {
   "Move page": "पेज स्थानांतरित करें",
   "Move page to Trash?": "पेज को ट्रैश में भेजें?",
   "Move to": "यहाँ भेजें",
+  "Discard the unsaved draft and move this page to Trash? Only the last saved version can be restored.": "बिना सहेजा ड्राफ़्ट हटाकर इस पेज को ट्रैश में भेजें? आप सिर्फ़ आखिरी बार सहेजा गया वर्शन वापस ला सकेंगे।",
   "Move to Trash": "ट्रैश में भेजें",
   "Move to project": "प्रोजेक्ट में भेजें",
   "Move {title} to Trash": "{title} को ट्रैश में भेजें",
