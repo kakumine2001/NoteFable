@@ -1,13 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_NOTE_BYTES, NoteValidationError } from "@/lib/note-document";
+import { requestPageId } from "@/lib/page-request-id";
 
 // ホワイトボード・スライド（ノート以外のページ）の作成・読み込み・保存・復元・ノート専用操作の拒否を、ルートの単位で確かめる。
 const mocks = vi.hoisted(() => ({
-  findFirst: vi.fn(), create: vi.fn(), updateMany: vi.fn(),
+  owner: "mine",
+  findFirst: vi.fn(), create: vi.fn(), updateMany: vi.fn(), claimCreate: vi.fn(),
   canvasFindFirst: vi.fn(), canvasFindUnique: vi.fn(), canvasUpsert: vi.fn(),
   revisionCreate: vi.fn(), revisionFindFirst: vi.fn(), revisionFindMany: vi.fn(), revisionDeleteMany: vi.fn(),
   raw: vi.fn(), unsafe: vi.fn(), queryRaw: vi.fn(), resolveParent: vi.fn(), schedule: vi.fn(), claim: vi.fn(), claimFiles: vi.fn(), rollback: vi.fn(),
 }));
-vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "mine" }) }));
+vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: mocks.owner }) }));
 vi.mock("@/lib/note-embeddings", () => ({ scheduleNoteEmbeddingSync: mocks.schedule }));
 vi.mock("@/lib/note-covers", async (original) => ({ ...(await original<typeof import("@/lib/note-covers")>()), claimCover: mocks.claim }));
 vi.mock("@/lib/note-tree-server", async (original) => ({
@@ -21,7 +24,8 @@ vi.mock("@/lib/prisma", () => {
     findMany: async ({ where }: { where: { path: { in: string[] } } }) => where.path.in.map(path => ({ path, releasedAt: new Date(), deletingAt: null })),
     updateMany: mocks.claimFiles,
   };
-  const tx = { notePage, noteCanvas, noteRevision, storedFile, $executeRaw: mocks.raw, $executeRawUnsafe: mocks.unsafe, $queryRaw: mocks.queryRaw };
+  const usageCounter = { createMany: mocks.claimCreate };
+  const tx = { notePage, noteCanvas, noteRevision, storedFile, usageCounter, $executeRaw: mocks.raw, $executeRawUnsafe: mocks.unsafe, $queryRaw: mocks.queryRaw };
   return { databaseSchema: "notefable", prisma: { ...tx, $transaction: async (fn: (client: unknown) => unknown) => {
     try { return await fn(tx); } catch (error) { mocks.rollback(); throw error; }
   } } };
@@ -43,6 +47,7 @@ const fileUrl = (owner: string) => `/api/pages/files?key=note-files/${owner}/123
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.owner = "mine";
   mocks.raw.mockResolvedValue(0);
   mocks.claimFiles.mockResolvedValue({ count: 1 });
   mocks.revisionFindMany.mockResolvedValue([]);
@@ -104,6 +109,130 @@ describe("creating whiteboards and slide decks", () => {
     expect((await create(json({ title: "Note", icon: null, cover: null, coverPosition: null, blocks: [] }))).status).toBe(201);
     expect(mocks.create.mock.calls[0][0].data).not.toHaveProperty("kind");
     expect(mocks.canvasUpsert).not.toHaveBeenCalled();
+  });
+});
+
+describe("retrying a conflict copy after losing the create response", () => {
+  const clientRequestId = "43300a2f-43eb-4731-b7d0-eea7d80e6830";
+  const id = requestPageId("mine", "page-create", clientRequestId);
+  const note = { title: "Local", blocks: [], clientRequestId };
+
+  it("rejects malformed request IDs and keeps unkeyed creates independent", async () => {
+    for (const invalid of [null, true, {}, 12, "", "x".repeat(7), "x".repeat(65), "bad/value"]) {
+      expect((await create(json({ ...note, clientRequestId: invalid }))).status).toBe(400);
+    }
+    expect(mocks.create).not.toHaveBeenCalled();
+    for (const body of [{ title: "N", blocks: [] }, { kind: "slides", title: "S" }]) {
+      expect((await create(json(body))).status).toBe(201);
+    }
+    expect(mocks.claimCreate).not.toHaveBeenCalled();
+    expect(mocks.create.mock.calls.every(([{ data }]) => !data.id)).toBe(true);
+  });
+
+  it("keeps the full note size allowance when sending the request ID", async () => {
+    mocks.claimCreate.mockResolvedValueOnce({ count: 1 });
+    const body = (text: string) => ({
+      title: "N", blocks: [{ id: "p", type: "paragraph", props: {}, content: [{ type: "text", text, styles: {} }] }],
+    });
+    const text = "x".repeat(MAX_NOTE_BYTES - JSON.stringify(body("")).length);
+    expect((await create(json({ ...body(text), clientRequestId }))).status).toBe(201);
+    expect((await create(json({ ...body(text + "x"), clientRequestId }))).status).toBe(413);
+    expect(mocks.claimCreate).toHaveBeenCalledOnce();
+  });
+
+  it("isolates the same request ID by owner and from AI generation", async () => {
+    mocks.claimCreate.mockResolvedValue({ count: 1 });
+    const first = (await (await create(json(note))).json()).page;
+    const next = (await (await create(json({ ...note, clientRequestId: "independent-copy" }))).json()).page;
+    mocks.owner = "other";
+    const other = (await (await create(json(note))).json()).page;
+    expect(first.id).toBe(id);
+    expect(new Set([first.id, next.id, other.id, requestPageId("mine", "ai-note", clientRequestId)]).size).toBe(4);
+    expect(mocks.claimCreate.mock.calls[2][0].data.key).toBe("user:other");
+  });
+
+  it.each([
+    { kind: "note", original: { blocks: [] }, edited: { blocks: [{ id: "new", type: "divider", props: {} }] } },
+    { kind: "whiteboard", original: { data: board() }, edited: { data: board("Changed") } },
+    { kind: "slides", original: { data: { slides: [] } }, edited: { data: { slides: [{ id: "s1", elements: [] }] } } },
+  ])("returns the current $kind and its content without replaying writes or consulting the old parent", async ({ kind, original, edited }) => {
+    mocks.claimCreate.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    mocks.resolveParent.mockResolvedValueOnce({ id: "old", projectId: "oldProject" });
+    const body = { kind, title: "Local", parentId: "old", clientRequestId, ...original };
+    const first = await create(json(body));
+    expect(first.status).toBe(201);
+    expect((await first.json()).page).toMatchObject({ id, parentId: "old", ...original });
+    const changed = { id, kind, title: "Edited elsewhere", parentId: null, version: 4 };
+    mocks.queryRaw.mockResolvedValueOnce([row({ ...changed, ...("blocks" in edited ? edited : { canvasData: edited.data }) })]);
+    const retry = await create(json(body));
+    expect(retry.status).toBe(201);
+    expect((await retry.json()).page).toMatchObject({ ...changed, ...edited });
+    const query = mocks.queryRaw.mock.calls[0][0];
+    expect(query.values).toEqual([id, "mine"]);
+    expect(query.sql).toContain('p."deletedAt" IS NULL');
+    expect(mocks.resolveParent).toHaveBeenCalledOnce();
+    expect(mocks.create).toHaveBeenCalledOnce();
+    expect(mocks.canvasUpsert).toHaveBeenCalledTimes(kind === "note" ? 0 : 1);
+    expect(mocks.schedule).toHaveBeenCalledExactlyOnceWith("mine", [id]);
+  });
+
+  it("uses the same reservation at the root after a failed parent lookup rolled it back", async () => {
+    mocks.claimCreate.mockResolvedValue({ count: 1 });
+    mocks.resolveParent.mockRejectedValueOnce(new NoteValidationError("Page not found.", 404));
+    expect((await create(json({ ...note, parentId: "missing" }))).status).toBe(404);
+    expect(mocks.rollback).toHaveBeenCalledOnce();
+    const root = await create(json(note));
+    expect(root.status).toBe(201);
+    expect((await root.json()).page).toMatchObject({ id, parentId: null });
+    expect(mocks.claimCreate.mock.calls[0]).toEqual(mocks.claimCreate.mock.calls[1]);
+    expect(mocks.create).toHaveBeenCalledOnce();
+  });
+
+  it("waits for a concurrent create and reads the winner after the unique request marker commits", async () => {
+    const waiting = Promise.withResolvers<{ count: number }>();
+    mocks.claimCreate.mockReturnValueOnce(waiting.promise).mockResolvedValueOnce({ count: 1 });
+    const concurrent = create(json(note));
+    await vi.waitFor(() => expect(mocks.claimCreate).toHaveBeenCalledOnce());
+    expect(mocks.create).not.toHaveBeenCalled();
+    const winner = await create(json(note));
+    const { page } = await winner.json();
+    mocks.queryRaw.mockResolvedValueOnce([{ ...page, kind: "note" }]);
+    waiting.resolve({ count: 0 });
+    const retry = await concurrent;
+    expect(retry.status).toBe(201);
+    expect((await retry.json()).page.id).toBe(page.id);
+    expect(mocks.claimCreate).toHaveBeenCalledWith({
+      data: { key: "user:mine", kind: `req:page-create:${id}`, day: new Date("9999-12-31T00:00:00Z"), count: 1 },
+      skipDuplicates: true,
+    });
+    expect(mocks.create).toHaveBeenCalledOnce();
+    expect(mocks.schedule).toHaveBeenCalledOnce();
+  });
+
+  it("never recreates a missing or trashed page or returns another kind under the same key", async () => {
+    mocks.claimCreate.mockResolvedValue({ count: 0 });
+    mocks.queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([row({ id })]);
+    expect((await create(json(note))).status).toBe(404);
+    const wrongKind = await create(json(note));
+    expect(wrongKind.status).toBe(409);
+    expect(await wrongKind.json()).not.toHaveProperty("page");
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.schedule).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when the reservation or replay read fails", async () => {
+    mocks.claimCreate.mockRejectedValueOnce(new Error("unavailable")).mockResolvedValueOnce({ count: 0 });
+    mocks.queryRaw.mockRejectedValueOnce(new Error("unavailable"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect((await create(json(note))).status).toBe(503);
+      expect((await create(json(note))).status).toBe(503);
+    } finally {
+      logged.mockRestore();
+    }
+    expect(mocks.rollback).toHaveBeenCalledTimes(2);
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.schedule).not.toHaveBeenCalled();
   });
 });
 

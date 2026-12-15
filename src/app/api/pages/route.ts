@@ -8,6 +8,7 @@ import { noteApiError } from "@/lib/note-api";
 import { createCanvasPage, createOrReuseNotePage } from "@/lib/note-create";
 import { NoteValidationError, readNoteRequest, topLevelJsonFields, validateNoteContent } from "@/lib/note-document";
 import { scheduleNoteEmbeddingSync } from "@/lib/note-embeddings";
+import { isClientRequestId } from "@/lib/page-ai/ids";
 import { isCanvasKind, isPageKind, PAGE_KIND_FEATURES } from "@/lib/page-kinds";
 import { CHAT_RECENT_COUNT } from "@/types/notes";
 import { PAGE_SUMMARY_SELECT, serializePageRow } from "@/lib/note-tree-server";
@@ -68,30 +69,33 @@ export async function POST(request: Request) {
     // ノートの本文は validateNoteContent が 1 MiB で抑える。ホワイトボード・スライドは本体の上限（2 MB）まで読む。
     // それも超えた本文は最後まで読まないので、読めた先頭の最上位の kind で種類を見分け、種類に合った文で断る。
     // kind が切れた先にあるときは、本体（data）があって本文（blocks）がなければホワイトボード・スライドとみなす。
-    const body = await readNoteRequest(request, MAX_CANVAS_REQUEST_BYTES, (head) => {
+    const raw = await readNoteRequest(request, MAX_CANVAS_REQUEST_BYTES, (head) => {
       const { keys, strings } = topLevelJsonFields(head);
       const canvas = strings.has("kind") ? isCanvasKind(strings.get("kind")) : keys.has("data") && !keys.has("blocks");
       return canvas ? CANVAS_TOO_LARGE : msg("Note content exceeds 1 MiB.");
     });
-    const rawKind = (body as { kind?: unknown } | null)?.kind ?? "note";
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new NoteValidationError(msg("Invalid JSON request."));
+    // 再送用の ID はノート本文の 1 MiB に含めない。
+    const { clientRequestId, ...body } = raw as Record<string, unknown>;
+    if (clientRequestId !== undefined && !isClientRequestId(clientRequestId)) throw new NoteValidationError(msg("Invalid JSON request."));
+    const rawKind = body.kind ?? "note";
     if (!isPageKind(rawKind)) throw new NoteValidationError(msg("Unknown page kind."));
-    const parentId = (body as { parentId?: unknown } | null)?.parentId ?? null;
+    const parentId = body.parentId ?? null;
     if (parentId !== null && (typeof parentId !== "string" || !parentId || parentId.length > 64)) throw new NoteValidationError("parentId must be a note ID or null.");
-    const parsedBody = body as { groupId?: unknown; projectId?: unknown; answerSource?: unknown } | null;
-    const answerSource = readAnswerSource(parsedBody?.answerSource);
-    const groupId = parsedBody?.groupId !== undefined ? parsedBody.groupId : (parsedBody?.projectId ?? null);
+    const answerSource = readAnswerSource(body.answerSource);
+    const groupId = body.groupId !== undefined ? body.groupId : (body.projectId ?? null);
     if (groupId !== null && (typeof groupId !== "string" || !groupId || groupId.length > 64)) throw new NoteValidationError(msg("Project not found."));
     if (isCanvasKind(rawKind)) {
       if (answerSource) throw new NoteValidationError(msg("Invalid JSON request."));
       const input = validateCanvasPage(rawKind, body);
       const user = await getOrCreateUser();
-      const { page, data } = await createCanvasPage(user.id, rawKind, input, { parentId, groupId });
-      scheduleNoteEmbeddingSync(user.id, [page.id]);
+      const { page, data, created } = await createCanvasPage(user.id, rawKind, input, { parentId, groupId, clientRequestId });
+      if (created) scheduleNoteEmbeddingSync(user.id, [page.id]);
       return NextResponse.json({ page: { ...page, data } }, { status: 201 });
     }
     const content = validateNoteContent(body);
     const user = await getOrCreateUser();
-    const { page, created } = await createOrReuseNotePage(user.id, content, { parentId, groupId, answerSource });
+    const { page, created } = await createOrReuseNotePage(user.id, content, { parentId, groupId, answerSource, clientRequestId });
     if (created) scheduleNoteEmbeddingSync(user.id, [page.id]);
     return NextResponse.json({ page }, { status: 201 });
   } catch (error) { return noteApiError(error); }

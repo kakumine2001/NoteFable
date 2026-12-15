@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { storedAnswerMarkdown } from "@/lib/chat-activity";
 import { buildTranscript, MAX_TRANSCRIPT_MESSAGES } from "@/lib/chat-page";
 import { clip, pageContextText } from "@/lib/chat-project-context";
@@ -17,18 +16,7 @@ export const MAX_MATERIAL_CHARS = 20_000;
 export const MAX_QUESTION_CHARS = 4_000;
 
 export { isClientRequestId, isRecordId } from "@/lib/page-ai/ids";
-
-// 要求から決まるページの ID。cuid と同じ形（c + 英小文字・数字 24 文字）で、他人の ID や手で作ったページの ID とは重ならない。
-export function aiRequestPageId(userId: string, purpose: string, clientRequestId: string) {
-  const digest = createHash("sha256").update(`notefable:ai-request-page:v1\n${purpose}\n${userId}\n${clientRequestId}`).digest("hex");
-  let value = BigInt(`0x${digest}`);
-  let id = "";
-  for (let index = 0; index < 24; index++) {
-    id += (value % BigInt(36)).toString(36);
-    value /= BigInt(36);
-  }
-  return `c${id}`;
-}
+export { requestPageId as aiRequestPageId } from "@/lib/page-request-id";
 
 // 同じ要求で作ったページ（本人のもの）。ゴミ箱に入れたものも返す（deletedAt で見分ける）。
 export async function findRequestedPage(userId: string, pageId: string) {
