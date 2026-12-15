@@ -274,7 +274,8 @@ function parseNoteDraft(cached: string, page: NotePage): NoteDraft | undefined {
   if (!Number.isSafeInteger(parsed.version) || parsed.version < 0 || parsed.version > MAX_PAGE_VERSION) return undefined;
   const content = { icon: page.icon, cover: page.cover, coverPosition: page.coverPosition, ...parsed };
   try {
-    return { ...validateNoteContent(content), version: parsed.version };
+    const recoveryId = typeof parsed.recoveryId === "string" && parsed.recoveryId.length <= 64 ? parsed.recoveryId : undefined;
+    return { ...validateNoteContent(content), version: parsed.version, ...(recoveryId && { recoveryId }) };
   } catch (error) {
     if (!(error instanceof NoteValidationError) || error.message !== INVALID_NOTE_BLOCK) throw error;
     content.blocks = repairDraftFormatting(content.blocks);
@@ -809,14 +810,14 @@ export function useNotePages(
         const data = await pageRequest(`/api/pages/${page.id}`);
         return queues.current.get(page.id) === queue ? data.page as NotePage : undefined;
       },
-      onUnconfirmedSave: (content, version) => {
-        if (isSameIdentity()) recordUnconfirmedSave(currentIdentityScope(), page.id, version, content);
+      onUnconfirmedSave: (content, version, recoveryId) => {
+        if (isSameIdentity()) recordUnconfirmedSave(currentIdentityScope(), page.id, version, content, recoveryId);
       },
-      onClearUnconfirmed: () => {
-        clearUnconfirmedSave(page.id);
+      onClearUnconfirmed: (recoveryId) => {
+        clearUnconfirmedSave(page.id, recoveryId);
       },
-      matchesUnconfirmedSave: (serverPage, baseVersion) =>
-        isSameIdentity() && matchesUnconfirmedSave(currentIdentityScope(), serverPage, baseVersion),
+      matchesUnconfirmedSave: (serverPage, baseVersion, recoveryId) =>
+        isSameIdentity() && matchesUnconfirmedSave(currentIdentityScope(), serverPage, baseVersion, recoveryId),
     });
     // 閉じる・再読み込みの直前の保存が届いて、古い版の下書きだけが残っていた。サーバーの版で開き、その下書きは片付ける。
     if (queue.draftAlreadySaved) dropSavedDraft(kind, page);

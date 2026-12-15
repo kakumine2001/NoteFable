@@ -39,9 +39,9 @@ export type NoteSaveQueueOptions = {
   conflictPage?: (error: NoteSaveError) => Promise<NotePage | undefined>;
   // 通信断で応答を失った送信をブラウザ側にも残し、閉じて開き直したときに
   // 「同一識別子・同一ページ・同一基準版・完全一致」のときだけ偽の衝突を防ぐ。
-  onUnconfirmedSave?: (content: NoteContent, version: number) => void;
-  onClearUnconfirmed?: () => void;
-  matchesUnconfirmedSave?: (page: NotePage, baseVersion: number) => boolean;
+  onUnconfirmedSave?: (content: NoteContent, version: number, recoveryId: string) => void;
+  onClearUnconfirmed?: (recoveryId: string) => void;
+  matchesUnconfirmedSave?: (page: NotePage, baseVersion: number, recoveryId: string) => boolean;
 };
 
 // 通信断で失敗した保存のうち、届いたかもしれないものを覚えておく数（同じ版から送ったもの。最初の 1 件と最近のもの）。
@@ -49,7 +49,7 @@ const MAX_UNCONFIRMED_SAVES = 4;
 
 // 書式を直してから復元した場合、修復後に一致しても元の下書きが保存済みとは言えない。
 // この印は復元時だけ使い、次の保存リクエストや端末の下書きには含めない。
-export type NoteDraft = NoteContent & { version: number; repaired?: true };
+export type NoteDraft = NoteContent & { version: number; repaired?: true; recoveryId?: string };
 
 // 保存したときにサーバーに残る形で、下書きとページの中身が同じか。題名はサーバーと同じく前後の空白を除き、空なら Untitled。
 // アイコン・カバー・カバー位置・ブロック（書式・入れ子・属性・ID まで）・ホワイトボード / スライドの本体をすべて比べる。
@@ -169,9 +169,11 @@ export class NoteSaveQueue implements NoteQueueHandle {
   private onlineTimer?: ReturnType<typeof setTimeout>;
   private canAutoRetry: () => boolean;
   private conflictPage: (error: NoteSaveError) => Promise<NotePage | undefined>;
-  private onUnconfirmedSave?: (content: NoteContent, version: number) => void;
-  private onClearUnconfirmed?: () => void;
-  private matchesUnconfirmedSave?: (page: NotePage, baseVersion: number) => boolean;
+  private onUnconfirmedSave?: NoteSaveQueueOptions["onUnconfirmedSave"];
+  private onClearUnconfirmed?: NoteSaveQueueOptions["onClearUnconfirmed"];
+  // A recovered draft can prove ownership of a persisted lost response. Live
+  // queues use their own in-memory submissions, never another tab's record.
+  private recoveryId?: string;
   // 通信断で失敗した送信（サーバーに届いて応答だけ失われたかもしれない）の中身と、その送信の元にした版。
   // その後の入力を送って 409 になったとき、サーバーの版がこのどれかとまったく同じで版が 1 つだけ進んでいれば、
   // それはこのタブの保存が届いていただけなので、衝突にせずその版の上に保存し直す（別のタブの変更なら中身が違うので衝突のまま）。
@@ -201,7 +203,6 @@ export class NoteSaveQueue implements NoteQueueHandle {
     this.conflictPage = options?.conflictPage ?? (async (error) => error.latest);
     this.onUnconfirmedSave = options?.onUnconfirmedSave;
     this.onClearUnconfirmed = options?.onClearUnconfirmed;
-    this.matchesUnconfirmedSave = options?.matchesUnconfirmedSave;
     this.draftAlreadySaved = draft !== undefined && draftSavedIn(draft, page);
     const rebased = Boolean(
       draft
@@ -211,7 +212,8 @@ export class NoteSaveQueue implements NoteQueueHandle {
       && isValidVersion(page.version)
       && draft.version !== page.version
       && page.version === draft.version + 1
-      && options?.matchesUnconfirmedSave?.(page, draft.version),
+      && draft.recoveryId
+      && options?.matchesUnconfirmedSave?.(page, draft.version, draft.recoveryId),
     );
     this.draftRebased = rebased;
     if (draft && !this.draftAlreadySaved) {
@@ -251,7 +253,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
   }
   get draft(): NoteDraft {
     const version = this.status === "conflict" ? this.recoveredBaseVersion ?? this.version : this.version;
-    return { ...this.content, version };
+    return { ...this.content, version, ...(this.recoveryId && { recoveryId: this.recoveryId }) };
   }
 
   subscribe(listener: () => void) {
@@ -548,7 +550,8 @@ export class NoteSaveQueue implements NoteQueueHandle {
 
   private clearUnconfirmed() {
     this.unconfirmed = undefined;
-    this.onClearUnconfirmed?.();
+    if (this.recoveryId) this.onClearUnconfirmed?.(this.recoveryId);
+    this.recoveryId = undefined;
   }
 
   // 通信断で失敗した送信を覚える。元にした版が変わったら、それより前のものは捨てる（その版から送ったものだけが届き得る）。
@@ -559,7 +562,10 @@ export class NoteSaveQueue implements NoteQueueHandle {
     contents.push(content);
     // 最初の 1 件（切断の瞬間に送っていて届いた可能性が最も高い）は残し、間のものから捨てる。
     if (contents.length > MAX_UNCONFIRMED_SAVES) contents.splice(1, 1);
-    this.onUnconfirmedSave?.(content, version);
+    if (this.onUnconfirmedSave) {
+      this.recoveryId ??= globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      this.onUnconfirmedSave(content, version, this.recoveryId);
+    }
   }
 
   // 409 の相手が、通信断で応答を受け取れなかったこのタブ自身の保存か。サーバーの版が送った版のちょうど 1 つ先で、
@@ -645,6 +651,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
   applyExternalFailure(revision: number, status?: number, error?: string, latest?: NotePage, expectedGeneration?: number) {
     if (this.disposed || this.savedRevision >= revision) return;
     if (expectedGeneration !== undefined && this.generation !== expectedGeneration) return;
+    if (this.status === "conflict" && this.latest && (!latest || latest.version < this.latest.version)) return;
     // キュー自身が送っている（または離脱保存の結果を待っている）なら、続けてキュー自身がこのリビジョン以降を送り、
     // その応答（409 なら離脱保存の確認つき）が答えになる。離脱保存の失敗で先に衝突を出さない。
     if (this.flight) return;
@@ -676,7 +683,8 @@ export class NoteSaveQueue implements NoteQueueHandle {
     conflictMessage: string,
     { hasPendingEditorWork = false }: { hasPendingEditorWork?: boolean } = {},
   ): "ignored" | "loaded" | "adopted" | "rebased" | "conflict" {
-    if (this.disposed || latestPage.version <= this.version || this.status === "saving") return "ignored";
+    if (this.disposed || latestPage.id !== this.pageId || latestPage.version <= this.version || this.status === "saving") return "ignored";
+    if (this.latest && latestPage.version < this.latest.version) return "ignored";
     hasPendingEditorWork ||= this.uploadIds.size > 0;
     const hasCompleteBody = !isCanvasKind(this.kind) || latestPage.data !== undefined;
     if (!hasPendingEditorWork && !this.dirty) {
@@ -711,8 +719,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
     ) {
       const matchesOwn =
         (this.unconfirmed?.version === this.version && this.unconfirmed.contents.some((sent) => sameSavedContent(sent, latestPage)))
-        || this.commitCandidates.some((entry) => entry.version === this.version && sameSavedContent(entry.content, latestPage))
-        || Boolean(this.matchesUnconfirmedSave?.(latestPage, this.version));
+        || this.commitCandidates.some((entry) => entry.version === this.version && sameSavedContent(entry.content, latestPage));
       if (matchesOwn) {
         this.page = latestPage;
         this.version = latestPage.version;

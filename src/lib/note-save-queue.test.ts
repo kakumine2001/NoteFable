@@ -850,6 +850,29 @@ describe("page autosave queue with leave saves sent outside the queue", () => {
     }
   });
 
+  it("does not rebase a live queue on a lost response from another tab", () => {
+    const otherTab = vi.fn(() => true);
+    const queue = new NoteSaveQueue(page, vi.fn(), () => {}, undefined, { matchesUnconfirmedSave: otherTab });
+    queue.edit(content("Independent draft"));
+    expect(queue.reconcileServerPage({ ...page, title: "Other tab", version: 1 }, "conflict")).toBe("conflict");
+    expect(queue.draft).toMatchObject({ title: "Independent draft", version: 0 });
+    expect(otherTab).not.toHaveBeenCalled();
+  });
+
+  it.each(["Independent draft", "Older edit"])("keeps a newer conflict when a delayed revalidation contains %s", (title) => {
+    const changed = vi.fn();
+    const queue = new NoteSaveQueue(page, vi.fn(), changed);
+    queue.edit(content("Independent draft"));
+    const latest = { ...page, title: "Latest edit", version: 3 };
+    expect(queue.reconcileServerPage(latest, "newest")).toBe("conflict");
+    changed.mockClear();
+    expect(queue.reconcileServerPage({ ...page, title, version: 2 }, "older")).toBe("ignored");
+    queue.applyExternalFailure(1, 409, "delayed", { ...page, title, version: 2 });
+    expect(changed).not.toHaveBeenCalled();
+    expect(queue).toMatchObject({ status: "conflict", latest, dirty: true, error: "newest" });
+    expect(queue.draft).toMatchObject({ title: "Independent draft", version: 0 });
+  });
+
   it("reconcileServerPage adopts identical content, rebases own lost saves, and prevents stale external saves from clearing real conflicts", async () => {
     // 1. Exact content match -> adopted cleanly without conflict.
     const qAdopt = new NoteSaveQueue(page, vi.fn(), () => {});

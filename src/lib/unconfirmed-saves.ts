@@ -9,6 +9,7 @@ const MAX_PERSISTED_DIGESTS = 4;
 
 type UnconfirmedSaveRecord = {
   scope: string;
+  recoveryId: string;
   pageId: string;
   version: number;
   digests: string[];
@@ -126,6 +127,7 @@ function readRecord(pageId: string): UnconfirmedSaveRecord | null {
       !parsed
       || typeof parsed.scope !== "string"
       || !parsed.scope
+      || typeof parsed.recoveryId !== "string" || !parsed.recoveryId
       || parsed.pageId !== pageId
       || typeof parsed.version !== "number"
       || !Number.isInteger(parsed.version)
@@ -136,6 +138,7 @@ function readRecord(pageId: string): UnconfirmedSaveRecord | null {
     }
     return {
       scope: parsed.scope,
+      recoveryId: parsed.recoveryId,
       pageId: parsed.pageId,
       version: parsed.version,
       digests: parsed.digests.slice(0, MAX_PERSISTED_DIGESTS),
@@ -145,12 +148,12 @@ function readRecord(pageId: string): UnconfirmedSaveRecord | null {
   }
 }
 
-export function recordUnconfirmedSave(scope: string | null, pageId: string, version: number, content: NoteContent) {
+export function recordUnconfirmedSave(scope: string | null, pageId: string, version: number, content: NoteContent, recoveryId: string) {
   if (!scope || typeof localStorage === "undefined") return;
   try {
     const digest = savedContentDigest(content);
     const existing = readRecord(pageId);
-    const digests = existing && existing.scope === scope && existing.version === version
+    const digests = existing && existing.scope === scope && existing.version === version && existing.recoveryId === recoveryId
       ? [...existing.digests]
       : [];
     if (digests.at(-1) !== digest) {
@@ -158,23 +161,24 @@ export function recordUnconfirmedSave(scope: string | null, pageId: string, vers
       // 最初の 1 件（切断の瞬間に送っていて届いた可能性が最も高い）は残し、間のものから捨てる。
       if (digests.length > MAX_PERSISTED_DIGESTS) digests.splice(1, 1);
     }
-    const next: UnconfirmedSaveRecord = { scope, pageId, version, digests };
+    const next: UnconfirmedSaveRecord = { scope, recoveryId, pageId, version, digests };
     localStorage.setItem(UNCONFIRMED_SAVE_PREFIX + pageId, JSON.stringify(next));
   } catch {
     // ストレージ不可でも保存キュー自体は継続する。
   }
 }
 
-export function matchesUnconfirmedSave(scope: string | null, page: NotePage, baseVersion: number): boolean {
+export function matchesUnconfirmedSave(scope: string | null, page: NotePage, baseVersion: number, recoveryId: string): boolean {
   if (!scope || page.version !== baseVersion + 1) return false;
   const record = readRecord(page.id);
-  if (!record || record.scope !== scope || record.pageId !== page.id || record.version !== baseVersion) return false;
+  if (!record || record.scope !== scope || record.pageId !== page.id || record.version !== baseVersion || record.recoveryId !== recoveryId) return false;
   return record.digests.includes(savedContentDigest(page));
 }
 
-export function clearUnconfirmedSave(pageId: string) {
+export function clearUnconfirmedSave(pageId: string, recoveryId?: string) {
   try {
     if (typeof localStorage === "undefined") return;
+    if (recoveryId && readRecord(pageId)?.recoveryId !== recoveryId) return;
     localStorage.removeItem(UNCONFIRMED_SAVE_PREFIX + pageId);
   } catch {
     // 無視。

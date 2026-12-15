@@ -67,31 +67,42 @@ describe("unconfirmed-saves", () => {
   });
 
   it("matches only when scope, pageId, baseVersion + 1, and full content all match", () => {
-    recordUnconfirmedSave("scope-a", "page-1", 1, basePage);
+    recordUnconfirmedSave("scope-a", "page-1", 1, basePage, "queue-a");
 
-    expect(matchesUnconfirmedSave("scope-a", { ...basePage, version: 2 }, 1)).toBe(true);
+    expect(matchesUnconfirmedSave("scope-a", { ...basePage, version: 2 }, 1, "queue-a")).toBe(true);
     // Different identity scope
-    expect(matchesUnconfirmedSave("scope-b", { ...basePage, version: 2 }, 1)).toBe(false);
-    expect(matchesUnconfirmedSave(null, { ...basePage, version: 2 }, 1)).toBe(false);
+    expect(matchesUnconfirmedSave("scope-b", { ...basePage, version: 2 }, 1, "queue-a")).toBe(false);
+    expect(matchesUnconfirmedSave(null, { ...basePage, version: 2 }, 1, "queue-a")).toBe(false);
     // Different page id
-    expect(matchesUnconfirmedSave("scope-a", { ...basePage, id: "page-2", version: 2 }, 1)).toBe(false);
+    expect(matchesUnconfirmedSave("scope-a", { ...basePage, id: "page-2", version: 2 }, 1, "queue-a")).toBe(false);
     // Wrong version delta
-    expect(matchesUnconfirmedSave("scope-a", { ...basePage, version: 3 }, 1)).toBe(false);
-    expect(matchesUnconfirmedSave("scope-a", { ...basePage, version: 2 }, 0)).toBe(false);
+    expect(matchesUnconfirmedSave("scope-a", { ...basePage, version: 3 }, 1, "queue-a")).toBe(false);
+    expect(matchesUnconfirmedSave("scope-a", { ...basePage, version: 2 }, 0, "queue-a")).toBe(false);
     // Different content (real conflict)
-    expect(matchesUnconfirmedSave("scope-a", { ...basePage, title: "Other tab edit", version: 2 }, 1)).toBe(false);
+    expect(matchesUnconfirmedSave("scope-a", { ...basePage, title: "Other tab edit", version: 2 }, 1, "queue-a")).toBe(false);
+  });
+
+  it("keeps independent tabs' submissions separate, even when they write the same page at the same version", () => {
+    const first = { ...basePage, title: "A", version: 2 };
+    const second = { ...basePage, title: "B", version: 2 };
+    recordUnconfirmedSave("scope", basePage.id, 1, first, "queue-a");
+    expect(matchesUnconfirmedSave("scope", first, 1, "queue-b")).toBe(false);
+    recordUnconfirmedSave("scope", basePage.id, 1, second, "queue-b");
+    clearUnconfirmedSave(basePage.id, "queue-a");
+    expect(matchesUnconfirmedSave("scope", first, 1, "queue-b")).toBe(false);
+    expect(matchesUnconfirmedSave("scope", second, 1, "queue-b")).toBe(true);
   });
 
   it("keeps the earliest digest and clears per-page or all records", () => {
     for (let i = 0; i < 5; i++) {
-      recordUnconfirmedSave("scope-a", "page-1", 1, { ...basePage, title: `Edit ${i}` });
+      recordUnconfirmedSave("scope-a", "page-1", 1, { ...basePage, title: `Edit ${i}` }, "queue-a");
     }
     // Earliest (Edit 0) is kept; Edit 1 was evicted; latest 3 (2, 3, 4) are kept
-    expect(matchesUnconfirmedSave("scope-a", { ...basePage, title: "Edit 0", version: 2 }, 1)).toBe(true);
-    expect(matchesUnconfirmedSave("scope-a", { ...basePage, title: "Edit 1", version: 2 }, 1)).toBe(false);
-    expect(matchesUnconfirmedSave("scope-a", { ...basePage, title: "Edit 4", version: 2 }, 1)).toBe(true);
+    expect(matchesUnconfirmedSave("scope-a", { ...basePage, title: "Edit 0", version: 2 }, 1, "queue-a")).toBe(true);
+    expect(matchesUnconfirmedSave("scope-a", { ...basePage, title: "Edit 1", version: 2 }, 1, "queue-a")).toBe(false);
+    expect(matchesUnconfirmedSave("scope-a", { ...basePage, title: "Edit 4", version: 2 }, 1, "queue-a")).toBe(true);
 
-    recordUnconfirmedSave("scope-a", "page-2", 1, basePage);
+    recordUnconfirmedSave("scope-a", "page-2", 1, basePage, "queue-a");
     clearUnconfirmedSave("page-1");
     expect(localStorage.getItem(UNCONFIRMED_SAVE_PREFIX + "page-1")).toBeNull();
     expect(localStorage.getItem(UNCONFIRMED_SAVE_PREFIX + "page-2")).not.toBeNull();
