@@ -455,6 +455,39 @@ final class AppEnvironmentTests: XCTestCase {
         XCTAssertEqual(environment.notes.state.workspace, .notes)
     }
 
+    func testDoubleTapWhileLeavingANoteDoesNotCancelTheAcceptedNavigation() async throws {
+        for inProject in [false, true] {
+            let environment = try makeEnvironment()
+            let router = AppRouter(app: environment)
+            environment.chat.openSession("s-find")
+            await eventually { !environment.chat.state.messagesLoading && !environment.chat.state.messages.isEmpty }
+            router.openNote("n1", title: "Draft", icon: nil)
+            await eventually { environment.notes.state.open?.id == "n1" }
+            let started = AsyncSignal()
+            let release = AsyncSignal()
+            var saves = 0
+            environment.notes.flushEditor = {
+                saves += 1
+                started.signal()
+                await release.wait()
+                return FlushResult(true)
+            }
+            func requestChat() {
+                if inProject { router.openNewChat(inProject: "proj1") }
+                else { router.openNewChat() }
+            }
+            requestChat()
+            await started.wait()
+            requestChat()
+            release.signal()
+            await eventually { environment.notes.state.workspace == .chat }
+            XCTAssertEqual(saves, 1)
+            XCTAssertEqual(router.selectedTab, .chat)
+            XCTAssertNil(environment.chat.state.activeSessionId)
+            XCTAssertEqual(environment.chat.state.draftProjectId, inProject ? "proj1" : nil)
+        }
+    }
+
     func testOpeningANoteSupersedesPendingProjectChatNavigation() async throws {
         let environment = try makeEnvironment()
         let router = AppRouter(app: environment)

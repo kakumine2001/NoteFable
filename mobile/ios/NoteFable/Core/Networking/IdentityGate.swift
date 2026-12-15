@@ -18,7 +18,10 @@ final class IdentityGate: @unchecked Sendable {
     /// 不读也不签发身份的接口：不排队，也不能把身份标成已确定。
     /// 否则启动时最先发出的 /api/models 一回来闸门就开了，后面的会话请求又会各拿一个新身份。
     /// /api/account 只看登录会话，未登录时不签发设备 Cookie（退出后它先回来的话，闸门会在没有新身份时打开，还会记下旧指纹）。
-    static let IDENTITY_FREE_PATHS: Set<String> = ["/api/models", "/api/account", "/api/i18n"]
+    static let IDENTITY_FREE_PATHS: Set<String> = [
+        "/api/models", "/api/account", "/api/i18n", "/api/native-auth/nonce", "/api/native-auth/google",
+        "/api/auth/email/start", "/api/auth/email/verify", "/api/auth/csrf", "/api/auth/signout", "/api/auth/session",
+    ]
 
     static let DEVICE_COOKIE = "notefable_device"
     private static let SESSION_COOKIE = "authjs.session-token"
@@ -84,7 +87,8 @@ final class IdentityGate: @unchecked Sendable {
     }
 
     /// [succeeded]：这个响应是否成功（2xx）。只有成功的响应才记指纹（服务端出错时可能还没认这组 Cookie）。
-    func run<T>(for url: URL, succeeded: (T) -> Bool, _ operation: () async throws -> T) async throws -> T {
+    func run<T>(for url: URL, preparesAppleSignIn: Bool = false, succeeded: (T) -> Bool, _ operation: () async throws -> T) async throws -> T {
+        if preparesAppleSignIn && url.path == "/api/native-auth/apple" { return try await operation() }
         guard applies(to: url), let started = try await enter() else { return try await operation() }
         do {
             let result = try await operation()
@@ -98,7 +102,6 @@ final class IdentityGate: @unchecked Sendable {
 
     private func applies(to url: URL) -> Bool {
         url.host?.lowercased() == host && !Self.IDENTITY_FREE_PATHS.contains(url.path)
-            && !url.path.hasPrefix("/api/auth/") && !url.path.hasPrefix("/api/native-auth/")
     }
 
     private enum Decision {

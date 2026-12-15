@@ -123,6 +123,7 @@ final class AppRouter {
 
     /// 切换底部标签页（必要时先保存当前打开的笔记，等工作区真正切换完成后再更新选中标签）。
     func selectTab(_ tab: AppTab) {
+        if tab != .search, !app.notes.canSetWorkspace(tab == .chat ? .chat : .notes) { return }
         navigationEpoch &+= 1
         let epoch = navigationEpoch
         dismissOverlays()
@@ -195,10 +196,17 @@ final class AppRouter {
     }
     func openSignIn() { signInOpen = true }
 
+    // leaveThen ignores repeated taps while a note is flushing. Only an accepted
+    // request may supersede the callback that is waiting for that flush.
+    private func beginChatNavigation() -> Int? {
+        guard app.notes.canSetWorkspace(.chat) else { return nil }
+        navigationEpoch &+= 1
+        return navigationEpoch
+    }
+
     /// 关闭抽屉并切到聊天新建会话（在笔记工作区时先保存打开的笔记）。
     func openNewChat() {
-        navigationEpoch &+= 1
-        let epoch = navigationEpoch
+        guard let epoch = beginChatNavigation() else { return }
         dismissOverlays()
         let startNew: @MainActor () -> Void = { [weak self, app] in
             guard let self, self.navigationEpoch == epoch, app.notes.state.workspace == .chat else { return }
@@ -215,8 +223,7 @@ final class AppRouter {
 
     /// 打开项目主页（可选立即聚焦输入框以开始新聊天）。
     func openProjectHub(_ projectId: String, focusComposer: Bool = false) {
-        navigationEpoch &+= 1
-        let epoch = navigationEpoch
+        guard let epoch = beginChatNavigation() else { return }
         dismissOverlays()
         let openHub: @MainActor () -> Void = { [weak self, app] in
             guard let self, self.navigationEpoch == epoch, app.notes.state.workspace == .chat else { return }
@@ -233,8 +240,7 @@ final class AppRouter {
 
     /// 打开全部项目总览页。
     func openProjectsOverview() {
-        navigationEpoch &+= 1
-        let epoch = navigationEpoch
+        guard let epoch = beginChatNavigation() else { return }
         dismissOverlays()
         let openOverview: @MainActor () -> Void = { [weak self, app] in
             guard let self, self.navigationEpoch == epoch, app.notes.state.workspace == .chat else { return }
@@ -250,8 +256,7 @@ final class AppRouter {
 
     /// 在笔记工作区时先保存打开的笔记，切换成功后才打开项目草稿。
     func openNewChat(inProject projectId: String) {
-        navigationEpoch &+= 1
-        let epoch = navigationEpoch
+        guard let epoch = beginChatNavigation() else { return }
         let openDraft: @MainActor () -> Void = { [weak self, app] in
             guard let self, self.navigationEpoch == epoch, app.notes.state.workspace == .chat else { return }
             app.sidebar.newChatInProject(projectId)
@@ -301,8 +306,7 @@ final class AppRouter {
 
     /// 外部链接（Universal Link、笔记里点到的聊天链接）：先关掉抽屉，再切到聊天工作区与标签页。
     func openLink(_ link: ChatLink) {
-        navigationEpoch &+= 1
-        let epoch = navigationEpoch
+        guard let epoch = beginChatNavigation() else { return }
         dismissOverlays()
         app.notes.setWorkspace(.chat) { [weak self, app] in
             guard let self, self.navigationEpoch == epoch, app.notes.state.workspace == .chat else { return }
@@ -364,8 +368,7 @@ final class AppRouter {
                     let files = payload.files
                     app.chat.applyIncomingShare(text: payload.text, loadFiles: files.isEmpty ? nil : { files })
                 }
-                navigationEpoch &+= 1
-                let epoch = navigationEpoch
+                guard let epoch = beginChatNavigation() else { return }
                 app.notes.setWorkspace(.chat) { [weak self, app] in
                     guard let self, self.navigationEpoch == epoch, app.notes.state.workspace == .chat else { return }
                     self.dismissOverlays()

@@ -426,6 +426,11 @@ final class NotesViewModel {
         linkTask = nil
     }
 
+    /// 同一工作区可直接执行，跨工作区时只有当前没有保存导航才会被接收。
+    func canSetWorkspace(_ workspace: Workspace) -> Bool {
+        state.workspace == workspace || !navigating
+    }
+
     /// 切换工作区。[then] 只在真的切过去之后执行（已在目标工作区时立即执行）；
     /// 笔记存不上、留在笔记里，或另一个导航正在进行时不执行。
     func setWorkspace(_ workspace: Workspace, then: (@MainActor () -> Void)? = nil) {

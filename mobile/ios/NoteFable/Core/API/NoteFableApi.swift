@@ -532,7 +532,9 @@ final class NoteFableApi: ChatBackend, AccountBackend, NotesBackend, @unchecked 
 
     func appleSignInNonce() async throws -> String {
         let body: JSONValue = ["start": .bool(true)]
-        return try await http.send(try http.request("POST", "/api/native-auth/apple", json: body), as: NonceResponse.self).nonce
+        var request = try http.request("POST", "/api/native-auth/apple", json: body)
+        request.preparesAppleSignIn = true
+        return try await http.send(request, as: NonceResponse.self).nonce
     }
 
     func appleSignIn(code: String, name: String?) async throws {
