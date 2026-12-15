@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({
   databaseSchema: "notefable",
-  prisma: { attachment: { findMany: mocks.findMany, findFirst: mocks.findFirst }, notePage: { findFirst: mocks.pageFindFirst }, noteProposal: { create: mocks.createProposal } },
+  prisma: { $queryRaw: async () => [await mocks.pageFindFirst()], attachment: { findMany: mocks.findMany, findFirst: mocks.findFirst }, notePage: { findFirst: mocks.pageFindFirst }, noteProposal: { create: mocks.createProposal } },
 }));
 vi.mock("@/lib/storage", () => ({ readStoredImage: mocks.read }));
 vi.mock("@/lib/stored-files", () => ({

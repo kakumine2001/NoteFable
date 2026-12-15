@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@/generated/prisma/client";
 import { emptyCanvasData, type CanvasData } from "@/lib/canvas-document";
-import { readCanvasData } from "@/lib/canvas-store";
 import { lockOwnedProject } from "@/lib/chat-project-api";
 import { NoteValidationError } from "@/lib/note-document";
 import { createRevision } from "@/lib/note-revisions";
@@ -541,19 +540,14 @@ export async function proposalContent(userId: string, id: string, side: "before"
   }
 
   if (row.status === "PENDING") {
-    const page = await prisma.notePage.findFirst({
-      where: { id: edit.pageId, userId, deletedAt: null },
-      select: { id: true, kind: true, title: true, version: true, canvas: { select: { data: true } } },
-    }) as { id: string; kind?: unknown; title: string; version: number; canvas?: { data: unknown } | null } | null;
+    const page = await loadFullPage(userId, edit.pageId);
     if (!page) {
       return { ok: true, content: { ...base, title: edit.pageTitle, stale: true, reason: "deleted" } };
     }
     if (page.version !== edit.baseVersion || pageKindOf(page) !== row.pageKind) {
       return { ok: true, content: { ...base, title: edit.pageTitle, stale: true, reason: "version_mismatch" } };
     }
-    const rawData = page.canvas !== undefined
-      ? page.canvas?.data
-      : await readCanvasData(userId, edit.pageId);
+    const rawData = "data" in page ? page.data : null;
     const data = rawData && typeof rawData === "object" && !Array.isArray(rawData)
       ? rawData as CanvasData
       : emptyCanvasData(row.pageKind);

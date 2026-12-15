@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { termMatcher } from "../search-fold";
 
 const mocks = vi.hoisted(() => ({
-  queryRaw: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), findProject: vi.fn(), projects: vi.fn(), canvas: vi.fn(), createProposal: vi.fn(), semanticSearch: vi.fn(), apply: vi.fn(), view: vi.fn(), sync: vi.fn(),
+  snapshot: vi.fn(), queryRaw: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), findProject: vi.fn(), projects: vi.fn(), canvas: vi.fn(), createProposal: vi.fn(), semanticSearch: vi.fn(), apply: vi.fn(), view: vi.fn(), sync: vi.fn(),
   attachment: vi.fn(), session: vi.fn(), projectFile: vi.fn(), findProposal: vi.fn(),
   discard: vi.fn(async () => {}),
   readStoredImage: vi.fn(),
@@ -11,7 +11,7 @@ vi.mock("@/lib/storage", async load => ({ ...await load<object>(), readStoredIma
 vi.mock("@/lib/prisma", () => ({
   databaseSchema: "notefable",
   prisma: {
-    $queryRaw: mocks.queryRaw,
+    $queryRaw: (query: { sql: string }) => query.sql.includes('AS "projectName"') ? mocks.snapshot(query) : mocks.queryRaw(query),
     notePage: { findFirst: mocks.findFirst, findMany: mocks.findMany },
     chatProject: { findFirst: mocks.findProject, findMany: mocks.projects },
     noteCanvas: { findFirst: mocks.canvas },
@@ -45,6 +45,12 @@ const updatedAt = new Date("2026-10-01T00:00:00Z");
 describe("page tools", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.snapshot.mockImplementation(async () => {
+      const row = await mocks.findFirst();
+      if (!row) return [];
+      const canvas = row.kind && row.kind !== "note" ? await mocks.canvas() : null;
+      return [{ ...row, projectName: row.project?.name ?? null, segments: row.canvas?.segments, data: canvas?.data }];
+    });
     // 提案の読み直しは、テストが決めない限り「無い」（自動適用の後の読み直しを使うテストだけが返す）。
     mocks.view.mockResolvedValue(null);
     mocks.semanticSearch.mockResolvedValue({ hits: [], hasMoreBackfill: false });
@@ -140,7 +146,11 @@ describe("page tools", () => {
   it("only reads pages owned by the requesting user", async () => {
     mocks.findFirst.mockResolvedValue(null);
     const result = await runPageTool("read_note", { noteId: "p1", userId: "someone-else" }, ctx);
-    expect(mocks.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "p1", userId: "mine", deletedAt: null } }));
+    const [query] = mocks.snapshot.mock.calls[0];
+    expect(query.values).toEqual(["p1", "mine"]);
+    expect(query.sql).toContain('p."id" = ? AND p."userId" = ? AND p."deletedAt" IS NULL');
+    expect(query.sql).toContain('pr."userId" = p."userId"');
+    expect(query.sql).toContain('c."noteId" = p."id"');
     expect(result).toMatchObject({ isError: true, content: "Page not found." });
 
     mocks.queryRaw.mockResolvedValue([]);
@@ -193,7 +203,7 @@ describe("page tools", () => {
     expect(pageToolDefinitions({ vision: false }).find(tool => tool.name === "read_note")?.description).not.toContain("imported PDF pages");
     const read = () => runPageTool("read_note", { noteId: "w1" }, { ...ctx, vision: true });
     expect(await read()).toMatchObject({ isError: true, content: "Page not found." });
-    expect(mocks.findFirst.mock.calls[1][0].where).toEqual({ id: "w1", userId: "mine", deletedAt: null });
+    expect(mocks.snapshot.mock.calls[1][0].values).toEqual(["w1", "mine"]);
     expect((await read()).images).toBeUndefined();
     expect(mocks.readStoredImage).not.toHaveBeenCalled();
   });
@@ -254,14 +264,14 @@ describe("page tools", () => {
     expect(board.content).toContain("- arrow (id: a1): e1 -> e2");
     expect(board.content).not.toMatch(/\[\d+\]/);
     // ホワイトボードも構造化読み取りのため本体を読む。
-    expect(mocks.canvas).toHaveBeenCalledWith(expect.objectContaining({ where: { noteId: "w1", note: { userId: "mine", deletedAt: null } } }));
+    expect(mocks.snapshot.mock.calls.at(-1)?.[0].values).toEqual(["w1", "mine"]);
 
     // スライドは本体の並び順と構造で読み、文字の無いスライドも番号に入れる（番号が実際のスライドと合う）。
     mocks.canvas.mockClear();
     mocks.findFirst.mockResolvedValue({ id: "s1", kind: "slides", title: "Deck", version: 1, blocks: [], updatedAt, canvas: { segments: [{ id: "a", text: "Intro" }, { id: "c", text: "Summary" }] } });
     mocks.canvas.mockResolvedValue({ data: { slides: [{ id: "a" }, { id: "b", hidden: true }, { id: "c" }] } });
     const deck = await runPageTool("read_note", { noteId: "s1" }, ctx);
-    expect(mocks.canvas).toHaveBeenCalledWith(expect.objectContaining({ where: { noteId: "s1", note: { userId: "mine", deletedAt: null } } }));
+    expect(mocks.snapshot.mock.calls.at(-1)?.[0].values).toEqual(["s1", "mine"]);
     expect(deck.content).toContain("This page is a slide deck, not a note.");
     expect(deck.content).toContain("propose_slides_edit");
     expect(deck.content).toContain("Keep the IDs, version header, and raw theme/layout/role/shape IDs above internal");
@@ -642,7 +652,7 @@ describe("page tools", () => {
     it("returns a proposal event for the owner's page and does not write", async () => {
       mocks.findFirst.mockResolvedValue(stored());
       const result = await runPageTool("propose_note_edit", args({ title: "Renamed" }), ctx);
-      expect(mocks.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "p1", userId: "mine", deletedAt: null } }));
+      expect(mocks.snapshot.mock.calls[0][0].values).toEqual(["p1", "mine"]);
       expect(JSON.parse(result.content)).toMatchObject({ status: "proposed", applied: false });
       const [event] = result.events as { type: string; baseVersion: number; title: object; changes: object[]; proposed: { title: string; blocks: unknown[] } }[];
       expect(event).toMatchObject({ type: "notefable.proposal", pageId: "p1", baseVersion: 4, title: { before: "Notes", after: "Renamed" } });

@@ -750,6 +750,23 @@ export class InMemoryEvalStore {
       return this.executeKeywordPageSearch(strings, values);
     }
 
+    // A page tool reads the page, optional project and canvas at one snapshot.
+    if (sqlText.includes('."NotePage" p') && sqlText.includes('."NoteCanvas" c')
+      && sqlText.includes('p."id" = ?') && sqlText.includes('p."userId" = ?') && sqlText.includes('p."deletedAt" IS NULL')) {
+      const [pageId, userId] = values;
+      const page = typeof pageId === "string" ? this.pages.get(pageId) : undefined;
+      if (!page || page.userId !== userId || page.deletedAt !== null) return [];
+      const canvas = page.kind === "note" ? undefined : this.canvases.get(page.id);
+      if (sqlText.includes('pr."name" AS "projectName"')) {
+        const project = page.projectId ? this.projects.get(page.projectId) : undefined;
+        const { id, kind, title, icon, blocks, version, updatedAt, locked, projectId } = page;
+        return [{ id, kind, title, icon, blocks, version, updatedAt, locked, projectId,
+          projectName: project?.userId === userId ? project?.name ?? null : null,
+          segments: canvas?.segments ?? null, data: canvas?.data ?? null }];
+      }
+      if (sqlText.includes('c."data" AS "canvasData"')) return [{ ...page, canvasData: canvas?.data ?? null }];
+    }
+
     return this.failUnsupported("prisma.$queryRaw", sqlText.slice(0, 160));
   }
 

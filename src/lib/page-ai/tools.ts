@@ -2,7 +2,6 @@ import { Prisma } from "@/generated/prisma/client";
 import { listProjectSummaries } from "@/lib/chat-project-api";
 import type { ToolDefinition, ToolRun } from "@/lib/chat-tools";
 import { parseCanvasSegments, searchableBlocks } from "@/lib/canvas-document";
-import { readCanvasData } from "@/lib/canvas-store";
 import { listChatAttachments } from "@/lib/note-attachments";
 import { blocksToMarkdown, flattenBlocks } from "@/lib/note-markdown";
 import { loadEmbeddedWhiteboardMeta } from "@/lib/note-whiteboards";
@@ -275,26 +274,22 @@ function answerStopped(): ToolRun {
 // ページの内容を区切る印は delimit.ts（画成図など、ツールの外の 1 回きりの生成も同じ印を使う）。
 export { delimitPageContent } from "@/lib/page-ai/delimit";
 
-// 本人の、ゴミ箱に入っていないページ。本体（NoteCanvas.data）は、それを読むアダプターのときだけ後から読む（大きいので）。
+// Read one committed version. Prisma can split relation selects into multiple
+// statements, allowing a new canvas to be paired with an older page version.
 async function loadPage(userId: string, pageId: string): Promise<{ page: AdapterPage; adapter: PageAdapter } | null> {
-  const row = await prisma.notePage.findFirst({
-    where: { id: pageId, userId, deletedAt: null },
-    select: {
-      id: true, kind: true, title: true, icon: true, blocks: true, version: true, updatedAt: true, locked: true,
-      projectId: true, project: { select: { name: true } },
-      canvas: { select: { segments: true } },
-    },
-  });
+  const [row] = await prisma.$queryRaw<AdapterPage[]>(Prisma.sql`
+    SELECT p."id", p."kind"::text AS "kind", p."title", p."icon", p."blocks", p."version",
+      p."updatedAt", p."locked", p."projectId", pr."name" AS "projectName", c."segments", c."data"
+    FROM ${Prisma.raw(`"${databaseSchema}"."NotePage"`)} p
+    LEFT JOIN ${Prisma.raw(`"${databaseSchema}"."ChatProject"`)} pr ON pr."id" = p."projectId" AND pr."userId" = p."userId"
+    LEFT JOIN ${Prisma.raw(`"${databaseSchema}"."NoteCanvas"`)} c ON c."noteId" = p."id" AND p."kind" <> 'note'
+    WHERE p."id" = ${pageId} AND p."userId" = ${userId} AND p."deletedAt" IS NULL
+  `);
   if (!row) return null;
-  const { canvas, project, ...rest } = row;
-  const page: AdapterPage = {
-    ...rest,
-    kind: pageKindOf(row),
-    projectName: project?.name ?? null,
-    segments: parseCanvasSegments(canvas?.segments),
-  };
+  const { data, ...rest } = row;
+  const page: AdapterPage = { ...rest, kind: pageKindOf(row), segments: parseCanvasSegments(row.segments) };
   const adapter = adapterFor(page.kind);
-  if (adapter.needsData && page.kind !== "note") page.data = await readCanvasData(userId, pageId);
+  if (adapter.needsData && page.kind !== "note") page.data = data ?? null;
   if (page.kind === "note" && extractNoteWhiteboardPageIds(page.blocks).length > 0) {
     page.embeddedWhiteboards = await loadEmbeddedWhiteboardMeta(userId, page.blocks);
   }

@@ -12,7 +12,15 @@ import { pageToolDefinitions, runPageTool, type ToolContext } from "./tools";
 const db = vi.hoisted(() => ({ find: vi.fn(), canvas: vi.fn(), save: vi.fn(), apply: vi.fn(), discard: vi.fn(), sync: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({
   databaseSchema: "notefable",
-  prisma: { notePage: { findFirst: db.find }, noteCanvas: { findFirst: db.canvas }, noteProposal: { create: db.save } },
+  prisma: {
+    $queryRaw: async (query: unknown) => {
+      const row = await db.find(query);
+      if (!row) return [];
+      const canvas = row.kind !== "note" ? await db.canvas() : null;
+      return [{ ...row, segments: row.canvas?.segments, data: canvas?.data }];
+    },
+    notePage: { findFirst: db.find }, noteCanvas: { findFirst: db.canvas }, noteProposal: { create: db.save },
+  },
 }));
 vi.mock("@/lib/note-embeddings", () => ({ AI_SEMANTIC_THRESHOLD: 0.32, scheduleNoteEmbeddingBackfill: vi.fn(), scheduleNoteEmbeddingSync: db.sync, semanticSearchNotes: vi.fn() }));
 vi.mock("@/lib/page-ai/proposals", async load => ({ ...await load<object>(), applyProposal: db.apply, proposalView: vi.fn(async () => null) }));
@@ -233,7 +241,12 @@ describe("answer-scoped edit sessions", () => {
     }
     expect(db.save).not.toHaveBeenCalled();
     expect(db.apply).not.toHaveBeenCalled();
-    for (const [query] of db.find.mock.calls) expect(query.where).toEqual({ userId: "own", id: page.id, deletedAt: null });
+    for (const [query] of db.find.mock.calls) {
+      if (query.sql) {
+        expect(query.values).toEqual([page.id, "own"]);
+        expect(query.sql).toContain('p."id" = ? AND p."userId" = ? AND p."deletedAt" IS NULL');
+      } else expect(query.where).toEqual({ userId: "own", id: page.id, deletedAt: null });
+    }
   });
 
   it("checks the latest lock and panel scope, only applying the submitted draft on the active unlocked page", async () => {
