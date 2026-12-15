@@ -226,8 +226,7 @@ function boundPath(input: Fields, resolve: (ref: string) => WhiteboardElement | 
   if (from === to) throw new WhiteboardEditError("An arrow cannot connect an element to itself.");
   const start = !from ? point(input.fromPoint) : null;
   const end = !to ? point(input.toPoint) : null;
-  const box = ([x, y]: Point) => ({ x, y, width: 0, height: 0 });
-  const geom = computeArrowGeometry(from ?? box(start!), to ?? box(end!));
+  const geom = computeArrowGeometry(from ?? start!, to ?? end!);
   const { x, y, points: [, [dx, dy]] } = geom;
   return {
     points: [start ?? [x, y], end ?? [x + dx, y + dy]],

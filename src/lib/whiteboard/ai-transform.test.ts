@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyWhiteboardEdits as edit, type WhiteboardEditOp } from "./ai-edit";
-import { bindingId, containsBox, elementBounds, isBoundText, WhiteboardEditError } from "./ai-layout";
+import { bindingId, containsBox, elementBounds, isBoundText, WhiteboardEditError, worldArrowPoints } from "./ai-layout";
 import { buildWhiteboardScene } from "./ai-scene";
 import { readMindmapTrees, type SceneElement } from "./mindmap/editing";
 import { mindmapDataOf } from "./mindmap/model";
@@ -32,6 +32,36 @@ describe("selection transforms", () => {
     const arrow = { id: "r", type: "arrow", width: 100, height: 0, points: [[0, 0], [100, 0]], x: 20, y: 20, angle: Math.PI / 2 };
     const { data } = edit({ elements: [arrow] }, [{ op: "update_element", elementId: "r", toPoint: [200, 150] }]);
     expect(get(data, "r")).toMatchObject({ angle: 0, x: 70, y: -30, points: [[0, 0], [130, 180]] });
+  });
+
+  it.each([true, false])("rotates a singly bound target without moving the opposite point (bound start: %s)", async boundStart => {
+    const { data, created: { shape, edge } } = await buildWhiteboardScene({ elements: [
+      { type: "rectangle", ref: "shape", x: 0, y: 0, width: 200, height: 20 },
+      { type: "arrow", ref: "edge", ...(boundStart ? { fromRef: "shape", toPoint: [500, 10] } : { fromPoint: [500, 10], toRef: "shape" }) },
+    ] });
+    const rotated = edit(data, [{ op: "update_element", elementId: shape, angle: 45 }]).data;
+    const arrow = get(rotated, edge);
+    const points = worldArrowPoints(arrow);
+    expect(points[boundStart ? 1 : 0]).toEqual([500, 10]);
+    expect(points[boundStart ? 0 : 1][0]).toBeCloseTo(120.14, 1);
+    expect(arrow[boundStart ? "startBinding" : "endBinding"]).toMatchObject({ elementId: shape, fixedPoint: [0.55, 0] });
+    const restored = edit(rotated, [{ op: "update_element", elementId: shape, angle: 0 }]).data;
+    expect(worldArrowPoints(get(restored, edge))[boundStart ? 0 : 1]).toEqual([206, 10]);
+  });
+
+  it("keeps a manual inside binding in the target's local coordinates", () => {
+    const binding = { mode: "inside", elementId: "s", fixedPoint: [0.75, 0.5] };
+    const arrow = { id: "r", type: "arrow", width: 350, height: 0, points: [[0, 0], [350, 0]], x: 150, y: 10, startBinding: binding };
+    const shape = { ...rect("s", 0, 0, 200, 20), boundElements: [{ id: "r", type: "arrow" }] };
+    const { data } = edit({ elements: [shape, arrow] }, [{ op: "update_element", elementId: "s", angle: 90 }]);
+    expect(get(data, "r").startBinding).toEqual(binding);
+    expect(worldArrowPoints(get(data, "r"))).toEqual([[100, 60], [500, 10]]);
+  });
+
+  it("routes an elbow in world space when the original straight arrow was rotated", () => {
+    const arrow = { id: "r", type: "arrow", width: 100, height: 0, points: [[0, 0], [100, 0]], x: 20, y: 20, angle: 1.5708 };
+    const { data } = edit({ elements: [arrow] }, [{ op: "update_element", elementId: "r", arrowType: "elbowed" }]);
+    expect(get(data, "r")).toMatchObject({ angle: 0, x: 70, y: -30, elbowed: true, points: [[0, 0], [0, 100]] });
   });
 
   it("switches stroke variability and smoothing in place while keeping the pressure samples", () => {

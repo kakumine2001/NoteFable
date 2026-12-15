@@ -324,7 +324,7 @@ export function redrawPath(
   if ((from || to) && op.points) throw new WhiteboardEditError("For a bound arrow use fromId, toId, fromPoint or toPoint. Supply both free endpoints to detach it.");
   const start = op.fromPoint ?? world[0];
   const end = op.toPoint ?? world.at(-1);
-  const reroute = op.fromPoint != null || op.toPoint != null || target.elbowed && op.arrowType != null;
+  const reroute = op.fromPoint != null || op.toPoint != null || op.arrowType === "elbowed" || target.elbowed && op.arrowType != null;
   const original = op.closed === false && target.polygon ? previous.slice(0, -1) : previous;
   if (op.pressures != null && (!Array.isArray(op.pressures) || op.pressures.length !== (op.points ?? previous).length ||
     op.pressures.some((v) => typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 1))) {

@@ -1022,16 +1022,23 @@ function anchor(target: Box | WhiteboardElement, vx: number, vy: number) {
   };
 }
 
-export function computeArrowGeometry(from: Box | WhiteboardElement, to: Box | WhiteboardElement) {
-  const a = "type" in from ? elementBounds(from) : from;
-  const b = "type" in to ? elementBounds(to) : to;
+type ArrowEnd = Box | WhiteboardElement | Point;
+function endBox(end: ArrowEnd): Box {
+  if (Array.isArray(end)) return { x: end[0], y: end[1], width: 0, height: 0 };
+  return "type" in end ? elementBounds(end) : end;
+}
+
+export function computeArrowGeometry(from: ArrowEnd, to: ArrowEnd) {
+  const a = endBox(from), b = endBox(to);
   const dx = b.x + b.width / 2 - a.x - a.width / 2;
   const dy = b.y + b.height / 2 - a.y - a.height / 2;
   const horizontal = Math.abs(dx) >= Math.abs(dy);
   const vx = horizontal ? (dx >= 0 ? 1 : -1) : 0;
   const vy = horizontal ? 0 : (dy >= 0 ? 1 : -1);
-  const start = anchor(from, vx, vy);
-  const end = anchor(to, -vx, -vy);
+  // The edge gap is for bound shapes only. A free endpoint is already a
+  // point in the scene and must not move as the opposite end rotates.
+  const start = Array.isArray(from) ? { x: from[0], y: from[1], fixedPoint: null } : anchor(from, vx, vy);
+  const end = Array.isArray(to) ? { x: to[0], y: to[1], fixedPoint: null } : anchor(to, -vx, -vy);
   const relDx = end.x - start.x, relDy = end.y - start.y;
   return {
     x: start.x, y: start.y, width: Math.abs(relDx), height: Math.abs(relDy), horizontal,
@@ -1115,7 +1122,10 @@ export function worldArrowPoints(arrow: WhiteboardElement): Point[] {
   const angle = num(arrow.angle);
   if (!angle || !points.length) return points;
   const [cx, cy] = pointsCenter(points);
-  const cos = Math.cos(angle), sin = Math.sin(angle);
+  // Angles are stored to five decimal places in radians. Recover exact
+  // quarter turns before elbow routing to avoid zero-length middle segments.
+  const axis = (value: number) => Math.abs(value) < 0.00000501 ? 0 : value;
+  const cos = axis(Math.cos(angle)), sin = axis(Math.sin(angle));
   return points.map(([x, y]) => [cx + (x - cx) * cos - (y - cy) * sin, cy + (x - cx) * sin + (y - cy) * cos]);
 }
 
@@ -1339,8 +1349,28 @@ export class LayoutSession {
         const before = origin.ends.get(el.id);
         return before ? mapPoint(point, before, layoutBounds(el)) : point;
       };
-      const startAt = target(first, start);
-      const endAt = target(last, end);
+      let startAt = target(first, start);
+      let endAt = target(last, end);
+      const single = start && !end ? start : end && !start ? end : undefined;
+      const bindingKey = start ? "startBinding" : "endBinding";
+      const binding = arrow[bindingKey] as { mode?: string; fixedPoint?: Point } | null;
+      let fixedPoint: Point | null = null;
+      if (single && (this.rotated(single) || (num(single.angle) && this.changed(single)))) {
+        if (binding?.mode === "inside" && Array.isArray(binding.fixedPoint)) {
+          const box = elementBounds(single);
+          const x = (num(binding.fixedPoint[0], 0.5) - 0.5) * box.width;
+          const y = (num(binding.fixedPoint[1], 0.5) - 0.5) * box.height;
+          const cos = Math.cos(num(single.angle)), sin = Math.sin(num(single.angle));
+          const point: Point = [box.x + box.width / 2 + x * cos - y * sin, box.y + box.height / 2 + x * sin + y * cos];
+          if (start) startAt = point;
+          else endAt = point;
+        } else {
+          const geom = computeArrowGeometry(start ?? startAt, end ?? endAt);
+          if (start) startAt = [geom.x, geom.y];
+          else endAt = [geom.x + geom.points[1][0], geom.y + geom.points[1][1]];
+          fixedPoint = start ? geom.startFixedPoint : geom.endFixedPoint;
+        }
+      }
       const ds: Point = [startAt[0] - first[0] - sh[0], startAt[1] - first[1] - sh[1]];
       const de: Point = [endAt[0] - last[0] - sh[0], endAt[1] - last[1] - sh[1]];
       const straight = points.length === 2 && arrow.elbowed !== true;
@@ -1351,7 +1381,7 @@ export class LayoutSession {
         // 作ったばかりの直線矢印と、直線矢印の片側だけが動いたとき：向かい合う辺どうしで結び直す（書くのは鍵を確かめてから）。
         const geom = computeArrowGeometry(start!, end!);
         next = geom.points.map((p) => [geom.x + p[0], geom.y + p[1]] as Point);
-      } else if (samePoint(ds, de)) {
+      } else if (!single && samePoint(ds, de)) {
         next = points.map((p) => [p[0] + sh[0] + ds[0], p[1] + sh[1] + ds[1]] as Point);
       } else {
         const n = points.length;
@@ -1391,6 +1421,7 @@ export class LayoutSession {
         continue;
       }
       if (rebind) bindArrowEndpoints(arrow, start!, end!);
+      if (fixedPoint) arrow[bindingKey] = { ...binding, fixedPoint, mode: "orbit" };
       writePoints(arrow, next);
       for (const { el, x, y } of labels) {
         el.x = x;
