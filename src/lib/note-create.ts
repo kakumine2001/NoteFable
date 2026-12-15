@@ -1,7 +1,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { cleanSavedAnswer, type SavedAnswerSource } from "@/lib/answer-export-server";
 import { assertCanvasFilesOwner, emptyCanvasData, type CanvasPageInput } from "@/lib/canvas-document";
-import { prepareCanvas, writeCanvas } from "@/lib/canvas-store";
+import { prepareCanvas, readOwnedPage, writeCanvas } from "@/lib/canvas-store";
 import { lockSession } from "@/lib/chat-branch-store";
 import { lockOwnedProject } from "@/lib/chat-project-api";
 import { msg } from "@/lib/i18n/translate";
@@ -11,24 +11,45 @@ import { assertNoteFilesOwner } from "@/lib/note-files";
 import { assertNoteWhiteboardsOwner } from "@/lib/note-whiteboards";
 import { claimNoteFiles, claimStoredFiles } from "@/lib/stored-files";
 import { lockNoteOrder, PAGE_FULL_SELECT, resolveParent, serializePageRow } from "@/lib/note-tree-server";
-import type { CanvasKind } from "@/lib/page-kinds";
+import type { CanvasKind, PageKind } from "@/lib/page-kinds";
+import { requestPageId } from "@/lib/page-request-id";
 import type { NoteContent } from "@/types/notes";
 import { prisma } from "@/lib/prisma";
 
 // 作り先。parentId を渡すとそのページのサブページになり、プロジェクトは親と同じになる（groupId / projectId は見ない）。
 // 親がないときは groupId（または projectId）の統一プロジェクト（本人のもの）の最上位、どちらもなければプロジェクトなしの最上位。
 type CreatePlacement = { parentId?: string | null; groupId?: string | null; projectId?: string | null };
-type CreateNoteOptions = CreatePlacement & { ai?: boolean; id?: string };
+type CreatePageOptions = CreatePlacement & { ai?: boolean; id?: string; clientRequestId?: string };
+
+// ページの完全削除後も古い再送で作り直さないように、本文を含まない要求の印だけを残す。
+// UsageCounter の req: 行は利用量に入らない。日を固定して日付をまたぐ再送も一意にし、
+// purgeOldUsage の日付による掃除から外す。deleteAccount が user:<id> の行と一緒に消す。
+const PAGE_CREATE_MARKER_DAY = new Date("9999-12-31T00:00:00Z");
+
+async function claimPageCreate(tx: Prisma.TransactionClient, userId: string, kind: PageKind, clientRequestId: string) {
+  // 親がなくなり最上位でやり直しても同じ ID。種類の取り違えも別のページにはしない。
+  const id = requestPageId(userId, "page-create", clientRequestId);
+  // 同時に届いた再送は先の作成の確定を待つ。親の 404 などでロールバックした場合は印も残らない。
+  const { count } = await tx.usageCounter.createMany({
+    data: { key: `user:${userId}`, kind: `req:page-create:${id}`, day: PAGE_CREATE_MARKER_DAY, count: 1 },
+    skipDuplicates: true,
+  });
+  if (count) return { id, existing: null };
+  const existing = await readOwnedPage(userId, id, tx);
+  if (!existing) throw new NoteValidationError(msg("Page not found."), 404);
+  if (existing.kind !== kind) throw new NoteValidationError(msg("Invalid JSON request."), 409);
+  return { id, existing };
+}
 
 // ai は AI が書いた本文（Create page）。ページの「AI の内容を報告」の目印（aiUpdatedAt）を付ける（AI の提案で作るページは page-ai/storage.ts が付ける）。
-export async function createNotePage(userId: string, content: NoteContent, options: CreateNoteOptions = {}) {
+export async function createNotePage(userId: string, content: NoteContent, options: CreatePageOptions = {}) {
   return (await createOrReuseNotePage(userId, content, options)).page;
 }
 
-// POST /api/pages と /api/pages/from-answer で共通。回答の保存以外は常に新規作成。
+// POST /api/pages と /api/pages/from-answer で共通。回答の保存は要求 ID よりも回答ごとの対応を優先する。
 export async function createOrReuseNotePage(
   userId: string, content: NoteContent,
-  { parentId = null, groupId = null, projectId = null, ai = false, id, answerSource }: CreateNoteOptions & { answerSource?: SavedAnswerSource } = {},
+  { parentId = null, groupId = null, projectId = null, ai = false, id, answerSource, clientRequestId }: CreatePageOptions & { answerSource?: SavedAnswerSource } = {},
 ) {
   assertCoverOwner(content.cover, userId);
   assertCoverOwner(content.icon, userId, "icon");
@@ -51,6 +72,10 @@ export async function createOrReuseNotePage(
       });
       if (saved) return { page: serializePageRow(saved), created: false };
       content = cleanSavedAnswer(content, answer);
+    } else if (clientRequestId) {
+      const request = await claimPageCreate(tx, userId, "note", clientRequestId);
+      if (request.existing) return { page: request.existing, created: false };
+      id = request.id;
     }
     const resolvedProjectId = await placementProject(tx, userId, parentId, requestedProjectId);
     await claimCover(tx, content.cover, userId);
@@ -96,14 +121,23 @@ export async function placementProject(tx: Prisma.TransactionClient, userId: str
 // id は AI の 1 回きりの生成が要求から決めたページの ID（page-ai/one-shot.ts。同じ要求の再送は主キーの重複で失敗する）。
 export async function createCanvasPage(
   userId: string, kind: CanvasKind, input: CanvasPageInput,
-  { parentId = null, groupId = null, projectId = null, ai = false, id }: CreatePlacement & { ai?: boolean; id?: string } = {},
+  { parentId = null, groupId = null, projectId = null, ai = false, id, clientRequestId }: CreatePageOptions = {},
 ) {
   assertCoverOwner(input.icon, userId, "icon");
   assertCanvasFilesOwner(input, userId);
   const data = input.data ?? emptyCanvasData(kind);
   const canvas = prepareCanvas(kind, data, input.size ?? new TextEncoder().encode(JSON.stringify(data)).byteLength, input.filePaths);
   const requestedProjectId = projectId ?? groupId;
-  const page = await prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx) => {
+    if (clientRequestId) {
+      const request = await claimPageCreate(tx, userId, kind, clientRequestId);
+      if (request.existing) {
+        if (!("data" in request.existing)) throw new NoteValidationError(msg("Page not found."), 404);
+        const { data, ...page } = request.existing;
+        return { page, data, created: false };
+      }
+      id = request.id;
+    }
     const resolvedProjectId = await placementProject(tx, userId, parentId, requestedProjectId);
     await claimCover(tx, input.icon, userId, "icon");
     await claimStoredFiles(tx, input.filePaths, userId);
@@ -115,7 +149,6 @@ export async function createCanvasPage(
       select: PAGE_FULL_SELECT,
     });
     await writeCanvas(tx, created.id, canvas);
-    return serializePageRow(created);
+    return { page: serializePageRow(created), data, created: true };
   });
-  return { page, data };
 }

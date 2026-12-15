@@ -182,6 +182,20 @@ describe("POST /api/pages/from-answer", () => {
     expect(mocks.create).not.toHaveBeenCalled();
   });
 
+  it("keeps checking the active answer and reusing its note even when a create request ID is supplied", async () => {
+    const save = () => createPage(new Request("https://notefable.example/api/pages", {
+      method: "POST", body: JSON.stringify({ title: "Copy", blocks: [], answerSource, clientRequestId: "copy-request-1" }),
+    }));
+    mocks.saved.mockResolvedValue({ id: "saved", title: "Edited", version: 3 });
+    const response = await save();
+    expect(response.status).toBe(201);
+    expect((await response.json()).page.id).toBe("saved");
+    mocks.answer.mockResolvedValue(null);
+    expect((await save()).status).toBe(404);
+    expect(mocks.saved).toHaveBeenCalledOnce();
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
   it("fails the transaction if the relationship cannot be saved", async () => {
     mocks.link.mockRejectedValueOnce(new Error("database unavailable"));
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});

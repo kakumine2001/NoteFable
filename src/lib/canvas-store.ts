@@ -91,8 +91,9 @@ export async function readCanvasData(userId: string, noteId: string, db: Tx = pr
 export async function readOwnedPage(
   userId: string,
   pageId: string,
+  db: Tx = prisma,
 ): Promise<(NotePage & { groupId: string | null }) | (NotePage & { groupId: string | null; data: CanvasData }) | null> {
-  const rows = await prisma.$queryRaw<PageWithCanvasRow[]>(Prisma.sql`
+  const rows = await db.$queryRaw<PageWithCanvasRow[]>(Prisma.sql`
     SELECT ${NOTE_PAGE_SELECT_SQL}, c."data" AS "canvasData"
     FROM ${pageTable()} p
     LEFT JOIN ${canvasTable()} c ON c."noteId" = p."id" AND p."kind" <> 'note'
