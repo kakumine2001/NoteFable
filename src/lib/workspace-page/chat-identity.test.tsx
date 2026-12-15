@@ -5,6 +5,7 @@ import type { Message, Session } from "@/types/chat";
 import { IDENTITY_HINT_KEY } from "@/lib/early-workspace";
 import { IDENTITY_CHANGE_STORAGE_KEY, resetWebIdentityForTests } from "@/lib/web-identity";
 import { chatsTurns } from "@/lib/session-turns";
+import { StorageLimitError } from "@/lib/usage-plans";
 
 // Exercise the workspace, composer, identity gate, caches and stream reader together.
 // Network responses can arrive even after the caller aborted them.
@@ -29,7 +30,7 @@ vi.mock("@/components/model-controls", () => ({ ModelSelect: () => null }));
 vi.mock("@/components/quote-selection", () => ({ QuoteSelectionButton: () => null }));
 vi.mock("@/components/voice-input-bar", () => ({ VoiceComposerActions: ({ children }: { children: ReactNode }) => children }));
 vi.mock("@/components/guest-limit-prompt", () => ({
-  BillingReturnNotice: () => null,
+  BillingReturnNotice: () => null, StorageLimitPrompt: () => "No space",
   UpgradePrompt: ({ onBeforeUpgrade }: { onBeforeUpgrade: () => void }) => <button className="upgrade" onClick={onBeforeUpgrade}>Quota</button>,
   GuestLimitPrompt: () => "Guest quota",
 }));
@@ -367,7 +368,7 @@ it("still sends the first guest turn once the initial identity request completes
   expect(posts[0].body.get("message")).toBe("guest");
 });
 
-it("does not consume an earlier conversation's late refusal during a second send", async () => {
+it.each([false, true])("does not consume an earlier conversation's late refusal during a second send (removed %s)", async (removed) => {
   url.searchParams.set("chat", "B");
   await mount();
   await submit("Still need help");
@@ -384,11 +385,38 @@ it("does not consume an earlier conversation's late refusal during a second send
   expect(posts).toHaveLength(1);
   await act(async () => posts[0].resolve(quota()));
   expect(input().value).toContain("Still need help");
+  if (removed) await typeDraft("Second question");
   await act(async () => bytes.resolve(new ArrayBuffer(6)));
   expect(posts).toHaveLength(2);
   expect(posts[1].body.get("message")).toBe("Second question");
   window.dispatchEvent(new window.Event("pagehide"));
-  expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBe("Still need help");
+  expect(input().value).toBe(removed ? "" : "Still need help");
+  expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBe(removed ? null : "Still need help");
+});
+
+it("keeps the new question when its own attachment is refused during a previous paste", async () => {
+  await mount();
+  const bytes = Promise.withResolvers<ArrayBuffer>();
+  const file = new File(["sample"], "source.txt", { type: "text/plain" });
+  vi.spyOn(file, "arrayBuffer").mockReturnValue(bytes.promise);
+  await act(async () => {
+    input().dispatchEvent(Object.assign(new window.Event("paste", { bubbles: true }), { clipboardData: { items: [], files: [file] } }));
+  });
+  await submit("Earlier question");
+  await typeDraft("New question");
+  upload.mockRejectedValueOnce(new StorageLimitError("No space", "member", 100, 100));
+  const replacement = new File(["new"], "new.txt", { type: "text/plain" });
+  await act(async () => {
+    query(".notion-chat-workspace").parentElement!.dispatchEvent(Object.assign(new window.Event("drop", { bubbles: true }), {
+      dataTransfer: { types: ["Files"], files: [replacement] },
+    }));
+  });
+  expect(upload).toHaveBeenCalledTimes(1);
+  await act(async () => bytes.resolve(new ArrayBuffer(6)));
+  expect(posts[0].body.get("message")).toBe("Earlier question");
+  expect(input().value).toBe("New question");
+  window.dispatchEvent(new window.Event("pagehide"));
+  expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBe("New question");
 });
 
 it("does not persist private replacement text typed while a refused question is resending", async () => {

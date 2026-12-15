@@ -797,7 +797,7 @@ export default function Home() {
   const [sendError, setSendError] = useState<ErrorText>("");
   // 断られた発言の書き直し（下の rejectedEdit）。ページを離れるときに入力欄が空なら、これを預ける。
   const rejectedEditRef = useRef<{ messageId: string; text: string } | null>(null);
-  const preparingInputs = useRef(new Set<{ prefix: string; refused: boolean }>());
+  const preparingInputs = useRef(new Set<{ prefix: string; uploadRefused: boolean }>());
   const {
     guestLimit,
     setGuestLimit,
@@ -1521,6 +1521,11 @@ export default function Home() {
 
     submittedInputRestoreGuardRef.current = null;
     if (characterOutcomes[activeSessionKey] === "error") flashCharacterOutcome(activeSessionKey, null);
+    // While a paste finishes, the user can remove just the refused question
+    // prepended by a different conversation. The submitted portion remains.
+    for (const waiting of preparingInputs.current) {
+      if (waiting.prefix && composerText.get() === waiting.prefix + nextInput) waiting.prefix = "";
+    }
     if (!nextInput.trim() && !rejectedEditRef.current) forgetRejectedDraft();
     setInput(nextInput);
   }
@@ -1715,7 +1720,7 @@ export default function Home() {
       }
       return { submittedFiles, submittedIdList, activeSplitSelection, selectionUpload, releaseSelectionPreview, uploadedTickets };
     };
-    const preparing = { prefix: "", refused: false };
+    const preparing = { prefix: "", uploadRefused: false };
     preparingInputs.current.add(preparing);
     let prepared: Awaited<ReturnType<typeof prepareUploadsAndSelection>>;
     try { prepared = await prepareUploadsAndSelection(); }
@@ -1806,7 +1811,7 @@ export default function Home() {
       ]);
       const liveInputValue = inputRef.current?.value ?? composerText.get();
       const remainingInput = remainingComposerText(liveInputValue, submittedInputValue, preparing.prefix);
-      if (!preparing.refused && !rejectedEditRef.current) forgetRejectedDraft();
+      if (!preparing.prefix && !preparing.uploadRefused && !rejectedEditRef.current) forgetRejectedDraft();
       // 送った本文が入力欄に残っているときだけ外す。別の下書きに書き換わっていたら触らない
       // （値を入れ直すとカーソルや変換中の文字が崩れ、復元ガードが同じ文字の入力を消してしまう）。
       if (remainingInput !== liveInputValue) {
@@ -1947,7 +1952,6 @@ export default function Home() {
       const rejectedBody = submittedQuote ? restoreComposerText(userContent) : submittedInputValue;
       const restored = typedMeanwhile.trim() ? [rejectedBody.trimEnd(), typedMeanwhile].join("\n\n") : rejectedBody;
       for (const waiting of preparingInputs.current) {
-        waiting.refused = true;
         waiting.prefix = typedMeanwhile.trim() ? rejectedBody.trimEnd() + "\n\n" + waiting.prefix : restored + "\n\n";
       }
       // 待つ間に別の画面へ移っていたら、入力欄の代わりに預けておく。
@@ -2300,7 +2304,10 @@ export default function Home() {
     uploadOptions,
     setSendError,
     onStorageLimit: (error) => {
-      if (error.tier !== "pro") guestLimitHitRef.current = true;
+      if (error.tier !== "pro") {
+        guestLimitHitRef.current = true;
+        for (const waiting of preparingInputs.current) waiting.uploadRefused = true;
+      }
       showLimitPrompt({ storage: error });
     },
     inputRef,
