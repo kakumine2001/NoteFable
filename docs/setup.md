@@ -21,6 +21,8 @@ npm run dev -- --hostname 127.0.0.1
 
 Open [the local workspace](http://127.0.0.1:3000/app). Create a note, wait for it to save, then reload. This works without signing in or configuring AI. If `/api/sessions` returns 503, check the database URL, network, and migration status.
 
+For a production build running locally, use HTTPS. Some browsers drop the secure device cookie over HTTP, so a chat may disappear on reload or saving an answer may return “Session not found.”
+
 For AI chat, configure the [provider’s API key](architecture/deployment.md#environment-variable-categories) on the server and select a matching model. Setting `OPENAI_API_KEY` also enables semantic search by default, which can send page text and search queries to OpenAI. Set `NOTEFABLE_SEMANTIC_SEARCH=false` to disable it.
 
 ## 简体中文
@@ -42,6 +44,8 @@ npm run dev -- --hostname 127.0.0.1
 
 打开[本地工作区](http://127.0.0.1:3000/app)，新建一篇笔记，等保存后刷新，确认内容还在。这个步骤无需登录或配置 AI。如果 `/api/sessions` 返回 503，检查数据库地址、网络和迁移状态。
 
+本地测试生产构建时请使用 HTTPS。部分浏览器通过 HTTP 访问时不会保存安全设备 Cookie，导致刷新后看不到会话，或保存回答时提示找不到会话。
+
 要用 AI 聊天，在服务端配置[服务商密钥](architecture/deployment.md#environment-variable-categories)，再选择对应的模型。配置 `OPENAI_API_KEY` 还会默认开启语义搜索，页面文字和搜索词可能会发给 OpenAI。设置 `NOTEFABLE_SEMANTIC_SEARCH=false` 即可关闭语义搜索。
 
 ## 日本語
@@ -62,6 +66,8 @@ npm run dev -- --hostname 127.0.0.1
 ```
 
 [ローカルのワークスペース](http://127.0.0.1:3000/app)でノートを作り、保存後に再読み込みして内容が残っているか確認する。ここまではログインも AI の設定も不要。`/api/sessions` が 503 を返す場合は、接続先の URL、ネットワーク、マイグレーションの状況を確認する。
+
+本番ビルドをローカルで試すときは HTTPS を使う。HTTP ではブラウザによって端末識別用の Secure Cookie が保存されず、再読み込み後に会話が見えなくなったり、回答の保存時に会話が見つからなくなったりする。
 
 AI とチャットするには、サーバー側で[利用するサービスの API キー](architecture/deployment.md#environment-variable-categories)を設定し、対応するモデルを選ぶ。`OPENAI_API_KEY` を設定すると、既定で意味検索も有効になり、ページのテキストや検索語が OpenAI に送られることがある。`NOTEFABLE_SEMANTIC_SEARCH=false` で意味検索を無効にできる。
 
