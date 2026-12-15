@@ -45,7 +45,12 @@ describe("POST /api/sessions/:id/page", () => {
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ page: { id: "page1" }, partial: false });
     expect(mocks.session).toHaveBeenCalledWith({ where: { id: sessionId, userId: "mine" }, select: { title: true } });
-    expect(mocks.messages.mock.calls[0][0]).toMatchObject({ where: { sessionId, role: { in: ["USER", "ASSISTANT"] } }, take: MAX_TRANSCRIPT_MESSAGES + 1 });
+    expect(mocks.messages.mock.calls[0][0]).toMatchObject({
+      where: { sessionId, role: { in: ["USER", "ASSISTANT"] } },
+      orderBy: [{ createdAt: "desc" }, { role: "desc" }, { id: "desc" }],
+      take: MAX_TRANSCRIPT_MESSAGES + 1,
+      select: { attachments: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] } },
+    });
     expect(mocks.messages.mock.calls[0][0].select).not.toHaveProperty("providerContext");
     const call = mocks.generate.mock.calls[0][0];
     expect(call).toMatchObject({ provider: "anthropic", effort: "medium", userId: "mine" });

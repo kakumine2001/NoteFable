@@ -487,15 +487,7 @@ export async function prepareChatTurn(
         // 回答を作ったモデル。DeepSeek の回答だけ、行頭の <tool_result> も壊れた記法として履歴から外す。
         model: true,
         providerContext: true,
-        attachments: {
-          select: {
-            filename: true,
-            mimeType: true,
-            size: true,
-            extractedText: true,
-            imageStoragePath: true,
-          },
-        },
+        attachments: CHAT_ATTACHMENT_SELECT,
       },
     }),
   ]).catch(async (error: unknown) => {
@@ -503,20 +495,40 @@ export async function prepareChatTurn(
     throw error;
   });
 
+  // 発言を保存したあと履歴を読む前に、別の端末がこの発言や置き換え対象の下へ続けた発言・競合する再生成を履歴とツール対象から外す。
+  const excludedFromHistory = new Set([userMessage.id, ...replacedIds]);
+  const initialExcludedCount = excludedFromHistory.size;
+  let expanded = true;
+  while (expanded) {
+    expanded = false;
+    for (const row of history) {
+      if (!excludedFromHistory.has(row.id) && row.parentId && excludedFromHistory.has(row.parentId)) {
+        excludedFromHistory.add(row.id);
+        expanded = true;
+      }
+    }
+  }
+  const ancestorHistory = excludedFromHistory.size > initialExcludedCount
+    ? history.filter((row) => !excludedFromHistory.has(row.id))
+    : history;
+  if (excludedFromHistory.size > initialExcludedCount) {
+    replacedIds = [...excludedFromHistory].filter((id) => id !== userMessage.id);
+  }
+
   // Manual image mode writes both messages with one transaction timestamp.
   // In newest-first order a result must precede its parent even if its random ID sorts lower.
-  for (let i = 1; i < history.length; i++) {
-    if (history[i].role === "ASSISTANT" && history[i].parentId === history[i - 1].id) {
-      [history[i - 1], history[i]] = [history[i], history[i - 1]];
+  for (let i = 1; i < ancestorHistory.length; i++) {
+    if (ancestorHistory[i].role === "ASSISTANT" && ancestorHistory[i].parentId === ancestorHistory[i - 1].id) {
+      [ancestorHistory[i - 1], ancestorHistory[i]] = [ancestorHistory[i], ancestorHistory[i - 1]];
     }
   }
   const restored = modelOption.supportsCompaction
-    ? restoreCompaction(history, modelOption.provider, upstreamModel)
-    : { history, items: [] };
-  const coveredMessageIds = [...history.map((item) => item.id), userMessage.id];
+    ? restoreCompaction(ancestorHistory, modelOption.provider, upstreamModel)
+    : { history: ancestorHistory, items: [] };
+  const coveredMessageIds = [...ancestorHistory.map((item) => item.id), userMessage.id];
 
   // 履歴の手入れに使う、回答の失敗の記録と、回答が出した提案。どちらも読めなければ手入れなしで続ける。
-  const assistantIds = history.filter((item) => item.role === "ASSISTANT").map((item) => item.id);
+  const assistantIds = ancestorHistory.filter((item) => item.role === "ASSISTANT").map((item) => item.id);
   let failureHistoryAvailable = true;
   const [failures, proposalFacts] = await Promise.all([
     loadFailures(session.id, assistantIds).catch((error: unknown) => {
@@ -535,7 +547,7 @@ export async function prepareChatTurn(
     proposals: factsByMessage(proposalFacts),
   };
   // Resolve against the full branch, even when the provider compacted older images.
-  const imageSources = failureHistoryAvailable ? imageReferenceSources(history, failures, userMessage.id) : {};
+  const imageSources = failureHistoryAvailable ? imageReferenceSources(ancestorHistory, failures, userMessage.id) : {};
   const historyRows = restored.history.map((item) => ({ ...item, failure: failures.get(item.id) ?? null }));
   // 直前の回答が途中で切れた・提案を出したことを、今回の発言の先頭で伝える（履歴として送り直すときも同じ文になる）。
   const previousReply = currentTurnNote(historyRows, hygiene);
@@ -598,7 +610,7 @@ export async function prepareChatTurn(
             optimizeInlineImages,
             true,
           );
-          return { content: rebuilt?.content ?? prompt.content, message: prompt.content };
+          return { content: rebuilt?.content ?? prompt.content, message: prompt.content, hasAttachments: prompt.attachments.length > 0 };
         })()
       : Promise.resolve(null),
   ]);
@@ -644,7 +656,7 @@ export async function prepareChatTurn(
       stopBaseline: session.stopRequestedAt?.getTime() ?? 0,
       contextNote,
       projectContext,
-      hasAttachments: attachments.length > 0,
+      hasAttachments: attachments.length > 0 || Boolean(rerunContent?.hasAttachments),
       userMessageId: userMessage.id,
       replacedIds,
       rerunSelection,

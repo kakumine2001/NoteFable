@@ -26,6 +26,7 @@ export async function loadPublicSessionMessages(
         thinkingMs: true,
         createdAt: true,
         attachments: {
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
           select: {
             id: true,
             filename: true,
