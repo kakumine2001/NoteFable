@@ -43,7 +43,7 @@ Node 运行时在创建 adapter 前，通过 `src/lib/database-url.ts` 把 `sslm
 
 本地开发连接 Neon `neon_db` 项目的独立分支 `local/notefable`（PostgreSQL 18，数据库 `neondb`，schema `notefable`），与生产分支 `production` 隔离，无需启动本地 Docker PostgreSQL 容器。
 
-启动与连接排查见 [README 的本地启动](../../README.zh-CN.md#本地启动)。数据库不可用时，静态页面仍可能显示，但会话 API 会返回 503。
+启动与连接排查见 [本地开发指南](../setup.md#简体中文)。数据库不可用时，静态页面仍可能显示，但会话 API 会返回 503。
 
 ## ER Diagram
 
