@@ -39,7 +39,7 @@ Next.js 16 App Router、React 19、Tailwind v4、Prisma 7、Neon PostgreSQL、Ve
 
 - **UI** — 只在受影响的平台上实际操作变更的交互。除非被要求，不要新增 E2E 测试套件。
   - **自己看**：只要涉及视觉效果，所有受影响的平台都要自己查看真实渲染的画面，小改动也一样。Web 在浏览器里查看桌面端和移动端（包括触摸操作）；Android 用模拟器或真机；没有 Mac 时，iOS 只能看 CI 截图，所以开 PR 时就带上标签或正文标记（针对性的场景用 `## iOS Screenshots` 或 `ios-screenshots-quick`，大范围改动用完整的 `ios-screenshots`），事后再加需要推一次或重跑检查。
-  - **给负责人**：合并前分享 PR 的 Preview；Android 截图和 iOS 的 CI PNG 只在有必要时才一并分享。
+  - **给负责人**：当 PR 改动了用户可见的 Web UI（含 `/note-embed`）或负责人明确要求看预览时，合并前分享 PR 的 Preview；Android 截图和 iOS 的 CI PNG 只在有必要时才一并分享。非 `main` 分支已关闭 Vercel 自动预览（`vercel.json`；仅 `main` 自动部署 Production）。在上述 PR 的检查通过且评审发现修完后，从干净、已推送的任务 worktree 运行 `npm run preview:deploy` 触发一次预览；文档、注释、测试、CI / 脚本、纯原生（`mobile/`）以及不涉及 Web UI 的后端 / 配置 PR 不部署 Preview。不要用普通 `vercel deploy` 上传本地文件；仅在后续提交再次改动了 Web UI 时重新运行 `npm run preview:deploy`（`docs/architecture/deployment.md`）。
   - 分享前先检查产物，修复可见的缺陷，并说明缺失的覆盖。
 
 ## 交付
@@ -54,7 +54,7 @@ Next.js 16 App Router、React 19、Tailwind v4、Prisma 7、Neon PostgreSQL、Ve
 
 - 合并之后，在同一轮中从主 checkout 运行 `npm run git:cleanup` 完成本地清理（处理被跳过的项；已合并的分支不再复用）。
 
-- **报告** — 每份最终报告开头先说明自我评审和交叉评审是否已做：各写工具、强度和结果。若有一项被跳过，说明原因。UI 改动接着附上 PR 的 Preview 链接，最后简要说明改了什么。
+- **报告** — 每份最终报告开头先说明自我评审和交叉评审是否已做：各写工具、强度和结果。若有一项被跳过，说明原因。涉及 Web UI 改动（或负责人要求看预览）时，接着附上 PR 的 Preview 链接，最后简要说明改了什么。
 
 ## 系统不变量
 
