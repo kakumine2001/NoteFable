@@ -22,6 +22,7 @@
     "typecheck": "prisma generate && tsc --noEmit",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "node scripts/prisma-migrate-retry.mjs",
+    "preview:deploy": "node scripts/deploy-preview.mjs",
     "git:cleanup": "node scripts/git-cleanup.mjs"
   },
   "dependencies": {
