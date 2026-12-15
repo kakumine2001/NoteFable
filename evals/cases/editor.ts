@@ -43,7 +43,11 @@ export const EDITOR_CASES: EvalCase[] = [
     ],
     scripted: { turns: [
       call("read_note", { noteId: "law", ids: ["2"] }),
-      call("propose_note_edit", { noteId: "law", version: 9, edits: [{ op: "edit_inline", block: 2, match: "能量", addStyles: ["underline"] }] }),
+      call("propose_note_edit", { draft: true, noteId: "law", version: 9, edits: [{ op: "edit_inline", block: 2, match: "能量", addStyles: ["underline"] }] }),
+      results => call("finish_page_draft", { ...latestDraft(results), action: "submit", checks: [
+        { target: "2", property: "bold", match: "能量", expected: "true" },
+        { target: "2", property: "underline", match: "能量", expected: "true" },
+      ] }),
       { type: "text", text: "已提议给「能量」加下划线，原有粗体保留。" },
     ] },
   },
@@ -75,6 +79,7 @@ export const EDITOR_CASES: EvalCase[] = [
       results => call("preview_page", { noteId: latestDraft(results).noteId, slideId: "intro", elementIds: [] }),
       results => call("finish_page_draft", { ...latestDraft(results), action: "submit", checks: [
         { target: "box", property: "width", expected: "180" }, { target: "box", property: "equalSides", expected: "true" },
+        { target: "box", property: "shape", expected: "rect" }, { target: "box", property: "fill", expected: "#1971c2" },
       ] }),
       { type: "text", text: "I checked the layout and proposed the resized square for review." },
     ] },

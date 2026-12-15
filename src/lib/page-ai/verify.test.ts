@@ -48,5 +48,43 @@ describe("postconditions on normalized results", () => {
     ] }] } };
     verifyDraft(deck, [check(null, "title", "Study"), check("s", "count", "1"), check("e", "width", "150"), check("e", "rotation", "30"), check("e", "equalSides", "true")]);
     expect(() => verifyDraft(deck, [check("e", "x", "1"), check("e", "height", "0")])).toThrow(/x: got 100.*height: got 150/);
+    verifyDraft(deck, [check("e", "shape", "rect"), check("e", "layer", "1"), check("e", "opacity", "1")]);
+    expect(() => verifyDraft(deck, [check("e", "shape", "ellipse")])).toThrow("shape: mismatch");
+  });
+
+  it("measures exact inline styles across runs and links, distinguishing missing or mixed styles from false", () => {
+    const note = { ...page, blocks: [{ type: "paragraph", props: { textColor: "blue", textAlignment: "center" }, content: [
+      { type: "text", text: "x ", styles: {} },
+      { type: "text", text: "能", styles: { bold: true, underline: true, textColor: "red" } },
+      { type: "link", href: "https://example.org", content: [{ type: "text", text: "量", styles: { bold: true, textColor: "red" } }] },
+      { type: "text", text: " x", styles: {} },
+    ] }] };
+    const inline = (property: string, expected: string, match: unknown) => ({ ...check("1", property, expected), match });
+    verifyDraft(note, [
+      inline("bold", "true", "能量"), inline("textColor", "red", "能量"), inline("underline", "false", "量"),
+      check("1", "textColor", "blue"), check("1", "textAlignment", "center"), check("1", "italic", "false"),
+    ]);
+    for (const match of ["能量", "missing", "x", null]) {
+      expect(() => verifyDraft(note, [inline("underline", "false", match)])).toThrow("uniform formatting");
+    }
+    expect(() => verifyDraft(note, [inline("type", "paragraph", "能")])).toThrow("Invalid");
+    expect(() => verifyDraft(note, [inline("bold", "true", 123)])).toThrow("Invalid");
+  });
+
+  it("uses logical table coordinates for merged cells and verifies task and heading properties", () => {
+    const note = { ...page, blocks: [
+      ...markdownToBlocks("## Goals\n- [x] Done"),
+      { type: "table", content: { type: "tableContent", headerRows: 1, rows: [
+        { cells: [{ type: "tableCell", props: { colspan: 2, backgroundColor: "green" },
+          content: [{ type: "text", text: "Group", styles: { bold: true } }] }] },
+        { cells: [[], []] },
+      ] } },
+    ] };
+    verifyDraft(note, [
+      check("1", "level", "2"), check("2", "checked", "true"), check("3", "rows", "2"), check("3", "cols", "2"),
+      check("3", "headerRows", "1"), check("3:1:2", "colspan", "2"), check("3:1:1", "text", "Group"),
+      check("3:1:2", "backgroundColor", "green"), check("3:1:2", "bold", "true"), check("3:3:1", "exists", "false"),
+    ]);
+    expect(() => verifyDraft(note, [check("3:1:2", "rowspan", "2")])).toThrow("rowspan: got 1");
   });
 });

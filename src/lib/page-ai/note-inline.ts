@@ -241,6 +241,42 @@ export function validateInlineEditSpec(spec: InlineEditSpec, where: string): voi
   }
 }
 
+function segmentRanges(segments: Segment[]) {
+  const ranges = [];
+  let fullText = "";
+  for (const seg of segments) {
+    const start = fullText.length;
+    fullText += seg.kind === "text" ? seg.text : seg.matchText;
+    ranges.push({ seg, start, end: fullText.length });
+  }
+  return { ranges, fullText };
+}
+
+// Measurements use exactly the same offsets as edit_inline, including text
+// inside links. A missing, ambiguous or mixed result must not pass as false.
+export function measureInlineStyles(content: unknown) {
+  const { fullText, ranges } = segmentRanges(toSegments(content));
+  return (key: keyof InlineStyleMap, match?: string | null) => {
+    const start = match ? fullText.indexOf(match) : 0;
+    if (start < 0 || (match && fullText.indexOf(match, start + match.length) >= 0)) return;
+    const end = match ? start + match.length : fullText.length;
+    const fallback = key === "textColor" || key === "backgroundColor" ? "default" : false;
+    let value: string | boolean | undefined;
+    for (const range of ranges) {
+      if (range.start >= end) break;
+      if (range.end <= start) continue;
+      if (range.seg.kind !== "text") {
+        if (match) return;
+        continue;
+      }
+      const style = range.seg.styles[key] ?? fallback;
+      if (value !== undefined && style !== value) return;
+      value = style;
+    }
+    return value;
+  };
+}
+
 export function applyInlineEdit(content: unknown, spec: InlineEditSpec, targetLabel: string): RichInlineNode[] {
   const segments = toSegments(content);
 
@@ -267,14 +303,7 @@ export function applyInlineEdit(content: unknown, spec: InlineEditSpec, targetLa
   }
 
   // 各セグメントの文字範囲を構築して検索する。
-  const ranges: { seg: Segment; start: number; end: number }[] = [];
-  let fullText = "";
-  for (const seg of segments) {
-    const piece = seg.kind === "text" ? seg.text : seg.matchText;
-    const start = fullText.length;
-    fullText += piece;
-    ranges.push({ seg, start, end: fullText.length });
-  }
+  const { ranges, fullText } = segmentRanges(segments);
 
   const atoms = ranges.filter(entry => entry.seg.kind !== "text");
   let atom = 0;
