@@ -10,6 +10,7 @@ import { validateNoteContent } from "@/lib/note-document";
 import { noteFileUrl } from "@/lib/note-file-keys";
 import { NoteSaveQueue } from "@/lib/note-save-queue";
 import { attachUploadEditor, noteUploadLabels, pasteNoteFiles, rollbackNotePaste, uploadNoteFiles } from "./note-file-uploads";
+import { moveNoteBlocks } from "./note-columns";
 
 const image = (id: string, url = "") => ({ id, type: "image" as const, url });
 const upload = (name: string) => ({
@@ -48,14 +49,14 @@ function pasteEditor() {
     if (file) editor.updateBlock(id, { props: file });
     else editor.transact(tr => rollbackNotePaste(tr, id, original));
   }, editor);
-  const paste = (ids: string[], replace = false) => {
+  const paste = (ids: string[], replace = false, after = "p") => {
     const placeholders = ids.map(id => ({ id, type: "image" as const, props: { name: id + ".png" } }));
     const original = replace ? queue.content.blocks.find(block => block.id === "q") : undefined;
     return pasteNoteFiles(editor, queue, ids.map((id, i) => ({ ...job(id, id + ".png"), insertion: { original: i === 0 ? original : undefined } })), tr => {
       if (replace) removeAndInsertBlocks<typeof editor.schema.blockSchema, typeof editor.schema.inlineContentSchema, typeof editor.schema.styleSchema>(
         tr, ["q"], placeholders, { fixColumns: false },
       );
-      else editor.insertBlocks(placeholders, "p", "after");
+      else editor.insertBlocks(placeholders, after, "after");
     });
   };
   const close = () => { detach(); stop(); queue.dispose(); };
@@ -63,6 +64,67 @@ function pasteEditor() {
 }
 
 describe("paste and drop history", () => {
+  it.each([false, true])("keeps the final image when undoing a move made during upload (replace %s)", async replace => {
+    const { editor, requests, paste, close } = pasteEditor();
+    try {
+      const before = editor.document;
+      const done = paste(["a"], replace);
+      const block = editor.getBlock("a")!;
+      moveNoteBlocks(editor, ["a"], () => editor.insertBlocks([block], "p", "before"));
+      requests[0].resolve(Response.json(upload("a.png")));
+      await done;
+      expect(editor.document[0].props).toMatchObject(upload("a.png"));
+      editor.undo();
+      await Promise.resolve();
+      expect(editor.document[1].props).toMatchObject(upload("a.png"));
+      editor.undo();
+      expect(editor.document).toEqual(before);
+      editor.redo();
+      await Promise.resolve();
+      expect(editor.document[1].props).toMatchObject(upload("a.png"));
+      editor.redo();
+      await Promise.resolve();
+      expect(editor.document[0].props).toMatchObject(upload("a.png"));
+      expect(requests).toHaveLength(1);
+    } finally { close(); }
+  });
+
+  it.each([false, true])("skips a failed paste beneath later typing in both directions (replace %s)", async replace => {
+    const { editor, requests, paste, close } = pasteEditor();
+    try {
+      const before = editor.document;
+      editor.updateBlock("p", { content: "First change" });
+      const typed = editor.document;
+      const done = paste(["a"], replace);
+      editor.updateBlock("p", { content: "Second change" });
+      requests[0].reject(new TypeError("offline"));
+      await done;
+      const after = editor.document;
+      editor.undo();
+      expect(editor.document).toEqual(typed);
+      editor.undo();
+      expect(editor.document).toEqual(before);
+      editor.redo();
+      expect(editor.document).toEqual(typed);
+      editor.redo();
+      expect(editor.document).toEqual(after);
+      expect(requests).toHaveLength(1);
+    } finally { close(); }
+  });
+
+  it("removes the nested group when its last surviving child is a failed upload", async () => {
+    const { editor, requests, paste, close } = pasteEditor();
+    try {
+      editor.updateBlock("p", { children: [{ id: "child", type: "paragraph", content: "Nested" }] });
+      const done = paste(["a"], false, "child");
+      editor.removeBlocks(["child"]);
+      requests[0].reject(new TypeError("offline"));
+      await done;
+      expect(editor.getBlock("p")?.children).toEqual([]);
+      expect(editor.document.map(block => block.id)).toEqual(["p", "q"]);
+    } finally { close(); }
+  });
+
   it.each([true, false])("undoes the entire paste and redoes the completed image without uploading again (empty paragraph %s)", async replace => {
     const { editor, requests, paste, close } = pasteEditor();
     try {

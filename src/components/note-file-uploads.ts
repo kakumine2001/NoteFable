@@ -1,5 +1,5 @@
-import { blockToNode, createExtension, getNodeById, type BlockNoteEditor } from "@blocknote/core";
-import { closeHistory, isHistoryTransaction, undoNoScroll } from "@tiptap/pm/history";
+import { blockToNode, createExtension, getNodeById, removeAndInsertBlocks, type BlockNoteEditor } from "@blocknote/core";
+import { closeHistory, isHistoryTransaction, redoNoScroll, undoDepth, undoNoScroll } from "@tiptap/pm/history";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
@@ -15,13 +15,14 @@ type Block = NoteContent["blocks"][number];
 type ApplyFile = (target: UploadTarget, file: UploadedNoteFile | null, original?: Block) => void;
 export type UploadNotice = (message: string, queue: NoteQueueHandle) => void;
 type FileEditor = Pick<BlockNoteEditor, "transact" | "_tiptapEditor" | "prosemirrorView">;
-type Insertion = { original?: Block; placeholder?: PMNode };
+type Insertion = { original?: Block; placeholder?: PMNode; depth?: number };
 type FileJob = { file: File; target: UploadTarget; insertion?: Insertion };
 type PastedFile = FileJob & { insertion: Insertion };
 
 // Only the exact placeholder retained by Undo can restart an interrupted
 // paste. Serialized drafts, copies and blocks with a reused id cannot.
-const pastes = new WeakMap<PMNode, { queue: NoteQueueHandle; generation: number; job: PastedFile }>();
+type CompletedPaste = { target: UploadTarget; insertion: Insertion; result: UploadedNoteFile | null };
+const pastes = new WeakMap<PMNode, { queue: NoteQueueHandle; generation: number; job: PastedFile | CompletedPaste }>();
 
 export function pasteNoteFiles(editor: FileEditor, queue: NoteQueueHandle, jobs: PastedFile[], insert: (tr: Transaction) => void, report?: UploadNotice) {
   const { generation } = queue.readCurrent();
@@ -40,6 +41,8 @@ export function pasteNoteFiles(editor: FileEditor, queue: NoteQueueHandle, jobs:
     });
   });
   editor.transact(closeHistory);
+  const depth = undoDepth(editor.prosemirrorView.state);
+  for (const job of jobs) job.insertion.depth = depth;
   return uploadNoteFiles(queue, jobs, report);
 }
 
@@ -51,12 +54,14 @@ export function rollbackNotePaste(tr: Transaction, id: string, original?: Block)
   const { posBeforeNode: start, node } = found;
   const end = start + node.nodeSize;
   if (original) tr.replaceWith(start, end, blockToNode(original, tr.doc.type.schema));
-  else tr.delete(start, end);
+  else removeAndInsertBlocks(tr, [id], [], { fixColumns: false });
 }
 
 // ページを開き直した場合は新しいエディターへ渡す。ページ ID が同じでも別キューには渡さない。
 const editors = new WeakMap<NoteQueueHandle, (target: UploadTarget, file: UploadedNoteFile | null, insertion?: Insertion) => void>();
 export function attachUploadEditor(queue: NoteQueueHandle, apply: ApplyFile, editor?: FileEditor, report?: UploadNotice) {
+  let depth = editor ? undoDepth(editor.prosemirrorView.state) : 0;
+  const failed = new Set<number>();
   const complete = (target: UploadTarget, file: UploadedNoteFile | null, insertion?: Insertion) => {
     // A late URL or rollback belongs to the original paste, never to the
     // user's subsequent typing. A chooser replacement is its own edit.
@@ -67,19 +72,34 @@ export function attachUploadEditor(queue: NoteQueueHandle, apply: ApplyFile, edi
       apply(target, file, insertion?.original);
     });
     if (!insertion) editor.transact(closeHistory);
-    else if (!file) {
-      // Consume only a completely rolled-back insertion. If the user typed
-      // since pasting or another file succeeded, the next undo stays intact.
-      const view = editor.prosemirrorView;
-      undoNoScroll(view.state, tr => {
-        if (tr.doc.eq(tr.before)) view.dispatch(tr.setSelection(view.state.selection.map(tr.doc, tr.mapping)));
-      });
-    }
+    else if (!file && insertion.depth) failed.add(insertion.depth);
   };
   const restore = ({ transaction }: { transaction: Transaction }) => {
-    if (!transaction.docChanged || !isHistoryTransaction(transaction)) return;
+    if (!editor) return;
+    const view = editor.prosemirrorView;
+    const before = depth;
+    depth = undoDepth(view.state);
+    const history = isHistoryTransaction(transaction);
+    // The failed paste can sit beneath later typing. Pass through an empty
+    // event in the same direction only when the rolled-back slot is reached.
+    if (history && before !== depth && failed.has(Math.max(before, depth)) && transaction.doc.eq(transaction.before)) {
+      const next = before > depth ? undoNoScroll : redoNoScroll;
+      next(view.state, tr => view.dispatch(tr));
+      return;
+    }
+    if (!transaction.docChanged) return;
     const { generation, uploadIds } = queue.readCurrent();
-    const restored: PastedFile[] = [];
+    // A move recreates the placeholder node. Its old and new positions
+    // must both resolve to the same upload when history brings them back.
+    for (const id of uploadIds) {
+      const prior = getNodeById(id, transaction.before)?.node.firstChild;
+      const entry = prior && pastes.get(prior);
+      if (entry?.queue !== queue || entry.generation !== generation) continue;
+      const next = getNodeById(id, transaction.doc)?.node.firstChild;
+      if (next && next !== prior && next.type.name === entry.job.target.type && !next.attrs.url) pastes.set(next, entry);
+    }
+    if (!history) return;
+    const restored: (PastedFile | CompletedPaste)[] = [];
     transaction.doc.descendants(block => {
       const entry = block.firstChild && pastes.get(block.firstChild);
       if (entry?.queue === queue && entry.generation === generation && entry.job.target.id === block.attrs.id
@@ -90,7 +110,13 @@ export function attachUploadEditor(queue: NoteQueueHandle, apply: ApplyFile, edi
     // BlockNote notifies its change subscribers after the transaction.
     if (restored.length) queueMicrotask(() => {
       if (editors.get(queue) !== complete || !queue.canFinishUpload(generation)) return;
-      const jobs = restored.filter(job => !queue.readCurrent().uploadIds.has(job.target.id));
+      const jobs: PastedFile[] = [];
+      for (const job of restored) {
+        const current = getNodeById(job.target.id, view.state.doc)?.node.firstChild;
+        if (!current || pastes.get(current)?.job !== job || queue.readCurrent().uploadIds.has(job.target.id)) continue;
+        if ("result" in job) complete(job.target, job.result, job.insertion);
+        else jobs.push(job);
+      }
       if (jobs.length) void uploadNoteFiles(queue, jobs, report);
     });
   };
@@ -185,7 +211,11 @@ async function runUploads(queue: NoteQueueHandle, generation: number, pending: P
       continue;
     }
 
-    if (insertion?.placeholder) pastes.delete(insertion.placeholder);
+    if (insertion?.placeholder) {
+      const entry = pastes.get(insertion.placeholder);
+      // History only needs the URL after completion, never the file bytes.
+      if (entry) entry.job = { target, insertion, result: uploaded };
+    }
     try {
       task.finish(!!uploaded, () => {
         // パネルでの追加・差し替えが失敗した場合は、空のブロックも元のファイルもそのまま残す。
