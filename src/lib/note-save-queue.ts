@@ -99,7 +99,7 @@ export interface NoteQueueHandle {
   // キューの寿命中ずっと変わらないページ ID と種類。
   readonly pageId: string;
   readonly kind: PageKind;
-  readonly uploads: Pick<NoteUploads, "begin" | "beginBatch">;
+  readonly uploads: Pick<NoteUploads, "begin" | "beginBatch" | "targetFor">;
   isCurrentGeneration(generation: number): boolean;
   canFinishUpload(generation: number): boolean;
   edit(content: NoteContent): void;

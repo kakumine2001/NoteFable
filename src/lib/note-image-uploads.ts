@@ -32,6 +32,7 @@ export class NoteUploads {
   private pending = new Map<string, PendingFile>();
   private ids: ReadonlySet<string> = new Set();
   get blockIds() { return this.ids; }
+  targetFor(id: string) { return this.pending.get(id)?.target; }
 
   constructor(private queue: Pick<NoteQueueHandle, "pageId" | "canFinishUpload" | "readCurrent"> & { notify(): void }) {}
 

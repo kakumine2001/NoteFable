@@ -22,7 +22,9 @@ type PastedFile = FileJob & { insertion: Insertion };
 // Only the exact placeholder retained by Undo can restart an interrupted
 // paste. Serialized drafts, copies and blocks with a reused id cannot.
 type CompletedPaste = { target: UploadTarget; insertion: Insertion; result: UploadedNoteFile | null };
-const pastes = new WeakMap<PMNode, { queue: NoteQueueHandle; generation: number; job?: PastedFile | CompletedPaste }>();
+type PasteRecord = { queue: NoteQueueHandle; generation: number; job?: PastedFile | CompletedPaste };
+const pastes = new WeakMap<PMNode, PasteRecord>();
+const transfers = new WeakMap<UploadTarget, PasteRecord>();
 
 export function pasteNoteFiles(editor: FileEditor, queue: NoteQueueHandle, jobs: PastedFile[], insert: (tr: Transaction) => void, report?: UploadNotice) {
   const { generation } = queue.readCurrent();
@@ -36,7 +38,9 @@ export function pasteNoteFiles(editor: FileEditor, queue: NoteQueueHandle, jobs:
       const placeholder = block.firstChild;
       if (!job || !placeholder || placeholder.type.name !== job.target.type) return;
       job.insertion.placeholder = placeholder;
-      pastes.set(placeholder, { queue, generation, job });
+      const record = { queue, generation, job };
+      pastes.set(placeholder, record);
+      transfers.set(job.target, record);
       return false;
     });
   });
@@ -58,6 +62,16 @@ export function rollbackNotePaste(tr: Transaction, id: string, original?: Block)
 // ページを開き直した場合は新しいエディターへ渡す。ページ ID が同じでも別キューには渡さない。
 const editors = new WeakMap<NoteQueueHandle, (target: UploadTarget, file: UploadedNoteFile | null, insertion?: Insertion) => void>();
 export function attachUploadEditor(queue: NoteQueueHandle, apply: ApplyFile, editor?: FileEditor, report?: UploadNotice) {
+  // Remounting recreates document nodes. Only an active transfer owned by
+  // this queue may connect them to the original paste and its final URL.
+  const initial = queue.readCurrent();
+  if (editor && initial.uploadIds.size) editor.prosemirrorView.state.doc.descendants(block => {
+    const target = initial.uploadIds.has(block.attrs.id) && queue.uploads.targetFor(block.attrs.id);
+    const record = target && transfers.get(target);
+    const node = block.firstChild;
+    if (record && record.queue === queue && record.generation === initial.generation
+      && node && node.type.name === target.type && !node.attrs.url) pastes.set(node, record);
+  });
   let depth = editor ? undoDepth(editor.prosemirrorView.state) : 0;
   let hasRollback = false;
   const complete = (target: UploadTarget, file: UploadedNoteFile | null, insertion?: Insertion) => {
@@ -153,7 +167,8 @@ export function noteUploadLabels(queue: NoteQueueHandle | undefined, label: stri
           if (node.type.name !== "blockGroup" || !parent?.attrs.id) return;
           const group = old.get(parent.attrs.id);
           if (!group || group.childCount <= node.childCount || node.childCount > ids.size) return;
-          if (node.content.content.every(child => ids.has(child.attrs.id) && !child.firstChild?.attrs.url)) {
+          if (node.content.content.every(child => ids.has(child.attrs.id) && child.firstChild
+            && !child.firstChild.attrs.url && pastes.get(child.firstChild)?.job)) {
             tr.replaceWith(pos, pos + node.nodeSize, node);
           }
         });

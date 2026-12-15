@@ -66,6 +66,35 @@ function pasteEditor() {
 }
 
 describe("paste and drop history", () => {
+  it("keeps a completed photo when undoing a nested deletion after the note was reopened", async () => {
+    const { editor, requests, paste, queue, close } = pasteEditor();
+    try {
+      editor.updateBlock("p", { children: [{ id: "child", type: "paragraph", content: "Nested" }] });
+      const pending = paste(["a"], false, "child");
+      const reopened = BlockNoteEditor.create({ initialContent: structuredClone(editor.document) });
+      reopened._tiptapEditor.registerPlugin(history());
+      const { prosemirrorPlugins } = noteUploadLabels(queue, "Uploading…")({ editor: reopened });
+      reopened._tiptapEditor.registerPlugin(prosemirrorPlugins![0]);
+      const stop = reopened.onChange(() => queue.edit(validateNoteContent({ title: "Photo", blocks: reopened.document })));
+      const detach = attachUploadEditor(queue, ({ id }, file, original) => {
+        if (file) reopened.updateBlock(id, { props: file });
+        else reopened.transact(tr => rollbackNotePaste(tr, id, original));
+      }, reopened);
+      try {
+        reopened.removeBlocks(["child"]);
+        requests[0].resolve(Response.json(upload("a.png")));
+        await pending;
+        expect(reopened.getBlock("a")?.props).toMatchObject(upload("a.png"));
+        reopened.undo();
+        await Promise.resolve();
+        expect(reopened.getBlock("p")?.children.map(b => b.id)).toEqual(["child", "a"]);
+        expect(reopened.getBlock("a")?.props).toMatchObject(upload("a.png"));
+        expect(queue.content.blocks[0].children?.[1].props).toMatchObject(upload("a.png"));
+        expect(requests).toHaveLength(1);
+      } finally { detach(); stop(); }
+    } finally { close(); }
+  });
+
   it.each(["rejected", "undone"])("never resubmits a discarded photo after a replacement is %s", async outcome => {
     const { editor, requests, paste, queue, close } = pasteEditor();
     try {
