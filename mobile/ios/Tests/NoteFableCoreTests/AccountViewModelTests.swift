@@ -21,6 +21,11 @@ private final class FakeAccount: AccountBackend {
     var signOutGate: TestGate?
     var deleteGate: TestGate?
     var accountGate: TestGate?
+    private(set) var sessionResets: [Bool] = []
+
+    nonisolated func resetSession(guest: Bool) {
+        MainActor.assumeIsolated { sessionResets.append(guest) }
+    }
 
     func account() async throws -> AccountResponse {
         await accountGate?.pass()
@@ -558,6 +563,27 @@ final class AccountViewModelTests: XCTestCase {
             await vm.idle()
             XCTAssertEqual(verification, .ready)
         }
+    }
+
+    @MainActor
+    func testEarlierGuestRefreshDuringSignInCannotClearTheNewSession() async {
+        let backend = FakeAccount()
+        let vm = model(backend)
+        await vm.idle()
+        let read = TestGate()
+        backend.accountGate = read
+        vm.refresh()
+        await read.entered()
+
+        let error = await vm.verifyEmailCode("a@example.test", "123456", beforeIdentityChange: {
+            read.open()
+            await vm.idle()
+            XCTAssertTrue(vm.state.signingIn)
+        }, onSignedIn: {})
+
+        XCTAssertNil(error)
+        XCTAssertTrue(backend.sessionResets.isEmpty)
+        XCTAssertEqual(vm.state.user?.email, "a@example.test")
     }
 
     @MainActor

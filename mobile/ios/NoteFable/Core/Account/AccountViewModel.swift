@@ -230,7 +230,7 @@ final class AccountViewModel {
     }
 
     @discardableResult
-    private func applyAccount(_ response: AccountResponse) -> Bool {
+    private func applyAccount(_ response: AccountResponse, afterLogin: Bool = false) -> Bool {
         // 刷新也可能发现会话过期或账号已换。首次读到访客、同账号资料变更都不换身份。
         let key = Self.cacheAccountKey(response)
         let changed = (confirmed != nil && confirmedKey != key) || (awaitingAuthenticatedProfile && response.user == nil)
@@ -238,7 +238,7 @@ final class AccountViewModel {
             _ = beginAuthTransition()
             backend.resetSession(guest: response.user == nil)
             onSessionChanged?(response.user == nil)
-        } else if state.signingIn && response.user == nil {
+        } else if afterLogin && response.user == nil {
             // The initial lookup can already reject a just-issued session.
             // The sign-in completion will refresh the workspace exactly once.
             backend.resetSession(guest: true)
@@ -371,7 +371,7 @@ final class AccountViewModel {
                 let generation = self.beginAuthTransition()
                 do {
                     let account = try await self.backend.account()
-                    if generation == self.accountGeneration { self.applyAccount(account) }
+                    if generation == self.accountGeneration { self.applyAccount(account, afterLogin: true) }
                 } catch {
                     if generation == self.accountGeneration { self.retryAccountLater(generation: generation) }
                 }
@@ -407,7 +407,7 @@ final class AccountViewModel {
                 let generation = self.beginAuthTransition()
                 do {
                     let account = try await self.backend.account()
-                    if generation == self.accountGeneration { self.applyAccount(account) }
+                    if generation == self.accountGeneration { self.applyAccount(account, afterLogin: true) }
                 } catch {
                     if generation == self.accountGeneration { self.retryAccountLater(generation: generation) }
                 }
@@ -450,7 +450,7 @@ final class AccountViewModel {
                 // 读不到账号也算登录成功，不把它报成验证码错误；过一会儿再读，免得侧栏一直停在"登录"。
                 do {
                     let account = try await self.backend.account()
-                    if generation == self.accountGeneration { self.applyAccount(account) }
+                    if generation == self.accountGeneration { self.applyAccount(account, afterLogin: true) }
                 } catch {
                     if generation == self.accountGeneration { self.retryAccountLater(generation: generation) }
                 }

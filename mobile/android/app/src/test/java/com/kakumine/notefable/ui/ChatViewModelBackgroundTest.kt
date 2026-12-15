@@ -756,6 +756,34 @@ class ChatViewModelBackgroundTest {
     }
 
     @Test
+    fun `account verification unlocks retry during file renewal without submitting the draft`() = test {
+        val backend = Backend()
+        var now = 0L
+        val vm = newViewModel(backend) { now }
+        val file = LocalFile("content://notes", "notes.txt", "text/plain", 1200)
+        vm.addFiles(listOf(file))
+        backend.uploadGate.complete(Unit)
+        settle()
+        now = EAGER_UPLOAD_MAX_AGE_MS + 1
+        backend.uploadGate = CompletableDeferred()
+        vm.updateDraft("first")
+        vm.send(vm.draft)
+        settle()
+        assertTrue(vm.state.value.upload != null)
+        vm.setCheckingSession(true)
+        settle()
+        assertNull(vm.state.value.upload)
+        assertFalse(vm.state.value.sending)
+        assertEquals("first", vm.draft)
+        assertEquals(listOf(file), vm.state.value.files)
+        vm.setCheckingSession(false)
+        backend.uploadGate.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(backend.requests.isEmpty())
+        assertEquals("first", vm.draft)
+    }
+
+    @Test
     fun `changing draftProjectId cancels stale prepareSend so it does not send to the wrong project`() = test {
         val backend = Backend()
         var now = 0L

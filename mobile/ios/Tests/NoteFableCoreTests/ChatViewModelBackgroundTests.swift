@@ -540,6 +540,25 @@ final class ChatViewModelBackgroundTests: XCTestCase {
     }
 
     @MainActor
+    func testUnverifiedIdentityReleasesTheSendWhileKeepingFilesAndTextForAnExplicitRetry() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let (vm, upload) = await preparingProjectSend(backend, clock)
+        vm.setSessionVerification(.checking)
+        vm.setSessionVerification(.retry)
+        await clock.runCurrent()
+        XCTAssertNil(vm.state.upload)
+        XCTAssertFalse(vm.state.sending)
+        XCTAssertEqual(vm.draft, "for p1")
+        XCTAssertEqual(vm.state.files, [notes])
+        vm.setSessionVerification(.ready)
+        upload.complete()
+        await clock.advanceUntilIdle()
+        XCTAssertTrue(backend.requests.isEmpty)
+        XCTAssertEqual(vm.draft, "for p1")
+    }
+
+    @MainActor
     func testChangingTheProjectDuringReuploadKeepsTheDraftAndDoesNotSend() async {
         let clock = ChatTestClock()
         let changes: [(String, String?, @MainActor (ChatViewModel) -> Void)] = [

@@ -401,6 +401,8 @@ class ChatViewModel(
      * 用户可能已经从侧栏打开了这个会话并又发了一条，迁过来后这个聊天下就有两个，停止键两个都停。
      */
     private val streams = mutableMapOf<String, MutableList<Job>>()
+    private var preparingSend: Job? = null
+    private var sessionCheckSequence = 0L
 
     private fun addStream(key: String, job: Job) {
         streams.getOrPut(key) { mutableListOf() } += job
@@ -718,7 +720,10 @@ class ChatViewModel(
     }
 
     internal fun setCheckingSession(checking: Boolean) {
+        if (checking) sessionCheckSequence++
         _state.update { it.copy(checkingSession = checking) }
+        // A cancelled send can restore queued files. Close the upload gate first.
+        if (checking) preparingSend?.cancel()
     }
 
     /** 登录或退出后身份变了：停掉所有聊天的回答，清掉缓存和列表，按新身份重新加载。 */
@@ -1491,16 +1496,20 @@ class ChatViewModel(
         // 这期间输入栏不能改；失败或被移除时文字和附件都留在输入栏。
         _state.update { it.copy(upload = UploadProgress.Preparing, notice = null) }
         val navigation = navigationCount
+        val check = sessionCheckSequence
         val run = firstSendRun(key, message, request)
         launchTurn(run) {
+            preparingSend = run.job
             val tickets = try {
-                uploads.prepareSend(uris)
+                if (check == sessionCheckSequence && run.epoch == epoch) uploads.prepareSend(uris) else null
             } catch (cancelled: CancellationException) {
                 if (run.epoch == epoch) {
                     _state.update { it.copy(upload = null) }
                     flushRestores()
                 }
                 throw cancelled
+            } finally {
+                if (preparingSend === run.job) preparingSend = null
             }
             if (run.epoch != epoch) return@launchTurn null
             // 期间去了别的聊天：和网页一样不发了；附件还在输入栏，传好的留着下次用。

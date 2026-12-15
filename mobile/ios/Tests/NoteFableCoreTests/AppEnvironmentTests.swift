@@ -536,6 +536,8 @@ final class AppEnvironmentTests: XCTestCase {
         environment.start()
         defer { environment.stop() }
 
+        // The initial projects request must not count as the refresh triggered by undo.
+        await environment.sidebar.idle()
         environment.notes.cachePickerPages([ChatProjectNote(id: "n1", title: "Old", icon: nil, kind: .note)])
         XCTAssertEqual(environment.notes.cachedPickerPages()?.map(\.id), ["n1"])
         XCTAssertEqual(environment.sidebar.cachedPickerPages()?.map(\.id), ["n1"])

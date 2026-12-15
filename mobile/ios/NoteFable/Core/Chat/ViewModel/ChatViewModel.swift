@@ -124,6 +124,7 @@ final class ChatViewModel {
     /// 当前聊天正在发送前重传附件（`ChatUploadProgress.preparing`）时退回来的提问：之后 `beginTurn` 会清空输入栏，
     /// 现在放回去会被一起清掉，所以等准备结束（发出、失败或离开后不发）再放。
     @ObservationIgnored private var pendingRestores: [Restore] = []
+    @ObservationIgnored private weak var preparingSend: ChatJob?
 
     /// 输入栏附件的后台上传（加进来就传，发送时只交凭证）。在 init 的最后建好。
     @ObservationIgnored private var uploads: EagerUploads!
@@ -1143,7 +1144,12 @@ final class ChatViewModel {
 
     func setSessionVerification(_ next: SessionVerification) {
         guard state.sessionVerification != next else { return }
-        if next != .ready { uploads.setPaused(true) }
+        if next != .ready {
+            uploads.setPaused(true)
+            // Stop only the pending send, leaving the files available
+            // for an explicit retry if the original account is confirmed.
+            preparingSend?.cancel()
+        }
         update { $0.sessionVerification = next }
         if next == .ready {
             syncUploads()
@@ -1241,8 +1247,10 @@ final class ChatViewModel {
             $0.notice = nil
         }
         let navigation = navigationCount
+        preparingSend = run.job
         launchTurn(run) { [self] in
-            let tickets = await uploads.prepareSend(uris)
+            let tickets = Task.isCancelled ? nil : await uploads.prepareSend(uris)
+            if preparingSend === run.job { preparingSend = nil }
             guard run.epoch == epoch else { return nil }
             if Task.isCancelled {
                 update { $0.upload = nil }
