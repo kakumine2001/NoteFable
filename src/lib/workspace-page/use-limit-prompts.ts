@@ -60,7 +60,9 @@ export function useLimitPrompts({
   }
 
   function saveDraftBeforeLeaving(rejectedEditText?: string) {
-    savePendingDraft("chat", withComposerQuote(inputRef.current?.value ?? composerText.get()) || rejectedEditText || "");
+    const text = withComposerQuote(inputRef.current?.value ?? composerText.get()) || rejectedEditText || "";
+    guestLimitHitRef.current = Boolean(text.trim());
+    savePendingDraft("chat", text);
   }
 
   return {

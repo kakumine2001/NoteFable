@@ -29,7 +29,9 @@ vi.mock("@/components/model-controls", () => ({ ModelSelect: () => null }));
 vi.mock("@/components/quote-selection", () => ({ QuoteSelectionButton: () => null }));
 vi.mock("@/components/voice-input-bar", () => ({ VoiceComposerActions: ({ children }: { children: ReactNode }) => children }));
 vi.mock("@/components/guest-limit-prompt", () => ({
-  BillingReturnNotice: () => null, UpgradePrompt: () => "Quota", GuestLimitPrompt: () => "Guest quota",
+  BillingReturnNotice: () => null,
+  UpgradePrompt: ({ onBeforeUpgrade }: { onBeforeUpgrade: () => void }) => <button className="upgrade" onClick={onBeforeUpgrade}>Quota</button>,
+  GuestLimitPrompt: () => "Guest quota",
 }));
 vi.mock("@/lib/proposal-card-preload", () => ({ preloadProposalCard: () => {} }));
 vi.mock("@/components/chat-sidebar", () => ({
@@ -247,6 +249,33 @@ it("still restores same-account rejections and fresh typing but drops files and 
   expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBeNull();
 });
 
+it("keeps a rewrite through a second refusal even when the error is no longer quota related", async () => {
+  url.searchParams.set("chat", "B");
+  await mount();
+  await act(async () => query(".rewrite").click());
+  await act(async () => posts[0].resolve(quota()));
+  expect(query(".rejected").textContent).toBe("My guest rewrite");
+  await act(async () => query(".rewrite").click());
+  await act(async () => posts[1].resolve(Response.json({ error: "Not accepted", turnStored: false }, { status: 400 })));
+  expect(query(".rejected").textContent).toBe("My guest rewrite");
+  window.dispatchEvent(new window.Event("pagehide"));
+  expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBe("My guest rewrite");
+});
+
+it("retires an explicit checkout backup if checkout is cancelled and the replacement is erased", async () => {
+  await mount();
+  await submit("First attempt");
+  await act(async () => posts[0].resolve(quota()));
+  await typeDraft("");
+  await typeDraft("Replacement");
+  await act(async () => query(".upgrade").click());
+  expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBe("Replacement");
+  await typeDraft("");
+  await typeDraft("Unrelated");
+  window.dispatchEvent(new window.Event("pagehide"));
+  expect(sessionStorage.getItem("notefable-pending-draft:chat")).toBeNull();
+});
+
 it("stops carrying drafts over after a refused message has been resubmitted", async () => {
   await mount();
   await submit("Please try again");
@@ -336,6 +365,30 @@ it("still sends the first guest turn once the initial identity request completes
   await act(async () => first.resolve(Response.json({ projects: [] })));
   expect(posts).toHaveLength(1);
   expect(posts[0].body.get("message")).toBe("guest");
+});
+
+it("does not consume an earlier conversation's late refusal during a second send", async () => {
+  url.searchParams.set("chat", "B");
+  await mount();
+  await submit("Still need help");
+  await act(async () => query('[aria-label="New chat"]').click());
+  const bytes = Promise.withResolvers<ArrayBuffer>();
+  const file = new File(["sample"], "source.txt", { type: "text/plain" });
+  vi.spyOn(file, "arrayBuffer").mockReturnValue(bytes.promise);
+  await act(async () => {
+    input().dispatchEvent(Object.assign(new window.Event("paste", { bubbles: true }), {
+      clipboardData: { items: [], files: [file] },
+    }));
+  });
+  await submit("Second question");
+  expect(posts).toHaveLength(1);
+  await act(async () => posts[0].resolve(quota()));
+  expect(input().value).toContain("Still need help");
+  await act(async () => bytes.resolve(new ArrayBuffer(6)));
+  expect(posts).toHaveLength(2);
+  expect(posts[1].body.get("message")).toBe("Second question");
+  window.dispatchEvent(new window.Event("pagehide"));
+  expect(sessionStorage.getItem("notefable-pending-draft:chat")).toContain("Still need help");
 });
 
 it("does not upload or wait for clipboard files from the previous account", async () => {

@@ -797,6 +797,7 @@ export default function Home() {
   const [sendError, setSendError] = useState<ErrorText>("");
   // 断られた発言の書き直し（下の rejectedEdit）。ページを離れるときに入力欄が空なら、これを預ける。
   const rejectedEditRef = useRef<{ messageId: string; text: string } | null>(null);
+  const restoredInputRevision = useRef(0);
   const {
     guestLimit,
     setGuestLimit,
@@ -1529,6 +1530,7 @@ export default function Home() {
 
     if (voiceActive || !sameIdentity()) return;
     const submittedInputValue = inputRef.current?.value ?? composerText.get();
+    const submittedRestoreRevision = restoredInputRevision.current;
     const submittedQuote = submittedInputValue.trim() ? quoteRef.current : null;
     const userContent = composeQuotedMessage(submittedQuote, submittedInputValue);
     const submittedPages = attachedPages;
@@ -1801,10 +1803,10 @@ export default function Home() {
       ]);
       const liveInputValue = inputRef.current?.value ?? composerText.get();
       const remainingInput = remainingComposerText(liveInputValue, submittedInputValue);
-      if (submittedInputValue.trim() && !rejectedEditRef.current) forgetRejectedDraft();
       // 送った本文が入力欄に残っているときだけ外す。別の下書きに書き換わっていたら触らない
       // （値を入れ直すとカーソルや変換中の文字が崩れ、復元ガードが同じ文字の入力を消してしまう）。
       if (remainingInput !== liveInputValue) {
+        if (submittedRestoreRevision === restoredInputRevision.current && !rejectedEditRef.current) forgetRejectedDraft();
         submittedInputRestoreGuardRef.current = {
           value: submittedInputValue,
           expiresAt: new Date().getTime() + INPUT_RESTORE_GUARD_MS,
@@ -1927,6 +1929,7 @@ export default function Home() {
 
     // 上限などで断られた送信を取り消し、送った本文・添付・ページ・選区を入力欄へ戻す。
     const rollbackRejectedSend = (error: unknown, detail: string) => {
+      restoredInputRevision.current++;
       guestLimitHitRef.current = true;
       setSendError(detail);
       updateCachedMessages(requestSessionKey, (current) => current.filter((item) => item.id !== localUserMessage.id && item.id !== assistantMessageId));
@@ -2152,6 +2155,7 @@ export default function Home() {
         setSendError(detail);
         // 書き直した文は捨てない：その発言がまだ表示されていれば、編集欄に戻す。
         if (kind === "edit" && (sessionMessagesRef.current[sessionId] ?? []).some((message) => message.id === messageId)) {
+          guestLimitHitRef.current = true;
           setRejectedEdit({ messageId, text: content, guestLimit: error instanceof UsageLimitError && error.tier === "guest" });
         }
       }
