@@ -983,6 +983,7 @@ export function useNotePages(
       startDraftParser();
     }
     // 端末に残した本文（persistent-cache.ts）があれば、サーバーの取得を始めてからそれで先に開く。取得はそのまま裏の照合に使う。
+    const earlierRead = inflightPages.current.get(id);
     let network: Promise<{ page: NotePage; startedMeta: number }> | null = null;
     if (!existing && !prefetchedEntry && persistentCacheReadable()) {
       const seq = invalidationSeq.current.get(id) ?? 0;
@@ -1173,7 +1174,8 @@ export function useNotePages(
       let refetchedForDraft = false;
       while (true) {
         const seq = invalidationSeq.current.get(id) ?? 0;
-        const fetched = await (started ?? fetchPage(id));
+        const request = started ?? fetchPage(id);
+        const fetched = await request;
         started = null;
         if (intent !== navigation.current || !isIdentityActive(epoch, rev)) {
           if (isIdentityActive(epoch, rev)) cachePrefetched(id, fetched.page, seq, fetched.startedMeta, epoch);
@@ -1196,7 +1198,7 @@ export function useNotePages(
         }
         // 下書きを復元する取得が、下書きの元の版より古い本文を返した（別のタブが保存する前に始まった先読みに相乗りした）。
         // 一度だけ取り直す。それでも古ければ（サーバーが知らない版の下書き）、下書きを残したまま衝突として開く。
-        if (!refetchedForDraft && (!existingNow || existingNow.gone) && !hasGoneDirty && draftNeedsRefresh(fetched.page, false)) {
+        if (!refetchedForDraft && (!existingNow || existingNow.gone) && !hasGoneDirty && draftNeedsRefresh(fetched.page, request === earlierRead)) {
           previousSavedPage ??= fetched.page;
           refetchedForDraft = true;
           continue;

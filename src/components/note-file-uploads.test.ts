@@ -1,5 +1,5 @@
 import { BlockNoteEditor, removeAndInsertBlocks } from "@blocknote/core";
-import { history, undoDepth } from "@tiptap/pm/history";
+import { closeHistory, history, undoDepth } from "@tiptap/pm/history";
 import { Schema } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
@@ -44,6 +44,8 @@ function pasteEditor() {
     ...validateNoteContent({ title: "Photo", blocks: editor.document }),
     id: "page", version: 1, createdAt: "", updatedAt: "", groupId: null,
   }, vi.fn(), vi.fn());
+  const { prosemirrorPlugins } = noteUploadLabels(queue, "Uploading…")({ editor });
+  editor._tiptapEditor.registerPlugin(prosemirrorPlugins![0]);
   const stop = editor.onChange(() => queue.edit(validateNoteContent({ title: "Photo", blocks: editor.document })));
   const detach = attachUploadEditor(queue, ({ id }, file, original) => {
     if (file) editor.updateBlock(id, { props: file });
@@ -138,16 +140,57 @@ describe("paste and drop history", () => {
     } finally { close(); }
   });
 
-  it("removes the nested group when its last surviving child is a failed upload", async () => {
+  it("skips a rolled-back insertion after ProseMirror trims the oldest history entries", async () => {
+    const { editor, requests, paste, close } = pasteEditor();
+    try {
+      for (let i = 1; i <= 119; i++) {
+        editor.transact(closeHistory);
+        editor.updateBlock("p", { content: String(i) });
+      }
+      const done = paste(["a"]);
+      expect(undoDepth(editor.prosemirrorState)).toBe(120);
+      editor.updateBlock("q", { content: "after" });
+      expect(undoDepth(editor.prosemirrorState)).toBe(100);
+      requests[0].reject(new TypeError("offline"));
+      await done;
+      editor.undo();
+      editor.undo();
+      expect(editor.getBlock("p")?.content).toMatchObject([{ text: "118" }]);
+    } finally { close(); }
+  });
+
+  it.each([false, true])("restores deleted nested text across a failed paste (later typing %s)", async typedLater => {
     const { editor, requests, paste, close } = pasteEditor();
     try {
       editor.updateBlock("p", { children: [{ id: "child", type: "paragraph", content: "Nested" }] });
       const done = paste(["a"], false, "child");
       editor.removeBlocks(["child"]);
+      if (typedLater) {
+        editor.transact(closeHistory);
+        editor.updateBlock("q", { content: "Later" });
+      }
       requests[0].reject(new TypeError("offline"));
       await done;
       expect(editor.getBlock("p")?.children).toEqual([]);
       expect(editor.document.map(block => block.id)).toEqual(["p", "q"]);
+      if (typedLater) {
+        editor.undo();
+        await Promise.resolve();
+        expect(editor.getBlock("p")?.children).toEqual([]);
+        expect(editor.getBlock("q")?.content).toEqual([]);
+      }
+      editor.undo();
+      await Promise.resolve();
+      expect(editor.getBlock("p")?.children.map(child => child.id)).toEqual(["child"]);
+      editor.redo();
+      await Promise.resolve();
+      expect(editor.getBlock("p")?.children).toEqual([]);
+      if (typedLater) {
+        editor.redo();
+        await Promise.resolve();
+        expect(editor.getBlock("q")?.content).toMatchObject([{ text: "Later" }]);
+      }
+      expect(requests).toHaveLength(1);
     } finally { close(); }
   });
 

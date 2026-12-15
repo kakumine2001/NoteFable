@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { answerSave, clearAnswerSaves } from "@/lib/answer-save-state";
 import type { NotePage, NotePageSummary } from "@/types/notes";
 
@@ -4715,8 +4715,10 @@ describe("useNotePages recovered drafts the server already holds", () => {
     expect(hook.current.active!.readCurrent().content.blocks).toEqual(x.blocks);
   });
 
-  it("reads the page again once when the open joined a prefetch that started before the newer version was saved", async () => {
+  it.each([false, true])("rechecks an in-flight prefetch before recovering a newer undo (response lost %s)", async lost => {
     const { storage } = createFakeBrowser();
+    resetPersistentCacheForTests({ backend: memoryCacheBackend() });
+    onTestFinished(() => resetPersistentCacheForTests());
     const x = savedNote(5);
     const server = stubVersionedServer(x);
     const serve = vi.mocked(fetch).getMockImplementation()!;
@@ -4730,7 +4732,14 @@ describe("useNotePages recovered drafts the server already holds", () => {
     await flushMicrotasks();
     hook.current.prefetch("a", true);
     server.page = withText(x, "Y from the other tab", 6);
-    const draft = draftJson(x, 6);
+    const draft = lost
+      ? JSON.stringify({ ...JSON.parse(draftJson(x, 5)), recoveryId: "in-flight" })
+      : draftJson(x, 6);
+    if (lost) {
+      expect(currentIdentityScope()).toBeTruthy();
+      recordUnconfirmedSave(currentIdentityScope(), "a", 5, server.page, "in-flight");
+      expect(storage.has(UNCONFIRMED_SAVE_PREFIX + "a:in-flight")).toBe(true);
+    }
     storage.set(NOTE_KEY, draft);
     const opening = hook.current.select("a", "push");
     await flushMicrotasks();
@@ -4739,7 +4748,7 @@ describe("useNotePages recovered drafts the server already holds", () => {
     await flushMicrotasks();
     expect(gets).toBe(2);
     expect(hook.current.active!.readCurrent()).toMatchObject({ status: "pending", version: 6, dirty: true });
-    expect(storage.get(NOTE_KEY)).toBe(draft);
+    expect(JSON.parse(storage.get(NOTE_KEY)!)).toMatchObject({ version: 6, blocks: x.blocks });
     await vi.advanceTimersByTimeAsync(1100);
     await flushMicrotasks();
     expect(server.page).toMatchObject({ version: 7, blocks: x.blocks });

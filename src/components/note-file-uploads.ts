@@ -15,7 +15,7 @@ type Block = NoteContent["blocks"][number];
 type ApplyFile = (target: UploadTarget, file: UploadedNoteFile | null, original?: Block) => void;
 export type UploadNotice = (message: string, queue: NoteQueueHandle) => void;
 type FileEditor = Pick<BlockNoteEditor, "transact" | "_tiptapEditor" | "prosemirrorView">;
-type Insertion = { original?: Block; placeholder?: PMNode; depth?: number };
+type Insertion = { original?: Block; placeholder?: PMNode };
 type FileJob = { file: File; target: UploadTarget; insertion?: Insertion };
 type PastedFile = FileJob & { insertion: Insertion };
 
@@ -41,8 +41,6 @@ export function pasteNoteFiles(editor: FileEditor, queue: NoteQueueHandle, jobs:
     });
   });
   editor.transact(closeHistory);
-  const depth = undoDepth(editor.prosemirrorView.state);
-  for (const job of jobs) job.insertion.depth = depth;
   return uploadNoteFiles(queue, jobs, report);
 }
 
@@ -61,7 +59,7 @@ export function rollbackNotePaste(tr: Transaction, id: string, original?: Block)
 const editors = new WeakMap<NoteQueueHandle, (target: UploadTarget, file: UploadedNoteFile | null, insertion?: Insertion) => void>();
 export function attachUploadEditor(queue: NoteQueueHandle, apply: ApplyFile, editor?: FileEditor, report?: UploadNotice) {
   let depth = editor ? undoDepth(editor.prosemirrorView.state) : 0;
-  const failed = new Set<number>();
+  let hasRollback = false;
   const complete = (target: UploadTarget, file: UploadedNoteFile | null, insertion?: Insertion) => {
     // A late URL or rollback belongs to the original paste, never to the
     // user's subsequent typing. A chooser replacement is its own edit.
@@ -72,7 +70,7 @@ export function attachUploadEditor(queue: NoteQueueHandle, apply: ApplyFile, edi
       apply(target, file, insertion?.original);
     });
     if (!insertion) editor.transact(closeHistory);
-    else if (!file && insertion.depth) failed.add(insertion.depth);
+    else if (!file) hasRollback = true;
   };
   const restore = ({ transaction }: { transaction: Transaction }) => {
     if (!editor) return;
@@ -80,32 +78,37 @@ export function attachUploadEditor(queue: NoteQueueHandle, apply: ApplyFile, edi
     const before = depth;
     depth = undoDepth(view.state);
     const history = isHistoryTransaction(transaction);
-    // The failed paste can sit beneath later typing. Pass through an empty
-    // event in the same direction only when the rolled-back slot is reached.
-    if (history && before !== depth && failed.has(Math.max(before, depth)) && transaction.doc.eq(transaction.before)) {
+    // Depth can shift when history is trimmed. Skip a no-op only when
+    // the document is identical before and after undoing or redoing.
+    if (hasRollback && history && before !== depth && transaction.doc.eq(transaction.before)) {
       const next = before > depth ? undoNoScroll : redoNoScroll;
       next(view.state, tr => view.dispatch(tr));
       return;
     }
     if (!transaction.docChanged) return;
     const { generation, uploadIds } = queue.readCurrent();
-    // A move recreates the placeholder node. Its old and new positions
-    // must both resolve to the same upload when history brings them back.
-    for (const id of uploadIds) {
-      const prior = getNodeById(id, transaction.before)?.node.firstChild;
-      const entry = prior && pastes.get(prior);
-      if (entry?.queue !== queue || entry.generation !== generation || !entry.job) continue;
-      const next = getNodeById(id, transaction.doc)?.node.firstChild;
-      if (next && next !== prior && next.type.name === entry.job.target.type && !next.attrs.url) pastes.set(next, entry);
-    }
-    if (!history) return;
+    if (!history && !uploadIds.size) return;
+    // A move recreates a pending media node. Index just the relevant
+    // nodes once per document, regardless of how many files are pending.
+    const old = new Map<string, PMNode>();
+    transaction.before.descendants(block => {
+      if (block.firstChild && (uploadIds.has(block.attrs.id) || (history && pastes.has(block.firstChild)))) {
+        old.set(block.attrs.id, block.firstChild);
+      }
+    });
     const restored: (PastedFile | CompletedPaste)[] = [];
     transaction.doc.descendants(block => {
-      const entry = block.firstChild && pastes.get(block.firstChild);
-      if (entry?.queue === queue && entry.generation === generation && entry.job && entry.job.target.id === block.attrs.id
-        && !uploadIds.has(block.attrs.id) && getNodeById(block.attrs.id, transaction.before)?.node.firstChild !== block.firstChild) {
-        restored.push(entry.job);
-      }
+      const id = block.attrs.id;
+      const media = block.firstChild;
+      if (!media || !id || media.attrs.url) return;
+      const prior = old.get(id);
+      if (media === prior) return;
+      const pending = uploadIds.has(id);
+      const entry = pending ? prior && pastes.get(prior) : history && pastes.get(media);
+      if (!entry || entry.queue !== queue || entry.generation !== generation || !entry.job
+        || entry.job.target.id !== id || media.type.name !== entry.job.target.type) return;
+      if (pending) pastes.set(media, entry);
+      else restored.push(entry.job);
     });
     // BlockNote notifies its change subscribers after the transaction.
     if (restored.length) queueMicrotask(() => {
@@ -133,6 +136,31 @@ export function noteUploadLabels(queue: NoteQueueHandle | undefined, label: stri
   return createExtension({
     key: "note-upload-labels",
     prosemirrorPlugins: [new Plugin({
+      appendTransaction(transactions, previous, state) {
+        const ids = queue?.readCurrent().uploadIds;
+        if (!ids?.size || previous.doc.eq(state.doc)
+          || !transactions.some(tr => tr.docChanged && tr.getMeta("addToHistory") !== false && !isHistoryTransaction(tr))) return null;
+
+        // If only uploads remain in a nested group, a failure can remove
+        // that entire group. Include the group boundary in the user's
+        // deletion so Undo can put its text back even after that removal.
+        const old = new Map<string, PMNode>();
+        previous.doc.descendants((node, _pos, parent) => {
+          if (node.type.name === "blockGroup" && parent?.attrs.id) old.set(parent.attrs.id, node);
+        });
+        const tr = state.tr;
+        state.doc.descendants((node, pos, parent) => {
+          if (node.type.name !== "blockGroup" || !parent?.attrs.id) return;
+          const group = old.get(parent.attrs.id);
+          if (!group || group.childCount <= node.childCount || node.childCount > ids.size) return;
+          if (node.content.content.every(child => ids.has(child.attrs.id) && !child.firstChild?.attrs.url)) {
+            tr.replaceWith(pos, pos + node.nodeSize, node);
+          }
+        });
+        if (!tr.docChanged) return null;
+        tr.setSelection(state.selection.getBookmark().resolve(tr.doc));
+        return tr.setStoredMarks(state.storedMarks);
+      },
       props: {
         decorations({ doc }) {
           const ids = queue?.readCurrent().uploadIds;
