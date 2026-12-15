@@ -1,6 +1,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import type { CanvasData, CanvasSegment } from "@/lib/canvas-document";
 import type { ToolDefinition, ToolImage } from "@/lib/chat-tools";
+import type { Translate } from "@/lib/i18n/translate";
 import type { PageKind } from "@/lib/page-kinds";
 import type { ProposalChange } from "@/lib/page-ai/types";
 import type { WhiteboardMetaMap } from "@/lib/whiteboard/frames";
@@ -54,6 +55,9 @@ export type AdapterContext = {
   excludeMessageIds: string[];
   // この発言で利用者が書いた依頼だけ。選区の引用・添付・過去の発言は含めない。
   userRequest?: string;
+  // For generated change descriptions only. Do not translate user content
+  // or the machine-facing operation names and validation feedback.
+  t?: Translate;
   signal?: AbortSignal;
   // For corrections, compare the result with the saved original. A new
   // page being drafted has no original (null). Absent on the first edit.

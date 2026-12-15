@@ -7,6 +7,7 @@ import { opIndexOf } from "@/lib/page-ai/observability";
 import { inlineLine, readWhiteboard } from "@/lib/page-ai/canvas-adapter";
 import { readWhiteboardImages } from "@/lib/page-ai/whiteboard-images";
 import { PAGE_STORAGE } from "@/lib/page-ai/storage";
+import { describeDrawingChange, describeDrawingSummary } from "./change-text";
 import { inspectWhiteboard } from "./inspect";
 import { reconcileWhiteboard } from "./draft-changes";
 import { withWhiteboardAssets } from "./whiteboard-adapter-assets";
@@ -306,7 +307,7 @@ export const whiteboardAdapter: PageAdapter = {
           const renamed = checked.title !== page.title;
           const draft = {
             ...(renamed ? { title: { before: page.title, after: checked.title } } : {}),
-            changes: result.changes,
+            changes: result.changes.map(change => describeDrawingChange(change, ctx.t)),
             focusIds: result.focusIds,
             proposed: { title: checked.title, data: checked.data },
             unchanged: result.unchanged && !renamed,
@@ -354,7 +355,7 @@ export const whiteboardAdapter: PageAdapter = {
       try {
         return await withWhiteboardAssets(ctx, value, null, async (assets) => {
           const { data, summaryLines, focusIds, created } = await buildWhiteboardScene(value, { allowEmpty: true, userRequest: ctx.userRequest, assets });
-          const content = summaryLines.slice(0, 12).join("\n");
+          const content = summaryLines.slice(0, 12).map(line => describeDrawingSummary(line, ctx.t)).join("\n");
           const summary = resultSummary(created, []);
           const checked = validateCanvasPage("whiteboard", { title, icon, data });
           const draft = {

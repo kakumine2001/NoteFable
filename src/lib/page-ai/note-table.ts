@@ -1,4 +1,5 @@
 import { MAX_PARSED_TABLE_CELLS } from "@/lib/note-markdown";
+import { english, propertyText } from "./change-text";
 import { MAX_NOTE_BYTES } from "@/lib/note-document";
 import {
   applyInlineEdit,
@@ -298,6 +299,7 @@ export function applyTableEdit(
   spec: TableEditSpec,
   blockNumber: number,
   where: string,
+  t = english,
 ): TableEditResult {
   const model = toTableModel(rawContent, blockNumber);
 
@@ -358,14 +360,14 @@ export function applyTableEdit(
       }
 
       const details: string[] = [];
-      if (spec.markdown !== null) details.push(spec.markdown === "" ? "cleared content" : "updated content");
-      if (spec.textColor !== null) details.push(`textColor: ${spec.textColor}`);
-      if (spec.backgroundColor !== null) details.push(`backgroundColor: ${spec.backgroundColor}`);
-      if (spec.textAlignment !== null) details.push(`textAlignment: ${spec.textAlignment}`);
-      const loc = isSingle ? `cell (${row},${col})` : `cells (${row},${col})–(${endRow},${endCol})`;
+      if (spec.markdown !== null) details.push(spec.markdown === "" ? t("Remove") : t("Update"));
+      if (spec.textColor !== null) details.push(propertyText("textColor", spec.textColor, t));
+      if (spec.backgroundColor !== null) details.push(propertyText("backgroundColor", spec.backgroundColor, t));
+      if (spec.textAlignment !== null) details.push(propertyText("textAlignment", spec.textAlignment, t));
+      const loc = isSingle ? `(${row},${col})` : `(${row},${col})–(${endRow},${endCol})`;
       return {
         content: fromTableModel(model, where),
-        note: `[table ${loc}: ${details.join(", ")}]`,
+        note: `[${loc} · ${details.join(", ")}]`,
         ...(dropsFormatting ? { dropsFormatting: true as const } : {}),
       };
     }
@@ -401,7 +403,7 @@ export function applyTableEdit(
       model.grid.splice(idx, 0, newRow);
       return {
         content: fromTableModel(model, where),
-        note: `[table: added row ${insertAt}]`,
+        note: `[${t("Add row")} ${insertAt}]`,
       };
     }
 
@@ -428,7 +430,7 @@ export function applyTableEdit(
       if (model.headerRows > 0 && row <= model.headerRows) model.headerRows -= 1;
       return {
         content: fromTableModel(model, where),
-        note: `[table: deleted row ${row}]`,
+        note: `[${t("Remove row")} ${row}]`,
       };
     }
 
@@ -460,7 +462,7 @@ export function applyTableEdit(
       }
       return {
         content: fromTableModel(model, where),
-        note: `[table: moved row ${row} to row ${to}]`,
+        note: `[${t("Rows")} · ${row} → ${to}]`,
       };
     }
 
@@ -506,7 +508,7 @@ export function applyTableEdit(
 
       return {
         content: fromTableModel(model, where),
-        note: `[table: added column ${insertAt}]`,
+        note: `[${t("Add column")} ${insertAt}]`,
       };
     }
 
@@ -536,7 +538,7 @@ export function applyTableEdit(
       if (model.headerCols > 0 && col <= model.headerCols) model.headerCols -= 1;
       return {
         content: fromTableModel(model, where),
-        note: `[table: deleted column ${col}]`,
+        note: `[${t("Remove column")} ${col}]`,
       };
     }
 
@@ -576,7 +578,7 @@ export function applyTableEdit(
       }
       return {
         content: fromTableModel(model, where),
-        note: `[table: moved column ${col} to column ${to}]`,
+        note: `[${t("Columns")} · ${col} → ${to}]`,
       };
     }
 
@@ -644,7 +646,7 @@ export function applyTableEdit(
 
       return {
         content: fromTableModel(model, where),
-        note: `[table: merged (${row},${col})–(${endRow},${endCol})]`,
+        note: `[${t("Merge cells")} · (${row},${col})–(${endRow},${endCol})]`,
         ...(dropsFormatting ? { dropsFormatting: true as const } : {}),
       };
     }
@@ -673,7 +675,7 @@ export function applyTableEdit(
       }
       return {
         content: fromTableModel(model, where),
-        note: `[table: split cell (${r0 + 1},${c0 + 1})]`,
+        note: `[${t("Split cell")} · (${r0 + 1},${c0 + 1})]`,
       };
     }
 
@@ -684,24 +686,24 @@ export function applyTableEdit(
           throw new PageEditError(`${where}: headerRows must be an integer between 0 and ${model.rowCount}.`);
         }
         model.headerRows = spec.headerRows;
-        details.push(`headerRows: ${spec.headerRows}`);
+        details.push(`${t("Header row")} · ${spec.headerRows}`);
       }
       if (spec.headerCols !== null) {
         if (!Number.isInteger(spec.headerCols) || spec.headerCols < 0 || spec.headerCols > model.colCount) {
           throw new PageEditError(`${where}: headerCols must be an integer between 0 and ${model.colCount}.`);
         }
         model.headerCols = spec.headerCols;
-        details.push(`headerCols: ${spec.headerCols}`);
+        details.push(`${t("Header column")} · ${spec.headerCols}`);
       }
       if (spec.widths !== null) {
         if (spec.widths.length !== model.colCount) {
           throw new PageEditError(`${where}.widths must have ${model.colCount} entries (one per column; use 0 for auto).`);
         }
         model.columnWidths = spec.widths.map((w) => parseWidthValue(w, where));
-        details.push(`columnWidths: [${model.columnWidths.map((w) => (w === null ? "auto" : `${w}px`)).join(", ")}]`);
+        details.push(`${t("Width")} · [${model.columnWidths.map((w) => (w === null ? t("Auto") : `${w}px`)).join(", ")}]`);
       }
       if (spec.textColor !== null) {
-        details.push(`textColor: ${spec.textColor}`);
+        details.push(propertyText("textColor", spec.textColor, t));
       }
       if (!details.length) {
         throw new PageEditError(`${where} (set_table) requires at least one of headerRows, headerCols, widths, or textColor.`);
@@ -709,7 +711,7 @@ export function applyTableEdit(
       return {
         content: fromTableModel(model, where),
         ...(spec.textColor !== null ? { tableTextColor: spec.textColor } : {}),
-        note: `[table: ${details.join(", ")}]`,
+        note: `[${t("Table")} · ${details.join(", ")}]`,
       };
     }
   }
@@ -722,6 +724,7 @@ export function applyTableCellInlineEdit(
   inlineSpec: InlineEditSpec,
   blockNumber: number,
   where: string,
+  t = english,
 ): { content: TableContentObj; note: string } {
   const model = toTableModel(rawContent, blockNumber);
   const validRow = checkCoord(row, model.rowCount, "row", where);
@@ -734,9 +737,9 @@ export function applyTableCellInlineEdit(
   }
   const label = `table block ${blockNumber} cell (${validRow}, ${validCol})`;
   slot.cell.content = applyInlineEdit(slot.cell.content, inlineSpec, label);
-  const inlineDesc = describeInlineEdit(inlineSpec);
+  const inlineDesc = describeInlineEdit(inlineSpec, t);
   return {
     content: fromTableModel(model, where),
-    note: inlineDesc ? `[cell (${validRow},${validCol})] ${inlineDesc}` : `[cell (${validRow},${validCol}) updated]`,
+    note: inlineDesc ? `[(${validRow},${validCol})] ${inlineDesc}` : `[${t("Update")} · (${validRow},${validCol})]`,
   };
 }

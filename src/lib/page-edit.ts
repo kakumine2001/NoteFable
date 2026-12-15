@@ -1,3 +1,5 @@
+import type { Translate } from "@/lib/i18n/translate";
+import { english, propertyText } from "@/lib/page-ai/change-text";
 import { isEmojiIcon } from "@/lib/emoji-icon";
 import { canConvertBlock, codeBlockText, copyNoteBlocks, mathTextContent, selectedRootBlocks } from "@/lib/note-block-actions";
 import {
@@ -773,15 +775,8 @@ function selectRootIds(roots: TreeNode[], ids: string[], documentOrder = false):
 
 // ---- 属性・変換ヘルパー ----
 
-function formatChangedProps(props: Record<string, unknown>, keys: readonly string[]): string {
-  const parts: string[] = [];
-  for (const key of keys) {
-    const val = props[key];
-    if (key === "previewWidth") parts.push(`previewWidth: ${typeof val === "number" ? `${val}px` : "auto"}`);
-    else if (key === "textColor" || key === "backgroundColor") parts.push(`${key}: ${typeof val === "string" ? val : "default"}`);
-    else if (key === "textAlignment") parts.push(`textAlignment: ${typeof val === "string" ? val : "left"}`);
-    else if (val !== undefined) parts.push(`${key}: ${String(val)}`);
-  }
+function formatChangedProps(props: Record<string, unknown>, keys: readonly string[], t: Translate): string {
+  const parts = keys.map(key => propertyText(key, props[key], t)).filter(Boolean);
   return parts.length ? `(${parts.join(", ")})` : "";
 }
 
@@ -1015,7 +1010,7 @@ function insertAtTarget(
 }
 
 // ブロック一覧を、read_note 時点のブロック番号と衝突検査つきで編集する。
-export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown): { blocks: NoteBlock[]; changes: PageEditChange[] } {
+export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Translate = english): { blocks: NoteBlock[]; changes: PageEditChange[] } {
   const flat = flattenBlocks(blocks);
   const edits = parseEdits(rawEdits, flat.length);
   const idOf = (number: number) => String(flat[number - 1].id);
@@ -1246,8 +1241,8 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown): { blocks
             mutated = true;
             const beforeMd = blockPreviewLine(beforeClone);
             const afterMd = blockPreviewLine(loc.node);
-            const beforeTag = formatChangedProps(beforeClone.props, changedNonMarkdownKeys);
-            const afterTag = formatChangedProps(loc.node.props, changedNonMarkdownKeys);
+            const beforeTag = formatChangedProps(beforeClone.props, changedNonMarkdownKeys, t);
+            const afterTag = formatChangedProps(loc.node.props, changedNonMarkdownKeys, t);
             beforeParts.push(beforeTag ? `${beforeMd} ${beforeTag}`.trim() : beforeMd);
             afterParts.push(afterTag ? `${afterMd} ${afterTag}`.trim() : afterMd);
           }
@@ -1280,8 +1275,8 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown): { blocks
             if (res.dropsFormatting) dropsFormatting = true;
             const beforeMd = blockPreviewLine(beforeClone);
             const afterMd = blockPreviewLine(loc.node);
-            const beforeTag = formatChangedProps(beforeClone.props, res.changedNonMarkdownKeys);
-            const afterTag = formatChangedProps(loc.node.props, res.changedNonMarkdownKeys);
+            const beforeTag = formatChangedProps(beforeClone.props, res.changedNonMarkdownKeys, t);
+            const afterTag = formatChangedProps(loc.node.props, res.changedNonMarkdownKeys, t);
             beforeParts.push(beforeTag ? `${beforeMd} ${beforeTag}`.trim() : beforeMd);
             afterParts.push(afterTag ? `${afterMd} ${afterTag}`.trim() : afterMd);
           }
@@ -1328,7 +1323,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown): { blocks
             if (edit.row === null || edit.col === null) {
               throw new PageEditError(`${edit.where}: edit_inline on table block ${num} requires row and col.`);
             }
-            const res = applyTableCellInlineEdit(loc.node.content, edit.row, edit.col, inlineSpec, num, edit.where);
+            const res = applyTableCellInlineEdit(loc.node.content, edit.row, edit.col, inlineSpec, num, edit.where, t);
             checkContent(res.content);
             loc.node.content = res.content;
             if (!sameJson(beforeClone, loc.node)) {
@@ -1352,7 +1347,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown): { blocks
             mutated = true;
             const beforeMd = blocksToMarkdown([{ ...beforeClone, children: [] }]);
             const afterMd = blocksToMarkdown([{ ...loc.node, children: [] }]);
-            const note = describeInlineEdit(inlineSpec);
+            const note = describeInlineEdit(inlineSpec, t);
             beforeParts.push(beforeMd);
             afterParts.push(note && beforeMd === afterMd ? `${afterMd} ${note}` : note ? `${afterMd}\n${note}` : afterMd);
           }
@@ -1393,13 +1388,14 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown): { blocks
         tree = insertAtTarget(tree, movingNodes, targetId, edit.position!, edit.where, edit.target!);
 
         if (!sameJson(beforeSnapshot, tree)) {
-          const destText = edit.target === 0 ? "start of note" : `${edit.position!.replace("_", " ")} block ${edit.target}`;
+          const placement = { before: "↑", after: "↓", inside: "↳", inside_start: "↱", beside_left: "←", beside_right: "→" };
+          const destText = edit.target === 0 ? "⇈" : `${placement[edit.position!]} #${edit.target}`;
           const preview = blocksToMarkdown(movingNodes);
           changes.push({
             op: "move",
             block: targetNums[0],
             before: preview,
-            after: `Moved ${destText}:\n${preview}`,
+            after: `${destText}\n${preview}`,
           });
         }
         continue;
@@ -1538,11 +1534,11 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown): { blocks
           if (edit.block === 0) headCursor = columnList.id;
 
           const ratio = columnList.children.map((col) => String(col.props.width)).join(":");
-          const summary = parsedCols.map((colBlocks, idx) => `Column ${idx + 1}:\n${blocksToMarkdown(colBlocks)}`).join("\n");
+          const summary = parsedCols.map((colBlocks, idx) => `${idx + 1}. ${blocksToMarkdown(colBlocks)}`).join("\n");
           changes.push({
             op: "add",
             block: edit.block,
-            after: `[${parsedCols.length} columns (${ratio})]\n${summary}`,
+            after: `[${t("{count} columns", { count: parsedCols.length })} · ${ratio}]\n${summary}`,
           });
           continue;
         }
@@ -1564,8 +1560,8 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown): { blocks
             changes.push({
               op: "update",
               block: edit.block,
-              before: `Column widths: ${beforeWidths.join(" : ")}`,
-              after: `Column widths: ${edit.widths!.join(" : ")}`,
+              before: `${t("Width")} · ${beforeWidths.join(" : ")}`,
+              after: `${t("Width")} · ${edit.widths!.join(" : ")}`,
             });
           }
           continue;
@@ -1611,6 +1607,7 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown): { blocks
           },
           edit.block,
           edit.where,
+          t,
         );
         loc.node.content = result.content;
         if (result.tableTextColor !== undefined) {

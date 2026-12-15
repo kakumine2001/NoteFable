@@ -9,7 +9,9 @@ import type { ProjectContext } from "@/lib/chat-project-context";
 import type { ModelProvider } from "@/lib/models";
 import { MAX_CLAUDE_IMAGE_TOTAL_BYTES, MAX_GEMINI_IMAGE_TOTAL_BYTES } from "@/lib/upload-limits";
 import { isCanvasKind, type PageKind } from "@/lib/page-kinds";
-import { msg } from "@/lib/i18n/translate";
+import { createTranslator, msg, type Translate } from "@/lib/i18n/translate";
+import type { Locale } from "@/lib/i18n/locale";
+import { loadMessages } from "@/lib/i18n/messages/load";
 
 // 同じページへの 2 つ目の編集案を止めたときにモデルへ返す説明（1 回の回答で適用できる編集案はページごとに 1 つ）。
 export const PENDING_PROPOSAL_RESULT = "An earlier proposal for this page from this answer is still waiting for the user, and only one proposal per page can be applied from one answer. Do not propose changes to this page again in this answer; describe any further changes in your reply so the user can ask for them after applying the first proposal.";
@@ -90,6 +92,7 @@ export async function pageImageBudgetForInput({ provider, messages }: ImageInput
 export function createToolRunner({
   userId,
   userRequest,
+  uiLocale,
   sessionId,
   replacedIds,
   autoApply,
@@ -103,6 +106,7 @@ export function createToolRunner({
 }: {
   userId: string;
   userRequest?: string;
+  uiLocale?: Locale;
   sessionId: string;
   replacedIds: string[];
   autoApply: boolean;
@@ -119,6 +123,7 @@ export function createToolRunner({
   const editToolNames = new Set(allAdapters().flatMap((adapter) => (adapter.edit ? [adapter.edit.tool.name] : [])));
   const pendingEditPages = new Set<string>();
   const drafts = new PageDrafts(userId, sessionId);
+  let translator: Promise<Translate> | undefined;
   let imageBudget: ReturnType<typeof pageImageBudgetForInput> | undefined;
   const run: ToolRunner = async (name, args, readSignal) => {
     if (editToolNames.has(name)) {
@@ -131,10 +136,12 @@ export function createToolRunner({
     // 読み取りは停止・時間切れですぐ止める。進行中の提案は保存が終わるまで猶予を残す。
     const readImages = (name === "read_note" || name === "preview_page") && vision;
     const signal = readSignal ? AbortSignal.any([cutoffSignal, readSignal]) : cutoffSignal;
+    const describe = uiLocale && uiLocale !== "en" && (name.startsWith("propose_") || name === "finish_page_draft");
     const run = await runPageTool(name, args, {
       userId,
       userRequest,
       drafts,
+      ...(describe ? { t: await (translator ??= loadMessages(uiLocale).then(createTranslator)) } : {}),
       sessionId,
       excludeMessageIds: replacedIds,
       autoApply,

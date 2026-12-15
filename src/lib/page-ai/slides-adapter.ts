@@ -338,7 +338,7 @@ export const slidesAdapter: PageAdapter = {
       }
       return withSlideAttachments(ctx, label, page, value.operations, ["body", "secondBody"], (operations) => {
         try {
-          const result = applySlidesEdits(page.data, operations);
+          const result = applySlidesEdits(page.data, operations, ctx.t);
           const requestedTitle = typeof value.title === "string" ? value.title.trim() : "";
           const nextTitle = requestedTitle || page.title;
           const checked = validateCanvasPage("slides", { title: nextTitle, icon: null, data: result.data });

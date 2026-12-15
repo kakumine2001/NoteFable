@@ -310,6 +310,7 @@ export function streamChatAnswer(
           ? createToolRunner({
               userId: user.id,
               userRequest: splitQuotedMessage(message).body,
+              uiLocale,
               sessionId,
               replacedIds,
               autoApply,

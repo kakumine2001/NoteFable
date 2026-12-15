@@ -148,7 +148,7 @@ export const noteAdapter: PageAdapter = {
       return withAttachments(ctx, label, existingCount, async (resolve) => {
         // 添付画像の参照は、すべての edit をまとめて検証・コピーしてから URL に置き換える（順番に処理し、並列にはしない）。
         const { edits } = await resolveEditAttachments(value.edits, resolve);
-        const { blocks, changes } = applyPageEdits(page.blocks as NoteBlock[], edits);
+        const { blocks, changes } = applyPageEdits(page.blocks as NoteBlock[], edits, ctx.t);
         const requested = typeof value.title === "string" ? value.title.trim() : "";
         const content = validateNoteContent({ title: requested || page.title, blocks });
         assertNoteFilesOwner(content.blocks, ctx.userId);
@@ -191,7 +191,7 @@ export const noteAdapter: PageAdapter = {
         let blocks = parseNewPageMarkdown(rawMarkdown !== undefined ? resolved.markdown : value.markdown);
         let editChanges: PageEditChange[] | undefined;
         if (hasEdits) {
-          const applied = applyPageEdits(blocks, resolved.edits);
+          const applied = applyPageEdits(blocks, resolved.edits, ctx.t);
           blocks = applied.blocks;
           editChanges = applied.changes;
         }

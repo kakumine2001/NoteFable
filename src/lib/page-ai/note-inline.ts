@@ -1,3 +1,4 @@
+import { english, markLabel, propertyText } from "./change-text";
 import { MAX_NOTE_BYTES, validNoteHref } from "@/lib/note-document";
 import { blocksToMarkdown, parseInline } from "@/lib/note-markdown";
 import { mentionText, type MentionProps } from "@/lib/note-mention";
@@ -402,15 +403,16 @@ export function applyInlineEdit(content: unknown, spec: InlineEditSpec, targetLa
 }
 
 // 提案カードで、Markdown だけでは見えないインライン書式変更（下線・色・リンク）を簡潔に示す。
-export function describeInlineEdit(spec: InlineEditSpec): string | null {
+export function describeInlineEdit(spec: InlineEditSpec, t = english): string | null {
   const parts: string[] = [];
-  if (spec.addStyles.length) parts.push(`+${spec.addStyles.join(", +")}`);
-  if (spec.removeStyles.length) parts.push(`-${spec.removeStyles.join(", -")}`);
-  if (spec.textColor !== null) parts.push(`textColor: ${spec.textColor}`);
-  if (spec.backgroundColor !== null) parts.push(`backgroundColor: ${spec.backgroundColor}`);
-  if (spec.link === "") parts.push("unlink");
-  else if (spec.link !== null) parts.push(`link: ${spec.link}`);
+  for (const style of spec.addStyles) parts.push(`+${markLabel(style, t)}`);
+  for (const style of spec.removeStyles) parts.push(`−${markLabel(style, t)}`);
+  for (const key of ["textColor", "backgroundColor"] as const) {
+    if (spec[key] !== null) parts.push(propertyText(key, spec[key], t));
+  }
+  if (spec.link === "") parts.push(t("Remove link"));
+  else if (spec.link !== null) parts.push(`${t("Link")} · ${spec.link}`);
   if (!parts.length) return null;
-  const scope = spec.match === null ? "all text" : `"${previewMatch(spec.match)}"`;
-  return `[inline ${scope}: ${parts.join(", ")}]`;
+  const scope = spec.match === null ? "" : `“${previewMatch(spec.match)}” · `;
+  return `[${scope}${parts.join(", ")}]`;
 }

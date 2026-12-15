@@ -1,4 +1,6 @@
 import { prepareNoteMarkdown } from "@/lib/answer-export";
+import { english } from "@/lib/page-ai/change-text";
+import { SHAPE_LABELS } from "@/lib/slides/shapes";
 import {
   MAX_CANVAS_BYTES,
   MAX_SLIDE_ELEMENTS,
@@ -70,7 +72,7 @@ import {
   type RichDoc,
   type RichInline,
 } from "@/lib/slides/rich-text";
-import { SLIDE_THEMES } from "@/lib/slides/themes";
+import { resolveColor, resolveTheme, SLIDE_THEMES } from "@/lib/slides/themes";
 
 // スライド（幻灯片）の AI 作成・編集・一括スタイル変更（SA2）の決定論的エンジン。
 // 本文と版式からの自動配置と、要素ごとの手動配置・装飾に対応。
@@ -1043,11 +1045,13 @@ function editOneElement(slide: Slide, before: SlideElement | undefined, raw: Rec
   return { element, dropsFormatting };
 }
 
-function elementSummary(el: SlideElement) {
-  if (el.type === "text" || el.type === "shape") return safeSlice(richDocText(el.doc).trim(), 360) || `(${el.type})`;
-  if (el.type === "table") return `Table (${el.rows.length}x${el.cols.length})`;
-  if (el.type === "image" && el.pendingImagePrompt) return "(image to generate)";
-  return `(${el.type})`;
+function elementSummary(el: SlideElement, t = english) {
+  if (el.type === "text") return safeSlice(richDocText(el.doc).trim(), 360) || t("Text");
+  if (el.type === "table") return `${t("Table")} · ${el.rows.length} × ${el.cols.length}`;
+  if (el.type === "image") return el.alt || t("Image");
+  if (el.type === "whiteboard") return el.frameName || t("Whiteboard frame");
+  if (el.type === "shape" && !isRichDocEmpty(el.doc)) return safeSlice(richDocText(el.doc).trim(), 360);
+  return `${el.type === "shape" ? t(SHAPE_LABELS[el.shape]) : t("Line")} · ${el.w} × ${el.h}`;
 }
 
 const REVERSE_NOTE_TEXT_COLORS: Record<string, string> = {
@@ -2345,17 +2349,17 @@ function withOpContext(error: unknown, rawOperations: unknown, opIndex: number):
 }
 
 // 途中で投げたエラーには、何番目の操作だったかをログのために付ける（observability.ts の withOpIndex）。
-export function applySlidesEdits(rawData: unknown, rawOperations: unknown): SlidesEditResult {
+export function applySlidesEdits(rawData: unknown, rawOperations: unknown, t = english): SlidesEditResult {
   return withOpIndex((at) => {
     try {
-      return applySlidesEditsAt(rawData, rawOperations, at);
+      return applySlidesEditsAt(rawData, rawOperations, at, t);
     } catch (error) {
       throw withOpContext(error, rawOperations, at.opIndex);
     }
   });
 }
 
-function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCursor): SlidesEditResult {
+function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCursor, t: typeof english): SlidesEditResult {
   if (!Array.isArray(rawOperations)) {
     throw new SlidesEditError("operations must be an array.");
   }
@@ -2470,9 +2474,14 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
           const changed = withSlideAppearance(slide, background, null, null);
           return changed === slide ? slide : adoptSlideColors(slide, changed, deck.theme, { backgroundChange: true });
         }) };
-        const describe = (s: Slide) => [s.hidden ? "hidden" : "visible", s.background ?? "background", s.transition ?? "none"].join(", ");
+        const describe = (s: Slide) => [
+          s.hidden ? t("Hide slide") : t("Show slide"),
+          s.background ? resolveColor(s.background, resolveTheme(deck.theme)) : t("Default"),
+          s.transition === "fade" ? t("Fade") : s.transition === "slide" ? t("Slide in") : t("None"),
+        ].join(" · ");
         deck.slides.forEach((slide, i) => {
-          if (!ids.has(slide.id) || describe(before.slides[i]) === describe(slide)) return;
+          const prev = before.slides[i];
+          if (!ids.has(slide.id) || (prev.hidden === slide.hidden && prev.background === slide.background && prev.transition === slide.transition)) return;
           addFocus(slide.id);
           changes.push({ op: "update", block: 0, target: { type: "slide", number: i + 1 }, before: describe(before.slides[i]), after: describe(slide) });
         });
@@ -2552,7 +2561,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
         if (imagePrompt) metaNotes.push("image to generate");
         if (hidden !== null && Boolean(beforeSlide.hidden) !== Boolean(updated.hidden)) metaNotes.push(updated.hidden ? "hidden" : "visible");
         if (transition !== null && (beforeSlide.transition ?? "none") !== (updated.transition ?? "none")) metaNotes.push(`transition: ${updated.transition ?? "none"}`);
-        if (background && beforeSlide.background !== updated.background) metaNotes.push(`background: ${background}`);
+        if (background && beforeSlide.background !== updated.background) metaNotes.push(`${t("Background")} · ${resolveColor(background, resolveTheme(deck.theme))}`);
         if ((section !== null || sectionBreak !== null) && beforeSlide.section !== updated.section) metaNotes.push(updated.section === undefined ? "section break removed" : `section: ${updated.section || "(unnamed)"}`);
         const afterText = metaNotes.length ? `${slideSummary(updated)}\n[${metaNotes.join(", ")}]` : slideSummary(updated);
 
@@ -2632,7 +2641,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
           deck = { ...deck, slides: deck.slides.map((s, i) => (i === idx ? updated : s)) };
           addFocus(slideId);
           changes.push({
-            op: "delete", block: 0, target: { type: "slide", number: idx + 1 }, before: elementSummary(target),
+            op: "delete", block: 0, target: { type: "slide", number: idx + 1 }, before: elementSummary(target, t),
             ...(isPreservedMediaElement(target) ? { dropsMedia: true } : {}),
           });
           break;
@@ -2666,7 +2675,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
         addFocus(slideId);
         changes.push({
           op: target ? "update" : "add", block: 0, target: { type: "slide", number: idx + 1 },
-          ...(target ? { before: elementSummary(target) } : {}), after: elementSummary(element),
+          ...(target ? { before: elementSummary(target, t) } : {}), after: elementSummary(element, t),
           ...(dropsFormatting ? { dropsFormatting: true } : {}),
           ...(target && (target.type === "image" || target.type === "whiteboard") && target.src &&
             (element.type === "image" || element.type === "whiteboard") && !sameImageFile(element.src, target.src) ? { dropsMedia: true } : {}),
