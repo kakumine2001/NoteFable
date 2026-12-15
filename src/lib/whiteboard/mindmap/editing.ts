@@ -231,11 +231,15 @@ function relayoutTree(
   edgeOfChild: ReadonlyMap<string, SceneEdge>, treeEdges: Iterable<SceneEdge>, change: MindmapChange,
 ) {
   const rootId = tree.root.id;
-  const toTree = (node: SceneNode): MindmapTreeNode => ({
-    text: textOf(byId, node.element), key: node.id, size: { width: node.element.width, height: node.element.height },
-    children: node.children.map(toTree),
-  });
-  const layout = layoutMindmap(toTree(tree.root), tree.direction);
+  // 保存データの親子関係は ID なので、JSON 自体が浅くても数千段になり得る。再帰でたどらない。
+  const boxes = new Map<string, MindmapTreeNode>();
+  for (const node of tree.nodes.values()) {
+    boxes.set(node.id, {
+      text: textOf(byId, node.element), key: node.id, size: { width: node.element.width, height: node.element.height }, children: [],
+    });
+  }
+  for (const node of tree.nodes.values()) boxes.get(node.id)!.children = node.children.map((child) => boxes.get(child.id)!);
+  const layout = layoutMindmap(boxes.get(rootId)!, tree.direction);
   const byKey = new Map(layout.nodes.map((placed) => [placed.key!, placed]));
   const rootPlaced = byKey.get(rootId)!;
   const offset = { x: tree.root.element.x - rootPlaced.x, y: tree.root.element.y - rootPlaced.y };
@@ -292,7 +296,8 @@ function relayoutTree(
       for (const label of texts.get(existing.element.id) ?? []) setFrame(change, label, frameId);
     }
     if (!existing) {
-      change.added.push(edgeElementSkeleton(randomElementId(), geometry, { parent: node.parent.id, child: node.id }, colorOf(tree, node), node.depth, data));
+      const branch = tree.root.children[childPlaced.branch];
+      change.added.push(edgeElementSkeleton(randomElementId(), geometry, { parent: node.parent.id, child: node.id }, colorOf(tree, branch), node.depth, data));
       continue;
     }
     used.add(existing.element.id);
@@ -645,15 +650,19 @@ export function expandMindmapNode(elements: readonly SceneElement[], nodeId: str
     if (data?.role === "node") marks.set(element.id, data);
     else if (data?.role === "edge") edgeChild.set(element.id, data.child);
   }
-  // その節を隠している、いちばん近い畳んだ祖先（この節より下）。無ければ null（戻す）。
+  // この節より下で、最も外側の畳んだ祖先に預け直す。深い枝を文字や線ごとにたどり直さない。
+  const holders = new Map<string, string | null>();
   const holderOf = (id: string): string | null => {
     let cursor = marks.get(id)?.parent ?? null;
-    let holder: string | null = null;
     const seen = new Set<string>();
-    while (cursor && cursor !== nodeId && marks.has(cursor) && !seen.has(cursor)) {
+    while (cursor && cursor !== nodeId && marks.has(cursor) && !seen.has(cursor) && !holders.has(cursor)) {
       seen.add(cursor);
-      if (marks.get(cursor)!.collapsed) holder = cursor;
       cursor = marks.get(cursor)!.parent;
+    }
+    let holder = cursor ? holders.get(cursor) ?? null : null;
+    for (const ancestor of [...seen].reverse()) {
+      if (!holder && marks.get(ancestor)!.collapsed) holder = ancestor;
+      holders.set(ancestor, holder);
     }
     return holder;
   };
@@ -805,15 +814,34 @@ function copyStash(
 ): StashedElement[] {
   const ids = new Map([[node.from, node.to]]);
   for (const element of stash) ids.set(element.id, newId());
-  const ref = (id: unknown) => (typeof id === "string" ? ids.get(id) ?? null : null);
   const group = (id: string) => {
     let next = groups.get(id);
     if (!next) groups.set(id, next = newId());
     return next;
   };
+  return remapStash(stash, ids, { tree: node.tree, group });
+}
+
+// 古い複製などで預かり分と白板上の要素が同じ ID を持つと、展開時に後者を上書きする。
+// エディターでは衝突した ID だけを付け直してから上限を判定する。畳んだときに削除した写しは元の ID で戻す。
+export function prepareMindmapRestore(elements: readonly SceneElement[], change: MindmapChange): MindmapChange {
+  if (!change.restored.length) return change;
+  const liveIds = new Set(elements.filter(live).map((element) => element.id));
+  const ids = new Map<string, string>();
+  for (const item of change.restored) {
+    if (liveIds.has(item.id)) ids.set(item.id, randomElementId());
+  }
+  return ids.size ? { ...change, restored: remapStash(change.restored, ids) } : change;
+}
+
+// 複製では外部への参照を外す。展開時の ID 衝突の修復では、親や利用者のグループなど残りの参照はそのまま保つ。
+function remapStash(
+  stash: readonly StashedElement[], ids: ReadonlyMap<string, string>, duplicate?: { tree: string; group: (id: string) => string },
+): StashedElement[] {
+  const ref = (id: unknown) => typeof id === "string" ? ids.get(id) ?? (duplicate ? null : id) : null;
   return stash.map((element) => {
     // index（重なり順の番号）は戻すときに Excalidraw が付け直す。
-    const copy: StashedElement = { ...element, id: ids.get(element.id)!, index: null };
+    const copy: StashedElement = ids.has(element.id) ? { ...element, id: ids.get(element.id)!, index: null } : { ...element };
     if (typeof element.containerId === "string") copy.containerId = ref(element.containerId);
     if (Array.isArray(element.boundElements)) {
       copy.boundElements = (element.boundElements as { id: string; type: string }[]).flatMap((item) => {
@@ -827,14 +855,16 @@ function copyStash(
       const elementId = ref(binding.elementId);
       copy[key] = elementId ? { ...binding, elementId } : null;
     }
-    if (Array.isArray(element.groupIds)) copy.groupIds = (element.groupIds as string[]).map(group);
+    if (duplicate && Array.isArray(element.groupIds)) copy.groupIds = (element.groupIds as string[]).map(duplicate.group);
     const data = mindmapDataOf(element.customData);
     if (data?.role === "node") {
-      copy.customData = withMark(element as SceneElement, { ...data, tree: node.tree, parent: ref(data.parent) });
+      const next = { ...data, tree: duplicate?.tree ?? data.tree, parent: ref(data.parent) };
+      if (!duplicate && data.stash) next.stash = remapStash(data.stash, ids);
+      copy.customData = withMark(element as SceneElement, next);
     } else if (data?.role === "edge") {
       const parent = ref(data.parent);
       const child = ref(data.child);
-      copy.customData = withMark(element as SceneElement, parent && child ? { v: 1, role: "edge", tree: node.tree, parent, child } : null);
+      copy.customData = withMark(element as SceneElement, parent && child ? { v: 1, role: "edge", tree: duplicate?.tree ?? data.tree, parent, child } : null);
     }
     return copy;
   });
@@ -928,6 +958,31 @@ export function bindMindmapEdges(elements: readonly SceneElement[], change: Mind
     patch(change, id, { boundElements: [...(node.boundElements ?? []), ...arrows.map((arrow) => ({ id: arrow, type: "arrow" }))] });
   }
   return change;
+}
+
+// 親を替えた・畳んだ・削除した線を、元の節の boundElements からも外す。
+// 編集前から無関係だった参照や利用者の矢印には触らず、エディターの同じ取り消し記録にまとめる。
+export function detachMindmapEdges<T extends SceneElement>(
+  before: readonly T[], after: T[], update: MindmapSceneTools<T>["update"],
+): T[] {
+  const byId = new Map(after.map((element) => [element.id, element]));
+  const removed = new Map<string, Set<string>>();
+  for (const { element, data } of edgesOf(before)) {
+    const edge = byId.get(element.id);
+    const next = edge && live(edge) ? mindmapDataOf(edge.customData) : null;
+    for (const id of [data.parent, data.child]) {
+      if (next?.role === "edge" && (next.parent === id || next.child === id)) continue;
+      if (!removed.has(id)) removed.set(id, new Set());
+      removed.get(id)!.add(element.id);
+    }
+  }
+  if (!removed.size) return after;
+  return after.map((element) => {
+    const detached = removed.get(element.id);
+    if (!detached || !live(element) || !element.boundElements?.length) return element;
+    const boundElements = element.boundElements.filter((ref) => ref.type !== "arrow" || !detached.has(ref.id));
+    return boundElements.length === element.boundElements.length ? element : update(element, { boundElements });
+  });
 }
 
 // ---- 差分を場面に当てる ----

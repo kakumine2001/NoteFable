@@ -7,7 +7,7 @@ import { Blend, CircleMinus, GitBranchPlus, ListPlus, Milestone, Network, Notebo
 import { useEffect, useState, type ReactNode } from "react";
 import { useT } from "@/components/i18n-provider";
 import { msg } from "@/lib/i18n/translate";
-import { composeMindmapScene, findMindmapNode, type CollapsedMindmapNode, type MindmapChange, type MindmapSceneTools, type MindmapSelection, type SceneElement } from "@/lib/whiteboard/mindmap/editing";
+import { composeMindmapScene, detachMindmapEdges, findMindmapNode, type CollapsedMindmapNode, type MindmapChange, type MindmapSceneTools, type MindmapSelection, type SceneElement } from "@/lib/whiteboard/mindmap/editing";
 import type { MindmapSkeleton } from "@/lib/whiteboard/mindmap/elements";
 import { mindmapNodeBox } from "@/lib/whiteboard/mindmap/layout";
 import { type TemplateLabels, type WhiteboardTemplate } from "@/lib/whiteboard/templates";
@@ -50,9 +50,11 @@ function fitAddedNode(elements: SceneElement[], nodeId: string) {
 export function applyMindmapChange(
   api: ExcalidrawImperativeAPI, change: MindmapChange, extraRoots: Iterable<string> = [], { capture = true }: { capture?: boolean } = {},
 ): SceneElements | null {
-  const composed = composeMindmapScene(api.getSceneElementsIncludingDeleted() as unknown as SceneElement[], change, extraRoots, sceneTools);
+  const before = api.getSceneElementsIncludingDeleted() as unknown as SceneElement[];
+  const composed = composeMindmapScene(before, change, extraRoots, sceneTools);
   if (!composed) return null;
-  const next = (change.edit ? fitAddedNode(composed.elements, change.edit) : composed.elements) as unknown as SceneElements;
+  const fitted = change.edit ? fitAddedNode(composed.elements, change.edit) : composed.elements;
+  const next = detachMindmapEdges(before, fitted, sceneTools.update) as unknown as SceneElements;
   const select = change.select && next.some((element) => element.id === change.select && !element.isDeleted) ? change.select : null;
   // 置き直しても何も動かない（ドラッグしても元の場所のまま・文字を変えても大きさが同じ）ときは場面に触れない（取り消しの記録を増やさない）。
   if (!composed.changed && !select) return null;

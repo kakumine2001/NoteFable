@@ -46,7 +46,7 @@ import { applyMindmapChange, fitMindmapNodeToText, MindmapOverlay, templateLabel
 import {
   addMindmapChild, addMindmapSibling, collapsedMindmapNodes, collapseMindmapNode, deleteMindmapNodes, exceedsWhiteboardLimit, expandMindmapNode, expandWithFrameChildren,
   findMindmapNode, includesMindmapNode, liveMindmapNodeIds, mindmapCutExtras, mindmapDropTarget, mindmapFinder, mindmapRemovalCleanup, mindmapRootsOf, mindmapSelection,
-  remapMindmapDuplicateScene, reparentMindmapNode, setMindmapDirection,
+  prepareMindmapRestore, remapMindmapDuplicateScene, reparentMindmapNode, setMindmapDirection,
   type MindmapChange, type SceneElement,
 } from "@/lib/whiteboard/mindmap/editing";
 import { MINDMAP_DATA_KEY, mindmapDataOf, type MindmapDirection } from "@/lib/whiteboard/mindmap/model";
@@ -688,11 +688,13 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
   const runMindmap = useCallback((change: MindmapChange, roots: Iterable<string> = [], options?: { capture?: boolean }) => {
     if (!api || !mounted.current || !editableRef.current) return false;
     // 畳んだ枝を広げると要素の上限を超えるときは、知らせて何もしない（超えたままでは保存できない）。
-    if (exceedsWhiteboardLimit(asScene(api.getSceneElements()), change)) {
+    const elements = asScene(api.getSceneElements());
+    const prepared = prepareMindmapRestore(elements, change);
+    if (exceedsWhiteboardLimit(elements, prepared)) {
       setNotice({ text: msg("This branch can't be expanded: a whiteboard can hold up to {max} elements."), vars: { max: MAX_WHITEBOARD_ELEMENTS } });
       return false;
     }
-    const applied = applyMindmapChange(api, change, roots, options);
+    const applied = applyMindmapChange(api, prepared, roots, options);
     if (applied && change.edit) startEditingNode(change.edit, true);
     return applied !== null;
   }, [api, startEditingNode]);
