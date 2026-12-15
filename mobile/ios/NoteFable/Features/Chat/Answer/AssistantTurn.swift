@@ -11,7 +11,8 @@ struct AssistantTurn: View {
     private let message: UiMessage
     private let sessionId: String?
     private let isLatest: Bool
-    @State private var watchedGeneration = false
+    @State private var watchedGeneration: Bool
+    @State private var firstDeliveredImageId: String?
 
     @Environment(AppEnvironment.self) private var app
 
@@ -19,6 +20,7 @@ struct AssistantTurn: View {
         self.message = message
         self.sessionId = sessionId
         self.isLatest = isLatest
+        _watchedGeneration = State(initialValue: message.generatingImage)
     }
 
     var body: some View {
@@ -35,11 +37,15 @@ struct AssistantTurn: View {
                 ChatActivity(steps: progress, thinking: thinking, startedAt: message.startedAt, thinkingMs: message.thinkingMs)
             }
             if !message.images.isEmpty {
-                GeneratedImageGrid(images: message.images, watchedGeneration: watchedGeneration)
+                // Use the first ID on the delivery frame too, before onChange records it.
+                GeneratedImageGrid(
+                    images: message.images,
+                    freshDeliveryID: watchedGeneration ? (firstDeliveredImageId ?? message.images.first?.id) : nil
+                )
             }
             if message.generatingImage && message.images.isEmpty {
                 GeneratingImagePreview()
-                    .onAppear { watchedGeneration = true }
+                    .padding(.bottom, 13.6)
             }
             if !answerParts.body.isEmpty {
                 // 写完的回答可以选中文字（生成途中是普通 Text，最省）；本文完整的回答选中后菜单里多一个「问 NoteFable」。
@@ -61,7 +67,19 @@ struct AssistantTurn: View {
             actionRow(citations: answerParts.citations)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onDisappear { watchedGeneration = false }
+        .onAppear {
+            if message.generatingImage { watchedGeneration = true }
+        }
+        .onChange(of: message.generatingImage, initial: true) { _, generating in
+            if generating { watchedGeneration = true }
+        }
+        .onChange(of: message.images.first?.id, initial: true) { _, id in
+            if watchedGeneration && firstDeliveredImageId == nil { firstDeliveredImageId = id }
+        }
+        .onDisappear {
+            watchedGeneration = false
+            firstDeliveredImageId = nil
+        }
     }
 
     private func quoteAction(body: String) -> AnswerQuoteAction? {

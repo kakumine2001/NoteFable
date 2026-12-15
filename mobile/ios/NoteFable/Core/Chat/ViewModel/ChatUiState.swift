@@ -184,7 +184,7 @@ struct ChatUiState: Equatable, Sendable {
 
     private var hasActiveTurnOutput: Bool {
         guard let last = messages.last, last.role == .assistant else { return false }
-        return !last.content.isEmpty || !last.images.isEmpty || !last.proposals.isEmpty || last.activity.contains { step in
+        return !last.content.isEmpty || last.generatingImage || !last.images.isEmpty || !last.proposals.isEmpty || last.activity.contains { step in
             if case .proposal = step { return true }
             return false
         }

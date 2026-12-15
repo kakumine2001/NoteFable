@@ -7,6 +7,14 @@ import org.junit.Test
 
 class ChatStreamParserTest {
     @Test
+    fun `only a true generation flag starts the card`() {
+        assertEquals(ChatStreamEvent.ImageGenerating, ChatStreamParser.parseLine("""data: {"generatingImage":true}"""))
+        listOf("false", "{}", "\"true\"", "null").forEach {
+            assertNull(ChatStreamParser.parseLine("""data: {"generatingImage":$it}"""))
+        }
+    }
+
+    @Test
     fun `plain JSON string is a text delta`() {
         val event = ChatStreamParser.parseLine("data: \"Hello\\n世界\"")
         assertEquals(ChatStreamEvent.Delta("Hello\n世界"), event)

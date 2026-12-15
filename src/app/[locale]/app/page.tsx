@@ -1129,28 +1129,31 @@ export default function Home() {
     // 届いた分は会話の state ではなく入れ物（chatStream）に足し、生成中の発言だけを描き直す。
     // 終わり方（完了・失敗・停止）を問わず、呼び出し側が続きを処理する前に発言の一覧へ移す。
     try {
-      const { streamFailed, done } = await readChatEventStream(response.body, (chunk, activityEvents, receivedAt) => {
+      const { streamFailed, done } = await readChatEventStream(response.body, (chunk, activityEvents, receivedAt, generatingImage) => {
         chatStream.store.update(sessionKey, assistantMessageId, (current) => {
           const base = current
             ?? liveReplyOf((sessionMessagesRef.current[sessionKey] ?? []).find((message) => message.id === assistantMessageId));
           // chunk は AI が追加で生成した本文の差分。既存 content の末尾へ連結する。
-          return appendLiveReply(base, chunk, activityEvents, receivedAt - startedAt);
+          return appendLiveReply(base, chunk, activityEvents, receivedAt - startedAt, generatingImage);
         });
       });
       const image = done?.generatedImage;
       if (image && done?.sessionId === resolvedSessionId && done.active && !streamFailed) {
-        // Commit streamed text before replacing its temporary key. Reporting
-        // the image needs the saved ID even when the background refresh fails.
-        commitLiveReply(sessionKey, assistantMessageId);
-        updateCachedMessages(sessionKey, (current) => current.map((message) => {
+        // Swap the live preview for the saved image in one render, including on reruns.
+        const live = chatStream.store.get(sessionKey, assistantMessageId);
+        const commit = () => updateCachedMessages(sessionKey, (current) => current.map((message) => {
           if (message.id === options.localUserId) return { ...message, id: done.userMessageId, renderKey: message.renderKey ?? message.id };
           if (message.id !== assistantMessageId) return message;
           return {
-            ...message, id: done.assistantMessageId, renderKey: message.renderKey ?? message.id,
-            generatedImages: [image], isImageTurn: true, thinkingMs: done.thinkingMs ?? message.thinkingMs,
+            ...message, ...live, id: done.assistantMessageId, renderKey: message.renderKey ?? message.id,
+            generatedImages: [image], isImageTurn: true, isGeneratingImage: false,
+            thinkingMs: done.thinkingMs ?? live?.thinkingMs ?? message.thinkingMs,
             model: done.model ?? message.model, reasoningEffort: done.reasoningEffort ?? message.reasoningEffort,
           };
         }));
+        if (activeMessagesKey() === sessionKey) flushSync(commit);
+        else commit();
+        chatStream.store.remove(sessionKey, assistantMessageId);
       }
       return { sessionId: resolvedSessionId, streamFailed, done };
     } finally {
@@ -1164,7 +1167,7 @@ export default function Home() {
     const live = chatStream.store.get(sessionKey, messageId);
     if (!live) return;
     const commit = () => updateCachedMessages(sessionKey, (current) =>
-      current.map((message) => (message.id === messageId ? withLiveReply(message, live) : message)));
+      current.map((message) => (message.id === messageId ? { ...withLiveReply(message, live), isGeneratingImage: false } : message)));
     if (activeMessagesKey() === sessionKey) flushSync(commit);
     else commit();
     chatStream.store.remove(sessionKey, messageId);
@@ -2083,7 +2086,7 @@ export default function Home() {
       if (partial?.content) {
         // 途中まで届いていた回答は消さず、その後ろに失敗の文を足す（通常の送信と同じ）。
         updateCachedMessages(sessionId, (current) => current.map((message) => message.id === assistantMessageId
-          ? { ...message, content: `${message.content}\n\n${failureText(detail)}`, failed: true,
+          ? { ...message, content: `${message.content}\n\n${failureText(detail)}`, failed: true, isGeneratingImage: false,
             activity: applyActivityEvent(message.activity ?? [], { type: "failure", id: "request-failure", offset: message.content.length + 2, detail }) }
           : message));
       } else {
@@ -2518,6 +2521,7 @@ export default function Home() {
   const hasActiveTurnOutput = liveReplyStarted || Boolean(
     lastMessage?.role === "ASSISTANT" && (
       lastMessage.content.length > 0 ||
+      lastMessage.isGeneratingImage ||
       lastMessage.generatedImages?.length ||
       lastMessage.proposals?.length ||
       lastMessage.activity?.some((step) => step.kind === "proposal" || step.kind === "create_proposal")

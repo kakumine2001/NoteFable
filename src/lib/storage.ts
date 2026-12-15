@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "fs/promises";
+import { mkdir, open, readdir, readFile, rm, stat, writeFile } from "fs/promises";
+import { Readable } from "stream";
 import path from "path";
 import { optionalEnv } from "@/lib/env";
 import { msg } from "@/lib/i18n/translate";
@@ -103,20 +104,42 @@ export async function writeStoredImageAt(storagePath: string, buffer: Buffer, mi
 // 保存先にその画像が無い（Blob の 404、ローカルの ENOENT）。一時的な読み取りの失敗（通信・権限など）と区別したい呼び出し側が使う。
 export class StoredImageNotFoundError extends Error {}
 
+async function openBlobStream(safePath: string, signal?: AbortSignal, useCache = true) {
+  const { get } = await import("@vercel/blob");
+  const blobPath = safePath.replace(/\\/g, "/");
+  const result = await get(blobPath, { access: "private", useCache, abortSignal: signal });
+  if (!result) throw new StoredImageNotFoundError(msg("Stored image not found."));
+  if (result.statusCode !== 200) throw new Error(msg("Stored image not found."));
+  return result.stream;
+}
+
+// Same-origin fallback for clients unable to follow the signed redirect.
+export async function openStoredImageStream(storagePath: string, signal?: AbortSignal) {
+  const safePath = normalizeStoragePath(storagePath);
+  signal?.throwIfAborted();
+  if (hasVercelBlobToken()) return openBlobStream(safePath, signal, false);
+
+  assertStorageConfigured();
+  // Open before sending headers so a missing file can still return 404.
+  const file = await open(path.join(/*turbopackIgnore: true*/ getStorageRoot(), safePath)).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") throw new StoredImageNotFoundError(msg("Stored image not found."));
+    throw error;
+  });
+  try {
+    signal?.throwIfAborted();
+    return Readable.toWeb(file.createReadStream({ signal })) as ReadableStream<Uint8Array>;
+  } catch (error) {
+    await file.close().catch(() => {});
+    throw error;
+  }
+}
+
 export async function readStoredImage(storagePath: string, maxBytes?: number, signal?: AbortSignal) {
   const safePath = normalizeStoragePath(storagePath);
   signal?.throwIfAborted();
 
   if (hasVercelBlobToken()) {
-    const { get } = await import("@vercel/blob");
-    const result = await get(safePath, { access: "private", abortSignal: signal });
-    // get は 404 のときだけ null を返す（それ以外の失敗は例外）。
-    if (!result) throw new StoredImageNotFoundError(msg("Stored image not found."));
-    if (result.statusCode !== 200) {
-      throw new Error(msg("Stored image not found."));
-    }
-
-    const reader = result.stream.getReader();
+    const reader = (await openBlobStream(safePath, signal)).getReader();
     const chunks: Uint8Array[] = [];
     let size = 0;
     try {
@@ -216,20 +239,23 @@ function forgetReadGrants(pathname: string, isPrefix = false) {
   for (const key of [...pendingGrants.keys()]) if (matches(key)) pendingGrants.delete(key);
 }
 
-async function issueReadGrant(pathname: string): Promise<StoredImageReadGrant> {
+async function issueReadGrant(pathname: string, fresh = false): Promise<StoredImageReadGrant> {
   const { issueSignedToken, presignUrl } = await import("@vercel/blob");
   const validUntil = Date.now() + READ_URL_TTL_MS;
   const token = await issueSignedToken({ pathname, operations: ["get"], validUntil });
-  const { presignedUrl } = await presignUrl(token, { operation: "get", pathname, access: "private", validUntil });
+  const { presignedUrl } = await presignUrl(token, {
+    operation: "get", pathname, access: "private", validUntil, ...(fresh && { useCache: false }),
+  });
   return { url: presignedUrl, expiresAt: validUntil };
 }
 
 // Call only after ownership has been checked. Scope the read grant to one image.
 // 同じ画像の、残りが十分ある URL があればそれを返す（同時の発行は 1 回にまとめる）。ローカルの保存先では null。
-export async function getStoredImageReadGrant(storagePath: string): Promise<StoredImageReadGrant | null> {
+export async function getStoredImageReadGrant(storagePath: string, options?: { fresh?: boolean }): Promise<StoredImageReadGrant | null> {
   if (!hasVercelBlobToken()) return null;
   const pathname = normalizeStoragePath(storagePath).replace(/\\/g, "/");
   if (pathname.includes("*")) throw new Error("Wildcard image reads are not allowed.");
+  if (options?.fresh) return issueReadGrant(pathname, true);
   const now = Date.now();
   const cached = readGrants.get(pathname);
   if (cached && cached.expiresAt - now >= READ_URL_REUSE_MIN_REMAINING_MS) {
@@ -257,13 +283,13 @@ export async function getStoredImageReadUrl(storagePath: string) {
 
 // 所有者を確かめたあとの、その 1 枚への転送。ブラウザ自身のキャッシュにだけ（private）、URL の期限の 60 秒前まで
 // （最長 240 秒）覚えさせ、Cookie（身元）が変われば使わせない（Vary: Cookie）。共有キャッシュ（public / s-maxage）には載せない。
-export function storedImageRedirect(grant: StoredImageReadGrant, now = Date.now()) {
+export function storedImageRedirect(grant: StoredImageReadGrant, now = Date.now(), options?: { noStore?: boolean }) {
   const maxAge = Math.min(READ_REDIRECT_MAX_AGE_SECONDS, Math.floor((grant.expiresAt - now - READ_REDIRECT_EXPIRY_MARGIN_MS) / 1000));
   return new Response(null, {
     status: 302,
     headers: {
       Location: grant.url,
-      "Cache-Control": maxAge > 0 ? `private, max-age=${maxAge}` : "private, no-store",
+      "Cache-Control": !options?.noStore && maxAge > 0 ? `private, max-age=${maxAge}` : "private, no-store",
       Vary: "Cookie",
       "Referrer-Policy": "no-referrer",
     },

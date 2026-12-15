@@ -358,7 +358,7 @@ NOTEFABLE_MODELS=[{"id":"gpt-6-luna"},{"id":"claude-haiku-5-5","label":"Claude",
 ```text
 Client -> POST /api/uploads -> @vercel/blob/client 直传临时附件（chat-uploads/）
 Vercel Function -> @vercel/blob (put / get / head / list / del) -> Private Vercel Blob
-/api/attachments/[id]/image -> getStoredImageReadGrant() + storedImageRedirect()（5 分钟单图签名 URL，同一实例内残余 ≥90 秒时复用；302 为 private, max-age ≤240、Vary: Cookie，见 image-flow.md）
+/api/attachments/[id]/image -> getStoredImageReadGrant() + storedImageRedirect()（普通读取复用剩余 ≥90 秒的 5 分钟单图签名 URL，302 为 private, max-age ≤240、Vary: Cookie。新图与重试使用不缓存的源站签名，跳转失败可用 direct=1 核对归属后流式读取，见 image-flow.md）
 PostgreSQL -> 仅保存 storage path / 元数据
 ```
 

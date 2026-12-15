@@ -10,7 +10,7 @@ describe("answer failure text", () => {
   it("translates only explicitly marked system failures through the SSE and storage round trip", () => {
     const content = `Partial answer\n\n${failureText("Page not found.")}`;
     const event = parseChatStreamLine(`data: ${JSON.stringify({ activity: { type: "failure", id: "request-failure", offset: 16, detail: "Page not found." } })}`);
-    if (!event || typeof event === "string") throw new Error("expected failure event");
+    if (!event || typeof event === "string" || !("type" in event)) throw new Error("expected failure event");
     const restored = parseStoredActivity(serializeActivity(applyActivityEvent([], event)));
     const failure = restored?.find((step) => step.kind === "failure");
     expect(failure).toMatchObject({ kind: "failure", offset: 16, detail: "Page not found." });

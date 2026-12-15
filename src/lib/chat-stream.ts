@@ -4,9 +4,10 @@ import { preloadProposalCard } from "@/lib/proposal-card-preload";
 import { syncAutoAppliedProposal } from "@/lib/proposal-sync";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 
-type ChatStreamItem = { text: string } | { activity: ActivityEvent } | { done: ChatStreamDone };
+type ImageGenerating = { generatingImage: true };
+type ChatStreamItem = ImageGenerating | { text: string } | { activity: ActivityEvent } | { done: ChatStreamDone };
 
-// SSE の 1 行を読む。data は本文差分なら JSON 文字列、途中経過なら { activity }、回答の保存の完了なら { done }。
+// SSE の 1 行を読む。data は本文差分なら JSON 文字列、途中経過なら { activity }、画像生成の開始は { generatingImage: true }、回答の保存の完了なら { done }。
 // 読み取れない（JSON でない）行は例外を投げる。知らない形のオブジェクトは null（新しい種類のイベントを足しても壊れない）。
 function parseChatStreamItem(line: string): ChatStreamItem | null {
   const trimmed = line.trim();
@@ -18,18 +19,19 @@ function parseChatStreamItem(line: string): ChatStreamItem | null {
   const data = JSON.parse(payload) as unknown;
   if (typeof data === "string") return { text: data };
   if (!data || typeof data !== "object") return null;
-  const record = data as { activity?: ActivityEvent; done?: unknown };
+  const record = data as { activity?: ActivityEvent; generatingImage?: unknown; done?: unknown };
+  if (record.generatingImage === true) return { generatingImage: true };
   if (record.activity) return { activity: record.activity };
   const done = record.done === undefined ? null : parseChatStreamDone(record.done);
   return done ? { done } : null;
 }
 
-// チャット API の SSE を 1 行ずつ読む。data は本文差分なら JSON 文字列、途中経過なら { activity } になる。
-// 本文差分なら文字列、途中経過ならイベント、それ以外（完了イベントを含む）は null を返す。
-export function parseChatStreamLine(line: string): string | ActivityEvent | null {
+// 本文・途中経過・画像生成の開始を読み、完了イベントは除く。
+export function parseChatStreamLine(line: string): string | ActivityEvent | ImageGenerating | null {
   const item = parseChatStreamItem(line);
   if (!item) return null;
   if ("text" in item) return item.text;
+  if ("generatingImage" in item) return item;
   return "activity" in item ? item.activity : null;
 }
 
@@ -75,7 +77,7 @@ const defaultScheduler: StreamFlushScheduler = (flush, delayMs) => {
 // done は回答を保存できたときにサーバーが最後に送る完了イベント（古いサーバー・失敗・停止では null）。
 export async function readChatEventStream(
   stream: ReadableStream<Uint8Array>,
-  onBatch: (chunk: string, activity: ActivityEvent[], receivedAt: number) => void,
+  onBatch: (chunk: string, activity: ActivityEvent[], receivedAt: number, generatingImage?: boolean) => void,
   options: { schedule?: StreamFlushScheduler; now?: () => number } = {},
 ): Promise<{ streamFailed: boolean; done: ChatStreamDone | null }> {
   const schedule = options.schedule ?? defaultScheduler;
@@ -97,19 +99,20 @@ export async function readChatEventStream(
   let lastFlushAt = Number.NEGATIVE_INFINITY;
   let cancelScheduled: (() => void) | null = null;
 
-  const flush = () => {
+  const flush = (imageStartedAt?: number) => {
     cancelScheduled?.();
     cancelScheduled = null;
-    if (!pendingText && !pendingActivity.length) return;
+    if (!pendingText && !pendingActivity.length && imageStartedAt === undefined) return;
     const chunk = pendingText;
     const activity = pendingActivity;
-    const receivedAt = pendingTextAt ?? pendingFirstAt ?? now();
+    const receivedAt = pendingTextAt ?? imageStartedAt ?? pendingFirstAt ?? now();
     pendingText = "";
     pendingActivity = [];
     pendingTextAt = null;
     pendingFirstAt = null;
     lastFlushAt = now();
-    onBatch(chunk, activity, receivedAt);
+    if (imageStartedAt !== undefined) onBatch(chunk, activity, receivedAt, true);
+    else onBatch(chunk, activity, receivedAt);
   };
   // タイマー・フレームから流したときの onBatch の失敗は、読み取りを止めて呼び出し側へ返す（読み取りの中で流していたときと同じ）。
   let flushError = null as { error: unknown } | null;
@@ -126,9 +129,20 @@ export async function readChatEventStream(
     const receivedAt = now();
     for (const eventText of events) {
       for (const line of eventText.split(/\r?\n/)) {
+        let item: ChatStreamItem | null;
         try {
-          const item = parseChatStreamItem(line);
-          if (!item) continue;
+          item = parseChatStreamItem(line);
+        } catch {
+          // 壊れた行だけ読み飛ばし、受信済みの本文は残す。
+          streamFailed = true;
+          continue;
+        }
+        if (!item) continue;
+        if ("generatingImage" in item) {
+          flush(receivedAt);
+          continue;
+        }
+        try {
           if ("done" in item) {
             done = item.done;
           } else if ("text" in item) {
@@ -150,9 +164,7 @@ export async function readChatEventStream(
             pendingFirstAt ??= receivedAt;
           }
         } catch {
-          // data: 行の JSON が壊れていたら、すでに届いた本文は失わず、その行だけ読み飛ばす。
-          // ただし正常終了でも Completed にはせず、失敗として呼び出し側に知らせる。
-          if (line.trim().startsWith("data:")) streamFailed = true;
+          streamFailed = true;
         }
       }
     }

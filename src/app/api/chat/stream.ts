@@ -30,6 +30,7 @@ import { estimateTokens, fitHistory } from "@/lib/context-budget";
 import type { PageKind } from "@/lib/page-kinds";
 import {
   encodeActivityStreamEvent,
+  encodeImageGeneratingStreamEvent,
   encodeDoneStreamEvent,
   encodeTextStreamEvent,
   formatWebCitations,
@@ -444,9 +445,14 @@ export function streamChatAnswer(
         forwardData(finalBatch.data);
 
         const imageRequest = images?.request();
-        if (imageRequest?.answer && completed) {
-          const text = (assistantText.trim() ? "\n\n" : "") + imageRequest.answer;
-          forwardText(imageGuard.push(guard ? guard.push(text) : text));
+        if (imageRequest && completed) {
+          // Start the card before any caption. This also flushes X-Session-Id for Stop.
+          thinkingMs ??= Date.now() - streamStartedAt;
+          emit(encodeImageGeneratingStreamEvent());
+          if (imageRequest.answer) {
+            const text = (assistantText.trim() ? "\n\n" : "") + imageRequest.answer;
+            forwardText(imageGuard.push(guard ? guard.push(text) : text));
+          }
         }
         if (guard) {
           if (!completed) throw new Error(msg("DeepSeek stream ended before completion. Please retry."));
@@ -464,11 +470,8 @@ export function streamChatAnswer(
         }
 
         if (imageRequest) {
-          // Flush headers so a new chat has its session ID for Stop before the long image request.
-          emit(": image\n\n");
           stagedImage = await stageChatImage(turn, request, imageRequest, stop.signal);
           stop.signal.throwIfAborted();
-          thinkingMs ??= Date.now() - streamStartedAt;
         }
 
         // 読み終えたので、保存の途中で期限や停止による打ち切りが起きないようにする。

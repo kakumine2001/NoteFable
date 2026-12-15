@@ -113,20 +113,52 @@ final class ChatViewModelTests: XCTestCase {
             backend.messageCalls = []
             backend.messagesError = ChatTestError("offline")
             vm.send("illustrate")
+            await clock.advance(by: 1200)
+            backend.events.send(.imageGenerating)
+            await clock.runCurrent()
+            XCTAssertEqual(vm.state.messages.last?.generatingImage, true)
+            XCTAssertEqual(vm.state.messages.last?.imageTurn, true)
+            XCTAssertEqual(vm.state.messages.last?.thinkingMs, 1200)
+            XCTAssertEqual(vm.state.messages.last?.activity.isEmpty, true)
             if !text.isEmpty { backend.events.send(.delta(text: text)) }
+            await clock.advance(by: 30_000)
+            XCTAssertEqual(vm.state.messages.last?.thinkingMs, 1200)
+            XCTAssertEqual(vm.state.messages.last?.generatingImage, true)
             var image = GeneratedImageDto(id: "im", dataUrl: "/api/attachments/im/image", modelLabel: "Nano Banana 3")
             backend.events.send(.done(ChatStreamDone(
-                sessionId: "s1", userMessageId: "u", assistantMessageId: "a", attachments: true, generatedImage: image
+                sessionId: "s1", userMessageId: "u", assistantMessageId: "a", attachments: true, generatedImage: image, thinkingMs: 1100
             )))
             backend.events.close(ChatTestError("reset after done"))
             await clock.advanceUntilIdle()
             image.dataUrl = backend.absoluteUrl(image.dataUrl)
             XCTAssertEqual(backend.messageCalls, ["s1"])
             XCTAssertEqual(vm.state.messages.last?.images, [image])
+            XCTAssertEqual(vm.state.messages.last?.generatingImage, false)
+            XCTAssertEqual(vm.state.messages.last?.imageTurn, true)
+            XCTAssertEqual(vm.state.messages.last?.thinkingMs, 1100)
             XCTAssertEqual(vm.state.messages.last?.id, "a")
             XCTAssertEqual(vm.state.messages.last?.content, text)
             XCTAssertEqual(vm.state.messages.last?.streaming, false)
         }
+    }
+
+    @MainActor
+    func testImageStageFlushesPendingTextAndClearsOnDisconnect() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let vm = await newViewModel(backend, clock)
+        vm.send("Draw a diagram")
+        backend.events.send(.started(sessionId: "s1"))
+        backend.events.send(.delta(text: "Caption"))
+        backend.events.send(.imageGenerating)
+        await clock.runCurrent()
+        XCTAssertEqual(vm.state.messages.last?.content, "Caption")
+        XCTAssertEqual(vm.state.messages.last?.generatingImage, true)
+        backend.events.close(ChatTestError("offline"))
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(vm.state.messages.last?.content, "Caption")
+        XCTAssertEqual(vm.state.messages.last?.generatingImage, false)
+        XCTAssertEqual(vm.state.messages.last?.imageTurn, true)
     }
 
     @MainActor
@@ -1077,6 +1109,16 @@ final class ChatViewModelTests: XCTestCase {
         first.clearQuote()
         XCTAssertNil(saved.quote)
         await clock.advanceUntilIdle()
+    }
+
+    func testHistoryKeepsFailedImageTurnWithoutRevivingDrawingOrChangingOtherReplies() {
+        let local = UiMessage("local-1", .assistant, "Caption", imageTurn: true)
+        let saved = UiMessage("saved", .assistant, "Caption")
+        let merged = carryLocalKeys([local], [saved])
+        XCTAssertTrue(merged[0].imageTurn)
+        XCTAssertFalse(merged[0].generatingImage)
+        XCTAssertTrue(carryLocalKeys(merged, [saved])[0].imageTurn)
+        XCTAssertFalse(carryLocalKeys([local], [UiMessage("saved", .assistant, "Earlier")])[0].imageTurn)
     }
 
     func testReconcileKeepsTheListKeysOfTheTurnThatWasJustSent() {

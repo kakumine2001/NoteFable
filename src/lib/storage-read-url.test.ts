@@ -6,7 +6,7 @@ vi.mock("@/lib/env", () => ({ optionalEnv: (key: string) => (key === "BLOB_READ_
 vi.mock("@vercel/blob", () => ({ issueSignedToken: blob.issue, presignUrl: blob.presign, del: blob.del, list: blob.list, get: blob.get }));
 import {
   deleteStoredImage, deleteStoredPrefix, getStoredImageReadGrant, getStoredImageReadUrl, READ_REDIRECT_MAX_AGE_SECONDS,
-  readStoredImage, resetStoredImageReadGrants, storedImageRedirect,
+  openStoredImageStream, readStoredImage, resetStoredImageReadGrants, storedImageRedirect,
 } from "./storage";
 
 const NOW = new Date("2026-12-01T00:00:00Z").getTime();
@@ -46,6 +46,43 @@ describe("getStoredImageReadGrant", () => {
     await expect(getStoredImageReadGrant("images/*")).rejects.toThrow("Wildcard");
     await expect(getStoredImageReadGrant("../secret.png")).rejects.toThrow("Invalid storage path.");
     expect(blob.issue).toHaveBeenCalledTimes(1);
+  });
+
+  it("bypasses cached and pending grants for origin reads without replacing normal grants", async () => {
+    const path = "images/new.png";
+    let release!: (token: string) => void;
+    blob.issue.mockImplementationOnce(() => new Promise<string>((resolve) => { release = resolve; }));
+    const signing = getStoredImageReadGrant(path);
+    await vi.waitFor(() => expect(blob.issue).toHaveBeenCalledOnce());
+    vi.setSystemTime(NOW);
+    const fresh = await getStoredImageReadGrant(path, { fresh: true });
+    release("normal");
+    const normal = await signing;
+    const retry = await getStoredImageReadGrant(path, { fresh: true });
+    expect(new Set([normal?.url, fresh?.url, retry?.url]).size).toBe(3);
+    expect(await getStoredImageReadGrant(path)).toBe(normal);
+    expect(blob.issue).toHaveBeenCalledTimes(3);
+    for (const call of [2, 3]) {
+      expect(blob.issue).toHaveBeenNthCalledWith(call, { pathname: path, operations: ["get"], validUntil: NOW + 300_000 });
+      expect(blob.presign).toHaveBeenNthCalledWith(call === 2 ? 1 : 3, expect.any(String), {
+        operation: "get", pathname: path, access: "private", validUntil: NOW + 300_000, useCache: false,
+      });
+    }
+    await expect(getStoredImageReadGrant("images/*", { fresh: true })).rejects.toThrow("Wildcard");
+  });
+
+  it("passes through the private origin stream and abort signal without reading bytes", async () => {
+    const controller = new AbortController();
+    const stream = new ReadableStream();
+    blob.get.mockResolvedValueOnce({ statusCode: 200, stream }).mockResolvedValueOnce(null);
+    expect(await openStoredImageStream("images/./new.png", controller.signal)).toBe(stream);
+    expect(stream.locked).toBe(false);
+    expect(blob.get).toHaveBeenCalledWith("images/new.png", { access: "private", useCache: false, abortSignal: controller.signal });
+    await expect(openStoredImageStream("missing")).rejects.toThrow("Stored image not found");
+    await expect(openStoredImageStream("../secret")).rejects.toThrow("Invalid storage path");
+    controller.abort();
+    await expect(openStoredImageStream("images/new.png", controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    expect(blob.get).toHaveBeenCalledTimes(2);
   });
 
   it("reuses the same signed URL while at least 90 seconds remain, then signs a new one", async () => {
@@ -125,6 +162,7 @@ describe("storedImageRedirect", () => {
 
   it("lets only the browser keep the redirect, up to 240 seconds and at least 60 seconds before the link expires", () => {
     const fresh = storedImageRedirect(grant(300), NOW);
+    expect(storedImageRedirect(grant(300), NOW, { noStore: true }).headers.get("Cache-Control")).toBe("private, no-store");
     expect(fresh.status).toBe(302);
     expect(fresh.headers.get("Location")).toBe("https://blob.example/a.png?sig=x");
     expect(fresh.headers.get("Cache-Control")).toBe(`private, max-age=${READ_REDIRECT_MAX_AGE_SECONDS}`);

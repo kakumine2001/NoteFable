@@ -298,6 +298,8 @@ final class FixtureTransportTests: XCTestCase {
                     sawStarted = true
                 case .activity:
                     sawActivity = true
+                case .imageGenerating:
+                    XCTFail("The text-only fixture should not start image generation")
                 case .delta(let chunk):
                     text += chunk
                 case .done:

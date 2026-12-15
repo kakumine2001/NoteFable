@@ -3038,7 +3038,7 @@ describe("chat-generated images", () => {
     const raw = await post(model);
     expect(raw).toContain('"attachments":true');
     expect(raw).not.toMatch(/private|base64|generate_image|Request failed/);
-    expect(raw).toMatch(/^: image\n\n/);
+    expect(raw).toMatch(/^data: \{"generatingImage":true\}\n\n/);
     const { id } = mocks.createMessage.mock.calls.at(-1)?.[0].data.attachments.create;
     expect(raw).toContain(`"dataUrl":"/api/attachments/${id}/image"`);
     expect(mocks.fetch).toHaveBeenCalledTimes(2);
@@ -3062,7 +3062,7 @@ describe("chat-generated images", () => {
       ? { attachments: [{ filename: "cat.png", mimeType: "image/png", imageStoragePath: "owned.png", size: 90 }] } : null);
     mocks.fetch.mockResolvedValueOnce(intent("gpt", { ...call, source, answer })).mockResolvedValueOnce(result());
     const raw = await post();
-    expect(raw).toContain(answer);
+    expect(raw).toContain('data: {"generatingImage":true}\n\ndata: "' + answer);
     expect(raw).toContain('"attachments":true');
     expect(mocks.fetch.mock.calls[1][0]).toMatch(/images\/edits$/);
     expect(mocks.fetch.mock.calls[1][1].body.getAll("image")).toHaveLength(source === "both" ? 2 : 1);
@@ -3088,6 +3088,27 @@ describe("chat-generated images", () => {
       expect(mocks.consumeUsage).toHaveBeenCalledTimes(2);
     } finally {
       mocks.geminiImages = false;
+    }
+  });
+
+  it("excludes rendering time from image-only thinking time and stores no transient activity", async () => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      mocks.fetch.mockImplementationOnce(async () => {
+        clock.mockReturnValue(now + 1200);
+        return intent("gpt");
+      }).mockImplementationOnce(async () => {
+        clock.mockReturnValue(now + 31_200);
+        return result();
+      });
+      const raw = await post();
+      expect(raw).toContain('"thinkingMs":1200');
+      const saved = mocks.createMessage.mock.calls.at(-1)?.[0].data;
+      expect(saved.thinkingMs).toBe(1200);
+      expect(saved.activity).toBeFalsy();
+    } finally {
+      clock.mockRestore();
     }
   });
 

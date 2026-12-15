@@ -21,7 +21,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.unit.dp
+import com.kakumine.notefable.BuildConfig
 import com.kakumine.notefable.R
+import com.kakumine.notefable.data.ActivityStep
 import com.kakumine.notefable.data.GeneratedImageDto
 import org.junit.Rule
 import org.junit.Test
@@ -59,6 +61,38 @@ class GeneratedImageCardTest {
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/auto-image-versions.png")
         compose.onNodeWithContentDescription(app.getString(R.string.previous_version)).performClick()
         assertEquals("first", selected)
+    }
+
+    @Test
+    fun `attachment retries refresh the grant then switch to direct reads`() {
+        val path = "/api/attachments/pic-1/image"
+        for (url in listOf(path, BuildConfig.BASE_URL + path)) {
+            assertEquals(url, effectiveUrl(url, 0))
+            assertEquals("$url?retry=1", effectiveUrl(url, 1))
+            assertEquals("$url?retry=2&direct=1", effectiveUrl(url, 2))
+            assertEquals("$url?retry=3&direct=1", effectiveUrl(url, 3))
+        }
+        for (url in listOf(inlinePng, "/api/pages/files?key=x", "https://external.invalid$path")) {
+            assertEquals(url, effectiveUrl(url, 2))
+        }
+    }
+
+    @Test
+    fun `mid-chat generation keeps the drawing during attachment loading`() {
+        val status = RuntimeEnvironment.getApplication().getString(R.string.generating_image)
+        var message by mutableStateOf(UiMessage("local-1", MessageRole.Assistant, "", streaming = true))
+        compose.mainClock.autoAdvance = false
+        compose.setContent { NoteFableTheme { AssistantTurn(message, modelLabel = null) } }
+        compose.onAllNodesWithText(status).assertCountEquals(0)
+        message = message.copy(generatingImage = true, imageTurn = true)
+        compose.mainClock.advanceTimeByFrame()
+        compose.onAllNodesWithText(status).assertCountEquals(1)
+        message = message.copy(
+            id = "saved", generatingImage = false, streaming = false,
+            images = listOf(GeneratedImageDto("pic", BuildConfig.BASE_URL + "/api/attachments/pic/image")),
+        )
+        compose.mainClock.advanceTimeByFrame()
+        compose.onAllNodesWithText(status).assertCountEquals(1)
     }
 
     @Test
@@ -104,5 +138,32 @@ class GeneratedImageCardTest {
         compose.mainClock.advanceTimeByFrame()
         compose.onAllNodesWithText(status).assertCountEquals(0)
         compose.onNodeWithContentDescription(app.getString(R.string.image_open)).assertHeightIsAtLeast(144.dp)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(sdk = [35], qualifiers = "w393dp-h852dp-xxhdpi")
+    fun `mid-chat image generation renders drawing card above caption with collapsed thinking`() {
+        val app = RuntimeEnvironment.getApplication()
+        val message = UiMessage(
+            id = "local-1",
+            role = MessageRole.Assistant,
+            content = "NoteFable の構成を1枚にまとめた図を作ったよ。\n\n- 中央のチャットからノート・ホワイトボード・スライドが生まれる流れ",
+            activity = listOf(ActivityStep.Thought("t1", "Plan architecture diagram.")),
+            thinkingMs = 4_000,
+            generatingImage = true,
+            imageTurn = true,
+            streaming = true,
+        )
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            NoteFableTheme {
+                Box(Modifier.padding(16.dp)) { AssistantTurn(message, modelLabel = null) }
+            }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithText(app.getString(R.string.generating_image)).assertIsDisplayed()
+        compose.onNodeWithText("NoteFable の構成を1枚にまとめた図を作ったよ。", substring = true).assertIsDisplayed()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/auto-image-generating-caption.png")
     }
 }

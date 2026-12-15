@@ -14,6 +14,7 @@ export type LiveReply = {
   readonly content: string;
   readonly activity: ActivityStep[] | undefined;
   readonly thinkingMs: number | undefined;
+  readonly isGeneratingImage?: boolean;
 };
 
 export type ChatStreamStore = {
@@ -32,27 +33,28 @@ export type ChatStreamStore = {
 };
 
 // 発言から、届いた分として置き換える欄を取り出す（最初の差分が届く前の値）。
-export function liveReplyOf(message: Pick<Message, "content" | "activity" | "thinkingMs"> | undefined): LiveReply {
-  return { content: message?.content ?? "", activity: message?.activity, thinkingMs: message?.thinkingMs };
+export function liveReplyOf(message: Pick<Message, "content" | "activity" | "thinkingMs" | "isGeneratingImage"> | undefined): LiveReply {
+  return { content: message?.content ?? "", activity: message?.activity, thinkingMs: message?.thinkingMs, isGeneratingImage: message?.isGeneratingImage };
 }
 
 // 届いた 1 回分（本文の差分と途中経過のイベント）を足す。elapsedMs は、送信を始めてからこの回の最初の本文が届くまでの時間。
-// 本文が届き始めた時点までを「考えていた時間」として残す。
-export function appendLiveReply(current: LiveReply, chunk: string, events: readonly ActivityEvent[], elapsedMs: number): LiveReply {
+// 本文が届くか画像生成が始まるまでを「考えていた時間」として残す。
+export function appendLiveReply(current: LiveReply, chunk: string, events: readonly ActivityEvent[], elapsedMs: number, generatingImage?: boolean): LiveReply {
   return {
     content: current.content + chunk,
     activity: events.length ? events.reduce(applyActivityEvent, current.activity ?? []) : current.activity,
-    thinkingMs: current.thinkingMs ?? (chunk ? elapsedMs : undefined),
+    thinkingMs: current.thinkingMs ?? (chunk || generatingImage ? elapsedMs : undefined),
+    isGeneratingImage: generatingImage || current.isGeneratingImage,
   };
 }
 
 export function withLiveReply(message: Message, live: LiveReply): Message {
-  return { ...message, content: live.content, activity: live.activity, thinkingMs: live.thinkingMs };
+  return { ...message, ...live, isImageTurn: live.isGeneratingImage ? true : message.isImageTurn };
 }
 
-// 回答が何か出し始めたか（本文か、編集・新規ページの提案）。AI キャラクターの「考え中」→「返答中」の切り替えに使う。
+// 回答が何か出し始めたか（本文、画像生成、編集・新規ページの提案）。AI キャラクターの「考え中」→「返答中」の切り替えに使う。
 export function liveReplyHasOutput(live: LiveReply | undefined) {
-  return Boolean(live && (live.content.length > 0 || live.activity?.some((step) => step.kind === "proposal" || step.kind === "create_proposal")));
+  return Boolean(live && (live.isGeneratingImage || live.content.length > 0 || live.activity?.some((step) => step.kind === "proposal" || step.kind === "create_proposal")));
 }
 
 export function createChatStreamStore(): ChatStreamStore {
