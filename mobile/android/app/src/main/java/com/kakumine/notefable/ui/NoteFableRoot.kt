@@ -1133,6 +1133,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                 }
                 NotesHome(
                     state = notes,
+                    showGuestNotice = account.loaded && account.configured && account.user == null,
                     projects = side.projects,
                     projectsLoaded = side.projectsLoaded,
                     projectsFailed = side.projectsFailed,
