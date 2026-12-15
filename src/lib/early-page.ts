@@ -11,7 +11,7 @@ const EARLY_PAGE_MAX_AGE_MS = 15_000;
 // 古い Android WebView ではアプリの JS 自体を解析できない。静的 HTML の時点で案内を出す。
 // ID の形は native-bridge.ts の REVEAL_TARGET と同じ。提案プレビュー（proposal=）はページを開かないので取らない。
 export const EARLY_PAGE_SCRIPT = `(function(){try{
-if(window.NoteFableNative&&(!window.globalThis||!window.ResizeObserver||!Promise.allSettled)){
+if(window.NoteFableNative&&(!window.globalThis||!window.ResizeObserver||!Promise.allSettled||!Array.prototype.at||!window.structuredClone)){
   document.documentElement.setAttribute("data-update-webview","");return;
 }
 var p=new URLSearchParams(location.search);var id=p.get("page");if(!id||p.get("proposal")||!/^[A-Za-z0-9_-]{1,120}$/.test(id))return;window.__nfEarlyPage={id:id,at:Date.now(),response:fetch("/api/pages/"+id,{cache:"no-store"}).then(function(r){return r},function(){return null})}}catch(e){}})();`;

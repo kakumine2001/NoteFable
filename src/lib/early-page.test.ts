@@ -16,8 +16,14 @@ describe("embedded editor bootstrap", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("catches engines that can fetch a page but cannot start the editor, including Android 11 WebView 83", () => {
+    const { setAttribute, fetch } = start({ NoteFableNative: {}, globalThis: {}, ResizeObserver: class {} });
+    expect(setAttribute).toHaveBeenCalledWith("data-update-webview", "");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("does not affect current hosts, standalone pages or proposal previews", () => {
-    const host = { NoteFableNative: {}, globalThis: {}, ResizeObserver: class {} };
+    const host = { NoteFableNative: {}, globalThis: {}, ResizeObserver: class {}, structuredClone };
     for (const window of [host, {}]) {
       const { setAttribute, fetch } = start(window);
       expect(setAttribute).not.toHaveBeenCalled();
