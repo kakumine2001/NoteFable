@@ -21,10 +21,12 @@ export function cropRegion(crop: unknown, bounds?: { width: number; height: numb
   if (![x, y, width, height].every(Number.isFinite) || x < -1e-6 || y < -1e-6) return false;
   const left = Math.ceil(Math.max(0, x));
   const top = Math.ceil(Math.max(0, y));
-  // Never expand a tiny or corrupt crop to expose pixels outside it.
-  const w = Math.min(Math.floor(Math.max(0, x) + width), bounds?.width ?? Infinity) - left;
-  const h = Math.min(Math.floor(Math.max(0, y) + height), bounds?.height ?? Infinity) - top;
-  return w > 0 && h > 0 ? { left, top, width: w, height: h } : false;
+  const right = Math.max(0, x) + width, bottom = Math.max(0, y) + height;
+  // Clamping a materially oversized crop would stretch the remaining pixels
+  // across the element and could move hidden content into a visible frame.
+  if (bounds && (right > bounds.width + 1e-6 || bottom > bounds.height + 1e-6)) return false;
+  if (Math.floor(right) <= left || Math.floor(bottom) <= top) return false;
+  return { left, top, width: Math.floor(right) - left, height: Math.floor(bottom) - top };
 }
 
 // 枠の外にはみ出した部分は白板上でも見えない。画像の中心を基準に、反転・回転後の位置を枠内の座標に移す。
@@ -70,13 +72,13 @@ async function clipToFrame(image: sharp.Sharp, clip: FrameClip) {
   return sharp(data, { raw: { width, height, channels } }).extract({ left, top, width: right - left, height: bottom - top });
 }
 
-async function imageCopy(path: string, crop: Exclude<ReturnType<typeof cropRegion>, false>, clip: FrameClip | null, background: string, signal?: AbortSignal) {
+async function imageCopy(path: string, crop: unknown, clip: FrameClip | null, background: string, signal?: AbortSignal) {
   const bytes = await readStoredImage(path, MAX_NOTE_FILE_BYTES, signal);
   if (signal?.aborted || !sniffImage(bytes)) return null;
   // 実データをデコードし、GIF は先頭フレームのみ、位置情報などのメタデータを除いて渡す。
   const image = sharp(bytes, { limitInputPixels: 80_000_000 }).autoOrient();
-  if (crop) {
-    const bounded = cropRegion({ x: crop.left, y: crop.top, width: crop.width, height: crop.height }, (await image.metadata()).autoOrient);
+  if (crop != null) {
+    const bounded = cropRegion(crop, (await image.metadata()).autoOrient);
     if (!bounded) return null;
     image.extract(bounded);
   }
@@ -124,7 +126,8 @@ export async function readWhiteboardImages(page: AdapterPage, { userId, budget, 
     }
     const clip = frameClip(el, box, typeof el.frameId === "string" ? frames.get(el.frameId) : undefined);
     if (clip === false) continue;
-    const key = JSON.stringify([page.id, ref.path, crop, clip, background]);
+    const bounds = el.crop as Box | null;
+    const key = JSON.stringify([page.id, ref.path, bounds ? [bounds.x, bounds.y, bounds.width, bounds.height] : null, clip, background]);
     if (batch.has(key) || budget.sent.has(key)) {
       repeated.set(el.id, key);
       continue;
@@ -146,7 +149,7 @@ export async function readWhiteboardImages(page: AdapterPage, { userId, budget, 
     }
     attempts++;
     // 欠損・破損した 1 枚があっても、ほかの画像とページ本文は返す。
-    const copy = await imageCopy(ref.path, crop, clip, background, signal).catch(() => null);
+    const copy = await imageCopy(ref.path, el.crop, clip, background, signal).catch(() => null);
     if (!copy) {
       failedKeys.add(key);
       failed.push(el.id);

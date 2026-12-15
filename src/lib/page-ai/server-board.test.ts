@@ -85,12 +85,15 @@ describe("whiteboard pixels and transfer into a slide", () => {
   it("bounds a crop by the oriented source and never widens a subpixel crop to the original", async () => {
     const cropped = imageBoard(ownedPath);
     const photo = cropped.data.elements[1];
-    Object.assign(photo, { crop: { x: 100, y: -1e-12, width: 200, height: 100.01 } });
+    Object.assign(photo, { crop: { x: 100, y: -1e-12, width: 100.00000001, height: 100.00000001 } });
     const target = { scope: "snapshot" as const, frameId: "f" };
     const blue = await renderBoard(cropped, target, "u1");
     expect(blue?.missingImages).toBe(0);
     expect((await sharp(blue!.buffer).stats()).channels[2].min).toBeGreaterThan(245);
-    for (const crop of [{ x: 0.2, y: 0, width: 0.2, height: 10 }, { x: 300, y: 0, width: 20, height: 90 }]) {
+    for (const crop of [
+      { x: 0.2, y: 0, width: 0.2, height: 10 }, { x: 300, y: 0, width: 20, height: 90 },
+      { x: 100, y: 0, width: 200, height: 100 }, { x: 100, y: 0, width: 100.1, height: 100 },
+    ]) {
       Object.assign(photo, { crop });
       const result = await renderBoard(cropped, target, "u1");
       expect(result?.missingImages).toBe(1);
@@ -98,6 +101,16 @@ describe("whiteboard pixels and transfer into a slide", () => {
       expect(channels[0].min).toBeGreaterThan(75);
       expect(channels[2].min).toBeGreaterThan(80);
     }
+  });
+
+  it("does not stretch pixels from an oversized source crop into an otherwise empty frame", async () => {
+    const source = imageBoard(ownedPath);
+    Object.assign(source.data.elements[0], { x: 110, width: 90 });
+    Object.assign(source.data.elements[1], { x: 0, y: 0, width: 200, height: 100, crop: { x: 0, y: 0, width: 200, height: 100 } });
+    mocks.read.mockResolvedValueOnce(await png("red"));
+    const rendered = await renderBoard(source, { scope: "snapshot", frameId: "f" }, ctx.userId);
+    expect(rendered?.missingImages).toBe(1);
+    expect((await sharp(rendered!.buffer).stats()).channels[1].min).toBeGreaterThan(60);
   });
 
   it("keeps other content for unavailable owned images and reports partial snapshots without exposing file paths", async () => {

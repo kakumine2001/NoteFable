@@ -82,6 +82,18 @@ describe("whiteboard image reads", () => {
     expect(read).toHaveBeenCalledExactlyOnceWith(path(1), MAX_NOTE_FILE_BYTES, undefined);
   });
 
+  it("rejects an oversized crop without stretching pixels across a frame or charging the image budget", async () => {
+    const page = board([
+      { id: "frame", type: "frame", x: 40, y: 0, width: 24, height: 16 },
+      picture(1, { frameId: "frame", x: 0, y: 0, width: 64, height: 16, crop: { x: 0, y: 0, width: 64, height: 16 } }),
+    ], { f1: file(1) });
+    const ctx = context();
+    const result = await readWhiteboardImages(page, ctx);
+    expect(result?.text).toContain('Could not load images for ["pic1"]');
+    expect(result?.images).toHaveLength(0);
+    expect(ctx.budget.sent.size).toBe(0);
+  });
+
   it("clips frame children, including flipped and rotated copies, to what is visible", async () => {
     read.mockResolvedValue(await sharp({ create: { width: 64, height: 32, channels: 3, background: "red" } })
       .composite([{ input: { create: { width: 32, height: 32, channels: 3, background: "blue" } }, left: 32, top: 0 }])
