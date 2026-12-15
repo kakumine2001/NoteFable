@@ -45,6 +45,15 @@ export function isStructurallyEqual(a: unknown, b: unknown): boolean {
   return true;
 }
 
+function keepTurnDisplay(saved: Message, previous: Message): Message {
+  const renderKey = previous.renderKey ?? previous.id;
+  // A failed or stopped image turn has no saved attachment to suppress the chat model label.
+  if (previous.isImageTurn && !previous.generatedImages?.length && previous.content === saved.content) {
+    return { ...saved, renderKey, isImageTurn: true };
+  }
+  return { ...saved, renderKey };
+}
+
 /**
  * サーバーから再取得した履歴へ差し替える際、すでに画面に出ている発言の React key（renderKey）を引き継ぐ。
  * - ID が一致する保存済み発言は、それまでの renderKey をそのまま維持する。
@@ -73,7 +82,7 @@ export function reconcileFetchedMessages(
     if (!existing) return message;
     const renderKey = existing.renderKey;
     usedKeys.add(renderKey ?? message.id);
-    const next = renderKey ? { ...message, renderKey } : message;
+    const next = renderKey ? keepTurnDisplay(message, existing) : message;
     // 内容が変わっていない発言は手元のオブジェクト参照を維持し、memo 済みの ChatMessage の無駄な再描画を防ぐ。
     return isStructurallyEqual(existing, next) ? existing : next;
   });
@@ -97,7 +106,7 @@ export function reconcileFetchedMessages(
           const inheritedKey = candidate.renderKey ?? candidate.id;
           if (!usedKeys.has(inheritedKey)) {
             usedKeys.add(inheritedKey);
-            result[start + offset] = { ...result[start + offset], renderKey: inheritedKey };
+            result[start + offset] = keepTurnDisplay(result[start + offset], candidate);
           }
         }
       }

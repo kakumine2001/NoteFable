@@ -20,6 +20,8 @@ describe("parseChatStreamLine", () => {
     expect(parseChatStreamLine('  data:"\\n"  ')).toBe("\n");
     const event = { type: "tool", id: "1", status: "running", name: "read_note" };
     expect(parseChatStreamLine(`data: ${JSON.stringify({ activity: event })}`)).toEqual(event);
+    expect(parseChatStreamLine('data: {"generatingImage":true}')).toEqual({ generatingImage: true });
+    expect(parseChatStreamLine('data: {"generatingImage":"true"}')).toBeNull();
     expect(parseChatStreamLine("data: {}")).toBeNull();
     expect(parseChatStreamLine("data: [DONE]")).toBeNull();
     expect(parseChatStreamLine("data:")).toBeNull();
@@ -119,6 +121,25 @@ describe("readChatEventStream coalescing and completion", () => {
   }
 
   const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("flushes the generation marker immediately before the caption, outside activity", async () => {
+    const scheduler = manualScheduler();
+    const source = controlledStream();
+    let clock = 10;
+    const batch = vi.fn();
+    const reading = readChatEventStream(source.stream, batch, { schedule: scheduler.schedule, now: () => clock });
+    source.push('data: {"activity":{"type":"thought","id":"t","delta":"x"}}\n\ndata: {"generatingImage":false}\n\n');
+    await tick();
+    expect(batch).not.toHaveBeenCalled();
+    clock = 45;
+    source.push('data: {"generatingIm');
+    source.push('age":true}\n\ndata: "Caption"\n\n');
+    await tick();
+    expect(batch).toHaveBeenCalledExactlyOnceWith("", [{ type: "thought", id: "t", delta: "x" }], 45, true);
+    source.close();
+    expect((await reading).streamFailed).toBe(false);
+    expect(batch).toHaveBeenLastCalledWith("Caption", [], 45);
+  });
 
   it("merges many network chunks into one render per scheduled frame and records when text first arrived", async () => {
     const scheduler = manualScheduler();

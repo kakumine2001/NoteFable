@@ -1839,8 +1839,8 @@ final class ChatViewModel {
         var flushTask: Task<Void, Never>?
     }
 
-    private func flush(_ buffer: StreamBuffer, _ run: TurnRun, _ assistantId: String, startedAt: Int) {
-        if buffer.pending.isEmpty && buffer.events.isEmpty { return }
+    private func flush(_ buffer: StreamBuffer, _ run: TurnRun, _ assistantId: String, startedAt: Int, startImage: Bool = false) {
+        if !startImage && buffer.pending.isEmpty && buffer.events.isEmpty { return }
         let chunk = buffer.pending
         buffer.pending = ""
         let events = buffer.events
@@ -1849,8 +1849,11 @@ final class ChatViewModel {
         updateAssistant(run, assistantId) {
             $0.content += chunk
             $0.activity = Activity.apply($0.activity, events)
-            // 正文开始出现前的时间就是"思考了多久"。
-            if $0.thinkingMs == nil, !chunk.isEmpty { $0.thinkingMs = receivedAt - startedAt }
+            if startImage {
+                $0.generatingImage = true
+                $0.imageTurn = true
+            }
+            if $0.thinkingMs == nil, startImage || !chunk.isEmpty { $0.thinkingMs = receivedAt - startedAt }
         }
     }
 
@@ -1892,6 +1895,8 @@ final class ChatViewModel {
                 case .delta(let text):
                     buffer.pending += text
                     scheduleFlush(buffer, run, assistantId, startedAt: startedAt)
+                case .imageGenerating:
+                    flush(buffer, run, assistantId, startedAt: startedAt, startImage: true)
                 case .activity(let payload):
                     // 进度条与提案卡片的事件；服务端追加的失败文的位置另外记下，并把本回合标为出错（不播完成反馈）。
                     if let parsed = Activity.parseEvent(payload) {
@@ -1924,6 +1929,7 @@ final class ChatViewModel {
         if let done, done.active, done.sessionId == sessionId, var image = done.generatedImage {
             image.dataUrl = backend.absoluteUrl(image.dataUrl)
             updateAssistant(run, assistantId) {
+                $0.generatingImage = false
                 $0.images = [image]
                 $0.imageTurn = true
                 $0.thinkingMs = done.thinkingMs ?? $0.thinkingMs

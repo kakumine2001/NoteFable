@@ -27,6 +27,17 @@ describe("appendLiveReply", () => {
     expect(live.activity).toHaveLength(1);
   });
 
+  it("keeps the image stage and freezes thinking at the first text or image", () => {
+    const live = appendLiveReply(liveReplyOf(assistant), "", [], 900, true);
+    expect(liveReplyHasOutput(live)).toBe(true);
+    const caption = appendLiveReply(live, "Caption", [], 1200);
+    const message = withLiveReply(assistant, caption);
+    expect(message).toMatchObject({ isGeneratingImage: true, isImageTurn: true, thinkingMs: 900, content: "Caption" });
+    expect(liveReplyOf(message)).toEqual(caption);
+    const earlier = appendLiveReply(liveReplyOf(assistant), "Hi", [], 300);
+    expect(appendLiveReply(earlier, "", [], 1000, true).thinkingMs).toBe(300);
+  });
+
   it("reports output once text or a proposal arrives", () => {
     expect(liveReplyHasOutput(undefined)).toBe(false);
     expect(liveReplyHasOutput(liveReplyOf(assistant))).toBe(false);

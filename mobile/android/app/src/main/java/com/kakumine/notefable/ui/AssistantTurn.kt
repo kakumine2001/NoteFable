@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import coil3.compose.AsyncImage
+import com.kakumine.notefable.BuildConfig
 import com.kakumine.notefable.R
 import com.kakumine.notefable.NoteFableApp
 import com.kakumine.notefable.data.ActivityStep
@@ -104,7 +105,12 @@ internal fun AssistantTurn(
     val saveImage = rememberImageSaver()
     // A remounted, already finished row may still have an inline source. Only reveal a
     // result in a row that was showing its generation placeholder.
-    val watchedGeneration = remember(message.key) { message.generatingImage }
+    var watchedGeneration by remember(message.key) { mutableStateOf(message.generatingImage) }
+    var firstDeliveredImageId by remember(message.key) { mutableStateOf<String?>(null) }
+    if (message.generatingImage) watchedGeneration = true
+    if (watchedGeneration && firstDeliveredImageId == null && message.images.isNotEmpty()) {
+        firstDeliveredImageId = message.images.first().id
+    }
     // 网页 shouldShowThinking：还在等、没有正文也没有图片。
     val thinking = message.streaming && !message.generatingImage && message.content.isEmpty() && message.images.isEmpty()
     val displayed = remember(
@@ -156,7 +162,7 @@ internal fun AssistantTurn(
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         GeneratedImage(
                             image = image,
-                            watchedGeneration = watchedGeneration,
+                            isFreshDelivery = watchedGeneration && image.id == firstDeliveredImageId,
                             onOpen = { displayedImage ->
                                 openViewer(
                                     ViewerImage(
@@ -173,7 +179,9 @@ internal fun AssistantTurn(
                 }
             }
         }
-        if (message.generatingImage && message.images.isEmpty()) GeneratingImagePreview()
+        if (message.generatingImage && message.images.isEmpty()) {
+            Box(Modifier.padding(bottom = 13.6.dp)) { GeneratingImagePreview() }
+        }
         if (displayed.body.isNotEmpty()) {
             val answer = @Composable { menu: Modifier ->
                 SelectionContainer(menu) {
@@ -394,12 +402,19 @@ private fun AnswerActionsBar(
     }
 }
 
+private val attachmentImagePath = Regex("/api/attachments/[a-zA-Z0-9_-]+/image")
+
+internal fun effectiveUrl(baseUrl: String, attempt: Int): String {
+    if (attempt <= 0 || !attachmentImagePath.matches(baseUrl.removePrefix(BuildConfig.BASE_URL.trimEnd('/')))) return baseUrl
+    return if (attempt == 1) "$baseUrl?retry=1" else "$baseUrl?retry=$attempt&direct=1"
+}
+
 // .generated-image-shell + .generated-image-download：圆角 16、淡色内细线（浅色 .06 / 深色 .10）；
 // 整图可点打开全屏查看器；右下角 36 圆形下载键（44 触控区、视觉端距底与末端均为 12，半透明黑底 .5、白色 20 图标、无阴影）。
 @Composable
 private fun GeneratedImage(
     image: GeneratedImageDto,
-    watchedGeneration: Boolean,
+    isFreshDelivery: Boolean,
     onOpen: (GeneratedImageDto) -> Unit,
     onSave: (GeneratedImageDto) -> Unit,
 ) {
@@ -412,9 +427,15 @@ private fun GeneratedImage(
     val source = remember(image.id, attempt) { image }
     var loaded by remember(image.id, attempt) { mutableStateOf(false) }
     var failed by remember(image.id, attempt) { mutableStateOf(false) }
-    // A history URL replacing a temporary ID from an older server is not a new delivery.
-    val fresh = watchedGeneration && attempt == 0 && source.dataUrl.startsWith("data:")
-    if (failed) {
+    val requestUrl = remember(source.dataUrl, attempt) { effectiveUrl(source.dataUrl, attempt) }
+    val displayedSource = source.copy(dataUrl = requestUrl)
+    val fresh = isFreshDelivery && attempt <= 2
+    if (failed && attempt < 2 && effectiveUrl(source.dataUrl, 1) != source.dataUrl) {
+        LaunchedEffect(image.id, attempt) {
+            delay(if (attempt == 0) 500L else 800L)
+            attempt++
+        }
+    } else if (failed) {
         Box(
             Modifier.fillMaxWidth().height(144.dp).clip(shape).background(Sm.Sidebar)
                 .clickable(role = Role.Button) { attempt++ },
@@ -429,11 +450,11 @@ private fun GeneratedImage(
                 .heightIn(min = if (!loaded && !fresh) 144.dp else 0.dp)
                 .clip(shape)
                 .background(Sm.pick(Color(0xFFFCFCFC), Sm.Sidebar))
-                .clickable(enabled = loaded, role = Role.Button) { onOpen(source) }
+                .clickable(enabled = loaded, role = Role.Button) { onOpen(displayedSource) }
                 .semantics { contentDescription = openDescription },
         ) {
             AsyncImage(
-                model = remember(source.dataUrl) { imageModel(source.dataUrl) },
+                model = remember(requestUrl) { imageModel(requestUrl) },
                 contentDescription = null,
                 contentScale = ContentScale.FillWidth,
                 onSuccess = { loaded = true },
@@ -464,7 +485,7 @@ private fun GeneratedImage(
                 .padding(end = 8.dp, bottom = 8.dp)
                 .size(44.dp)
                 .clip(CircleShape)
-                .clickable(role = Role.Button) { onSave(source) }
+                .clickable(role = Role.Button) { onSave(displayedSource) }
                 .semantics { contentDescription = downloadDescription },
             Alignment.Center,
         ) {

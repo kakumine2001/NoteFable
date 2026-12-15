@@ -17,6 +17,8 @@ sealed interface ChatStreamEvent {
     /** 推理摘要、联网搜索、笔记工具的过程事件（原样保留，原生进度条以后再解析）。 */
     data class Activity(val payload: JsonObject) : ChatStreamEvent
 
+    data object ImageGenerating : ChatStreamEvent
+
     /** 回答已保存（流关闭前最后一条 `{"done":{…}}`）。旧服务端、失败或停止时没有。 */
     data class Done(val info: ChatStreamDone) : ChatStreamEvent
 }
@@ -71,6 +73,7 @@ object ChatStreamParser {
             ?: return null
         return when {
             element is JsonPrimitive && element.isString -> ChatStreamEvent.Delta(element.content)
+            element is JsonObject && element["generatingImage"] == JsonPrimitive(true) -> ChatStreamEvent.ImageGenerating
             element is JsonObject -> element["activity"]?.let {
                 runCatching { ChatStreamEvent.Activity(it.jsonObject) }.getOrNull()
             } ?: element["done"]?.let {

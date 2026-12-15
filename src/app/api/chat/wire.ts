@@ -116,6 +116,10 @@ export function encodeActivityStreamEvent(activity: ActivityEvent) {
   return `data: ${JSON.stringify({ activity })}\n\n`;
 }
 
+export function encodeImageGeneratingStreamEvent() {
+  return `data: ${JSON.stringify({ generatingImage: true })}\n\n`;
+}
+
 export function encodeDoneStreamEvent(done: ChatStreamDone) {
   // 回答を保存できたときだけ、閉じる直前に 1 回送る。古いクライアントは { activity } 以外のオブジェクトを読み飛ばす。
   return `data: ${JSON.stringify({ done })}\n\n`;

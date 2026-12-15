@@ -7,6 +7,12 @@ final class ChatStreamParserTests: XCTestCase {
         XCTAssertEqual(ChatStreamParser.parseLine("data: \"Hello\\n世界\""), .delta(text: "Hello\n世界"))
     }
 
+    func testImageGeneratingIsTransientAndRequiresTrue() {
+        XCTAssertEqual(ChatStreamParser.parseLine(#"data: {"generatingImage":true}"#), .imageGenerating)
+        XCTAssertNil(ChatStreamParser.parseLine(#"data: {"generatingImage":false}"#))
+        XCTAssertNil(ChatStreamParser.parseLine(#"data: {"generatingImage":"true"}"#))
+    }
+
     func testActivityObjectIsSurfacedAsAnActivityEvent() {
         let event = ChatStreamParser.parseLine(#"data: {"activity":{"type":"thought","id":"t1","delta":"hmm"}}"#)
         guard case .activity(let payload)? = event else { return XCTFail("expected an activity event") }

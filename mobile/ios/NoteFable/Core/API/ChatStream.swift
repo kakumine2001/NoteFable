@@ -11,6 +11,8 @@ enum ChatStreamEvent: Equatable, Sendable {
     /// 推理摘要、联网搜索、笔记工具的过程事件（`{"activity":{…}}` 里的那个对象，原样保留，由 Activity 解析）。
     case activity(payload: JSONValue)
 
+    case imageGenerating
+
     /// 回答已保存（流关闭前最后一条 `{"done":{…}}`）。旧服务端、失败或停止时没有。
     case done(ChatStreamDone)
 }
@@ -89,6 +91,7 @@ enum ChatStreamParser {
         case .string(let text):
             return .delta(text: text)
         case .object(let fields):
+            if fields["generatingImage"]?.boolValue == true { return .imageGenerating }
             if case .object? = fields["activity"], let activity = fields["activity"] { return .activity(payload: activity) }
             if case .object? = fields["done"], let raw = fields["done"], let done = ChatStreamDone(raw) { return .done(done) }
             return nil

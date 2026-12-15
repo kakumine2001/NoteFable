@@ -47,20 +47,25 @@ func chatFailureDetail(_ error: Error) -> String {
 /// 否则它进行中的下载等界面状态会被丢掉）。再处理刚发送的这一回合：服务端列表末尾就是它，从两边末尾往前，
 /// 旧列表里还是本地 ID 且角色相同的消息，把它的 key 交给服务端的那条（见 `UiMessage.key`）。
 func carryLocalKeys(_ old: [UiMessage], _ loaded: [UiMessage]) -> [UiMessage] {
-    var keysById: [String: String] = [:]
+    func carry(_ message: UiMessage, from previous: UiMessage) -> UiMessage {
+        var kept = message
+        kept.key = previous.key
+        // Failed or stopped image turns have no attachment in history.
+        if previous.imageTurn, previous.images.isEmpty, previous.content == message.content { kept.imageTurn = true }
+        return kept
+    }
+    var byId: [String: UiMessage] = [:]
     for message in old where !message.id.hasPrefix("local-") && message.key != message.id {
-        keysById[message.id] = message.key
+        byId[message.id] = message
     }
     var result = loaded.map { message -> UiMessage in
-        guard let key = keysById[message.id] else { return message }
-        var kept = message
-        kept.key = key
-        return kept
+        guard let previous = byId[message.id] else { return message }
+        return carry(message, from: previous)
     }
     var i = old.count - 1
     var j = result.count - 1
     while i >= 0, j >= 0, old[i].id.hasPrefix("local-"), old[i].role == result[j].role {
-        result[j].key = old[i].key
+        result[j] = carry(result[j], from: old[i])
         i -= 1
         j -= 1
     }

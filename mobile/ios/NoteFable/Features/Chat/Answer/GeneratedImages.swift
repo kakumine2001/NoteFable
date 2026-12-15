@@ -10,13 +10,13 @@ import UIKit
 /// .generated-image-grid：最宽 576、间距 12、下距 13.6。
 struct GeneratedImageGrid: View {
     let images: [GeneratedImageDto]
-    let watchedGeneration: Bool
+    let freshDeliveryID: String?
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(images) { image in
-                GeneratedImageView(image: image, watchedGeneration: watchedGeneration)
+                GeneratedImageView(image: image, freshDelivery: image.id == freshDeliveryID)
                     .id(app.identityGeneration)
             }
         }
@@ -30,7 +30,7 @@ struct GeneratedImageGrid: View {
 @MainActor
 private struct GeneratedImageView: View {
     let image: GeneratedImageDto
-    let watchedGeneration: Bool
+    let freshDelivery: Bool
 
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
@@ -41,20 +41,20 @@ private struct GeneratedImageView: View {
     @State private var failed = false
     @State private var attempt = 0
 
-    init(image: GeneratedImageDto, watchedGeneration: Bool) {
+    init(image: GeneratedImageDto, freshDelivery: Bool) {
         self.image = image
-        self.watchedGeneration = watchedGeneration
+        self.freshDelivery = freshDelivery
         _source = State(initialValue: image)
     }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        // A history URL replacing a temporary ID from an older server is not a new delivery.
-        let fresh = watchedGeneration && attempt == 0 && source.dataUrl.hasPrefix("data:")
+        let effectiveSource = source.readSource(attempt: attempt, baseURL: app.config.baseURL)
+        let fresh = freshDelivery && attempt <= 2
         Group {
-            if let shown = loaded ?? RemoteImageLoader.cachedImage(source.dataUrl, app: app) {
+            if let shown = loaded ?? RemoteImageLoader.cachedImage(effectiveSource.dataUrl, app: app) {
                 VStack(alignment: .leading, spacing: 6) {
-                    picture(shown, shape: shape)
+                    picture(shown, source: effectiveSource, shape: shape)
                         .overlay {
                             if fresh { PaperReveal().clipShape(shape).allowsHitTesting(false) }
                         }
@@ -84,15 +84,22 @@ private struct GeneratedImageView: View {
             }
         }
         .task(id: attempt) {
-            guard loaded == nil else { return }
-            let result = await RemoteImageLoader.image(source.dataUrl, app: app)
+            guard loaded == nil, !failed else { return }
+            let result = await RemoteImageLoader.image(effectiveSource.dataUrl, app: app)
             guard !Task.isCancelled else { return }
-            loaded = result
-            failed = result == nil
+            if let result {
+                loaded = result
+            } else if attempt < 2, source.readSource(attempt: 1, baseURL: app.config.baseURL).dataUrl != source.dataUrl {
+                try? await Task.sleep(for: .milliseconds(attempt == 0 ? 500 : 800))
+                guard !Task.isCancelled else { return }
+                attempt += 1
+            } else {
+                failed = true
+            }
         }
     }
 
-    private func picture(_ shown: UIImage, shape: RoundedRectangle) -> some View {
+    private func picture(_ shown: UIImage, source: GeneratedImageDto, shape: RoundedRectangle) -> some View {
         ZStack(alignment: .bottomTrailing) {
             Button {
                 router.openImageViewer(

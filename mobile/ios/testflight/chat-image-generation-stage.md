@@ -1,0 +1,1 @@
+Ask for an image in regular chat, with and without an explanation. Check that the drawing stays visible until the image opens with a page turn. On a weak connection, verify that retrying, opening and saving work without generating a second image.

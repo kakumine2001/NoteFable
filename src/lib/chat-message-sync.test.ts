@@ -43,6 +43,16 @@ describe("reconcileFetchedMessages", () => {
     ]);
   });
 
+  it("retains the image turn for the same failed caption without restoring its drawing", () => {
+    const previous = msg("local", "ASSISTANT", "Caption", { isImageTurn: true });
+    const saved = msg(CUID_1, "ASSISTANT", "Caption");
+    const merged = reconcileFetchedMessages([previous], [saved], ["local"]);
+    expect(merged[0].isImageTurn).toBe(true);
+    expect(merged[0].isGeneratingImage).toBeFalsy();
+    expect(reconcileFetchedMessages(merged, [saved])[0].isImageTurn).toBe(true);
+    expect(reconcileFetchedMessages([previous], [{ ...saved, content: "Earlier" }], ["local"])[0].isImageTurn).toBeUndefined();
+  });
+
   it("preserves prior renderKeys across subsequent turns", () => {
     const previous = [
       msg(CUID_1, "USER", "First", { renderKey: "uuid-user-1" }),
