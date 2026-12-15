@@ -4,6 +4,7 @@ import {
   ArrowRight, ArrowUpRight, BookOpen, Check, Copy, FilePenLine, FileText, Folder, Globe, History,
   MessageSquareText, MoreHorizontal, NotebookPen, Paperclip, Presentation, Search, Shapes,
 } from "lucide-react";
+import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, type ReactNode } from "react";
 import { LanguageMenu } from "@/components/language-menu";
@@ -17,6 +18,28 @@ import { saveLocaleIfSignedIn } from "@/lib/account-locale-save";
 import { afterSheetHistory } from "@/lib/use-back-to-close";
 import { useT } from "@/components/i18n-provider";
 import { LandingQuill } from "./landing-quill";
+
+// Add each public listing URL when the corresponding app ships.
+const stores = [
+  { name: "App Store", src: "/stores/app-store.svg", width: 120, height: 40, href: "" },
+  { name: "Google Play", src: "/stores/google-play.png", width: 155, height: 60, href: "" },
+];
+
+function StoreBadges() {
+  const t = useT();
+  const pending = stores.every(store => !store.href);
+  return (
+    <div className="tl-stores">
+      {stores.map(({ name, src, width, height, href }) => {
+        const badge = <Image unoptimized src={src} alt={name} width={width} height={height} />;
+        return href ? <a key={name} href={href}>{badge}</a> : (
+          <span key={name}>{badge}{!pending && t("Coming soon")}</span>
+        );
+      })}
+      {pending && <small>{t("Coming soon")}</small>}
+    </div>
+  );
+}
 
 // 回答が流れてくる様子を、単語ごとの遅延で表す。
 function stream(text: string, emphasis: string) {
@@ -324,6 +347,7 @@ export function ThreadLanding() {
               {before}<span className="tl-mark">{keyword}</span>{after}
             </h1>
             <p className="tl-lede">{t("Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.")}</p>
+            <StoreBadges />
           </div>
           <LandingQuill />
         </section>
@@ -363,7 +387,8 @@ export function ThreadLanding() {
       </main>
 
       <footer className="tl-footer tl-wrap">
-        <span className="tl-brand"><CharacterGraphic characterId={DEFAULT_CHARACTER_ID} size={20} /><span>NoteFable</span></span>
+        <span className="tl-brand"><CharacterGraphic characterId={DEFAULT_CHARACTER_ID} size={26} /><span>NoteFable</span></span>
+        <StoreBadges />
         <div className="tl-footer-end">
           <LanguageMenu className="tl-language" onChoose={onLandingLocale} />
           <nav aria-label={t("Legal")}><Link href="/privacy">{t("Privacy")}</Link><Link href="/terms">{t("Terms")}</Link><Link href="/legal-notice">{t("Commercial disclosure")}</Link></nav>
