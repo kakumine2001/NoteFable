@@ -19,7 +19,7 @@
     <string name="activity_one_project_note">صفحة مشروع واحدة</string>
     <string name="activity_project_notes">%1$s من صفحات المشروع</string>
     <string name="activity_project_instructions">تعليمات المشروع</string>
-    <string name="activity_more">+%1$s أخرى</string>
+    <string name="activity_more">⁦+%1$s⁩ أخرى</string>
     <string name="activity_instructions">التعليمات</string>
     <string name="activity_one_reference_note">صفحة مرجعية واحدة</string>
     <string name="activity_reference_notes">%1$s من الصفحات المرجعية</string>

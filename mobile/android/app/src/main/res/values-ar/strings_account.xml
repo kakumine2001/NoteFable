@@ -8,7 +8,7 @@
     <string name="acct_remove_photo">إزالة صورتي</string>
     <string name="acct_use_google_photo">استخدام صورة Google</string>
     <string name="acct_choose_image">اختر ملف صورة.</string>
-    <string name="acct_photo_too_big">اختر صورة بحجم أقل من 10 MB.</string>
+    <string name="acct_photo_too_big">اختر صورة بحجم أقل من ⁦10 MB⁩.</string>
     <string name="acct_upload_failed">تعذّر رفع تلك الصورة. حاول مرة أخرى.</string>
     <string name="acct_upload_offline">تعذّر رفع تلك الصورة. تحقق من اتصالك بالإنترنت وحاول مرة أخرى.</string>
     <string name="acct_crop_preview">معاينة الصورة. اسحبها أو استخدم مفاتيح الأسهم لتحريكها.</string>
