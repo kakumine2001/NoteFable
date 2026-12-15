@@ -9,7 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from "react-dom";
 import { AppIcon } from "@/components/app-icon";
 import { useI18n, useT } from "@/components/i18n-provider";
-import { findColumnSideTarget, moveBlocksBeside, removeBlocksSafely, type ColumnSideDropTarget } from "@/components/note-columns";
+import { findColumnSideTarget, moveBlocksBeside, moveNoteBlocks, removeBlocksSafely, type ColumnSideDropTarget } from "@/components/note-columns";
 import { msg } from "@/lib/i18n/translate";
 import { NOTE_TEXT_BLOCKS, blockMatchesTarget, canConvertBlock, codeBlockText, copyNoteBlocks, mathTextContent, selectedRootBlocks, targetProps, type NoteBlockTarget } from "@/lib/note-block-actions";
 import {
@@ -446,7 +446,8 @@ export function useNoteBlockSelection({
     const workspaceEl = workspaceRef?.current ?? editorWrapRef.current;
     if (!editable || !workspaceEl) return false;
     const doc = editor.document as unknown as SelectableBlock[];
-    const roots = normalizeBlockSelection(doc, handleIds ?? selectedIdsRef.current);
+    const roots = normalizeBlockSelection(doc, handleIds ?? selectedIdsRef.current, !!handleIds);
+    const hasColumns = roots.some((block) => block.type === "columnList");
     if (!roots.length) return false;
     const rootIds = roots.map((r) => r.id);
     const excludedIds = collectSubtreeIds(doc, rootIds);
@@ -467,7 +468,7 @@ export function useNoteBlockSelection({
       if (clientX < viewRect.left - 48 || clientX > viewRect.right + 48) {
         return null;
       }
-      const sideTarget = findColumnSideTarget(view, clientX, clientY, excludedIds);
+      const sideTarget = !hasColumns && findColumnSideTarget(view, clientX, clientY, excludedIds);
       if (sideTarget) {
         return { kind: "column", target: sideTarget };
       }
@@ -494,6 +495,7 @@ export function useNoteBlockSelection({
         }
       }
       if (!best) return null;
+      if (hasColumns && editor.getParentBlock(best.id)?.type === "column") return null;
       const placement: "before" | "after" = clientY < best.rect.top + best.rect.height / 2 ? "before" : "after";
       if (isNoOpBlockMove(doc, rootIds, best.id, placement)) return null;
       return {
@@ -554,15 +556,13 @@ export function useNoteBlockSelection({
           return;
         }
         // ドラッグ中に完了した画像アップロードなどを古い内容で上書きしない。
-        const current = normalizeBlockSelection(editor.document as unknown as SelectableBlock[], rootIds);
+        const current = normalizeBlockSelection(editor.document as unknown as SelectableBlock[], rootIds, hasColumns);
         if (current.length !== rootIds.length) return;
         if (drop.kind === "vertical") {
           const moved = structuredClone(current);
-          editor.transact(() => {
-            removeBlocksSafely(editor, rootIds);
-            editor.insertBlocks(moved as never[], drop.targetId, drop.placement);
-          });
-          commitSelection(rootIds, rootIds[0], rootIds[rootIds.length - 1]);
+          moveNoteBlocks(editor, rootIds, () => editor.insertBlocks(moved as never[], drop.targetId, drop.placement));
+          const selection = hasColumns ? orderedSelectableBlockIds(current) : rootIds;
+          commitSelection(selection, selection[0], selection[selection.length - 1]);
           focusSelectionSurface();
         } else {
           const movedIds = moveBlocksBeside(editor, current as never[], drop.target.blockId, drop.target.before);
@@ -1044,10 +1044,7 @@ export function useNoteBlockSelection({
           if (liveRoots.length && editor.getBlock(drop.targetId)) {
             const liveIds = liveRoots.map((r) => r.id);
             const movedCopy = structuredClone(liveRoots);
-            editor.transact(() => {
-              removeBlocksSafely(editor, liveIds);
-              editor.insertBlocks(movedCopy as never[], drop.targetId, drop.placement);
-            });
+            moveNoteBlocks(editor, liveIds, () => editor.insertBlocks(movedCopy as never[], drop.targetId, drop.placement));
           }
           clearSelection();
           return;
@@ -1256,10 +1253,7 @@ export function useNoteBlockSelection({
         event.stopPropagation();
         const target = movingUp ? run.siblings[run.startIndex - 1] : run.siblings[run.endIndex + 1];
         const moved = structuredClone(roots);
-        editor.transact(() => {
-          removeBlocksSafely(editor, rootIds);
-          editor.insertBlocks(moved as never[], target.id, movingUp ? "before" : "after");
-        });
+        moveNoteBlocks(editor, rootIds, () => editor.insertBlocks(moved as never[], target.id, movingUp ? "before" : "after"));
         commitSelection(rootIds, rootIds[0], rootIds[rootIds.length - 1]);
         focusSelectionSurface();
         return;
@@ -1278,8 +1272,7 @@ export function useNoteBlockSelection({
           event.preventDefault();
           event.stopPropagation();
           const moved = structuredClone(roots);
-          editor.transact(() => {
-            removeBlocksSafely(editor, rootIds);
+          moveNoteBlocks(editor, rootIds, () => {
             if (prev.children.length) {
               editor.insertBlocks(moved as never[], prev.children[prev.children.length - 1].id, "after");
             } else {
@@ -1293,10 +1286,7 @@ export function useNoteBlockSelection({
           event.preventDefault();
           event.stopPropagation();
           const moved = structuredClone(roots);
-          editor.transact(() => {
-            removeBlocksSafely(editor, rootIds);
-            editor.insertBlocks(moved as never[], run.parent!.id, "after");
-          });
+          moveNoteBlocks(editor, rootIds, () => editor.insertBlocks(moved as never[], run.parent!.id, "after"));
           commitSelection(rootIds, rootIds[0], rootIds[rootIds.length - 1]);
           focusSelectionSurface();
         }

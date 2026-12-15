@@ -82,13 +82,14 @@ export function collectSubtreeIds(blocks: readonly SelectableBlock[], rootIds: r
   return out;
 }
 
-export function normalizeBlockSelection(blocks: readonly SelectableBlock[], rawIds: readonly string[]): SelectableBlock[] {
+export function normalizeBlockSelection(blocks: readonly SelectableBlock[], rawIds: readonly string[], keepColumnLists = false): SelectableBlock[] {
   if (!rawIds.length) return [];
   const wanted = new Set(rawIds);
   const ordered: SelectableBlock[] = [];
   const visit = (list: readonly SelectableBlock[]) => {
     for (const block of list) {
-      if (!isContainerOnlyBlock(block.type) && wanted.has(block.id)) {
+      // テキスト選択をハンドルから動かす場合だけ、選択に含まれる段組みも構造ごと運ぶ。
+      if (wanted.has(block.id) && (!isContainerOnlyBlock(block.type) || (keepColumnLists && block.type === COLUMN_LIST))) {
         ordered.push(block);
       }
       if (block.children.length) {

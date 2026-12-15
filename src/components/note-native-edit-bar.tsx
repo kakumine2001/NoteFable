@@ -5,7 +5,7 @@ import { getMarkRange } from "@tiptap/core";
 import { redoDepth, undoDepth } from "@tiptap/pm/history";
 import { NOTE_TEXT_BLOCKS, blockMatchesTarget, canConvertBlock } from "@/lib/note-block-actions";
 import { BLOCK_COLORS, convertBlocks, duplicateBlocks, paintBlocksColor, type NoteBlockEditorLike } from "@/components/note-block-selection-ui";
-import { removeBlocksSafely } from "@/components/note-columns";
+import { moveNoteBlocks, removeBlocksSafely } from "@/components/note-columns";
 import { buildNoteBlockSelection, normalizeBlockSelection, type SelectableBlock } from "@/lib/note-block-selection";
 import { normalizeQuote } from "@/lib/chat-quote";
 import { postToNative } from "@/lib/native-bridge";
@@ -303,10 +303,7 @@ export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, 
             const move = siblingMoveTarget(editor.document as unknown as SelectableBlock[], ids, command.op === "moveUp" ? "up" : "down");
             if (!move) break;
             const moving = ids.map((id) => editor.getBlock(id)).filter(Boolean);
-            editor.transact(() => {
-              editor.removeBlocks(ids);
-              editor.insertBlocks(moving as never[], move.referenceId, move.placement);
-            });
+            moveNoteBlocks(editor, ids, () => editor.insertBlocks(moving as never[], move.referenceId, move.placement));
             now.selectBlocks(ids, ids[0]);
           }
           break;
