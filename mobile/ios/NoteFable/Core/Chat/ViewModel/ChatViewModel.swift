@@ -1753,18 +1753,20 @@ final class ChatViewModel {
                 }
             }
             let cacheToken = dataCache?.token()
-            let result = await attempt { () -> History in
+            let result = await attempt { () -> (History, ChatJob?) in
                 try await backend.showVersion(sessionId: sessionId, messageId: messageId)
                 try Task.checkCancellation()
-                return try await readHistory(sessionId)
+                let earlierLoad = loadJob
+                return (try await readHistory(sessionId), earlierLoad)
             }
             if job.isCancelled || identity != epoch { return }
             switch result {
-            case .success(let list):
+            case .success(let (list, earlierLoad)):
                 guard streams[sessionId] == nil else { return }
-                // 切换期间离开又回来会另读一次旧历史，不能让它盖回已选版本。后台完成时不碰当前聊天的读取。
+                // 只取消切换成功前的旧读取。之后重新打开触发的更新读取（包括 404）优先。
                 if state.activeSessionId == sessionId {
-                    loadJob?.cancel()
+                    guard loadJob === earlierLoad else { return }
+                    earlierLoad?.cancel()
                     update {
                         $0.messagesLoading = false
                         $0.messagesFailed = false

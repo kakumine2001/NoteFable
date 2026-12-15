@@ -367,6 +367,29 @@ final class ChatTurnActionsTests: XCTestCase {
     }
 
     @MainActor
+    func testOlderVersionHistoryDoesNotCancelTheReopenedChatsNewerDeletionCheck() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let vm = await openChat(backend, clock)
+        let version = ChatDeferred<[MessageDto]>()
+        backend.messagesHandler = { _ in try await version.value() }
+        vm.showVersion("a0")
+        await clock.runCurrent()
+        vm.newChat()
+        let fresh = ChatDeferred<[MessageDto]>()
+        backend.messagesHandler = { _ in try await fresh.value() }
+        vm.openSession("s1")
+        await clock.runCurrent()
+        version.complete([chatDto("u1", "USER", "previous snapshot")])
+        await clock.runCurrent()
+        fresh.fail(ApiException(status: 404, message: "Gone"))
+        await clock.advanceUntilIdle()
+        XCTAssertNil(vm.state.activeSessionId)
+        XCTAssertFalse(vm.state.versionSwitching)
+        XCTAssertEqual(contents(vm), [])
+    }
+
+    @MainActor
     func testDeletingTheSourceOfABackgroundVersionSwitchReleasesItAndIgnoresLateHistory() async {
         let clock = ChatTestClock()
         let backend = newBackend()
