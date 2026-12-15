@@ -179,7 +179,7 @@ describe("DeepSeek chat response boundary", () => {
     ])).toBe("通常の回答\n\nSources:\n- [Apple Support](<https://support.apple.com/zh-cn>)");
     const body = JSON.parse(mocks.fetch.mock.calls[0][1].body);
     // DeepSeek-V4.1-Flash には deepseek_web_search と Notes の function ツールを送り、tool_choice は常に auto にする。
-    expect(body.tools.map((tool: { type: string; name?: string }) => tool.name ?? tool.type)).toEqual(["deepseek_web_search", "search_notes", "list_pages", "list_projects", "read_note", "list_chat_attachments", "read_file", "propose_note_edit", "propose_whiteboard_edit", "propose_slides_edit", "propose_note_create", "propose_whiteboard_create", "propose_slides_create", "generate_image"]);
+    expect(body.tools.map((tool: { type: string; name?: string }) => tool.name ?? tool.type)).toEqual(["deepseek_web_search", "search_notes", "list_pages", "list_projects", "read_note", "list_chat_attachments", "read_file", "propose_note_edit", "propose_whiteboard_edit", "propose_slides_edit", "propose_note_create", "propose_whiteboard_create", "propose_slides_create", "finish_page_draft", "preview_page", "generate_image"]);
     expect(body.tool_choice).toBe("auto");
     expect(body.instructions).toContain("When web search supplies facts, include clickable Markdown links to the sources in the answer.");
     expect(historyQuery()).not.toHaveProperty("take");
@@ -1001,7 +1001,7 @@ describe("OpenAI web search", () => {
       .filter((line) => line.startsWith("data: "))
       .map((line) => JSON.parse(line.slice(6))).filter((data) => typeof data === "string").join("");
     const body = JSON.parse(mocks.fetch.mock.calls[0][1].body);
-    expect(body.tools.map((tool: { type: string; name?: string }) => tool.name ?? tool.type)).toEqual(["web_search", "search_notes", "list_pages", "list_projects", "read_note", "list_chat_attachments", "read_file", "propose_note_edit", "propose_whiteboard_edit", "propose_slides_edit", "propose_note_create", "propose_whiteboard_create", "propose_slides_create", "generate_image"]);
+    expect(body.tools.map((tool: { type: string; name?: string }) => tool.name ?? tool.type)).toEqual(["web_search", "search_notes", "list_pages", "list_projects", "read_note", "list_chat_attachments", "read_file", "propose_note_edit", "propose_whiteboard_edit", "propose_slides_edit", "propose_note_create", "propose_whiteboard_create", "propose_slides_create", "finish_page_draft", "preview_page", "generate_image"]);
     expect(body.tool_choice).toEqual(choice);
     expect(text).toContain("[Example News](<https://example.com/news>)");
     expect(mocks.createMessage.mock.calls.at(-1)?.[0].data.content).toBe(text);
@@ -1979,6 +1979,25 @@ describe("answer budget and failures in the chat route", () => {
   };
   const toolOutputs = (callIndex: number) => JSON.parse(mocks.fetch.mock.calls[callIndex][1].body).input
     .filter((item: { type?: string }) => item.type === "function_call_output");
+
+  it.each(["completed", "failed"])("releases staged copies after a %s answer even without an explicit discard", async outcome => {
+    const { PAGE_ADAPTERS } = await import("@/lib/page-ai/registry");
+    const path = "note-files/user/11111111-1111-1111-1111-111111111111.png";
+    mocks.fetch.mockResolvedValueOnce(toolRound([call("c1", "propose_note_create", { title: "Preview", draft: true })]))
+      .mockResolvedValueOnce(answerRound(outcome === "completed" ? "No changes made." : ""));
+    mocks.runPageTool.mockImplementationOnce((_tool, _args, ctx: { drafts: import("@/lib/page-ai/drafts").PageDrafts }) =>
+      ctx.drafts.stage(PAGE_ADAPTERS.note, { kind: "CREATE", draft: {
+        title: "Preview", icon: null, content: "[Image]", copiedFiles: [path],
+        proposed: { title: "Preview", icon: null, blocks: [
+          { id: "image", type: "image", props: { url: `/api/pages/files?key=${path}`, name: "example.png" }, children: [] },
+        ] },
+      } }));
+    const response = await post("gpt-6-luna");
+    expect(toolOutputs(1)[0].output).toContain('"status":"draft"');
+    if (outcome === "completed") expect(response).toContain("No changes made.");
+    expect(mocks.discardStoredFiles).toHaveBeenCalledExactlyOnceWith([path]);
+    expect(mocks.attachProposals).not.toHaveBeenCalled();
+  });
 
   it("does not make a second proposal for a page whose first proposal from this answer is still pending", async () => {
     mocks.fetch.mockResolvedValueOnce(toolRound([

@@ -133,14 +133,6 @@ vi.mock("@/lib/stored-files", async (load) => ({
   },
   discardStoredFiles: async (paths: string[]) => { files.discarded.push(...paths); },
 }));
-// ホワイトボード・スライドの枠組みは、テスト用の偽アダプター（スライド）で確かめる。ノートは本物のアダプター。
-vi.mock("@/lib/page-ai/registry", async () => {
-  const { noteAdapter } = await import("./note-adapter");
-  const { fakeSlidesAdapter } = await import("./fake-adapter");
-  const { canvasTextAdapter } = await import("./canvas-adapter");
-  const adapters = { note: noteAdapter, whiteboard: canvasTextAdapter("whiteboard"), slides: fakeSlidesAdapter() };
-  return { PAGE_ADAPTERS: adapters, adapterFor: (kind: keyof typeof adapters) => adapters[kind], allAdapters: () => Object.values(adapters) };
-});
 import { applyProposal, attachProposals, discardProposal, proposalContent, proposalImage, proposalsByMessage, saveProposal, undoProposal, type SaveInput } from "./proposals";
 import { FAKE_PNG_BASE64 } from "./fake-adapter";
 

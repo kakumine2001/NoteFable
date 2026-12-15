@@ -14,16 +14,19 @@ const MAX_IMAGE_BYTES = 1024 * 1024;
 const ids = (values: string[]) => `[${values.map(quoteId).join(", ")}]`;
 
 // Excalidraw の crop は向き補正済みの原画像のピクセル座標。壊れていても元の全体は渡さない。
-function cropRegion(crop: unknown) {
+export function cropRegion(crop: unknown, bounds?: { width: number; height: number }) {
   if (crop == null) return null;
   const { x, y, width, height } = crop as Record<string, number>;
   // 端を元の位置まで戻すと、浮動小数点の誤差で 0 がわずかに負になることがある。
   if (![x, y, width, height].every(Number.isFinite) || x < -1e-6 || y < -1e-6) return false;
   const left = Math.ceil(Math.max(0, x));
   const top = Math.ceil(Math.max(0, y));
-  const w = Math.floor(Math.max(0, x) + width) - left;
-  const h = Math.floor(Math.max(0, y) + height) - top;
-  return w > 0 && h > 0 ? { left, top, width: w, height: h } : false;
+  const right = Math.max(0, x) + width, bottom = Math.max(0, y) + height;
+  // Clamping a materially oversized crop would stretch the remaining pixels
+  // across the element and could move hidden content into a visible frame.
+  if (bounds && (right > bounds.width + 1e-6 || bottom > bounds.height + 1e-6)) return false;
+  if (Math.floor(right) <= left || Math.floor(bottom) <= top) return false;
+  return { left, top, width: Math.floor(right) - left, height: Math.floor(bottom) - top };
 }
 
 // 枠の外にはみ出した部分は白板上でも見えない。画像の中心を基準に、反転・回転後の位置を枠内の座標に移す。
@@ -69,12 +72,18 @@ async function clipToFrame(image: sharp.Sharp, clip: FrameClip) {
   return sharp(data, { raw: { width, height, channels } }).extract({ left, top, width: right - left, height: bottom - top });
 }
 
-async function imageCopy(path: string, crop: Exclude<ReturnType<typeof cropRegion>, false>, clip: FrameClip | null, background: string, signal?: AbortSignal) {
+async function imageCopy(path: string, crop: unknown, clip: FrameClip | null, background: string, { budget, signal }: PageImageContext) {
   const bytes = await readStoredImage(path, MAX_NOTE_FILE_BYTES, signal);
   if (signal?.aborted || !sniffImage(bytes)) return null;
   // 実データをデコードし、GIF は先頭フレームのみ、位置情報などのメタデータを除いて渡す。
   const image = sharp(bytes, { limitInputPixels: 80_000_000 }).autoOrient();
-  if (crop) image.extract(crop);
+  if (crop != null) {
+    const bounds = (await image.metadata()).autoOrient;
+    budget.imageSizes.set(path, bounds);
+    const bounded = cropRegion(crop, bounds);
+    if (!bounded) return null;
+    image.extract(bounded);
+  }
   image.resize({ width: 2000, height: 2000, fit: "inside", withoutEnlargement: true,
     ...(clip ? { kernel: sharp.kernel.nearest, fastShrinkOnLoad: false } : {}) }).flatten({ background });
   const visible = clip ? await clipToFrame(image, clip) : image;
@@ -85,7 +94,8 @@ async function imageCopy(path: string, crop: Exclude<ReturnType<typeof cropRegio
   return (await prepareClaudeImage(copy, "image/jpeg", MAX_IMAGE_BYTES)).buffer;
 }
 
-export async function readWhiteboardImages(page: AdapterPage, { userId, budget, signal }: PageImageContext) {
+export async function readWhiteboardImages(page: AdapterPage, context: PageImageContext) {
+  const { userId, budget, signal } = context;
   const { elements, files, appState } = storedToScene(page.data);
   const color = appState.viewBackgroundColor;
   const background = color && /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(color) ? color : "#fff";
@@ -112,8 +122,12 @@ export async function readWhiteboardImages(page: AdapterPage, { userId, budget, 
     if (signal?.aborted) return null;
     const file = typeof el.fileId === "string" && Object.hasOwn(files, el.fileId) ? files[el.fileId] : null;
     const ref = parseNoteFileUrl(file?.dataURL);
-    const crop = cropRegion(el.crop);
-    if (!ref || ref === "empty" || ref.ownerId !== userId || !isImageExtension(ref.extension) || crop === false) {
+    if (!ref || ref === "empty" || ref.ownerId !== userId || !isImageExtension(ref.extension)) {
+      failed.push(el.id);
+      continue;
+    }
+    const crop = cropRegion(el.crop, budget.imageSizes.get(ref.path));
+    if (crop === false) {
       failed.push(el.id);
       continue;
     }
@@ -141,9 +155,11 @@ export async function readWhiteboardImages(page: AdapterPage, { userId, budget, 
     }
     attempts++;
     // 欠損・破損した 1 枚があっても、ほかの画像とページ本文は返す。
-    const copy = await imageCopy(ref.path, crop, clip, background, signal).catch(() => null);
+    const copy = await imageCopy(ref.path, el.crop, clip, background, context).catch(() => null);
     if (!copy) {
-      failedKeys.add(key);
+      // A rejected out-of-bounds crop may round to the same pixel box as a
+      // valid one. Only remember a decode failure against that shared key.
+      if (cropRegion(el.crop, budget.imageSizes.get(ref.path)) !== false) failedKeys.add(key);
       failed.push(el.id);
       continue;
     }

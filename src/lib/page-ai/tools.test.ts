@@ -157,6 +157,18 @@ describe("page tools", () => {
     expect(result.content).toContain("[Truncated");
   });
 
+  it("keeps the start of a short note when the selection or requested block comes later", async () => {
+    const blocks = ["Title", "Intro", "Middle", "Focus", "End"].map((value, i) => ({ ...block("paragraph", [text(value)]), id: "b" + (i + 1) }));
+    mocks.findFirst.mockResolvedValue({ id: "p1", kind: "note", title: "Notes", blocks, updatedAt });
+    for (const ids of [null, ["4", "1"]]) {
+      const result = await runPageTool("read_note", { noteId: "p1", ids, fromBlock: null }, {
+        ...ctx, focusSelection: { pageId: "p1", ids: ["b4"] },
+      });
+      expect(result.content).toContain("[1] Title\n[2] Intro\n[3] Middle\n[4] Focus\n[5] End");
+      expect(result.content).toContain('"block":4');
+    }
+  });
+
   it("never cuts an emoji when truncating a long note", async () => {
     const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
     for (const lead of ["", "a"]) {
@@ -513,6 +525,48 @@ describe("page tools", () => {
         expect(legacy.events?.[0]).not.toHaveProperty("projectId");
       }
       expect(mocks.findProject).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(["note", "whiteboard", "slides"])("maintains project through a revised %s creation draft", async kind => {
+      const { PageDrafts } = await import("./drafts");
+      const context = { ...ctx, drafts: new PageDrafts(ctx.userId, ctx.sessionId), autoApply: true, panelPageId: "panel" };
+      const tool = `propose_${kind}_create`;
+      const value = { ...args, draft: true, ...(kind === "slides" ? { slides: [{ title: "Introduction", body: "Hello" }] } : {}) };
+      mocks.findProject.mockResolvedValueOnce(project);
+      const one = await runPageTool(tool, value, context);
+      expect(one.events).toBeUndefined();
+      const { noteId, version } = JSON.parse(one.content);
+      const two = await runPageTool(`propose_${kind}_edit`, { noteId, version, title: "Final", edits: [], operations: [] }, context);
+      expect(two.isError).toBeFalsy();
+      expect(mocks.createProposal).not.toHaveBeenCalled();
+      mocks.findProject.mockResolvedValueOnce(project);
+      mocks.findFirst.mockResolvedValueOnce({ projectId: "otherProject" });
+      const result = await runPageTool("finish_page_draft", { noteId, version: JSON.parse(two.content).version, action: "submit" }, context);
+      expect(result.events?.[0]).toMatchObject({ title: "Final", pageKind: kind, projectName: "Mail", projectId: "pr", status: "pending" });
+      expect(mocks.apply).not.toHaveBeenCalled();
+      expect(mocks.createProposal).toHaveBeenCalledTimes(1);
+      expect(mocks.findProject).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(["note", "whiteboard", "slides"] as const)("rejects an invalid %s draft destination before asset work", async kind => {
+      const { PageDrafts } = await import("./drafts");
+      const context = { ...ctx, drafts: new PageDrafts(ctx.userId, ctx.sessionId) };
+      const propose = vi.spyOn(PAGE_ADAPTERS[kind].create!, "propose");
+      const run = (placement: object) => runPageTool(`propose_${kind}_create`, { ...args, draft: true, ...placement }, context);
+      try {
+        mocks.findProject.mockResolvedValueOnce(null);
+        expect(await run({})).toMatchObject({ isError: true, content: expect.stringContaining("project was not found") });
+        mocks.findFirst.mockResolvedValueOnce(null);
+        expect(await run({ parentId: "missing" })).toMatchObject({ isError: true, content: expect.stringContaining("parent page was not found") });
+        mocks.findFirst.mockResolvedValueOnce({ id: "parent", projectId: "other" });
+        mocks.findProject.mockResolvedValueOnce(project);
+        expect(await run({ parentId: "parent" })).toMatchObject({ isError: true, content: expect.stringContaining("parentId determines") });
+        expect(await run({ projectId: 3 })).toMatchObject({ isError: true });
+        expect(propose).not.toHaveBeenCalled();
+        expect(context.drafts.pending).toBe(0);
+      } finally {
+        propose.mockRestore();
+      }
     });
 
     it("caps IDs before checking ownership and rejects an unknown or unowned ID", async () => {

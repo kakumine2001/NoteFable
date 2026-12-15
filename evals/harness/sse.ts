@@ -187,6 +187,17 @@ function flattenToolOutputContent(content: unknown): string {
   return parts.join("\n");
 }
 
+// Record the presence of real image bytes at the provider boundary, never
+// the image itself. A text-only "previewed" claim must not pass this check.
+function imageResult(content: unknown): { hasImage?: true } {
+  if (!Array.isArray(content)) return {};
+  return content.some(part => {
+    const bytes = part?.type === "input_image" ? part.image_url?.split(",")[1]
+      : part?.type === "image" ? part.data ?? part.source?.data : null;
+    return typeof bytes === "string" && bytes.length > 80 && /^(?:iVBOR|\/9j\/|UklGR)/.test(bytes);
+  }) ? { hasImage: true } : {};
+}
+
 // ルートが上流 API へ送り返したリクエスト本文から、新たに増えたツール実行結果を抜き出す。
 // OpenAI / DeepSeek は input 配列の function_call_output、Anthropic は messages 内の tool_result ブロックを読む。
 export function extractToolResultsFromRequestBody(
@@ -222,6 +233,7 @@ export function extractToolResultsFromRequestBody(
           round,
           callId: b.tool_use_id,
           output: flattenToolOutputContent(b.content),
+          ...imageResult(b.content),
           ...(b.is_error === true ? { isError: true } : {}),
         });
       }
@@ -241,6 +253,7 @@ export function extractToolResultsFromRequestBody(
         round,
         callId: entry.call_id,
         output: flattenToolOutputContent(entry.result),
+        ...imageResult(entry.result),
         ...(entry.is_error === true ? { isError: true } : {}),
       });
     }
@@ -258,6 +271,7 @@ export function extractToolResultsFromRequestBody(
       round,
       callId: entry.call_id,
       output: flattenToolOutputContent(entry.output),
+      ...imageResult(entry.output),
     });
   }
   return out;

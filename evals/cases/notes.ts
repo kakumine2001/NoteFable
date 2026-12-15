@@ -123,8 +123,6 @@ export const NOTE_CASES: EvalCase[] = [
     id: "notes-append-long-note",
     category: "notes",
     description: "Append a new summary section at the end of a >20,000-character note.",
-    knownIssue:
-      "On current main, read_note truncates notes at 20,000 characters with no range or tail-reading option, so live models cannot see the final block number (123) and insert mid-note instead of after b123.",
     pages: [
       makeNotePage({
         id: "note-long-ds",
@@ -165,6 +163,10 @@ export const NOTE_CASES: EvalCase[] = [
         {
           type: "tool_calls",
           calls: [{ name: "read_note", args: { noteId: "note-long-ds" } }],
+        },
+        {
+          type: "tool_calls",
+          calls: [{ name: "read_note", args: { noteId: "note-long-ds", fromBlock: LONG_NOTE_LAST_BLOCK } }],
         },
         {
           type: "tool_calls",

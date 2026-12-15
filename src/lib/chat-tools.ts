@@ -15,7 +15,7 @@ export type ToolImage = { mimeType: "image/png" | "image/jpeg" | "image/webp"; b
 // code はうまくいかなかった理由の種類。ログの集計にだけ使い、モデルにも画面にも送らない。
 // A terminal tool hands the final answer to the route. Never replay a dangling
 // call in a compaction checkpoint or ask the model to narrate its result.
-export type ToolRun = { finishAnswer?: boolean; content: string; isError?: boolean; label: string; sourceUrl?: string; events?: object[]; images?: ToolImage[]; code?: ToolOutcomeCode };
+export type ToolRun = { finishAnswer?: boolean; hasDrafts?: boolean; content: string; isError?: boolean; label: string; sourceUrl?: string; events?: object[]; images?: ToolImage[]; code?: ToolOutcomeCode };
 export type ToolRunner = (name: string, input: unknown, readSignal?: AbortSignal) => Promise<ToolRun>;
 // argumentsError：引数が JSON として読めなかったときのパーサーの説明。ツールは実行せず、モデルに直させる。
 export type ToolCall = { id: string; name: string; input: unknown; argumentsError?: string };
@@ -111,7 +111,13 @@ export function toolStepsLeft(round: number) {
 // wrapUp：次の要求がツールなしのまとめになる。残りが 2 回以下になったら残りの回数を知らせる。
 export function withBudgetNote(runs: ToolRun[], { round, wrapUp }: { round: number; wrapUp: boolean }): ToolRun[] {
   const left = toolStepsLeft(round);
-  const note = wrapUp ? WRAP_UP_NOTE : left <= 2 ? `(Tool steps left in this answer: ${left})` : "";
+  const budget = wrapUp ? WRAP_UP_NOTE : left <= 2 ? `(Tool steps left in this answer: ${left})` : "";
+  const draft = runs.some(run => run.hasDrafts) && budget
+    ? wrapUp
+      ? "Any draft that did not receive a submission result has expired. Say what was left unsubmitted. Do not claim it was proposed or applied."
+      : "Reserve a step for finish_page_draft. Submit checked drafts now if only one step remains."
+    : "";
+  const note = [budget, draft].filter(Boolean).join(" ");
   if (!note || !runs.length) return runs;
   const last = runs[runs.length - 1];
   return [...runs.slice(0, -1), { ...last, content: `${last.content}\n\n${note}` }];

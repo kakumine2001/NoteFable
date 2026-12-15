@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-vi.mock("@/lib/prisma", () => ({ prisma: {}, databaseSchema: "notefable" }));
+vi.mock("@/lib/prisma", () => ({ prisma: { notePage: { findMany: vi.fn().mockResolvedValue([]) } }, databaseSchema: "notefable" }));
 import { validateCanvasData } from "@/lib/canvas-document";
 import { AdapterError, type AdapterPage } from "@/lib/page-ai/adapter";
 import { whiteboardAdapter } from "@/lib/page-ai/whiteboard-adapter";
@@ -48,6 +48,21 @@ describe("whiteboardAdapter", () => {
 
     assertStrictSchema(whiteboardAdapter.create!.tool.parameters);
     assertStrictSchema(whiteboardAdapter.edit!.tool.parameters);
+  });
+
+  it("checks the current request against new geometry on both proposal paths", async () => {
+    const request = { ...ctx, userRequest: "画一个正方形" };
+    const args = { title: "Shapes", items: [{ type: "rectangle", text: "正方形", ref: "s" }] };
+    const created = await whiteboardAdapter.create!.propose(request, args);
+    expect(created.proposed.data).toMatchObject({ elements: [{ type: "rectangle", width: 128, height: 128, roundness: null }] });
+    const page: AdapterPage = { id: "p", kind: "whiteboard", title: "Shapes", version: 1, updatedAt, icon: null, blocks: [], data: created.proposed.data };
+    const edited = await whiteboardAdapter.edit!.propose(request, page, {
+      title: "Unrequested rename",
+      operations: [{ op: "add_element", elementType: "rectangle", text: "square", x: 0, y: -90, width: 70, height: 20 }],
+    });
+    expect(edited.proposed.title).toBe("Shapes");
+    expect(edited.proposed.data).toMatchObject({ elements: [{}, { type: "rectangle", x: 0, y: -90, width: 70, height: 70, roundness: null }] });
+    await expect(whiteboardAdapter.edit!.propose(request, page, { operations: [] })).rejects.toThrow(AdapterError);
   });
 
   it("proposes creating a whiteboard from Mermaid diagrams, structured items, or empty", async () => {
@@ -207,13 +222,13 @@ describe("whiteboardAdapter", () => {
     expect(edited.summary).toEqual({ created: { s2: edited.focusIds![0] } });
   });
 
-  it("offers the mind-map ops with a nullable parentId and tells the model to keep one call per request", () => {
+  it("offers the mind-map ops with a nullable parentId and explains the single submission boundary", () => {
     const params = whiteboardAdapter.edit!.tool.parameters as { properties: { operations: { items: { properties: Record<string, { enum?: unknown[]; type?: unknown }> } } } };
     const op = params.properties.operations.items.properties;
     expect(op.op.enum).toEqual(expect.arrayContaining(["add_mindmap_child", "add_mindmap_sibling", "move_mindmap_node", "draw", "add_mindmap", "add_diagram", "set_canvas"]));
     expect(op.parentId.type).toEqual(["string", "null"]);
     const description = whiteboardAdapter.edit!.tool.description;
-    expect(description).toContain("Put ALL operations for one request in a single call");
+    expect(description).toContain("Correct drafts by their temporary IDs and submit once");
     expect(description).toContain("cannot be applied after the first one");
     expect(description).toContain("result.created");
   });

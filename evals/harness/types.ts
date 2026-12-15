@@ -90,6 +90,7 @@ export type SlideExpectation = {
 
 // 評価ケースが宣言できるチェック項目。ライブ／スクリプトの両方で同じロジックを使う。
 export type EvalCheck =
+  | { type: "visual_preview"; min?: number }
   | { type: "tool_called"; name: string; min?: number; max?: number }
   | { type: "tool_called_any"; names: string[]; min?: number; max?: number }
   | { type: "tool_not_called"; name: string }
@@ -107,6 +108,10 @@ export type EvalCheck =
       max?: number;
       // 同一ページに対する一致提案の上限件数（任意。複数ページをまたぐケースで 1 ページ 1 提案を強制したいときに使う）。
       maxPerPage?: number;
+      status?: "PENDING" | "APPLIED";
+      singleShape?: "square" | "circle";
+      slideBox?: { id: string; x: number; y: number; w: number; h: number };
+      inlineStyle?: { block: number; text: string; styles: Record<string, string | boolean> };
       // 編集対象ページ ID の一致確認（任意）。
       pageId?: string;
       // 提案タイトルに対する正規表現一致（大文字小文字無視）。
@@ -208,7 +213,8 @@ export type EvalCase = {
   rubric?: EvalRubric;
   // スクリプトモードで使う決定論的な応答列。
   scripted: {
-    turns: ScriptedTurn[];
+    // A later turn may use a temporary draft ID returned by the real route.
+    turns: (ScriptedTurn | ((results: readonly RecordedToolResult[]) => ScriptedTurn))[];
     // 既定は gpt-6-luna と claude-haiku-5-5 の両方または指定モデルで検証する。
     defaultModel?: string;
   };
@@ -225,6 +231,7 @@ export type RecordedToolResult = {
   round: number;
   callId: string;
   output: string;
+  hasImage?: true;
   isError?: boolean;
 };
 

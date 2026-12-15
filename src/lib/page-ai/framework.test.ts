@@ -19,6 +19,9 @@ vi.mock("@/lib/page-ai/registry", async () => {
 });
 
 import { FAKE_PNG_BASE64 } from "./fake-adapter";
+import { createPageImageBudget } from "./adapter";
+import { PageDrafts } from "./drafts";
+import { adapterFor } from "./registry";
 import { pageToolDefinitions, runPageTool } from "./tools";
 
 const ctx = { userId: "mine", sessionId: "s1", excludeMessageIds: [] };
@@ -37,7 +40,7 @@ describe("AI harness framework with a fake slides adapter", () => {
 
   it("defines every tool once: the shared ones, then each adapter's edit and create tools, and the preview tool only for vision models", () => {
     const names = (vision: boolean) => pageToolDefinitions({ vision }).map((tool) => tool.name);
-    expect(names(false)).toEqual(["search_notes", "list_pages", "list_projects", "read_note", "list_chat_attachments", "read_file", "propose_note_edit", "propose_fake_slides_edit", "propose_note_create", "propose_fake_slides_create"]);
+    expect(names(false)).toEqual(["search_notes", "list_pages", "list_projects", "read_note", "list_chat_attachments", "read_file", "propose_note_edit", "propose_fake_slides_edit", "propose_note_create", "propose_fake_slides_create", "finish_page_draft"]);
     expect(names(true)).toEqual([...names(false), "preview_page"]);
     for (const tool of pageToolDefinitions({ vision: true })) {
       expect(tool.parameters).toMatchObject({ type: "object", additionalProperties: false });
@@ -104,5 +107,55 @@ describe("AI harness framework with a fake slides adapter", () => {
     expect(await runPageTool("preview_page", { noteId: "deck", slideId: "missing", elementIds: [] }, { ...ctx, vision: true })).toMatchObject({ isError: true });
     mocks.findFirst.mockResolvedValue({ id: "w1", kind: "whiteboard", title: "Board", icon: null, version: 1, blocks: [], updatedAt, canvas: { segments: [] } });
     expect(await runPageTool("preview_page", { noteId: "w1", slideId: null, elementIds: [] }, { ...ctx, vision: true })).toMatchObject({ isError: true, content: expect.stringContaining("not available") });
+  });
+
+  it("shares the image cap across concurrent reads and never charges failed or cancelled previews", async () => {
+    const args = { noteId: "deck", slideId: "s1", elementIds: [] };
+    const bytes = Buffer.byteLength(FAKE_PNG_BASE64, "base64");
+    const budget = createPageImageBudget(bytes + 10, 1);
+    const run = (target: unknown, signal?: AbortSignal) => runPageTool("preview_page", target, { ...ctx, vision: true, imageBudget: budget, signal });
+    for (const invalid of [{ elementIds: [1] }, { slideId: 1 }, { slideId: "missing" }, { fromBlock: -1 }, { fromBlock: 2 }, { elementIds: ["e"] }]) {
+      expect((await run({ ...args, ...invalid })).isError).toBe(true);
+    }
+    expect((await run(args, AbortSignal.abort())).code).toBe("stopped");
+    const controller = new AbortController();
+    const preview = vi.spyOn(adapterFor("slides") as Required<ReturnType<typeof adapterFor>>, "preview").mockImplementationOnce(async () => {
+      controller.abort();
+      return { mimeType: "image/png", base64: FAKE_PNG_BASE64 };
+    });
+    try {
+      expect((await run(args, controller.signal)).code).toBe("stopped");
+      expect(budget.sent.size).toBe(0);
+      expect(budget.remainingBytes).toBe(bytes + 10);
+      const results = await Promise.all([run(args), run({ ...args, slideId: "s2" })]);
+      expect(results.filter(result => result.images)).toHaveLength(1);
+      expect(results.filter(result => result.isError)).toHaveLength(1);
+      expect(budget.remainingBytes).toBe(10);
+      expect(budget.sent.size).toBe(1);
+      const tooSmall = createPageImageBudget(bytes - 1);
+      expect(await runPageTool("preview_page", args, { ...ctx, vision: true, imageBudget: tooSmall })).toMatchObject({ isError: true });
+      expect(tooSmall.sent.size).toBe(0);
+    } finally {
+      preview.mockRestore();
+    }
+  });
+
+  it("previews the current draft once per distinct revision without publishing a card", async () => {
+    const context = { ...ctx, drafts: new PageDrafts(ctx.userId, ctx.sessionId), vision: true, imageBudget: createPageImageBudget() };
+    const update = async (noteId: string, version: number, text: string) => JSON.parse((await runPageTool("propose_fake_slides_edit", {
+      noteId, version, draft: true, ops: [{ op: "set_title", slideId: "s1", text }],
+    }, context)).content);
+    const first = await update("deck", 2, "Draft");
+    const preview = () => runPageTool("preview_page", { noteId: first.noteId, slideId: "s1" }, context);
+    const seen = await preview();
+    expect(seen.images).toHaveLength(1);
+    expect(seen.content).toContain("unsubmitted draft");
+    expect((await preview()).images).toBeUndefined();
+    const corrected = await update(first.noteId, first.version, "Corrected");
+    expect(corrected.version).toBe(first.version + 1);
+    expect((await preview()).images).toHaveLength(1);
+    expect(context.imageBudget.sent.size).toBe(2);
+    expect(mocks.createProposal).not.toHaveBeenCalled();
+    await context.drafts.close();
   });
 });

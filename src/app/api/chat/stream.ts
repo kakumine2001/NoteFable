@@ -43,6 +43,7 @@ import {
 import { newAnswerId, saveAssistant, saveGeneratedTitle } from "./persistence";
 import { openProviderStream } from "./providers";
 import { createToolRunner, resolveSelectionContext } from "./tool-runner";
+import { splitQuotedMessage } from "@/lib/chat-quote";
 import type { PreparedChatTurn } from "./prepare";
 
 // 利用者が「停止」を押したかを見に行く間隔。停止は別のリクエスト（POST /api/sessions/:id/stop）で会話に書かれる。
@@ -158,6 +159,7 @@ export function streamChatAnswer(
     },
     async start(controller) {
       let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+      let workspaceRunner: ReturnType<typeof createToolRunner> | undefined;
       // 回答の保存に入ったか・保存できたか。保存の失敗は Prisma の例外文ではなく登録済みの文で伝え、保存できた回答には失敗文を足さない。
       let savingAnswer = false;
       let answerSaved = false;
@@ -304,9 +306,11 @@ export function streamChatAnswer(
         }
         const input = [...modelHistory, currentTurn];
         const inputWithTail = [...modelHistory, currentTurnWithTail];
-        const workspaceRunner = modelOption.supportsPageTools
+        workspaceRunner = modelOption.supportsPageTools
           ? createToolRunner({
               userId: user.id,
+              userRequest: splitQuotedMessage(message).body,
+              uiLocale,
               sessionId,
               replacedIds,
               autoApply,
@@ -545,7 +549,6 @@ export function streamChatAnswer(
           title,
           icon: titled.icon,
         })));
-        close();
       } catch (error) {
         // 回答の扱いをここで決める。このあとに届いた停止・期限・切断では変えない（止めた理由は先に来た 1 つだけ）。
         settled = true;
@@ -564,7 +567,6 @@ export function streamChatAnswer(
         await reader?.cancel().catch(() => {});
         if (answerSaved) {
           logHarness("chat.after_save_failed", safeErrorFields(error), "error");
-          close();
           return;
         }
         if (stagedImage) {
@@ -595,7 +597,6 @@ export function streamChatAnswer(
             }).catch((saveError: unknown) => logHarness("chat.save_failed", { phase: "stopped", ...safeErrorFields(saveError) }, "error"));
           }
           await titleTask;
-          close();
           return;
         }
         // 上流 API が途中で失敗しても、すでにユーザーへ返した本文は失わない。
@@ -637,8 +638,11 @@ export function streamChatAnswer(
         }).catch((saveError: unknown) => logHarness("chat.save_failed", { phase: "failure", ...safeErrorFields(saveError) }, "error"));
 
         await titleTask;
-        close();
       } finally {
+        // Unsubmitted copies also belong to this answer on normal completion.
+        // Finish releasing them while the stream is still open.
+        await workspaceRunner?.close().catch((error: unknown) => logHarness("chat.draft_cleanup_failed", safeErrorFields(error), "error"));
+        close();
         // 本文・タイトル・ツールの引数は書かない（数・ID・列挙値だけ）。
         logHarness("chat.answer", {
           sessionId, messageId: answerId, provider: modelOption.provider, model, upstreamModel, effort: reasoning,

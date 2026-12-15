@@ -158,6 +158,10 @@ Vercel 的 `vercel.json` build command 会先运行 `npm run prisma:migrate`，�
 
 `npm run build` 和 `npm run dev` 之前会先跑 `scripts/copy-whiteboard-assets.mjs`（`prebuild` / `predev`）：把白板用的 Excalidraw 字体、Excalidraw 字体子集化 Web Worker 及其静态依赖分块（`subset-worker/`，由 `next.config.ts` 的 Turbopack loader 映射到同源地址）和 pdf.js 的 worker 从 `node_modules` 写到 `public/whiteboard/`（不进仓库，随静态文件部署），白板不从 CDN 读字体（[whiteboard.md](whiteboard.md)）。没有新的环境变量。
 
+### 编辑器视觉检查依赖
+
+`/api/chat` 按需加载白板渲染和数学排版。`@napi-rs/canvas` 和 `@mathjax/src` 由 Node 解析，部署清单显式包含 Excalidraw 的 WOFF2 字体和 MathJax New Computer Modern 字形（含按需加载的双线体、花体和哥特体等动态字形）。数学渲染器只允许从随包提供的本地 SVG 字形目录加载模块。KaTeX 解析受限的公式，只把 MathML 交给 MathJax 生成路径，再由 sharp 输出 PNG。部署时无需加载外部字体、远程图片或浏览器。API 服务的部署清单排除移动端源码与商店素材、文档、评测样例和单独部署的静态资源。提案应用、撤销和消息历史仅使用保存模块，无需加载编辑引擎。没有新增环境变量。
+
 ### Web PR 检查（`.github/workflows/web-pr.yml`）
 
 仓库为公开仓库，GitHub Actions 运行分钟免费。面向 `main` 的**每一个** PR（`opened` / `synchronize` / `reopened`，不设触发级 `paths:` 过滤）都会触发 `Web PR checks`（作业名 `Typecheck, test and lint`，`ubuntu-latest`，20 分钟超时，按 PR 并发去重，`permissions: contents: read`），保证必需状态检查始终上报结果：

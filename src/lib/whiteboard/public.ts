@@ -112,10 +112,9 @@ export function publicWhiteboardScene(
     const y = typeof element.y === "number" ? element.y : undefined;
     if (!effective) {
       // link が外された・外部 URL へ変えられたカード：notefablePage を落とし、link はそのまま残す。
-      // リンクが外されたカードで元ページが共有ツリー外なら、残った文字から非公開タイトルが漏れないよう伏せる。
-      const linkRemoved = element.link === null || (typeof element.link === "string" && !element.link.trim());
+      // リンク削除後も外部リンクへの変更後も、元ページの非公開タイトルが残っている場合がある。
       const origInTree = Object.hasOwn(cardMap, rawCard.id);
-      const label = linkRemoved && !origInTree ? unavailableLabel : null;
+      const label = origInTree ? null : unavailableLabel;
       cardStateByElementId.set(element.id, { label, inTree: null, preserveLink: true, width, height, y });
     } else {
       const inTree = Object.hasOwn(cardMap, effective.id) ? cardMap[effective.id] : null;

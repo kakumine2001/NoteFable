@@ -792,6 +792,12 @@ function evaluateSingleCheck(check: EvalCheck, input: CheckInput): EvalCheckOutc
       return { check, passed: ok, detail: `${check.name} called ${count} time(s) (expected ${range})` };
     }
 
+    case "visual_preview": {
+      const ids = new Set(input.toolCalls.filter(call => call.name === "preview_page").map(call => call.id));
+      const count = input.toolResults?.filter(result => ids.has(result.callId) && result.hasImage).length ?? 0;
+      return { check, passed: count >= (check.min ?? 1), detail: `${count} rendered previews reached the provider` };
+    }
+
     case "tool_called_any": {
       const allowed = new Set(check.names);
       const count = input.toolCalls.filter((call) => allowed.has(call.name)).length;
@@ -915,7 +921,34 @@ function evaluateSingleCheck(check: EvalCheck, input: CheckInput): EvalCheckOutc
       });
 
       for (const targetProposal of matching) {
-        const proposedObj = targetProposal.payload.proposed as { title?: unknown } | undefined;
+        const proposedObj = targetProposal.payload.proposed as { title?: unknown; data?: unknown; blocks?: unknown[] } | undefined;
+        if (check.status && (targetProposal.status !== check.status || !targetProposal.messageId)) {
+          return failProposal(targetProposal, `expected one attached ${check.status} proposal, got ${targetProposal.status}`);
+        }
+        if (check.singleShape) {
+          const elements = liveWhiteboardElements(proposedObj?.data);
+          const [shape] = elements;
+          if (elements.length !== 1 || shape.type !== (check.singleShape === "square" ? "rectangle" : "ellipse") ||
+              typeof shape.width !== "number" || shape.width <= 0 || shape.height !== shape.width || shape.roundness ||
+              shape.opacity === 0 || whiteboardElementText(shape, elements)) {
+            return failProposal(targetProposal, `expected one visible, unlabeled ${check.singleShape} with equal sides and no rounding`);
+          }
+        }
+        if (check.slideBox) {
+          const box = check.slideBox;
+          const el = normalizeDeck(proposedObj?.data).slides.flatMap(slide => slide.elements).find(item => item.id === box.id);
+          if (!el || el.x !== box.x || el.y !== box.y || el.w !== box.w || el.h !== box.h) {
+            return failProposal(targetProposal, "the final slide element did not match the requested box");
+          }
+        }
+        if (check.inlineStyle) {
+          const { block, text, styles } = check.inlineStyle;
+          const content = flattenBlocks(proposedObj?.blocks)[block - 1]?.content;
+          if (!Array.isArray(content) || !content.some(run => run.type === "text" && run.text === text &&
+            Object.entries(styles).every(([key, value]) => run.styles?.[key] === value))) {
+            return failProposal(targetProposal, "the targeted inline style or text was lost");
+          }
+        }
         if (check.titleMatches) {
           const title = String(proposedObj?.title ?? targetProposal.payload.title ?? "");
           if (!new RegExp(check.titleMatches, "i").test(title)) {

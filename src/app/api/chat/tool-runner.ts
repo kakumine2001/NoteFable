@@ -1,6 +1,7 @@
 import sharp from "sharp";
 import { runPageTool } from "@/lib/page-ai/tools";
 import { createPageImageBudget } from "@/lib/page-ai/adapter";
+import { PageDrafts } from "@/lib/page-ai/drafts";
 import { allAdapters } from "@/lib/page-ai/registry";
 import type { ToolRunner } from "@/lib/chat-tools";
 import type { AttachedContextNote } from "@/lib/chat-attached-notes";
@@ -8,7 +9,9 @@ import type { ProjectContext } from "@/lib/chat-project-context";
 import type { ModelProvider } from "@/lib/models";
 import { MAX_CLAUDE_IMAGE_TOTAL_BYTES, MAX_GEMINI_IMAGE_TOTAL_BYTES } from "@/lib/upload-limits";
 import { isCanvasKind, type PageKind } from "@/lib/page-kinds";
-import { msg } from "@/lib/i18n/translate";
+import { createTranslator, msg, type Translate } from "@/lib/i18n/translate";
+import type { Locale } from "@/lib/i18n/locale";
+import { loadMessages } from "@/lib/i18n/messages/load";
 
 // 同じページへの 2 つ目の編集案を止めたときにモデルへ返す説明（1 回の回答で適用できる編集案はページごとに 1 つ）。
 export const PENDING_PROPOSAL_RESULT = "An earlier proposal for this page from this answer is still waiting for the user, and only one proposal per page can be applied from one answer. Do not propose changes to this page again in this answer; describe any further changes in your reply so the user can ask for them after applying the first proposal.";
@@ -88,6 +91,8 @@ export async function pageImageBudgetForInput({ provider, messages }: ImageInput
 // ツールは常にこのリクエストの所有者として実行する。モデルは userId を指定できない。
 export function createToolRunner({
   userId,
+  userRequest,
+  uiLocale,
   sessionId,
   replacedIds,
   autoApply,
@@ -100,6 +105,8 @@ export function createToolRunner({
   onProposalId,
 }: {
   userId: string;
+  userRequest?: string;
+  uiLocale?: Locale;
   sessionId: string;
   replacedIds: string[];
   autoApply: boolean;
@@ -110,13 +117,15 @@ export function createToolRunner({
   cutoffSignal: AbortSignal;
   isClosed: () => boolean;
   onProposalId: (id: string) => void;
-}): ToolRunner {
+}) {
   // この回答で出した、まだ適用されていない編集案のページ。同じページへの 2 つ目の編集案は実行せずにモデルへ返す
   // （同じ版をもとにした 2 つの案は、片方を適用するともう片方が古くなり、両方は適用できない）。
   const editToolNames = new Set(allAdapters().flatMap((adapter) => (adapter.edit ? [adapter.edit.tool.name] : [])));
   const pendingEditPages = new Set<string>();
+  const drafts = new PageDrafts(userId, sessionId);
+  let translator: Promise<Translate> | undefined;
   let imageBudget: ReturnType<typeof pageImageBudgetForInput> | undefined;
-  return async (name, args, readSignal) => {
+  const run: ToolRunner = async (name, args, readSignal) => {
     if (editToolNames.has(name)) {
       const target = (args as { noteId?: unknown } | null)?.noteId;
       const pageId = typeof target === "string" ? target.trim().slice(0, 200) : "";
@@ -125,10 +134,14 @@ export function createToolRunner({
       }
     }
     // 読み取りは停止・時間切れですぐ止める。進行中の提案は保存が終わるまで猶予を残す。
-    const readImages = name === "read_note" && vision;
+    const readImages = (name === "read_note" || name === "preview_page") && vision;
     const signal = readSignal ? AbortSignal.any([cutoffSignal, readSignal]) : cutoffSignal;
+    const describe = uiLocale && uiLocale !== "en" && (name.startsWith("propose_") || name === "finish_page_draft");
     const run = await runPageTool(name, args, {
       userId,
+      userRequest,
+      drafts,
+      ...(describe ? { t: await (translator ??= loadMessages(uiLocale).then(createTranslator)) } : {}),
       sessionId,
       excludeMessageIds: replacedIds,
       autoApply,
@@ -149,6 +162,7 @@ export function createToolRunner({
         else pendingEditPages.add(pageId);
       }
     }
-    return run;
+    return drafts.pending ? { ...run, hasDrafts: true } : run;
   };
+  return Object.assign(run, { close: () => drafts.close() });
 }

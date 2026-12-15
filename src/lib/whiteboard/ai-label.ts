@@ -110,8 +110,8 @@ export function fitContainerLabel(container: WhiteboardElement, label: Whiteboar
     label.originalText = originalText;
     label.fontSize = fontSize;
     label.lineHeight = lineHeightOf(label);
-    label.textAlign = "center";
-    label.verticalAlign = "middle";
+    label.textAlign ??= "center";
+    label.verticalAlign ??= "middle";
     label.autoResize = true;
     const font = fontOf(fontSize);
     const layoutAt = () => {

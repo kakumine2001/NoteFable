@@ -8,7 +8,7 @@ import { MAX_NOTE_TITLE, NoteValidationError, uploadedCoverPath, validateNoteCon
 import { assertNoteFilesOwner } from "@/lib/note-files";
 import { assertNoteWhiteboardsOwner } from "@/lib/note-whiteboards";
 import { PAGE_FULL_SELECT, serializePageRow } from "@/lib/note-tree-server";
-import { isCanvasKind, pageKindOf, type CanvasKind } from "@/lib/page-kinds";
+import { isCanvasKind, pageKindOf, type CanvasKind, type PageKind } from "@/lib/page-kinds";
 import { prisma } from "@/lib/prisma";
 import { claimNoteFiles, claimStoredFiles } from "@/lib/stored-files";
 import { fmt, msg } from "@/lib/i18n/translate";
@@ -135,6 +135,14 @@ export function canvasStorage(kind: CanvasKind): Storage {
     },
   };
 }
+
+// Applying/undoing proposals and reading message history do not need the
+// drawing engines, tool schemas, fonts or image encoders used in the chat loop.
+export const PAGE_STORAGE: Record<PageKind, Storage> = {
+  note: noteStorage,
+  whiteboard: canvasStorage("whiteboard"),
+  slides: canvasStorage("slides"),
+};
 
 function byteLength(data: CanvasData) {
   return new TextEncoder().encode(JSON.stringify(data)).byteLength;

@@ -64,6 +64,16 @@ function lockedArrowError(arrowId: string, ends: readonly string[], lockedLabelI
 
 // ---- 箱 ----
 
+export function layoutBounds(el: WhiteboardElement): Box {
+  const box = elementBounds(el);
+  const angle = num(el.angle);
+  if (!angle) return box;
+  const cos = Math.abs(Math.cos(angle)), sin = Math.abs(Math.sin(angle));
+  const extent = el.type === "ellipse" ? Math.hypot : el.type === "diamond" ? Math.max : (x: number, y: number) => x + y;
+  const width = extent(cos * box.width, sin * box.height), height = extent(sin * box.width, cos * box.height);
+  return { x: box.x + (box.width - width) / 2, y: box.y + (box.height - height) / 2, width, height };
+}
+
 export function elementBounds(el: WhiteboardElement): Box {
   const x = num(el.x);
   const y = num(el.y);
@@ -293,7 +303,7 @@ export const frameUnitKey = (frameId: string) => `f:${frameId}`;
 // グループはいちばん外側ごと・何にも付いていない手書き・線・矢印は近いものどうしで 1 つ（重なる画像も入れ、同じ画像に重なる
 // 手書きは離れていても 1 つ）・両端が同じ単位の矢印はその単位と一緒。
 // 両端が別の単位に付いた矢印は単位に入らない（端を合わせ直すだけ）。
-export function buildUnitIndex(elements: readonly WhiteboardElement[]): UnitIndex {
+export function buildUnitIndex(elements: readonly WhiteboardElement[], options: { explicitSelection?: boolean } = {}): UnitIndex {
   const live = elements.filter((el) => el.isDeleted !== true);
   const byId = new Map(live.map((el) => [el.id, el]));
   const frames = live.filter((el) => el.type === "frame");
@@ -331,6 +341,12 @@ export function buildUnitIndex(elements: readonly WhiteboardElement[]): UnitInde
       assign(el, `${prefix(scope)}g:${groups[groups.length - 1]}`, scope);
       continue;
     }
+    // Direct manipulation selects an individual pen stroke or connector. Only
+    // automatic layout clusters nearby freehand strokes into one drawing.
+    if (options.explicitSelection) {
+      assign(el, `${prefix(scope)}e:${el.id}`, scope);
+      continue;
+    }
     if (el.type === "arrow" || el.type === "line") {
       const s = bindingId(el.startBinding);
       const e = bindingId(el.endBinding);
@@ -365,8 +381,8 @@ export function buildUnitIndex(elements: readonly WhiteboardElement[]): UnitInde
       continue;
     }
     const items = [
-      ...strokes.map((el) => ({ id: el.id, box: elementBounds(el), image: false })),
-      ...imgs.map((el) => ({ id: el.id, box: elementBounds(el), image: true })),
+      ...strokes.map((el) => ({ id: el.id, box: layoutBounds(el), image: false })),
+      ...imgs.map((el) => ({ id: el.id, box: layoutBounds(el), image: true })),
     ];
     for (const members of clusterItems(items, SKETCH_GAP)) {
       const key = byId.get(members[0])!.type === "image" ? `${scopePrefix}e:${members[0]}` : `${scopePrefix}s:${members[0]}`;
@@ -390,10 +406,10 @@ export function buildUnitIndex(elements: readonly WhiteboardElement[]): UnitInde
     if (!key) continue;
     let unit = units.get(key);
     if (!unit) {
-      unit = { key, scope: scopeOfKey.get(key) ?? null, ids: [], box: elementBounds(el), locked: false, frame: false, mindmap: key.includes("|m:") };
+      unit = { key, scope: scopeOfKey.get(key) ?? null, ids: [], box: layoutBounds(el), locked: false, frame: false, mindmap: key.includes("|m:") };
       units.set(key, unit);
     } else {
-      unit.box = unionBoxes([unit.box, elementBounds(el)])!;
+      unit.box = unionBoxes([unit.box, layoutBounds(el)])!;
     }
     unit.ids.push(el.id);
     if (el.locked === true) unit.locked = true;
@@ -418,7 +434,7 @@ export function buildUnitIndex(elements: readonly WhiteboardElement[]): UnitInde
       key,
       scope: null,
       ids: [frame.id, ...members.map((el) => el.id)],
-      box: unionBoxes([elementBounds(frame), ...members.map(elementBounds)])!,
+      box: unionBoxes([layoutBounds(frame), ...members.map(layoutBounds)])!,
       locked: frame.locked === true || members.some((el) => el.locked === true),
       frame: true,
       mindmap: false,
@@ -982,49 +998,52 @@ export function shortLabel(text: string, fallback: string): string {
 
 // ---- 矢印 ----
 
-export function computeArrowGeometry(from: Box, to: Box) {
-  const fromCx = from.x + from.width / 2;
-  const fromCy = from.y + from.height / 2;
-  const toCx = to.x + to.width / 2;
-  const toCy = to.y + to.height / 2;
-  const dx = toCx - fromCx;
-  const dy = toCy - fromCy;
-
-  let startX: number;
-  let startY: number;
-  let endX: number;
-  let endY: number;
-  let startFixedPoint: [number, number];
-  let endFixedPoint: [number, number];
-
-  if (Math.abs(dx) >= Math.abs(dy)) {
-    const goRight = dx >= 0;
-    startX = goRight ? from.x + from.width + EDGE_GAP : from.x - EDGE_GAP;
-    startY = fromCy;
-    endX = goRight ? to.x - EDGE_GAP : to.x + to.width + EDGE_GAP;
-    endY = toCy;
-    startFixedPoint = goRight ? [1, 0.5001] : [0, 0.5001];
-    endFixedPoint = goRight ? [0, 0.5001] : [1, 0.5001];
-  } else {
-    const goDown = dy >= 0;
-    startX = fromCx;
-    startY = goDown ? from.y + from.height + EDGE_GAP : from.y - EDGE_GAP;
-    endX = toCx;
-    endY = goDown ? to.y - EDGE_GAP : to.y + to.height + EDGE_GAP;
-    startFixedPoint = goDown ? [0.5001, 1] : [0.5001, 0];
-    endFixedPoint = goDown ? [0.5001, 0] : [0.5001, 1];
-  }
-
-  const relDx = endX - startX;
-  const relDy = endY - startY;
+// Intersect a world-space horizontal/vertical ray with the actual outline.
+// A rotated rectangle's bounding box can be much wider than its centerline.
+// Excalidraw expects a local (unrotated) fixedPoint for the same attachment.
+function anchor(target: Box | WhiteboardElement, vx: number, vy: number) {
+  const element = "type" in target ? target : null;
+  const box = element ? elementBounds(element) : target as Box;
+  const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+  const angle = num(element?.angle);
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const x = vx * cos + vy * sin;
+  const y = vy * cos - vx * sin;
+  const a = 2 * x / (box.width || 1), b = 2 * y / (box.height || 1);
+  const radius = !box.width || !box.height ? 0 : 1 / (
+    element?.type === "ellipse" ? Math.hypot(a, b)
+      : element?.type === "diamond" ? Math.abs(a) + Math.abs(b)
+        : Math.max(Math.abs(a), Math.abs(b))
+  );
+  const fixed = (delta: number) => Math.abs(delta) < 0.00001 ? 0.5001 : Math.max(0, Math.min(1, (1 + delta) / 2));
   return {
-    x: startX,
-    y: startY,
-    width: Math.abs(relDx),
-    height: Math.abs(relDy),
+    x: cx + vx * (radius + EDGE_GAP), y: cy + vy * (radius + EDGE_GAP),
+    fixedPoint: [fixed(a * radius), fixed(b * radius)] as Point,
+  };
+}
+
+type ArrowEnd = Box | WhiteboardElement | Point;
+function endBox(end: ArrowEnd): Box {
+  if (Array.isArray(end)) return { x: end[0], y: end[1], width: 0, height: 0 };
+  return "type" in end ? elementBounds(end) : end;
+}
+
+export function computeArrowGeometry(from: ArrowEnd, to: ArrowEnd) {
+  const a = endBox(from), b = endBox(to);
+  const dx = b.x + b.width / 2 - a.x - a.width / 2;
+  const dy = b.y + b.height / 2 - a.y - a.height / 2;
+  const horizontal = Math.abs(dx) >= Math.abs(dy);
+  const vx = horizontal ? (dx >= 0 ? 1 : -1) : 0;
+  const vy = horizontal ? 0 : (dy >= 0 ? 1 : -1);
+  // The edge gap is for bound shapes only. A free endpoint is already a
+  // point in the scene and must not move as the opposite end rotates.
+  const start = Array.isArray(from) ? { x: from[0], y: from[1], fixedPoint: null } : anchor(from, vx, vy);
+  const end = Array.isArray(to) ? { x: to[0], y: to[1], fixedPoint: null } : anchor(to, -vx, -vy);
+  const relDx = end.x - start.x, relDy = end.y - start.y;
+  return {
+    x: start.x, y: start.y, width: Math.abs(relDx), height: Math.abs(relDy), horizontal,
     points: [[0, 0], [relDx, relDy]] as Point[],
-    startFixedPoint,
-    endFixedPoint,
+    startFixedPoint: start.fixedPoint, endFixedPoint: end.fixedPoint,
   };
 }
 
@@ -1036,7 +1055,7 @@ export function addBoundRef(el: WhiteboardElement, ref: { id: string; type: stri
 
 // まっすぐな矢印を、2 つの図形の向かい合う辺どうしで結ぶ。
 export function bindArrowEndpoints(arrow: WhiteboardElement, from: WhiteboardElement, to: WhiteboardElement) {
-  const geom = computeArrowGeometry(elementBounds(from), elementBounds(to));
+  const geom = computeArrowGeometry(from, to);
   arrow.x = geom.x;
   arrow.y = geom.y;
   arrow.width = geom.width;
@@ -1094,6 +1113,20 @@ function absolutePoints(arrow: WhiteboardElement): Point[] {
   return Array.isArray(arrow.points)
     ? (arrow.points as unknown[]).filter((p): p is Point => Array.isArray(p) && typeof p[0] === "number" && typeof p[1] === "number").map((p) => [x + p[0], y + p[1]])
     : [];
+}
+
+// Convert a rotated free arrow to world coordinates before replacing one
+// endpoint. The new path has angle 0, so its untouched endpoint must not jump.
+export function worldArrowPoints(arrow: WhiteboardElement): Point[] {
+  const points = absolutePoints(arrow);
+  const angle = num(arrow.angle);
+  if (!angle || !points.length) return points;
+  const [cx, cy] = pointsCenter(points);
+  // Angles are stored to five decimal places in radians. Recover exact
+  // quarter turns before elbow routing to avoid zero-length middle segments.
+  const axis = (value: number) => Math.abs(value) < 0.00000501 ? 0 : value;
+  const cos = axis(Math.cos(angle)), sin = axis(Math.sin(angle));
+  return points.map(([x, y]) => [cx + (x - cx) * cos - (y - cy) * sin, cy + (x - cx) * sin + (y - cy) * cos]);
 }
 
 function writePoints(arrow: WhiteboardElement, points: readonly Point[]) {
@@ -1188,18 +1221,22 @@ export class LayoutSession {
     const boxes: Box[] = [];
     for (const id of new Set(ids)) {
       const el = this.live(id);
-      if (el) boxes.push(elementBounds(el));
+      if (el) boxes.push(layoutBounds(el));
     }
     return unionBoxes(boxes);
   }
 
+  private readonly originalAngles = new Map<string, number>();
   noteBefore(el: WhiteboardElement) {
-    if (!this.before.has(el.id)) this.before.set(el.id, elementBounds(el));
+    if (!this.before.has(el.id)) {
+      this.before.set(el.id, layoutBounds(el));
+      this.originalAngles.set(el.id, num(el.angle));
+    }
   }
 
   // この呼び出しで動かす・大きさを変える前の箱（触っていなければ今の箱）。
   originalBox(el: WhiteboardElement): Box {
-    return this.before.get(el.id) ?? elementBounds(el);
+    return this.before.get(el.id) ?? layoutBounds(el);
   }
 
   // 元の箱を、translate でまとめて動かした分だけずらした箱（形を変えずに動かしただけなら今の箱と同じ）。
@@ -1218,15 +1255,26 @@ export class LayoutSession {
     return new Set([...this.before.keys(), ...this.fresh]);
   }
 
+  private rotated(el: WhiteboardElement) {
+    return this.originalAngles.has(el.id) && this.originalAngles.get(el.id) !== num(el.angle);
+  }
+
   private changed(el: WhiteboardElement) {
     const before = this.before.get(el.id);
     if (!before) return false;
-    const now = elementBounds(el);
-    return Math.abs(now.x - before.x) > 0.01 || Math.abs(now.y - before.y) > 0.01
+    const now = layoutBounds(el);
+    return this.rotated(el) || Math.abs(now.x - before.x) > 0.01 || Math.abs(now.y - before.y) > 0.01
       || Math.abs(now.width - before.width) > 0.01 || Math.abs(now.height - before.height) > 0.01;
   }
 
-  private captureArrow(arrow: WhiteboardElement): ArrowOrigin {
+  // Redrawing an arrow replaces the path and bindings that later moves follow.
+  resetArrow(arrow: WhiteboardElement) {
+    this.origins.delete(arrow.id);
+    this.shifted.delete(arrow.id);
+    this.captureArrow(arrow, true);
+  }
+
+  private captureArrow(arrow: WhiteboardElement, reset = false): ArrowOrigin {
     const existing = this.origins.get(arrow.id);
     if (existing) return existing;
     const labels = this.boundTexts(arrow.id)
@@ -1234,7 +1282,7 @@ export class LayoutSession {
     const ends = new Map<string, Box>();
     for (const id of [bindingId(arrow.startBinding), bindingId(arrow.endBinding)]) {
       const el = id ? this.live(id) : undefined;
-      if (el) ends.set(el.id, this.fresh.has(arrow.id) ? elementBounds(el) : this.originalBox(el));
+      if (el) ends.set(el.id, reset || this.fresh.has(arrow.id) ? layoutBounds(el) : this.originalBox(el));
     }
     const origin = { points: absolutePoints(arrow), labels, ends };
     this.origins.set(arrow.id, origin);
@@ -1299,21 +1347,41 @@ export class LayoutSession {
       const target = (point: Point, el: WhiteboardElement | undefined): Point => {
         if (!el) return [point[0] + sh[0], point[1] + sh[1]];
         const before = origin.ends.get(el.id);
-        return before ? mapPoint(point, before, elementBounds(el)) : point;
+        return before ? mapPoint(point, before, layoutBounds(el)) : point;
       };
-      const startAt = target(first, start);
-      const endAt = target(last, end);
+      let startAt = target(first, start);
+      let endAt = target(last, end);
+      const single = start && !end ? start : end && !start ? end : undefined;
+      const bindingKey = start ? "startBinding" : "endBinding";
+      const binding = arrow[bindingKey] as { mode?: string; fixedPoint?: Point } | null;
+      let fixedPoint: Point | null = null;
+      if (single && (this.rotated(single) || (num(single.angle) && this.changed(single)))) {
+        if (binding?.mode === "inside" && Array.isArray(binding.fixedPoint)) {
+          const box = elementBounds(single);
+          const x = (num(binding.fixedPoint[0], 0.5) - 0.5) * box.width;
+          const y = (num(binding.fixedPoint[1], 0.5) - 0.5) * box.height;
+          const cos = Math.cos(num(single.angle)), sin = Math.sin(num(single.angle));
+          const point: Point = [box.x + box.width / 2 + x * cos - y * sin, box.y + box.height / 2 + x * sin + y * cos];
+          if (start) startAt = point;
+          else endAt = point;
+        } else {
+          const geom = computeArrowGeometry(start ?? startAt, end ?? endAt);
+          if (start) startAt = [geom.x, geom.y];
+          else endAt = [geom.x + geom.points[1][0], geom.y + geom.points[1][1]];
+          fixedPoint = start ? geom.startFixedPoint : geom.endFixedPoint;
+        }
+      }
       const ds: Point = [startAt[0] - first[0] - sh[0], startAt[1] - first[1] - sh[1]];
       const de: Point = [endAt[0] - last[0] - sh[0], endAt[1] - last[1] - sh[1]];
       const straight = points.length === 2 && arrow.elbowed !== true;
 
       let next: Point[];
-      const rebind = !!start && !!end && straight && (this.fresh.has(arrow.id) || !samePoint(ds, de));
+      const rebind = !!start && !!end && straight && (this.fresh.has(arrow.id) || this.rotated(start) || this.rotated(end) || !samePoint(ds, de));
       if (rebind) {
         // 作ったばかりの直線矢印と、直線矢印の片側だけが動いたとき：向かい合う辺どうしで結び直す（書くのは鍵を確かめてから）。
-        const geom = computeArrowGeometry(elementBounds(start!), elementBounds(end!));
+        const geom = computeArrowGeometry(start!, end!);
         next = geom.points.map((p) => [geom.x + p[0], geom.y + p[1]] as Point);
-      } else if (samePoint(ds, de)) {
+      } else if (!single && samePoint(ds, de)) {
         next = points.map((p) => [p[0] + sh[0] + ds[0], p[1] + sh[1] + ds[1]] as Point);
       } else {
         const n = points.length;
@@ -1353,6 +1421,7 @@ export class LayoutSession {
         continue;
       }
       if (rebind) bindArrowEndpoints(arrow, start!, end!);
+      if (fixedPoint) arrow[bindingKey] = { ...binding, fixedPoint, mode: "orbit" };
       writePoints(arrow, next);
       for (const { el, x, y } of labels) {
         el.x = x;
@@ -1368,7 +1437,7 @@ export class LayoutSession {
     // 新しく重なる要素が 1 つも無ければ、単位を作らずに終える（ほとんどの名前の変更はここで終わる）。
     const all = this.elements();
     const fresh = (box: Box) => moves.some((move) => boxesOverlap(move.after, box, 4) && !intersects(move.before, box));
-    if (!all.some((el) => el.isDeleted !== true && !isBoundText(el) && fresh(elementBounds(el)))) return;
+    if (!all.some((el) => el.isDeleted !== true && !isBoundText(el) && fresh(layoutBounds(el)))) return;
     const index = buildScopeIndex(all, scope);
     const candidates = index.inScope(scope).filter((unit) => !selfKeys.has(unit.key));
     if (!candidates.length) return;
@@ -1385,7 +1454,7 @@ export class LayoutSession {
     const parts = new Map(candidates.map((unit) => [unit.key, unit.ids
       .map((id) => byId.get(id))
       .filter((el): el is WhiteboardElement => !!el && el.isDeleted !== true && !isBoundText(el) && !isConnector(el))
-      .map(elementBounds)]));
+      .map(layoutBounds)]));
     // 押した単位は、押す前の箱を覚えておき、順番が来たら今の箱と比べる（その間にまた押されていても、今の位置で次を押す）。
     const firstParts = new Map<string, Box[]>();
     const queue: (string | null)[] = [null];
@@ -1473,9 +1542,9 @@ export class LayoutSession {
       const container = isBoundText(el) ? this.live(el.containerId as string) : undefined;
       return (container ?? el).frameId === frameId;
     });
-    const content = unionBoxes(members.map(elementBounds));
+    const content = unionBoxes(members.map(layoutBounds));
     if (!content) return null;
-    const current = elementBounds(frame);
+    const current = layoutBounds(frame);
     if (frame.locked === true) {
       const placed = members.filter((el) => {
         const container = isBoundText(el) ? this.live(el.containerId as string) : undefined;
@@ -1485,7 +1554,7 @@ export class LayoutSession {
           || (this.initialFrames.get(owner.id) ?? null) !== frameId
           || (el.frameId === frameId && (this.initialFrames.get(el.id) ?? null) !== frameId);
       });
-      if (placed.every((el) => containsBox(current, elementBounds(el)))) return null;
+      if (placed.every((el) => containsBox(current, layoutBounds(el)))) return null;
       throw new WhiteboardEditError(`Frame ${quoteId(frameId)} is locked, so it cannot be resized to fit its contents. Unlock the frame first, or leave its contents as they are.`);
     }
     let next: Box;
@@ -1542,8 +1611,8 @@ export class LayoutSession {
       let want = homes.size === 1 && (ends.length === 2 || homes.has(currentHome)) ? home(ends[0]) : null;
       if (want !== null && currentHome !== want) {
         const frame = map.get(want)!;
-        const frameBox = elementBounds(frame);
-        const fits = containsBox(frameBox, elementBounds(arrow)) && arrowLabels.every((label) => containsBox(frameBox, elementBounds(label)));
+        const frameBox = layoutBounds(frame);
+        const fits = containsBox(frameBox, layoutBounds(arrow)) && arrowLabels.every((label) => containsBox(frameBox, layoutBounds(label)));
         if (!fits && (frame.locked === true || (currentHome === null && !reframed(arrow) && !ends.some(reframed)))) want = null;
       }
       const arrowMovedFrame = currentHome !== want;
@@ -1552,14 +1621,14 @@ export class LayoutSession {
         arrow.frameId = want;
       }
       const targetFrame = want ? map.get(want) ?? null : null;
-      const targetFrameBox = targetFrame ? elementBounds(targetFrame) : null;
+      const targetFrameBox = targetFrame ? layoutBounds(targetFrame) : null;
       for (const label of arrowLabels) {
         const labelFrame = typeof label.frameId === "string" ? label.frameId : null;
         if (labelFrame === want) continue;
         // 矢印本体は前からその鍵付き枠にいて、はみ出たラベルだけが外（または別枠）にあった場合は鍵付き枠へ引き込まない。
         // ラベルの frameId は元のまま（付いた文字は入れ物の枠で数えるので、古い frameId は枠の大きさに影響しない。
         // ここで書き換えると「この呼び出しで置いたもの」に数えられ、鍵付き枠に収まらないとして編集が断られる）。
-        if (!arrowMovedFrame && targetFrame?.locked === true && targetFrameBox && !containsBox(targetFrameBox, elementBounds(label))) continue;
+        if (!arrowMovedFrame && targetFrame?.locked === true && targetFrameBox && !containsBox(targetFrameBox, layoutBounds(label))) continue;
         this.noteBefore(label);
         label.frameId = want;
       }
@@ -1591,7 +1660,7 @@ export class LayoutSession {
   frameSlots(frameId: string, exclude: ReadonlySet<string> = new Set()) {
     const all = this.elements();
     const frame = all.find((el) => el.id === frameId)!;
-    const fb = elementBounds(frame);
+    const fb = layoutBounds(frame);
     const position = new Map<string, number>();
     all.forEach((el, idx) => {
       if (el.frameId === frameId) position.set(el.id, idx);
@@ -1698,7 +1767,7 @@ export class LayoutSession {
       if (counts.size < 2) continue;
       const target = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
       const targetFrame = target ? map.get(target)! : null;
-      const targetBox = targetFrame ? elementBounds(targetFrame) : null;
+      const targetBox = targetFrame ? layoutBounds(targetFrame) : null;
       for (const el of members) {
         if (el.locked === true) continue;
         const current = frameOf(el);
@@ -1708,12 +1777,12 @@ export class LayoutSession {
         if (texts.some((bt) => bt.locked === true)) continue;
         // 見た目と合わない所属にはしない（離れた枠に入れると枠がそこまで広がり、枠の上の要素を外すと中身に見えなくなる）。
         // 鍵の掛かった枠には、本体と付いた文字の全体が収まる仲間だけを入れる。
-        const box = elementBounds(el);
+        const box = layoutBounds(el);
         if (targetBox
           ? (targetFrame?.locked === true
-            ? (!containsBox(targetBox, box) || texts.some((bt) => !containsBox(targetBox, elementBounds(bt))))
+            ? (!containsBox(targetBox, box) || texts.some((bt) => !containsBox(targetBox, layoutBounds(bt))))
             : !intersects(box, targetBox))
-          : current && containsBox(elementBounds(map.get(current)!), box)) continue;
+          : current && containsBox(layoutBounds(map.get(current)!), box)) continue;
         this.noteBefore(el);
         el.frameId = target;
         touched.add(el.id);
@@ -1733,7 +1802,7 @@ export class LayoutSession {
         if (
           wantFrame?.locked === true
           && (this.initialFrames.get(container.id) ?? null) === want
-          && !containsBox(elementBounds(wantFrame), elementBounds(el))
+          && !containsBox(layoutBounds(wantFrame), layoutBounds(el))
         ) continue;
       }
       this.noteBefore(el);

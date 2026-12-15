@@ -390,6 +390,25 @@ export function slideBackgroundHex(slide: Pick<Slide, "background">, theme: Deck
   return resolveColor(slide.background ?? "background", resolveTheme(theme), "background");
 }
 
+// A fixed slide background or shape fill does not follow a theme switch.
+// Re-evaluate only the default foreground tokens that lose contrast during
+// this switch. Preserve pinned colors, accents and inline marks.
+export function adaptFixedBackgrounds(slide: Slide, before: DeckTheme, after: DeckTheme): Slide {
+  const prev = resolveTheme(before), next = resolveTheme(after);
+  const keepIds = new Set<string>();
+  for (const el of slide.elements) {
+    if (el.type !== "text" && el.type !== "shape" && el.type !== "table") continue;
+    const bg = (el.type !== "table" && el.fill) || slide.background;
+    const color = el.style.color;
+    if (!isHexColor(bg) || !["text", "heading", "background"].includes(color) ||
+        contrastRatio(resolveColor(color, prev), bg) < MIN_TEXT_CONTRAST ||
+        contrastRatio(resolveColor(color, next), bg) >= MIN_TEXT_CONTRAST) {
+      keepIds.add(el.id);
+    }
+  }
+  return adoptSlideColors(slide, slide, after, { keepIds, backgroundChange: true });
+}
+
 // 元のスライドで使っている固定の文字色のうち、背景の上で読めるもの（同じ役目のものを先に、次に多く使われている順）。
 function readablePinnedColors(source: Slide, against: string, role: string | undefined): string[] {
   const counts = new Map<string, number>();
@@ -414,12 +433,20 @@ export function adoptSlideColors(
   source: Slide,
   target: Slide,
   theme: DeckTheme,
-  options: { keepIds?: ReadonlySet<string>; bodySource?: TextElement | null } = {},
+  options: { keepIds?: ReadonlySet<string>; bodySource?: TextElement | null; explicit?: ReadonlySet<string>; backgroundChange?: boolean } = {},
 ): Slide {
   const pinnedText = source.elements.some((el) => el.type === "text" && isHexColor(el.style.color));
-  if (!isHexColor(target.background) && !isHexColor(source.background) && !pinnedText) return target;
+  if (!target.background && !source.background && !pinnedText && !options.explicit && !options.backgroundChange) return target;
   const resolved = resolveTheme(theme);
-  const background = slideBackgroundHex({ background: target.background ?? source.background }, theme);
+  const background = slideBackgroundHex(options.backgroundChange ? target : { background: target.background ?? source.background }, theme);
+  const contrasting = (against: string, role: string | undefined) => {
+    // Keep automatic foregrounds adaptive even on the first insertion.
+    // A literal chosen here would look like a user-pinned color next time.
+    for (const token of ["heading", "text", "background"] as const) {
+      if (contrastRatio(resolved.palette[token], against) >= MIN_TEXT_CONTRAST) return token;
+    }
+    return readableColor(source, against, role);
+  };
   const roleSource = (role: string | undefined): TextElement | undefined => {
     if (role === "body" && options.bodySource) return options.bodySource;
     if (!role) return undefined;
@@ -428,26 +455,33 @@ export function adoptSlideColors(
   let changed = false;
   const elements = target.elements.map((el) => {
     if (options.keepIds?.has(el.id)) return el;
-    if (el.type === "text") {
+    if (el.type === "text" || (el.type === "shape" && !isRichDocEmpty(el.doc))) {
+      if (options.explicit?.has("color") || (options.backgroundChange && isHexColor(el.style.color))) return el;
       const from = roleSource(el.role);
       let style = el.style;
-      if (from && isHexColor(from.style.color)) style = { ...style, color: from.style.color, font: from.style.font };
+      if (!options.backgroundChange && !options.explicit && from && isHexColor(from.style.color)) style = { ...style, color: from.style.color, font: from.style.font };
       const against = el.fill ? resolveColor(el.fill, resolved, "surface") : background;
       if (contrastRatio(resolveColor(style.color, resolved, "text"), against) < MIN_TEXT_CONTRAST) {
-        style = { ...style, color: readableColor(source, against, el.role) };
+        style = { ...style, color: contrasting(against, el.role) };
       }
       if (style === el.style) return el;
       changed = true;
       return { ...el, style };
     }
     if (el.type === "table") {
-      if (contrastRatio(resolveColor(el.style.color, resolved, "text"), background) >= MIN_TEXT_CONTRAST) return el;
-      const color = readableColor(source, background, "body");
-      const headerFill = contrastRatio(color as string, resolveColor(el.style.headerFill, resolved, "surface")) >= MIN_TEXT_CONTRAST
-        ? el.style.headerFill
-        : (background as ColorRef);
+      const keep = (field: "color" | "border" | "headerFill") => options.explicit?.has(field) || (options.backgroundChange && isHexColor(el.style[field]));
+      const readable = (color: ColorRef) => contrastRatio(resolveColor(color, resolved, "text"), background) >= MIN_TEXT_CONTRAST;
+      const color = keep("color") || readable(el.style.color) ? el.style.color : contrasting(background, "body");
+      const border = keep("border") || readable(el.style.border) || color === el.style.color ? el.style.border : color;
+      // A copied hex background would appear to be manually pinned on the
+      // next change. Keep automatic headers adaptive like the body text.
+      const readableHeader = (fill: ColorRef) =>
+        contrastRatio(resolveColor(color, resolved, "text"), resolveColor(fill, resolved, "surface")) >= MIN_TEXT_CONTRAST;
+      const headerFill = keep("headerFill") || readableHeader(el.style.headerFill)
+        ? el.style.headerFill : (["surface", "background", "heading", "text"] as const).find(readableHeader) ?? "background";
+      if (color === el.style.color && headerFill === el.style.headerFill && border === el.style.border) return el;
       changed = true;
-      return { ...el, style: { ...el.style, color, border: color, headerFill } };
+      return { ...el, style: { ...el.style, color, border, headerFill } };
     }
     return el;
   });

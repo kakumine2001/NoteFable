@@ -1,13 +1,14 @@
 import type { Prisma } from "@/generated/prisma/client";
 import type { CanvasData, CanvasSegment } from "@/lib/canvas-document";
 import type { ToolDefinition, ToolImage } from "@/lib/chat-tools";
+import type { Translate } from "@/lib/i18n/translate";
 import type { PageKind } from "@/lib/page-kinds";
 import type { ProposalChange } from "@/lib/page-ai/types";
 import type { WhiteboardMetaMap } from "@/lib/whiteboard/frames";
 
 // AI 操控底座（docs/architecture/chat-flow.md の「AI 操控底座」）の、ページの種類ごとのアダプター。
 // 枠組み（tools.ts・proposals.ts）は種類を知らず、読む・操作を提案にする・新しいページを提案する・適用する・画像にするを
-// アダプターに任せる。ノートは note-adapter.ts、ホワイトボード・スライドは canvas-adapter.ts（#153・#150 で操作を足すまで読むだけ）。
+// アダプターに任せる。下書き中も同じ処理を使い、保存と自動適用は提出時だけ行う。
 
 export type Tx = Prisma.TransactionClient;
 
@@ -39,13 +40,29 @@ export type AdapterPage = {
   focusIds?: readonly string[];
   // read_note の fromSlide（1 から）。スライドだけが使う：その枚目から全文を出し、それより前は索引だけにする。
   fromSlide?: number;
+  // ノートの続き。ブロック番号は 1 から、長いブロック内の文字位置は 0 から。
+  fromBlock?: number;
+  fromChar?: number;
   // ノートに埋め込まれたホワイトボード（生きている自分のホワイトボードのみ）の題名と枠名。read_note で人間が読める名前を出す。
   embeddedWhiteboards?: WhiteboardMetaMap;
 };
 
 // ツールを実行するときの文脈。userId はサーバーのセッションのもので、モデルの入力からは決して取らない。
 // excludeMessageIds は再生成で置き換えられる発言（チャットの添付を扱うときに外す）。
-export type AdapterContext = { userId: string; sessionId: string; excludeMessageIds: string[] };
+export type AdapterContext = {
+  userId: string;
+  sessionId: string;
+  excludeMessageIds: string[];
+  // この発言で利用者が書いた依頼だけ。選区の引用・添付・過去の発言は含めない。
+  userRequest?: string;
+  // For generated change descriptions only. Do not translate user content
+  // or the machine-facing operation names and validation feedback.
+  t?: Translate;
+  signal?: AbortSignal;
+  // For corrections, compare the result with the saved original. A new
+  // page being drafted has no original (null). Absent on the first edit.
+  draftBase?: AdapterPage | null;
+};
 
 // 同じ回答ではツールを呼ぶたびに前の結果も送り直す。並列の読み取りを含めて画像の残量を共有する。
 export function createPageImageBudget(availableBytes = Infinity, availableImages = Infinity) {
@@ -53,6 +70,9 @@ export function createPageImageBudget(availableBytes = Infinity, availableImages
     remainingBytes: Math.max(0, Math.min(10 * 1024 * 1024, availableBytes)),
     maxImages: Math.max(0, Math.min(50, availableImages)),
     sent: new Map<string, string>(),
+    // Oriented dimensions of owned rasters decoded in this answer. A later
+    // crop must pass bounds checks even if its rounded pixels were sent.
+    imageSizes: new Map<string, { width: number; height: number }>(),
     failed: new Set<string>(),
     reported: new Set<string>(),
   };
@@ -72,22 +92,30 @@ export type PageSnapshot = { title: string; icon: string | null; blocks: unknown
 // 提案に付ける縮小画像（改前・改後）。change は changes の位置。画像は提案の中に保存し、画面には URL で渡す。
 export type ProposalImage = { change: number; side: "before" | "after"; mimeType: ToolImage["mimeType"]; base64: string };
 
-export type EditDraft = {
+type DraftFiles = {
+  // Held copies and their warnings stay local to the draft. Only the final
+  // referenced files are handed off when the proposal has been saved.
+  copiedFiles?: string[];
+  fileWarnings?: { path: string; message: string }[];
+};
+
+export type EditDraft = DraftFiles & {
   title?: { before: string; after: string };
   changes: ProposalChange[];
+  // Internal only. A single conversion can lose formatting in several
+  // disjoint blocks, even after another step changes their block numbers.
+  formattingLossIds?: string[];
   proposed: ProposedContent;
   images?: ProposalImage[];
   // 変更した要素・スライドの ID（改前/改後プレビューで対象箇所を示すため。画面の提案一覧には載せず content API だけで返す）。
   focusIds?: string[];
-  // この提案のために保存したファイル（チャットの画像の写しなど）。提案を保存できなかったときに消す。
-  copiedFiles?: string[];
   // 内容の変わらない編集案。モデルに作り直させる。
   unchanged?: boolean;
   // ツールの結果でモデルに返す構造の要約（新しいスライドの ID・枚数・注意など。カードには出さない）。小さな JSON に保つ。
   summary?: Record<string, unknown>;
 };
 
-export type CreateDraft = {
+export type CreateDraft = DraftFiles & {
   title: string;
   icon: string | null;
   // カードに出す本文（ノートは Markdown、ほかは読める文字）。
@@ -98,7 +126,6 @@ export type CreateDraft = {
   proposed: ProposedContent;
   images?: ProposalImage[];
   focusIds?: string[];
-  copiedFiles?: string[];
   // ツールの結果でモデルに返す構造の要約（EditDraft と同じ）。
   summary?: Record<string, unknown>;
 };
@@ -129,7 +156,7 @@ export function parseOptionalId(value: unknown, field: "parentId" | "projectId",
 }
 
 // 画像にする範囲。スライドは slideId の 1 枚、ホワイトボードは elementIds の要素を囲む範囲（空なら全体）。
-export type PreviewTarget = { slideId: string | null; elementIds: string[] };
+export type PreviewTarget = { slideId: string | null; elementIds: string[]; fromBlock?: number };
 
 export interface PageAdapter {
   readonly kind: PageKind;
@@ -137,7 +164,13 @@ export interface PageAdapter {
   readonly needsData?: boolean;
 
   // 読む：read_note の本文（共通の見出しの後ろ）。安定した ID（ノートはブロック番号、ほかは要素・スライドの ID）と内容。
-  read(page: AdapterPage): string;
+  read(page: AdapterPage, budget?: number): string;
+  // 対象の実際の寸法・属性など。下書きの検査にも使う。保存先やファイル URL は含めない。
+  inspect?(page: AdapterPage, budget: number): string;
+  // 複数回直した下書きのカード。途中の案を出さず、元のページ（新規なら null）と最終結果を比べる。
+  reconcile?(base: AdapterPage | null, page: AdapterPage, steps: { formattingLossIds?: string[]; changes?: ProposalChange[] }[], t?: Translate): {
+    changes: ProposalChange[]; content?: string; summary?: Record<string, unknown>;
+  };
   // read_note に添える画像と本文中の要素との対応。画像を読めるモデルだけに渡す。
   readImages?(page: AdapterPage, ctx: PageImageContext): Promise<{ text: string; images: ToolImage[] } | null>;
   // read_note の最後に添える一文（例：このページは読むだけ）。
@@ -165,5 +198,5 @@ export interface PageAdapter {
   fromSnapshot(snapshot: { title: string; icon: string | null; blocks: unknown; data: unknown }): ProposedContent;
 
   // 予覧：ページ（の一部）を画像にする（画像を読めるモデルの preview_page で使う）。描けなければ null。
-  preview?(page: AdapterPage, target: PreviewTarget): Promise<ToolImage | null>;
+  preview?(page: AdapterPage, target: PreviewTarget, context: Pick<AdapterContext, "userId" | "signal">): Promise<ToolImage | null>;
 }

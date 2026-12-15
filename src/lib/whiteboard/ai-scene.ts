@@ -1,17 +1,18 @@
+import { drawAsset, isAsset, verifiedPageLink, type WhiteboardAssets, type AllowedPage } from "./ai-assets";
 import { validateCanvasData } from "@/lib/canvas-document";
 import { NoteValidationError } from "@/lib/note-document";
 import {
   canvasSettings, checkDrawingBounds, convertSkeletons, drawElement, drawingBounds, drawingGroups, fields,
-  MAX_SCENE_ELEMENTS, nativeMindmap, numberIn, placeBlock, sanitizeText, sourceText, type Fields,
+  MAX_SCENE_ELEMENTS, nativeMindmap, nativeTemplate, numberIn, placeBlock, sanitizeText, sourceText, type Fields,
 } from "./ai-drawing";
 import { AI_FRAME_LAYOUTS, buildStructuredWhiteboard, type StructuredCreateInput } from "./ai-edit";
+import { primitiveInput, requestedPrimitive, verifyPrimitive } from "./ai-geometry";
 import { containsBox, findFreeSpot, FRAME_PADDING, FRAME_TOP_PADDING, isBoundText, quoteId, shortLabel, unionBoxes, WhiteboardEditError, type Box } from "./ai-layout";
 import { diagramToWhiteboard } from "./diagram";
-import { isValidPageCardId, pageCardLabel, pageLinkUrl, type PageCardData } from "./links";
 import { randomElementId } from "./mindmap/elements";
-import { sceneToStored, type StoredWhiteboard, type WhiteboardElement } from "./scene";
+import { sceneToStored, type StoredWhiteboard, type WhiteboardFiles, type WhiteboardElement } from "./scene";
 
-export type AllowedPage = PageCardData & { title: string; icon: string | null };
+export type { AllowedPage } from "./ai-assets";
 
 function list(value: unknown, name: string): Fields[] {
   if (value == null) return [];
@@ -20,16 +21,22 @@ function list(value: unknown, name: string): Fields[] {
   return value.map((item) => fields(item, name));
 }
 
-function structuredBoard(input: Fields) {
+function structuredBoard(input: Fields, request: ReturnType<typeof requestedPrimitive>, specs: Fields[]) {
   const board = input.board != null ? fields(input.board, "board") : input;
   const frames = list(board.frames, "frames");
-  const items = list(board.items, "items");
+  const items = list(board.items, "items").map((item) => primitiveInput(item, request));
   const connections = list(board.connections, "connections");
   const frameLayout = board.frameLayout;
   if (frameLayout != null && !(AI_FRAME_LAYOUTS as readonly unknown[]).includes(frameLayout)) {
     throw new WhiteboardEditError(`frameLayout must be one of ${AI_FRAME_LAYOUTS.join(", ")}, or null.`);
   }
   if (!frames.length && !items.length && !connections.length) return;
+  // A lone literal drawing sometimes arrives as a structured item. Keep its
+  // original position and drawing style, bypassing semantic node layout.
+  if (request && !frames.length && !connections.length && items.length === 1) {
+    specs.push(items[0]);
+    return;
+  }
   for (const entry of [...frames, ...items, ...connections]) {
     for (const key of ["ref", "frameRef", "fromRef", "toRef", "name", "text", "label", "type", "color"]) {
       if (entry[key] != null && typeof entry[key] !== "string") throw new WhiteboardEditError(`${key} must be a string.`);
@@ -60,28 +67,18 @@ function frameBox(spec: Fields, children: WhiteboardElement[]): Box {
   };
 }
 
-function pageCard(spec: Fields, allowedPages: readonly AllowedPage[], id: string, frameId: string | null, groups: ReturnType<typeof drawingGroups>) {
-  const page = allowedPages.find((p) => p.id === spec.pageId);
-  if (!page || !isValidPageCardId(page.id)) throw new WhiteboardEditError("pageCard requires a pageId from the supplied reference notes.");
-  const parts = drawElement({
-    type: "rectangle", x: spec.x, y: spec.y, width: spec.width ?? 280, height: spec.height ?? 96,
-    text: pageCardLabel(page, (key) => key), fontSize: 18, roundness: "round", color: "blue", group: spec.group,
-  }, { id, frameId, groups, resolve: () => undefined });
-  const card = parts.find((el) => el.id === id)!;
-  card.link = pageLinkUrl(page.id);
-  card.customData = { notefablePage: { id: page.id, kind: page.kind } };
-  return parts;
-}
-
 type Block = { spec: Fields; id: string; parts: WhiteboardElement[]; frameId: string | null; auto?: boolean };
 
 // Keep a slot per input so forward references, frame fitting and automatic layout never reorder the drawing.
-export async function buildWhiteboardScene(value: unknown, options: { allowedPages?: readonly AllowedPage[]; allowEmpty?: boolean } = {}) {
+export async function buildWhiteboardScene(value: unknown, options: { allowedPages?: readonly AllowedPage[]; allowEmpty?: boolean; userRequest?: string; assets?: WhiteboardAssets } = {}) {
   const input = fields(value, "scene");
+  const files: WhiteboardFiles = {};
+  const assets = options.assets ?? { pages: options.allowedPages };
   const appState = canvasSettings(input.canvas ?? {});
-  const specs = list(input.elements, "elements");
+  const request = requestedPrimitive(options.userRequest);
+  const specs = list(input.elements, "elements").map((spec) => primitiveInput(spec, request));
   if (typeof input.mermaid === "string" && input.mermaid.trim()) specs.push({ type: "mermaid", source: input.mermaid });
-  const board = structuredBoard(input);
+  const board = structuredBoard(input, request, specs);
   const refs = new Map(Object.entries(board?.created ?? {}));
   const frames = new Map<string, string>();
   const blocks: Block[] = specs.map((spec) => {
@@ -123,9 +120,10 @@ export async function buildWhiteboardScene(value: unknown, options: { allowedPag
   const draw = (block: Block) => {
     const { spec, id, frameId } = block;
     const type = typeof spec.type === "string" ? spec.type : "";
-    const parts = type === "pageCard"
-      ? pageCard(spec, options.allowedPages ?? [], id, frameId, groups)
+    const parts = isAsset(type)
+      ? drawAsset(spec, type, assets, files, id, frameId, groups)
       : drawElement(spec, { id, frameId, groups, resolve: (ref) => byRef.get(ref) });
+    if (type !== "pageCard" && spec.pageId != null) parts.find((el) => el.id === id)!.link = verifiedPageLink(spec, assets);
     assign(block, parts);
     const label = parts.find((el) => el.type === "text")?.originalText;
     if (typeof label === "string" && label.trim()) summaryLines.push(`- ${type === "pageCard" ? "rectangle" : type}: ${shortLabel(label, type)}`);
@@ -145,9 +143,15 @@ export async function buildWhiteboardScene(value: unknown, options: { allowedPag
       connectors.push(block);
       continue;
     }
-    if (spec.type === "mindmap" || spec.type === "mermaid") {
+    if (spec.type === "mindmap" || spec.type === "mermaid" || spec.type === "template") {
       let kind: string;
-      if (spec.type === "mindmap") {
+      if (spec.type === "template") {
+        const template = nativeTemplate(spec.text ?? spec.source, randomElementId);
+        if (block.frameId && template.kind !== "mindmap") throw new WhiteboardEditError("A framed template cannot nest inside another frame.");
+        block.id = template.rootId;
+        assign(block, template.elements);
+        kind = template.kind;
+      } else if (spec.type === "mindmap") {
         const map = nativeMindmap(spec.source, spec.direction, randomElementId);
         block.id = map.rootId;
         assign(block, map.elements);
@@ -163,7 +167,10 @@ export async function buildWhiteboardScene(value: unknown, options: { allowedPag
       summaryLines.push(`Diagram (${kind}, ${count} element${count === 1 ? "" : "s"})`);
       if (spec.x == null && spec.y == null) block.auto = true;
       else placeBlock(block.parts, { x: numberIn(spec.x ?? 0, "x"), y: numberIn(spec.y ?? 0, "y") });
-    } else draw(block);
+    } else {
+      draw(block);
+      block.auto = spec.x == null && spec.y == null && !["line", "freedraw", "highlighter", "arrow"].includes(String(spec.type));
+    }
   }
 
   // Explicit frames reserve their own area. Find a spot *inside* for children
@@ -191,7 +198,11 @@ export async function buildWhiteboardScene(value: unknown, options: { allowedPag
     ...blocks.filter((b) => !b.auto && b.parts.length).map((b) => drawingBounds(b.parts)),
   ]);
   const placeNext = (parts: WhiteboardElement[]) => {
-    if (occupied) placeBlock(parts, { x: occupied.x + occupied.width + 120, y: occupied.y });
+    if (occupied) {
+      const x = occupied.x + occupied.width + 120;
+      const box = drawingBounds(parts);
+      placeBlock(parts, x + box.width <= 50_000 ? { x, y: occupied.y } : { x: occupied.x, y: occupied.y + occupied.height + 120 });
+    }
     occupied = unionBoxes([...(occupied ? [occupied] : []), drawingBounds(parts)]);
   };
   for (const block of blocks) if (block.auto) placeNext(block.parts);
@@ -218,9 +229,11 @@ export async function buildWhiteboardScene(value: unknown, options: { allowedPag
   if (!elements.length && !options.allowEmpty) throw new WhiteboardEditError("Draw at least one element or board item.");
   if (new Set(elements.map((el) => el.id)).size !== elements.length) throw new WhiteboardEditError("Duplicate diagram element ID.");
   checkDrawingBounds(elements);
-  const data = JSON.parse(JSON.stringify(sceneToStored({ elements, files: {}, appState }).data)) as StoredWhiteboard;
+  const data = JSON.parse(JSON.stringify(sceneToStored({ elements, files, appState }).data)) as StoredWhiteboard;
+  verifyPrimitive(request, data.elements);
   try {
-    if (validateCanvasData("whiteboard", data).filePaths.length) throw new WhiteboardEditError("Generated whiteboards cannot reference files.");
+    const checked = validateCanvasData("whiteboard", data);
+    if (!options.assets && checked.filePaths.length) throw new WhiteboardEditError("Generated whiteboards cannot reference files.");
   } catch (error) {
     if (error instanceof NoteValidationError) throw new WhiteboardEditError(error.message);
     throw error;

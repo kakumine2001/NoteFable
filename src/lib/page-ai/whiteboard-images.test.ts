@@ -82,6 +82,43 @@ describe("whiteboard image reads", () => {
     expect(read).toHaveBeenCalledExactlyOnceWith(path(1), MAX_NOTE_FILE_BYTES, undefined);
   });
 
+  it("charges equivalent crop pixels once and leaves room for another distinct image", async () => {
+    const cropped = (id: number, width: number) => picture(id, { crop: { x: 0, y: 0, width, height: 16 } });
+    const page = board([cropped(1, 16), cropped(2, 16.00000001), picture(3)], { f1: file(1), f2: file(1), f3: file(3) });
+    const ctx = { userId: "mine", budget: createPageImageBudget(Infinity, 2) };
+    const media = await readWhiteboardImages(page, ctx);
+    expect(media?.images).toHaveLength(2);
+    expect(media?.text).toContain('"pic2" (same as "pic1")');
+    expect(read.mock.calls.map(call => call[0])).toEqual([path(1), path(3)]);
+    expect(ctx.budget.sent.size).toBe(2);
+  });
+
+  it.each([true, false])("does not confuse invalid and valid raw crops with identical rounded pixels (bad first: %s)", async badFirst => {
+    const pair = [picture(1, { crop: { x: 0, y: 0, width: 32.2, height: 16 } }),
+      picture(2, { crop: { x: 0, y: 0, width: 32, height: 16 } })];
+    const page = board(badFirst ? pair : pair.reverse(), { f1: file(1), f2: file(1) });
+    const ctx = context();
+    const result = await readWhiteboardImages(page, ctx);
+    expect(result?.images).toHaveLength(1);
+    expect(result?.text).toContain('Could not load images for ["pic1"]');
+    expect(ctx.budget.sent.size).toBe(1);
+    const again = await readWhiteboardImages(page, ctx);
+    expect(again?.images).toHaveLength(0);
+    expect(again?.text).toContain('Could not load images for ["pic1"]');
+  });
+
+  it("rejects an oversized crop without stretching pixels across a frame or charging the image budget", async () => {
+    const page = board([
+      { id: "frame", type: "frame", x: 40, y: 0, width: 24, height: 16 },
+      picture(1, { frameId: "frame", x: 0, y: 0, width: 64, height: 16, crop: { x: 0, y: 0, width: 64, height: 16 } }),
+    ], { f1: file(1) });
+    const ctx = context();
+    const result = await readWhiteboardImages(page, ctx);
+    expect(result?.text).toContain('Could not load images for ["pic1"]');
+    expect(result?.images).toHaveLength(0);
+    expect(ctx.budget.sent.size).toBe(0);
+  });
+
   it("clips frame children, including flipped and rotated copies, to what is visible", async () => {
     read.mockResolvedValue(await sharp({ create: { width: 64, height: 32, channels: 3, background: "red" } })
       .composite([{ input: { create: { width: 32, height: 32, channels: 3, background: "blue" } }, left: 32, top: 0 }])

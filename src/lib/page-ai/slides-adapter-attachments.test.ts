@@ -77,6 +77,64 @@ describe("slides tools: chat images", () => {
     mocks.write.mockResolvedValue(undefined);
   });
 
+  it("resolves precisely placed images during creation and editing without changing the raw tool arguments", async () => {
+    const element = { elementType: "image", body: "![Chart (2026)](attachment:att1)", x: 20, y: 40, w: 500, h: 300 };
+    const draft = await slidesAdapter.create!.propose(ctx, {
+      title: "Charts", icon: null, parentId: null, theme: { themeId: null, mode: null },
+      slides: [{ layout: "blank", elements: [element] }],
+    });
+    expect(element.body).toBe("![Chart (2026)](attachment:att1)");
+    assertSlideImageInvariant(draft, "create elements");
+    expect(images(draft.proposed.data)[0]).toMatchObject({ alt: "Chart (2026)", x: 20, y: 40, w: 500, h: 300 });
+    const edit = await slidesAdapter.edit!.propose(ctx, deckPage(), {
+      noteId: "p1", version: 1, title: null,
+      operations: [
+        { ...NULL_OP, ...element, op: "add_element", slideId: "cover", ref: "photo" },
+        { ...NULL_OP, op: "update_element", slideId: "cover", elementId: "photo", style: [{ property: "fit", value: "contain" }], alt: "Chart" },
+      ],
+    });
+    assertSlideImageInvariant(edit, "edit elements");
+    expect(images(edit.proposed.data)[0]).toMatchObject({ fit: "contain", alt: "Chart" });
+    expect(edit.summary).toMatchObject({ createdElements: [{ slideId: "cover", ref: "photo" }] });
+  });
+
+  it("replaces a specific image, clears old provenance, and discards unreferenced attachment copies", async () => {
+    const saved = noteFileUrl("note-files/mine/123e4567-e89b-12d3-a456-426614174000.png", "before.png");
+    const page = pageWithSlides([{
+      id: "s", layout: "blank",
+      elements: [{ type: "image", id: "im", x: 10, y: 20, w: 500, h: 300, rotation: 4, src: saved, alt: "Old", generated: { prompt: "old" }, fit: "contain", radius: 12 }],
+    }]);
+    const replace = { ...NULL_OP, op: "update_element", slideId: "s", elementId: "im", body: "![New](attachment:att1)" };
+    const edit = await slidesAdapter.edit!.propose(ctx, page, { operations: [replace] });
+    assertSlideImageInvariant(edit, "replace");
+    expect(images(edit.proposed.data)[0]).toMatchObject({ id: "im", alt: "New", rotation: 4, radius: 12, fit: "contain" });
+    expect(images(edit.proposed.data)[0]).not.toHaveProperty("generated");
+    expect(edit.changes[0].dropsMedia).toBeUndefined();
+    expect(edit.changes[0].before).toContain("[Remove · Image × 1]");
+    const removed = await slidesAdapter.edit!.propose(ctx, page, {
+      operations: [replace, { ...NULL_OP, op: "delete_element", slideId: "s", elementId: "im" }],
+    });
+    expect(removed.copiedFiles).toBeUndefined();
+    expect(mocks.discard).toHaveBeenCalledWith([mocks.write.mock.calls[1][0]]);
+  });
+
+  it("rejects other users' files, missing chat assets and bad precise edits and cleans up their copies", async () => {
+    const other = noteFileUrl("note-files/other/123e4567-e89b-12d3-a456-426614174000.png", "other.png");
+    const image = { elementType: "image", body: "![ok](attachment:att1)", x: 0, y: 0, w: 400, h: 300 };
+    await expect(slidesAdapter.create!.propose(ctx, {
+      title: "Chart", slides: [{ layout: "blank", elements: [image, { ...image, body: `![bad](${other})` }] }],
+    })).rejects.toMatchObject({ meta: { code: "validation" } });
+    expect(mocks.discard).toHaveBeenCalledWith([mocks.write.mock.calls[0][0]]);
+    const add = { ...NULL_OP, ...image, op: "add_element", slideId: "cover" };
+    await expect(slidesAdapter.edit!.propose(ctx, deckPage(), { operations: [{ ...add, body: `![bad](${other})` }] }))
+      .rejects.toMatchObject({ meta: { code: "validation" } });
+    await expect(slidesAdapter.edit!.propose(ctx, deckPage(), { operations: [{ ...add, body: "![missing](attachment:bad)" }] }))
+      .rejects.toMatchObject({ meta: { code: "attachment" } });
+    await expect(slidesAdapter.edit!.propose(ctx, deckPage(), { operations: [add, { ...add, body: null, imagePrompt: "later", y: -100 }] }))
+      .rejects.toMatchObject({ meta: { code: "slides_edit", opIndex: 1 } });
+    expect(mocks.discard).toHaveBeenCalledWith([mocks.write.mock.calls[1][0]]);
+  });
+
   it("copies an attached image into a new slide and returns the copy with the proposal", async () => {
     const draft = await slidesAdapter.edit!.propose(ctx, deckPage(), {
       noteId: "p1", version: 1, title: null,

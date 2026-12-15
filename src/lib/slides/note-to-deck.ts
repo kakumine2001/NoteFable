@@ -494,6 +494,16 @@ function splitSingleCodeLine(line: string, maxCharsPerLine: number): string[] {
   return parts;
 }
 
+// For precise element editing the actual box and font determine fit. Don't
+// paginate through a template first or turn embedded media into label text.
+export function textBoxContent(blocks: RawBlock[]): RichDoc | null {
+  const supported = (block: RawBlock): boolean =>
+    !["table", "file", "image", "whiteboard", "column", "columnList"].includes(String(block.type)) &&
+    childrenOf(block).every(supported);
+  if (!blocks.every(supported)) return null;
+  return { type: "doc", content: childrenToRichBlocks(blocks, 0, { untitled: "", file: "", image: "", whiteboard: "" }) };
+}
+
 // 入れ子の子ブロックを RichBlock[] へ変換する（リスト項目やトグル・コールアウトの中身用）。
 function childrenToRichBlocks(children: RawBlock[], depth: number, labels: ResolvedLabels): RichBlock[] {
   const out: RichBlock[] = [];

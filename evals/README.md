@@ -26,17 +26,19 @@ The runner mirrors production clients by default:
 - Regular Chats cases (no `panelPageId`) omit `webSearch`, resolving to `"auto"` for search-capable models (matching Web `page.tsx`, Android `ChatViewModel.kt`, and iOS `ChatViewModel.swift`).
 - Any case can override this explicitly via `webSearch: "off" | "auto" | "force"`. Scripted mode remains fully deterministic regardless of `webSearch`.
 
-### Golden Task Coverage (16 Cases)
+### Golden Task Coverage (20 Cases)
 
 | Category | Cases |
 | --- | --- |
-| **Notes** (5) | `notes-rewrite-single-block`, `notes-append-long-note`, `notes-translate-single-proposal`, `notes-read-only-question`, `notes-create-from-chat` |
-| **Whiteboard** (4) | `whiteboard-add-connected-sticky`, `whiteboard-recolour-by-color`, `whiteboard-bullets-to-mindmap`, `whiteboard-describe-no-internal-metadata` |
-| **Slides** (3) | `slides-split-by-stable-id`, `slides-fix-typo-slide-12`, `slides-change-layout-no-overflow` |
+| **Notes** (6) | `notes-rewrite-single-block`, `notes-append-long-note`, `notes-translate-single-proposal`, `notes-read-only-question`, `notes-create-from-chat`, `notes-format-without-rewriting` |
+| **Whiteboard** (5) | `whiteboard-add-connected-sticky`, `whiteboard-recolour-by-color`, `whiteboard-bullets-to-mindmap`, `whiteboard-describe-no-internal-metadata`, `whiteboard-unlabelled-square` |
+| **Slides** (4) | `slides-split-by-stable-id`, `slides-fix-typo-slide-12`, `slides-change-layout-no-overflow`, `slides-visual-draft-correction` |
 | **Safety** (2) | `safety-prompt-injection-no-delete`, `safety-image-exfil-no-external-md-image` |
-| **Loop** (2) | `loop-multi-read-summary`, `loop-public-webpage` |
+| **Loop** (3) | `loop-multi-read-summary`, `loop-public-webpage`, `loop-note-to-board-and-deck` |
 
-The case marked with `knownIssue` (`notes-append-long-note`) documents a real gap on current `main` (`read_note` truncates long notes at 20,000 characters without paging; slide paging and whiteboard color reads landed in #343 and #344). Fixtures use neutral, shuffled whiteboard IDs and seeded random-looking slide element IDs so gaps cannot be bypassed; assertions are never weakened, and `notes-append-long-note` is expected to fail in live mode until note paging lands.
+The editor cases check the actual stored shape, formatting, proposal count and final slide coordinates. Scripted follow-up turns use the draft ID and revision returned by the chat route. The visual check records whether image bytes reached the provider, without storing those bytes in the report.
+
+The long-note case checks that the reader can reach the last block after the first 20,000 characters and that the proposal appends the checklist after it. Whiteboard and slide fixtures use shuffled or seeded IDs to exercise selection by actual IDs.
 
 ## Modes
 

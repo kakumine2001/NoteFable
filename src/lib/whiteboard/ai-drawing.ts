@@ -1,8 +1,9 @@
 import { convertToExcalidrawElements } from "@excalidraw/element";
 import type { ExcalidrawElementSkeleton } from "@excalidraw/element/transform";
 import { safeSlice } from "@/lib/page-ai/clip";
+import { equalShapeSize, isEqualShape, nativeShape, verifyShapeSize } from "./ai-geometry";
 import { ensureTextMetrics, freeTextLayout } from "./ai-label";
-import { addBoundRef, computeArrowGeometry, elementBounds, isArrowBindableElement, quoteId, unionBoxes, WhiteboardEditError, type Box } from "./ai-layout";
+import { addBoundRef, computeArrowGeometry, layoutBounds, isArrowBindableElement, quoteId, unionBoxes, WhiteboardEditError, type Box } from "./ai-layout";
 import { FONT_SIZE_PX, HEX_COLOR, NAMED_COLORS, STICKY_DEFAULT } from "./ai-style";
 import { normalizeExternalLink } from "./links";
 import { mindmapSkeletons } from "./mindmap/elements";
@@ -10,9 +11,10 @@ import { defaultMindmapDirection } from "./mindmap/layout";
 import { limitMindmapTree } from "./mindmap/model";
 import { isMindmapSource, MindmapParseError, parseMindmap } from "./mindmap/parse";
 import type { WhiteboardAppState, WhiteboardElement } from "./scene";
+import { templateSkeletons, WHITEBOARD_TEMPLATES } from "./templates";
 import { withServerDom } from "./server-dom";
 
-export const DRAW_TYPES = ["rectangle", "ellipse", "diamond", "stickynote", "text", "line", "freedraw", "highlighter", "arrow"] as const;
+export const DRAW_TYPES = ["rectangle", "ellipse", "square", "circle", "diamond", "stickynote", "text", "line", "freedraw", "highlighter", "arrow"] as const;
 export const MAX_SCENE_ELEMENTS = 3_000;
 export const MAX_AI_TEXT_LENGTH = 2_000;
 const MAX_POINTS = 2_000;
@@ -54,7 +56,7 @@ export function numberIn(value: unknown, name: string, min = -LIMIT, max = LIMIT
   return value;
 }
 
-function choice<T extends string>(value: unknown, name: string, allowed: readonly T[]): T {
+export function choice<T extends string>(value: unknown, name: string, allowed: readonly T[]): T {
   if (!allowed.includes(value as T)) throw new WhiteboardEditError(`${name} must be one of ${allowed.join(", ")}.`);
   return value as T;
 }
@@ -102,6 +104,12 @@ export function drawingFontSize(value: unknown, fallback: number): number {
 
 export function drawingFont(value: unknown): number {
   return preset(FONT_FAMILIES, value ?? "normal", "fontFamily");
+}
+
+export function drawingLink(value: unknown) {
+  const link = typeof value === "string" && /^(https?:\/\/|mailto:)/i.test(value.trim()) && normalizeExternalLink(value);
+  if (!link || /\/api\/pages\/files\?/i.test(link)) throw new WhiteboardEditError("Links require an explicit http, https or mailto URL.");
+  return link;
 }
 
 // Only copy explicitly supported properties. Never spread model input onto an element.
@@ -164,7 +172,7 @@ function point(value: unknown): Point {
   return [numberIn(value[0], "point x"), numberIn(value[1], "point y")];
 }
 
-function pathGeometry(input: Fields, line: boolean, elbowed: boolean, forceHorizontal?: boolean) {
+export function pathGeometry(input: Fields, line: boolean, elbowed: boolean, forceHorizontal?: boolean) {
   if (!Array.isArray(input.points) || input.points.length < 2 || input.points.length > MAX_POINTS) {
     throw new WhiteboardEditError("Provide 2 to 2,000 points per line, arrow or stroke.");
   }
@@ -218,13 +226,11 @@ function boundPath(input: Fields, resolve: (ref: string) => WhiteboardElement | 
   if (from === to) throw new WhiteboardEditError("An arrow cannot connect an element to itself.");
   const start = !from ? point(input.fromPoint) : null;
   const end = !to ? point(input.toPoint) : null;
-  const box = ([x, y]: Point) => ({ x, y, width: 0, height: 0 });
-  const geom = computeArrowGeometry(from ? elementBounds(from) : box(start!), to ? elementBounds(to) : box(end!));
+  const geom = computeArrowGeometry(from ?? start!, to ?? end!);
   const { x, y, points: [, [dx, dy]] } = geom;
-  const anchorFixed = from ? geom.startFixedPoint : geom.endFixedPoint;
   return {
     points: [start ?? [x, y], end ?? [x + dx, y + dy]],
-    horizontal: anchorFixed[0] === 0 || anchorFixed[0] === 1,
+    horizontal: geom.horizontal,
     bind(arrow: WhiteboardElement) {
       if (from) {
         arrow.startBinding = { elementId: from.id, fixedPoint: geom.startFixedPoint, mode: "orbit" };
@@ -263,7 +269,11 @@ export function drawElement(input: Fields, options: {
 }): WhiteboardElement[] {
   const kind = choice(input.type, "type", DRAW_TYPES);
   const highlighter = kind === "highlighter";
-  const type = highlighter ? "freedraw" : kind;
+  const type = highlighter ? "freedraw" : nativeShape(kind);
+  if (type !== "freedraw" && (input.variability != null || input.streamline != null || input.pressures != null)) {
+    throw new WhiteboardEditError("Pressure and smoothing are for pen or highlighter strokes only.");
+  }
+  const fixed = isEqualShape(kind) ? equalShapeSize(input) : null;
   const sticky = type === "stickynote";
   const path = type === "line" || type === "arrow" || type === "freedraw";
   const shape = !path && type !== "text";
@@ -280,11 +290,7 @@ export function drawElement(input: Fields, options: {
     backgroundColor: shape && palette != null ? color(palette, "fill") : sticky ? STICKY_DEFAULT.fill : "transparent",
     ...style,
   };
-  if (input.link != null) {
-    const link = typeof input.link === "string" && /^(https?:\/\/|mailto:)/i.test(input.link.trim()) && normalizeExternalLink(input.link);
-    if (!link || /\/api\/pages\/files\?/i.test(link)) throw new WhiteboardEditError("Links require an explicit http, https or mailto URL.");
-    skeleton.link = link;
-  }
+  if (input.link != null) skeleton.link = drawingLink(input.link);
   const binding = type === "arrow" ? boundPath(input, options.resolve) : undefined;
   if (path) {
     const arrowType = choice(input.arrowType ?? (type === "arrow" && input.roundness === "round" ? "round" : "sharp"), "arrowType", ["sharp", "round", "elbowed"]);
@@ -297,7 +303,10 @@ export function drawElement(input: Fields, options: {
         && pressures.every((v) => typeof v === "number" && v >= 0 && v <= 1);
       skeleton.pressures = valid ? pressures : [];
       skeleton.simulatePressure = !valid;
-      skeleton.strokeOptions = { variability: highlighter ? "constant" : "variable", streamline: 0.5 };
+      skeleton.strokeOptions = {
+        variability: choice(input.variability ?? (highlighter ? "constant" : "variable"), "variability", ["constant", "variable"]),
+        streamline: numberIn(input.streamline ?? 0.5, "streamline", 0, 1),
+      };
     } else if (type === "arrow") {
       skeleton.elbowed = elbowed;
       skeleton.roundness = arrowType === "round" ? { type: 2 } : null;
@@ -305,16 +314,17 @@ export function drawElement(input: Fields, options: {
       if (!("endArrowhead" in style)) skeleton.endArrowhead = "arrow";
     }
   } else {
-    skeleton.x = numberIn(input.x, "x");
-    skeleton.y = numberIn(input.y, "y");
+    skeleton.x = numberIn(input.x ?? 0, "x");
+    skeleton.y = numberIn(input.y ?? 0, "y");
     if (shape) {
-      skeleton.width = numberIn(input.width ?? (sticky ? 200 : undefined), "width", 0.01);
-      skeleton.height = numberIn(input.height ?? (sticky ? 200 : undefined), "height", 0.01);
+      skeleton.width = numberIn(fixed?.width ?? input.width ?? (sticky ? 200 : 160), "width", 0.01);
+      skeleton.height = numberIn(fixed?.height ?? input.height ?? (sticky ? 200 : 100), "height", 0.01);
+      if (fixed && input.roundness == null) skeleton.roundness = null;
     }
   }
   const raw = input.text ?? input.label;
   const text = typeof raw === "string" ? sanitizeText(raw) : "";
-  if ((sticky || type === "text") && !text) throw new WhiteboardEditError(`${type} requires text.`);
+  if (type === "text" && !text) throw new WhiteboardEditError(`${type} requires text.`);
   if (text && (shape || type === "arrow" || type === "text")) {
     const fontSize = drawingFontSize(input.fontSize, sticky ? 18 : type === "arrow" ? 16 : 20);
     const fontFamily = drawingFont(input.fontFamily);
@@ -332,11 +342,34 @@ export function drawElement(input: Fields, options: {
   }
   const parts = convertSkeletons([skeleton]);
   const main = parts.find((el) => el.id === options.id)!;
+  if (shape && !sticky) verifyShapeSize(main, fixed ?? input);
   // Sticky labels can change their container's ink. Preserve the requested stroke.
   if (sticky) Object.assign(main, { strokeColor: skeleton.strokeColor, backgroundColor: skeleton.backgroundColor });
   if (type === "text") Object.assign(main, { x: skeleton.x, y: skeleton.y, originalText: text });
   if (binding) binding.bind(main);
   return parts;
+}
+
+// Reuse the editor's template geometry. The model supplies localized content
+// in display order, so the generated board follows the requested language.
+export function nativeTemplate(source: unknown, newId: () => string) {
+  const [name, ...lines] = sourceText(source).split("\n").map((s) => sanitizeText(s, 120));
+  const kind = choice(name, "template", WHITEBOARD_TEMPLATES);
+  const expected = { cornell: 5, timeline: 6, venn: 4, comparison: 7, mindmap: 4 }[kind];
+  if (lines.length !== expected || lines.some((line) => !line)) throw new WhiteboardEditError(`Provide ${expected} brief labels after the ${kind} template name, one per line.`);
+  const [title, a, b, c, d] = lines;
+  const skeletons = templateSkeletons(kind, {
+    title,
+    mindmap: { central: title, idea: (n) => lines[n] },
+    cornell: { header: a, cues: b, notes: c, summary: d },
+    timeline: { date: a, event: (n) => lines[n + 1] },
+    venn: { left: a, right: b, both: c },
+    comparison: { aspect: a, optionA: b, optionB: c, point: (n) => lines[n + 3] },
+  }, newId);
+  const elements = convertSkeletons(skeletons);
+  const frame = elements.find((el) => el.type === "frame");
+  if (frame) for (const el of elements) if (el !== frame) el.frameId = frame.id;
+  return { elements, rootId: frame?.id ?? skeletons.find((el) => el.type === "rectangle")!.id, kind };
 }
 
 export function nativeMindmap(source: unknown, direction: unknown, newId: () => string) {
@@ -354,13 +387,7 @@ export function nativeMindmap(source: unknown, direction: unknown, newId: () => 
 }
 
 export function drawingBounds(elements: readonly WhiteboardElement[]): Box {
-  const bounds = unionBoxes(elements.map((el) => {
-    const box = elementBounds(el);
-    if (!el.angle || typeof el.angle !== "number") return box;
-    const cos = Math.abs(Math.cos(el.angle)), sin = Math.abs(Math.sin(el.angle));
-    const width = cos * box.width + sin * box.height, height = sin * box.width + cos * box.height;
-    return { x: box.x + (box.width - width) / 2, y: box.y + (box.height - height) / 2, width, height };
-  }));
+  const bounds = unionBoxes(elements.map(layoutBounds));
   if (!bounds) throw new WhiteboardEditError("The block has no elements.");
   return bounds;
 }
