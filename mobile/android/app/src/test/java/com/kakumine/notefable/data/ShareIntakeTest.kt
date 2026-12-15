@@ -31,4 +31,14 @@ class ShareIntakeTest {
         assertEquals("shared", mergeDraftWithShare("  ", "shared"))
         assertEquals("draft", mergeDraftWithShare("draft", " "))
     }
+
+    @Test
+    fun `concrete share mime type accepts specific types and rejects wildcards`() {
+        assertEquals("image/png", com.kakumine.notefable.ui.concreteShareMimeType(" IMAGE/PNG "))
+        assertEquals("application/pdf", com.kakumine.notefable.ui.concreteShareMimeType("application/pdf"))
+        assertEquals(null, com.kakumine.notefable.ui.concreteShareMimeType("*/*"))
+        assertEquals(null, com.kakumine.notefable.ui.concreteShareMimeType("image/*"))
+        assertEquals(null, com.kakumine.notefable.ui.concreteShareMimeType(" "))
+        assertEquals(null, com.kakumine.notefable.ui.concreteShareMimeType(null))
+    }
 }

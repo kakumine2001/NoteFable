@@ -67,6 +67,7 @@ class ChatTurnActionsTest {
         var streamError: Throwable? = null
         val shown = mutableListOf<Pair<String, String>>()
         var showError: Throwable? = null
+        var showGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
         val branched = mutableListOf<Triple<String, String, String>>()
         var sessions = listOf(SessionSummary("s1", "Chat"))
 
@@ -94,6 +95,7 @@ class ChatTurnActionsTest {
         }
 
         override suspend fun showVersion(sessionId: String, messageId: String) {
+            showGate?.await()
             showError?.let { throw it }
             shown += sessionId to messageId
         }
@@ -340,5 +342,41 @@ class ChatTurnActionsTest {
         assertEquals(listOf(Triple("s1", "a1", "Branch · Chat")), backend.branched)
         assertEquals("s2", vm.state.value.activeSessionId)
         assertEquals("s2", vm.state.value.sessions.first().id)
+    }
+
+    @Test
+    fun `version switching exposes busy state and blocks concurrent sends until done`() = runTest(dispatcher) {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val backend = FakeBackend().apply { showGate = gate }
+        val vm = openChat(backend)
+
+        vm.showVersion("a0")
+        assertTrue(vm.state.value.versionSwitching)
+        vm.send("racing send")
+        runCurrent()
+        assertTrue(backend.requests.isEmpty())
+
+        backend.stored = listOf(MessageDto("u1", "USER", "question"), MessageDto("a0", "ASSISTANT", "older"))
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(vm.state.value.versionSwitching)
+        assertEquals(listOf("question", "older"), contents(vm))
+    }
+
+    @Test
+    fun `repeated rejected edits with identical text bump rejectedEditToken each time`() = runTest(dispatcher) {
+        val backend = FakeBackend().apply { streamError = IOException("offline") }
+        val vm = openChat(backend)
+
+        vm.editMessage("u2", "same rewrite")
+        advanceUntilIdle()
+        val firstToken = vm.state.value.rejectedEditToken
+        assertTrue(firstToken > 0L)
+        assertEquals(RejectedEdit("u2", "same rewrite"), vm.state.value.rejectedEdit)
+
+        vm.editMessage("u2", "same rewrite")
+        advanceUntilIdle()
+        assertTrue(vm.state.value.rejectedEditToken > firstToken)
+        assertEquals(RejectedEdit("u2", "same rewrite"), vm.state.value.rejectedEdit)
     }
 }

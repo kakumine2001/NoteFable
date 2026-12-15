@@ -553,10 +553,17 @@ private fun GeneratedImage(
 @Composable
 internal fun rememberImageSaver(): (GeneratedImageDto) -> Unit {
     val context = LocalContext.current
+    val system = rememberSystemText()
+    val currentSystem by rememberUpdatedState(system)
     var pending by remember { mutableStateOf<GeneratedImageDto?>(null) }
     // 在 App 级的作用域里存：这一回合滚出屏幕、或对账换了消息 ID 时，下载不被取消。
     val save: (GeneratedImageDto) -> Unit = { image ->
-        (context.applicationContext as? NoteFableApp)?.let { app -> app.scope.launch { saveImage(app, image) } }
+        val downloadingLabel = context.getString(R.string.downloading)
+        val failedTemplate: (String) -> String = { detail -> context.getString(R.string.request_failed, detail) }
+        val translator = currentSystem
+        (context.applicationContext as? NoteFableApp)?.let { app ->
+            app.scope.launch { saveImage(app, image, downloadingLabel, failedTemplate, translator) }
+        }
     }
     val currentSave by rememberUpdatedState(save)
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -578,16 +585,22 @@ internal fun rememberImageSaver(): (GeneratedImageDto) -> Unit {
     }
 }
 
-private suspend fun saveImage(context: Context, image: GeneratedImageDto) {
+private suspend fun saveImage(
+    context: Context,
+    image: GeneratedImageDto,
+    downloadingLabel: String,
+    failedMessage: (String) -> String,
+    system: com.kakumine.notefable.data.SystemTextTranslator,
+) {
     val app = context.applicationContext as? NoteFableApp ?: return
-    Toast.makeText(context, R.string.downloading, Toast.LENGTH_SHORT).show()
+    Toast.makeText(context, downloadingLabel, Toast.LENGTH_SHORT).show()
     val (uri, mimeType) = try {
-        ImageSaver.save(context, app.api.httpClient, image, app.api::absoluteUrl)
+        ImageSaver.save(context, app.imageCaches.httpClient(app.api.httpClient), image, app.api::absoluteUrl)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Throwable) {
-        val reason = e.message ?: e.javaClass.simpleName
-        Toast.makeText(context, context.getString(R.string.request_failed, reason), Toast.LENGTH_LONG).show()
+        val reason = system.localize(chatFailureDetail(e))
+        Toast.makeText(context, failedMessage(reason), Toast.LENGTH_LONG).show()
         return
     }
     // 媒体库没扫到（Android 8–9 偶尔会）就不打开：file:// 地址交给别的 App 会抛 FileUriExposedException。图片已经存好了。

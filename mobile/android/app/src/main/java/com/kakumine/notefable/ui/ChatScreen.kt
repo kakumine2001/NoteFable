@@ -703,7 +703,8 @@ private fun MessageList(
                     CompositionLocalProvider(LocalChatFindRow provides findRow) {
                         Box(Modifier.revealFlash(flash?.takeIf { it.messageId == message.id })) {
                             if (message.role == MessageRole.User) {
-                                UserTurn(message, canEdit, state.rejectedEdit?.takeIf { it.messageId == message.id }?.text)
+                                val rejected = state.rejectedEdit?.takeIf { it.messageId == message.id }
+                                UserTurn(message, canEdit, rejected?.text, if (rejected != null) state.rejectedEditToken else 0L)
                             } else {
                                 val turnState = if (index == state.messages.lastIndex) activeReplyCharacterState else CharacterState.Idle
                                 AssistantTurn(message, modelLabel.takeIf { !isImageAnswer }, turnState)
@@ -835,13 +836,13 @@ internal val AssistantModelLabel get() = RoleLabelBase.copy(fontFamily = FontFam
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun UserTurn(message: UiMessage, canEdit: Boolean, editDraft: String?) {
+private fun UserTurn(message: UiMessage, canEdit: Boolean, editDraft: String?, editToken: Long = 0L) {
     // 提问上方没有标签（网页只给回答显示"NoteFable · 模型名"）。
     // 与网页 / iOS 及主流 AI 客户端一致：整体靠行尾对齐，图片/文件/页面独立排在文字气泡上方，纯图不出空气泡。
     val actions = LocalTurnActions.current
     // 正在这条提问里直接改写（网页 chat-message.tsx 的 editing）。
-    // 被拒绝的改写（editDraft）回来时，编辑框带着那段文字重新打开。
-    var editing by rememberSaveable(message.key, editDraft) { mutableStateOf(editDraft != null) }
+    // 被拒绝的改写（editDraft）回来时，编辑框带着那段文字重新打开（editToken 区分连续同文案失败）。
+    var editing by rememberSaveable(message.key, editDraft, editToken) { mutableStateOf(editDraft != null) }
     val images = message.attachments.filter { it.dataUrl != null && it.mimeType.startsWith("image/") }
     val files = message.attachments.filterNot { it in images }
 
@@ -1173,7 +1174,10 @@ private fun Composer(
                             val isFileUri = uri != null && (uri.scheme == "content" || uri.scheme == "file")
                             isFileUri.also { if (it) files += uri!! }
                         }
-                        if (files.isNotEmpty() && upload == null && !voice.active) onPasteFiles(files, content)
+                        if (files.isNotEmpty()) {
+                            if (upload == null && !voice.active) onPasteFiles(files, content)
+                            else releaseKeyboardContentPermission(content)
+                        }
                         rest
                     },
                 textStyle = TextStyle(fontSize = 16.sp, lineHeight = 24.sp, color = Sm.Text),

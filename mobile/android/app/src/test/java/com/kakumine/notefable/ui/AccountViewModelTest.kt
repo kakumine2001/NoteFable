@@ -41,8 +41,17 @@ class AccountViewModelTest {
 
         /** 接下来这么多次读账号会失败（模拟登录后那一下网络不通）。 */
         var failAccountTimes = 0
+        var accountGate: CompletableDeferred<Unit>? = null
+        var signOutGate: CompletableDeferred<Unit>? = null
 
         override suspend fun account(): AccountResponse {
+            val gate = accountGate
+            if (gate != null) {
+                accountGate = null
+                val snapshot = user
+                gate.await()
+                return AccountResponse(configured = true, user = snapshot, googleClientId = "web-client")
+            }
             if (failAccountTimes > 0) {
                 failAccountTimes--
                 throw IOException("offline")
@@ -63,6 +72,7 @@ class AccountViewModelTest {
 
         override suspend fun signOut() {
             calls += "signOut"
+            signOutGate?.await()
             user = null
         }
 
@@ -494,5 +504,83 @@ class AccountViewModelTest {
         assertEquals(listOf(ProfileEdit.name("Bo")), editsAtSignOut)
         assertTrue(backend.calls.contains("signOut"))
         assertNull(vm.state.value.profileError)
+    }
+
+    @Test
+    fun `google sign-in still switches identity and retries account read when post-login account fetch fails`() = runTest(dispatcher) {
+        val backend = FakeAccount()
+        val vm = model(backend)
+        advanceUntilIdle()
+
+        backend.failAccountTimes = 2
+        var identityChanged = false
+        vm.signIn(fetchIdToken = { _, _ -> "tok" }, onSignedIn = { identityChanged = true })
+        testScheduler.runCurrent()
+
+        assertTrue(identityChanged)
+        assertFalse(vm.state.value.signInFailed)
+        assertFalse(vm.state.value.signingIn)
+        assertNull(vm.state.value.user)
+
+        advanceUntilIdle()
+        assertEquals("Ann", vm.state.value.user?.name)
+    }
+
+    @Test
+    fun `stale refresh returning after sign-out does not resurrect the signed-out user`() = runTest(dispatcher) {
+        val backend = FakeAccount().apply { user = AccountUser(name = "Ann", googleName = "Ann") }
+        val vm = model(backend)
+        advanceUntilIdle()
+        assertEquals("Ann", vm.state.value.user?.name)
+
+        val staleGate = CompletableDeferred<Unit>()
+        backend.accountGate = staleGate
+        vm.refresh()
+        testScheduler.runCurrent()
+
+        vm.signOut(clearDeviceChoice = {}, onSignedOut = {})
+        advanceUntilIdle()
+        assertNull(vm.state.value.user)
+
+        staleGate.complete(Unit)
+        advanceUntilIdle()
+        assertNull(vm.state.value.user)
+    }
+
+    @Test
+    fun `profile edits triggered during sign-out do not send after sign-out or set errors`() = runTest(dispatcher) {
+        val backend = FakeAccount().apply { user = AccountUser(name = "Ann", googleName = "Ann") }
+        val profile = FakeProfile(backend).apply { failEdit = ApiException(401, "Unauthorized") }
+        val signOutGate = CompletableDeferred<Unit>()
+        backend.signOutGate = signOutGate
+        val vm = model(backend, profile)
+        advanceUntilIdle()
+
+        vm.signOut(clearDeviceChoice = {}, onSignedOut = {})
+        testScheduler.runCurrent()
+        assertTrue(vm.state.value.signingOut)
+        vm.setIcon("🦊")
+        signOutGate.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue(profile.edits.isEmpty())
+        assertNull(vm.state.value.profileError)
+        assertNull(vm.state.value.user)
+    }
+
+    @Test
+    fun `deleteAccount runs onDeleted callback before refreshing the new guest identity`() = runTest(dispatcher) {
+        val backend = FakeAccount().apply { user = AccountUser(name = "Ann", googleName = "Ann") }
+        val vm = model(backend, FakeProfile(backend))
+        advanceUntilIdle()
+
+        val events = mutableListOf<String>()
+        val gate = CompletableDeferred<Unit>()
+        backend.accountGate = gate
+        assertNull(vm.deleteAccount(clearDeviceChoice = { events += "clear" }, onDeleted = { events += "deleted" }))
+        assertEquals(listOf("clear", "deleted"), events)
+        assertNull(vm.state.value.user)
+        gate.complete(Unit)
+        advanceUntilIdle()
     }
 }

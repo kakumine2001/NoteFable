@@ -635,4 +635,117 @@ class ChatViewModelBackgroundTest {
         advanceUntilIdle()
         assertEquals("lost?", vm.draft)
     }
+
+    @Test
+    fun `deleting a session cancels in-flight reconcile so it does not resurrect deleted cache`() = test {
+        val backend = Backend()
+        val vm = newViewModel(backend)
+
+        vm.send("q")
+        runCurrent()
+        backend.streams[0].send(ChatStreamEvent.Started("s1"))
+        backend.streams[0].send(ChatStreamEvent.Delta("answer"))
+        settle()
+
+        val reconcileGate = CompletableDeferred<Unit>()
+        backend.messagesGate = reconcileGate
+        backend.stored["s1"] = listOf(MessageDto("db-1", "USER", "q"), MessageDto("db-2", "ASSISTANT", "answer"))
+        backend.streams[0].close()
+        runCurrent()
+
+        vm.onSessionDeleted("s1")
+        assertNull(vm.state.value.activeSessionId)
+        reconcileGate.complete(Unit)
+        advanceUntilIdle()
+
+        assertFalse("s1" in vm.privateKeys("cache"))
+    }
+
+    @Test
+    fun `identity change cancels in-flight file imports, ignores stale icon failures, discards old uploads and flushes text restores`() = test {
+        val backend = Backend()
+        val iconGate = CompletableDeferred<Boolean>()
+        val vm = ChatViewModel(backend, MemorySettings(), flushIntervalMs = 10, saveIcon = { _, _ -> iconGate.await() })
+        created += vm
+        advanceUntilIdle()
+
+        val notes = LocalFile("content://notes", "notes.txt", "text/plain", 1200)
+        vm.addFiles(listOf(notes))
+        backend.uploadGate.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.uploads[notes.uri] is FileUpload.Ready)
+
+        val importGate = CompletableDeferred<List<LocalFile>>()
+        vm.importFiles { importGate.await() }
+        assertEquals(1, vm.state.value.importing)
+
+        vm.patchSessions { listOf(SessionSummary("s1", "Old")) }
+        vm.changeSessionIcon("s1", "🔥")
+        runCurrent()
+
+        vm.onIdentityChanged()
+        assertEquals(0, vm.state.value.importing)
+        assertTrue(vm.state.value.files.isEmpty())
+
+        importGate.complete(listOf(LocalFile("content://late", "late.txt", "text/plain", 10)))
+        iconGate.complete(false)
+        advanceUntilIdle()
+
+        assertEquals(0, vm.state.value.importing)
+        assertTrue(vm.state.value.files.isEmpty())
+        assertNull(vm.state.value.notice)
+        assertEquals(listOf("ticket-0"), backend.discarded)
+    }
+
+    @Test
+    fun `sendWhenReady runs beforeStart only when send preconditions pass`() = test {
+        val backend = Backend()
+        val vm = newViewModel(backend)
+        vm.setAttachedPages(listOf(com.kakumine.notefable.data.ChatProjectNote("p1", "Spec")))
+        vm.setImageMode(true)
+
+        var started = false
+        assertFalse(vm.sendWhenReady("draw") { started = true })
+        assertFalse(started)
+        assertEquals(ComposerNotice.PagesInImageMode, vm.state.value.notice)
+        assertTrue(backend.requests.isEmpty())
+
+        vm.setImageMode(false)
+        assertTrue(vm.sendWhenReady("summarize") {
+            started = true
+            vm.newChatInProject("proj-1")
+        })
+        assertTrue(started)
+        settle()
+        assertEquals("proj-1", backend.requests.single().projectId)
+        backend.streams[0].close()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `changing draftProjectId cancels stale prepareSend so it does not send to the wrong project`() = test {
+        val backend = Backend()
+        var now = 0L
+        val vm = newViewModel(backend) { now }
+        val notes = LocalFile("content://notes", "notes.txt", "text/plain", 1200)
+
+        vm.newChatInProject("p1")
+        vm.addFiles(listOf(notes))
+        backend.uploadGate.complete(Unit)
+        settle()
+        now = EAGER_UPLOAD_MAX_AGE_MS + 1
+        backend.uploadGate = CompletableDeferred()
+
+        vm.send("for p1")
+        settle()
+        assertTrue(vm.state.value.upload != null)
+
+        vm.newChatInProject("p2")
+        backend.uploadGate.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue(backend.requests.isEmpty())
+        assertEquals("p2", vm.state.value.draftProjectId)
+        assertNull(vm.state.value.upload)
+    }
 }

@@ -270,6 +270,10 @@ fun copyPastedFile(context: Context, uri: Uri): LocalFile? = runCatching {
             total
         }
     } ?: return null
+    if (copiedBytes > MAX_UPLOAD_FILE_BYTES) {
+        runCatching { resolver.delete(target, null, null) }
+        return@runCatching LocalFile(uri.toString(), fileName, type, copiedBytes)
+    }
     LocalFile(target.toString(), fileName, type, copiedBytes)
 }.getOrNull()
 

@@ -182,20 +182,25 @@ class AnswerExportStore(private val backend: ExportBackend, private val scope: C
     fun save(sessionId: String, messageId: String, markdown: String, savedOn: String): Deferred<AnswerSaveResult> {
         val key = key(sessionId, messageId)
         if (_saves.value.containsKey(key)) return CompletableDeferred(AnswerSaveResult.Pending)
+        val gen = saveGeneration
         _saves.update { it + (key to AnswerSave.Saving) }
         val result = CompletableDeferred<AnswerSaveResult>()
         scope.launch {
             try {
                 val pageId = backend.saveAnswer(markdown, sessionId, messageId, savedOn)
-                _saves.update { it - key + (current(key) to AnswerSave.Saved(pageId)) }
-                _created.tryEmit(pageId)
-                result.complete(AnswerSaveResult.Ok)
+                if (gen == saveGeneration) {
+                    _saves.update { it - key + (current(key) to AnswerSave.Saved(pageId)) }
+                    _created.tryEmit(pageId)
+                    result.complete(AnswerSaveResult.Ok)
+                } else {
+                    result.complete(AnswerSaveResult.Failed(AnswerSaveError()))
+                }
             } catch (e: CancellationException) {
-                _saves.update { it - key - current(key) }
+                if (gen == saveGeneration) _saves.update { it - key - current(key) }
                 result.complete(AnswerSaveResult.Failed(AnswerSaveError()))
                 throw e
             } catch (e: Throwable) {
-                _saves.update { it - key - current(key) }
+                if (gen == saveGeneration) _saves.update { it - key - current(key) }
                 result.complete(AnswerSaveResult.Failed(answerSaveError(e)))
             }
         }
@@ -216,7 +221,7 @@ class AnswerExportStore(private val backend: ExportBackend, private val scope: C
         scope.launch {
             val next = try {
                 val page = backend.createPageFromChat(sessionId, model, savedOn)
-                _created.tryEmit(page.id)
+                if (generation == pageGeneration) _created.tryEmit(page.id)
                 CreatePageJob.Done(page.id, page.title, page.partial)
             } catch (e: CancellationException) {
                 _pageJobs.update { it - sessionId }
@@ -229,8 +234,9 @@ class AnswerExportStore(private val backend: ExportBackend, private val scope: C
         }
     }
 
-    // 换身份的次数。进行中的整理按开始时的值判断结果还要不要。
+    // 换身份的次数。进行中的整理 / 保存按开始时的值判断结果还要不要。
     private var pageGeneration = 0
+    private var saveGeneration = 0
 
     /** 关窗口时忘掉已结束的结果（下次打开能从继续写的对话重新整理）；进行中的留着。 */
     fun forgetFinishedPage(sessionId: String) {
@@ -244,6 +250,15 @@ class AnswerExportStore(private val backend: ExportBackend, private val scope: C
     fun clearPageJobs() {
         pageGeneration++
         _pageJobs.update { jobs -> jobs.filterValues { it is CreatePageJob.Working } }
+    }
+
+    /** 换身份时一并清掉旧身份的回答保存状态、ID 映射和暂存的导出正文。 */
+    fun clearForIdentityChange() {
+        clearPageJobs()
+        saveGeneration++
+        _saves.value = emptyMap()
+        renamed.clear()
+        heldExports.clear()
     }
 
     companion object {

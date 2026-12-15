@@ -178,8 +178,12 @@ data class ChatUiState(
     val sending: Boolean = false,
     /** 已经按了停止，正在等服务端把已生成的部分存好、结束回答：停止键这时不能再点（网页的 stopping）。 */
     val stopping: Boolean = false,
+    /** 正在切换消息版本（showVersion）：期间不能同时发送或再次编辑。 */
+    val versionSwitching: Boolean = false,
     /** 发出去但被拒绝的改写（上限、断网等）：那条提问的编辑框带着这段文字重新打开，写的字不丢（网页 rejectedEdit）。 */
     val rejectedEdit: RejectedEdit? = null,
+    /** 每次改写被拒递增：即使连续两次以相同文字失败也能重新打开编辑框。 */
+    val rejectedEditToken: Long = 0L,
     /** 选好、还没发送的附件。 */
     val files: List<LocalFile> = emptyList(),
     /** 下一条消息要添加的笔记（ID、标题、图标）。正文由服务端每次发送时重新读取（网页 attachedPages）。 */
@@ -515,7 +519,15 @@ class ChatViewModel(
     private fun syncBusy() {
         val generating = streams.keys.filterNot { it.startsWith(NEW_CHAT_PREFIX) }.toSet()
         stopping.retainAll(streams.keys)
-        _state.update { it.copy(sending = keyOf(it) in streams, stopping = keyOf(it) in stopping, generatingSessionIds = generating) }
+        val switchingId = versionSessionId.takeIf { versionJob?.isActive == true }
+        _state.update {
+            it.copy(
+                sending = keyOf(it) in streams,
+                stopping = keyOf(it) in stopping,
+                versionSwitching = it.activeSessionId != null && it.activeSessionId == switchingId,
+                generatingSessionIds = generating,
+            )
+        }
     }
 
     /** 正在接收回答（不是上传附件、不是生成图片）的任务：只有它们能请服务端停止。 */
@@ -647,6 +659,12 @@ class ChatViewModel(
 
     /** 聊天已删除：从列表去掉；删的是正在看的聊天时回到新聊天（网页 deleteSession）。 */
     fun onSessionDeleted(id: String) {
+        reconcileJobs.remove(id)?.cancel()
+        if (versionSessionId == id) {
+            versionJob?.cancel()
+            versionJob = null
+            versionSessionId = null
+        }
         prefetchJobs.remove(id)?.job?.cancel()
         cache.remove(id)
         serverMessages.remove(id)
@@ -655,6 +673,7 @@ class ChatViewModel(
         outcomeJobs.remove(id)?.cancel()
         outcomes.remove(id)
         if (_state.value.activeSessionId == id) newChat()
+        else syncBusy()
         patchSessions { list -> list.filterNot { it.id == id } }
     }
 
@@ -683,8 +702,15 @@ class ChatViewModel(
         _state.value.rejectedEdit?.let { if (draft.isBlank()) updateDraft(it.text) }
         streams.values.flatten().forEach { it.cancel() }
         streams.clear()
-        // 附件不跨登录保留：停掉后台上传、删掉传好的临时文件。
         uploads.dispose()
+        iconSync.clear()
+        importJobs.toList().forEach { it.cancel() }
+        importJobs.clear()
+        versionJob?.cancel()
+        versionJob = null
+        versionSessionId = null
+        branchJob?.cancel()
+        branchJob = null
         // 取消可能同步触发完成回调、从 map 里删掉自己：先拷一份再取消。
         reconcileJobs.values.toList().forEach { it.cancel() }
         reconcileJobs.clear()
@@ -709,11 +735,12 @@ class ChatViewModel(
             it.copy(
                 sessions = emptyList(), sessionsLoading = true, sessionsFailed = false, sessionsConfirmed = false,
                 activeSessionId = null, draftProjectId = null, messages = emptyList(), messagesLoading = false, messagesFailed = false,
-                files = emptyList(), attachedPages = emptyList(), upload = null,
+                files = emptyList(), attachedPages = emptyList(), upload = null, importing = 0,
                 notice = null, guestLimit = null, upgradeLimit = null, storageLimit = null, reveal = null, rejectedEdit = null,
                 characterOutcome = null,
             )
         }
+        flushRestores()
         syncBusy()
         refreshSessions()
     }
@@ -729,9 +756,15 @@ class ChatViewModel(
     /** 先显示，保存按聊天排队；失败时退回最后保存成功的图标并在输入栏上方提示。 */
     fun changeSessionIcon(sessionId: String, icon: String?) {
         val current = _state.value.sessions.firstOrNull { it.id == sessionId }?.icon
+        val startedEpoch = epoch
         viewModelScope.launch {
-            iconSync.change(sessionId, icon, current, show = { value -> showIcon(sessionId, value) },
-                fail = { _state.update { it.copy(notice = ComposerNotice.IconFailed) } })
+            iconSync.change(
+                sessionId,
+                icon,
+                current,
+                show = { value -> if (startedEpoch == epoch) showIcon(sessionId, value) },
+                fail = { if (startedEpoch == epoch) _state.update { it.copy(notice = ComposerNotice.IconFailed) } },
+            )
         }
     }
 
@@ -771,10 +804,13 @@ class ChatViewModel(
     fun newChat() {
         voice.cancel()
         // 已经在一个还没发过东西的新聊天里：不换（网页 createSession 同样直接返回），上传中的附件照常发出。
-        // 它原本属于某个项目的话，改成不属于项目的普通新聊天。
+        // 它原本属于某个项目的话，改成不属于项目的普通新聊天，并递增导航序号以免在途 prepareSend 发进旧项目。
         val current = _state.value
         if (current.activeSessionId == null && current.messages.isEmpty()) {
-            if (current.draftProjectId != null) _state.update { it.copy(draftProjectId = null) }
+            if (current.draftProjectId != null) {
+                navigationCount++
+                _state.update { it.copy(draftProjectId = null) }
+            }
             return
         }
         show(null)
@@ -789,6 +825,7 @@ class ChatViewModel(
         voice.cancel()
         val current = _state.value
         if (current.activeSessionId != null || current.messages.isNotEmpty()) show(null)
+        else if (current.draftProjectId != projectId) navigationCount++
         _state.update { it.copy(draftProjectId = projectId) }
     }
 
@@ -1163,13 +1200,17 @@ class ChatViewModel(
         syncUploads()
     }
 
+    private val importJobs = mutableListOf<Job>()
+
     /**
      * 附件要先在后台读出来（拷贝粘贴的图片、读文件名和大小）：读的期间 [ChatUiState.importing] 加一，发送键不可用；
      * 读完后在同一次状态更新里减一并加进附件，中间不会有可以发送的空档。
      */
     fun importFiles(load: suspend () -> List<LocalFile>) {
+        val startedEpoch = epoch
         _state.update { it.copy(importing = it.importing + 1) }
-        viewModelScope.launch {
+        lateinit var job: Job
+        job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             var files = emptyList<LocalFile>()
             try {
                 files = load()
@@ -1178,10 +1219,15 @@ class ChatViewModel(
             } catch (_: Exception) {
                 // 读不出来的附件当作没选（和读取函数里返回 null 的情况一样）。
             } finally {
-                _state.update { withFiles(it.copy(importing = (it.importing - 1).coerceAtLeast(0)), files) }
-                syncUploads()
+                importJobs.remove(job)
+                if (startedEpoch == epoch) {
+                    _state.update { withFiles(it.copy(importing = (it.importing - 1).coerceAtLeast(0)), files) }
+                    syncUploads()
+                }
             }
         }
+        importJobs += job
+        job.start()
     }
 
     private fun withFiles(state: ChatUiState, incoming: List<LocalFile>): ChatUiState {
@@ -1324,34 +1370,44 @@ class ChatViewModel(
     }
 
     fun send(text: String) {
+        sendInternal(text, beforeStart = null)
+    }
+
+    /** 仅当所有前置校验通过并真正发起发送时才执行 [beforeStart]（例如项目主页在发出前建项目草稿并离开项目页）。 */
+    internal fun sendWhenReady(text: String, beforeStart: () -> Unit): Boolean = sendInternal(text, beforeStart)
+
+    private fun sendInternal(text: String, beforeStart: (() -> Unit)?): Boolean {
         voice.cancel()
         val prompt = text.trim()
-        val current = _state.value
+        val initial = _state.value
         // 历史还在加载、或加载失败时发送，新消息会插进空列表（失败页还会盖住它们）；而回答结束后的对账又会换掉整个列表。读到历史再发。
-        if (prompt.isEmpty() || current.sending || current.messagesLoading || current.messagesFailed) return
-        if (current.upload != null || current.filesError != null || current.importing > 0) return
-        val key = keyOf(current)
+        if (prompt.isEmpty() || initial.sending || initial.versionSwitching || initial.messagesLoading || initial.messagesFailed) return false
+        if (initial.upload != null || initial.filesError != null || initial.importing > 0) return false
+        val initialKey = keyOf(initial)
         // 附件在后台上传：有失败的先提示（重试或移除），还在传的等传完（发送键这时本来就不可用）。
-        if (current.uploadFailed) {
+        if (initial.uploadFailed) {
             // 存储空间不够而失败的：再显示一次存储提示（重试没用，要先腾出空间或升级），而不是"上传失败"。
-            val storage = current.files.firstNotNullOfOrNull { (current.uploads[it.uri] as? FileUpload.Failed)?.storageLimit }
+            val storage = initial.files.firstNotNullOfOrNull { (initial.uploads[it.uri] as? FileUpload.Failed)?.storageLimit }
             _state.update { if (storage != null) it.copy(storageLimit = storage) else it.copy(notice = ComposerNotice.UploadFailed) }
-            flashOutcome(key, CharacterOutcome.Error)
-            return
+            flashOutcome(initialKey, CharacterOutcome.Error)
+            return false
         }
-        if (current.uploadsPending) return
+        if (initial.uploadsPending) return false
         // 图片接口只收文字和参考图，不读笔记：不悄悄丢掉，提示用户（网页同样）。
-        if (current.imageMode && current.attachedPages.isNotEmpty()) {
+        if (initial.imageMode && initial.attachedPages.isNotEmpty()) {
             _state.update { it.copy(notice = ComposerNotice.PagesInImageMode) }
-            flashOutcome(key, CharacterOutcome.Error)
-            return
+            flashOutcome(initialKey, CharacterOutcome.Error)
+            return false
         }
         // 放回被拒的提问时可能超过上限：不悄悄删减，让用户自己移除。
-        if (current.attachedPages.size > MAX_MESSAGE_NOTES) {
+        if (initial.attachedPages.size > MAX_MESSAGE_NOTES) {
             _state.update { it.copy(notice = ComposerNotice.TooManyPages) }
-            flashOutcome(key, CharacterOutcome.Error)
-            return
+            flashOutcome(initialKey, CharacterOutcome.Error)
+            return false
         }
+        beforeStart?.invoke()
+        val current = _state.value
+        val key = keyOf(current)
         flashOutcome(key, null)
         // 正在进行的静默对账返回的是发送前的快照，会抹掉刚加进去的消息，所以先取消。
         loadJob?.cancel()
@@ -1381,7 +1437,7 @@ class ChatViewModel(
             val run = firstSendRun(key, message, request)
             val turn = beginTurn(run, message, rawText, files, pages, imageMode, modelId)
             launchTurn(run) { runTurn(run, turn, request, imageMode) }
-            return
+            return true
         }
 
         val uris = files.map { it.uri }
@@ -1391,7 +1447,7 @@ class ChatViewModel(
             val run = firstSendRun(key, message, request)
             val turn = beginTurn(run, message, rawText, files, pages, imageMode, modelId)
             launchTurn(run) { runTurn(run, turn, request.copy(uploads = tickets), imageMode) }
-            return
+            return true
         }
 
         // 有凭证快过期（附件放了 45 分钟以上）：先重传它们再发（网页 prepareSend）。
@@ -1423,6 +1479,7 @@ class ChatViewModel(
             val turn = beginTurn(run, message, rawText, files, pages, imageMode, modelId)
             runTurn(run, turn, request.copy(uploads = tickets), imageMode)
         }
+        return true
     }
 
     /** 没发出去的新聊天，而用户已经离开它：再也回不来，它的缓存不留。 */
@@ -1675,6 +1732,7 @@ class ChatViewModel(
                     storageLimit = failed.storageLimitInfo() ?: it.storageLimit,
                     // 改写的文字不丢：那条提问的编辑框带着它重新打开。
                     rejectedEdit = if (shown && turn.edit != null) turn.edit else it.rejectedEdit,
+                    rejectedEditToken = if (shown && turn.edit != null) ++rejectedEditTokens else it.rejectedEditToken,
                 )
             }
             return
@@ -1782,6 +1840,7 @@ class ChatViewModel(
         refreshSessions()
         if (!hasAnswer) return
         reconcileJobs.remove(finished)?.cancel()
+        val startedEpoch = epoch
         // 重新生成时原来的回答已经从画面上拿掉，但服务端还显示着它：它不是新存下的回答。
         val known = cache[finished].orEmpty().mapTo(knownBefore.toMutableSet()) { it.id }
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
@@ -1790,7 +1849,7 @@ class ChatViewModel(
                 val cacheToken = dataCache?.token()
                 val list = runCatching { backend.messages(finished) }.getOrNull()
                 ensureActive()
-                if (finished in streams) return@launch
+                if (startedEpoch != epoch || finished in streams) return@launch
                 if (list == null) continue
                 val last = list.lastOrNull()
                 if (!(last != null && last.role.equals("ASSISTANT", ignoreCase = true) && last.id !in known)) continue
@@ -1856,6 +1915,8 @@ class ChatViewModel(
     }
 
     private var versionJob: Job? = null
+    private var versionSessionId: String? = null
+    private var rejectedEditTokens = 0L
 
     /** 显示另一个版本（编辑前的提问、之前的回答），它后面的对话一起换。 */
     fun showVersion(messageId: String) {
@@ -1867,21 +1928,34 @@ class ChatViewModel(
         flashOutcome(sessionId, null)
         _state.update { it.copy(notice = null, reveal = null) }
         val identity = epoch
-        versionJob = viewModelScope.launch {
-            val cacheToken = dataCache?.token()
-            val result = runCatching {
-                backend.showVersion(sessionId, messageId)
-                backend.messages(sessionId)
-            }
-            ensureActive()
-            if (identity != epoch) return@launch
-            result
-                .onSuccess { list -> if (sessionId !in streams) applyLoaded(sessionId, list, cacheToken) }
-                .onFailure { error ->
-                    val detail = (error as? ApiException)?.message ?: VERSION_SWITCH_FAILED
-                    _state.update { if (it.activeSessionId == sessionId) it.copy(notice = ComposerNotice.Failed(detail)) else it }
+        versionSessionId = sessionId
+        lateinit var job: Job
+        job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val cacheToken = dataCache?.token()
+                val result = runCatching {
+                    backend.showVersion(sessionId, messageId)
+                    backend.messages(sessionId)
                 }
+                ensureActive()
+                if (identity != epoch) return@launch
+                result
+                    .onSuccess { list -> if (sessionId !in streams) applyLoaded(sessionId, list, cacheToken) }
+                    .onFailure { error ->
+                        val detail = (error as? ApiException)?.message ?: VERSION_SWITCH_FAILED
+                        _state.update { if (it.activeSessionId == sessionId) it.copy(notice = ComposerNotice.Failed(detail)) else it }
+                    }
+            } finally {
+                if (versionJob === job) {
+                    versionJob = null
+                    versionSessionId = null
+                    syncBusy()
+                }
+            }
         }
+        versionJob = job
+        job.start()
+        syncBusy()
     }
 
     private var branchJob: Job? = null
@@ -2023,12 +2097,13 @@ class ChatViewModel(
         refreshSessions()
         if (!completed) return
         reconcileJobs.remove(finished)?.cancel()
+        val startedEpoch = epoch
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             val cacheToken = dataCache?.token()
             val list = runCatching { backend.messages(finished) }.getOrNull()
             ensureActive()
-            // 这期间又在这个聊天里发了新消息：快照是旧的，不用；空列表也不冲掉本机已收到的回答。
-            if (!list.isNullOrEmpty() && finished !in streams) applyLoaded(finished, list, cacheToken)
+            // 这期间换了身份或又在这个聊天里发了新消息：快照是旧的，不用；空列表也不冲掉本机已收到的回答。
+            if (startedEpoch == epoch && !list.isNullOrEmpty() && finished !in streams) applyLoaded(finished, list, cacheToken)
         }
         reconcileJobs[finished] = job
         job.invokeOnCompletion { if (reconcileJobs[finished] === job) reconcileJobs.remove(finished) }

@@ -212,7 +212,11 @@ internal fun rememberAppIconImagePicker(editor: AppIconEditor, onPickerOpen: (Bo
     }
     return {
         onPickerOpen(true)
-        launcher.launch("image/*")
+        try {
+            launcher.launch("image/*")
+        } catch (_: android.content.ActivityNotFoundException) {
+            onPickerOpen(false)
+        }
     }
 }
 

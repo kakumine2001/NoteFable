@@ -150,6 +150,8 @@ class ExportApiTest {
     fun `changing identity keeps a running page job so it is not sent twice, then drops its result`() = runTest {
         val backend = FakeBackend().apply { pageGate = CompletableDeferred() }
         val store = AnswerExportStore(backend, this)
+        val created = mutableListOf<String>()
+        val collector = launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) { store.created.collect { created += it } }
         store.createPage("s1", null, "2026-11-15")
         store.clearPageJobs()
         assertEquals(CreatePageJob.Working, store.pageJobs.value["s1"])
@@ -158,6 +160,30 @@ class ExportApiTest {
         advanceUntilIdle()
         assertEquals(1, backend.pages.size)
         assertEquals(null, store.pageJobs.value["s1"])
+        assertTrue(created.isEmpty())
+        collector.cancel()
+    }
+
+    @Test
+    fun `clearForIdentityChange drops in-flight answer saves, held exports and created events`() = runTest {
+        val backend = FakeBackend().apply { gate = CompletableDeferred() }
+        val store = AnswerExportStore(backend, this)
+        val created = mutableListOf<String>()
+        val collector = launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) { store.created.collect { created += it } }
+        store.holdExport("s1", "# Old secret chat")
+        val pending = store.save("s1", "m1", "Old answer", "2026-11-15")
+        assertEquals(AnswerSave.Saving, store.saves.value[AnswerExportStore.key("s1", "m1")])
+
+        store.clearForIdentityChange()
+        assertTrue(store.saves.value.isEmpty())
+        assertEquals(null, store.takeExport("s1"))
+
+        backend.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(pending.await() is AnswerSaveResult.Failed)
+        assertTrue(store.saves.value.isEmpty())
+        assertTrue(created.isEmpty())
+        collector.cancel()
     }
 
     @Test

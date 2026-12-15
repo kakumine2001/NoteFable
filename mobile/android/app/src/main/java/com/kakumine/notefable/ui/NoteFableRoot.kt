@@ -407,6 +407,8 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
             }
         }
     }
+    // 侧栏底部和上限登录提示（GuestLimitPrompt）的"登录"都只打开登录窗口（网页 SignInButton → SignInDialog）。
+    var signInOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val onIdentityChanged = {
         identityTick++
         // 上一个身份存下的列表和聊天历史不再给出（在各个 ViewModel 重新读之前清，之后拿的凭证才属于新身份）。
@@ -418,11 +420,18 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         notesViewModel.onIdentityChanged()
         sidebarViewModel.onIdentityChanged()
         accountViewModel.clearSettingsCache()
-        // 旧身份整理好的笔记、画好的白板打不开了（网页登录 / 退出会重新加载页面）。
+        // 旧身份整理好的笔记、画好的白板、提案状态与弹窗打不开了（网页登录 / 退出会重新加载页面）。
         createPageSessionId = null
-        app.answerExports().clearPageJobs()
+        app.answerExports().clearForIdentityChange()
+        app.proposals.clear()
         diagramKey = null
         diagrams.clear()
+        dialog = null
+        searchOpen = false
+        previewProposal = null
+        signInOpen = false
+        noteStorageLimit = null
+        noteUsageLimit = null
         wizardUsageLimit = null
         wizardStorageLimit = null
         aiGenerateUsageLimit = null
@@ -532,8 +541,6 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     // 设置里的"图标"跟着账号走（网页 AccountAppIconSync，只在登录时）。
     AccountAppIconSync(account)
 
-    // 侧栏底部和上限登录提示（GuestLimitPrompt）的"登录"都只打开登录窗口（网页 SignInButton → SignInDialog）。
-    var signInOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val openSignIn: () -> Unit = { signInOpen = true }
     // 登录成功（账号里有了用户）就关掉窗口。
     LaunchedEffect(account.user != null) { if (account.user != null) signInOpen = false }
@@ -672,8 +679,10 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                         profile = accountViewModel,
                         // 设置里的"删除账号"：成功后和退出一样换成新的匿名身份（打开的笔记属于被删的账号，不再保存）。
                         deleteAccount = {
-                            accountViewModel.deleteAccount(clearDeviceChoice = { clearGoogleCredentialState(activity) })
-                                .also { if (it == null) { forgetLanguageChoice(); app.appIconSync.forgetAccount(); onIdentityChanged() } }
+                            accountViewModel.deleteAccount(
+                                clearDeviceChoice = { clearGoogleCredentialState(activity) },
+                                onDeleted = { forgetLanguageChoice(); app.appIconSync.forgetAccount(); onIdentityChanged() },
+                            )
                         },
                         primaryAction = if (notes.workspace == Workspace.Chat) {
                             {
@@ -828,7 +837,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         }
         // 消息上的编辑、重新生成、版本切换、分支。分支出的新聊天叫「分支 · 原标题」（网页 branchChat）。
         val branchTitle = stringResource(R.string.branch_title, state.activeTitle ?: stringResource(R.string.new_chat))
-        val turnBusy = state.sending || state.upload != null || state.messagesLoading
+        val turnBusy = state.sending || state.versionSwitching || state.upload != null || state.messagesLoading
         val turnActions = remember(viewModel, turnBusy, branchTitle) {
             TurnActions(
                 regenerate = viewModel::regenerate,
@@ -883,13 +892,16 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                     viewModel.newChat()
                 },
                 onSend = { text ->
-                    // 项目页的输入栏：发出的第一条建一个属于这个项目的聊天（服务端收下时才建，之前不建空聊天）。
+                    // 项目页的输入栏：校验通过真正发出时才建项目草稿并离开项目页，失败（如图片模式带笔记、上传未完成）留在项目页提示。
                     val hub = activeHubProject
-                    if (hub != null && text.trim().isNotEmpty()) {
-                        sidebarViewModel.newChatInProject(hub.id)
-                        sidebarViewModel.closeProjectSurface()
+                    if (hub != null) {
+                        viewModel.sendWhenReady(text) {
+                            sidebarViewModel.newChatInProject(hub.id)
+                            sidebarViewModel.closeProjectSurface()
+                        }
+                    } else {
+                        viewModel.send(text)
                     }
-                    viewModel.send(text)
                 },
                 onStop = viewModel::stop,
                 onSelectModel = viewModel::selectModel,

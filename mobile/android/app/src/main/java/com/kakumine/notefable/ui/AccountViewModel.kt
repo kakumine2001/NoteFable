@@ -17,6 +17,7 @@ import com.kakumine.notefable.data.applyProfileEdit
 import com.kakumine.notefable.data.profileEditChanges
 import com.kakumine.notefable.data.serverMessage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -104,6 +105,11 @@ class AccountViewModel(
     // 资料和照片按发出的顺序一个一个送（Mutex 先到先得），旧的回复不会盖掉新的编辑；退出前也等它们送完。
     private val saves = Mutex()
 
+    // 每次登录 / 退出 / 删号递增：旧身份下未返回的 refresh / retry / 资料编辑不会覆盖新身份状态。
+    private var identityGen = 0L
+    private var refreshJob: Job? = null
+    private var retryJob: Job? = null
+
     // 设置弹窗（方案与用量、自定义指令）的仅内存 SWR 缓存，按当前身份隔离，换身份立即清空。
     private var settingsCacheGen = 0
     private var settingsIdentityKey: String? = null
@@ -167,9 +173,12 @@ class AccountViewModel(
     }
 
     fun refresh() {
-        viewModelScope.launch {
+        refreshJob?.cancel()
+        val gen = identityGen
+        refreshJob = viewModelScope.launch {
             val cacheToken = dataCache?.token()
             runCatching { backend.account() }.onSuccess { response ->
+                if (gen != identityGen) return@launch
                 applyAccount(response)
                 // 登录过期、账号在别处删了（user 变成 null）或换了账号：上一个账号的缓存不再给出。
                 if (cacheToken != null) {
@@ -193,8 +202,19 @@ class AccountViewModel(
                 val idToken = fetchIdToken(clientId, nonce)
                 if (idToken != null) {
                     backend.nativeSignIn(idToken)
-                    val account = backend.account()
-                    applyAccount(account)
+                    identityGen++
+                    refreshJob?.cancel()
+                    retryJob?.cancel()
+                    val gen = identityGen
+                    // 令牌换会话已成功：读不到账号也算登录成功，立刻切身份并在后台重读，免得旧账号缓存继续留着。
+                    try {
+                        val account = backend.account()
+                        if (gen == identityGen) applyAccount(account)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Throwable) {
+                        retryAccountLater()
+                    }
                     onSignedIn()
                 }
             } catch (cancelled: CancellationException) {
@@ -228,9 +248,14 @@ class AccountViewModel(
         return viewModelScope.async {
             emailStep {
                 backend.emailSignInVerify(email, code)
+                identityGen++
+                refreshJob?.cancel()
+                retryJob?.cancel()
+                val gen = identityGen
                 // 读不到账号也算登录成功，不把它报成验证码错误；过一会儿再读，免得侧栏一直停在"登录"。
                 try {
-                    applyAccount(backend.account())
+                    val account = backend.account()
+                    if (gen == identityGen) applyAccount(account)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Throwable) {
@@ -243,9 +268,13 @@ class AccountViewModel(
 
     // 登录成功但账号没读到：隔 2、4、8 秒再读，读到就停。
     private fun retryAccountLater() {
-        viewModelScope.launch {
+        retryJob?.cancel()
+        val gen = identityGen
+        retryJob = viewModelScope.launch {
             for (seconds in listOf(2L, 4L, 8L)) {
                 delay(seconds * 1000)
+                if (gen != identityGen) return@launch
+                val cacheToken = dataCache?.token()
                 val response = try {
                     backend.account()
                 } catch (cancelled: CancellationException) {
@@ -253,7 +282,11 @@ class AccountViewModel(
                 } catch (_: Throwable) {
                     continue
                 }
+                if (gen != identityGen) return@launch
                 applyAccount(response)
+                if (cacheToken != null) {
+                    dataCache?.verifyAccount(com.kakumine.notefable.data.PersistentCache.accountTag(response.user?.let(::identityKeyOf)), cacheToken)
+                }
                 return@launch
             }
         }
@@ -278,14 +311,23 @@ class AccountViewModel(
      * 永久删除账号（网页设置的 DeleteAccount）。成功返回 null，之后和退出一样回到未登录；失败返回原因，账号不变。
      * 删除期间占住保存队列（[saves]），资料的保存不会和删除同时进行，也不会在删除后发出。
      */
-    suspend fun deleteAccount(clearDeviceChoice: suspend () -> Unit): Throwable? {
+    suspend fun deleteAccount(clearDeviceChoice: suspend () -> Unit, onDeleted: () -> Unit = {}): Throwable? {
         // 保存の列が空くのを待ち、削除が終わるまで列を持ったままにする（削除の後に PATCH が届くと空のアカウントができる）。
-        val failure = saves.withLock { runCatching { backend.deleteAccount() }.exceptionOrNull() }
+        val failure = saves.withLock {
+            val err = runCatching { backend.deleteAccount() }.exceptionOrNull()
+            if (err == null) {
+                identityGen++
+                refreshJob?.cancel()
+                retryJob?.cancel()
+                _state.update { it.copy(profileError = null, photoError = null, uploading = false) }
+                clearSettingsCache()
+                setConfirmed(null)
+            }
+            err
+        }
         if (failure != null) return failure
         runCatching { clearDeviceChoice() }
-        _state.update { it.copy(profileError = null, photoError = null, uploading = false) }
-        clearSettingsCache()
-        setConfirmed(null)
+        onDeleted()
         refresh()
         return null
     }
@@ -295,13 +337,17 @@ class AccountViewModel(
         _state.update { it.copy(signingOut = true) }
         viewModelScope.launch {
             try {
-                // 网页 settled()：刚改的名字 / 图标 / 照片先送完再退出（退出后再送会 401）。
-                saves.withLock { }
-                runCatching { clearDeviceChoice() }
-                runCatching { backend.signOut() }
-                _state.update { it.copy(profileError = null, photoError = null, uploading = false) }
-                clearSettingsCache()
-                setConfirmed(null)
+                // 网页 settled()：刚改的名字 / 图标 / 照片先送完再退出，退出期间占住队列防止新编辑在退出后发 401。
+                saves.withLock {
+                    runCatching { clearDeviceChoice() }
+                    runCatching { backend.signOut() }
+                    identityGen++
+                    refreshJob?.cancel()
+                    retryJob?.cancel()
+                    _state.update { it.copy(profileError = null, photoError = null, uploading = false) }
+                    clearSettingsCache()
+                    setConfirmed(null)
+                }
                 onSignedOut()
                 refresh()
             } finally {
@@ -332,22 +378,34 @@ class AccountViewModel(
 
     /** 网页 saveProfile：马上显示，排队发送；已经是这个状态就什么也不做。 */
     private fun save(edit: ProfileEdit) {
+        if (_state.value.signingOut) return
         val current = _state.value.user ?: return
         if (!profileEditChanges(current, edit)) return
+        val gen = identityGen
         pending += edit
         _state.update { it.copy(profileError = null) }
         publish()
         viewModelScope.launch {
             saves.withLock {
+                if (gen != identityGen || confirmed == null) {
+                    val index = pending.indexOfFirst { it === edit }
+                    if (index >= 0) pending.removeAt(index)
+                    publish()
+                    return@withLock
+                }
                 try {
                     val user = profile.updateProfile(edit)
-                    if (confirmed != null) confirmed = user
-                    _state.update { it.copy(profileError = null) }
+                    if (gen == identityGen && confirmed != null) {
+                        confirmed = user
+                        _state.update { it.copy(profileError = null) }
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Throwable) {
                     // 只撤掉失败的这一次编辑，后面排着的照常（网页 sendPatch）。
-                    _state.update { it.copy(profileError = (error as? ApiException)?.serverMessage()?.let(ProfileError::Server) ?: ProfileError.CouldNotSave) }
+                    if (gen == identityGen) {
+                        _state.update { it.copy(profileError = (error as? ApiException)?.serverMessage()?.let(ProfileError::Server) ?: ProfileError.CouldNotSave) }
+                    }
                 } finally {
                     // 按身份比对：同样内容的编辑连发两次时只去掉这一次的那一个。
                     val index = pending.indexOfFirst { it === edit }
@@ -363,24 +421,41 @@ class AccountViewModel(
      * 失败把原因放进 [AccountUiState.photoError]。
      */
     fun uploadPhoto(bytes: ByteArray, mimeType: String, onSaved: () -> Unit) {
-        if (_state.value.uploading) return
+        if (_state.value.uploading || _state.value.signingOut || confirmed == null) return
+        val gen = identityGen
         _state.update { it.copy(uploading = true, photoError = null) }
         viewModelScope.launch {
             saves.withLock {
+                if (gen != identityGen || confirmed == null) {
+                    _state.update { it.copy(uploading = false) }
+                    return@withLock
+                }
                 try {
                     val user = profile.uploadAvatar(bytes, mimeType)
-                    if (confirmed != null) confirmed = user
-                    _state.update { it.copy(profileError = null, uploading = false) }
-                    publish()
-                    onSaved()
+                    if (gen == identityGen && confirmed != null) {
+                        confirmed = user
+                        _state.update { it.copy(profileError = null, uploading = false) }
+                        publish()
+                        onSaved()
+                    } else {
+                        _state.update { it.copy(uploading = false) }
+                    }
                 } catch (cancelled: CancellationException) {
                     _state.update { it.copy(uploading = false) }
                     throw cancelled
                 } catch (error: ApiException) {
-                    val reason = error.serverMessage()?.let(PhotoError::Server) ?: PhotoError.UploadFailed
-                    _state.update { it.copy(uploading = false, photoError = reason) }
+                    if (gen == identityGen) {
+                        val reason = error.serverMessage()?.let(PhotoError::Server) ?: PhotoError.UploadFailed
+                        _state.update { it.copy(uploading = false, photoError = reason) }
+                    } else {
+                        _state.update { it.copy(uploading = false) }
+                    }
                 } catch (_: Throwable) {
-                    _state.update { it.copy(uploading = false, photoError = PhotoError.Offline) }
+                    if (gen == identityGen) {
+                        _state.update { it.copy(uploading = false, photoError = PhotoError.Offline) }
+                    } else {
+                        _state.update { it.copy(uploading = false) }
+                    }
                 }
             }
         }
