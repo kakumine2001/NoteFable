@@ -44,7 +44,6 @@ import type { AssetLookup, RenderedSvg } from "./visual-preview-svg";
 
 const SLIDE_PREVIEW_WIDTH = 1440;
 const SLIDE_PREVIEW_HEIGHT = 810;
-const MAX_RENDERED_SLIDE_ELEMENTS = 500;
 // Matches TEXT_INSET in src/components/slides/slide-render.tsx (0.1" / 0.05" PPTX default margins).
 const TEXT_INSET_X = 14.4;
 const TEXT_INSET_Y = 7.2;
@@ -572,9 +571,10 @@ export function renderSlideSvg(data: unknown, slideNumber?: number, asset?: Asse
   const defs: string[] = [];
   const body: string[] = [];
 
-  const elements = slide.elements.slice(0, MAX_RENDERED_SLIDE_ELEMENTS);
-  for (const el of elements) {
-    if (!budget.take()) break;
+  // normalizeDeck already enforces the editor's element cap. Foreground
+  // elements are last, so a truncated preview can hide the entire edit.
+  for (const el of slide.elements) {
+    if (!budget.take()) return null;
     if (isHiddenInSlidePreview(el)) continue;
     const opacity = el.opacity ?? 1;
     if (opacity <= 0) continue;
@@ -608,6 +608,7 @@ export function renderSlideSvg(data: unknown, slideNumber?: number, asset?: Asse
         break;
       }
     }
+    if (budget.truncated) return null;
     if (!inner) continue;
 
     const rot = el.rotation && Math.abs(el.rotation) > 1e-4

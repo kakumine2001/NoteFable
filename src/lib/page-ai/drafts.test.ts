@@ -4,7 +4,7 @@ import { isReadOnlyTool } from "@/lib/chat-tools";
 import { createTranslator } from "@/lib/i18n/translate";
 import { loadMessages } from "@/lib/i18n/messages/load";
 import { blocksToMarkdown, markdownToBlocks } from "@/lib/note-markdown";
-import { createPageImageBudget, type AdapterPage, type CreateDraft } from "./adapter";
+import { createPageImageBudget, type AdapterPage, type CreateDraft, type PageAdapter } from "./adapter";
 import { PageDrafts } from "./drafts";
 import { PAGE_ADAPTERS } from "./registry";
 import { pageToolDefinitions, runPageTool, type ToolContext } from "./tools";
@@ -241,6 +241,26 @@ describe("answer-scoped edit sessions", () => {
     expect(db.save.mock.calls[0][0].data.payload.proposed.data.elements).toMatchObject([{
       type: "rectangle", width: 150, height: 150, roundness: null, backgroundColor: "#00cc88",
     }]);
+  });
+
+  it.each([
+    ["note", {}, { fromBlock: 1 }],
+    ["slides", { slideId: "s1" }, { slideId: null }],
+    ["whiteboard", { elementIds: ["b", "a"] }, { elementIds: ["a", "b", "a"] }],
+  ] as const)("charges equivalent %s preview areas only once", async (kind, first, again) => {
+    db.find.mockResolvedValue({ ...page, kind });
+    db.canvas.mockResolvedValue({ data: { slides: [{ id: "s1" }] } });
+    const context = ctx({ imageBudget: createPageImageBudget(100, 1) });
+    const preview = vi.spyOn(PAGE_ADAPTERS[kind] as Required<Pick<PageAdapter, "preview">>, "preview").mockResolvedValue({ mimeType: "image/png", base64: "AAAA" });
+    try {
+      const run = (target: object) => runPageTool("preview_page", { noteId: "note", ...target }, context);
+      expect((await run(first)).images).toHaveLength(1);
+      expect((await run(again)).content).toContain("already previewed");
+      expect(preview).toHaveBeenCalledTimes(1);
+      expect(context.imageBudget?.remainingBytes).toBe(97);
+    } finally {
+      preview.mockRestore();
+    }
   });
 
   it("registers one card with the actual answer runner and prevents a second pending edit", async () => {

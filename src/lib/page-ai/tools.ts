@@ -766,10 +766,9 @@ async function runPreview(value: unknown, ctx: ToolContext): Promise<ToolRun> {
   }
   if (slideId != null && (typeof slideId !== "string" || !slideId.trim() || slideId.length > 120)) return fail("Use a slide ID from read_note or null.");
   if (fromBlock != null && (typeof fromBlock !== "number" || !Number.isSafeInteger(fromBlock) || fromBlock < 1)) return fail("fromBlock must be a positive block number or null.");
-  const target = { slideId: slideId ?? null, elementIds: [...new Set<string>(ids ?? [])], fromBlock: fromBlock ?? undefined };
+  const target = { slideId: slideId ?? null, elementIds: [...new Set<string>(ids ?? [])].sort(), fromBlock: fromBlock ?? undefined };
   const budget = ctx.imageBudget ?? createPageImageBudget();
   const exhausted = () => fail("The image budget for this answer is full. Inspect the page with read_note instead.");
-  if (budget.sent.size >= budget.maxImages || !budget.remainingBytes) return exhausted();
   const loaded = await resolvePage(ctx, pageId);
   if (ctx.signal?.aborted) return answerStopped();
   if (!loaded) return toolError("Page not found.", msg("Page not found"));
@@ -778,10 +777,16 @@ async function runPreview(value: unknown, ctx: ToolContext): Promise<ToolRun> {
   if ((slideId && page.kind !== "slides") || (target.elementIds.length && page.kind !== "whiteboard") || (fromBlock && page.kind !== "note")) {
     return fail("Use only the target for this page kind: slideId for slides, elementIds for a whiteboard or fromBlock for a note.");
   }
-  const key = JSON.stringify(["preview", page.id, page.version, target]);
+  // An implicit first block or slide and an explicit one render the same area.
+  const slides = page.data?.slides;
+  const firstId = Array.isArray(slides) && typeof slides[0]?.id === "string" ? slides[0].id : null;
+  const area = page.kind === "note" ? target.fromBlock ?? 1
+    : page.kind === "slides" ? target.slideId ?? firstId : target.elementIds;
+  const key = JSON.stringify(["preview", page.id, page.version, area]);
   const label = fmt("Previewed “{title}”", { title: page.title });
   const repeated = { content: "This page version and area were already previewed in this answer. Use that image.", label };
   if (budget.sent.has(key)) return repeated;
+  if (budget.sent.size >= budget.maxImages || !budget.remainingBytes) return exhausted();
   const image = await adapter.preview(page, target, { userId: ctx.userId, signal: ctx.signal });
   if (ctx.signal?.aborted) return answerStopped();
   if (!image) return fail("The preview could not be rendered. Check the target with read_note.");

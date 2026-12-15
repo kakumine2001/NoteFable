@@ -109,7 +109,8 @@ describe("slides tools: chat images", () => {
     assertSlideImageInvariant(edit, "replace");
     expect(images(edit.proposed.data)[0]).toMatchObject({ id: "im", alt: "New", rotation: 4, radius: 12, fit: "contain" });
     expect(images(edit.proposed.data)[0]).not.toHaveProperty("generated");
-    expect(edit.changes[0]).toMatchObject({ dropsMedia: true });
+    expect(edit.changes[0].dropsMedia).toBeUndefined();
+    expect(edit.changes[0].before).toContain("[Remove · Image × 1]");
     const removed = await slidesAdapter.edit!.propose(ctx, page, {
       operations: [replace, { ...NULL_OP, op: "delete_element", slideId: "s", elementId: "im" }],
     });

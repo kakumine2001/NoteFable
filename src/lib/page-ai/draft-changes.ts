@@ -1,10 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 import { flattenBlocks, type NoteBlock } from "@/lib/note-markdown";
 import { noteFilePaths } from "@/lib/note-files";
-import { createdSlidesPreview, slideSummary } from "@/lib/slides/ai-edit";
+import { createdSlidesPreview, formattingFlag, slideMediaRemoval, slideSummary } from "@/lib/slides/ai-edit";
 import { pendingSlideImageTasks } from "@/lib/slides/ai-images";
-import { deckImageSources, normalizeDeck } from "@/lib/slides/model";
-import { parseNoteFileUrl } from "@/lib/note-file-keys";
+import { normalizeDeck } from "@/lib/slides/model";
 import { storedToScene, type WhiteboardElement } from "@/lib/whiteboard/scene";
 import type { PageAdapter } from "./adapter";
 import { clipWithEllipsis } from "./clip";
@@ -63,7 +62,7 @@ export const reconcileNote: Reconcile = (base, page, steps, t = english) => {
   return { changes: fitNoteChanges(changes) };
 };
 
-export const reconcileSlides: Reconcile = (base, page, steps) => {
+export const reconcileSlides: Reconcile = (base, page, steps, t = english) => {
   const deck = normalizeDeck(page.data);
   const pending = pendingSlideImageTasks(deck).length;
   const summary = {
@@ -75,15 +74,24 @@ export const reconcileSlides: Reconcile = (base, page, steps) => {
   const changes: ProposalChange[] = [];
   const before = new Map(previous.slides.map((slide, index) => [slide.id, { slide, index }]));
   const kept = new Set(deck.slides.map(slide => slide.id));
+  const remaining = new Map(deck.slides.flatMap(slide => slide.elements.map(el => [el.id, el] as const)));
+  const checkFormatting = steps.some(step => step.changes.some(change => change.dropsFormatting));
   for (const [index, slide] of previous.slides.entries()) {
-    if (!kept.has(slide.id)) changes.push({ op: "delete", block: 0, target: { type: "slide", number: index + 1 }, before: slideSummary(slide) });
+    if (!kept.has(slide.id)) changes.push({
+      op: "delete", block: 0, target: { type: "slide", number: index + 1 },
+      before: slideSummary(slide) + slideMediaRemoval(slide.elements, t, remaining),
+    });
   }
   for (const [index, slide] of deck.slides.entries()) {
     const old = before.get(slide.id);
     const target = { type: "slide" as const, number: index + 1 };
     if (!old) changes.push({ op: "add", block: 0, target, after: slideSummary(slide) });
     else if (!isDeepStrictEqual(old.slide, slide)) {
-      changes.push({ op: "update", block: 0, target, before: slideSummary(old.slide), after: slideSummary(slide) });
+      changes.push({
+        op: "update", block: 0, target,
+        before: slideSummary(old.slide) + slideMediaRemoval(old.slide.elements, t, remaining), after: slideSummary(slide),
+        ...(checkFormatting ? formattingFlag([old.slide], [slide]) : {}),
+      });
     }
   }
   const originalOrder = previous.slides.filter(slide => kept.has(slide.id)).map(slide => slide.id);
@@ -92,15 +100,6 @@ export const reconcileSlides: Reconcile = (base, page, steps) => {
   if (!isDeepStrictEqual(previous.theme, deck.theme)) {
     const theme = (value: typeof deck.theme) => `${value.id} (${value.mode})`;
     changes.push({ op: "update", block: 0, before: theme(previous.theme), after: theme(deck.theme) });
-  }
-  if (changes.length) {
-    const key = (url: string) => {
-      const parsed = parseNoteFileUrl(url);
-      return parsed && parsed !== "empty" ? parsed.path : url;
-    };
-    const retained = new Set(deckImageSources(deck).map(key));
-    if (deckImageSources(previous).some(url => !retained.has(key(url)))) changes[0].dropsMedia = true;
-    if (steps.some(step => step.changes.some(change => change.dropsFormatting))) changes[0].dropsFormatting = true;
   }
   return { changes, summary };
 };

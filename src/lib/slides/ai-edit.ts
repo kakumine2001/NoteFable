@@ -934,7 +934,7 @@ function slideTextDocs(slides: readonly Slide[]): RichDoc[] {
 }
 
 // 書き直しで、残った文字から Markdown で書けない書式が外れるなら、カードで警告する（ノートと同じ dropsFormatting）。
-function formattingFlag(before: readonly Slide[], after: readonly Slide[]): { dropsFormatting?: true } {
+export function formattingFlag(before: readonly Slide[], after: readonly Slide[]): { dropsFormatting?: true } {
   return dropsUnwritableFormatting(slideTextDocs(before), slideTextDocs(after)) ? { dropsFormatting: true } : {};
 }
 
@@ -943,6 +943,26 @@ function isPreservedMediaElement(element: SlideElement): element is ImageElement
   if (element.type === "image") return Boolean(element.src || element.pendingImagePrompt);
   if (element.type === "whiteboard") return Boolean(element.src);
   return false;
+}
+
+// dropsMedia has a note-specific meaning on every client. Summarize the
+// affected slide items in the localized proposal itself, without exposing a
+// pending generation prompt or suggesting its image already exists.
+export function slideMediaRemoval(
+  before: readonly SlideElement[], t = english, remaining?: ReadonlyMap<string, SlideElement>,
+) {
+  const counts = new Map<string, number>();
+  for (const el of before) {
+    if (!isPreservedMediaElement(el)) continue;
+    const kept = remaining?.get(el.id);
+    if (kept && isPreservedMediaElement(kept) && (
+      el.src ? sameImageFile(el.src, kept.src) : kept.type === "image" && !kept.src && kept.pendingImagePrompt
+    )) continue;
+    const label = el.type === "whiteboard" ? t("Whiteboard frame") : el.src ? t("Image") : t("Image description");
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  if (!counts.size) return "";
+  return `\n[${t("Remove")} · ${[...counts].map(([label, count]) => `${label} × ${count}`).join(", ")}]`;
 }
 
 function isNonBodyDecoration(element: SlideElement): boolean {
@@ -2604,7 +2624,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
         if (added.some((el) => el.type === "image" && el.pendingImagePrompt)) warnPendingImage(target.id);
         const deleted = rawOp.action === "delete";
         if (deleted) for (const elementId of selection) exemptSlide(slideId, { elementId });
-        const dropsMedia = deleted && before.elements.some((el) => selection.has(el.id) && isPreservedMediaElement(el));
+        const removal = deleted ? slideMediaRemoval(before.elements.filter(el => selection.has(el.id)), t) : "";
         const slides = [...deck.slides];
         slides[idx] = next;
         slides[dest] = target;
@@ -2615,8 +2635,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
           addFocus(after.id);
           changes.push({
             op: "update", block: 0, target: { type: "slide", number: index + 1 },
-            before: slideSummary(prior), after: slideSummary(after),
-            ...(dropsMedia ? { dropsMedia: true } : {}),
+            before: slideSummary(prior) + (index === idx ? removal : ""), after: slideSummary(after),
           });
         }
         deck = { ...deck, slides };
@@ -2641,8 +2660,8 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
           deck = { ...deck, slides: deck.slides.map((s, i) => (i === idx ? updated : s)) };
           addFocus(slideId);
           changes.push({
-            op: "delete", block: 0, target: { type: "slide", number: idx + 1 }, before: elementSummary(target, t),
-            ...(isPreservedMediaElement(target) ? { dropsMedia: true } : {}),
+            op: "delete", block: 0, target: { type: "slide", number: idx + 1 },
+            before: elementSummary(target, t) + slideMediaRemoval([target], t),
           });
           break;
         }
@@ -2675,10 +2694,9 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
         addFocus(slideId);
         changes.push({
           op: target ? "update" : "add", block: 0, target: { type: "slide", number: idx + 1 },
-          ...(target ? { before: elementSummary(target, t) } : {}), after: elementSummary(element, t),
+          ...(target ? { before: elementSummary(target, t) + slideMediaRemoval([target], t, new Map([[element.id, element]])) } : {}),
+          after: elementSummary(element, t),
           ...(dropsFormatting ? { dropsFormatting: true } : {}),
-          ...(target && (target.type === "image" || target.type === "whiteboard") && target.src &&
-            (element.type === "image" || element.type === "whiteboard") && !sameImageFile(element.src, target.src) ? { dropsMedia: true } : {}),
         });
         break;
       }
@@ -3052,8 +3070,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
             op: "delete",
             block: 0,
             target: { type: "slide", number: target.idx + 1 },
-            before: slideSummary(target.slide),
-            ...(target.slide.elements.some(isPreservedMediaElement) ? { dropsMedia: true } : {}),
+            before: slideSummary(target.slide) + slideMediaRemoval(target.slide.elements, t),
           });
         }
         deck = deleteSlides(deck, new Set(targetIds));

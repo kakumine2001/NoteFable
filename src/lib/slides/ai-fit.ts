@@ -421,12 +421,10 @@ export function adoptSlideColors(
   const resolved = resolveTheme(theme);
   const background = slideBackgroundHex(options.backgroundChange ? target : { background: target.background ?? source.background }, theme);
   const contrasting = (against: string, role: string | undefined) => {
-    // Retain a theme token when switching backgrounds so another change
-    // can adapt it again, without overriding an explicitly pinned color.
-    if (options.backgroundChange) {
-      for (const token of ["heading", "text", "background"] as const) {
-        if (contrastRatio(resolved.palette[token], against) >= MIN_TEXT_CONTRAST) return token;
-      }
+    // Keep automatic foregrounds adaptive even on the first insertion.
+    // A literal chosen here would look like a user-pinned color next time.
+    for (const token of ["heading", "text", "background"] as const) {
+      if (contrastRatio(resolved.palette[token], against) >= MIN_TEXT_CONTRAST) return token;
     }
     return readableColor(source, against, role);
   };

@@ -76,7 +76,8 @@ describe("precise slide edits", () => {
     const result = applySlidesEdits(source, [{ op: "delete_element", slideId: "s", elementId: "a" }]);
     expect(result.deck.slides[0].elements[0].group).toBeUndefined();
     const deleted = applySlidesEdits(source, [{ op: "delete_slides", slideIds: ["s"] }]);
-    expect(deleted.changes[0].dropsMedia).toBe(true);
+    expect(deleted.changes[0].dropsMedia).toBeUndefined();
+    expect(deleted.changes[0].before).toContain("[Remove · Image × 1]");
   });
 
   it("allows intentional replacement of overlong table content and image alt, guarding unrelated edits", () => {
@@ -193,9 +194,28 @@ describe("precise slide edits", () => {
       { elementType: "text", body: "A", x: 10, y: 10 },
       { elementType: "text", body: "B", x: 10, y: 210, style: properties({ color: "accent" }) },
     ] }] }).deck;
-    expect(deck.slides[0].elements[0]).toMatchObject({ style: { color: "#ffffff" } });
+    const first = deck.slides[0].elements[0];
+    if (first.type !== "text") throw new Error("missing text");
+    expect(contrastRatio(resolveColor(first.style.color, resolveTheme(deck.theme)), "#000000")).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+    for (const op of [{ op: "update_slide", slideId: deck.slides[0].id }, { op: "update_slides", allSlides: true }]) {
+      const switched = applySlidesEdits(deck, [{ ...op, background: "#ffffff" }]).deck;
+      const text = switched.slides[0].elements[0];
+      if (text.type !== "text") throw new Error("missing text");
+      expect(contrastRatio(resolveColor(text.style.color, resolveTheme(switched.theme)), "#ffffff")).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+    }
     expect(deck.slides[0].elements[1]).toMatchObject({ style: { color: "accent" } });
     expect(() => buildAiSlidesDeck({ title: "Pitch", slides: [{ elements: [{ elementType: "shape", group: "solo" }] }] })).toThrow(/two elements/);
+  });
+
+  it.each(["text", "shape"])("distinguishes an explicit clear from a null body when moving a %s", elementType => {
+    const source = applySlidesEdits(base(), [add(elementType, { body: "Visible", x: 40, y: 40, w: 600, h: 200 })]).deck;
+    const id = source.slides[0].elements[0].id;
+    for (const body of ["", null]) {
+      const changed = applySlidesEdits(source, [update(id, { x: 160, body })]).deck.slides[0].elements[0];
+      if (changed.type !== "text" && changed.type !== "shape") throw Error("missing text");
+      expect(changed.x).toBe(160);
+      expect(richDocText(changed.doc)).toBe(body === null ? "Visible" : "");
+    }
   });
 
   it("keeps image provenance when only the file display name changes", () => {
@@ -203,6 +223,7 @@ describe("precise slide edits", () => {
     const changed = applySlidesEdits(base(image), [update("i", { body: `![new](${asset.replace("cat.png", "photo.png")})` })]);
     expect(changed.deck.slides[0].elements[0]).toMatchObject({ generated: image.generated, alt: "new" });
     expect(changed.changes[0].dropsMedia).toBeUndefined();
+    expect(changed.changes[0].before).not.toContain("[Remove");
   });
 
   it("supports the existing deferred generation flow and protects generated provenance and embedded whiteboards", () => {

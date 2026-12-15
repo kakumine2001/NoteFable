@@ -224,7 +224,7 @@ export function editSlideElement(
 
   if (element.type === "shape" && shape) element = { ...element, shape };
   if (element.type === "image") element = replaceImage(element, body, prompt, !given(input.alt) && patch ? null : input.alt);
-  const rewriteBody = body !== null && (body.trim() !== "" || !patch);
+  const rewriteBody = body !== null;
   if ((element.type === "text" || element.type === "shape") && rewriteBody) {
     element = { ...element, doc: rewrite(element, body) };
   }

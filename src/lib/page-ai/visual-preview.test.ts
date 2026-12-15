@@ -340,6 +340,19 @@ describe("slides visual preview", () => {
     expect(s1.buf.equals(s2.buf)).toBe(false);
   });
 
+  it("keeps foreground content above 500 background elements and refuses an incomplete SVG", () => {
+    const lines = Array.from({ length: 999 }, (_, i) => ({ id: "line" + i, type: "line", x: 0, y: i, w: 100, h: 2 }));
+    const label = { id: "front", type: "text", x: 300, y: 100, w: 1000, h: 120, doc: {
+      type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Frontmost" }] }],
+    } };
+    const render = (elements: object[]) => renderSlideSvg({ slides: [{ id: "s", elements }] }, 1);
+    expect(render([...lines, label])?.svg).toContain("Frontmost");
+    const dense = Array.from({ length: 90 }, (_, i) => ({
+      ...label, id: "dense" + i, doc: { type: "doc", content: Array(152).fill(label.doc.content[0]) },
+    }));
+    expect(render(dense)).toBeNull();
+  });
+
   it("returns null for out-of-range or invalid slideNumber and empty decks", async () => {
     const page = makePage({ kind: "slides", data: sampleDeck });
     expect(await renderPagePreview(page, { slideNumber: 0 })).toBeNull();
