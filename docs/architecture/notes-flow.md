@@ -309,6 +309,8 @@ AI 的修改默认仍然只是“编辑案”：面板里显示同样的提案�
 
 `NoteSaveQueue` 在停止输入一秒后保存。同一页面最多一个保存请求进行中，输入期间的新版本等前一个完成后再提交。只有最后一次修改获得服务端确认后才显示 Saved。
 
+网页笔记、白板和幻灯片的保存状态排在顶栏操作按钮之前，分屏也一样。宽屏按当前语言最长的状态文字留位，窄栏用等宽的云图标表示保存中、已保存或异常，读屏始终能读到完整状态。手机上保存失败和冲突会显示文字，处理方式仍在原有的正文或画布提示中。扣除安全区和按钮后，标题不足 `5rem` 时，保存状态和操作按钮一起移到第二行。
+
 **编辑期渲染隔离。** `useNotePages` 不再在每次编辑或保存状态迁移时用计数器触发整个 `/app` 或 `/note-embed` 重画，而是把活动队列收窄为 `NoteQueueHandle`（仅暴露 `pageId`、`kind`、`edit`、`flush`、`readCurrent`、`subscribe`，类型上禁止渲染期直接读可变字段）。`NoteSaveQueue` 在 `changed` 回调完成摘要更新、本地草稿写入与 `backupError` 清理后再通知订阅者，并提供字段级不变的冻结快照 `NoteQueueSnapshot`。各绘制实时队列状态的最小子组件（顶栏状态徽章 / 标题 / 图标、分屏标题、编辑页头 / 正文编辑器 / 浮动目录 / 失败与冲突横幅 / 放映桥接 / 画布编辑器与占位、页面 AI 助手以及 `/note-embed` 的原生消息桥接子组件 `NoteEmbedNativeSync`）通过 `src/lib/use-note-queue.ts` 的 `useNoteQueueSelector` / `useNoteQueueSnapshot` 各自按需订阅。订阅者收到通知后用普通 `setState` 重画（与原先的刷新计数器同一时刻、同一优先级）；不用 `useSyncExternalStore`，因为它以同步优先级重画并把其他待处理更新一起提前，会改变 `/note-embed` 里 `flushed` 与 `saveState` 的发送顺序。页面一览的写入经 `writePageList` 记账，只有所有写入都已提交且该行没有变化时才跳过无操作的一览写入；`backupError` 未变时也跳过。事件处理器通过 `readCurrent()` 现读最新快照。
 
 **标题输入的渲染隔离。** 打标题时，若一览里这一行只有标题与编辑内容不同，`useNotePages` 不写页面一览（否则侧栏、聊天、顶栏和编辑列每个字都重画），而把“领先于一览的标题”放进 `src/lib/live-page-titles.ts`（按页面 ID 的共享表）。显示标题的叶子组件（侧栏行与 Favorites 行、页面提及、编辑页头、分屏选择项、页面 AI 助手等）用 `useLivePageTitle` / `useLivePage` 按页面订阅，只重画自己；`useNotePages` 返回的 `pages`、页面选择小窗的缓存（`setCachedWorkspacePages`）、分屏的最近 / 筛选、`@` 菜单和幻灯片向导在各自渲染时叠加当时的领先标题。保存的回应（版本、更新时间一起变）、标题改回一览的值、`loadLatest` 时由一览写入追上并清掉领先标题；一览的行已是同一标题、页面从一览消失、编辑队列被丢弃（如冲突副本）、没有未保存编辑而一览已知更新的版本（别的标签页改名后不被旧标题遮住）、卸载（同时重写页面选择小窗的缓存）或身份切换时也清掉，不显示不会保存的或过时的标题。跨标签页重读（`mergeRevalidatedPages`）对正在编辑的页面保留本标签页的行，领先标题照常叠加。

@@ -2606,7 +2606,7 @@ export default function Home() {
             <div><Paperclip size={22} /><span>{t("Drop files to attach")}</span></div>
           </div>
         )}
-        <header className="notion-topbar">
+        <header className="notion-topbar" data-page-open={phonePageOpen || undefined}>
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               ref={menuToggleRef}
@@ -2713,6 +2713,7 @@ export default function Home() {
             </div>
           </div>
 
+          {workspaceView === "pages" && !notesList && notes.active && <NoteSaveStatusBadge queue={notes.active} />}
           <div className="flex shrink-0 items-center gap-1.5">
             {/* サイドバーの Search 行が見えているパソコン幅では出さない（サイドバーを畳んだとき・タブレット・スマホ用）。ページ編集時はページ内検索を代わりに出す。 */}
             {/* 発言がある会話では、ここの虫眼鏡はこの会話の中を探す（全体の検索はサイドバーの Search 行と Ctrl+K）。 */}
@@ -2760,9 +2761,6 @@ export default function Home() {
                 <Search size={18} />
               </button>
             )}
-            {workspaceView === "pages" && !notesList && notes.active ? (
-              <NoteSaveStatusBadge queue={notes.active} />
-            ) : null}
             {workspaceView === "pages" && !notesList && activeSummary && (
               <NotePageMenu page={activeSummary} busy={notes.busy} error={notes.groupError}
                 onSettings={(settings) => void notes.updateSettings(activeSummary.id, settings)}

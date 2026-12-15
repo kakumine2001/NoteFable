@@ -24,11 +24,18 @@
 /* 本文幅は Notion 既定の 708px。左右 96px はブロック操作ハンドル用の余白。 */
 .notes-column { width: min(100%, 900px); margin-inline: auto; padding-inline: 96px; }
 .notes-save-status {
-  display: inline-flex; align-items: center; gap: 0.35rem; height: 1.65rem; padding: 0 0.55rem;
+  display: inline-grid; place-items: center; height: 1.65rem; padding: 0 0.55rem;
   border-radius: 999px; background: var(--notion-hover); font-size: 0.75rem; font-weight: 500;
   color: var(--notion-muted); white-space: nowrap;
 }
+/* 文字を表示するときは一番長い訳文とドットの幅を確保。隣の題名・図柄も固定する。 */
+.notes-save-status::before {
+  grid-area: 1 / 1; content: attr(data-labels); white-space: pre; visibility: hidden;
+  height: 0; overflow: hidden; padding-inline-start: calc(6px + 0.35rem);
+}
+.notes-save-line { grid-area: 1 / 1; display: flex; align-items: center; gap: 0.35rem; min-width: 0; }
 .notes-save-dot { width: 6px; height: 6px; border-radius: 999px; background: #10b981; flex: none; }
+.notes-save-icon { display: none; }
 .notes-save-status[data-status="pending"] .notes-save-dot,
 .notes-save-status[data-status="saving"] .notes-save-dot { background: var(--nf-accent); }
 @media (prefers-reduced-motion: no-preference) {
@@ -2653,27 +2660,96 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
   .model-sheet-trigger-tail { display: inline-flex; min-width: 0; align-items: center; gap: 0.4rem; }
   .notion-composer > .composer-plus { align-self: center; }
 }
-/* 大きな文字で保存状態や検索ボタンが題名に重ならないよう、ページの操作を下段にまとめる。 */
-@media (width < 20rem) {
-  .notion-topbar:has(.notes-save-status) {
-    height: auto;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0;
-    padding: 4px 8px;
+/* 保存状態は操作の手前。訳文の長さが変わっても、検索・ロックを動かさない。 */
+.notion-topbar[data-page-open], .workspace-split-header { container: page-topbar / inline-size; }
+.notion-topbar[data-page-open] > .notes-save-status { flex: none; margin-inline-start: auto; }
+.workspace-split-header .notes-save-status { order: -1; margin-inline-end: auto; }
+
+/* 狭い分割ペインでは、保存状態と操作をページ切り替えの下へ。 */
+.workspace-split-header:has(.notes-save-status) {
+  flex-wrap: wrap; row-gap: 0; height: auto; min-height: 3rem;
+}
+@container page-topbar (width < 24rem) {
+  .workspace-split-header:has(.notes-save-status) > .flex-1 { flex-basis: 100%; }
+  .workspace-split-header:has(.notes-save-status) > .shrink-0 { flex: 1; gap: 4px; }
+  .workspace-split-header :is(.notion-icon-button, .notes-locked-button) {
+    width: 40px; height: 40px; padding: 0; justify-content: center;
   }
-  .notion-topbar:has(.notes-save-status) > .flex,
-  .notion-topbar .topbar-crumbs { gap: 4px; }
-  .notion-topbar:has(.notes-save-status) .notion-icon-button { width: 44px; height: 44px; }
-  .notion-topbar .notes-save-status {
-    order: -1;
-    margin-inline-end: auto;
+}
+
+/* 分割表示や文字の大きなタブレットでも、保存状態を一定幅の雲のアイコンにする。 */
+@container page-topbar (width < max(640px, 40rem)) {
+  .notes-save-status { width: 32px; height: auto; padding: 4px 0; }
+  .notes-save-status::before { content: none; }
+  .notes-save-status:not(.has-error) { background: transparent; }
+  .notes-save-dot { display: none; }
+  .notes-save-icon { display: block; flex: none; }
+  .notes-save-status:is([data-status="pending"], [data-status="saving"]) { color: var(--nf-accent); }
+  .notes-save-label {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+}
+
+/* スマホの上部バーは「題名 / 保存 / 操作」。失敗時は訳文を下に出す。 */
+@media (width < 40rem) {
+  .notion-topbar[data-page-open] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 32px auto;
     height: auto;
-    padding: 4px 8px;
+    gap: 0;
+    padding-block: calc(5px + env(safe-area-inset-top)) 6px;
+  }
+  .notion-topbar[data-page-open], .notion-topbar[data-page-open] .page-find-bar {
+    padding-left: max(8px, env(safe-area-inset-left));
+    padding-right: max(8px, env(safe-area-inset-right));
+  }
+  .notion-topbar[data-page-open] .page-find-bar { padding-top: env(safe-area-inset-top); gap: 4px; }
+  .notion-topbar[data-page-open] > .flex,
+  .notion-topbar[data-page-open] .topbar-crumbs { gap: 0; }
+  .notion-topbar[data-page-open] > .shrink-0 { grid-column: 3; align-self: start; }
+  .notion-topbar[data-page-open] :is(.notion-icon-button, .chat-icon-button, .topbar-page-icon, .notes-locked-button) {
+    width: 44px;
+    height: 44px;
+  }
+  .notion-topbar[data-page-open] .notes-locked-button { justify-content: center; border: 0; }
+  .notion-topbar[data-page-open] .notes-locked-button svg { width: 16px; height: 16px; }
+  .notion-topbar[data-page-open] .topbar-current-title { font-size: 0.9375rem; }
+  .notion-topbar[data-page-open] > .flex:first-child > .min-w-0,
+  .notion-topbar[data-page-open] .topbar-page-title-box { flex: 1; }
+  .notion-topbar[data-page-open] :is(.topbar-page-title-sizer, .topbar-page-title-input) {
+    height: max(44px, 1.4rem);
+    line-height: 1.4;
+  }
+  .notion-topbar[data-page-open] > .notes-save-status {
+    grid-area: 1 / 2;
+    margin: 0;
+    width: auto;
+    padding-inline: 8px;
     white-space: normal;
     overflow-wrap: anywhere;
   }
-  .topbar-page-title-sizer, .topbar-page-title-input { height: 1.4rem; line-height: 1.4; }
+  .notion-topbar[data-page-open] > .notes-save-status:where(.has-error) {
+    grid-area: 2 / 1 / auto / -1;
+    justify-self: start;
+  }
+  .notion-topbar[data-page-open] .has-error .notes-save-label {
+    position: static; width: auto; height: auto; overflow: visible; clip-path: none;
+  }
+  /* 題名に 5 文字分を残せなくなったら、状態と操作を同じ下段へ。ロック時はボタンが 1 つ多い。 */
+  @container page-topbar (width < calc(252px + 5rem)) {
+    .notion-topbar:has(.notes-locked-button) > .flex:first-child { grid-column: 1 / -1; }
+    .notion-topbar:has(.notes-locked-button) > .notes-save-status { grid-area: 2 / 1 / auto / 3; justify-self: start; }
+    .notion-topbar:has(.notes-locked-button) .notes-save-label {
+      position: static; width: auto; height: auto; overflow: visible; clip-path: none;
+    }
+  }
+  @container page-topbar (width < calc(208px + 5rem)) {
+    .notion-topbar[data-page-open] > .flex:first-child { grid-column: 1 / -1; }
+    .notion-topbar[data-page-open] > .notes-save-status { grid-area: 2 / 1 / auto / 3; justify-self: start; }
+    .notion-topbar[data-page-open] .notes-save-label {
+      position: static; width: auto; height: auto; overflow: visible; clip-path: none;
+    }
+  }
 }
 
 /* 引き出しの固定見出しは、操作の余白を詰めてから必要なときだけ折り返す。 */

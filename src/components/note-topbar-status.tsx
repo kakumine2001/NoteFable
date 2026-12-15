@@ -1,5 +1,6 @@
 "use client";
 
+import { CloudAlert, CloudCheck, CloudUpload } from "lucide-react";
 import { useT } from "@/components/i18n-provider";
 import { PageTopbarIcon } from "@/components/note-icon";
 import { displayPageTitle, isUntitledPageTitle } from "@/lib/page-title";
@@ -11,14 +12,23 @@ import type { PageKind } from "@/types/notes";
 export function NoteSaveStatusBadge({ queue }: { queue: NoteQueueHandle }) {
   const t = useT();
   const status = useNoteQueueSelector(queue, (s) => s.status);
+  const failed = status === "error" || status === "conflict";
+  const labels = { saved: t("Saved"), saving: t("Saving…"), error: t("Not saved"), conflict: t("Conflict") };
+  const label = labels[status === "pending" ? "saving" : status];
+  const Icon = failed ? CloudAlert : status === "saved" ? CloudCheck : CloudUpload;
   return (
     <span
       role="status"
       data-status={status}
-      className={`notes-save-status ${status === "error" || status === "conflict" ? "has-error" : ""}`}
+      data-labels={Object.values(labels).join("\n")}
+      className={`notes-save-status ${failed ? "has-error" : ""}`}
+      title={label}
     >
-      <span className="notes-save-dot" aria-hidden="true" />
-      <span>{({ saved: t("Saved"), pending: t("Saving…"), saving: t("Saving…"), error: t("Not saved"), conflict: t("Conflict") })[status]}</span>
+      <span className="notes-save-line">
+        <span className="notes-save-dot" aria-hidden="true" />
+        <Icon className="notes-save-icon" size={18} aria-hidden="true" />
+        <span className="notes-save-label">{label}</span>
+      </span>
     </span>
   );
 }
