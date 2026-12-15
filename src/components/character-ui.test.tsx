@@ -16,7 +16,12 @@ vi.mock("react", async (original) => {
   return {
     ...actual,
     useId: () => (hookSlots.active ? `test-id-${++idSeq}` : actual.useId()),
+    useSyncExternalStore: (subscribe: (notify: () => void) => () => void, snapshot: () => unknown, server: () => unknown) =>
+      hookSlots.active ? server() : actual.useSyncExternalStore(subscribe, snapshot, server),
     useRef: (initial: unknown) => (hookSlots.active ? { current: initial } : actual.useRef(initial)),
+    useLayoutEffect: (fn: () => void | (() => void), deps?: readonly unknown[]) => {
+      if (!hookSlots.active) actual.useLayoutEffect(fn, deps);
+    },
     useEffect: (fn: () => void | (() => void), deps?: readonly unknown[]) => {
       if (!hookSlots.active) actual.useEffect(fn, deps);
     },
@@ -68,6 +73,9 @@ vi.mock("@/lib/app-icon", async (original) => {
   };
 });
 
+import { AiGenerateDialog } from "./ai-generate-dialog";
+import { newAiGenerateDraft } from "@/lib/ai-generate-draft";
+import type { AiGenerateView } from "@/lib/ai-generate-jobs";
 import { AppIcon, NoteFableLogo } from "./app-icon";
 import { AppIconSettings } from "./app-icon-settings";
 import { ChatMessage } from "./chat-message";
@@ -134,8 +142,9 @@ describe("product-wide character touchpoints & AI reply de-branding", () => {
     );
     expect(textReplyHtml).toContain('data-character="piko"');
     expect(textReplyHtml).toContain('data-state="completed"');
-    // Chat replies show the character at 32px (native AssistantTurn uses 32.dp); the note panel passes a smaller size.
-    expect(textReplyHtml).toMatch(/<svg[^>]*data-character="piko"[^>]*width="32"|<svg[^>]*width="32"[^>]*data-character="piko"/);
+    expect(textReplyHtml).toContain('height="40"');
+    expect(textReplyHtml).toContain('viewBox="8 0 312 222"');
+    expect(textReplyHtml).toContain('data-prop="star"');
     expect(textReplyHtml).toContain("GPT-6 Luna");
     expect(textReplyHtml).toContain('<span class="sr-only">AI reply</span>');
     expect(textReplyHtml).not.toContain(">NoteFable<");
@@ -154,7 +163,8 @@ describe("product-wide character touchpoints & AI reply de-branding", () => {
         thinkingSeconds: 0,
       }),
     );
-    expect(imageReplyHtml).toContain('data-character="piko"');
+    expect(imageReplyHtml).not.toContain("notion-role-label");
+    expect(imageReplyHtml).not.toContain("data-character=");
     expect(imageReplyHtml).toContain('<span class="sr-only">AI reply</span>');
     expect(imageReplyHtml).not.toContain("GPT-6 Luna");
     expect(imageReplyHtml).not.toContain(">NoteFable<");
@@ -182,6 +192,27 @@ describe("product-wide character touchpoints & AI reply de-branding", () => {
     expect(failedImageReplyHtml).toContain('<span class="sr-only">AI reply</span>');
     expect(failedImageReplyHtml).not.toContain("GPT-6 Luna");
     expect(failedImageReplyHtml).not.toContain(">NoteFable<");
+  });
+
+  it("keeps a single accessible label on pure images but preserves illustrated and activity headers", () => {
+    const render = (content: string, search: boolean, image: boolean) => renderToStaticMarkup(
+      createElement(ChatMessage, {
+        message: {
+          id: "m", role: "ASSISTANT", content, isGeneratingImage: image,
+          activity: search ? [{id:"a", kind:"web", status:"running"}] : [],
+        },
+        characterState: "responding", characterSize: 28, isStreaming: true, thinkingSeconds: 0,
+      }),
+    );
+    const pure = render("",false,true);
+    expect(pure).not.toContain("notion-role-label");
+    expect(pure.match(/AI reply/g)).toHaveLength(1);
+    expect(render("Text",false,true)).toContain("notion-role-label");
+    expect(render("",true,true)).toContain('data-state="searching"');
+    const search = render("Text",true,false);
+    expect(search).toContain('data-prop="lens"');
+    expect(search).toContain('height="28"');
+    expect(render("Text",false,false)).toContain('data-prop="pencil"');
   });
 
   it("falls back to Quill when a custom image data URL fails to decode, and retries when the saved image changes", () => {
@@ -286,6 +317,25 @@ describe("product-wide character touchpoints & AI reply de-branding", () => {
     }
   });
 
+  it("shows one mascot for generation, including outline, drafting and completion", () => {
+    const render = (view: AiGenerateView) => renderToStaticMarkup(
+      createElement(AiGenerateDialog, {view, embedded:false, kinds:["note","whiteboard","slides"]}),
+    );
+    const ready = { key:"test", phase:"ready" as const, draft:newAiGenerateDraft(), placement:{}, picker:false };
+    const check = (html: string, state: string) => {
+      expect(html).toContain("ai-gen-stage-mascot");
+      expect(html).not.toContain("ai-gen-header-mascot");
+      expect(html.match(/data-character=/g)).toHaveLength(1);
+      expect(html).toContain(`data-state="${state}"`);
+    };
+    check(render({key:"test",phase:"loading"}), "thinking");
+    for (const stage of ["note","whiteboard","slides-outline","slides-deck"] as const) {
+      check(render({...ready,job:{state:"working",stage}}), stage === "slides-outline" ? "thinking" : "drafting");
+    }
+    const page = {id:"a", title:"Title", icon:null, version:1, groupId:null, createdAt:"", updatedAt:""};
+    check(render({...ready,job:{state:"done",kind:"note",page,partial:false}}), "completed");
+  });
+
   it("scopes NoteAssistant turn output to the active send so follow-up saves/uploads stay in thinking instead of flashing responding", () => {
     const previousTurnMessages = [
       { id: "u1", role: "USER" as const, content: "Summarize this note" },
@@ -361,6 +411,12 @@ describe("product-wide character touchpoints & AI reply de-branding", () => {
     expect(liveDelta.hasTurnOutput).toBe(true);
     expect(liveDelta.noteCharacterState).toBe("responding");
     expect(liveDelta.replyCharacterState).toBe("responding");
+    const reading = deriveNoteAssistantCharacterStates({
+      messages: [], activeTurnAssistantId:"a2", liveOutput:true, runningActivity:"reading",
+      busy:true, streaming:true, outcome:null, isTyping:false, hidden:false,
+    });
+    expect(reading.noteCharacterState).toBe("reading");
+    expect(reading.replyCharacterState).toBe("reading");
 
     // Stream fails after partial output -> outcome="error" drives error state, never completed.
     const failedMidStream = deriveNoteAssistantCharacterStates({

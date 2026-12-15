@@ -141,6 +141,7 @@ internal fun AppIcon(
     icon: String? = currentAppIcon(),
     state: CharacterState = CharacterState.Idle,
     animated: Boolean = false,
+    stage: CharacterStage = CharacterStage.Icon,
 ) {
     when (val resolved = resolveAppIcon(icon)) {
         is ResolvedAppIcon.Image -> {
@@ -154,11 +155,11 @@ internal fun AppIcon(
                     filterQuality = FilterQuality.Medium,
                 )
             } else {
-                CharacterGraphic(CharacterId.Default, size, state = state, animated = animated)
+                CharacterGraphic(CharacterId.Default, size, state = state, animated = animated, stage = stage)
             }
         }
         is ResolvedAppIcon.Character -> {
-            CharacterGraphic(resolved.characterId, size, state = state, animated = animated)
+            CharacterGraphic(resolved.characterId, size, state = state, animated = animated, stage = stage)
         }
     }
 }

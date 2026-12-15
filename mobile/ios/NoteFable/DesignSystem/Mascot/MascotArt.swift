@@ -36,9 +36,10 @@ struct MascotLayer {
     }
 }
 
-/// 一只眼睛。胶囊眼自带的倾斜已经算进 `path`，画的时候只需要绕 `center` 做眨眼的纵向缩放。
+/// 一只眼睛。眨眼后再绕中心旋转。
 struct MascotEye {
     let path: Path
+    let rotation: Double
     let center: CGPoint
     let fill: Color
 
@@ -50,16 +51,10 @@ struct MascotEye {
             let rect = CGRect(x: eye.x, y: eye.y, width: eye.width, height: eye.height)
             // SVG 的 rx 是正圆角，不要 SwiftUI 默认的连续曲率圆角。
             let capsule = Path(roundedRect: rect, cornerRadius: CGFloat(eye.rx), style: .circular)
-            if eye.rotation == 0 {
-                path = capsule
-            } else {
-                // SVG 的 rotate(角度 cx cy)：绕眼睛中心顺时针转。
-                let turn = CGAffineTransform(translationX: CGFloat(eye.cx), y: CGFloat(eye.cy))
-                    .rotated(by: CGFloat(eye.rotation * Double.pi / 180))
-                    .translatedBy(x: CGFloat(-eye.cx), y: CGFloat(-eye.cy))
-                path = capsule.applying(turn)
-            }
+            path = capsule
+            rotation = eye.rotation
         case .polygon(let eye):
+            rotation = 0
             path = SVGPath.path(eye.d)
         }
     }
@@ -67,6 +62,9 @@ struct MascotEye {
 
 /// 一个角色的全部图层，由下往上：后饰件 → 身体 → 前饰件 → 眼睛（Android ParsedCharacter）。
 struct MascotArt {
+    static let smile = SVGPath.path("M-9 3Q0-11 9 3")
+    static let props = CharacterCatalog.paths.mapValues { paths in paths.map { ($0, SVGPath.path($0.d)) } }
+
     let spec: CharacterArtSpec
     let backAccents: [MascotLayer]
     let body: [MascotLayer]

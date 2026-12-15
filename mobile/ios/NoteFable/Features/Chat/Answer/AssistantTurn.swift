@@ -30,8 +30,11 @@ struct AssistantTurn: View {
         let progress = message.activity.progressSteps()
         let proposals = mergeProposals(message.proposals, message.activity)
         let answerParts = message.displayedAnswerParts(systemText)
+        let hideHeader = message.hideAssistantHeader(body: answerParts.body, hasActivity: thinking || !progress.isEmpty)
         VStack(alignment: .leading, spacing: 0) {
-            AssistantLabelRow(modelId: message.modelId, imageAnswer: message.isImageAnswer, isLatest: isLatest)
+            if !hideHeader {
+                AssistantLabelRow(modelId: message.modelId, imageAnswer: message.isImageAnswer, isLatest: isLatest)
+            }
             if thinking || !progress.isEmpty {
                 // 等待中是已等的秒数，完成后是正文出现前用的秒数（最少 1 秒）。
                 ChatActivity(steps: progress, thinking: thinking, startedAt: message.startedAt, thinkingMs: message.thinkingMs)
@@ -67,6 +70,8 @@ struct AssistantTurn: View {
             actionRow(citations: answerParts.citations)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(hideHeader ? L("ai_reply") : "")
         .onAppear {
             if message.generatingImage { watchedGeneration = true }
         }
@@ -117,7 +122,7 @@ struct AssistantTurn: View {
     }
 }
 
-/// 回答顶部：选中的角色（32）+ 模型名（网页 .notion-role-label.is-assistant：间距 8、下距 8.8；
+/// 回答顶部：选中的角色（40）+ 模型名（网页 .notion-role-label.is-assistant：间距 8、下距 8.8；
 /// 模型名 .notion-role-model：正文字体 13、500、灰色）。不再重复 NOTEFABLE 文字，读屏念"AI 回答 · 模型名"。
 /// 图片不是聊天模型画的：图片回答（生成中、成功或失败）不显示模型名。最新一条回答的角色跟着生成状态动。
 private struct AssistantLabelRow: View {
@@ -136,7 +141,8 @@ private struct AssistantLabelRow: View {
             AppIconView(
                 icon: app.appIcon.icon,
                 state: character,
-                size: 32,
+                size: 40,
+                stage: .chat,
                 animated: character != .idle && character != .hidden
             )
             if let modelLabel {

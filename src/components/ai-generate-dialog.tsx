@@ -141,7 +141,7 @@ function screenOf(view: AiGenerateView) {
 
 function mascotStateOf(view: AiGenerateView, screen: string): CharacterState {
   if (view.phase !== "ready") return view.phase === "failed" ? "error" : "thinking";
-  if (view.job.state === "working") return "thinking";
+  if (view.job.state === "working") return view.job.stage === "slides-outline" ? "thinking" : "drafting";
   if (view.job.state === "done") return "completed";
   if (view.job.state === "error") return "error";
   if (screen === "compose" && view.draft.prompt.trim()) return "typing";
@@ -438,7 +438,7 @@ export function AiGenerateDialog({
         <div className="ai-gen-body">
           <div className={`ai-gen-stage is-${activeKind}`}>
             <div className={`ai-gen-stage-mascot is-working is-${activeKind}`}>
-              <AppIcon size={52} animated state="thinking" />
+              <AppIcon size={52} animated state={mascotState} />
             </div>
             <p role="status" className="ai-gen-stage-title">{status.title}</p>
             <p className="ai-gen-stage-sub">{status.subtitle}</p>
@@ -530,7 +530,7 @@ export function AiGenerateDialog({
             >
               <ArrowLeft size={16} className="rtl-mirror" />
             </button>
-          ) : (
+          ) : ["loading", "working", "working-outline", "done"].includes(screen) ? null : (
             <span className="ai-gen-header-mascot" aria-hidden="true">
               <AppIcon size={28} animated state={mascotState} />
             </span>

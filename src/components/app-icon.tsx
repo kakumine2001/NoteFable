@@ -1,6 +1,6 @@
 "use client";
 
-import { ResolvedCharacterAvatar } from "@/components/character-avatar";
+import { ResolvedCharacterAvatar, type CharacterLayout } from "@/components/character-avatar";
 import { resolveAppIcon, useAppIcon } from "@/lib/app-icon";
 import type { CharacterState } from "@/lib/characters";
 
@@ -12,11 +12,13 @@ export function AppIcon({
   icon,
   state = "idle",
   animated = false,
+  layout,
 }: {
   size?: number;
   icon?: string | null;
   state?: CharacterState;
   animated?: boolean;
+  layout?: CharacterLayout;
 }) {
   const saved = useAppIcon();
   const resolved = resolveAppIcon(icon === undefined ? saved : icon);
@@ -27,6 +29,7 @@ export function AppIcon({
       size={size}
       state={state}
       animated={animated}
+      layout={layout}
     />
   );
 }

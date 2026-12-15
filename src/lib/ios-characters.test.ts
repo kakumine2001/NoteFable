@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { IOS_CHARACTERS_SWIFT, renderIosCharactersSwift } from "../../scripts/ios-characters";
+import { CHARACTER_ART } from "./character-art";
 import { CHARACTER_DEFINITIONS, CHARACTER_IDS, DEFAULT_CHARACTER_ID } from "./characters";
 
 const count = (text: string, needle: string) => text.split(needle).length - 1;
@@ -34,6 +35,10 @@ describe("iOS characters data", () => {
       expect(swift).toContain(`floatDurationMs: ${c.motion.floatDurationMs},`);
     }
 
+    for (const paths of Object.values(CHARACTER_ART.paths)) {
+      for (const [d] of paths) expect(swift).toContain(`PropPath(d: "${d}"`);
+    }
+    expect(swift).toContain("static let propViewBox = CharacterViewBox(x: 8, y: 0, width: 312, height: 222)");
     // #RRGGBB -> 0xFFRRGGBB；没有填充 / 描边的是 nil。
     expect(swift).toContain("fillArgb: 0xFFDCD2BE, strokeArgb: nil, strokeWidth: 0, strokeCap: .butt, strokeJoin: .miter, evenOdd: false)");
     expect(swift).toContain("fillArgb: nil, strokeArgb: 0xFF0F172A, strokeWidth: 8.5, strokeCap: .butt, strokeJoin: .round, evenOdd: false)");

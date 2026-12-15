@@ -129,16 +129,18 @@ internal fun AssistantTurn(
     val aiReplyLabel = stringResource(R.string.ai_reply)
     val headerLabel = if (modelLabel != null) "$aiReplyLabel · $modelLabel" else aiReplyLabel
 
-    Column(Modifier.fillMaxWidth()) {
+    val hideHeader = message.hideAssistantHeader(displayed.body, thinking || progress.isNotEmpty())
+    Column(Modifier.fillMaxWidth().semantics { if (hideHeader) contentDescription = headerLabel }) {
         // AI 回答顶部只显示选中的角色与模型名（不再重复 NOTEFABLE 文字），保留无障碍说明。
-        // 网页 .notion-role-label.is-assistant：角色 32px、间距 8、下距 8.8；模型名用正文字体 13px、500、灰色。
-        Row(
+        // 网页 .notion-role-label.is-assistant：角色 40px、间距 8、下距 8.8；模型名用正文字体 13px、500、灰色。
+        if (!hideHeader) Row(
             Modifier.padding(bottom = 8.8.dp).semantics(mergeDescendants = true) { contentDescription = headerLabel },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AppIcon(
-                32.dp,
+                40.dp,
                 Sm.Ink,
+                stage = CharacterStage.Chat,
                 state = characterState,
                 animated = characterState != CharacterState.Idle && characterState != CharacterState.Hidden,
             )

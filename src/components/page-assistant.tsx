@@ -411,7 +411,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
             else openPanel();
           }}
           aria-label={t(panelTitle)} aria-expanded={open} title={t("Ask NoteFable")}>
-          <AppIcon size={phone ? 42 : 40} state={noteCharacterState} animated />
+          <AppIcon size={phone ? 40 : 38} state={open ? "idle" : noteCharacterState} animated={!open} layout="fab" />
           {!open && badgeCount > 0 && (
             <span className="note-ai-fab-badge" aria-hidden="true">
               {badgeCount}

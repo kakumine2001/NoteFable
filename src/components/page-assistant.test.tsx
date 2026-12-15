@@ -38,7 +38,8 @@ vi.mock("@/components/i18n-provider", () => ({
 vi.mock("@/components/assistant-markdown-body", () => ({ AssistantMarkdownBody: () => null }));
 
 vi.mock("@/components/app-icon", () => ({
-  AppIcon: ({ state }: { state?: string }) => <span data-testid="fab-icon" data-state={state} />,
+  AppIcon: ({ state, animated, layout }: { state?: string; animated?: boolean; layout?: string }) =>
+    <span data-testid="fab-icon" data-state={state} data-animated={animated} data-layout={layout} />,
 }));
 
 // 本体の差し替え。テストごとに登録し直す（vi.mock の結果はモジュールを読み直しても使い回されるため、読み込みの回数と時点を数えられない）。
@@ -284,6 +285,14 @@ describe("page assistant shell", () => {
     expect(mounted.container.querySelector('[data-testid="real-panel"]')).not.toBeNull();
     expect(mounted.container.textContent).not.toContain("Loading…");
     expect(fab(mounted.container).getAttribute("aria-expanded")).toBe("true");
+    const icon = () => fab(mounted.container).querySelector<HTMLElement>('[data-testid="fab-icon"]')!;
+    await act(async () => { (panel.lastProps?.onCharacterStateChange as (state: string) => void)("reading"); });
+    expect(icon().dataset.state).toBe("idle");
+    expect(icon().dataset.animated).toBe("false");
+    await click(fab(mounted.container));
+    expect(icon().dataset.state).toBe("reading");
+    expect(icon().dataset.animated).toBe("true");
+    expect(icon().dataset.layout).toBe("fab");
     await mounted.unmount();
   });
 

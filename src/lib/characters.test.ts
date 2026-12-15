@@ -3,6 +3,8 @@ import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { characterFrame } from "./character-motion";
+import { CHARACTER_ART, propPalette } from "./character-art";
 import { CharacterGraphic } from "@/components/character-avatar";
 import { renderNativeCharactersKotlin } from "../../scripts/gen-native-characters";
 import {
@@ -12,6 +14,8 @@ import {
   DEFAULT_CHARACTER_ID,
   createSessionOutcomeStore,
   deriveTurnCharacterState,
+  characterDwellMs,
+  deriveRunningCharacterActivity,
   getCharacterDefinition,
   getCharacterStatePose,
   isCharacterId,
@@ -90,12 +94,15 @@ describe("AI character registry & production artwork", () => {
     }
   });
 
-  it("supports all 7 semantic states across all 7 characters (49 combinations) in poses and SVG rendering", () => {
+  it("supports nine visible states and hidden across all seven characters in poses and SVG rendering", () => {
     expect(CHARACTER_STATES).toEqual([
       "idle",
       "typing",
       "thinking",
+      "searching",
+      "reading",
       "responding",
+      "drafting",
       "completed",
       "error",
       "hidden",
@@ -212,7 +219,7 @@ describe("character semantic state machine", () => {
         },
       });
 
-      // Chat A fails -> 950ms error cue starts.
+      // Chat A fails -> 1100ms error cue starts.
       store.flash("chat-a", "error");
       expect(outcomes).toEqual({ "chat-a": "error" });
 
@@ -225,8 +232,8 @@ describe("character semantic state machine", () => {
       vi.advanceTimersByTime(400);
       expect(outcomes["chat-a"]).toBe("error");
 
-      // At 950ms total, Chat A's own timer expires even while Chat B is still waiting.
-      vi.advanceTimersByTime(350);
+      // At 1100ms total, Chat A's own timer expires even while Chat B is still waiting.
+      vi.advanceTimersByTime(500);
       expect(outcomes["chat-a"]).toBeUndefined();
       expect(outcomes).toEqual({});
 
@@ -235,7 +242,7 @@ describe("character semantic state machine", () => {
       vi.advanceTimersByTime(250);
       store.migrate("__new__", "chat-c");
       expect(outcomes).toEqual({ "chat-c": "completed" });
-      vi.advanceTimersByTime(400);
+      vi.advanceTimersByTime(750);
       expect(outcomes).toEqual({});
 
       store.dispose();
@@ -244,22 +251,44 @@ describe("character semantic state machine", () => {
     }
   });
 
-  it("defines static reduced-motion CSS poses in globals.css for typing, thinking, responding, completed, and error", () => {
-    const cssPath = path.resolve(import.meta.dirname, "../app/globals.css");
-    const css = readFileSync(cssPath, "utf8");
-    const beforeKeyframes = css.split("@keyframes nf-char-enter")[0] ?? "";
-
-    for (const activeState of ["typing", "thinking", "responding", "completed", "error"] as const) {
-      expect(
-        beforeKeyframes,
-        `expected static base pose rule for ${activeState}`,
-      ).toContain(`.nf-char[data-state="${activeState}"] .nf-char-actor`);
-      expect(
-        beforeKeyframes,
-        `expected static accent pose rule for ${activeState}`,
-      ).toContain(`.nf-char[data-state="${activeState}"] .nf-char-accent`);
+  it("uses the last running tool even after text, and bypasses dwell on stop or outcome", () => {
+    const web = { id:"1", kind:"web", status:"running" } as const;
+    const read = { id:"2", kind:"tool", status:"running", name:"read_note" } as const;
+    expect(deriveRunningCharacterActivity([web])).toBe("searching");
+    expect(deriveRunningCharacterActivity([web, read, {...web,status:"done"}])).toBe("reading");
+    expect(deriveRunningCharacterActivity([{...read,status:"done"}])).toBeNull();
+    for (const name of ["propose_note_edit","propose_whiteboard_create","finish_page_draft"]) {
+      const activityState = deriveRunningCharacterActivity([web, {...read, name}]);
+      const input = { isBusy:true, hasOutput:true, activityState };
+      expect(deriveTurnCharacterState(input)).toBe("drafting");
+      expect(deriveTurnCharacterState({...input, isStopping:true})).toBe("idle");
+      expect(deriveTurnCharacterState({...input, outcome:"error"})).toBe("error");
     }
+    expect(characterDwellMs("thinking","reading",70)).toBe(250);
+    expect(characterDwellMs("reading","responding",330)).toBe(0);
+    for (const state of ["idle","typing","completed","error","hidden"] as const) {
+      expect(characterDwellMs("reading", state, 20)).toBe(0);
+      expect(characterDwellMs(state, "reading", 20)).toBe(0);
+    }
+  });
 
-    expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.nf-char-actor[\s\S]*?animation:\s*none\s*!important/);
+  it("holds a distinct still frame for every state and lets both bursts finish once", () => {
+    expect(Object.keys(CHARACTER_ART.paths)).toHaveLength(12);
+    expect(propPalette(true).ink).toBe("#E1ECFF");
+    for (const def of CHARACTER_DEFINITIONS) {
+      const poses = CHARACTER_STATES.filter(state=>state!=="hidden").map(state=>JSON.stringify(getCharacterStatePose(def.id,state)));
+      expect(new Set(poses).size).toBe(9);
+      expect(characterFrame(def,"drafting").parts[0].x).toBe(240);
+      expect(characterFrame(def,"completed").joy).toBe(1);
+      expect(characterFrame(def,"responding").parts[0].length).toBeGreaterThan(20);
+      for (const state of ["completed","error"] as const) {
+        for (const seconds of [state==="completed"?1:1.1,4.9]) {
+          const end = characterFrame(def,state,seconds);
+          expect(end.parts.every(part=>part.opacity===0)).toBe(true);
+          expect(Math.abs(end.pose.bodyOffsetY)).toBe(0);
+          expect(end.joy).toBe(0);
+        }
+      }
+    }
   });
 });

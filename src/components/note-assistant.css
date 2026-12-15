@@ -6,7 +6,7 @@
   box-shadow: var(--notion-shadow); transition: transform 120ms ease, background-color 120ms ease;
 }
 /* 好きな場所へドラッグできる。指で動かしてもページがスクロールしないようにする。 */
-.note-ai-fab { touch-action: none; user-select: none; -webkit-user-select: none; }
+.note-ai-fab { overflow: visible; place-content: center; touch-action: none; user-select: none; -webkit-user-select: none; }
 /* ネイティブアプリが編集バーを出している間は、バーに AI の入口があるので右下のボタンを隠す（nf-edit-bar-on は note-native-edit-bar.tsx が付ける）。 */
 html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
 /* スマホのスライドの設定シートが開いている間も隠す（シートの中に AI の入口がある。nf-slides-sheet-on は slides-editor.tsx が付ける）。 */

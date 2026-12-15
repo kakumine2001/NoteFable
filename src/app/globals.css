@@ -1831,7 +1831,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   text-transform: uppercase;
 }
 
-/* 回答の頭。キャラクターは本文の行より一回り大きい 32px で出し、モデル名は等幅の小さな文字ではなく本文と同じ書体で横に添える。 */
+/* 回答の頭。キャラクターは本文の行より一回り大きい 40px で出し、モデル名は等幅の小さな文字ではなく本文と同じ書体で横に添える。 */
 .notion-role-label.is-assistant {
   display: flex;
   align-items: center;
@@ -1938,179 +1938,15 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 .nf-mascot-custom { display: block; border-radius: 22%; object-fit: cover; box-shadow: 0 6px 18px rgba(12, 23, 48, 0.12); }
 
 .nf-char { display: block; flex: none; overflow: visible; }
-.nf-char-shadow { fill: var(--nf-ink); opacity: 0.1; }
-.nf-char.is-hero[data-animated="true"] .nf-char-enter {
-  animation: nf-char-enter 560ms cubic-bezier(0.34, 1.56, 0.64, 1) 80ms both;
+/* Only the slot changes width. The vector never scales down during the transition. */
+.nf-chat-avatar { display: flex; flex: none; align-items: center; overflow: clip; overflow-clip-margin: 4px; }
+@media (prefers-reduced-motion: no-preference) {
+  .nf-chat-avatar { transition: width 160ms ease-out; }
 }
-
-/* 状態別の基本姿勢（getCharacterStatePose と対応。prefers-reduced-motion: reduce でアニメーションを止めても各状態を判別できる）。 */
 .nf-char-actor { transition: transform 180ms ease-out; }
 .nf-char-accent { transition: transform 180ms ease-out; }
 .nf-char-gaze { transform: translate(calc(var(--ex, 0) * 1px), calc(var(--ey, 0) * 1px)); transition: transform 140ms ease-out; }
 .nf-char-eye { transition: transform 140ms ease-out; }
-
-.nf-char[data-state="typing"] .nf-char-actor { transform: translateY(1.5px) rotate(var(--cf-tilt-typing, 2deg)); }
-.nf-char[data-state="typing"] .nf-char-accent { transform: rotate(var(--cf-accent-typing, 4deg)); }
-.nf-char[data-state="typing"] .nf-char-gaze { transform: translate(0, var(--cf-gaze-typing, 8px)); }
-
-.nf-char[data-state="thinking"] .nf-char-actor { transform: translateY(-2px) rotate(var(--cf-tilt-thinking, -3deg)); }
-.nf-char[data-state="thinking"] .nf-char-accent { transform: rotate(var(--cf-accent-thinking, -10deg)); }
-.nf-char[data-state="thinking"] .nf-char-gaze { transform: translate(var(--cf-gaze-thinking, 6.5px), -2.5px); }
-
-.nf-char[data-state="responding"] .nf-char-actor { transform: translateY(-1px) rotate(var(--cf-tilt-responding, 1.8deg)) scale(1.015); }
-.nf-char[data-state="responding"] .nf-char-accent { transform: rotate(var(--cf-accent-responding, -5deg)); }
-.nf-char[data-state="responding"] .nf-char-gaze { transform: translate(0, 1.5px); }
-
-.nf-char[data-state="completed"] .nf-char-actor { transform: translateY(calc(var(--cf-nod-completed, 7px) * 0.4)) rotate(1.2deg) scale(1.02); }
-.nf-char[data-state="completed"] .nf-char-accent { transform: rotate(var(--cf-accent-completed, 8deg)); }
-.nf-char[data-state="completed"] .nf-char-eye { transform: scaleY(0.72); }
-
-.nf-char[data-state="error"] .nf-char-actor { transform: translateY(var(--cf-drop-error, 5.5px)) rotate(var(--cf-tilt-error, -2.5deg)) scale(0.985); }
-.nf-char[data-state="error"] .nf-char-accent { transform: rotate(var(--cf-accent-error, 11deg)); }
-.nf-char[data-state="error"] .nf-char-gaze { transform: translate(0, 3.5px); }
-.nf-char[data-state="error"] .nf-char-eye { transform: scaleY(0.82); }
-
-/* 動的フィードバック（data-animated="true" かつ hidden 以外）。 */
-.nf-char[data-animated="true"][data-state="idle"] .nf-char-actor {
-  animation: nf-char-float var(--cf-float-ms, 4200ms) ease-in-out 500ms infinite;
-}
-.nf-char.is-hero[data-animated="true"][data-state="idle"] .nf-char-shadow {
-  animation: nf-char-shadow var(--cf-float-ms, 4200ms) ease-in-out 500ms infinite;
-}
-.nf-char[data-animated="true"][data-state="idle"] .nf-char-accent {
-  animation: nf-char-accent-idle 6.4s ease-in-out 1.8s infinite;
-}
-.nf-char[data-animated="true"][data-state="idle"] .nf-char-eye,
-.nf-char[data-animated="true"][data-state="typing"] .nf-char-eye,
-.nf-char[data-animated="true"][data-state="responding"] .nf-char-eye {
-  animation: nf-char-blink 5.6s ease-in-out 1.5s infinite;
-}
-
-.nf-char[data-animated="true"][data-state="thinking"] .nf-char-actor {
-  animation: nf-char-thinking-body 2.6s ease-in-out infinite;
-}
-.nf-char[data-animated="true"][data-state="thinking"] .nf-char-accent {
-  animation: nf-char-thinking-accent 2.6s ease-in-out infinite;
-}
-.nf-char[data-animated="true"][data-state="thinking"] .nf-char-gaze {
-  animation: nf-char-thinking-gaze 2.6s ease-in-out infinite;
-}
-
-.nf-char[data-animated="true"][data-state="responding"] .nf-char-actor {
-  animation: nf-char-responding-body 1.9s ease-in-out infinite;
-}
-.nf-char[data-animated="true"][data-state="responding"] .nf-char-accent {
-  animation: nf-char-responding-accent 1.9s ease-in-out infinite;
-}
-
-/* completed / error は 1 回限りの控えめな動きで静止へ戻る（無限ループしない）。 */
-.nf-char[data-animated="true"][data-state="completed"] .nf-char-actor {
-  animation: nf-char-completed-body 540ms cubic-bezier(0.22, 1, 0.36, 1) 1 both;
-}
-.nf-char[data-animated="true"][data-state="completed"] .nf-char-accent {
-  animation: nf-char-completed-accent 540ms cubic-bezier(0.22, 1, 0.36, 1) 1 both;
-}
-.nf-char[data-animated="true"][data-state="completed"] .nf-char-eye {
-  animation: nf-char-completed-eye 540ms ease-out 1 both;
-}
-
-.nf-char[data-animated="true"][data-state="error"] .nf-char-actor {
-  animation: nf-char-error-body 600ms cubic-bezier(0.25, 0.9, 0.35, 1) 1 both;
-}
-.nf-char[data-animated="true"][data-state="error"] .nf-char-accent {
-  animation: nf-char-error-accent 600ms cubic-bezier(0.25, 0.9, 0.35, 1) 1 both;
-}
-.nf-char[data-animated="true"][data-state="error"] .nf-char-gaze {
-  animation: nf-char-error-gaze 600ms ease-out 1 both;
-}
-.nf-char[data-animated="true"][data-state="error"] .nf-char-eye {
-  animation: nf-char-error-eye 600ms ease-out 1 both;
-}
-
-.nf-char[data-state="hidden"] .nf-char-enter,
-.nf-char[data-state="hidden"] .nf-char-shadow,
-.nf-char[data-state="hidden"] .nf-char-actor,
-.nf-char[data-state="hidden"] .nf-char-accent,
-.nf-char[data-state="hidden"] .nf-char-gaze,
-.nf-char[data-state="hidden"] .nf-char-eye {
-  animation: none !important;
-  transition: none !important;
-}
-
-@keyframes nf-char-enter {
-  from { opacity: 0; transform: translateY(34px) scale(0.62); }
-  to { opacity: 1; transform: none; }
-}
-@keyframes nf-char-float {
-  0%, 100% { transform: translateY(0) rotate(0deg); }
-  50% { transform: translateY(var(--cf-float-y, -7px)) rotate(var(--cf-idle-tilt, 0deg)); }
-}
-@keyframes nf-char-shadow {
-  0%, 100% { opacity: 0.1; transform: scaleX(1); }
-  50% { opacity: 0.06; transform: scaleX(0.84); }
-}
-@keyframes nf-char-accent-idle {
-  0%, 10%, 100% { transform: rotate(0deg); }
-  3% { transform: rotate(var(--cf-accent-idle, -8deg)); }
-  6% { transform: rotate(calc(var(--cf-accent-idle, -8deg) * -0.3)); }
-  8% { transform: rotate(calc(var(--cf-accent-idle, -8deg) * 0.45)); }
-}
-@keyframes nf-char-blink {
-  0%, 3.6%, 52%, 55.6%, 59.2%, 100% { transform: scaleY(1); }
-  1.8%, 53.8%, 57.4% { transform: scaleY(0.12); }
-}
-@keyframes nf-char-thinking-body {
-  0%, 100% { transform: translateY(-2px) rotate(var(--cf-tilt-thinking, -3deg)); }
-  50% { transform: translateY(-6px) rotate(calc(var(--cf-tilt-thinking, -3deg) * -0.85)); }
-}
-@keyframes nf-char-thinking-accent {
-  0%, 100% { transform: rotate(var(--cf-accent-thinking, -10deg)); }
-  50% { transform: rotate(calc(var(--cf-accent-thinking, -10deg) * -0.55)); }
-}
-@keyframes nf-char-thinking-gaze {
-  0%, 100% { transform: translate(calc(var(--cf-gaze-thinking, 6.5px) * -1), -2.5px); }
-  50% { transform: translate(var(--cf-gaze-thinking, 6.5px), -3.5px); }
-}
-@keyframes nf-char-responding-body {
-  0%, 100% { transform: translateY(0) rotate(0deg); }
-  50% { transform: translateY(-3.5px) rotate(var(--cf-tilt-responding, 1.8deg)); }
-}
-@keyframes nf-char-responding-accent {
-  0%, 100% { transform: rotate(0deg); }
-  50% { transform: rotate(var(--cf-accent-responding, -5deg)); }
-}
-@keyframes nf-char-completed-body {
-  0% { transform: translateY(0) scale(1); }
-  36% { transform: translateY(var(--cf-nod-completed, 7px)) scale(1.03, 0.97); }
-  72% { transform: translateY(-2.5px) scale(0.99, 1.01); }
-  100% { transform: translateY(0) scale(1); }
-}
-@keyframes nf-char-completed-accent {
-  0%, 100% { transform: rotate(0deg); }
-  40% { transform: rotate(var(--cf-accent-completed, 8deg)); }
-}
-@keyframes nf-char-completed-eye {
-  0%, 100% { transform: scaleY(1); }
-  38% { transform: scaleY(0.32); }
-}
-@keyframes nf-char-error-body {
-  0% { transform: translateY(0) rotate(0deg); }
-  35% { transform: translateY(var(--cf-drop-error, 5.5px)) rotate(var(--cf-tilt-error, -2.5deg)); }
-  70% { transform: translateY(calc(var(--cf-drop-error, 5.5px) * 0.45)) rotate(calc(var(--cf-tilt-error, -2.5deg) * -0.35)); }
-  100% { transform: translateY(0) rotate(0deg); }
-}
-@keyframes nf-char-error-accent {
-  0%, 100% { transform: rotate(0deg); }
-  38% { transform: rotate(var(--cf-accent-error, 11deg)); }
-}
-@keyframes nf-char-error-gaze {
-  0%, 100% { transform: translate(0, 0); }
-  40% { transform: translate(0, 5px); }
-}
-@keyframes nf-char-error-eye {
-  0%, 100% { transform: scaleY(1); }
-  40% { transform: scaleY(0.82); }
-}
 
 /* 書き出しの候補（StarterPrompts）。パソコンの幅の空の会話だけ、入力欄の下に出す。 */
 .nf-starters { display: none; }
@@ -7548,7 +7384,7 @@ dialog.notes-dialog.ai-gen-dialog[open] {
 .ai-gen-header-mascot {
   display: grid;
   flex: none;
-  width: 2rem;
+  min-width: 2rem;
   height: 2rem;
   place-items: center;
   border-radius: 0.65rem;
@@ -7783,12 +7619,19 @@ dialog.notes-dialog.ai-gen-dialog[open] {
 }
 .ai-gen-stage-mascot {
   display: grid;
-  width: 4.5rem;
+  place-content: center;
+  min-width: 4.5rem;
+  padding-inline: .5rem;
   height: 4.5rem;
   place-items: center;
   border-radius: 1.35rem;
   border: 1px solid var(--notion-border);
   background: var(--notion-sidebar);
+}
+/* Recenter the body at x=120 within the 8…320 stage after a one-shot burst. */
+:is(.ai-gen-stage-mascot, .ai-gen-header-mascot) .nf-char[data-settled] {
+  translate: calc(100% * 44 / 312) 0;
+  transition: translate 160ms ease-out;
 }
 .ai-gen-stage-mascot.is-note { background: var(--kind-note-soft); border-color: var(--kind-note-border); }
 .ai-gen-stage-mascot.is-whiteboard { background: var(--kind-whiteboard-soft); border-color: var(--kind-whiteboard-border); }

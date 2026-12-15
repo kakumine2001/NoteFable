@@ -83,6 +83,10 @@ struct UiMessage: Equatable, Sendable {
         self.versions = versions
     }
 
+    func hideAssistantHeader(body: String, hasActivity: Bool) -> Bool {
+        isImageAnswer && failure == nil && errorDetail == nil && !usageLimit && ChatText.isBlank(body) && !hasActivity
+    }
+
     /// 图片生成回合（生成中、已完成或生成失败）：回答顶部不标文字聊天模型名，提问不开放按文字改写。
     var isImageAnswer: Bool { imageTurn || generatingImage || !images.isEmpty }
 }
@@ -190,6 +194,11 @@ struct ChatUiState: Equatable, Sendable {
         }
     }
 
+    private var runningActivity: CharacterActivityState? {
+        guard let last = messages.last, last.role == .assistant else { return nil }
+        return deriveRunningCharacterActivity(last.activity)
+    }
+
     func heroCharacterState(isTyping: Bool = false, hidden: Bool = false) -> CharacterState {
         deriveTurnCharacterState(
             isBusy: sending || upload != nil,
@@ -197,7 +206,8 @@ struct ChatUiState: Equatable, Sendable {
             hasOutput: hasActiveTurnOutput,
             outcome: characterOutcome,
             isTyping: isTyping,
-            hidden: hidden
+            hidden: hidden,
+            activityState: runningActivity
         )
     }
 
@@ -207,7 +217,8 @@ struct ChatUiState: Equatable, Sendable {
             isStopping: stopping,
             hasOutput: hasActiveTurnOutput,
             outcome: characterOutcome,
-            hidden: hidden
+            hidden: hidden,
+            activityState: runningActivity
         )
     }
 

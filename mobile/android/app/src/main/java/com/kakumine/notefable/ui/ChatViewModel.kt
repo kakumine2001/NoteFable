@@ -34,6 +34,7 @@ import com.kakumine.notefable.data.ActivityStep
 import com.kakumine.notefable.data.CharacterOutcome
 import com.kakumine.notefable.data.CharacterState
 import com.kakumine.notefable.data.deriveTurnCharacterState
+import com.kakumine.notefable.data.deriveRunningCharacterActivity
 import com.kakumine.notefable.data.FailureInfo
 import com.kakumine.notefable.data.Proposal
 import com.kakumine.notefable.data.GeneratedImageDto
@@ -117,6 +118,9 @@ data class UiMessage(
     /** 图片生成回合（生成中、已完成或生成失败）：回答顶部不标文字聊天模型名，提问不开放按文字改写。 */
     val isImageAnswer: Boolean
         get() = imageTurn || generatingImage || images.isNotEmpty()
+
+    fun hideAssistantHeader(body: String, hasActivity: Boolean) =
+        isImageAnswer && errorDetail == null && failure == null && !usageLimit && body.isBlank() && !hasActivity
 }
 
 /**
@@ -228,6 +232,7 @@ data class ChatUiState(
             isBusy = sending || upload != null,
             isStopping = stopping,
             hasOutput = hasActiveTurnOutput,
+            activityState = messages.lastOrNull()?.takeIf { it.role == MessageRole.Assistant }?.let { deriveRunningCharacterActivity(it.activity) },
             outcome = characterOutcome,
             isTyping = isTyping,
             hidden = hidden,
@@ -238,6 +243,7 @@ data class ChatUiState(
             isBusy = sending && upload == null,
             isStopping = stopping,
             hasOutput = hasActiveTurnOutput,
+            activityState = messages.lastOrNull()?.takeIf { it.role == MessageRole.Assistant }?.let { deriveRunningCharacterActivity(it.activity) },
             outcome = characterOutcome,
             hidden = hidden,
         )
@@ -533,7 +539,7 @@ class ChatViewModel(
         outcomes[key] = kind
         syncOutcome()
         val job = viewModelScope.launch {
-            delay(if (kind == CharacterOutcome.Completed) 650L else 950L)
+            delay(kind.durationMs)
             if (outcomes[key] == kind) {
                 outcomes.remove(key)
                 outcomeJobs.remove(key)

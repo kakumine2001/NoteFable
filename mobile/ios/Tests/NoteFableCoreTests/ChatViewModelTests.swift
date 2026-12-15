@@ -1340,7 +1340,7 @@ final class ChatViewModelTests: XCTestCase {
         vm.openSession("s1")
         await clock.advanceUntilIdle()
 
-        // s1 失败 → s1 上开始 950ms 的出错提示。
+        // s1 失败 → s1 上开始 1100ms 的出错提示。
         backend.streamError = ChatTestError("network down")
         vm.send("fail in s1")
         await clock.runCurrent()
@@ -1365,8 +1365,8 @@ final class ChatViewModelTests: XCTestCase {
         XCTAssertEqual(vm.state.characterOutcome, .error)
         XCTAssertEqual(vm.state.activeReplyCharacterState(), .error)
 
-        // s1 满 950ms（再过 350ms）时它自己的计时到点，s2 还在等也一样。
-        await clock.advance(by: 350)
+        // s1 满 1100ms（再过 500ms）时它自己的计时到点，s2 还在等也一样。
+        await clock.advance(by: 500)
         XCTAssertNil(vm.state.characterOutcome)
         XCTAssertEqual(vm.state.activeReplyCharacterState(), .idle)
 

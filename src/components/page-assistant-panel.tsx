@@ -28,7 +28,10 @@ import { applyActivityEvent, type ActivityEvent } from "@/lib/chat-activity";
 import { readChatEventStream } from "@/lib/chat-stream";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import { reconcileTurnIds, upsertChatRowWithDone, type ChatStreamDone } from "@/lib/chat-turn-done";
-import { deriveTurnCharacterState, type CharacterState } from "@/lib/characters";
+import {
+  characterOutcomeDurationMs, deriveRunningCharacterActivity, deriveTurnCharacterState,
+  type CharacterActivityState, type CharacterState,
+} from "@/lib/characters";
 import { useDocumentHidden } from "@/lib/use-document-hidden";
 import { useSwipeDismiss } from "@/lib/use-swipe-dismiss";
 import { MAX_MESSAGE_NOTES, type AttachedPage, type Message, type UploadFile } from "@/types/chat";
@@ -212,6 +215,7 @@ export function deriveNoteAssistantCharacterStates(input: {
   activeTurnAssistantId: string | null;
   // 生成中の回答が、入れ物（chat-stream-store.ts）の中で何か出し始めたか（messages にはまだ無い）。
   liveOutput?: boolean;
+  runningActivity?: CharacterActivityState | null;
   busy: boolean;
   streaming: boolean;
   outcome: "completed" | "error" | null;
@@ -226,6 +230,7 @@ export function deriveNoteAssistantCharacterStates(input: {
     hasTurnOutput,
     noteCharacterState: deriveTurnCharacterState({
       isBusy: input.busy,
+      activityState: input.runningActivity,
       hasOutput: hasTurnOutput,
       outcome: input.outcome,
       isTyping: input.isTyping,
@@ -233,6 +238,7 @@ export function deriveNoteAssistantCharacterStates(input: {
     }),
     replyCharacterState: deriveTurnCharacterState({
       isBusy: input.streaming,
+      activityState: input.runningActivity,
       hasOutput: hasTurnOutput,
       outcome: input.outcome,
       hidden: input.hidden,
@@ -394,7 +400,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     window.clearTimeout(outcomeTimer.current);
     setOutcome(kind);
     if (kind) {
-      outcomeTimer.current = window.setTimeout(() => setOutcome(null), kind === "completed" ? 650 : 950);
+      outcomeTimer.current = window.setTimeout(() => setOutcome(null), characterOutcomeDurationMs(kind));
     }
   };
   useEffect(() => () => window.clearTimeout(outcomeTimer.current), []);
@@ -543,6 +549,11 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   const subscribeLiveOutput = useCallback(
     (listener: () => void) => (liveReplyId ? chatStream.store.subscribe(liveReplyId, listener) : () => {}),
     [chatStream, liveReplyId],
+  );
+  const runningActivity = useSyncExternalStore(
+    subscribeLiveOutput,
+    () => liveReplyId ? deriveRunningCharacterActivity(chatStream.store.find(liveReplyId)?.activity) : null,
+    () => null,
   );
   const liveReplyStarted = useSyncExternalStore(
     subscribeLiveOutput,
@@ -1313,6 +1324,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     messages,
     activeTurnAssistantId,
     liveOutput: liveReplyStarted,
+    runningActivity,
     busy,
     streaming,
     outcome,
@@ -1331,7 +1343,8 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     <div ref={attach} className={`note-ai-panel ${phone ? "is-sheet" : ""} ${skipEnterMotion ? "is-revealed" : ""}`} style={panelStyle} role="dialog" aria-modal={phone || undefined} aria-label={t(panelTitle)}>
       {phone && <div className="sheet-grip" {...bind}><div className="model-sheet-grab" aria-hidden="true" /></div>}
       <header className="note-ai-header">
-        <AppIcon size={24} state={replyCharacterState} animated={replyCharacterState !== "idle" && replyCharacterState !== "hidden"} />
+        {messages.length ? <AppIcon size={24} /> :
+          <AppIcon size={24} state={replyCharacterState} animated={replyCharacterState !== "idle" && replyCharacterState !== "hidden"} />}
         <span className="note-ai-title" title={displayPageTitle(noteTitle, t, pageKind)}>{chatTitle || t(panelTitle)}</span>
         <button type="button" className={`notion-icon-button grid ${historyOpen ? "is-active" : ""}`} aria-label={t(kindText.history)} title={t(kindText.history)} aria-pressed={historyOpen}
           onClick={() => { if (!historyOpen) { setHistoryOpenedAt(Date.now()); void loadChats(); } setHistoryOpen(!historyOpen); }}><History size={16} /></button>
@@ -1386,7 +1399,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
         ) : <ProposalHostContext.Provider value={proposalHost}><ChatStreamContext.Provider value={chatStream}>{messages.map((message) => (
           <ChatMessage key={message.renderKey ?? message.id} message={message} isStreaming={streaming && message.id === activeTurnAssistantId} thinkingSeconds={seconds}
             live={streaming && message.id === activeTurnAssistantId}
-            characterState={message.id === activeTurnAssistantId ? replyCharacterState : undefined} characterSize={24} />
+            characterState={message.id === activeTurnAssistantId ? replyCharacterState : undefined} characterSize={28} />
         ))}</ChatStreamContext.Provider></ProposalHostContext.Provider>}
       </div>
       )}

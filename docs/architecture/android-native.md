@@ -31,18 +31,18 @@ Markdown 异步解析下一段流式内容时保留上一帧，避免反复显�
 - **文案文件按批次分开**：`strings.xml` 是早期界面的文案，之后每一批功能把新文案放进自己的 `res/values/strings_<批次>.xml`（例如 `strings_answers.xml`、`strings_search.xml`），各语言目录里放同名文件，键一一对应。同一个句子只放一处，后面的批次直接引用已有的键，不重复定义。
 - **服务端发来的文字**不进 `strings*.xml`，见下文“与服务端的约定”里的系统文词典。
 - **颜色**：`ui/Theme.kt` 的 `Sm` 对象，逐项对应 `--nf-*` / `--notion-*`。有浅色、深色两份色板（`LightSmPalette` 取自网页的 `:root`，`DarkSmPalette` 取自 `:root[data-theme="dark"]`），`Sm.*` 读的是当前外观的那一份，只在一种外观下不同的零散颜色用 `Sm.pick(浅, 深)`。**不要把颜色存进文件顶层的 `val`**（只在类加载时读一次，之后不跟着外观变）：写成 `get()` 或在组合里读。外观的选择见“账号头像”一节的“外观”。
-- **图标**：网页用 lucide，原生版 `ui/Lucide.kt` 直接用同一份路径数据绘制；7 个预设 AI 角色（Foldie、Piko、Velo、默认的 Quill、Sora、Loop、Orbit）由 `scripts/gen-native-characters.ts` 从 `src/lib/characters.ts` 生成 `data/Characters.kt`，经 `ui/Mascot.kt` 的 `CharacterGraphic` 绘制；Android 自适应启动图标、网页标签页和官网品牌标志统一使用默认角色 Quill。`/app` 移动端界面 `import` 的图标以及拍照、设置、置顶等后续要用的图标已一次性收进 `Lucide.kt`；没收的是只在 BlockNote 编辑器里用的、落地页 `thread-landing.tsx` 的（ArrowRight、BookOpen、NotebookPen）、桌面端侧栏开关 PanelLeft，以及笔记封面按钮的 ImageIcon（`note-page-header.tsx`，目前在 WebView 里由网页自己画）（从 lucide-react 渲染同名组件，circle / rect / line 换成等价 path），名字与网页的 import 相同；缺新图标时用同样方法补，不手画。
+- **图标**：网页用 lucide，原生版 `ui/Lucide.kt` 直接用同一份路径数据绘制；7 个预设 AI 角色（Foldie、Piko、Velo、默认的 Quill、Sora、Loop、Orbit）由 `scripts/gen-native-characters.ts` 从 `src/lib/characters.ts` 生成 `data/Characters.kt`，共用道具路径、配色、锚点和静帧时刻，`CharacterMotion.kt` 计算动作，`ui/Mascot.kt` 在 Canvas 中绘制。只有生成中的状态切换有 320ms 最短停留，结束反馈播完停表；Android 自适应启动图标、网页标签页和官网品牌标志统一使用默认角色 Quill。`/app` 移动端界面 `import` 的图标以及拍照、设置、置顶等后续要用的图标已一次性收进 `Lucide.kt`；没收的是只在 BlockNote 编辑器里用的、落地页 `thread-landing.tsx` 的（ArrowRight、BookOpen、NotebookPen）、桌面端侧栏开关 PanelLeft，以及笔记封面按钮的 ImageIcon（`note-page-header.tsx`，目前在 WebView 里由网页自己画）（从 lucide-react 渲染同名组件，circle / rect / line 换成等价 path），名字与网页的 import 相同；缺新图标时用同样方法补，不手画。
 - **字体**：网页的字体栈在安卓上落到 Roboto（日文 / 中文用系统 Noto CJK），原生版用系统默认，所以一致。等宽的角色标签网页用 Geist Mono，原生版先用系统等宽，没有内置字体文件。
 
 | 位置 | 现状参考数值（早期实测记录） | 原生 |
 |---|---|---|
 | 顶栏 | 高 56，左右 10.4；图标按钮 40×40、图标 20、圆角 4.8；标题 14 灰 | `TopBar` |
-| 空白首页 | 左右 24，整体左对齐、垂直居中；无聊天图标按钮，改为 AI 角色形象 48 × 51（默认 Quill 或所选角色 / 静态上传图片；角色按 `idle / typing / thinking / responding / completed / error / hidden` 状态机驱动出场、浮动、眨眼与视线反馈，系统关掉动画或退到后台时静止；网页的"眼睛跟鼠标"触屏没有）+ 间距 10 + 标题 32 粗体、字距 −0.04em、行高 36.8 同行排布；说明 17 / 27.2 灰，上距 8.8。网页桌面端（≥ 640）仍保持角色在标题上方居中与起手提示，手机宽度和原生都没有起手提示 | `EmptyState`、`Mascot` |
+| 空白首页 | 左右 24，整体左对齐、垂直居中；无聊天图标按钮，改为 AI 角色形象 48 × 51（默认 Quill 或所选角色 / 静态上传图片；角色按[聊天流程](chat-flow.md)的九种状态浮动、眨眼和使用道具，系统关掉动画或退到后台时保留静态姿态和道具；网页的"眼睛跟鼠标"触屏没有）+ 间距 10 + 标题 32 粗体、字距 −0.04em、行高 36.8 同行排布；说明 17 / 27.2 灰，上距 8.8。网页桌面端（≥ 640）仍保持角色在标题上方居中与起手提示，手机宽度和原生都没有起手提示 | `EmptyState`、`Mascot` |
 | 提问气泡 | 整体靠行尾对齐、上方没有标签；图片、非图片文件卡与页面标签独立排在文字气泡上方（单张图按自然比例限宽限高 18pt 圆角 + 1pt 内细线，两张并排 16pt 圆角，三张及以上紧凑网格 14pt 圆角；纯图不出空气泡）；文字气泡按内容自适应宽度（上限 82% / 560px）、圆角 20、`#F3F5F9`、内边距 10×16、字 **15 / 行高 28** | `UserTurn`、`UserAttachmentLayout`、`SentFileCard` |
 | 提问的操作行 | 靠行尾紧贴气泡下方、整体向行尾偏移 10.4；依次是版本切换、复制、编辑，按钮 36×36、圆角 4.8、间距 2、图标 16（线宽 1.9）灰色；只给已保存的提问显示，生成图片的那一轮没有编辑 | `UserTurnActions` |
 | 版本切换 | `‹ 2/3 ›`：两个 36 的箭头按钮（ChevronLeft / ChevronRight 16）夹着 13 号灰色数字（最小宽 28、居中）；到头或聊天在生成时箭头是 `.36` 灰、不能点 | `VersionNav` |
 | 改写提问 | 在气泡里直接编辑：文字 15 / 28、透明底、最高 40% 屏高；下面靠右“取消”“发送”两个按钮（`.notion-button` / `.notion-button-primary`），上距 8、间距 8；返回键取消 | `UserMessageEditor` |
-| 回答 | 标签 = 角色 / 上传图标 32（默认 Quill，当前回合带实时状态反馈）+ 间距 8 + 模型名（正文字体 13、500 字重、灰色；下距 8.8；不重复显示 `"NOTEFABLE"` 品牌字样，无障碍读屏保留 `"AI reply"`）；正文 16 / 行高 27.52；标题 650 字重；链接蓝色加粗下划线；回合间距 36；复制按钮 36×36，距正文 6.4 | `AssistantTurn`、`AnswerMarkdown` |
+| 回答 | 标签 = 角色 / 上传图标 40dp（默认 Quill，道具只横向扩展，纯图片生成中和完成后仅保留读屏标签）+ 间距 8 + 模型名（正文字体 13、500 字重、灰色；下距 8.8；不重复显示 `"NOTEFABLE"` 品牌字样，无障碍读屏保留 `"AI reply"`）；正文 16 / 行高 27.52；标题 650 字重；链接蓝色加粗下划线；回合间距 36；复制按钮 36×36，距正文 6.4 | `AssistantTurn`、`AnswerMarkdown` |
 | 输入栏 | 外边距 10.4、上 12、下 max(16, 安全区)；白底、1px `rgba(55,53,47,.18)`、圆角 16、内边距 10、浮起阴影；聚焦时描边变蓝并带 3px 浅蓝光圈；输入框最小高 40，字 16/24 | `Composer` |
 | 输入栏的 ＋ | 40×40 图标按钮、圆角 4.8、图标 18（描边 1.8）灰色；轻点打开 `AttachSheet`，长按触发触感并直达免权限 Android 系统照片选择器 `PickMultipleVisualMedia`（避免申请 `READ_MEDIA_IMAGES` 触碰 Google Play 照片权限政策；与 iOS 长按弹出应用内最近相册条属平台合规差异，网页端受浏览器权限模型限制不提供相册枚举）；右边 6 处接模型按钮 | `Composer`、`rememberQuickPhotoPicker` |
 | ＋ 抽屉 | 与模型抽屉同款外框；行高 ≥60、圆角 11.2、内边距 6.4×13.6、图标 22、间距 14.4；标题 17 半粗、说明 14 灰；打开「生成图片」时该行灰底加 ✓ | `AttachSheet` |
