@@ -9,7 +9,7 @@
 
 import { discardEarlyWorkspace, earlyIdentityRequest, IDENTITY_HINT_KEY, takeEarlyWorkspaceResponse } from "@/lib/early-workspace";
 import { msg } from "@/lib/i18n/translate";
-import { wipePersistentCache } from "@/lib/persistent-cache";
+import { prepareCacheForAuthRedirect, wipePersistentCache } from "@/lib/persistent-cache";
 import { RejectedSendError } from "@/lib/rejected-send";
 
 export const IDENTITY_CHANGE_STORAGE_KEY = "notefable:identity-change:v1";
@@ -243,8 +243,7 @@ export function notifyOtherTabsIdentityChanged(options: { thisTabIsCurrent?: boo
 
 // Google / Apple の外部リダイレクト認証を開始する前に印を付け、復帰後に別タブの未使用先読み一覧を破棄させる。
 export function markAuthRedirectPending() {
-  // 戻ってきたときは別の識別子：残しておいた一覧・会話・ページ（persistent-cache.ts）を出る前に消す。
-  wipePersistentCache();
+  prepareCacheForAuthRedirect();
   if (typeof sessionStorage === "undefined") return;
   try {
     sessionStorage.setItem(AUTH_REDIRECT_PENDING_KEY, "1");

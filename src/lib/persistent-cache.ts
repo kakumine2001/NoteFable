@@ -78,7 +78,8 @@ let backendOverride: CacheBackend | null | undefined;
 let backendPromise: Promise<CacheBackend | null> | null = null;
 let chain: Promise<unknown> = Promise.resolve();
 let now = () => Date.now();
-const wipeListeners = new Set<() => void>();
+type CacheWipeReason = "identity" | "account-mismatch";
+const wipeListeners = new Set<(reason: CacheWipeReason) => void>();
 
 function kindOf(key: string): CacheKind {
   if (key.startsWith("messages:")) return "messages";
@@ -242,7 +243,7 @@ function currentScope(): string | null {
     // 残したものをすぐ消し、取得中の応答も書かせず、まだ確かめていない表示も外す。新しい範囲では読み書きを続ける。
     epoch += 1;
     clearShared();
-    for (const listener of [...wipeListeners]) listener();
+    for (const listener of [...wipeListeners]) listener("identity");
   }
   if (!ctx || !identityAllows(ctx)) return null;
   const nativeTag = ctx.kind === "native" ? ctx.tag : undefined;
@@ -519,16 +520,24 @@ export function pruneCachedMessages(keepSessionIds: Iterable<string>, token: Cac
   }).then(() => undefined);
 }
 
-// 識別子が変わった（このタブでログイン・ログアウト・削除、Google / Apple の認証へ出る前、アカウントの食い違い）：
+// Redirect preparation can fail before this tab navigates. Stop disk reads and
+// writes immediately, but leave live editors bound to the still-current owner.
+export function prepareCacheForAuthRedirect() {
+  init();
+  disabled = true;
+  clearShared();
+}
+
+// 識別子が変わった（このタブでログイン・ログアウト・削除、アカウントの食い違い）：
 // 世代を進め（取得中の応答を書かせない）、このタブからはもう書かず、目印と IndexedDB を消す。
 // shared: false は別のタブからの知らせ（消すのは知らせたタブが済ませている）で、このタブの書き込みと表示だけを止める。
-export function wipePersistentCache({ shared = true }: { shared?: boolean } = {}) {
+export function wipePersistentCache({ shared = true, reason = "identity" }: { shared?: boolean; reason?: CacheWipeReason } = {}) {
   init();
   epoch += 1;
   disabled = true;
   if (shared) clearShared();
   else adoptedScope = null;
-  for (const listener of [...wipeListeners]) listener();
+  for (const listener of [...wipeListeners]) listener(reason);
 }
 
 // GET /api/account の結果（accountCacheTag）。残したときのアカウントと違えば消して true を返す。
@@ -539,7 +548,7 @@ export function verifyPersistentCacheAccount(tag: string): boolean {
   const record = readScope();
   if (!scope || !record || record.id !== scope) return false;
   if (record.account !== undefined && record.account !== tag) {
-    wipePersistentCache();
+    wipePersistentCache({ reason: "account-mismatch" });
     return true;
   }
   writeScope({ ...record, account: tag, confirmedAt: now() });
@@ -547,7 +556,7 @@ export function verifyPersistentCacheAccount(tag: string): boolean {
 }
 
 // まだサーバーで確かめていない表示を画面から外すための知らせ。
-export function subscribePersistentCacheWipe(listener: () => void) {
+export function subscribePersistentCacheWipe(listener: (reason: CacheWipeReason) => void) {
   wipeListeners.add(listener);
   return () => {
     wipeListeners.delete(listener);

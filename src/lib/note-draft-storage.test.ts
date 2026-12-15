@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { draftEntries, NoteDraftStorage, removeDrafts, storedDraft } from "./note-draft-storage";
+import { draftEntries, NoteDraftStorage, storedDraft } from "./note-draft-storage";
 import { draftFingerprint } from "./leave-page-save";
 
 function memory() {
@@ -52,7 +52,7 @@ describe.each(["notefable:page-draft:v1:n1", "notefable:canvas-draft:v1:n1"])("c
     expect(localStorage.length).toBe(0);
   });
 
-  it("never cleans another writer's replacement and only purges the requested page", () => {
+  it("never cleans another writer's replacement, even after another edit", () => {
     localStorage.setItem(primary, "from earlier");
     const a = new NoteDraftStorage(primary, draftEntries(primary).next().value);
     localStorage.setItem(primary, "from elsewhere");
@@ -60,8 +60,9 @@ describe.each(["notefable:page-draft:v1:n1", "notefable:canvas-draft:v1:n1"])("c
     expect(storedDraft(primary)).toBe("from elsewhere");
     a.write("another");
     localStorage.setItem(primary + "0", "other page");
-    removeDrafts(primary);
-    expect(storedDraft(primary)).toBeNull();
+    expect(storedDraft(primary)).toBe("another");
+    a.clear();
+    expect(storedDraft(primary)).toBe("from elsewhere");
     expect(localStorage.getItem(primary + "0")).toBe("other page");
   });
 });

@@ -177,7 +177,7 @@ import { trackSlideUpload } from "@/lib/slides/upload-tracker";
 import { NoteSaveQueue } from "./note-save-queue";
 import { noteFileUrl } from "./note-file-keys";
 import { finishDetachedNoteFile } from "./note-image-uploads";
-import { INVALID_NOTE_BLOCK, validateNoteUpdate } from "./note-document";
+import { INVALID_NOTE_BLOCK, MAX_NOTE_BYTES, validateNoteUpdate } from "./note-document";
 import * as realCanvasDraftParser from "@/lib/canvas-draft-parser";
 import { CANVAS_DRAFT_PREFIX } from "@/lib/canvas-save";
 import { applyCanvasEditorChange, setCanvasDraftParserLoaderForTests, settledPageList, useNotePages, writePageList, type PageListWrites } from "./use-note-pages";
@@ -189,7 +189,7 @@ import {
   setCachedProjectDetail,
   type ProjectsChangedDetail,
 } from "./dialog-cache";
-import { hasEstablishedIdentity, IDENTITY_CHANGE_STORAGE_KEY, markIdentityEstablished, resetWebIdentityForTests } from "./web-identity";
+import { hasEstablishedIdentity, IDENTITY_CHANGE_STORAGE_KEY, markAuthRedirectPending, markIdentityEstablished, resetWebIdentityForTests } from "./web-identity";
 import { readLivePageTitle } from "./live-page-titles";
 import { IDENTITY_HINT_KEY } from "./early-workspace";
 import {
@@ -6006,6 +6006,139 @@ describe("useNotePages leave-page save reliability", () => {
     expect(q1.readCurrent().content).toMatchObject({ title: "Unsaved Title", icon: "🚀" });
   });
 
+  it("continues saving an open note if the sign-in redirect never leaves this tab", async () => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    const page = makePage("p1", "Initial");
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") {
+        const saved = { ...page, ...JSON.parse(String(init.body)), version: 2 };
+        return jsonResponse({ version: 2, page: makeSummary(saved) });
+      }
+      return jsonResponse({ pages: [makeSummary(page)], groups: [], page });
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    const queue = hook.current.active!;
+    markAuthRedirectPending();
+    queue.edit({ ...queue.readCurrent().content, title: "Still editing" });
+    await vi.advanceTimersByTimeAsync(1100);
+    await settle();
+    expect(queue.readCurrent()).toMatchObject({ status: "saved", version: 2, content: { title: "Still editing" } });
+    expect(storage.has("notefable:page-draft:v1:p1")).toBe(false);
+  });
+
+  it("restarts a first workspace load when the account check rejects the cached owner", async () => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    storage.set(IDENTITY_HINT_KEY, "1");
+    verifyPersistentCacheAccount("user:0000000000000001");
+    const initial = deferred<Response>();
+    const correct = makePage("new", "New account");
+    const requests = vi.fn()
+      .mockReturnValueOnce(initial.promise)
+      .mockImplementation(async () => jsonResponse({ pages: [makeSummary(correct)], groups: [] }));
+    vi.stubGlobal("fetch", requests);
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    expect(requests).toHaveBeenCalledTimes(1);
+    expect(verifyPersistentCacheAccount("guest")).toBe(true);
+    initial.resolve(jsonResponse({ pages: [makeSummary(makePage("old", "Earlier owner"))], groups: [] }));
+    await settle();
+    expect(hook.current).toMatchObject({ listLoading: false, listLoaded: true, pages: [{ id: "new" }] });
+    expect(requests).toHaveBeenCalledTimes(2);
+  });
+
+  it("restores a full size note when only the backup metadata crosses the limit", async () => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    const page = makePage("p1", "Server", 2);
+    const span = { type: "text", text: "", styles: {} };
+    const draft = { title: "Offline", icon: null, cover: null, coverPosition: null, version: 1,
+      blocks: [{ type: "paragraph", id: "p", props: {}, content: [span], children: [] }] };
+    span.text = "x".repeat(MAX_NOTE_BYTES - JSON.stringify(draft).length - 5);
+    expect(validateNoteUpdate(draft).title).toBe("Offline");
+    storage.set("notefable:page-draft:v1:p1", JSON.stringify({ ...draft, recoveryId: "local-edit", copyRequestId: "conflict-copy" }));
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ pages: [makeSummary(page)], groups: [], page })));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    expect(hook.current.active?.readCurrent().content.title).toBe("Offline");
+    expect(hook.current.active?.readCurrent().status).toBe("conflict");
+  });
+
+  it("keeps the other editor's recovery data through AI undo and restore", async () => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const page = makePage("p1", "Proposed");
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ pages: [makeSummary(page)], groups: [], page })));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("p1", "none");
+    const key = "notefable:page-draft:v1:p1:tab:other";
+    const marker = UNCONFIRMED_SAVE_PREFIX + "p1:other";
+    storage.set(key, JSON.stringify({ title: "Other editor", version: 1, blocks: [], recoveryId: "other" }));
+    storage.set(marker, "other-editor-digest");
+    window.dispatchEvent(new CustomEvent(PAGES_TRASHED_EVENT, { detail: { ids: ["p1"] } }));
+    await settle();
+    expect(storage.get(key)).toContain("Other editor");
+    expect(storage.get(marker)).toBe("other-editor-digest");
+    window.dispatchEvent(new CustomEvent("notefable:page-created", { detail: page }));
+    await hook.current.select("p1", "none");
+    await settle();
+    expect(hook.current.active?.readCurrent().content.title).toBe("Other editor");
+  });
+
+  it("does not replace a stroke drawn while the latest conflicting canvas was loading", async () => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const board: NotePage = { ...makePage("w1", "Remote", 2), kind: "whiteboard", data: { elements: [] } };
+    const latest = deferred<Response>();
+    let reads = 0;
+    storage.set(CANVAS_DRAFT_PREFIX + board.id, JSON.stringify({ title: "Earlier draft", version: 1, data: board.data }));
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url === "/api/pages") return jsonResponse({ pages: [makeSummary(board)], groups: [] });
+      return ++reads === 1 ? jsonResponse({ page: board }) : latest.promise;
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("w1", "none");
+    const queue = hook.current.active!;
+    expect(queue.readCurrent().status).toBe("conflict");
+    const reading = hook.current.loadLatest();
+    const stroke = { elements: [{ id: "late-stroke", type: "freedraw" }] };
+    const unregister = registerCanvasFlusher(() => true, () => {
+      queue.edit({ ...queue.readCurrent().content, data: stroke });
+      return false;
+    }, board.id);
+    try {
+      latest.resolve(jsonResponse({ page: { ...board, version: 3 } }));
+      await reading;
+      expect(queue.readCurrent()).toMatchObject({ status: "conflict", content: { data: stroke } });
+      expect(storage.get(CANVAS_DRAFT_PREFIX + board.id)).toContain("late-stroke");
+    } finally { unregister(); }
+  });
+
+  it("pairs the newer canvas draft with a recovery record created after the original reply was lost", async () => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    storage.set(IDENTITY_HINT_KEY, "1");
+    const board: NotePage = { ...makePage("w1", "Original"), kind: "whiteboard", data: { elements: [] } };
+    const reply = deferred<Response>();
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/pages") return jsonResponse({ pages: [makeSummary(board)], groups: [] });
+      if (init?.method === "PATCH") return reply.promise;
+      return jsonResponse({ page: board });
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("w1", "none");
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "A" });
+    const saving = queue.flush();
+    await settle();
+    queue.edit({ ...queue.readCurrent().content, title: "B" });
+    reply.reject(new TypeError("Network error"));
+    await saving;
+    await settle();
+    const backup = JSON.parse(storage.get(CANVAS_DRAFT_PREFIX + board.id)!);
+    expect(backup).toMatchObject({ title: "B", recoveryId: expect.any(String) });
+    expect(storage.has(UNCONFIRMED_SAVE_PREFIX + "w1:" + backup.recoveryId)).toBe(true);
+  });
+
   it("fetches the latest note after a conflict, retaining both the draft and conflict on a failed or stale read", async () => {
     const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
     const page = makePage("p1", "Original", 1);
@@ -6074,6 +6207,7 @@ describe("useNotePages leave-page save reliability", () => {
     expect(await q1.flush()).toBe(false);
     expect(q1.readCurrent().status).toBe("conflict");
     browser.storage.set(UNCONFIRMED_SAVE_PREFIX + "w1", JSON.stringify({ scope: "guest", pageId: "w1", version: 1, digests: ["x"] }));
+    browser.storage.set(UNCONFIRMED_SAVE_PREFIX + "w1:second", "another tab");
 
     await hook.current.create(true);
     await settle();
@@ -6086,6 +6220,7 @@ describe("useNotePages leave-page save reliability", () => {
     expect(postBodies[1].clientRequestId).toBe(postBodies[0].clientRequestId);
     expect(hook.current.activeId).toBe("copy-1");
     expect(browser.storage.has(UNCONFIRMED_SAVE_PREFIX + "w1")).toBe(false);
+    expect(browser.storage.get(UNCONFIRMED_SAVE_PREFIX + "w1:second")).toBe("another tab");
     // Old queue must be disposed (editing it is a no-op).
     const revBefore = q1.readCurrent().version;
     q1.edit({ ...q1.readCurrent().content, title: "After Dispose" });

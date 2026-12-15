@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearAllUnconfirmedSaves,
+  clearPageUnconfirmedSaves,
   clearUnconfirmedSave,
   matchesUnconfirmedSave,
   recordUnconfirmedSave,
@@ -105,7 +106,7 @@ describe("unconfirmed-saves", () => {
     expect(matchesUnconfirmedSave("scope-a", { ...basePage, title: "Edit 4", version: 2 }, 1, "queue-a")).toBe(true);
 
     recordUnconfirmedSave("scope-a", "page-2", 1, basePage, "queue-a");
-    clearUnconfirmedSave("page-1");
+    clearPageUnconfirmedSaves("page-1");
     expect(localStorage.getItem(UNCONFIRMED_SAVE_PREFIX + "page-1:queue-a")).toBeNull();
     expect(localStorage.getItem(UNCONFIRMED_SAVE_PREFIX + "page-2:queue-a")).not.toBeNull();
 

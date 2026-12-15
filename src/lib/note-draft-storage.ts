@@ -41,11 +41,6 @@ export function storedDraft(primary: string) {
   return draftEntries(primary).next().value?.raw ?? null;
 }
 
-export function removeDrafts(primary: string) {
-  for (const key of [primary, ...alternateKeys(primary)]) localStorage.removeItem(key);
-  try { sessionStorage.removeItem(primary); } catch { /* Optional. */ }
-}
-
 export class NoteDraftStorage {
   private key: string;
   private last: string | null = null;

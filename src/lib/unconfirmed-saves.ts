@@ -175,14 +175,19 @@ export function matchesUnconfirmedSave(scope: string | null, page: NotePage, bas
   return record.digests.includes(savedContentDigest(page));
 }
 
-export function clearUnconfirmedSave(pageId: string, recoveryId?: string) {
+export function clearUnconfirmedSave(pageId: string, recoveryId: string) {
+  try { localStorage.removeItem(UNCONFIRMED_SAVE_PREFIX + pageId + ":" + recoveryId); } catch { /* Optional storage. */ }
+}
+
+export function clearLegacyUnconfirmedSave(pageId: string) {
+  try { localStorage.removeItem(UNCONFIRMED_SAVE_PREFIX + pageId); } catch { /* Optional storage. */ }
+}
+
+// Only for pages with no remaining drafts in any tab.
+export function clearPageUnconfirmedSaves(pageId: string) {
   try {
     if (typeof localStorage === "undefined") return;
     const base = UNCONFIRMED_SAVE_PREFIX + pageId;
-    if (recoveryId) {
-      localStorage.removeItem(base + ":" + recoveryId);
-      return;
-    }
     localStorage.removeItem(base);
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const key = localStorage.key(i);
