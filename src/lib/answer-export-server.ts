@@ -9,6 +9,19 @@ import type { NoteContent } from "@/types/notes";
 
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
+// Next normalizes loopback IPs to localhost in request.url. Native clients and
+// the editor route links in-app only for the exact origin they opened.
+export function answerOrigin(request: Request) {
+  const url = new URL(request.url);
+  if (url.hostname !== "localhost") return url.origin;
+  const host = request.headers.get("host");
+  const port = url.port ? `:${url.port}` : "";
+  for (const local of ["127.0.0.1", "[::1]", "10.0.2.2"]) {
+    if (host === local + port) return `${url.protocol}//${local}${port}`;
+  }
+  return url.origin;
+}
+
 // 端末の日付（YYYY-MM-DD）。出典の「… on YYYY-MM-DD」を、サーバーのタイムゾーンではなく使った人の日付にするため。
 // 形式が違う・実在しない日付なら、いまの日時を使う。formatDate はローカルの年月日を読むので、正午で作れば同じ日付になる。
 export function savedAtFrom(value: unknown, now = new Date()) {

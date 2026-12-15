@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
 import { getOrCreateUser } from "@/lib/auth";
 import { answerConversationUrl, answerToNoteContent } from "@/lib/answer-export";
-import { isSessionId, savedAtFrom } from "@/lib/answer-export-server";
+import { answerOrigin, isSessionId, savedAtFrom } from "@/lib/answer-export-server";
 import { buildTranscript, generatePageMarkdown, MAX_TRANSCRIPT_MESSAGES, PAGE_TIMEOUT_MS } from "@/lib/chat-page";
 import { msg } from "@/lib/i18n/translate";
 import { getModelRegistry, upstreamModelFor } from "@/lib/model-registry";
@@ -87,7 +87,7 @@ export async function POST(request: Request, context: RouteContext) {
     // 出力の上限で途中まで書いて止まったページも保存し、末尾が欠けたことを出典の段落に書く。
     const { title, blocks } = answerToNoteContent(generated.markdown, {
       conversationTitle: session.title,
-      conversationUrl: answerConversationUrl(new URL(request.url).origin, sessionId),
+      conversationUrl: answerConversationUrl(answerOrigin(request), sessionId),
       savedAt: savedAtFrom(body.savedOn),
       cutOff: generated.cutOff,
     }, translatorForRequest(request));
