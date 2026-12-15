@@ -47,6 +47,8 @@ import { buildNoteBlockSelection, normalizeBlockSelection, type SelectableBlock 
 import { COLORS_DEFAULT } from "@blocknote/core";
 import type { PageSelection } from "@/lib/page-ai/types";
 import { nativeCanShowEditBar } from "@/lib/native-bridge";
+import { focusNoteEnd, NoteEditorTail } from "@/components/note-editor-tail";
+import { useNoteWritingViewport } from "@/components/note-writing-viewport";
 import { useNativeEditBar } from "@/components/note-native-edit-bar";
 import { TouchMediaToolbar, mediaSelectionDecorationExtension, nodeSelectionInputGuard, useTouchMediaSelection } from "@/components/note-media-interaction";
 import type { NoteContent } from "@/types/notes";
@@ -1012,22 +1014,7 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
     editor.setTextCursorPosition(first, "start");
   }
   function focusEnd() {
-    // 最後が段組みなら、段の中ではなく段組みの下に新しい段落を置く。
-    const tail = editor.document.at(-1)!;
-    if (tail.type === "columnList") {
-      const inserted = editor.insertBlocks([{ type: "paragraph" }], tail, "after")[0];
-      editor.focus();
-      editor.setTextCursorPosition(inserted, "end");
-      return;
-    }
-    let last = editor.document.at(-1)!;
-    while (last.children.length) last = editor.getBlock(last.children.at(-1)!.id)!;
-    if (last.type !== "paragraph" || last.content.length) {
-      const inserted = editor.insertBlocks([{ type: "paragraph" }], editor.document.at(-1)!, "after")[0];
-      last = editor.getBlock(inserted.id)!;
-    }
-    editor.focus();
-    editor.setTextCursorPosition(last, "end");
+    if (editable) focusNoteEnd(editor);
   }
   const [imageGenTarget, setImageGenTarget] = useState<{ kind: "new"; anchorBlockId: string | null } | { kind: "block"; blockId: string; fromTouch?: boolean } | null>(null);
   // 初期値を 0 にすることで、動的読み込み中に AI パネルから送られた要求もマウント直後に開ける。
@@ -1290,6 +1277,7 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
         return filterSuggestionItems(query.trim() ? [...blockItems, ...commandItems(editor, t)] : blockItems, query);
   };
   const nativeEditBar = embedded && nativeCanShowEditBar();
+  useNoteWritingViewport(editor, workspaceRef, editable && !nativeEditBar);
   useNativeEditBar({
     enabled: nativeEditBar, editor: editor as NoteBlockEditorLike, editable,
     selectedBlockIds, selectBlocks: selectNoteBlocks, clearBlockSelection, clearMediaSelection, onAskAi,
@@ -1378,7 +1366,7 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
       onMouseDown={(event) => event.preventDefault()} onClick={() => void copyCode(codeHover.id)}>
       {copiedId === codeHover.id ? <Check size={14} strokeWidth={2} /> : <Copy size={14} strokeWidth={1.8} />}
     </button>}
-    <button type="button" className="notes-editor-tail" tabIndex={-1} aria-label={t("Continue writing at end of note")} disabled={!editable} onClick={() => { if (!blockSelection.didMarqueeDragRef.current) focusEnd(); }} />
+    <NoteEditorTail editor={editor} editable={editable} selection={Boolean(selectedBlockIds.length || selectedMediaId)} dragged={blockSelection.didMarqueeDragRef} />
     <NoteBlockSelectionOverlay {...blockSelection.overlayProps} nativeBar={nativeEditBar && editable} />
     {activeImageGenTarget && editable && (
       <WorkspaceImageDialog

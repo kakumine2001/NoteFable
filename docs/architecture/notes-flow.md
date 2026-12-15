@@ -52,6 +52,8 @@ Notes、聊天与头像共用 `emoji-picker-react` 的完整 Unicode 表情选�
 
 ### 仿 Notion 的块与操作
 
+- **在页尾续写。** Web 和 `/note-embed` 共用 `NoteEditorTail`。从正文最后一行下方到视口底部的正文列留白都能点按续写，有反向链接时止于分隔线。只复用最外层、没有子块的空段落，否则在全部内容（包括折叠块、列表和分栏）之后另起一段。只读、取消选区、关闭菜单或面板、长按、拖动和多指手势不插入段落。
+- **书写时避开 AI 按钮。** 网页和没有原生编辑栏的内嵌页按可见视口、安全区、键盘上方的格式栏和按钮位置计算正文可用空间。输入或移动光标时，必要时把正在编辑的行或选区滚到按钮上方。手动滚动时只让按钮暂时避开当前行，保留用户拖动保存的位置。键盘上方的格式栏已显示选区 AI 入口时，悬浮按钮暂时隐藏。App 原生编辑栏仍沿用下文的避让规则。
 - **折叠。** 折叠列表和折叠标题用 BlockNote 自带的实现：子块缩进在其下，点三角展开/收起；展开状态只存在本机（BlockNote 用 localStorage 记），不进文档 JSON。
 - **Callout。** `src/components/note-callout.tsx`：props 为 `emoji`（单个 emoji，默认 💡）、`backgroundColor`（默认 `gray`）和 `textColor`，正文是行内内容。点 emoji 打开与页面图标相同的表情选择器；背景色用手柄菜单的 Color 修改，选 Default 时只剩边框。
 - **页内目录（TOC）与右侧悬浮大纲。** `src/components/note-toc.tsx`（`tableOfContents` 块，斜杠菜单 `/table of contents` / `/toc` / `/目录`，`content: "none"`，`props` 只允许可选 `textColor` / `backgroundColor`）：从编辑器的文档实时提取正文 H1–H3 标题（`extractTocHeadings`，`src/lib/note-toc.ts`，包含折叠块与分栏内的标题、跳过空标题），点击某一条标题调用 `revealNoteBlock` 展开外层折叠并滚动聚焦（见 #189）。Markdown（`note-markdown.ts`）以单独一行的 `[TOC]` 往返（字面段落里的 `[TOC]` 转义为 `\[TOC\]`）；导出到幻灯片（`note-to-deck.ts`）时跳过目录块。公开分享页（`public-note-view.tsx`）在各标题渲染 `id="heading-<blockId>"`，并将 `tableOfContents` 渲染成可点击的锚点目录（无标题时隐藏）；折叠块收起时不渲染内容，所以点击目录、`hashchange` 或带 `#heading-…` 打开页面时，若目标标题不在画面上，会依次展开包含它的各层折叠块（`PublicToggleBlock` 的 `revealIds`，`createHeadingRevealer`）并滚动到该标题，滚到之后再手动收起/展开不会自动重开。此外，`NotesWorkspace`（非分屏、非 `/note-embed` 的笔记编辑视图）在桌面宽屏右侧挂载 `NoteFloatingToc`（`src/components/note-floating-toc.tsx`），平时显示跟随滚动高亮的细线刻度栏，悬停/聚焦展开标题跳转浮层（窄屏 `<1240px` 或全幅 `<1480px` 时自动隐藏）。

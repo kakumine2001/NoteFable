@@ -11,6 +11,9 @@
 html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
 /* スマホのスライドの設定シートが開いている間も隠す（シートの中に AI の入口がある。nf-slides-sheet-on は slides-editor.tsx が付ける）。 */
 html.nf-slides-sheet-on .note-ai-fab:not(.is-open) { display: none; }
+/* Keep the measured footprint while the mobile toolbar provides the same AI action. */
+body:has(.bn-mobile-formatting-toolbar .notes-toolbar-ask-ai) .notes-workspace > .note-ai-fab:not(.is-open) { visibility: hidden; }
+.note-ai-fab:not(.is-dragging, .is-open) { translate: var(--notes-fab-offset, none); }
 .note-ai-fab.is-dragging { cursor: grabbing; transition: none; }
 .note-ai-fab.is-dragging:active { transform: none; }
 .note-ai-fab:hover { background: var(--notion-hover); }

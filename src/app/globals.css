@@ -457,6 +457,11 @@ dialog.signin-dialog { position: relative; width: min(calc(100% - 2rem), 25rem);
 
 /* ===== エディター本文 ===== */
 .notes-body { padding-bottom: 30vh; }
+.notes-workspace:has(> .notes-body) {
+  scroll-padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    max(var(--nf-edit-bar-inset, 0px), env(safe-area-inset-bottom)) env(safe-area-inset-left);
+}
+.notes-workspace > .notes-body { --notes-bottom-space: max(30vh, var(--notes-keyboard-inset, 0px)); padding-bottom: var(--notes-bottom-space); }
 .notes-block-editor .bn-container {
   --bn-colors-editor-text: var(--notes-text);
   --bn-colors-editor-background: #fff;
@@ -691,7 +696,19 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   display: grid; width: 20px; height: 20px; place-items: center; border-radius: 4px; border: 1px solid rgba(var(--notion-ink-rgb), 0.12);
   font-size: 13px; font-weight: 600; line-height: 1;
 }
-.notes-editor-tail { display: block; width: 100%; min-height: 180px; background: transparent; border: 0; cursor: text; }
+/* Use the same button from the first blank line through the bottom of a short
+   page. Keep BlockNote's own trailing target inside individual columns. */
+.notes-block-editor .bn-editor > .bn-block-group > .bn-trailing-block { display: none; }
+.notes-block-editor:has(.bn-editor > .bn-block-group > .bn-trailing-block) { --notes-last-line: 30px; }
+.notes-editor-tail { display: block; width: 100%; min-height: calc(180px + var(--notes-last-line, 0px)); background: transparent; border: 0; cursor: text; }
+.notes-workspace:has(> .notes-body):not(:has(> .notes-body > .notes-backlinks)) {
+  display: flex;
+  flex-direction: column;
+  > * { flex-shrink: 0; }
+  > .notes-body, > .notes-body > .notes-block-editor { display: flex; flex-direction: column; flex: 1 0 auto; }
+  > .notes-body { padding-bottom: 0; }
+  .notes-editor-tail { flex: 1 0 auto; min-height: calc(180px + var(--notes-last-line, 0px) + var(--notes-bottom-space)); }
+}
 
 /* ブロック左の「+」と「⋮⋮」ハンドル */
 .notes-block-editor .bn-side-menu { gap: 0; }
@@ -6636,7 +6653,7 @@ dialog.notes-dialog.ws-image-dialog:focus { outline: none; }
 
 /* ノートの本文の下のバックリンク（src/components/note-backlinks.tsx）。行のホバーの背景は本文の左端より少し外まで広げ、文字は本文にそろえる。 */
 /* 本文の後ろには続けて書くための余白（.notes-editor-tail）があるので、外側の余白は付けず、余白の方を少し詰める。 */
-.notes-body:has(> .notes-backlinks) .notes-editor-tail { min-height: 120px; }
+.notes-body:has(> .notes-backlinks) .notes-editor-tail { min-height: calc(120px + var(--notes-last-line, 0px)); }
 .notes-backlinks { padding-top: 14px; border-top: 1px solid var(--notes-divider, var(--notion-border)); color: var(--notes-text, var(--notion-text)); }
 .notes-backlinks-title { margin: 0 0 8px; font-size: 14px; font-weight: 600; line-height: 1.5; color: var(--notes-muted, var(--notion-muted)); }
 .notes-backlinks-group + .notes-backlinks-group { margin-top: 12px; }
