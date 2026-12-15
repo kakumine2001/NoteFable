@@ -1076,19 +1076,20 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
       if (edit.op === "insert_before" && replaced.has(idOf(edit.block))) {
         throw new PageEditError(`${edit.where}: cannot insert_before block ${edit.block} when it is also replaced; include the new content at the start of the replace markdown.`);
       }
-      // replace / delete されたブロックへの非破壊編集は競合にする（insert_after / insert_before / columns create は位置アンカーとして許可）。
-      if (edit.op !== "replace" && edit.op !== "delete" && edit.op !== "insert_after" && edit.op !== "insert_before" && !(edit.op === "columns" && edit.action === "create")) {
+      // A removed block can anchor a sibling insertion, never a new child.
+      const createColumns = edit.op === "columns" && edit.action === "create";
+      if (edit.op !== "replace" && edit.op !== "delete" && edit.op !== "insert_after" && edit.op !== "insert_before" && !createColumns) {
         for (const blockNum of targets) checkNotRemoved(blockNum, edit.where);
       }
-      if (edit.op === "move" || edit.op === "duplicate") {
-        if (edit.target !== null && edit.target > 0) {
-          checkNoRemovedAncestor(edit.target);
-          if (edit.position === "before" && replaced.has(idOf(edit.target))) {
-            throw new PageEditError(`${edit.where}: cannot place blocks before block ${edit.target} when it is also replaced in the same call.`);
-          }
-          if (edit.position !== "before" && edit.position !== "after") {
-            checkNotRemoved(edit.target, edit.where);
-          }
+      const target = createColumns ? edit.block : edit.op === "move" || edit.op === "duplicate" ? edit.target : null;
+      if (target !== null && target > 0) {
+        checkNoRemovedAncestor(target);
+        const position = edit.position ?? "after";
+        if (position === "before" && replaced.has(idOf(target))) {
+          throw new PageEditError(`${edit.where}: cannot place blocks before block ${target} when it is also replaced in the same call.`);
+        }
+        if (position !== "before" && position !== "after") {
+          checkNotRemoved(target, edit.where);
         }
       }
     }
@@ -1166,11 +1167,13 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
           headCursor = parsed[parsed.length - 1].id;
         } else {
           const origId = idOf(edit.block);
-          const anchorId = afterCursor.get(origId) ?? origId;
-          const loc = findLocation(tree, anchorId, true) ?? findLocation(tree, origId, true);
+          const loc = findLocation(tree, origId, true);
           if (!loc) throw new PageEditError(`${edit.where}: block ${edit.block} is no longer available.`);
           checkPlacementDepth(parsed, loc.depth, edit.where);
-          loc.list.splice(loc.index + 1, 0, ...parsed);
+          // Indent, outdent and column wrapping can leave the previous insertion in another list.
+          const prev = afterCursor.get(origId);
+          const prevIdx = prev ? loc.list.findIndex((node) => node.id === prev) : -1;
+          loc.list.splice(Math.max(loc.index, prevIdx) + 1, 0, ...parsed);
           afterCursor.set(origId, parsed[parsed.length - 1].id);
         }
 
@@ -1399,6 +1402,8 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
         tree = insertAtTarget(tree, movingNodes, targetId, edit.position!, edit.where, edit.target!);
 
         if (!sameJson(beforeSnapshot, tree)) {
+          // A move can also place the anchor earlier in the same sibling list.
+          for (const id of rootIds) afterCursor.delete(id);
           const placement = { before: "↑", after: "↓", inside: "↳", inside_start: "↱", beside_left: "←", beside_right: "→" };
           const destText = edit.target === 0 ? "⇈" : `${placement[edit.position!]} #${edit.target}`;
           const preview = blocksToMarkdown(movingNodes);
@@ -1420,7 +1425,8 @@ export function applyPageEdits(blocks: NoteBlock[], rawEdits: unknown, t: Transl
           if (!loc) throw new PageEditError(`${edit.where}: source block is no longer available.`);
           return loc.node;
         });
-        const clones = copyNoteBlocks(sources);
+        // A copy gets fresh IDs and must never claim a removed child's original position.
+        const clones = stripTombstones(copyNoteBlocks(sources));
         // The editor inserts after the last selected root, even if the
         // selection also contains some of that root's children.
         const targetBlock = edit.target ?? flat.findIndex(block => block.id === rootIds.at(-1)) + 1;

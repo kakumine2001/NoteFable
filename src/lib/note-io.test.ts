@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { validateNoteContent } from "@/lib/note-document";
 import { isImportableMarkdownFile, markdownFileToNoteContent, noteToMarkdownFile, titleFromFileName } from "./note-io";
+import { markdownToBlocks } from "./note-markdown";
+import { applyPageEdits } from "./page-edit";
 
 describe("note Markdown export and import helpers", () => {
   it("exports a note with H1 heading and safe .md file name", () => {
@@ -40,6 +42,32 @@ describe("note Markdown export and import helpers", () => {
     const exported = noteToMarkdownFile({ title: "  ", blocks: [] });
     expect(exported.fileName).toBe("Untitled.md");
     expect(exported.markdown).toBe("# Untitled\n");
+  });
+
+  it("round-trips neighboring AI formatting edits and exports balanced link destinations", () => {
+    const href = "https://example.com/Title_(a(b))?q=2";
+    const { blocks } = applyPageEdits(markdownToBlocks("本文\nOpen"), [
+      { op: "edit_inline", block: 1, match: "本", addStyles: ["italic"] },
+      { op: "edit_inline", block: 1, match: "文", addStyles: ["bold"] },
+      { op: "edit_inline", block: 2, link: href },
+    ]);
+    const file = noteToMarkdownFile({ title: "Test", blocks });
+    expect(file.markdown).toContain("[Open](https://example.com/Title_%28a%28b%29%29?q=2)");
+    const { content } = markdownFileToNoteContent(file.fileName, file.markdown);
+    validateNoteContent(content);
+    expect(content.blocks[0].content).toEqual(blocks[0].content);
+    expect(content.blocks[1].content).toMatchObject([{ type: "link", href: "https://example.com/Title_%28a%28b%29%29?q=2" }]);
+  });
+
+  it("keeps literal brackets and backticks separate from formulas and code on file import", () => {
+    const text = (value: string, styles = {}) => ({ type: "text", text: value, styles });
+    const content = [
+      text("[draft] &#91; &#96; ` "), text("$", { code: true }), text(" $ "), text("$", { code: true }),
+      { type: "link", href: "https://x.test", content: [text("Version [2]")] },
+    ];
+    const file = noteToMarkdownFile({ title: "Test", blocks: [{ type: "paragraph", content }] });
+    expect(markdownFileToNoteContent(file.fileName, file.markdown).content.blocks[0].content).toEqual(content);
+    expect(markdownFileToNoteContent("math.md", "\\[x^2\\]").content.blocks[0].type).toBe("mathBlock");
   });
 
   it("extracts leading heading on import without duplicating it in body and passes validateNoteContent", () => {

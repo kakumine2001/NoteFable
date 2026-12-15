@@ -32,14 +32,17 @@ export const DEFAULT_CALLOUT_EMOJI = "💡";
 
 // 本文中の記号を、読み戻した時に装飾にならないよう \ で退避する。パーサーの UNESCAPE と対にする。
 // $ も退避する（文字としての $ が、読み戻した時に数式の始まりにならないように）。
-function escapeText(text: string) {
-  return text.replace(/[\\`*[\]$]/g, "\\$&").replace(/~~/g, "\\~\\~");
+function escapeText(text: string, portable = false) {
+  // File import normalizes LaTeX and code before parsing inline Markdown.
+  // Character references keep literal \[ and backticks out of that scan.
+  return text.replace(/[\\`*~[\]$]|&(?=#(?:91|96);)/g, char =>
+    portable && (char === "[" || char === "`") ? `&#${char.charCodeAt(0)};` : `\\${char}`);
 }
 
 // 行頭がブロック記号に見える段落は、記号を退避して段落のまま戻るようにする。
 function escapeBlockStart(text: string) {
   if (/^\d+[.)](\s|$)/.test(text)) return text.replace(/^(\d+)([.)])/, "$1\\$2");
-  return /^(#{1,6}(\s|$)|[-+](\s|$)|>|\||▸(\s|$)|`{3}|(-{3,}|_{3,})$|\[toc\]$)/i.test(text) ? `\\${text}` : text;
+  return /^(#{1,6}(\s|$)|[-+](\s|$)|>|\||▸(\s|$)|(-{3,}|_{3,})$|\[toc\]$)/i.test(text) ? `\\${text}` : text;
 }
 
 // ---- 行内の数式 ----
@@ -68,12 +71,33 @@ function latexVerbEnd(text: string, index: number) {
   return close > cursor ? close + 1 : -1;
 }
 
+// Parentheses are legal in a Markdown destination. Bound the nesting so a
+// line full of unfinished "[x](" links cannot repeatedly scan to the end.
+function linkClosingParen(text: string, from: number) {
+  let depth = 0;
+  let legacy = -1;
+  let encodedClose = false;
+  for (let i = from; i < text.length; i++) {
+    if (text[i] === "\\") { i++; continue; }
+    if (text[i] === "%" && text.startsWith("%29", i)) encodedClose = true;
+    if (text[i] === "(" && ++depth > 32) break;
+    if (text[i] === ")") {
+      if (!depth) return i;
+      // Older exports encoded only closing parentheses: Foo_(film%29.
+      if (legacy < 0 && encodedClose) legacy = i;
+      depth--;
+    }
+    if (legacy >= 0 && /\s/.test(text[i])) break;
+  }
+  return legacy;
+}
+
 // Markdown リンク [label](href) または自動リンク <https://...> の終わり。該当しなければ -1。
 function linkSpanEnd(text: string, index: number) {
   if (text[index] === "[") {
     const close = findUnescaped(text, "]", index + 1);
     if (close > index && text[close + 1] === "(") {
-      const paren = findUnescaped(text, ")", close + 2);
+      const paren = linkClosingParen(text, close + 2);
       if (paren > close + 2) {
         const rawHref = text.slice(close + 2, paren).trim();
         const href = rawHref.startsWith("<") && rawHref.endsWith(">") ? rawHref.slice(1, -1) : rawHref.split(/\s/)[0];
@@ -279,25 +303,52 @@ function closesLater(line: string, from: number, run: number) {
   return false;
 }
 
-// 表ブロックの content から、行ごとのセルの本文（インライン配列）を取り出す。結合セルはそのまま 1 セルとして並べる。
+// GFM has no spans. Write the content once at the origin and reserve empty
+// cells for every covered position so later values stay under their headers.
 function tableRows(content: unknown): unknown[][] {
   const rows = (content as { rows?: unknown } | null)?.rows;
   if (!Array.isArray(rows)) return [];
-  return rows.map((row) => {
-    const cells = (row as { cells?: unknown } | null)?.cells;
-    return Array.isArray(cells) ? cells.map((cell) => Array.isArray(cell) ? cell : (cell as { content?: unknown } | null)?.content) : [];
-  });
+  type Cell = unknown[] | { props?: { colspan?: number; rowspan?: number }; content?: unknown };
+  const cells = rows.map((row): Cell[] => Array.isArray(row?.cells) ? row.cells : []);
+  const inline = (cell: Cell) => Array.isArray(cell) ? cell : cell?.content;
+  // Preserve the stored text without expanding malformed or oversized grids.
+  const compact = () => cells.map((row) => row.map(inline));
+  if (cells.length > MAX_PARSED_TABLE_CELLS) return compact();
+  const grid = cells.map(() => [] as unknown[]);
+  let columns = 1;
+  for (const [r, row] of cells.entries()) {
+    let c = 0;
+    for (const cell of row) {
+      while (grid[r][c] !== undefined) c++;
+      const { colspan = 1, rowspan = 1 } = (!Array.isArray(cell) && cell?.props) || {};
+      if (!Number.isSafeInteger(colspan) || colspan < 1 || (c + colspan) * cells.length > MAX_PARSED_TABLE_CELLS
+        || !Number.isSafeInteger(rowspan) || rowspan < 1 || rowspan > cells.length - r) return compact();
+      for (let y = r; y < r + rowspan; y++) {
+        for (let x = c; x < c + colspan; x++) {
+          if (grid[y][x] !== undefined) return compact();
+          grid[y][x] = null;
+        }
+      }
+      grid[r][c] = inline(cell) ?? null;
+      c += colspan;
+      columns = Math.max(columns, c);
+    }
+  }
+  for (const row of grid) row.length = columns;
+  return grid;
 }
 
 // GFM の表の 1 行。セルの中の改行は空白に、| は \| にする（行内の数式の中の | は、数式ごと残るのでそのまま）。
-function tableRowMarkdown(cells: unknown[], columns: number, forPreview = false) {
-  const texts = Array.from({ length: columns }, (_, index) => inlineToMarkdown(cells[index], false, true, forPreview).replace(/\n/g, " ").trim());
+function tableRowMarkdown(cells: unknown[], options?: BlocksToMarkdownOptions) {
+  const texts = Array.from(cells, (cell) => inlineToMarkdown(cell, false, true, options).replace(/\n/g, " ").trim());
   return `| ${texts.join(" | ")} |`;
 }
 
 // バッククォートを含むコードは、中の最長の列より長い囲みにする。両端が ` なら空白を 1 つずつ足す。
 function inlineCode(body: string) {
-  const fence = "`".repeat(Math.max(1, ...[...body.matchAll(/`+/g)].map((run) => run[0].length + 1)));
+  let longest = 0;
+  for (const run of body.matchAll(/`+/g)) longest = Math.max(longest, run[0].length);
+  const fence = "`".repeat(longest + 1);
   const pad = body.startsWith("`") || body.endsWith("`") ? " " : "";
   return `${fence}${pad}${body}${pad}${fence}`;
 }
@@ -322,16 +373,53 @@ function startsWithDigit(entry: Inline | undefined): boolean {
   return false;
 }
 
+// Adjacent runs can differ only in color or underline, which Markdown omits.
+// Join them before adding delimiters so adjacent code fences and stars don't fuse.
+function markdownRuns(content: Inline[]) {
+  const runs: Inline[] = [];
+  for (const node of content) {
+    if (node?.type === "text" && node.text === "") continue;
+    const prev = runs.at(-1);
+    if (node?.type === "text" && typeof node.text === "string" && prev?.type === "text" && typeof prev.text === "string") {
+      const a = prev.styles as Styles | undefined;
+      const b = node.styles as Styles | undefined;
+      if (["bold", "italic", "strike", "code"].every(key => Boolean(a?.[key]) === Boolean(b?.[key]))) {
+        runs[runs.length - 1] = { ...prev, text: prev.text + node.text };
+        continue;
+      }
+    }
+    runs.push(node);
+  }
+  return runs;
+}
+
+// Keep the outer marks open across changes inside them, e.g. *a`b`c*
+// instead of *a**`b`**c*. Strike is the outermost wrapper.
+function textMarkers(styles: Styles, neighbor: Inline | undefined, opening: boolean) {
+  const joins = neighbor?.type === "text" && typeof neighbor.text === "string"
+    && (opening ? /\S$/.test(neighbor.text) : /^\S/.test(neighbor.text));
+  const other = joins ? neighbor.styles as Styles | undefined : undefined;
+  const strike = styles.strike && !other?.strike ? "~~" : "";
+  const sameMarks = ["bold", "italic", "strike"].every(key => Boolean(styles[key]) === Boolean(other?.[key]));
+  // CommonMark reads ***one****two* with two literal stars. Keep the
+  // italic wrapper open when only the bold part ends: ***one**two*.
+  const keepItalic = styles.italic && other?.italic && Boolean(styles.strike) === Boolean(other.strike)
+    && (opening ? other.bold && !styles.bold : styles.bold && !other.bold);
+  const stars = sameMarks ? "" : (styles.bold ? "**" : "") + (styles.italic && !keepItalic ? "*" : "");
+  return opening ? strike + stars : stars + strike;
+}
+
 // pipes を真にすると、表のセルの中として | を \| にする（数式の中は除く）。
 // forPreview が真のときは、隣接する行内数式を空白で区切り（$x$ $y$）、履歴プレビューの remark-math が 1 つの壊れた数式と誤認しないようにする。
-function inlineToMarkdown(content: unknown, plain = false, pipes = false, forPreview = false): string {
+function inlineToMarkdown(content: unknown, plain = false, pipes = false, options?: BlocksToMarkdownOptions): string {
   if (!Array.isArray(content)) return "";
+  const forPreview = options?.forPreview === true;
   const cell = (text: string) => (pipes ? escapeCellPipes(text) : text);
-  const items = content as Inline[];
+  const items = plain ? content as Inline[] : markdownRuns(content);
   return items.map((entry, index) => {
     if (entry?.type === "link" && typeof entry.href === "string") {
-      const text = inlineToMarkdown(entry.content, plain, false, forPreview);
-      return cell(plain ? text : `[${text}](${entry.href.replace(/\s/g, encodeURIComponent).replace(/\)/g, "%29")})`);
+      const text = inlineToMarkdown(entry.content, plain, false, options);
+      return cell(plain ? text : `[${text}](${entry.href.replace(/\s/g, encodeURIComponent).replace(/\(/g, "%28").replace(/\)/g, "%29")})`);
     }
     if (entry?.type === "mathInline") {
       const latex = (entry.props as { latex?: unknown } | undefined)?.latex;
@@ -351,15 +439,13 @@ function inlineToMarkdown(content: unknown, plain = false, pipes = false, forPre
     if (entry?.type !== "text" || typeof entry.text !== "string") return "";
     if (plain) return entry.text;
     if (!entry.text.trim()) return cell(entry.text);
-    const styles = (entry.styles ?? {}) as Record<string, unknown>;
+    const styles = (entry.styles ?? {}) as Styles;
     // 前後の空白は記号の外に出す（「**a **」は強調として読み戻せない）。
     const [, lead, body, trail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(entry.text)!;
-    let text = styles.code ? inlineCode(body) : escapeText(body);
-    if (styles.bold && styles.italic) text = `***${text}***`;
-    else if (styles.bold) text = `**${text}**`;
-    else if (styles.italic) text = `*${text}*`;
-    if (styles.strike) text = `~~${text}~~`;
-    return cell(lead + text + trail);
+    const text = styles.code ? inlineCode(body) : escapeText(body, options?.portable);
+    const open = textMarkers(styles, lead ? undefined : items[index - 1], true);
+    const close = textMarkers(styles, trail ? undefined : items[index + 1], false);
+    return cell(lead + open + text + close + trail);
   }).join("");
 }
 
@@ -409,12 +495,11 @@ export function blocksToMarkdown(blocks: unknown, depth = 0, counter?: { n: numb
     } else if (block.type === "table") {
       // 表は GFM の表として書く（1 行目を見出し行にする。行は番号を持たず、表全体が 1 ブロック）。
       const rows = tableRows(block.content);
-      const columns = rows.reduce((max, row) => Math.max(max, row.length), 1);
       if (rows.length) {
         // 表が続く時は空行で区切る（詰めて書くと、読み戻した時に 1 つの表になる）。番号付きの時は [n] が区切りになる。
         if (!counter && previousType === "table") lines.push("");
-        lines.push(`${indent}${label}${tableRowMarkdown(rows[0], columns, forPreview)}`, `${indent}| ${Array.from({ length: columns }, () => "---").join(" | ")} |`,
-          ...rows.slice(1).map((row) => indent + tableRowMarkdown(row, columns, forPreview)));
+        lines.push(`${indent}${label}${tableRowMarkdown(rows[0], options)}`, `${indent}| ${Array.from(rows[0], () => "---").join(" | ")} |`);
+        for (let r = 1; r < rows.length; r++) lines.push(indent + tableRowMarkdown(rows[r], options));
       } else if (counter) lines.push(`${indent}${label}`);
     } else if (block.type === "image" || block.type === "file") {
       // アップロードされた画像・ファイルは中身を読めないので、名前と説明だけを書いた目印にする（編集では置換・削除できる。その場合は提案の画面で警告する）。
@@ -441,7 +526,7 @@ export function blocksToMarkdown(blocks: unknown, depth = 0, counter?: { n: numb
         lines.push(`${indent}${label}[${escapeText(heading)}](${target})`);
       }
     } else {
-      const text = inlineToMarkdown(block.content, false, false, forPreview);
+      const text = inlineToMarkdown(block.content, false, false, options);
       const start = Number(props.start);
       // 折りたたみ（トグル）は ▸、コールアウトは「> [!絵文字]」で表す。
       const prefix =
@@ -475,6 +560,17 @@ export function flattenBlocks(blocks: unknown, depth = 0, out: NoteBlock[] = [])
 
 // ---- Markdown → ブロック ----
 
+function firstAtOrAfter(positions: number[], from: number) {
+  let low = 0;
+  let high = positions.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (positions[mid] < from) low = mid + 1;
+    else high = mid;
+  }
+  return positions[low] ?? -1;
+}
+
 function safeHref(href: string) {
   try {
     return ["http:", "https:", "mailto:", "tel:"].includes(new URL(href).protocol);
@@ -491,8 +587,7 @@ class Finder {
   private lone?: number[];
   private dollars?: number[];
   private blockedStarts?: number[];
-  private runs?: { pos: number; len: number }[];
-  private runIndex = new Map<number, number>();
+  private runs?: Map<number, number[]>;
 
   // from 以降で、コードスパンやリンクをまたがずに最初に来るエスケープされていない $ の位置。
   nextDollar(from: number) {
@@ -537,24 +632,15 @@ class Finder {
         if (this.src[j] === "$") this.dollars.push(j);
       }
     }
-    const lowerBound = (arr: number[], target: number) => {
-      let low = 0;
-      let high = arr.length;
-      while (low < high) {
-        const mid = (low + high) >> 1;
-        if (arr[mid] < target) low = mid + 1;
-        else high = mid;
-      }
-      return low < arr.length ? arr[low] : -1;
-    };
-    const pos = lowerBound(this.dollars, from);
+    const pos = firstAtOrAfter(this.dollars, from);
     if (pos < 0) return -1;
     // 開き $ と閉じ $ の間にコードスパンやリンクが挟まる場合は、数式として閉じない（例: Pay $5; run `$HOME` next.）。
-    const blockedPos = lowerBound(this.blockedStarts!, from);
+    const blockedPos = firstAtOrAfter(this.blockedStarts!, from);
     return blockedPos >= 0 && blockedPos < pos ? -1 : pos;
   }
 
-  // 単独の * （前後が * でない）の位置。コードスパンや数式の中にある * は飛ばす。前から順に一度だけ数える。
+  // A closing * can touch the next run's ** or *** (e.g. *one***two**).
+  // Leave a nested **bold** inside italic text to the recursive parser.
   loneStar(from: number) {
     if (!this.lone) {
       this.lone = [];
@@ -575,27 +661,26 @@ class Finder {
         if (this.src[j] !== "*") continue;
         let end = j;
         while (this.src[end + 1] === "*") end++;
-        if (end === j) this.lone.push(j);
+        if (end === j || (end - j >= 2 && /\S/.test(this.src[j - 1] ?? "") && /\S/.test(this.src[end + 1] ?? ""))) this.lone.push(j);
         j = end;
       }
     }
-    let low = 0;
-    let high = this.lone.length;
-    while (low < high) {
-      const mid = (low + high) >> 1;
-      if (this.lone[mid] < from) low = mid + 1;
-      else high = mid;
-    }
-    return low < this.lone.length ? this.lone[low] : -1;
+    return firstAtOrAfter(this.lone, from);
   }
 
   // from 以降で、ちょうど len 個並んだバッククォートの列の位置。
   backtickRun(len: number, from: number) {
-    if (!this.runs) this.runs = [...this.src.matchAll(/`+/g)].map((run) => ({ pos: run.index!, len: run[0].length }));
-    let index = this.runIndex.get(len) ?? 0;
-    while (index < this.runs.length && (this.runs[index].pos < from || this.runs[index].len !== len)) index++;
-    this.runIndex.set(len, index);
-    return index < this.runs.length ? this.runs[index].pos : -1;
+    // Math and emphasis look ahead independently of the main inline scan.
+    if (!this.runs) {
+      this.runs = new Map();
+      for (const run of this.src.matchAll(/`+/g)) {
+        const length = run[0].length;
+        const positions = this.runs.get(length) ?? [];
+        positions.push(run.index!);
+        this.runs.set(length, positions);
+      }
+    }
+    return firstAtOrAfter(this.runs.get(len) ?? [], from);
   }
 
   find(mark: string, from: number, escaped = true, skipMath = false) {
@@ -635,7 +720,7 @@ const WRAPPERS: { mark: string; styles: Styles }[] = [
 ];
 // | は入れない: 段落の行頭の \| は markdownToBlocks が、表のセルの \| は splitTableRow が戻す（本文中の \| は書かれたまま残す）。
 // $ は、回答の中で数式と紛れないよう \$ と書かれる金額の記号。ノートでは文字の $ に戻す。
-const UNESCAPE = /[\\`*~[\]()#>.+_$▸-]/;
+const UNESCAPE = /[\\`*~[\]()#>.+_$&▸-]/;
 const MAX_INLINE_DEPTH = 6;
 
 // メンションの表示文字（[ ] の中）から \ の退避を外す。
@@ -660,6 +745,11 @@ export function parseInline(src: string, styles: Styles = {}, allowLinks = true,
       i += 2;
       continue;
     }
+    if (char === "&" && (src.startsWith("&#91;", i) || src.startsWith("&#96;", i))) {
+      buffer += String.fromCharCode(Number(src.slice(i + 2, i + 4)));
+      i += 5;
+      continue;
+    }
     if (char === "`") {
       // 同じ長さのバッククォート列で閉じる（`` a`b `` のようにバッククォートを含められる）。
       let open = i;
@@ -679,9 +769,11 @@ export function parseInline(src: string, styles: Styles = {}, allowLinks = true,
       continue;
     }
     if (allowLinks && char === "[") {
-      const close = finder.find("]", i + 1);
-      const paren = close > i + 1 && src[close + 1] === "(" ? finder.find(")", close + 2) : -1;
-      const href = paren > close ? src.slice(close + 2, paren) : "";
+      const close = finder.find("]", i + 1, true, true);
+      // A literal [ before an actual link must not swallow the link label.
+      const next = finder.find("[", i + 1, true, true);
+      const paren = close > i + 1 && (next < 0 || next > close) && src[close + 1] === "(" ? linkClosingParen(src, close + 2) : -1;
+      const href = paren > close ? src.slice(close + 2, paren).replace(/\\([()\\])/g, "$1") : "";
       // 宛先がメンションのときだけ表示文字の退避を外す（長い行で毎回ラベルを作り直さない）。
       const mention = /^(?:page|date):/.test(href) ? mentionFromHref(href, unescapeLabel(src.slice(i + 1, close))) : null;
       if (mention) {
@@ -727,8 +819,17 @@ export function parseInline(src: string, styles: Styles = {}, allowLinks = true,
       }
     }
     if (depth < MAX_INLINE_DEPTH) {
-      for (const { mark, styles: added } of WRAPPERS) {
+      for (let { mark, styles: added } of WRAPPERS) {
         if (!src.startsWith(mark, i)) continue;
+        if (mark === "***") {
+          // ***one**two* opens italic outside a shorter bold span.
+          const boldEnd = finder.find("**", i + 3, true, true);
+          if (boldEnd > i + 3 && src[boldEnd + 2] !== "*" && /\S/.test(src[boldEnd - 1])
+            && /\S/.test(src[boldEnd + 2] ?? "") && finder.loneStar(i + 3) > boldEnd + 2) {
+            mark = "*";
+            added = { italic: true };
+          }
+        }
         const start = i + mark.length;
         const end = mark === "*" ? finder.loneStar(start) : finder.find(mark, start, true, true);
         const inner = end > start ? src.slice(start, end) : "";
