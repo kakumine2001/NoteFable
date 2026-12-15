@@ -1,1 +1,1 @@
-Save a reply, reopen it from chat history and insert a follow-up into the note. Check recent pages, editing with the keyboard open, and search with voiced kana and emoji. Switch accounts during a save. Try a failed reply and sharing HEIC photos or files.
+Save a reply, reopen it from chat history and insert a follow-up into the note. Check recent pages, editing with the keyboard open, and search with voiced kana and emoji. Switch accounts during a save. Retry an edited question after two failed sends, switch between versions and share HEIC photos or files.
