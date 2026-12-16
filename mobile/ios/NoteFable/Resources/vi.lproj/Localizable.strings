@@ -19,7 +19,6 @@
 "check_connection" = "Hãy kiểm tra kết nối mạng và thử lại.";
 "model" = "Mô hình";
 "model_auto" = "Tự động";
-"model_auto_detail" = "Google hỗ trợ chọn mô hình và mức suy luận.";
 "model_and_reasoning" = "Mô hình và suy luận";
 "reasoning" = "Suy luận";
 "reasoning_effort" = "Mức độ suy luận";

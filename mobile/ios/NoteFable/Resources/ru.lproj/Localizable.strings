@@ -19,7 +19,6 @@
 "check_connection" = "Проверьте подключение к интернету и попробуйте ещё раз.";
 "model" = "Модель";
 "model_auto" = "Авто";
-"model_auto_detail" = "Google помогает выбрать модель и глубину рассуждения.";
 "model_and_reasoning" = "Модель и размышление";
 "reasoning" = "Размышление";
 "reasoning_effort" = "Уровень размышления";

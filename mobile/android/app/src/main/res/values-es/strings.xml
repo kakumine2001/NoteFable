@@ -19,7 +19,6 @@
     <string name="check_connection">Comprueba tu conexión e inténtalo de nuevo.</string>
     <string name="model">Modelo</string>
     <string name="model_auto">Automático</string>
-    <string name="model_auto_detail">Google ayuda a elegir el modelo y el nivel de razonamiento.</string>
     <string name="model_and_reasoning">Modelo y razonamiento</string>
     <string name="reasoning">Razonamiento</string>
     <string name="reasoning_effort">Nivel de razonamiento</string>

@@ -1475,6 +1475,22 @@ final class ChatViewModel {
         imageMode ? await runImage(run, turn, request) : await runStream(run, turn, request)
     }
 
+    // No request reached the provider. Restore only this turn, in the
+    // original account epoch, and keep anything typed while waiting.
+    private func restoreUnsentTurn(_ run: TurnRun, _ turn: Turn) -> TurnOutcome {
+        if run.epoch == epoch {
+            if let before = turn.before {
+                setCached(run.key, before)
+                if let edit = turn.edit, keyOf(state) == run.key { update { $0.rejectedEdit = edit } }
+            } else {
+                updateCached(run.key) { $0.filter { $0.id != turn.userId && $0.id != turn.assistantId } }
+                restoreDraft(turn)
+                dropLeftNewChat(run.key)
+            }
+        }
+        return TurnOutcome(sessionId: nil, completed: false)
+    }
+
     private func runImage(_ run: TurnRun, _ turn: Turn, _ request: ChatRequest) async -> TurnOutcome {
         let assistantId = turn.assistantId
         var sessionId = request.sessionId
@@ -1485,7 +1501,7 @@ final class ChatViewModel {
         updateAssistant(run, assistantId) { $0.startedAt = startedAt }
         do {
             await awaitSessionsRequest()
-            try Task.checkCancellation()
+            if Task.isCancelled || run.epoch != epoch || state.verifyingIdentity { return restoreUnsentTurn(run, turn) }
             let result = try await backend.generateImage(request)
             if let error = result.error { throw ChatTurnError(error) }
             guard let image = result.image, !image.dataUrl.isEmpty else { throw ChatTurnError("Failed to generate image.") }
@@ -2012,7 +2028,7 @@ final class ChatViewModel {
                 request = state.applyingModel(to: request)
             }
             await awaitSessionsRequest()
-            try Task.checkCancellation()
+            if Task.isCancelled || run.epoch != epoch || state.verifyingIdentity { return restoreUnsentTurn(run, turn) }
             // 还在等列表时点停止只取消本机任务，不能在列表返回后补发请求。
             chatJobs.insert(ObjectIdentifier(run.job))
             events: for try await event in backend.streamChat(request) {

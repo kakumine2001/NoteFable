@@ -19,7 +19,6 @@
 "check_connection" = "Bağlantınızı kontrol edip tekrar deneyin.";
 "model" = "Model";
 "model_auto" = "Otomatik";
-"model_auto_detail" = "Google, model ve akıl yürütme düzeyini seçmeye yardımcı olur.";
 "model_and_reasoning" = "Model ve akıl yürütme";
 "reasoning" = "Akıl yürütme";
 "reasoning_effort" = "Akıl yürütme düzeyi";

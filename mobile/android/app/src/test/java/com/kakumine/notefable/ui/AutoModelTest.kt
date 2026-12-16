@@ -94,6 +94,20 @@ class AutoModelTest {
     }
 
     @Test
+    fun `a real model registered with id auto remains manually selectable`() = runTest(dispatcher) {
+        val backend = FakeBackend().apply {
+            models = NoteFableJson.decodeFromString(
+                """{"defaultModel":"auto","models":[{"id":"auto","provider":"openai","label":"Registered","reasoningEfforts":["low","high"],"defaultReasoning":"high"}]}""",
+            )
+        }
+        val vm = start(backend)
+        assertEquals("Registered", vm.state.value.selectedModel?.label)
+        assertEquals("high", vm.state.value.selectedReasoning)
+        vm.selectReasoning("low")
+        assertEquals("low", vm.state.value.selectedReasoning)
+    }
+
+    @Test
     fun `a slider-only preference from an older app still applies to the real default`() = runTest(dispatcher) {
         val settings = MemorySettings().apply { reasoning = "low" }
         val backend = FakeBackend().apply { models = catalog }

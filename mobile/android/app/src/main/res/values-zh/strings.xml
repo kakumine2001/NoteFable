@@ -21,7 +21,6 @@
 
     <string name="model">模型</string>
     <string name="model_auto">自动</string>
-    <string name="model_auto_detail">由 Google 协助选择模型和思考深度。</string>
     <string name="model_and_reasoning">模型与思考</string>
     <string name="reasoning">思考</string>
     <string name="reasoning_effort">思考深度</string>

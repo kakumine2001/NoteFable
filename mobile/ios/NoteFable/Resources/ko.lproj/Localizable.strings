@@ -19,7 +19,6 @@
 "check_connection" = "네트워크 연결을 확인한 후 다시 시도해 주세요.";
 "model" = "모델";
 "model_auto" = "자동";
-"model_auto_detail" = "Google의 판단을 바탕으로 모델과 추론 수준을 선택합니다.";
 "model_and_reasoning" = "모델 및 추론";
 "reasoning" = "추론";
 "reasoning_effort" = "추론 강도";

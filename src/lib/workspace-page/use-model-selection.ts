@@ -18,19 +18,22 @@ export function useModelSelection({
   // 推論強度の UI 選択値。モデルごとに選べる値が違うため、changeModel で補正する。
   const [reasoning, setReasoning] = useState<string>(() => getModelOption(defaultModel).defaultReasoning);
   const selectedModel = getModelOption(model);
+  const lastManualEffort = useRef<string | null>(null);
 
   function changeModel(nextModel: string) {
     // Keep attachments when switching models; show a recoverable error instead of silently deleting them.
     const option = getModelOption(nextModel);
-    const nextReasoning = selectedModel.provider !== "auto" && option.reasoningEfforts.some(level => level === reasoning)
-      ? reasoning : option.defaultReasoning;
+    if (selectedModel.provider !== "auto") lastManualEffort.current = reasoning;
+    const preferred = lastManualEffort.current;
+    const nextReasoning = option.reasoningEfforts.find(level => level === preferred) ?? option.defaultReasoning;
     setModel(option.id);
     clearSendError();
     setReasoning(nextReasoning);
-    saveModelPreference({ model: option.id, reasoning: nextReasoning });
+    saveModelPreference({ model: option.id, reasoning: option.provider === "auto" ? preferred ?? "" : nextReasoning });
   }
 
   function changeReasoning(nextReasoning: string) {
+    if (selectedModel.provider === "auto") return;
     setReasoning(nextReasoning);
     saveModelPreference({ model, reasoning: nextReasoning });
   }
@@ -39,9 +42,11 @@ export function useModelSelection({
   // いまサーバーが出していないモデル・強度は使わず、標準のままにする。
   const modelOptionsRef = useRef(modelOptions);
   useEffect(() => {
-    const restored = resolveModelPreference(readModelPreference(), modelOptionsRef.current);
+    const saved = readModelPreference();
+    const restored = resolveModelPreference(saved, modelOptionsRef.current);
     if (!restored) return;
     queueMicrotask(() => {
+      lastManualEffort.current = saved?.reasoning || null;
       setModel(restored.model);
       setReasoning(restored.reasoning);
     });

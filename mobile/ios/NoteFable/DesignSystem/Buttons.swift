@@ -342,7 +342,6 @@ struct NFOptionRow: View {
     }
 
     private let title: String
-    private let detail: String?
     private let isSelected: Bool
     private let style: Style
     private let icon: [String]?
@@ -354,7 +353,6 @@ struct NFOptionRow: View {
 
     init(
         _ title: String,
-        detail: String? = nil,
         isSelected: Bool = false,
         style: Style = .dialog,
         icon: [String]? = nil,
@@ -362,7 +360,6 @@ struct NFOptionRow: View {
         action: @escaping () -> Void
     ) {
         self.title = title
-        self.detail = detail
         self.isSelected = isSelected
         self.style = style
         self.icon = icon
@@ -380,7 +377,6 @@ struct NFOptionRow: View {
         action: @escaping () -> Void
     ) {
         self.title = title
-        self.detail = nil
         self.isSelected = isSelected
         self.style = style
         self.icon = nil
@@ -400,21 +396,11 @@ struct NFOptionRow: View {
                 } else if let icon {
                     LucideIcon(icon, size: 16, color: Sm.text)
                 }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(.nf(sheet ? 17 : 15, weight: emphasized ? 600 : 400))
-                        .foregroundStyle(Sm.text.opacity(isEnabled ? 1 : 0.6))
-                        .lineLimit(1)
-                    if let detail {
-                        Text(detail)
-                            .font(.nf(13))
-                            .foregroundStyle(Sm.muted)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .padding(.vertical, detail == nil ? 0 : 9)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(title)
+                    .font(.nf(sheet ? 17 : 15, weight: emphasized ? 600 : 400))
+                    .foregroundStyle(Sm.text.opacity(isEnabled ? 1 : 0.6))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 if isSelected { LucideIcon(Lucide.check, size: sheet ? 20 : 16, color: Sm.blue) }
             }
             .padding(.horizontal, sheet ? 13.6 : 12)

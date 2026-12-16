@@ -19,7 +19,6 @@
 "check_connection" = "กรุณาตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง";
 "model" = "โมเดล";
 "model_auto" = "อัตโนมัติ";
-"model_auto_detail" = "Google ช่วยเลือกโมเดลและระดับการให้เหตุผล";
 "model_and_reasoning" = "โมเดลและการคิดวิเคราะห์";
 "reasoning" = "การคิดวิเคราะห์";
 "reasoning_effort" = "ระดับการคิดวิเคราะห์";

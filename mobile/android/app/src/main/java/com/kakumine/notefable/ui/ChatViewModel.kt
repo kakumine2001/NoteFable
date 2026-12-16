@@ -11,7 +11,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
 import com.kakumine.notefable.NoteFableApp
-import com.kakumine.notefable.data.AUTO_MODEL_ID
 import com.kakumine.notefable.data.AnswerExportStore
 import com.kakumine.notefable.data.ApiException
 import com.kakumine.notefable.data.AttachError
@@ -1717,7 +1716,7 @@ class ChatViewModel(
         val assistantMessage = UiMessage(
             assistantId, MessageRole.Assistant, "", streaming = true,
             // 图片不是聊天模型画的，回答上方不显示模型名（和网页一致）。
-            modelId = modelId.takeUnless { imageMode || it == AUTO_MODEL_ID }, generatingImage = imageMode,
+            modelId = modelId.takeUnless { id -> imageMode || _state.value.models.any { it.id == id && it.isAuto } }, generatingImage = imageMode,
         )
         updateCached(run.key) { it + userMessage + assistantMessage }
         _state.update { it.copy(files = emptyList(), attachedPages = emptyList(), quote = null, upload = null, notice = null, sentCount = it.sentCount + 1) }
@@ -1972,7 +1971,7 @@ class ChatViewModel(
         setCached(
             sessionId,
             before.take(index) + listOfNotNull(edited) +
-                UiMessage(assistantId, MessageRole.Assistant, "", streaming = true, modelId = modelId.takeUnless { it == AUTO_MODEL_ID }),
+                UiMessage(assistantId, MessageRole.Assistant, "", streaming = true, modelId = modelId.takeUnless { current.selectedModel?.isAuto == true }),
         )
         _state.update { it.copy(notice = null, reveal = null, rejectedEdit = null) }
         val request = ChatRequest(

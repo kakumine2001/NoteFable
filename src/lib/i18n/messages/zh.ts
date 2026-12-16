@@ -1229,7 +1229,6 @@ export const zh: Record<string, string> = {
   "{count} blocks": "{count} 个块",
   "Block selection actions": "块选择操作",
   "Auto": "自动",
-  "Google helps select the model and reasoning level.": "由 Google 协助选择模型和思考深度。",
   "Professional": "专业",
   "Casual": "轻松",
   "Academic": "学术",

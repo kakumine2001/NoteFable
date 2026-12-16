@@ -1174,6 +1174,13 @@ export default function Home() {
         if (activeMessagesKey() === sessionKey) flushSync(commit);
         else commit();
         chatStream.store.remove(sessionKey, assistantMessageId);
+      } else if (sameIdentity() && done?.active && done.sessionId === resolvedSessionId && !streamFailed) {
+        // Reruns and turns with files or proposals cannot always merge IDs
+        // locally. Show the confirmed model even if history refresh fails.
+        updateCachedMessages(sessionKey, current => current.map(message =>
+          message.id === assistantMessageId && message.role === "ASSISTANT"
+            ? { ...message, model: done.model ?? message.model, reasoningEffort: done.reasoningEffort ?? message.reasoningEffort }
+            : message));
       }
       return { sessionId: resolvedSessionId, streamFailed, done };
     } finally {

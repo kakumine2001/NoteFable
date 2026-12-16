@@ -19,7 +19,6 @@
 "check_connection" = "Prüfe deine Verbindung und versuche es erneut.";
 "model" = "Modell";
 "model_auto" = "Automatisch";
-"model_auto_detail" = "Google hilft bei der Wahl von Modell und Denktiefe.";
 "model_and_reasoning" = "Modell und Denktiefe";
 "reasoning" = "Denktiefe";
 "reasoning_effort" = "Denktiefe";

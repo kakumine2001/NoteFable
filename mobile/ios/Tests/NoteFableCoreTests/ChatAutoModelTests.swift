@@ -92,6 +92,20 @@ final class ChatAutoModelTests: XCTestCase {
         await clock.settle()
         XCTAssertTrue(backend.requests.isEmpty)
         XCTAssertFalse(vm.state.sending)
+        XCTAssertTrue(vm.state.messages.isEmpty)
+        XCTAssertEqual(vm.draft, "cancel this")
+    }
+
+    @MainActor
+    func testRealModelNamedAutoKeepsItsManualReasoningLevel() async throws {
+        let clock = ChatTestClock()
+        let custom = try NoteFableJson.decodeFromString(ModelsResponse.self,
+            #"{"defaultModel":"auto","models":[{"id":"auto","label":"Registered","provider":"openai","reasoningEfforts":["low","high"],"defaultReasoning":"high"}]}"#)
+        let vm = makeChatViewModel(ChatFakeBackend(models: custom), clock: clock)
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(vm.state.selectedModel?.selectionLabel, "Registered")
+        XCTAssertEqual(vm.state.selectedReasoning, "high")
+        XCTAssertEqual(vm.state.answerModelLabel("auto", reasoningEffort: nil), "Registered")
     }
 
     @MainActor

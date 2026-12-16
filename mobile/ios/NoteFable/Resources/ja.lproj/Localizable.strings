@@ -19,7 +19,6 @@
 "check_connection" = "接続を確認して、もう一度お試しください。";
 "model" = "モデル";
 "model_auto" = "自動";
-"model_auto_detail" = "Google の判定でモデルと思考の深さを選択";
 "model_and_reasoning" = "モデルと思考の深さ";
 "reasoning" = "思考の深さ";
 "reasoning_effort" = "思考の深さ";

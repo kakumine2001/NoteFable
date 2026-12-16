@@ -19,7 +19,6 @@
     <string name="check_connection">Проверьте подключение к интернету и попробуйте ещё раз.</string>
     <string name="model">Модель</string>
     <string name="model_auto">Авто</string>
-    <string name="model_auto_detail">Google помогает выбрать модель и глубину рассуждения.</string>
     <string name="model_and_reasoning">Модель и размышление</string>
     <string name="reasoning">Размышление</string>
     <string name="reasoning_effort">Уровень размышления</string>

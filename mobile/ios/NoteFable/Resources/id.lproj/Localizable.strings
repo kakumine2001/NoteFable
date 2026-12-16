@@ -19,7 +19,6 @@
 "check_connection" = "Periksa koneksi Anda lalu coba lagi.";
 "model" = "Model";
 "model_auto" = "Otomatis";
-"model_auto_detail" = "Google membantu memilih model dan tingkat penalaran.";
 "model_and_reasoning" = "Model dan penalaran";
 "reasoning" = "Penalaran";
 "reasoning_effort" = "Tingkat penalaran";

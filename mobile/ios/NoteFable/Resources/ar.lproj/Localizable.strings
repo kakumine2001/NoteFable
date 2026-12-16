@@ -19,7 +19,6 @@
 "check_connection" = "تحقق من اتصالك بالإنترنت وحاول مرة أخرى.";
 "model" = "النموذج";
 "model_auto" = "تلقائي";
-"model_auto_detail" = "تساعد Google في اختيار النموذج ومستوى الاستدلال.";
 "model_and_reasoning" = "النموذج وعمق التفكير";
 "reasoning" = "التفكير";
 "reasoning_effort" = "عمق التفكير";

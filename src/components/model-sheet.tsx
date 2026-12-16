@@ -86,9 +86,7 @@ export function ModelSheetSelect({
                       className={`model-sheet-row ${selected ? "is-selected" : ""}`}
                       onClick={() => onModelChange(item.id)}
                     >
-                      <span>{item.label}
-                        {item.provider === "auto" && <span className="model-auto-detail">{t("Google helps select the model and reasoning level.")}</span>}
-                      </span>
+                      <span>{item.label}</span>
                       {selected && <Check size={20} />}
                     </button>
                   );

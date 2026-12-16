@@ -1350,20 +1350,13 @@ private fun ModelSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                model.displayLabel(),
-                                color = Sm.Text,
-                                fontSize = 17.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                            )
-                            if (model.isAuto) Text(
-                                stringResource(R.string.model_auto_detail),
-                                color = Sm.Muted,
-                                fontSize = 14.sp,
-                                lineHeight = 19.sp,
-                            )
-                        }
+                        Text(
+                            model.displayLabel(),
+                            modifier = Modifier.weight(1f),
+                            color = Sm.Text,
+                            fontSize = 17.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        )
                         if (isSelected) LucideIcon(Lucide.Check, 20.dp, Sm.Text)
                     }
                 }

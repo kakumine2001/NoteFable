@@ -1221,7 +1221,6 @@ export const ar: Record<string, string> = {
   "{count} blocks": "{count} كتل",
   "Block selection actions": "إجراءات تحديد الكتل",
   "Auto": "تلقائي",
-  "Google helps select the model and reasoning level.": "تساعد Google في اختيار النموذج ومستوى الاستدلال.",
   "Professional": "احترافي",
   "Casual": "غير رسمي",
   "Academic": "أكاديمي",

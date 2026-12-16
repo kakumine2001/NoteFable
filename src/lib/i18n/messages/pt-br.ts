@@ -1221,7 +1221,6 @@ export const ptBR: Record<string, string> = {
   "{count} blocks": "{count} blocos",
   "Block selection actions": "Ações da seleção de blocos",
   "Auto": "Automático",
-  "Google helps select the model and reasoning level.": "O Google ajuda a escolher o modelo e o nível de raciocínio.",
   "Professional": "Profissional",
   "Casual": "Descontraído",
   "Academic": "Acadêmico",

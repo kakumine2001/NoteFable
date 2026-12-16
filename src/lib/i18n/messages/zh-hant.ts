@@ -691,7 +691,6 @@ export const zhHant: Record<string, string> = {
   "Good evening": "晚上好",
   "Good morning": "早上好",
   "Good to know": "你可能想知道",
-  "Google helps select the model and reasoning level.": "由 Google 協助選擇模型和思考深度。",
   "Gray": "灰色",
   "Green": "綠色",
   "Grid off": "網格已關閉",

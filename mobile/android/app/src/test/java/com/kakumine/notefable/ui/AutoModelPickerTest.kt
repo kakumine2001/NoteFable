@@ -7,6 +7,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -63,7 +65,7 @@ class AutoModelPickerTest {
         compose.onNodeWithText(app.getString(R.string.reasoning_medium)).assertDoesNotExist()
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/auto-chat.png")
         compose.onNodeWithText(app.getString(R.string.model_auto)).assertIsDisplayed().performClick()
-        val auto = compose.onNodeWithText(app.getString(R.string.model_auto_detail))
+        val auto = compose.onNode(hasText(app.getString(R.string.model_auto)) and hasAnyAncestor(isDialog()))
         val slider = compose.onNodeWithContentDescription(app.getString(R.string.reasoning_effort))
         auto.assertIsDisplayed().assertIsSelected()
         slider.assertDoesNotExist()
@@ -79,13 +81,13 @@ class AutoModelPickerTest {
 
     @Test
     @Config(qualifiers = "ar-ldrtl-w320dp-h640dp-xhdpi", fontScale = 2f)
-    fun `the auto row wraps and stays selectable with large RTL text`() {
+    fun `the auto row stays selectable with large RTL text`() {
         val app = RuntimeEnvironment.getApplication()
         showChat(dark = true)
         compose.onNodeWithText(app.getString(R.string.model_auto)).performClick()
-        compose.onNodeWithText(app.getString(R.string.model_auto_detail)).assertIsDisplayed().assertIsSelected()
+        compose.onNode(hasText(app.getString(R.string.model_auto)) and hasAnyAncestor(isDialog())).assertIsDisplayed().assertIsSelected()
         compose.onNode(isDialog()).captureRoboImage("build/outputs/roborazzi/auto-picker-rtl-large.png")
         compose.onNodeWithText(app.getString(R.string.done)).performScrollTo().assertIsDisplayed().performClick()
-        compose.onNodeWithText(app.getString(R.string.model_auto_detail)).assertDoesNotExist()
+        compose.onNode(hasText(app.getString(R.string.model_auto)) and hasAnyAncestor(isDialog())).assertDoesNotExist()
     }
 }

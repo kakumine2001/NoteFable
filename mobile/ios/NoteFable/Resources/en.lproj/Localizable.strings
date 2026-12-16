@@ -19,7 +19,6 @@
 "check_connection" = "Check your connection and try again.";
 "model" = "Model";
 "model_auto" = "Auto";
-"model_auto_detail" = "Google helps select the model and reasoning level.";
 "model_and_reasoning" = "Model and reasoning";
 "reasoning" = "Reasoning";
 "reasoning_effort" = "Reasoning effort";

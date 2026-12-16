@@ -83,7 +83,7 @@ data class ModelInfo(
     val reasoningEfforts: List<String> = emptyList(),
     val defaultReasoning: String = "medium",
 ) {
-    val isAuto: Boolean get() = id == AUTO_MODEL_ID
+    val isAuto: Boolean get() = id == AUTO_MODEL_ID && provider == "auto"
 }
 
 @Serializable

@@ -5,8 +5,10 @@ extension ModelInfo {
 extension ChatUiState {
     /// 档位只取这条回答的实际值。模型下架后仍能用历史记录里的 ID 标明来源。
     func answerModelLabel(_ id: String?, reasoningEffort: String?) -> String? {
-        guard let id, !id.isEmpty, id != ModelInfo.autoId else { return nil }
-        let name = models.first { $0.id == id }?.label ?? id
+        guard let id, !id.isEmpty else { return nil }
+        let option = models.first { $0.id == id }
+        guard id != ModelInfo.autoId || option?.isAuto == false else { return nil }
+        let name = option?.label ?? id
         guard let reasoningEffort, !reasoningEffort.isEmpty else { return name }
         return "\(name) · \(ChatReasoningText.label(reasoningEffort))"
     }

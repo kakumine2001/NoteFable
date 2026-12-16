@@ -202,7 +202,7 @@ struct ModelInfo: Encodable, Equatable, Sendable, Identifiable {
     var reasoningEfforts: [String] = []
     var defaultReasoning: String = "medium"
 
-    var isAuto: Bool { id == Self.autoId }
+    var isAuto: Bool { id == Self.autoId && provider == "auto" }
 }
 
 extension ModelInfo: Decodable {

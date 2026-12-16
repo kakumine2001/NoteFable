@@ -19,7 +19,6 @@
 "check_connection" = "请检查网络连接后重试。";
 "model" = "模型";
 "model_auto" = "自动";
-"model_auto_detail" = "由 Google 协助选择模型和思考深度。";
 "model_and_reasoning" = "模型与思考";
 "reasoning" = "思考";
 "reasoning_effort" = "思考深度";

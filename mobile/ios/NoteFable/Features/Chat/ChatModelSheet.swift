@@ -24,7 +24,7 @@ struct ChatModelSheet: View {
             VStack(spacing: 2) {
                 ForEach(state.models) { model in
                     NFOptionRow(
-                        model.selectionLabel, detail: model.isAuto ? L("model_auto_detail") : nil,
+                        model.selectionLabel,
                         isSelected: model.id == selected?.id, style: .sheet
                     ) {
                         Haptics.selection()

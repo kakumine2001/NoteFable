@@ -1221,7 +1221,6 @@ export const fr: Record<string, string> = {
   "{count} blocks": "{count} blocs",
   "Block selection actions": "Actions de sélection de blocs",
   "Auto": "Automatique",
-  "Google helps select the model and reasoning level.": "Google aide à choisir le modèle et le niveau de raisonnement.",
   "Professional": "Professionnel",
   "Casual": "Décontracté",
   "Academic": "Académique",

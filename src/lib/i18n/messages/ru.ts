@@ -1221,7 +1221,6 @@ export const ru: Record<string, string> = {
   "{count} blocks": "Блоков: {count}",
   "Block selection actions": "Действия с выбранными блоками",
   "Auto": "Авто",
-  "Google helps select the model and reasoning level.": "Google помогает выбрать модель и глубину рассуждения.",
   "Professional": "Деловой",
   "Casual": "Непринуждённый",
   "Academic": "Академический",

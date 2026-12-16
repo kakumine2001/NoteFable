@@ -226,7 +226,6 @@ function DesktopModelSelect({
                     tabIndex={selected ? 0 : -1}
                   >
                     {item.label}
-                    {item.provider === "auto" && <span className="model-auto-detail">{t("Google helps select the model and reasoning level.")}</span>}
                   </button>
                 );
               })}
