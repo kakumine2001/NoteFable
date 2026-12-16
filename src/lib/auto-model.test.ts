@@ -142,6 +142,15 @@ describe("automatic model selection", () => {
     decisions({ task: "writing", depth: "light" });
     expect(await route({}, registry)).toMatchObject({ model: "claude-haiku-5-5", reasoning: "low" });
   });
+  it("classifies a failed retry on its own merits without promoting the previous conversation model", async () => {
+    decisions({ task: "reasoning", depth: "intensive" });
+    const result = await route({
+      message: "Prove it", previous: { model: null, effort: null, request: "earlier task" },
+      failedModel: "gpt-6-luna", regenerate: true,
+    });
+    expect(result).toMatchObject({ model: "gemini-4-neon", reasoning: "xhigh" });
+  });
+
   it("steps reasoning up on regenerate, tries another model at the ceiling, never invents an effort", async () => {
     decisions();
     expect(await route({ regenerate: true, previous: { model: "gpt-6-luna", effort: "MEDIUM", request: "" } })).toMatchObject({ model: "gpt-6-luna", reasoning: "high" });

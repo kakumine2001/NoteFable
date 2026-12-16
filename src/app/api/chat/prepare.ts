@@ -303,7 +303,7 @@ export async function prepareChatTurn(
     panel: contextNote?.kind, project: !!sessionProjectId, forceSearch: normalizeWebSearchMode(searchMode, true) === "force",
   };
   const ctx = automatic
-    ? await chatRouteContext(baseContext, sessionId, editId, regenerateId).catch((error: unknown) => {
+    ? await chatRouteContext(baseContext, user.id, sessionId, editId, regenerateId).catch((error: unknown) => {
       if (rerun) throw error;
       return baseContext;
     })

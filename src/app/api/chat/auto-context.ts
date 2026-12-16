@@ -17,9 +17,17 @@ function failed(answer: { content: string; activity: string | null }) {
 // Called only after the session ownership and quota checks. Do not borrow
 // later turns when editing or regenerating a reply in the middle of a chat.
 export async function chatRouteContext(
-  ctx: RouteContext, sessionId: string, editId: string, regenerateId: string,
+  ctx: RouteContext, userId: string, sessionId: string, editId: string, regenerateId: string,
 ): Promise<RouteContext | null> {
   if (!sessionId) return ctx;
+  // A successful page proposal can be the answer even with no text. Check
+  // existence only for empty answers and never read the proposal payload.
+  async function hasReply(row: { id: string; content: string }) {
+    if (row.content.trim()) return true;
+    return !!await prisma.noteProposal.findFirst({
+      where: { userId, sessionId, messageId: row.id }, select: { id: true },
+    });
+  }
   if (!editId && !regenerateId) {
     const [answer, ...recent] = await prisma.message.findMany({
       where: { sessionId, active: true, role: { in: ["USER", "ASSISTANT"] } },
@@ -29,7 +37,7 @@ export async function chatRouteContext(
     });
     // A dangling user turn, an image-only answer or a failed request must
     // not pin the model or implicitly forward the unanswered question.
-    if (answer?.role !== "ASSISTANT" || !answer.model || !answer.content.trim()) return ctx;
+    if (answer?.role !== "ASSISTANT" || !answer.model || !await hasReply(answer)) return ctx;
     if (failed(answer)) return { ...ctx, failedModel: answer.model };
     const prompt = recent.find(row => row.role === "USER" && (!answer.parentId || row.id === answer.parentId));
     if (!prompt) return ctx;
@@ -57,14 +65,14 @@ export async function chatRouteContext(
     where: { sessionId, active: true, id, role: "USER" },
     select: {
       id: true, parentId: true, content: true, attachments: { select: { imageStoragePath: true } },
-      notes: { where: { note: { deletedAt: null } }, select: { noteId: true } },
+      notes: { where: { note: { userId, deletedAt: null } }, select: { noteId: true } },
     },
   });
   if (!prompt) return null;
   const answerId = await parentOf(prompt);
   const prior = answerId && answerId !== ROOT_PARENT ? await findAnswer(answerId) : null;
   let previous: RouteContext["previous"];
-  if (prior?.model && prior.content.trim() && !failed(prior)) {
+  if (prior?.model && !failed(prior) && await hasReply(prior)) {
     const requestId = await parentOf(prior);
     const request = requestId && requestId !== ROOT_PARENT ? await prisma.message.findFirst({
       where: { sessionId, active: true, id: requestId, role: "USER" }, select: { content: true },
@@ -75,8 +83,13 @@ export async function chatRouteContext(
   // A rerun needs the preceding question for context, but raises effort from
   // the answer being replaced, not from the preceding answer.
   const failedModel = target && failed(target) ? target.model : null;
-  if (target && !failedModel && target.content.trim()) {
-    previous = { model: target.model, effort: target.reasoningEffort, request: previous?.request ?? "" };
+  if (target) {
+    const canEscalate = !failedModel && await hasReply(target);
+    previous = {
+      model: canEscalate ? target.model : null,
+      effort: canEscalate ? target.reasoningEffort : null,
+      request: previous?.request ?? "",
+    };
   }
   return {
     ...ctx, message: target ? prompt.content : ctx.message,
