@@ -9,7 +9,7 @@ const route = (ctx: Partial<RouteContext> = {}, registry: ModelRegistry = BUILTI
   selectModel(registry, AUTO_MODEL, { work: "chat", message: "test", ...ctx });
 const previous = { model: "gemini-4-neon", effort: "XHIGH", request: "Explain this proof" };
 
-function decisions(values: Record<string, string | number> = {}, confidence = 0.95) {
+function decisions(values: Record<string, string | number> = {}, confidence = 0.95, depthConfidence = confidence) {
   fetchMock.mockImplementationOnce(async (_, init) => {
     const { questions } = JSON.parse(init.body);
     const answers: Record<string, unknown> = {};
@@ -20,7 +20,8 @@ function decisions(values: Record<string, string | number> = {}, confidence = 0.
         const choice = values[name] ?? ({ drawing: "neither", task: "study", depth: "normal" } as Record<string, string>)[name];
         const keys = Object.keys(q.criteria);
         const second = keys.find(key => key !== choice);
-        const probabilities = Object.fromEntries(keys.map(key => [key, key === choice ? confidence : key === second ? 1 - confidence : 0]));
+        const probability = name === "depth" ? depthConfidence : confidence;
+        const probabilities = Object.fromEntries(keys.map(key => [key, key === choice ? probability : key === second ? 1 - probability : 0]));
         answers[name] = { type: "choice", choice, probabilities, confidence };
       }
     }
@@ -234,6 +235,22 @@ describe("automatic model selection", () => {
     expect(candidatesFor(limited, { work: "chat", message: "", panel: "note" })).toEqual([]);
     decisions({ task: "reasoning", depth: "intensive" });
     expect((await route({}, limited)).reasoning).toBe("medium");
+  });
+
+  it("keeps uncertainty separate for task, depth and follow-up decisions", async () => {
+    // In a two-way split, 57.4% clears the probability floor but misses
+    // the 15-point lead. A weak light vote must not downgrade reasoning.
+    decisions({ task: "reasoning", depth: "light" }, 0.95, 0.574);
+    expect(await route()).toMatchObject({ model: "deepseek-flash", reasoning: "high" });
+    decisions({ task: "reasoning", depth: "light" }, 0.95, 0.576);
+    expect(await route()).toMatchObject({ model: "deepseek-flash", reasoning: "low" });
+    decisions({ task: "writing", depth: "light" }, 0.54, 0.95);
+    expect(await route()).toMatchObject({ model: "gpt-6-luna", reasoning: "low" });
+    const prior = { model: "gpt-6-luna", effort: "high", request: "Explain a proof" };
+    decisions({ task: "reasoning", depth: "normal", follow: 0.301 });
+    expect(await route({ previous: prior, message: "继续" })).toMatchObject({ model: prior.model, reasoning: "high" });
+    decisions({ task: "direct", depth: "light", follow: 0.3 });
+    expect(await route({ previous: prior })).toMatchObject({ model: "deepseek-flash", reasoning: "low" });
   });
 
   it("respects depth when the fast model loses high, including follow-ups and retries", async () => {
