@@ -12,8 +12,8 @@
 - **All-in-one Workspace** — Organize ideas into rich block-based **notes** (LaTeX math, tables, code blocks, backlinks, history, Markdown import/export), freeform **whiteboards** (mind maps, PDF import/annotation, sketch-to-image), and **slide decks** (AI-generated from topics, notes, or chats; presenter mode; PPTX / PDF / PNG export).
 - **AI editing with preview & undo** — Attach pages or shared project knowledge to chat, or use the in-page AI assistant to edit or create notes, whiteboards, and slides with before/after previews (or auto-apply) and one-click undo.
 - **Image generation & editing** — Create or iteratively edit images directly in chat, image mode, or from whiteboard sketches, with automatic image-model routing.
-- **Unified projects & search** — Group chats, pages, instructions, and reference files into shared projects; find anything with keyword and semantic search.
-- **Cross-platform & multilingual** — Native experiences on Web (with desktop split view), Android, and iOS in 17 languages (including Arabic RTL), light/dark themes, guest trial or sign-in (Google, Apple, email code), and unified Pro billing across platforms.
+- **Unified projects & search** — Group chats, pages, instructions, and reference files into shared projects; find content with keyword search across chats and pages plus semantic search for pages.
+- **Cross-platform & multilingual** — Native experiences on Web (with desktop split view), Android, and iOS in 17 languages (including Arabic RTL), light/dark themes, guest trial or sign-in (Google and email code across platforms, plus Sign in with Apple on iOS and configured Web), and unified Pro billing across platforms.
 
 ## Architecture
 
@@ -42,7 +42,6 @@ flowchart TB
     end
 
     Clients --> Server
-    Clients -.->|"Real-time voice"| AI
     Chat & Workspace --> DB
     Chat & Workspace --> Blob
     Chat & Workspace --> AI

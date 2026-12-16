@@ -1684,7 +1684,7 @@ describe("chats inside a project", () => {
       ],
     });
     await chat("gpt-6-luna", answer());
-    expect(mocks.loadAttachedNotesContext).toHaveBeenCalledWith("user", "session", "message", ["full"], []);
+    expect(mocks.loadAttachedNotesContext).toHaveBeenCalledWith("user", "session", "message", ["full"], [], ["message"]);
   });
 
   it("shows only the instructions row when the project has no reference notes", async () => {
@@ -2013,6 +2013,14 @@ describe("editing a message and regenerating an answer", () => {
     expect(historyArg.map((row) => row.id)).toEqual(["a1", "u1"]);
     const failureQuery = mocks.findMessages.mock.calls.map(([arg]) => arg as { where?: { id?: { in?: string[] } }; select?: object }).find((arg) => arg.select && "activity" in arg.select);
     expect(failureQuery?.where?.id?.in).toEqual(["a1"]);
+    expect(mocks.loadAttachedNotesContext).toHaveBeenCalledWith(
+      "user",
+      "session",
+      "created",
+      undefined,
+      expect.arrayContaining(["u3", "a3"]),
+      ["a1", "u1", "created"],
+    );
     const body = JSON.parse(mocks.fetch.mock.calls[0][1].body);
     expect(JSON.stringify(body.input)).not.toContain("rival-summary");
   });
@@ -2042,6 +2050,14 @@ describe("editing a message and regenerating an answer", () => {
     await post({ regenerate: "a1" });
     const historyArg = mocks.buildHistoryInput.mock.calls[0][0] as { id: string }[];
     expect(historyArg).toEqual([]);
+    expect(mocks.loadAttachedNotesContext).toHaveBeenCalledWith(
+      "user",
+      "session",
+      "u1",
+      undefined,
+      expect.arrayContaining(["a1", "u2", "a2", "a1_rival", "u3"]),
+      ["u1"],
+    );
     expect(mocks.runPageTool).toHaveBeenCalledWith(
       "list_chat_attachments",
       {},

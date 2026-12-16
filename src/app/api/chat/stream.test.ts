@@ -70,7 +70,6 @@ function makeTurn(): PreparedChatTurn {
     historyInput: [],
     currentTurn: { role: "user", content: "create a note" },
     tail: "",
-    currentTurnWithTail: { role: "user", content: "create a note" },
   };
 }
 

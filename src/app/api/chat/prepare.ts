@@ -462,13 +462,8 @@ export async function prepareChatTurn(
         data: { title: placeholderTitle },
       })
     : Promise.resolve(null);
-  // この会話で添付されたノート読み込み・仮タイトルの保存・会話履歴の取得は互いに独立なので並行して行う。
-  // 添付ノートの読み込みに失敗してもチャットは止めない。
-  const [attachedNotes, , history] = await Promise.all([
-    loadAttachedNotesContext(user.id, session.id, userMessage.id, completeProjectPageIds, replacedIds).catch((error: unknown): AttachedContextNote[] => {
-      logHarness("chat.attached_notes_unavailable", safeErrorFields(error), "error");
-      return [];
-    }),
+  // 仮タイトルの保存と会話履歴の取得は互いに独立なので並行して行う。
+  const [, history] = await Promise.all([
     titleWrite,
     // 全モデルとも会話の（表示中の枝の）全メッセージを読む。圧縮に対応するモデルはプロバイダーが要約するまで履歴を保持する。
     // 今回の発言（と、再生成で置き換えられる発言）は履歴から外す。
@@ -527,10 +522,14 @@ export async function prepareChatTurn(
     : { history: ancestorHistory, items: [] };
   const coveredMessageIds = [...ancestorHistory.map((item) => item.id), userMessage.id];
 
-  // 履歴の手入れに使う、回答の失敗の記録と、回答が出した提案。どちらも読めなければ手入れなしで続ける。
+  // 添付ノート（履歴スナップショット内の発言に限る）・回答の失敗記録・回答が出した提案を並行して読む。
   const assistantIds = ancestorHistory.filter((item) => item.role === "ASSISTANT").map((item) => item.id);
   let failureHistoryAvailable = true;
-  const [failures, proposalFacts] = await Promise.all([
+  const [attachedNotes, failures, proposalFacts] = await Promise.all([
+    loadAttachedNotesContext(user.id, session.id, userMessage.id, completeProjectPageIds, replacedIds, coveredMessageIds).catch((error: unknown): AttachedContextNote[] => {
+      logHarness("chat.attached_notes_unavailable", safeErrorFields(error), "error");
+      return [];
+    }),
     loadFailures(session.id, assistantIds).catch((error: unknown) => {
       failureHistoryAvailable = false;
       logHarness("chat.history_failures_unavailable", safeErrorFields(error), "error");
