@@ -1,3 +1,4 @@
+import type { ToolHints } from "@/lib/auto-model";
 import type { Locale } from "@/lib/i18n/locale";
 import type { PageKind } from "@/lib/page-kinds";
 
@@ -107,10 +108,14 @@ function describeStatus(fact: ProposalFact) {
 }
 
 // 今回の発言の末尾にだけ付ける注記（保存しない・履歴にも入れない）。今の時刻と、この会話で出した提案の今の状態（新しい順）。
-export function turnTail({ localTime, proposals }: { localTime: string; proposals: readonly ProposalFact[] }) {
+export function turnTail({ localTime, proposals, hints }: { localTime: string; proposals: readonly ProposalFact[]; hints?: ToolHints }) {
   const newestFirst = [...proposals].reverse();
   return systemNote([
     `Local time ${localTime}.`,
+    ...(hints?.workspace ? ["The question may refer to the user's existing Workspace pages."] : []),
+    ...(hints?.drawing === "board" ? ["The requested visual may be an editable whiteboard with movable parts."] : []),
+    ...(hints?.drawing === "image" ? ["The request may be for a finished image."] : []),
+    ...(hints ? ["These are tentative intent labels only. The user's actual request takes precedence."] : []),
     ...(newestFirst.length
       ? [`Current status of proposals you made earlier in this chat (newest first): ${listProposals(newestFirst, MAX_TAIL_PROPOSALS, (fact) => `${describeProposal(fact)}: ${describeStatus(fact)}`)}.`]
       : []),

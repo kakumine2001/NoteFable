@@ -1,4 +1,9 @@
 import {
+  AUTO_MODEL,
+  AUTO_ROLES,
+  autoOptions,
+  isAutoRequest,
+  type AutoRole,
   BUILTIN_REGISTRY,
   MODEL_OPTIONS,
   REASONING_EFFORTS,
@@ -64,6 +69,10 @@ function resolveEntry(entry: Entry): ModelOption | null {
   const builtin = MODEL_OPTIONS.find((option) => option.id === id);
   const next: Partial<ModelOption> = builtin ? { ...builtin } : {};
 
+  if ("autoRole" in entry) {
+    if (!AUTO_ROLES.includes(entry.autoRole as AutoRole)) throw new Error(`${id}: invalid autoRole`);
+    next.autoRole = entry.autoRole as AutoRole;
+  }
   if ("label" in entry) next.label = asString(entry.label, "label", id);
   if ("upstreamModel" in entry) next.upstreamModel = asString(entry.upstreamModel, "upstreamModel", id);
   if ("provider" in entry) {
@@ -128,7 +137,16 @@ export function getModelRegistry(): ModelRegistry {
 
 // 画面に渡してよい項目だけ（上流のモデル名やトークン上限はサーバー内部の情報）。
 export function publicModels(registry: ModelRegistry = getModelRegistry()) {
+  // Keep the wire format for older clients. Only updated pickers opt in to
+  // Auto, so legacy callers never see a synthetic provider or a new default.
+  const candidates = autoOptions(registry);
   return {
+    ...(isAutoRequest(AUTO_MODEL, registry) ? { autoModel: {
+      id: AUTO_MODEL, label: "Auto", provider: "auto" as const,
+      supportsImageInput: candidates.some(option => option.supportsImageInput),
+      supportsWebSearch: candidates.some(option => option.supportsWebSearch),
+      reasoningEfforts: ["medium"] as const, defaultReasoning: "medium" as const,
+    } } : {}),
     defaultModel: registry.defaultModel,
     models: registry.options.map((model) => ({
       id: model.id,

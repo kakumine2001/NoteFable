@@ -1,6 +1,11 @@
 // 画面初期表示と不正値フォールバックで使う標準モデル。
 export const DEFAULT_MODEL = "gpt-6-luna";
 
+// "auto" is a picker preference. It is never an upstream model or a stored answer.
+export const AUTO_MODEL = "auto";
+export const AUTO_ROLES = ["general", "fast", "visual", "advanced", "writing", "manual"] as const;
+export type AutoRole = (typeof AUTO_ROLES)[number];
+
 // Server-side image choices, independent of the chat model picker.
 export const IMAGE_MODELS = {
   flare: "gpt-image-2.6-flare",
@@ -48,6 +53,8 @@ export type ModelOption = {
   provider: ModelProvider;
   // 上流 API へ実際に渡すモデル名。未指定なら id と同じ（組み込みモデルは従来の環境変数でも差し替えできる）。
   upstreamModel?: string;
+  // Routing policy stays on the server. Custom entries default to general.
+  autoRole?: AutoRole;
   // 画像添付をモデル入力として扱えるかどうか。
   supportsImageInput: boolean;
   // 実際に利用できるプロバイダーの検索機能だけを有効にする。
@@ -68,6 +75,7 @@ export type ModelOption = {
 export const MODEL_OPTIONS: readonly ModelOption[] = [
   {
     id: "gemini-4-hydrogen",
+    autoRole: "visual",
     label: "Gemini 4 Hydrogen",
     provider: "gemini",
     supportsImageInput: true,
@@ -80,6 +88,7 @@ export const MODEL_OPTIONS: readonly ModelOption[] = [
   },
   {
     id: "gemini-4-neon",
+    autoRole: "advanced",
     label: "Gemini 4 Neon",
     provider: "gemini",
     supportsImageInput: true,
@@ -92,6 +101,7 @@ export const MODEL_OPTIONS: readonly ModelOption[] = [
   },
   {
     id: "gpt-6-luna",
+    autoRole: "general",
     label: "GPT-6 Luna",
     provider: "openai",
     supportsImageInput: true,
@@ -103,6 +113,7 @@ export const MODEL_OPTIONS: readonly ModelOption[] = [
   },
   {
     id: "claude-haiku-5-5",
+    autoRole: "manual",
     label: "Claude Haiku 5.5",
     provider: "anthropic",
     supportsImageInput: true,
@@ -116,6 +127,7 @@ export const MODEL_OPTIONS: readonly ModelOption[] = [
   {
     // DeepSeek の現行モデル名。上流も同じ名前を受け付ける。
     id: "deepseek-flash",
+    autoRole: "fast",
     label: "DeepSeek-V4.1-Flash",
     provider: "deepseek",
     supportsImageInput: true,
@@ -148,6 +160,14 @@ export function getModelOption(
     ?? (fallbackId ? options.find((option) => option.id === fallbackId) : undefined)
     ?? options[0]
   );
+}
+
+export function autoOptions(registry: ModelRegistry) {
+  return registry.options.filter(option => option.autoRole !== "manual");
+}
+
+export function isAutoRequest(value: unknown, registry: ModelRegistry) {
+  return value === AUTO_MODEL && !registry.options.some(option => option.id === AUTO_MODEL) && autoOptions(registry).length > 0;
 }
 
 export function normalizeModel(value: FormDataEntryValue | null, registry: ModelRegistry = BUILTIN_REGISTRY) {

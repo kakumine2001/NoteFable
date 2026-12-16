@@ -1,0 +1,151 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { selectModel, type RouteContext } from "./auto-model";
+import { parseModelRegistry, publicModels } from "./model-registry";
+import { AUTO_MODEL, BUILTIN_REGISTRY, type ModelRegistry } from "./models";
+import { rankContext } from "./rank-context";
+
+const fetchMock = vi.fn();
+const route = (ctx: Partial<RouteContext> = {}, registry: ModelRegistry = BUILTIN_REGISTRY) =>
+  selectModel(registry, AUTO_MODEL, { work: "chat", message: "test", ...ctx });
+const previous = { model: "gemini-4-neon", effort: "XHIGH", request: "Explain this proof" };
+
+function decisions(values: Record<string, string | number> = {}, confidence = 0.95) {
+  fetchMock.mockImplementationOnce(async (_, init) => {
+    const { questions } = JSON.parse(init.body);
+    const answers: Record<string, unknown> = {};
+    for (const [name, q] of Object.entries(questions) as [string, {type:string; criteria:object}][]) {
+      if (q.type === "noul") answers[name] = { type: q.type, noul: values[name] ?? 0.02 };
+      else if (q.type === "score") answers[name] = { type: q.type, score: values[name] ?? 1.5 };
+      else {
+        const choice = values[name] ?? ({ drawing: "neither", task: "study", depth: "normal" } as Record<string, string>)[name];
+        const keys = Object.keys(q.criteria);
+        const second = keys.find(key => key !== choice);
+        const probabilities = Object.fromEntries(keys.map(key => [key, key === choice ? confidence : key === second ? 1 - confidence : 0]));
+        answers[name] = { type: "choice", choice, probabilities, confidence };
+      }
+    }
+    return Response.json({ answers });
+  });
+}
+beforeEach(() => {
+  fetchMock.mockReset();
+  vi.stubGlobal("fetch", fetchMock);
+  for (const provider of ["GEMINI", "OPENAI", "ANTHROPIC", "DEEPSEEK"]) vi.stubEnv(provider + "_API_KEY", "test");
+  vi.stubEnv("GEMINI_BASE_URL", "");
+  vi.spyOn(console, "info").mockImplementation(() => {});
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+describe("automatic model selection", () => {
+  it("advertises a separate preference to new clients without adding a synthetic provider to the roster", () => {
+    const publicList = publicModels();
+    expect(publicList.autoModel).toMatchObject({ id: "auto", supportsImageInput: true });
+    expect(publicList.models.some(m => m.id === "auto")).toBe(false);
+    expect(publicList.models.every(m => !("autoRole" in m))).toBe(true);
+    expect(publicList.defaultModel).toBe("gpt-6-luna");
+    expect(publicModels(parseModelRegistry('[{"id":"claude-haiku-5-5"}]')).autoModel).toBeUndefined();
+  });
+  it("honors manual model, manual reasoning, and legacy default without decisions", async () => {
+    for (const requested of ["claude-haiku-5-5", "no-such-model", null]) {
+      const result = await selectModel(BUILTIN_REGISTRY, requested, { work: "chat", message: "test" }, undefined, "high");
+      expect(result).toMatchObject({ model: requested === "claude-haiku-5-5" ? requested : "gpt-6-luna", reasoning: "high", automatic: false });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it("shares a single bounded request, removes quoted material, and returns only trusted hints", async () => {
+    decisions({ workspace: 0.99, drawing: "board", follow: 0.02, depth: "deep" });
+    const result = await route({ message: "> secret\n\nMake a mind map " + "🌍".repeat(3000), previous });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/decisions");
+    const body = JSON.parse(init.body);
+    expect(body.input).not.toContain("secret");
+    expect(body.input.length).toBeLessThan(2000);
+    expect(body.input).toContain("Explain this proof");
+    expect(body.questions).toHaveProperty("follow");
+    expect(result.hints).toEqual({ workspace: true, drawing: "board" });
+    expect(JSON.stringify(vi.mocked(console.info).mock.calls)).not.toMatch(/secret|Make a mind map|Explain this proof/);
+  });
+  it("keeps the model on an ambiguous follow-up and inherits depth but simplifies a clear rewrite", async () => {
+    decisions({ follow: 0.9, task: "reasoning", depth: "normal" }, 0.51);
+    expect(await route({ previous, message: "なぜ？" })).toMatchObject({ model: previous.model, reasoning: "xhigh" });
+    decisions({ follow: 0.98, task: "writing", depth: "light" });
+    expect(await route({ previous, message: "改成表格" })).toMatchObject({ model: previous.model, reasoning: "low" });
+    decisions({ follow: 0.02, task: "direct", depth: "light" });
+    expect(await route({ previous, message: "What is 5+3?" })).toMatchObject({ model: "deepseek-flash", reasoning: "low" });
+  });
+  it("maps needs to levels the selected model actually supports and guards short image questions", async () => {
+    decisions({ task: "reasoning", depth: "intensive" });
+    expect(await route()).toMatchObject({ model: "gemini-4-neon", reasoning: "xhigh" });
+    decisions({ task: "direct", depth: "light" });
+    expect(await route({ message: "怎么做？", imageCount: 1 })).toMatchObject({ model: "gemini-4-hydrogen", reasoning: "high" });
+    const registry = parseModelRegistry('[{"id":"deepseek-flash","supportsImageInput":false},{"id":"gpt-6-luna","upstreamModel":"private-model"}]');
+    decisions({ task: "reasoning", depth: "deep" });
+    expect(await route({ imageCount: 1 }, registry)).toMatchObject({ model: "gpt-6-luna", upstreamModel: "private-model", reasoning: "high" });
+    expect(fetchMock.mock.calls[2][1].body).not.toContain("private-model");
+  });
+  it("uses the registry's ordering, credentials, and opt-out when mapping a recommendation", async () => {
+    vi.stubEnv("DEEPSEEK_API_KEY", "");
+    const registry = parseModelRegistry('[{"id":"deepseek-flash"},{"id":"claude-haiku-5-5","autoRole":"writing"},{"id":"gpt-6-luna","autoRole":"manual"}]');
+    decisions({ task: "writing", depth: "light" });
+    expect(await route({}, registry)).toMatchObject({ model: "claude-haiku-5-5", reasoning: "low" });
+  });
+  it("steps reasoning up on regenerate, tries another model at the ceiling, never invents an effort", async () => {
+    decisions();
+    expect(await route({ regenerate: true, previous: { model: "gpt-6-luna", effort: "MEDIUM", request: "" } })).toMatchObject({ model: "gpt-6-luna", reasoning: "high" });
+    decisions();
+    const retry = await route({ regenerate: true, previous });
+    expect(retry.model).not.toBe(previous.model);
+    expect(retry.modelOption.reasoningEfforts).toContain(retry.reasoning);
+    decisions();
+    const single = parseModelRegistry('[{"id":"deepseek-flash"}]');
+    expect(await route({ regenerate: true, previous: { ...previous, model: "deepseek-flash", effort: "MAX" } }, single))
+      .toMatchObject({ model: "deepseek-flash", reasoning: "max" });
+  });
+  it("does not offer drawing hints in a page panel, or for a one-shot operation", async () => {
+    for (const context of [{ panel: "note" }, { work: "whiteboard" as const }]) {
+      decisions();
+      expect((await route(context)).hints).toBeUndefined();
+      expect(Object.keys(JSON.parse(fetchMock.mock.lastCall![1].body).questions)).toEqual(["task", "depth"]);
+    }
+  });
+  it("fails back in one pass on errors, missing keys, unknown choices or malformed probabilities", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 429 })).mockRejectedValueOnce(new Error("secret"))
+      .mockResolvedValueOnce(Response.json({ answers: { task: { type: "choice", choice: "constructor" } } }));
+    decisions({ task: "study" }, 2);
+    for (let i = 0; i < 4; i++) expect(await route()).toMatchObject({ model: "gpt-6-luna", reasoning: "medium" });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    vi.stubEnv("GEMINI_API_KEY", "");
+    expect(await route()).toMatchObject({ model: "gpt-6-luna", reasoning: "medium" });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+  it("keeps the previous real model on timeout with no retry", async () => {
+    const timer = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(timer.signal);
+    fetchMock.mockImplementationOnce((_, init) => {
+      timer.abort();
+      init.signal.throwIfAborted();
+    });
+    expect(await route({ previous })).toMatchObject({ model: previous.model, reasoning: "xhigh" });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(console.info).toHaveBeenCalledWith(expect.stringContaining('"outcome":"timeout"'));
+  });
+});
+
+it("scores passages together by index, rejecting missing or out-of-range scores and respecting cancellation", async () => {
+  const candidates = [{ title: "1", text: "x".repeat(5000) }, { title: "2", text: "y" }];
+  decisions({ p0: 0.3, p1: 3 });
+  const scores = await rankContext("what", candidates);
+  expect(scores?.[0]).toBeCloseTo(0.1);
+  expect(scores?.[1]).toBe(1);
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body).input.length).toBeLessThan(1700);
+  decisions({ p0: 5 });
+  expect(await rankContext("what", candidates)).toBeNull();
+  expect(await rankContext("what", candidates, AbortSignal.abort())).toBeNull();
+  expect(await rankContext("what", candidates.slice(1))).toBeNull();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});

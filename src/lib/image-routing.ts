@@ -1,4 +1,5 @@
-import { optionalEnv, requireEnv } from "@/lib/env";
+import { postGeminiBeta } from "@/lib/gemini-beta";
+import { optionalEnv } from "@/lib/env";
 import { logHarness } from "@/lib/harness-log";
 import { IMAGE_MODELS, type ImageModel } from "@/lib/models";
 
@@ -7,22 +8,6 @@ const criteria: Record<ImageModel, string> = {
   sunburst: "Precise edits where untouched regions must be preserved, tightly constrained composition, or detailed professional artwork. Example: change only the date on an existing poster.",
   nano_banana: "New labeled teaching diagrams, infographics, charts, multilingual lettering, or blending references with consistent characters and style. Example: a cell diagram with Chinese and Japanese labels.",
 };
-
-export function postGeminiImageRequest(endpoint: "decisions" | "interactions", body: object, signal?: AbortSignal) {
-  const base = (optionalEnv("GEMINI_BASE_URL") || "https://generativelanguage.googleapis.com").replace(/\/+$/, "");
-  const versioned = /\/v\d+[a-z0-9]*$/i.test(base) ? base : base + "/v1beta";
-  return fetch(versioned + "/" + endpoint, {
-    method: "POST",
-    headers: {
-      "x-goog-api-key": requireEnv("GEMINI_API_KEY"),
-      "Content-Type": "application/json",
-      ...(endpoint === "interactions" ? { "Api-Revision": "2026-05-20" } : {}),
-    },
-    body: JSON.stringify(body),
-    signal,
-    redirect: "error",
-  });
-}
 
 // Decide once, after quota checks and before the generation retry loop. Only the
 // selected generator receives the assembled conversation and the image bytes.
@@ -35,7 +20,7 @@ export async function chooseImageModel(prompt: string, referenceCount: number, s
   let fallback: string | undefined;
   let confidence: number | undefined;
   try {
-    const response = await postGeminiImageRequest("decisions", {
+    const response = await postGeminiBeta("decisions", {
       model: "gemini-decision-2",
       input: JSON.stringify({ prompt, referenceCount }),
       questions: {
