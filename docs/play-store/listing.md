@@ -12,18 +12,18 @@ Play Console → 发布 → 商店展示 → 主要商店详情。默认语言�
 
 **App name**: NoteFable: AI Chat & Workspace
 
-**Short description**: Chat with AI and keep what you learn in notes, slides and whiteboards.
+**Short description**: Ask AI without picking a model. Create notes, slides and whiteboards.
 
 **Full description**:
 
 NoteFable puts AI chat and your Workspace in one place. Keep answers as notes, build slide decks and think on whiteboards, so what you learn doesn't get lost in a chat history.
 
 ASK ANYTHING
-• Chat with several AI models (OpenAI GPT, Anthropic Claude, Google Gemini and DeepSeek) and pick how hard each one thinks.
+• By default, Auto chooses a chat model and reasoning depth for each question. You can also pick OpenAI GPT, Anthropic Claude, Google Gemini or DeepSeek and set the reasoning level yourself.
 • Dictate a question and edit the text before sending it.
 • Built-in web search automatically pulls in up-to-date answers with sources when needed (supported models). Send a public web link and ask the AI to read it.
 • Attach photos, PDFs and text files and ask about them.
-• Create and edit images from a text description.
+• Describe the image you want to create or edit and add reference images if you like. The app chooses the image model separately from the chat model.
 
 KEEP IT IN YOUR WORKSPACE
 • Save any answer as a note, or turn a whole chat into a page.
@@ -63,18 +63,18 @@ Privacy policy: https://notefable.com/privacy
 
 **应用名称**：NoteFable：AI 对话与工作区
 
-**简短说明**：和 AI 对话，把学到的东西存进笔记、幻灯片和白板。
+**简短说明**：不用先选模型，直接问 AI。把回答整理成笔记、幻灯片和白板上的图解。
 
 **完整说明**：
 
 NoteFable 把 AI 对话和你的工作区放在一起：把回答存成笔记，做幻灯片，在白板上整理思路，学到的东西不会埋没在聊天记录里。
 
 随时提问
-• 可以和多个 AI 模型对话（OpenAI GPT、Anthropic Claude、Google Gemini、DeepSeek），还能选择思考强度。
+• 默认使用 Auto，按你的问题选择聊天模型和思考强度。你也可以手动选择 OpenAI GPT、Anthropic Claude、Google Gemini 或 DeepSeek，并调整思考强度。
 • 用语音输入问题，发送前可以修改文字。
 • 支持的模型会在需要时自动联网搜索，提供带来源的最新回答。发来公开网页链接，让 AI 阅读原文。
 • 添加照片、PDF 和文本文件，直接针对内容提问。
-• 用文字描述生成或修改图片。
+• 用文字描述想生成或修改的图片，也可以附上参考图。无论用哪个模型聊天，系统都会单独选择图片模型。
 
 存进工作区
 • 把回答存为笔记，或把整段对话整理成一页笔记。
@@ -114,18 +114,18 @@ NoteFable 把 AI 对话和你的工作区放在一起：把回答存成笔记，
 
 **應用程式名稱**：NoteFable：AI 對話與工作區
 
-**簡短說明**：和 AI 對話，把學到的東西存進筆記、投影片和白板。
+**簡短說明**：不用先選模型，直接問 AI。把回答整理成筆記、投影片和白板上的圖解。
 
 **完整說明**：
 
 NoteFable 把 AI 對話和你的工作區放在一起：把回答存成筆記，做投影片，在白板上整理思緒，學到的東西不會埋沒在聊天紀錄裡。
 
 隨時提問
-• 可以和多個 AI 模型對話（OpenAI GPT、Anthropic Claude、Google Gemini、DeepSeek），還能選擇思考強度。
+• 預設使用 Auto，依你的問題選擇對話模型和思考強度。你也可以手動選擇 OpenAI GPT、Anthropic Claude、Google Gemini 或 DeepSeek，並調整思考強度。
 • 用語音輸入問題，送出前可以修改文字。
 • 支援的模型會在需要時自動進行網路搜尋，提供附來源的最新回答。傳送公開網頁連結，讓 AI 閱讀原文。
 • 加入照片、PDF 和文字檔，直接針對內容提問。
-• 用文字描述產生或修改圖片。
+• 用文字描述想產生或修改的圖片，也可以附上參考圖。不論用哪個模型對話，系統都會另外選擇圖片生成模型。
 
 存進工作區
 • 把回答存成筆記，或把整段對話整理成一頁筆記。
@@ -165,18 +165,18 @@ NoteFable 把 AI 對話和你的工作區放在一起：把回答存成筆記，
 
 **アプリ名**：NoteFable：AIチャット＆ワークスペース
 
-**簡単な説明**：AIとチャットして、学んだことをノート・スライド・ホワイトボードにまとめられる。
+**簡単な説明**：モデル選びはおまかせ。AI に質問して、答えをノート・スライド・ホワイトボードにまとめよう。
 
 **詳しい説明**：
 
 NoteFable は AI チャットとワークスペースをひとつにまとめたアプリです。答えをノートに残し、スライドを作り、ホワイトボードで考えを整理できるので、学んだことがチャット履歴に埋もれません。
 
 なんでも質問
-• 複数の AI モデル（OpenAI GPT、Anthropic Claude、Google Gemini、DeepSeek）とチャットでき、考える深さも選べます。
+• 初期設定の Auto では、質問に合わせてモデルと考える深さを自動で選択。OpenAI GPT、Anthropic Claude、Google Gemini、DeepSeek から自分でモデルを選び、考える深さも調整できる。
 • 質問を音声で入力し、送信前に文章を編集できます。
 • リンクを送って、公開ページの本文を AI で要約。対応モデルなら、必要に応じて自動で Web 検索し、出典つきで最新の情報を回答。
 • 写真・PDF・テキストファイルを添付して、その内容について質問できます。
-• テキストから画像を生成・編集できます。
+• 文章で指示して画像を生成・編集。参考画像も追加できる。画像用のモデルはチャットとは別に自動で選ばれる。
 
 ワークスペースに残す
 • 回答をノートとして保存。チャット全体を 1 ページにまとめることもできます。
@@ -216,18 +216,18 @@ AI が手伝う
 
 **앱 이름**: NoteFable: AI 채팅 & 워크스페이스
 
-**간단한 설명**: AI와 대화하고, 배운 것을 노트·슬라이드·화이트보드에 남기세요.
+**간단한 설명**: 모델을 고를 필요 없이 AI에게 물어보세요. 답변을 노트, 슬라이드, 화이트보드에 정리하세요.
 
 **자세한 설명**:
 
 NoteFable은 AI 채팅과 워크스페이스를 한곳에 모았습니다. 답변을 노트로 남기고, 슬라이드를 만들고, 화이트보드에서 생각을 정리하세요. 배운 내용이 채팅 기록에 묻히지 않아요.
 
 무엇이든 질문하기
-• 여러 AI 모델(OpenAI GPT, Anthropic Claude, Google Gemini, DeepSeek)과 대화하고, 모델마다 얼마나 깊이 생각할지 고를 수 있어요.
+• 기본 모드인 Auto가 질문에 따라 채팅 모델과 생각의 깊이를 정해요. OpenAI GPT, Anthropic Claude, Google Gemini, DeepSeek 중에서 직접 모델을 고르고 생각의 깊이도 조절할 수 있어요.
 • 질문을 음성으로 입력하고 보내기 전에 내용을 수정하세요.
 • 필요할 때 웹 검색이 자동으로 실행되어 출처가 있는 최신 답변을 알려 줍니다(지원 모델). 공개 웹페이지 링크를 보내 AI에게 본문을 읽어 달라고 요청하세요.
 • 사진, PDF, 텍스트 파일을 첨부하고 그 내용에 대해 질문하세요.
-• 텍스트 설명으로 이미지를 만들고 편집할 수 있어요.
+• 글로 설명해 이미지를 만들거나 편집하고 참고 이미지도 추가할 수 있어요. 이미지 모델은 채팅 모델과 별도로 선택돼요.
 
 워크스페이스에 남기기
 • 답변을 노트로 저장하거나, 채팅 전체를 한 페이지로 정리하세요.
@@ -267,18 +267,18 @@ AI가 도와줘요
 
 **Nombre de la app**: NoteFable: chat IA y Espacio
 
-**Descripción breve**: Chatea con IA y guarda lo que aprendes en notas, presentaciones y pizarras.
+**Descripción breve**: Pregunta a la IA sin elegir modelo. Crea notas, presentaciones y pizarras.
 
 **Descripción completa**:
 
 NoteFable reúne el chat con IA y tu Espacio. Guarda respuestas como notas, crea presentaciones y desarrolla ideas en pizarras.
 
 PREGUNTA LO QUE QUIERAS
-• Chatea con varios modelos de IA (OpenAI GPT, Anthropic Claude, Google Gemini y DeepSeek) y elige cuánto razona cada uno.
+• Por defecto, Auto elige el modelo y el nivel de razonamiento según tu pregunta. También puedes elegirlos tú (OpenAI GPT, Anthropic Claude, Google Gemini o DeepSeek).
 • Dicta tu pregunta y edita el texto antes de enviarlo.
-• La búsqueda web integrada aporta respuestas actualizadas con fuentes cuando hace falta (modelos compatibles). Envía el enlace de una página pública y pídele a la IA que la lea.
+• La IA lee los enlaces públicos que envíes. Según el modelo, también busca en la web y cita fuentes.
 • Adjunta fotos, PDF y archivos de texto y pregunta sobre ellos.
-• Crea y edita imágenes a partir de una descripción.
+• Crea y edita imágenes con texto y, si quieres, imágenes de referencia. La app elige el modelo de imagen aparte.
 
 GUÁRDALO EN TU ESPACIO
 • Guarda cualquier respuesta como nota o convierte un chat completo en una página.
@@ -318,18 +318,18 @@ Política de privacidad: https://notefable.com/privacy
 
 **Nom de l'application**: NoteFable : chat IA et Espace
 
-**Description courte**: Discutez avec l'IA et gardez vos acquis en notes, présentations et tableaux.
+**Description courte**: Interrogez l’IA sans choisir de modèle. Créez notes, diapos et tableaux blancs.
 
 **Description complète**:
 
 NoteFable réunit chat IA et Espace. Transformez vos réponses en notes, en diapositives ou en schémas sur tableau blanc.
 
 POSEZ VOS QUESTIONS
-• Discutez avec plusieurs modèles d'IA (OpenAI GPT, Anthropic Claude, Google Gemini et DeepSeek) et choisissez leur niveau de réflexion.
-• Dictez votre question et modifiez le texte avant de l’envoyer.
-• L’IA lit les pages publiques liées et peut chercher des sources à jour sur le web selon le modèle.
-• Joignez des photos, des PDF et des fichiers texte, et posez des questions dessus.
-• Créez et modifiez des images à partir d'une description.
+• Par défaut, Auto adapte le modèle et le niveau de réflexion à la question. Vous pouvez les choisir (OpenAI GPT, Anthropic Claude, Google Gemini ou DeepSeek).
+• Dictez, puis corrigez le texte avant l’envoi.
+• L’IA lit vos liens publics et, selon le modèle, cherche des sources web à jour.
+• Posez vos questions sur les photos, PDF et textes joints.
+• Décrivez l’image à créer ou à retoucher, avec ou sans référence. Le modèle est choisi à part.
 
 GARDEZ TOUT DANS VOTRE ESPACE
 • Enregistrez une réponse en note ou transformez une conversation en page.
@@ -369,18 +369,18 @@ Politique de confidentialité : https://notefable.com/privacy
 
 **App-Name**: NoteFable: KI-Arbeitsbereich
 
-**Kurzbeschreibung**: Mit KI chatten und Gelerntes in Notizen, Folien und Whiteboards festhalten.
+**Kurzbeschreibung**: KI-Chat mit automatischer Modellwahl, Notizen, Folien und Whiteboards.
 
 **Vollständige Beschreibung**:
 
 NoteFable vereint KI-Chat und Arbeitsbereich. Erstelle aus Antworten Notizen, Folien und Whiteboards.
 
 FRAG, WAS DU WILLST
-• Chatte mit mehreren KI-Modellen (OpenAI GPT, Anthropic Claude, Google Gemini und DeepSeek) und wähle, wie gründlich jedes nachdenkt.
-• Diktiere deine Frage und bearbeite den Text vor dem Senden.
-• Die KI liest verlinkte öffentliche Webseiten. Unterstützte Modelle suchen bei Bedarf aktuelle Quellen im Web.
-• Hänge Fotos, PDFs und Textdateien an und stelle Fragen dazu.
-• Erstelle und bearbeite Bilder anhand einer Beschreibung.
+• Standardmäßig wählt der Auto-Modus je nach Frage Modell und Denktiefe. Oder wähle selbst (OpenAI GPT, Anthropic Claude, Google Gemini oder DeepSeek).
+• Diktiere und bearbeite Fragen vor dem Senden.
+• Die KI liest öffentliche Links und sucht je nach Modell aktuelle Webquellen.
+• Stelle Fragen zu angehängten Fotos, PDFs und Textdateien.
+• Erstelle und bearbeite Bilder per Text, auch mit Vorlage. Die App wählt das Bildmodell separat.
 
 ALLES IN DEINEM ARBEITSBEREICH
 • Speichere jede Antwort als Notiz oder mache aus einem ganzen Chat eine Seite.
@@ -420,18 +420,18 @@ Datenschutzerklärung: https://notefable.com/privacy
 
 **Nome do app**: NoteFable: chat IA e Espaço
 
-**Descrição curta**: Converse com IA e guarde o que aprende em notas, slides e quadros brancos.
+**Descrição curta**: Pergunte à IA sem escolher um modelo. Crie notas, slides e quadros brancos.
 
 **Descrição completa**:
 
 O NoteFable reúne o chat com IA e o seu Espaço. Guarde respostas como notas, monte apresentações e organize ideias em quadros brancos.
 
 PERGUNTE O QUE QUISER
-• Converse com vários modelos de IA (OpenAI GPT, Anthropic Claude, Google Gemini e DeepSeek) e escolha o quanto cada um pensa.
+• Por padrão, o modo Auto escolhe o modelo e o nível de raciocínio conforme a pergunta. Você também pode escolher os dois (OpenAI GPT, Anthropic Claude, Google Gemini ou DeepSeek).
 • Dite sua pergunta e edite o texto antes de enviar.
-• A busca na web integrada traz respostas atualizadas com fontes quando necessário (modelos compatíveis). Envie o link de uma página pública e peça à IA que leia o conteúdo.
+• A IA lê páginas públicas por link. Modelos compatíveis pesquisam na web e citam fontes quando necessário.
 • Anexe fotos, PDFs e arquivos de texto e faça perguntas sobre eles.
-• Crie e edite imagens a partir de uma descrição.
+• Crie e edite imagens com texto e, se quiser, imagens de referência. O modelo de imagem é escolhido à parte.
 
 GUARDE TUDO NO SEU ESPAÇO
 • Salve qualquer resposta como nota ou transforme uma conversa inteira em uma página.
@@ -471,18 +471,18 @@ Política de privacidade: https://notefable.com/privacy
 
 **Nome dell'app**: NoteFable: chat IA e Spazio
 
-**Descrizione breve**: Chatta con l'IA e conserva ciò che impari in note, presentazioni e lavagne.
+**Descrizione breve**: Chiedi all’IA senza scegliere un modello. Crea note, slide e lavagne.
 
 **Descrizione completa**:
 
-NoteFable riunisce la chat con l'IA e il tuo Spazio in un unico posto. Conserva le risposte come note, crea presentazioni e ragiona sulle lavagne, così ciò che impari non si perde nella cronologia delle chat.
+NoteFable riunisce la chat con l’IA e il tuo Spazio. Salva le risposte come note, crea presentazioni e organizza le idee sulle lavagne.
 
 CHIEDI QUALSIASI COSA
-• Chatta con diversi modelli di IA (OpenAI GPT, Anthropic Claude, Google Gemini e DeepSeek) e scegli quanto ragiona ciascuno.
+• Per impostazione predefinita, Auto sceglie modello e livello di ragionamento in base alla domanda. Puoi anche sceglierli tu (OpenAI GPT, Anthropic Claude, Google Gemini o DeepSeek).
 • Detta la domanda e modifica il testo prima di inviarlo.
 • La ricerca web integrata fornisce risposte aggiornate con le fonti quando serve (modelli supportati). Invia il link a una pagina pubblica e chiedi all’IA di leggerla.
 • Allega foto, PDF e file di testo e fai domande sul loro contenuto.
-• Crea e modifica immagini a partire da una descrizione.
+• Crea e modifica immagini con testo ed eventuali immagini di riferimento. Il modello viene scelto a parte.
 
 TUTTO NEL TUO SPAZIO
 • Salva qualsiasi risposta come nota, o trasforma un'intera chat in una pagina.
@@ -522,18 +522,18 @@ Informativa sulla privacy: https://notefable.com/privacy
 
 **Nama aplikasi**: NoteFable: Ruang Kerja AI
 
-**Deskripsi singkat**: Chat dengan AI dan simpan yang Anda pelajari di catatan, slide, dan papan tulis.
+**Deskripsi singkat**: Tanya AI tanpa memilih model. Buat catatan, slide, dan papan tulis.
 
 **Deskripsi lengkap**:
 
-NoteFable menyatukan chat AI dan Ruang kerja Anda di satu tempat. Simpan jawaban sebagai catatan, buat presentasi, dan susun ide di papan tulis, sehingga apa yang Anda pelajari tidak tenggelam di riwayat chat.
+NoteFable menyatukan chat AI dan Ruang kerja Anda. Simpan jawaban sebagai catatan, buat presentasi, dan susun ide di papan tulis.
 
 TANYA APA SAJA
-• Chat dengan beberapa model AI (OpenAI GPT, Anthropic Claude, Google Gemini, dan DeepSeek) dan pilih seberapa dalam masing-masing berpikir.
+• Dalam mode bawaan Auto, model dan tingkat penalaran dipilih sesuai pertanyaan. Anda juga bisa memilih sendiri (OpenAI GPT, Anthropic Claude, Google Gemini, atau DeepSeek).
 • Diktekan pertanyaan dan edit teksnya sebelum dikirim.
 • Penelusuran web bawaan otomatis memberi jawaban terbaru beserta sumbernya saat diperlukan (model yang didukung). Kirim tautan halaman web publik dan minta AI membacanya.
 • Lampirkan foto, PDF, dan file teks, lalu tanyakan isinya.
-• Buat dan edit gambar dari deskripsi teks.
+• Buat dan edit gambar lewat teks, dengan atau tanpa gambar acuan. Model gambar dipilih terpisah.
 
 SIMPAN DI RUANG KERJA
 • Simpan jawaban sebagai catatan, atau ubah seluruh chat menjadi satu halaman.
@@ -573,18 +573,18 @@ Kebijakan privasi: https://notefable.com/privacy
 
 **Tên ứng dụng**: NoteFable: Không gian AI
 
-**Mô tả ngắn**: Trò chuyện với AI và lưu những gì bạn học vào ghi chú, trình chiếu, bảng trắng.
+**Mô tả ngắn**: Hỏi AI mà không cần chọn mô hình. Tạo ghi chú, trang chiếu và bảng trắng.
 
 **Mô tả đầy đủ**:
 
 NoteFable gom chat AI và Không gian của bạn về một nơi. Lưu câu trả lời thành ghi chú, tạo bản trình chiếu và sắp xếp ý tưởng trên bảng trắng, để những gì bạn học không bị chìm trong lịch sử trò chuyện.
 
 HỎI BẤT CỨ ĐIỀU GÌ
-• Trò chuyện với nhiều mô hình AI (OpenAI GPT, Anthropic Claude, Google Gemini và DeepSeek) và chọn mức độ suy nghĩ của từng mô hình.
+• Theo mặc định, Auto chọn mô hình và mức độ suy luận dựa trên câu hỏi. Bạn cũng có thể tự chọn OpenAI GPT, Anthropic Claude, Google Gemini hoặc DeepSeek và điều chỉnh mức độ suy luận.
 • Đọc câu hỏi và chỉnh sửa văn bản trước khi gửi.
 • Tìm kiếm web tích hợp tự động mang lại câu trả lời mới nhất kèm nguồn khi cần (các mô hình được hỗ trợ). Gửi liên kết đến một trang web công khai và yêu cầu AI đọc nội dung.
 • Đính kèm ảnh, PDF và tệp văn bản rồi hỏi về nội dung.
-• Tạo và chỉnh sửa hình ảnh từ mô tả bằng chữ.
+• Tạo và chỉnh sửa ảnh bằng mô tả văn bản. Bạn có thể thêm ảnh tham khảo. Mô hình tạo ảnh được chọn độc lập với mô hình trò chuyện.
 
 LƯU VÀO KHÔNG GIAN
 • Lưu câu trả lời thành ghi chú, hoặc biến cả cuộc trò chuyện thành một trang.
@@ -624,18 +624,18 @@ Chính sách quyền riêng tư: https://notefable.com/privacy
 
 **ชื่อแอป**: NoteFable: พื้นที่ทำงาน AI
 
-**คำอธิบายแบบย่อ**: แชทกับ AI แล้วเก็บสิ่งที่ได้เรียนไว้ในโน้ต สไลด์ และไวท์บอร์ด
+**คำอธิบายแบบย่อ**: ถาม AI ได้เลยโดยไม่ต้องเลือกโมเดล แล้วสร้างโน้ต สไลด์ และไวท์บอร์ด
 
 **คำอธิบายแบบเต็ม**:
 
 NoteFable รวมแชท AI และพื้นที่ทำงานของคุณไว้ในที่เดียว เก็บคำตอบเป็นโน้ต สร้างชุดสไลด์ และเรียบเรียงความคิดบนไวท์บอร์ด สิ่งที่คุณเรียนรู้จะไม่จมหายไปในประวัติแชท
 
 ถามได้ทุกเรื่อง
-• แชทกับโมเดล AI หลายตัว (OpenAI GPT, Anthropic Claude, Google Gemini และ DeepSeek) และเลือกได้ว่าแต่ละตัวจะคิดลึกแค่ไหน
+• โหมดเริ่มต้น Auto จะเลือกโมเดลแชทและระดับการคิดตามคำถามของคุณ คุณยังเลือก OpenAI GPT, Anthropic Claude, Google Gemini หรือ DeepSeek และปรับระดับการคิดได้เอง
 • พูดคำถามแล้วแก้ไขข้อความได้ก่อนส่ง
 • การค้นหาเว็บในตัวจะดึงคำตอบล่าสุดพร้อมแหล่งที่มาให้อัตโนมัติเมื่อจำเป็น (เฉพาะโมเดลที่รองรับ) ส่งลิงก์หน้าเว็บสาธารณะแล้วขอให้ AI อ่านเนื้อหา
 • แนบรูปภาพ PDF และไฟล์ข้อความ แล้วถามเกี่ยวกับเนื้อหาได้เลย
-• สร้างและแก้ไขรูปภาพจากคำอธิบาย
+• สร้างและแก้ไขภาพจากคำอธิบาย พร้อมแนบภาพอ้างอิงได้ตามต้องการ ระบบจะเลือกโมเดลสร้างภาพแยกจากโมเดลแชท
 
 เก็บไว้ในพื้นที่ทำงาน
 • บันทึกคำตอบเป็นโน้ต หรือเปลี่ยนแชททั้งหมดเป็นหนึ่งหน้า
@@ -675,18 +675,18 @@ NoteFable รวมแชท AI และพื้นที่ทำงานข
 
 **ऐप का नाम**: NoteFable: AI चैट व वर्कस्पेस
 
-**छोटा विवरण**: AI से चैट करें और सीखी बातें नोट्स, स्लाइड और व्हाइटबोर्ड में रखें।
+**छोटा विवरण**: मॉडल चुने बिना AI से पूछें। नोट्स, स्लाइड और व्हाइटबोर्ड बनाएँ।
 
 **पूरा विवरण**:
 
 NoteFable AI चैट और आपके वर्कस्पेस को एक ही जगह रखता है। जवाबों को नोट्स में सहेजें, स्लाइड डेक बनाएँ और व्हाइटबोर्ड पर अपने विचार व्यवस्थित करें, ताकि आपने जो सीखा वह चैट हिस्ट्री में खो न जाए।
 
 कुछ भी पूछें
-• कई AI मॉडल (OpenAI GPT, Anthropic Claude, Google Gemini और DeepSeek) से चैट करें और चुनें कि हर मॉडल कितना गहराई से सोचे।
+• डिफ़ॉल्ट रूप से Auto आपके सवाल के हिसाब से चैट मॉडल और तर्क का स्तर चुनता है। आप खुद भी OpenAI GPT, Anthropic Claude, Google Gemini या DeepSeek चुन सकते हैं और तय कर सकते हैं कि मॉडल कितनी गहराई से सोचे।
 • बोलकर सवाल लिखें और भेजने से पहले टेक्स्ट में बदलाव करें।
 • ज़रूरत पड़ने पर बिल्ट-इन वेब सर्च अपने-आप स्रोतों के साथ ताज़ा जवाब लाता है (समर्थित मॉडल)। किसी सार्वजनिक वेब पेज का लिंक भेजकर AI से उसे पढ़ने को कहें।
 • फ़ोटो, PDF और टेक्स्ट फ़ाइलें जोड़ें और उनके बारे में सवाल पूछें।
-• टेक्स्ट में बताकर इमेज बनाएं और बदलें।
+• टेक्स्ट में बताकर इमेज बनाएँ या बदलें। चाहें तो संदर्भ के लिए तस्वीरें जोड़ें। इमेज का मॉडल चैट मॉडल से अलग चुना जाता है।
 
 वर्कस्पेस में सहेजें
 • किसी भी जवाब को नोट के रूप में सहेजें, या पूरी चैट को एक पेज बना दें।
@@ -726,18 +726,18 @@ AI संदेशों और इमेज की दैनिक और म�
 
 **اسم التطبيق**: NoteFable: مساحة عمل AI
 
-**الوصف المختصر**: تحدّث مع الذكاء الاصطناعي واحفظ ما تتعلمه في ملاحظات وشرائح وسبورات.
+**الوصف المختصر**: اسأل الذكاء الاصطناعي دون اختيار نموذج. أنشئ ملاحظات وشرائح وسبورات.
 
 **الوصف الكامل**:
 
 يجمع NoteFable دردشة الذكاء الاصطناعي ومساحة العمل في مكان واحد. احفظ الإجابات كملاحظات، وأنشئ مجموعات شرائح، ورتّب أفكارك على السبورات، فلا يضيع ما تتعلمه في سجل المحادثات.
 
 اسأل عن أي شيء
-• تحدّث مع عدة نماذج ذكاء اصطناعي (OpenAI GPT وAnthropic Claude وGoogle Gemini وDeepSeek) واختر مدى عمق تفكير كل منها.
+• يختار وضع Auto الافتراضي نموذج المحادثة وعمق التفكير بناءً على سؤالك. ويمكنك اختيار OpenAI GPT أو Anthropic Claude أو Google Gemini أو DeepSeek وضبط عمق التفكير بنفسك.
 • أملِ سؤالك وعدّل النص قبل إرساله.
 • يجلب البحث المدمج على الويب تلقائيًا إجابات حديثة مع مصادرها عند الحاجة (النماذج المدعومة). أرسل رابط صفحة ويب عامة واطلب من الذكاء الاصطناعي قراءتها.
 • أرفق صورًا وملفات PDF وملفات نصية واسأل عن محتواها.
-• أنشئ الصور وعدّلها من وصف نصي.
+• أنشئ الصور وعدّلها بوصف نصي وأضف صورًا مرجعية إن شئت. يُختار نموذج الصور بشكل مستقل عن نموذج المحادثة.
 
 احفظه في مساحة العمل
 • احفظ أي إجابة كملاحظة، أو حوّل محادثة كاملة إلى صفحة.
@@ -777,18 +777,18 @@ AI संदेशों और इमेज की दैनिक और म�
 
 **Uygulama adı**: NoteFable: AI Çalışma Alanı
 
-**Kısa açıklama**: Yapay zekâyla sohbet et; öğrendiklerini not, slayt ve beyaz tahtada sakla.
+**Kısa açıklama**: Model seçmeden yapay zekâya sor. Not, slayt ve beyaz tahta oluştur.
 
 **Tam açıklama**:
 
 NoteFable yapay zekâ sohbetini ve Çalışma alanını birleştirir. Yanıtları not olarak sakla, slayt hazırla ve fikirlerini beyaz tahtada düzenle.
 
 HER ŞEYİ SOR
-• Birden fazla yapay zekâ modeliyle (OpenAI GPT, Anthropic Claude, Google Gemini ve DeepSeek) sohbet et ve her birinin ne kadar derin düşüneceğini seç.
+• Varsayılan Auto modu, sorduğun soruya göre modeli ve düşünme düzeyini seçer. İstersen OpenAI GPT, Anthropic Claude, Google Gemini veya DeepSeek arasından seçim yapıp düşünme düzeyini kendin ayarlayabilirsin.
 • Sorunu sesle yaz ve göndermeden önce metni düzenle.
-• Yerleşik web araması gerektiğinde kaynaklarıyla birlikte güncel yanıtlar getirir (desteklenen modeller). Herkese açık bir web sayfasının bağlantısını gönderip yapay zekâdan sayfayı okumasını iste.
+• Yapay zekâ, bağlantısını paylaştığın herkese açık sayfaları okur. Bazı modeller web’de arama yapıp kaynak gösterir.
 • Fotoğraf, PDF ve metin dosyası ekleyip içerikleri hakkında soru sor.
-• Metin açıklamasından görsel oluştur ve düzenle.
+• Metinle görsel oluştur ve düzenle. İstersen örnek görsel ekle. Görsel modeli ayrı seçilir.
 
 ÇALIŞMA ALANINDA SAKLA
 • Herhangi bir yanıtı not olarak kaydet ya da bütün bir sohbeti sayfaya dönüştür.
@@ -828,18 +828,18 @@ Gizlilik politikası: https://notefable.com/privacy
 
 **Название приложения**: NoteFable: ИИ-пространство
 
-**Краткое описание**: Общайтесь с ИИ и сохраняйте знания в заметках, презентациях и на досках.
+**Краткое описание**: Задайте вопрос ИИ без выбора модели. Создавайте заметки, слайды и доски.
 
 **Полное описание**:
 
-NoteFable объединяет ИИ-чат и ваше «Пространство» в одном месте. Сохраняйте ответы как заметки, создавайте презентации и раскладывайте идеи на досках, чтобы узнанное не терялось в истории переписки.
+NoteFable объединяет чат с ИИ и ваше «Пространство». Сохраняйте ответы как заметки, создавайте презентации и упорядочивайте идеи на досках.
 
 СПРАШИВАЙТЕ О ЧЁМ УГОДНО
-• Общайтесь с несколькими ИИ-моделями (OpenAI GPT, Anthropic Claude, Google Gemini и DeepSeek) и выбирайте, насколько глубоко каждая рассуждает.
+• По умолчанию Auto подбирает модель и глубину рассуждений под ваш вопрос. Вы также можете выбрать OpenAI GPT, Anthropic Claude, Google Gemini или DeepSeek и настроить глубину рассуждений вручную.
 • Продиктуйте вопрос и отредактируйте текст перед отправкой.
-• Встроенный веб-поиск при необходимости сам находит актуальные ответы с источниками (поддерживаемые модели). Отправьте ссылку на общедоступную веб-страницу и попросите ИИ прочитать её.
+• ИИ читает общедоступные страницы по ссылке. Модели с веб-поиском при необходимости находят и указывают источники.
 • Прикрепляйте фото, PDF и текстовые файлы и задавайте вопросы по ним.
-• Создавайте и редактируйте изображения по текстовому описанию.
+• Создавайте и редактируйте изображения по описанию. При желании добавьте примеры. Модель для изображений выбирается отдельно.
 
 ВСЁ В «ПРОСТРАНСТВЕ»
 • Сохраняйте любой ответ как заметку или превращайте весь чат в страницу.
