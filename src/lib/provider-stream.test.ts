@@ -199,3 +199,70 @@ it("does not silently drop the second of two different image requests", async ()
   expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(output.at(-1)).toEqual({ type: "response.completed" });
 });
+
+function action(provider: UpstreamProvider, id: string, name: string, input: object) {
+  if (provider === "anthropic") return [
+    { type: "content_block_start", index: 0, content_block: { type: "tool_use", id, name, input: {} } },
+    { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify(input) } },
+    { type: "content_block_stop", index: 0 },
+    { type: "message_delta", delta: { stop_reason: "tool_use" } }, { type: "message_stop" },
+  ];
+  if (provider === "gemini") return [
+    { event_type: "step.start", index: 0, step: { type: "function_call", id, name } },
+    { event_type: "step.delta", index: 0, delta: { type: "arguments_delta", arguments: JSON.stringify(input) } },
+    { event_type: "step.stop", index: 0 }, completed("requires_action"),
+  ];
+  return [{ type: "response.completed", response: { output: [{ type: "function_call", call_id: id, name, arguments: JSON.stringify(input) }] } }];
+}
+
+describe.each(["openai", "deepseek", "anthropic", "gemini"] as const)("%s delivery windows", provider => {
+  it("reclaims silent reasoning time, submits the checked draft once and wraps up", async () => {
+    vi.useFakeTimers();
+    const cancel = vi.fn();
+    const source = action(provider, "draft", "propose_note_edit", { noteId: "p", version: 4, draft: true });
+    const submit = action(provider, "submit", "finish_page_draft", { noteId: "draft:x", version: 2, action: "submit", checks: [] });
+    fetchMock.mockResolvedValueOnce(new Response(encode(source)))
+      .mockResolvedValueOnce(new Response(new ReadableStream({ cancel })))
+      .mockResolvedValueOnce(new Response(encode(submit)))
+      .mockResolvedValueOnce(new Response(encode(answer(provider, "Delivered."))));
+    const runner = vi.fn<ToolRunner>()
+      .mockResolvedValueOnce({ content: "draft:x", hasDrafts: true, label: "Draft" })
+      .mockResolvedValueOnce({ content: "applied", label: "Applied", events: [{ type: "notefable.proposal", status: "applied" }] });
+    const output = run(provider, runner, Date.now() + 70_000);
+    await vi.advanceTimersByTimeAsync(24_999);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(cancel).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    const events = await output;
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(runner.mock.calls.map(([name]) => name)).toEqual(["propose_note_edit", "finish_page_draft"]);
+    expect(events.filter(e => e.type === "notefable.proposal")).toHaveLength(1);
+    expect(events.at(-1)?.type).toBe("response.completed");
+    expect(events.map(e => e.delta).join("")).toBe("Delivered.");
+  });
+
+  it("does not replay a continuation once text has been shown", async () => {
+    vi.useFakeTimers();
+    const cancel = vi.fn();
+    const source = action(provider, "read", "read_note", { noteId: "p" });
+    const messages = answer(provider, "First part.");
+    let pending!: ReadableStreamDefaultController<Uint8Array>;
+    fetchMock.mockResolvedValueOnce(new Response(encode(source)))
+      .mockResolvedValueOnce(new Response(new ReadableStream({
+        start(controller) {
+          pending = controller;
+          controller.enqueue(Buffer.from(encode(messages.slice(0, -1))));
+        },
+        cancel,
+      })));
+    const output = run(provider, async () => ({ content: "v1", label: "Read" }), Date.now() + 70_000);
+    await vi.advanceTimersByTimeAsync(52_000);
+    expect(cancel).not.toHaveBeenCalled();
+    pending.enqueue(Buffer.from(encode(messages.slice(-1))));
+    const events = await output;
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(events.map(e => e.delta).join("")).toBe("First part.");
+    expect(events.at(-1)?.type).toBe("response.completed");
+  });
+});

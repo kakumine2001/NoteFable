@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { extractCanvasSegments } from "@/lib/canvas-document";
-import type { ToolDefinition, ToolRun } from "@/lib/chat-tools";
+import type { DraftRef, ToolDefinition, ToolRun } from "@/lib/chat-tools";
 import { logHarness, safeErrorFields } from "@/lib/harness-log";
 import { fmt, type Translate } from "@/lib/i18n/translate";
 import { MAX_ATTACHMENT_IMAGES_PER_PROPOSAL } from "@/lib/note-attachments";
@@ -54,7 +54,6 @@ const MAX_BYTES = 16 * 1024 * 1024;
 type Initial = { kind: "EDIT"; page: AdapterPage; draft: EditDraft; confirm?: boolean } | { kind: "CREATE"; draft: CreateDraft };
 type Revision = { page: AdapterPage; draft: EditDraft | CreateDraft; bytes: number; write?: ProposalWrite };
 type Entry = { initial: Initial; revisions: Revision[]; submitting?: boolean; retained?: Set<string> };
-export type DraftRef = { noteId: string; version: number };
 export type DraftSubmission = { write: ProposalWrite; isClosed: () => boolean; saved: () => void };
 
 function current(entry: Entry) {

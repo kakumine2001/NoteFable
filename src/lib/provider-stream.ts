@@ -1,4 +1,6 @@
-import { DISCARD_ACTIVITY_EVENT } from "@/lib/chat-activity";
+import { DISCARD_ACTIVITY_EVENT, retryableActivityId } from "@/lib/chat-activity";
+import type { ToolBudget } from "@/lib/tool-budget";
+import type { AnswerStats } from "@/lib/answer-stats";
 import { MAX_ROUND_RETRIES } from "@/lib/chat-tools";
 import {
   UPSTREAM_RETRY, UpstreamError, hasTimeForRetry, logUpstreamError, parseStreamEvent, sleepUnlessAborted,
@@ -112,4 +114,92 @@ export async function retryProviderRound(
   await sleepUnlessAborted(wait, signal);
   signal.throwIfAborted();
   if (!hasTimeForRetry(deadlineAt)) throw failure;
+}
+
+// The first request is opened before handing a stream to the route. Reuse it
+// once, then time each continuation from the start of its HTTP request. Only
+// a complete provider round can reach the tool executor.
+export function providerRounds<ResponseType>({
+  provider, initial, request, signal, send, deadlineAt, budget, stats,
+}: {
+  provider: UpstreamProvider;
+  initial: ResponseType;
+  request: (signal: AbortSignal) => Promise<ResponseType>;
+  signal: AbortSignal;
+  send: (event: object) => void;
+  deadlineAt?: number;
+  budget: ToolBudget;
+  stats?: AnswerStats;
+}) {
+  let first: ResponseType | undefined = initial;
+  let round = -1;
+  let retries = 0;
+  let attempts = 0;
+  return async function read<T>(
+    parse: (response: ResponseType, attempt: {
+      signal: AbortSignal; id: string; scope: string; emit: (event: object) => void; requestId?: string;
+    }) => Promise<T>,
+    redirect?: () => void,
+  ): Promise<T> {
+    round++;
+    for (;;) {
+      signal.throwIfAborted();
+      const shown = new Set<string>();
+      const completedSearches = new Set<string>();
+      let visible = false;
+      let received = false;
+      const until = redirect ? budget.interruptAt : undefined;
+      const cutoff = new AbortController();
+      const local = until === undefined ? signal : AbortSignal.any([signal, cutoff.signal]);
+      const timer = until === undefined ? undefined : setTimeout(() => cutoff.abort(), Math.max(0, until - Date.now()));
+      const scope = `${round}-${attempts}`;
+      const attempt = {
+        signal: local, scope, id: attempts ? scope : String(round), requestId: undefined as string | undefined,
+        emit(event: object) {
+          const { type, item } = event as { type?: string; item?: { type?: string; id?: string } };
+          if (type === "response.output_item.done" && item?.type === "web_search_call") {
+            completedSearches.add(item.id ?? String(completedSearches.size));
+          }
+          if (type === "response.output_text.delta" || type === "response.output_text.annotation.added") {
+            visible = true;
+            clearTimeout(timer);
+          }
+          const id = retryableActivityId(event as Parameters<typeof retryableActivityId>[0]);
+          if (id) shown.add(id);
+          send(event);
+        },
+      };
+      try {
+        const response = first ?? await request(local);
+        first = undefined;
+        received = true;
+        if (response instanceof Response) attempt.requestId = response.headers.get("request-id") ?? response.headers.get("x-goog-request-id") ?? undefined;
+        return await parse(response, attempt);
+      } catch (error) {
+        clearTimeout(timer);
+        if (signal.aborted) throw error;
+        // Successful rounds report native usage in the provider adapter.
+        // A failed or interrupted stream may already have spent searches.
+        budget.recordSearches(completedSearches.size, stats);
+        if (cutoff.signal.aborted && !visible && redirect) {
+          // No output or native tool side effect was delivered. Replay only
+          // the last complete exchange, now asking for submission or an answer.
+          if (shown.size) send({ type: DISCARD_ACTIVITY_EVENT, ids: [...shown] });
+          budget.interrupt();
+          redirect();
+        } else {
+          // HTTP errors already went through fetchUpstream's retry policy.
+          if (!received || budget.searchLimit) throw error;
+          await retryProviderRound(provider, error, {
+            signal, visible, round, roundRetries: retries, deadlineAt, requestId: attempt.requestId, shown, send,
+          });
+          retries++;
+          if (stats) stats.retries++;
+        }
+        attempts++;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  };
 }

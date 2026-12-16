@@ -7,7 +7,7 @@ This directory contains golden-task evaluations for NoteFable's real chat and Wo
 Every evaluation invokes the real `POST` handler of `src/app/api/chat/route.ts` in-process, exercising:
 
 - The real system prompt produced by `buildInstructions()` inside `src/app/api/chat/route.ts`
-- The real tool definitions and tool-calling loops (`src/lib/responses-tool-loop.ts`, `src/lib/anthropic-messages.ts`)
+- The real tool definitions and tool-calling loops (`src/lib/tool-budget.ts`, `src/lib/responses-tool-loop.ts`, `src/lib/anthropic-messages.ts`, `src/lib/gemini-interactions.ts`)
 - The real Workspace page tools (`src/lib/page-ai/tools.ts`, `proposals.ts`, note / whiteboard / slides adapters)
 - The real document edit engines and validators (`src/lib/page-edit.ts`, `src/lib/note-document.ts`, `src/lib/whiteboard/ai-edit.ts`, `src/lib/slides/ai-edit.ts`, `src/lib/canvas-document.ts`)
 
@@ -46,7 +46,7 @@ The long-note case checks that the reader can reach the last block after the fir
 
 Provider HTTP responses are served from per-case SSE fixtures across OpenAI Responses, Anthropic Messages, DeepSeek Responses, and Google Gemini Interactions formats. The public webpage case uses a local text fixture in scripted mode and reads the IANA page in live mode. No network requests or API keys are used in scripted mode.
 
-Two additional scripted cases exercise the tool budget on all four providers. One follows nine linked lesson logs and totals the actual results. The other repeatedly reads an unchanged log and checks that the next request disables tools after the third read. These cases simulate specific provider behavior and run only offline.
+Three additional scripted cases exercise the tool budget on all four providers. They follow nine linked lesson logs, stop redundant reads after the third unchanged result, and recover an earlier drawing after a replacement uses a stale version. These cases simulate specific provider behavior and run only offline.
 
 ```bash
 # Runs scripted mode (also safe in CI)

@@ -3,9 +3,9 @@ import { draftReviewer } from "@/lib/page-ai/draft-review";
 import { rankContext } from "@/lib/rank-context";
 import { runPageTool } from "@/lib/page-ai/tools";
 import { createPageImageBudget } from "@/lib/page-ai/adapter";
-import { PageDrafts, type DraftRef } from "@/lib/page-ai/drafts";
+import { PageDrafts } from "@/lib/page-ai/drafts";
 import { allAdapters } from "@/lib/page-ai/registry";
-import type { ToolRun } from "@/lib/chat-tools";
+import type { ToolRunner } from "@/lib/chat-tools";
 import type { AttachedContextNote } from "@/lib/chat-attached-notes";
 import type { ProjectContext } from "@/lib/chat-project-context";
 import type { ModelProvider } from "@/lib/models";
@@ -134,7 +134,7 @@ export function createToolRunner({
   const reviewDraft = automatic && userRequest && canCorrectDraft ? draftReviewer(userRequest, canCorrectDraft) : undefined;
   let translator: Promise<Translate> | undefined;
   let imageBudget: ReturnType<typeof pageImageBudgetForInput> | undefined;
-  const run = async (name: string, args: unknown, readSignal?: AbortSignal, replacement?: DraftRef): Promise<ToolRun> => {
+  const run: ToolRunner = async (name, args, readSignal, replacement) => {
     if (editToolNames.has(name)) {
       const target = (args as { noteId?: unknown } | null)?.noteId;
       const pageId = typeof target === "string" ? target.trim().slice(0, 200) : "";

@@ -34,8 +34,8 @@ export const imageTool: ToolDefinition = {
 // provider loop. The route fulfills the request after validating the stream.
 export function withImageTool(next: ToolRunner) {
   let pending: ImageRequest | undefined;
-  const run: ToolRunner = async (name, input, signal) => {
-    if (name !== imageTool.name) return next(name, input, signal);
+  const run: ToolRunner = async (name, input, signal, replacement) => {
+    if (name !== imageTool.name) return replacement ? next(name, input, signal, replacement) : next(name, input, signal);
     const { prompt, source, answer } = (input ?? {}) as Partial<ImageRequest>;
     if (pending || typeof prompt !== "string" || !prompt.trim() || prompt.length > MAX_IMAGE_PROMPT_CHARS ||
       !source || !sources.includes(source) || typeof answer !== "string") {

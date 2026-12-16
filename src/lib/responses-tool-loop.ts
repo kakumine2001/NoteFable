@@ -1,10 +1,11 @@
 import {
-  MAX_TOOL_ROUNDS, draftRoundLimit, STEP_LIMIT_MESSAGE, isNearDeadline, readToolArguments, runToolCalls, storedToolText,
-  toResponsesToolOutput, withBudgetNote, type ToolCall, type ToolDefinition, type ToolRunner,
+  readToolArguments, storedToolText,
+  toResponsesToolOutput, type ToolCall, type ToolDefinition, type ToolRunner,
 } from "@/lib/chat-tools";
 import { closeQuietly } from "@/lib/sse";
-import { readProviderStream, retryProviderRound } from "@/lib/provider-stream";
-import { retryableActivityId, scopeActivityEvent } from "@/lib/chat-activity";
+import { providerRounds, readProviderStream } from "@/lib/provider-stream";
+import { ToolBudget } from "@/lib/tool-budget";
+import { scopeActivityEvent } from "@/lib/chat-activity";
 import { msg } from "@/lib/i18n/translate";
 import { addResponsesUsage, failureKind, noteRequestId, type AnswerStats } from "@/lib/answer-stats";
 import { INVALID_TOOL_RESPONSE_MESSAGE } from "@/lib/tool-markup-guard";
@@ -42,6 +43,7 @@ export async function createResponsesToolStream({
   provider = "openai",
   deadlineAt,
   stats,
+  budget = new ToolBudget({ deadlineAt }),
 }: {
   body: ResponsesBody;
   request: (body: ResponsesBody, signal: AbortSignal) => Promise<ReadableStream<Uint8Array>>;
@@ -56,15 +58,16 @@ export async function createResponsesToolStream({
   deadlineAt?: number;
   // 回答の集計（要求・送り直し・トークン・ツールの結果）。HTTP の送り直しと要求 ID は、呼び出し側が request に渡す口で数える。
   stats?: AnswerStats;
+  budget?: ToolBudget;
 }) {
   const abort = new AbortController();
   if (signal?.aborted) abort.abort();
   signal?.addEventListener("abort", () => abort.abort(), { once: true });
-  const post = (next: ResponsesBody) => {
+  const post = (requestSignal: AbortSignal) => {
     if (stats) stats.requests += 1;
-    return request(next, abort.signal);
+    return request(body, requestSignal);
   };
-  let upstream = await post(body);
+  const initial = await post(abort.signal);
   const encoder = new TextEncoder();
 
   return new ReadableStream<Uint8Array>({
@@ -73,80 +76,64 @@ export async function createResponsesToolStream({
       let answered = false;
       let separateNextText = false;
       let context: Item[] | undefined;
-      let roundRetries = 0;
-      // いまの要求がツールなしのまとめ（tool_choice none）か。
-      let finalRequest = false;
+      let redirect: (() => void) | undefined;
+      const read = providerRounds({ provider, initial, request: post, signal: abort.signal, send, deadlineAt, budget, stats });
       try {
-        let limit = MAX_TOOL_ROUNDS;
-        for (let round = 0; round < limit; round++) {
-          // このラウンドで受け取った内容。送り直すたびに作り直す（forward の中から書き込むので、オブジェクトにまとめる）。
-          let got: { items: Item[]; output?: Item[]; completed?: StreamEvent; incomplete?: boolean } = { items: [] };
-          for (;;) {
-            got = { items: [] };
-            // このラウンドで本文・出典を画面へ流したか。流したあとの失敗は送り直さない（同じ文が 2 度出るため）。
+        for (;;) {
+          const got = await read(async (upstream, attempt) => {
+            const got: { items: Item[]; output?: Item[]; completed?: StreamEvent; incomplete?: boolean } = { items: [] };
             let visible = false;
-            // この試行で流した推論・検索の途中経過の ID。送り直すときは、呼び出し側に保存から外させる（重複して残らないように）。
-            const shown = new Set<string>();
-            try {
-              await readProviderStream<StreamEvent>(provider, upstream, abort.signal, (event) => {
-                if (event.type === "error" || event.type === "response.failed") throw upstreamStreamError(provider, event);
-                if (event.type === "response.output_item.done" && event.item) got.items.push(event.item);
-                if (event.type === "response.incomplete" || event.type === "response.completed") {
-                  addResponsesUsage(stats, event.response?.usage);
-                  noteRequestId(stats, event.response?.id);
-                }
-                if (event.type === "response.incomplete" || (event.type === "response.completed" && event.response?.status === "incomplete")) {
-                  got.incomplete = true;
-                  send({ ...event, type: "response.incomplete" });
-                  return true;
-                }
-                if (event.type === "response.completed") {
-                  if (event.response?.error || (event.response?.status && event.response.status !== "completed")) {
-                    throw upstreamStreamError(provider, { type: "response.failed", response: event.response });
-                  }
-                  got.completed = event;
-                  if (Array.isArray(event.response?.output)) got.output = event.response.output;
-                  return true;
-                }
-                // notefable.* は自前のツール実行からだけ出す。上流からの同名イベントは通さない。
-                if (event.type?.startsWith("notefable.")) return;
-                // このループは custom_tool_call へ返答できない。どのモデルでもツール実行の前に失敗にする。
-                if (event.item?.type === "custom_tool_call" || event.type?.startsWith("response.custom_tool_call")) {
-                  throw new Error(INVALID_TOOL_RESPONSE_MESSAGE);
-                }
-                if (isFunctionCall(event.item) || event.type?.startsWith("response.function_call_arguments.")) return;
-                if (event.type === "response.output_text.annotation.added") visible = true;
-                if (event.type === "response.output_text.delta") {
-                  if (event.delta == null || event.delta === "") return;
-                  if (typeof event.delta !== "string") {
-                    throw new UpstreamError({ provider, category: "network", retryable: true, raw: "invalid text delta" });
-                  }
-                  visible = true;
-                  if (separateNextText) checkText?.("\n\n");
-                  checkText?.(event.delta);
-                  if (separateNextText) send({ type: "response.output_text.delta", delta: "\n\n" });
-                  separateNextText = false;
-                  answered = true;
-                }
-                // 推論・検索の ID はラウンドと試行ごとに分ける（送り直しで外すのを、この試行の分だけにするため）。
-                const activity = event as Parameters<typeof scopeActivityEvent>[0];
-                const scoped = scopeActivityEvent(activity, `${round}-${roundRetries}`);
-                const activityId = retryableActivityId(scoped);
-                if (activityId) shown.add(activityId);
-                send(scoped);
-              });
-              // 完了も未完了（出力の上限など）も届かずに切れた：接続の途中切断として扱い、何も流していなければ送り直す。
-              if (!got.completed && !got.incomplete && !visible) {
-                throw new UpstreamError({ provider, category: "network", retryable: true, raw: "stream ended before response.completed" });
+            await readProviderStream<StreamEvent>(provider, upstream, attempt.signal, (event) => {
+              if (event.type === "error" || event.type === "response.failed") throw upstreamStreamError(provider, event);
+              if (event.type === "response.output_item.done" && event.item) got.items.push(event.item);
+              if (event.type === "response.incomplete" || event.type === "response.completed") {
+                addResponsesUsage(stats, event.response?.usage);
+                noteRequestId(stats, event.response?.id);
               }
-              break;
-            } catch (error) {
-              await retryProviderRound(provider, error, { signal: abort.signal, visible, round, roundRetries, deadlineAt, shown, send });
-              roundRetries += 1;
-              if (stats) stats.retries += 1;
-              upstream = await post(body);
+              if (event.type === "response.incomplete" || (event.type === "response.completed" && event.response?.status === "incomplete")) {
+                got.incomplete = true;
+                send({ ...event, type: "response.incomplete" });
+                return true;
+              }
+              if (event.type === "response.completed") {
+                if (event.response?.error || (event.response?.status && event.response.status !== "completed")) {
+                  throw upstreamStreamError(provider, { type: "response.failed", response: event.response });
+                }
+                got.completed = event;
+                if (Array.isArray(event.response?.output)) got.output = event.response.output;
+                return true;
+              }
+              // notefable.* は自前のツール実行からだけ出す。上流からの同名イベントは通さない。
+              if (event.type?.startsWith("notefable.")) return;
+              // このループは custom_tool_call へ返答できない。どのモデルでもツール実行の前に失敗にする。
+              if (event.item?.type === "custom_tool_call" || event.type?.startsWith("response.custom_tool_call")) {
+                throw new Error(INVALID_TOOL_RESPONSE_MESSAGE);
+              }
+              if (isFunctionCall(event.item) || event.type?.startsWith("response.function_call_arguments.")) return;
+              if (event.type === "response.output_text.annotation.added") visible = true;
+              if (event.type === "response.output_text.delta") {
+                if (event.delta == null || event.delta === "") return;
+                if (typeof event.delta !== "string") {
+                  throw new UpstreamError({ provider, category: "network", retryable: true, raw: "invalid text delta" });
+                }
+                visible = true;
+                if (separateNextText) checkText?.("\n\n");
+                checkText?.(event.delta);
+                if (separateNextText) send({ type: "response.output_text.delta", delta: "\n\n" });
+                separateNextText = false;
+                answered = true;
+              }
+              // 推論・検索の ID はラウンドと試行ごとに分ける（送り直しで外すのを、この試行の分だけにするため）。
+              const activity = event as Parameters<typeof scopeActivityEvent>[0];
+              const scoped = scopeActivityEvent(activity, attempt.scope);
+              attempt.emit(scoped);
+            });
+            // 完了も未完了（出力の上限など）も届かずに切れた：接続の途中切断として扱い、何も流していなければ送り直す。
+            if (!got.completed && !got.incomplete && !visible) {
+              throw new UpstreamError({ provider, category: "network", retryable: true, raw: "stream ended before response.completed" });
             }
-          }
+            return got;
+          }, redirect);
           // 完了イベントがない場合（途中終了など）は、ここまでの内容だけを渡して呼び出し側に判定させる。
           const { items, output, completed } = got;
           if (!completed) return closeQuietly(controller);
@@ -161,7 +148,7 @@ export async function createResponsesToolStream({
               throw new Error(INVALID_TOOL_RESPONSE_MESSAGE);
             }
           }
-          if (stats) stats.webSearches += roundItems.filter((item) => item.type === "web_search_call").length;
+          budget.recordSearches(roundItems.filter((item) => item.type === "web_search_call").length, stats);
           const compactIndex = roundItems.findLastIndex((item) => item.type === "compaction");
           if (compactIndex >= 0) context = roundItems.slice(compactIndex);
           else context?.push(...roundItems);
@@ -177,26 +164,24 @@ export async function createResponsesToolStream({
             return closeQuietly(controller);
           }
           if (!runTool) throw new Error(msg("The model requested an unavailable tool. Please retry."));
-          // ツールなしのまとめでもまだツールを求めた：結果をモデルに見せられないので実行しない（文脈も保存しない）。
-          if (finalRequest || round >= limit - 1) throw new Error(STEP_LIMIT_MESSAGE);
-          const ran = await runToolCalls(calls, runTool, send, { signal: abort.signal, outcomes: stats?.tools });
+          const ran = await budget.execute(calls, runTool, send, abort.signal, stats);
           if (abort.signal.aborted) return closeQuietly(controller);
           if (ran.some(run => run.finishAnswer)) {
             send({ type: "response.completed" });
             return closeQuietly(controller);
           }
-          // 期限はツールを実行したあとに見る（長いツールのあとに通常の要求を始めると、期限で切られるため）。
-          limit = draftRoundLimit(limit, ran);
-          const wrapUp = round >= limit - 2 || isNearDeadline(deadlineAt);
-          const runs = withBudgetNote(ran, { round, wrapUp, limit });
-          const results = runs.map((run, index) => ({ type: "function_call_output", call_id: calls[index].id, output: toResponsesToolOutput(run) }));
-          // 再送時に function_call だけが残らないよう、コンテキストにも結果を組で入れる。保存する文脈には予覧の画像を残さない（本文だけ）。
-          context?.push(...runs.map((run, index) => ({ type: "function_call_output", call_id: calls[index].id, output: storedToolText(run) })));
           separateNextText = answered;
-          // まとめの要求も tools は送り続ける（履歴の function_call を有効なままにするため）。選択だけを none にする。
-          body = { ...body, ...(body.tools ? { tool_choice: wrapUp ? "none" : "auto" } : {}), input: [...body.input, ...roundItems, ...results] };
-          finalRequest = wrapUp;
-          upstream = await post(body);
+          const previous = body;
+          const position = context?.length;
+          redirect = () => {
+            const runs = budget.annotate(ran);
+            const results = runs.map((run, index) => ({ type: "function_call_output", call_id: calls[index].id, output: toResponsesToolOutput(run) }));
+            // Replacing the delivery instruction cannot duplicate a call or its output.
+            if (context && position !== undefined) context.splice(position, runs.length,
+              ...runs.map((run, index) => ({ type: "function_call_output", call_id: calls[index].id, output: storedToolText(run) })));
+            body = { ...previous, ...(previous.tools ? { tool_choice: budget.final ? "none" : "auto" } : {}), input: [...previous.input, ...roundItems, ...results] };
+          };
+          redirect();
         }
       } catch (error) {
         if (abort.signal.aborted) return closeQuietly(controller);

@@ -5,6 +5,7 @@ import { createResponsesToolStream, toResponsesTools } from "@/lib/responses-too
 import { MAX_WEB_SEARCHES_PER_REQUEST, type ToolDefinition, type ToolRunner } from "@/lib/chat-tools";
 import type { ModelOption, ReasoningEffort } from "@/lib/models";
 import { ToolMarkupGuard } from "@/lib/tool-markup-guard";
+import type { ToolBudget } from "@/lib/tool-budget";
 import { upstreamHooks, type AnswerStats } from "@/lib/answer-stats";
 import {
   buildDeepSeekResponsesRequest,
@@ -105,6 +106,7 @@ export type OpenProviderStreamOptions = {
   signal: AbortSignal;
   deadlineAt: number;
   stats: AnswerStats;
+  budget?: ToolBudget;
   onProviderContext: (providerContext: string) => void;
 };
 
@@ -126,7 +128,7 @@ export function openProviderStream({
   runTool,
   signal,
   deadlineAt,
-  stats,
+  stats, budget,
   onProviderContext,
 }: OpenProviderStreamOptions): Promise<ReadableStream<Uint8Array>> {
   if (modelOption.provider === "anthropic") {
@@ -150,7 +152,7 @@ export function openProviderStream({
       (items) => { onProviderContext(serializeCompaction("anthropic", upstreamModel, items, coveredMessageIds)); },
       runTool,
       signal,
-      { deadlineAt, stats },
+      { deadlineAt, stats, budget },
     );
   }
   if (modelOption.provider === "gemini") {
@@ -166,7 +168,7 @@ export function openProviderStream({
       }),
       runTool,
       signal,
-      { deadlineAt, stats },
+      { deadlineAt, stats, budget },
     );
   }
   if (modelOption.provider === "deepseek") {
@@ -191,7 +193,7 @@ export function openProviderStream({
       signal,
       provider: "deepseek",
       deadlineAt,
-      stats,
+      stats, budget,
     });
   }
   return createResponsesToolStream({
@@ -213,6 +215,6 @@ export function openProviderStream({
     signal,
     provider: "openai",
     deadlineAt,
-    stats,
+    stats, budget,
   });
 }

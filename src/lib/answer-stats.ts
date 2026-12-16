@@ -11,7 +11,7 @@ export type AnswerUsage = { input: number; cachedInput: number; cacheWrite: numb
 // ツール 1 回の結果。code はうまくいかなかった理由の種類（ok のときは無し）。
 export type ToolOutcome = { name: string; ok: boolean; code?: ToolOutcomeCode; ms: number };
 export type ToolOutcomeCode =
-  | "error" | "threw" | "transient" | "timeout" | "stopped" | "invalid_args" | "too_many" | "duplicate" | "pending_proposal";
+  | "error" | "threw" | "transient" | "timeout" | "stopped" | "invalid_args" | "too_many" | "duplicate" | "pending_proposal" | "reserved" | "replacement_failed";
 
 export type AnswerStats = {
   // 上流へ送った要求の数（ラウンドの送り直しを含む。HTTP の送り直しは retries だけに数える）。

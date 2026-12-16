@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { Prisma } from "@/generated/prisma/client";
 import { listProjectSummaries } from "@/lib/chat-project-api";
-import type { ToolDefinition, ToolRun } from "@/lib/chat-tools";
+import type { DraftRef, ToolDefinition, ToolRun } from "@/lib/chat-tools";
 import { rankCandidates, type ContextRanker } from "@/lib/context-ranking";
 import { extractCanvasSegments, parseCanvasSegments, searchableBlocks } from "@/lib/canvas-document";
 import { listChatAttachments } from "@/lib/note-attachments";
@@ -18,7 +18,7 @@ import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
 import { parseSearchTerms } from "@/types/search";
 import { fmt, msg } from "@/lib/i18n/translate";
 import { AdapterError, createPageImageBudget, MAX_READ_CHARS, MAX_READ_IDS, parseOptionalId, type AdapterContext, type AdapterPage, type CreateDraft, type EditDraft, type PageAdapter, type PageImageBudget } from "@/lib/page-ai/adapter";
-import { FINISH_DRAFT_TOOL, isDraftId, withDraftOption, type DraftRef, type DraftSubmission, type PageDrafts } from "./drafts";
+import { FINISH_DRAFT_TOOL, isDraftId, withDraftOption, type DraftSubmission, type PageDrafts } from "./drafts";
 import { verifyDraft } from "./verify";
 import { safeSlice, safeStart } from "@/lib/page-ai/clip";
 import { applyProposal, proposalView, saveProposal, type ProposalView, type ProposalWrite, type SaveInput } from "@/lib/page-ai/proposals";
@@ -908,7 +908,7 @@ export async function runPageTool(name: string, value: unknown, ctx: ToolContext
       }
       if (ctx.signal?.aborted) return answerStopped();
       const { base, appendOnly } = activeDrafts(ctx).read(replacement.noteId, replacement.version);
-      if (!base || base.kind !== adapter.kind || base.id !== raw.noteId) {
+      if (!base || base.kind !== adapter.kind || base.id !== input(value, "noteId")) {
         return toolError("The draft does not belong to this page. Check the page and draft IDs.");
       }
       return await runEdit(adapter, value, ctx, Boolean(appendOnly));
