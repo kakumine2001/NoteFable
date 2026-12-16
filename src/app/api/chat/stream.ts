@@ -7,7 +7,7 @@ import { refundUsage } from "@/lib/usage-limits";
 import { pageToolDefinitions } from "@/lib/page-ai/tools";
 import { withNotes, type UserTimeZone } from "@/lib/chat-turn-context";
 import type { Locale } from "@/lib/i18n/locale";
-import { STOP_DRAIN_GRACE_MS, toolStepsLeft, WRAP_UP_MARGIN_MS } from "@/lib/chat-tools";
+import { MAX_DRAFT_ROUNDS, STOP_DRAIN_GRACE_MS, toolStepsLeft, WRAP_UP_MARGIN_MS } from "@/lib/chat-tools";
 import { toDbReasoning } from "@/lib/models";
 import { prisma } from "@/lib/prisma";
 import { applyActivityEvent, contextActivityEvent, discardActivitySteps, parseActivityEvent, type ActivityEvent, type ActivityStep } from "@/lib/chat-activity";
@@ -328,7 +328,7 @@ export function streamChatAnswer(
               userRequest: splitQuotedMessage(message).body,
               automatic: turn.automatic,
               deadlineAt,
-              canCorrectDraft: () => toolStepsLeft(stats.requests - 1) >= 2 && deadlineAt - Date.now() > WRAP_UP_MARGIN_MS + 20_000 && !stop.signal.aborted,
+              canCorrectDraft: () => toolStepsLeft(stats.requests - 1, MAX_DRAFT_ROUNDS) >= 2 && deadlineAt - Date.now() > WRAP_UP_MARGIN_MS + 20_000 && !stop.signal.aborted,
               uiLocale,
               sessionId,
               replacedIds,

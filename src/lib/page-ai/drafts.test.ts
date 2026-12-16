@@ -393,6 +393,28 @@ describe("answer-scoped edit sessions", () => {
     expect(db.apply).not.toHaveBeenCalled();
   });
 
+  it.each(["resize", "group", "link"])("rejects a non-standalone %s after recovering a drawing", async change => {
+    const { buildWhiteboardScene } = await import("@/lib/whiteboard/ai-scene");
+    const board = { ...page, kind: "whiteboard", blocks: [] };
+    const context = ctx({ autoApply: true, panelPageId: board.id, vision: false });
+    const { data } = await buildWhiteboardScene({ elements: [{ type: "rectangle", x: 30, y: 30, width: 100, height: 60 }] });
+    db.find.mockResolvedValue(board);
+    db.canvas.mockResolvedValue({ data });
+    await runPageTool("read_note", { noteId: board.id }, context);
+    db.find.mockResolvedValue({ ...board, version: 5 });
+    db.canvas.mockResolvedValue({ data: { elements: [{ ...data.elements[0], width: 180 }] } });
+    const style = change === "group" ? { group: ["g"] } : change === "link" ? { link: "https://example.org" } : {};
+    let draft = ref(await runPageTool("propose_whiteboard_edit", {
+      noteId: board.id, version: 4, draft: true,
+      operations: [{ op: "draw", elementType: "freedraw", points: [[0, 0], [10, 10]], ...style }],
+    }, context));
+    if (change === "resize") draft = ref(await runPageTool("propose_whiteboard_edit", {
+      ...draft, operations: [{ op: "update_element", elementId: data.elements[0].id, width: 125 }],
+    }, context));
+    expect(await finish(draft, context)).toMatchObject({ isError: true });
+    expect(db.save).not.toHaveBeenCalled();
+  });
+
   it("accepts a version-only bump, but never replays an edit onto a changed drawing", async () => {
     const { buildWhiteboardScene } = await import("@/lib/whiteboard/ai-scene");
     const { data } = await buildWhiteboardScene({ elements: [{ type: "rectangle", x: 30, y: 30, width: 100, height: 60 }] });

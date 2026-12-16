@@ -23,7 +23,7 @@ import { EagerUploads, failedStorageLimit, failedUploadMessage } from "@/lib/eag
 import { getIdentityRevision, identityFetch, isIdentityCurrent, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
 import { GuestLimitPrompt, StorageLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
-import { keepRejectedDraft, savePendingDraft, takePendingDraft, takePendingDraftSelection, takeReloadDraft, useKeepDraftOnLeave, useKeepDraftOnReload } from "@/lib/pending-draft";
+import { savePendingDraft, takePendingDraft, takePendingDraftSelection, takeReloadDraft, useKeepDraftOnLeave, useKeepDraftOnReload } from "@/lib/pending-draft";
 import { applyActivityEvent, type ActivityEvent } from "@/lib/chat-activity";
 import { readChatEventStream } from "@/lib/chat-stream";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
@@ -206,7 +206,7 @@ function startPanelTurn(sessionId: string, assistantId: string, stream: ChatStre
   const identified = new Promise<string>((resolve) => { identify = resolve; });
   let finish!: () => void;
   const finished = new Promise<void>((resolve) => { finish = resolve; });
-  return { sessionId, assistantId, stream, current, prepared, ready, identified, identify, finished, finish, failed: false, rejectedText: "", messages: [] as Message[] };
+  return { sessionId, assistantId, stream, current, prepared, ready, identified, identify, finished, finish, failed: false, rejectedText: "", previews: new Map<string, File>(), messages: [] as Message[] };
 }
 const panelTurns = new Map<string, ReturnType<typeof startPanelTurn>>();
 
@@ -865,7 +865,17 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
         if (seq !== loadSeq.current || !composerMountedRef.current || !running.current()) return;
       }
       setLoading(false);
-      showChat(running.sessionId, running.messages, false);
+      // The previous panel revoked its own object URLs on unmount.
+      const previews = new Map<string, string>();
+      for (const [id, file] of running.previews) {
+        const url = URL.createObjectURL(file);
+        previewUrlsRef.current.add(url);
+        previews.set(id, url);
+      }
+      const reconnectedMessages = () => running.messages.map(message => message.attachments?.length ? {
+        ...message, attachments: message.attachments.map(file => file.previewUrl ? { ...file, previewUrl: previews.get(file.id) } : file),
+      } : message);
+      showChat(running.sessionId, reconnectedMessages(), false);
       setChatStream({ store: running.stream.store, onLiveRender });
       setActiveTurnAssistantId(running.assistantId);
       setStreaming(true);
@@ -884,14 +894,21 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       setActiveTurnAssistantId(null);
       setChatStream({ store: createChatStreamStore(), onLiveRender });
       if (running.rejectedText) {
-        const text = running.rejectedText;
-        takePendingDraft(`note:${noteId}`);
+        const text = takePendingDraft(`note:${noteId}`, prefix => { restoredPrefix.current = prefix; }) || running.rejectedText;
+        const ids = takePendingDraftSelection(`note:${noteId}`).filter(isSelectionId).slice(0, MAX_SELECTION_IDS);
+        guestLimitHitRef.current = true;
+        setRestoredSelectionIds(ids);
+        if (selectionRef.current && text.startsWith(composeQuotedMessage(selectionRef.current, ""))) onClearSelection?.();
         setInput(current => current.trim() ? [text, current].join("\n\n") : text);
       }
       if (running.failed) setError(msg("Failed to send the request."));
       if (seq !== loadSeq.current) return;
-      if (running.sessionId && running.messages.length) {
-        showChat(running.sessionId, running.messages, true);
+      if (!running.sessionId) {
+        showChat("", [], true);
+        return;
+      }
+      if (running.messages.length) {
+        showChat(running.sessionId, reconnectedMessages(), true);
         await syncChat();
         return;
       }
@@ -1227,7 +1244,18 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     const assistantId = crypto.randomUUID();
     const turn = startPanelTurn(target, assistantId, chatStream, sameIdentity);
     panelTurns.set(noteId, turn);
+    const keepUnsent = () => {
+      turn.rejectedText = text;
+      const scope = `note:${noteId}`;
+      const existing = takePendingDraft(scope);
+      const ids = takePendingDraftSelection(scope);
+      const combined = existing.trim() && existing !== payloadText ? [payloadText.trimEnd(), existing].join("\n\n") : payloadText;
+      savePendingDraft(scope, combined, { persistent: embedded, selectionIds: activeIds.length ? activeIds : ids, quotePrefix: draftPrefix(activeSelection, text) });
+    };
     const finishTurn = () => {
+      if (!turn.messages.length && display === undefined && !composerMountedRef.current && sameIdentity()) {
+        keepUnsent();
+      }
       if (panelTurns.get(noteId) === turn) panelTurns.delete(noteId);
       turn.ready();
       turn.identify("");
@@ -1362,6 +1390,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
 
     const allSentFiles = selectionUpload ? [...sentFiles, selectionUpload] : sentFiles;
     const userMessageId = crypto.randomUUID();
+    for (const item of allSentFiles) if (item.previewUrl) turn.previews.set(item.id, item.file);
     turn.messages = [
       ...messagesRef.current,
       {
@@ -1476,8 +1505,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       // 未保存の本文は入力欄から送ったものなら戻す（待つ間に書き足した文は後ろに残す）。
       // 待つ間に別のノートへ移っていたら、入力欄の代わりにこのノートの分として預けておく。
       if (rejected && display === undefined && !composerMountedRef.current) {
-        turn.rejectedText = text;
-        keepRejectedDraft(`note:${noteId}`, activeSelection ? payloadText : text, { persistent: embedded, selectionIds: activeIds, quotePrefix: draftPrefix(activeSelection, text) });
+        keepUnsent();
       }
       if (rejected && display === undefined) {
         const nextInput = inputValueRef.current.trim() ? [text.trimEnd(), inputValueRef.current].join("\n\n") : text;

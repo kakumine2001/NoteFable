@@ -153,7 +153,7 @@ export class PageDrafts {
 
   read(id: string, version?: number) {
     const entry = this.get(id, version);
-    return { page: { ...current(entry).page }, base: entry.initial.kind === "EDIT" ? entry.initial.page : null };
+    return { page: { ...current(entry).page }, previous: entry.revisions.at(-2)?.page, appendOnly: entry.initial.kind === "EDIT" && entry.initial.confirm, base: entry.initial.kind === "EDIT" ? entry.initial.page : null };
   }
 
   async stage(adapter: PageAdapter, input: Initial, signal?: AbortSignal): Promise<ToolRun> {

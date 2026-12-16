@@ -25,9 +25,9 @@ export type ToolCall = { id: string; name: string; input: unknown; argumentsErro
 export const MAX_TOOL_ROUNDS = 8;
 // A draft may need a correction, a preview and an explicit submit. Grant
 // that reserve only once, never a fresh allowance for each revision.
-const DRAFT_ROUNDS = 3;
+export const MAX_DRAFT_ROUNDS = MAX_TOOL_ROUNDS + 3;
 export function draftRoundLimit(limit: number, runs: ToolRun[]) {
-  return runs.some(run => run.hasDrafts) ? MAX_TOOL_ROUNDS + DRAFT_ROUNDS : limit;
+  return runs.some(run => run.hasDrafts) ? MAX_DRAFT_ROUNDS : limit;
 }
 // 1 ラウンドで実行する呼び出し数の上限。超えた分はエラー結果を返し、モデルに分けて呼び直させる。
 export const MAX_TOOL_CALLS_PER_ROUND = 5;

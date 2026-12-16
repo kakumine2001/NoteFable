@@ -919,6 +919,43 @@ describe("page assistant conversations", { timeout: 30_000 }, () => {
     await returned.unmount();
   });
 
+  it("keeps a rejected selection through another navigation after reconnecting", async () => {
+    const { PageAssistant } = await setup();
+    const first = await mount(<PageAssistant {...baseProps} selection={{ text: "excerpt", ids: ["shape-a"] }} />);
+    await click(fab(first.container));
+    await answer("?noteId=", { sessions: [] });
+    await typeAndEnter("Summarize");
+    await first.unmount();
+    const returned = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(returned.container));
+    await answer("/api/chat", { error: "Quota", code: "usage_limit", tier: "guest", kind: "chat", turnStored: false }, 429);
+    expect(textarea().value).toBe("> excerpt\n\nSummarize");
+    await returned.unmount();
+    const { takePendingDraft, takePendingDraftSelection } = await import("@/lib/pending-draft");
+    expect(takePendingDraft("note:page-1")).toBe("> excerpt\n\nSummarize");
+    expect(takePendingDraftSelection("note:page-1")).toEqual(["shape-a"]);
+  });
+
+  it("returns the question if saving fails while switching boards", async () => {
+    const { PageAssistant } = await setup();
+    let reject!: (error: Error) => void;
+    const save = new Promise<boolean>((_, fail) => { reject = fail; });
+    const board = <PageAssistant {...baseProps} pageKind="whiteboard" flush={() => save} />;
+    const first = await mount(board);
+    await click(fab(first.container));
+    await answer("noteId=", { sessions: [] });
+    await typeAndEnter("tiger");
+    await first.unmount();
+    const returned = await mount(board);
+    await click(fab(returned.container));
+    reject(new Error("offline"));
+    await flush();
+    await answer("noteId=", { sessions: [] });
+    expect(textarea().value).toBe("tiger");
+    expect(sendButton().disabled).toBe(false);
+    await returned.unmount();
+  });
+
   it("shows a failure instead of an invisible reply when the stream closes empty", async () => {
     const { PageAssistant } = await setup();
     const mounted = await mount(<PageAssistant {...baseProps} />);
