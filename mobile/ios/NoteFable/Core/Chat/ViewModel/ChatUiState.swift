@@ -15,8 +15,9 @@ struct UiMessage: Equatable, Sendable {
     /// 提问时添加的笔记（网页 Message.pages），点一下打开那篇笔记。
     var pages: [ChatProjectNote]
     var streaming: Bool
-    /// 生成这条回答的模型 ID，用来在回答上方显示"NoteFable · 模型名"。
+    /// 只取完成事件或历史确认的值，不把输入栏的选择当作回答来源。
     var modelId: String?
+    var reasoningEffort: String?
     /// 请求失败时的原因（服务端或网络给出的文字），界面再套本地化外壳。
     var errorDetail: String?
     var thinkingMs: Int?
@@ -51,6 +52,7 @@ struct UiMessage: Equatable, Sendable {
         pages: [ChatProjectNote] = [],
         streaming: Bool = false,
         modelId: String? = nil,
+        reasoningEffort: String? = nil,
         errorDetail: String? = nil,
         thinkingMs: Int? = nil,
         generatingImage: Bool = false,
@@ -72,6 +74,7 @@ struct UiMessage: Equatable, Sendable {
         self.pages = pages
         self.streaming = streaming
         self.modelId = modelId
+        self.reasoningEffort = reasoningEffort
         self.errorDetail = errorDetail
         self.thinkingMs = thinkingMs
         self.generatingImage = generatingImage
@@ -146,7 +149,7 @@ struct ChatUiState: Equatable, Sendable {
     var sessionsLoading = true
     var sessionsFailed = false
     var sessionsConfirmed = false
-    /// 空表示还没读到（或服务端没有 /api/models）；这时请求不带模型，由服务端用默认值。
+    /// 聊天首发等待列表加载。服务端和安装包都没有清单时，请求不带模型，由服务端决定。
     var models: [ModelInfo] = []
     var defaultModelId: String? = nil
     var chosenModelId: String? = nil
@@ -255,9 +258,19 @@ struct ChatUiState: Equatable, Sendable {
     }
 
     var selectedReasoning: String? {
-        guard let model = selectedModel else { return nil }
+        // Auto 的默认档位只是协议占位，不能显示、传给编辑器或随请求发出。
+        guard let model = selectedModel, !model.isAuto else { return nil }
         if let chosen = chosenReasoning, model.reasoningEfforts.contains(chosen) { return chosen }
         return model.defaultReasoning
+    }
+
+    func applyingModel(to request: ChatRequest) -> ChatRequest {
+        var request = request
+        let model = selectedModel
+        request.model = model?.id
+        request.reasoning = selectedReasoning
+        request.webSearch = model?.supportsWebSearch == false ? "off" : "auto"
+        return request
     }
 
     var activeTitle: String? { sessions.first { $0.id == activeSessionId }?.title }

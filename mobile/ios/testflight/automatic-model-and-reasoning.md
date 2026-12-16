@@ -1,0 +1,1 @@
+Try Auto in chat and the Workspace. Check that each reply shows its model and reasoning level while Auto stays selected. Edit a question, regenerate a reply, then switch to a manual model and reopen the app to confirm your choice is saved.

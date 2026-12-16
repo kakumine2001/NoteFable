@@ -8,35 +8,6 @@ import UIKit.UIGestureRecognizerSubclass
 // "推理强度"与当前档位同行 + 说明文字 + 与桌面网页一致的推理强度滑块（厂商色、流动粒子/Gemini 四芒星、刻度点、圆形滑块，固定 LTR）+ "更快 / 更深入"
 // → "完成"（整宽、最小高 50、胶囊，上距 16）。选模型、拖滑块都不关抽屉，点"完成"、遮罩或下拉才关。
 
-/// 推理强度的名字和说明（网页 src/lib/reasoning-labels.ts）。服务端给的是 none / minimal / low / medium / high / xhigh / max。
-enum ChatReasoningText {
-    static func label(_ effort: String) -> String {
-        switch effort {
-        case "none": return L("reasoning_none")
-        case "minimal": return L("reasoning_minimal")
-        case "low": return L("reasoning_low")
-        case "medium": return L("reasoning_medium")
-        case "high": return L("reasoning_high")
-        case "xhigh": return L("reasoning_xhigh")
-        case "max": return L("reasoning_max")
-        default: return effort
-        }
-    }
-
-    static func description(_ effort: String) -> String {
-        switch effort {
-        case "none": return L("reasoning_none_desc")
-        case "minimal": return L("reasoning_minimal_desc")
-        case "low": return L("reasoning_low_desc")
-        case "medium": return L("reasoning_medium_desc")
-        case "high": return L("reasoning_high_desc")
-        case "xhigh": return L("reasoning_xhigh_desc")
-        case "max": return L("reasoning_max_desc")
-        default: return ""
-        }
-    }
-}
-
 /// 放在 `.nfSheet` 里的内容。自己读 `app.chat.state`，选了马上反映在抽屉里。
 struct ChatModelSheet: View {
     @Environment(AppEnvironment.self) private var app
@@ -52,15 +23,16 @@ struct ChatModelSheet: View {
             SheetSectionTitle(L("model"))
             VStack(spacing: 2) {
                 ForEach(state.models) { model in
-                    NFOptionRow(model.label, isSelected: model.id == selected?.id, style: .sheet) {
+                    NFOptionRow(
+                        model.selectionLabel, detail: model.isAuto ? L("model_auto_detail") : nil,
+                        isSelected: model.id == selected?.id, style: .sheet
+                    ) {
                         Haptics.selection()
                         app.chat.selectModel(model.id)
                     }
                 }
             }
-            if let selected, selected.reasoningEfforts.count > 1 {
-                let activeEffort = current.flatMap { selected.reasoningEfforts.contains($0) ? $0 : nil }
-                    ?? selected.defaultReasoning
+            if let selected, let activeEffort = current, selected.reasoningEfforts.count > 1 {
                 let activeLabel = ChatReasoningText.label(activeEffort)
                 let activeDescription = ChatReasoningText.description(activeEffort)
 
@@ -100,7 +72,7 @@ struct ChatModelSheet: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(L("model_and_reasoning"))
+        .accessibilityLabel(current == nil ? L("model") : L("model_and_reasoning"))
     }
 }
 

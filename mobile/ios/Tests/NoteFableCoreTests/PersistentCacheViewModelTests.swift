@@ -119,7 +119,7 @@ final class PersistentCacheViewModelTests: XCTestCase {
 
         backend.events.send(.done(ChatStreamDone(
             sessionId: "s1", userMessageId: "u1", assistantMessageId: "a1", parentId: "a0", active: true, versions: false,
-            attachments: false, proposals: 0, thinkingMs: 700, model: "a", updatedAt: "2026-12-09T00:00:05.000Z"
+            attachments: false, proposals: 0, thinkingMs: 700, model: "a", reasoningEffort: "LOW", updatedAt: "2026-12-09T00:00:05.000Z"
         )))
         backend.events.close()
         await clock.advanceUntilIdle()
@@ -132,6 +132,7 @@ final class PersistentCacheViewModelTests: XCTestCase {
         XCTAssertEqual(stored?.map(\.content), ["cached question", "cached answer", "next question", "Next answer"])
         XCTAssertEqual(stored?.last?.thinkingMs, 700)
         XCTAssertEqual(stored?.last?.model, "a")
+        XCTAssertEqual(stored?.last?.reasoningEffort, "LOW")
     }
 
     @MainActor

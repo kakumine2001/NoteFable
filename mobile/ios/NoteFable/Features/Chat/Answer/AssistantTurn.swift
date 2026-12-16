@@ -37,7 +37,7 @@ struct AssistantTurn: View {
         let hideHeader = message.hideAssistantHeader(body: answerParts.body)
         VStack(alignment: .leading, spacing: 0) {
             if !hideHeader {
-                AssistantLabelRow(modelId: message.modelId, imageAnswer: message.isImageAnswer,
+                AssistantLabelRow(modelId: message.modelId, reasoningEffort: message.reasoningEffort, imageAnswer: message.isImageAnswer,
                                   isLatest: isLatest && !message.drawingImage)
                     .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .top)))
             }
@@ -134,11 +134,11 @@ struct AssistantTurn: View {
     }
 }
 
-/// 回答顶部：选中的角色（40）+ 模型名（网页 .notion-role-label.is-assistant：间距 8、下距 8.8；
-/// 模型名 .notion-role-model：正文字体 13、500、灰色）。不再重复 NOTEFABLE 文字，读屏念"AI 回答 · 模型名"。
+/// 回答顶部：选中的角色（40）和服务端确认的模型名与推理强度。读屏也念出回答来源。
 /// 图片不是聊天模型画的：图片回答（生成中、成功或失败）不显示模型名。最新一条回答的角色跟着生成状态动。
 private struct AssistantLabelRow: View {
     let modelId: String?
+    let reasoningEffort: String?
     let imageAnswer: Bool
     let isLatest: Bool
 
@@ -146,7 +146,7 @@ private struct AssistantLabelRow: View {
 
     var body: some View {
         let state = app.chat.state
-        let modelLabel: String? = imageAnswer ? nil : modelId.flatMap { id in state.models.first { $0.id == id }?.label }
+        let modelLabel = imageAnswer ? nil : state.answerModelLabel(modelId, reasoningEffort: reasoningEffort)
         let character: CharacterState = isLatest ? state.activeReplyCharacterState() : .idle
         let aiReply = L("ai_reply")
         HStack(spacing: 8) {
