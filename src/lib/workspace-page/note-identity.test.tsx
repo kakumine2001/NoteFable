@@ -386,6 +386,58 @@ it("resets Split View and its page picker on cross-tab switch and auto-opens B's
   expect(text()).not.toContain("Memo A");
 });
 
+it("does not reopen a trashed split page while the browser delays the list transition", async () => {
+  splitViewport = true;
+  await mountHome();
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent("notefable:open-note", { detail: { id: "noteA" } }));
+  });
+  await settle();
+  expect(byTestId("note-body-editor")?.textContent).toContain("Private content A");
+
+  const transitions: Array<() => void> = [];
+  Object.defineProperty(document, "startViewTransition", {
+    configurable: true,
+    value: (update: () => void) => {
+      const finished = Promise.withResolvers<void>();
+      transitions.push(() => { update(); finished.resolve(); });
+      return { ready: finished.promise, finished: finished.promise };
+    },
+  });
+  const request = vi.mocked(fetch);
+  request.mockClear();
+  held.set("GET /api/pages/noteA", Promise.resolve(Response.json({ error: "Page not found." }, { status: 404 })));
+  try {
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("notefable:pages-trashed", { detail: { ids: ["noteA"] } }));
+    });
+    await settle();
+    expect(transitions).toHaveLength(1);
+    expect(byTestId("note-body-editor")).toBeNull();
+    expect(request.mock.calls.filter(([path]) => path === "/api/pages/noteA")).toHaveLength(0);
+  } finally {
+    Reflect.deleteProperty(document, "startViewTransition");
+    await act(async () => { for (const apply of transitions) apply(); });
+  }
+  await settle();
+  expect(document.querySelector(".notes-empty-new")).not.toBeNull();
+  expect(text()).not.toContain("Page not found.");
+  expect(text()).not.toContain("Memo A");
+
+  // Restoring the page refreshes the picker, but does not take focus away from chat.
+  held.delete("GET /api/pages/noteA");
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent("notefable:page-created", { detail: makePage("A") }));
+  });
+  await settle();
+  expect(text()).toContain("Memo A");
+  expect(byTestId("note-body-editor")).toBeNull();
+  await act(async () => document.querySelector<HTMLButtonElement>("[data-close-split]")!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>("[data-split-view-toggle]")!.click());
+  await settle();
+  expect(byTestId("note-body-editor")?.textContent).toContain("Private content A");
+});
+
 it("immediately closes open note history/share dialogs on cross-tab switch", async () => {
   splitViewport = true;
   storage.set(SPLIT_STORAGE_KEY, JSON.stringify({ open: true, pageId: "noteA", ratio: 0.45 }));

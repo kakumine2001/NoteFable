@@ -490,7 +490,7 @@ export default function Home() {
     if (sameIdentity() && created.length) openNote(created[0].id);
   }
 
-  const { splitOpenFailedRef, toggleSplitView, onSplitDividerPointerDown, resetSplitView } = useSplitView({
+  const { splitSelectionHandledRef, toggleSplitView, onSplitDividerPointerDown, resetSplitView } = useSplitView({
     dir,
     notes,
     splitActive,
@@ -537,12 +537,12 @@ export default function Home() {
     if (!sameIdentity()) return;
     cancelReveal();
     splitPageIdRef.current = id;
+    splitSelectionHandledRef.current = true;
     setSplitOpen(true);
     // 別のページを読み込み中に元のページを選び直したときも select に通し、後から来る応答で切り替わらないようにする。
     if (notes.activeId !== id || notes.openingId || !splitActive) {
       void notes.select(id, "none", { keepCurrent: splitActive }).then((opened) => {
         if (opened || !sameIdentity()) return;
-        splitOpenFailedRef.current = true;
         forgetMissingNote(id);
       });
     }
