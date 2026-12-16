@@ -25,6 +25,11 @@ export function displayPageTitle(title: PageTitle, t: (key: string) => string, k
   return isUntitledPageTitle(title) ? t(untitledPageLabelKey(kind)) : title!.trim();
 }
 
+// Model inputs use the English placeholder, never the storage sentinel.
+export function modelPageTitle(page: { title: string; kind?: PageKind }): string {
+  return displayPageTitle(page.title, msg, page.kind);
+}
+
 export function pageTitleClassName(base: string, title: PageTitle): string {
   return isUntitledPageTitle(title) ? `${base} is-untitled` : base;
 }

@@ -65,6 +65,13 @@ describe("page tools", () => {
     vi.unstubAllEnvs();
   });
 
+  it("uses the board placeholder inside note reads", () => {
+    const whiteboards = new Map([["b", { title: "Untitled", frames: new Map<string, string>() }]]);
+    const blocks = [block("whiteboard", undefined, { pageId: "b" })];
+    expect(blocksToMarkdown(blocks, 0, { n: 0 }, { whiteboards })).toContain("Whiteboard: New whiteboard");
+    expect(blocksToMarkdown(blocks, 0, undefined, { whiteboards, portable: true })).toContain("Whiteboard: Untitled");
+  });
+
   it("converts note blocks to Markdown", () => {
     expect(blocksToMarkdown([
       block("heading", [text("Exam")], { level: 2 }),

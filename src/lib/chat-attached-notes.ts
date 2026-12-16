@@ -1,3 +1,4 @@
+import { modelPageTitle } from "@/lib/page-title";
 import { clip, MAX_CONTEXT_NOTE_CHARS, MAX_CONTEXT_TOTAL_CHARS, pageContextText, pageExcerpt, pageKindMarker } from "@/lib/chat-project-context";
 import { msg } from "@/lib/i18n/translate";
 import { safeSlice } from "@/lib/page-ai/clip";
@@ -126,7 +127,7 @@ export function formatAttachedNotes(notes: AttachedContextNote[], canReadNotes =
   ];
   notes.forEach((note, index) => {
     lines.push(
-      `=== Attached page ${index + 1}: ${JSON.stringify(safeSlice(note.title, 200))} (id: ${note.id})${pageKindMarker(note.kind)}${note.latest ? " [attached to this message]" : ""}${note.truncated ? " [truncated]" : ""} ===`,
+      `=== Attached page ${index + 1}: ${JSON.stringify(safeSlice(modelPageTitle(note), 200))} (id: ${note.id})${pageKindMarker(note.kind)}${note.latest ? " [attached to this message]" : ""}${note.truncated ? " [truncated]" : ""} ===`,
       pageExcerpt(note),
       `=== End of attached page ${index + 1} ===`,
     );
