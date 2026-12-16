@@ -231,6 +231,18 @@ describe("page tools", () => {
     expect((mocks.queryRaw.mock.calls.at(-1)?.[0] as { sql: string }).sql).toMatch(/ORDER BY p\."updatedAt" DESC/);
   });
 
+  it.each([
+    ["note", " Untitled ", "Read a new page"],
+    ["whiteboard", " ", "Read a new whiteboard"],
+    ["slides", "Untitled", "Read a new slide deck"],
+  ])("uses a placeholder when reading an unnamed %s", async (kind, title, label) => {
+    mocks.findFirst.mockResolvedValue({ id: "p1", kind, title, version: 1, blocks: [], updatedAt });
+    mocks.canvas.mockResolvedValue(null);
+    const result = await runPageTool("read_note", { noteId: "p1" }, ctx);
+    expect(result.label).toBe(label);
+    expect(result.content).not.toContain("Untitled");
+  });
+
   it("reads a page as Markdown and truncates long pages", async () => {
     mocks.findFirst.mockResolvedValue({ id: "p1", title: "Notes", blocks: [block("paragraph", [text("a".repeat(MAX_READ_CHARS + 10))])], updatedAt });
     const result = await runPageTool("read_note", { noteId: "p1" }, ctx);

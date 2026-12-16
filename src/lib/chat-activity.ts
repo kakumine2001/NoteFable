@@ -1,5 +1,6 @@
 // 回答前の途中経過（推論要約、Web 検索、Notes ツールの動き）を、プロバイダー非依存の形にそろえる。
 // サーバーは上流イベントを ActivityEvent に変換して流し、クライアントは ActivityStep に積み上げて表示する。
+import { msg } from "@/lib/i18n/translate";
 import type { PageCreateProposal, PageEditProposal } from "@/lib/page-ai/types";
 import { answerMarkdown, isFailureInfo, type FailureInfo } from "@/lib/failure-text";
 
@@ -329,7 +330,9 @@ export function parseStoredActivity(raw: string | null | undefined): StoredStep[
       const info = parseContextInfo(step);
       if (info) steps.push({ id: step.id, kind: "context", ...info });
     } else if (step.kind === "tool" && typeof step.name === "string") {
-      const label = text(step.label);
+      // Older reads did not store the page kind. Never reinterpret a file name.
+      const saved = text(step.label);
+      const label = step.name === "read_note" && /^Read “\s*(?:Untitled)?\s*”$/.test(saved) ? msg("Read a new page") : saved;
       steps.push({ id: step.id, kind: "tool", status: "done", name: step.name, ...(label ? { label } : {}) });
     } else if (step.kind === "failure" && isFailureInfo(step)) {
       steps.push({ id, kind: "failure", offset: step.offset, detail: step.detail });

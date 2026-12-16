@@ -9,6 +9,7 @@ import { blocksToMarkdown, flattenBlocks } from "@/lib/note-markdown";
 import { loadEmbeddedWhiteboardMeta } from "@/lib/note-whiteboards";
 import { AI_SEMANTIC_THRESHOLD, scheduleNoteEmbeddingBackfill, scheduleNoteEmbeddingSync, semanticSearchNotes } from "@/lib/note-embeddings";
 import { databaseSchema, prisma } from "@/lib/prisma";
+import { displayPageTitle, isUntitledPageTitle } from "@/lib/page-title";
 import { isPageKind, PAGE_KINDS, pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { canvasBodyValues, findMatchingBlock, noteBodyValues, termHit } from "@/lib/search";
 import { buildSearchSnippet, foldSearchText, likePattern } from "@/lib/search-fold";
@@ -478,7 +479,7 @@ async function readPage(ctx: ToolContext, pageId: string, options: ReadOptions):
   if (options.fromBlock !== undefined) page.fromBlock = options.fromBlock;
   if (options.fromChar !== undefined) page.fromChar = options.fromChar;
   if (page.kind === "whiteboard" && !isDraftId(page.id) && ctx.drafts) activeDrafts(ctx).rememberBoard(page);
-  const body = adapter.read(page);
+  const body = adapter.read({ ...page, title: displayPageTitle(page.title, msg, page.kind) });
   const content = body.length > MAX_READ_CHARS ? `${safeSlice(body, MAX_READ_CHARS)}\n\n[Truncated: the page is longer than ${MAX_READ_CHARS} characters.]` : body;
   const note = [isDraftId(pageId) ? "Temporary draft only. Nothing has been proposed or applied. Use finish_page_draft before this answer ends." : "", adapter.readNote?.(page)].filter(Boolean).join(" ");
   const media = ctx.vision && adapter.readImages
@@ -493,7 +494,10 @@ async function readPage(ctx: ToolContext, pageId: string, options: ReadOptions):
   return {
     content: `noteId: ${page.id}\nkind: ${page.kind}\nversion: ${page.version}\nupdatedAt: ${page.updatedAt.toISOString()}\n${projectLine}${note ? `\n${note}\n` : ""}\n${delimitPageContent(pageContent)}`,
     ...(media?.images.length ? { images: media.images } : {}),
-    label: fmt("Read “{title}”", { title: page.title }),
+    label: !isUntitledPageTitle(page.title) ? fmt("Read “{title}”", { title: page.title })
+      : page.kind === "whiteboard" ? msg("Read a new whiteboard")
+      : page.kind === "slides" ? msg("Read a new slide deck")
+      : msg("Read a new page"),
   };
 }
 
@@ -563,7 +567,7 @@ async function listPages(userId: string, value: unknown): Promise<ToolRun> {
   });
   const shown = rows.slice(0, LIST_LIMIT);
   const pages = shown.map((row) => ({
-    id: row.id, kind: pageKindOf(row), title: row.title, project: row.project?.name ?? null, projectId: row.projectId ?? null, parentId: row.parentId,
+    id: row.id, kind: pageKindOf(row), title: displayPageTitle(row.title, msg, pageKindOf(row)), project: row.project?.name ?? null, projectId: row.projectId ?? null, parentId: row.parentId,
     subpages: row._count.children, updatedAt: row.updatedAt.toISOString(),
   }));
   const last = shown[shown.length - 1];
@@ -924,7 +928,7 @@ export async function runPageTool(name: string, value: unknown, ctx: ToolContext
           ? "No matching pages. A page must contain every word, so retry with 1–2 distinctive keywords (or a synonym), or browse with list_pages."
           : "No matching pages.";
       return {
-        content: JSON.stringify({ results, ...(note ? { note } : {}), ...(semanticUnavailable ? { semantic: "unavailable" } : {}) }),
+        content: JSON.stringify({ results: results.map((page) => ({ ...page, title: displayPageTitle(page.title, msg, page.kind) })), ...(note ? { note } : {}), ...(semanticUnavailable ? { semantic: "unavailable" } : {}) }),
         label: query ? fmt("Searched pages for “{query}”", { query }) : msg("Listed recent pages"),
       };
     }
