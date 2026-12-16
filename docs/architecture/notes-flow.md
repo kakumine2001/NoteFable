@@ -126,6 +126,8 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 
 ### 工作区统一 AI 生成（#254）
 
+工作区沿用输入栏的模型偏好。Auto 在核验用户、源页面、目标位置和用量后才选模型与推理档。笔记生成后按章节检查漏掉的要求和与参考资料的明显冲突，至多交给原模型修正一次。白板仅在有参考材料或要求较详细、首次结构校验成功并有可读文本时检查。修正结果必须重新通过原有解析与校验，失败时保留原本可用的草稿。一次操作只建一页、占一次额度。详见[完整流程](provider-requests.md#auto-与-gemini-decisions)。
+
 从工作区首页、空状态以及各处新建菜单（侧栏 New、项目 `+`、页面 `+`、笔记 / 白板 / 幻灯片分区 `+`）进入统一的 AI 生成面板（`src/components/ai-generate-panel.tsx` 保留轻量的 `WorkspaceAiEntry` 与常驻 `AiGenerateHost`、`src/lib/ai-generate-jobs.ts`、`src/lib/ai-generate-draft.ts`；对话框本体抽至 `src/components/ai-generate-dialog.tsx`，与 `SlidesWizardDialog` / `PptxImportDialog` / `DrawDiagramDialog` 共用同一懒加载分包 `src/components/ai-creation-dialogs.ts`），支持直接生成**笔记**、**可编辑白板**或**幻灯片**三种页面（顺序：Note → Whiteboard → Slides，全程零 Sparkles 图标，展示动态角色 `AppIcon`）：
 
 - **前端交互**：工作区首页和空状态的内嵌入口卡片以输入框为主体（1–4 行自动增高，单行按类型占位符），All 下经类型胶囊菜单选类型（记住上次选择）、单类型标签下锁定为该类型纯说明；输入非空后点圆形发送键直接启动（空输入时发送键禁用；笔记 / 白板直接生成；幻灯片无损带着输入文字直接开始生成大纲，大纲生成后在同一面板内编辑并生成整套幻灯片，复用现有 `POST /api/pages/slides/outline` 与 `/deck`、逐页配图和草稿状态），点 Options 则带着输入文字和类型打开完整面板补充参考笔记（最多 5 篇，只选 `note`）与各类型选项（笔记：风格 auto / study_guide / outline / checklist + 语言；白板：仅输出语言；幻灯片：沿用原有页数 / 语气 / 受众 / 语言 / 文字处理 / 逐页配图 / 主题）。草稿按用户隔离存在 `localStorage`（`notefable:ai-generate:v1:<scope>:<target>`），按目标键跟踪后台任务，关闭窗口任务继续、完成后派发 `notefable:page-created` / `pagesChanged`。

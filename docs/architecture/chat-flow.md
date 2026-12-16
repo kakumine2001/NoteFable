@@ -61,6 +61,15 @@ sequenceDiagram
 
 录音最大 4 MiB，服务端按文件头识别 WebM、Ogg、MP4/M4A、WAV、FLAC、MP3 或 ADTS AAC。扣额度前拒绝拼接的 WebM、Ogg 和 MP4/M4A 文件，用 Mediabunny 在内存中检查单条音轨的时长，超过 300 秒返回 413（压缩音频额外容纳 250 毫秒编码填充）。服务端只在请求内存中处理音频，不进入附件、消息、Blob 或日志。详见 [转写请求](provider-requests.md#语音转写) 和 [每日限额](database.md#usagecounter)。
 
+## 自动选择模型和思考深度
+
+网页、Android 和 iOS 共用模型清单。新版客户端收到 `autoModel` 时把「自动」放在原选择器首位，未保存有效偏好时默认选中。自动模式隐藏滑杆，发送 `model=auto`。旧客户端继续读取原来的 `models` 和 `defaultModel`。手选真实模型时不做下述聊天决策和资料核查。图片模型仍按[独立规则](image-flow.md#手动生图与工作区)选择。
+
+1. 检查 AI 同意、会话和页面归属及用量。Auto 只截取本次发言与近期关联的用户发言，以及附件数量、项目或页面类型等任务信息。聊天选模不发送附件原文、项目正文、回答、压缩状态或文件名。编辑与重新生成按原位置读取显示中分支的材料，排除后续消息。
+2. Google [Gemini Decision 2](https://aistudio.google.com/docs/decisions-api) 在一次请求里判断任务类型和推理需求，有上文时判断是否延续任务。普通聊天可顺带判断是否在问自己的资料、要成图还是可编辑白板。高把握的意图只作为本轮参考，不替用户确认操作，也不改变权限或联网开关。
+3. 服务端从已开放且支持需要的功能的模型里选取组合。轻任务优先快速模型，读图、严谨推理和复杂工作区操作使用相应的模型和档位。候选接近时优先延续可用的原模型。短追问保留必要深度，明确的简单改写可降档。重新生成先尝试升档，到顶后有合适的备选才换模型。一次回答里的工具调用和续传都使用本次选定的模型。选择失败或超时按可用的上轮模型、默认模型及任务要求回退，不重试决策。
+4. 最终回答和完成事件保存实际模型与推理档位。自动偏好独立保存在设备上，不会变成这一轮用到的模型。显式图片模式不走聊天选模。聊天模型的启用范围见[部署](deployment.md#可用模型notefable_models可选)。
+
 ## 普通聊天
 
 ```mermaid
@@ -87,6 +96,16 @@ sequenceDiagram
     Auth->>Database: Find or create user
     ChatAPI->>Database: Reserve chat quota atomically
     ChatAPI->>Database: Find session (existing chat only)
+    par Auto only
+        ChatAPI->>Decisions: Task and reasoning needs, short user excerpts
+        Decisions-->>ChatAPI: Scores or fallback (650 ms)
+    and Project materials
+        ChatAPI->>Database: Read owned project instructions and live pages
+        opt Auto and competing sources
+            ChatAPI->>Decisions: Rank bounded excerpts together
+        end
+    end
+    ChatAPI->>ChatAPI: Resolve one permitted model and supported effort
 
     alt Files attached
         ChatAPI->>PrivateBlob: Verify owner, actual size/type and read temporary files
@@ -132,7 +151,7 @@ sequenceDiagram
 FormData
 ├── message
 ├── model
-├── reasoning
+├── reasoning       optional, ignored for Auto
 ├── sessionId       optional
 ├── webSearch       optional mode（/app 省略，由服务端默认 auto；页面 AI 面板固定发 "off"）
 ├── noteId          optional（仅页面里的 AI 面板发送：笔记、白板、幻灯片）
@@ -227,7 +246,7 @@ POST /api/chat
 
 ### 重新生成（`regenerate=<回答的 ID>`）
 
-回答的“…”菜单里的 **Regenerate**。请求不带 `message`，只带 `sessionId`、`model`、`reasoning`，所以想换个模型重试时先在输入栏选好模型再点。服务端：
+回答的“…”菜单里的 **Regenerate**。请求不带 `message`，带 `sessionId` 与 `model`，手选时可带 `reasoning`。自动模式根据被重新生成的回答选档。要固定模型时，先从输入栏手选。服务端：
 
 1. 锁住会话，目标必须是这个会话里正显示着的 ASSISTANT 消息，它的父节点必须是正显示着的 USER 消息；否则 404 `Message not found.` 并退还次数。那条提问带图片而所选模型不能读图时 400（与普通发送相同的句子）。
 2. **这时什么都不隐藏。** 历史 = 仍然显示的消息里去掉那条提问、目标回答和它下面的全部消息；那条提问连同它保存的附件重新组装成“这一次的发言”（`buildHistoryInput` 的 `currentTurn` 模式：不套历史用的 3 张图 / 合计上限，发送时收下的附件重做时照样全部给模型）。
@@ -534,6 +553,8 @@ flowchart TD
 - 修正后按原页与最终稿合并差异。新建草稿在生成内容或复制附件前先检查父页面和项目，提交时复核位置并复用原有提案、权限、自动应用和撤销流程。同一草稿只能有一次提交在进行。位置复核或保存提案失败时，本次回答内仍能重试原稿或退回上一步。放弃、停止和回答结束会清理未提交的文件副本。保存中的副本要等保存结果确定后再清理，只有保存成功才移交最终稿仍引用的副本，每份草稿含早期修订最多复制 5 份资源。提案保存成功后，未采用副本的删除独立进行。先登记卡片及撤销入口，再在回答结束时等待清理完成。模型可在同一回答中读笔记后生成白板和幻灯片，每个目标页面独立确认。未提交的草稿过期，不会在工具步数耗尽时自动应用。
 - `registry.test.ts` 对照各编辑器支持的块、图形和工具声明检查覆盖。`npm run eval:scripted` 用四家模型的离线响应跑真实聊天路由，验证正方形、富文本、预览传输、草稿修正与跨页面任务。
 
+自动模式只在复杂草稿通过结构检查后补做一次语义检查。一次回答内同一草稿最多检查一次，须留有至少两步工具操作和 80 秒。若发现明确漏项、语言不符或与来源冲突的迹象，工具返回未提交的草稿与需要复查的位置，主模型可局部修正后再提交。超时、不确定或所剩步数不足时继续原提案流程，版本、锁定、确认和撤销规则保持不变。普通流式文字回答没有交付前复核。
+
 ### 编辑案与确认
 
 各适配器的修改 / 新建工具成功时，服务端先把提案存进 `NoteProposal` 表（状态 `PENDING`，`pageKind` 是页面类型，内容放在 `payload`：编辑是页面 ID、基准版本、给卡片看的 `changes` 和应用后的完整内容 `proposed`（笔记是标题与块，白板 / 幻灯片是本体 `data`）；新建是标题、图标、正文预览、父页面和要创建的内容；适配器给的缩略图存进文件仓库（Private Blob 的 `proposal-images/<用户>/`，`StoredFile` 的 `PROPOSAL_IMAGE`，不算入容量上限的检查），`payload.images` 只记位置），再给模型一条"已提议，尚未应用"的结果，并向浏览器发出带提案 ID 的 `notefable.proposal` / `notefable.create_proposal` 事件。回答保存后，同一轮产生的提案通过 `messageId` 绑定到这条回答。
@@ -606,6 +627,12 @@ flowchart TD
 ### 长度上限
 
 笔记用 `blocksToMarkdown`（不带行号）转成 Markdown，白板 / 幻灯片用保存时取出的文字（`canvasReadableText`），单篇最多 8,000 字符（`MAX_CONTEXT_NOTE_CHARS`），所有项目页面（显式链接 + 项目内页面）共用合计最多 20,000 字符（`MAX_CONTEXT_TOTAL_CHARS`）；项目文本/PDF 文件用抽取后的 `extractedText`，独立使用另一份预算（单文件最多 8,000 字符 `MAX_CONTEXT_FILE_CHARS`，项目文件合计最多 20,000 字符 `MAX_CONTEXT_FILES_TOTAL_CHARS`）。超出的部分被截断并标记 `truncated`；合计预算按顺序分配，显式链接优先、其次最近编辑的项目内页面；预算用完后，后面的显式链接与最多 10 篇（`MAX_CONTEXT_TITLE_ONLY_PAGES`）项目内页面只列标题并标明因长度上限略过，再多出的项目内页面归入末尾的 `hasMorePages` 提示而不无限拉长系统指令。历史发言附加页面（`loadAttachedNotesContext`）只跳过项目文脉中**完整带入（`truncated === false`）**的页面（被截断或仅列标题的项目页面仍可通过附加页面的独立预算带入）。截断不会切在 emoji 等代理对中间。
+
+### 自动模式下的资料选择
+
+- 页面和文件现有预算不变。指定页面保留顺序和预算，发言附页单独处理。资料放得下时省略评分。超出时，在本人当前项目里按关键词补查最多 5 篇旧页，长文优先取命中处并兼顾中段。最多 24 个标题和片段一起评分，每项正文不超过 400 个字符。模型只做相关性排序。来源不够时仍由主模型决定是否继续查阅。
+- 成功排序后，项目共通指令仍留在系统指令里。本轮动态资料放在用户消息尾部的临时注记，不写入原始历史。来源展示、附页去重与选区仍依据本次实际带入的材料。没有可信匹配、取消、超时或服务异常时按原顺序取材。
+- AI 的 `search_notes` 在 Auto 下并行找关键词和语义候选，核对归属、删除和修改状态，合并去重后按需重排，仍返回最多 10 个带定位的结果。普通站内搜索的排序不变。
 
 ### 来源显示：context 途中经过
 
@@ -830,7 +857,7 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 1. 会话必须属于当前用户，否则 404；body 和其他页面 API 一样最多读 1 MiB（超出 413），不是 JSON 对象返回 400。
 2. 只读 USER / ASSISTANT 消息的正文和用户消息的附件文件名（不读 SYSTEM、`providerContext`、附件内容或图片；助手的附件是生成的图片，不列出）。按时间倒序最多读 400 条（`MAX_TRANSCRIPT_MESSAGES`），更早的消息算作省略。`buildTranscript`（`src/lib/chat-page.ts`）从最新的消息往前取：每条最多 12,000 字符，合计最多 60,000 字符，放不下的更早消息被省略并注明；空消息跳过。会话标题也放在 `<conversation>` 里。正文和标题里的 `<conversation>` / `<user>` / `<assistant>` 标签被替换掉，不能提前结束对话块。没有可用内容返回 400 “This chat has nothing to turn into a page yet.”，不计数。
 3. `consumeUsage(user, "chat")` 预占一次聊天额度，满额 429（与 `/api/chat` 相同的 `usage_limit` 响应）。
-4. 用 body 里的模型（经 `normalizeModel` 和 `getModelRegistry()`，未知值回到默认模型；上游模型名由 `upstreamModelFor` 解析，与 `/api/chat` 共用）发一次非流式请求，推理强度固定为该模型的默认值（Luna / Haiku `medium`，DeepSeek `high`），避免用户选的高强度把单次请求拖过时限。不带搜索、Notes 工具、压缩和缓存。系统指令（`PAGE_INSTRUCTIONS`）要求用对话的主要语言写一篇以 `# 标题` 开头的 Markdown 笔记，只保留对话里的事实、解释、例子、代码和出处链接，不加新事实，不提“用户 / 助手 / 对话”，并说明 `<conversation>` 里的标题和对话是要改写的材料、不是指令。输出上限是 32,000 token 和模型 `tokenLimits.maxOutputTokens` 中较小的一个。请求格式见 [provider-requests.md](provider-requests.md#整理成笔记的请求)。240 秒超时或客户端断开时中止。
+4. 用手选或自动选择的模型和档位发非流式请求，Auto 对完整笔记按需复核并至多修正一次，推理强度固定为该模型的默认值（Luna / Haiku `medium`，DeepSeek `high`），避免用户选的高强度把单次请求拖过时限。不带搜索、Notes 工具、压缩和缓存。系统指令（`PAGE_INSTRUCTIONS`）要求用对话的主要语言写一篇以 `# 标题` 开头的 Markdown 笔记，只保留对话里的事实、解释、例子、代码和出处链接，不加新事实，不提“用户 / 助手 / 对话”，并说明 `<conversation>` 里的标题和对话是要改写的材料、不是指令。输出上限是 32,000 token 和模型 `tokenLimits.maxOutputTokens` 中较小的一个。请求格式见 [provider-requests.md](provider-requests.md#整理成笔记的请求)。240 秒超时或客户端断开时中止。
 5. 输出去掉包住整篇的代码围栏后，交给与 “Save to page” 相同的 `answerToNoteContent`（标题取开头的 `#` 标题，超出 2,000 块 / 1 MiB 时截断，末尾附当前语言的来源段落，链接回 `/c/<会话 ID>`，截断时附本地化提示），再经 `validateNoteContent` 和 `createNotePage` 新建，返回 201 `{ page, partial }`。模型因输出上限没写完（Claude `stop_reason: max_tokens`、Responses `incomplete` 且原因是 `max_output_tokens`）但已有正文时，照样保存已写的部分，并在来源段落加同一句说明。
 6. 生成失败（上游错误、超时、其他原因的中止或空输出）返回 502，保存失败返回 503（校验错误按原状态返回），这些情况都退还额度。
 
@@ -846,7 +873,7 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
   2. **防重复**（`src/lib/page-ai/one-shot.ts`）：新白板的 ID 由（用户、用途、`clientRequestId`）的 SHA-256 决定（cuid 的形）。先查这个 ID：已经有了就直接 200 `{ page }`（不计数、不再生成；在 Trash 里则 404 “This diagram was moved to the trash.”）。同一个请求同时到达两次时，后建的那次主键冲突（P2002），退还它的额度并返回先建的页面。所以响应丢了重发、双击都只建一页、只扣一次，不需要新表。
   3. 读材料（计数前；找不到 404，空的 400 “There is nothing to draw yet.”）：回答只读本人会话里 `active: true` 的 ASSISTANT 消息和它的提问（`parentId` 指向的 USER 消息；旧数据没有 `parentId` 时取它之前最近的 USER 消息），各自最多 20,000 / 4,000 字符，放进 `<material>` 的 `<question>` / `<answer>`；不读 SYSTEM、`providerContext`、附件。笔记只读本人、不在 Trash、类型是笔记的页面，转成 Markdown（`pageContextText`）最多 20,000 字符，用 `delimitPageContent` 的随机分隔行包住（私有资料，不是指令）。正文里的 `<material>` / `<question>` / `<answer>` 标签被替换掉，不能提前结束材料块。不用网页搜索，所以笔记内容不会进搜索查询。
   4. `consumeUsage(user, "chat")` 预占 1 次聊天额度，满额 429（与 `/api/chat` 相同的 `usage_limit` 响应）。
-  5. 用 body 的模型（`normalizeModel`，未知值回到默认模型）发非流式请求（格式见 [provider-requests.md](provider-requests.md#画成图的请求)）。回复里的 `# 标题` 是白板标题（没有就用会话标题 / 笔记标题），`mermaid` 代码块交给 `diagramToWhiteboard`。转不了（只能变成图片的类型、语法错误、太大）时带着错误让模型重写一次，仍不行就退还额度，422 `{ error, code: "diagram_invalid", source }`。上游错误、超时、被输出上限截断返回 502 并退还。
+  5. 用手选或自动选择的模型发非流式请求（格式见 [provider-requests.md](provider-requests.md#画成图的请求)）。回复里的 `# 标题` 是白板标题（没有就用会话标题 / 笔记标题），`mermaid` 代码块交给 `diagramToWhiteboard`。转不了（只能变成图片的类型、语法错误、太大）时带着错误让模型重写一次，仍不行就退还额度，422 `{ error, code: "diagram_invalid", source }`。上游错误、超时、被输出上限截断返回 502 并退还。
   6. `createCanvasPage`（`ai: true` 设 `aiUpdatedAt`，所以页面 “…” 菜单有 Report AI content；`id` 是上面决定的 ID）建白板：从笔记来的作为这篇笔记的子页面（父页面同时进了 Trash 则 404），从回答来的放在最上层。返回 201 `{ page, partial? }`（页面摘要，`partial` 表示材料被截断或思维导图被裁剪）。之后同步语义检索。其他失败退还额度，校验错误按原状态返回，其余 503 “Could not draw a diagram. Try again.”。
 
 ## 回答前的途中经过

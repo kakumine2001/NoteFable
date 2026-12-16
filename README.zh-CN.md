@@ -8,7 +8,7 @@
 
 ## 产品功能
 
-- **多模型 AI 聊天** — 自由切换 OpenAI、Google Gemini、Anthropic、DeepSeek，支持调节思考深度、联网搜索、语音输入、图片/文件上传、对已生成图片直接视觉追问、对话分支与版本切换，以及自定义指令和 AI 角色。
+- **多模型 AI 聊天** — 自动模式按任务选择模型和思考深度。也可以手选 OpenAI、Google Gemini、Anthropic 或 DeepSeek 和思考档位。支持联网搜索、语音输入、图片与文件上传、看图追问、对话分支与版本切换、自定义指令和 AI 角色。
 - **三合一工作区** — 将想法和回答沉淀为区块**笔记**（公式、表格、代码块、双链、编辑历史、Markdown 导入导出）、自由**白板**（思维导图、PDF 导入批注、草图生图）与**幻灯片**（按主题/笔记/对话一键生成、全屏放映、PPTX / PDF / PNG 导出）。
 - **AI 协作编辑（可预览、可撤销）** — 在聊天中随时附加页面或项目知识，或在页面内唤起 AI 助手修改/新建笔记、白板和幻灯片；支持改前对比确认或自动应用，随时一键撤销。
 - **图片生成与编辑** — 在普通聊天、图片模式或白板草图中直接画图与连续改图，服务端按任务自动分配生图模型。
@@ -26,7 +26,7 @@ flowchart TB
     end
 
     subgraph Server["服务端与应用层（Vercel · Next.js 16）"]
-        Chat["聊天与 AI 编排<br/>多模型调度 · 工具循环 · 生图分流"]
+        Chat["聊天与 AI 编排<br/>自动选模与思考深度 · 工具调用 · 生图分流"]
         Workspace["工作区与检索<br/>笔记 · 白板 · 幻灯片 · 语义搜索"]
         Account["账号、额度与计费<br/>访客 / OAuth / 邮箱 · 三端统一 Pro"]
     end
@@ -56,7 +56,7 @@ flowchart TB
 | **Web 前端** | Next.js 16 (App Router)、React 19、TypeScript、Tailwind CSS v4、BlockNote、Excalidraw、KaTeX |
 | **移动端** | Android（Kotlin、Jetpack Compose、Material 3）、iOS（Swift、SwiftUI），工作区共用内嵌编辑器 |
 | **数据与存储** | Neon PostgreSQL、Prisma 7、Private Vercel Blob |
-| **AI 与语音** | OpenAI、Google Gemini（对话、生图路由/生成与语音转写）、Anthropic、DeepSeek |
+| **AI 与语音** | OpenAI、Google Gemini（对话、自动选模、资料排序、草稿核查、生图与语音转写）、Anthropic、DeepSeek |
 | **认证、支付与托管** | Auth.js（Google / Apple / Resend 邮箱验证码）、Stripe、Google Play Billing、StoreKit 2、Vercel |
 
 ## 文档
