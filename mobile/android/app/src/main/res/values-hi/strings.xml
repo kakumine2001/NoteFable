@@ -18,6 +18,8 @@
     <string name="request_failed">अनुरोध विफल रहा: %1$s</string>
     <string name="check_connection">अपना इंटरनेट कनेक्शन जाँचें और फिर से प्रयास करें।</string>
     <string name="model">मॉडल</string>
+    <string name="model_auto">अपने-आप</string>
+    <string name="model_auto_detail">Google मॉडल और तर्क का स्तर चुनने में मदद करता है।</string>
     <string name="model_and_reasoning">मॉडल और सोचने की गहराई</string>
     <string name="reasoning">सोचने की गहराई</string>
     <string name="reasoning_effort">सोचने की गहराई</string>

@@ -18,6 +18,8 @@
 "request_failed" = "Richiesta non riuscita: %1$s";
 "check_connection" = "Controlla la connessione e riprova.";
 "model" = "Modello";
+"model_auto" = "Automatico";
+"model_auto_detail" = "Google aiuta a scegliere il modello e il livello di ragionamento.";
 "model_and_reasoning" = "Modello e ragionamento";
 "reasoning" = "Ragionamento";
 "reasoning_effort" = "Livello di ragionamento";
@@ -742,9 +744,9 @@
 "attach_source_files" = "Scegli file";
 "photos_access_denied" = "Consenti a NoteFable di aggiungere foto in Impostazioni, poi riprova.";
 "ios_ai_consent_title" = "Condividere i dati con IA di terze parti?";
-"ios_ai_consent_body" = "Per generare risposte, immagini e modifiche alle pagine, oltre alla ricerca semantica, NoteFable invia i tuoi messaggi, allegati, istruzioni personalizzate e contenuti del Workspace citati o salvati a OpenAI, Anthropic, Google o DeepSeek in base alla funzione e al modello scelti. Quando usi la dettatura, NoteFable invia la registrazione a Google per la trascrizione.";
+"ios_ai_consent_body" = "Per generare risposte, immagini e modifiche alle pagine, oltre alla ricerca semantica, NoteFable invia i tuoi messaggi, allegati, istruzioni personalizzate e contenuti del Workspace citati o salvati a OpenAI, Anthropic, Google o DeepSeek in base alla funzione e al modello scelti. Quando usi la dettatura, NoteFable invia la registrazione a Google per la trascrizione. In modalità automatica, Google usa estratti della richiesta per aiutare a scegliere il modello e può ordinare i materiali pertinenti o controllare le bozze. Se la richiesta di un’immagine è ambigua, Google può ricevere una miniatura di riferimento.";
 "ios_ai_consent_revoke_hint" = "Puoi modificare questa scelta in qualsiasi momento in Impostazioni → Generali.";
 "ios_ai_consent_allow" = "Accetta e continua";
 "ios_ai_consent_decline" = "Non ora";
 "ios_ai_consent_setting_title" = "Condivisione dati con IA di terze parti";
-"ios_ai_consent_setting_help" = "Consente l’invio di messaggi, allegati e contenuti del Workspace a OpenAI, Anthropic, Google o DeepSeek per le funzioni IA e la ricerca semantica. Quando usi la dettatura, NoteFable invia la registrazione a Google per la trascrizione.";
+"ios_ai_consent_setting_help" = "Consente l’invio di messaggi, allegati e contenuti del Workspace a OpenAI, Anthropic, Google o DeepSeek per le funzioni IA e la ricerca semantica. Quando usi la dettatura, NoteFable invia la registrazione a Google per la trascrizione. In modalità automatica, Google usa estratti della richiesta per aiutare a scegliere il modello e può ordinare i materiali pertinenti o controllare le bozze. Se la richiesta di un’immagine è ambigua, Google può ricevere una miniatura di riferimento.";

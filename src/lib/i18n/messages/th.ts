@@ -1221,6 +1221,7 @@ export const th: Record<string, string> = {
   "{count} blocks": "{count} บล็อก",
   "Block selection actions": "การดำเนินการสำหรับบล็อกที่เลือก",
   "Auto": "อัตโนมัติ",
+  "Google helps select the model and reasoning level.": "Google ช่วยเลือกโมเดลและระดับการให้เหตุผล",
   "Professional": "มืออาชีพ",
   "Casual": "เป็นกันเอง",
   "Academic": "เชิงวิชาการ",

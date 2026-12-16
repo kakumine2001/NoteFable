@@ -18,6 +18,8 @@
 "request_failed" = "Échec de la requête : %1$s";
 "check_connection" = "Vérifiez votre connexion et réessayez.";
 "model" = "Modèle";
+"model_auto" = "Automatique";
+"model_auto_detail" = "Google aide à choisir le modèle et le niveau de raisonnement.";
 "model_and_reasoning" = "Modèle et réflexion";
 "reasoning" = "Réflexion";
 "reasoning_effort" = "Niveau de réflexion";
@@ -742,9 +744,9 @@
 "attach_source_files" = "Choisir des fichiers";
 "photos_access_denied" = "Autorisez NoteFable à ajouter des photos dans Réglages, puis réessayez.";
 "ios_ai_consent_title" = "Partager des données avec des IA tierces ?";
-"ios_ai_consent_body" = "Pour générer des réponses, des images et des modifications de page, ainsi que pour la recherche sémantique, NoteFable envoie vos messages, pièces jointes, instructions personnalisées et contenus référencés ou enregistrés de votre Workspace à OpenAI, Anthropic, Google ou DeepSeek selon la fonctionnalité et le modèle choisis. Si vous utilisez la saisie vocale, NoteFable envoie votre enregistrement à Google pour le transcrire.";
+"ios_ai_consent_body" = "Pour générer des réponses, des images et des modifications de page, ainsi que pour la recherche sémantique, NoteFable envoie vos messages, pièces jointes, instructions personnalisées et contenus référencés ou enregistrés de votre Workspace à OpenAI, Anthropic, Google ou DeepSeek selon la fonctionnalité et le modèle choisis. Si vous utilisez la saisie vocale, NoteFable envoie votre enregistrement à Google pour le transcrire. En mode automatique, Google utilise des extraits de la demande pour aider au choix du modèle et peut classer les documents pertinents ou vérifier les brouillons. Si la demande d’image est ambiguë, Google peut recevoir une miniature de référence.";
 "ios_ai_consent_revoke_hint" = "Vous pouvez modifier ce choix à tout moment dans Réglages → Général.";
 "ios_ai_consent_allow" = "Accepter et continuer";
 "ios_ai_consent_decline" = "Pas maintenant";
 "ios_ai_consent_setting_title" = "Partage de données avec des IA tierces";
-"ios_ai_consent_setting_help" = "Autorise l’envoi de messages, pièces jointes et contenus du Workspace à OpenAI, Anthropic, Google ou DeepSeek pour les fonctions IA et la recherche sémantique. Si vous utilisez la saisie vocale, NoteFable envoie votre enregistrement à Google pour le transcrire.";
+"ios_ai_consent_setting_help" = "Autorise l’envoi de messages, pièces jointes et contenus du Workspace à OpenAI, Anthropic, Google ou DeepSeek pour les fonctions IA et la recherche sémantique. Si vous utilisez la saisie vocale, NoteFable envoie votre enregistrement à Google pour le transcrire. En mode automatique, Google utilise des extraits de la demande pour aider au choix du modèle et peut classer les documents pertinents ou vérifier les brouillons. Si la demande d’image est ambiguë, Google peut recevoir une miniature de référence.";

@@ -1,31 +1,33 @@
 "use client";
 
 import { createContext, useContext, useMemo, type ReactNode } from "react";
-import { BUILTIN_REGISTRY, getModelOption as pickModelOption, type ModelOption, type ModelRegistry } from "@/lib/models";
+import { BUILTIN_REGISTRY } from "@/lib/models";
 import type { PublicModels } from "@/lib/model-registry";
+import { useT } from "@/components/i18n-provider";
 
-// 画面は「どのモデルが使えるか」を自分では持たず、サーバーが決めた一覧をここで受け取る
-// （サーバーのレイアウトが getModelRegistry() の結果を渡す。環境変数 NOTEFABLE_MODELS で増減できる）。
-// Provider の外（テストなど）では組み込みの一覧にフォールバックする。
-const ModelsContext = createContext<ModelRegistry>(BUILTIN_REGISTRY);
+// Only the picker may contain Auto. Provider requests and saved messages
+// always use a concrete member of the server registry.
+export type PickerOption = PublicModels["models"][number] | NonNullable<PublicModels["autoModel"]>;
+type PickerRegistry = { options: readonly PickerOption[]; defaultModel: string };
+const ModelsContext = createContext<PickerRegistry>(BUILTIN_REGISTRY);
 
 export function ModelsProvider({ models, children }: { models: PublicModels; children: ReactNode }) {
-  const registry = useMemo<ModelRegistry>(
-    () => ({
-      // サーバーが渡すのは画面用の項目だけ。画面で使わない項目（能力フラグ以外）は組み込みの型に合わせて補う。
-      options: models.models.map((model) => ({ supportsCompaction: false, supportsPageTools: false, ...model })) as ModelOption[],
-      defaultModel: models.defaultModel,
-    }),
-    [models],
-  );
+  const t = useT();
+  const registry = useMemo<PickerRegistry>(() => {
+    const auto = models.autoModel;
+    return {
+      options: auto ? [{ ...auto, label: t("Auto") }, ...models.models] : models.models,
+      defaultModel: auto?.id ?? models.defaultModel,
+    };
+  }, [models, t]);
   return <ModelsContext.Provider value={registry}>{children}</ModelsContext.Provider>;
 }
 
 export function useModels() {
   const registry = useContext(ModelsContext);
   return {
-    options: registry.options,
-    defaultModel: registry.defaultModel,
-    getModelOption: (id: string) => pickModelOption(id, registry.options, registry.defaultModel),
+    ...registry,
+    getModelOption: (id: string) => registry.options.find(option => option.id === id)
+      ?? registry.options.find(option => option.id === registry.defaultModel) ?? registry.options[0],
   };
 }

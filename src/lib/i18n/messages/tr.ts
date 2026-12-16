@@ -1221,6 +1221,7 @@ export const tr: Record<string, string> = {
   "{count} blocks": "{count} blok",
   "Block selection actions": "Blok seçimi eylemleri",
   "Auto": "Otomatik",
+  "Google helps select the model and reasoning level.": "Google, model ve akıl yürütme düzeyini seçmeye yardımcı olur.",
   "Professional": "Profesyonel",
   "Casual": "Samimi",
   "Academic": "Akademik",

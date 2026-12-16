@@ -1221,6 +1221,7 @@ export const ko: Record<string, string> = {
   "{count} blocks": "{count}개 블록",
   "Block selection actions": "블록 선택 작업",
   "Auto": "자동",
+  "Google helps select the model and reasoning level.": "Google의 판단을 바탕으로 모델과 추론 수준을 선택합니다.",
   "Professional": "전문적",
   "Casual": "편안한",
   "Academic": "학술적",

@@ -28,7 +28,8 @@ export function ModelSheetSelect({
   const [sliderDragging, setSliderDragging] = useState(false);
   const { options: modelOptions, getModelOption } = useModels();
   const model = getModelOption(value);
-  const efforts = model.reasoningEfforts;
+  const automatic = model.provider === "auto";
+  const efforts: readonly ReasoningEffort[] = model.reasoningEfforts;
   const current = efforts.includes(reasoning as ReasoningEffort)
     ? (reasoning as ReasoningEffort)
     : model.defaultReasoning;
@@ -54,12 +55,12 @@ export function ModelSheetSelect({
         onClick={openSheet}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={t("Model: {label}, reasoning: {v1}", { label: model.label, v1: t(reasoningLabels[current] ?? current) })}
+        aria-label={automatic ? model.label : t("Model: {label}, reasoning: {v1}", { label: model.label, v1: t(reasoningLabels[current] ?? current) })}
       >
         <span className="model-sheet-trigger-label">{model.label}</span>
         {/* 足りないときは推論強度と矢印をまとめて次の行へ送る（モデル名は省略しない）。 */}
         <span className="model-sheet-trigger-tail">
-          <span className="model-sheet-trigger-effort">{t(reasoningLabels[current] ?? current)}</span>
+          {!automatic && <span className="model-sheet-trigger-effort">{t(reasoningLabels[current] ?? current)}</span>}
           <ChevronDown size={16} />
         </span>
       </button>
@@ -85,14 +86,16 @@ export function ModelSheetSelect({
                       className={`model-sheet-row ${selected ? "is-selected" : ""}`}
                       onClick={() => onModelChange(item.id)}
                     >
-                      <span>{item.label}</span>
+                      <span>{item.label}
+                        {item.provider === "auto" && <span className="model-auto-detail">{t("Google helps select the model and reasoning level.")}</span>}
+                      </span>
                       {selected && <Check size={20} />}
                     </button>
                   );
                 })}
               </div>
 
-              {efforts.length > 1 && (
+              {!automatic && efforts.length > 1 && (
                 <div className="model-sheet-reasoning" data-dragging={sliderDragging}>
                   <div className="model-sheet-reasoning-head">
                     <h2 className="model-sheet-title">{t("Reasoning")}</h2>

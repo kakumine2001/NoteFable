@@ -21,6 +21,8 @@
     <string name="check_connection">Check your connection and try again.</string>
 
     <string name="model">Model</string>
+    <string name="model_auto">Auto</string>
+    <string name="model_auto_detail">Google helps select the model and reasoning level.</string>
     <string name="model_and_reasoning">Model and reasoning</string>
     <string name="reasoning">Reasoning</string>
     <string name="reasoning_effort">Reasoning effort</string>

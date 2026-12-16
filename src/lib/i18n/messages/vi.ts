@@ -1221,6 +1221,7 @@ export const vi: Record<string, string> = {
   "{count} blocks": "{count} khối",
   "Block selection actions": "Thao tác chọn khối",
   "Auto": "Tự động",
+  "Google helps select the model and reasoning level.": "Google hỗ trợ chọn mô hình và mức suy luận.",
   "Professional": "Chuyên nghiệp",
   "Casual": "Thân mật",
   "Academic": "Học thuật",

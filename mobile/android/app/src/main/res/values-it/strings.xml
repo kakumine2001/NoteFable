@@ -18,6 +18,8 @@
     <string name="request_failed">Richiesta non riuscita: %1$s</string>
     <string name="check_connection">Controlla la connessione e riprova.</string>
     <string name="model">Modello</string>
+    <string name="model_auto">Automatico</string>
+    <string name="model_auto_detail">Google aiuta a scegliere il modello e il livello di ragionamento.</string>
     <string name="model_and_reasoning">Modello e ragionamento</string>
     <string name="reasoning">Ragionamento</string>
     <string name="reasoning_effort">Livello di ragionamento</string>

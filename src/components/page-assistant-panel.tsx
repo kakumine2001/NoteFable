@@ -1306,7 +1306,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     body.append("restoreOnFailure", "1");
     body.append("message", payloadText);
     body.append("model", model);
-    body.append("reasoning", reasoning);
+    if (modelOption.provider !== "auto") body.append("reasoning", reasoning);
     body.append("webSearch", "off");
     body.append("noteId", noteId);
     if (activeSelection || activeIds.length) body.append("noteSelection", "1");

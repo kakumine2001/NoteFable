@@ -1221,6 +1221,7 @@ export const hi: Record<string, string> = {
   "{count} blocks": "{count} ब्लॉक",
   "Block selection actions": "ब्लॉक चयन क्रियाएँ",
   "Auto": "अपने-आप",
+  "Google helps select the model and reasoning level.": "Google मॉडल और तर्क का स्तर चुनने में मदद करता है।",
   "Professional": "पेशेवर",
   "Casual": "अनौपचारिक",
   "Academic": "अकादमिक",

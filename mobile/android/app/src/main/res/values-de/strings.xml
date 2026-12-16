@@ -18,6 +18,8 @@
     <string name="request_failed">Anfrage fehlgeschlagen: %1$s</string>
     <string name="check_connection">Prüfe deine Verbindung und versuche es erneut.</string>
     <string name="model">Modell</string>
+    <string name="model_auto">Automatisch</string>
+    <string name="model_auto_detail">Google hilft bei der Wahl von Modell und Denktiefe.</string>
     <string name="model_and_reasoning">Modell und Denktiefe</string>
     <string name="reasoning">Denktiefe</string>
     <string name="reasoning_effort">Denktiefe</string>

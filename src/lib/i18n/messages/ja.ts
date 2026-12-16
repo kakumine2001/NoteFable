@@ -1222,6 +1222,7 @@ export const ja: Record<string, string> = {
   "{count} blocks": "{count} ブロック",
   "Block selection actions": "ブロック選択の操作",
   "Auto": "自動",
+  "Google helps select the model and reasoning level.": "Google の判定でモデルと思考の深さを選択",
   "Professional": "ビジネス向け",
   "Casual": "カジュアル",
   "Academic": "学術的",

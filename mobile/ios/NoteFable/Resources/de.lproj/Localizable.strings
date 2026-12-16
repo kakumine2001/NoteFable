@@ -18,6 +18,8 @@
 "request_failed" = "Anfrage fehlgeschlagen: %1$s";
 "check_connection" = "Prüfe deine Verbindung und versuche es erneut.";
 "model" = "Modell";
+"model_auto" = "Automatisch";
+"model_auto_detail" = "Google hilft bei der Wahl von Modell und Denktiefe.";
 "model_and_reasoning" = "Modell und Denktiefe";
 "reasoning" = "Denktiefe";
 "reasoning_effort" = "Denktiefe";
@@ -742,9 +744,9 @@
 "attach_source_files" = "Dateien auswählen";
 "photos_access_denied" = "Erlaube NoteFable in den Einstellungen, Fotos hinzuzufügen, und versuche es erneut.";
 "ios_ai_consent_title" = "Daten an Drittanbieter-KI senden?";
-"ios_ai_consent_body" = "Um Antworten, Bilder und Seitenbearbeitungen zu erzeugen sowie die semantische Suche bereitzustellen, sendet NoteFable je nach Funktion und gewähltem Modell deine Nachrichten, Anhänge, benutzerdefinierten Anweisungen sowie verknüpfte oder gespeicherte Workspace-Inhalte an OpenAI, Anthropic, Google oder DeepSeek. Bei der Spracheingabe sendet NoteFable deine Aufnahme zur Transkription an Google.";
+"ios_ai_consent_body" = "Um Antworten, Bilder und Seitenbearbeitungen zu erzeugen sowie die semantische Suche bereitzustellen, sendet NoteFable je nach Funktion und gewähltem Modell deine Nachrichten, Anhänge, benutzerdefinierten Anweisungen sowie verknüpfte oder gespeicherte Workspace-Inhalte an OpenAI, Anthropic, Google oder DeepSeek. Bei der Spracheingabe sendet NoteFable deine Aufnahme zur Transkription an Google. Im Automatikmodus unterstützt Google die Modellauswahl anhand von Anfrageauszügen und kann relevante Inhalte sortieren oder Entwürfe prüfen. Bei unklaren Bildanfragen kann Google ein verkleinertes Referenzbild erhalten.";
 "ios_ai_consent_revoke_hint" = "Du kannst dies jederzeit unter Einstellungen → Allgemein ändern.";
 "ios_ai_consent_allow" = "Zustimmen & fortfahren";
 "ios_ai_consent_decline" = "Nicht jetzt";
 "ios_ai_consent_setting_title" = "Datenfreigabe für Drittanbieter-KI";
-"ios_ai_consent_setting_help" = "Erlaubt das Senden von Nachrichten, Anhängen und Workspace-Inhalten an OpenAI, Anthropic, Google oder DeepSeek für KI-Funktionen und semantische Suche. Bei der Spracheingabe sendet NoteFable deine Aufnahme zur Transkription an Google.";
+"ios_ai_consent_setting_help" = "Erlaubt das Senden von Nachrichten, Anhängen und Workspace-Inhalten an OpenAI, Anthropic, Google oder DeepSeek für KI-Funktionen und semantische Suche. Bei der Spracheingabe sendet NoteFable deine Aufnahme zur Transkription an Google. Im Automatikmodus unterstützt Google die Modellauswahl anhand von Anfrageauszügen und kann relevante Inhalte sortieren oder Entwürfe prüfen. Bei unklaren Bildanfragen kann Google ein verkleinertes Referenzbild erhalten.";

@@ -18,6 +18,8 @@
 "request_failed" = "İstek başarısız oldu: %1$s";
 "check_connection" = "Bağlantınızı kontrol edip tekrar deneyin.";
 "model" = "Model";
+"model_auto" = "Otomatik";
+"model_auto_detail" = "Google, model ve akıl yürütme düzeyini seçmeye yardımcı olur.";
 "model_and_reasoning" = "Model ve akıl yürütme";
 "reasoning" = "Akıl yürütme";
 "reasoning_effort" = "Akıl yürütme düzeyi";
@@ -742,9 +744,9 @@
 "attach_source_files" = "Dosya Seç";
 "photos_access_denied" = "Ayarlar’dan NoteFable’ın fotoğraf eklemesine izin verin, sonra yeniden deneyin.";
 "ios_ai_consent_title" = "Üçüncü taraf yapay zeka ile veri paylaşılsın mı?";
-"ios_ai_consent_body" = "Yanıtlar, görseller ve sayfa düzenlemeleri oluşturmak ile anlam tabanlı aramayı çalıştırmak için NoteFable; seçtiğiniz özellik ve modele göre mesajlarınızı, eklerinizi, özel talimatlarınızı ve referans verilen ya da kaydedilen Workspace içeriklerinizi OpenAI, Anthropic, Google veya DeepSeek’e gönderir. Sesle girişi kullandığınızda NoteFable, kaydınızı metne dönüştürülmesi için Google’a gönderir.";
+"ios_ai_consent_body" = "Yanıtlar, görseller ve sayfa düzenlemeleri oluşturmak ile anlam tabanlı aramayı çalıştırmak için NoteFable; seçtiğiniz özellik ve modele göre mesajlarınızı, eklerinizi, özel talimatlarınızı ve referans verilen ya da kaydedilen Workspace içeriklerinizi OpenAI, Anthropic, Google veya DeepSeek’e gönderir. Sesle girişi kullandığınızda NoteFable, kaydınızı metne dönüştürülmesi için Google’a gönderir. Otomatik modda Google, isteğin bazı bölümlerini kullanarak model seçimine yardımcı olur, ilgili içerikleri sıralayabilir veya taslakları kontrol edebilir. Görsel isteği belirsizse Google’a referans görselin küçük bir kopyası gönderilebilir.";
 "ios_ai_consent_revoke_hint" = "Bunu dilediğiniz zaman Ayarlar → Genel bölümünden değiştirebilirsiniz.";
 "ios_ai_consent_allow" = "Kabul et ve devam et";
 "ios_ai_consent_decline" = "Şimdi değil";
 "ios_ai_consent_setting_title" = "Üçüncü taraf yapay zeka veri paylaşımı";
-"ios_ai_consent_setting_help" = "Yapay zeka özellikleri ve anlam tabanlı arama için mesajların, eklerin ve Workspace içeriklerinin OpenAI, Anthropic, Google veya DeepSeek’e gönderilmesine izin verir. Sesle girişi kullandığınızda NoteFable, kaydınızı metne dönüştürülmesi için Google’a gönderir.";
+"ios_ai_consent_setting_help" = "Yapay zeka özellikleri ve anlam tabanlı arama için mesajların, eklerin ve Workspace içeriklerinin OpenAI, Anthropic, Google veya DeepSeek’e gönderilmesine izin verir. Sesle girişi kullandığınızda NoteFable, kaydınızı metne dönüştürülmesi için Google’a gönderir. Otomatik modda Google, isteğin bazı bölümlerini kullanarak model seçimine yardımcı olur, ilgili içerikleri sıralayabilir veya taslakları kontrol edebilir. Görsel isteği belirsizse Google’a referans görselin küçük bir kopyası gönderilebilir.";

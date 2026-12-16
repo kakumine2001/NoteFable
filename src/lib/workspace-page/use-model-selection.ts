@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { readModelPreference, resolveModelPreference, saveModelPreference } from "@/lib/model-preference";
-import type { ModelOption } from "@/lib/models";
+import type { PickerOption } from "@/components/models-provider";
 
 export function useModelSelection({
   defaultModel,
@@ -9,8 +9,8 @@ export function useModelSelection({
   clearSendError,
 }: {
   defaultModel: string;
-  getModelOption: (id: string) => ModelOption;
-  modelOptions: readonly ModelOption[];
+  getModelOption: (id: string) => PickerOption;
+  modelOptions: readonly PickerOption[];
   clearSendError: () => void;
 }) {
   // 現在選択中のモデル ID。API へそのまま渡し、サーバー側で再検証する。
@@ -22,7 +22,8 @@ export function useModelSelection({
   function changeModel(nextModel: string) {
     // Keep attachments when switching models; show a recoverable error instead of silently deleting them.
     const option = getModelOption(nextModel);
-    const nextReasoning = option.reasoningEfforts.includes(reasoning as never) ? reasoning : option.defaultReasoning;
+    const nextReasoning = selectedModel.provider !== "auto" && option.reasoningEfforts.some(level => level === reasoning)
+      ? reasoning : option.defaultReasoning;
     setModel(option.id);
     clearSendError();
     setReasoning(nextReasoning);
