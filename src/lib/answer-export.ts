@@ -624,13 +624,6 @@ function sourceBlocks({ conversationTitle, conversationUrl, savedAt, cutOff }: A
   ];
 }
 
-// In an existing note the first heading belongs to the body. The editor checks
-// capacity against the complete live document, without truncating the answer.
-export function answerToInsertableBlocks(markdown: string, source: AnswerSource, t: Translate) {
-  const body = clampDepth(markdownToBlocks(prepareMarkdown(markdown)));
-  return body.length ? [...body, ...sourceBlocks(source, false, t)] : [];
-}
-
 // 回答の Markdown から、新しいノートの題名とブロックを作る。ノートの上限（2000 ブロック、1 MiB）を超える長い回答は、本文をブロックの区切りで切り詰める。
 // 最初の見出しが題名になったときは、同じ文字が本文の先頭に重ならないよう本文から外す。
 export function answerToNoteContent(markdown: string, source: AnswerSource, t: Translate): { title: string; blocks: NoteBlockNode[] } {

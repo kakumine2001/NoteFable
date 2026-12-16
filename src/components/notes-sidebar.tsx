@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, ChevronDown, ChevronRight, Ellipsis, FolderInput, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, Smile, Star, StarOff, Trash2, Upload } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronRight, Ellipsis, FolderInput, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, Smile, Star, StarOff, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { AnswerMenu } from "@/components/answer-actions";
 import { AppIcon, NoteFableLogo } from "@/components/app-icon";
@@ -77,7 +77,6 @@ function LiveTitleRow({ page, render }: { page: NotePageSummary; render: (page: 
 
 export function NotesSidebar({
   pages: listPages,
-  homeProvidesCreation = false,
   activeId,
   busy,
   onCreate,
@@ -114,7 +113,6 @@ export function NotesSidebar({
 }: {
   pages: NotePageSummary[];
   activeId: string | null;
-  homeProvidesCreation?: boolean;
   busy: boolean;
   // 作り先（種類・親ページ・プロジェクト）を渡して新しいページを作る。省略はプロジェクトなしのノート。
   onWorkspaceChange: (view: WorkspaceView) => void;
@@ -444,7 +442,7 @@ export function NotesSidebar({
               <span className="truncate">{projectsLabel}</span>
               <ChevronRight size={12} strokeWidth={2} className={`sidebar-chevron rtl-mirror${projectsOpen ? " is-open" : ""}`} aria-hidden="true" />
             </button>
-            {(!homeProvidesCreation || (!pages.length && !projects.length)) && <button type="button" className="notion-icon-button sidebar-heading-add" {...PROJECT_EDITOR_INTENT_HANDLERS} onClick={() => { setSectionOpen("projects", true); setCreatingProject(true); }} aria-label={t("New project")} title={t("New project")}><Plus size={14.5} strokeWidth={1.9} /></button>}
+            <button type="button" className="notion-icon-button sidebar-heading-add" {...PROJECT_EDITOR_INTENT_HANDLERS} onClick={() => { setSectionOpen("projects", true); setCreatingProject(true); }} aria-label={t("New project")} title={t("New project")}><Plus size={14.5} strokeWidth={1.9} /></button>
           </div>
           {projectError && <p role="alert" className="px-2.5 text-xs text-[#b91c1c]">{localizeSystemText(projectError, t)}</p>}
           {projectsOpen && projects.map((project) => {
@@ -529,14 +527,9 @@ export function NotesSidebar({
                 <span className="truncate">{label}</span>
                 <ChevronRight size={12} strokeWidth={2} className={`sidebar-chevron rtl-mirror${open ? " is-open" : ""}`} aria-hidden="true" />
               </button>
-              {section.kind === "slides" && onImportPptx && (!homeProvidesCreation || !pages.length) &&
-                !pages.some(page => page.id === activeId && page.kind === "slides") && (
-                  <button type="button" className="notion-icon-button sidebar-heading-add" disabled={busy}
-                    aria-label={t("Import PowerPoint")} title={t("Import PowerPoint")} aria-haspopup="dialog"
-                    {...AI_CREATION_INTENT_HANDLERS} onClick={onImportPptx}>
-                    <Upload size={14} aria-hidden="true" />
-                  </button>
-                )}
+              {/* 各分区（ノート・ホワイトボード・スライド）の「+」は、新規作成とその種類を初期選択した「Generate with AI」を出す（スライドは PowerPoint 取り込みも）。 */}
+              <NewPageButton kinds={[section.kind]} busy={busy} onCreate={(kind) => create({ kind })} onGenerate={generate({ kind: section.kind })} onImportPptx={section.kind === "slides" ? onImportPptx : undefined} className="notion-icon-button sidebar-heading-add"
+                label={t(PAGE_KIND_NEW_LABELS[section.kind])} menuLabel={t(PAGE_KIND_NEW_LABELS[section.kind])}><Plus size={14.5} strokeWidth={1.9} /></NewPageButton>
             </div>
             {open && section.roots.map(tree)}
             {open && section.kind === "note" && !pages.length && <p className="px-2.5 py-2.5 text-xs leading-5 text-[var(--notion-faint)]">{t("Your notes will appear here.")}</p>}
@@ -673,7 +666,7 @@ export function NotesSidebar({
           }
         }} />}
       <SidebarFooter
-        primaryAction={!homeProvidesCreation && (
+        primaryAction={(
           <NewPageButton kinds={kinds} busy={busy} onCreate={(kind) => create({ kind })} onGenerate={generate()} className="sidebar-footer-cta" menuLabel={t("New page")}>
             <Plus size={15.5} strokeWidth={2.2} aria-hidden="true" />
             <span>{kinds.length > 1 ? t("New") : t("New note")}</span>

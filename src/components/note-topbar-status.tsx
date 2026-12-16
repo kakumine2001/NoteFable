@@ -1,6 +1,5 @@
 "use client";
 
-import { CloudAlert, CloudCheck, CloudUpload } from "lucide-react";
 import { useT } from "@/components/i18n-provider";
 import { PageTopbarIcon } from "@/components/note-icon";
 import { displayPageTitle, isUntitledPageTitle } from "@/lib/page-title";
@@ -16,20 +15,14 @@ export function NoteSaveStatusBadge({ queue }: { queue: NoteQueueHandle }) {
   const failed = status === "error" || status === "conflict";
   const labels = { saved: t("Saved"), saving: t("Saving…"), uploading: t("Uploading…"), error: t("Not saved"), conflict: t("Conflict") };
   const label = uploading && !failed ? labels.uploading : labels[status === "pending" ? "saving" : status];
-  const Icon = failed ? CloudAlert : status === "saved" ? CloudCheck : CloudUpload;
   return (
     <span
       role="status"
       data-status={status}
-      data-labels={Object.values(labels).join("\n")}
       className={`notes-save-status ${failed ? "has-error" : ""}`}
-      title={label}
     >
-      <span className="notes-save-line">
-        <span className="notes-save-dot" aria-hidden="true" />
-        <Icon className="notes-save-icon" size={18} aria-hidden="true" />
-        <span className="notes-save-label">{label}</span>
-      </span>
+      <span className="notes-save-dot" aria-hidden="true" />
+      <span>{label}</span>
     </span>
   );
 }

@@ -177,14 +177,14 @@ describe("block selection overlay", () => {
     expect(stack).toEqual(["workspace", "note"]);
   });
 
-  it("keeps the moved block selected without covering its neighbor until the next explicit selection", () => {
+  it("clears touch selection after a drop and allows selecting again", () => {
     act(() => root.render(<Editor />));
     hold();
-    expect(document.querySelector(".notes-touch-drag-card .bn-editor .bn-block-group")).toBeTruthy();
+    expect(document.querySelector(".notes-touch-drag-card .bn-editor")).toBeTruthy();
     touch("touchmove", 310);
     touch("touchend", 310);
     expect(editor.insertBlocks).toHaveBeenCalledWith([blocks[0]], "c", "after");
-    expect(selected()).toBe("a");
+    expect(selected()).toBe("");
     expect(bar()).toBeNull();
     hold();
     touch("touchend", 200);

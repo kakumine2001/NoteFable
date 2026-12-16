@@ -29,7 +29,7 @@ export function AttachSheet({
   imageMode: boolean;
   onToggleImageMode: () => void;
   // ノートを選ぶダイアログを開く。シートは先に閉じる。
-  onAttachPages?: () => void;
+  onAttachPages: () => void;
   // 会話全体をノートにまとめるダイアログを開く。メッセージがある会話のときだけ渡す。
   onCreatePage?: () => void;
   createPageDisabled?: boolean;
@@ -44,10 +44,10 @@ export function AttachSheet({
   useEffect(() => {
     if (open && onGenerateSlides) void preloadAiCreationDialogs();
   }, [open, onGenerateSlides]);
-  const opensPageDialogs = Boolean(onAttachPages || onCreatePage);
+  // ノートを選ぶ・会話をノートにまとめる小窓は、このシートから開く（ノートの添付は必ずある）。
   useEffect(() => {
-    if (open && opensPageDialogs) void preloadComposerPageDialogs();
-  }, [open, opensPageDialogs]);
+    if (open) void preloadComposerPageDialogs();
+  }, [open]);
 
   if (!open) return null;
 
@@ -83,7 +83,7 @@ export function AttachSheet({
           />
         </label>
 
-        {onAttachPages && <button
+        <button
           type="button"
           className="attach-row"
           aria-haspopup="dialog"
@@ -98,7 +98,7 @@ export function AttachSheet({
             <strong>{t("Attach pages")}</strong>
             <small>{t("Let the AI read your pages")}</small>
           </span>
-        </button>}
+        </button>
 
         <button
           type="button"
@@ -266,7 +266,6 @@ export function computeAttachMenuPlacement({
 // ノートの AI パネルは幅が狭いので、ノートの添付をこのメニューに入れ（onAttachPages）、画像作成の行は出さない（onToggleImageMode なし）。
 export function AttachMenu({
   disabled,
-  showFileLabel = false,
   onFilesChange,
   imageMode = false,
   onToggleImageMode,
@@ -280,7 +279,6 @@ export function AttachMenu({
   constrainToPanel = false,
 }: {
   disabled: boolean;
-  showFileLabel?: boolean;
   onFilesChange: (event: ChangeEvent<HTMLInputElement>) => void;
   imageMode?: boolean;
   onToggleImageMode?: () => void;
@@ -456,16 +454,15 @@ export function AttachMenu({
       <button
         ref={triggerRef}
         type="button"
-        className={showFileLabel ? "notion-composer-control composer-file-menu" : "notion-icon-button grid"}
+        className="notion-icon-button grid"
         onClick={() => setOpen((current) => !current)}
         aria-haspopup="menu"
         aria-expanded={shown}
-        aria-label={showFileLabel ? t("Add files or photos") : t("Add")}
-        title={showFileLabel ? t("Add files or photos") : t("Add")}
+        aria-label={t("Add")}
+        title={t("Add")}
         disabled={disabled}
       >
         <Plus size={18} strokeWidth={1.8} />
-        {showFileLabel && <span>{t("Add files or photos")}</span>}
       </button>
       {/* メニューを閉じても選択結果を受け取れるよう、ファイル入力はメニューの外に置いたままにする。 */}
       <input

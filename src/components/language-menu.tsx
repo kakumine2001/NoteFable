@@ -97,16 +97,14 @@ export function LanguageMenuPanel({ anchor, current, align = "start", onChoose, 
   const filtered = options.filter((option) => option === "auto" || `${LOCALE_NAMES[option]} ${option} ${LOCALE_TAGS[option]}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const width = Math.min(320, viewport.width - 16);
   const height = Math.min(368, viewport.height - 16);
-  const below = viewport.height - anchor.bottom - 12;
-  const above = anchor.top - 12;
-  const opensBelow = below >= height || below >= above;
+  const opensBelow = anchor.bottom + 4 + height <= viewport.height - 8;
   const alignRight = (dir === "ltr") === (align === "end");
   const style = {
     width,
     left: Math.max(8, Math.min(alignRight ? anchor.right - width : anchor.left, viewport.width - width - 8)),
     ...(opensBelow
-      ? { top: anchor.bottom + 4, maxHeight: Math.max(0, Math.min(height, below)) }
-      : { top: "auto", bottom: window.innerHeight - anchor.top + 4, maxHeight: Math.max(0, Math.min(height, above)) }),
+      ? { top: anchor.bottom + 4, maxHeight: height }
+      : { top: "auto", bottom: window.innerHeight - anchor.top + 4, maxHeight: Math.max(0, Math.min(height, anchor.top - 12)) }),
   };
   function keyboard(event: KeyboardEvent<HTMLDialogElement>) {
     if (event.nativeEvent.isComposing) return;

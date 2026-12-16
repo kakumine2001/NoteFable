@@ -18,7 +18,6 @@ import { isRevealingNoteBlock } from "@/lib/search-reveal";
 import { restoreNoteCaret, visibleNoteCaret } from "@/lib/note-caret";
 import { MAX_NOTE_FILE_BYTES, NOTE_IMAGE_EXTENSIONS, safeFileName } from "@/lib/note-file-keys";
 import { attachUploadEditor, noteUploadLabels, pasteNoteFiles, rollbackNotePaste, uploadNoteFiles, type UploadNotice } from "@/components/note-file-uploads";
-import { noteAnswerSource, useNoteAnswerEditor, type NoteAnswerEditor } from "@/components/note-answer-insertion";
 import { noteSourceDates } from "@/components/note-source-dates";
 import type { NoteQueueHandle } from "@/lib/note-save-queue";
 import { MAX_NOTE_BLOCK_DEPTH, NOTE_MEDIA_TEXT_LIMITS } from "@/lib/note-document";
@@ -46,7 +45,6 @@ import { COLORS_DEFAULT } from "@blocknote/core";
 import type { PageSelection } from "@/lib/page-ai/types";
 import { nativeCanShowEditBar } from "@/lib/native-bridge";
 import { NoteEditorTail } from "@/components/note-editor-tail";
-import { useNoteWritingViewport } from "@/components/note-writing-viewport";
 import { useNativeEditBar } from "@/components/note-native-edit-bar";
 import { TouchMediaToolbar, mediaSelectionDecorationExtension, nodeSelectionInputGuard, useTouchMediaSelection } from "@/components/note-media-interaction";
 import type { NoteContent } from "@/types/notes";
@@ -686,8 +684,6 @@ export function NoteFormattingToolbarController({ nativeEditBar, hidden = false 
 
 type NoteEditorProps = {
   uploadQueue?: NoteQueueHandle;
-  onAnswerEditor?: (target: NoteAnswerEditor | null) => void;
-  onOpenChat?: (id: string, messageId: string) => void;
   onUploadError?: UploadNotice;
   blocks: NoteContent["blocks"]; onChange: (blocks: NoteContent["blocks"]) => void; editable: boolean;
   embedded?: boolean;
@@ -766,7 +762,7 @@ function useMentionPages(given: MentionPage[] | undefined, blocks: NoteContent["
   return { pages: given ?? fetched, loadPages };
 }
 
-function NoteEditorBody({ blocks, onChange, uploadQueue, onAnswerEditor, onOpenChat, onUploadError, editable, embedded = false, generateImageSignal = 0, onConsumeGenerateImage, editorRef, onFocusTitle, onAskAi, onSelectionChange, workspaceRef, base, pages: givenPages, currentPageId, onOpenPage, pageMentions = true }: NoteEditorProps & { base: Dictionary }) {
+function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable, embedded = false, generateImageSignal = 0, onConsumeGenerateImage, editorRef, onFocusTitle, onAskAi, onSelectionChange, workspaceRef, base, pages: givenPages, currentPageId, onOpenPage, pageMentions = true }: NoteEditorProps & { base: Dictionary }) {
   const { t, dir, locale } = useI18n();
   const { resolved: resolvedTheme } = useTheme();
   const { pages, loadPages } = useMentionPages(givenPages, blocks);
@@ -802,10 +798,6 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onAnswerEditor, onOpenC
     links: { onClick: (event) => {
       const anchor = (event.target as HTMLElement | null)?.closest?.("a[href]");
       const href = anchor?.getAttribute("href") ?? "";
-      // ProseMirror runs handleClick on mouseup. Leave this link for the following
-      // DOM click so mouse, keyboard and locked notes all follow it exactly once.
-      if (onOpenChat && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
-        && noteAnswerSource(href, window.location.origin)) return true;
       const id = notePageIdFromUrl(href, window.location.origin);
       if (id && openPageRef.current && !event.metaKey && !event.ctrlKey && !event.shiftKey && openPageRef.current(id)) return true;
       if (href) window.open((anchor as HTMLAnchorElement).href, "_blank", "noopener,noreferrer");
@@ -932,8 +924,6 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onAnswerEditor, onOpenC
     selectedBlockIds,
     clearBlockSelection,
   });
-  const hadCursorRef = useNoteAnswerEditor(editor, uploadQueue, editable ? onAnswerEditor : undefined, normalizeCodeLanguages,
-    clearBlockSelection, clearMediaSelection);
   useEffect(() => { clearMediaSelectionRef.current = clearMediaSelection; }, [clearMediaSelection]);
   const blockSelectionCtx = useMemo<BlockSelectionCtx>(() => ({
     selectedIds: selectedBlockIds,
@@ -1119,15 +1109,6 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onAnswerEditor, onOpenC
   // アプリ内のページへのリンク（?view=pages&page=ID）は新しいタブではなく、その場でページを切り替える。
   function onClickCapture(event: MouseEvent<HTMLDivElement>) {
     const anchor = (event.target as HTMLElement).closest?.("a[href]");
-    if (anchor && onOpenChat && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-      const source = noteAnswerSource(anchor.getAttribute("href") ?? "", window.location.origin);
-      if (source) {
-        event.preventDefault();
-        event.stopPropagation();
-        onOpenChat(source.id, source.messageId);
-        return;
-      }
-    }
     // 編集できるときは BlockNote の links.onClick（上）が処理する。ここはロック中など読み取り専用のときだけ。
     if (editable || !anchor || anchor.classList.contains("note-mention") || !onOpenPage || event.metaKey || event.ctrlKey || event.shiftKey) return;
     const id = notePageIdFromUrl(anchor.getAttribute("href") ?? "", window.location.origin);
@@ -1218,7 +1199,6 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onAnswerEditor, onOpenC
         return filterSuggestionItems(query.trim() ? [...blockItems, ...commandItems(editor, t)] : blockItems, query);
   };
   const nativeEditBar = embedded && nativeCanShowEditBar();
-  useNoteWritingViewport(editor, workspaceRef, editable && !nativeEditBar);
   useNativeEditBar({
     enabled: nativeEditBar, editor: editor as NoteBlockEditorLike, editable,
     selectedBlockIds, selectBlocks: selectNoteBlocks, clearBlockSelection, clearMediaSelection, onAskAi,
@@ -1239,7 +1219,6 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onAnswerEditor, onOpenC
     onFocusCapture={(event) => {
       // BlockNote の標準ポップオーバーには maxLength 用の props がないので、入力開始時に揃える。
       const input = event.target;
-      if (input instanceof HTMLElement && input.closest(".bn-editor")) hadCursorRef.current = true;
       if (!(input instanceof HTMLInputElement)) return;
       if (input.name === "file-caption") input.maxLength = NOTE_MEDIA_TEXT_LIMITS.caption;
       if (input.name === "file-name") input.maxLength = NOTE_MEDIA_TEXT_LIMITS.name;

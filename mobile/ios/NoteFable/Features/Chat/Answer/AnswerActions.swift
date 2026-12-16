@@ -4,7 +4,11 @@ import UniformTypeIdentifiers
 
 // 回答下面的操作行（网页 answer-actions.tsx，Android `AssistantTurn.kt` 的 AnswerActions + `AnswerActions.kt`，手机 412 宽实测）：
 // 36×36 的按钮（圆角 4.8、图标 16、线宽 1.9、Muted 色、间距 2），整体往行首挪 10.4 让图标和正文的行首对齐，距正文 6.4。
-// 版本切换、复制、存到笔记（保存后原位打开）、"…"。系统菜单保留重新生成、分支、画成图、下载和报告。
+// 从行首起：版本切换「‹ 2/3 ›」（重新生成过的回答）、复制（复制后图标换成 ✓ 停 2 秒）、"…"（Ellipsis 18）。
+// "…"的菜单是系统原生菜单（`NFIconMenu`，iOS 26+ Liquid Glass），点了一项菜单就收起：
+// 重新生成、在新聊天中分支（已经保存到服务端的回答才有；这个聊天在发送或生成时不能点）、存到笔记（保存中不能点、
+// 存好后弹提示条，再打开菜单时这一项变 ✓ 并多出"打开已保存的笔记"）、画成图（Workflow；已经保存到服务端的回答才有）、
+// 下载对话（读取期间弹提示条）、报告回答。
 // 错误和网页一样只有一处：任何一个操作开始时清掉上一条，显示在操作行下方。
 // 这一行的状态跟着列表项的 key（对账把 local-N 换成服务端 ID 时不变）；"存到笔记"的状态在 App 级的 `AnswerExportStore`。
 
@@ -38,25 +42,29 @@ struct AnswerActions: View {
     @State private var exporting = false
 
     var body: some View {
+        let copied = copiedTick > 0
         VStack(alignment: .leading, spacing: 0) {
-            // 先缩短保存文案，再只留图标；出典放不下时才换到下一行。
-            ViewThatFits(in: .horizontal) {
-                actionRow(.full)
-                actionRow(.short)
-                actionRow(.icon)
-                VStack(alignment: .leading, spacing: 4) {
-                    ViewThatFits(in: .horizontal) {
-                        actionRow(.full, showSources: false)
-                        actionRow(.short, showSources: false)
-                        actionRow(.icon, showSources: false)
-                        VStack(alignment: .leading, spacing: 4) {
-                            if let versions = message.versions { AnswerVersionNav(versions: versions) }
-                            actionRow(.icon, showSources: false, showVersions: false)
+            if citations.isEmpty {
+                leadingControls(copied: copied)
+            } else {
+                // 常规及大字号下与复制、“…”同行靠行尾；极窄窗口配无障碍超大字号放不下时自动折行防截断。
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 2) {
+                        leadingControls(copied: copied)
+                        Spacer(minLength: 8)
+                        sourcesButton
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        leadingControls(copied: copied)
+                        HStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            sourcesButton
                         }
                     }
-                    if !citations.isEmpty {
-                        sourcesButton.frame(maxWidth: .infinity, alignment: .trailing)
-                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             // 操作的错误（例如保存文件失败）：左 8、上 2.4、13 / 1.4、#933b34。
@@ -102,12 +110,9 @@ struct AnswerActions: View {
 
     // MARK: 行首与行尾按钮
 
-    private enum SaveLayout { case full, short, icon }
-
-    private func actionRow(_ layout: SaveLayout, showSources: Bool = true, showVersions: Bool = true) -> some View {
-        let copied = copiedTick > 0
-        return HStack(spacing: 2) {
-            if showVersions, let versions = message.versions {
+    private func leadingControls(copied: Bool) -> some View {
+        HStack(spacing: 2) {
+            if let versions = message.versions {
                 AnswerVersionNav(versions: versions)
             }
             if let markdown {
@@ -124,72 +129,11 @@ struct AnswerActions: View {
                 }
             }
             if let sessionId {
-                let key = AnswerExportStore.key(sessionId, message.id)
-                let save = app.answerExports.answerSave(key, savedPageId: message.savedPageId)
-                if markdown != nil || save != nil {
-                    saveButton(sessionId: sessionId, layout: layout, state: save)
-                }
                 NFIconMenu(Lucide.ellipsis, label: L("answer_more_options"), size: 36, iconSize: 18, strokeWidth: 1.9) {
                     menu(sessionId: sessionId)
                 }
             }
-            if showSources && !citations.isEmpty {
-                Spacer(minLength: 8)
-                sourcesButton.fixedSize(horizontal: true, vertical: false)
-            }
         }
-    }
-
-    private func saveButton(sessionId: String, layout: SaveLayout, state: AnswerSave?) -> some View {
-        let savedId = Self.savedPageId(state)
-        let saving = state == .saving
-        let retry: Bool = if case .save? = menuError { state == nil } else { false }
-        let color = savedId == nil ? Sm.muted : Sm.blue
-        let full = savedId != nil ? L("open_page") : saving ? L("save_saving") : retry ? L("retry") : L("answer_save_to_page")
-        let short = savedId != nil ? L("proposal_open") : L("save")
-        return Button {
-            if let savedId {
-                menuError = nil
-                router.openNote(savedId)
-            } else {
-                saveToNotes(sessionId: sessionId)
-            }
-        } label: {
-            HStack(spacing: 5) {
-                if saving {
-                    Spinner(size: 16, color: color, strokeWidth: 1.9)
-                } else {
-                    LucideIcon(savedId != nil ? Lucide.fileCheck2 : retry ? Lucide.rotateCw : Lucide.filePlus2,
-                               size: 16, strokeWidth: 1.9, color: color)
-                }
-                if layout != .icon {
-                    // 原标签保留宽度，保存中和成功时不挪动菜单或出典。
-                    ZStack(alignment: .leading) {
-                        if layout == .full {
-                            Text(L("answer_save_to_page")).hidden()
-                            Text(L("open_page")).hidden()
-                            Text(L("save_saving")).hidden()
-                            Text(full)
-                        } else {
-                            Text(L("save")).hidden()
-                            Text(L("proposal_open")).hidden()
-                            if !saving && !retry { Text(short) }
-                        }
-                    }
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(color)
-                    .fixedSize()
-                }
-            }
-            .padding(.horizontal, 10)
-            .frame(minHeight: 36)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.pressable(cornerRadius: 4.8, scale: 0.97))
-        .disabled(saving)
-        .accessibilityLabel(saveTitle(state))
-        .accessibilityInputLabels([Text(saveTitle(state)), Text(full), Text(short)])
-        .accessibilityValue(savedId != nil ? L("answer_saved_to_page") : "")
     }
 
     private var sourcesButton: some View {
@@ -210,6 +154,8 @@ struct AnswerActions: View {
         let busy = answerTurnBusy(state)
         // 还没换成服务端 ID 的回答（local-N）不能重新生成、分支、报告（网页 isSavedMessageId）。
         let stored = !message.id.hasPrefix(ChatViewModel.LOCAL_ID_PREFIX)
+        let save = app.answerExports.answerSave(AnswerExportStore.key(sessionId, message.id), savedPageId: message.savedPageId)
+        let savedPageId = Self.savedPageId(save)
         let branchTitle = L("branch_title", state.activeTitle ?? L("new_chat"))
         // 「画成图」：马上开始并打开进度窗口（窗口挂在根上，状态在 `app.diagrams`）；同一条回答已有任务时只是重新打开窗口。
         let drawing = app.diagrams.job(.answer(sessionId: sessionId, messageId: message.id)) == .working
@@ -228,6 +174,21 @@ struct AnswerActions: View {
             }
         }
         NFMenuSection {
+            if markdown != nil || save != nil {
+                NFMenuItem(
+                    saveTitle(save),
+                    id: "save",
+                    icon: savedPageId != nil ? Lucide.check : Lucide.filePlus2,
+                    isEnabled: save == nil
+                ) {
+                    saveToNotes(sessionId: sessionId)
+                }
+            }
+            if let savedPageId {
+                NFMenuItem(L("answer_open_saved_page"), icon: Lucide.arrowUpRight) {
+                    router.openNote(savedPageId)
+                }
+            }
             if stored && markdown != nil {
                 NFMenuItem(L(drawing ? "diagram_working" : "diagram_draw"), id: "diagram", icon: Lucide.workflow) {
                     menuError = nil
@@ -262,7 +223,7 @@ struct AnswerActions: View {
         case .saving?:
             return L("save_saving")
         case .saved?:
-            return L("answer_open_saved_page")
+            return L("answer_saved_to_page")
         case nil:
             if case .save? = menuError { return L("answer_retry_save") }
             return L("answer_save_to_page")
@@ -294,7 +255,10 @@ struct AnswerActions: View {
             switch await saving.value {
             case .failed(let failure):
                 menuError = .save(failure)
-            case .ok, .pending:
+            case .ok:
+                // 菜单已经收起：存好了用提示条说一声（再打开菜单能"打开已保存的笔记"）。
+                Toast.show(L("answer_saved_to_page"))
+            case .pending:
                 break
             }
         }

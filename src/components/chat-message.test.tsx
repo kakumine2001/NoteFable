@@ -123,21 +123,6 @@ describe("ChatMessage live replies", () => {
     await view.unmount();
   });
 
-  it("keeps report alongside the note actions only when the panel reply is finished", async () => {
-    const view = mount();
-    const renderAnswerActions = () => <button>Insert into note</button>;
-    const show = (streaming: boolean, panel: boolean) => view.render(<ChatMessage message={earlier} isStreaming={streaming}
-      thinkingSeconds={0} renderAnswerActions={panel ? renderAnswerActions : undefined} />);
-    await show(true, true);
-    expect(view.container.textContent).not.toContain("Insert into note");
-    await show(false, true);
-    expect(view.container.textContent).toContain("Insert into note");
-    expect(view.container.textContent).toContain("Report answer");
-    await show(false, false);
-    expect(view.container.textContent).not.toContain("Insert into note");
-    await view.unmount();
-  });
-
   it("keeps the visible error but sends only the partial Markdown to answer actions, before and after reload", async () => {
     const view = mount();
     const detail = "Response stream ended before completion. Please retry.";

@@ -473,7 +473,7 @@ describe("note save-queue subscribed reader isolation", () => {
     await view.unmount();
   });
 
-  it("keeps only missing native actions in the embedded note header and none on locked notes", async () => {
+  it("keeps inline actions in the embedded note header and none on locked notes", async () => {
     const page = makePage("n1", "Doc");
     const queue = new NoteSaveQueue(page, async () => page, () => {});
     const notes = makeNotesResult(queue, page);
@@ -486,7 +486,7 @@ describe("note save-queue subscribed reader isolation", () => {
       expect(controls()).toEqual(["Add icon", "Add cover"]);
       vi.stubGlobal("NoteFableNative", { postMessage: vi.fn(), canEditPageMeta: () => true });
       await view.render(screen());
-      expect(controls()).toEqual(["Add cover"]);
+      expect(controls()).toEqual(["Add icon", "Add cover"]);
       notes.pages = [{ ...page, locked: true }];
       await view.render(screen());
       expect(controls()).toEqual([]);

@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy, Download, Ellipsis, FileCheck2, FilePlus2, Flag, GitBranch, LoaderCircle, RefreshCw, RotateCw, Workflow } from "lucide-react";
+import { ArrowUpRight, Check, Copy, Download, Ellipsis, FilePlus2, Flag, GitBranch, LoaderCircle, RefreshCw, RotateCw, Workflow } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import "@/components/answer-actions.css";
@@ -323,7 +323,7 @@ function TurnBranchMenuItems({ messageId, actions, onClose }: { messageId: strin
   </>;
 }
 
-// コピーの隣で保存し、同じ場所から保存したノートを開く。
+// 完了した回答の下はコピーと「…」だけにし、保存・ダウンロードはメニューにまとめる。
 export function AnswerActions({ messageId, renderKey, savedPageId, sources, content, sessionId, conversationTitle, versions, actions }: Props) {
   const t = useT();
   const key = `${sessionId}\n${messageId}`;
@@ -333,15 +333,6 @@ export function AnswerActions({ messageId, renderKey, savedPageId, sources, cont
   useEffect(() => {
     if (localKey) renameAnswerSave(localKey, key);
   }, [localKey, key]);
-  const savedLink = useRef<HTMLAnchorElement>(null);
-  const trackSaveFocus = useCallback((node: HTMLButtonElement | null) => {
-    if (!node) return;
-    // React replaces the button with a real link. Keep keyboard focus there
-    // only if the user stayed on the control throughout the save.
-    return () => {
-      if (document.activeElement === node) queueMicrotask(() => savedLink.current?.focus({ preventScroll: true }));
-    };
-  }, []);
   // 「画成図」の要求（保存済みの回答で、メインのチャットのときだけ）。作成中はメニューの項目にも出す。
   const hasAnswer = !!content.trim();
   const canDraw = hasAnswer && !!actions && isSavedMessageId(messageId);
@@ -421,7 +412,7 @@ export function AnswerActions({ messageId, renderKey, savedPageId, sources, cont
 
   async function saveToNotes() {
     // 保存中・保存済みは追加の作成を要求しない。
-    if (save) return;
+    if (!hasAnswer || save) return;
     setError(null);
     // ボタンを押した時点の会話のタイトルと日時で、どこから保存したかを残す。
     const result = await saveAnswer(key, content, {
@@ -444,57 +435,47 @@ export function AnswerActions({ messageId, renderKey, savedPageId, sources, cont
   }
 
   function openNote(event: MouseEvent<HTMLAnchorElement>, pageId: string) {
+    closeMenu();
     // 修飾キー付きや中ボタンは、リンクとして新しいタブで開かせる。
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     window.dispatchEvent(new CustomEvent("notefable:open-note", { detail: { id: pageId } }));
   }
 
-  const saving = save === SAVING_ANSWER;
-  const retry = !save && error?.action === "save";
-  const reload = retry && chunkFailed;
-  const saveLabel = saving ? t("Saving…") : reload ? t("Reload page") : retry ? t("Retry saving to page") : t("Save to page");
-  const saveCaption = (full: string, short: string) => <>
-    <span className="answer-save-label" data-width={t("Save to page")} aria-hidden="true">{full}</span>
-    <span className="answer-save-short" data-width={t("Save")} aria-hidden="true">{short}</span>
-  </>;
-
   return (
     <div className="answer-actions" role="group" aria-label={t("Answer actions")}>
       {versions && actions && <VersionNav versions={versions} onShow={actions.showVersion} />}
-      <div className="answer-main-actions">
-        {hasAnswer && <button type="button" className="answer-action" onClick={() => void copy()} aria-label={t("Copy answer")} title={t("Copy answer")}>
-          {done === "copy" ? <Check size={16} strokeWidth={2} /> : <Copy size={16} strokeWidth={1.9} />}
-        </button>}
-        {typeof save === "string" ? (
-          <a ref={savedLink} className="answer-action answer-save" title={t("Open saved page")} aria-label={t("Open saved page")}
-            href={`/?view=pages&page=${encodeURIComponent(save)}`} onClick={event => openNote(event, save)}>
-            <FileCheck2 size={16} strokeWidth={1.9} aria-hidden="true" />
-            {saveCaption(t("Open page"), t("Open"))}
-          </a>
-        ) : hasAnswer && (
-          <button ref={trackSaveFocus} type="button" className="answer-action answer-save" title={saveLabel} aria-label={saveLabel}
-            aria-disabled={saving} aria-busy={saving} onClick={reload ? reloadPage : () => void saveToNotes()}>
-            {saving ? <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />
-              : retry ? <RotateCw size={16} aria-hidden="true" /> : <FilePlus2 size={16} strokeWidth={1.9} aria-hidden="true" />}
-            {saveCaption(retry && !reload ? t("Retry") : saveLabel, saving || retry ? "" : t("Save"))}
-          </button>
-        )}
-        <button type="button" className="answer-action" aria-label={t("More answer options")} title={t("More options")}
-          aria-haspopup="menu" aria-expanded={!!menu} aria-controls={menuId}
-          onClick={event => openMenu(event.currentTarget, false)}
-          onKeyDown={event => {
-            if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-            event.preventDefault();
-            openMenu(event.currentTarget, event.key === "ArrowUp");
-          }}>
-          <Ellipsis size={18} strokeWidth={1.9} />
-        </button>
-      </div>
+      {hasAnswer && <button type="button" className="answer-action" onClick={() => void copy()} aria-label={t("Copy answer")} title={t("Copy answer")}>
+        {done === "copy" ? <Check size={16} strokeWidth={2} /> : <Copy size={16} strokeWidth={1.9} />}
+      </button>}
+      <button type="button" className="answer-action" aria-label={t("More answer options")} title={t("More options")}
+        aria-haspopup="menu" aria-expanded={!!menu} aria-controls={menuId}
+        onClick={event => openMenu(event.currentTarget, false)}
+        onKeyDown={event => {
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+          event.preventDefault();
+          openMenu(event.currentTarget, event.key === "ArrowUp");
+        }}>
+        <Ellipsis size={18} strokeWidth={1.9} />
+      </button>
       {sources}
       {menu && <AnswerMenu id={menuId} anchor={menu.anchor} trigger={menu.trigger} focusLast={menu.focusLast} onClose={closeMenu}>
         {/* 作り直しと分岐は、保存済みの回答にだけ出す。会話が返答中の間は押せない。 */}
         {actions && isSavedMessageId(messageId) && <TurnBranchMenuItems messageId={messageId} actions={actions} onClose={closeMenu} />}
+        {/* 保存中もメニューを保ち、同じ項目で進捗と成功を表示する。
+            変換のコードをダウンロードできずに失敗したときは、やり直しても読めないので同じ位置に「ページを再読み込み」を出す。 */}
+        {(hasAnswer || save) && (!save && error?.action === "save" && chunkFailed ? <button type="button" role="menuitem" className="chat-menu-item" onClick={reloadPage}>
+          <RotateCw size={16} aria-hidden="true" />{t("Reload page")}
+        </button> : <button type="button" role="menuitem" className="chat-menu-item" onClick={() => void saveToNotes()}
+          aria-disabled={!!save} aria-busy={save === SAVING_ANSWER}>
+          {save === SAVING_ANSWER ? <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />
+            : typeof save === "string" ? <Check size={16} aria-hidden="true" /> : <FilePlus2 size={16} aria-hidden="true" />}
+          {save === SAVING_ANSWER ? t("Saving…") : typeof save === "string" ? t("Saved to page") : error?.action === "save" ? t("Retry saving to page") : t("Save to page")}
+        </button>)}
+        {typeof save === "string" && <a role="menuitem" className="chat-menu-item"
+          href={`/?view=pages&page=${encodeURIComponent(save)}`} onClick={event => openNote(event, save)}>
+          <ArrowUpRight size={16} aria-hidden="true" />{t("Open saved page")}
+        </a>}
         {/* 押したらすぐ始め、進み具合の窓を開く。進行中なら同じ要求の窓を開き直す（二重に作らない）。 */}
         {canDraw && <button type="button" role="menuitem" className="chat-menu-item" aria-busy={diagram?.status === "working"}
           onClick={() => { closeMenu(); actions?.drawDiagram(sessionId, messageId); }}>

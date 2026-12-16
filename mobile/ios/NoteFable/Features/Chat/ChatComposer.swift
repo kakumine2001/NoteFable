@@ -328,8 +328,6 @@ private struct ChatSendButton: View {
                     RoundedRectangle(cornerRadius: 1.3)
                         .fill(foreground)
                         .frame(width: 12, height: 12)
-                } else if retry {
-                    LucideIcon(Lucide.refreshCw, size: 20, color: foreground)
                 } else {
                     LucideIcon(Lucide.arrowUp, size: 24, strokeWidth: 2.1, color: foreground)
                 }

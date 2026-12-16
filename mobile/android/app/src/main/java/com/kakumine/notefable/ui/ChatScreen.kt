@@ -1280,8 +1280,6 @@ private fun SendButton(sending: Boolean, enabled: Boolean, onClick: () -> Unit, 
     ) {
         if (sending) {
             Box(Modifier.size(12.dp).background(Sm.OnInk, RoundedCornerShape(1.3.dp)))
-        } else if (retry) {
-            LucideIcon(Lucide.RotateCw, 20.dp, Sm.OnInk)
         } else {
             LucideIcon(Lucide.ArrowUp, 24.dp, if (enabled) Sm.OnInk else Sm.Faint, strokeWidth = 2.1f)
         }

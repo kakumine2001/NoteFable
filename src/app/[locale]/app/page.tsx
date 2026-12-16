@@ -13,6 +13,7 @@ import {
   Paperclip,
   PanelLeft,
   PanelRight,
+  PanelRightClose,
   Plus,
   Search,
   Square,
@@ -2556,7 +2557,6 @@ export default function Home() {
   // デスクトップとモバイルで同じ会話履歴を使い、表示方法だけ切り替える。
   const sidebar = workspaceView === "pages" ? (
     <NotesSidebar key={identity.revision} pages={notes.pages} activeId={notes.openingId ?? (notesList ? null : notes.activeId)} busy={notes.busy}
-      homeProvidesCreation={!sidebarOpen && notesList && notes.listLoaded && !notes.error && !chatProjectError}
       onCreate={(request) => { setSidebarOpen(false); createNote(request); }}
       onGenerate={(opts) => { setSidebarOpen(false); generatePage(opts); }}
       onImportPptx={() => { setSidebarOpen(false); importPptx(); }} onSearch={() => setSearchOpen(true)} onSelect={(id) => { setSidebarOpen(false); openNote(id); }}
@@ -2635,8 +2635,6 @@ export default function Home() {
     : null;
   // メッセージがない時は中央を空け、入力フォームを下部に大きく見せる。
   const emptyState = messages.length === 0 && !onProjectSurface;
-  const noPages = notes.listLoaded && !notes.error && !notes.pages.length && !attachedPages.length;
-  const canAttachPages = !noPages && !imageGenerationMode;
 
   // Read the composer and overlays at decision time, including after a slow dialog download.
   const onboardingAction = useEffectEvent(() => {
@@ -2783,7 +2781,7 @@ export default function Home() {
             <div><Paperclip size={22} /><span>{t("Drop files to attach")}</span></div>
           </div>
         )}
-        <header className="notion-topbar" data-page-open={phonePageOpen || undefined}>
+        <header className="notion-topbar">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               ref={menuToggleRef}
@@ -2890,7 +2888,6 @@ export default function Home() {
             </div>
           </div>
 
-          {workspaceView === "pages" && !notesList && notes.active && <NoteSaveStatusBadge queue={notes.active} />}
           <div className="flex shrink-0 items-center gap-1.5">
             {/* サイドバーの Search 行が見えているパソコン幅では出さない（サイドバーを畳んだとき・タブレット・スマホ用）。ページ編集時はページ内検索を代わりに出す。 */}
             {/* 発言がある会話では、ここの虫眼鏡はこの会話の中を探す（全体の検索はサイドバーの Search 行と Ctrl+K）。 */}
@@ -2914,14 +2911,10 @@ export default function Home() {
                 <Search size={18} />
               </button>
             )}
-            {workspaceView === "chat" && isSplitViewport && !splitOpen && (
-              <button type="button" className="notion-icon-button grid" data-split-view-toggle=""
-                onClick={event => {
-                  flushSync(toggleSplitView);
-                  if (event.detail === 0) document.querySelector<HTMLElement>("[data-close-split]")?.focus({ preventScroll: true });
-                }}
-                aria-label={t("Split view")} title={t("Split view")}>
-                <PanelRight size={18} className="rtl-mirror" />
+            {workspaceView === "chat" && isSplitViewport && (
+              <button type="button" className={`notion-icon-button grid${splitOpen ? " is-active" : ""}`} onClick={toggleSplitView} data-split-view-toggle=""
+                aria-pressed={splitOpen} aria-label={splitOpen ? t("Close split view") : t("Split view")} title={splitOpen ? t("Close split view") : t("Split view")}>
+                {splitOpen ? <PanelRightClose size={18} className="rtl-mirror" /> : <PanelRight size={18} className="rtl-mirror" />}
               </button>
             )}
             {workspaceView === "chat" && !emptyState && (
@@ -2942,8 +2935,11 @@ export default function Home() {
                 <Search size={18} />
               </button>
             )}
+            {workspaceView === "pages" && !notesList && notes.active ? (
+              <NoteSaveStatusBadge queue={notes.active} />
+            ) : null}
             {workspaceView === "pages" && !notesList && activeSummary && (
-              <NotePageMenu page={activeSummary} queue={notes.active} busy={notes.busy} error={notes.groupError}
+              <NotePageMenu page={activeSummary} busy={notes.busy} error={notes.groupError}
                 onSettings={(settings) => void notes.updateSettings(activeSummary.id, settings)}
                 onPresent={() => dispatchSlidesCommand({ action: "present" })}
                 onExportSlides={(format) => dispatchSlidesCommand({ action: "export", format })}
@@ -2967,7 +2963,7 @@ export default function Home() {
 
         <div className={workspaceView === "pages" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
           {/* 分割表示の間は右側のペインが同じノートを開く。隠れたこちらにも編集画面を作ると、同じブロックが 2 つでき、検索結果の強調が見えない方に当たる。 */}
-          {!splitActive && <NotesWorkspace key={identity.revision} historyPreview={Boolean(historyQueue)} workspaceHidden={workspaceView !== "pages"} notes={notes} projects={chatProjects} projectsLoaded={chatProjectsLoaded || chatProjectsHydrated} projectsLoading={chatProjectsLoading && !chatProjectsHydrated} projectError={chatProjectError} onRetryProjects={() => void loadChatProjects()} onCreateProject={createChatProjectFromEditor} onOpenProject={(projectId) => openProjectHub(projectId)} listMode={notesList} model={model} reasoning={reasoning} onModelChange={changeModel} onReasoningChange={changeReasoning} onOpen={openNote}
+          {!splitActive && <NotesWorkspace key={identity.revision} workspaceHidden={workspaceView !== "pages"} notes={notes} projects={chatProjects} projectsLoaded={chatProjectsLoaded || chatProjectsHydrated} projectsLoading={chatProjectsLoading && !chatProjectsHydrated} projectError={chatProjectError} onRetryProjects={() => void loadChatProjects()} onCreateProject={createChatProjectFromEditor} onOpenProject={(projectId) => openProjectHub(projectId)} listMode={notesList} model={model} reasoning={reasoning} onModelChange={changeModel} onReasoningChange={changeReasoning} onOpen={openNote}
             onOpenChat={(id, messageId) => void openChatFromLink(id, messageId)} onCreate={(request) => createNote(request)} onGenerate={(opts) => generatePage(opts)} onImportPptx={() => importPptx()} onImport={(files) => void importMarkdownFiles(files)} onWorkspaceChange={changeWorkspace} />}
         </div>
 
@@ -3202,7 +3198,6 @@ export default function Home() {
                 <AttachMenu
                   key={identity.revision}
                   disabled={false}
-                  showFileLabel={noPages && emptyState && !imageGenerationMode}
                   onFilesChange={handleFileSelect}
                   imageMode={imageGenerationMode}
                   onToggleImageMode={() => {
@@ -3292,7 +3287,7 @@ export default function Home() {
                   onReasoningChange={changeReasoning}
                 />
                 {/* 画像作成の切替は「＋」メニューにある。ノートの添付はパソコンではここに出し、スマホでは「＋」シートの行から開く。 */}
-                {canAttachPages && <button
+                <button
                   type="button"
                   onClick={() => setPageDialogOpen(true)}
                   className={`notion-composer-control composer-page-button shrink-0 ${attachedPages.length ? "is-active" : ""}`}
@@ -3301,7 +3296,7 @@ export default function Home() {
                   <FileText size={15} />
                   <span>{t("Attach pages")}</span>
                   {!!attachedPages.length && <span>{attachedPages.length}</span>}
-                </button>}
+                </button>
               </div>
               <VoiceComposerActions
                 key={JSON.stringify([workspaceView, activeSessionKey, activeProjectId, projectSurface, chatFindOpen, searchOpen, sidebarOpen, isActiveSessionBusy])}
@@ -3365,7 +3360,7 @@ export default function Home() {
             onFilesChange={handleFileSelect}
             imageMode={imageGenerationMode}
             onToggleImageMode={() => setImageGenerationMode((current) => !current)}
-            onAttachPages={canAttachPages ? () => setPageDialogOpen(true) : undefined}
+            onAttachPages={() => setPageDialogOpen(true)}
             onCreatePage={!emptyState && activeSession ? () => setCreatePageSessionId(activeSession.id) : undefined}
             createPageDisabled={isActiveSessionBusy}
             onGenerateSlides={generateSlidesFromChat}

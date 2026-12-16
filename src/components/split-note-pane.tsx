@@ -2,7 +2,6 @@
 
 import { ChevronDown, FileText, Lock, Maximize2, Plus, Search, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { flushSync } from "react-dom";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { foldSearchText } from "@/lib/search-fold";
 import { useI18n } from "@/components/i18n-provider";
@@ -151,16 +150,15 @@ export function SplitNotePane({
 
   const currentKind = activeSummary?.kind ?? notes.active?.kind;
 
-  // 閉じるとチャット側に「分割表示」ボタンが戻る。ペインにあったフォーカスをそこへ返す。
+  // 右上の × で閉じるとき、フォーカスがペインと一緒に消えて body に落ちないよう、先に上部バーの分割表示のボタン（開き直す場所）へ移す。
   // フォーカスがペインの外（左のチャットなど）にあるときは動かさない。
   const closePane = () => {
     const pane = paneRef.current;
     const active = document.activeElement;
-    const restore = pane && (!active || active === document.body || pane.contains(active));
-    flushSync(onClose);
-    if (restore) {
+    if (pane && (!active || active === document.body || pane.contains(active))) {
       document.querySelector<HTMLElement>("[data-split-view-toggle]")?.focus({ preventScroll: true });
     }
+    onClose();
   };
 
   return (
@@ -287,8 +285,6 @@ export function SplitNotePane({
           {activeSummary && (
             <NotePageMenu
               page={activeSummary}
-              queue={notes.active}
-              split
               busy={notes.busy}
               error={notes.groupError}
               onSettings={(settings) => void notes.updateSettings(activeSummary.id, settings)}

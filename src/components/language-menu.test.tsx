@@ -54,11 +54,6 @@ describe("language menu placement", () => {
     expect(style).not.toHaveProperty("bottom");
   });
 
-  it("uses the available space below a top trigger on a short landscape viewport", () => {
-    vi.stubGlobal("window", { innerWidth: 720, innerHeight: 320, matchMedia });
-    expect(renderPanel(10).props.style).toMatchObject({ top: 42, maxHeight: 270 });
-  });
-
   it("mirrors start and end horizontal anchoring in RTL", () => {
     expect(renderPanel(32, "", "ja", "start").props.style.left).toBe(32);
     expect(renderPanel(32, "", "ja", "end").props.style.left).toBe(8);

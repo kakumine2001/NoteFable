@@ -1342,7 +1342,6 @@ fun NotesHome(
     onGenerate: ((AiGenerateTarget) -> Unit)? = null,
     /** 「导入 PowerPoint」（仅幻灯片可用时显示）。 */
     onImportPptx: (() -> Unit)? = null,
-    showGuestNotice: Boolean = false,
 ) {
     val phase = state.workspaceLoadPhase(projects, projectsLoaded, projectsFailed)
     val busy = state.busy || state.loading || phase == WorkspaceLoadPhase.Loading
@@ -1362,7 +1361,7 @@ fun NotesHome(
                 Text(stringResource(R.string.loading_notes), color = Sm.Muted, fontSize = 14.sp,
                     modifier = Modifier.padding(top = 96.dp, bottom = 16.dp))
             WorkspaceLoadPhase.Error -> Unit
-            WorkspaceLoadPhase.Empty -> if (state.error == null && !projectsFailed) NotesEmpty(state.kinds, busy, onCreate, onImport, onGenerate, showGuestNotice, state.aiGenerate)
+            WorkspaceLoadPhase.Empty -> if (state.error == null && !projectsFailed) NotesEmpty(state.kinds, busy, onCreate, onImport, onGenerate, state.aiGenerate)
             WorkspaceLoadPhase.Ready -> NotesHomeList(state, projects, projectsLoaded, busy, rowDrag, onOpen, onCreate, onMove, onOpenProject, onNewProject, onToggleExpanded, onImport, onGenerate, onImportPptx)
         }
     }
@@ -2405,7 +2404,6 @@ private fun shortDate(iso: String): String {
 private fun NotesEmpty(
     kinds: List<PageKind>, busy: Boolean, onCreate: (PageKind) -> Unit, onImport: () -> Unit,
     onGenerate: ((AiGenerateTarget) -> Unit)?,
-    showGuestNotice: Boolean,
     panel: AiGenerateUi?,
 ) {
     val emblemShape = RoundedCornerShape(16.dp)
@@ -2456,10 +2454,8 @@ private fun NotesEmpty(
         ) {
             HomeUtilPill(Lucide.Upload, stringResource(R.string.import_markdown), enabled = !busy, onClick = onImport)
         }
-        if (showGuestNotice) {
-            Text(stringResource(R.string.notes_storage_hint), modifier = Modifier.padding(top = 36.dp).widthIn(max = 384.dp),
-                color = Faint, fontSize = 12.sp, lineHeight = 19.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        }
+        Text(stringResource(R.string.notes_storage_hint), modifier = Modifier.padding(top = 36.dp).widthIn(max = 384.dp),
+            color = Faint, fontSize = 12.sp, lineHeight = 19.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 

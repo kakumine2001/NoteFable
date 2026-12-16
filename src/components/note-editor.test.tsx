@@ -64,34 +64,6 @@ describe("NoteEditor per-locale dictionary lazy loading and RTL side-menu placem
     mockLocale.current = "en";
   });
 
-  it.each([false, true])("opens source links at the exact answer in editable and locked notes (editable: %s)", (editable) => {
-    vi.mocked(useState).mockImplementation((initial?: unknown): ReturnType<typeof useState> => [
-      typeof initial === "function" ? initial() : initial, vi.fn(),
-    ]);
-    const onOpenChat = vi.fn();
-    const tree = NoteEditor({ blocks: [], onChange: vi.fn(), editable, editorRef: null, onFocusTitle: vi.fn(), onOpenChat }) as
-      { type: (...args: unknown[]) => unknown; props: Record<string, unknown> };
-    const wrap = findElement(tree.type(tree.props), (el) => el.props?.className === "notes-block-editor");
-    const onClick = wrap?.props?.onClickCapture as (event: unknown) => void;
-    const target = parseHTML('<html><body><a href="https://app.test/c/id1?message=cmgx9k2a00001abcd1234efgh"><span>Source</span></a></body></html>').document.querySelector("span");
-    const click = { target, preventDefault: vi.fn(), stopPropagation: vi.fn() };
-    const open = vi.fn();
-    vi.stubGlobal("window", { location: { origin: "https://app.test" }, open });
-    try {
-      if (editable) {
-        const { links } = createBlockNoteSpy.mock.calls[0][0] as { links: { onClick: (event: unknown) => boolean } };
-        expect(links.onClick(click)).toBe(true);
-        expect(open).not.toHaveBeenCalled();
-      }
-      onClick({ ...click, metaKey: true });
-      expect(onOpenChat).not.toHaveBeenCalled();
-      onClick(click);
-      expect(onOpenChat).toHaveBeenCalledWith("id1", "cmgx9k2a00001abcd1234efgh");
-      expect(click.preventDefault).toHaveBeenCalledOnce();
-      expect(click.stopPropagation).toHaveBeenCalledOnce();
-    } finally { vi.unstubAllGlobals(); }
-  });
-
   it("renders NoteEditorBody synchronously on the first render for English without an async dictionary fetch", () => {
     vi.mocked(useState).mockImplementation((initial?: unknown): ReturnType<typeof useState> => [
       typeof initial === "function" ? initial() : initial,

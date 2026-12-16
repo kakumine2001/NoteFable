@@ -24,7 +24,7 @@
 }
 
 /* 上のバーは動かさず、中身だけが入れ替わるようにする。 */
-html[data-vt-kind] .notion-topbar:not(.workspace-split-header) { view-transition-name: topbar; }
+html[data-vt-kind] .notion-topbar { view-transition-name: topbar; }
 
 /* Chat ⇄ Note: 新しい画面だけがその場でふわっと出る。古い画面と重ねて溶かすと、形の違うサイドバーや
    「ノートを読み込み中…」が古い画面の上に重なって見えるので、古い画面はすぐ消す。

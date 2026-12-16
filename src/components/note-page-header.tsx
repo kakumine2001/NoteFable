@@ -2,15 +2,13 @@
 
 import { ImageIcon, Smile, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type Ref } from "react";
-import { createPortal } from "react-dom";
-import { FloatingEmojiPopover, Popover, floatingPositionFor, usePickerBackToClose } from "@/components/emoji-picker";
+import { EmojiPopover, Popover, randomOf, usePickerBackToClose } from "@/components/emoji-picker";
 import { UNTITLED_PAGE_TITLE, isUntitledPageTitle, untitledPageLabelKey } from "@/lib/page-title";
 import { MAX_COVER_BYTES, NOTE_COVERS, coverImageUrl, isPresetCover, type NoteCover } from "@/lib/note-document";
 import type { NoteContent } from "@/types/notes";
 import { useT } from "@/components/i18n-provider";
 import { msg } from "@/lib/i18n/translate";
 import { NoteIcon } from "@/components/note-icon";
-import { watchMenuDismiss } from "@/lib/menu-dismiss";
 import { storageLimitFromUpload } from "@/lib/storage-limit-client";
 import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 
@@ -23,54 +21,16 @@ const COVER_KEYS = Object.keys(NOTE_COVERS) as NoteCover[];
 
 export { coverImageUrl };
 
-export type NoteDecoration = "icon" | "cover";
-
-export function NoteDecorationPicker({ field, button, current, onPatch, onClose }: {
-  field: NoteDecoration;
-  button: HTMLButtonElement;
-  current: string | null;
-  onPatch: (patch: Partial<NoteContent>) => void;
-  onClose: () => void;
-}) {
-  const t = useT();
-  const trigger = useRef(button);
-  const [position, setPosition] = useState(() => floatingPositionFor(button.getBoundingClientRect()));
-  useEffect(() => {
-    if (field !== "cover") return;
-    return watchMenuDismiss({
-      isInside: (target) => target instanceof Element && !!target.closest(".notes-cover-picker"),
-      onClose,
-      reposition: () => setPosition(floatingPositionFor(button.getBoundingClientRect())),
-    });
-  }, [button, field, onClose]);
-  usePickerBackToClose(true, onClose);
-  if (field === "icon") {
-    return <FloatingEmojiPopover position={position} trigger={trigger} current={current} allowUpload
-      onChange={(icon) => { if (icon !== current) onPatch({ icon }); onClose(); }} onClose={onClose} />;
-  }
-  return createPortal(
-    <Popover className="notes-cover-picker" label={current ? t("Change cover") : t("Add cover")} style={position} trigger={trigger} onClose={onClose}>
-      <CoverPicker current={current} onPick={(cover) => {
-        if (cover !== current) onPatch({ cover, coverPosition: isPresetCover(cover) ? null : 50 });
-        onClose();
-      }} />
-    </Popover>,
-    document.body,
-  );
-}
-
-export function NotePageHeader({ content, editable, inlineCover, inlineIcon, titleRef, onPatch, onTitleKeyDown }: {
+export function NotePageHeader({ content, editable, titleRef, onPatch, onTitleKeyDown }: {
   content: Pick<NoteContent, "title" | "icon" | "cover" | "coverPosition">;
   editable: boolean;
-  inlineCover?: boolean;
-  inlineIcon?: boolean;
   titleRef: Ref<HTMLTextAreaElement>;
   // 連続操作でも古い内容で上書きしないよう、変更分だけを渡す。
   onPatch: (patch: Partial<NoteContent>) => void;
   onTitleKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
 }) {
   const t = useT();
-  const [picker, setPicker] = useState<{ field: NoteDecoration; button: HTMLButtonElement } | null>(null);
+  const [picker, setPicker] = useState<"icon" | "cover" | null>(null);
   // 位置調整中だけ値を持つ。保存するまでページ本文には反映しない。
   const [reposition, setReposition] = useState<number | null>(null);
   const drag = useRef<{ startY: number; startPosition: number; height: number } | null>(null);
@@ -78,11 +38,9 @@ export function NotePageHeader({ content, editable, inlineCover, inlineIcon, tit
   const imageUrl = coverImageUrl(content.cover);
   const hasCover = !!(preset || imageUrl);
   const position = reposition ?? content.coverPosition ?? 50;
+  const update = onPatch;
   const close = () => setPicker(null);
-  const toggle = (field: NoteDecoration, button: HTMLButtonElement) => setPicker(picker?.field === field ? null : { field, button });
-  // 旧アプリやページメニューのない表示でも、追加の手段は残す。
-  const addIcon = !content.icon && inlineIcon;
-  const addCover = !hasCover && inlineCover;
+  usePickerBackToClose(picker === "icon", close);
   if (!editable && picker) close();
   if (!editable && reposition !== null) setReposition(null);
 
@@ -109,37 +67,47 @@ export function NotePageHeader({ content, editable, inlineCover, inlineIcon, tit
           {editable && (
             <div className="notes-cover-actions">
               {reposition !== null ? <>
-                <button type="button" onClick={() => { onPatch({ coverPosition: reposition }); setReposition(null); }}>{t("Save position")}</button>
+                <button type="button" onClick={() => { update({ coverPosition: reposition }); setReposition(null); }}>{t("Save position")}</button>
                 <button type="button" onClick={() => setReposition(null)}>{t("Cancel")}</button>
               </> : <>
-                <button type="button" aria-haspopup="dialog" aria-expanded={picker?.field === "cover"} onClick={(event) => toggle("cover", event.currentTarget)}>{t("Change cover")}</button>
+                <button type="button" data-popover-trigger onClick={() => setPicker(picker === "cover" ? null : "cover")}>{t("Change cover")}</button>
                 {imageUrl && <button type="button" onClick={() => { close(); setReposition(content.coverPosition ?? 50); }}>{t("Reposition")}</button>}
-                <button type="button" onClick={() => { close(); onPatch({ cover: null, coverPosition: null }); }}>{t("Remove")}</button>
+                <button type="button" onClick={() => { close(); update({ cover: null, coverPosition: null }); }}>{t("Remove")}</button>
               </>}
             </div>
+          )}
+          {picker === "cover" && (
+            <Popover className="notes-cover-picker" onClose={close}>
+              <CoverPicker current={content.cover}
+                onPick={(cover) => { update({ cover, coverPosition: isPresetCover(cover) ? null : 50 }); close(); }} />
+            </Popover>
           )}
         </div>
       )}
       <div className="notes-column notes-header-inner">
         {content.icon && (
           <div className="notes-icon-wrap">
-            <button type="button" className="notes-icon" disabled={!editable} aria-label={t("Change icon")} aria-haspopup="dialog" aria-expanded={picker?.field === "icon"}
-              onClick={(event) => toggle("icon", event.currentTarget)}><NoteIcon icon={content.icon} /></button>
+            <button type="button" className="notes-icon" disabled={!editable} aria-label={t("Change icon")} data-popover-trigger
+              onClick={() => setPicker(picker === "icon" ? null : "icon")}><NoteIcon icon={content.icon} /></button>
+            {picker === "icon" && (
+              <EmojiPopover className="notes-icon-picker" current={content.icon} allowUpload onChange={(icon) => update({ icon })} onClose={close} />
+            )}
           </div>
         )}
-        {editable && (addIcon || addCover) && (
+        {editable && (
           <div className="notes-header-controls">
-            {addIcon && <button type="button" aria-haspopup="dialog" aria-expanded={picker?.field === "icon"}
-              onClick={(event) => toggle("icon", event.currentTarget)}><Smile size={16} />{t("Add icon")}</button>}
-            {addCover && <button type="button" aria-haspopup="dialog" aria-expanded={picker?.field === "cover"}
-              onClick={(event) => toggle("cover", event.currentTarget)}><ImageIcon size={16} />{t("Add cover")}</button>}
+            {!content.icon && (
+              <button type="button" onClick={() => { update({ icon: "📄" }); setPicker("icon"); }}><Smile size={15} />{t("Add icon")}</button>
+            )}
+            {!hasCover && (
+              <button type="button" onClick={() => update({ cover: randomOf(COVER_KEYS), coverPosition: null })}><ImageIcon size={15} />{t("Add cover")}</button>
+            )}
           </div>
         )}
-        {editable && picker && <NoteDecorationPicker key={picker.field} {...picker} current={content[picker.field]} onPatch={onPatch} onClose={close} />}
         <textarea ref={titleRef} rows={1} className="notes-title" aria-label={t("Note title")} maxLength={200} placeholder={t(untitledPageLabelKey("note"))}
           value={content.title === UNTITLED_PAGE_TITLE ? "" : content.title} disabled={!editable}
-          onChange={(event) => onPatch({ title: event.target.value.replace(/\r?\n/g, " ") })}
-          onBlur={() => { if (content.title !== UNTITLED_PAGE_TITLE && isUntitledPageTitle(content.title)) onPatch({ title: UNTITLED_PAGE_TITLE }); }}
+          onChange={(event) => update({ title: event.target.value.replace(/\r?\n/g, " ") })}
+          onBlur={() => { if (content.title !== UNTITLED_PAGE_TITLE && isUntitledPageTitle(content.title)) update({ title: UNTITLED_PAGE_TITLE }); }}
           onKeyDown={onTitleKeyDown} />
       </div>
     </div>

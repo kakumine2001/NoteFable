@@ -50,7 +50,7 @@ struct RootView: View {
                 onDockedChange: { docked, width in router.setSidebarDocked(docked, width: width) },
                 onCollapseDocked: { router.closeSidebar() }
             ) {
-                DrawerPanel(showSearch: hideTabBar || !router.isSidebarDockedVisible || router.canFindInChat)
+                DrawerPanel()
             } content: {
                 mainTabs(hideTabBar: hideTabBar)
             }
@@ -127,14 +127,13 @@ struct RootView: View {
                 .environment(noteEditorPool)
         }
         // 首次使用第三方 AI 前的明确告知与同意弹窗（App Store 审核指南 5.1.2(i)）。
-        .nfSheet(
+        .sheet(
             isPresented: Binding(
                 get: { app.aiConsent.isPromptPresented },
                 set: { presented in
                     if !presented { app.aiConsent.decline() }
                 }
-            ),
-            contentInsets: EdgeInsets(top: 24, leading: 20, bottom: 20, trailing: 20)
+            )
         ) {
             AiConsentSheet()
         }
@@ -334,7 +333,6 @@ private enum DrawerSection: Hashable {
 /// 现代极简侧边栏：全高贴边实色表面（不透出背后 Tab Bar），顶/底浮动交互控件克制使用 Liquid Glass；
 /// 目录内容自动跟随原生 Liquid Glass 标签栏切换（iPhone 底部 / iPad 顶部），侧栏内不再重复放置 Chat / Workspace 切换。
 private struct DrawerPanel: View {
-    let showSearch: Bool
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
     @State private var section: DrawerSection = .chat
@@ -388,21 +386,19 @@ private struct DrawerPanel: View {
             Spacer(minLength: 0)
             NFGlassContainer(spacing: 8) {
                 HStack(spacing: 8) {
-                    if showSearch {
-                        NFGlassIconButton(
-                            Lucide.search,
-                            label: L("search"),
-                            size: 36,
-                            iconSize: 16,
-                            strokeWidth: 1.9,
-                            solidFill: Sm.surface,
-                            stroke: Sm.border
-                        ) {
-                            router.dismissDrawer()
-                            router.selectTab(.search)
-                        }
-                        .accessibilityIdentifier("sidebar.searchButton")
+                    NFGlassIconButton(
+                        Lucide.search,
+                        label: L("search"),
+                        size: 36,
+                        iconSize: 16,
+                        strokeWidth: 1.9,
+                        solidFill: Sm.surface,
+                        stroke: Sm.border
+                    ) {
+                        router.dismissDrawer()
+                        router.selectTab(.search)
                     }
+                    .accessibilityIdentifier("sidebar.searchButton")
                     NFGlassIconButton(
                         Lucide.panelLeftClose,
                         label: L("sb_close_sidebar"),

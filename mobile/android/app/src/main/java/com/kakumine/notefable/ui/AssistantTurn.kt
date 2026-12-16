@@ -309,7 +309,7 @@ private fun ProposalCards(proposals: List<com.kakumine.notefable.data.Proposal>,
 }
 
 // 操作行（网页 answer-actions.tsx，手机）：36x36 的按钮，整体左移 10.4 让图标和正文左边缘对齐，距正文 6.4。
-// 复制后图标换成 ✓ 停 2 秒；复制失败在下面一行显示红字。存到笔记和"…"菜单（下载对话等）见 AnswerActions.kt。
+// 复制后图标换成 ✓ 停 2 秒；复制失败在下面一行显示红字。"…"菜单（存到笔记、下载对话）见 AnswerActions.kt。
 // 错误和网页一样只有一处（error）：有"…"时复制失败也放进它的 error，任何一个操作开始时都清掉上一条。
 // key 是列表项的 key（对账换 ID 时不变），菜单状态跟着它，不跟着 ID。
 @Composable
@@ -339,12 +339,10 @@ private fun AnswerActions(
     val copiedLabel = stringResource(R.string.answer_copied)
     Column(Modifier.fillMaxWidth().padding(top = 6.4.dp)) {
         AnswerActionsBar(
-            versions = {
-                if (versions != null && turnActions != null) VersionNav(versions, turnActions.busy, turnActions.showVersion)
-            },
-            hasSession = more != null,
             leading = {
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // 重新生成过的回答：最前面是「‹ 2/3 ›」。
+                    if (versions != null && turnActions != null) VersionNav(versions, turnActions.busy, turnActions.showVersion)
                     if (content.isNotBlank()) Box(
                         Modifier.size(36.dp).clip(RoundedCornerShape(4.8.dp)).clickable {
                             failed = false
@@ -370,10 +368,7 @@ private fun AnswerActions(
                         if (copiedTick > 0) LucideIcon(Lucide.Check, 16.dp, Sm.Muted, strokeWidth = 2f)
                         else LucideIcon(Lucide.Copy, 16.dp, Sm.Muted, strokeWidth = 1.9f)
                     }
-                    if (more != null) {
-                        AnswerSaveButton(more, savedPageId, Modifier.weight(1f, fill = false))
-                        AnswerMoreButton(more)
-                    }
+                    if (more != null) AnswerMoreButton(more, savedPageId)
                 }
             },
             trailing = if (citations.isNotEmpty()) {
@@ -404,44 +399,48 @@ private fun AnswerActions(
     }
 }
 
-/** 保留 36dp 的图标按钮。版本切换或出典实在放不下时才单独换行。 */
+/**
+ * 回答アクション行のレイアウト：先頭側（バージョン切替・コピー・その他）を本文左端に合わせて 10.4dp 張り出させつつ、
+ * 末尾側（出典ボタン）を同じ行の末尾端へ配置する。極端な大文字・狭幅で同一行に収まらないときだけ末尾側を次行へ折り返す。
+ */
 @Composable
 private fun AnswerActionsBar(
-    versions: @Composable () -> Unit,
-    hasSession: Boolean,
     leading: @Composable () -> Unit,
     trailing: (@Composable () -> Unit)?,
 ) {
     Layout(
         modifier = Modifier.fillMaxWidth(),
         content = {
-            Box { versions() }
             leading()
             trailing?.invoke()
         },
     ) { measurables, constraints ->
-        val width = constraints.maxWidth
-        val overhang = 10.4.dp.roundToPx()
-        val gap = 2.dp.roundToPx()
-        val rowGap = 4.dp.roundToPx()
+        val maxWidth = constraints.maxWidth
+        val overhangPx = 10.4.dp.roundToPx()
+        val minGapPx = 8.dp.roundToPx()
+        val rowGapPx = 4.dp.roundToPx()
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val nav = measurables[0].measure(loose)
-        val sources = measurables.getOrNull(2)?.measure(loose)
-        val minimum = if (hasSession) 3 * 36.dp.roundToPx() + 2 * gap else 36.dp.roundToPx()
-        val navWidth = if (nav.width > 0) nav.width + gap else 0
-        val wrapNav = navWidth + minimum > width + overhang
-        val start = if (wrapNav) -overhang else navWidth - overhang
-        val sourcesWidth = if (sources == null) 0 else sources.width + 8.dp.roundToPx()
-        val wrapSources = start + minimum + sourcesWidth > width
-        val available = width - start - if (wrapSources) 0 else sourcesWidth
-        val actions = measurables[1].measure(loose.copy(maxWidth = available.coerceAtLeast(0)))
-        val top = if (wrapNav) nav.height + rowGap else 0
-        val height = maxOf(actions.height, if (wrapNav) 0 else nav.height, if (wrapSources) 0 else sources?.height ?: 0)
-        val bottom = if (wrapSources && sources != null) rowGap + sources.height else 0
-        layout(width, top + height + bottom) {
-            nav.placeRelative(-overhang, if (wrapNav) 0 else (height - nav.height) / 2)
-            actions.placeRelative(start, top + (height - actions.height) / 2)
-            sources?.placeRelative(width - sources.width, top + if (wrapSources) height + rowGap else (height - sources.height) / 2)
+        val left = measurables[0].measure(loose)
+        val right = measurables.getOrNull(1)?.measure(loose)
+        if (right == null) {
+            layout(maxWidth, left.height) {
+                left.placeRelative(-overhangPx, 0)
+            }
+        } else {
+            val leftVisualEnd = (left.width - overhangPx).coerceAtLeast(0)
+            if (leftVisualEnd + minGapPx + right.width <= maxWidth) {
+                val height = maxOf(left.height, right.height)
+                layout(maxWidth, height) {
+                    left.placeRelative(-overhangPx, (height - left.height) / 2)
+                    right.placeRelative(maxWidth - right.width, (height - right.height) / 2)
+                }
+            } else {
+                val height = left.height + rowGapPx + right.height
+                layout(maxWidth, height) {
+                    left.placeRelative(-overhangPx, 0)
+                    right.placeRelative((maxWidth - right.width).coerceAtLeast(0), left.height + rowGapPx)
+                }
+            }
         }
     }
 }

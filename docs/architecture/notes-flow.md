@@ -45,7 +45,7 @@
 
 Notes、聊天与头像共用 `emoji-picker-react` 的完整 Unicode 表情选择器，打开时才加载，支持 14 种语言本地化搜索（印尼语、阿拉伯语、土耳其语使用英文关键词搜索并保留本地化界面）、分类、最近使用和肤色。表情以单个 Unicode 字素保存，包含旗帜、键帽和组合表情；原生显示受设备字体支持范围限制。头像照片与封面的现有上传流程保留，不提供独立的图标素材库。
 
-**笔记标题装饰。** 网页从顶栏图标添加图标，从页面菜单“…”添加封面。分屏顶栏用于切换页面，添加图标也放在“…”里。已有图标可以直接点，已有封面就地更换、移除或调整图片位置，菜单里不再列出对应的添加项。选中表情、预设封面或上传成功后才修改笔记。仅打开、取消或上传失败都保留原样，锁定时不能修改。
+**笔记标题装饰。** 网页、分屏和内嵌编辑器都在标题上方显示添加图标和封面的按钮，桌面悬停或聚焦时显示，触屏直接可见。上传封面时核对当前身份和返回的图片地址。切换选择器标签或关闭选择器会取消上传，页面锁定时退出选择和调整位置。
 
 **页面图标也可以是上传的图片**（仿 Notion 的 Emoji / Upload 两个标签页）：页面标题上方、网页顶栏（`PageTopbarIcon`）、白板悬浮标题栏、幻灯片工具栏标题旁（`.slides-title-icon`）以及侧栏行首（含 Favorites 行；桌面鼠标点图标、触屏走行菜单的 Change icon，规则见 [chat-flow.md](chat-flow.md#侧栏行首图标点按打开换图标走明确操作)）的图标选择器（`EmojiPopover` / `FloatingEmojiPopover` 传 `allowUpload`）均提供“Emoji / Upload”两标签页，选的图片经封面同一个接口 `POST /api/pages/covers`（JPEG/PNG/WebP/GIF、按文件头判断、最大 4 MiB）保存，`icon` 存同样形式的键 `upload:page-covers/<用户ID>/<uuid>.<ext>`。原生客户端（Android / iOS）的编辑页顶栏和侧栏（含当前打开页与 Favorites 行）同样支持 Emoji / Upload 两个标签页；修改当前打开页的图标通过 `window.notefableEmbed.pageIcon(icon)` 交回编辑器走自动保存，避免版本号冲突。`validateNoteContent` 接受“单个 emoji 或这种键”；新建、自动保存（PATCH 带 `icon`）、`PUT /api/pages/:id/icon`、复制和历史恢复都像封面一样先 `assertCoverOwner`（只能用自己目录下的键）再在事务里 `claimCover`（把 `StoredFile` 的行设为使用中）。显示统一走 `NoteIcon`（`src/components/note-icon.tsx`）：emoji 原样，图片是 `/api/pages/covers?key=` 的 `<img>`（1em 四方、圆角 3）；公开分享页走 `/s/:token/cover?page=<id>&kind=icon`（只返回该公开页面自己的图标图片）。只能放文字的地方（AI 新建提案的标题前缀等）用 `noteIconText`，图片图标不显示。AI 的 `propose_note_create` 只接受 emoji 图标。聊天会话图标和 Callout 的 emoji 不变，仍只能是 emoji。
 
@@ -53,8 +53,7 @@ Notes、聊天与头像共用 `emoji-picker-react` 的完整 Unicode 表情选�
 
 ### 仿 Notion 的块与操作
 
-- **在页尾续写。** Web 和 `/note-embed` 共用 `NoteEditorTail`。从正文最后一行下方到视口底部的正文列留白都能点按续写，有反向链接时止于分隔线。只复用最外层、没有子块的空段落，否则在全部内容（包括折叠块、列表和分栏）之后另起一段。只读、取消选区、关闭菜单或面板、长按、拖动和多指手势不插入段落。
-- **书写时避开 AI 按钮。** 网页和没有原生编辑栏的内嵌页按可见视口、安全区、键盘上方的格式栏和按钮位置计算正文可用空间。输入或移动光标时，必要时把正在编辑的行或选区滚到按钮上方。手动滚动时只让按钮暂时避开当前行，保留用户拖动保存的位置。键盘上方的格式栏已显示选区 AI 入口时，悬浮按钮暂时隐藏。App 原生编辑栏仍沿用下文的避让规则。
+- **在页尾续写。** Web 和 `/note-embed` 共用 `NoteEditorTail`。点按正文末尾的留白可续写。只复用最外层、没有子块的空段落，否则在全部内容（包括折叠块、列表和分栏）之后另起一段。只读、取消选区、关闭菜单或面板、长按、拖动和多指手势不插入段落。
 - **折叠。** 折叠列表和折叠标题用 BlockNote 自带的实现：子块缩进在其下，点三角展开/收起；展开状态只存在本机（BlockNote 用 localStorage 记），不进文档 JSON。
 - **Callout。** `src/components/note-callout.tsx`：props 为 `emoji`（单个 emoji，默认 💡）、`backgroundColor`（默认 `gray`）和 `textColor`，正文是行内内容。点 emoji 打开与页面图标相同的表情选择器；背景色用手柄菜单的 Color 修改，选 Default 时只剩边框。
 - **页内目录（TOC）与右侧悬浮大纲。** `src/components/note-toc.tsx`（`tableOfContents` 块，斜杠菜单 `/table of contents` / `/toc` / `/目录`，`content: "none"`，`props` 只允许可选 `textColor` / `backgroundColor`）：从编辑器的文档实时提取正文 H1–H3 标题（`extractTocHeadings`，`src/lib/note-toc.ts`，包含折叠块与分栏内的标题、跳过空标题），点击某一条标题调用 `revealNoteBlock` 展开外层折叠并滚动聚焦（见 #189）。Markdown（`note-markdown.ts`）以单独一行的 `[TOC]` 往返（字面段落里的 `[TOC]` 转义为 `\[TOC\]`）；导出到幻灯片（`note-to-deck.ts`）时跳过目录块。公开分享页（`public-note-view.tsx`）在各标题渲染 `id="heading-<blockId>"`，并将 `tableOfContents` 渲染成可点击的锚点目录（无标题时隐藏）；折叠块收起时不渲染内容，所以点击目录、`hashchange` 或带 `#heading-…` 打开页面时，若目标标题不在画面上，会依次展开包含它的各层折叠块（`PublicToggleBlock` 的 `revealIds`，`createHeadingRevealer`）并滚动到该标题，滚到之后再手动收起/展开不会自动重开。此外，`NotesWorkspace`（非分屏、非 `/note-embed` 的笔记编辑视图）在桌面宽屏右侧挂载 `NoteFloatingToc`（`src/components/note-floating-toc.tsx`），平时显示跟随滚动高亮的细线刻度栏，悬停/聚焦展开标题跳转浮层（窄屏 `<1240px` 或全幅 `<1480px` 时自动隐藏）。
@@ -116,7 +115,7 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 - **分区与新建规则**在 `src/lib/workspace-sections.ts`（`workspaceSections`、`sectionKindOf`、`canDropIn`、`workspaceCreateKinds`、`workspaceQuickCreateKind`、`showsImportMarkdownForFilter`、`showsImportPowerPointForFilter`、`resolveAiEntryKind`、`aiEntryKindLocked`），Android（`NotesUiState`）和 iOS（`NotesUiState`、`noteDropRules`）照同一套规则。
 
 - **能新建的类型**：`creatablePageKinds()` = `PAGE_KIND_FEATURES` 里 `editor` 为 true 的类型，按笔记、白板、幻灯片的顺序（`PAGE_KIND_ORDER`），笔记总在。下面所有“按类型出现”的东西都只看它：开关关着的类型的分区、新建选项、首页按钮和检索筛选完全不出现。
-- **新建页面。** 网页优先使用工作区首页的类型按钮。在编辑器、抽屉或首页尚不可用时，侧栏底部提供 “New”。项目行的加号在该项目顶层创建，页面行的加号创建子页面，支持空白页面和 AI 生成。只提供笔记时直达新笔记。新建到折叠的项目或分区时先展开。网页不再为每种类型重复放置加号。原生侧栏沿用各自的分区菜单。PowerPoint 只从[幻灯片专用入口](slides.md)导入。
+- **新建**：侧栏最上面的按钮在只能建笔记时是 “New note”，一点就建（和以前一样）；能建两种以上时是 “New”，点了打开类型菜单（笔记 / 白板 / 幻灯片，带类型图标；`NewPageButton`）。项目行和页面行的 “+” 同样：一种时直接建，两种以上时先选类型；项目的 “+” 建在该项目的最上层（`POST /api/pages` 带 `groupId`），页面行的 “+” 建子页面。分区标题的 “+” 打开该类型的轻量菜单（新建空白页 + “Generate with AI” 预选该类型；幻灯片分区额外带 “Import PowerPoint”）。所有新建菜单末尾提供 “Generate with AI”（打开统一的 AI 生成面板，见下文“工作区统一 AI 生成”）。通用新建、页面行、项目行与项目主页不提供 PowerPoint 导入。新建到折叠着的项目或分区时先把它展开。页面 “…” 菜单的 “Add a page inside” 和分屏里的 “New note” 仍只建笔记。
 - **分区**：Projects 下面是笔记、白板、幻灯片三个分区（只出能新建的类型），每个分区列出不在项目里的最上层页面（项目被删后残留的 `groupId` 也算不在项目里）；标题是 Projects 同款的等宽小字，后面是折叠箭头，点标题折叠，状态存在 `notefable:workspace-sections-collapsed:v1`（类型 → true；Android `NotesPrefs.collapsedSections`、iOS `notes.collapsedSections`）。项目里三种类型按原来的顺序混排，每行前面是页面图标，没有图标时是类型图标。子页面不论类型都跟着父页面显示，不在自己类型的分区里出现。还不能新建的类型（开关关着）的页面放在笔记分区里，不会看不到。
 - **拖动**：分区标题和分区里最上层的行带 `data-drop-kind`，被拖的行带 `data-page-kind`（它会进的分区，`sectionKindOf`），`ReorderRowButton` 只把同一分区的页面当作可放的目标（`canDropIn`）：可以在同一分区里排序、拖到自己类型的分区标题上移出项目；拖到别的类型的分区（标题或其中的行）上什么都不发生，因为类型不能改。项目标题、项目里的行和子页面的行接受所有类型（拖进项目、在项目里排序、成为子页面的兄弟）。拖出项目的页面回到自己类型的分区（分区折叠着就展开）。键盘的 Alt+↑/↓ 在分区里也只在同一分区内移动。
 - **首页（#263 内容优先重做）**：只能建笔记时和以前一样（有项目才显示 “No project” 小标题）；能建两种以上时，不在项目里的页面按分区显示小标题（名字和含子页面的数量，只显示有页面的分区）。
@@ -127,10 +126,10 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 
 ### 工作区统一 AI 生成（#254）
 
-从工作区首页、空状态以及新建菜单（侧栏 New、项目 `+`、页面 `+`）进入统一的 AI 生成面板（`src/components/ai-generate-panel.tsx` 保留轻量的 `WorkspaceAiEntry` 与常驻 `AiGenerateHost`、`src/lib/ai-generate-jobs.ts`、`src/lib/ai-generate-draft.ts`；对话框本体抽至 `src/components/ai-generate-dialog.tsx`，与 `SlidesWizardDialog` / `PptxImportDialog` / `DrawDiagramDialog` 共用同一懒加载分包 `src/components/ai-creation-dialogs.ts`），支持直接生成**笔记**、**可编辑白板**或**幻灯片**三种页面（顺序：Note → Whiteboard → Slides，全程零 Sparkles 图标，展示动态角色 `AppIcon`）：
+从工作区首页、空状态以及各处新建菜单（侧栏 New、项目 `+`、页面 `+`、笔记 / 白板 / 幻灯片分区 `+`）进入统一的 AI 生成面板（`src/components/ai-generate-panel.tsx` 保留轻量的 `WorkspaceAiEntry` 与常驻 `AiGenerateHost`、`src/lib/ai-generate-jobs.ts`、`src/lib/ai-generate-draft.ts`；对话框本体抽至 `src/components/ai-generate-dialog.tsx`，与 `SlidesWizardDialog` / `PptxImportDialog` / `DrawDiagramDialog` 共用同一懒加载分包 `src/components/ai-creation-dialogs.ts`），支持直接生成**笔记**、**可编辑白板**或**幻灯片**三种页面（顺序：Note → Whiteboard → Slides，全程零 Sparkles 图标，展示动态角色 `AppIcon`）：
 
 - **前端交互**：工作区首页和空状态的内嵌入口卡片以输入框为主体（1–4 行自动增高，单行按类型占位符），All 下经类型胶囊菜单选类型（记住上次选择）、单类型标签下锁定为该类型纯说明；输入非空后点圆形发送键直接启动（空输入时发送键禁用；笔记 / 白板直接生成；幻灯片无损带着输入文字直接开始生成大纲，大纲生成后在同一面板内编辑并生成整套幻灯片，复用现有 `POST /api/pages/slides/outline` 与 `/deck`、逐页配图和草稿状态），点 Options 则带着输入文字和类型打开完整面板补充参考笔记（最多 5 篇，只选 `note`）与各类型选项（笔记：风格 auto / study_guide / outline / checklist + 语言；白板：仅输出语言；幻灯片：沿用原有页数 / 语气 / 受众 / 语言 / 文字处理 / 逐页配图 / 主题）。草稿按用户隔离存在 `localStorage`（`notefable:ai-generate:v1:<scope>:<target>`），按目标键跟踪后台任务，关闭窗口任务继续、完成后派发 `notefable:page-created` / `pagesChanged`。
-- **恢复与自动生成**。入口在面板接手后才清除原输入。首次加载失败时保留待提交的内容。只有用户明确提交的新内容才能自动开始一次。恢复已有幻灯片大纲、参考笔记、等待确认的请求或较新的输入时，先显示面板。重试加载只恢复输入。明确重试同一笔生成时保留请求标识，避免重复建页。移动端按可见高度为键盘和附件工具栏留出空间，横屏高度很小时整张面板可滚动。
+- **恢复与自动生成**。入口在面板接手后才清除原输入。首次加载失败时保留待提交的内容。只有用户明确提交的新内容才能自动开始一次。恢复已有幻灯片大纲、参考笔记、等待确认的请求或较新的输入时，先显示面板。重试加载只恢复输入。明确重试同一笔生成时保留请求标识，避免重复建页。
 - **连续创作与账号归属**。同一创建位置有任务进行时，下一份新提示词单独暂存。先保留第一份的请求标识、失败重试或待确认大纲，完成建页或明确重新开始后再显示下一份，不自动发送。被拒绝的备份按账号范围和创建位置区分。只有访客登录到账号的交接可跨范围，比对可恢复的记录后采用更新时间较新的那份。会员账号间不共享草稿。
 - **服务端（`GET / POST /api/pages/generate`）**：`GET` 返回草稿隔离 `scope` 和是否已登录的 `signedIn`（`Cache-Control: private, no-store`）；`POST` 受理 `kind: "note" | "whiteboard"`（幻灯片仍走 `/api/pages/slides/outline` 与 `/deck`，已扩充主题上限至 2,000 字符并支持 `notes` 来源附带额外 `instructions`）。共用校验（`src/lib/ai-generate.ts`）：要求至少提供 `prompt`（≤ 2,000 字符）或 1–5 篇参考笔记；验证 `groupId` / `parentId` 归属且 `deletedAt: null`；经 `getModelRegistry()` 解析模型；幂等键经 `aiRequestPageId(user.id, "ai-generate-note" | "ai-generate-whiteboard", clientRequestId)` 防重复建页（已进回收站时 404）。参考笔记经 `readOneShotMaterial` 现读、`delimitPageContent` 随机界定符隔离私有资料且不联网搜索。先扣 1 条聊天额度，任何失败全额退还，429 返回 `usage_limit` 并保留前端草稿。
   - **笔记生成（`src/lib/note-ai-generate.ts`）**：经 `generateOneShotText` 生成标题 + Markdown，通过 `markdownToNoteContent`（`src/lib/answer-export.ts`）转为 BlockNote 块并通过 `validateNoteContent` 严格校验，原子调用 `createNotePage(..., { ai: true })` 写入 `aiUpdatedAt`（支持页面“…”菜单举报 AI 内容）。
@@ -154,7 +153,7 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 
 ### 新建笔记和切页续写
 
-切换到聊天会在工作区隐藏前记录位置。从聊天的「最近编辑」打开同一篇时，分屏会回到刚才阅读的段落。拖动分隔线、打开侧栏或旋转屏幕时，标题框按新的宽度重新计算高度，长标题可以换行。
+切换到聊天会在工作区隐藏前记录位置。从聊天的「最近编辑」打开同一篇时，分屏会回到刚才阅读的段落。
 
 桌面新建空白笔记时，创建请求和编辑器预加载并行。等首页收起、标题框可编辑后才聚焦一次。Enter 或在标题末尾按 ↓ 进入正文，输入法确认候选不算。正文或字典还没加载好时，等它就绪再转移焦点。期间点别处、继续改标题或移动光标会取消这次转移。
 
@@ -323,12 +322,6 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 - **只发给服务端确认过的会话（三端共同的不变量）**：缓存显示的会话还没被服务端确认时，按发送不会发出：这一次发送被留住（只留一次；发送按钮暂时不可点，输入框里的文字不动），确认后把那时输入框里的内容发给这段确认过的会话（等待时改过的按改过的发，清空了就不发）。常用按钮发出的指令不在输入框里，所以确认之前和读取中一样不可点。点“新聊天”会取消留住的发送。第一次打开时服务端最近的会话和缓存的不同，就在任何发送之前切到服务端的那段（有缓存就先显示、仍要确认，否则显示读取中）；留住的、发给原来那段的那一条不发（文字仍在输入框里）。服务端说这个页面还没有会话时，留住的那一条发给新会话。列表或消息读不到时丢掉缓存的显示，回到以前的失败状态，留住的发送不发；缓存显示过会话时提示 “Failed to load conversation.”（说明那段会话为什么不见了；没有缓存时和以前一样）。点开的历史会话读不到或已被删除（`404`）时提示 “Failed to load conversation.”（`404` 时重读列表），留住的发送不发，回到之前的会话；之前的会话也还没被确认（第一次打开的确认被这次点开打断）时换成新聊天，不会停在一直留住发送的状态。纯判断在 `src/lib/page-assistant-target.ts`（`heldSendAction`）。流式回答、停止、重试、额度拒绝时保留草稿、登录往返都和以前一样。`/note-embed` 用同一个面板，所以 Android / iOS 也一样。
 - **回到页面时的重读**：再次打开面板，或从 Chats 回来、圆形按钮重新可见时，面板重读列表和当前会话。等两者都确认后再发出这期间按下的发送。会话已被删除时换成新聊天，读失败时保留原来确认过的会话供重试，两种情况都取消待发并保留输入文字；显示的会话还没被确认时不重读（确认本身就在读）。分屏结束后圆形按钮是新的元素，面板看的是当前的按钮（以前看的是旧按钮，分屏之后就不再重读）。
 
-**把回答插入当前笔记。** 网页和 Android / iOS 的内嵌编辑页共用这个操作。输入框提示「提问或修改这篇笔记…」。面板确认了当前会话后，已保存、有正文的普通回答下显示「插入笔记」、复制和举报。提案、失败、生成中的回答和纯图片沿用原来的操作。笔记锁定、切页、预览历史版本或编辑器未就绪时隐藏插入。复制保留原始 Markdown。
-
-- 提问时记住选区最后一个根块或光标所在块，回答保存后按消息 ID 关联。只在当前页面的内存中保留最近 32 个位置，身份改变时清空。插入时核对原块及其子块，内容未变就放在它后面，已改动、消失或没有记录就追加到末尾。整块空段落可以直接用来续写，不替换选中的文字。
-- 点插入后按需加载聊天保存回答用的转换器，保留首个标题、列表、公式等可编辑内容，末尾附上本地化的来源链接，点它可回到原回答。内嵌页复用 `openChat`。等待转换时防止重复点击，关闭面板、切换身份、笔记或会话后取消待处理的插入。
-- 正文、来源和续写段落由 BlockNote 一次提交，提交前按自动保存的完整内容校验容量和结构，放不下时整次取消。插入走笔记自动保存，撤销和重做各一次，不建新页、不再请求 AI。成功后收起面板，桌面聚焦续写位置，触屏和内嵌页滚到插入内容且不主动唤起键盘。点 AI 按钮可回到原会话。
-
 **选中文字 / 选区与吉祥物互动。** 编辑器的格式工具栏只在选中非空白文字时才在最前面显示 **Ask NoteFable**（`note-editor.tsx` 的 `NoteAskAiContext`）。只读时隐藏块类型和其他编辑操作，分隔线只出现在可见的操作组之间。只选中分隔线（含输入 `---` 后）、目录、块级公式或白板等没有正文的块时不弹工具栏；单选图片 / 文件仍显示媒体操作，选中行内公式仍可在可编辑段落里调整格式。块选择浮动栏与 `⋮⋮` 菜单也有 **Ask NoteFable**。只要笔记（块选区）或白板 / 幻灯片（画布选区）存在实时选区且面板尚未展开，右下角 AI 吉祥物按钮即触发一次轻弹与光圈脉冲（`.note-ai-fab.is-perked`，尊重减少动态效果设置），按钮上亮起选区数量的角标（`.note-ai-fab-badge`）；不另外弹出横条或气泡。点击按钮或 **Ask NoteFable** 后打开面板并聚焦输入框，所选内容作为引用条显示在输入框上方（× 移除），下面是针对这段文字的按钮：Improve writing、Fix spelling & grammar、Make it shorter、Explain、Translate（后两个要求模型只回答、不改笔记）；面板还没有消息时，原来针对整篇笔记的常用按钮在有引用期间收起。发送时用聊天引用追问同一个 `composeQuotedMessage` 把引用写成 Markdown 引用块放在发言前面，并多带一个表单字段 `noteSelection=1`；服务端在 `buildInstructions()` 里“用户正在这篇笔记里提问”那一句后面再加一句，要求回答和 `propose_note_edit` 只针对与这段摘录对应的块，除非用户明确要求改别处（原文见 [provider-requests.md](provider-requests.md#笔记助手会话多出的指令)）。`noteSelection` 只在带 `noteId` 时生效。服务端接受这次发送后引用条自动清掉。引用按 Markdown 摘录传给模型，不依附块位置。桌面分屏的页面面板里没有助手面板，Ask NoteFable 改为把引用交给左边的聊天输入框（[chat-flow.md](chat-flow.md#聊天与页面分屏)）。两项在 `/note-embed` 里同样可用；声明了 `canShowEditBar()` 的 Android / iOS 应用里，Ask NoteFable 在原生编辑栏上（见下面“原生编辑栏”），编辑栏显示着时右下角按钮隐藏，所以没有轻弹和角标。
 
 AI 的修改默认仍然只是“编辑案”：面板里显示同样的提案卡片，点 Apply 才会写入，写入走 `/api/proposals/:id/apply`，打开的编辑器通过 `notefable:page-updated` 事件更新到最新内容；AI 在读完之后页面又被改过（或页面已进 Trash），则应用时返回 409（或 404），需要重新要求。打开“自动应用”时，对这篇（没有锁定的）页面的编辑案，以及在工作区顶层、该页面下或同一项目内（含项目顶层）新建的页面立即写入。写入时再次检查父页面和项目位置，范围已变则保留提案。修改别的页面或在其他位置新建也要用户确认。编辑已有页面会核对版本，覆盖前保存 `AI_EDIT` 历史，Undo 可恢复原内容。新建没有旧版本，Undo 会把仍未编辑且没有子页面的新页移入回收站。AI 写过的页面（`aiUpdatedAt`）在“…”菜单里多一项 “Report AI content”。
@@ -339,7 +332,7 @@ AI 的修改默认仍然只是“编辑案”：面板里显示同样的提案�
 
 `NoteSaveQueue` 在停止输入一秒后保存。同一页面最多一个保存请求进行中，输入期间的新版本等前一个完成后再提交。只有最后一次修改获得服务端确认后才显示 Saved。
 
-网页笔记、白板和幻灯片的保存状态排在顶栏操作按钮之前，分屏也一样。宽屏按当前语言最长的状态文字留位，窄栏用等宽的云图标表示保存中、已保存或异常，读屏始终能读到完整状态。手机上保存失败和冲突会显示文字，处理方式仍在原有的正文或画布提示中。扣除安全区和按钮后，标题不足 `5rem` 时，保存状态和操作按钮一起移到第二行。
+网页和分屏的顶栏在页面内查找按钮之后用圆点和文字显示保存状态。文件上传中显示「上传中」，保存失败或冲突时优先显示错误状态。
 
 **编辑期渲染隔离。** `useNotePages` 不再在每次编辑或保存状态迁移时用计数器触发整个 `/app` 或 `/note-embed` 重画，而是把活动队列收窄为 `NoteQueueHandle`（仅暴露 `pageId`、`kind`、`edit`、`flush`、`readCurrent`、`subscribe`，类型上禁止渲染期直接读可变字段）。`NoteSaveQueue` 在 `changed` 回调完成摘要更新、本地草稿写入与 `backupError` 清理后再通知订阅者，并提供字段级不变的冻结快照 `NoteQueueSnapshot`。各绘制实时队列状态的最小子组件（顶栏状态徽章 / 标题 / 图标、分屏标题、编辑页头 / 正文编辑器 / 浮动目录 / 失败与冲突横幅 / 放映桥接 / 画布编辑器与占位、页面 AI 助手以及 `/note-embed` 的原生消息桥接子组件 `NoteEmbedNativeSync`）通过 `src/lib/use-note-queue.ts` 的 `useNoteQueueSelector` / `useNoteQueueSnapshot` 各自按需订阅。订阅者收到通知后用普通 `setState` 重画（与原先的刷新计数器同一时刻、同一优先级）；不用 `useSyncExternalStore`，因为它以同步优先级重画并把其他待处理更新一起提前，会改变 `/note-embed` 里 `flushed` 与 `saveState` 的发送顺序。页面一览的写入经 `writePageList` 记账，只有所有写入都已提交且该行没有变化时才跳过无操作的一览写入；`backupError` 未变时也跳过。事件处理器通过 `readCurrent()` 现读最新快照。
 
@@ -385,7 +378,7 @@ Cookie 只是设备身份隔离。清除 Cookie 或换浏览器、设备、域�
 原生 Android（`mobile/android`，`WebView`）与 iOS（`mobile/ios`，`WKWebView`）应用自己绘制页面列表、项目和 Trash，编辑器本身仍用网页的（笔记是 BlockNote，白板 / 幻灯片是各自的编辑器）：应用在 WebView 里打开 `<baseUrl>/note-embed?page=<pageId>`（可加 `&lang=<locale>`，支持全部 17 种已启用语言，见 [i18n.md](i18n.md)；`&model=<id>&reasoning=<effort>` 是应用里选的模型和推理强度；`&theme=<light|dark|system>` 是外观，两个应用只发算好的 `light` / `dark`）。页面是按语言预先生成的静态页 `src/app/[locale]/note-embed/page.tsx`，在工作区主机由 `src/proxy.ts` 像 `/app` 一样 rewrite（分域后从主域 `notefable.com` 访问 `/note-embed` 或 `/<locale>/note-embed` 会 307 重定向到工作区主机 `app.notefable.com`）；要打开的页面 ID 在浏览器端从 URL 读取。
 
 - **页面类型。** 白板和幻灯片也用 `/note-embed?page=<id>` 打开。白板打开网页的白板编辑器，幻灯片打开网页的幻灯片编辑器，保存与桥接和笔记相同（白板的画图手势、导出见 [whiteboard.md](whiteboard.md)）；`&reveal=<id>` 让打开后的页面移到搜索命中的块（笔记）或元素（白板）；放映（`presentation`，笔记与幻灯片共用）、导出文件的保存（`fileStart` / `fileChunk` / `fileEnd` / `fileAbort`）和 App 发来的放映 / 导出操作（`notefableEmbed.slides(...)`）见 [slides.md](slides.md#原生应用android--ios)。还没有编辑器的类型显示只读的占位画面（见“页面类型”），桥接照旧（没有要保存的内容，`flush` 总是 `ok`，`saveState` 是 `saved`）。
-- **内容。** `NoteEmbed`（`src/components/note-embed.tsx`）只渲染手机编辑页的正文：笔记是封面、图标、标题、BlockNote 编辑器（白板 / 幻灯片是各自的编辑器），加上笔记下方的反向链接、保存失败/冲突提示和右下角 AI 按钮，复用 `NotesWorkspace`（`embedded`）、`useNotePages(false, { embedded: true })` 和 `NoteSaveQueue`。不显示网页的顶栏、侧栏和 Chat/Workspace 切换；返回、标题、锁定按钮、页内查找按钮、保存状态和“…”页面菜单（收藏 / 锁定 / 样式［字体・小字号・全宽］/ 放映 / 分享 / 版本历史 / 复制 / 新建子页面 / 移动 / 画成图 / 生成幻灯片 / 导入与导出［笔记 Markdown，幻灯片 PPTX 导入与 PDF・PNG・PPTX 导出］/ 举报 AI 内容 / 移入回收站，按页面类型显示）由应用的原生顶栏负责。添加封面保留在内嵌笔记标题区，只有不支持顶栏改图标（`canEditPageMeta`）的旧客户端才在这里显示“添加图标”。不读取页面列表。
+- **内容。** `NoteEmbed`（`src/components/note-embed.tsx`）只渲染手机编辑页的正文：笔记是封面、图标、标题、BlockNote 编辑器（白板 / 幻灯片是各自的编辑器），加上笔记下方的反向链接、保存失败/冲突提示和右下角 AI 按钮，复用 `NotesWorkspace`（`embedded`）、`useNotePages(false, { embedded: true })` 和 `NoteSaveQueue`。不显示网页的顶栏、侧栏和 Chat/Workspace 切换；返回、标题、锁定按钮、页内查找按钮、保存状态和“…”页面菜单（收藏 / 锁定 / 样式［字体・小字号・全宽］/ 放映 / 分享 / 版本历史 / 复制 / 新建子页面 / 移动 / 画成图 / 生成幻灯片 / 导入与导出［笔记 Markdown，幻灯片 PPTX 导入与 PDF・PNG・PPTX 导出］/ 举报 AI 内容 / 移入回收站，按页面类型显示）由应用的原生顶栏负责（与网页端顶栏一致）。412×915 下正文的位置和字号与 `/app?view=pages&page=…` 相同（顶栏高度之外）。不读取页面列表。
 - **加载速度。** 第一次整页加载时不让三件事排队：`/note-embed` 的 HTML 里有一段内联脚本（`src/lib/early-page.ts` 的 `EARLY_PAGE_SCRIPT`），在 JS 包到达之前就开始取 `?page=` 那一篇的 `/api/pages/:id`，`useNotePages` 第一次取这一篇时直接用它的应答（只用一次，超过 15 秒或失败就照常重取）；编辑器本体的 JS（`preloadPageEditor`）在页面挂载时就开始读，不等页面内容回来，种类看 URL 的 `&kind=`（原生端传已知的页面类型；没传按笔记）。`?warm=1`（不开页面的预热）同样先读笔记编辑器，表示语言的 BlockNote 词典也在内嵌页挂载时先读。先读和打开用同一处 `import`（`PAGE_EDITOR_LOADERS`，分开写打包器会给出不同的 chunk 列表，先读了也还要再取）；已经读好的编辑器不经 `next/dynamic` 直接渲染（`pageEditor`：`React.lazy` 即使已读好也会先出一次 “Loading editor…”，而 React 把出过的 fallback 至少留约 300ms）。原生端在列表读到后就用 `?warm=1` 预热常驻 WebView（退到后台保留约 5 分钟宽限期），之后打开页面走 `openPage`，并用 `prefetch` 先读最近的几篇（见下面“应用 → 网页”）。
 - **保存与恢复照旧。** 一秒防抖自动保存、`notefable:page-draft:v1:<pageId>` 本地草稿、重新打开时的草稿恢复、409 冲突提示（Save as new page / Load latest）、`beforeunload` 和 `visibilitychange` 时的 flush 都与网页相同。WebView 需开启 JavaScript 和 DOM Storage。冲突时选择“另存为新页面”会把内嵌页切换到新建的副本（URL 用 `replaceState`，不增加历史），并再次发送 `ready`。
 - **认证。** 与 API 使用同一组 Cookie：应用加载前把 `notefable_device`（以及登录后的 Auth.js 会话 Cookie）同步到 WebView（Android 为 `CookieManager`，iOS 为 `WKWebsiteDataStore.httpCookieStore`）。笔记文件（`/api/pages/files?key=…`）的下载由应用拦下、带着自己的 Cookie 下载，不交给系统浏览器。

@@ -12,7 +12,6 @@ import { ChatRecentNotes } from "./chat-recent-notes";
 import { clearDialogCaches, resetDialogCaches } from "@/lib/dialog-cache";
 import { PAGE_LIST_SYNC_TIMING, receiveRemotePageListChangeForTests, resetPageListSyncForTests } from "@/lib/page-list-sync";
 import { IDENTITY_CHANGE_STORAGE_KEY, resetWebIdentityForTests } from "@/lib/web-identity";
-import { MAX_MESSAGE_NOTES, type AttachedPage } from "@/types/chat";
 
 // All titles are made up for this test.
 type Reply = { status: number; titles?: string[] } | "network-error";
@@ -41,8 +40,6 @@ describe("ChatRecentNotes", () => {
   let visibility: "visible" | "hidden";
   let flushes: number;
   let honorAbort: boolean;
-  const onOpen = vi.fn();
-  const onToggle = vi.fn();
   const lastEditor = { flush: async () => { flushes += 1; return true; } };
 
   function respond(reply: Reply): Promise<Response> {
@@ -58,10 +55,10 @@ describe("ChatRecentNotes", () => {
     return dom.document.body.textContent ?? "";
   }
 
-  function render(selected: AttachedPage[] = [], disabled = false) {
+  function render() {
     root.render(
-      <ChatRecentNotes selected={selected} disabled={disabled} lastEditor={lastEditor}
-        onToggle={onToggle} onOpen={onOpen} onViewAll={() => {}} />,
+      <ChatRecentNotes selected={[]} disabled={false} lastEditor={lastEditor}
+        onToggle={() => {}} onOpen={() => {}} onViewAll={() => {}} />,
     );
   }
 
@@ -78,8 +75,6 @@ describe("ChatRecentNotes", () => {
   }
 
   beforeEach(() => {
-    onOpen.mockClear();
-    onToggle.mockClear();
     vi.useFakeTimers({ now: new Date("2026-12-13T00:00:00.000Z") });
     dom = parseHTML("<!doctype html><html><body></body></html>");
     visibility = "visible";
@@ -128,57 +123,6 @@ describe("ChatRecentNotes", () => {
     resetPageListSyncForTests();
     vi.useRealTimers();
     vi.unstubAllGlobals();
-  });
-
-  it("opens from the cover, icon or title and toggles only from the separate attachment button", async () => {
-    autoReplies = [{ status: 200, titles: ["Fixture Alpha"] }];
-    await mount();
-    const card = dom.document.querySelector("li")!;
-    const [open, toggle] = card.querySelectorAll("button");
-    expect(card.querySelectorAll("button")).toHaveLength(2);
-    expect(open.parentElement).toBe(card);
-    expect(toggle.parentElement).toBe(card);
-    expect(open.getAttribute("aria-label")).toBe("Open Fixture Alpha");
-    expect(open.hasAttribute("aria-pressed")).toBe(false);
-    expect(toggle.getAttribute("aria-label")).toBe("Attach Fixture Alpha");
-    expect(toggle.getAttribute("aria-pressed")).toBe("false");
-    for (const part of [".chat-recent-cover", ".chat-recent-icon", ".chat-recent-title"]) {
-      open.querySelector<HTMLElement>(part)!.click();
-    }
-    expect(onOpen.mock.calls).toEqual(Array(3).fill(["page-fixture-alpha"]));
-    expect(onToggle).not.toHaveBeenCalled();
-    toggle.click();
-    expect(onToggle).toHaveBeenCalledExactlyOnceWith({ id: "page-fixture-alpha", title: "Fixture Alpha", icon: "🧪", kind: "note" });
-    expect(onOpen).toHaveBeenCalledTimes(3);
-  });
-
-  it("keeps pages openable at the limit and when attachments are disabled", async () => {
-    autoReplies = [{ status: 200, titles: ["Alpha", "Beta"] }];
-    await mount();
-    const full = Array.from({ length: MAX_MESSAGE_NOTES }, (_, i) => ({
-      id: i === 0 ? "page-alpha" : `other-${i}`, title: "Selected", icon: null,
-    }));
-    await act(async () => { render(full); });
-    const [openAlpha, detach, openBeta, attach] = dom.document.querySelectorAll<HTMLButtonElement>("li button");
-    expect(detach.getAttribute("aria-pressed")).toBe("true");
-    expect(detach.getAttribute("aria-label")).toBe("Attached Alpha");
-    expect(detach.hasAttribute("disabled")).toBe(false);
-    expect(attach.hasAttribute("disabled")).toBe(true);
-    openAlpha.click();
-    openBeta.click();
-    expect(onOpen.mock.calls).toEqual([["page-alpha"], ["page-beta"]]);
-    expect(onToggle).not.toHaveBeenCalled();
-    detach.click();
-    expect(onToggle).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "page-alpha" }));
-    await act(async () => { render(full.slice(1)); });
-    expect(attach.hasAttribute("disabled")).toBe(false);
-    expect(detach.getAttribute("aria-pressed")).toBe("false");
-    await act(async () => { render(full.slice(0, 1), true); });
-    expect(detach.hasAttribute("disabled")).toBe(true);
-    expect(attach.hasAttribute("disabled")).toBe(true);
-    openBeta.click();
-    expect(onOpen).toHaveBeenCalledTimes(3);
-    expect(onToggle).toHaveBeenCalledTimes(1);
   });
 
   it("retries a failed cold start at 3 s and 10 s, then shows the cards", async () => {

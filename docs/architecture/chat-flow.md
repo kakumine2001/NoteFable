@@ -229,7 +229,7 @@ POST /api/chat
 ### 界面
 
 - 提问下面：`‹ 2/3 ›`（有别的版本时）、复制、编辑。有鼠标的设备上复制和编辑只在指针移到这一轮上或键盘聚焦时显示，并叠在与下一轮的间距里，不增加高度；触屏上一直显示。提问上方不再有“You”标签。
-- 回答下面：`‹ 2/3 ›`、复制、保存为笔记、“…”。菜单最上面是 Regenerate 和 Branch in new chat，只对已保存（cuid）的回答显示。
+- 回答下面：`‹ 2/3 ›`、复制、“…”。菜单最上面是 Regenerate 和 Branch in new chat，只对已保存（cuid）的回答显示。
 - 当前会话正在发送或生成时，这些操作都不可点。这个状态经 `TurnBusyContext` 传递稳定不变的 `TurnBusyStore`（`src/components/turn-actions.tsx` 的 `useTurnBusy`），只在真正会变禁用的最小叶节点（用户发言的编辑按钮、版本切换 `VersionNav`、以及已打开的回答菜单里的 `TurnBranchMenuItems`）订阅，回答开始 / 结束时不会重绘整段对话或所有旧消息的 `AnswerActions` / `UserTurnActions`。
 
 ## Session 创建
@@ -594,11 +594,7 @@ data: {"activity":{"type":"context","id":"project-context","projectName":"…","
 
 ## 发言附加的页面
 
-网页确认没有可用页面时，隐藏空的添加页面入口。桌面新对话在加号旁标出添加文件或照片，移动端在加号菜单中选择。显式生图模式不提供添加页面操作。
-
-新对话按最近编辑时间显示最多 4 个页面（任意类型）。桌面端在输入框下方展示，手机端在上方的可滚动区域展示，给键盘和输入框留出空间。客户端通过 `GET /api/pages?recent=1` 获取本人未删除的最近 4 个页面，只取 ID、类型、标题、图标、封面和编辑时间，后台创建或更新页面后刷新，没有页面时隐藏整块。已有消息的对话不显示卡片。
-
-三端的“最近编辑”都能横向滚动。卡片宽 152，顶部显示封面条（无封面时用页面类型色的渐变），标题预留两行，超出省略。点卡片主体（封面、图标、标题和留白）和在工作区一样打开页面，保持当前附加列表不变。“All pages” 进入工作区首页。聊天卡片底部另有一行常显的“Attach / Attached”按钮，点一下切换输入框上方的页面标签并聚焦输入框。它与“添加页面”窗口共用选择和 5 页上限。满 5 页后仍可取消已附加的页面，附加操作不可用时仍能打开页面。两个按钮相互独立，读屏名称都带页名，只有附加按钮表示选中状态。网页可用 Tab 依次聚焦、Enter 或空格激活。
+新对话按最近编辑时间显示最多 4 个页面（任意类型）。桌面端在输入框下方展示，手机端在上方的可滚动区域展示，给键盘和输入框留出空间。客户端通过 `GET /api/pages?recent=1` 获取本人未删除的最近 4 个页面，只取 ID、类型、标题、图标、封面和编辑时间，后台创建或更新页面后刷新，没有页面时隐藏整块。卡片尺寸固定（Web、Android、iOS 都是 152×108），每张卡顶部都有封面条，没有封面时用页面类型色的渐变，所以有无封面、哪种页面混在一起时卡片上下端也对齐；长标题单行省略。点卡片会切换输入框上方的页面标签并聚焦输入框，与“添加页面”窗口共用选择和 5 个的上限。右上角的 ↗ 单独打开页面，“All pages” 进入工作区首页。已有消息的对话不显示卡片。
 
 用户可以把自己已有的页面（笔记、白板、幻灯片）附加到一条发言上，让 AI 把它们当作这段对话的参考内容。入口在附加菜单：手机的“＋”底部弹层（`src/components/attach-sheet.tsx`）里 “Attach pages” 一行（与 “Add files or photos”、“Create an image” 以及有消息时的 “Create page”、“Generate slides” 并列），桌面聊天在输入框下方工具栏提供带文字的 “Attach pages” 按钮（窄屏用 `@media` 隐藏，改走弹层），桌面的“＋”菜单（同一文件里的 `AttachMenu`）提供 “Add files or photos”、“Create an image” 和有消息时的 “Create page”、“Generate slides”（在页面 AI 面板的窄输入框里则由 `AttachMenu` 提供 “Add files or photos”、“Attach pages” 和可编辑页面的 “Generate an image”）；图片模式开启后，手机和桌面都在输入框上方显示可取消的标签。选了会打开文件选择或对话框的行（Add files or photos、Attach pages、Generate an image、Create page、Generate slides）时，菜单 / 弹层先把焦点放回“＋”再执行（WAI-ARIA 菜单按钮的顺序；手机弹层经 `returnFocusRef` 拿到页面里的“＋”），否则行先消失、焦点落到 `body`，打开的对话框和延迟加载的临时框（`src/lib/lazy-ui.tsx`）都会把 `body` 当成关闭后的归还处。Attach pages、Create page、Generate slides 的对话框在卸载前 `close()`（`useDialogFocusReturn`，`src/lib/use-dialog-focus-return.ts`），由浏览器把焦点还给打开时聚焦的元素（Chrome 里不 `close()` 就移除的模态 `<dialog>` 不归还焦点）；只有触屏设备上打开前的焦点在输入框或正文时不归还（免得一关就弹出键盘，照旧落到 `body`）。所以聊天输入栏“＋”的这些行，不论对话框代码已加载、还在下载还是下载失败，用 Esc、关闭、点背景或“返回”关掉后焦点都回到“＋”。其余模态对话框不必各自 `close()`：所有模态 `<dialog>` 都走的 `useBackToClose` 记下打开时聚焦的元素，对话框不 `close()` 就被移除、焦点落到 `body` 时把焦点还回去（同样的触屏例外；不是 `<dialog>` 的底部弹层不动焦点；`src/lib/dialog-focus-return-guard.test.ts` 检查每个调用 `showModal()` 的组件都用了它）。手机上页面 AI 面板“＋”的 Generate an image 会先关掉面板（“＋”也随之消失），所以先把焦点移到打开面板的 AI 按钮，图片对话框关掉后焦点回到那里（WAI-ARIA：打开者不在了就还给延续操作最自然的元素）；应用内显示原生编辑栏时 AI 按钮在面板关闭后隐藏，焦点照旧落到 `body`。焦点还回去后，鼠标、触屏用户不应看到新的高亮：装着这些打开按钮的容器用 `:focus-visible` 而不是 `:focus-within` 判断（页面 AI 面板的输入框 `.note-ai-composer`、工作区首页的 AI 生成框 `.ws-ai-studio` 用 `:has(:focus-visible)`；侧栏行 `.notion-session-row` 在焦点停在行末按钮且不是 `:focus-visible` 时不显示行末操作，`src/app/dialog-opener-focus-look.test.ts` 守着）。两者打开同一个选择对话框（`src/components/attach-page-dialog.tsx`，沿用项目设置里参考页面的列表、筛选和样式），读取 `GET /api/pages`，每条发言最多选 5 篇（`MAX_MESSAGE_NOTES`）。选中的页面显示为输入框上方的标签，点一下移除；打开对话框时，已选但已进入 Trash 的页面会被去掉，标题按最新的显示。图片生成模式不读页面，带着页面发送时提示先移除或关闭图片生成，不静默丢弃。因使用上限被拒绝时，页面和文本、附件一起回到输入框。
 
@@ -698,9 +694,9 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 
 ## 回答的复制、保存为笔记与 Markdown 导出
 
-普通 AI 回答完成后，操作行从左到右（RTL 镜像）依次是版本切换（有多个版本时）、**Copy**、**Save to page**、**More options**，有联网来源时在行尾显示来源按钮。保存只处理这一条回答的 Markdown 原文，不调用 AI，也不跳走。按钮原位切换为保存中、失败后重试或成功后打开笔记。三个点菜单保留重新生成、在新聊天中分支、画成图、下载整段聊天和报告回答，各项沿用原来的显示条件。转换用的 `src/lib/answer-export.ts` 不进首次页面加载，而在打开三个点菜单时预加载、点击保存或下载时按需 `import()`（下载与消息历史请求并行；下载的短暂失败由 `src/lib/chunk-retry.ts` 自动重试，分块已不存在（404 / 410，常见于新部署之后）时立刻放弃；最终失败时保存或下载提示“Check your connection, then reload the page.”，同一页面内再点仍会失败，需重新加载页面）。菜单支持方向键、Home/End、Esc、点外侧及 Android 返回键关闭，并避免超出屏幕。目的是不必再请 AI 重述，就能把好的回答直接用到工作里：复制、存成笔记、导出文件可直接操作。复制和保存页面只处理点选的回答；下载会包含这个聊天从头到尾的全部已保存提问和回答。都使用保存的正文原文（Markdown），不读取渲染后的 HTML。
+每条已完成、有正文的 AI 回答下面只保留 **Copy** 和三个点 **More options** 两个图标（`src/components/answer-actions.tsx`；重新生成过的回答前面另有版本切换，菜单最上面的 Regenerate / Branch in new chat 见“停止、编辑、重新生成与分支”）。三个点菜单使用现有的菜单样式，里面提供 **Save to page**、保存成功后的 **Open saved page** 和 **Download conversation**；保存时菜单保留进度及错误提示。转换用的 `src/lib/answer-export.ts` 不进首次页面加载，而在打开三个点菜单时预加载、点击保存或下载时按需 `import()`（下载与消息历史请求并行；下载的短暂失败由 `src/lib/chunk-retry.ts` 自动重试，分块已不存在（404 / 410，常见于新部署之后）时立刻放弃；最终失败时保存或下载提示“Check your connection, then reload the page.”，同一页面内再点仍会失败，需重新加载页面）。菜单支持方向键、Home/End、Esc、点外侧及 Android 返回键关闭，并避免超出屏幕。目的是不必再请 AI 重述，就能把好的回答直接用到工作里：复制、存成笔记、导出文件可直接操作。复制和保存页面只处理点选的回答；下载会包含这个聊天从头到尾的全部已保存提问和回答。都使用保存的正文原文（Markdown），不读取渲染后的 HTML。
 
-`ChatMessage` 只在回答生成结束后显示可用操作。复制、保存、画图与插入笔记使用有效正文。如果 `failure.offset` 和 `failure.detail` 对应的确是服务端追加的完整错误后缀，就去掉该后缀，保留前面的部分回答。没有可用正文时仍能重新生成、切换版本和举报。只有字面相同、没有匹配失败记录的引用原样保留。普通笔记内的 AI 面板单独提供复制、[插入当前笔记](notes-flow.md#页面里的-ai-助手)和举报。行内的状态通过 `role=status` 通知读屏器，错误显示在行内的 `role=alert` 文字里；保存按钮按操作行的可用宽度选择完整标签、短标签或单图标，读屏名称始终完整。保存期间禁止重复提交，成功后原位换成带对勾的文件链接。普通点击派发 `notefable:open-note`，沿用分屏或工作区的打开方式；修饰键与中键使用链接 `/?view=pages&page=<id>`。键盘焦点仍在按钮上时会随之转到链接。
+主聊天复制、保存和画图只使用有效正文。只有 `failure.offset` 和 `failure.detail` 与服务端追加的完整错误后缀吻合时才去掉该后缀。没有可用正文时仍能重新生成、切换版本和举报。页面里的 AI 面板不显示主聊天操作行。网页菜单保存期间禁止重复提交，成功后显示 “Saved to page” 和 “Open saved page”。打开链接时普通点击派发 `notefable:open-note`，修饰键与中键使用链接 `/?view=pages&page=<id>`。
 
 浏览器用 `answer-save-state.ts` 记住本次会话中的操作，回答由临时 ID 换成服务端 ID 时同步迁移。三端按请求发起次序和保存完成时间核对关联。磁盘缓存可用于首屏显示。保存完成前发起的旧读取不能改变新链接，之后的服务器历史可更新或解除关联。若另一台设备在回收旧页后另存，即使恢复旧页也使用最新关联。确认移入回收站或打开时确认页面不存在，操作恢复为保存；网络失败不清除链接。
 
@@ -748,13 +744,13 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 
 ## 聊天与页面分屏
 
-视口宽度 1100px 以上（`SPLIT_VIEW_MEDIA_QUERY`，`src/lib/split-view.ts`）时，聊天顶栏提供打开分屏的按钮。打开后只保留右侧面板的关闭按钮。用键盘打开和关闭时，焦点随这两个按钮转移。打开后工作区（`.workspace-split-shell`）分成左边的聊天、一条分隔线和右边的页面面板 `SplitNotePane`（`src/components/split-note-pane.tsx`，笔记、白板、幻灯片都能打开）。窄于 1100px 时按钮和面板都不出现（保存的开关不变，变宽后恢复）；手机宽度和原生 App 没有这个功能。
+视口宽度 1100px 以上（`SPLIT_VIEW_MEDIA_QUERY`，`src/lib/split-view.ts`）时，Chat 视图的顶栏在搜索按钮旁多一个分屏按钮（`aria-pressed`）。打开后工作区（`.workspace-split-shell`）分成左边的聊天、一条分隔线和右边的页面面板 `SplitNotePane`（`src/components/split-note-pane.tsx`，笔记、白板、幻灯片都能打开）。窄于 1100px 时按钮和面板都不出现（保存的开关不变，变宽后恢复）；手机宽度和原生 App 没有这个功能。
 
 - **同一份页面状态。** `page.tsx` 的 `useNotePages` 在工作区视图或分屏打开时启用，右侧面板和工作区视图共用它和 `NotesWorkspace`（`split`）：自动保存、冲突处理、编辑历史、页面设置都与工作区视图相同；左边聊天里 Apply 提案后，右边的编辑器经 `notefable:page-updated` 立即更新。分屏里打开页面或新建笔记不改 URL（`view` 不是 `pages` 时，`useNotePages` 不读也不写 `page=`）。
-- **面板顶栏。** 页面切换（Switch page，按标题筛选，假名、浊点及全半角与站内搜索同样匹配，最多列 60 个，带 New note，返回键先关选择器）、保存状态、锁定时的解锁按钮、页面内查找、“…”页面菜单（与工作区顶栏相同，含分享、版本历史与导入/导出）、“Open in full view”（切到工作区视图打开这一篇）和关闭。面板较窄时，保存状态和操作按钮排到页面切换下方，自动保存时按钮位置不变。还没有打开页面时显示说明、New note 和最近编辑的 8 个页面。打开分屏时，若没有指定页面，自动打开上次的页面，没有或已不存在就打开最近编辑的一个。同一候选页只自动尝试一次。首次加载时若缓存列出的上次页面已不存在，就改选仍可用的最近页面。网络中断后可重试。已经打开的当前页移入回收站后，右侧回到选页界面，列表动画和页面恢复都不会触发重新打开。
+- **面板顶栏。** 页面切换（Switch page，按标题筛选，假名、浊点及全半角与站内搜索同样匹配，最多列 60 个，带 New note，返回键先关选择器）、锁定时的解锁按钮、页面内查找、保存状态、“…”页面菜单（与工作区顶栏相同，含分享、版本历史与导入/导出）、“Open in full view”（切到工作区视图打开这一篇）和关闭。还没有打开页面时显示说明、New note 和最近编辑的 8 个页面。打开分屏时，若没有指定页面，自动打开上次的页面，没有或已不存在就打开最近编辑的一个。同一候选页只自动尝试一次。首次加载时若缓存列出的上次页面已不存在，就改选仍可用的最近页面。网络中断后可重试。已经打开的当前页移入回收站后，右侧回到选页界面，列表动画和页面恢复都不会触发重新打开。
 - **分隔线。** `role="separator"`：拖动改变比例，比例是页面面板占工作区的份额，限制在 0.3–0.65（`clampSplitRatio`），默认 0.46，面板最窄 320px；双击恢复默认；聚焦后 ←/→ 每次 0.03；RTL 下方向相反。
 - **本机保存。** `localStorage` 的 `notefable:split-view:v1` 存 `{ open, pageId, ratio }`（`loadSplitPreference` / `saveSplitPreference`），只按浏览器保存，不随账号同步。`/app` 是静态页面，所以在页面显示后才读取。分屏的状态、读取和保存、打开后自动选页面、开关与拖动分隔线在 `src/lib/workspace-page/use-split-view.ts`。
-- **页面链接在右侧打开。** Chat 视图且宽度够时，`openNoteFromLink` 不切到工作区，而是在分屏里打开（分屏关着就顺便打开）：搜索结果（带 `blockId` 时照常滚到命中的块并高亮）、空对话页最近页面卡片的主体，以及所有派发 `notefable:open-note` 的地方（项目参考页面和发言附加页面的标签、Save to page 的 “Open saved page”、Create page 的 “Open page”、画成图的 “Open whiteboard”、AI 生成幻灯片的 “Open slides”）。其他情况仍切到工作区视图。
+- **页面链接在右侧打开。** Chat 视图且宽度够时，`openNoteFromLink` 不切到工作区，而是在分屏里打开（分屏关着就顺便打开）：搜索结果（带 `blockId` 时照常滚到命中的块并高亮）、空对话页最近页面卡片的 ↗，以及所有派发 `notefable:open-note` 的地方（项目参考页面和发言附加页面的标签、Save to page 的 “Open saved page”、Create page 的 “Open page”、画成图的 “Open whiteboard”、AI 生成幻灯片的 “Open slides”）。其他情况仍切到工作区视图。
 - **Ask NoteFable 进聊天。** 分屏的页面面板不显示页面 AI 的悬浮按钮和面板。在这里点 Ask NoteFable（笔记：选中文字后的格式工具栏、整块选区的浮动栏或 `⋮⋮` 菜单；白板 / 幻灯片：编辑器里的 Ask NoteFable），选中的文字（选区没有文字时是“标题 (Selected items: N)”）成为聊天输入框上方的引用条（与“引用回答追问”同一个引用条和发送格式），同时把这个页面加进这条发言的附加页面（已附加时不重复加；已满 5 个且不含它时只放引用）。之后就是一条普通的聊天发言：不带 `noteId` / `noteSelection`，AI 通过附加的页面和 Notes 工具读到内容。
 - **分屏的选区。** 笔记的整块选区、白板元素、幻灯片 / 元素还带 ID：只要该页面仍在附加页面里，请求就带 `selectionPageId` + `selectionIds`，并存到这条发言的 `MessageNote.selectionIds`（编辑 / 重新生成时沿用）。目标是白板 / 幻灯片且模型能用 Notes 工具时，`buildInstructions()` 另加一句列出选中的 ID，`read_note` 超长时优先输出它们；笔记的选区只靠引用文字。白板 / 幻灯片的选区在当前模型能看图时还会在发送时截成 `selection.png` 随附件上传（截不了或放不下时只提示，照常发送）。移除引用条会连选区一起去掉；图片生成模式只放引用。
 - **发送前保存。** 分屏打开且右侧页面有未保存的编辑时（白板先交出还没交给保存队列的变更），发送聊天消息前先 `flush()`，让 AI 读到最新的正文；保存失败不阻止发送。关闭分屏时也 flush 一次。

@@ -128,12 +128,11 @@ function dialog(embedded = false) {
 }
 
 describe("Draw as diagram in the answer menu", () => {
-  it("keeps the diagram before download, with save only in the row", () => {
+  it("comes right after Save to page for saved answers in the main chat", () => {
     const actions = turnActions();
     const tree = answerMenu(SAVED, actions);
-    const items = buttons(tree).filter(el => el.props.role === "menuitem").map(el => textOf(el));
-    expect(items).toEqual(["Draw as diagram", "Download conversation", "Report answer"]);
-    expect(buttons(tree).filter(el => el.props["aria-label"] === "Save to page")).toHaveLength(1);
+    const items = labels(tree);
+    expect(items.indexOf("Draw as diagram")).toBe(items.indexOf("Save to page") + 1);
     click(byLabel(tree, "Draw as diagram"));
     expect(actions.drawDiagram).toHaveBeenCalledWith(SESSION, SAVED);
   });

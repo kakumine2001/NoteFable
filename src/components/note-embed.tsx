@@ -561,7 +561,7 @@ export function NoteEmbed() {
           {changeError && <div role="alert" className="language-menu-error">
             {t(changeError)} <button type="button" className="notion-button" onClick={() => void setPreference(readNativeLanguage() ?? locale)}>{t("Try again")}</button>
           </div>}
-          <NotesWorkspace historyPreview={historyOpen} notes={{ ...notes, load: retry }} listMode={false} embedded model={model} reasoning={reasoning}
+          <NotesWorkspace notes={{ ...notes, load: retry }} listMode={false} embedded model={model} reasoning={reasoning}
             onOpen={noop} onCreate={noop} onWorkspaceChange={noop}
             onNativeOpenReveal={(id, target) => { pendingOutgoingRevealRef.current = { pageId: id, target, expires: Date.now() + 15_000 }; }} />
         </div>
@@ -576,7 +576,6 @@ export function NoteEmbed() {
   );
 
   return <>
-    <p className="note-embed-update" hidden role="status">{t("Update Android System WebView or Chrome, then reopen this page.")}</p>
     {page}
     {/* ページの有無で作り直されないよう、いつも同じ位置に置く（窓の open / closed の知らせと入力中の内容を保つ）。 */}
     <SlidesWizardHost embedded flush={flushSlidesSource} />
