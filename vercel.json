@@ -1,6 +1,7 @@
 {
   "buildCommand": "npm run prisma:migrate && npm run build",
   "functions": {
+    "src/app/api/transcribe/live/route.ts": { "supportsCancellation": true },
     "src/app/api/transcribe/route.ts": { "supportsCancellation": true }
   },
   "git": {

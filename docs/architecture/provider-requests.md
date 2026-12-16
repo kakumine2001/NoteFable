@@ -124,6 +124,12 @@ Gemini 4 Hydrogen（`gemini-4-hydrogen`，可由 `GEMINI_HYDROGEN_MODEL` / `NOTE
 
 ## 语音转写
 
+三端优先使用 [Gemini Transcribe Live 1](https://aistudio.google.com/docs/live-api/live-transcribe)。录音开始时向 `POST /api/transcribe/live` 请求一次性连接。服务端通过与整段转写相同的来源、同意、身份和每日额度检查后，用服务端密钥向 Google `/v1beta/auth_tokens` 申请限定模型与配置的凭证（一次、30 秒内建连、310 秒过期）。返回的连接地址含短期凭证，不缓存、不记录，不把长期密钥发给客户端。
+
+设备直接通过 Google 的受限 WebSocket 发送 16 kHz 单声道 PCM16。使用 `gemini-transcribe-live-1`、纯文字输出、`VERBATIM` 和自动语言识别。临时文字覆盖上一次预览，定稿片段顺序追加。结束时发送 `audioStreamEnd`。录音一开始就可能已有音频发给 Google，取消只能停止后续传输并丢弃预览。五分钟由客户端限制，凭证失效时间不保证切断已连接的会话，Google 的连续会话上限为十分钟。
+
+### 整段转写
+
 `POST /api/transcribe` 独立于聊天模型。默认向 Google Gemini 的 `/v1beta/interactions` 发送 `x-goog-api-key` 和以下 JSON。若 `GEMINI_BASE_URL` 末尾已含版本则保留该版本。默认模型不支持 `/v1/interactions`。
 
 ```json

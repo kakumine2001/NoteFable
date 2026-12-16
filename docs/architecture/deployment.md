@@ -313,7 +313,7 @@ NOTEFABLE_SEMANTIC_SEARCH
 
 代码默认聊天模型为 `gpt-6-luna`，图片生成与编辑见[自动分流](image-flow.md#2-图片生成)，页面语义搜索嵌入模型为 `text-embedding-3-small`（可选 `text-embedding-3-small` / `text-embedding-3-large`，512 维，非法值会记录警告并回退默认；共用 `OPENAI_API_KEY` 与 `OPENAI_BASE_URL`）。`NOTEFABLE_SEMANTIC_SEARCH` 设为 `0` 或 `false` 时关闭语义搜索（退回纯关键词搜索）。Production 使用官方接入点 `https://api.openai.com/v1`。本地代码不代表已发布的线上版本；更换密钥或模型环境变量后，需要重新部署才能应用到运行中的函数。
 
-生图服务需要 `OPENAI_API_KEY` 和 `GEMINI_API_KEY`。后者启用 Google 的决策与 Nano Banana 3，前者供 Flare 和 Sunburst 使用。未配置 Gemini 密钥时沿用 `OPENAI_IMAGE_MODEL`，未指定则使用 Sunburst。已配置 Gemini 密钥时，决策不可用则选 Flare。Google 图片相关请求在未指定版本的 `GEMINI_BASE_URL` 下使用 `/v1beta/decisions` 和 `/v1beta/interactions`。指定版本的代理地址需要同时支持这两个接口。
+生图服务需要 `OPENAI_API_KEY` 和 `GEMINI_API_KEY`。后者启用 Google 的 Gemini Decision 2 决策与 Nano Banana 3，前者供 Flare 和 Sunburst 使用。未配置 Gemini 密钥时沿用 `OPENAI_IMAGE_MODEL`，未指定则使用 Sunburst。已配置 Gemini 密钥时，决策不可用则选 Flare。Google 图片相关请求在未指定版本的 `GEMINI_BASE_URL` 下使用 `/v1beta/decisions` 和 `/v1beta/interactions`。指定版本的代理地址需要同时支持这两个接口。
 
 ### DeepSeek
 
@@ -345,7 +345,7 @@ GEMINI_TRANSCRIBE_MODEL
 
 启用 Gemini 4 Hydrogen / Neon 必须配置服务端密钥（通过 `x-goog-api-key` 请求头发送）。默认接入点 `https://generativelanguage.googleapis.com`；`GEMINI_BASE_URL` 带不带 `/v1` 或 `/v1beta` 都行（末尾未带版本时自动补 `/v1/interactions`，见 `geminiInteractionsUrl`）；默认上游模型为 `gemini-4-hydrogen` 与 `gemini-4-neon`，调用 Interactions API（`POST /v1/interactions`）；后四项可省略。修改 Vercel 环境变量后重新部署生效，密钥不得进入客户端或 Git。
 
-开发、预览和生产环境的语音转写共用服务端 `GEMINI_API_KEY`，缺少密钥时返回 503。`GEMINI_TRANSCRIBE_MODEL` 可覆盖默认的 `gemini-transcribe-1`。语音和图片在接入点未带版本时都使用 `/v1beta/interactions`。指定版本时要确认代理支持语音转写。
+开发、预览和生产环境的语音转写共用服务端 `GEMINI_API_KEY`，缺少密钥时返回 503。`GEMINI_TRANSCRIBE_MODEL` 仅覆盖整段转写的 `gemini-transcribe-1`。实时模式通过 Google 官方 v1beta 签发 `gemini-transcribe-live-1` 一次性凭证，客户端需能直连 `wss://generativelanguage.googleapis.com`。自定义代理或其他版本回退到整段转写，不绕过代理。整段语音和图片在接入点未带版本时都使用 `/v1beta/interactions`。指定版本时要确认代理支持语音转写。
 
 ### 可用模型（`NOTEFABLE_MODELS`，可选）
 
@@ -475,7 +475,7 @@ READY / ERROR
 
 ## 函数时长与结构化日志
 
-`vercel.json` 仅为 `POST /api/transcribe` 开启断线通知（`supportsCancellation`）。客户端断开时，服务端用请求信号取消上游请求，预扣至退还结束的工作由 `after` 保持存活，避免退款被截断。聊天的停止机制不变。
+`vercel.json` 仅为 `POST /api/transcribe` 与 `POST /api/transcribe/live` 开启断线通知（`supportsCancellation`）。客户端断开时，服务端用请求信号取消上游请求，预扣至退还结束的工作由 `after` 保持存活，避免退款被截断。聊天的停止机制不变。
 
 `POST /api/chat` 的函数上限是 `maxDuration = 300` 秒（`src/app/api/chat/route.ts`）。一个回答从请求开始最多 270 秒（`ANSWER_DEADLINE_MS`），剩下的约 30 秒留给保存回答、绑定提案和退还次数：到期后正在执行的提案工具最多再等到 280 秒（`DRAIN_CUTOFF_MS`），无论工具多慢，至少留 20 秒（`SAVE_RESERVE_MS`）给保存；剩下 60 秒时循环改为不带工具的收尾，离期限不到 30 秒时不再重试上游（见 [chat-flow.md](chat-flow.md#停止生成) 与 [provider-requests.md](provider-requests.md#失败的分类与重试srclibupstream-fetchts)）。把 `maxDuration` 调到 300 以上会增加 Vercel 的函数计算时间（费用），由 owner 决定；调整时同时改 `ANSWER_DEADLINE_MS` 和 `DRAIN_CUTOFF_MS`（`src/lib/chat-tools.ts`），保持约 30 秒的差和 20 秒的保存余量。
 
