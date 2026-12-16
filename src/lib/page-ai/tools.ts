@@ -1,6 +1,7 @@
 import { Prisma } from "@/generated/prisma/client";
 import { listProjectSummaries } from "@/lib/chat-project-api";
 import type { ToolDefinition, ToolRun } from "@/lib/chat-tools";
+import { rankCandidates, type ContextRanker } from "@/lib/context-ranking";
 import { parseCanvasSegments, searchableBlocks } from "@/lib/canvas-document";
 import { listChatAttachments } from "@/lib/note-attachments";
 import { blocksToMarkdown, flattenBlocks } from "@/lib/note-markdown";
@@ -146,6 +147,7 @@ export function pageToolDefinitions({ vision = false }: { vision?: boolean } = {
 // 過ぎていれば何も作らずに終わる。
 export type ToolContext = AdapterContext & {
   drafts?: PageDrafts;
+  rankContext?: ContextRanker;
   autoApply?: boolean;
   panelPageId?: string;
   vision?: boolean;
@@ -215,17 +217,17 @@ function searchMatch(kind: PageKind, blockId: string | null | undefined, blocks:
   return { elementId: blockId };
 }
 
-// 結果に、プロジェクト・親ページと一致した場所を足す（最大 10 件をまとめて 1 回で読む）。キーワードの一致は最初に全語を含むブロックを探す。
+// 結果に、プロジェクト・親ページと一致した場所を足す。再順位付けの前にも、所有者と生きている版を確かめる。
 async function enrichSearchResults(userId: string, results: PageSearchResult[], terms: string[]): Promise<PageSearchResult[]> {
   if (!results.length) return results;
   const rows = await prisma.notePage.findMany({
     where: { id: { in: results.map((result) => result.id) }, userId, deletedAt: null },
-    select: { id: true, parentId: true, projectId: true, project: { select: { name: true } }, blocks: true, canvas: { select: { segments: true } } },
+    select: { id: true, updatedAt: true, parentId: true, projectId: true, project: { select: { name: true } }, blocks: true, canvas: { select: { segments: true } } },
   });
   const byId = new Map(rows.map((row) => [row.id, row]));
-  return results.map(({ hitBlockId, ...result }) => {
+  return results.flatMap(({ hitBlockId, ...result }) => {
     const row = byId.get(result.id);
-    if (!row) return { ...result, project: null, projectId: null, parentId: null };
+    if (!row || (row.updatedAt && row.updatedAt.toISOString() !== result.updatedAt)) return [];
     const segments = row.canvas?.segments;
     const blockId = hitBlockId !== undefined ? hitBlockId : terms.length ? findMatchingBlock(searchableBlocks(result.kind, row.blocks, segments), terms)?.blockId : undefined;
     const match = searchMatch(result.kind, blockId, row.blocks, segments);
@@ -236,21 +238,41 @@ async function enrichSearchResults(userId: string, results: PageSearchResult[], 
   });
 }
 
-// キーワード（表記ゆれを吸収した部分一致）で見つかったものを先に、枠が余っていれば意味が近いもの（別の言い回し・別の言語）を後ろに足す。
+// 通常はキーワード優先。順位付けできるときだけ両方を並行して探し、重複を除いたあとに上位 10 件を決める。
 // semanticUnavailable：意味の検索を試したが使えなかった（未設定・短すぎる語・オプトアウト・失敗・索引の準備中）。
-export async function searchPages(userId: string, query: string): Promise<{ results: PageSearchResult[]; terms: string[]; semanticUnavailable: boolean }> {
+export async function searchPages(
+  userId: string, query: string, rankContext?: ContextRanker, signal?: AbortSignal,
+): Promise<{ results: PageSearchResult[]; terms: string[]; semanticUnavailable: boolean }> {
   const terms = parseSearchTerms(query);
   if (!terms.length) return { results: await enrichSearchResults(userId, await searchPagesByKeyword(userId, []), []), terms, semanticUnavailable: false };
-  const keyword = await searchPagesByKeyword(userId, terms);
-  if (keyword.length >= SEARCH_RESULT_LIMIT) return { results: await enrichSearchResults(userId, keyword, terms), terms, semanticUnavailable: false };
-  const semantic = await semanticSearchNotes(userId, query, { limit: SEARCH_RESULT_LIMIT, minSimilarity: AI_SEMANTIC_THRESHOLD, maxBackfillNotes: 10, timeoutMs: 4000 });
-  if (semantic.hasMoreBackfill) scheduleNoteEmbeddingBackfill(userId);
+  const searchSemantic = () => semanticSearchNotes(userId, query, {
+    limit: SEARCH_RESULT_LIMIT, minSimilarity: AI_SEMANTIC_THRESHOLD, maxBackfillNotes: 10, timeoutMs: 4000, signal,
+  }).catch(() => ({ hits: [], hasMoreBackfill: false, unavailable: true }));
+  const [keyword, parallelHits] = await Promise.all([
+    searchPagesByKeyword(userId, terms),
+    rankContext && !signal?.aborted ? searchSemantic() : null,
+  ]);
+  const full = keyword.length >= SEARCH_RESULT_LIMIT;
+  if (!parallelHits && full) return { results: await enrichSearchResults(userId, keyword, terms), terms, semanticUnavailable: false };
+  const semantic = parallelHits ?? await searchSemantic();
+  if (semantic.hasMoreBackfill && !signal?.aborted) scheduleNoteEmbeddingBackfill(userId);
   const seen = new Set(keyword.map((page) => page.id));
   const extra: PageSearchResult[] = semantic.hits
-    .filter((hit) => !seen.has(hit.id))
+    .filter((hit) => {
+      if (seen.has(hit.id)) return false;
+      seen.add(hit.id);
+      return true;
+    })
     .map((hit) => ({ id: hit.id, kind: hit.kind, title: hit.title, snippet: buildSearchSnippet(hit.chunkText || hit.title, terms), updatedAt: hit.updatedAt.toISOString(), hitBlockId: hit.blockId }));
-  const results = await enrichSearchResults(userId, [...keyword, ...extra].slice(0, SEARCH_RESULT_LIMIT), terms);
-  return { results, terms, semanticUnavailable: Boolean(semantic.unavailable) };
+  const pool = [...keyword, ...extra];
+  const candidates = await enrichSearchResults(userId, rankContext ? pool : pool.slice(0, SEARCH_RESULT_LIMIT), terms);
+  const scores = rankContext && candidates.length > 1
+    ? await rankCandidates({ query, rank: rankContext, signal }, candidates.map(({ title, snippet }) => ({ title, text: snippet })))
+    : null;
+  const ordered = scores
+    ? candidates.map((page, index) => ({ page, score: scores[index] })).sort((a, b) => b.score - a.score).map(({ page }) => page)
+    : candidates;
+  return { results: ordered.slice(0, SEARCH_RESULT_LIMIT), terms, semanticUnavailable: Boolean(semantic.unavailable && (!full || scores)) };
 }
 
 function args(value: unknown): Record<string, unknown> {
@@ -809,7 +831,7 @@ export async function runPageTool(name: string, value: unknown, ctx: ToolContext
     if (name === "search_notes") {
       const query = input(value, "query");
       if (query === null) return { content: "query must be a string.", isError: true, label: msg("Invalid page search") };
-      const { results, terms, semanticUnavailable } = await searchPages(ctx.userId, query);
+      const { results, terms, semanticUnavailable } = await searchPages(ctx.userId, query, ctx.rankContext, ctx.signal);
       // 全語を含むページだけが一致するので、語が多いと 0 件になりやすい。言い直しの手がかりを返す。
       const note = results.length
         ? undefined

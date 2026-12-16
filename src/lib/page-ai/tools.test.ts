@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { termMatcher } from "../search-fold";
+import type { ContextRanker } from "../context-ranking";
 
 const mocks = vi.hoisted(() => ({
   snapshot: vi.fn(), queryRaw: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), findProject: vi.fn(), projects: vi.fn(), canvas: vi.fn(), createProposal: vi.fn(), semanticSearch: vi.fn(), apply: vi.fn(), view: vi.fn(), sync: vi.fn(),
@@ -126,6 +127,75 @@ describe("page tools", () => {
       { id: "p1", kind: "note", title: "装修清单", project: null, projectId: null, parentId: null, snippet: "装修坑汇总", match: { block: 2 }, updatedAt: updatedAt.toISOString() },
       { id: "p2", kind: "slides", title: "新房验收踩雷记录", project: "Home", projectId: "home", parentId: "top", snippet: "水电改造一定要拍照留底", match: { slide: 3, slideId: "b2" }, updatedAt: updatedAt.toISOString() },
     ]);
+  });
+
+  describe("ranked page search", () => {
+    const keyword = Array.from({ length: 10 }, (_, i) => ({ id: `p${i}`, title: `Page ${i}`, updatedAt, body: `budget ${i}` }));
+    const semantic = { id: "deck", kind: "slides", title: "Expenses", blockId: "s4", chunkText: "Total spend", updatedAt };
+    const live = (id: string) => ({
+      id, parentId: null, projectId: "private-project", project: { name: "private-name" }, updatedAt,
+      blocks: [{ id: "b1", type: "paragraph", content: [text("intro")] }, { id: "b2", type: "paragraph", content: [text("budget")] }],
+      canvas: id === "deck" ? { segments: [{ id: "s4", index: 3, text: "Total spend" }] } : null,
+    });
+    beforeEach(() => {
+      mocks.queryRaw.mockResolvedValue(keyword);
+      mocks.semanticSearch.mockResolvedValue({
+        hits: [{ ...semantic, id: "p1", chunkText: "duplicate" }, semantic, semantic],
+        hasMoreBackfill: false,
+      });
+      mocks.findMany.mockResolvedValue([...keyword.map(({ id }) => live(id)), live("deck")]);
+    });
+
+    it("lets a semantic hit outrank ten keywords, and keeps each result's original locator", async () => {
+      const signal = new AbortController().signal;
+      const rankContext = vi.fn<ContextRanker>(async (_, candidates) => candidates.map(({ text }) => text === "Total spend" ? 1 : 0));
+      const run = await runPageTool("search_notes", { query: "budget", userId: "other" }, { ...ctx, rankContext, signal });
+      expect(mocks.semanticSearch).toHaveBeenCalledExactlyOnceWith("mine", "budget", expect.objectContaining({ signal, limit: 10 }));
+      expect(mocks.findMany.mock.calls[0][0].where).toMatchObject({ userId: "mine", deletedAt: null });
+      expect(rankContext).toHaveBeenCalledExactlyOnceWith("budget", [
+        ...keyword.map(({ title, body }) => ({ title, text: body })),
+        { title: "Expenses", text: "Total spend" },
+      ], expect.any(AbortSignal));
+      const { results } = JSON.parse(run.content);
+      expect(results).toHaveLength(10);
+      expect(results[0]).toMatchObject({ id: "deck", snippet: "Total spend", match: { slide: 4, slideId: "s4" } });
+      expect(results[1]).toMatchObject({ id: "p0", match: { block: 2 } });
+      expect(results[2]).toMatchObject({ id: "p1", snippet: "budget 1", match: { block: 2 } });
+      expect(run.content).not.toMatch(/hitBlockId|score|duplicate/);
+    });
+
+    it("keeps the manual keyword shortcut and restores its exact results on a malformed ranking", async () => {
+      const manual = await runPageTool("search_notes", { query: "budget" }, ctx);
+      expect(mocks.semanticSearch).not.toHaveBeenCalled();
+      const rankContext = vi.fn<ContextRanker>().mockResolvedValue([1]);
+      const fallback = await runPageTool("search_notes", { query: "budget" }, { ...ctx, rankContext });
+      expect(rankContext).toHaveBeenCalledOnce();
+      expect(fallback).toEqual(manual);
+    });
+
+    it("skips ranking recent listings and singleton searches, including after a page was removed or edited", async () => {
+      const rankContext = vi.fn<ContextRanker>();
+      await runPageTool("search_notes", { query: " " }, { ...ctx, rankContext });
+      expect(mocks.semanticSearch).not.toHaveBeenCalled();
+      mocks.findMany.mockResolvedValue([live("p1"), { ...live("p2"), updatedAt: new Date(updatedAt.getTime() + 1) }]);
+      const run = await runPageTool("search_notes", { query: "budget" }, { ...ctx, rankContext });
+      expect(JSON.parse(run.content).results).toEqual([expect.objectContaining({ id: "p1" })]);
+      expect(rankContext).not.toHaveBeenCalled();
+    });
+
+    it("keeps keyword results available on semantic failure and forwards tool cancellation", async () => {
+      const controller = new AbortController();
+      mocks.queryRaw.mockResolvedValue(keyword.slice(0, 2));
+      mocks.semanticSearch.mockRejectedValue(new Error("private detail"));
+      const rankContext = vi.fn<ContextRanker>(async () => {
+        controller.abort();
+        return [0, 1];
+      });
+      const run = await runPageTool("search_notes", { query: "budget" }, { ...ctx, rankContext, signal: controller.signal });
+      expect(rankContext.mock.calls[0][2]?.aborted).toBe(true);
+      expect(JSON.parse(run.content)).toMatchObject({ semantic: "unavailable", results: [{ id: "p0" }, { id: "p1" }] });
+      expect(run.content).not.toContain("private detail");
+    });
   });
 
   it("points a whiteboard match at its element and hints how to retry an empty multi-word search", async () => {
