@@ -1,8 +1,12 @@
 package com.kakumine.notefable.ui
 
+import com.kakumine.notefable.data.AiGenerateFallback
+import com.kakumine.notefable.data.AiGenerateTarget
 import com.kakumine.notefable.data.ApiException
 import com.kakumine.notefable.data.ChatProjectSummary
 import com.kakumine.notefable.data.ExportedNote
+import com.kakumine.notefable.data.IdentityGate
+import com.kakumine.notefable.data.IdentitySnapshot
 import com.kakumine.notefable.data.ImportCandidate
 import com.kakumine.notefable.data.ImportMarkdownFile
 import com.kakumine.notefable.data.NoteImport
@@ -27,6 +31,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import okhttp3.Cookie
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,7 +55,7 @@ class NotesViewModelTest {
         PageKindTable.reset()
     }
 
-    private class MemoryPrefs : NotesPrefs {
+    internal class MemoryPrefs : NotesPrefs {
         override var collapsedGroups: Set<String> = emptySet()
         override var expandedPages: Set<String> = emptySet()
         override var collapsedSections: Set<String> = emptySet()
@@ -61,7 +66,7 @@ class NotesViewModelTest {
         Json.parseToJsonElement("""{"note":{"editor":true,"markdownExport":true,"typography":true,"publicShare":true,"aiEdit":true},"whiteboard":{"editor":true},"slides":{"editor":true}}"""),
     )
 
-    private class FakeNotes : NotesBackend {
+    internal class FakeNotes : NotesBackend {
         var pages = mutableListOf(
             NotePageSummary("a", "Cell structure", "🧬", groupId = "g1", createdAt = "2026-11-14T00:00:01Z"),
             NotePageSummary("b", "Japanese verbs", null, createdAt = "2026-11-14T00:00:00Z"),
@@ -625,6 +630,23 @@ class NotesViewModelTest {
         advanceUntilIdle()
         vm.onEditorReady("old", "old-copy", "Board (1)", null, PageKind.Whiteboard)
         assertEquals(OpenNote("old-copy", "Board (1)", null, editor = "old", kind = PageKind.Whiteboard), vm.state.value.open)
+    }
+
+    @Test
+    fun `a missing saved answer link is cleared only after a successful lookup`() = runTest(dispatcher) {
+        val backend = FakeNotes()
+        val vm = notesVm(backend)
+        val missing = mutableSetOf<String>()
+        vm.onAnswerPageAvailability = { ids, available -> if (!available) missing.addAll(ids) }
+        backend.failNext = IOException("offline")
+        vm.openNoteFromLink("offline")
+        advanceUntilIdle()
+        assertTrue(missing.isEmpty())
+        vm.openNoteFromLink("gone")
+        advanceUntilIdle()
+        assertEquals(setOf("gone"), missing)
+        vm.onPagesTrashed(listOf("a"))
+        assertTrue("a" in missing)
     }
 
     @Test
@@ -1643,18 +1665,221 @@ class NotesViewModelTest {
     }
 
     @Test
+    fun `visibility keeps a fallback until the matching draft is ready`() = runTest(dispatcher) {
+        val vm = notesVm()
+        val target = AiGenerateTarget(kind = PageKind.Slides, groupId = "g1", prompt = "Topic", autoStart = true)
+        vm.openAiGenerate(target)
+        val first = vm.state.value.aiGenerate!!
+        val firstId = requireNotNull(first.target.openId)
+        assertEquals(first.target, vm.takeAiGenerateTarget(first.request))
+        vm.onAiGenerateOpened(null)
+        val recovery = AiGenerateTarget(groupId = "g1", openId = firstId, fallback = AiGenerateFallback(PageKind.Slides, "Topic"))
+        assertEquals(recovery, vm.state.value.aiGenerate!!.target)
+
+        vm.openAiGenerate(target)
+        val next = vm.state.value.aiGenerate!!
+        val nextId = requireNotNull(next.target.openId)
+        assertNotEquals(firstId, nextId)
+        vm.onAiGenerateShown(first.request)
+        vm.onAiGenerateOpened(null) // 上一次打开晚到的 open 也不能消耗这一次的自动生成。
+        vm.onAiGenerateReady(null, firstId)
+        assertEquals(next, vm.state.value.aiGenerate)
+        assertEquals(target.copy(openId = nextId), vm.takeAiGenerateTarget(next.request))
+        vm.onAiGenerateShown(next.request)
+        vm.onAiGenerateReady(null, firstId)
+        vm.onAiGenerateReady("other", nextId)
+        assertEquals(recovery.copy(openId = nextId), vm.takeAiGenerateTarget(next.request))
+        vm.onAiGenerateReady(null, nextId)
+        vm.onAiGenerateReady(null, nextId)
+        vm.onAiGenerateShown(next.request)
+        assertTrue(vm.state.value.aiGenerate!!.shown)
+        assertEquals(AiGenerateTarget(groupId = "g1"), vm.takeAiGenerateTarget(next.request))
+    }
+
+    @Test
+    fun `dispatch consumes the prompt before acknowledgement and only for the current opening`() = runTest(dispatcher) {
+        val vm = notesVm()
+        for (kind in listOf(PageKind.Note, PageKind.Whiteboard, PageKind.Slides)) {
+            val target = AiGenerateTarget(kind = kind, prompt = "Same prompt", autoStart = true)
+            vm.openAiGenerate(target)
+            val first = vm.state.value.aiGenerate!!.request
+            val firstId = requireNotNull(vm.state.value.aiGenerate!!.target.openId)
+            assertTrue(firstId.matches(Regex("[A-Za-z0-9_-]{8,64}")))
+            assertEquals(target.copy(openId = firstId), vm.takeAiGenerateTarget(first))
+            assertFalse(vm.state.value.aiGenerate!!.shown)
+            vm.onAiGenerateClosed()
+            val recovery = AiGenerateTarget(openId = firstId, fallback = AiGenerateFallback(kind, "Same prompt"))
+            assertEquals(recovery, vm.takeAiGenerateTarget(first))
+            assertEquals(recovery, vm.takeAiGenerateTarget(first))
+
+            vm.openAiGenerate(target)
+            val next = vm.state.value.aiGenerate!!.request
+            assertNull(vm.takeAiGenerateTarget(first))
+            val nextId = requireNotNull(vm.state.value.aiGenerate!!.target.openId)
+            assertNotEquals(firstId, nextId)
+            assertEquals(target.copy(openId = nextId), vm.takeAiGenerateTarget(next))
+            vm.dismissAiGenerate(next)
+            vm.onAiGenerateReady(null, nextId)
+            assertNull(vm.takeAiGenerateTarget(next))
+        }
+    }
+
+    @Test
+    fun `only initial text or a page kind needs a handoff and ready never marks the panel shown`() = runTest(dispatcher) {
+        val vm = notesVm()
+        val placement = AiGenerateTarget(groupId = "g1", parentId = "p1")
+        vm.openAiGenerate(placement)
+        val plain = vm.state.value.aiGenerate!!.request
+        repeat(2) { assertEquals(placement, vm.takeAiGenerateTarget(plain)) }
+        for (target in listOf(placement.copy(kind = PageKind.Note), placement.copy(prompt = "Plan"))) {
+            vm.openAiGenerate(target)
+            val request = vm.state.value.aiGenerate!!.request
+            val first = requireNotNull(vm.takeAiGenerateTarget(request))
+            val id = requireNotNull(first.openId)
+            assertEquals(target.copy(openId = id), first)
+            assertEquals(
+                placement.copy(openId = id, fallback = AiGenerateFallback(target.kind, target.prompt)),
+                vm.takeAiGenerateTarget(request),
+            )
+            vm.onAiGenerateReady(null, id)
+            vm.onAiGenerateClosed()
+            assertFalse(vm.state.value.aiGenerate!!.shown)
+            assertEquals(placement, vm.takeAiGenerateTarget(request))
+        }
+    }
+
+    @Test
+    fun `options preserve their initial text once and stale editors cannot dispatch`() = runTest(dispatcher) {
+        val vm = notesVm()
+        vm.openNote("a")
+        advanceUntilIdle()
+        val options = AiGenerateTarget(kind = PageKind.Whiteboard, parentId = "a", prompt = "Options")
+        vm.openAiGenerate(options)
+        val first = vm.state.value.aiGenerate!!.request
+        val id = requireNotNull(vm.state.value.aiGenerate!!.target.openId)
+        assertEquals(options.copy(openId = id), vm.takeAiGenerateTarget(first))
+        val recovery = AiGenerateTarget(parentId = "a", openId = id, fallback = AiGenerateFallback(PageKind.Whiteboard, "Options"))
+        assertEquals(recovery, vm.takeAiGenerateTarget(first))
+        vm.onAiGenerateReady(null, id)
+        assertEquals(recovery, vm.takeAiGenerateTarget(first))
+        vm.onAiGenerateReady("a", id)
+        assertEquals(AiGenerateTarget(parentId = "a"), vm.takeAiGenerateTarget(first))
+
+        vm.openAiGenerate(options)
+        val next = vm.state.value.aiGenerate!!.request
+        vm.takeAiGenerateTarget(next)
+        vm.closeNote()
+        advanceUntilIdle()
+        assertNull(vm.takeAiGenerateTarget(next))
+        vm.openAiGenerate(options)
+        val pending = vm.state.value.aiGenerate!!.request
+        val pendingId = requireNotNull(vm.takeAiGenerateTarget(pending)?.openId)
+        vm.onIdentityChanged()
+        assertNull(vm.takeAiGenerateTarget(pending))
+        vm.openAiGenerate(options)
+        val fresh = vm.state.value.aiGenerate!!.request
+        vm.takeAiGenerateTarget(fresh)
+        vm.onAiGenerateReady(null, pendingId)
+        assertEquals(recovery.fallback, vm.takeAiGenerateTarget(fresh)?.fallback)
+    }
+
+    @Test
+    fun `saving as a new page drops the old backup even if the editor is reused`() = runTest(dispatcher) {
+        val vm = notesVm()
+        vm.openNote("a")
+        advanceUntilIdle()
+        vm.openAiGenerate(AiGenerateTarget(prompt = "Plan", parentId = "a"))
+        val request = vm.state.value.aiGenerate!!.request
+        vm.takeAiGenerateTarget(request)
+        vm.onEditorReady("a", "copy", "Copy", null)
+        assertNull(vm.takeAiGenerateTarget(request))
+    }
+
+    @Test
+    fun `generation checks live cookies before first delivery and locks the first guest identity for retries`() = runTest(dispatcher) {
+        fun cookie(name: String, value: String) = Cookie.Builder().name(name).value(value).domain("notes.example").build()
+        val device = cookie(IdentityGate.DEVICE_COOKIE, "first")
+        val other = cookie(IdentityGate.DEVICE_COOKIE, "other")
+        val session = cookie("authjs.session-token.0", "session")
+        val gate = IdentityGate("notes.example")
+        var cookies = emptyList<Cookie>()
+        val vm = NotesViewModel(FakeNotes(), MemoryPrefs()) { gate.aiGenerateIdentity(cookies) }
+        val target = AiGenerateTarget(kind = PageKind.Slides, prompt = "Plan", autoStart = true)
+        for ((before, after) in listOf(
+            listOf(device, session) to listOf(device),
+            listOf(session) to emptyList(),
+            listOf(device) to emptyList(),
+            listOf(other) to listOf(device),
+            emptyList<Cookie>() to listOf(device, session),
+        )) {
+            cookies = before
+            vm.openAiGenerate(target)
+            val request = vm.state.value.aiGenerate!!.request
+            cookies = after
+            assertNull(vm.takeAiGenerateTarget(request))
+            assertNull(vm.state.value.aiGenerate)
+        }
+        for (firstCookieBeforeDispatch in listOf(true, false)) {
+            cookies = emptyList()
+            vm.openAiGenerate(target)
+            val panel = vm.state.value.aiGenerate!!
+            if (firstCookieBeforeDispatch) cookies = listOf(device)
+            assertTrue(vm.takeAiGenerateTarget(panel.request)!!.autoStart)
+            cookies = listOf(device)
+            vm.onAiGenerateShown(panel.request)
+            assertEquals(gate.aiGenerateIdentity(cookies), vm.state.value.aiGenerate?.owner)
+            vm.refresh()
+            advanceUntilIdle()
+            repeat(2) {
+                assertEquals(AiGenerateFallback(PageKind.Slides, "Plan"), vm.takeAiGenerateTarget(panel.request)?.fallback)
+            }
+            cookies = listOf(other)
+            assertNull(vm.takeAiGenerateTarget(panel.request))
+            assertNull(vm.state.value.aiGenerate)
+        }
+    }
+
+    @Test
+    fun `generation cannot carry input across an identity reset or a server account mismatch`() = runTest(dispatcher) {
+        val root = java.nio.file.Files.createTempDirectory("notes-cache").toFile()
+        try {
+            var epoch = 1
+            val cache = testDataCache(root) { IdentitySnapshot(epoch, "fp") }
+            val vm = NotesViewModel(FakeNotes(), MemoryPrefs(), dataCache = cache)
+            val target = AiGenerateTarget(kind = PageKind.Note, prompt = "Plan", autoStart = true)
+            for (dispatched in listOf(false, true)) {
+                vm.openAiGenerate(target)
+                val request = vm.state.value.aiGenerate!!.request
+                if (dispatched) assertTrue(vm.takeAiGenerateTarget(request)!!.autoStart)
+                epoch++ // 身份已变，资料请求尚未结束，界面还没调 onIdentityChanged。
+                assertNull(vm.takeAiGenerateTarget(request))
+                assertNull(vm.state.value.aiGenerate)
+            }
+            assertFalse(cache.verifyAccount("user:first", cache.token()))
+            vm.openAiGenerate(target)
+            val request = vm.state.value.aiGenerate!!.request
+            vm.takeAiGenerateTarget(request)
+            assertTrue(cache.verifyAccount("user:second", cache.token()))
+            assertNull(vm.takeAiGenerateTarget(request))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `ai generate covers open editor or full screen, ignores stale close and clears on identity change`() = runTest(dispatcher) {
         val vm = notesVm()
-        val target = com.kakumine.notefable.data.AiGenerateTarget(kind = PageKind.Whiteboard, prompt = "Map")
+        val target = AiGenerateTarget(kind = PageKind.Whiteboard, prompt = "Map")
         vm.openAiGenerate(target)
         val first = vm.state.value.aiGenerate!!
         assertNull(first.editor)
-        assertEquals(target, first.target)
+        assertEquals(target, first.target.copy(openId = null))
         assertFalse(first.shown)
         // 还没 shown 之前，旧的 closed 不关掉新的面板。
         vm.onAiGenerateClosed()
         assertEquals(first.request, vm.state.value.aiGenerate?.request)
 
+        vm.takeAiGenerateTarget(first.request)
         vm.onAiGenerateOpened(null)
         assertTrue(vm.state.value.aiGenerate!!.shown)
         vm.onAiGenerateClosed()
@@ -1662,7 +1887,7 @@ class NotesViewModelTest {
 
         vm.openNote("a")
         advanceUntilIdle()
-        vm.openAiGenerate(com.kakumine.notefable.data.AiGenerateTarget(kind = PageKind.Note))
+        vm.openAiGenerate(AiGenerateTarget(kind = PageKind.Note))
         assertEquals("a", vm.state.value.aiGenerate?.editor)
         vm.closeNote()
         advanceUntilIdle()

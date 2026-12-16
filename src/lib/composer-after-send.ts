@@ -2,10 +2,12 @@
 
 // 入力欄の今の本文から、送った本文を取り除いた残り。送った本文のまま → 空。送った本文の後ろに書き足した → 書き足した分。
 // 書き換えられていて送った本文で始まらない → そのまま残す（別の下書きなので消さない）。
-export function remainingComposerText(live: string, submitted: string): string {
-  if (live === submitted) return "";
-  if (live.startsWith(submitted)) return live.slice(submitted.length).trimStart();
-  return live;
+export function remainingComposerText(live: string, submitted: string, restoredPrefix = ""): string {
+  // A refusal from another chat can prepend text while a paste is loading.
+  // Only an unchanged prefix and submission are safe to remove from the live input.
+  if (!submitted || !live.startsWith(restoredPrefix + submitted)) return live;
+  const remaining = live.slice(restoredPrefix.length + submitted.length).trimStart();
+  return remaining ? restoredPrefix + remaining : restoredPrefix.trimEnd();
 }
 
 // 一覧（添付・ページ）から、送ったものだけを外す。同じものかは key で比べる。

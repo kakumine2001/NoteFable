@@ -3,7 +3,7 @@ import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/
 import { getOrCreateUser } from "@/lib/auth";
 import { PAGE_TIMEOUT_MS } from "@/lib/chat-page";
 import { validateCanvasPage } from "@/lib/canvas-document";
-import { readCanvasData } from "@/lib/canvas-store";
+import { readOwnedPage } from "@/lib/canvas-store";
 import { msg } from "@/lib/i18n/translate";
 import { noteApiError } from "@/lib/note-api";
 import { createCanvasPage } from "@/lib/note-create";
@@ -167,8 +167,9 @@ export async function POST(request: Request) {
 }
 
 async function replayed(page: NonNullable<Awaited<ReturnType<typeof findRequestedPage>>>, userId: string, generateImages: boolean) {
-  if (page.deletedAt) return NextResponse.json({ error: msg("These slides were moved to the trash.") }, { status: 404 });
-  const data = generateImages ? await readCanvasData(userId, page.id) : null;
-  const imageTasks = data ? pendingSlideImageTasks(normalizeDeck(data)) : [];
-  return NextResponse.json({ page: summary(page), ...(imageTasks.length ? { imageTasks } : {}) }, { status: 200 });
+  // 画像の生成を再開するときは、作成済みかどうかを調べた時点の古い版を使わず、本体と同じ SQL で読んだ要約を返す。
+  const current = generateImages && !page.deletedAt ? await readOwnedPage(userId, page.id) : page;
+  if (!current || current.deletedAt) return NextResponse.json({ error: msg("These slides were moved to the trash.") }, { status: 404 });
+  const imageTasks = "data" in current ? pendingSlideImageTasks(normalizeDeck(current.data)) : [];
+  return NextResponse.json({ page: summary(current), ...(imageTasks.length ? { imageTasks } : {}) }, { status: 200 });
 }

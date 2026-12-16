@@ -216,8 +216,12 @@ describe("dispatchLeavePageSave", () => {
       body: largeBody,
       draftKey: "k1",
       draftFingerprint: draftFingerprint(largeBody),
+      supersededFingerprint: "older-backup",
     });
     expect(viaSw.transport).toBe("sw");
+    expect(posted).toContainEqual(expect.objectContaining({
+      draftFingerprint: draftFingerprint(largeBody), supersededFingerprint: "older-backup",
+    }));
     expect(await viaSw.promise).toMatchObject({ ok: true, version: 2 });
 
     // 未保存の編集の間の「起きていて」は、確かめた SW にだけ、間引いて送る。
@@ -375,6 +379,7 @@ describe("public/sw.js leave-save handler", () => {
       body: JSON.stringify({ content: longText, version: 0 }),
       draftKey: "notefable:canvas-draft:v1:p1",
       draftFingerprint: "fp1",
+      supersededFingerprint: "fp0",
     });
     expect(await r1.reply).toMatchObject({ ok: true, version: 1 });
     await r1.settle();
@@ -386,12 +391,13 @@ describe("public/sw.js leave-save handler", () => {
       pageId: "p1",
       draftKey: "notefable:canvas-draft:v1:p1",
       draftFingerprint: "fp1",
+      supersededFingerprint: "fp0",
       savedVersion: 1,
     });
     // Subsequent ping from a newly navigated page receives recentDone so already-saved drafts are cleaned up.
     expect(await sw.sendMessage({ type: "notefable:ping" }).reply).toMatchObject({
       type: "notefable:pong",
-      recentDone: [{ pageId: "p1", draftKey: "notefable:canvas-draft:v1:p1", draftFingerprint: "fp1", savedVersion: 1 }],
+      recentDone: [{ pageId: "p1", draftKey: "notefable:canvas-draft:v1:p1", draftFingerprint: "fp1", supersededFingerprint: "fp0", savedVersion: 1 }],
     });
 
     // 2) In-flight save (editA) already bumped server to v2; leaving with editB at v1 supersedes cleanly to v3.
@@ -513,5 +519,54 @@ describe("public/sw.js BroadcastChannel leave saves", () => {
     await sw.settleAll();
     expect(held).toBe(false);
     expect(sw.broadcasts).toEqual([expect.objectContaining({ type: "notefable:leave-save-done", pageId: "p1", savedVersion: 1 })]);
+  });
+
+  it("preserves the original 409 conflict and latest page when probing a stale inFlightBody fails with 400 or 500", async () => {
+    const latest = makePage({ title: "Other Tab", version: 5 });
+    for (const probeStatus of [400, 500]) {
+      // 1. Direct keepalive path (leave-page-save.ts)
+      let call = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+          call += 1;
+          if (call === 1) {
+            return new Response(JSON.stringify({ error: "Changed in another tab", page: latest }), { status: 409 });
+          }
+          return new Response(JSON.stringify({ error: "Stale in-flight body rejected" }), { status: probeStatus });
+        }),
+      );
+      const { dispatchLeavePageSave } = await import("./leave-page-save");
+      const direct = dispatchLeavePageSave({
+        pageId: "p1",
+        url: "/api/pages/p1",
+        body: JSON.stringify({ title: "Fixed", version: 1 }),
+        inFlightBody: JSON.stringify({ title: "Broken", version: 1 }),
+        draftKey: "k",
+        persisted: true,
+      });
+      const directOutcome = await direct.promise;
+      expect(directOutcome).toMatchObject({ ok: false, status: 409, latest });
+
+      // 2. Service Worker path (public/sw.js)
+      let swCall = 0;
+      const sw = createSwHarness(async () => {
+        swCall += 1;
+        if (swCall === 1) {
+          return new Response(JSON.stringify({ error: "Changed in another tab", page: latest }), { status: 409 });
+        }
+        return new Response(JSON.stringify({ error: "Stale in-flight body rejected" }), { status: probeStatus });
+      });
+      const swMessage = sw.sendMessage({
+        type: "notefable:leave-save",
+        pageId: "p1",
+        url: "/api/pages/p1",
+        body: JSON.stringify({ title: "Fixed", version: 1 }),
+        inFlightBody: JSON.stringify({ title: "Broken", version: 1 }),
+        draftKey: "k",
+      });
+      await swMessage.settle();
+      expect(await swMessage.reply).toMatchObject({ ok: false, status: 409, latest });
+    }
   });
 });

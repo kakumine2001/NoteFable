@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { failureText, localizeFailureText } from "@/lib/failure-text";
+import { answerMarkdown, failureText, localizeFailureText } from "@/lib/failure-text";
 import { createTranslator } from "@/lib/i18n/translate";
 import { applyActivityEvent, parseStoredActivity, serializeActivity } from "@/lib/chat-activity";
 import { parseChatStreamLine } from "@/lib/chat-stream";
@@ -14,9 +14,25 @@ describe("answer failure text", () => {
     const restored = parseStoredActivity(serializeActivity(applyActivityEvent([], event)));
     const failure = restored?.find((step) => step.kind === "failure");
     expect(failure).toMatchObject({ kind: "failure", offset: 16, detail: "Page not found." });
+    expect(answerMarkdown(content, failure)).toBe("Partial answer");
     expect(localizeFailureText(content, t, failure)).toBe("Partial answer\n\n请求失败：找不到页面。");
     expect(content).toBe("Partial answer\n\nRequest failed: Page not found.");
     expect(localizeFailureText(failureText("Upstream said no"), t, { offset: 0, detail: "Upstream said no" })).toBe("请求失败：Upstream said no");
+  });
+
+  it("removes exactly the marked suffix and its separator, using UTF-16 positions", () => {
+    const detail = "Response stream ended before completion. Please retry.";
+    const error = failureText(detail);
+    const reply = `🦉\n\n${error}\n\nKeep this Markdown.  \n`;
+    const content = `${reply}\n\n${error}`;
+    const offset = reply.length + 2;
+    expect(answerMarkdown(content, { offset, detail })).toBe(reply);
+    expect(answerMarkdown(error, { offset: 0, detail })).toBe("");
+    expect(answerMarkdown(content)).toBe(content);
+    expect(answerMarkdown(error)).toBe(error);
+    expect(answerMarkdown(content, { offset: offset - 1, detail })).toBe(content);
+    expect(answerMarkdown(content, { offset, detail: "Stale" })).toBe(content);
+    expect(answerMarkdown(content + ".", { offset, detail })).toBe(content + ".");
   });
 
   it("leaves ordinary answers and old records without metadata untouched", () => {

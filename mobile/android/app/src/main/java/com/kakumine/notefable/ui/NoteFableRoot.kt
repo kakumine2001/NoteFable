@@ -218,10 +218,11 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     // 整个工作区共用的常驻 /note-embed WebView 宿主：列表读到后在后台预热，切页与返回列表/聊天时保留热缓存，
     // 退到后台保留约 5 分钟宽限期，换身份、系统内存压力或界面销毁时立刻释放，前台停靠超过 30 分钟换一个新的。
     val iconStore = appIconStore()
-    val noteEmbedHost = remember(app, activity) {
+    val noteEmbedHost = remember(app, activity, notesViewModel) {
         NoteEmbedHost(
             cacheDir = activity.cacheDir, hostScope = scope, currentIcon = { iconStore?.icon?.value },
             cacheScope = app.dataCache::webScope,
+            takeAiGenerateTarget = notesViewModel::takeAiGenerateTarget,
             webIdentity = { app.api.identityGate.webIdentity() },
         )
     }
@@ -263,6 +264,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
             when (message) {
                 is EmbedMessage.AiGenerate ->
                     if (message.open) notesViewModel.onAiGenerateOpened(editor) else notesViewModel.onAiGenerateClosed()
+                is EmbedMessage.AiGenerateReady -> notesViewModel.onAiGenerateReady(editor, message.openId)
                 is EmbedMessage.OpenPage -> {
                     notesViewModel.dismissAiGenerate()
                     notesViewModel.openNoteFromLink(message.id)
@@ -293,6 +295,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
             }
         }
         notesViewModel.notifyPagesTrashed = noteEmbedHost::pageTrashed
+        notesViewModel.onAnswerPageAvailability = app.answerExports()::setPageAvailability
         notesViewModel.notifyPageUpdated = { pageId, pageJson -> noteEmbedHost.pageUpdated(pageJson, pageId) }
         notesViewModel.notifyPageSettings = { page ->
             noteEmbedHost.pageSettings(com.kakumine.notefable.data.NoteFableJson.encodeToString(com.kakumine.notefable.data.NotePageSummary.serializer(), page))
@@ -303,6 +306,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
             noteEmbedHost.onAiGenerate = { _, _ -> }
             noteEmbedHost.onPptxImport = { _, _ -> }
             notesViewModel.notifyPagesTrashed = null
+            notesViewModel.onAnswerPageAvailability = null
             notesViewModel.notifyPageUpdated = null
             notesViewModel.notifyPageSettings = null
         }
@@ -330,20 +334,6 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     // App 在前台（ON_START 到 ON_STOP 之间）：只在这期间预热网页编辑器。
     var appStarted by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
-    }
-    DisposableEffect(lifecycleOwner, noteEmbedHost) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_START) {
-                noteEmbedHost.onForeground()
-                appStarted = true
-            }
-            if (event == Lifecycle.Event.ON_STOP) {
-                appStarted = false
-                noteEmbedHost.onBackground()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     // 让"进工作区""点开页面"不用等：还没读过列表就先读；同时在后台建好网页编辑器（/note-embed?warm=1），
     // 工作区首页显示着时把最近改过的几篇交给它先读。启动、回到前台、换身份（identityTick）、停着太久换掉（rewarmTick）、
@@ -407,6 +397,8 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
             }
         }
     }
+    // 侧栏底部和上限登录提示（GuestLimitPrompt）的"登录"都只打开登录窗口（网页 SignInButton → SignInDialog）。
+    var signInOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val onIdentityChanged = {
         identityTick++
         // 上一个身份存下的列表和聊天历史不再给出（在各个 ViewModel 重新读之前清，之后拿的凭证才属于新身份）。
@@ -418,16 +410,43 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         notesViewModel.onIdentityChanged()
         sidebarViewModel.onIdentityChanged()
         accountViewModel.clearSettingsCache()
-        // 旧身份整理好的笔记、画好的白板打不开了（网页登录 / 退出会重新加载页面）。
+        // 旧身份整理好的笔记、画好的白板、提案状态与弹窗打不开了（网页登录 / 退出会重新加载页面）。
         createPageSessionId = null
-        app.answerExports().clearPageJobs()
+        app.answerExports().clearForIdentityChange()
+        app.proposals.clear()
         diagramKey = null
         diagrams.clear()
+        dialog = null
+        searchOpen = false
+        previewProposal = null
+        signInOpen = false
+        noteStorageLimit = null
+        noteUsageLimit = null
         wizardUsageLimit = null
         wizardStorageLimit = null
         aiGenerateUsageLimit = null
         aiGenerateStorageLimit = null
         pptxImportStorageLimit = null
+    }
+    val onSessionChanged by rememberUpdatedState(onIdentityChanged)
+    DisposableEffect(lifecycleOwner, noteEmbedHost, accountViewModel, viewModel) {
+        val stopObserving = accountViewModel.observeSession(viewModel::setCheckingSession) { onSessionChanged() }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) {
+                accountViewModel.onForeground()
+                noteEmbedHost.onForeground()
+                appStarted = true
+            }
+            if (event == Lifecycle.Event.ON_STOP) {
+                appStarted = false
+                noteEmbedHost.onBackground()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            stopObserving()
+        }
     }
     // AI 生成幻灯片的向导：聊天的“＋”、笔记“…”菜单从这里打开。
     val openSlidesWizard: (SlidesWizardSource) -> Unit = { source ->
@@ -529,11 +548,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
 
     // 界面语言跟着账号上的语言走（网页 /app 里唯一的 AccountLocaleSync）。
     AccountLocaleSync(account)
-    // 设置里的"图标"跟着账号走（网页 AccountAppIconSync，只在登录时）。
-    AccountAppIconSync(account)
 
-    // 侧栏底部和上限登录提示（GuestLimitPrompt）的"登录"都只打开登录窗口（网页 SignInButton → SignInDialog）。
-    var signInOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val openSignIn: () -> Unit = { signInOpen = true }
     // 登录成功（账号里有了用户）就关掉窗口。
     LaunchedEffect(account.user != null) { if (account.user != null) signInOpen = false }
@@ -664,16 +679,17 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                                 accountViewModel.signOut(
                                     clearDeviceChoice = { clearGoogleCredentialState(activity) },
                                     // 退出后按系统语言显示（网页 forgetLocaleChoice）。未登录时语言同步不再清本机的选择，所以在这里清。
-                                    // 账号的图标也不留给下一个用这台设备的人（恢复成默认）。
-                                    onSignedOut = { forgetLanguageChoice(); app.appIconSync.forgetAccount(); onIdentityChanged() },
+                                    onSignedOut = { forgetLanguageChoice(); onIdentityChanged() },
                                 )
                             }
                         },
                         profile = accountViewModel,
                         // 设置里的"删除账号"：成功后和退出一样换成新的匿名身份（打开的笔记属于被删的账号，不再保存）。
                         deleteAccount = {
-                            accountViewModel.deleteAccount(clearDeviceChoice = { clearGoogleCredentialState(activity) })
-                                .also { if (it == null) { forgetLanguageChoice(); app.appIconSync.forgetAccount(); onIdentityChanged() } }
+                            accountViewModel.deleteAccount(
+                                clearDeviceChoice = { clearGoogleCredentialState(activity) },
+                                onDeleted = { forgetLanguageChoice(); onIdentityChanged() },
+                            )
                         },
                         primaryAction = if (notes.workspace == Workspace.Chat) {
                             {
@@ -828,7 +844,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         }
         // 消息上的编辑、重新生成、版本切换、分支。分支出的新聊天叫「分支 · 原标题」（网页 branchChat）。
         val branchTitle = stringResource(R.string.branch_title, state.activeTitle ?: stringResource(R.string.new_chat))
-        val turnBusy = state.sending || state.upload != null || state.messagesLoading
+        val turnBusy = !state.canStartTurn
         val turnActions = remember(viewModel, turnBusy, branchTitle) {
             TurnActions(
                 regenerate = viewModel::regenerate,
@@ -841,7 +857,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         }
         val showRecentNotes = notes.workspace == Workspace.Chat && state.messages.isEmpty() &&
             !state.messagesLoading && !state.messagesFailed && !state.sessionsLoading
-        val recentNotes = if (showRecentNotes) key(account.user?.email) {
+        val recentNotes = if (showRecentNotes) key(identityTick) {
             // An export or applied proposal refreshes notes.pages, including while chat stays open.
             val recent by produceState<List<NotePageSummary>>(emptyList(), notes.pages) {
                 try {
@@ -883,18 +899,22 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                     viewModel.newChat()
                 },
                 onSend = { text ->
-                    // 项目页的输入栏：发出的第一条建一个属于这个项目的聊天（服务端收下时才建，之前不建空聊天）。
+                    // 项目页的输入栏：校验通过真正发出时才建项目草稿并离开项目页，失败（如图片模式带笔记、上传未完成）留在项目页提示。
                     val hub = activeHubProject
-                    if (hub != null && text.trim().isNotEmpty()) {
-                        sidebarViewModel.newChatInProject(hub.id)
-                        sidebarViewModel.closeProjectSurface()
+                    if (hub != null) {
+                        viewModel.sendWhenReady(text) {
+                            sidebarViewModel.newChatInProject(hub.id)
+                            sidebarViewModel.closeProjectSurface()
+                        }
+                    } else {
+                        viewModel.send(text)
                     }
-                    viewModel.send(text)
                 },
                 onStop = viewModel::stop,
                 onSelectModel = viewModel::selectModel,
                 onSelectReasoning = viewModel::selectReasoning,
                 onRetryMessages = viewModel::reloadActive,
+                onRetrySession = { accountViewModel.refresh() },
                 onImportFiles = viewModel::importFiles,
                 onRemoveFile = viewModel::removeFile,
                 onRetryUpload = viewModel::retryUpload,
@@ -1040,7 +1060,8 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                             // 放映（横屏、全屏、常亮）由编辑页自己处理（NoteEditorScreen）。
                             // 向导的出现 / 消失走 NoteEmbedHost.onSlidesWizard。
                             is EmbedMessage.Flushed, is EmbedMessage.Presentation, is EmbedMessage.FileStart, is EmbedMessage.FileChunk,
-                            is EmbedMessage.FileEnd, is EmbedMessage.FileAbort, is EmbedMessage.SlidesWizard, is EmbedMessage.AiGenerate, is EmbedMessage.PptxImport, is EmbedMessage.SlidesJobs,
+                            is EmbedMessage.FileEnd, is EmbedMessage.FileAbort, is EmbedMessage.SlidesWizard,
+                            is EmbedMessage.AiGenerate, is EmbedMessage.AiGenerateReady, is EmbedMessage.PptxImport, is EmbedMessage.SlidesJobs,
                             // 编辑栏的状态和菜单由 NoteEmbedHost 收下（editState / editMenus），不到这里。
                             is EmbedMessage.EditState, is EmbedMessage.EditMenus -> Unit
                         }

@@ -5,6 +5,7 @@ import { getCookieSecret } from "@/lib/env";
 import { isAccountLoginConfigured, isEmailLoginConfigured, isGoogleLoginConfigured } from "@/lib/google-auth";
 import { normalizeEmail } from "@/lib/email-address";
 import { isDeletedLogin } from "@/lib/deleted-accounts";
+import { loginTimestamp } from "@/lib/login-time";
 import { prisma } from "@/lib/prisma";
 import { DEVICE_COOKIE } from "@/lib/cookie-names";
 
@@ -99,32 +100,33 @@ export { normalizeEmail };
 // ログイン Cookie（Auth.js の JWT）から、Google かメールのどちらでログインしているかを読む。
 // 設定が無い環境や Auth.js の失敗では匿名利用に戻し、既存の API を止めない。
 export async function getAccountIdentity(): Promise<AccountIdentity | null> {
-  if (!isAccountLoginConfigured()) return null;
+  try { return await readAccountIdentity(); } catch { return null; }
+}
 
-  try {
-    const { auth } = await import("@/lib/google-auth");
-    const session = await auth();
-    if (session?.appleSub && isAppleLoginConfigured()) {
-      return { kind: "apple", sub: session.appleSub, signedInAt: session.signedInAt ?? null };
-    }
-    const sub = session?.user?.id;
-    if (sub && isGoogleLoginConfigured()) {
-      const email = session.user?.email ?? null;
-      return {
-        kind: "google",
-        signedInAt: session.signedInAt ?? null,
-        sub,
-        email,
-        verifiedEmail: email && session.googleEmailVerified ? normalizeEmail(email) : null,
-        name: session.user?.name ?? null,
-        image: session.user?.image ?? null,
-      };
-    }
-    if (session?.loginEmail && isEmailLoginConfigured()) return { kind: "email", email: normalizeEmail(session.loginEmail), signedInAt: session.signedInAt ?? null };
-    return null;
-  } catch {
-    return null;
+// Account verification must distinguish an unavailable reader from a
+// confirmed guest. Other routes retain anonymous fallback.
+async function readAccountIdentity(request?: Request): Promise<AccountIdentity | null> {
+  if (!isAccountLoginConfigured()) return null;
+  const { auth, verifiedAccountSession } = await import("@/lib/google-auth");
+  const session = request ? await verifiedAccountSession(request) : await auth();
+  if (session?.appleSub && isAppleLoginConfigured()) {
+    return { kind: "apple", sub: session.appleSub, signedInAt: session.signedInAt ?? null };
   }
+  const sub = session?.user?.id;
+  if (sub && isGoogleLoginConfigured()) {
+    const email = session.user?.email ?? null;
+    return {
+      kind: "google",
+      signedInAt: session.signedInAt ?? null,
+      sub,
+      email,
+      verifiedEmail: email && session.googleEmailVerified ? normalizeEmail(email) : null,
+      name: session.user?.name ?? null,
+      image: session.user?.image ?? null,
+    };
+  }
+  if (session?.loginEmail && isEmailLoginConfigured()) return { kind: "email", email: normalizeEmail(session.loginEmail), signedInAt: session.signedInAt ?? null };
+  return null;
 }
 
 function isUniqueViolation(error: unknown) {
@@ -273,6 +275,22 @@ export function isAccountUser(user: { googleSub: string | null; verifiedEmail?: 
   return Boolean(user.googleSub || user.verifiedEmail || user.appleSub);
 }
 
+// 削除の確認中に別のタブでログイン先が変わっても、その人のプロフィール更新・匿名データの引き継ぎをしない。
+// 先に対象の行を確定してから削除印を確認する。途中で同じログイン ID が再登録されても、古い Cookie で新しい行を選ばない。
+export async function findAccountForDeletion() {
+  const identity = await getAccountIdentity();
+  if (!identity) return null;
+  const where = identity.kind === "email" ? { verifiedEmail: identity.email }
+    : identity.kind === "google" ? { googleSub: identity.sub } : { appleSub: identity.sub };
+  const user = await prisma.user.findUnique({
+    where,
+    select: { id: true, googleSub: true, verifiedEmail: true, appleSub: true, appleRevokedAt: true },
+  });
+  if (!user || (await isDeletedLogin(identity, identity.signedInAt))) return null;
+  if (identity.kind === "apple" && appleSessionRevoked(identity, user.appleRevokedAt)) return null;
+  return user;
+}
+
 export async function getOrCreateUser() {
   // ログイン済みならそのアカウントの利用者を返す。
   const identity = await getAccountIdentity();
@@ -283,6 +301,10 @@ export async function getOrCreateUser() {
   return anonymousUser();
 }
 
+function appleSessionRevoked(identity: AppleIdentity, revokedAt: Date | null) {
+  return Boolean(revokedAt && (!identity.signedInAt || identity.signedInAt <= loginTimestamp(revokedAt.getTime())));
+}
+
 async function findAppleSessionUser(identity: AppleIdentity) {
   // 削除済み印と利用者行を並列に読む。削除済み・失効済みの記録は常に優先して否決する。
   const [user, deleted] = await Promise.all([
@@ -290,7 +312,7 @@ async function findAppleSessionUser(identity: AppleIdentity) {
     isDeletedLogin({ kind: "apple", sub: identity.sub }, identity.signedInAt),
   ]);
   if (deleted) return null;
-  if (user?.appleRevokedAt && (!identity.signedInAt || identity.signedInAt * 1000 <= user.appleRevokedAt.getTime())) return null;
+  if (user && appleSessionRevoked(identity, user.appleRevokedAt)) return null;
   return user;
 }
 
@@ -326,8 +348,8 @@ async function anonymousUser() {
 // 1 回の JWT 解析と 1 回の DB 解決で、ログイン中のプロフィールと User 行をまとめて返す（GET /api/account 用）。
 // Apple は読んだ User 行をプロフィールと状態判定の両方に使い回し、削除・失効・不在時は signed_out を返す。
 // Google / メールは削除済み Cookie なら匿名行を作らず deleted を返し、DB 障害時だけ JWT のプロフィールで表示を続ける。
-export async function resolveAccountSession(): Promise<AccountSession> {
-  const identity = await getAccountIdentity();
+export async function resolveAccountSession(request: Request): Promise<AccountSession> {
+  const identity = await readAccountIdentity(request);
   if (!identity) return { status: "signed_out" };
 
   if (identity.kind === "apple") {

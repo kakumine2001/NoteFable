@@ -1,7 +1,7 @@
 import { rejectedSend, releaseUnsavedImages, rolledBack, type TurnStored } from "@/lib/chat-send-failure";
 import { NextResponse } from "next/server";
 import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
-import { splitQuotedMessage } from "@/lib/chat-quote";
+import { placeholderChatTitle as makeTitle } from "@/lib/placeholder-chat-title";
 import { getOrCreateUser } from "@/lib/auth";
 import { clientNetworkKey, consumeUsage, refundUsage, usageLimitResponse, type UsageTicket } from "@/lib/usage-limits";
 import {
@@ -66,7 +66,6 @@ type ImageInputAttachment = {
   buffer: Buffer;
 };
 
-
 const SUPPORTED_SIZES = new Set(["1024x1024", "1024x1536", "1536x1024", "auto"]);
 const SUPPORTED_QUALITIES = new Set(["low", "medium", "high", "auto"]);
 const SUPPORTED_IMAGE_GENERATION_INPUT_TYPES = new Set([
@@ -74,12 +73,6 @@ const SUPPORTED_IMAGE_GENERATION_INPUT_TYPES = new Set([
   "image/png",
   "image/webp",
 ]);
-function makeTitle(message: string) {
-  // 画像生成でもチャットと同じルールで、プロンプト先頭からセッションタイトルを作る。
-  // 回答から引用した発言は、引用ではなく後ろの指示から作る（/api/chat と同じ）。
-  const compact = splitQuotedMessage(message).body.replace(/\s+/g, " ").trim();
-  return compact.length > 42 ? `${compact.slice(0, 42)}...` : compact || "New chat";
-}
 
 function normalizeSize(value: unknown): ImageSize {
   // クライアント値は信用せず、対応サイズ以外は API の auto 指定に戻す。
@@ -332,7 +325,9 @@ async function generateImage(request: Request) {
     const imageStoragePath = await storeFile(user, { path: newChatImagePath("image/png"), kind: "CHAT_IMAGE", buffer: imageBuffer, mimeType: "image/png" }, { enforce: false, held: true });
     storedPaths.push(imageStoragePath);
 
+    const referenceTime = Date.now();
     const inputAttachmentCreates = imageInputs.map((image, index) => ({
+      createdAt: new Date(referenceTime + index),
       filename: image.filename,
       mimeType: image.mimeType,
       size: image.size,

@@ -13,7 +13,15 @@ class SessionIconSync(private val send: suspend (sessionId: String, icon: String
     private class Edit(var desired: String?, var confirmed: String?, var running: Boolean = false, var seq: Long = 0)
 
     private var seq = 0L
+    private var generation = 0L
     private val edits = HashMap<String, Edit>()
+
+    /** 换身份时清掉旧账号的图标编辑记录，在途请求返回后不再写回界面或报错。 */
+    fun clear() {
+        generation++
+        seq++
+        edits.clear()
+    }
 
     /** 开始读列表之前调用；把返回值交给 [reconcile]。 */
     fun mark(): Long = seq
@@ -34,10 +42,13 @@ class SessionIconSync(private val send: suspend (sessionId: String, icon: String
         if (edit.running) return
 
         edit.running = true
+        val gen = generation
         try {
-            while (edit.desired != edit.confirmed) {
+            while (gen == generation && edit.desired != edit.confirmed) {
                 val sending = edit.desired
-                if (send(sessionId, sending)) {
+                val ok = send(sessionId, sending)
+                if (gen != generation) return
+                if (ok) {
                     edit.confirmed = sending
                 } else {
                     edit.desired = edit.confirmed
@@ -47,8 +58,10 @@ class SessionIconSync(private val send: suspend (sessionId: String, icon: String
                 }
             }
         } finally {
-            edit.running = false
-            edit.seq = ++seq
+            if (gen == generation) {
+                edit.running = false
+                edit.seq = ++seq
+            }
         }
     }
 }

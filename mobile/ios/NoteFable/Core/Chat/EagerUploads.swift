@@ -59,6 +59,7 @@ final class EagerUploads {
 
     private let backend: ChatBackend
     private let concurrency: Int
+    private var paused = false
     private let now: @MainActor () -> Int
     private let beforeUpload: @MainActor () async -> Void
     private let onStorageLimit: @MainActor (StorageLimitInfo) -> Void
@@ -213,9 +214,14 @@ final class EagerUploads {
         queue.append(uri)
     }
 
+    func setPaused(_ value: Bool) {
+        paused = value
+        if !paused { pump() }
+    }
+
     /// 有空位就开始排队中的附件。
     private func pump() {
-        while active < concurrency, !queue.isEmpty {
+        while !paused, active < concurrency, !queue.isEmpty {
             let uri = queue.removeFirst()
             guard let entry = entries[uri], entry.state.isUploading, entry.job == nil else { continue }
             let attempt = entry.attempt
@@ -238,10 +244,20 @@ final class EagerUploads {
         do {
             await beforeUpload()
             try Task.checkCancellation()
+            guard current() else { return }
+            if paused {
+                enqueue(uri)
+                return
+            }
             let plan = try await backend.prepareUploads([entry.file])
             guard plan.uploads.count == 1, let slot = plan.uploads.first else { throw ChatTurnError("Upload slots are missing.") }
             ticket = slot.ticket
             try Task.checkCancellation()
+            if paused {
+                if current() { enqueue(uri) }
+                discard([slot.ticket])
+                return
+            }
             try await backend.uploadFile(slot: slot, mode: plan.mode, file: entry.file) { percent in
                 // 进度从后台线程报回来：回到主线程，只收这一次尝试的。
                 Task { @MainActor [weak self] in self?.report(uri, entry, attempt, percent) }

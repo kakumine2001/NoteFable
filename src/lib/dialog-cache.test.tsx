@@ -34,6 +34,7 @@ import {
   getCachedWorkspacePages,
   getCustomInstructionsMutationSeq,
   getDialogCacheEpoch,
+  getNoteRevisionsMutationSeq,
   getPageShareMutationSeq,
   getPlanMutationSeq,
   getTrashMutationSeq,
@@ -399,6 +400,26 @@ describe("dialog-cache mutation invalidations", () => {
     setCachedNoteRevisions("p1", sampleRevisions);
     invalidateCachedNoteRevisions("p1");
     expect(getCachedNoteRevisions("p1")).toBeNull();
+
+    // Stale GET /revisions started before invalidation, page update, or trash must not repopulate the cache.
+    const seqBeforeInvalidate = getNoteRevisionsMutationSeq();
+    invalidateCachedNoteRevisions("p1");
+    expect(setCachedNoteRevisions("p1", sampleRevisions, getDialogCacheEpoch(), seqBeforeInvalidate)).toBe(false);
+    expect(getCachedNoteRevisions("p1")).toBeNull();
+
+    const seqBeforeUpdate = getNoteRevisionsMutationSeq();
+    onCachedPageUpdated({ id: "p1", kind: "note", title: "Updated", icon: "🌟" });
+    expect(setCachedNoteRevisions("p1", sampleRevisions, getDialogCacheEpoch(), seqBeforeUpdate)).toBe(false);
+    expect(getCachedNoteRevisions("p1")).toBeNull();
+
+    const seqBeforeTrash = getNoteRevisionsMutationSeq();
+    onCachedPagesTrashed(["p1"]);
+    expect(setCachedNoteRevisions("p1", sampleRevisions, getDialogCacheEpoch(), seqBeforeTrash)).toBe(false);
+    expect(getCachedNoteRevisions("p1")).toBeNull();
+
+    const seqFresh = getNoteRevisionsMutationSeq();
+    expect(setCachedNoteRevisions("p1", sampleRevisions, getDialogCacheEpoch(), seqFresh)).toBe(true);
+    expect(getCachedNoteRevisions("p1")).toEqual(sampleRevisions);
 
     setCachedNoteRevisions("p1", sampleRevisions);
     setCachedWorkspacePages([{ id: "p1", kind: "note", title: "Old", icon: null }]);

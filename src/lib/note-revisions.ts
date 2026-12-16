@@ -48,6 +48,7 @@ export function snapshotSql({ noteId, userId, version }: { noteId: string; userI
     FROM ${note} p
     LEFT JOIN ${canvas} c ON c."noteId" = p."id"
     WHERE p."id" = ${noteId} AND p."userId" = ${userId} AND p."version" = ${version} AND p."deletedAt" IS NULL
+      AND (p."kind" = 'note' OR p."locked" = false)
       AND (
         (p."kind" = 'note' AND jsonb_typeof(p."blocks") = 'array' AND p."blocks" <> '[]'::jsonb)
         OR (p."kind" = 'whiteboard' AND jsonb_typeof(c."data" -> 'elements') = 'array' AND (c."data" -> 'elements') <> '[]'::jsonb)

@@ -392,6 +392,41 @@ final class EagerUploadsTests: XCTestCase {
     }
 
     @MainActor
+    func testSessionRecheckPausesTheWaitingFileWhenAnotherFinishes() async {
+        let h = Harness(concurrency: 1)
+        h.uploads.start(file("a"))
+        h.uploads.start(file("b"))
+        await h.runCurrent()
+        h.uploads.setPaused(true)
+        h.backend.gate("a").complete()
+        await h.runCurrent()
+        XCTAssertEqual(h.backend.prepared, ["a"])
+        h.uploads.setPaused(false)
+        await h.runCurrent()
+        XCTAssertEqual(h.backend.prepared, ["a", "b"])
+        h.backend.gate("b").complete()
+        await h.runCurrent()
+    }
+
+    @MainActor
+    func testRecheckDuringFirstRequestCannotPassAnOldFileToANewIdentity() async {
+        let backend = UploadBackend()
+        let clock = ChatTestClock()
+        let first = ChatDeferred<Void>()
+        let uploads = EagerUploads(backend: backend, beforeUpload: { _ = try? await first.value() })
+        uploads.start(file("a"))
+        await clock.runCurrent()
+        uploads.setPaused(true)
+        first.complete()
+        await clock.runCurrent()
+        XCTAssertTrue(backend.prepared.isEmpty)
+        uploads.dispose()
+        uploads.setPaused(false)
+        await clock.runCurrent()
+        XCTAssertTrue(backend.prepared.isEmpty)
+    }
+
+    @MainActor
     func testWaitsForTheIdentityRequestBeforeAskingForTickets() async {
         let backend = UploadBackend()
         let clock = ChatTestClock()

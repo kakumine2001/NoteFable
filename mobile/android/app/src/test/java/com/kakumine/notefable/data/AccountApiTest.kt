@@ -23,6 +23,23 @@ class AccountApiTest {
     private val userJson = """{"user":{"name":"Ann","googleName":"Ann","icon":"🦊","avatarUrl":null}}"""
 
     @Test
+    fun `icon writes include the account key when known and retain explicit reset`() = runBlocking {
+        MockWebServer().use { server ->
+            repeat(2) { server.enqueue(MockResponse().setBody("""{"account":"acct-a"}""")) }
+            val api = server.api()
+            api.saveAccountAppIcon(null, "acct-a")
+            api.saveAccountAppIcon("character:loop", null)
+            val first = server.next()
+            assertEquals("PUT", first.method)
+            assertEquals("/api/app-icon", first.path)
+            val reset = Json.parseToJsonElement(first.body.readUtf8()).jsonObject
+            assertEquals(JsonPrimitive("acct-a"), reset["expectedUserId"])
+            assertEquals(JsonNull, reset["icon"])
+            assertEquals(setOf("icon"), Json.parseToJsonElement(server.next().body.readUtf8()).jsonObject.keys)
+        }
+    }
+
+    @Test
     fun `profile patch sends only the edited fields, with null for reset`() = runBlocking {
         MockWebServer().use { server ->
             repeat(3) { server.enqueue(MockResponse().setBody(userJson)) }

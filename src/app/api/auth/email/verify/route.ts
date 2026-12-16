@@ -21,12 +21,14 @@ export async function POST(request: NextRequest) {
   if (!email) return fail(400, msg("Enter a valid email address."));
   if (!code) return fail(400, msg("Enter the 6-digit code."));
 
+  // 照合中に削除が完了しても、削除前のコードの認証が新しいログインにならないようにする。
+  const startedAt = Date.now();
   const result = await verifyLoginCode(email, code);
   if (result === "expired") return fail(400, msg("The code has expired. Request a new one."));
   if (result === "locked") return fail(400, msg("Too many wrong attempts. Request a new code."));
   if (result === "wrong") return fail(400, msg("That code is incorrect."));
 
   const secure = isSecureRequest(request);
-  const cookie = await createEmailSessionCookie(email, secure);
+  const cookie = await createEmailSessionCookie(email, secure, startedAt);
   return attachSessionCookie(request, NextResponse.json({ ok: true }), cookie, secure);
 }

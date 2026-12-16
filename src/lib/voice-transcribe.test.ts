@@ -237,6 +237,28 @@ describe("transcribeVoice", () => {
     await expect(run()).rejects.toThrow();
   });
 
+  it.each(["failed", "completed"])("discards partial %s transcripts with platform errors and retries temporary failures", async status => {
+    fetchMock.mockResolvedValueOnce(Response.json({
+      status, errors: [{ code: "gateway_timeout", message: "private voice data" }],
+      steps: [{ type: "model_output", content: [{ type: "text", text: "partial" }] }],
+    }, { headers: { "retry-after-ms": "0" } }))
+      .mockResolvedValueOnce(Response.json({ status: "completed", steps: [
+        { type: "model_output", content: [{ type: "text", text: "complete" }] },
+      ] }));
+    await expect(run()).resolves.toBe("complete");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(console.info).not.toHaveBeenCalledWith(expect.stringContaining("private"));
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it("does not upload audio again for an exhausted daily quota", async () => {
+    fetchMock.mockImplementation(async () => Response.json({ error: { code: "quota_exceeded", message: "private" } },
+      { status: 429, headers: { "retry-after-ms": "0" } }));
+    await expect(run()).rejects.toMatchObject({ category: "config", retryable: false });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(console.info).not.toHaveBeenCalledWith(expect.stringContaining("private"));
+  });
+
   it("forwards cancellation and rejects a late result", async () => {
     const abort = new AbortController();
     fetchMock.mockImplementationOnce(async (_, init) => {

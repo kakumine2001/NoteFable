@@ -33,7 +33,7 @@ export async function POST(_request: Request, context: Context) {
       // 途中に別の時刻で捨てたページがあると、その下の子は一緒に戻さない（その親を戻した時に戻る）。
       const restorable = new Set([pageId, ...together]);
       if (together.length) {
-        const parents = await tx.notePage.findMany({ where: { id: { in: together } }, select: { id: true, parentId: true } });
+        const parents = await tx.notePage.findMany({ where: { id: { in: together }, userId: user.id }, select: { id: true, parentId: true } });
         let changed = true;
         while (changed) {
           changed = false;
@@ -65,13 +65,15 @@ export async function DELETE(_request: Request, context: Context) {
     const user = await getOrCreateUser();
     const { pageId } = await context.params;
     const ids = await prisma.$transaction(async (tx) => {
+      await lockNoteOrder(tx, user.id);
       const page = await tx.notePage.findFirst({ where: { id: pageId, userId: user.id, deletedAt: { not: null } }, select: { id: true } });
       if (!page) return null;
       const trashed = await descendantIds(tx, user.id, pageId, { live: false });
       // 消すのはゴミ箱にあるものだけ。応答の ids で、ゴミ箱の一覧に別に出ていた子も画面から外せる。
       const doomed = (await tx.notePage.findMany({ where: { id: { in: [pageId, ...trashed] }, userId: user.id, deletedAt: { not: null } }, select: { id: true } })).map((row) => row.id);
-      await tx.notePage.deleteMany({ where: { id: { in: doomed }, userId: user.id, deletedAt: { not: null } } });
-      return doomed;
+      if (!doomed.length) return null;
+      const deleted = await tx.notePage.deleteMany({ where: { id: { in: doomed }, userId: user.id, deletedAt: { not: null } } });
+      return deleted.count ? doomed : null;
     });
     return ids?.length ? NextResponse.json({ ok: true, ids }) : notFound();
   } catch (error) { return noteApiError(error); }

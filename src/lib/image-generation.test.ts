@@ -68,23 +68,23 @@ describe("image-generation", () => {
     expect(Buffer.from(await images[1].arrayBuffer()).toString()).toBe("webp-bytes");
   });
 
-  it("throws upstream JSON error messages and falls back to status text for non-JSON responses", async () => {
+  it("hides JSON and non-JSON upstream diagnostics for edits", async () => {
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: "Safety blocked" } }), { status: 400 }));
     await expect(createImageApiEdit("sketch", "1024x1024", "auto", [
       { filename: "sketch.png", mimeType: "image/png", buffer: Buffer.from("x") },
-    ])).rejects.toThrow("Safety blocked");
+    ])).rejects.toThrow("Failed to generate image.");
 
     fetchMock.mockResolvedValueOnce(new Response("<html>524 timeout</html>", { status: 524 }));
     await expect(createImageApiEdit("sketch", "1024x1024", "auto", [
       { filename: "sketch.png", mimeType: "image/png", buffer: Buffer.from("x") },
-    ])).rejects.toThrow("OpenAI returned an HTML error page. Try again later.");
+    ])).rejects.toThrow("Failed to generate image.");
   });
 
   it("keeps the HTTP status and error code so callers resend only failures worth resending", async () => {
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: "Blocked", code: "moderation_blocked" } }), { status: 400 }));
     const blocked = await createImageApiGeneration("x", "1024x1024", "auto").catch((error: unknown) => error);
     expect(blocked).toBeInstanceOf(ImageApiError);
-    expect(blocked).toMatchObject({ status: 400, code: "moderation_blocked", message: "Blocked" });
+    expect(blocked).toMatchObject({ status: 400, code: "moderation_blocked", message: "Failed to generate image." });
     expect(isRetryableImageError(blocked)).toBe(false);
     expect(isRetryableImageError(new ImageApiError("busy", 503))).toBe(true);
     expect(isRetryableImageError(new ImageApiError("slow down", 429, "rate_limit_exceeded"))).toBe(true);

@@ -73,9 +73,16 @@ class IdentityGate(
      */
     fun webIdentity(): WebIdentity = WebIdentity(settled, runCatching { currentIdentity() }.getOrNull())
 
+    /** 生成面板的输入跟随当前 Cookie，而不是闸门上一次确认的指纹。没有设备 Cookie 时也要区分登录和访客。 */
+    fun aiGenerateIdentity(cookies: List<Cookie>) = AiGenerateIdentity(
+        epoch = synchronized(stateLock) { epoch },
+        fingerprint = identityFingerprint(cookies),
+        signedIn = hasSession(cookies),
+    )
+
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        if (settled || request.url.host != host || request.url.encodedPath in IDENTITY_FREE_PATHS) return chain.proceed(request)
+        if (settled || request.url.host != host || isIdentityFreePath(request.url.encodedPath)) return chain.proceed(request)
         return lock.withLock {
             // 等锁期间前一个请求可能已经把身份定下来了。
             if (settled) return@withLock chain.proceed(request)
@@ -105,11 +112,20 @@ class IdentityGate(
          * 不读也不签发身份的接口：不排队，也不能把身份标成已确定。
          * 否则启动时最先发出的 /api/models 一回来闸门就开了，后面的会话请求又会各拿一个新身份。
          * /api/account 只看登录会话，未登录时不签发设备 Cookie（退出后它先回来的话，闸门会在没有新身份时打开，还会记下旧指纹）。
+         * 只列出确定不认领设备的登录步骤。Apple 换码可能关联访客行，不能仅按路径前缀跳过。
          */
-        val IDENTITY_FREE_PATHS = setOf("/api/models", "/api/account")
+        val IDENTITY_FREE_PATHS = setOf(
+            "/api/models", "/api/account", "/api/i18n", "/api/native-auth/nonce", "/api/native-auth/google",
+            "/api/auth/email/start", "/api/auth/email/verify", "/api/auth/csrf", "/api/auth/signout", "/api/auth/session",
+        )
+
+        fun isIdentityFreePath(path: String): Boolean = path in IDENTITY_FREE_PATHS
 
         const val DEVICE_COOKIE = "notefable_device"
         private const val SESSION_COOKIE = "authjs.session-token"
+
+        internal fun hasSession(cookies: List<Cookie>) =
+            cookies.any { it.name.contains(SESSION_COOKIE) && it.value.isNotEmpty() }
 
         /**
          * 一组 Cookie 的身份指纹：设备 Cookie 的值加上"有没有登录会话"（会话 Cookie 的值会随续期变，只看有没有）。
@@ -117,7 +133,7 @@ class IdentityGate(
          */
         fun identityFingerprint(cookies: List<Cookie>): String? {
             val device = cookies.lastOrNull { it.name == DEVICE_COOKIE && it.value.isNotEmpty() }?.value ?: return null
-            val signedIn = cookies.any { it.name.contains(SESSION_COOKIE) && it.value.isNotEmpty() }
+            val signedIn = hasSession(cookies)
             return fnv1a64("$device\n${if (signedIn) "session" else "anonymous"}")
         }
 
@@ -137,6 +153,12 @@ class IdentityGate(
 
 /** [IdentityGate.webIdentity]：闸门是否已确定，和 Cookie jar 里现在的身份指纹（没有设备 Cookie 时为 null）。 */
 data class WebIdentity(val settled: Boolean, val fingerprint: String?)
+
+/** 首次收到设备 Cookie 可以补上指纹，已经绑定的输入不能转交给另一身份。 */
+data class AiGenerateIdentity(val epoch: Int, val fingerprint: String?, val signedIn: Boolean) {
+    fun allows(now: AiGenerateIdentity) =
+        epoch == now.epoch && signedIn == now.signedIn && (fingerprint == null || fingerprint == now.fingerprint)
+}
 
 /** [IdentityGate] 记下的"上次确定的身份指纹"。App 里存在 SharedPreferences（NoteFableApp）。 */
 interface IdentityMemory {

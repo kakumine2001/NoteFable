@@ -1069,6 +1069,7 @@ export const id: Record<string, string> = {
   "Grid view": "Tampilan kisi",
   "Text box": "Kotak teks",
   "Upload image": "Unggah gambar",
+  "From chat “{title}” · {date}": "Dari obrolan “{title}” · {date}",
   "From chats": "Dari chat",
   "Generate with AI": "Buat dengan AI",
   "Design": "Desain",

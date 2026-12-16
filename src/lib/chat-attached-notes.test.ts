@@ -115,6 +115,17 @@ describe("loadAttachedNotesContext", () => {
     expect(notes[0].markdown).toHaveLength(MAX_CONTEXT_NOTE_CHARS);
     expect(notes.at(-1)).toMatchObject({ markdown: "", truncated: true });
   });
+
+  it("restricts attached notes to the allowed message snapshot minus excluded messages", async () => {
+    mocks.findRefs.mockResolvedValue([{ messageId: "m1", noteId: "a" }]);
+    mocks.findNotes.mockResolvedValue([{ id: "a", title: "A", blocks: paragraph("alpha") }]);
+    const notes = await loadAttachedNotesContext("user", "session", "m2", [], ["m_rival"], ["m1", "m2", "m_rival"]);
+    expect(notes.map((note) => note.id)).toEqual(["a"]);
+    expect(mocks.findRefs.mock.calls[0][0].where).toEqual({
+      message: { sessionId: "session", active: true, id: { in: ["m1", "m2"] } },
+      note: { userId: "user", deletedAt: null },
+    });
+  });
 });
 
 describe("formatAttachedNotes", () => {

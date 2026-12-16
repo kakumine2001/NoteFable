@@ -21,8 +21,12 @@ export async function GET(request: Request, context: RouteContext) {
   if (!session) return NextResponse.json({ error: msg("Session not found.") }, { status: 404 });
   const messages = await prisma.message.findMany({
     where: { sessionId, active: true, role: { in: ["USER", "ASSISTANT"] } },
-    orderBy: { createdAt: "asc" },
-    select: { role: true, content: true, attachments: { select: { id: true, filename: true, imageStoragePath: true } } },
+    orderBy: [{ createdAt: "asc" }, { role: "asc" }, { id: "asc" }],
+    select: {
+      role: true,
+      content: true,
+      attachments: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, filename: true, imageStoragePath: true } },
+    },
   });
   if (!messages.length) return NextResponse.json({ error: msg("Session not found.") }, { status: 404 });
   const url = new URL(request.url);

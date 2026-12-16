@@ -89,10 +89,10 @@ model User {
   appIcon            String?
   appIconImage       String?
   appIconUpdatedAt   DateTime?
-  // ログインした利用者が設定画面で選んだ表示言語（en / zh / zh-Hant / ja）。null は選んでいない（環境の言語に従う）。匿名の行では使わない。
+  // ログインした利用者が設定画面で選んだ表示言語（src/lib/i18n/locale.ts の 17 言語）。null は選んでいない（環境の言語に従う）。匿名の行では使わない。
   locale             String?
   plan               UserPlan @default(FREE)
-  // いまの購読をどこで買ったか（stripe = ウェブ、google = Android の Google Play）。下の状態と期間はこの購読のもの。
+  // いまの購読をどこで買ったか（stripe = ウェブ、google = Google Play、apple / apple_sandbox = App Store の本番 / サンドボックス）。下の状態と期間はこの購読のもの。
   subscriptionProvider          String?
   // Stripe の顧客と購読（src/lib/billing.ts）。購読の状態は Webhook と決済後の確認で Stripe から写す。
   stripeCustomerId              String?   @unique
@@ -103,7 +103,7 @@ model User {
   appleSandboxOriginalTransactionId String?   @unique
   appleAppAccountToken          String?   @unique @db.Uuid
   applePurchaseHoldUntil        DateTime?
-  // Stripe の購読の状態（active / past_due / canceled など）。null は購読したことがない。
+  // 各決済元から同期した購読の状態（active / past_due / canceled など）。null は購読したことがない。
   subscriptionStatus            String?
   // いまの請求期間。PRO の月の上限はこの期間ごとに数える。
   subscriptionPeriodStart       DateTime?
@@ -122,7 +122,7 @@ model User {
   noteEmbeddings NoteEmbedding[]
 }
 
-// メールでのログイン用の確認コード。コードそのものは保存せず、HMAC だけを持つ。使ったら消す。
+// メールでのログイン用の確認コード。コードそのものは保存せず、HMAC だけを持つ。利用時に使用済みとして記録し、再利用を防ぐ。
 model EmailLoginCode {
   id            String   @id @default(cuid())
   email         String
@@ -190,6 +190,7 @@ model NotePage {
   revisions         NoteRevision[]
   projectRefs       ChatProjectNote[]
   messageRefs       MessageNote[]
+  answerSource      SavedAnswerPage?
   embeddings        NoteEmbedding[]
   canvas            NoteCanvas?
 
@@ -386,8 +387,19 @@ model Message {
   attachments Attachment[]
   // 利用者がこの発言に添付した自分のノート（ID だけ。本文は送信のたびにノートから読み直す）。
   notes       MessageNote[]
+  savedPage   SavedAnswerPage?
 
   @@index([sessionId, createdAt])
+}
+
+// 「回答をノートに保存」で開く 1 ページ。発言の添付と違い、モデルの履歴や会話の複製には含めない。
+// 回答を消してもノートは残る。ゴミ箱にある間に保存し直したら、新しいページに付け替える。
+model SavedAnswerPage {
+  messageId String @id
+  pageId    String @unique
+
+  message Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  page    NotePage @relation(fields: [pageId], references: [id], onDelete: Cascade)
 }
 
 // チャットの発言に添付したノート。ノートの本文はコピーしない。ノートが完全に削除されると一緒に消える。

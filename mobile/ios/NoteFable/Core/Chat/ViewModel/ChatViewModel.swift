@@ -24,6 +24,7 @@ final class ChatViewModel {
     private let savedState: ChatSavedState
     /// 对账把一条消息的本地 ID（`local-N`）换成服务端 ID 时调用（会话 ID、旧 ID、新 ID）。后台聊天的对账也会调用。
     /// "存到笔记"的状态据此搬到新 ID 下，不依赖那条回答此刻是否在屏幕上（AnswerExportStore.rename）。
+    private let answerExports: AnswerExportStore?
     private let onMessageIdChanged: @MainActor (_ sessionId: String, _ from: String, _ to: String) -> Void
     private let sleep: @MainActor (_ milliseconds: UInt64) async throws -> Void
     private let now: @MainActor () -> Int
@@ -75,15 +76,18 @@ final class ChatViewModel {
     @ObservationIgnored private var epoch = 0
 
     @ObservationIgnored private var loadJob: ChatJob?
+    @ObservationIgnored private var historySequence = 0
+    @ObservationIgnored private var latestReloadDuringSwitch = 0
     @ObservationIgnored private var sessionsJob: ChatJob?
     @ObservationIgnored private var versionJob: ChatJob?
+    @ObservationIgnored private var versionSessionId: String?
     @ObservationIgnored private var branchJob: ChatJob?
 
     @MainActor
     private final class InflightPrefetch {
         let epoch: Int
         let job: ChatJob
-        var result: Result<[MessageDto], Error>?
+        var result: Result<History, Error>?
 
         init(epoch: Int, job: ChatJob) {
             self.epoch = epoch
@@ -120,11 +124,12 @@ final class ChatViewModel {
     /// 当前聊天正在发送前重传附件（`ChatUploadProgress.preparing`）时退回来的提问：之后 `beginTurn` 会清空输入栏，
     /// 现在放回去会被一起清掉，所以等准备结束（发出、失败或离开后不发）再放。
     @ObservationIgnored private var pendingRestores: [Restore] = []
+    @ObservationIgnored private weak var preparingSend: ChatJob?
 
     /// 输入栏附件的后台上传（加进来就传，发送时只交凭证）。在 init 的最后建好。
     @ObservationIgnored private var uploads: EagerUploads!
 
-    /// 每次换到别的聊天（新聊天、打开历史聊天、打开刚建的聊天）加一，用来判断慢请求回来时用户是否已经去了别处。
+    /// 每次换聊天或更改新聊天的目标项目时加一，慢请求回来时据此判断用户是否已经去了别处。
     @ObservationIgnored private(set) var navigationCount = 0
 
     // 外部链接（通用链接 / URL scheme）：交给根界面，先关掉检索面板和抽屉再打开（它们是界面状态，不在 ViewModel 里）。
@@ -140,7 +145,8 @@ final class ChatViewModel {
         savedState: ChatSavedState = MemoryChatSavedState(),
         /// 保存聊天图标（PATCH /api/sessions/:id {icon}），返回是否成功。
         saveIcon: @escaping @MainActor (_ sessionId: String, _ icon: String?) async -> Bool = { _, _ in false },
-        onMessageIdChanged: @escaping @MainActor (_ sessionId: String, _ from: String, _ to: String) -> Void = { _, _, _ in },
+        answerExports: AnswerExportStore? = nil,
+        onMessageIdChanged: (@MainActor (_ sessionId: String, _ from: String, _ to: String) -> Void)? = nil,
         sleep: @escaping @MainActor (_ milliseconds: UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0 * 1_000_000) },
         now: @escaping @MainActor () -> Int = { Int(Date().timeIntervalSince1970 * 1000) },
         allowPrefetch: @escaping @MainActor () -> Bool = { true },
@@ -153,7 +159,10 @@ final class ChatViewModel {
         self.flushIntervalMs = flushIntervalMs
         self.bundledModels = bundledModels
         self.savedState = savedState
-        self.onMessageIdChanged = onMessageIdChanged
+        self.answerExports = answerExports
+        self.onMessageIdChanged = onMessageIdChanged ?? { sessionId, from, to in
+            answerExports?.rename(sessionId: sessionId, from: from, to: to)
+        }
         self.sleep = sleep
         self.now = now
         self.allowPrefetch = allowPrefetch
@@ -294,9 +303,27 @@ final class ChatViewModel {
         setCached(key, transform(cache[key] ?? []))
     }
 
+    private struct History: Sendable {
+        let sequence: Int
+        let startedAt: Int
+        let messages: [MessageDto]
+    }
+
+    private func readHistory(_ sessionId: String) async throws -> History {
+        historySequence &+= 1
+        let sequence = historySequence
+        let startedAt = answerExports?.beginHistory() ?? 0
+        return History(sequence: sequence, startedAt: startedAt, messages: try await backend.messages(sessionId: sessionId))
+    }
+
+    private func resolvedMessages(_ sessionId: String, _ history: History) -> [MessageDto] {
+        answerExports?.reconcileHistory(sessionId, history.messages, startedAt: history.startedAt) ?? history.messages
+    }
+
     /// 服务器版本换掉某个聊天的缓存（打开时的读取、重试、检索前补读、回答结束后的对账，前台后台都一样）：
     /// 沿用本地 key 并报告换掉的 ID，行不会重建，"已存到笔记"也不会挂在旧 ID 上。
-    private func applyLoaded(_ sessionId: String, _ list: [MessageDto], cacheToken: PersistentCache.Token? = nil) {
+    private func applyLoaded(_ sessionId: String, _ history: History, cacheToken: PersistentCache.Token? = nil) {
+        let list = resolvedMessages(sessionId, history)
         let old = cache[sessionId] ?? []
         let messages = carryLocalKeys(old, list.map(toUiMessage))
         for (from, to) in replacedLocalIds(old, messages) { onMessageIdChanged(sessionId, from, to) }
@@ -312,6 +339,7 @@ final class ChatViewModel {
         update {
             let key = keyOf($0)
             $0.sending = streams[key] != nil
+            $0.versionSwitching = versionSessionId == key
             $0.stopping = stopping.contains(key)
             $0.generatingSessionIds = generating
         }
@@ -412,7 +440,9 @@ final class ChatViewModel {
 
     /// 聊天已删除：从列表去掉；删的是正在看的聊天时回到新聊天（网页 deleteSession）。
     func onSessionDeleted(_ id: String) {
+        if versionSessionId == id { cancelVersionSwitch() }
         prefetchJobs.removeValue(forKey: id)?.job.cancel()
+        reconcileJobs.removeValue(forKey: id)?.cancel()
         cache[id] = nil
         serverMessages[id] = nil
         diskShown.remove(id)
@@ -443,6 +473,7 @@ final class ChatViewModel {
         epoch += 1
         // 等着放回的提问：文字留着，附件和待发送附件一样不跨登录保留。
         pendingRestores = pendingRestores.map { Restore(text: $0.text, files: [], pages: []) }
+        pendingShares = pendingShares.map { PendingShare(text: $0.text, loadFiles: nil) }
         // 被拒的改写：输入栏空着时把那段文字放进输入栏，登录后还在（网页登录前把它预存为草稿）。
         if let rejected = state.rejectedEdit, ApiText.isBlank(draft) { updateDraft(rejected.text) }
         let running = streams.values.flatMap { $0 }
@@ -465,10 +496,15 @@ final class ChatViewModel {
         sessionsFromServer = false
         sessionsCacheToken = nil
         loadJob?.cancel()
+        cancelVersionSwitch()
+        branchJob?.cancel()
+        branchJob = nil
+        iconSync.reset()
         let flashing = Array(outcomeJobs.values)
         outcomeJobs = [:]
         flashing.forEach { $0.cancel() }
         outcomes = [:]
+        navigationCount += 1
         newChats += 1
         newChatKey = "\(Self.NEW_CHAT_PREFIX)\(newChats)"
         // 草稿文字留着（网页登录前把它预存起来、回来后放回输入栏）；附件和网页一样不跨登录保留（网页登录会重载页面，
@@ -479,13 +515,16 @@ final class ChatViewModel {
             $0.sessionsFailed = false
             $0.sessionsConfirmed = false
             $0.activeSessionId = nil
+            $0.conversationId = navigationCount
             $0.draftProjectId = nil
             $0.messages = []
             $0.messagesLoading = false
             $0.messagesFailed = false
             $0.files = []
+            $0.importing = 0
             $0.upload = nil
             $0.attachedPages = []
+            $0.quote = nil
             $0.notice = nil
             $0.guestLimit = nil
             $0.upgradeLimit = nil
@@ -494,6 +533,8 @@ final class ChatViewModel {
             $0.rejectedEdit = nil
             $0.characterOutcome = nil
         }
+        saveQuote()
+        flushRestores()
         syncBusy()
         refreshSessions()
     }
@@ -513,13 +554,21 @@ final class ChatViewModel {
     }
 
     private func saveIcon(_ sessionId: String, _ icon: String?, current: String?) {
+        let startedEpoch = epoch
         ChatJob.launch { [self] in
             await iconSync.change(
                 sessionId, icon, current: current,
-                show: { value in self.showIcon(sessionId, value) },
-                fail: { self.update { $0.notice = .iconFailed } }
+                show: { value in
+                    guard self.epoch == startedEpoch else { return }
+                    self.showIcon(sessionId, value)
+                },
+                fail: {
+                    guard self.epoch == startedEpoch else { return }
+                    self.update { $0.notice = .iconFailed }
+                }
             )
-            // 写完（或失败退回）之后。
+            // 写完（或失败退回）之后；换过身份不再触发旧回调。
+            guard self.epoch == startedEpoch else { return }
             onSessionIconSaved?()
         }
     }
@@ -571,19 +620,30 @@ final class ChatViewModel {
 
     func newChat() {
         if state.activeSessionId == nil && state.messages.isEmpty {
-            if state.draftProjectId != nil { update { $0.draftProjectId = nil } }
+            changeDraftProject(nil)
             return
         }
         show(nil)
     }
 
     func newChatInProject(_ projectId: String) {
-        if state.activeSessionId != nil || !state.messages.isEmpty { show(nil) }
+        if state.activeSessionId == nil && state.messages.isEmpty {
+            changeDraftProject(projectId)
+            return
+        }
+        show(nil)
         update { $0.draftProjectId = projectId }
     }
 
     func onProjectDeleted(_ id: String) {
-        if state.draftProjectId == id { update { $0.draftProjectId = nil } }
+        if state.draftProjectId == id { changeDraftProject(nil) }
+    }
+
+    /// 复用空聊天和附件，只有目标确实变了才作废正在等重传的发送。
+    private func changeDraftProject(_ projectId: String?) {
+        guard state.draftProjectId != projectId else { return }
+        navigationCount += 1
+        update { $0.draftProjectId = projectId }
     }
 
     func openSession(_ id: String) {
@@ -689,12 +749,12 @@ final class ChatViewModel {
                 }
             }
             let cacheToken = dataCache?.token()
-            let result: Result<[MessageDto], Error>
+            let result: Result<History, Error>
             var fromDisk = false
             if !quiet, let dataCache, cache[sessionId] == nil {
                 // 内存里没有：服务端的回来之前先显示磁盘缓存里的（回来后照常换成服务端的版本）。
                 let settled = SettledFlag()
-                let network = Task { @MainActor [self] () -> Result<[MessageDto], Error> in
+                let network = Task { @MainActor [self] () -> Result<History, Error> in
                     defer { settled.value = true }
                     return await self.fetchMessages(sessionId, adoptPrefetch: adoptPrefetch)
                 }
@@ -717,10 +777,10 @@ final class ChatViewModel {
                 if let prefetchedResult = adopted.result {
                     result = prefetchedResult
                 } else {
-                    result = await attempt { try await backend.messages(sessionId: sessionId) }
+                    result = await attempt { try await readHistory(sessionId) }
                 }
             } else {
-                result = await attempt { try await backend.messages(sessionId: sessionId) }
+                result = await attempt { try await readHistory(sessionId) }
             }
             // 在途请求被取消（切换会话、开始发送）后不能再写回界面。
             if job.isCancelled { return }
@@ -728,9 +788,12 @@ final class ChatViewModel {
             switch result {
             case .success(let list):
                 if current {
+                    if versionSessionId == sessionId {
+                        latestReloadDuringSwitch = max(latestReloadDuringSwitch, list.sequence)
+                    }
                     applyLoaded(sessionId, list, cacheToken: cacheToken)
                 } else if let cacheToken, streams[sessionId] == nil {
-                    dataCache?.store(.messages, sessionId, list, token: cacheToken)
+                    dataCache?.store(.messages, sessionId, resolvedMessages(sessionId, list), token: cacheToken)
                 }
                 update {
                     if $0.activeSessionId == sessionId {
@@ -740,17 +803,18 @@ final class ChatViewModel {
                 }
             case .failure(let error):
                 if let api = error as? ApiException, api.status == 404 {
+                    if current {
+                        // 别处删了这段聊天，也要取消仍在读取该会话的版本切换。
+                        onSessionDeleted(sessionId)
+                        update { $0.notice = .loadFailed }
+                        return
+                    }
                     serverMessages[sessionId] = nil
                     diskShown.remove(sessionId)
                     dataCache?.evict(.messages, sessionId)
                 }
                 if !current {
                     update { $0.messagesLoading = false }
-                } else if let api = error as? ApiException, api.status == 404 {
-                    // 会话已不存在（别处删了）：和网页一样解除绑定，当作新聊天用，并提示读取失败。
-                    cache[sessionId] = nil
-                    show(nil)
-                    update { $0.notice = .loadFailed }
                 } else if quiet || fromDisk {
                     // 已显示缓存（内存或磁盘里的）：保留它，只在输入栏上方提示（网页 setSendError）。
                     update {
@@ -768,12 +832,12 @@ final class ChatViewModel {
     }
 
     /// 读一个聊天的服务端版本；有进行中的空闲预读就等它（[loadMessages] 先显示磁盘缓存时用）。
-    private func fetchMessages(_ sessionId: String, adoptPrefetch: Bool) async -> Result<[MessageDto], Error> {
+    private func fetchMessages(_ sessionId: String, adoptPrefetch: Bool) async -> Result<History, Error> {
         if adoptPrefetch, let adopted = prefetchJobs[sessionId], adopted.epoch == epoch, adopted.job.isActive {
             await adopted.job.join()
             if let prefetchedResult = adopted.result { return prefetchedResult }
         }
-        return await attempt { try await backend.messages(sessionId: sessionId) }
+        return await attempt { try await readHistory(sessionId) }
     }
 
     /// 网络请求是否已经回来（[loadMessages] 里磁盘缓存读完时判断还要不要显示它）。
@@ -831,11 +895,11 @@ final class ChatViewModel {
         prefetchJobs[sessionId] = entry
         let cacheToken = dataCache?.token()
         job.start { [self] in
-            let result = await attempt { try await backend.messages(sessionId: sessionId) }
+            let result = await attempt { try await readHistory(sessionId) }
             if prefetchJobs[sessionId] === entry { prefetchJobs[sessionId] = nil }
             if job.isCancelled { return }
             entry.result = result
-            if case .success(let list) = result {
+            if case .success(let history) = result {
                 let sessionIds = Set(state.sessions.map(\.id))
                 if ChatPrefetchPolicy.canCommitPrefetch(
                     sessionId: sessionId,
@@ -846,6 +910,7 @@ final class ChatViewModel {
                     hasCacheEntry: cache[sessionId] != nil,
                     isBusy: streams[sessionId] != nil
                 ) {
+                    let list = resolvedMessages(sessionId, history)
                     cache[sessionId] = list.map(toUiMessage)
                     rememberServer(sessionId, list, cacheToken)
                 }
@@ -899,10 +964,13 @@ final class ChatViewModel {
     /// 读完后在同一次状态更新里减一并加进附件，中间不会有可以发送的空档。
     /// `load` 在主线程上被调用，里面的读写要自己放到后台（调一个不在主线程上的 async 函数即可）。
     func importFiles(_ load: @escaping @MainActor () async throws -> [LocalFile]) {
+        let startedEpoch = epoch
         update { $0.importing += 1 }
         ChatJob.launch { [self] in
             // 读不出来的附件当作没选（和读取函数里返回 nil 的情况一样）。
             let files = (try? await load()) ?? []
+            // 拷贝期间换了身份：旧附件不带进新身份，也不动新身份的 importing 计数。
+            guard epoch == startedEpoch else { return }
             update {
                 $0.importing = max(0, $0.importing - 1)
                 $0 = Self.withFiles($0, files)
@@ -941,7 +1009,7 @@ final class ChatViewModel {
 
     /// 上传失败的附件点了重试。
     func retryUpload(_ uri: String) {
-        guard state.files.contains(where: { $0.uri == uri }) else { return }
+        guard !state.verifyingIdentity, state.files.contains(where: { $0.uri == uri }) else { return }
         uploads.retry(uri)
         update { if $0.notice == .uploadFailed { $0.notice = nil } }
     }
@@ -950,6 +1018,7 @@ final class ChatViewModel {
     /// 不在输入栏的停掉，新加的开始传；当前模型读不了的图片先不传。
     private func syncUploads() {
         let current = state
+        guard !current.verifyingIdentity else { return }
         uploads.sync(current.files) { current.supportsImages || !$0.isImage }
     }
 
@@ -1073,13 +1142,33 @@ final class ChatViewModel {
         update { $0.rejectedEdit = nil }
     }
 
+    func setSessionVerification(_ next: SessionVerification) {
+        guard state.sessionVerification != next else { return }
+        if next != .ready {
+            uploads.setPaused(true)
+            // Stop only the pending send, leaving the files available
+            // for an explicit retry if the original account is confirmed.
+            preparingSend?.cancel()
+        }
+        update { $0.sessionVerification = next }
+        if next == .ready {
+            syncUploads()
+            uploads.setPaused(false)
+        }
+    }
+
     func send(_ text: String) {
+        sendWhenReady(text) {}
+    }
+
+    /// 项目页的首条消息只有通过检查才离开项目，失败时保留当前草稿和上下文。
+    func sendWhenReady(_ text: String, beforeStart: () -> Void) {
         let prompt = ApiText.trim(text)
-        let current = state
+        var current = state
         // 历史还在加载、或加载失败时发送，新消息会插进空列表（失败页还会盖住它们）；而回答结束后的对账又会换掉整个列表。读到历史再发。
-        if prompt.isEmpty || current.sending || current.messagesLoading || current.messagesFailed { return }
+        if prompt.isEmpty || current.sending || current.verifyingIdentity || current.versionSwitching || current.messagesLoading || current.messagesFailed { return }
         if current.upload != nil || current.filesError != nil || current.importing > 0 { return }
-        let key = keyOf(current)
+        var key = keyOf(current)
         // 附件在后台上传：有失败的先提示（重试或移除），还在传的等传完（发送键这时本来就不可用）。
         if current.uploadFailed {
             // 存储空间不够而失败的：再显示一次存储提示（重试没用，要先腾出空间或升级），而不是"上传失败"。
@@ -1106,6 +1195,9 @@ final class ChatViewModel {
             flashOutcome(key, .error)
             return
         }
+        beforeStart()
+        current = state
+        key = keyOf(current)
         flashOutcome(key, nil)
         // 正在进行的静默对账返回的是发送前的快照，会抹掉刚加进去的消息，所以先取消。
         loadJob?.cancel()
@@ -1118,7 +1210,7 @@ final class ChatViewModel {
         // 有引用时，引用块放在提问前面一起发（网页 composeQuotedMessage）。被拒时整段放回，引用回到输入栏上方。
         let quote = current.quote
         let message = ChatQuote.compose(quote: quote, body: prompt)
-        let rawText = quote != nil ? message : text
+        let restore = Restore(text: text, files: files, pages: pages, quote: quote)
         let request = ChatRequest(
             message: message,
             sessionId: current.activeSessionId,
@@ -1132,7 +1224,7 @@ final class ChatViewModel {
         let run = TurnRun(key: key, epoch: epoch, firstMessage: request.sessionId == nil ? message : nil, projectId: request.projectId)
         if files.isEmpty {
             // 提问立即出现在对话里（不等任务被调度）。
-            let turn = beginTurn(run, prompt: message, rawText: rawText, files: files, pages: pages, imageMode: imageMode, modelId: modelId)
+            let turn = beginTurn(run, prompt: message, restore: restore, imageMode: imageMode, modelId: modelId)
             launchTurn(run) { [self] in await runTurn(run, turn, request, imageMode: imageMode) }
             return
         }
@@ -1143,7 +1235,7 @@ final class ChatViewModel {
             var withUploads = request
             withUploads.uploads = uploads.detach(uris)
             let sending = withUploads
-            let turn = beginTurn(run, prompt: message, rawText: rawText, files: files, pages: pages, imageMode: imageMode, modelId: modelId)
+            let turn = beginTurn(run, prompt: message, restore: restore, imageMode: imageMode, modelId: modelId)
             launchTurn(run) { [self] in await runTurn(run, turn, sending, imageMode: imageMode) }
             return
         }
@@ -1155,15 +1247,18 @@ final class ChatViewModel {
             $0.notice = nil
         }
         let navigation = navigationCount
+        preparingSend = run.job
         launchTurn(run) { [self] in
-            let tickets = await uploads.prepareSend(uris)
+            let tickets = Task.isCancelled ? nil : await uploads.prepareSend(uris)
+            if preparingSend === run.job { preparingSend = nil }
+            guard run.epoch == epoch else { return nil }
             if Task.isCancelled {
                 update { $0.upload = nil }
                 flushRestores()
                 return nil
             }
             // 期间去了别的聊天：和网页一样不发了；附件还在输入栏，传好的留着下次用。
-            guard let tickets, navigation == navigationCount else {
+            guard let tickets, navigation == navigationCount, !state.verifyingIdentity else {
                 let failed = uris.compactMap { uploads.state($0) }.filter(\.isFailed)
                 let storage = failed.contains { if case .failed(.some) = $0 { return true } else { return false } }
                 let report = tickets == nil && navigation == navigationCount && !failed.isEmpty && !storage
@@ -1178,7 +1273,7 @@ final class ChatViewModel {
             }
             uploads.detach(uris)
             // 准备期间笔记不能改（按钮不可用），所以发的还是按下发送时的这组。
-            let turn = beginTurn(run, prompt: message, rawText: rawText, files: files, pages: pages, imageMode: imageMode, modelId: modelId)
+            let turn = beginTurn(run, prompt: message, restore: restore, imageMode: imageMode, modelId: modelId)
             var withUploads = request
             withUploads.uploads = tickets
             return await runTurn(run, turn, withUploads, imageMode: imageMode)
@@ -1317,9 +1412,7 @@ final class ChatViewModel {
     private struct Turn {
         let assistantId: String
         let userId: String
-        let rawText: String
-        let files: [LocalFile]
-        let pages: [ChatProjectNote]
+        let restore: Restore
         /// 编辑 / 重新生成：开始前这个聊天显示的消息。没开始就失败时退回它（提问不放回输入栏）。
         var before: [UiMessage]? = nil
         /// 编辑：改写的是哪条提问、改成了什么。被拒绝时把这段文字放回那条提问的编辑框。
@@ -1334,9 +1427,7 @@ final class ChatViewModel {
     private func beginTurn(
         _ run: TurnRun,
         prompt: String,
-        rawText: String,
-        files: [LocalFile],
-        pages: [ChatProjectNote],
+        restore: Restore,
         imageMode: Bool,
         modelId: String?
     ) -> Turn {
@@ -1345,10 +1436,10 @@ final class ChatViewModel {
         let userMessage = UiMessage(
             userId, .user, prompt,
             // 发送后先用本机文件显示缩略图，回答结束后换成服务器保存的版本。
-            attachments: files.map {
+            attachments: restore.files.map {
                 AttachmentDto(id: $0.uri, filename: $0.name, mimeType: $0.mimeType, size: $0.size, dataUrl: $0.isImage ? $0.uri : nil)
             },
-            pages: pages
+            pages: restore.pages
         )
         let assistantMessage = UiMessage(
             assistantId, .assistant, "", streaming: true,
@@ -1370,7 +1461,7 @@ final class ChatViewModel {
         // 准备附件期间别的聊天退回来的提问，等这里清空输入栏后再放回去。
         flushRestores()
         return Turn(
-            assistantId: assistantId, userId: userId, rawText: rawText, files: files, pages: pages,
+            assistantId: assistantId, userId: userId, restore: restore,
             titleMark: titleEditSeq, cacheToken: dataCache?.token()
         )
     }
@@ -1519,10 +1610,11 @@ final class ChatViewModel {
         let text: String
         let files: [LocalFile]
         let pages: [ChatProjectNote]
+        var quote: String? = nil
     }
 
     private func restoreDraft(_ turn: Turn) {
-        restoreDraft(Restore(text: turn.rawText, files: turn.files, pages: turn.pages))
+        restoreDraft(turn.restore)
     }
 
     /// 没发出去的原文和附件放回输入栏，排在等待期间新写的字和新加的附件前面。
@@ -1533,11 +1625,11 @@ final class ChatViewModel {
         }
         // 带引用的提问：引用回到输入栏上方，输入栏只放提问。等待期间已经选了别的引用时留着它，
         // 被拒的提问连同引用块整段放回输入栏（网页 restoreComposerText 同样）。
-        let keepQuote = state.quote != nil
-        let split: (quote: String?, body: String) = keepQuote ? (nil, restore.text) : ChatQuote.split(restore.text)
-        updateDraft(Self.mergeRejectedDraft(split.body, draft))
+        let text = state.quote != nil && restore.quote != nil
+            ? ChatQuote.compose(quote: restore.quote, body: restore.text) : restore.text
+        updateDraft(Self.mergeRejectedDraft(text, draft))
         update { state in
-            state.quote = split.quote ?? state.quote
+            state.quote = state.quote ?? restore.quote
             if !restore.files.isEmpty {
                 state.files = restore.files + state.files.filter { current in !restore.files.contains { $0.uri == current.uri } }
             }
@@ -1582,9 +1674,9 @@ final class ChatViewModel {
             for wait in Self.STOP_SYNC_WAITS {
                 guard (try? await sleep(UInt64(wait))) != nil, !job.isCancelled else { return }
                 let cacheToken = dataCache?.token()
-                let list = try? await backend.messages(sessionId: finished)
+                let list = try? await readHistory(finished)
                 if job.isCancelled || streams[finished] != nil { return }
-                guard let list, let last = list.last, last.role.uppercased() == "ASSISTANT", !known.contains(last.id) else { continue }
+                guard let list, let last = list.messages.last, last.role.uppercased() == "ASSISTANT", !known.contains(last.id) else { continue }
                 applyLoaded(finished, list, cacheToken: cacheToken)
                 return
             }
@@ -1595,24 +1687,25 @@ final class ChatViewModel {
 
     /// 用现在选的模型和推理强度重做这条回答。原来的回答留在服务端，用「‹ 2/3 ›」切回去。
     func regenerate(_ messageId: String) {
-        rerun(messageId, text: nil)
+        _ = rerun(messageId, text: nil)
     }
 
-    /// 改写自己的提问并重新回答。原来的提问和它后面的对话留在服务端，用「‹ 2/3 ›」切回去。
-    func editMessage(_ messageId: String, text: String) {
+    /// 只有成功开始改写才收起编辑框。等待 AI 同意时，会话可能已经开始切换版本或生成回答。
+    @discardableResult
+    func editMessage(_ messageId: String, text: String) -> Bool {
         let content = ApiText.trim(text)
-        if !content.isEmpty { rerun(messageId, text: content) }
+        return !content.isEmpty && rerun(messageId, text: content)
     }
 
-    private func rerun(_ messageId: String, text: String?) {
+    private func rerun(_ messageId: String, text: String?) -> Bool {
         let current = state
-        guard let sessionId = current.activeSessionId else { return }
-        if current.sending || current.messagesLoading || current.messagesFailed || current.upload != nil { return }
-        if versionJob?.isActive == true { return }
+        guard let sessionId = current.activeSessionId else { return false }
+        if current.verifyingIdentity || current.sending || current.messagesLoading || current.messagesFailed || current.upload != nil { return false }
+        if versionJob?.isActive == true { return false }
         let before = cache[sessionId] ?? []
-        guard let index = before.firstIndex(where: { $0.id == messageId }) else { return }
+        guard let index = before.firstIndex(where: { $0.id == messageId }) else { return false }
         let target = before[index]
-        if target.role != (text != nil ? MessageRole.user : MessageRole.assistant) { return }
+        if target.role != (text != nil ? MessageRole.user : MessageRole.assistant) { return false }
         loadJob?.cancel()
         reconcileJobs.removeValue(forKey: sessionId)?.cancel()
         flashOutcome(sessionId, nil)
@@ -1648,17 +1741,24 @@ final class ChatViewModel {
         )
         let run = TurnRun(key: sessionId, epoch: epoch)
         let turn = Turn(
-            assistantId: assistantId, userId: userId, rawText: "", files: [], pages: [], before: before,
+            assistantId: assistantId, userId: userId, restore: Restore(text: "", files: [], pages: []), before: before,
             edit: text.map { RejectedEdit(messageId: messageId, text: $0) }
         )
         launchTurn(run) { [self] in await runStream(run, turn, request) }
+        return true
+    }
+
+    private func cancelVersionSwitch() {
+        versionJob?.cancel()
+        versionJob = nil
+        versionSessionId = nil
     }
 
     /// 显示另一个版本（编辑前的提问、之前的回答），它后面的对话一起换。
     func showVersion(_ messageId: String) {
         let current = state
         guard let sessionId = current.activeSessionId else { return }
-        if current.sending || current.messagesLoading || streams[sessionId] != nil || versionJob?.isActive == true { return }
+        if current.verifyingIdentity || current.sending || current.messagesLoading || streams[sessionId] != nil || versionJob?.isActive == true { return }
         loadJob?.cancel()
         reconcileJobs.removeValue(forKey: sessionId)?.cancel()
         flashOutcome(sessionId, nil)
@@ -1669,16 +1769,41 @@ final class ChatViewModel {
         let identity = epoch
         let job = ChatJob()
         versionJob = job
+        versionSessionId = sessionId
+        syncBusy()
         job.start { [self] in
+            defer {
+                if versionJob === job {
+                    versionJob = nil
+                    versionSessionId = nil
+                    syncBusy()
+                }
+            }
             let cacheToken = dataCache?.token()
-            let result = await attempt { () -> [MessageDto] in
+            let result = await attempt { () -> (History, ChatJob?) in
                 try await backend.showVersion(sessionId: sessionId, messageId: messageId)
-                return try await backend.messages(sessionId: sessionId)
+                try Task.checkCancellation()
+                let earlierLoad = loadJob
+                return (try await readHistory(sessionId), earlierLoad)
             }
             if job.isCancelled || identity != epoch { return }
             switch result {
-            case .success(let list):
-                if streams[sessionId] == nil { applyLoaded(sessionId, list, cacheToken: cacheToken) }
+            case .success(let (list, earlierLoad)):
+                // Compare when each request began. A response from the old
+                // branch may arrive after this version's read has started.
+                guard streams[sessionId] == nil, list.sequence > latestReloadDuringSwitch else { return }
+                // 只取消切换成功前的旧读取。之后重新打开触发的更新读取（包括 404）优先。
+                if state.activeSessionId == sessionId, loadJob === earlierLoad {
+                    earlierLoad?.cancel()
+                    update {
+                        $0.messagesLoading = false
+                        $0.messagesFailed = false
+                        if $0.notice == .loadFailed { $0.notice = nil }
+                    }
+                }
+                // A newer read may still be locating a linked message.
+                // Display this version without clearing its loading state.
+                applyLoaded(sessionId, list, cacheToken: cacheToken)
             case .failure(let error):
                 let detail = (error as? ApiException)?.message ?? Self.VERSION_SWITCH_FAILED
                 update { if $0.activeSessionId == sessionId { $0.notice = .failed(detail: detail) } }
@@ -1735,7 +1860,7 @@ final class ChatViewModel {
             onMessageIdChanged(key, turn.assistantId, done.assistantMessageId)
             return false
         }
-        guard done.reconcilesLocally, turn.files.isEmpty, turn.before == nil, done.sessionId == key,
+        guard done.reconcilesLocally, turn.restore.files.isEmpty, turn.before == nil, done.sessionId == key,
               let list = cache[key], let userIndex = list.firstIndex(where: { $0.id == turn.userId }),
               list.contains(where: { $0.id == turn.assistantId }) else { return false }
         // 提问前面那条要和服务端的父节点一致：前一回合的对账被取消（还是本机 ID）、别的设备加了消息时就重读。
@@ -1823,9 +1948,9 @@ final class ChatViewModel {
         reconcileJobs[finished] = job
         job.start { [self] in
             let cacheToken = dataCache?.token()
-            let list = try? await backend.messages(sessionId: finished)
+            let list = try? await readHistory(finished)
             // 这期间又在这个聊天里发了新消息：快照是旧的，不用；空列表也不冲掉本机已收到的回答。
-            if !job.isCancelled, let list, !list.isEmpty, streams[finished] == nil { applyLoaded(finished, list, cacheToken: cacheToken) }
+            if !job.isCancelled, let list, !list.messages.isEmpty, streams[finished] == nil { applyLoaded(finished, list, cacheToken: cacheToken) }
             if reconcileJobs[finished] === job { reconcileJobs[finished] = nil }
         }
     }
@@ -1990,7 +2115,8 @@ final class ChatViewModel {
             failure: FailureInfo.fromActivity(dto.activity),
             activity: Activity.parseStored(dto.activity),
             proposals: Activity.parseStoredProposals(dto.proposals),
-            versions: dto.versions
+            versions: dto.versions,
+            savedPageId: dto.savedPageId
         )
     }
 

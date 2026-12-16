@@ -93,6 +93,68 @@ final class AppEnvironmentTests: XCTestCase {
         XCTFail("condition was not met in time", file: file, line: line)
     }
 
+    func testAiGenerateConsentCannotOutliveServerAccountMismatchEvenWithTheSameCookies() async throws {
+        let app = try makeEnvironment()
+        let router = AppRouter(app: app)
+        let site = try XCTUnwrap(URL(string: testBaseUrl))
+        app.cookieJar.saveFromResponse(site, [
+            StoredCookie(name: IdentityGate.DEVICE_COOKIE, value: "one", domain: "notefable.test"),
+            StoredCookie(name: "authjs.session-token", value: "session", domain: "notefable.test"),
+        ])
+        app.api.identityGate.reset()
+        try await app.api.identityGate.run(for: site.appendingPathComponent("api/pages")) {}
+        await app.dataCache.verifyAccount("user:one", token: app.dataCache.token())
+        router.openAiGenerate(AiGenerateTarget(prompt: "Plan"))
+        XCTAssertTrue(app.aiConsent.isPromptPresented)
+        await app.dataCache.verifyAccount("guest", token: app.dataCache.token())
+        app.aiConsent.allow()
+        XCTAssertNil(app.notes.state.aiGenerate)
+    }
+
+    func testAiGenerateChecksLiveSessionBeforeConsentDeliveryAndRecovery() async throws {
+        let app = try makeEnvironment()
+        let router = AppRouter(app: app)
+        let notes = app.notes
+        let site = try XCTUnwrap(URL(string: testBaseUrl))
+        let device = StoredCookie(name: IdentityGate.DEVICE_COOKIE, value: "one", domain: "notefable.test")
+        let session = StoredCookie(name: "__Secure-authjs.session-token.0", value: "initial", domain: "notefable.test")
+        var expired = session
+        expired.expiresAt = 0
+        let target = AiGenerateTarget(kind: .note, prompt: "Plan", autoStart: true)
+        app.cookieJar.saveFromResponse(site, [device, session])
+        router.openAiGenerate(target)
+        XCTAssertTrue(app.aiConsent.isPromptPresented)
+        app.cookieJar.saveFromResponse(site, [expired])
+        app.aiConsent.allow()
+        XCTAssertNil(notes.state.aiGenerate)
+
+        for dispatched in [false, true] {
+            app.cookieJar.saveFromResponse(site, [session])
+            router.openAiGenerate(target)
+            let panel = try XCTUnwrap(notes.state.aiGenerate)
+            if dispatched {
+                var renewed = session
+                renewed.value = "renewed"
+                app.cookieJar.saveFromResponse(site, [renewed])
+                let first = try XCTUnwrap(notes.takeAiGenerateOpenScript(request: panel.request, editor: nil))
+                XCTAssertTrue(first.contains(#""autoStart":true"#))
+                XCTAssertFalse(first.contains(try XCTUnwrap(panel.owner.fingerprint)))
+                notes.onAiGenerateShown(panel.request)
+                XCTAssertNotNil(notes.state.aiGenerate?.fallback)
+            }
+            // 同一设备、未调用 reset，WebView 重建时身份已经变成访客。
+            app.cookieJar.saveFromResponse(site, [expired])
+            XCTAssertNil(notes.takeAiGenerateOpenScript(request: panel.request, editor: nil))
+            XCTAssertNil(notes.state.aiGenerate)
+        }
+
+        router.openAiGenerate(target)
+        let request = try XCTUnwrap(notes.state.aiGenerate?.request)
+        app.api.identityGate.reset()
+        XCTAssertNil(notes.takeAiGenerateOpenScript(request: request, editor: nil))
+        XCTAssertNil(notes.state.aiGenerate)
+    }
+
     // MARK: - AppConfig
 
     func testConfigFallsBackToProduction() async {
@@ -196,6 +258,213 @@ final class AppEnvironmentTests: XCTestCase {
         XCTAssertEqual(log.count(image), 2, "the other identity's images are not reused")
     }
 
+    func testForegroundExpiryClearsServerConfirmedHistoryButKeepsTheDraft() async throws {
+        let calls = PathLog()
+        transport.respond { request in
+            switch request.path {
+            case "/api/account":
+                calls.add("account")
+                return FakeTransport.Reply(calls.count("account") == 1
+                    ? #"{"user":{"name":"Ann"},"userId":"acct-a"}"# : #"{"user":null}"#)
+            case "/api/sessions/s1/messages":
+                return FakeTransport.Reply(#"{"messages":[{"id":"m1","role":"USER","content":"Private text"}]}"#)
+            default: return FakeTransport.Reply("{}", status: 503)
+            }
+        }
+        let app = try makeEnvironment()
+        app.cookieJar.saveFromResponse(try XCTUnwrap(URL(string: testBaseUrl)), [
+            StoredCookie(name: "__Secure-authjs.session-token.0", value: "test", domain: "notefable.test")
+        ])
+        await app.account.idle()
+        app.chat.openSession("s1")
+        await eventually { app.chat.state.messages.first?.content == "Private text" }
+        app.chat.updateDraft("Still typing")
+        let epochBeforeExpiry = app.api.identityGate.snapshot().epoch
+        app.cookieJar.clear()
+        app.refreshSessionOnForeground()
+        var beganTurn = false
+        app.chat.sendWhenReady("Still typing") { beganTurn = true }
+        XCTAssertFalse(beganTurn)
+        XCTAssertEqual(app.chat.draft, "Still typing")
+        await app.account.idle()
+        XCTAssertTrue(app.account.state.guest)
+        XCTAssertEqual(app.identityGeneration, 1)
+        XCTAssertEqual(app.api.identityGate.snapshot().epoch, epochBeforeExpiry + 1)
+        XCTAssertFalse(app.chat.state.verifyingIdentity)
+        XCTAssertTrue(app.chat.state.messages.isEmpty)
+        XCTAssertNil(app.chat.state.activeSessionId)
+        XCTAssertEqual(app.chat.draft, "Still typing")
+        app.refreshSessionOnForeground()
+        await app.account.idle()
+        XCTAssertEqual(calls.count("account"), 2)
+    }
+
+    func testColdStartPreservesAnUnsentDraftUntilTheStoredSessionIsVerified() async throws {
+        let site = try XCTUnwrap(URL(string: testBaseUrl))
+        let installed = try makeEnvironment()
+        await installed.account.idle()
+        installed.chat.updateDraft("Unsent question")
+        installed.cookieJar.saveFromResponse(site, [
+            StoredCookie(name: IdentityGate.DEVICE_COOKIE, value: "old-device", domain: "notefable.test"),
+            StoredCookie(name: "authjs.session-token", value: "revoked", domain: "notefable.test"),
+        ])
+        let calls = PathLog()
+        transport.respond { request in
+            guard request.path == "/api/account" else { return FakeTransport.Reply("{}", status: 503) }
+            calls.add("profile")
+            if calls.count("profile") == 1 { return FakeTransport.Reply("{}", status: 503) }
+            return FakeTransport.Reply(#"{"user":null}"#)
+        }
+        let app = try makeEnvironment()
+        XCTAssertEqual(app.chat.state.sessionVerification, .checking)
+        app.chat.sendWhenReady(app.chat.draft) { XCTFail("must wait for account") }
+        await app.account.idle()
+        XCTAssertEqual(app.identityGeneration, 0)
+        XCTAssertEqual(app.chat.state.sessionVerification, .retry)
+        XCTAssertTrue(IdentityGate.hasSession(app.cookieJar.loadForRequest(site)))
+        app.chat.sendWhenReady(app.chat.draft) { XCTFail("unconfirmed session") }
+        app.refreshSessionOnForeground()
+        await app.account.idle()
+        XCTAssertEqual(app.chat.state.sessionVerification, .ready)
+        XCTAssertEqual(app.identityGeneration, 1)
+        XCTAssertEqual(app.chat.draft, "Unsent question")
+        XCTAssertFalse(IdentityGate.hasSession(app.cookieJar.loadForRequest(site)))
+        XCTAssertEqual(app.cookieJar.loadForRequest(site).first { $0.name == IdentityGate.DEVICE_COOKIE }?.value, "old-device")
+        let next = try makeEnvironment()
+        await next.account.idle()
+        XCTAssertEqual(next.identityGeneration, 0)
+    }
+
+    func testIconAccountRefreshHidesExpiredPhotosAndSwitchesOwnersEvenWithIdenticalProfiles() async throws {
+        let requests = PathLog()
+        transport.respond { request in
+            guard request.path == "/api/account" else { return FakeTransport.Reply("{}", status: 503) }
+            if request.method == "DELETE" {
+                requests.add("delete")
+                return FakeTransport.Reply("{}", status: requests.count("delete") == 1 ? 503 : 200)
+            }
+            requests.add("account")
+            switch requests.count("account") {
+            case 1, 3: return FakeTransport.Reply(#"{"user":{"name":"Ann"},"userId":"acct-a"}"#)
+            case 4: return FakeTransport.Reply(#"{"user":{"name":"Ann"},"userId":"acct-b"}"#)
+            default: return FakeTransport.Reply(#"{"user":null}"#)
+            }
+        }
+        let app = try makeEnvironment()
+        let site = try XCTUnwrap(URL(string: testBaseUrl))
+        app.cookieJar.saveFromResponse(site, [
+            StoredCookie(name: "__Secure-authjs.session-token.0", value: "test", domain: "notefable.test")
+        ])
+        await app.account.idle()
+        let memory = UserDefaultsAppIconSyncMemory(defaults: defaults)
+        let photo = "data:image/png;base64,PHOTO"
+        let upload = try XCTUnwrap(app.appIconSync.choose(photo))
+        _ = await upload.value
+        XCTAssertEqual(memory.owner, "acct-a")
+        app.account.refresh()
+        await app.account.idle()
+        XCTAssertNil(app.appIcon.icon)
+        XCTAssertTrue(memory.pending)
+        XCTAssertFalse(IdentityGate.hasSession(app.cookieJar.loadForRequest(site)))
+        // Signing back in supplies a fresh session. The revoked one is gone.
+        app.cookieJar.saveFromResponse(site, [
+            StoredCookie(name: "__Secure-authjs.session-token.0", value: "renewed", domain: "notefable.test")
+        ])
+        app.account.refresh()
+        await app.account.idle()
+        XCTAssertEqual(app.appIcon.icon, photo)
+
+        let failed = await app.deleteAccount()
+        XCTAssertNotNil(failed)
+        await app.account.idle()
+        XCTAssertEqual(app.appIcon.icon, photo)
+        XCTAssertTrue(memory.pending)
+        app.account.refresh()
+        await app.account.idle()
+        XCTAssertNil(app.appIcon.icon)
+        XCTAssertFalse(memory.pending)
+
+        let another = try XCTUnwrap(app.appIconSync.choose(photo))
+        _ = await another.value
+        XCTAssertEqual(memory.owner, "acct-b")
+        let error = await app.deleteAccount()
+        XCTAssertNil(error)
+        await app.account.idle()
+        XCTAssertNil(app.appIcon.icon)
+        XCTAssertNil(memory.owner)
+        XCTAssertFalse(memory.pending)
+    }
+
+    func testSignOutBlocksProfileWritesWhileSavingAnOpenNote() async throws {
+        let requests = PathLog()
+        transport.respond { request in
+            requests.add(request.method + " " + request.path)
+            if request.path == "/api/account", request.method == "GET" {
+                return requests.count("GET /api/auth/csrf") == 0
+                    ? FakeTransport.Reply(#"{"configured":true,"user":{"email":"a@example.test","locale":"en"}}"#)
+                    : FakeTransport.Reply(#"{"configured":true,"user":null}"#)
+            }
+            return FakeTransport.Reply("{}", status: 503)
+        }
+        let app = try makeEnvironment()
+        await app.account.idle()
+        app.notes.openNote("n1", title: "Draft", icon: nil, kind: .note)
+        await eventually { app.notes.state.open?.id == "n1" }
+        let flush = TestGate()
+        app.notes.flushEditor = {
+            await flush.pass()
+            return FlushResult(true)
+        }
+        let signOut = Task { await app.signOut() }
+        await eventually { flush.entries == 1 }
+        app.account.setLocale("ja")
+        XCTAssertTrue(app.account.state.signingOut)
+        XCTAssertEqual(app.account.state.user?.locale, "en")
+        XCTAssertEqual(requests.count("GET /api/auth/csrf"), 0)
+        flush.open()
+        await signOut.value
+        await app.account.idle()
+        XCTAssertEqual(requests.count("PATCH /api/account"), 0)
+        XCTAssertEqual(requests.count("GET /api/auth/csrf"), 1)
+        XCTAssertTrue(app.account.state.guest, "sign out locally even when the server is offline")
+        XCTAssertEqual(app.identityGeneration, 1)
+    }
+
+    func testDeletionVerifiesTheGuestInTheNewCacheScope() async throws {
+        let guest = TestGate()
+        let requests = PathLog()
+        transport.respond { request in
+            guard request.path == "/api/account" else { return FakeTransport.Reply("{}") }
+            requests.add(request.method)
+            if request.method == "DELETE" { return FakeTransport.Reply("{}") }
+            if requests.count("DELETE") == 0 {
+                return FakeTransport.Reply(#"{"configured":true,"user":{"email":"a@example.test"}}"#)
+            }
+            await guest.pass()
+            return FakeTransport.Reply(#"{"configured":true,"user":null}"#)
+        }
+        let app = try makeEnvironment()
+        await app.account.idle()
+        XCTAssertNotNil(app.account.state.user)
+        let site = try XCTUnwrap(URL(string: testBaseUrl))
+        app.cookieJar.saveFromResponse(site, [
+            StoredCookie(name: IdentityGate.DEVICE_COOKIE, value: "device", domain: "notefable.test")
+        ])
+
+        let failure = await app.deleteAccount()
+        XCTAssertNil(failure)
+        await eventually { guest.entries == 1 }
+        // 先由列表请求确认设备身份，随后 /api/account 的访客响应应能写入新缓存。
+        try await app.api.identityGate.run(for: site.appendingPathComponent("api/pages")) {}
+        XCTAssertNotNil(app.api.identityGate.confirmedIdentity())
+        guest.open()
+        await app.account.idle()
+        XCTAssertEqual(requests.count("GET"), 2)
+        XCTAssertTrue(app.account.state.guest)
+        let wiped = await app.dataCache.verifyAccount("user:other", token: app.dataCache.token())
+        XCTAssertTrue(wiped, "the new namespace must already be tagged as guest")
+    }
+
     func testIdentityChangeWipesTheImageDiskCache() async throws {
         let environment = try makeEnvironment()
         let cache = environment.imageDiskCache
@@ -267,6 +536,8 @@ final class AppEnvironmentTests: XCTestCase {
         environment.start()
         defer { environment.stop() }
 
+        // The initial projects request must not count as the refresh triggered by undo.
+        await environment.sidebar.idle()
         environment.notes.cachePickerPages([ChatProjectNote(id: "n1", title: "Old", icon: nil, kind: .note)])
         XCTAssertEqual(environment.notes.cachedPickerPages()?.map(\.id), ["n1"])
         XCTAssertEqual(environment.sidebar.cachedPickerPages()?.map(\.id), ["n1"])
@@ -455,6 +726,39 @@ final class AppEnvironmentTests: XCTestCase {
         XCTAssertEqual(environment.notes.state.workspace, .notes)
     }
 
+    func testDoubleTapWhileLeavingANoteDoesNotCancelTheAcceptedNavigation() async throws {
+        for inProject in [false, true] {
+            let environment = try makeEnvironment()
+            let router = AppRouter(app: environment)
+            environment.chat.openSession("s-find")
+            await eventually { !environment.chat.state.messagesLoading && !environment.chat.state.messages.isEmpty }
+            router.openNote("n1", title: "Draft", icon: nil)
+            await eventually { environment.notes.state.open?.id == "n1" }
+            let started = AsyncSignal()
+            let release = AsyncSignal()
+            var saves = 0
+            environment.notes.flushEditor = {
+                saves += 1
+                started.signal()
+                await release.wait()
+                return FlushResult(true)
+            }
+            func requestChat() {
+                if inProject { router.openNewChat(inProject: "proj1") }
+                else { router.openNewChat() }
+            }
+            requestChat()
+            await started.wait()
+            requestChat()
+            release.signal()
+            await eventually { environment.notes.state.workspace == .chat }
+            XCTAssertEqual(saves, 1)
+            XCTAssertEqual(router.selectedTab, .chat)
+            XCTAssertNil(environment.chat.state.activeSessionId)
+            XCTAssertEqual(environment.chat.state.draftProjectId, inProject ? "proj1" : nil)
+        }
+    }
+
     func testOpeningANoteSupersedesPendingProjectChatNavigation() async throws {
         let environment = try makeEnvironment()
         let router = AppRouter(app: environment)
@@ -522,6 +826,62 @@ final class AppEnvironmentTests: XCTestCase {
         XCTAssertFalse(router.handleIncomingURL(try XCTUnwrap(URL(string: "notefable://share?id=../x"))))
         await settleMainActor()
         XCTAssertFalse(called)
+    }
+
+    func testStaleWorkspaceLeaveCallbackDoesNotOverwriteLaterSearchTab() async throws {
+        let environment = try makeEnvironment()
+        let router = AppRouter(app: environment)
+        router.openNote("n1", title: "Note", icon: nil)
+        await eventually { environment.notes.state.workspace == .notes && environment.notes.state.open?.id == "n1" }
+
+        let flushGate = TestGate()
+        environment.notes.flushEditor = {
+            await flushGate.pass()
+            return FlushResult(true)
+        }
+        // 先点 Chat（触发异步保存退出），未返回前又切去 Search：保存完后不能把 Search 覆盖回 Chat。
+        router.selectTab(.chat)
+        await flushGate.entered()
+        router.openSearch()
+        XCTAssertEqual(router.selectedTab, .search)
+        flushGate.open()
+        await settleMainActor()
+        XCTAssertEqual(router.selectedTab, .search)
+    }
+
+    func testIncomingShareWhileEnteringWorkspacePreservesPayloadWithoutSplitBrainTab() async throws {
+        let environment = try makeEnvironment()
+        let router = AppRouter(app: environment)
+        let readGate = TestGate()
+        environment.consumeSharePayloads = { _ in
+            await readGate.pass()
+            return [("shared note", [])]
+        }
+
+        let handled = router.handleIncomingURL(try XCTUnwrap(URL(string: "notefable://share?id=abcdef12-9999")))
+        XCTAssertTrue(handled)
+        await readGate.entered()
+
+        // 读取磁盘分享期间用户切进工作区打开了笔记，且该笔记保存失败拦截退出。
+        router.openNote("n2", title: "Unsaved", icon: nil)
+        await eventually { environment.notes.state.workspace == .notes && environment.notes.state.open?.id == "n2" }
+        environment.notes.flushEditor = { FlushResult(false) }
+
+        readGate.open()
+        await eventually { environment.chat.draft == "shared note" }
+        await settleMainActor()
+        // 分享内容已留在聊天草稿不丢，同时未保存的笔记拦截退出时，标签页不会错乱切去 .chat。
+        XCTAssertEqual(environment.notes.state.workspace, .notes)
+        XCTAssertEqual(router.selectedTab, .workspace)
+    }
+
+    func testOnIdentityChangedClosesChatFind() async throws {
+        let environment = try makeEnvironment()
+        let router = AppRouter(app: environment)
+        router.chatFind.open()
+        XCTAssertTrue(router.chatFind.isOpen)
+        router.onIdentityChanged()
+        XCTAssertFalse(router.chatFind.isOpen)
     }
 
     // MARK: - 打包的资源

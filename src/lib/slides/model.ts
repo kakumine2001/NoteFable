@@ -1,3 +1,4 @@
+import { safeSlice } from "@/lib/page-ai/clip";
 import { parseNoteFileUrl } from "@/lib/note-file-keys";
 import { MAX_SLIDE_ELEMENTS, MAX_SLIDE_NOTES, MAX_SLIDES } from "@/lib/canvas-document";
 import { normalizeRichDoc, type RichDoc } from "@/lib/slides/rich-text";
@@ -145,7 +146,7 @@ function num(value: unknown, fallback: number, min = -MAX_COORD, max = MAX_COORD
 const color = (value: unknown, fallback: ColorRef): ColorRef => (isColorRef(value) ? value : fallback);
 const optionalColor = (value: unknown, fallback: ColorRef | null): ColorRef | null => (value === null ? null : isColorRef(value) ? value : fallback);
 const pick = <T extends string>(value: unknown, options: readonly T[], fallback: T): T => (typeof value === "string" && (options as readonly string[]).includes(value) ? value as T : fallback);
-const shortText = (value: unknown, max: number) => (typeof value === "string" ? value.slice(0, max) : "");
+const shortText = (value: unknown, max: number) => (typeof value === "string" ? safeSlice(value, max) : "");
 
 // 画像の URL は自分の note-files のものだけ（外部の URL・埋め込みは表示しない。公開ページで外部に読み込みを漏らさない）。
 export function safeImageSrc(value: unknown): string {
@@ -202,10 +203,10 @@ export function normalizeElement(value: unknown, id: string): SlideElement | nul
       const image: ImageElement = {
         ...base, type: "image", src: safeImageSrc(value.src), alt: shortText(value.alt, 500), fit: pick(value.fit, ["cover", "contain"] as const, "cover"), radius: num(value.radius, 0, 0, 540),
       };
-      if (object(value.generated) && typeof value.generated.prompt === "string") image.generated = { prompt: value.generated.prompt.slice(0, 4000) };
+      if (object(value.generated) && typeof value.generated.prompt === "string") image.generated = { prompt: safeSlice(value.generated.prompt, 4000) };
       // すでに画像が入っている要素には pendingImagePrompt を残さない（再開時の二重課金を防ぐ）。
       if (!image.src && typeof value.pendingImagePrompt === "string") {
-        const prompt = value.pendingImagePrompt.replace(/\u0000/g, "").replace(/\s+/g, " ").trim().slice(0, 1000);
+        const prompt = safeSlice(value.pendingImagePrompt.replace(/\u0000/g, "").replace(/\s+/g, " ").trim(), 1000);
         if (prompt) image.pendingImagePrompt = prompt;
       }
       return image;
@@ -256,8 +257,8 @@ function normalizeSlide(value: unknown, seenSlides: Set<string>, seenElements: S
   }
   const slide: Slide = { id, layout: isLayoutId(value.layout) ? value.layout : "blank", elements };
   if (value.hidden === true) slide.hidden = true;
-  if (typeof value.notes === "string" && value.notes) slide.notes = value.notes.slice(0, MAX_SLIDE_NOTES);
-  if (typeof value.section === "string") slide.section = value.section.slice(0, 200);
+  if (typeof value.notes === "string" && value.notes) slide.notes = safeSlice(value.notes, MAX_SLIDE_NOTES);
+  if (typeof value.section === "string") slide.section = safeSlice(value.section, 200);
   if (value.background !== undefined) slide.background = optionalColor(value.background, null);
   if (value.transition === "fade" || value.transition === "slide") slide.transition = value.transition;
   return slide;

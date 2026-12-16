@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { Prisma } from "@/generated/prisma/client";
 import { NoteValidationError } from "@/lib/note-document";
+import { lockNoteOrder } from "@/lib/note-order-lock";
 import { MAX_GROUP_NAME, MAX_NOTE_GROUPS } from "@/lib/note-groups";
 import { DATABASE_SCHEMA } from "@/lib/database-url";
 import { StorageLimitError, STORAGE_LIMIT_CODE } from "@/lib/usage-plans";
@@ -86,10 +87,8 @@ export function validProjectNoteIds(value: unknown): string[] {
 }
 
 type ProjectDb = Pick<Prisma.TransactionClient, "chatProject">;
-type ProjectTxDb = Pick<Prisma.TransactionClient, "chatProject" | "$executeRaw">;
+type ProjectTxDb = Pick<Prisma.TransactionClient, "chatProject" | "chatProjectFile" | "storedFile" | "$executeRaw">;
 type ProjectRootDb = {
-  chatProject: Prisma.TransactionClient["chatProject"];
-  chatProjectFile: Pick<Prisma.TransactionClient["chatProjectFile"], "findMany">;
   $transaction: <T>(work: (tx: ProjectTxDb) => Promise<T>) => Promise<T>;
 };
 
@@ -217,7 +216,7 @@ export type CreateProjectInput = {
 // チャット側（/api/chat-projects）と旧ワークスペース側（/api/pages/groups）の共通作成処理。
 // 同じアドバイザリーロックと上限 50 件で直列化し、末尾（max(position) + 1）に置く。
 export async function createUnifiedProject(
-  db: Pick<ProjectRootDb, "$transaction">,
+  db: ProjectRootDb,
   userId: string,
   input: CreateProjectInput,
   limitError: string = msg("You can have at most 50 projects."),
@@ -261,25 +260,41 @@ export async function createUnifiedProject(
   };
 }
 
+export async function lockProjectFiles(tx: Pick<ProjectTxDb, "$executeRaw">, projectId: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`notefable-project-files:${projectId}`}))`;
+}
+
+// 参照を外すのと同じトランザクションで猶予期間を始める。容量の解放とファイルの削除は巡回に任せる。
+export async function releaseProjectFiles(tx: Pick<ProjectTxDb, "storedFile">, userId: string, files: { storagePath: string | null }[]) {
+  const paths = files.map((file) => file.storagePath).filter((path): path is string => Boolean(path));
+  if (!paths.length) return;
+  await tx.storedFile.updateMany({
+    where: { userId, kind: "PROJECT_FILE", path: { in: paths }, deletingAt: null },
+    data: { releasedAt: new Date() },
+  });
+}
+
 // 統一プロジェクトの削除。会話（Session.projectId）とページ（NotePage.projectId）は SetNull で残し、
 // アップロード済みファイル（ChatProjectFile）はカスケード削除後に既存のファイル回収へ回す。
 export async function deleteUnifiedProject(
-  db: Pick<ProjectRootDb, "chatProject" | "chatProjectFile">,
+  db: ProjectRootDb,
   userId: string,
   projectId: string,
 ): Promise<boolean> {
-  const files = await db.chatProjectFile.findMany({
-    where: { projectId, project: { userId } },
-    select: { storagePath: true },
+  return db.$transaction(async (tx) => {
+    // Match legacy deletion, page moves and reference updates before locking the file list.
+    await lockNoteOrder(tx, userId);
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${projectId}))`;
+    await lockProjectFiles(tx, projectId);
+    const files = await tx.chatProjectFile.findMany({
+      where: { projectId, project: { userId } },
+      select: { storagePath: true },
+    });
+    const result = await tx.chatProject.deleteMany({ where: { id: projectId, userId } });
+    if (!result.count) return false;
+    await releaseProjectFiles(tx, userId, files);
+    return true;
   });
-  const result = await db.chatProject.deleteMany({ where: { id: projectId, userId } });
-  if (!result.count) return false;
-  const paths = files.map((row) => row.storagePath).filter((path): path is string => Boolean(path));
-  if (paths.length) {
-    const { discardStoredFiles } = await import("@/lib/stored-files");
-    await discardStoredFiles(paths);
-  }
-  return true;
 }
 
 export function projectError(error: unknown) {

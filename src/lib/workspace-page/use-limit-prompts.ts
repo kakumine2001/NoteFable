@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { composeQuotedMessage, splitQuotedMessage } from "@/lib/chat-quote";
 import type { ComposerTextStore } from "@/lib/composer-text-store";
 import { savePendingDraft, takePendingDraft, takeReloadDraft, useKeepDraftOnLeave, useKeepDraftOnReload } from "@/lib/pending-draft";
@@ -29,8 +29,13 @@ export function useLimitPrompts({
     setUpgradeLimit(next.upgrade ?? null);
     setStorageLimit(next.storage ?? null);
   };
-  // 一度でも未ログインの上限に達したら、以後ページを離れるとき（サイドバーからのログインも含む）入力欄の本文を預ける。
+  // 断られた本文を消すか再送するまで、ログインや画面遷移をまたいで預ける。
   const guestLimitHitRef = useRef(false);
+  const forgetRejectedDraft = useCallback(() => {
+    if (!guestLimitHitRef.current) return;
+    guestLimitHitRef.current = false;
+    savePendingDraft("chat", "");
+  }, []);
   const composerMountedRef = useKeepDraftOnLeave("chat", () => (guestLimitHitRef.current
     ? withComposerQuote(inputRef.current?.value ?? composerText.get()) || rejectedEditRef.current?.text || ""
     : null));
@@ -39,7 +44,7 @@ export function useLimitPrompts({
 
   // 預ける下書きには、入力欄の上の引用も付ける（本文が空なら何も預けない）。
   function withComposerQuote(text: string) {
-    return text.trim() ? composeQuotedMessage(quoteRef.current, text) : text;
+    return text.trim() ? composeQuotedMessage(quoteRef.current, text) : "";
   }
 
   // 預けた・断られた下書きを入力欄へ戻す。先頭の引用は入力欄の上の引用に戻す。
@@ -55,7 +60,9 @@ export function useLimitPrompts({
   }
 
   function saveDraftBeforeLeaving(rejectedEditText?: string) {
-    savePendingDraft("chat", withComposerQuote(inputRef.current?.value ?? composerText.get()) || rejectedEditText || "");
+    const text = withComposerQuote(inputRef.current?.value ?? composerText.get()) || rejectedEditText || "";
+    guestLimitHitRef.current = Boolean(text.trim());
+    savePendingDraft("chat", text);
   }
 
   return {
@@ -67,6 +74,7 @@ export function useLimitPrompts({
     setStorageLimit,
     showLimitPrompt,
     guestLimitHitRef,
+    forgetRejectedDraft,
     composerMountedRef,
     withComposerQuote,
     restoreComposerText,

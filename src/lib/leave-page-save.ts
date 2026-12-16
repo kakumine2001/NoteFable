@@ -9,6 +9,7 @@ export type LeaveSaveDoneMessage = {
   pageId: string;
   draftKey?: string;
   draftFingerprint?: string;
+  supersededFingerprint?: string;
   savedVersion?: number;
   page?: NotePageSummary | null;
 };
@@ -21,6 +22,7 @@ export type LeavePageSaveRequest = {
   prefer?: "return=minimal";
   draftKey: string;
   draftFingerprint?: string;
+  supersededFingerprint?: string;
   // pagehide の event.persisted === true（BFCache 突入時）。
   // Chromium では BFCache 突入時の ServiceWorker.postMessage が凍結されるため、
   // 60 KiB 以下は keepalive fetch、超過時は BroadcastChannel 経由で SW へ渡す。
@@ -198,16 +200,27 @@ async function sendDirectLeaveSave(
     });
   try {
     const first = await runFetch(request.body, useKeepalive);
-    if (first.ok || first.status !== 409 || typeof request.inFlightBody !== "string") {
-      return await parseOutcome(first);
+    const firstOutcome = await parseOutcome(first);
+    if (firstOutcome.ok || firstOutcome.status !== 409 || typeof request.inFlightBody !== "string") {
+      return firstOutcome;
     }
     // 進行中だった直前の保存が先に確定したのか、別タブが書き換えたのかをサーバーの alreadySaved 判定で確かめる。
     const probeKeepalive = useKeepalive && utf8ByteLength(request.inFlightBody) <= KEEPALIVE_MAX_BYTES;
     const probe = await runFetch(request.inFlightBody, probeKeepalive);
-    if (!probe.ok) return await parseOutcome(probe);
     const probeOutcome = await parseOutcome(probe);
-    if (!probeOutcome.ok || typeof probeOutcome.version !== "number") return { ok: false, status: 409 };
+    if (!probeOutcome.ok || typeof probeOutcome.version !== "number") {
+      // probe が 404 または最新ページ付きの 409 を返した場合だけそちらを優先し、
+      // 400（古い送信中本文の検証エラー）や 5xx では元の 409 と latest を失わない。
+      if (!probeOutcome.ok && (probeOutcome.status === 404 || (probeOutcome.status === 409 && probeOutcome.latest))) {
+        return probeOutcome;
+      }
+      return firstOutcome;
+    }
     const nextPayload = JSON.parse(request.body) as Record<string, unknown>;
+    const originalVersion = typeof nextPayload.version === "number" ? nextPayload.version : -1;
+    if (probeOutcome.version <= originalVersion) {
+      return firstOutcome;
+    }
     nextPayload.version = probeOutcome.version;
     const retryBody = JSON.stringify(nextPayload);
     const retryKeepalive = useKeepalive && utf8ByteLength(retryBody) <= KEEPALIVE_MAX_BYTES;
@@ -238,6 +251,7 @@ export function dispatchLeavePageSave(
     ...(request.prefer ? { prefer: request.prefer } : {}),
     draftKey: request.draftKey,
     ...(request.draftFingerprint ? { draftFingerprint: request.draftFingerprint } : {}),
+    ...(request.supersededFingerprint ? { supersededFingerprint: request.supersededFingerprint } : {}),
   };
 
   const bytes = utf8ByteLength(request.body);

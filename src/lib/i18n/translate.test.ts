@@ -47,6 +47,8 @@ describe("translation interpolation", () => {
     for (const locale of LOCALES) {
       const translate = createTranslator(messagesFor(locale));
       const hint = translate("Failed to fetch");
+      // The note upload panel also passes the size limit for its oversized-file error.
+      expect(translate("Failed to fetch", { size: 4 })).toBe(hint);
       expect(hint).not.toBe("");
       expect(hint).not.toMatch(/Failed to fetch/i);
       if (locale === "en") {
@@ -58,6 +60,16 @@ describe("translation interpolation", () => {
       expect(wrapped).toContain(hint);
       expect(wrapped).not.toMatch(/Failed to fetch/i);
     }
+  });
+
+  it("isolates mixed-direction identifiers and measurements in Arabic messages", () => {
+    const t = createTranslator(messagesFor("ar"));
+    const email = "0123+hi@example.com";
+    const name = "2026-v1.txt";
+    expect(t("We sent a 6-digit code to {email}. It expires in 10 minutes.", { email })).toContain(`\u2068${email}\u2069`);
+    expect(localizeSystemText(fmt("Unsupported file type: {name}", { name }), t)).toContain(`\u2068${name}\u2069`);
+    expect(t("That file is larger than {size} MB.", { size: 4 })).toContain("\u{2066}4 MB\u2069");
+    expect(t("+{count} more", { count: 12 })).toContain("\u2066+12\u2069");
   });
 
   it("falls back to the source without using Object prototype properties", () => {

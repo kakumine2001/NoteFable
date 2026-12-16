@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { answerSave, clearAnswerSaves } from "@/lib/answer-save-state";
 import type { NotePage, NotePageSummary } from "@/types/notes";
 
 // Lightweight synchronous React hook harness so we can exercise the real useNotePages hook in Node.
@@ -174,7 +175,9 @@ import { createSlide } from "@/lib/slides/layouts";
 import { DECK_FORMAT, normalizeDeck } from "@/lib/slides/model";
 import { trackSlideUpload } from "@/lib/slides/upload-tracker";
 import { NoteSaveQueue } from "./note-save-queue";
-import { INVALID_NOTE_BLOCK, validateNoteUpdate } from "./note-document";
+import { noteFileUrl } from "./note-file-keys";
+import { finishDetachedNoteFile } from "./note-image-uploads";
+import { INVALID_NOTE_BLOCK, MAX_NOTE_BYTES, validateNoteUpdate } from "./note-document";
 import * as realCanvasDraftParser from "@/lib/canvas-draft-parser";
 import { CANVAS_DRAFT_PREFIX } from "@/lib/canvas-save";
 import { applyCanvasEditorChange, setCanvasDraftParserLoaderForTests, settledPageList, useNotePages, writePageList, type PageListWrites } from "./use-note-pages";
@@ -186,13 +189,14 @@ import {
   setCachedProjectDetail,
   type ProjectsChangedDetail,
 } from "./dialog-cache";
-import { hasEstablishedIdentity, IDENTITY_CHANGE_STORAGE_KEY, markIdentityEstablished, resetWebIdentityForTests } from "./web-identity";
+import { hasEstablishedIdentity, IDENTITY_CHANGE_STORAGE_KEY, markAuthRedirectPending, markIdentityEstablished, resetWebIdentityForTests } from "./web-identity";
 import { readLivePageTitle } from "./live-page-titles";
 import { IDENTITY_HINT_KEY } from "./early-workspace";
 import {
   cacheToken,
   flushPersistentCacheForTests,
   memoryCacheBackend,
+  currentIdentityScope,
   NATIVE_CACHE_SCOPE_EVENT,
   PAGES_CACHE_KEY,
   pageCacheKey,
@@ -203,7 +207,8 @@ import {
   writeCached,
 } from "./persistent-cache";
 import { fetchWorkspacePageList, resetWorkspacePageListForTests } from "./workspace-page-list";
-import { resetLeaveSaveBridgeForTests, type LeaveSaveDoneMessage } from "./leave-page-save";
+import { draftFingerprint, resetLeaveSaveBridgeForTests, type LeaveSaveDoneMessage } from "./leave-page-save";
+import { recordUnconfirmedSave, UNCONFIRMED_SAVE_PREFIX } from "./unconfirmed-saves";
 import { PAGE_LIST_SYNC_TIMING, receiveRemotePageListChangeForTests, resetPageListSyncForTests } from "./page-list-sync";
 
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void };
@@ -328,6 +333,8 @@ function createFakeBrowser(initialHref = "https://app.notefable.com/app?view=pag
   };
 
   const fakeStorage = {
+    get length() { return storage.size; },
+    key: (index: number) => [...storage.keys()][index] ?? null,
     getItem: (key: string) => storage.get(key) ?? null,
     setItem: (key: string, value: string) => { storage.set(key, value); },
     removeItem: (key: string) => { storage.delete(key); },
@@ -355,6 +362,143 @@ describe("useNotePages instant switching & prefetch", () => {
     resetWebIdentityForTests();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  async function openUploadNote() {
+    const { fakeWindow } = createFakeBrowser();
+    const target = { id: "media", type: "file" as const, url: "" };
+    const pageA = makePage("a", "Alpha");
+    pageA.blocks = [{ id: target.id, type: target.type, props: { url: "", backgroundColor: "default", name: "", caption: "" }, content: undefined, children: [] }];
+    const pageB = makePage("b", "Beta");
+    const patch = vi.fn(async (sent: NotePage) => {
+      Object.assign(pageA, sent, { version: sent.version + 1 });
+      return jsonResponse({ page: makeSummary(pageA), version: pageA.version });
+    });
+    const download = vi.fn(async () => jsonResponse({ markdown: "saved" }));
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/pages") return jsonResponse({ pages: [makeSummary(pageA), makeSummary(pageB)], groups: [] });
+      if (url === "/api/pages/a/export") return download();
+      if (url === "/api/pages/a" && init?.method === "PATCH") return patch(JSON.parse(String(init.body)));
+      if (url === "/api/pages/a") return jsonResponse({ page: { ...pageA } });
+      if (url === "/api/pages/b") return jsonResponse({ page: pageB });
+      throw new Error("Unexpected request " + url);
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await hook.current.select("a", "push");
+    await flushMicrotasks();
+    const queue = hook.current.active!;
+    const guarded = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      fakeWindow.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    return { hook, queue, target, patch, download, guarded };
+  }
+
+  it("keeps beforeunload guarded after the placeholder saves and after a page switch, through the final PATCH", async () => {
+    const { hook, queue, target, patch, guarded } = await openUploadNote();
+    expect(guarded()).toBe(false);
+    const task = queue.uploads.begin(target, 0)!;
+    queue.edit({ ...queue.readCurrent().content, title: "edited" });
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(patch).toHaveBeenCalledOnce();
+    expect(queue.readCurrent()).toMatchObject({ dirty: false, status: "pending" });
+    expect(guarded()).toBe(true);
+    await hook.current.select("b", "push");
+    await flushMicrotasks();
+    expect(hook.current.active?.readCurrent().status).toBe("saved");
+    expect(guarded()).toBe(true);
+    const file = { name: "resume.pdf", url: noteFileUrl("note-files/u/00000000-0000-0000-0000-000000000000.pdf", "resume.pdf") };
+    task.finish(true, () => finishDetachedNoteFile(queue, 0, target, file));
+    expect(guarded()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(patch).toHaveBeenCalledTimes(2);
+    expect(patch.mock.calls[1][0]).toMatchObject({ title: "edited", version: 2, blocks: [{ props: file }] });
+    expect(guarded()).toBe(false);
+  });
+
+  it("exports only after the chooser result has been written back to the server", async () => {
+    const { hook, queue, target, patch, download } = await openUploadNote();
+    const click = vi.fn();
+    Object.assign(document, { createElement: () => ({ click, style: {}, remove: vi.fn() }), body: { append: vi.fn() } });
+    Object.assign(window, { setTimeout });
+    const task = queue.uploads.begin(target, 0)!;
+    const result = hook.current.exportPage("a");
+    await flushMicrotasks();
+    expect(download).not.toHaveBeenCalled();
+    const file = { name: "doc.pdf", url: noteFileUrl("note-files/u/00000000-0000-0000-0000-000000000000.pdf", "doc.pdf") };
+    task.finish(true, () => finishDetachedNoteFile(queue, 0, target, file));
+    expect(await result).toBe(true);
+    expect(patch).toHaveBeenCalledBefore(download);
+    expect(patch.mock.calls[0][0]).toMatchObject({ blocks: [{ props: file }] });
+    expect(click).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(10_001);
+  });
+
+  it("stops export after the upload deadline, then clears the warning on recovery", async () => {
+    const { hook, queue, target, download, guarded } = await openUploadNote();
+    const task = queue.uploads.begin(target, 0)!;
+    const result = hook.current.exportPage("a");
+    await vi.advanceTimersByTimeAsync(10_001);
+    expect(await result).toBe(false);
+    expect(download).not.toHaveBeenCalled();
+    expect(hook.current.actionError).toBe("Wait for images to finish uploading, then try again.");
+    expect(guarded()).toBe(true);
+    task.finish(true);
+    await flushMicrotasks();
+    expect(hook.current.actionError).toBe("");
+    expect(guarded()).toBe(false);
+  });
+
+  it("does not download a saved placeholder on failure or report a late export error on another page", async () => {
+    const { hook, queue, target, download } = await openUploadNote();
+    const first = queue.uploads.begin(target, 0)!;
+    const failed = hook.current.exportPage("a");
+    first.finish(false);
+    expect(await failed).toBe(false);
+    await flushMicrotasks();
+    expect(hook.current.actionError).toBe("Upload failed. Try again.");
+    hook.current.reportActionError("", queue);
+    await flushMicrotasks();
+    expect(hook.current.actionError).toBe("");
+    const second = queue.uploads.begin(target, 0)!;
+    const secondExport = hook.current.exportPage("a");
+    await hook.current.select("b", "push");
+    await flushMicrotasks();
+    second.finish(false);
+    expect(await secondExport).toBe(false);
+    await flushMicrotasks();
+    expect(hook.current.actionError).toBe("");
+    expect(download).not.toHaveBeenCalled();
+  });
+
+  it("dismisses a blocked export once online retry saves the page", async () => {
+    const { hook, queue, patch, download } = await openUploadNote();
+    patch.mockRejectedValueOnce(new TypeError("offline"));
+    queue.edit({ ...queue.readCurrent().content, title: "offline" });
+    expect(await hook.current.exportPage("a")).toBe(false);
+    await flushMicrotasks();
+    expect(hook.current.actionError).toBe("Resolve the unsaved draft before exporting this page.");
+    window.dispatchEvent(new Event("online"));
+    await flushMicrotasks();
+    expect(queue.readCurrent().status).toBe("saved");
+    expect(hook.current.actionError).toBe("");
+    expect(download).not.toHaveBeenCalled();
+  });
+
+  it("removes unload and export guards on identity invalidation without accepting old results", async () => {
+    const { hook, queue, target, patch, guarded } = await openUploadNote();
+    const task = queue.uploads.begin(target, 0)!;
+    const exporting = hook.current.exportPage("a");
+    window.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+    expect(task.signal.aborted).toBe(true);
+    expect(await exporting).toBe(false);
+    expect(guarded()).toBe(false);
+    expect(hook.current.actionError).toBe("");
+    task.finish(true, () => queue.edit({ ...queue.readCurrent().content, title: "stale" }));
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(patch).not.toHaveBeenCalled();
   });
 
   it("switches to a previously visited page immediately from cache without loading flash, then revalidates in background", async () => {
@@ -1025,6 +1169,23 @@ describe("useNotePages instant switching & prefetch", () => {
     expect(calls).toEqual(["/api/pages/a"]);
   });
 
+  it("keeps saved answer links on network errors, clears missing pages and re-enables restored links", async () => {
+    createFakeBrowser();
+    clearAnswerSaves();
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(jsonResponse({ error: "Unavailable" }, url === "/api/pages/gone" ? 404 : 503))));
+    const hook = hookRuntime.mount(() => useNotePages(false));
+    await flushMicrotasks();
+    await hook.current.select("offline", "none");
+    expect(answerSave("s1", "offline")).toBe("offline");
+    await hook.current.select("gone", "none");
+    expect(answerSave("s1", "gone")).toBeUndefined();
+    window.dispatchEvent(new CustomEvent("notefable:page-created", { detail: makePage("gone", "Restored", 2) }));
+    expect(answerSave("s1", "gone")).toBe("gone");
+    window.dispatchEvent(new CustomEvent(PAGES_TRASHED_EVENT, { detail: { ids: ["gone"] } }));
+    expect(answerSave("s1", "gone")).toBeUndefined();
+    clearAnswerSaves();
+  });
+
   it("notifies onMissing when a clean cached note revalidates as 404 and retries failed cached drafts on reopen", async () => {
     createFakeBrowser();
     const pageA = makePage("a", "Alpha", 1);
@@ -1119,8 +1280,8 @@ describe("useNotePages instant switching & prefetch", () => {
     expect(hook.current.active?.readCurrent().dirty).toBe(true);
   });
 
-  it("revalidates a gone cached queue after restore instead of immediately reporting missing", async () => {
-    createFakeBrowser();
+  it.each(["kept", "missing", "other tab"])("revalidates a gone queue and retains its live edit after restore (backup %s)", async (backup) => {
+    const { storage } = createFakeBrowser();
     const pageA = makePage("a", "Alpha", 1);
     let getCount = 0;
     let patchCount = 0;
@@ -1154,12 +1315,16 @@ describe("useNotePages instant switching & prefetch", () => {
     // Restore A on the server, leave, and reopen -> must revalidate from server, clear gone, and keep draft.
     hook.current.deactivate();
     await flushMicrotasks();
+    const key = "notefable:page-draft:v1:a";
+    if (backup === "missing") storage.delete(key);
+    if (backup === "other tab") storage.set(key, JSON.stringify({ title: "Other tab", version: 1, blocks: [] }));
     const opened = await hook.current.select("a", "none", { keepCurrent: false });
     await flushMicrotasks();
     expect(opened).toBe(true);
     expect(hook.current.active?.readCurrent().gone).toBe(false);
     expect(hook.current.active?.readCurrent().content.title).toBe("Dirty after restore");
     expect(patchCount).toBe(0);
+    if (backup === "other tab") expect(storage.get(key)).toContain("Other tab");
   });
 
   it("keeps a newer pending navigation alive when the previously displayed cached page returns 404", async () => {
@@ -2151,22 +2316,40 @@ describe("useNotePages instant switching & prefetch", () => {
     now.mockRestore();
   });
 
-  it("drops only an unused idle-preloaded list on cross-tab auth change and leaves a used workspace untouched", async () => {
-    const { fakeWindow } = createFakeBrowser("https://app.notefable.com/app");
+  it("clears both idle-preloaded and visited workspace on cross-tab auth change, keeps local drafts, and reloads for the new identity", async () => {
+    const { fakeWindow, storage } = createFakeBrowser("https://app.notefable.com/app?view=pages");
     const anonPage = makePage("anon1", "Anon Note", 1);
     const alicePage = makePage("alice1", "Alice Note", 1);
+    const bobPage = makePage("bob1", "Bob Note", 1);
     const inflightPreload = deferred<Response>();
+    const bobList = deferred<Response>();
     let listCalls = 0;
+    const patchCalls: { url: string; account: string }[] = [];
+    let account: "anon" | "alice" | "bob" = "anon";
 
-    vi.stubGlobal("fetch", vi.fn((url: string) => {
-      if (url === "/api/pages") {
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") {
         listCalls += 1;
         if (listCalls === 1) return Promise.resolve(jsonResponse({ pages: [makeSummary(anonPage)], groups: [] }));
         if (listCalls === 2) return inflightPreload.promise;
+        if (listCalls === 3) return Promise.resolve(jsonResponse({ pages: [makeSummary(alicePage)], groups: [] }));
+        if (listCalls === 4) return bobList.promise;
         return Promise.resolve(jsonResponse({ pages: [makeSummary(alicePage)], groups: [] }));
       }
-      if (url === "/api/pages/alice1") return Promise.resolve(jsonResponse({ page: alicePage }));
-      return Promise.reject(new Error(`unexpected ${url}`));
+      if (url === "/api/pages/alice1" && method === "GET") {
+        return account === "alice"
+          ? Promise.resolve(jsonResponse({ page: alicePage }))
+          : Promise.resolve(jsonResponse({ error: "Page not found." }, 404));
+      }
+      if (url === "/api/pages/bob1" && method === "GET") {
+        return Promise.resolve(jsonResponse({ page: bobPage }));
+      }
+      if (url.startsWith("/api/pages/") && method === "PATCH") {
+        patchCalls.push({ url, account });
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${url}`));
     }));
 
     // 1. Unused idle preload in Chat view -> cross-tab auth change drops it so next Workspace entry loads fresh.
@@ -2193,38 +2376,79 @@ describe("useNotePages instant switching & prefetch", () => {
     await flushMicrotasks();
     expect(hook.current.pages).toEqual([]);
 
-    // 3. Entering Workspace now loads fresh for the new identity.
+    // 3. Entering Workspace now loads fresh for Alice.
+    account = "alice";
     enabled = true;
     hook.rerender();
     await flushMicrotasks();
     expect(listCalls).toBe(3);
     expect(hook.current.pages.map((p) => p.id)).toEqual(["alice1"]);
 
-    // 4. Once Workspace has been used, cross-tab auth change does nothing (main behavior: edits & active page stay intact).
+    // 4. Alice opens her note and makes an offline unsaved edit -> cross-tab switch to Bob exits immediately,
+    // preserves Alice's local draft, clears live title & URL ?page=, and loads Bob's workspace cleanly.
     await hook.current.select("alice1", "push");
     await flushMicrotasks();
+    expect(new URL(fakeWindow.location.href).searchParams.get("page")).toBe("alice1");
     hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: "Unsaved Alice Edit" });
     await flushMicrotasks();
+    expect(readLivePageTitle("alice1")).toBe("Unsaved Alice Edit");
+    expect(storage.get("notefable:page-draft:v1:alice1")).toContain("Unsaved Alice Edit");
 
+    account = "bob";
+    storage.set(IDENTITY_CHANGE_STORAGE_KEY, "bob");
     fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
-    await flushMicrotasks();
-    expect(listCalls).toBe(3);
-    expect(hook.current.pages.map((p) => p.id)).toEqual(["alice1"]);
-    expect(hook.current.activeId).toBe("alice1");
-    expect(hook.current.active?.readCurrent().content.title).toBe("Unsaved Alice Edit");
+    hook.rerender();
+    // Immediately (before Bob's list resolves): Alice's list, active page, live title, URL, and unload guard are cleared.
+    expect(hook.current.pages).toEqual([]);
+    expect(hook.current.activeId).toBeNull();
+    expect(hook.current.active).toBeUndefined();
+    expect(readLivePageTitle("alice1")).toBeUndefined();
+    expect(new URL(fakeWindow.location.href).searchParams.get("page")).toBeNull();
+    expect(storage.get("notefable:page-draft:v1:alice1")).toContain("Unsaved Alice Edit");
     const unloadEvent = new Event("beforeunload", { cancelable: true });
     fakeWindow.dispatchEvent(unloadEvent);
-    expect(unloadEvent.defaultPrevented).toBe(true);
+    expect(unloadEvent.defaultPrevented).toBe(false);
+
+    // Flush microtasks -> Bob's list fetch starts and resolves with Bob's note only.
+    await flushMicrotasks();
+    expect(listCalls).toBe(4);
+    bobList.resolve(jsonResponse({ pages: [makeSummary(bobPage)], groups: [] }));
+    await flushMicrotasks();
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["bob1"]);
+    expect(hook.current.activeId).toBeNull();
+    expect(patchCalls).toEqual([]);
+
+    await hook.current.select("bob1", "push");
+    await flushMicrotasks();
+    expect(hook.current.activeId).toBe("bob1");
+    expect(hook.current.active?.readCurrent().content.title).toBe("Bob Note");
+
+    // 5. Switching back to Alice clears Bob immediately and restores Alice's preserved local draft on revisit.
+    account = "alice";
+    storage.set(IDENTITY_CHANGE_STORAGE_KEY, "alice-2");
+    fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+    await flushMicrotasks();
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["alice1"]);
+    expect(hook.current.activeId).toBeNull();
+    await hook.current.select("alice1", "push");
+    await flushMicrotasks();
+    expect(hook.current.active?.readCurrent().content.title).toBe("Unsaved Alice Edit");
+    expect(hook.current.active?.readCurrent().dirty).toBe(true);
+    expect(patchCalls.some((call) => call.account === "bob")).toBe(false);
   });
 
-  it("does not write old-account workspace pages back into dialog cache after a cross-tab identity change", async () => {
-    const { fakeWindow } = createFakeBrowser("https://app.notefable.com/app?view=pages");
+  it("replaces dialog cache with only the new account's pages after a cross-tab identity change", async () => {
+    const { fakeWindow, storage } = createFakeBrowser("https://app.notefable.com/app?view=pages");
     const userXPage = makePage("x1", "User X Note", 1);
     const createdPage = makePage("y1", "Created Under Y", 1);
+    const userYList = deferred<Response>();
+    let listCalls = 0;
 
     vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
       if (url === "/api/pages" && (!init?.method || init.method === "GET")) {
-        return Promise.resolve(jsonResponse({ pages: [makeSummary(userXPage)], groups: [] }));
+        listCalls += 1;
+        if (listCalls === 1) return Promise.resolve(jsonResponse({ pages: [makeSummary(userXPage)], groups: [] }));
+        return userYList.promise;
       }
       if (url === "/api/pages" && init?.method === "POST") {
         return Promise.resolve(jsonResponse({ page: createdPage }));
@@ -2237,19 +2461,25 @@ describe("useNotePages instant switching & prefetch", () => {
     expect(hook.current.pages.map((p) => p.id)).toEqual(["x1"]);
     expect(getCachedWorkspacePages()?.map((p) => p.id)).toEqual(["x1"]);
 
-    // Another tab switches accounts -> dialog caches clear, while the active used workspace keeps X's list.
+    // Another tab switches accounts -> both dialog cache and active workspace list clear immediately.
+    storage.set(IDENTITY_CHANGE_STORAGE_KEY, "y");
     fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
-    await flushMicrotasks();
     expect(getCachedWorkspacePages()).toBeNull();
-    expect(hook.current.pages.map((p) => p.id)).toEqual(["x1"]);
+    hook.rerender();
+    expect(hook.current.pages).toEqual([]);
+    await flushMicrotasks();
+    expect(listCalls).toBe(2);
 
-    // Creating a page in this tab mutates hook.pages (which still contains X's page),
-    // but must NOT write the mixed/old-identity list back into the dialog cache.
+    // User Y's empty list resolves, then Y creates a page -> neither hook.pages nor dialog cache ever contains X's page.
+    userYList.resolve(jsonResponse({ pages: [], groups: [] }));
+    await flushMicrotasks();
+    expect(hook.current.pages).toEqual([]);
+    expect(getCachedWorkspacePages()).toEqual([]);
+
     await hook.current.create();
     await flushMicrotasks();
-    expect(hook.current.pages.map((p) => p.id)).toContain("x1");
-    expect(hook.current.pages.map((p) => p.id)).toContain("y1");
-    expect(getCachedWorkspacePages()).toBeNull();
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["y1"]);
+    expect(getCachedWorkspacePages()?.map((p) => p.id)).toEqual(["y1"]);
   });
 
   it("keeps groupId and projectId in sync when a stale list reload overlaps a cross-project move", async () => {
@@ -3216,7 +3446,7 @@ describe("useNotePages render isolation", () => {
         const saved = { ...makeSummary(page1), title: body.title, version: (body.version ?? 1) + 1, updatedAt: "2026-12-10T00:05:00.000Z" };
         return Promise.resolve(jsonResponse({ version: saved.version, page: saved }));
       }
-      if (url === "/api/pages/p1") return Promise.resolve(jsonResponse({ page: page1 }));
+      if (url === "/api/pages/p1") return Promise.resolve(jsonResponse({ page: patchMode === "conflict" ? serverConflict : page1 }));
       return Promise.reject(new Error(`unexpected ${url}`));
     }));
 
@@ -3293,7 +3523,7 @@ describe("useNotePages render isolation", () => {
         }
         return Promise.resolve(jsonResponse({ error: "Conflict", page: serverLatest }, 409));
       }
-      if (url === "/api/pages/p1") return Promise.resolve(jsonResponse({ page: page1 }));
+      if (url === "/api/pages/p1") return Promise.resolve(jsonResponse({ page: patchMode === "conflict" ? serverLatest : page1 }));
       return Promise.reject(new Error(`unexpected ${url}`));
     }));
 
@@ -4485,8 +4715,10 @@ describe("useNotePages recovered drafts the server already holds", () => {
     expect(hook.current.active!.readCurrent().content.blocks).toEqual(x.blocks);
   });
 
-  it("reads the page again once when the open joined a prefetch that started before the newer version was saved", async () => {
+  it.each([false, true])("rechecks an in-flight prefetch before recovering a newer undo (response lost %s)", async lost => {
     const { storage } = createFakeBrowser();
+    resetPersistentCacheForTests({ backend: memoryCacheBackend() });
+    onTestFinished(() => resetPersistentCacheForTests());
     const x = savedNote(5);
     const server = stubVersionedServer(x);
     const serve = vi.mocked(fetch).getMockImplementation()!;
@@ -4500,7 +4732,14 @@ describe("useNotePages recovered drafts the server already holds", () => {
     await flushMicrotasks();
     hook.current.prefetch("a", true);
     server.page = withText(x, "Y from the other tab", 6);
-    const draft = draftJson(x, 6);
+    const draft = lost
+      ? JSON.stringify({ ...JSON.parse(draftJson(x, 5)), recoveryId: "in-flight" })
+      : draftJson(x, 6);
+    if (lost) {
+      expect(currentIdentityScope()).toBeTruthy();
+      recordUnconfirmedSave(currentIdentityScope(), "a", 5, server.page, "in-flight");
+      expect(storage.has(UNCONFIRMED_SAVE_PREFIX + "a:in-flight")).toBe(true);
+    }
     storage.set(NOTE_KEY, draft);
     const opening = hook.current.select("a", "push");
     await flushMicrotasks();
@@ -4509,7 +4748,7 @@ describe("useNotePages recovered drafts the server already holds", () => {
     await flushMicrotasks();
     expect(gets).toBe(2);
     expect(hook.current.active!.readCurrent()).toMatchObject({ status: "pending", version: 6, dirty: true });
-    expect(storage.get(NOTE_KEY)).toBe(draft);
+    expect(JSON.parse(storage.get(NOTE_KEY)!)).toMatchObject({ version: 6, blocks: x.blocks });
     await vi.advanceTimersByTimeAsync(1100);
     await flushMicrotasks();
     expect(server.page).toMatchObject({ version: 7, blocks: x.blocks });
@@ -4643,7 +4882,98 @@ describe("useNotePages recovered drafts the server already holds", () => {
     expect(server.patches).toEqual([]);
   });
 
-  it("does the same for a whiteboard undo draft newer than the prefetched body", async () => {
+  it.each(["old-saved", "new-saved", "unreadable"])("checks the other tab's newer draft before using a prefetch (primary %s)", async (first) => {
+    const { storage } = createFakeBrowser();
+    const oldPage = savedNote(5);
+    const server = stubVersionedServer(oldPage);
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    hook.current.prefetch("a", true);
+    await flushMicrotasks();
+    expect(hook.current.hasCached("a")).toBe(true);
+
+    server.page = withText(oldPage, "Saved by the second tab", 6);
+    const alternate = NOTE_KEY + ":tab:other";
+    storage.set(NOTE_KEY, first === "unreadable" ? "{" : draftJson(first === "old-saved" ? oldPage : server.page, 5));
+    storage.set(alternate, draftJson(oldPage, 6));
+    await hook.current.select("a", "push");
+    await flushMicrotasks();
+    expect(hook.current.active!.readCurrent()).toMatchObject({ version: 6, status: "pending", dirty: true, content: { blocks: oldPage.blocks } });
+    expect(storage.has(alternate)).toBe(true);
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(server.patches).toHaveLength(1);
+    expect(server.patches[0]).toMatchObject({ version: 6, blocks: oldPage.blocks });
+    expect(storage.has(alternate)).toBe(false);
+    expect(storage.has(NOTE_KEY)).toBe(first === "unreadable");
+  });
+
+  it.each([false, true])("preserves an undo to the cached content after a lost acknowledgement (second slot %s)", async second => {
+    const { storage } = createFakeBrowser();
+    resetPersistentCacheForTests({ backend: memoryCacheBackend() });
+    try {
+      const x = savedNote(5);
+      const server = stubVersionedServer(x);
+      const hook = hookRuntime.mount(() => useNotePages(true));
+      await flushMicrotasks();
+      hook.current.prefetch("a", true);
+      await flushMicrotasks();
+      expect(hook.current.hasCached("a")).toBe(true);
+      server.page = withText(x, "Save landed but the reply was lost", 6);
+      const scope = currentIdentityScope();
+      expect(scope).toBeTruthy();
+      recordUnconfirmedSave(scope, "a", 5, server.page, "undo");
+      storage.set(NOTE_KEY, JSON.stringify({ ...JSON.parse(draftJson(x, 5)), recoveryId: "undo" }));
+      if (second) storage.set(NOTE_KEY + ":tab:other", draftJson(server.page, 6));
+      await hook.current.select("a", "push");
+      await flushMicrotasks();
+      expect(hook.current.active!.readCurrent()).toMatchObject({ version: 6, status: "pending", content: { blocks: x.blocks } });
+      await vi.advanceTimersByTimeAsync(1200);
+      expect(server.page).toMatchObject({ version: 7, blocks: x.blocks });
+    } finally { resetPersistentCacheForTests(); }
+  });
+
+  it.each(["", ":tab:other"])("can open a prefetched board offline despite an invalid higher draft (slot %s)", async suffix => {
+    const { storage } = createFakeBrowser();
+    const board: NotePage = { ...makePage("w", "Board", 5), kind: "whiteboard", data: { elements: [] } };
+    stubVersionedServer(board);
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    hook.current.prefetch("w", true);
+    await flushMicrotasks();
+    expect(hook.current.hasCached("w")).toBe(true);
+    const key = CANVAS_DRAFT_PREFIX + "w" + suffix;
+    storage.set(key, JSON.stringify({ version: 6, title: "Board", data: null }));
+    vi.mocked(fetch).mockRejectedValue(new TypeError("offline"));
+    await hook.current.select("w", "push");
+    await flushMicrotasks();
+    expect(hook.current.active?.readCurrent()).toMatchObject({ version: 5, status: "saved", dirty: false });
+    expect(storage.has(key)).toBe(false);
+  });
+
+  it("keeps both tabs' work when neither backup matches a confirmed page", async () => {
+    const { storage } = createFakeBrowser();
+    const x = savedNote(5);
+    const server = stubVersionedServer(x);
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    hook.current.prefetch("a", true);
+    await flushMicrotasks();
+    server.page = withText(x, "Changed on a third device", 6);
+    const first = draftJson(withText(x, "Unsaved first tab", 5), 5);
+    const second = draftJson(withText(x, "Unsaved second tab", 6), 6);
+    storage.set(NOTE_KEY, first);
+    storage.set(NOTE_KEY + ":tab:second", second);
+    await hook.current.select("a", "push");
+    await vi.advanceTimersByTimeAsync(1200);
+    await flushMicrotasks();
+    expect(hook.current.active!.readCurrent()).toMatchObject({ status: "conflict", version: 6, dirty: true });
+    expect(server.patches).toEqual([]);
+    expect(storage.get(NOTE_KEY)).toBe(first);
+    expect(storage.get(NOTE_KEY + ":tab:second")).toBe(second);
+  });
+
+  it.each(["", ":tab:other", ":tab:after-empty"])("restores a whiteboard undo draft ahead of the prefetched body (slot %s)", async (suffix) => {
     const { storage } = createFakeBrowser();
     const x: NotePage = { ...makePage("w", "Board", 5), kind: "whiteboard", icon: "🧪", data: { elements: [{ id: "e1", type: "rectangle", x: 10, y: 20, boundElements: null }] } };
     const server = stubVersionedServer(x);
@@ -4653,7 +4983,10 @@ describe("useNotePages recovered drafts the server already holds", () => {
     await flushMicrotasks();
     expect(hook.current.hasCached("w")).toBe(true);
     server.page = { ...x, data: { elements: [{ id: "e1", type: "rectangle", x: 10, y: 99, boundElements: null }] }, version: 6 };
-    const draftKey = CANVAS_DRAFT_PREFIX + "w";
+    const primary = CANVAS_DRAFT_PREFIX + "w";
+    const draftKey = primary + suffix;
+    if (suffix) storage.set(primary, JSON.stringify({ version: 5, title: "Board", icon: "🧪", data: x.data }));
+    if (suffix === ":tab:after-empty") storage.set(primary, "");
     const draft = JSON.stringify({ version: 6, title: "Board", icon: "🧪", data: x.data });
     storage.set(draftKey, draft);
     await hook.current.select("w", "push");
@@ -4667,6 +5000,29 @@ describe("useNotePages recovered drafts the server already holds", () => {
     expect(server.patches[0]).toMatchObject({ version: 6, data: x.data });
     expect(server.page).toMatchObject({ version: 7, data: x.data });
     expect(storage.has(draftKey)).toBe(false);
+  });
+
+  it("does not pair a parsed whiteboard with another tab's later backup when cleaning up", async () => {
+    const { storage } = createFakeBrowser();
+    const board: NotePage = { ...makePage("w", "Board", 5), kind: "whiteboard", data: { elements: [] } };
+    stubVersionedServer(board);
+    const key = CANVAS_DRAFT_PREFIX + "w";
+    const newer = JSON.stringify({ version: 5, title: "Newer sketch", data: board.data });
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    hook.current.prefetch("w", true);
+    await flushMicrotasks();
+    storage.set(key, JSON.stringify({ version: 5, title: "Board", data: board.data }));
+    setCanvasDraftParserLoaderForTests(async () => ({
+      parseCanvasDraft(...args) {
+        const parsed = realCanvasDraftParser.parseCanvasDraft(...args);
+        storage.set(key, newer);
+        return parsed;
+      },
+    }));
+    await hook.current.select("w", "push");
+    await flushMicrotasks();
+    expect(storage.get(key)).toBe(newer);
   });
 
   it("does not remove a same-content draft another tab rewrote at a newer version just before the cleanup", async () => {
@@ -5078,36 +5434,56 @@ describe("useNotePages keeps the page list in step with other tabs", () => {
     expect(hook.current.activeId).toBe("n");
   });
 
-  it("ignores a read that finishes after the identity changed in another tab, and stops reading that list", async () => {
-    const { fakeWindow } = createFakeBrowser();
+  it("ignores a stale revalidation read after cross-tab identity change and reloads cleanly for the new identity", async () => {
+    const { fakeWindow, storage } = createFakeBrowser();
     const alpha = makePage("a", "Alpha", 1);
-    const other = makePage("x", "Other account", 1);
+    const staleOther = makePage("stale-a", "Stale Alpha", 1);
+    const freshB = makePage("b", "Account B", 1);
+    const freshBUpdated = makePage("b2", "Account B 2", 1);
     const pendingList = deferred<Response>();
+    const nextAccountList = deferred<Response>();
     let listCalls = 0;
     vi.stubGlobal("fetch", vi.fn((url: string) => {
       if (url === "/api/pages") {
         listCalls += 1;
         if (listCalls === 1) return Promise.resolve(jsonResponse({ pages: [makeSummary(alpha)], groups: [] }));
         if (listCalls === 2) return pendingList.promise;
-        return Promise.resolve(jsonResponse({ pages: [makeSummary(other)], groups: [] }));
+        if (listCalls === 3) return nextAccountList.promise;
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(freshB), makeSummary(freshBUpdated)], groups: [] }));
       }
       return Promise.reject(new Error(`unexpected ${url}`));
     }));
     const hook = hookRuntime.mount(() => useNotePages(true));
     await flushMicrotasks();
+    expect(ids(hook.current.pages)).toEqual(["a"]);
     await vi.advanceTimersByTimeAsync(2000);
     receiveRemotePageListChangeForTests();
     await settleRead();
     expect(listCalls).toBe(2);
+
+    storage.set(IDENTITY_CHANGE_STORAGE_KEY, "b");
     fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
-    pendingList.resolve(jsonResponse({ pages: [makeSummary(other)], groups: [] }));
+    // Old list clears immediately before the new identity's list arrives.
+    hook.rerender();
+    expect(ids(hook.current.pages)).toEqual([]);
+    await flushMicrotasks();
+    expect(listCalls).toBe(3);
+
+    // Late resolution of A's revalidation read must be discarded.
+    pendingList.resolve(jsonResponse({ pages: [makeSummary(staleOther)], groups: [] }));
     await settleRead(0);
-    expect(ids(hook.current.pages)).toEqual(["a"]);
-    const callsAfter = listCalls;
+    expect(ids(hook.current.pages)).toEqual([]);
+
+    // New identity's list arrives cleanly and subsequent remote updates keep syncing for B.
+    nextAccountList.resolve(jsonResponse({ pages: [makeSummary(freshB)], groups: [] }));
+    await flushMicrotasks();
+    expect(ids(hook.current.pages)).toEqual(["b"]);
+
+    await vi.advanceTimersByTimeAsync(2000);
     receiveRemotePageListChangeForTests();
-    await settleRead(20_000);
-    expect(listCalls).toBe(callsAfter);
-    expect(ids(hook.current.pages)).toEqual(["a"]);
+    await settleRead();
+    expect(listCalls).toBe(4);
+    expect(ids(hook.current.pages)).toEqual(["b", "b2"]);
   });
 
   it("keeps the list without an error banner when a read fails, and retries shortly after", async () => {
@@ -5560,5 +5936,1029 @@ describe("useNotePages leave-page save reliability", () => {
       expect(queue2.readCurrent().latest?.title).toBe(serverPage.title);
       hookRuntime.reset();
     }
+  });
+
+  it("ignores a delayed leave-save response that resolves after loadLatest replaced the page (Bug 1a)", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const note = makePage("p1", "Initial", 0);
+    const leaveResp = deferred<Response>();
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return Promise.resolve(jsonResponse({ pages: [makeSummary(note)], groups: [] }));
+      if (url === "/api/pages/p1" && method === "GET") return Promise.resolve(jsonResponse({ page: note }));
+      if (url === "/api/pages/p1" && method === "PATCH") return leaveResp.promise;
+      return Promise.reject(new Error(`unexpected ${method} ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("p1", "push");
+    await settle();
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Stale Leave Draft" });
+    browser.setDocumentVisibility("hidden");
+    await settle(1);
+
+    // While the leave save is still in flight, loadLatest replaces the page with v1 ("Restored").
+    const restored = makePage("p1", "Restored", 1);
+    (queue as NoteSaveQueue).loadLatest(restored);
+    await settle();
+    expect(queue.readCurrent()).toMatchObject({ version: 1, dirty: false });
+    expect(queue.readCurrent().content.title).toBe("Restored");
+
+    // Delayed leave-save response resolves with v1 ("Stale Leave Draft"). Must NOT overwrite "Restored"!
+    leaveResp.resolve(jsonResponse({ version: 1, page: makeSummary(makePage("p1", "Stale Leave Draft", 1)) }));
+    await settle();
+    expect(queue.readCurrent().content.title).toBe("Restored");
+    expect(queue.readCurrent().page.title).toBe("Restored");
+    expect(hook.current.pages.find((p) => p.id === "p1")?.title).toBe("Restored");
+  });
+
+  it("rebases or adopts cleanly during background revalidation instead of reporting false conflicts for own lost saves (Bug 2a)", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages");
+    let serverP1 = makePage("p1", "Start", 1);
+    const p2 = makePage("p2", "Other", 1);
+    let patchMode: "drop-after-commit" | "online" = "drop-after-commit";
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return Promise.resolve(jsonResponse({ pages: [makeSummary(serverP1), makeSummary(p2)], groups: [] }));
+      if (url === "/api/pages/p1" && method === "GET") return Promise.resolve(jsonResponse({ page: serverP1 }));
+      if (url === "/api/pages/p2" && method === "GET") return Promise.resolve(jsonResponse({ page: p2 }));
+      if (url === "/api/pages/p1" && method === "PATCH") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { title: string; version: number };
+        if (patchMode === "drop-after-commit") {
+          patchMode = "online";
+          serverP1 = { ...serverP1, title: body.title, version: body.version + 1 };
+          return Promise.reject(new TypeError("Failed to fetch"));
+        }
+        if (body.version !== serverP1.version) return Promise.resolve(jsonResponse({ error: "Conflict", page: serverP1 }, 409));
+        serverP1 = { ...serverP1, title: body.title, version: body.version + 1 };
+        return Promise.resolve(jsonResponse({ version: serverP1.version, page: makeSummary(serverP1) }));
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("p1", "push");
+    await settle();
+    const q1 = hook.current.active!;
+    q1.edit({ ...q1.readCurrent().content, title: "Part A" });
+    expect(await q1.flush()).toBe(false);
+    // User keeps editing after lost reply, switches to p2, then returns to p1 (triggers background GET revalidation).
+    q1.edit({ ...q1.readCurrent().content, title: "Part A + B" });
+    await hook.current.select("p2", "push");
+    await settle();
+    await hook.current.select("p1", "push");
+    await settle();
+
+    expect(q1.readCurrent().status).not.toBe("conflict");
+    expect(q1.readCurrent().version).toBe(2);
+    expect(await q1.flush()).toBe(true);
+    expect(q1.readCurrent()).toMatchObject({ status: "saved", version: 3, dirty: false });
+    expect(serverP1.title).toBe("Part A + B");
+  });
+
+  it("includes canvas data on a title-only leave-save redispatch during pagehide(persisted=true) so alreadySaved hash check succeeds (Bug 4a)", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const boardData = { elements: [{ id: "e1", type: "text", text: "Hello" }] };
+    const board: NotePage = { ...makePage("w1", "Board", 1), kind: "whiteboard", data: boardData };
+    const inFlightPatch = deferred<Response>();
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return Promise.resolve(jsonResponse({ pages: [makeSummary(board)], groups: [] }));
+      if (url === "/api/pages/w1" && method === "GET") return Promise.resolve(jsonResponse({ page: board }));
+      if (url === "/api/pages/w1" && method === "PATCH") {
+        if ((init as RequestInit | undefined)?.keepalive) {
+          return Promise.resolve(jsonResponse({ version: 2, page: makeSummary({ ...board, title: "Renamed Board", version: 2 }) }));
+        }
+        return inFlightPatch.promise;
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${url}`));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("w1", "push");
+    await settle();
+    const queue = hook.current.active!;
+    // Title-only change (data unchanged), start normal save in flight, then pagehide fires.
+    queue.edit({ ...queue.readCurrent().content, title: "Renamed Board" });
+    void queue.flush();
+    await flushMicrotasks(2);
+    browser.fakeWindow.dispatchEvent(new Event("pagehide"));
+    await settle();
+
+    const keepaliveCalls = patchesOf(fetchMock, "w1").filter((entry) => entry.keepalive);
+    expect(keepaliveCalls).toHaveLength(1);
+    expect(keepaliveCalls[0].body.data).toEqual(boardData);
+    inFlightPatch.resolve(jsonResponse({ version: 2, page: makeSummary({ ...board, title: "Renamed Board", version: 2 }) }));
+    await settle();
+  });
+
+  it("clears unconfirmed save storage when notefable:leave-save-done removes the matching draft (Bug 4c)", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    stubServiceWorker();
+    const note = makePage("p1", "Memo", 0);
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return Promise.resolve(jsonResponse({ pages: [makeSummary(note)], groups: [] }));
+      if (url === "/api/pages/p1" && method === "GET") return Promise.resolve(jsonResponse({ page: note }));
+      if (url === "/api/pages/p1" && method === "PATCH") return Promise.reject(new TypeError("offline"));
+      return Promise.reject(new Error(`unexpected ${method} ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("p1", "push");
+    await settle();
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Offline Edit" });
+    expect(await queue.flush()).toBe(false);
+    const draftKey = "notefable:page-draft:v1:p1";
+    const rawDraft = browser.storage.get(draftKey)!;
+    expect(rawDraft).toBeTruthy();
+    const confirmation = UNCONFIRMED_SAVE_PREFIX + "p1:" + JSON.parse(rawDraft).recoveryId;
+    expect(browser.storage.has(confirmation)).toBe(true);
+
+    // Unmount and remount cleanly on the workspace root (no dirty queue in memory), then SW delivers leave-save-done for that exact draft.
+    hookRuntime.reset();
+    browser.fakeWindow.location.href = "https://app.notefable.com/app?view=pages";
+    const hook2 = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    void hook2;
+    sendDone({ pageId: "p1", draftKey, draftFingerprint: draftFingerprint(rawDraft), savedVersion: 1, page: makeSummary({ ...note, title: "Offline Edit", version: 1 }) });
+    await settle();
+
+    expect(browser.storage.has(draftKey)).toBe(false);
+    expect(browser.storage.has(confirmation)).toBe(false);
+  });
+
+  it("routes changeIcon through a cached background queue instead of bypassing to PUT /icon and causing a self-inflicted 409 (Bug 5a)", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages");
+    let serverP1 = makePage("p1", "Page 1", 1);
+    const p2 = makePage("p2", "Page 2", 1);
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      calls.push(`${method} ${url}`);
+      if (url === "/api/pages" && method === "GET") return Promise.resolve(jsonResponse({ pages: [makeSummary(serverP1), makeSummary(p2)], groups: [] }));
+      if (url === "/api/pages/p1" && method === "GET") return Promise.resolve(jsonResponse({ page: serverP1 }));
+      if (url === "/api/pages/p2" && method === "GET") return Promise.resolve(jsonResponse({ page: p2 }));
+      if (url === "/api/pages/p1" && method === "PATCH") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { title: string; icon: string | null; version: number };
+        serverP1 = { ...serverP1, title: body.title, icon: body.icon, version: body.version + 1 };
+        return Promise.resolve(jsonResponse({ version: serverP1.version, page: makeSummary(serverP1) }));
+      }
+      if (url === "/api/pages/p1/icon" && method === "PUT") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { icon: string | null };
+        serverP1 = { ...serverP1, icon: body.icon, version: serverP1.version + 1 };
+        return Promise.resolve(jsonResponse({ page: serverP1 }));
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("p1", "push");
+    await settle();
+    const q1 = hook.current.active!;
+    q1.edit({ ...q1.readCurrent().content, title: "Unsaved Title" });
+    // Switch away to p2 while p1 still has an unsaved edit in its cached queue.
+    await hook.current.select("p2", "push");
+    await settle();
+
+    // Change p1's icon from the sidebar: should edit p1's cached queue, NOT call PUT /icon (which would bump version and conflict q1).
+    expect(await hook.current.changeIcon("p1", "🚀")).toBe(true);
+    await settle();
+    expect(calls).not.toContain("PUT /api/pages/p1/icon");
+    expect(q1.readCurrent().status).not.toBe("conflict");
+    expect(q1.readCurrent().content).toMatchObject({ title: "Unsaved Title", icon: "🚀" });
+  });
+
+  it("continues saving an open note if the sign-in redirect never leaves this tab", async () => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    const page = makePage("p1", "Initial");
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") {
+        const saved = { ...page, ...JSON.parse(String(init.body)), version: 2 };
+        return jsonResponse({ version: 2, page: makeSummary(saved) });
+      }
+      return jsonResponse({ pages: [makeSummary(page)], groups: [], page });
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    const queue = hook.current.active!;
+    markAuthRedirectPending();
+    queue.edit({ ...queue.readCurrent().content, title: "Still editing" });
+    await vi.advanceTimersByTimeAsync(1100);
+    await settle();
+    expect(queue.readCurrent()).toMatchObject({ status: "saved", version: 2, content: { title: "Still editing" } });
+    expect(storage.has("notefable:page-draft:v1:p1")).toBe(false);
+  });
+
+  it("restarts a first workspace load when the account check rejects the cached owner", async () => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    storage.set(IDENTITY_HINT_KEY, "1");
+    verifyPersistentCacheAccount("user:0000000000000001");
+    const initial = deferred<Response>();
+    const correct = makePage("new", "New account");
+    const requests = vi.fn()
+      .mockReturnValueOnce(initial.promise)
+      .mockImplementation(async () => jsonResponse({ pages: [makeSummary(correct)], groups: [] }));
+    vi.stubGlobal("fetch", requests);
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    expect(requests).toHaveBeenCalledTimes(1);
+    expect(verifyPersistentCacheAccount("guest")).toBe(true);
+    initial.resolve(jsonResponse({ pages: [makeSummary(makePage("old", "Earlier owner"))], groups: [] }));
+    await settle();
+    expect(hook.current).toMatchObject({ listLoading: false, listLoaded: true, pages: [{ id: "new" }] });
+    expect(requests).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([false, true])("preserves the original bytes of a repaired conflict while verifying the owner (same as remote %s)", async (matches) => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    storage.set(IDENTITY_HINT_KEY, "1");
+    verifyPersistentCacheAccount("user:0000000000000001");
+    const server = makePage("p1", "Server", 2);
+    const original = JSON.stringify({ title: "Local", version: 1, blocks: [
+      { id: "p", type: "paragraph", props: { textColor: "#333" }, content: [], children: [] },
+    ] });
+    if (matches) {
+      server.title = "Local";
+      server.blocks = [{ id: "p", type: "paragraph", props: { textColor: "default" }, content: [], children: [] }] as unknown as NotePage["blocks"];
+    }
+    const key = "notefable:page-draft:v1:p1";
+    storage.set(key, original);
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ pages: [makeSummary(server)], groups: [], page: server })));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    expect(hook.current.active?.readCurrent().status).toBe("conflict");
+    expect(verifyPersistentCacheAccount("guest")).toBe(true);
+    await settle();
+    expect(hook.current.active?.readCurrent().status).toBe("conflict");
+    expect(storage.get(key)).toBe(original);
+  });
+
+  it("reuses a copy ID created after repair but drops the one from the invalid input", async () => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    storage.set(IDENTITY_HINT_KEY, "1");
+    verifyPersistentCacheAccount("user:0000000000000001");
+    const server = makePage("p1", "Server", 2);
+    const original = JSON.stringify({ title: "Local", version: 1, copyRequestId: "pre-repair", blocks: [
+      { id: "p", type: "paragraph", props: { textColor: "#333" }, content: [], children: [] },
+    ] });
+    storage.set("notefable:page-draft:v1:p1", original);
+    const copies: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        copies.push(JSON.parse(String(init.body)).clientRequestId);
+        throw new TypeError("Lost response");
+      }
+      return jsonResponse({ pages: [makeSummary(server)], groups: [], page: server });
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.create(true);
+    expect(copies).toHaveLength(1);
+    expect(copies[0]).not.toBe("pre-repair");
+    expect(verifyPersistentCacheAccount("guest")).toBe(true);
+    await settle();
+    await hook.current.create(true);
+    expect(copies).toEqual([copies[0], copies[0]]);
+  });
+
+  it.each(["alternate", "oversize"])("retains the exact live %s draft on revalidation despite an unusable disk recovery path", async (mode) => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    storage.set(IDENTITY_HINT_KEY, "1");
+    verifyPersistentCacheAccount("user:0000000000000001");
+    const page = makePage("p1", "Initial");
+    const key = "notefable:page-draft:v1:p1";
+    const blocked = deferred<Response>();
+    let verifying = false;
+    const listing = () => jsonResponse({ pages: [makeSummary(page)], groups: [], page });
+    vi.stubGlobal("fetch", vi.fn(async () => verifying ? blocked.promise : listing()));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    if (mode === "alternate") storage.set(key, JSON.stringify({ title: "Other tab", version: 1, blocks: [] }));
+    const q = hook.current.active!;
+    const content = q.readCurrent().content;
+    const blocks = mode === "oversize" ? [{ type: "paragraph", id: "large", props: {}, children: [],
+      content: [{ type: "text", text: "a".repeat(MAX_NOTE_BYTES), styles: {} }] }] as unknown as NotePage["blocks"] : [];
+    q.edit({ ...content, title: "My edit", blocks });
+    await settle();
+    const keys = [...storage.keys()].filter(k => k.startsWith(key));
+    expect(keys).toHaveLength(mode === "alternate" ? 2 : 1);
+    verifying = true;
+    expect(verifyPersistentCacheAccount("guest")).toBe(true);
+    await settle();
+    const leaving = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    expect.soft(leaving.defaultPrevented).toBe(true);
+    blocked.resolve(listing());
+    await settle();
+    expect(hook.current.active?.readCurrent().content.title).toBe("My edit");
+    expect(hook.current.active?.readCurrent().content.blocks.length).toBe(blocks.length);
+    if (mode === "alternate") expect(storage.get(key)).toContain("Other tab");
+  });
+
+  it("preserves a newer undo even if it looks exactly like an older backup superseded by a leave save", async () => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    stubServiceWorker();
+    const key = "notefable:page-draft:v1:p1";
+    const server = makePage("p1", "Initial", 1);
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => init?.method === "PATCH"
+      ? jsonResponse({ error: "Undo not saved" }, 503)
+      : jsonResponse({ pages: [makeSummary(server)], groups: [], page: server })));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    const queue = hook.current.active!;
+    const first = { ...queue.readCurrent().content, title: "A" };
+    queue.edit(first);
+    const old = storage.get(key)!;
+    const write = localStorage.setItem;
+    localStorage.setItem = (k, v) => {
+      if (k === key) throw new Error("Full");
+      write(k, v);
+    };
+    queue.edit({ ...first, title: "B" });
+    const sent = JSON.stringify((queue as NoteSaveQueue).draft);
+    localStorage.setItem = write;
+    queue.edit(first);
+    const undo = storage.get(key)!;
+    hookRuntime.reset();
+    hookRuntime.mount(() => useNotePages(false));
+    await settle();
+    expect(storage.get(key)).toBe(undo);
+    sendDone({ pageId: "p1", savedVersion: 2, draftKey: key, draftFingerprint: draftFingerprint(sent), supersededFingerprint: draftFingerprint(old) });
+    await settle();
+    expect(undo).not.toEqual(old);
+    expect(storage.get(key)).toBe(undo);
+  });
+
+  it.each([false, true])("removes exactly the disk predecessor of a confirmed unbacked save (replaced %s)", async (replaced) => {
+    const { storage } = createFakeBrowser();
+    stubServiceWorker();
+    const key = "notefable:page-draft:v1:p1";
+    hookRuntime.mount(() => useNotePages(false));
+    await settle();
+    const old = JSON.stringify({ title: "Older", blocks: [], version: 1 });
+    const incoming = JSON.stringify({ title: "Newer", blocks: [], version: 1 });
+    const other = JSON.stringify({ title: "Independent", blocks: [], version: 1 });
+    storage.set(key, replaced ? other : old);
+    sendDone({ pageId: "p1", savedVersion: 2, draftKey: key,
+      draftFingerprint: draftFingerprint(incoming), supersededFingerprint: draftFingerprint(old) });
+    await settle();
+    expect(storage.get(key)).toBe(replaced ? other : undefined);
+  });
+
+  it("retires a confirmed background draft even during a delayed ownership check", async () => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    storage.set(IDENTITY_HINT_KEY, "1");
+    stubServiceWorker();
+    verifyPersistentCacheAccount("user:0000000000000001");
+    const page = makePage("p1", "Initial");
+    const other = makePage("p2", "Second");
+    const next = makePage("p1", "After confirmation", 3);
+    const blocked = deferred<Response>();
+    let verifying = false;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url === "/api/pages/p1") return jsonResponse({ page: verifying ? next : page });
+      if (url === "/api/pages/p2") return jsonResponse({ page: other });
+      return verifying ? blocked.promise : jsonResponse({ pages: [page, other].map(makeSummary), groups: [] });
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("p1", "none");
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Sent before revalidation" });
+    await hook.current.select("p2", "none");
+    const draftKey = "notefable:page-draft:v1:p1";
+    const fp = draftFingerprint(storage.get(draftKey)!);
+    verifying = true;
+    expect(verifyPersistentCacheAccount("guest")).toBe(true);
+    await settle();
+    sendDone({ pageId: "p1", savedVersion: 2, draftKey, draftFingerprint: fp });
+    await settle();
+    blocked.resolve(jsonResponse({ pages: [next, other].map(makeSummary), groups: [] }));
+    await settle();
+    const after = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(after);
+    expect(after.defaultPrevented).toBe(false);
+    await hook.current.select("p1", "none");
+    await settle();
+    expect(hook.current.active?.readCurrent()).toMatchObject({ status: "saved", content: { title: "After confirmation" } });
+  });
+
+  it.each(["same", "different", "conflict", "split"])("rechecks a %s page before restoring memory-only edits after a cache mismatch", async (mode) => {
+    const split = mode === "split";
+    const { storage } = createFakeBrowser("https://app.notefable.com/app" + (split ? "?chat=x" : "?view=pages&page=p1"));
+    storage.set(IDENTITY_HINT_KEY, "1");
+    verifyPersistentCacheAccount("user:0000000000000001");
+    const before = makePage("p1", "Initial");
+    const next = mode === "different" ? makePage("p2", "Another account")
+      : mode === "conflict" ? makePage("p1", "Elsewhere", 2) : before;
+    const blocked = deferred<Response>();
+    let verifying = false;
+    const writes: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") {
+        writes.push(url);
+        return jsonResponse({ page: makeSummary({ ...before, title: "Memory only", version: 2 }), version: 2 });
+      }
+      if (url === "/api/pages/p1") return jsonResponse({ page: next });
+      return verifying ? blocked.promise : jsonResponse({ pages: [makeSummary(before)], groups: [], page: before });
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    if (split) await hook.current.select("p1", "none");
+    const queue = hook.current.active!;
+    const set = localStorage.setItem;
+    localStorage.setItem = (key, value) => {
+      if (key.includes("page-draft")) throw new Error("Storage full");
+      set(key, value);
+    };
+    queue.edit({ ...queue.readCurrent().content, title: "Memory only" });
+    await settle();
+    expect(hook.current.backupError).toBeTruthy();
+    verifying = true;
+    expect(verifyPersistentCacheAccount("guest")).toBe(true);
+    await settle();
+    expect(hook.current.activeId).toBeNull();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(writes).toEqual([]);
+    const leaving = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    expect(leaving.defaultPrevented).toBe(true);
+    blocked.resolve(jsonResponse({ pages: [makeSummary(next)], groups: [], page: next }));
+    await settle();
+    if (mode === "different") {
+      expect(hook.current.activeId).toBeNull();
+      expect(hook.current.pages.map((row) => row.title)).toEqual(["Another account"]);
+    } else {
+      expect(hook.current.active?.readCurrent().content.title).toBe("Memory only");
+      expect(hook.current.backupError).toBeTruthy();
+      if (split) expect(new URL(window.location.href).search).toBe("?chat=x");
+      if (mode === "conflict") expect(hook.current.active?.readCurrent().status).toBe("conflict");
+    }
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(writes).toEqual(mode === "same" || split ? ["/api/pages/p1"] : []);
+    const after = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(after);
+    expect(after.defaultPrevented).toBe(mode === "conflict");
+  });
+
+  it("restores a full size note when only the backup metadata crosses the limit", async () => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    const page = makePage("p1", "Server", 2);
+    const span = { type: "text", text: "", styles: {} };
+    const draft = { title: "Offline", icon: null, cover: null, coverPosition: null, version: 1,
+      blocks: [{ type: "paragraph", id: "p", props: {}, content: [span], children: [] }] };
+    span.text = "x".repeat(MAX_NOTE_BYTES - JSON.stringify(draft).length - 5);
+    expect(validateNoteUpdate(draft).title).toBe("Offline");
+    storage.set("notefable:page-draft:v1:p1", JSON.stringify({ ...draft, recoveryId: "local-edit", copyRequestId: "conflict-copy" }));
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ pages: [makeSummary(page)], groups: [], page })));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    expect(hook.current.active?.readCurrent().content.title).toBe("Offline");
+    expect(hook.current.active?.readCurrent().status).toBe("conflict");
+  });
+
+  it("keeps the other editor's recovery data through AI undo and restore", async () => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const page = makePage("p1", "Proposed");
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ pages: [makeSummary(page)], groups: [], page })));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("p1", "none");
+    const key = "notefable:page-draft:v1:p1:tab:other";
+    const marker = UNCONFIRMED_SAVE_PREFIX + "p1:other";
+    storage.set(key, JSON.stringify({ title: "Other editor", version: 1, blocks: [], recoveryId: "other" }));
+    storage.set(marker, "other-editor-digest");
+    window.dispatchEvent(new CustomEvent(PAGES_TRASHED_EVENT, { detail: { ids: ["p1"] } }));
+    await settle();
+    expect(storage.get(key)).toContain("Other editor");
+    expect(storage.get(marker)).toBe("other-editor-digest");
+    window.dispatchEvent(new CustomEvent("notefable:page-created", { detail: page }));
+    await hook.current.select("p1", "none");
+    await settle();
+    expect(hook.current.active?.readCurrent().content.title).toBe("Other editor");
+  });
+
+  it("does not replace a stroke drawn while the latest conflicting canvas was loading", async () => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const board: NotePage = { ...makePage("w1", "Remote", 2), kind: "whiteboard", data: { elements: [] } };
+    const latest = deferred<Response>();
+    let reads = 0;
+    storage.set(CANVAS_DRAFT_PREFIX + board.id, JSON.stringify({ title: "Earlier draft", version: 1, data: board.data }));
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url === "/api/pages") return jsonResponse({ pages: [makeSummary(board)], groups: [] });
+      return ++reads === 1 ? jsonResponse({ page: board }) : latest.promise;
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("w1", "none");
+    const queue = hook.current.active!;
+    expect(queue.readCurrent().status).toBe("conflict");
+    const reading = hook.current.loadLatest();
+    const stroke = { elements: [{ id: "late-stroke", type: "freedraw" }] };
+    const unregister = registerCanvasFlusher(() => true, () => {
+      queue.edit({ ...queue.readCurrent().content, data: stroke });
+      return false;
+    }, board.id);
+    try {
+      latest.resolve(jsonResponse({ page: { ...board, version: 3 } }));
+      await reading;
+      expect(queue.readCurrent()).toMatchObject({ status: "conflict", content: { data: stroke } });
+      expect(storage.get(CANVAS_DRAFT_PREFIX + board.id)).toContain("late-stroke");
+    } finally { unregister(); }
+  });
+
+  it("pairs the newer canvas draft with a recovery record created after the original reply was lost", async () => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    storage.set(IDENTITY_HINT_KEY, "1");
+    const board: NotePage = { ...makePage("w1", "Original"), kind: "whiteboard", data: { elements: [] } };
+    const reply = deferred<Response>();
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/pages") return jsonResponse({ pages: [makeSummary(board)], groups: [] });
+      if (init?.method === "PATCH") return reply.promise;
+      return jsonResponse({ page: board });
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("w1", "none");
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "A" });
+    const saving = queue.flush();
+    await settle();
+    queue.edit({ ...queue.readCurrent().content, title: "B" });
+    reply.reject(new TypeError("Network error"));
+    await saving;
+    await settle();
+    const backup = JSON.parse(storage.get(CANVAS_DRAFT_PREFIX + board.id)!);
+    expect(backup).toMatchObject({ title: "B", recoveryId: expect.any(String) });
+    expect(storage.has(UNCONFIRMED_SAVE_PREFIX + "w1:" + backup.recoveryId)).toBe(true);
+  });
+
+  it("fetches the latest note after a conflict, retaining both the draft and conflict on a failed or stale read", async () => {
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    const page = makePage("p1", "Original", 1);
+    const known = makePage("p1", "Other edit", 2);
+    let read: () => Promise<Response> = async () => jsonResponse({ page });
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/pages" || url === "/api/pages?include=p1") return jsonResponse({ pages: [makeSummary(page)], groups: [], page });
+      if (url === "/api/pages/p1" && init?.method === "PATCH") return jsonResponse({ error: "Conflict", page: known }, 409);
+      if (url === "/api/pages/p1") return read();
+      throw new Error("Unexpected request " + url);
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "My draft" });
+    expect(await queue.flush()).toBe(false);
+    for (const response of [jsonResponse({ error: "offline" }, 503), jsonResponse({ page })]) {
+      read = async () => response;
+      await hook.current.loadLatest();
+      expect(queue.readCurrent()).toMatchObject({ status: "conflict", latest: known, content: { title: "My draft" } });
+      expect(storage.get("notefable:page-draft:v1:p1")).toContain("My draft");
+    }
+    const delayed = deferred<Response>();
+    read = () => delayed.promise;
+    const load = hook.current.loadLatest();
+    queue.edit({ ...queue.readCurrent().content, title: "Even newer draft" });
+    delayed.resolve(jsonResponse({ page: makePage("p1", "Next", 3) }));
+    await load;
+    expect(queue.readCurrent().content.title).toBe("Even newer draft");
+    read = async () => jsonResponse({ page: makePage("p1", "Now latest", 4) });
+    await hook.current.loadLatest();
+    expect(queue.readCurrent()).toMatchObject({ status: "saved", version: 4, content: { title: "Now latest" } });
+    expect(storage.has("notefable:page-draft:v1:p1")).toBe(false);
+  });
+
+  it("disposes conflicted canvas queue and retries conflict copy at top level when original parent was deleted (Bug 5b)", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const boardData = { elements: [{ id: "e1", type: "text", text: "Mine" }] };
+    const board: NotePage = { ...makePage("w1", "Board", 1), kind: "whiteboard", parentId: "gone-parent", data: boardData };
+    const postBodies: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return Promise.resolve(jsonResponse({ pages: [makeSummary(board)], groups: [] }));
+      if (url === "/api/pages/w1" && method === "GET") return Promise.resolve(jsonResponse({ page: board }));
+      if (url === "/api/pages/w1" && method === "PATCH") {
+        // Return 409 summary without data (standard canvas 409).
+        return Promise.resolve(jsonResponse({ error: "Conflict", page: makeSummary({ ...board, title: "Remote", version: 5 }) }, 409));
+      }
+      if (url === "/api/pages" && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        postBodies.push(body);
+        if (body.parentId === "gone-parent") {
+          return Promise.resolve(jsonResponse({ error: "Page not found." }, 404));
+        }
+        return Promise.resolve(jsonResponse({ page: { ...board, id: "copy-1", title: String(body.title), parentId: null, version: 0 } }, 201));
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("w1", "push");
+    await settle();
+    const q1 = hook.current.active!;
+    q1.edit({ ...q1.readCurrent().content, title: "Conflicted Board" });
+    expect(await q1.flush()).toBe(false);
+    expect(q1.readCurrent().status).toBe("conflict");
+    browser.storage.set(UNCONFIRMED_SAVE_PREFIX + "w1", JSON.stringify({ scope: "guest", pageId: "w1", version: 1, digests: ["x"] }));
+    browser.storage.set(UNCONFIRMED_SAVE_PREFIX + "w1:second", "another tab");
+
+    await hook.current.create(true);
+    await settle();
+
+    // Retried without parentId after 404 on gone-parent, rescuing the draft!
+    expect(postBodies).toHaveLength(2);
+    expect(postBodies[0].parentId).toBe("gone-parent");
+    expect(postBodies[1].parentId).toBeUndefined();
+    expect(postBodies[0].clientRequestId).toEqual(expect.any(String));
+    expect(postBodies[1].clientRequestId).toBe(postBodies[0].clientRequestId);
+    expect(hook.current.activeId).toBe("copy-1");
+    expect(browser.storage.has(UNCONFIRMED_SAVE_PREFIX + "w1")).toBe(false);
+    expect(browser.storage.get(UNCONFIRMED_SAVE_PREFIX + "w1:second")).toBe("another tab");
+    // Old queue must be disposed (editing it is a no-op).
+    const revBefore = q1.readCurrent().version;
+    q1.edit({ ...q1.readCurrent().content, title: "After Dispose" });
+    expect(q1.readCurrent().content.title).toBe("Conflicted Board");
+    expect(q1.readCurrent().version).toBe(revBefore);
+  });
+
+  it("clears stale gone state and updates parentId/projectId when a trashed page is restored via notefable:page-created (Bug 11)", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    let trashed = true;
+    const note: NotePage = { ...makePage("p1", "Child", 1), parentId: "old-parent", groupId: "proj-1", projectId: "proj-1" };
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return Promise.resolve(jsonResponse({ pages: [makeSummary(note)], groups: [] }));
+      if (url === "/api/pages/p1" && method === "GET") return Promise.resolve(jsonResponse({ page: note }));
+      if (url === "/api/pages/p1" && method === "PATCH") {
+        if (trashed) return Promise.resolve(jsonResponse({ error: "Page not found." }, 404));
+        const body = JSON.parse(String(init?.body ?? "{}")) as { title: string; version: number };
+        return Promise.resolve(jsonResponse({ version: body.version + 1, page: makeSummary({ ...note, title: body.title, parentId: null, groupId: "proj-2", projectId: "proj-2", version: body.version + 1 }) }));
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("p1", "push");
+    await settle();
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Unsaved Draft" });
+    expect(await queue.flush()).toBe(false);
+    expect(queue.readCurrent().gone).toBe(true);
+
+    // Page is restored from Trash (parent was still in trash -> moved to top level parentId: null, projectId: "proj-2").
+    trashed = false;
+    const restoredSummary: NotePageSummary = { ...makeSummary(note), parentId: null, groupId: "proj-2", projectId: "proj-2" };
+    browser.fakeWindow.dispatchEvent(new CustomEvent("notefable:page-created", { detail: restoredSummary }));
+    await settle();
+
+    // Existing list entry must reflect restored parentId & projectId, and queue.gone must be cleared so edits save!
+    const listed = hook.current.pages.find((p) => p.id === "p1");
+    expect(listed?.parentId).toBeNull();
+    expect(listed?.projectId).toBe("proj-2");
+    expect(queue.readCurrent().gone).toBe(false);
+    expect(await queue.flush()).toBe(true);
+    expect(queue.readCurrent()).toMatchObject({ status: "saved", version: 2, dirty: false });
+  });
+
+  it("never saves a conflicted subpage copy into the new account's root before call, during flush, or on 404 parent retry", async () => {
+    for (const phase of ["before-call", "during-flush", "before-404-retry"] as const) {
+      const browser = createFakeBrowser("https://app.notefable.com/app?view=pages");
+      const subpage: NotePage = { ...makePage("subA", "Private Child", 1), parentId: "parentA" };
+      const serverConflict: NotePage = { ...subpage, title: "Server Child", version: 2 };
+      const postBodies: Array<Record<string, unknown>> = [];
+      const flushGate = deferred<boolean>();
+      const firstPost = deferred<Response>();
+
+      vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url === "/api/pages" && method === "GET") return Promise.resolve(jsonResponse({ pages: [makeSummary(subpage)], groups: [] }));
+        if (url === "/api/pages/subA" && method === "GET") return Promise.resolve(jsonResponse({ page: subpage }));
+        if (url === "/api/pages/subA" && method === "PATCH") return Promise.resolve(jsonResponse({ error: "Conflict", page: serverConflict }, 409));
+        if (url === "/api/pages" && method === "POST") {
+          postBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+          if (phase === "before-404-retry") return firstPost.promise;
+          return Promise.resolve(jsonResponse({ page: { ...subpage, id: "leaked", parentId: null, version: 0 } }, 201));
+        }
+        return Promise.reject(new Error(`unexpected ${method} ${url}`));
+      }));
+
+      const hook = hookRuntime.mount(() => useNotePages(true));
+      await settle();
+      await hook.current.select("subA", "push");
+      await settle();
+      const q = hook.current.active!;
+      q.edit({ ...q.readCurrent().content, title: "Private Conflicted Draft" });
+      expect(await q.flush()).toBe(false);
+      expect(q.readCurrent().status).toBe("conflict");
+
+      let offFlusher: (() => void) | undefined;
+      if (phase === "before-call") {
+        // Another tab switched accounts before storage event even arrived in this tab.
+        browser.storage.set(IDENTITY_CHANGE_STORAGE_KEY, `switch-${phase}`);
+        await hook.current.create(true);
+        expect(postBodies).toHaveLength(0);
+      } else if (phase === "during-flush") {
+        offFlusher = registerCanvasFlusher(() => flushGate.promise, () => false, "subA");
+        const copying = hook.current.create(true);
+        await settle();
+        browser.storage.set(IDENTITY_CHANGE_STORAGE_KEY, `switch-${phase}`);
+        browser.fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+        flushGate.resolve(true);
+        await copying;
+        expect(postBodies).toHaveLength(0);
+      } else {
+        const copying = hook.current.create(true);
+        await settle();
+        expect(postBodies).toHaveLength(1);
+        expect(postBodies[0].parentId).toBe("parentA");
+        // Cookie switched to B while first POST was in flight -> server returned 404 for parentA.
+        // Must NOT retry POST with parentId: null into B's root!
+        browser.storage.set(IDENTITY_CHANGE_STORAGE_KEY, `switch-${phase}`);
+        firstPost.resolve(jsonResponse({ error: "Parent page not found." }, 404));
+        await copying;
+        expect(postBodies).toHaveLength(1);
+      }
+      offFlusher?.();
+      hookRuntime.reset();
+    }
+  });
+
+  it("keeps conflict copy at root when the page list explicitly has parentId: null instead of falling back to stale queue.page.parentId", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const child: NotePage = { ...makePage("child1", "Private Note", 1), parentId: "public-shared-parent" };
+    const serverConflict: NotePage = { ...child, title: "Server Note", version: 2 };
+    const postBodies: Array<Record<string, unknown>> = [];
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return Promise.resolve(jsonResponse({ pages: [makeSummary(child)], groups: [] }));
+      if (url === "/api/pages/child1" && method === "GET") return Promise.resolve(jsonResponse({ page: child }));
+      if (url === "/api/pages/child1/parent" && method === "PUT") {
+        return Promise.resolve(jsonResponse({ pages: [{ ...makeSummary(child), parentId: null }] }));
+      }
+      if (url === "/api/pages/child1" && method === "PATCH") {
+        return Promise.resolve(jsonResponse({ error: "Conflict", page: serverConflict }, 409));
+      }
+      if (url === "/api/pages" && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        postBodies.push(body);
+        return Promise.resolve(jsonResponse({ page: { ...child, id: "copy-root", title: String(body.title), parentId: null, version: 0 } }, 201));
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("child1", "push");
+    await settle();
+
+    // Move the page to root -> list entry now explicitly has parentId: null while queue.page.parentId is still "public-shared-parent".
+    await hook.current.moveToPage("child1", null);
+    await settle();
+    expect(hook.current.pages.find((p) => p.id === "child1")?.parentId).toBeNull();
+
+    // Trigger conflict and save as new page -> MUST save at root, NEVER back under "public-shared-parent"!
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Secret Draft" });
+    expect(await queue.flush()).toBe(false);
+    expect(queue.readCurrent().status).toBe("conflict");
+
+    await hook.current.create(true);
+    await settle();
+    expect(postBodies).toHaveLength(1);
+    expect(postBodies[0].parentId).toBeUndefined();
+  });
+
+  it("flushes pending canvas strokes to localStorage on cross-tab switch without leaking to B, and isolates late responses and leave saves", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const boardA: NotePage = {
+      ...makePage("wbA", "Board A", 1),
+      kind: "whiteboard",
+      data: { elements: [{ id: "e1", type: "rectangle" }] } as unknown as NotePage["data"],
+    };
+    const noteB = makePage("noteB", "Note B", 1);
+    const latePatch = deferred<Response>();
+    const lateSelect = deferred<Response>();
+    const patchCalls: Array<{ url: string; account: string }> = [];
+    let account: "A" | "B" = "A";
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") {
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(account === "A" ? boardA : noteB)], groups: [] }));
+      }
+      if (url === "/api/pages/wbA" && method === "GET") {
+        return account === "A"
+          ? Promise.resolve(jsonResponse({ page: boardA }))
+          : Promise.resolve(jsonResponse({ error: "Page not found." }, 404));
+      }
+      if (url === "/api/pages/slowA" && method === "GET") return lateSelect.promise;
+      if (url === "/api/pages/noteB" && method === "GET") return Promise.resolve(jsonResponse({ page: noteB }));
+      if (url === "/api/pages/wbA" && method === "PATCH") {
+        patchCalls.push({ url, account });
+        return latePatch.promise;
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("wbA", "push");
+    await settle();
+    const queueA = hook.current.active!;
+    // Register a pending 400ms whiteboard stroke that has not yet called queue.edit().
+    const pendingCanvasData = { elements: [{ id: "e1", type: "rectangle" }, { id: "e2", type: "text", text: "Private stroke A" }] } as unknown as NotePage["data"];
+    let flushedPending = false;
+    const offCanvas = registerCanvasFlusher(
+      () => true,
+      () => {
+        if (!flushedPending) {
+          flushedPending = true;
+          queueA.edit({ ...queueA.readCurrent().content, data: pendingCanvasData });
+        }
+        return false;
+      },
+      "wbA",
+    );
+    // Start a slow select of another A page as well.
+    const slowOpen = hook.current.select("slowA", "push");
+    await flushMicrotasks();
+
+    // Cross-tab switch to B: pending canvas stroke is persisted into localStorage for A, old state exits, B loads Note B.
+    account = "B";
+    browser.storage.set(IDENTITY_CHANGE_STORAGE_KEY, "B");
+    browser.fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+    expect(flushedPending).toBe(true);
+    expect(browser.storage.get(CANVAS_DRAFT_PREFIX + "wbA")).toContain("Private stroke A");
+    hook.rerender();
+    expect(hook.current.activeId).toBeNull();
+    expect(hook.current.pages).toEqual([]);
+    await settle();
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["noteB"]);
+
+    // Pagehide / visibilitychange / online under B must NEVER dispatch a leave-save or PATCH for A's whiteboard.
+    browser.setDocumentVisibility("hidden");
+    browser.fakeWindow.dispatchEvent(new Event("pagehide"));
+    browser.fakeWindow.dispatchEvent(new Event("online"));
+    await settle();
+    expect(patchCalls).toEqual([]);
+
+    // Late resolution of A's slow select & late PATCH must not pollute B.
+    lateSelect.resolve(jsonResponse({ page: makePage("slowA", "Stale Slow A", 1) }));
+    latePatch.resolve(jsonResponse({ version: 2, page: makeSummary({ ...boardA, version: 2 }) }));
+    await slowOpen;
+    await settle();
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["noteB"]);
+    expect(hook.current.activeId).toBeNull();
+
+    // Even if B opens A's old page id and gets 404, A's local draft stays preserved in localStorage!
+    expect(await hook.current.select("wbA", "none")).toBe(false);
+    expect(browser.storage.get(CANVAS_DRAFT_PREFIX + "wbA")).toContain("Private stroke A");
+
+    offCanvas();
+    // Switching back to A lets A recover the flushed canvas draft cleanly.
+    account = "A";
+    browser.storage.set(IDENTITY_CHANGE_STORAGE_KEY, "A-again");
+    browser.fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+    await settle();
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["wbA"]);
+    await hook.current.select("wbA", "push");
+    await settle();
+    expect(JSON.stringify(hook.current.active?.readCurrent().content.data)).toContain("Private stroke A");
+  });
+
+  it("clears visited workspace silently when returning to Chat view before cross-tab switch, then loads cleanly when re-entering Workspace", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app");
+    const pageA = makePage("pageA", "Page A", 1);
+    const pageB = makePage("pageB", "Page B", 1);
+    let listCalls = 0;
+    let account: "A" | "B" = "A";
+
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") {
+        listCalls += 1;
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(account === "A" ? pageA : pageB)], groups: [] }));
+      }
+      if (url === "/api/pages/pageA") return Promise.resolve(jsonResponse({ page: pageA }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    let enabled = true;
+    const hook = hookRuntime.mount(() => useNotePages(enabled));
+    await settle();
+    await hook.current.select("pageA", "none");
+    await settle();
+    expect(hook.current.activeId).toBe("pageA");
+
+    // User switches back to Chat view (enabled=false), then another tab switches to Account B.
+    enabled = false;
+    hook.rerender();
+    await settle();
+    account = "B";
+    browser.storage.set(IDENTITY_CHANGE_STORAGE_KEY, "B");
+    browser.fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+    await settle();
+    expect(hook.current.pages).toEqual([]);
+    expect(hook.current.activeId).toBeNull();
+    expect(hook.current.active).toBeUndefined();
+    // Must not eagerly fetch /api/pages while still in Chat view.
+    expect(listCalls).toBe(1);
+
+    // Entering Workspace later loads Account B's list cleanly.
+    enabled = true;
+    hook.rerender();
+    await settle();
+    expect(listCalls).toBe(2);
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["pageB"]);
+  });
+
+  it("blocks stale account A mutations and loadLatest during the pre-storage-event identity switch window", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const pageA = makePage("pageA", "Page A", 1);
+    const conflictPage = { ...pageA, title: "Server A", version: 2 };
+    const writes: string[] = [];
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return Promise.resolve(jsonResponse({ pages: [makeSummary(pageA)], groups: [] }));
+      if (url === "/api/pages/pageA" && method === "GET") return Promise.resolve(jsonResponse({ page: pageA }));
+      if (url === "/api/pages/pageA" && method === "PATCH") return Promise.resolve(jsonResponse({ error: "Conflict", page: conflictPage }, 409));
+      writes.push(`${method} ${url}`);
+      return Promise.resolve(jsonResponse({ ok: true }));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("pageA", "push");
+    await settle();
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Conflicted Draft A" });
+    expect(await queue.flush()).toBe(false);
+    expect(queue.readCurrent().status).toBe("conflict");
+
+    // Another tab switches accounts (updates storage marker) before storage event arrives in this tab.
+    browser.storage.set(IDENTITY_CHANGE_STORAGE_KEY, "pre-event-switch-B");
+
+    expect(await hook.current.moveNote("pageA", "projB")).toBeNull();
+    expect(await hook.current.moveToPage("pageA", "parentB")).toBeNull();
+    expect(await hook.current.renamePage("pageA", "Hijacked")).toBeNull();
+    expect(await hook.current.changeIcon("pageA", "🔥")).toBeNull();
+    expect(await hook.current.reorder({ id: "pageA", targetId: "pageB", after: false })).toBe(false);
+    expect(await hook.current.remove("pageA")).toBe(false);
+    expect(await hook.current.duplicate("pageA")).toBe(false);
+    await hook.current.loadLatest();
+    expect(writes).toEqual([]);
+    // Must not overwrite A's conflicted draft during stale loadLatest either.
+    expect(queue.readCurrent().content.title).toBe("Conflicted Draft A");
+  });
+
+  it("aborts conflict copy if source queue generation changes while awaiting canvas flush", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const pageA: NotePage = { ...makePage("subA", "Child A", 1), parentId: "parentA" };
+    const conflictPage: NotePage = { ...pageA, title: "Server A", version: 2 };
+    const postBodies: unknown[] = [];
+    const flushGate = deferred<boolean>();
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/pages" && method === "GET") return Promise.resolve(jsonResponse({ pages: [makeSummary(pageA)], groups: [] }));
+      if (url === "/api/pages/subA" && method === "GET") return Promise.resolve(jsonResponse({ page: pageA }));
+      if (url === "/api/pages/subA" && method === "PATCH") return Promise.resolve(jsonResponse({ error: "Conflict", page: conflictPage }, 409));
+      if (url === "/api/pages" && method === "POST") {
+        postBodies.push(JSON.parse(String(init?.body ?? "{}")));
+        return Promise.resolve(jsonResponse({ page: { ...pageA, id: "unexpected-copy", version: 0 } }, 201));
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("subA", "push");
+    await settle();
+    const queue = hook.current.active!;
+    queue.edit({ ...queue.readCurrent().content, title: "Conflicted Draft" });
+    expect(await queue.flush()).toBe(false);
+    expect(queue.readCurrent().status).toBe("conflict");
+
+    const offFlusher = registerCanvasFlusher(() => flushGate.promise, () => false, "subA");
+    const copying = hook.current.create(true);
+    await settle();
+    // Source queue is replaced/trashed while flushCanvasEditors is still pending.
+    window.dispatchEvent(new CustomEvent(PAGES_TRASHED_EVENT, { detail: { ids: ["subA"] } }));
+    flushGate.resolve(true);
+    await copying;
+    offFlusher();
+    expect(postBodies).toHaveLength(0);
   });
 });

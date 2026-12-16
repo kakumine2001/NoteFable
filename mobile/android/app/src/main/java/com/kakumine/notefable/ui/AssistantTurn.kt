@@ -125,6 +125,8 @@ internal fun AssistantTurn(
     }
     // 网页 shouldShowThinking：还在等、没有正文也没有图片。
     val thinking = message.streaming && !message.generatingImage && message.content.isEmpty() && message.images.isEmpty()
+    val markdown = message.answerMarkdown
+    val interrupted = markdown != message.content
     val displayed = remember(
         message.role,
         message.content,
@@ -134,7 +136,7 @@ internal fun AssistantTurn(
         message.activity,
         systemText,
     ) {
-        message.displayedAnswerWithCitations(systemText)
+        message.displayedAnswerWithCitations(systemText, markdown)
     }
     val progress = remember(message.activity) { message.activity.progressSteps() }
     val proposals = remember(message.proposals, message.activity) { mergeProposals(message.proposals, message.activity) }
@@ -223,7 +225,7 @@ internal fun AssistantTurn(
         if (displayed.body.isNotEmpty()) {
             val answer = @Composable { menu: Modifier ->
                 SelectionContainer(menu) {
-                    // 使用上限的句子只翻译（网页 t(message.content)），其它回答只替换末尾的"Request failed: …"，末尾 Web 出典はボタン側へ分離（聊天内查找找的也是这一份）。
+                    // 报错单独显示，避免未闭合的代码块把报错一起复制。
                     AnswerMarkdown(displayed.body)
                 }
             }
@@ -248,7 +250,8 @@ internal fun AssistantTurn(
         }
         val store = app?.proposals
         if (proposals.isNotEmpty() && store != null) ProposalCards(proposals, store, openNote)
-        message.errorDetail?.let { detail ->
+        val errorDetail = if (interrupted) message.answerFailure?.detail else message.errorDetail
+        errorDetail?.let { detail ->
             Text(
                 stringResource(
                     R.string.request_failed,
@@ -259,11 +262,12 @@ internal fun AssistantTurn(
                 modifier = Modifier.padding(top = 6.dp),
             )
         }
-        // 只给本文完整、没有失败的回答显示操作行（网页 shouldShowAnswerActions：生成中、只有图片、失败时都不显示）。
+        // 只有报错的历史回答仍可重新生成和举报。
         val failed = message.errorDetail != null || message.usageLimit
         val turnActions = LocalTurnActions.current
-        if (!message.streaming && !failed && !message.generatingImage && message.content.isNotBlank()) {
-            AnswerActions(message.key, message.id, message.content, message.versions, displayed.citations)
+        val storedFailure = interrupted && !message.id.startsWith("local-")
+        if (!message.streaming && !message.usageLimit && !message.generatingImage && (markdown.isNotBlank() || storedFailure)) {
+            AnswerActions(message.key, message.id, markdown, message.versions, displayed.citations, message.savedPageId)
         } else if (message.streaming && !failed && !message.generatingImage && message.content.isNotBlank()) {
             // 生成中先预留与操作行相同的高度（上距 6.4 + 按钮 36），避免完成瞬间正文往上跳（网页 answer-actions-placeholder）。
             Spacer(Modifier.height(42.4.dp))
@@ -315,6 +319,7 @@ private fun AnswerActions(
     content: String,
     versions: com.kakumine.notefable.data.MessageVersions?,
     citations: List<WebCitation>,
+    savedPageId: String?,
 ) {
     val more = rememberAnswerMoreState(key, messageId, content)
     val turnActions = LocalTurnActions.current
@@ -338,7 +343,7 @@ private fun AnswerActions(
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                     // 重新生成过的回答：最前面是「‹ 2/3 ›」。
                     if (versions != null && turnActions != null) VersionNav(versions, turnActions.busy, turnActions.showVersion)
-                    Box(
+                    if (content.isNotBlank()) Box(
                         Modifier.size(36.dp).clip(RoundedCornerShape(4.8.dp)).clickable {
                             failed = false
                             more?.error = null
@@ -363,7 +368,7 @@ private fun AnswerActions(
                         if (copiedTick > 0) LucideIcon(Lucide.Check, 16.dp, Sm.Muted, strokeWidth = 2f)
                         else LucideIcon(Lucide.Copy, 16.dp, Sm.Muted, strokeWidth = 1.9f)
                     }
-                    if (more != null) AnswerMoreButton(more)
+                    if (more != null) AnswerMoreButton(more, savedPageId)
                 }
             },
             trailing = if (citations.isNotEmpty()) {
@@ -553,10 +558,17 @@ private fun GeneratedImage(
 @Composable
 internal fun rememberImageSaver(): (GeneratedImageDto) -> Unit {
     val context = LocalContext.current
+    val system = rememberSystemText()
+    val currentSystem by rememberUpdatedState(system)
     var pending by remember { mutableStateOf<GeneratedImageDto?>(null) }
     // 在 App 级的作用域里存：这一回合滚出屏幕、或对账换了消息 ID 时，下载不被取消。
     val save: (GeneratedImageDto) -> Unit = { image ->
-        (context.applicationContext as? NoteFableApp)?.let { app -> app.scope.launch { saveImage(app, image) } }
+        val downloadingLabel = context.getString(R.string.downloading)
+        val failedTemplate: (String) -> String = { detail -> context.getString(R.string.request_failed, detail) }
+        val translator = currentSystem
+        (context.applicationContext as? NoteFableApp)?.let { app ->
+            app.scope.launch { saveImage(app, image, downloadingLabel, failedTemplate, translator) }
+        }
     }
     val currentSave by rememberUpdatedState(save)
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -578,16 +590,22 @@ internal fun rememberImageSaver(): (GeneratedImageDto) -> Unit {
     }
 }
 
-private suspend fun saveImage(context: Context, image: GeneratedImageDto) {
+private suspend fun saveImage(
+    context: Context,
+    image: GeneratedImageDto,
+    downloadingLabel: String,
+    failedMessage: (String) -> String,
+    system: com.kakumine.notefable.data.SystemTextTranslator,
+) {
     val app = context.applicationContext as? NoteFableApp ?: return
-    Toast.makeText(context, R.string.downloading, Toast.LENGTH_SHORT).show()
+    Toast.makeText(context, downloadingLabel, Toast.LENGTH_SHORT).show()
     val (uri, mimeType) = try {
-        ImageSaver.save(context, app.api.httpClient, image, app.api::absoluteUrl)
+        ImageSaver.save(context, app.imageCaches.httpClient(app.api.httpClient), image, app.api::absoluteUrl)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Throwable) {
-        val reason = e.message ?: e.javaClass.simpleName
-        Toast.makeText(context, context.getString(R.string.request_failed, reason), Toast.LENGTH_LONG).show()
+        val reason = system.localize(chatFailureDetail(e))
+        Toast.makeText(context, failedMessage(reason), Toast.LENGTH_LONG).show()
         return
     }
     // 媒体库没扫到（Android 8–9 偶尔会）就不打开：file:// 地址交给别的 App 会抛 FileUriExposedException。图片已经存好了。

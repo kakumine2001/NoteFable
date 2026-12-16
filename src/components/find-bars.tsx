@@ -139,6 +139,12 @@ export function ChatFindBarBody({ sessionId, root, contentKey, onReveal, onClose
   const searched = state.query.trim().length > 0;
   const found = state.count > 0;
   return <>
+    {/* These native highlight selectors are only needed during Find. Pass them directly to the browser
+        because the stylesheet optimizer treats ::highlight() as an unknown pseudo-element. */}
+    <style>{`
+      ::highlight(chat-find) { background-color: rgba(255, 207, 0, 0.4); color: inherit; }
+      ::highlight(chat-find-current) { background-color: rgba(255, 138, 0, 0.75); color: inherit; }
+    `}</style>
     <button type="button" className="chat-find-close" onClick={onClose} aria-label={t("Close")} title={t("Close")}>
       <X size={19} />
     </button>

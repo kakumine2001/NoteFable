@@ -25,7 +25,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URLEncoder
 
 /**
- * 回答的"…"菜单（网页 answer-actions.tsx）：存到笔记、下载整段对话。
+ * 回答操作行（网页 answer-actions.tsx）：存到笔记、下载整段对话。
  * 网页在浏览器里用 answer-export.ts 生成笔记块和 Markdown；App 没有这套转换，交给服务端用同一组函数生成：
  * - `POST /api/pages/from-answer` `{ markdown, sessionId, messageId, savedOn }` → 201 `{ page }`
  * - `GET /api/sessions/:id/export?date=` → `{ fileName, markdown }`
@@ -116,6 +116,12 @@ sealed interface AnswerSave {
     data class Saved(val pageId: String) : AnswerSave
 }
 
+fun answerSave(local: AnswerSave?, savedPageId: String?, unavailable: Set<String>): AnswerSave? {
+    if (local is AnswerSave.Saving) return local
+    val pageId = (local as? AnswerSave.Saved)?.pageId ?: savedPageId
+    return pageId?.takeIf { it.isNotBlank() && it !in unavailable }?.let { AnswerSave.Saved(it) }
+}
+
 /** 存到笔记失败的原因：[serverMessage] 是服务端原句（界面翻译后显示）；否则按 [tooLarge] 选本地文案。 */
 data class AnswerSaveError(val tooLarge: Boolean = false, val serverMessage: String? = null)
 
@@ -137,13 +143,63 @@ fun answerSaveError(error: Throwable): AnswerSaveError {
 
 /**
  * "存到笔记"的状态按 `会话ID\n消息ID` 存在界面外（网页模块级的 saves Map）：回答重新绘制、切换对话再回来，
- * 都还是"正在保存 / 已保存"，不会重复建笔记。和网页一样只在本次运行内记住（重开 App 就忘了，服务端不去重）。
+ * 都还是"正在保存 / 已保存"，不会重复建笔记。重开后使用聊天历史里的 savedPageId。
  * 保存在 App 级的作用域里跑，离开对话也不会被取消。建好后在 [created] 里发出新笔记的 ID（网页 notefable:page-created），
  * NoteFableRoot 据此刷新笔记列表。回答的 ID 由 ChatViewModel 对账时通过 [rename] 换成服务端 ID。
  */
 class AnswerExportStore(private val backend: ExportBackend, private val scope: CoroutineScope) {
     private val _saves = MutableStateFlow<Map<String, AnswerSave>>(emptyMap())
     val saves: StateFlow<Map<String, AnswerSave>> = _saves.asStateFlow()
+    private val _unavailablePages = MutableStateFlow<Set<String>>(emptySet())
+    val unavailablePages = _unavailablePages.asStateFlow()
+
+    // 保存期间只显示 Saving，失败才露出期间从历史确认的关联。回收站里的旧目标也保留，
+    // 直到复原或被新目标替换。替换后即使复原旧页，也不会再跳回去。
+    private data class Link(val pageId: String, val revision: Long)
+    private val links = mutableMapOf<String, Link>()
+    private val availabilityChanged = mutableMapOf<String, Long>()
+    private val lastHistory = mutableMapOf<String, Long>()
+    private var revision = 0L
+    private var clearedAt = 0L
+
+    fun setPageAvailability(ids: Set<String>, available: Boolean) {
+        revision++
+        ids.forEach { availabilityChanged[it] = revision }
+        _unavailablePages.update { if (available) it - ids else it + ids }
+    }
+
+    /** 在实际发起请求时取号，复用预读也沿用原序号。内存和磁盘缓存不参与对账。 */
+    fun beginHistory(): Long = ++revision
+
+    fun reconcileHistory(sessionId: String, messages: List<MessageDto>, startedAt: Long): List<MessageDto> {
+        if (startedAt <= clearedAt) return messages
+        val fresh = startedAt > (lastHistory[sessionId] ?: 0L)
+        if (fresh) lastHistory[sessionId] = startedAt
+        val saves = _saves.value.toMutableMap()
+        val unavailable = _unavailablePages.value.toMutableSet()
+        val resolved = messages.map { row ->
+            if (!row.role.equals("ASSISTANT", ignoreCase = true)) return@map row
+            val key = key(sessionId, row.id)
+            val previous = links[key]
+            if (fresh && startedAt > (previous?.revision ?: 0L)) {
+                val id = row.savedPageId
+                if (!id.isNullOrBlank()) {
+                    links[key] = Link(id, startedAt)
+                    if (saves[key] != AnswerSave.Saving) saves[key] = AnswerSave.Saved(id)
+                    if (startedAt > (availabilityChanged[id] ?: 0L)) unavailable.remove(id)
+                } else if (previous != null && startedAt > (availabilityChanged[previous.pageId] ?: 0L)) {
+                    unavailable.add(previous.pageId)
+                }
+            }
+            // 迟到的历史不能把旧链接写回消息或磁盘。
+            val target = links[key]?.pageId?.takeUnless { it in unavailable }
+            if (target == row.savedPageId) row else row.copy(savedPageId = target)
+        }
+        _saves.value = saves
+        _unavailablePages.value = unavailable
+        return resolved
+    }
+
     private val _created = MutableSharedFlow<String>(extraBufferCapacity = 8)
     /** 存到笔记成功后新笔记的 ID（在后台完成也会发出）。 */
     val created: SharedFlow<String> = _created.asSharedFlow()
@@ -168,9 +224,13 @@ class AnswerExportStore(private val backend: ExportBackend, private val scope: C
         val old = key(sessionId, from)
         val new = key(sessionId, to)
         renamed[old] = new
+        val link = links.remove(old)
+        if (link != null && link.revision > (links[new]?.revision ?: 0L)) links[new] = link
         _saves.update { saves ->
             val value = saves[old] ?: return@update saves
-            if (saves.containsKey(new)) saves - old else saves - old + (new to value)
+            val next = if (value == AnswerSave.Saving || saves[new] == AnswerSave.Saving) AnswerSave.Saving
+                else links[new]?.let { AnswerSave.Saved(it.pageId) } ?: value
+            saves - old + (new to next)
         }
     }
 
@@ -179,24 +239,41 @@ class AnswerExportStore(private val backend: ExportBackend, private val scope: C
         while (true) k = renamed[k] ?: return k
     }
 
+    private fun saveFailed(key: String) {
+        val target = current(key)
+        val link = links[target]
+        _saves.update { if (link == null) it - target else it + (target to AnswerSave.Saved(link.pageId)) }
+    }
+
     fun save(sessionId: String, messageId: String, markdown: String, savedOn: String): Deferred<AnswerSaveResult> {
-        val key = key(sessionId, messageId)
-        if (_saves.value.containsKey(key)) return CompletableDeferred(AnswerSaveResult.Pending)
+        val key = current(key(sessionId, messageId))
+        if (answerSave(_saves.value[key], null, _unavailablePages.value) != null) return CompletableDeferred(AnswerSaveResult.Pending)
+        val generation = pageGeneration
         _saves.update { it + (key to AnswerSave.Saving) }
         val result = CompletableDeferred<AnswerSaveResult>()
         scope.launch {
             try {
+                if (generation != pageGeneration) {
+                    result.complete(AnswerSaveResult.Pending)
+                    return@launch
+                }
                 val pageId = backend.saveAnswer(markdown, sessionId, messageId, savedOn)
+                if (generation != pageGeneration) {
+                    result.complete(AnswerSaveResult.Pending)
+                    return@launch
+                }
+                links[current(key)] = Link(pageId, ++revision)
+                _unavailablePages.update { it - pageId }
                 _saves.update { it - key + (current(key) to AnswerSave.Saved(pageId)) }
                 _created.tryEmit(pageId)
                 result.complete(AnswerSaveResult.Ok)
             } catch (e: CancellationException) {
-                _saves.update { it - key - current(key) }
+                if (generation == pageGeneration) saveFailed(key)
                 result.complete(AnswerSaveResult.Failed(AnswerSaveError()))
                 throw e
             } catch (e: Throwable) {
-                _saves.update { it - key - current(key) }
-                result.complete(AnswerSaveResult.Failed(answerSaveError(e)))
+                if (generation == pageGeneration) saveFailed(key)
+                result.complete(if (generation == pageGeneration) AnswerSaveResult.Failed(answerSaveError(e)) else AnswerSaveResult.Pending)
             }
         }
         return result
@@ -214,9 +291,13 @@ class AnswerExportStore(private val backend: ExportBackend, private val scope: C
         _pageJobs.update { it + (sessionId to CreatePageJob.Working) }
         val generation = pageGeneration
         scope.launch {
+            if (generation != pageGeneration) {
+                _pageJobs.update { it - sessionId }
+                return@launch
+            }
             val next = try {
                 val page = backend.createPageFromChat(sessionId, model, savedOn)
-                _created.tryEmit(page.id)
+                if (generation == pageGeneration) _created.tryEmit(page.id)
                 CreatePageJob.Done(page.id, page.title, page.partial)
             } catch (e: CancellationException) {
                 _pageJobs.update { it - sessionId }
@@ -229,7 +310,7 @@ class AnswerExportStore(private val backend: ExportBackend, private val scope: C
         }
     }
 
-    // 换身份的次数。进行中的整理按开始时的值判断结果还要不要。
+    // 换身份的次数。进行中的整理 / 保存按开始时的值判断结果还要不要。
     private var pageGeneration = 0
 
     /** 关窗口时忘掉已结束的结果（下次打开能从继续写的对话重新整理）；进行中的留着。 */
@@ -237,12 +318,18 @@ class AnswerExportStore(private val backend: ExportBackend, private val scope: C
         _pageJobs.update { jobs -> if (jobs[sessionId] is CreatePageJob.Working) jobs else jobs - sessionId }
     }
 
-    /**
-     * 换身份（登录 / 退出）时清掉已结束的结果（别的身份的笔记打不开）。进行中的留着、直到它结束：
-     * 这期间又登回同一个账号时，同一个聊天不会再发一次（重复建笔记、多扣一次额度）。
-     */
-    fun clearPageJobs() {
+    /** 换身份时立即清空保存结果、旧 ID 映射和暂存的导出。已在整理对话的任务只保留占位，
+     * 直到原请求结束，防止短时间重新登录时重复生成和扣费。 */
+    fun clearForIdentityChange() {
         pageGeneration++
+        clearedAt = ++revision
+        links.clear()
+        lastHistory.clear()
+        availabilityChanged.clear()
+        _saves.value = emptyMap()
+        _unavailablePages.value = emptySet()
+        renamed.clear()
+        heldExports.clear()
         _pageJobs.update { jobs -> jobs.filterValues { it is CreatePageJob.Working } }
     }
 

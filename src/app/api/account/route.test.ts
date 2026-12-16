@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { appIconAccountKey } from "@/lib/account-app-icon";
 
 const mocks = vi.hoisted(() => ({
   configured: vi.fn(),
@@ -35,7 +36,9 @@ vi.mock("@/lib/storage", () => ({ deleteStoredImage: mocks.del }));
 vi.mock("@/lib/stored-files", () => ({
   discardStoredFiles: async (paths: string[]) => { for (const path of paths) await Promise.resolve(mocks.del(path)).catch(() => {}); },
 }));
-import { GET, PATCH } from "./route";
+import { GET as readAccount, PATCH } from "./route";
+
+const GET = () => readAccount(new Request("http://localhost/api/account"));
 
 const google = { id: "sub-1", name: "Mine Kaku", email: "a@example.com", image: "https://example.com/p.png" };
 const row = { id: "u1", googleSub: "sub-1", displayName: null, avatarIcon: null, avatarImage: null, locale: null };
@@ -73,6 +76,14 @@ describe("account profile", () => {
     expect((await PATCH(patch({ icon: "🚀" }))).status).toBe(404);
   });
 
+  it("does not claim the user signed out when their session could not be checked", async () => {
+    mocks.resolveAccountSession.mockRejectedValueOnce(new Error("Account store temporarily unavailable"));
+    const response = await GET();
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await response.text()).not.toContain("Account store");
+  });
+
   it("shows no user when signed out", async () => {
     mocks.auth.mockResolvedValue(null);
     expect(await (await GET()).json()).toEqual({ configured: true, google: true, email: false, apple: false, appleWeb: false, appStoreBilling: false, user: null, googleClientId: "client-id" });
@@ -80,6 +91,7 @@ describe("account profile", () => {
 
   it("shows the Google name and photo by default in a single account resolution pass", async () => {
     const body = await (await GET()).json();
+    expect(body.userId).toBe(appIconAccountKey(row.id));
     expect(body.user).toEqual({
       name: "Mine Kaku", googleName: "Mine Kaku", email: "a@example.com", image: "https://example.com/p.png", displayName: null, icon: null, avatarUrl: null, locale: null,
     });
@@ -97,6 +109,7 @@ describe("account profile", () => {
       user: { id: "u-apple", googleSub: null, verifiedEmail: null, appleSub: "apple-1", displayName: "Kaku", avatarIcon: "🍎", avatarImage: null, locale: "ja" },
     });
     const appleBody = await (await GET()).json();
+    expect(appleBody.userId).toBe(appIconAccountKey("u-apple"));
     expect(appleBody.user).toEqual({
       appleProfile: true,
       name: "Kaku",
@@ -118,7 +131,8 @@ describe("account profile", () => {
 
   it("still shows the Google profile when the database cannot be read", async () => {
     mocks.currentUser.mockRejectedValue(new Error("db down"));
-    const user = (await (await GET()).json()).user;
+    const { user, userId } = await (await GET()).json();
+    expect(userId).toBeUndefined();
     expect(user).toMatchObject({ name: "Mine Kaku", icon: null });
     // 表示言語は分からないので返さない（「未選択」の null と区別する）。
     expect("locale" in user).toBe(false);

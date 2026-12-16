@@ -1,4 +1,5 @@
-import { splitQuotedMessage } from "@/lib/chat-quote";
+import { placeholderChatTitle } from "@/lib/placeholder-chat-title";
+export { placeholderChatTitle };
 import type { Session } from "@/types/chat";
 import { draftMessagesKey, NEW_SESSION_MESSAGES_KEY } from "./helpers";
 
@@ -26,12 +27,6 @@ export class DraftKeys {
 export function appendChatTarget(body: FormData, target: { sessionId: string | null; projectId: string | null }) {
   if (target.sessionId) body.append("sessionId", target.sessionId);
   else if (target.projectId) body.append("projectId", target.projectId);
-}
-
-// サーバーが新しい会話に付ける仮タイトル（src/app/api/chat/wire.ts の makeTitle と同じ規則。引用は外し、42 文字まで）。
-export function placeholderChatTitle(message: string) {
-  const compact = splitQuotedMessage(message).body.replace(/\s+/g, " ").trim();
-  return compact.length > 42 ? `${compact.slice(0, 42)}...` : compact || "New chat";
 }
 
 // 最初の送信が受け付けられた（会話 ID が届いた）下書きの、一覧の行。一覧の読み直しを待たずに出し、届いた一覧で置き換わる。

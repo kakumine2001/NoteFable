@@ -126,6 +126,8 @@ class CitationSourcesRoborazziTest {
     private fun showAnswer(
         content: String = sampleAnswer,
         darkTheme: Boolean = false,
+        savedPageId: String? = null,
+        openNote: (String) -> Unit = {},
     ) {
         openedUrls.clear()
         copiedText = null
@@ -147,6 +149,7 @@ class CitationSourcesRoborazziTest {
             CompositionLocalProvider(
                 LocalFaviconImageLoader provides loader,
                 LocalAnswerSessionId provides "s1",
+                LocalOpenNote provides openNote,
                 LocalUriHandler provides uriHandler,
                 LocalClipboard provides clipboard,
             ) {
@@ -163,6 +166,7 @@ class CitationSourcesRoborazziTest {
                                 id = "m1",
                                 role = MessageRole.Assistant,
                                 content = content,
+                                savedPageId = savedPageId,
                                 modelId = "gpt-5.4",
                             ),
                             modelLabel = "GPT-5.4",
@@ -263,6 +267,19 @@ class CitationSourcesRoborazziTest {
         compose.waitForIdle()
         compose.onNodeWithText("AI時代に始める大企業での内製開発").assertIsDisplayed()
         shotDialog("open-large")
+    }
+
+    @Test
+    fun `saved answer opens its existing page from the menu`() {
+        val app = RuntimeEnvironment.getApplication()
+        val opened = mutableListOf<String>()
+        showAnswer(savedPageId = "page-one", openNote = { opened.add(it) })
+        compose.onAllNodesWithContentDescription(app.getString(R.string.answer_open_saved_page)).assertCountEquals(0)
+        compose.onNodeWithContentDescription(app.getString(R.string.answer_more_options)).performClick()
+        compose.onAllNodesWithText(app.getString(R.string.answer_save_to_page)).assertCountEquals(0)
+        compose.onNodeWithText(app.getString(R.string.answer_saved_to_page)).assertIsDisplayed()
+        compose.onNodeWithText(app.getString(R.string.answer_open_saved_page)).assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(listOf("page-one"), opened) }
     }
 
     @Test

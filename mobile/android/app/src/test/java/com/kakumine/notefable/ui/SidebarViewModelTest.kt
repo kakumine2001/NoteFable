@@ -70,14 +70,17 @@ class SidebarViewModelTest {
         val deleted = mutableListOf<String>()
         val created = mutableListOf<String?>()
         var fail = false
+        var gate: CompletableDeferred<Unit>? = null
         var reorderResult = listOf<SessionOrderUpdate>()
         /** 设了以后新建聊天要等它：模拟慢请求。 */
 
         override suspend fun updateSession(id: String, title: String?, pinned: Boolean?, project: ProjectChange?) {
+            gate?.await()
             if (fail) throw IOException("offline")
             updates += Triple(id, pinned, project)
         }
         override suspend fun deleteSession(id: String) {
+            gate?.await()
             deleted += id
         }
         override suspend fun createSession(projectId: String?): SessionSummary {
@@ -548,5 +551,50 @@ class SidebarViewModelTest {
         } finally {
             root.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `cache wipe reloads projects even when stale disk cache held an empty project list`() = runTest(dispatcher) {
+        val root = java.nio.file.Files.createTempDirectory("sidebar-empty-wipe").toFile()
+        try {
+            val projectList = kotlinx.serialization.builtins.ListSerializer(ChatProjectSummary.serializer())
+            val seed = testDataCache(root)
+            seed.verifyAccount("acct-a", seed.token())
+            seed.store(com.kakumine.notefable.data.PersistentCache.Kind.Lists, com.kakumine.notefable.data.PersistentCache.PROJECTS_KEY, emptyList(), projectList, seed.token())
+            seed.awaitWrites()
+            val cache = testDataCache(root)
+            val chat = ChatViewModel(Chat(emptyList()), MemorySettings(), flushIntervalMs = 10)
+            projectsApi = Projects(listOf(p1)).apply { projectsFail = true }
+            val sidebar = SidebarViewModel(Sessions(), projectsApi, chat, dataCache = cache)
+            advanceUntilIdle()
+            assertTrue(sidebar.state.value.projectsLoaded)
+            assertTrue(sidebar.state.value.projects.isEmpty())
+
+            projectsApi.projectsFail = false
+            cache.verifyAccount("acct-b", cache.token())
+            advanceUntilIdle()
+            assertEquals(listOf("p1"), sidebar.state.value.projects.map { it.id })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `identity change prevents in-flight sidebar mutations from touching the new identity`() = runTest(dispatcher) {
+        val (chat, sidebar, api) = setup(listOf(SessionSummary("s1", "Old")))
+        val gate = CompletableDeferred<Unit>()
+        api.gate = gate
+
+        val pinJob = async { sidebar.setPinned("s1", true) }
+        testScheduler.runCurrent()
+
+        sidebar.onIdentityChanged()
+        chat.onIdentityChanged()
+        chat.patchSessions { listOf(SessionSummary("s1", "New identity same id", pinned = false)) }
+        gate.complete(Unit)
+        assertNull(pinJob.await())
+        advanceUntilIdle()
+
+        assertFalse(chat.state.value.sessions.single { it.id == "s1" }.pinned)
     }
 }

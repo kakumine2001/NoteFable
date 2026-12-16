@@ -10,6 +10,7 @@ import { useT } from "@/components/i18n-provider";
 import { msg } from "@/lib/i18n/translate";
 import { NoteIcon } from "@/components/note-icon";
 import { storageLimitFromUpload } from "@/lib/storage-limit-client";
+import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 
 const COVER_LABELS: Record<NoteCover, string> = {
   "gradient-sunset": msg("Sunset"), "gradient-peach": msg("Peach"), "gradient-mint": msg("Mint"), "gradient-ocean": msg("Ocean"),
@@ -40,6 +41,8 @@ export function NotePageHeader({ content, editable, titleRef, onPatch, onTitleKe
   const update = onPatch;
   const close = () => setPicker(null);
   usePickerBackToClose(picker === "icon", close);
+  if (!editable && picker) close();
+  if (!editable && reposition !== null) setReposition(null);
 
   function onCoverPointerDown(event: PointerEvent<HTMLDivElement>) {
     if (reposition === null || (event.target as HTMLElement).closest("button")) return;
@@ -47,7 +50,7 @@ export function NotePageHeader({ content, editable, titleRef, onPatch, onTitleKe
     drag.current = { startY: event.clientY, startPosition: reposition, height: event.currentTarget.clientHeight };
   }
   function onCoverPointerMove(event: PointerEvent<HTMLDivElement>) {
-    if (!drag.current) return;
+    if (!drag.current || reposition === null) return;
     // 下へドラッグすると画像の上側が見えるよう、位置の割合を減らす。
     const delta = ((event.clientY - drag.current.startY) / drag.current.height) * 100;
     setReposition(Math.round(Math.min(100, Math.max(0, drag.current.startPosition - delta))));
@@ -125,6 +128,8 @@ function CoverPicker({ current, onPick }: { current: string | null; onPick: (cov
   async function upload(file: File) {
     setError("");
     if (file.size > MAX_COVER_BYTES) { setError(msg("Cover images must be 4 MB or smaller.")); return; }
+    const identityRev = getIdentityRevision();
+    if (!isIdentityCurrent(identityRev)) return;
     uploadRef.current?.abort();
     const controller = new AbortController();
     uploadRef.current = controller;
@@ -134,13 +139,14 @@ function CoverPicker({ current, onPick }: { current: string | null; onPick: (cov
       body.append("file", file);
       const response = await fetch("/api/pages/covers", { method: "POST", body, signal: controller.signal });
       const data = await response.json().catch(() => ({}));
+      if (controller.signal.aborted || !isIdentityCurrent(identityRev)) return;
       // 容量の上限なら、ノートの画面に案内も出す（ここには理由の文を出す）。
       const storage = storageLimitFromUpload(response.status, data);
       if (storage) throw storage;
-      if (!response.ok || typeof data.cover !== "string") throw new Error(data.error || t("Upload failed. Try again."));
-      if (!controller.signal.aborted) onPick(data.cover);
+      if (!response.ok || !coverImageUrl(data.cover)) throw new Error(data.error || t("Upload failed. Try again."));
+      onPick(data.cover);
     } catch (caught) {
-      if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : msg("Upload failed. Try again."));
+      if (!controller.signal.aborted && isIdentityCurrent(identityRev)) setError(caught instanceof Error ? caught.message : msg("Upload failed. Try again."));
     } finally { if (uploadRef.current === controller) { uploadRef.current = null; setUploading(false); } }
   }
 
@@ -148,7 +154,9 @@ function CoverPicker({ current, onPick }: { current: string | null; onPick: (cov
     <>
       <div className="notes-picker-tabs" role="tablist">
         {(["gallery", "upload"] as const).map((key) => (
-          <button key={key} type="button" role="tab" aria-selected={tab === key} className={tab === key ? "is-active" : ""} onClick={() => setTab(key)}>
+          <button key={key} type="button" role="tab" aria-selected={tab === key} className={tab === key ? "is-active" : ""} onClick={() => {
+            if (key !== tab) { uploadRef.current?.abort(); setTab(key); }
+          }}>
             {key === "gallery" ? t("Gallery") : t("Upload")}
           </button>
         ))}

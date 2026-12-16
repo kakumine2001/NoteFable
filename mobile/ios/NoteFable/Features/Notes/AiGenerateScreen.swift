@@ -11,7 +11,7 @@ private let aiGenerateFailedText = "Could not generate the note. Try again."
 
 @MainActor
 struct AiGenerateOverlayLauncher: View {
-    let aiGenerate: AiGenerateUi
+    let request: Int
     let pool: NoteEditorPool
     let model: String?
     let reasoning: String?
@@ -21,25 +21,20 @@ struct AiGenerateOverlayLauncher: View {
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
-        let taskKey = "\(aiGenerate.request)-\(pool.generation)"
+        let generation = pool.generation
+        let taskKey = "\(request)-\(generation)"
         Color.clear
             .frame(width: 0, height: 0)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             .task(id: taskKey) {
-                if aiGenerate.shown && pool.controller?.aiGenerateVisible == true { return }
-                guard let script = NoteEmbedScripts.aiGenerateOpen(target: aiGenerate.target, model: model, reasoning: reasoning) else {
-                    Toast.show(app.systemText.localize(aiGenerateFailedText), long: true)
-                    onFailed(aiGenerate.request)
-                    return
-                }
-                let opened = await pool.openAiGenerate(script: script)
-                if Task.isCancelled { return }
+                let opened = await pool.openAiGenerate(request: request, generation: generation, model: model, reasoning: reasoning)
+                guard !Task.isCancelled, generation == pool.generation, app.notes.state.aiGenerate?.request == request else { return }
                 if opened {
-                    onShown(aiGenerate.request)
+                    onShown(request)
                 } else {
                     Toast.show(app.systemText.localize(aiGenerateFailedText), long: true)
-                    onFailed(aiGenerate.request)
+                    onFailed(request)
                 }
             }
     }
@@ -101,6 +96,7 @@ struct AiGenerateScreen: View {
                     .overlay(alignment: .topTrailing) {
                         NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
                             NFGlassIconButton(Lucide.x, label: L("close"), size: 40, iconSize: 18) {
+                                guard notes.state.aiGenerate?.request == aiGenerate.request else { return }
                                 editorPool.discardAiGenerateIfUnready()
                                 notes.dismissAiGenerate(aiGenerate.request)
                             }
@@ -112,7 +108,7 @@ struct AiGenerateScreen: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
                 AiGenerateOverlayLauncher(
-                    aiGenerate: aiGenerate,
+                    request: aiGenerate.request,
                     pool: editorPool,
                     model: chat.selectedModel?.id,
                     reasoning: chat.selectedReasoning,
@@ -133,7 +129,7 @@ struct AiGenerateScreen: View {
                 allowWebViewScrollWait: true,
                 ignoreTextInputs: false,
                 onEnded: { inward, velocity, _ in
-                    guard SwipeBackLogic.shouldCommitNonInteractive(
+                    guard notes.state.aiGenerate?.request == aiGenerate.request, SwipeBackLogic.shouldCommitNonInteractive(
                         inwardTranslation: Double(inward),
                         inwardVelocity: Double(velocity)
                     ) else { return }

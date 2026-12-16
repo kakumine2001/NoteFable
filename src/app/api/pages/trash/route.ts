@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getOrCreateUser } from "@/lib/auth";
 import { noteApiError } from "@/lib/note-api";
 import { schedulePurgeExpiredNotes, toTrashItem, trashCutoff } from "@/lib/note-trash";
+import { lockNoteOrder } from "@/lib/note-tree-server";
 import { prisma } from "@/lib/prisma";
 import { msg } from "@/lib/i18n/translate";
 
@@ -29,7 +30,10 @@ export async function DELETE(request: Request) {
     const cutoff = before === null ? null : new Date(before);
     if (cutoff && Number.isNaN(cutoff.getTime())) return NextResponse.json({ error: msg("Invalid time.") }, { status: 400 });
     const user = await getOrCreateUser();
-    const result = await prisma.notePage.deleteMany({ where: { userId: user.id, deletedAt: cutoff ? { lte: cutoff } : { not: null } } });
+    const result = await prisma.$transaction(async (tx) => {
+      await lockNoteOrder(tx, user.id);
+      return tx.notePage.deleteMany({ where: { userId: user.id, deletedAt: cutoff ? { lte: cutoff } : { not: null } } });
+    });
     return NextResponse.json({ ok: true, count: result.count });
   } catch (error) { return noteApiError(error); }
 }

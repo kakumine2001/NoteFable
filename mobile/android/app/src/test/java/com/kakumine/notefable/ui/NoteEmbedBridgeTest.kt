@@ -1,17 +1,24 @@
 package com.kakumine.notefable.ui
 
+import com.kakumine.notefable.data.AiGenerateFallback
+import com.kakumine.notefable.data.AiGenerateTarget
 import com.kakumine.notefable.data.EditCommand
 import com.kakumine.notefable.data.EditMark
 import com.kakumine.notefable.data.EmbedMessage
 import com.kakumine.notefable.data.PageKind
 import com.kakumine.notefable.data.PptxImportTarget
 import com.kakumine.notefable.data.SlidesWizardSource
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+
+internal fun aiGenerateCommand(script: String) =
+    Json.parseToJsonElement(script.substringAfter("return e.aiGenerate(").substringBeforeLast(")===true?")).jsonObject
 
 /** App → 网页编辑器的脚本（window.notefableEmbed.reveal，src/lib/native-bridge.ts）。 */
 class NoteEmbedBridgeTest {
@@ -247,25 +254,22 @@ class NoteEmbedBridgeTest {
         assertNull(EmbedMessage.parse("""{"type":"blockDrag","state":"unknown"}"""))
 
         val script = NoteEmbedBridge.aiGenerateOpenScript(
-            com.kakumine.notefable.data.AiGenerateTarget(
+            AiGenerateTarget(
                 kind = PageKind.Whiteboard,
                 groupId = "g_1",
                 prompt = "System architecture",
                 autoStart = true,
+                openId = "abc-1234",
             ),
             model = "gpt-6-luna",
             reasoning = "high",
         )
-        assertNotNull(script)
-        assertTrue(script!!.contains(""""action":"open""""))
-        assertTrue(script.contains(""""kind":"whiteboard""""))
-        assertTrue(script.contains(""""groupId":"g_1""""))
-        assertTrue(script.contains(""""prompt":"System architecture""""))
-        assertTrue(script.contains(""""autoStart":true"""))
-        assertTrue(script.contains(""""model":"gpt-6-luna""""))
-        assertTrue(script.contains(""""reasoning":"high""""))
-        assertNull(NoteEmbedBridge.aiGenerateOpenScript(com.kakumine.notefable.data.AiGenerateTarget(groupId = "bad/id")))
-        assertNull(NoteEmbedBridge.aiGenerateOpenScript(com.kakumine.notefable.data.AiGenerateTarget(parentId = "bad id")))
+        assertEquals(
+            Json.parseToJsonElement("""{"action":"open","openId":"abc-1234","kind":"whiteboard","groupId":"g_1","prompt":"System architecture","autoStart":true,"model":"gpt-6-luna","reasoning":"high"}"""),
+            aiGenerateCommand(requireNotNull(script)),
+        )
+        assertNull(NoteEmbedBridge.aiGenerateOpenScript(AiGenerateTarget(groupId = "bad/id")))
+        assertNull(NoteEmbedBridge.aiGenerateOpenScript(AiGenerateTarget(parentId = "bad id")))
         assertEquals(
             "(function(){var e=window.notefableEmbed;if(e&&typeof e.aiGenerate==='function')return e.aiGenerate({\"action\":\"back\"})===true;return false})()",
             NoteEmbedBridge.AI_GENERATE_BACK_SCRIPT,
@@ -282,6 +286,42 @@ class NoteEmbedBridgeTest {
         assertEquals(EmbedRoute.AiGenerate, embedRoute(usage, AI_GENERATE_EDITOR))
         assertEquals(EmbedRoute.AiGenerate, embedRoute(storage, AI_GENERATE_EDITOR))
         assertEquals(EmbedRoute.Drop, embedRoute(EmbedMessage.SaveState("saved"), AI_GENERATE_EDITOR))
+    }
+
+    @Test
+    fun `draft readiness requires a valid string id and belongs only to the generation flow`() {
+        for (id in listOf("a_98-Bz0", "a".repeat(64))) {
+            val ready = EmbedMessage.AiGenerateReady(id)
+            assertEquals(ready, EmbedMessage.parse("""{"type":"aiGenerateReady","openId":"$id"}"""))
+            assertEquals(EmbedRoute.AiGenerate, embedRoute(ready, AI_GENERATE_EDITOR))
+            assertEquals(EmbedRoute.AiGenerate, embedRoute(ready, "p1"))
+            for (other in listOf(null, SLIDES_WIZARD_EDITOR, PPTX_IMPORT_EDITOR, PROPOSAL_PREVIEW_EDITOR)) {
+                assertEquals(EmbedRoute.Drop, embedRoute(ready, other))
+            }
+        }
+        assertNull(EmbedMessage.parse("""{"type":"aiGenerateReady"}"""))
+        assertNull(EmbedMessage.parse("""{"type":"aiGenerateReady","openId":12345678}"""))
+        for (bad in listOf("", "a".repeat(7), "a".repeat(65), "1234567/", "中文123456", " abc-1234")) {
+            assertNull(EmbedMessage.parse("""{"type":"aiGenerateReady","openId":"$bad"}"""))
+            assertNull(NoteEmbedBridge.aiGenerateOpenScript(AiGenerateTarget(openId = bad)))
+        }
+    }
+
+    @Test
+    fun `fallback fields are optional and never sent as initial inputs`() {
+        val target = AiGenerateTarget(openId = "a_98-Bz0", parentId = "p1")
+        fun command(kind: PageKind?, prompt: String?) = aiGenerateCommand(
+            requireNotNull(NoteEmbedBridge.aiGenerateOpenScript(target.copy(fallback = AiGenerateFallback(kind, prompt)))),
+        )
+        assertEquals(
+            Json.parseToJsonElement("""{"action":"open","openId":"a_98-Bz0","parentId":"p1","fallback":{"kind":"note"}}"""),
+            command(PageKind.Note, null),
+        )
+        assertEquals(
+            Json.parseToJsonElement("""{"action":"open","openId":"a_98-Bz0","parentId":"p1","fallback":{"prompt":"a\\b\n\"日本語\""}}"""),
+            command(null, " a\\b\n\"日本語\" "),
+        )
+        assertNull(NoteEmbedBridge.aiGenerateOpenScript(AiGenerateTarget(fallback = AiGenerateFallback(PageKind.Note, null))))
     }
 
     @Test

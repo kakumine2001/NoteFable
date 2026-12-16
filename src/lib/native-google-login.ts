@@ -5,13 +5,12 @@ import { encode } from "next-auth/jwt";
 import type { NextRequest, NextResponse } from "next/server";
 import { isAuthoritativeGoogleEmail } from "@/lib/email-address";
 import { optionalEnv } from "@/lib/env";
-import { SESSION_COOKIE } from "@/lib/cookie-names";
+import { SESSION_COOKIE, SESSION_MAX_AGE_SECONDS } from "@/lib/cookie-names";
 import { msg } from "@/lib/i18n/translate";
 
 // Android アプリ（WebView）は Google の Web ログイン画面を開けないので、端末側で取得した ID トークンを
 // このサーバーで検証し、Auth.js と同じ形式のセッション Cookie を発行する。
 const GOOGLE_KEYS_URL = "https://www.googleapis.com/oauth2/v3/certs";
-const SESSION_MAX_AGE = 60 * 60 * 24 * 30;
 const ISSUERS = ["accounts.google.com", "https://accounts.google.com"];
 // Auth.js は 4096 バイトを超えるセッション Cookie を分割して保存する。この経路は分割せず、収まらなければ失敗させる。
 const MAX_COOKIE_VALUE_LENGTH = 3800;
@@ -126,10 +125,10 @@ export async function encodeSessionCookie(token: Record<string, unknown>, secure
   if (!secret) throw new Error("AUTH_SECRET is not configured.");
 
   const name = sessionCookieName(secure);
-  const value = await encode({ token, secret, salt: name, maxAge: SESSION_MAX_AGE });
+  const value = await encode({ token, secret, salt: name, maxAge: SESSION_MAX_AGE_SECONDS });
   if (value.length > MAX_COOKIE_VALUE_LENGTH) throw new Error("The session is too large for a single cookie.");
 
-  return { name, value, maxAge: SESSION_MAX_AGE };
+  return { name, value, maxAge: SESSION_MAX_AGE_SECONDS };
 }
 
 export async function createSessionCookie(identity: GoogleIdentity, secure: boolean) {

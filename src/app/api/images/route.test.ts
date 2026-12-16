@@ -156,6 +156,22 @@ describe("image generation conversation wiring", () => {
     expect(mocks.refundUsage).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [400, { error: { message: "private organization details" } }],
+    [429, { error: { type: "insufficient_quota", code: "rate_limit_exceeded", message: "private billing details" } }],
+    [200, { error: { code: "moderation_blocked", message: "private" }, data: [{ b64_json: generatedPng }] }],
+  ] as const)("keeps OpenAI image errors private and refunds once without resending HTTP %i", async (status, data) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.fetch.mockResolvedValueOnce(Response.json(data, { status }));
+    const response = await POST(request());
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain("private");
+    expect(JSON.stringify(log.mock.calls)).not.toContain("private");
+    expect(mocks.fetch).toHaveBeenCalledOnce();
+    expect(mocks.write).not.toHaveBeenCalled();
+    expect(mocks.refundUsage).toHaveBeenCalledOnce();
+  });
+
   it("returns a Nano Banana result through the same attachment and PNG delivery path", async () => {
     mocks.geminiKey = "test-key";
     mocks.fetch.mockResolvedValueOnce(Response.json({ answers: { generator: { type: "choice", choice: "nano_banana" } } }))
@@ -238,6 +254,18 @@ describe("image generation conversation wiring", () => {
     expect(Buffer.from(await reference.arrayBuffer()).toString()).toBe("reference");
     expect(mocks.write).toHaveBeenCalledOnce();
     expect(mocks.createMessage.mock.calls[0][0].data.attachments).toBeUndefined();
+  });
+
+  it("keeps the user's reference order even when uploads arrive in one millisecond", async () => {
+    const body = new FormData();
+    body.set("prompt", "Use the second picture as a background for the first.");
+    for (const name of ["subject.png", "background.png"]) {
+      body.append("files", new File([name], name, { type: "image/png" }));
+    }
+    expect((await POST(new Request("http://localhost/api/images", { method: "POST", body }))).status).toBe(200);
+    const references = mocks.createMessage.mock.calls[0][0].data.attachments.create as { filename: string; createdAt: Date }[];
+    expect(references.map(item => item.filename)).toEqual(["subject.png", "background.png"]);
+    expect(references[1].createdAt.getTime()).toBeGreaterThan(references[0].createdAt.getTime());
   });
 
   it("does not read unrelated history for a new chat", async () => {

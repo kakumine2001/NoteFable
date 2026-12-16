@@ -20,6 +20,8 @@ private enum AnswerMenuError: Equatable {
 
 struct AnswerActions: View {
     let message: UiMessage
+    /// 只有系统错误时保留重试和举报，不提供复制或保存。
+    let markdown: String?
     /// 回答所在的对话；没有时不显示"…"（网页要求有 sessionId）。
     let sessionId: String?
     /// 末尾联网搜索出典（Option A：紧贴同一操作行行尾显示单枚紧凑出典按钮）。
@@ -113,16 +115,18 @@ struct AnswerActions: View {
             if let versions = message.versions {
                 AnswerVersionNav(versions: versions)
             }
-            NFIconButton(
-                copied ? Lucide.check : Lucide.copy,
-                // 网页复制后有一段读屏才读的"Copied"：复制成功的 2 秒内把按钮的说明换成它。
-                label: copied ? L("answer_copied") : L("copy"),
-                size: 36, iconSize: 16, strokeWidth: copied ? 2 : 1.9
-            ) {
-                menuError = nil
-                UIPasteboard.general.string = message.content
-                Haptics.light()
-                copiedTick += 1
+            if let markdown {
+                NFIconButton(
+                    copied ? Lucide.check : Lucide.copy,
+                    // 网页复制后有一段读屏才读的"Copied"：复制成功的 2 秒内把按钮的说明换成它。
+                    label: copied ? L("answer_copied") : L("copy"),
+                    size: 36, iconSize: 16, strokeWidth: copied ? 2 : 1.9
+                ) {
+                    menuError = nil
+                    UIPasteboard.general.string = markdown
+                    Haptics.light()
+                    copiedTick += 1
+                }
             }
             if let sessionId {
                 NFIconMenu(Lucide.ellipsis, label: L("answer_more_options"), size: 36, iconSize: 18, strokeWidth: 1.9) {
@@ -150,7 +154,7 @@ struct AnswerActions: View {
         let busy = answerTurnBusy(state)
         // 还没换成服务端 ID 的回答（local-N）不能重新生成、分支、报告（网页 isSavedMessageId）。
         let stored = !message.id.hasPrefix(ChatViewModel.LOCAL_ID_PREFIX)
-        let save = app.answerExports.saves[AnswerExportStore.key(sessionId, message.id)]
+        let save = app.answerExports.answerSave(AnswerExportStore.key(sessionId, message.id), savedPageId: message.savedPageId)
         let savedPageId = Self.savedPageId(save)
         let branchTitle = L("branch_title", state.activeTitle ?? L("new_chat"))
         // 「画成图」：马上开始并打开进度窗口（窗口挂在根上，状态在 `app.diagrams`）；同一条回答已有任务时只是重新打开窗口。
@@ -170,20 +174,22 @@ struct AnswerActions: View {
             }
         }
         NFMenuSection {
-            NFMenuItem(
-                saveTitle(save),
-                id: "save",
-                icon: savedPageId != nil ? Lucide.check : Lucide.filePlus2,
-                isEnabled: save == nil
-            ) {
-                saveToNotes(sessionId: sessionId)
+            if markdown != nil || save != nil {
+                NFMenuItem(
+                    saveTitle(save),
+                    id: "save",
+                    icon: savedPageId != nil ? Lucide.check : Lucide.filePlus2,
+                    isEnabled: save == nil
+                ) {
+                    saveToNotes(sessionId: sessionId)
+                }
             }
             if let savedPageId {
                 NFMenuItem(L("answer_open_saved_page"), icon: Lucide.arrowUpRight) {
                     router.openNote(savedPageId)
                 }
             }
-            if stored {
+            if stored && markdown != nil {
                 NFMenuItem(L(drawing ? "diagram_working" : "diagram_draw"), id: "diagram", icon: Lucide.workflow) {
                     menuError = nil
                     router.drawDiagram(.answer(sessionId: sessionId, messageId: message.id))
@@ -242,9 +248,9 @@ struct AnswerActions: View {
     private func saveToNotes(sessionId: String) {
         let exports = app.answerExports
         // 保存中、已保存再点什么也不做（不重复建笔记）。
-        guard exports.saves[AnswerExportStore.key(sessionId, message.id)] == nil else { return }
+        guard let markdown, exports.answerSave(AnswerExportStore.key(sessionId, message.id), savedPageId: message.savedPageId) == nil else { return }
         menuError = nil
-        let saving = exports.save(sessionId: sessionId, messageId: message.id, markdown: message.content, savedOn: answerLocalDate())
+        let saving = exports.save(sessionId: sessionId, messageId: message.id, markdown: markdown, savedOn: answerLocalDate())
         Task { @MainActor in
             switch await saving.value {
             case .failed(let failure):
@@ -339,7 +345,7 @@ struct AnswerVersionNav: View {
 
 /// 这个聊天在发送、上传或读取：不能重新生成、分支、切换版本（Android NoteFableRoot 的 turnBusy）。
 func answerTurnBusy(_ state: ChatUiState) -> Bool {
-    state.sending || state.upload != nil || state.messagesLoading
+    state.verifyingIdentity || state.sending || state.upload != nil || state.messagesLoading
 }
 
 // MARK: - 只有"报告"的操作行

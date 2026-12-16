@@ -1,4 +1,5 @@
 import NextAuth from "next-auth";
+import { NextRequest } from "next/server";
 import type { Account, Profile, Session } from "next-auth";
 import type { JWT } from "next-auth/jwt";
 import Google from "next-auth/providers/google";
@@ -6,6 +7,7 @@ import { isAuthoritativeGoogleEmail } from "@/lib/email-address";
 import { optionalEnv } from "@/lib/env";
 import { isAppleLoginConfigured } from "@/lib/apple-identity-config";
 import { loginTimestamp } from "@/lib/login-time";
+import { SESSION_MAX_AGE_SECONDS } from "@/lib/cookie-names";
 
 // Google ログインに必要な環境変数がそろっているか。未設定でも匿名利用はそのまま動かす。
 export function isGoogleLoginConfigured() {
@@ -67,7 +69,22 @@ export const authCallbacks = {
 // セッションは JWT Cookie に持たせる。利用者データは User 側に保存するので DB adapter は使わない。
 export const { handlers, auth, signIn, signOut } = NextAuth({
   providers: [Google],
-  session: { strategy: "jwt" },
+  session: { strategy: "jwt", maxAge: SESSION_MAX_AGE_SECONDS },
   trustHost: true,
   callbacks: authCallbacks,
 });
+
+// auth() maps both a failed Auth.js request and a signed-out user to
+// null. Account verification needs the status before clients clear a
+// session. Run the same session handler in-process, with only its cookie.
+export async function verifiedAccountSession(request: Request): Promise<Session | null> {
+  const url = new URL("/api/auth/session", request.url);
+  // The native login routes also use the public scheme when TLS terminates upstream.
+  if (request.headers.get("x-forwarded-proto") === "https") url.protocol = "https:";
+  const sessionRequest = new NextRequest(url, {
+    headers: { cookie: request.headers.get("cookie") ?? "" },
+  });
+  const response = await handlers.GET(sessionRequest);
+  if (!response.ok) throw new Error("Session lookup failed");
+  return response.json();
+}

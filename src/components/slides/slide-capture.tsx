@@ -11,7 +11,7 @@ import type { ResolvedTheme } from "@/lib/slides/themes";
 // 書き出しのために、1 枚を画面の外に原寸（1920 × 1080）で描き、画像・書体・数式がそろってから返す。
 // エディターの中（同じ React の木）に描くので、言語・主題の設定がそのまま効く。
 
-export type NotesPageInput = { image: string; number: number; count: number; title: string; notes: string };
+export type NotesPageInput = { image: string | null; number: number; count: number; title: string; notes: string };
 type Job =
   | { kind: "slide"; slide: Slide; resolve: (node: HTMLElement) => void; reject: (reason?: unknown) => void }
   | { kind: "notes"; input: NotesPageInput; resolve: (node: HTMLElement) => void; reject: (reason?: unknown) => void };
@@ -76,7 +76,7 @@ function CaptureNotes({ input, onReady, onError }: { input: NotesPageInput; onRe
   return <div ref={ref} className="slides-notes-page" dir={document.documentElement.dir}>
     <div className="slides-notes-page-head"><span>{input.title}</span><span>{t("Slide {number} of {count}", { number: input.number, count: input.count })}</span></div>
     {/* eslint-disable-next-line @next/next/no-img-element -- 書き出しの途中で作った画像（data URL）。 */}
-    <img src={input.image} alt="" className="slides-notes-page-slide" />
+    {input.image && <img src={input.image} alt="" className="slides-notes-page-slide" />}
     <div className="slides-notes-page-text">{input.notes}</div>
   </div>;
 }

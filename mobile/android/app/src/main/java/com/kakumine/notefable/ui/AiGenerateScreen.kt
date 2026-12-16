@@ -48,8 +48,7 @@ internal fun LaunchAiGenerate(
     val systemText = rememberSystemText()
     LaunchedEffect(host, aiGenerate.request, host.generation) {
         if (aiGenerate.shown && host.aiGenerateVisible) return@LaunchedEffect
-        val script = NoteEmbedBridge.aiGenerateOpenScript(aiGenerate.target, model, reasoning)
-        if (script != null && host.openAiGenerate(script)) {
+        if (host.openAiGenerate(aiGenerate.request, model, reasoning)) {
             onShown(aiGenerate.request)
         } else {
             Toast.makeText(context, systemText.localize(AI_GEN_FAILED), Toast.LENGTH_LONG).show()

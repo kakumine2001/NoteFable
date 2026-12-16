@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const env = vi.hoisted(() => ({ root: "" }));
 vi.mock("@/lib/env", () => ({ optionalEnv: (key: string) => (key === "NOTEFABLE_STORAGE_DIR" ? env.root : undefined) }));
-import { StoredImageNotFoundError, deleteStoredPrefix, openStoredImageStream, readStoredImage } from "./storage";
+import { StoredImageNotFoundError, deleteStoredPrefix, openStoredImageStream, readStoredImage, storedFileMetadata } from "./storage";
 
 describe("deleteStoredPrefix (local storage)", () => {
   afterEach(() => { env.root = ""; });
@@ -35,6 +35,8 @@ describe("readStoredImage (local storage)", () => {
     env.root = await mkdtemp(path.join(os.tmpdir(), "notefable-storage-"));
     await mkdir(path.join(env.root, "app-icons", "u1"), { recursive: true });
     await writeFile(path.join(env.root, "app-icons", "u1", "a.png"), "png");
+    await expect(storedFileMetadata("app-icons/u1/a.png")).resolves.toMatchObject({ path: "app-icons/u1/a.png", size: 3, uploadedAt: expect.any(Date) });
+    await expect(storedFileMetadata("app-icons/u1/gone.png")).resolves.toBeNull();
     expect(await new Response(await openStoredImageStream("app-icons/u1/a.png")).text()).toBe("png");
     await expect(openStoredImageStream("app-icons/u1/gone.png")).rejects.toBeInstanceOf(StoredImageNotFoundError);
     expect((await readStoredImage("app-icons/u1/a.png")).toString()).toBe("png");

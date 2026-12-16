@@ -236,9 +236,11 @@ final class IdentityGateColdStartTests: XCTestCase {
         let memory = MemoryIdentityMemory()
         let gate = IdentityGate(host: "notefable.test", currentIdentity: { "linked-device" }, memory: memory)
         // 退出后：GET /api/account 不签发新的设备 Cookie，它回来不能让闸门打开，也不能记下旧的设备 Cookie。
-        try await gate.run(for: URL(string: "https://notefable.test/api/account")!) {}
-        XCTAssertFalse(gate.isSettled)
-        XCTAssertNil(memory.settledIdentity)
+        for path in ["account", "i18n", "auth/csrf", "auth/email/verify", "native-auth/google", "native-auth/nonce"] {
+            try await gate.run(for: URL(string: "https://notefable.test/api/\(path)")!) {}
+            XCTAssertFalse(gate.isSettled, path)
+            XCTAssertNil(memory.settledIdentity, path)
+        }
         try await gate.run(for: URL(string: "https://notefable.test/api/sessions")!) {}
         XCTAssertTrue(gate.isSettled)
     }

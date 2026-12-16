@@ -23,7 +23,7 @@ import { deriveRunningCharacterActivity, type CharacterState } from "@/lib/chara
 import type { Message, StoredProposal } from "@/types/chat";
 import { useExitValue } from "@/lib/use-exit-value";
 import { useT } from "@/components/i18n-provider";
-import { localizeFailureText } from "@/lib/failure-text";
+import { answerMarkdown, failureText } from "@/lib/failure-text";
 import { splitQuotedMessage } from "@/lib/chat-quote";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
@@ -264,24 +264,28 @@ export const ChatMessage = memo(function ChatMessage({
   const steps = message.activity ?? [];
   // 編集案は進捗の一覧ではなく、回答の下に承認カードとして出す。
   const activity = steps.filter((step): step is ProgressStep => step.kind !== "proposal" && step.kind !== "create_proposal" && step.kind !== "failure");
-  const failure = steps.find((step) => step.kind === "failure");
+  const { failure, markdown, interrupted, hasAnswer, citations } = useMemo(() => {
+    const failure = message.activity?.find((step) => step.kind === "failure");
+    const markdown = answerMarkdown(message.content, failure);
+    const interrupted = markdown !== message.content;
+    const hasAnswer = message.role === "ASSISTANT" && !!markdown.trim() && !message.usageLimit && !message.storageLimit
+      && (!message.failed || interrupted);
+    return { failure, markdown, interrupted, hasAnswer, citations: hasAnswer ? splitAnswerSources(markdown) : null };
+  }, [message]);
   // 保存済みの提案を優先し、ストリーム中でまだ保存側に出ていないものだけを足す。
   const stored = message.proposals ?? [];
   const proposals: StoredProposal[] = [...stored, ...steps.filter((step): step is StoredProposal => (step.kind === "proposal" || step.kind === "create_proposal") && !stored.some((item) => item.id === step.id))];
   const userQuote = message.role === "USER" ? splitQuotedMessage(message.content) : { quote: null, body: message.content };
-  const citations = useMemo(() => message.role === "ASSISTANT" && !message.failed
-    ? splitAnswerSources(message.content) : null, [message.role, message.failed, message.content]);
   const sources = citations && <AnswerSources sources={citations.sources} />;
   const shouldShowActivity = message.role === "ASSISTANT" && (shouldShowThinking || activity.length > 0);
-  // 本文のある完了した回答にだけ操作の行を出す（生成中・画像だけ・送信の失敗表示には出さない）。
+  // Keep the menu for a saved failure even without a reply, so the user can regenerate or report it.
   const shouldShowAnswerActions =
     message.role === "ASSISTANT" &&
     !!sessionId &&
     !isGenerating &&
     !awaitingMarkdown &&
-    !message.failed &&
     !message.isGeneratingImage &&
-    message.content.trim().length > 0;
+    (hasAnswer || (interrupted && isSavedMessageId(message.id)));
   // 生成中に操作行と同じ高さをあらかじめ確保し、完了してボタンが出た瞬間に本文が上へ跳ねるのを防ぐ。
   const shouldReserveAnswerActions =
     message.role === "ASSISTANT" &&
@@ -296,7 +300,7 @@ export const ChatMessage = memo(function ChatMessage({
     !(shouldShowAnswerActions && sessionId) &&
     !isGenerating &&
     !awaitingMarkdown &&
-    !message.failed &&
+    (!message.failed || interrupted) &&
     !message.isGeneratingImage &&
     (message.content.trim().length > 0 || hasGeneratedImages || !!message.attachments?.length);
   // 待機中は経過秒数、完了後は本文が届くまでにかかった秒数を出す（生成し終えて描き手だけを待っている間も、数え続けない）。
@@ -386,12 +390,14 @@ export const ChatMessage = memo(function ChatMessage({
                 ))}
               </div>
             )}
-            {message.content && !awaitingMarkdown && (
+            {markdown && !awaitingMarkdown && (
               // 本文の揃った回答は、本文の一部を選ぶと「NoteFable に聞く」で引用できる（quote-selection.tsx）。提案カードは対象外。
-              <div data-quotable={shouldShowAnswerActions ? "" : undefined}>
-                <AssistantMarkdown content={message.usageLimit || message.storageLimit ? t(message.content) : localizeFailureText(citations?.body ?? message.content, t, failure)} />
+              <div data-answer-markdown="" data-quotable={shouldShowAnswerActions && hasAnswer ? "" : undefined}>
+                <AssistantMarkdown content={message.usageLimit || message.storageLimit ? t(message.content) : citations?.body ?? markdown} />
               </div>
             )}
+            {/* Never let an unfinished code fence absorb the notice into its Copy code action. */}
+            {interrupted && failure && !awaitingMarkdown && <p>{failureText(failure.detail, t)}</p>}
             {proposals.map((proposal) => <PageProposal key={proposal.id} proposal={proposal} />)}
           </div>
         ) : (
@@ -499,8 +505,8 @@ export const ChatMessage = memo(function ChatMessage({
           </>
         )}
         {shouldShowAnswerActions && sessionId && (
-          <AnswerActions messageId={message.id} content={message.content} sessionId={sessionId} conversationTitle={conversationTitle}
-            versions={message.versions} actions={actions} sources={sources} />
+          <AnswerActions messageId={message.id} content={hasAnswer ? markdown : ""} sessionId={sessionId} conversationTitle={conversationTitle}
+            savedPageId={message.savedPageId} renderKey={message.renderKey} versions={message.versions} actions={actions} sources={sources} />
         )}
         {shouldReserveAnswerActions && (
           <div className="answer-actions answer-actions-placeholder" aria-hidden="true" />

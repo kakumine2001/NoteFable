@@ -2,9 +2,9 @@ import { NextResponse } from "next/server";
 import type { Prisma } from "@/generated/prisma/client";
 import { getOrCreateUser } from "@/lib/auth";
 import { assertCanvasFilesOwner, emptyCanvasData, validateCanvasPage } from "@/lib/canvas-document";
-import { prepareCanvas, readCanvasData, writeCanvas } from "@/lib/canvas-store";
+import { prepareCanvas, readOwnedPage, writeCanvas } from "@/lib/canvas-store";
 import { noteApiError } from "@/lib/note-api";
-import { NoteValidationError, validateNoteContent } from "@/lib/note-document";
+import { MAX_PAGE_VERSION, NoteValidationError, validateNoteContent } from "@/lib/note-document";
 import { scheduleNoteEmbeddingSync } from "@/lib/note-embeddings";
 import { assertNoteFilesOwner } from "@/lib/note-files";
 import { claimNoteFiles, claimStoredFiles } from "@/lib/stored-files";
@@ -36,7 +36,9 @@ async function restorable<T>(check: () => T | Promise<T>): Promise<T> {
 export async function POST(request: Request, context: Context) {
   try {
     const body = await readSmallJson(request);
-    if (!Number.isSafeInteger(body.version) || (body.version as number) < 0) throw new NoteValidationError(msg("A valid page version is required."));
+    if (!Number.isSafeInteger(body.version) || (body.version as number) < 0 || (body.version as number) > MAX_PAGE_VERSION) {
+      throw new NoteValidationError(msg("A valid page version is required."));
+    }
     const version = body.version as number;
     const user = await getOrCreateUser();
     const { pageId, revisionId } = await context.params;
@@ -77,12 +79,9 @@ export async function POST(request: Request, context: Context) {
     if (outcome === "note-missing") return NextResponse.json({ error: msg("Page not found.") }, { status: 404 });
     if (outcome === "revision-missing") return NextResponse.json({ error: msg("Revision not found.") }, { status: 404 });
     if (outcome === "stale") {
-      const rawLatest = await prisma.notePage.findFirst({ where: { id: pageId, userId: user.id, deletedAt: null }, select: PAGE_FULL_SELECT });
-      if (!rawLatest) return NextResponse.json({ error: msg("Page not found.") }, { status: 404 });
-      const latest = serializePageRow(rawLatest);
-      // ホワイトボード・スライドは最新の本体も付ける（画面が版と本体をそろえて持てるように）。
-      const latestKind = pageKindOf(latest);
-      const page = isCanvasKind(latestKind) ? { ...latest, data: await readCanvasData(user.id, pageId) ?? emptyCanvasData(latestKind) } : latest;
+      // ホワイトボード・スライドも 1 本の SQL（LEFT JOIN）で同一スナップショットから原子的に読む。
+      const page = await readOwnedPage(user.id, pageId);
+      if (!page) return NextResponse.json({ error: msg("Page not found.") }, { status: 404 });
       return NextResponse.json({ error: msg("This page was changed in another tab."), page }, { status: 409 });
     }
     scheduleNoteEmbeddingSync(user.id, [pageId]);

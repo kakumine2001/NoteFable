@@ -26,7 +26,7 @@ enum SearchFold {
         }
     }
 
-    /// NFKC 下会和前一个字合成的字：组合记号、半角浊点 / 半浊点、谚文字母的元音 / 收音（search-fold.ts 的 CONTINUATION）。
+    /// NFKC 下会和前一个字合成的字：组合记号、半角浊点 / 半浊点（search-fold.ts 的 CONTINUATION）。
     private static func isContinuation(_ scalar: Unicode.Scalar) -> Bool {
         let value = scalar.value
         if value < 0x80 { return false }
@@ -34,7 +34,27 @@ enum SearchFold {
         case .nonspacingMark, .enclosingMark, .spacingMark: return true
         default: break
         }
-        return (value >= 0x1160 && value <= 0x11ff) || (value >= 0xd7b0 && value <= 0xd7ff) || value == 0xff9e || value == 0xff9f
+        return value == 0xff9e || value == 0xff9f
+    }
+
+    // 兼容字母、半角字母可以跨字素合成。最多看前两个字母，NFKC 后长度不变才并入当前音节。
+    private static func joinsHangul(_ scalars: [Unicode.Scalar], _ first: Int, _ at: Int) -> Bool {
+        guard at - first <= 2 else { return false }
+        switch scalars[at].value {
+        case 0x1161...0x1175, 0x11a8...0x11c2, 0x3131...0x3163, 0xffa1...0xffdc:
+            let before = String(String.UnicodeScalarView(scalars[first..<at]))
+            return nfkc(before + String(scalars[at])).utf16.count == nfkc(before).utf16.count
+        default: return false
+        }
+    }
+
+    /// 肤色修饰、国旗区域指示、零宽连接符或标签序列（search-fold.ts 的 COMPLEX_EMOJI）。
+    private static func isComplexEmoji(_ scalar: Unicode.Scalar) -> Bool {
+        let value = scalar.value
+        return value == 0x200d
+            || scalar.properties.isEmojiModifier
+            || (value >= 0x1f1e6 && value <= 0x1f1ff)
+            || (value >= 0xe0020 && value <= 0xe007f)
     }
 
     /// 单独一个字时折叠后不变的大块（汉字、谚文音节）：search-fold.ts 的 STABLE_RANGES。只是省掉一次 NFKC，结果不变。
@@ -66,6 +86,25 @@ enum SearchFold {
         return candidates[0]
     }()
 
+    /// NFC。平假名转成片假名后再合成浊点（如 わ + ゛ → ワ + ゛ → ヷ）时用；同样按实际结果挑可用实现。
+    static func nfc(_ text: String) -> String {
+        nfcImplementation(text)
+    }
+
+    private static let nfcImplementation: @Sendable (String) -> String = {
+        let candidates: [@Sendable (String) -> String] = [
+            { $0.precomposedStringWithCanonicalMapping },
+            { $0.applyingTransform(StringTransform(rawValue: "NFC"), reverse: false) ?? $0 },
+        ]
+        // ワ゛ ヰ゛ ヱ゛ ヲ゛ → ヷ ヸ ヹ ヺ
+        let probe = "\u{30EF}\u{3099}\u{30F0}\u{3099}\u{30F1}\u{3099}\u{30F2}\u{3099}"
+        let expected: [UInt32] = [0x30F7, 0x30F8, 0x30F9, 0x30FA]
+        for candidate in candidates where candidate(probe).unicodeScalars.map(\.value) == expected {
+            return candidate
+        }
+        return candidates[0]
+    }()
+
     /// 折叠一个"字 + 跟着它的组合记号"，接到 `out` 后面，返回接了几个 UTF-16 码元。
     private static func foldCluster(_ cluster: ArraySlice<Unicode.Scalar>, into out: inout [UInt16]) -> Int {
         if cluster.count == 1, let value = cluster.first?.value {
@@ -82,12 +121,26 @@ enum SearchFold {
         var scalars = String.UnicodeScalarView()
         scalars.append(contentsOf: cluster)
         let lowered = nfkc(String(scalars)).lowercased()
-        var count = 0
+        var mapped: [UInt16] = []
+        mapped.reserveCapacity(lowered.utf16.count)
+        var hasCombiningDakuten = false
         for unit in lowered.utf16 {
-            out.append(isHiragana(unit) ? unit + KANA_OFFSET : typography(unit) ?? unit)
-            count += 1
+            let folded = isHiragana(unit) ? unit + KANA_OFFSET : typography(unit) ?? unit
+            if folded == 0x3099 { hasCombiningDakuten = true }
+            mapped.append(folded)
         }
-        return count
+        // わ + 濁点は片仮名に変換して初めて 1 文字の ヷ になる（search-fold.ts と同じ）。
+        if hasCombiningDakuten {
+            let composed = nfc(String(decoding: mapped, as: UTF16.self))
+            var count = 0
+            for unit in composed.utf16 {
+                out.append(unit)
+                count += 1
+            }
+            return count
+        }
+        out.append(contentsOf: mapped)
+        return mapped.count
     }
 
     private struct Folded {
@@ -96,32 +149,57 @@ enum SearchFold {
         var ends: [Int] = []
     }
 
+    private static func forEachCluster(
+        _ text: String, _ scalars: [Unicode.Scalar], through edge: Int? = nil,
+        _ emit: (ArraySlice<Unicode.Scalar>, Int, Int) -> Void
+    ) {
+        var first = 0
+        var from = 0
+        var at = 0
+        func consume(_ index: Int, _ length: Int) {
+            if at > from, !isContinuation(scalars[index]), !joinsHangul(scalars, first, index) {
+                emit(scalars[first..<index], from, at)
+                first = index
+                from = at
+            }
+            at += length
+        }
+        if edge != nil || scalars.contains(where: isComplexEmoji) {
+            var index = 0
+            for character in text {
+                let count = character.unicodeScalars.count
+                // ㄱᅡᆨ 会被平台切成「ㄱ」「ᅡᆨ」，含字母的字素需要按码点重组。
+                if count > 1 && character.unicodeScalars.contains(where: { (0x1100...0x11ff).contains($0.value) }) {
+                    for offset in index..<(index + count) {
+                        consume(offset, scalars[offset].value > 0xffff ? 2 : 1)
+                    }
+                } else {
+                    consume(index, character.utf16.count)
+                }
+                index += count
+                if let edge, from >= edge { return }
+            }
+        } else {
+            for (index, scalar) in scalars.enumerated() {
+                consume(index, scalar.value > 0xffff ? 2 : 1)
+            }
+        }
+        if at > from { emit(scalars[first...], from, at) }
+    }
+
     private static func fold(_ text: String) -> Folded {
         var out = Folded()
         let scalars = Array(text.unicodeScalars)
         out.units.reserveCapacity(scalars.count)
         out.starts.reserveCapacity(scalars.count)
         out.ends.reserveCapacity(scalars.count)
-        func flush(_ cluster: ArraySlice<Unicode.Scalar>, _ from: Int, _ to: Int) {
+        forEachCluster(text, scalars) { cluster, from, to in
             let count = foldCluster(cluster, into: &out.units)
             for _ in 0..<count {
                 out.starts.append(from)
                 out.ends.append(to)
             }
         }
-        var first = 0 // 当前这一块的第一个码点在 scalars 里的下标
-        var from = 0 // 当前这一块在原文里的 UTF-16 起点
-        var at = 0
-        for (index, scalar) in scalars.enumerated() {
-            // 不是会合成的字：前面这一块到此为止，开始下一块（第一个字只是开始）。
-            if at > from, !isContinuation(scalar) {
-                flush(scalars[first..<index], from, at)
-                from = at
-                first = index
-            }
-            at += scalar.value > 0xffff ? 2 : 1
-        }
-        if at > from { flush(scalars[first...], from, at) }
         return out
     }
 
@@ -257,10 +335,7 @@ enum SearchFold {
     }
 
     private static let SNIPPET_CHARS = 160
-
-    private static func isLowSurrogate(_ unit: UInt16) -> Bool {
-        unit >= 0xdc00 && unit <= 0xdfff
-    }
+    private static let MAX_EDGE_CLUSTER = 32
 
     /// 命中的词附近的一段（没有命中就是开头）。空白压成一个空格；按别的写法命中时也照原文摘。
     static func buildSearchSnippet(_ body: String?, _ terms: [String]) -> String {
@@ -277,14 +352,19 @@ enum SearchFold {
             units.append(unit)
         }
         let text = String(decoding: units, as: UTF16.self)
-        let at = findTermRanges(text, terms).first?.start ?? 0
-        var start = max(0, at - SNIPPET_CHARS / 4)
-        var end = start + SNIPPET_CHARS
-        // 不把代理对（表情等）从中间切开。
-        if start > 0, start < units.count, isLowSurrogate(units[start]) { start -= 1 }
-        if end < units.count, isLowSurrogate(units[end]) { end += 1 }
-        let slice = units[min(start, units.count)..<min(end, units.count)]
-        return (start > 0 ? "…" : "") + String(decoding: slice, as: UTF16.self) + (end < units.count ? "…" : "")
+        if units.count <= SNIPPET_CHARS / 4 { return text }
+        let match = findTermRanges(text, terms).first
+        var start = max(0, (match?.start ?? 0) - SNIPPET_CHARS / 4)
+        // 100 个音节可拆为 300 个字母，命中长度的上限不包含前面的上下文。
+        var end = max(start + SNIPPET_CHARS, min(match?.end ?? 0, (match?.start ?? 0) + SNIPPET_CHARS * 2))
+        forEachCluster(text, Array(text.unicodeScalars), through: end) { _, from, to in
+            if from < start && start < to { start = to - from <= MAX_EDGE_CLUSTER ? from : to }
+            if from < end && end < to { end = to - from <= MAX_EDGE_CLUSTER ? to : from }
+        }
+        let from = min(start, units.count)
+        let to = max(from, min(end, units.count))
+        let slice = units[from..<to]
+        return (from > 0 ? "…" : "") + String(decoding: slice, as: UTF16.self) + (to < units.count ? "…" : "")
     }
 
     /// 高亮用的一段文字：`isMatch` 的那些画黄色底。

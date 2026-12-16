@@ -26,8 +26,7 @@ struct AppIconSettings: View {
     @State private var error: AppIconSettingsError?
     @State private var pickerShown = false
     @State private var pickedItem: PhotosPickerItem?
-    /// 每次选角色、选图片加一：图片还在后台处理时又选了别的，处理完的旧图片不再盖掉新的选择。
-    @State private var choice = 0
+    @State private var picker: UUID?
 
     init(model: SettingsDialogModel) {
         self.model = model
@@ -60,19 +59,13 @@ struct AppIconSettings: View {
                     iconActionButton(L("app_icon_choose_character"), icon: Lucide.smile, singleLine: true) {
                         model.setAppIconPicking(!picking)
                     }
-                    iconActionButton(L("app_icon_upload_image"), icon: Lucide.imagePlus, singleLine: true) {
-                        model.pickPhoto()
-                        pickerShown = true
-                    }
+                    iconActionButton(L("app_icon_upload_image"), icon: Lucide.imagePlus, singleLine: true, action: pickPhoto)
                 }
                 VStack(spacing: 8) {
                     iconActionButton(L("app_icon_choose_character"), icon: Lucide.smile, singleLine: false) {
                         model.setAppIconPicking(!picking)
                     }
-                    iconActionButton(L("app_icon_upload_image"), icon: Lucide.imagePlus, singleLine: false) {
-                        model.pickPhoto()
-                        pickerShown = true
-                    }
+                    iconActionButton(L("app_icon_upload_image"), icon: Lucide.imagePlus, singleLine: false, action: pickPhoto)
                 }
             }
             .padding(.horizontal, 16)
@@ -87,7 +80,6 @@ struct AppIconSettings: View {
                 AppIconCharacterPicker(
                     selected: selectedCharacter(icon),
                     onSelect: { character in
-                        choice += 1
                         save(toCharacterIcon(character))
                     },
                     onClose: { model.setAppIconPicking(false) }
@@ -104,9 +96,16 @@ struct AppIconSettings: View {
             if !shown { model.pickerCancelled() }
         }
         .onChange(of: pickedItem) { _, item in
-            guard let item else { return }
-            Task { @MainActor in await load(item) }
+            guard let item, let picker else { return }
+            pickedItem = nil
+            Task { @MainActor in await load(item, picker: picker) }
         }
+    }
+
+    private func pickPhoto() {
+        picker = app.appIconSync.beginPicking()
+        model.pickPhoto()
+        pickerShown = true
     }
 
     private func iconActionButton(_ title: String, icon: [String], singleLine: Bool, action: @escaping () -> Void) -> some View {
@@ -145,33 +144,28 @@ struct AppIconSettings: View {
 
     /// 先存到这台设备、再在登录时送到账号（网页 app-icon-settings.tsx 的 apply）。送不上只提示，本机的选择保留。
     private func save(_ next: AppIconValue?) {
-        guard app.appIcon.save(next) else {
+        guard let upload = app.appIconSync.choose(next) else {
             error = .notSaved
             return
         }
         error = nil
-        let sync = app.appIconSync
         Task { @MainActor in
-            let synced = await sync.push(next)
-            if !synced { error = .notSynced }
+            if !(await upload.value) { error = .notSynced }
         }
     }
 
-    private func load(_ item: PhotosPickerItem) async {
-        choice += 1
-        let mine = choice
+    private func load(_ item: PhotosPickerItem, picker: UUID) async {
+        guard app.appIconSync.isPicking(picker) else { return }
         let isImage = item.supportedContentTypes.contains { $0.conforms(to: .image) }
         let data = isImage ? (try? await item.loadTransferable(type: Data.self)) : nil
-        // 下次再选同一张也要有反应（这次的结果不用了也要清掉）。
-        if pickedItem == item { pickedItem = nil }
-        guard choice == mine else { return }
+        guard app.appIconSync.isPicking(picker) else { return }
         let icon: AppIconValue?
         if let data {
             icon = await AvatarImageDecoder.renderAppIconInBackground(data)
         } else {
             icon = nil
         }
-        guard choice == mine else { return }
+        guard app.appIconSync.isPicking(picker) else { return }
         guard let icon else {
             error = .notImage
             return

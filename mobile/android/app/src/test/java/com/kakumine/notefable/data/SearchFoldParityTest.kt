@@ -72,4 +72,44 @@ class SearchFoldParityTest {
         )
         assertEquals(emptyList<Pair<String, Boolean>>(), SearchFold.splitHighlight("", listOf("a")))
     }
+
+    @Test
+    fun `unifies hiragana wa with voiced mark and katakana va`() {
+        for (variant in listOf("わﾞ", "わ\u3099", "ﾜﾞ", "ワ\u3099", "ヷ")) {
+            assertEquals(variant, "ヷ", SearchFold.foldSearchText(variant))
+        }
+        assertEquals("ヸ", SearchFold.foldSearchText("ゐﾞ"))
+        assertEquals("ヹ", SearchFold.foldSearchText("ゑﾞ"))
+        assertEquals("ヺ", SearchFold.foldSearchText("をﾞ"))
+        val sample = "わﾞとﾜﾞとヷ"
+        val marked = SearchFold.findTermRanges(sample, listOf(SearchFold.foldSearchText("わﾞ"))).map { sample.substring(it.start, it.end) }
+        assertEquals(listOf("わﾞ", "ﾜﾞ", "ヷ"), marked)
+    }
+
+    @Test
+    fun `keeps emoji modifiers, flags and ZWJ sequences intact when highlighting components`() {
+        val sample = "中👩🏾‍💻🇯🇵👍🏽文"
+        val marked = SearchFold.findTermRanges(sample, listOf("💻", "🇯", "👍")).map { sample.substring(it.start, it.end) }
+        assertEquals(listOf("👩🏾‍💻", "🇯🇵", "👍🏽"), marked)
+        val womanMarked = SearchFold.findTermRanges("👩🏾‍💻漢字", listOf("👩")).map { "👩🏾‍💻漢字".substring(it.start, it.end) }
+        assertEquals(listOf("👩🏾‍💻"), womanMarked)
+    }
+
+    @Test
+    fun `snippet preserves composed emoji, flags, dakuten clusters and long half-width matches`() {
+        for (cluster in listOf("👩🏾‍💻", "🇯🇵", "ﾃﾞ", "e\u0301")) {
+            val body = "x".repeat(159) + cluster + "y".repeat(50)
+            assertEquals("x".repeat(159) + cluster + "…", SearchFold.buildSearchSnippet(body, emptyList()))
+            val before = cluster + "前".repeat(39)
+            assertEquals("…" + before + "会議", SearchFold.buildSearchSnippet("x".repeat(100) + before + "会議", listOf("会議")))
+        }
+        val long = "ﾃﾞ".repeat(80)
+        assertTrue(SearchFold.buildSearchSnippet("前".repeat(100) + long, listOf("デ".repeat(80))).contains(long))
+        // 超过边界上限的超大组合串不会抛 StringIndexOutOfBoundsException。
+        val zalgo = "a" + "\u0301".repeat(250) + "target"
+        val snippet = SearchFold.buildSearchSnippet(zalgo, listOf("target"))
+        assertTrue(snippet.contains("target"))
+        // 即使超大组合串横跨整个窗口两端（start > end），也不会越界崩溃。
+        SearchFold.buildSearchSnippet("x".repeat(10) + "a" + "\u0301".repeat(250) + "y", listOf("y"))
+    }
 }

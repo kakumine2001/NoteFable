@@ -475,6 +475,12 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   .notes-block-editor .bn-block-column-list > .bn-block-column { flex-grow: 1 !important; padding: 0; overflow-x: visible; }
 }
 .notes-block-editor .bn-inline-content { line-height: 1.5; }
+/* Resolve punctuation from the text, but keep wrapped lines next to RTL list markers. */
+[dir="rtl"] .notes-block-editor .bn-block-content:not([data-text-alignment]) .bn-inline-content:not(code) { text-align: right; }
+[dir="rtl"] .notes-block-editor .bn-inline-content:not(code),
+.notes-block-editor .bn-inline-content:has(.notes-source-date),
+.notes-block-editor .bn-inline-content:has(.notes-source-date) a { unicode-bidi: plaintext; }
+.notes-block-editor .notes-source-date { white-space: pre; }
 .notes-block-editor .bn-block-content:has(.ProseMirror-trailingBreak:only-child)::after,
 .notes-block-editor .bn-inline-content:has(> .ProseMirror-trailingBreak:only-child)::before {
   font-style: normal; color: rgba(var(--notion-ink-rgb), 0.35);
@@ -1682,9 +1688,9 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 .page-find-input::placeholder { color: var(--notion-faint); }
 .page-find-count { padding: 0 0.375rem; color: var(--notion-muted); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
 .page-find-bar .notion-icon-button:disabled { opacity: 0.4; }
-/* ページ内検索の一致（ノート。CSS Custom Highlight API）。いまの一致は濃くする。 */
-::highlight(page-find) { background-color: rgba(255, 207, 0, 0.4); color: inherit; }
-::highlight(page-find-current) { background-color: rgba(255, 138, 0, 0.75); color: inherit; }
+/* ページ内検索の一致（ノート。ProseMirror の装飾）。いまの一致は濃くする。 */
+.notes-block-editor .note-find-match { background-color: rgba(255, 207, 0, 0.4); }
+.notes-block-editor .note-find-current { background-color: rgba(255, 138, 0, 0.75); }
 /* スライドのいまの一致（要素を枠で囲む。スライドは 1920 幅を縮めて描くので太めにする）。 */
 .page-find-current-element { outline: 10px solid rgba(255, 138, 0, 0.9); outline-offset: 6px; }
 
@@ -1746,9 +1752,6 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 @container page-find (width < 20rem) {
   .page-find-icon { display: none; }
 }
-/* 聊天の一致（CSS Custom Highlight API）。ページ内検索と同じ色で、名前だけ分ける（分割表示で両方開ける）。 */
-::highlight(chat-find) { background-color: rgba(255, 207, 0, 0.4); color: inherit; }
-::highlight(chat-find-current) { background-color: rgba(255, 138, 0, 0.75); color: inherit; }
 /* 検索欄の中身（find-bars.tsx）が届くまでの読み込み中・失敗（lazy-ui.tsx の LazyFrameFallback）。欄の枠の中に出す。 */
 .page-find-bar > .lazy-frame-fallback,
 .chat-find-bar > .lazy-frame-fallback { min-width: 0; flex: 1; padding: 0; }
@@ -2807,6 +2810,15 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
   color: var(--notion-text);
   line-height: 1.72;
   white-space: normal;
+}
+
+/* Keep the RTL layout and list markers, but let each paragraph resolve its
+   own punctuation. Math and inline code remain isolated below. */
+[dir="rtl"] [data-answer-markdown] :is(p, li, h1, h2, h3, h4, h5, h6, th, td),
+[dir="rtl"] .notion-user-block .whitespace-pre-wrap,
+[dir="rtl"] .chat-quote-text {
+  unicode-bidi: plaintext;
+  text-align: right;
 }
 
 /* 数式（KaTeX）。長い式は式の中で横にスクロールさせ、ページ全体は横に動かさない。 */
@@ -4537,6 +4549,17 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 
 .page-edit-image.is-after {
   border-color: rgba(68, 131, 97, 0.55);
+}
+
+/* アップロード進行中の空ブロック。言語はエディターの装飾から受け取る。 */
+.notes-block-editor [data-note-upload] > .bn-file-block-content-wrapper { display: none; }
+.notes-block-editor [data-note-upload]::before {
+  content: attr(data-note-upload);
+  /* BlockNote's empty-line placeholder normally occupies zero height. */
+  height: auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--notion-muted);
 }
 
 /* 画像・ファイルの追加パネル: タブは 1 つだけなので隠し、選択ボタンをアプリの見た目にそろえる。 */

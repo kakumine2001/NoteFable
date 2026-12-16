@@ -317,13 +317,13 @@ final class PersistentCacheTests: XCTestCase {
     }
 
     @MainActor
-    func testASignedInCacheNotConfirmedForAYearIsNotServed() async {
+    func testASignedInCacheExpiresAtTheThirtyDaySessionLimit() async {
         let identity = CacheTestIdentity()
         let cache = makeTestDataCache(root, identity)
         cache.store(.lists, PersistentCache.sessionsKey, sessions, token: cache.token())
         cache.waitForWrites()
         _ = await cache.verifyAccount(PersistentCache.accountTag("user:a"), token: cache.token())
-        identity.now = identity.now.addingTimeInterval(PersistentCache.signedInMaxAge + 60)
+        identity.now = identity.now.addingTimeInterval(30 * 24 * 60 * 60)
         XCTAssertNil(cache.read(.lists, PersistentCache.sessionsKey, as: [SessionSummary].self))
         XCTAssertNil(makeTestDataCache(root, identity).read(.lists, PersistentCache.sessionsKey, as: [SessionSummary].self))
     }

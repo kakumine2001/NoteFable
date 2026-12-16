@@ -40,8 +40,9 @@ describe("page ownership and save concurrency", () => {
     expect(query.sql).toContain('p."userId" =');
     expect(query.sql).toContain('p."deletedAt" IS NULL');
     expect(query.values).toEqual(["p1", "mine"]);
-    expect(mocks.update).toHaveBeenCalledWith({ where: { id: { in: ["p1", "c1"] }, userId: "mine", deletedAt: null }, data: { deletedAt: expect.any(Date) } });
-    // 何も捨てていないなら、掃除も予約しない。
+    expect(mocks.update).toHaveBeenCalledWith({ where: { id: "p1", userId: "mine", deletedAt: null }, data: { deletedAt: expect.any(Date) } });
+    // 何も捨てていないなら、子ページも触らず掃除も予約しない。
+    expect(mocks.update).toHaveBeenCalledTimes(1);
     expect(mocks.after).not.toHaveBeenCalled();
     expect(mocks.purge).not.toHaveBeenCalled();
   });
@@ -101,6 +102,13 @@ describe("page ownership and save concurrency", () => {
     expect(response.headers.get("Preference-Applied")).toBeNull();
     expect(mocks.find.mock.calls.at(-1)![0].select).toEqual(PAGE_FULL_SELECT);
   });
+
+  it("rejects versions past PostgreSQL INT4 max with 400 without writing", async () => {
+    mocks.find.mockResolvedValue({ kind: "note" });
+    const response = await PATCH(request(2_147_483_648), context);
+    expect(response.status).toBe(400);
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
 });
 
 describe("slim note save response (Prefer: return=minimal)", () => {
@@ -156,15 +164,17 @@ describe("trashed notes", () => {
   beforeEach(() => { vi.clearAllMocks(); mocks.raw.mockResolvedValue(0); mocks.purge.mockResolvedValue({ count: 0 }); mocks.revisionFind.mockResolvedValue([]); });
 
   it("moves a note and its sub-pages to the trash by stamping one deletedAt, leaving position and group alone, and schedules expired-trash purge via after()", async () => {
-    mocks.update.mockResolvedValue({ count: 2 });
+    mocks.update.mockResolvedValue({ count: 1 });
     const before = Date.now();
     const response = await DELETE(request(), context);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, ids: ["p1", "c1"] });
-    const { where, data } = mocks.update.mock.calls[0][0];
-    expect(where).toEqual({ id: { in: ["p1", "c1"] }, userId: "mine", deletedAt: null });
-    expect(Object.keys(data)).toEqual(["deletedAt"]);
-    expect((data.deletedAt as Date).getTime()).toBeGreaterThanOrEqual(before);
+    const [rootCall, childrenCall] = mocks.update.mock.calls.map(([args]) => args);
+    expect(rootCall.where).toEqual({ id: "p1", userId: "mine", deletedAt: null });
+    expect(childrenCall.where).toEqual({ id: { in: ["c1"] }, userId: "mine", deletedAt: null });
+    expect(Object.keys(rootCall.data)).toEqual(["deletedAt"]);
+    expect(childrenCall.data.deletedAt).toBe(rootCall.data.deletedAt);
+    expect((rootCall.data.deletedAt as Date).getTime()).toBeGreaterThanOrEqual(before);
     // 掃除は応答を待たずに after() へ積まれる。
     expect(mocks.purge).not.toHaveBeenCalled();
     expect(mocks.after).toHaveBeenCalledTimes(1);
@@ -176,6 +186,16 @@ describe("trashed notes", () => {
     const cutoff = (purge.deletedAt.lt as Date).getTime();
     expect(Math.abs(Date.now() - 30 * 24 * 60 * 60 * 1000 - cutoff)).toBeLessThan(60_000);
     expect(mocks.purge).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops before trashing live children when the unguarded DELETE targets an already-trashed root", async () => {
+    // ルート p1 はすでにゴミ箱（count: 0）でも、子 c1 を誤ってゴミ箱へ移さない。
+    mocks.update.mockResolvedValue({ count: 0 });
+    const response = await DELETE(request(), context);
+    expect(response.status).toBe(404);
+    expect(mocks.update).toHaveBeenCalledTimes(1);
+    expect(mocks.update).toHaveBeenCalledWith({ where: { id: "p1", userId: "mine", deletedAt: null }, data: { deletedAt: expect.any(Date) } });
+    expect(mocks.after).not.toHaveBeenCalled();
   });
 
   const guardedDelete = (query: string) => DELETE(new Request("http://localhost/api/pages/p1?" + query, { method: "DELETE" }), context);

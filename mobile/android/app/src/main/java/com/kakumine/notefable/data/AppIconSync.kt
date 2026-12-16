@@ -1,9 +1,12 @@
 package com.kakumine.notefable.data
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.UUID
 
 /** 账号上的图标（`GET / PUT /api/app-icon`）：读写的接口拆出来便于单元测试。 */
 interface AppIconBackend {
@@ -14,7 +17,7 @@ interface AppIconBackend {
     suspend fun accountAppIcon(): AppIconResponse
 
     /** `PUT /api/app-icon`：整体替换，null 是默认角色 Quill。 */
-    suspend fun saveAccountAppIcon(icon: String?): AppIconResponse
+    suspend fun saveAccountAppIcon(icon: String?, expectedUserId: String?): AppIconResponse
 }
 
 /**
@@ -34,130 +37,228 @@ class InMemoryAppIconSyncMemory : AppIconSyncMemory {
     override var pending: Boolean = false
 }
 
-/**
- * 设置里的"图标"跟着账号走（网页 src/lib/app-icon-sync.ts，iOS Core/Support/AppIconSync.swift，规则相同）。
- * 只在登录时同步；未登录（访客）只存在这台设备上（[AppIconStore]）。
- * - [pull]：启动 / 登录后和打开设置时读账号上的值，有就以账号为准存到本机；账号上还没有、本机选过非默认的，就把本机的送上去一次。
- * - [push]：在设置里选了以后（已先存到本机）送到账号。按选的顺序一个一个送，旧的回复不会盖掉新的选择；读的途中又选了，读到的值就不用。
- * 离线时本机的值保持不变。另外记着 [AppIconSyncMemory]：
- * - 待发送（pending）：选了但没送到时立着。立着时读到账号上的旧值也不覆盖本机，而是把本机的值再送一次（送不上就继续立着）。
- * - 归属账号（owner）：本机的图标属于别的账号时，不把它送进现在的账号，而是恢复成默认（同一台设备换账号时不泄露前一个人的图片）。
- * 明确退出登录 / 删除账号时，属于账号的图标恢复成默认（[forgetAccount]）。
- */
+/** 所有状态切换和本机编辑都在主线程同步完成。每次换身份都换一条发送队列。 */
+@androidx.annotation.MainThread
 class AppIconSync(
     private val store: AppIconStore,
     private val backend: AppIconBackend,
     private val memory: AppIconSyncMemory = InMemoryAppIconSyncMemory(),
+    private val sessionEpoch: () -> Int? = { 0 },
 ) {
-    /** 是否登录（[com.kakumine.notefable.ui.AccountAppIconSync] 跟着账号状态设）。 */
-    @Volatile
-    var signedIn: Boolean = false
-        set(value) {
-            field = value
-            if (!value) currentAccount = null
-        }
+    private var epoch: Int? = null
+    private var account: String? = null
+    private enum class Phase { Initial, Active, Paused, Verifying }
+    private var phase = Phase.Initial
+    private val canChoose get() = phase == Phase.Active || phase == Phase.Initial
+    private var generation = 0
+    private var edits = 0
+    private var pulls = 0
+    private var sends = Mutex()
+    private var sending: Job? = null
+    private var picker: String? = null
 
-    /** 现在登录的账号的键（这次启动后从服务端拿到的）；还不知道时为 null。 */
-    @Volatile
-    private var currentAccount: String? = null
+    val signedIn get() = epoch != null
+    private val hasAccountIcon get() = memory.owner != null || memory.pending
 
-    // 本机选过的次数：判断读的途中有没有又选过，以及只把最后一次送的结果告诉界面。
-    private val edits = AtomicInteger(0)
-
-    // 退出登录时加一：在那之前发出的请求回来后不再改 owner / pending。
-    private val generation = AtomicInteger(0)
-
-    // 读的次数：读重叠时只用最后开始的那次的结果（先开始的读晚回来也不会把新值盖回去）。
-    private val pulls = AtomicInteger(0)
-    private val sends = Mutex()
+    init {
+        store.setHidden(hasAccountIcon)
+    }
 
     private fun remember(owner: String?, pending: Boolean) {
-        runCatching {
-            memory.owner = owner
-            memory.pending = pending
-        }
+        if (memory.owner != owner) memory.owner = owner
+        if (memory.pending != pending) memory.pending = pending
     }
 
-    /**
-     * 送一次。送到了就把 owner 设成这个账号、放下 pending。
-     * [markPending]（设置里选的值、pending 的重送）时先立起 pending，送不上就一直立着；第一次同步时送本机的值不立。
-     */
-    private suspend fun send(icon: String?, markPending: Boolean): Boolean = sends.withLock {
-        val mine = generation.get()
-        // 现在送的值是这个账号选的：owner 是现在的账号（键还不知道时为 null，下次读到时送进这个账号）。
-        if (markPending) remember(currentAccount ?: runCatching { memory.owner }.getOrNull(), true) // 键还不知道时不清掉已记的 owner。
-        try {
-            val response = backend.saveAccountAppIcon(icon)
-            val account = response.account?.takeIf { it.isNotEmpty() }
-            if (account != null) currentAccount = account
-            if (mine == generation.get()) remember(account ?: currentAccount, false)
-            true
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: ApiException) {
-            // 401 是途中退出了登录：本机已经存好了，不提示。
-            error.status == 401
-        } catch (_: Throwable) {
-            false
+    // 图标和归属分别落盘。先标为待发送，避免中途退出后新图片变成访客选择。
+    private fun saveLocal(icon: String?, owner: String?, pending: Boolean): Boolean {
+        val previousOwner = memory.owner
+        val previousPending = memory.pending
+        if (previousOwner != owner || pending) {
+            if (!previousPending) memory.pending = true
+            if (previousOwner != null && previousOwner != owner) memory.owner = null
         }
+        if (!store.save(icon)) {
+            remember(previousOwner, previousPending)
+            return false
+        }
+        remember(owner, pending)
+        return true
     }
 
-    /** 送设置里选的值。送不上（且之后没有再选）时返回 false，界面显示提示；未登录时什么都不送（这个值不属于任何账号），返回 true。 */
-    suspend fun push(icon: String?): Boolean {
+    private fun clearAccountIcon() {
+        if (!hasAccountIcon) return
+        if (store.save(null)) remember(null, false)
+        else store.setHidden(true) // 写盘失败不能把旧图当成未登录的本机选择。
+    }
+
+    private fun verifyOwner(key: String) {
+        // 旧版未标归属的待发送图片也不是访客的选择。
+        if (hasAccountIcon && memory.owner != key) clearAccountIcon()
+        else store.setHidden(false)
+    }
+
+    /** 在退出、删除或换登录会话时立即作废旧请求。删除失败可以恢复同一账号。 */
+    fun pause() {
+        generation++
+        phase = Phase.Paused
+        picker = null
+        sends = Mutex()
+        sending?.cancel()
+        sending = null
+        store.setHidden(hasAccountIcon)
+    }
+
+    fun resume(): Boolean {
+        if (epoch == null) {
+            expireSession()
+            return false
+        }
+        phase = Phase.Active
+        if (!current(generation)) return false
+        account?.let(::verifyOwner)
+        return true
+    }
+
+    /** /api/account 的 userId 和图标接口的 account 是同一个不透明键。 */
+    fun setAccount(signedIn: Boolean, key: String? = null): Boolean {
+        val nextEpoch = if (signedIn) sessionEpoch() else null
+        if (signedIn && nextEpoch == null) {
+            expireSession()
+            return false
+        }
+        val nextKey = key?.takeIf { nextEpoch != null && it.isNotBlank() }
+        if (canChoose && epoch == nextEpoch && account == nextKey && (!signedIn || nextKey != null) &&
+            (phase != Phase.Initial || !hasAccountIcon)
+        ) {
+            phase = Phase.Active
+            return false
+        }
+        pause()
+        epoch = nextEpoch
+        account = nextKey
         if (!signedIn) {
-            remember(null, false)
-            return true
+            phase = Phase.Active
+            return false
         }
-        val mine = edits.incrementAndGet()
-        return send(icon, markPending = true) || mine != edits.get()
+        return resume()
     }
 
-    /** 读账号上的值并存到本机。读不到（离线、未登录）时保持本机的值。 */
+    fun verificationNeededAfterLogin() {
+        if (phase == Phase.Paused) expireSession()
+    }
+
+    // 会话过期不代表设置页已切换到访客，等账号刷新确认后才能接受无归属的新选择。
+    private fun expireSession() {
+        pause()
+        epoch = null
+        account = null
+        phase = Phase.Verifying
+    }
+
+    private fun current(started: Int): Boolean {
+        if (generation != started || phase == Phase.Paused || !signedIn) return false
+        if (epoch == sessionEpoch()) return true
+        expireSession()
+        return false
+    }
+
+    fun onForeground(): Boolean {
+        current(generation) // 会话可能在后台自然过期。
+        return phase == Phase.Verifying
+    }
+
+    /** 回执表明登录账号不符时立即停止后续发送，等重新读到原账号再重试。 */
+    private fun confirmedKey(key: String?): String? {
+        if (key.isNullOrBlank()) return null
+        if (account != null && key != account) {
+            pause()
+            phase = Phase.Verifying
+            return null
+        }
+        phase = Phase.Active
+        account = key
+        return key
+    }
+
+    fun beginPicking(): String = UUID.randomUUID().toString().also { picker = it }
+
+    fun isPicking(token: String): Boolean = canChoose && picker == token && (!signedIn || current(generation))
+
+    /** 在第一次挂起之前同时记下选择和归属。null 是本机写入失败，false 是同步失败。 */
+    suspend fun choose(icon: String?): Boolean? {
+        if (!canChoose || (signedIn && !current(generation))) return null
+        // 冷启动已有会话但还没读到账号时，只能留在本机，不能作为访客的选择送给下一次登录。
+        val privateChoice = signedIn || (phase == Phase.Initial && sessionEpoch() != null)
+        if (!saveLocal(icon, account, privateChoice)) return null
+        picker = null
+        edits++
+        return !signedIn || send(store.icon.value)
+    }
+
+    private suspend fun send(icon: String?): Boolean {
+        val started = generation
+        val edit = edits
+        return sends.withLock {
+            if (!current(started)) return@withLock true
+            try {
+                val response = coroutineScope {
+                    sending = coroutineContext.job
+                    backend.saveAccountAppIcon(icon, account)
+                }
+                if (!current(started)) return@withLock true
+                val key = confirmedKey(response.account) ?: return@withLock edit != edits
+                if (edit == edits) remember(key, false)
+                true
+            } catch (error: Throwable) {
+                if (!current(started)) return@withLock true
+                if (error is CancellationException) throw error
+                if (error is ApiException && error.status == 401) {
+                    expireSession()
+                    return@withLock true
+                }
+                edit != edits
+            } finally {
+                if (generation == started) sending = null
+            }
+        }
+    }
+
+    /** 登录后和打开设置时读取。只允许归属已核实的离线选择重试。 */
     suspend fun pull() {
-        if (!signedIn) return
-        val before = edits.get()
-        val started = generation.get()
-        val mine = pulls.incrementAndGet()
-        // 还有没送完的选择，等它们送完再读。
+        val started = generation
+        if (!current(started)) return
+        val before = edits
+        val mine = ++pulls
         sends.withLock { }
+        if (!current(started) || edits != before || pulls != mine) return
         val remote = try {
             backend.accountAppIcon()
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            if (current(started) && edits == before && pulls == mine && error is ApiException && error.status == 401) expireSession()
             return
         }
-        if (!signedIn || edits.get() != before || generation.get() != started || pulls.get() != mine) return
-        val account = remote.account?.takeIf { it.isNotEmpty() }
-        if (account != null) currentAccount = account
-        val owner = runCatching { memory.owner }.getOrNull()
-        if (account != null && owner != null && owner != account) {
-            // 本机的图标属于别的账号：不送进这个账号，先恢复成默认再往下走。
-            store.save(null)
-            remember(null, false)
-        }
-        if (runCatching { memory.pending }.getOrDefault(false)) {
-            // 有还没送到的选择：不用账号上的旧值覆盖，把本机的值再送一次（送不上就继续等下次）。
-            send(store.icon.value, markPending = true)
-            return
-        }
-        if (!remote.updatedAt.isNullOrEmpty()) {
+        if (!current(started) || edits != before || pulls != mine) return
+        val key = confirmedKey(remote.account) ?: return
+        verifyOwner(key)
+        if (hasAccountIcon && memory.owner != key) return
+        if (memory.pending) {
+            send(store.icon.value)
+        } else if (!remote.updatedAt.isNullOrEmpty()) {
             val icon = normalizeAppIcon(remote.icon)
-            if (icon != store.icon.value) store.save(icon)
-            remember(account, false)
-            return
+            if (icon == store.icon.value) remember(key, false) else saveLocal(icon, key, false)
+        } else {
+            // 只在账号上还没选过时，才用本机访客的值初始化。
+            store.icon.value?.let { send(it) }
         }
-        // 账号上还没保存过：把这台设备的选择（未登录时选的，或这个账号的）当作账号的第一个值。
-        val local = store.icon.value ?: return
-        send(local, markPending = false)
     }
 
-    /** 明确退出登录 / 删除账号后：本机的图标属于账号（有 owner 或还在 pending）就恢复成默认，不留给下一个用这台设备的人。 */
     fun forgetAccount() {
-        generation.incrementAndGet()
-        signedIn = false
-        val ownedByAccount = runCatching { memory.owner != null || memory.pending }.getOrDefault(true)
-        if (ownedByAccount) store.save(null)
-        remember(null, false)
+        pause()
+        epoch = null
+        account = null
+        phase = Phase.Active
+        clearAccountIcon()
     }
 }

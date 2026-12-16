@@ -254,6 +254,42 @@ describe("cancelling an eager upload", () => {
 describe("uploadOptionalChatFile", () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
+  it("drops a selection screenshot when the account changes during ticket preparation", async () => {
+    const slot = Promise.withResolvers<Response>();
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === "POST" ? slot.promise : Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const identity = new AbortController();
+    const file = new File(["private"], "selection.png", { type: "image/png" });
+    const pending = uploadOptionalChatFile(file, [], identity.signal);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    identity.abort();
+    slot.resolve(Response.json({ mode: "local", uploads: [{ path: "private/file", ticket: "temp" }] }));
+    await expect(pending).resolves.toBeNull();
+    expect(fetchMock.mock.calls.map(([, init]) => init?.method)).toEqual(["POST", "DELETE"]);
+    expect(sdk.upload).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the other image bytes when a selection screenshot retries on a fresh slot", async () => {
+    const sizes: number[] = [];
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "DELETE") return Response.json({ ok: true });
+      const parsed = JSON.parse(String(init?.body));
+      sizes.push(parsed.pendingImageBytes);
+      if (sizes.length > 1 && parsed.pendingImageBytes) return Response.json({
+        error: "Storage full", code: "storage_limit", tier: "member", used: 90, limit: 100,
+      }, { status: 413 });
+      return Response.json({ mode: "blob", uploads: [{ path: "private/file", ticket: "temp" }] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    sdk.upload.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue({});
+    const selection = new File([new Uint8Array(600_000)], "selection.png", { type: "image/png" });
+    const attached = new File(["12345"], "photo.png", { type: "image/png" });
+    expect(await uploadOptionalChatFile(selection, [attached])).toBeNull();
+    expect(sizes).toEqual([5, 5]);
+    expect(sdk.upload).toHaveBeenCalledTimes(1);
+  });
+
   it("returns the ticket, or null when the selection screenshot does not fit or fails", async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url === "/api/uploads" && init?.method === "POST") {
@@ -285,6 +321,27 @@ describe("lazy @vercel/blob/client loading", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.clearAllMocks();
+  });
+
+  it("releases a stalled module load, cleans up its slot and allows a fresh retry", async () => {
+    vi.useFakeTimers();
+    const loader = vi.fn<() => Promise<{ upload: typeof sdk.upload }>>()
+      .mockReturnValueOnce(new Promise(() => {})).mockResolvedValue({ upload: sdk.upload });
+    setBlobClientLoaderForTests(loader);
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => init?.method === "DELETE"
+      ? Response.json({ ok: true })
+      : Response.json({ mode: "blob", uploads: [{ path: "private/test", ticket: "temporary" }] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const file = new File(["a"], "a.txt", { type: "text/plain" });
+    const failure = vi.fn();
+    void uploadChatFile(file).catch(failure);
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(failure).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("try sending again") }));
+    expect(fetchMock).toHaveBeenLastCalledWith("/api/uploads", expect.objectContaining({ method: "DELETE" }));
+    expect(sdk.upload).not.toHaveBeenCalled();
+    sdk.upload.mockResolvedValue({});
+    await expect(uploadChatFile(file)).resolves.toMatchObject({ ticket: "temporary" });
+    expect(loader).toHaveBeenCalledTimes(2);
   });
 
   it("loads the upload client once across concurrent uploads and starts it in parallel with slot preparation", async () => {

@@ -14,10 +14,14 @@ let blobClientPromise: Promise<BlobClientModule> | null = null;
 // 読み込みに失敗したらキャッシュを消す（失敗した読み込みの Promise は覚えない）。
 function loadBlobClient(): Promise<BlobClientModule> {
   if (!blobClientPromise) {
-    const pending = importBlobClient().catch((error) => {
+    // A stalled script download must not occupy every eager upload slot.
+    // This deadline is shared, but cancelling one file only cancels its wait.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), PREPARE_TIMEOUT_MS);
+    const pending = raceWithAbort(importBlobClient(), controller.signal).catch((error) => {
       if (blobClientPromise === pending) blobClientPromise = null;
       throw error;
-    });
+    }).finally(() => clearTimeout(timer));
     blobClientPromise = pending;
   }
   return blobClientPromise;
@@ -143,6 +147,7 @@ async function uploadToVercelBlob(
   onReplacementSlot: (replacement: PreparedUploadSlot) => void,
   blobClient: Promise<BlobClientModule>,
   cancel?: AbortSignal,
+  pendingImageBytes = 0,
 ) {
   const { upload } = await (cancel ? raceWithAbort(blobClient, cancel) : blobClient);
   if (cancel?.aborted) throw cancelledError();
@@ -225,7 +230,7 @@ async function uploadToVercelBlob(
     if (!isRetryableStreamUploadError(error, timedOut)) throw error;
     if (maxLoaded > 0) onPercentage(0);
     // 1 回目が Blob 側で遅れて完了していても allowOverwrite: false に衝突しないよう、新しいアップロード先を取り直す。
-    const prepared = await prepareUploadSlots([file], cancel);
+    const prepared = await prepareUploadSlots([file], cancel, pendingImageBytes);
     const replacement = prepared.uploads[0];
     onReplacementSlot(replacement);
     await runPlainUpload(replacement, plainUploadTimeoutMs(file.size));
@@ -293,7 +298,7 @@ export async function uploadChatFile(
       await uploadToVercelBlob(slot, file, report, (replacement) => {
         superseded.push(slot.ticket);
         slot = replacement;
-      }, blobClient, signal);
+      }, blobClient, signal, pendingImageBytes);
     }
     if (signal?.aborted) throw cancelledError();
     settled = true;
@@ -313,10 +318,10 @@ export async function uploadChatFile(
 // 送信のときに自動で撮った選区画像を上げる（利用者の添付は入力欄ですでに上がっている）。容量が足りない・上げられないときは
 // 画像だけをあきらめ（null）、文字と利用者の添付で送る。sentFiles はこの送信の添付：その画像と合わせて容量に入るかを確かめる
 // （入らなければ選区画像だけを外す。送ってから /api/chat に断られて、発言ごと戻らないように）。
-export async function uploadOptionalChatFile(file: File, sentFiles: readonly File[] = []): Promise<string | null> {
+export async function uploadOptionalChatFile(file: File, sentFiles: readonly File[] = [], signal?: AbortSignal): Promise<string | null> {
   const pendingImageBytes = sentFiles.filter((item) => isSupportedImageMimeType(item.type)).reduce((sum, item) => sum + item.size, 0);
   try {
-    return (await uploadChatFile(file, { pendingImageBytes })).ticket;
+    return (await uploadChatFile(file, { pendingImageBytes, signal })).ticket;
   } catch {
     return null;
   }

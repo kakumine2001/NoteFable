@@ -53,10 +53,13 @@ export function fitFormulaDisplaySize(
   const minHeight = options?.minHeight ?? 36;
   const safeW = Number.isFinite(logicalWidth) && logicalWidth > 0 ? logicalWidth : 120;
   const safeH = Number.isFinite(logicalHeight) && logicalHeight > 0 ? logicalHeight : 48;
-  const scale = safeW > maxWidth ? maxWidth / safeW : 1;
+  // 最小寸法は元のカードに適用する。横長の数式を縮小した後で高さだけを増やすと文字が縦に伸びる。
+  const width = Math.max(minWidth, safeW);
+  const height = Math.max(minHeight, safeH);
+  const scale = Math.min(1, maxWidth / width);
   return {
-    width: Math.max(minWidth, Math.round(safeW * scale)),
-    height: Math.max(minHeight, Math.round(safeH * scale)),
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
   };
 }
 

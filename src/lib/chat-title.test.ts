@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { cleanTitle, extractResponseText, parseTitleOutput } from "./chat-title";
 
 describe("parseTitleOutput", () => {
+  it("clips a long title without splitting an emoji", () => {
+    expect(cleanTitle("字".repeat(59) + "🦉复习")).toBe("字".repeat(59) + "...");
+  });
   it.each([
     ["🍳 パスタの作り方", "🍳", "パスタの作り方"],
     ["📚Rust lifetimes explained.", "📚", "Rust lifetimes explained"],

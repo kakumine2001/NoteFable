@@ -67,12 +67,12 @@
     <string name="upload_tile_failed">فشل الرفع. حاول مرة أخرى.</string>
     <string name="upload_attachment_failed">تعذّر رفع المرفق. يرجى المحاولة مرة أخرى.</string>
     <string name="err_too_many">يمكنك إرفاق ما يصل إلى %1$d من الملفات لكل رسالة. أزِل %2$d للمتابعة.</string>
-    <string name="err_empty">الملف «%1$s» فارغ. اختر ملفاً يحتوي على بيانات.</string>
+    <string name="err_empty">الملف «⁨%1$s⁩» فارغ. اختر ملفاً يحتوي على بيانات.</string>
     <string name="err_name_long">اسم ملف المرفق طويل جداً. أعد تسمية الملف وحاول مرة أخرى.</string>
-    <string name="err_unsupported">الملف «%1$s» غير مدعوم. اختر ملف PNG أو JPEG أو WEBP أو PDF أو ملفاً نصياً.</string>
+    <string name="err_unsupported">الملف «⁨%1$s⁩» غير مدعوم. اختر ملف PNG أو JPEG أو WEBP أو PDF أو ملفاً نصياً.</string>
     <string name="err_model_images">لا يستطيع هذا النموذج قراءة الصور. اختر نموذجاً يدعم الصور أو فعّل «إنشاء صورة».</string>
-    <string name="err_file_large">يتجاوز حجم «%1$s» الحد الأقصى البالغ %2$s للملف الواحد. اختر ملفاً أصغر حجماً.</string>
-    <string name="err_total_large">يتجاوز إجمالي حجم المرفقات %1$s. أزِل ملفاً أو اختر ملفات أصغر حجماً.</string>
+    <string name="err_file_large">يتجاوز حجم «⁨%1$s⁩» الحد الأقصى البالغ ⁦%2$s⁩ للملف الواحد. اختر ملفاً أصغر حجماً.</string>
+    <string name="err_total_large">يتجاوز إجمالي حجم المرفقات ⁦%1$s⁩. أزِل ملفاً أو اختر ملفات أصغر حجماً.</string>
     <string name="err_slots_full">تم استخدام جميع خانات المرفقات (%1$d). أزِل ملفاً قبل إضافة ملف آخر.</string>
     <string name="err_one_more">يمكنك إضافة ملف واحد آخر (بحد أقصى %1$d لكل رسالة). لم تتم إضافة أي من هذه الملفات (%2$d). اختر عدداً أقل من الملفات.</string>
     <string name="err_some_more">يمكنك إضافة %1$d من الملفات الأخرى (بحد أقصى %2$d لكل رسالة). لم تتم إضافة أي من هذه الملفات (%3$d). اختر عدداً أقل من الملفات.</string>
@@ -154,7 +154,7 @@
     <string name="signin_email_hint">سنرسل إليك رمزاً مكوّناً من 6 أرقام عبر البريد الإلكتروني. لا حاجة إلى كلمة مرور.</string>
     <string name="back">رجوع</string>
     <string name="signin_check_email">تحقق من بريدك الإلكتروني</string>
-    <string name="signin_code_sent">أرسلنا رمزاً مكوّناً من 6 أرقام إلى %1$s. تنتهي صلاحيته خلال 10 دقائق.</string>
+    <string name="signin_code_sent">أرسلنا رمزاً مكوّناً من 6 أرقام إلى ⁨%1$s⁩. تنتهي صلاحيته خلال 10 دقائق.</string>
     <string name="signin_code">رمز مكوّن من 6 أرقام</string>
     <string name="signin_signing_in">جارٍ تسجيل الدخول…</string>
     <string name="signin_no_code">لم يصلك الرمز؟</string>

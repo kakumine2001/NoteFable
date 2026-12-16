@@ -43,7 +43,6 @@ vi.mock("@/lib/prisma", () => {
   const prisma: Record<string, unknown> = {
     session: { create: mocks.createSession, update: async () => ({}), updateMany: async () => ({ count: 0 }), findFirst: mocks.findSession, findUnique: async () => ({ stopRequestedAt: null }) },
     notePage: { findFirst: mocks.findNote },
-    noteCanvas: { findFirst: mocks.findCanvas },
     // findFirst は表示中の枝の末尾（次の発言の親）、findUnique は回答を保存するときの「答えた発言が表示中か」。
     message: {
       create: mocks.createMessage,
@@ -55,8 +54,9 @@ vi.mock("@/lib/prisma", () => {
     noteProposal: { updateMany: async () => ({ count: 0 }) },
   };
   prisma.$transaction = async (fn: (tx: unknown) => unknown) => fn(prisma);
-  // 会話の行を押さえる問い合わせ（FOR UPDATE）。
-  prisma.$queryRaw = async () => [{ id: "session" }];
+  // read_note はページと画布を同じスナップショットで取得する。他は会話の行ロック。
+  prisma.$queryRaw = async (query: { sql?: string }) => query.sql?.includes('AS "projectName"')
+    ? mocks.findCanvas(query) : [{ id: "session" }];
   return { prisma, databaseSchema: "notefable" };
 });
 
@@ -205,12 +205,13 @@ describe("chat requests made from inside a note", () => {
       const image = { type: "input_image", image_url: "data:image/jpeg;base64," + Buffer.alloc(4 * 1024 * 1024).toString("base64") };
       mocks.history.mockResolvedValueOnce([{ role: "user", content: [image, image, image, { type: "input_text", text: "前".repeat(900_000) }] }]);
     }
-    mocks.findNote.mockResolvedValue({ id: "board1", title: "Plan", kind: "whiteboard", version: 2, blocks: [], updatedAt: new Date() });
+    const board = { id: "board1", title: "Plan", kind: "whiteboard", version: 2, blocks: [], updatedAt: new Date() };
+    mocks.findNote.mockResolvedValue(board);
     const path = (n: number) => `note-files/user/11111111-1111-1111-1111-11111111111${n}.png`;
-    mocks.findCanvas.mockResolvedValue({ data: {
+    mocks.findCanvas.mockResolvedValue([{ ...board, data: {
       elements: [{ id: "left", type: "image", fileId: "a" }, { id: "right", type: "image", fileId: "b", locked: true }],
       files: { a: { dataURL: noteFileUrl(path(1), "left.png") }, b: { dataURL: noteFileUrl(path(2), "right.png") } },
-    } });
+    } }]);
     mocks.readImage.mockImplementation((key: string) =>
       sharp({ create: { width: 32, height: 16, channels: 3, background: key === path(1) ? "red" : "blue" } }).png().toBuffer());
     const sse = (...events: object[]) => new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(""));
@@ -235,7 +236,11 @@ describe("chat requests made from inside a note", () => {
     expect(result).toHaveLength(3);
     expect(result[0].text).toContain('["left", "right"]');
     expect(JSON.stringify(body)).not.toContain("note-files");
-    expect(mocks.findCanvas).toHaveBeenCalledWith(expect.objectContaining({ where: { noteId: "board1", note: { userId: "user", deletedAt: null } } }));
+    expect(mocks.findCanvas).toHaveBeenCalledOnce();
+    const query = mocks.findCanvas.mock.calls[0][0];
+    expect(query.values).toEqual(["board1", "user"]);
+    expect(query.sql).toMatch(/LEFT JOIN .*"NoteCanvas".*c\."noteId" = p\."id"/);
+    expect(query.sql).toMatch(/p\."id" = \?\s+AND p\."userId" = \?\s+AND p\."deletedAt" IS NULL/);
     for (const [index, channel] of [[1, 0], [2, 2]]) {
       expect(result[index]).toMatchObject({ type: "image", mime_type: expect.stringMatching(/^image\//) });
       const pixels = await sharp(Buffer.from(result[index].data, "base64")).raw().toBuffer();

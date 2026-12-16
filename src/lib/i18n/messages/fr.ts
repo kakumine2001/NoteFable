@@ -1069,6 +1069,7 @@ export const fr: Record<string, string> = {
   "Grid view": "Vue grille",
   "Text box": "Zone de texte",
   "Upload image": "Importer une image",
+  "From chat “{title}” · {date}": "De la discussion « {title} » · {date}",
   "From chats": "Depuis les discussions",
   "Generate with AI": "Générer avec l’IA",
   "Design": "Conception",

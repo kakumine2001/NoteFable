@@ -1,4 +1,5 @@
 import { cleanText, oneLine } from "@/lib/slides/ai-wizard";
+import { safeSlice } from "@/lib/page-ai/clip";
 import { safeImageSrc, type Deck, type ImageElement, type Slide } from "@/lib/slides/model";
 import { richDocText } from "@/lib/slides/rich-text";
 
@@ -10,7 +11,7 @@ export type PendingSlideImageTask = { slideId: string; elementId: string; slideT
 function slideTitleOf(slide: Slide): string {
   const titleEl = slide.elements.find((element) => element.type === "text" && element.role === "title")
     ?? slide.elements.find((element) => element.type === "text" && richDocText(element.doc).trim());
-  return titleEl?.type === "text" ? oneLine(richDocText(titleEl.doc)).slice(0, 200) : "";
+  return titleEl?.type === "text" ? safeSlice(oneLine(richDocText(titleEl.doc)), 200) : "";
 }
 
 // まだ画像を生成していない配図タスクを Deck から取り出す（既に画像がある要素は含めない）。
@@ -32,24 +33,29 @@ export function pendingSlideImageTasks(deck: Deck): PendingSlideImageTask[] {
   return tasks;
 }
 
+// A queued result belongs to one prompt in one slot. If either changed,
+// keep the new placeholder intact so Resume can generate its own image.
+export function pendingImageSlot(slide: Slide, elementId: string | undefined, prompt: string) {
+  return slide.elements.find((element): element is ImageElement =>
+    element.type === "image" && !element.src && (elementId === undefined || element.id === elementId)
+    && !!element.pendingImagePrompt && element.pendingImagePrompt.trim() === prompt.trim());
+}
+
 // 生成できた画像を対応する空きスロットへ入れ、generated.prompt を付けて pendingImagePrompt を外す。
 // 既に画像が入っている要素や見つからない要素は上書きしない（applied: false）。
 export function applyGeneratedSlideImage(
   deck: Deck,
-  input: { slideId: string; elementId?: string; url: string; name?: string; prompt: string },
+  input: { slideId: string; elementId?: string; url: string; name?: string; prompt: string; requestedPrompt?: string },
 ): { deck: Deck; applied: boolean } {
   const src = safeImageSrc(input.url);
   if (!src) return { deck, applied: false };
-  const prompt = cleanText(input.prompt).trim().slice(0, 4000);
-  const alt = oneLine(prompt || (input.name ?? "").replace(/\.[a-z0-9]+$/i, "")).slice(0, 500);
+  const prompt = safeSlice(cleanText(input.prompt).trim(), 4000);
+  const alt = safeSlice(oneLine(prompt || (input.name ?? "").replace(/\.[a-z0-9]+$/i, "")), 500);
   let applied = false;
   const slides = deck.slides.map((slide) => {
     if (slide.id !== input.slideId) return slide;
-    const target = (input.elementId
-      ? slide.elements.find((element): element is ImageElement => element.type === "image" && element.id === input.elementId)
-      : undefined)
-      ?? slide.elements.find((element): element is ImageElement => element.type === "image" && !element.src && Boolean(element.pendingImagePrompt));
-    if (!target || target.src) return slide;
+    const target = pendingImageSlot(slide, input.elementId, input.requestedPrompt ?? input.prompt);
+    if (!target) return slide;
     applied = true;
     const elements = slide.elements.map((element) => {
       if (element.id !== target.id || element.type !== "image") return element;

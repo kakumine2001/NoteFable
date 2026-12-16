@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { mkdir, open, readdir, readFile, rm, stat, writeFile } from "fs/promises";
-import { Readable } from "stream";
+import { Readable } from "node:stream";
 import path from "path";
 import { optionalEnv } from "@/lib/env";
 import { msg } from "@/lib/i18n/translate";
@@ -311,6 +311,30 @@ export function sharesForeignStorage() {
 }
 
 export type StoredFileListing = { path: string; size: number; uploadedAt: Date };
+
+// 登録前の古いファイルだけ、内容をダウンロードせずに存在とサイズを確かめる。
+// 一時的な障害や権限エラーを「消えた」と取り違えない。
+export async function storedFileMetadata(storagePath: string): Promise<StoredFileListing | null> {
+  const safePath = normalizeStoragePath(storagePath).replace(/\\/g, "/");
+  if (hasVercelBlobToken()) {
+    const { head, BlobNotFoundError } = await import("@vercel/blob");
+    try {
+      const { pathname, size, uploadedAt } = await head(safePath, { abortSignal: AbortSignal.timeout(3000) });
+      return pathname === safePath ? { path: safePath, size, uploadedAt } : null;
+    } catch (error) {
+      if (error instanceof BlobNotFoundError) return null;
+      throw error;
+    }
+  }
+  assertStorageConfigured();
+  try {
+    const info = await stat(path.join(/*turbopackIgnore: true*/ getStorageRoot(), safePath));
+    return info.isFile() ? { path: safePath, size: info.size, uploadedAt: info.mtime } : null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return null;
+    throw error;
+  }
+}
 
 // prefix（"note-files/" など、"/" で終わるフォルダ）の下のファイルを、cursor の続きから最大 limit 件返す。
 // 次がなければ cursor は undefined。ファイル置き場の記録の棚卸しと、置き去りの一時ファイルの掃除が使う。

@@ -71,7 +71,10 @@ struct AppleSignInControl: UIViewRepresentable {
                 complete(.failure(URLError(.cannotDecodeContentData)))
                 return
             }
-            let name = credential.fullName.map { PersonNameComponentsFormatter().string(from: $0) }
+            let formattedName = credential.fullName.map {
+                PersonNameComponentsFormatter().string(from: $0).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            let name = formattedName.flatMap { $0.isEmpty ? nil : $0 }
             complete(.success((code, name)))
         }
 

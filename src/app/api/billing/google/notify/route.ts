@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { isGooglePlayConfigured, pushAudience, syncPlayPurchase, verifyPushToken } from "@/lib/google-play-billing";
+import { googlePlayPackage, isGooglePlayConfigured, pushAudience, syncPlayPurchase, verifyPushToken } from "@/lib/google-play-billing";
 
 // Google Play の Real-time developer notifications（Pub/Sub の push 購読の送り先）。
 // Pub/Sub が付けてくる Google の ID トークンを確かめ（verifyPushToken）、送信元が設定したサービスアカウントのものだけ受ける。
 // 通知の中身は購入トークンを知るためだけに使い、状態は毎回 Google から取り直す。写せなかったら 500 を返し、Pub/Sub に再送させる。
 type PushBody = { message?: { data?: string } };
-type DeveloperNotification = { packageName?: string; subscriptionNotification?: { purchaseToken?: string } };
+type DeveloperNotification = { packageName?: string; subscriptionNotification?: { purchaseToken?: unknown } };
 
 export async function POST(request: Request) {
   if (!isGooglePlayConfigured()) return NextResponse.json({ error: "Google Play billing is not configured." }, { status: 404 });
@@ -22,7 +22,10 @@ export async function POST(request: Request) {
   }
   // 読めない通知・テスト通知・購読以外の通知は受け取ったことにする（再送させても読めない）。
   const purchaseToken = notification?.subscriptionNotification?.purchaseToken;
-  if (!purchaseToken) return NextResponse.json({ received: true });
+  if (notification?.packageName !== googlePlayPackage() || typeof purchaseToken !== "string"
+    || !purchaseToken || purchaseToken.length > 4096 || purchaseToken.trim() !== purchaseToken) {
+    return NextResponse.json({ received: true });
+  }
 
   try {
     await syncPlayPurchase(purchaseToken);

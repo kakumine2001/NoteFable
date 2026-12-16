@@ -42,6 +42,7 @@ export type WhiteboardUiState = {
   selectedCount: number;
   // 白板に何も無い。
   selectedTypes: string[];
+  canGroup: boolean;
   groupSelected: boolean;
   allLocked: boolean;
   editingText: boolean;

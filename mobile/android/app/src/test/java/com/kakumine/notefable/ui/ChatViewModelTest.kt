@@ -1,6 +1,10 @@
 package com.kakumine.notefable.ui
 
+import com.kakumine.notefable.data.AnswerExportStore
+import com.kakumine.notefable.data.AnswerSave
 import com.kakumine.notefable.data.ApiException
+import com.kakumine.notefable.data.ExportBackend
+import com.kakumine.notefable.data.answerSave
 import com.kakumine.notefable.data.ChatBackend
 import com.kakumine.notefable.data.CharacterOutcome
 import com.kakumine.notefable.data.CharacterState
@@ -60,12 +64,12 @@ class ChatViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    private class MemorySettings : SettingsStore {
+    internal class MemorySettings : SettingsStore {
         override var modelId: String? = null
         override var reasoning: String? = null
     }
 
-    private class FakeBackend : ChatBackend {
+    internal class FakeBackend : ChatBackend {
         val requests = mutableListOf<ChatRequest>()
         var models: ModelsResponse? = ModelsResponse(
             defaultModel = "a",
@@ -416,6 +420,54 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun `a history load started before a save cannot erase it but the next refresh can replace it`() = runTest(dispatcher) {
+        val exports = AnswerExportStore(object : ExportBackend {
+            override suspend fun saveAnswer(markdown: String, sessionId: String, messageId: String, savedOn: String) = "page-1"
+            override suspend fun exportConversation(sessionId: String, date: String) = error("unexpected export")
+            override suspend fun createPageFromChat(sessionId: String, model: String?, savedOn: String) = error("unexpected page")
+        }, this)
+        val backend = FakeBackend()
+        val gate = CompletableDeferred<Unit>()
+        backend.messagesHandler = {
+            gate.await()
+            backend.stored
+        }
+        backend.stored = listOf(MessageDto("m1", "ASSISTANT", savedPageId = "old"))
+        val vm = ChatViewModel(backend, MemorySettings(), answerExports = exports, allowPrefetch = { false })
+        advanceUntilIdle()
+        vm.openSession("s1")
+        runCurrent()
+        exports.save("s1", "m1", "A", "2026-11-14").await()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        val key = AnswerExportStore.key("s1", "m1")
+        fun action() = answerSave(exports.saves.value[key], vm.state.value.messages.single().savedPageId, exports.unavailablePages.value)
+        assertEquals("page-1", vm.state.value.messages.single().savedPageId)
+        assertEquals(AnswerSave.Saved("page-1"), action())
+        backend.stored = listOf(MessageDto("m1", "ASSISTANT", savedPageId = "page-2"))
+        vm.refreshActiveQuietly()
+        advanceUntilIdle()
+        exports.setPageAvailability(setOf("page-1"), true)
+        assertEquals(AnswerSave.Saved("page-2"), action())
+        backend.stored = listOf(MessageDto("m1", "ASSISTANT"))
+        vm.refreshActiveQuietly()
+        advanceUntilIdle()
+        assertNull(action())
+    }
+
+    @Test
+    fun `saved answer page survives history decoding and cache round trip`() = runTest(dispatcher) {
+        val history = Json.decodeFromString<List<MessageDto>>(
+            """[{"id":"m1","role":"ASSISTANT","content":"Plan","savedPageId":"note-1"},{"id":"m2","role":"ASSISTANT","content":"Old"}]""",
+        )
+        val backend = FakeBackend().apply { stored = Json.decodeFromString<List<MessageDto>>(Json.encodeToString(history)) }
+        val vm = newViewModel(backend)
+        vm.openSession("s1")
+        advanceUntilIdle()
+        assertEquals(listOf("note-1", null), vm.state.value.messages.map { it.savedPageId })
+    }
+
+    @Test
     fun `pages are refused in image mode and over the limit instead of being dropped`() = runTest(dispatcher) {
         val backend = FakeBackend()
         val vm = newViewModel(backend)
@@ -513,9 +565,11 @@ class ChatViewModelTest {
         vm.onProjectDeleted("p1")
         assertNull(vm.state.value.draftProjectId)
         vm.newChatInProject("p2")
+        vm.setQuote("From the old conversation")
         vm.onIdentityChanged()
         advanceUntilIdle()
         assertNull(vm.state.value.draftProjectId)
+        assertNull(vm.state.value.quote)
         assertEquals("keep me", vm.draft)
     }
 

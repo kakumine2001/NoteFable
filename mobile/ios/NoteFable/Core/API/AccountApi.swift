@@ -140,9 +140,10 @@ final class AccountApi: AccountProfileBackend, AppIconBackend, @unchecked Sendab
         try await http.getJson("/api/app-icon", as: AppIconResponse.self)
     }
 
-    func saveAccountAppIcon(_ icon: String?) async throws -> AppIconResponse {
-        let body: JSONValue = ["icon": ApiJson.string(icon)]
-        return try await http.send(try http.request("PUT", "/api/app-icon", json: body), as: AppIconResponse.self)
+    func saveAccountAppIcon(_ icon: String?, expectedUserId: String?) async throws -> AppIconResponse {
+        var fields = ["icon": ApiJson.string(icon)]
+        if let expectedUserId { fields["expectedUserId"] = .string(expectedUserId) }
+        return try await http.send(try http.request("PUT", "/api/app-icon", json: .object(fields)), as: AppIconResponse.self)
     }
 
     func customInstructions() async throws -> String? {

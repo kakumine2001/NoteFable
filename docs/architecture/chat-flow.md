@@ -101,7 +101,7 @@ sequenceDiagram
 
 附件里的图片会留在文件仓库，计入用户的文件存储（[database.md](database.md#storedfile)）：`POST /api/uploads` 发上传凭证前先检查这批图片放不放得下（文本、PDF 只取文字，不算），放不下返回 413 `{ error, code: "storage_limit", tier, used, limit }`；`/api/chat` 保存图片时再逐张检查（并发时的最后一道），放不下时退还这次次数并返回同样的 413（新聊天这时还没有创建会话，见“Session 创建”）。附件一选上就上传，所以这个 413 通常在添加时就来：那张附件的缩略图变成失败（红色，可以重试或 ×），网页（`/app` 和页面 AI 面板）在输入栏上方显示 `StorageLimitPrompt`；带着这样的附件按发送时不发送，再显示一次这个提示。`/api/chat` 的 413 同样不发送，文字和附件留在输入栏，显示 `StorageLimitPrompt`（用量、游客的登录按钮、免费用户的 Pro 升级按钮、“删除不需要的文件”）；Android / iOS 相同（iOS 的升级按钮只在开放 App Store 购买时给已登录的免费用户显示，点了打开设置的方案页）。
 
-`/api/chat` 在调用模型前预占一次聊天额度（未登录与免费登录按天计，Pro 按账期计），页面里的 AI 助手、“整理成笔记”（Create page，见下文）、画成图和 AI 生成幻灯片（大纲、整套各 1 次）也使用同一份额度。满额时返回 `429`（`{ error, code: "usage_limit", tier, kind }`）；游客看到可关闭的登录引导（`GuestLimitPrompt`，点开与侧栏相同的 Google / 邮箱登录弹窗），已登录免费用户在启用订阅时看到升级引导（`UpgradePrompt`）。流式回答必须正常完成；失败或取消且没有交付正文或编辑提案时退还次数，已经交付的部分正文或提案仍计数。具体档位、并发控制与重置时间见[用量计数](database.md#usagecounter)与[付费方案](billing.md)。
+`/api/chat` 在调用模型前预占一次聊天额度（未登录与免费登录按天计，Pro 按账期计），页面里的 AI 助手、“整理成笔记”（Create page，见下文）、画成图和 AI 生成幻灯片（大纲、整套各 1 次）也使用同一份额度。满额时返回 `429`（`{ error, code: "usage_limit", tier, kind }`）；游客看到可关闭的登录引导（`GuestLimitPrompt`，沿用侧栏的登录弹窗，按配置提供 Google、邮箱或 Apple 登录），已登录免费用户在启用订阅时看到升级引导（`UpgradePrompt`）。流式回答必须正常完成；失败或取消且没有交付正文或编辑提案时退还次数，已经交付的部分正文或提案仍计数。具体档位、并发控制与重置时间见[用量计数](database.md#usagecounter)与[付费方案](billing.md)。
 
 `src/app/[locale]/app/page.tsx`（`/app` 工作区）和 `src/components/page-assistant.tsx`（页面的 AI 面板）会构建：
 
@@ -162,9 +162,9 @@ POST /api/chat
 - **发送**：有文件还在上传或失败时发送按钮不可点（Enter 同样不发；网页粘贴后马上按 Enter 时例外，等刚粘贴的文件传完再发）；带着失败的文件发送时提示 “Attachment upload failed. Please try again.”，失败原因是存储不够时改为再显示一次存储提示。全部完成就立即发出。等待上传期间移除了这次的附件就不发（文字和其余附件留在输入栏）；网页交出凭证之后（建会话、截选区图期间）× 不再移除这次发送的附件（内容已定）。凭证有效 1 小时，上传超过 45 分钟（`EAGER_UPLOAD_MAX_AGE_MS`）的文件在发送时重新上传（这时缩略图又显示进度，输入栏下方显示“正在准备附件…”）。
 - **模型不能读图**时图片不上传（照旧提示不能附图），换到能读图的模型或打开「生成图片」后才开始上传。
 - **发送被拒、回到输入栏的附件**（429、413、会话建不起来等）：服务端已经用掉了那些凭证，所以回到输入栏后重新上传。还没真正发出（例如准备期间换了聊天）时凭证原样还给输入栏，不重新上传。
-- **身份变了**（登录、退出、换账号，网页另有跨标签页的身份变化）或离开页面：中止所有上传、删掉已上传的临时文件；网页跨标签页变化后用新身份重新上传输入栏里的附件，原生清空输入栏的附件（和清空草稿一致）。
+- **登录、退出和切换账号。** 网页跨标签页收到身份变更时，清空旧会话、项目、历史、弹窗与账号相关提示，取消准备中和传输中的发送。未发出的手写草稿保留，引用、页面标签、选区截图和文件随旧身份清除，不向新账号重新上传。相同身份下明确拒绝的请求仍恢复原文和附件，并保留用户等待期间新写的内容。访客改写被限额拒绝后从另一标签页登录时，将改写正文移回输入框并保留新输入，不带旧发言 ID 和引用。暂存标记随被拒文字保留，刷新后仍能继续写，清空或发送后不再恢复。等待处理粘贴内容时，如果另一段聊天有提问被退回，只清除本次已发送的文字。页面提问只记录自动引用的长度，不重复存一份引文。存储空间不足时优先保留手写正文。切换身份后，迟到的流、拒绝或成功通知都不能覆盖新输入、改写地址栏或弹出旧账号的限额。
 - **下载失败后的重新加载**。网页的代码分块最终下载失败时，附件、保存回答和下载对话等入口改为提示重新加载。聊天与页面助手在离开文档或被错误画面替换时各自暂存输入文字（含引用，不含附件）。网页用同一标签的 sessionStorage，原生嵌入编辑器用 localStorage。只有在 10 分钟内重新加载同一地址才取回一次，按页面区分，登录往返的草稿优先。通过文档各自的 timeOrigin 区分同页重挂与真正刷新，旧页面的 pagehide 可能晚于新页面的导航开始。
-- **网页的请求**：换凭证的 `POST /api/uploads` 走 `identityFetch`（第一次访问、身份还没确定时一次只发一个，免得几个文件同时上传各自建出不同的匿名用户）；30 秒期限和 × 的中止一直管到读完回应正文。直传用的 `@vercel/blob/client` 不进首次页面加载，而在第一次开始上传时与 `POST /api/uploads` 并行按需 `import()`（并发上传共享同一个 Promise；下载的短暂失败由 `src/lib/chunk-retry.ts` 自动重试，分块已不存在（404 / 410，常见于新部署之后）时立刻放弃；最终失败时上传提示“Check your connection, then reload the page.”，同一页面内再上传仍会失败，需重新加载页面）。网页分屏 / 页面 AI 面板发送时截的选区图另带 `pendingImageBytes`（这次发送里已上传图片的大小），和它们合起来放不下时只去掉选区图、照常发出。
+- **网页的请求**：换凭证的 `POST /api/uploads` 走 `identityFetch`（第一次访问、身份还没确定时一次只发一个，免得几个文件同时上传各自建出不同的匿名用户）；30 秒期限和 × 的中止一直管到读完回应正文。直传用的 `@vercel/blob/client` 不进首次页面加载，而在第一次开始上传时与 `POST /api/uploads` 并行按需 `import()`（并发上传共享同一个 Promise，等待超过 30 秒时释放队列并清掉临时凭证，可重新上传。选区图换凭证后仍会把同批已附加图片计入容量。下载的短暂失败由 `src/lib/chunk-retry.ts` 自动重试，分块已不存在（404 / 410，常见于新部署之后）时立刻放弃；最终失败时上传提示“Check your connection, then reload the page.”，同一页面内再上传仍会失败，需重新加载页面）。网页分屏 / 页面 AI 面板发送时截的选区图另带 `pendingImageBytes`（这次发送里已上传图片的大小），和它们合起来放不下时只去掉选区图、照常发出。
 
 - **服务端**：`POST /api/uploads` 在回应之后（`after()`）才清理过期的临时上传，不再拖慢凭证，同一个用户 5 分钟最多清理一次（Blob 的 `list` 收费，现在是每个文件一次请求）；有 `pendingImageBytes`（只在这批有图片时，最多算 100 MiB）时存储检查把它加进去；`/api/chat` 和 `/api/images` 读临时文件时最多 4 个并行（保持顺序，读完照旧全部删除）。凭证仍是绑定本人的 HS256 JWT、1 小时有效、放在 `chat-uploads/<userId>/`；发凭证前照旧先检查存储空间（413 `storage_limit`）。
 
@@ -187,8 +187,8 @@ POST /api/chat
 
 **停止是一个单独的请求，不是断开连接。** 回答由一次 `/api/chat` 请求在生成；Vercel 默认不把客户端断开告诉函数（`vercel.json` 仅为语音转写开启 `supportsCancellation`），所以光靠浏览器中止请求，服务端会照样生成完并保存整条回答。做法是：
 
-1. 界面请求 `POST /api/sessions/:id/stop`，服务端把 `Session.stopRequestedAt` 写成当前时间（只认本人的会话，否则 404）。
-2. 正在生成的那次 `/api/chat` 每秒读一次这个值（`STOP_POLL_MS`，`src/app/api/chat/stream.ts`），和请求开始时读到的值不一样就停掉上游请求和后续的工具轮次（停止、期限、断开、出错只认先到的一个：期限或断开已经让回答停下之后才读到的停止，不再按停止处理；回答已经出错、开始按失败处理之后才到的停止、期限、断开，也不会把失败改成停止或断开，失败文照常保存），然后：
+1. 界面请求 `POST /api/sessions/:id/stop`，服务端用数据库时钟将 `Session.stopRequestedAt` 原子单调推进到至少比原值晚 1 毫秒（只认本人的会话，否则 404；不改 `updatedAt`）。
+2. 正在生成的那次 `/api/chat` 每秒读一次这个值（`STOP_POLL_MS`，`src/app/api/chat/stream.ts`），若会话已被删除则立即中止上游与进行中的提案工具、不保存回答并按未送达退还次数（`outcome: "session_deleted"`）；若值和请求开始时读到的值不一样就停掉上游请求和后续的工具轮次（停止、期限、断开、出错只认先到的一个：期限或断开已经让回答停下之后才读到的停止，不再按停止处理；回答已经出错、开始按失败处理之后才到的停止、期限、断开，也不会把失败改成停止或断开，失败文照常保存），然后：
    - 停下时正在执行的提案工具（`propose_*` 等）不中断：服务端继续读工具循环的输出，等这些工具执行完、循环关闭；这段时间不再追加正文，只转发工具进度和提案卡片，所以提案能到达回答和界面（不会留下没有回答、也没有 Undo 卡片的提案）。但最多只等 5 秒（`STOP_DRAIN_GRACE_MS`，`src/lib/chat-tools.ts`；停止要尽快生效，网页在停止 8 秒后会自己中止请求），连接断开时也一样；回答期限到期时最多等到请求开始后 280 秒（`DRAIN_CUTOFF_MS`，到函数上限 300 秒至少留 20 秒 `SAVE_RESERVE_MS` 给保存和标题）。过了上限就不再读，按下面的规则保存已有的内容，同时通知提案工具（`ToolContext.signal`）：工具在复制文件、保存提案、自动应用之前检查它，过了上限就什么都不做（已复制的文件删掉）。剩下的窗口：上限之前已经开始保存（或自动应用）、上限之后才完成的提案不会绑定到回答，也不显示卡片（没有 `messageId` 的提案哪里都不显示），也不算进退还次数的判断和 `chat.answer` 的 `proposals`（不再等的那一刻就把回答的提案列表定下来，退还、保存、绑定、日志都看这一份）；自动应用已经开始的，页面的修改留下（修改前的版本在页面历史里），但没有 Undo 卡片。打断等待时 `chat.answer` 日志带 `drainCut: true`。回答出错（上游失败、工具循环内拦下的异常输出，或路由自己发现的失败）时不等：开始按失败处理的那一刻就定下提案列表，并同样通知正在执行的提案工具，之后不再保存或自动应用新的提案（剩下的窗口和上面相同）。
    - 已经有正文或提案：把停下时的正文**原样存成一条回答**（不加 “Request failed”，没有 `failure` 元数据，不存 `providerContext`），提案照常绑定。只存已经流到界面的正文：为判断图片写法而暂存、还没流出的末尾，停止后不再发送，也不保存，不算送达。这次发送计数（产生过提案就计数）。
    - 什么都还没送达、也没有产生提案：不保存回答，退还次数。
@@ -228,7 +228,7 @@ POST /api/chat
 
 ### 在新聊天中分支
 
-回答“…”菜单里的 **Branch in new chat**：`POST /api/sessions/:id/branch`，body `{ messageId, title }`。把当前显示的这一枝、到这条消息为止的全部消息复制成一个新会话（同一个项目、同一个图标，`titleManual` 为 true；`title` 由界面按语言拼成“Branch · 原标题”，超过 120 字符时截断），返回 201 `{ session }`，界面打开它（等待期间去了别的会话就只加进列表；同时只发一个请求）。复制的内容：正文、模型、途中经过、思考时长、创建时间、附件行和附加的页面；`parentId` 逐条连好（第一条是 `"root"`），创建时间相同的相邻消息错开 1 毫秒以保持显示顺序。图片的存储路径是共用的（删除会话不删除图片文件，所以删掉其中一个不影响另一个）。不复制的：别的版本、提案（`NoteProposal`）、`providerContext`——压缩状态记着原消息的 ID，新会话从正文历史重新开始。复制前先取这个会话的复制锁（`lockAttachmentCopies`；发送失败时的撤回只在取得它时才删图片，所以不会复制到将被删除的图片；不锁会话行，复制期间同一会话的发送、回答保存照常进行）。事务超时放宽到 30 秒（长对话要复制附件的抽取文字）。和保存笔记一样不计入聊天使用额度。
+回答“…”菜单里的 **Branch in new chat**：`POST /api/sessions/:id/branch`，body `{ messageId, title }`。把当前显示的这一枝、到这条消息为止的全部消息复制成一个新会话（同一个项目、同一个图标，`titleManual` 为 true；`title` 由界面按语言拼成“Branch · 原标题”，超过 120 字符时截断），返回 201 `{ session }`，界面打开它（等待期间去了别的会话就只加进列表；同时只发一个请求）。复制的内容：正文、模型、途中经过、思考时长、创建时间、附件行和附加的页面；`parentId` 逐条连好（第一条是 `"root"`），创建时间相同的相邻消息与附件各错开至少 1 毫秒以保持显示、读取与重放顺序一致（初发与编辑写入多附件时同样递增时间戳）。读取正文前若路径上任意消息在另一端已切走或消失，直接返回 404，不创建半截会话。图片的存储路径是共用的（删除会话不删除图片文件，所以删掉其中一个不影响另一个）。不复制的：别的版本、提案（`NoteProposal`）、`providerContext`——压缩状态记着原消息的 ID，新会话从正文历史重新开始。复制前先取这个会话的复制锁（`lockAttachmentCopies`；发送失败时的撤回只在取得它时才删图片，所以不会复制到将被删除的图片；不锁会话行，复制期间同一会话的发送、回答保存照常进行）。事务超时放宽到 30 秒（长对话要复制附件的抽取文字）。和保存笔记一样不计入聊天使用额度。
 
 ### 界面
 
@@ -267,7 +267,7 @@ create USER Message（parentId = root）
 - 保存前拒绝或回滚会退还已预占的次数。新聊天和第一条提问同一事务提交。保存后、回答流开始前发生错误时，只有带上述标记的普通发送或编辑会尝试撤回。旧客户端普通发送保留原发言。`withdrawUserTurn` 锁住会话，在提问仍是当前分支末尾且没有后续消息时删除它；编辑恢复原分支。只删除本次新建、无人改动过且已经空了的会话。保留的会话中仅由此次发送填上的自动标题恢复成 `New chat`，手改标题不动。流开始后仍按原有规则保存结果。
 - 删除图片前，先提交上述撤回事务。知道会话 ID 时在另一个短事务中尝试独占该会话的附件复制锁，再查所有分支的引用。复制会话持有共享锁，可以同时复制。拿不到独占锁、查引用失败或提交结果不明时交给定期清理；没有会话 ID 时只查本次全新路径的引用。文件删除在事务外，清理失败不会回滚撤回。
 
-所以 Session 所有权始终跟服务端识别的 `User` 绑定：未登录时由签名设备 Cookie 定位，Google / 邮箱登录后由账号会话定位。账号关联与匿名数据处理见 [database.md](database.md#user)。
+所以 Session 所有权始终跟服务端识别的 `User` 绑定：未登录时由签名设备 Cookie 定位，Google、邮箱或 Apple 登录后由账号会话定位。账号关联与匿名数据处理见 [database.md](database.md#user)。
 
 新会话可以在 `POST /api/chat` 或 `POST /api/images` 中带 `projectId`。省略或传 JSON `null` 时不归入项目。其他值必须是当前用户的非空项目 ID，格式错误、找不到或不属于本人时，在处理上传和扣次数之前返回 404 `Project not found.`。已有 `sessionId` 时忽略 `projectId`，不能借发送移动会话。项目共通指示和参考页面从首次聊天起生效。旧版 `POST /api/sessions` 仍支持 `icon` 和 `projectId`，保留原来的 400 / 404 校验。
 
@@ -483,7 +483,7 @@ DeepSeek 正文通过跨 chunk 的工具记法检查（`src/lib/tool-markup-guar
 
 每轮工具循环都要重发此前全部内容。Claude 请求带顶层 `cache_control`（自动提示缓存），重复的前缀按缓存读取计费；OpenAI 带 `prompt_cache_key`（会话 ID），让同一会话的请求落到同一份缓存；DeepSeek 与 Gemini 的前缀缓存由厂商自动处理。
 
-- **三种页面的新建位置**：`propose_note_create`、`propose_whiteboard_create` 和 `propose_slides_create` 都接收可空的 `parentId` 与 `projectId`（旧调用缺字段按空处理）。两者都空时建在工作区顶层。用项目文脉或 `list_projects` 给的 `projectId` 可建在本人项目顶层，提案保留项目 ID 与名称。指定 `parentId` 则建为本人活页面的子页面，随父页面所在项目；同时指定项目时必须匹配，提案只保留父页面位置。应用时在同一事务内重新确认归属，子页面随父页面的最新位置，项目顶层创建用 `FOR KEY SHARE` 锁定项目；项目已删除则返回 404、提案仍待确认。项目顶层自动应用还会在事务内锁定页面顺序，复查面板页面是否仍在该项目中；已移走或移入回收站时保留为待确认。三端卡片和内嵌预览优先显示父页面标题（含空标题的占位名），否则显示项目原名。
+- **三种页面的新建位置**：`propose_note_create`、`propose_whiteboard_create` 和 `propose_slides_create` 都接收可空的 `parentId` 与 `projectId`（旧调用缺字段按空处理）。两者都空时建在工作区顶层。用项目文脉或 `list_projects` 给的 `projectId` 可建在本人项目顶层，提案保留项目 ID 与名称。指定 `parentId` 则建为本人活页面的子页面，随父页面所在项目；同时指定项目时必须匹配，提案只保留父页面位置。应用时在同一事务内重新确认归属，子页面随父页面的最新位置，项目顶层创建用 `FOR KEY SHARE` 锁定项目；项目已删除则返回 404、提案仍待确认。自动应用到子页面或项目顶层时，在同一事务内锁定页面顺序和目标项目，复查面板页、父页的归属和存活状态。只有面板页本身、其后代或同一非空项目仍允许自动写入。位置超出范围时，提案留待用户确认。手动应用仍跟随父页的最新位置。三端卡片和内嵌预览优先显示父页面标题（含空标题的占位名），否则显示项目原名。
 - `propose_note_create({ title, markdown, icon, parentId, projectId, edits, draft })`：**只提议新建，不直接创建笔记**（AI 面板开着“自动应用”时除外）。`markdown` 用与编辑相同的格式转成块（为 null 时是空笔记，最长 60,000 字符），`icon` 是一个 emoji 或 null，`parentId` 是本人不在 Trash 的页面（建成它的子页面，项目随父页面）或 null；`edits` 可在 Markdown 解析完成后按新笔记的编号补充结构和格式。整体用保存笔记时同一个 `validateNoteContent` 校验。工具接收服务端识别的 `userId` 和 `sessionId`；Markdown 含 `attachment:ID` 时会查库验证附件归属，并把图片复制到用户的笔记文件目录，再校验文件引用归属。成功后保存 `NoteProposal`，用户确认时才创建 `NotePage`；校验或附件处理失败作为工具错误返回给模型。
 
 ### 在一次回答里检查和修正
@@ -500,7 +500,7 @@ flowchart TD
     K -->|未满足| D
     K -->|满足| V
     V --> P["每页一张最终提案卡"]
-    P -->|手动确认或允许的自动应用| W["重新检查归属、版本和锁定 · 同事务保存历史与页面"]
+    P -->|手动确认或允许的自动应用| W["复查位置、版本和锁定 · 覆盖前保存历史"]
     W --> U["可撤销"]
     D -->|放弃或回答结束| X["清理未提交副本"]
 ```
@@ -533,7 +533,7 @@ flowchart TD
 
 **额度。** 只交付图片时退还预占的聊天次数，图文回答计一次聊天和一张图。普通文字回答计 1 条聊天额度，AI 内部的工具调用、自动应用、撤销都不另算；快捷按钮也是一次发送，算 1 条；生图仍按张数。
 
-**AI 内容的举报。** 提案卡片标题栏的旗帜和 AI 写过的页面（`NotePage.aiUpdatedAt` 非空：适用过 AI 提案，或由 Create page、画成图、[AI 生成幻灯片](slides.md#ai-生成幻灯片)建出）的“…”菜单里有 “Report AI content”，与回答的举报同一个对话框和接口：`POST /api/reports` 收 `{ messageId }`、`{ proposalId }` 或 `{ pageId }` 之一和可选的理由（`elementId` 只能和 `pageId` 一起，用于幻灯片或白板里 AI 生成的图片元素；`reportToken` 和 `pageId` 一起用于工作区图片生成对话框预览），只认本人的内容，邮件附上卡片的改前改后文字或页面当前的文字和适用过的 AI 提案列表（`src/lib/answer-report.ts`），额度与回答的举报共用。已知的缺口：本功能之前用 Create page 建的笔记没有 `aiUpdatedAt`，页面菜单里没有这一项（那段对话的回答仍可举报）；旧版 App 不认识 `undone`，会把撤销过的提案显示成待确认，点应用会得到 409 “This change was undone.”。
+**AI 内容的举报。** 提案卡片标题栏的旗帜和 AI 写过的页面（`NotePage.aiUpdatedAt` 非空：适用过 AI 提案，或由 Create page、画成图、[AI 生成幻灯片](slides.md#ai-生成幻灯片)建出）的“…”菜单里有 “Report AI content”，与回答的举报同一个对话框和接口：`POST /api/reports` 收 `{ messageId }`、`{ proposalId }` 或 `{ pageId }` 之一和可选的理由（`elementId` 只能和 `pageId` 一起，用于幻灯片或白板里 AI 生成的图片元素；`reportToken` 和 `pageId` 一起用于工作区图片生成对话框预览），只认本人的内容，邮件附上卡片的改前改后文字或页面当前的文字和适用过的 AI 提案列表（`src/lib/answer-report.ts`），额度与回答的举报共用。页面举报从同一数据库快照读取未删除页面的标题、正文或画布文字和提案列表，随后再生成邮件。已知的缺口：本功能之前用 Create page 建的笔记没有 `aiUpdatedAt`，页面菜单里没有这一项（那段对话的回答仍可举报）；旧版 App 不认识 `undone`，会把撤销过的提案显示成待确认，点应用会得到 409 “This change was undone.”。
 
 工具调用和结果不进入聊天记录正文（`Message.content` 只保存最终回答文字）；工具步骤的显示标签作为途中经过存入 `Message.activity`。发生压缩时，checkpoint 中每个工具调用之后都保留对应结果（`tool_result` / `function_call_output`，预览图片只留文字），保证重放合法。浏览器的途中经过里会显示"Searched pages for “…”"（空 query 是 "Listed recent pages"）、"Listed pages"、"Read “页面标题”"、"Applied edits to “…”"或"Created page “…”"；出错时是 "Page not found"、"Invalid page search" / "Invalid page read" / "Invalid page list" 等。已存在 `Message.activity` 里的旧英文标签（"Searched notes for …"、"Note not found" 等）作为别名保留在词典里，旧对话照样能翻译。
 
@@ -627,17 +627,17 @@ data: {"activity":{"type":"context","id":"project-context","projectName":"…","
 
 ### 表记折叠
 
-`foldSearchText`（`search-fold.ts`，不依赖 prisma，客户端也会 import）把查询词和用于高亮、摘录的文本折叠成同一种写法：NFKC（全角英数→半角、半角假名→全角、兼容字符统一）→ 小写 → 平假名→片假名 → 弯引号、撇号（`‘ ’ “ ”` 等）→ ASCII `'` `"`，各种连字符、破折号（U+2010–2015、U+2212）→ `-`。所以 `ＡＰＩ` 能找到 `API`，`でーた` 能找到 `データ` 和 `ﾃﾞｰﾀ`，`don't` 能找到 `Don’t`，`2024-2025` 能找到 `2024–2025`。NFKC 以“基础字 + 组合符（含半角濁点、韩文字母）”为单位做，折叠后的位置仍能对回原文，高亮和摘录因此取原文。
+`foldSearchText`（`search-fold.ts`，不依赖 prisma，客户端也会 import）把查询词和用于高亮、摘录的文本折叠成同一种写法：NFKC（全角英数→半角、半角假名→全角、兼容字符统一）→ 小写 → 平假名→片假名 → 弯引号、撇号（`‘ ’ “ ”` 等）→ ASCII `'` `"`，各种连字符、破折号（U+2010–2015、U+2212）→ `-`。所以 `ＡＰＩ` 能找到 `API`，`でーた` 能找到 `データ` 和 `ﾃﾞｰﾀ`，`don't` 能找到 `Don’t`，`2024-2025` 能找到 `2024–2025`。NFKC 以“基础字 + 组合符（含半角濁点、韩文字母）”为单位做，折叠后的位置仍能对回原文，高亮和摘录因此取原文。平假名转成片假名后再合成浊点（如「わ」加浊点与「ヷ」）。三端将肤色、国旗和零宽连接符组成的 Emoji 作为整体高亮，摘录也按字素边界截取。韩文兼容字母和半角形式按 NFKC 可组合的音节分段，`가나` 可以定位到原文 `ㄱㅏㄴㅏ`，不按输入法猜测韵尾。
 
-**DB 一侧不折叠已存文本。** 对每一行的 `Message.content` 等列做 `lower()` + `normalize(NFKC)` + `translate()` 太慢：本地 20,000 条消息（3.1 MB）上实测，`normalize()` 单独约 6 倍，带 86 个平假名的 `translate()` 约 35 倍。所以改为折叠“查询词”：`termMatcher(term)` 把每个词展开成一条 PostgreSQL 正则，匹配所有会折叠成这个词的原始写法。每个字符的候选集合是用同一个 JS 折叠函数扫描 BMP 得到的，JS 与 SQL 共用一份定义，不会各改各的；另外包含“基础字 + 组合符”的拆写（`か`+`゛`、`ｶ`+`ﾞ`、`e`+`´`）。没有其他写法的词（多数汉字）直接用 `LIKE '%词%' ESCAPE '!'`。1–2 字符的 ASCII 字母数字词（如 `ai`）只在单词开头匹配，避免 `ai` 命中 `detail`、`sustainable`；日语、中文等非 ASCII 的词仍是子串匹配。
+**DB 一侧不折叠已存文本。** 对每一行的 `Message.content` 等列做 `lower()` + `normalize(NFKC)` + `translate()` 太慢：本地 20,000 条消息（3.1 MB）上实测，`normalize()` 单独约 6 倍，带 86 个平假名的 `translate()` 约 35 倍。所以改为折叠“查询词”：`termMatcher(term)` 把每个词展开成一条 PostgreSQL 正则，匹配所有会折叠成这个词的原始写法。每个字符的候选集合是用同一个 JS 折叠函数扫描 BMP 得到的，JS 与 SQL 共用一份定义，不会各改各的；另外包含“基础字 + 组合符”的拆写（`か`+`゛`、`ｶ`+`ﾞ`、`e`+`´`）。多层组合字符和韩文音节也匹配完整及逐步拆写的形式，词尾不截在能继续合成的组合符前。对于一个字展开为多个字的写法（如「㌔」与「キロ」、「㈱」与「(株)」），只在查询词里有完整展开串时加入候选。两个写法有重叠时要同时考虑，例如「センドル」可匹配「セン㌦」和「㌣ﾞル」。按重叠区间拆开处理，每段从中间分解，分别处理在这里分开和被一个合字跨过的情况。连续重叠达到两倍最大单字展开长度时，回退为每次从左侧取最长的一组，限制长查询的正则长度。没有其他写法的词（多数汉字）直接用 `LIKE '%词%' ESCAPE '!'`。1–2 字符的 ASCII 字母数字词（如 `ai`）只在单词开头匹配，避免 `ai` 命中 `detail`、`sustainable`；日语、中文等非 ASCII 的词仍是子串匹配。
 
-数据库要求：编码必须是 UTF8（Neon 默认；本地 PG 18.4 也是），因为正则的字符类里含有非 ASCII 字符。只用到 POSIX 正则的非捕获组、先行断言和字符类，不依赖 `normalize()`、`bit_count()`（PG 14+）、`regexp_instr()`（PG 15+）。
+数据库要求：编码必须是 UTF8（Neon 默认；本地 PG 18.4 也是），因为正则的字符类里含有非 ASCII 字符。用 PostgreSQL 高级正则的非捕获组、字符类及前后向断言，避免在一个韩文音节内部截取，不依赖 `normalize()`、`bit_count()`（PG 14+）、`regexp_instr()`（PG 15+）。
 
 ### 页面（`scope=notes`）
 
 只搜活着的页面（`"deletedAt" IS NULL`，Trash 里的不会出现）。每个词须出现在标题或正文里（正文取 inline 的 `text` 以及 `mathBlock`/`mathInline` 的 `props.latex`，与 `search_notes` 同一套 JSONPath，按文本节点分别匹配，所以被加粗等样式拆开的词 DB 匹配不到）。按标题命中词数、更新时间排序。SQL 只对命中的这最多 15 篇带回 `blocks`，再在 JS 里按文档顺序（父、子、下一个兄弟）找出**自身文字**含不同词最多的块（同数取靠前的），得到 `blockId` 和以它为中心的 `snippet`；只有标题命中时 `blockId` 为 `null`，片段取页面开头。
 
-当配置了 `OPENAI_API_KEY`（且未通过 `NOTEFABLE_SEMANTIC_SEARCH=false` 关闭）、查询去掉空白后至少 2 个字符且关键词命中未满 15 条时，`searchNotes` 会继续执行语义检索（`src/lib/note-embeddings.ts`，阈值 0.34，总超时 2.5 秒，每次最多扫当前用户最近 2,000 个与当前 `NotePage.version` 一致的块；若当前用户尚无已索引的活页面则跳过外部嵌入调用，未索引或旧版页面仅在响应后通过 `after()` 后台补齐，不阻塞站内搜索响应；检索与索引调用均通过 `UsageCounter` 按用户共享每日上限各 200 次，且搜索词不跨请求缓存；页面新建、保存、恢复历史、套用提案、复制、从 Trash 复原也在响应后经 `after()` 增量更新索引）。结果按“关键词命中在前、语义命中去重后在后”合并，最多 15 条；语义命中按命中的 `chunkIndex` 从对应页面当前的内容（笔记是 `blocks`，白板 / 幻灯片是保存时取出的文字）实时重建该段摘录并带回 `blockId`。外部嵌入接口失败、超时、超额或未配置时静默降级为纯关键词搜索，不影响搜索接口可用性。Web、Android、iOS 共用 `GET /api/search`，三端同步生效；三端的面板按上面的 `mode` 分两段请求，关键词结果不再等嵌入接口。
+当配置了 `OPENAI_API_KEY`（且未通过 `NOTEFABLE_SEMANTIC_SEARCH=false` 关闭）、查询去掉空白后至少 2 个字符且关键词命中未满 15 条时，`searchNotes` 会继续执行语义检索（`src/lib/note-embeddings.ts`，阈值 0.34，总超时 2.5 秒，每次最多扫当前用户最近 2,000 个与当前 `NotePage.version` 一致的块；若当前用户尚无已索引的活页面则跳过外部嵌入调用，未索引或旧版页面仅在响应后通过 `after()` 后台补齐，不阻塞站内搜索响应；检索与索引调用均通过 `UsageCounter` 按用户共享每日上限各 200 次，且搜索词不跨请求缓存；页面新建、保存、恢复历史、套用提案、复制、从 Trash 复原也在响应后经 `after()` 增量更新索引）。结果按“关键词命中在前、语义命中去重后在后”合并，最多 15 条；语义命中按命中的 `chunkIndex` 从对应页面当前的内容（笔记是 `blocks`，白板 / 幻灯片是保存时取出的文字）实时重建该段摘录并带回 `blockId`。外部嵌入接口失败、超时、超额或未配置时静默降级为纯关键词搜索，不影响搜索接口可用性。语义检索取消或达到总时限时同时中止在途嵌入请求，索引查询晚到也不会再申请额度。Web、Android、iOS 共用 `GET /api/search`，三端同步生效；三端的面板按上面的 `mode` 分两段请求，关键词结果不再等嵌入接口。
 
 ### Chats
 
@@ -645,7 +645,7 @@ data: {"activity":{"type":"context","id":"project-context","projectName":"…","
 
 排序先按档：① 全部词都在标题里；② 有一条消息（含它的附件）同时含全部词；③ 词散落在多条消息里。同档内标题含的词多的在前，然后最近命中的消息（没有则会话更新时间）新的在前。
 
-摘录和跳转目标是会话里**含不同词最多的那条消息**（同数取最新的），`messageId` 指向它；摘录取该消息的正文，附件含的词更多时取该附件。DB 只带回从第一个命中前 100 字符起的 600 字符，再由 JS 切成约 160 字符的 `snippet`。结果字段：`id`、`title`、`icon`、`snippet`、`messageId`、`role`、`attachmentName`（只有摘录取自附件时才有文件名，此时 `messageId` 是附件所属的消息，跳转照常）、`projectId`、`titleMatch`（全部词都在标题里）、`updatedAt`。没有任何消息或附件含搜索词（只有标题命中）时 `snippet` 为空、`messageId` 为 `null`。
+摘录和跳转目标是会话里**含不同词最多的那条消息**（同数取最新的），`messageId` 指向它；摘录取该消息的正文，附件含的词更多时取该附件。DB 按第一个满足词首和组合符条件的命中定位，只带回从它前面 100 字符起的 600 字符，再由 JS 切成约 160 字符的 `snippet`。三端共用服务端摘录。仅助手回答在截短前去除 Markdown 排版和公式定界符，保留公式内容、代码、链接文字与金额。如果整理后命中的数量、顺序或原文有变化（例如搜链接地址或排版符号），用原文摘录。用户消息和附件始终按原文摘录。结果字段：`id`、`title`、`icon`、`snippet`、`messageId`、`role`、`attachmentName`（只有摘录取自附件时才有文件名，此时 `messageId` 是附件所属的消息，跳转照常）、`projectId`、`titleMatch`（全部词都在标题里）、`updatedAt`。没有任何消息或附件含搜索词（只有标题命中）时 `snippet` 为空、`messageId` 为 `null`。
 
 AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜索共用同一套 `search-fold.ts` 表记折叠与 `note-embeddings.ts` 语义检索。
 
@@ -678,7 +678,7 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 
 ## 聊天内查找（Find in chat）
 
-在打开的这段聊天里找字（和 Claude / ChatGPT 的聊天内查找一样，聊天留在画面上，不换页）。只找这段聊天画出来的正文：提问（开头的引用、正文）和回答的段落、标题、列表项、引用块、表格单元格、代码块；角色名、途中经过、附件名、按钮、提案卡片、公式（KaTeX / 原生公式）和图片不找。规则和页面内查找一样（[notes-flow.md](notes-flow.md) 的“页面内查找”）：检索词去掉首尾空白后按 `search-fold.ts` 折叠（大小写、全角半角、平假名片假名），命中不重叠，最多 5,000 处；一段连续的文字（被加粗等行内样式切开的字也算在一起）是一个单元，一处命中不跨单元。全部命中涂黄（`rgba(255,207,0,.4)`），现在那处涂橙（`rgba(255,138,0,.75)`）并滚到可视区；输入框旁显示“3/12”，没有命中时显示 No results，空词什么都不显示。上一处 / 下一处两头接着转；回答还在生成、换了版本时停 250ms 重新数，现在那处尽量不动、画面不滚（网页在输入检索词后 2 秒内从 0 处变为有命中时跳到第一处，见下面网页一条）。查找栏不改消息、不影响草稿（输入栏里的草稿、附件、引用原样留着，关掉查找就回来）。
+在打开的这段聊天里找字（和 Claude / ChatGPT 的聊天内查找一样，聊天留在画面上，不换页）。只找这段聊天画出来的正文：提问（开头的引用、正文）和回答的段落、标题、列表项、引用块、表格单元格、代码块；角色名、途中经过、附件名、按钮、提案卡片、公式（KaTeX / 原生公式）和图片不找。规则和页面内查找一样（[notes-flow.md](notes-flow.md) 的“页面内查找”）：检索词去掉首尾空白后按 `search-fold.ts` 折叠（大小写、全角半角、平假名片假名），命中不重叠，最多 5,000 处；一段连续的文字（被加粗等行内样式切开的字也算在一起）是一个单元，一处命中不跨单元。网页端遇到公式、图片等不搜索的部件就断开，不把两侧文字拼成一次命中。全部命中涂黄（`rgba(255,207,0,.4)`），现在那处涂橙（`rgba(255,138,0,.75)`）并滚到可视区；输入框旁显示“3/12”，没有命中时显示 No results，空词什么都不显示。上一处 / 下一处两头接着转；回答还在生成、换了版本时停 250ms 重新数，现在那处尽量不动、画面不滚（网页在输入检索词后 2 秒内从 0 处变为有命中时跳到第一处，见下面网页一条）。查找栏不改消息、不影响草稿（输入栏里的草稿、附件、引用原样留着，关掉查找就回来）。
 
 - **入口**：有消息的聊天（不是空白新聊天、不是项目主页 / 总览、不在读取或读取失败）里，原来的搜索键换成 Find in chat；其余地方（空白新聊天、工作区、侧栏顶部的搜索）仍是全局检索（上面的“跨 Chats / Pages 搜索”）。每处只有这一个入口，不另加按钮。
 - **网页**（`src/components/chat-find-bar.tsx`、`src/lib/chat-find.ts`，查找本体是 `page-find.ts` 的 `createDomPageFind` + `PageFindSession`，涂色用 CSS Custom Highlight API 的 `chat-find` / `chat-find-current`，和页面内查找分开，分屏时可以同时开）：顶栏的搜索键（桌面和手机同一个）在有消息的聊天里变成 Find in chat（按下状态 `aria-pressed`），查找栏出现在输入栏的位置（输入栏 `hidden`），行首关闭、中间检索框、行尾上一处 / 下一处；Enter 下一处、Shift+Enter 上一处，Esc（焦点在查找栏时，输入法变换中不算）和 Android 返回键（`useBackToClose`）关闭，关闭后焦点回到顶栏的键。换了聊天、离开聊天视图时关掉（`page.tsx` 的 `chatFindKey` 只对打开时的那段聊天有效）。查找栏的框（`role="search"`、Esc、Back）在首屏，本体（`src/components/find-bars.tsx` 的 `ChatFindBarBody`，连同 `page-find.ts` / `chat-find.ts`）与页面内查找共用一个按需分块（预加载见 [notes-flow.md](notes-flow.md) ⑤）；未下载时框先占住输入栏的位置，150ms 后显示加载中和关闭，到达后焦点进输入框（等待期间焦点已移到别处时不抢）；失败时在框里显示与按需弹窗相同的失败状态。DOM 里的单元由 `CHAT_FIND_GROUP` 决定，`CHAT_FIND_EXCLUDE` 里的元素跳过；消息列表的 DOM（本体里的 `MutationObserver`：补齐的旧消息、延迟渲染的 Markdown、生成中的回答）或消息内容变了，就合并成一次 `PageFindSession.refresh()`：变化停 250ms 后数一次，生成中一直在变就不数（0 处命中时也一样，不逐帧重数整段会话）；原来已有命中时保持当前序号、只重涂、不移动不滚，从 0 处变为有命中时，只在输入检索词后 2 秒内（`PAGE_FIND_REVEAL_AFTER_QUERY_MS`：等结果时晚到 DOM 的旧消息、延迟渲染的 Markdown）跳到第一处，之后才出现的命中（生成完、重新生成的回答里出现了这个词）只更新计数和涂色，不抢正在读的位置（与原生两端一致）。只看碰到正文（`.markdown-body`、`.notion-user-block`）的 DOM 变化，思考秒数、按钮状态这类变化不触发重数。跳到一处时如果那段文字刚好被替换、下一帧没滚成，只在 1.5 秒内由下一次重数补滚，过期就不再滚。打开查找时（`page.tsx` 的按钮和首屏的框 `ChatFindBar` 挂载时都调 `requestChatHistory()`，不等本体分块）在查找框出现前就挂上全部历史，所以在未补齐的长会话里马上搜第一轮也能直接得到结果。查找开着时不贴底：打开时取消刚开聊天的延迟贴底（`pinToBottomRef`）和跟随（`followBottomRef`），每次跳到一处前再取消一次，滚到底部也不恢复跟随（`followHoldRef`），生成中的回答不会把画面拉回底部；关掉时停在底部才接着跟随。输入栏藏起来（宽 0）时不重算它的高度（不触发 ResizeObserver 循环）。窄的时候（检索框容器查询，320px 起）输入框至少留 3.5rem，“No results”这样的长文案只显示“0/0”（读屏念 `role=status` 里完整的本地化文案），更窄再去掉搜索图标；“3/12”这样的计数原样显示（`find-count.tsx`，页面内查找同一套）。
@@ -700,20 +700,24 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 
 每条已完成、有正文的 AI 回答下面只保留 **Copy** 和三个点 **More options** 两个图标（`src/components/answer-actions.tsx`；重新生成过的回答前面另有版本切换，菜单最上面的 Regenerate / Branch in new chat 见“停止、编辑、重新生成与分支”）。三个点菜单使用现有的菜单样式，里面提供 **Save to page**、保存成功后的 **Open saved page** 和 **Download conversation**；保存时菜单保留进度及错误提示。转换用的 `src/lib/answer-export.ts` 不进首次页面加载，而在打开三个点菜单时预加载、点击保存或下载时按需 `import()`（下载与消息历史请求并行；下载的短暂失败由 `src/lib/chunk-retry.ts` 自动重试，分块已不存在（404 / 410，常见于新部署之后）时立刻放弃；最终失败时保存或下载提示“Check your connection, then reload the page.”，同一页面内再点仍会失败，需重新加载页面）。菜单支持方向键、Home/End、Esc、点外侧及 Android 返回键关闭，并避免超出屏幕。目的是不必再请 AI 重述，就能把好的回答直接用到工作里：复制、存成笔记、导出文件可直接操作。复制和保存页面只处理点选的回答；下载会包含这个聊天从头到尾的全部已保存提问和回答。都使用保存的正文原文（Markdown），不读取渲染后的 HTML。
 
-显示条件在 `src/components/chat-message.tsx`：角色是 ASSISTANT、有 `sessionId`、不在生成中（`isGenerating`：当前会话正在流式输出，且这是最后一条）、不是失败消息、不是正在生成图片、`content.trim()` 非空。请求失败时 `page.tsx` 把那条 “Request failed: …” 标成 `Message.failed`；这个字段只存在于浏览器当前页面的内存里，不入库，刷新后不再区分。页面里的 AI 面板（`page-assistant.tsx`）不传 `sessionId`，所以没有这一行。行内的状态通过 `role=status` 通知读屏器，错误显示在行内的 `role=alert` 文字里；手机和桌面都只在回答下显示复制与三个点图标，名称保留给读屏器；保存和打开页面等文字只出现在菜单内。
+主聊天复制、保存和画图只使用有效正文。只有 `failure.offset` 和 `failure.detail` 与服务端追加的完整错误后缀吻合时才去掉该后缀。没有可用正文时仍能重新生成、切换版本和举报。页面里的 AI 面板不显示主聊天操作行。网页菜单保存期间禁止重复提交，成功后显示 “Saved to page” 和 “Open saved page”。打开链接时普通点击派发 `notefable:open-note`，修饰键与中键使用链接 `/?view=pages&page=<id>`。
+
+浏览器用 `answer-save-state.ts` 记住本次会话中的操作，回答由临时 ID 换成服务端 ID 时同步迁移。三端按请求发起次序和保存完成时间核对关联。磁盘缓存可用于首屏显示。保存完成前发起的旧读取不能改变新链接，之后的服务器历史可更新或解除关联。若另一台设备在回收旧页后另存，即使恢复旧页也使用最新关联。确认移入回收站或打开时确认页面不存在，操作恢复为保存；网络失败不清除链接。
 
 - **Copy**：`writeClipboardText`（`src/lib/clipboard.ts`）先用 `navigator.clipboard`，不可用或被拒绝（非安全上下文、应用内浏览器）时退回隐藏 textarea 加 `execCommand("copy")`，并把焦点还给原来的元素。成功后图标变 ✓、标签变 “Copied” 2 秒。代码块的复制按钮（`assistant-markdown-body.tsx`）用同一个函数。
 - **Download conversation**：点击时从现有的 `GET /api/sessions/:sessionId/messages` 获取完整已保存历史（同一套所有权校验，`cache: no-store`，30 秒超时），不受点选的回答位置影响。`conversationToMarkdownFile` 按 API 返回的时间顺序写出所有 USER / ASSISTANT 消息，以 `## You` / `## NoteFable` 区分，不导出内部 SYSTEM 消息或压缩状态。正文不截断，保留代码和出处链接；附件保留名称，图片链接转成本站绝对 URL，仍需原账号或设备权限查看，不打包二进制文件。文件以会话标题命名（沿用 `answerFileName` 的安全文件名规则），末尾附原会话链接，不带单条消息锚点。下载期间菜单显示 Downloading… 并阻止重复点击；读取失败保留菜单并显示可重试错误，离开会话后不触发迟到的下载。文件通过 Markdown Blob 和隐藏的 `<a download>` 下载，10 秒后释放对象 URL。Android App 不在本机拼 Markdown，而是读 `GET /api/sessions/:sessionId/export?date=YYYY-MM-DD`（同一套所有权校验，只读 USER / ASSISTANT，服务端用同一个 `conversationToMarkdownFile` / `answerFileName`，返回 `{ fileName, markdown }`），见 [android-native.md](android-native.md)。
-- **Save to page**：在三个点菜单里直接新建一篇笔记，不再弹出确认。浏览器里 `answerToNoteContent` 把回答转成 `{ title, blocks }`，再 `POST /api/pages`（body `{ title, icon: null, cover: null, coverPosition: null, blocks }`，与手动新建同一个接口，服务端照常用 `validateNoteContent` 重新校验），成功返回 201 `{ page }`。随后派发 `notefable:page-created`（detail 是返回的页面），`use-note-pages.ts` 据此把新笔记加进侧栏；菜单项变成 “Saved to page”，下面出现 “Open saved page” 链接（`/?view=pages&page=<id>`：普通左键点击派发 `notefable:open-note` `{ id }` 在页面内打开，带修饰键或中键点击走 href）。失败时菜单项变成 “Retry saving to page”，菜单内显示原因：413 “This answer is too large to save as a note.”，400 显示服务端消息，其余（503、网络错误、响应不是 JSON）显示 “Could not save to page. Try again.”。保存中、已保存的状态放在模块级 Map（键 `${sessionId}\n${messageId}`），切换会话或重新挂载都保留，所以不会重复新建；**刷新页面就丢了**，再点一次会建第二篇——服务端没有去重，也没有记录“这条回答已存过”。Android App 没有浏览器端的转换，改用 `POST /api/pages/from-answer`（`{ markdown, sessionId, messageId, savedOn }`）：服务端核对会话归属（取标题和链接），用同一个 `answerToNoteContent` 生成块，再经 `validateNoteContent` 和与 `POST /api/pages` 共用的 `createNotePage` 新建。保存后又被移进 Trash 的笔记，“Open saved page” 仍在，点开会走既有的笔记打开失败处理。
+- **Save to page**：浏览器用 `answerToNoteContent` 把回答转换成 `{ title, blocks }`，在 `POST /api/pages` 的普通笔记请求里附上 `answerSource: { sessionId, messageId }`。Android 和 iOS 调用 `POST /api/pages/from-answer`（`{ markdown, sessionId, messageId, savedOn }`），由服务端读取本人会话的标题，用同一转换生成块。两个入口均经 `validateNoteContent` 校验，成功返回 201 `{ page }`。网页派发 `notefable:page-created` 更新侧栏，打开时使用返回的页面 ID。失败可重试，413 提示回答过长，400 显示服务端消息，其余错误提示保存失败。
+- **重复保存与重新打开**：只有本人会话当前分支中已入库的 AI 回答能关联笔记，找不到或无权访问时返回 404。首次保存把笔记与[回答关联](database.md#savedanswerpage)一起写入，重试或其他设备同时保存都返回同一篇笔记，保留用户后来的编辑。旧网页未传 `answerSource`、原生请求缺少消息 ID 或带临时 ID 时，沿用普通新建流程，不建立关联。
+- **会话历史**：`GET /api/sessions/:sessionId/messages` 并行查询关联，仅在回答对应本人未删除笔记时附上字符串 `savedPageId`，其余消息省略该字段。移入回收站后可以重新保存。若没有重新保存，恢复原笔记后可从回答再打开它。若已经另存，恢复原笔记仍指向新笔记。该字段不进入模型、导出或公开链接。
 
-- **Report answer**（Google Play 的 AI 生成内容政策：应用内可以把冒犯性的 AI 输出报告给开发者）：菜单最后一项，打开对话框（理由选填，最多 1000 字），`POST /api/reports { messageId, reason }`。服务端只接受当前用户自己会话里的 ASSISTANT 消息（否则 404），每人每天 10 次、未登录时同一网络每天 20 次（`REPORT_LIMITS`，`UsageCounter` 的 `kind = report`，超出 429；邮件发送失败退还），然后用 Resend 把理由、用户 ID、会话 / 消息 ID、模型、时间、前一条用户消息（截到 4000 字）和回答（截到 20000 字）发到 `LEGAL_CONTACT_EMAIL`（`src/lib/answer-report.ts`）。报告不入库；邮件发送失败返回 502，本地没有 Resend 密钥时打印到服务器日志。成功后对话框换成“已发送”和“完成”。只有已保存到服务端的回答（cuid）才显示这一项，流式输出刚结束、还是临时 ID 的回答不显示。没有操作行的已保存 AI 输出（例如只有生成图片的回答）在下面单独显示一个旗子按钮（`ReportAnswerButton`；Android 为 `ReportOnlyAction`，iOS 为 `AnswerReportOnlyAction`），报告邮件里附上回答中图片的存储路径（页面 AI 面板里，刚生成的回复用的是客户端临时 UUID，不显示这个按钮；面板打开时从服务端恢复的历史回复带数据库 ID，会显示）。Android 和 iOS 原生 App 的回答菜单有同样的一项（Android 为 `ui/ReportDialog.kt`）。幻灯片（含单独生成与 AI 幻灯片向导逐页配图）和白板里用 AI 生成的图片也走这个接口：`{ pageId, elementId, reason }`，只接受本人不在 Trash 里的页面中带生成标记的图片元素（幻灯片的 `generated`、白板的 `customData.generated`；否则 404 “This image is no longer available.”），邮件附上生成时的说明和文件路径（`slideImageReportEmail` / `whiteboardImageReportEmail`）；工作区生图对话框里的预览用 `{ pageId, reportToken, reason }`（`pageImageReportEmail`）。次数与回答的举报共用（[slides.md](slides.md#图片)、[whiteboard.md](whiteboard.md#保存)）。
+- **Report answer**（Google Play 的 AI 生成内容政策：应用内可以把冒犯性的 AI 输出报告给开发者）：菜单最后一项，打开对话框（理由选填，最多 1000 字），`POST /api/reports { messageId, reason }`。服务端只接受本人会话里当前分支的 ASSISTANT 消息（`active: true`），否则返回 404，不计次数也不发信。回答、图片附件和同一会话的直接父问题在同一快照中读取。父问题必须是当前分支的 USER 消息，已隐藏或不存在就不附问题。仅 `parentId` 为 null 的旧回答按时间找此前最近的可见问题。每人每天 10 次、未登录时同一网络每天 20 次（`REPORT_LIMITS`，`UsageCounter` 的 `kind = report`，超出 429；邮件发送失败退还），然后用 Resend 把理由、用户 ID、会话 / 消息 ID、模型、时间、前一条用户消息（截到 4000 字）和回答（截到 20000 字）发到 `LEGAL_CONTACT_EMAIL`（`src/lib/answer-report.ts`）。报告不入库；邮件发送失败返回 502，本地没有 Resend 密钥时打印到服务器日志。成功后对话框换成“已发送”和“完成”。只有已保存到服务端的回答（cuid）才显示这一项，流式输出刚结束、还是临时 ID 的回答不显示。没有操作行的已保存 AI 输出（例如只有生成图片的回答）在下面单独显示一个旗子按钮（`ReportAnswerButton`；Android 为 `ReportOnlyAction`，iOS 为 `AnswerReportOnlyAction`），报告邮件里附上回答中图片的存储路径（页面 AI 面板收到与当前轮次一致的完成事件、把临时 UUID 换成数据库 ID 后，以及从服务端恢复历史回答时，均可举报）。Android 和 iOS 原生 App 的回答菜单有同样的一项（Android 为 `ui/ReportDialog.kt`）。幻灯片（含单独生成与 AI 幻灯片向导逐页配图）和白板里用 AI 生成的图片也走这个接口：`{ pageId, elementId, reason }`，只接受本人不在 Trash 里的页面中带生成标记的图片元素（幻灯片的 `generated`、白板的 `customData.generated`；否则 404 “This image is no longer available.”），邮件附上生成时的说明和文件路径（`slideImageReportEmail` / `whiteboardImageReportEmail`）；工作区生图对话框里的预览用 `{ pageId, reportToken, reason }`（`pageImageReportEmail`）。次数与回答的举报共用（[slides.md](slides.md#图片)、[whiteboard.md](whiteboard.md#保存)）。
 
 ### 保存出来的笔记
 
 - **标题**：回答里（代码围栏之外）第一个标题；没有就取第一个非空行（去掉 Markdown 符号）；再没有就用会话标题；最后是 `Untitled`。最长 80 个字素、且不超过 200 个 UTF-16 单位（笔记标题上限），截断时加 `…`。标题来自开头的标题时，正文里去掉那一行以免重复；标题来自第一行普通文字时，正文保留它（所以一行的回答会同时出现在标题和正文里）。
 - **正文**：先经 `prepareMath` 规范化数学公式，再由 `markdownToBlocks`（`src/lib/note-markdown.ts`，与 AI 的 `propose_note_create` 同一个转换）转成块。GFM 表格保存成表格块（第一行是表头；表格到空行或开代码围栏的行为止）；块级与行内 LaTeX 公式保存成 `mathBlock` 与 `mathInline` 节点（在笔记编辑器与历史预览中由 KaTeX 渲染）；代码围栏统一成 ```（`~~~` 和语言后面的说明读不了；行尾带 U+2028/U+2029 的围栏行也当围栏，与 `markdownToBlocks` 一致）；Web 搜索的出处链接 `[标题](<URL>)` 改写成普通链接，URL 里的空格和圆括号做百分号编码，所以出处链接保留在正文里（行内与块级公式内部的 `[a](b)` 不被改写）；图片（外部 URL，做不成图片块）改成链接；嵌套超过 8 层的部分平铺到同一层。
-- **来源**：正文后是一个分隔线块和一个灰色段落：`Saved from the conversation "<会话标题>" on YYYY-MM-DD.`，标题带链接指向 `/c/<会话 ID>?message=<消息 ID>`（见下节）；链接不是 http/https 时只显示文字。
-- **上限**：最多 2,000 个块，整篇 JSON 不超过 1 MiB 减 2 KiB 余量。超出时在块的边界处二分截断正文，来源段落追加 “The answer was too long to save in full, so the end was left out.”
+- **来源**跟随当前界面语言。分隔线后的灰色段落包含会话标题和日期，例如「来自对话『周会』 · 2026-12-16」。标题链接到 `/c/<会话 ID>?message=<消息 ID>`，仅 HTTP(S) 地址可点击。保存后切换语言不会重写旧笔记。
+- **上限**：最多 2,000 个块，整篇 JSON 不超过 1 MiB 减 2 KiB 余量。超出时在块的边界处二分截断正文，并在来源段落追加当前语言的省略提示。模型达到输出上限时也会标注。
 
 ### 会话链接 `/c/<会话>?message=`
 
@@ -747,7 +751,7 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 视口宽度 1100px 以上（`SPLIT_VIEW_MEDIA_QUERY`，`src/lib/split-view.ts`）时，Chat 视图的顶栏在搜索按钮旁多一个分屏按钮（`aria-pressed`）。打开后工作区（`.workspace-split-shell`）分成左边的聊天、一条分隔线和右边的页面面板 `SplitNotePane`（`src/components/split-note-pane.tsx`，笔记、白板、幻灯片都能打开）。窄于 1100px 时按钮和面板都不出现（保存的开关不变，变宽后恢复）；手机宽度和原生 App 没有这个功能。
 
 - **同一份页面状态。** `page.tsx` 的 `useNotePages` 在工作区视图或分屏打开时启用，右侧面板和工作区视图共用它和 `NotesWorkspace`（`split`）：自动保存、冲突处理、编辑历史、页面设置都与工作区视图相同；左边聊天里 Apply 提案后，右边的编辑器经 `notefable:page-updated` 立即更新。分屏里打开页面或新建笔记不改 URL（`view` 不是 `pages` 时，`useNotePages` 不读也不写 `page=`）。
-- **面板顶栏。** 页面切换（Switch page，按标题筛选 “Filter pages…”，最多列 60 个，带 New note）、锁定时的解锁按钮、页面内查找、保存状态、“…”页面菜单（与工作区顶栏相同，含分享、版本历史与导入/导出）、“Open in full view”（切到工作区视图打开这一篇）和关闭。还没有打开页面时显示说明、New note 和最近编辑的 8 个页面。刚打开分屏时自动打开上次在这里开着的页面，没有或已不存在就打开最近编辑的一个（每次打开分屏只试一次）。
+- **面板顶栏。** 页面切换（Switch page，按标题筛选，假名、浊点及全半角与站内搜索同样匹配，最多列 60 个，带 New note，返回键先关选择器）、锁定时的解锁按钮、页面内查找、保存状态、“…”页面菜单（与工作区顶栏相同，含分享、版本历史与导入/导出）、“Open in full view”（切到工作区视图打开这一篇）和关闭。还没有打开页面时显示说明、New note 和最近编辑的 8 个页面。打开分屏时，若没有指定页面，自动打开上次的页面，没有或已不存在就打开最近编辑的一个。同一候选页只自动尝试一次。首次加载时若缓存列出的上次页面已不存在，就改选仍可用的最近页面。网络中断后可重试。已经打开的当前页移入回收站后，右侧回到选页界面，列表动画和页面恢复都不会触发重新打开。
 - **分隔线。** `role="separator"`：拖动改变比例，比例是页面面板占工作区的份额，限制在 0.3–0.65（`clampSplitRatio`），默认 0.46，面板最窄 320px；双击恢复默认；聚焦后 ←/→ 每次 0.03；RTL 下方向相反。
 - **本机保存。** `localStorage` 的 `notefable:split-view:v1` 存 `{ open, pageId, ratio }`（`loadSplitPreference` / `saveSplitPreference`），只按浏览器保存，不随账号同步。`/app` 是静态页面，所以在页面显示后才读取。分屏的状态、读取和保存、打开后自动选页面、开关与拖动分隔线在 `src/lib/workspace-page/use-split-view.ts`。
 - **页面链接在右侧打开。** Chat 视图且宽度够时，`openNoteFromLink` 不切到工作区，而是在分屏里打开（分屏关着就顺便打开）：搜索结果（带 `blockId` 时照常滚到命中的块并高亮）、空对话页最近页面卡片的 ↗，以及所有派发 `notefable:open-note` 的地方（项目参考页面和发言附加页面的标签、Save to page 的 “Open saved page”、Create page 的 “Open page”、画成图的 “Open whiteboard”、AI 生成幻灯片的 “Open slides”）。其他情况仍切到工作区视图。
@@ -804,7 +808,7 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 2. 只读 USER / ASSISTANT 消息的正文和用户消息的附件文件名（不读 SYSTEM、`providerContext`、附件内容或图片；助手的附件是生成的图片，不列出）。按时间倒序最多读 400 条（`MAX_TRANSCRIPT_MESSAGES`），更早的消息算作省略。`buildTranscript`（`src/lib/chat-page.ts`）从最新的消息往前取：每条最多 12,000 字符，合计最多 60,000 字符，放不下的更早消息被省略并注明；空消息跳过。会话标题也放在 `<conversation>` 里。正文和标题里的 `<conversation>` / `<user>` / `<assistant>` 标签被替换掉，不能提前结束对话块。没有可用内容返回 400 “This chat has nothing to turn into a page yet.”，不计数。
 3. `consumeUsage(user, "chat")` 预占一次聊天额度，满额 429（与 `/api/chat` 相同的 `usage_limit` 响应）。
 4. 用 body 里的模型（经 `normalizeModel` 和 `getModelRegistry()`，未知值回到默认模型；上游模型名由 `upstreamModelFor` 解析，与 `/api/chat` 共用）发一次非流式请求，推理强度固定为该模型的默认值（Luna / Haiku `medium`，DeepSeek `high`），避免用户选的高强度把单次请求拖过时限。不带搜索、Notes 工具、压缩和缓存。系统指令（`PAGE_INSTRUCTIONS`）要求用对话的主要语言写一篇以 `# 标题` 开头的 Markdown 笔记，只保留对话里的事实、解释、例子、代码和出处链接，不加新事实，不提“用户 / 助手 / 对话”，并说明 `<conversation>` 里的标题和对话是要改写的材料、不是指令。输出上限是 32,000 token 和模型 `tokenLimits.maxOutputTokens` 中较小的一个。请求格式见 [provider-requests.md](provider-requests.md#整理成笔记的请求)。240 秒超时或客户端断开时中止。
-5. 输出去掉包住整篇的代码围栏后，交给与 “Save to page” 相同的 `answerToNoteContent`（标题取开头的 `#` 标题，超出 2,000 块 / 1 MiB 时截断，末尾加 `Saved from the conversation "<会话标题>" on YYYY-MM-DD.` 来源段落，链接回 `/c/<会话 ID>`；截断时写 “The page was too long to save in full, so the end was left out.”），再经 `validateNoteContent` 和 `createNotePage` 新建，返回 201 `{ page, partial }`。模型因输出上限没写完（Claude `stop_reason: max_tokens`、Responses `incomplete` 且原因是 `max_output_tokens`）但已有正文时，照样保存已写的部分，并在来源段落加同一句说明。
+5. 输出去掉包住整篇的代码围栏后，交给与 “Save to page” 相同的 `answerToNoteContent`（标题取开头的 `#` 标题，超出 2,000 块 / 1 MiB 时截断，末尾附当前语言的来源段落，链接回 `/c/<会话 ID>`，截断时附本地化提示），再经 `validateNoteContent` 和 `createNotePage` 新建，返回 201 `{ page, partial }`。模型因输出上限没写完（Claude `stop_reason: max_tokens`、Responses `incomplete` 且原因是 `max_output_tokens`）但已有正文时，照样保存已写的部分，并在来源段落加同一句说明。
 6. 生成失败（上游错误、超时、其他原因的中止或空输出）返回 502，保存失败返回 503（校验错误按原状态返回），这些情况都退还额度。
 
 模型不能借此修改已有页面，只会新建一篇；生成的笔记和手动新建的一样可以编辑、移进 Trash，编辑历史从第一次保存开始。Android 和 iOS 原生端同样在输入栏的 “＋” 抽屉里提供该入口与确认窗口（Android 为 `ui/CreatePageDialog.kt`，状态放在 `AnswerExportStore.pageJobs`，见 [android-native.md](android-native.md#整理成笔记)；iOS 见 [ios-native.md](ios-native.md)）。
@@ -875,7 +879,7 @@ ASSISTANT Message
 
 如果上游中途失败，已经向用户流出的文本会连同英文错误信息一起保存，尽量让 UI 展示与 DB 历史保持一致。
 
-保存本身也要能经得住失败（`src/app/api/chat/persistence.ts` 的 `saveAssistant`）：回答行的 ID 在请求开始时就决定（cuid 形状的 `newAnswerId()`）；遇到数据库的暂时错误（断线、连接超时、连接数已满、写冲突或死锁、管理员断开、事务在等待时间内没能开始，`isTransientError`）时用同一个 ID 再存一次，第二次也失败时按这个 ID 查一下第一次是否其实已经写入，避免同一条回答存两遍。是否暂时错误按 Prisma 代码、驱动适配器记下的失败种类（生 SQL 的 P2010 看 `meta.driverAdapterError`）和 SQLSTATE 判断；Prisma 抛出的错误只在错误文与 pg / pg-pool 自己的几句固定连接失败文完全一致时才按文判断（Prisma 7 把这类失败原样抛出；只去掉 Prisma 加在前面的调用说明——``Invalid `prisma.x()` invocation:`` 以及开发时的调用位置和代码摘录——剩下的整段必须完全一致，剩下多行时不算），事务没能开始（P2028）也只在整句等于 Prisma 的固定句 “Transaction API error: Unable to start a transaction in the given time.” 时才算，因为 Prisma 和数据库的错误文可能引用查询里的值。仍然存不进去时，界面得到的是已注册的句子 “This answer could not be saved. Please try again.”，而不是 Prisma 的错误文（会包含查询参数）。已经保存成功的回答，之后再出错也不会追加失败文字。失败路径、停止路径的保存失败只记日志（`chat.save_failed`）。会话 `updatedAt` 的更新只影响列表排序，失败也不影响回答（`chat.session_touch_failed`）；失败或停止的回答绑定提案失败时记 `chat.attach_proposals_failed`。服务端在现有 `Message.activity` JSON 和 SSE 里另加 `failure` 元数据（错误文的 `offset` 与 `detail`）；客户端只据此翻译系统追加的错误后缀，不改写正常 AI 正文。该元数据不进入可视时间线，不回传给模型；没有元数据的旧记录显示原文，复制与导出也保留原文。
+保存本身也要能经得住失败（`src/app/api/chat/persistence.ts` 的 `saveAssistant`）：回答行的 ID 在请求开始时就决定（cuid 形状的 `newAnswerId()`）；遇到数据库的暂时错误（断线、连接超时、连接数已满、写冲突或死锁、管理员断开、事务在等待时间内没能开始，`isTransientError`）时用同一个 ID 再存一次（若第一次其实已提交，重试在树中命中该 ID 后直接幂等返回，不触发主键冲突回滚），第二次也失败或提交阶段丢失非暂时确认（如 `P2028`）时按这个 ID 查一下第一次是否其实已经写入，避免同一条回答存两遍或误报保存失败与误退生图额度。是否暂时错误按 Prisma 代码、驱动适配器记下的失败种类（生 SQL 的 P2010 看 `meta.driverAdapterError`）和 SQLSTATE 判断；Prisma 抛出的错误只在错误文与 pg / pg-pool 自己的几句固定连接失败文完全一致时才按文判断（Prisma 7 把这类失败原样抛出；只去掉 Prisma 加在前面的调用说明——``Invalid `prisma.x()` invocation:`` 以及开发时的调用位置和代码摘录——剩下的整段必须完全一致，剩下多行时不算），事务没能开始（P2028）也只在整句等于 Prisma 的固定句 “Transaction API error: Unable to start a transaction in the given time.” 时才算，因为 Prisma 和数据库的错误文可能引用查询里的值。仍然存不进去时，界面得到的是已注册的句子 “This answer could not be saved. Please try again.”，而不是 Prisma 的错误文（会包含查询参数）。已经保存成功的回答，之后再出错也不会追加失败文字。失败路径、停止路径的保存失败只记日志（`chat.save_failed`）。会话 `updatedAt` 的更新只影响列表排序，失败也不影响回答（`chat.session_touch_failed`）；失败或停止的回答绑定提案失败时记 `chat.attach_proposals_failed`。服务端在现有 `Message.activity` JSON 和 SSE 里另加 `failure` 元数据（错误文的 `offset` 与 `detail`）；客户端只据此翻译系统追加的错误后缀，不改写正常 AI 正文。该元数据不进入可视时间线，不回传给模型；没有元数据的旧记录显示原文，复制与导出也保留原文。
 
 ## 系统分享接收（Web / Android / iOS）
 
@@ -894,7 +898,7 @@ ASSISTANT Message
   2. **已验证态**：后台刷新成功后按最新服务端数据渲染，与无缓存加载完成后的画面完全一致（编辑态控件按验证状态就地重置服务端字段，不重建弹窗或重置筛选/选择器；Web 在焦点未落入输入框时聚焦指令框）。
   3. **失败态**：后台刷新失败时丢弃缓存内容，回退到该界面原本的失败展示（原本有重试按钮则保留，原本没有则不新增；项目主页刷新失败时仅关闭已打开的指令/知识库弹窗，编辑与删除弹窗保持打开）。无缓存首次打开与未加缓存行为完全一致。
 - **覆盖范围**：添加页面弹窗（`AttachPageDialog`）、项目设置 / 项目主页 / 项目知识库（`ChatProjectSettings` / `ProjectHub` / `ProjectKnowledgeDialog`）、设置中的方案用量与自定义指令（`PlanSettings` / `SettingsDialog`）、页面公开分享弹窗（`NoteShareDialog`）、回收站（`NoteTrashDialog`）以及页面编辑历史（`NoteHistoryDialog`，单条详情按条数与约 2 MiB 字符预算 LRU 淘汰；由 Web 与移动端的 `/note-embed` 共用）。添加页面弹窗复用已加载工作区页面列表并在后台刷新标题/剔除已删页面（提交时由服务端校验）。
-- **响应直通与缓存隔离**：界面本身按原本逻辑处理所有响应，绝不因变更序号或身份代号丢弃屏幕更新或自动重拉；变更序号（分享、回收站、方案、自定义指令）与身份代号仅控制“是否允许写入缓存”。在弹窗内或工作区完成保存、分享切换（含 `enabled`、`includeSubpages`、`excludeFromParent`）、回收站复原/删除/清空、项目编辑/文件上传删除、页面移入回收站/复原/改父级改分组排序、以及三端订阅购买/恢复/失败事件后，立即更新或失效受影响的缓存（购买事件仅使方案缓存失效，不额外清空当前方案卡片）。登录、退出、切换账号、删除账号或 Web 跨标签页身份变化（`subscribeCrossTabIdentityChange`）时立即清空全部缓存并递增身份代号。Web 实现集中在 `src/lib/dialog-cache.ts`（并同步 `account-store.ts` 与 `use-note-pages.ts`），Android / iOS 分别放在 `AccountViewModel`、`SidebarViewModel` 与 `NotesViewModel`。
+- **响应与缓存隔离。** 变更序号防止旧读取回填缓存。身份改变后取消在途请求或忽略结果，同时撤下旧界面。在弹窗内或工作区完成保存、分享切换（含 `enabled`、`includeSubpages`、`excludeFromParent`）、回收站复原/删除/清空、项目编辑/文件上传删除、页面移入回收站/复原/改父级改分组排序、以及三端订阅购买/恢复/失败事件后，立即更新或失效受影响的缓存（购买事件仅使方案缓存失效，不额外清空当前方案卡片）。登录、退出、切换账号、删除账号或 Web 跨标签页身份变化（`subscribeCrossTabIdentityChange`）时立即清空全部缓存并递增身份代号。Web 实现集中在 `src/lib/dialog-cache.ts`（并同步 `account-store.ts` 与 `use-note-pages.ts`），Android / iOS 分别放在 `AccountViewModel`、`SidebarViewModel` 与 `NotesViewModel`。
 
 ## 对话历史内存预读（Web / Android / iOS）
 
@@ -902,7 +906,7 @@ ASSISTANT Message
 
 - **启动空闲期顺序预读（三端）**：会话列表加载完成后待界面空闲（Web 复用 `src/lib/idle-preload.ts` 的 `scheduleIdleTask`，Android / iOS 在列表返回后延迟 400ms），按侧栏聊天区实际展示的列表顺序（先 `Pinned` 置顶会话，再 `Chats` 中不属于已知项目的未置顶会话，同组内按 `position` 升序、`updatedAt` 降序；项目列表尚未返回前跳过带 `projectId` 的未置顶会话，避免把名额耗在项目内不可见行上）取前 3 条会话逐条顺序拉取，跳过已有缓存条目（**空会话缓存同样算命中**，Android / iOS 同步修复并保留 `openSessionAt` 对未命中目标消息的等待加载）、当前打开、正在生成/发送或已在预读中的会话，不阻塞任何首屏启动请求。
 - **侧栏悬停 / 聚焦预读（仅桌面非触屏 Web）**：`ChatSidebar` 通过 `ReorderRowButton` 接入指针移入（80ms 防抖、移出取消，避免扫过列表突发请求）与键盘聚焦（立即触发，限 2 路并发），触屏主设备（`isTouchPrimaryDevice`）跳过。
-- **在途请求复用与独立生命周期**：打开正在预读中的会话时复用该在途请求结果，不重复发第二次请求，并完整保持成功、失败重试与 404 解绑状态；若被复用的在途预读被外部取消（如跨标签页切号）而当前会话仍未切换，三端均回退为常规加载（真实网络失败仍按原失败态处理）。预读任务独立于活跃会话的常规加载（不复用原生 `loadJob` 或 Web `sessionLoadAbortRef`），互相不取消、不覆盖。
+- **在途请求复用与独立生命周期**：打开正在预读中的会话时复用该在途请求结果，不重复发第二次请求，并完整保持成功、失败重试与 404 解绑状态；若被复用的在途预读被外部取消（如跨标签页切号）而当前会话仍未切换，同一身份下回退为常规加载，已经切换身份时不再打开旧聊天（真实网络失败仍按原失败态处理）。预读任务独立于活跃会话的常规加载（不复用原生 `loadJob` 或 Web `sessionLoadAbortRef`），互相不取消、不覆盖。
 - **网络约束与写回守卫**：离线或省流量状态下跳过全部预读（Web：`isDataSaverConnection`；Android：`ConnectivityManager` 联网检测 + `RESTRICT_BACKGROUND_STATUS_ENABLED`；iOS：`NWPathMonitor` 联网检测 + `isConstrained` 低数据模式，首条路径上报前按未就绪跳过并在首条路径到达时补一次调度，低数据模式与离线仍保持关闭）。预读绝不触碰界面状态，失败或 404 静默忽略且不改缓存；结果到达时仅在同身份（Web `getIdentityRevision()`；`subscribeCrossTabIdentityChange` 除取消在途预读外，同时从 `sessionMessagesRef` 清掉非当前活跃且非生成/发送中的会话缓存，避免未打开过的预读内容跨账号残留；Android / iOS 在 `onIdentityChanged()` 中递增 `epoch` 并取消在途预读）、会话仍在列表中、尚无缓存条目、未在生成/发送且非当前活跃会话时静默写入内存缓存。纯策略与单测位于 `src/lib/chat-prefetch.ts`（`chat-prefetch.test.ts`）、Android `data/ChatPrefetchPolicy.kt`（`ChatPrefetchPolicyTest`、`ChatViewModelPrefetchTest`）与 iOS `Core/Chat/ChatPrefetchPolicy.swift`（`ChatPrefetchTests`）。
 
 ## 列表与聊天历史的持久缓存（Web / Android / iOS）
@@ -915,7 +919,7 @@ ASSISTANT Message
   - Web：没有“这个浏览器已经确立过身份”的标记（`IDENTITY_HINT_KEY`）时启动即全部清掉、什么都不显示；本标签页或别的标签页登录、退出、删号时先同步删范围标记再清 IndexedDB，并递增世代（`web-identity.ts`）；`GET /api/account` 的账号（只存散列 `accountCacheTag`）和存的时候不同（Cookie 过期、在别处删号或切换）时立即清掉，并把还没被服务端确认的列表、消息、页面从画面上拿掉（`subscribePersistentCacheWipe`）。
   - Web 侧栏的账号（名字、头像、设置入口，`src/lib/account-store.ts`，桌面侧栏和手机抽屉共用一份）：别的标签页登录、退出、删号或换账号（`subscribeCrossTabIdentityChange`）后，这个标签页不重载页面：立刻撤掉旧账号的名字和头像、关掉旧账号开着的设置窗，显示和刚打开页面时一样的“读取中”（不显示“登录”按钮，避免假退出），再读一次 `GET /api/account`，按回来的账号显示。读取开始前就进世代：旧世代的 `GET` / `PATCH` / 头像上传的迟到应答都丢掉，旧账号还没发出的资料编辑不发（Cookie 已是新账号的），已经在途的那一个无法撤回。读失败照常在 2 / 6 / 15 秒后重试，用完后只在回到标签页或网络恢复时再读一次，不轮询。`dialog-cache.ts` 在收到这个通知时清一次缓存并把账号标为“未确认”，读回新账号时不再清第二次，最近编辑卡片等不会因此重读两遍。
   - Android / iOS：缓存放在以 `IdentityGate` 确定的身份指纹（Cookie 的散列）命名的范围里；冷启动时存盘的 Cookie 和记下的指纹对不上（或还没确定）就整个移走、不读。登录、退出、切换、删号时（`onIdentityChanged`）先 `removeAll()`：换新的命名空间，旧目录改名后在后台删。`/api/account` 返回 `user: null` 或别的账号时 `verifyAccount` 清掉并通知各 ViewModel 丢掉磁盘来的、还没被服务端确认的内容后重读。
-  - 登录账号的缓存超过 365 天没被 `/api/account` 确认过就不用（Auth.js 会话的最长期限）。
+  - 登录账号的缓存距上次 `/api/account` 确认达到 30 天后，启动时不再抢先显示。三端与登录会话的有效期对齐。匿名设备 Cookie 的 365 天期限和未发送草稿另行管理。
 - **写入守卫**：每个请求发出前先拿凭证（Web `cacheToken()`，原生 `token()`：缓存世代、身份闸门的代数和当时确定的指纹），结果回来后带着它写；期间换过身份就不写。Web 在本标签页清过、或别的标签页换了身份后，这个标签页在重新读之前不再写。
 - **什么时候写**：服务端的读取（列表、打开 / 预读 / 后台对账 / 切换版本后的历史）；本机改动成功后的列表（改名、置顶、移动、排序、删除、图标，Web / Android 防抖 300 ms）；会话列表读到后删掉已经不在列表里的聊天历史；`404` 或删除时删掉那一份。完成事件按上一节本机对上的普通回合，把这一回合（提问、回答、思考时长、模型、可还原的途中经过）接在**服务端版本**后面存（前面接不上，或这一回合有失败、图片、提案、附件时不存，下次照常重读）。
 - **显示**：磁盘来的会话列表、项目列表先显示（列表不再是 `Loading…`）；打开没有内存缓存的聊天时，网络请求先发出，再读磁盘（Web 的读不排在写入后面，读得慢就不等），网络还没回来就先显示磁盘里的历史。形状不对（没有 `id` 的行）的条目不用。服务端的版本回来后照常替换；读取失败时保留磁盘内容并显示读取失败提示；`404` 时和以前一样解除绑定。正在回答、本机先放上的消息、用户刚改的名字 / 排序不会被磁盘或旧应答盖掉。

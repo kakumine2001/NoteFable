@@ -5,6 +5,8 @@ import { uploadedCoverPath } from "@/lib/note-document";
 import { parseThemePreference, saveThemePreference, type ThemePreference } from "@/lib/theme";
 import { pageSettingsOf, type NotePage, type NotePageSummary, type NoteSaveStatus, type PageKind } from "@/types/notes";
 import { isPageKind } from "@/lib/page-kinds";
+import { isClientRequestId } from "@/lib/page-ai/ids";
+import { safeSlice } from "@/lib/page-ai/clip";
 import { PAGES_TRASHED_EVENT } from "@/lib/page-assistant-events";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
@@ -65,6 +67,7 @@ export type NativeMessage =
   // 戻る操作を aiGenerate({ action: "back" }) に渡す。busy は裏で生成が続いている状態。canShowAiGenerate を持つアプリにだけ送る。
   | { type: "aiGenerate"; state: "open" }
   | { type: "aiGenerate"; state: "closed"; busy: boolean }
+  | { type: "aiGenerateReady"; openId: string }
   // ページ内検索（notefableEmbed.find）の結果。query はいま探している語、count は一致の数、index はいまの一致（0 から。無ければ -1）。
   // 探し直すたび・次や前へ動くたびに送る。アプリは自分の検索欄に「index + 1 / count」を出す。find を呼んだアプリにだけ届く。
   | { type: "find"; query: string; count: number; index: number }
@@ -585,6 +588,7 @@ export function parseFindRequest(value: unknown): FindCommand | null {
   return { action: "search", query: candidate.query.slice(0, FIND_QUERY_MAX) };
 }
 
+export type AiGenerateFallback = { kind: PageKind | null; prompt: string | null };
 export type AiGenerateCommand =
   | {
     action: "open";
@@ -593,6 +597,8 @@ export type AiGenerateCommand =
     parentId: string | null;
     prompt: string | null;
     autoStart: boolean;
+    openId?: string;
+    fallback?: AiGenerateFallback;
     model: string | null;
     reasoning: string | null;
   }
@@ -612,6 +618,8 @@ export function parseAiGenerateRequest(value: unknown): AiGenerateCommand | null
     parentId?: unknown;
     prompt?: unknown;
     autoStart?: unknown;
+    openId?: unknown;
+    fallback?: unknown;
     model?: unknown;
     reasoning?: unknown;
   };
@@ -619,22 +627,32 @@ export function parseAiGenerateRequest(value: unknown): AiGenerateCommand | null
   if (candidate.action !== "open") return null;
   const id = (item: unknown): item is string => typeof item === "string" && REVEAL_TARGET.test(item);
   const text = (item: unknown) => (typeof item === "string" && item.trim() ? item.trim() : null);
-  const kindRaw = candidate.kind ?? null;
-  const kind: PageKind | null = kindRaw === null ? null
-    : kindRaw === "note" || kindRaw === "whiteboard" || kindRaw === "slides" ? kindRaw
-      : undefined as never;
-  if (kind === undefined) return null;
+  const kind = candidate.kind ?? null;
+  if (kind !== null && !isPageKind(kind)) return null;
   const groupId = candidate.groupId ?? null;
   const parentId = candidate.parentId ?? null;
   if ((groupId !== null && !id(groupId)) || (parentId !== null && !id(parentId))) return null;
-  const prompt = typeof candidate.prompt === "string" ? candidate.prompt.slice(0, 2000) : null;
+  const promptText = (value: unknown) => typeof value === "string" && value.trim() ? safeSlice(value, 2000) : null;
+  const openId = candidate.openId;
+  if (openId !== undefined && !isClientRequestId(openId)) return null;
+  let fallback: AiGenerateFallback | undefined;
+  if (candidate.fallback !== undefined) {
+    if (!openId || candidate.autoStart === true || kind || candidate.prompt != null) return null;
+    if (!candidate.fallback || typeof candidate.fallback !== "object" || Array.isArray(candidate.fallback)) return null;
+    const saved = candidate.fallback as { kind?: unknown; prompt?: unknown };
+    if (saved.kind != null && !isPageKind(saved.kind)) return null;
+    if (saved.prompt != null && typeof saved.prompt !== "string") return null;
+    fallback = { kind: saved.kind ?? null, prompt: promptText(saved.prompt) };
+  }
   return {
     action: "open",
     kind,
     groupId,
     parentId,
-    prompt: prompt && prompt.trim() ? prompt : null,
+    prompt: promptText(candidate.prompt),
     autoStart: candidate.autoStart === true,
+    ...(openId && { openId }),
+    ...(fallback && { fallback }),
     model: text(candidate.model),
     reasoning: text(candidate.reasoning),
   };

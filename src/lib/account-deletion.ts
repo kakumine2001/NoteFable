@@ -1,5 +1,6 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { deletedAccountKeys, DELETED_ACCOUNT_RETENTION_DAYS } from "@/lib/deleted-accounts";
+import { lockEmailLogin } from "@/lib/email-login-lock";
 import { prisma } from "@/lib/prisma";
 import { deleteStoredImage, deleteStoredPrefix } from "@/lib/storage";
 import { AVATAR_ROOT } from "@/lib/user-profile";
@@ -17,35 +18,36 @@ export function userStoragePrefixes(userId: string) {
 // 同じトランザクションで削除の印（deleted-accounts.ts）を付ける。返す cleanup は保存したファイルを消す処理で、
 // 応答を返したあとに呼ぶ（失敗しても行は戻さず、残ったパスを返す。行が無いのでもう誰からも読めない）。
 // tx を渡すと、その接続（呼び出し側のトランザクション）の中で消す（課金のロックの中で消すとき。接続を余分に取らない）。
-export async function deleteAccount(user: { id: string; googleSub: string | null; verifiedEmail: string | null; appleSub?: string | null }, tx?: Prisma.TransactionClient) {
-  const db = tx ?? prisma;
+export async function deleteAccount(user: { id: string }, tx?: Prisma.TransactionClient): Promise<{ cleanup(): Promise<string[]> }> {
+  if (!tx) return prisma.$transaction((db) => deleteAccount(user, db));
   const [attachments, stored] = await Promise.all([
-    db.attachment.findMany({
+    tx.attachment.findMany({
       where: { message: { session: { userId: user.id } }, imageStoragePath: { not: null } },
       select: { imageStoragePath: true },
     }),
     // 記録のあるファイル（StoredFile）。行は利用者を消しても残り（持ち主が null になる）、消し終えたら消す。
-    db.storedFile.findMany({ where: { userId: user.id }, select: { path: true } }),
+    tx.storedFile.findMany({ where: { userId: user.id }, select: { path: true } }),
   ]);
   const files = [...new Set([...attachments.map((row) => row.imageStoragePath), ...stored.map((row) => row.path)].filter((path): path is string => Boolean(path)))];
-  const now = new Date();
-  const expired = new Date(now.getTime() - DELETED_ACCOUNT_RETENTION_DAYS * 24 * 60 * 60 * 1000);
-
-  const steps = (c: Prisma.TransactionClient | typeof prisma) => [
-    // 消し損ねたファイルは、ファイルの後片付け（stored-files.ts）がやり直す。
-    () => c.storedFile.updateMany({ where: { userId: user.id, deletingAt: null }, data: { releasedAt: now, deletingAt: now } }),
-    ...(user.verifiedEmail ? [() => c.emailLoginCode.deleteMany({ where: { email: user.verifiedEmail! } })] : []),
-    () => c.usageCounter.deleteMany({ where: { key: `user:${user.id}` } }),
-    ...deletedAccountKeys(user).map((key) => () =>
-      c.deletedAccount.upsert({ where: { key }, create: { key, deletedAt: now }, update: { deletedAt: now } })),
-    () => c.deletedAccount.deleteMany({ where: { deletedAt: { lt: expired } } }),
-    () => c.user.delete({ where: { id: user.id } }),
-  ];
-  if (tx) {
-    for (const step of steps(tx)) await step();
-  } else {
-    await prisma.$transaction(steps(prisma).map((step) => step()) as Prisma.PrismaPromise<unknown>[]);
+  // 消し損ねたファイルは、ファイルの後片付け（stored-files.ts）がやり直す。
+  const deletingAt = new Date();
+  await tx.storedFile.updateMany({ where: { userId: user.id, deletingAt: null }, data: { releasedAt: deletingAt, deletingAt } });
+  // 課金を止める間にも Google / メールの紐付けが加わる。実際に削除した行のログイン ID を全て無効にする。
+  const removed = await tx.user.delete({
+    where: { id: user.id },
+    select: { googleSub: true, appleSub: true, verifiedEmail: true },
+  });
+  if (removed.verifiedEmail) {
+    await lockEmailLogin(tx, removed.verifiedEmail);
+    await tx.emailLoginCode.deleteMany({ where: { email: removed.verifiedEmail } });
   }
+  await tx.usageCounter.deleteMany({ where: { key: `user:${user.id}` } });
+  const deletedAt = new Date();
+  for (const key of deletedAccountKeys(removed)) {
+    await tx.deletedAccount.upsert({ where: { key }, create: { key, deletedAt }, update: { deletedAt } });
+  }
+  const expired = new Date(deletedAt.getTime() - DELETED_ACCOUNT_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+  await tx.deletedAccount.deleteMany({ where: { deletedAt: { lt: expired } } });
 
   return {
     async cleanup() {

@@ -6,6 +6,7 @@ import { EagerUploads } from "@/lib/eager-uploads";
 import type { Translate } from "@/lib/i18n/translate";
 import type { StorageLimitError } from "@/lib/usage-plans";
 import { hasDraggedFiles, type ErrorText } from "@/lib/workspace-page/helpers";
+import type { ChatIdentity } from "@/lib/workspace-page/chat-identity";
 import type { UploadFile } from "@/types/chat";
 
 const noPendingUploads = () => false;
@@ -85,7 +86,7 @@ export function useFileDragState() {
 
 export function useChatAttachments({
   uploads,
-  uploadsEpoch,
+  identity,
   storageLimitHandlerRef,
   files,
   setFiles,
@@ -101,7 +102,7 @@ export function useChatAttachments({
   t,
 }: {
   uploads: EagerUploads;
-  uploadsEpoch: number;
+  identity: ChatIdentity;
   storageLimitHandlerRef: RefObject<(error: StorageLimitError) => void>;
   files: UploadFile[];
   setFiles: Dispatch<SetStateAction<UploadFile[]>>;
@@ -147,7 +148,7 @@ export function useChatAttachments({
   };
 
   function addUploadFiles(incoming: File[]): UploadFile[] {
-    if (!incoming.length) return [];
+    if (!identity.isCurrent() || !incoming.length) return [];
     const current = filesRef.current;
     const fileList = current.map(({ file }) => file);
     const error = getUploadSelectionError(fileList, incoming, uploadOptions);
@@ -171,7 +172,7 @@ export function useChatAttachments({
     setSendError(error ? () => (translate: Translate) => getUploadSelectionError(fileList, pastedFiles, uploadOptions, translate) : "");
     if (error) return;
     const task: Promise<UploadFile[]> = snapshotClipboardFiles(pastedFiles)
-      .then((ready) => (mountedRef.current ? addUploadFilesRef.current(ready) : []))
+      .then((ready) => (mountedRef.current && identity.isCurrent() ? addUploadFilesRef.current(ready) : []))
       .finally(() => {
         pendingPastesRef.current.delete(task);
       });
@@ -205,6 +206,7 @@ export function useChatAttachments({
   // 画面を離れる・ページを閉じる（ログイン・ログアウトの再読み込みを含む）ときは、上げている途中のものを止め、上がった一時ファイルを消す。
   // bfcache に入るだけのとき（persisted）は残す（戻ってきたら、古くなった凭证は送る前に上げ直す）。
   useEffect(() => {
+    if (!identity.isCurrent()) return;
     uploads.activate();
     const onPageHide = (event: PageTransitionEvent) => {
       if (!event.persisted) uploads.dispose();
@@ -214,14 +216,14 @@ export function useChatAttachments({
       window.removeEventListener("pagehide", onPageHide);
       uploads.dispose();
     };
-  }, [uploads]);
+  }, [uploads, identity]);
 
-  // 入力欄の添付と上げる処理を合わせる：外れた添付は片付け、まだ上げていない添付は上げ始める（断られて戻ってきた添付、
-  // 別タブのログインで上げ直す添付も）。今のモデルで読めない画像は上げず、読めるモデル・画像の作成へ切り替えたら上げる。
+  // 同じ身元で断られて戻った添付は上げ直す。読めない画像はモデルを切り替えるまで待つ。
   const uploadsSupportImages = uploadOptions.supportsImages;
   useEffect(() => {
+    if (!identity.isCurrent()) return;
     uploads.sync(files, (file) => !getUploadValidationError([file], { supportsImages: uploadsSupportImages, claudeImages: false }));
-  }, [uploads, files, uploadsSupportImages, uploadsEpoch]);
+  }, [uploads, files, uploadsSupportImages, identity]);
 
   // 上げる途中で容量が足りないと分かったら、送ったときと同じ案内を出す（タイルは失敗の表示になる）。
   useEffect(() => {

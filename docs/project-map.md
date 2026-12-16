@@ -16,12 +16,20 @@ flowchart LR
   Server["NoteFable 服务器<br/>网站代码和 app.notefable.com 接口，跑在 Vercel"]
   Server --> DB["数据库 Neon<br/>账号、聊天、工作区页面、订阅"]
   Server --> Blob["文件仓库 Vercel Blob<br/>图片和附件本身"]
-  Server --> AI["AI<br/>OpenAI、Anthropic、DeepSeek"]
-  Server -- 登录确认、发信 --> Login["Google 登录 / Apple 登录（iOS） / Resend 发信"]
+  Server --> AI["AI<br/>OpenAI、Anthropic、DeepSeek、Gemini"]
+  Server -- 登录确认、发信 --> Login["Google 登录 / Apple 登录（iOS、按配置开放的网页） / Resend 发信"]
   Server -- 付款确认与通知 --> Stripe["Stripe<br/>网页收款"]
   Server -- 付款确认与通知 --> Play["Google Play<br/>发布安卓 App、App 内收款"]
   Server -- 付款确认与通知 --> AppStore["App Store<br/>发布 iOS App、App 内收款"]
 ```
+
+## 从一条回答到一篇可继续写的笔记
+
+1. 在回答下方保存，原地就能打开笔记。重复点击、网络重试和换设备打开记录时，都能找回同一篇已保存的笔记。
+2. 在笔记中提问，可以把回答插回原文并撤销。来源链接能带你回到原对话。
+3. 「最近编辑」的卡片打开页面。要把它带进新问题，用卡片下方的添加按钮。聊天与工作区都可以搜索，切换版本后只检索当前分支。
+
+这些关联从新版首次保存起记录。旧笔记保持原样，不根据标题猜测历史关系。
 
 ## 网站和服务器
 
@@ -31,7 +39,7 @@ flowchart LR
 | 服务器 | 运行网站代码的电脑，不用自己管机器 | Vercel |
 | 数据库 | 存账号、聊天、工作区页面（笔记、白板、幻灯片）、订阅状态的大表格 | Neon（PostgreSQL） |
 | 文件仓库 | 存图片、附件本身；数据库里只记“文件在哪” | Vercel Blob |
-| AI | 真正回答问题、生成图片的服务 | OpenAI、Anthropic、DeepSeek |
+| AI | 真正回答问题、生成图片的服务 | OpenAI、Anthropic、DeepSeek、Gemini |
 
 改代码到上线的流程：
 
@@ -49,7 +57,7 @@ flowchart LR
 - **不登录（匿名）**：第一次打开时，服务器发一个随机编号存在浏览器或 App 里（Cookie，小纸条）。聊天和工作区页面都挂在这个编号下，清掉 Cookie 就找不回来了。
 - **Google 登录**：用 Google 账号证明“我是我”。
 - **邮箱验证码登录**：服务器用 Resend（发信服务）把 6 位数字发到邮箱，填对就登录。
-- **Apple 登录**（只在 iOS App 里，正式服务器已配置好）：用 Apple 账户证明“我是我”。它单独算一个账户，不和 Google / 邮箱账户合并；网页和安卓没有这个入口。
+- **Apple 登录**在 iOS 提供，网页也能按服务器配置开放。Apple 身份单独识别，即使邮箱相同也不会自动合并到 Google 或邮箱账号。Android 提供 Google 和邮箱登录。
 
 Google 登录要在 Google Cloud 登记“谁可以用我的登录”，这叫 **OAuth 客户端**。现在有三个：
 
@@ -66,12 +74,12 @@ Google 登录要在 Google Cloud 登记“谁可以用我的登录”，这叫 *
 安卓 App（`mobile/android/`，Kotlin / Compose）和 iOS App（`mobile/ios/`，Swift / SwiftUI）都是“原生 App”，不是把网页套个壳。
 
 - **数据从哪来**：App 本身不存聊天和工作区页面，和网页一样向 `app.notefable.com` 的接口（API，服务器开的“窗口”）要数据（`notefable.com/api/*` 返回 421），所以多端看到的是同一份。
-- **界面**：照着网页的样子重新画了一遍。网页改了界面，安卓和 iOS 也要在同一次修改里一起改。
-- **编辑器例外**：笔记、白板和幻灯片的编辑页是在 App 里嵌了一个小浏览器（Android `WebView` / iOS `WKWebView`），打开工作区的 `/note-embed`。这些编辑器太复杂，原生重写工作量太大，各端也一定会不一致。
+- **界面**沿用各平台的导航、菜单和返回手势，三端共用同一套功能、品牌和 17 种语言。
+- **编辑器**使用同一份 `/note-embed` 页面，嵌入 Android 的 WebView 和 iOS 的 WKWebView，确保笔记、白板和幻灯片的内容及编辑行为一致。
 - **模型列表**：能选哪些 AI 模型由服务器决定，App 每次打开时去要，不写死在 App 里。
 - **外观和 Markdown**：网页、安卓和 iOS 都能选“跟随系统 / 浅色 / 深色”（只记在当前这台设备上，不跟着账号走），也都能把一篇笔记导出成 Markdown 文件、把 Markdown 文件导入成笔记。
 - **只有网页才有的**：电脑宽度下在聊天旁边并排打开一个工作区页面（笔记、白板或幻灯片）的“分屏”。手机屏幕放不下，所以两个 App 没有。
-- **iOS 现状**：代码在 CI 上跑通 Core 单元测试、模拟器构建和截图；合入带新 iOS 发版说明的 PR 后由 GitHub Actions 自动上传 TestFlight，构建已装到真机，界面还没逐项验收。Sign in with Apple 和 App Store 内购已经接好（Apple 登录的正式服务器已配置好；内购配置齐全后开放），还要真机和沙盒验收；通用链接网站端已配好，同样待真机验证（见 [ios.md](architecture/ios.md) 和 [ios-native.md](architecture/ios-native.md)）。
+- **iOS 验证与交付**可在 `dev-01` 上用 x86Sim 构建并操作 iPhone 和 iPad。包含新测试说明的 PR 合并后，GitHub Actions 才会上传 TestFlight。登录、购买和通用链接还需结合实际配置与真机验收。见 [iOS 开发与发布](architecture/ios.md) 和 [原生交互](architecture/ios-native.md)。
 
 ## 签名（用印章来理解）
 
@@ -106,7 +114,7 @@ Drive 安装包交付当前暂停。Android 发布条件和 Play 签名规则见
 
 ## 收费
 
-Pro 每月 ¥500（含税），只提高使用上限和文件存储容量（单个文件的上限不变：工作区页面里的文件 4 MB，聊天附件 20 MB）。第一次订阅先免费试用 30 天（要先绑定付款方式，到期自动扣费，试用期内取消不扣钱）。网页用 Stripe 收钱，安卓 App 用 Google Play、iOS App 用 App Store 收钱，买的是同一个 Pro。
+Pro 每月 ¥500（含税），只提高使用上限和文件存储容量（单个文件的上限不变：工作区页面里的文件 4 MB，聊天附件 20 MB）。免费试用以结账页显示的资格、期限及续订条件为准。网页和 Google Play 的试用期为符合资格的用户提供 30 天，iOS 以 App Store 返回的优惠为准。网页用 Stripe 收钱，安卓 App 用 Google Play、iOS App 用 App Store 收钱，买的是同一个 Pro。
 
 | 身份 | 聊天 | 生成图片 | 文件存储 |
 | --- | --- | --- | --- |

@@ -9,6 +9,17 @@ const page = () => markdownToBlocks("# Title\nintro\n- a\n  - a1\n- b\nlast") as
 const md = (blocks: NoteBlock[]) => blocksToMarkdown(blocks);
 
 describe("applyPageEdits", () => {
+  it.each(["paragraph", "table"])("keeps emoji intact in a %s formatting proposal at the excerpt boundary", kind => {
+    const match = "字".repeat(38) + "🦉问题";
+    const isTable = kind === "table";
+    const input = markdownToBlocks(isTable ? `| Name | Value |\n| --- | --- |\n| A | ${match} |` : match);
+    const { blocks, changes } = applyPageEdits(input, [{
+      op: "edit_inline", block: 1, ...(isTable ? { row: 2, col: 2 } : {}), match, addStyles: ["bold"],
+    }]);
+    expect(md(blocks)).toContain(`**${match}**`);
+    expect(changes[0].after?.isWellFormed()).toBe(true);
+  });
+
   it("bounds the UTF-8 approval excerpt around each small change without clipping the submitted text", () => {
     const body = "x".repeat(499_999);
     const edits = Array.from("abcdef", (letter, i) => ({

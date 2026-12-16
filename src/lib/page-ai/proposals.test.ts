@@ -65,6 +65,13 @@ vi.mock("@/lib/prisma", () => {
         const [id, userId] = query.values;
         return db.projects.filter(project => project.id === id && project.userId === userId);
       }
+      if (query.sql.includes('LEFT JOIN "notefable"."NoteCanvas" c')) {
+        const [pageId, userId] = query.values as [string, string];
+        const page = db.pages.find((row) => row.id === pageId && row.userId === userId && row.deletedAt === null);
+        if (!page) return [];
+        const canvas = page.kind !== "note" ? db.canvases.find((row) => row.noteId === pageId) : null;
+        return [{ ...page, canvasData: canvas?.data ?? null }];
+      }
       if (query.sql.includes('"NoteProposal"')) {
         const [sessionId, userId] = query.values as [string, string];
         return db.proposals
@@ -272,6 +279,40 @@ describe("note proposals", () => {
     expect(await applyProposal("u1", view.id)).toMatchObject({ ok: true, page: { projectId: "pr" } });
   });
 
+  it.each(["parent moved", "panel moved", "panel trashed", "panel missing", "unrelated roots"])(
+    "leaves a sub-page pending when its destination leaves the open page's scope (%s)", async reason => {
+      const projectId = reason === "unrelated roots" ? null : "pr";
+      db.projects.push({ id: "pr", userId: "u1" }, { id: "other", userId: "u1" });
+      db.pages.push(
+        { id: "panel", userId: "u1", deletedAt: null, parentId: null, projectId },
+        { id: "parent", userId: "u1", deletedAt: null, parentId: null, projectId },
+      );
+      const view = await saveProposal("u1", "s1", { ...create(), draft: { ...create().draft, parentId: "parent" } });
+      if (reason === "parent moved") db.pages[1].projectId = "other";
+      if (reason === "panel moved") db.pages[0].projectId = "other";
+      if (reason === "panel trashed") db.pages[0].deletedAt = new Date();
+      const panelPageId = reason === "panel missing" ? undefined : "panel";
+      expect(await applyProposal("u1", view.id, { auto: true, panelPageId })).toMatchObject({ ok: false, httpStatus: 409 });
+      expect(db.pages).toHaveLength(2);
+      expect(db.proposals[0]).toMatchObject({ status: "PENDING", autoApplied: false, appliedPageId: null });
+      expect(await applyProposal("u1", view.id)).toMatchObject({ ok: true, page: { parentId: "parent", projectId: db.pages[1].projectId } });
+    },
+  );
+
+  it.each(["open page", "descendant", "same project"])("auto-creates a sub-page under a live %s", async inside => {
+    const projectId = inside === "same project" ? "pr" : null;
+    if (projectId) db.projects.push({ id: projectId, userId: "u1" });
+    db.childrenOf = "panel";
+    db.pages.push(
+      { id: "panel", userId: "u1", deletedAt: null, parentId: null, projectId },
+      { id: "parent", userId: "u1", deletedAt: null, parentId: inside === "descendant" ? "panel" : null, projectId },
+    );
+    const parentId = inside === "open page" ? "panel" : "parent";
+    const view = await saveProposal("u1", "s1", { ...create(), draft: { ...create().draft, parentId } });
+    expect(await applyProposal("u1", view.id, { auto: true, panelPageId: "panel" })).toMatchObject({ ok: true, page: { parentId, projectId } });
+    expect(db.proposals[0]).toMatchObject({ status: "APPLIED", autoApplied: true });
+  });
+
   it.each([{ projectId: 123 }, { projectName: null }])("rejects malformed stored placement %j", async invalid => {
     const view = await saveProposal("u1", "s1", create());
     Object.assign(db.proposals[0].payload as object, invalid);
@@ -375,6 +416,8 @@ describe("note proposals", () => {
     expect(query.sql).toContain(`"payload"->'proposed'->>'icon'`);
     expect(query.sql).toContain(`jsonb_build_object('change', img->'change', 'side', img->'side')`);
     expect(query.sql).toContain('"messageId" IS NOT NULL');
+    expect(query.sql).toContain('m."id" = p."messageId" AND m."sessionId" = p."sessionId"');
+    expect(query.sql).toContain('m."active" = true');
     expect(query.sql).toContain('ORDER BY "createdAt" ASC');
     expect(query.values).toEqual(["s1", "u1"]);
 
@@ -616,14 +659,33 @@ describe("proposals for other page kinds (fake slides adapter)", () => {
     expect(await proposalImage("u1", view.id, 0, "before")).toBeNull();
   });
 
-  it("removes the stored thumbnails when the proposal cannot be saved", async () => {
+  it("recovers the stored card and thumbnail when the acknowledgement is lost after insertion", async () => {
+    files.stored.length = 0;
+    files.discarded.length = 0;
+    const push = db.proposals.push.bind(db.proposals);
+    const insert = vi.spyOn(db.proposals, "push").mockImplementationOnce(row => {
+      push(row);
+      throw new Error("Lost acknowledgement");
+    });
+    try {
+      const view = await saveProposal("u1", "s1", slidesEdit());
+      expect(db.proposals).toHaveLength(1);
+      expect(view).toMatchObject({ id: db.proposals[0].id, status: "pending", kind: "proposal" });
+      expect(await proposalImage("u1", view.id, 0, "after")).toMatchObject({ path: files.stored[0].path });
+      expect(files.discarded).toEqual([]);
+    } finally {
+      insert.mockRestore();
+    }
+  });
+
+  it("removes the stored thumbnails when the database rejects the insert", async () => {
     seedDeck();
     files.stored.length = 0;
     files.discarded.length = 0;
     const create = db.proposals.push;
-    db.proposals.push = () => { throw new Error("db down"); };
+    db.proposals.push = () => { throw Object.assign(new Error("Missing session"), { code: "P2003" }); };
     try {
-      await expect(saveProposal("u1", "s1", slidesEdit())).rejects.toThrow("db down");
+      await expect(saveProposal("u1", "s1", slidesEdit())).rejects.toThrow("Missing session");
     } finally {
       db.proposals.push = create;
     }

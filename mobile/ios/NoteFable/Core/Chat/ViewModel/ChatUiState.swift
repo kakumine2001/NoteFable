@@ -36,10 +36,11 @@ struct UiMessage: Equatable, Sendable {
     /// 开始等待回答的时刻（毫秒时间戳），进度条的"已等 N 秒"用。
     var startedAt: Int?
     /// 列表项的标识（SwiftUI 的 `ForEach(id: \.key)`）。默认等于 `id`；发送后对账把 `local-N` 换成服务端 ID 时沿用原来的 key，
-    /// 这一回合的界面状态（回答"…"菜单的保存、下载、保存位置选择）就不会因为换 ID 被丢掉（网页的临时 ID 留到切换对话为止）。
+    /// 这一回合的界面状态（回答行的保存、下载、保存位置选择）就不会因为换 ID 被丢掉（网页的临时 ID 留到切换对话为止）。
     var key: String
     /// 这条消息还有别的版本（编辑过的提问、重新生成的回答）时的位置和前后版本；只有一个版本时为空。
     var versions: MessageVersions?
+    var savedPageId: String?
 
     init(
         _ id: String,
@@ -60,7 +61,8 @@ struct UiMessage: Equatable, Sendable {
         proposals: [Proposal] = [],
         startedAt: Int? = nil,
         key: String? = nil,
-        versions: MessageVersions? = nil
+        versions: MessageVersions? = nil,
+        savedPageId: String? = nil
     ) {
         self.id = id
         self.role = role
@@ -81,6 +83,7 @@ struct UiMessage: Equatable, Sendable {
         self.startedAt = startedAt
         self.key = key ?? id
         self.versions = versions
+        self.savedPageId = savedPageId
     }
 
     var drawingImage: Bool { generatingImage && images.isEmpty }
@@ -97,6 +100,11 @@ struct UiMessage: Equatable, Sendable {
 /// 附件加进来就在后台上传（`EagerUploads`），只有凭证快过期、要在发送前重传时才会进入这一步。
 enum ChatUploadProgress: Equatable, Sendable {
     case preparing
+}
+
+/// 身份未确认时保留输入，重试只重读账号。
+enum SessionVerification: Equatable, Sendable {
+    case ready, checking, retry
 }
 
 /// 输入栏上方的提示。
@@ -127,6 +135,8 @@ struct MessageReveal: Equatable, Sendable {
 
 /// 被拒绝的改写：哪条提问、写了什么。
 struct RejectedEdit: Equatable, Sendable {
+    /// 同一条消息用相同文字重试，即使两次界面刷新合并了，也要重新打开编辑框。
+    let token = UUID()
     let messageId: String
     let text: String
 }
@@ -147,6 +157,10 @@ struct ChatUiState: Equatable, Sendable {
     var messages: [UiMessage] = []
     var messagesLoading = false
     var messagesFailed = false
+    /// 切换版本时仍显示原内容，收到新消息列表后才能继续该对话。
+    var versionSwitching = false
+    var sessionVerification: SessionVerification = .ready
+    var verifyingIdentity: Bool { sessionVerification != .ready }
     /// 当前看着的聊天正在发送（上传附件或等待 / 接收回答）；别的聊天在后台生成时不影响这里。
     var sending = false
     /// 已经按了停止，正在等服务端把已生成的部分存好、结束回答：停止键这时不能再点（网页的 stopping）。

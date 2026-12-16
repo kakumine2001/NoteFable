@@ -103,9 +103,8 @@ class SystemTextTranslator internal constructor(
      * 只在 [failure] 指向的位置正好是那句话时替换，不从正文的措辞猜测。
      */
     fun localizeFailure(content: String, failure: FailureInfo?): String {
-        if (failure == null || failure.offset < 0 || failure.offset > content.length) return content
-        if (content.substring(failure.offset) != fill(REQUEST_FAILED, mapOf("detail" to failure.detail))) return content
-        return content.substring(0, failure.offset) + t(REQUEST_FAILED, mapOf("detail" to localize(failure.detail)))
+        val prefix = failure?.verifiedPrefix(content) ?: return content
+        return prefix + t(REQUEST_FAILED, mapOf("detail" to localize(failure.detail)))
     }
 
     companion object {
@@ -115,6 +114,15 @@ class SystemTextTranslator internal constructor(
 
 /** 服务端追加的失败文的位置与原因（`src/lib/failure-text.ts` 的 FailureInfo，存在 activity 里）。 */
 data class FailureInfo(val offset: Int, val detail: String) {
+    internal fun verifiedPrefix(content: String): String? {
+        if (offset !in 0..content.length) return null
+        if (content.substring(offset) != fill(SystemTextTranslator.REQUEST_FAILED, mapOf("detail" to detail))) return null
+        return content.substring(0, offset)
+    }
+
+    /** 仅移除服务端加的两个换行和失败文，保留原回答的 Markdown 与出处。 */
+    fun answerMarkdown(content: String): String = verifiedPrefix(content)?.removeSuffix("\n\n") ?: content
+
     companion object {
         /** 从一个 activity 事件 / 步骤（`{type|kind: "failure", offset, detail}`）读出失败信息。 */
         fun from(element: JsonElement?): FailureInfo? {

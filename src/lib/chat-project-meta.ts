@@ -1,5 +1,7 @@
 // Curated project icons, semantic color keys, and limits shared across Web, API, Android and iOS.
 
+import { NOTE_IMAGE_EXTENSIONS } from "@/lib/note-file-keys";
+
 export const MAX_PROJECT_DESCRIPTION = 200;
 export const MAX_PROJECT_FILES = 10;
 export const MAX_PROJECT_FILE_BYTES = 4 * 1024 * 1024;
@@ -82,5 +84,8 @@ export const PROJECT_TEXT_EXTENSIONS = [
   "java", "kt", "swift", "c", "cpp", "h", "hpp", "rb", "php", "sql", "sh", "toml", "ini", "log",
 ] as const;
 
-export const PROJECT_FILE_ACCEPT =
-  ".pdf,.txt,.md,.markdown,.json,.csv,.tsv,.xml,.yaml,.yml,.html,.css,.js,.jsx,.ts,.tsx,.py,.go,.rs,.java,.kt,.swift,.sql,.sh,image/png,image/jpeg,image/webp,image/gif";
+export const PROJECT_FILE_ACCEPT = [
+  ".pdf",
+  ...PROJECT_TEXT_EXTENSIONS.map((ext) => "." + ext),
+  ...Object.keys(NOTE_IMAGE_EXTENSIONS),
+].join(",");

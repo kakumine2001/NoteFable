@@ -84,6 +84,17 @@ export function newAiGenerateDraft(kind: AiGenerateKind = "note"): AiGenerateDra
   };
 }
 
+export function hasGenerationContent(draft: AiGenerateDraft): boolean {
+  const fresh = newAiGenerateDraft(draft.kind);
+  return Boolean(draft.prompt.trim())
+    || Boolean(draft.request)
+    || draft.notes.length > 0
+    || Boolean(draft.slidesOutline)
+    || draft.language !== fresh.language
+    || draft.noteStyle !== fresh.noteStyle
+    || JSON.stringify(draft.slidesOptions) !== JSON.stringify(fresh.slidesOptions);
+}
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown, max: number): value is string =>
@@ -170,7 +181,7 @@ export function parseAiGenerateDraft(raw: string | null): AiGenerateDraft | null
   return draft;
 }
 
-export function readAiGenerateDraft(scope: string, placementKey: string): AiGenerateDraft | null {
+export function readAiGenerateDraft(scope: string, placementKey: string): { draft: AiGenerateDraft; raw: string } | null {
   const key = storageKey(scope, placementKey);
   try {
     const raw = localStorage.getItem(key);
@@ -179,7 +190,7 @@ export function readAiGenerateDraft(scope: string, placementKey: string): AiGene
       if (raw !== null) localStorage.removeItem(key);
       return null;
     }
-    return draft;
+    return raw === null ? null : { draft, raw };
   } catch {
     return null;
   }
@@ -207,13 +218,17 @@ export function writeAiGenerateDraft(scope: string, placementKey: string, draft:
   const key = storageKey(scope, placementKey);
   try {
     const added = localStorage.getItem(key) === null;
-    localStorage.setItem(key, JSON.stringify({ ...draft, updatedAt: Date.now() }));
+    const raw = JSON.stringify({ ...draft, updatedAt: Date.now(), writeId: crypto.randomUUID() });
+    localStorage.setItem(key, raw);
     if (added) prune(scope);
-  } catch { /* Private mode or quota error: keep in-memory draft working. */ }
+    return localStorage.getItem(key) === raw ? raw : undefined;
+  } catch { return undefined; } // Leave the in-memory draft and native fallback intact.
 }
 
-export function removeAiGenerateDraft(scope: string, placementKey: string) {
+export function removeAiGenerateDraft(scope: string, placementKey: string, expected: string | undefined) {
+  if (!expected) return;
   try {
-    localStorage.removeItem(storageKey(scope, placementKey));
+    const key = storageKey(scope, placementKey);
+    if (localStorage.getItem(key) === expected) localStorage.removeItem(key);
   } catch { /* Ignore storage errors. */ }
 }

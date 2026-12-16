@@ -9,6 +9,20 @@ final class AccountApiTests: XCTestCase {
         AccountApi(http: makeApi(server).http)
     }
 
+    func testIconOwnerIsSentForKnownAccountIncludingExplicitReset() async throws {
+        let server = FakeTransport()
+        for _ in 0..<2 { server.enqueue(#"{"account":"acct-a"}"#) }
+        let api = api(server)
+        _ = try await api.saveAccountAppIcon(nil, expectedUserId: "acct-a")
+        _ = try await api.saveAccountAppIcon("character:loop", expectedUserId: nil)
+        let reset = server.next()
+        XCTAssertEqual(reset.method, "PUT")
+        XCTAssertEqual(reset.path, "/api/app-icon")
+        XCTAssertEqual(reset.json?["icon"], JSONValue.null)
+        XCTAssertEqual(reset.json?["expectedUserId"]?.stringValue, "acct-a")
+        XCTAssertEqual(server.next().jsonKeys, ["icon"])
+    }
+
     func testProfilePatchSendsOnlyTheEditedFieldsWithNullForReset() async throws {
         let server = FakeTransport()
         for _ in 0..<3 { server.enqueue(userJson) }

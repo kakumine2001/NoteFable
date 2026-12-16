@@ -1,3 +1,4 @@
+import type { Translate } from "@/lib/i18n/translate";
 import { NOTE_FENCES } from "@/lib/markdown-fences";
 import { MAX_NOTE_BYTES, MAX_NOTE_TITLE } from "@/lib/note-document";
 import { prepareMath } from "@/lib/math-markdown";
@@ -11,8 +12,6 @@ export type AnswerSource = {
   conversationTitle: string;
   conversationUrl: string;
   savedAt: Date;
-  // 出典の段落で、切り詰めたものを何と呼ぶか（既定は回答。Create page は会話から書いたページ）。
-  subject?: "answer" | "page";
   // モデルが出力の上限で書き終える前に止まった。ノートの上限で切り詰めたときと同じ断り書きを付ける。
   cutOff?: boolean;
 };
@@ -221,8 +220,8 @@ function isHttpUrl(value: string) {
   }
 }
 
-function conversationLabel(title: string) {
-  return shorten(title, 120) || "Untitled";
+function conversationLabel(title: string, fallback = "Untitled") {
+  return shorten(title, 120) || fallback;
 }
 
 function escapeLabel(text: string) {
@@ -609,17 +608,16 @@ function takeBlocks(blocks: NoteBlockNode[], count: number): NoteBlockNode[] {
 const muted = { textColor: "gray" };
 
 // 区切り線と、どの会話から保存したかを書いた段落。切り詰めたときは、その旨も書く。
-function sourceBlocks({ conversationTitle, conversationUrl, savedAt, subject = "answer", cutOff = false }: AnswerSource, truncated: boolean): NoteBlockNode[] {
-  const label = conversationLabel(conversationTitle);
-  const content: unknown[] = [{ type: "text", text: 'Saved from the conversation "', styles: muted }];
+function sourceBlocks({ conversationTitle, conversationUrl, savedAt, cutOff }: AnswerSource, truncated: boolean, t: Translate): NoteBlockNode[] {
+  // 会話名は訳文の {title} の位置に独立したリンクとして置く。名前に含まれる記号や変数はそのまま残す。
+  const [before, after] = t("From chat “{title}” · {date}", { date: formatDate(savedAt) }).split("{title}");
+  const label = conversationLabel(conversationTitle, t("Untitled"));
+  const notice = truncated || cutOff ? ` · ${t("Part of the content was too long and was left out.")}` : "";
+  const content: unknown[] = [{ type: "text", text: before, styles: muted }];
   content.push(isHttpUrl(conversationUrl)
     ? { type: "link", href: conversationUrl, content: [{ type: "text", text: label, styles: muted }] }
     : { type: "text", text: label, styles: muted });
-  content.push({
-    type: "text",
-    text: `" on ${formatDate(savedAt)}.${truncated || cutOff ? ` The ${subject} was too long to save in full, so the end was left out.` : ""}`,
-    styles: muted,
-  });
+  content.push({ type: "text", text: after + notice, styles: muted });
   return [
     { id: crypto.randomUUID(), type: "divider", props: {}, children: [] },
     { id: crypto.randomUUID(), type: "paragraph", props: {}, content, children: [] },
@@ -628,14 +626,18 @@ function sourceBlocks({ conversationTitle, conversationUrl, savedAt, subject = "
 
 // 回答の Markdown から、新しいノートの題名とブロックを作る。ノートの上限（2000 ブロック、1 MiB）を超える長い回答は、本文をブロックの区切りで切り詰める。
 // 最初の見出しが題名になったときは、同じ文字が本文の先頭に重ならないよう本文から外す。
-export function answerToNoteContent(markdown: string, source: AnswerSource): { title: string; blocks: NoteBlockNode[] } {
+export function answerToNoteContent(markdown: string, source: AnswerSource, t: Translate): { title: string; blocks: NoteBlockNode[] } {
+  return answerNoteWithFooter(markdown, source.conversationTitle, (truncated) => sourceBlocks(source, truncated, t));
+}
+
+export function answerNoteWithFooter(markdown: string, fallbackTitle: string, footer: (truncated: boolean) => NoteBlockNode[]) {
   const lines = normalizeNewlines(markdown).split("\n");
   const found = analyze(lines);
-  const title = pickTitle(found, source.conversationTitle);
+  const title = pickTitle(found, fallbackTitle);
   if (found.heading?.leading && title === found.heading.text) lines.splice(found.heading.line, 1);
   const body = clampDepth(markdownToBlocks(prepareMarkdown(lines.join("\n"))));
 
-  const build = (keep: number, truncated: boolean) => [...takeBlocks(body, keep), ...sourceBlocks(source, truncated)];
+  const build = (keep: number, truncated: boolean) => [...takeBlocks(body, keep), ...footer(truncated)];
   const fits = (blocks: NoteBlockNode[]) =>
     countBlocks(blocks) <= MAX_BLOCKS
     && new TextEncoder().encode(JSON.stringify({ title, icon: null, cover: null, coverPosition: null, blocks })).byteLength <= MAX_NOTE_BYTES - BYTE_MARGIN;

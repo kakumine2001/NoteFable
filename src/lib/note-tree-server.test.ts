@@ -75,5 +75,18 @@ describe("note-tree-server unified project mapping", () => {
       where: { id: "parent-1", userId: "mine", deletedAt: null },
       select: { id: true, projectId: true },
     });
+    // サイクル検査はゴミ箱内の中間ノードも含めて探索する（deletedAt IS NULL を付けない）。
+    const cycleSql = (queryRaw.mock.calls[0][0] as { sql: string }).sql;
+    expect(cycleSql).not.toContain('c."deletedAt" IS NULL');
+  });
+
+  it("rejects moving a page under a live descendant reachable through a trashed intermediate node", async () => {
+    const findFirst = vi.fn().mockResolvedValue({ id: "grandchild", projectId: null });
+    const queryRaw = vi.fn().mockImplementation(async (query: { sql: string }) => (
+      query.sql.includes('c."deletedAt" IS NULL') ? [] : [{ id: "trashed-mid" }, { id: "grandchild" }]
+    ));
+    const tx = { notePage: { findFirst }, $queryRaw: queryRaw } as never;
+
+    await expect(resolveParent(tx, "mine", "root", "grandchild")).rejects.toThrow("A page cannot be moved into its own sub-page.");
   });
 });

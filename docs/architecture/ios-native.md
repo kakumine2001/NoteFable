@@ -175,7 +175,7 @@ mobile/ios/
 | 系统分享接收 | `MainActivity` 的 `ACTION_SEND` / `ACTION_SEND_MULTIPLE` | 独立扩展 `NoteFableShareExtension`（`ShareExtension/ShareViewController.swift`）把内容写入 App Group（`group.com.kakumine.notefable`）共享目录（`ShareInboxStore`），尝试经 `extensionContext.open` 打开 `notefable://share?id=…`；若系统拒绝直接拉起主 App，则展示已保存勾标后收起，用户回到 NoteFable 时由 `AppRouter.consumePendingShares` 按顺序自动取走全部待处理分享 |
 | 返回键 | 系统返回键、预测性返回 | 没有返回键：抽屉、面板、编辑页用边缘滑动或各自的关闭按钮（白板页没有边缘返回，用顶栏的“<”） |
 
-设置里的“图标”和 Android 一样先存在本机（`UserDefaults` 的 `app_icon.icon`，`AppIconStore`），登录时随账号同步（`Core/Support/AppIconSync.swift`，Android `AppIconSync.kt` 的移植；`AppEnvironment.start()` 跟着登录状态读，`Features/Settings/AppIconSettings.swift` 打开时读、选了以后送；图标属于哪个账号和待发送存在 `UserDefaults` 的 `app_icon.owner` / `app_icon.pending`，退出登录 / 删除账号后由 `AppEnvironment.onSignedOut` 调 `forgetAccount`），规则见 [image-flow.md](image-flow.md) 的“设置里的图标”。单元测试 `AppIconSyncTests`。
+设置里的“图标”先存在本机（`UserDefaults` 的 `app_icon.icon`、`app_icon.owner` 和 `app_icon.pending`）。`AccountViewModel` 把已确认的账号键交给 `AppIconSync`，设置打开时再次读取。账号变化时取消排队任务，废弃旧相册选择，回到前台时核对会话。退出或删除账号时清除对应图片，删除失败后恢复原账号的待同步选择。详见 [image-flow.md](image-flow.md) 的“设置里的图标”和 `AppIconSyncTests`。
 
 ### 和 Android 行为不同的地方
 
@@ -184,6 +184,7 @@ mobile/ios/
 - **图片的磁盘缓存**（`Core/Support/ImageDiskCache.swift`，单元测试 `ImageDiskCacheTests`、`AppEnvironmentTests`）：`RemoteImageLoader` 读本站图片时，内容由地址决定的（`ImageDiskCachePolicy`：`/api/pages/covers?key=`、`/api/pages/files?key=`、带 `v` 的 `/api/account/avatar` 存 30 天；`/api/attachments/<id>/image`、`/api/proposals/<id>/image?change=&side=` 存 7 天）把解得出来的原始字节存进 `Caches/NoteFableImages`（`AppEnvironment.imageDiskCache`），冷启动后先读磁盘、读到的解不出来就删掉；外站图片、`data:`、没带版本的头像和截图模式都不存。总大小上限 100 MB（超过时按最近使用删到 90%），单张超过 16 MB 不存，先写临时文件再改名；过期的条目读到时删，每次启动时也在后台把过期（或文件头坏了）的整个扫掉。按身份分区：条目在 `v1-<命名空间>/` 下（启动时只有一个才接着用，多于一个就分不清当前身份，换新的），`AppEnvironment.onIdentityChanged`（登录、退出、切换账号、删除账号都经过这里）调 `removeAll()` 换新的命名空间、旧目录改名后在后台删掉，换身份之前发出的读写凭证（`Token`）全部作废，所以账号的图片退出后不会再给出，也不会给到下一个账号。局限：服务端单方面让登录失效（例如在别的设备上删了账号）而 App 没经过 `onIdentityChanged` 时，磁盘上旧账号的图片要等下一次换身份或过期 / 被挤出才删（新身份的页面和聊天不会引用这些地址）。
 - **回答正文里的 Markdown 图片**（`AnswerInlineImage`，规则在 `Core/Chat/AnswerImagePolicy.swift`，单元测试 `AnswerImagePolicyTests`）：和网页一样，只读本站回答里会出现的只读图片接口（附件图片、提案缩略图、笔记的文件；和网页 `isAllowedAnswerImageUrl` 同一套式子，见 [chat-flow.md](chat-flow.md#回答里的图片)），经 `RemoteImageLoader` 带 App 的 Cookie 读；其余（外部网站、本站别的接口、`data:` / `blob:`）不读，画成蓝色的链接文字（替代文字，没有时是地址），点了用系统浏览器打开图片地址，外面套着链接的点了打开那个链接。对服务端改写之前保存的旧回答也有效。Android 的回答渲染器不加载图片。
 - **回答“…”里的“存到笔记”**：系统菜单点了就收起，所以存好后用提示条说一声，再打开菜单时这一项是 ✓ 并多出“打开已保存的笔记”；失败的原因显示在操作行下方（网页和 Android 的菜单保存时不收起，进度和结果显示在菜单里）。“下载对话”同理：读取期间弹“正在下载…”的提示条。
+- **重新打开已保存的笔记**。`MessageDto.savedPageId` 经原有历史缓存进入 `UiMessage`，与 `AnswerExportStore` 的本机保存状态一起决定菜单项。切换会话或临时 ID 替换期间不会重复保存，换身份清除旧关联。页面移入回收站或确认缺失时恢复保存操作，复原页面时解除标记；网络失败保留原链接。协议见[保存为笔记](chat-flow.md#回答的复制保存为笔记与-markdown-导出)。
 - **输入栏“＋”**：系统原生菜单（网页手机宽度和 Android 是底部抽屉），项目、副标题和可用规则相同。
 - **下载会话**：用系统的“存储到文件”（`.fileExporter`）；下载途中 App 被杀不会像 Android 那样恢复。
 - **保存生成的图片**：存进相册后只提示“已保存”，不打开图片。没有权限时提示去“设置”里允许。
@@ -227,6 +228,12 @@ mobile/ios/
 
 ## 首次发送与草稿恢复
 
+工作区的生成面板区分首次主动提交和 WKWebView 重建。面板未能打开时，原入口保留输入。脚本首次交付后不再重放自动启动。页面读取失败时，已挂载的生成面板仍可单独打开。原生端按账号、编辑器和打开记录核对网页的草稿确认，恢复时优先保留之后编辑的内容和已有大纲。读写规则见[工作区统一 AI 生成](notes-flow.md#工作区统一-ai-生成254)。
+
+项目主页的首次发送先检查附件、附加页面及图片模式，通过后才离开当前项目。会话切换版本时保留原文，暂时禁用该会话的发送，成功或失败后恢复。删除会话时取消该会话的版本切换，迟到的消息不能写回缓存。重新打开时，新读取尚未结束或网络中断会先显示已选版本，较新的成功读取或删除结果优先。按消息链接进入时保留定位请求直到相应读取完成。附件重传期间切换或删除项目时中止旧项目的发送，保留待发送内容。改写提问被拒后，即使文字和上次相同也重新打开编辑框并保留输入。切换身份会清空引用、旧提案、导出内容和保存结果，保留手写草稿。过期的应用或撤销操作不会再更新新用户的编辑器。退出和删除账户时先等已接受的资料保存结束，期间不再接收新的头像、姓名或语言写入。删除成功先清理原身份的数据，再刷新访客状态。切换身份前发出的旧结果和错误不再回写。语言、账号和登录准备请求不负责确认匿名设备身份。Apple 的随机码请求与换码登录使用同一路径，换码可能认领访客数据，必须等首个设备请求完成。笔记离开保存期间连点新聊天或项目入口，不会取消第一下已接受的跳转。首次 AI 同意弹窗按内容定高，长文可滚动查看。
+
+保存回答时，完整错误后缀只在能与失败记录精确对应时去除。纯错误没有复制和保存操作。
+
 普通聊天可直接请求画图、连续改图或图文讲解。收到 `{"generatingImage":true}` 后停止思考计时、显示矢量明信片，直到首张成图加载成功才翻页。附件读取失败时先用新签名重试，再通过站内流式接口读取，成功后打开和保存都用读通的地址。完成事件的 `generatedImage` 提供校验过的附件地址，图片与正文可以立即显示。收到 `attachments: true` 仍重读历史，暂时读不到也不丢图。只有图片的回答也可以在举报按钮旁切换版本。手动生图继续直达图片接口。详见[自动生图](image-flow.md#普通聊天里的自动生图)。
 
 新聊天和项目快捷入口只打开草稿。项目主页发送和项目草稿在没有 `sessionId` 时带上 `projectId`，已有聊天只传 `sessionId`。换项目、删除项目或切换身份时更新或清空草稿目标。聊天收到 `X-Session-Id`、生图收到结果里的 `sessionId` 后才把会话加入列表并迁移临时任务。在收到 ID 前要求停止聊天，会在 ID 到达时发送停止请求。仅在用户仍在查看该草稿时切换当前会话。
@@ -237,7 +244,7 @@ mobile/ios/
 
 和网页、Android 一样做 stale-while-revalidate（规则见 [chat-flow.md](chat-flow.md#列表与聊天历史的持久缓存web--android--ios)）：`Core/Support/PersistentCache.swift`（`AppEnvironment.dataCache`，`Caches/NoteFableDataCache`，不进备份）存会话列表、项目列表、页面列表和最近 24 个聊天的历史。结构照 `ImageDiskCache`：命名空间目录、改名到 `trash-*` 后在后台删、代数凭证、读写都不在主线程上。
 
-- 身份：`scope.json` 记着写入时 `IdentityGate.snapshot()` 确定的指纹和 `/api/account` 的账号标记（散列）。冷启动时对不上、还没确定或登录账号超过 365 天没确认就整个移走不读；`AppEnvironment.onIdentityChanged` 最先调 `removeAll()`；`AccountViewModel.refresh` 后 `verifyAccount`，不同就清掉并通知各 ViewModel 丢掉磁盘来的内容后重读。
+- 身份：`scope.json` 记着写入时 `IdentityGate.snapshot()` 确定的指纹和 `/api/account` 的账号标记（优先散列不透明的 `userId`，旧服务端缺少该字段时兼容原标记）。资料更新也按这个键隔离，邮箱相同的独立账号不会混用排队的编辑。回到前台发现凭证失效时，先保留输入、暂停发送，确认身份变化后重置设备身份，清空旧会话、工作区及图片，再由第一个请求建立新的访客身份。从已有登录状态冷启动或登录后暂时读不到资料时也保留草稿，先核对身份再发送。核对失败时原发送键可重试账号读取，成功后由用户决定是否发送。确认退出后清除失效的会话 Cookie 并保留设备 Cookie。核对期间已排队的附件暂停申请上传，切换身份时丢弃旧附件、引用和待导入的文件，只恢复手写文字。冷启动时对不上、还没确定或登录账号已满 30 天未确认就整个移走不读；`AppEnvironment.onIdentityChanged` 最先调 `removeAll()`；`AccountViewModel.refresh` 后 `verifyAccount`，不同就清掉并通知各 ViewModel 丢掉磁盘来的内容后重读。
 - 写入：请求前拿 `token()`，回来后带着它 `store`（串行队列，`rename(2)` 原子替换）；期间换过身份就不写。截图、UI 测试（`FixtureLaunch`，`persistData: false`）不存。
 - `ChatViewModel` 与 Android 相同（`serverMessages`、`diskShown`、`persistDoneTurn`、`Activity.encodeStored`）。和 Android 不同：页面列表只存 `[NotePageSummary]`，不存服务端的页面类型功能表（`NotesList.kinds` 不编码），磁盘来的列表先按安装包里（或这次启动已读到）的功能表显示，服务端的列表回来后照常更新。
 - `/note-embed`：注入脚本里的 `cacheScope()` 是加载前算好的 `PersistentCache.webScope()`；开着的网页在换身份、因账号不同清缓存后（`AppEnvironment.onDataCacheScopeChanged`）和每次 `openPage` 前由 `NoteEditorController.syncCacheScope` 推新的值（`window.NoteFableNative._setCacheScope`，同时发 `notefable:cache-scope` 事件，网页马上清掉对不上的）。

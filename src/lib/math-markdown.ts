@@ -39,6 +39,16 @@ const TOKENS = new RegExp(
   "g",
 );
 
+// 検索の抜粋では数式の中身だけをコード同様に退避する。金額・URL・コードの $ はそのまま。
+export function maskAnswerMath(text: string, keep: (latex: string) => string) {
+  return text.replace(TOKENS, (match, ...groups: string[]) => {
+    const [, , , , bracket, paren, dollars, , inline] = groups;
+    if (bracket !== undefined && /^[ xX]?$/.test(bracket)) return match;
+    const body = bracket ?? paren ?? dollars ?? inline;
+    return body?.trim() ? keep(body.trim()) : match;
+  });
+}
+
 // 独立した数式。行頭（字下げ・引用の「>」だけの後）から始まり行末で終わるものは「$$ だけの行」で囲む：remark-math は
 // そうなっていない $$ をブロックとして閉じられず、後ろの本文まで数式に飲み込む。字下げと「>」（リストや引用の中）は保つ。
 // 文の途中にあるものは 1 行のインラインの数式にする。

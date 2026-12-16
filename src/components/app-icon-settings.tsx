@@ -9,6 +9,7 @@ import { imageFileToIcon, resolveAppIcon, saveAppIcon, toCharacterIcon, useAppIc
 import { pullAppIconFromAccount, pushAppIconToAccount } from "@/lib/app-icon-sync";
 import { CHARACTER_DEFINITIONS, type CharacterId } from "@/lib/characters";
 import { msg } from "@/lib/i18n/translate";
+import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 
 // 設定画面「一般 → アイコン」。
 // プリセットの AI キャラクター（7 種、既定は Quill）を選ぶボタンと、任意の画像をアップロードするボタンを提供する。
@@ -53,12 +54,15 @@ export function AppIconSettings({ closeGuardRef }: { closeGuardRef?: MutableRefO
   }
 
   async function chooseImage(event: ChangeEvent<HTMLInputElement>) {
+    const revision = getIdentityRevision();
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
     if (!file.type.startsWith("image/")) return setError(msg("Choose an image file."));
     try {
-      apply(await imageFileToIcon(file));
+      const next = await imageFileToIcon(file);
+      if (!isIdentityCurrent(revision)) return;
+      apply(next);
       setPicking(false);
     } catch {
       setError(msg("Choose an image file."));

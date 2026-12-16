@@ -68,6 +68,32 @@ final class IdentityGateAndFilesTests: XCTestCase {
         XCTAssertFalse(api.identityGate.isSettled)
     }
 
+    func testAppleNonceDoesNotSettleTheDeviceButExchangingTheCodeWaitsForIt() async throws {
+        let server = IdentityServer()
+        let transport = FakeTransport()
+        transport.respond { request in
+            if request.path == "/api/native-auth/apple", request.jsonKeys == ["start"] {
+                return FakeTransport.Reply(#"{"nonce":"test-nonce"}"#)
+            }
+            return await server.handle(request)
+        }
+        let api = makeApi(transport, cookies: MemoryCookieStore())
+        let nonce = try await api.appleSignInNonce()
+        XCTAssertEqual(nonce, "test-nonce")
+        XCTAssertFalse(api.identityGate.isSettled)
+
+        let sessions = Task { try await api.sessions() }
+        await server.firstArrived.wait()
+        let exchange = Task { try await api.appleSignIn(code: "test-code", name: nil) }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(server.seen, [nil])
+        server.release.signal()
+        _ = try await sessions.value
+        try await exchange.value
+        XCTAssertEqual(server.seen, [nil, "d1"])
+        XCTAssertFalse(api.identityGate.isSettled)
+    }
+
     func testAfterSignOutTheNextRequestRunsAloneAgain() async throws {
         let server = FakeTransport()
         server.enqueue(#"{"sessions":[]}"#)

@@ -39,6 +39,10 @@ struct ChatMessageList: View {
     @State private var flash: RevealFlash?
     /// iOS 27 起哪些行放在懒加载栈里（`turns`）；跟着这个列表走，换对话时是新的列表（`ChatListRepair`）。
     @State private var split = ChatTailSplit()
+    /// 正在行内编辑的提问行 key：键盘弹出时暂停贴底，免得把正在编辑的输入框滚出顶边。
+    @State private var editingKeys: Set<String> = []
+    /// 刚进入行内编辑的提问行 key：等编辑器与键盘安全区到位后把它滚进可视区。
+    @State private var editingScrollTarget: String?
 
     var body: some View {
         let state = app.chat.state
@@ -74,6 +78,8 @@ struct ChatMessageList: View {
             .task(id: ChatRevealTrigger(state)) { await reveal(proxy) }
             // 聊天内查找换了词、上一处 / 下一处：滚到现在那处。
             .task(id: router.chatFind.revealTick) { await revealFind(proxy) }
+            // 行内编辑提问打开时：等键盘安全区落位，把正在编辑的提问滚进可视区。
+            .task(id: editingScrollTarget) { await revealEditingTurn(proxy) }
         }
         .overlay(alignment: .bottom) {
             ChatScrollToBottomButton(visible: !atBottom) {
@@ -90,8 +96,11 @@ struct ChatMessageList: View {
         // 几个 onChange 的先后没有保证：跟随前先同步定位状态，打开另一段聊天的检索结果时不先贴一次底。
         .onChange(of: state.activeSessionId) { _, _ in
             scroll.revealPending = revealPending
-            // 换了聊天时查找会被关掉（`ChatWorkspace`），但哪个 onChange 先到没有保证：先放开查找的停留，新的聊天照常贴底。
+            // 换了聊天时查找会被关掉（`ChatWorkspace`），但哪个 onChange 先到没有保证：先放开查找与编辑停留，新的聊天照常贴底。
+            editingKeys.removeAll()
+            editingScrollTarget = nil
             scroll.setFindHold(false)
+            scroll.setEditHold(false)
             scroll.follow()
         }
         .onChange(of: messages.count) { _, count in
@@ -201,10 +210,20 @@ struct ChatMessageList: View {
                 UserTurn(
                     message: message,
                     canEdit: !imageReply,
-                    editDraft: rejectedEdit?.messageId == message.id ? rejectedEdit?.text : nil,
+                    editDraft: rejectedEdit?.messageId == message.id ? rejectedEdit : nil,
                     busy: busy,
                     maxEditorHeight: maxEditorHeight
-                )
+                ) { isEditing in
+                    if isEditing {
+                        let inserted = editingKeys.insert(message.key).inserted
+                        scroll.setEditHold(true)
+                        if inserted { editingScrollTarget = message.key }
+                    } else {
+                        editingKeys.remove(message.key)
+                        if editingScrollTarget == message.key { editingScrollTarget = nil }
+                        if editingKeys.isEmpty { scroll.setEditHold(false) }
+                    }
+                }
             } else {
                 AssistantTurn(message: message, sessionId: sessionId, isLatest: isLatest)
             }
@@ -306,6 +325,19 @@ struct ChatMessageList: View {
             return controller.findTargetCheck(marker.view, tick: marker.tick)
         }
         #endif
+    }
+
+    /// 正在行内编辑某条提问时，等编辑器与键盘安全区到位后把它带进可视区；用户一拖就不再干预。
+    private func revealEditingTurn(_ proxy: ScrollViewProxy) async {
+        guard let target = editingScrollTarget else { return }
+        let interactions = scroll.interactionCount
+        for delay in [UInt64(120_000_000), UInt64(260_000_000)] {
+            try? await Task.sleep(nanoseconds: delay)
+            guard !Task.isCancelled, editingKeys.contains(target), scroll.interactionCount == interactions else { return }
+            withAnimation(reduceMotion ? nil : Animation.easeOut(duration: 0.22)) {
+                proxy.scrollTo(target, anchor: .center)
+            }
+        }
     }
 
     /// 读完后滚到那条消息、放在可视区中间并闪一下；滚到了就停止跟随（否则马上被拉回底部），

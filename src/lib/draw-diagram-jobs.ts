@@ -1,6 +1,7 @@
 import { msg } from "@/lib/i18n/translate";
 import { postToNative } from "@/lib/native-bridge";
 import { usageLimitErrorFrom, type UsageTier } from "@/lib/usage-plans";
+import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import type { NotePageSummary } from "@/types/notes";
 
@@ -92,6 +93,9 @@ function update(key: string, entry: Entry, job: DiagramJob) {
 
 // 生成は 10〜90 秒ほどかかる（サーバーは 300 秒まで待つ）。Create page と同じく、ブラウザ側では時間で打ち切らない。
 async function run(key: string, entry: Entry) {
+  const identityRev = getIdentityRevision();
+  const live = () => entries.get(key) === entry && isIdentityCurrent(identityRev);
+  if (!live()) return;
   entry.job = { status: "working" };
   emit();
   try {
@@ -103,9 +107,10 @@ async function run(key: string, entry: Entry) {
         body: JSON.stringify(requestBody(entry)),
       });
     } finally {
-      markWorkspacePageListMutated();
+      if (live()) markWorkspacePageListMutated();
     }
     const data: unknown = await response.json().catch(() => null);
+    if (!live()) return;
     const body = data && typeof data === "object" ? data as Record<string, unknown> : {};
     const page = body.page as NotePageSummary | undefined;
     if (!response.ok || typeof page?.id !== "string") {
@@ -120,7 +125,7 @@ async function run(key: string, entry: Entry) {
     // アプリの WebView（/note-embed の AI パネル）では、アプリの一覧に知らせる（ブラウザーでは何もしない）。
     postToNative({ type: "pagesChanged" });
   } catch {
-    update(key, entry, { status: "error", message: FAILED, source: null });
+    if (live()) update(key, entry, { status: "error", message: FAILED, source: null });
   }
 }
 
@@ -174,8 +179,10 @@ export async function drawNoteDiagram(pageId: string, model: string, flush: () =
   }
   // 保存の途中に押し直した。
   if (flushing.has(key)) return "ignored";
-  flushing.add(key);
   const started = generation;
+  const identityRev = getIdentityRevision();
+  if (!isIdentityCurrent(identityRev)) return "ignored";
+  flushing.add(key);
   let saved = false;
   try {
     saved = await flush();
@@ -185,7 +192,7 @@ export async function drawNoteDiagram(pageId: string, model: string, flush: () =
     flushing.delete(key);
   }
   // 保存の間にアカウントが替わった。
-  if (started !== generation) return "ignored";
+  if (started !== generation || !isIdentityCurrent(identityRev)) return "ignored";
   if (!saved) {
     openDiagramDialog(key, UNSAVED_NOTE);
     return "unsaved";

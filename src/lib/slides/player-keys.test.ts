@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isElementTarget, isPlayerControlTarget, playerAction, PLAYER_CONTROL_SELECTOR } from "./player-keys";
+import { isElementTarget, isPlayerControlTarget, playerAction, playOrder, PLAYER_CONTROL_SELECTOR } from "./player-keys";
 
 // 別のウィンドウ（発表者ビュー）の要素も、instanceof ではなく nodeType と closest() で見分ける。
 const element = (control: boolean) => ({ nodeType: 1, closest: (selector: string) => (selector === PLAYER_CONTROL_SELECTOR && control ? {} : null) });
@@ -7,6 +7,14 @@ const container = (...members: object[]) => ({ contains: (target: unknown) => me
 const asTarget = (value: object) => value as unknown as EventTarget;
 
 describe("player keys", () => {
+  it("only includes a hidden slide for as long as it is the explicit destination", () => {
+    const slides = ["first", "hidden", "last"].map((id) => ({ id, hidden: id === "hidden", layout: "blank" as const, elements: [] }));
+    expect(playOrder(slides, "hidden")).toEqual(slides);
+    expect(playOrder(slides, "last")).toEqual([slides[0], slides[2]]);
+    expect(playOrder([slides[1]], null)).toEqual([]);
+    expect(playOrder([slides[1]], "hidden")).toEqual([slides[1]]);
+  });
+
   it("maps keys to player actions", () => {
     const key = (value: string) => ({ key: value, ctrlKey: false, metaKey: false, altKey: false });
     expect(playerAction(key(" "), false)).toEqual({ type: "next" });

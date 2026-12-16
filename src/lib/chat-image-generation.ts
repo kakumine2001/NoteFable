@@ -29,7 +29,7 @@ export async function generateChatImage(
       console.warn("Upstream image API returned no image", { attempt });
     } catch (error) {
       signal?.throwIfAborted();
-      if (attempt === 2 || !isRetryableImageError(error)) throw error;
+      if (attempt === 2 || !isRetryableImageError(error)) throw new Error(msg("Failed to generate image."));
       console.warn("Retrying image API", { attempt, hasReferenceImages: !!context.images.length });
     }
   }

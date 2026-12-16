@@ -107,11 +107,13 @@ import com.kakumine.notefable.data.NoteEmbedIdentity
 import com.kakumine.notefable.data.NoteEmbedPoolPolicy
 import com.kakumine.notefable.data.NoteFileLinks
 import com.kakumine.notefable.data.NotePageSummary
+import com.kakumine.notefable.data.AI_GENERATE_OPEN_ID
 import com.kakumine.notefable.data.AiGenerateTarget
 import com.kakumine.notefable.data.PageKind
 import com.kakumine.notefable.data.PptxImportTarget
 import com.kakumine.notefable.data.SlidesWizardSource
 import com.kakumine.notefable.data.WebIdentity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -126,6 +128,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import okhttp3.CookieJar
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -155,14 +158,14 @@ class NoteEmbedBridge(
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val pending = ConcurrentHashMap<String, CompletableDeferred<FlushResult>>()
-    private val mounting = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+    private val evaluations = ConcurrentHashMap.newKeySet<CompletableDeferred<Boolean>>()
     private val exportEpoch = AtomicInteger(0)
 
-    /** 接着的 WebView（主线程写）。[attached] 给 JS 线程读：拆掉（[release]）或暂停（[activeEditor] 为空）之后来的导出文件的块不再收。 */
+    /** 主线程写，JS 线程只比对实例，拆掉或换掉之后不再接收它的消息。 */
+    @Volatile
     var webView: WebView? = null
         set(value) {
             field = value
-            attached = value != null
             if (value != null) exports.reopen()
         }
 
@@ -172,9 +175,6 @@ class NoteEmbedBridge(
             field = value
             hasActiveEditor = value != null
         }
-
-    @Volatile
-    private var attached = false
 
     @Volatile
     private var hasActiveEditor = false
@@ -339,6 +339,7 @@ class NoteEmbedBridge(
     // 在 WebView 的 JS 线程上调用，转到主线程处理。
     @JavascriptInterface
     fun postMessage(json: String) {
+        val source = webView ?: return
         val message = EmbedMessage.parse(json) ?: return
         when (message) {
             is EmbedMessage.Flushed -> {
@@ -348,11 +349,11 @@ class NoteEmbedBridge(
             // 导出文件的块（每块最多 512 KiB）直接在 JS 线程上写进临时文件，拼好了才到主线程上让用户选保存位置。
             // 编辑器已经拆掉（[release]）时不再开始新的文件（不留下没人关的临时文件）。
             is EmbedMessage.FileStart -> {
-                if (attached && hasActiveEditor && acceptingFiles) exports.start(message.id, message.name, message.mime, message.size)
+                if (webView === source && hasActiveEditor && acceptingFiles) exports.start(message.id, message.name, message.mime, message.size)
                 return
             }
             is EmbedMessage.FileChunk -> {
-                if (attached && hasActiveEditor && acceptingFiles) exports.chunk(message.id, message.index, message.data)
+                if (webView === source && hasActiveEditor && acceptingFiles) exports.chunk(message.id, message.index, message.data)
                 return
             }
             is EmbedMessage.FileAbort -> {
@@ -380,6 +381,8 @@ class NoteEmbedBridge(
             else -> Unit
         }
         main.post {
+            // 这条消息排队期间可能已经换了身份或渲染进程。旧实例的 ready 不能让新实例提前进入可编辑状态。
+            if (webView !== source) return@post
             if (message is EmbedMessage.Ready) {
                 pushLanguage(AppLanguage.uiLocale)
                 // 页面加载期间外观变了的话，地址里带的那个值已经旧了。
@@ -408,20 +411,28 @@ class NoteEmbedBridge(
      */
     suspend fun flush(): FlushResult = withTimeoutOrNull(FLUSH_TIMEOUT_MS) { flushNow() } ?: FlushResult(false)
 
+    /** 保存和修改图标都要等脚本的回调。渲染进程退出时由 release 唤醒它们，旧实例迟到的结果不再采纳。 */
+    private suspend fun evaluateBoolean(view: WebView, script: String): Boolean {
+        val result = CompletableDeferred<Boolean>()
+        evaluations.add(result)
+        try {
+            view.evaluateJavascript(script) { result.complete(it == "true") }
+            return result.await() && webView === view
+        } finally {
+            evaluations.remove(result)
+        }
+    }
+
     private suspend fun flushNow(): FlushResult {
         val view = webView ?: return FlushResult(true)
         val id = UUID.randomUUID().toString()
-        val mounted = CompletableDeferred<Boolean>()
         val answer = CompletableDeferred<FlushResult>()
-        mounting[id] = mounted
         pending[id] = answer
         try {
             val script = "(function(){var e=window.notefableEmbed;if(e&&typeof e.flush==='function'){e.flush(${JSONObject.quote(id)});return true}return false})()"
-            view.evaluateJavascript(script) { result -> mounted.complete(result == "true") }
-            if (!mounted.await()) return FlushResult(webView === view)
+            if (!evaluateBoolean(view, script)) return FlushResult(webView === view)
             return answer.await()
         } finally {
-            mounting.remove(id)
             pending.remove(id)
         }
     }
@@ -440,7 +451,7 @@ class NoteEmbedBridge(
         webView = null
         activeEditor = null
         acceptingFiles = false
-        mounting.values.forEach { it.complete(false) }
+        evaluations.forEach { it.complete(false) }
         pending.values.forEach { it.complete(FlushResult(false)) }
         exportEpoch.incrementAndGet()
         exports.close()
@@ -504,11 +515,7 @@ class NoteEmbedBridge(
     /** 原生顶栏或侧栏改了当前打开页面的图标：交给网页编辑器自动保存（window.notefableEmbed.pageIcon）。 */
     suspend fun pageIcon(icon: String?, pageId: String? = null): Boolean {
         val view = webView ?: return false
-        return kotlinx.coroutines.suspendCancellableCoroutine { cont ->
-            view.evaluateJavascript(pageIconScript(icon, pageId)) { result ->
-                if (cont.isActive) cont.resumeWith(Result.success(result == "true"))
-            }
-        }
+        return withTimeoutOrNull(FLUSH_TIMEOUT_MS) { evaluateBoolean(view, pageIconScript(icon, pageId)) } ?: false
     }
 
     /** 抽屉或回收站里改了别的页面（改名、换图标、复原）：让开着的笔记重读下方的反向链接。 */
@@ -654,7 +661,10 @@ class NoteEmbedBridge(
             reasoning: String? = null,
         ): String? {
             val request = linkedMapOf<String, kotlinx.serialization.json.JsonElement>("action" to JsonPrimitive("open"))
-            target.kind?.let { request["kind"] = JsonPrimitive(it.wire) }
+            target.openId?.let { id ->
+                if (!AI_GENERATE_OPEN_ID.matches(id)) return null
+                request["openId"] = JsonPrimitive(id)
+            }
             target.groupId?.let { id ->
                 if (!REVEAL_TARGET.matches(id)) return null
                 request["groupId"] = JsonPrimitive(id)
@@ -663,8 +673,19 @@ class NoteEmbedBridge(
                 if (!REVEAL_TARGET.matches(id)) return null
                 request["parentId"] = JsonPrimitive(id)
             }
-            target.prompt?.trim()?.takeIf { it.isNotEmpty() }?.let { request["prompt"] = JsonPrimitive(it.take(2000)) }
-            if (target.autoStart) request["autoStart"] = JsonPrimitive(true)
+            fun String?.promptText() = this?.trim()?.takeIf { it.isNotEmpty() }?.take(2000)
+            val fallback = target.fallback
+            if (fallback == null) {
+                target.kind?.let { request["kind"] = JsonPrimitive(it.wire) }
+                target.prompt.promptText()?.let { request["prompt"] = JsonPrimitive(it) }
+                if (target.autoStart) request["autoStart"] = JsonPrimitive(true)
+            } else {
+                if (target.openId == null) return null
+                request["fallback"] = buildJsonObject {
+                    fallback.kind?.let { put("kind", JsonPrimitive(it.wire)) }
+                    fallback.prompt.promptText()?.let { put("prompt", JsonPrimitive(it)) }
+                }
+            }
             model?.trim()?.takeIf { it.isNotEmpty() }?.let { request["model"] = JsonPrimitive(it) }
             reasoning?.trim()?.takeIf { it.isNotEmpty() }?.let { request["reasoning"] = JsonPrimitive(it) }
             return "(function(){var e=window.notefableEmbed;if(!e)return 'loading';if(typeof e.aiGenerate!=='function')return 'unsupported';" +
@@ -752,6 +773,8 @@ internal fun embedRoute(message: EmbedMessage, activeEditor: String?): EmbedRout
     message is EmbedMessage.SlidesWizard -> EmbedRoute.Wizard
     message is EmbedMessage.PptxImport -> EmbedRoute.PptxImport
     message is EmbedMessage.AiGenerate -> EmbedRoute.AiGenerate
+    message is EmbedMessage.AiGenerateReady ->
+        if (activeEditor == AI_GENERATE_EDITOR || (activeEditor != null && activeEditor !in SCREEN_EDITORS)) EmbedRoute.AiGenerate else EmbedRoute.Drop
     message is EmbedMessage.SlidesJobs -> EmbedRoute.SlidesJobs
     activeEditor == null -> EmbedRoute.Drop
     activeEditor == SLIDES_WIZARD_EDITOR ->
@@ -818,6 +841,8 @@ class NoteEmbedHost(
     currentIcon: () -> String?,
     /** 网页页面缓存的分区（[NoteEmbedBridge.cacheScope]）。 */
     private val cacheScope: () -> String = { "" },
+    /** 向当前 ViewModel 领取一次启动参数，避免使用重建前的 Compose 快照。 */
+    private val takeAiGenerateTarget: (Int) -> AiGenerateTarget? = { null },
     /** App 现在的身份（[IdentityGate.webIdentity]）：WebView 只在身份确定后加载，接着用之前比对加载时同步进去的身份。 */
     private val webIdentity: () -> WebIdentity,
 ) {
@@ -860,6 +885,8 @@ class NoteEmbedHost(
     /** 网页现在显示着统一「用 AI 生成」面板；WebView 换掉后是 false。 */
     var aiGenerateVisible = false
         private set
+
+    private var onGenerationPanelOpened: ((EmbedRoute) -> Unit)? = null
 
     /** 网页现在显示着 PPTX 导入窗口；WebView 换掉后是 false。 */
     var pptxImportVisible = false
@@ -931,7 +958,32 @@ class NoteEmbedHost(
     private var loadedForIdentity = false
     /** 这次加载前同步进 WebView 的身份指纹（[syncCookies] 的返回值）：接着用之前和 App 现在的比（[identityCurrent]）。 */
     private var loadedIdentity: String? = null
-    private var crashedEditor: String? = null
+    /** 同一次打开的 5 分钟内只自动恢复一次真正的崩溃。系统回收不计入，切换页面、停靠或换身份时重置。 */
+    private data class RendererExit(val editor: String, val crashAtMs: Long?, val blocked: Boolean)
+    private var rendererExit by mutableStateOf<RendererExit?>(null)
+    internal val failedEditor: String? get() = rendererExit?.takeIf { it.blocked }?.editor
+
+    internal fun retryEditor(editor: String) {
+        if (failedEditor != editor) return
+        rendererExit = rendererExit?.copy(blocked = false)
+        generation++
+    }
+
+    // 用户在崩溃后新建的空白视图上返回。它还没有就绪的页面或保存队列，不等它回复关闭对话框或保存请求。
+    // 正常切页、已收到 ready 或已有向导任务的实例照旧先保存。
+    internal fun cancelPendingRecovery(editor: String): Boolean {
+        if (rendererExit?.editor != editor || bridge.activeEditor != editor || awaitingPageId == null || hasEverResponded) return false
+        destroy()
+        // 若另一次导航正在进行，返回请求可能被忽略。画面仍在时需重新挂载。
+        generation++
+        return true
+    }
+
+    private fun prepareEditor(editor: String): Boolean {
+        if (rendererExit?.editor != editor) rendererExit = null
+        return failedEditor == null
+    }
+
     /** 当前活跃笔记的页面 id（用于过滤已切走旧页面的晚到 missing 消息）。 */
     private var currentPageId: String? = null
     /** 这次加载以来在这个 WebView 里打开过的页面：只有它们可能在网页的缓存里，别的页面的更新不用推过去（白板、幻灯片的整页数据很大）。 */
@@ -1039,6 +1091,7 @@ class NoteEmbedHost(
             slidesWizardVisible = message.open
             if (message.open) {
                 slidesWizardBusy = false
+                onGenerationPanelOpened?.invoke(EmbedRoute.Wizard)
             } else {
                 slidesWizardBusy = message.busy
                 // 停靠中才到的（离开页面时网页收起向导）：按现在的时限重新计时。
@@ -1062,6 +1115,7 @@ class NoteEmbedHost(
             aiGenerateVisible = message.open
             if (message.open) {
                 aiGenerateBusy = false
+                onGenerationPanelOpened?.invoke(EmbedRoute.AiGenerate)
             } else {
                 aiGenerateBusy = message.busy
                 if (isParked && webView != null) scheduleIdle()
@@ -1174,26 +1228,7 @@ class NoteEmbedHost(
                 // 渲染进程被系统杀掉或崩溃：不处理的话整个 App 会跟着退出。正在看笔记就换新的重载；
                 // 停靠中则销毁：系统回收（didCrash=false）不计入防循环保护、正常再预热；真正崩溃按 5 分钟防循环保护处理。
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                    if (webView !== view) return true
-                    val wasEditor = bridge.activeEditor
-                    val wasParked = isParked
-                    val shouldRewarm = wasParked && poolPolicy.onParkedProcessTerminated(
-                        nowMs = SystemClock.elapsedRealtime(),
-                        didCrash = detail.didCrash(),
-                    )
-                    debugLog("onRenderProcessGone didCrash=${detail.didCrash()} wasEditor=$wasEditor wasParked=$wasParked shouldRewarm=$shouldRewarm")
-                    destroy()
-                    if (wasEditor != null) {
-                        crashedEditor = wasEditor
-                        if (wasEditor !in SCREEN_EDITORS) {
-                            onMessage(wasEditor, EmbedMessage.Drawing(false))
-                            onMessage(wasEditor, EmbedMessage.BlockDrag("end"))
-                        }
-                        // 编辑页和全屏向导 / 导入画面都按它重新挂上、重新加载；提案预览画面据此改用独立的 WebView。
-                        generation++
-                    } else if (shouldRewarm) {
-                        onIdleDestroyed()
-                    }
+                    rendererGone(view, detail.didCrash())
                     return true
                 }
             }
@@ -1225,6 +1260,32 @@ class NoteEmbedHost(
             bridge.webView = this
             this@NoteEmbedHost.webView = this
         }
+    }
+
+    // 在宿主上清理整个实例。WebView.apply 里的 destroy() 只会销毁视图，留下可复用标记、等待中的任务和桥。
+    private fun rendererGone(view: WebView, didCrash: Boolean) {
+        if (webView !== view) return
+        val editor = bridge.activeEditor
+        val parked = isParked
+        val now = SystemClock.elapsedRealtime()
+        val rewarm = parked && poolPolicy.onParkedProcessTerminated(now, didCrash)
+        val last = rendererExit?.takeIf { it.editor == editor }?.crashAtMs
+        val repeated = didCrash && last != null && now - last < poolPolicy.parkedCrashLoopWindowMs
+        debugLog("onRenderProcessGone didCrash=$didCrash wasEditor=$editor wasParked=$parked shouldRewarm=$rewarm repeated=$repeated")
+        destroy(rendererGone = true)
+        if (parked) {
+            if (rewarm) onIdleDestroyed()
+            return
+        }
+        if (editor != null) {
+            rendererExit = RendererExit(editor, if (didCrash) now else last, repeated)
+            if (editor !in SCREEN_EDITORS) {
+                onMessage(editor, EmbedMessage.Drawing(false))
+                onMessage(editor, EmbedMessage.BlockDrag("end"))
+            }
+        }
+        // 保持 mounted，避免后台预热抢先加载空壳。刚挂上、尚未 show 的视图也必须换掉。
+        generation++
     }
 
     /** 调试版的计时日志（`adb logcat -s NoteEmbedWarmup`）：带上进程启动以来的毫秒数，用来量启动到编辑器预热好、打开面板要多久。 */
@@ -1398,6 +1459,7 @@ class NoteEmbedHost(
         baseUrl: String,
         cookieJar: CookieJar,
     ) {
+        if (!prepareEditor(open.editor)) return
         idleJob?.cancel()
         idleJob = null
         loadJob?.cancel()
@@ -1420,10 +1482,8 @@ class NoteEmbedHost(
             return
         }
         val epoch = ++showEpoch
-        // 渲染进程崩溃后的那一次重载不再跳到检索命中的位置；只用一次，之后再从检索结果打开同一篇照常跳过去。
-        val crashed = crashedEditor == open.editor
-        crashedEditor = null
-        val useReveal = if (crashed) null else open.reveal
+        // 恢复当前编辑器不重复跳到检索命中的位置。离开后重新打开同一篇照常跳过去。
+        val useReveal = open.reveal.takeIf { rendererExit == null }
         presenting = false
         resetEditBar()
         bridge.discardExports()
@@ -1441,24 +1501,10 @@ class NoteEmbedHost(
             bridge.pushAppIcon(appIcon)
             val script = NoteEmbedBridge.openPageScript(open.id, useReveal, model, reasoning)
             loadJob = hostScope.launch {
-                var handled = script != null && view.evaluate(script) == "true"
-                // 预热的网页壳还在加载（window.notefableEmbed 还没有）：等它挂好再切页（最多 3 秒），不把快加载完的 WebView 扔掉重来。
-                // 已经回应过的网页不等：那是旧版服务端没有 openPage。
-                var waits = 0
-                while (!handled && script != null && !hasEverResponded && waits < WARM_OPEN_ATTEMPTS) {
-                    if (epoch != showEpoch || bridge.activeEditor != open.editor) return@launch
-                    val mounted = view.evaluate(EMBED_MOUNTED_SCRIPT) == "true"
-                    if (!mounted) {
-                        waits++
-                        delay(WARM_OPEN_POLL_MS)
-                        if (epoch != showEpoch || bridge.activeEditor != open.editor) return@launch
-                    }
-                    handled = view.evaluate(script) == "true"
-                    // 挂好了还是不行就是旧版服务端。
-                    if (mounted) break
-                }
-                if (epoch != showEpoch || bridge.activeEditor != open.editor) return@launch
-                if (!handled) {
+                val handled = script != null && openWarm(view, script)
+                // ready 可能先于脚本回调到达。页面已有保存队列，不能再因回调超时而销毁。
+                if (epoch != showEpoch || bridge.activeEditor != open.editor || awaitingPageId != open.id) return@launch
+                if (!handled || !identityCurrent()) {
                     // 旧版服务端不支持 openPage 或网页一直没挂好：销毁旧 WebView 并递增 generation，
                     // 用全新 WebView 整页加载，避免上一篇笔记留在 WebView 的后退栈里（canGoBack）。
                     destroy()
@@ -1473,6 +1519,22 @@ class NoteEmbedHost(
             loadFresh(epoch, open, lang, theme, useReveal, embedUrl, baseUrl, cookieJar)
         }
     }
+
+    /** 预热交接的 3 秒包括脚本本身。渲染进程失联时 evaluateJavascript 可能永远不回调。 */
+    private suspend fun openWarm(view: WebView, script: String): Boolean =
+        withTimeoutOrNull(WARM_OPEN_TIMEOUT_MS) {
+            if (!identityCurrent()) return@withTimeoutOrNull false
+            var handled = view.evaluate(script) == "true"
+            // 已经回应过却不支持 openPage 的是旧版服务端，不等。
+            while (!handled && !hasEverResponded && identityCurrent()) {
+                val mounted = view.evaluate(EMBED_MOUNTED_SCRIPT) == "true"
+                if (!mounted) delay(WARM_OPEN_POLL_MS)
+                if (hasEverResponded || !identityCurrent()) break
+                handled = view.evaluate(script) == "true"
+                if (mounted) break
+            }
+            handled
+        } ?: false
 
     private fun loadFresh(
         epoch: Int,
@@ -1509,6 +1571,7 @@ class NoteEmbedHost(
         baseUrl: String,
         cookieJar: CookieJar,
     ) {
+        if (!prepareEditor(SLIDES_WIZARD_EDITOR)) return
         idleJob?.cancel()
         idleJob = null
         loadJob?.cancel()
@@ -1519,7 +1582,6 @@ class NoteEmbedHost(
             return
         }
         val epoch = ++showEpoch
-        crashedEditor = null
         presenting = false
         resetEditBar()
         bridge.discardExports()
@@ -1551,26 +1613,38 @@ class NoteEmbedHost(
         }
     }
 
-    /**
-     * 用 [script]（[NoteEmbedBridge.slidesWizardOpenScript]）打开向导：网页加载完才有 window.notefableEmbed，
-     * 每 50 毫秒问一次（预热的网页壳一挂好就接上），最多 20 秒。旧服务端没有向导、一直等不到时返回 false。
-     */
+    // 只轮询网页是否挂好，不能轮询打开指令。脚本可能已经触发生成，但回调迟到或丢失，此时也接受网页的 open 消息。
+    private suspend fun openGenerationPanel(route: EmbedRoute, script: () -> String?): Boolean {
+        if (failedEditor != null) return false
+        val view = webView ?: throw CancellationException("WebView detached")
+        val opened = withTimeoutOrNull(WIZARD_OPEN_TIMEOUT_MS) {
+            while (webView === view) {
+                val mounted = withTimeoutOrNull(WIZARD_ASK_TIMEOUT_MS) { view.evaluate(EMBED_MOUNTED_SCRIPT) }
+                if (mounted == "true") break
+                delay(WIZARD_POLL_MS)
+            }
+            if (webView !== view) return@withTimeoutOrNull false
+            val command = script() ?: return@withTimeoutOrNull false
+            val reply = CompletableDeferred<Boolean>()
+            val onOpen: (EmbedRoute) -> Unit = { if (it == route) reply.complete(true) }
+            onGenerationPanelOpened = onOpen
+            try {
+                view.evaluateJavascript(command) { result -> NoteEmbedBridge.slidesWizardAnswer(result)?.let(reply::complete) }
+                reply.await()
+            } finally {
+                if (onGenerationPanelOpened === onOpen) onGenerationPanelOpened = null
+            }
+        } ?: false
+        // 旧视图的结果不能更新新宿主，也不能让旧的失败处理关掉正在恢复的面板。
+        if (webView !== view) throw CancellationException("WebView replaced")
+        if (opened) hasEverResponded = true
+        return opened
+    }
+
     suspend fun openSlidesWizard(script: String): Boolean {
         val started = SystemClock.elapsedRealtime()
-        val opened = withTimeoutOrNull(WIZARD_OPEN_TIMEOUT_MS) {
-            var answer: Boolean? = null
-            while (answer == null) {
-                val result = webView?.let { view -> withTimeoutOrNull(WIZARD_ASK_TIMEOUT_MS) { view.evaluate(script) } }
-                answer = NoteEmbedBridge.slidesWizardAnswer(result)
-                if (answer == null) delay(WIZARD_POLL_MS)
-            }
-            answer
-        } ?: false
-        // 网页本来就显示着时不会再发 open。
-        if (opened) {
-            hasEverResponded = true
-            slidesWizardVisible = true
-        }
+        val opened = openGenerationPanel(EmbedRoute.Wizard) { script }
+        if (opened) slidesWizardVisible = true
         debugLog("openSlidesWizard opened=$opened after ${SystemClock.elapsedRealtime() - started}ms")
         return opened
     }
@@ -1604,6 +1678,7 @@ class NoteEmbedHost(
         baseUrl: String,
         cookieJar: CookieJar,
     ) {
+        if (!prepareEditor(PPTX_IMPORT_EDITOR)) return
         idleJob?.cancel()
         idleJob = null
         loadJob?.cancel()
@@ -1613,7 +1688,6 @@ class NoteEmbedHost(
             return
         }
         val epoch = ++showEpoch
-        crashedEditor = null
         presenting = false
         resetEditBar()
         bridge.discardExports()
@@ -1647,6 +1721,7 @@ class NoteEmbedHost(
 
     /** 用 [script]（[NoteEmbedBridge.pptxImportOpenScript]）打开 PowerPoint 导入窗口。 */
     suspend fun openPptxImport(script: String): Boolean {
+        if (failedEditor != null) return false
         val started = SystemClock.elapsedRealtime()
         val opened = withTimeoutOrNull(WIZARD_OPEN_TIMEOUT_MS) {
             var answer: Boolean? = null
@@ -1690,6 +1765,7 @@ class NoteEmbedHost(
         baseUrl: String,
         cookieJar: CookieJar,
     ) {
+        if (!prepareEditor(AI_GENERATE_EDITOR)) return
         idleJob?.cancel()
         idleJob = null
         loadJob?.cancel()
@@ -1699,7 +1775,6 @@ class NoteEmbedHost(
             return
         }
         val epoch = ++showEpoch
-        crashedEditor = null
         presenting = false
         resetEditBar()
         bridge.discardExports()
@@ -1731,21 +1806,15 @@ class NoteEmbedHost(
         }
     }
 
-    suspend fun openAiGenerate(script: String): Boolean {
+    suspend fun openAiGenerate(request: Int, model: String?, reasoning: String?): Boolean {
         val started = SystemClock.elapsedRealtime()
-        val opened = withTimeoutOrNull(WIZARD_OPEN_TIMEOUT_MS) {
-            var answer: Boolean? = null
-            while (answer == null) {
-                val result = webView?.let { view -> withTimeoutOrNull(WIZARD_ASK_TIMEOUT_MS) { view.evaluate(script) } }
-                answer = NoteEmbedBridge.slidesWizardAnswer(result)
-                if (answer == null) delay(WIZARD_POLL_MS)
-            }
-            answer
-        } ?: false
-        if (opened) {
-            hasEverResponded = true
-            aiGenerateVisible = true
+        val opened = openGenerationPanel(EmbedRoute.AiGenerate) {
+            val target = takeAiGenerateTarget(request) ?: throw CancellationException("AI generation dismissed")
+            // 等待桥挂载期间，当前 Cookie 可能已经与这个 WebView 的加载身份不同。
+            if (!loadedForIdentity || !identityCurrent()) return@openGenerationPanel null
+            NoteEmbedBridge.aiGenerateOpenScript(target, model, reasoning)
         }
+        if (opened) aiGenerateVisible = true
         debugLog("openAiGenerate opened=$opened after ${SystemClock.elapsedRealtime() - started}ms")
         return opened
     }
@@ -1780,7 +1849,7 @@ class NoteEmbedHost(
         prefetchJob?.cancel()
         prefetchJob = null
         showEpoch++
-        crashedEditor = null
+        rendererExit = null
         presenting = false
         resetEditBar()
         bridge.discardExports()
@@ -1830,7 +1899,7 @@ class NoteEmbedHost(
         idleJob = null
         showEpoch++
         mounted = false
-        crashedEditor = null
+        rendererExit = null
         presenting = false
         resetEditBar()
         currentPageId = null
@@ -1888,8 +1957,9 @@ class NoteEmbedHost(
     }
 
     /** 彻底销毁 WebView 与其缓存（换身份、内存紧张、后台宽限期到期、空闲超时、进程崩溃、页面销毁）。 */
-    fun destroy() {
+    fun destroy(rendererGone: Boolean = false) {
         resolveMicrophone(false)
+        rendererExit = null
         loadJob?.cancel()
         loadJob = null
         idleJob?.cancel()
@@ -1899,6 +1969,7 @@ class NoteEmbedHost(
         poolPolicy.onDestroyed()
         showEpoch++
         presenting = false
+        findResult = null
         resetEditBar(menus = true)
         loadedForIdentity = false
         loadedIdentity = null
@@ -1912,6 +1983,7 @@ class NoteEmbedHost(
         slidesWizardBusy = false
         aiGenerateVisible = false
         aiGenerateBusy = false
+        onGenerationPanelOpened = null
         pptxImportVisible = false
         generatingSlides = emptySet()
         bridge.activeEditor = null
@@ -1921,7 +1993,7 @@ class NoteEmbedHost(
             view.excludeDrawingEdges(false)
             bridge.release(view)
             (view.parent as? ViewGroup)?.removeView(view)
-            view.stopLoading()
+            if (!rendererGone) view.stopLoading()
             view.destroy()
         }
     }
@@ -1954,7 +2026,7 @@ class NoteEmbedHost(
         private const val LOG_TAG = "NoteEmbedWarmup"
         private const val PREFETCH_ATTEMPTS = 60
         private const val PREFETCH_POLL_MS = 500L
-        private const val WARM_OPEN_ATTEMPTS = 20
+        private const val WARM_OPEN_TIMEOUT_MS = 3_000L
         private const val WARM_OPEN_POLL_MS = 150L
         private const val EMBED_MOUNTED_SCRIPT = "!!window.notefableEmbed"
         private const val WIZARD_OPEN_TIMEOUT_MS = 20_000L
@@ -2033,6 +2105,7 @@ fun NoteEditorScreen(
     val context = LocalContext.current
     val bridge = host.bridge
     val presenting = host.presenting
+    val failed = host.failedEditor == open.editor
     // 页面内查找（"…"菜单第一项）：null 是没开，否则是输入框里的词。换了页面就关掉（网页那边切页时自己停）。
     var findQuery by remember(open.editor, open.id) { mutableStateOf<String?>(null) }
     val closeFind = { findQuery = null; bridge.find("close") }
@@ -2088,13 +2161,7 @@ fun NoteEditorScreen(
     val wizardShown = slidesWizard?.shown == true
     val aiGenerateShown = aiGenerate?.shown == true
     val pptxImportShown = pptxImport?.shown == true
-    val modalOverlayShown = wizardShown || aiGenerateShown || pptxImportShown
-    if (slidesWizard != null) {
-        LaunchSlidesWizard(host, slidesWizard, model, reasoning, onSlidesWizardShown, onSlidesWizardDismiss)
-    }
-    if (aiGenerate != null) {
-        LaunchAiGenerate(host, aiGenerate, model, reasoning, onAiGenerateShown, onAiGenerateDismiss)
-    }
+    val modalOverlayShown = !failed && (wizardShown || aiGenerateShown || pptxImportShown)
     if (pptxImport != null) {
         LaunchPptxImport(host, pptxImport, onPptxImportShown, onPptxImportDismiss)
     }
@@ -2105,6 +2172,7 @@ fun NoteEditorScreen(
     BackHandler(enabled = !drawerOpen) {
         val view = bridge.webView
         when {
+            failed -> onBack()
             // 放映中：先结束放映（网页收到后发 presentation end，App 恢复竖屏和顶栏），不离开幻灯片。
             // 网页没有回应（加载失败等）时由这里结束放映，不把人困在横屏全屏里。
             presenting -> bridge.slides("""{"action":"end"}""") { handled -> if (!handled) host.endPresentationLocally() }
@@ -2116,8 +2184,10 @@ fun NoteEditorScreen(
             pptxImport != null && pptxImport.shown -> bridge.pptxImportBack { handled -> if (!handled) onPptxImportDismiss(pptxImport.request) }
             view == null -> if (findQuery != null) closeFind() else onBack()
             view.canGoBack() -> view.goBack()
+            findQuery == null && host.cancelPendingRecovery(open.editor) -> onBack()
             // 网页开着的面板（它在查找栏之后打开、盖在上面）先关；没有可关的再关查找栏；都没有才离开页面。
             else -> view.evaluateJavascript(CLOSE_TOP_DIALOG) { closed ->
+                if (bridge.webView !== view || bridge.activeEditor != open.editor) return@evaluateJavascript
                 if (closed != "true") {
                     when {
                         findQuery != null -> closeFind()
@@ -2141,7 +2211,7 @@ fun NoteEditorScreen(
         Modifier.fillMaxSize().background(if (presenting) Color.Black else Sm.Background)
             .then(if (modalOverlayShown && !presenting) Modifier.statusBarsPadding() else Modifier),
     ) {
-        val finding = findQuery
+        val finding = findQuery.takeUnless { failed }
         if (!presenting && !modalOverlayShown && finding != null) {
             // 只用网页对输入框里这个词报来的结果（打字快时，前一个词的结果晚到）。
             val result = host.findResult?.takeIf { it.query == finding }
@@ -2163,12 +2233,15 @@ fun NoteEditorScreen(
                 TopIconButton(Lucide.Menu, stringResource(R.string.open_menu), onMenu)
                 Spacer(Modifier.width(12.dp))
             }
-            TopIconButton(Lucide.ChevronLeft, stringResource(R.string.all_notes), onBack, iconSize = 22.dp)
+            TopIconButton(Lucide.ChevronLeft, stringResource(R.string.all_notes), onClick = {
+                host.cancelPendingRecovery(open.editor)
+                onBack()
+            }, iconSize = 22.dp)
             Spacer(Modifier.width(8.dp))
             val displayTitle = displayPageTitle(open.title, kind)
             val titleColor = if (isUntitledPageTitle(open.title)) Sm.Faint else Sm.Muted
-            val canChangeIcon = onChangeIcon != null && page?.locked != true && saveState != null
-            val canEditTopbarTitle = kind == PageKind.Whiteboard && page != null && !page.locked
+            val canChangeIcon = !failed && onChangeIcon != null && page?.locked != true && saveState != null
+            val canEditTopbarTitle = !failed && kind == PageKind.Whiteboard && page != null && !page.locked
             if (canChangeIcon) {
                 EmojiTriggerButton(
                     current = open.icon,
@@ -2211,6 +2284,7 @@ fun NoteEditorScreen(
                     color = titleColor, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (failed) return@Row
             Spacer(Modifier.width(8.dp))
             // 锁定中（网页 .notes-locked-button，手机只有锁的图标）：高 32、左右 8、圆角 6、Lock 14 灰；点一下解锁。
             if (page?.locked == true && menu != null) {
@@ -2263,6 +2337,15 @@ fun NoteEditorScreen(
                 onShare = onShare?.takeIf { kind.features.publicShare },
                 onHistory = bridge::openHistory,
             )
+        }
+        // 连续崩溃后不再挂载空 WebView，原生返回和重试均不依赖网页回应。
+        if (failed) {
+            ErrorBar(
+                stringResource(R.string.err_load_notes),
+                onRetry = { host.retryEditor(open.editor) },
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+            )
+            return@Column
         }
         if (notice != null && !presenting) {
             ErrorBar(notice, null, Modifier.padding(horizontal = 24.dp, vertical = 8.dp).clickable(onClick = onDismissNotice))
@@ -2349,6 +2432,13 @@ fun NoteEditorScreen(
                 baseUrl = baseUrl,
                 cookieJar = cookieJar,
             )
+        }
+        // 先挂载并加载这次的编辑器。连续崩溃停在重试画面时保留向导，等用户重试后再恢复。
+        if (slidesWizard != null) {
+            LaunchSlidesWizard(host, slidesWizard, model, reasoning, onSlidesWizardShown, onSlidesWizardDismiss)
+        }
+        if (aiGenerate != null) {
+            LaunchAiGenerate(host, aiGenerate, model, reasoning, onAiGenerateShown, onAiGenerateDismiss)
         }
     }
 }

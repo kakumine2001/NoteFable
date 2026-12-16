@@ -91,6 +91,24 @@ describe("isolateSvgIds", () => {
 });
 
 describe("renderWhiteboardSvg", () => {
+  it("sizes shared images relative to each use, preserving explicitly sized cropped images", async () => {
+    mocks.exportScene.mockResolvedValueOnce(parseSvg(`<svg xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <symbol id="shared"><image width="100%" height="100%"/></symbol>
+        <symbol id="cropped"><image width="500" height="140"/></symbol>
+      </defs>
+      <use href="#shared" width="100" height="40"/><use href="#shared" width="200" height="80"/>
+    </svg>`));
+    const svg = readySvg(await renderWhiteboardSvg(boardData()));
+    const [shared, cropped] = svg.querySelectorAll("symbol");
+    expect(shared.getAttribute("viewBox")).toBe("0 0 1 1");
+    expect(shared.getAttribute("preserveAspectRatio")).toBe("none");
+    expect(shared.querySelector("image")?.getAttribute("width")).toBe("1");
+    expect([...svg.querySelectorAll("use")].map((node) => node.getAttribute("width"))).toEqual(["100", "200"]);
+    expect(cropped.hasAttribute("viewBox")).toBe(false);
+    expect(cropped.querySelector("image")?.getAttribute("width")).toBe("500");
+  });
+
   it("reuses prepared scene across frames of the same board data and isolates exported SVG IDs", async () => {
     const data = {
       elements: [

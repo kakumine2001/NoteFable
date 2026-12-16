@@ -248,7 +248,7 @@ class PersistentCache(
         val account = record.account ?: return false
         if (!account.startsWith("user:")) return false
         val confirmedAt = record.confirmedAt ?: return true
-        return now() - confirmedAt > SIGNED_IN_MAX_AGE_MS
+        return now() - confirmedAt >= SIGNED_IN_MAX_AGE_MS
     }
 
     private fun <T> storeNow(kind: Kind, key: String, value: T, serializer: KSerializer<T>, token: Token) {
@@ -397,7 +397,7 @@ class PersistentCache(
         const val PAGES_KEY = "pages"
 
         /** 登录用户的缓存多久没被 /api/account 确认过就不用（Auth.js 会话的最长期限，网页 SIGNED_IN_CACHE_MAX_AGE_MS）。 */
-        const val SIGNED_IN_MAX_AGE_MS = 365L * 24 * 60 * 60 * 1000
+        const val SIGNED_IN_MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
 
         /** 单个条目的上限。 */
         const val MAX_ENTRY_BYTES = 8L * 1024 * 1024

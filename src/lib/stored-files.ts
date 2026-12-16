@@ -3,9 +3,10 @@ import { Prisma, type StoredFileKind } from "@/generated/prisma/client";
 import { APP_ICON_ROOT } from "@/lib/account-app-icon";
 import { msg } from "@/lib/i18n/translate";
 import { NoteValidationError } from "@/lib/note-document";
+import { noteFileKeyParts } from "@/lib/note-file-keys";
 import { noteFilePaths } from "@/lib/note-files";
 import { databaseSchema, prisma } from "@/lib/prisma";
-import { deleteStoredImage, listStoredFiles, sharesForeignStorage, writeStoredImageAt, type StoredFileListing } from "@/lib/storage";
+import { deleteStoredImage, listStoredFiles, sharesForeignStorage, storedFileMetadata, writeStoredImageAt, type StoredFileListing } from "@/lib/storage";
 import { usageTier } from "@/lib/usage-limits";
 import { STORAGE_LIMITS, STORAGE_LIMIT_CODE, StorageLimitError, type UsageTier } from "@/lib/usage-plans";
 import { AVATAR_ROOT } from "@/lib/user-profile";
@@ -119,13 +120,33 @@ export async function reserveStoredFile(owner: StorageOwner | string, file: { pa
 // 空きを確かめて記録し、ファイルを書く。上限なら StorageLimitError。書けなかったら行を「削除中」にして（後片付けが片付ける）投げ直す。
 export async function storeFile(owner: StorageOwner | string, file: { path: string; kind: StoredFileKind; buffer: Buffer; mimeType: string }, options?: StoreOptions) {
   await reserveStoredFile(owner, { path: file.path, kind: file.kind, size: file.buffer.byteLength }, options);
+  let written: string;
   try {
-    return await writeStoredImageAt(file.path, file.buffer, file.mimeType);
+    written = await writeStoredImageAt(file.path, file.buffer, file.mimeType);
   } catch (error) {
     const now = new Date();
     await prisma.storedFile.updateMany({ where: { path: file.path }, data: { releasedAt: now, deletingAt: now } }).catch(() => {});
     throw error;
   }
+  // 転送の間にアカウント削除がファイルの掃除まで終えていたら、遅れて届いたファイルも消す。
+  // 記録の確認自体に失敗したときは、削除の根拠がないので書き込み失敗の処理にも入れない。
+  const row = await prisma.storedFile.findUnique({ where: { path: file.path }, select: { userId: true, deletingAt: true } });
+  if (row?.userId && row.userId !== (typeof owner === "string" ? owner : owner.id)) throw new NoteValidationError(msg("File not found."), 404);
+  if (!row || row.userId === null || row.deletingAt !== null) {
+    try {
+      await deleteStoredImage(file.path);
+    } catch (error) {
+      // アカウント削除で行も消えていたら、次の巡回が再試行できるよう削除中の記録を戻す。
+      const now = new Date();
+      await prisma.storedFile.createMany({
+        data: [{ path: file.path, kind: file.kind, size: file.buffer.byteLength, userId: null, releasedAt: now, deletingAt: now }],
+        skipDuplicates: true,
+      });
+      throw error;
+    }
+    throw new NoteValidationError(msg("File not found."), 404);
+  }
+  return written;
 }
 
 // 置いたのに使わなかったファイル（DB に保存する前に失敗した添付）や、置き換えた古いプロフィール画像を消す。
@@ -163,11 +184,12 @@ export async function discardUnreferencedNoteFiles(userId: string, paths: string
     const used = await referencedPaths(rows, tx);
     const unused = rows.filter((row) => !used.has(row.path)).map((row) => row.path);
     if (!unused.length) return [];
-    await tx.storedFile.updateMany({
+    const marked = await tx.storedFile.updateManyAndReturn({
       where: { path: { in: unused }, userId, kind: "NOTE_FILE", releasedAt: { not: null }, deletingAt: null },
       data: { deletingAt: now },
+      select: { path: true },
     });
-    return unused;
+    return marked.map((row) => row.path);
   });
   let deleted = 0;
   for (const path of toDelete) {
@@ -191,30 +213,62 @@ export async function claimStoredFile(tx: Db, path: string, userId: string) {
   return claimed.count > 0;
 }
 
-// ノートの本文に入ったファイルを、保存の処理の中で「使用中」に戻す（参照が付いたので猶予の数え直しを止める）。
-// 行を書き換えるのは参照がないとされていたものだけ。記録のない古いファイルは止めないが、
-// すでに削除中（deletingAt != null）の行を参照しようとした場合は保存を断り、消えるファイルを参照させない。
-export async function claimStoredFiles(tx: Db, paths: string[], userId: string) {
+type ReleasedFile = { path: string; deletingAt: Date | null };
+
+// 巡回は利用者ロックを取らない。読んだ後に削除中になった行や、行ごと消えたファイルも保存させない。
+// すでに巡回が使用中に戻していたら、その行も更新して数える。
+async function claimReleasedFiles(tx: Db, rows: ReleasedFile[], userId: string) {
+  if (!rows.length) return;
+  if (rows.some((row) => row.deletingAt !== null)) throw new NoteValidationError(msg("Stored image not found."), 400);
+  const claimed = await tx.storedFile.updateMany({
+    where: { path: { in: rows.map((row) => row.path) }, userId, kind: "NOTE_FILE", deletingAt: null },
+    data: { releasedAt: null },
+  });
+  if (claimed.count !== rows.length) throw new NoteValidationError(msg("Stored image not found."), 400);
+}
+
+// 記録のないファイルを新しく参照するときだけ実在を確認し、棚卸しと同様に登録する。
+// 既存のページに残る参照は、そのファイルがなくてもほかの箇所の編集を妨げない。
+type ExistingFiles = () => Promise<string[]>;
+
+async function adoptNoteFiles(tx: Db, missing: string[], userId: string, existingFiles?: ExistingFiles) {
+  const existing = new Set(await existingFiles?.());
+  const paths = missing.filter((path) => !existing.has(path));
+  if (!paths.length) return;
+  if (paths.some((path) => noteFileKeyParts(path)?.ownerId !== userId)) throw new NoteValidationError(msg("Stored image not found."), 400);
+  const rows: Prisma.StoredFileCreateManyInput[] = [];
+  for (let start = 0; start < paths.length; start += 4) {
+    const files = await Promise.all(paths.slice(start, start + 4).map((path) => storedFileMetadata(path)));
+    for (const file of files) {
+      if (!file) throw new NoteValidationError(msg("Stored image not found."), 400);
+      rows.push({ path: file.path, userId, kind: "NOTE_FILE", size: file.size, createdAt: file.uploadedAt });
+    }
+  }
+  const added = await tx.storedFile.createMany({ data: rows, skipDuplicates: true });
+  // 同時に棚卸しが先に登録した行も、削除中でないと確認して確保する。
+  if (added.count !== rows.length) await claimReleasedFiles(tx, paths.map((path) => ({ path, deletingAt: null })), userId);
+}
+
+// 登録済みのファイルは DB の一括照会だけ。使用中の行は書き直さない。
+export async function claimStoredFiles(tx: Db, paths: string[], userId: string, existingFiles?: ExistingFiles) {
   const unique = [...new Set(paths)];
   if (!unique.length) return;
-  if (typeof tx.$executeRaw === "function") {
-    await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${`notefable-note-files:${userId}`}))`);
+  await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${`notefable-note-files:${userId}`}))`);
+  const rows = await tx.storedFile.findMany({
+    where: { path: { in: unique }, userId, kind: "NOTE_FILE" },
+    select: { path: true, releasedAt: true, deletingAt: true },
+  });
+  await claimReleasedFiles(tx, rows.filter((row) => row.releasedAt !== null || row.deletingAt !== null), userId);
+  if (rows.length !== unique.length) {
+    const known = new Set(rows.map((row) => row.path));
+    await adoptNoteFiles(tx, unique.filter((path) => !known.has(path)), userId, existingFiles);
   }
-  if (typeof tx.storedFile?.findMany === "function") {
-    const deleting = await tx.storedFile.findMany({
-      where: { path: { in: unique }, userId, deletingAt: { not: null } },
-      select: { path: true },
-      take: 1,
-    });
-    if (deleting?.length) throw new NoteValidationError(msg("Stored image not found."), 400);
-  }
-  await tx.storedFile.updateMany({ where: { path: { in: unique }, userId, deletingAt: null, releasedAt: { not: null } }, data: { releasedAt: null } });
 }
 
 // 保存するノートの本文に入っている自分のファイルを、同じトランザクションで「使用中」に戻す（後片付けに消させない）。
-// assertNoteFilesOwner を通したあとで呼ぶ。見つからない・消えかけのファイルがあっても保存は止めない。
-export async function claimNoteFiles(tx: Db, blocks: unknown, userId: string) {
-  await claimStoredFiles(tx, noteFilePaths(blocks), userId);
+// assertNoteFilesOwner を通したあとで呼ぶ。
+export async function claimNoteFiles(tx: Db, blocks: unknown, userId: string, existingFiles?: ExistingFiles) {
+  await claimStoredFiles(tx, noteFilePaths(blocks), userId, existingFiles);
 }
 
 // ホワイトボード・スライドの本体（NoteCanvas.data）が参照するファイルを、DB の中で取り出して使用中に戻す（最大 2 MB の本体をアプリに読み込まない）。
@@ -222,15 +276,16 @@ export async function claimNoteFiles(tx: Db, blocks: unknown, userId: string) {
 // 行を書き換えるので、写している間に元のページからファイルが外されても、後片付けの「削除中」への切り替えはこの複製の確定を待つ。
 export async function claimCanvasFiles(tx: Db, noteIds: string[], userId: string) {
   if (!noteIds.length) return;
-  await tx.$executeRaw(Prisma.sql`
-    UPDATE ${table("StoredFile")} f SET "releasedAt" = NULL
-    WHERE f."userId" = ${userId} AND f."kind" = 'NOTE_FILE' AND f."deletingAt" IS NULL AND f."releasedAt" IS NOT NULL
+  const rows = await tx.$queryRaw<ReleasedFile[]>(Prisma.sql`
+    SELECT f."path", f."deletingAt" FROM ${table("StoredFile")} f
+    WHERE f."userId" = ${userId} AND f."kind" = 'NOTE_FILE' AND (f."releasedAt" IS NOT NULL OR f."deletingAt" IS NOT NULL)
       AND lower(substring(f."path" from ${NOTE_FILE_ID_SQL})) IN (
-        SELECT lower(m[1]) FROM ${table("NoteCanvas")} c
+        SELECT ${noteFileIdSql()} FROM ${table("NoteCanvas")} c
         JOIN ${table("NotePage")} p ON p."id" = c."noteId" AND p."userId" = ${userId}
         CROSS JOIN LATERAL regexp_matches(c."data"::text, ${NOTE_FILE_REFERENCE}, 'gi') AS m
-        WHERE c."noteId" IN (${Prisma.join(noteIds)})
+        WHERE c."noteId" IN (${Prisma.join(noteIds)}) AND p."deletedAt" IS NULL
       )`);
+  await claimReleasedFiles(tx, rows, userId);
 }
 
 // ---------- 参照の確認 ----------
@@ -240,11 +295,22 @@ type Candidate = { path: string; userId: string | null; kind: StoredFileKind };
 const table = (name: string) => Prisma.raw(`"${databaseSchema}"."${name}"`);
 
 // ノートのファイルの URL（/api/pages/files?key=note-files%2F<利用者>%2F<UUID>.<拡張子>）に入る UUID。
-// 本文の JSON を文字列として探す（エンコードの有無・大文字小文字を問わない）。UUID はファイルごとに違うので取り違えない。
-export const NOTE_FILE_REFERENCE = "note-files(?:%2F|/)[a-z0-9]{1,64}(?:%2F|/)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
+// URLSearchParams は区切りだけでなく、キーのどの文字も % エンコードされた状態で受け取る。
+// 保存済みの本文・履歴・提案にもそのまま残るので、読み取りと同じく混在も許す。
+const noteFileFolder = [..."note-files"].map((char) => `(?:${char}|%${char.charCodeAt(0).toString(16)})`).join("");
+export const NOTE_FILE_REFERENCE = `${noteFileFolder}(?:%2F|/)(?:[a-z0-9]|%[367][0-9a-f]){1,64}(?:%2F|/)((?:[0-9a-f-]|%3[0-9]|%6[1-6]|%2d){36})`;
 const NOTE_FILE_ID = /^note-files\/[a-z0-9]{1,64}\/([0-9a-f-]{36})\./;
 // 同じ取り出しを SQL の substring(... from ...) で使う形（括弧の中が返る）。
 const NOTE_FILE_ID_SQL = "^note-files/[a-z0-9]{1,64}/([0-9a-f-]{36})\\.";
+
+// regexp_matches の第 1 キャプチャ。UUID 自体に % があるときだけ、許された文字を元に戻す。
+function noteFileIdSql() {
+  let decoded = Prisma.sql`regexp_replace(lower(m[1]), '%3([0-9])', '\\1', 'g')`;
+  for (const char of "abcdef-") {
+    decoded = Prisma.sql`replace(${decoded}, ${`%${char.charCodeAt(0).toString(16)}`}, ${char})`;
+  }
+  return Prisma.sql`CASE WHEN strpos(m[1], '%') > 0 THEN ${decoded} ELSE lower(m[1]) END`;
+}
 
 // ノートのファイルを参照しうる場所（持ち主の行だけを見る。ゴミ箱のノートと編集履歴も、復元で戻るので参照に数える）。
 // 白板やスライドなど、別の表にファイルの URL を持つ内容を足したら、ここにその表を足す。
@@ -268,7 +334,7 @@ async function noteFileReferences(candidates: Candidate[], db: Db = prisma) {
   for (const [userId, files] of byUser) {
     const sources = Prisma.join(NOTE_FILE_SOURCES.map((source) => source(userId)), " UNION ALL ");
     const rows = await db.$queryRaw<{ id: string }[]>(Prisma.sql`
-      SELECT DISTINCT lower(m[1]) AS id FROM (
+      SELECT DISTINCT ${noteFileIdSql()} AS id FROM (
         SELECT regexp_matches(s.body, ${NOTE_FILE_REFERENCE}, 'gi') AS m FROM (${sources}) s
       ) found
     `);
@@ -490,8 +556,8 @@ async function ownersOf(kind: StoredFileKind, files: StoredFileListing[]) {
   return owners;
 }
 
-async function adoptListedFiles(kind: StoredFileKind, files: StoredFileListing[]) {
-  if (!files.length) return 0;
+async function adoptListedFiles(kind: StoredFileKind, files: StoredFileListing[], deadline: number) {
+  if (!files.length) return true;
   const existing = await prisma.storedFile.findMany({ where: { path: { in: files.map((file) => file.path) } }, select: { path: true, size: true } });
   const known = new Map(existing.map((row) => [row.path, row.size]));
   for (const file of files) {
@@ -500,13 +566,19 @@ async function adoptListedFiles(kind: StoredFileKind, files: StoredFileListing[]
     }
   }
   const missing = files.filter((file) => !known.has(file.path));
-  if (!missing.length) return 0;
+  if (!missing.length) return true;
   const owners = await ownersOf(kind, missing);
-  const rows = missing.filter((file) => owners.has(file.path)).map((file) => ({
-    path: file.path, userId: owners.get(file.path)!, kind, size: file.size, releasedAt: null, checkedAt: null, createdAt: file.uploadedAt,
-  }));
-  if (rows.length) await prisma.storedFile.createMany({ data: rows, skipDuplicates: true });
-  return rows.length;
+  const candidates = missing.filter((file) => owners.has(file.path));
+  // 一覧を取った直後に破棄されたファイルを登録し直さない。時間切れなら同じページから続ける。
+  for (let start = 0; start < candidates.length; start += 8) {
+    if (Date.now() >= deadline) return false;
+    const checked = await Promise.all(candidates.slice(start, start + 8).map((file) => storedFileMetadata(file.path)));
+    const rows = checked.flatMap((file) => file ? [{
+      path: file.path, userId: owners.get(file.path)!, kind, size: file.size, releasedAt: null, checkedAt: null, createdAt: file.uploadedAt,
+    }] : []);
+    if (rows.length) await prisma.storedFile.createMany({ data: rows, skipDuplicates: true });
+  }
+  return true;
 }
 
 // 種類のフォルダを 1 ページ（最大 1,000 件）ずつ見ていく。deadline を過ぎたら、どこまで見たかを返して次の実行で続ける。
@@ -519,7 +591,7 @@ export async function inventoryStoredFiles(
   while (index < KINDS.length && Date.now() < deadline) {
     const kind = KINDS[index];
     const page = await listStoredFiles(STORED_FILE_PREFIXES[kind], cursor);
-    await adoptListedFiles(kind, page.files);
+    if (!await adoptListedFiles(kind, page.files, deadline)) break;
     cursor = page.cursor;
     if (!cursor) index += 1;
     if (index < KINDS.length) await onProgress?.({ index, cursor });

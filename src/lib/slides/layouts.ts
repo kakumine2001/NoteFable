@@ -1,3 +1,4 @@
+import { MAX_SLIDE_ELEMENTS } from "@/lib/canvas-document";
 import { msg } from "@/lib/i18n/translate";
 import {
   DEFAULT_TEXT_STYLE, newId, type ImageElement, type LayoutId, type Role, type Slide, type SlideElement, type TextElement, type TextStyle,
@@ -122,6 +123,13 @@ export function placeholderHasContent(element: SlideElement): boolean {
   return true;
 }
 
+// 放映・書き出しで隠す空枠。全面画像の説明欄は初期状態から背景色を持つが、空なら写真に重ねない。
+export function isHiddenInView(element: SlideElement): boolean {
+  if (element.type === "image" || element.type === "whiteboard") return !element.src;
+  if (element.type !== "text" || !element.role) return false;
+  return (!element.fill || (element.role === "caption" && element.fill === "surface")) && isRichDocEmpty(element.doc);
+}
+
 // 版式を替える。新しい版式の置き場所ごとに、役目の合う要素（なければ候補の役目）を移して大きさと書式を合わせる。
 // 移らなかった置き場所の要素は、中身があればその場に残して自由な要素にし（中身を消さない）、空なら消す。自由に置いた要素はそのまま。
 export function applyLayout(slide: Slide, layout: LayoutId): Slide {
@@ -131,12 +139,18 @@ export function applyLayout(slide: Slide, layout: LayoutId): Slide {
   const placed = new Map<Role, SlideElement>();
   for (const placeholder of definition.placeholders) {
     const candidates = FALLBACK_ROLES[placeholder.role];
+    // 空の枠より中身のある候補を優先する。ただし新しい版式に専用の場所がある役目はそちらに残す。
+    let empty: SlideElement | undefined;
     let source: SlideElement | undefined;
     for (const role of candidates) {
-      source = placeholders.find((element) => !used.has(element.id) && element.role === role
+      if (role !== placeholder.role && definition.placeholders.some((entry) => entry.role === role)) continue;
+      const matches = placeholders.filter((element) => !used.has(element.id) && element.role === role
         && (placeholder.role === "image" ? element.type === "image" || element.type === "whiteboard" : element.type === "text"));
+      source = matches.find(placeholderHasContent);
       if (source) break;
+      empty ??= matches[0];
     }
+    source ??= empty;
     if (!source) { placed.set(placeholder.role, makePlaceholder(placeholder)); continue; }
     used.add(source.id);
     const frame = { x: placeholder.x, y: placeholder.y, w: placeholder.w, h: placeholder.h, rotation: 0, role: placeholder.role };
@@ -165,6 +179,12 @@ export function applyLayout(slide: Slide, layout: LayoutId): Slide {
   for (const placeholder of definition.placeholders) {
     const element = placed.get(placeholder.role);
     if (element && placeholder.role !== "image") elements.push(element);
+  }
+  // 上限を超えるときは新設した空の枠だけを省く。末尾の要素を切ると既存の内容が失われる。
+  if (elements.length > MAX_SLIDE_ELEMENTS) {
+    const originals = new Set(slide.elements.map((element) => element.id));
+    let room = MAX_SLIDE_ELEMENTS - elements.filter((element) => originals.has(element.id)).length;
+    return { ...slide, layout, elements: elements.filter((element) => originals.has(element.id) || room-- > 0) };
   }
   return { ...slide, layout, elements };
 }

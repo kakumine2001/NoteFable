@@ -23,7 +23,7 @@ import org.junit.Test
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-// 回答的"…"菜单：存到笔记（POST /api/pages/from-answer）与下载对话（GET /api/sessions/:id/export），规则同网页 answer-actions.tsx。
+// 回答操作行：存到笔记（POST /api/pages/from-answer）与下载对话（GET /api/sessions/:id/export），规则同网页 answer-actions.tsx。
 @OptIn(ExperimentalCoroutinesApi::class)
 class ExportApiTest {
     private fun MockWebServer.api() = ExportApi(OkHttpClient()) { path -> url("/").toString().trimEnd('/') + path }
@@ -150,14 +150,43 @@ class ExportApiTest {
     fun `changing identity keeps a running page job so it is not sent twice, then drops its result`() = runTest {
         val backend = FakeBackend().apply { pageGate = CompletableDeferred() }
         val store = AnswerExportStore(backend, this)
+        val created = mutableListOf<String>()
+        val collector = launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) { store.created.collect { created += it } }
         store.createPage("s1", null, "2026-11-15")
-        store.clearPageJobs()
+        advanceUntilIdle()
+        store.clearForIdentityChange()
         assertEquals(CreatePageJob.Working, store.pageJobs.value["s1"])
         store.createPage("s1", null, "2026-11-15")
         backend.pageGate!!.complete(Unit)
         advanceUntilIdle()
         assertEquals(1, backend.pages.size)
         assertEquals(null, store.pageJobs.value["s1"])
+        assertTrue(created.isEmpty())
+        collector.cancel()
+    }
+
+    @Test
+    fun `clearForIdentityChange drops in-flight answer saves, held exports and created events`() = runTest {
+        val backend = FakeBackend().apply { gate = CompletableDeferred() }
+        val store = AnswerExportStore(backend, this)
+        val created = mutableListOf<String>()
+        val collector = launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) { store.created.collect { created += it } }
+        store.holdExport("s1", "# Old secret chat")
+        val pending = store.save("s1", "m1", "Old answer", "2026-11-15")
+        advanceUntilIdle()
+        assertEquals(listOf("s1/m1"), backend.saves)
+        assertEquals(AnswerSave.Saving, store.saves.value[AnswerExportStore.key("s1", "m1")])
+
+        store.clearForIdentityChange()
+        assertTrue(store.saves.value.isEmpty())
+        assertEquals(null, store.takeExport("s1"))
+
+        backend.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(AnswerSaveResult.Pending, pending.await())
+        assertTrue(store.saves.value.isEmpty())
+        assertTrue(created.isEmpty())
+        collector.cancel()
     }
 
     @Test
@@ -202,7 +231,7 @@ class ExportApiTest {
         store.createPage("s1", "luna", "2026-11-15")
         advanceUntilIdle()
         assertEquals(CreatePageJob.Done("note-3", "Plan", false), store.pageJobs.value["s1"])
-        store.clearPageJobs()
+        store.clearForIdentityChange()
         assertTrue(store.pageJobs.value.isEmpty())
         collector.cancel()
     }
@@ -226,6 +255,98 @@ class ExportApiTest {
         store.save("s1", "m2", "Other", "2026-11-14")
         advanceUntilIdle()
         assertEquals(listOf("s1/m1", "s1/m2"), backend.saves)
+    }
+
+    @Test
+    fun `trashed history or local save can be saved again while restores keep their link`() = runTest {
+        val store = AnswerExportStore(FakeBackend(), this)
+        val key = AnswerExportStore.key("s1", "m1")
+        fun action() = answerSave(store.saves.value[key], "old", store.unavailablePages.value)
+        assertEquals(AnswerSave.Saved("old"), action())
+        store.setPageAvailability(setOf("old"), false)
+        assertEquals(null, action())
+        store.setPageAvailability(setOf("old"), true)
+        assertEquals(AnswerSave.Saved("old"), action())
+        store.setPageAvailability(setOf("old"), false)
+        for (number in 1..2) {
+            val page = "page-$number"
+            store.save("s1", "m1", "A", "2026-11-14").await()
+            assertEquals(AnswerSave.Saved(page), action())
+            store.setPageAvailability(setOf("old"), true)
+            assertEquals(AnswerSave.Saved(page), action())
+            store.setPageAvailability(setOf(page), false)
+            assertEquals(null, action())
+        }
+        store.clearForIdentityChange()
+        assertTrue(store.saves.value.isEmpty())
+        assertEquals(AnswerSave.Saved("old"), action())
+    }
+
+    @Test
+    fun `only newer history can replace remove and restore a completed save`() = runTest {
+        val store = AnswerExportStore(FakeBackend(), this)
+        val key = AnswerExportStore.key("s1", "m1")
+        fun action() = answerSave(store.saves.value[key], "cached", store.unavailablePages.value)
+        fun apply(mark: Long, page: String?) = store.reconcileHistory(
+            "s1", listOf(MessageDto("m1", "ASSISTANT", savedPageId = page)), mark,
+        ).single().savedPageId
+        val beforeSave = store.beginHistory()
+        store.save("s1", "m1", "A", "2026-11-14").await()
+        assertEquals("page-1", apply(beforeSave, "old"))
+        assertEquals(AnswerSave.Saved("page-1"), action())
+        val older = store.beginHistory()
+        assertEquals("page-2", apply(store.beginHistory(), "page-2"))
+        store.setPageAvailability(setOf("page-1"), true)
+        assertEquals("page-2", apply(older, "page-1"))
+        assertEquals(AnswerSave.Saved("page-2"), action())
+        val beforeRemoval = store.beginHistory()
+        assertEquals(null, apply(store.beginHistory(), null))
+        assertEquals(null, apply(beforeRemoval, "page-2"))
+        assertEquals(null, action())
+        assertEquals("page-2", apply(store.beginHistory(), "page-2"))
+        assertEquals(AnswerSave.Saved("page-2"), action())
+    }
+
+    @Test
+    fun `failed save exposes the newest history and stale history cannot undo trash restore or account change`() = runTest {
+        val backend = FakeBackend().apply { gate = CompletableDeferred(); fail = IOException("offline") }
+        val store = AnswerExportStore(backend, this)
+        val key = AnswerExportStore.key("s1", "m1")
+        fun apply(mark: Long, page: String?) = store.reconcileHistory(
+            "s1", listOf(MessageDto("m1", "ASSISTANT", savedPageId = page)), mark,
+        ).single().savedPageId
+        val saving = store.save("s1", "m1", "A", "2026-11-14")
+        assertEquals("new", apply(store.beginHistory(), "new"))
+        assertEquals(AnswerSave.Saving, store.saves.value[key])
+        backend.gate!!.complete(Unit)
+        saving.await()
+        assertEquals(AnswerSave.Saved("new"), store.saves.value[key])
+        val beforeTrash = store.beginHistory()
+        store.setPageAvailability(setOf("new"), false)
+        assertEquals(null, apply(beforeTrash, "new"))
+        val beforeRestore = store.beginHistory()
+        store.setPageAvailability(setOf("new"), true)
+        assertEquals("new", apply(beforeRestore, null))
+        val beforeSwitch = store.beginHistory()
+        store.clearForIdentityChange()
+        apply(beforeSwitch, "new")
+        assertTrue(store.saves.value.isEmpty())
+    }
+
+    @Test
+    fun `identity changes skip queued saves and generation before any network call`() = runTest {
+        val backend = FakeBackend().apply { gate = CompletableDeferred() }
+        val store = AnswerExportStore(backend, this)
+        val saving = store.save("s1", "m1", "Hi", "2026-11-14")
+        store.createPage("s1", null, "2026-11-14")
+        store.clearForIdentityChange()
+        backend.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(AnswerSaveResult.Pending, saving.await())
+        assertTrue(store.saves.value.isEmpty())
+        assertTrue(store.pageJobs.value.isEmpty())
+        assertTrue(backend.saves.isEmpty())
+        assertTrue(backend.pages.isEmpty())
     }
 
     @Test

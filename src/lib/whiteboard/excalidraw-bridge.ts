@@ -23,6 +23,7 @@ type HistoryLike = {
 };
 export type ExcalidrawAppLike = {
   actionManager: ActionManagerLike;
+  getElementAtPosition?: (x: number, y: number) => { id: string } | null;
   text?: { startTextEditing?: StartTextEditing };
   history?: HistoryLike;
 };
@@ -39,6 +40,8 @@ export type WhiteboardActions = {
   run: (name: string, value?: unknown) => boolean;
   has: (name: string) => boolean;
   ready: () => boolean;
+  // 枠による切り取りと重なり順を含む、キャンバス自身のヒット判定。
+  hitId: (x: number, y: number) => string | null;
   // 図形（container）の文字の編集を始める（思考マップの新しい節）。initialSelection で最初に選んでおく範囲。editor が無ければ false。
   editText: (options: Parameters<StartTextEditing>[0]) => boolean;
   // undo / redo で場面を戻したときに知らせる（片付け処理が取り消し・やり直しの場面を書き換えないため）。
@@ -114,6 +117,10 @@ export function connectWhiteboardActions(api: RegisterableApi, container: HTMLEl
       capture();
       return app !== null;
     },
+    hitId(x, y) {
+      capture();
+      return app?.getElementAtPosition?.(x, y)?.id ?? null;
+    },
     editText(options) {
       capture();
       const start = app?.text?.startTextEditing;
@@ -131,6 +138,21 @@ export function connectWhiteboardActions(api: RegisterableApi, container: HTMLEl
       };
     },
   };
+}
+
+// Excalidraw の group と同じく、編集中のグループの内側にある共通のグループだけを見る。
+// 既存のグループと別の図形を同時に選んだときは、さらに外側のグループを作れる。
+type GroupMember = { id: string; type: string; frameId?: string | null; containerId?: string | null; groupIds: readonly string[] };
+export function canGroupSelection(selected: readonly GroupMember[], editingGroupId: string | null) {
+  const members = selected.filter((item) => item.type !== "text" || !item.containerId);
+  if (members.length < 2) return false;
+  const frames = new Set(members.filter((item) => item.type === "frame").map((item) => item.id));
+  if (frames.size && members.some((item) => item.frameId && frames.has(item.frameId))) return false;
+  for (const id of members[0].groupIds) {
+    if (id === editingGroupId) break;
+    if (members.every((item) => item.groupIds.includes(id))) return false;
+  }
+  return true;
 }
 
 function isApp(value: unknown): value is ExcalidrawAppLike {

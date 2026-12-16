@@ -173,6 +173,12 @@ final class AiConsentTests: XCTestCase {
         XCTAssertFalse(env.aiConsent.isPromptPresented)
         XCTAssertNil(env.notes.state.aiGenerate)
 
+        router.openAiGenerate(AiGenerateTarget(kind: .slides, prompt: "Old account", autoStart: true))
+        env.notes.onIdentityChanged()
+        env.aiConsent.allow()
+        XCTAssertNil(env.notes.state.aiGenerate)
+        env.aiConsent.setGranted(false)
+
         router.openSlidesWizard(.new())
         XCTAssertTrue(env.aiConsent.isPromptPresented)
         XCTAssertNil(env.notes.state.slidesWizard)

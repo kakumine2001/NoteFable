@@ -4,7 +4,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ findFirst: vi.fn(), canvas: vi.fn(), createProposal: vi.fn(), apply: vi.fn(), view: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({
   databaseSchema: "notefable",
-  prisma: { notePage: { findFirst: mocks.findFirst }, noteCanvas: { findFirst: mocks.canvas }, noteProposal: { create: mocks.createProposal } },
+  prisma: {
+    $queryRaw: async () => {
+      const row = await mocks.findFirst();
+      if (!row) return [];
+      const canvas = row.kind !== "note" ? await mocks.canvas() : null;
+      return [{ ...row, segments: row.canvas?.segments, data: canvas?.data }];
+    },
+    notePage: { findFirst: mocks.findFirst }, noteCanvas: { findFirst: mocks.canvas }, noteProposal: { create: mocks.createProposal },
+  },
 }));
 vi.mock("@/lib/note-embeddings", () => ({ AI_SEMANTIC_THRESHOLD: 0.32, scheduleNoteEmbeddingBackfill: vi.fn(), scheduleNoteEmbeddingSync: vi.fn(), semanticSearchNotes: vi.fn() }));
 // 提案の縮小画像はファイル置き場に置く（ここでは置いたことだけを記録する）。

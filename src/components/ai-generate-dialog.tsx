@@ -33,7 +33,7 @@ import {
   type AiGenerateKind,
   type NoteGenerateStyle,
 } from "@/lib/ai-generate";
-import { newAiGenerateDraft, type AiGenerateDraft } from "@/lib/ai-generate-draft";
+import { hasGenerationContent, type AiGenerateDraft } from "@/lib/ai-generate-draft";
 import {
   AI_GENERATE_NOTE_FAILED,
   aiGenerateBack,
@@ -564,16 +564,6 @@ export function AiGenerateDialog({
 
 // ---- ① メイン入力面（プロンプト主役 + 種別選択 + コンテキスト別オプション） ----
 
-function hasDraftContent(draft: AiGenerateDraft): boolean {
-  const fresh = newAiGenerateDraft(draft.kind);
-  return Boolean(draft.prompt.trim())
-    || draft.notes.length > 0
-    || Boolean(draft.slidesOutline)
-    || draft.language !== fresh.language
-    || draft.noteStyle !== fresh.noteStyle
-    || JSON.stringify(draft.slidesOptions) !== JSON.stringify(fresh.slidesOptions);
-}
-
 function setSlidesOptions(patch: Partial<SlidesOptions>) {
   updateAiGenerateDraft((draft) => ({
     ...draft,
@@ -866,7 +856,7 @@ function ComposeView({
 
       <div className="ai-gen-footer">
         <p className="slides-wizard-note">{t("This counts as 1 chat message.")}</p>
-        {hasDraftContent(draft) && (
+        {hasGenerationContent(draft) && (
           <button type="button" className="notion-button slides-wizard-reset" disabled={working} onClick={startOverAiGenerate}>
             {t("Start over")}
           </button>

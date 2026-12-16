@@ -164,6 +164,7 @@ internal fun ChatScreen(
     /** 改当前聊天的图标。 */
     onChangeIcon: (String?) -> Unit,
     account: AccountUiState = AccountUiState(),
+    onRetrySession: () -> Unit = {},
     onSignIn: () -> Unit = {},
     onDismissGuestLimit: () -> Unit = {},
     onDismissUpgradeLimit: () -> Unit = {},
@@ -366,8 +367,9 @@ internal fun ChatScreen(
                 onInputChange = onInputChange,
                 sending = state.sending,
                 stopping = state.stopping,
-                canSend = !state.messagesLoading && !state.messagesFailed && state.filesError == null && state.upload == null &&
-                    state.importing == 0 && !state.uploadsPending,
+                checkingSession = state.checkingSession,
+                retrySession = account.retrySession,
+                canSend = state.canStartTurn && state.filesError == null && state.importing == 0 && !state.uploadsPending,
                 modelLabel = state.selectedModel?.label,
                 effortLabel = state.selectedReasoning?.let { reasoningLabel(it) },
                 files = state.files,
@@ -380,7 +382,8 @@ internal fun ChatScreen(
                 placeholderOverride = hubProject?.takeIf { onProjectHub && !state.imageMode }?.let {
                     stringResource(R.string.sb_ask_in_project, it.name)
                 },
-                error = state.filesError?.let { attachErrorText(it) } ?: when (val notice = state.notice) {
+                error = if (account.retrySession) stringResource(R.string.signin_error_offline)
+                else state.filesError?.let { attachErrorText(it) } ?: when (val notice = state.notice) {
                     is ComposerNotice.Rejected -> attachErrorText(notice.error)
                     ComposerNotice.UploadFailed -> stringResource(R.string.upload_attachment_failed)
                     ComposerNotice.LoadFailed -> stringResource(R.string.messages_load_failed)
@@ -394,7 +397,7 @@ internal fun ChatScreen(
                         if (notice.detail == CONNECTION_FAILED) stringResource(R.string.check_connection) else rememberSystemText().localize(notice.detail)
                     null -> null
                 },
-                onSend = { onSend(input) },
+                onSend = { if (account.retrySession) onRetrySession() else onSend(input) },
                 onStop = onStop,
                 onModelClick = { sheetOpen = true },
                 onAddClick = { attachOpen = true },
@@ -703,7 +706,8 @@ private fun MessageList(
                     CompositionLocalProvider(LocalChatFindRow provides findRow) {
                         Box(Modifier.revealFlash(flash?.takeIf { it.messageId == message.id })) {
                             if (message.role == MessageRole.User) {
-                                UserTurn(message, canEdit, state.rejectedEdit?.takeIf { it.messageId == message.id }?.text)
+                                val rejected = state.rejectedEdit?.takeIf { it.messageId == message.id }
+                                UserTurn(message, canEdit, rejected?.text, if (rejected != null) state.rejectedEditToken else 0L)
                             } else {
                                 val turnState = if (index == state.messages.lastIndex) activeReplyCharacterState else CharacterState.Idle
                                 AssistantTurn(message, modelLabel.takeIf { !isImageAnswer }, turnState)
@@ -835,13 +839,13 @@ internal val AssistantModelLabel get() = RoleLabelBase.copy(fontFamily = FontFam
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun UserTurn(message: UiMessage, canEdit: Boolean, editDraft: String?) {
+private fun UserTurn(message: UiMessage, canEdit: Boolean, editDraft: String?, editToken: Long = 0L) {
     // 提问上方没有标签（网页只给回答显示"NoteFable · 模型名"）。
     // 与网页 / iOS 及主流 AI 客户端一致：整体靠行尾对齐，图片/文件/页面独立排在文字气泡上方，纯图不出空气泡。
     val actions = LocalTurnActions.current
     // 正在这条提问里直接改写（网页 chat-message.tsx 的 editing）。
-    // 被拒绝的改写（editDraft）回来时，编辑框带着那段文字重新打开。
-    var editing by rememberSaveable(message.key, editDraft) { mutableStateOf(editDraft != null) }
+    // 被拒绝的改写（editDraft）回来时，编辑框带着那段文字重新打开（editToken 区分连续同文案失败）。
+    var editing by rememberSaveable(message.key, editDraft, editToken) { mutableStateOf(editDraft != null) }
     val images = message.attachments.filter { it.dataUrl != null && it.mimeType.startsWith("image/") }
     val files = message.attachments.filterNot { it in images }
 
@@ -1064,6 +1068,8 @@ private fun Composer(
     onInputChange: (String) -> Unit,
     sending: Boolean,
     stopping: Boolean,
+    checkingSession: Boolean,
+    retrySession: Boolean,
     canSend: Boolean,
     modelLabel: String?,
     effortLabel: String?,
@@ -1173,7 +1179,10 @@ private fun Composer(
                             val isFileUri = uri != null && (uri.scheme == "content" || uri.scheme == "file")
                             isFileUri.also { if (it) files += uri!! }
                         }
-                        if (files.isNotEmpty() && upload == null && !voice.active) onPasteFiles(files, content)
+                        if (files.isNotEmpty()) {
+                            if (upload == null && !voice.active) onPasteFiles(files, content)
+                            else releaseKeyboardContentPermission(content)
+                        }
                         rest
                     },
                 textStyle = TextStyle(fontSize = 16.sp, lineHeight = 24.sp, color = Sm.Text),
@@ -1201,7 +1210,7 @@ private fun Composer(
                 Box(
                     Modifier.size(40.dp).clip(RoundedCornerShape(4.8.dp))
                         .combinedClickable(
-                            enabled = upload == null,
+                            enabled = upload == null && !checkingSession,
                             onClick = onAddClick,
                             onLongClick = onLongAddClick,
                         )
@@ -1226,7 +1235,8 @@ private fun Composer(
                 SendButton(
                     sending,
                     // 已经按了停止、在等回答结束时不能再点。
-                    enabled = if (sending) !stopping else canSend && input.isNotBlank(),
+                    enabled = if (sending) !stopping else retrySession || (canSend && input.isNotBlank()),
+                    retry = retrySession,
                     onClick = if (sending) onStop else onSend,
                 )
             }
@@ -1260,8 +1270,8 @@ private fun ModelPill(label: String, effort: String?, onClick: () -> Unit) {
 // 发送键：40 的圆；可发送时深色底白箭头（箭头 24、描边 2.1），不可发送时 .08 灰底、.36 灰箭头。
 // 生成中换成停止键：深色底的白色实心方块（网页 lucide Square 16、填充：边长 12、圆角 1.3）。
 @Composable
-private fun SendButton(sending: Boolean, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val label = stringResource(if (sending) R.string.stop else R.string.send)
+private fun SendButton(sending: Boolean, enabled: Boolean, onClick: () -> Unit, retry: Boolean, modifier: Modifier = Modifier) {
+    val label = stringResource(if (sending) R.string.stop else if (retry) R.string.retry else R.string.send)
     Box(
         modifier.size(40.dp).clip(CircleShape).background(if (enabled) Sm.Ink else Sm.Hover)
             .clickable(enabled = enabled, onClick = onClick)

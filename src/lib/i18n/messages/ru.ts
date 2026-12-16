@@ -1069,6 +1069,7 @@ export const ru: Record<string, string> = {
   "Grid view": "Сетка",
   "Text box": "Текстовое поле",
   "Upload image": "Загрузить изображение",
+  "From chat “{title}” · {date}": "Из чата «{title}» · {date}",
   "From chats": "Из чатов",
   "Generate with AI": "Создать с помощью ИИ",
   "Design": "Оформление",

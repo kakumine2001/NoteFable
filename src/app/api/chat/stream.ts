@@ -40,7 +40,7 @@ import {
   routeFailureKind,
   type ResponsesStreamEvent,
 } from "./wire";
-import { newAnswerId, saveAssistant, saveGeneratedTitle } from "./persistence";
+import { newAnswerId, saveAssistant, saveGeneratedTitle, SessionGoneError } from "./persistence";
 import { openProviderStream } from "./providers";
 import { createToolRunner, resolveSelectionContext } from "./tool-runner";
 import { splitQuotedMessage } from "@/lib/chat-quote";
@@ -149,6 +149,8 @@ export function streamChatAnswer(
   else request.signal.addEventListener("abort", stopOnDisconnect, { once: true });
   // 「停止」を押して止まったか。切断とは扱いが違う：停止は届いた分をそのまま回答として残し、切断は途中で失敗した回答として残す。
   let userStopped = false;
+  // 生成中に別の端末で会話自体が削除されたか（停止とは別に扱い、削除済みの会話へ保存を試みない）。
+  let sessionDeleted = false;
 
   // 保存の 1 回目が DB に届いたのに応答だけ失われたとき、送り直しで同じ回答を 2 つ作らないよう、行の ID を先に決めておく。
   const answerId = newAnswerId();
@@ -176,7 +178,15 @@ export function streamChatAnswer(
             // 保存に入ったあとの停止は見ない（保存の失敗を停止として扱って、失敗文を隠さないように）。
             // ほかの理由（期限・切断）で止めたあと、失敗の処理に入ったあとに届いた停止も見ない。
             // 止めた理由は先に来た 1 つだけにする（期限・失敗の扱いと停止の扱いが混ざらないように）。
-            if (settled || savingAnswer || stop.signal.aborted || (row?.stopRequestedAt?.getTime() ?? 0) === stopBaseline) return;
+            if (settled || savingAnswer || stop.signal.aborted) return;
+            if (!row) {
+              sessionDeleted = true;
+              proposalsClosed = true;
+              toolCutoff.abort();
+              stop.abort();
+              return;
+            }
+            if ((row.stopRequestedAt?.getTime() ?? 0) === stopBaseline) return;
             userStopped = true;
             stop.abort();
           })
@@ -244,6 +254,8 @@ export function streamChatAnswer(
       const stats = newAnswerStats();
       let outcome = "completed";
       try {
+        // 前処理の間にすでに切断されていたら、上流への要求を始めずに終了する。
+        stop.signal.throwIfAborted();
         // 使ったプロジェクトの指示とノートを、最初の途中経過として流す。回答と一緒に保存され、再読み込み後も出典を見られる。
         const contextEvent = projectContext
           ? contextActivityEvent({
@@ -432,9 +444,9 @@ export function streamChatAnswer(
 
         while (true) {
           const { done, value } = await reader.read();
-          // 止められたあとに届いた分は、本文に足さない。
+          // 止められたあとに届いた分は、本文に足さない。done でも buffer に残った未フラッシュのツール途中経過は流す。
           if (stop.signal.aborted) {
-            if (!done) await drainAfterStop(value);
+            if (!sessionDeleted) await drainAfterStop(done ? undefined : value);
             throw new Error(CONNECTION_CLOSED_MESSAGE);
           }
           if (done) break;
@@ -561,6 +573,7 @@ export function streamChatAnswer(
         request.signal.removeEventListener("abort", stopOnDisconnect);
         endDrainTimer();
         const userStoppedFirst = userStopped;
+        const sessionDeletedFirst = sessionDeleted || error instanceof SessionGoneError;
         const deadlineFirst = deadlineReached;
         const abortedFirst = stop.signal.aborted;
         // 回答に付ける提案の一覧を締める（読み取りを止めるのを待つ間に終わった提案も足さない）。
@@ -576,6 +589,12 @@ export function streamChatAnswer(
         if (stagedImage) {
           await refundUsage(stagedImage.ticket);
           await releaseUnsavedImages([stagedImage.attachment.imageStoragePath], sessionId);
+        }
+        if (sessionDeletedFirst) {
+          outcome = "session_deleted";
+          if (!delivered && !proposalIds.length) await refundUsage(usageTicket);
+          await titleTask;
+          return;
         }
         // 画像の書き方を決めるために待っていた末尾も、届いた本文として流して残す（閉じていない書き方はリンク側に倒してある）。
         // 停止・切断のあとは流さない（停止のあとに本文を足さない。利用者に見えなかった末尾は保存も数えもしない）。期限は読み手がいるので流す。

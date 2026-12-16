@@ -1,7 +1,25 @@
 import { describe, expect, it, vi } from "vitest";
 import type { NotePage } from "@/types/notes";
-import { createEmbedApi, installEmbedApi, pageMeta, parseAppIcon, parsePageSettings, parseUpdatedPage, postToNative, readNativeAppIcon, readNativeLanguage, readNativeTheme, toEmbedSaveState, type NativeMessage } from "./native-bridge";
+import { createEmbedApi, installEmbedApi, pageMeta, parseAiGenerateRequest, parseAppIcon, parsePageSettings, parseUpdatedPage, postToNative, readNativeAppIcon, readNativeLanguage, readNativeTheme, toEmbedSaveState, type NativeMessage } from "./native-bridge";
 import { fetchWorkspacePageList, resetWorkspacePageListForTests } from "./workspace-page-list";
+
+describe("native generation handoff", () => {
+  it("binds a recovery draft to its opening without arming a submit", () => {
+    const openId = "opening-1";
+    const original = { action: "open", kind: "slides", groupId: "g", openId, prompt: "My topic", autoStart: true };
+    expect(parseAiGenerateRequest(original)).toMatchObject(original);
+    const fallback = { kind: "slides", prompt: "My topic" };
+    expect(parseAiGenerateRequest(JSON.stringify({ action: "open", groupId: "g", openId, fallback }))).toMatchObject({
+      action: "open", openId, groupId: "g", fallback, kind: null, prompt: null, autoStart: false,
+    });
+    expect(parseAiGenerateRequest({ action: "open", fallback })).toBeNull();
+    expect(parseAiGenerateRequest({ action: "open", openId: "x", fallback })).toBeNull();
+    expect(parseAiGenerateRequest({ action: "open", openId, fallback: { kind: "unsupported" } })).toBeNull();
+    expect(parseAiGenerateRequest({ action: "open", openId, fallback, autoStart: true })).toBeNull();
+    expect(parseAiGenerateRequest({ action: "open", openId, fallback: { prompt: "a".repeat(1999) + "😀" } }))
+      .toMatchObject({ fallback: { prompt: "a".repeat(1999) } });
+  });
+});
 
 describe("readNativeAppIcon", () => {
   const postMessage = () => {};

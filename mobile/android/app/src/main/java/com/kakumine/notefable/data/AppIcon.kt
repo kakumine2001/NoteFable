@@ -99,8 +99,14 @@ fun appIconImageBytes(icon: String): ByteArray? {
  * 存不进去或传入非法值时 [save] 返回 false、显示的图标不变（网页 saveAppIcon）。
  */
 class AppIconStore(read: () -> String?, private val write: (String?) -> Boolean) {
-    private val state = MutableStateFlow(normalizeAppIcon(runCatching(read).getOrNull()))
+    private var stored = normalizeAppIcon(runCatching(read).getOrNull())
+    private val state = MutableStateFlow(stored)
     val icon: StateFlow<String?> = state.asStateFlow()
+
+    // 会话过期或冷启动尚未核实归属时不展示账号图片，仍保留原账号的离线选择。
+    internal fun setHidden(hidden: Boolean) {
+        state.value = if (hidden) null else stored
+    }
 
     fun save(icon: String?): Boolean {
         val next: String? = when {
@@ -112,6 +118,7 @@ class AppIconStore(read: () -> String?, private val write: (String?) -> Boolean)
             }
         }
         if (!runCatching { write(next) }.getOrDefault(false)) return false
+        stored = next
         state.value = next
         return true
     }

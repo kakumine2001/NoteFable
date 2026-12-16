@@ -22,9 +22,10 @@ describe("auto-save snapshot SQL", () => {
     expect(values).toEqual(["n1", "mine", 7]);
   });
 
-  it("copies only an owned, live note whose stored version is the one being overwritten", () => {
+  it("copies only an owned, live note whose stored version is the one being overwritten, skipping locked canvases", () => {
     const text = flat(snapshotSql(input).sql);
     expect(text).toContain('WHERE p."id" = ? AND p."userId" = ? AND p."version" = ? AND p."deletedAt" IS NULL');
+    expect(text).toContain(`AND (p."kind" = 'note' OR p."locked" = false)`);
   });
 
   it("skips empty notes without risking an error on a non-array blocks value", () => {

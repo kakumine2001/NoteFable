@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowUp, History, Image as ImageIcon, RotateCw, SquarePen, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type KeyboardEvent, type UIEvent } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type KeyboardEvent, type UIEvent } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { VoiceComposerActions } from "@/components/voice-input-bar";
 import { AppIcon } from "@/components/app-icon";
@@ -20,7 +20,7 @@ import { composeQuotedMessage, splitQuotedMessage } from "@/lib/chat-quote";
 import { cleanupClientUploads, uploadOptionalChatFile } from "@/lib/client-chat-upload";
 import { useChatAttachmentsState } from "@/lib/workspace-page/use-chat-attachments";
 import { EagerUploads, failedStorageLimit, failedUploadMessage } from "@/lib/eager-uploads";
-import { subscribeCrossTabIdentityChange } from "@/lib/web-identity";
+import { getIdentityRevision, identityFetch, isIdentityCurrent, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
 import { GuestLimitPrompt, StorageLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
 import { keepRejectedDraft, savePendingDraft, takePendingDraft, takePendingDraftSelection, takeReloadDraft, useKeepDraftOnLeave, useKeepDraftOnReload } from "@/lib/pending-draft";
@@ -252,23 +252,29 @@ async function streamChat(
   body: FormData,
   onSession: (id: string) => void,
   onChunk: (chunk: string, activity: ActivityEvent[], elapsedMs: number) => void,
+  options: { signal: AbortSignal; isCurrent: () => boolean },
 ): Promise<{ streamFailed: boolean; done: ChatStreamDone | null }> {
   const startedAt = Date.now();
   const canAutoApply = body.get("autoApply") === "1";
   try {
-    const response = await fetch("/api/chat", { method: "POST", body });
+    const response = await identityFetch("/api/chat", { method: "POST", body, signal: options.signal });
+    if (!options.isCurrent()) {
+      void response.body?.cancel().catch(() => undefined);
+      return { streamFailed: false, done: null };
+    }
     if (!response.ok || !response.body) {
       const data = await response.json().catch(() => ({}));
       throw sendErrorFrom(response.status, data, msg("Failed to send the request."));
     }
     const id = response.headers.get("X-Session-Id");
-    if (id) onSession(id);
+    if (id && options.isCurrent()) onSession(id);
 
     return await readChatEventStream(response.body, (chunk, activity, receivedAt) => {
+      if (!options.isCurrent()) return;
       onChunk(chunk, activity, receivedAt - startedAt);
-    });
+    }, { isCurrent: options.isCurrent });
   } finally {
-    if (canAutoApply) markWorkspacePageListMutated();
+    if (canAutoApply && options.isCurrent()) markWorkspacePageListMutated();
   }
 }
 
@@ -409,7 +415,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   // 添付の容量が足りずに断られたとき。アプリに埋め込んだ画面では、案内を出せるアプリならアプリの画面に任せる。
   const [storageLimit, setStorageLimit] = useState<StorageLimitError | null>(null);
   // 次の発言に添付するファイルとノート。送信が受け付けられたら空にする。
-  const { files, setFiles, filesRef, pendingPastesRef, uploads, uploadsPending, storageLimitHandlerRef, uploadsEpoch, setUploadsEpoch } = useChatAttachmentsState();
+  const { files, setFiles, filesRef, pendingPastesRef, uploads, uploadsPending, storageLimitHandlerRef } = useChatAttachmentsState();
   useEffect(() => { filesRef.current = files; }, [files, filesRef]);
   const [attachedPages, setAttachedPages] = useState<AttachedPage[]>([]);
   const [pageDialogOpen, setPageDialogOpen] = useState(false);
@@ -433,23 +439,15 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       if (!event.persisted) uploads.dispose();
     };
     window.addEventListener("pagehide", onPageHide);
-    // 入力欄で上げ終わった添付は前の身元の凭证なので、片付けて新しい身元で上げ直す（/app の入力欄と同じ）。
-    const unsubscribe = subscribeCrossTabIdentityChange(() => {
-      uploads.dispose();
-      uploads.activate();
-      setUploadsEpoch((current) => current + 1);
-    });
     return () => {
       window.removeEventListener("pagehide", onPageHide);
-      unsubscribe();
       uploads.dispose();
     };
-  }, [uploads, setUploadsEpoch]);
-  // 外れた添付は片付け、まだ上げていない添付は上げる（読めないモデルのときに付けた画像は、読めるモデルに戻したら上げる。
-  // 別タブのログインで片付けた添付も）。
+  }, [uploads]);
+  // 外れた添付は片付け、まだ上げていない添付は上げる（読めないモデルのときに付けた画像は、読めるモデルに戻したら上げる）。
   useEffect(() => {
     uploads.sync(files, uploadEligible);
-  }, [uploads, files, uploadEligible, uploadsEpoch]);
+  }, [uploads, files, uploadEligible]);
   // 作ったプレビュー用の URL（発言の中のサムネイルもこの URL を使う）。外したファイルの分はその場で、残りはノートを離れるときに解放する。
   // File そのものは持たない（外したファイルの中身をメモリに残さない）。
   const previewUrlsRef = useRef(new Set<string>());
@@ -457,9 +455,11 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     const urls = previewUrlsRef.current;
     return () => { for (const url of urls) URL.revokeObjectURL(url); };
   }, []);
-  // 一度でも未ログインの上限に達したら、以後ページを離れるとき（サイドバーからのログインも含む）入力欄の本文を預ける。
+  // A rejected question stays recoverable until it is sent or erased.
   const guestLimitHitRef = useRef(false);
   const inputValueRef = useRef("");
+  const restoredPrefix = useRef("");
+  const keepTextOnly = useRef(false);
   // 選んだ範囲はこの画面の状態で、再読み込みやノートの切り替えで消える。預けるときは引用として本文に入れ、
   // 戻したあと「これを書き直して」がノート全体に向かないようにする。文字のない図形・矢印向けに選区 ID も一緒に預ける。
   const selectionRef = useRef(selectionText);
@@ -469,11 +469,33 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     selectionRef.current = selectionText;
     selectionIdsRef.current = selectionIds;
   }, [input, selectionText, selectionIds]);
-  const draftToKeep = (text: string) => (text.trim() ? composeQuotedMessage(selectionRef.current, text) : "");
+  const draftToKeep = (text: string) => (text.trim() ? composeQuotedMessage(keepTextOnly.current ? null : selectionRef.current, text) : "");
+  const draftPrefix = (selection = selectionRef.current, value = inputValueRef.current) => {
+    if (keepTextOnly.current) return "";
+    const quote = composeQuotedMessage(selection, "");
+    const previous = value.startsWith(restoredPrefix.current) ? restoredPrefix.current : "";
+    return (quote ? quote + "\n\n" : "") + previous;
+  };
+  const draftSelection = () => keepTextOnly.current ? [] : selectionIdsRef.current;
+  const saveQuestion = () => {
+    const text = draftToKeep(inputValueRef.current);
+    guestLimitHitRef.current = Boolean(text.trim());
+    savePendingDraft(`note:${noteId}`, text, { persistent: embedded, selectionIds: draftSelection(), quotePrefix: draftPrefix() });
+  };
+  const editQuestion = (text: string) => {
+    if (!text.startsWith(restoredPrefix.current)) restoredPrefix.current = "";
+    if (!text.trim() && guestLimitHitRef.current) {
+      guestLimitHitRef.current = false;
+      keepTextOnly.current = false;
+      savePendingDraft(`note:${noteId}`, "", { persistent: embedded });
+    }
+    setInput(text);
+    if (outcome === "error") flashOutcome(null);
+  };
   const composerMountedRef = useKeepDraftOnLeave(
     `note:${noteId}`,
     () => (guestLimitHitRef.current ? draftToKeep(inputValueRef.current) : null),
-    { persistent: embedded, getSelectionIds: () => selectionIdsRef.current },
+    { persistent: embedded, getSelectionIds: draftSelection, getQuotePrefix: draftPrefix },
   );
   // 上限の案内は一度に 1 つだけ出す（Android / iOS と同じく、新しく断られた理由に置き換える）。
   const showLimitPrompt = (next: { guest?: boolean; upgrade?: boolean; storage?: StorageLimitError }) => {
@@ -486,7 +508,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   const showStorageLimit = (error: StorageLimitError, { inline = false } = {}) => {
     if (error.tier !== "pro") guestLimitHitRef.current = true;
     if (embedded && error.tier !== "pro" && inputValueRef.current.trim()) {
-      savePendingDraft(`note:${noteId}`, draftToKeep(inputValueRef.current), { persistent: true, selectionIds: selectionIdsRef.current });
+      saveQuestion();
     }
     if (embedded && composerMountedRef.current && nativeCanShowStorageLimit() && postToNative({ type: "storageLimit", tier: error.tier, used: error.used, limit: error.limit })) {
       showLimitPrompt({});
@@ -497,7 +519,10 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   };
   // 上げる途中で容量が足りないと分かったら、送ったときと同じ案内を出す（タイルは失敗の表示になる）。
   useEffect(() => {
-    storageLimitHandlerRef.current = (error) => showStorageLimit(error, { inline: true });
+    storageLimitHandlerRef.current = (error) => {
+      if (!embedded && !isIdentityCurrent(getIdentityRevision())) return;
+      showStorageLimit(error, { inline: true });
+    };
   });
   const showUsageLimit = (limitError: UsageLimitError) => {
     if (limitError.tier !== "pro") guestLimitHitRef.current = true;
@@ -519,16 +544,19 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   // アプリの WebView はログイン成功時に破棄・再作成される（pagehide が走らないこともある）ため、
   // 上限到達後は下書きと選区 ID の変化をその都度 localStorage に反映しておく。
   const selectionIdsKey = selectionIds.join(",");
+  // A cancelled redirect can leave this panel alive. A new selection on the
+  // same page belongs to the next question, not the identity that was reset.
+  useLayoutEffect(() => { keepTextOnly.current = false; }, [selectionText, selectionIdsKey]);
+  const syncPendingQuestion = useEffectEvent(saveQuestion);
   useEffect(() => {
-    if (!embedded || !guestLimitHitRef.current) return;
-    savePendingDraft(`note:${noteId}`, input.trim() ? composeQuotedMessage(selectionRef.current, input) : "", {
-      persistent: true,
-      selectionIds: selectionIdsRef.current,
-    });
+    if (embedded && guestLimitHitRef.current) syncPendingQuestion();
   }, [embedded, noteId, input, selectionIdsKey]);
   const lastOpenSignalRef = useRef(openSignal);
   const [seconds, setSeconds] = useState(0);
   const sessionId = useRef("");
+  const identityAbortRef = useRef(new AbortController());
+  const resetGenerationRef = useRef(0);
+  const activeTurnsRef = useRef(new Set<string>());
   // 保存の完了待ちも含めて、送信中は次の送信を受け付けない（連打で会話が 2 つできないように）。
   const sending = useRef(false);
   // 一番下まで読んでいる間だけ、新しい文字に合わせて下へ追従する（上へ戻って読めるように）。
@@ -537,12 +565,13 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   const listRef = useRef<HTMLDivElement>(null);
   // 生成中の回答の届いた分（chat-stream-store.ts）。届くたびにパネル全体を描き直さないよう、state の外に置く。
   // 描き直すのは生成中の 1 件の発言だけ。終わったら発言の一覧へ移す（commitLiveReply）。
-  const [chatStream] = useState<ChatStreamContextValue>(() => ({
+  const onLiveRender = useCallback(() => {
+    const list = listRef.current;
+    if (list && stick.current) list.scrollTop = list.scrollHeight;
+  }, []);
+  const [chatStream, setChatStream] = useState<ChatStreamContextValue>(() => ({
     store: createChatStreamStore(),
-    onLiveRender: () => {
-      const list = listRef.current;
-      if (list && stick.current) list.scrollTop = list.scrollHeight;
-    },
+    onLiveRender,
   }));
   // 生成中の回答が何か出し始めたか。届くたびではなく、出し始めたときに 1 回だけ描き直す（AI キャラクターの「考え中」→「返答中」）。
   const liveReplyId = streaming ? activeTurnAssistantId : null;
@@ -612,7 +641,9 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     // 上限の案内からログインして戻ってきたら、このノートで送れなかった本文を入力欄へ戻す。
     // 分割表示で隠れている間は取り出さない（見えない入力欄に入れると、預けた本文が失われる）。
     if (hidden) return;
-    const pending = takePendingDraft(`note:${noteId}`);
+    const pending = takePendingDraft(`note:${noteId}`, (prefix) => {
+      if (!inputValueRef.current) restoredPrefix.current = prefix;
+    });
     const pendingSelectionIds = takePendingDraftSelection(`note:${noteId}`).filter(isSelectionId).slice(0, MAX_SELECTION_IDS);
     // コードのダウンロードに失敗して勧めた再読み込みのあとなら、そのとき入力欄にあった本文を戻す（同じ URL の再読み込みだけ）。
     const reloaded = takeReloadDraft(`note:${noteId}`);
@@ -643,8 +674,10 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   async function loadChats() {
     const patchMark = chatsPatchRef.current;
     const generation = getPageAssistantGeneration();
+    const identityRev = getIdentityRevision();
+    const resetGen = resetGenerationRef.current;
     const result = await fetchNoteChats(noteId);
-    if (generation !== getPageAssistantGeneration()) return null;
+    if (generation !== getPageAssistantGeneration() || resetGen !== resetGenerationRef.current || (!embedded && !isIdentityCurrent(identityRev))) return null;
     if (chatsPatchRef.current !== patchMark && chatsRef.current) return chatsRef.current;
     if (result.status !== "ok") { setChatsFailed(true); return null; }
     const list = result.chats;
@@ -905,27 +938,72 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   const historyWarmTimer = useRef(0);
   useEffect(() => () => window.clearTimeout(historyWarmTimer.current), []);
 
-  // 控えを捨てるだけでは、開いたままのパネルに前の利用者の会話や送信予約が残る。
+  const resetForIdentityChange = () => {
+    window.clearTimeout(historyWarmTimer.current);
+    resetGenerationRef.current += 1;
+    identityAbortRef.current.abort();
+    identityAbortRef.current = new AbortController();
+    for (const id of activeTurnsRef.current) notePanelTurns.delete(id);
+    activeTurnsRef.current.clear();
+    // 前の身元の添付ファイル・貼り付け待ち・アップロードをすべて破棄し、新しい身元へ再アップロードしない。
+    pendingPastesRef.current.clear();
+    const oldFiles = filesRef.current;
+    for (const { previewUrl } of oldFiles) if (previewUrl) previewUrlsRef.current.delete(previewUrl);
+    revokeUploadPreviews(oldFiles);
+    filesRef.current = [];
+    setFiles([]);
+    uploads.dispose();
+    uploads.activate();
+    setAttachedPages([]);
+    setPageDialogOpen(false);
+    // The workspace may unmount immediately after this reset. Keep only the
+    // author's rejected text, scoped to the old page, without a selection.
+    if (guestLimitHitRef.current) {
+      const prefix = restoredPrefix.current;
+      if (prefix && inputValueRef.current.startsWith(prefix)) {
+        inputValueRef.current = inputValueRef.current.slice(prefix.length);
+        setInput(inputValueRef.current);
+      }
+      restoredPrefix.current = "";
+      keepTextOnly.current = true;
+      saveQuestion();
+    }
+    showLimitPrompt({});
+    setUploadProgress(null);
+    setNotice("");
+    flashOutcome(null);
+    setRestoredSelectionIds([]);
+    onClearSelection?.();
+    sending.current = false;
+    setStreaming(false);
+    setBusy(false);
+    setActiveTurnAssistantId(null);
+    setChatStream({ store: createChatStreamStore(), onLiveRender });
+    chatsRef.current = null;
+    setChats(null);
+    setChatsFailed(false);
+    setHistoryOpen(false);
+    setError("");
+    resetChat();
+    restored.current = false;
+    if (!open) return;
+    setLoading(true);
+    const seq = loadSeq.current;
+    queueMicrotask(() => {
+      if (!composerMountedRef.current || loadSeq.current !== seq) return;
+      restored.current = true;
+      void firstOpenRef.current();
+    });
+  };
+  const resetForIdentityChangeRef = useRef(resetForIdentityChange);
+  useEffect(() => { resetForIdentityChangeRef.current = resetForIdentityChange; });
+
+  // 控えを捨てるだけでは、開いたままのパネルに前の利用者の会話・添付・進行中送信・送信予約が残る。
   // 新しい会話どうしはどちらも ID が空なので、送り先の一致だけでは区別できない。
   useEffect(() => {
-    const unsubscribe = subscribePageAssistantReset(() => {
-      window.clearTimeout(historyWarmTimer.current);
-      chatsRef.current = null;
-      setChats(null);
-      setChatsFailed(false);
-      setHistoryOpen(false);
-      setError("");
-      resetChat();
-      restored.current = false;
-      if (!open) return;
-      setLoading(true);
-      const seq = loadSeq.current;
-      queueMicrotask(() => {
-        if (!composerMountedRef.current || loadSeq.current !== seq) return;
-        restored.current = true;
-        void firstOpenRef.current();
-      });
-    });
+    const onIdentityReset = () => resetForIdentityChangeRef.current();
+    const unsubscribeReset = subscribePageAssistantReset(onIdentityReset);
+    const unsubscribeCrossTab = embedded ? () => {} : subscribeCrossTabIdentityChange(onIdentityReset);
     function onDeleted(event: Event) {
       const id = (event as CustomEvent<{ id?: string }>).detail?.id;
       if (!id) return;
@@ -937,11 +1015,12 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     }
     window.addEventListener(NOTE_CHAT_DELETED_EVENT, onDeleted);
     return () => {
-      unsubscribe();
+      unsubscribeReset();
+      unsubscribeCrossTab();
       window.removeEventListener(NOTE_CHAT_DELETED_EVENT, onDeleted);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- resetChat は ref と状態の setter だけを使う。
-  }, [open]);
+  }, [embedded]);
   function warmHistoryChat(id: string, delay: number) {
     window.clearTimeout(historyWarmTimer.current);
     if (embedded || isTouchPrimaryDevice() || sending.current || id === sessionId.current) return;
@@ -950,7 +1029,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   }
 
   function addFiles(incoming: File[]): UploadFile[] {
-    if (busy || !incoming.length) return [];
+    if (busy || !incoming.length || (!embedded && !isIdentityCurrent(getIdentityRevision()))) return [];
     const current = filesRef.current.map(({ file }) => file);
     const problem = getUploadSelectionError(current, incoming, uploadOptions, t);
     setError(problem);
@@ -969,14 +1048,24 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   useEffect(() => { addFilesRef.current = addFiles; });
 
   function handlePasteFiles(pasted: File[]) {
-    if (busy || !pasted.length) return;
+    if (busy || !pasted.length || (!embedded && !isIdentityCurrent(getIdentityRevision()))) return;
     // メモリへ複製する前に枚数・容量・形式の上限を確認し、拒否される大きな貼り付けを読み込まない。
     const current = filesRef.current.map(({ file }) => file);
     const problem = getUploadSelectionError(current, pasted, uploadOptions, t);
     setError(problem);
     if (problem) return;
+    const generation = getPageAssistantGeneration();
+    const identityRev = getIdentityRevision();
+    const resetGen = resetGenerationRef.current;
     const task: Promise<UploadFile[]> = snapshotClipboardFiles(pasted)
-      .then((ready) => (composerMountedRef.current ? addFilesRef.current(ready) : []))
+      .then((ready) => (
+        composerMountedRef.current
+        && generation === getPageAssistantGeneration()
+        && resetGen === resetGenerationRef.current
+        && (embedded || isIdentityCurrent(identityRev))
+          ? addFilesRef.current(ready)
+          : []
+      ))
       .finally(() => {
         pendingPastesRef.current.delete(task);
       });
@@ -1013,8 +1102,17 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     // 送り先は、押したときに画面に出ている会話（"" は新しい会話）。ここで決めて、あとで読み直さない。
     const target = sessionId.current;
     const generation = getPageAssistantGeneration();
-    const sameIdentity = () => generation === getPageAssistantGeneration();
+    const identityRevision = getIdentityRevision();
+    const turnResetGen = resetGenerationRef.current;
+    const identitySignal = identityAbortRef.current.signal;
+    const sameIdentity = () => (
+      !identitySignal.aborted
+      && generation === getPageAssistantGeneration()
+      && turnResetGen === resetGenerationRef.current
+      && (embedded || isIdentityCurrent(identityRevision))
+    );
     const sameTarget = () => sameIdentity() && sessionId.current === target && confirmedRef.current;
+    if (!sameIdentity()) return;
     // 控えから先に見せている会話は、サーバーが確かめるまで送らずに預かる（確かめた会話が同じなら、そのとき送る）。
     if (!confirmedRef.current) {
       heldRef.current = { text, display, target };
@@ -1029,7 +1127,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       try {
         addedByPending = (await Promise.all(pendingAtSubmit)).flat();
       } finally {
-        sending.current = false;
+        if (sameIdentity()) sending.current = false;
       }
       if (!composerMountedRef.current || sending.current || loadingRef.current || !sameTarget()) return;
     }
@@ -1068,7 +1166,10 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     if (!composerMountedRef.current || sending.current || loadingRef.current || !sameTarget()) return;
     const assistantId = crypto.randomUUID();
     const continued = target;
-    if (continued) notePanelTurns.add(continued);
+    if (continued) {
+      notePanelTurns.add(continued);
+      activeTurnsRef.current.add(continued);
+    }
     sending.current = true;
     // 履歴の一覧を開いたまま送ったら、会話の表示へ戻す（送った発言と回答が見えるように）。
     setHistoryOpen(false);
@@ -1079,12 +1180,17 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     flashOutcome(null);
     const saved = await flush();
     if (!saved || !sameTarget()) {
-      if (!saved) setError(msg("Resolve the page's unsaved changes first, then ask again."));
-      setActiveTurnAssistantId(null);
-      flashOutcome("error");
-      if (continued) notePanelTurns.delete(continued);
-      sending.current = false;
-      setBusy(false);
+      if (continued) {
+        notePanelTurns.delete(continued);
+        activeTurnsRef.current.delete(continued);
+      }
+      if (sameIdentity()) {
+        if (!saved) setError(msg("Resolve the page's unsaved changes first, then ask again."));
+        setActiveTurnAssistantId(null);
+        flashOutcome("error");
+        sending.current = false;
+        setBusy(false);
+      }
       return;
     }
 
@@ -1103,18 +1209,24 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     // 待つあいだは入力欄の下に「準備中」を出す。
     if (uploads.needsWait(sentIdList)) setUploadProgress({ key: msg("Preparing attachments…") });
     const prepared = await uploads.prepareSend(sentIdList);
-    if (!willCapture) setUploadProgress(null);
+    if (sameIdentity() && !willCapture) setUploadProgress(null);
     if (!prepared.ok || !sameTarget()) {
-      setUploadProgress(null);
-      // 容量不足（413 storage_limit）は onStorageLimit が案内を出しているので、一般の失敗文を重ねない。
-      if (!prepared.ok && prepared.reason === "failed" && !failedStorageLimit(sentIdList.map((id) => uploads.get(id)))) {
-        setError(failedUploadMessage(sentIdList.map((id) => uploads.get(id))));
+      if (prepared.ok && prepared.tickets.length) void cleanupClientUploads(prepared.tickets);
+      if (continued) {
+        notePanelTurns.delete(continued);
+        activeTurnsRef.current.delete(continued);
       }
-      setActiveTurnAssistantId(null);
-      flashOutcome("error");
-      if (continued) notePanelTurns.delete(continued);
-      sending.current = false;
-      setBusy(false);
+      if (sameIdentity()) {
+        setUploadProgress(null);
+        // 容量不足（413 storage_limit）は onStorageLimit が案内を出しているので、一般の失敗文を重ねない。
+        if (!prepared.ok && prepared.reason === "failed" && !failedStorageLimit(sentIdList.map((id) => uploads.get(id)))) {
+          setError(failedUploadMessage(sentIdList.map((id) => uploads.get(id))));
+        }
+        setActiveTurnAssistantId(null);
+        flashOutcome("error");
+        sending.current = false;
+        setBusy(false);
+      }
       return;
     }
     // 凭证は送信が持っていく（受け付けられたら添付は入力欄から消え、断られたら入力欄に残った添付を上げ直す）。
@@ -1124,43 +1236,51 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       setUploadProgress({ key: msg("Preparing attachments…") });
       try {
         const blob = await activeCapture();
-        if (blob && blob.size > 0) {
-          const imageFile = new File([blob], "selection.png", { type: "image/png" });
-          const candidateFiles = [...rawFiles, imageFile];
-          const selectionProblem = getUploadValidationError(candidateFiles, uploadOptions, t) || getUploadRequestError(candidateFiles, payloadText, t);
-          if (!selectionProblem) {
-            selectionUpload = createUploadFile(imageFile);
-            if (selectionUpload.previewUrl) previewUrlsRef.current.add(selectionUpload.previewUrl);
+        if (sameTarget()) {
+          if (blob && blob.size > 0) {
+            const imageFile = new File([blob], "selection.png", { type: "image/png" });
+            const candidateFiles = [...rawFiles, imageFile];
+            const selectionProblem = getUploadValidationError(candidateFiles, uploadOptions, t) || getUploadRequestError(candidateFiles, payloadText, t);
+            if (!selectionProblem) {
+              selectionUpload = createUploadFile(imageFile);
+              if (selectionUpload.previewUrl) previewUrlsRef.current.add(selectionUpload.previewUrl);
+            } else {
+              setNotice(msg("Could not attach the selection screenshot this time."));
+            }
           } else {
             setNotice(msg("Could not attach the selection screenshot this time."));
           }
-        } else {
-          setNotice(msg("Could not attach the selection screenshot this time."));
         }
       } catch {
-        setNotice(msg("Could not attach the selection screenshot this time."));
+        if (sameIdentity()) setNotice(msg("Could not attach the selection screenshot this time."));
       }
       // 選区画像は送信のときに撮るので、ここで上げる。容量が足りない・上げられないときは画像だけあきらめて送る。
-      if (selectionUpload) {
-        const selectionTicket = await uploadOptionalChatFile(selectionUpload.file, rawFiles);
-        if (selectionTicket) tickets = [...tickets, selectionTicket];
+      if (selectionUpload && sameTarget()) {
+        const selectionTicket = await uploadOptionalChatFile(selectionUpload.file, rawFiles, identitySignal);
+        if (selectionTicket && sameTarget()) tickets = [...tickets, selectionTicket];
         else {
+          if (selectionTicket) void cleanupClientUploads([selectionTicket]);
           releaseSelectionPreview();
           selectionUpload = null;
-          setNotice(msg("Could not attach the selection screenshot this time."));
+          if (sameIdentity()) setNotice(msg("Could not attach the selection screenshot this time."));
         }
       }
-      setUploadProgress(null);
+      if (sameIdentity()) setUploadProgress(null);
     }
     if (!sameTarget()) {
       if (tickets.length) void cleanupClientUploads(tickets);
       releaseSelectionPreview();
-      uploads.release(sentIdList);
-      uploads.sync(filesRef.current, uploadEligible);
-      setActiveTurnAssistantId(null);
-      if (continued) notePanelTurns.delete(continued);
-      sending.current = false;
-      setBusy(false);
+      if (continued) {
+        notePanelTurns.delete(continued);
+        activeTurnsRef.current.delete(continued);
+      }
+      if (sameIdentity()) {
+        uploads.release(sentIdList);
+        uploads.sync(filesRef.current, uploadEligible);
+        setActiveTurnAssistantId(null);
+        sending.current = false;
+        setBusy(false);
+      }
       return;
     }
     stick.current = true;
@@ -1210,8 +1330,11 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
           setChatId(id);
           savedId = id;
           notePanelTurns.add(id);
+          activeTurnsRef.current.add(id);
           accepted = true;
           guestLimitHitRef.current = false;
+          restoredPrefix.current = "";
+          keepTextOnly.current = false;
           savePendingDraft(`note:${noteId}`, "", { persistent: embedded });
           if (activeSelection || activeIds.length) {
             setRestoredSelectionIds([]);
@@ -1222,9 +1345,13 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
             setAttachedPages((list) => list.filter((page) => !sentPages.includes(page)));
           }
         },
-        (chunk, activity, elapsedMs) => chatStream.store.update(PANEL_STREAM_KEY, assistantId, (current) =>
-          appendLiveReply(current ?? liveReplyOf(undefined), chunk, activity, elapsedMs)),
-      ).finally(() => commitLiveReply(assistantId));
+        (chunk, activity, elapsedMs) => {
+          if (!sameIdentity()) return;
+          chatStream.store.update(PANEL_STREAM_KEY, assistantId, (current) =>
+            appendLiveReply(current ?? liveReplyOf(undefined), chunk, activity, elapsedMs));
+        },
+        { signal: identitySignal, isCurrent: sameIdentity },
+      ).finally(() => { if (sameIdentity()) commitLiveReply(assistantId); });
       if (!sameIdentity()) return;
       flashOutcome(streamFailed ? "error" : "completed");
       if (done && !streamFailed && done.sessionId === savedId) {
@@ -1234,7 +1361,6 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
         setActiveTurnAssistantId((current) => (current === assistantId ? done.assistantMessageId : current));
       }
     } catch (caught) {
-      flashOutcome("error");
       const detail = caught instanceof Error ? caught.message : msg("Unknown error.");
       const storageRefused = caught instanceof StorageLimitError;
       const rejected = !accepted && shouldRestoreSend(caught);
@@ -1243,6 +1369,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
         releaseSelectionPreview();
       }
       if (!sameIdentity()) return;
+      flashOutcome("error");
       if (storageRefused) showStorageLimit(caught);
       if (caught instanceof UsageLimitError) showUsageLimit(caught);
       if (rejected) {
@@ -1258,12 +1385,12 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       // 未保存の本文は入力欄から送ったものなら戻す（待つ間に書き足した文は後ろに残す）。
       // 待つ間に別のノートへ移っていたら、入力欄の代わりにこのノートの分として預けておく。
       if (rejected && display === undefined && !composerMountedRef.current) {
-        keepRejectedDraft(`note:${noteId}`, activeSelection ? payloadText : text, { persistent: embedded, selectionIds: activeIds });
+        keepRejectedDraft(`note:${noteId}`, activeSelection ? payloadText : text, { persistent: embedded, selectionIds: activeIds, quotePrefix: draftPrefix(activeSelection, text) });
       }
       if (rejected && display === undefined) {
         const nextInput = inputValueRef.current.trim() ? [text.trimEnd(), inputValueRef.current].join("\n\n") : text;
         if (embedded && guestLimitHitRef.current) {
-          savePendingDraft(`note:${noteId}`, activeSelection ? composeQuotedMessage(activeSelection, nextInput) : nextInput, { persistent: true, selectionIds: activeIds });
+          savePendingDraft(`note:${noteId}`, activeSelection ? composeQuotedMessage(activeSelection, nextInput) : nextInput, { persistent: true, selectionIds: activeIds, quotePrefix: draftPrefix(activeSelection, nextInput) });
         }
         setInput((current) => (current.trim() ? [text.trimEnd(), current].join("\n\n") : text));
       }
@@ -1277,14 +1404,22 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
           activity: applyActivityEvent(message.activity ?? [], { type: "failure", id: "request-failure", offset: message.content ? message.content.length + 2 : 0, detail }) }
         : message));
     } finally {
-      setStreaming(false);
-      sending.current = false;
-      setBusy(false);
-      // 送った凭证はサーバーが使って消した（断られたときも、上の片付けで消した）。入力欄に残った添付は上げ直す。
-      uploads.release(sentIdList);
-      if (!accepted) uploads.sync(filesRef.current, uploadEligible);
-      if (continued) notePanelTurns.delete(continued);
-      if (savedId) notePanelTurns.delete(savedId);
+      if (continued) {
+        notePanelTurns.delete(continued);
+        activeTurnsRef.current.delete(continued);
+      }
+      if (savedId) {
+        notePanelTurns.delete(savedId);
+        activeTurnsRef.current.delete(savedId);
+      }
+      if (sameIdentity()) {
+        setStreaming(false);
+        sending.current = false;
+        setBusy(false);
+        // 送った凭证はサーバーが使って消した（断られたときも、上の片付けで消した）。入力欄に残った添付は上げ直す。
+        uploads.release(sentIdList);
+        if (!accepted) uploads.sync(filesRef.current, uploadEligible);
+      }
       // 会話ができた・進んだので、パネルの履歴と Chats の一覧を合わせる（題名は回答のあとに付く）。
       // 完了イベントがあれば、その題名と更新日時で一覧を直し、読み直さない。
       if (accepted && sameIdentity()) {
@@ -1405,12 +1540,12 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       )}
 
       {upgradeLimit && <UpgradePrompt kind="chat" onClose={() => setUpgradeLimit(false)} attachmentsLost={files.length > 0 || attachedPages.length > 0}
-        onBeforeUpgrade={() => savePendingDraft(`note:${noteId}`, draftToKeep(input), { selectionIds: selectionIdsRef.current })} />}
+        onBeforeUpgrade={saveQuestion} />}
       {storageLimit && <StorageLimitPrompt limit={storageLimit} actions={!embedded} onClose={() => setStorageLimit(null)} attachmentsLost={files.length > 0 || attachedPages.length > 0}
-        onBeforeSignIn={() => savePendingDraft(`note:${noteId}`, draftToKeep(input), { selectionIds: selectionIdsRef.current })}
-        onBeforeUpgrade={() => savePendingDraft(`note:${noteId}`, draftToKeep(input), { selectionIds: selectionIdsRef.current })} />}
+        onBeforeSignIn={saveQuestion}
+        onBeforeUpgrade={saveQuestion} />}
       {guestLimit && <GuestLimitPrompt kind="chat" onClose={() => setGuestLimit(false)} attachmentsLost={files.length > 0 || attachedPages.length > 0}
-        onBeforeSignIn={() => savePendingDraft(`note:${noteId}`, draftToKeep(input), { selectionIds: selectionIdsRef.current })} />}
+        onBeforeSignIn={saveQuestion} />}
       {(uploadError || error) && <p className="note-ai-error" role="alert">{uploadError || t(error)}</p>}
       {notice && !uploadError && !error && <p className="note-ai-notice" role="status">{t(notice)}</p>}
       {/* チャットの入力欄と同じ理由で、ページ翻訳の対象から外す（書き換えられると React の更新が失敗する）。 */}
@@ -1490,7 +1625,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
         <div className="note-ai-composer">
           <textarea ref={inputRef} readOnly={voiceActive} value={input} rows={1}
             onFocus={() => setInputFocused(true)} onBlur={() => setInputFocused(false)}
-            onChange={(event) => { setInput(event.target.value); if (outcome === "error") flashOutcome(null); }} onKeyDown={onKeyDown}
+            onChange={(event) => editQuestion(event.target.value)} onKeyDown={onKeyDown}
             onPaste={(event) => {
               const pasted = getClipboardFiles(event.clipboardData.items, event.clipboardData.files);
               if (!pasted.length) return;
@@ -1527,7 +1662,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
             <VoiceComposerActions
               key={JSON.stringify([noteId, chatId, loadingChat, busy, historyOpen])}
               inputRef={inputRef}
-              onText={(text) => { setInput(text); if (outcome === "error") flashOutcome(null); }}
+              onText={editQuestion}
               onActiveChange={setVoiceActive}
               phone={phone}
               disabled={busy || loadingChat || held}

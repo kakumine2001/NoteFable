@@ -210,6 +210,7 @@ final class ChatFakeBackend: ChatBackend {
     var stops: [String] = []
     var shown: [[String]] = []
     var branched: [[String]] = []
+    var branchHandler: (@MainActor (String, String, String) async throws -> SessionSummary)?
     /// 每个聊天请求各自的流，按发送顺序（`streamPerRequest` 时）。
     var streams: [ChatEventChannel] = []
 
@@ -232,6 +233,7 @@ final class ChatFakeBackend: ChatBackend {
     var uploadHandler: (@MainActor () async throws -> Void)?
     var uploadError: Error?
     var stopAcknowledged = false
+    var showGate: ChatDeferred<Void>?
     var showError: Error?
     var baseUrl = "https://example.test"
     private var sessionsCalls = 0
@@ -306,12 +308,14 @@ final class ChatFakeBackend: ChatBackend {
     }
 
     func showVersion(sessionId: String, messageId: String) async throws {
+        if let showGate { try await showGate.value() }
         if let error = showError { throw error }
         shown.append([sessionId, messageId])
     }
 
     func branchSession(sessionId: String, messageId: String, title: String) async throws -> SessionSummary {
         branched.append([sessionId, messageId, title])
+        if let branchHandler { return try await branchHandler(sessionId, messageId, title) }
         return SessionSummary(id: "s2", title: title)
     }
 }

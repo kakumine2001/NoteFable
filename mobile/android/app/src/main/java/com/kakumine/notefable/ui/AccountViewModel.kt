@@ -10,6 +10,8 @@ import com.kakumine.notefable.data.AccountBackend
 import com.kakumine.notefable.data.AccountProfileBackend
 import com.kakumine.notefable.data.AccountResponse
 import com.kakumine.notefable.data.AccountUser
+import com.kakumine.notefable.data.AppIconSync
+import com.kakumine.notefable.data.PersistentCache
 import com.kakumine.notefable.data.PlanInfo
 import com.kakumine.notefable.data.ApiException
 import com.kakumine.notefable.data.ProfileEdit
@@ -17,12 +19,17 @@ import com.kakumine.notefable.data.applyProfileEdit
 import com.kakumine.notefable.data.profileEditChanges
 import com.kakumine.notefable.data.serverMessage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,6 +48,7 @@ data class AccountUiState(
     val signingIn: Boolean = false,
     /** 正在退出登录（网页 account-button.tsx 的 signingOut）：期间不再发起退出，界面语言也不跟着账号同步。 */
     val signingOut: Boolean = false,
+    val retrySession: Boolean = false,
     /** 上一次登录失败：按钮文字换成"登录失败，请重试"。 */
     val signInFailed: Boolean = false,
     /** 资料保存失败时的提示：服务端的英文原句（经系统文词典翻译），没有时是网页兜底的 "Could not save."（字符串资源）。 */
@@ -92,7 +100,8 @@ class AccountViewModel(
     private val backend: AccountBackend,
     private val profile: AccountProfileBackend,
     /** 侧栏列表和聊天历史的磁盘缓存：/api/account 说的账号和缓存存的时候不同就清掉（data/PersistentCache.kt）。 */
-    private val dataCache: com.kakumine.notefable.data.PersistentCache? = null,
+    private val dataCache: PersistentCache? = null,
+    private val appIconSync: AppIconSync? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow(AccountUiState())
     val state: StateFlow<AccountUiState> = _state.asStateFlow()
@@ -103,6 +112,17 @@ class AccountViewModel(
 
     // 资料和照片按发出的顺序一个一个送（Mutex 先到先得），旧的回复不会盖掉新的编辑；退出前也等它们送完。
     private val saves = Mutex()
+
+    // 每次登录 / 退出 / 删号递增：旧身份下未返回的 refresh / retry / 资料编辑不会覆盖新身份状态。
+    private var identityGen = 0L
+    private var refreshJob: Job? = null
+    private var retryJob: Job? = null
+    // 启动时已有登录 Cookie 或登录已成功，聊天和工作区就可能拿到账号数据，不必等资料也读到。
+    private var signedIn = backend.hasSessionCookie == true || appIconSync?.signedIn == true
+    private var checkingSession: Job? = null
+    private var pendingSessionChange = false
+    private var onSessionChanged: (() -> Unit)? = null
+    private var onCheckingSession: ((Boolean) -> Unit)? = null
 
     // 设置弹窗（方案与用量、自定义指令）的仅内存 SWR 缓存，按当前身份隔离，换身份立即清空。
     private var settingsCacheGen = 0
@@ -118,6 +138,10 @@ class AccountViewModel(
 
     private fun identityKeyOf(user: AccountUser?): String =
         user?.let { "user:${it.email ?: it.googleName ?: ""}" } ?: "guest"
+
+    private fun accountKey(response: AccountResponse): String? = response.user?.let { user ->
+        response.userId?.takeIf { it.isNotBlank() }?.let { "id:$it" } ?: identityKeyOf(user)
+    }
 
     fun cachedPlan(): PlanInfo? = cachedPlan
 
@@ -141,8 +165,7 @@ class AccountViewModel(
         _state.update { it.copy(user = user) }
     }
 
-    private fun setConfirmed(user: AccountUser?) {
-        val nextKey = identityKeyOf(user)
+    private fun setConfirmed(user: AccountUser?, nextKey: String = identityKeyOf(user)) {
         if (settingsIdentityKey != null && settingsIdentityKey != nextKey) {
             clearSettingsCache()
         }
@@ -153,6 +176,8 @@ class AccountViewModel(
     }
 
     private fun applyAccount(response: AccountResponse) {
+        val key = accountKey(response) ?: "guest"
+        signedIn = response.user != null
         _state.update {
             it.copy(
                 loaded = true,
@@ -163,21 +188,117 @@ class AccountViewModel(
                 emailEnabled = response.email == true,
             )
         }
-        setConfirmed(response.user)
+        if (!_state.value.signingOut && appIconSync?.setAccount(response.user != null, response.userId) == true) {
+            viewModelScope.launch { appIconSync.pull() }
+        }
+        setConfirmed(response.user, key)
     }
 
-    fun refresh() {
-        viewModelScope.launch {
-            val cacheToken = dataCache?.token()
-            runCatching { backend.account() }.onSuccess { response ->
-                applyAccount(response)
-                // 登录过期、账号在别处删了（user 变成 null）或换了账号：上一个账号的缓存不再给出。
-                if (cacheToken != null) {
-                    dataCache?.verifyAccount(com.kakumine.notefable.data.PersistentCache.accountTag(response.user?.let(::identityKeyOf)), cacheToken)
-                }
+    /** Activity 重建时只通知当前界面。界面尚未接上时发现的切换也要在首次显示前处理。 */
+    internal fun observeSession(checking: (Boolean) -> Unit, changed: () -> Unit): () -> Unit {
+        onCheckingSession = checking
+        onSessionChanged = changed
+        if (pendingSessionChange) {
+            pendingSessionChange = false
+            changed()
+        }
+        checking(checkingSession != null || _state.value.retrySession)
+        return {
+            if (onSessionChanged === changed) {
+                onSessionChanged = null
+                onCheckingSession = null
             }
         }
     }
+
+    internal fun onForeground() {
+        val verifyIcon = appIconSync?.onForeground() == true
+        val current = _state.value
+        if (current.signingIn || current.signingOut) return
+        val expired = signedIn && backend.hasSessionCookie == false
+        val needsProfile = current.retrySession || !current.loaded || (signedIn && confirmed == null)
+        val reading = refreshJob?.isActive == true || retryJob?.isActive == true
+        // 首次挂载复用已有读取。Cookie 已过期时则要替换旧请求。
+        if (!verifyIcon && !expired && (!needsProfile || reading)) return
+        refresh()
+    }
+
+    private fun notifySessionChanged() {
+        val change = onSessionChanged
+        if (change != null) change() else pendingSessionChange = true
+    }
+
+    fun refresh(onIdentityChange: () -> Unit = ::notifySessionChanged) {
+        val previous = refreshJob
+        // ON_START 返回前就拦住发送。先接手再取消，避免旧请求同步收尾时短暂放开附件上传。
+        refreshJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            readAccount(onIdentityChange)
+        }
+        previous?.cancel()
+        retryJob?.cancel()
+    }
+
+    /** 只有最后一次核对结束才能恢复发送。新访客的首次读取不影响使用。 */
+    private suspend fun withSessionCheck(block: suspend () -> Boolean): Boolean {
+        if (!signedIn) return block()
+        val job = currentCoroutineContext().job
+        checkingSession = job
+        onCheckingSession?.invoke(true)
+        _state.update { it.copy(retrySession = false) }
+        var verified = false
+        try {
+            verified = block()
+            return verified
+        } finally {
+            if (checkingSession === job) {
+                checkingSession = null
+                // An unresolved cookie might no longer own the displayed
+                // chat. Retry the account check without posting the draft.
+                val retry = signedIn && !verified
+                _state.update { it.copy(retrySession = retry) }
+                onCheckingSession?.invoke(retry)
+            }
+        }
+    }
+
+    /** 前台核对和登录后的重试共用这条路径。 */
+    private suspend fun readAccount(onIdentityChange: () -> Unit = ::notifySessionChanged): Boolean =
+        withSessionCheck {
+            val gen = identityGen
+            val cacheToken = dataCache?.token()
+            val response = try {
+                backend.account()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
+            }
+            currentCoroutineContext().ensureActive()
+            if (gen != identityGen || (signedIn && _state.value.signingOut)) return@withSessionCheck false
+            // 网络失败本身不代表退出。若本机登录凭证已消失，接下来的请求只能是访客，不能把旧附件交过去。
+            if (response == null && (!signedIn || backend.hasSessionCookie != false)) return@withSessionCheck false
+            val key = response?.let(::accountKey)
+            val changed = if (key == null) signedIn else confirmed != null && settingsIdentityKey != key
+            if (changed) {
+                // /api/account 不签发访客 Cookie。先关闸，再让图标队列和各列表使用新身份。
+                backend.resetSession(guest = key == null)
+                identityGen++
+                pending.clear()
+                _state.update { it.copy(profileError = null, photoError = null, uploading = false) }
+            }
+            if (response != null) {
+                applyAccount(response)
+            } else {
+                signedIn = false
+                appIconSync?.setAccount(false)
+                setConfirmed(null)
+            }
+            if (changed) onIdentityChange()
+            if (cacheToken != null) {
+                dataCache.verifyAccount(PersistentCache.accountTag(key), if (changed) dataCache.token() else cacheToken)
+            }
+            true
+        }
 
     /**
      * 先要 nonce，再让用户选账号，最后把令牌交给服务端。成功返回 true；用户取消返回 false。
@@ -193,9 +314,7 @@ class AccountViewModel(
                 val idToken = fetchIdToken(clientId, nonce)
                 if (idToken != null) {
                     backend.nativeSignIn(idToken)
-                    val account = backend.account()
-                    applyAccount(account)
-                    onSignedIn()
+                    afterSignIn(onSignedIn)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -226,36 +345,54 @@ class AccountViewModel(
         }
         // 放在 viewModelScope 里跑完：验证码一通过会话就换了，登录窗口这时关掉（它的协程被取消）也要把"换了身份"通知出去。
         return viewModelScope.async {
-            emailStep {
-                backend.emailSignInVerify(email, code)
-                // 读不到账号也算登录成功，不把它报成验证码错误；过一会儿再读，免得侧栏一直停在"登录"。
-                try {
-                    applyAccount(backend.account())
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Throwable) {
-                    retryAccountLater()
+            _state.update { it.copy(signingIn = true) }
+            try {
+                emailStep {
+                    backend.emailSignInVerify(email, code)
+                    afterSignIn(onSignedIn)
                 }
-                onSignedIn()
+            } finally {
+                _state.update { it.copy(signingIn = false) }
             }
         }.await()
     }
 
+    // 换会话已成功，接口已经重置过闸门。资料暂时读不到也要立即通知界面，重试只负责补读。
+    private suspend fun afterSignIn(onSignedIn: () -> Unit) {
+        appIconSync?.pause()
+        val gen = ++identityGen
+        signedIn = true
+        withSessionCheck {
+            refreshJob?.cancel()
+            retryJob?.cancel()
+            val verified = try {
+                val account = backend.account()
+                if (gen != identityGen) return@withSessionCheck false
+                if (account.user == null) backend.resetSession(guest = true)
+                applyAccount(account)
+                true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                if (gen == identityGen) retryAccountLater()
+                false
+            }
+            if (gen == identityGen) onSignedIn()
+            verified
+        }
+    }
+
     // 登录成功但账号没读到：隔 2、4、8 秒再读，读到就停。
     private fun retryAccountLater() {
-        viewModelScope.launch {
+        retryJob?.cancel()
+        val gen = identityGen
+        retryJob = viewModelScope.launch {
             for (seconds in listOf(2L, 4L, 8L)) {
                 delay(seconds * 1000)
-                val response = try {
-                    backend.account()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Throwable) {
-                    continue
-                }
-                applyAccount(response)
-                return@launch
+                if (gen != identityGen) return@launch
+                if (readAccount()) return@launch
             }
+            if (gen == identityGen && !_state.value.signingOut) appIconSync?.verificationNeededAfterLogin()
         }
     }
 
@@ -274,36 +411,61 @@ class AccountViewModel(
         SignInError.Offline
     }
 
+    /** 显式退出和删号已经由请求层重置闸门。旧读取即使无法立刻取消，也不再控制发送。 */
+    private fun clearSignedInAccount() {
+        identityGen++
+        checkingSession = null
+        _state.update { it.copy(retrySession = false) }
+        refreshJob?.cancel()
+        retryJob?.cancel()
+        _state.update { it.copy(profileError = null, photoError = null, uploading = false) }
+        clearSettingsCache()
+        appIconSync?.forgetAccount()
+        signedIn = false
+        setConfirmed(null)
+    }
+
+    private fun showGuest(onIdentityChange: () -> Unit) {
+        onIdentityChange()
+        onCheckingSession?.invoke(false)
+        refresh()
+    }
+
     /**
      * 永久删除账号（网页设置的 DeleteAccount）。成功返回 null，之后和退出一样回到未登录；失败返回原因，账号不变。
      * 删除期间占住保存队列（[saves]），资料的保存不会和删除同时进行，也不会在删除后发出。
      */
-    suspend fun deleteAccount(clearDeviceChoice: suspend () -> Unit): Throwable? {
+    suspend fun deleteAccount(clearDeviceChoice: suspend () -> Unit, onDeleted: () -> Unit = {}): Throwable? {
         // 保存の列が空くのを待ち、削除が終わるまで列を持ったままにする（削除の後に PATCH が届くと空のアカウントができる）。
-        val failure = saves.withLock { runCatching { backend.deleteAccount() }.exceptionOrNull() }
+        val failure = saves.withLock {
+            appIconSync?.pause()
+            val err = runCatching { backend.deleteAccount() }.exceptionOrNull()
+            if (err == null) {
+                clearSignedInAccount()
+            } else if (appIconSync?.resume() == true) {
+                viewModelScope.launch { appIconSync.pull() }
+            }
+            err
+        }
         if (failure != null) return failure
         runCatching { clearDeviceChoice() }
-        _state.update { it.copy(profileError = null, photoError = null, uploading = false) }
-        clearSettingsCache()
-        setConfirmed(null)
-        refresh()
+        showGuest(onDeleted)
         return null
     }
 
     fun signOut(clearDeviceChoice: suspend () -> Unit, onSignedOut: () -> Unit) {
         if (_state.value.signingOut) return
         _state.update { it.copy(signingOut = true) }
+        appIconSync?.pause()
         viewModelScope.launch {
             try {
-                // 网页 settled()：刚改的名字 / 图标 / 照片先送完再退出（退出后再送会 401）。
-                saves.withLock { }
-                runCatching { clearDeviceChoice() }
-                runCatching { backend.signOut() }
-                _state.update { it.copy(profileError = null, photoError = null, uploading = false) }
-                clearSettingsCache()
-                setConfirmed(null)
-                onSignedOut()
-                refresh()
+                // 网页 settled()：刚改的名字 / 图标 / 照片先送完再退出，退出期间占住队列防止新编辑在退出后发 401。
+                saves.withLock {
+                    runCatching { clearDeviceChoice() }
+                    runCatching { backend.signOut() }
+                    clearSignedInAccount()
+                }
+                showGuest(onSignedOut)
             } finally {
                 _state.update { it.copy(signingOut = false) }
             }
@@ -332,22 +494,34 @@ class AccountViewModel(
 
     /** 网页 saveProfile：马上显示，排队发送；已经是这个状态就什么也不做。 */
     private fun save(edit: ProfileEdit) {
+        if (_state.value.signingOut) return
         val current = _state.value.user ?: return
         if (!profileEditChanges(current, edit)) return
+        val gen = identityGen
         pending += edit
         _state.update { it.copy(profileError = null) }
         publish()
         viewModelScope.launch {
             saves.withLock {
+                if (gen != identityGen || confirmed == null) {
+                    val index = pending.indexOfFirst { it === edit }
+                    if (index >= 0) pending.removeAt(index)
+                    publish()
+                    return@withLock
+                }
                 try {
                     val user = profile.updateProfile(edit)
-                    if (confirmed != null) confirmed = user
-                    _state.update { it.copy(profileError = null) }
+                    if (gen == identityGen && confirmed != null) {
+                        confirmed = user
+                        _state.update { it.copy(profileError = null) }
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Throwable) {
                     // 只撤掉失败的这一次编辑，后面排着的照常（网页 sendPatch）。
-                    _state.update { it.copy(profileError = (error as? ApiException)?.serverMessage()?.let(ProfileError::Server) ?: ProfileError.CouldNotSave) }
+                    if (gen == identityGen) {
+                        _state.update { it.copy(profileError = (error as? ApiException)?.serverMessage()?.let(ProfileError::Server) ?: ProfileError.CouldNotSave) }
+                    }
                 } finally {
                     // 按身份比对：同样内容的编辑连发两次时只去掉这一次的那一个。
                     val index = pending.indexOfFirst { it === edit }
@@ -363,24 +537,41 @@ class AccountViewModel(
      * 失败把原因放进 [AccountUiState.photoError]。
      */
     fun uploadPhoto(bytes: ByteArray, mimeType: String, onSaved: () -> Unit) {
-        if (_state.value.uploading) return
+        if (_state.value.uploading || _state.value.signingOut || confirmed == null) return
+        val gen = identityGen
         _state.update { it.copy(uploading = true, photoError = null) }
         viewModelScope.launch {
             saves.withLock {
+                if (gen != identityGen || confirmed == null) {
+                    _state.update { it.copy(uploading = false) }
+                    return@withLock
+                }
                 try {
                     val user = profile.uploadAvatar(bytes, mimeType)
-                    if (confirmed != null) confirmed = user
-                    _state.update { it.copy(profileError = null, uploading = false) }
-                    publish()
-                    onSaved()
+                    if (gen == identityGen && confirmed != null) {
+                        confirmed = user
+                        _state.update { it.copy(profileError = null, uploading = false) }
+                        publish()
+                        onSaved()
+                    } else {
+                        _state.update { it.copy(uploading = false) }
+                    }
                 } catch (cancelled: CancellationException) {
                     _state.update { it.copy(uploading = false) }
                     throw cancelled
                 } catch (error: ApiException) {
-                    val reason = error.serverMessage()?.let(PhotoError::Server) ?: PhotoError.UploadFailed
-                    _state.update { it.copy(uploading = false, photoError = reason) }
+                    if (gen == identityGen) {
+                        val reason = error.serverMessage()?.let(PhotoError::Server) ?: PhotoError.UploadFailed
+                        _state.update { it.copy(uploading = false, photoError = reason) }
+                    } else {
+                        _state.update { it.copy(uploading = false) }
+                    }
                 } catch (_: Throwable) {
-                    _state.update { it.copy(uploading = false, photoError = PhotoError.Offline) }
+                    if (gen == identityGen) {
+                        _state.update { it.copy(uploading = false, photoError = PhotoError.Offline) }
+                    } else {
+                        _state.update { it.copy(uploading = false) }
+                    }
                 }
             }
         }
@@ -448,7 +639,7 @@ class AccountViewModel(
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
                 val app = extras[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as NoteFableApp
-                return AccountViewModel(app.api, AccountApi(app.api.http), app.dataCache) as T
+                return AccountViewModel(app.api, AccountApi(app.api.http), app.dataCache, app.appIconSync) as T
             }
         }
     }
