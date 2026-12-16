@@ -70,7 +70,7 @@ vi.mock("@/lib/env", () => ({ optionalEnv: (name: string) => (mocks.geminiImages
 vi.mock("@/lib/files", () => ({
   AttachmentValidationError: class extends Error {},
   buildAttachmentPrompt: () => "",
-  isImageFile: () => false,
+  isImageFile: (file: File) => file.type.startsWith("image/"),
   prepareAttachments: mocks.prepareAttachments,
   validateAttachmentFiles: () => {},
   validateMultipartRequestSize: () => {},
@@ -321,6 +321,27 @@ describe("a new chat is created only together with its first message", () => {
     return POST(new Request("http://localhost/api/chat", { method: "POST", body: form }));
   }
 
+  it.each(["image", "panel"])("refunds unsupported Auto %s requests before external calls", async mode => {
+    mocks.autoChat = true;
+    vi.stubEnv("NOTEFABLE_MODELS", JSON.stringify([
+      { id: "gemini-4-hydrogen", supportsImageInput: mode !== "image", supportsPageTools: false },
+      { id: "gpt-6-luna", autoRole: "manual" },
+    ]));
+    try {
+      mocks.findNote.mockResolvedValue({ id: "page1", kind: "note", title: "Note" });
+      const response = await post({ model: "auto", noteId: mode === "panel" ? "page1" : "" });
+      expect(response.status).toBe(400);
+      if (mode === "image") expect((await response.json()).error).toContain("does not support image uploads");
+      expect(mocks.refundUsage).toHaveBeenCalledExactlyOnceWith(ticket);
+      expect(mocks.fetch).not.toHaveBeenCalled();
+      expect(mocks.prepareAttachments).not.toHaveBeenCalled();
+      expect(mocks.createMessage).not.toHaveBeenCalled();
+    } finally {
+      mocks.autoChat = false;
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("leaves no chat behind when a new chat's image does not fit in the storage (413)", async () => {
     mocks.prepareAttachments.mockRejectedValueOnce(storageFull());
     const response = await post();
@@ -344,11 +365,15 @@ describe("a new chat is created only together with its first message", () => {
     expect(mocks.createMessage).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["the message cannot be saved", () => mocks.createMessage.mockRejectedValueOnce(new Error("db down"))],
-    ["the chat row cannot be locked", () => mocks.queryRaw.mockRejectedValueOnce(new Error("db down"))],
-  ])("leaves no chat behind when %s after the attachments are ready", async (_, fail) => {
-    fail();
+  it("still locks an existing session before finding its parent", async () => {
+    mocks.queryRaw.mockRejectedValueOnce(new Error("db down"));
+    await expectSendFailure(post({ sessionId: "existing" }));
+    expect(mocks.createMessage).not.toHaveBeenCalled();
+    expect(mocks.refundUsage).toHaveBeenCalledWith(ticket);
+  });
+
+  it("leaves no new chat when the first message cannot be saved", async () => {
+    mocks.createMessage.mockRejectedValueOnce(new Error("db down"));
     await expectSendFailure(post());
     expect(mocks.refundUsage).toHaveBeenCalledWith(ticket);
     expect(mocks.rows.sessions).toEqual([]);
@@ -387,6 +412,8 @@ describe("a new chat is created only together with its first message", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("X-Session-Id")).toBe("session");
     await response.text();
+    expect(mocks.transactions[0]).toEqual(["session.create", "message.create"]);
+    expect(mocks.loadAttachedNotesContext).not.toHaveBeenCalled();
     expect(mocks.createSession).toHaveBeenCalledTimes(1);
     expect(mocks.createSession).toHaveBeenCalledWith({ data: { userId: "user", title: "この写真を説明して" } });
     expect(mocks.rows.sessions).toEqual([{ id: "session", userId: "user", title: "この写真を説明して" }]);
@@ -621,7 +648,7 @@ describe("a failed send leaves no empty, duplicate or half-saved turn behind", (
       expect(mocks.createMessage.mock.calls[0][0].data.notes.create).toMatchObject([{ noteId: "page1" }]);
       expect(mocks.rows).toEqual({ sessions: [], messages: [], attachments: [], notes: [] });
       expect(mocks.transactions).toEqual([
-        ["session.create", "$queryRaw", "message.findFirst", "message.create"],
+        ["session.create", "message.create"],
         ["$queryRaw", "attachment.findMany"],
       ]);
       expect(mocks.discardStoredFiles).toHaveBeenCalledWith([photo.imageStoragePath]);
@@ -1816,6 +1843,25 @@ describe("editing a message and regenerating an answer", () => {
     const response = await POST(new Request("http://localhost/api/chat", { method: "POST", body: form }));
     return { response, text: await response.text() };
   }
+
+  it.each([
+    [{ id: "gpt-6-luna", supportsWebSearch: false }, 400],
+    [{ id: "gpt-6-luna", autoTarget: "openai:retired" }, 503],
+  ] as const)("does not silently downgrade a forced Auto search with %j", async (entry, status) => {
+    mocks.autoChat = true;
+    vi.stubEnv("NOTEFABLE_MODELS", JSON.stringify([entry]));
+    try {
+      const { response } = await post({ model: "auto", webSearch: "force", message: "search" });
+      expect(response.status).toBe(status);
+      expect(mocks.fetch).not.toHaveBeenCalled();
+      expect(mocks.createMessage).not.toHaveBeenCalled();
+      if (status === 400) expect(mocks.refundUsage).toHaveBeenCalledOnce();
+      else expect(mocks.consumeUsage).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+      mocks.autoChat = false;
+    }
+  });
 
   it.each(["edit", "regenerate"] as const)("rejects missing Auto rerun targets before ranking or routing %o", async action => {
     mocks.autoChat = true;

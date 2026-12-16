@@ -53,7 +53,8 @@ export type ModelOption = {
   provider: ModelProvider;
   // 上流 API へ実際に渡すモデル名。未指定なら id と同じ（組み込みモデルは従来の環境変数でも差し替えできる）。
   upstreamModel?: string;
-  // Routing policy stays on the server. Custom entries default to general.
+  // Optional binding of the reviewed role to a specific provider and upstream.
+  autoTarget?: string;
   autoRole?: AutoRole;
   // 画像添付をモデル入力として扱えるかどうか。
   supportsImageInput: boolean;

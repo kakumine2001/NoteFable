@@ -10,7 +10,7 @@ import { parseStoredActivity, serializeActivity, type ActivityStep } from "@/lib
 import { liveOwnedNoteIds } from "@/lib/chat-attached-notes";
 import { logHarness, safeErrorFields } from "@/lib/harness-log";
 import { isTransientError } from "@/lib/transient-errors";
-import { activationFor, subtreeIds } from "@/lib/chat-branches";
+import { activationFor, ROOT_PARENT, subtreeIds } from "@/lib/chat-branches";
 import { loadActiveLeafId, loadBranchTree, lockSession } from "@/lib/chat-branch-store";
 import { isSupportedImageMimeType } from "@/lib/image-types";
 import { releaseUnsavedImages, rolledBack, type TurnStored } from "@/lib/chat-send-failure";
@@ -216,6 +216,7 @@ type UserTurn = {
 async function createUserTurn(
   tx: Prisma.TransactionClient,
   sessionId: string,
+  parentId: string,
   { message, model, reasoning, attachments, pageIds, selectionPageId, selectionIds }: UserTurn,
 ) {
   const attachmentBaseAt = Date.now();
@@ -226,7 +227,7 @@ async function createUserTurn(
       content: message,
       model,
       reasoningEffort: toDbReasoning(reasoning),
-      parentId: await loadActiveLeafId(sessionId, tx),
+      parentId,
       attachments: {
         create: attachments.map((attachment, index) => ({
           filename: attachment.filename,
@@ -254,7 +255,7 @@ async function createUserTurn(
 export async function appendUserTurn({ sessionId, userId, beforeCommit, ...turn }: UserTurn & { sessionId: string; userId: string; beforeCommit?: BeforeCommit }) {
   return prisma.$transaction(async (tx) => {
     if (!await lockSession(tx, sessionId, userId)) return null;
-    const created = await createUserTurn(tx, sessionId, turn);
+    const created = await createUserTurn(tx, sessionId, await loadActiveLeafId(sessionId, tx), turn);
     beforeCommit?.(sessionId, created.id);
     return created;
   });
@@ -273,9 +274,9 @@ export async function startChatWithUserTurn({ userId, title, noteId, projectId, 
         ...(projectId ? { projectId } : {}),
       },
     });
-    // 既存の会話への送信と同じ順で行を押さえる（作ったばかりの行なので、押さえられないことはない）。
-    await lockSession(tx, session.id);
-    const userMessage = await createUserTurn(tx, session.id, turn);
+    // The new session is invisible outside this transaction. Its first
+    // message has no predecessor, even if other devices are sending.
+    const userMessage = await createUserTurn(tx, session.id, ROOT_PARENT, turn);
     beforeCommit?.(session.id, userMessage.id);
     return { session, userMessage };
   });

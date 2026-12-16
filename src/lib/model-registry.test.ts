@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MODEL_OPTIONS } from "@/lib/models";
-import { getModelRegistry, parseModelRegistry, publicModels, upstreamModelFor } from "./model-registry";
+import { hasAutoPreference, isAutoRequest, usableAutoOptions, getModelRegistry, parseModelRegistry, publicModels, upstreamModelFor } from "./model-registry";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -8,6 +8,15 @@ afterEach(() => {
 });
 
 describe("model registry", () => {
+  it.each([null, "typo", 1])("isolates malformed autoRole %j to its own manual entry", autoRole => {
+    vi.stubEnv("DEEPSEEK_API_KEY", "test");
+    const registry = parseModelRegistry(JSON.stringify([{ id: "deepseek-flash", autoRole }]));
+    expect(registry.options).toHaveLength(1);
+    expect(hasAutoPreference("auto", registry)).toBe(true);
+    expect(isAutoRequest("auto", registry)).toBe(false);
+    expect(usableAutoOptions(registry)).toEqual([]);
+  });
+
   it("uses the built-in list when nothing is configured", () => {
     expect(parseModelRegistry(undefined).options).toBe(MODEL_OPTIONS);
     expect(parseModelRegistry("  ").defaultModel).toBe("gpt-6-luna");
