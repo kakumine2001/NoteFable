@@ -5,7 +5,7 @@ import { hasWebpageCall, webpageTool, withWebpageReader } from "@/lib/webpage-to
 import { isAccountUser } from "@/lib/auth";
 import { refundUsage } from "@/lib/usage-limits";
 import { pageToolDefinitions } from "@/lib/page-ai/tools";
-import type { UserTimeZone } from "@/lib/chat-turn-context";
+import { withNotes, type UserTimeZone } from "@/lib/chat-turn-context";
 import type { Locale } from "@/lib/i18n/locale";
 import { STOP_DRAIN_GRACE_MS } from "@/lib/chat-tools";
 import { toDbReasoning } from "@/lib/models";
@@ -119,7 +119,7 @@ export function streamChatAnswer(
     historyInput,
     currentTurn,
     tail,
-    currentTurnWithTail,
+    currentWithoutHistoryImages,
   } = turn;
 
   // 上流 API の byte stream を文字列として読むためのデコーダー。
@@ -290,22 +290,26 @@ export function streamChatAnswer(
           now: requestedAt,
           zone,
         });
-        // 圧縮の無いモデル（DeepSeek）は、コンテキストに収まるよう古い履歴を外す。今回の発言だけで収まらなければ失敗にする。
-        let modelHistory: { role: string; content: unknown }[] = historyInput;
+        // 圧縮の無いモデル（DeepSeek / Gemini）は、コンテキストに収まるよう古い履歴を外す。今回の発言だけで収まらなければ失敗にする。
+        let modelHistory = historyInput;
+        let current = currentTurn;
         if (!modelOption.supportsCompaction && modelOption.tokenLimits) {
           const fitted = fitHistory({
             history: historyInput,
-            current: currentTurnWithTail,
-            fixedTokens: estimateTokens(instructions) + estimateTokens(JSON.stringify(pageTools)),
+            current,
+            currentWithoutHistoryImages,
+            fixedTokens: estimateTokens(instructions) + estimateTokens(JSON.stringify(pageTools)) + estimateTokens(tail),
             contextWindow: modelOption.tokenLimits.contextWindow,
             maxOutputTokens: modelOption.tokenLimits.maxOutputTokens,
             provider: modelOption.provider,
           });
           if (fitted.dropped) logHarness("chat.history_trimmed", { provider: modelOption.provider, model, dropped: fitted.dropped, kept: historyInput.length - fitted.dropped });
           modelHistory = fitted.history;
+          current = fitted.current;
         }
-        const input = [...modelHistory, currentTurn];
-        const inputWithTail = [...modelHistory, currentTurnWithTail];
+        // Claude は注記の直前にキャッシュの区切りを置くので、末尾の注記を別に渡す。
+        const input = [...modelHistory, current];
+        const inputWithTail = [...modelHistory, { ...current, content: withNotes(current.content, { after: tail }) }];
         workspaceRunner = modelOption.supportsPageTools
           ? createToolRunner({
               userId: user.id,

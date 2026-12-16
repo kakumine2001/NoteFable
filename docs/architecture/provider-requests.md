@@ -146,6 +146,18 @@ Gemini 4 Hydrogen（`gemini-4-hydrogen`，可由 `GEMINI_HYDROGEN_MODEL` / `NOTE
 
 五个聊天模型都能在页面工具之后、可选的 `read_webpage` 之前收到 `generate_image`。参数 `prompt`、`source`（`none`、`current`、`previous`、`original`、`both`）和 `answer` 都是必填字符串。该工具独立结束本轮，服务端随后[按需选模并生成图片](image-flow.md#普通聊天里的自动生图)。页面 AI 面板不注册此工具。
 
+### 追问已生成的图片
+
+普通聊天会把[预算内的生成图](image-flow.md#普通聊天里追问生成的图片)与 `[Added by NoteFable, not written by the user]` 注记放在同一条用户消息。纯图回答的原提问末尾依次追加注记、图片。图文回答的 assistant 消息只含原正文，下一条用户消息以注记、图片开头，之后才是该用户消息自己的内容和上传图。本轮末尾注记和 Claude 的缓存断点位置不变。
+
+| 提供方 | 消息位置 | 注记后的图片块 |
+| --- | --- | --- |
+| [OpenAI](https://developers.openai.com/api/docs/guides/images-vision/) 和 [DeepSeek](https://api-docs.deepseek.com/guides/vision/) Responses | `input` 中的 `role: "user"` | `{"type":"input_image","image_url":"data:image/png;base64,…"}` |
+| Claude Messages | `messages` 中的 `role: "user"` | `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"…"}}` |
+| Gemini Interactions | `input` 中的 `type: "user_input"` | `{"type":"image","mime_type":"image/png","data":"…"}` |
+
+示例使用 PNG，实际 MIME 类型随请求副本变化。注记只把本次确实附上的生成图标为可见。未附图时说明像素不可见，仍可按引用改图。四家都不把生成图放进 assistant 或 `model_output`，也不把私有路径、签名链接或预览地址交给模型。
+
 ## 用户提供的网页链接
 
 消息正文有可用链接时，共用工具列表额外带上 `read_webpage({ link: integer, part: integer })`，两个参数均从 1 开始。恢复的压缩上下文中含此工具调用时，即使本次消息没有链接，也保留工具声明以便重放；只能读取本条消息提供的链接。此工具由 NoteFable 服务端调用 Tavily Extract Advanced 执行，模型看不到 Tavily 密钥，也不能选择提取参数。指定链接读取和内置搜索分开，`webSearch=off` 时也可用。新增模型只需支持所接入渠道的通用函数调用，无需为网页读取登记模型 ID 或另开能力开关。新增渠道要转发通用工具声明、执行回调和工具结果，覆盖 `loop-public-webpage` 评测。范围与限制见 [聊天流程](chat-flow.md#读取用户发来的公开网页)。

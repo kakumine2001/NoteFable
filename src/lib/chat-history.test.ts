@@ -10,7 +10,7 @@ vi.mock("@/lib/storage", () => ({
   readStoredImage: mocks.readStoredImage,
 }));
 
-import { buildHistoryInput, currentTurnNote, imageReferenceSources, type HistoryHygiene, type HistoryMessage } from "./chat-history";
+import { buildHistoryInput, imageReferenceSources, type HistoryHygiene, type HistoryMessage } from "./chat-history";
 import { buildAnthropicRequest } from "./anthropic-messages";
 import { SYSTEM_NOTE_PREFIX, type ProposalFact } from "./chat-turn-context";
 import { failureText } from "./failure-text";
@@ -40,13 +40,13 @@ describe("buildHistoryInput", () => {
   it("respects the image budget left after current-turn images", async () => {
     mocks.readStoredImage.mockResolvedValue(Buffer.from("image"));
     const messages: HistoryMessage[] = [{ id: "old", role: "USER", content: "Earlier image", attachments: [imageAttachment("old.png", "old.png", 5)] }];
-    const input = await buildHistoryInput(messages, true, 5, 120_000, 0);
+    const { history: input } = await buildHistoryInput(messages, true, 5, 120_000, 0);
     expect(mocks.readStoredImage).not.toHaveBeenCalled();
     expect(JSON.stringify(input)).not.toContain("input_image");
   });
   it("excludes broken assistant tool markup without changing user text", async () => {
     const markup = '<｜｜DSML｜｜ calls><｜｜DSML｜｜ invoke name="search">';
-    const input = await buildHistoryInput([
+    const { history: input } = await buildHistoryInput([
       { id: "bad", role: "ASSISTANT", content: markup, attachments: [] },
       { id: "good", role: "ASSISTANT", content: "Normal answer", attachments: [] },
       { id: "user", role: "USER", content: markup, attachments: [] },
@@ -76,7 +76,7 @@ describe("buildHistoryInput", () => {
       },
     ];
 
-    const input = await buildHistoryInput(messages, false);
+    const { history: input } = await buildHistoryInput(messages, false);
     const olderContent = input[0].content as { type: string; text: string }[];
     const newerContent = input[1].content as { type: string; text: string }[];
 
@@ -86,7 +86,7 @@ describe("buildHistoryInput", () => {
     expect(newerContent[0].text).toContain("n".repeat(100_000));
 
     // Claude can retain stored attachment text beyond the shared 120k-character budget.
-    const fullInput = await buildHistoryInput(messages, false, undefined, Infinity);
+    const { history: fullInput } = await buildHistoryInput(messages, false, undefined, Infinity);
     const fullOlderContent = fullInput[0].content as { type: string; text: string }[];
     expect(fullOlderContent[0].text).toContain("o".repeat(100_000));
   });
@@ -107,7 +107,7 @@ describe("buildHistoryInput", () => {
       },
     ];
 
-    const input = await buildHistoryInput(messages, true);
+    const { history: input } = await buildHistoryInput(messages, true);
     const content = input[0].content as { type: string; text?: string; image_url?: string }[];
 
     expect(content).toEqual([
@@ -119,13 +119,13 @@ describe("buildHistoryInput", () => {
     ]);
 
     mocks.readStoredImage.mockClear();
-    const textOnlyInput = await buildHistoryInput(messages, false);
+    const { history: textOnlyInput } = await buildHistoryInput(messages, false);
     expect(textOnlyInput[0].content).toBe("Compare these images");
     expect(mocks.readStoredImage).not.toHaveBeenCalled();
   });
 
   it("keeps assistant messages as plain text", async () => {
-    const input = await buildHistoryInput(
+    const { history: input } = await buildHistoryInput(
       [
         {
           id: "assistant",
@@ -142,7 +142,7 @@ describe("buildHistoryInput", () => {
   });
 
   it("skips historical images beyond the selected provider's per-image limit", async () => {
-    const input = await buildHistoryInput([{ id: "user", role: "USER", content: "previous image", attachments: [imageAttachment("large.png", "images/large.png", 6 * 1024 * 1024)] }], true, 5 * 1024 * 1024);
+    const { history: input } = await buildHistoryInput([{ id: "user", role: "USER", content: "previous image", attachments: [imageAttachment("large.png", "images/large.png", 6 * 1024 * 1024)] }], true, 5 * 1024 * 1024);
     expect(input).toEqual([{ role: "user", content: "previous image" }]);
     expect(mocks.readStoredImage).not.toHaveBeenCalled();
   });
@@ -162,7 +162,7 @@ describe("buildHistoryInput", () => {
     pending.get("images/b.png")!(Buffer.from("B"));
     pending.get("images/d.png")!(Buffer.from("D"));
     pending.get("images/c.png")!(Buffer.from("C"));
-    const input = await building;
+    const { history: input } = await building;
     const images = (turn: number) => (input[turn].content as { type: string; image_url?: string }[])
       .filter((part) => part.type === "input_image")
       .map((part) => Buffer.from(part.image_url!.split(",")[1], "base64").toString());
@@ -183,7 +183,7 @@ describe("buildHistoryInput", () => {
       { id: "u1", role: "USER", content: "oldest", attachments: [imageAttachment("old.png", "images/old.png", 2)] },
     ];
     // 10 bytes in total: big (8) fits first, fits (2) uses up the rest, old is never sent.
-    const input = await buildHistoryInput(messages, true, 10, 120_000, 10);
+    const { history: input } = await buildHistoryInput(messages, true, 10, 120_000, 10);
     const sent = input.flatMap((turn) => Array.isArray(turn.content)
       ? (turn.content as { type: string; image_url?: string }[]).filter((part) => part.type === "input_image").map((part) => Buffer.from(part.image_url!.split(",")[1], "base64").toString())
       : []);
@@ -217,7 +217,7 @@ describe("buildHistoryInput", () => {
       return Buffer.from("img");
     });
     const attachments = Array.from({ length: 10 }, (_, index) => imageAttachment(`${index}.png`, `images/${index}.png`));
-    const [turn] = await buildHistoryInput([{ id: "prompt", role: "USER", content: "ten images", attachments }], true, 1024, Infinity, Infinity, false, true);
+    const { history: [turn] } = await buildHistoryInput([{ id: "prompt", role: "USER", content: "ten images", attachments }], true, 1024, Infinity, Infinity, false, true);
     expect((turn.content as { type: string }[]).filter((part) => part.type === "input_image")).toHaveLength(10);
     expect(mocks.readStoredImage.mock.calls.map((call) => call[0])).toEqual(attachments.map((item) => item.imageStoragePath));
     expect(peak).toBeGreaterThan(1);
@@ -227,9 +227,109 @@ describe("buildHistoryInput", () => {
   it("optimizes historical Claude originals instead of dropping images over five MiB", async () => {
     mocks.readStoredImage.mockResolvedValue(Buffer.from("large original"));
     mocks.prepareClaudeImage.mockResolvedValue({ buffer: Buffer.from("small copy"), mimeType: "image/jpeg" });
-    const input = await buildHistoryInput([{ id: "user", role: "USER", content: "previous image", attachments: [imageAttachment("large.png", "images/large.png", 7 * 1024 * 1024)] }], true, 5 * 1024 * 1024, 120_000, 15 * 1024 * 1024, true);
+    const { history: input } = await buildHistoryInput([{ id: "user", role: "USER", content: "previous image", attachments: [imageAttachment("large.png", "images/large.png", 7 * 1024 * 1024)] }], true, 5 * 1024 * 1024, 120_000, 15 * 1024 * 1024, true);
     expect(mocks.prepareClaudeImage).toHaveBeenCalled();
     expect(JSON.stringify(input)).toContain("data:image/jpeg;base64,");
+  });
+});
+
+describe("generated images in ordinary history", () => {
+  const upload = (id: string, ...paths: string[]): HistoryMessage => ({
+    id, role: "USER", content: id, attachments: paths.map(path => imageAttachment(path, path)),
+  });
+  const result = (id: string, content: string, ...paths: string[]): HistoryMessage => ({
+    ...upload(id, ...paths), role: "ASSISTANT", content,
+  });
+  const image = (data: string) => ({ type: "input_image", image_url: "data:image/png;base64," + Buffer.from(data).toString("base64") });
+  const text = (value: unknown) => ({ type: "input_text", text: value });
+  const visible = text(expect.stringContaining("attached below and visible to you"));
+  const invisible = text(expect.stringContaining("Its pixels are not visible to you"));
+  beforeEach(() => {
+    mocks.readStoredImage.mockReset().mockImplementation(async path => Buffer.from(path));
+    mocks.prepareClaudeImage.mockReset();
+  });
+
+  it("picks the newest three uploads and results together, and pairs both notes on one question", async () => {
+    const rows = [
+      result("a3", "", "C"), upload("u3", "U"), result("a2", "diagram", "B"), upload("u2"),
+      result("a1", "", "A"), upload("u1", "old"),
+    ];
+    const { history, carry } = await buildHistoryInput(rows, true);
+    expect(mocks.readStoredImage.mock.calls.map(([key]) => key)).toEqual(["C", "U", "B"]);
+    expect(carry).toBeNull();
+    expect(history).toEqual([
+      { role: "user", content: [text("u1"), invisible] },
+      { role: "user", content: "u2" },
+      { role: "assistant", content: "diagram" },
+      { role: "user", content: [visible, image("B"), text("u3"), image("U"), visible, image("C")] },
+    ]);
+    expect(imageReferenceSources(rows, new Map(), "u4")).toEqual({ previous: "a3", original: "u3" });
+  });
+
+  it("counts pending reads against the window when an earlier failure changes which files fit", async () => {
+    const pending = new Map<string, (data: Buffer | null) => void>();
+    mocks.readStoredImage.mockImplementation((key: string) => new Promise<Buffer | null>(resolve => pending.set(key, resolve)));
+    const files = ["miss", "new", "old", "x", "y"].map((key, index) => imageAttachment(key, key, [5, 7, 5, 1, 1][index]));
+    const building = buildHistoryInput([
+      { ...result("a", "caption"), attachments: files.slice(0, 2) }, { ...upload("u"), attachments: files.slice(2) },
+    ], true, 10, Infinity, 10);
+    expect([...pending.keys()]).toEqual(["miss", "old"]);
+    pending.get("miss")!(null);
+    await vi.waitFor(() => expect(pending.has("new")).toBe(true));
+    expect([...pending.keys()]).toEqual(["miss", "old", "new", "x"]);
+    pending.get("old")!(Buffer.alloc(5));
+    pending.get("new")!(Buffer.alloc(7));
+    pending.get("x")!(Buffer.from("x"));
+    await vi.waitFor(() => expect(pending.has("y")).toBe(true));
+    pending.get("y")!(Buffer.from("y"));
+    const { history, carry } = await building;
+    expect(history[0].content).toEqual([text("u"), image("x"), image("y")]);
+    expect(carry?.images).toHaveLength(1);
+  });
+
+  it("preserves attachment order, reports partial visibility and spends only actual bytes", async () => {
+    const rows = [result("a", "caption", "one", "two", "six"), upload("u", "old")];
+    const { carry, history } = await buildHistoryInput(rows, true, 3, Infinity, 6);
+    expect(carry?.images).toEqual([image("one"), image("two")]);
+    expect(carry?.text).toContain("2 of them are attached below and visible to you. The rest are not visible to you.");
+    expect(history[0].content).toBe("u");
+    expect(mocks.readStoredImage.mock.calls.map(([key]) => key)).toEqual(["one", "two"]);
+  });
+
+  it.each(["null", "rejected", "empty", "invalid type", "too large", "non-vision", "no budget", "cannot compress"])(
+    "falls back to an edit reference for both reply types when %s", async reason => {
+      const row = result("a", "", "png");
+      if (reason === "invalid type") row.attachments[0].mimeType = "image/svg+xml";
+      if (reason === "too large") row.attachments[0].size = 21 * 1024 * 1024;
+      if (reason === "null") mocks.readStoredImage.mockResolvedValue(null);
+      if (reason === "rejected") mocks.readStoredImage.mockRejectedValue(new Error("missing"));
+      if (reason === "empty") mocks.readStoredImage.mockResolvedValue(Buffer.alloc(0));
+      if (reason === "cannot compress") mocks.prepareClaudeImage.mockRejectedValue(new Error("unreadable"));
+      const build = (content: string) => buildHistoryInput(
+        [{ ...row, content }, upload("u")], reason !== "non-vision", 4096, Infinity, reason === "no budget" ? 0 : 4096, reason === "cannot compress",
+      );
+      expect((await build("")).history).toEqual([{ role: "user", content: [text("u"), invisible] }]);
+      const { carry } = await build("caption");
+      expect(carry?.text).toContain("Its pixels are not visible to you, but the image can be edited by reference.");
+      expect(carry?.images).toEqual([]);
+      if (["invalid type", "too large", "non-vision", "no budget"].includes(reason)) expect(mocks.readStoredImage).not.toHaveBeenCalled();
+      else expect(mocks.readStoredImage).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("skips dropped tool markup, keeps the budget for older images, and never replays assistant text attachments", async () => {
+    const broken = result("bad", "<｜｜DSML｜｜ calls>", "bad");
+    const good = result("good", "", "img");
+    good.attachments.push(textAttachment("private.txt", "private"));
+    const { history } = await buildHistoryInput([broken, upload("u2"), good, upload("u1")], true);
+    expect(mocks.readStoredImage.mock.calls.map(([key]) => key)).toEqual(["img"]);
+    expect(history).toEqual([{ role: "user", content: [text("u1"), visible, image("img")] }, { role: "user", content: "u2" }]);
+  });
+
+  it("uses the bytes left by a missing result for earlier images", async () => {
+    mocks.readStoredImage.mockRejectedValueOnce(new Error("unavailable"));
+    const { history } = await buildHistoryInput([result("a", "", "bad"), upload("u", "old")], true, 3, Infinity, 3);
+    expect(history).toEqual([{ role: "user", content: [text("u"), image("old"), invisible] }]);
   });
 });
 
@@ -247,7 +347,8 @@ describe("history hygiene", () => {
   };
   const isDeepSeekModel = (model: string) => model.startsWith("deepseek");
   // 新しい順に渡す（route.ts の問い合わせと同じ）。
-  const build = (oldestFirst: HistoryMessage[], hygiene: HistoryHygiene = {}) => buildHistoryInput([...oldestFirst].reverse(), false, undefined, undefined, undefined, false, false, { isDeepSeekModel, ...hygiene });
+  const replay = (oldestFirst: HistoryMessage[], hygiene: HistoryHygiene = {}) => buildHistoryInput([...oldestFirst].reverse(), false, undefined, undefined, undefined, false, false, { isDeepSeekModel, ...hygiene });
+  const build = async (oldestFirst: HistoryMessage[], hygiene?: HistoryHygiene) => (await replay(oldestFirst, hygiene)).history;
   const texts = (content: unknown) => typeof content === "string" ? [content] : (content as { text: string }[]).map((part) => part.text);
 
   it("treats a line-start <tool_result> as broken markup only in DeepSeek answers and only outside code fences", async () => {
@@ -337,7 +438,7 @@ describe("history hygiene", () => {
       },
       assistant("a2", refusal.content, { failure: refusal.failure }),
     ];
-    const input = await buildHistoryInput([...messages].reverse(), true);
+    const { history: input } = await buildHistoryInput([...messages].reverse(), true);
     expect(input.map((item) => item.role)).toEqual(["user", "assistant"]);
     expect(JSON.stringify(input)).toContain("old.txt");
     expect(JSON.stringify(input)).toContain("input_image");
@@ -353,13 +454,13 @@ describe("history hygiene", () => {
     expect(texts(input[2].content)[0]).toContain('an edit to the note "Biology" (noteId: page1)');
     expect(texts(input[2].content)[1]).toBe("next");
     // 今回の発言の前が断られた依頼なら、その前の回答の注記が今回の発言に付く。
-    expect(currentTurnNote([...rows].reverse(), { isDeepSeekModel, proposals })).toContain("(noteId: page1)");
+    expect((await replay(rows, { proposals })).carry?.text).toContain("(noteId: page1)");
   });
 
   it("preserves the image cue after a mixed reply for follow-up edits", async () => {
     const rows = [assistant("a", "The process has two stages.", { attachments: [imageAttachment("diagram.png", "images/diagram.png")] }),
       user("u", "Explain with a diagram")];
-    expect(currentTurnNote(rows)).toContain("included a generated image");
+    expect((await buildHistoryInput(rows, false)).carry?.text).toContain("included a generated image");
     expect((await build([...rows].reverse()))[1].content).toBe("The process has two stages.");
   });
 
@@ -394,15 +495,15 @@ describe("history hygiene", () => {
     expect(note).toBe(`${SYSTEM_NOTE_PREFIX} Your previous reply made this proposal, shown to the user as cards: an edit to the note "${"x".repeat(80)}" (noteId: page1).`);
     expect(texts(input[2].content)[1]).toBe("ok");
     // 今回の発言に付けた注記は、次の送信で履歴として送り直すときも同じ文になる。
-    expect(currentTurnNote([...rows.slice(0, 2)].reverse(), { isDeepSeekModel, proposals })).toBe(note);
+    expect((await replay(rows.slice(0, 2), { proposals })).carry?.text).toBe(note);
   });
 
-  it("gives the current turn a note only when the newest row is an answer with something to say", () => {
-    expect(currentTurnNote([user("u1", "q")])).toBeNull();
-    expect(currentTurnNote([assistant("a1", "plain"), user("u1", "q")])).toBeNull();
-    expect(currentTurnNote([assistant("a1", ""), user("u1", "q")])).toBeNull();
+  it("gives the current turn a note only when the newest row is an answer with something to say", async () => {
+    expect((await buildHistoryInput([user("u1", "q")], false)).carry).toBeNull();
+    expect((await buildHistoryInput([assistant("a1", "plain"), user("u1", "q")], false)).carry).toBeNull();
+    expect((await buildHistoryInput([assistant("a1", ""), user("u1", "q")], false)).carry).toBeNull();
     const { content, failure } = failed("part", UPSTREAM_ERROR_SENTENCES.timeout);
-    expect(currentTurnNote([assistant("a1", content, { failure }), user("u1", "q")])).toBe(`${SYSTEM_NOTE_PREFIX} Your previous reply was interrupted before it finished.`);
+    expect((await buildHistoryInput([assistant("a1", content, { failure }), user("u1", "q")], false)).carry?.text).toBe(`${SYSTEM_NOTE_PREFIX} Your previous reply was interrupted before it finished.`);
   });
 
   it("builds a Claude request after a stopped proposal-only answer", async () => {
@@ -414,7 +515,7 @@ describe("history hygiene", () => {
 
 describe("uploaded files in history", () => {
   it("frames stored file text with markers and marks text cut by the history budget", async () => {
-    const input = await buildHistoryInput([
+    const { history: input } = await buildHistoryInput([
       { id: "newer", role: "USER", content: "Newer", attachments: [textAttachment("a.txt", "a".repeat(100))] },
       { id: "older", role: "USER", content: "Older", attachments: [textAttachment("b.txt", "b".repeat(100))] },
     ], false, undefined, 150);

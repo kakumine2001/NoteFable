@@ -7,7 +7,7 @@ import { MAX_UPLOAD_FILE_BYTES } from "@/lib/upload-limits";
 import { failureText, isFailureInfo, type FailureInfo } from "@/lib/failure-text";
 import { UPSTREAM_ERROR_SENTENCES } from "@/lib/upstream-fetch";
 import { fmt } from "@/lib/i18n/translate";
-import { blankReplyNote, previousReplyNote, withNotes, type ProposalFact } from "@/lib/chat-turn-context";
+import { blankReplyNote, previousReplyNote, withNotes, type ImagePart, type ProposalFact, type ReplyNote } from "@/lib/chat-turn-context";
 
 const MAX_HISTORY_ATTACHMENT_TEXT_CHARS = 120_000;
 const MAX_HISTORY_IMAGE_FILES = 3;
@@ -48,12 +48,11 @@ type HistoryInput = {
 
 // 回答の行をどう送るか。
 // drop: 壊れたツール記法（送ると同じ記法を真似しやすい）。refused: Claude に断られた回答（断られた依頼の発言も一緒に外す）。
-// blank: 本文が無い（答えた発言の後ろに注記を足す）。text: 本文を送り、次の発言の先頭に注記（followUp）を足す。
+// blank: 本文が無い（答えた発言の後ろに注記を足す）。text: 本文を送り、次の発言の先頭に注記と画像を足す。
 type AssistantReplay =
   | { kind: "drop" }
   | { kind: "refused" }
-  | { kind: "blank"; note: string }
-  | { kind: "text"; content: string; followUp: string | null };
+  | { kind: "blank" | "text"; content: string; interrupted: boolean; proposals: readonly ProposalFact[] };
 
 // 断られた失敗の詳細。旧版は Claude の停止理由をそのまま文にしていた。
 const LEGACY_REFUSAL_DETAIL = fmt("Claude response stopped: {reason}. Please retry.", { reason: "refusal" });
@@ -101,7 +100,7 @@ export function imageReferenceSources(
   return { previous, original };
 }
 
-export function classifyAssistantMessage(message: HistoryMessage, hygiene: HistoryHygiene = {}): AssistantReplay {
+function classifyAssistantMessage(message: HistoryMessage, hygiene: HistoryHygiene = {}): AssistantReplay {
   const failure = verifiedFailure(message);
   // 断られた依頼は会話から外す（Claude の案内: 断られたら、その原因になった発言を外すか言い換えてから続ける）。
   if (failure && isRefusal(failure.detail)) return { kind: "refused" };
@@ -109,29 +108,27 @@ export function classifyAssistantMessage(message: HistoryMessage, hygiene: Histo
   // DSML の印はどの回答でも、行頭の <tool_result> は DeepSeek の回答だけを壊れた記法とみなす（コードブロックの中は除く）。
   const deepSeek = Boolean(message.model && hygiene.isDeepSeekModel?.(message.model));
   if (hasToolMarkup(text, { lineMarkers: deepSeek })) return { kind: "drop" };
-  const proposals = hygiene.proposals?.get(message.id) ?? [];
-  const interrupted = Boolean(failure);
-  const image = message.attachments.some((item) => item.imageStoragePath && isSupportedImageMimeType(item.mimeType));
-  if (!text.trim()) {
-    return { kind: "blank", note: blankReplyNote({ image, interrupted, proposals }) };
-  }
-  return { kind: "text", content: text, followUp: previousReplyNote({ image, interrupted, proposals }) };
+  return {
+    kind: text.trim() ? "text" : "blank",
+    content: text,
+    interrupted: Boolean(failure),
+    proposals: hygiene.proposals?.get(message.id) ?? [],
+  };
 }
 
-// 今回の発言の先頭に足す注記（直前の回答が途中で切れた・提案を出した）。履歴として送り直すときも同じ文になる。
-export function currentTurnNote(newestFirstMessages: HistoryMessage[], hygiene: HistoryHygiene = {}) {
-  const replays = new Map(newestFirstMessages.filter((message) => message.role === "ASSISTANT").map((message) => [message.id, classifyAssistantMessage(message, hygiene)]));
-  const inputs = new Map(newestFirstMessages.filter((message) => message.role !== "ASSISTANT").map((message) => [message.id, { role: "user", content: "" }]));
-  return assemble(newestFirstMessages, replays, inputs).carry;
-}
+type FollowUp = ReplyNote & { withoutImages: string | null };
+type HistoryResult = { history: HistoryInput[]; carry: FollowUp | null };
 
-// 古い順に並べながら、回答の扱いに応じて注記を前後の発言へ足す。carry は最後の回答について次の発言（今回の発言）へ足す注記。
-function assemble(newestFirstMessages: HistoryMessage[], replays: ReadonlyMap<string, AssistantReplay>, inputs: ReadonlyMap<string, HistoryInput>) {
+// 画像も注記と一緒に移す。回答に画像を入れられないので、純画像なら質問の末尾、図解なら次の発言の先頭に置く。
+function assemble(
+  newestFirstMessages: HistoryMessage[],
+  replays: ReadonlyMap<string, AssistantReplay>,
+  inputs: ReadonlyMap<string, HistoryInput>,
+  imagesByMessage: ReadonlyMap<string, ImagePart[]>,
+): HistoryResult {
   const output: HistoryInput[] = [];
-  // 直前の回答について、次の発言の先頭に足す注記。
-  let carry: string | null = null;
-  // 最後に積んだ発言（回答がまだ続いていないもの）と、その先頭に足した注記。
-  type OpenUser = { index: number; carried: string | null };
+  let carry: FollowUp | null = null;
+  type OpenUser = { index: number; carried: FollowUp | null };
   let openUser: OpenUser | null = null;
   for (const message of [...newestFirstMessages].reverse()) {
     const replay = replays.get(message.id);
@@ -151,15 +148,30 @@ function assemble(newestFirstMessages: HistoryMessage[], replays: ReadonlyMap<st
       // 断られた依頼の発言も外す。その発言に付けていた前の回答の注記は、次の発言へ回す。
       if (answered) output.pop();
       carry = answered?.carried ?? null;
-    } else if (replay.kind === "blank") {
-      if (answered) output[answered.index] = { ...output[answered.index], content: withNotes(output[answered.index].content, { after: replay.note }) };
-      carry = null;
     } else {
-      output.push({ role: "assistant", content: replay.content });
-      carry = replay.followUp;
+      const images = imagesByMessage.get(message.id) ?? [];
+      const facts = {
+        generated: message.attachments.filter(item => item.imageStoragePath).length,
+        attached: images.length,
+        interrupted: replay.interrupted,
+        proposals: replay.proposals,
+      };
+      if (replay.kind === "blank" && answered) {
+        const input = output[answered.index];
+        input.content = withNotes(input.content, { after: { text: blankReplyNote(facts), images } });
+        carry = null;
+      } else if (replay.kind === "text" || facts.generated) {
+        // 圧縮が質問だけを含む場合、後から届いた画像も次の user 発言へ回す。
+        if (replay.kind === "text") output.push({ role: "assistant", content: replay.content });
+        const text = previousReplyNote(facts);
+        const withoutImages = images.length ? previousReplyNote({ ...facts, attached: 0 }) : null;
+        carry = text ? { text, images, withoutImages } : null;
+      } else {
+        carry = null;
+      }
     }
   }
-  return { output, carry };
+  return { history: output, carry };
 }
 
 export async function buildHistoryInput(
@@ -173,50 +185,49 @@ export async function buildHistoryInput(
   // （送信時に受け付けた添付は、作り直すときも全部渡す）。
   currentTurn = false,
   hygiene: HistoryHygiene = {},
-): Promise<HistoryInput[]> {
-  // 新しい添付から優先して、会話履歴全体の上限内に収める。
-  let remainingTextChars = maxAttachmentTextChars;
-  let remainingImageFiles = !supportsImageInput ? 0
-    : currentTurn ? newestFirstMessages.reduce((count, message) => count + message.attachments.filter((item) => item.imageStoragePath).length, 0)
-    : MAX_HISTORY_IMAGE_FILES;
-  let remainingImageBytes = !supportsImageInput ? 0 : currentTurn ? maxTotalImageBytes : Math.min(MAX_HISTORY_IMAGE_BYTES, maxTotalImageBytes);
-  const inputByMessageId = new Map<string, HistoryInput>();
+): Promise<HistoryResult> {
   const replays = new Map<string, AssistantReplay>();
-
   // 先に回答を分類し、断られた回答のすぐ前の発言（assemble() で一緒に外す）を決める。
   // その発言の添付には上限を使わない（ストレージも読まない）。外さない古い発言の分を残すため。
   const refusedRequests = new Set<string>();
   newestFirstMessages.forEach((message, index) => {
     if (message.role !== "ASSISTANT") return;
-    // 回答の添付（画像モードの生成画像）はモデルへ送らない。
     const replay = classifyAssistantMessage(message, hygiene);
     replays.set(message.id, replay);
     const asked = newestFirstMessages[index + 1];
-    if (replay.kind === "refused" && asked && asked.role !== "ASSISTANT") refusedRequests.add(asked.id);
+    if (replay.kind === "refused" && asked?.role === "USER") refusedRequests.add(asked.id);
   });
 
-  // 今の残りの容量に入るか（枚数を除く）。残りは減る一方なので、今入らない画像はこの先も入らない。
-  const fitsImageBudget = (attachment: HistoryAttachment) =>
-    optimizeClaudeImages
-      ? remainingImageBytes >= 1024 && attachment.size <= MAX_UPLOAD_FILE_BYTES
-      : attachment.size <= remainingImageBytes && attachment.size <= maxImageBytes;
-  // 履歴の画像は、下のループと同じ順（新しい発言から、発言の中は添付の順）で、送る候補になりうるものを並べておく。
-  const isImageCandidate = (attachment: HistoryAttachment) =>
-    supportsImageInput && Boolean(attachment.imageStoragePath) && isSupportedImageMimeType(attachment.mimeType);
-  const imageCandidates = newestFirstMessages.flatMap((message) =>
-    message.role === "ASSISTANT" || refusedRequests.has(message.id) ? [] : message.attachments.filter(isImageCandidate),
-  );
-  // 下のループで次に出会う候補の番号（imageCandidates と同じ順に数える）。
-  let nextCandidate = 0;
+  // ユーザーのアップロードと生成画像を、同じ新しい順の待ち行列で処理する。
+  const imageCandidates = supportsImageInput ? newestFirstMessages.flatMap(message => {
+    const replay = replays.get(message.id);
+    if (message.role !== "USER" && replay?.kind !== "blank" && replay?.kind !== "text") return [];
+    if (refusedRequests.has(message.id)) return [];
+    return message.attachments
+      .filter(attachment => attachment.imageStoragePath && isSupportedImageMimeType(attachment.mimeType))
+      .map(attachment => ({ id: message.id, attachment, generated: message.role === "ASSISTANT" }));
+  }) : [];
+  let remainingImageFiles = currentTurn ? imageCandidates.length : MAX_HISTORY_IMAGE_FILES;
+  let remainingImageBytes = currentTurn ? maxTotalImageBytes : Math.min(MAX_HISTORY_IMAGE_BYTES, maxTotalImageBytes);
+  const imagesByMessage = new Map<string, ImagePart[]>();
+  // Claude / Gemini は常にモデル用のコピーを準備する。他のモデルは生成画像が予算を超えるときだけ縮小する。
+  const fitsImageBudget = ({ attachment, generated }: typeof imageCandidates[number], bytes: number) => {
+    const limit = Math.min(maxImageBytes, bytes);
+    if (optimizeClaudeImages || (generated && attachment.size > limit)) {
+      return limit >= 1024 && attachment.size <= MAX_UPLOAD_FILE_BYTES;
+    }
+    return attachment.size <= limit;
+  };
   // ストレージからの読み込みは、残りの枚数ぶん（最大 HISTORY_IMAGE_READ_AHEAD 枚）先まで並行して始める。
   // 縮小・採否・予算の計算は、これまでどおり 1 枚ずつ順番に行う（縮小の目標は前の画像の大きさで決まるため）。
   // 読めなかった画像は null（これまでどおり飛ばす）。使い終わった読み込みは手放す。
-  const readLimit = optimizeClaudeImages ? MAX_UPLOAD_FILE_BYTES : undefined;
   const reads = new Map<number, Promise<Buffer | null>>();
   const readCandidate = (index: number) => {
     let pending = reads.get(index);
     if (!pending) {
-      pending = readStoredImage(imageCandidates[index].imageStoragePath!, readLimit).then((buffer) => buffer, () => null);
+      const { attachment, generated } = imageCandidates[index];
+      const readLimit = optimizeClaudeImages || generated ? MAX_UPLOAD_FILE_BYTES : undefined;
+      pending = readStoredImage(attachment.imageStoragePath!, readLimit).catch(() => null);
       reads.set(index, pending);
     }
     return pending;
@@ -225,26 +236,54 @@ export async function buildHistoryInput(
     const window = Math.min(remainingImageFiles, HISTORY_IMAGE_READ_AHEAD);
     // 縮小しないときは元の大きさがそのまま予算を使うので、先に読む分も残りの予算から差し引き、入らない画像は読まない。
     let projectedBytes = remainingImageBytes;
-    for (let next = index, started = 0; next < imageCandidates.length && started < window; next++) {
+    for (let next = index; next < imageCandidates.length && reads.size < window; next++) {
       const candidate = imageCandidates[next];
-      if (optimizeClaudeImages ? !fitsImageBudget(candidate) : candidate.size > projectedBytes || candidate.size > maxImageBytes) continue;
-      if (!optimizeClaudeImages) projectedBytes -= candidate.size;
+      if (!fitsImageBudget(candidate, projectedBytes)) continue;
+      if (!optimizeClaudeImages) projectedBytes -= Math.min(candidate.attachment.size, maxImageBytes, projectedBytes);
       void readCandidate(next);
-      started += 1;
     }
   };
 
-  for (const message of newestFirstMessages) {
-    if (message.role === "ASSISTANT") continue;
-    const role = "user";
+  for (const [index, candidate] of imageCandidates.entries()) {
+    if (remainingImageFiles <= 0 || remainingImageBytes <= 0) break;
+    const { id, attachment, generated } = candidate;
+    if (!fitsImageBudget(candidate, remainingImageBytes)) {
+      reads.delete(index);
+      continue;
+    }
+    try {
+      readAheadFrom(index);
+      const original = await readCandidate(index);
+      reads.delete(index);
+      if (!original?.length) continue;
+      const limit = Math.min(maxImageBytes, optimizeClaudeImages ? Math.floor(remainingImageBytes / remainingImageFiles) : remainingImageBytes);
+      const prepared = optimizeClaudeImages || (generated && original.byteLength > limit)
+        ? await prepareClaudeImage(original, attachment.mimeType, limit)
+        : { buffer: original, mimeType: attachment.mimeType };
+      const image = prepared.buffer;
+      if (!image.length || image.byteLength > limit) continue;
 
+      const parts = imagesByMessage.get(id) ?? [];
+      parts.push({ type: "input_image", image_url: `data:${prepared.mimeType.toLowerCase()};base64,${image.toString("base64")}` });
+      imagesByMessage.set(id, parts);
+      remainingImageFiles -= 1;
+      remainingImageBytes -= image.byteLength;
+    } catch {
+      // 読み込みや縮小に失敗しても、会話を続けて残りの候補を試す。
+    }
+  }
+
+  let remainingTextChars = maxAttachmentTextChars;
+  const inputByMessageId = new Map<string, HistoryInput>();
+  for (const message of newestFirstMessages) {
+    if (message.role !== "USER") continue;
+    const role = "user";
     if (!message.attachments.length || refusedRequests.has(message.id)) {
       inputByMessageId.set(message.id, { role, content: message.content });
       continue;
     }
 
     const textAttachments: PreparedAttachment[] = [];
-    const imageParts: { type: "input_image"; image_url: string }[] = [];
 
     for (const attachment of message.attachments) {
       if (attachment.extractedText && remainingTextChars > 0) {
@@ -258,61 +297,18 @@ export async function buildHistoryInput(
           ...(extractedText.length < attachment.extractedText.length ? { truncated: true } : {}),
         });
       }
-
-      const index = isImageCandidate(attachment) ? nextCandidate++ : undefined;
-      if (index === undefined || remainingImageFiles <= 0 || !fitsImageBudget(attachment)) {
-        if (index !== undefined) reads.delete(index);
-        continue;
-      }
-
-      try {
-        readAheadFrom(index);
-        const original = await readCandidate(index);
-        reads.delete(index);
-        if (!original) continue;
-        const prepared = optimizeClaudeImages
-          ? await prepareClaudeImage(original, attachment.mimeType, Math.min(maxImageBytes, Math.floor(remainingImageBytes / remainingImageFiles)))
-          : { buffer: original, mimeType: attachment.mimeType };
-        const image = prepared.buffer;
-        if (image.byteLength > remainingImageBytes || image.byteLength > maxImageBytes) continue;
-
-        imageParts.push({
-          type: "input_image",
-          image_url: `data:${prepared.mimeType};base64,${image.toString("base64")}`,
-        });
-        remainingImageFiles -= 1;
-        remainingImageBytes -= image.byteLength;
-      } catch {
-        // 一時ディスク(ホスティング再起動後など)から消えた画像は、本文履歴だけで会話を続ける。
-      }
     }
-
+    const imageParts = imagesByMessage.get(message.id) ?? [];
     const attachmentPrompt = buildAttachmentPrompt(textAttachments);
-
-    if (!attachmentPrompt && !imageParts.length) {
-      inputByMessageId.set(message.id, { role, content: message.content });
-      continue;
-    }
-
     inputByMessageId.set(message.id, {
       role,
-      content: [
-        ...(attachmentPrompt
-          ? [
-              {
-                type: "input_text",
-                text: attachmentPrompt,
-              },
-            ]
-          : []),
-        {
-          type: "input_text",
-          text: message.content,
-        },
+      content: attachmentPrompt || imageParts.length ? [
+        ...(attachmentPrompt ? [{ type: "input_text", text: attachmentPrompt }] : []),
+        { type: "input_text", text: message.content },
         ...imageParts,
-      ],
+      ] : message.content,
     });
   }
 
-  return assemble(newestFirstMessages, replays, inputByMessageId).output;
+  return assemble(newestFirstMessages, replays, inputByMessageId, imagesByMessage);
 }

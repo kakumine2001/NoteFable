@@ -106,7 +106,7 @@ vi.mock("@/lib/files", async (importOriginal) => ({
 
 vi.mock("@/lib/chat-history", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  buildHistoryInput: async () => [],
+  buildHistoryInput: async () => ({ history: [], carry: null }),
 }));
 
 // search_notes のキーワード検索は InMemoryEvalStore で実コードのまま動かし、

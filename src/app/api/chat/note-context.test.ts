@@ -32,7 +32,7 @@ vi.mock("@/lib/files", () => ({
   validateAttachmentFiles: () => {},
   validateMultipartRequestSize: () => {},
 }));
-vi.mock("@/lib/chat-history", async (importOriginal) => ({ ...await importOriginal<object>(), buildHistoryInput: mocks.history }));
+vi.mock("@/lib/chat-history", async (importOriginal) => ({ ...await importOriginal<object>(), buildHistoryInput: async () => ({ history: await mocks.history(), carry: null }) }));
 vi.mock("@/lib/chat-project-context", async (importOriginal) => ({ ...await importOriginal<object>(), loadProjectContext: mocks.loadProjectContext, loadProjectInstructions: mocks.loadProjectInstructions }));
 vi.mock("@/lib/chat-attached-notes", async (importOriginal) => ({
   ...await importOriginal<object>(),

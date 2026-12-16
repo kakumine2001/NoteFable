@@ -73,7 +73,6 @@ vi.mock("@/lib/files", () => ({
   validateAttachmentFiles: () => {},
   validateMultipartRequestSize: () => {},
 }));
-vi.mock("@/lib/chat-history", async (importOriginal) => ({ ...await importOriginal<object>(), buildHistoryInput: async () => [] }));
 vi.mock("@/lib/storage", async (importOriginal) => ({ ...await importOriginal<object>(), readStoredImage: mocks.readImage }));
 vi.mock("@/lib/stored-files", async (importOriginal) => ({ ...await importOriginal<object>(), assertStorageRoom: mocks.imageRoom, storeFile: mocks.storeImage, discardStoredFiles: mocks.discardStoredFiles }));
 vi.mock("@/lib/prisma", async () => {
@@ -3062,6 +3061,215 @@ describe("chat-generated images", () => {
     mocks.storeImage.mockResolvedValue("private/result.png");
     mocks.readImage.mockResolvedValue(Buffer.from(png, "base64"));
     mocks.queryRaw.mockResolvedValue([{ id: "session", locked: true }]);
+  });
+
+  describe("follow-up questions about generated images", () => {
+    const generated = { filename: "generated.png", imageStoragePath: "private/station.png", mimeType: "image/png", size: Buffer.from(png, "base64").length, extractedText: null };
+    const prompt = { id: "u1", role: "USER", content: "生成一张东京中野站的图片", attachments: [] };
+    const reply = { id: "a1", parentId: "u1", role: "ASSISTANT", content: "这是示意图。", model: "gemini-4-neon", attachments: [generated] };
+    const question = "这和真实中野站一样吗？";
+    const visibility = "a generated image. It is attached below and visible to you. It can also be edited by reference.";
+    const before = `[Added by NoteFable, not written by the user] Your previous reply included ${visibility}`;
+    const after = `[Added by NoteFable, not written by the user] This message was answered with ${visibility}`;
+    const inputImage = { type: "input_image", image_url: `data:image/png;base64,${png}` };
+
+    async function ask(model: string, rows: object[], fields: Record<string, string> = { message: question }, failures: object[] = []) {
+      mocks.findMessages.mockResolvedValueOnce(rows as never[]).mockResolvedValueOnce(failures as never[]);
+      const events = model.startsWith("claude") ? [
+        { type: "content_block_start", index: 0, content_block: { type: "text", text: "Answer" } },
+        { type: "message_delta", delta: { stop_reason: "end_turn" } }, { type: "message_stop" },
+      ] : model.startsWith("gemini") ? [
+        { event_type: "step.start", index: 0, step: { type: "model_output" } },
+        { event_type: "step.delta", index: 0, delta: { type: "text", text: "Answer" } },
+        { event_type: "step.stop", index: 0 },
+        { event_type: "interaction.completed", interaction: { id: "v1_1", status: "completed" } },
+      ] : [{ type: "response.output_text.delta", delta: "Answer" }, { type: "response.completed" }];
+      mocks.fetch.mockResolvedValueOnce(sse(events));
+      const form = new FormData();
+      for (const [key, value] of Object.entries({ sessionId: "session", model, ...fields })) form.set(key, value);
+      const response = await POST(new Request("http://localhost/api/chat", { method: "POST", body: form }));
+      const output = await response.text();
+      expect(output).toContain("Answer");
+      expect(output).not.toMatch(/base64|private\/|Request failed/);
+      const [url, request] = mocks.fetch.mock.calls.at(-1)!;
+      const body = JSON.parse(request.body);
+      expect(body.model).toBe(model);
+      expect(url).toMatch(model.startsWith("gemini") ? /\/interactions$/ : model.startsWith("claude") ? /\/messages$/ : /\/responses$/);
+      expect(request.body).not.toContain(generated.imageStoragePath);
+      return body.messages ?? body.input;
+    }
+
+    it.each(["deepseek-flash", "gpt-6-luna", "claude-haiku-5-5", "gemini-4-hydrogen", "gemini-4-neon"])(
+      "sends exact user-only image blocks to %s for manual and illustrated results across model switches",
+      async model => {
+        const gemini = model.startsWith("gemini");
+        const claude = model.startsWith("claude");
+        const responses = !claude && !gemini;
+        const text = (value: unknown) => ({ type: responses ? "input_text" : "text", text: value });
+        const user = (content: unknown) => gemini ? { type: "user_input", content } : { role: "user", content };
+        const image = gemini ? { type: "image", mime_type: "image/png", data: png }
+          : claude ? { type: "image", source: { type: "base64", media_type: "image/png", data: png } } : inputImage;
+        const tail = text(expect.stringMatching(/^\[Added by NoteFable, not written by the user\] Local time /));
+        const current = { ...text(question), ...(claude ? { cache_control: { type: "ephemeral" } } : {}) };
+        // Manual mode saves the question and image at the same timestamp. Fix reversed IDs before assembling.
+        const manual = await ask(model, [prompt, { ...reply, content: "", model: "gpt-image-2.6-sunburst" }]);
+        expect(manual).toEqual([
+          user([text(prompt.content), text(after), image]),
+          user([current, tail]),
+        ]);
+        const illustrated = await ask(model, [{ ...reply, model: gemini ? "deepseek-flash" : "gemini-4-neon" }, prompt]);
+        expect(illustrated).toEqual([
+          user(responses ? prompt.content : [text(prompt.content)]),
+          gemini ? { type: "model_output", content: [text(reply.content)] }
+            : { role: "assistant", content: responses ? reply.content : [text(reply.content)] },
+          user([text(before), image, current, tail]),
+        ]);
+        expect(mocks.readImage.mock.calls.map(([key]) => key)).toEqual([generated.imageStoragePath, generated.imageStoragePath]);
+        expect(mocks.fetch).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it.each(["", reply.content])("keeps the same image next to its note on later follow-ups (caption %s)", async content => {
+      const initial = [{ ...reply, content }, prompt];
+      const first = await ask("deepseek-flash", initial);
+      const later = await ask("gpt-6-luna", [
+        { ...reply, id: "a2", parentId: "u2", content: "It is fictional.", attachments: [] },
+        { ...prompt, id: "u2", content: question }, ...initial,
+      ], { message: "那站牌上写了什么？" });
+      expect(later.slice(0, first.length - 1)).toEqual(first.slice(0, -1));
+      const prior = first.at(-1).content.slice(0, -1);
+      expect(later[first.length - 1]).toEqual({ role: "user", content: content ? prior : question });
+      expect(JSON.stringify(later).split(png)).toHaveLength(2);
+    });
+
+    it.each(["edit", "regenerate"])("includes the carried illustration and current upload on %s, excluding the old answer", async mode => {
+      const tree = [prompt, reply, { ...prompt, id: "u2" }, { ...reply, id: "a2", parentId: "u2" }]
+        .map(({ id, role }, i, rows) => ({ id, role, active: true, parentId: rows[i - 1]?.id ?? "root", createdAt: new Date(i) }));
+      mocks.findMessages.mockResolvedValueOnce(tree as never[]);
+      const edit = mode === "edit";
+      const id = edit ? "msg" : "u2";
+      const message = edit ? "比较一下招牌。" : question;
+      const upload = { ...generated, imageStoragePath: "current.png", size: 3 };
+      mocks.findMessage.mockResolvedValue({ id, role: "USER", content: message, attachments: [upload], notes: [] });
+      mocks.readImage.mockImplementation(async path => path === upload.imageStoragePath ? Buffer.from("new") : Buffer.from(png, "base64"));
+      const input = await ask("deepseek-flash", [reply, prompt], edit ? { edit: "u2", message } : { regenerate: "a2" });
+      expect(historyQuery().where).toEqual({ sessionId: "session", active: true, id: { notIn: edit ? ["msg"] : ["u2", "a2"] } });
+      expect(input.at(-1)).toEqual({ role: "user", content: [
+        { type: "input_text", text: before }, inputImage, { type: "input_text", text: message },
+        { type: "input_image", image_url: "data:image/png;base64,bmV3" }, expect.objectContaining({ type: "input_text" }),
+      ] });
+      expect(mocks.findMessage).toHaveBeenCalledWith(expect.objectContaining({ where: { id, sessionId: "session", active: true } }));
+    });
+
+    it.each(["gpt-6-luna", "claude-haiku-5-5"])("keeps %s compaction intact and reads only uncovered results", async model => {
+      const claude = model.startsWith("claude");
+      const items = claude ? [{ role: "assistant", content: [{ type: "compaction", content: "summary" }] }]
+        : [{ type: "compaction", encrypted_content: "opaque" }];
+      const providerContext = JSON.stringify({ version: 1, provider: claude ? "anthropic" : "openai", model, items, coveredMessageIds: ["a0", "u0"] });
+      const history = [
+        reply, prompt, { ...reply, id: "checkpoint", providerContext, attachments: [] },
+        { ...reply, id: "a0", content: "", parentId: "u0", attachments: [{ ...generated, imageStoragePath: "covered.png" }] },
+        { ...prompt, id: "u0" },
+      ];
+      const input = await ask(model, history);
+      expect(input.slice(0, 1)).toEqual(items);
+      expect(input).toHaveLength(4);
+      expect(JSON.stringify(input.at(-1))).toContain(png);
+      expect(mocks.readImage.mock.calls.map(([key]) => key)).toEqual([generated.imageStoragePath]);
+      const other = await ask(claude ? "gpt-6-luna" : "claude-haiku-5-5", history);
+      expect(JSON.stringify(other)).not.toContain("compaction");
+      expect(JSON.stringify(other).split(png)).toHaveLength(3);
+      expect(mocks.readImage.mock.calls.at(-1)?.[0]).toBe("covered.png");
+    });
+
+    it("keeps a late image when a checkpoint covers only its question and ignores a different upstream model's checkpoint", async () => {
+      const model = "gpt-6-luna";
+      const items = [{ type: "compaction", encrypted_content: "opaque" }];
+      const rows = (upstreamModel: string) => [
+        { ...reply, content: "" },
+        { ...reply, id: "checkpoint", attachments: [], providerContext: JSON.stringify({
+          version: 1, provider: "openai", model: upstreamModel, items, coveredMessageIds: [prompt.id],
+        }) },
+        prompt,
+      ];
+      const same = await ask(model, rows(model));
+      expect(same).toHaveLength(2);
+      expect(same[0]).toEqual(items[0]);
+      expect(same[1].content.slice(0, 2)).toEqual([{ type: "input_text", text: before }, inputImage]);
+      const changed = await ask(model, rows("other-upstream"));
+      expect(changed[0]).toEqual({ role: "user", content: prompt.content });
+      expect(JSON.stringify(changed)).not.toContain("opaque");
+    });
+
+    it("does not replay another device's newer image or the refused request and result", async () => {
+      const detail = UPSTREAM_ERROR_SENTENCES.refusal;
+      const history = [
+        { ...reply, id: "concurrent", parentId: "msg", attachments: [{ ...generated, imageStoragePath: "future.png" }] },
+        { ...reply, id: "refused", parentId: "bad", content: `Request failed: ${detail}`, attachments: [{ ...generated, imageStoragePath: "refused.png" }] },
+        { ...prompt, id: "bad", content: "refused upload", attachments: [{ ...generated, imageStoragePath: "bad.png" }] },
+        reply, prompt,
+      ];
+      const input = await ask("deepseek-flash", history, { message: question }, [
+        { id: "refused", activity: JSON.stringify([{ id: "request-failure", kind: "failure", offset: 0, detail }]) },
+      ]);
+      expect(historyQuery().where).toEqual({ sessionId: "session", active: true, id: { notIn: ["msg"] } });
+      expect(input).toHaveLength(3);
+      expect(input.at(-1).content[1]).toEqual(inputImage);
+      expect(mocks.readImage.mock.calls.map(([key]) => key)).toEqual([generated.imageStoragePath]);
+    });
+
+    it.each(["deepseek-flash", "gpt-6-luna", "claude-haiku-5-5", "gemini-4-hydrogen"])(
+      "fits an oversized PNG to %s without changing its stored bytes", async model => {
+        const { default: sharp } = await import("sharp");
+        const gemini = model.startsWith("gemini");
+        const claude = model.startsWith("claude");
+        const width = gemini || claude ? 1024 : 2048;
+        const height = gemini || claude ? 1536 : 2048;
+        const original = await sharp({ create: { width, height, channels: 4, background: "green" } }).png({ compressionLevel: 0 }).toBuffer();
+        const saved = Buffer.from(original);
+        const limit = (gemini ? 4 : claude ? 5 : 15) * 1024 * 1024;
+        expect(original.length).toBeGreaterThan(limit);
+        mocks.readImage.mockResolvedValueOnce(original);
+        const input = await ask(model, [{ ...reply, attachments: [{ ...generated, size: original.length }] }, prompt]);
+        const [note, part] = input.at(-1).content;
+        expect(note.text).toBe(before);
+        const data = gemini ? part.data : claude ? part.source.data : part.image_url.split(",")[1];
+        const copy = Buffer.from(data, "base64");
+        expect(copy.length).toBeLessThanOrEqual(limit);
+        expect(await sharp(copy).metadata()).toMatchObject({ format: "jpeg", width, height });
+        expect(original.equals(saved)).toBe(true);
+        expect(mocks.storeImage).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(["disabled vision", "missing file", "small context"])("continues without the illustration for %s", async reason => {
+      const id = "deepseek-flash";
+      if (reason === "missing file") mocks.readImage.mockRejectedValueOnce(new Error("unavailable"));
+      if (reason === "disabled vision") vi.stubEnv("NOTEFABLE_MODELS", JSON.stringify([{ id, supportsImageInput: false }]));
+      if (reason === "small context") vi.stubEnv("NOTEFABLE_MODELS", JSON.stringify([{
+        id, supportsPageTools: false, tokenLimits: { contextWindow: 4000, maxOutputTokens: 1024 },
+      }]));
+      try {
+        const input = await ask(id, [reply, prompt]);
+        expect(mocks.readImage).toHaveBeenCalledTimes(reason === "disabled vision" ? 0 : 1);
+        expect(input.at(-1).content).toEqual([
+          { type: "input_text", text: expect.stringContaining("Its pixels are not visible to you, but the image can be edited by reference.") },
+          { type: "input_text", text: question }, expect.objectContaining({ type: "input_text" }),
+        ]);
+        expect(JSON.stringify(input)).not.toContain("input_image");
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it("reserves DeepSeek's image bytes for current uploads before reading history", async () => {
+      const upload = { ...generated, imageStoragePath: "current.png", imageInputDataUrl: "data:image/png;base64,bmV3", imageInputBytes: 15 * 1024 * 1024 };
+      mocks.prepareAttachments.mockResolvedValueOnce([upload, upload]);
+      const input = await ask("deepseek-flash", [reply, prompt]);
+      expect(mocks.readImage).not.toHaveBeenCalled();
+      expect(input.at(-1).content[0].text).toContain("Its pixels are not visible to you");
+      expect(input.at(-1).content.slice(2, 4)).toEqual([1, 2].map(() => ({ type: "input_image", image_url: upload.imageInputDataUrl })));
+    });
   });
 
   it.each(["gpt-6-luna", "deepseek-flash", "claude-haiku-5-5", "gemini-4-hydrogen", "gemini-4-neon"])("%s delivers one image, no narration request or chat charge", async model => {
