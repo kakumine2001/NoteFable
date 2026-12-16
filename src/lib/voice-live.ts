@@ -1,3 +1,4 @@
+import { mergeTranscribedText } from "@/lib/voice-text";
 import { identityFetch } from "@/lib/web-identity";
 
 type Result = { text: string; interrupted: boolean } | null;
@@ -34,6 +35,7 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
   let ready = false;
   let flushed = false;
   let ending = false;
+  let speaking = false;
   let final = "";
   let interim = "";
   let timer = setTimeout(interrupt, 12_000);
@@ -58,7 +60,7 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
     if (settled) return;
     // A successful token response has already spent this recording's quota.
     if (!issued) return settle(null);
-    const text = final + interim;
+    const text = mergeTranscribedText(final, interim).text;
     settle({ text, interrupted: true });
     if (!signal.aborted) preview(text, true);
   }
@@ -68,6 +70,15 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
       if (!socket || socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 1_000_000) return interrupt();
       socket.send(JSON.stringify(data));
     } catch { interrupt(); }
+  }
+
+  // Google emits no further event for silence after a finalized segment.
+  // Wait for in-flight speech starts, but never overwrite an unfinished phrase.
+  function finishAfterQuiet(delay: number) {
+    clearTimeout(quiet);
+    if (!speaking && !interim) {
+      quiet = setTimeout(() => settle({ text: final, interrupted: false }), delay);
+    }
   }
 
   function drain() {
@@ -80,6 +91,7 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
     if (flushed && !ending && !settled) {
       ending = true;
       timer = setTimeout(interrupt, 6000);
+      finishAfterQuiet(1500);
       send({ realtimeInput: { audioStreamEnd: true } });
     }
   }
@@ -116,24 +128,26 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
             ready = true;
             drain();
           }
+          if (message.voiceActivity?.type === "ACTIVITY_START") {
+            speaking = true;
+            clearTimeout(quiet);
+          }
           const content = message.serverContent;
           if (!content) return;
           const part = content.inputTranscription?.text;
           const draft = content.interimInputTranscription?.text;
           if (typeof part === "string") {
-            final += part;
+            speaking = false;
+            final = mergeTranscribedText(final, part).text;
             interim = "";
           }
           if (typeof draft === "string") interim = draft;
-          preview(final + interim, false);
-          // Automatic VAD may complete several turns in one recording. Only
-          // settle after stream end and allow adjacent final chunks to arrive.
-          if (ending) {
-            clearTimeout(quiet);
-            if (!interim && (part || content.turnComplete || content.generationComplete)) {
-              quiet = setTimeout(() => settle({ text: final, interrupted: false }),
-                content.turnComplete || content.generationComplete ? 300 : 1200);
-            }
+          preview(mergeTranscribedText(final, interim).text, false);
+          // The trailing ACTIVITY_END may carry empty serverContent. It must
+          // not cancel the finalization timer set by generationComplete.
+          if (ending && (typeof draft === "string" || typeof part === "string" ||
+            content.turnComplete || content.generationComplete)) {
+            finishAfterQuiet(content.turnComplete || content.generationComplete ? 300 : 1200);
           }
         } catch { interrupt(); }
       };

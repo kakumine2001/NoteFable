@@ -160,6 +160,26 @@ describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
     expect(upload).toHaveBeenCalledOnce();
   });
 
+  it.each([true, false])("handles Google activity events when pausing before confirm (%s)", async paused => {
+    const { receive, content, disconnect } = mockLive();
+    await start();
+    receive({ setupComplete: {} });
+    const segment = async (text: string) => {
+      await act(async () => receive({ voiceActivity: { type: "ACTIVITY_START" }, serverContent: {} }));
+      await content({ inputTranscription: { text } });
+      await content({ generationComplete: true });
+      await act(async () => receive({ voiceActivity: { type: "ACTIVITY_END" }, serverContent: {} }));
+    };
+    await segment("dark.");
+    if (!paused) await confirm();
+    await segment("Green");
+    if (paused) await confirm();
+    await act(async () => vi.advanceTimersByTimeAsync(1600));
+    expect(input().value).toBe("a dark. Green tree");
+    expect(button('[role="alert"]')).toBeNull();
+    expect(disconnect).toHaveBeenCalledOnce();
+  });
+
   it("cancels live previews and discards late final text", async () => {
     const { receive, content, disconnect } = mockLive();
     await start();
