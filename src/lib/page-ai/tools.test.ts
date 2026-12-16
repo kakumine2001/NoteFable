@@ -65,6 +65,13 @@ describe("page tools", () => {
     vi.unstubAllEnvs();
   });
 
+  it("uses the board placeholder inside note reads", () => {
+    const whiteboards = new Map([["b", { title: "Untitled", frames: new Map<string, string>() }]]);
+    const blocks = [block("whiteboard", undefined, { pageId: "b" })];
+    expect(blocksToMarkdown(blocks, 0, { n: 0 }, { whiteboards })).toContain("Whiteboard: New whiteboard");
+    expect(blocksToMarkdown(blocks, 0, undefined, { whiteboards, portable: true })).toContain("Whiteboard: Untitled");
+  });
+
   it("converts note blocks to Markdown", () => {
     expect(blocksToMarkdown([
       block("heading", [text("Exam")], { level: 2 }),
@@ -229,6 +236,18 @@ describe("page tools", () => {
     expect(JSON.parse((await runPageTool("search_notes", { query: "" }, ctx)).content).note).toBe("No matching pages.");
     // 空の検索では ORDER BY に数値リテラル（列番号扱い）を入れない。
     expect((mocks.queryRaw.mock.calls.at(-1)?.[0] as { sql: string }).sql).toMatch(/ORDER BY p\."updatedAt" DESC/);
+  });
+
+  it.each([
+    ["note", " Untitled ", "Read a new page"],
+    ["whiteboard", " ", "Read a new whiteboard"],
+    ["slides", "Untitled", "Read a new slide deck"],
+  ])("uses a placeholder when reading an unnamed %s", async (kind, title, label) => {
+    mocks.findFirst.mockResolvedValue({ id: "p1", kind, title, version: 1, blocks: [], updatedAt });
+    mocks.canvas.mockResolvedValue(null);
+    const result = await runPageTool("read_note", { noteId: "p1" }, ctx);
+    expect(result.label).toBe(label);
+    expect(result.content).not.toContain("Untitled");
   });
 
   it("reads a page as Markdown and truncates long pages", async () => {

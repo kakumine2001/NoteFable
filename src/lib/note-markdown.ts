@@ -1,3 +1,4 @@
+import { modelPageTitle } from "@/lib/page-title";
 import { isEmojiIcon } from "@/lib/emoji-icon";
 import { NOTE_FENCES } from "@/lib/markdown-fences";
 import { MAX_MATH_LATEX } from "@/lib/note-document";
@@ -513,7 +514,9 @@ export function blocksToMarkdown(blocks: unknown, depth = 0, counter?: { n: numb
       const frameId = typeof props.frameId === "string" ? props.frameId.trim() : "";
       const meta = pageId ? options?.whiteboards?.get(pageId) : undefined;
       const frameName = meta && frameId ? meta.frames.get(frameId) : undefined;
-      const titleText = meta ? (meta.title.trim() || "Untitled") : "";
+      const titleText = !meta ? "" : options?.portable || forPreview
+        ? meta.title.trim() || "Untitled"
+        : modelPageTitle({ title: meta.title, kind: "whiteboard" });
       const heading = titleText
         ? (frameName ? `Whiteboard: ${titleText} — ${frameName}` : `Whiteboard: ${titleText}`)
         : "Whiteboard";

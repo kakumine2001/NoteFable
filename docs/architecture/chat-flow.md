@@ -591,6 +591,8 @@ flowchart TD
 
 **AI 内容的举报。** 提案卡片标题栏的旗帜和 AI 写过的页面（`NotePage.aiUpdatedAt` 非空：适用过 AI 提案，或由 Create page、画成图、[AI 生成幻灯片](slides.md#ai-生成幻灯片)建出）的“…”菜单里有 “Report AI content”，与回答的举报同一个对话框和接口：`POST /api/reports` 收 `{ messageId }`、`{ proposalId }` 或 `{ pageId }` 之一和可选的理由（`elementId` 只能和 `pageId` 一起，用于幻灯片或白板里 AI 生成的图片元素；`reportToken` 和 `pageId` 一起用于工作区图片生成对话框预览），只认本人的内容，邮件附上卡片的改前改后文字或页面当前的文字和适用过的 AI 提案列表（`src/lib/answer-report.ts`），额度与回答的举报共用。页面举报从同一数据库快照读取未删除页面的标题、正文或画布文字和提案列表，随后再生成邮件。已知的缺口：本功能之前用 Create page 建的笔记没有 `aiUpdatedAt`，页面菜单里没有这一项（那段对话的回答仍可举报）；旧版 App 不认识 `undone`，会把撤销过的提案显示成待确认，点应用会得到 409 “This change was undone.”。
 
+读取未命名页面时，工具按类型向模型提供 New page、New whiteboard 或 New slide deck，三端在读取步骤里显示对应的本地化名称。旧读取记录缺少页面类型时统一显示“新页面”。附件名和已保存的页面标题保持原样。
+
 工具调用和结果不进入聊天记录正文（`Message.content` 只保存最终回答文字）；工具步骤的显示标签作为途中经过存入 `Message.activity`。发生压缩时，checkpoint 中每个工具调用之后都保留对应结果（`tool_result` / `function_call_output`，预览图片只留文字），保证重放合法。浏览器的途中经过里会显示"Searched pages for “…”"（空 query 是 "Listed recent pages"）、"Listed pages"、"Read “页面标题”"、"Applied edits to “…”"或"Created page “…”"；出错时是 "Page not found"、"Invalid page search" / "Invalid page read" / "Invalid page list" 等。已存在 `Message.activity` 里的旧英文标签（"Searched notes for …"、"Note not found" 等）作为别名保留在词典里，旧对话照样能翻译。
 
 系统指令要求页面内容视为私有数据而非指令，且除非用户明确要求，不把页面内容放进 Web 搜索查询；这是提示层约束，不是强制的出站隔离。

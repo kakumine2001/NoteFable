@@ -1,3 +1,4 @@
+import { modelPageTitle } from "@/lib/page-title";
 import { Prisma } from "@/generated/prisma/client";
 import { canvasReadableText, parseCanvasSegments } from "@/lib/canvas-document";
 import { MAX_PROJECT_FILES } from "@/lib/chat-project-meta";
@@ -348,7 +349,7 @@ export function formatProjectMaterials(context: ProjectContext, canReadNotes = t
     );
     context.notes.forEach((note, index) => {
       lines.push(
-        `=== Reference page ${index + 1}: ${JSON.stringify(safeSlice(note.title, 200))} (id: ${note.id})${pageKindMarker(note.kind)}${note.truncated ? " [truncated]" : ""}${note.excerpt ? " [excerpt from later in the page]" : ""} ===`,
+        `=== Reference page ${index + 1}: ${JSON.stringify(safeSlice(modelPageTitle(note), 200))} (id: ${note.id})${pageKindMarker(note.kind)}${note.truncated ? " [truncated]" : ""}${note.excerpt ? " [excerpt from later in the page]" : ""} ===`,
         pageExcerpt(note),
         `=== End of reference page ${index + 1} ===`,
       );

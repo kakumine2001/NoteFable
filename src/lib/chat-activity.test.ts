@@ -5,6 +5,16 @@ import { ChatActivity } from "@/components/chat-activity";
 import { applyActivityEvent, contextActivityEvent, parseActivityEvent, parseStoredActivity, serializeActivity, splitThought, type ActivityStep, type ProgressStep } from "./chat-activity";
 
 describe("chat activity", () => {
+  it("relabels legacy unnamed page reads without changing file names or real titles", () => {
+    const read = (name: string, title: string) => ({ id: name + title, kind: "tool", status: "done", name, label: `Read “${title}”` });
+    const file = read("read_file", "Untitled");
+    const named = read("read_note", "Untitled 1");
+    const old = read("read_note", " Untitled ");
+    expect(parseStoredActivity(JSON.stringify([old, file, named]))).toEqual([
+      { ...old, label: "Read a new page" }, file, named,
+    ]);
+  });
+
   it("merges reasoning deltas from OpenAI summaries and DeepSeek reasoning text", () => {
     const events = [
       { type: "response.reasoning_summary_text.delta", item_id: "rs", summary_index: 0, delta: "**Plan**\n\n" },
