@@ -31,7 +31,7 @@ SHOTS=(
   "03-workspace;store-workspace;Your workspace;Notes, slides and|whiteboards"
   "04-mindmap;store-mindmap;Think visually;Mind maps and study|templates"
   "05-slides;store-slides;Share your ideas;Build slide decks and|present them"
-  "06-models;store-models;Your choice of AI;Pick the model and how|hard it thinks"
+  "06-models;store-models;Your choice of AI;Choose a model or|let Auto decide"
   "07-plan;store-plan;Plan your study;Turn a goal into a plan in|seconds"
 )
 
