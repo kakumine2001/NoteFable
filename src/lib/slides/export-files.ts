@@ -1,5 +1,7 @@
 import type PptxGenJS from "pptxgenjs";
+import { safeSlice, safeStart } from "@/lib/page-ai/clip";
 import { saveExportFile, type SaveExportResult } from "@/lib/export-file";
+import { isHiddenInView } from "@/lib/slides/layouts";
 import { SLIDE_HEIGHT, SLIDE_WIDTH, type Deck, type ImageElement, type Slide, type SlideElement, type TextStyle, type WhiteboardElement } from "@/lib/slides/model";
 import { isRichDocEmpty, safeHref, type RichBlock, type RichDoc, type RichInline } from "@/lib/slides/rich-text";
 import { PPTX_SHAPES } from "@/lib/slides/shapes";
@@ -15,7 +17,7 @@ export type ExportFormat = "pdf" | "pdf-notes" | "png" | "pptx";
 
 // 保存先に使えない文字を除いたファイル名（拡張子は別に付ける）。
 export function exportFileBase(title: string, fallback = "slides") {
-  const base = title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+  const base = safeSlice(title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim(), 120);
   return base && base !== "Untitled" ? base : fallback;
 }
 export type SlideCapture = {
@@ -29,7 +31,15 @@ const SCALE = 1;
 async function slideCanvas(capture: SlideCapture, slide: Slide, background: string, scale = SCALE) {
   const { domToCanvas } = await import("modern-screenshot");
   const node = await capture.renderSlide(slide);
-  return domToCanvas(node, { width: SLIDE_WIDTH, height: SLIDE_HEIGHT, scale, backgroundColor: background });
+  // 読み込みに失敗した画像を空白で置き換えたまま保存しない。撮影時の再取得も確かめる。
+  if (Array.from(node.querySelectorAll("img")).some((image) => !image.complete || !image.naturalWidth)) throw new Error("Slide image unavailable");
+  let missing = false;
+  const canvas = await domToCanvas(node, {
+    width: SLIDE_WIDTH, height: SLIDE_HEIGHT, scale, backgroundColor: background,
+    fetch: { placeholderImage: () => { missing = true; return ""; } },
+  });
+  if (missing) throw new Error("Slide image unavailable");
+  return canvas;
 }
 
 function canvasBlob(canvas: HTMLCanvasElement, type = "image/png", quality?: number): Promise<Blob> {
@@ -50,6 +60,38 @@ async function exportPng(deck: Deck, theme: ResolvedTheme, base: string, capture
   return saveExportFile(await zip.generateAsync({ type: "blob", mimeType: "application/zip" }), `${base}.zip`, epoch);
 }
 
+// 次のページに送る最初の文字を探す。絵文字の途中では切らない。
+export function notesPageEnd(notes: string, visible: (offset: number) => boolean): number {
+  let start = 0;
+  let end = notes.length;
+  while (start < end) {
+    const mid = Math.floor((start + end) / 2);
+    if (visible(mid)) start = mid + 1;
+    else end = mid;
+  }
+  return safeStart(notes, start);
+}
+
+// オフスクリーンのノート欄で、次のページに送る最初の行を実測する。
+// 文字数では全角・改行・折り返しでずれるため、描画済みの文字の下端を使う。
+function trimNotesPage(page: HTMLElement): string {
+  const field = page.querySelector<HTMLElement>(".slides-notes-page-text");
+  if (!field || field.scrollHeight <= field.clientHeight) return "";
+  const text = field.firstChild;
+  if (!(text instanceof Text)) throw new Error("Notes text unavailable");
+  const bottom = field.getBoundingClientRect().bottom;
+  const range = document.createRange();
+  const split = notesPageEnd(text.data, (offset) => {
+    range.setStart(text, offset);
+    range.setEnd(text, offset + 1);
+    return range.getBoundingClientRect().bottom <= bottom;
+  });
+  if (!split) throw new Error("Notes do not fit");
+  const rest = text.data.slice(split);
+  text.deleteData(split, rest.length);
+  return rest;
+}
+
 async function exportPdf(deck: Deck, theme: ResolvedTheme, base: string, title: string, capture: SlideCapture, notes: boolean, epoch?: number) {
   const { jsPDF } = await import("jspdf");
   const slides = deck.slides.filter((slide) => !slide.hidden);
@@ -63,10 +105,18 @@ async function exportPdf(deck: Deck, theme: ResolvedTheme, base: string, title: 
     const image = photo ? canvas.toDataURL("image/jpeg", 0.9) : canvas.toDataURL("image/png");
     if (index) pdf.addPage();
     if (!notes) { pdf.addImage(image, photo ? "JPEG" : "PNG", 0, 0, 960, 540, undefined, "FAST"); continue; }
-    const page = await capture.renderNotesPage({ image, number: deck.slides.indexOf(slide) + 1, count: deck.slides.length, title, notes: slide.notes ?? "" });
     const { domToCanvas } = await import("modern-screenshot");
-    const pageCanvas = await domToCanvas(page, { width: 1240, height: 1754, scale: 1, backgroundColor: "#ffffff" });
-    pdf.addImage(pageCanvas.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, pdf.internal.pageSize.getWidth(), pdf.internal.pageSize.getHeight(), undefined, "FAST");
+    const header = { number: deck.slides.indexOf(slide) + 1, count: deck.slides.length, title };
+    let remaining = slide.notes?.trimEnd() ?? "";
+    let first = true;
+    do {
+      const page = await capture.renderNotesPage({ ...header, image: first ? image : null, notes: remaining });
+      remaining = trimNotesPage(page);
+      const pageCanvas = await domToCanvas(page, { width: 1240, height: 1754, scale: 1, backgroundColor: "#ffffff" });
+      if (!first) pdf.addPage();
+      pdf.addImage(pageCanvas.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, pdf.internal.pageSize.getWidth(), pdf.internal.pageSize.getHeight(), undefined, "FAST");
+      first = false;
+    } while (remaining);
   }
   return saveExportFile(pdf.output("blob"), `${base}.pdf`, epoch);
 }
@@ -95,10 +145,16 @@ function textRuns(doc: RichDoc, style: TextStyle, theme: ResolvedTheme): Run[] {
   const inline = (nodes: RichInline[] | undefined, paragraph: RunOptions) => {
     const content = nodes ?? [];
     if (!content.length) { runs.push({ text: "", options: { ...base, ...paragraph } }); return; }
+    // PptxGenJS は行頭の softBreakBefore を無視する。空の run で先頭・連続・末尾の改行も保持する。
+    if (content[0].type === "hard_break") runs.push({ text: "", options: { ...base, ...paragraph } });
     let softBreak = false;
     for (const node of content) {
-      if (node.type === "hard_break") { softBreak = true; continue; }
       const options: RunOptions = { ...base, ...paragraph, ...(softBreak ? { softBreakBefore: true } : {}) };
+      if (node.type === "hard_break") {
+        if (softBreak) runs.push({ text: "", options });
+        softBreak = true;
+        continue;
+      }
       softBreak = false;
       if (node.type === "math_inline") { runs.push({ text: `$${node.attrs.latex}$`, options: { ...options, fontFace: theme.fonts.mono.pptx } }); continue; }
       for (const mark of node.marks ?? []) {
@@ -113,6 +169,7 @@ function textRuns(doc: RichDoc, style: TextStyle, theme: ResolvedTheme): Run[] {
       }
       runs.push({ text: node.text, options });
     }
+    if (softBreak) runs.push({ text: "", options: { ...base, ...paragraph, softBreakBefore: true } });
   };
   const blocks = (list: RichBlock[], level: number, bullet: RunOptions["bullet"] | undefined) => {
     for (const block of list) {
@@ -140,45 +197,36 @@ function textRuns(doc: RichDoc, style: TextStyle, theme: ResolvedTheme): Run[] {
 }
 
 function textBox(style: TextStyle) {
-  return { valign: style.valign, margin: [3.6, 7.2, 3.6, 7.2] as [number, number, number, number], isTextBox: true, fit: "none" as const };
+  // PptxGenJS 4 の文字枠の順序は左・右・下・上（pt）。
+  return { valign: style.valign, margin: [7.2, 7.2, 3.6, 3.6] as [number, number, number, number], isTextBox: true, fit: "none" as const };
 }
 
 // 画像を枠に合わせる：cover は枠の縦横比で切り取り、contain は枠の中に収まる位置と大きさにする（PowerPoint でも同じ見た目になるように）。
-async function placedImage(element: ImageElement | WhiteboardElement): Promise<{ data: string; x: number; y: number; w: number; h: number } | null> {
+async function placedImage(element: ImageElement | WhiteboardElement) {
+  const response = await fetch(element.src, { credentials: "same-origin" });
+  if (!response.ok) throw new Error("Slide image unavailable");
+  const bitmap = await createImageBitmap(await response.blob());
   try {
-    const response = await fetch(element.src, { credentials: "same-origin" });
-    if (!response.ok) return null;
-    const bitmap = await createImageBitmap(await response.blob());
-    const fit = element.type === "image" ? element.fit : "contain";
-    const boxRatio = element.w / Math.max(element.h, 1);
-    const imageRatio = bitmap.width / Math.max(bitmap.height, 1);
+    const cover = element.type === "image" && element.fit === "cover";
+    const scaleX = element.w / bitmap.width;
+    const scaleY = element.h / bitmap.height;
+    const scale = cover ? Math.max(scaleX, scaleY) : Math.min(scaleX, scaleY);
+    const w = cover ? element.w : bitmap.width * scale;
+    const h = cover ? element.h : bitmap.height * scale;
+    const sw = w / scale;
+    const sh = h / scale;
+    // 横長・縦長の枠でも、片辺が 0 px になったり縦だけ巨大になったりしないよう両辺を制限する。
+    const reduction = Math.min(1, 2400 / Math.max(sw, sh));
     const canvas = document.createElement("canvas");
-    let place = { x: element.x, y: element.y, w: element.w, h: element.h };
-    if (fit === "cover") {
-      const sw = imageRatio > boxRatio ? bitmap.height * boxRatio : bitmap.width;
-      const sh = imageRatio > boxRatio ? bitmap.height : bitmap.width / boxRatio;
-      canvas.width = Math.round(Math.min(sw, 2400));
-      canvas.height = Math.round(canvas.width / boxRatio);
-      canvas.getContext("2d")!.drawImage(bitmap, (bitmap.width - sw) / 2, (bitmap.height - sh) / 2, sw, sh, 0, 0, canvas.width, canvas.height);
-    } else {
-      const w = imageRatio > boxRatio ? element.w : element.h * imageRatio;
-      const h = imageRatio > boxRatio ? element.w / imageRatio : element.h;
-      place = { x: element.x + (element.w - w) / 2, y: element.y + (element.h - h) / 2, w, h };
-      canvas.width = Math.min(bitmap.width, 2400);
-      canvas.height = Math.round(canvas.width / imageRatio);
-      canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    }
+    canvas.width = Math.max(1, Math.round(sw * reduction));
+    canvas.height = Math.max(1, Math.round(sh * reduction));
+    canvas.getContext("2d")!.drawImage(bitmap, (bitmap.width - sw) / 2, (bitmap.height - sh) / 2, sw, sh, 0, 0, canvas.width, canvas.height);
+    const data = canvas.toDataURL("image/png");
+    if (!data.startsWith("data:image/png")) throw new Error("Slide image unavailable");
+    return { data, x: element.x + (element.w - w) / 2, y: element.y + (element.h - h) / 2, w, h };
+  } finally {
     bitmap.close();
-    return { data: canvas.toDataURL("image/png"), ...place };
-  } catch {
-    return null;
   }
-}
-
-function elementVisible(element: SlideElement) {
-  if (element.type === "text") return !(element.role && isRichDocEmpty(element.doc) && !element.fill && !JSON.stringify(element.doc).includes("math_"));
-  if (element.type === "image" || element.type === "whiteboard") return !!element.src;
-  return true;
 }
 
 async function addElement(pptx: PptxGenJS, target: PptxGenJS.Slide, element: SlideElement, theme: ResolvedTheme) {
@@ -187,17 +235,17 @@ async function addElement(pptx: PptxGenJS, target: PptxGenJS.Slide, element: Sli
   const transparency = element.opacity !== undefined ? Math.round((1 - element.opacity) * 100) : undefined;
   switch (element.type) {
     case "text":
-      target.addText(textRuns(element.doc, element.style, theme), { ...frame, ...textBox(element.style), ...(element.fill ? { fill: { color: hex(element.fill), transparency } } : {}) });
+      target.addText(textRuns(element.doc, element.style, theme), { ...frame, ...textBox(element.style), transparency, ...(element.fill ? { fill: { color: hex(element.fill), transparency } } : {}) });
       return;
     case "shape": {
       const options: PptxGenJS.ShapeProps = {
         ...frame,
         fill: element.fill ? { color: hex(element.fill), transparency } : { type: "none" },
-        line: element.stroke && element.strokeWidth > 0 ? { color: hex(element.stroke), width: pt(element.strokeWidth), dashType: DASH[element.dash] } : { type: "none" },
+        line: element.stroke && element.strokeWidth > 0 ? { color: hex(element.stroke), width: pt(element.strokeWidth), dashType: DASH[element.dash], transparency } : { type: "none" },
       };
       const shape = PPTX_SHAPES[element.shape] as PptxGenJS.ShapeType;
       if (isRichDocEmpty(element.doc)) target.addShape(shape, options);
-      else target.addText(textRuns(element.doc, element.style, theme), { ...options, ...textBox(element.style), shape } as PptxGenJS.TextPropsOptions);
+      else target.addText(textRuns(element.doc, element.style, theme), { ...options, ...textBox(element.style), isTextBox: false, transparency, shape } as PptxGenJS.TextPropsOptions);
       return;
     }
     case "line":
@@ -207,8 +255,8 @@ async function addElement(pptx: PptxGenJS, target: PptxGenJS.Slide, element: Sli
       });
       return;
     case "image": case "whiteboard": {
+      if (element.w <= 0 || element.h <= 0) return;
       const placed = await placedImage(element);
-      if (!placed) return;
       target.addImage({ data: placed.data, x: inch(placed.x), y: inch(placed.y), w: inch(placed.w), h: inch(placed.h), ...(element.rotation ? { rotate: element.rotation } : {}),
         altText: element.type === "image" ? element.alt : element.frameName, ...(transparency ? { transparency } : {}) });
       return;
@@ -239,7 +287,7 @@ async function exportPptx(deck: Deck, theme: ResolvedTheme, base: string, title:
     const target = pptx.addSlide();
     target.background = { color: resolveColor(slide.background ?? "background", theme, "background").slice(1).toUpperCase() };
     if (slide.hidden) target.hidden = true;
-    for (const element of slide.elements) if (elementVisible(element)) await addElement(pptx, target, element, theme);
+    for (const element of slide.elements) if (!isHiddenInView(element)) await addElement(pptx, target, element, theme);
     if (slide.notes?.trim()) target.addNotes(slide.notes);
   }
   const blob = await pptx.write({ outputType: "blob", compression: true }) as Blob;

@@ -260,11 +260,36 @@ enum NoteEmbedScripts {
     static let slidesWizardBack =
         "(function(){var e=window.notefableEmbed;if(e&&typeof e.slidesWizard==='function')return e.slidesWizard({\"action\":\"back\"})===true;return false})()"
 
+    /// 轮询只探测挂载与支持情况，不携带输入，也不调用生成面板。
+    static let aiGenerateProbe =
+        "(function(){var e=window.notefableEmbed;if(!e)return 'loading';return typeof e.aiGenerate==='function'?'ready':'unsupported'})()"
+
+    static func isValidAiGenerateOpenId(_ id: String) -> Bool {
+        (8...64).contains(id.utf8.count) && isValidTargetId(id)
+    }
+
+    private static func aiGenerateFields(_ input: AiGenerateTarget.Prefill) -> [String] {
+        var fields: [String] = []
+        if let kind = input.kind { fields.append("\"kind\":\(quote(kind.wire))") }
+        if let prompt = input.prompt { fields.append("\"prompt\":\(quote(prompt))") }
+        return fields
+    }
+
     /// 打开工作区统一「用 AI 生成」面板的脚本（`window.notefableEmbed.aiGenerate`）。id 不合法返回 nil。
-    static func aiGenerateOpen(target: AiGenerateTarget = AiGenerateTarget(), model: String? = nil, reasoning: String? = nil) -> String? {
+    static func aiGenerateOpen(
+        target: AiGenerateTarget = AiGenerateTarget(), openId: String? = nil, fallback: AiGenerateTarget.Prefill? = nil,
+        model: String? = nil, reasoning: String? = nil
+    ) -> String? {
         var requestFields = ["\"action\":\"open\""]
-        if let kind = target.kind {
-            requestFields.append("\"kind\":\(quote(kind.wire))")
+        if let openId {
+            guard isValidAiGenerateOpenId(openId) else { return nil }
+            requestFields.append("\"openId\":\(quote(openId))")
+        }
+        if let fallback {
+            guard openId != nil, target.prefill == nil, !target.autoStart else { return nil }
+            requestFields.append("\"fallback\":{\(aiGenerateFields(fallback).joined(separator: ","))}")
+        } else if let input = target.prefill {
+            requestFields += aiGenerateFields(input)
         }
         if let groupId = target.groupId {
             guard isValidTargetId(groupId) else { return nil }
@@ -273,9 +298,6 @@ enum NoteEmbedScripts {
         if let parentId = target.parentId {
             guard isValidTargetId(parentId) else { return nil }
             requestFields.append("\"parentId\":\(quote(parentId))")
-        }
-        if let prompt = target.prompt?.trimmingCharacters(in: .whitespacesAndNewlines), !prompt.isEmpty {
-            requestFields.append("\"prompt\":\(quote(String(prompt.prefix(2000))))")
         }
         if target.autoStart {
             requestFields.append("\"autoStart\":true")

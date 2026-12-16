@@ -132,7 +132,6 @@ final class AppEnvironment {
     @ObservationIgnored private var listeners: [Task<Void, Never>] = []
     @ObservationIgnored private var started = false
     @ObservationIgnored private var lastLocaleSyncKey: AccountLocaleSyncKey?
-    @ObservationIgnored private var lastAppIconSignedIn: Bool?
     @ObservationIgnored private var imageCache = DataCache()
     @ObservationIgnored private var imageLoads: [String: Task<Data, Error>] = [:]
     /// 换身份时加一：旧身份发出的图片请求回来后不进缓存。
@@ -233,7 +232,11 @@ final class AppEnvironment {
         // ---- App 级的 Store ----
         let appIcon = AppIconDefaults.store(defaults)
         self.appIcon = appIcon
-        appIconSync = AppIconSync(store: appIcon, backend: accountApi, memory: UserDefaultsAppIconSyncMemory(defaults: defaults))
+        let site = URL(string: config.baseURL)
+        appIconSync = AppIconSync(store: appIcon, backend: accountApi, memory: UserDefaultsAppIconSyncMemory(defaults: defaults)) {
+            guard let site, IdentityGate.hasSession(cookieJar.loadForRequest(site)) else { return nil }
+            return identityGate.snapshot().epoch
+        }
         appTheme = AppThemeDefaults.store(defaults)
         proposals = ProposalStore(backend: proposalApi)
         let answerExports = AnswerExportStore(backend: exportApi)
@@ -253,7 +256,7 @@ final class AppEnvironment {
             },
             savedState: UserDefaultsChatSavedState(defaults: defaults),
             saveIcon: { sessionId, icon in (try? await sessionsApi.updateSessionIcon(id: sessionId, icon: icon)) ?? false },
-            onMessageIdChanged: { sessionId, from, to in answerExports.rename(sessionId: sessionId, from: from, to: to) },
+            answerExports: answerExports,
             allowPrefetch: { [weak networkMonitor] in networkMonitor?.allowsPrefetch() ?? false },
             dataCache: dataCache
         )
@@ -268,10 +271,13 @@ final class AppEnvironment {
         }
         account = AccountViewModel(
             backend: api, profile: accountApi, requestGoogleIdToken: config.googleIOSClientId == nil ? nil : forward,
-            dataCache: dataCache
+            dataCache: dataCache, appIconSync: appIconSync,
+            expectsAuthenticatedProfile: site.map { IdentityGate.hasSession(cookieJar.loadForRequest($0)) } ?? false,
+            verification: { [weak chat] in chat?.setSessionVerification($0) }
         )
         let notes = NotesViewModel(
-            backend: api, prefs: UserDefaultsNotesPrefs(defaults: defaults), noteIcons: noteIconApi, dataCache: dataCache
+            backend: api, prefs: UserDefaultsNotesPrefs(defaults: defaults), noteIcons: noteIconApi, dataCache: dataCache,
+            aiGenerateIdentity: { identityGate.aiGenerateIdentity(site.map { cookieJar.loadForRequest($0) } ?? []) }
         )
         self.notes = notes
         let sidebar = SidebarViewModel(
@@ -294,6 +300,7 @@ final class AppEnvironment {
                 chat?.onPrefetchEnvironmentChanged()
             }
         }
+        notes.onAnswerPageAvailability = answerExports.setPageAvailability
         notes.onPagesTrashedSidebar = { [weak sidebar] ids in sidebar?.onPagesTrashed(ids) }
         notes.onWorkspacePagesChanged = { [weak sidebar] refreshSummary in
             sidebar?.onWorkspacePagesChanged(refreshSummary: refreshSummary)
@@ -308,6 +315,7 @@ final class AppEnvironment {
         sidebar.onSessionMutated = { [weak self] in self?.editorBridge?.refreshBacklinks() }
         // /api/account 说账号不同、磁盘缓存清掉了：笔记编辑器的网页也换掉自己的页面缓存分区。
         dataCache.addWipeListener { [weak self] in self?.onDataCacheScopeChanged?() }
+        account.onSessionChanged = { [weak self] _ in self?.onIdentityChanged() }
     }
 
     /// 全屏检索的 ViewModel：每次打开检索建一个（Android 的 SearchViewModel.Factory）。
@@ -350,6 +358,13 @@ final class AppEnvironment {
 
     // MARK: - 换身份（NoteFableRoot.kt 的 onIdentityChanged）
 
+    func refreshSessionOnForeground() {
+        guard chat.state.sessionVerification != .checking else { return }
+        if appIconSync.onForeground() || chat.state.sessionVerification == .retry {
+            account.refresh(checkIdentity: true)
+        }
+    }
+
     /// 登录、退出、删除账号之前调用：趁网页编辑器还带着旧身份的 Cookie，把打开的笔记存掉。
     func beforeIdentityChange() async {
         await notes.flushBeforeIdentityChange()
@@ -365,6 +380,7 @@ final class AppEnvironment {
         sidebar.onIdentityChanged()
         // 旧身份整理好的笔记、画好的白板打不开了（网页登录 / 退出会重新加载页面）。
         answerExports.clearPageJobs()
+        proposals.clearForIdentityChange()
         diagrams.clearJobs()
         // 图片按归属校验：旧身份读到的不留给新身份，还在路上的回来也不存。
         imageGeneration += 1
@@ -383,9 +399,9 @@ final class AppEnvironment {
 
     /// 退出登录（NoteFableRoot.kt 侧栏底部的 onSignOut）：退出后按系统语言显示（网页 forgetLocaleChoice）。
     func signOut() async {
-        await beforeIdentityChange()
         let google = self.google
         account.signOut(
+            beforeIdentityChange: { [weak self] in await self?.beforeIdentityChange() },
             clearDeviceChoice: { await google.clearDeviceChoice?() },
             onSignedOut: { [weak self] in self?.onSignedOut() }
         )
@@ -394,15 +410,14 @@ final class AppEnvironment {
     /// 设置里的"删除账号"：成功（返回 nil）后和退出一样换成新的匿名身份。打开的笔记属于被删的账号，不再保存。
     func deleteAccount() async -> Error? {
         let google = self.google
-        let failure = await account.deleteAccount(clearDeviceChoice: { await google.clearDeviceChoice?() })
-        if failure == nil { onSignedOut() }
-        return failure
+        return await account.deleteAccount(
+            clearDeviceChoice: { await google.clearDeviceChoice?() },
+            onDeleted: { self.onSignedOut() }
+        )
     }
 
     private func onSignedOut() {
         language.forgetChoice()
-        // 账号的图标也不留给下一个用这台设备的人（恢复成默认）。
-        appIconSync.forgetAccount()
         onIdentityChanged()
     }
 
@@ -420,8 +435,7 @@ final class AppEnvironment {
     /// - 回答"存到笔记" / 「整理成笔记」建好了笔记、「画成图」建好了白板 → 刷新笔记列表（网页 notefable:page-created）；
     /// - 应用 / 撤销了提案 → 刷新笔记列表；改动的页面正开在编辑器里时把新版本交给网页编辑器（不然下次保存会 409）；
     ///   撤销新建提案时，移进回收站的页面从列表里拿掉，开着的关掉；
-    /// - 界面语言跟着账号上的语言走（AccountLocaleSync，整个 App 只这一处，界面不用再做）；
-    /// - 设置里的图标跟着账号走（网页 AccountAppIconSync，只在登录时）。
+    /// - 界面语言跟着账号上的语言走（AccountLocaleSync，整个 App 只这一处，界面不用再做）。
     func start() {
         if started { return }
         started = true
@@ -447,7 +461,6 @@ final class AppEnvironment {
             },
         ]
         syncLanguageWithAccount()
-        syncAppIconWithAccount()
     }
 
     /// 停掉 [start] 开的监听（测试收尾用；App 里不用调）。
@@ -457,10 +470,10 @@ final class AppEnvironment {
         listeners = []
         networkMonitor.cancel()
         lastLocaleSyncKey = nil
-        lastAppIconSignedIn = nil
     }
 
     private func onProposalChange(_ change: ProposalChangeEvent) {
+        guard change.generation == proposals.generation else { return }
         // 撤销新建提案移进回收站的页面先从列表里拿掉（开着的关掉），再按服务端的列表刷新。
         if change.trashedIds.isEmpty {
             notes.invalidatePickerPagesCache()
@@ -489,23 +502,6 @@ final class AppEnvironment {
         if key != lastLocaleSyncKey {
             lastLocaleSyncKey = key
             language.syncWithAccount(account.state)
-        }
-    }
-
-    /// 登录状态变了就同步一次图标：登录后（含启动时已登录）读账号上的图标；未登录或正在退出时只存在这台设备上。
-    private func syncAppIconWithAccount() {
-        guard started else { return }
-        let signedIn = withObservationTracking {
-            account.state.user != nil && !account.state.signingOut
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in self?.syncAppIconWithAccount() }
-        }
-        guard signedIn != lastAppIconSignedIn else { return }
-        lastAppIconSignedIn = signedIn
-        appIconSync.signedIn = signedIn
-        if signedIn {
-            let sync = appIconSync
-            Task { @MainActor in await sync.pull() }
         }
     }
 

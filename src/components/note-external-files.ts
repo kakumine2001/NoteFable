@@ -22,6 +22,13 @@ export function isImageFileTransfer(data: DataTransfer) {
   return !html || imageOnlyHtml(html);
 }
 
+// 画像と他のファイルが混じったドロップなど、BlockNote が Files として扱う入力も
+// 切り替え後にエディターへ直接書き込ませず、同じキューで受ける。
+export function isNoteFileTransfer(data: DataTransfer) {
+  return isImageFileTransfer(data) || (data.files.length > 0 && !data.types.some((type) =>
+    ["vscode-editor-data", "blocknote/html", "text/markdown", "text/html", "text/plain", NOTEFABLE_BLOCKS_MIME].includes(type)));
+}
+
 export function imageOnlyHtml(html: string) {
   // template の中では画像の URL を読み込まない。
   const template = document.createElement("template");

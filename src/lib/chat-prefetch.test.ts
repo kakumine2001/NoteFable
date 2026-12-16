@@ -8,7 +8,6 @@ import {
   IDLE_CHAT_PREFETCH_LIMIT,
   isSidebarVisibleSession,
   orderSessionsForPrefetch,
-  pruneCachedMessagesOnIdentityChange,
   selectIdleChatPrefetchIds,
   selectTopChatSessionIds,
   type ChatPrefetchFetchResult,
@@ -119,28 +118,6 @@ describe("chat-prefetch pure policy", () => {
         inflightSessionIds: new Set(["s2"]),
       }),
     ).toEqual(["s3"]);
-  });
-
-  it("prunes cached conversations on cross-tab identity change while keeping active and busy conversations", () => {
-    const pruned = pruneCachedMessagesOnIdentityChange(
-      {
-        "prefetched-1": ["secret-a"],
-        "prefetched-empty": [],
-        active: ["currently-open"],
-        streaming: ["in-progress"],
-        submitting: ["sending"],
-      },
-      {
-        activeSessionKey: "active",
-        isBusy: (key) => key === "streaming" || key === "submitting",
-      },
-    );
-
-    expect(pruned).toEqual({
-      active: ["currently-open"],
-      streaming: ["in-progress"],
-      submitting: ["sending"],
-    });
   });
 
   it("enforces start guard rules including concurrency limit and list membership", () => {

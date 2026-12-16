@@ -38,6 +38,8 @@ describe("canvas drafts", () => {
     expect(parseCanvasDraft("slides", draft, page)).toMatchObject({ title: "Draft", icon: "🎯", data: deck, version: 3, blocks: [] });
     expect(parseCanvasDraft("slides", "{", page)).toBeUndefined();
     expect(parseCanvasDraft("slides", JSON.stringify({ title: "x", data: deck }), page)).toBeUndefined();
+    expect(parseCanvasDraft("slides", JSON.stringify({ title: "x", data: deck, version: -1 }), page)).toBeUndefined();
+    expect(parseCanvasDraft("slides", JSON.stringify({ title: "x", data: deck, version: 2_147_483_648 }), page)).toBeUndefined();
     // A whiteboard body is not a slide deck.
     expect(parseCanvasDraft("slides", JSON.stringify({ title: "x", data: { elements: [] }, version: 1 }), page)).toBeUndefined();
     // Embedded images are never saved, so such a draft would fail forever.

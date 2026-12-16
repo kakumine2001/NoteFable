@@ -181,4 +181,25 @@ describe("POST /api/pages/:id/duplicate", () => {
     expect((await duplicate(new Request("http://localhost/x", { method: "POST" }), context)).status).toBe(400);
     expect(mocks.create).not.toHaveBeenCalled();
   });
+
+  it("clamps a trashed root.parentId to null and normalizes copied descendants' projectId to root.projectId", async () => {
+    mocks.findFirst.mockImplementation(async ({ where }) => (
+      where.id === "p1"
+        ? { ...row("p1", "trashed-parent", "Plan"), projectId: "proj-root" }
+        : { id: where.id, projectId: "proj-root" }
+    ));
+    mocks.descendants.mockResolvedValue(["c1"]);
+    mocks.findMany.mockImplementation(async ({ select }) => (
+      select?.blocks ? [{ ...row("c1", "p1"), projectId: "stale-child-proj" }] : []
+    ));
+    // liveOrderIds does NOT contain "trashed-parent".
+    mocks.order.mockResolvedValue(["p1", "c1"]);
+    const response = await duplicate(new Request("http://localhost/x", { method: "POST" }), context);
+    expect(response.status).toBe(201);
+    const [rootData, childData] = mocks.create.mock.calls.map((call) => call[0].data);
+    expect(rootData.parentId).toBeNull();
+    expect(rootData.projectId).toBe("proj-root");
+    expect(childData.parentId).toBe("copy1");
+    expect(childData.projectId).toBe("proj-root");
+  });
 });

@@ -1,7 +1,7 @@
 import { optionalEnv, requireEnv } from "@/lib/env";
 import { extractGeminiText, type GeminiStep } from "@/lib/gemini-interactions";
 import { logHarness } from "@/lib/harness-log";
-import { fetchUpstreamResult, UpstreamError, upstreamStreamError } from "@/lib/upstream-fetch";
+import { fetchUpstreamResult, UpstreamError, geminiInteractionError } from "@/lib/upstream-fetch";
 
 export function isVoiceInputConfigured() {
   return Boolean(optionalEnv("GEMINI_API_KEY"));
@@ -41,7 +41,7 @@ function validStep(step: GeminiStep) {
 }
 
 async function readTranscription(response: Response) {
-  let data: { status?: string; steps?: GeminiStep[]; error?: unknown } | null;
+  let data: { status?: string; steps?: GeminiStep[]; error?: unknown; errors?: unknown } | null;
   try {
     data = await response.json();
   } catch (error) {
@@ -51,8 +51,8 @@ async function readTranscription(response: Response) {
       code: error instanceof SyntaxError ? "invalid_json" : "body_read",
     });
   }
-  if (data?.status === "failed" || data?.error) {
-    const failure = upstreamStreamError("gemini", { error: data.error });
+  const failure = geminiInteractionError(data);
+  if (failure) {
     throw new UpstreamError({
       provider: "gemini", category: failure.category, retryable: failure.retryable,
       code: failure.code ?? failure.type ?? "failed_status",
@@ -65,7 +65,7 @@ async function readTranscription(response: Response) {
 }
 
 // Error bodies and parser messages may echo private input. Only known codes and opaque request IDs are useful here.
-const safeCode = /^(?:[45]\d\d|too_many_requests|resource_exhausted|unavailable|service_unavailable|deadline_exceeded|internal|internal_error|server_error|invalid_argument|api_key_invalid|permission_denied|unauthenticated|not_found|invalid_json|body_read|failed_status|incomplete)$/i;
+const safeCode = /^(?:[45]\d\d|too_many_requests|rate_limit_exceeded|quota_exceeded|payment_required|gateway_timeout|bad_gateway|resource_exhausted|unavailable|service_unavailable|deadline_exceeded|internal|internal_error|server_error|invalid_argument|api_key_invalid|permission_denied|unauthenticated|not_found|invalid_json|body_read|failed_status|incomplete)$/i;
 const safeRequestId = /^[a-zA-Z0-9_.:-]{1,128}$/;
 
 export async function transcribeVoice(audio: Buffer, mimeType: NonNullable<ReturnType<typeof sniffAudio>>, signal: AbortSignal) {

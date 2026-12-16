@@ -43,7 +43,7 @@ Node 运行时在创建 adapter 前，通过 `src/lib/database-url.ts` 把 `sslm
 
 本地开发连接 Neon `neon_db` 项目的独立分支 `local/notefable`（PostgreSQL 18，数据库 `neondb`，schema `notefable`），与生产分支 `production` 隔离，无需启动本地 Docker PostgreSQL 容器。
 
-启动与连接排查见 [README 的本地启动](../../README.zh-CN.md#本地启动)。数据库不可用时，静态页面仍可能显示，但会话 API 会返回 503。
+启动与连接排查见 [本地开发指南](../setup.md#简体中文)。数据库不可用时，静态页面仍可能显示，但会话 API 会返回 503。
 
 ## ER Diagram
 
@@ -69,6 +69,8 @@ erDiagram
     NotePage ||--o{ ChatProjectNote : "referenced by (cascade)"
     Message ||--o{ MessageNote : "attaches (cascade)"
     NotePage ||--o{ MessageNote : "attached to (cascade)"
+    Message ||--o| SavedAnswerPage : "saved answer (cascade)"
+    NotePage ||--o| SavedAnswerPage : "saved note (cascade)"
     User ||--o{ NoteProposal : owns
     Session ||--o{ NoteProposal : proposes
 
@@ -243,6 +245,11 @@ erDiagram
         string selectionIds "nullable JSON array of selected canvas IDs"
     }
 
+    SavedAnswerPage {
+        string messageId PK, FK
+        string pageId UK, FK
+    }
+
     NoteProposal {
         string id PK
         string userId FK
@@ -338,23 +345,27 @@ erDiagram
 - `locale`：可空，已登录用户在“设置”里选的界面语言（`src/lib/i18n/locale.ts` 的全部 17 种已启用内部代码之一）。`null` 表示明确的自动检测（按浏览器语言和地区显示）。`PATCH /api/account` 的 `locale` 接受这 17 个代码或 `null`（显式恢复自动）；读出时不认识的值当作 `null`。浏览器端把它同步到语言 Cookie，见 [i18n.md](i18n.md)。字段通过 `20261116200000_user_locale` migration 部署
 
 - `plan`：`FREE`（默认）或 `PRO`。决定用量上限的档位（见下方 `UsageCounter`）。`PRO` 由 Stripe、Google Play 或 App Store 订阅经 `src/lib/subscription-state.ts` 同步写入（有效订阅期间），也可以手动改库设置；见 [billing.md](billing.md)。字段通过 `20261113000000_usage_limits` migration 部署
-- `subscriptionProvider`：可空，当前订阅在哪里买的（`stripe` = 网页、`google` = Android 的 Google Play、`apple` = iOS 的 App Store）；下面的状态和账期都属于这份订阅。`googlePurchaseToken`：可空且唯一，Google Play 订阅的购买令牌。
+- `subscriptionProvider`：可空，当前订阅在哪里买的（`stripe` = 网页、`google` = Android 的 Google Play、`apple` = App Store 正式交易、`apple_sandbox` = 沙盒）；下面的状态和账期都属于这份订阅。`googlePurchaseToken`：可空且唯一，Google Play 订阅的购买令牌。
 - `stripeCustomerId` / `stripeSubscriptionId`：可空且唯一，Stripe 的客户和当前（或最近一次）订阅。`subscriptionStatus` 保存订阅状态（Stripe 的状态原文，或 Google Play 经 `playStatus`、App Store 经 `applePlanStatus` 映射后的等价状态，如 `active`、`past_due`、`canceled` 等；`null` 表示没订阅过），`subscriptionPeriodStart` / `subscriptionPeriodEnd` 是当前账期（Pro 的月上限按它计），`subscriptionCancelAt` 是预约解约的日期（`null` 为没有预约）。都由 `src/lib/billing.ts`（Stripe）、`src/lib/google-play-billing.ts`（Google Play）或 `src/lib/apple-app-store.ts`（App Store）从外部取回后经 `src/lib/subscription-state.ts` 写入，不由用户直接修改。字段通过 `20261118000000_subscription` migration 部署
 
 关系：
 
 ```text
 User 1 -> N Session / ChatProject / NotePage / NoteProposal / NoteRevision
+ChatProject 1 -> N ChatProjectFile
+Message 1 -> 0..1 SavedAnswerPage 0..1 <- 1 NotePage
 User 1 -> N StoredFile（SetNull）
 ```
 
 删除用户会级联删除上述全部关联记录；`StoredFile` 例外，只把 `userId` 置空（见下文 `StoredFile`）。
 
-**删除账号**（Google Play 的账号删除要求）：已登录用户在网页或 App 的“设置 → 删除账号”确认后调用 `DELETE /api/account`（同源或不带 `Origin` 的原生请求；未登录 401）。`src/app/api/account/route.ts` 在按用户的账务锁（`withUserBillingLock`）内先停止计费：有 Stripe 客户时立即取消订阅、过期未完成结账并删掉 Stripe 客户（`cancelCustomerBilling`），有 Google Play 购买令牌时停止自动续费（`cancelPlayRenewal`），任一步失败就返回 502、不删除（见 [billing.md](billing.md)）；App Store 订阅服务端无法取消（见 [billing.md](billing.md#ios)）。有 Apple 登录的授权 token 时再撤销 Apple 授权（`revokeAppleLogin`，失败只记日志、照常删除）；随后调用 `deleteAccount`（`src/lib/account-deletion.ts`）在同一事务里收集聊天附件图片路径和这个用户的 `StoredFile` 路径，把这些 `StoredFile` 行标成删除中（`deletingAt`），删掉这个邮箱的 `EmailLoginCode`、`UsageCounter` 里 `user:<id>` 的行，写入 `DeletedAccount`（见下），并删掉 `User` 行本身——会话、消息、附件、页面、历史版本、项目、提案都靠外键 `onDelete: Cascade` 一起删除；`StoredFile` 行留下（`userId` 置空）。行删掉以后再删文件：收集到的文件逐个删，`note-files/<id>/`、`page-covers/<id>/`、`avatars/<id>/`、`chat-uploads/<id>/`、`app-icons/<id>/`、`proposal-images/<id>/` 整个目录删（`deleteStoredPrefix` 只接受以 `/` 结尾、至少两层的目录，避免误删别人的前缀），删成功的文件再删掉它的 `StoredFile` 行；文件在响应之后（`after()`）删，失败把路径记进日志，删除中的行留给文件清理（见 `StoredFile`）下次重试。响应用过期 Cookie 清掉 Auth.js 会话；`notefable_device` 保留（它可能指向这个设备另一条匿名的行，清掉就回不到那些数据；指向被删的行时，下一次请求会建新的匿名行）。网页和 App 都先等资料保存队列清空再发删除。公开说明页是 `/delete-account`。
+**删除账号**（Google Play 的账号删除要求）：已登录用户在网页或 App 的“设置 → 删除账号”确认后调用 `DELETE /api/account`（同源或不带 `Origin` 的原生请求，未登录 401）。`GET /api/account` 读到账号行时在顶层返回不透明的 `userId`（复用 `appIconAccountKey`）。网页删除时把确认的账号作为 `{ expectedUserId }` 发回，服务端只读查找当前账号并核对删除印记，不新建账号、不认领匿名数据。账号不一致时返回 409，不停订、不删数据、不清 Cookie。原生和旧客户端可继续发送空正文，非空正文缺少有效标识时直接拒绝。
+
+`src/app/api/account/route.ts` 在按用户的账务锁（`withUserBillingLock`）内重新核对登录方式和 Apple 授权状态。等待期间已被并发请求删除时直接按成功清除登录 Cookie，不重复停订、删行或清文件。账号仍在时先停止计费：有 Stripe 客户时立即取消订阅、过期未完成结账并删掉 Stripe 客户（`cancelCustomerBilling`），有 Google Play 购买令牌时停止自动续费（`cancelPlayRenewal`），任一步失败就返回 502、不删除（见 [billing.md](billing.md)）；App Store 订阅服务端无法取消（见 [billing.md](billing.md#ios)）。有 Apple 登录的授权 token 时再撤销 Apple 授权（`revokeAppleLogin`，失败只记日志、照常删除）；随后调用 `deleteAccount`（`src/lib/account-deletion.ts`）在同一事务里收集聊天附件图片路径和这个用户的 `StoredFile` 路径，把这些 `StoredFile` 行标成删除中（`deletingAt`），删除 `User` 行并按实际删除时的全部登录标识（包括停订期间新绑定的标识）清除对应邮箱的 `EmailLoginCode`、`UsageCounter` 里 `user:<id>` 的行并写入 `DeletedAccount`（见下）。会话、消息、附件、页面、历史版本、项目、提案都靠外键 `onDelete: Cascade` 一起删除；`StoredFile` 行留下（`userId` 置空）。行删掉以后再删文件：收集到的文件逐个删，`note-files/<id>/`、`page-covers/<id>/`、`avatars/<id>/`、`chat-uploads/<id>/`、`app-icons/<id>/`、`proposal-images/<id>/`、`project-files/<id>/` 整个目录删（`deleteStoredPrefix` 只接受以 `/` 结尾、至少两层的目录，避免误删别人的前缀），删成功的文件再删掉它的 `StoredFile` 行；文件在响应之后（`after()`）删，失败把路径记进日志，删除中的行留给文件清理（见 `StoredFile`）下次重试。响应用过期 Cookie 清掉 Auth.js 会话；`notefable_device` 保留（它可能指向这个设备另一条匿名的行，清掉就回不到那些数据；指向被删的行时，下一次请求会建新的匿名行）。网页和 App 都先等资料保存队列清空再发删除。公开说明页是 `/delete-account`。
 
 ### DeletedAccount
 
-删除账号的印记，`key`（主键）是登录 ID 的 HMAC（`google:<sub>`、`apple:<sub>` 或 `email:<地址>`，用 Cookie 签名密钥），不存 ID 本身；`deletedAt` 有索引（`20261116300000_deleted_account`）。登录 Cookie 是 JWT、服务端没有记录，删除后其他设备或还在路上的请求仍带着有效 Cookie；`getOrCreateUser` 每次用登录 Cookie 找用户时都和查用户行并行地查这张表（包括删除后用同一身份重新建的账号），Cookie 的 `signedInAt`（登录时写入，Auth.js 更新 Cookie 时保留；旧 Cookie 没有，按 0 处理）早于 `deletedAt` 就当作未登录，不重建账号（`src/lib/deleted-accounts.ts`）。删除后重新登录得到的新 Cookie 照常建新账号。`GET /api/account` 遇到这种 Cookie 返回 `user: null`。超过 400 天的行在下一次删除账号时顺带删掉。
+删除账号的印记，`key`（主键）是登录 ID 的 HMAC（`google:<sub>`、`apple:<sub>` 或 `email:<地址>`，用 Cookie 签名密钥），不存 ID 本身；`deletedAt` 有索引（`20261116300000_deleted_account`）。登录 Cookie 是 JWT、服务端没有记录，删除后其他设备或还在路上的请求仍带着有效 Cookie；`getOrCreateUser` 每次用登录 Cookie 找用户时都和查用户行并行地查这张表（包括删除后用同一身份重新建的账号），Cookie 的 `signedInAt`（秒数，保留毫秒精度，Auth.js 更新 Cookie 时保留，旧 Cookie 没有则按 0 处理）早于或等于 `deletedAt` 就当作未登录，不重建账号（`src/lib/deleted-accounts.ts`）。`GET /api/account` 确认会话失效后返回 `user: null`。会话读取或 Apple 账号核对临时失败时返回不可缓存的 503，客户端不能据此判断账号已经退出。这里在进程内调用 Auth.js 的会话处理器，先判断原始响应状态，再读取资料，避免把错误响应当成访客。Google 或邮箱登录已有有效会话但暂时读不到数据库时，仍可用会话中的资料显示原账号。原生端确认已回到访客状态后移除失效的登录 Cookie，保留设备 Cookie，先完成新身份的第一个请求再并发加载其余内容。删除后在同一秒内重新登录，只要晚于删除时间也能正常建新账号。邮箱登录按开始校验验证码的时间判断，避免校验期间发生的删除被稍后签发的 Cookie 覆盖。超过 400 天的行在下一次删除账号时顺带删掉。
 
 ### UsageCounter
 
@@ -370,11 +381,13 @@ User 1 -> N StoredFile（SetNull）
 
 `kind = voice` 是独立的语音输入次数。日本时间每日每人访客 20 次、免费会员 60 次、Pro 300 次。访客同时占用同一网络每天 60 次的计数，两行一起预扣、一起退还。实时模式交付一次性凭证即计一次，之后即使取消也可能已产生费用，不再退还。整段模式交付转写结果（含静音）计一次。两种模式交付前失败或取消均退还，超过 7 天按日计数清理。只记录次数，不保存录音或转写结果。
 
-`kind` 以 `req:` 开头的行不是用量，而是“同一请求不重复扣费”的标记（`src/lib/usage-requests.ts`，目前只有幻灯片大纲）：`key = user:<id>`（删除账号时一起删掉），`kind = req:slides-outline:<clientRequestId>:<来源、选项、模型的哈希>`，`day` 是第一次请求的日本时间日期（跨天重试仍用同一行）。`count = 0` 表示生成中，`1` 起表示已返回结果（1 + 免费重跑次数，最多 3 次，之后重新扣费）；`updatedAt` 超过 300 秒的生成中标记视为原请求已中断。首次请求失败时删掉标记（并退还额度）。认领在带 `pg_advisory_xact_lock` 的事务里做。超过 7 天随按天的行一起清理。
+`kind` 以 `req:` 开头的行用于请求去重，不计入用量。幻灯片大纲的标记由 `src/lib/usage-requests.ts` 写入。`key = user:<id>`（删除账号时一起删掉），`kind = req:slides-outline:<clientRequestId>:<来源、选项、模型的哈希>`，`day` 是第一次请求的日本时间日期（跨天重试仍用同一行）。`count = 0` 表示生成中，`1` 起表示已返回结果（1 + 免费重跑次数，最多 3 次，之后重新扣费）；`updatedAt` 超过 300 秒的生成中标记视为原请求已中断。首次请求失败时删掉标记（并退还额度）。认领在带 `pg_advisory_xact_lock` 的事务里做。超过 7 天随按天的行一起清理。
+
+另存冲突副本时，为同一用户和同一次请求生成稳定页面 ID。`req:page-create:<稳定页面 ID>` 和新页面在同一事务写入，失败一起回滚。日期固定使用 `9999-12-31` 避免在跨日重试或常规清理后重复创建。标记不含标题和正文，删除账号时移除。重试只读取当前本人仍可用的同类型页面，已删除时返回 404，类型不符时返回 409。
 
 ### EmailLoginCode
 
-邮箱登录的验证码（`src/lib/email-login.ts`）。只存 `codeHash`（`AUTH_SECRET` 为密钥的 HMAC），不存验证码本身；`expiresAt` 为发出后 10 分钟，`attempts` 记错误次数（满 5 次作废），`requesterHash` 是对 `clientNetworkKey`（IPv4 或 IPv6 前 64 位的 HMAC）再用 `AUTH_SECRET` 做的 HMAC，只用来限流（同一邮箱每分钟 1 次、每小时 5 次；同一 IP 每小时 20 次）。验证成功后把这个邮箱所有还能用的验证码标成已使用（`attempts` 设为 1000 并过期；不删除，否则限流的计数会被清零；用 `attempts` 而不是时间来判断，所以同一个码同时提交两次只有一次成功）；任何一个未过期、还有剩余次数的验证码都能用，所以别人替你再要一个新码不会让你手上的码失效；输错时这些码的次数一起加 1；过期 1 小时以上的行在发新码时以 5% 的概率顺带删除（没有定时任务）。没有外键。
+邮箱登录的验证码（`src/lib/email-login.ts`）。只存 `codeHash`（`AUTH_SECRET` 为密钥的 HMAC），不存验证码本身；`expiresAt` 为发出后 10 分钟，`attempts` 记错误次数（满 5 次作废），`requesterHash` 是对 `clientNetworkKey`（IPv4 或 IPv6 前 64 位的 HMAC）再用 `AUTH_SECRET` 做的 HMAC，只用来限流（同一邮箱每分钟 1 次、每小时 5 次；同一 IP 每小时 20 次）。发码、验证和删号时清理验证码共用同一把按邮箱区分的事务锁。即使两次并发验证用了两条不同的有效验证码，也只有一次能成功。验证成功后在同一事务中把这个邮箱所有还能用的验证码标成已使用（`attempts` 设为 1000 并过期；不删除，否则限流的计数会被清零；用 `attempts` 而不是时间来判断，所以同一个码同时提交两次只有一次成功）；任何一个未过期、还有剩余次数的验证码都能用，所以别人替你再要一个新码不会让你手上的码失效；输错时这些码的次数一起加 1；过期 1 小时以上的行在发新码时以 5% 的概率顺带删除（没有定时任务）。没有外键。
 
 ### NotePage
 
@@ -396,6 +409,8 @@ User 1 -> N StoredFile（SetNull）
 
 白板和幻灯片的本体（`20261123000000_page_kinds` 新增）。`noteId` 是主键也是指向 `NotePage` 的外键（`ON DELETE CASCADE`：页面被永久删除时一起删除；放进 Trash 时保留）。`data` 是本体 JSON（最多 2 MB，形状与校验见 [notes-flow.md](notes-flow.md#页面类型笔记--白板--幻灯片)），`segments` 是每次保存时服务端从本体取出的文字 `[{ id, text }]`（`id` 是白板的元素或幻灯片的页），`links` 是同时取出的页面链接（`href` 字符串数组，只留含 `view=pages` 的：白板的元素链接和页面卡片、幻灯片的文字链接；反向链接只读这一列，`20261126000000_note_canvas_links` 新增并回填已有行），`hash` 是本体 JSON 的 SHA-256（判断保存的重发），`size` 是本体的字节数。版本（冲突判断）用 `NotePage.version`：保存在同一事务里先按版本条件更新 `NotePage`（标题、图标、`version + 1`），成功才写这一行。站内搜索、`search_notes`、语义搜索的索引、附加页面和项目参考页面只读 `segments`（SQL 里 `LEFT JOIN NoteCanvas c` 后读 `c."segments"`），列表和一般的页面读取不读这张表。复制页面时用 `INSERT … SELECT` 在数据库里复制。没有 `userId` 列：所有读取都经 `NotePage` 的 `userId` 限定（`note: { userId }` 或 JOIN）。
 
+Prisma 的嵌套 `select` 可能分成多条 SQL。公开分享、白板卡片和页面举报用 `readSnapshot`（PostgreSQL `RepeatableRead`）在同一事务内读取页面和所需的关联行，避免并发保存时把旧标题与新版画布或摘要拼在一起。幻灯片续配图的重放用 `readOwnedPage` 单条 SQL 读取页面和画布。文件访问、发送邮件和模型请求都放在读取事务之外。
+
 ### StoredFile
 
 文件仓库（Private Vercel Blob，本地开发没有 Blob token 时是 `NOTEFABLE_STORAGE_DIR`）里每个文件一行（`20261123000000_stored_files` 新增，代码 `src/lib/stored-files.ts`）。它同时用于**按套餐的存储上限**和**未引用文件的清理**，接替了只管封面的 `NoteCoverAsset`（迁移时连同状态搬进来后删表；部署期间留过一个同名兼容视图，之后已删除，见下方迁移说明）。
@@ -404,7 +419,7 @@ User 1 -> N StoredFile（SetNull）
 | --- | --- |
 | `path` | 主键，存储路径 |
 | `userId` | 所属用户，可空；外键 `ON DELETE SET NULL`：删除账号后行留下（等文件删掉再删行） |
-| `kind` | `StoredFileKind`：`NOTE_FILE`（`note-files/<用户>/`，笔记的图片块、文件块）、`NOTE_COVER`（`page-covers/<用户>/`，封面和页面图片图标）、`CHAT_IMAGE`（`images/YYYY/MM/DD/`，聊天附件图片和生成的图片）、`AVATAR`（`avatars/<用户>/`）、`APP_ICON`（`app-icons/<用户>/`）、`PROPOSAL_IMAGE`（`proposal-images/<用户>/`，AI 提案卡片的缩略图；写入时不检查容量上限，和生成的图片一样） |
+| `kind` | `StoredFileKind`：`NOTE_FILE`（`note-files/<用户>/`，笔记的图片块、文件块）、`NOTE_COVER`（`page-covers/<用户>/`，封面和页面图片图标）、`CHAT_IMAGE`（`images/YYYY/MM/DD/`，聊天附件图片和生成的图片）、`AVATAR`（`avatars/<用户>/`）、`APP_ICON`（`app-icons/<用户>/`）、`PROPOSAL_IMAGE`（`proposal-images/<用户>/`，AI 提案卡片的缩略图；写入时不检查容量上限，和生成的图片一样）、`PROJECT_FILE`（`project-files/<用户>/`，项目原始文件） |
 | `size` | 字节数。可空：迁移时搬来的封面和后来盘点到的旧文件在盘点补上之前为 null，用量按 0 算 |
 | `releasedAt` | 确认不再被引用（或刚上传、还没被引用）的时刻；null 是使用中 |
 | `deletingAt` | 开始删除的时刻：之后不能再被引用，文件删掉后删行 |
@@ -412,7 +427,7 @@ User 1 -> N StoredFile（SetNull）
 
 索引：`(userId)`（用量合计）、`(releasedAt)`、`(checkedAt)`。
 
-**先建行再写文件。** 所有写入经 `storeFile()`：在按用户的 advisory lock（`notefable-storage:<userId>`）里合计用量、检查上限、建行（`releasedAt` = 现在），提交后才写文件；写失败就把行标成删除中。所以文件仓库里不会出现没有行的文件（`chat-uploads/` 的临时上传除外，见下）。
+**先建行再写文件。** 所有写入经 `storeFile()`：在按用户的 advisory lock（`notefable-storage:<userId>`）里合计用量、检查上限、建行（`releasedAt` = 现在），提交后才写文件；写失败就把行标成删除中。写完再按路径核对登记。若账号在传输中删除，登记已消失、没有持有者或已进入删除状态，就清理迟到的文件，清理失败保留删除记录供巡查重试。核对时数据库暂时不可用则请求失败，保留文件和登记。
 
 **存储上限。** 用量 = 这个用户 `deletingAt` 为空的行的 `size` 合计（SQL `SUM`，可以超过 2³¹）。上限在 `src/lib/usage-plans.ts` 的 `STORAGE_LIMITS`（游客 100 MiB、登录免费 500 MiB、Pro 10 GiB，显示为 MB / GB），工作区上传的单文件上限 `MAX_STORED_FILE_BYTES`（4 MiB）也在那里；聊天附件仍按 `upload-limits.ts`（每个 20 MiB）。超出时抛 `StorageLimitError`，接口返回 413 `{ error, code: "storage_limit", tier, used, limit }`（`storageLimitResponse`，`noteApiError` 也认它）。检查点：
 
@@ -427,21 +442,26 @@ User 1 -> N StoredFile（SetNull）
 
 已有的文件在超限后照常可读、可用；复制页面、分支聊天、编辑发言共用原文件，不增加用量。
 
-**引用（使用中）。** 只上传、引用要等之后保存的文件（笔记文件、封面）登记时就记 `releasedAt`（未使用，宽限期从上传算）；同一请求里就会被引用的文件（聊天附件和生成图、头像、图标、AI 提案里的复制）用 `storeFile(..., { held: true })` 直接登记为使用中，没用上时由巡查释放。保存页面的各个路径在同一事务里把引用到的文件设为使用中：封面和图标用 `claimCover`（行不在或在删除中就拒绝保存），正文的图片块、文件块用 `claimNoteFiles`（只改 `releasedAt` 不为空的行；找不到不阻止保存，已在删除中的行拒绝保存，并与即时清理 `discardUnreferencedNoteFiles` 共用按用户的 `notefable-note-files:<userId>` 事务锁）——`PATCH /api/pages/:id`、`createNotePage`（新建、Save to page、Create page）、复制笔记、导入、历史恢复、适用 AI 提案（先锁文件行、后锁页面行，与 `PATCH` 同序）。白板 / 幻灯片的图片也放在 `note-files/`（`NOTE_FILE`）：保存、新建、历史恢复时 `validateCanvasData` 收集本体里的文件路径，同样在更新页面行之前用 `claimStoredFiles` 设为使用中；复制白板 / 幻灯片不把本体读进应用，而是在创建复制品之前用 `claimCanvasFiles` 在数据库里从 `NoteCanvas.data` 取出文件 UUID 并设为使用中（这样复制途中原页面去掉了文件，清理也要等复制提交后再判断）。各类文件“被谁引用”由 `REFERENCE_CHECKS` 判断：
+**引用（使用中）。** 只上传、引用要等之后保存的文件（笔记文件、封面）登记时就记 `releasedAt`（未使用，宽限期从上传算）；同一请求里就会被引用的文件（聊天附件和生成图、头像、图标、AI 提案里的复制）用 `storeFile(..., { held: true })` 直接登记为使用中，没用上时由巡查释放。保存页面的各个路径在同一事务里把引用到的文件设为使用中：封面和图标用 `claimCover`（行不在或在删除中就拒绝保存），正文的图片块、文件块用 `claimNoteFiles`（批量核对登记，只改 `releasedAt` 不为空的行，已在删除中的行拒绝保存，并与即时清理 `discardUnreferencedNoteFiles` 共用按用户的 `notefable-note-files:<userId>` 事务锁）——`PATCH /api/pages/:id`、`createNotePage`（新建、Save to page、Create page）、复制笔记、导入、历史恢复、适用 AI 提案（先锁文件行、后锁页面行，与 `PATCH` 同序）。白板 / 幻灯片的图片也放在 `note-files/`（`NOTE_FILE`）：保存、新建、历史恢复时 `validateCanvasData` 收集本体里的文件路径，同样在更新页面行之前用 `claimStoredFiles` 设为使用中；复制白板 / 幻灯片不把本体读进应用，而是在创建复制品之前用 `claimCanvasFiles` 在数据库里从 `NoteCanvas.data` 取出文件 UUID 并设为使用中（这样复制途中原页面去掉了文件，清理也要等复制提交后再判断）。
+
+**未登记的笔记文件。** 只在缺少登记时，PATCH 才按本人、未删除的页面和请求版本核对原正文的完整路径。原有引用可以保留。其他未登记的路径按文件查元数据（Blob `head` 或本地 `stat`），文件存在时在同一事务里补登记并计入用量，确认不存在则拒绝保存。普通保存无需访问文件仓库，包括 Preview 中已有登记但没有对应图片的情况。PATCH 没有写入页面时，附件、封面、图标的认领和历史的增删一并回滚。
+
+各类文件的引用来源由 `REFERENCE_CHECKS` 判断。
 
 | kind | 引用来源 |
 | --- | --- |
-| `NOTE_FILE` | 持有者的全部 `NotePage.blocks`（含 Trash）、`NoteRevision.blocks`、白板 / 幻灯片的本体 `NoteCanvas.data`（经 `NotePage` 定持有者，含 Trash）和历史 `NoteRevision.data`、`PENDING` 的 `NoteProposal.payload`：把 JSON 转成文本，用 `NOTE_FILE_REFERENCE` 正则取出文件 UUID（编码与否、大小写都认）。将来再有内容把文件 URL 存在别的表时，加进 `NOTE_FILE_SOURCES` |
+| `NOTE_FILE` | 持有者的全部 `NotePage.blocks`（含 Trash）、`NoteRevision.blocks`、白板 / 幻灯片的本体 `NoteCanvas.data`（经 `NotePage` 定持有者，含 Trash）和历史 `NoteRevision.data`、`PENDING` 的 `NoteProposal.payload`：把 JSON 转成文本，用 `NOTE_FILE_REFERENCE` 正则取出文件 UUID（支持斜线、目录名、用户 ID 和 UUID 的混合百分号编码，兼容旧内容）。将来再有内容把文件 URL 存在别的表时，加进 `NOTE_FILE_SOURCES` |
 | `NOTE_COVER` | `NotePage.cover` / `NotePage.icon`（含 Trash）、`NoteRevision.icon` |
 | `CHAT_IMAGE` | 任意 `Attachment.imageStoragePath`（含切换版本可回去的非 active 消息；分支、编辑的复制行共用路径）；`Attachment` 为此加了 `(imageStoragePath)` 索引 |
 | `AVATAR` / `APP_ICON` | 所属用户的 `User.avatarImage` / `User.appIconImage` |
+| `PROJECT_FILE` | `ChatProjectFile.storagePath` 仍被项目引用。移除单个文件和删除整个项目都在事务中释放引用，再留 7 天宽限期 |
 | `PROPOSAL_IMAGE` | 所属用户的任何状态的 `NoteProposal.payload` 里写着这个路径（提案留着，卡片就要显示；提案随会话、账号一起删除后不再被引用） |
 
 新增一种存文件的内容时：在 `StoredFileKind` 和 `STORED_FILE_PREFIXES` 加一项、在 `REFERENCE_CHECKS` 写它的引用来源，写入一律用 `storeFile`，保存时用 `claimStoredFiles` 设为使用中，用量和清理随之生效。
 
 **清理（`collectUnusedFiles`）。** ① `userId` 为空（账号已删）的行直接标成删除中；② 使用中的行按 `checkedAt` 从旧到新巡查（每次最多 4×500 行），没有引用的记 `releasedAt`，记完再确认一次，期间被引用的改回使用中；③ `releasedAt` 超过 7 天（`FILE_GRACE_MS`）的再确认引用，仍没有就用条件更新设 `deletingAt`（与保存的 claim 抢同一行的锁：保存在前则条件不成立，清理在前则保存被拒或不再认领）；④ 删除中的行先删文件、成功后删行，失败的下次重试。所以从页面里删掉的图片在编辑历史、Trash、待确认提案都不再引用它之后约一周被删；删掉的聊天的图片也一样。
 
-**盘点（`inventoryStoredFiles`）。** 按 kind 的目录分页列出文件仓库（Blob `list()`，每页 1,000 个），把没有行的旧文件补成行（使用中、`checkedAt` 为空：巡查最先确认它们的引用，没有引用的从那时起才算宽限期，不会因为文件本身旧而少给宽限），给 `size` 为 null 的行补上大小。只补持有者在本数据库里能确定的文件（用户目录的用户存在、聊天图片有本库的附件指向），别的环境放进同一仓库的文件不碰。盘点做完一轮后 7 天再做下一轮，进度存在 `MaintenanceJob.state`。
+**盘点（`inventoryStoredFiles`）。** 按 kind 的目录分页列出文件仓库（Blob `list()`，每页 1,000 个），对没有行且能确认持有者的文件再次查询元数据，跳过列出后已被丢弃的文件。只把仍存在的旧文件补成行（使用中、`checkedAt` 为空：巡查最先确认它们的引用，没有引用的从那时起才算宽限期，不会因为文件本身旧而少给宽限），给 `size` 为 null 的行补上大小。只补持有者在本数据库里能确定的文件（用户目录的用户存在、聊天图片有本库的附件指向），别的环境放进同一仓库的文件不碰。盘点做完一轮后 7 天再做下一轮，进度存在 `MaintenanceJob.state`。
 
 **什么时候运行（没有 Cron）。** `runStorageMaintenance()` 在请求之后（`after()`）尝试运行：封面、笔记文件上传、聊天附件凭证和 `GET /api/billing`（打开设置的方案页）都会触发；用 `MaintenanceJob` 行做租约（同一时刻只有一个、两次之间至少 6 小时、每次最多约 20 秒，超时的部分下次继续）。每次依次：删掉超过 2 小时的 `chat-uploads/` 临时上传（全站，补充每个用户下次上传时的清理）、盘点、清理。**本地开发用着与生产共享的 Blob token 时（有 token 但 `VERCEL_ENV` 不是 production / preview）完全不运行**，避免用本地数据库的引用去删生产的文件（`sharesForeignStorage`）。Preview 有自己的 Blob store，照常运行。
 
@@ -491,7 +511,7 @@ AI 提出的页面修改或新建提案（AI 操控底座，[chat-flow.md](chat-
 
 ### ChatProjectFile
 
-项目知识库中用户上传的文件（`20261203000000_project_hub_and_files` 新增）。每个项目最多 10 个文件（`MAX_PROJECT_FILES`），单个文件最大 4 MiB（`MAX_PROJECT_FILE_BYTES`），支持 PDF、文本/代码文件与常见图片（JPEG / PNG / WebP / GIF）。外键 `projectId` 为 `ON DELETE CASCADE`，索引 `(projectId, position)` 与 `(storagePath)`。文本与 PDF 经既有提取管线抽取为 `extractedText`（截断至上限），图片及原始文件写入私有存储（`project-files/<userId>/...`，登记 `StoredFile` 的 `PROJECT_FILE` 计入用户存储配额，经 `GET /api/chat-projects/:id/files/:fileId` 按本人归属签发短期单文件重定向，绝不发放通配读令牌）。删除文件、删除项目或删除账号时同步释放 `StoredFile` 引用，由统一存储维护流程在宽限期后清理。
+项目知识库中用户上传的文件（`20261203000000_project_hub_and_files` 新增）。每个项目最多 10 个文件（`MAX_PROJECT_FILES`），单个文件最大 4 MiB（`MAX_PROJECT_FILE_BYTES`），支持 PDF、文本/代码文件与常见图片（JPEG / PNG / WebP / GIF）。外键 `projectId` 为 `ON DELETE CASCADE`，索引 `(projectId, position)` 与 `(storagePath)`。文本与 PDF 经既有提取管线抽取为 `extractedText`（截断至上限），图片及原始文件写入私有存储（`project-files/<userId>/...`，登记 `StoredFile` 的 `PROJECT_FILE` 计入用户存储配额，由 `GET /api/chat-projects/:id/files/:fileId` 校验项目与文件归属）。图片在有私有签名地址时返回 307 单文件跳转，本地直接显示。其他文件由服务器返回附件下载，使用沙箱和禁止缓存的响应头。删除单个文件或整个项目会在同一事务中释放引用，7 天后可由维护任务清理。删除账号走独立清理流程。
 
 ### Session
 
@@ -562,6 +582,12 @@ Session 1 -> N Message
 ### MessageNote
 
 聊天发言附加的页面（`20261116100000_message_notes` 新增），只存引用不存正文。主键 `(messageId, noteId)`，`position` 是附加顺序，索引 `(noteId)`。每条发言最多 5 篇（`MAX_MESSAGE_NOTES`），发送时 `/api/chat` 只保留属于当前用户且不在 Trash（`deletedAt: null`）的页面，与用户消息在同一个 `create` 里写入。两个外键都是 `ON DELETE CASCADE`：消息（会话）被删除或页面被**永久**删除时关联行消失；页面放进 Trash 时关联行保留，但聊天的上下文加载和 `GET /api/sessions/:id/messages` 都带 `note.userId` 与 `note.deletedAt: null`，Trash 里的页面既不发给模型也不显示，复原后自动回来。用法见 [chat-flow.md](chat-flow.md#发言附加的页面)。
+
+### SavedAnswerPage
+
+“Save to page” 记录一条回答当前对应的笔记。迁移 `20261215171500_saved_answer_page` 只新建这张表，不从历史笔记的文字或链接推断来源。`messageId` 是主键，`pageId` 唯一，两个外键都只级联删除关联行。它和用户发言附加的 `MessageNote` 独立，模型上下文、会话复制、导出和公开分享都不读取这张表。
+
+网页与原生 App 在同一事务中先锁定本人的页面顺序，再锁定本人的会话，与删除项目时解除会话归属的顺序一致，避免相互等待。确认回答属于该会话、`role = ASSISTANT` 且 `active = true` 后，查询本人未删除的已存笔记。若已存在，直接返回当前版本。否则新建笔记并写入或更新关联，两步一起提交或回滚。旧笔记还在回收站时，重新保存只把关联改指向新笔记，恢复旧笔记不会改回关联。
 
 ### Attachment
 
@@ -635,17 +661,19 @@ StoredFileKind
 - AVATAR
 - APP_ICON
 - PROPOSAL_IMAGE
+- PROJECT_FILE
 ```
 
 ## 保留与级联
 
 | 数据 | 保留规则 | 删除时的级联 |
 | --- | --- | --- |
-| Trash 里的页面（`NotePage.deletedAt`） | 30 天。期内可复原；超期的页面不再列出，复原被拒绝（404），并在下一次惰性清理时永久删除 | 永久删除一个页面会级联删除它的 `NoteRevision`、`NoteCanvas`、`NoteEmbedding`、`ChatProjectNote`、`MessageNote`；在这个页面里开始的 `Session` 保留（`noteId` 置空），仍在 Chats 里 |
+| Trash 里的页面（`NotePage.deletedAt`） | 30 天。期内可复原；超期的页面不再列出，复原被拒绝（404），并在下一次惰性清理时永久删除 | 永久删除一个页面会级联删除它的 `NoteRevision`、`NoteCanvas`、`NoteEmbedding`、`ChatProjectNote`、`MessageNote`、`SavedAnswerPage`；在这个页面里开始的 `Session` 保留（`noteId` 置空），仍在 Chats 里 |
 | 编辑历史（`NoteRevision`） | 每篇笔记最多 50 份（`AUTO` 30 份且不超过 90 天，`AI_EDIT` / `RESTORE` 合计 20 份）；自动快照最短间隔 10 分钟；白板 / 幻灯片最多 10 份（5 + 5），间隔 30 分钟；超出时删最旧的（连续 AI 编辑开始前的那份等除外，最多多 8 份） | 随页面或用户级联删除 |
 | 白板 / 幻灯片的本体（`NoteCanvas`） | 每页一行，随保存覆盖；Trash 里的页面保留 | 随页面的永久删除、用户删除级联删除 |
 | 项目参考页面（`ChatProjectNote`） | 每个项目最多 5 篇；Trash 里的页面保留关联但不使用 | 随项目、随页面的永久删除级联删除 |
 | 发言附加的页面（`MessageNote`） | 每条发言最多 5 篇；Trash 里的页面保留关联但不使用、不显示 | 随消息（会话）、随页面的永久删除级联删除 |
+| 回答保存的笔记（`SavedAnswerPage`） | 每条回答最多关联一篇。Trash 里的笔记不显示，若未重新保存，恢复后继续可用 | 删除消息或会话只删除关联，保留笔记。永久删除笔记只删除关联，保留消息 |
 | 存储中的文件（`StoredFile`） | 被引用期间保留（页面、Trash、编辑历史、待确认提案、聊天附件、头像 / 图标）；不再被引用 7 天后删除文件和行 | 删除用户时行保留（`userId` 置空、标为删除中），文件删掉后删行 |
 
 **没有定时任务清理 Trash。** 超期页面在三个时机被永久删除：用户打开 Trash 列表（`GET /api/pages/trash`，列表查询本身只返回保留期内的页面，并在响应之后经 `after()` 异步清理超期页面，不阻塞打开回收站，清理失败也不会把超期页面列出来）、把某个页面放进 Trash（`DELETE /api/pages/:id`，尽力清理，失败只记日志）、清空 Trash（`DELETE /api/pages/trash`，删除 Trash 页面，不论是否超期；界面带 `before` 只删到用户确认时看到的最新一条）。长期不操作的用户，其超期页面会一直留在库里直到下一次这样的操作，但任何接口都看不到它们。若将来要定时清理，复用 `purgeExpiredNotes()`（`src/lib/note-trash.ts`）即可。页面的图片和文件由 `StoredFile` 的清理任务回收，它的引用统计包括 Trash 里的页面、`NoteRevision.blocks`、白板 / 幻灯片的本体 `NoteCanvas.data` 和它们的历史 `NoteRevision.data`，所以历史恢复后不会出现指向已删除文件的块。

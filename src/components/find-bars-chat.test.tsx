@@ -124,6 +124,27 @@ describe("ChatFindBarBody (Find in chat)", () => {
     globalThis.cancelAnimationFrame = origCancelRaf;
   });
 
+  it("joins styled text but stops at paragraph breaks, images and empty non-editable elements", async () => {
+    const list = document.createElement("div");
+    list.className = "markdown-body";
+    list.innerHTML = '<p>漢</p><p>字</p><p>漢<br>字</p><p>漢<img>字</p><p>漢<span contenteditable="false"></span>字</p><p>👩🏾‍💻漢<b>字</b></p>';
+    document.body.appendChild(list);
+    const view = mount(
+      <ChatFindBarBody canTakeFocus={() => true} sessionId="mixed" root={() => list} contentKey={1} onReveal={() => {}} onClose={() => {}} />,
+    );
+    const input = view.container.querySelector<HTMLInputElement>("input.chat-find-input")!;
+    await act(async () => { setInputValue(input, "漢字"); });
+    const ranges = [...(highlightRegistry.get("chat-find") ?? [])];
+    expect(ranges).toHaveLength(1);
+    expect(ranges[0].startOffset).toBe("👩🏾‍💻".length);
+    expect(ranges[0].endContainer).toBe(list.querySelector("b")?.firstChild);
+    expect(ranges[0].endOffset).toBe(1);
+    await act(async () => { setInputValue(input, "👩"); });
+    const [emoji] = highlightRegistry.get("chat-find-current")!;
+    expect([emoji.startOffset, emoji.endOffset]).toEqual([0, "👩🏾‍💻".length]);
+    await view.unmount();
+  });
+
   it("finds, highlights and reveals a match once deferred history turns appear in the DOM", async () => {
     const list = document.createElement("div");
     list.className = "chat-message-list";

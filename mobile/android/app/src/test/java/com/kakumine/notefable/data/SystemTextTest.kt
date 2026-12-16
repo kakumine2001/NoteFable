@@ -80,6 +80,19 @@ class SystemTextTest {
     }
 
     @Test
+    fun answerMarkdownKeepsCitationsAndQuotedFailuresAndUsesUtf16Offsets() {
+        val error = "Request failed: Stream ended."
+        val markdown = "🦉\n\n$error\n\nSources:\n- [Docs](<https://example.org/a>)  \n"
+        val content = "$markdown\n\n$error"
+        val failure = FailureInfo(markdown.length + 2, "Stream ended.")
+        assertEquals(markdown, failure.answerMarkdown(content))
+        assertEquals("", failure.copy(offset = 0).answerMarkdown(error))
+        assertEquals(content, failure.copy(offset = failure.offset - 1).answerMarkdown(content))
+        assertEquals(content, failure.copy(detail = "Stale").answerMarkdown(content))
+        assertEquals(content, failure.copy(offset = Int.MAX_VALUE).answerMarkdown(content))
+    }
+
+    @Test
     fun `reads failure info from stream events and stored activity`() {
         assertEquals(FailureInfo(3, "Boom"), FailureInfo.from(Json.parseToJsonElement("""{"type":"failure","id":"f","offset":3,"detail":"Boom"}""")))
         assertNull(FailureInfo.from(Json.parseToJsonElement("""{"type":"failure","offset":"3","detail":"Boom"}""")))

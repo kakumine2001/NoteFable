@@ -92,10 +92,12 @@ describe("avatar upload", () => {
     expect(mocks.del).toHaveBeenCalledWith(mocks.write.mock.calls[0][0]);
   });
 
-  it("removes the new file again if the database update fails", async () => {
-    mocks.updateMany.mockRejectedValue(new Error("db down"));
-    await expect(POST(upload(png))).rejects.toThrow("db down");
-    expect(mocks.del).toHaveBeenCalledWith(mocks.write.mock.calls[0][0]);
+  it("leaves both photos for reconciliation if the update may have committed", async () => {
+    mocks.currentUser.mockResolvedValue({ ...row, avatarImage: `avatars/u1/${oldId}.webp` });
+    mocks.updateMany.mockRejectedValue(new Error("commit acknowledgement lost"));
+    await expect(POST(upload(png))).rejects.toThrow("commit acknowledgement lost");
+    expect(mocks.updateMany.mock.calls[0][0].data.avatarImage).toBe(mocks.write.mock.calls[0][0]);
+    expect(mocks.del).not.toHaveBeenCalled();
   });
 
   it("keeps the committed photo when reading the updated profile fails", async () => {

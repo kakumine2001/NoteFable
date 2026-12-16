@@ -224,13 +224,13 @@ class PersistentCacheTest {
     }
 
     @Test
-    fun `a signed-in cache that was not confirmed for over a year is not used`() = runBlocking {
+    fun `a signed-in cache expires at the 30 day session limit`() = runBlocking {
         val first = cache()
         first.verifyAccount(PersistentCache.accountTag("me@example.com"), first.token())
         first.store(PersistentCache.Kind.Lists, PersistentCache.SESSIONS_KEY, list("s1"), sessions, first.token())
         first.awaitWrites()
 
-        clock += PersistentCache.SIGNED_IN_MAX_AGE_MS + 1
+        clock += 30L * 24 * 60 * 60 * 1000
         assertNull(cache().read(PersistentCache.Kind.Lists, PersistentCache.SESSIONS_KEY, sessions))
     }
 

@@ -3,7 +3,8 @@ import type { ExcalidrawImperativeAPI, BinaryFiles } from "@excalidraw/excalidra
 import type { NonDeletedExcalidrawElement, ExcalidrawFrameLikeElement } from "@excalidraw/excalidraw/element/types";
 import { msg } from "@/lib/i18n/translate";
 import { buildPdf, isBlankRgb, rgbaToRgb, type PdfImage, type PdfPage } from "@/lib/whiteboard/pdf-writer";
-import { boundsRelation, exportFileName, planPdfPages, type FrameRelation, type PdfPagePlan, type WhiteboardExportFormat } from "@/lib/whiteboard/export-utils";
+import { boundsRelation, exportFileName, includeOverflowingArrows, normalizeWhiteboardSvg, planPdfPages, rasterScale, type FrameRelation, type PdfPagePlan, type WhiteboardExportFormat } from "@/lib/whiteboard/export-utils";
+import { exportRaster, fitRasterBlob } from "@/lib/whiteboard/export-raster";
 import { clampImageDimensions, MAX_SELECTION_IMAGE_SIDE, selectionImageScale } from "@/lib/whiteboard/selection-capture";
 
 export type { WhiteboardExportFormat };
@@ -20,8 +21,7 @@ const PADDING = 32;
 const MAX_PIXELS = 16_000_000;
 const MAX_SIDE = 16_000;
 // どちらの上限も超えない倍率（とても広い白板では 1 より小さくなる。下限で上限を超えることはしない）。
-export const scaleFor = (preferred: number) => (width: number, height: number) =>
-  Math.min(preferred, Math.sqrt(MAX_PIXELS / Math.max(1, width * height)), MAX_SIDE / Math.max(1, width, height));
+export const scaleFor = (preferred: number) => rasterScale(preferred, MAX_SIDE, MAX_PIXELS);
 
 async function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -34,16 +34,31 @@ async function blobToDataUrl(blob: Blob): Promise<string> {
 
 // 使っている画像だけを、data: URL にして渡す（SVG のため）。
 async function inlineFiles(files: BinaryFiles, elements: readonly NonDeletedExcalidrawElement[]): Promise<BinaryFiles> {
-  const used = new Set(elements.filter((element) => element.type === "image").map((element) => (element as { fileId?: string | null }).fileId).filter(Boolean) as string[]);
+  const used = new Set<string>();
+  for (const element of elements) {
+    if (element.type !== "image") continue;
+    if (!element.fileId || !files[element.fileId]?.dataURL) throw new Error(msg("Could not export the whiteboard."));
+    used.add(element.fileId);
+  }
   const out: BinaryFiles = {};
-  await Promise.all([...used].map(async (id) => {
-    const file = files[id];
-    if (!file) return;
-    if (file.dataURL.startsWith("data:")) { out[id] = file; return; }
-    const response = await fetch(file.dataURL);
-    if (!response.ok) return;
-    out[id] = { ...file, dataURL: await blobToDataUrl(await response.blob()) as typeof file.dataURL };
-  }));
+  // 取り込んだ PDF などの大きな画像をいっせいにデコードしない。
+  const ids = [...used];
+  for (let i = 0; i < ids.length; i += 2) {
+    await Promise.all(ids.slice(i, i + 2).map(async (id) => {
+      const file = files[id];
+      let dataURL = file.dataURL;
+      if (!dataURL.startsWith("data:")) {
+        const response = await fetch(dataURL);
+        if (!response.ok) throw new Error(msg("Could not export the whiteboard."));
+        dataURL = await blobToDataUrl(await response.blob()) as typeof file.dataURL;
+      }
+      // SVG 出力自体は参照を書くだけなので、空の応答や壊れた画像もここで検出する。
+      const image = new Image();
+      image.src = dataURL;
+      await image.decode().catch(() => { throw new Error(msg("Could not export the whiteboard.")); });
+      out[id] = { ...file, dataURL };
+    }));
+  }
   return out;
 }
 
@@ -123,7 +138,7 @@ async function renderPdfPage(api: ExcalidrawImperativeAPI, page: PdfPagePlan<Non
   // 実際に使った倍率を覚えておき、元の大きさ（1 CSS ピクセル = 0.75 ポイント）のページにする。
   let used = 2;
   const pick = scaleFor(2);
-  const canvas = await exportScene({
+  const canvas = await exportRaster({
     type: "canvas",
     // 最後のページ（どの枠にも入っていない要素）は、その要素だけを描く。
     data: sceneData(api, page.kind === "rest" ? page.elements : elements, files),
@@ -141,22 +156,23 @@ async function renderPdfPage(api: ExcalidrawImperativeAPI, page: PdfPagePlan<Non
 
 export async function exportWhiteboard(api: ExcalidrawImperativeAPI, format: WhiteboardExportFormat, title: string): Promise<ExportedFile> {
   // 書き出しでは消える、大きさの無い要素（点 1 つの線など）しか無いときも「空」と言う（何も描かれない画像を作らない）。
-  const elements = api.getSceneElements().filter((element) => !isInvisiblySmallElement(element));
+  const elements = includeOverflowingArrows(api.getSceneElements().filter((element) => !isInvisiblySmallElement(element)));
   if (!elements.length) throw new Error(msg("This whiteboard is empty."));
+  const files = api.getFiles();
   const mimeType = MIME[format];
   const fileName = exportFileName(title, format);
   if (format === "svg") {
-    const files = await inlineFiles(api.getFiles(), elements);
-    const svg = await exportScene({ type: "svg", data: sceneData(api, elements, files), config: { padding: PADDING, theme: "light" } });
+    const inline = await inlineFiles(files, elements);
+    const svg = await exportScene({ type: "svg", data: sceneData(api, elements, inline), config: { padding: PADDING, theme: "light" } });
+    normalizeWhiteboardSvg(svg);
     const text = new XMLSerializer().serializeToString(svg);
     return { blob: new Blob([text], { type: mimeType }), fileName, mimeType };
   }
   if (format === "png") {
-    const blob = await exportScene({ type: "png", data: sceneData(api, elements, api.getFiles()), config: { padding: PADDING, theme: "light", scale: scaleFor(2) } });
+    const blob = await exportRaster({ type: "png", data: sceneData(api, elements, files), config: { padding: PADDING, theme: "light", scale: scaleFor(2) } });
     return { blob, fileName, mimeType };
   }
   const pages: PdfPage[] = [];
-  const files = api.getFiles();
   const background = backgroundRgb(api.getAppState().viewBackgroundColor);
   for (const page of planPdfPages(elements, frameRelation(elements))) {
     const rendered = await renderPdfPage(api, page, elements, files, background);
@@ -178,59 +194,19 @@ export type WhiteboardSelectionSnapshot = {
 // 外部画像の読み込みが止まっても送信を永久に塞がないよう、既定 5 秒で打ち切って null にフォールバックする。
 export const SELECTION_CAPTURE_TIMEOUT_MS = 5000;
 
-async function canvasToBlob(canvas: HTMLCanvasElement, mimeType: string, quality?: number): Promise<Blob | null> {
-  return new Promise<Blob | null>((resolve) => {
-    try {
-      canvas.toBlob((blob) => resolve(blob && blob.size > 0 ? blob : null), mimeType, quality);
-    } catch {
-      resolve(null);
-    }
-  });
-}
-
-async function fitCanvasBlob(canvas: HTMLCanvasElement, maxBytes?: number): Promise<Blob | null> {
-  const png = await canvasToBlob(canvas, "image/png");
-  if (!png || !maxBytes || png.size <= maxBytes) return png;
-  // 写真などを含む選択範囲で PNG が上限を超えるときは、WebP / JPEG に変換して収める。
-  for (const [mimeType, quality] of [
-    ["image/webp", 0.9],
-    ["image/webp", 0.8],
-    ["image/jpeg", 0.88],
-    ["image/jpeg", 0.78],
-  ] as const) {
-    const candidate = await canvasToBlob(canvas, mimeType, quality);
-    if (candidate && candidate.size <= maxBytes) return candidate;
-  }
-  const smaller = clampImageDimensions(canvas.width, canvas.height, 1024);
-  if (!smaller.scaled) return png;
-  const resized = document.createElement("canvas");
-  try {
-    resized.width = smaller.width;
-    resized.height = smaller.height;
-    const ctx = resized.getContext("2d");
-    if (!ctx) return png;
-    ctx.drawImage(canvas, 0, 0, smaller.width, smaller.height);
-    const jpeg = await canvasToBlob(resized, "image/jpeg", 0.82);
-    return jpeg && jpeg.size <= maxBytes ? jpeg : (jpeg ?? png);
-  } finally {
-    resized.width = 0;
-    resized.height = 0;
-  }
-}
-
 export async function exportWhiteboardSelectionPng(
   snapshot: WhiteboardSelectionSnapshot,
   timeoutMs = SELECTION_CAPTURE_TIMEOUT_MS,
   options?: { maxBytes?: number },
 ): Promise<Blob | null> {
-  const elements = snapshot.elements.filter((element) => !isInvisiblySmallElement(element));
+  const elements = includeOverflowingArrows(snapshot.elements.filter((element) => !isInvisiblySmallElement(element)));
   if (!elements.length) return null;
   let canvas: HTMLCanvasElement | null = null;
   let scaledCanvas: HTMLCanvasElement | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let timedOut = false;
   try {
-    const exportPromise = exportScene({
+    const exportPromise = exportRaster({
       type: "canvas",
       data: { elements, files: snapshot.files, appState: { viewBackgroundColor: snapshot.viewBackgroundColor } } as Parameters<typeof exportScene>[0]["data"],
       config: { padding: 24, theme: "light", scale: (width: number, height: number) => selectionImageScale(width, height, MAX_SELECTION_IMAGE_SIDE, 2) },
@@ -238,7 +214,7 @@ export async function exportWhiteboardSelectionPng(
     const timeoutPromise = new Promise<null>((resolve) => {
       timer = setTimeout(() => { timedOut = true; resolve(null); }, timeoutMs);
     });
-    canvas = await Promise.race([exportPromise, timeoutPromise]);
+    canvas = await Promise.race([exportPromise, timeoutPromise]).catch(() => null);
     if (timer !== undefined) clearTimeout(timer);
     if (timedOut) {
       // 遅れて解決した canvas のピクセルバッファを解放し、拒否されても未処理エラーにしない。
@@ -257,7 +233,7 @@ export async function exportWhiteboardSelectionPng(
       ctx.drawImage(canvas, 0, 0, clamped.width, clamped.height);
       output = scaledCanvas;
     }
-    return await fitCanvasBlob(output, options?.maxBytes);
+    return (await fitRasterBlob(output, "selection", options?.maxBytes))?.blob ?? null;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
     if (canvas) { canvas.width = 0; canvas.height = 0; }

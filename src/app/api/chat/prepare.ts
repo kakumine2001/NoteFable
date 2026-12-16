@@ -462,13 +462,8 @@ export async function prepareChatTurn(
         data: { title: placeholderTitle },
       })
     : Promise.resolve(null);
-  // この会話で添付されたノート読み込み・仮タイトルの保存・会話履歴の取得は互いに独立なので並行して行う。
-  // 添付ノートの読み込みに失敗してもチャットは止めない。
-  const [attachedNotes, , history] = await Promise.all([
-    loadAttachedNotesContext(user.id, session.id, userMessage.id, completeProjectPageIds, replacedIds).catch((error: unknown): AttachedContextNote[] => {
-      logHarness("chat.attached_notes_unavailable", safeErrorFields(error), "error");
-      return [];
-    }),
+  // 仮タイトルの保存と会話履歴の取得は互いに独立なので並行して行う。
+  const [, history] = await Promise.all([
     titleWrite,
     // 全モデルとも会話の（表示中の枝の）全メッセージを読む。圧縮に対応するモデルはプロバイダーが要約するまで履歴を保持する。
     // 今回の発言（と、再生成で置き換えられる発言）は履歴から外す。
@@ -495,25 +490,46 @@ export async function prepareChatTurn(
     throw error;
   });
 
-  // Manual image mode writes both messages with one transaction timestamp.
-  // In newest-first order a result must precede its parent even if its random ID sorts lower.
-  for (let i = 1; i < history.length; i++) {
-    if (history[i].role === "ASSISTANT" && history[i].parentId === history[i - 1].id) {
-      [history[i - 1], history[i]] = [history[i], history[i - 1]];
+  // 発言を保存したあと履歴を読む前に、別の端末がこの発言や置き換え対象の下へ続けた発言・競合する再生成を履歴とツール対象から外す。
+  const excludedFromHistory = new Set([userMessage.id, ...replacedIds]);
+  const initialExcludedCount = excludedFromHistory.size;
+  let expanded = true;
+  while (expanded) {
+    expanded = false;
+    for (const row of history) {
+      if (!excludedFromHistory.has(row.id) && row.parentId && excludedFromHistory.has(row.parentId)) {
+        excludedFromHistory.add(row.id);
+        expanded = true;
+      }
     }
   }
-  // 別端末がこの発言の後に追加したメッセージや添付を、この回答の履歴や圧縮対象に入れない。
-  const child = history.findLastIndex(row => row.parentId === userMessage.id);
-  if (child >= 0) history.splice(0, child + 1);
-  const restored = modelOption.supportsCompaction
-    ? restoreCompaction(history, modelOption.provider, upstreamModel)
-    : { history, items: [] };
-  const coveredMessageIds = [...history.map((item) => item.id), userMessage.id];
+  const ancestorHistory = excludedFromHistory.size > initialExcludedCount
+    ? history.filter((row) => !excludedFromHistory.has(row.id))
+    : history;
+  if (excludedFromHistory.size > initialExcludedCount) {
+    replacedIds = [...excludedFromHistory].filter((id) => id !== userMessage.id);
+  }
 
-  // 履歴の手入れに使う、回答の失敗の記録と、回答が出した提案。どちらも読めなければ手入れなしで続ける。
-  const assistantIds = history.filter((item) => item.role === "ASSISTANT").map((item) => item.id);
+  // Manual image mode writes both messages with one transaction timestamp.
+  // In newest-first order a result must precede its parent even if its random ID sorts lower.
+  for (let i = 1; i < ancestorHistory.length; i++) {
+    if (ancestorHistory[i].role === "ASSISTANT" && ancestorHistory[i].parentId === ancestorHistory[i - 1].id) {
+      [ancestorHistory[i - 1], ancestorHistory[i]] = [ancestorHistory[i], ancestorHistory[i - 1]];
+    }
+  }
+  const restored = modelOption.supportsCompaction
+    ? restoreCompaction(ancestorHistory, modelOption.provider, upstreamModel)
+    : { history: ancestorHistory, items: [] };
+  const coveredMessageIds = [...ancestorHistory.map((item) => item.id), userMessage.id];
+
+  // 添付ノート（履歴スナップショット内の発言に限る）・回答の失敗記録・回答が出した提案を並行して読む。
+  const assistantIds = ancestorHistory.filter((item) => item.role === "ASSISTANT").map((item) => item.id);
   let failureHistoryAvailable = true;
-  const [failures, proposalFacts] = await Promise.all([
+  const [attachedNotes, failures, proposalFacts] = await Promise.all([
+    loadAttachedNotesContext(user.id, session.id, userMessage.id, completeProjectPageIds, replacedIds, coveredMessageIds).catch((error: unknown): AttachedContextNote[] => {
+      logHarness("chat.attached_notes_unavailable", safeErrorFields(error), "error");
+      return [];
+    }),
     loadFailures(session.id, assistantIds).catch((error: unknown) => {
       failureHistoryAvailable = false;
       logHarness("chat.history_failures_unavailable", safeErrorFields(error), "error");
@@ -530,7 +546,7 @@ export async function prepareChatTurn(
     proposals: factsByMessage(proposalFacts),
   };
   // Resolve against the full branch, even when the provider compacted older images.
-  const imageSources = failureHistoryAvailable ? imageReferenceSources(history, failures, userMessage.id) : {};
+  const imageSources = failureHistoryAvailable ? imageReferenceSources(ancestorHistory, failures, userMessage.id) : {};
   const historyRows = restored.history.map((item) => ({ ...item, failure: failures.get(item.id) ?? null }));
 
   // 画像入力に対応する添付は、Responses API の input_image パートとして追加する。
@@ -634,7 +650,7 @@ export async function prepareChatTurn(
       stopBaseline: session.stopRequestedAt?.getTime() ?? 0,
       contextNote,
       projectContext,
-      hasAttachments: attachments.length > 0,
+      hasAttachments: attachments.length > 0 || Boolean(prompt?.attachments.length),
       userMessageId: userMessage.id,
       replacedIds,
       rerunSelection,

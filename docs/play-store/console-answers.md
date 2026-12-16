@@ -1,6 +1,6 @@
 # Play Console 表单答案
 
-Play Console → 应用内容（App content）里各个声明的填写方式。依据是当前实现（[README.md](../../README.md)、[隐私政策](https://notefable.com/privacy)、[billing.md](../architecture/billing.md)）；改了收集或发送的数据后，同时改隐私政策和这里，再到 Console 更新声明。
+Play Console → 应用内容（App content）里各个声明的填写方式。依据是当前实现（[项目全景图](../project-map.md)、[隐私政策](https://notefable.com/privacy)、[billing.md](../architecture/billing.md)）；改了收集或发送的数据后，同时改隐私政策和这里，再到 Console 更新声明。
 
 ## 隐私权政策
 

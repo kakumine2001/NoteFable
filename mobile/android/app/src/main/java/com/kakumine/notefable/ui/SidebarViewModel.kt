@@ -217,9 +217,9 @@ class SidebarViewModel(
         }
     }
 
-    /** 账号和缓存存的时候不同、缓存清掉了：磁盘来的项目列表不再显示，重新读。 */
+    /** 账号和缓存存的时候不同、缓存清掉了：磁盘来的项目列表（包括空列表）不再当成已读，重新读。 */
     private fun onCacheWiped() {
-        if (projectsFromServer || _state.value.projects.isEmpty()) return
+        if (projectsFromServer || !_state.value.projectsLoaded) return
         _state.update { it.copy(projects = emptyList(), projectsLoaded = false) }
         refreshProjects()
     }
@@ -388,20 +388,23 @@ class SidebarViewModel(
     // ---- 聊天 ----
 
     /** 置顶 / 取消置顶（"…"菜单里的那一项，网页 onUpdate({pinned})）：服务端存好了才改本地列表。 */
-    suspend fun setPinned(id: String, pinned: Boolean): SidebarError? = guarded(R.string.sb_err_save_change) {
+    suspend fun setPinned(id: String, pinned: Boolean): SidebarError? = guarded(R.string.sb_err_save_change) { isCurrent ->
         sessions.updateSession(id, pinned = pinned)
+        if (!isCurrent()) return@guarded
         chat.patchSessions { list -> list.map { if (it.id == id) it.copy(pinned = pinned) else it } }
     }
 
-    suspend fun rename(id: String, title: String): SidebarError? = guarded(R.string.sb_err_save_chat) {
+    suspend fun rename(id: String, title: String): SidebarError? = guarded(R.string.sb_err_save_chat) { isCurrent ->
         val trimmed = title.trim()
         sessions.updateSession(id, title = trimmed)
+        if (!isCurrent()) return@guarded
         chat.patchSessions { list -> list.map { if (it.id == id) it.copy(title = trimmed) else it } }
     }
 
     /** 移到项目；[projectId] 为 null 是"无项目"。拖到项目标题上时同时取消置顶（网页 onMoveProject）。 */
-    suspend fun moveToProject(id: String, projectId: String?, unpin: Boolean = false): SidebarError? = guarded(R.string.sb_err_save_chat) {
+    suspend fun moveToProject(id: String, projectId: String?, unpin: Boolean = false): SidebarError? = guarded(R.string.sb_err_save_chat) { isCurrent ->
         sessions.updateSession(id, pinned = if (unpin) false else null, project = ProjectChange(projectId))
+        if (!isCurrent()) return@guarded
         chat.patchSessions { list ->
             list.map { if (it.id == id) it.copy(projectId = projectId, pinned = if (unpin) false else it.pinned) else it }
         }
@@ -413,8 +416,9 @@ class SidebarViewModel(
         val current = chat.state.value
         // 网页：回答还在生成的聊天不能删。
         if (id in current.generatingSessionIds) return SidebarError(null, R.string.sb_err_wait_reply_delete)
-        return guarded(R.string.sb_err_delete_chat) {
+        return guarded(R.string.sb_err_delete_chat) { isCurrent ->
             sessions.deleteSession(id)
+            if (!isCurrent()) return@guarded
             chat.onSessionDeleted(id)
         }
     }
@@ -537,9 +541,10 @@ class SidebarViewModel(
         }
     }
 
-    suspend fun renameProject(id: String, name: String): SidebarError? = guarded(R.string.sb_err_save_project) {
+    suspend fun renameProject(id: String, name: String): SidebarError? = guarded(R.string.sb_err_save_project) { isCurrent ->
         val gen = generation
         val project = projectsApi.renameProject(id, name.trim())
+        if (!isCurrent()) return@guarded
         patchProjectDetail(id, gen) { it.copy(name = project.name) }
         projectSaved(project)
     }
@@ -582,8 +587,9 @@ class SidebarViewModel(
         updateProject(project.id, pinned = !project.pinned).second
 
     /** 统一删除项目：聊天和工作区页面都留着并移出项目，指令和上传文件一起删掉。 */
-    suspend fun deleteProject(id: String): SidebarError? = guarded(R.string.sb_err_save_project) {
+    suspend fun deleteProject(id: String): SidebarError? = guarded(R.string.sb_err_save_project) { isCurrent ->
         projectsApi.deleteProject(id)
+        if (!isCurrent()) return@guarded
         projectDetailCache.remove(id)
         patchProjects { current ->
             val nextSurface = if ((current.surface as? ProjectSurface.Hub)?.projectId == id) ProjectSurface.Overview else current.surface
@@ -643,9 +649,10 @@ class SidebarViewModel(
         }
     }
 
-    suspend fun deleteProjectFile(projectId: String, fileId: String): SidebarError? = guarded(R.string.sb_err_delete_project_file) {
+    suspend fun deleteProjectFile(projectId: String, fileId: String): SidebarError? = guarded(R.string.sb_err_delete_project_file) { isCurrent ->
         val gen = generation
         val summary = projectsApi.deleteProjectFile(projectId, fileId)
+        if (!isCurrent()) return@guarded
         patchProjectDetail(projectId, gen) { current ->
             current.copy(files = current.files.filterNot { it.id == fileId })
         }
@@ -654,35 +661,34 @@ class SidebarViewModel(
 
     /** 只发改了的字段；没改返回 null（直接关）。失败返回错误。 */
     suspend fun saveProjectSettings(id: String, changes: ProjectSettingsChanges): SidebarError? =
-        guarded(R.string.sb_err_save_project_settings) {
+        guarded(R.string.sb_err_save_project_settings) { isCurrent ->
             val gen = generation
             val saved = projectsApi.updateProjectSettings(id, changes.instructions, changes.noteIds)
-            if (gen == generation) {
-                val cached = projectDetailCache[id]
-                if (cached != null) {
-                    val nextInstructions = if (changes.instructions != null) changes.instructions.trim().ifEmpty { null } else cached.instructions
-                    val nextNotes = if (changes.noteIds != null) {
-                        val pageIds = cached.pages.mapTo(HashSet()) { it.id }
-                        val known = (cachedPickerPages().orEmpty() + cached.pages + cached.notes).associateBy { it.id }
-                        val resolved = changes.noteIds.mapNotNull { noteId ->
-                            known[noteId]?.let { n -> n.copy(inProject = n.inProject || n.projectId == id || n.id in pageIds) }
-                        }
-                        if (resolved.size == changes.noteIds.size) resolved else null
-                    } else cached.notes
-                    if (nextNotes != null) {
-                        putProjectDetail(cached.copy(name = saved.name, instructions = nextInstructions, notes = nextNotes), gen)
-                    } else {
-                        projectDetailCache.remove(id)
+            if (!isCurrent()) return@guarded
+            val cached = projectDetailCache[id]
+            if (cached != null) {
+                val nextInstructions = if (changes.instructions != null) changes.instructions.trim().ifEmpty { null } else cached.instructions
+                val nextNotes = if (changes.noteIds != null) {
+                    val pageIds = cached.pages.mapTo(HashSet()) { it.id }
+                    val known = (cachedPickerPages().orEmpty() + cached.pages + cached.notes).associateBy { it.id }
+                    val resolved = changes.noteIds.mapNotNull { noteId ->
+                        known[noteId]?.let { n -> n.copy(inProject = n.inProject || n.projectId == id || n.id in pageIds) }
                     }
+                    if (resolved.size == changes.noteIds.size) resolved else null
+                } else cached.notes
+                if (nextNotes != null) {
+                    putProjectDetail(cached.copy(name = saved.name, instructions = nextInstructions, notes = nextNotes), gen)
+                } else {
+                    projectDetailCache.remove(id)
                 }
             }
             projectSaved(saved)
         }
 
-    private suspend fun guarded(@StringRes fallback: Int, work: suspend () -> Unit): SidebarError? {
+    private suspend fun guarded(@StringRes fallback: Int, work: suspend (isCurrent: () -> Boolean) -> Unit): SidebarError? {
         val gen = generation
         return try {
-            work()
+            work { gen == generation }
             null
         } catch (cancelled: CancellationException) {
             throw cancelled

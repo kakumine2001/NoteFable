@@ -20,6 +20,8 @@ import { isCanvasKind, pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { postToNative } from "@/lib/native-bridge";
 import { changeLabel, proposalLocation } from "@/lib/page-ai/change-label";
 import { PAGES_TRASHED_EVENT, saveBeforePageChange, saveBeforeTrash } from "@/lib/proposal-sync";
+import { subscribeDialogCacheClear } from "@/lib/dialog-cache";
+import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import { localizeWhiteboardChange, localizeWhiteboardSummary } from "@/lib/whiteboard/proposal-text";
 import type { ProposalChange } from "@/lib/page-ai/types";
@@ -46,6 +48,18 @@ type State = ProposalCardState;
 // 再読み込みしたあとは、サーバーに保存された状態（status）から復元する。
 const states = new Map<string, State>();
 const listeners = new Set<() => void>();
+let proposalGeneration = 0;
+let boundIdentity = false;
+
+function bindIdentity() {
+  if (boundIdentity || typeof window === "undefined") return;
+  boundIdentity = true;
+  subscribeDialogCacheClear(() => {
+    proposalGeneration += 1;
+    states.clear();
+    listeners.forEach((listener) => listener());
+  });
+}
 
 function setState(id: string, next: State) {
   states.set(id, next);
@@ -53,6 +67,7 @@ function setState(id: string, next: State) {
 }
 
 function subscribe(listener: () => void) {
+  bindIdentity();
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
@@ -93,12 +108,12 @@ class ProposalActionError extends Error {
 
 const FINAL_STATUSES = new Set(["applied", "discarded", "undone"]);
 
-async function post(url: string, fallback: string) {
+async function post(url: string, fallback: string, isCurrent: () => boolean) {
   let response: Response;
   try {
     response = await fetch(url, { method: "POST" });
   } finally {
-    if (!url.endsWith("/discard")) markWorkspacePageListMutated();
+    if (!url.endsWith("/discard") && isCurrent()) markWorkspacePageListMutated();
   }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -120,34 +135,49 @@ function settledByServer(proposal: Proposal, caught: unknown): boolean {
 // 適用・破棄・元に戻すはサーバーの専用エンドポイントで行う。提案は保存済みで、どれも 1 回だけ有効（再送しても二重にならない）。
 // 適用は手動の保存と同じ検証と版の確認を通り、案を作った時点の版と一致しない時は 409 で止まる。
 async function apply(proposal: Proposal) {
+  bindIdentity();
   if (current(proposal).status !== "idle") return;
+  const startedGen = proposalGeneration;
+  const identityRev = getIdentityRevision();
+  const live = () => startedGen === proposalGeneration && isIdentityCurrent(identityRev);
+  if (!live()) return;
   setState(proposal.id, { ...current(proposal), status: "applying", error: "" });
   // 既存ページへの編集案を適用する前に、開いているエディター（ホワイトボード等の未提出変更を含む）を先に保存し切る。
   // 未保存の編集が保存されて版が進めば、次の apply はサーバー側で 409 競合として安全に止まる。
   if (proposal.kind === "proposal" && !(await saveBeforePageChange([proposal.pageId]))) {
-    setState(proposal.id, { ...current(proposal), status: "idle", error: msg("Resolve the unsaved draft before applying this proposal.") });
+    if (live()) setState(proposal.id, { ...current(proposal), status: "idle", error: msg("Resolve the unsaved draft before applying this proposal.") });
     return;
   }
+  if (!live()) return;
   try {
-    const data = await post(`/api/proposals/${proposal.id}/apply`, msg("Could not apply the proposal."));
+    const data = await post(`/api/proposals/${proposal.id}/apply`, msg("Could not apply the proposal."), live);
+    if (!live()) return;
     const pageId = proposal.kind === "proposal" ? proposal.pageId : data.page?.id;
     setState(proposal.id, { status: "applied", error: "", pageId, undoable: true });
     // 開いているページの編集の状態（版と本文）や一覧を最新にそろえる。
     window.dispatchEvent(new CustomEvent(proposal.kind === "proposal" ? "notefable:page-updated" : "notefable:page-created", { detail: data.page }));
     postToNative({ type: "pagesChanged" });
   } catch (caught) {
+    if (!live()) return;
     if (settledByServer(proposal, caught)) return;
     setState(proposal.id, { ...current(proposal), status: "idle", error: caught instanceof Error ? caught.message : msg("Could not apply the proposal.") });
   }
 }
 
 async function discard(proposal: Proposal) {
+  bindIdentity();
   if (current(proposal).status !== "idle") return;
+  const startedGen = proposalGeneration;
+  const identityRev = getIdentityRevision();
+  const live = () => startedGen === proposalGeneration && isIdentityCurrent(identityRev);
+  if (!live()) return;
   setState(proposal.id, { ...current(proposal), status: "discarding", error: "" });
   try {
-    await post(`/api/proposals/${proposal.id}/discard`, msg("Could not discard the proposal."));
+    await post(`/api/proposals/${proposal.id}/discard`, msg("Could not discard the proposal."), live);
+    if (!live()) return;
     setState(proposal.id, { ...current(proposal), status: "discarded", error: "" });
   } catch (caught) {
+    if (!live()) return;
     if (settledByServer(proposal, caught)) return;
     setState(proposal.id, { ...current(proposal), status: "idle", error: caught instanceof Error ? caught.message : msg("Could not discard the proposal.") });
   }
@@ -155,26 +185,35 @@ async function discard(proposal: Proposal) {
 
 // 編集は適用前の内容へ戻し（いまの内容はページの履歴に残る）、新しいページはゴミ箱へ移す。
 async function undo(proposal: Proposal) {
+  bindIdentity();
   const before = current(proposal);
   if (before.status !== "applied") return;
+  const startedGen = proposalGeneration;
+  const identityRev = getIdentityRevision();
+  const live = () => startedGen === proposalGeneration && isIdentityCurrent(identityRev);
+  if (!live()) return;
   setState(proposal.id, { ...before, status: "undoing", error: "" });
   // 新しいページはゴミ箱へ移るので、開いている編集（サブページも）を先に保存する。保存できなければ移さない（未保存の内容を捨てない）。
   if (proposal.kind === "create_proposal" && before.pageId && !(await saveBeforeTrash([before.pageId]))) {
-    setState(proposal.id, { ...before, error: msg("Resolve the unsaved draft before moving this page to Trash.") });
+    if (live()) setState(proposal.id, { ...before, error: msg("Resolve the unsaved draft before moving this page to Trash.") });
     return;
   }
+  if (!live()) return;
   // 既存ページの編集を元に戻す前も、開いているエディターの未保存変更を先に送り切る。
   if (proposal.kind === "proposal" && !(await saveBeforePageChange([proposal.pageId]))) {
-    setState(proposal.id, { ...before, error: msg("Resolve the unsaved draft before undoing this change.") });
+    if (live()) setState(proposal.id, { ...before, error: msg("Resolve the unsaved draft before undoing this change.") });
     return;
   }
+  if (!live()) return;
   try {
-    const data = await post(`/api/proposals/${proposal.id}/undo`, msg("Could not undo the change."));
+    const data = await post(`/api/proposals/${proposal.id}/undo`, msg("Could not undo the change."), live);
+    if (!live()) return;
     setState(proposal.id, { ...before, status: "undone", error: "", undoable: false });
     if (proposal.kind === "proposal") window.dispatchEvent(new CustomEvent("notefable:page-updated", { detail: data.page }));
     else window.dispatchEvent(new CustomEvent(PAGES_TRASHED_EVENT, { detail: { ids: Array.isArray(data.ids) ? data.ids : [] } }));
     postToNative({ type: "pagesChanged" });
   } catch (caught) {
+    if (!live()) return;
     if (caught instanceof ProposalActionError && (caught.final?.status === "discarded" || caught.final?.status === "undone")) { settledByServer(proposal, caught); return; }
     setState(proposal.id, { ...before, error: caught instanceof Error ? caught.message : msg("Could not undo the change.") });
   }

@@ -2,11 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   getOrCreateUser: vi.fn(),
-  findMany: vi.fn(),
+  findMany: vi.fn(), transaction: vi.fn(),
 }));
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: mocks.getOrCreateUser }));
 vi.mock("@/lib/prisma", () => ({
-  prisma: { notePage: { findMany: mocks.findMany } },
+  prisma: { $transaction: mocks.transaction },
 }));
 import { POST } from "./route";
 
@@ -21,6 +21,7 @@ function post(body: unknown) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.getOrCreateUser.mockResolvedValue({ id: "user1" });
+  mocks.transaction.mockImplementation((read) => read({ notePage: { findMany: mocks.findMany } }));
   mocks.findMany.mockResolvedValue([]);
 });
 
@@ -48,6 +49,7 @@ describe("POST /api/pages/card-previews", () => {
     const response = await POST(post({ ids: ["n1", "w1", "deleted_or_other", "n1", "bad id!"] }));
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "RepeatableRead" });
     expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: { in: ["n1", "w1", "deleted_or_other"] }, userId: "user1", deletedAt: null },
     }));

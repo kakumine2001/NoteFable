@@ -5,7 +5,12 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({
   databaseSchema: "notefable",
-  prisma: { attachment: { findMany: mocks.findMany, findFirst: mocks.findFirst }, notePage: { findFirst: mocks.pageFindFirst }, noteProposal: { create: mocks.createProposal } },
+  prisma: {
+    $queryRaw: async () => [await mocks.pageFindFirst()],
+    attachment: { findMany: mocks.findMany, findFirst: mocks.findFirst },
+    notePage: { findFirst: mocks.pageFindFirst },
+    noteProposal: { create: mocks.createProposal, findFirst: async () => null },
+  },
 }));
 vi.mock("@/lib/storage", () => ({ readStoredImage: mocks.read }));
 vi.mock("@/lib/stored-files", () => ({
@@ -39,6 +44,7 @@ describe("chat attachments in the note tools", () => {
     mocks.findMany.mockResolvedValue([]);
     const { listChatAttachments, createAttachmentResolver } = await import("./note-attachments");
     await listChatAttachments("mine", "s1", ["m9"]);
+    expect(mocks.findMany.mock.calls.at(-1)?.[0].orderBy).toEqual([{ createdAt: "desc" }, { id: "desc" }]);
     expect(mocks.findMany.mock.calls.at(-1)?.[0].where).toEqual({ message: { active: true, id: { notIn: ["m9"] }, session: { id: "s1", userId: "mine" } } });
     mocks.findFirst.mockResolvedValue(null);
     await expect(createAttachmentResolver("mine", "s1", ["m9"])(["![x](attachment:att1)"])).rejects.toThrow();
@@ -76,15 +82,29 @@ describe("chat attachments in the note tools", () => {
     expect((result.events as { content: string }[])[0].content).toContain("[Image: diagram (v2).png — Cell diagram]");
   });
 
-  it("deletes the copied images again when the proposal is not saved", async () => {
+  it("leaves the image for reference-aware cleanup when a write cannot be confirmed", async () => {
     mocks.createProposal.mockRejectedValueOnce(new Error("database unavailable"));
     await expect(runPageTool("propose_note_create", { title: "Diagram", markdown: "![Cell diagram](attachment:att1)", icon: null }, ctx)).rejects.toThrow("database unavailable");
+    expect(mocks.discard).not.toHaveBeenCalled();
+  });
+
+  it("deletes the copied images again when the proposal write rolled back", async () => {
+    mocks.createProposal.mockRejectedValueOnce(Object.assign(new Error("rolled back"), { code: "P2034" }));
+    await expect(runPageTool("propose_note_create", { title: "Diagram", markdown: "![Cell diagram](attachment:att1)", icon: null }, ctx)).rejects.toThrow("rolled back");
     const [path] = mocks.write.mock.calls[0];
     expect(mocks.discard).toHaveBeenCalledWith([path]);
     // 保存できた提案のコピーは消さない。
     mocks.discard.mockClear();
     expect((await runPageTool("propose_note_create", { title: "Diagram", markdown: "![Cell diagram](attachment:att1)", icon: null }, ctx)).isError).toBeUndefined();
     expect(mocks.discard).not.toHaveBeenCalled();
+  });
+
+  it("fits an emoji filename into a saved image URL without losing its extension", async () => {
+    mocks.findFirst.mockResolvedValueOnce({ filename: "a".repeat(119) + "😀.png", size: 1000, imageStoragePath: "images/a.png" });
+    await runPageTool("propose_note_create", { title: "Diagram", markdown: "![Cell](attachment:att1)", icon: null }, ctx);
+    const [image] = proposedBlocks();
+    expect(image.props.name).toBe("a".repeat(116) + ".png");
+    expect(parseNoteFileUrl(image.props.url)).toMatchObject({ ownerId: "mine", extension: "png" });
   });
 
   it("can replace an uploaded image in an existing note with an attached one", async () => {

@@ -1069,6 +1069,7 @@ export const vi: Record<string, string> = {
   "Grid view": "Xem dạng lưới",
   "Text box": "Hộp văn bản",
   "Upload image": "Tải ảnh lên",
+  "From chat “{title}” · {date}": "Từ cuộc trò chuyện “{title}” · {date}",
   "From chats": "Từ cuộc trò chuyện",
   "Generate with AI": "Tạo bằng AI",
   "Design": "Thiết kế",

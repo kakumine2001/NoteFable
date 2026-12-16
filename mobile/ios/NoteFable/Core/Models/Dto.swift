@@ -164,6 +164,7 @@ struct MessageDto: Encodable, Equatable, Sendable, Identifiable {
     var pages: [ChatProjectNote] = []
     /// 有别的版本时才有；只有一个版本时为空。
     var versions: MessageVersions? = nil
+    var savedPageId: String? = nil
 }
 
 extension MessageDto: Decodable {
@@ -174,7 +175,8 @@ extension MessageDto: Decodable {
             reasoningEffort: try f.opt("reasoningEffort"), thinkingMs: try f.opt("thinkingMs"),
             createdAt: try f.or("createdAt", ""), attachments: try f.or("attachments", []),
             generatedImages: try f.or("generatedImages", []), activity: try f.opt("activity"),
-            proposals: try f.opt("proposals"), pages: try f.or("pages", []), versions: try f.opt("versions")
+            proposals: try f.opt("proposals"), pages: try f.or("pages", []), versions: try f.opt("versions"),
+            savedPageId: try f.opt("savedPageId")
         )
     }
 }
@@ -345,6 +347,8 @@ struct AccountResponse: Encodable, Equatable, Sendable {
     var email: Bool? = nil
     var apple: Bool? = nil
     var appStoreBilling: Bool? = nil
+    /// 和 AppIconResponse.account 相同的不透明键。
+    var userId: String? = nil
 }
 
 extension AccountResponse: Decodable {
@@ -352,7 +356,8 @@ extension AccountResponse: Decodable {
         let f = try DtoFields(decoder)
         self.init(
             configured: try f.or("configured", false), user: try f.opt("user"), googleClientId: try f.opt("googleClientId"),
-            google: try f.opt("google"), email: try f.opt("email"), apple: try f.opt("apple"), appStoreBilling: try f.opt("appStoreBilling")
+            google: try f.opt("google"), email: try f.opt("email"), apple: try f.opt("apple"), appStoreBilling: try f.opt("appStoreBilling"),
+            userId: try f.opt("userId")
         )
     }
 }

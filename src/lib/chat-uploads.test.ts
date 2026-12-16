@@ -1,14 +1,33 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ head: vi.fn(), read: vi.fn(), remove: vi.fn(), optionalEnv: vi.fn() }));
-vi.mock("@vercel/blob", () => ({ head: mocks.head, list: vi.fn(), del: vi.fn() }));
-vi.mock("@/lib/storage", () => ({ readStoredImage: mocks.read, deleteStoredImage: mocks.remove }));
+const mocks = vi.hoisted(() => ({ head: vi.fn(), read: vi.fn(), remove: vi.fn(), optionalEnv: vi.fn(), list: vi.fn(), del: vi.fn(), shared: vi.fn() }));
+vi.mock("@vercel/blob", () => ({ head: mocks.head, list: mocks.list, del: mocks.del }));
+vi.mock("@/lib/storage", () => ({ readStoredImage: mocks.read, deleteStoredImage: mocks.remove, sharesForeignStorage: mocks.shared }));
 vi.mock("@/lib/env", () => ({ optionalEnv: mocks.optionalEnv, getCookieSecret: () => "upload-test-secret" }));
 import { issueUploadTicket } from "@/lib/chat-upload-ticket";
-import { CHAT_UPLOAD_READ_CONCURRENCY, loadChatUploads, mapWithConcurrency, parseUploadReferences, removeChatUploads } from "@/lib/chat-uploads";
+import { CHAT_UPLOAD_READ_CONCURRENCY, cleanupExpiredChatUploads, loadChatUploads, mapWithConcurrency, parseUploadReferences, removeChatUploads } from "@/lib/chat-uploads";
 
 describe("private attachment resolution", () => {
   beforeEach(() => { vi.clearAllMocks(); mocks.optionalEnv.mockReturnValue("configured"); mocks.remove.mockResolvedValue(undefined); });
   const metadata = { name: "notes.txt", type: "text/plain", size: 8 };
+  it("skips scans in shared storage but still removes each consumed ticket", async () => {
+    mocks.shared.mockReturnValueOnce(true);
+    await cleanupExpiredChatUploads("owner");
+    expect(mocks.list).not.toHaveBeenCalled();
+    expect(mocks.del).not.toHaveBeenCalled();
+    const { ticket, path } = await issueUploadTicket("owner", metadata);
+    await removeChatUploads([ticket], "owner");
+    expect(mocks.remove).toHaveBeenCalledExactlyOnceWith(path);
+  });
+  it("reaps only expired uploads in the owner's isolated storage", async () => {
+    mocks.shared.mockReturnValueOnce(false);
+    mocks.list.mockResolvedValueOnce({ blobs: [
+      { pathname: "chat-uploads/owner/old", uploadedAt: new Date(0) },
+      { pathname: "chat-uploads/owner/new", uploadedAt: new Date() },
+    ] });
+    await cleanupExpiredChatUploads("owner");
+    expect(mocks.list).toHaveBeenCalledWith(expect.objectContaining({ prefix: "chat-uploads/owner/" }));
+    expect(mocks.del).toHaveBeenCalledExactlyOnceWith(["chat-uploads/owner/old"]);
+  });
   it("loads only signed owner references and deletes the temporary original", async () => {
     const { ticket, path } = await issueUploadTicket("owner", metadata);
     mocks.head.mockResolvedValue({ size: 8, contentType: "text/plain" });

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { storedAnswerMarkdown } from "@/lib/chat-activity";
 import { buildTranscript, MAX_TRANSCRIPT_MESSAGES } from "@/lib/chat-page";
 import { clip, pageContextText } from "@/lib/chat-project-context";
 import { delimitPageContent } from "@/lib/page-ai/delimit";
@@ -16,18 +16,7 @@ export const MAX_MATERIAL_CHARS = 20_000;
 export const MAX_QUESTION_CHARS = 4_000;
 
 export { isClientRequestId, isRecordId } from "@/lib/page-ai/ids";
-
-// 要求から決まるページの ID。cuid と同じ形（c + 英小文字・数字 24 文字）で、他人の ID や手で作ったページの ID とは重ならない。
-export function aiRequestPageId(userId: string, purpose: string, clientRequestId: string) {
-  const digest = createHash("sha256").update(`notefable:ai-request-page:v1\n${purpose}\n${userId}\n${clientRequestId}`).digest("hex");
-  let value = BigInt(`0x${digest}`);
-  let id = "";
-  for (let index = 0; index < 24; index++) {
-    id += (value % BigInt(36)).toString(36);
-    value /= BigInt(36);
-  }
-  return `c${id}`;
-}
+export { requestPageId as aiRequestPageId } from "@/lib/page-request-id";
 
 // 同じ要求で作ったページ（本人のもの）。ゴミ箱に入れたものも返す（deletedAt で見分ける）。
 export async function findRequestedPage(userId: string, pageId: string) {
@@ -62,7 +51,7 @@ export type Material = {
 export async function readAnswerMaterial(userId: string, messageId: string): Promise<Material | null> {
   const answer = await prisma.message.findFirst({
     where: { id: messageId, role: "ASSISTANT", active: true, session: { userId } },
-    select: { id: true, sessionId: true, content: true, parentId: true, createdAt: true, session: { select: { title: true } } },
+    select: { id: true, sessionId: true, content: true, activity: true, parentId: true, createdAt: true, session: { select: { title: true } } },
   });
   if (!answer) return null;
   // 直前の質問。parentId の無い古い行は、作った順で直前の発言。
@@ -75,7 +64,7 @@ export async function readAnswerMaterial(userId: string, messageId: string): Pro
         select: { content: true },
       })
       : null;
-  const body = clip(answer.content.replace(/\r\n?/g, "\n").trim(), MAX_MATERIAL_CHARS);
+  const body = clip(storedAnswerMarkdown(answer).replace(/\r\n?/g, "\n").trim(), MAX_MATERIAL_CHARS);
   const asked = question ? clip(question.content.replace(/\r\n?/g, "\n").trim(), MAX_QUESTION_CHARS) : null;
   const title = oneLine(answer.session.title) || "Untitled";
   if (!body.text) return { title, text: "", truncated: false };

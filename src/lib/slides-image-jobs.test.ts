@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildAiDeck, pendingSlideImageTasks } from "./slides/ai-build";
+import { applyGeneratedSlideImage, clearPendingSlideImages } from "./slides/ai-images";
+import { validateCanvasData } from "./canvas-document";
 import { normalizeDeck, type Deck } from "./slides/model";
 import {
   dismissSlideImageJob, getSlideImageJob, isAnySlideImageJobWorking, isSlideImageJobWorking,
@@ -28,6 +30,13 @@ function makeDeck(): Deck {
   }).deck;
 }
 
+function slots(prompts: Record<string, string>): Deck {
+  const elements = Object.entries(prompts).map(([id, pendingImagePrompt]) => ({
+    id, type: "image", pendingImagePrompt, x: 0, y: 0, w: 200, h: 200,
+  }));
+  return normalizeDeck({ slides: [{ id: "slide", layout: "blank", elements }] });
+}
+
 describe("slides-image-jobs", () => {
   const dispatchEvent = vi.fn();
   const postMessage = vi.fn<(message: string) => void>();
@@ -51,6 +60,76 @@ describe("slides-image-jobs", () => {
       { slideId: "s2", elementId: "e2", prompt: "   " },
       null,
     ])).toEqual([{ slideId: "s1", elementId: "e1", slideTitle: "Title", prompt: "A lake" }]);
+  });
+
+  it.each(["removed", "retargeted", "dismissed"])("discards an in-flight result when its slot was %s", async reason => {
+    let current = slots({ a: "red", b: "blue" });
+    const [task] = pendingSlideImageTasks(current);
+    const unregister = registerSlideImageEditor(PAGE_ID, {
+      getDeck: () => current,
+      applyImage: input => {
+        const result = applyGeneratedSlideImage(current, input);
+        current = result.deck;
+        return result.applied;
+      },
+    });
+    const edited = reason === "removed" ? slots({ b: "blue" })
+      : reason === "retargeted" ? slots({ a: "green", b: "blue" }) : clearPendingSlideImages(current);
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      current = edited;
+      return json(200, { url: FILE_1, prompt: task.prompt });
+    }));
+    try {
+      startSlideImageJob(PAGE_ID, [task]);
+      await vi.waitFor(() => expect(getSlideImageJob(PAGE_ID)?.status).toBe("done"));
+      expect(getSlideImageJob(PAGE_ID)?.completed).toBe(0);
+      expect(current).toBe(edited);
+    } finally {
+      unregister();
+    }
+  });
+
+  it("skips obsolete prompts before generating, including when the editor opens during the initial read", async () => {
+    const original = slots({ a: "red" });
+    const edited = slots({ a: "green" });
+    const applyImage = vi.fn(() => false);
+    let unregister: (() => void) | undefined;
+    const fetchMock = vi.fn(async () => {
+      unregister = registerSlideImageEditor(PAGE_ID, { getDeck: () => edited, applyImage });
+      return json(200, { page: { id: PAGE_ID, kind: "slides", data: original, version: 1 } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      startSlideImageJob(PAGE_ID, pendingSlideImageTasks(original));
+      await vi.waitFor(() => expect(getSlideImageJob(PAGE_ID)?.status).toBe("done"));
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(applyImage).not.toHaveBeenCalled();
+    } finally {
+      unregister?.();
+    }
+  });
+
+  it("never falls through to the next empty image when a conflict removed the original slot", async () => {
+    const original = slots({ a: "red", b: "blue" });
+    let patches = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/pages/images") return json(200, { url: FILE_1, prompt: "red" });
+      if (init?.method === "PATCH") return ++patches === 1 ? json(409, {}) : json(200, { version: 3 });
+      return json(200, { page: { id: PAGE_ID, kind: "slides", version: patches + 1, data: patches ? slots({ b: "blue" }) : original } });
+    }));
+    startSlideImageJob(PAGE_ID, pendingSlideImageTasks(original).slice(0, 1));
+    await vi.waitFor(() => expect(getSlideImageJob(PAGE_ID)?.status).toBe("done"));
+    expect(patches).toBe(1);
+    expect(getSlideImageJob(PAGE_ID)?.completed).toBe(0);
+    expect(dispatchEvent).not.toHaveBeenCalled();
+  });
+
+  it("keeps generated image descriptions savable at emoji boundaries", () => {
+    const deck = slots({ a: "字".repeat(499) + "🦉提问", b: "字".repeat(999) + "🦉补充" });
+    const [task] = pendingSlideImageTasks(deck);
+    const result = applyGeneratedSlideImage(deck, { ...task, url: FILE_1 });
+    expect(result.applied).toBe(true);
+    expect(() => validateCanvasData("slides", result.deck)).not.toThrow();
   });
 
   it("generates images one-by-one, persists via PATCH with 409 retry, and notifies web & native", async () => {

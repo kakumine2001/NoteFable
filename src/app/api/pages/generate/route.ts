@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
 import { parseAiGenerateRequest } from "@/lib/ai-generate";
-import { getOrCreateUser } from "@/lib/auth";
+import { getOrCreateUser, isAccountUser } from "@/lib/auth";
 import { validateCanvasPage } from "@/lib/canvas-document";
 import { MAX_PAGE_OUTPUT_TOKENS, PAGE_TIMEOUT_MS } from "@/lib/chat-page";
 import { msg } from "@/lib/i18n/translate";
@@ -41,7 +41,7 @@ export async function GET() {
   try {
     const user = await getOrCreateUser();
     const scope = createHash("sha256").update(`notefable:ai-generate-draft:v1:${user.id}`).digest("base64url").slice(0, 22);
-    return NextResponse.json({ scope }, { headers: { "Cache-Control": "private, no-store" } });
+    return NextResponse.json({ scope, signedIn: isAccountUser(user) }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     console.error("Failed to read the AI generate draft scope", error instanceof Error ? error.message : error);
     return NextResponse.json({ error: msg("Database is unavailable. Try again in a moment.") }, { status: 503 });

@@ -5,6 +5,7 @@ import XCTest
 @MainActor
 private final class FakeAccount: AccountBackend {
     var user: AccountUser?
+    var userId: String?
     var calls: [String] = []
     var failSignIn = false
     /// 接下来这么多次读账号会失败（模拟登录后那一下网络不通）。
@@ -18,13 +19,21 @@ private final class FakeAccount: AccountBackend {
     var appleNonceSeq = 0
     /// 设了以后退出登录要等它。
     var signOutGate: TestGate?
+    var deleteGate: TestGate?
+    var accountGate: TestGate?
+    private(set) var sessionResets: [Bool] = []
+
+    nonisolated func resetSession(guest: Bool) {
+        MainActor.assumeIsolated { sessionResets.append(guest) }
+    }
 
     func account() async throws -> AccountResponse {
+        await accountGate?.pass()
         if failAccountTimes > 0 {
             failAccountTimes -= 1
             throw TestIOError()
         }
-        return AccountResponse(configured: true, user: user, googleClientId: "web-client", email: emailEnabled, apple: appleEnabled)
+        return AccountResponse(configured: true, user: user, googleClientId: "web-client", email: emailEnabled, apple: appleEnabled, userId: userId)
     }
 
     func nativeSignInNonce() async throws -> String {
@@ -61,6 +70,7 @@ private final class FakeAccount: AccountBackend {
 
     func deleteAccount() async throws {
         calls.append("delete")
+        await deleteGate?.pass()
         if let failDelete { throw failDelete }
         user = nil
     }
@@ -105,12 +115,13 @@ private final class FakeProfile: AccountProfileBackend {
 
     func uploadAvatar(bytes: Data, mimeType: String) async throws -> AccountUser {
         uploads.append("\(bytes.count):\(mimeType)")
+        let owner = account.user
         await gate?.pass()
         if let failUpload { throw failUpload }
-        var next = account.user ?? AccountUser()
+        var next = owner ?? AccountUser()
         next.avatarUrl = "/api/account/avatar?v=new"
         next.icon = nil
-        account.user = next
+        if account.user == owner { account.user = next }
         return next
     }
 
@@ -397,6 +408,10 @@ final class AccountViewModelTests: XCTestCase {
         XCTAssertTrue(failure is TestIOError)
         XCTAssertEqual(events.list, [], "failed: still signed in")
         XCTAssertEqual(vm.state.user?.name, "Ann")
+        XCTAssertFalse(vm.state.signingOut)
+        vm.saveName("After failure")
+        await vm.idle()
+        XCTAssertEqual(backend.user?.displayName, "After failure")
 
         backend.failDelete = nil
         let deleted = await vm.deleteAccount(clearDeviceChoice: { events.add("cleared") })
@@ -405,6 +420,274 @@ final class AccountViewModelTests: XCTestCase {
         XCTAssertEqual(events.list, ["cleared"])
         XCTAssertNil(vm.state.user)
         XCTAssertEqual(backend.calls.filter { $0 == "delete" }.count, 2)
+    }
+
+    @MainActor
+    func testSignOutDrainsEarlierEditsAndRejectsNewProfileWritesUntilSignedOut() async {
+        let backend = FakeAccount()
+        backend.user = AccountUser(name: "Ann", email: "a@example.test", locale: "en")
+        let profile = FakeProfile(backend)
+        let save = TestGate(), out = TestGate()
+        profile.gate = save
+        backend.signOutGate = out
+        let vm = model(backend, profile)
+        await vm.idle()
+
+        vm.saveName("Before")
+        vm.setIcon("🦊")
+        vm.signOut(clearDeviceChoice: {}, onSignedOut: {})
+        await save.entered()
+        vm.setLocale("ja")
+        XCTAssertEqual(vm.state.user?.locale, "en")
+        save.open()
+        await out.entered()
+        XCTAssertEqual(profile.edits, [.name("Before"), .icon("🦊")])
+
+        profile.failEdit = TestIOError()
+        profile.failUpload = TestIOError()
+        vm.resetToGoogle()
+        vm.uploadPhoto(Data([1]), mimeType: "image/png") { XCTFail("stale photo") }
+        XCTAssertFalse(vm.state.uploading)
+        out.open()
+        await vm.idle()
+        XCTAssertEqual(profile.edits, [.name("Before"), .icon("🦊")])
+        XCTAssertTrue(profile.uploads.isEmpty)
+        XCTAssertNil(vm.state.profileError)
+        XCTAssertNil(vm.state.photoError)
+        XCTAssertNil(vm.state.user)
+    }
+
+    @MainActor
+    func testDeletionBlocksProfileWritesThroughServerAndDeviceCleanup() async {
+        let backend = FakeAccount()
+        backend.user = AccountUser(name: "Ann", email: "a@example.test", locale: "en")
+        let profile = FakeProfile(backend)
+        let deletion = TestGate(), cleanup = TestGate()
+        backend.deleteGate = deletion
+        let vm = model(backend, profile)
+        await vm.idle()
+        vm.saveName("Before")
+        let task = Task { await vm.deleteAccount(clearDeviceChoice: { await cleanup.pass() }) }
+        await deletion.entered()
+        XCTAssertEqual(backend.user?.displayName, "Before")
+        profile.failEdit = TestIOError()
+        profile.failUpload = TestIOError()
+        vm.saveName("Late")
+        vm.uploadPhoto(Data([1]), mimeType: "image/png") { XCTFail("stale photo") }
+        XCTAssertEqual(vm.state.user?.displayName, "Before")
+        XCTAssertFalse(vm.state.uploading)
+        deletion.open()
+        await cleanup.entered()
+        XCTAssertNil(vm.state.user)
+        vm.setLocale("ja")
+        vm.setIcon("🦊")
+        vm.signIn(onSignedIn: { XCTFail("sign-in during deletion") })
+        vm.signOut(clearDeviceChoice: {}, onSignedOut: { XCTFail("second sign-out") })
+        cleanup.open()
+        let failure = await task.value
+        XCTAssertNil(failure)
+        await vm.idle()
+        XCTAssertEqual(profile.edits, [.name("Before")])
+        XCTAssertTrue(profile.uploads.isEmpty)
+        XCTAssertNil(vm.state.profileError)
+        XCTAssertNil(vm.state.photoError)
+        XCTAssertFalse(vm.state.signingOut)
+        XCTAssertEqual(backend.calls, ["delete"])
+    }
+
+    @MainActor
+    func testGuestCannotUploadOrReceiveAnAvatarError() async {
+        let backend = FakeAccount()
+        let profile = FakeProfile(backend)
+        let vm = model(backend, profile)
+        await vm.idle()
+        vm.uploadPhoto(Data([1]), mimeType: "image/png") { XCTFail("guest photo") }
+        vm.showPhotoError(.notImage)
+        await vm.idle()
+        XCTAssertTrue(profile.uploads.isEmpty)
+        XCTAssertTrue(vm.state.guest)
+        XCTAssertFalse(vm.state.uploading)
+        XCTAssertNil(vm.state.photoError)
+    }
+
+    @MainActor
+    func testSwitchingAccountsDropsAnOldUploadCallbackAndQueuedLanguageChange() async {
+        let backend = FakeAccount()
+        backend.user = AccountUser(email: "a@example.test", locale: "en")
+        let profile = FakeProfile(backend)
+        let gate = TestGate()
+        profile.gate = gate
+        let vm = model(backend, profile)
+        await vm.idle()
+        vm.uploadPhoto(Data([1]), mimeType: "image/png") { XCTFail("previous account's upload") }
+        vm.setLocale("ja")
+        await gate.entered()
+
+        let error = await vm.verifyEmailCode("b@example.test", "123456", beforeIdentityChange: {}, onSignedIn: {})
+        XCTAssertNil(error)
+        XCTAssertEqual(vm.state.user, AccountUser(email: "b@example.test"))
+        XCTAssertFalse(vm.state.uploading)
+        gate.open()
+        await vm.idle()
+        XCTAssertTrue(profile.edits.isEmpty)
+        XCTAssertEqual(vm.state.user, AccountUser(email: "b@example.test"))
+    }
+
+    @MainActor
+    func testFailedDeletionCannotLeaveVerificationWaitingForADiscardedRead() async {
+        for failRead in [false, true] {
+            let backend = FakeAccount()
+            backend.user = AccountUser(email: "a@example.test")
+            var verification = SessionVerification.ready
+            let vm = AccountViewModel(backend: backend, profile: FakeProfile(backend), verification: { verification = $0 })
+            await vm.idle()
+            let read = TestGate()
+            let deletion = TestGate()
+            backend.accountGate = read
+            backend.deleteGate = deletion
+            backend.failDelete = TestIOError()
+            backend.failAccountTimes = failRead ? 1 : 0
+            vm.refresh(checkIdentity: true)
+            await read.entered()
+            XCTAssertEqual(verification, .checking)
+            let operation = Task { @MainActor in await vm.deleteAccount(clearDeviceChoice: {}) }
+            await deletion.entered()
+            read.open()
+            await settleMainActor()
+            deletion.open()
+            let result = await operation.value
+            XCTAssertNotNil(result)
+            XCTAssertEqual(verification, .retry)
+            backend.accountGate = nil
+            vm.refresh(checkIdentity: true)
+            await vm.idle()
+            XCTAssertEqual(verification, .ready)
+        }
+    }
+
+    @MainActor
+    func testEarlierGuestRefreshDuringSignInCannotClearTheNewSession() async {
+        let backend = FakeAccount()
+        let vm = model(backend)
+        await vm.idle()
+        let read = TestGate()
+        backend.accountGate = read
+        vm.refresh()
+        await read.entered()
+
+        let error = await vm.verifyEmailCode("a@example.test", "123456", beforeIdentityChange: {
+            read.open()
+            await vm.idle()
+            XCTAssertTrue(vm.state.signingIn)
+        }, onSignedIn: {})
+
+        XCTAssertNil(error)
+        XCTAssertTrue(backend.sessionResets.isEmpty)
+        XCTAssertEqual(vm.state.user?.email, "a@example.test")
+    }
+
+    @MainActor
+    func testAnUnverifiedLoginThatReturnsAsGuestStillInvalidatesPrivateContent() async {
+        let backend = FakeAccount()
+        var verification = SessionVerification.ready
+        let vm = AccountViewModel(backend: backend, profile: FakeProfile(backend), sleep: { _ in }, verification: { verification = $0 })
+        await vm.idle()
+        var resets = 0
+        vm.onSessionChanged = { _ in resets += 1 }
+        backend.failAccountTimes = 4
+        let error = await vm.verifyEmailCode("a@example.test", "123456", beforeIdentityChange: {}, onSignedIn: {})
+        XCTAssertNil(error)
+        await vm.idle()
+        XCTAssertNil(vm.state.user)
+        XCTAssertEqual(resets, 0)
+        XCTAssertEqual(verification, .retry)
+        backend.user = nil
+        vm.refresh()
+        await vm.idle()
+        XCTAssertEqual(resets, 1)
+        XCTAssertEqual(verification, .ready)
+        vm.refresh()
+        await vm.idle()
+        XCTAssertEqual(resets, 1)
+    }
+
+    @MainActor
+    func testExhaustedPostLoginRetriesAllowVerificationWhenConnectivityReturns() async {
+        let backend = FakeAccount()
+        let store = AppIconStore(read: { nil }, write: { _ in true })
+        let icons = AppIconSync(store: store, backend: OfflineIconBackend())
+        let vm = AccountViewModel(backend: backend, profile: FakeProfile(backend), sleep: { _ in }, appIconSync: icons)
+        await vm.idle()
+        backend.failAccountTimes = 4
+        let error = await vm.verifyEmailCode("a@example.test", "123456", beforeIdentityChange: {}, onSignedIn: {})
+        XCTAssertNil(error)
+        await vm.idle()
+        XCTAssertTrue(icons.onForeground())
+        XCTAssertNil(icons.choose("character:piko"))
+        vm.refresh()
+        await vm.idle()
+        XCTAssertEqual(vm.state.user?.email, "a@example.test")
+        XCTAssertNotNil(icons.choose("character:piko"))
+    }
+
+    private struct OfflineIconBackend: AppIconBackend {
+        func accountAppIcon() async throws -> AppIconResponse { throw TestIOError() }
+        func saveAccountAppIcon(_ icon: String?, expectedUserId: String?) async throws -> AppIconResponse { throw TestIOError() }
+    }
+
+    @MainActor
+    func testDifferentAccountsWithTheSameEmailCannotInheritEditsOnRefresh() async {
+        let backend = FakeAccount()
+        backend.user = AccountUser(name: "First", email: "same@example.test")
+        backend.userId = "acct-a"
+        let profile = FakeProfile(backend)
+        let gate = TestGate()
+        profile.gate = gate
+        profile.failEdit = TestIOError()
+        let vm = model(backend, profile)
+        await vm.idle()
+        vm.saveName("For A")
+        vm.setLocale("ja")
+        await gate.entered()
+        backend.userId = "acct-b"
+        backend.user = AccountUser(name: "Second", email: "same@example.test")
+        vm.refresh()
+        await settleMainActor()
+        let afterRefresh = vm.state.user
+        gate.open()
+        await vm.idle()
+        XCTAssertEqual(afterRefresh, backend.user)
+        XCTAssertNil(vm.state.profileError)
+        XCTAssertEqual(profile.edits, [.name("For A")])
+    }
+
+    @MainActor
+    func testRefreshThatExpiresTheSessionDropsLateSaveErrorsAndQueuedWrites() async {
+        for photo in [false, true] {
+            let backend = FakeAccount()
+            backend.user = AccountUser(email: "a@example.test")
+            let profile = FakeProfile(backend)
+            profile.failEdit = TestIOError()
+            profile.failUpload = TestIOError()
+            let gate = TestGate()
+            profile.gate = gate
+            let vm = model(backend, profile)
+            await vm.idle()
+            if photo { vm.uploadPhoto(Data([1]), mimeType: "image/png") {} }
+            vm.saveName("Before")
+            if !photo { vm.uploadPhoto(Data([1]), mimeType: "image/png") {} }
+            await gate.entered()
+            backend.user = nil
+            vm.refresh()
+            await settleMainActor()
+            XCTAssertTrue(vm.state.guest)
+            gate.open()
+            await vm.idle()
+            XCTAssertEqual(profile.edits.count + profile.uploads.count, 1)
+            XCTAssertFalse(vm.state.uploading)
+            XCTAssertNil(vm.state.profileError)
+            XCTAssertNil(vm.state.photoError)
+        }
     }
 
     @MainActor
@@ -739,5 +1022,108 @@ final class AccountViewModelTests: XCTestCase {
         await vm.idle()
         XCTAssertEqual(received.last, "an5")
         XCTAssertFalse(vm.state.signInFailed)
+    }
+
+    @MainActor
+    func testGoogleSignInStillSucceedsAndRetriesAccountWhenAccountFetchFailsAfterAuth() async {
+        let backend = FakeAccount()
+        let sleeps = Events()
+        let vm = model(backend, sleeps: sleeps)
+        await vm.idle()
+
+        backend.failAccountTimes = 2
+        let events = Events()
+        vm.signIn(beforeIdentityChange: { events.add("flush") }, onSignedIn: { events.add("signedIn") })
+        await vm.idle()
+
+        XCTAssertEqual(events.list, ["flush", "signedIn"])
+        XCTAssertFalse(vm.state.signInFailed)
+        XCTAssertEqual(sleeps.list, ["2000", "4000"])
+        XCTAssertEqual(vm.state.user?.email, "a@example.test")
+    }
+
+    @MainActor
+    func testGoogleSignInStopsBeforeServerAuthWhenBeforeIdentityChangeThrows() async {
+        let backend = FakeAccount()
+        let vm = model(backend)
+        await vm.idle()
+
+        let events = Events()
+        vm.signIn(beforeIdentityChange: { throw TestIOError(message: "flush failed") }, onSignedIn: { events.add("signedIn") })
+        await vm.idle()
+
+        XCTAssertEqual(backend.calls, ["nonce"])
+        XCTAssertEqual(events.list, [])
+        XCTAssertTrue(vm.state.signInFailed)
+        XCTAssertNil(vm.state.user)
+    }
+
+    @MainActor
+    func testStaleRefreshAndRetryWithOldUserResponseCannotOverwriteSignedOutState() async {
+        @MainActor
+        final class StaleAccountBackend: AccountBackend {
+            var signedIn = true
+            let staleGate = TestGate()
+            var accountCalls = 0
+            func account() async throws -> AccountResponse {
+                accountCalls += 1
+                let call = accountCalls
+                if call == 2 {
+                    // 第二次（慢 refresh）拿到旧的已登录快照，等退出完成后再返回。
+                    let stale = AccountResponse(configured: true, user: AccountUser(name: "Stale", email: "stale@example.test"), googleClientId: "web-client")
+                    await staleGate.pass()
+                    return stale
+                }
+                let user = signedIn ? AccountUser(name: "Ann", email: "a@example.test") : nil
+                return AccountResponse(configured: true, user: user, googleClientId: "web-client")
+            }
+            func nativeSignInNonce() async throws -> String { "n1" }
+            func nativeSignIn(idToken: String) async throws { signedIn = true }
+            func appleSignInNonce() async throws -> String { "an1" }
+            func appleSignIn(code: String, name: String?) async throws { signedIn = true }
+            func emailSignInStart(email: String, locale: String) async throws {}
+            func emailSignInVerify(email: String, code: String) async throws { signedIn = true }
+            func signOut() async throws { signedIn = false }
+            func deleteAccount() async throws { signedIn = false }
+        }
+        let backend = StaleAccountBackend()
+        let vm = AccountViewModel(backend: backend, profile: FakeProfile(FakeAccount()), sleep: { _ in })
+        await vm.idle()
+        XCTAssertEqual(vm.state.user?.email, "a@example.test")
+
+        vm.refresh()
+        await backend.staleGate.entered()
+
+        let signedOut = Events()
+        vm.signOut(clearDeviceChoice: {}, onSignedOut: { signedOut.add("out") })
+        while signedOut.list.isEmpty { await Task.yield() }
+        backend.staleGate.open()
+        await vm.idle()
+        XCTAssertNil(vm.state.user)
+    }
+
+    @MainActor
+    func testSignOutCancelsPendingAccountRetryFromEarlierSignIn() async {
+        let backend = FakeAccount()
+        let retrySleepGate = TestGate()
+        let vm = AccountViewModel(
+            backend: backend,
+            profile: FakeProfile(backend),
+            requestGoogleIdToken: { _, _ in "tok" },
+            sleep: { _ in
+                await retrySleepGate.pass()
+                try Task.checkCancellation()
+            }
+        )
+        await vm.idle()
+        backend.failAccountTimes = 1
+        vm.signIn(onSignedIn: {})
+        await retrySleepGate.entered()
+
+        // 在登录后重试读账号的等待期间退出登录：旧重试应取消且不得把状态写回已登录。
+        vm.signOut(clearDeviceChoice: {}, onSignedOut: {})
+        retrySleepGate.open()
+        await vm.idle()
+        XCTAssertNil(vm.state.user)
     }
 }

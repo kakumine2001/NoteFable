@@ -818,4 +818,133 @@ describe("page autosave queue with leave saves sent outside the queue", () => {
       expect(badQueue.status).toBe("conflict");
     }
   });
+
+  it("wakes waitForExternal immediately on loadLatest and ignores pre-loadLatest external save results", async () => {
+    vi.useFakeTimers();
+    try {
+      const save = vi.fn(async (next: { title: string }, version: number) => ({ ...page, ...next, version: version + 1 }));
+      const queue = new NoteSaveQueue(page, save, () => {});
+      queue.edit(content("Before reload"));
+      const staleGen = queue.generation;
+      const never = new Promise<void>(() => {});
+      queue.attachExternalSave(1, queue.content, 0, never);
+      expect(queue.status).toBe("saving");
+
+      // loadLatest clears external wait immediately instead of blocking for 15 seconds.
+      queue.loadLatest({ ...page, title: "Server Latest", version: 2 });
+      expect(queue.externalRevision).toBeUndefined();
+      // Late external save from the old generation must not clobber the reloaded page.
+      queue.applyExternalSave(1, { ...page, title: "Before reload", version: 2 }, staleGen);
+      queue.applyExternalFailure(1, 409, "stale", { ...page, title: "Other", version: 3 }, staleGen);
+      expect(queue).toMatchObject({ status: "saved", version: 2, dirty: false });
+      expect(queue.content.title).toBe("Server Latest");
+
+      // Post-loadLatest edit saves immediately without waiting 15s for the old external promise.
+      queue.edit(content("After reload"));
+      const flushed = await queue.flush();
+      expect(flushed).toBe(true);
+      expect(save).toHaveBeenCalledWith(expect.objectContaining({ title: "After reload" }), 2);
+      expect(queue).toMatchObject({ status: "saved", version: 3, dirty: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not rebase a live queue on a lost response from another tab", () => {
+    const otherTab = vi.fn(() => true);
+    const queue = new NoteSaveQueue(page, vi.fn(), () => {}, undefined, { matchesUnconfirmedSave: otherTab });
+    queue.edit(content("Independent draft"));
+    expect(queue.reconcileServerPage({ ...page, title: "Other tab", version: 1 }, "conflict")).toBe("conflict");
+    expect(queue.draft).toMatchObject({ title: "Independent draft", version: 0 });
+    expect(otherTab).not.toHaveBeenCalled();
+  });
+
+  it("keeps one copy request through retries and reload, but replaces it when the user changes the draft", () => {
+    const remote = { ...page, title: "Remote", version: 3 };
+    const first = new NoteSaveQueue(remote, vi.fn(), () => {}, { ...content("Local"), version: 1 });
+    const request = first.prepareCopy();
+    expect(first.prepareCopy()).toBe(request);
+    expect(first.draft.copyRequestId).toBe(request);
+    expect(first.content).not.toHaveProperty("copyRequestId");
+    const next = new NoteSaveQueue(remote, vi.fn(), () => {}, first.draft);
+    expect(next.prepareCopy()).toBe(request);
+    next.edit(content("Local + more"));
+    expect(next.draft.copyRequestId).toBeUndefined();
+    expect(next.prepareCopy()).not.toBe(request);
+    next.dispose();
+  });
+
+  it.each(["Independent draft", "Older edit"])("keeps a newer conflict when a delayed revalidation contains %s", (title) => {
+    const changed = vi.fn();
+    const queue = new NoteSaveQueue(page, vi.fn(), changed);
+    queue.edit(content("Independent draft"));
+    const latest = { ...page, title: "Latest edit", version: 3 };
+    expect(queue.reconcileServerPage(latest, "newest")).toBe("conflict");
+    changed.mockClear();
+    expect(queue.reconcileServerPage({ ...page, title, version: 2 }, "older")).toBe("ignored");
+    queue.applyExternalFailure(1, 409, "delayed", { ...page, title, version: 2 });
+    expect(changed).not.toHaveBeenCalled();
+    expect(queue).toMatchObject({ status: "conflict", latest, dirty: true, error: "newest" });
+    expect(queue.draft).toMatchObject({ title: "Independent draft", version: 0 });
+  });
+
+  it("reconcileServerPage adopts identical content, rebases own lost saves, and prevents stale external saves from clearing real conflicts", async () => {
+    // 1. Exact content match -> adopted cleanly without conflict.
+    const qAdopt = new NoteSaveQueue(page, vi.fn(), () => {});
+    qAdopt.edit(content("Same title"));
+    expect(qAdopt.reconcileServerPage({ ...page, title: "Same title", version: 1 }, "conflict")).toBe("adopted");
+    expect(qAdopt).toMatchObject({ status: "saved", version: 1, dirty: false, latest: undefined });
+
+    // 2. Own lost save (unconfirmed at v0 -> v1) with further edits -> rebased cleanly onto v1.
+    let failOnce = true;
+    const save = vi.fn(async (next: { title: string }, version: number) => {
+      if (failOnce) {
+        failOnce = false;
+        throw markNetworkSaveError(new TypeError("offline"));
+      }
+      return { ...page, ...next, version: version + 1 };
+    });
+    const qRebase = new NoteSaveQueue(page, save, () => {});
+    qRebase.edit(content("Part A"));
+    expect(await qRebase.flush()).toBe(false);
+    qRebase.edit(content("Part A + B"));
+    expect(qRebase.reconcileServerPage({ ...page, title: "Part A", version: 1 }, "conflict")).toBe("rebased");
+    expect(qRebase).toMatchObject({ status: "pending", version: 1, dirty: true, latest: undefined });
+    expect(await qRebase.flush()).toBe(true);
+    expect(qRebase).toMatchObject({ status: "saved", version: 2, dirty: false });
+
+    // 3. Real conflict records failedRevision so out-of-order external save cannot wipe out the conflict.
+    const qConflict = new NoteSaveQueue(page, vi.fn(), () => {});
+    qConflict.edit(content("Draft 1"));
+    qConflict.edit(content("Draft 2"));
+    const remote = { ...page, title: "Other Tab", version: 3 };
+    expect(qConflict.reconcileServerPage(remote, "Changed in another tab")).toBe("conflict");
+    expect(qConflict).toMatchObject({ status: "conflict", latest: remote, dirty: true });
+    // Older revision (1) AND same revision (2) with older server version (1 < 3) both keep the conflict intact.
+    qConflict.applyExternalSave(1, { ...page, title: "Draft 1", version: 1 });
+    expect(qConflict).toMatchObject({ status: "conflict", latest: remote, dirty: true });
+    qConflict.applyExternalSave(2, { ...page, title: "Draft 2", version: 2 });
+    expect(qConflict).toMatchObject({ status: "conflict", latest: remote, dirty: true });
+  });
+
+  it("continues saving a newer edited revision after an older in-flight 413 or 400 failure", async () => {
+    for (const status of [413, 400]) {
+      let rejectFirst!: (error: Error) => void;
+      let calls = 0;
+      const save = vi.fn((next: { title: string }, version: number) => {
+        calls += 1;
+        if (calls === 1) return new Promise<NotePage>((_res, rej) => { rejectFirst = rej; });
+        return Promise.resolve({ ...page, ...next, version: version + 1 });
+      });
+      const queue = new NoteSaveQueue(page, save, () => {});
+      queue.edit(content("Too large or invalid"));
+      const flight = queue.flush();
+      queue.edit(content("Fixed"));
+      rejectFirst(new NoteSaveError("Rejected", status));
+      expect(await flight).toBe(true);
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(queue).toMatchObject({ status: "saved", version: 1, dirty: false });
+      expect(queue.content.title).toBe("Fixed");
+    }
+  });
 });

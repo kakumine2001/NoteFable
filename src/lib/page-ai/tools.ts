@@ -2,7 +2,6 @@ import { Prisma } from "@/generated/prisma/client";
 import { listProjectSummaries } from "@/lib/chat-project-api";
 import type { ToolDefinition, ToolRun } from "@/lib/chat-tools";
 import { parseCanvasSegments, searchableBlocks } from "@/lib/canvas-document";
-import { readCanvasData } from "@/lib/canvas-store";
 import { listChatAttachments } from "@/lib/note-attachments";
 import { blocksToMarkdown, flattenBlocks } from "@/lib/note-markdown";
 import { loadEmbeddedWhiteboardMeta } from "@/lib/note-whiteboards";
@@ -11,7 +10,7 @@ import { databaseSchema, prisma } from "@/lib/prisma";
 import { isPageKind, PAGE_KINDS, pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { canvasBodyValues, findMatchingBlock, noteBodyValues, termHit } from "@/lib/search";
 import { buildSearchSnippet, foldSearchText, likePattern } from "@/lib/search-fold";
-import { descendantIds } from "@/lib/note-tree-server";
+import { autoApplyCreateAllowed } from "./creation-scope";
 import { discardStoredFiles } from "@/lib/stored-files";
 import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
 import { parseSearchTerms } from "@/types/search";
@@ -20,7 +19,7 @@ import { AdapterError, createPageImageBudget, MAX_READ_CHARS, MAX_READ_IDS, pars
 import { FINISH_DRAFT_TOOL, isDraftId, withDraftOption, type DraftSubmission, type PageDrafts } from "./drafts";
 import { verifyDraft } from "./verify";
 import { safeSlice, safeStart } from "@/lib/page-ai/clip";
-import { applyProposal, proposalView, saveProposal, type ProposalView } from "@/lib/page-ai/proposals";
+import { applyProposal, proposalView, saveProposal, type ProposalView, type ProposalWrite, type SaveInput } from "@/lib/page-ai/proposals";
 import { delimitFileContent, delimitPageContent } from "@/lib/page-ai/delimit";
 import { logPageAiEvent, opIndexOf, stackFrames } from "@/lib/page-ai/observability";
 import { adapterFor, allAdapters } from "@/lib/page-ai/registry";
@@ -275,26 +274,22 @@ function answerStopped(): ToolRun {
 // ページの内容を区切る印は delimit.ts（画成図など、ツールの外の 1 回きりの生成も同じ印を使う）。
 export { delimitPageContent } from "@/lib/page-ai/delimit";
 
-// 本人の、ゴミ箱に入っていないページ。本体（NoteCanvas.data）は、それを読むアダプターのときだけ後から読む（大きいので）。
+// Read one committed version. Prisma can split relation selects into multiple
+// statements, allowing a new canvas to be paired with an older page version.
 async function loadPage(userId: string, pageId: string): Promise<{ page: AdapterPage; adapter: PageAdapter } | null> {
-  const row = await prisma.notePage.findFirst({
-    where: { id: pageId, userId, deletedAt: null },
-    select: {
-      id: true, kind: true, title: true, icon: true, blocks: true, version: true, updatedAt: true, locked: true,
-      projectId: true, project: { select: { name: true } },
-      canvas: { select: { segments: true } },
-    },
-  });
+  const [row] = await prisma.$queryRaw<AdapterPage[]>(Prisma.sql`
+    SELECT p."id", p."kind"::text AS "kind", p."title", p."icon", p."blocks", p."version",
+      p."updatedAt", p."locked", p."projectId", pr."name" AS "projectName", c."segments", c."data"
+    FROM ${Prisma.raw(`"${databaseSchema}"."NotePage"`)} p
+    LEFT JOIN ${Prisma.raw(`"${databaseSchema}"."ChatProject"`)} pr ON pr."id" = p."projectId" AND pr."userId" = p."userId"
+    LEFT JOIN ${Prisma.raw(`"${databaseSchema}"."NoteCanvas"`)} c ON c."noteId" = p."id" AND p."kind" <> 'note'
+    WHERE p."id" = ${pageId} AND p."userId" = ${userId} AND p."deletedAt" IS NULL
+  `);
   if (!row) return null;
-  const { canvas, project, ...rest } = row;
-  const page: AdapterPage = {
-    ...rest,
-    kind: pageKindOf(row),
-    projectName: project?.name ?? null,
-    segments: parseCanvasSegments(canvas?.segments),
-  };
+  const { data, ...rest } = row;
+  const page: AdapterPage = { ...rest, kind: pageKindOf(row), segments: parseCanvasSegments(row.segments) };
   const adapter = adapterFor(page.kind);
-  if (adapter.needsData && page.kind !== "note") page.data = await readCanvasData(userId, pageId);
+  if (adapter.needsData && page.kind !== "note") page.data = data ?? null;
   if (page.kind === "note" && extractNoteWhiteboardPageIds(page.blocks).length > 0) {
     page.embeddedWhiteboards = await loadEmbeddedWhiteboardMeta(userId, page.blocks);
   }
@@ -520,22 +515,24 @@ async function listPages(userId: string, value: unknown): Promise<ToolRun> {
   };
 }
 
-// 提案を保存し、apply（自動適用の対象・確認なしに作るアダプター）ならすぐ適用する。保存できなかったら、提案のために写したファイルを消す。
+// 提案を保存し、apply（自動適用の対象・確認なしに作るアダプター）ならすぐ適用する。未保存が確実なときだけ写したファイルを消す。
 // 回答がもう待っていなければ（ctx.signal）、保存せずに写したファイルを消して null を返す。保存のあいだに待つのをやめられたら、
 // 自動適用もしない（回答に付かない提案のために、元に戻すカードのないままページを変えない）。
 async function saveAndMaybeApply(
-  ctx: ToolContext, save: () => Promise<ProposalView>, copiedFiles: string[] | undefined, apply: boolean, skipped?: string,
+  ctx: ToolContext, input: SaveInput, apply: boolean, skipped?: string,
   submission?: DraftSubmission,
 ) {
+  const { copiedFiles } = input.draft;
   if (ctx.signal?.aborted || submission?.isClosed()) {
     if (!submission && copiedFiles?.length) await discardStoredFiles(copiedFiles);
     return null;
   }
+  const write: ProposalWrite = submission?.write ?? {};
   let view: ProposalView;
   try {
-    view = await save();
+    view = await saveProposal(ctx.userId, ctx.sessionId, input, write);
   } catch (error) {
-    if (!submission && copiedFiles?.length) await discardStoredFiles(copiedFiles);
+    if (!submission && !write.attempt && copiedFiles?.length) await discardStoredFiles(copiedFiles);
     throw error;
   }
   submission?.saved();
@@ -553,7 +550,7 @@ async function saveAndMaybeApply(
   let result: Awaited<ReturnType<typeof applyProposal>>;
   try {
     result = await applyProposal(ctx.userId, view.id, {
-      auto: true, ...(view.kind === "create_proposal" && view.projectId ? { panelPageId: ctx.panelPageId } : {}),
+      auto: true, ...(view.kind === "create_proposal" && (view.parentId || view.projectId) ? { panelPageId: ctx.panelPageId } : {}),
     });
   } catch (error) {
     console.error("Failed to auto-apply a page proposal", error);
@@ -656,7 +653,7 @@ async function publishEdit(ctx: ToolContext, page: AdapterPage, draft: EditDraft
     ? (!own ? "Auto-apply only changes the page the user has open, so this edit to another page waits for the user to apply it."
       : page.locked ? "The page is locked, so the edit was not applied automatically and waits for the user to apply it." : undefined)
     : undefined;
-  const outcome = await saveAndMaybeApply(ctx, () => saveProposal(ctx.userId, ctx.sessionId, { kind: "EDIT", pageKind: page.kind, page, draft }), draft.copiedFiles, own && !page.locked, skipped, submission);
+  const outcome = await saveAndMaybeApply(ctx, { kind: "EDIT", pageKind: page.kind, page, draft }, own && !page.locked, skipped, submission);
   if (!outcome) return answerStopped();
   return {
     content: withResultDetails(proposalResult("edit", outcome), draft.summary, outcome, page.id),
@@ -683,21 +680,6 @@ export async function resolveCreatePlacement(
     throw new AdapterError("parentId determines the project for a sub-page. Pass parentId with projectId: null to create it there, or projectId with parentId: null for a top-level page in that project.", label);
   }
   return { parent, project: parent ? null : project };
-}
-
-// 自動適用で新しいページを作ってよい場所：最上位か、利用者が開いているページ（AI パネル）の中（子孫を含む）か、そのページと同じプロジェクトの中。
-// ほかのページの下に作るのは、待確認の提案のまま（開いていないページの中身を、確かめないまま増やさない）。
-export async function autoApplyCreateAllowed(
-  ctx: ToolContext, parent: { id: string; projectId: string | null } | null, project: { id: string } | null,
-): Promise<boolean> {
-  if (!parent && !project) return true;
-  if (!ctx.panelPageId) return false;
-  if (parent?.id === ctx.panelPageId) return true;
-  const panel = await prisma.notePage.findFirst({ where: { id: ctx.panelPageId, userId: ctx.userId, deletedAt: null }, select: { projectId: true } });
-  if (!panel) return false;
-  if (!parent) return Boolean(panel.projectId && panel.projectId === project?.id);
-  if (panel.projectId && parent.projectId === panel.projectId) return true;
-  return (await descendantIds(prisma, ctx.userId, ctx.panelPageId)).includes(parent.id);
 }
 
 async function runCreate(adapter: PageAdapter, value: unknown, ctx: ToolContext): Promise<ToolRun> {
@@ -728,14 +710,14 @@ async function publishCreate(adapter: PageAdapter, draft: CreateDraft, ctx: Tool
     throw error;
   };
   const { parent, project } = await resolveCreatePlacement(ctx.userId, draft, adapter.kind).catch(discardOnError);
-  const autoAllowed = ctx.autoApply && !direct ? await autoApplyCreateAllowed(ctx, parent, project).catch(discardOnError) : true;
+  const autoAllowed = ctx.autoApply && !direct ? await autoApplyCreateAllowed(prisma, ctx, parent, project?.id ?? null).catch(discardOnError) : true;
   const skipped = ctx.autoApply && !direct && !autoAllowed
     ? "Auto-apply only creates pages at the Workspace root or inside the page the user has open (or its project), so this new page waits for the user to apply it."
     : undefined;
   const apply = direct || Boolean(ctx.autoApply && autoAllowed);
-  const outcome = await saveAndMaybeApply(ctx, () => saveProposal(ctx.userId, ctx.sessionId, {
+  const outcome = await saveAndMaybeApply(ctx, {
     kind: "CREATE", pageKind: adapter.kind, draft, parentTitle: parent?.title, projectId: project?.id, projectName: project?.name,
-  }), draft.copiedFiles, apply, skipped, submission);
+  }, apply, skipped, submission);
   if (!outcome) return answerStopped();
   return {
     content: withResultDetails(proposalResult("create", outcome), draft.summary, outcome, outcome.view.appliedPageId),

@@ -1,3 +1,5 @@
+import { safeSlice } from "@/lib/page-ai/clip";
+
 // スライドの文字枠・図形の中の書式つき文字（ProseMirror の JSON）。編集は src/components/slides/text-editor.tsx、
 // 表示は src/components/slides/slide-render.tsx。このファイルは JSON の形と検証だけを持つ（ProseMirror を読み込まない。サーバーでも使う）。
 //
@@ -60,8 +62,8 @@ function normalizeMarks(value: unknown): RichMark[] | undefined {
   return marks.length ? marks : undefined;
 }
 
-const cleanText = (value: string) => value.replace(/\u0000/g, "").slice(0, MAX_TEXT);
-const latexOf = (attrs: unknown) => (object(attrs) && typeof attrs.latex === "string" ? cleanText(attrs.latex).slice(0, MAX_MATH_LATEX) : "");
+const cleanText = (value: string, limit = MAX_TEXT) => safeSlice(value.replace(/\u0000/g, ""), limit);
+const latexOf = (attrs: unknown) => (object(attrs) && typeof attrs.latex === "string" ? cleanText(attrs.latex, MAX_MATH_LATEX) : "");
 
 function normalizeInline(value: unknown, out: RichInline[]) {
   if (!Array.isArray(value)) return;
@@ -107,7 +109,7 @@ function normalizeBlocks(value: unknown, depth: number): RichBlock[] {
       }
     } else if (node.type === "code_block") {
       const text = cleanText((Array.isArray(node.content) ? node.content : []).map((child) => (object(child) && typeof child.text === "string" ? child.text : "")).join(""));
-      const rawLang = object(node.attrs) && typeof node.attrs.language === "string" ? cleanText(node.attrs.language).trim().slice(0, 40) : "";
+      const rawLang = object(node.attrs) && typeof node.attrs.language === "string" ? safeSlice(cleanText(node.attrs.language).trim(), 40) : "";
       const language = rawLang && !/^(text|plain|plaintext)$/i.test(rawLang) ? rawLang : "";
       const block: RichBlock = {
         type: "code_block",

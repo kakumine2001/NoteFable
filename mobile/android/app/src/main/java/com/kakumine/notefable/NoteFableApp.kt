@@ -98,7 +98,9 @@ class NoteFableApp : Application(), SingletonImageLoader.Factory {
                 get() = prefs.getBoolean("pending", false)
                 set(value) { prefs.edit().putBoolean("pending", value).commit() }
         }
-        AppIconSync(appIcon, AccountApi(api.http), memory)
+        AppIconSync(appIcon, AccountApi(api.http), memory) {
+            if (api.hasSessionCookie) api.identityGate.snapshot().epoch else null
+        }
     }
 
     /** Google Play 订阅回执确认后清理账号里的方案缓存（NoteFableRoot 绑定到 AccountViewModel）。 */

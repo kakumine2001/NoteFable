@@ -1,5 +1,6 @@
-import { INVALID_NOTE_BLOCK, noteContentOf } from "@/lib/note-document";
-import { pageKindOf, type PageKind } from "@/lib/page-kinds";
+import { INVALID_NOTE_BLOCK, MAX_PAGE_VERSION, noteContentOf } from "@/lib/note-document";
+import { NoteUploads } from "@/lib/note-image-uploads";
+import { isCanvasKind, pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { sameJson } from "@/lib/same-json";
 import type { NoteContent, NotePage, NoteSaveStatus } from "@/types/notes";
 import { msg } from "@/lib/i18n/translate";
@@ -38,9 +39,9 @@ export type NoteSaveQueueOptions = {
   conflictPage?: (error: NoteSaveError) => Promise<NotePage | undefined>;
   // 通信断で応答を失った送信をブラウザ側にも残し、閉じて開き直したときに
   // 「同一識別子・同一ページ・同一基準版・完全一致」のときだけ偽の衝突を防ぐ。
-  onUnconfirmedSave?: (content: NoteContent, version: number) => void;
-  onClearUnconfirmed?: () => void;
-  matchesUnconfirmedSave?: (page: NotePage, baseVersion: number) => boolean;
+  onUnconfirmedSave?: (content: NoteContent, version: number, recoveryId: string) => void;
+  onClearUnconfirmed?: (recoveryId: string) => void;
+  matchesUnconfirmedSave?: (page: NotePage, baseVersion: number, recoveryId: string) => boolean;
 };
 
 // 通信断で失敗した保存のうち、届いたかもしれないものを覚えておく数（同じ版から送ったもの。最初の 1 件と最近のもの）。
@@ -48,7 +49,11 @@ const MAX_UNCONFIRMED_SAVES = 4;
 
 // 書式を直してから復元した場合、修復後に一致しても元の下書きが保存済みとは言えない。
 // この印は復元時だけ使い、次の保存リクエストや端末の下書きには含めない。
-export type NoteDraft = NoteContent & { version: number; repaired?: true };
+export type NoteDraft = NoteContent & { version: number; repaired?: true; recoveryId?: string; copyRequestId?: string; editId?: string };
+
+function localId() {
+  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
 
 // 保存したときにサーバーに残る形で、下書きとページの中身が同じか。題名はサーバーと同じく前後の空白を除き、空なら Untitled。
 // アイコン・カバー・カバー位置・ブロック（書式・入れ子・属性・ID まで）・ホワイトボード / スライドの本体をすべて比べる。
@@ -62,7 +67,7 @@ export function sameSavedContent(left: NoteContent, right: NoteContent): boolean
 }
 
 function isValidVersion(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 0;
+  return Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= MAX_PAGE_VERSION;
 }
 
 // このページを、下書きがもう保存されている証拠にしてよいか。版がどちらも正しい整数で、ページが下書きの元にした版と同じか
@@ -79,6 +84,7 @@ export type NoteQueueSnapshot = Readonly<{
   content: NoteContent;
   version: number;
   status: NoteSaveStatus;
+  uploadIds: ReadonlySet<string>;
   error: string;
   latest: NotePage | undefined;
   gone: boolean;
@@ -93,6 +99,8 @@ export interface NoteQueueHandle {
   // キューの寿命中ずっと変わらないページ ID と種類。
   readonly pageId: string;
   readonly kind: PageKind;
+  readonly uploads: Pick<NoteUploads, "begin" | "beginBatch" | "targetFor">;
+  isCurrentGeneration(generation: number): boolean;
   canFinishUpload(generation: number): boolean;
   edit(content: NoteContent): void;
   flush(): Promise<boolean>;
@@ -114,14 +122,21 @@ type ExternalSave = { revision: number; outcome: Promise<unknown> };
 type CommitCandidate = { content: NoteContent; version: number };
 const MAX_COMMIT_CANDIDATES = 4;
 
-const SNAPSHOT_KEYS = ["page", "content", "version", "status", "error", "latest", "gone", "generation", "dirty", "hasRejectedBlocks"] as const satisfies readonly (keyof NoteQueueSnapshot)[];
+const SNAPSHOT_KEYS = ["page", "content", "version", "status", "uploadIds", "error", "latest", "gone", "generation", "dirty", "hasRejectedBlocks"] as const satisfies readonly (keyof NoteQueueSnapshot)[];
 
 export class NoteSaveQueue implements NoteQueueHandle {
   readonly pageId: string;
   readonly kind: PageKind;
   content: NoteContent;
   version: number;
-  status: NoteSaveStatus = "saved";
+  readonly uploads = new NoteUploads(this);
+  get uploadIds() { return this.uploads.blockIds; }
+  // dirty は送信可能な本文の差分だけ。空ブロックの保存が済んでもファイルはまだ下書きにもない。
+  private bodyStatus: NoteSaveStatus = "saved";
+  get status(): NoteSaveStatus {
+    return this.bodyStatus === "saved" && this.uploadIds.size ? "pending" : this.bodyStatus;
+  }
+  set status(value: NoteSaveStatus) { this.bodyStatus = value; }
   error = "";
   latest?: NotePage;
   // 最後の保存が 404（別の端末でゴミ箱に入れた・完全に削除した）で失敗した。再送しても通らない。
@@ -136,6 +151,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
   private inFlightState?: { content: NoteContent; revision: number; version: number };
   // 結果待ちの離脱保存。待っている間はキュー自身の保存を送らない（同じ版の二重送信と、それによる偽の 409 を防ぐ）。
   private external?: ExternalSave;
+  private wakeExternal?: () => void;
   private commitCandidates: CommitCandidate[] = [];
   // 今の error / conflict の原因になった保存のリビジョン（離脱保存の古い結果で新しい失敗・衝突を消さない、またその逆）。
   private failedRevision = 0;
@@ -157,8 +173,14 @@ export class NoteSaveQueue implements NoteQueueHandle {
   private onlineTimer?: ReturnType<typeof setTimeout>;
   private canAutoRetry: () => boolean;
   private conflictPage: (error: NoteSaveError) => Promise<NotePage | undefined>;
-  private onUnconfirmedSave?: (content: NoteContent, version: number) => void;
-  private onClearUnconfirmed?: () => void;
+  private onUnconfirmedSave?: NoteSaveQueueOptions["onUnconfirmedSave"];
+  private onClearUnconfirmed?: NoteSaveQueueOptions["onClearUnconfirmed"];
+  // A recovered draft can prove ownership of a persisted lost response. Live
+  // queues use their own in-memory submissions, never another tab's record.
+  private recoveryId?: string;
+  private editId?: string;
+  private repaired = false;
+  private copyRequest?: { revision: number; id: string };
   // 通信断で失敗した送信（サーバーに届いて応答だけ失われたかもしれない）の中身と、その送信の元にした版。
   // その後の入力を送って 409 になったとき、サーバーの版がこのどれかとまったく同じで版が 1 つだけ進んでいれば、
   // それはこのタブの保存が届いていただけなので、衝突にせずその版の上に保存し直す（別のタブの変更なら中身が違うので衝突のまま）。
@@ -197,12 +219,19 @@ export class NoteSaveQueue implements NoteQueueHandle {
       && isValidVersion(page.version)
       && draft.version !== page.version
       && page.version === draft.version + 1
-      && options?.matchesUnconfirmedSave?.(page, draft.version),
+      && draft.recoveryId
+      && options?.matchesUnconfirmedSave?.(page, draft.version, draft.recoveryId),
     );
     this.draftRebased = rebased;
+    if (rebased) this.recoveryId = draft?.recoveryId;
     if (draft && !this.draftAlreadySaved) {
       this.content = noteContentOf(draft);
+      this.editId = draft.editId;
+      this.repaired = Boolean(draft.repaired);
       this.revision = 1;
+      // The parser drops a pre-repair ID. An ID on the validated draft was
+      // requested for this exact revision and must survive a lost reply.
+      if (draft.copyRequestId) this.copyRequest = { revision: this.revision, id: draft.copyRequestId };
       this.status = draft.version === page.version || rebased ? "pending" : "conflict";
       if (this.status === "conflict") {
         // 衝突中に書き足した下書きも元の版に属する。最新版の番号で端末に書くと、再読み込み時に上書きしてしまう。
@@ -219,16 +248,46 @@ export class NoteSaveQueue implements NoteQueueHandle {
   }
 
   get dirty() { return this.revision !== this.savedRevision; }
+  // 自動保存では変わらない。削除・本文の差し替え・識別子の切り替え後に古い画面の状態を持ち込まない。
+  isCurrentGeneration(generation: number) {
+    return !this.disposed && !this.gone && this.generation === generation && this.canAutoRetry();
+  }
   canFinishUpload(generation: number) {
-    return !this.disposed && !this.gone && !this.page.locked && this.generation === generation && this.canAutoRetry();
+    return !this.page.locked && this.isCurrentGeneration(generation);
   }
   get currentRevision() { return this.revision; }
   get inFlight(): Readonly<{ content: NoteContent; revision: number; version: number }> | undefined { return this.inFlightState; }
   // 結果待ちの離脱保存のリビジョン（無ければ undefined）。
   get externalRevision(): number | undefined { return this.external?.revision; }
+  // 同じ基準版に対して応答喪失や離脱保存の候補が残っているか（キャンバスの題名のみ離脱保存で本体ハッシュ照合が必要かの判定に使う）。
+  hasPotentialDuplicateAt(version: number): boolean {
+    return this.unconfirmed?.version === version
+      || this.commitCandidates.some((entry) => entry.version === version);
+  }
   get draft(): NoteDraft {
     const version = this.status === "conflict" ? this.recoveredBaseVersion ?? this.version : this.version;
-    return { ...this.content, version };
+    const copyRequestId = this.copyRequestId;
+    return {
+      ...this.content, version,
+      ...(this.repaired && { repaired: true }),
+      ...(this.recoveryId && { recoveryId: this.recoveryId }),
+      ...(copyRequestId && { copyRequestId }),
+      ...(this.editId && { editId: this.editId }),
+    };
+  }
+
+  get copyRequestId() {
+    return this.copyRequest?.revision === this.revision ? this.copyRequest.id : undefined;
+  }
+
+  // Persist the request before sending. A retry after a lost reply (including
+  // after reload) is the same copy, but a subsequent edit is a new request.
+  prepareCopy() {
+    if (this.copyRequestId) return this.copyRequestId;
+    const id = localId();
+    this.copyRequest = { revision: this.revision, id };
+    this.emitChanged();
+    return id;
   }
 
   subscribe(listener: () => void) {
@@ -247,6 +306,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
 
   // キュー外からの状態変更（裏の再照合による衝突・404・メタデータ同期）を購読者へ知らせる。
   notify() {
+    this.uploads.prune();
     for (const listener of [...this.listeners]) if (this.listeners.has(listener)) listener();
   }
 
@@ -256,8 +316,17 @@ export class NoteSaveQueue implements NoteQueueHandle {
     this.notify();
   }
 
+  private clearExternal() {
+    this.external = undefined;
+    const wake = this.wakeExternal;
+    this.wakeExternal = undefined;
+    wake?.();
+  }
+
   dispose() {
     this.disposed = true;
+    if (this.uploadIds.size) this.notify();
+    this.clearExternal();
     this.clearUnconfirmed();
     this.clearOnlineRetry();
     clearTimeout(this.timer);
@@ -292,6 +361,10 @@ export class NoteSaveQueue implements NoteQueueHandle {
 
   edit(content: NoteContent) {
     if (this.disposed) return;
+    // An undo back to identical text is a distinct edit. A delayed receipt for
+    // the original backup must never erase the user's newer decision.
+    this.editId = localId();
+    this.repaired = false;
     this.content = content;
     this.revision++;
     if (this.status !== "conflict") { this.clearOnlineRetry(); this.status = "pending"; this.error = ""; this.schedule(); }
@@ -308,7 +381,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
     clearTimeout(this.timer);
     if (this.disposed) return Promise.resolve(true);
     if (this.flight) return this.flight;
-    if (!this.dirty && !this.external) return Promise.resolve(true);
+    if (!this.dirty && !this.external) return Promise.resolve(!this.uploadIds.size);
     if (this.status === "conflict") return Promise.resolve(false);
     this.flight = this.run().finally(() => { this.flight = undefined; });
     return this.flight;
@@ -346,11 +419,16 @@ export class NoteSaveQueue implements NoteQueueHandle {
       const left = deadline - Date.now();
       if (left <= 0) break;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      const woken = new Promise<boolean>((resolve) => {
+        this.wakeExternal = () => resolve(false);
+      });
       const timedOut = await Promise.race([
         external.outcome.then(() => false),
+        woken,
         new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(true), left); }),
       ]);
       clearTimeout(timer);
+      this.wakeExternal = undefined;
       if (timedOut) break;
       if (this.external === external) this.external = undefined;
     }
@@ -378,11 +456,17 @@ export class NoteSaveQueue implements NoteQueueHandle {
     // 保存中に入力された次の版も、直前の応答を待ってから送る。ゴミ箱へ移って捨てたキューは、それ以上送らない。
     while (!this.disposed) {
       if (this.external) {
+        const waitGeneration = this.generation;
         this.status = "saving";
         this.error = "";
         this.emitChanged();
         await this.waitForExternal();
         if (this.disposed) return true;
+        if (this.generation !== waitGeneration) {
+          const next = this.afterReplaced();
+          if (next !== "send") return next;
+          continue;
+        }
         // 待っている間に裏の照合が衝突を見つけた（use-note-pages の再照合）。自動では送らない。
         if ((this.status as NoteSaveStatus) === "conflict") return false;
       }
@@ -475,8 +559,8 @@ export class NoteSaveQueue implements NoteQueueHandle {
           // 送信中に online が先に届いた競合：この online に対して 1 回だけ安全にやり直す（無限再試行しない）。
           continue;
         }
-        // 古いブロックが拒否された間に編集者が修正済みなら、最新の編集を続けて送る。
-        if (revision !== this.revision && error instanceof NoteSaveError && error.status === 400 && error.message === INVALID_NOTE_BLOCK) continue;
+        // 古い本文が 400 / 413（サイズ超過や無効ブロック等）で拒否された間に編集者が修正済みなら、最新の編集を続けて送る。
+        if (revision !== this.revision && error instanceof NoteSaveError && (error.status === 400 || error.status === 413)) continue;
         this.failedRevision = revision;
         this.failedStatus = error instanceof NoteSaveError ? error.status : undefined;
         this.status = error instanceof NoteSaveError && error.status === 409 ? "conflict" : "error";
@@ -499,12 +583,13 @@ export class NoteSaveQueue implements NoteQueueHandle {
     this.error = "";
     this.latest = undefined;
     this.emitChanged();
-    return true;
+    return !this.uploadIds.size;
   }
 
   private clearUnconfirmed() {
     this.unconfirmed = undefined;
-    this.onClearUnconfirmed?.();
+    if (this.recoveryId) this.onClearUnconfirmed?.(this.recoveryId);
+    this.recoveryId = undefined;
   }
 
   // 通信断で失敗した送信を覚える。元にした版が変わったら、それより前のものは捨てる（その版から送ったものだけが届き得る）。
@@ -515,7 +600,10 @@ export class NoteSaveQueue implements NoteQueueHandle {
     contents.push(content);
     // 最初の 1 件（切断の瞬間に送っていて届いた可能性が最も高い）は残し、間のものから捨てる。
     if (contents.length > MAX_UNCONFIRMED_SAVES) contents.splice(1, 1);
-    this.onUnconfirmedSave?.(content, version);
+    if (this.onUnconfirmedSave) {
+      this.recoveryId ??= localId();
+      this.onUnconfirmedSave(content, version, this.recoveryId);
+    }
   }
 
   // 409 の相手が、通信断で応答を受け取れなかったこのタブ自身の保存か。サーバーの版が送った版のちょうど 1 つ先で、
@@ -555,8 +643,12 @@ export class NoteSaveQueue implements NoteQueueHandle {
   }
 
   // 離脱保存（Service Worker / keepalive fetch）が確定させた結果をキューへ反映する（bfcache 復帰やタブ切替時）。
-  applyExternalSave(revision: number, page: NotePage) {
-    if (this.disposed) return;
+  // 古い世代・確定済み・より新しい版の衝突で無視した場合は false を返す。
+  applyExternalSave(revision: number, page: NotePage, expectedGeneration?: number): boolean {
+    if (this.disposed || this.savedRevision >= revision) return false;
+    if (expectedGeneration !== undefined && this.generation !== expectedGeneration) return false;
+    // すでにこの結果より新しい版での衝突を検知済みなら、古い離脱保存の確定通知で衝突を消さない。
+    if (this.status === "conflict" && this.latest !== undefined && page.version < this.latest.version) return false;
     if (page.version >= this.version) {
       this.page = page;
       this.version = page.version;
@@ -590,11 +682,14 @@ export class NoteSaveQueue implements NoteQueueHandle {
       this.schedule();
     }
     this.emitChanged();
+    return true;
   }
 
   // 離脱保存が 409 / 404 / 423 などで拒否された結果を反映する（すでに新しい版が確定済みなら無視）。
-  applyExternalFailure(revision: number, status?: number, error?: string, latest?: NotePage) {
+  applyExternalFailure(revision: number, status?: number, error?: string, latest?: NotePage, expectedGeneration?: number) {
     if (this.disposed || this.savedRevision >= revision) return;
+    if (expectedGeneration !== undefined && this.generation !== expectedGeneration) return;
+    if (this.status === "conflict" && this.latest && (!latest || latest.version < this.latest.version)) return;
     // キュー自身が送っている（または離脱保存の結果を待っている）なら、続けてキュー自身がこのリビジョン以降を送り、
     // その応答（409 なら離脱保存の確認つき）が答えになる。離脱保存の失敗で先に衝突を出さない。
     if (this.flight) return;
@@ -616,9 +711,110 @@ export class NoteSaveQueue implements NoteQueueHandle {
     this.emitChanged();
   }
 
+  // 裏の再照合やチャット更新で見つけたより新しいサーバー版を安全に照合する。
+  // - 未保存の変更が無ければ最新版を読み込む（loaded）。
+  // - 未保存の変更とサーバー版の中身が完全一致していれば保存済みへ合流する（adopted）。
+  // - サーバー版がこのキュー自身の応答喪失・離脱保存（version + 1・完全一致）であれば、その版へ付け替えて保存続行する（rebased）。
+  // - それ以外は failedRevision を正しく記録して衝突にし、古い離脱保存の応答で衝突が消えないようにする（conflict）。
+  reconcileServerPage(
+    latestPage: NotePage,
+    conflictMessage: string,
+    { hasPendingEditorWork = false }: { hasPendingEditorWork?: boolean } = {},
+  ): "ignored" | "loaded" | "adopted" | "rebased" | "conflict" {
+    if (this.disposed || latestPage.id !== this.pageId || latestPage.version <= this.version || this.status === "saving") return "ignored";
+    if (this.latest && latestPage.version < this.latest.version) return "ignored";
+    hasPendingEditorWork ||= this.uploadIds.size > 0;
+    const hasCompleteBody = !isCanvasKind(this.kind) || latestPage.data !== undefined;
+    if (!hasPendingEditorWork && !this.dirty) {
+      if (!hasCompleteBody) return "ignored";
+      this.loadLatest(latestPage);
+      return "loaded";
+    }
+    if (!hasPendingEditorWork && hasCompleteBody && !this.hasRejectedBlocks && sameSavedContent(this.content, latestPage)) {
+      clearTimeout(this.timer);
+      this.clearExternal();
+      this.recoveredBaseVersion = undefined;
+      this.page = latestPage;
+      this.version = latestPage.version;
+      this.content = noteContentOf(latestPage);
+      this.savedRevision = this.revision;
+      this.status = "saved";
+      this.error = "";
+      this.latest = undefined;
+      this.gone = false;
+      this.clearUnconfirmed();
+      this.clearOnlineRetry();
+      this.dropCandidatesBelow(this.version);
+      this.emitChanged();
+      return "adopted";
+    }
+    if (
+      hasCompleteBody
+      && !this.hasRejectedBlocks
+      && this.status !== "conflict"
+      && this.canAutoRetry()
+      && latestPage.version === this.version + 1
+    ) {
+      const matchesOwn =
+        (this.unconfirmed?.version === this.version && this.unconfirmed.contents.some((sent) => sameSavedContent(sent, latestPage)))
+        || this.commitCandidates.some((entry) => entry.version === this.version && sameSavedContent(entry.content, latestPage));
+      if (matchesOwn) {
+        this.page = latestPage;
+        this.version = latestPage.version;
+        this.gone = false;
+        this.latest = undefined;
+        this.error = "";
+        this.status = "pending";
+        this.clearUnconfirmed();
+        this.clearOnlineRetry();
+        this.dropCandidatesBelow(this.version);
+        this.emitChanged();
+        this.schedule();
+        return "rebased";
+      }
+    }
+    this.markConflict(latestPage, conflictMessage);
+    return "conflict";
+  }
+
+  markConflict(latestPage: NotePage, conflictMessage: string) {
+    if (this.disposed) return;
+    clearTimeout(this.timer);
+    this.clearOnlineRetry();
+    this.clearUnconfirmed();
+    this.failedRevision = this.revision;
+    this.failedStatus = 409;
+    this.status = "conflict";
+    this.latest = latestPage;
+    this.error = conflictMessage;
+    this.emitChanged();
+  }
+
+  // ゴミ箱から復元されたページに対して、古い 404（gone）状態と親・プロジェクト情報を更新し、未保存下書きの再送を再開できるようにする。
+  markRestored(meta?: { parentId?: string | null; projectId?: string | null; groupId?: string | null }) {
+    if (this.disposed) return;
+    const nextProject = meta?.projectId !== undefined ? meta.projectId : meta?.groupId !== undefined ? meta.groupId : this.page.projectId;
+    this.page = {
+      ...this.page,
+      ...(meta?.parentId !== undefined ? { parentId: meta.parentId } : {}),
+      ...(nextProject !== undefined ? { projectId: nextProject, groupId: nextProject } : {}),
+    };
+    this.gone = false;
+    if (this.status === "error" && this.failedStatus === 404) {
+      this.failedStatus = undefined;
+      this.error = "";
+      this.status = this.dirty ? "pending" : "saved";
+      if (this.dirty) this.schedule();
+    }
+    this.emitChanged();
+  }
+
   loadLatest(page: NotePage, { preserveBackup = false } = {}) {
     clearTimeout(this.timer);
+    this.editId = undefined;
+    this.repaired = false;
     this.generation++;
+    this.clearExternal();
     this.recoveredBaseVersion = undefined;
     this.commitCandidates = [];
     this.page = page;

@@ -248,6 +248,21 @@ final class WebCitationsTests: XCTestCase {
 
     // MARK: - UiMessage 与 ChatFind 一致性（只拆助手普通回答，保留原文）
 
+    func testInterruptedAnswerKeepsCitationsAndRendersTheErrorOutsideMarkdown() {
+        let body = "Reply 🦉"
+        let markdown = "\(body)\n\nSources:\n- [Docs](<https://example.org/a>)"
+        let error = "Request failed: Stream ended."
+        let message = UiMessage("a", .assistant, "\(markdown)\n\n\(error)", activity: [
+            .failure(id: "f", offset: markdown.utf16.count + 2, detail: "Stream ended."),
+        ])
+        let parts = message.displayedAnswerParts(SystemText.empty.translator("en"))
+        XCTAssertEqual(message.answerMarkdown, markdown)
+        XCTAssertEqual(parts.body, body)
+        XCTAssertEqual(parts.citations.count, 1)
+        XCTAssertEqual(UiMessage("b", .assistant, error, failure: FailureInfo(offset: 0, detail: "Stream ended.")).answerMarkdown, "")
+        XCTAssertEqual(UiMessage("c", .assistant, error).answerMarkdown, error)
+    }
+
     func testUiMessageStripsOnlyAssistantAndKeepsUserRawContent() {
         let raw = "Reply body.\n\nSources:\n- [Apple Docs](<https://developer.apple.com/swift>)"
         let translator = SystemText.empty.translator("en")

@@ -66,6 +66,7 @@ export function WorkspaceAiEntry({
   const available = orderedCreatableKinds(kinds);
   const [rememberedKind, setRememberedKind] = useState<AiGenerateKind>(() => available[0]);
   const [prompt, setPrompt] = useState("");
+  const openingText = useRef<string | null>(null);
   const [kindMenu, setKindMenu] = useState<{ anchor: DOMRect; trigger: HTMLButtonElement; focusLast: boolean } | null>(null);
   const [compactOptions, setCompactOptions] = useState(false);
 
@@ -83,6 +84,15 @@ export function WorkspaceAiEntry({
   const hasPrompt = prompt.trim().length > 0;
   const optionsText = t("Options");
   const closeKindMenu = useCallback(() => setKindMenu(null), []);
+
+  useEffect(() => subscribeAiGenerate(() => {
+    const original = openingText.current;
+    if (original === null) return;
+    const panel = getAiGenerate();
+    if (panel?.phase === "loading" || panel?.phase === "failed") return;
+    openingText.current = null;
+    if (panel) setPrompt(live => live === original ? "" : live);
+  }), []);
 
   useEffect(() => {
     resizeEntryTextarea(textareaRef.current);
@@ -120,7 +130,7 @@ export function WorkspaceAiEntry({
   function launch(autoStart: boolean) {
     if (busy) return;
     const text = prompt.trim();
-    if (text) setPrompt("");
+    openingText.current = text ? prompt : null;
     if (autoStart && text) {
       onOpen({ kind: effectiveKind, prompt: text, autoStart: true });
       return;

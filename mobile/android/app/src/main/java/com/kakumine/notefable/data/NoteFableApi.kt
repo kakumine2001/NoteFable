@@ -69,7 +69,9 @@ class NoteFableApi(
     private val streamClient: OkHttpClient get() = http.streamClient
     private val uploadClient: OkHttpClient get() = http.uploadClient
     /** 身份没确定前只放一个请求（见 [IdentityGate]）；所有客户端都由 http.client 派生，都经过它。 */
-    val identityGate: IdentityGate get() = http.identityGate
+    override val identityGate: IdentityGate get() = http.identityGate
+    private val site = baseUrl.toHttpUrl()
+    override val hasSessionCookie: Boolean get() = IdentityGate.hasSession(cookieJar.loadForRequest(site))
 
     val httpClient: OkHttpClient get() = http.client
 
@@ -414,6 +416,11 @@ class NoteFableApi(
 
     override suspend fun account(): AccountResponse = getJson("/api/account")
 
+    override fun resetSession(guest: Boolean) {
+        if (guest) (cookieJar as? PersistentCookieJar)?.removeWhere { it.name.contains("authjs.session-token") }
+        identityGate.reset()
+    }
+
     override suspend fun nativeSignInNonce(): String =
         send<NonceResponse>(Request.Builder().url(absoluteUrl("/api/native-auth/nonce")).post(ByteArray(0).toRequestBody(null))).nonce
 
@@ -450,9 +457,8 @@ class NoteFableApi(
             val response = client.newCall(Request.Builder().url(absoluteUrl("/api/auth/signout")).post(form).build()).await()
             response.close()
         } finally {
-            (cookieJar as? PersistentCookieJar)?.removeWhere { it.name.contains("authjs.session-token") }
             // 设备 Cookie 指向的是已绑定 Google 的用户，服务端会给下一个请求签发新的匿名身份：让它单独走。
-            identityGate.reset()
+            resetSession(guest = true)
         }
     }
 

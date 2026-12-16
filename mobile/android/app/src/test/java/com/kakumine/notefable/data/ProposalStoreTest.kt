@@ -298,6 +298,26 @@ class ProposalStoreTest {
         }
     }
 
+    @Test
+    fun `clearing on identity change drops in-flight proposal completions and change events`() = runTest {
+        val backend = FakeBackend().apply { gate = CompletableDeferred() }
+        val store = ProposalStore(backend, this)
+        val changes = mutableListOf<ProposalChangeEvent>()
+        val collector = backgroundScope.launchCollect(store, changes)
+
+        store.apply(edit)
+        assertEquals(ProposalState.Status.Applying, store.stateOf(edit).status)
+        store.clear()
+        assertEquals(emptyMap<String, ProposalState>(), store.states.value)
+
+        backend.gate!!.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(emptyMap<String, ProposalState>(), store.states.value)
+        assertEquals(emptyList<ProposalChangeEvent>(), changes)
+        collector.cancel()
+    }
+
     private fun kotlinx.coroutines.CoroutineScope.launchCollect(store: ProposalStore, into: MutableList<ProposalChangeEvent>) =
         launch(kotlinx.coroutines.Dispatchers.Unconfined) { store.changes.collect { into += it } }
 }

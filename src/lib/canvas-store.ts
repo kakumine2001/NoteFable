@@ -79,15 +79,9 @@ export async function copyCanvas(tx: Tx, fromId: string, toId: string) {
     SELECT ${toId}, c."data", c."segments", c."links", c."hash", c."size", (now() AT TIME ZONE 'UTC') FROM ${canvasTable()} c WHERE c."noteId" = ${fromId}`);
 }
 
-// 公開共有のページの本体（resolvePublicShare が持ち主・公開・ゴミ箱を確かめた後に呼ぶ）。
-export async function readCanvasDataForShare(noteId: string): Promise<CanvasData | null> {
-  const row = await prisma.noteCanvas.findFirst({ where: { noteId, note: { deletedAt: null } }, select: { data: true } });
-  return (row?.data as CanvasData | undefined) ?? null;
-}
-
-// 本人の、ゴミ箱に入っていないページの本体。
-export async function readCanvasData(userId: string, noteId: string): Promise<CanvasData | null> {
-  const row = await prisma.noteCanvas.findFirst({ where: { noteId, note: { userId, deletedAt: null } }, select: { data: true } });
+// 持ち主の、ゴミ箱に入っていないページの本体。公開時は共有範囲を確認したのと同じ tx で読む。
+export async function readCanvasData(userId: string, noteId: string, db: Tx = prisma): Promise<CanvasData | null> {
+  const row = await db.noteCanvas.findFirst({ where: { noteId, note: { userId, deletedAt: null } }, select: { data: true } });
   return (row?.data as CanvasData | undefined) ?? null;
 }
 
@@ -97,8 +91,9 @@ export async function readCanvasData(userId: string, noteId: string): Promise<Ca
 export async function readOwnedPage(
   userId: string,
   pageId: string,
+  db: Tx = prisma,
 ): Promise<(NotePage & { groupId: string | null }) | (NotePage & { groupId: string | null; data: CanvasData }) | null> {
-  const rows = await prisma.$queryRaw<PageWithCanvasRow[]>(Prisma.sql`
+  const rows = await db.$queryRaw<PageWithCanvasRow[]>(Prisma.sql`
     SELECT ${NOTE_PAGE_SELECT_SQL}, c."data" AS "canvasData"
     FROM ${pageTable()} p
     LEFT JOIN ${canvasTable()} c ON c."noteId" = p."id" AND p."kind" <> 'note'

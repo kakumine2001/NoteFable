@@ -6,6 +6,7 @@ import com.kakumine.notefable.data.ChatRequest
 import com.kakumine.notefable.data.ChatStreamEvent
 import com.kakumine.notefable.data.GeneratedImagePayload
 import com.kakumine.notefable.data.ImageResult
+import com.kakumine.notefable.data.IncomingShareRequest
 import com.kakumine.notefable.data.LocalFile
 import com.kakumine.notefable.data.MessageDto
 import com.kakumine.notefable.data.ModelsResponse
@@ -17,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -634,5 +636,177 @@ class ChatViewModelBackgroundTest {
         backend.streams[1].close()
         advanceUntilIdle()
         assertEquals("lost?", vm.draft)
+    }
+
+    @Test
+    fun `deleting a session cancels in-flight reconcile so it does not resurrect deleted cache`() = test {
+        val backend = Backend()
+        val vm = newViewModel(backend)
+
+        vm.send("q")
+        runCurrent()
+        backend.streams[0].send(ChatStreamEvent.Started("s1"))
+        backend.streams[0].send(ChatStreamEvent.Delta("answer"))
+        settle()
+
+        val reconcileGate = CompletableDeferred<Unit>()
+        backend.messagesGate = reconcileGate
+        backend.stored["s1"] = listOf(MessageDto("db-1", "USER", "q"), MessageDto("db-2", "ASSISTANT", "answer"))
+        backend.streams[0].close()
+        runCurrent()
+
+        vm.onSessionDeleted("s1")
+        assertNull(vm.state.value.activeSessionId)
+        reconcileGate.complete(Unit)
+        advanceUntilIdle()
+
+        assertFalse("s1" in vm.privateKeys("cache"))
+    }
+
+    @Test
+    fun `identity change cancels in-flight file imports, ignores stale icon failures, discards old uploads and flushes text restores`() = test {
+        val backend = Backend()
+        val iconGate = CompletableDeferred<Boolean>()
+        val vm = ChatViewModel(backend, MemorySettings(), flushIntervalMs = 10, saveIcon = { _, _ -> iconGate.await() })
+        created += vm
+        advanceUntilIdle()
+
+        val notes = LocalFile("content://notes", "notes.txt", "text/plain", 1200)
+        vm.addFiles(listOf(notes))
+        backend.uploadGate.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.uploads[notes.uri] is FileUpload.Ready)
+
+        val importGate = CompletableDeferred<List<LocalFile>>()
+        vm.importFiles { importGate.await() }
+        assertEquals(1, vm.state.value.importing)
+
+        vm.patchSessions { listOf(SessionSummary("s1", "Old")) }
+        vm.changeSessionIcon("s1", "🔥")
+        runCurrent()
+
+        vm.onIdentityChanged()
+        assertEquals(0, vm.state.value.importing)
+        assertTrue(vm.state.value.files.isEmpty())
+
+        importGate.complete(listOf(LocalFile("content://late", "late.txt", "text/plain", 10)))
+        iconGate.complete(false)
+        advanceUntilIdle()
+
+        assertEquals(0, vm.state.value.importing)
+        assertTrue(vm.state.value.files.isEmpty())
+        assertNull(vm.state.value.notice)
+        assertEquals(listOf("ticket-0"), backend.discarded)
+    }
+
+    @Test
+    fun `identity change keeps queued handwritten text but not old quotes or shared files`() = test {
+        val backend = Backend()
+        var now = 0L
+        val vm = newViewModel(backend) { now }
+        vm.setQuote("private quote")
+        vm.send("first draft")
+        settle()
+        vm.newChat()
+        val file = LocalFile("content://notes", "notes.txt", "text/plain", 1200)
+        vm.addFiles(listOf(file))
+        backend.uploadGate.complete(Unit)
+        settle()
+        now = EAGER_UPLOAD_MAX_AGE_MS + 1
+        backend.uploadGate = CompletableDeferred()
+        vm.updateDraft("second draft")
+        vm.send(vm.draft)
+        settle()
+        assertTrue(vm.state.value.upload != null)
+        backend.streams.single().close(java.io.IOException("offline"))
+        settle()
+        vm.applyIncomingShare(IncomingShareRequest("queued") { listOf(file) })
+        vm.requestShare(IncomingShareRequest("deferred") { listOf(file) })
+        vm.onIdentityChanged()
+        vm.applyIncomingShare(vm.shareRequests.first())
+        advanceUntilIdle()
+        assertNull(vm.state.value.quote)
+        assertTrue(vm.state.value.files.isEmpty())
+        assertEquals("first draft\n\nsecond draft\n\nqueued\n\ndeferred", vm.draft)
+    }
+
+    @Test
+    fun `sendWhenReady runs beforeStart only when send preconditions pass`() = test {
+        val backend = Backend()
+        val vm = newViewModel(backend)
+        vm.setAttachedPages(listOf(com.kakumine.notefable.data.ChatProjectNote("p1", "Spec")))
+        vm.setImageMode(true)
+
+        var started = false
+        assertFalse(vm.sendWhenReady("draw") { started = true })
+        assertFalse(started)
+        assertEquals(ComposerNotice.PagesInImageMode, vm.state.value.notice)
+        assertTrue(backend.requests.isEmpty())
+
+        vm.setImageMode(false)
+        assertTrue(vm.sendWhenReady("summarize") {
+            started = true
+            vm.newChatInProject("proj-1")
+        })
+        assertTrue(started)
+        settle()
+        assertEquals("proj-1", backend.requests.single().projectId)
+        backend.streams[0].close()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `account verification unlocks retry during file renewal without submitting the draft`() = test {
+        val backend = Backend()
+        var now = 0L
+        val vm = newViewModel(backend) { now }
+        val file = LocalFile("content://notes", "notes.txt", "text/plain", 1200)
+        vm.addFiles(listOf(file))
+        backend.uploadGate.complete(Unit)
+        settle()
+        now = EAGER_UPLOAD_MAX_AGE_MS + 1
+        backend.uploadGate = CompletableDeferred()
+        vm.updateDraft("first")
+        vm.send(vm.draft)
+        settle()
+        assertTrue(vm.state.value.upload != null)
+        vm.setCheckingSession(true)
+        settle()
+        assertNull(vm.state.value.upload)
+        assertFalse(vm.state.value.sending)
+        assertEquals("first", vm.draft)
+        assertEquals(listOf(file), vm.state.value.files)
+        vm.setCheckingSession(false)
+        backend.uploadGate.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(backend.requests.isEmpty())
+        assertEquals("first", vm.draft)
+    }
+
+    @Test
+    fun `changing draftProjectId cancels stale prepareSend so it does not send to the wrong project`() = test {
+        val backend = Backend()
+        var now = 0L
+        val vm = newViewModel(backend) { now }
+        val notes = LocalFile("content://notes", "notes.txt", "text/plain", 1200)
+
+        vm.newChatInProject("p1")
+        vm.addFiles(listOf(notes))
+        backend.uploadGate.complete(Unit)
+        settle()
+        now = EAGER_UPLOAD_MAX_AGE_MS + 1
+        backend.uploadGate = CompletableDeferred()
+
+        vm.send("for p1")
+        settle()
+        assertTrue(vm.state.value.upload != null)
+
+        vm.newChatInProject("p2")
+        backend.uploadGate.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue(backend.requests.isEmpty())
+        assertEquals("p2", vm.state.value.draftProjectId)
+        assertNull(vm.state.value.upload)
     }
 }

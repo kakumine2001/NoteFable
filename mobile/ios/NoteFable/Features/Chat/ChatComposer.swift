@@ -110,8 +110,9 @@ struct ChatComposer: View {
     }
 
     private func composerCard(_ state: ChatUiState, uploading: Bool) -> some View {
-        let error = voice.state.notice?.localized(using: app.systemText)
-            ?? composerErrorText(filesError: state.filesError, notice: state.notice, systemText: app.systemText)
+        let error = state.sessionVerification == .retry ? L("signin_error_offline")
+            : voice.state.notice?.localized(using: app.systemText)
+                ?? composerErrorText(filesError: state.filesError, notice: state.notice, systemText: app.systemText)
         let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
         let focusAnimation = NFMotion.unlessReduced(NFMotion.cssEase(0.12), reduceMotion)
         return NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
@@ -171,10 +172,10 @@ struct ChatComposer: View {
     private func inputControls(_ state: ChatUiState, uploading: Bool) -> some View {
         let draft = app.chat.draft
         // 历史还没读到、附件不合格、附件还在上传（或失败）或拷贝时不能发送。
-        let canSend = !state.messagesLoading && !state.messagesFailed && state.filesError == nil
+        let canSend = !state.verifyingIdentity && !state.messagesLoading && !state.messagesFailed && !state.versionSwitching && state.filesError == nil
             && state.upload == nil && state.importing == 0 && !state.uploadsPending
         // 已经按了停止、在等回答结束时不能再点。
-        let sendEnabled = state.sending ? !state.stopping : (canSend && !ApiText.isBlank(draft))
+        let sendEnabled = state.sending ? !state.stopping : state.sessionVerification == .retry || (canSend && !ApiText.isBlank(draft))
         let placeholder = state.imageMode ? L("image_hint") : (placeholderOverride ?? L("message_hint"))
         return VStack(alignment: .leading, spacing: 4) {
             if state.imageMode {
@@ -216,7 +217,7 @@ struct ChatComposer: View {
     private func toolbar(_ state: ChatUiState, uploading: Bool, canSend: Bool, sendEnabled: Bool) -> some View {
         HStack(spacing: 0) {
             ChatAttachButton(
-                enabled: !uploading,
+                enabled: !uploading && !state.verifyingIdentity,
                 recentPhotosOpen: $recentPhotosOpen,
                 onWillPresent: onWillPresent,
                 onPickSource: onPickSource,
@@ -243,11 +244,13 @@ struct ChatComposer: View {
                 }
                 .padding(.trailing, 6)
             }
-            ChatSendButton(sending: state.sending, enabled: sendEnabled) {
+            ChatSendButton(sending: state.sending, enabled: sendEnabled, retry: state.sessionVerification == .retry) {
                 Haptics.light()
                 voice.cancel()
                 if state.sending {
                     app.chat.stop()
+                } else if state.sessionVerification == .retry {
+                    app.refreshSessionOnForeground()
                 } else if let onSendOverride {
                     app.aiConsent.require {
                         onSendOverride()
@@ -312,6 +315,7 @@ private struct ChatModelPill: View {
 private struct ChatSendButton: View {
     let sending: Bool
     let enabled: Bool
+    let retry: Bool
     let action: () -> Void
 
     @Environment(\.nfChromePath) private var chromePath
@@ -335,6 +339,6 @@ private struct ChatSendButton: View {
             background: enabled ? Sm.ink : disabledFill, pressedBackground: Sm.inkHover, cornerRadius: 20, scale: 0.97
         ))
         .disabled(!enabled)
-        .accessibilityLabel(L(sending ? "stop" : "send"))
+        .accessibilityLabel(L(sending ? "stop" : retry ? "retry" : "send"))
     }
 }

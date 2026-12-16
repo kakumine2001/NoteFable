@@ -54,6 +54,8 @@ final class NotesViewModel {
     @ObservationIgnored var notifyPagesTrashed: (@MainActor ([String]) -> Void)?
     /// 有页面移进回收站时通知侧栏清理项目详情缓存中的已删页面。
     @ObservationIgnored var onPagesTrashedSidebar: (@MainActor ([String]) -> Void)?
+    /// 回答行的打开链接只在确认页面已移除时失效；网络错误不算。
+    @ObservationIgnored var onAnswerPageAvailability: (@MainActor (Set<String>, Bool) -> Void)?
     /// 工作区页面列表变动（新建 / 移动 / 排序 / 改名 / 换图标 / 复原）时通知侧栏刷新项目详情与数量。
     @ObservationIgnored var onWorkspacePagesChanged: (@MainActor (_ refreshSummary: Bool) -> Void)?
     /// 工作区刷新 / 重试时回调，通知侧栏在项目未加载或失败时一并重载项目列表。
@@ -149,10 +151,12 @@ final class NotesViewModel {
         clearShareCache()
         pickerPagesCache = pickerPagesCache?.filter { !removed.contains($0.id) }
         onPagesTrashedSidebar?(Array(removed))
+        onAnswerPageAvailability?(removed, false)
     }
 
     /// 工作区页面列表的磁盘缓存（Core/Support/PersistentCache.swift）；nil 时不用（测试、截图）。页面正文由网页编辑器自己缓存。
     @ObservationIgnored private let dataCache: PersistentCache?
+    @ObservationIgnored let aiGenerateIdentity: @MainActor () -> AiGenerateIdentity
     /// 页面列表是否已从服务端读到过（磁盘缓存来的不算）。
     @ObservationIgnored private var pagesFromServer = false
     /// 最近一次从服务端读到列表时的缓存凭证：之后本机的改动带着它存。
@@ -162,9 +166,13 @@ final class NotesViewModel {
 
     init(
         backend: NotesBackend, prefs: NotesPrefs = MemoryNotesPrefs(), noteIcons: NoteIconBackend = MissingNoteIconBackend(),
-        exportFiles: ExportFileAssembler = ExportFileAssembler(), dataCache: PersistentCache? = nil
+        exportFiles: ExportFileAssembler = ExportFileAssembler(), dataCache: PersistentCache? = nil,
+        aiGenerateIdentity: @escaping @MainActor () -> AiGenerateIdentity = {
+            AiGenerateIdentity(epoch: 0, fingerprint: nil, signedIn: false)
+        }
     ) {
         self.dataCache = dataCache
+        self.aiGenerateIdentity = aiGenerateIdentity
         self.backend = backend
         self.prefs = prefs
         self.noteIcons = noteIcons
@@ -198,6 +206,7 @@ final class NotesViewModel {
 
     /// /api/account 说的账号和缓存存的时候不同，磁盘缓存清掉了：磁盘来的列表不再显示，重新读。
     private func onCacheWiped() {
+        dismissAiGenerate()
         guard !pagesFromServer, state.loaded else { return }
         update {
             $0.pages = []
@@ -237,7 +246,8 @@ final class NotesViewModel {
             next.wizardStorageLimit = nil
         }
         // 画面上的编辑器换了：盖在别的编辑器上的统一 AI 生成面板、有了编辑器时的全屏画面都不再算数。
-        if let aiGen = next.aiGenerate, aiGen.editor != nil, aiGen.editor != next.visibleEditor {
+        if let aiGen = next.aiGenerate, aiGen.editor != nil,
+           aiGen.editor != next.visibleEditor || next.open?.id != state.open?.id {
             next.aiGenerate = nil
             next.aiGenerateUsageLimit = nil
             next.aiGenerateStorageLimit = nil
@@ -423,6 +433,11 @@ final class NotesViewModel {
         linkTask = nil
     }
 
+    /// 同一工作区可直接执行，跨工作区时只有当前没有保存导航才会被接收。
+    func canSetWorkspace(_ workspace: Workspace) -> Bool {
+        state.workspace == workspace || !navigating
+    }
+
     /// 切换工作区。[then] 只在真的切过去之后执行（已在目标工作区时立即执行）；
     /// 笔记存不上、留在笔记里，或另一个导航正在进行时不执行。
     func setWorkspace(_ workspace: Workspace, then: (@MainActor () -> Void)? = nil) {
@@ -515,9 +530,13 @@ final class NotesViewModel {
                 if Task.isCancelled { return }
                 let now = state
                 // 等待期间用户去了别处（回到聊天、打开了别的笔记）就不再打开。
-                if now.workspace == .notes && now.open == nil && now.pages.contains(where: { $0.id == id }) {
-                    opening = true
-                    openNote(id)
+                if now.workspace == .notes && now.open == nil {
+                    if now.pages.contains(where: { $0.id == id }) {
+                        opening = true
+                        openNote(id)
+                    } else if now.pagesConfirmed && now.error == nil {
+                        onAnswerPageAvailability?([id], false)
+                    }
                 }
             }
         }
@@ -630,7 +649,10 @@ final class NotesViewModel {
             if open { onSlidesWizardOpened(editor: editor) } else { onSlidesWizardClosed() }
         // aiGenerate 同样在 NoteEditorController 层处理，这里兜底保持穷举。
         case .aiGenerate(let open, _):
+            guard state.aiGenerate?.editor == editor else { return }
             if open { onAiGenerateOpened(editor: editor) } else { onAiGenerateClosed() }
+        case .aiGenerateReady(let openId):
+            onAiGenerateReady(openId: openId, editor: editor)
         // pptxImport 也在 NoteEditorController 层处理，同样兜底。
         case .pptxImport(let open):
             if open { onPptxImportOpened(editor: editor) } else { onPptxImportClosed() }
@@ -888,11 +910,15 @@ final class NotesViewModel {
 
     @ObservationIgnored private var aiGenerateRequests = 0
 
-    func openAiGenerate(_ target: AiGenerateTarget = AiGenerateTarget(), editor: String? = nil) {
+    @discardableResult
+    func openAiGenerate(_ target: AiGenerateTarget = AiGenerateTarget(), editor: String? = nil, owner: AiGenerateIdentity? = nil) -> Bool {
+        // 点按后可能一直在等第三方 AI 同意，期间身份也可能过期。
+        let now = aiGenerateIdentity()
+        guard owner?.allows(now) != false else { return false }
         aiGenerateRequests += 1
         let request = aiGenerateRequests
         update {
-            $0.aiGenerate = AiGenerateUi(target: target, request: request, editor: editor)
+            $0.aiGenerate = AiGenerateUi(target: target, request: request, owner: now, editor: editor)
             $0.aiGenerateUsageLimit = nil
             $0.aiGenerateStorageLimit = nil
             $0.slidesWizard = nil
@@ -901,14 +927,47 @@ final class NotesViewModel {
             $0.pptxImport = nil
             $0.pptxImportStorageLimit = nil
         }
+        return true
+    }
+
+    /// 首次设备 Cookie 可能在送出脚本或打开回执前才到。只补一次，不能让下一次重建重新认领。
+    func currentAiGenerate(_ request: Int) -> AiGenerateUi? {
+        guard var panel = state.aiGenerate, panel.request == request else { return nil }
+        let now = aiGenerateIdentity()
+        guard panel.owner.allows(now) else {
+            dismissAiGenerate(request)
+            return nil
+        }
+        if panel.owner != now {
+            panel.owner = now
+            update { $0.aiGenerate = panel }
+        }
+        return panel
+    }
+
+    /// 网页已挂载时才从当前状态取脚本，不能复用 SwiftUI 任务启动时捕获的入口参数。
+    /// 不等 JS 回执：脚本一旦送出，即使进程在回执前退出，之后也只能补空草稿。
+    func takeAiGenerateOpenScript(request: Int, editor: String?, model: String? = nil, reasoning: String? = nil) -> String? {
+        guard let current = currentAiGenerate(request),
+              current.editor == editor, state.visibleEditor == editor,
+              let script = NoteEmbedScripts.aiGenerateOpen(
+                  target: current.target, openId: current.openId, fallback: current.fallback, model: model, reasoning: reasoning
+              ) else { return nil }
+        update { $0.aiGenerate?.consumeInitialInput() }
+        return script
+    }
+
+    func onAiGenerateReady(openId: String, editor: String?) {
+        guard let current = state.aiGenerate, current.editor == editor, current.openId == openId,
+              current.fallback != nil, currentAiGenerate(current.request) != nil else { return }
+        update { $0.aiGenerate?.fallback = nil }
     }
 
     func onAiGenerateShown(_ request: Int) {
-        update { state in
-            guard var current = state.aiGenerate, current.request == request else { return }
-            current.shown = true
-            state.aiGenerate = current
-        }
+        guard var current = currentAiGenerate(request) else { return }
+        current.shown = true
+        current.consumeInitialInput()
+        update { $0.aiGenerate = current }
     }
 
     func onAiGenerateOpened(editor: String?) {
@@ -1141,6 +1200,7 @@ final class NotesViewModel {
     /// 笔记不存在、不属于自己、已在回收站或保存时发现已被删：直接关掉（草稿留在 WebView 里），刷新列表。
     func onEditorMissing(_ editor: String) {
         if state.open?.editor != editor { return }
+        onAnswerPageAvailability?([pageOf(editor)], false)
         update {
             $0.open = nil
             $0.saveState = nil
@@ -1976,6 +2036,7 @@ final class NotesViewModel {
                 self.trashMutationSeq += 1
                 self.clearShareCache()
                 self.trashCache = self.trashCache?.filter { !restoredIds.contains($0.id) }
+                self.onAnswerPageAvailability?(restoredIds, true)
                 self.update { state in
                     state.pages = restored.reduce(state.pages) { Self.upsert($0, $1) }
                     let remaining = state.trash?.items?.filter { !restoredIds.contains($0.id) }

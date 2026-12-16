@@ -25,6 +25,7 @@ import { useDocumentHidden } from "@/lib/use-document-hidden";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { useSwipeDismiss } from "@/lib/use-swipe-dismiss";
 import { PHONE_MEDIA_QUERY } from "@/lib/breakpoints";
+import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 
 // ページの AI アシスタントの「殻」：丸いボタン（位置・ドラッグ・選択数のバッジ・ぴょこっと動く合図）、開閉、端末の「戻る」、
 // アプリの編集バーへの開閉の知らせ（setAiPanelOpen）だけを最初の読み込みに置く。
@@ -58,9 +59,10 @@ export function preloadPageAssistantPanel() {
 // 本体を先読みしたうえで、このページの会話一覧と直近の会話の発言を先読みする（控えは page-assistant-cache.ts、本体のチャンクの中）。
 // 省データ設定・低速回線・オフラインでは本体の先読みが見送られ、会話も読まない。shouldWarm が false を返したら読まない
 // （本体がもう載っている・分割表示で隠れている・ページを離れた）。
-function warmPageAssistant(pageId: string, shouldWarm: () => boolean) {
+function warmPageAssistant(pageId: string, shouldWarm: () => boolean, embedded: boolean) {
+  const revision = getIdentityRevision();
   void preloadPageAssistantPanel().then((mod) => {
-    if (mod && shouldWarm()) mod.prefetchPageAssistant(pageId);
+    if (mod && shouldWarm() && (embedded || isIdentityCurrent(revision))) mod.prefetchPageAssistant(pageId);
   });
 }
 
@@ -292,7 +294,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
   useEffect(() => {
     let cancelSchedule: (() => void) | null = null;
     const start = () => {
-      cancelSchedule = scheduleIdleTask(() => { warmPageAssistant(noteId, shouldWarmConversation); }, { delayMs: 2000, timeoutMs: 6000, fallbackDelayMs: 1500 });
+      cancelSchedule = scheduleIdleTask(() => { warmPageAssistant(noteId, shouldWarmConversation, embedded); }, { delayMs: 2000, timeoutMs: 6000, fallbackDelayMs: 1500 });
     };
     if (document.readyState === "complete") {
       start();
@@ -303,7 +305,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
       window.removeEventListener("load", start);
       cancelSchedule?.();
     };
-  }, [noteId, shouldWarmConversation]);
+  }, [embedded, noteId, shouldWarmConversation]);
   useEffect(() => {
     if (hasSelection && !hidden) void preloadPageAssistantPanel();
   }, [hasSelection, hidden]);
@@ -402,8 +404,8 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
       {!hidden && (
         <button ref={setFabElement} type="button" className={`note-ai-fab ${open ? "is-open" : ""} ${!open && badgeCount > 0 ? "has-selection" : ""} ${perked && !open ? "is-perked" : ""} ${dragging ? "is-dragging" : ""} ${anchored ? "is-anchored" : ""}`}
           style={fab ? { right: fab.right, bottom: fab.bottom } : undefined}
-          onPointerEnter={(event) => { if (event.pointerType !== "touch") warmPageAssistant(noteId, shouldWarmConversation); }}
-          onFocus={() => { warmPageAssistant(noteId, shouldWarmConversation); }}
+          onPointerEnter={(event) => { if (event.pointerType !== "touch") warmPageAssistant(noteId, shouldWarmConversation, embedded); }}
+          onFocus={() => { warmPageAssistant(noteId, shouldWarmConversation, embedded); }}
           onPointerDown={onFabPointerDown} onPointerMove={onFabPointerMove} onPointerUp={onFabPointerEnd} onPointerCancel={onFabPointerEnd}
           onClick={() => {
             if (skipClick.current) { skipClick.current = false; return; }

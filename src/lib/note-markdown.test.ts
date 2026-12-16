@@ -56,6 +56,23 @@ describe("markdownToBlocks", () => {
     expect(nodes.map((node) => node.text).join("")).toBe("2 * 3 * 4, **open, snake_case, [x](javascript:alert(1)) and *literal*");
   });
 
+  it("reads the entire link destination and leaves surrounding punctuation outside", () => {
+    const href = "https://example.com/Foo_(v2(test))?q=$shop";
+    const [paragraph] = markdownToBlocks(`Pay $5 [details](${href}). $x$`);
+    expect(paragraph.content).toEqual([
+      { type: "text", text: "Pay $5 ", styles: {} },
+      { type: "link", href, content: [{ type: "text", text: "details", styles: {} }] },
+      { type: "text", text: ". ", styles: {} },
+      { type: "mathInline", props: { latex: "x" } },
+    ]);
+    const [escaped, older] = markdownToBlocks("[a](https://x.test/a\\)b)\n[b](https://x.test/Foo_(film%29)");
+    expect(escaped.content).toMatchObject([{ href: "https://x.test/a)b" }]);
+    expect(older.content).toMatchObject([{ href: "https://x.test/Foo_(film%29" }]);
+    expect(markdownToBlocks("[`a[b]`](https://x.test/a(b))")[0].content).toMatchObject([{
+      href: "https://x.test/a(b)", content: [{ text: "a[b]", styles: { code: true } }],
+    }]);
+  });
+
   it("handles code fences with indentation, blank lines and no language", () => {
     const [list] = markdownToBlocks("- item\n  ```\n  a\n\n  b\n  ```");
     const code = (list.children as { type: string; props: object; content: { text: string }[] }[])[0];
@@ -92,6 +109,32 @@ describe("markdown round trips", () => {
   it("moves whitespace outside emphasis markers", () => {
     const blocks = [block("paragraph", [text("a "), text("bold ", { bold: true }), text("b")])];
     expect(blocksToMarkdown(blocks)).toBe("a **bold** b");
+  });
+
+  it("preserves adjacent styles without injecting separators or literal Markdown", () => {
+    const keys = ["bold", "italic", "strike", "code"];
+    const styles = Array.from({ length: 16 }, (_, mask) =>
+      Object.fromEntries(keys.filter((_, bit) => mask & (1 << bit)).map(key => [key, true])));
+    for (const left of styles) for (const right of styles) {
+      const runs = [text("本", left), text("文", right)];
+      const md = blocksToMarkdown([block("paragraph", runs)]);
+      expect(markdownToBlocks(md)[0].content, md).toEqual(left === right ? [text("本文", left)] : runs);
+      expect(runs.map(run => run.text)).toEqual(["本", "文"]);
+    }
+    const split = [text("A", { italic: true }), text(""), text("B", { italic: true, underline: true })];
+    expect(blocksToMarkdown([block("paragraph", split)])).toBe("*AB*");
+  });
+
+  it("keeps nested emphasis, independent code spans and literal tildes in their own runs", () => {
+    const blocks = [
+      block("paragraph", [text("a``b", { code: true })]),
+      block("paragraph", [text("本", { italic: true }), text("文", { code: true }), text("~"), text("次", { code: true, strike: true })]),
+      block("paragraph", [text("a", { italic: true, bold: true }), text("b", { italic: true }), text("c", { bold: true })]),
+    ];
+    expect(roundTrip(blocks)).toEqual(plain(blocks));
+    expect(markdownToBlocks("*one **two** three*")[0].content).toEqual([
+      text("one ", { italic: true }), text("two", { italic: true, bold: true }), text(" three", { italic: true }),
+    ]);
   });
 
   it("keeps children of headings and paragraphs, empty list items and numbered starts", () => {
@@ -165,6 +208,33 @@ describe("toggles, callouts and tables", () => {
 
   it("numbers a table as one block", () => {
     expect(blocksToMarkdown(markdownToBlocks("| a |\n| --- |\n| b |\nnext"), 0, { n: 0 })).toBe("[1] | a |\n| --- |\n| b |\n[2] next");
+  });
+
+  it("reserves covered positions in merged rows and columns without repeating the content", () => {
+    const text = (value: string) => [{ type: "text", text: value, styles: {} }];
+    const merged = { type: "tableCell", props: { rowspan: 2, colspan: 2 }, content: text("Group") };
+    const rows = [
+      { cells: [text("ID"), text("Day"), text("Item"), text("Price")] },
+      { cells: [text("1"), merged, text("20")] },
+      { cells: [text("2"), text("10")] },
+    ];
+    const blocks = [{ id: "t", type: "table", props: {}, content: { type: "tableContent", rows }, children: [] }];
+    validateNoteContent({ title: "Prices", blocks });
+    const expected = "| ID | Day | Item | Price |\n| --- | --- | --- | --- |\n| 1 | Group |  | 20 |\n| 2 |  |  | 10 |";
+    expect(blocksToMarkdown(blocks, 0, { n: 0 })).toBe("[1] " + expected);
+    expect(blocksToMarkdown(markdownToBlocks(blocksToMarkdown(blocks)))).toBe(expected);
+  });
+
+  it("keeps stored text without expanding oversized spans or padding an unbounded grid", () => {
+    const cell = [{ type: "text", text: "A", styles: {} }];
+    const render = (rows: unknown[]) => blocksToMarkdown([{ type: "table", content: { rows } }]);
+    for (const prop of ["colspan", "rowspan"]) {
+      const huge = { props: { [prop]: Number.MAX_SAFE_INTEGER }, content: cell };
+      expect(render([{ cells: [huge, cell] }])).toBe("| A | A |\n| --- | --- |");
+    }
+    const ragged = [{ cells: Array(200).fill(cell) }, ...Array(200).fill({ cells: [cell] })];
+    expect(render(ragged).match(/A/g)).toHaveLength(400);
+    expect(render(ragged).length).toBeLessThan(5_000);
   });
 
   it("keeps look-alike text as plain blocks", () => {

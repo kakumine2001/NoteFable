@@ -1,35 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({
-  resolvePublicShare: vi.fn(),
-  resolvePublicShareCards: vi.fn(),
-  readCanvasDataForShare: vi.fn(),
-}));
-vi.mock("@/lib/note-share-server", () => ({
-  resolvePublicShare: mocks.resolvePublicShare,
-  resolvePublicShareCards: mocks.resolvePublicShareCards,
-}));
-vi.mock("@/lib/canvas-store", () => ({
-  readCanvasDataForShare: mocks.readCanvasDataForShare,
-}));
+const mocks = vi.hoisted(() => ({ resolve: vi.fn() }));
+vi.mock("@/lib/note-share-server", () => ({ resolvePublicWhiteboard: mocks.resolve }));
 import { GET } from "./route";
 
 const params = { params: Promise.resolve({ token: "tok1234567890" }) };
 
-beforeEach(() => {
-  vi.clearAllMocks();
-  mocks.resolvePublicShare.mockResolvedValue({
-    token: "tok1234567890",
-    root: { id: "root", kind: "note", userId: "owner", title: "Root", icon: null, shareIncludeSubpages: true, shareExpiresAt: null },
-    page: { id: "board", kind: "whiteboard", userId: "owner" },
-    breadcrumbs: [],
-    children: [],
-  });
-});
+beforeEach(() => { vi.clearAllMocks(); });
 
 describe("GET /s/:token/scene", () => {
   it("returns live titles and summaries for in-tree cards and redacts out-of-tree cards", async () => {
-    mocks.readCanvasDataForShare.mockResolvedValue({
+    const data = {
       elements: [
         {
           id: "c-in",
@@ -52,8 +33,8 @@ describe("GET /s/:token/scene", () => {
         },
         { id: "t-out", type: "text", containerId: "c-out", text: "🔒 Top Secret Salary Plan", originalText: "🔒 Top Secret Salary Plan", fontSize: 18 },
       ],
-    });
-    mocks.resolvePublicShareCards.mockResolvedValue({
+    };
+    const cards = {
       inTreePage: {
         id: "inTreePage",
         kind: "note",
@@ -62,17 +43,14 @@ describe("GET /s/:token/scene", () => {
         iconUrl: null,
         summary: "Public note summary text.",
       },
-    });
+    };
+    mocks.resolve.mockResolvedValue({ pageId: "board", data, cards });
 
     const response = await GET(new Request("https://notefable.com/s/tok1234567890/scene?page=board&lang=en"), params);
     expect(response.status).toBe(200);
     const json = await response.json();
 
-    expect(mocks.resolvePublicShareCards).toHaveBeenCalledWith(
-      "tok1234567890",
-      expect.objectContaining({ id: "root", userId: "owner" }),
-      ["inTreePage", "secretPrivateId"],
-    );
+    expect(mocks.resolve).toHaveBeenCalledWith("tok1234567890", "board");
 
     expect(json.cards).toEqual({
       inTreePage: {
@@ -101,7 +79,7 @@ describe("GET /s/:token/scene", () => {
   });
 
   it("returns 404 when share is unavailable or not a whiteboard", async () => {
-    mocks.resolvePublicShare.mockResolvedValue(null);
+    mocks.resolve.mockResolvedValue(null);
     const response = await GET(new Request("https://notefable.com/s/tok1234567890/scene"), params);
     expect(response.status).toBe(404);
   });

@@ -2,7 +2,7 @@ import { head, list, del } from "@vercel/blob";
 import { optionalEnv } from "@/lib/env";
 import { verifyUploadTicket } from "@/lib/chat-upload-ticket";
 import { AttachmentValidationError, validateAttachmentFiles } from "@/lib/files";
-import { readStoredImage, deleteStoredImage } from "@/lib/storage";
+import { readStoredImage, deleteStoredImage, sharesForeignStorage } from "@/lib/storage";
 import { MAX_UPLOAD_FILES } from "@/lib/upload-limits";
 import { msg } from "@/lib/i18n/translate";
 
@@ -69,7 +69,7 @@ export async function mapWithConcurrency<T, R>(items: readonly T[], limit: numbe
 
 // Reap abandoned uploads for this user on the next upload. Keep the scope narrow.
 export async function cleanupExpiredChatUploads(userId: string) {
-  if (!optionalEnv("BLOB_READ_WRITE_TOKEN")) return;
+  if (!optionalEnv("BLOB_READ_WRITE_TOKEN") || sharesForeignStorage()) return;
   let cursor: string | undefined;
   for (let page = 0; page < 3; page++) {
     const result = await list({ prefix: `chat-uploads/${userId}/`, limit: 1000, cursor });

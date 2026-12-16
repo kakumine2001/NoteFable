@@ -80,6 +80,10 @@ kakumine2001 / NoteFable
 
 不要只看域名。
 
+### 构建时的文件范围
+
+`next.config.ts` 为 API 及公开分享的封面和文件处理器排除移动端工程、商店素材、文档和评测目录，避免本地文件读取逻辑使它们进入函数包。正式部署读取私有 Blob，公开分享仍按链接范围校验。聊天查找仅在打开时将原生 `::highlight()` 规则交给浏览器。
+
 ### 按需触发 PR Preview（节省 Hobby 部署次数）
 
 Vercel 免费版（Hobby）按**每天 100 次创建的部署**限流；Vercel 自带的 Ignored Build Step 仍会先创建部署再取消，照样扣额度，且 Neon 集成在每个新分支首次 Preview 时会先取消初始构建以复制独立分支库再重新部署（占 2 次额度）。
@@ -209,7 +213,7 @@ NoteFable 的表固定放在 `notefable` schema：`src/lib/database-url.ts` 的 
 
 `scripts/prisma-migrate-retry.mjs` 在迁移前检查：数据库里别的 schema 已有 NoteFable 的表、`notefable` 却没有迁移记录时直接失败（否则 `prisma migrate deploy` 会新建一个空的 `notefable` schema，上线后看起来数据全没了）。
 
-本地开发连接独立的 Neon 分支 `local/notefable`（数据库 `neondb`，schema 同样是 `notefable`），不共享生产库。启动与迁移步骤见 [README](../../README.zh-CN.md#本地启动)。
+本地开发连接独立的 Neon 分支 `local/notefable`（数据库 `neondb`，schema 同样是 `notefable`），不共享生产库。启动与迁移步骤见 [本地开发指南](../setup.md#简体中文)。
 
 生产 `DATABASE_URL` 当前使用 Neon pooled endpoint。Node 运行时会将旧的 SSL 别名明确为 `verify-full`，保持证书与主机名验证；详见 [数据库连接说明](database.md#runtime-connection)。
 

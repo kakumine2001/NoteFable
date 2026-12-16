@@ -153,7 +153,7 @@ export function WhiteboardStylePanel({ ui, drawMode, compact, theme, actions, on
 
   const actionsButtons = (
     <div className="whiteboard-actions-row" role="toolbar" aria-label={t("Actions")}>
-      {multi && !ui.groupSelected && <IconAction label={t("Group")} onClick={() => run("group")}><Group size={15} /></IconAction>}
+      {ui.canGroup && <IconAction label={t("Group")} onClick={() => run("group")}><Group size={15} /></IconAction>}
       {ui.groupSelected && <IconAction label={t("Ungroup")} onClick={() => run("ungroup")}><Ungroup size={15} /></IconAction>}
       <IconAction label={t("Duplicate")} onClick={() => run("duplicateSelection")}><Copy size={15} /></IconAction>
       {!collapsed && <IconAction label={t("Flip horizontal")} onClick={() => run("flipHorizontal")}><FlipHorizontal2 size={15} /></IconAction>}

@@ -67,12 +67,12 @@
 "upload_tile_failed" = "فشل الرفع. حاول مرة أخرى.";
 "upload_attachment_failed" = "تعذّر رفع المرفق. يرجى المحاولة مرة أخرى.";
 "err_too_many" = "يمكنك إرفاق ما يصل إلى %1$d من الملفات لكل رسالة. أزِل %2$d للمتابعة.";
-"err_empty" = "الملف «%1$s» فارغ. اختر ملفاً يحتوي على بيانات.";
+"err_empty" = "الملف «⁨%1$s⁩» فارغ. اختر ملفاً يحتوي على بيانات.";
 "err_name_long" = "اسم ملف المرفق طويل جداً. أعد تسمية الملف وحاول مرة أخرى.";
-"err_unsupported" = "الملف «%1$s» غير مدعوم. اختر ملف PNG أو JPEG أو WEBP أو PDF أو ملفاً نصياً.";
+"err_unsupported" = "الملف «⁨%1$s⁩» غير مدعوم. اختر ملف PNG أو JPEG أو WEBP أو PDF أو ملفاً نصياً.";
 "err_model_images" = "لا يستطيع هذا النموذج قراءة الصور. اختر نموذجاً يدعم الصور أو فعّل «إنشاء صورة».";
-"err_file_large" = "يتجاوز حجم «%1$s» الحد الأقصى البالغ %2$s للملف الواحد. اختر ملفاً أصغر حجماً.";
-"err_total_large" = "يتجاوز إجمالي حجم المرفقات %1$s. أزِل ملفاً أو اختر ملفات أصغر حجماً.";
+"err_file_large" = "يتجاوز حجم «⁨%1$s⁩» الحد الأقصى البالغ ⁦%2$s⁩ للملف الواحد. اختر ملفاً أصغر حجماً.";
+"err_total_large" = "يتجاوز إجمالي حجم المرفقات ⁦%1$s⁩. أزِل ملفاً أو اختر ملفات أصغر حجماً.";
 "err_slots_full" = "تم استخدام جميع خانات المرفقات (%1$d). أزِل ملفاً قبل إضافة ملف آخر.";
 "err_one_more" = "يمكنك إضافة ملف واحد آخر (بحد أقصى %1$d لكل رسالة). لم تتم إضافة أي من هذه الملفات (%2$d). اختر عدداً أقل من الملفات.";
 "err_some_more" = "يمكنك إضافة %1$d من الملفات الأخرى (بحد أقصى %2$d لكل رسالة). لم تتم إضافة أي من هذه الملفات (%3$d). اختر عدداً أقل من الملفات.";
@@ -154,7 +154,7 @@
 "signin_email_hint" = "سنرسل إليك رمزاً مكوّناً من 6 أرقام عبر البريد الإلكتروني. لا حاجة إلى كلمة مرور.";
 "back" = "رجوع";
 "signin_check_email" = "تحقق من بريدك الإلكتروني";
-"signin_code_sent" = "أرسلنا رمزاً مكوّناً من 6 أرقام إلى %1$s. تنتهي صلاحيته خلال 10 دقائق.";
+"signin_code_sent" = "أرسلنا رمزاً مكوّناً من 6 أرقام إلى ⁨%1$s⁩. تنتهي صلاحيته خلال 10 دقائق.";
 "signin_code" = "رمز مكوّن من 6 أرقام";
 "signin_signing_in" = "جارٍ تسجيل الدخول…";
 "signin_no_code" = "لم يصلك الرمز؟";
@@ -171,7 +171,7 @@
 "acct_remove_photo" = "إزالة صورتي";
 "acct_use_google_photo" = "استخدام صورة Google";
 "acct_choose_image" = "اختر ملف صورة.";
-"acct_photo_too_big" = "اختر صورة بحجم أقل من 10 MB.";
+"acct_photo_too_big" = "اختر صورة بحجم أقل من ⁦10 MB⁩.";
 "acct_upload_failed" = "تعذّر رفع تلك الصورة. حاول مرة أخرى.";
 "acct_upload_offline" = "تعذّر رفع تلك الصورة. تحقق من اتصالك بالإنترنت وحاول مرة أخرى.";
 "acct_crop_preview" = "معاينة الصورة. اسحبها أو استخدم مفاتيح الأسهم لتحريكها.";
@@ -227,7 +227,7 @@
 "activity_one_project_note" = "صفحة مشروع واحدة";
 "activity_project_notes" = "%1$s من صفحات المشروع";
 "activity_project_instructions" = "تعليمات المشروع";
-"activity_more" = "+%1$s أخرى";
+"activity_more" = "⁦+%1$s⁩ أخرى";
 "activity_instructions" = "التعليمات";
 "activity_one_reference_note" = "صفحة مرجعية واحدة";
 "activity_reference_notes" = "%1$s من الصفحات المرجعية";
@@ -499,8 +499,8 @@
 "note_import_failed" = "تعذّر استيراد ملفات Markdown.";
 "note_import_too_many" = "يمكنك استيراد ما يصل إلى %1$d ملفات في المرة الواحدة.";
 "note_import_bad_type" = "يمكن استيراد ملفات Markdown (.md و.markdown و.txt) فقط.";
-"note_import_file_too_large" = "يتجاوز محتوى الملاحظة 1 MiB.";
-"note_import_too_large" = "يتجاوز الاستيراد 4 MB.";
+"note_import_file_too_large" = "يتجاوز محتوى الملاحظة ⁦1 MiB⁩.";
+"note_import_too_large" = "يتجاوز الاستيراد ⁦4 MB⁩.";
 "import_to" = "استيراد إلى";
 
 /* strings_plan.xml */
@@ -516,7 +516,7 @@
 "plan_past_due" = "فشلت عملية الدفع الأخيرة. حدّث وسيلة الدفع للاحتفاظ باشتراك Pro.";
 "plan_load_failed" = "تعذّر تحميل خطتك.";
 "plan_offer_title" = "NoteFable Pro · %1$s شهرياً";
-"plan_offer_body" = "%1$s من الرسائل و%2$d من عمليات توليد الصور شهرياً، و%3$s من مساحة التخزين. يمكنك الإلغاء في أي وقت.";
+"plan_offer_body" = "%1$s من الرسائل و%2$d من عمليات توليد الصور شهرياً، و⁦%3$s⁩ من مساحة التخزين. يمكنك الإلغاء في أي وقت.";
 "plan_upgrade" = "الترقية إلى Pro";
 "plan_manage_play" = "إدارة الاشتراك على Google Play";
 "plan_welcome" = "مرحباً بك في NoteFable Pro";
@@ -531,9 +531,9 @@
 "plan_storage" = "التخزين";
 "plan_storage_help" = "تتحرر مساحة الملفات المحذوفة بعد نحو أسبوع. تظل الملفات الموجودة في سلة المهملات أو سجل الإصدارات محسوبة.";
 "storage_limit_title" = "مساحة التخزين غير كافية";
-"storage_limit_used" = "لقد استخدمت %1$s من %2$s.";
-"storage_limit_sign_in" = "سجّل الدخول للحصول على %1$s من مساحة التخزين.";
-"storage_limit_upgrade" = "احصل على %1$s من مساحة التخزين مع Pro مقابل %2$s شهرياً.";
+"storage_limit_used" = "لقد استخدمت ⁦%1$s⁩ من ⁦%2$s⁩.";
+"storage_limit_sign_in" = "سجّل الدخول للحصول على ⁦%1$s⁩ من مساحة التخزين.";
+"storage_limit_upgrade" = "احصل على ⁦%1$s⁩ من مساحة التخزين مع Pro مقابل %2$s شهرياً.";
 "storage_limit_delete" = "احذف الملفات التي لم تعد بحاجة إليها لتحرير مساحة.";
 "plan_manage_app_store" = "إدارة اشتراك App Store";
 "acct_delete_app_store_notice" = "حذف حساب NoteFable لا يلغي اشتراك App Store. ألغِ الاشتراك في App Store لتجنب تجديده.";
@@ -574,7 +574,7 @@
 "search_results" = "نتائج البحث";
 "search_speaker_you" = "أنت: ";
 "search_speaker_notefable" = "NoteFable: ";
-"search_in_file" = "في %1$s";
+"search_in_file" = "في ⁨%1$s⁩";
 
 /* strings_share.xml */
 "share_action" = "مشاركة";
@@ -681,14 +681,14 @@
 "sb_upload_file_sub" = "PDF أو نص أو شيفرة أو صورة";
 "sb_workspace_pages_sub" = "ملاحظات أو ألواح بيضاء أو شرائح";
 "sb_knowledge_empty_hint" = "ارفع ملفات، أو أنشئ صفحات في هذا المشروع، أو اربط صفحات من مساحة العمل حتى تتمكن كل محادثة هنا من الرجوع إليها.";
-"sb_file_too_large" = "يجب ألا يتجاوز حجم الملف 4 MB.";
+"sb_file_too_large" = "يجب ألا يتجاوز حجم الملف ⁦4 MB⁩.";
 "sb_project_files_limit" = "يمكن أن يحتوي المشروع على %1$d ملفات كحد أقصى.";
 "sb_image_label" = "صورة";
 "sb_one_project_file" = "ملف مشروع واحد";
 "sb_n_project_files" = "%1$s من ملفات المشروع";
 "sb_err_upload_project_file" = "تعذر رفع الملف. يرجى المحاولة مرة أخرى.";
 "sb_err_delete_project_file" = "تعذرت إزالة الملف.";
-"sb_download_name" = "تنزيل %1$s";
+"sb_download_name" = "تنزيل ⁨%1$s⁩";
 "sb_open_project" = "فتح المشروع";
 "sb_uploaded_files" = "الملفات المرفوعة";
 "sb_pages_in_project" = "صفحات هذا المشروع";

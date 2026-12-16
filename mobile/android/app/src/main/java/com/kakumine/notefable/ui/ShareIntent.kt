@@ -36,15 +36,19 @@ fun extractShareIntent(context: Context, intent: Intent?, scope: CoroutineScope)
     if (text.isEmpty() && uris.isEmpty()) return null
     if (uris.isEmpty()) return IncomingShareRequest(text)
     val app = context.applicationContext
-    val files = scope.async(Dispatchers.IO) { readSharedBatch(app, uris) }
+    val fallbackType = concreteShareMimeType(intent.type)
+    val files = scope.async(Dispatchers.IO) { readSharedBatch(app, uris, fallbackType) }
     return IncomingShareRequest(text) { files.await() }
 }
+
+internal fun concreteShareMimeType(raw: String?): String? =
+    raw?.trim()?.lowercase()?.takeIf { it.contains('/') && !it.endsWith("/*") && it != "*/*" }
 
 /**
  * 批量拷进缓存：超过附件数量上限（10 个）或累计大小上限（100 MiB）时不把整批巨量文件落盘，
  * 只带上足够让 `selectionError` 报出原有提示的占位信息。
  */
-internal fun readSharedBatch(context: Context, uris: List<Uri>): List<LocalFile> {
+internal fun readSharedBatch(context: Context, uris: List<Uri>, fallbackType: String? = null): List<LocalFile> {
     if (uris.size > MAX_UPLOAD_FILES) {
         return uris.mapIndexed { index, uri -> LocalFile(uri.toString(), "file-${index + 1}", "application/octet-stream", 1L) }
     }
@@ -52,17 +56,17 @@ internal fun readSharedBatch(context: Context, uris: List<Uri>): List<LocalFile>
     var cumulativeBytes = 0L
     for (uri in uris) {
         if (cumulativeBytes > MAX_UPLOAD_TOTAL_BYTES) {
-            out += readSharedMetadataOnly(context, uri) ?: continue
+            out += readSharedMetadataOnly(context, uri, fallbackType) ?: continue
             continue
         }
-        val file = readSharedFile(context, uri) ?: continue
+        val file = readSharedFile(context, uri, fallbackType) ?: continue
         cumulativeBytes += file.size
         out += file
     }
     return out
 }
 
-private fun readSharedMetadataOnly(context: Context, uri: Uri): LocalFile? = runCatching {
+private fun readSharedMetadataOnly(context: Context, uri: Uri, fallbackType: String? = null): LocalFile? = runCatching {
     val resolver = context.contentResolver
     var name = ""
     var size = -1L
@@ -75,6 +79,7 @@ private fun readSharedMetadataOnly(context: Context, uri: Uri): LocalFile? = run
     if (name.isEmpty()) name = uri.lastPathSegment?.substringAfterLast('/').orEmpty()
     val type = (resolver.getType(uri)
         ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+        ?: fallbackType
         ?: "application/octet-stream").lowercase()
     LocalFile(uri.toString(), name.ifEmpty { "file" }, type, if (size > 0) size else 1L)
 }.getOrNull()
@@ -103,7 +108,7 @@ private fun shareUris(intent: Intent): List<Uri> {
 private val DIRECT_IMAGE_TYPES = setOf("image/png", "image/jpeg", "image/webp")
 
 /** 把一个分享来的文件读进缓存。过大的文件不写入，只带上真实的大小，由附件校验报“超过上限”。读不出来返回 null。 */
-internal fun readSharedFile(context: Context, uri: Uri): LocalFile? = runCatching {
+internal fun readSharedFile(context: Context, uri: Uri, fallbackType: String? = null): LocalFile? = runCatching {
     val resolver = context.contentResolver
     var name = ""
     var size = -1L
@@ -116,10 +121,11 @@ internal fun readSharedFile(context: Context, uri: Uri): LocalFile? = runCatchin
     if (name.isEmpty()) name = uri.lastPathSegment?.substringAfterLast('/').orEmpty()
     val type = (resolver.getType(uri)
         ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+        ?: fallbackType
         ?: "application/octet-stream").lowercase()
     // 大小不明的来源：读一遍数出来，超过单个文件上限就不再往下读。
     if (size < 0) size = resolver.openInputStream(uri)?.use { countUpTo(it, MAX_UPLOAD_FILE_BYTES + 1) } ?: 0L
-    if (size > MAX_UPLOAD_FILE_BYTES) return@runCatching LocalFile(uri.toString(), name, type, size)
+    if (size > MAX_UPLOAD_FILE_BYTES) return@runCatching LocalFile(uri.toString(), name.ifEmpty { "file" }, type, size)
 
     if (type.startsWith("image/") && type !in DIRECT_IMAGE_TYPES) {
         // HEIC、GIF 等模型读不了的图片：和 iOS 一样转成 JPEG。转不了就按原样交给附件校验（会提示不支持）。
@@ -148,7 +154,7 @@ internal fun readSharedFile(context: Context, uri: Uri): LocalFile? = runCatchin
     } ?: return@runCatching null
     if (copied > MAX_UPLOAD_FILE_BYTES) {
         runCatching { resolver.delete(target, null, null) }
-        return@runCatching LocalFile(uri.toString(), name, type, copied)
+        return@runCatching LocalFile(uri.toString(), name.ifEmpty { "file" }, type, copied)
     }
     LocalFile(target.toString(), name.ifEmpty { target.lastPathSegment.orEmpty() }, type, cachedSize(context, target))
 }.getOrNull()

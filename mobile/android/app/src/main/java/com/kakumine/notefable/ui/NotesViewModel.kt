@@ -5,7 +5,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
+import com.kakumine.notefable.BuildConfig
 import com.kakumine.notefable.NoteFableApp
+import com.kakumine.notefable.data.AiGenerateFallback
+import com.kakumine.notefable.data.AiGenerateIdentity
 import com.kakumine.notefable.data.AiGenerateTarget
 import com.kakumine.notefable.data.ApiException
 import com.kakumine.notefable.data.ChatProjectSummary
@@ -38,6 +41,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonElement
 import kotlinx.coroutines.sync.withLock
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import java.util.UUID
 
 /** 抽屉和首页在看聊天还是笔记（网页的 Chat / Note 切换）。 */
 enum class Workspace { Chat, Notes }
@@ -104,9 +109,29 @@ data class SlidesWizardUi(
 data class AiGenerateUi(
     val target: AiGenerateTarget,
     val request: Int,
+    val owner: AiGenerateIdentity,
     val editor: String? = null,
     val shown: Boolean = false,
-)
+    val dispatched: Boolean = false,
+) {
+    // 第一次设备 Cookie 可能在交付或打开回执前才到。只补一次，不能让下一次重建重新认领。
+    internal fun forOwner(now: AiGenerateIdentity): AiGenerateUi? = when {
+        owner == now -> this
+        owner.allows(now) -> copy(owner = now)
+        else -> null
+    }
+
+    // 顶层输入只交付一次，避免覆盖网页里改过的内容或大纲。网页接手前即使多次重建，也保留同一份备份。
+    internal fun forRecovery() = if (dispatched) this else copy(
+        dispatched = true,
+        target = AiGenerateTarget(
+            groupId = target.groupId,
+            parentId = target.parentId,
+            openId = target.openId,
+            fallback = target.openId?.let { AiGenerateFallback(target.kind, target.prompt) },
+        ),
+    )
+}
 
 /**
  * 开着的 PowerPoint（.pptx）导入窗口（#154）。窗口本身是网页（常驻 /note-embed WebView 里的 `notefableEmbed.pptxImport`）。
@@ -352,6 +377,10 @@ class NotesViewModel(
     private val noteIcons: com.kakumine.notefable.data.NoteIconBackend = com.kakumine.notefable.data.NoteIconBackend { _, _ -> error("no icon backend") },
     /** 工作区页面列表的磁盘缓存（data/PersistentCache.kt）；null 时不用（测试）。页面正文的缓存在 /note-embed 的网页里。 */
     private val dataCache: PersistentCache? = null,
+    private val aiGenerateIdentity: () -> AiGenerateIdentity = {
+        val token = dataCache?.token()
+        AiGenerateIdentity(token?.epoch ?: 0, token?.identity, signedIn = false)
+    },
 ) : ViewModel() {
     private val _state = MutableStateFlow(
         NotesUiState(
@@ -392,6 +421,9 @@ class NotesViewModel(
 
     /** 有页面移进回收站时通知侧栏清理项目详情缓存中的已删页面。 */
     var onPagesTrashedSidebar: ((Collection<String>) -> Unit)? = null
+
+    /** 回答行的打开链接只在确认页面已移除时失效；网络错误不算。 */
+    var onAnswerPageAvailability: ((Set<String>, Boolean) -> Unit)? = null
 
     /** 页面创建、移动、改名、恢复等变更时通知侧栏刷新项目详情与计数。 */
     var onWorkspacePagesChanged: ((refreshSummary: Boolean) -> Unit)? = null
@@ -465,6 +497,7 @@ class NotesViewModel(
 
     /** 账号和缓存存的时候不同、缓存清掉了：磁盘来的列表不再显示，重新读。 */
     private fun onCacheWiped() {
+        dismissAiGenerate()
         if (pagesFromServer || !_state.value.loaded) return
         _state.update { it.copy(pages = emptyList(), loaded = false, loading = true) }
         refresh()
@@ -525,6 +558,7 @@ class NotesViewModel(
         clearShareCache()
         pickerPagesCache = pickerPagesCache?.filterNot { it.id in removed }
         onPagesTrashedSidebar?.invoke(removed)
+        onAnswerPageAvailability?.invoke(removed, false)
     }
 
     /** 改动完成后调用：还是同一个身份才把结果写进界面，并记一次改动。 */
@@ -599,8 +633,9 @@ class NotesViewModel(
         linkJob?.cancel()
         trashJob?.cancel()
         trashActionJobs.toList().forEach { it.cancel() }
-        // 旧身份选好、还没选去处的导入文件不再导入（窗口随下面的新状态关掉）。
+        // 旧身份选好、还没选去处的导入文件和暂存导出内容不再保留（窗口随下面的新状态关掉）。
         pendingImport = null
+        heldExport = null
         clearShareCache()
         trashCache = null
         trashMutationSeq++
@@ -730,7 +765,10 @@ class NotesViewModel(
                 }
                 val now = _state.value
                 // 等待期间用户去了别处（回到聊天、打开了别的笔记）就不再打开。
-                if (now.workspace == Workspace.Notes && now.open == null && now.pages.any { it.id == id }) openNote(id)
+                if (now.workspace == Workspace.Notes && now.open == null) {
+                    if (now.pages.any { it.id == id }) openNote(id)
+                    else if (now.pagesConfirmed && now.error == null) onAnswerPageAvailability?.invoke(setOf(id), false)
+                }
             }
         }
     }
@@ -796,7 +834,14 @@ class NotesViewModel(
     fun onEditorReady(editor: String, pageId: String, title: String, icon: String?, kind: PageKind? = null, version: Int? = null) {
         val open = _state.value.open
         if (open != null && open.editor == editor && open.id != pageId) {
-            _state.update { it.copy(open = open.copy(id = pageId, title = title, icon = icon, kind = kind ?: open.kind), saveState = null) }
+            // 另存为副本时 editor 不变，原页面的生成输入也不能由副本接管。
+            _state.update {
+                it.copy(
+                    open = open.copy(id = pageId, title = title, icon = icon, kind = kind ?: open.kind),
+                    saveState = null,
+                    aiGenerate = null,
+                )
+            }
             refresh()
             return
         }
@@ -839,6 +884,7 @@ class NotesViewModel(
     /** 笔记不存在、不属于自己、已在回收站或保存时发现已被删：直接关掉（草稿留在 WebView 里），刷新列表。 */
     fun onEditorMissing(editor: String) {
         if (_state.value.open?.editor != editor) return
+        onAnswerPageAvailability?.invoke(setOf(pageOf(editor)), false)
         _state.update { it.copy(open = null, saveState = null) }
         refresh()
     }
@@ -1209,17 +1255,45 @@ class NotesViewModel(
     /** 从工作区或侧栏打开统一 AI 生成面板：画面上有编辑器时盖在它上面，否则开全屏画面。 */
     fun openAiGenerate(target: AiGenerateTarget = AiGenerateTarget()) {
         val request = ++aiGenerateRequests
-        _state.update { it.copy(aiGenerate = AiGenerateUi(target, request, editor = it.visibleEditor), slidesWizard = null, pptxImport = null) }
+        val openId = if (target.kind != null || !target.prompt.isNullOrBlank()) UUID.randomUUID().toString() else null
+        val fresh = target.copy(openId = openId, fallback = null)
+        val owner = aiGenerateIdentity()
+        _state.update {
+            it.copy(
+                aiGenerate = AiGenerateUi(fresh, request, owner, editor = it.visibleEditor),
+                slidesWizard = null,
+                pptxImport = null,
+            )
+        }
+    }
+
+    /** 在脚本交给 WebView 前就消耗首次启动参数。回执丢失、渲染进程退出或 Activity 重建后只能恢复面板。 */
+    internal fun takeAiGenerateTarget(request: Int): AiGenerateTarget? {
+        while (true) {
+            val state = _state.value
+            val current = state.aiGenerate?.takeIf { it.request == request && it.editor == state.visibleEditor }
+                ?: return null
+            val bound = current.forOwner(aiGenerateIdentity())
+            if (_state.compareAndSet(state, state.copy(aiGenerate = bound?.forRecovery()))) return bound?.target
+        }
     }
 
     fun onAiGenerateShown(request: Int) = _state.update { state ->
-        val current = state.aiGenerate?.takeIf { it.request == request } ?: return@update state
-        state.copy(aiGenerate = current.copy(shown = true))
+        // 还没交付脚本就收到的 open 属于上一次打开。
+        val current = state.aiGenerate?.takeIf { it.request == request && it.dispatched } ?: return@update state
+        state.copy(aiGenerate = current.forOwner(aiGenerateIdentity())?.copy(shown = true))
     }
 
     fun onAiGenerateOpened(editor: String?) {
         val current = _state.value.aiGenerate ?: return
         if (current.editor == editor) onAiGenerateShown(current.request)
+    }
+
+    fun onAiGenerateReady(editor: String?, openId: String) = _state.update { state ->
+        val current = state.aiGenerate?.takeIf {
+            it.editor == editor && it.editor == state.visibleEditor && it.target.openId == openId && it.target.fallback != null
+        } ?: return@update state
+        state.copy(aiGenerate = current.forOwner(aiGenerateIdentity())?.copy(target = current.target.copy(openId = null, fallback = null)))
     }
 
     fun onAiGenerateClosed() = _state.update { if (it.aiGenerate?.shown == true) it.copy(aiGenerate = null) else it }
@@ -1736,6 +1810,7 @@ class NotesViewModel(
             trashMutationSeq++
             clearShareCache()
             trashCache = trashCache?.filterNot { it.id in restoredIds }
+            onAnswerPageAvailability?.invoke(restoredIds, true)
             _state.update { s ->
                 s.copy(
                     pages = restored.fold(s.pages) { pages, page -> upsert(pages, page) },
@@ -1836,7 +1911,10 @@ class NotesViewModel(
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
                 val app = extras[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as NoteFableApp
-                return NotesViewModel(app.api, PrefsNotesPrefs(app), com.kakumine.notefable.data.NoteIconApi(app.api.http), app.dataCache) as T
+                val site = BuildConfig.BASE_URL.toHttpUrl()
+                return NotesViewModel(app.api, PrefsNotesPrefs(app), com.kakumine.notefable.data.NoteIconApi(app.api.http), app.dataCache) {
+                    app.api.identityGate.aiGenerateIdentity(app.cookieJar.loadForRequest(site))
+                } as T
             }
         }
     }

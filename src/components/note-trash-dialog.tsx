@@ -18,6 +18,7 @@ import { useT } from "@/components/i18n-provider";
 import { createTranslator, msg, type Translate } from "@/lib/i18n/translate";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
+import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -30,12 +31,12 @@ export function trashTimeLabel(item: Pick<NoteTrashItem, "deletedAt" | "purgeAt"
   return `${deleted} · ${left <= 0 ? t("removing soon") : left === 1 ? t("1 day left") : t("{count} days left", { count: left })}`;
 }
 
-async function trashRequest(url: string, method = "GET") {
+async function trashRequest(url: string, method = "GET", isCurrent?: () => boolean) {
   let response: Response;
   try {
     response = await fetch(url, { method, cache: "no-store" });
   } finally {
-    if (method.toUpperCase() !== "GET") markWorkspacePageListMutated();
+    if (method.toUpperCase() !== "GET" && (isCurrent?.() ?? true)) markWorkspacePageListMutated();
   }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(typeof data.error === "string" && data.error ? data.error : msg("Trash request failed. Please try again."));
@@ -84,19 +85,23 @@ export function NoteTrashDialog({ onClose }: { onClose: () => void }) {
     return () => { cancelled = true; };
   }, [attempt]);
 
-  async function run(work: () => Promise<void>) {
+  async function run(work: (sameIdentity: () => boolean) => Promise<void>) {
     if (locked.current || !verified) return;
+    const identityRev = getIdentityRevision();
+    const sameIdentity = () => isIdentityCurrent(identityRev);
+    if (!sameIdentity()) return;
     locked.current = true;
     setBusy(true);
     setError("");
-    try { await work(); }
-    catch (caught) { setError(caught instanceof Error ? caught.message : msg("Something went wrong. Please try again.")); }
-    finally { locked.current = false; setBusy(false); }
+    try { await work(sameIdentity); }
+    catch (caught) { if (sameIdentity()) setError(caught instanceof Error ? caught.message : msg("Something went wrong. Please try again.")); }
+    finally { if (sameIdentity()) { locked.current = false; setBusy(false); } }
   }
 
-  const restore = (item: NoteTrashItem) => run(async () => {
+  const restore = (item: NoteTrashItem) => run(async (sameIdentity) => {
     const epoch = getDialogCacheEpoch();
-    const data = await trashRequest(`/api/pages/trash/${item.id}`, "POST");
+    const data = await trashRequest(`/api/pages/trash/${item.id}`, "POST", sameIdentity);
+    if (!sameIdentity()) return;
     // 一覧（サイドバー）へ加える。ここで外すのは、戻した 1 件だけ。
     // 一緒にゴミ箱へ入っていたサブページもまとめて戻るので、すべてを一覧へ加える。
     const restored = (Array.isArray(data.pages) && data.pages.length ? data.pages : [data.page]) as NotePageSummary[];
@@ -106,9 +111,10 @@ export function NoteTrashDialog({ onClose }: { onClose: () => void }) {
     setItems((current) => current?.filter((entry) => !restoredIds.has(entry.id)) ?? current);
   });
 
-  const deleteForever = (item: NoteTrashItem) => run(async () => {
+  const deleteForever = (item: NoteTrashItem) => run(async (sameIdentity) => {
     const epoch = getDialogCacheEpoch();
-    const data = await trashRequest(`/api/pages/trash/${item.id}`, "DELETE");
+    const data = await trashRequest(`/api/pages/trash/${item.id}`, "DELETE", sameIdentity);
+    if (!sameIdentity()) return;
     setConfirm(null);
     // ゴミ箱にあったサブページも一緒に消える（別の時刻に捨てた子は一覧に別に出ている）。
     const removed = new Set<string>([item.id, ...(Array.isArray(data?.ids) ? data.ids as string[] : [])]);
@@ -116,12 +122,13 @@ export function NoteTrashDialog({ onClose }: { onClose: () => void }) {
     setItems((current) => current?.filter((entry) => !removed.has(entry.id)) ?? current);
   });
 
-  const emptyTrash = () => run(async () => {
+  const emptyTrash = () => run(async (sameIdentity) => {
     // 確認で見せた一覧（新しい順）の最後に捨てたものまで。確認の間に別のタブが捨てたノートは消さない。
     const newest = items?.[0]?.deletedAt;
     if (!newest) return;
     const epoch = getDialogCacheEpoch();
-    await trashRequest(`/api/pages/trash?before=${encodeURIComponent(newest)}`, "DELETE");
+    await trashRequest(`/api/pages/trash?before=${encodeURIComponent(newest)}`, "DELETE", sameIdentity);
+    if (!sameIdentity()) return;
     setConfirm(null);
     mutateCachedTrash(() => [], epoch);
     setItems([]);

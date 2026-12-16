@@ -1,3 +1,4 @@
+import { safeSlice } from "@/lib/page-ai/clip";
 import { DEFAULT_TEXT_STYLE, newId, SLIDE_HEIGHT, SLIDE_WIDTH, type ImageElement, type LineElement, type ShapeElement, type ShapeKind, type TableElement, type TextElement, type WhiteboardElement } from "@/lib/slides/model";
 import { richDocFromText } from "@/lib/slides/rich-text";
 
@@ -56,9 +57,9 @@ export function createWhiteboardElement(frame: {
     h,
     rotation: 0,
     src: frame.src,
-    pageId: frame.pageId.slice(0, 64),
-    frameId: frame.frameId.slice(0, 120),
-    frameName: frame.frameName.slice(0, 200),
+    pageId: safeSlice(frame.pageId, 64),
+    frameId: safeSlice(frame.frameId, 120),
+    frameName: safeSlice(frame.frameName, 200),
     ...(typeof frame.sourceVersion === "number" && Number.isSafeInteger(frame.sourceVersion) && frame.sourceVersion >= 0
       ? { sourceVersion: frame.sourceVersion }
       : {}),
@@ -74,5 +75,5 @@ export function createImageElement(src: string, naturalWidth: number, naturalHei
   w = Math.round(w);
   h = Math.round(h);
   const position = at ? { x: Math.round(Math.min(SLIDE_WIDTH - w, Math.max(0, at.x - w / 2))), y: Math.round(Math.min(SLIDE_HEIGHT - h, Math.max(0, at.y - h / 2))) } : center(w, h);
-  return { id: newId(), type: "image", ...position, w, h, rotation: 0, src, alt: alt.slice(0, 500), fit: "cover", radius: 0 };
+  return { id: newId(), type: "image", ...position, w, h, rotation: 0, src, alt: safeSlice(alt, 500), fit: "cover", radius: 0 };
 }

@@ -19,12 +19,96 @@ object SearchFold {
         listOf(0x2010, 0x2011, 0x2012, 0x2013, 0x2014, 0x2015, 0x2212).forEach { put(it.toChar(), '-') }
     }
 
-    /** NFKC 下会和前一个字合成的字：组合记号、半角浊点 / 半浊点、谚文字母的元音 / 收音（search-fold.ts 的 CONTINUATION）。 */
+    /** NFKC 下会和前一个字合成的字：组合记号、半角浊点 / 半浊点（search-fold.ts 的 CONTINUATION）。 */
     private fun isContinuation(codePoint: Int): Boolean {
         when (Character.getType(codePoint)) {
             Character.NON_SPACING_MARK.toInt(), Character.ENCLOSING_MARK.toInt(), Character.COMBINING_SPACING_MARK.toInt() -> return true
         }
-        return codePoint in 0x1160..0x11ff || codePoint in 0xd7b0..0xd7ff || codePoint == 0xff9e || codePoint == 0xff9f
+        return codePoint == 0xff9e || codePoint == 0xff9f
+    }
+
+    // 最多两个前置字母。只有 NFKC 后能合成一个音节时才并入，避免孤立元音或下个音节被连着高亮。
+    private fun joinsHangul(text: String, from: Int, at: Int, cp: Int): Boolean {
+        if (at - from > 2 || (cp !in 0x1161..0x1175 && cp !in 0x11a8..0x11c2 &&
+                cp !in 0x3131..0x3163 && cp !in 0xffa1..0xffdc)) return false
+        return Normalizer.normalize(text.substring(from, at + 1), Normalizer.Form.NFKC).length ==
+            Normalizer.normalize(text.substring(from, at), Normalizer.Form.NFKC).length
+    }
+
+    private fun isEmojiModifier(codePoint: Int): Boolean = codePoint in 0x1f3fb..0x1f3ff
+
+    private fun isRegionalIndicator(codePoint: Int): Boolean = codePoint in 0x1f1e6..0x1f1ff
+
+    private fun isTagSpec(codePoint: Int): Boolean = codePoint in 0xe0020..0xe007f
+
+    private fun isExtendedPictographic(codePoint: Int): Boolean {
+        if (codePoint in 0x1f000..0x1faff) return true
+        if (codePoint in 0x2600..0x27bf || codePoint in 0x2300..0x23ff || codePoint in 0x2b00..0x2bff) return true
+        if (codePoint == 0x00a9 || codePoint == 0x00ae || codePoint == 0x203c || codePoint == 0x2049) return true
+        return codePoint in 0x2190..0x21ff || codePoint in 0x25a0..0x25ff || codePoint == 0x3030 || codePoint == 0x303d || codePoint == 0x3297 || codePoint == 0x3299
+    }
+
+    /** 含肤色、国旗、标签序列或 ZWJ 的复合 Emoji（search-fold.ts 的 COMPLEX_EMOJI）。 */
+    private fun hasComplexEmoji(text: String): Boolean {
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            if (cp == 0x200d || isEmojiModifier(cp) || isRegionalIndicator(cp) || isTagSpec(cp)) return true
+            i += Character.charCount(cp)
+        }
+        return false
+    }
+
+    /**
+     * 按扩展字素簇（UAX #29：组合记号、半角浊点、谚文字母、肤色修饰符、国旗成对区域指示符、ZWJ 序列、标签序列、CRLF）切分。
+     * 不依赖平台 ICU 版本，JVM 单测与 Android API 26–36 行为一致。
+     */
+    private inline fun forEachGrapheme(text: String, emit: (start: Int, end: Int) -> Unit) {
+        if (text.isEmpty()) return
+        var from = 0
+        var at = 0
+        var prevCp = -1
+        var clusterHasEmoji = false
+        var riCount = 0
+        while (at < text.length) {
+            val cp = text.codePointAt(at)
+            val step = Character.charCount(cp)
+            val joins = if (at == from) {
+                true
+            } else {
+                when {
+                    prevCp == '\r'.code && cp == '\n'.code -> true
+                    isContinuation(cp) || joinsHangul(text, from, at, cp) || isEmojiModifier(cp) || isTagSpec(cp) -> true
+                    cp == 0x200d -> true
+                    prevCp == 0x200d && clusterHasEmoji && isExtendedPictographic(cp) -> true
+                    isRegionalIndicator(cp) && (riCount % 2 == 1) -> true
+                    else -> false
+                }
+            }
+            if (!joins) {
+                emit(from, at)
+                from = at
+                clusterHasEmoji = false
+                riCount = 0
+            }
+            if (isExtendedPictographic(cp)) clusterHasEmoji = true
+            if (isRegionalIndicator(cp)) riCount++ else if (!isContinuation(cp)) riCount = 0
+            prevCp = cp
+            at += step
+        }
+        if (at > from) emit(from, at)
+    }
+
+    private fun graphemeContaining(text: String, offset: Int): TextRange? {
+        if (offset < 0 || offset >= text.length) return null
+        var result: TextRange? = null
+        forEachGrapheme(text) { start, end ->
+            if (offset in start until end) {
+                result = TextRange(start, end)
+                return result
+            }
+        }
+        return result
     }
 
     private fun foldCluster(cluster: String): String {
@@ -32,16 +116,19 @@ object SearchFold {
         if (cluster.length == 1 && cluster[0].code < 0x80) return cluster.lowercase()
         val lowered = Normalizer.normalize(cluster, Normalizer.Form.NFKC).lowercase()
         val out = StringBuilder(lowered.length)
+        var hasVoicedMark = false
         for (char in lowered) {
             val code = char.code
-            out.append(
-                when {
-                    isHiragana(code) -> (code + KANA_OFFSET).toChar()
-                    else -> TYPOGRAPHY[char] ?: char
-                },
-            )
+            val mapped = when {
+                isHiragana(code) -> (code + KANA_OFFSET).toChar()
+                else -> TYPOGRAPHY[char] ?: char
+            }
+            if (mapped == '\u3099') hasVoicedMark = true
+            out.append(mapped)
         }
-        return out.toString()
+        val result = out.toString()
+        // わ + 浊点转成片假名（ワ + ゛）后再做一次 NFC 才合成单字 ヷ（与网页 search-fold.ts 一致）。
+        return if (hasVoicedMark) Normalizer.normalize(result, Normalizer.Form.NFC) else result
     }
 
     /** folded[i] 来自原文的 [starts[i], ends[i])（UTF-16 位置）。 */
@@ -59,17 +146,21 @@ object SearchFold {
                 ends.add(to)
             }
         }
-        var from = 0
-        var at = 0
-        while (at < text.length) {
-            val codePoint = text.codePointAt(at)
-            if (at > from && !isContinuation(codePoint)) {
-                flush(from, at)
-                from = at
+        if (hasComplexEmoji(text)) {
+            forEachGrapheme(text, ::flush)
+        } else {
+            var from = 0
+            var at = 0
+            while (at < text.length) {
+                val codePoint = text.codePointAt(at)
+                if (at > from && !isContinuation(codePoint) && !joinsHangul(text, from, at, codePoint)) {
+                    flush(from, at)
+                    from = at
+                }
+                at += Character.charCount(codePoint)
             }
-            at += Character.charCount(codePoint)
+            if (at > from) flush(from, at)
         }
-        if (at > from) flush(from, at)
         return FoldMap(folded.toString(), starts.toIntArray(), ends.toIntArray())
     }
 
@@ -144,16 +235,26 @@ object SearchFold {
     }
 
     private const val SNIPPET_CHARS = 160
+    private const val MAX_EDGE_CLUSTER = 32
 
     fun buildSearchSnippet(body: String?, terms: List<String>): String {
         val text = (body ?: "").replace(JS_WHITESPACE, " ").trim(::isJsWhitespace)
-        val at = findTermRanges(text, terms).firstOrNull()?.start ?: 0
-        var start = maxOf(0, at - SNIPPET_CHARS / 4)
-        var end = start + SNIPPET_CHARS
-        if (start > 0 && start < text.length && text[start].isLowSurrogate()) start--
-        if (end < text.length && text[end].isLowSurrogate()) end++
-        val sliceEnd = minOf(end, text.length)
-        return (if (start > 0) "…" else "") + text.substring(minOf(start, text.length), sliceEnd) + (if (end < text.length) "…" else "")
+        if (text.length <= SNIPPET_CHARS / 4) return text
+        val match = findTermRanges(text, terms).firstOrNull()
+        var start = maxOf(0, (match?.start ?: 0) - SNIPPET_CHARS / 4)
+        // 100 个音节可拆为 300 个字母，命中长度的上限不包含前面的上下文。
+        var end = maxOf(start + SNIPPET_CHARS, minOf(match?.end ?: 0, (match?.start ?: 0) + SNIPPET_CHARS * 2))
+        val left = graphemeContaining(text, start)
+        if (left != null && left.start < start) {
+            start = if (left.end - left.start <= MAX_EDGE_CLUSTER) left.start else left.end
+        }
+        val right = graphemeContaining(text, end)
+        if (right != null && right.start < end) {
+            end = if (right.end - right.start <= MAX_EDGE_CLUSTER) right.end else right.start
+        }
+        val sliceStart = minOf(start, text.length)
+        val sliceEnd = maxOf(sliceStart, minOf(end, text.length))
+        return (if (start > 0) "…" else "") + text.substring(sliceStart, sliceEnd) + (if (end < text.length) "…" else "")
     }
 
     /** 高亮用：把文字切成"命中 / 不命中"的片段（网页 search-dialog.tsx 的 splitHighlight）。 */

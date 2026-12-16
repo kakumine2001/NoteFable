@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
 import { getOrCreateUser } from "@/lib/auth";
 import { answerConversationUrl, answerToNoteContent } from "@/lib/answer-export";
-import { isSessionId, savedAtFrom } from "@/lib/answer-export-server";
+import { answerOrigin, isSessionId, savedAtFrom } from "@/lib/answer-export-server";
 import { buildTranscript, generatePageMarkdown, MAX_TRANSCRIPT_MESSAGES, PAGE_TIMEOUT_MS } from "@/lib/chat-page";
 import { msg } from "@/lib/i18n/translate";
 import { getModelRegistry, upstreamModelFor } from "@/lib/model-registry";
@@ -11,6 +11,7 @@ import { noteApiError } from "@/lib/note-api";
 import { createNotePage } from "@/lib/note-create";
 import { scheduleNoteEmbeddingSync } from "@/lib/note-embeddings";
 import { NoteValidationError, readNoteRequest, validateNoteContent } from "@/lib/note-document";
+import { translatorForRequest } from "@/lib/page-kind-errors";
 import { prisma } from "@/lib/prisma";
 import { clientNetworkKey, consumeUsage, refundUsage, usageLimitResponse, type UsageTicket } from "@/lib/usage-limits";
 
@@ -50,9 +51,9 @@ export async function POST(request: Request, context: RouteContext) {
     // 使うのは新しい方の発言だけなので、新しい順に上限 + 1 件まで読み、時系列に戻す（1 件多ければ、もっと古い発言がある）。
     const newest = await prisma.message.findMany({
       where: { sessionId, active: true, role: { in: ["USER", "ASSISTANT"] } },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      orderBy: [{ createdAt: "desc" }, { role: "desc" }, { id: "desc" }],
       take: MAX_TRANSCRIPT_MESSAGES + 1,
-      select: { role: true, content: true, attachments: { select: { filename: true } } },
+      select: { role: true, content: true, attachments: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { filename: true } } },
     });
     const earlierLeftOut = newest.length > MAX_TRANSCRIPT_MESSAGES;
     const transcript = buildTranscript(session.title, newest.slice(0, MAX_TRANSCRIPT_MESSAGES).reverse(), earlierLeftOut);
@@ -86,11 +87,10 @@ export async function POST(request: Request, context: RouteContext) {
     // 出力の上限で途中まで書いて止まったページも保存し、末尾が欠けたことを出典の段落に書く。
     const { title, blocks } = answerToNoteContent(generated.markdown, {
       conversationTitle: session.title,
-      conversationUrl: answerConversationUrl(new URL(request.url).origin, sessionId),
+      conversationUrl: answerConversationUrl(answerOrigin(request), sessionId),
       savedAt: savedAtFrom(body.savedOn),
-      subject: "page",
       cutOff: generated.cutOff,
-    });
+    }, translatorForRequest(request));
     const content = validateNoteContent({ title, icon: null, cover: null, coverPosition: null, blocks });
     // AI が書いたページなので、ページのメニューから AI の内容として報告できるようにする。
     const page = await createNotePage(user.id, content, { ai: true });

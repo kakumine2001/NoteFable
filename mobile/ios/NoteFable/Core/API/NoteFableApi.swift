@@ -532,7 +532,9 @@ final class NoteFableApi: ChatBackend, AccountBackend, NotesBackend, @unchecked 
 
     func appleSignInNonce() async throws -> String {
         let body: JSONValue = ["start": .bool(true)]
-        return try await http.send(try http.request("POST", "/api/native-auth/apple", json: body), as: NonceResponse.self).nonce
+        var request = try http.request("POST", "/api/native-auth/apple", json: body)
+        request.preparesAppleSignIn = true
+        return try await http.send(request, as: NonceResponse.self).nonce
     }
 
     func appleSignIn(code: String, name: String?) async throws {
@@ -559,14 +561,15 @@ final class NoteFableApi: ChatBackend, AccountBackend, NotesBackend, @unchecked 
         identityGate.reset()
     }
 
+    func resetSession(guest: Bool) {
+        if guest { cookieStore.removeWhere { $0.name.contains("authjs.session-token") } }
+        identityGate.reset()
+    }
+
     // 和网页的 next-auth signOut() 一样走 Auth.js 的 CSRF 流程；无论服务端是否成功，都删掉本地的会话 Cookie，
     // 会话是 JWT、服务端不存状态，本地删掉就等于退出。
     func signOut() async throws {
-        defer {
-            cookieStore.removeWhere { $0.name.contains("authjs.session-token") }
-            // 设备 Cookie 指向的是已绑定 Google 的用户，服务端会给下一个请求签发新的匿名身份：让它单独走。
-            identityGate.reset()
-        }
+        defer { resetSession(guest: true) }
         let csrf = try await http.getJson("/api/auth/csrf", as: CsrfResponse.self).csrfToken
         var request = try http.request("POST", "/api/auth/signout")
         request.body = .data(Data("csrfToken=\(ApiUrl.encode(csrf))&callbackUrl=\(ApiUrl.encode(baseUrl))".utf8))

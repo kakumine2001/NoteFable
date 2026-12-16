@@ -16,7 +16,7 @@ import { nativeCanEditPageMeta, postToNative } from "@/lib/native-bridge";
 import { MAX_NOTE_FILE_BYTES } from "@/lib/note-file-keys";
 import { StorageLimitError } from "@/lib/usage-plans";
 import { useMediaQuery } from "@/lib/use-media-query";
-import { connectWhiteboardActions, type WhiteboardActions } from "@/lib/whiteboard/excalidraw-bridge";
+import { canGroupSelection, connectWhiteboardActions, type WhiteboardActions } from "@/lib/whiteboard/excalidraw-bridge";
 import { exportWhiteboard, exportWhiteboardSelectionPng, type WhiteboardExportFormat } from "@/lib/whiteboard/export";
 import { expandWhiteboardSelection } from "@/lib/whiteboard/selection-capture";
 import type { PageSelection } from "@/lib/page-ai/types";
@@ -26,12 +26,13 @@ import { effectivePageCardOf, MAX_PAGE_CARD_BATCH, pageCardLabel, pageCardOf, pa
 import { importPdfPages, MAX_PDF_IMPORT_PAGES, type PdfImportResult } from "@/lib/whiteboard/pdf-import";
 import { pageFindMatches, registerPageFind } from "@/lib/page-find";
 import { consumeWhiteboardReveal, WHITEBOARD_REVEAL_EVENT, type WhiteboardRevealDetail } from "@/lib/whiteboard/reveal";
-import { fitStoredWhiteboard, generatedImageDataOf, isStoredFileUrl, sceneToStored, storedToScene, type StoredWhiteboard, type WhiteboardElement } from "@/lib/whiteboard/scene";
+import { fitStoredWhiteboard, generatedImageDataOf, isStoredFileUrl, sceneToStored, storedToScene, type StoredWhiteboard } from "@/lib/whiteboard/scene";
 import { hitTestGeneratedImage, placeSketchGeneratedImage, type SketchBounds } from "@/lib/whiteboard/sketch-to-image";
 import { MAX_CANVAS_BYTES, MAX_WHITEBOARD_ELEMENTS } from "@/lib/canvas-document";
 import { uploadWhiteboardImage } from "@/lib/whiteboard/upload";
 import { whiteboardToolbarLayout } from "@/lib/whiteboard/toolbar-fit";
 import { registerCanvasFlusher } from "@/lib/canvas-flush";
+import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 import { WhiteboardChrome, toolType, type WhiteboardTool, type WhiteboardUiState } from "@/components/whiteboard/whiteboard-ui";
 import { WhiteboardFormulaDialog, type WhiteboardFormulaResult } from "@/components/whiteboard/whiteboard-formula-dialog";
 import { WhiteboardLinkDialog } from "@/components/whiteboard/whiteboard-link-dialog";
@@ -46,7 +47,7 @@ import { applyMindmapChange, fitMindmapNodeToText, MindmapOverlay, templateLabel
 import {
   addMindmapChild, addMindmapSibling, collapsedMindmapNodes, collapseMindmapNode, deleteMindmapNodes, exceedsWhiteboardLimit, expandMindmapNode, expandWithFrameChildren,
   findMindmapNode, includesMindmapNode, liveMindmapNodeIds, mindmapCutExtras, mindmapDropTarget, mindmapFinder, mindmapRemovalCleanup, mindmapRootsOf, mindmapSelection,
-  remapMindmapDuplicateScene, reparentMindmapNode, setMindmapDirection,
+  prepareMindmapRestore, remapMindmapDuplicateScene, rememberHiddenBindings, reparentMindmapNode, setMindmapDirection,
   type MindmapChange, type SceneElement,
 } from "@/lib/whiteboard/mindmap/editing";
 import { MINDMAP_DATA_KEY, mindmapDataOf, type MindmapDirection } from "@/lib/whiteboard/mindmap/model";
@@ -245,6 +246,8 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
   }, []);
 
   // ---- 保存 ----
+  const initialBindings = useMemo(() => rememberHiddenBindings(asScene(initial.elements)), [initial]);
+  const hiddenBindings = useRef(initialBindings);
   const uploads = useRef(new Map<string, UploadState>());
   const uploadedUrls = useRef(new Map<string, { url: string; mimeType: string }>());
   // 開いた時からこの白板が持っている note-files のファイル（サーバーが持ち主を確かめ済み）。貼り付けで来た note-files の URL は、
@@ -301,8 +304,10 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
 
   // scene から保存の形を作って渡す。
   const emit = useCallback(({ elements, files, appState }: SceneRefs) => {
+    const scene = asScene(elements);
+    const bindings = hiddenBindings.current(scene);
     const { data: stored } = sceneToStored({
-      elements: elements as unknown as WhiteboardElement[],
+      elements: bindings.size ? scene.map((item) => bindings.has(item.id) ? { ...item, ...bindings.get(item.id) } : item) : scene,
       files: files as unknown as Parameters<typeof sceneToStored>[0]["files"],
       appState,
       uploaded: uploadedUrls.current,
@@ -455,6 +460,9 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
   }, [liveKey, scheduleSave]);
 
   const startUploads = useCallback((elements: readonly ExcalidrawElement[], files: BinaryFiles) => {
+    const identityRev = getIdentityRevision();
+    const sameIdentity = () => embedded || isIdentityCurrent(identityRev);
+    if (!sameIdentity()) return;
     const used = new Set(elements.filter((element) => !element.isDeleted && element.type === "image").map((element) => (element as { fileId?: string | null }).fileId).filter(Boolean));
     for (const [fileId, file] of Object.entries(files)) {
       // 自分の note-files の URL（保存済み・PDF の取り込み）でなければアップロードする。data: のほか、ほかの URL の画像
@@ -469,6 +477,7 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
         verifying.current.add(fileId);
         const check: Promise<void> = fetch(url, { cache: "no-store", credentials: "same-origin" }).then((response) => {
           void response.body?.cancel();
+          if (!sameIdentity()) return;
           if (!response.ok) throw new Error("unreadable");
           verifying.current.delete(fileId);
           knownFiles.current.add(fileId);
@@ -476,7 +485,7 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
           handUpload(fileId, { url, mimeType: file.mimeType });
         }).catch(() => {
           uploads.current.delete(fileId);
-          if (!mounted.current) return;
+          if (!mounted.current || !sameIdentity()) return;
           setNotice({ text: msg("This image can't be copied here.") });
           removeImagesOf(fileId);
         }).finally(() => { uploadTasks.current.delete(check); });
@@ -485,11 +494,12 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
       }
       uploads.current.set(fileId, { status: "uploading" });
       const task: Promise<void> = uploadWhiteboardImage(file.dataURL, file.mimeType, fileId).then((result) => {
+        if (!sameIdentity()) { uploads.current.delete(fileId); return; }
         uploads.current.set(fileId, { status: "done", ...result });
         uploadedUrls.current.set(fileId, result);
         handUpload(fileId, result);
       }).catch((error: unknown) => {
-        if (!mounted.current) { uploads.current.delete(fileId); return; }
+        if (!mounted.current || !sameIdentity()) { uploads.current.delete(fileId); return; }
         // 容量の上限は NotesWorkspace の案内（storage-limit-client）が出す。ここは画像を取り除くだけ。
         if (!(error instanceof StorageLimitError)) setNotice({ text: error instanceof Error && error.message ? error.message : msg("Upload failed. Try again.") });
         removeImagesOf(fileId);
@@ -498,7 +508,7 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
       }).finally(() => { uploadTasks.current.delete(task); });
       uploadTasks.current.add(task);
     }
-  }, [handUpload, removeImagesOf]);
+  }, [embedded, handUpload, removeImagesOf]);
 
   // ---- 画面の状態（自前のツールバー・パネルに出すもの）。変わった時だけ描き直す。 ----
   const uiKey = useRef("");
@@ -688,11 +698,16 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
   const runMindmap = useCallback((change: MindmapChange, roots: Iterable<string> = [], options?: { capture?: boolean }) => {
     if (!api || !mounted.current || !editableRef.current) return false;
     // 畳んだ枝を広げると要素の上限を超えるときは、知らせて何もしない（超えたままでは保存できない）。
-    if (exceedsWhiteboardLimit(asScene(api.getSceneElements()), change)) {
+    const elements = asScene(api.getSceneElements());
+    const prepared = prepareMindmapRestore(elements, change);
+    if (exceedsWhiteboardLimit(elements, prepared)) {
       setNotice({ text: msg("This branch can't be expanded: a whiteboard can hold up to {max} elements."), vars: { max: MAX_WHITEBOARD_ELEMENTS } });
       return false;
     }
-    const applied = applyMindmapChange(api, change, roots, options);
+    for (const [id, binding] of hiddenBindings.current(elements, prepared.restored)) {
+      prepared.patches.set(id, { ...prepared.patches.get(id), ...binding });
+    }
+    const applied = applyMindmapChange(api, prepared, roots, options);
     if (applied && change.edit) startEditingNode(change.edit, true);
     return applied !== null;
   }, [api, startEditingNode]);
@@ -1170,6 +1185,7 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
     if (touched.current || latestData.current === appliedData.current) return null;
     appliedData.current = latestData.current;
     const scene = storedToScene(latestData.current);
+    hiddenBindings.current = rememberHiddenBindings(scene.elements as SceneElement[]);
     for (const id of Object.keys(scene.files)) knownFiles.current.add(id);
     target.addFiles(Object.values(scene.files) as unknown as BinaryFileData[]);
     target.updateScene({ elements: scene.elements as unknown as ExcalidrawElement[], appState: scene.appState as Partial<AppState> as never, captureUpdate: CaptureUpdateAction.NEVER });
@@ -1238,17 +1254,14 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
 
   // ---- ロックの解除：押したロック中の要素（グループならその全部）を解除して選ぶ ----
   const unlockTarget = useCallback((target: string) => {
-    if (!api) return;
-    const elements = api.getSceneElementsIncludingDeleted();
-    const ids = elements.filter((element) => !element.isDeleted && (element.id === target || element.groupIds.includes(target))).map((element) => element.id);
-    if (!ids.length) return;
-    const unlocking = new Set(ids);
-    api.updateScene({
-      elements: elements.map((element) => unlocking.has(element.id) ? newElementWith(element, { locked: false }) : element),
-      appState: { activeLockedId: null, selectedElementIds: Object.fromEntries(ids.map((id) => [id, true])) } as unknown as Pick<AppState, "selectedElementIds">,
-      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
-    });
-  }, [api]);
+    if (!api || !actions?.has("toggleElementLock")) return;
+    const members = api.getSceneElements().filter((element) => element.id === target || element.groupIds.includes(target));
+    if (!members.some((element) => element.locked)) return;
+    // Excalidraw の解除操作に任せる。一時グループだけを外し、元のグループを選び直して、まとめて取り消せる。
+    const selectedElementIds = Object.fromEntries(members.map((element) => [element.id, true as const]));
+    flushSync(() => api.updateScene({ appState: { selectedElementIds, selectedGroupIds: {}, editingGroupId: null } }));
+    actions.run("toggleElementLock");
+  }, [api, actions]);
 
   // ---- リンクとページのカード ----
   const setLinkOnSelection = useCallback((link: string | null) => {
@@ -1469,6 +1482,9 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
 
   const importPdf = useCallback(async (file: File) => {
     if (!api || busy) return;
+    const identityRev = getIdentityRevision();
+    const sameIdentity = () => embedded || isIdentityCurrent(identityRev);
+    if (!sameIdentity()) return;
     setNotice(null);
     setBusy(t("Importing PDF…"));
     // 閉じたら（ページの切り替えなど）やめる：残りのページを描かず、閉じたエディターにも入れない。
@@ -1476,12 +1492,12 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
     pdfAbort.current = controller;
     try {
       const result = await importPdfPages(file, { signal: controller.signal, onProgress: (done, total) => setBusy(t("Importing page {done} of {total}…", { done: Math.min(done + 1, total), total })) });
-      if (controller.signal.aborted || !mounted.current) return;
+      if (controller.signal.aborted || !mounted.current || !sameIdentity()) return;
       insertPdf(result);
       // 途中のページで失敗した（容量の上限・通信など）ときは、そこまでのページだけが入っている。容量の上限は NotesWorkspace の案内も出る。
       if (result.failed !== undefined || result.total > MAX_PDF_IMPORT_PAGES) setNotice({ text: msg("Only the first {max} pages were imported."), vars: { max: result.pages.length } });
     } catch (error) {
-      if (controller.signal.aborted || !mounted.current) return;
+      if (controller.signal.aborted || !mounted.current || !sameIdentity()) return;
       // PDF を読むコード（pdf.js）をダウンロードできなかったときは、英語のエラー文ではなく再読み込みを勧める。
       if (!(error instanceof StorageLimitError)) {
         const message = error instanceof Error ? error.message : "";
@@ -1491,9 +1507,9 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
       }
     } finally {
       if (pdfAbort.current === controller) pdfAbort.current = null;
-      if (mounted.current) setBusy(null);
+      if (mounted.current && sameIdentity()) setBusy(null);
     }
-  }, [api, busy, insertPdf, t]);
+  }, [api, busy, embedded, insertPdf, t]);
 
   // ---- 選択したスケッチを浅色 PNG にして画像生成ダイアログを開く ----
   const startTurnIntoImage = useCallback(async () => {
@@ -1646,7 +1662,7 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
         const sceneX = (event.clientX - rect.left) / appState.zoom.value - appState.scrollX;
         const sceneY = (event.clientY - rect.top) / appState.zoom.value - appState.scrollY;
         const hit = hitTestFormulaElement(api.getSceneElements(), { x: sceneX, y: sceneY });
-        if (!hit) return;
+        if (!hit || actions?.hitId(sceneX, sceneY) !== hit.id) return;
         event.preventDefault();
         event.stopPropagation();
         setFormulaDialog({ mode: "edit", elementId: hit.id, initialLatex: hit.latex });
@@ -1796,6 +1812,7 @@ function deriveUiState(selected: readonly NonDeletedExcalidrawElement[], appStat
     toolLocked: appState.activeTool.locked,
     selectedCount: selected.length,
     selectedTypes: [...new Set(selected.map((element) => element.type))].sort(),
+    canGroup: canGroupSelection(selected, appState.editingGroupId),
     groupSelected: Object.keys(appState.selectedGroupIds ?? {}).some((id) => appState.selectedGroupIds[id]),
     allLocked: selected.length > 0 && selected.every((element) => element.locked),
     editingText: Boolean(appState.editingTextElement),

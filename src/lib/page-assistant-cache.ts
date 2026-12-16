@@ -296,6 +296,7 @@ export function prefetchSessionMessages(sessionId: string) {
 export function prefetchPageAssistant(pageId: string) {
   if (!pageId || !canPrefetch()) return;
   bindIdentitySources();
+  const startedGeneration = generation;
   const listed = chatLists.get(pageId);
   const key = listKey(pageId);
   let list: Promise<NoteChatsResult>;
@@ -305,6 +306,7 @@ export function prefetchPageAssistant(pageId: string) {
     list = fetchNoteChats(pageId);
   } else return;
   void list.then((result) => {
+    if (generation !== startedGeneration) return;
     if (result.status === "ok" && result.chats[0]) prefetchSessionMessages(result.chats[0].id);
   });
 }

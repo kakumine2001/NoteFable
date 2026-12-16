@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { useT } from "@/components/i18n-provider";
 import { SlideFrame } from "@/components/slides/slide-render";
 import { useBackToClose } from "@/lib/use-back-to-close";
-import { isPlayerControlTarget, playerAction, type PlayerAction } from "@/lib/slides/player-keys";
+import { isPlayerControlTarget, playerAction, playOrder, type PlayerAction } from "@/lib/slides/player-keys";
 import { slideTransitionClass, type Deck, type Slide } from "@/lib/slides/model";
 
 function prefersReducedMotion(): boolean {
@@ -17,11 +17,6 @@ function prefersReducedMotion(): boolean {
 // パソコンでは発表者ビュー（別のウィンドウ：今の枚・次の枚・ノート・経過時間）を開ける。アプリ（WebView）では全画面・横向き・画面の常時点灯をアプリが受け持つ。
 
 export type PlayerControl = { next: () => void; previous: () => void; goTo: (index: number) => void; end: () => void };
-
-// 送る順番：隠した枚は飛ばす。ただし、隠した枚から始めたときと番号で飛んだときは、その枚も見せる。
-function playOrder(deck: Deck, include: string | null): Slide[] {
-  return deck.slides.filter((slide) => !slide.hidden || slide.id === include);
-}
 
 function useViewportFrame(container: { current: HTMLElement | null }) {
   const [width, setWidth] = useState(960);
@@ -61,11 +56,10 @@ export function SlidePlayer({ deck, startId, onExit, onChange, allowPresenter = 
   const t = useT();
   const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
-  const [currentId, setCurrentId] = useState<string | null>(() => startId ?? deck.slides.find((slide) => !slide.hidden)?.id ?? deck.slides[0]?.id ?? null);
-  const [jumpedHidden, setJumpedHidden] = useState<string | null>(startId);
+  const [currentId, setCurrentId] = useState<string | null>(() => startId ?? deck.slides.find((slide) => !slide.hidden)?.id ?? null);
   // 初回表示ではアニメーションしない。ページ送りしたときだけ対象スライドのIDと向きを記録する。
   const [nav, setNav] = useState<{ slideId: string; direction: "forward" | "backward" } | null>(null);
-  const order = useMemo(() => playOrder(deck, jumpedHidden), [deck, jumpedHidden]);
+  const order = useMemo(() => playOrder(deck.slides, currentId), [deck.slides, currentId]);
   const index = Math.max(0, order.findIndex((slide) => slide.id === currentId));
   const slide = order[index] ?? null;
   const [blank, setBlank] = useState<"black" | "white" | null>(null);
@@ -100,7 +94,6 @@ export function SlidePlayer({ deck, startId, onExit, onChange, allowPresenter = 
       const currentDeckIndex = slide ? deck.slides.findIndex((entry) => entry.id === slide.id) : -1;
       setNav({ slideId: target.id, direction: number - 1 >= currentDeckIndex ? "forward" : "backward" });
     }
-    setJumpedHidden(target.hidden ? target.id : null);
     setCurrentId(target.id);
   }, [deck.slides, slide]);
 
@@ -119,20 +112,8 @@ export function SlidePlayer({ deck, startId, onExit, onChange, allowPresenter = 
     switch (action.type) {
       case "next": go(1); break;
       case "previous": go(-1); break;
-      case "first": {
-        setBlank(null);
-        const first = order[0];
-        if (first && first.id !== slide?.id) setNav({ slideId: first.id, direction: "backward" });
-        setCurrentId(first?.id ?? null);
-        break;
-      }
-      case "last": {
-        setBlank(null);
-        const last = order[order.length - 1];
-        if (last && last.id !== slide?.id) setNav({ slideId: last.id, direction: "forward" });
-        setCurrentId(last?.id ?? null);
-        break;
-      }
+      case "first": goToNumber(deck.slides.findIndex((entry) => !entry.hidden) + 1); break;
+      case "last": goToNumber(deck.slides.findLastIndex((entry) => !entry.hidden) + 1); break;
       case "blank": setBlank((current) => (current === action.color ? null : action.color)); break;
       case "digit": setDigits((current) => (current + action.digit).slice(-4)); return;
       case "jump": if (digits) goToNumber(Number(digits)); setDigits(""); return;
@@ -140,7 +121,7 @@ export function SlidePlayer({ deck, startId, onExit, onChange, allowPresenter = 
       case "exit": exit(); return;
     }
     setDigits("");
-  }, [go, order, digits, goToNumber, exit, slide?.id]);
+  }, [go, deck.slides, digits, goToNumber, exit]);
 
   useEffect(() => {
     const target = presenter ? [window, presenter] : [window];

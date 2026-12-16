@@ -46,7 +46,7 @@ import { closeDiagramDialog } from "@/lib/draw-diagram-jobs";
 import { SlidesWizardHost } from "@/components/slides-wizard";
 import { getSlidesWizard, hideSlidesWizard, openSlidesWizard, slidesWizardBack } from "@/lib/slides-wizard-jobs";
 import { AiGenerateHost } from "@/components/ai-generate-panel";
-import { getAiGenerate, hideAiGenerate, openAiGenerate, aiGenerateBack } from "@/lib/ai-generate-jobs";
+import { getAiGenerate, hideAiGenerate, openAiGenerate, aiGenerateBack, resetAiGenerate } from "@/lib/ai-generate-jobs";
 import { PptxImportHost } from "@/components/pptx-import-dialog";
 import { getPptxImport, hidePptxImport, openPptxImport, pptxImportBack } from "@/lib/pptx-import-jobs";
 import { afterSheetHistory } from "@/lib/use-back-to-close";
@@ -110,6 +110,9 @@ function NoteEmbedNativeSync({ idle, active, activeId, loading, openToken, openT
     const metaKey = JSON.stringify({ ...meta, version });
     // 衝突を「新しいノートとして保存」すると、開いているノートが新しいページに替わる。そのときも ready を送り直す。
     if (sentRef.current.readyId !== activeId) {
+      // Save as copy reuses the same editor without an openPage/close call.
+      // A panel targeting the old page must not outlive its native overlay.
+      if (sentRef.current.readyId) hideAiGenerate();
       expectedPageRef.current = activeId;
       sentRef.current = { readyId: activeId, meta: metaKey, state: "", goneId: "" };
       postToNative({ type: "ready", page: { id: activeId, ...meta, kind, version } });
@@ -328,6 +331,7 @@ export function NoteEmbed() {
   // アプリで識別子が替わったら、先読み中の内容も表示済みのプレビューも引き継がない。
   useEffect(() => subscribeNativeCacheScopeChange(() => {
     clearInlinePreview();
+    resetAiGenerate();
     if (proposalPreviewId) {
       dropPrefetchedProposalContent(proposalPreviewId);
       setProposalPreviewId(null);
@@ -370,8 +374,11 @@ export function NoteEmbed() {
       return handed && saved;
     },
     // 衝突ではなく一時的な失敗（オフライン・サーバーエラー）で、下書きを localStorage に退避できているときだけ。/app と同じく離れても後で送り直せる。
-    // ホワイトボードの画像がまだアップロード中（下書きにも入っていない）なら、離れると失うので「残っている」とは言わない。
-    draftKept: () => canvasHanded.current && activeRef.current?.readCurrent().status === "error" && !backupErrorRef.current,
+    // ファイルがまだアップロード中（下書きにも入っていない）なら、離れると失うので「残っている」とは言わない。
+    draftKept: () => {
+      const snapshot = activeRef.current?.readCurrent();
+      return canvasHanded.current && snapshot?.status === "error" && !snapshot.uploadIds.size && !backupErrorRef.current;
+    },
     openHistory: () => { if (activeRef.current) setHistoryOpen(true); },
     // アプリの頂欄・サイドバーから開いているページのアイコンを変える（自動保存キューに乗せる）。
     pageIcon: (icon, expectedId) => {
@@ -481,6 +488,8 @@ export function NoteEmbed() {
         parentId: command.parentId,
         prompt: command.prompt,
         autoStart: command.autoStart,
+        openId: command.openId,
+        fallback: command.fallback,
         model: modelRef.current,
       });
       return true;

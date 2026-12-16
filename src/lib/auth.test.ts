@@ -31,13 +31,18 @@ vi.mock("@/lib/google-auth", () => ({
   isGoogleLoginConfigured: () => session.configured,
   isEmailLoginConfigured: () => session.emailConfigured,
   isAccountLoginConfigured: () => session.configured || session.emailConfigured,
+  verifiedAccountSession: async () => {
+    session.authCalls();
+    return session.value;
+  },
   auth: async () => {
     session.authCalls();
     return session.value;
   },
 }));
 
-import { getOrCreateUser, resolveAccountSession } from "@/lib/auth";
+import { findAccountForDeletion, getOrCreateUser, resolveAccountSession as readAccount } from "@/lib/auth";
+const resolveAccountSession = () => readAccount(new Request("http://localhost/api/account"));
 
 const google = { user: { id: "g-1", email: "a@example.com", name: "A", image: null } };
 
@@ -395,6 +400,55 @@ describe("getOrCreateUser", () => {
   });
 });
 
+describe("findAccountForDeletion", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    session.configured = true;
+    session.emailConfigured = true;
+    deleted.isDeletedLogin.mockResolvedValue(false);
+  });
+
+  it.each([
+    [google, { googleSub: "g-1" }],
+    [{ loginEmail: "A@Example.com" }, { verifiedEmail: "a@example.com" }],
+    [{ appleSub: "apple-1" }, { appleSub: "apple-1" }],
+  ])("only looks up an existing account for %o, without claiming device data or syncing a new profile", async (login, where) => {
+    session.value = login;
+    const row = { id: "current", ...where };
+    prismaMock.user.findUnique.mockResolvedValueOnce(row).mockResolvedValueOnce(null);
+    expect(await findAccountForDeletion()).toEqual(row);
+    expect(prismaMock.user.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where }));
+    expect(await findAccountForDeletion()).toBeNull();
+    expect(prismaMock.user.upsert).not.toHaveBeenCalled();
+    expect(prismaMock.user.create).not.toHaveBeenCalled();
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+    expect(prismaMock.user.updateMany).not.toHaveBeenCalled();
+    expect(cookieStore.set).not.toHaveBeenCalled();
+  });
+
+  it("checks the deletion mark after picking the target, even if the same email was registered again", async () => {
+    session.value = { loginEmail: "a@example.com", signedInAt: 100 };
+    const lookup = deferred<unknown>();
+    prismaMock.user.findUnique.mockReturnValueOnce(lookup.promise);
+    const pending = findAccountForDeletion();
+    await vi.waitFor(() => expect(prismaMock.user.findUnique).toHaveBeenCalledOnce());
+    expect(deleted.isDeletedLogin).not.toHaveBeenCalled();
+    deleted.isDeletedLogin.mockResolvedValueOnce(true);
+    lookup.resolve({ id: "recreated", verifiedEmail: "a@example.com" });
+    expect(await pending).toBeNull();
+    expect(deleted.isDeletedLogin).toHaveBeenCalledWith(expect.objectContaining({ kind: "email", email: "a@example.com" }), 100);
+  });
+
+  it("refuses a revoked Apple session and a signed-out request", async () => {
+    session.value = { appleSub: "apple-1", signedInAt: 100 };
+    prismaMock.user.findUnique.mockResolvedValueOnce({ appleSub: "apple-1", appleRevokedAt: new Date(100_000) });
+    expect(await findAccountForDeletion()).toBeNull();
+    session.value = null;
+    expect(await findAccountForDeletion()).toBeNull();
+    expect(prismaMock.user.findUnique).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("resolveAccountSession", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -404,6 +458,12 @@ describe("resolveAccountSession", () => {
     session.configured = true;
     session.emailConfigured = true;
     deleted.isDeletedLogin.mockResolvedValue(false);
+  });
+
+  it("distinguishes an unavailable session reader from a verified guest for the account endpoint", async () => {
+    session.authCalls.mockImplementationOnce(() => { throw new Error("session temporarily unavailable"); });
+    await expect(resolveAccountSession()).rejects.toThrow("session temporarily unavailable");
+    expect(cookieStore.set).not.toHaveBeenCalled();
   });
 
   it("parses Auth.js JWT once and resolves an Apple session with a single parallel DB check", async () => {

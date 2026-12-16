@@ -123,7 +123,9 @@ final class AppRouter {
 
     /// 切换底部标签页（必要时先保存当前打开的笔记，等工作区真正切换完成后再更新选中标签）。
     func selectTab(_ tab: AppTab) {
+        if tab != .search, !app.notes.canSetWorkspace(tab == .chat ? .chat : .notes) { return }
         navigationEpoch &+= 1
+        let epoch = navigationEpoch
         dismissOverlays()
         switch tab {
         case .search:
@@ -132,8 +134,9 @@ final class AppRouter {
             if app.notes.state.workspace == .chat {
                 selectedTab = .chat
             } else {
-                app.notes.setWorkspace(.chat) { [weak self] in
-                    self?.selectedTab = .chat
+                app.notes.setWorkspace(.chat) { [weak self, app] in
+                    guard let self, self.navigationEpoch == epoch, app.notes.state.workspace == .chat else { return }
+                    self.selectedTab = .chat
                 }
             }
         case .workspace:
@@ -141,8 +144,9 @@ final class AppRouter {
             if app.notes.state.workspace == .notes {
                 selectedTab = .workspace
             } else {
-                app.notes.setWorkspace(.notes) { [weak self] in
-                    self?.selectedTab = .workspace
+                app.notes.setWorkspace(.notes) { [weak self, app] in
+                    guard let self, self.navigationEpoch == epoch, app.notes.state.workspace == .notes else { return }
+                    self.selectedTab = .workspace
                 }
             }
         }
@@ -192,14 +196,23 @@ final class AppRouter {
     }
     func openSignIn() { signInOpen = true }
 
+    // leaveThen ignores repeated taps while a note is flushing. Only an accepted
+    // request may supersede the callback that is waiting for that flush.
+    private func beginChatNavigation() -> Int? {
+        guard app.notes.canSetWorkspace(.chat) else { return nil }
+        navigationEpoch &+= 1
+        return navigationEpoch
+    }
+
     /// 关闭抽屉并切到聊天新建会话（在笔记工作区时先保存打开的笔记）。
     func openNewChat() {
-        navigationEpoch &+= 1
+        guard let epoch = beginChatNavigation() else { return }
         dismissOverlays()
         let startNew: @MainActor () -> Void = { [weak self, app] in
+            guard let self, self.navigationEpoch == epoch, app.notes.state.workspace == .chat else { return }
             app.sidebar.closeProjectSurface()
             app.chat.newChat()
-            self?.selectedTab = .chat
+            self.selectedTab = .chat
         }
         if app.notes.state.workspace == .chat {
             startNew()
@@ -210,12 +223,13 @@ final class AppRouter {
 
     /// 打开项目主页（可选立即聚焦输入框以开始新聊天）。
     func openProjectHub(_ projectId: String, focusComposer: Bool = false) {
-        navigationEpoch &+= 1
+        guard let epoch = beginChatNavigation() else { return }
         dismissOverlays()
         let openHub: @MainActor () -> Void = { [weak self, app] in
+            guard let self, self.navigationEpoch == epoch, app.notes.state.workspace == .chat else { return }
             app.chat.newChat()
             app.sidebar.openProjectHub(projectId, focusComposer: focusComposer)
-            self?.selectedTab = .chat
+            self.selectedTab = .chat
         }
         if app.notes.state.workspace == .chat {
             openHub()
@@ -226,11 +240,12 @@ final class AppRouter {
 
     /// 打开全部项目总览页。
     func openProjectsOverview() {
-        navigationEpoch &+= 1
+        guard let epoch = beginChatNavigation() else { return }
         dismissOverlays()
         let openOverview: @MainActor () -> Void = { [weak self, app] in
+            guard let self, self.navigationEpoch == epoch, app.notes.state.workspace == .chat else { return }
             app.sidebar.openProjectsOverview()
-            self?.selectedTab = .chat
+            self.selectedTab = .chat
         }
         if app.notes.state.workspace == .chat {
             openOverview()
@@ -241,8 +256,7 @@ final class AppRouter {
 
     /// 在笔记工作区时先保存打开的笔记，切换成功后才打开项目草稿。
     func openNewChat(inProject projectId: String) {
-        navigationEpoch &+= 1
-        let epoch = navigationEpoch
+        guard let epoch = beginChatNavigation() else { return }
         let openDraft: @MainActor () -> Void = { [weak self, app] in
             guard let self, self.navigationEpoch == epoch, app.notes.state.workspace == .chat else { return }
             app.sidebar.newChatInProject(projectId)
@@ -292,11 +306,12 @@ final class AppRouter {
 
     /// 外部链接（Universal Link、笔记里点到的聊天链接）：先关掉抽屉，再切到聊天工作区与标签页。
     func openLink(_ link: ChatLink) {
-        navigationEpoch &+= 1
+        guard let epoch = beginChatNavigation() else { return }
         dismissOverlays()
         app.notes.setWorkspace(.chat) { [weak self, app] in
+            guard let self, self.navigationEpoch == epoch, app.notes.state.workspace == .chat else { return }
             app.sidebar.closeProjectSurface()
-            self?.selectedTab = .chat
+            self.selectedTab = .chat
             switch link {
             case .open(let chatId, let messageId):
                 app.chat.openSessionAt(chatId, messageId: messageId)
@@ -338,13 +353,29 @@ final class AppRouter {
             guard let self else { return }
             let payloads = await app.consumeSharePayloads(id).filter { !$0.text.isEmpty || !$0.files.isEmpty }
             guard !payloads.isEmpty else { return }
-            dismissOverlays()
-            settingsOpen = false
-            app.sidebar.closeProjectSurface()
-            selectedTab = .chat
-            for payload in payloads {
-                let files = payload.files
-                app.chat.applyIncomingShare(text: payload.text, loadFiles: files.isEmpty ? nil : { files })
+            if app.notes.state.workspace == .chat {
+                dismissOverlays()
+                settingsOpen = false
+                app.sidebar.closeProjectSurface()
+                selectedTab = .chat
+                for payload in payloads {
+                    let files = payload.files
+                    app.chat.applyIncomingShare(text: payload.text, loadFiles: files.isEmpty ? nil : { files })
+                }
+            } else {
+                // 等待读取共享目录期间用户切进了工作区：先放进聊天草稿不丢内容，再按保存校验切回聊天。
+                for payload in payloads {
+                    let files = payload.files
+                    app.chat.applyIncomingShare(text: payload.text, loadFiles: files.isEmpty ? nil : { files })
+                }
+                guard let epoch = beginChatNavigation() else { return }
+                app.notes.setWorkspace(.chat) { [weak self, app] in
+                    guard let self, self.navigationEpoch == epoch, app.notes.state.workspace == .chat else { return }
+                    self.dismissOverlays()
+                    self.settingsOpen = false
+                    app.sidebar.closeProjectSurface()
+                    self.selectedTab = .chat
+                }
             }
         }
         if app.notes.state.workspace == .chat {
@@ -455,15 +486,17 @@ final class AppRouter {
 
     /// 打开工作区统一「用 AI 生成」面板（#254）。工作区里已经打开着编辑器时切回工作区并盖在编辑器上，否则开全屏画面。
     func openAiGenerate(_ target: AiGenerateTarget = AiGenerateTarget()) {
+        let identity = app.notes.identityGeneration
+        let owner = app.notes.aiGenerateIdentity()
+        let account = app.dataCache.token()
+        let editor = app.notes.state.visibleEditor
+        let pageId = app.notes.state.open?.id
         app.aiConsent.require { [weak self] in
-            guard let self else { return }
+            guard let self, self.app.notes.identityGeneration == identity, self.app.dataCache.accepts(account),
+                  self.app.notes.state.visibleEditor == editor, self.app.notes.state.open?.id == pageId,
+                  self.app.notes.openAiGenerate(target, editor: editor, owner: owner) else { return }
             self.drawerOpen = false
-            if let editor = self.app.notes.state.visibleEditor {
-                self.selectedTab = .workspace
-                self.app.notes.openAiGenerate(target, editor: editor)
-            } else {
-                self.app.notes.openAiGenerate(target, editor: nil)
-            }
+            if editor != nil { self.selectedTab = .workspace }
         }
     }
 
@@ -503,6 +536,7 @@ final class AppRouter {
         diagramSource = nil
         previewProposal = nil
         viewingImage = nil
+        chatFind.close()
         if selectedTab == .search {
             selectedTab = (app.notes.state.workspace == .notes) ? .workspace : .chat
         }

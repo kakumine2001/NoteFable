@@ -111,7 +111,7 @@ struct NoteEditorScreen: View {
                 }
                 if let editorAiGenerate {
                     AiGenerateOverlayLauncher(
-                        aiGenerate: editorAiGenerate,
+                        request: editorAiGenerate.request,
                         pool: editorPool,
                         model: app.chat.state.selectedModel?.id,
                         reasoning: app.chat.state.selectedReasoning,

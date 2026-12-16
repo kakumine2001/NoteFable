@@ -138,4 +138,81 @@ final class SearchFoldParityTests: XCTestCase {
         // 后面跟着收音字母时照常合成（不是"单独一个字"）。
         TextTestSupport.assertSameUnits(SearchFold.foldSearchText("\u{ac00}\u{11a8}"), "\u{ac01}")
     }
+
+    func testUnifiesHiraganaVoicedWaSeriesWithPrecomposedKatakana() {
+        let pairs: [(String, String)] = [
+            ("わﾞ", "ヷ"),
+            ("わ\u{3099}", "ヷ"),
+            ("ﾜﾞ", "ヷ"),
+            ("ゐﾞ", "ヸ"),
+            ("ゐ\u{3099}", "ヸ"),
+            ("ゑﾞ", "ヹ"),
+            ("ゑ\u{3099}", "ヹ"),
+            ("をﾞ", "ヺ"),
+            ("を\u{3099}", "ヺ"),
+        ]
+        for (input, expected) in pairs {
+            TextTestSupport.assertSameUnits(SearchFold.foldSearchText(input), expected, input.debugDescription)
+            let map = SearchFold.foldWithMap(input)
+            TextTestSupport.assertSameUnits(map.folded, expected, input.debugDescription)
+            XCTAssertEqual(map.starts, [0], input.debugDescription)
+            XCTAssertEqual(map.ends, [input.utf16.count], input.debugDescription)
+            XCTAssertEqual(
+                SearchFold.findTermRanges("前\(input)後", [SearchFold.foldSearchText(expected)]),
+                [SearchFold.TextRange(start: 1, end: 1 + input.utf16.count)],
+                input.debugDescription
+            )
+            XCTAssertEqual(
+                SearchFold.findTermRanges("前\(expected)後", [SearchFold.foldSearchText(input)]),
+                [SearchFold.TextRange(start: 1, end: 1 + expected.utf16.count)],
+                input.debugDescription
+            )
+        }
+    }
+
+    func testKeepsComplexEmojiClustersIntactWhenHighlightingAndFolding() {
+        let text = "中👩🏾‍💻🇯🇵👍🏽文"
+        let highlighted = SearchFold.splitHighlight(text, ["💻", "🇯", "👍"]).filter(\.isMatch).map(\.text)
+        XCTAssertEqual(highlighted, ["👩🏾‍💻", "🇯🇵", "👍🏽"])
+        // Searching the leading component of a ZWJ emoji must highlight the entire grapheme cluster.
+        let lead = SearchFold.splitHighlight("中👩🏾‍💻文", ["👩"])
+        XCTAssertEqual(lead, [
+            SearchFold.HighlightPart(text: "中", isMatch: false),
+            SearchFold.HighlightPart(text: "👩🏾‍💻", isMatch: true),
+            SearchFold.HighlightPart(text: "文", isMatch: false),
+        ])
+        // Mixed complex emoji + halfwidth/hiragana dakuten + Hangul jamo in the same string.
+        let mixed = "👩🏾‍💻わﾞﾃﾞ\u{ac00}\u{11a8}"
+        TextTestSupport.assertSameUnits(SearchFold.foldSearchText(mixed), "👩🏾‍💻ヷデ\u{ac01}")
+        XCTAssertEqual(
+            SearchFold.splitHighlight(mixed, ["ヷ", "デ", "\u{ac01}"]).filter(\.isMatch).map(\.text),
+            ["わﾞ", "ﾃﾞ", "\u{ac00}\u{11a8}"]
+        )
+    }
+
+    func testSnippetPreservesComposedCharactersAtEdgesAndLongHalfWidthMatch() {
+        for cluster in ["👩🏾‍💻", "🇯🇵", "👍🏽", "ﾃﾞ", "e\u{0301}"] {
+            let body = String(repeating: "x", count: 159) + cluster + String(repeating: "y", count: 50)
+            TextTestSupport.assertSameUnits(
+                SearchFold.buildSearchSnippet(body, []),
+                String(repeating: "x", count: 159) + cluster + "…",
+                "right edge \(cluster.debugDescription)"
+            )
+            let before = cluster + String(repeating: "前", count: 39)
+            TextTestSupport.assertSameUnits(
+                SearchFold.buildSearchSnippet(String(repeating: "x", count: 100) + before + "会議", ["会議"]),
+                "…" + before + "会議",
+                "left edge \(cluster.debugDescription)"
+            )
+        }
+        let long = String(repeating: "ﾃﾞ", count: 80)
+        let snippet = SearchFold.buildSearchSnippet(String(repeating: "前", count: 100) + long, [String(repeating: "デ", count: 80)])
+        XCTAssertTrue(snippet.contains(long), snippet)
+        // Giant combining sequence exceeding MAX_EDGE_CLUSTER (32) is excluded instead of bloating the edge or crashing.
+        let giant = "a" + String(repeating: "\u{0301}", count: 40)
+        let cappedRight = SearchFold.buildSearchSnippet(String(repeating: "x", count: 159) + giant + "z", [])
+        TextTestSupport.assertSameUnits(cappedRight, String(repeating: "x", count: 159) + "…")
+        let hugeCluster = "a" + String(repeating: "\u{0301}", count: 220) + "z"
+        _ = SearchFold.buildSearchSnippet(hugeCluster, ["z"])
+    }
 }

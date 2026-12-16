@@ -1,13 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_NOTE_BYTES, NoteValidationError } from "@/lib/note-document";
+import { requestPageId } from "@/lib/page-request-id";
 
 // ホワイトボード・スライド（ノート以外のページ）の作成・読み込み・保存・復元・ノート専用操作の拒否を、ルートの単位で確かめる。
 const mocks = vi.hoisted(() => ({
-  findFirst: vi.fn(), create: vi.fn(), updateMany: vi.fn(),
+  owner: "mine",
+  findFirst: vi.fn(), create: vi.fn(), updateMany: vi.fn(), claimCreate: vi.fn(),
   canvasFindFirst: vi.fn(), canvasFindUnique: vi.fn(), canvasUpsert: vi.fn(),
   revisionCreate: vi.fn(), revisionFindFirst: vi.fn(), revisionFindMany: vi.fn(), revisionDeleteMany: vi.fn(),
-  raw: vi.fn(), unsafe: vi.fn(), queryRaw: vi.fn(), resolveParent: vi.fn(), schedule: vi.fn(), claim: vi.fn(), claimFiles: vi.fn(),
+  raw: vi.fn(), unsafe: vi.fn(), queryRaw: vi.fn(), resolveParent: vi.fn(), schedule: vi.fn(), claim: vi.fn(), claimFiles: vi.fn(), rollback: vi.fn(),
 }));
-vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "mine" }) }));
+vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: mocks.owner }) }));
 vi.mock("@/lib/note-embeddings", () => ({ scheduleNoteEmbeddingSync: mocks.schedule }));
 vi.mock("@/lib/note-covers", async (original) => ({ ...(await original<typeof import("@/lib/note-covers")>()), claimCover: mocks.claim }));
 vi.mock("@/lib/note-tree-server", async (original) => ({
@@ -17,8 +20,15 @@ vi.mock("@/lib/prisma", () => {
   const notePage = { findFirst: mocks.findFirst, create: mocks.create, updateMany: mocks.updateMany };
   const noteCanvas = { findFirst: mocks.canvasFindFirst, findUnique: mocks.canvasFindUnique, upsert: mocks.canvasUpsert };
   const noteRevision = { create: mocks.revisionCreate, findFirst: mocks.revisionFindFirst, findMany: mocks.revisionFindMany, deleteMany: mocks.revisionDeleteMany };
-  const tx = { notePage, noteCanvas, noteRevision, storedFile: { updateMany: mocks.claimFiles }, $executeRaw: mocks.raw, $executeRawUnsafe: mocks.unsafe, $queryRaw: mocks.queryRaw };
-  return { databaseSchema: "notefable", prisma: { ...tx, $transaction: async (fn: (client: unknown) => unknown) => fn(tx) } };
+  const storedFile = {
+    findMany: async ({ where }: { where: { path: { in: string[] } } }) => where.path.in.map(path => ({ path, releasedAt: new Date(), deletingAt: null })),
+    updateMany: mocks.claimFiles,
+  };
+  const usageCounter = { createMany: mocks.claimCreate };
+  const tx = { notePage, noteCanvas, noteRevision, storedFile, usageCounter, $executeRaw: mocks.raw, $executeRawUnsafe: mocks.unsafe, $queryRaw: mocks.queryRaw };
+  return { databaseSchema: "notefable", prisma: { ...tx, $transaction: async (fn: (client: unknown) => unknown) => {
+    try { return await fn(tx); } catch (error) { mocks.rollback(); throw error; }
+  } } };
 });
 import { POST as create } from "./route";
 import { GET as read, PATCH as save } from "./[pageId]/route";
@@ -37,7 +47,9 @@ const fileUrl = (owner: string) => `/api/pages/files?key=note-files/${owner}/123
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.owner = "mine";
   mocks.raw.mockResolvedValue(0);
+  mocks.claimFiles.mockResolvedValue({ count: 1 });
   mocks.revisionFindMany.mockResolvedValue([]);
   mocks.revisionCreate.mockResolvedValue({ id: "rev1" });
   mocks.create.mockImplementation(async ({ data }) => ({ id: "w1", version: 0, ...data }));
@@ -97,6 +109,130 @@ describe("creating whiteboards and slide decks", () => {
     expect((await create(json({ title: "Note", icon: null, cover: null, coverPosition: null, blocks: [] }))).status).toBe(201);
     expect(mocks.create.mock.calls[0][0].data).not.toHaveProperty("kind");
     expect(mocks.canvasUpsert).not.toHaveBeenCalled();
+  });
+});
+
+describe("retrying a conflict copy after losing the create response", () => {
+  const clientRequestId = "43300a2f-43eb-4731-b7d0-eea7d80e6830";
+  const id = requestPageId("mine", "page-create", clientRequestId);
+  const note = { title: "Local", blocks: [], clientRequestId };
+
+  it("rejects malformed request IDs and keeps unkeyed creates independent", async () => {
+    for (const invalid of [null, true, {}, 12, "", "x".repeat(7), "x".repeat(65), "bad/value"]) {
+      expect((await create(json({ ...note, clientRequestId: invalid }))).status).toBe(400);
+    }
+    expect(mocks.create).not.toHaveBeenCalled();
+    for (const body of [{ title: "N", blocks: [] }, { kind: "slides", title: "S" }]) {
+      expect((await create(json(body))).status).toBe(201);
+    }
+    expect(mocks.claimCreate).not.toHaveBeenCalled();
+    expect(mocks.create.mock.calls.every(([{ data }]) => !data.id)).toBe(true);
+  });
+
+  it("keeps the full note size allowance when sending the request ID", async () => {
+    mocks.claimCreate.mockResolvedValueOnce({ count: 1 });
+    const body = (text: string) => ({
+      title: "N", blocks: [{ id: "p", type: "paragraph", props: {}, content: [{ type: "text", text, styles: {} }] }],
+    });
+    const text = "x".repeat(MAX_NOTE_BYTES - JSON.stringify(body("")).length);
+    expect((await create(json({ ...body(text), clientRequestId }))).status).toBe(201);
+    expect((await create(json({ ...body(text + "x"), clientRequestId }))).status).toBe(413);
+    expect(mocks.claimCreate).toHaveBeenCalledOnce();
+  });
+
+  it("isolates the same request ID by owner and from AI generation", async () => {
+    mocks.claimCreate.mockResolvedValue({ count: 1 });
+    const first = (await (await create(json(note))).json()).page;
+    const next = (await (await create(json({ ...note, clientRequestId: "independent-copy" }))).json()).page;
+    mocks.owner = "other";
+    const other = (await (await create(json(note))).json()).page;
+    expect(first.id).toBe(id);
+    expect(new Set([first.id, next.id, other.id, requestPageId("mine", "ai-note", clientRequestId)]).size).toBe(4);
+    expect(mocks.claimCreate.mock.calls[2][0].data.key).toBe("user:other");
+  });
+
+  it.each([
+    { kind: "note", original: { blocks: [] }, edited: { blocks: [{ id: "new", type: "divider", props: {} }] } },
+    { kind: "whiteboard", original: { data: board() }, edited: { data: board("Changed") } },
+    { kind: "slides", original: { data: { slides: [] } }, edited: { data: { slides: [{ id: "s1", elements: [] }] } } },
+  ])("returns the current $kind and its content without replaying writes or consulting the old parent", async ({ kind, original, edited }) => {
+    mocks.claimCreate.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    mocks.resolveParent.mockResolvedValueOnce({ id: "old", projectId: "oldProject" });
+    const body = { kind, title: "Local", parentId: "old", clientRequestId, ...original };
+    const first = await create(json(body));
+    expect(first.status).toBe(201);
+    expect((await first.json()).page).toMatchObject({ id, parentId: "old", ...original });
+    const changed = { id, kind, title: "Edited elsewhere", parentId: null, version: 4 };
+    mocks.queryRaw.mockResolvedValueOnce([row({ ...changed, ...("blocks" in edited ? edited : { canvasData: edited.data }) })]);
+    const retry = await create(json(body));
+    expect(retry.status).toBe(201);
+    expect((await retry.json()).page).toMatchObject({ ...changed, ...edited });
+    const query = mocks.queryRaw.mock.calls[0][0];
+    expect(query.values).toEqual([id, "mine"]);
+    expect(query.sql).toContain('p."deletedAt" IS NULL');
+    expect(mocks.resolveParent).toHaveBeenCalledOnce();
+    expect(mocks.create).toHaveBeenCalledOnce();
+    expect(mocks.canvasUpsert).toHaveBeenCalledTimes(kind === "note" ? 0 : 1);
+    expect(mocks.schedule).toHaveBeenCalledExactlyOnceWith("mine", [id]);
+  });
+
+  it("uses the same reservation at the root after a failed parent lookup rolled it back", async () => {
+    mocks.claimCreate.mockResolvedValue({ count: 1 });
+    mocks.resolveParent.mockRejectedValueOnce(new NoteValidationError("Page not found.", 404));
+    expect((await create(json({ ...note, parentId: "missing" }))).status).toBe(404);
+    expect(mocks.rollback).toHaveBeenCalledOnce();
+    const root = await create(json(note));
+    expect(root.status).toBe(201);
+    expect((await root.json()).page).toMatchObject({ id, parentId: null });
+    expect(mocks.claimCreate.mock.calls[0]).toEqual(mocks.claimCreate.mock.calls[1]);
+    expect(mocks.create).toHaveBeenCalledOnce();
+  });
+
+  it("waits for a concurrent create and reads the winner after the unique request marker commits", async () => {
+    const waiting = Promise.withResolvers<{ count: number }>();
+    mocks.claimCreate.mockReturnValueOnce(waiting.promise).mockResolvedValueOnce({ count: 1 });
+    const concurrent = create(json(note));
+    await vi.waitFor(() => expect(mocks.claimCreate).toHaveBeenCalledOnce());
+    expect(mocks.create).not.toHaveBeenCalled();
+    const winner = await create(json(note));
+    const { page } = await winner.json();
+    mocks.queryRaw.mockResolvedValueOnce([{ ...page, kind: "note" }]);
+    waiting.resolve({ count: 0 });
+    const retry = await concurrent;
+    expect(retry.status).toBe(201);
+    expect((await retry.json()).page.id).toBe(page.id);
+    expect(mocks.claimCreate).toHaveBeenCalledWith({
+      data: { key: "user:mine", kind: `req:page-create:${id}`, day: new Date("9999-12-31T00:00:00Z"), count: 1 },
+      skipDuplicates: true,
+    });
+    expect(mocks.create).toHaveBeenCalledOnce();
+    expect(mocks.schedule).toHaveBeenCalledOnce();
+  });
+
+  it("never recreates a missing or trashed page or returns another kind under the same key", async () => {
+    mocks.claimCreate.mockResolvedValue({ count: 0 });
+    mocks.queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([row({ id })]);
+    expect((await create(json(note))).status).toBe(404);
+    const wrongKind = await create(json(note));
+    expect(wrongKind.status).toBe(409);
+    expect(await wrongKind.json()).not.toHaveProperty("page");
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.schedule).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when the reservation or replay read fails", async () => {
+    mocks.claimCreate.mockRejectedValueOnce(new Error("unavailable")).mockResolvedValueOnce({ count: 0 });
+    mocks.queryRaw.mockRejectedValueOnce(new Error("unavailable"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect((await create(json(note))).status).toBe(503);
+      expect((await create(json(note))).status).toBe(503);
+    } finally {
+      logged.mockRestore();
+    }
+    expect(mocks.rollback).toHaveBeenCalledTimes(2);
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.schedule).not.toHaveBeenCalled();
   });
 });
 
@@ -192,7 +328,7 @@ describe("reading and saving a whiteboard", () => {
     mocks.updateMany.mockResolvedValue({ count: 1 });
     const data = { elements: [{ id: "i1", type: "image", fileId: "f1" }], files: { f1: { dataURL: fileUrl("mine") }, f2: { url: fileUrl("mine") } } };
     expect((await save(patch({ title: "Board", data, version: 3 }), context)).status).toBe(200);
-    expect(mocks.claimFiles).toHaveBeenCalledWith({ where: { path: { in: ["note-files/mine/123e4567-e89b-12d3-a456-426614174000.png"] }, userId: "mine", deletingAt: null, releasedAt: { not: null } }, data: { releasedAt: null } });
+    expect(mocks.claimFiles).toHaveBeenCalledWith({ where: { path: { in: ["note-files/mine/123e4567-e89b-12d3-a456-426614174000.png"] }, userId: "mine", kind: "NOTE_FILE", deletingAt: null }, data: { releasedAt: null } });
     expect(mocks.claimFiles.mock.invocationCallOrder[0]).toBeLessThan(mocks.updateMany.mock.invocationCallOrder[0]);
     // 作成と履歴の復元でも同じく使用中へ戻す。
     vi.clearAllMocks();
@@ -209,6 +345,17 @@ describe("reading and saving a whiteboard", () => {
     const restored = await restore(new Request("http://localhost/x", { method: "POST", body: JSON.stringify({ version: 3 }) }), { params: Promise.resolve({ pageId: "w1", revisionId: "r1" }) });
     expect(restored.status).toBe(200);
     expect(mocks.claimFiles.mock.calls[0][0].where.path).toEqual({ in: ["note-files/mine/123e4567-e89b-12d3-a456-426614174000.png"] });
+  });
+
+  it("does not save a page if cleanup took its image during the claim", async () => {
+    mocks.findFirst.mockResolvedValueOnce({ kind: "whiteboard" });
+    mocks.claimFiles.mockResolvedValueOnce({ count: 0 });
+    const data = { elements: [{ id: "i1", type: "image", fileId: "f1" }], files: { f1: { dataURL: fileUrl("mine") } } };
+    const res = await save(patch({ title: "Board", data, version: 3 }), context);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "Stored image not found." });
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(mocks.canvasUpsert).not.toHaveBeenCalled();
   });
 
   it("renames without touching the content when data is left out", async () => {
@@ -233,6 +380,50 @@ describe("reading and saving a whiteboard", () => {
     mocks.findFirst.mockResolvedValueOnce({ kind: "whiteboard" }).mockResolvedValue({ id: "w1", kind: "whiteboard", title: "Board", icon: null, version: 4 });
     mocks.canvasFindUnique.mockResolvedValue({ hash: canvasHash(board()) });
     expect((await save(patch({ title: "Board", data: board(), version: 3 }), context)).status).toBe(200);
+    expect(mocks.canvasFindFirst).toHaveBeenCalledOnce();
+    expect(mocks.rollback).toHaveBeenCalledTimes(2);
+  });
+
+  it("compares JSONB when key order changes and requires the same live version for both checks", async () => {
+    const data = board("Reordered");
+    mocks.findFirst.mockResolvedValueOnce({ kind: "whiteboard" }).mockResolvedValue(row({ version: 4 }));
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    mocks.canvasFindUnique.mockResolvedValue({ hash: "writer-key-order" });
+    mocks.canvasFindFirst.mockResolvedValueOnce({ noteId: "w1" }).mockResolvedValueOnce(null);
+    const retry = () => save(patch({ title: "Board", data, version: 3 }), context);
+    expect((await retry()).status).toBe(200);
+    const where = { noteId: "w1", note: { id: "w1", userId: "mine", deletedAt: null, kind: "whiteboard", version: 4 } };
+    expect(mocks.canvasFindUnique).toHaveBeenCalledWith({ where, select: { hash: true } });
+    expect(mocks.canvasFindFirst).toHaveBeenCalledWith({ where: { ...where, data: { equals: data } }, select: { noteId: true } });
+    expect((await retry()).status).toBe(409);
+    mocks.canvasFindUnique.mockResolvedValueOnce(null);
+    expect((await retry()).status).toBe(409);
+    expect(mocks.canvasFindFirst).toHaveBeenCalledTimes(2);
+    expect(mocks.schedule).not.toHaveBeenCalled();
+  });
+
+  it.each(["note", "whiteboard", "slides"])("rolls back image and icon claims on unwritten %s saves", async (kind) => {
+    const icon = "upload:page-covers/mine/123e4567-e89b-12d3-a456-426614174001.png";
+    const image = { id: "i", type: "image", props: { url: fileUrl("mine"), name: "a.png" }, children: [] };
+    const content = kind === "note" ? { blocks: [image], cover: icon } : {
+      data: kind === "whiteboard" ? { elements: [], files: { f: { dataURL: fileUrl("mine") } } } : { slides: [{ id: "s", elements: [{ id: "i", src: fileUrl("mine") }] }] },
+    };
+    const { canvasHash } = await import("@/lib/canvas-store");
+    if (content.data) mocks.canvasFindUnique.mockResolvedValue({ hash: canvasHash(content.data) });
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    for (const status of [409, 404, 200, ...(kind === "note" ? [] : [423])]) {
+      vi.clearAllMocks();
+      const current = row({ kind, ...content, title: status === 200 ? "Saved" : "Newer", icon, locked: status === 423 });
+      mocks.findFirst.mockResolvedValueOnce({ kind }).mockResolvedValueOnce(status === 404 ? null : current);
+      const response = await save(patch({ ...content, title: "Saved", version: 1, icon }), context);
+      expect(response.status).toBe(status);
+      expect(mocks.claim).toHaveBeenCalledWith(expect.anything(), icon, "mine", "icon");
+      if (kind === "note") expect(mocks.claim).toHaveBeenCalledWith(expect.anything(), icon, "mine");
+      expect(mocks.claimFiles).toHaveBeenCalledOnce();
+      expect(mocks.rollback).toHaveBeenCalledOnce();
+      expect(mocks.schedule).not.toHaveBeenCalled();
+      expect(mocks.canvasUpsert).not.toHaveBeenCalled();
+    }
   });
 
   it("rejects canvas saves with 423 PAGE_LOCKED when the page was locked in another tab and does not overwrite content", async () => {
@@ -283,6 +474,12 @@ describe("reading and saving a whiteboard", () => {
     mocks.findFirst.mockResolvedValue(null);
     expect((await save(patch({ title: "x", data: board(), version: 1 }), context)).status).toBe(404);
   });
+
+  it("rejects canvas save versions past PostgreSQL INT4 max with 400 without writing", async () => {
+    mocks.findFirst.mockResolvedValue({ kind: "whiteboard" });
+    expect((await save(patch({ title: "Board", data: board(), version: 2_147_483_648 }), context)).status).toBe(400);
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
 });
 
 describe("restoring a whiteboard revision", () => {
@@ -304,13 +501,19 @@ describe("restoring a whiteboard revision", () => {
 });
 
 describe("changing the icon of a whiteboard", () => {
-  it("returns the content too, read after the page row, so the screen never pairs a new version with old content", async () => {
+  it("reads the page row and canvas content atomically via LEFT JOIN, and answers 404 if trashed concurrently", async () => {
     mocks.updateMany.mockResolvedValue({ count: 1 });
-    mocks.findFirst.mockResolvedValue(row({ icon: "🎨", version: 5 }));
-    mocks.canvasFindFirst.mockResolvedValue({ data: board("Latest") });
+    mocks.queryRaw.mockResolvedValueOnce([{ ...row({ icon: "🎨", version: 5 }), canvasData: board("Latest") }]);
     const response = await changeIcon(new Request("http://localhost/x", { method: "PUT", body: JSON.stringify({ icon: "🎨" }) }), context);
+    expect(response.status).toBe(200);
     expect((await response.json()).page).toMatchObject({ icon: "🎨", version: 5, data: board("Latest") });
-    expect(mocks.findFirst.mock.invocationCallOrder.at(-1)!).toBeLessThan(mocks.canvasFindFirst.mock.invocationCallOrder[0]);
+    expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
+    expect(mocks.findFirst).not.toHaveBeenCalled();
+    expect(mocks.canvasFindFirst).not.toHaveBeenCalled();
+
+    // 更新直後にゴミ箱へ移された場合は空画布ではなく 404 を返す。
+    mocks.queryRaw.mockResolvedValueOnce([]);
+    expect((await changeIcon(new Request("http://localhost/x", { method: "PUT", body: JSON.stringify({ icon: "🎨" }) }), context)).status).toBe(404);
   });
 });
 

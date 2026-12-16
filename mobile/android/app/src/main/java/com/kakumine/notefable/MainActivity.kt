@@ -138,7 +138,7 @@ class MainActivity : AppCompatActivity() {
         when (intent?.action) {
             Intent.ACTION_VIEW -> handleLink(intent)
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE ->
-                extractShareIntent(applicationContext, intent, lifecycleScope)?.let(viewModel::requestShare)
+                extractShareIntent(applicationContext, intent, (application as NoteFableApp).scope)?.let(viewModel::requestShare)
         }
     }
 

@@ -97,6 +97,18 @@ final class SystemTextTests: XCTestCase {
         XCTAssertEqual(zh.localizeFailure("😀", FailureInfo(offset: 1, detail: "x")), "😀")
     }
 
+    func testAnswerMarkdownKeepsCitationsAndQuotedFailuresAndUsesUtf16Offsets() {
+        let error = "Request failed: Stream ended."
+        let markdown = "🦉\n\n\(error)\n\nSources:\n- [Docs](<https://example.org/a>)  \n"
+        let content = "\(markdown)\n\n\(error)"
+        let offset = markdown.utf16.count + 2
+        XCTAssertEqual(FailureInfo(offset: offset, detail: "Stream ended.").answerMarkdown(content), markdown)
+        XCTAssertEqual(FailureInfo(offset: 0, detail: "Stream ended.").answerMarkdown(error), "")
+        XCTAssertEqual(FailureInfo(offset: offset - 1, detail: "Stream ended.").answerMarkdown(content), content)
+        XCTAssertEqual(FailureInfo(offset: offset, detail: "Stale").answerMarkdown(content), content)
+        XCTAssertEqual(FailureInfo(offset: .max, detail: "Stream ended.").answerMarkdown(content), content)
+    }
+
     func testReadsFailureInfoFromStreamEventsAndStoredActivity() {
         XCTAssertEqual(FailureInfo.from(JSONValue.parse(#"{"type":"failure","id":"f","offset":3,"detail":"Boom"}"#)), FailureInfo(offset: 3, detail: "Boom"))
         XCTAssertNil(FailureInfo.from(JSONValue.parse(#"{"type":"failure","offset":"3","detail":"Boom"}"#)))

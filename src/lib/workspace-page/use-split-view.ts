@@ -78,17 +78,17 @@ export function useSplitView({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [splitHydrated, splitOpen, splitRatio, notes.activeId]);
 
-  // 分割表示を開いた直後、まだノートが選ばれていなければ前回開いていたノート（無ければ最近編集したノート）を開く。
-  // 同じノートを開こうとするのは 1 回だけ。読み込みに失敗しても loading が戻るたびに取り直し続けない（分割表示を開き直すとまた試す）。
+  // まだ表示していない間は、記憶したページが 404 で一覧から消えたら次の候補を試せる。
+  // 同じページの自動取得は繰り返さない。
   const splitAutoOpenedRef = useRef<string | null>(null);
-  // 分割表示で明示的に開いたページが無かった（ゴミ箱に入った・削除された）：別のページを勝手に開いて「見つからない」を消さない。
-  // 分割表示を閉じるか、別のページが開くまで続く。
-  const splitOpenFailedRef = useRef(false);
+  // 一度表示した後や明示的なリンクが 404 のときは、閉じるまで自動選択を止める。
+  // ゴミ箱に移すとエディターが先に閉じ、一覧のアニメーション中は消したページがまだ残っている。
+  const splitSelectionHandledRef = useRef(false);
   const selectNote = notes.select;
   useEffect(() => {
-    if (!splitActive) { splitAutoOpenedRef.current = null; splitOpenFailedRef.current = false; return; }
-    if (notes.activeId) { splitOpenFailedRef.current = false; return; }
-    if (splitOpenFailedRef.current || notes.loading || !notes.pages.length) return;
+    if (!splitActive) { splitAutoOpenedRef.current = null; splitSelectionHandledRef.current = false; return; }
+    if (notes.activeId) { splitSelectionHandledRef.current = true; return; }
+    if (splitSelectionHandledRef.current || notes.loading || !notes.pages.length) return;
     const preferred = splitPageIdRef.current && notes.pages.some((page) => page.id === splitPageIdRef.current)
       ? splitPageIdRef.current
       : recentPages(notes.pages, 1)[0]?.id;
@@ -135,5 +135,14 @@ export function useSplitView({
     window.addEventListener("pointercancel", onEnd);
   }
 
-  return { splitOpenFailedRef, toggleSplitView, onSplitDividerPointerDown };
+  function resetSplitView() {
+    splitPageIdRef.current = null;
+    splitAutoOpenedRef.current = null;
+    splitSelectionHandledRef.current = false;
+    if (splitHydrated) {
+      saveSplitPreference({ open: splitOpen, pageId: null, ratio: splitRatio });
+    }
+  }
+
+  return { splitSelectionHandledRef, toggleSplitView, onSplitDividerPointerDown, resetSplitView };
 }

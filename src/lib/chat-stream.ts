@@ -78,7 +78,7 @@ const defaultScheduler: StreamFlushScheduler = (flush, delayMs) => {
 export async function readChatEventStream(
   stream: ReadableStream<Uint8Array>,
   onBatch: (chunk: string, activity: ActivityEvent[], receivedAt: number, generatingImage?: boolean) => void,
-  options: { schedule?: StreamFlushScheduler; now?: () => number } = {},
+  options: { schedule?: StreamFlushScheduler; now?: () => number; isCurrent?: () => boolean } = {},
 ): Promise<{ streamFailed: boolean; done: ChatStreamDone | null }> {
   const schedule = options.schedule ?? defaultScheduler;
   const now = options.now ?? Date.now;
@@ -154,7 +154,8 @@ export async function readChatEventStream(
             const event = item.activity;
             if (event.type === "failure") streamFailed = true;
             // 「自動適用」で適用済みの提案は、開いているページと一覧を読み直す（カードの「適用」と同じ）。すぐに行う。
-            if (typeof window !== "undefined") {
+            // Applied proposals can refresh pages before the UI receives a batch.
+            if (typeof window !== "undefined" && (options.isCurrent?.() ?? true)) {
               if ((event.type === "proposal" || event.type === "create_proposal") && event.status === "applied" && event.autoApplied) {
                 markWorkspacePageListMutated();
               }

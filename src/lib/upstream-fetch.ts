@@ -111,15 +111,15 @@ function classify(provider: UpstreamProvider, fields: ErrorFields): { category: 
   const isQuotaError =
     QUOTA_CODES.test(kind)
     || (provider === "gemini"
-      ? /spend(?:ing)?_(?:cap|limit)/i.test(kind) || (status === 429 || status === undefined) && GEMINI_HARD_QUOTA_MESSAGE.test(message)
+      ? /spend(?:ing)?_(?:cap|limit)|\b(?:quota_exceeded|payment_required)\b/i.test(kind) || (status === 429 || status === undefined) && GEMINI_HARD_QUOTA_MESSAGE.test(message)
       : (status === 429 && QUOTA_MESSAGE.test(message)) || (status === 400 && CREDIT_MESSAGE_400.test(message)));
   if (isQuotaError) {
     return { category: "config", retryable: false };
   }
   if (/overloaded|service_unavailable|\bunavailable\b/i.test(kind)) return { category: "busy", retryable: true };
   if (/rate_limit|resource_exhausted|too_many_requests/i.test(kind)) return { category: "rate_limited", retryable: true };
-  if (/deadline_exceeded/i.test(kind)) return { category: "timeout", retryable: true };
-  if (/api_error|server_error|internal_error|timeout_error|\binternal\b/i.test(kind)) return { category: "server", retryable: true };
+  if (/deadline_exceeded|gateway_timeout/i.test(kind)) return { category: "timeout", retryable: true };
+  if (/api_error|server_error|internal_error|timeout_error|bad_gateway|\binternal\b/i.test(kind)) return { category: "server", retryable: true };
   if (/authentication|unauthenticated|permission|not_found|billing_error|api_key_invalid/i.test(kind) || (status === 400 && INVALID_KEY_400.test(message))) return { category: "config", retryable: false };
   if (status === undefined) {
     if (/invalid_request|invalid_prompt|invalid_image|invalid_argument/i.test(kind)) return { category: "invalid", retryable: false };
@@ -204,6 +204,20 @@ export function upstreamStreamError(provider: UpstreamProvider, event: unknown):
   return new UpstreamError({ provider, ...classify(provider, fields), type: fields.type, code: fields.code, raw: fields.message });
 }
 
+// Gemini may report an error inside a 200 response or a terminal SSE event.
+// Never treat partial steps as a successful result or retry a permanent fault.
+export function geminiInteractionError(data?: { status?: string; error?: unknown; errors?: unknown } | null) {
+  if (data?.status === "cancelled") return upstreamStreamError("gemini", { type: "cancelled" });
+  const errors = Array.isArray(data?.errors) ? data.errors : [];
+  let temporary: UpstreamError | undefined;
+  for (const error of data?.error ? [data.error, ...errors] : errors) {
+    const failure = upstreamStreamError("gemini", { error });
+    if (!failure.retryable) return failure;
+    temporary ??= failure;
+  }
+  return temporary ?? (data?.status === "failed" ? upstreamStreamError("gemini", { type: "failed" }) : undefined);
+}
+
 // ネットワークの失敗（fetch failed・接続のリセット・ストリームの途中切断）を UpstreamError にする。それ以外は null。
 export function upstreamNetworkError(provider: UpstreamProvider, error: unknown): UpstreamError | null {
   if (error instanceof UpstreamError) return error;
@@ -219,10 +233,11 @@ export function upstreamNetworkError(provider: UpstreamProvider, error: unknown)
 // パーサーの文（受け取った本文の一部を含む）は利用者に出さない。
 export function parseStreamEvent(provider: UpstreamProvider, payload: string): unknown {
   try {
-    return JSON.parse(payload);
-  } catch {
-    throw new UpstreamError({ provider, category: "network", retryable: true, raw: `malformed stream event (${payload.length} chars)` });
-  }
+    const event = JSON.parse(payload);
+    const type = provider === "gemini" ? event?.event_type ?? event?.type : event?.type;
+    if (typeof type === "string" && type) return event;
+  } catch { /* Never echo the payload or the parser message. */ }
+  throw new UpstreamError({ provider, category: "network", retryable: true, raw: `malformed stream event (${payload.length} chars)` });
 }
 
 // 停止で中断できる待ち時間。中断されたら reject する。

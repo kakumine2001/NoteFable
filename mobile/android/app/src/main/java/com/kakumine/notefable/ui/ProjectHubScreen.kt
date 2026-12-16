@@ -595,7 +595,7 @@ internal fun ProjectHubBody(
                     enabled = detailVerified && !uploading && !filesFull,
                 ) {
                     addMenuAnchor = null
-                    pickFile.launch(PROJECT_FILE_MIME_TYPES)
+                    runCatching { pickFile.launch(PROJECT_FILE_MIME_TYPES) }
                 }
                 MenuItem(stringResource(R.string.sb_add_from_workspace), Lucide.Link) {
                     addMenuAnchor = null

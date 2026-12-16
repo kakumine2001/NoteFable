@@ -1,4 +1,5 @@
 import { MAX_SLIDE_ELEMENTS, MAX_SLIDE_NOTES } from "@/lib/canvas-document";
+import { safeSlice } from "@/lib/page-ai/clip";
 import {
   DECK_FORMAT,
   newId,
@@ -940,7 +941,7 @@ async function parsePicElement(
   if (mediaKind && !suppressIssue) recordIssue(ctx.issues, mediaKind, true);
 
   const cNvPr = findChild(findChild(picEl, "nvPicPr"), "cNvPr");
-  const alt = (attr(cNvPr, "descr") ?? attr(cNvPr, "title") ?? attr(cNvPr, "name") ?? "").trim().slice(0, 500);
+  const alt = safeSlice((attr(cNvPr, "descr") ?? attr(cNvPr, "title") ?? attr(cNvPr, "name") ?? "").trim(), 500);
   const opacity = parseImageAlpha(blipFill);
   const prst = attr(findChild(spPr, "prstGeom"), "prst");
   const radius = prst === "roundRect" ? Math.round(Math.min(box.w, box.h) * 0.12) : prst === "ellipse" ? Math.round(Math.min(box.w, box.h) / 2) : 0;
@@ -1041,7 +1042,7 @@ function parseTableElement(
         }
         paraTexts.push(line);
       }
-      return { text: paraTexts.join("\n").slice(0, 2000) };
+      return { text: safeSlice(paraTexts.join("\n"), 2000) };
     });
     return { cells };
   });
@@ -1494,7 +1495,7 @@ async function parseSpeakerNotes(zip: SafePptxZip, slideRels: Map<string, RelEnt
     if (text) blocks.push(text);
   }
   const joined = blocks.join("\n\n").trim();
-  return joined ? joined.slice(0, MAX_SLIDE_NOTES) : undefined;
+  return joined ? safeSlice(joined, MAX_SLIDE_NOTES) : undefined;
 }
 
 function slideTitleSnippet(elements: SlideElement[]): string | undefined {
@@ -1502,7 +1503,7 @@ function slideTitleSnippet(elements: SlideElement[]): string | undefined {
   const candidate = titled ?? elements.find((el): el is TextElement => el.type === "text" && !isRichDocEmpty(el.doc));
   if (!candidate) return undefined;
   const firstLine = richDocText(candidate.doc).split(/\r?\n/).map((s) => s.trim()).find(Boolean);
-  return firstLine ? firstLine.slice(0, 80) : undefined;
+  return firstLine ? safeSlice(firstLine, 80) : undefined;
 }
 
 const REL_OFFICE_DOC = "/officedocument";
@@ -1544,7 +1545,7 @@ export async function parsePptx(data: ArrayBuffer | Uint8Array, options: ParsePp
     title = options.fileName.replace(/\.pptx$/i, "").trim();
   }
   if (!title) title = "Untitled";
-  title = title.slice(0, 200);
+  title = safeSlice(title, 200);
 
   // スライド寸法 → 1920 × 1080 へ等比フィット
   const sldSz = findChild(presRoot, "sldSz");

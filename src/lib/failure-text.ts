@@ -9,11 +9,24 @@ export function isFailureInfo(value: unknown): value is FailureInfo {
   return !!info && typeof info === "object" && typeof info.offset === "number" && Number.isSafeInteger(info.offset) && info.offset >= 0 && typeof info.detail === "string";
 }
 
-export function failureText(detail: string) {
-  return fmt("Request failed: {detail}", { detail });
+export function failureText(detail: string, t?: Translate) {
+  return t ? t("Request failed: {detail}", { detail: localizeSystemText(detail, t) })
+    : fmt("Request failed: {detail}", { detail });
+}
+
+function hasFailureSuffix(content: string, failure?: FailureInfo): failure is FailureInfo {
+  return isFailureInfo(failure) && content.slice(failure.offset) === failureText(failure.detail);
+}
+
+// The stream adds two line feeds before its error. Keep the answer's own
+// whitespace, including Markdown line breaks, and any quoted error messages.
+export function answerMarkdown(content: string, failure?: FailureInfo) {
+  if (!hasFailureSuffix(content, failure)) return content;
+  const prefix = content.slice(0, failure.offset);
+  return prefix.endsWith("\n\n") ? prefix.slice(0, -2) : prefix;
 }
 
 export function localizeFailureText(content: string, t: Translate, failure?: FailureInfo) {
-  if (!isFailureInfo(failure) || content.slice(failure.offset) !== failureText(failure.detail)) return content;
-  return content.slice(0, failure.offset) + t("Request failed: {detail}", { detail: localizeSystemText(failure.detail, t) });
+  if (!hasFailureSuffix(content, failure)) return content;
+  return content.slice(0, failure.offset) + failureText(failure.detail, t);
 }

@@ -159,6 +159,8 @@ struct ProposalChangeEvent: Equatable, Sendable {
     var created: Bool
     var page: String? = nil
     var trashedIds: [String] = []
+    // 等待主界面接收的刷新通知也只属于原身份。
+    var generation = 0
 }
 
 /// 提案卡片的状态按提案 ID 存在卡片外（网页 page-proposal.tsx 的 states Map）。
@@ -172,6 +174,12 @@ final class ProposalStore {
 
     private let backend: ProposalBackend
     private let changeEvents = StoreEvents<ProposalChangeEvent>()
+    @ObservationIgnored private(set) var generation = 0
+
+    func clearForIdentityChange() {
+        generation += 1
+        states.removeAll()
+    }
 
     init(backend: ProposalBackend) {
         self.backend = backend
@@ -206,16 +214,21 @@ final class ProposalStore {
         let id = proposal.id
         let editedPageId = proposal.editedPageId
         states[id] = ProposalState(status: .applying)
+        let started = generation
         return Task {
+            guard generation == started else { return }
             do {
                 let applied = try await backend.apply(proposalId: id)
+                guard generation == started else { return }
                 // 编辑提案打开被改的那个页面；新建提案打开服务端刚建的那个。刚应用的都能撤销。
                 let pageId = editedPageId ?? applied.id
                 states[id] = ProposalState(status: .applied, pageId: pageId, undoable: true)
-                changeEvents.emit(ProposalChangeEvent(pageId: pageId, created: editedPageId == nil, page: applied.json))
+                changeEvents.emit(ProposalChangeEvent(pageId: pageId, created: editedPageId == nil, page: applied.json, generation: started))
             } catch is CancellationError {
+                guard generation == started else { return }
                 states[id] = ProposalState()
             } catch {
+                guard generation == started else { return }
                 if settledByServer(id, error, pageId: editedPageId) { return }
                 let message = (error as? ProposalException)?.serverMessage
                 states[id] = ProposalState(error: ProposalError(action: .apply, serverMessage: message))
@@ -229,13 +242,18 @@ final class ProposalStore {
         let id = proposal.id
         let editedPageId = proposal.editedPageId
         states[id] = ProposalState(status: .discarding)
+        let started = generation
         return Task {
+            guard generation == started else { return }
             do {
                 try await backend.discard(proposalId: id)
+                guard generation == started else { return }
                 states[id] = ProposalState(status: .discarded)
             } catch is CancellationError {
+                guard generation == started else { return }
                 states[id] = ProposalState()
             } catch {
+                guard generation == started else { return }
                 if settledByServer(id, error, pageId: editedPageId) { return }
                 let message = (error as? ProposalException)?.serverMessage
                 states[id] = ProposalState(error: ProposalError(action: .discard, serverMessage: message))
@@ -255,22 +273,27 @@ final class ProposalStore {
         var undoing = applied
         undoing.status = .undoing
         states[id] = undoing
+        let started = generation
         return Task {
+            guard generation == started else { return }
             do {
                 let undone = try await backend.undo(proposalId: id)
+                guard generation == started else { return }
                 var done = applied
                 done.status = .undone
                 done.undoable = false
                 states[id] = done
                 if let editedPageId {
                     // 和应用后一样：刷新列表，开着的那个页面换成恢复后的版本。
-                    changeEvents.emit(ProposalChangeEvent(pageId: editedPageId, created: false, page: undone.page?.json))
+                    changeEvents.emit(ProposalChangeEvent(pageId: editedPageId, created: false, page: undone.page?.json, generation: started))
                 } else {
-                    changeEvents.emit(ProposalChangeEvent(pageId: applied.pageId, created: true, trashedIds: undone.trashedIds))
+                    changeEvents.emit(ProposalChangeEvent(pageId: applied.pageId, created: true, trashedIds: undone.trashedIds, generation: started))
                 }
             } catch is CancellationError {
+                guard generation == started else { return }
                 states[id] = applied
             } catch {
+                guard generation == started else { return }
                 let final = (error as? ProposalException)?.finalStatus
                 if final == "discarded" || final == "undone", settledByServer(id, error, pageId: applied.pageId) { return }
                 var failed = applied

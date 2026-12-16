@@ -30,6 +30,8 @@ struct HTTPRequest: Equatable, Sendable {
     var url: URL
     private(set) var headers: [String: String] = [:]
     var body: HTTPBody?
+    /// Prepared by the Apple nonce request only. Code exchange at the same path can claim a device.
+    var preparesAppleSignIn = false
     var timeout: HTTPTimeout
     /// 3xx 时要不要跟着跳（由 NoteFableHttp 自己跟，见那里的说明）。
     var followRedirects: Bool

@@ -2,6 +2,7 @@
 // 保存先は「note-files/<所有者 ID>/<UUID>.<拡張子>」。所有者 ID をパスに含め、他人のキーを自分のノートに付け替えさせない。
 
 import { MAX_STORED_FILE_BYTES } from "@/lib/usage-plans";
+import { safeSlice } from "@/lib/page-ai/clip";
 
 // 1 ファイルの上限（カバー画像と同じ。数値は usage-plans.ts にまとめてある）。
 export const MAX_NOTE_FILE_BYTES = MAX_STORED_FILE_BYTES;
@@ -37,11 +38,29 @@ export function noteFileContentType(extension: string) {
   return IMAGE_BY_EXTENSION[extension] ?? NOTE_FILE_TYPES[extension] ?? "application/octet-stream";
 }
 
-// 表示用のファイル名。パスや制御文字を落とし、長さを抑える。
-export function safeFileName(value: unknown) {
+// 対になっていないサロゲートが残ると encodeURIComponent が URIError を投げる。
+const loneSurrogates = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+function cleanFileName(value: unknown) {
   const text = typeof value === "string" ? value : "";
   const base = text.split(/[\\/]/).pop() ?? "";
-  return base.replace(/[\u0000-\u001f\u007f"<>|:*?]/g, "").trim().slice(0, 120);
+  return base.replace(/[\u0000-\u001f\u007f"<>|:*?]/g, "").replace(loneSurrogates, "").trim();
+}
+
+// 判定には表示用に縮める前の最後の拡張子を使う（.pptx が .ppt に変わったり .txt.exe が通ったりしないように）。
+export function uploadFileExtension(value: string) {
+  const name = cleanFileName(value);
+  const dot = name.lastIndexOf(".");
+  return dot < 0 ? "" : name.slice(dot + 1).toLowerCase();
+}
+
+// 表示用の名前は拡張子を含めて 120 文字まで。絵文字の途中では切らない。
+export function safeFileName(value: unknown) {
+  const name = cleanFileName(value);
+  if (name.length <= 120) return name;
+  const dot = name.lastIndexOf(".");
+  const suffix = dot > 0 && name.length - dot <= 12 ? name.slice(dot) : "";
+  return safeSlice(name, 120 - suffix.length).trimEnd() + suffix;
 }
 
 // Markdown のリンク ![](…) の括弧を壊さないよう、( ) もパーセントエンコードする。
@@ -53,21 +72,16 @@ export function noteFileUrl(path: string, name: string) {
   return `${URL_PREFIX}key=${encodeParam(path)}&name=${encodeParam(safeFileName(name))}`;
 }
 
-// 対になっていないサロゲート（切れた絵文字など）を落とす。残ると encodeURIComponent が URIError を投げる。
-const loneSurrogates = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
-const wholeChars = (value: string) => value.replace(loneSurrogates, "");
-
 // URL 全体が parseNoteFileUrl の上限（600 文字）に収まるよう、長い（CJK などの）ファイル名を縮める。code point 単位で切り、拡張子は残す。
 // 収まらなければ fallback（超えた URL は保存の検査で断られ、ページ全体が保存できなくなる）。
 export function fitNoteFileName(path: string, name: string, fallback: string) {
-  // 拡張子を先に分ける（名前の長さの上限 120 で拡張子が切れないように）。長さは code point で数え、切った後も対の切れ端を落とす。
-  const raw = wholeChars(name.split(/[\\/]/).pop() ?? "");
+  const raw = safeFileName(name);
   const dot = raw.lastIndexOf(".");
-  const suffix = dot > 0 ? Array.from(wholeChars(safeFileName(raw.slice(dot)))).slice(0, 12).join("") : "";
-  const base = Array.from(wholeChars(safeFileName(dot > 0 ? raw.slice(0, dot) : raw)));
-  for (let length = Math.min(base.length, 120 - suffix.length); length > 0; length = length > 10 ? length - 10 : length - 1) {
+  const suffix = dot > 0 ? raw.slice(dot) : "";
+  const base = Array.from(dot > 0 ? raw.slice(0, dot) : raw);
+  for (let length = base.length; length > 0; length = length > 10 ? length - 10 : length - 1) {
     const candidate = base.slice(0, length).join("") + suffix;
-    if (candidate.length <= 120 && noteFileUrl(path, candidate).length <= 560) return candidate;
+    if (noteFileUrl(path, candidate).length <= 560) return candidate;
   }
   return fallback;
 }

@@ -409,10 +409,18 @@ describe("searchChats", () => {
     mocks.queryRaw.mockResolvedValue([]);
     await searchChats("mine", ["alpha", "beta"]);
     const { sql, values } = lastSql();
-    expect(sql).toContain('strpos(c."text", substring(c."text" FROM ?))');
-    expect(values).toContain(`(?:${regexOf("alpha")})|(?:${regexOf("beta")})`);
+    expect(sql).toContain('length(substring(c."text" FROM ?)) + 1');
+    expect(values).toContain(`^(.*?)(?:(?:${regexOf("alpha")})|(?:${regexOf("beta")}))`);
     expect(sql).toContain('FROM "notefable"."Attachment" a JOIN "notefable"."Message" m ON m."id" = a."messageId"');
     expect(sql).toContain('a."filename"');
+  });
+
+  it("positions the excerpt at the first valid match past a similar voiced kana", async () => {
+    mocks.queryRaw.mockResolvedValue([]);
+    await searchChats("mine", ["か"]);
+    const pattern = lastSql().values.find((value) => typeof value === "string" && value.startsWith("^(.*?)"));
+    const prefix = `ｶﾞ\n${"奥".repeat(1200)}`;
+    expect(new RegExp(String(pattern), "su").exec(`${prefix}ｶとカ`)?.[1]).toBe(prefix);
   });
 
   it("maps a message hit, an attachment hit, a title-only hit and unknown roles", async () => {
@@ -438,6 +446,51 @@ describe("searchChats", () => {
     const [result] = await searchChats("mine", ["データ"]);
     expect(result.snippet.startsWith("…")).toBe(true);
     expect(result.snippet).toContain("でーたべーす");
+  });
+
+  it("shows the readable answer, with math, inline and fenced code intact", async () => {
+    const excerpt = [
+      "## 一次函数复习",
+      "直线 $y = 2x + 3$ 的**斜率**是 2。每当 $x$ 增加 1，$y$ 就增加 2。",
+      "- [练习](https://example.com/a(b))，$5 和 $10。 `**原文** $x$`",
+      "```js", "## keep **this** $x$", "```",
+    ].join("\n");
+    const row = { id: "s1", messageId: "m1", updatedAt, role: "ASSISTANT", attachmentName: null, excerpt };
+    mocks.queryRaw.mockResolvedValue([row, { ...row, role: "USER" }, { ...row, attachmentName: "file.md" }]);
+    const [answer, prompt, file] = await searchChats("mine", ["斜率"]);
+    expect(answer.snippet).toBe("一次函数复习 直线 y = 2x + 3 的斜率是 2。每当 x 增加 1，y 就增加 2。 • 练习，$5 和 $10。 **原文** $x$ ## keep **this** $x$");
+    expect(answer.messageId).toBe("m1");
+    expect(prompt.snippet).toBe(excerpt.replace(/\n/g, " "));
+    expect(file.snippet).toBe(prompt.snippet);
+  });
+
+  it.each(["##", "**", "$", "example.com", "**価格**", "ai"])("keeps the original match when cleaning would hide %s", async (term) => {
+    const excerpt = "## [先](https://example.com/ai) の**価格** $x$ 詳細 ai";
+    mocks.queryRaw.mockResolvedValue([{ id: "s1", updatedAt, role: "ASSISTANT", excerpt }]);
+    const [answer] = await searchChats("mine", [term]);
+    expect(answer.snippet).toBe(excerpt);
+  });
+
+  it("keeps math operators, escaped dollars, literal hashtags and the matched grapheme", async () => {
+    const excerpt = String.raw`## #tag 価格 \$5。**👩🏾‍💻** \(x_{i} * y_{j}\) と $$a_b + c_d$$`;
+    mocks.queryRaw.mockResolvedValue([{ id: "s1", updatedAt, role: "ASSISTANT", excerpt }]);
+    const [answer] = await searchChats("mine", ["👩"]);
+    expect(answer.snippet).toBe("#tag 価格 $5。👩🏾‍💻 x_{i} * y_{j} と a_b + c_d");
+  });
+
+  it("does not center a cleaned excerpt on a newly joined word instead of the actual match", async () => {
+    const excerpt = `sl**ope** ${"前".repeat(80)} **ＳＬＯＰＥ** 👩🏾‍💻`;
+    mocks.queryRaw.mockResolvedValue([{ id: "s1", updatedAt, role: "ASSISTANT", excerpt }]);
+    const [answer] = await searchChats("mine", ["slope"]);
+    expect(answer.snippet).toMatch(/^…前+ \*\*ＳＬＯＰＥ\*\* 👩🏾‍💻$/);
+  });
+
+  it("keeps a link hit even if stripping emphasis would invent an identical earlier match", async () => {
+    const excerpt = `sl**ope** ${"前".repeat(80)} [link](https://example.com/slope)`;
+    mocks.queryRaw.mockResolvedValue([{ id: "s1", updatedAt, role: "ASSISTANT", excerpt }]);
+    const [answer] = await searchChats("mine", ["slope"]);
+    expect(answer.snippet).toContain("https://example.com/slope");
+    expect(answer.snippet).not.toContain("sl**ope**");
   });
 
   it("adds ellipses around an excerpt cut out of a long message", async () => {

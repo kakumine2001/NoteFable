@@ -7,6 +7,7 @@ vi.mock("@/lib/app-icon", async (original) => ({
   saveAppIcon: (icon: string | null) => { local.save(icon); local.value = icon; return true; },
 }));
 import { forgetAccountAppIcon, pullAppIconFromAccount, pushAppIconToAccount, setAppIconAccount } from "./app-icon-sync";
+import { IDENTITY_CHANGE_STORAGE_KEY, resetWebIdentityForTests, subscribeCrossTabIdentityChange } from "./web-identity";
 
 const OWNER_KEY = "notefable:app-icon-owner";
 const PENDING_KEY = "notefable:app-icon-pending";
@@ -28,6 +29,7 @@ function server(remote: { icon: string | null; updatedAt: string | null }, accou
 }
 
 beforeEach(() => {
+  resetWebIdentityForTests();
   // 前のテストのログイン状態・持ち主を消す（モジュールの状態はテストをまたいで残る）。
   forgetAccountAppIcon();
   fetchMock.mockReset();
@@ -43,6 +45,15 @@ beforeEach(() => {
     },
   });
   setAppIconAccount(true);
+});
+
+it("binds the write to the original account even if the session cookie changes before delivery", async () => {
+  setAppIconAccount(true, "acct-a");
+  fetchMock.mockResolvedValue(json({ error: "Account changed." }, 409));
+  expect(await pushAppIconToAccount("character:loop")).toBe("Account changed.");
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ icon: "character:loop", expectedUserId: "acct-a" });
+  expect(storage.get(OWNER_KEY)).toBe("acct-a");
+  expect(storage.has(PENDING_KEY)).toBe(true);
 });
 
 describe("choosing before the account key is known", () => {
@@ -177,6 +188,84 @@ describe("a choice that has not reached the account yet", () => {
 });
 
 describe("switching accounts on one device", () => {
+  it("lets B sync immediately and discards A's queued upload and late response", async () => {
+    setAppIconAccount(true, "acct-a");
+    let finish!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    const first = pushAppIconToAccount("character:sora");
+    await Promise.resolve();
+    local.value = "data:image/png;base64,PHOTO";
+    const queued = pushAppIconToAccount(local.value);
+    expect(puts()).toEqual(["character:sora"]);
+    expect(storage.get(OWNER_KEY)).toBe("acct-a");
+
+    setAppIconAccount(true, "acct-b");
+    expect(local.value).toBeNull();
+    server({ icon: "character:piko", updatedAt: UPDATED }, "acct-b");
+    await pullAppIconFromAccount();
+    finish(json({ account: "acct-a" }));
+    await Promise.all([first, queued]);
+    expect(local.value).toBe("character:piko");
+    expect(puts()).toEqual(["character:sora"]);
+    expect(storage.get(OWNER_KEY)).toBe("acct-b");
+    expect(storage.has(PENDING_KEY)).toBe(false);
+  });
+
+  it("invalidates a pending upload synchronously on the storage event, before the account component updates", async () => {
+    const events = new EventTarget();
+    Object.assign(window, {
+      addEventListener: events.addEventListener.bind(events),
+      removeEventListener: events.removeEventListener.bind(events),
+    });
+    const unsubscribe = subscribeCrossTabIdentityChange(() => {});
+    setAppIconAccount(true, "acct-a");
+    const pending = pushAppIconToAccount("character:loop");
+    events.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+    await pending;
+    expect(fetchMock).not.toHaveBeenCalled();
+    unsubscribe();
+  });
+
+  it("does not apply a late read or resend a pending choice to the wrong account", async () => {
+    setAppIconAccount(true, "acct-a");
+    let finish!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    const read = pullAppIconFromAccount();
+    await Promise.resolve();
+    setAppIconAccount(false);
+    setAppIconAccount(true, "acct-b");
+    local.value = "character:piko";
+    storage.set(OWNER_KEY, "acct-b");
+    storage.set(PENDING_KEY, "1");
+    finish(json({ icon: "character:loop", updatedAt: UPDATED, account: "acct-a" }));
+    await read;
+    expect(puts()).toEqual([]);
+    expect(local.value).toBe("character:piko");
+    expect(storage.get(OWNER_KEY)).toBe("acct-b");
+    expect(storage.get(PENDING_KEY)).toBe("1");
+  });
+
+  it("does not treat an unowned pending upload as a guest choice", async () => {
+    storage.set(PENDING_KEY, "1");
+    local.value = "data:image/png;base64,PHOTO";
+    server({ icon: null, updatedAt: null }, "acct-b");
+    await pullAppIconFromAccount();
+    expect(puts()).toEqual([]);
+    expect(local.value).toBeNull();
+  });
+
+  it.each([undefined, "acct-b"])("does not replay an upload when the server does not confirm its owner (%j)", async (account) => {
+    setAppIconAccount(true, "acct-a");
+    storage.set(OWNER_KEY, "acct-a");
+    storage.set(PENDING_KEY, "1");
+    local.value = "data:image/png;base64,PHOTO";
+    fetchMock.mockResolvedValue(json({ icon: null, updatedAt: null, account }));
+    await pullAppIconFromAccount();
+    expect(puts()).toEqual([]);
+    expect(storage.get(OWNER_KEY)).toBe("acct-a");
+    expect(storage.get(PENDING_KEY)).toBe("1");
+  });
+
   it("does not seed another account's photo into a never-synced account", async () => {
     storage.set(OWNER_KEY, "acct-a");
     local.value = "data:image/png;base64,PHOTO";

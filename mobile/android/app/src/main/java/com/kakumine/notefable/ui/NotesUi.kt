@@ -1361,7 +1361,7 @@ fun NotesHome(
                 Text(stringResource(R.string.loading_notes), color = Sm.Muted, fontSize = 14.sp,
                     modifier = Modifier.padding(top = 96.dp, bottom = 16.dp))
             WorkspaceLoadPhase.Error -> Unit
-            WorkspaceLoadPhase.Empty -> if (state.error == null && !projectsFailed) NotesEmpty(state.kinds, busy, onCreate, onImport, onGenerate)
+            WorkspaceLoadPhase.Empty -> if (state.error == null && !projectsFailed) NotesEmpty(state.kinds, busy, onCreate, onImport, onGenerate, state.aiGenerate)
             WorkspaceLoadPhase.Ready -> NotesHomeList(state, projects, projectsLoaded, busy, rowDrag, onOpen, onCreate, onMove, onOpenProject, onNewProject, onToggleExpanded, onImport, onGenerate, onImportPptx)
         }
     }
@@ -1596,6 +1596,7 @@ private fun NotesHomeList(
         WorkspaceAiEntryCard(
             kinds = kinds,
             activeFilter = activeFilter,
+            panel = state.aiGenerate,
             busy = busy,
             onOpen = onGenerate,
             modifier = Modifier.padding(bottom = 18.dp),
@@ -1840,6 +1841,7 @@ private fun aiEntryPlaceholder(kind: PageKind): Int = when (kind) {
 private fun WorkspaceAiEntryCard(
     kinds: List<PageKind>,
     activeFilter: PageKind?,
+    panel: AiGenerateUi?,
     busy: Boolean,
     onOpen: (AiGenerateTarget) -> Unit,
     modifier: Modifier = Modifier,
@@ -1849,6 +1851,19 @@ private fun WorkspaceAiEntryCard(
     }
     var rememberedKind by remember { mutableStateOf(available.first()) }
     var prompt by remember { mutableStateOf("") }
+    var openingText by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(panel?.request, panel?.dispatched, panel?.target?.openId) {
+        // The panel being visible does not mean its first scope read succeeded.
+        // Retain the input until the matching web draft is durably available.
+        val original = openingText ?: return@LaunchedEffect
+        val initial = panel?.target?.prompt ?: panel?.target?.fallback?.prompt
+        if (panel == null || (initial != null && initial != original.trim())) {
+            openingText = null
+        } else if (panel.dispatched && panel.target.openId == null) {
+            if (original == prompt) prompt = ""
+            openingText = null
+        }
+    }
     var focused by remember { mutableStateOf(false) }
     var kindAnchor by remember { mutableStateOf<IntRect?>(null) }
     var kindMenuOpen by remember { mutableStateOf(false) }
@@ -1864,7 +1879,7 @@ private fun WorkspaceAiEntryCard(
     val launch: (Boolean) -> Unit = { autoStart ->
         if (!busy) {
             val trimmed = prompt.trim()
-            if (trimmed.isNotEmpty()) prompt = ""
+            openingText = prompt.takeIf { trimmed.isNotEmpty() }
             if (autoStart && trimmed.isNotEmpty()) {
                 onOpen(AiGenerateTarget(kind = effectiveKind, prompt = trimmed, autoStart = true))
             } else {
@@ -2389,6 +2404,7 @@ private fun shortDate(iso: String): String {
 private fun NotesEmpty(
     kinds: List<PageKind>, busy: Boolean, onCreate: (PageKind) -> Unit, onImport: () -> Unit,
     onGenerate: ((AiGenerateTarget) -> Unit)?,
+    panel: AiGenerateUi?,
 ) {
     val emblemShape = RoundedCornerShape(16.dp)
     Column(Modifier.fillMaxWidth().padding(top = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -2424,6 +2440,7 @@ private fun NotesEmpty(
             WorkspaceAiEntryCard(
                 kinds = kinds,
                 activeFilter = null,
+                panel = panel,
                 busy = busy,
                 onOpen = onGenerate,
                 modifier = Modifier.padding(top = 24.dp),

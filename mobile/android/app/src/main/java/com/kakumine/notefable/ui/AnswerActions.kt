@@ -59,6 +59,7 @@ import com.kakumine.notefable.R
 import com.kakumine.notefable.NoteFableApp
 import com.kakumine.notefable.data.AnswerExportStore
 import com.kakumine.notefable.data.AnswerSave
+import com.kakumine.notefable.data.answerSave
 import com.kakumine.notefable.data.AnswerSaveError
 import com.kakumine.notefable.data.AnswerSaveResult
 import com.kakumine.notefable.data.ExportApi
@@ -195,19 +196,20 @@ internal fun rememberConversationDownloader(): ConversationDownloader {
 }
 
 @Composable
-internal fun AnswerMoreButton(state: AnswerMoreState) {
+internal fun AnswerMoreButton(state: AnswerMoreState, savedPageId: String?) {
     val context = LocalContext.current
     val app = context.applicationContext as? NoteFableApp ?: return
     val store = remember(app) { app.answerExports() }
     // 协程放在按钮上（随这条回答存在），不放在菜单里：下载时菜单先关。保存位置选择器在 App 根上（LocalConversationDownloader）。
     val scope = rememberCoroutineScope()
     val saves by store.saves.collectAsState()
-    val save = saves[AnswerExportStore.key(state.sessionId, state.messageId)]
+    val unavailable by store.unavailablePages.collectAsState()
+    val save = answerSave(saves[AnswerExportStore.key(state.sessionId, state.messageId)], savedPageId, unavailable)
     val downloader = LocalConversationDownloader.current
 
     fun saveToNotes() {
         // 保存中、已保存再点什么也不做（不重复建笔记）。
-        if (save != null) return
+        if (save != null || state.content.isBlank()) return
         state.error = null
         val result = store.save(state.sessionId, state.messageId, state.content, LocalDate.now().toString())
         scope.launch {
@@ -300,7 +302,7 @@ private fun AnswerMenu(state: AnswerMoreState, save: AnswerSave?, onSave: () -> 
                 }
             }
             // 保存中也保持菜单打开，在同一项里显示进度和结果。
-            MenuEntry(
+            if (state.content.isNotBlank() || save != null) MenuEntry(
                 text = when {
                     save is AnswerSave.Saving -> stringResource(R.string.save_saving)
                     save is AnswerSave.Saved -> stringResource(R.string.answer_saved_to_page)
@@ -321,7 +323,7 @@ private fun AnswerMenu(state: AnswerMoreState, save: AnswerSave?, onSave: () -> 
             // 画成图（#153）：服务端读的是已保存的回答，所以只给已换成服务端 ID 的回答；只在主聊天里（NoteFableRoot 提供）。
             // 选了就开始，窗口里显示进度；同一条回答已有任务时重开那个任务。
             val drawDiagram = LocalAnswerDiagram.current
-            if (drawDiagram != null && turn != null && !state.messageId.startsWith("local-")) {
+            if (drawDiagram != null && turn != null && state.content.isNotBlank() && !state.messageId.startsWith("local-")) {
                 val jobs by drawDiagram.jobs.collectAsState()
                 val drawing = jobs[com.kakumine.notefable.data.DiagramSource.Answer(state.sessionId, state.messageId).key] is com.kakumine.notefable.data.DiagramJob.Working
                 MenuEntry(stringResource(if (drawing) R.string.diagram_working else R.string.diagram_draw), Lucide.Workflow, spinning = drawing) {

@@ -279,6 +279,22 @@ describe("note save-queue subscribed reader isolation", () => {
     document.body.innerHTML = "";
   });
 
+  it("labels pending uploads and keeps the conflict warning ahead of progress", async () => {
+    const media = { id: "a", type: "image", props: { url: "" }, children: [] } as unknown as Block;
+    const page = makePage("p1", "Title", { blocks: [media] });
+    const queue = new NoteSaveQueue(page, vi.fn(), vi.fn());
+    const view = mount(<NoteSaveStatusBadge queue={queue} />);
+    await view.render();
+    await act(async () => { queue.uploads.begin({ id: "a", type: "image", url: "" }, 0); });
+    expect(view.container.textContent).toBe("Uploading…");
+    expect(view.container.querySelector(".notes-save-status")?.getAttribute("data-status")).toBe("pending");
+    await act(async () => { queue.markConflict(page, "Conflict"); });
+    expect(view.container.textContent).toBe("Conflict");
+    await act(async () => { queue.loadLatest(page); });
+    expect(view.container.textContent).toBe("Saved");
+    await view.unmount();
+  });
+
   it("NoteSaveStatusBadge updates across saved/pending/saving/error/conflict without re-rendering its parent or on repeated body edits", async () => {
     vi.useFakeTimers();
     let rejectSave: ((err: unknown) => void) | null = null;
@@ -455,6 +471,30 @@ describe("note save-queue subscribed reader isolation", () => {
     expect(view.container.querySelector<HTMLButtonElement>("[data-wb-title] button.topbar-page-icon")!.disabled).toBe(true);
 
     await view.unmount();
+  });
+
+  it("keeps inline actions in the embedded note header and none on locked notes", async () => {
+    const page = makePage("n1", "Doc");
+    const queue = new NoteSaveQueue(page, async () => page, () => {});
+    const notes = makeNotesResult(queue, page);
+    const screen = () => <NotesWorkspace notes={notes} listMode={false} embedded model="gpt-6-luna" reasoning="medium"
+      onOpen={() => {}} onCreate={() => {}} onWorkspaceChange={() => {}} />;
+    const view = mount(screen());
+    const controls = () => Array.from(view.container.querySelectorAll(".notes-header-controls button"), (el) => el.textContent);
+    try {
+      await view.render();
+      expect(controls()).toEqual(["Add icon", "Add cover"]);
+      vi.stubGlobal("NoteFableNative", { postMessage: vi.fn(), canEditPageMeta: () => true });
+      await view.render(screen());
+      expect(controls()).toEqual(["Add icon", "Add cover"]);
+      notes.pages = [{ ...page, locked: true }];
+      await view.render(screen());
+      expect(controls()).toEqual([]);
+    } finally {
+      await view.unmount();
+      vi.unstubAllGlobals();
+      queue.dispose();
+    }
   });
 
   it("NoteSaveWarnings, SubscribedNotePageHeader, and SubscribedNoteFloatingToc update from queue changes without re-rendering their parent", async () => {

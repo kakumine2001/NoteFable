@@ -1,9 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // 公開ページの画像：ホワイトボードは本体の files が参照しているファイルだけを返す（ノートは本文のブロック）。
-const mocks = vi.hoisted(() => ({ resolve: vi.fn(), canvas: vi.fn(), read: vi.fn() }));
-vi.mock("@/lib/note-share-server", () => ({ resolvePublicShare: mocks.resolve }));
-vi.mock("@/lib/canvas-store", () => ({ readCanvasDataForShare: mocks.canvas }));
+const mocks = vi.hoisted(() => ({ resolve: vi.fn(), read: vi.fn() }));
+vi.mock("@/lib/note-share-server", () => ({ resolvePublicFilePage: mocks.resolve }));
 vi.mock("@/lib/storage", () => ({ readStoredImage: mocks.read }));
 import { GET } from "./route";
 
@@ -16,8 +15,10 @@ const params = { params: Promise.resolve({ token: "tok" }) };
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.resolve.mockResolvedValue({ page: { id: "board", userId: owner, kind: "whiteboard", blocks: [] } });
-  mocks.canvas.mockResolvedValue({ elements: [{ id: "i", type: "image", fileId: "f" }], files: { f: { id: "f", mimeType: "image/png", dataURL: fileUrl(key) } } });
+  mocks.resolve.mockResolvedValue({
+    kind: "whiteboard", blocks: [],
+    data: { elements: [{ id: "i", type: "image", fileId: "f" }], files: { f: { id: "f", mimeType: "image/png", dataURL: fileUrl(key) } } },
+  });
   mocks.read.mockResolvedValue(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
 });
 
@@ -26,11 +27,19 @@ describe("GET /s/:token/file for whiteboards", () => {
     const response = await GET(request(key), params);
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Type")).toBe("image/png");
-    expect(mocks.canvas).toHaveBeenCalledWith("board");
+    expect(mocks.resolve).toHaveBeenCalledWith("tok", "board", owner);
   });
 
   it("refuses the owner's other files", async () => {
     expect((await GET(request(other), params)).status).toBe(404);
+    expect(mocks.read).not.toHaveBeenCalled();
+  });
+
+  it("refuses a file referenced only on a hidden slide", async () => {
+    mocks.resolve.mockResolvedValue({ kind: "slides", data: { slides: [
+      { id: "hidden", hidden: true, elements: [{ id: "image", type: "image", src: fileUrl(key) }] },
+    ] } });
+    expect((await GET(request(key), params)).status).toBe(404);
     expect(mocks.read).not.toHaveBeenCalled();
   });
 

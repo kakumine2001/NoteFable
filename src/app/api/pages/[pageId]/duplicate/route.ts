@@ -42,6 +42,9 @@ export async function POST(_request: Request, context: Context) {
         await claimCanvasFiles(tx, canvasIds, user.id);
       }
       const order = await liveOrderIds(tx, user.id);
+      const liveIds = new Set(order);
+      // 元の親がゴミ箱に入っている（生きている一覧に無い）場合は、複製を最上位（null）へ置く。
+      const rootParentId = root.parentId && liveIds.has(root.parentId) ? root.parentId : null;
       // 親を先に作るため、元の並び順のまま、親が子より前に来るように並べる。
       const sources = [root, ...children.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))];
       const copies = new Map<string, string>();
@@ -56,8 +59,8 @@ export async function POST(_request: Request, context: Context) {
           const copy = await tx.notePage.create({
             data: {
               userId: user.id, kind: source.kind, title: source.id === root.id ? duplicateTitle(source.title) : source.title, icon: source.icon, cover: source.cover,
-              coverPosition: source.coverPosition, blocks: source.blocks as Prisma.InputJsonValue, projectId: source.projectId,
-              parentId: source.id === root.id ? root.parentId : copies.get(source.parentId!)!,
+              coverPosition: source.coverPosition, blocks: source.blocks as Prisma.InputJsonValue, projectId: root.projectId,
+              parentId: source.id === root.id ? rootParentId : copies.get(source.parentId!)!,
               fullWidth: source.fullWidth, smallText: source.smallText, font: source.font, locked: source.locked,
               shareExcludeFromParent: source.shareExcludeFromParent,
               // AI が書いた内容は複製にも残るので、「AI の内容を報告」の目印も写す。

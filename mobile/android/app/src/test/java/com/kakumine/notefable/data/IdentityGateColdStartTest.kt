@@ -1,8 +1,16 @@
 package com.kakumine.notefable.data
 
+import com.kakumine.notefable.ui.AccountViewModel
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
@@ -59,6 +67,10 @@ class IdentityGateColdStartTest {
         val web = MockWebServer().apply {
             dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.path == "/api/account") {
+                        val signedIn = request.getHeader("Cookie")?.contains("authjs.session-token=") == true
+                        return MockResponse().setBody(if (signedIn) """{"user":{"name":"Ann"}}""" else """{"user":null}""")
+                    }
                     val device = request.getHeader("Cookie")?.split("; ")
                         ?.firstOrNull { it.startsWith("notefable_device=") }?.substringAfter('=')
                     seen += device
@@ -66,7 +78,7 @@ class IdentityGateColdStartTest {
                     bothArrived.countDown()
                     release.await(5, TimeUnit.SECONDS)
                     val response = MockResponse().setBody("""{"sessions":[],"pages":[],"groups":[]}""")
-                    if (device != null) return response
+                    if (device != null && device != "linked") return response
                     val id = synchronized(this) { "d${++minted}" }
                     return response.addHeader("Set-Cookie", "notefable_device=$id; Path=/; Max-Age=31536000")
                 }
@@ -75,6 +87,48 @@ class IdentityGateColdStartTest {
         }
         val base: String get() = web.url("/").toString().trimEnd('/')
         val host: String get() = web.hostName
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun `foreground expiry serializes the first guest requests behind one new device cookie`() {
+        val dispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(dispatcher)
+        try {
+            runTest(dispatcher) {
+                val server = Server()
+                server.web.use {
+                    val jar = SiteJar().apply {
+                        put("notefable_device", "linked", server.host)
+                        put("authjs.session-token", "jwt", server.host)
+                    }
+                    val memory = Memory(IdentityGate.identityFingerprint(jar, server.web.url("/")))
+                    val api = NoteFableApi(server.base, jar, identityMemory = memory)
+                    val account = AccountViewModel(api, AccountApi(api.http))
+                    account.state.first { it.user != null }
+                    assertTrue(api.identityGate.isSettled)
+
+                    val reload = CompletableDeferred<Unit>()
+                    account.observeSession({}) { reload.complete(Unit) }
+                    jar.cookies.removeAll { it.name == "authjs.session-token" }
+                    account.onForeground()
+                    reload.await()
+                    assertFalse(api.identityGate.isSettled)
+                    assertNull(memory.settledIdentity)
+                    val sessions = async(Dispatchers.IO) { api.sessions() }
+                    assertTrue(server.arrived.await(5, TimeUnit.SECONDS))
+                    val notes = async(Dispatchers.IO) { api.notes() }
+                    assertFalse(server.bothArrived.await(300, TimeUnit.MILLISECONDS))
+                    server.release.countDown()
+                    sessions.await()
+                    notes.await()
+                    assertEquals(listOf("linked", "d1"), server.seen.toList())
+                    assertEquals(IdentityGate.identityFingerprint(jar, server.web.url("/")), api.identityGate.confirmedIdentity())
+                }
+            }
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
     @Test
@@ -258,6 +312,29 @@ class IdentityGateColdStartTest {
         call(gate, "https://$host/api/account") {}
         assertFalse(gate.isSettled)
         assertNull(memory.settledIdentity)
+        call(gate, "https://$host/api/sessions") {}
+        assertTrue(gate.isSettled)
+    }
+
+    @Test
+    fun `auth and native-auth endpoints do not prematurely settle the identity gate`() {
+        assertFalse(IdentityGate.isIdentityFreePath("/api/native-auth/apple"))
+        assertFalse(IdentityGate.isIdentityFreePath("/api/auth/apple/callback"))
+        val host = "notefable.test"
+        val memory = Memory()
+        val gate = IdentityGate(host, currentIdentity = { "old-device" }, memory = memory)
+        for (path in listOf(
+            "/api/native-auth/nonce",
+            "/api/native-auth/google",
+            "/api/auth/email/start",
+            "/api/auth/email/verify",
+            "/api/auth/csrf",
+            "/api/auth/signout",
+        )) {
+            call(gate, "https://$host$path") {}
+            assertFalse(path, gate.isSettled)
+            assertNull(path, memory.settledIdentity)
+        }
         call(gate, "https://$host/api/sessions") {}
         assertTrue(gate.isSettled)
     }

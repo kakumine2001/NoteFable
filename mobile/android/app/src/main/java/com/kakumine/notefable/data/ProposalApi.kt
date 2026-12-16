@@ -153,6 +153,14 @@ class ProposalStore(private val backend: ProposalBackend, private val scope: Cor
     /** 应用、撤销成功后发出：笔记列表要刷新，打开着的页面要换成新版本或关掉。 */
     val changes: SharedFlow<ProposalChangeEvent> = _changes.asSharedFlow()
 
+    /** 换身份时递增：旧身份下还在路上的 apply / discard / undo 返回后不再写回状态或发变更事件。 */
+    private var generation = 0
+
+    fun clear() {
+        generation++
+        _states.value = emptyMap()
+    }
+
     /**
      * 卡片显示用的状态（网页的 useProposalState）：服务端说已放弃 / 已撤销时用服务端的；服务端说已应用时，
      * 只有本机的"已应用（带撤销失败的错误）/ 撤销中 / 已撤销"能盖过它；还没处理的用本机的操作状态。
@@ -173,10 +181,12 @@ class ProposalStore(private val backend: ProposalBackend, private val scope: Cor
     fun apply(proposal: Proposal) {
         val before = stateOf(proposal)
         if (before.status != ProposalState.Status.Idle) return
+        val gen = generation
         set(proposal.id, before.copy(status = ProposalState.Status.Applying, error = null))
         scope.launch {
             try {
                 val applied = backend.apply(proposal.id)
+                if (gen != generation) return@launch
                 val pageId = when (proposal) {
                     is Proposal.Edit -> proposal.pageId
                     is Proposal.Create -> applied.id
@@ -185,9 +195,10 @@ class ProposalStore(private val backend: ProposalBackend, private val scope: Cor
                 set(proposal.id, ProposalState(ProposalState.Status.Applied, pageId = pageId, undoable = true))
                 _changes.tryEmit(ProposalChangeEvent(pageId, created = proposal is Proposal.Create, page = applied.json))
             } catch (e: CancellationException) {
-                set(proposal.id, before.copy(error = null))
+                if (gen == generation) set(proposal.id, before.copy(error = null))
                 throw e
             } catch (e: Throwable) {
+                if (gen != generation) return@launch
                 if (!settledByServer(proposal.id, before, e)) {
                     set(proposal.id, before.copy(error = ProposalError(ProposalError.Action.Apply, (e as? ProposalException)?.serverMessage)))
                 }
@@ -198,15 +209,18 @@ class ProposalStore(private val backend: ProposalBackend, private val scope: Cor
     fun discard(proposal: Proposal) {
         val before = stateOf(proposal)
         if (before.status != ProposalState.Status.Idle) return
+        val gen = generation
         set(proposal.id, before.copy(status = ProposalState.Status.Discarding, error = null))
         scope.launch {
             try {
                 backend.discard(proposal.id)
+                if (gen != generation) return@launch
                 set(proposal.id, before.copy(status = ProposalState.Status.Discarded, error = null))
             } catch (e: CancellationException) {
-                set(proposal.id, before.copy(error = null))
+                if (gen == generation) set(proposal.id, before.copy(error = null))
                 throw e
             } catch (e: Throwable) {
+                if (gen != generation) return@launch
                 if (!settledByServer(proposal.id, before, e)) {
                     set(proposal.id, before.copy(error = ProposalError(ProposalError.Action.Discard, (e as? ProposalException)?.serverMessage)))
                 }
@@ -222,10 +236,12 @@ class ProposalStore(private val backend: ProposalBackend, private val scope: Cor
     fun undo(proposal: Proposal) {
         val before = stateOf(proposal)
         if (before.status != ProposalState.Status.Applied) return
+        val gen = generation
         set(proposal.id, before.copy(status = ProposalState.Status.Undoing, error = null))
         scope.launch {
             try {
                 val undone = backend.undo(proposal.id)
+                if (gen != generation) return@launch
                 set(proposal.id, before.copy(status = ProposalState.Status.Undone, error = null, undoable = false))
                 _changes.tryEmit(
                     when (proposal) {
@@ -234,9 +250,10 @@ class ProposalStore(private val backend: ProposalBackend, private val scope: Cor
                     },
                 )
             } catch (e: CancellationException) {
-                set(proposal.id, before.copy(error = null))
+                if (gen == generation) set(proposal.id, before.copy(error = null))
                 throw e
             } catch (e: Throwable) {
+                if (gen != generation) return@launch
                 val final = (e as? ProposalException)?.finalStatus
                 if ((final != "discarded" && final != "undone") || !settledByServer(proposal.id, before, e)) {
                     set(proposal.id, before.copy(error = ProposalError(ProposalError.Action.Undo, (e as? ProposalException)?.serverMessage)))

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { DELETE } from "./route";
-import { noteFileUrl } from "@/lib/note-file-keys";
+import { DELETE, POST } from "./route";
+import { noteFileUrl, parseNoteFileUrl } from "@/lib/note-file-keys";
 
 const mocks = vi.hoisted(() => ({
   userId: "owner1",
@@ -16,6 +16,19 @@ vi.mock("@/lib/stored-files", () => ({
   scheduleStorageMaintenance: vi.fn(),
   storeFile: vi.fn(),
 }));
+
+describe("POST /api/pages/files", () => {
+  it.each(["txt", "pdf", "pptx", "docx", "xlsx"])("preserves the .%s type past the display limit", async (ext) => {
+    const form = new FormData();
+    form.append("file", new File(["content"], "a".repeat(116) + (ext.length === 3 ? "😀📁" : "") + "." + ext));
+    const res = await POST(new Request("http://localhost/api/pages/files", { method: "POST", body: form }));
+    expect(res.status).toBe(201);
+    const { name, url } = await res.json();
+    expect(name.length).toBeLessThanOrEqual(120);
+    expect(name.endsWith("." + ext)).toBe(true);
+    expect(parseNoteFileUrl(url)).toMatchObject({ extension: ext });
+  });
+});
 
 describe("DELETE /api/pages/files", () => {
   beforeEach(() => {

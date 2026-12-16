@@ -234,7 +234,8 @@ describe("persistent cache (web)", () => {
     reset();
     verifyPersistentCacheAccount(accountCacheTag("user:carol@example.com"));
     await write(SESSIONS_CACHE_KEY, [{ id: "c" }]);
-    clock += SIGNED_IN_CACHE_MAX_AGE_MS + 1;
+    expect(SIGNED_IN_CACHE_MAX_AGE_MS).toBe(30 * 24 * 60 * 60 * 1000);
+    clock += SIGNED_IN_CACHE_MAX_AGE_MS;
     reset({ keepBackend: true });
     expect(await readCached(SESSIONS_CACHE_KEY)).toBeNull();
     await flushPersistentCacheForTests();

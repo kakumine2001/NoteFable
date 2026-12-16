@@ -18,7 +18,10 @@ final class IdentityGate: @unchecked Sendable {
     /// 不读也不签发身份的接口：不排队，也不能把身份标成已确定。
     /// 否则启动时最先发出的 /api/models 一回来闸门就开了，后面的会话请求又会各拿一个新身份。
     /// /api/account 只看登录会话，未登录时不签发设备 Cookie（退出后它先回来的话，闸门会在没有新身份时打开，还会记下旧指纹）。
-    static let IDENTITY_FREE_PATHS: Set<String> = ["/api/models", "/api/account"]
+    static let IDENTITY_FREE_PATHS: Set<String> = [
+        "/api/models", "/api/account", "/api/i18n", "/api/native-auth/nonce", "/api/native-auth/google",
+        "/api/auth/email/start", "/api/auth/email/verify", "/api/auth/csrf", "/api/auth/signout", "/api/auth/session",
+    ]
 
     static let DEVICE_COOKIE = "notefable_device"
     private static let SESSION_COOKIE = "authjs.session-token"
@@ -77,6 +80,11 @@ final class IdentityGate: @unchecked Sendable {
         WebIdentity(settled: isSettled, fingerprint: currentIdentity())
     }
 
+    /// 会话自然过期不触发 reset。生成面板只认当前 Cookie，没有设备 Cookie 时也要区分登录和访客。
+    func aiGenerateIdentity(_ cookies: [StoredCookie]) -> AiGenerateIdentity {
+        AiGenerateIdentity(epoch: lock.withLock { epoch }, fingerprint: Self.fingerprint(cookies), signedIn: Self.hasSession(cookies))
+    }
+
     /// 经过闸门执行一次请求。[operation] 正常返回＝拿到了响应（不论状态码），这时 Set-Cookie 已经处理完；
     /// 抛出＝网络错误或被取消，没有 Cookie，身份仍未确定，下一个请求再单独走。
     func run<T>(for url: URL, _ operation: () async throws -> T) async throws -> T {
@@ -84,7 +92,8 @@ final class IdentityGate: @unchecked Sendable {
     }
 
     /// [succeeded]：这个响应是否成功（2xx）。只有成功的响应才记指纹（服务端出错时可能还没认这组 Cookie）。
-    func run<T>(for url: URL, succeeded: (T) -> Bool, _ operation: () async throws -> T) async throws -> T {
+    func run<T>(for url: URL, preparesAppleSignIn: Bool = false, succeeded: (T) -> Bool, _ operation: () async throws -> T) async throws -> T {
+        if preparesAppleSignIn && url.path == "/api/native-auth/apple" { return try await operation() }
         guard applies(to: url), let started = try await enter() else { return try await operation() }
         do {
             let result = try await operation()
@@ -185,11 +194,15 @@ final class IdentityGate: @unchecked Sendable {
 }
 
 extension IdentityGate {
+    static func hasSession(_ cookies: [StoredCookie]) -> Bool {
+        cookies.contains { $0.name.contains(SESSION_COOKIE) && !$0.value.isEmpty }
+    }
+
     /// 一组 Cookie 的身份指纹：设备 Cookie 的值加上"有没有登录会话"（会话 Cookie 的值会随续期变，只看有没有）。
     /// 没有设备 Cookie 时为 nil（新装或被清掉，第一个请求一定要单独走）。存的是 64 位 FNV-1a 散列（和 Android 相同），不是 Cookie 本身。
     static func fingerprint(_ cookies: [StoredCookie]) -> String? {
         guard let device = cookies.last(where: { $0.name == DEVICE_COOKIE && !$0.value.isEmpty })?.value else { return nil }
-        let signedIn = cookies.contains { $0.name.contains(SESSION_COOKIE) && !$0.value.isEmpty }
+        let signedIn = hasSession(cookies)
         return fnv1a64("\(device)\n\(signedIn ? "session" : "anonymous")")
     }
 
@@ -213,6 +226,17 @@ extension IdentityGate {
 struct WebIdentity: Equatable, Sendable {
     let settled: Bool
     let fingerprint: String?
+}
+
+/// 首次收到设备 Cookie 可以补上指纹，已经绑定的输入不能转交给另一身份。
+struct AiGenerateIdentity: Equatable, Sendable {
+    let epoch: Int
+    let fingerprint: String?
+    let signedIn: Bool
+
+    func allows(_ now: AiGenerateIdentity) -> Bool {
+        epoch == now.epoch && signedIn == now.signedIn && (fingerprint == nil || fingerprint == now.fingerprint)
+    }
 }
 
 /// [IdentityGate] 记下的"上次确定的身份指纹"。App 里存在 UserDefaults（[UserDefaultsIdentityMemory]）。

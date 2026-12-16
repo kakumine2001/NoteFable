@@ -228,7 +228,8 @@ final class NoteFableHttp: @unchecked Sendable {
         first.setHeader("User-Agent", Self.USER_AGENT)
         first.setHeader("Accept-Language", acceptLanguage())
         let prepared = first
-        return try await identityGate.run(for: prepared.url, succeeded: { (200..<300).contains(response($0).statusCode) }) {
+        return try await identityGate.run(for: prepared.url, preparesAppleSignIn: prepared.preparesAppleSignIn,
+                                          succeeded: { (200..<300).contains(response($0).statusCode) }) {
             var current = prepared
             var redirects = 0
             while true {

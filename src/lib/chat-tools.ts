@@ -54,10 +54,9 @@ const WRAP_UP_NOTE = "This was your last tool step for this answer. Do not call 
 // ツール引数の JSON 文字列を読み、読めなかった理由も返す。input は常にオブジェクト（壊れていれば {}）にして、
 // Claude の tool_use をそのまま送り返せるようにする。
 export function readToolArguments(raw: unknown): { input: unknown; error?: string } {
-  if (typeof raw !== "string") return { input: raw ?? {} };
   let value: unknown;
   try {
-    value = JSON.parse(raw || "{}");
+    value = typeof raw === "string" ? JSON.parse(raw || "{}") : raw === undefined ? {} : raw;
   } catch (error) {
     return { input: {}, error: (error instanceof Error ? error.message : "invalid JSON").slice(0, 200) };
   }
@@ -223,6 +222,12 @@ export async function runToolCalls(
   };
 
   const results: Promise<ToolRun>[] = [];
+  const keyOf = (call: ToolCall) => `${call.name}\u0000${call.argumentsError ?? JSON.stringify(call.input)}`;
+  // A successful image call ends the whole answer. Do not silently pick one
+  // of several different requests. Identical duplicates still run only once.
+  const image = calls.find(call => call.name === "generate_image");
+  const imageKey = image && keyOf(image);
+  const mixedImages = image && calls.some(call => call.name !== image.name || keyOf(call) !== imageKey);
   const firstIndex = new Map<string, number>();
   let writes: Promise<unknown> = Promise.resolve();
   calls.forEach((call, index) => {
@@ -232,13 +237,13 @@ export async function runToolCalls(
       results.push(Promise.resolve(run));
       return;
     }
-    if (call.name === "generate_image" && calls.some(other => other.name !== call.name)) {
-      const run = skipped("Finish the other tools first, then call generate_image alone.", "invalid_args");
+    if (call.name === "generate_image" && mixedImages) {
+      const run = skipped("Finish other tools first, then call generate_image alone, once, with one prompt and the full accompanying answer.", "invalid_args");
       record(call, run, 0);
       results.push(Promise.resolve(run));
       return;
     }
-    const key = `${call.name}\u0000${call.argumentsError ?? JSON.stringify(call.input)}`;
+    const key = keyOf(call);
     const first = firstIndex.get(key);
     if (first !== undefined) {
       // 同じ結果をもう一度送ると文脈が倍になるので、注記だけにする。画面の途中経過にも出さない。

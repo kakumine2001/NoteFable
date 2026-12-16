@@ -49,6 +49,8 @@ struct NotesHomeView: View {
         .noteMarkdownImporter(isPresented: $importing)
         .onChange(of: app.identityGeneration) { _, _ in
             settleToken &+= 1
+            aiPrompt = ""
+            aiRememberedKind = nil
             kindFilter = nil
             pagerPosition = 0
             isDraggingPager = false
@@ -975,6 +977,7 @@ private struct WorkspaceAiEntryView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var promptFocused: Bool
+    @State private var openingText: String?
 
     private var available: [PageKind] {
         let filtered = aiEntryKindOrder.filter { kinds.contains($0) }
@@ -1004,10 +1007,11 @@ private struct WorkspaceAiEntryView: View {
         let target = autoStart
             ? AiGenerateTarget(kind: effectiveKind, prompt: trimmed, autoStart: true)
             : AiGenerateTarget(kind: effectiveKind, prompt: trimmed.isEmpty ? nil : trimmed, autoStart: false)
-        app.aiConsent.require {
-            if !trimmed.isEmpty { prompt = "" }
-            onOpen(target)
-        }
+        // The router captures the current owner, page and cache token before
+        // presenting consent. Do not put a second consent gate in front of it.
+        guard app.notes.state.visibleEditor == nil else { return }
+        openingText = trimmed.isEmpty ? nil : prompt
+        onOpen(target)
     }
 
     var body: some View {
@@ -1072,6 +1076,20 @@ private struct WorkspaceAiEntryView: View {
                 .allowsHitTesting(false)
         }
         .shadow(color: Color(light: 0x0F0F172A, dark: 0x3D000000), radius: 5, x: 0, y: 2)
+        .onChange(of: app.notes.state.aiGenerate) { _, panel in
+            // A timeout before the web panel appears must leave the input here.
+            guard let original = openingText else { return }
+            if let panel {
+                guard panel.openId != nil else { openingText = nil; return }
+                if let initial = panel.target.prompt ?? panel.fallback?.prompt {
+                    if initial != original.trimmingCharacters(in: .whitespacesAndNewlines) { openingText = nil }
+                    return
+                }
+                if panel.fallback != nil || panel.target.prefill != nil { return }
+                if prompt == original { prompt = "" }
+            }
+            openingText = nil
+        }
     }
 
     private func composerFooter(

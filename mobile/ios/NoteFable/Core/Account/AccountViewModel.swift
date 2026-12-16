@@ -23,7 +23,7 @@ struct AccountUiState: Equatable, Sendable {
     var signingIn = false
     /// 当前正在走哪一家原生登录（Google / Apple），用于只在对应按钮上显示加载中。
     var signingInProvider: SignInProvider? = nil
-    /// 正在退出登录（网页 account-button.tsx 的 signingOut）：期间不再发起退出，界面语言也不跟着账号同步。
+    /// 正在退出登录或删除账号：不再接收新的资料编辑，界面语言也不跟着账号同步。
     var signingOut = false
     /// 上一次登录失败：按钮文字换成"登录失败，请重试"。
     var signInFailed = false
@@ -78,6 +78,7 @@ final class AccountViewModel {
     typealias GoogleIdTokenRequest = @MainActor (_ clientId: String, _ nonce: String) async throws -> String?
 
     private(set) var state = AccountUiState()
+    private var changingIdentity: Bool { state.signingIn || state.signingOut }
 
     /// 预取的 Apple 一次性校验码有效期（服务端 300 秒，这里留 2 分钟余量给 Face ID 与换令牌）。
     static let appleNonceTtlSeconds: TimeInterval = 180
@@ -85,6 +86,7 @@ final class AccountViewModel {
     @ObservationIgnored private let backend: AccountBackend
     /// 侧栏列表和聊天历史的磁盘缓存（Core/Support/PersistentCache.swift）：/api/account 说的账号和存的时候不同就清掉。
     @ObservationIgnored private let dataCache: PersistentCache?
+    @ObservationIgnored private let appIconSync: AppIconSync?
     @ObservationIgnored private let profile: AccountProfileBackend
     @ObservationIgnored private let requestGoogleIdToken: GoogleIdTokenRequest?
     @ObservationIgnored private let sleep: (Int) async throws -> Void
@@ -95,9 +97,24 @@ final class AccountViewModel {
     @ObservationIgnored private var cachedAppleNonce: (value: String, fetchedAt: Date)?
     @ObservationIgnored private var appleNonceTask: Task<String?, Never>?
     @ObservationIgnored private var appleNonceGeneration = 0
+    /// 换身份时递增，旧的账号读取、排队中的资料编辑和在途的回执一并作废。
+    @ObservationIgnored private var accountGeneration = 0
+    @ObservationIgnored private var retryAccountTask: Task<Void, Never>?
 
     // 和网页 account-store 一样：服务端确认过的资料 + 还没确认的编辑，界面看到的是两者叠起来的结果（先显示，后保存）。
     @ObservationIgnored private var confirmed: AccountUser?
+    @ObservationIgnored private var confirmedKey: String?
+    // A login can already own chats before its profile has loaded.
+    @ObservationIgnored private var awaitingAuthenticatedProfile: Bool
+    @ObservationIgnored var onSessionChanged: (@MainActor (_ guest: Bool) -> Void)?
+    @ObservationIgnored private var refreshSequence = 0
+    private let onVerification: @MainActor (SessionVerification) -> Void
+    @ObservationIgnored private var verificationState = SessionVerification.ready
+
+    private func verification(_ value: SessionVerification) {
+        verificationState = value
+        onVerification(value)
+    }
     @ObservationIgnored private var pending: [(id: Int, edit: ProfileEdit)] = []
     @ObservationIgnored private var nextEditId = 0
 
@@ -148,9 +165,15 @@ final class AccountViewModel {
         requestGoogleIdToken: GoogleIdTokenRequest? = nil,
         sleep: @escaping (Int) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64(max($0, 0)) * 1_000_000) },
         now: @escaping () -> Date = Date.init,
-        dataCache: PersistentCache? = nil
+        dataCache: PersistentCache? = nil,
+        appIconSync: AppIconSync? = nil,
+        expectsAuthenticatedProfile: Bool = false,
+        verification: @escaping @MainActor (SessionVerification) -> Void = { _ in }
     ) {
         self.dataCache = dataCache
+        self.appIconSync = appIconSync
+        self.awaitingAuthenticatedProfile = expectsAuthenticatedProfile
+        self.onVerification = verification
         self.backend = backend
         self.profile = profile
         self.requestGoogleIdToken = requestGoogleIdToken
@@ -191,7 +214,37 @@ final class AccountViewModel {
         cachedAppleNonce = nil
     }
 
-    private func applyAccount(_ response: AccountResponse) {
+    private func beginAuthTransition() -> Int {
+        appIconSync?.pause()
+        accountGeneration &+= 1
+        retryAccountTask?.cancel()
+        retryAccountTask = nil
+        invalidateAppleNonce()
+        state.profileError = nil
+        state.photoError = nil
+        state.uploading = false
+        confirmedKey = nil
+        awaitingAuthenticatedProfile = false
+        setConfirmed(nil)
+        return accountGeneration
+    }
+
+    @discardableResult
+    private func applyAccount(_ response: AccountResponse, afterLogin: Bool = false) -> Bool {
+        // 刷新也可能发现会话过期或账号已换。首次读到访客、同账号资料变更都不换身份。
+        let key = Self.cacheAccountKey(response)
+        let changed = (confirmed != nil && confirmedKey != key) || (awaitingAuthenticatedProfile && response.user == nil)
+        if changed {
+            _ = beginAuthTransition()
+            backend.resetSession(guest: response.user == nil)
+            onSessionChanged?(response.user == nil)
+        } else if afterLogin && response.user == nil {
+            // The initial lookup can already reject a just-issued session.
+            // The sign-in completion will refresh the workspace exactly once.
+            backend.resetSession(guest: true)
+        }
+        awaitingAuthenticatedProfile = false
+        confirmedKey = key
         state.loaded = true
         state.configured = response.configured || response.apple == true
         state.googleClientId = response.googleClientId
@@ -203,24 +256,44 @@ final class AccountViewModel {
         if response.user != nil || !state.appleEnabled {
             invalidateAppleNonce()
         }
+        if let appIconSync, appIconSync.setAccount(signedIn: response.user != nil, key: response.userId) {
+            work.launch { await appIconSync.pull() }
+        }
         setConfirmed(response.user)
+        verification(.ready)
+        return changed
     }
 
-    func refresh() {
+    func refresh(checkIdentity: Bool = false) {
+        guard !state.signingOut else { return }
+        refreshSequence &+= 1
+        let sequence = refreshSequence
+        let protected = checkIdentity || awaitingAuthenticatedProfile || verificationState != .ready
+        if protected { verification(.checking) }
+        let generation = accountGeneration
         let cacheToken = dataCache?.token()
         work.launch { [weak self] in
-            guard let self, let response = try? await self.backend.account() else { return }
-            self.applyAccount(response)
+            guard let self else { return }
+            guard let response = try? await self.backend.account() else {
+                if protected, generation == self.accountGeneration, sequence == self.refreshSequence, !self.state.signingOut {
+                    self.appIconSync?.verificationNeededAfterLogin()
+                    self.verification(.retry)
+                }
+                return
+            }
+            guard generation == self.accountGeneration, sequence == self.refreshSequence, !self.state.signingOut else { return }
+            let changed = self.applyAccount(response)
             // 登录过期、账号在别处删了（user 变成 nil）或换了账号：上一个账号的缓存不再给出。
             if let dataCache = self.dataCache, let cacheToken {
-                await dataCache.verifyAccount(PersistentCache.accountTag(Self.cacheAccountKey(response.user)), token: cacheToken)
+                await dataCache.verifyAccount(PersistentCache.accountTag(Self.cacheAccountKey(response)), token: changed ? dataCache.token() : cacheToken)
             }
         }
     }
 
     /// 磁盘缓存记的账号（不随头像、显示名变）：未登录为 nil。
-    private static func cacheAccountKey(_ user: AccountUser?) -> String? {
-        guard let user else { return nil }
+    private static func cacheAccountKey(_ response: AccountResponse) -> String? {
+        guard let user = response.user else { return nil }
+        if let id = response.userId, !ApiText.isBlank(id) { return "id:\(id)" }
         return "user:\(user.email ?? user.googleName ?? "")"
     }
 
@@ -231,7 +304,7 @@ final class AccountViewModel {
 
     /// 打开登录窗口时在后台预取 Apple 一次性校验码；失败静默忽略，点按钮时会正常现取。
     func prepareAppleSignIn() {
-        guard state.appleEnabled, state.user == nil, !state.signingIn else { return }
+        guard state.appleEnabled, state.user == nil, !changingIdentity else { return }
         if let cached = cachedAppleNonce, isFreshAppleNonce(cached.fetchedAt) {
             return
         }
@@ -276,8 +349,11 @@ final class AccountViewModel {
     }
 
     /// 先要 nonce，再让用户选账号，最后把令牌交给服务端。用户关掉选择框不算失败，也不通知。
-    func signIn(onSignedIn: @escaping @MainActor () -> Void) {
-        guard let requestGoogleIdToken, let clientId = state.googleClientId, !state.signingIn else { return }
+    func signIn(
+        beforeIdentityChange: @escaping @MainActor () async throws -> Void = {},
+        onSignedIn: @escaping @MainActor () -> Void
+    ) {
+        guard let requestGoogleIdToken, let clientId = state.googleClientId, !changingIdentity else { return }
         state.signingIn = true
         state.signingInProvider = .google
         state.signInFailed = false
@@ -289,12 +365,17 @@ final class AccountViewModel {
             }
             do {
                 let nonce = try await self.backend.nativeSignInNonce()
-                if let idToken = try await requestGoogleIdToken(clientId, nonce) {
-                    try await self.backend.nativeSignIn(idToken: idToken)
+                guard let idToken = try await requestGoogleIdToken(clientId, nonce) else { return }
+                try await beforeIdentityChange()
+                try await self.backend.nativeSignIn(idToken: idToken)
+                let generation = self.beginAuthTransition()
+                do {
                     let account = try await self.backend.account()
-                    self.applyAccount(account)
-                    onSignedIn()
+                    if generation == self.accountGeneration { self.applyAccount(account, afterLogin: true) }
+                } catch {
+                    if generation == self.accountGeneration { self.retryAccountLater(generation: generation) }
                 }
+                onSignedIn()
             } catch is CancellationError {
                 // 取消不算失败。
             } catch {
@@ -308,7 +389,7 @@ final class AccountViewModel {
         beforeIdentityChange: @escaping @MainActor () async throws -> Void,
         onSignedIn: @escaping @MainActor () -> Void
     ) {
-        guard state.appleEnabled, !state.signingIn else { return }
+        guard state.appleEnabled, !changingIdentity else { return }
         state.signingIn = true
         state.signingInProvider = .apple
         state.signInFailed = false
@@ -323,10 +404,12 @@ final class AccountViewModel {
                 guard let value = try await request(nonce) else { return }
                 try await beforeIdentityChange()
                 try await self.backend.appleSignIn(code: value.code, name: value.name)
+                let generation = self.beginAuthTransition()
                 do {
-                    self.applyAccount(try await self.backend.account())
+                    let account = try await self.backend.account()
+                    if generation == self.accountGeneration { self.applyAccount(account, afterLogin: true) }
                 } catch {
-                    self.retryAccountLater()
+                    if generation == self.accountGeneration { self.retryAccountLater(generation: generation) }
                 }
                 onSignedIn()
             } catch is CancellationError {
@@ -350,6 +433,9 @@ final class AccountViewModel {
         beforeIdentityChange: @MainActor () async throws -> Void,
         onSignedIn: @escaping @MainActor () -> Void
     ) async -> SignInError? {
+        guard !changingIdentity else { return .generic }
+        state.signingIn = true
+        defer { state.signingIn = false }
         // 存笔记失败不是网络问题，也还没核对验证码：按"出了点问题"报，不继续换身份。
         do {
             try await beforeIdentityChange()
@@ -360,11 +446,13 @@ final class AccountViewModel {
         let task = Task { @MainActor [self] () -> SignInError? in
             await self.emailStep {
                 try await self.backend.emailSignInVerify(email: email, code: code)
+                let generation = self.beginAuthTransition()
                 // 读不到账号也算登录成功，不把它报成验证码错误；过一会儿再读，免得侧栏一直停在"登录"。
                 do {
-                    self.applyAccount(try await self.backend.account())
+                    let account = try await self.backend.account()
+                    if generation == self.accountGeneration { self.applyAccount(account, afterLogin: true) }
                 } catch {
-                    self.retryAccountLater()
+                    if generation == self.accountGeneration { self.retryAccountLater(generation: generation) }
                 }
                 onSignedIn()
             }
@@ -372,20 +460,28 @@ final class AccountViewModel {
         return await task.value
     }
 
-    // 登录成功但账号没读到：隔 2、4、8 秒再读，读到就停。
-    private func retryAccountLater() {
-        work.launch { [weak self] in
+    // 登录成功但账号没读到：隔 2、4、8 秒再读，读到或换了身份就停。
+    private func retryAccountLater(generation: Int) {
+        awaitingAuthenticatedProfile = true
+        verification(.checking)
+        retryAccountTask?.cancel()
+        retryAccountTask = work.launch { [weak self] in
             for seconds in [2, 4, 8] {
-                guard let self else { return }
+                guard let self, generation == self.accountGeneration else { return }
                 do {
                     try await self.sleep(seconds * 1000)
                 } catch {
                     return
                 }
-                if Task.isCancelled { return }
+                if Task.isCancelled || generation != self.accountGeneration { return }
                 guard let response = try? await self.backend.account() else { continue }
+                guard !Task.isCancelled, generation == self.accountGeneration, !self.state.signingOut else { return }
                 self.applyAccount(response)
                 return
+            }
+            if let self, generation == self.accountGeneration, !self.state.signingOut {
+                self.appIconSync?.verificationNeededAfterLogin()
+                self.verification(.retry)
             }
         }
     }
@@ -409,50 +505,70 @@ final class AccountViewModel {
 
     /// 永久删除账号（网页设置的 DeleteAccount）。成功返回 nil，之后和退出一样回到未登录；失败返回原因，账号不变。
     /// 删除排在保存队列（[saves]）里：资料的保存不会和删除同时进行，也不会在删除后发出。
-    func deleteAccount(clearDeviceChoice: @escaping @MainActor () async -> Void) async -> Error? {
-        // 等保存的队列空出来，删除结束之前一直占着（删除之后才到的 PATCH 会造出一个空账号）。
-        let backend = self.backend
-        let failure: Error? = await saves.run {
+    func deleteAccount(
+        clearDeviceChoice: @MainActor () async -> Void,
+        onDeleted: @MainActor () -> Void = {}
+    ) async -> Error? {
+        guard !changingIdentity else { return CancellationError() }
+        state.signingOut = true
+        appIconSync?.pause()
+        let failure: Error? = await saves.run { [self] in
             do {
                 try await backend.deleteAccount()
+                _ = beginAuthTransition()
                 return nil
             } catch {
                 return error
             }
         }
-        if let failure { return failure }
+        if let failure {
+            state.signingOut = false
+            // A profile lookup may have returned while deletion was in
+            // progress and been ignored. Don't leave the composer waiting.
+            if verificationState == .checking {
+                refreshSequence &+= 1
+                verification(.retry)
+            }
+            if let appIconSync, appIconSync.resume() {
+                work.launch { await appIconSync.pull() }
+            }
+            return failure
+        }
         await clearDeviceChoice()
-        invalidateAppleNonce()
-        clearSettingsCache()
-        state.profileError = nil
-        state.photoError = nil
-        state.uploading = false
-        setConfirmed(nil)
-        refresh()
+        finishSignOut(onDeleted)
         return nil
     }
 
-    func signOut(clearDeviceChoice: @escaping @MainActor () async -> Void, onSignedOut: @escaping @MainActor () -> Void) {
-        if state.signingOut { return }
+    func signOut(
+        beforeIdentityChange: @escaping @MainActor () async -> Void = {},
+        clearDeviceChoice: @escaping @MainActor () async -> Void,
+        onSignedOut: @escaping @MainActor () -> Void
+    ) {
+        guard !changingIdentity else { return }
         state.signingOut = true
+        appIconSync?.pause()
         invalidateAppleNonce()
         clearSettingsCache()
-        // 网页 settled()：刚改的名字 / 图标 / 照片先送完再退出（退出后再送会 401）。排队在这一刻就定下来。
-        let settled = saves.enqueue {}
-        work.launch { [weak self] in
-            await settled.value
+        // 已经接受的名字 / 图标 / 照片先送完，退出期间不再接受新编辑。
+        let task = saves.enqueue { [weak self] in
             guard let self else { return }
+            await beforeIdentityChange()
             await clearDeviceChoice()
             // 退出不会失败：服务端没应答也照样清掉本机的登录状态。
             try? await self.backend.signOut()
-            self.state.profileError = nil
-            self.state.photoError = nil
-            self.state.uploading = false
-            self.setConfirmed(nil)
-            onSignedOut()
-            self.refresh()
-            self.state.signingOut = false
+            _ = self.beginAuthTransition()
+            self.finishSignOut(onSignedOut)
         }
+        work.launch { await task.value }
+    }
+
+    private func finishSignOut(_ onSignedOut: @MainActor () -> Void) {
+        // 先清旧缓存，再让 refresh 拿新分区的凭证核对访客。
+        appIconSync?.forgetAccount()
+        onSignedOut()
+        verification(.ready)
+        state.signingOut = false
+        refresh()
     }
 
     /// 改名字；空字符串或与 Google 名字相同时恢复为 Google 的名字（和网页 ProfileMenu.commitName 一样）。
@@ -481,23 +597,26 @@ final class AccountViewModel {
 
     /// 网页 saveProfile：马上显示，排队发送；已经是这个状态就什么也不做。
     private func save(_ edit: ProfileEdit) {
-        guard let current = state.user, profileEditChanges(current, edit) else { return }
+        guard !changingIdentity, let current = state.user, profileEditChanges(current, edit) else { return }
+        let generation = accountGeneration
         let id = nextEditId
         nextEditId += 1
         pending.append((id, edit))
         state.profileError = nil
         publish()
         let task = saves.enqueue { [weak self] in
-            guard let self else { return }
+            guard let self, generation == self.accountGeneration else { return }
             do {
                 let user = try await self.profile.updateProfile(edit)
-                if self.confirmed != nil { self.confirmed = user }
+                guard generation == self.accountGeneration else { return }
+                self.confirmed = user
                 self.state.profileError = nil
-            } catch is CancellationError {
-                // 不报错，只撤掉这一次编辑。
             } catch {
                 // 只撤掉失败的这一次编辑，后面排着的照常（网页 sendPatch）。
-                self.state.profileError = (error as? ApiException)?.serverMessage().map(ProfileError.server) ?? .couldNotSave
+                guard generation == self.accountGeneration else { return }
+                if !(error is CancellationError) {
+                    self.state.profileError = (error as? ApiException)?.serverMessage().map(ProfileError.server) ?? .couldNotSave
+                }
             }
             // 按编号比对：同样内容的编辑连发两次时只去掉这一次的那一个。
             self.pending.removeAll { $0.id == id }
@@ -509,26 +628,28 @@ final class AccountViewModel {
     /// 上传裁好的照片（网页 uploadPhoto，和资料保存排在同一个队列里）。成功后调用 [onSaved]（菜单收起照片栏），
     /// 失败把原因放进 [AccountUiState.photoError]。
     func uploadPhoto(_ bytes: Data, mimeType: String, onSaved: @escaping @MainActor () -> Void) {
-        if state.uploading { return }
+        guard !changingIdentity, !state.uploading, confirmed != nil else { return }
+        let generation = accountGeneration
         state.uploading = true
         state.photoError = nil
         let task = saves.enqueue { [weak self] in
-            guard let self else { return }
+            guard let self, generation == self.accountGeneration else { return }
             do {
                 let user = try await self.profile.uploadAvatar(bytes: bytes, mimeType: mimeType)
-                if self.confirmed != nil { self.confirmed = user }
+                guard generation == self.accountGeneration else { return }
+                self.confirmed = user
                 self.state.profileError = nil
                 self.state.uploading = false
                 self.publish()
                 onSaved()
-            } catch is CancellationError {
-                self.state.uploading = false
-            } catch let error as ApiException {
-                self.state.uploading = false
-                self.state.photoError = error.serverMessage().map(PhotoError.server) ?? .uploadFailed
             } catch {
+                guard generation == self.accountGeneration else { return }
                 self.state.uploading = false
-                self.state.photoError = .offline
+                if let error = error as? ApiException {
+                    self.state.photoError = error.serverMessage().map(PhotoError.server) ?? .uploadFailed
+                } else if !(error is CancellationError) {
+                    self.state.photoError = .offline
+                }
             }
         }
         work.launch { await task.value }
@@ -581,6 +702,7 @@ final class AccountViewModel {
     }
 
     func showPhotoError(_ error: PhotoError?) {
+        guard error == nil || (!changingIdentity && confirmed != nil) else { return }
         if state.photoError != error { state.photoError = error }
     }
 

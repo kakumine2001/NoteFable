@@ -1,5 +1,6 @@
 "use client";
 
+import { safeSlice } from "@/lib/page-ai/clip";
 import { LoaderCircle, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { useT } from "@/components/i18n-provider";
@@ -66,12 +67,12 @@ function TableEditor({ element, onChange, onExit }: { element: TableElement; onC
         const header = element.header && rowIndex === 0;
         const Cell = header ? "th" : "td";
         return <Cell key={cellIndex} style={{ borderColor: resolveColor(element.style.border, theme), background: header ? resolveColor(element.style.headerFill, theme) : undefined }}>
-          <textarea ref={rowIndex === 0 && cellIndex === 0 ? first : undefined} className="slide-table-cell-input" value={cell.text}
+          <textarea ref={rowIndex === 0 && cellIndex === 0 ? first : undefined} className="slide-table-cell-input" value={cell.text} maxLength={2000}
             aria-label={t("Table cell {row}, {column}", { row: rowIndex + 1, column: cellIndex + 1 })}
             onKeyDown={(event) => { if (event.key === "Escape" && !event.nativeEvent.isComposing) { event.preventDefault(); onExit(); } }}
             onChange={(event) => onChange({
               ...element,
-              rows: element.rows.map((r, ri) => ri !== rowIndex ? r : { cells: r.cells.map((c, ci) => (ci === cellIndex ? { text: event.target.value.slice(0, 2000) } : c)) }),
+              rows: element.rows.map((r, ri) => ri !== rowIndex ? r : { cells: r.cells.map((c, ci) => (ci === cellIndex ? { text: safeSlice(event.target.value, 2000) } : c)) }),
             })} />
         </Cell>;
       })}

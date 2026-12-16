@@ -7,7 +7,7 @@ protocol AppIconBackend: Sendable {
     func accountAppIcon() async throws -> AppIconResponse
 
     /// `PUT /api/app-icon`：整体替换，nil 是默认角色 Quill。
-    func saveAccountAppIcon(_ icon: String?) async throws -> AppIconResponse
+    func saveAccountAppIcon(_ icon: String?, expectedUserId: String?) async throws -> AppIconResponse
 }
 
 /// 和图标一起记在本机的两项（网页 localStorage 的 `notefable:app-icon-owner` / `notefable:app-icon-pending`，
@@ -29,126 +29,250 @@ final class InMemoryAppIconSyncMemory: AppIconSyncMemory {
     init() {}
 }
 
-/// 设置里的"图标"跟着账号走（网页 src/lib/app-icon-sync.ts，Android data/AppIconSync.kt，规则相同）。只在登录时同步；
-/// 未登录（访客）只存在这台设备上（[AppIconStore]）。
-/// - [pull]：启动 / 登录后和打开设置时读账号上的值，有就以账号为准存到本机；账号上还没有、本机选过非默认的，就把本机的送上去一次。
-/// - [push]：在设置里选了以后（已先存到本机）送到账号。按选的顺序一个一个送，旧的回复不会盖掉新的选择；读的途中又选了，读到的值就不用。
-/// 离线时本机的值保持不变。另外记着 [AppIconSyncMemory]：
-/// - pending：选了但没送到时立着。立着时读到账号上的旧值也不覆盖本机，而是把本机的值再送一次（送不上就继续立着）。
-/// - owner：本机的图标属于别的账号时，不把它送进现在的账号，而是恢复成默认（同一台设备换账号时不泄露前一个人的图片）。
-/// 明确退出登录 / 删除账号时，属于账号的图标恢复成默认（[forgetAccount]）。
+/// 所有状态切换和本机编辑都在主线程同步完成。每次换身份都换一条发送队列。
 @MainActor
 final class AppIconSync {
-    /// 是否登录（AppEnvironment 跟着账号状态设）。
-    var signedIn = false {
-        didSet { if !signedIn { currentAccount = nil } }
-    }
-
     private let store: AppIconStore
     private let backend: AppIconBackend
     private let memory: AppIconSyncMemory
-    /// 现在登录的账号的键（这次启动后从服务端拿到的）；还不知道时为 nil。
-    private var currentAccount: String?
-    /// 本机选过的次数：判断读的途中有没有又选过，以及只把最后一次送的结果告诉界面。
-    private var edits = 0
-    /// 退出登录时加一：在那之前发出的请求回来后不再改 owner / pending。
+    private let sessionEpoch: () -> Int?
+    private var epoch: Int?
+    private var account: String?
+    private enum Phase { case initial, active, paused, verifying }
+    private var phase = Phase.initial
+    private var canChoose: Bool { phase == .initial || phase == .active }
     private var generation = 0
-    /// 读的次数：读重叠时只用最后开始的那次的结果（先开始的读晚回来也不会把新值盖回去）。
+    private var edits = 0
     private var pulls = 0
-    /// 最后一个送出的请求：下一个等它送完再送。
     private var lastSend: Task<Bool, Never>?
+    private var sending: Task<AppIconResponse, Error>?
+    private var picker: UUID?
 
-    init(store: AppIconStore, backend: AppIconBackend, memory: AppIconSyncMemory? = nil) {
+    var signedIn: Bool { epoch != nil }
+
+    init(store: AppIconStore, backend: AppIconBackend, memory: AppIconSyncMemory? = nil,
+         sessionEpoch: @escaping () -> Int? = { 0 }) {
         self.store = store
         self.backend = backend
         self.memory = memory ?? InMemoryAppIconSyncMemory()
+        self.sessionEpoch = sessionEpoch
+        store.setHidden(hasAccountIcon)
     }
+
+    private var hasAccountIcon: Bool { memory.owner != nil || memory.pending }
 
     private func remember(owner: String?, pending: Bool) {
-        memory.owner = owner
-        memory.pending = pending
+        if memory.owner != owner { memory.owner = owner }
+        if memory.pending != pending { memory.pending = pending }
     }
 
-    /// 送一次。送到了就把 owner 设成这个账号、放下 pending。
-    /// `markPending`（设置里选的值、pending 的重送）时先立起 pending，送不上就一直立着；第一次同步时送本机的值不立。
-    private func send(_ icon: String?, markPending: Bool) async -> Bool {
+    /// 图标和归属分别落盘。先标为待发送，避免中途退出后新图片变成访客选择。
+    @discardableResult
+    private func saveLocal(_ icon: String?, owner: String?, pending: Bool) -> Bool {
+        let previousOwner = memory.owner
+        let previousPending = memory.pending
+        if previousOwner != owner || pending {
+            if !previousPending { memory.pending = true }
+            if previousOwner != nil, previousOwner != owner { memory.owner = nil }
+        }
+        guard store.save(icon) else {
+            remember(owner: previousOwner, pending: previousPending)
+            return false
+        }
+        remember(owner: owner, pending: pending)
+        return true
+    }
+
+    private func clearAccountIcon() {
+        guard hasAccountIcon else { return }
+        guard store.save(nil) else {
+            // 写盘失败不能把旧图当成未登录的本机选择。
+            store.setHidden(true)
+            return
+        }
+        remember(owner: nil, pending: false)
+    }
+
+    private func verifyOwner(_ key: String) {
+        // 旧版未标归属的待发送图片也不是访客的选择。
+        if hasAccountIcon, memory.owner != key { clearAccountIcon() }
+        else { store.setHidden(false) }
+    }
+
+    /// 在退出、删除或换登录会话时立即作废旧请求。删除失败可以恢复同一账号。
+    func pause() {
+        generation += 1
+        phase = .paused
+        picker = nil
+        lastSend = nil
+        sending?.cancel()
+        sending = nil
+        store.setHidden(hasAccountIcon)
+    }
+
+    @discardableResult
+    func resume() -> Bool {
+        guard epoch != nil else { expireSession(); return false }
+        phase = .active
+        guard current(generation) else { return false }
+        if let account { verifyOwner(account) }
+        return true
+    }
+
+    /// /api/account 的 userId 和图标接口的 account 是同一个不透明键。
+    @discardableResult
+    func setAccount(signedIn: Bool, key: String? = nil) -> Bool {
+        let nextEpoch = signedIn ? sessionEpoch() : nil
+        if signedIn && nextEpoch == nil { expireSession(); return false }
+        let nextKey = nextEpoch == nil ? nil : key.flatMap { ApiText.isBlank($0) ? nil : $0 }
+        if canChoose, epoch == nextEpoch, account == nextKey, !signedIn || nextKey != nil,
+           phase != .initial || !hasAccountIcon {
+            phase = .active
+            return false
+        }
+        pause()
+        epoch = nextEpoch
+        account = nextKey
+        if !signedIn { phase = .active; return false }
+        return resume()
+    }
+
+    func verificationNeededAfterLogin() {
+        if phase == .paused || phase == .initial { expireSession() }
+    }
+
+    // An expired cookie is not evidence that the visible settings belong to
+    // a guest. Only the account refresh can enable guest choices again.
+    private func expireSession() {
+        pause()
+        epoch = nil
+        account = nil
+        phase = .verifying
+    }
+
+    private func current(_ started: Int) -> Bool {
+        guard generation == started, phase != .paused, let epoch else { return false }
+        guard epoch == sessionEpoch() else {
+            expireSession()
+            return false
+        }
+        return true
+    }
+
+    @discardableResult
+    func onForeground() -> Bool {
+        _ = current(generation) // 会话可能在后台自然过期。
+        return phase == .verifying
+    }
+
+    /// 回执表明登录账号不符时立即停止后续发送，等重新读到原账号再重试。
+    private func confirmedKey(_ key: String?) -> String? {
+        guard let key, !ApiText.isBlank(key) else { return nil }
+        if let account, account != key {
+            pause()
+            phase = .verifying
+            return nil
+        }
+        phase = .active
+        account = key
+        return key
+    }
+
+    func beginPicking() -> UUID {
+        let token = UUID()
+        picker = token
+        return token
+    }
+
+    func isPicking(_ token: UUID) -> Bool {
+        canChoose && picker == token && (!signedIn || current(generation))
+    }
+
+    /// 选中的值和归属在返回前一起写好，异步任务只负责发送和反馈。
+    func choose(_ icon: String?) -> Task<Bool, Never>? {
+        guard canChoose, !signedIn || current(generation) else { return nil }
+        // 冷启动已有会话但还没读到账号时，只能留在本机，不能作为访客的选择送给下一次登录。
+        let privateChoice = signedIn || (phase == .initial && sessionEpoch() != nil)
+        guard saveLocal(icon, owner: account, pending: privateChoice) else { return nil }
+        picker = nil
+        edits += 1
+        guard signedIn else { return Task { true } }
+        return enqueue(store.icon)
+    }
+
+    private func enqueue(_ icon: String?) -> Task<Bool, Never> {
+        let started = generation
+        let edit = edits
         let previous = lastSend
-        let backend = self.backend
         let task = Task { [weak self] () -> Bool in
             _ = await previous?.value
-            guard let self else { return false }
-            let mine = self.generation
-            // 现在送的值是这个账号选的：owner 是现在的账号（键还不知道时为 nil，下次读到时送进这个账号）。
-            if markPending { self.remember(owner: self.currentAccount ?? self.memory.owner, pending: true) } // 键还不知道时不清掉已记的 owner。
+            guard let self, self.current(started) else { return true }
+            let owner = self.account
+            let request = Task {
+                try Task.checkCancellation()
+                return try await self.backend.saveAccountAppIcon(icon, expectedUserId: owner)
+            }
+            self.sending = request
+            defer { if self.generation == started { self.sending = nil } }
             do {
-                let response = try await backend.saveAccountAppIcon(icon)
-                let account = response.account.flatMap { $0.isEmpty ? nil : $0 }
-                if let account { self.currentAccount = account }
-                if mine == self.generation { self.remember(owner: account ?? self.currentAccount, pending: false) }
+                let response = try await request.value
+                guard self.current(started) else { return true }
+                guard let key = self.confirmedKey(response.account) else { return edit != self.edits }
+                if edit == self.edits { self.remember(owner: key, pending: false) }
                 return true
-            } catch let error as ApiException {
-                // 401 是途中退出了登录：本机已经存好了，不提示。
-                return error.status == 401
             } catch {
-                return false
+                guard self.current(started) else { return true }
+                if (error as? ApiException)?.status == 401 {
+                    self.expireSession()
+                    return true
+                }
+                return edit != self.edits
             }
         }
         lastSend = task
-        return await task.value
+        return task
     }
 
-    /// 送设置里选的值。送不上（且之后没有再选）时返回 false，界面显示提示；未登录时什么都不送（这个值不属于任何账号），返回 true。
-    func push(_ icon: String?) async -> Bool {
-        guard signedIn else {
-            remember(owner: nil, pending: false)
-            return true
-        }
-        edits += 1
-        let mine = edits
-        let ok = await send(icon, markPending: true)
-        return ok || mine != edits
-    }
-
-    /// 读账号上的值并存到本机。读不到（离线、未登录）时保持本机的值。
+    /// 登录后和打开设置时读取。只允许归属已核实的离线选择重试。
     func pull() async {
-        guard signedIn else { return }
-        let before = edits
         let started = generation
+        guard current(started) else { return }
+        let before = edits
         pulls += 1
         let mine = pulls
-        // 还有没送完的选择，等它们送完再读。
         _ = await lastSend?.value
-        guard let remote = try? await backend.accountAppIcon() else { return }
-        guard signedIn, edits == before, generation == started, pulls == mine else { return }
-        let account = remote.account.flatMap { $0.isEmpty ? nil : $0 }
-        if let account { currentAccount = account }
-        if let account, let owner = memory.owner, owner != account {
-            // 本机的图标属于别的账号：不送进这个账号，先恢复成默认再往下走。
-            store.save(nil)
-            remember(owner: nil, pending: false)
+        guard current(started), edits == before, pulls == mine else { return }
+        let remote: AppIconResponse
+        do {
+            remote = try await backend.accountAppIcon()
+        } catch {
+            if current(started), edits == before, pulls == mine, (error as? ApiException)?.status == 401 {
+                expireSession()
+            }
+            return
         }
+        guard current(started), edits == before, pulls == mine,
+              let key = confirmedKey(remote.account) else { return }
+        verifyOwner(key)
+        guard !hasAccountIcon || memory.owner == key else { return }
         if memory.pending {
-            // 有还没送到的选择：不用账号上的旧值覆盖，把本机的值再送一次（送不上就继续等下次）。
-            _ = await send(store.icon, markPending: true)
-            return
-        }
-        if let updatedAt = remote.updatedAt, !updatedAt.isEmpty {
+            _ = await enqueue(store.icon).value
+        } else if let updatedAt = remote.updatedAt, !updatedAt.isEmpty {
             let icon = normalizeAppIcon(remote.icon)
-            if icon != store.icon { store.save(icon) }
-            remember(owner: account, pending: false)
-            return
+            if icon == store.icon { remember(owner: key, pending: false) }
+            else { saveLocal(icon, owner: key, pending: false) }
+        } else if let local = store.icon {
+            // 只在账号上还没选过时，才用本机访客的值初始化。
+            _ = await enqueue(local).value
         }
-        // 账号上还没保存过：把这台设备的选择（未登录时选的，或这个账号的）当作账号的第一个值。
-        guard let local = store.icon else { return }
-        _ = await send(local, markPending: false)
     }
 
-    /// 明确退出登录 / 删除账号后：本机的图标属于账号（有 owner 或还在 pending）就恢复成默认，不留给下一个用这台设备的人。
     func forgetAccount() {
-        generation += 1
-        signedIn = false
-        if memory.owner != nil || memory.pending { store.save(nil) }
-        remember(owner: nil, pending: false)
+        pause()
+        epoch = nil
+        account = nil
+        phase = .active
+        clearAccountIcon()
     }
 }
 

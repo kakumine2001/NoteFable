@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@/generated/prisma/client";
 import { emptyCanvasData, type CanvasData } from "@/lib/canvas-document";
-import { readCanvasData } from "@/lib/canvas-store";
+import { newRowId } from "@/lib/chat-branch-store";
 import { lockOwnedProject } from "@/lib/chat-project-api";
+import { rolledBack } from "@/lib/chat-send-failure";
 import { NoteValidationError } from "@/lib/note-document";
 import { createRevision } from "@/lib/note-revisions";
-import { descendantIds, lockNoteOrder } from "@/lib/note-tree-server";
+import { descendantIds, lockNoteOrder, resolveParent } from "@/lib/note-tree-server";
+import { autoApplyCreateAllowed } from "./creation-scope";
 import { isCanvasKind, NOT_A_NOTE_ERRORS, pageKindOf, type CanvasKind, type PageKind } from "@/lib/page-kinds";
 import { databaseSchema, prisma } from "@/lib/prisma";
 import { getImageExtension } from "@/lib/storage";
@@ -153,8 +155,26 @@ function keptFocusIds(focusIds: string[] | undefined): string[] | undefined {
   return unique.length ? unique : undefined;
 }
 
-export async function saveProposal(userId: string, sessionId: string, input: SaveInput): Promise<ProposalView> {
-  const images = await storeImages(userId, keptImages(input.draft.images));
+// One per draft revision. An unacknowledged insert may still commit, so a
+// retry must use the same primary key and the very same thumbnail paths.
+export type ProposalWrite = { attempt?: { id: string; images: StoredImage[] } };
+
+function rejectedInsert(error: unknown) {
+  if (rolledBack(error)) return true;
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === "P2002" || code === "P2003" || code === "23505" || code === "23503";
+}
+
+export async function saveProposal(userId: string, sessionId: string, input: SaveInput, write: ProposalWrite = {}): Promise<ProposalView> {
+  const retry = write.attempt;
+  const id = retry?.id ?? newRowId();
+  const where = { id, userId, sessionId, kind: input.kind, pageKind: input.pageKind };
+  const read = () => prisma.noteProposal.findFirst({ where, select: ROW_SELECT });
+  if (retry) {
+    const saved = await read();
+    if (saved) return toProposalView(saved);
+  }
+  const images = retry?.images ?? await storeImages(userId, keptImages(input.draft.images));
   // Note block IDs guide the model's private draft excerpt only. Canvas
   // comparisons use their own element and slide IDs on the proposal.
   const focusIds = input.pageKind === "note" ? undefined : keptFocusIds(input.draft.focusIds);
@@ -176,17 +196,28 @@ export async function saveProposal(userId: string, sessionId: string, input: Sav
         ...(images.length ? { images } : {}),
         ...(focusIds ? { focusIds } : {}),
       };
+  write.attempt = { id, images };
+  let row: Row;
   try {
-    const row = await prisma.noteProposal.create({
-      data: { userId, sessionId, kind: input.kind, pageKind: input.pageKind, payload: payload as unknown as Prisma.InputJsonValue },
+    row = await prisma.noteProposal.create({
+      data: { ...where, payload: payload as unknown as Prisma.InputJsonValue },
       select: ROW_SELECT,
     });
-    return toProposalView(row as Row);
   } catch (error) {
-    // 提案を残せなかったら、置いた縮小画像も消す。
-    await discardStoredFiles(images.map((image) => image.path));
-    throw error;
+    // A rejected retry (including a duplicate key) says nothing about the
+    // original insert. Only a definite first rejection permits eager cleanup.
+    if (!retry && rejectedInsert(error)) {
+      delete write.attempt;
+      if (images.length) await discardStoredFiles(images.map(image => image.path));
+      throw error;
+    }
+    // A failed or empty read can race an in-flight COMMIT. Leave both kinds
+    // of files to reference-aware collection unless we can recover the card.
+    const saved = await read().catch(() => null);
+    if (!saved) throw error;
+    row = saved;
   }
+  return toProposalView(row);
 }
 
 // 回答を保存したあとで、その回答が出した提案を紐付ける。
@@ -307,15 +338,14 @@ export async function applyProposal(userId: string, id: string, { auto = false, 
       }
       // 提案の保存中にパネルのページが移動・削除されたら、自動適用せず待確認に戻す。
       // 手動の移動と同じく、ページの並びを先にロックしてから作成先プロジェクトを確かめる。
-      if (auto && !create!.parentId && create!.projectId) {
+      if (auto && (create!.parentId || create!.projectId)) {
         await lockNoteOrder(tx, userId);
-        const panel = panelPageId && await tx.notePage.findFirst({
-          where: { id: panelPageId, userId, deletedAt: null, projectId: create!.projectId }, select: { id: true },
-        });
-        if (!panel) {
-          // プロジェクト自体が消えていれば、手動適用と同じ 404。
-          await lockOwnedProject(tx, userId, create!.projectId);
-          throw new NoteValidationError("The open page is no longer in this project. The proposal is waiting for the user to apply it.", 409);
+        const parent = create!.parentId ? await resolveParent(tx, userId, null, create!.parentId) : null;
+        const projectId = parent ? parent.projectId : create!.projectId ?? null;
+        // Keep the resolved project live through insertion, including FK updates.
+        if (projectId) await lockOwnedProject(tx, userId, projectId);
+        if (!await autoApplyCreateAllowed(tx, { userId, panelPageId }, parent, projectId)) {
+          throw new NoteValidationError("The destination is no longer within the open page or its project. The proposal is waiting for the user to apply it.", 409);
         }
       }
       const created = await adapter.createPage(tx, userId, content, create!.parentId ?? null, create!.projectId ?? null);
@@ -541,19 +571,14 @@ export async function proposalContent(userId: string, id: string, side: "before"
   }
 
   if (row.status === "PENDING") {
-    const page = await prisma.notePage.findFirst({
-      where: { id: edit.pageId, userId, deletedAt: null },
-      select: { id: true, kind: true, title: true, version: true, canvas: { select: { data: true } } },
-    }) as { id: string; kind?: unknown; title: string; version: number; canvas?: { data: unknown } | null } | null;
+    const page = await loadFullPage(userId, edit.pageId);
     if (!page) {
       return { ok: true, content: { ...base, title: edit.pageTitle, stale: true, reason: "deleted" } };
     }
     if (page.version !== edit.baseVersion || pageKindOf(page) !== row.pageKind) {
       return { ok: true, content: { ...base, title: edit.pageTitle, stale: true, reason: "version_mismatch" } };
     }
-    const rawData = page.canvas !== undefined
-      ? page.canvas?.data
-      : await readCanvasData(userId, edit.pageId);
+    const rawData = "data" in page ? page.data : null;
     const data = rawData && typeof rawData === "object" && !Array.isArray(rawData)
       ? rawData as CanvasData
       : emptyCanvasData(row.pageKind);
@@ -623,10 +648,15 @@ export async function proposalsByMessage(userId: string, sessionId: string) {
         )
         ELSE NULL
       END AS "images"
-    FROM ${proposalTable()}
+    FROM ${proposalTable()} AS p
     WHERE "sessionId" = ${sessionId}
       AND "userId" = ${userId}
       AND "messageId" IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM ${Prisma.raw(`"${databaseSchema}"."Message"`)} AS m
+        WHERE m."id" = p."messageId" AND m."sessionId" = p."sessionId"
+          AND m."active" = true AND m."role" = 'ASSISTANT'
+      )
     ORDER BY "createdAt" ASC
   `);
   const grouped = new Map<string, ProposalView[]>();

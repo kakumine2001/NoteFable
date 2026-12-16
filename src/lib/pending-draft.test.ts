@@ -60,6 +60,52 @@ describe("pending draft", () => {
     expect(takePendingDraft("slides-image:p1")).toBe("");
   });
 
+  it("keeps the handwritten text when the quoted session backup is too large", () => {
+    const { session } = stubStorage();
+    const quotePrefix = "> " + "x".repeat(128) + "\n\n";
+    const text = quotePrefix + "Explain this";
+    window.sessionStorage.setItem = (key, value) => {
+      if (value.length > text.length) throw new Error("Full");
+      session.set(key, value);
+    };
+    savePendingDraft("note:one", text, { quotePrefix, selectionIds: ["selection"] });
+    expect(takePendingDraft("note:one")).toBe("Explain this");
+  });
+
+  it("restores an exact generated excerpt from earlier selection metadata only when it matches", () => {
+    const { session } = stubStorage();
+    const prefix = "> Excerpt\n\n";
+    const scope = "notefable-pending-draft:note:one";
+    for (const text of [prefix + "Explain this", "> My own text\n\nExplain this"]) {
+      session.set(scope, text);
+      session.set(scope + ":selection", JSON.stringify({ ids: ["old"], quotePrefix: prefix }));
+      const onQuote = vi.fn();
+      expect(takePendingDraft("note:one", onQuote)).toBe(text);
+      expect(onQuote).toHaveBeenCalledTimes(text.startsWith(prefix) ? 1 : 0);
+      expect(takePendingDraftSelection("note:one")).toEqual(["old"]);
+    }
+  });
+
+  it("uses the available space for the question even if selection metadata cannot fit", () => {
+    const { session, local } = stubStorage();
+    const quotePrefix = "> " + "x".repeat(1100) + "\n\n";
+    const text = quotePrefix + "Explain why";
+    window.localStorage.setItem = (key, value) => {
+      const others = [...local].reduce((n, [k, v]) => n + (k === key ? 0 : v.length), 0);
+      if (value.length + others > text.length + 90) throw new Error("Full");
+      local.set(key, value);
+    };
+    savePendingDraft("note:one", text, { persistent: true, selectionIds: ["selection"], quotePrefix });
+    session.clear();
+    const restored = vi.fn();
+    expect(takePendingDraft("note:one", restored)).toBe(text);
+    expect(restored).toHaveBeenCalledWith(quotePrefix);
+    const hugePrefix = quotePrefix.repeat(3);
+    savePendingDraft("note:one", hugePrefix + "Keep this", { persistent: true, quotePrefix: hugePrefix, selectionIds: [] });
+    session.clear();
+    expect(takePendingDraft("note:one")).toBe("Keep this");
+  });
+
   it("persists and restores selection IDs alongside rejected drafts across session resets and clears them with blank text", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-11-24T12:00:00Z"));

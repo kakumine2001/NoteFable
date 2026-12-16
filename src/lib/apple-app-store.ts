@@ -6,8 +6,9 @@ import {
 import { IOS_BUNDLE_ID } from "@/lib/apple-identity-config";
 import { optionalEnv } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
+import { resolveSubscription } from "@/lib/subscription-conflict";
 import {
-  applePurchasePending, isAppleSubscriptionProvider, isProStatus, readOwner, subscriptionAction,
+  applePurchasePending, isAppleSubscriptionProvider, isProStatus, readOwner,
   withAppleBillingLocks, withUserBillingLock, writeSubscription, type BillingTx, type SubscriptionOwner, type SubscriptionUpdate,
 } from "@/lib/subscription-state";
 
@@ -114,7 +115,9 @@ async function currentSubscription(originalId: string, token: string, environmen
   const result = await client.getAllSubscriptionStatuses(originalId);
   const item = result.data?.flatMap((group) => group.lastTransactions ?? [])
     .find((row) => row.originalTransactionId === originalId);
-  if (!item?.signedTransactionInfo || !item.signedRenewalInfo) throw new Error("App Store subscription status is not available yet.");
+  if (!item?.signedTransactionInfo || !item.signedRenewalInfo || typeof item.status !== "number" || !Object.values(Status).includes(item.status)) {
+    throw new Error("App Store subscription status is not available yet.");
+  }
   const [transaction, renewal] = await Promise.all([
     verifier.verifyAndDecodeTransaction(item.signedTransactionInfo),
     verifier.verifyAndDecodeRenewalInfo(item.signedRenewalInfo),
@@ -152,6 +155,8 @@ async function sync(userId: string, token: string, originalId: string, environme
       : owner.appleOriginalTransactionId === originalId;
     const update = await currentSubscription(originalId, token, environment, knownBinding);
     if (!update || update === "different-account") return "not-yours";
+    // Only a live resubscription transfers the unique original ID from another account.
+    if (previousUserId && !isProStatus(update.status)) return "inactive";
     const isLegacySandbox = isSandbox
       && owner.subscriptionProvider === "apple"
       && owner.appleOriginalTransactionId === originalId
@@ -159,9 +164,9 @@ async function sync(userId: string, token: string, originalId: string, environme
     const arbitrationOwner = isLegacySandbox
       ? { ...owner, subscriptionProvider: "apple_sandbox", appleSandboxOriginalTransactionId: originalId }
       : owner;
-    const action = subscriptionAction(arbitrationOwner, update);
+    const { action } = await resolveSubscription(tx, arbitrationOwner, update);
     const canRecordBinding = action === "write" || (action === "duplicate" && !isSandbox && !owner.appleOriginalTransactionId && owner.subscriptionProvider !== "apple");
-    if (previousUserId && canRecordBinding && isProStatus(update.status)) {
+    if (previousUserId && canRecordBinding) {
       const previous = await readOwner(tx, { id: previousUserId });
       if (isSandbox && previous?.appleSandboxOriginalTransactionId === originalId) {
         await tx.user.update({
@@ -301,21 +306,18 @@ export function appleStatusNeedsRefresh(
   );
 }
 
-export async function refreshAppleBillingOwner(tx: BillingTx, owner: SubscriptionOwner) {
-  const binding = activeAppleBinding({
-    appleOriginalTransactionId: owner.appleOriginalTransactionId ?? null,
-    appleSandboxOriginalTransactionId: owner.appleSandboxOriginalTransactionId ?? null,
-    subscriptionProvider: owner.subscriptionProvider,
-  });
-  if (!binding || !appleStatusNeedsRefresh({
-    appleOriginalTransactionId: owner.appleOriginalTransactionId ?? null,
-    appleSandboxOriginalTransactionId: owner.appleSandboxOriginalTransactionId ?? null,
-    subscriptionProvider: owner.subscriptionProvider,
-    subscriptionStatus: owner.subscriptionStatus,
-    subscriptionPeriodEnd: owner.subscriptionPeriodEnd,
-  })) return owner;
+export async function refreshAppleBillingOwner(tx: BillingTx, owner: SubscriptionOwner, verifyForConflict = false) {
+  // 返金・取り消しを伴う重複判定では、期間内でも返金や失効の通知が遅れている可能性がある。
+  const verifyProduction = verifyForConflict && owner.subscriptionProvider === "apple" && isProStatus(owner.subscriptionStatus);
+  if (verifyProduction && !owner.appleOriginalTransactionId) throw new Error("Missing App Store subscription binding.");
+  const user = { ...owner, appleOriginalTransactionId: owner.appleOriginalTransactionId ?? null };
+  const binding = activeAppleBinding(user);
+  if (!binding || (!verifyProduction && !appleStatusNeedsRefresh(user))) return owner;
   const row = await tx.user.findUnique({ where: { id: owner.id }, select: { appleAppAccountToken: true } });
-  if (!row?.appleAppAccountToken) return owner;
+  if (!row?.appleAppAccountToken) {
+    if (verifyProduction) throw new Error("Missing App Store account token.");
+    return owner;
+  }
 
   let update: SubscriptionUpdate | "different-account" | null;
   let migratedLegacySandbox = false;
@@ -343,7 +345,7 @@ export async function refreshAppleBillingOwner(tx: BillingTx, owner: Subscriptio
       throw error;
     }
   }
-  if (!update) throw new Error("Could not reconcile the App Store subscription.");
+  if (!update || (verifyProduction && update === "different-account")) throw new Error("Could not reconcile the App Store subscription.");
   const resolved = update === "different-account"
     ? (binding.environment === Environment.SANDBOX
       ? { provider: "apple_sandbox" as const, appleSandboxOriginalTransactionId: binding.originalId, status: "canceled", periodStart: null, periodEnd: null, cancelAt: null }

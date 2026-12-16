@@ -70,6 +70,21 @@ describe("image routing", () => {
     expect(timer).toHaveBeenCalledWith(2000);
   });
 
+  it("does not use a decision that finishes decoding after the deadline", async () => {
+    const timeout = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(timeout.signal);
+    const response = choice("nano_banana");
+    const read = response.json.bind(response);
+    vi.spyOn(response, "json").mockImplementation(async () => {
+      const result = await read();
+      timeout.abort();
+      return result;
+    });
+    fetchMock.mockResolvedValueOnce(response);
+    expect(await chooseImageModel("x", 0)).toBe("flare");
+    expect(console.info).toHaveBeenCalledWith(expect.stringContaining('"fallback":"timeout"'));
+  });
+
   it("propagates cancellation instead of switching generators", async () => {
     const controller = new AbortController();
     fetchMock.mockImplementationOnce(() => {
@@ -153,6 +168,41 @@ describe("Nano Banana 3", () => {
     const error = await createImageApiGeneration("x", "auto", "auto", { model: "nano_banana" }).catch(e => e);
     expect(error).toMatchObject({ status: 429, message: "Failed to generate image." });
     expect(isRetryableImageError(error)).toBe(retryable);
+  });
+
+  it.each([
+    ["service_unavailable", true],
+    ["gateway_timeout", true],
+    ["too_many_requests", true],
+    ["quota_exceeded", false],
+    ["payment_required", false],
+    ["safety", false],
+  ] as const)("respects %s inside a failed interaction without exposing a partial image or diagnostics", async (code, retryable) => {
+    fetchMock.mockResolvedValueOnce(Response.json({
+      status: "failed", errors: [{ code, message: "private" }],
+      steps: [{ type: "model_output", content: [{ type: "image", data: png }] }],
+    }));
+    const error = await createImageApiGeneration("x", "auto", "auto", { model: "nano_banana" }).catch(e => e);
+    expect(error).toMatchObject({ message: "Failed to generate image." });
+    expect(isRetryableImageError(error)).toBe(retryable);
+  });
+
+  it("does not retry a safety error even alongside transient faults", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({
+      status: "failed", error: { code: "service_unavailable" }, errors: [{ code: "image_safety" }],
+    }));
+    const error = await createImageApiGeneration("x", "auto", "auto", { model: "nano_banana" }).catch(e => e);
+    expect(isRetryableImageError(error)).toBe(false);
+  });
+
+  it("rejects contradictory success and error fields in an image result", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({
+      status: "completed", error: { code: "invalid_request", message: "private" },
+      steps: [{ type: "model_output", content: [{ type: "image", data: png }] }],
+    }));
+    await expect(createImageApiGeneration("x", "auto", "auto", { model: "nano_banana" })).rejects.toMatchObject({
+      status: 422, message: "Failed to generate image.",
+    });
   });
 
   it.each(["failed", "in_progress", "completed"])("never saves a user image echoed in %s output", async status => {

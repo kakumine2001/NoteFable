@@ -6,14 +6,16 @@ import { isShareRowActive, isValidShareToken, shareIconUrl, sharePagePath, share
 import { isUploadedNoteIcon, noteIconText } from "@/lib/note-icon";
 import { PAGE_SUMMARY_SELECT, serializePageRow } from "@/lib/note-tree-server";
 import { isCanvasKind, PAGE_KINDS, pageKindFeatures, pageKindOf, type PageKind } from "@/lib/page-kinds";
-import { readCanvasDataForShare } from "@/lib/canvas-store";
+import { readCanvasData } from "@/lib/canvas-store";
 import { databaseSchema, prisma } from "@/lib/prisma";
+import { readSnapshot } from "@/lib/read-snapshot";
 import { publicDeck } from "@/lib/slides/public-deck";
 import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
-import { extractPageCardSummary, isValidPageCardId, MAX_PAGE_CARD_BATCH, type PageCardPreview } from "@/lib/whiteboard/links";
+import { extractPageCardSummary, isValidPageCardId, MAX_PAGE_CARD_BATCH, whiteboardPageCardIds, type PageCardPreview } from "@/lib/whiteboard/links";
 import { publicWhiteboardScene } from "@/lib/whiteboard/public";
 import type { NotePageFont, NoteShareAncestor, NoteShareState } from "@/types/notes";
 
+type Tx = Prisma.TransactionClient;
 const table = () => Prisma.raw(`"${databaseSchema}"."NotePage"`);
 
 // 公開用の読み取りビューがある種類だけを公開の木に出す（いまはノートだけ。ホワイトボード・スライドのビューは #152・#149）。
@@ -38,8 +40,8 @@ type AncestorRow = {
 };
 
 // 再帰 CTE で任意階層の祖先鎖（親→祖父→…）を循環安全に取得する。
-async function fetchAncestors(userId: string, startParentId: string): Promise<AncestorRow[]> {
-  return prisma.$queryRaw<AncestorRow[]>(Prisma.sql`
+async function fetchAncestors(tx: Tx, userId: string, startParentId: string): Promise<AncestorRow[]> {
+  return tx.$queryRaw<AncestorRow[]>(Prisma.sql`
     WITH RECURSIVE chain AS (
       SELECT p."id", p."kind"::text AS "kind", p."parentId", p."title", p."icon", p."shareToken", p."shareEnabled",
              p."shareIncludeSubpages", p."shareExpiresAt", p."shareExcludeFromParent",
@@ -146,11 +148,11 @@ type AncestorNodeRow = {
 };
 
 // 複数の親 ID から公開ルートまでの祖先ノードを 1 回の再帰 CTE でまとめて取得する（循環安全・root で打ち切り）。
-async function fetchAncestorsBatch(userId: string, rootId: string, startParentIds: string[]): Promise<Map<string, AncestorNodeRow>> {
+async function fetchAncestorsBatch(tx: Tx, userId: string, rootId: string, startParentIds: string[]): Promise<Map<string, AncestorNodeRow>> {
   const unique = [...new Set(startParentIds.filter((id) => id && id !== rootId))];
   const map = new Map<string, AncestorNodeRow>();
   if (!unique.length) return map;
-  const rows = await prisma.$queryRaw<AncestorNodeRow[]>(Prisma.sql`
+  const rows = await tx.$queryRaw<AncestorNodeRow[]>(Prisma.sql`
     WITH RECURSIVE chain AS (
       SELECT p."id", p."kind"::text AS "kind", p."parentId", p."shareExcludeFromParent",
              ARRAY[p."id"]::text[] AS seen
@@ -171,6 +173,7 @@ async function fetchAncestorsBatch(userId: string, rootId: string, startParentId
 }
 
 async function resolveEmbeddedWhiteboards(
+  tx: Tx,
   token: string,
   root: { id: string; userId: string; kind: unknown; title: string; icon: string | null; shareIncludeSubpages: boolean },
   blocks: unknown,
@@ -189,7 +192,7 @@ async function resolveEmbeddedWhiteboards(
     }
   }
   if (nonRootIds.length > 0 && root.shareIncludeSubpages && !leafKind(root)) {
-    const candidates = await prisma.notePage.findMany({
+    const candidates = await tx.notePage.findMany({
       where: {
         id: { in: nonRootIds },
         userId: root.userId,
@@ -202,7 +205,7 @@ async function resolveEmbeddedWhiteboards(
     const nonDirectParents = candidates
       .map((candidate) => candidate.parentId)
       .filter((parentId): parentId is string => Boolean(parentId) && parentId !== root.id);
-    const ancestorsById = await fetchAncestorsBatch(root.userId, root.id, nonDirectParents);
+    const ancestorsById = await fetchAncestorsBatch(tx, root.userId, root.id, nonDirectParents);
     const parentAllowed = new Map<string, boolean>([[root.id, true]]);
 
     const isParentAllowed = (startId: string | null): boolean => {
@@ -250,16 +253,10 @@ async function resolveEmbeddedWhiteboards(
   return Object.keys(resolved).length ? resolved : undefined;
 }
 
-// 公開トークン（と任意のサブページ ID）から閲覧可能なページ・パンくず・直下の公開サブページを解決する。
+// 公開範囲の確認と、そこから見せる本文・画像の参照・カードを同じスナップショットで読む。
 // 非公開・期限切れ・ゴミ箱・親からの除外・別ユーザーのページはすべて null。
-export async function resolvePublicShare(
-  token: string,
-  requestedPageId?: string | null,
-  now = new Date(),
-  options?: { includeEmbeddedWhiteboards?: boolean },
-): Promise<ResolvedPublicShare | null> {
-  if (!isValidShareToken(token)) return null;
-  const root = await prisma.notePage.findFirst({
+async function readPublicTarget(tx: Tx, token: string, requestedPageId: string | null | undefined, now: Date) {
+  const root = await tx.notePage.findFirst({
     where: { shareToken: token, deletedAt: null },
     select: PUBLIC_PAGE_SELECT,
   });
@@ -270,7 +267,7 @@ export async function resolvePublicShare(
 
   if (requestedPageId && requestedPageId !== root.id) {
     if (!root.shareIncludeSubpages || leafKind(root)) return null;
-    const requested = await prisma.notePage.findFirst({
+    const requested = await tx.notePage.findFirst({
       where: { id: requestedPageId, userId: root.userId, deletedAt: null },
       select: PUBLIC_PAGE_SELECT,
     });
@@ -282,7 +279,7 @@ export async function resolvePublicShare(
     if (requested.parentId === root.id) {
       reachedRoot = true;
     } else if (requested.parentId) {
-      const ancestors = await fetchAncestors(root.userId, requested.parentId);
+      const ancestors = await fetchAncestors(tx, root.userId, requested.parentId);
       for (const ancestor of ancestors) {
         if (ancestor.id === root.id) {
           reachedRoot = true;
@@ -298,50 +295,92 @@ export async function resolvePublicShare(
     target = requested;
   }
 
-  const children = root.shareIncludeSubpages && !leafKind(target)
-    ? await prisma.notePage.findMany({
-        where: { userId: root.userId, parentId: target.id, deletedAt: null, shareExcludeFromParent: false, kind: { in: SHAREABLE_KINDS } },
-        orderBy: [{ position: "asc" }, { createdAt: "desc" }, { id: "desc" }],
-        select: { id: true, title: true, icon: true, kind: true },
-      }).then((rows) => rows.map((row) => ({ id: row.id, title: row.title, icon: row.icon, kind: pageKindOf(row) })))
-    : [];
+  return { root, target, breadcrumbs };
+}
 
-  const targetKind = pageKindOf(target);
-  const embeddedWhiteboards = targetKind === "note" && options?.includeEmbeddedWhiteboards !== false
-    ? await resolveEmbeddedWhiteboards(token, root, target.blocks)
-    : undefined;
+export async function resolvePublicShare(
+  token: string,
+  requestedPageId?: string | null,
+  now = new Date(),
+  options?: { includeEmbeddedWhiteboards?: boolean },
+): Promise<ResolvedPublicShare | null> {
+  if (!isValidShareToken(token)) return null;
+  return readSnapshot(async (tx) => {
+    const resolved = await readPublicTarget(tx, token, requestedPageId, now);
+    if (!resolved) return null;
+    const { root, target, breadcrumbs } = resolved;
+    const children = root.shareIncludeSubpages && !leafKind(target)
+      ? await tx.notePage.findMany({
+          where: { userId: root.userId, parentId: target.id, deletedAt: null, shareExcludeFromParent: false, kind: { in: SHAREABLE_KINDS } },
+          orderBy: [{ position: "asc" }, { createdAt: "desc" }, { id: "desc" }],
+          select: { id: true, title: true, icon: true, kind: true },
+        }).then((rows) => rows.map((row) => ({ id: row.id, title: row.title, icon: row.icon, kind: pageKindOf(row) })))
+      : [];
 
-  return {
-    token,
-    root: {
-      id: root.id,
-      kind: pageKindOf(root),
-      userId: root.userId,
-      title: root.title,
-      icon: root.icon,
-      shareIncludeSubpages: root.shareIncludeSubpages,
-      shareExpiresAt: root.shareExpiresAt,
-    },
-    page: {
-      id: target.id,
-      kind: targetKind,
-      // スライドの本体（公開の 1 回の読み込みで、ページの行の後に読む）。ノートは blocks を使う。
-      data: targetKind === "slides" ? await readCanvasDataForShare(target.id) : null,
-      userId: target.userId,
-      title: target.title,
-      icon: target.icon,
-      cover: target.cover,
-      coverPosition: target.coverPosition,
-      blocks: target.blocks,
-      fullWidth: target.fullWidth,
-      smallText: target.smallText,
-      font: normalizeFont(target.font),
-      updatedAt: target.updatedAt,
-    },
-    breadcrumbs,
-    children,
-    ...(embeddedWhiteboards !== undefined ? { embeddedWhiteboards } : {}),
-  };
+    const targetKind = pageKindOf(target);
+    const embeddedWhiteboards = targetKind === "note" && options?.includeEmbeddedWhiteboards !== false
+      ? await resolveEmbeddedWhiteboards(tx, token, root, target.blocks)
+      : undefined;
+
+    return {
+      token,
+      root: {
+        id: root.id,
+        kind: pageKindOf(root),
+        userId: root.userId,
+        title: root.title,
+        icon: root.icon,
+        shareIncludeSubpages: root.shareIncludeSubpages,
+        shareExpiresAt: root.shareExpiresAt,
+      },
+      page: {
+        id: target.id,
+        kind: targetKind,
+        // スライドの本体（公開の 1 回の読み込みで、ページの行の後に読む）。ノートは blocks を使う。
+        data: targetKind === "slides" ? await readCanvasData(target.userId, target.id, tx) : null,
+        userId: target.userId,
+        title: target.title,
+        icon: target.icon,
+        cover: target.cover,
+        coverPosition: target.coverPosition,
+        blocks: target.blocks,
+        fullWidth: target.fullWidth,
+        smallText: target.smallText,
+        font: normalizeFont(target.font),
+        updatedAt: target.updatedAt,
+      },
+      breadcrumbs,
+      children,
+      ...(embeddedWhiteboards !== undefined ? { embeddedWhiteboards } : {}),
+    };
+  });
+}
+
+// ファイルそのものは、この読み取りを閉じてから参照先を照合して取得する。
+export async function resolvePublicFilePage(token: string, pageId: string | null, ownerId: string) {
+  if (!isValidShareToken(token)) return null;
+  return readSnapshot(async (tx) => {
+    const resolved = await readPublicTarget(tx, token, pageId, new Date());
+    if (!resolved || resolved.target.userId !== ownerId) return null;
+    const { target } = resolved;
+    const kind = pageKindOf(target);
+    const data = isCanvasKind(kind) ? await readCanvasData(ownerId, target.id, tx) : null;
+    return { kind, blocks: target.blocks, data };
+  });
+}
+
+export async function resolvePublicWhiteboard(token: string, pageId: string | null) {
+  if (!isValidShareToken(token)) return null;
+  const snapshot = await readSnapshot(async (tx) => {
+    const resolved = await readPublicTarget(tx, token, pageId, new Date());
+    if (!resolved || resolved.target.kind !== "whiteboard") return null;
+    const { root, target } = resolved;
+    const data = await readCanvasData(root.userId, target.id, tx) ?? { elements: [] };
+    const rows = await readPublicCardRows(tx, root, whiteboardPageCardIds(data));
+    return { pageId: target.id, data, rows };
+  });
+  if (!snapshot) return null;
+  return { pageId: snapshot.pageId, data: snapshot.data, cards: publicCards(token, snapshot.rows) };
 }
 
 // 所有者向け: このページの共有状態（自身の設定 + 親からの継承状態）を返す。
@@ -370,7 +409,7 @@ export async function resolveOwnerShareState(
   let inheritedFrom: NoteShareAncestor | null = null;
   // 公開できない種類のページ（とその下）は、親が公開中でも公開の木に出ない。
   if (page.parentId && shareable(page)) {
-    const ancestors = await fetchAncestors(userId, page.parentId);
+    const ancestors = await fetchAncestors(prisma, userId, page.parentId);
     for (const ancestor of ancestors) {
       if (!shareable(ancestor) || leafKind(ancestor)) break;
       if (isShareRowActive(ancestor, now) && ancestor.shareIncludeSubpages && ancestor.shareToken) {
@@ -450,9 +489,24 @@ type CardAncestorRow = {
 // スライド・ホワイトボードの要約は、非公開要素（隠しスライド・スピーカーノート・畳んだ思考マップ枝・非公開カード名）を除いた公開用の本体から作る。
 export async function resolvePublicShareCards(
   token: string,
-  root: Pick<ResolvedPublicShare["root"], "id" | "kind" | "userId" | "shareIncludeSubpages">,
+  root: Pick<ResolvedPublicShare["root"], "id" | "userId">,
   rawIds: readonly string[],
 ): Promise<Record<string, PageCardPreview>> {
+  if (!isValidShareToken(token)) return {};
+  const rows = await readSnapshot(async (tx) => {
+    // 別の要求で得た root から公開範囲を引き継がない。
+    const current = await readPublicTarget(tx, token, null, new Date());
+    if (!current || current.root.id !== root.id || current.root.userId !== root.userId) return null;
+    return readPublicCardRows(tx, current.root, rawIds);
+  });
+  return publicCards(token, rows);
+}
+
+async function readPublicCardRows(
+  tx: Tx,
+  root: Pick<ResolvedPublicShare["root"], "id" | "kind" | "userId" | "shareIncludeSubpages">,
+  rawIds: readonly string[],
+) {
   const uniqueIds: string[] = [];
   const seen = new Set<string>();
   for (const id of rawIds) {
@@ -460,11 +514,11 @@ export async function resolvePublicShareCards(
     seen.add(id);
     uniqueIds.push(id);
   }
-  if (!uniqueIds.length) return {};
+  if (!uniqueIds.length) return null;
 
   const allowSubpages = root.shareIncludeSubpages && (root.kind ?? "note") !== "slides";
   const queryIds = allowSubpages ? uniqueIds : uniqueIds.filter((id) => id === root.id);
-  if (!queryIds.length) return {};
+  if (!queryIds.length) return null;
 
   type CardPageRow = {
     id: string;
@@ -478,7 +532,7 @@ export async function resolvePublicShareCards(
   const rows: CardPageRow[] = [];
   for (let offset = 0; offset < queryIds.length; offset += MAX_PAGE_CARD_BATCH) {
     const chunk = queryIds.slice(offset, offset + MAX_PAGE_CARD_BATCH);
-    const batch = await prisma.notePage.findMany({
+    const batch = await tx.notePage.findMany({
       where: { id: { in: chunk }, userId: root.userId, deletedAt: null },
       select: {
         id: true,
@@ -492,7 +546,7 @@ export async function resolvePublicShareCards(
     });
     rows.push(...batch);
   }
-  if (!rows.length) return {};
+  if (!rows.length) return null;
 
   const candidates = rows.filter((row) => row.id === root.id || (allowSubpages && shareable(row) && !row.shareExcludeFromParent));
   const startParentIds = [...new Set(
@@ -504,7 +558,7 @@ export async function resolvePublicShareCards(
   const validStarts = new Set<string>();
   for (let offset = 0; offset < startParentIds.length; offset += MAX_PAGE_CARD_BATCH) {
     const chunk = startParentIds.slice(offset, offset + MAX_PAGE_CARD_BATCH);
-    const ancestors = await prisma.$queryRaw<CardAncestorRow[]>(Prisma.sql`
+    const ancestors = await tx.$queryRaw<CardAncestorRow[]>(Prisma.sql`
       WITH RECURSIVE chain AS (
         SELECT p."id" AS "startId", p."id", p."kind"::text AS "kind", p."parentId",
                p."shareExcludeFromParent", 1 AS depth, ARRAY[p."id"]::text[] AS seen
@@ -543,14 +597,21 @@ export async function resolvePublicShareCards(
   const canvasDataById = new Map<string, unknown>();
   for (let offset = 0; offset < inTreeCanvasIds.length; offset += MAX_PAGE_CARD_BATCH) {
     const chunk = inTreeCanvasIds.slice(offset, offset + MAX_PAGE_CARD_BATCH);
-    const canvases = await prisma.noteCanvas.findMany({
-      where: { noteId: { in: chunk } },
+    const canvases = await tx.noteCanvas.findMany({
+      where: { noteId: { in: chunk }, note: { userId: root.userId, deletedAt: null } },
       select: { noteId: true, data: true },
     });
     for (const canvas of canvases) canvasDataById.set(canvas.noteId, canvas.data);
   }
 
+  return { inTreeRows, canvasDataById };
+}
+
+// 大きな本体の公開用変換・要約はトランザクションの終了後に行う。
+function publicCards(token: string, rows: Awaited<ReturnType<typeof readPublicCardRows>>) {
   const cards: Record<string, PageCardPreview> = {};
+  if (!rows) return cards;
+  const { inTreeRows, canvasDataById } = rows;
   for (const row of inTreeRows) {
     const kind = pageKindOf(row);
     let summary = "";

@@ -1,5 +1,6 @@
 import { normalizeAppIcon, readAppIcon, saveAppIcon } from "@/lib/app-icon";
 import { msg } from "@/lib/i18n/translate";
+import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 
 // 設定の「アイコン」をアカウントと同期する（ログイン中だけ。未ログインの端末は app-icon.ts のとおりこの端末だけ）。
 // Android data/AppIconSync.kt、iOS Core/Support/AppIconSync.swift も同じ規則。
@@ -23,8 +24,9 @@ let signedIn = false;
 let currentAccount: string | null = null;
 // この端末で選んだ回数。読む途中に選び直されたかの判定と、最後の送信の結果だけを画面に返すのに使う。
 let edits = 0;
-// ログアウトで増やす。それより前に送った分の返事では、持ち主・送信待ちを書き換えない。
+// ログアウトや切り替えで増やす。前の利用者の選択を送ったり、遅い返事で持ち主や送信待ちを書き換えたりしない。
 let generation = 0;
+let accountRevision = 0;
 // 読んだ回数。読みが重なったとき、最後に始めた読みの結果だけを使う（先に始めた読みの遅い返事で新しい値を巻き戻さない）。
 let pulls = 0;
 let chain: Promise<unknown> = Promise.resolve();
@@ -57,10 +59,33 @@ function remember(owner: string | null, pending: boolean) {
   }
 }
 
-// ログインの状態を伝える（AccountAppIconSync）。
-export function setAppIconAccount(value: boolean) {
+// 持ち主の分からない送信待ちも、未ログインでの選択とは区別して、新しい利用者には引き継がない。
+function clearOtherOwner(account: string) {
+  const owner = readOwner();
+  if (owner ? owner !== account : readPending()) {
+    saveAppIcon(null);
+    remember(null, false);
+  }
+}
+
+// 新しいアカウントの読み書きは、前のアカウントの通信が終わるのを待たない。
+export function setAppIconAccount(value: boolean, userId?: string) {
+  const revision = getIdentityRevision();
+  if (!value || revision !== accountRevision || (userId && userId !== currentAccount)) {
+    generation += 1;
+    chain = Promise.resolve();
+    currentAccount = null;
+  }
+  accountRevision = revision;
   signedIn = value;
-  if (!value) currentAccount = null;
+  if (value && userId && isIdentityCurrent(revision)) {
+    currentAccount = userId;
+    clearOtherOwner(userId);
+  }
+}
+
+function isCurrent(mine: number) {
+  return signedIn && mine === generation && isIdentityCurrent(accountRevision);
 }
 
 function accountOf(data: unknown) {
@@ -68,22 +93,21 @@ function accountOf(data: unknown) {
   return typeof account === "string" && account ? account : null;
 }
 
-// 1 件送る。届いたら持ち主をこのアカウントにして送信待ちを下ろす。
-// markPending のとき（設定で選んだ値・送信待ちの送り直し）は、届かなければ送信待ちを立てたまま（次に読むときに送り直す）。
-// 初めての同期で手元の値を送るとき（markPending なし）は、届かなくても印を付けない（次に読んだときに改めて判断する）。
-async function send(icon: string | null, markPending: boolean): Promise<string> {
+async function send(icon: string | null, mine: number, edit: number): Promise<string> {
+  if (!isCurrent(mine)) return "";
   const failed = msg("Could not save your icon. Please try again.");
-  const mine = generation;
-  // 先に立てておく（返事の前にタブを閉じても、次に読むときに送り直せる）。いま送る値はこのアカウントで選んだもの
-  // なので、持ち主はいまのアカウント（鍵がまだ分からなければ無し。次に読んだときにこのアカウントへ送る）。
-  if (markPending) remember(currentAccount ?? readOwner(), true); // 鍵がまだ分からないときは記録済みの持ち主を消さない。
   try {
-    const response = await fetch(ENDPOINT, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ icon }) });
+    const response = await fetch(ENDPOINT, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ icon, expectedUserId: currentAccount ?? undefined }),
+    });
     const data: unknown = await response.json().catch(() => null);
+    if (!isCurrent(mine)) return "";
     if (response.ok) {
       const account = accountOf(data);
+      if (account && currentAccount && account !== currentAccount) return failed;
       if (account) currentAccount = account;
-      if (mine === generation) remember(account ?? currentAccount, false);
+      if (edit === edits) remember(currentAccount, false);
       return "";
     }
     // 401 は途中でログアウトした場合。この端末の値はもう保存済みなので何も言わない。
@@ -91,12 +115,16 @@ async function send(icon: string | null, markPending: boolean): Promise<string> 
     const error = data && typeof data === "object" ? (data as { error?: unknown }).error : undefined;
     return typeof error === "string" && error ? error : failed;
   } catch {
-    return failed;
+    return isCurrent(mine) ? failed : "";
   }
 }
 
 function enqueue(icon: string | null, markPending: boolean) {
-  const run = chain.then(() => send(icon, markPending));
+  const mine = generation;
+  const edit = edits;
+  // 他の送信を待つ間も、この端末に書いたアイコンの持ち主を残す。ゲストの選択を最初に送るときは印を付けない。
+  if (markPending) remember(currentAccount ?? readOwner(), true);
+  const run = chain.then(() => send(icon, mine, edit));
   chain = run;
   return run;
 }
@@ -108,6 +136,7 @@ export function pushAppIconToAccount(icon: string | null): Promise<string> {
     remember(null, false);
     return Promise.resolve("");
   }
+  if (!isIdentityCurrent(accountRevision)) return Promise.resolve("");
   const mine = ++edits;
   return enqueue(icon, true).then((error) => (mine === edits ? error : ""));
 }
@@ -120,6 +149,7 @@ export async function pullAppIconFromAccount(): Promise<void> {
   const mine = ++pulls;
   // 送信待ちの選択があれば、それが届いてから読む。
   await chain;
+  if (!isCurrent(started)) return;
   let data: { icon?: unknown; updatedAt?: unknown };
   try {
     const response = await fetch(ENDPOINT, { cache: "no-store" });
@@ -128,15 +158,11 @@ export async function pullAppIconFromAccount(): Promise<void> {
   } catch {
     return;
   }
-  if (!signedIn || edits !== before || generation !== started || mine !== pulls || !data || typeof data !== "object") return;
+  if (!isCurrent(started) || edits !== before || mine !== pulls || !data || typeof data !== "object") return;
   const account = accountOf(data);
-  if (account) currentAccount = account;
-  const owner = readOwner();
-  if (account && owner && owner !== account) {
-    // 手元のアイコンは別のアカウントのもの: このアカウントへは送らず、既定に戻してから続ける。
-    saveAppIcon(null);
-    remember(null, false);
-  }
+  if (!account || (currentAccount && account !== currentAccount)) return;
+  currentAccount = account;
+  clearOtherOwner(account);
   if (readPending()) {
     // まだ届いていない選択がある: アカウントの古い値で上書きせず、手元の値を送り直す（届かなければ送信待ちのまま）。
     await enqueue(readAppIcon(), true);
@@ -156,9 +182,7 @@ export async function pullAppIconFromAccount(): Promise<void> {
 // 明示的にログアウト・アカウントを削除したとき。手元のアイコンがアカウントのもの（持ち主あり、または送信待ち）なら既定に戻す
 // （次にこの端末を使う人に、前のアカウントの画像を残さない）。未ログインで選んだものはそのまま。
 export function forgetAccountAppIcon() {
-  generation += 1;
-  signedIn = false;
-  currentAccount = null;
+  setAppIconAccount(false);
   if (readOwner() !== null || readPending()) saveAppIcon(null);
   remember(null, false);
 }

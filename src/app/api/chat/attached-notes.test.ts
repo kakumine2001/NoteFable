@@ -28,7 +28,7 @@ vi.mock("@/lib/prisma", () => {
     notePage: { findMany: mocks.findNotes },
     messageNote: { findMany: mocks.findRefs },
     // findFirst は表示中の枝の末尾（次の発言の親）、findUnique は回答を保存するときの「答えた発言が表示中か」。
-    message: { create: mocks.createMessage, findMany: async () => [], findFirst: async () => null, findUnique: async () => ({ active: true }) },
+    message: { create: mocks.createMessage, findMany: async () => [{ id: "older", parentId: "root", role: "USER", content: "earlier", attachments: [] }], findFirst: async () => null, findUnique: async () => ({ active: true }) },
     noteProposal: { updateMany: async () => ({ count: 0 }) },
   };
   prisma.$transaction = async (fn: (tx: unknown) => unknown) => fn(prisma);
@@ -75,7 +75,7 @@ describe("pages attached to a chat message", () => {
     expect(mocks.findNotes.mock.calls[0][0].where).toEqual({ id: { in: ["n1"] }, userId: "user", deletedAt: null });
     const userData = mocks.createMessage.mock.calls.map(([arg]) => arg.data).find((data) => data.role === "USER");
     expect(userData.notes).toEqual({ create: [{ noteId: "n1", position: 0 }] });
-    expect(mocks.findRefs.mock.calls[0][0].where).toEqual({ message: { sessionId: "session", active: true }, note: { userId: "user", deletedAt: null } });
+    expect(mocks.findRefs.mock.calls[0][0].where).toEqual({ message: { sessionId: "session", active: true, id: { in: ["older", "user-message"] } }, note: { userId: "user", deletedAt: null } });
     const { instructions } = JSON.parse(mocks.fetch.mock.calls[0][1].body);
     expect(instructions).toContain("=== Attached page 1: \"Biology\" (id: n1) [attached to this message] ===\nCells divide.");
     // 前の発言で添付したノートも、読み直して渡す。区切りに見える行は崩す。

@@ -1,4 +1,5 @@
 import { createHmac } from "crypto";
+import { isIPv6 } from "node:net";
 import { Prisma } from "@/generated/prisma/client";
 import { getCookieSecret } from "@/lib/env";
 import { msg } from "@/lib/i18n/translate";
@@ -74,15 +75,19 @@ function counterKind(kind: UsageKind, period: UsagePeriod, tier: UsageTier) {
 export function networkAddress(ip: string) {
   if (!ip.includes(":")) return ip;
   const address = ip.split("%")[0].toLowerCase();
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(address);
+  if (!isIPv6(address)) return ip;
+  const mapped = /^[0:]+:ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(address);
   if (mapped) return mapped[1];
+  if (address.includes(".")) return ip;
   const halves = address.split("::");
-  if (halves.length > 2) return ip;
   const head = halves[0] ? halves[0].split(":") : [];
   const tail = halves[1] ? halves[1].split(":") : [];
-  const groups = halves.length === 2 ? [...head, ...Array<string>(Math.max(0, 8 - head.length - tail.length)).fill("0"), ...tail] : head;
-  if (groups.length !== 8 || groups.some((group) => !/^[0-9a-f]{1,4}$/.test(group))) return ip;
-  return `${groups.slice(0, 4).map((group) => parseInt(group, 16).toString(16)).join(":")}::/64`;
+  const groups = [...head, ...Array<string>(8 - head.length - tail.length).fill("0"), ...tail].map((part) => parseInt(part, 16));
+  // ::ffff:c000:201 と ::ffff:192.0.2.1 は同じ IPv4 アドレス。
+  if (groups[5] === 0xffff && groups.slice(0, 5).every((part) => part === 0)) {
+    return [groups[6] >> 8, groups[6] & 255, groups[7] >> 8, groups[7] & 255].join(".");
+  }
+  return `${groups.slice(0, 4).map((group) => group.toString(16)).join(":")}::/64`;
 }
 
 export function clientNetworkKey(request: Request) {
@@ -131,10 +136,10 @@ class LimitReached extends Error {
 const table = () => Prisma.raw(`"${databaseSchema}"."UsageCounter"`);
 
 export async function consumeUsage(user: UsageUser, kind: UsageKind, networkKey: string | null): Promise<UsageResult> {
-  const tier = usageTier(user);
-  const period = USAGE_PERIODS[tier][kind];
   // 時刻は 1 回だけ取る（日付の変わり目で、利用者とネットワークの枠が別の日に数えられないように）。
   const now = new Date();
+  const tier = usageTier(user, now.getTime());
+  const period = USAGE_PERIODS[tier][kind];
   const start = usagePeriodWindow(period, tier, user, now).start;
   const buckets: Bucket[] = [{ key: `user:${user.id}`, kind: counterKind(kind, period, tier), day: start, limit: USAGE_LIMITS[tier][kind], period }];
   // 月の上限に加えて 1 日の上限がある種類（画像）。日ごとの行は種類の名前そのまま。
@@ -201,7 +206,7 @@ export type UsageSummary = {
 
 // 設定の「プラン」に出す、いまの期間の使用量。
 export async function usageSummary(user: UsageUser, now = new Date()): Promise<UsageSummary> {
-  const tier = usageTier(user);
+  const tier = usageTier(user, now.getTime());
   const today = usagePeriodWindow("day", tier, user, now);
   const windows = (["chat", "image"] as const).map((kind) => {
     const period = USAGE_PERIODS[tier][kind];

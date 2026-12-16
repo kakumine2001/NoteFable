@@ -1,3 +1,4 @@
+import { clearAnswerSaves } from "@/lib/answer-save-state";
 import type { PlanInfo } from "@/lib/billing-client";
 import { pageProjectId } from "@/lib/list-order";
 import { PAGES_TRASHED_EVENT } from "@/lib/page-assistant-events";
@@ -61,6 +62,7 @@ let shareMutationSeq = 0;
 let trashItems: NoteTrashItem[] | null = null;
 let trashMutationSeq = 0;
 const noteRevisions = new Map<string, NoteRevisionSummary[]>();
+let noteRevisionsMutationSeq = 0;
 const noteRevisionDetails = new Map<string, { detail: NoteRevisionDetail; size: number }>();
 let noteRevisionDetailsChars = 0;
 
@@ -160,6 +162,7 @@ export function subscribeDialogCacheClear(listener: () => void) {
 
 export function clearDialogCaches() {
   identityEpoch += 1;
+  clearAnswerSaves();
   workspacePages = null;
   projectDetails.clear();
   cachedPlan = null;
@@ -171,6 +174,7 @@ export function clearDialogCaches() {
   trashItems = null;
   trashMutationSeq += 1;
   noteRevisions.clear();
+  noteRevisionsMutationSeq += 1;
   noteRevisionDetails.clear();
   noteRevisionDetailsChars = 0;
   for (const listener of identityListeners) listener();
@@ -271,6 +275,7 @@ export function onCachedPageUpdated(page: Pick<NotePageSummary, "id" | "kind" | 
     }
   }
   // AI edits, restores, and conflict reloads may create a new revision.
+  noteRevisionsMutationSeq += 1;
   noteRevisions.delete(page.id);
 }
 
@@ -297,6 +302,7 @@ export function onCachedPagesTrashed(ids: Iterable<string>) {
   // Share inheritance trees may be affected when a page or parent is trashed.
   pageShares.clear();
   shareMutationSeq += 1;
+  noteRevisionsMutationSeq += 1;
   for (const id of removed) {
     noteRevisions.delete(id);
     for (const [key, entry] of noteRevisionDetails) {
@@ -492,13 +498,25 @@ export function getCachedNoteRevisions(noteId: string): NoteRevisionSummary[] | 
   return noteRevisions.get(noteId) ?? null;
 }
 
-export function setCachedNoteRevisions(noteId: string, revisions: NoteRevisionSummary[], epoch = identityEpoch) {
+export function getNoteRevisionsMutationSeq(): number {
+  return noteRevisionsMutationSeq;
+}
+
+export function setCachedNoteRevisions(
+  noteId: string,
+  revisions: NoteRevisionSummary[],
+  epoch = identityEpoch,
+  expectedMutationSeq?: number,
+): boolean {
   ensureWindowEvents();
-  if (epoch !== identityEpoch) return;
+  if (epoch !== identityEpoch) return false;
+  if (expectedMutationSeq !== undefined && expectedMutationSeq !== noteRevisionsMutationSeq) return false;
   setBounded(noteRevisions, noteId, revisions, MAX_NOTE_REVISIONS);
+  return true;
 }
 
 export function invalidateCachedNoteRevisions(noteId: string) {
+  noteRevisionsMutationSeq += 1;
   noteRevisions.delete(noteId);
 }
 

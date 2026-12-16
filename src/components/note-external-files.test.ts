@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseHTML } from "linkedom";
 import { Fragment, Schema, Slice } from "@tiptap/pm/model";
 import { noteFileUrl } from "@/lib/note-file-keys";
-import { isImageFileTransfer, withoutExternalFiles } from "./note-external-files";
+import { isImageFileTransfer, isNoteFileTransfer, withoutExternalFiles } from "./note-external-files";
 
 // BlockNote の文書と同じ形（blockGroup > blockContainer > 中身 + 子の blockGroup）の最小の schema。
 const schema = new Schema({
@@ -134,6 +134,11 @@ describe("screen captures supplied as both files and HTML", () => {
     expect(isImageFileTransfer(clip({ "text/html": html, "blocknote/html": "private" }))).toBe(false);
     expect(isImageFileTransfer(clip({ "text/html": html }, []))).toBe(false);
     expect(isImageFileTransfer(clip({ "text/html": html }, [new File(["doc"], "doc.pdf", { type: "application/pdf" })]))).toBe(false);
+    const pdf = new File(["doc"], "doc.pdf", { type: "application/pdf" });
+    expect(isNoteFileTransfer(clip({}, [image, pdf]))).toBe(true);
+    expect(isNoteFileTransfer(clip({}, [pdf]))).toBe(true);
+    expect(isNoteFileTransfer(clip({ "text/plain": "Separate text" }, [pdf]))).toBe(false);
+    expect(isNoteFileTransfer(clip({ "blocknote/html": "internal" }, [image, pdf]))).toBe(false);
     expect(isImageFileTransfer(clip({}))).toBe(true);
     expect(isImageFileTransfer(clip({ "text/plain": "# User answer", "text/html": html }))).toBe(false);
   });

@@ -58,10 +58,21 @@ export async function loadAttachedNotesContext(
   excludeIds: Iterable<string> = [],
   // 再生成で置き換えられる発言（まだ隠していない）。そこに添付したノートは数えない。
   excludeMessageIds: string[] = [],
+  // 履歴スナップショットに含まれる発言 ID に限る（別端末が後から追加した発言の添付を混ぜない）。
+  allowedMessageIds?: string[],
 ): Promise<AttachedContextNote[]> {
+  let messageIdFilter: { in: string[] } | { notIn: string[] } | undefined;
+  if (allowedMessageIds !== undefined) {
+    const excludedMessages = new Set(excludeMessageIds);
+    const allowed = allowedMessageIds.filter((id) => !excludedMessages.has(id));
+    if (!allowed.length) return [];
+    messageIdFilter = { in: allowed };
+  } else if (excludeMessageIds.length) {
+    messageIdFilter = { notIn: excludeMessageIds };
+  }
   const refs = await prisma.messageNote.findMany({
     // ゴミ箱のノートは使わない。他人のノートは添付時に断っているが、読む側でも本人のものに限る。
-    where: { message: { sessionId, active: true, ...(excludeMessageIds.length ? { id: { notIn: excludeMessageIds } } : {}) }, note: { userId, deletedAt: null } },
+    where: { message: { sessionId, active: true, ...(messageIdFilter ? { id: messageIdFilter } : {}) }, note: { userId, deletedAt: null } },
     orderBy: [{ message: { createdAt: "desc" } }, { position: "asc" }],
     take: MAX_REFS_READ,
     select: { messageId: true, noteId: true },

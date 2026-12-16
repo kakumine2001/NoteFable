@@ -1,5 +1,6 @@
 "use client";
 
+import { safeSlice } from "@/lib/page-ai/clip";
 import { baseKeymap, chainCommands, exitCode, setBlockType, toggleMark } from "@tiptap/pm/commands";
 import { history, redo, undo } from "@tiptap/pm/history";
 import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule } from "@tiptap/pm/inputrules";
@@ -185,7 +186,7 @@ export function textCommands(view: EditorView): TextCommands {
     },
     insertMath: (display) => {
       const { state } = view;
-      const selected = state.doc.textBetween(state.selection.from, state.selection.to, " ").slice(0, MAX_MATH_LATEX);
+      const selected = safeSlice(state.doc.textBetween(state.selection.from, state.selection.to, " "), MAX_MATH_LATEX);
       const node = (display ? nodes.math_block : nodes.math_inline).create({ latex: selected || "x" });
       const from = state.selection.from;
       let tr = state.tr.replaceSelectionWith(node, false);
@@ -210,7 +211,7 @@ export function textCommands(view: EditorView): TextCommands {
       if (!(selection instanceof NodeSelection)) return;
       const node = selection.node;
       if (node.type !== nodes.math_inline && node.type !== nodes.math_block) return;
-      const tr = view.state.tr.setNodeMarkup(selection.from, undefined, { latex: latex.slice(0, MAX_MATH_LATEX) });
+      const tr = view.state.tr.setNodeMarkup(selection.from, undefined, { latex: safeSlice(latex, MAX_MATH_LATEX) });
       tr.setSelection(NodeSelection.create(tr.doc, selection.from));
       view.dispatch(tr);
     },

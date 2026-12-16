@@ -1,5 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { connectWhiteboardActions } from "@/lib/whiteboard/excalidraw-bridge";
+import { canGroupSelection, connectWhiteboardActions } from "@/lib/whiteboard/excalidraw-bridge";
+
+describe("canGroupSelection", () => {
+  it("can group separate groups and loose shapes, including inside an edited group", () => {
+    const a = { id: "a", type: "rectangle", groupIds: ["inner", "outer"] };
+    const b = { ...a, id: "b" };
+    const c = { ...a, id: "c", groupIds: ["outer"] };
+    expect(canGroupSelection([a, b, c], null)).toBe(false);
+    expect(canGroupSelection([a, b, c], "outer")).toBe(true);
+    expect(canGroupSelection([a, b], "outer")).toBe(false);
+    expect(canGroupSelection([a, b, { ...c, groupIds: [] }], null)).toBe(true);
+    expect(canGroupSelection([a, b, { ...c, groupIds: ["other"] }], null)).toBe(true);
+  });
+
+  it("does not offer to group a shape with its own label or a frame with its child", () => {
+    const shape = { id: "shape", type: "rectangle", groupIds: [] };
+    expect(canGroupSelection([shape, { id: "text", type: "text", containerId: "shape", groupIds: [] }], null)).toBe(false);
+    expect(canGroupSelection([{ ...shape, frameId: "f" }, { id: "f", type: "frame", groupIds: [] }], null)).toBe(false);
+  });
+});
 
 class FakeHistory {
   undoResult: unknown = ["elements", "state"];
@@ -17,7 +36,7 @@ describe("connectWhiteboardActions history replay hook", () => {
       constructor(_type: string, init?: { key?: string }) { this.key = init?.key ?? ""; }
     });
     const history = new FakeHistory();
-    const editor = { actionManager: { actions: {}, executeAction: vi.fn() }, history };
+    const editor = { actionManager: { actions: {}, executeAction: vi.fn() }, history, getElementAtPosition: vi.fn((x: number) => x < 50 ? { id: "foreground" } : null) };
     let registeredKeyTest: ((event: KeyboardEvent, appState: unknown, elements: unknown, editor: unknown) => boolean) | null = null;
     const container = {
       dispatchEvent: (event: KeyboardEvent) => {
@@ -30,6 +49,8 @@ describe("connectWhiteboardActions history replay hook", () => {
     }, container);
 
     const listener = vi.fn();
+    expect(actions.hitId(40, 10)).toBe("foreground");
+    expect(actions.hitId(60, 10)).toBeNull();
     const off = actions.onHistoryReplay(listener);
 
     history.undo();

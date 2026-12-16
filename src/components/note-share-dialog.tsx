@@ -15,6 +15,7 @@ import {
 } from "@/lib/dialog-cache";
 import { expiryFromPreset, type ShareExpiryPreset } from "@/lib/note-share";
 import { useBackToClose } from "@/lib/use-back-to-close";
+import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import type { NotePageSummary, NoteShareState } from "@/types/notes";
 
@@ -108,12 +109,16 @@ export function NoteShareDialog({
     excludeFromParent?: boolean;
   }) {
     if (controlsDisabled) return;
+    const identityRev = getIdentityRevision();
+    const sameIdentity = () => isIdentityCurrent(identityRev);
+    if (!sameIdentity()) return;
     setBusy(true);
     setError("");
     const epoch = getDialogCacheEpoch();
     try {
       if (patch.enabled === true && beforePublish) {
         const flushed = await beforePublish(kind !== "slides" && (patch.includeSubpages ?? share?.includeSubpages ?? true));
+        if (!sameIdentity()) return;
         if (!flushed) {
           setError(msg("Failed to update share settings."));
           return;
@@ -128,9 +133,11 @@ export function NoteShareDialog({
           body: JSON.stringify(patch),
         });
       } finally {
-        markWorkspacePageListMutated();
+        if (sameIdentity()) markWorkspacePageListMutated();
       }
+      if (!sameIdentity()) return;
       const data = await response.json().catch(() => null);
+      if (!sameIdentity()) return;
       if (!response.ok || !data?.share) throw new Error(data?.error || msg("Failed to update share settings."));
       const updated = data.share as NoteShareState;
       updateCachedPageShare(pageId, updated, patch, epoch);
@@ -139,9 +146,9 @@ export function NoteShareDialog({
       if (data.page && onUpdated) onUpdated(data.page as NotePageSummary);
       setCustomMode(false);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : msg("Failed to update share settings."));
+      if (sameIdentity()) setError(caught instanceof Error ? caught.message : msg("Failed to update share settings."));
     } finally {
-      setBusy(false);
+      if (sameIdentity()) setBusy(false);
     }
   }
 

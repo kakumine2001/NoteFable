@@ -1,7 +1,7 @@
 // 回答前の途中経過（推論要約、Web 検索、Notes ツールの動き）を、プロバイダー非依存の形にそろえる。
 // サーバーは上流イベントを ActivityEvent に変換して流し、クライアントは ActivityStep に積み上げて表示する。
 import type { PageCreateProposal, PageEditProposal } from "@/lib/page-ai/types";
-import { isFailureInfo, type FailureInfo } from "@/lib/failure-text";
+import { answerMarkdown, isFailureInfo, type FailureInfo } from "@/lib/failure-text";
 
 export type WebAction =
   | { kind: "search"; queries: string[]; sources: string[] }
@@ -336,6 +336,12 @@ export function parseStoredActivity(raw: string | null | undefined): StoredStep[
     }
   }
   return steps.length ? steps : undefined;
+}
+
+// Read the same failure marker that clients receive in message history.
+export function storedAnswerMarkdown(answer: { content: string; activity: string | null }) {
+  const failure = parseStoredActivity(answer.activity)?.find((step) => step.kind === "failure");
+  return answerMarkdown(answer.content, failure);
 }
 
 // OpenAI の推論要約は「**見出し**\n\n本文」の形なので、見出しと本文に分ける。

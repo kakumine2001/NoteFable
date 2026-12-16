@@ -12,6 +12,7 @@ import { MAX_COVER_BYTES } from "@/lib/note-document";
 import { isUploadedNoteIcon } from "@/lib/note-icon";
 import { msg } from "@/lib/i18n/translate";
 import { storageLimitFromUpload } from "@/lib/storage-limit-client";
+import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 import { DRAWER_MEDIA_QUERY } from "@/lib/breakpoints";
 
 type FullEmojiPickerProps = {
@@ -195,6 +196,8 @@ function IconUploadBody({ hasImage, onChange, onClose }: { hasImage: boolean; on
   async function upload(file: File) {
     setError("");
     if (file.size > MAX_COVER_BYTES) { setError(msg("Images must be 4 MB or smaller.")); return; }
+    const identityRev = getIdentityRevision();
+    if (!isIdentityCurrent(identityRev)) return;
     uploadRef.current?.abort();
     const controller = new AbortController();
     uploadRef.current = controller;
@@ -202,15 +205,17 @@ function IconUploadBody({ hasImage, onChange, onClose }: { hasImage: boolean; on
     try {
       const body = new FormData();
       body.append("file", await shrinkIconImage(file));
+      if (controller.signal.aborted || !isIdentityCurrent(identityRev)) return;
       const response = await fetch("/api/pages/covers", { method: "POST", body, signal: controller.signal });
       const data = await response.json().catch(() => ({}));
+      if (controller.signal.aborted || !isIdentityCurrent(identityRev)) return;
       // 容量の上限なら、ノートの画面に案内も出す（ここには理由の文を出す）。
       const storage = storageLimitFromUpload(response.status, data);
       if (storage) throw storage;
       if (!response.ok || typeof data.cover !== "string") throw new Error(data.error || msg("Upload failed. Try again."));
-      if (!controller.signal.aborted) { onChange(data.cover); onClose(); }
+      if (!controller.signal.aborted && isIdentityCurrent(identityRev)) { onChange(data.cover); onClose(); }
     } catch (caught) {
-      if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : msg("Upload failed. Try again."));
+      if (!controller.signal.aborted && isIdentityCurrent(identityRev)) setError(caught instanceof Error ? caught.message : msg("Upload failed. Try again."));
     } finally { if (uploadRef.current === controller) { uploadRef.current = null; setUploading(false); } }
   }
 

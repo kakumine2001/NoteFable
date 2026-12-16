@@ -3,6 +3,7 @@ import { DOMParser as LinkedomDOMParser } from "linkedom";
 import PptxGenJS from "pptxgenjs";
 import { describe, expect, it, vi } from "vitest";
 import { noteFileUrl } from "@/lib/note-file-keys";
+import { MAX_SLIDE_NOTES, validateCanvasData } from "@/lib/canvas-document";
 import {
   SLIDE_HEIGHT,
   SLIDE_WIDTH,
@@ -175,6 +176,25 @@ describe("PPTX image probe & href validation", () => {
 });
 
 describe("Case 1: NoteFable PptxGenJS export round-trip", () => {
+  it("does not split a surrogate pair at import limits in titles, descriptions, table cells or notes", async () => {
+    const atLimit = (n: number) => "文".repeat(n - 1) + "🦉";
+    const pptx = new PptxGenJS();
+    pptx.title = atLimit(200);
+    const slide = pptx.addSlide();
+    slide.addText(atLimit(80), { x: 1, y: 0, w: 8, h: 1 });
+    slide.addImage({ data: `image/png;base64,${TINY_PNG_BASE64}`, x: 1, y: 1, w: 2, h: 2, altText: atLimit(500) });
+    slide.addTable([[{ text: atLimit(2000) }]], { x: 1, y: 3, w: 8, autoPage: false });
+    slide.addNotes(atLimit(MAX_SLIDE_NOTES));
+    const bytes = await pptx.write({ outputType: "uint8array" }) as Uint8Array;
+    const parsed = await parsePptx(bytes, { xmlParser });
+    expect(parsed.title).toBe("文".repeat(199));
+    expect(parsed.deck.slides[0].notes).toBe("文".repeat(MAX_SLIDE_NOTES - 1));
+    const elements = parsed.deck.slides[0].elements;
+    expect(elements.find(e => e.type === "image")?.alt).toBe("文".repeat(499));
+    expect(elements.find(e => e.type === "table")?.rows[0].cells[0].text).toBe("文".repeat(1999));
+    expect(() => validateCanvasData("slides", parsed.deck)).not.toThrow();
+  });
+
   it("imports a NoteFable-style PptxGenJS deck nearly losslessly", async () => {
     const pptx = new PptxGenJS();
     pptx.layout = "LAYOUT_WIDE";

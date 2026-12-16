@@ -1,6 +1,10 @@
 import type { NextConfig } from "next";
 import { siteApiBlockRewrites, workspaceManifestRewrites } from "./src/lib/hosts";
 
+// Local file reads otherwise trace the entire repository into functions using
+// storage, including the public share routes outside the API namespace.
+const storageExcludes = ["./next.config.ts", "./mobile/**/*", "./docs/**/*", "./evals/**/*", "./public/**/*"];
+
 const nextConfig: NextConfig = {
   // Resolve MathJax's private #default-font import with Node. Include the
   // corresponding SVG glyphs, which tracing cannot follow through that alias.
@@ -13,9 +17,9 @@ const nextConfig: NextConfig = {
     ],
   },
   outputFileTracingExcludes: {
-    // The shared local storage fallback otherwise traces unrelated client
-    // sources and store screenshots into all page and proposal handlers.
-    "/api/**": ["./next.config.ts", "./mobile/**/*", "./docs/**/*", "./evals/**/*", "./public/**/*"],
+    "/api/**": storageExcludes,
+    "/s/*/file": storageExcludes,
+    "/s/*/cover": storageExcludes,
   },
   // Excalidraw のフォントサブセット用 Worker は import.meta.url を使うが、Turbopack のブラウザバンドルでは
   // file:///ROOT/... に展開されて new Worker() が SecurityError になるため、public/whiteboard/subset-worker/ の同源 URL へ差し替える。

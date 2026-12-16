@@ -161,6 +161,7 @@ export async function embedTexts(texts: string[], options: EmbedOptions = {}): P
   const signal = signalFor(options, INDEX_TIMEOUT_MS);
   const vectors: Float32Array[] = [];
   for (let start = 0; start < texts.length; start += MAX_TEXTS_PER_REQUEST) {
+    signal.throwIfAborted();
     vectors.push(...await embedBatch(config, texts.slice(start, start + MAX_TEXTS_PER_REQUEST), signal));
   }
   return vectors;
@@ -170,7 +171,9 @@ export async function embedTexts(texts: string[], options: EmbedOptions = {}): P
 export async function embedQuery(query: string, options: EmbedOptions = {}): Promise<Float32Array | null> {
   const config = embeddingConfig();
   if (!config) throw new Error("Semantic search is not configured.");
+  if (options.signal?.aborted) return null;
   if (options.userId && !(await consumeEmbeddingBudget(options.userId, "embed:query", EMBED_QUERY_DAILY_LIMIT))) return null;
+  if (options.signal?.aborted) return null;
   const [vector] = await embedTexts([query.trim()], { ...options, timeoutMs: options.timeoutMs ?? 2500 });
   return vector;
 }
@@ -269,7 +272,7 @@ async function syncNotes(userId: string, pageIds: string[], options: { signal?: 
     }
     if (!pending.length) return { synced, incomplete };
 
-    if (!(await consumeEmbeddingBudget(userId, "embed:index", EMBED_INDEX_DAILY_LIMIT))) return { synced, incomplete: true };
+    if (options.signal?.aborted || !(await consumeEmbeddingBudget(userId, "embed:index", EMBED_INDEX_DAILY_LIMIT))) return { synced, incomplete: true };
 
     const vectors = await embedTexts(pending.flatMap((note) => note.chunks.map((chunk) => chunk.embedInput)), { signal: options.signal });
     let offset = 0;
@@ -370,12 +373,6 @@ export type SemanticSearchOptions = { limit: number; minSimilarity: number; maxB
 
 type ChunkRow = { noteId: string; chunkIndex: number; blockId: string | null; noteVersion: number; vector: Uint8Array; kind: string; title: string; icon: string | null; projectId?: string | null; updatedAt: Date | string };
 
-function withDeadline<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<T>((resolve) => { timer = setTimeout(() => resolve(fallback), ms); });
-  return Promise.race([promise.finally(() => { if (timer) clearTimeout(timer); }), timeout]);
-}
-
 // kind / projectId を渡すとその条件に合うページの塊だけ（LIMIT の前に絞る：ほかの種類・プロジェクトの新しい塊で枠が埋まらないように）。
 async function loadIndexedChunks(userId: string, config: EmbeddingConfig, kind?: PageKind, projectId?: string | null): Promise<ChunkRow[]> {
   const table = (name: string) => Prisma.raw(`"${databaseSchema}"."${name}"`);
@@ -396,6 +393,7 @@ async function runSemanticSearch(userId: string, query: string, config: Embeddin
     loadIndexedChunks(userId, config, options.kind, options.projectId),
     findStaleNoteIds(userId, config, 1).catch(() => []),
   ]);
+  options.signal?.throwIfAborted();
   let rows = initialRows;
   let hasMoreBackfill = staleIds.length > 0;
   // 先に作ろうとした索引が 1 件も今の版にそろわなかった（API の失敗・予算切れ・期限切れ・別の処理が作成中）。
@@ -405,8 +403,9 @@ async function runSemanticSearch(userId: string, query: string, config: Embeddin
   // すでに索引があるノートは待たずにそのまま検索する。初回で索引が 0 件の AI 検索だけ少量を先に作る。
   if (!rows.length && hasMoreBackfill && options.maxBackfillNotes && options.maxBackfillNotes > 0) {
     const backfill = await backfillStaleNoteEmbeddings(userId, options.maxBackfillNotes, {
-      signal: signalFor({ timeoutMs, signal: options.signal }, timeoutMs),
+      signal: options.signal,
     }).catch(() => ({ synced: 0, hasMore: true }));
+    options.signal?.throwIfAborted();
     hasMoreBackfill = backfill.hasMore;
     backfillFailed = backfill.synced === 0;
     if (backfill.synced > 0) rows = await loadIndexedChunks(userId, config, options.kind, options.projectId);
@@ -417,6 +416,7 @@ async function runSemanticSearch(userId: string, query: string, config: Embeddin
   if (!rows.length) return { hits: [], hasMoreBackfill, ...(hasMoreBackfill || backfillFailed ? { unavailable: true as const } : {}) };
 
   const queryVector = await embedQuery(query, { userId, timeoutMs, signal: options.signal });
+  options.signal?.throwIfAborted();
   if (!queryVector) return { hits: [], hasMoreBackfill, unavailable: true };
 
   const best = new Map<string, { id: string; kind: PageKind; title: string; icon: string | null; projectId: string | null; chunkIndex: number; blockId: string | null; noteVersion: number; score: number; updatedAt: Date }>();
@@ -471,12 +471,20 @@ export async function semanticSearchNotes(userId: string, query: string, options
   const config = embeddingConfig();
   const none: SemanticSearchResult = { hits: [], hasMoreBackfill: false, unavailable: true };
   if (!config || query.replace(/\s+/g, "").length < MIN_QUERY_CHARS) return none;
-  if (await isThirdPartyAiOptedOut()) return none;
-  const deadline = options.timeoutMs ?? 2500;
+  if (options.signal?.aborted || await isThirdPartyAiOptedOut()) return none;
+  // 検索全体で 1 つの期限。待つのをやめるだけでなく、遅れて終わった DB 読み取りからの
+  // 追加の埋め込み（予算消費）を止め、すでに送信したリクエストにも中止を伝える。
+  const signal = signalFor(options, 2500);
+  if (signal.aborted) return none;
+  const canceled = Promise.withResolvers<SemanticSearchResult>();
+  const stop = () => canceled.resolve(none);
+  signal.addEventListener("abort", stop, { once: true });
   try {
-    return await withDeadline(runSemanticSearch(userId, query, config, options), deadline, none);
+    return await Promise.race([runSemanticSearch(userId, query, config, { ...options, signal }), canceled.promise]);
   } catch (error) {
-    console.error("Semantic note search failed", error instanceof Error ? error.message : error);
+    if (!signal.aborted) console.error("Semantic note search failed", error instanceof Error ? error.message : error);
     return none;
+  } finally {
+    signal.removeEventListener("abort", stop);
   }
 }

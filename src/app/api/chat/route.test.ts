@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   findProject: vi.fn(),
   loadProjectContext: vi.fn(),
   loadAttachedNotesContext: vi.fn().mockResolvedValue([]),
+  buildHistoryInput: vi.fn<typeof import("@/lib/chat-history").buildHistoryInput>(),
   createMessage: vi.fn(),
   updateManyMessage: vi.fn().mockResolvedValue({ count: 0 }),
   // message.findFirst：表示中の枝の末尾（通常の送信）と、編集・再生成で読む元の発言。
@@ -73,6 +74,11 @@ vi.mock("@/lib/files", () => ({
   validateAttachmentFiles: () => {},
   validateMultipartRequestSize: () => {},
 }));
+vi.mock("@/lib/chat-history", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/chat-history")>();
+  mocks.buildHistoryInput.mockImplementation((...args) => actual.buildHistoryInput(...args));
+  return { ...actual, buildHistoryInput: mocks.buildHistoryInput };
+});
 vi.mock("@/lib/storage", async (importOriginal) => ({ ...await importOriginal<object>(), readStoredImage: mocks.readImage }));
 vi.mock("@/lib/stored-files", async (importOriginal) => ({ ...await importOriginal<object>(), assertStorageRoom: mocks.imageRoom, storeFile: mocks.storeImage, discardStoredFiles: mocks.discardStoredFiles }));
 vi.mock("@/lib/prisma", async () => {
@@ -1678,7 +1684,7 @@ describe("chats inside a project", () => {
       ],
     });
     await chat("gpt-6-luna", answer());
-    expect(mocks.loadAttachedNotesContext).toHaveBeenCalledWith("user", "session", "message", ["full"], []);
+    expect(mocks.loadAttachedNotesContext).toHaveBeenCalledWith("user", "session", "message", ["full"], [], ["message"]);
   });
 
   it("shows only the instructions row when the project has no reference notes", async () => {
@@ -1847,6 +1853,39 @@ describe("editing a message and regenerating an answer", () => {
     expect(mocks.createMessage.mock.calls[0][0].data).toMatchObject({ role: "USER", content: "書き直した質問", parentId: "a1", attachments: { create: [attachment] } });
     expect(mocks.createMessage.mock.calls[1][0].data).toMatchObject({ role: "ASSISTANT", parentId: "created" });
     expect(historyQuery().where).toEqual({ sessionId: "session", active: true, id: { notIn: ["created"] } });
+    expect(historyQuery().select.attachments).toMatchObject({ orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+  });
+
+  it("staggers attachment timestamps on initial send and edit so read, history and rerun orders stay identical", async () => {
+    const files = [
+      { filename: "first.png", mimeType: "image/png", size: 3, extractedText: null, imageStoragePath: "images/1.png", imageInputDataUrl: "data:image/png;base64,AQID", imageInputBytes: 3 },
+      { filename: "second.png", mimeType: "image/png", size: 4, extractedText: null, imageStoragePath: "images/2.png", imageInputDataUrl: "data:image/png;base64,AQIDBA==", imageInputBytes: 4 },
+      { filename: "third.txt", mimeType: "text/plain", size: 5, extractedText: "hello", imageStoragePath: null },
+    ];
+    mocks.prepareAttachments.mockResolvedValueOnce(files);
+    await post({ message: "compare these" });
+    const initialCreates = mocks.createMessage.mock.calls[0][0].data.attachments.create as { filename: string; createdAt: Date }[];
+    expect(initialCreates.map((item) => item.filename)).toEqual(["first.png", "second.png", "third.txt"]);
+    expect(initialCreates[1].createdAt.getTime()).toBeGreaterThan(initialCreates[0].createdAt.getTime());
+    expect(initialCreates[2].createdAt.getTime()).toBeGreaterThan(initialCreates[1].createdAt.getTime());
+    expect(historyQuery().select.attachments).toMatchObject({ orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+
+    mocks.createMessage.mockClear();
+    mocks.findMessage.mockResolvedValue({
+      id: "created",
+      role: "USER",
+      content: "edited compare",
+      attachments: files.map(({ filename, mimeType, size, extractedText, imageStoragePath }) => ({
+        filename, mimeType, size, extractedText, imageStoragePath,
+      })),
+      notes: [],
+    });
+    const { text } = await post({ edit: "u2", message: "edited compare" });
+    const editCreates = mocks.createMessage.mock.calls[0][0].data.attachments.create as { filename: string; createdAt: Date }[];
+    expect(editCreates.map((item) => item.filename)).toEqual(["first.png", "second.png", "third.txt"]);
+    expect(editCreates[1].createdAt.getTime()).toBeGreaterThan(editCreates[0].createdAt.getTime());
+    expect(editCreates[2].createdAt.getTime()).toBeGreaterThan(editCreates[1].createdAt.getTime());
+    expect(text).toContain('"attachments":true');
   });
 
   it("does not re-read hidden attachments or send a stale selection if a branch switches during regeneration", async () => {
@@ -1946,6 +1985,86 @@ describe("editing a message and regenerating an answer", () => {
     await post({ regenerate: "a1" });
     expect(mocks.createMessage.mock.calls[0][0].data).toMatchObject({ role: "ASSISTANT", parentId: "u1", active: false });
     expect(mocks.updateManyMessage).not.toHaveBeenCalled();
+  });
+
+  it("excludes concurrent follow-up messages and their compaction checkpoints from history", async () => {
+    // 通常の送信で created を保存した直後、履歴を読む前に別端末が created の下へ u3 → a3 を保存した。
+    const rivalCheckpoint = JSON.stringify({
+      version: 1,
+      provider: "openai",
+      model: "gpt-6-luna",
+      items: [{ type: "compaction", encrypted_content: "rival-summary" }],
+      coveredMessageIds: ["u1", "a1", "created", "u3"],
+    });
+    const historyRows = [
+      { id: "a3", parentId: "u3", role: "ASSISTANT", content: "rival reply", model: "gpt-6-luna", providerContext: rivalCheckpoint, attachments: [] },
+      { id: "u3", parentId: "created", role: "USER", content: "later follow-up", model: "gpt-6-luna", providerContext: null, attachments: [] },
+      { id: "a1", parentId: "u1", role: "ASSISTANT", content: "earlier reply", model: "gpt-6-luna", providerContext: null, attachments: [] },
+      { id: "u1", parentId: "root", role: "USER", content: "earlier prompt", model: "gpt-6-luna", providerContext: null, attachments: [] },
+    ];
+    mocks.findMessages.mockImplementation(async (args) => {
+      const select = (args as { select: object }).select;
+      if ("content" in select) return historyRows as never[];
+      if ("selectedAt" in select) return tree as never[];
+      return [] as never[];
+    });
+    await post({ message: "my turn", model: "gpt-6-luna" });
+    const historyArg = mocks.buildHistoryInput.mock.calls[0][0] as { id: string }[];
+    expect(historyArg.map((row) => row.id)).toEqual(["a1", "u1"]);
+    const failureQuery = mocks.findMessages.mock.calls.map(([arg]) => arg as { where?: { id?: { in?: string[] } }; select?: object }).find((arg) => arg.select && "activity" in arg.select);
+    expect(failureQuery?.where?.id?.in).toEqual(["a1"]);
+    expect(mocks.loadAttachedNotesContext).toHaveBeenCalledWith(
+      "user",
+      "session",
+      "created",
+      undefined,
+      expect.arrayContaining(["u3", "a3"]),
+      ["a1", "u1", "created"],
+    );
+    const body = JSON.parse(mocks.fetch.mock.calls[0][1].body);
+    expect(JSON.stringify(body.input)).not.toContain("rival-summary");
+  });
+
+  it("excludes rival regenerations and concurrent descendants from history and tool attachment lists during regenerate", async () => {
+    // a1 の再生成中、履歴を読む前に別端末が u1 の下に競合回答 a1_rival、または置き換え対象の a2 の下に u3 を書いた。
+    const historyRows = [
+      { id: "u3", parentId: "a2", role: "USER", content: "concurrent child under replaced", model: "deepseek-flash", providerContext: null, attachments: [] },
+      { id: "a1_rival", parentId: "u1", role: "ASSISTANT", content: "rival regenerated answer", model: "deepseek-flash", providerContext: null, attachments: [] },
+    ];
+    mocks.findMessages.mockImplementation(async (args) => {
+      const select = (args as { select: object }).select;
+      if ("content" in select) return historyRows as never[];
+      if ("selectedAt" in select) return tree as never[];
+      return [] as never[];
+    });
+    mocks.findMessage.mockResolvedValue({ id: "u1", role: "USER", content: "original prompt", attachments: [], notes: [] });
+    mocks.fetch.mockReset();
+    mocks.fetch
+      .mockResolvedValueOnce(new Response([
+        { type: "response.output_item.done", item: { type: "function_call", call_id: "c1", name: "list_chat_attachments", arguments: "{}" } },
+        { type: "response.completed", response: { output: [{ type: "function_call", call_id: "c1", name: "list_chat_attachments", arguments: "{}" }] } },
+      ].map((e) => `data: ${JSON.stringify(e)}\n\n`).join("")))
+      .mockResolvedValue(new Response(answer.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("")));
+    mocks.runPageTool.mockResolvedValue({ content: "[]", label: "Listed attachments" });
+
+    await post({ regenerate: "a1" });
+    const historyArg = mocks.buildHistoryInput.mock.calls[0][0] as { id: string }[];
+    expect(historyArg).toEqual([]);
+    expect(mocks.loadAttachedNotesContext).toHaveBeenCalledWith(
+      "user",
+      "session",
+      "u1",
+      undefined,
+      expect.arrayContaining(["a1", "u2", "a2", "a1_rival", "u3"]),
+      ["u1"],
+    );
+    expect(mocks.runPageTool).toHaveBeenCalledWith(
+      "list_chat_attachments",
+      {},
+      expect.objectContaining({
+        excludeMessageIds: expect.arrayContaining(["a1", "u2", "a2", "a1_rival", "u3"]),
+      }),
+    );
   });
 });
 
@@ -2347,15 +2466,15 @@ describe("answer budget and failures in the chat route", () => {
   // 経路の側の失敗でも、実行中の提案のツールに待つのをやめたと知らせる（回答に付かない提案を保存・自動適用させない）。
   it("tells a running proposal tool that nobody waits for it when the answer fails on the route's side", async () => {
     const item = call("c1", "propose_note_create", { title: "New" });
-    // 経路が本文を読み進めるより先に、ツールのループが提案のツールを始める（本文の差分が多いので、経路の読み取りが遅れる）。
-    mocks.fetch.mockResolvedValueOnce(sse([
-      ...Array.from({ length: 200 }, () => ({ type: "response.output_text.delta", delta: "a" })),
-      { type: "response.incomplete" },
-      { type: "response.output_item.done", item },
-      { type: "response.completed", response: { output: [item] } },
-    ]));
+    // Simulate a route-side parser failure as the proposal starts. An upstream
+    // response.incomplete ends the round before the provider can run any tools.
+    const deepseek = await import("@/lib/deepseek-responses");
+    const parse = deepseek.parseDeepSeekResponsesDeltaFromEvent;
+    const parser = vi.spyOn(deepseek, "parseDeepSeekResponsesDeltaFromEvent").mockImplementation(event =>
+      parse(event.type === "notefable.tool" ? { type: "response.incomplete" } : event));
+    mocks.fetch.mockResolvedValueOnce(toolRound([item]));
     const tool = stalledProposal();
-    const raw = await post("deepseek-flash");
+    const raw = await post("deepseek-flash").finally(() => parser.mockRestore());
     expect(mocks.runPageTool).toHaveBeenCalledOnce();
     expect(tool.seen.signal?.aborted).toBe(true);
     expect(raw).toContain("Request failed:");
@@ -2710,6 +2829,152 @@ describe("saving the answer", () => {
       return { id: "message" };
     });
     expect(doneEvents(await postEvents())).toHaveLength(0);
+  });
+
+  it("recovers cleanly on retry when a transient lost commit-ack already persisted the answer", async () => {
+    const { prisma } = await import("@/lib/prisma");
+    const originalTx = prisma.$transaction.bind(prisma) as (fn: (tx: unknown) => unknown) => Promise<unknown>;
+    let committedAnswerId: string | undefined;
+    const t0 = new Date("2026-12-09T00:00:00.000Z");
+    const t1 = new Date("2026-12-09T00:00:01.000Z");
+    mocks.findMessages.mockImplementation(async (args: { select?: Record<string, unknown> }) => {
+      if (!args.select || !("selectedAt" in args.select)) return [] as never[];
+      return [
+        { id: "message", parentId: "root", active: true, role: "USER", createdAt: t0, selectedAt: null },
+        ...(committedAnswerId ? [{ id: committedAnswerId, parentId: "message", active: true, role: "ASSISTANT", createdAt: t1, selectedAt: null }] : []),
+      ] as never[];
+    });
+    mocks.createMessage.mockImplementation(async (args: { data: { id?: string; role: string } }) => {
+      if (args.data.role === "ASSISTANT") {
+        committedAnswerId = args.data.id;
+        return { id: args.data.id! };
+      }
+      return { id: "message" };
+    });
+    let txCall = 0;
+    const txSpy = vi.spyOn(prisma, "$transaction").mockImplementation((async (fn: (tx: unknown) => unknown) => {
+      txCall += 1;
+      const result = await originalTx(fn);
+      // 2 回目のトランザクション（回答保存の 1 回目）は DB に確定したあとで接続断する。
+      if (txCall === 2) throw Object.assign(new Error("Connection terminated"), { code: "P1017" });
+      return result;
+    }) as never);
+    try {
+      const events = await postEvents({ sessionId: "session" });
+      expect(assistantCreates()).toHaveLength(1);
+      expect(mocks.updateManyMessage).not.toHaveBeenCalled();
+      const done = doneEvents(events);
+      expect(done).toHaveLength(1);
+      expect(done[0].done).toMatchObject({
+        assistantMessageId: committedAnswerId,
+        parentId: "root",
+        active: true,
+        versions: false,
+      });
+    } finally {
+      txSpy.mockRestore();
+      mocks.findMessages.mockReset().mockResolvedValue([]);
+    }
+  });
+
+  it("confirms an already-committed answer after a non-transient lost commit-ack without showing save failure", async () => {
+    const { prisma } = await import("@/lib/prisma");
+    const originalTx = prisma.$transaction.bind(prisma) as (fn: (tx: unknown) => unknown) => Promise<unknown>;
+    let committedAnswerId: string | undefined;
+    mocks.createMessage.mockImplementation(async (args: { data: { id?: string; role: string } }) => {
+      if (args.data.role === "ASSISTANT") {
+        committedAnswerId = args.data.id;
+        return { id: args.data.id! };
+      }
+      return { id: "message" };
+    });
+    mocks.findMessage.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => (
+      where.id && where.id === committedAnswerId ? { id: committedAnswerId, active: true } : null
+    ));
+    let txCall = 0;
+    const txSpy = vi.spyOn(prisma, "$transaction").mockImplementation((async (fn: (tx: unknown) => unknown) => {
+      txCall += 1;
+      const result = await originalTx(fn);
+      // P2028（Transaction already closed）のような非一時エラーでも、COMMIT 済みなら失敗にしない。
+      if (txCall === 2) throw Object.assign(new Error("Transaction already closed"), { code: "P2028" });
+      return result;
+    }) as never);
+    try {
+      const events = await postEvents({ sessionId: "session" });
+      const text = events.filter((item): item is string => typeof item === "string").join("");
+      expect(text).toBe("答え");
+      expect(text).not.toContain("could not be saved");
+      expect(assistantCreates()).toHaveLength(1);
+      expect(doneEvents(events)).toHaveLength(1);
+      expect(doneEvents(events)[0].done.assistantMessageId).toBe(committedAnswerId);
+    } finally {
+      txSpy.mockRestore();
+      mocks.findMessage.mockReset().mockResolvedValue(null);
+    }
+  });
+
+  it.each([
+    ["never stopped before", null],
+    ["previously stopped", new Date("2026-12-01T00:00:00.000Z")],
+  ])("stops streaming without saving or emitting failure when the session is deleted mid-stream (%s)", async (_label, previousStop) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    const encoder = new TextEncoder();
+    let started!: () => void;
+    const upstreamStarted = new Promise<void>((resolve) => { started = resolve; });
+    mocks.findSession.mockResolvedValue({ ...defaultSession, stopRequestedAt: previousStop });
+    mocks.findStop.mockResolvedValue(null);
+    mocks.fetch.mockImplementationOnce(async (_url: string, options: { signal: AbortSignal }) => new Response(new ReadableStream<Uint8Array>({ start(controller) {
+      options.signal.addEventListener("abort", () => controller.error(new DOMException("Aborted", "AbortError")), { once: true });
+      started();
+    } })));
+    const form = new FormData();
+    form.set("message", "hi");
+    form.set("model", "gpt-6-luna");
+    form.set("sessionId", "session");
+    form.set("webSearch", "off");
+    try {
+      const reading = POST(new Request("http://localhost/api/chat", { method: "POST", body: form })).then((response) => response.text());
+      await upstreamStarted;
+      await vi.advanceTimersByTimeAsync(1_100);
+      const raw = await reading;
+      expect(raw).not.toContain("Request failed");
+      expect(assistantCreates()).toHaveLength(0);
+      expect(mocks.refundUsage).toHaveBeenCalledOnce();
+      const answerLine = vi.mocked(console.info).mock.calls.map(([line]) => String(line)).find((line) => line.includes('"evt":"chat.answer"'));
+      expect(JSON.parse(answerLine!)).toMatchObject({ outcome: "session_deleted" });
+    } finally {
+      vi.useRealTimers();
+      mocks.findSession.mockResolvedValue(defaultSession);
+      mocks.findStop.mockResolvedValue({ stopRequestedAt: null });
+      void encoder;
+    }
+  });
+
+  it("does not emit save failure or retry saving when the session disappears right before saveAssistant", async () => {
+    // 1 回目の FOR UPDATE（ユーザー発言保存）は成功し、2 回目（回答保存）で会話が消えている。
+    mocks.queryRaw.mockResolvedValueOnce([{ id: "session" }]).mockResolvedValueOnce([]);
+    const events = await postEvents({ sessionId: "session" });
+    const text = events.filter((item): item is string => typeof item === "string").join("");
+    expect(text).toBe("答え");
+    expect(text).not.toContain("could not be saved");
+    expect(assistantCreates()).toHaveLength(0);
+    expect(doneEvents(events)).toHaveLength(0);
+    const answerLine = vi.mocked(console.info).mock.calls.map(([line]) => String(line)).find((line) => line.includes('"evt":"chat.answer"'));
+    expect(JSON.parse(answerLine!)).toMatchObject({ outcome: "session_deleted" });
+  });
+
+  it("skips opening the provider stream when the client already disconnected before streaming starts", async () => {
+    const abort = new AbortController();
+    abort.abort();
+    const form = new FormData();
+    form.set("message", "hi");
+    form.set("model", "gpt-6-luna");
+    form.set("sessionId", "session");
+    form.set("webSearch", "off");
+    await (await POST(new Request("http://localhost/api/chat", { method: "POST", body: form, signal: abort.signal }))).text();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(mocks.refundUsage).toHaveBeenCalledOnce();
+    expect(assistantCreates().at(-1)?.content).toBe("Request failed: The connection was closed before the answer finished.");
   });
 });
 
@@ -3468,6 +3733,39 @@ describe("chat-generated images", () => {
     await post(undefined, controller.signal);
     expect(mocks.refundUsage.mock.calls).toEqual([[image], [chat]]);
     expect(mocks.discardStoredFiles).toHaveBeenCalledWith(["private/result.png"]);
+  });
+
+  it("does not refund or discard a generated image when only the save commit acknowledgement was lost", async () => {
+    const { prisma } = await import("@/lib/prisma");
+    const originalTx = prisma.$transaction.bind(prisma) as (fn: (tx: unknown) => unknown) => Promise<unknown>;
+    let committedAnswerId: string | undefined;
+    mocks.createMessage.mockImplementation(async (args: { data: { id?: string; role: string } }) => {
+      if (args.data.role === "ASSISTANT") {
+        committedAnswerId = args.data.id;
+        return { id: args.data.id! };
+      }
+      return { id: "msg" };
+    });
+    mocks.findMessage.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => (
+      where.id && where.id === committedAnswerId ? { id: committedAnswerId, active: true } : null
+    ));
+    let txCall = 0;
+    const txSpy = vi.spyOn(prisma, "$transaction").mockImplementation((async (fn: (tx: unknown) => unknown) => {
+      txCall += 1;
+      const resultValue = await originalTx(fn);
+      if (txCall === 2) throw Object.assign(new Error("Transaction already closed"), { code: "P2028" });
+      return resultValue;
+    }) as never);
+    try {
+      mocks.fetch.mockResolvedValueOnce(intent("gpt")).mockResolvedValueOnce(result());
+      const raw = await post();
+      expect(raw).toContain('"generatedImage"');
+      expect(raw).not.toContain("Request failed");
+      expect(mocks.refundUsage.mock.calls).toEqual([[chat]]);
+      expect(mocks.discardStoredFiles).not.toHaveBeenCalled();
+    } finally {
+      txSpy.mockRestore();
+    }
   });
 
   it("keeps the page panel on its own image flow", async () => {

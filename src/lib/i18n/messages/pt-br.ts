@@ -1069,6 +1069,7 @@ export const ptBR: Record<string, string> = {
   "Grid view": "Visualização em grade",
   "Text box": "Caixa de texto",
   "Upload image": "Enviar imagem",
+  "From chat “{title}” · {date}": "Da conversa “{title}” · {date}",
   "From chats": "Das conversas",
   "Generate with AI": "Gerar com IA",
   "Design": "Design",

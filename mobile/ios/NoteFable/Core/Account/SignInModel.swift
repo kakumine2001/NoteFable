@@ -101,7 +101,7 @@ final class SignInDialogModel {
     var verifyLabelKey: String { state.busy ? "signin_signing_in" : "sign_in" }
     var canResend: Bool { !locked }
     var canGoBack: Bool { !state.busy }
-    var canClose: Bool { !state.busy }
+    var canClose: Bool { !locked }
 
     // ---- 操作 ----
 
@@ -114,7 +114,12 @@ final class SignInDialogModel {
     }
 
     func google() {
-        account.signIn(onSignedIn: onSignedIn)
+        guard !locked else { return }
+        account.clearSignInFailed()
+        account.signIn(beforeIdentityChange: beforeIdentityChange) { [onSignedIn, onClose] in
+            onSignedIn()
+            onClose()
+        }
     }
 
     func prepareAppleSignIn() {
