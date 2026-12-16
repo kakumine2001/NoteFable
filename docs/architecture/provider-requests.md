@@ -216,9 +216,9 @@ The user selected a specific excerpt in this note (quoted at the start of their 
 
 普通历史放在本轮用户消息之前。成功压缩后，服务端保存原生状态；后续 `input`（OpenAI）或 `messages`（Anthropic）先放该状态，再放它未覆盖的历史和本轮用户消息。状态内容由厂商生成，不能预写真实加密值或摘要。原始聊天记录保留。
 
-Claude 若返回 `pause_turn`，服务端将这轮原生 assistant blocks 原样追加到 `messages`，若还有等待结果的服务端搜索，续传使用 `auto` 让搜索完成。否则按下述收尾条件决定是否允许工具。与 Notes 工具轮次合计最多 8 次上游请求。压缩摘要和签名不转发到浏览器。
+Claude 若返回 `pause_turn`，服务端将这轮原生 assistant blocks 原样追加到 `messages`，若还有等待结果的服务端搜索，续传使用 `auto` 让搜索完成。否则按下述收尾条件决定是否允许工具。与 Notes 工具轮次合计通常最多 8 次上游请求，有草稿时最多 11 次。压缩摘要和签名不转发到浏览器。
 
-**收尾请求。** 每个回答的最后一次请求（第 8 次，或回答期限只剩 60 秒内，或 Claude / Gemini 已经搜了 10 次且没有等待完成的服务端工具）是不带工具的收尾：`tools` 照样发送（历史里的 `tool_use` / `function_call` 仍然合法），只把 `tool_choice` 改为 `{ "type": "none" }`（Claude）或 `"none"`（OpenAI / DeepSeek / Gemini `generation_config.tool_choice`）。期限在这一轮的工具执行完之后才判断，工具跑得久、执行完只剩不到 60 秒时，下一次请求也改为收尾。上一轮最后一个工具结果的正文末尾已经追加了 “This was your last tool step for this answer. Do not call tools again; …”；剩下不多时追加 “(Tool steps left in this answer: N)”。详见 [chat-flow.md](chat-flow.md#notes-工具四家模型共用)。
+**收尾请求。** 每个回答的最后一次请求（通常第 8 次，有待提交草稿时一次性增加 3 轮，或回答期限只剩 60 秒内，或 Claude / Gemini 已经搜了 10 次且没有等待完成的服务端工具）是不带工具的收尾：`tools` 照样发送（历史里的 `tool_use` / `function_call` 仍然合法），只把 `tool_choice` 改为 `{ "type": "none" }`（Claude）或 `"none"`（OpenAI / DeepSeek / Gemini `generation_config.tool_choice`）。期限在这一轮的工具执行完之后才判断，工具跑得久、执行完只剩不到 60 秒时，下一次请求也改为收尾。上一轮最后一个工具结果的正文末尾已经追加了 “This was your last tool step for this answer. Do not call tools again; …”；剩下不多时追加 “(Tool steps left in this answer: N)”。详见 [chat-flow.md](chat-flow.md#notes-工具四家模型共用)。
 
 - DeepSeek 的 Responses API 文档把 `tool_choice` 列为 `none` / `auto` / `required` 或指定 `function`（[create-response](https://api-docs.deepseek.com/api/create-response)），联网工具文档写明 `none` 会关掉全部工具（包括 `deepseek_web_search`），只是不能在 `tool_choice` 里点名 `deepseek_web_search` / `deepseek_read_url`（会返回 400）（[web_tools](https://api-docs.deepseek.com/guides/web_tools)）。所以收尾对 DeepSeek 同样发 `"none"`；上文“DeepSeek 只用 `auto`”只是指不能强制搜索。
 - Claude 的提示缓存按 `tools` → `system` → `messages` 分层，改 `tool_choice` 只让 messages 层失效（[官方说明](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)）。所以收尾请求读不到前几轮的 messages 缓存，会把整段历史按缓存写入价（基础输入价的 1.25 倍）重新写一次，而这份缓存下一条消息也用不上（那时 `tool_choice` 又是 `auto`）；`tools` 和 `system` 的缓存照常读取。每个回答最多发生一次，而且只在用完步数、接近期限或搜索达到上限时发生，与“继续 auto 让模型再调工具”相比，这个代价是有意接受的。

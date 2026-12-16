@@ -6,7 +6,7 @@ import { retryableActivityId } from "@/lib/chat-activity";
 import type { ReasoningEffort } from "@/lib/models";
 import type { WebSearchMode } from "@/lib/web-search";
 import {
-  MAX_TOOL_ROUNDS, MAX_WEB_SEARCHES_PER_ANSWER, STEP_LIMIT_MESSAGE, isNearDeadline, readToolArguments, runToolCalls,
+  MAX_TOOL_ROUNDS, draftRoundLimit, MAX_WEB_SEARCHES_PER_ANSWER, STEP_LIMIT_MESSAGE, isNearDeadline, readToolArguments, runToolCalls,
   toGeminiToolResult, withBudgetNote, type ToolCall, type ToolDefinition, type ToolRunner,
 } from "@/lib/chat-tools";
 import { msg } from "@/lib/i18n/translate";
@@ -453,7 +453,8 @@ export async function createGeminiStream(
         let finalRequest = false;
         let webSearches = 0;
 
-        for (let attempt = 0; attempt < MAX_TOOL_ROUNDS; attempt++) {
+        let limit = MAX_TOOL_ROUNDS;
+        for (let attempt = 0; attempt < limit; attempt++) {
           let turn!: GeminiStreamTurn;
           for (;;) {
             turn = new GeminiStreamTurn(roundRetries ? `${attempt}-${roundRetries}` : String(attempt));
@@ -507,7 +508,7 @@ export async function createGeminiStream(
             return closeQuietly(controller);
           }
           if (!runTool) throw new Error(msg("The model requested an unavailable tool. Please retry."));
-          if (finalRequest || attempt >= MAX_TOOL_ROUNDS - 1) throw new Error(STEP_LIMIT_MESSAGE);
+          if (finalRequest || attempt >= limit - 1) throw new Error(STEP_LIMIT_MESSAGE);
 
           const ran = await runToolCalls(calls, runTool, send, { signal: abort.signal, outcomes: stats?.tools });
           if (abort.signal.aborted) return closeQuietly(controller);
@@ -515,8 +516,9 @@ export async function createGeminiStream(
             send({ type: "response.completed" });
             return closeQuietly(controller);
           }
-          const wrapUp = attempt >= MAX_TOOL_ROUNDS - 2 || isNearDeadline(deadlineAt) || webSearches >= MAX_WEB_SEARCHES_PER_ANSWER;
-          const runs = withBudgetNote(ran, { round: attempt, wrapUp });
+          limit = draftRoundLimit(limit, ran);
+          const wrapUp = attempt >= limit - 2 || isNearDeadline(deadlineAt) || webSearches >= MAX_WEB_SEARCHES_PER_ANSWER;
+          const runs = withBudgetNote(ran, { round: attempt, wrapUp, limit });
           const results: GeminiStep[] = runs.map((run, idx) => ({
             type: "function_result",
             call_id: calls[idx].id,

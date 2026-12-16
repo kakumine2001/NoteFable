@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { extractCanvasSegments } from "@/lib/canvas-document";
 import type { ToolDefinition, ToolRun } from "@/lib/chat-tools";
@@ -51,7 +51,7 @@ const PREFIX = "draft:";
 export const isDraftId = (id: string) => id.startsWith(PREFIX);
 const MAX_BYTES = 16 * 1024 * 1024;
 
-type Initial = { kind: "EDIT"; page: AdapterPage; draft: EditDraft } | { kind: "CREATE"; draft: CreateDraft };
+type Initial = { kind: "EDIT"; page: AdapterPage; draft: EditDraft; confirm?: boolean } | { kind: "CREATE"; draft: CreateDraft };
 type Revision = { page: AdapterPage; draft: EditDraft | CreateDraft; bytes: number; write?: ProposalWrite };
 type Entry = { initial: Initial; revisions: Revision[]; submitting?: boolean; retained?: Set<string> };
 export type DraftSubmission = { write: ProposalWrite; isClosed: () => boolean; saved: () => void };
@@ -105,6 +105,23 @@ function draftResult(adapter: PageAdapter, { page, draft }: Revision): ToolRun {
 // All writes run in order. Reads get a snapshot, never a mutable handle to
 // the draft, and an aborted late write cannot resurrect a closed session.
 export class PageDrafts {
+  // Keep only a fingerprint of saved boards actually read in this answer.
+  private readonly boards = new Map<string, { version: number; hash: string }>();
+
+  private fingerprint(page: AdapterPage) {
+    return createHash("sha256").update(JSON.stringify([page.title, page.icon, page.data])).digest("hex");
+  }
+
+  rememberBoard(page: AdapterPage) {
+    this.boards.set(page.id, { version: page.version, hash: this.fingerprint(page) });
+  }
+
+  boardChange(page: AdapterPage, version: number) {
+    const prior = this.boards.get(page.id);
+    if (!prior || prior.version !== version || page.version <= version) return "unknown";
+    return prior.hash === this.fingerprint(page) ? "unchanged" : "changed";
+  }
+
   private readonly entries = new Map<string, Entry>();
   private readonly cleanups: Promise<void>[] = [];
   private bytes = 0;
@@ -136,7 +153,7 @@ export class PageDrafts {
 
   read(id: string, version?: number) {
     const entry = this.get(id, version);
-    return { page: { ...current(entry).page }, base: entry.initial.kind === "EDIT" ? entry.initial.page : null };
+    return { page: { ...current(entry).page }, previous: entry.revisions.at(-2)?.page, appendOnly: entry.initial.kind === "EDIT" && entry.initial.confirm, base: entry.initial.kind === "EDIT" ? entry.initial.page : null };
   }
 
   async stage(adapter: PageAdapter, input: Initial, signal?: AbortSignal): Promise<ToolRun> {
@@ -231,7 +248,7 @@ export class PageDrafts {
       proposed: { ...initial.draft.proposed, ...draft.proposed }, copiedFiles, fileWarnings, focusIds, summary,
     };
     const result: Initial = initial.kind === "EDIT"
-      ? { kind: "EDIT", page: initial.page, draft: {
+      ? { kind: "EDIT", page: initial.page, confirm: initial.confirm, draft: {
         ...common, changes: common.changes ?? [],
         title: initial.page.title === page.title ? undefined : { before: initial.page.title, after: page.title },
       } }

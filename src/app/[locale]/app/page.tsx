@@ -1721,7 +1721,7 @@ export default function Home() {
           setSendPreparing(false);
         }
       }
-      return { submittedFiles, submittedIdList, activeSplitSelection, selectionUpload, releaseSelectionPreview, uploadedTickets };
+      return { submittedFiles, submittedIdList, activeSplitSelection, selectionUpload, releaseSelectionPreview, uploadedTickets, detachedUploads, selectionTicket };
     };
     const preparing = { prefix: "", uploadRefused: false };
     preparingInputs.current.add(preparing);
@@ -1735,6 +1735,16 @@ export default function Home() {
       submitting.delete(initialRequestSessionKey);
       uploads.release(submittedIdList);
       void cleanupClientUploads(uploadedTickets);
+      return;
+    }
+
+    // The page panel may have started a reply while uploads were preparing.
+    if (requestSessionId && notePanelTurns.has(requestSessionId)) {
+      submitting.delete(initialRequestSessionKey);
+      releaseSelectionPreview();
+      if (prepared.selectionTicket) void cleanupClientUploads([prepared.selectionTicket]);
+      uploads.reattach(prepared.detachedUploads, (id) => filesRef.current.some((item) => item.id === id));
+      setSendError(msg("Wait for the current reply to finish."));
       return;
     }
 
@@ -2196,6 +2206,7 @@ export default function Home() {
     if (!sameIdentity()) return;
     const sessionId = activeSessionIdRef.current;
     if (!sessionId || streamingSessionsRef.current[sessionId] || submittingSessionKeysRef.current.has(sessionId)) return;
+    if (notePanelTurns.has(sessionId)) { setSendError(msg("Wait for the current reply to finish.")); return; }
     submittingSessionKeysRef.current.add(sessionId);
     setSendError("");
     try {

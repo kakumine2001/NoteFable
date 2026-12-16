@@ -192,6 +192,18 @@ describe("Responses tool loop reliability and budget", () => {
     expect(lastOutput(request.mock.calls[1][0])).toContain("not valid JSON");
   });
 
+  it("reserves a bounded correction, preview and submission for a pending draft", async () => {
+    const request = vi.fn();
+    for (let round = 0; round < MAX_TOOL_ROUNDS + 2; round++) request.mockResolvedValueOnce(roundWithCall(round));
+    request.mockResolvedValueOnce(finalRound());
+    const runTool = vi.fn(async () => ({ content: "draft", label: "Preview", hasDrafts: true }));
+    await events(await createResponsesToolStream({ body: body(), request, runTool }));
+    expect(request).toHaveBeenCalledTimes(MAX_TOOL_ROUNDS + 3);
+    expect(request.mock.calls[MAX_TOOL_ROUNDS - 1][0].tool_choice).toBe("auto");
+    expect(lastOutput(request.mock.calls.at(-2)![0])).toContain("finish_page_draft");
+    expect(request.mock.calls.at(-1)![0].tool_choice).toBe("none");
+  });
+
   it("counts down the tool steps, asks for an answer without tools on the last request, and accepts that answer", async () => {
     const request = vi.fn();
     for (let round = 0; round < MAX_TOOL_ROUNDS - 1; round++) request.mockResolvedValueOnce(roundWithCall(round));

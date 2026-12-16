@@ -1,8 +1,9 @@
+import { isDeepStrictEqual } from "node:util";
 import { Prisma } from "@/generated/prisma/client";
 import { listProjectSummaries } from "@/lib/chat-project-api";
 import type { ToolDefinition, ToolRun } from "@/lib/chat-tools";
 import { rankCandidates, type ContextRanker } from "@/lib/context-ranking";
-import { parseCanvasSegments, searchableBlocks } from "@/lib/canvas-document";
+import { extractCanvasSegments, parseCanvasSegments, searchableBlocks } from "@/lib/canvas-document";
 import { listChatAttachments } from "@/lib/note-attachments";
 import { blocksToMarkdown, flattenBlocks } from "@/lib/note-markdown";
 import { loadEmbeddedWhiteboardMeta } from "@/lib/note-whiteboards";
@@ -323,16 +324,42 @@ async function loadPage(userId: string, pageId: string): Promise<{ page: Adapter
   return { page, adapter };
 }
 
-async function draftSource(ctx: ToolContext, page: AdapterPage) {
+// Preserve concurrent edits byte-for-byte. Only standalone new pen strokes
+// can move to a changed board. Bindings, groups and canvas edits must be redone.
+function appendStrokes(base: AdapterPage, draft: AdapterPage, latest: AdapterPage) {
+  if (base.title !== draft.title || base.icon !== draft.icon) return;
+  const { elements: before = [], ...original } = base.data ?? {};
+  const { elements: after, ...proposed } = draft.data ?? {};
+  const current = latest.data?.elements ?? [];
+  if (!Array.isArray(before) || !Array.isArray(after) || !Array.isArray(current)
+    || !isDeepStrictEqual(original, proposed) || !isDeepStrictEqual(before, after.slice(0, before.length))) return;
+  const additions = after.slice(before.length);
+  const ids = new Set(current.map(el => el.id));
+  if (!additions.length || additions.some(el => el.type !== "freedraw" || el.frameId || el.groupIds?.length
+    || el.boundElements?.length || el.link || ids.has(el.id))) return;
+  return { ...latest.data, elements: [...current, ...additions] };
+}
+
+async function draftSource(ctx: ToolContext, page: AdapterPage, draft: AdapterPage) {
   const row = await prisma.notePage.findFirst({
     where: { id: page.id, userId: ctx.userId, deletedAt: null },
     select: { version: true, kind: true, locked: true },
   });
   if (!row || pageKindOf(row) !== page.kind) throw new AdapterError("Page not found. Discard the draft.", msg("Page not found"));
   if (row.version !== page.version) {
+    if (page.kind === "whiteboard") {
+      const latest = (await loadPage(ctx.userId, page.id))?.page;
+      if (latest?.kind === "whiteboard" && latest.version > page.version) {
+        if (page.title === latest.title && page.icon === latest.icon && isDeepStrictEqual(page.data, latest.data)) {
+          return { source: latest, merged: undefined };
+        }
+        const merged = appendStrokes(page, draft, latest);
+        if (merged) return { source: latest, merged };
+      }
+    }
     throw new AdapterError("The saved page changed. Discard this draft, read the saved page again and redo the edits.", msg("Page changed since it was read"));
   }
-  return { ...page, locked: row.locked };
+  return { source: { ...page, locked: row.locked }, merged: undefined };
 }
 
 function activeDrafts(ctx: ToolContext) {
@@ -341,10 +368,17 @@ function activeDrafts(ctx: ToolContext) {
   return ctx.drafts;
 }
 
-async function resolvePage(ctx: ToolContext, id: string) {
+function mergedBoard(page: AdapterPage, source: AdapterPage, data: NonNullable<AdapterPage["data"]>): AdapterPage {
+  return { ...page, title: source.title, icon: source.icon, data, segments: extractCanvasSegments("whiteboard", data) };
+}
+
+async function resolvePage(ctx: ToolContext, id: string, editing = false) {
   if (!isDraftId(id)) return loadPage(ctx.userId, id);
   const { page, base } = activeDrafts(ctx).read(id);
-  if (base) await draftSource(ctx, base);
+  if (base) {
+    const { source, merged } = await draftSource(ctx, base, page);
+    if (merged && !editing) return { page: mergedBoard(page, source, merged), adapter: adapterFor(page.kind), mergedVersion: source.version };
+  }
   if (page.kind === "note" && extractNoteWhiteboardPageIds(page.blocks).length) {
     page.embeddedWhiteboards = await loadEmbeddedWhiteboardMeta(ctx.userId, page.blocks);
   }
@@ -442,6 +476,7 @@ async function readPage(ctx: ToolContext, pageId: string, options: ReadOptions):
   if (options.fromSlide !== undefined) page.fromSlide = options.fromSlide;
   if (options.fromBlock !== undefined) page.fromBlock = options.fromBlock;
   if (options.fromChar !== undefined) page.fromChar = options.fromChar;
+  if (page.kind === "whiteboard" && !isDraftId(page.id) && ctx.drafts) activeDrafts(ctx).rememberBoard(page);
   const body = adapter.read(page);
   const content = body.length > MAX_READ_CHARS ? `${safeSlice(body, MAX_READ_CHARS)}\n\n[Truncated: the page is longer than ${MAX_READ_CHARS} characters.]` : body;
   const note = [isDraftId(pageId) ? "Temporary draft only. Nothing has been proposed or applied. Use finish_page_draft before this answer ends." : "", adapter.readNote?.(page)].filter(Boolean).join(" ");
@@ -645,7 +680,7 @@ async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext): 
   const staging = raw.draft === true || isDraftId(pageId) ? activeDrafts(ctx) : undefined;
   const existing = ctx.drafts?.forPage(pageId);
   if (existing) return toolError(`This page has an open draft. Call read_note with noteId "${existing}" to continue it, or discard it before starting again.`);
-  const loaded = await resolvePage(ctx, pageId);
+  const loaded = await resolvePage(ctx, pageId, true);
   if (!loaded) return toolError("Page not found.", msg("Page not found"));
   const { page } = loaded;
   const kind = page.kind;
@@ -656,7 +691,13 @@ async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext): 
       ? `This page is ${KIND_NAMES[kind]}, not ${KIND_NAMES[adapter.kind]}, so ${tool} cannot change it. Use ${other}.`
       : `This page is ${KIND_NAMES[kind]}, not ${KIND_NAMES[adapter.kind]}, so ${tool} cannot change it. Tell the user it cannot be edited from chat yet.`);
   }
-  if (page.version !== raw.version) {
+  const change = page.version !== raw.version && kind === "whiteboard" && !isDraftId(pageId) && ctx.drafts
+    ? activeDrafts(ctx).boardChange(page, raw.version as number) : "unknown";
+  // Never replay edits against a different target. A fresh, standalone
+  // drawing can be staged on the latest board for explicit confirmation.
+  const confirm = change === "changed" && raw.draft === true && !raw.title && Array.isArray(raw.operations) &&
+    raw.operations.every(op => op?.op === "draw" && ["freedraw", "highlighter"].includes(op.elementType) && !op.frameId);
+  if (page.version !== raw.version && change !== "unchanged" && !confirm) {
     return toolError(`The page changed after you read it (it is now version ${page.version}). Call read_note again and redo the edits.`, kind === "note" ? msg("Note changed since it was read") : msg("Page changed since it was read"));
   }
   // 回答がもう待っていなければ、ファイルを写す前に終わる。
@@ -669,7 +710,7 @@ async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext): 
     const warnings = Array.isArray(draft.summary?.warnings) ? draft.summary.warnings.filter((item): item is string => typeof item === "string") : [];
     return toolError(["The edits change nothing.", ...warnings].join(" "));
   }
-  if (staging) return staging.stage(adapter, { kind: "EDIT", page, draft }, ctx.signal);
+  if (staging) return staging.stage(adapter, { kind: "EDIT", page, draft, confirm }, ctx.signal);
   return publishEdit(ctx, page, draft);
 }
 
@@ -761,19 +802,24 @@ async function finishDraft(value: unknown, ctx: ToolContext): Promise<ToolRun> {
     return toolError("Use the temporary draft noteId and integer version returned by the editing tool.");
   }
   const drafts = activeDrafts(ctx);
-  const { page, base } = drafts.read(noteId, version);
+  const { page, base, previous, appendOnly } = drafts.read(noteId, version);
   const adapter = adapterFor(page.kind);
   if (action === "discard") {
     await drafts.discard(noteId, version);
     return { content: "Draft discarded. Nothing was proposed or applied.", label: msg("Discarded") };
   }
   if (action !== "submit" && action !== "undo") return toolError("action must be submit, undo or discard.");
-  const source = base ? await draftSource(ctx, base) : null;
+  const { source, merged } = base ? await draftSource(ctx, base, action === "undo" && previous ? previous : page) : { source: null, merged: undefined };
   if (ctx.signal?.aborted) return answerStopped();
   if (action === "undo") return drafts.undo(adapter, noteId, version);
-  verifyDraft(page, args(value).checks);
+  if (appendOnly && base && !appendStrokes(base, page, base)) {
+    return toolError("This drawing was started on a changed board. Only independent new pen strokes can be submitted. Undo the correction or read the board again.", msg("Page changed since it was read"));
+  }
+  const finalPage = merged ? mergedBoard(page, source!, merged) : page;
+  if (merged) adapter.validate(ctx.userId, { title: finalPage.title, data: merged });
+  verifyDraft(finalPage, args(value).checks);
   if (ctx.reviewDraft) {
-    const feedback = await ctx.reviewDraft(page, source, ctx.signal).catch(() => null);
+    const feedback = await ctx.reviewDraft(finalPage, source, ctx.signal).catch(() => null);
     if (ctx.signal?.aborted) return answerStopped();
     if (feedback) return {
       hasDrafts: true,
@@ -785,7 +831,8 @@ async function finishDraft(value: unknown, ctx: ToolContext): Promise<ToolRun> {
     };
   }
   return drafts.submit(adapter, noteId, version, (input, submission) =>
-    input.kind === "EDIT" ? publishEdit(ctx, source!, input.draft, submission)
+    input.kind === "EDIT" ? publishEdit(merged || input.confirm ? { ...ctx, autoApply: false } : ctx, source!,
+      merged ? { ...input.draft, proposed: { title: finalPage.title, data: merged } } : input.draft, submission)
       : publishCreate(adapter, input.draft, ctx, submission), ctx.t);
 }
 
@@ -817,7 +864,7 @@ async function runPreview(value: unknown, ctx: ToolContext): Promise<ToolRun> {
   const firstId = Array.isArray(slides) && typeof slides[0]?.id === "string" ? slides[0].id : null;
   const area = page.kind === "note" ? target.fromBlock ?? 1
     : page.kind === "slides" ? target.slideId ?? firstId : target.elementIds;
-  const key = JSON.stringify(["preview", page.id, page.version, area]);
+  const key = JSON.stringify(["preview", page.id, page.version, area, "mergedVersion" in loaded ? loaded.mergedVersion : null]);
   const label = fmt("Previewed “{title}”", { title: page.title });
   const repeated = { content: "This page version and area were already previewed in this answer. Use that image.", label };
   if (budget.sent.has(key)) return repeated;

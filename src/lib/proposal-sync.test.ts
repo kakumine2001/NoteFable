@@ -56,9 +56,26 @@ describe("auto-applied proposals in the chat stream", () => {
       fetchMock.mockReturnValue(new Promise<Response>((resolve) => { respond = resolve; }));
       syncAutoAppliedProposal({ type: "create_proposal", id: "sync-7", title: "N", icon: null, content: "", proposed: { title: "N", icon: null, blocks: [] }, status: "applied", autoApplied: true, appliedPageId: "pg7" });
       listeners.get(PAGES_TRASHED_EVENT)?.({ detail: { ids: ["pg7"] } } as unknown as Event);
+      // A new edit after restoration can refresh the same page, even before the old read returns.
+      const edit: ActivityEvent = { type: "proposal", id: "restored", pageId: "pg7", pageTitle: "T", baseVersion: 2, changes: [], proposed: { title: "T", blocks: [] }, status: "applied", autoApplied: true };
+      fetchMock.mockResolvedValueOnce(Response.json({ page: { id: "pg7", version: 3 } }));
+      syncAutoAppliedProposal(edit);
       respond(new Response(JSON.stringify({ page: { id: "pg7", version: 1 } })));
       await vi.advanceTimersByTimeAsync(0);
+      expect(dispatch).toHaveBeenCalledTimes(2);
+      expect(dispatch.mock.calls[1][0].init.detail.version).toBe(3);
+
+      dispatch.mockClear();
+      const oldRead = Promise.withResolvers<Response>();
+      fetchMock.mockReturnValueOnce(oldRead.promise);
+      syncAutoAppliedProposal({ ...edit, id: "switch" });
+      listeners.get("notefable:cache-scope")!(new Event("notefable:cache-scope"));
+      fetchMock.mockResolvedValueOnce(Response.json({ page: { id: "pg7", version: 8 } }));
+      syncAutoAppliedProposal({ ...edit, id: "switch" });
+      oldRead.resolve(Response.json({ page: { id: "pg7", version: 4 } }));
+      await vi.advanceTimersByTimeAsync(0);
       expect(dispatch).toHaveBeenCalledTimes(1);
+      expect(dispatch.mock.calls[0][0].init.detail.version).toBe(8);
     } finally {
       vi.useRealTimers();
     }

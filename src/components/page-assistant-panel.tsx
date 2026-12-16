@@ -23,7 +23,7 @@ import { EagerUploads, failedStorageLimit, failedUploadMessage } from "@/lib/eag
 import { getIdentityRevision, identityFetch, isIdentityCurrent, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
 import { GuestLimitPrompt, StorageLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
-import { keepRejectedDraft, savePendingDraft, takePendingDraft, takePendingDraftSelection, takeReloadDraft, useKeepDraftOnLeave, useKeepDraftOnReload } from "@/lib/pending-draft";
+import { savePendingDraft, takePendingDraft, takePendingDraftSelection, takeReloadDraft, useKeepDraftOnLeave, useKeepDraftOnReload } from "@/lib/pending-draft";
 import { applyActivityEvent, type ActivityEvent } from "@/lib/chat-activity";
 import { readChatEventStream } from "@/lib/chat-stream";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
@@ -197,6 +197,19 @@ export function restoreNoteChatMessages(messages: Message[], t: (key: string) =>
 }
 
 // パネルの会話は 1 つずつなので、入れ物の会話のキーは固定でよい。
+// A page may unmount while its request is still alive. Only share in-flight
+// work within the same document and identity. Saved history remains authoritative.
+function startPanelTurn(sessionId: string, assistantId: string, stream: ChatStreamContextValue, current: () => boolean) {
+  let ready!: () => void;
+  const prepared = new Promise<void>((resolve) => { ready = resolve; });
+  let identify!: (id: string) => void;
+  const identified = new Promise<string>((resolve) => { identify = resolve; });
+  let finish!: () => void;
+  const finished = new Promise<void>((resolve) => { finish = resolve; });
+  return { sessionId, assistantId, stream, current, prepared, ready, identified, identify, finished, finish, failed: false, rejectedText: "", previews: new Map<string, File>(), messages: [] as Message[] };
+}
+const panelTurns = new Map<string, ReturnType<typeof startPanelTurn>>();
+
 const PANEL_STREAM_KEY = "panel";
 
 export function hasAssistantMessageOutput(message: Message | undefined): boolean {
@@ -731,6 +744,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     setChatId(id);
     setActiveTurnAssistantId(null);
     stick.current = true;
+    messagesRef.current = next;
     setMessages(next);
     confirmedRef.current = confirmed;
     setConfirmedView(confirmed);
@@ -739,6 +753,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
 
   // 見せている会話を、サーバーが確かめた発言に置き換える（送り先は同じ。読み返している位置は動かさない）。
   function confirmChat(next: Message[]) {
+    messagesRef.current = next;
     setMessages(next);
     confirmedRef.current = true;
     setConfirmedView(true);
@@ -816,7 +831,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     if (seq !== loadSeq.current || sending.current || sessionId.current !== id) return;
     if (loaded === "missing") { resetChat(); return; }
     // 発言が先に届いても、一覧から消えていれば既に削除済み。両方が揃うまで送信は預かる。
-    if (loaded) setMessages(loaded);
+    if (loaded) { messagesRef.current = loaded; setMessages(loaded); }
     const list = await listRequest;
     if (seq !== loadSeq.current || sending.current || sessionId.current !== id) return;
     if (list && !list.some((chat) => chat.id === id)) { resetChat(); return; }
@@ -840,6 +855,64 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   // その間に「新しいチャット」や履歴から選んだら（loadSeq が進む）、そちらを優先して自動では開かない。
   async function firstOpen() {
     const seq = ++loadSeq.current;
+    const running = panelTurns.get(noteId);
+    if (running?.current()) {
+      sending.current = true;
+      setBusy(true);
+      if (!running.messages.length) {
+        setLoading(true);
+        await running.prepared;
+        if (seq !== loadSeq.current || !composerMountedRef.current || !running.current()) return;
+      }
+      setLoading(false);
+      // The previous panel revoked its own object URLs on unmount.
+      const previews = new Map<string, string>();
+      for (const [id, file] of running.previews) {
+        const url = URL.createObjectURL(file);
+        previewUrlsRef.current.add(url);
+        previews.set(id, url);
+      }
+      const reconnectedMessages = () => running.messages.map(message => message.attachments?.length ? {
+        ...message, attachments: message.attachments.map(file => file.previewUrl ? { ...file, previewUrl: previews.get(file.id) } : file),
+      } : message);
+      showChat(running.sessionId, reconnectedMessages(), false);
+      setChatStream({ store: running.stream.store, onLiveRender });
+      setActiveTurnAssistantId(running.assistantId);
+      setStreaming(true);
+      void loadChats();
+      if (!running.sessionId) void running.identified.then((id) => {
+        if (!id || !running.current() || !composerMountedRef.current || seq !== loadSeq.current || !sending.current) return;
+        sessionId.current = id;
+        setChatId(id);
+        void loadChats();
+      });
+      await running.finished;
+      if (!composerMountedRef.current || !running.current()) return;
+      sending.current = false;
+      setStreaming(false);
+      setBusy(false);
+      setActiveTurnAssistantId(null);
+      setChatStream({ store: createChatStreamStore(), onLiveRender });
+      if (running.rejectedText) {
+        const text = takePendingDraft(`note:${noteId}`, prefix => { restoredPrefix.current = prefix; }) || running.rejectedText;
+        const ids = takePendingDraftSelection(`note:${noteId}`).filter(isSelectionId).slice(0, MAX_SELECTION_IDS);
+        guestLimitHitRef.current = true;
+        setRestoredSelectionIds(ids);
+        if (selectionRef.current && text.startsWith(composeQuotedMessage(selectionRef.current, ""))) onClearSelection?.();
+        setInput(current => current.trim() ? [text, current].join("\n\n") : text);
+      }
+      if (running.failed) setError(msg("Failed to send the request."));
+      if (seq !== loadSeq.current) return;
+      if (!running.sessionId) {
+        showChat("", [], true);
+        return;
+      }
+      if (running.messages.length) {
+        showChat(running.sessionId, reconnectedMessages(), true);
+        await syncChat();
+        return;
+      }
+    }
     const cachedChats = getCachedNoteChats(noteId);
     const cachedLatest = cachedChats?.[0]?.id ?? "";
     const cachedRaw = cachedLatest ? getCachedSessionMessages(cachedLatest) : null;
@@ -1164,7 +1237,30 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     if (!(await ensureNativeAiConsent())) return;
     // 待つ間に画面の会話が替わった（消えていて新しい会話になったなど）ら送らない（本文は入力欄に残る）。
     if (!composerMountedRef.current || sending.current || loadingRef.current || !sameTarget()) return;
+    if (panelTurns.get(noteId)?.current() || (target && (chatsTurns.has(target) || notePanelTurns.has(target)))) {
+      setError(msg("Wait for the current reply to finish."));
+      return;
+    }
     const assistantId = crypto.randomUUID();
+    const turn = startPanelTurn(target, assistantId, chatStream, sameIdentity);
+    panelTurns.set(noteId, turn);
+    const keepUnsent = () => {
+      turn.rejectedText = text;
+      const scope = `note:${noteId}`;
+      const existing = takePendingDraft(scope);
+      const ids = takePendingDraftSelection(scope);
+      const combined = existing.trim() && existing !== payloadText ? [payloadText.trimEnd(), existing].join("\n\n") : payloadText;
+      savePendingDraft(scope, combined, { persistent: embedded, selectionIds: activeIds.length ? activeIds : ids, quotePrefix: draftPrefix(activeSelection, text) });
+    };
+    const finishTurn = () => {
+      if (!turn.messages.length && display === undefined && !composerMountedRef.current && sameIdentity()) {
+        keepUnsent();
+      }
+      if (panelTurns.get(noteId) === turn) panelTurns.delete(noteId);
+      turn.ready();
+      turn.identify("");
+      turn.finish();
+    };
     const continued = target;
     if (continued) {
       notePanelTurns.add(continued);
@@ -1178,8 +1274,11 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     setError("");
     setNotice("");
     flashOutcome(null);
-    const saved = await flush();
+    let saved = false;
+    try { saved = await flush(); } catch { /* Keep the question for retry. */ }
     if (!saved || !sameTarget()) {
+      turn.failed = true;
+      finishTurn();
       if (continued) {
         notePanelTurns.delete(continued);
         activeTurnsRef.current.delete(continued);
@@ -1208,10 +1307,12 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     // 古くなった凭证だけ、ここで上げ直す（タイルに進み具合が出る）。待つ間に失敗・外された添付があれば送らない。
     // 待つあいだは入力欄の下に「準備中」を出す。
     if (uploads.needsWait(sentIdList)) setUploadProgress({ key: msg("Preparing attachments…") });
-    const prepared = await uploads.prepareSend(sentIdList);
+    const prepared = await uploads.prepareSend(sentIdList).catch(() => ({ ok: false, reason: "failed" } as const));
     if (sameIdentity() && !willCapture) setUploadProgress(null);
     if (!prepared.ok || !sameTarget()) {
       if (prepared.ok && prepared.tickets.length) void cleanupClientUploads(prepared.tickets);
+      turn.failed = true;
+      finishTurn();
       if (continued) {
         notePanelTurns.delete(continued);
         activeTurnsRef.current.delete(continued);
@@ -1270,6 +1371,8 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     if (!sameTarget()) {
       if (tickets.length) void cleanupClientUploads(tickets);
       releaseSelectionPreview();
+      turn.failed = true;
+      finishTurn();
       if (continued) {
         notePanelTurns.delete(continued);
         activeTurnsRef.current.delete(continued);
@@ -1287,15 +1390,18 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
 
     const allSentFiles = selectionUpload ? [...sentFiles, selectionUpload] : sentFiles;
     const userMessageId = crypto.randomUUID();
-    setMessages((current) => [
-      ...current,
+    for (const item of allSentFiles) if (item.previewUrl) turn.previews.set(item.id, item.file);
+    turn.messages = [
+      ...messagesRef.current,
       {
         id: userMessageId, role: "USER", content: displayText,
         attachments: allSentFiles.map(({ id, file, previewUrl }) => ({ id, filename: file.name, mimeType: file.type || "application/octet-stream", size: file.size, previewUrl })),
         ...(sentPages.length ? { pages: sentPages } : {}),
       },
       { id: assistantId, role: "ASSISTANT", content: "" },
-    ]);
+    ];
+    turn.ready();
+    setMessages(turn.messages);
     // 定型ボタン（display あり）で送ったときは、入力欄に書きかけの本文を残す。送信待ちの間に書き足した文字があれば残す。
     if (display === undefined) {
       setInput((current) => (current === text ? "" : current.startsWith(text) ? current.slice(text.length).trimStart() : current));
@@ -1329,6 +1435,8 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
           sessionId.current = id;
           setChatId(id);
           savedId = id;
+          turn.sessionId = id;
+          turn.identify(id);
           notePanelTurns.add(id);
           activeTurnsRef.current.add(id);
           accepted = true;
@@ -1351,8 +1459,18 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
             appendLiveReply(current ?? liveReplyOf(undefined), chunk, activity, elapsedMs));
         },
         { signal: identitySignal, isCurrent: sameIdentity },
-      ).finally(() => { if (sameIdentity()) commitLiveReply(assistantId); });
+      ).finally(() => {
+        if (!sameIdentity()) return;
+        const live = chatStream.store.find(assistantId);
+        if (live) turn.messages = turn.messages.map((message) => message.id === assistantId ? withLiveReply(message, live) : message);
+        commitLiveReply(assistantId);
+      });
       if (!sameIdentity()) return;
+      const reply = turn.messages.at(-1);
+      if (!hasAssistantMessageOutput(reply) && !done && !reply?.activity?.some(step => step.kind === "failure")) {
+        throw new Error(msg("Failed to send the request."));
+      }
+      turn.failed = streamFailed;
       flashOutcome(streamFailed ? "error" : "completed");
       if (done && !streamFailed && done.sessionId === savedId) {
         turnDone = done;
@@ -1362,6 +1480,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
         setActiveTurnAssistantId((current) => (current === assistantId ? done.assistantMessageId : current));
       }
     } catch (caught) {
+      turn.failed = true;
       const detail = caught instanceof Error ? caught.message : msg("Unknown error.");
       const storageRefused = caught instanceof StorageLimitError;
       const rejected = !accepted && shouldRestoreSend(caught);
@@ -1386,7 +1505,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       // 未保存の本文は入力欄から送ったものなら戻す（待つ間に書き足した文は後ろに残す）。
       // 待つ間に別のノートへ移っていたら、入力欄の代わりにこのノートの分として預けておく。
       if (rejected && display === undefined && !composerMountedRef.current) {
-        keepRejectedDraft(`note:${noteId}`, activeSelection ? payloadText : text, { persistent: embedded, selectionIds: activeIds, quotePrefix: draftPrefix(activeSelection, text) });
+        keepUnsent();
       }
       if (rejected && display === undefined) {
         const nextInput = inputValueRef.current.trim() ? [text.trimEnd(), inputValueRef.current].join("\n\n") : text;
@@ -1405,6 +1524,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
           activity: applyActivityEvent(message.activity ?? [], { type: "failure", id: "request-failure", offset: message.content ? message.content.length + 2 : 0, detail }) }
         : message));
     } finally {
+      finishTurn();
       if (continued) {
         notePanelTurns.delete(continued);
         activeTurnsRef.current.delete(continued);
@@ -1496,7 +1616,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
             <ul>
               {chats.map((chat) => (
                 <li key={chat.id}>
-                  <button type="button" className={`note-ai-history-item ${chat.id === chatId ? "is-current" : ""}`} disabled={busy} aria-current={chat.id === chatId || undefined}
+                  <button type="button" className={`note-ai-history-item ${chat.id === chatId ? "is-current" : ""}`} disabled={busy && chat.id !== chatId} aria-current={chat.id === chatId || undefined}
                     onPointerEnter={(event) => { if (event.pointerType !== "touch") warmHistoryChat(chat.id, PAGE_ASSISTANT_HOVER_PREFETCH_DELAY_MS); }}
                     onPointerLeave={() => window.clearTimeout(historyWarmTimer.current)}
                     onFocus={() => warmHistoryChat(chat.id, 0)}

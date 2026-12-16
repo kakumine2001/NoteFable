@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite
 import type { Message, Session } from "@/types/chat";
 import { IDENTITY_HINT_KEY } from "@/lib/early-workspace";
 import { IDENTITY_CHANGE_STORAGE_KEY, resetWebIdentityForTests } from "@/lib/web-identity";
-import { chatsTurns } from "@/lib/session-turns";
+import { chatsTurns, notePanelTurns } from "@/lib/session-turns";
 import { StorageLimitError } from "@/lib/usage-plans";
 
 // Exercise the workspace, composer, identity gate, caches and stream reader together.
@@ -42,9 +42,10 @@ vi.mock("@/components/chat-sidebar", () => ({
 vi.mock("@/components/workspace-page/workspace-message-list", () => ({
   WorkspaceMessageList: ({ messages, turnActions, rejectedEdit }: {
     messages: Message[];
-    turnActions: { edit: (id: string, text: string) => void };
+    turnActions: { showVersion: (id: string) => void; edit: (id: string, text: string) => void };
     rejectedEdit: { text: string } | null;
   }) => <article>{JSON.stringify(messages)}
+    <button className="version" onClick={() => turnActions.showVersion("q")}>Version</button>
     <button className="rewrite" onClick={() => turnActions.edit("q", "My guest rewrite")}>Rewrite</button>
     {rejectedEdit && <span className="rejected">{rejectedEdit.text}</span>}
   </article>,
@@ -135,6 +136,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   document.body.innerHTML = "";
   chatsTurns.clear();
+  notePanelTurns.clear();
 });
 afterAll(() => { resetWebIdentityForTests(); vi.unstubAllGlobals(); });
 
@@ -485,4 +487,33 @@ it("does not upload or wait for clipboard files from the previous account", asyn
   expect(posts).toHaveLength(1);
   expect(upload).not.toHaveBeenCalled();
   expect(text()).not.toContain("from-B.txt");
+});
+
+it("keeps the draft and attachments if the page panel takes the conversation during send preparation", async () => {
+  url.searchParams.set("chat", "B");
+  await mount();
+  await attach();
+  const { EagerUploads } = await import("@/lib/eager-uploads");
+  const original = EagerUploads.prototype.prepareSend;
+  const spy = vi.spyOn(EagerUploads.prototype, "prepareSend").mockImplementationOnce(async function (this: InstanceType<typeof EagerUploads>, ids) {
+    const prepared = await original.call(this, ids);
+    notePanelTurns.add("B");
+    return prepared;
+  });
+  try {
+    await typeDraft("Continue");
+    await submit("Continue");
+    expect(posts).toHaveLength(0);
+    expect(input().value).toBe("Continue");
+    expect(text()).toContain("local.txt");
+    expect(text()).toContain("Wait for the current reply to finish.");
+    await act(async () => query(".version").click());
+    expect(vi.mocked(fetch).mock.calls.some(([path]) => String(path).endsWith("/versions"))).toBe(false);
+    notePanelTurns.clear();
+    await submit("Continue");
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body.get("uploads")).toBe('["ticket"]');
+  } finally {
+    spy.mockRestore();
+  }
 });
