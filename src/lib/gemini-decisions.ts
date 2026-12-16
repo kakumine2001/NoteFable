@@ -62,10 +62,15 @@ export async function decide(
   let outcome = "unavailable";
   let tokens: number | undefined;
   try {
-    const response = await Promise.race([canceled.promise, postGeminiBeta("decisions", {
+    const request = postGeminiBeta("decisions", {
       model: "gemini-decision-2", input: JSON.stringify(input, (_, value) => typeof value === "string" ? decisionText(value) : value), questions,
-    }, stop)]);
-    if (!response || stop.aborted) return null;
+    }, stop);
+    const response = await Promise.race([canceled.promise, request]);
+    if (!response || stop.aborted) {
+      // The transport may still deliver headers after the abort won.
+      void request.then(late => late.body?.cancel()).catch(() => {});
+      return null;
+    }
     if (!response.ok) {
       outcome = "http_" + response.status;
       // An error response is terminal. Never block fallback on socket cleanup.

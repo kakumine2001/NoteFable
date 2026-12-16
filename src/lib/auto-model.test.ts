@@ -328,6 +328,40 @@ describe("automatic model selection", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
+  it("respects explicitly assigned versioned entries and cross-provider xhigh retries", async () => {
+    const custom = { ...BUILTIN_REGISTRY.options.find(m => m.provider === "openai"), id: "next", upstreamModel: "next-v2" };
+    const roster = parseModelRegistry(JSON.stringify([custom,
+      { id: "claude-haiku-5-5", upstreamModel: "writer-v2", autoRole: "writing" }, { id: "deepseek-flash" },
+    ]));
+    decisions();
+    expect(await route({}, roster)).toMatchObject({ model: "next", reasoning: "medium" });
+    decisions({ task: "writing" });
+    expect((await route({}, roster)).upstreamModel).toBe("writer-v2");
+    const capped = parseModelRegistry(JSON.stringify([{ id: "gemini-4-hydrogen" }, { id: "gemini-4-neon" },
+      { id: "gpt-6-luna", reasoningEfforts: ["medium", "high", "xhigh"] }]));
+    decisions();
+    expect(await route({ previous, regenerate: true }, capped)).toMatchObject({ model: "gpt-6-luna", reasoning: "xhigh" });
+  });
+
+  it("does not inherit top effort on a clear topic change with uncertain task or depth", async () => {
+    decisions({ task: "direct", depth: "light", follow: 0.01 }, 0.54, 0.95);
+    expect(await route({ previous, message: "hi" })).toMatchObject({ model: "gpt-6-luna", reasoning: "low" });
+    decisions({ task: "reasoning", depth: "light", follow: 0.01 }, 0.95, 0.574);
+    expect(await route({ previous })).toMatchObject({ model: "deepseek-flash", reasoning: "high" });
+  });
+
+  it("releases late response streams after the caller has left", async () => {
+    const controller = new AbortController();
+    const late = Promise.withResolvers<Response>();
+    const cancel = vi.fn();
+    fetchMock.mockReturnValueOnce(late.promise);
+    const pending = selectModel(BUILTIN_REGISTRY, AUTO_MODEL, { work: "chat", message: "test" }, controller.signal);
+    controller.abort();
+    await pending;
+    late.resolve(new Response(new ReadableStream({ cancel })));
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+  });
+
   it("keeps the previous real model on timeout with no retry", async () => {
     const timer = new AbortController();
     const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(timer.signal);

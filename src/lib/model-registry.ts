@@ -68,8 +68,7 @@ function resolveEntry(entry: Entry): ModelOption | null {
   const next: Partial<ModelOption> = builtin ? { ...builtin } : {};
 
   if ("autoRole" in entry) {
-    if (!AUTO_ROLES.includes(entry.autoRole as AutoRole)) throw new Error(`${id}: invalid autoRole`);
-    next.autoRole = entry.autoRole as AutoRole;
+    next.autoRole = AUTO_ROLES.includes(entry.autoRole as AutoRole) ? entry.autoRole as AutoRole : "manual";
   }
   if ("autoTarget" in entry) {
     // Invalid opt-ins must fail closed for this entry, never reset the
@@ -108,6 +107,11 @@ function resolveEntry(entry: Entry): ModelOption | null {
   const allowed = allowedEfforts(next.provider!);
   const unsupported = next.reasoningEfforts!.filter((effort) => !allowed.has(effort));
   if (unsupported.length) throw new Error(`${id}: ${next.provider} does not support reasoning ${unsupported.join(", ")}`);
+  // An explicitly assigned role and upstream in the same entry describe
+  // that exact target. Inherited roles stay tied to the built-in version.
+  if (!next.autoTarget && "autoRole" in entry && "upstreamModel" in entry) {
+    next.autoTarget = next.provider + ":" + next.upstreamModel;
+  }
   return { ...(next as ModelOption), id };
 }
 
@@ -162,7 +166,7 @@ export function hasAutoAssignment(option: ModelOption, registry: ModelRegistry) 
   const target = autoTargetFor(option, registry);
   if (option.autoTarget) return target === option.autoTarget;
   const builtin = MODEL_OPTIONS.find(m => m.id === option.id);
-  return !!option.autoRole && target === (builtin?.provider ?? option.provider) + ":" + option.id;
+  return !!option.autoRole && target === (builtin?.provider ?? option.provider) + ":" + (builtin?.upstreamModel ?? option.id);
 }
 
 export function hasAutoPreference(value: unknown, registry: ModelRegistry) {

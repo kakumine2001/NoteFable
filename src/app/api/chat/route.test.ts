@@ -70,7 +70,7 @@ vi.mock("@/lib/env", () => ({ optionalEnv: (name: string) => (mocks.geminiImages
 vi.mock("@/lib/files", () => ({
   AttachmentValidationError: class extends Error {},
   buildAttachmentPrompt: () => "",
-  isImageFile: () => false,
+  isImageFile: (file: File) => file.type.startsWith("image/"),
   prepareAttachments: mocks.prepareAttachments,
   validateAttachmentFiles: () => {},
   validateMultipartRequestSize: () => {},
@@ -320,6 +320,27 @@ describe("a new chat is created only together with its first message", () => {
     for (const [key, value] of Object.entries(fields)) form.set(key, value);
     return POST(new Request("http://localhost/api/chat", { method: "POST", body: form }));
   }
+
+  it.each(["image", "panel"])("refunds unsupported Auto %s requests before external calls", async mode => {
+    mocks.autoChat = true;
+    vi.stubEnv("NOTEFABLE_MODELS", JSON.stringify([
+      { id: "gemini-4-hydrogen", supportsImageInput: mode !== "image", supportsPageTools: false },
+      { id: "gpt-6-luna", autoRole: "manual" },
+    ]));
+    try {
+      mocks.findNote.mockResolvedValue({ id: "page1", kind: "note", title: "Note" });
+      const response = await post({ model: "auto", noteId: mode === "panel" ? "page1" : "" });
+      expect(response.status).toBe(400);
+      if (mode === "image") expect((await response.json()).error).toContain("does not support image uploads");
+      expect(mocks.refundUsage).toHaveBeenCalledExactlyOnceWith(ticket);
+      expect(mocks.fetch).not.toHaveBeenCalled();
+      expect(mocks.prepareAttachments).not.toHaveBeenCalled();
+      expect(mocks.createMessage).not.toHaveBeenCalled();
+    } finally {
+      mocks.autoChat = false;
+      vi.unstubAllEnvs();
+    }
+  });
 
   it("leaves no chat behind when a new chat's image does not fit in the storage (413)", async () => {
     mocks.prepareAttachments.mockRejectedValueOnce(storageFull());

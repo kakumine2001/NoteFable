@@ -24,6 +24,7 @@ import type { FailureInfo } from "@/lib/failure-text";
 import { restoreCompaction } from "@/lib/chat-compaction";
 import { ANSWER_DEADLINE_MS, DRAIN_CUTOFF_MS } from "@/lib/chat-tools";
 import {
+  DEFAULT_MODEL,
   getModelOption,
   normalizeModel,
   type ModelOption,
@@ -38,7 +39,7 @@ import {
 } from "@/lib/web-search";
 import { msg, fmt } from "@/lib/i18n/translate";
 import { logHarness, safeErrorFields } from "@/lib/harness-log";
-import { getModelRegistry, hasAutoPreference, isAutoRequest } from "@/lib/model-registry";
+import { getModelRegistry, hasAutoPreference, isAutoRequest, usableAutoOptions } from "@/lib/model-registry";
 import { candidatesFor, selectModel, type RouteContext } from "@/lib/auto-model";
 import { rankContext } from "@/lib/rank-context";
 import { splitQuotedMessage } from "@/lib/chat-quote";
@@ -317,6 +318,12 @@ export async function prepareChatTurn(
   }
   if (automatic && !candidatesFor(registry, ctx).length) {
     await refundUsage(usageTicket);
+    if (ctx.imageCount && !usableAutoOptions(registry).some(m => m.supportsImageInput)) {
+      const error = registry.options.some(m => m.id === DEFAULT_MODEL && m.supportsImageInput)
+        ? fmt("Model {model} does not support image uploads. Use GPT-6 Luna for images.", { model: "Auto" })
+        : msg("Invalid request.");
+      return { response: NextResponse.json({ code: "image_input_unavailable", error }, { status: 400 }) };
+    }
     return { response: NextResponse.json({ error: msg("Invalid request.") }, { status: 400 }) };
   }
   // Classification and retrieval are independent. Neither optional operation
@@ -348,13 +355,6 @@ export async function prepareChatTurn(
   }
   const { model, upstreamModel, modelOption, reasoning } = selection;
   const webSearchMode = normalizeWebSearchMode(searchMode, modelOption.supportsWebSearch);
-  if (imageCount && !modelOption.supportsImageInput) {
-    await refundUsage(usageTicket);
-    return { response: NextResponse.json(
-      { error: fmt("Model {model} does not support image uploads. Use GPT-6 Luna for images.", { model: modelOption.label }) },
-      { status: 400 },
-    ) };
-  }
 
   // 添付ファイルを、DB 保存用のメタ情報とモデル入力用の抽出テキスト/画像 data URL に変換する。
   const inlineImageTotalBytes =

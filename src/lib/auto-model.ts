@@ -95,11 +95,13 @@ function supportedEffort(option: ModelOption, desired: ReasoningEffort) {
   return levels.find(e => REASONING_EFFORTS.indexOf(e) >= REASONING_EFFORTS.indexOf(desired)) ?? levels.at(-1) ?? option.defaultReasoning;
 }
 
+const capacity = (m: ModelOption) => Math.max(...m.reasoningEfforts.map(e => REASONING_EFFORTS.indexOf(e)));
+const topDepth = REASONING_EFFORTS.indexOf("xhigh");
+
 // Prefer role and continuity only among candidates capable of the requested
 // depth. xhigh is a valid top tier for providers without a max setting.
 function meetDepth(preferred: ModelOption, choices: readonly ModelOption[], desired: ReasoningEffort) {
-  const floor = REASONING_EFFORTS.indexOf(desired === "max" ? "xhigh" : desired);
-  const capacity = (m: ModelOption) => Math.max(...m.reasoningEfforts.map(e => REASONING_EFFORTS.indexOf(e)));
+  const floor = Math.min(topDepth, REASONING_EFFORTS.indexOf(desired));
   let option = preferred;
   if (capacity(option) < floor) {
     const best = Math.min(floor, Math.max(...choices.map(capacity)));
@@ -189,11 +191,11 @@ function select(
     const alternatives = candidates.filter(m => m !== previous);
     const retries = preferAssigned(alternatives);
     option = retries.find(m => m.autoRole === "advanced")
-      ?? retries.find(m => m.provider !== previous.provider && m.reasoningEfforts.includes("max") && (m.autoRole ?? "general") === "general")
-      ?? retries.find(m => m.provider !== previous.provider && m.reasoningEfforts.includes("max"))
+      ?? retries.find(m => m.provider !== previous.provider && capacity(m) >= topDepth && (m.autoRole ?? "general") === "general")
+      ?? retries.find(m => m.provider !== previous.provider && capacity(m) >= topDepth)
       ?? retries[0] ?? previous;
     return meetDepth(option, alternatives, "max");
-  } else if (previous && (continues || !task || !depth)) {
+  } else if (previous && continues) {
     const needsSpecialist = pool === "visual" || !!ctx.imageCount
       || (previous.autoRole === "fast" && !!(ctx.pageCount || ctx.fileCount || ctx.panel));
     const keepModel = previous.autoRole === "advanced" || (!needsSpecialist && (depth !== "intensive" || !task));
