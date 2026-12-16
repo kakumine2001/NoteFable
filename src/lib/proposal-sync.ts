@@ -1,3 +1,6 @@
+import { subscribeDialogCacheClear } from "@/lib/dialog-cache";
+import { subscribeNativeCacheScopeChange, subscribePersistentCacheWipe } from "@/lib/persistent-cache";
+import { getIdentityRevision, isIdentityCurrent } from "@/lib/web-identity";
 import type { ActivityEvent } from "@/lib/chat-activity";
 import { postToNative } from "@/lib/native-bridge";
 import { PAGES_TRASHED_EVENT } from "@/lib/page-assistant-events";
@@ -34,22 +37,33 @@ export async function saveBeforePageChange(ids: string[]): Promise<boolean> {
 }
 
 const synced = new Set<string>();
-// この画面でゴミ箱へ移した（AI の提案を元に戻した）ページ。読み直しの途中で移ったら、届いた結果で一覧に戻さない。
-const trashedPages = new Set<string>();
+// Invalidate individual reads, not the page itself. Restoring a trashed page
+// must allow new proposals without reviving responses from before the trash.
+const pending = new Map<string, { page: string }>();
 let listening = false;
-function watchTrashed() {
+function watchInvalidation() {
   if (listening || typeof window === "undefined" || typeof window.addEventListener !== "function") return;
   listening = true;
+  const reset = () => {
+    synced.clear();
+    pending.clear();
+  };
+  subscribeDialogCacheClear(reset);
+  subscribePersistentCacheWipe(reset);
+  subscribeNativeCacheScopeChange(reset);
   window.addEventListener(PAGES_TRASHED_EVENT, (event) => {
     const ids = (event as CustomEvent<{ ids?: unknown } | undefined>).detail?.ids;
-    if (Array.isArray(ids)) for (const id of ids) if (typeof id === "string") trashedPages.add(id);
+    if (!Array.isArray(ids)) return;
+    const removed = new Set(ids);
+    for (const [proposal, { page }] of pending) if (removed.has(page)) pending.delete(proposal);
   });
 }
 // 読み直しを試す間隔（通信やサーバーの一時的な失敗のあと）。
 const RETRY_DELAYS_MS = [1_000, 3_000, 8_000];
 
-async function readPage(pageId: string): Promise<unknown | null> {
+async function readPage(pageId: string, current: () => boolean): Promise<unknown | null> {
   for (let attempt = 0; ; attempt++) {
+    if (!current()) return null;
     try {
       const response = await fetch(`/api/pages/${encodeURIComponent(pageId)}`, { cache: "no-store" });
       // ページが無い（ゴミ箱へ移した・消した）なら、読み直しても変わらない。
@@ -66,13 +80,16 @@ export function syncAutoAppliedProposal(event: ActivityEvent) {
   if (event.status !== "applied" || !event.autoApplied || synced.has(event.id)) return;
   const pageId = event.type === "proposal" ? event.pageId : event.appliedPageId;
   if (!pageId) return;
-  watchTrashed();
+  watchInvalidation();
+  const revision = getIdentityRevision();
+  const request = { page: pageId };
+  pending.set(event.id, request);
   synced.add(event.id);
-  void readPage(pageId).then((page) => {
-    // 読み直せなかった（何度か試しても）。次に同じ提案が届いたときにもう一度試せるようにする（開き直せば最新が読まれる）。
-    if (!page) { synced.delete(event.id); return; }
-    // 読んでいる間に元に戻して（ゴミ箱へ移して）いたら、一覧や編集に戻さない。
-    if (trashedPages.has(pageId)) return;
+  const current = () => pending.get(event.id) === request && isIdentityCurrent(revision);
+  void readPage(pageId, current).then((page) => {
+    if (pending.get(event.id) !== request) return;
+    pending.delete(event.id);
+    if (!page || !isIdentityCurrent(revision)) { synced.delete(event.id); return; }
     window.dispatchEvent(new CustomEvent(event.type === "proposal" ? "notefable:page-updated" : "notefable:page-created", { detail: page }));
     postToNative({ type: "pagesChanged" });
   });
