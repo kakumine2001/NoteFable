@@ -31,7 +31,7 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
   let socket: WebSocket | undefined;
   let node: AudioWorkletNode | undefined;
   let settled = false;
-  let issued = false;
+  let requested = false;
   let ready = false;
   let flushed = false;
   let ending = false;
@@ -58,8 +58,9 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
 
   function interrupt() {
     if (settled) return;
-    // A successful token response has already spent this recording's quota.
-    if (!issued) return settle(null);
+    // A dropped response may have consumed quota. Only retry a known
+    // unavailable response or a local failure before asking for a token.
+    if (!requested) return settle(null);
     const text = mergeTranscribedText(final, interim).text;
     settle({ text, interrupted: true });
     if (!signal.aborted) preview(text, true);
@@ -101,18 +102,18 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
 
   async function connect() {
     try {
+      requested = true;
       const response = await identityFetch("/api/transcribe/live", {
         method: "POST", redirect: "error", signal: request.signal,
       });
       if (settled) return;
-      if ([401, 403, 429].includes(response.status)) {
+      if ([404, 405, 501, 502, 503, 504].includes(response.status)) return settle(null);
+      if (!response.ok) {
         // Switching to batch cannot cure a consent or quota denial.
         const detail = await response.json().catch(() => null);
         if (!settled) denied(typeof detail?.error === "string" ? detail.error : undefined);
         return;
       }
-      if (!response.ok) return settle(null);
-      issued = true;
       const { url, setup } = await response.json();
       if (settled) return;
       const endpoint = new URL(url);

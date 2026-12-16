@@ -22,9 +22,7 @@ extension NoteFableApi {
         let data: Data
         do {
             data = try await http.sendForData(request)
-        } catch let error as ApiException where [401, 403, 429].contains(error.status) {
-            throw error
-        } catch {
+        } catch let error as ApiException where [404, 405, 501, 502, 503, 504].contains(error.status) {
             try Task.checkCancellation()
             return nil
         }

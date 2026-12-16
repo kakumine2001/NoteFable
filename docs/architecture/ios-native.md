@@ -221,7 +221,7 @@ mobile/ios/
 
 聊天与项目主页共用发送键旁的麦克风。点按后先检查第三方 AI 同意，再请求系统麦克风权限。录音时显示取消、波形、计时和确认，减少动态效果时波形静止。实时文字在输入框原选区预览，不写入草稿。取消恢复原文和选区。确认或满 300 秒后停止收音，等待最后结果期间仍可取消。只将确认的文字合入可编辑草稿，不自动发送，静音保留原稿。切换会话、项目或身份、离开界面或退到后台时取消。录音时若音频会话中断或正在使用的麦克风断开，则取消录音。录音已结束后的音频中断不影响转写。
 
-`AVAudioSession` 使用播放与录音模式，支持扬声器和蓝牙耳机。`AVAudioEngine` 从开始录音起缓存单声道 16 kHz PCM16。用现有身份、语言和 AI 同意设置空体 POST `/api/transcribe/live`，通过返回的 Google 临时 WSS 地址发送 `setup`，等 `setupComplete` 后按顺序发送音频。VERBATIM 模式下 `interimInputTranscription` 替换临时片段，`inputTranscription` 追加已定稿片段。结束发送 `audioStreamEnd`。签发后连接中断时停止收音，保留已有文字供确认或取消，不重复请求计费。未能取得凭证时才回退到 48 kbps AAC（M4A）整段转写，权限和额度拒绝直接报错。整段上传限 4 MiB、70 秒，空录音不上传，临时文件用后删除，启动时清理残留。页面 AI 助手沿用嵌入网页的同意检查，WKWebView 仅为受信任的同源麦克风请求授权。
+`AVAudioSession` 使用播放与录音模式，支持扬声器和蓝牙耳机。`AVAudioEngine` 从开始录音起缓存单声道 16 kHz PCM16。用现有身份、语言和 AI 同意设置空体 POST `/api/transcribe/live`，通过返回的 Google 临时 WSS 地址发送 `setup`，等 `setupComplete` 后按顺序发送音频。VERBATIM 模式下 `interimInputTranscription` 替换临时片段，`inputTranscription` 追加已定稿片段。结束发送 `audioStreamEnd`。签发后连接中断时停止收音，保留已有文字供确认或取消，不重复请求计费。仅在服务明确不可用时回退到 48 kbps AAC（M4A）整段转写，权限和额度拒绝直接报错。整段上传限 4 MiB、70 秒，空录音不上传，临时文件用后删除，启动时清理残留。页面 AI 助手沿用嵌入网页的同意检查，WKWebView 仅为受信任的同源麦克风请求授权。
 
 截图场景 `chat-voice` 固定显示 0:14 和模拟波形，不访问麦克风。PR 的 `## iOS Screenshots` 可指定 `scenes: chat chat-composer chat-voice`，默认覆盖 iPhone、iPad 的浅色与深色。
 

@@ -242,6 +242,16 @@ describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
     expect(upload).toHaveBeenCalledOnce();
   });
 
+  it("does not retry a lost token response as another billable request", async () => {
+    mockLive();
+    upload.mockReset().mockRejectedValueOnce(new TypeError("network"));
+    await start();
+    expect(button('[role="alert"]')).toBeTruthy();
+    expect(input().value).toBe("a red tree");
+    expect(stop).toHaveBeenCalledOnce();
+    expect(upload).toHaveBeenCalledOnce();
+  });
+
   it("uses the original recording if live tokens are unavailable", async () => {
     mockLive();
     upload.mockReset().mockResolvedValueOnce(new Response(null, { status: 503 }))
