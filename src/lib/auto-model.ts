@@ -103,7 +103,7 @@ function meetDepth(preferred: ModelOption, choices: readonly ModelOption[], desi
   let option = preferred;
   if (capacity(option) < floor) {
     const best = Math.min(floor, Math.max(...choices.map(capacity)));
-    const capable = choices.filter(m => capacity(m) >= best);
+    const capable = preferAssigned(choices.filter(m => capacity(m) >= best));
     option = capable.find(m => m.autoRole === preferred.autoRole)
       ?? capable.find(m => m.autoRole === "general") ?? capable[0] ?? preferred;
   }
@@ -139,12 +139,18 @@ const TASK_POOL: Record<Task, Record<Depth, Pool>> = {
   research:  { light: "standard", normal: "standard", deep: "visual", intensive: "advanced" },
 };
 
+function preferAssigned(options: readonly ModelOption[]) {
+  const assigned = options.filter(m => m.autoRole);
+  return assigned.length ? assigned : options;
+}
+
 function select(
   registry: ModelRegistry, candidates: readonly ModelOption[], ctx: RouteContext, answers: Record<string, DecisionAnswer> | null,
 ) {
-  const assigned = candidates.filter(m => m.autoRole);
-  const preferred = assigned.length ? assigned : candidates;
-  const previous = preferred.find(m => m.id === ctx.previous?.model);
+  const preferred = preferAssigned(candidates);
+  // An unbound fallback may have produced the original answer. Retry from
+  // its actual effort even if a lower-capacity assigned model is available.
+  const previous = (ctx.regenerate ? candidates : preferred).find(m => m.id === ctx.previous?.model);
   const fallback = preferred.find(m => m.id === registry.defaultModel) ?? preferred[0];
   const task = confident(answers?.task) as Task | undefined;
   const depth = confident(answers?.depth) as Depth | undefined;
@@ -182,8 +188,7 @@ function select(
       return meetDepth(previous, candidates, REASONING_EFFORTS.indexOf(suggested) > REASONING_EFFORTS.indexOf(next) ? suggested : next);
     }
     const alternatives = candidates.filter(m => m !== previous);
-    const reviewed = alternatives.filter(m => m.autoRole);
-    const retries = reviewed.length ? reviewed : alternatives;
+    const retries = preferAssigned(alternatives);
     option = retries.find(m => m.autoRole === "advanced")
       ?? retries.find(m => m.provider !== previous.provider && m.reasoningEfforts.includes("max") && (m.autoRole ?? "general") === "general")
       ?? retries.find(m => m.provider !== previous.provider && m.reasoningEfforts.includes("max"))

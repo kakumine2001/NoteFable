@@ -239,6 +239,12 @@ describe("automatic model selection", () => {
     expect(await route({ work: "slides" }, roster)).toMatchObject({ model: "gpt-6-luna", reasoning: "high" });
     decisions({ task: "direct", depth: "light" });
     expect((await route({ failedModel: "deepseek-flash", regenerate: true }, roster)).model).toBe("gpt-6-luna");
+    decisions();
+    const previous = { model: "gpt-6-luna", effort: "medium", request: "hello" };
+    expect(await route({ previous, regenerate: true }, roster)).toMatchObject({ model: previous.model, reasoning: "high" });
+    const larger = { ...roster, options: [...roster.options, { ...roster.options[0], id: "extra", upstreamModel: "extra", autoRole: "writing" as const }] };
+    decisions();
+    expect((await route({}, larger)).model).toBe("extra");
   });
 
   it("keeps an unassigned new model behind reviewed options and rechecks reduced capabilities", async () => {
