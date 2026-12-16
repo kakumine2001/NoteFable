@@ -2,7 +2,7 @@ import Foundation
 
 /// A single recording and its transcription. No audio or transcript is retained here.
 struct VoiceInputState: Equatable, Sendable {
-    enum Phase: Sendable { case idle, recording, transcribing }
+    enum Phase: Sendable { case idle, recording, interrupted, transcribing }
     enum Notice: Equatable, Sendable {
         case denied, noMicrophone, startFailed, silence, server(String)
     }
@@ -28,8 +28,14 @@ struct VoiceInputState: Equatable, Sendable {
         return seconds == MAX_VOICE_DURATION_SEC
     }
 
+    mutating func interrupt(_ notice: Notice) {
+        guard phase == .recording else { return }
+        phase = .interrupted
+        self.notice = notice
+    }
+
     mutating func confirm() -> Bool {
-        guard phase == .recording else { return false }
+        guard phase == .recording || phase == .interrupted else { return false }
         phase = .transcribing
         return true
     }

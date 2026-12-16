@@ -32,8 +32,13 @@ final class VoiceRecorder {
     private(set) var requestingPermission = false
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
-    @ObservationIgnored private var recorder: AVAudioRecorder?
-    @ObservationIgnored private var file: URL?
+    @ObservationIgnored private var capture: VoiceCapture?
+    @ObservationIgnored private var live: LiveVoiceSession?
+    private(set) var preview: VoiceInsertion?
+    private var originalDraft = ""
+    private var originalRange: NSRange?
+    private var speech = ""
+    @ObservationIgnored private var awaitingConfirmation: CheckedContinuation<Void, Never>?
     @ObservationIgnored private var sessionActive = false
 
     // Sweep abandoned recordings once per launch, never on subsequent SwiftUI view construction.
@@ -75,67 +80,91 @@ final class VoiceRecorder {
         guard isCurrent else { return }
         guard granted else { state.reset(.denied); return }
 
-        let audio: Data
+        let microphone = VoiceCapture()
         do {
-            try start()
-            guard state.phase == .recording else { return }
-            let startTime = ProcessInfo.processInfo.systemUptime
-            while state.phase == .recording {
-                try await Task.sleep(for: .milliseconds(60))
-                try Task.checkCancellation()
-                guard state.phase == .recording, let recorder else { break }
-                guard isCurrent else { cancel(); return }
-                let elapsed = ProcessInfo.processInfo.systemUptime - startTime
-                recorder.updateMeters()
-                let level = (Double(recorder.averagePower(forChannel: 0)) + 55) / 55
-                if state.sample(elapsed: elapsed, level: level) {
-                    confirm()
-                } else if !recorder.isRecording {
-                    // CoreAudio's forDuration clock can stop slightly ahead of systemUptime over 5 minutes;
-                    // submit a completed take instead of discarding it.
-                    if elapsed >= Double(MAX_VOICE_DURATION_SEC) - 1.5 {
-                        _ = state.sample(elapsed: TimeInterval(MAX_VOICE_DURATION_SEC), level: level)
-                        confirm()
-                    } else {
-                        cancel()
-                        return
-                    }
-                }
-            }
-            try Task.checkCancellation()
-            guard isCurrent, let data = try takeRecording() else { cancel(); return }
-            audio = data
+            try start(microphone)
         } catch {
-            // Cancellation already released our recorder. Never tear down a newer recording.
-            guard !Task.isCancelled else { return }
-            releaseRecording()
+            stop()
             state.reset(.startFailed)
             return
         }
-
-        guard !audio.isEmpty else { state.reset(.silence); return }
-        guard audio.count <= MAX_VOICE_AUDIO_BYTES else {
-            state.reset(.server("Recording is too long. Please keep it under 5 minutes."))
-            return
+        guard state.phase == .recording, capture === microphone else { return }
+        originalDraft = app.chat.draft
+        originalRange = selection.range(in: originalDraft)
+        defer {
+            if !Task.isCancelled {
+                stop()
+                clearPreview()
+            }
         }
+        let startTime = ProcessInfo.processInfo.systemUptime
+        let timer = Task {
+            while state.phase == .recording {
+                do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
+                guard state.phase == .recording, capture === microphone else { return }
+                guard isCurrent, microphone.engine.isRunning else { cancel(); return }
+                let elapsed = ProcessInfo.processInfo.systemUptime - startTime
+                if state.sample(elapsed: elapsed, level: microphone.level) { confirm() }
+            }
+        }
+        defer { timer.cancel() }
+
+        var interruption: VoiceInputState.Notice?
         do {
-            let speech = try await app.api.transcribe(audio: audio, mimeType: "audio/mp4", filename: "voice.m4a")
-            guard !Task.isCancelled else { return }
+            let ticket = try await app.api.liveDictation()
+            try Task.checkCancellation()
             guard isCurrent else { cancel(); return }
-            let draft = app.chat.draft
-            if let insertion = state.complete(speech, draft: draft, selection: selection.range(in: draft)) {
-                selection.pending = insertion
-                app.chat.updateDraft(insertion.text)
+            if let ticket {
+                let session = LiveVoiceSession(ticket: ticket)
+                live = session
+                if state.phase == .transcribing { session.finishRequested() }
+                let result = try await session.run(microphone.frames) { [weak self] text in
+                    guard let self, self.live === session, self.speech != text else { return }
+                    self.speech = text
+                    self.preview = trimmedVoicePhrase(text).isEmpty ? nil : mergeTranscribedText(
+                        self.originalDraft, text, selectionStart: self.originalRange?.location,
+                        selectionEnd: self.originalRange.map(NSMaxRange)
+                    )
+                }
+                try Task.checkCancellation()
+                speech = result
+            } else {
+                let audio = try await VoiceCapture.batch(microphone.frames, directory: Self.directory)
+                try Task.checkCancellation()
+                guard isCurrent else { cancel(); return }
+                guard !audio.isEmpty else { state.reset(.silence); return }
+                guard audio.count <= MAX_VOICE_AUDIO_BYTES else {
+                    state.reset(.server("Recording is too long. Please keep it under 5 minutes."))
+                    return
+                }
+                let result = try await app.api.transcribe(audio: audio, mimeType: "audio/mp4", filename: "voice.m4a")
+                try Task.checkCancellation()
+                speech = result
             }
         } catch {
             guard !Task.isCancelled else { return }
             guard isCurrent else { cancel(); return }
             let fallback = error is URLError ? CONNECTION_FAILED : "Could not transcribe audio. Please try again."
-            state.reset(.server((error as? ApiException)?.message ?? fallback))
+            let notice = VoiceInputState.Notice.server((error as? ApiException)?.message ?? fallback)
+            guard preview != nil else { state.reset(notice); return }
+            stop()
+            live = nil
+            interruption = notice
+            if state.phase == .recording {
+                state.interrupt(notice)
+                await withCheckedContinuation { awaitingConfirmation = $0 }
+            }
+        }
+        guard !Task.isCancelled else { return }
+        guard isCurrent, originalDraft == app.chat.draft else { cancel(); return }
+        if let insertion = state.complete(speech, draft: originalDraft, selection: originalRange) {
+            selection.pending = insertion
+            app.chat.updateDraft(insertion.text)
+            if let interruption { state.reset(interruption) }
         }
     }
 
-    private func start() throws {
+    private func start(_ microphone: VoiceCapture) throws {
         let session = AVAudioSession.sharedInstance()
         let bluetooth: AVAudioSession.CategoryOptions
         if #available(iOS 26, *) {
@@ -147,29 +176,20 @@ final class VoiceRecorder {
         try session.setActive(true)
         sessionActive = true
         guard session.isInputAvailable else {
-            releaseRecording()
+            stop()
             state.reset(.noMicrophone)
             return
         }
-        try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
-        let url = Self.directory.appendingPathComponent(UUID().uuidString).appendingPathExtension("m4a")
-        file = url
-        let microphone = try AVAudioRecorder(url: url, settings: [
-            AVFormatIDKey: kAudioFormatMPEG4AAC,
-            AVSampleRateKey: 16_000,
-            AVNumberOfChannelsKey: 1,
-            AVEncoderBitRateKey: 48_000,
-        ])
-        recorder = microphone
-        microphone.isMeteringEnabled = true
-        guard microphone.record(forDuration: TimeInterval(MAX_VOICE_DURATION_SEC)) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
+        capture = microphone
+        try microphone.start()
         state.begin()
     }
 
     func confirm() {
         guard state.confirm() else { return }
+        awaitingConfirmation?.resume()
+        awaitingConfirmation = nil
+        live?.finishRequested()
         stop()
     }
 
@@ -192,35 +212,30 @@ final class VoiceRecorder {
     func cancel() {
         generation += 1
         task?.cancel()
+        awaitingConfirmation?.resume()
+        awaitingConfirmation = nil
         task = nil
         requestingPermission = false
-        releaseRecording()
+        stop()
+        live?.close()
+        clearPreview()
         state.reset()
     }
 
     private func stop() {
-        recorder?.stop()
-        recorder = nil
+        capture?.stop()
+        capture = nil
         if sessionActive {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             sessionActive = false
         }
     }
 
-    private func takeRecording() throws -> Data? {
-        defer { releaseRecording() }
-        guard let file else { return nil }
-        // confirm() calls stop(), which closes the M4A. An immediate stop can leave
-        // a nonempty container without any audio frames. Keep valid short clips.
-        if state.seconds == 0, (try? AVAudioFile(forReading: file).length) ?? 0 == 0 {
-            return Data()
-        }
-        return try Data(contentsOf: file)
-    }
-
-    private func releaseRecording() {
-        stop()
-        if let file { try? FileManager.default.removeItem(at: file) }
-        file = nil
+    private func clearPreview() {
+        live = nil
+        speech = ""
+        preview = nil
+        originalDraft = ""
+        originalRange = nil
     }
 }

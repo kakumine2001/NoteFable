@@ -140,3 +140,74 @@ final class VoiceInputTests: XCTestCase {
         XCTAssertEqual(transport.requestCount, 5)
     }
 }
+
+extension VoiceInputTests {
+    func testLiveTranscriptReplacesInterimAndAppendsFinals() {
+        var transcript = LiveTranscript()
+        transcript.receive(.object(["interimInputTranscription": .object(["text": .string("Ky")])]))
+        transcript.receive(.object(["interimInputTranscription": .object(["text": .string("Kyoto")])]))
+        XCTAssertEqual(transcript.preview, "Kyoto")
+        XCTAssertEqual(transcript.final, "")
+        transcript.receive(.object(["inputTranscription": .object(["text": .string("京都")])]))
+        transcript.receive(.object(["interimInputTranscription": .object(["text": .string("まで")])]))
+        XCTAssertEqual(transcript.preview, "京都まで")
+        XCTAssertEqual(transcript.final, "京都")
+        transcript.receive(.object(["inputTranscription": .object(["text": .string("まで。")])]))
+        XCTAssertEqual(transcript.preview, "京都まで。")
+        XCTAssertEqual(transcript.interim, "")
+    }
+
+    func testLiveTicketAndFallbackBoundary() async throws {
+        let transport = FakeTransport()
+        let api = makeApi(transport)
+        transport.enqueue(#"{"url":"wss://generativelanguage.googleapis.com/ws?access_token=test","setup":{"mode":"VERBATIM"}}"#)
+        let ticket = try await api.liveDictation()
+        XCTAssertEqual(ticket?.url.query, "access_token=test")
+        XCTAssertEqual(ticket?.setupMessage, #"{"setup":{"mode":"VERBATIM"}}"#)
+        let request = transport.next()
+        XCTAssertEqual(request.path, "/api/transcribe/live")
+        XCTAssertEqual(request.method, "POST")
+        XCTAssertTrue(request.body.isEmpty)
+        XCTAssertFalse(request.request.followRedirects)
+        transport.enqueue(status: 503)
+        let unavailable = try await api.liveDictation()
+        XCTAssertNil(unavailable)
+        transport.enqueue(#"{"url":"wss://example.com","setup":{}}"#)
+        do { _ = try await api.liveDictation(); XCTFail("malformed success must not retry") }
+        catch is URLError {}
+        transport.enqueue(status: 429)
+        do { _ = try await api.liveDictation(); XCTFail("quota denial must not retry") }
+        catch let error as ApiException { XCTAssertEqual(error.status, 429) }
+    }
+}
+
+extension VoiceInputTests {
+    func testInterruptedTakeRequiresConfirmationAndCanBeDiscarded() {
+        var state = VoiceInputState()
+        state.begin()
+        state.interrupt(.server(CONNECTION_FAILED))
+        XCTAssertEqual(state.phase, .interrupted)
+        XCTAssertNil(state.complete("partial", draft: "original", selection: nil))
+        state.reset()
+        XCTAssertFalse(state.confirm())
+        state.begin()
+        state.interrupt(.server(CONNECTION_FAILED))
+        XCTAssertTrue(state.confirm())
+        XCTAssertEqual(state.complete("partial", draft: "original", selection: nil)?.text, "original partial")
+    }
+
+    func testLiveConsentAndIdentity() async throws {
+        let transport = FakeTransport()
+        let api = NoteFableApi(baseUrl: testBaseUrl, cookieStore: MemoryCookieStore(), transport: transport,
+                              acceptLanguage: { "ja" }, aiConsentGranted: { false })
+        transport.enqueue(status: 403, headers: ["Set-Cookie": "notefable_device=test; Path=/"])
+        let error = await errorThrown(try await api.liveDictation())
+        XCTAssertEqual((error as? ApiException)?.status, 403)
+        let denied = transport.next()
+        XCTAssertEqual(denied.header("X-NoteFable-AI-Consent"), "denied")
+        XCTAssertEqual(denied.header("Accept-Language"), "ja")
+        transport.enqueue(status: 503)
+        _ = try? await api.liveDictation()
+        XCTAssertEqual(transport.next().header("Cookie"), "notefable_device=test")
+    }
+}
