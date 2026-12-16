@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { PAGE_TIMEOUT_MS } from "@/lib/chat-page";
 import { msg } from "@/lib/i18n/translate";
-import { getModelRegistry, upstreamModelFor } from "@/lib/model-registry";
-import { getModelOption, normalizeModel } from "@/lib/models";
+import { getModelRegistry } from "@/lib/model-registry";
+import { AUTO_MODEL, isAutoRequest, normalizeModel } from "@/lib/models";
+import { selectModel } from "@/lib/auto-model";
 import { noteApiError } from "@/lib/note-api";
 import { NoteValidationError, readNoteRequest } from "@/lib/note-document";
 import { generateOneShotText } from "@/lib/one-shot-model";
@@ -49,15 +50,23 @@ export async function readSlidesMaterial(userId: string, source: SlidesSource): 
   return material;
 }
 
-// 選択中のチャットモデル（未知の値は既定のモデル）。
-export function slidesModel(requested: unknown) {
+// The idempotency key describes the user's preference. Resolving Auto before
+// claiming a request would charge on retries and make the key nondeterministic.
+export function slidesModelId(requested: unknown) {
   const registry = getModelRegistry();
-  const id = normalizeModel(typeof requested === "string" ? requested : null, registry);
-  return { id, option: getModelOption(id, registry.options), upstream: upstreamModelFor(id, registry.options) };
+  return isAutoRequest(requested, registry) ? AUTO_MODEL : normalizeModel(typeof requested === "string" ? requested : null, registry);
+}
+
+export async function slidesModel(requested: unknown, source: SlidesSource, material: Material, work: "outline" | "slides", signal: AbortSignal) {
+  const result = await selectModel(getModelRegistry(), requested, {
+    work, message: source.type === "topic" ? source.topic : source.type === "notes" ? source.instructions || "" : "",
+    pageCount: source.type === "notes" ? source.pageIds.length : 0, sourceLength: material.text.length,
+  }, signal);
+  return { id: result.model, option: result.modelOption, upstream: result.upstreamModel, effort: result.reasoning, automatic: result.automatic };
 }
 
 type SlidesTextRequest = {
-  model: ReturnType<typeof slidesModel>;
+  model: Awaited<ReturnType<typeof slidesModel>>;
   instructions: string;
   input: string;
   userId: string;
@@ -75,7 +84,7 @@ export async function generateSlidesReply({ model, instructions, input, userId, 
     const reply = await generateOneShotText({
       provider: model.option.provider,
       model: model.upstream,
-      effort: model.option.defaultReasoning,
+      effort: model.effort,
       instructions,
       input,
       userId,

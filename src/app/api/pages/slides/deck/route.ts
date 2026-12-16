@@ -11,6 +11,7 @@ import { MAX_NOTE_TITLE, NoteValidationError } from "@/lib/note-document";
 import { scheduleNoteEmbeddingSync } from "@/lib/note-embeddings";
 import { pickPageSummary } from "@/lib/note-tree-server";
 import { isRecordId } from "@/lib/page-ai/ids";
+import { reviewContent } from "@/lib/page-ai/content-review";
 import { logPageAiEvent } from "@/lib/page-ai/observability";
 import { aiRequestPageId, findRequestedPage, isDuplicateCreate } from "@/lib/page-ai/one-shot";
 import { prisma } from "@/lib/prisma";
@@ -79,12 +80,12 @@ export async function POST(request: Request) {
       const project = await prisma.chatProject.findFirst({ where: { id: groupId, userId: user.id }, select: { id: true } });
       if (!project) return NextResponse.json({ error: msg("Project not found.") }, { status: 404 });
     }
-    const model = slidesModel(body.model);
 
     const usage = await consumeUsage(user, "chat", clientNetworkKey(request));
     if (!usage.ok) return usageLimitResponse(usage, "chat");
     ticket = usage.ticket;
 
+    const model = await slidesModel(body.model, source, material, "slides", request.signal);
     const writeSlides = (planned: SlidesOutline, timeoutMs?: number) => generateSlidesReply({
       model,
       instructions: deckInstructions(source.type, generateImages),
@@ -104,19 +105,35 @@ export async function POST(request: Request) {
 
     // 読めなかった枚だけを、時間が残っていればもう 1 回書いてもらう。書けなかった枚は大綱の要点だけの下書きのまま（partial）。
     const slides = [...parsed.slides];
+    const targets = new Set(parsed.missing);
+    if (model.automatic && maxDuration * 1000 - (Date.now() - startedAt) > SAVE_MARGIN_MS + REPAIR_MIN_MS + 2000) {
+      const flags = await reviewContent({
+        request: source.type === "topic" ? source.topic : source.type === "notes" ? source.instructions ?? "" : "",
+        source: source.type !== "topic" ? material.text : undefined,
+        units: slides.map((slide, index) => ({
+          text: [slide.title, slide.body, slide.notes].join("\n"),
+          expected: [outline.slides[index].title, ...outline.slides[index].points].join("\n"),
+        })),
+        signal: request.signal,
+      });
+      for (const flag of flags) if (flag.index >= 0) targets.add(flag.index);
+    }
+    // Combine missing slides and any specific flagged slides in a single repair.
+    // If an optional repair fails, keep the original usable slide.
     let repaired = 0;
-    if (parsed.missing.length) {
+    if (targets.size) {
       const timeoutMs = Math.min(PAGE_TIMEOUT_MS, maxDuration * 1000 - (Date.now() - startedAt) - SAVE_MARGIN_MS);
       if (timeoutMs >= REPAIR_MIN_MS) {
-        const missingOutline = missingSlidesOutline(outline, parsed.missing);
-        const retry = await writeSlides(missingOutline, timeoutMs);
+        const indices = [...targets].sort((a, b) => a - b);
+        const missingOutline = missingSlidesOutline(outline, indices);
+        const retry = await writeSlides(missingOutline, parsed.missing.length ? timeoutMs : Math.min(timeoutMs, 18000));
         const fixed = retry === null ? null : parseDeckReply(retry.text, missingOutline, { generateImages, minShare: 0 });
         if (fixed) {
           const stillMissing = new Set(fixed.missing);
-          parsed.missing.forEach((index, k) => {
+          indices.forEach((index, k) => {
             if (stillMissing.has(k)) return;
             slides[index] = fixed.slides[k];
-            repaired += 1;
+            if (parsed.missing.includes(index)) repaired += 1;
           });
         }
       }

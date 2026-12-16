@@ -1,3 +1,4 @@
+import * as decisions from "@/lib/gemini-decisions";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -44,6 +45,30 @@ describe("POST /api/pages/slides/deck", () => {
       page: { id: options.id, kind: "slides", title: input.title, parentId: options.parentId, position: 0, icon: null, version: 0, projectId: null, groupId: null, aiUpdatedAt: new Date(), blocks: [] },
       data: {},
     }));
+  });
+
+  it.each([true, false])("checks the outline once and rewrites only the flagged slide with safe fallback (success=%s)", async success => {
+    const judge = vi.spyOn(decisions, "decide").mockResolvedValueOnce(null).mockResolvedValueOnce({
+      r0: { type: "noul", probability: 0.14 }, r1: { type: "noul", probability: 0.99 },
+    });
+    try {
+      mocks.generate.mockResolvedValueOnce({ text: REPLY, cutOff: false });
+      if (success) mocks.generate.mockResolvedValueOnce({ text: "@@@SLIDE 暗反应\n@@@BODY\n- 基质\n@@@NOTES\n修正过的备注\n@@@END", cutOff: false });
+      else mocks.generate.mockResolvedValueOnce({ text: "invalid", cutOff: false });
+      const response = await post({ ...topicBody, model: "auto" });
+      expect(response.status).toBe(201);
+      expect((await response.json()).partial).toBeUndefined();
+      expect(mocks.generate).toHaveBeenCalledTimes(2);
+      expect(mocks.generate.mock.calls[1][0].input).not.toContain("## 光反应");
+      expect(mocks.generate.mock.calls[1][0].input).toContain("## 暗反应");
+      const slides = mocks.create.mock.calls[0][2].data.slides;
+      expect(slides[1].notes).toBe("先讲光反应。");
+      expect(slides[2].notes).toBe(success ? "修正过的备注" : undefined);
+      expect(mocks.consume).toHaveBeenCalledOnce();
+      expect(mocks.create).toHaveBeenCalledOnce();
+    } finally {
+      judge.mockRestore();
+    }
   });
 
   it("writes the confirmed outline into one new slides page marked as AI content", async () => {

@@ -4,8 +4,9 @@ import { getOrCreateUser } from "@/lib/auth";
 import { validateCanvasPage } from "@/lib/canvas-document";
 import { PAGE_TIMEOUT_MS } from "@/lib/chat-page";
 import { msg } from "@/lib/i18n/translate";
-import { getModelRegistry, upstreamModelFor } from "@/lib/model-registry";
-import { getModelOption, normalizeModel } from "@/lib/models";
+import { getModelRegistry } from "@/lib/model-registry";
+import { correctDraft, reviewContent, reviewFeedback } from "@/lib/page-ai/content-review";
+import { selectModel } from "@/lib/auto-model";
 import { noteApiError } from "@/lib/note-api";
 import { createCanvasPage } from "@/lib/note-create";
 import { MAX_NOTE_TITLE, NoteValidationError, readNoteRequest } from "@/lib/note-document";
@@ -74,16 +75,15 @@ export async function POST(request: Request) {
     }
     if (!material.text) return NextResponse.json({ error: msg("There is nothing to draw yet.") }, { status: 400 });
 
-    const registry = getModelRegistry();
-    const model = normalizeModel(typeof body.model === "string" ? body.model : null, registry);
-    const option = getModelOption(model, registry.options);
-    const limit = Math.min(MAX_DIAGRAM_OUTPUT_TOKENS, option.tokenLimits?.maxOutputTokens || MAX_DIAGRAM_OUTPUT_TOKENS);
-
     const usage = await consumeUsage(user, "chat", clientNetworkKey(request));
     if (!usage.ok) return usageLimitResponse(usage, "chat");
     ticket = usage.ticket;
 
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(PAGE_TIMEOUT_MS)]);
+    const { modelOption: option, upstreamModel: upstream, reasoning, automatic } = await selectModel(getModelRegistry(), body.model, {
+      work: "diagram", message: "Draw the source as an editable diagram", sourceLength: material.text.length,
+    }, signal);
+    const limit = Math.min(MAX_DIAGRAM_OUTPUT_TOKENS, option.tokenLimits?.maxOutputTokens || MAX_DIAGRAM_OUTPUT_TOKENS);
     const turns: OneShotTurn[] = [{ role: "user", content: material.text }];
     let scene: Awaited<ReturnType<typeof diagramToWhiteboard>> | null = null;
     let title: string | null = null;
@@ -94,8 +94,8 @@ export async function POST(request: Request) {
       try {
         reply = await generateOneShotText({
           provider: option.provider,
-          model: upstreamModelFor(model, registry.options),
-          effort: option.defaultReasoning,
+          model: upstream,
+          effort: reasoning,
           instructions: DIAGRAM_INSTRUCTIONS,
           input: turns,
           userId: user.id,
@@ -118,6 +118,18 @@ export async function POST(request: Request) {
         lastSource = parsed.source;
         scene = await diagramToWhiteboard(parsed.source);
         title = parsed.title;
+        if (automatic && !attempt && !scene.trimmed) {
+          const flags = await reviewContent({ request: "Represent the main relationships from the supplied material", source: material.text, units: [{ text: parsed.source }], signal });
+          const revised = await correctDraft({
+            generation: { provider: option.provider, model: upstream, effort: reasoning, userId: user.id, maxOutputTokens: limit },
+            instructions: DIAGRAM_INSTRUCTIONS, input: material.text, draft: reply.text, feedback: reviewFeedback(flags, "Diagram"), signal,
+          }, async text => {
+            const fixed = parseDiagramReply(text);
+            const result = await diagramToWhiteboard(fixed.source);
+            return result.trimmed ? null : { scene: result, title: fixed.title };
+          });
+          if (revised) ({ scene, title } = revised);
+        }
       } catch (error) {
         if (!(error instanceof DiagramSourceError)) throw error;
         lastError = error.message;
