@@ -205,6 +205,7 @@ class ChatViewModelDiskCacheTest {
                 ChatStreamDone(
                     sessionId = "s1", userMessageId = "cu1", assistantMessageId = "ca1", parentId = "a0", active = true,
                     versions = false, attachments = false, proposals = 0, thinkingMs = 1200, model = "saved-model",
+                    reasoningEffort = "HIGH",
                 ),
             ),
         )
@@ -218,6 +219,7 @@ class ChatViewModelDiskCacheTest {
         assertEquals("next question", stored[2].content)
         assertEquals("Streamed answer", stored[3].content)
         assertEquals("saved-model", stored[3].model)
+        assertEquals("HIGH", stored[3].reasoningEffort)
         assertEquals(1200L, stored[3].thinkingMs)
     }
 
