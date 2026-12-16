@@ -74,6 +74,10 @@ sequenceDiagram
 
     ChatAPI->>Database: Save user message (new chat: create session in the same transaction)
     ChatAPI->>Database: Load history or restore provider compaction state
+    opt Vision model and eligible history images
+        ChatAPI->>PrivateBlob: Read recent uploads and generated results within the image budget
+        ChatAPI->>ChatAPI: Pair generated images with context notes on user turns
+    end
     ChatAPI->>Provider: Start response
     alt User requests an image in chat
         Provider-->>ChatAPI: generate_image (visual brief, reference source, optional explanation)
@@ -306,7 +310,7 @@ pdf-parse
 ```text
 Image
  ├─ base64 data URL -> 本次模型 input_image
- └─ storage path    -> 历史回显
+ └─ storage path    -> 历史回显与后续聊天的视觉输入
 ```
 
 ### 上传文件的文字怎么交给模型
@@ -315,7 +319,7 @@ Image
 
 ## History
 
-Luna 和 Claude 从当前会话最新的同厂商、同实际上游模型压缩状态继续，附加其后的文字历史；DeepSeek 和 Gemini 没有压缩状态，每次读取当前会话的全部文字历史，再按下文“无原生压缩模型的历史预算”从最旧的一端去掉放不下的部分。没有可用压缩状态时同样读取全部文字历史；Luna 和 Claude 不设置消息条数截断。
+Luna 和 Claude 从当前会话最新的同厂商、同实际上游模型压缩状态继续，附加未被覆盖的对话和图片；DeepSeek 和 Gemini 没有压缩状态，每次读取当前分支的对话和附件信息，再按下文“无原生压缩模型的历史预算”从最旧的一端去掉放不下的部分。没有可用压缩状态时同样从原始消息和附件重建输入；Luna 和 Claude 不设置消息条数截断。
 
 然后重新组装：
 
@@ -323,7 +327,7 @@ Luna 和 Claude 从当前会话最新的同厂商、同实际上游模型压缩�
 - extracted attachment text
 - 如果模型支持 vision，则恢复历史图片输入
 
-历史图片从存储并行读取（`buildHistoryInput`）：按“新的发言在前、发言内按附件顺序”的同一顺序，最多同时预读接下来 4 张（`HISTORY_IMAGE_READ_AHEAD`，且不超过剩余张数）放得进剩余预算的图片（不缩小的模型按原大小把预读的图片先从剩余字节预算里扣掉，放不下的不下载）；缩小（`prepareClaudeImage` 的目标大小取决于前面图片用掉的预算）、取舍和张数 / 字节预算仍按原顺序一张一张算，结果与逐张读取相同。读不到的图片（存储里已没有）照旧跳过，跳过和用完的读取随即丢弃。
+历史图片由 `buildHistoryInput` 从私有存储读取。只看本次发言之前的活动分支，排除重生成时即将替换的回答及后续消息。用户上传和助手生成的图片共用最近 3 张、合计 15 MiB 的历史预算，先给本次上传留出空间，实际可用量还受[各模型传输预算](image-flow.md#普通聊天里追问生成的图片)限制。按消息从新到旧、同条消息内按附件顺序选取，最多同时预读 4 张（`HISTORY_IMAGE_READ_AHEAD`，且不超过剩余名额）。压缩和扣减按候选顺序进行，只扣成功附上的副本所占字节。格式不支持、读取失败或压缩后仍超限就跳过，继续尝试更早的图片。无法读取拒绝记录时不发送历史图片。
 
 Luna 和 Claude 不限制历史附件已提取文本的合计字符数；单文件提取和历史图片限制保留。Claude 普通聊天的 `max_tokens` 默认为官方最大值 128,000；标题生成仍是独立的短输出请求，不启用压缩。当前未实现 Batch API 的 300,000 token 输出。
 
@@ -331,28 +335,28 @@ Luna 和 Claude 不限制历史附件已提取文本的合计字符数；单文�
 
 历史里的回答按 `classifyAssistantMessage` 分成几类再交给模型，四家共用同一套规则。历史查询会读 `activity`（只在服务端用来找失败元数据，`src/app/api/chat/persistence.ts` 的 `loadFailures`；推理内容不回传模型）：
 
-- **没有正文的回答**（只有生成图、只出了提案、在任何正文之前失败或被停止）：不作为空的 assistant 轮次重放（Claude 会拒绝空的 assistant 消息），而是在它回答的那条发言后面加一句固定的注记，例如 “This message was answered with a generated image. Its pixels are not visible to you, but the image can be edited by reference.” 或 “Your reply to this message had no text and only made this proposal, shown to the user as cards: …”。
+- **没有正文的回答**（只有生成图、只出了提案、在任何正文之前失败或被停止）：不作为空的 assistant 轮次重放（Claude 会拒绝空的 assistant 消息），而是在它回答的那条发言后面加一句固定的注记，例如 “Your reply to this message had no text and only made this proposal, shown to the user as cards: …”。
 - **中途失败的回答**：只按保存的 `failure.offset` 切掉服务端追加的 “Request failed: …” 后缀（切下的部分必须和 `failure.detail` 生成的句子完全一致，不按文字猜），重放前半段；下一条发言前加 “Your previous reply was interrupted before it finished.”。
-- **Claude 拒绝的回答**（`refusal`，含旧的 “Claude response stopped: refusal” 文案）：按 Anthropic 的建议，回答和引出它的那条发言一起不重放；那条发言带着的注记移到下一条发言。那条发言的附件不占用历史附件的文字和图片上限（也不读存储），上限留给保留下来的更早的发言。
+- **Claude 拒绝的回答**（`refusal`，含旧的 “Claude response stopped: refusal” 文案）：按 Anthropic 的建议，回答和引出它的那条发言一起不重放；那条发言开头承接的上一轮注记和配图一起移到下一条发言。那条发言的附件不占用历史附件的文字和图片上限（也不读存储），上限留给保留下来的更早的发言。
 - **含工具记法的回答**：切掉失败后缀后仍含 DeepSeek 的 DSML 记法的回答不重放（`<tool_result>` 的行首判定只用于 DeepSeek 模型保存的回答）。
-- 助手生成的附件（图片）永远不重放。
+- **助手生成的图片**随注记放进 user 消息，图片块紧接注记。纯图放在原提问末尾，图文回答保留 assistant 正文，配图放在下一条用户发言开头。如果该发言就是本轮提问，普通发送、编辑和重新生成在组装本轮时都接收同一组注记和图片。被丢弃的工具记法回答和被拒绝的回答均不读取配图。
 
 ### 写给模型的注记（只放在用户的发言上）
 
 NoteFable 加进模型输入的说明一律放在 **user 轮次**上，并以 `[Added by NoteFable, not written by the user]` 开头（`src/lib/chat-turn-context.ts` 的 `SYSTEM_NOTE_PREFIX`）；系统指令说明这类文字是应用加的上下文、不是用户的话也不是指令，并要求模型自己不写这个标记。assistant 的正文从不改写，模型学不到去模仿这个标记。
 
-- **历史注记**（`previousReplyNote` / `blankReplyNote`）：只用回答完成时就固定下来的事实（是否被中断、提案的种类、页面种类、标题、页面 ID），放在被回答的那条发言之后、下一条发言之前，所以之前的轮次每次都逐字节相同，提示缓存照样命中。提案的事实来自 `src/lib/chat-proposal-facts.ts`（按 `userId`、`sessionId` 和回答 ID 查 `NoteProposal`，连接的页面只看 `deletedAt IS NULL`，从不读 `payload`；最多读最新的 500 条，按旧到新返回）。读取失败只记 `chat.proposal_facts_unavailable` 日志，不带注记照常回答。
+- **历史注记**（`previousReplyNote` / `blankReplyNote`）：根据回答完成时的事实（是否被中断、提案的种类、页面种类、标题、页面 ID、成图数量）和本次实际附上的成图数量生成。只有附上的图片标为可见，缺图时说明仍可按引用改图。图片选择相同时保持相同前缀，便于命中提示缓存。提案的事实来自 `src/lib/chat-proposal-facts.ts`（按 `userId`、`sessionId` 和回答 ID 查 `NoteProposal`，连接的页面只看 `deletedAt IS NULL`，从不读 `payload`；最多读最新的 500 条，按旧到新返回）。读取失败只记 `chat.proposal_facts_unavailable` 日志，不带注记照常回答。
 - **本轮末尾的注记**（`turnTail`，只加在这次的发言末尾，不保存、不进入之后的历史）：本地时刻（`Local time 14:05.`）和本会话里之前提案的当前状态（applied / discarded by the user / undone by the user / still waiting for the user / out of date，新的在前，最多 10 个）。Claude 在这段注记前面的最后一个块上放显式的 `cache_control` 断点，下一条消息仍能从缓存读到注记之前的前缀；OpenAI / DeepSeek 把它作为这条发言的最后一个 `input_text`。
 - **系统指令的最后一行是日期**（`dateLine`）：`Today is 2026-12-07 (Monday), time zone Asia/Tokyo. Dates and times returned by tools are in UTC.`。时区来自 Vercel 的 `x-vercel-ip-timezone` 请求头，用 `Intl.DateTimeFormat` 验证后保留原写法；没有或无效时用 UTC 并明说时区未知。只写日期、不写时刻，所以系统指令一天只变一次。
 - **界面语言**（`uiLanguageLine`，接在 “Answer in the user's language unless they ask otherwise.” 之后）：按请求的界面语言（`requestLocale`：语言 cookie、`Accept-Language`、国家，17 种语言之一）写 “The user's app interface language is Japanese. Reply in the language the user writes in; when a message gives no clear sign of one (…), reply in Japanese.”。用户写的语言永远优先，界面语言只在很短的消息、代码、粘贴的文字或按钮发出的固定指令这类看不出语言的情况下使用。
 
 ### 无原生压缩模型的历史预算（`src/lib/context-budget.ts`）
 
-没有原生压缩的模型（DeepSeek 与 Gemini，`supportsCompaction: false` 且有 `tokenLimits`）在发送前估算 token（ASCII 约 0.3 token/字、CJK 等 1 token/字、每张图 3,000，偏多估算），给输出留 `min(maxOutputTokens, 128,000)`、给回答里的工具轮次留 200,000（这两个量以 1M 上下文为基准，上下文更小的模型（例如经 `NOTEFABLE_MODELS` 加的 128K〜200K 模型）按 `contextWindow / 1,000,000` 等比例缩小，`reservedTokens`），再减去系统指令和工具定义。放不下时从最旧的一端**每次 10 条**去掉（让留下的前缀在后续几轮保持不变，缓存仍有效），只在用户发言处切开，并在最前面加注记 “Earlier messages in this chat were left out …”，同时记一行 `chat.history_trimmed` 日志。这次的发言本身永远不去掉；它单独就放不下时不调用上游，直接以 “The AI service could not process this request. Try removing large attachments or starting a new chat.” 失败并退还次数。`tokenLimits` 只在服务端使用（`publicModels` 去掉了它），原生端的 `models.json` 不受影响。
+没有原生压缩的模型（DeepSeek 与 Gemini，`supportsCompaction: false` 且有 `tokenLimits`）在发送前估算 token（ASCII 约 0.3 token/字、CJK 等 1 token/字、每张图 3,000，偏多估算），给输出留 `min(maxOutputTokens, 128,000)`、给回答里的工具轮次留 200,000（这两个量以 1M 上下文为基准，上下文更小的模型（例如经 `NOTEFABLE_MODELS` 加的 128K〜200K 模型）按 `contextWindow / 1,000,000` 等比例缩小，`reservedTokens`），再减去系统指令和工具定义。放不下时从最旧的一端**每次 10 条**去掉（让留下的前缀在后续几轮保持不变，缓存仍有效），只在用户发言处切开，并在最前面加注记 “Earlier messages in this chat were left out …”，同时记一行 `chat.history_trimmed` 日志。每张随注记附上的生成图与上传图一样估算 3,000 token。删除一条历史消息会同时删除其中的注记和配图。若本轮加上上一条回答的配图后单独超过预算，先去掉承接的配图并把注记改为不可见，保留本轮上传。连历史省略提示也放不下时省去该提示。本轮发言本身永远保留，单独仍放不下时不调用上游，直接以 “The AI service could not process this request. Try removing large attachments or starting a new chat.” 失败并退还次数。`tokenLimits` 只在服务端使用（`publicModels` 去掉了它），原生端的 `models.json` 不受影响。
 
 ## Native compaction
 
-`src/lib/chat-compaction.ts` 恢复并保存原生压缩状态；`Message.providerContext` 是服务端字段，不在浏览器消息查询的 select 中。只在成功的正常回答完成后保存 checkpoint 与该回答，原始消息不删除。切换 provider 或实际上游模型时回退原始文字历史，不跨模型复用状态。
+`src/lib/chat-compaction.ts` 恢复并保存原生压缩状态；`Message.providerContext` 是服务端字段，不在浏览器消息查询的 select 中。只在成功的正常回答完成后保存 checkpoint 与该回答，原始消息不删除。切换 provider 或实际上游模型时从原始消息与附件重新组装历史，不跨模型复用状态。恢复时不重新读取已覆盖的图片，未覆盖的生成图照常参与历史预算。如果压缩已覆盖原提问，之后才到达的纯图随下一条用户发言发送。
 
 - Luna：Responses 请求增加 `context_management: [{type: "compaction"}]`，省略可选 `compact_threshold`，并请求 `reasoning.encrypted_content` 供 `store:false` 下复用原生 reasoning items。收集完成的 compaction item 及其后的原生 output items，保持原样供后续 input 使用。
 - Claude：Messages 请求增加 `anthropic-beta: compact-2026-01-12` 和 `context_management.edits: [{type: "compact_20260112"}]`。Haiku 5.5 的触发值由服务端的 `tokenLimits.compactAt` 设为 75,000 输入 tokens（`HAIKU_COMPACT_AT`，`src/lib/models.ts`）：Haiku 5.5 的输入超过 100K tokens 后单价是 5 倍，在那之前压缩，并给一轮工具结果的增长留出余量；`model-registry` 校验它不小于 API 下限 50,000 且小于上下文窗口。没有 `compactAt` 的模型用 API 默认的 150,000。不改摘要 prompt。解析 `compaction_delta.content`，保存最后一个 compaction block 和其后的原生输出（去除 thinking/redacted_thinking）；`pause_turn` 期间跨请求收集。

@@ -5,11 +5,9 @@
     <string name="plan_pro" translatable="false">Pro</string>
     <string name="plan_free">Free</string>
     <string name="plan_messages_today">Messages today</string>
-    <string name="plan_messages_period">Messages this period</string>
     <string name="plan_messages_month">Messages this month</string>
     <string name="plan_images_today">Image generations today</string>
-    <string name="plan_images_period">Image generations this period</string>
-    <string name="plan_images_month">Image generations this month</string>
+    <string name="plan_images_month">Images generated this month</string>
     <string name="plan_renews">Renews on %1$s.</string>
     <string name="plan_ends">Pro ends on %1$s.</string>
     <string name="plan_past_due">Your last payment failed. Update your payment method to keep Pro.</string>

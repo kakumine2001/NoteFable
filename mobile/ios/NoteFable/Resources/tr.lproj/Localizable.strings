@@ -508,11 +508,9 @@
 "plan_pro" = "Pro";
 "plan_free" = "Ücretsiz";
 "plan_messages_today" = "Bugünkü mesajlar";
-"plan_messages_period" = "Bu dönemki mesajlar";
 "plan_messages_month" = "Bu ayki mesajlar";
 "plan_images_today" = "Bugünkü görsel oluşturma";
-"plan_images_period" = "Bu dönemki görsel oluşturma";
-"plan_images_month" = "Bu ayki görsel oluşturma";
+"plan_images_month" = "Bu ay oluşturulan görseller";
 "plan_renews" = "%1$s tarihinde otomatik yenilenir.";
 "plan_ends" = "Pro aboneliği %1$s tarihinde sona erer.";
 "plan_past_due" = "Son ödemeniz başarısız oldu. Pro aboneliğinizi sürdürmek için ödeme yönteminizi güncelleyin.";

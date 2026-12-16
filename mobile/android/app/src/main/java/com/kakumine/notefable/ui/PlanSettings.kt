@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kakumine.notefable.NoteFableApp
@@ -199,30 +200,22 @@ internal fun PlanSettings(state: PlanSettingsState) {
                 current.usage["chat"]?.let { usage ->
                     PlanMeter(
                         stringResource(
-                            when {
-                                usage.period == "day" -> R.string.plan_messages_today
-                                pro -> R.string.plan_messages_period
-                                else -> R.string.plan_messages_month
-                            },
+                            if (usage.period == "day") R.string.plan_messages_today else R.string.plan_messages_month,
                         ),
                         usage,
                     )
                 }
                 current.usage["image"]?.let { usage ->
-                    // 免费方案平时不显示「本月图片生成」，只显示今天的；撞到月上限时再显示满额条以免用户困惑。Pro 同时显示本期上限与今日上限。
+                    // 免费方案平时不显示「本月图片生成」，只显示今天的；撞到月上限时再显示满额条以免用户困惑。Pro 只显示本月用量。
                     if (pro || usage.daily == null || usage.used >= usage.limit) {
                         PlanMeter(
                             stringResource(
-                                when {
-                                    usage.period == "day" -> R.string.plan_images_today
-                                    pro -> R.string.plan_images_period
-                                    else -> R.string.plan_images_month
-                                },
+                                if (usage.period == "day") R.string.plan_images_today else R.string.plan_images_month,
                             ),
                             usage,
                         )
                     }
-                    usage.daily?.let { PlanMeter(stringResource(R.string.plan_images_today), PlanUsage(it.used, it.limit)) }
+                    if (!pro) usage.daily?.let { PlanMeter(stringResource(R.string.plan_images_today), PlanUsage(it.used, it.limit)) }
                 }
                 // 文件存储（聊天的图片、生成的图片、笔记的文件和封面等）的用量。
                 current.storage?.let { storage ->
@@ -276,7 +269,7 @@ private fun PlanMeterRow(label: String, count: String, ratio: Float, full: Boole
             Text(label, Modifier.weight(1f), color = Sm.Text, fontSize = 14.sp, lineHeight = 21.sp)
             Text(
                 count, color = Sm.Muted, fontSize = 13.sp, lineHeight = 19.5.sp, textAlign = TextAlign.End,
-                style = TextStyle(fontFeatureSettings = "tnum"),
+                style = TextStyle(fontFeatureSettings = "tnum", textDirection = TextDirection.Ltr),
             )
         }
         Box(Modifier.padding(top = 6.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)).background(Sm.Hover)) {

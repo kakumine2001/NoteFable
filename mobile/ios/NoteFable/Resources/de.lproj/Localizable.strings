@@ -508,11 +508,9 @@
 "plan_pro" = "Pro";
 "plan_free" = "Kostenlos";
 "plan_messages_today" = "Nachrichten heute";
-"plan_messages_period" = "Nachrichten in diesem Zeitraum";
 "plan_messages_month" = "Nachrichten in diesem Monat";
 "plan_images_today" = "Bildgenerierungen heute";
-"plan_images_period" = "Bildgenerierungen in diesem Zeitraum";
-"plan_images_month" = "Bildgenerierungen in diesem Monat";
+"plan_images_month" = "Diesen Monat erstellte Bilder";
 "plan_renews" = "Verlängert sich am %1$s.";
 "plan_ends" = "Pro endet am %1$s.";
 "plan_past_due" = "Deine letzte Zahlung ist fehlgeschlagen. Aktualisiere deine Zahlungsmethode, um Pro weiterzunutzen.";

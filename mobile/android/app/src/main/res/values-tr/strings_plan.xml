@@ -4,11 +4,9 @@
     <string name="plan_title">Plan</string>
     <string name="plan_free">Ücretsiz</string>
     <string name="plan_messages_today">Bugünkü mesajlar</string>
-    <string name="plan_messages_period">Bu dönemki mesajlar</string>
     <string name="plan_messages_month">Bu ayki mesajlar</string>
     <string name="plan_images_today">Bugünkü görsel oluşturma</string>
-    <string name="plan_images_period">Bu dönemki görsel oluşturma</string>
-    <string name="plan_images_month">Bu ayki görsel oluşturma</string>
+    <string name="plan_images_month">Bu ay oluşturulan görseller</string>
     <string name="plan_renews">%1$s tarihinde otomatik yenilenir.</string>
     <string name="plan_ends">Pro aboneliği %1$s tarihinde sona erer.</string>
     <string name="plan_past_due">Son ödemeniz başarısız oldu. Pro aboneliğinizi sürdürmek için ödeme yönteminizi güncelleyin.</string>

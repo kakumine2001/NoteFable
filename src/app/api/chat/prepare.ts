@@ -11,11 +11,11 @@ import {
   validateAttachmentFiles,
   validateMultipartRequestSize,
 } from "@/lib/files";
-import { MAX_CLAUDE_IMAGE_BYTES, MAX_CLAUDE_IMAGE_TOTAL_BYTES, MAX_GEMINI_IMAGE_TOTAL_BYTES, MAX_UPLOAD_FILE_BYTES } from "@/lib/upload-limits";
+import { MAX_CLAUDE_IMAGE_BYTES, MAX_CLAUDE_IMAGE_TOTAL_BYTES, MAX_DEEPSEEK_IMAGE_TOTAL_BYTES, MAX_GEMINI_IMAGE_TOTAL_BYTES, MAX_UPLOAD_FILE_BYTES } from "@/lib/upload-limits";
 import { loadChatUploads, parseUploadReferences } from "@/lib/chat-uploads";
 import { storageLimitResponse } from "@/lib/stored-files";
 import { StorageLimitError } from "@/lib/usage-plans";
-import { buildHistoryInput, currentTurnNote, imageReferenceSources, type HistoryHygiene } from "@/lib/chat-history";
+import { buildHistoryInput, imageReferenceSources, type HistoryHygiene } from "@/lib/chat-history";
 import { factsByMessage, loadProposalFacts } from "@/lib/chat-proposal-facts";
 import { localTime, resolveTimeZone, turnTail, withNotes, type ProposalFact, type UserTimeZone } from "@/lib/chat-turn-context";
 import { requestLocale } from "@/lib/page-kind-errors";
@@ -99,7 +99,7 @@ export type PreparedChatTurn = Readonly<{
   historyInput: { role: string; content: unknown }[];
   currentTurn: { role: string; content: unknown };
   tail: string;
-  currentTurnWithTail: { role: string; content: unknown };
+  currentWithoutHistoryImages?: { role: string; content: unknown };
 }>;
 
 export type PrepareChatTurnResult =
@@ -549,8 +549,6 @@ export async function prepareChatTurn(
   // Resolve against the full branch, even when the provider compacted older images.
   const imageSources = failureHistoryAvailable ? imageReferenceSources(ancestorHistory, failures, userMessage.id) : {};
   const historyRows = restored.history.map((item) => ({ ...item, failure: failures.get(item.id) ?? null }));
-  // 直前の回答が途中で切れた・提案を出したことを、今回の発言の先頭で伝える（履歴として送り直すときも同じ文になる）。
-  const previousReply = currentTurnNote(historyRows, hygiene);
 
   // 画像入力に対応する添付は、Responses API の input_image パートとして追加する。
   const imageParts = attachments
@@ -577,56 +575,53 @@ export async function prepareChatTurn(
     ...imageParts,
   ];
 
-  // 過去の添付の復元と、編集・再生成時の今回の発言の復元は独立なので並行して行う。
-  const [historyInput, rerunContent] = await Promise.all([
+  // 編集・再生成で引き継ぐ添付にも、この発言の画像予算を先に確保する。
+  const prompt = rerun ? await prisma.message.findFirst({
+    where: { id: userMessage.id, sessionId: session.id, active: true },
+    select: { id: true, role: true, content: true, attachments: CHAT_ATTACHMENT_SELECT },
+  }) : null;
+  // 準備中にほかの端末で枝が切り替わったら、非表示になった発言やその添付を送らない。
+  if (rerun && !prompt) {
+    await refundUsage(usageTicket);
+    return { response: NextResponse.json({ error: msg("Message not found."), turnStored: editId ? null : false }, { status: 404 }) };
+  }
+  const promptImages = prompt?.attachments.filter(item => item.imageStoragePath) ?? [];
+  const currentImageBytes = prompt
+    ? promptImages.reduce((sum, item) => sum + item.size, 0)
+    : attachments.reduce((sum, item) => sum + (item.imageInputBytes ?? 0), 0);
+  const historyImageBudget = optimizeInlineImages
+    ? (rerun ? inlineImageTotalBytes / 2 : Math.max(0, inlineImageTotalBytes - currentImageBytes))
+    : modelOption.provider === "deepseek" ? Math.max(0, MAX_DEEPSEEK_IMAGE_TOTAL_BYTES - currentImageBytes) : undefined;
+
+  // 履歴画像と編集・再生成の添付は並行で復元する。拒否を確認できない場合は履歴画像を読まない。
+  const [{ history: historyInput, carry }, rebuilt] = await Promise.all([
     buildHistoryInput(
       historyRows,
-      modelOption.supportsImageInput,
+      modelOption.supportsImageInput && failureHistoryAvailable,
       optimizeInlineImages ? MAX_CLAUDE_IMAGE_BYTES : undefined,
       modelOption.supportsCompaction ? Infinity : undefined,
-      // 編集・再生成では今回の発言の画像を保存済みの添付から読み直すので、履歴には半分を残す。
-      optimizeInlineImages
-        ? (rerun ? inlineImageTotalBytes / 2 : Math.max(0, inlineImageTotalBytes - attachments.reduce((sum, item) => sum + (item.imageInputBytes ?? 0), 0)))
-        : undefined,
+      historyImageBudget,
       optimizeInlineImages,
       false,
       hygiene,
     ),
-    // 編集・再生成では、今回の発言を保存済みの添付から組み立て直す。送信時と同じく、履歴用の枚数・合計の上限はかけない。
-    rerun
-      ? (async () => {
-          const prompt = await prisma.message.findFirst({
-            where: { id: userMessage.id, sessionId: session.id, active: true },
-            select: { id: true, role: true, content: true, attachments: CHAT_ATTACHMENT_SELECT },
-          });
-          if (!prompt) return null;
-          const promptImages = prompt.attachments.filter((item) => item.imageStoragePath).length;
-          const [rebuilt] = await buildHistoryInput(
-            [prompt],
-            modelOption.supportsImageInput,
-            optimizeInlineImages ? Math.min(MAX_CLAUDE_IMAGE_BYTES, Math.floor((inlineImageTotalBytes / 2) / Math.max(1, promptImages))) : MAX_UPLOAD_FILE_BYTES,
-            Infinity,
-            optimizeInlineImages ? inlineImageTotalBytes / 2 : Infinity,
-            optimizeInlineImages,
-            true,
-          );
-          return { content: rebuilt?.content ?? prompt.content, message: prompt.content, hasAttachments: prompt.attachments.length > 0 };
-        })()
-      : Promise.resolve(null),
+    prompt ? buildHistoryInput(
+      [prompt],
+      modelOption.supportsImageInput,
+      optimizeInlineImages ? Math.min(MAX_CLAUDE_IMAGE_BYTES, Math.floor((inlineImageTotalBytes / 2) / Math.max(1, promptImages.length))) : MAX_UPLOAD_FILE_BYTES,
+      Infinity,
+      optimizeInlineImages ? inlineImageTotalBytes / 2 : Infinity,
+      optimizeInlineImages,
+      true,
+    ) : null,
   ]);
-  // 編集・再生成の準備中にほかの端末で枝が切り替わったら、非表示になった発言やその添付を送らない。
-  if (rerun && !rerunContent) {
-    await refundUsage(usageTicket);
-    return { response: NextResponse.json({ error: msg("Message not found."), turnStored: editId ? null : false }, { status: 404 }) };
-  }
-  const currentTurn = {
-    role: "user",
-    content: withNotes(rerun ? rerunContent?.content ?? message : currentUserContent, { before: previousReply }),
-  };
-  // 今回の発言の末尾にだけ付ける注記（今の時刻と、この会話で出した提案の今の状態）。保存も履歴への再送もしない。
-  // Claude には別に渡し、注記の手前にキャッシュの区切りを置く（buildAnthropicRequest の turnNote）。
+  const content = prompt ? rebuilt?.history[0]?.content ?? prompt.content : currentUserContent;
+  const currentTurn = { role: "user", content: withNotes(content, { before: carry }) };
+  // 直前の図解だけで今回の発言が収まらなくなる場合に備え、利用者の添付は残した版も用意する。
+  const currentWithoutHistoryImages = carry?.withoutImages
+    ? { role: "user", content: withNotes(content, { before: carry.withoutImages }) }
+    : undefined;
   const tail = turnTail({ localTime: localTime(requestedAt, zone), proposals: proposalFacts });
-  const currentTurnWithTail = { ...currentTurn, content: withNotes(currentTurn.content, { after: tail }) };
 
   return {
     turn: {
@@ -635,8 +630,8 @@ export async function prepareChatTurn(
       requestedAt,
       zone,
       uiLocale,
-      message: rerunContent?.message ?? message,
-      links: messageLinks(rerunContent?.message ?? message),
+      message: prompt?.content ?? message,
+      links: messageLinks(prompt?.content ?? message),
       noteId,
       noteSelection,
       selectionPageId,
@@ -656,7 +651,7 @@ export async function prepareChatTurn(
       stopBaseline: session.stopRequestedAt?.getTime() ?? 0,
       contextNote,
       projectContext,
-      hasAttachments: attachments.length > 0 || Boolean(rerunContent?.hasAttachments),
+      hasAttachments: attachments.length > 0 || Boolean(prompt?.attachments.length),
       userMessageId: userMessage.id,
       replacedIds,
       rerunSelection,
@@ -669,7 +664,7 @@ export async function prepareChatTurn(
       historyInput,
       currentTurn,
       tail,
-      currentTurnWithTail,
+      currentWithoutHistoryImages,
     },
   };
 }

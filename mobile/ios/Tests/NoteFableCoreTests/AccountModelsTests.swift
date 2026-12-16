@@ -768,11 +768,11 @@ final class AccountModelsTests: XCTestCase {
 
         var pro = PlanInfo(
             plan: "pro", subscription: PlanSubscription(status: "active", periodEnd: "2026-12-01T00:00:00Z"),
-            usage: ["chat": PlanUsage(used: 1, limit: 3000, period: "month"), "image": PlanUsage(used: 0, limit: 100, period: "month")],
+            usage: ["chat": PlanUsage(used: 1, limit: 3000, period: "month"), "image": PlanUsage(used: 12, limit: 60, period: "month", daily: PlanDailyUsage(used: 2, limit: 10))],
             priceJpy: 980
         )
         XCTAssertEqual(pro.badgeKey, "plan_pro")
-        XCTAssertEqual(pro.meters.map(\.labelKey), ["plan_messages_period", "plan_images_period"])
+        XCTAssertEqual(pro.meters.map(\.labelKey), ["plan_messages_month", "plan_images_month"])
         XCTAssertEqual(pro.statusLine, .renews("2026-12-01T00:00:00Z"))
         pro.subscription?.status = "trialing"
         XCTAssertEqual(pro.statusLine, .trialEnds("2026-12-01T00:00:00Z", priceJpy: 980))
