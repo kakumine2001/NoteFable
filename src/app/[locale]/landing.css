@@ -33,6 +33,7 @@
 :root[data-theme="dark"] .tl-page .tl-proposal {
   background: var(--notion-surface);
 }
+:root[data-theme="dark"] .tl-page .tl-nav-cta,
 :root[data-theme="dark"] .tl-page .tl-file,
 :root[data-theme="dark"] .tl-page .tl-node {
   background: var(--notion-surface);
@@ -44,7 +45,7 @@
 :root[data-theme="dark"] .tl-page .tl-bubble {
   color: var(--nf-on-ink) !important;
 }
-:root[data-theme="dark"] .tl-page .tl-locale .language-menu-error {
+:root[data-theme="dark"] .tl-page .tl-footer-end .language-menu-error {
   color: var(--nf-danger);
 }
 
@@ -75,24 +76,9 @@
 .tl-brand { display: inline-flex; align-items: center; gap: 5px; color: var(--tl-ink); font-size: clamp(20px, 2.1vw, 28px); font-weight: 700; letter-spacing: -0.055em; }
 /* ロゴのリンクは指で押しやすい高さにする（見た目の大きさは変えない）。 */
 a.tl-brand { min-height: 44px; }
-.tl-nav-cta {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 48px;
-  max-width: 100%;
-  margin-block-start: 26px;
-  padding: 10px 22px;
-  border-radius: 999px;
-  background: var(--tl-ink);
-  color: var(--nf-on-ink) !important;
-  font-size: 16px;
-  font-weight: 600;
-  text-align: center;
-  transition: background-color 160ms ease;
-}
+.tl-nav-cta { display: inline-flex; min-height: 40px; align-items: center; gap: 6px; padding: 6px 14px; border: 1px solid var(--tl-line); border-radius: 10px; text-align: center; background: #fff; color: var(--tl-ink) !important; font-size: 14px; font-weight: 550; transition: border-color 160ms ease, background-color 160ms ease; }
 .tl-nav-cta svg { transition: transform 160ms ease; }
-.tl-nav-cta:hover { background: color-mix(in srgb, var(--tl-ink) 84%, var(--nf-on-ink)); }
+.tl-nav-cta:hover { border-color: var(--tl-ink); background: var(--tl-soft); }
 .tl-nav-cta:hover svg { transform: translateX(3px); }
 
 /* 2 行目のキーワードだけをマーカーでなぞる。語の位置は言語ごとに変わる。 */
@@ -341,18 +327,19 @@ a.tl-brand { min-height: 44px; }
 .tl-stores img { display: block; max-width: none; }
 .tl-stores img[width="155"] { margin: -10px; } /* Transparent padding in the Google Play asset. */
 .tl-stores small { grid-column: 1 / -1; font: inherit; }
+.tl-intro .tl-stores { margin-block-start: 24px; }
 .tl-footer { display: flex; padding-block: 32px; gap: 22px; align-items: center; justify-content: space-between; border-top: 1px solid var(--tl-line); color: var(--tl-muted); font-size: 14px; }
 .tl-footer .tl-brand { font-size: 19px; gap: 8px; }
 .tl-footer nav { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 20px; }
 .tl-footer nav a { display: inline-flex; min-height: 44px; align-items: center; }
 .tl-footer nav a:hover { color: var(--tl-ink); }
-.tl-locale { display: flex; flex-direction: column; align-items: flex-end; min-width: 0; color: var(--tl-text); font-size: 14px; }
-.tl-language { display: inline-flex; min-height: 44px; max-width: 100%; align-items: center; gap: 8px; padding-inline: 10px; border-radius: 10px; color: inherit; font: inherit; cursor: pointer; }
-.tl-language span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tl-language:hover { color: var(--tl-ink); background: var(--tl-soft); }
-.tl-locale .language-menu-error { color: #b91c1c; }
+.tl-footer-end { display: flex; flex-direction: column; align-items: flex-end; }
+.tl-language { display: inline-flex; min-height: 44px; align-items: center; gap: 6px; color: inherit; font: inherit; }
+.tl-language:hover { color: var(--tl-ink); }
+.tl-footer-end .language-menu-error { color: #b91c1c; }
 @media (max-width: 800px) {
   .tl-footer { flex-direction: column; text-align: center; }
+  .tl-footer-end { align-items: center; }
   .tl-footer nav { justify-content: center; gap: 0 16px; }
 }
 
@@ -371,8 +358,9 @@ a.tl-brand { min-height: 44px; }
 @media (max-width: 740px) {
   .tl-hero { grid-template-columns: minmax(0, 1fr); gap: 32px; padding-block: 32px 52px; text-align: center; }
   .tl-hero h1 { font-size: clamp(34px, 10.4vw, 58px); }
-  .tl-lede { margin-inline: auto; }
+  .tl-lede, .tl-intro .tl-stores { margin-inline: auto; }
   .tl-illustration { width: min(76vw, 380px); justify-self: center; }
+  .tl-nav-cta { padding-inline: 10px; font-size: 13px; }
 }
 @media (max-width: 860px) {
   .tl-wrap { width: calc(100% - 32px); }

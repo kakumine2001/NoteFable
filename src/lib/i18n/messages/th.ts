@@ -431,7 +431,7 @@ export const th: Record<string, string> = {
   "to **notes**.": "สู่**โน้ต**",
   "Coming soon": "เร็ว ๆ นี้",
   "Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.": "เปลี่ยนคำตอบของ AI เป็นโน้ต แล้วเขียนต่อ วาดแผนภาพ หรือทำสไลด์",
-  "Start in browser": "เริ่มใช้งานในเบราว์เซอร์",
+  "Open app": "เปิดแอป",
   "Open page": "เปิดโน้ต",
   "Open saved page": "เปิดโน้ตที่บันทึกไว้",
   "Open sidebar": "เปิดแถบด้านข้าง",

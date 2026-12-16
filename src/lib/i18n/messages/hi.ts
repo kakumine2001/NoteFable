@@ -431,7 +431,7 @@ export const hi: Record<string, string> = {
   "to **notes**.": "**नोट्स** तक।",
   "Coming soon": "जल्द आ रहा है",
   "Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.": "AI के जवाबों से नोट्स बनाएँ। आगे लिखें, आरेख बनाएँ या स्लाइड तैयार करें।",
-  "Start in browser": "ब्राउज़र में शुरू करें",
+  "Open app": "ऐप खोलें",
   "Open page": "नोट खोलें",
   "Open saved page": "सेव किया गया नोट खोलें",
   "Open sidebar": "साइडबार खोलें",

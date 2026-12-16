@@ -431,7 +431,7 @@ export const ptBR: Record<string, string> = {
   "to **notes**.": "às **notas**.",
   "Coming soon": "Em breve",
   "Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.": "Transforme respostas da IA em notas. Continue escrevendo, desenhe um diagrama ou crie slides.",
-  "Start in browser": "Começar no navegador",
+  "Open app": "Abrir o app",
   "Open page": "Abrir nota",
   "Open saved page": "Abrir nota salva",
   "Open sidebar": "Abrir barra lateral",

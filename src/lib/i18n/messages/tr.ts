@@ -431,7 +431,7 @@ export const tr: Record<string, string> = {
   "to **notes**.": "**notlara**.",
   "Coming soon": "Yakında",
   "Turn AI answers into notes. Keep writing, sketch a diagram, or make slides.": "Yapay zekânın yanıtlarını notlara dönüştür. Yazmaya devam et, şema çiz veya slayt hazırla.",
-  "Start in browser": "Tarayıcıda başla",
+  "Open app": "Uygulamayı aç",
   "Open page": "Notu aç",
   "Open saved page": "Kaydedilen notu aç",
   "Open sidebar": "Kenar çubuğunu aç",

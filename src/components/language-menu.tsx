@@ -49,7 +49,7 @@ export function useLanguageChoice(onChoose?: LanguageChoiceHandler) {
   return { current, choose, failed: saveError || changeError || null };
 }
 
-export function LanguageMenu({ className, onChoose, compact = false }: { className?: string; onChoose?: LanguageChoiceHandler; compact?: boolean }) {
+export function LanguageMenu({ className, onChoose }: { className?: string; onChoose?: LanguageChoiceHandler }) {
   const { t, locale, preference, switching } = useI18n();
   const { anchor, triggerRef, toggle, close } = useLanguageMenuAnchor();
   const { current, choose, failed } = useLanguageChoice(onChoose);
@@ -58,7 +58,7 @@ export function LanguageMenu({ className, onChoose, compact = false }: { classNa
     <>
       <button ref={triggerRef} type="button" className={className} aria-haspopup="dialog" aria-expanded={anchor !== null}
         aria-label={t("Language: {language}", { language: label })} aria-busy={switching} onClick={toggle}>
-        <Languages size={compact ? 17 : 14} aria-hidden="true" /><span>{compact ? LOCALE_NAMES[locale] : label}</span>
+        <Languages size={14} aria-hidden="true" /><span>{label}</span>
       </button>
       {failed && <span role="alert" className="language-menu-error">{t(failed)}</span>}
       {anchor && <LanguageMenuPanel anchor={anchor} current={current} onChoose={(next) => { close(); void choose(next); }} onClose={close} />}
