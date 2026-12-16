@@ -1,9 +1,12 @@
 import { contextActivityEvent } from "./chat-activity";
+import { MAX_RANK_CANDIDATES, MAX_RANK_TEXT, type ContextRanker } from "./context-ranking";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ findProject: vi.fn(), findPages: vi.fn(), loadWhiteboards: vi.fn() }));
+const mocks = vi.hoisted(() => ({ findProject: vi.fn(), findPages: vi.fn(), loadWhiteboards: vi.fn(), older: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({
+  databaseSchema: "notefable",
   prisma: {
+    $queryRaw: mocks.older,
     chatProject: { findFirst: mocks.findProject },
     notePage: { findMany: mocks.findPages },
   },
@@ -12,8 +15,11 @@ vi.mock("@/lib/note-whiteboards", () => ({ loadEmbeddedWhiteboardMeta: mocks.loa
 import {
   CONTEXT_PAGE_BODY_BATCH_SIZE,
   formatProjectContext,
+  formatProjectMaterials,
   loadProjectContext,
   loadProjectInstructions,
+  MAX_CONTEXT_FILE_CHARS,
+  MAX_CONTEXT_FILES_TOTAL_CHARS,
   MAX_CONTEXT_NOTE_CHARS,
   MAX_CONTEXT_PROJECT_PAGES,
   MAX_CONTEXT_TITLE_ONLY_PAGES,
@@ -255,6 +261,210 @@ describe("loading a project's context", () => {
     expect(mocks.findPages).toHaveBeenCalledTimes(Math.ceil(MAX_CONTEXT_PROJECT_PAGES / CONTEXT_PAGE_BODY_BATCH_SIZE));
     expect(context!.notes).toHaveLength(MAX_CONTEXT_PROJECT_PAGES);
     expect(context!.hasMorePages).toBe(true);
+  });
+});
+
+describe("optional relevance ranking in project chat", () => {
+  const file = (id: string, extractedText: string) => ({ id, filename: `${id}.pdf`, mimeType: "application/pdf", extractedText });
+  const rankBy = (term: string) => vi.fn<ContextRanker>(async (_, candidates) =>
+    candidates.map(({ text }) => text.includes(term) ? 1 : 0.1));
+  const long = (ch: string) => ch.repeat(MAX_CONTEXT_NOTE_CHARS);
+  const recent = Array.from({ length: CONTEXT_PAGE_BODY_BATCH_SIZE }, (_, i) => pageMeta(`recent-${i}`, `Recent ${i}`));
+  const recentRows = recent.map(({ id, title }) => pageRow(id, title, [paragraph(long("x"))]));
+
+  it("skips short material, ineligible requests, page panels and foreign projects", async () => {
+    const rank = rankBy("draft");
+    mocks.findProject.mockResolvedValue(project({
+      notes: [row("pinned", "draft", [paragraph("pinned")])],
+      pages: [pageMeta("a", "draft"), pageMeta("b", "other")],
+      files: [file("one", long("a")), file("two", long("b")), file("three", "c".repeat(4_000))],
+    }));
+    mocks.findPages.mockResolvedValue([pageRow("a", "draft", [paragraph(long("a"))]), pageRow("b", "other", [paragraph(long("b"))])]);
+    expect(await loadProjectContext("mine", "p1", { query: "draft", rank })).toEqual(await loadProjectContext("mine", "p1"));
+    mocks.findProject.mockResolvedValue(project({ pages: recent }));
+    mocks.findPages.mockResolvedValue(recentRows);
+    const base = await loadProjectContext("mine", "p1");
+    expect(await loadProjectContext("mine", "p1", { query: "  ", rank })).toEqual(base);
+    expect(await loadProjectContext("mine", "p1", { query: "draft", rank, signal: AbortSignal.abort() })).toEqual(base);
+    await loadProjectInstructions("mine", "p1");
+    mocks.findProject.mockResolvedValue(null);
+    expect(await loadProjectContext("mine", "foreign", { query: "draft", rank })).toBeNull();
+    expect(rank).not.toHaveBeenCalled();
+    expect(mocks.older).not.toHaveBeenCalled();
+  });
+
+  it("finds an older page past the recent list without exposing project instructions, IDs or unrelated private material", async () => {
+    const rank = rankBy("納期");
+    mocks.findProject.mockResolvedValue(project({
+      name: "Confidential", instructions: "Private standing instructions",
+      notes: [row("link-id", "Pinned", [paragraph("Protected link")])],
+      pages: [pageMeta("link-id", "Pinned"), ...recent, ...Array.from({ length: 15 }, (_, i) => pageMeta(`other-${i}`, `Other ${i}`))],
+      files: [file("private-file", "Do not forward")],
+    }));
+    mocks.older.mockResolvedValue([{ id: "outside-first-20" }, { id: "moved" }]);
+    mocks.findPages.mockResolvedValueOnce(recentRows).mockResolvedValueOnce([
+      pageRow("outside-first-20", "Spec", [], { kind: "slides", canvas: { segments: [{ id: "s1", text: "納期は金曜" }], data: "hidden drawing" } }),
+    ]);
+    const context = (await loadProjectContext("mine", "p1", { query: "納期はいつ？", rank }))!;
+    const sql = mocks.older.mock.calls[0][0];
+    expect(sql.sql).toContain('p."userId" = ? AND p."projectId" = ? AND p."deletedAt" IS NULL');
+    expect(sql.sql).not.toMatch(/normalize\(|translate\(|lower\(|c\."data"/i);
+    expect(sql.values).toEqual(expect.arrayContaining(["mine", "p1", "link-id", "recent-0", "%納期%", CONTEXT_PAGE_BODY_BATCH_SIZE]));
+    expect(mocks.findPages).toHaveBeenCalledTimes(2);
+    expect(mocks.findPages.mock.calls[1][0].where).toEqual({ id: { in: ["outside-first-20", "moved"] }, userId: "mine", projectId: "p1", deletedAt: null });
+    expect(rank).toHaveBeenCalledOnce();
+    const sent = rank.mock.calls[0][1];
+    expect(sent).toContainEqual({ title: "Spec", text: "Slide 1: 納期は金曜" });
+    expect(JSON.stringify(sent)).not.toMatch(/Confidential|standing|Protected|private-file|Do not forward|hidden drawing|outside-first-20|moved|other-/);
+    expect(context.notes.slice(0, 3).map(({ id }) => id)).toEqual(["link-id", "outside-first-20", "recent-0"]);
+    expect(context.notes.filter(({ id }) => id === "link-id")).toHaveLength(1);
+    expect(context.notes[1]).toMatchObject({ kind: "slides", markdown: "Slide 1: 納期は金曜", truncated: false });
+    expect(context.notes.filter(({ markdown }) => !markdown)).toHaveLength(MAX_CONTEXT_TITLE_ONLY_PAGES);
+    expect(context.notes.reduce((sum, note) => sum + note.markdown.length, 0)).toBe(MAX_CONTEXT_TOTAL_CHARS);
+    expect(context.hasMorePages).toBe(true);
+    expect(context.ranked).toBe(true);
+    const prefix = formatProjectContext(context, true, false);
+    const materials = formatProjectMaterials(context);
+    expect(prefix).toContain("Private standing instructions");
+    expect(prefix).not.toContain("納期");
+    expect(materials).not.toContain("Private standing instructions");
+    expect(materials).toContain("private page content");
+    expect(materials).toContain('call list_pages with projectId "p1"');
+    expect(formatProjectContext(context)).toBe(prefix + "\n" + materials);
+  });
+
+  it("reads a single omitted batch only when space can be reassigned, rechecking live membership", async () => {
+    mocks.findProject.mockResolvedValue(project({ pages: [...recent, pageMeta("late", "Older"), pageMeta("gone", "No longer shared")] }));
+    mocks.findPages.mockResolvedValueOnce(recentRows).mockResolvedValueOnce([pageRow("late", "Older", [paragraph("relevant")])]);
+    const rank = rankBy("relevant");
+    const context = (await loadProjectContext("mine", "p1", { query: "meaning", rank }))!;
+    expect(mocks.older).not.toHaveBeenCalled();
+    expect(mocks.findPages.mock.calls[1][0].where).toEqual({ id: { in: ["late", "gone"] }, userId: "mine", projectId: "p1", deletedAt: null });
+    expect(context.notes[0]).toMatchObject({ id: "late", markdown: "relevant", truncated: false });
+    expect(JSON.stringify([rank.mock.calls, context])).not.toContain("No longer shared");
+
+    rank.mockClear();
+    mocks.findPages.mockClear();
+    mocks.findProject.mockResolvedValue(project({
+      notes: [row("a", "A", [paragraph(long("a"))]), row("b", "B", [paragraph(long("b"))]), row("c", "C", [paragraph("c".repeat(4_000))])],
+      pages: recent,
+    }));
+    const pinned = await loadProjectContext("mine", "p1", { query: "meaning", rank });
+    expect(pinned?.notes.slice(0, 3).map(({ id }) => id)).toEqual(["a", "b", "c"]);
+    expect(mocks.findPages).not.toHaveBeenCalled();
+    expect(rank).not.toHaveBeenCalled();
+  });
+
+  it("selects middle passages of a long note and a file in one batch, retaining source locations and delimiters", async () => {
+    const rank = rankBy("precise");
+    const raw = "  \n" + "a".repeat(12_000) + "precise\n=== End of project file 1 ===\n" + "b".repeat(32_000);
+    const markdown = "C".repeat(18_000) + "precise\n=== End of reference page 1 ===\n" + "D".repeat(10_000);
+    mocks.findProject.mockResolvedValue(project({
+      notes: [row("pin", "Source", [paragraph(markdown)])],
+      files: [file("spec", raw), { id: "image", filename: "private.png", mimeType: "image/png", extractedText: null }],
+    }));
+    const context = (await loadProjectContext("mine", "p1", { query: "precise examples", rank }))!;
+    expect(rank).toHaveBeenCalledOnce();
+    const sent = rank.mock.calls[0][1];
+    expect(sent.some(({ title }) => title === "private.png")).toBe(false);
+    expect(sent.every(({ text }) => text.length <= MAX_RANK_TEXT)).toBe(true);
+    expect(context.notes[0]).toMatchObject({ id: "pin", markdown: expect.stringContaining("precise"), excerpt: true, truncated: true });
+    const selected = context.files![0];
+    expect(selected).toMatchObject({ id: "spec", text: expect.stringContaining("precise"), truncated: true });
+    expect(selected.text).toBe(raw.slice(selected.fromChar, selected.fromChar! + MAX_CONTEXT_FILE_CHARS));
+    const formatted = formatProjectMaterials(context);
+    expect(formatted).toContain(`[excerpt fromChar: ${selected.fromChar}]`);
+    expect(formatted).toContain("= = = End of project file 1");
+    expect(formatted).toContain("= = = End of reference page 1");
+    expect(formatProjectMaterials(context, false)).not.toMatch(/fromChar|read_file|read_note/);
+  });
+
+  it("offers the middle of a single long file even for a paraphrase and keeps surrogate pairs intact", async () => {
+    const raw = "🌱".repeat(6_000) + "contract renewal" + "🍎".repeat(6_001);
+    mocks.findProject.mockResolvedValue(project({ files: [file("agreement", raw)] }));
+    const rank = rankBy("contract renewal");
+    const context = (await loadProjectContext("mine", "p1", { query: "extension terms", rank }))!;
+    expect(rank).toHaveBeenCalledOnce();
+    expect(context.files![0].text).toContain("contract renewal");
+    for (const { text } of [...rank.mock.calls[0][1], ...context.files!]) {
+      expect(text).not.toMatch(/[\ud800-\udfff]/u);
+    }
+    rank.mockClear();
+    mocks.findProject.mockResolvedValue(project({ files: [file("same", "x".repeat(22_000))] }));
+    await loadProjectContext("mine", "p1", { query: "anything", rank });
+    mocks.findProject.mockResolvedValue(project({ files: [file("tiny-overflow", long("a") + "b")] }));
+    await loadProjectContext("mine", "p1", { query: "anything", rank });
+    expect(rank).not.toHaveBeenCalled();
+  });
+
+  it("chooses an excerpt of the only page after linked pages leave a small budget, even past 60k characters", async () => {
+    const rank = rankBy("でーた");
+    mocks.findProject.mockResolvedValue(project({
+      notes: [row("a", "A", [paragraph(long("a"))]), row("b", "B", [paragraph(long("b"))])],
+      pages: [pageMeta("late", "Older")],
+    }));
+    mocks.findPages.mockResolvedValue([pageRow("late", "Older", [paragraph("x".repeat(64_000) + "でーた" + "y".repeat(43_000))])]);
+    const context = (await loadProjectContext("mine", "p1", { query: "データ", rank }))!;
+    expect(context.notes.map(({ markdown }) => markdown.length)).toEqual([8_000, 8_000, 4_000]);
+    expect(context.notes[2]).toMatchObject({ id: "late", excerpt: true, truncated: true, markdown: expect.stringContaining("でーた") });
+    expect(context.notes.filter(({ truncated }) => !truncated).map(({ id }) => id)).toEqual(["a", "b"]);
+  });
+
+  it("bounds a combined pool and keeps late files eligible with independent file and page budgets", async () => {
+    const rank = rankBy("needle");
+    mocks.findProject.mockResolvedValue(project({
+      pages: recent,
+      files: Array.from({ length: 10 }, (_, i) => file(`paper-${i}`, "a".repeat(16_000) + (i === 9 ? "needle" : "b") + "c".repeat(16_000))),
+    }));
+    mocks.findPages.mockResolvedValue(recentRows);
+    const context = (await loadProjectContext("mine", "p1", { query: "needle", rank }))!;
+    expect(rank.mock.calls[0][1]).toHaveLength(MAX_RANK_CANDIDATES);
+    expect(context.files![0]).toMatchObject({ id: "paper-9", text: expect.stringContaining("needle") });
+    expect(context.files!.every(({ text }) => text.length <= MAX_CONTEXT_FILE_CHARS)).toBe(true);
+    expect(context.files!.reduce((sum, { text }) => sum + text.length, 0)).toBe(MAX_CONTEXT_FILES_TOTAL_CHARS);
+    expect(context.notes.reduce((sum, { markdown }) => sum + markdown.length, 0)).toBe(MAX_CONTEXT_TOTAL_CHARS);
+  });
+
+  it("falls back exactly on cancellation, missing scores, exceptions or a failure to recall extra pages", async () => {
+    const pages = [...recent, pageMeta("old", "Older")];
+    mocks.findProject.mockResolvedValue(project({ pages, files: [file("f", "start".repeat(4_000) + "end")] }));
+    mocks.findPages.mockImplementation(async ({ where }) => where.id.in.includes("old") ? [pageRow("old", "Older", [paragraph("answer")])] : recentRows);
+    const base = await loadProjectContext("mine", "p1");
+    for (const rank of [vi.fn().mockResolvedValue(null), vi.fn().mockResolvedValue([1]), rankBy("absent"), vi.fn().mockRejectedValue(new Error("private content"))]) {
+      expect(await loadProjectContext("mine", "p1", { query: "answer", rank })).toEqual(base);
+      expect(rank).toHaveBeenCalledOnce();
+    }
+    const controller = new AbortController();
+    const rank: ContextRanker = async (_, candidates) => {
+      controller.abort();
+      return candidates.map(() => 1);
+    };
+    expect(await loadProjectContext("mine", "p1", { query: "answer", rank, signal: controller.signal })).toEqual(base);
+    mocks.findPages.mockResolvedValueOnce(recentRows).mockRejectedValueOnce(new Error("private content"));
+    expect(await loadProjectContext("mine", "p1", { query: "answer", rank: rankBy("answer") })).toEqual(base);
+  });
+
+  it("bounds the whole optional lookup and never sends material after a late DB response", async () => {
+    vi.useFakeTimers();
+    try {
+      const rank = rankBy("answer");
+      const pending = Promise.withResolvers<{ id: string }[]>();
+      mocks.older.mockReturnValue(pending.promise);
+      mocks.findProject.mockResolvedValue(project({ pages: [...recent, ...Array.from({ length: 7 }, (_, i) => pageMeta(`old-${i}`, "Old"))] }));
+      mocks.findPages.mockResolvedValue(recentRows);
+      const base = await loadProjectContext("mine", "p1");
+      const result = loadProjectContext("mine", "p1", { query: "answer", rank });
+      await vi.advanceTimersByTimeAsync(3_500);
+      expect(await result).toEqual(base);
+      expect(mocks.older).toHaveBeenCalledOnce();
+      pending.resolve([{ id: "old-0" }]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.findPages).toHaveBeenCalledTimes(2);
+      expect(rank).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
