@@ -8,7 +8,7 @@
 
 ## Features
 
-- **Multi-model AI chat** — Auto selects a model and reasoning level for each task. You can also pick OpenAI, Google Gemini, Anthropic or DeepSeek and set the reasoning level yourself. Chat supports web search, voice input, file uploads, visual follow-ups, branching and custom AI characters.
+- **Multi-model AI chat** — Auto selects a model and reasoning level for each task. You can also pick OpenAI, Google Gemini, Anthropic or DeepSeek and set the reasoning level yourself. Chat supports web search, voice input, image and file uploads, visual follow-ups, branching, custom instructions and AI characters.
 - **All-in-one Workspace** — Organize ideas into rich block-based **notes** (LaTeX math, tables, code blocks, backlinks, history, Markdown import/export), freeform **whiteboards** (mind maps, PDF import/annotation, sketch-to-image), and **slide decks** (AI-generated from topics, notes, or chats; presenter mode; PPTX / PDF / PNG export).
 - **AI editing with preview & undo** — Attach pages or shared project knowledge to chat, or use the in-page AI assistant to edit or create notes, whiteboards, and slides with before/after previews (or auto-apply) and one-click undo.
 - **Image generation & editing** — Create or iteratively edit images directly in chat, image mode, or from whiteboard sketches, with automatic image-model routing.

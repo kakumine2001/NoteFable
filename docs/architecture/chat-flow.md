@@ -63,7 +63,7 @@ sequenceDiagram
 
 ## 自动选择模型和思考深度
 
-网页、Android 和 iOS 共用模型清单。新版客户端收到 `autoModel` 时把「自动」放在原选择器首位，未保存有效偏好时默认选中。自动模式隐藏滑杆，发送 `model=auto`。旧客户端继续读取原来的 `models` 和 `defaultModel`。手选真实模型时不做下述聊天决策和资料核查。图片模型仍按[独立规则](image-flow.md#手动生图与工作区)选择。
+网页、Android 和 iOS 共用模型清单。新版客户端收到 `autoModel` 时把「自动」放在原选择器首位，未保存有效偏好时默认选中。自动模式隐藏滑杆，发送 `model=auto`，切回手选时恢复上次手选且仍受支持的档位。旧客户端继续读取原来的 `models` 和 `defaultModel`。手选真实模型时不做下述聊天决策和资料核查。图片模型仍按[独立规则](image-flow.md#手动生图与工作区)选择。
 
 1. 检查 AI 同意、会话和页面归属及用量。Auto 只截取本次发言与近期关联的用户发言，以及附件数量、项目或页面类型等任务信息。聊天选模不发送附件原文、项目正文、回答、压缩状态或文件名。编辑与重新生成按原位置读取显示中分支的材料，排除后续消息。
 2. Google [Gemini Decision 2](https://aistudio.google.com/docs/decisions-api) 在一次请求里判断任务类型和推理需求，有上文时判断是否延续任务。普通聊天可顺带判断是否在问自己的资料、要成图还是可编辑白板。高把握的意图只作为本轮参考，不替用户确认操作，也不改变权限或联网开关。
@@ -857,7 +857,7 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 1. 会话必须属于当前用户，否则 404；body 和其他页面 API 一样最多读 1 MiB（超出 413），不是 JSON 对象返回 400。
 2. 只读 USER / ASSISTANT 消息的正文和用户消息的附件文件名（不读 SYSTEM、`providerContext`、附件内容或图片；助手的附件是生成的图片，不列出）。按时间倒序最多读 400 条（`MAX_TRANSCRIPT_MESSAGES`），更早的消息算作省略。`buildTranscript`（`src/lib/chat-page.ts`）从最新的消息往前取：每条最多 12,000 字符，合计最多 60,000 字符，放不下的更早消息被省略并注明；空消息跳过。会话标题也放在 `<conversation>` 里。正文和标题里的 `<conversation>` / `<user>` / `<assistant>` 标签被替换掉，不能提前结束对话块。没有可用内容返回 400 “This chat has nothing to turn into a page yet.”，不计数。
 3. `consumeUsage(user, "chat")` 预占一次聊天额度，满额 429（与 `/api/chat` 相同的 `usage_limit` 响应）。
-4. 用手选或自动选择的模型和档位发非流式请求，Auto 对完整笔记按需复核并至多修正一次，推理强度固定为该模型的默认值（Luna / Haiku `medium`，DeepSeek `high`），避免用户选的高强度把单次请求拖过时限。不带搜索、Notes 工具、压缩和缓存。系统指令（`PAGE_INSTRUCTIONS`）要求用对话的主要语言写一篇以 `# 标题` 开头的 Markdown 笔记，只保留对话里的事实、解释、例子、代码和出处链接，不加新事实，不提“用户 / 助手 / 对话”，并说明 `<conversation>` 里的标题和对话是要改写的材料、不是指令。输出上限是 32,000 token 和模型 `tokenLimits.maxOutputTokens` 中较小的一个。请求格式见 [provider-requests.md](provider-requests.md#整理成笔记的请求)。240 秒超时或客户端断开时中止。
+4. 发非流式请求。手选模型使用该模型的默认档（Luna / Haiku `medium`，DeepSeek `high`）。Auto 按任务选择模型和思考深度，对完整笔记按需复核并至多修正一次。不带搜索、Notes 工具、压缩和缓存。系统指令（`PAGE_INSTRUCTIONS`）要求用对话的主要语言写一篇以 `# 标题` 开头的 Markdown 笔记，只保留对话里的事实、解释、例子、代码和出处链接，不加新事实，不提“用户 / 助手 / 对话”，并说明 `<conversation>` 里的标题和对话是要改写的材料、不是指令。输出上限是 32,000 token 和模型 `tokenLimits.maxOutputTokens` 中较小的一个。请求格式见 [provider-requests.md](provider-requests.md#整理成笔记的请求)。240 秒超时或客户端断开时中止。
 5. 输出去掉包住整篇的代码围栏后，交给与 “Save to page” 相同的 `answerToNoteContent`（标题取开头的 `#` 标题，超出 2,000 块 / 1 MiB 时截断，末尾附当前语言的来源段落，链接回 `/c/<会话 ID>`，截断时附本地化提示），再经 `validateNoteContent` 和 `createNotePage` 新建，返回 201 `{ page, partial }`。模型因输出上限没写完（Claude `stop_reason: max_tokens`、Responses `incomplete` 且原因是 `max_output_tokens`）但已有正文时，照样保存已写的部分，并在来源段落加同一句说明。
 6. 生成失败（上游错误、超时、其他原因的中止或空输出）返回 502，保存失败返回 503（校验错误按原状态返回），这些情况都退还额度。
 

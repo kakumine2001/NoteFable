@@ -56,7 +56,8 @@ describe("image routing", () => {
     fetchMock.mockResolvedValueOnce(choice("sunburst"));
     expect(await chooseImageModel(request || "Polish this sketch", 1, undefined, { buffer, request })).toBe("sunburst");
     expect(fetchMock).toHaveBeenCalledOnce();
-    const { input } = JSON.parse(fetchMock.mock.calls[0][1].body);
+    const { input, questions } = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(questions.generator.instructions).toContain("preserve existing readable text and geometry");
     expect(input).toHaveLength(2);
     expect(input[1]).toMatchObject({ type: "image", resolution: "low", mime_type: "image/jpeg" });
     const meta = await sharp(Buffer.from(input[1].data, "base64")).metadata();
