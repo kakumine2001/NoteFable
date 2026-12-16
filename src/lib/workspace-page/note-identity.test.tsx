@@ -386,6 +386,45 @@ it("resets Split View and its page picker on cross-tab switch and auto-opens B's
   expect(text()).not.toContain("Memo A");
 });
 
+it("falls back to a live page when the remembered split page only exists in a stale list", async () => {
+  splitViewport = true;
+  storage.set(SPLIT_STORAGE_KEY, JSON.stringify({ open: true, pageId: "noteB", ratio: 0.45 }));
+  held.set("GET /api/pages", Promise.resolve(Response.json({
+    pages: [makeSummary(makePage("B")), makeSummary(makePage("A"))], groups: [],
+  })));
+  await mountHome();
+  expect(byTestId("note-body-editor")?.textContent).toContain("Private content A");
+  expect(text()).not.toContain("Page not found.");
+});
+
+it("keeps an explicit missing link visible instead of opening an unrelated recent page", async () => {
+  splitViewport = true;
+  await mountHome();
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent("notefable:open-note", { detail: { id: "noteB" } }));
+  });
+  await settle();
+  expect(document.querySelector(".workspace-split-empty [role=alert]")?.textContent).toContain("Page not found.");
+  expect(byTestId("note-body-editor")).toBeNull();
+});
+
+it("retries a linked split page if neither the list nor the page loaded the first time", async () => {
+  splitViewport = true;
+  await mountHome();
+  for (const path of ["/api/pages", "/api/pages/noteA"]) {
+    held.set("GET " + path, Promise.resolve(Response.json({ error: "Unavailable" }, { status: 503 })));
+  }
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent("notefable:open-note", { detail: { id: "noteA" } }));
+  });
+  await settle();
+  expect(byTestId("note-body-editor")).toBeNull();
+  held.clear();
+  await act(async () => document.querySelector<HTMLButtonElement>(".workspace-split-empty .notion-error button")!.click());
+  await settle();
+  expect(byTestId("note-body-editor")?.textContent).toContain("Private content A");
+});
+
 it("does not reopen a trashed split page while the browser delays the list transition", async () => {
   splitViewport = true;
   await mountHome();

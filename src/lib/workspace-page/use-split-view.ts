@@ -78,19 +78,22 @@ export function useSplitView({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [splitHydrated, splitOpen, splitRatio, notes.activeId]);
 
-  // 初回だけ前回のページか最近編集したページを開く。明示的な選択も 1 回に数える。
+  // まだ表示していない間は、記憶したページが 404 で一覧から消えたら次の候補を試せる。
+  // 同じページの自動取得は繰り返さない。
+  const splitAutoOpenedRef = useRef<string | null>(null);
+  // 一度表示した後や明示的なリンクが 404 のときは、閉じるまで自動選択を止める。
   // ゴミ箱に移すとエディターが先に閉じ、一覧のアニメーション中は消したページがまだ残っている。
   const splitSelectionHandledRef = useRef(false);
   const selectNote = notes.select;
   useEffect(() => {
-    if (!splitActive) { splitSelectionHandledRef.current = false; return; }
+    if (!splitActive) { splitAutoOpenedRef.current = null; splitSelectionHandledRef.current = false; return; }
     if (notes.activeId) { splitSelectionHandledRef.current = true; return; }
     if (splitSelectionHandledRef.current || notes.loading || !notes.pages.length) return;
     const preferred = splitPageIdRef.current && notes.pages.some((page) => page.id === splitPageIdRef.current)
       ? splitPageIdRef.current
       : recentPages(notes.pages, 1)[0]?.id;
-    if (preferred) {
-      splitSelectionHandledRef.current = true;
+    if (preferred && splitAutoOpenedRef.current !== preferred) {
+      splitAutoOpenedRef.current = preferred;
       splitPageIdRef.current = preferred;
       void selectNote(preferred, "none");
     }
@@ -134,6 +137,7 @@ export function useSplitView({
 
   function resetSplitView() {
     splitPageIdRef.current = null;
+    splitAutoOpenedRef.current = null;
     splitSelectionHandledRef.current = false;
     if (splitHydrated) {
       saveSplitPreference({ open: splitOpen, pageId: null, ratio: splitRatio });
