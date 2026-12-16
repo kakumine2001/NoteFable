@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -129,6 +131,7 @@ import com.kakumine.notefable.data.ChatQuote
 import com.kakumine.notefable.data.CharacterState
 import com.kakumine.notefable.data.ChatProjectNote
 import com.kakumine.notefable.data.ChatProjectSummary
+import com.kakumine.notefable.data.ModelInfo
 import com.kakumine.notefable.data.NotePageSummary
 import com.kakumine.notefable.data.LocalFile
 import com.mikepenz.markdown.m3.Markdown
@@ -371,7 +374,7 @@ internal fun ChatScreen(
                 checkingSession = state.checkingSession,
                 retrySession = account.retrySession,
                 canSend = state.canStartTurn && state.filesError == null && state.importing == 0 && !state.uploadsPending,
-                modelLabel = state.selectedModel?.label,
+                modelLabel = state.selectedModel?.displayLabel(),
                 effortLabel = state.selectedReasoning?.let { reasoningLabel(it) },
                 files = state.files,
                 uploads = state.uploads,
@@ -693,9 +696,6 @@ private fun MessageList(
                 verticalArrangement = Arrangement.spacedBy(TurnGap),
             ) {
                 itemsIndexed(state.messages, key = { _, it -> it.key }) { index, message ->
-                    val modelLabel = message.modelId?.let { id -> state.models.firstOrNull { it.id == id }?.label }
-                    // 图片不是聊天模型画的：无论生成中、成功或失败，图片回答上方都不显示模型名（网页 chat-message.tsx 的 isImageAnswer）。
-                    val isImageAnswer = message.isImageAnswer
                     // 生成图片的提问不能编辑（改写后会按文字回答重做；网页 page.tsx 的 canEdit）。
                     val reply = state.messages.getOrNull(index + 1)
                     val canEdit = !(reply != null && reply.role == MessageRole.Assistant && reply.isImageAnswer)
@@ -711,7 +711,7 @@ private fun MessageList(
                                 UserTurn(message, canEdit, rejected?.text, if (rejected != null) state.rejectedEditToken else 0L)
                             } else {
                                 val turnState = if (index == state.messages.lastIndex) activeReplyCharacterState else CharacterState.Idle
-                                AssistantTurn(message, modelLabel.takeIf { !isImageAnswer }, turnState)
+                                AssistantTurn(message, message.answerModelLabel(state.models), turnState)
                             }
                         }
                     }
@@ -1255,6 +1255,17 @@ private fun Composer(
 }
 
 @Composable
+private fun ModelInfo.displayLabel(): String = if (isAuto) stringResource(R.string.model_auto) else label
+
+@Composable
+private fun UiMessage.answerModelLabel(models: List<ModelInfo>): String? {
+    if (isImageAnswer || modelId == null) return null
+    val label = models.firstOrNull { it.id == modelId && !it.isAuto }?.label ?: return null
+    val effort = reasoningEffort?.takeIf { it.isNotBlank() } ?: return label
+    return "$label · ${reasoningLabel(effort.lowercase())}"
+}
+
+@Composable
 private fun ModelPill(label: String, effort: String?, onClick: () -> Unit) {
     Row(
         Modifier.height(40.dp).clip(CircleShape).background(Sm.ModelPill).clickable(onClick = onClick)
@@ -1328,17 +1339,19 @@ private fun ModelSheet(
                 .windowInsetsPadding(WindowInsets.navigationBars),
         ) {
             SheetTitle(stringResource(R.string.model))
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 state.models.forEach { model ->
                     val isSelected = model.id == selected?.id
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(10.4.dp))
                             .background(if (isSelected) Sm.Hover else Color.Transparent)
-                            .clickable { onSelectModel(model.id) }.padding(horizontal = 13.6.dp),
+                            .selectable(selected = isSelected, role = Role.RadioButton) { onSelectModel(model.id) }
+                            .padding(horizontal = 13.6.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            model.label,
+                            model.displayLabel(),
                             modifier = Modifier.weight(1f),
                             color = Sm.Text,
                             fontSize = 17.sp,
@@ -1349,10 +1362,9 @@ private fun ModelSheet(
                 }
             }
 
-            if (selected != null && selected.reasoningEfforts.size > 1) {
-                val activeEffort = current?.takeIf { it in selected.reasoningEfforts } ?: selected.defaultReasoning
-                val activeLabel = reasoningLabel(activeEffort)
-                val activeDesc = reasoningDescription(activeEffort)
+            if (selected != null && current != null && selected.reasoningEfforts.size > 1) {
+                val activeLabel = reasoningLabel(current)
+                val activeDesc = reasoningDescription(current)
                 Row(
                     Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 12.dp, bottom = 3.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1381,7 +1393,7 @@ private fun ModelSheet(
                 ReasoningSlider(
                     provider = selected.provider,
                     efforts = selected.reasoningEfforts,
-                    current = activeEffort,
+                    current = current,
                     currentLabel = activeLabel,
                     currentDescription = activeDesc,
                     onSelect = onSelectReasoning,

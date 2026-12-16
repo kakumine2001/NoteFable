@@ -4,7 +4,7 @@ import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/
 import { getOrCreateUser } from "@/lib/auth";
 import { msg } from "@/lib/i18n/translate";
 import { outlineInput, outlineInstructions, parseOutlineReply } from "@/lib/slides/ai-prompt";
-import { generateSlidesText, readSlidesMaterial, readSlidesRequest, SLIDES_FAILED, slidesModel } from "@/lib/slides/ai-server";
+import { generateSlidesText, readSlidesMaterial, readSlidesRequest, SLIDES_FAILED, slidesModel, slidesModelId } from "@/lib/slides/ai-server";
 import { clientNetworkKey, consumeUsage, refundUsage, usageLimitResponse, type UsageTicket } from "@/lib/usage-limits";
 import { abandonUsageRequest, claimUsageRequest, completeUsageRequest, releaseUsageRequest, type UsageRequestClaim } from "@/lib/usage-requests";
 
@@ -49,9 +49,8 @@ export async function POST(request: Request) {
     const user = await getOrCreateUser();
     const material = await readSlidesMaterial(user.id, source);
     if (material instanceof Response) return material;
-    const model = slidesModel(body.model);
 
-    const claimed = await claimUsageRequest(user.id, "slides-outline", clientRequestId, { source, options, model: model.id });
+    const claimed = await claimUsageRequest(user.id, "slides-outline", clientRequestId, { source, options, model: slidesModelId(body.model) });
     if (claimed.state === "busy") {
       return NextResponse.json({ error: msg("This request is still running. Try again in a moment."), code: "request_in_progress" }, { status: 409 });
     }
@@ -65,6 +64,7 @@ export async function POST(request: Request) {
       ticket = usage.ticket;
     }
 
+    const model = await slidesModel(body.model, source, material, "outline", request.signal);
     const reply = await generateSlidesText({
       model,
       instructions: outlineInstructions(source.type),

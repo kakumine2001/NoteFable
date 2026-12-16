@@ -56,6 +56,26 @@ beforeEach(() => {
 });
 
 describe("answer-scoped edit sessions", () => {
+  it("runs a high-confidence content check before submit and leaves a correctable draft, without writing twice", async () => {
+    const reviewDraft = vi.fn().mockResolvedValueOnce("Review the requested example").mockResolvedValueOnce(null);
+    const context = ctx({ reviewDraft });
+    const one = ref(await runPageTool("propose_note_edit", edit("Weak"), context));
+    const result = await finish(one, context);
+    expect(JSON.parse(result.content)).toMatchObject({ status: "draft", applied: false, feedback: "Review the requested example" });
+    expect(db.save).not.toHaveBeenCalled();
+    expect(db.apply).not.toHaveBeenCalled();
+    const fixed = ref(await runPageTool("propose_note_edit", edit("Revised", one), context));
+    await finish(fixed, context);
+    expect(db.save).toHaveBeenCalledOnce();
+  });
+
+  it("keeps submission available if an optional review fails", async () => {
+    const context = ctx({ reviewDraft: vi.fn().mockRejectedValue(new Error("unavailable")) });
+    const one = ref(await runPageTool("propose_note_edit", edit("Ready"), context));
+    expect(JSON.parse((await finish(one, context)).content).status).toBe("proposed");
+    expect(db.save).toHaveBeenCalledOnce();
+  });
+
   it("keeps one portable strict tool set and a single serial finalization path", () => {
     const definitions = pageToolDefinitions();
     for (const tool of definitions.filter(tool => tool.name.startsWith("propose_"))) {

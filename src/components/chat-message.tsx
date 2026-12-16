@@ -17,6 +17,7 @@ import { ChatActivity } from "@/components/chat-activity";
 import type { ProgressStep } from "@/lib/chat-activity";
 import { PageProposal } from "@/components/page-proposal";
 import { isImageMimeType } from "@/lib/client-files";
+import { reasoningLabels } from "@/lib/reasoning-labels";
 import { useModels } from "@/components/models-provider";
 import { AppIcon } from "@/components/app-icon";
 import { deriveRunningCharacterActivity, type CharacterState } from "@/lib/characters";
@@ -318,9 +319,12 @@ export const ChatMessage = memo(function ChatMessage({
     : characterState === "thinking" || characterState === "responding"
       ? deriveRunningCharacterActivity(message.activity) ?? characterState
       : characterState ?? "idle";
-  const modelLabel = message.role === "ASSISTANT" && message.model && !isImageAnswer
-    ? modelOptions.find((option) => option.id === message.model)?.label
+  const modelName = message.role === "ASSISTANT" && message.model && !isImageAnswer
+    ? modelOptions.find(option => option.id === message.model && option.provider !== "auto")?.label
     : undefined;
+  const effort = message.reasoningEffort?.toLowerCase();
+  const modelLabel = modelName && effort && Object.hasOwn(reasoningLabels, effort)
+    ? `${modelName} · ${t(reasoningLabels[effort])}` : modelName;
   const retainedLabel = useExitValue(hideAssistantHeader ? null : modelLabel ?? "", 260);
   const waitingSeconds = useExitValue(shouldShowThinking && !activity.length ? activitySeconds ?? -1 : null, 260);
   const fadingWait = shouldShowImagePreview && !shouldShowActivity && waitingSeconds !== null;

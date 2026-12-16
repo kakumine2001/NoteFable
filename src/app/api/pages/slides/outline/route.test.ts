@@ -53,6 +53,22 @@ describe("/api/pages/slides/outline", () => {
     mocks.generate.mockResolvedValue({ text: "# 光合作用\n## 光反应\n- 类囊体\n## 暗反应\n- 基质", cutOff: false });
   });
 
+  it("uses the same Auto retry key when the available provider credentials change", async () => {
+    try {
+      vi.stubEnv("NOTEFABLE_MODELS", '[{"id":"claude-haiku-5-5"},{"id":"gpt-6-luna"}]');
+      vi.stubEnv("GEMINI_API_KEY", "");
+      vi.stubEnv("ANTHROPIC_API_KEY", "test");
+      for (const key of ["test", ""]) {
+        vi.stubEnv("OPENAI_API_KEY", key);
+        expect((await post({ ...topicBody, model: "auto" })).status).toBe(200);
+      }
+      expect(mocks.claim.mock.calls.map(call => call[3].model)).toEqual(["auto", "auto"]);
+      expect(mocks.generate.mock.calls.map(call => call[0].provider)).toEqual(["openai", "anthropic"]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("returns an outline for a topic, counts one message and creates no page", async () => {
     expect(maxDuration).toBe(300);
     const response = await post(topicBody);

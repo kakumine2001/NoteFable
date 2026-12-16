@@ -315,7 +315,7 @@ OPENAI_EMBEDDING_MODEL
 NOTEFABLE_SEMANTIC_SEARCH
 ```
 
-代码默认聊天模型为 `gpt-6-luna`，图片生成与编辑见[自动分流](image-flow.md#2-图片生成)，页面语义搜索嵌入模型为 `text-embedding-3-small`（可选 `text-embedding-3-small` / `text-embedding-3-large`，512 维，非法值会记录警告并回退默认；共用 `OPENAI_API_KEY` 与 `OPENAI_BASE_URL`）。`NOTEFABLE_SEMANTIC_SEARCH` 设为 `0` 或 `false` 时关闭语义搜索（退回纯关键词搜索）。Production 使用官方接入点 `https://api.openai.com/v1`。本地代码不代表已发布的线上版本；更换密钥或模型环境变量后，需要重新部署才能应用到运行中的函数。
+兼容旧客户端的默认聊天模型为 `gpt-6-luna`，图片生成与编辑见[自动分流](image-flow.md#2-图片生成)，页面语义搜索嵌入模型为 `text-embedding-3-small`（可选 `text-embedding-3-small` / `text-embedding-3-large`，512 维，非法值会记录警告并回退默认；共用 `OPENAI_API_KEY` 与 `OPENAI_BASE_URL`）。`NOTEFABLE_SEMANTIC_SEARCH` 设为 `0` 或 `false` 时关闭语义搜索（退回纯关键词搜索）。Production 使用官方接入点 `https://api.openai.com/v1`。本地代码不代表已发布的线上版本；更换密钥或模型环境变量后，需要重新部署才能应用到运行中的函数。
 
 生图服务需要 `OPENAI_API_KEY` 和 `GEMINI_API_KEY`。后者启用 Google 的 Gemini Decision 2 决策与 Nano Banana 3，前者供 Flare 和 Sunburst 使用。未配置 Gemini 密钥时沿用 `OPENAI_IMAGE_MODEL`，未指定则使用 Sunburst。已配置 Gemini 密钥时，决策不可用则选 Flare。Google 图片相关请求在未指定版本的 `GEMINI_BASE_URL` 下使用 `/v1beta/decisions` 和 `/v1beta/interactions`。指定版本的代理地址需要同时支持这两个接口。
 
@@ -351,11 +351,18 @@ GEMINI_TRANSCRIBE_MODEL
 
 开发、预览和生产环境的语音转写共用服务端 `GEMINI_API_KEY`，缺少密钥时返回 503。`GEMINI_TRANSCRIBE_MODEL` 仅覆盖整段转写的 `gemini-transcribe-1`。实时模式通过 Google 官方 v1beta 签发 `gemini-transcribe-live-1` 一次性凭证，客户端需能直连 `wss://generativelanguage.googleapis.com`。自定义代理或其他版本回退到整段转写，不绕过代理。整段语音和图片在接入点未带版本时都使用 `/v1beta/interactions`。指定版本时要确认代理支持语音转写。
 
+聊天自动选择、资料重排、草稿复核与生图选择共用开发、预览和生产各自的 `GEMINI_API_KEY` 和可选 `GEMINI_BASE_URL`。没有新增密钥。没有 Google 密钥或服务超时时跳过可选判断，模型选择按已有上下文和可用候选回退。使用代理时需支持相应版本的 Decisions 请求。
+
 ### 可用模型（`NOTEFABLE_MODELS`，可选）
 
 `src/lib/models.ts` 定义内置模型和每个模型的能力；服务器用 `NOTEFABLE_MODELS` 决定现在开放哪些，网页、Android 和 iOS 都从服务器拿这份结果（`src/lib/model-registry.ts`、`GET /api/models`）。修改 `src/lib/models.ts` 后，运行 `npx tsx scripts/gen-native-models.ts` 重新生成两端原生共用的兜底清单 `mobile/android/app/src/main/assets/models.json`。不设置时使用全部内置模型。
 
-值是一个 JSON 数组。只有写在里面的模型可用，顺序就是选择器里的顺序，第一个是默认模型：
+值是一个 JSON 数组。只有写在里面的真实模型可用，顺序就是手选顺序，第一项是兼容默认模型。
+
+- 可选的 `autoRole` 指定候选用途。通用任务用 `general`，短任务用 `fast`，图像和多来源研究用 `visual`，最高难度用 `advanced`，翻译润色可用 `writing`。新模型未指定时按通用候选处理。`manual` 仅手选。内置的 Claude Haiku 5.5 当前只开放手选，服务可用后能通过配置加入候选。
+- 只从已开放且配置了相应供应商密钥的候选中选择。服务端公开清单有可用候选且没有名为 `auto` 的真实模型时，另附 `autoModel` 供新客户端在第一行显示。它不改变 `models`、`defaultModel` 或旧客户端行为。打包用的离线清单按内置能力生成，不读取部署密钥。实际发送时再次按服务端配置筛选。
+
+示例配置如下。
 
 ```text
 NOTEFABLE_MODELS=[{"id":"gpt-6-luna"},{"id":"claude-haiku-5-5","label":"Claude","upstreamModel":"claude-haiku-5-5"}]

@@ -38,7 +38,8 @@ function DesktopModelSelect({
   const { options: modelOptions, getModelOption } = useModels();
   const currentModel = getModelOption(value);
   const currentReasoningLabel = t(reasoningLabels[reasoning] ?? reasoning);
-  const supportedEfforts = currentModel.reasoningEfforts;
+  const automatic = currentModel.provider === "auto";
+  const supportedEfforts: readonly ReasoningEffort[] = currentModel.reasoningEfforts;
   const fallbackEffort = supportedEfforts.includes(reasoning as ReasoningEffort)
     ? (reasoning as ReasoningEffort)
     : currentModel.defaultReasoning;
@@ -147,8 +148,9 @@ function DesktopModelSelect({
           aria-expanded={openPanel === "models"}
         >
           <span className="truncate">{currentModel.label}</span>
+          {automatic && <ChevronDown className="codex-model-chevron" size={16} />}
         </button>
-        <button
+        {!automatic && <button
           ref={reasoningTriggerRef}
           type="button"
           className="codex-reasoning-trigger"
@@ -164,10 +166,10 @@ function DesktopModelSelect({
             }`}
             size={16}
           />
-        </button>
+        </button>}
       </div>
 
-      {openPanel && (
+      {openPanel && (!automatic || openPanel === "models") && (
         <div
           className={`codex-model-menu fixed bottom-24 left-2 z-30 sm:absolute sm:bottom-full sm:left-0 sm:right-auto sm:mb-2 ${
             openPanel === "reasoning"
@@ -180,7 +182,7 @@ function DesktopModelSelect({
             openPanel === "models" ? handleModelMenuKeyDown : undefined
           }
         >
-          {openPanel === "reasoning" ? (
+          {openPanel === "reasoning" && !automatic ? (
             <div className="codex-advanced-panel" data-pointer-down={pointerDown}>
               <div className="codex-slider-header" aria-hidden="true">
                 <div className="codex-slider-endpoints">

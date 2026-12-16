@@ -8,7 +8,7 @@
 
 ## 主な機能
 
-- **マルチモデル AI チャット** — OpenAI・Google Gemini・Anthropic・DeepSeek を自由に切り替え。思考の深さ調整、Web 検索、音声入力、画像・ファイル添付、生成画像への視覚フォローアップ質問、会話ブランチ、カスタム指示・AI キャラクターに対応。
+- **マルチモデル AI チャット** — 自動モードでは依頼に合わせてモデルと思考の深さを選択。OpenAI・Google Gemini・Anthropic・DeepSeek のモデルを手動で選んで、思考の深さを調整することもできる。Web 検索、音声入力、画像・ファイル添付、生成画像への視覚フォローアップ質問、会話ブランチ、カスタム指示・AI キャラクターに対応。
 - **オールインワン・ワークスペース** — 会話やアイデアをブロック型**ノート**（LaTeX 数式、表、コードブロック、バックリンク、履歴、Markdown 入出力）、自由描画**ホワイトボード**（マインドマップ、PDF 取り込み・注釈、スケッチからの画像生成）、**スライド**（トピック／ノート／会話からの AI 生成、発表モード、PPTX / PDF / PNG 出力）として整理・編集。
 - **プレビュー＆取り消し付きの AI 編集** — ページやプロジェクト知識をチャットに添付できるほか、ページ内 AI アシスタントがノート・ホワイトボード・スライドの編集や新規作成を提案。差分プレビュー後の適用（または自動適用）とワンクリック取り消しに対応。
 - **画像生成・編集** — チャット内・画像モード・ホワイトボードのスケッチから画像を生成・連続編集でき、内容に応じて画像モデルを自動選択。
@@ -26,7 +26,7 @@ flowchart TB
     end
 
     subgraph Server["アプリ＆バックエンド（Vercel · Next.js 16）"]
-        Chat["チャット＆AI オーケストレーション<br/>マルチモデル · ツール · 画像モデル自動選択"]
+        Chat["チャット＆AI オーケストレーション<br/>モデルと思考の深さの自動選択 · ツール · 画像生成"]
         Workspace["ワークスペース＆検索<br/>ノート · ホワイトボード · スライド · 意味検索"]
         Account["認証・利用上限・課金<br/>ゲスト / OAuth / メール · 共通 Pro プラン"]
     end
@@ -56,7 +56,7 @@ flowchart TB
 | **Web** | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, BlockNote, Excalidraw, KaTeX |
 | **モバイル** | Android (Kotlin, Jetpack Compose, Material 3), iOS (Swift, SwiftUI), 共通の埋め込み Web エディタ |
 | **データ＆ストレージ** | Neon PostgreSQL, Prisma 7, Private Vercel Blob |
-| **AI・音声** | OpenAI, Google Gemini（チャット・画像生成／ルーティング・音声認識）, Anthropic, DeepSeek |
+| **AI・音声** | OpenAI, Google Gemini（チャット・モデル選択・資料の並べ替え・下書きの確認・画像生成・音声認識）, Anthropic, DeepSeek |
 | **認証・決済・ホスティング** | Auth.js (Google / Apple / Resend メールコード), Stripe, Google Play Billing, StoreKit 2, Vercel |
 
 ## ドキュメント

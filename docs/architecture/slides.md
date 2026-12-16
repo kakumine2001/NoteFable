@@ -107,12 +107,14 @@
 
 ### 服务端
 
+自动模式下，大纲和整套生成分别在扣除对应额度后按任务选择模型与推理深度。大纲去重用原始偏好 `auto`，同一请求不因最终模型不同而重新扣次数。整套保存前，Decision 2 可把正文、备注与对应大纲要点和来源摘录逐页核对。只补写缺页和明确标记的页，合并为一轮。纯语义修正最多 18 秒，结果无效或只有标题时保留原稿。原有缺页的 60% 下限和部分交付提示不变。
+
 
 - **形状与上限**（`src/lib/slides/ai-wizard.ts`，画面和服务端共用，不依赖 prisma / DOM；主题 ID 列表拆至 `src/lib/slides/theme-ids.ts`，避免校验时拖入 `themes.ts` 与 `model.ts`）：
   - 来源 `source`：`{ type: "topic", topic }`（1–2,000 字符，`MAX_TOPIC_CHARS`，换行并成空格）、`{ type: "notes", pageIds, instructions? }`（1–5 篇，`MAX_MESSAGE_NOTES`；可选额外 `instructions` ≤ 2,000 字符，在提示词里置于 `<user_instructions>`，与 `<material>` 内的私有笔记严格隔离）、`{ type: "chat", sessionId }`。
   - 选项 `options`（省略的项取默认值，值不对返回 400）：`pageCount`（`"auto"` 或含封面的总页数 3–30）、`tone`（auto / professional / casual / academic / persuasive）、`audience`（一行，≤ 200）、`language`（`"auto"`＝跟随材料或主题，或 17 种界面语言代码）、`wording`（condense 精简 / keep 保留原文）、`theme`（8 个主题之一 + light / dark）、`generateImages`（布尔值，默认 `false`）。
   - 大纲 `outline`：`{ title, slides: [{ title, points }] }`，不含封面；1–29 页，标题 1–200，每页最多 12 条要点、每条 ≤ 500（空要点丢弃）。
-- **接口**（`runtime = "nodejs"`，`maxDuration = 300`，请求体 ≤ 1 MiB；`model` 经 `normalizeModel`）：
+- **接口**（`runtime = "nodejs"`，`maxDuration = 300`，请求体 ≤ 1 MiB；`model` 为可用模型 ID 或 `auto`）：
   - `GET /api/pages/slides/outline` → `{ scope }`（`Cache-Control: private, no-store`）：由用户 ID 哈希出的值，向导用它按用户隔离本机草稿（浏览器拿不到用户 ID）。
   - `POST /api/pages/slides/outline` `{ source, options, model?, clientRequestId }` → 200 `{ outline, partial? }`，不建页。
   - `POST /api/pages/slides/deck` `{ source, options, outline, model?, clientRequestId, groupId?, parentId? }` → 201 `{ page, partial?, imageTasks? }`（页面摘要；开启 `generateImages` 且存在待配图页时返回 `imageTasks: [{ slideId, elementId, slideTitle, prompt }]`）；同一 `clientRequestId` 已建过时 200 `{ page, imageTasks? }`（需要配图时用 `readOwnedPage` 单条 SQL 重读页面和 Deck，从同一版本返回页面摘要和仍待配图的任务，已配好图的不重复返回。并发建页撞到相同 ID 后的重试也遵守这一规则），该页在 Trash 里则 404 “These slides were moved to the trash.”。

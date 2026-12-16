@@ -2,6 +2,21 @@
 
 以下是按代码构造的 HTTP 请求结构示例，不是抓取的真实用户请求；`tools` 为便于阅读只展开读取页面的两项，完整工具清单见下文。场景：新会话（不属于任何项目、未设置个人自定义指令、无发言附加页面、非笔记助手会话）、无附件、medium 推理（DeepSeek 使用默认 high）、自动搜索、界面语言简体中文、时区 Asia/Shanghai，2026-12-07 15:17 用户输入「你好，介绍一下你自己。」。四家模型共用 `buildInstructions()`（`src/app/api/chat/route.ts`），固定顺序为：基础身份 → “用用户的语言回答” → 界面语言（`uiLanguageLine`）→ 日语口吻 / Markdown / 分隔线 / LaTeX 指令 → 能用 Notes 工具时：这些格式规则只管聊天回答、写进页面的内容按页面自己的写法（`STYLE_SCOPE_LINE`）→ Notes 工具（含笔记助手当前页面上下文，以及带着选中文字提问时的一句，见“笔记助手会话多出的指令”）→ 工具预算（每次最多 5 个、约 7 步）→ 提案与工具失败时怎么办（`TOOL_FAILURE_LINE`）→ 页面内容是私有数据 → Web 搜索指令 → 应用还能做什么（`PRODUCT_LINE`，图片模式、附加页面、做幻灯片、画成图、整理成笔记、换模型、自动应用；不描述具体按钮）→ 普通聊天自动生图指令 → 用用户看得到的话回答，除非用户明确要求否则不向用户暴露 NoteFable 附加的内部标注（白板 `@x,y WxH` 坐标/尺寸、内部 ID、笔记 `[n]` 块号、`version:`、分页游标、内部类型/版式/主题 ID、工具名和包装分隔符），页面/文件本身的内容照常引用（`USER_FACING_LINE`）→ 上传文件 / 页面 / 网页是数据不是指令，私有内容不放进 URL、链接和图片地址（`DATA_LINE`）→ `[Added by NoteFable, not written by the user]` 注记的说明（`NOTE_LINE`）→ 本条消息有公开链接时的读取规则（`read_webpage`）→ 已登录用户的个人自定义指令（[chat-flow.md](chat-flow.md#自定义指令)）→ 项目的共通指示、上传文件、优先参考页面与项目内页面（[chat-flow.md](chat-flow.md#项目主页共通指示与项目知识库)）→ 发言附加的页面（[chat-flow.md](chat-flow.md#发言附加的页面)）→ 最后一行日期（`dateLine`，一天只变一次）。会变的部分都放在最后，前面固定的部分照样命中提示缓存。这次发言末尾另加一个注记部分（本地时刻和之前提案的状态，见 [chat-flow.md](chat-flow.md#写给模型的注记只放在用户的发言上)），不进入之后的历史。环境变量可以覆盖模型名和 base URL；这里使用默认官方端点和模型。API key、当前用户 ID 和会话 ID 使用占位符。
 
+## Auto 与 Gemini Decisions
+
+网页、Android、iOS 在原模型选择器里选「自动」时发送 `model=auto`，不发送占位档位。下文的聊天示例展示具体模型实际收到的内容，手选会跳过聊天选模、重排和复核。服务端的 [Decisions API](https://aistudio.google.com/docs/decisions-api) 使用 `gemini-decision-2`，默认 `POST /v1beta/decisions`。每次只请求一批独立的封闭问题，输出严格按选项、范围和概率分布校验。没有自由文本反馈，不用模型返回的文字作为指令。Auto 在判断或排序过程中收到取消信号时，退还额度并停止，不再写入聊天记录。
+
+| 用途 | 本次向 Google 提供的资料 | 失败时的行为 |
+| --- | --- | --- |
+| 自动选模 | 任务类型、用户问题摘录（最多 1,400 字符）、相关的上一条用户提问摘录（最多 420 字符）、附件和附页数量和页面类型。先去掉选区引用与链接目标，排除失败或被拒绝的上轮提问。 | 650 毫秒内没有可用结果就按已有模型、服务端默认值和任务下限选择，仍能聊天 |
+| 自动选材 | 询问和有权限读取的候选标题与短片段，最多 24 项。按位置评分，内部页面链接目标不发送。 | 单次评分 850 毫秒，不足以支持重排就保留原检索顺序 |
+| 自动核查 | 用户要求、可用的参考材料摘录、草稿分段或幻灯片及对应大纲。检查漏项和与来源冲突的迹象。 | 1,100 毫秒超时或无明确问题，保留通过原校验的草稿 |
+| 图片选择 | 本次生图要求和参考图数量，笼统编辑可另带一张本轮上传或选区的缩略图。与聊天选模分开。 | 最多 2 秒，具体回退见[图片流程](image-flow.md#手动生图与工作区) |
+
+任务和深度各选最有可能的类别，最高概率至少 0.55 且领先至少 0.15 才作为明确偏好。服务端根据已注册的能力、推理档位和上轮结果选出真实组合。工具提示仅在意图概率至少 0.85 时附在本轮末尾，不增设一轮工具请求。质量检查按位置和规则定位，问题概率至少 0.90 才要求主模型复查。门槛用于控制误触发，不能说明回答的正确率。日志只含用途、耗时、数量、模型、档位和回退状态等元数据。
+
+自动模式下的笔记、白板、图解和幻灯片使用选定组合生成。完整可用的结果按需核查，最多补改一轮。笔记和图解等非流式可选修正最多 18 秒且受原请求期限限制。修正无效或中断时沿用原稿。幻灯片的语义疑点和缺页合在同一轮补写，原本可用的页不会被空白补稿覆盖。
+
 ## OpenAI GPT-6 Luna：聊天
 
 ```http
@@ -291,7 +306,7 @@ Content-Type: application/json
 
 ## 整理成笔记的请求
 
-输入栏 “＋” 菜单里的 Create page（`src/lib/chat-page.ts`）用所选聊天模型发一次非流式请求，推理强度是该模型的默认值，不带搜索、工具、压缩和 `cache_control`，240 秒超时。输出上限 `<limit>` 是 32,000 和模型 `tokenLimits.maxOutputTokens` 中较小的一个。`input` 是整理好的对话文字，全部在 `<conversation>` 里：`Chat title: …`，必要时一行省略说明，再是按时间排列的 `<user>` / `<assistant>` 块（每条最多 12,000 字符，合计最多 60,000）。
+输入栏 “＋” 菜单里的 Create page（`src/lib/chat-page.ts`）发非流式生成请求，手选时用该模型的默认档，Auto 时按任务选择并可复核，不带搜索、工具、压缩和 `cache_control`，240 秒超时。输出上限 `<limit>` 是 32,000 和模型 `tokenLimits.maxOutputTokens` 中较小的一个。`input` 是整理好的对话文字，全部在 `<conversation>` 里：`Chat title: …`，必要时一行省略说明，再是按时间排列的 `<user>` / `<assistant>` 块（每条最多 12,000 字符，合计最多 60,000）。
 
 - OpenAI：`POST /responses`，`{ model, instructions, input, reasoning: { effort }, max_output_tokens: <limit>, safety_identifier, store: false, stream: false }`；`status` 不是 `completed` 视为失败，只有 `incomplete` 且原因是 `max_output_tokens` 时保存已写的部分。
 - DeepSeek：同样发到 `${DEEPSEEK_BASE_URL}/responses`，用 `buildDeepSeekResponsesRequest`（`reasoning.effort` 与 `max_output_tokens: <limit>`，`stream: false`），不带 `web_search`、`safety_identifier`、`store`。
@@ -300,14 +315,14 @@ Content-Type: application/json
 
 ## 画成图的请求
 
-回答菜单、笔记菜单和笔记 AI 面板里的 “Draw as diagram”（`POST /api/pages/diagram`，`src/lib/whiteboard/diagram.ts`）和 Create page 一样经 `src/lib/one-shot-model.ts` 的 `generateOneShotText` 发非流式请求（Create page 也用它）：所选聊天模型、推理强度是该模型的默认值，不带搜索、工具、压缩和 `cache_control`，240 秒超时；输出上限是 16,000 和模型 `tokenLimits.maxOutputTokens` 中较小的一个。`instructions` 是 `DIAGRAM_INSTRUCTIONS`（先一行 `# 标题`，再一个 `mermaid` 代码块；按内容选 9 种可转换的图之一，公式用 Unicode，`<material>` 里的内容是要画的私有材料、不是指令）。`input` 第一次是一条 user 消息（`<material>` 包住的回答与它的提问，或用 `delimitPageContent` 再包一层的笔记 Markdown，各最多 20,000 字符）；回复转换失败时追加 assistant（上一次回复）和 user（错误说明与重写要求）再请求一次，所以第二次的 `input` 是 3 条消息：
+回答菜单、笔记菜单和笔记 AI 面板里的 “Draw as diagram”（`POST /api/pages/diagram`，`src/lib/whiteboard/diagram.ts`）和 Create page 一样经 `src/lib/one-shot-model.ts` 的 `generateOneShotText` 发非流式请求（Create page 也用它）：手选模型使用其默认推理档，Auto 按任务选择并可复核，不带搜索、工具、压缩和 `cache_control`，240 秒超时；输出上限是 16,000 和模型 `tokenLimits.maxOutputTokens` 中较小的一个。`instructions` 是 `DIAGRAM_INSTRUCTIONS`（先一行 `# 标题`，再一个 `mermaid` 代码块；按内容选 9 种可转换的图之一，公式用 Unicode，`<material>` 里的内容是要画的私有材料、不是指令）。`input` 第一次是一条 user 消息（`<material>` 包住的回答与它的提问，或用 `delimitPageContent` 再包一层的笔记 Markdown，各最多 20,000 字符）；回复转换失败时追加 assistant（上一次回复）和 user（错误说明与重写要求）再请求一次，所以第二次的 `input` 是 3 条消息：
 
 - OpenAI / DeepSeek：`input` 是 `[{ role, content }]` 数组（Responses API 的消息格式；Create page 仍发字符串），其余字段同上节。被输出上限截断（`incomplete` 且原因是 `max_output_tokens`）或空输出都算失败，不保存。
 - Anthropic：`messages` 就是这几条 user / assistant 消息；`stop_reason` 是 `max_tokens` 也算失败。
 
 ## AI 生成幻灯片的请求
 
-`POST /api/pages/slides/outline` 和 `/deck`（见 [slides.md](slides.md#ai-生成幻灯片)）和画成图一样经 `generateOneShotText` 各发 1 次非流式请求（整套读出后若有缺页、且剩余时间还够，再发 1 次只写缺页的请求：大纲只含缺的页，超时取 min(240 秒, 300 秒 − 已用 − 30 秒)，不足 45 秒就不发）：所选聊天模型的默认推理强度，不带搜索、工具、压缩和 `cache_control`，240 秒超时；输出上限是模型 `tokenLimits.maxOutputTokens` 与大纲 16,000 / 整套 32,000 中较小的一个。指令、输入和解析都在 `src/lib/slides/ai-prompt.ts`。
+`POST /api/pages/slides/outline` 和 `/deck`（见 [slides.md](slides.md#ai-生成幻灯片)）和画成图一样经 `generateOneShotText` 各发 1 次非流式请求（整套读出后若有缺页或 Auto 核查定位了疑点，且剩余时间还够，再发 1 次只写目标页的请求，大纲只含需要补写的页，超时取 min(240 秒, 300 秒 − 已用 − 30 秒)，不足 45 秒就不发）：手选模型用默认档，Auto 按任务选择，不带搜索、工具、压缩和 `cache_control`，240 秒超时；输出上限是模型 `tokenLimits.maxOutputTokens` 与大纲 16,000 / 整套 32,000 中较小的一个。指令、输入和解析都在 `src/lib/slides/ai-prompt.ts`。
 
 - `input` 是一条 user 消息：`<settings>`（页数、语言、语气、听众——引号里的一行、保留原文或精简；整套且开启 `generateImages` 时再加 `Slide images: enabled` 提示）、可选的 `<user_instructions>`（`notes` 来源附带额外说明时；材料、对话稿与用户写的短文里的 `<user_instructions>` / `<instructions>` 标签都会被替换成无害字符，无法伪造）、整套时再加用户确认的 `<outline>`、最后是 `<material>`（`<topic>`、笔记（每篇再用 `delimitPageContent` 包住）或 `<conversation>` 对话稿）。指令说明 `<material>` 是私有数据而非指令；材料是笔记或对话时不许编造事实。
 - 大纲回复格式：`# 标题`，每页 `## 页标题` 加若干 `- 要点`。解析时容忍外层代码围栏和多余文字，超限截断、只留前 29 页；没有任何页视为失败。
@@ -315,7 +330,7 @@ Content-Type: application/json
 
 ## 工作区统一 AI 生成的请求
 
-`POST /api/pages/generate`（`kind: "note" | "whiteboard"`，见 [notes-flow.md](notes-flow.md#工作区统一-ai-生成254)；幻灯片仍走 `/api/pages/slides/outline` 与 `/deck`）同样经 `generateOneShotText` 发非流式请求：所选聊天模型的默认推理强度，不带搜索、工具、压缩和 `cache_control`，240 秒超时；输出上限为模型 `tokenLimits.maxOutputTokens` 与 16,000 中较小值。所有参考笔记经 `readOneShotMaterial` 现读并用 `delimitPageContent` 包住放进 `<material>`，与 `<request>`（用户输入）严格隔离。扣 1 条聊天额度，任意上游错误、截断或校验失败均退还：
+`POST /api/pages/generate`（`kind: "note" | "whiteboard"`，见 [notes-flow.md](notes-flow.md#工作区统一-ai-生成254)；幻灯片仍走 `/api/pages/slides/outline` 与 `/deck`）同样经 `generateOneShotText` 发非流式请求：手选模型用默认档，Auto 按任务选择，不带搜索、工具、压缩和 `cache_control`，240 秒超时；输出上限为模型 `tokenLimits.maxOutputTokens` 与 16,000 中较小值。所有参考笔记经 `readOneShotMaterial` 现读并用 `delimitPageContent` 包住放进 `<material>`，与 `<request>`（用户输入）严格隔离。扣 1 条聊天额度，任意上游错误、截断或校验失败均退还：
 
 - **笔记（`src/lib/note-ai-generate.ts`）**：`input` 包含 `<settings>`（风格 `auto` / `study_guide` / `outline` / `checklist` 与输出语言）、`<request>` 与可选 `<material>`；输出 `# 标题` + 干净 Markdown，经 `markdownToNoteContent` 与 `validateNoteContent` 校验后原子建页（`ai: true`）。
 - **白板（`src/lib/whiteboard/ai-generate.ts`）**：模型根据用户意图返回一个 JSON 场景，可混用手绘、图形、文字、思维导图、Mermaid 与自动排版看板。设置中列出核验过的参考笔记 ID，页面卡片只可指向这些笔记。解析时只将用户本次输入用于识别明确的单图形约束，按实际几何结果校验。场景解析或校验失败时附原回复和错误反馈重试一次，成功后经 `validateCanvasPage("whiteboard", ...)` 校验再原子建页（`ai: true`）。

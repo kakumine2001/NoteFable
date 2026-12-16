@@ -18,6 +18,7 @@
     <string name="request_failed">요청 실패: %1$s</string>
     <string name="check_connection">네트워크 연결을 확인한 후 다시 시도해 주세요.</string>
     <string name="model">모델</string>
+    <string name="model_auto">자동</string>
     <string name="model_and_reasoning">모델 및 추론</string>
     <string name="reasoning">추론</string>
     <string name="reasoning_effort">추론 강도</string>

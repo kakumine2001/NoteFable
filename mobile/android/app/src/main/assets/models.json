@@ -1,4 +1,15 @@
 {
+  "autoModel": {
+    "id": "auto",
+    "label": "Auto",
+    "provider": "auto",
+    "supportsImageInput": true,
+    "supportsWebSearch": true,
+    "reasoningEfforts": [
+      "medium"
+    ],
+    "defaultReasoning": "medium"
+  },
   "defaultModel": "gpt-6-luna",
   "models": [
     {

@@ -1,3 +1,4 @@
+import * as decisions from "@/lib/gemini-decisions";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -116,6 +117,42 @@ describe("POST /api/pages/generate", () => {
       },
       data: {},
     }));
+  });
+
+  it.each(["corrected", "unavailable", "truncated"])("repairs an Auto note once, keeping a valid draft if the correction is %s", async state => {
+    vi.stubEnv("OPENAI_API_KEY", "test");
+    const judge = vi.spyOn(decisions, "decide").mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ missing: { type: "noul", probability: 0.98 } });
+    try {
+      mocks.generate.mockResolvedValueOnce({ text: "# Original\n\nA useful draft", cutOff: false });
+      if (state === "unavailable") mocks.generate.mockRejectedValueOnce(new Error("timeout"));
+      else mocks.generate.mockResolvedValueOnce({ text: "# Checked\n\nA useful draft with an example", cutOff: state === "truncated" });
+      const response = await post({ model: "auto", kind: "note", prompt: "Summarize and include an example", clientRequestId: requestId });
+      expect(response.status).toBe(201);
+      expect(judge.mock.calls.map(args => args[0])).toEqual(["route", "review"]);
+      expect(mocks.generate).toHaveBeenCalledTimes(2);
+      expect(mocks.generate.mock.calls[1][0].input[2].content).toContain("missing requested content");
+      expect(mocks.createNote).toHaveBeenCalledOnce();
+      expect(mocks.createNote.mock.calls[0][1].title).toBe(state === "corrected" ? "Checked" : "Original");
+      expect(mocks.consume).toHaveBeenCalledOnce();
+      expect(mocks.refund).not.toHaveBeenCalled();
+    } finally {
+      judge.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("does not send anything for Auto routing or review when quota is denied", async () => {
+    const judge = vi.spyOn(decisions, "decide").mockResolvedValue(null);
+    try {
+      mocks.consume.mockResolvedValueOnce({ ok: false, message: "limit" });
+      expect((await post({ model: "auto", kind: "note", prompt: "Test", clientRequestId: requestId })).status).toBe(429);
+      expect(judge).not.toHaveBeenCalled();
+      expect(mocks.generate).not.toHaveBeenCalled();
+    } finally {
+      judge.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("generates a validated note with ai: true and deterministic pageId", async () => {

@@ -3,11 +3,12 @@ import { NextResponse } from "next/server";
 import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
 import { parseAiGenerateRequest } from "@/lib/ai-generate";
 import { getOrCreateUser, isAccountUser } from "@/lib/auth";
-import { validateCanvasPage } from "@/lib/canvas-document";
+import { canvasReadableText, extractCanvasSegments, validateCanvasPage } from "@/lib/canvas-document";
 import { MAX_PAGE_OUTPUT_TOKENS, PAGE_TIMEOUT_MS } from "@/lib/chat-page";
 import { msg } from "@/lib/i18n/translate";
-import { getModelRegistry, upstreamModelFor } from "@/lib/model-registry";
-import { getModelOption, normalizeModel } from "@/lib/models";
+import { getModelRegistry } from "@/lib/model-registry";
+import { correctDraft, reviewNote, reviewContent, reviewFeedback } from "@/lib/page-ai/content-review";
+import { selectModel } from "@/lib/auto-model";
 import { noteApiError } from "@/lib/note-api";
 import { noteGenerateInput, noteGenerateInstructions, parseGeneratedNoteReply } from "@/lib/note-ai-generate";
 import { createCanvasPage, createNotePage } from "@/lib/note-create";
@@ -106,43 +107,42 @@ export async function POST(request: Request) {
 
     const fallbackTitle = clipTitle(prompt.split("\n")[0]?.trim() || materialTitle || "Untitled", MAX_NOTE_TITLE) || "Untitled";
 
-    const registry = getModelRegistry();
-    const model = normalizeModel(parsed.model, registry);
-    const option = getModelOption(model, registry.options);
-    const upstream = upstreamModelFor(model, registry.options);
-
     const usage = await consumeUsage(user, "chat", clientNetworkKey(request));
     if (!usage.ok) return usageLimitResponse(usage, "chat");
     ticket = usage.ticket;
 
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(PAGE_TIMEOUT_MS)]);
+    const { modelOption: option, upstreamModel: upstream, reasoning, automatic } = await selectModel(getModelRegistry(), parsed.model, {
+      work: kind, message: prompt, pageCount: noteIds.length, sourceLength: materialText.length,
+    }, signal);
 
     if (kind === "note") {
       const limit = Math.min(MAX_PAGE_OUTPUT_TOKENS, option.tokenLimits?.maxOutputTokens || MAX_PAGE_OUTPUT_TOKENS);
+      const instructions = noteGenerateInstructions(Boolean(materialText));
+      const input = noteGenerateInput({ prompt, materialText: materialText || undefined, style: noteStyle, language });
+      const generation = { provider: option.provider, model: upstream, effort: reasoning, userId: user.id, maxOutputTokens: limit };
       let reply: { text: string; cutOff: boolean };
       try {
-        reply = await generateOneShotText({
-          provider: option.provider,
-          model: upstream,
-          effort: option.defaultReasoning,
-          instructions: noteGenerateInstructions(Boolean(materialText)),
-          input: noteGenerateInput({ prompt, materialText: materialText || undefined, style: noteStyle, language }),
-          userId: user.id,
-          signal,
-          maxOutputTokens: limit,
-        });
+        reply = await generateOneShotText({ ...generation, instructions, input, signal });
       } catch (error) {
         console.error("Failed to generate a note", error instanceof Error ? error.message : error);
         await refundUsage(ticket);
         return NextResponse.json({ error: NOTE_FAILED }, { status: 502 });
       }
 
-      const generated = parseGeneratedNoteReply(reply.text, fallbackTitle);
+      let generated = parseGeneratedNoteReply(reply.text, fallbackTitle);
       if (!generated) {
         await refundUsage(ticket);
         return NextResponse.json({ error: NOTE_FAILED }, { status: 502 });
       }
 
+      if (automatic && !reply.cutOff && !generated.truncated) {
+        const feedback = await reviewNote(noteGenerateInput({ prompt, style: noteStyle, language }), materialText, reply.text, signal);
+        generated = await correctDraft({ generation, instructions, input, draft: reply.text, feedback, signal }, text => {
+          const checked = parseGeneratedNoteReply(text, fallbackTitle);
+          return checked?.truncated ? null : checked;
+        }) ?? generated;
+      }
       let page;
       try {
         page = await createNotePage(user.id, generated.content, { parentId, groupId, ai: true, id: pageId });
@@ -178,7 +178,7 @@ export async function POST(request: Request) {
         reply = await generateOneShotText({
           provider: option.provider,
           model: upstream,
-          effort: option.defaultReasoning,
+          effort: reasoning,
           instructions,
           input: turns,
           userId: user.id,
@@ -197,7 +197,20 @@ export async function POST(request: Request) {
       }
 
       try {
-        const built = await parseWhiteboardReply(reply.text, allowedPages, prompt);
+        let built = await parseWhiteboardReply(reply.text, allowedPages, prompt);
+        if (automatic && !attempt && !built.trimmed && (materialText || prompt.length > 80)) {
+          const text = canvasReadableText("whiteboard", extractCanvasSegments("whiteboard", built.data));
+          if (text.trim()) {
+            const flags = await reviewContent({ request: prompt, source: materialText, units: [{ text }], signal });
+            built = await correctDraft({
+              generation: { provider: option.provider, model: upstream, effort: reasoning, userId: user.id, maxOutputTokens: limit },
+              instructions, input: turns[0].content, draft: reply.text, feedback: reviewFeedback(flags, "Board"), signal,
+            }, async corrected => {
+              const checked = await parseWhiteboardReply(corrected, allowedPages, prompt);
+              return checked.trimmed ? null : checked;
+            }) ?? built;
+          }
+        }
         sceneData = built.data;
         boardTitle = built.title;
         sceneTrimmed = built.trimmed;

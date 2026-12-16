@@ -163,7 +163,7 @@ function buildInstructions({ webSearchMode, linkCount = 0, pageTools = false, im
     ...(custom ? [custom] : []),
     // プロジェクトの共通指示（ユーザー自身の指示）と参照ノート（私的なデータ）。既定の言語・書式より優先する。
     // 後ろに添付ノートが続くときは改行で区切り、区切り行（=== End of … ===）に次の文がつながらないようにする。
-    ...(project ? [formatProjectContext(project, pageTools) + (attached ? "\n" : "")] : []),
+    ...(project ? [formatProjectContext(project, pageTools, !project.ranked) + (attached ? "\n" : "")] : []),
     ...(pageTools && (attachedNotes.some(item => item.kind === "whiteboard") || project?.notes.some(item => item.kind === "whiteboard"))
       ? ["\nWhiteboard excerpts contain only indexed text. Call read_note to inspect the board before answering about its contents, even if the excerpt has no text. Only describe images you actually received.\n"]
       : []),

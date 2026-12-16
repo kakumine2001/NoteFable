@@ -82,7 +82,7 @@ Google 登录：Google Cloud 里给 `com.kakumine.notefable` 登记的 iOS OAuth
 - **Sign in with Apple**。生产服务端已配置；服务端配置齐全时登录弹窗显示原生 Apple 按钮。服务端绑定一次性授权码和设备 nonce，按 Apple 账号 ID 延续同一账户。Apple 登录入口在 iOS；网页与 Android 继续提供原有登录选项。真机仍需验收。
 - **购买**。设置按当前窗口宽度切换单栏或侧栏加详情两栏，选中项和设置草稿跟随同一份状态。方案卡片显示店面月价，可购买、恢复及打开 App Store 订阅管理。购买、续费、退款都由服务端验证并同步，见 [billing.md](billing.md)。TestFlight 与 App Review 的 Apple 签名沙盒购买由服务端直接核验并同步，见 [deployment.md](deployment.md)。
 - **通用链接**。`Support/NoteFable.entitlements` 声明了 `applinks:app.notefable.com`，网站已提供 `public/.well-known/apple-app-site-association`（仅匹配 `/c/?*` 分享链接，由 `next.config.ts` 返回 `Content-Type: application/json`），待真机实测验证。
-- **第三方 AI 数据共享同意（指南 5.1.2(i)）**。默认未同意（存在设备 `UserDefaults` 的 `notefable.ai_consent.v3`，旧版同意未涵盖录音，升级后需重新确认）。首次触发任意 AI 功能（语音输入、聊天发送 / 重生 / 编辑重发、生图、整理成笔记、画成图、AI 生成、幻灯片向导，以及内嵌 `/note-embed` 网页编辑器里的页面 AI 助手与生图）前弹出 `AiConsentSheet`，明确告知数据将发给 OpenAI、Anthropic、Google 或 DeepSeek 并附隐私政策链接，提供「同意并继续」与「暂不使用」；用户可在「设置 → 通用」随时开关撤回。未同意期间原生请求带 `X-NoteFable-AI-Consent: denied` 头、内嵌 WebView 带 `notefable_ai_consent=denied` Cookie，服务端除硬性拦截第三方 AI 接口（返回 403 `ai_consent_required`）外，还会跳过面向 OpenAI 的语义搜索索引与向量检索（保留本地关键词搜索）。
+- **第三方 AI 数据共享同意（指南 5.1.2(i)）**。默认未同意（存在设备 `UserDefaults` 的 `notefable.ai_consent.v4`，旧版未说明 Google 会在 Auto 下选择模型和推理强度，升级后需重新确认）。首次触发任意 AI 功能（语音输入、聊天发送 / 重生 / 编辑重发、生图、整理成笔记、画成图、AI 生成、幻灯片向导，以及内嵌 `/note-embed` 网页编辑器里的页面 AI 助手与生图）前弹出 `AiConsentSheet`，明确告知数据将发给 OpenAI、Anthropic、Google 或 DeepSeek 并附隐私政策链接，提供「同意并继续」与「暂不使用」；用户可在「设置 → 通用」随时开关撤回。未同意期间原生请求带 `X-NoteFable-AI-Consent: denied` 头、内嵌 WebView 带 `notefable_ai_consent=denied` Cookie，服务端除硬性拦截第三方 AI 接口（返回 403 `ai_consent_required`）外，还会跳过面向 OpenAI 的语义搜索索引与向量检索（保留本地关键词搜索）。
 
 ## 结构
 
@@ -225,6 +225,14 @@ mobile/ios/
 `AVAudioSession` 使用播放与录音模式，支持扬声器和蓝牙耳机。`AVAudioEngine` 从开始录音起缓存单声道 16 kHz PCM16。用现有身份、语言和 AI 同意设置空体 POST `/api/transcribe/live`，通过返回的 Google 临时 WSS 地址发送 `setup`，等 `setupComplete` 后按顺序发送音频。VERBATIM 模式下 `interimInputTranscription` 替换临时片段，`inputTranscription` 追加已定稿片段。结束发送 `audioStreamEnd`。签发后连接中断时停止收音，保留已有文字供确认或取消，不重复请求计费。仅在服务明确不可用时回退到 48 kbps AAC（M4A）整段转写，权限和额度拒绝直接报错。整段上传限 4 MiB、70 秒，空录音不上传，临时文件用后删除，启动时清理残留。页面 AI 助手沿用嵌入网页的同意检查，WKWebView 仅为受信任的同源麦克风请求授权。
 
 截图场景 `chat-voice` 固定显示 0:14 和模拟波形，不访问麦克风。PR 的 `## iOS Screenshots` 可指定 `scenes: chat chat-composer chat-voice`，默认覆盖 iPhone、iPad 的浅色与深色。
+
+## 自动选择模型与推理强度
+
+模型选择器沿用输入栏的唯一入口。仅当 `GET /api/models` 或请求失败时使用的安装包清单带有独立的 `autoModel` 时，才把 Auto 放在首行。该行只显示本地化名称和选中标记，系统弹层随内容调整高度。Auto 的读图和联网能力来自清单。输入栏不显示推理副标题，弹层不显示滑块，也不发送占位的 `medium`。旧服务端没有此项时继续使用原有模型列表和默认值。
+
+没有偏好时优先使用 Auto。已手选的可用模型和档位保存在本机，旧版只调过档位时沿用原默认模型。选 Auto 时保留上次手选的档位，切回真实模型时检查它是否支持该档位。冷启动时的首条聊天等待模型列表就绪。在请求实际发出前取消，会撤销本机占位消息，恢复未发送的文字和附件，仍有效的上传凭证沿用原过期时间。已切换聊天时将未发出的改写放回输入栏，保留新输入。项目聊天、追问、编辑、重新生成、整理成笔记、画成图，以及内嵌编辑器的页面助手、工作区生成和幻灯片向导都传递当前选择。Auto 对应 `model=auto`，省略 `reasoning`。手动生图独立选用图片模型。
+
+文字回答在服务端确认前只显示角色。完成事件和历史记录的 `model`、`reasoningEffort` 只更新对应回答，按「模型名 · 本地化强度」显示，并随已保存的消息缓存。旧记录缺少强度时只显示模型名，模型下架时沿用记录中的 ID。回答和历史都不会覆盖输入栏选择。图片仍沿用图下的生图模型说明。
 
 ## 首次发送与草稿恢复
 

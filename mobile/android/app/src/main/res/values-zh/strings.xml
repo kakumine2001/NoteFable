@@ -20,6 +20,7 @@
     <string name="check_connection">请检查网络连接后重试。</string>
 
     <string name="model">模型</string>
+    <string name="model_auto">自动</string>
     <string name="model_and_reasoning">模型与思考</string>
     <string name="reasoning">思考</string>
     <string name="reasoning_effort">思考深度</string>

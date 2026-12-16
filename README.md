@@ -8,7 +8,7 @@
 
 ## Features
 
-- **Multi-model AI chat** — Switch between OpenAI, Google Gemini, Anthropic, and DeepSeek with adjustable reasoning depth, web search, voice input, image/file uploads, vision follow-ups on generated images, message branching, and custom instructions / AI characters.
+- **Multi-model AI chat** — Auto selects a model and reasoning level for each task. You can also pick OpenAI, Google Gemini, Anthropic or DeepSeek and set the reasoning level yourself. Chat supports web search, voice input, image and file uploads, visual follow-ups, branching, custom instructions and AI characters.
 - **All-in-one Workspace** — Organize ideas into rich block-based **notes** (LaTeX math, tables, code blocks, backlinks, history, Markdown import/export), freeform **whiteboards** (mind maps, PDF import/annotation, sketch-to-image), and **slide decks** (AI-generated from topics, notes, or chats; presenter mode; PPTX / PDF / PNG export).
 - **AI editing with preview & undo** — Attach pages or shared project knowledge to chat, or use the in-page AI assistant to edit or create notes, whiteboards, and slides with before/after previews (or auto-apply) and one-click undo.
 - **Image generation & editing** — Create or iteratively edit images directly in chat, image mode, or from whiteboard sketches, with automatic image-model routing.
@@ -26,7 +26,7 @@ flowchart TB
     end
 
     subgraph Server["Web App & API Server (Next.js 16 on Vercel)"]
-        Chat["Chat & AI Orchestration<br/>Multi-model · Tools · Image Routing"]
+        Chat["Chat & AI Orchestration<br/>Auto · Reasoning · Tools · Image Routing"]
         Workspace["Workspace & Search<br/>Notes · Whiteboards · Slides · Semantic Search"]
         Account["Auth, Quotas & Billing<br/>Guest / OAuth / Email · Unified Pro Plan"]
     end
@@ -56,7 +56,7 @@ flowchart TB
 | **Web** | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, BlockNote, Excalidraw, KaTeX |
 | **Mobile** | Android (Kotlin, Jetpack Compose, Material 3), iOS (Swift, SwiftUI), shared embedded web editor |
 | **Data & Storage** | Neon PostgreSQL, Prisma 7, Private Vercel Blob |
-| **AI & Voice** | OpenAI, Google Gemini (chat, image routing/generation & voice), Anthropic, DeepSeek |
+| **AI & Voice** | OpenAI, Google Gemini (chat, Auto selection, source ranking, draft checks, images and voice), Anthropic, DeepSeek |
 | **Auth, Billing & Hosting** | Auth.js (Google, Apple, Resend email code), Stripe, Google Play Billing, StoreKit 2, Vercel |
 
 ## Docs

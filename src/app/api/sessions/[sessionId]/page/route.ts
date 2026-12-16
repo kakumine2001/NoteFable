@@ -3,10 +3,11 @@ import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/
 import { getOrCreateUser } from "@/lib/auth";
 import { answerConversationUrl, answerToNoteContent } from "@/lib/answer-export";
 import { answerOrigin, isSessionId, savedAtFrom } from "@/lib/answer-export-server";
-import { buildTranscript, generatePageMarkdown, MAX_TRANSCRIPT_MESSAGES, PAGE_TIMEOUT_MS } from "@/lib/chat-page";
+import { buildTranscript, generatePageMarkdown, MAX_TRANSCRIPT_MESSAGES, MAX_PAGE_OUTPUT_TOKENS, PAGE_INSTRUCTIONS, PAGE_TIMEOUT_MS, unwrapPageMarkdown } from "@/lib/chat-page";
 import { msg } from "@/lib/i18n/translate";
-import { getModelRegistry, upstreamModelFor } from "@/lib/model-registry";
-import { getModelOption, normalizeModel } from "@/lib/models";
+import { getModelRegistry } from "@/lib/model-registry";
+import { correctDraft, reviewNote } from "@/lib/page-ai/content-review";
+import { selectModel } from "@/lib/auto-model";
 import { noteApiError } from "@/lib/note-api";
 import { createNotePage } from "@/lib/note-create";
 import { scheduleNoteEmbeddingSync } from "@/lib/note-embeddings";
@@ -59,24 +60,24 @@ export async function POST(request: Request, context: RouteContext) {
     const transcript = buildTranscript(session.title, newest.slice(0, MAX_TRANSCRIPT_MESSAGES).reverse(), earlierLeftOut);
     if (!transcript) return NextResponse.json({ error: msg("This chat has nothing to turn into a page yet.") }, { status: 400 });
 
-    const registry = getModelRegistry();
-    const model = normalizeModel(typeof body.model === "string" ? body.model : null, registry);
-    const option = getModelOption(model, registry.options);
-
     const usage = await consumeUsage(user, "chat", clientNetworkKey(request));
     if (!usage.ok) return usageLimitResponse(usage, "chat");
     ticket = usage.ticket;
 
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(PAGE_TIMEOUT_MS)]);
+    const { modelOption: option, upstreamModel: upstream, reasoning, automatic } = await selectModel(getModelRegistry(), body.model, {
+      work: "transcript", message: "Turn this conversation into a study note", sourceLength: transcript.text.length,
+    }, signal);
     let generated: Awaited<ReturnType<typeof generatePageMarkdown>>;
     try {
       generated = await generatePageMarkdown({
         provider: option.provider,
-        model: upstreamModelFor(model, registry.options),
-        effort: option.defaultReasoning,
+        model: upstream,
+        effort: reasoning,
         transcript: transcript.text,
         maxOutputTokens: option.tokenLimits?.maxOutputTokens,
         userId: user.id,
-        signal: AbortSignal.any([request.signal, AbortSignal.timeout(PAGE_TIMEOUT_MS)]),
+        signal,
       });
     } catch (error) {
       console.error("Failed to generate a page from a chat", error instanceof Error ? error.message : error);
@@ -85,13 +86,29 @@ export async function POST(request: Request, context: RouteContext) {
     }
 
     // 出力の上限で途中まで書いて止まったページも保存し、末尾が欠けたことを出典の段落に書く。
-    const { title, blocks } = answerToNoteContent(generated.markdown, {
-      conversationTitle: session.title,
-      conversationUrl: answerConversationUrl(answerOrigin(request), sessionId),
-      savedAt: savedAtFrom(body.savedOn),
-      cutOff: generated.cutOff,
-    }, translatorForRequest(request));
-    const content = validateNoteContent({ title, icon: null, cover: null, coverPosition: null, blocks });
+    const toPage = (markdown: string) => {
+      const { title, blocks } = answerToNoteContent(markdown, {
+        conversationTitle: session.title,
+        conversationUrl: answerConversationUrl(answerOrigin(request), sessionId),
+        savedAt: savedAtFrom(body.savedOn),
+        cutOff: generated.cutOff,
+      }, translatorForRequest(request));
+      return validateNoteContent({ title, icon: null, cover: null, coverPosition: null, blocks });
+    };
+    let content = toPage(generated.markdown);
+    if (automatic && !generated.cutOff) {
+      const feedback = await reviewNote("Summarize the conversation as a study note in its main language.", transcript.text, generated.markdown, signal);
+      content = await correctDraft({
+        generation: {
+          provider: option.provider, model: upstream, effort: reasoning, userId: user.id,
+          maxOutputTokens: Math.min(MAX_PAGE_OUTPUT_TOKENS, option.tokenLimits?.maxOutputTokens ?? MAX_PAGE_OUTPUT_TOKENS),
+        },
+        instructions: PAGE_INSTRUCTIONS, input: transcript.text, draft: generated.markdown, feedback, signal,
+      }, text => {
+        const markdown = unwrapPageMarkdown(text);
+        return markdown ? toPage(markdown) : null;
+      }) ?? content;
+    }
     // AI が書いたページなので、ページのメニューから AI の内容として報告できるようにする。
     const page = await createNotePage(user.id, content, { ai: true });
     scheduleNoteEmbeddingSync(user.id, [page.id]);

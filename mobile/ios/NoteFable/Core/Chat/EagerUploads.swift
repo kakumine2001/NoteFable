@@ -190,6 +190,24 @@ final class EagerUploads {
         return tickets
     }
 
+    // A canceled send that never reached the server still owns its tickets.
+    // Keep their original timestamps so the normal expiry check still applies.
+    func reclaim(_ files: [LocalFile], ready: [String: FileUpload]) {
+        var unused: [String] = []
+        var restored = false
+        for file in files {
+            guard let state = ready[file.uri], let ticket = state.ticket else { continue }
+            if let current = entries[file.uri] {
+                if current.state.ticket != ticket { unused.append(ticket) }
+            } else {
+                entries[file.uri] = Entry(file: file, state: state)
+                restored = true
+            }
+        }
+        discard(unused)
+        if restored { changed() }
+    }
+
     /// 换身份：取消所有上传，删掉传好的临时文件。
     func dispose() {
         guard !entries.isEmpty else { return }

@@ -97,6 +97,15 @@ export function canReconcileTurnLocally(done: ChatStreamDone, local: { uploads: 
   return done.active && !done.versions && !done.attachments && done.proposals === 0 && !local.uploads;
 }
 
+// A differing parent or a pending history refresh prevents an ID swap,
+// but the provider and effort are already confirmed for the local answer.
+export function applyAnswerModel(messages: Message[], assistantId: string, done: ChatStreamDone): Message[] {
+  if (!done.active || (!done.model && !done.reasoningEffort)) return messages;
+  return messages.map(message => message.id === assistantId && message.role === "ASSISTANT"
+    ? { ...message, model: done.model ?? message.model, reasoningEffort: done.reasoningEffort ?? message.reasoningEffort }
+    : message);
+}
+
 // 手元の発言と回答（仮の ID）を保存済みの ID に替える。React の key（renderKey）は仮の ID のまま残し、
 // 入場アニメーションをやり直したり、開いていたメニューなどの状態を失ったりしないようにする。
 // どちらかが見つからない、または手元の発言の直前がサーバーの親と違う（それより前が保存済みに合っていない）なら

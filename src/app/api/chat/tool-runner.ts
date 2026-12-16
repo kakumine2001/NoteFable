@@ -1,4 +1,6 @@
 import sharp from "sharp";
+import { draftReviewer } from "@/lib/page-ai/draft-review";
+import { rankContext } from "@/lib/rank-context";
 import { runPageTool } from "@/lib/page-ai/tools";
 import { createPageImageBudget } from "@/lib/page-ai/adapter";
 import { PageDrafts } from "@/lib/page-ai/drafts";
@@ -92,6 +94,9 @@ export async function pageImageBudgetForInput({ provider, messages }: ImageInput
 export function createToolRunner({
   userId,
   userRequest,
+  automatic,
+  deadlineAt,
+  canCorrectDraft,
   uiLocale,
   sessionId,
   replacedIds,
@@ -106,6 +111,9 @@ export function createToolRunner({
 }: {
   userId: string;
   userRequest?: string;
+  automatic?: boolean;
+  deadlineAt?: number;
+  canCorrectDraft?: () => boolean;
   uiLocale?: Locale;
   sessionId: string;
   replacedIds: string[];
@@ -123,6 +131,7 @@ export function createToolRunner({
   const editToolNames = new Set(allAdapters().flatMap((adapter) => (adapter.edit ? [adapter.edit.tool.name] : [])));
   const pendingEditPages = new Set<string>();
   const drafts = new PageDrafts(userId, sessionId);
+  const reviewDraft = automatic && userRequest && canCorrectDraft ? draftReviewer(userRequest, canCorrectDraft) : undefined;
   let translator: Promise<Translate> | undefined;
   let imageBudget: ReturnType<typeof pageImageBudgetForInput> | undefined;
   const run: ToolRunner = async (name, args, readSignal) => {
@@ -140,6 +149,8 @@ export function createToolRunner({
     const run = await runPageTool(name, args, {
       userId,
       userRequest,
+      ...(automatic && (deadlineAt ?? Infinity) - Date.now() > 2000 ? { rankContext } : {}),
+      ...(reviewDraft ? { reviewDraft } : {}),
       drafts,
       ...(describe ? { t: await (translator ??= loadMessages(uiLocale).then(createTranslator)) } : {}),
       sessionId,

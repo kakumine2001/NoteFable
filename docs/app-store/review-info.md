@@ -53,8 +53,23 @@ Sign in with Apple, Google or an email code. Signing in syncs data and is requir
 IN-APP PURCHASE
 NoteFable Pro is a monthly auto-renewing subscription (com.kakumine.notefable.pro.monthly). Sign in (Sign in with Apple works with your own Apple ID), then open Settings > Plan > Upgrade to Pro. The same screen has Restore Purchases and links to the Terms of Use and Privacy Policy. Pro raises the AI usage limits and file storage; it does not unlock other features.
 
+AI CONSENT
+Before sending content to third-party AI providers, the app asks for explicit consent. The prompt names OpenAI, Anthropic, Google and DeepSeek and links to the Privacy Policy. Users can decline at the prompt or withdraw consent at any time in Settings > General.
+
+CHAT
+Chat defaults to Auto unless the user has picked a model. Google's Gemini Decision 2 chooses a chat model and reasoning depth based on the question, the types and number of attachments and, if needed, relevant parts of recent user messages. Auto considers only enabled models that support the request, currently from OpenAI, Google and DeepSeek.
+
+When needed, Auto can also send Google a few relevant excerpts from the user's private materials to rank by relevance. It can send a draft and supporting excerpts to Google for checking.
+
+Users can pick an available model from OpenAI, Anthropic, Google or DeepSeek and set the reasoning level themselves. This skips automatic chat selection. In either case, the selected provider receives the request and relevant context to generate the reply.
+
+IMAGES AND VOICE
+Image generation is independent of the chat model. Google uses the image prompt and the number of reference images to choose between OpenAI and Google. For this choice, Google receives smaller copies of reference images only if the prompt is ambiguous and references are available. The chosen provider receives the prompt and any reference images needed to create or edit the image.
+
+Under the same consent, voice input streams audio to Google Gemini for live transcription. If live transcription is unavailable, the app sends the full recording for transcription by Google after confirmation. Users can edit the transcript before sending a message.
+
 AI CONTENT
-Chat replies come from the OpenAI, Anthropic, Google (Gemini) or DeepSeek model the user selects, and images come from OpenAI. Voice input sends audio to Google Gemini for transcription under the same AI consent. Users can edit the transcript before sending a message. Before sending any content to third-party AI providers, the app asks for explicit user consent naming OpenAI, Anthropic, Google and DeepSeek, and users can revoke this consent at any time in Settings > General. These providers apply their own safety filters. Users can ask the assistant to read public web links they send. Supported models can also search the web. Source links open in the browser. Users can report AI content inside the app: "Report answer" in the menu of an answer, "Report AI content" on AI page proposals and on pages the AI wrote.
+Providers apply their own safety filters. Users can ask the assistant to read public web links they send. Supported models can also search the web. Source links open in the browser. Users can report AI content inside the app using "Report answer" in an answer's menu, "Report AI content" on AI page proposals and on pages the AI wrote, or "Report image" in the Workspace image preview.
 
 SHARING
 A user can publish a note, slide deck or whiteboard to a read-only web link and unpublish it at any time. There is no feed, directory, comments or messaging between users.
@@ -80,7 +95,9 @@ TestFlight → 测试信息 → Beta 版 App 描述（en-US）。反馈邮箱和
 ```text
 NoteFable is an AI study assistant with chat and a Workspace for notes, slide decks and whiteboards. You can try it without an account.
 
-Try voice input in a chat or the page assistant and edit the transcript before sending. Please also try asking questions, attaching photos or PDFs, saving answers as notes, building slides, drawing on whiteboards and searching your content. If you sign in, check that your chats and Workspace sync between your devices. Tell us about anything that is confusing or broken through TestFlight feedback.
+Ask a question in Auto without picking a model. Try a follow-up with a photo or PDF, then choose a model and reasoning level yourself. Try creating an image and editing it with a reference photo. In a chat or the page assistant, dictate a question and edit the transcript before sending.
+
+Save answers as notes, build slides, draw on whiteboards and search your content. If you sign in, check that your chats and Workspace sync between your devices. Tell us about anything that is confusing or broken through TestFlight feedback.
 ```
 
 ## 订阅

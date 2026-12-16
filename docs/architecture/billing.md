@@ -4,6 +4,8 @@ NoteFable 的收费只有一种：月额订阅 **Pro**，每月 ¥500（税込�
 
 ## 档位与上限
 
+自动选模、资料排序和可选的草稿校验或局部修正均计在原操作内，不单扣用户次数。用户主动重新生成仍按一次聊天处理。供应商按实际调用分别计费，包括 [Decisions 输入](https://aistudio.google.com/docs/pricing#gemini-decision-2) 和可选的生成修正。
+
 数值在 `src/lib/usage-plans.ts`（`USAGE_LIMITS` 次数、`USAGE_PERIODS` 计数周期、`USAGE_DAILY_LIMITS` 月上限之外的每日上限、`STORAGE_LIMITS` 文件存储上限、`MAX_STORED_FILE_BYTES` 工作区单文件上限），计数在 `src/lib/usage-limits.ts`，存储见 [database.md](database.md#usagecounter)；文件存储的用量在 `src/lib/stored-files.ts`（[database.md](database.md#storedfile)）。
 
 | 档位 | 条件 | 聊天 | 图片 | 文件存储 |

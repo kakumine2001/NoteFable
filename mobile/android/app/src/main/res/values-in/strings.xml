@@ -18,6 +18,7 @@
     <string name="request_failed">Permintaan gagal: %1$s</string>
     <string name="check_connection">Periksa koneksi Anda lalu coba lagi.</string>
     <string name="model">Model</string>
+    <string name="model_auto">Otomatis</string>
     <string name="model_and_reasoning">Model dan penalaran</string>
     <string name="reasoning">Penalaran</string>
     <string name="reasoning_effort">Tingkat penalaran</string>

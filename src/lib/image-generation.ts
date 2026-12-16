@@ -4,7 +4,7 @@ import { optionalEnv, requireEnv } from "@/lib/env";
 import { resolveImageModel } from "@/lib/image-model";
 import { IMAGE_MODELS, type ImageModel } from "@/lib/models";
 import { fitImageReference } from "@/lib/image-reference";
-import { postGeminiImageRequest } from "@/lib/image-routing";
+import { postGeminiBeta } from "@/lib/gemini-beta";
 import { MAX_GEMINI_IMAGE_TOTAL_BYTES } from "@/lib/upload-limits";
 import { stringifyJsonForProxy } from "@/lib/proxy-json";
 import { geminiInteractionError, upstreamHttpError, upstreamStreamError, type UpstreamError } from "@/lib/upstream-fetch";
@@ -204,7 +204,7 @@ async function createNanoBananaImage(
     remaining -= copy.buffer.byteLength;
   }
 
-  const response = await postGeminiImageRequest("interactions", {
+  const response = await postGeminiBeta("interactions", {
     model: IMAGE_MODELS.nano_banana,
     input,
     store: false,

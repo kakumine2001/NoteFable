@@ -99,7 +99,7 @@ import { failedStorageLimit, failedUploadMessage, type DetachedUploads } from "@
 import { isSelectionId, MAX_SELECTION_IDS, type PageSelection } from "@/lib/page-ai/types";
 import { detachSessionsFromProject } from "@/lib/session-organization-sync";
 import { readChatEventStream } from "@/lib/chat-stream";
-import { canReconcileTurnLocally, patchSessionsWithDone, reconcileTurnIds, type ChatStreamDone } from "@/lib/chat-turn-done";
+import { applyAnswerModel, canReconcileTurnLocally, patchSessionsWithDone, reconcileTurnIds, type ChatStreamDone } from "@/lib/chat-turn-done";
 import { deriveTurnCharacterState, type CharacterTurnOutcome } from "@/lib/characters";
 import { useDocumentHidden } from "@/lib/use-document-hidden";
 import { runTransition } from "@/lib/view-transition";
@@ -1174,6 +1174,10 @@ export default function Home() {
         if (activeMessagesKey() === sessionKey) flushSync(commit);
         else commit();
         chatStream.store.remove(sessionKey, assistantMessageId);
+      } else if (sameIdentity() && done?.active && done.sessionId === resolvedSessionId && !streamFailed) {
+        // Reruns and turns with files or proposals cannot always merge IDs
+        // locally. Show the confirmed model even if history refresh fails.
+        updateCachedMessages(sessionKey, current => applyAnswerModel(current, assistantMessageId, done));
       }
       return { sessionId: resolvedSessionId, streamFailed, done };
     } finally {
@@ -1780,7 +1784,7 @@ export default function Home() {
         role: "USER",
         content: userContent,
         model,
-        reasoningEffort: reasoning.toUpperCase(),
+        reasoningEffort: selectedModel.provider === "auto" ? null : reasoning.toUpperCase(),
         attachments: allSubmittedFiles.map(({ id, file, previewUrl }) => ({
           id,
           filename: file.name,
@@ -1803,7 +1807,7 @@ export default function Home() {
           role: "ASSISTANT",
           content: "",
           model: imageGenerationMode ? null : model,
-          reasoningEffort: reasoning.toUpperCase(),
+          reasoningEffort: selectedModel.provider === "auto" ? null : reasoning.toUpperCase(),
           isGeneratingImage: imageGenerationMode,
           isImageTurn: imageGenerationMode,
         },
@@ -1848,7 +1852,7 @@ export default function Home() {
     body.append("restoreOnFailure", "1");
     body.append("message", userContent);
     body.append("model", model);
-    body.append("reasoning", reasoning);
+    if (selectedModel.provider !== "auto") body.append("reasoning", reasoning);
     appendChatTarget(body, { sessionId: requestSessionId, projectId: newChatProjectId });
     body.append("uploads", JSON.stringify(uploadedTickets));
     if (submittedPages.length) body.append("pages", JSON.stringify(submittedPages.map((page) => page.id)));
@@ -1874,7 +1878,7 @@ export default function Home() {
       imageBody.append("restoreOnFailure", "1");
       imageBody.append("prompt", userContent);
       imageBody.append("model", model);
-      imageBody.append("reasoning", reasoning);
+      if (selectedModel.provider !== "auto") imageBody.append("reasoning", reasoning);
       appendChatTarget(imageBody, { sessionId: requestSessionId, projectId: newChatProjectId });
       imageBody.append("uploads", JSON.stringify(uploadedTickets));
       // 画像生成 API は完成画像だけを JSON で返す。
@@ -2113,7 +2117,7 @@ export default function Home() {
     replaceCachedMessages(sessionId, [
       ...before.slice(0, index),
       ...(editedUserMessageId ? [{ ...target, id: editedUserMessageId, content, versions: undefined }] : []),
-      { id: assistantMessageId, role: "ASSISTANT", content: "", model, reasoningEffort: reasoning.toUpperCase() },
+      { id: assistantMessageId, role: "ASSISTANT", content: "", model, reasoningEffort: selectedModel.provider === "auto" ? null : reasoning.toUpperCase() },
     ]);
     const startedAt = Date.now();
     const controller = new AbortController();
@@ -2122,7 +2126,7 @@ export default function Home() {
     const body = new FormData();
     body.append("sessionId", sessionId);
     body.append("model", model);
-    body.append("reasoning", reasoning);
+    if (selectedModel.provider !== "auto") body.append("reasoning", reasoning);
     body.append(kind, messageId);
     if (kind === "edit") body.append("message", content);
 

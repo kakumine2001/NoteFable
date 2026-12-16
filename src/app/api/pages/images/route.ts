@@ -139,7 +139,9 @@ export async function POST(request: Request) {
     let image: string | undefined;
     let lastError: unknown;
     const deadline = Date.now() + TOTAL_UPSTREAM_BUDGET_MS;
-    const model = await chooseImageModel(modelPrompt, referenceImage ? 1 : 0, request.signal);
+    const model = referenceImage
+      ? await chooseImageModel(modelPrompt, 1, request.signal, { buffer: referenceImage.buffer, request: prompt })
+      : await chooseImageModel(modelPrompt, 0, request.signal);
     for (let attempt = 0; attempt < ATTEMPTS && !image; attempt++) {
       if (request.signal.aborted) break;
       const remainingMs = deadline - Date.now();

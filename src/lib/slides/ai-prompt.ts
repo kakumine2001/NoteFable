@@ -355,7 +355,7 @@ export type DeckReplyParse = {
 // 位置で組む。数が違うときは順序を保ったまま MIN_PAIR_SCORE 以上の組だけを組む（ずれたまま題名と本文を組まない）。
 // 大綱に無い塊は捨て、読めなかった枚は要点で埋める。
 // 読めた枚が minShare（既定 6 割）未満なら null（読めなかった枚を書き直してもらってから判断するときは 0 を渡す）。
-export function parseDeckReply(raw: string, outline: SlidesOutline, options?: { generateImages?: boolean; minShare?: number }): DeckReplyParse | null {
+export function parseDeckReply(raw: string, outline: SlidesOutline, options?: { generateImages?: boolean; minShare?: number; requireBodyAt?: ReadonlySet<number> }): DeckReplyParse | null {
   const { blocks, ended } = deckBlocks(raw);
   const planned = outline.slides.slice(0, MAX_OUTLINE_SLIDES);
   if (!blocks.length || !planned.length) return null;
@@ -398,7 +398,9 @@ export function parseDeckReply(raw: string, outline: SlidesOutline, options?: { 
     }
     // 利用者が確かめた大綱の題名を使う。
     const block = blocks[j];
-    const body = withoutRepeatedTitle(trimLines(block.body), slide.title).join("\n") || points;
+    const generatedBody = withoutRepeatedTitle(trimLines(block.body), slide.title).join("\n");
+    if (!generatedBody && options?.requireBodyAt?.has(index)) missing.push(index);
+    const body = generatedBody || points;
     const imagePrompt = keepImages ? sanitizeImagePrompt(block.image) : undefined;
     return { title: slide.title, body, notes: trimLines(block.notes).join("\n"), ...(imagePrompt ? { imagePrompt } : {}) };
   });

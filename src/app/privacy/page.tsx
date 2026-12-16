@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function PrivacyPage() {
   return (
-    <LegalPage title="Privacy Policy" updatedLabel="Last updated: December 16, 2026">
+    <LegalPage title="Privacy Policy">
       <LegalSection title="1. About NoteFable">
         <p>
           NoteFable is a personal AI study assistant with chat and a Workspace for your notes, slide decks and whiteboards, available at
@@ -105,18 +105,26 @@ export default function PrivacyPage() {
             <strong>Public links you send.</strong> When the assistant reads a public link in your message, we send the web address,
             including its query parameters, to <a href="https://www.tavily.com/">Tavily</a> to extract the page text. This can happen even
             when web search is off. Tavily may request the page and follow redirects. We don’t send Tavily your browser cookies,
-            the rest of your message or your chat history. We send the extracted text to your selected AI provider.
+            the rest of your message or your chat history. We send the extracted text to the AI provider answering your question.
+          </li>
+          <li>
+            <strong>Auto.</strong> Auto selects a chat model and reasoning level for you unless you choose a model yourself.
+            Google receives a short excerpt of your request, relevant recent user text and information such as attachment counts
+            and the type of task to help with this choice. The provider answering you can change between turns.
+            To prioritize relevant sources and check drafts in Auto, we may also send Google search terms, candidate page titles,
+            excerpts from project files and Workspace pages, and draft content. Picking a specific chat model skips these Auto checks.
           </li>
           <li>
             <strong>AI model providers.</strong> To answer you, the text of your message, earlier messages in that chat, and any attached images or extracted file
-            text are sent to the provider of the model you select —
+            text are sent to the provider of the model you select or that Auto selects for you —
             {" "}<a href="https://openai.com/policies/privacy-policy">OpenAI</a>,{" "}
             <a href="https://www.anthropic.com/legal/privacy">Anthropic</a>,{" "}
             <a href="https://ai.google.dev/gemini-api/terms">Google (Gemini API)</a> or{" "}
             <a href="https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html">DeepSeek</a> (DeepSeek is operated from China).
             When the assistant looks at your Workspace pages (notes, slide decks and whiteboards), the text it reads goes to that same provider; if the reply uses web search, that search also runs at
             that provider. For image generation and editing, we send your image request and the number of reference images to Google
-            to choose an image model. OpenAI or Google then receives the request, any reference images and relevant chat history
+            to choose an image model. When a request is ambiguous, Google may also receive a reduced preview of the first current upload or the selected sketch.
+            OpenAI or Google then receives the request, any reference images and relevant chat history
             to create or edit the image, independently of your chat model.
             To power meaning-based search, page titles, the text of your notes, slide decks and whiteboards, and search queries are also sent to OpenAI to create search vectors (stored in our database and deleted when the page is permanently deleted or you delete your account), whichever chat model is selected.
             For OpenAI chats we also send an internal account ID so OpenAI can apply its safety checks. Each provider handles the data under its own policy.
@@ -126,7 +134,7 @@ export default function PrivacyPage() {
             and provides analytics; <a href="https://neon.tech/privacy-policy">Neon</a> hosts the PostgreSQL database. The app and the database run in the United States (US East).
           </li>
           <li>
-            <strong>Google</strong> handles optional Google sign-in, Gemini chats and image model selection. It also generates or edits images when a Google model is selected, as described above.
+            <strong>Google</strong> handles optional Google sign-in, Gemini chats, Auto decisions and image model selection. It also generates or edits images when a Google model is selected, as described above.
             When you start voice input, your device streams audio to Google’s Gemini API as you speak. If live transcription is unavailable, we send the recording to Google when you confirm. Canceling removes the live transcript but cannot recall audio already sent.
             This applies whichever chat model you select. NoteFable does not store the audio. You can edit the transcript before sending it as a message.
             To display website icons for web search sources, your device also requests icons from Google using the site’s domain name.

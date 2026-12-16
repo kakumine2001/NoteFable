@@ -18,6 +18,7 @@
     <string name="request_failed">Échec de la requête : %1$s</string>
     <string name="check_connection">Vérifiez votre connexion et réessayez.</string>
     <string name="model">Modèle</string>
+    <string name="model_auto">Automatique</string>
     <string name="model_and_reasoning">Modèle et réflexion</string>
     <string name="reasoning">Réflexion</string>
     <string name="reasoning_effort">Niveau de réflexion</string>

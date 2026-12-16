@@ -61,7 +61,7 @@ function isRefusal(detail: string) {
   return detail === UPSTREAM_ERROR_SENTENCES.refusal || detail === LEGACY_REFUSAL_DETAIL;
 }
 
-function verifiedFailure(message: HistoryMessage) {
+export function verifiedFailure(message: Pick<HistoryMessage, "content" | "failure">) {
   // 失敗文は記録した位置と詳細が本文の末尾と一致するときだけ切り取る（本文の言い回しから失敗を推測しない）。
   return isFailureInfo(message.failure) && message.content.slice(message.failure.offset) === failureText(message.failure.detail)
     ? message.failure

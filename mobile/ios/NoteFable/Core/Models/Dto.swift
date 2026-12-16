@@ -192,6 +192,8 @@ extension MessagesResponse: Decodable {
 }
 
 struct ModelInfo: Encodable, Equatable, Sendable, Identifiable {
+    static let autoId = "auto"
+
     var id: String
     var label: String
     var provider: String = ""
@@ -199,6 +201,8 @@ struct ModelInfo: Encodable, Equatable, Sendable, Identifiable {
     var supportsWebSearch: Bool = false
     var reasoningEfforts: [String] = []
     var defaultReasoning: String = "medium"
+
+    var isAuto: Bool { id == Self.autoId && provider == "auto" }
 }
 
 extension ModelInfo: Decodable {
@@ -215,12 +219,18 @@ extension ModelInfo: Decodable {
 struct ModelsResponse: Encodable, Equatable, Sendable {
     var defaultModel: String
     var models: [ModelInfo] = []
+    var autoModel: ModelInfo? = nil
 }
 
 extension ModelsResponse: Decodable {
     init(from decoder: Decoder) throws {
         let f = try DtoFields(decoder)
-        self.init(defaultModel: try f.req("defaultModel"), models: try f.or("models", []))
+        // 旧版没有 autoModel。可选项格式不对时仍使用这次拿到的真实模型列表。
+        let auto = try? f.opt("autoModel", ModelInfo.self)
+        self.init(
+            defaultModel: try f.req("defaultModel"), models: try f.or("models", []),
+            autoModel: auto?.isAuto == true ? auto : nil
+        )
     }
 }
 

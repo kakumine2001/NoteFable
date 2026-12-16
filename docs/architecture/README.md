@@ -66,6 +66,9 @@ flowchart LR
     App --> Search
     App --> Billing
     Chat --> Neon
+    Chat -->|Auto 选模型与思考深度| Decisions["Google Gemini Decision 2"]
+    Pages -->|资料排序与草稿核查| Decisions
+    Images -->|图片模型选择| Decisions
     Chat --> OpenAI
     Chat --> DeepSeek
     Chat --> Anthropic
@@ -126,6 +129,7 @@ flowchart LR
 | `src/lib/native-apple-login.ts`、`src/app/api/native-auth/apple`、`src/app/api/auth/apple/` | iOS 原生与按配置开放的网页 Apple 登录；账户按 `appleSub` 单独识别（见 [ios-native.md](ios-native.md)） |
 | `src/lib/usage-plans.ts`、`src/lib/usage-limits.ts`、`src/lib/billing.ts`、`src/lib/google-play-billing.ts`、`src/lib/apple-app-store.ts`、`src/lib/subscription-state.ts`、`src/app/api/billing/*` | 各档位用量上限计数、Stripe 网页订阅、Google Play 订阅与 RTDN 同步、App Store 订阅（[billing.md](billing.md)） |
 | `src/lib/models.ts`、`src/lib/model-registry.ts`、`src/app/api/models/route.ts` | 内置模型能力、推理档位与 `NOTEFABLE_MODELS` 服务端模型注册表 |
+| `src/lib/auto-model.ts`、`src/lib/gemini-decisions.ts`、`src/lib/rank-context.ts`、`src/lib/page-ai/content-review.ts` | Auto 的模型和推理档位选择、资料重排与草稿检查 |
 | `src/lib/claude-image.ts` | Claude 模型图片副本压缩与尺寸控制，原图保留 |
 | `src/lib/files.ts` | 文件校验、PDF/文本抽取、图片预处理 |
 | `src/lib/chat-upload-ticket.ts`、`src/lib/chat-uploads.ts`、`src/app/api/uploads/*` | 聊天附件私有 Blob 直传凭证、归属验证、大小检查、临时文件读取与清理 |

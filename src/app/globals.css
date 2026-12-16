@@ -2095,6 +2095,11 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   color: var(--notion-text);
 }
 
+.codex-model-name:only-child {
+  gap: 0.28rem;
+  padding-inline-end: 0.55rem;
+}
+
 .codex-reasoning-trigger {
   flex: none;
   gap: 0.24rem;
@@ -2366,6 +2371,8 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 }
 
 .codex-model-options {
+  max-height: min(70dvh, 26rem);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
@@ -2373,6 +2380,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 }
 
 .codex-model-option {
+  flex: none;
   width: 100%;
   min-width: 0;
   overflow: hidden;

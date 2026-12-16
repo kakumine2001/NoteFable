@@ -18,6 +18,7 @@
     <string name="request_failed">คำขอล้มเหลว: %1$s</string>
     <string name="check_connection">กรุณาตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง</string>
     <string name="model">โมเดล</string>
+    <string name="model_auto">อัตโนมัติ</string>
     <string name="model_and_reasoning">โมเดลและการคิดวิเคราะห์</string>
     <string name="reasoning">การคิดวิเคราะห์</string>
     <string name="reasoning_effort">ระดับการคิดวิเคราะห์</string>

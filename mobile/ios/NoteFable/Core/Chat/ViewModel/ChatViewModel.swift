@@ -20,6 +20,7 @@ final class ChatViewModel {
     private let flushIntervalMs: Int
     /// 线上 /api/models 读不到（例如网站还没发布这个接口）时用的后备列表，来自安装包自带的 models.json。
     private let bundledModels: () throws -> ModelsResponse?
+    private let modelsJob = ChatJob()
     /// 草稿和引用也存进这里，App 在后台被系统杀掉后回来仍在。
     private let savedState: ChatSavedState
     /// 对账把一条消息的本地 ID（`local-N`）换成服务端 ID 时调用（会话 ID、旧 ID、新 ID）。后台聊天的对账也会调用。
@@ -183,7 +184,7 @@ final class ChatViewModel {
             onChange: { [weak self] snapshot in self?.update { $0.uploads = snapshot } }
         )
 
-        ChatJob.launch { [self] in await loadModels() }
+        modelsJob.start { [self] in await loadModels() }
         if let dataCache {
             dataCache.addWipeListener { [weak self] in self?.onCacheWiped() }
             hydrateSessions(dataCache)
@@ -931,26 +932,39 @@ final class ChatViewModel {
             return
         }
         update {
-            $0.models = response.models
-            $0.defaultModelId = response.defaultModel
+            // Auto 只有在列表外单独声明时才可选。服务端没有它时沿用旧版默认值。
+            $0.models = response.models.filter { !$0.isAuto }
+            if let auto = response.autoModel { $0.models.insert(auto, at: 0) }
+            $0.defaultModelId = response.autoModel?.id ?? response.defaultModel
+            // 旧版只拖动默认模型的滑块时没有保存模型 ID。这个档位也是手选偏好。
+            if $0.chosenModelId == nil, $0.chosenReasoning != nil {
+                $0.chosenModelId = response.defaultModel
+            }
         }
         syncUploads()
     }
 
     func selectModel(_ id: String) {
+        guard state.models.contains(where: { $0.id == id }) else { return }
         settings.modelId = id
         update { $0.chosenModelId = id }
-        // 新模型不支持当前推理强度时，退回它的默认值。
-        let reasoning = state.selectedReasoning
-        settings.reasoning = reasoning
-        update { $0.chosenReasoning = reasoning }
+        // 切到 Auto 时保留手选档位，切回真实模型后只沿用它支持的档位。
+        if let reasoning = state.selectedReasoning {
+            settings.reasoning = reasoning
+            update { $0.chosenReasoning = reasoning }
+        }
         // 换成能读图的模型后，之前不能传的图片现在开始上传。
         syncUploads()
     }
 
     func selectReasoning(_ effort: String) {
+        guard let model = state.selectedModel, !model.isAuto, model.reasoningEfforts.contains(effort) else { return }
+        settings.modelId = model.id
         settings.reasoning = effort
-        update { $0.chosenReasoning = effort }
+        update {
+            $0.chosenModelId = model.id
+            $0.chosenReasoning = effort
+        }
     }
 
     // MARK: - 附件与图片模式
@@ -1206,25 +1220,21 @@ final class ChatViewModel {
         let files = current.files
         let pages = current.attachedPages
         let imageMode = current.imageMode
-        let modelId = current.selectedModel?.id
         // 有引用时，引用块放在提问前面一起发（网页 composeQuotedMessage）。被拒时整段放回，引用回到输入栏上方。
         let quote = current.quote
         let message = ChatQuote.compose(quote: quote, body: prompt)
         let restore = Restore(text: text, files: files, pages: pages, quote: quote)
-        let request = ChatRequest(
+        let request = current.applyingModel(to: ChatRequest(
             message: message,
             sessionId: current.activeSessionId,
             projectId: current.activeSessionId == nil ? current.draftProjectId : nil,
-            model: modelId,
-            reasoning: current.selectedReasoning,
-            webSearch: current.selectedModel?.supportsWebSearch == false ? "off" : "auto",
             pages: pages.map(\.id)
-        )
+        ))
 
         let run = TurnRun(key: key, epoch: epoch, firstMessage: request.sessionId == nil ? message : nil, projectId: request.projectId)
         if files.isEmpty {
             // 提问立即出现在对话里（不等任务被调度）。
-            let turn = beginTurn(run, prompt: message, restore: restore, imageMode: imageMode, modelId: modelId)
+            let turn = beginTurn(run, prompt: message, restore: restore, imageMode: imageMode)
             launchTurn(run) { [self] in await runTurn(run, turn, request, imageMode: imageMode) }
             return
         }
@@ -1233,9 +1243,11 @@ final class ChatViewModel {
         // 附件都已经在后台传好：立即发出，凭证交给这次发送（服务端用完删掉）。
         if uploads.freshTickets(uris) != nil {
             var withUploads = request
+            var restore = restore
+            restore.unusedUploads = uploads.states
             withUploads.uploads = uploads.detach(uris)
             let sending = withUploads
-            let turn = beginTurn(run, prompt: message, restore: restore, imageMode: imageMode, modelId: modelId)
+            let turn = beginTurn(run, prompt: message, restore: restore, imageMode: imageMode)
             launchTurn(run) { [self] in await runTurn(run, turn, sending, imageMode: imageMode) }
             return
         }
@@ -1271,9 +1283,11 @@ final class ChatViewModel {
                 dropLeftNewChat(run.key)
                 return nil
             }
+            var restore = restore
+            restore.unusedUploads = uploads.states
             uploads.detach(uris)
             // 准备期间笔记不能改（按钮不可用），所以发的还是按下发送时的这组。
-            let turn = beginTurn(run, prompt: message, restore: restore, imageMode: imageMode, modelId: modelId)
+            let turn = beginTurn(run, prompt: message, restore: restore, imageMode: imageMode)
             var withUploads = request
             withUploads.uploads = tickets
             return await runTurn(run, turn, withUploads, imageMode: imageMode)
@@ -1428,8 +1442,7 @@ final class ChatViewModel {
         _ run: TurnRun,
         prompt: String,
         restore: Restore,
-        imageMode: Bool,
-        modelId: String?
+        imageMode: Bool
     ) -> Turn {
         let assistantId = nextLocalId()
         let userId = nextLocalId()
@@ -1441,11 +1454,7 @@ final class ChatViewModel {
             },
             pages: restore.pages
         )
-        let assistantMessage = UiMessage(
-            assistantId, .assistant, "", streaming: true,
-            // 图片不是聊天模型画的，回答上方不显示模型名（和网页一致）。
-            modelId: imageMode ? nil : modelId, generatingImage: imageMode
-        )
+        let assistantMessage = UiMessage(assistantId, .assistant, "", streaming: true, generatingImage: imageMode)
         updateCached(run.key) { $0 + [userMessage, assistantMessage] }
         update {
             $0.files = []
@@ -1470,6 +1479,25 @@ final class ChatViewModel {
         imageMode ? await runImage(run, turn, request) : await runStream(run, turn, request)
     }
 
+    // No request reached the provider. Restore only this turn, in the
+    // original account epoch, and keep anything typed while waiting.
+    private func restoreUnsentTurn(_ run: TurnRun, _ turn: Turn) -> TurnOutcome {
+        if run.epoch == epoch {
+            if let before = turn.before {
+                setCached(run.key, before)
+                if let edit = turn.edit {
+                    if keyOf(state) == run.key { update { $0.rejectedEdit = edit } }
+                    else { restoreDraft(Restore(text: edit.text, files: [], pages: [])) }
+                }
+            } else {
+                updateCached(run.key) { $0.filter { $0.id != turn.userId && $0.id != turn.assistantId } }
+                restoreDraft(turn.restore)
+                dropLeftNewChat(run.key)
+            }
+        }
+        return TurnOutcome(sessionId: nil, completed: false)
+    }
+
     private func runImage(_ run: TurnRun, _ turn: Turn, _ request: ChatRequest) async -> TurnOutcome {
         let assistantId = turn.assistantId
         var sessionId = request.sessionId
@@ -1480,7 +1508,7 @@ final class ChatViewModel {
         updateAssistant(run, assistantId) { $0.startedAt = startedAt }
         do {
             await awaitSessionsRequest()
-            try Task.checkCancellation()
+            if Task.isCancelled || run.epoch != epoch || state.verifyingIdentity { return restoreUnsentTurn(run, turn) }
             let result = try await backend.generateImage(request)
             if let error = result.error { throw ChatTurnError(error) }
             guard let image = result.image, !image.dataUrl.isEmpty else { throw ChatTurnError("Failed to generate image.") }
@@ -1611,10 +1639,14 @@ final class ChatViewModel {
         let files: [LocalFile]
         let pages: [ChatProjectNote]
         var quote: String? = nil
+        var unusedUploads: [String: FileUpload] = [:]
     }
 
     private func restoreDraft(_ turn: Turn) {
-        restoreDraft(turn.restore)
+        // A dispatched request may already have consumed the uploaded files.
+        var restore = turn.restore
+        restore.unusedUploads = [:]
+        restoreDraft(restore)
     }
 
     /// 没发出去的原文和附件放回输入栏，排在等待期间新写的字和新加的附件前面。
@@ -1637,7 +1669,7 @@ final class ChatViewModel {
             state.attachedPages = Self.mergeRestoredPages(restore.pages, state.attachedPages)
         }
         saveQuote()
-        // 放回来的附件的凭证已经被这次发送用掉（服务端处理完就删）：重新上传。
+        uploads.reclaim(restore.files, ready: restore.unusedUploads)
         syncUploads()
     }
 
@@ -1711,7 +1743,6 @@ final class ChatViewModel {
         flashOutcome(sessionId, nil)
 
         // 从这条消息起先从画面上拿掉，放上新版本的位置；服务端只是把它们隐藏，不删除。
-        let modelId = current.selectedModel?.id
         let assistantId = nextLocalId()
         let userId = nextLocalId()
         var shown = Array(before[..<index])
@@ -1723,22 +1754,19 @@ final class ChatViewModel {
             edited.versions = nil
             shown.append(edited)
         }
-        shown.append(UiMessage(assistantId, .assistant, "", streaming: true, modelId: modelId))
+        shown.append(UiMessage(assistantId, .assistant, "", streaming: true))
         setCached(sessionId, shown)
         update {
             $0.notice = nil
             $0.reveal = nil
             $0.rejectedEdit = nil
         }
-        let request = ChatRequest(
+        let request = current.applyingModel(to: ChatRequest(
             message: text ?? "",
             sessionId: sessionId,
-            model: modelId,
-            reasoning: current.selectedReasoning,
-            webSearch: current.selectedModel?.supportsWebSearch == false ? "off" : "auto",
             edit: text != nil ? messageId : nil,
             regenerate: text == nil ? messageId : nil
-        )
+        ))
         let run = TurnRun(key: sessionId, epoch: epoch)
         let turn = Turn(
             assistantId: assistantId, userId: userId, restore: Restore(text: "", files: [], pages: []), before: before,
@@ -1875,8 +1903,6 @@ final class ChatViewModel {
                 changed.id = done.userMessageId
             } else if message.id == turn.assistantId {
                 changed.id = done.assistantMessageId
-                if let thinkingMs = done.thinkingMs { changed.thinkingMs = thinkingMs }
-                if let model = done.model { changed.modelId = model }
             }
             return changed
         }
@@ -1908,7 +1934,7 @@ final class ChatViewModel {
             MessageDto(id: done.userMessageId, role: "USER", content: user.content, pages: user.pages),
             MessageDto(
                 id: done.assistantMessageId, role: "ASSISTANT", content: assistant.content,
-                model: assistant.modelId, thinkingMs: assistant.thinkingMs, activity: activity
+                model: assistant.modelId, reasoningEffort: assistant.reasoningEffort, thinkingMs: assistant.thinkingMs, activity: activity
             ),
         ]
         serverMessages[key] = list
@@ -2005,10 +2031,17 @@ final class ChatViewModel {
         let startedAt = now()
         updateAssistant(run, assistantId) { $0.startedAt = startedAt }
 
-        chatJobs.insert(ObjectIdentifier(run.job))
         do {
+            // 冷启动首发可能赶在模型列表之前。只补齐缺失的选择，不覆盖发送时已经选定的模型。
+            var request = request
+            if request.model == nil {
+                await modelsJob.join()
+                request = state.applyingModel(to: request)
+            }
             await awaitSessionsRequest()
-            try Task.checkCancellation()
+            if Task.isCancelled || run.epoch != epoch || state.verifyingIdentity { return restoreUnsentTurn(run, turn) }
+            // 还在等列表时点停止只取消本机任务，不能在列表返回后补发请求。
+            chatJobs.insert(ObjectIdentifier(run.job))
             events: for try await event in backend.streamChat(request) {
                 switch event {
                 case .started(let created):
@@ -2049,15 +2082,18 @@ final class ChatViewModel {
         buffer.flushTask?.cancel()
         buffer.flushTask = nil
         flush(buffer, run, assistantId, startedAt: startedAt)
-        // Pure image replies have no text. Install the saved image before empty
-        // bubbles are removed, even if the subsequent history refresh fails.
-        if let done, done.active, done.sessionId == sessionId, var image = done.generatedImage {
-            image.dataUrl = backend.absoluteUrl(image.dataUrl)
+        // 先用本次回答的实际模型、档位与图片。编辑、重生等需要重读历史，重读失败也能显示完成结果。
+        if let done, done.active, done.sessionId == sessionId {
             updateAssistant(run, assistantId) {
+                $0.modelId = done.model
+                $0.reasoningEffort = done.reasoningEffort
+                $0.thinkingMs = done.thinkingMs ?? $0.thinkingMs
+                // 纯图片没有正文，必须在清理空回答前装上图片。
+                guard var image = done.generatedImage else { return }
+                image.dataUrl = backend.absoluteUrl(image.dataUrl)
                 $0.generatingImage = false
                 $0.images = [image]
                 $0.imageTurn = true
-                $0.thinkingMs = done.thinkingMs ?? $0.thinkingMs
             }
         }
         finishAssistant(run, turn, failure)
@@ -2111,6 +2147,7 @@ final class ChatViewModel {
             },
             pages: dto.pages,
             modelId: dto.model,
+            reasoningEffort: dto.reasoningEffort,
             thinkingMs: dto.thinkingMs,
             failure: FailureInfo.fromActivity(dto.activity),
             activity: Activity.parseStored(dto.activity),

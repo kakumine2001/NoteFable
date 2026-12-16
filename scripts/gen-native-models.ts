@@ -5,10 +5,9 @@
 // src/lib/native-models-asset.test.ts 会在列表过期时让测试失败。
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { publicModels } from "../src/lib/model-registry";
-import { BUILTIN_REGISTRY } from "../src/lib/models";
+import { bundledModels } from "../src/lib/model-registry";
 
 const target = "mobile/android/app/src/main/assets/models.json";
 mkdirSync(dirname(target), { recursive: true });
-writeFileSync(target, JSON.stringify(publicModels(BUILTIN_REGISTRY), null, 2) + "\n");
+writeFileSync(target, JSON.stringify(bundledModels(), null, 2) + "\n");
 console.log(`wrote ${target}`);

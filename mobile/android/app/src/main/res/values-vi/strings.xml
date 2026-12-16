@@ -18,6 +18,7 @@
     <string name="request_failed">Yêu cầu thất bại: %1$s</string>
     <string name="check_connection">Hãy kiểm tra kết nối mạng và thử lại.</string>
     <string name="model">Mô hình</string>
+    <string name="model_auto">Tự động</string>
     <string name="model_and_reasoning">Mô hình và suy luận</string>
     <string name="reasoning">Suy luận</string>
     <string name="reasoning_effort">Mức độ suy luận</string>

@@ -247,7 +247,7 @@ describe("POST /api/pages/images", () => {
     const task = mocks.createImageApiEdit.mock.calls[0][0];
     expect(task).toContain("preserving its layout");
     expect(task).toContain("clean diagram");
-    expect(mocks.chooseImageModel).toHaveBeenCalledExactlyOnceWith(task, 1, expect.any(AbortSignal));
+    expect(mocks.chooseImageModel).toHaveBeenCalledExactlyOnceWith(task, 1, expect.any(AbortSignal), { buffer: SAMPLE_PNG_BYTES, request: "clean diagram" });
     expect(mocks.createImageApiEdit.mock.calls.map(call => call[4].model)).toEqual(["nano_banana", "nano_banana"]);
     expect(mocks.createImageApiEdit).toHaveBeenCalledTimes(2);
     expect(mocks.refundUsage).not.toHaveBeenCalled();

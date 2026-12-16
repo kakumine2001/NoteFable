@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Message } from "@/types/chat";
-import { canReconcileTurnLocally, chatStreamDone, parseChatStreamDone, patchSessionsWithDone, reconcileTurnIds, SessionDonePatches, upsertChatRowWithDone, type ChatStreamDone } from "./chat-turn-done";
+import { applyAnswerModel, canReconcileTurnLocally, chatStreamDone, parseChatStreamDone, patchSessionsWithDone, reconcileTurnIds, SessionDonePatches, upsertChatRowWithDone, type ChatStreamDone } from "./chat-turn-done";
 
 const base: ChatStreamDone = {
   sessionId: "s1",
@@ -56,6 +56,14 @@ describe("reconcileTurnIds", () => {
   const answer: Message = { id: "local-answer", role: "ASSISTANT", content: "Hello", thinkingMs: 1500 };
 
   const after = { ...base, parentId: earlier.id };
+
+  it("can still display the confirmed answer model when the local parent differs", () => {
+    const messages = [user, answer];
+    const done = { ...after, model: "real-model", reasoningEffort: "HIGH" };
+    expect(reconcileTurnIds(messages, { userId: user.id, assistantId: answer.id }, done)).toBeNull();
+    expect(applyAnswerModel(messages, answer.id, done)).toEqual([user, { ...answer, model: "real-model", reasoningEffort: "HIGH" }]);
+    expect(applyAnswerModel(messages, answer.id, { ...done, active: false })).toBe(messages);
+  });
 
   it("swaps in the saved IDs but keeps the render keys and everything else", () => {
     const next = reconcileTurnIds([earlier, user, answer], { userId: user.id, assistantId: answer.id }, { ...after, thinkingMs: 1200 });

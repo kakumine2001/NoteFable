@@ -18,6 +18,7 @@
     <string name="request_failed">İstek başarısız oldu: %1$s</string>
     <string name="check_connection">Bağlantınızı kontrol edip tekrar deneyin.</string>
     <string name="model">Model</string>
+    <string name="model_auto">Otomatik</string>
     <string name="model_and_reasoning">Model ve akıl yürütme</string>
     <string name="reasoning">Akıl yürütme</string>
     <string name="reasoning_effort">Akıl yürütme düzeyi</string>

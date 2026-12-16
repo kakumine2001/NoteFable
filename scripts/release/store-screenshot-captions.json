@@ -20,7 +20,7 @@
         { "eyebrow": "Your workspace", "title": "Notes, slides and|whiteboards" },
         { "eyebrow": "Think visually", "title": "Mind maps and study|templates" },
         { "eyebrow": "Share your ideas", "title": "Build slide decks and|present them" },
-        { "eyebrow": "Your choice of AI", "title": "Pick the model and how|hard it thinks" },
+        { "eyebrow": "Your choice of AI", "title": "Choose a model or|let Auto decide" },
         { "eyebrow": "Plan your study", "title": "Turn a goal into a plan in|seconds" }
       ]
     },
@@ -35,7 +35,7 @@
         { "eyebrow": "你的工作区", "title": "笔记、幻灯片与白板|一站整理" },
         { "eyebrow": "可视化思考", "title": "思维导图与学习模板|随手可用" },
         { "eyebrow": "展示你的想法", "title": "轻松制作幻灯片|并全屏放映" },
-        { "eyebrow": "自由选择 AI", "title": "按需切换模型|与推理深度" },
+        { "eyebrow": "自由选择 AI", "title": "模型可以自动选，|也能自己选" },
         { "eyebrow": "制定学习计划", "title": "把目标秒变|清晰学习方案" }
       ]
     },
@@ -50,7 +50,7 @@
         { "eyebrow": "你的工作區", "title": "筆記、投影片與白板|一站整理" },
         { "eyebrow": "視覺化思考", "title": "心智圖與學習範本|隨手可用" },
         { "eyebrow": "分享你的想法", "title": "輕鬆製作簡報|並全螢幕放映" },
-        { "eyebrow": "自由選擇 AI", "title": "依需求切換模型|與推理深度" },
+        { "eyebrow": "自由選擇 AI", "title": "模型可自動選擇，|也能自己選" },
         { "eyebrow": "規劃學習進度", "title": "把目標秒變|清晰學習計畫" }
       ]
     },
@@ -65,7 +65,7 @@
         { "eyebrow": "ワークスペース", "title": "ノート・スライド・|ホワイトボード" },
         { "eyebrow": "視覚的に整理", "title": "マインドマップと|学習テンプレート" },
         { "eyebrow": "アイデアを発表", "title": "スライドを作成して|そのままプレゼン" },
-        { "eyebrow": "選べる AI", "title": "モデルも思考の深さも|自在に選択" },
+        { "eyebrow": "選べる AI", "title": "モデル選びは自動でも|自分でも" },
         { "eyebrow": "学習を計画", "title": "目標から数秒で|学習プランを作成" }
       ]
     },
@@ -80,7 +80,7 @@
         { "eyebrow": "나만의 워크스페이스", "title": "노트, 슬라이드,|화이트보드까지" },
         { "eyebrow": "시각적 사고", "title": "마인드맵과|학습 템플릿" },
         { "eyebrow": "아이디어 공유", "title": "슬라이드를 만들고|바로 발표하세요" },
-        { "eyebrow": "원하는 AI 선택", "title": "모델과 추론 깊이를|자유롭게 선택" },
+        { "eyebrow": "원하는 AI 선택", "title": "모델을 직접 고르거나|자동으로 선택하세요" },
         { "eyebrow": "학습 계획 세우기", "title": "목표를 몇 초 만에|실행 계획으로" }
       ]
     },
@@ -95,7 +95,7 @@
         { "eyebrow": "Tu espacio", "title": "Notas, diapositivas|y pizarras" },
         { "eyebrow": "Piensa en visual", "title": "Mapas mentales y|plantillas de estudio" },
         { "eyebrow": "Comparte tus ideas", "title": "Crea presentaciones|y expón al instante" },
-        { "eyebrow": "Elige tu IA", "title": "Elige el modelo y su|nivel de razonamiento" },
+        { "eyebrow": "Elige tu IA", "title": "Elige un modelo o deja|que la IA lo haga" },
         { "eyebrow": "Planifica tu estudio", "title": "Convierte tu meta en|un plan en segundos" }
       ]
     },
@@ -110,7 +110,7 @@
         { "eyebrow": "Votre espace", "title": "Notes, diapositives|et tableaux blancs" },
         { "eyebrow": "Pensez visuellement", "title": "Cartes mentales et|modèles d'étude" },
         { "eyebrow": "Partagez vos idées", "title": "Créez des diapositives|et présentez-les" },
-        { "eyebrow": "Votre choix d'IA", "title": "Choisissez le modèle et|sa profondeur d'analyse" },
+        { "eyebrow": "Votre choix d'IA", "title": "Choisissez un modèle ou|laissez l’IA décider" },
         { "eyebrow": "Planifiez vos études", "title": "Transformez un objectif|en plan en secondes" }
       ]
     },
@@ -125,7 +125,7 @@
         { "eyebrow": "Dein Workspace", "title": "Notizen, Folien|und Whiteboards" },
         { "eyebrow": "Visuell denken", "title": "Mindmaps und|Lernvorlagen" },
         { "eyebrow": "Ideen präsentieren", "title": "Foliensätze erstellen|und direkt zeigen" },
-        { "eyebrow": "Deine KI-Wahl", "title": "Modell und Denktiefe|frei wählen" },
+        { "eyebrow": "Deine KI-Wahl", "title": "Modell selbst oder|automatisch wählen" },
         { "eyebrow": "Lernen planen", "title": "Vom Ziel zum Lernplan|in Sekunden" }
       ]
     },
@@ -140,7 +140,7 @@
         { "eyebrow": "Seu espaço", "title": "Notas, slides e|quadros brancos" },
         { "eyebrow": "Pense visualmente", "title": "Mapas mentais e|modelos de estudo" },
         { "eyebrow": "Mostre suas ideias", "title": "Crie apresentações|e exiba na hora" },
-        { "eyebrow": "Sua escolha de IA", "title": "Escolha o modelo e o|nível de raciocínio" },
+        { "eyebrow": "Sua escolha de IA", "title": "Escolha o modelo ou|deixe a IA escolher" },
         { "eyebrow": "Planeje seus estudos", "title": "Transforme metas em|planos em segundos" }
       ]
     },
@@ -155,7 +155,7 @@
         { "eyebrow": "Il tuo spazio", "title": "Note, slide e|lavagne digitali" },
         { "eyebrow": "Pensa per immagini", "title": "Mappe mentali e|modelli di studio" },
         { "eyebrow": "Condividi le idee", "title": "Crea presentazioni|e mostrale subito" },
-        { "eyebrow": "Scegli la tua IA", "title": "Scegli il modello e la|profondità di analisi" },
+        { "eyebrow": "Scegli la tua IA", "title": "Scegli un modello o|lascia decidere l’IA" },
         { "eyebrow": "Organizza lo studio", "title": "Trasforma un obiettivo|in un piano in secondi" }
       ]
     },
@@ -170,7 +170,7 @@
         { "eyebrow": "Ruang kerjamu", "title": "Catatan, slide, dan|papan tulis" },
         { "eyebrow": "Berpikir visual", "title": "Peta pikiran dan|templat belajar" },
         { "eyebrow": "Bagikan idemu", "title": "Buat presentasi dan|tampilkan langsung" },
-        { "eyebrow": "Pilih AI sendiri", "title": "Pilih model dan|kedalaman penalaran" },
+        { "eyebrow": "Pilih AI sendiri", "title": "Pilih model sendiri|atau secara otomatis" },
         { "eyebrow": "Rencanakan belajar", "title": "Ubah target jadi|rencana dalam detik" }
       ]
     },
@@ -185,7 +185,7 @@
         { "eyebrow": "Không gian của bạn", "title": "Ghi chú, slide và|bảng trắng" },
         { "eyebrow": "Tư duy trực quan", "title": "Sơ đồ tư duy và|mẫu học tập" },
         { "eyebrow": "Chia sẻ ý tưởng", "title": "Tạo bài thuyết trình|và trình chiếu ngay" },
-        { "eyebrow": "Tự chọn AI", "title": "Chọn mô hình và|mức độ suy luận" },
+        { "eyebrow": "Tự chọn AI", "title": "Tự chọn mô hình hoặc|để AI chọn giúp" },
         { "eyebrow": "Lập kế hoạch học", "title": "Biến mục tiêu thành|kế hoạch trong vài giây" }
       ]
     },
@@ -200,7 +200,7 @@
         { "eyebrow": "พื้นที่ทำงานของคุณ", "title": "โน้ต สไลด์ และ|ไวท์บอร์ดในที่เดียว" },
         { "eyebrow": "คิดเป็นภาพ", "title": "มายด์แมปและ|เทมเพลตการเรียน" },
         { "eyebrow": "นำเสนอไอเดีย", "title": "สร้างชุดสไลด์และ|นำเสนอได้ทันที" },
-        { "eyebrow": "เลือก AI ได้เอง", "title": "เลือกโมเดลและ|ระดับการคิดวิเคราะห์" },
+        { "eyebrow": "เลือก AI ได้เอง", "title": "เลือกโมเดลเอง|หรือให้ AI เลือกให้" },
         { "eyebrow": "วางแผนการเรียน", "title": "เปลี่ยนเป้าหมายเป็น|แผนเรียนในไม่กี่วินาที" }
       ]
     },
@@ -215,7 +215,7 @@
         { "eyebrow": "आपका वर्कस्पेस", "title": "नोट्स, स्लाइड्स और|व्हाइटबोर्ड एक साथ" },
         { "eyebrow": "विज़ुअल सोचें", "title": "माइंड मैप और|स्टडी टेम्पलेट्स" },
         { "eyebrow": "विचार साझा करें", "title": "स्लाइड डेक बनाएं और|तुरंत प्रस्तुत करें" },
-        { "eyebrow": "आपकी पसंद का AI", "title": "मॉडल और सोचने की|गहराई खुद चुनें" },
+        { "eyebrow": "आपकी पसंद का AI", "title": "मॉडल खुद चुनें या|AI को चुनने दें" },
         { "eyebrow": "पढ़ाई की योजना", "title": "लक्ष्य को सेकंडों में|योजना में बदलें" }
       ]
     },
@@ -230,7 +230,7 @@
         { "eyebrow": "مساحة عملك", "title": "ملاحظات وشرائح|وسبورات بيضاء" },
         { "eyebrow": "فكّر بصريًا", "title": "خرائط ذهنية وقوالب|للدراسة" },
         { "eyebrow": "شارك أفكارك", "title": "أنشئ عروضًا تقديمية|واعرضها فورًا" },
-        { "eyebrow": "اختر الذكاء الاصطناعي", "title": "اختر النموذج وعمق|التفكير المناسب" },
+        { "eyebrow": "اختر الذكاء الاصطناعي", "title": "اختر النموذج بنفسك|أو دَع الذكاء الاصطناعي يختار" },
         { "eyebrow": "خطّط لدراستك", "title": "حوّل هدفك إلى خطة|في ثوانٍ" }
       ]
     },
@@ -245,7 +245,7 @@
         { "eyebrow": "Çalışma alanın", "title": "Notlar, slaytlar ve|beyaz tahtalar" },
         { "eyebrow": "Görsel düşün", "title": "Zihin haritaları ve|ders şablonları" },
         { "eyebrow": "Fikirlerini sun", "title": "Slayt desteleri oluştur|ve hemen sun" },
-        { "eyebrow": "İstediğin yapay zekâ", "title": "Modeli ve düşünme|derinliğini sen seç" },
+        { "eyebrow": "İstediğin yapay zekâ", "title": "Modeli kendin seç veya|otomatiğe bırak" },
         { "eyebrow": "Çalışmanı planla", "title": "Hedefini saniyeler|içinde plana dönüştür" }
       ]
     },
@@ -260,7 +260,7 @@
         { "eyebrow": "Ваше пространство", "title": "Заметки, слайды|и белые доски" },
         { "eyebrow": "Мыслите визуально", "title": "Интеллект-карты и|шаблоны для учёбы" },
         { "eyebrow": "Делитесь идеями", "title": "Создавайте слайды и|показывайте их сразу" },
-        { "eyebrow": "Выбор ИИ за вами", "title": "Выбирайте модель и|глубину рассуждений" },
+        { "eyebrow": "Выбор ИИ за вами", "title": "Выбирайте модель сами|или доверьте это ИИ" },
         { "eyebrow": "План учёбы", "title": "Превратите цель в|план за секунды" }
       ]
     }

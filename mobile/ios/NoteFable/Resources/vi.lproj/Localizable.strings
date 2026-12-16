@@ -18,6 +18,7 @@
 "request_failed" = "Yêu cầu thất bại: %1$s";
 "check_connection" = "Hãy kiểm tra kết nối mạng và thử lại.";
 "model" = "Mô hình";
+"model_auto" = "Tự động";
 "model_and_reasoning" = "Mô hình và suy luận";
 "reasoning" = "Suy luận";
 "reasoning_effort" = "Mức độ suy luận";
@@ -742,9 +743,9 @@
 "attach_source_files" = "Chọn tệp";
 "photos_access_denied" = "Hãy cho phép NoteFable thêm ảnh trong Cài đặt, rồi thử lại.";
 "ios_ai_consent_title" = "Chia sẻ dữ liệu với AI bên thứ ba?";
-"ios_ai_consent_body" = "Để tạo câu trả lời, hình ảnh, đề xuất chỉnh sửa trang và hỗ trợ tìm kiếm theo ngữ nghĩa, NoteFable sẽ gửi tin nhắn, tệp đính kèm, hướng dẫn tùy chỉnh và nội dung Workspace được tham chiếu hoặc đã lưu tới OpenAI, Anthropic, Google hoặc DeepSeek tùy theo tính năng và mô hình bạn chọn. Khi bạn nhập liệu bằng giọng nói, NoteFable gửi bản ghi âm đến Google để chuyển thành văn bản.";
+"ios_ai_consent_body" = "Để tạo câu trả lời, hình ảnh, đề xuất chỉnh sửa trang và hỗ trợ tìm kiếm theo ngữ nghĩa, NoteFable sẽ gửi tin nhắn, tệp đính kèm, hướng dẫn tùy chỉnh và nội dung Workspace được tham chiếu hoặc đã lưu tới OpenAI, Anthropic, Google hoặc DeepSeek tùy theo tính năng và mô hình bạn chọn. Khi bạn nhập liệu bằng giọng nói, NoteFable gửi bản ghi âm đến Google để chuyển thành văn bản. Ở chế độ tự động, Google dùng trích đoạn yêu cầu để hỗ trợ chọn mô hình và có thể xếp hạng tài liệu liên quan hoặc kiểm tra bản nháp. Nếu yêu cầu tạo ảnh chưa rõ, Google có thể nhận ảnh tham chiếu thu nhỏ.";
 "ios_ai_consent_revoke_hint" = "Bạn có thể thay đổi lựa chọn này bất cứ lúc nào trong Cài đặt → Chung.";
 "ios_ai_consent_allow" = "Đồng ý và tiếp tục";
 "ios_ai_consent_decline" = "Để sau";
 "ios_ai_consent_setting_title" = "Chia sẻ dữ liệu với AI bên thứ ba";
-"ios_ai_consent_setting_help" = "Cho phép gửi tin nhắn, tệp đính kèm và nội dung Workspace tới OpenAI, Anthropic, Google hoặc DeepSeek cho các tính năng AI và tìm kiếm theo ngữ nghĩa. Khi bạn nhập liệu bằng giọng nói, NoteFable gửi bản ghi âm đến Google để chuyển thành văn bản.";
+"ios_ai_consent_setting_help" = "Cho phép gửi tin nhắn, tệp đính kèm và nội dung Workspace tới OpenAI, Anthropic, Google hoặc DeepSeek cho các tính năng AI và tìm kiếm theo ngữ nghĩa. Khi bạn nhập liệu bằng giọng nói, NoteFable gửi bản ghi âm đến Google để chuyển thành văn bản. Ở chế độ tự động, Google dùng trích đoạn yêu cầu để hỗ trợ chọn mô hình và có thể xếp hạng tài liệu liên quan hoặc kiểm tra bản nháp. Nếu yêu cầu tạo ảnh chưa rõ, Google có thể nhận ảnh tham chiếu thu nhỏ.";

@@ -78,6 +78,9 @@ import kotlinx.coroutines.withContext
 
 enum class MessageRole { User, Assistant, System }
 
+private val ModelInfo?.webSearchMode: String
+    get() = if (this?.supportsWebSearch == false) "off" else "auto"
+
 data class UiMessage(
     val id: String,
     val role: MessageRole,
@@ -87,8 +90,10 @@ data class UiMessage(
     /** 提问时添加的笔记（网页 Message.pages），点一下打开那篇笔记。 */
     val pages: List<ChatProjectNote> = emptyList(),
     val streaming: Boolean = false,
-    /** 生成这条回答的模型 ID，用来在回答上方显示"NoteFable · 模型名"。 */
+    /** 生成这条回答的模型。自动选择时等服务端确认，不拿选择器的 Auto 冒充回答模型。 */
     val modelId: String? = null,
+    /** 服务端保存的推理强度，保留原值（例如 HIGH），与输入栏的手动偏好无关。 */
+    val reasoningEffort: String? = null,
     /** 请求失败时的原因（服务端或网络给出的文字），界面再套本地化外壳。 */
     val errorDetail: String? = null,
     val thinkingMs: Long? = null,
@@ -286,6 +291,7 @@ data class ChatUiState(
     val selectedReasoning: String?
         get() {
             val model = selectedModel ?: return null
+            if (model.isAuto) return null
             return chosenReasoning?.takeIf { it in model.reasoningEfforts } ?: model.defaultReasoning
         }
 
@@ -591,8 +597,14 @@ class ChatViewModel(
         outcomeJobs[key] = job
     }
 
+    // 冷启动时用户可能先发出消息。记录列表就绪时的选择，避免等待会话列表期间更改模型影响已发出的回合。
+    private val initialSelection = viewModelScope.async {
+        loadModels()
+        val state = _state.value
+        state.selectedModel to state.selectedReasoning
+    }
+
     init {
-        viewModelScope.launch { loadModels() }
         if (dataCache != null) {
             hydrateSessions(dataCache)
             persistSessions(dataCache)
@@ -1216,24 +1228,39 @@ class ChatViewModel(
 
     private suspend fun loadModels() {
         val response = runCatching { backend.models() }.getOrNull() ?: runCatching { bundledModels() }.getOrNull() ?: return
-        _state.update { it.copy(models = response.models, defaultModelId = response.defaultModel) }
+        // 旧服务端仍只返回真实模型。不要把本机保存的 Auto 或一次回答的实际模型当作可选项。
+        val auto = response.autoModel?.takeIf { it.isAuto }
+        val options = listOfNotNull(auto) + response.models.filterNot { it.isAuto }
+        _state.update { state ->
+            // 旧版只调整默认模型的滑块时仅保存档位。这也是手动偏好，升级后继续按原来的默认模型解析。
+            val legacyDefault = response.defaultModel.takeIf { auto != null && !state.chosenReasoning.isNullOrBlank() }
+            state.copy(
+                models = options,
+                defaultModelId = auto?.id ?: response.defaultModel,
+                chosenModelId = state.chosenModelId ?: legacyDefault,
+            )
+        }
         syncUploads()
     }
 
     fun selectModel(id: String) {
+        val current = _state.value
+        if (current.models.none { it.id == id }) return
+        // Auto 不写入占位档位。切回手动模型时，沿用上一次的手动档位或该模型的默认值。
+        val reasoning = current.copy(chosenModelId = id).selectedReasoning
         settings.modelId = id
-        _state.update { it.copy(chosenModelId = id) }
-        // 新模型不支持当前推理强度时，退回它的默认值。
-        val reasoning = _state.value.selectedReasoning
-        settings.reasoning = reasoning
-        _state.update { it.copy(chosenReasoning = reasoning) }
+        if (reasoning != null) settings.reasoning = reasoning
+        _state.update { it.copy(chosenModelId = id, chosenReasoning = reasoning ?: it.chosenReasoning) }
         // 换成能读图的模型后，之前不能传的图片现在开始上传。
         syncUploads()
     }
 
     fun selectReasoning(effort: String) {
+        val model = _state.value.selectedModel ?: return
+        if (model.isAuto || effort !in model.reasoningEfforts) return
+        settings.modelId = model.id
         settings.reasoning = effort
-        _state.update { it.copy(chosenReasoning = effort) }
+        _state.update { it.copy(chosenModelId = model.id, chosenReasoning = effort) }
     }
 
     // ---- 附件与图片模式 ----
@@ -1468,7 +1495,7 @@ class ChatViewModel(
             sessionId = current.activeSessionId,
             model = modelId,
             reasoning = current.selectedReasoning,
-            webSearch = if (current.selectedModel?.supportsWebSearch == false) "off" else "auto",
+            webSearch = current.selectedModel.webSearchMode,
             pages = pages.map { it.id },
             // 新聊天的第一条：属于项目时让服务端建在那个项目里。
             projectId = current.draftProjectId.takeIf { current.activeSessionId == null },
@@ -1689,7 +1716,7 @@ class ChatViewModel(
         val assistantMessage = UiMessage(
             assistantId, MessageRole.Assistant, "", streaming = true,
             // 图片不是聊天模型画的，回答上方不显示模型名（和网页一致）。
-            modelId = modelId.takeIf { !imageMode }, generatingImage = imageMode,
+            modelId = modelId.takeUnless { id -> imageMode || _state.value.models.any { it.id == id && it.isAuto } }, generatingImage = imageMode,
         )
         updateCached(run.key) { it + userMessage + assistantMessage }
         _state.update { it.copy(files = emptyList(), attachedPages = emptyList(), quote = null, upload = null, notice = null, sentCount = it.sentCount + 1) }
@@ -1735,7 +1762,7 @@ class ChatViewModel(
     }
 
     /** 回答结束（完成、失败或被停止）时收尾：去掉"进行中"状态，失败则记下原因。 */
-    private fun finishAssistant(run: TurnRun, turn: Turn, failed: Throwable?) {
+    private fun finishAssistant(run: TurnRun, turn: Turn, failed: Throwable?, saved: ChatStreamDone? = null) {
         if (run.epoch != epoch) return
         if (failed != null) flashOutcome(run.key, CharacterOutcome.Error)
         val assistantId = turn.assistantId
@@ -1790,7 +1817,13 @@ class ChatViewModel(
                     return@mapNotNull message.copy(attachments = message.attachments.map { it.copy(dataUrl = null) })
                 }
                 if (message.id != assistantId) return@mapNotNull message
-                val done = message.copy(streaming = false, generatingImage = false)
+                // 编辑、重新生成、带文件等回合仍会重读历史，先保留已确认的模型和档位，重读失败也能显示。
+                val done = message.copy(
+                    streaming = false, generatingImage = false,
+                    modelId = saved?.model ?: message.modelId,
+                    reasoningEffort = saved?.reasoningEffort,
+                    thinkingMs = saved?.thinkingMs ?: message.thinkingMs,
+                )
                 when {
                     limited -> done.copy(content = failed?.message.orEmpty(), usageLimit = true, failure = null)
                     failed != null -> done.copy(errorDetail = chatFailureDetail(failed))
@@ -1938,7 +1971,7 @@ class ChatViewModel(
         setCached(
             sessionId,
             before.take(index) + listOfNotNull(edited) +
-                UiMessage(assistantId, MessageRole.Assistant, "", streaming = true, modelId = modelId),
+                UiMessage(assistantId, MessageRole.Assistant, "", streaming = true, modelId = modelId.takeUnless { current.selectedModel?.isAuto == true }),
         )
         _state.update { it.copy(notice = null, reveal = null, rejectedEdit = null) }
         val request = ChatRequest(
@@ -1946,7 +1979,7 @@ class ChatViewModel(
             sessionId = sessionId,
             model = modelId,
             reasoning = current.selectedReasoning,
-            webSearch = if (current.selectedModel?.supportsWebSearch == false) "off" else "auto",
+            webSearch = current.selectedModel.webSearchMode,
             edit = messageId.takeIf { text != null },
             regenerate = messageId.takeIf { text == null },
         )
@@ -2068,11 +2101,7 @@ class ChatViewModel(
         val reconciled = list.map { message ->
             when (message.id) {
                 turn.userId -> message.copy(id = done.userMessageId)
-                turn.assistantId -> message.copy(
-                    id = done.assistantMessageId,
-                    thinkingMs = done.thinkingMs ?: message.thinkingMs,
-                    modelId = done.model ?: message.modelId,
-                )
+                turn.assistantId -> message.copy(id = done.assistantMessageId)
                 else -> message
             }
         }
@@ -2105,7 +2134,7 @@ class ChatViewModel(
             MessageDto(id = done.userMessageId, role = "USER", content = user.content, pages = user.pages) +
             MessageDto(
                 id = done.assistantMessageId, role = "ASSISTANT", content = assistant.content,
-                model = assistant.modelId, thinkingMs = assistant.thinkingMs, activity = activity,
+                model = assistant.modelId, reasoningEffort = assistant.reasoningEffort, thinkingMs = assistant.thinkingMs, activity = activity,
             )
         serverMessages[key] = list
         diskShown -= key
@@ -2186,9 +2215,14 @@ class ChatViewModel(
             }
         }
 
-        chatJobs += run.job
         try {
             awaitSessionsRequest()
+            val resolved = if (request.model == null) {
+                val (model, reasoning) = initialSelection.await()
+                request.copy(model = model?.id, reasoning = reasoning, webSearch = model.webSearchMode)
+            } else request
+            // 之前只是在等会话或模型列表，点停止应立即取消，不能在列表返回后再发送。
+            chatJobs += run.job
             coroutineScope {
                 val ticker = launch {
                     while (true) {
@@ -2197,7 +2231,7 @@ class ChatViewModel(
                     }
                 }
                 try {
-                    backend.streamChat(request).firstOrNull { event ->
+                    backend.streamChat(resolved).firstOrNull { event ->
                         when (event) {
                             is ChatStreamEvent.Started -> if (sessionId == null && event.sessionId != null) {
                                 sessionId = event.sessionId
@@ -2231,7 +2265,7 @@ class ChatViewModel(
                                     flush()
                                     val saved = image.copy(dataUrl = backend.absoluteUrl(image.dataUrl))
                                     updateAssistant(run, assistantId) {
-                                        it.copy(generatingImage = false, images = listOf(saved), imageTurn = true, thinkingMs = info.thinkingMs ?: it.thinkingMs)
+                                        it.copy(generatingImage = false, images = listOf(saved), imageTurn = true)
                                     }
                                 }
                             }
@@ -2250,10 +2284,14 @@ class ChatViewModel(
         } catch (error: Throwable) {
             failure = error
         } finally {
-            chatJobs -= run.job
+            val dispatched = chatJobs.remove(run.job)
             withContext(NonCancellable) {
-                flush()
-                finishAssistant(run, turn, failure)
+                if (stopped && !dispatched) {
+                    if (run.epoch == epoch) restoreUnsentTurn(run, turn, request)
+                } else {
+                    flush()
+                    finishAssistant(run, turn, failure, done?.takeIf { it.active && it.sessionId == run.key })
+                }
             }
         }
         // 停止时本机还留着这条回答（有正文或提案）：服务端也会把它存下来。
@@ -2265,6 +2303,24 @@ class ChatViewModel(
             knownBefore = turn.before.orEmpty().mapTo(mutableSetOf()) { it.id },
             done = done, turn = turn,
         )
+    }
+
+    private fun restoreUnsentTurn(run: TurnRun, turn: Turn, request: ChatRequest) {
+        if (turn.before != null) {
+            setCached(run.key, turn.before)
+            if (turn.edit != null) {
+                if (keyOf(_state.value) == run.key) {
+                    _state.update { it.copy(rejectedEdit = turn.edit, rejectedEditToken = ++rejectedEditTokens) }
+                } else {
+                    restoreDraft(Restore(turn.edit.text, emptyList(), emptyList()))
+                }
+            }
+            return
+        }
+        updateCached(run.key) { list -> list.filterNot { it.id == turn.userId || it.id == turn.assistantId } }
+        if (request.uploads.isNotEmpty()) viewModelScope.launch { runCatching { backend.discardUploads(request.uploads) } }
+        restoreDraft(turn)
+        dropLeftNewChat(run.key)
     }
 
     private fun updateAssistant(run: TurnRun, id: String, transform: (UiMessage) -> UiMessage) {
@@ -2285,6 +2341,7 @@ class ChatViewModel(
         pages = dto.pages,
         thinkingMs = dto.thinkingMs,
         modelId = dto.model,
+        reasoningEffort = dto.reasoningEffort,
         failure = FailureInfo.fromActivity(dto.activity),
         activity = Activity.parseStored(dto.activity),
         proposals = Activity.parseStoredProposals(dto.proposals),

@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   findAttachments: vi.fn().mockResolvedValue([]),
   discardStoredFiles: vi.fn(),
   geminiImages: false,
+  autoChat: false,
   imageRoom: vi.fn(),
   storeImage: vi.fn(),
   readImage: vi.fn(),
@@ -65,7 +66,7 @@ vi.mock("@/lib/auth", () => ({
   isAccountUser: (user: { googleSub?: string | null; verifiedEmail?: string | null }) => Boolean(user.googleSub || user.verifiedEmail),
 }));
 vi.mock("@/lib/usage-limits", async (importOriginal) => ({ ...await importOriginal<object>(), consumeUsage: mocks.consumeUsage, refundUsage: mocks.refundUsage, clientNetworkKey: () => null }));
-vi.mock("@/lib/env", () => ({ optionalEnv: (name: string) => mocks.geminiImages && name === "GEMINI_API_KEY" ? "test-key" : undefined, requireEnv: () => "test-key" }));
+vi.mock("@/lib/env", () => ({ optionalEnv: (name: string) => (mocks.geminiImages && name === "GEMINI_API_KEY") || (mocks.autoChat && ["GEMINI_API_KEY", "OPENAI_API_KEY"].includes(name)) ? "test-key" : undefined, requireEnv: () => "test-key" }));
 vi.mock("@/lib/files", () => ({
   AttachmentValidationError: class extends Error {},
   buildAttachmentPrompt: () => "",
@@ -1816,6 +1817,22 @@ describe("editing a message and regenerating an answer", () => {
     return { response, text: await response.text() };
   }
 
+  it.each(["edit", "regenerate"] as const)("rejects missing Auto rerun targets before ranking or routing %o", async action => {
+    mocks.autoChat = true;
+    mocks.findMessage.mockResolvedValueOnce(null);
+    mocks.findSession.mockResolvedValueOnce({ ...defaultSession, projectId: "owned-project" });
+    try {
+      const { response } = await post({ model: "auto", [action]: "gone", message: action === "edit" ? "rewrite" : "" });
+      expect(response.status).toBe(404);
+      expect(mocks.findMessage.mock.calls[0][0].where).toMatchObject({ active: true, id: "gone", sessionId: "session" });
+      expect(mocks.refundUsage).toHaveBeenCalledOnce();
+      expect(mocks.fetch).not.toHaveBeenCalled();
+      expect(mocks.loadProjectContext).not.toHaveBeenCalled();
+    } finally {
+      mocks.autoChat = false;
+    }
+  });
+
   it("puts a normal message under the last displayed message, without reading the whole tree", async () => {
     await post({ message: "続き" });
     expect(mocks.findMessage.mock.calls[0][0]).toMatchObject({ where: { sessionId: "session", active: true }, select: { id: true } });
@@ -3323,6 +3340,7 @@ describe("chat-generated images", () => {
     mocks.findMessage.mockResolvedValue(null);
     mocks.createMessage.mockResolvedValue({ id: "msg" });
     mocks.consumeUsage.mockImplementation(async (_user, kind) => ({ ok: true, ticket: ticket(kind) }));
+    mocks.findAttachments.mockReset().mockResolvedValue([]);
     mocks.storeImage.mockResolvedValue("private/result.png");
     mocks.readImage.mockResolvedValue(Buffer.from(png, "base64"));
     mocks.queryRaw.mockResolvedValue([{ id: "session", locked: true }]);
@@ -3576,6 +3594,53 @@ describe("chat-generated images", () => {
     }) }));
     expect(mocks.refundUsage).not.toHaveBeenCalled();
     expect(mocks.createMessage.mock.calls.at(-1)?.[0].data.content).toBe(answer);
+  });
+
+  it("stops a disconnected Auto turn before preparing uploads or saving messages", async () => {
+    mocks.autoChat = true;
+    const controller = new AbortController();
+    try {
+      mocks.fetch.mockImplementationOnce(async () => {
+        controller.abort();
+        throw controller.signal.reason;
+      });
+      expect(JSON.parse(await post("auto", controller.signal))).toMatchObject({ turnStored: false });
+      expect(mocks.fetch).toHaveBeenCalledOnce();
+      expect(mocks.prepareAttachments).not.toHaveBeenCalled();
+      expect(mocks.createMessage).not.toHaveBeenCalled();
+      expect(mocks.refundUsage).toHaveBeenCalledExactlyOnceWith(chat);
+    } finally {
+      mocks.autoChat = false;
+    }
+  });
+
+  it("routes Auto once after authorization, keeps hints ephemeral and saves the actual supported model and effort", async () => {
+    mocks.autoChat = true;
+    try {
+      mocks.fetch.mockImplementationOnce(async (_, init) => {
+        const body = JSON.parse(init.body);
+        expect(JSON.parse(body.input).request).toBe("画一只猫");
+        const answers = Object.fromEntries(Object.entries(body.questions).map(([key, q]) => {
+          if (key === "workspace") return [key, { type: "noul", noul: 0.01 }];
+          const choice = key === "depth" ? "deep" : key === "drawing" ? "image" : "study";
+          const probabilities = Object.fromEntries(Object.keys((q as {criteria: object}).criteria).map(k => [k, Number(k === choice)]));
+          return [key, { type: "choice", choice, probabilities }];
+        }));
+        return Response.json({ answers });
+      }).mockResolvedValueOnce(sse([
+        { type: "response.output_text.delta", delta: "OK" }, { type: "response.completed", response: { output: [] } },
+      ]));
+      const text = await post("auto");
+      expect(mocks.fetch).toHaveBeenCalledTimes(2);
+      expect(mocks.fetch.mock.calls[0][0]).toMatch(/decisions$/);
+      expect(mocks.fetch.mock.calls[1][1].body).toContain("finished image");
+      expect(mocks.createMessage.mock.calls.at(-1)?.[0].data).toMatchObject({ role: "ASSISTANT", model: "gpt-6-luna", reasoningEffort: "HIGH", content: "OK" });
+      expect(text).toContain('"model":"gpt-6-luna"');
+      expect(text).not.toContain("finished image");
+      expect(mocks.consumeUsage).toHaveBeenCalledTimes(1);
+    } finally {
+      mocks.autoChat = false;
+    }
   });
 
   it("routes an actual image once, even on a retry, without giving Decisions the accompanying answer", async () => {
