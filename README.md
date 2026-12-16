@@ -2,10 +2,64 @@
 
 **English** · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-Turn AI conversations into editable notes, whiteboards, and slide decks on the web, Android, and iOS.
+> Turn AI conversations into lasting, editable **notes**, **whiteboards**, and **slide decks** across Web, Android, and iOS.
 
-[Open NoteFable](https://app.notefable.com/)
+[Website](https://notefable.com) · [Open App](https://app.notefable.com)
 
-## Developer docs
+## Features
 
-[Run locally](docs/setup.md#english) · [Project overview (中文)](docs/project-map.md) · [Architecture (中文)](docs/architecture/README.md)
+- **Multi-model AI chat** — Switch between OpenAI, Google Gemini, Anthropic, and DeepSeek with adjustable reasoning depth, web search, voice input, image/file uploads, vision follow-ups on generated images, message branching, and custom instructions / AI characters.
+- **All-in-one Workspace** — Organize ideas into rich block-based **notes** (LaTeX math, tables, code blocks, backlinks, history, Markdown import/export), freeform **whiteboards** (mind maps, PDF import/annotation, sketch-to-image), and **slide decks** (AI-generated from topics, notes, or chats; presenter mode; PPTX / PDF / PNG export).
+- **AI editing with preview & undo** — Attach pages or shared project knowledge to chat, or use the in-page AI assistant to edit or create notes, whiteboards, and slides with before/after previews (or auto-apply) and one-click undo.
+- **Image generation & editing** — Create or iteratively edit images directly in chat, image mode, or from whiteboard sketches, with automatic image-model routing.
+- **Unified projects & search** — Group chats, pages, instructions, and reference files into shared projects; find anything with keyword and semantic search.
+- **Cross-platform & multilingual** — Native experiences on Web (with desktop split view), Android, and iOS in 17 languages (including Arabic RTL), light/dark themes, guest trial or sign-in (Google, Apple, email code), and unified Pro billing across platforms.
+
+## Architecture
+
+```mermaid
+flowchart TB
+    subgraph Clients["Clients (17 Languages · Light / Dark)"]
+        Web["Web & PWA<br/>notefable.com · app.notefable.com"]
+        Android["Android Native<br/>Kotlin · Jetpack Compose"]
+        iOS["iOS Native<br/>Swift · SwiftUI"]
+    end
+
+    subgraph Server["Web App & API Server (Next.js 16 on Vercel)"]
+        Chat["Chat & AI Orchestration<br/>Multi-model · Tools · Image Routing"]
+        Workspace["Workspace & Search<br/>Notes · Whiteboards · Slides · Semantic Search"]
+        Account["Auth, Quotas & Billing<br/>Guest / OAuth / Email · Unified Pro Plan"]
+    end
+
+    subgraph Data["Data & Storage"]
+        DB[("Neon PostgreSQL<br/>Chats · Pages · Projects · Billing")]
+        Blob[("Private Vercel Blob<br/>Images & Attachments")]
+    end
+
+    subgraph External["External Services"]
+        AI["AI & Voice Providers<br/>OpenAI · Google Gemini · Anthropic · DeepSeek"]
+        Pay["Identity & Payments<br/>Google · Apple · Resend · Stripe · Play · App Store"]
+    end
+
+    Clients --> Server
+    Clients -.->|"Real-time voice"| AI
+    Chat & Workspace --> DB
+    Chat & Workspace --> Blob
+    Chat & Workspace --> AI
+    Account --> DB
+    Account --> Pay
+```
+
+## Tech Stack
+
+| Layer | Technologies |
+| --- | --- |
+| **Web** | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, BlockNote, Excalidraw, KaTeX |
+| **Mobile** | Android (Kotlin, Jetpack Compose, Material 3), iOS (Swift, SwiftUI), shared embedded web editor |
+| **Data & Storage** | Neon PostgreSQL, Prisma 7, Private Vercel Blob |
+| **AI & Voice** | OpenAI, Google Gemini (chat, image routing/generation & voice), Anthropic, DeepSeek |
+| **Auth, Billing & Hosting** | Auth.js (Google, Apple, Resend email code), Stripe, Google Play Billing, StoreKit 2, Vercel |
+
+## Docs
+
+[Local setup](docs/setup.md#english) · [Project overview (中文)](docs/project-map.md) · [Architecture docs (中文)](docs/architecture/README.md)

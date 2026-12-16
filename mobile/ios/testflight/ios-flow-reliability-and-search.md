@@ -1,1 +1,0 @@
-Save a reply from the menu and reopen it from chat history. Check search with voiced kana and emoji. Switch accounts during a save. Retry an edited question after two failed sends, switch between versions and share HEIC photos or files. Check that generation drafts survive an interrupted load.
