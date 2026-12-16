@@ -170,7 +170,7 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
           // not cancel the finalization timer set by generationComplete.
           if (ending && (typeof draft === "string" || typeof part === "string")) {
             // Completion metadata may precede the actual text.
-            finishAfterQuiet(typeof part === "string" ? 400 : 1500);
+            finishAfterQuiet(1200);
           }
         } catch { interrupt(); }
       };

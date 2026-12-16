@@ -1,8 +1,6 @@
 package com.kakumine.notefable.data
 
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.selects.select
@@ -114,36 +112,29 @@ internal object LiveDictation {
             }
             val end = """{"realtimeInput":{"audioStreamEnd":true}}"""
             if (!socket.send(end)) throw IOException()
-            coroutineScope {
-                // A burst queued during setup can outrun Google's activity detection.
-                // Reassert the end marker without retransmitting any audio.
-                val retry = launch {
-                    for (pause in listOf(700L, 1100L, 1400L)) {
-                        delay(pause)
-                        if (!socket.send(end)) break
+            // Automatic VAD can finalize before confirmation, so there may
+            // be no additional event after the last audio packet.
+            var quietMillis = 1_800L
+            var retries = 0
+            withTimeoutOrNull(8_000) {
+                while (true) {
+                    while (socket.queueSize() > 0) delay(30)
+                    val pending = speaking || transcript.pending
+                    val retry = retries < 3 && (pending || transcript.preview.isEmpty())
+                    val timeout = if (retry) 700L else if (pending) 6_000L else quietMillis
+                    val next = withTimeoutOrNull(timeout) { messages.receiveCatching() }
+                    if (next == null) {
+                        if (!retry) break
+                        // A burst queued during setup can outrun Google's
+                        // activity detection. Repeat only the end marker.
+                        if (!socket.send(end)) throw IOException()
+                        retries++
+                        continue
                     }
-                }
-                try {
-                    // Automatic VAD can already have finalized the last utterance, with no further turn event.
-                    var quietMillis = 1_800L
-                    withTimeoutOrNull(8_000) {
-                        while (true) {
-                            // OkHttp commonly still has the end marker queued on
-                            // the first iteration. Start quiet time after drain.
-                            while (socket.queueSize() > 0) delay(30)
-                            val waiting = speaking || transcript.pending
-                            val next = withTimeoutOrNull(if (waiting) 6_000 else quietMillis) {
-                                messages.receiveCatching()
-                            } ?: break
-                            val event = receive(next.getOrNull())
-                            // A completion marker can precede the last transcription.
-                            if (event["serverContent"]?.jsonObject?.containsKey("inputTranscription") == true) {
-                                quietMillis = 500L
-                            } else if (speaking) quietMillis = 1_800L
-                        }
-                    }
-                } finally {
-                    retry.cancel()
+                    val event = receive(next.getOrNull())
+                    if (event["serverContent"]?.jsonObject?.containsKey("inputTranscription") == true) {
+                        quietMillis = 1_200L
+                    } else if (speaking) quietMillis = 1_800L
                 }
             }
             return transcript.result(speaking || transcript.pending || socket.queueSize() > 0)

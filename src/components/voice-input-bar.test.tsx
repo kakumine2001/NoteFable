@@ -154,7 +154,7 @@ describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
     await confirm();
     expect(JSON.parse(send.mock.calls.at(-1)![0])).toEqual({ realtimeInput: { audioStreamEnd: true } });
     await content({ inputTranscription: { text: " green" }, turnComplete: true });
-    await act(async () => vi.advanceTimersByTimeAsync(500));
+    await act(async () => vi.advanceTimersByTimeAsync(1300));
     expect(input().value).toBe("a dark green tree");
     expect(disconnect).toHaveBeenCalledOnce();
     expect(upload).toHaveBeenCalledOnce();
@@ -198,6 +198,18 @@ describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
     expect(upload).toHaveBeenCalledOnce();
   });
 
+  it("retains multiple finalized phrases after confirming during setup", async () => {
+    const { receive, content } = mockLive();
+    await start();
+    await confirm();
+    receive({ setupComplete: {} });
+    await content({ inputTranscription: { text: "One." } });
+    await act(async () => vi.advanceTimersByTimeAsync(720));
+    await content({ inputTranscription: { text: "Two." } });
+    await act(async () => vi.advanceTimersByTimeAsync(1300));
+    expect(input().value).toBe("a One. Two. tree");
+  });
+
   it("waits for network drain and late text even after turn completion", async () => {
     const { socket, receive, content } = mockLive();
     await start();
@@ -209,7 +221,7 @@ describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
     socket.bufferedAmount = 0;
     await act(async () => vi.advanceTimersByTimeAsync(280));
     await content({ inputTranscription: { text: "green" } });
-    await act(async () => vi.advanceTimersByTimeAsync(500));
+    await act(async () => vi.advanceTimersByTimeAsync(1300));
     expect(input().value).toBe("a green tree");
   });
 

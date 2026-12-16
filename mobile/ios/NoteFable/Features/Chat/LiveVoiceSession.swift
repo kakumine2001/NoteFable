@@ -59,7 +59,7 @@ final class LiveVoiceSession {
                     preview(transcript.preview)
                     if content["inputTranscription"] != nil {
                         speaking = false
-                        if ending { expire(after: .milliseconds(500)) }
+                        if ending { expire(after: .milliseconds(1200)) }
                     } else if ending, content["interimInputTranscription"] != nil {
                         expire(after: .seconds(6))
                     }
