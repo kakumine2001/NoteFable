@@ -70,6 +70,9 @@ data class MessageDto(
 @Serializable
 data class MessagesResponse(val messages: List<MessageDto> = emptyList())
 
+/** 仅 /api/models 明确提供时可选。这个 ID 表示交给服务端选择，不是回答模型。 */
+const val AUTO_MODEL_ID = "auto"
+
 @Serializable
 data class ModelInfo(
     val id: String,
@@ -79,12 +82,15 @@ data class ModelInfo(
     val supportsWebSearch: Boolean = false,
     val reasoningEfforts: List<String> = emptyList(),
     val defaultReasoning: String = "medium",
-)
+) {
+    val isAuto: Boolean get() = id == AUTO_MODEL_ID
+}
 
 @Serializable
 data class ModelsResponse(
     val defaultModel: String,
     val models: List<ModelInfo> = emptyList(),
+    val autoModel: ModelInfo? = null,
 )
 
 // 错误响应。429 的使用上限还带 code / tier / kind（src/lib/usage-limits.ts）；
