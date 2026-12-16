@@ -142,6 +142,22 @@ describe("POST /api/pages/generate", () => {
     }
   });
 
+  it.each(["note", "whiteboard"])("refunds %s without external calls when the Auto target has changed", async kind => {
+    const decide = vi.spyOn(decisions, "decide");
+    try {
+      vi.stubEnv("OPENAI_API_KEY", "test");
+      vi.stubEnv("NOTEFABLE_MODELS", '[{"id":"gpt-6-luna","autoTarget":"openai:retired"}]');
+      const response = await post({ model: "auto", kind, prompt: "Test", clientRequestId: requestId });
+      expect(response.status).toBe(503);
+      expect(decide).not.toHaveBeenCalled();
+      expect(mocks.generate).not.toHaveBeenCalled();
+      expect(mocks.refund).toHaveBeenCalledWith(ticket);
+    } finally {
+      decide.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("does not send anything for Auto routing or review when quota is denied", async () => {
     const judge = vi.spyOn(decisions, "decide").mockResolvedValue(null);
     try {

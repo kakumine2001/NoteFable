@@ -54,18 +54,25 @@ export async function decide(
   const start = Date.now();
   const timeout = AbortSignal.timeout(timeoutMs);
   const stop = signal ? AbortSignal.any([timeout, signal]) : timeout;
+  // Some transports stop reading only after the socket unwinds. Bound the
+  // caller independently, including a stalled body after successful headers.
+  const canceled = Promise.withResolvers<null>();
+  const onAbort = () => canceled.resolve(null);
+  stop.addEventListener("abort", onAbort, { once: true });
   let outcome = "unavailable";
   let tokens: number | undefined;
   try {
-    const response = await postGeminiBeta("decisions", {
+    const response = await Promise.race([canceled.promise, postGeminiBeta("decisions", {
       model: "gemini-decision-2", input: JSON.stringify(input, (_, value) => typeof value === "string" ? decisionText(value) : value), questions,
-    }, stop);
+    }, stop)]);
+    if (!response || stop.aborted) return null;
     if (!response.ok) {
       outcome = "http_" + response.status;
-      await response.body?.cancel();
+      // An error response is terminal. Never block fallback on socket cleanup.
+      void response.body?.cancel().catch(() => {});
       return null;
     }
-    const result = await response.json();
+    const result = await Promise.race([canceled.promise, response.json()]);
     if (stop.aborted) return null;
     if (Number.isSafeInteger(result?.usage?.total_input_tokens)) tokens = result.usage.total_input_tokens;
     const answers: Record<string, DecisionAnswer> = Object.create(null);
@@ -82,6 +89,7 @@ export async function decide(
   } catch {
     return null;
   } finally {
+    stop.removeEventListener("abort", onAbort);
     logHarness("decisions." + purpose, {
       durationMs: Date.now() - start, questions: Object.keys(questions).length, tokens,
       outcome: signal?.aborted ? "aborted" : timeout.aborted ? "timeout" : outcome,

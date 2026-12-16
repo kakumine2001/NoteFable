@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { selectModel, type RouteContext } from "./auto-model";
+import { candidatesFor, selectModel, type RouteContext } from "./auto-model";
 import { parseModelRegistry, publicModels } from "./model-registry";
 import { AUTO_MODEL, BUILTIN_REGISTRY, type ModelRegistry } from "./models";
 import { rankContext } from "./rank-context";
@@ -60,10 +60,10 @@ describe("automatic model selection", () => {
     const registry = parseModelRegistry('[{"id":"claude-haiku-5-5"},{"id":"gpt-6-luna"}]');
     vi.stubEnv("OPENAI_API_KEY", "");
     expect(publicModels(registry).autoModel).toBeUndefined();
-    expect(await route({}, registry)).toMatchObject({ automatic: false, model: "claude-haiku-5-5" });
+    await expect(route({}, registry)).rejects.toThrow("No eligible Auto model");
     const partial = parseModelRegistry('[{"id":"gpt-6-luna"},{"id":"deepseek-flash","supportsImageInput":false}]');
     expect(publicModels(partial).autoModel?.supportsImageInput).toBe(false);
-    expect((await route({ imageCount: 1 }, partial)).model).toBe("deepseek-flash");
+    await expect(route({ imageCount: 1 }, partial)).rejects.toThrow("No eligible Auto model");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -180,15 +180,109 @@ describe("automatic model selection", () => {
     expect(await route()).toMatchObject({ model: "gpt-6-luna", reasoning: "medium" });
     expect(fetchMock).toHaveBeenCalledTimes(4);
   });
-  it("keeps the previous real model on timeout with no retry", async () => {
+  it("replays the task/depth grid against the actual selector without a live classifier", async () => {
+    const expected = {
+      direct: ["fast", "general", "general", "advanced"],
+      writing: ["fast", "fast", "fast", "advanced"],
+      reasoning: ["fast", "fast", "fast", "advanced"],
+      study: ["general", "general", "general", "advanced"],
+      vision: ["visual", "visual", "visual", "advanced"],
+      research: ["general", "general", "visual", "advanced"],
+    };
+    for (const [task, roles] of Object.entries(expected)) {
+      for (const [i, depth] of ["light", "normal", "deep", "intensive"].entries()) {
+        decisions({ task, depth });
+        const chosen = await route();
+        expect(chosen.modelOption.autoRole, task + "/" + depth).toBe(roles[i]);
+        expect(chosen.reasoning).toBe(i === 1 && roles[i] === "fast" ? "high" : ["low", "medium", "high", "xhigh"][i]);
+      }
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(24);
+  });
+
+  it("does not transfer a specialist role to a replacement upstream or reveal its binding", async () => {
+    const id = "deepseek-flash";
+    const roster = (extra = {}) => parseModelRegistry(JSON.stringify([{ id, ...extra }, { id: "gpt-6-luna" }]));
+    const classify = async (registry: ModelRegistry) => {
+      decisions({ task: "reasoning", depth: "deep" });
+      return (await route({}, registry)).model;
+    };
+    const original = roster();
+    expect(await classify(original)).toBe(id);
+    vi.stubEnv("DEEPSEEK_FLASH_MODEL", "revision-b");
+    expect(await classify(original)).toBe("gpt-6-luna");
+    const bound = roster({ autoTarget: "deepseek:revision-b" });
+    expect(await classify(bound)).toBe(id);
+    expect(JSON.stringify(publicModels(bound))).not.toContain("revision-b");
+    vi.stubEnv("DEEPSEEK_FLASH_MODEL", "revision-c");
+    expect(await classify(bound)).toBe("gpt-6-luna");
+    expect(await selectModel(bound, id, { work: "chat", message: "manual" }))
+      .toMatchObject({ upstreamModel: "revision-c", automatic: false });
+    expect(await classify(roster({ enabled: false }))).toBe("gpt-6-luna");
+    expect(await classify(roster({ upstreamModel: "alias", autoTarget: "openai:alias" }))).toBe("gpt-6-luna");
+  });
+
+  it("keeps an unassigned new model behind reviewed options and rechecks reduced capabilities", async () => {
+    const custom = { ...BUILTIN_REGISTRY.options[0], id: "new", autoRole: undefined };
+    const registry = parseModelRegistry(JSON.stringify([custom, { id: "gpt-6-luna", supportsImageInput: false }]));
+    decisions({ task: "study" });
+    expect((await route({}, registry)).model).toBe("gpt-6-luna");
+    decisions({ task: "vision" });
+    expect((await route({ imageCount: 1 }, registry)).model).toBe("new");
+    const limited = parseModelRegistry('[{"id":"gpt-6-luna","supportsWebSearch":false,"supportsPageTools":false,"reasoningEfforts":["medium"]}]');
+    expect(candidatesFor(limited, { work: "chat", message: "", forceSearch: true })).toEqual([]);
+    expect(candidatesFor(limited, { work: "chat", message: "", panel: "note" })).toEqual([]);
+    decisions({ task: "reasoning", depth: "intensive" });
+    expect((await route({}, limited)).reasoning).toBe("medium");
+  });
+
+  it("respects depth when the fast model loses high, including follow-ups and retries", async () => {
+    const fast = { id: "deepseek-flash", reasoningEfforts: ["low"], defaultReasoning: "low" };
+    const general = { id: "gpt-6-luna" };
+    const previous = { model: fast.id, effort: "low", request: "Prove it" };
+    const roster = parseModelRegistry(JSON.stringify([fast, general]));
+    for (const ctx of [{}, { previous }, { previous, regenerate: true }]) {
+      decisions({ task: "reasoning", depth: "deep", follow: 0.95 });
+      expect(await route(ctx, roster)).toMatchObject({ model: general.id, reasoning: "regenerate" in ctx ? "max" : "high" });
+    }
+    decisions({ task: "reasoning", depth: "deep" });
+    const another = parseModelRegistry(JSON.stringify([fast, general, { id: "gemini-4-hydrogen", autoRole: "fast" }]));
+    expect(await route({}, another)).toMatchObject({ model: "gemini-4-hydrogen", reasoning: "high" });
+    decisions({ task: "reasoning", depth: "deep" });
+    const limited = parseModelRegistry(JSON.stringify([fast, { ...general, reasoningEfforts: ["medium"] }]));
+    expect(await route({}, limited)).toMatchObject({ model: general.id, reasoning: "medium" });
+  });
+
+  it("returns immediately on 503 even if the error body hangs during cancellation", async () => {
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    fetchMock.mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), { status: 503 }));
+    expect(await route()).toMatchObject({ model: "gpt-6-luna", reasoning: "medium" });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it.each(["headers", "body"])("bounds waits even if the transport ignores cancellation at %s", async phase => {
     const timer = new AbortController();
     vi.spyOn(AbortSignal, "timeout").mockReturnValue(timer.signal);
+    const hang = () => {
+      queueMicrotask(() => timer.abort());
+      return new Promise<never>(() => {});
+    };
+    fetchMock.mockImplementationOnce(phase === "headers" ? hang : async () => ({ ok: true, json: hang }));
+    expect(await route({ previous })).toMatchObject({ model: previous.model, reasoning: "xhigh" });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the previous real model on timeout with no retry", async () => {
+    const timer = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(timer.signal);
     fetchMock.mockImplementationOnce((_, init) => {
       timer.abort();
       init.signal.throwIfAborted();
     });
     expect(await route({ previous })).toMatchObject({ model: previous.model, reasoning: "xhigh" });
     expect(fetchMock).toHaveBeenCalledOnce();
+    expect(timeout).toHaveBeenCalledWith(650);
     expect(console.info).toHaveBeenCalledWith(expect.stringContaining('"outcome":"timeout"'));
   });
 });

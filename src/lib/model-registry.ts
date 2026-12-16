@@ -67,6 +67,7 @@ function resolveEntry(entry: Entry): ModelOption | null {
   const builtin = MODEL_OPTIONS.find((option) => option.id === id);
   const next: Partial<ModelOption> = builtin ? { ...builtin } : {};
 
+  if ("autoTarget" in entry) next.autoTarget = asString(entry.autoTarget, "autoTarget", id);
   if ("autoRole" in entry) {
     if (!AUTO_ROLES.includes(entry.autoRole as AutoRole)) throw new Error(`${id}: invalid autoRole`);
     next.autoRole = entry.autoRole as AutoRole;
@@ -139,10 +140,27 @@ const API_KEYS: Record<ModelProvider, string> = {
 };
 
 export function usableAutoOptions(registry: ModelRegistry) {
-  return registry.options.filter(option => option.autoRole !== "manual" && !!optionalEnv(API_KEYS[option.provider]));
+  return registry.options.filter(option => {
+    if (option.autoRole === "manual" || !optionalEnv(API_KEYS[option.provider])) return false;
+    if (!option.autoTarget) return true;
+    return option.autoTarget === autoTargetFor(option, registry);
+  });
 }
 
-function hasAutoPreference(value: unknown, registry: ModelRegistry) {
+export function autoTargetFor(option: ModelOption, registry: ModelRegistry) {
+  return option.provider + ":" + upstreamModelFor(option.id, registry.options);
+}
+
+// Old deployments may only have unbound aliases. Keep those available as
+// general fallbacks, without transferring a specialist role to a new model.
+export function hasAutoAssignment(option: ModelOption, registry: ModelRegistry) {
+  const target = autoTargetFor(option, registry);
+  if (option.autoTarget) return target === option.autoTarget;
+  const builtin = MODEL_OPTIONS.find(m => m.id === option.id);
+  return !!option.autoRole && target === (builtin?.provider ?? option.provider) + ":" + option.id;
+}
+
+export function hasAutoPreference(value: unknown, registry: ModelRegistry) {
   return value === AUTO_MODEL && !registry.options.some(option => option.id === AUTO_MODEL);
 }
 

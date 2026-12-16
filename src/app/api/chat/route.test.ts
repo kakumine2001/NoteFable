@@ -1823,6 +1823,25 @@ describe("editing a message and regenerating an answer", () => {
     return { response, text: await response.text() };
   }
 
+  it.each([
+    [{ id: "gpt-6-luna", supportsWebSearch: false }, 400],
+    [{ id: "gpt-6-luna", autoTarget: "openai:retired" }, 503],
+  ] as const)("does not silently downgrade a forced Auto search with %j", async (entry, status) => {
+    mocks.autoChat = true;
+    vi.stubEnv("NOTEFABLE_MODELS", JSON.stringify([entry]));
+    try {
+      const { response } = await post({ model: "auto", webSearch: "force", message: "search" });
+      expect(response.status).toBe(status);
+      expect(mocks.fetch).not.toHaveBeenCalled();
+      expect(mocks.createMessage).not.toHaveBeenCalled();
+      if (status === 400) expect(mocks.refundUsage).toHaveBeenCalledOnce();
+      else expect(mocks.consumeUsage).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+      mocks.autoChat = false;
+    }
+  });
+
   it.each(["edit", "regenerate"] as const)("rejects missing Auto rerun targets before ranking or routing %o", async action => {
     mocks.autoChat = true;
     mocks.findMessage.mockResolvedValueOnce(null);

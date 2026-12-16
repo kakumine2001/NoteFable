@@ -60,10 +60,12 @@ describe("/api/pages/slides/outline", () => {
       vi.stubEnv("ANTHROPIC_API_KEY", "test");
       for (const key of ["test", ""]) {
         vi.stubEnv("OPENAI_API_KEY", key);
-        expect((await post({ ...topicBody, model: "auto" })).status).toBe(200);
+        expect((await post({ ...topicBody, model: "auto" })).status).toBe(key ? 200 : 503);
       }
       expect(mocks.claim.mock.calls.map(call => call[3].model)).toEqual(["auto", "auto"]);
-      expect(mocks.generate.mock.calls.map(call => call[0].provider)).toEqual(["openai", "anthropic"]);
+      expect(mocks.generate.mock.calls.map(call => call[0].provider)).toEqual(["openai"]);
+      expect(mocks.refund).toHaveBeenCalledWith(ticket);
+      expect(mocks.release).toHaveBeenCalledOnce();
     } finally {
       vi.unstubAllEnvs();
     }

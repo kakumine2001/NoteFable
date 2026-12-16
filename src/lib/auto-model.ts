@@ -1,7 +1,7 @@
 import { splitQuotedMessage } from "@/lib/chat-quote";
 import { decide, excerpt, type DecisionAnswer, type DecisionQuestion } from "@/lib/gemini-decisions";
 import { logHarness } from "@/lib/harness-log";
-import { isAutoRequest, usableAutoOptions, upstreamModelFor } from "@/lib/model-registry";
+import { hasAutoAssignment, hasAutoPreference, usableAutoOptions, upstreamModelFor } from "@/lib/model-registry";
 import {
   getModelOption, normalizeModel, normalizeReasoning, REASONING_EFFORTS,
   type AutoRole, type ModelOption, type ModelRegistry, type ReasoningEffort,
@@ -95,19 +95,48 @@ function supportedEffort(option: ModelOption, desired: ReasoningEffort) {
   return levels.find(e => REASONING_EFFORTS.indexOf(e) >= REASONING_EFFORTS.indexOf(desired)) ?? levels.at(-1) ?? option.defaultReasoning;
 }
 
-function candidatesFor(registry: ModelRegistry, ctx: RouteContext) {
-  let candidates = usableAutoOptions(registry);
-  if (ctx.imageCount) candidates = candidates.filter(m => m.supportsImageInput);
-  if (ctx.work === "chat") {
-    const capable = candidates.filter(m => m.supportsPageTools && (!ctx.forceSearch || m.supportsWebSearch));
-    if (capable.length) return capable;
-    if (ctx.forceSearch) {
-      const search = candidates.filter(m => m.supportsWebSearch);
-      if (search.length) return search;
-    }
+// Prefer role and continuity only among candidates capable of the requested
+// depth. xhigh is a valid top tier for providers without a max setting.
+function meetDepth(preferred: ModelOption, choices: readonly ModelOption[], desired: ReasoningEffort) {
+  const floor = REASONING_EFFORTS.indexOf(desired === "max" ? "xhigh" : desired);
+  const capacity = (m: ModelOption) => Math.max(...m.reasoningEfforts.map(e => REASONING_EFFORTS.indexOf(e)));
+  let option = preferred;
+  if (capacity(option) < floor) {
+    const best = Math.min(floor, Math.max(...choices.map(capacity)));
+    const capable = choices.filter(m => capacity(m) >= best);
+    option = capable.find(m => m.autoRole === preferred.autoRole)
+      ?? capable.find(m => m.autoRole === "general") ?? capable[0] ?? preferred;
   }
-  return candidates;
+  return { option, reasoning: supportedEffort(option, desired) };
 }
+
+export function candidatesFor(registry: ModelRegistry, ctx: RouteContext) {
+  let candidates = usableAutoOptions(registry).filter(m =>
+    (!ctx.imageCount || m.supportsImageInput) && (!ctx.forceSearch || m.supportsWebSearch)
+    && (!ctx.panel || m.supportsPageTools));
+  if (ctx.work === "chat" && candidates.some(m => m.supportsPageTools)) {
+    candidates = candidates.filter(m => m.supportsPageTools);
+  }
+  const assigned = candidates.filter(m => hasAutoAssignment(m, registry));
+  return assigned.length ? assigned : candidates.map(m => ({ ...m, autoRole: "general" as const }));
+}
+
+// Ordered pools, independent of provider IDs. An empty list uses the
+// eligible default. Depth floors and continuity are applied separately.
+const POOLS = {
+  standard: [], workspace: ["general"], fast: ["fast", "general"],
+  writing: ["writing", "fast", "general"], visual: ["visual", "general"],
+  advanced: ["advanced", "general"],
+} as const satisfies Record<string, readonly AutoRole[]>;
+type Pool = keyof typeof POOLS;
+const TASK_POOL: Record<Task, Record<Depth, Pool>> = {
+  direct:    { light: "fast", normal: "standard", deep: "standard", intensive: "advanced" },
+  writing:   { light: "writing", normal: "writing", deep: "writing", intensive: "advanced" },
+  study:     { light: "standard", normal: "standard", deep: "standard", intensive: "advanced" },
+  reasoning: { light: "fast", normal: "fast", deep: "fast", intensive: "advanced" },
+  vision:    { light: "visual", normal: "visual", deep: "visual", intensive: "advanced" },
+  research:  { light: "standard", normal: "standard", deep: "visual", intensive: "advanced" },
+};
 
 function select(
   registry: ModelRegistry, candidates: readonly ModelOption[], ctx: RouteContext, answers: Record<string, DecisionAnswer> | null,
@@ -126,21 +155,19 @@ function select(
   if (ctx.imageCount && ctx.message.trim().length < 24) level = Math.max(level, 2);
   if ((task === "reasoning" && !depth) || (task === "research" && (ctx.fileCount ?? 0) > 1)) level = Math.max(level, 2);
 
-  const prefer = (...roles: AutoRole[]) => {
-    for (const role of roles) {
-      const match = candidates.find(m => (m.autoRole ?? "general") === role);
-      if (match) return match;
-    }
-    return fallback;
-  };
-  // Reserve the premium tier for genuinely hard, high-confidence work.
+  let pool: Pool = task ? TASK_POOL[task][LEVELS[level]] : "standard";
+  if (pool !== "advanced") {
+    if (ctx.imageCount) pool = "visual";
+    else if (pool !== "visual" && (ctx.work !== "chat" || ctx.panel || ctx.pageCount || ctx.fileCount || ctx.project)) pool = "workspace";
+  }
   let option = fallback;
-  if (depth === "intensive" && task) option = prefer("advanced", "general");
-  else if (ctx.imageCount || task === "vision") option = prefer("visual", "general");
-  else if (task === "research" && level >= 2) option = prefer("visual", "general");
-  else if (ctx.work !== "chat" || ctx.panel || ctx.pageCount || ctx.fileCount || ctx.project) option = prefer("general");
-  else if (task === "writing") option = prefer("writing", "fast", "general");
-  else if ((task === "direct" && level === 0) || task === "reasoning") option = prefer("fast", "general");
+  for (const role of POOLS[pool]) {
+    const match = candidates.find(m => m.autoRole === role);
+    if (match) {
+      option = match;
+      break;
+    }
+  }
 
   // A regeneration must change strategy even if the classifier is deterministic.
   // Try deeper reasoning on the same model first, then a capable alternative.
@@ -148,17 +175,17 @@ function select(
     const next = REASONING_EFFORTS.find(e => previous.reasoningEfforts.includes(e)
       && REASONING_EFFORTS.indexOf(e) > REASONING_EFFORTS.indexOf(prior ?? previous.defaultReasoning));
     if (next) {
-      const suggested = supportedEffort(previous, EFFORTS[LEVELS[level]]);
-      return { option: previous, reasoning: REASONING_EFFORTS.indexOf(suggested) > REASONING_EFFORTS.indexOf(next) ? suggested : next };
+      const suggested = EFFORTS[LEVELS[level]];
+      return meetDepth(previous, candidates, REASONING_EFFORTS.indexOf(suggested) > REASONING_EFFORTS.indexOf(next) ? suggested : next);
     }
     const alternatives = candidates.filter(m => m !== previous);
     option = alternatives.find(m => m.autoRole === "advanced")
       ?? alternatives.find(m => m.provider !== previous.provider && m.reasoningEfforts.includes("max") && (m.autoRole ?? "general") === "general")
       ?? alternatives.find(m => m.provider !== previous.provider && m.reasoningEfforts.includes("max"))
       ?? alternatives[0] ?? previous;
-    level = 3;
+    return meetDepth(option, alternatives, "max");
   } else if (previous && (continues || !task || !depth)) {
-    const needsSpecialist = !!ctx.imageCount || task === "vision" || (task === "research" && level >= 2)
+    const needsSpecialist = pool === "visual" || !!ctx.imageCount
       || (previous.autoRole === "fast" && !!(ctx.pageCount || ctx.fileCount || ctx.panel));
     if (previous.autoRole === "advanced" || (!needsSpecialist && (depth !== "intensive" || !task))) option = previous;
     const ambiguousFollowUp = ctx.message.length < 24 && !ctx.imageCount && !ctx.fileCount && !ctx.pageCount
@@ -167,7 +194,7 @@ function select(
       if (REASONING_EFFORTS.indexOf(prior) >= REASONING_EFFORTS.indexOf(EFFORTS[LEVELS[level]])) return { option, reasoning: prior };
     }
   }
-  return { option, reasoning: supportedEffort(option, EFFORTS[LEVELS[level]]) };
+  return meetDepth(option, candidates, EFFORTS[LEVELS[level]]);
 }
 
 function hintsFor(answers: Record<string, DecisionAnswer> | null): ToolHints | undefined {
@@ -184,7 +211,7 @@ function hintsFor(answers: Record<string, DecisionAnswer> | null): ToolHints | u
 export async function selectModel(
   registry: ModelRegistry, requested: unknown, ctx: RouteContext, signal?: AbortSignal, effort?: FormDataEntryValue | null,
 ): Promise<ModelSelection> {
-  const automatic = isAutoRequest(requested, registry);
+  const automatic = hasAutoPreference(requested, registry);
   const model = normalizeModel(typeof requested === "string" ? requested : null, registry);
   let modelOption = getModelOption(model, registry.options);
   let reasoning = normalizeReasoning(effort ?? null, model, registry.options);
@@ -193,16 +220,13 @@ export async function selectModel(
     ctx = { ...ctx, message: splitQuotedMessage(ctx.message).body };
     const eligible = candidatesFor(registry, ctx);
     const candidates = eligible.length > 1 ? eligible.filter(m => m.id !== ctx.failedModel) : eligible;
-    if (candidates.length) {
-      const answers = await decide("route", routingInput(ctx), questions(ctx), ROUTE_TIMEOUT_MS, signal);
-      ({ option: modelOption, reasoning } = select(registry, candidates, ctx, answers));
-      hints = hintsFor(answers);
-      logHarness("chat.route", { model: modelOption.id, reasoning, work: ctx.work, regenerate: !!ctx.regenerate, fallback: !answers });
-    } else {
-      // Leave the existing image capability validation to the request handler.
-      modelOption = usableAutoOptions(registry)[0];
-      reasoning = modelOption.defaultReasoning;
-    }
+    // A stale Auto preference must never select a manual-only model. The
+    // one-shot routes refund their usage ticket on a failed selection.
+    if (!candidates.length) throw new Error("No eligible Auto model");
+    const answers = await decide("route", routingInput(ctx), questions(ctx), ROUTE_TIMEOUT_MS, signal);
+    ({ option: modelOption, reasoning } = select(registry, candidates, ctx, answers));
+    hints = hintsFor(answers);
+    logHarness("chat.route", { model: modelOption.id, reasoning, work: ctx.work, regenerate: !!ctx.regenerate, fallback: !answers });
   }
   return {
     model: modelOption.id, modelOption, upstreamModel: upstreamModelFor(modelOption.id, registry.options),

@@ -38,8 +38,8 @@ import {
 } from "@/lib/web-search";
 import { msg, fmt } from "@/lib/i18n/translate";
 import { logHarness, safeErrorFields } from "@/lib/harness-log";
-import { getModelRegistry, isAutoRequest } from "@/lib/model-registry";
-import { selectModel, type RouteContext } from "@/lib/auto-model";
+import { getModelRegistry, hasAutoPreference, isAutoRequest } from "@/lib/model-registry";
+import { candidatesFor, selectModel, type RouteContext } from "@/lib/auto-model";
 import { rankContext } from "@/lib/rank-context";
 import { splitQuotedMessage } from "@/lib/chat-quote";
 import { chatRouteContext } from "./auto-context";
@@ -172,6 +172,9 @@ export async function prepareChatTurn(
   const registry = getModelRegistry();
   const requestedModel = formData.get("model");
   const automatic = isAutoRequest(requestedModel, registry);
+  if (!automatic && hasAutoPreference(requestedModel, registry)) {
+    return { response: NextResponse.json({ error: msg("Failed to send message.") }, { status: 503 }) };
+  }
   const manualOption = getModelOption(normalizeModel(requestedModel, registry), registry.options);
   const searchMode = noteId ? "off" : formData.get("webSearch");
 
@@ -311,6 +314,10 @@ export async function prepareChatTurn(
   if (!ctx) {
     await refundUsage(usageTicket);
     return { response: NextResponse.json({ error: msg("Message not found.") }, { status: 404 }) };
+  }
+  if (automatic && !candidatesFor(registry, ctx).length) {
+    await refundUsage(usageTicket);
+    return { response: NextResponse.json({ error: msg("Invalid request.") }, { status: 400 }) };
   }
   // Classification and retrieval are independent. Neither optional operation
   // should double the time to first text on a large project.
