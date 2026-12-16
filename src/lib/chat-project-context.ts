@@ -27,7 +27,7 @@ export const CONTEXT_PAGE_BODY_BATCH_SIZE = 5;
 export const MAX_CONTEXT_FILE_CHARS = 8000;
 export const MAX_CONTEXT_FILES_TOTAL_CHARS = 20000;
 // Includes the optional old-page lookup and the ranker's own shorter deadline.
-const PROJECT_RANKING_TIMEOUT_MS = 3_500;
+const PROJECT_RANKING_TIMEOUT_MS = 1_200;
 
 export type ProjectContextNote = { id: string; kind?: PageKind; title: string; markdown: string; truncated: boolean; excerpt?: true };
 export type ProjectContextFile = { id: string; filename: string; mimeType: string; text: string; truncated: boolean; fromChar?: number };

@@ -148,6 +148,7 @@ export function pageToolDefinitions({ vision = false }: { vision?: boolean } = {
 export type ToolContext = AdapterContext & {
   drafts?: PageDrafts;
   rankContext?: ContextRanker;
+  reviewDraft?: (draft: AdapterPage, original: AdapterPage | null, signal?: AbortSignal) => Promise<string | null>;
   autoApply?: boolean;
   panelPageId?: string;
   vision?: boolean;
@@ -249,7 +250,7 @@ export async function searchPages(
   const terms = parseSearchTerms(query);
   if (!terms.length) return { results: await enrichSearchResults(userId, await searchPagesByKeyword(userId, []), []), terms, semanticUnavailable: false };
   const searchSemantic = () => semanticSearchNotes(userId, query, {
-    limit: SEARCH_RESULT_LIMIT, minSimilarity: AI_SEMANTIC_THRESHOLD, maxBackfillNotes: 10, timeoutMs: 4000, signal,
+    limit: SEARCH_RESULT_LIMIT, minSimilarity: AI_SEMANTIC_THRESHOLD, maxBackfillNotes: 10, timeoutMs: rankContext ? 1300 : 4000, signal,
   });
   const [keyword, parallelHits] = await Promise.all([
     searchPagesByKeyword(userId, terms),
@@ -771,6 +772,18 @@ async function finishDraft(value: unknown, ctx: ToolContext): Promise<ToolRun> {
   if (ctx.signal?.aborted) return answerStopped();
   if (action === "undo") return drafts.undo(adapter, noteId, version);
   verifyDraft(page, args(value).checks);
+  if (ctx.reviewDraft) {
+    const feedback = await ctx.reviewDraft(page, source, ctx.signal).catch(() => null);
+    if (ctx.signal?.aborted) return answerStopped();
+    if (feedback) return {
+      hasDrafts: true,
+      label: fmt("Previewed “{title}”", { title: page.title }),
+      content: JSON.stringify({
+        status: "draft", applied: false, noteId, version, feedback,
+        message: "The draft is still private. Recheck these possible issues against the user request. Correct confirmed problems only, then submit this draft with its latest version. If the draft already satisfies the request, submit it unchanged.",
+      }),
+    };
+  }
   return drafts.submit(adapter, noteId, version, (input, submission) =>
     input.kind === "EDIT" ? publishEdit(ctx, source!, input.draft, submission)
       : publishCreate(adapter, input.draft, ctx, submission), ctx.t);

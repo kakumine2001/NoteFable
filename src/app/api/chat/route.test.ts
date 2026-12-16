@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   findAttachments: vi.fn().mockResolvedValue([]),
   discardStoredFiles: vi.fn(),
   geminiImages: false,
+  autoChat: false,
   imageRoom: vi.fn(),
   storeImage: vi.fn(),
   readImage: vi.fn(),
@@ -65,7 +66,7 @@ vi.mock("@/lib/auth", () => ({
   isAccountUser: (user: { googleSub?: string | null; verifiedEmail?: string | null }) => Boolean(user.googleSub || user.verifiedEmail),
 }));
 vi.mock("@/lib/usage-limits", async (importOriginal) => ({ ...await importOriginal<object>(), consumeUsage: mocks.consumeUsage, refundUsage: mocks.refundUsage, clientNetworkKey: () => null }));
-vi.mock("@/lib/env", () => ({ optionalEnv: (name: string) => mocks.geminiImages && name === "GEMINI_API_KEY" ? "test-key" : undefined, requireEnv: () => "test-key" }));
+vi.mock("@/lib/env", () => ({ optionalEnv: (name: string) => (mocks.geminiImages && name === "GEMINI_API_KEY") || (mocks.autoChat && ["GEMINI_API_KEY", "OPENAI_API_KEY"].includes(name)) ? "test-key" : undefined, requireEnv: () => "test-key" }));
 vi.mock("@/lib/files", () => ({
   AttachmentValidationError: class extends Error {},
   buildAttachmentPrompt: () => "",
@@ -3576,6 +3577,35 @@ describe("chat-generated images", () => {
     }) }));
     expect(mocks.refundUsage).not.toHaveBeenCalled();
     expect(mocks.createMessage.mock.calls.at(-1)?.[0].data.content).toBe(answer);
+  });
+
+  it("routes Auto once after authorization, keeps hints ephemeral and saves the actual supported model and effort", async () => {
+    mocks.autoChat = true;
+    try {
+      mocks.fetch.mockImplementationOnce(async (_, init) => {
+        const body = JSON.parse(init.body);
+        expect(JSON.parse(body.input).request).toBe("画一只猫");
+        const answers = Object.fromEntries(Object.entries(body.questions).map(([key, q]) => {
+          if (key === "workspace") return [key, { type: "noul", noul: 0.01 }];
+          const choice = key === "depth" ? "deep" : key === "drawing" ? "image" : "study";
+          const probabilities = Object.fromEntries(Object.keys((q as {criteria: object}).criteria).map(k => [k, Number(k === choice)]));
+          return [key, { type: "choice", choice, probabilities }];
+        }));
+        return Response.json({ answers });
+      }).mockResolvedValueOnce(sse([
+        { type: "response.output_text.delta", delta: "OK" }, { type: "response.completed", response: { output: [] } },
+      ]));
+      const text = await post("auto");
+      expect(mocks.fetch).toHaveBeenCalledTimes(2);
+      expect(mocks.fetch.mock.calls[0][0]).toMatch(/decisions$/);
+      expect(mocks.fetch.mock.calls[1][1].body).toContain("finished image");
+      expect(mocks.createMessage.mock.calls.at(-1)?.[0].data).toMatchObject({ role: "ASSISTANT", model: "gpt-6-luna", reasoningEffort: "HIGH", content: "OK" });
+      expect(text).toContain('"model":"gpt-6-luna"');
+      expect(text).not.toContain("finished image");
+      expect(mocks.consumeUsage).toHaveBeenCalledTimes(1);
+    } finally {
+      mocks.autoChat = false;
+    }
   });
 
   it("routes an actual image once, even on a retry, without giving Decisions the accompanying answer", async () => {

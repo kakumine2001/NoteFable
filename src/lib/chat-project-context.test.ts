@@ -454,7 +454,7 @@ describe("optional relevance ranking in project chat", () => {
       mocks.findPages.mockResolvedValue(recentRows);
       const base = await loadProjectContext("mine", "p1");
       const result = loadProjectContext("mine", "p1", { query: "answer", rank });
-      await vi.advanceTimersByTimeAsync(3_500);
+      await vi.advanceTimersByTimeAsync(1_200);
       expect(await result).toEqual(base);
       expect(mocks.older).toHaveBeenCalledOnce();
       pending.resolve([{ id: "old-0" }]);

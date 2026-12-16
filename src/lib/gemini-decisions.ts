@@ -1,3 +1,4 @@
+import { safeSlice, safeStart } from "@/lib/page-ai/clip";
 import { optionalEnv } from "@/lib/env";
 import { postGeminiBeta } from "@/lib/gemini-beta";
 import { logHarness } from "@/lib/harness-log";
@@ -90,5 +91,6 @@ export async function decide(
 export function excerpt(value: string, limit: number) {
   if (value.length <= limit) return value;
   const tail = Math.floor(limit / 4);
-  return value.slice(0, limit - tail - 1) + "…" + value.slice(-tail);
+  const start = safeStart(value, value.length - tail);
+  return safeSlice(value, limit - (value.length - start) - 1) + "…" + value.slice(start);
 }

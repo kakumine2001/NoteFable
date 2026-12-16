@@ -50,7 +50,7 @@ describe("optional context ranking", () => {
     const rank = vi.fn<ContextRanker>(() => new Promise(() => {}));
     const result = rankCandidates({ query: "q", rank, signal: controller.signal }, candidates);
     expect(rank.mock.calls[0][2]?.aborted).toBe(false);
-    if (reason === "timeout") await vi.advanceTimersByTimeAsync(2_500);
+    if (reason === "timeout") await vi.advanceTimersByTimeAsync(900);
     else controller.abort();
     expect(await result).toBeNull();
     expect(rank.mock.calls[0][2]?.aborted).toBe(true);

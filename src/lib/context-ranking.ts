@@ -14,7 +14,7 @@ export const MAX_RANK_CANDIDATES = 24;
 export const MAX_RANK_TEXT = 400;
 export const MAX_RANK_QUERY = 1_000;
 const MAX_RANK_TITLE = 120;
-const RANK_TIMEOUT_MS = 2_500;
+const RANK_TIMEOUT_MS = 900;
 
 // Bound optional work even for a DB read or ranker that ignores cancellation.
 // Never log an error here: it can include private material.

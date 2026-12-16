@@ -26,12 +26,12 @@ import { ANSWER_DEADLINE_MS, DRAIN_CUTOFF_MS } from "@/lib/chat-tools";
 import {
   getModelOption,
   normalizeModel,
-  normalizeReasoning,
+  isAutoRequest,
   type ModelOption,
   type ReasoningEffort,
 } from "@/lib/models";
 import { prisma } from "@/lib/prisma";
-import { loadProjectContext, loadProjectInstructions, type ProjectContext } from "@/lib/chat-project-context";
+import { formatProjectMaterials, loadProjectContext, loadProjectInstructions, type ProjectContext } from "@/lib/chat-project-context";
 import { AttachedNotesError, liveOwnedNoteIds, loadAttachedNotesContext, parseAttachedNoteIds, type AttachedContextNote } from "@/lib/chat-attached-notes";
 import {
   normalizeWebSearchMode,
@@ -39,7 +39,11 @@ import {
 } from "@/lib/web-search";
 import { msg, fmt } from "@/lib/i18n/translate";
 import { logHarness, safeErrorFields } from "@/lib/harness-log";
-import { getModelRegistry, upstreamModelFor } from "@/lib/model-registry";
+import { getModelRegistry } from "@/lib/model-registry";
+import { selectModel, type RouteContext } from "@/lib/auto-model";
+import { rankContext } from "@/lib/rank-context";
+import { splitQuotedMessage } from "@/lib/chat-quote";
+import { chatRouteContext } from "./auto-context";
 import { newChatProjectId } from "@/lib/new-chat-project";
 import type { PageKind } from "@/lib/page-kinds";
 import { makeTitle, parseChatSelectionIds } from "./wire";
@@ -75,6 +79,7 @@ export type PreparedChatTurn = Readonly<{
   model: string;
   upstreamModel: string;
   modelOption: ModelOption;
+  automatic?: boolean;
   reasoning: ReasoningEffort;
   webSearchMode: WebSearchMode;
   rerun: boolean;
@@ -166,20 +171,10 @@ export async function prepareChatTurn(
   const autoApply = Boolean(noteId && formData.get("autoApply") === "1");
   // クライアントから送られたモデル ID を、許可済み ID のどれかへ正規化する。
   const registry = getModelRegistry();
-  const model = normalizeModel(formData.get("model"), registry);
-  // 実際に上流 API へ渡すモデル名。環境変数で別名に差し替え可能。
-  const upstreamModel = upstreamModelFor(model, registry.options);
-  // 対応プロバイダーや画像入力可否など、モデルの機能情報。
-  const modelOption = getModelOption(model, registry.options);
-  // 推論強度。モデルごとの対応値から外れていればデフォルトへ戻す。
-  const reasoning = normalizeReasoning(formData.get("reasoning"), model, registry.options);
-  // 検索非対応モデルでは、古いクライアントの指定も off に正規化する。
-  // フィールド未指定でも検索対応モデルなら auto になる。
-  // ノート用の送信は検索なし固定（ブラウザ側の指定に任せない）。
-  const webSearchMode = normalizeWebSearchMode(
-    noteId ? "off" : formData.get("webSearch"),
-    modelOption.supportsWebSearch,
-  );
+  const requestedModel = formData.get("model");
+  const automatic = isAutoRequest(requestedModel, registry);
+  const manualOption = getModelOption(normalizeModel(requestedModel, registry), registry.options);
+  const searchMode = noteId ? "off" : formData.get("webSearch");
 
   // 発言の編集（edit = 書き直す自分の発言の ID）と回答の再生成（regenerate = 作り直す回答の ID）。
   // どちらも元の版を消さずに隠し、同じ位置に新しい版を作る。
@@ -245,10 +240,10 @@ export async function prepareChatTurn(
     return { response: NextResponse.json({ error: message }, { status }) };
   }
 
-  if (!modelOption.supportsImageInput && files.some(isImageFile)) {
+  if (!automatic && !manualOption.supportsImageInput && files.some(isImageFile)) {
     return {
       response: NextResponse.json(
-        { error: fmt("Model {model} does not support image uploads. Use GPT-6 Luna for images.", { model: modelOption.label }) },
+        { error: fmt("Model {model} does not support image uploads. Use GPT-6 Luna for images.", { model: manualOption.label }) },
         { status: 400 },
       ),
     };
@@ -303,20 +298,44 @@ export async function prepareChatTurn(
   // 読み込みに失敗してもチャット自体は止めず、文脈なしで続ける。ノートの中からの送信にはプロジェクトの文脈を足さない。
   // プロジェクトの中で始めた新しいチャットは、最初の発言からそのプロジェクトの文脈を使う。
   const sessionProjectId = existingSession ? existingSession.projectId : newChatProject;
-  let projectContext: ProjectContext | null = null;
-  if (sessionProjectId && !note) {
+  const imageCount = files.filter(isImageFile).length;
+  const baseContext: RouteContext = {
+    work: "chat", message, imageCount, fileCount: files.length - imageCount, pageCount: pageIds.length,
+    panel: contextNote?.kind, project: !!sessionProjectId, forceSearch: normalizeWebSearchMode(searchMode, true) === "force",
+  };
+  const ctx = automatic
+    ? await chatRouteContext(baseContext, sessionId, editId, regenerateId).catch(() => baseContext)
+    : baseContext;
+  // Classification and retrieval are independent. Neither optional operation
+  // should double the time to first text on a large project.
+  const readProject = async (): Promise<ProjectContext | null> => {
     try {
-      projectContext = await loadProjectContext(user.id, sessionProjectId);
+      if (sessionProjectId && !note) {
+        if (automatic && ctx.message) {
+          return await loadProjectContext(user.id, sessionProjectId, {
+            query: splitQuotedMessage(ctx.message).body, rank: rankContext, signal: request.signal,
+          });
+        }
+        return await loadProjectContext(user.id, sessionProjectId);
+      }
+      if (contextNote?.projectId) return await loadProjectInstructions(user.id, contextNote.projectId);
     } catch (error) {
-      logHarness("chat.project_context_unavailable", safeErrorFields(error), "error");
+      logHarness(sessionProjectId && !note ? "chat.project_context_unavailable" : "chat.project_instructions_unavailable", safeErrorFields(error), "error");
     }
-  } else if (contextNote?.projectId) {
-    // ページの AI パネル（とそこで始めた会話）では、ページが属するプロジェクトの共通指示だけを渡す（ページ・ファイルの本文は渡さない）。
-    try {
-      projectContext = await loadProjectInstructions(user.id, contextNote.projectId);
-    } catch (error) {
-      logHarness("chat.project_instructions_unavailable", safeErrorFields(error), "error");
-    }
+    return null;
+  };
+  const [selection, projectContext] = await Promise.all([
+    selectModel(registry, requestedModel, ctx, request.signal, formData.get("reasoning")),
+    readProject(),
+  ]);
+  const { model, upstreamModel, modelOption, reasoning } = selection;
+  const webSearchMode = normalizeWebSearchMode(searchMode, modelOption.supportsWebSearch);
+  if (imageCount && !modelOption.supportsImageInput) {
+    await refundUsage(usageTicket);
+    return { response: NextResponse.json(
+      { error: fmt("Model {model} does not support image uploads. Use GPT-6 Luna for images.", { model: modelOption.label }) },
+      { status: 400 },
+    ) };
   }
 
   // 添付ファイルを、DB 保存用のメタ情報とモデル入力用の抽出テキスト/画像 data URL に変換する。
@@ -327,7 +346,6 @@ export async function prepareChatTurn(
         ? MAX_GEMINI_IMAGE_TOTAL_BYTES
         : undefined;
   const optimizeInlineImages = inlineImageTotalBytes !== undefined;
-  const imageCount = files.filter(isImageFile).length;
   // Reserve half the image budget for older turns; divide current-turn budget
   // across every image so a batch of ten can still be sent together.
   const inlineImageBudget = optimizeInlineImages
@@ -620,7 +638,10 @@ export async function prepareChatTurn(
   const currentWithoutHistoryImages = carry?.withoutImages
     ? { role: "user", content: withNotes(content, { before: carry.withoutImages }) }
     : undefined;
-  const tail = turnTail({ localTime: localTime(requestedAt, zone), proposals: proposalFacts });
+  const tail = [
+    turnTail({ localTime: localTime(requestedAt, zone), proposals: proposalFacts, hints: modelOption.supportsPageTools ? selection.hints : undefined }),
+    ...(projectContext?.ranked ? [formatProjectMaterials(projectContext, modelOption.supportsPageTools)] : []),
+  ].join("\n");
 
   return {
     turn: {
@@ -639,6 +660,7 @@ export async function prepareChatTurn(
       model,
       upstreamModel,
       modelOption,
+      automatic,
       reasoning,
       webSearchMode,
       rerun,
