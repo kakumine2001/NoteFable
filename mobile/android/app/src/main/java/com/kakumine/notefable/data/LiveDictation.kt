@@ -5,7 +5,6 @@ import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
@@ -21,14 +20,14 @@ import java.util.concurrent.TimeUnit
 internal data class DictationResult(val text: String, val interrupted: Boolean = false)
 
 internal class LiveTranscript {
-    private val final = StringBuilder()
+    private var final = ""
     private var interim = ""
     val pending get() = interim.isNotBlank()
-    val preview get() = final.toString() + interim
+    val preview get() = mergeTranscribedText(final, interim).text
 
     fun update(content: JsonObject) {
         content["inputTranscription"]?.jsonObject?.get("text")?.jsonPrimitive?.content?.let {
-            final.append(it)
+            final = mergeTranscribedText(final, it).text
             interim = ""
         }
         content["interimInputTranscription"]?.jsonObject?.get("text")?.jsonPrimitive?.content?.let {
@@ -37,7 +36,7 @@ internal class LiveTranscript {
     }
 
     fun result(interrupted: Boolean) =
-        DictationResult(if (interrupted) preview else final.toString(), interrupted)
+        DictationResult(if (interrupted) preview else final, interrupted)
 }
 
 internal object LiveDictation {
@@ -73,10 +72,15 @@ internal object LiveDictation {
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { messages.close() }
         })
 
+        var speaking = false
         suspend fun receive(message: String?): JsonObject {
             val event = NoteFableJson.parseToJsonElement(message ?: throw IOException()).jsonObject
             if ("error" in event || "goAway" in event) throw IOException()
+            event["voiceActivity"]?.jsonObject?.get("type")?.jsonPrimitive?.content?.let {
+                speaking = it == "ACTIVITY_START"
+            }
             event["serverContent"]?.jsonObject?.let {
+                if ("inputTranscription" in it) speaking = false
                 transcript.update(it)
                 preview(transcript.preview)
             }
@@ -107,14 +111,21 @@ internal object LiveDictation {
             }
             if (!socket.send("""{"realtimeInput":{"audioStreamEnd":true}}""")) throw IOException()
             // Automatic VAD can already have finalized the last utterance, with no further turn event.
+            var quietMillis = 1_800L
             withTimeoutOrNull(8_000) {
                 while (true) {
-                    val next = withTimeoutOrNull(if (transcript.pending) 8_000 else 2_500) { messages.receiveCatching() } ?: break
-                    val content = receive(next.getOrNull())["serverContent"]?.jsonObject
-                    if (content?.get("turnComplete")?.jsonPrimitive?.booleanOrNull == true) break
+                    val waiting = speaking || transcript.pending || socket.queueSize() > 0
+                    val next = withTimeoutOrNull(if (waiting) 6_000 else quietMillis) {
+                        messages.receiveCatching()
+                    } ?: break
+                    val event = receive(next.getOrNull())
+                    // A completion marker can precede the last transcription.
+                    if (event["serverContent"]?.jsonObject?.containsKey("inputTranscription") == true) {
+                        quietMillis = 500L
+                    } else if (speaking) quietMillis = 1_800L
                 }
             }
-            return transcript.result(transcript.pending)
+            return transcript.result(speaking || transcript.pending || socket.queueSize() > 0)
         } catch (_: IOException) {
             return transcript.result(true)
         } catch (_: IllegalArgumentException) {

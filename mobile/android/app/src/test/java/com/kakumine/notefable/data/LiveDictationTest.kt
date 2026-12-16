@@ -31,7 +31,7 @@ class LiveDictationTest {
                         2 -> {
                             webSocket.send("""{"serverContent":{"interimInputTranscription":{"text":"Hi"}}}""".encodeUtf8())
                             webSocket.send("""{"serverContent":{"interimInputTranscription":{"text":"Hello"}}}""")
-                            webSocket.send("""{"serverContent":{"inputTranscription":{"text":"Hello "}}}""")
+                            webSocket.send("""{"serverContent":{"inputTranscription":{"text":"Hello"}}}""")
                         }
                         3 -> webSocket.send("""{"serverContent":{"inputTranscription":{"text":"world"},"turnComplete":true}}""")
                     }
@@ -46,7 +46,7 @@ class LiveDictationTest {
                 }
             }
             assertEquals(DictationResult("Hello world"), result)
-            assertEquals(listOf("Hi", "Hello", "Hello ", "Hello world"), previews)
+            assertEquals(listOf("Hi", "Hello", "Hello", "Hello world"), previews)
             assertEquals(listOf(
                 """{"setup":{}}""",
                 """{"realtimeInput":{"audio":{"mimeType":"audio/pcm;rate=16000","data":"AQI="}}}""",
