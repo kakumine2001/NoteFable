@@ -28,6 +28,17 @@ describe("bounded semantic checks", () => {
     expect(JSON.stringify(judge.mock.calls[0][1])).not.toContain("privateKey");
   });
 
+  it("does not attribute a whole-deck check to the first slide", async () => {
+    vi.spyOn(decisions, "decide").mockResolvedValue({ s0: { type: "noul", probability: 0.96 } });
+    const deck = {
+      id: "draft:slides", kind: "slides" as const, title: "Deck", blocks: [], version: 1, icon: null, updatedAt: new Date(),
+      segments: Array.from({ length: 41 }, (_, index) => ({ id: "s" + index, index, text: "Visible content " + index })),
+    };
+    const feedback = await draftReviewer("Check my edits", () => true)(deck, deck);
+    expect(feedback).toContain("Whole draft");
+    expect(feedback).not.toContain("Slide 1");
+  });
+
   it("checks an answer-scoped draft at most once and protects time to submit", async () => {
     const judge = vi.spyOn(decisions, "decide").mockResolvedValue({ missing: { type: "noul", probability: 0.98 } });
     const page = { id: "draft:one", title: "Title", kind: "note" as const, blocks: markdownToBlocks("Draft material ".repeat(50)), version: 1, icon: null, updatedAt: new Date() };

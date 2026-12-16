@@ -1243,6 +1243,8 @@ final class ChatViewModel {
         // 附件都已经在后台传好：立即发出，凭证交给这次发送（服务端用完删掉）。
         if uploads.freshTickets(uris) != nil {
             var withUploads = request
+            var restore = restore
+            restore.unusedUploads = uploads.states
             withUploads.uploads = uploads.detach(uris)
             let sending = withUploads
             let turn = beginTurn(run, prompt: message, restore: restore, imageMode: imageMode)
@@ -1281,6 +1283,8 @@ final class ChatViewModel {
                 dropLeftNewChat(run.key)
                 return nil
             }
+            var restore = restore
+            restore.unusedUploads = uploads.states
             uploads.detach(uris)
             // 准备期间笔记不能改（按钮不可用），所以发的还是按下发送时的这组。
             let turn = beginTurn(run, prompt: message, restore: restore, imageMode: imageMode)
@@ -1481,10 +1485,13 @@ final class ChatViewModel {
         if run.epoch == epoch {
             if let before = turn.before {
                 setCached(run.key, before)
-                if let edit = turn.edit, keyOf(state) == run.key { update { $0.rejectedEdit = edit } }
+                if let edit = turn.edit {
+                    if keyOf(state) == run.key { update { $0.rejectedEdit = edit } }
+                    else { restoreDraft(Restore(text: edit.text, files: [], pages: [])) }
+                }
             } else {
                 updateCached(run.key) { $0.filter { $0.id != turn.userId && $0.id != turn.assistantId } }
-                restoreDraft(turn)
+                restoreDraft(turn.restore)
                 dropLeftNewChat(run.key)
             }
         }
@@ -1632,10 +1639,14 @@ final class ChatViewModel {
         let files: [LocalFile]
         let pages: [ChatProjectNote]
         var quote: String? = nil
+        var unusedUploads: [String: FileUpload] = [:]
     }
 
     private func restoreDraft(_ turn: Turn) {
-        restoreDraft(turn.restore)
+        // A dispatched request may already have consumed the uploaded files.
+        var restore = turn.restore
+        restore.unusedUploads = [:]
+        restoreDraft(restore)
     }
 
     /// 没发出去的原文和附件放回输入栏，排在等待期间新写的字和新加的附件前面。
@@ -1658,7 +1669,7 @@ final class ChatViewModel {
             state.attachedPages = Self.mergeRestoredPages(restore.pages, state.attachedPages)
         }
         saveQuote()
-        // 放回来的附件的凭证已经被这次发送用掉（服务端处理完就删）：重新上传。
+        uploads.reclaim(restore.files, ready: restore.unusedUploads)
         syncUploads()
     }
 

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { PAGE_TIMEOUT_MS } from "@/lib/chat-page";
 import { msg } from "@/lib/i18n/translate";
-import { getModelRegistry, isAutoRequest } from "@/lib/model-registry";
+import { getModelRegistry } from "@/lib/model-registry";
 import { AUTO_MODEL, normalizeModel } from "@/lib/models";
 import { selectModel } from "@/lib/auto-model";
 import { noteApiError } from "@/lib/note-api";
@@ -54,7 +54,7 @@ export async function readSlidesMaterial(userId: string, source: SlidesSource): 
 // claiming a request would charge on retries and make the key nondeterministic.
 export function slidesModelId(requested: unknown) {
   const registry = getModelRegistry();
-  return isAutoRequest(requested, registry) ? AUTO_MODEL : normalizeModel(typeof requested === "string" ? requested : null, registry);
+  return requested === AUTO_MODEL ? AUTO_MODEL : normalizeModel(typeof requested === "string" ? requested : null, registry);
 }
 
 export async function slidesModel(requested: unknown, source: SlidesSource, material: Material, work: "outline" | "slides", signal: AbortSignal) {

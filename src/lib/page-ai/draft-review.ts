@@ -18,14 +18,11 @@ export function draftReviewer(request: string, hasTimeToCorrect: () => boolean) 
     const text = readable(page);
     if (!text.trim() || (request.length < 60 && text.length < 300)) return null;
     checked.add(page.id);
-    const units = page.kind === "slides" && page.segments?.length && page.segments.length <= 40
-      ? page.segments.map(segment => ({ text: segment.text }))
-      : [{ text }];
+    const slides = page.kind === "slides" && page.segments?.length && page.segments.length <= 40 ? page.segments : undefined;
+    const units = slides ? slides.map(segment => ({ text: segment.text })) : [{ text }];
     const flags = await reviewContent({ request, source: original ? readable(original) : undefined, units, signal });
     if (!flags.length || !hasTimeToCorrect() || signal?.aborted) return null;
-    if (page.kind === "slides") {
-      for (const flag of flags) flag.index = page.segments?.[flag.index]?.index ?? flag.index;
-    }
+    for (const flag of flags) flag.index = slides ? slides[flag.index]?.index ?? flag.index : -1;
     return reviewFeedback(flags, page.kind === "slides" ? "Slide" : "Draft");
   };
 }

@@ -165,6 +165,29 @@ class AutoModelTest {
     }
 
     @Test
+    fun `a canceled edit survives navigating away before cancellation completes`() = runTest(dispatcher) {
+        val server = FakeBackend().apply {
+            sessionsHandler = { listOf(SessionSummary("s", "Chat")) }
+            stored = listOf(MessageDto("u", "USER", "question"), MessageDto("r", "ASSISTANT", "answer"))
+        }
+        val gate = CompletableDeferred<ModelsResponse>()
+        val vm = ChatViewModel(object : ChatBackend by server {
+            override suspend fun models() = gate.await()
+        }, MemorySettings(), allowPrefetch = { false })
+        vm.openSession("s")
+        runCurrent()
+        vm.editMessage("u", "edited")
+        runCurrent()
+        vm.stop()
+        vm.newChat()
+        vm.updateDraft("new draft")
+        gate.complete(catalog)
+        advanceUntilIdle()
+        assertTrue(server.requests.isEmpty())
+        assertEquals("edited\n\nnew draft", vm.draft)
+    }
+
+    @Test
     fun `stopping a queued edit reopens the original conversation with the pending revision`() = runTest(dispatcher) {
         val server = FakeBackend().apply {
             sessionsHandler = { listOf(SessionSummary("s", "Chat")) }

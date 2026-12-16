@@ -2308,8 +2308,12 @@ class ChatViewModel(
     private fun restoreUnsentTurn(run: TurnRun, turn: Turn, request: ChatRequest) {
         if (turn.before != null) {
             setCached(run.key, turn.before)
-            if (turn.edit != null && keyOf(_state.value) == run.key) {
-                _state.update { it.copy(rejectedEdit = turn.edit, rejectedEditToken = ++rejectedEditTokens) }
+            if (turn.edit != null) {
+                if (keyOf(_state.value) == run.key) {
+                    _state.update { it.copy(rejectedEdit = turn.edit, rejectedEditToken = ++rejectedEditTokens) }
+                } else {
+                    restoreDraft(Restore(turn.edit.text, emptyList(), emptyList()))
+                }
             }
             return
         }

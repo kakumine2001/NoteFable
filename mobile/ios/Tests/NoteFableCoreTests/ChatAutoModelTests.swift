@@ -97,6 +97,59 @@ final class ChatAutoModelTests: XCTestCase {
     }
 
     @MainActor
+    func testCanceledEditAfterNavigationKeepsTheNewerDraft() async throws {
+        let clock = ChatTestClock()
+        let backend = ChatFakeBackend(models: try registry())
+        backend.sessionsHandler = { _ in [SessionSummary(id: "s", title: "Chat")] }
+        backend.stored = [chatDto("u", "USER", "original"), chatDto("a", "ASSISTANT", "answer")]
+        let gate = ChatDeferred<Void>()
+        backend.modelsGate = gate
+        let vm = makeChatViewModel(backend, clock: clock)
+        await clock.settle()
+        vm.openSession("s")
+        await clock.settle()
+        XCTAssertTrue(vm.editMessage("u", text: "my revised question"))
+        await clock.settle()
+        vm.stop()
+        vm.newChat()
+        vm.updateDraft("another thought")
+        gate.complete()
+        await clock.advanceUntilIdle()
+        XCTAssertTrue(backend.requests.isEmpty)
+        XCTAssertTrue(vm.draft.contains("my revised question"))
+        XCTAssertTrue(vm.draft.contains("another thought"))
+        XCTAssertTrue(vm.state.messages.isEmpty)
+    }
+
+    @MainActor
+    func testStoppedBeforeDispatchReusesDetachedUploads() async throws {
+        let clock = ChatTestClock()
+        let backend = ChatFakeBackend(models: try registry())
+        let vm = makeChatViewModel(backend, clock: clock)
+        await clock.advanceUntilIdle()
+        let file = LocalFile(uri: "content://notes", name: "notes.txt", mimeType: "text/plain", size: 1200)
+        vm.addFiles([file])
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(backend.uploaded, ["ticket-0"])
+        let gate = ChatDeferred<[SessionSummary]>()
+        backend.sessionsHandler = { _ in try await gate.value() }
+        vm.refreshSessions()
+        vm.send("keep the attachment")
+        await clock.settle()
+        vm.stop()
+        gate.complete([])
+        await clock.advanceUntilIdle()
+        XCTAssertTrue(backend.requests.isEmpty)
+        XCTAssertEqual(vm.draft, "keep the attachment")
+        XCTAssertEqual(vm.state.uploads[file.uri]?.ticket, "ticket-0")
+        XCTAssertEqual(backend.uploaded, ["ticket-0"])
+        XCTAssertTrue(backend.discarded.isEmpty)
+        vm.removeFile(file.uri)
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(backend.discarded, ["ticket-0"])
+    }
+
+    @MainActor
     func testRealModelNamedAutoKeepsItsManualReasoningLevel() async throws {
         let clock = ChatTestClock()
         let custom = try NoteFableJson.decodeFromString(ModelsResponse.self,
