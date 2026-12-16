@@ -43,7 +43,7 @@ internal class VoiceApi(private val http: NoteFableHttp) {
         } catch (error: ApiException) {
             // Only an explicit unavailable response is safe to retry via batch. A dropped
             // response or malformed 2xx might already have consumed this take's quota.
-            if (error.status in listOf(404, 405, 501, 502, 503, 504)) null else throw error
+            if (error.status == 503 && error.code == "voice_batch") null else throw error
         }
     }
 

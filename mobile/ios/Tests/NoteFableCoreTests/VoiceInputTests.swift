@@ -159,10 +159,10 @@ extension VoiceInputTests {
 
     func testLiveEnglishSentencesWithoutProviderWhitespace() {
         var transcript = LiveTranscript()
-        for phrase in ["One.", "Two."] {
+        for phrase in ["One.", "Two.", " ¿Tres?"] {
             transcript.receive(.object(["inputTranscription": .object(["text": .string(phrase)])]))
         }
-        XCTAssertEqual(transcript.final, "One. Two.")
+        XCTAssertEqual(transcript.final, "One. Two. ¿Tres?")
     }
 
     func testLiveTicketAndFallbackBoundary() async throws {
@@ -178,6 +178,9 @@ extension VoiceInputTests {
         XCTAssertTrue(request.body.isEmpty)
         XCTAssertFalse(request.request.followRedirects)
         transport.enqueue(status: 503)
+        do { _ = try await api.liveDictation(); XCTFail("unknown gateway failure must not retry") }
+        catch let error as ApiException { XCTAssertEqual(error.status, 503) }
+        transport.enqueue(#"{"error":"Unavailable","code":"voice_batch"}"#, status: 503)
         let unavailable = try await api.liveDictation()
         XCTAssertNil(unavailable)
         transport.enqueue(#"{"url":"wss://example.com","setup":{}}"#)

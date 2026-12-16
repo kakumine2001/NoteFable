@@ -1,6 +1,11 @@
 import { mergeTranscribedText } from "@/lib/voice-text";
 import { identityFetch } from "@/lib/web-identity";
 
+function joinSpeech(left: string, right: string) {
+  if (!left || !right || /\s$/.test(left) || /^\s/.test(right)) return left + right;
+  return mergeTranscribedText(left, right).text + (right.match(/\s+$/)?.[0] ?? "");
+}
+
 type Result = { text: string; interrupted: boolean } | null;
 
 // Load alongside the permission prompt so PCM capture starts with MediaRecorder.
@@ -63,7 +68,7 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
     // A dropped response may have consumed quota. Only retry a known
     // unavailable response or a local failure before asking for a token.
     if (!requested) return settle(null);
-    const text = mergeTranscribedText(final, interim).text;
+    const text = joinSpeech(final, interim);
     settle({ text, interrupted: true });
     if (!signal.aborted) preview(text, true);
   }
@@ -122,10 +127,10 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
         method: "POST", redirect: "error", signal: request.signal,
       });
       if (settled) return;
-      if ([404, 405, 501, 502, 503, 504].includes(response.status)) return settle(null);
       if (!response.ok) {
         // Switching to batch cannot cure a consent or quota denial.
         const detail = await response.json().catch(() => null);
+        if (response.status === 503 && detail?.code === "voice_batch") return settle(null);
         if (!settled) denied(typeof detail?.error === "string" ? detail.error : undefined);
         return;
       }
@@ -161,11 +166,11 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
           const draft = content.interimInputTranscription?.text;
           if (typeof part === "string") {
             speaking = false;
-            final = mergeTranscribedText(final, part).text;
+            final = joinSpeech(final, part);
             interim = "";
           }
           if (typeof draft === "string") interim = draft;
-          preview(mergeTranscribedText(final, interim).text, false);
+          preview(joinSpeech(final, interim), false);
           // The trailing ACTIVITY_END may carry empty serverContent. It must
           // not cancel the finalization timer set by generationComplete.
           if (ending && (typeof draft === "string" || typeof part === "string")) {

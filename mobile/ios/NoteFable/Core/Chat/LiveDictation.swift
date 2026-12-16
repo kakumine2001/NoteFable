@@ -22,7 +22,7 @@ extension NoteFableApi {
         let data: Data
         do {
             data = try await http.sendForData(request)
-        } catch let error as ApiException where [404, 405, 501, 502, 503, 504].contains(error.status) {
+        } catch let error as ApiException where error.status == 503 && error.code == "voice_batch" {
             try Task.checkCancellation()
             return nil
         }
@@ -33,11 +33,16 @@ extension NoteFableApi {
 struct LiveTranscript: Equatable, Sendable {
     private(set) var final = ""
     private(set) var interim = ""
-    var preview: String { mergeTranscribedText(final, interim).text }
+    private func join(_ text: String) -> String {
+        guard let last = final.last, let first = text.first, !last.isWhitespace, !first.isWhitespace else { return final + text }
+        let trailing = text.reversed().prefix(while: { $0.isWhitespace }).reversed()
+        return mergeTranscribedText(final, text).text + String(trailing)
+    }
+    var preview: String { join(interim) }
 
     mutating func receive(_ content: JSONValue) {
         if let text = content["inputTranscription"]?["text"]?.stringValue {
-            final = mergeTranscribedText(final, text).text
+            final = join(text)
             interim = ""
         }
         if let text = content["interimInputTranscription"]?["text"]?.stringValue {

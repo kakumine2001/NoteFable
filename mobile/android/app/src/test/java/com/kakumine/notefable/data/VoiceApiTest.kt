@@ -28,11 +28,9 @@ class VoiceApiTest {
             assertEquals("/api/transcribe/live", request.path)
             assertEquals(0L, request.bodySize)
             assertTrue(!request.getHeader("Accept-Language").isNullOrEmpty())
-            for (status in listOf(404, 502, 503, 504)) {
-                server.enqueue(MockResponse().setResponseCode(status).setHeader("Retry-After", "0"))
-                assertEquals(null, api.liveVoice())
-            }
-            for (status in listOf(401, 403, 429, 307)) {
+            server.enqueue(MockResponse().setResponseCode(503).setBody("""{"code":"voice_batch","error":"Unavailable"}"""))
+            assertEquals(null, api.liveVoice())
+            for (status in listOf(401, 403, 429, 307, 502, 503, 504)) {
                 server.enqueue(MockResponse().setResponseCode(status))
                 val failure = runCatching { api.liveVoice() }.exceptionOrNull()
                 assertEquals(status, (failure as ApiException).status)

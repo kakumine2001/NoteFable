@@ -282,11 +282,20 @@ describe("POST /api/transcribe/live", () => {
   });
 
   it.each([200, 429, 503])("refunds malformed or unavailable credentials (%i)", async status => {
+    mocks.refund.mockResolvedValue(true);
     upstream.mockResolvedValue(Response.json({ name: "sensitive" }, { status }));
     const response = await live(liveRequest());
-    expect(response.status).toBe(502);
-    expect(await response.text()).not.toContain("sensitive");
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ code: "voice_batch", error: expect.any(String) });
     expect(mocks.refund).toHaveBeenCalledWith(ticket);
+  });
+
+  it("does not authorize another charge after an incomplete refund", async () => {
+    upstream.mockRejectedValue(new Error("unavailable"));
+    mocks.refund.mockResolvedValue(false);
+    const response = await live(liveRequest());
+    expect(response.status).toBe(502);
+    expect(await response.json()).not.toHaveProperty("code");
   });
 
   it("refunds cancellation before credential delivery", async () => {

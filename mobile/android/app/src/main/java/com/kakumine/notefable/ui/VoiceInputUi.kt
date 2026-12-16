@@ -122,6 +122,7 @@ internal class VoiceInput(private val scope: CoroutineScope, private val backend
                 }
                 if (result.text.isBlank()) notice = VoiceNotice.Local(R.string.voice_no_speech)
                 else insert(result.text)
+                if (result.interrupted) notice = VoiceNotice.Local(R.string.check_connection)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

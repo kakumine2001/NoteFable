@@ -1,6 +1,5 @@
 import { optionalEnv, requireEnv } from "@/lib/env";
-import { msg } from "@/lib/i18n/translate";
-import { checkVoiceRequest, fail, withVoiceQuota } from "../voice-request";
+import { batchAvailable, checkVoiceRequest, withVoiceQuota } from "../voice-request";
 
 const google = "https://generativelanguage.googleapis.com";
 const socket = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained";
@@ -16,7 +15,7 @@ export async function POST(request: Request) {
   // Never bypass a configured proxy by streaming user audio directly to Google.
   const base = optionalEnv("GEMINI_BASE_URL")?.replace(/\/+$/, "");
   if (base && base !== google && base !== google + "/v1beta") {
-    return fail(503, msg("Voice input is not configured."));
+    return batchAvailable();
   }
 
   return withVoiceQuota(request, async () => {
@@ -42,5 +41,5 @@ export async function POST(request: Request) {
     if (typeof name !== "string" || !/^auth_tokens\/\S+$/.test(name)) throw new Error("Invalid live token");
     // A delivered credential can incur usage even when the draft is discarded.
     return { url: socket + "?access_token=" + encodeURIComponent(name), setup };
-  });
+  }, "live");
 }

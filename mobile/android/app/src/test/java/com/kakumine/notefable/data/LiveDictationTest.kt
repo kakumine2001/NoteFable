@@ -56,6 +56,15 @@ class LiveDictationTest {
     }
 
     @Test
+    fun preservesAuthoritativeSpacing() {
+        val transcript = LiveTranscript()
+        for (text in listOf("Total 3.", " 14 more.")) {
+            transcript.update(NoteFableJson.decodeFromString<JsonObject>("""{"inputTranscription":{"text":"$text"}}"""))
+        }
+        assertEquals("Total 3. 14 more.", transcript.preview)
+    }
+
+    @Test
     fun cancelWhileWaitingForSetupDiscardsBufferedAudio() = runBlocking {
         MockWebServer().use { server ->
             val opened = CompletableDeferred<Unit>()

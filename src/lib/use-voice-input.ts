@@ -174,7 +174,8 @@ export function useVoiceInput(onTranscript: (text: string) => void, phone: boole
     try {
       if (!(await ensureNativeAiConsent())) return done(null);
       if (signal.aborted) return;
-      const preparing = prepareVoicePCM(signal);
+      let ready = false;
+      const preparing = prepareVoicePCM(signal).then(context => { ready = true; return context; });
       // Give the audio thread a short head start before opening the microphone.
       let headStart: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([preparing, new Promise(resolve => { headStart = setTimeout(resolve, 150); })]);
@@ -195,6 +196,7 @@ export function useVoiceInput(onTranscript: (text: string) => void, phone: boole
 
       // Capture immediately. A late worklet cannot recover earlier speech, so
       // keep the full local recording as the only source for that take.
+      const liveReady = ready;
       const recorder = startRecorder(stream);
       let finishLive: ReturnType<typeof startLiveVoice> | undefined;
       let liveResult: ReturnType<NonNullable<typeof finishLive>> | undefined;
@@ -244,7 +246,7 @@ export function useVoiceInput(onTranscript: (text: string) => void, phone: boole
       signal.addEventListener("abort", stopCapture, { once: true });
       void preparing.then(context => {
         if (!context) return;
-        if (signal.aborted || confirmed || Date.now() - started > 100) {
+        if (signal.aborted || confirmed || !liveReady) {
           void context.close().catch(() => {});
           return;
         }

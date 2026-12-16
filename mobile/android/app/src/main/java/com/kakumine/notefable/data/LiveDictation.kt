@@ -24,11 +24,15 @@ internal class LiveTranscript {
     private var final = ""
     private var interim = ""
     val pending get() = interim.isNotBlank()
-    val preview get() = mergeTranscribedText(final, interim).text
+    private fun join(text: String): String {
+        if (final.isEmpty() || text.isEmpty() || final.last().isWhitespace() || text.first().isWhitespace()) return final + text
+        return mergeTranscribedText(final, text).text + text.takeLastWhile { it.isWhitespace() }
+    }
+    val preview get() = join(interim)
 
     fun update(content: JsonObject) {
         content["inputTranscription"]?.jsonObject?.get("text")?.jsonPrimitive?.content?.let {
-            final = mergeTranscribedText(final, it).text
+            final = join(it)
             interim = ""
         }
         content["interimInputTranscription"]?.jsonObject?.get("text")?.jsonPrimitive?.content?.let {

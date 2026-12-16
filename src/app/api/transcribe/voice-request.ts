@@ -20,7 +20,12 @@ export function checkVoiceRequest(request: Request) {
   return null;
 }
 
-export async function withVoiceQuota(request: Request, deliver: () => Promise<object>) {
+export function batchAvailable() {
+  return Response.json({ code: "voice_batch", error: msg("Could not transcribe audio. Please try again.") },
+    { status: 503, headers: noStore });
+}
+
+export async function withVoiceQuota(request: Request, deliver: () => Promise<object>, mode: "live" | "batch" = "batch") {
   // getOrCreateUser issues the signed device cookie on a first visit or a stale account link.
   const user = await getOrCreateUser();
   if (request.signal.aborted) return fail(499, msg("Could not transcribe audio. Please try again."));
@@ -44,8 +49,9 @@ export async function withVoiceQuota(request: Request, deliver: () => Promise<ob
     request.signal.throwIfAborted();
     return Response.json(result, { headers: noStore });
   } catch (error) {
-    if (ticket) await refundUsage(ticket);
+    const refunded = ticket && await refundUsage(ticket);
     if (request.signal.aborted) return fail(499, msg("Could not transcribe audio. Please try again."));
+    if (refunded && mode === "live") return batchAvailable();
     // Reserve 429 for NoteFable's own quota. Never expose provider details or chat-specific suggestions.
     if (error instanceof UpstreamError) {
       const { category } = error;

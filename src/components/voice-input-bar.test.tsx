@@ -205,9 +205,9 @@ describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
     receive({ setupComplete: {} });
     await content({ inputTranscription: { text: "One." } });
     await act(async () => vi.advanceTimersByTimeAsync(720));
-    await content({ inputTranscription: { text: "Two." } });
+    await content({ inputTranscription: { text: " ¿Dos?" } });
     await act(async () => vi.advanceTimersByTimeAsync(1300));
-    expect(input().value).toBe("a One. Two. tree");
+    expect(input().value).toBe("a One. ¿Dos? tree");
   });
 
   it("waits for network drain and late text even after turn completion", async () => {
@@ -263,7 +263,7 @@ describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
     expect(upload).toHaveBeenCalledOnce();
   });
 
-  it.each([403, 429])("stops on a live denial (%i) without uploading audio", async status => {
+  it.each([403, 429, 502, 503, 504])("stops on a live denial (%i) without uploading audio", async status => {
     mockLive();
     upload.mockReset().mockResolvedValueOnce(Response.json({ error: "Denied" }, { status }));
     await start();
@@ -285,7 +285,7 @@ describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
 
   it("uses the original recording if live tokens are unavailable", async () => {
     mockLive();
-    upload.mockReset().mockResolvedValueOnce(new Response(null, { status: 503 }))
+    upload.mockReset().mockResolvedValueOnce(Response.json({ code: "voice_batch" }, { status: 503 }))
       .mockResolvedValueOnce(Response.json({ text: "green" }));
     await start();
     await confirm();
