@@ -20,9 +20,15 @@ export type ToolRunner = (name: string, input: unknown, readSignal?: AbortSignal
 // argumentsError：引数が JSON として読めなかったときのパーサーの説明。ツールは実行せず、モデルに直させる。
 export type ToolCall = { id: string; name: string; input: unknown; argumentsError?: string };
 
-// 1 回の回答で上流へ送るリクエスト数の上限（Claude の pause_turn 続行を含む）。
+// 通常の回答で上流へ送るリクエスト数の上限（Claude の pause_turn 続行を含む）。
 // 最後の 1 回はツールなしのまとめ（tool_choice none）に使うので、ツールを実行できるのは最大 MAX_TOOL_ROUNDS - 1 回。
 export const MAX_TOOL_ROUNDS = 8;
+// A draft may need a correction, a preview and an explicit submit. Grant
+// that reserve only once, never a fresh allowance for each revision.
+const DRAFT_ROUNDS = 3;
+export function draftRoundLimit(limit: number, runs: ToolRun[]) {
+  return runs.some(run => run.hasDrafts) ? MAX_TOOL_ROUNDS + DRAFT_ROUNDS : limit;
+}
 // 1 ラウンドで実行する呼び出し数の上限。超えた分はエラー結果を返し、モデルに分けて呼び直させる。
 export const MAX_TOOL_CALLS_PER_ROUND = 5;
 // 読むだけのツールの待ち時間の上限。超えたらエラー結果を返し、モデルに 1 度だけ試し直すか、それなしで答えさせる。
@@ -102,19 +108,19 @@ export function isNearDeadline(deadlineAt: number | undefined) {
 }
 
 // round（0 から数える上流への要求の番号）でツールを実行したあと、まだツールを実行できるラウンドの数。
-export function toolStepsLeft(round: number) {
-  return Math.max(0, MAX_TOOL_ROUNDS - 2 - round);
+export function toolStepsLeft(round: number, limit = MAX_TOOL_ROUNDS) {
+  return Math.max(0, limit - 2 - round);
 }
 
 // ツールの残り回数を、最後のツール結果の本文の末尾に書き足す（別のテキストブロックにはしない）。
 // wrapUp：次の要求がツールなしのまとめになる。残りが 2 回以下になったら残りの回数を知らせる。
-export function withBudgetNote(runs: ToolRun[], { round, wrapUp }: { round: number; wrapUp: boolean }): ToolRun[] {
-  const left = toolStepsLeft(round);
+export function withBudgetNote(runs: ToolRun[], { round, wrapUp, limit }: { round: number; wrapUp: boolean; limit?: number }): ToolRun[] {
+  const left = toolStepsLeft(round, limit);
   const budget = wrapUp ? WRAP_UP_NOTE : left <= 2 ? `(Tool steps left in this answer: ${left})` : "";
   const draft = runs.some(run => run.hasDrafts) && budget
     ? wrapUp
       ? "Any draft that did not receive a submission result has expired. Say what was left unsubmitted. Do not claim it was proposed or applied."
-      : "Reserve a step for finish_page_draft. Submit checked drafts now if only one step remains."
+      : "Use finish_page_draft to submit checked drafts now. Do not discard and start over to make corrections. If essential, correct the temporary draft in place and reserve the last step for submission."
     : "";
   const note = [budget, draft].filter(Boolean).join(" ");
   if (!note || !runs.length) return runs;
