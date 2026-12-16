@@ -180,6 +180,24 @@ describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
     expect(disconnect).toHaveBeenCalledOnce();
   });
 
+  it("reasserts only the end marker if buffered speech is still provisional", async () => {
+    const { receive, content, send, port } = mockLive();
+    await start();
+    port.onmessage({ data: new Uint8Array([0, 1]).buffer });
+    await confirm();
+    receive({ setupComplete: {} });
+    await content({ interimInputTranscription: { text: "gre" } });
+    await act(async () => vi.advanceTimersByTimeAsync(750));
+    expect(send.mock.calls.map(([json]) => Object.keys(JSON.parse(json).realtimeInput))).toEqual([
+      ["audio"], ["audioStreamEnd"], ["audioStreamEnd"],
+    ]);
+    await content({ inputTranscription: { text: "green" } });
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(input().value).toBe("a green tree");
+    expect(upload).toHaveBeenCalledOnce();
+  });
+
   it("waits for network drain and late text even after turn completion", async () => {
     const { socket, receive, content } = mockLive();
     await start();

@@ -82,7 +82,19 @@ final class LiveVoiceSession {
             }
             try Task.checkCancellation()
             ending = true
-            try await socket.send(.string(#"{"realtimeInput":{"audioStreamEnd":true}}"#))
+            let end = URLSessionWebSocketTask.Message.string(#"{"realtimeInput":{"audioStreamEnd":true}}"#)
+            try await socket.send(end)
+            // A buffered burst can arrive before Google detects speech.
+            // Repeat only the end marker if recognition is still pending.
+            let retry = Task {
+                for pause in [700, 1100, 1400] {
+                    try await Task.sleep(for: .milliseconds(pause))
+                    if speaking || !transcript.interim.isEmpty || transcript.final.isEmpty {
+                        try await socket.send(end)
+                    }
+                }
+            }
+            defer { retry.cancel() }
             // Silence after an already completed turn may produce no further events.
             expire(after: speaking || !transcript.interim.isEmpty ? .seconds(6) : .milliseconds(1800))
             try await reader.value

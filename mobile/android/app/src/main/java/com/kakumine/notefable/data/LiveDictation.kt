@@ -1,5 +1,8 @@
 package com.kakumine.notefable.data
 
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.selects.select
@@ -109,20 +112,35 @@ internal object LiveDictation {
                     }
                 }
             }
-            if (!socket.send("""{"realtimeInput":{"audioStreamEnd":true}}""")) throw IOException()
-            // Automatic VAD can already have finalized the last utterance, with no further turn event.
-            var quietMillis = 1_800L
-            withTimeoutOrNull(8_000) {
-                while (true) {
-                    val waiting = speaking || transcript.pending || socket.queueSize() > 0
-                    val next = withTimeoutOrNull(if (waiting) 6_000 else quietMillis) {
-                        messages.receiveCatching()
-                    } ?: break
-                    val event = receive(next.getOrNull())
-                    // A completion marker can precede the last transcription.
-                    if (event["serverContent"]?.jsonObject?.containsKey("inputTranscription") == true) {
-                        quietMillis = 500L
-                    } else if (speaking) quietMillis = 1_800L
+            val end = """{"realtimeInput":{"audioStreamEnd":true}}"""
+            if (!socket.send(end)) throw IOException()
+            coroutineScope {
+                // A burst queued during setup can outrun Google's activity detection.
+                // Reassert the end marker without retransmitting any audio.
+                val retry = launch {
+                    for (pause in listOf(700L, 1100L, 1400L)) {
+                        delay(pause)
+                        if (!socket.send(end)) break
+                    }
+                }
+                try {
+                    // Automatic VAD can already have finalized the last utterance, with no further turn event.
+                    var quietMillis = 1_800L
+                    withTimeoutOrNull(8_000) {
+                        while (true) {
+                            val waiting = speaking || transcript.pending || socket.queueSize() > 0
+                            val next = withTimeoutOrNull(if (waiting) 6_000 else quietMillis) {
+                                messages.receiveCatching()
+                            } ?: break
+                            val event = receive(next.getOrNull())
+                            // A completion marker can precede the last transcription.
+                            if (event["serverContent"]?.jsonObject?.containsKey("inputTranscription") == true) {
+                                quietMillis = 500L
+                            } else if (speaking) quietMillis = 1_800L
+                        }
+                    }
+                } finally {
+                    retry.cancel()
                 }
             }
             return transcript.result(speaking || transcript.pending || socket.queueSize() > 0)

@@ -40,12 +40,14 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
   let interim = "";
   let timer = setTimeout(interrupt, 12_000);
   let flushTimeout: ReturnType<typeof setTimeout> | undefined;
+  const endRetries: ReturnType<typeof setTimeout>[] = [];
   let quiet: ReturnType<typeof setTimeout> | undefined;
 
   function settle(value: Result) {
     if (settled) return;
     settled = true;
     clearTimeout(timer);
+    endRetries.forEach(clearTimeout);
     clearTimeout(quiet);
     clearTimeout(flushTimeout);
     request.abort();
@@ -96,7 +98,15 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
       ending = true;
       timer = setTimeout(interrupt, 6000);
       finishAfterQuiet(1500);
-      send({ realtimeInput: { audioStreamEnd: true } });
+      const end = { realtimeInput: { audioStreamEnd: true } };
+      send(end);
+      // Google can miss the end marker while processing a burst of buffered
+      // audio. Repeat only the marker, never the audio or the token request.
+      for (const ms of [700, 1800, 3200]) {
+        endRetries.push(setTimeout(() => {
+          if (!settled && (speaking || interim || !final)) send(end);
+        }, ms));
+      }
     }
   }
 
