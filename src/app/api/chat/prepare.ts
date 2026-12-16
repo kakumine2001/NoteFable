@@ -334,6 +334,11 @@ export async function prepareChatTurn(
     selectModel(registry, requestedModel, ctx, request.signal, formData.get("reasoning")),
     readProject(),
   ]);
+  // A client that left while Auto was deciding has not started a turn yet.
+  if (automatic && request.signal.aborted) {
+    await refundUsage(usageTicket);
+    return { response: NextResponse.json({ error: msg("The connection was closed before the answer finished.") }, { status: 499 }) };
+  }
   const { model, upstreamModel, modelOption, reasoning } = selection;
   const webSearchMode = normalizeWebSearchMode(searchMode, modelOption.supportsWebSearch);
   if (imageCount && !modelOption.supportsImageInput) {
@@ -370,6 +375,10 @@ export async function prepareChatTurn(
   const attachmentPrompt = buildAttachmentPrompt(attachments);
   // この送信で保存した画像。発言を保存できなかったとき・取り消したときは、すぐに消して容量から外す。
   const imagePaths = attachments.flatMap((attachment) => attachment.imageStoragePath ? [attachment.imageStoragePath] : []);
+  if (automatic && request.signal.aborted) {
+    await Promise.all([refundUsage(usageTicket), releaseUnsavedImages(imagePaths, sessionId)]);
+    return { response: NextResponse.json({ error: msg("The connection was closed before the answer finished.") }, { status: 499 }) };
+  }
 
   // ユーザー発言は上流 API 呼び出し前に保存する。
   let session: NonNullable<typeof existingSession>;

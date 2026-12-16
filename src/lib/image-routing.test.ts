@@ -67,6 +67,14 @@ describe("image routing", () => {
     expect(JSON.stringify(vi.mocked(console.info).mock.calls)).not.toContain(input[1].data);
   });
 
+  it("never forwards external or internal link targets to Decisions", async () => {
+    fetchMock.mockResolvedValueOnce(choice("flare"));
+    await chooseImageModel("Draw https://example.com/photo?token=redacted and [ref](page:hidden123) whiteboard:sheet456#f /api/pages/files?key=private www.example.org/signed", 0);
+    const body = fetchMock.mock.calls[0][1].body;
+    expect(body).not.toMatch(/example\.com|redacted|hidden123|sheet456|private|example\.org/);
+    expect(body).toContain("[ref]");
+  });
+
   it("excludes specific requests, unavailable previews and non-reference inputs from pixel routing", async () => {
     for (const [request, buffer, count] of [
       ["Make the shoes red", reference.buffer, 1], ["只改海报日期", reference.buffer, 1], ["美化一下", Buffer.alloc(0), 1], ["improve it", reference.buffer, 0],

@@ -13,6 +13,7 @@ export type RouteContext = {
   message: string;
   previous?: { model: string | null; effort: string | null; request: string };
   regenerate?: boolean;
+  failedModel?: string;
   imageCount?: number;
   fileCount?: number;
   pageCount?: number;
@@ -74,7 +75,7 @@ function questions(ctx: RouteContext): Record<string, DecisionQuestion> {
 function routingInput(ctx: RouteContext) {
   // Only short user excerpts and task metadata. No provider state, assistant
   // output, file names, attachment bytes, project instructions or page bodies.
-  const text = excerpt(splitQuotedMessage(ctx.message).body, 1400);
+  const text = excerpt(ctx.message, 1400);
   return {
     task: ctx.work, request: text,
     ...(ctx.previous?.request ? { previousRequest: excerpt(splitQuotedMessage(ctx.previous.request).body, 420) } : {}),
@@ -150,10 +151,16 @@ function select(
       const suggested = supportedEffort(previous, EFFORTS[LEVELS[level]]);
       return { option: previous, reasoning: REASONING_EFFORTS.indexOf(suggested) > REASONING_EFFORTS.indexOf(next) ? suggested : next };
     }
-    option = candidates.find(m => m !== previous && m.autoRole === "advanced") ?? candidates.find(m => m !== previous) ?? previous;
+    const alternatives = candidates.filter(m => m !== previous);
+    option = alternatives.find(m => m.autoRole === "advanced")
+      ?? alternatives.find(m => m.provider !== previous.provider && m.reasoningEfforts.includes("max") && (m.autoRole ?? "general") === "general")
+      ?? alternatives.find(m => m.provider !== previous.provider && m.reasoningEfforts.includes("max"))
+      ?? alternatives[0] ?? previous;
     level = 3;
   } else if (previous && (continues || !task || !depth)) {
-    if (depth !== "intensive" || !task || previous.autoRole === "advanced") option = previous;
+    const needsSpecialist = !!ctx.imageCount || task === "vision" || (task === "research" && level >= 2)
+      || (previous.autoRole === "fast" && !!(ctx.pageCount || ctx.fileCount || ctx.panel));
+    if (previous.autoRole === "advanced" || (!needsSpecialist && (depth !== "intensive" || !task))) option = previous;
     const ambiguousFollowUp = ctx.message.length < 24 && !ctx.imageCount && !ctx.fileCount && !ctx.pageCount
       && !(task === "writing" && depth === "light");
     if ((!depth || ambiguousFollowUp) && prior && option === previous) {
@@ -183,7 +190,9 @@ export async function selectModel(
   let reasoning = normalizeReasoning(effort ?? null, model, registry.options);
   let hints: ToolHints | undefined;
   if (automatic) {
-    const candidates = candidatesFor(registry, ctx);
+    ctx = { ...ctx, message: splitQuotedMessage(ctx.message).body };
+    const eligible = candidatesFor(registry, ctx);
+    const candidates = eligible.length > 1 ? eligible.filter(m => m.id !== ctx.failedModel) : eligible;
     if (candidates.length) {
       const answers = await decide("route", routingInput(ctx), questions(ctx), ROUTE_TIMEOUT_MS, signal);
       ({ option: modelOption, reasoning } = select(registry, candidates, ctx, answers));

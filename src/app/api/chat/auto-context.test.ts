@@ -25,9 +25,31 @@ describe("Auto routing context", () => {
   it.each([UPSTREAM_ERROR_SENTENCES.refusal, "Claude response stopped: refusal. Please retry."])("excludes a verified refusal and its request: %s", async detail => {
     const activity = JSON.stringify([{ id: "f", kind: "failure", offset: 0, detail }]);
     db.findMany.mockResolvedValueOnce([{ ...answer, activity, content: failureText(detail) }, prompt]);
-    expect(await chatRouteContext(ctx, "s", "", "")).toEqual(ctx);
+    expect(await chatRouteContext(ctx, "s", "", "")).toEqual({ ...ctx, failedModel: answer.model });
     db.findMany.mockResolvedValueOnce([{ ...answer, activity }, prompt]);
     expect((await chatRouteContext(ctx, "s", "", ""))?.previous?.request).toBe(prompt.content);
+  });
+
+  it("does not borrow a stale model after an unanswered prompt, generated image, or service failure", async () => {
+    db.findMany.mockResolvedValueOnce([{ ...prompt, id: "newer" }, { ...answer, parentId: null }, prompt]);
+    expect(await chatRouteContext(ctx, "s", "", "")).toEqual(ctx);
+    db.findMany.mockResolvedValueOnce([{ ...answer, content: "" }, prompt]);
+    expect(await chatRouteContext(ctx, "s", "", "")).toEqual(ctx);
+    const detail = "Service unavailable";
+    const activity = JSON.stringify([{ id: "failure", kind: "failure", offset: 0, detail }]);
+    db.findMany.mockResolvedValueOnce([{ ...answer, activity, content: failureText(detail) }, prompt]);
+    expect(await chatRouteContext(ctx, "s", "", "")).toEqual({ ...ctx, failedModel: answer.model });
+  });
+
+  it.each(["edit", "regenerate"])("resolves a short follow-up against its actual ancestor for %s", async action => {
+    const regen = action === "regenerate";
+    if (regen) db.findFirst.mockResolvedValueOnce(answer);
+    db.findFirst.mockResolvedValueOnce({ ...prompt, content: "Why?", parentId: "older-answer" })
+      .mockResolvedValueOnce({ ...answer, id: "older-answer", parentId: "older-user", model: "different" })
+      .mockResolvedValueOnce({ content: "Explain a proof." });
+    const value = await chatRouteContext(ctx, "s", regen ? "" : "u", regen ? "a" : "");
+    expect(value?.previous).toEqual({ request: "Explain a proof.", model: regen ? answer.model : "different", effort: "HIGH" });
+    expect(db.findFirst.mock.calls.every(([args]) => args.where.sessionId === "s" && args.where.active === true)).toBe(true);
   });
 
   it("uses the original prompt, attachment counts and previous answer only when regenerating", async () => {

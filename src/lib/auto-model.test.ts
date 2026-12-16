@@ -111,6 +111,21 @@ describe("automatic model selection", () => {
     decisions({ follow: 0.02, task: "direct", depth: "light" });
     expect(await route({ previous, message: "What is 5+3?" })).toMatchObject({ model: "deepseek-flash", reasoning: "low" });
   });
+  it("prioritizes new visual or research requirements over a previously fast model", async () => {
+    const fast = { ...previous, model: "deepseek-flash", effort: "LOW" };
+    const message = "> " + "a long quoted selection ".repeat(15) + "\n\n为什么？";
+    decisions({ follow: 0.98, task: "vision", depth: "light" });
+    expect(await route({ previous: fast, message, imageCount: 1 })).toMatchObject({ model: "gemini-4-hydrogen", reasoning: "high" });
+    decisions({ follow: 0.94, task: "research", depth: "deep" });
+    expect(await route({ previous: fast, fileCount: 2 })).toMatchObject({ model: "gemini-4-hydrogen", reasoning: "high" });
+    decisions({ follow: 0.95, task: "study", depth: "normal" });
+    expect(await route({ previous: fast, pageCount: 2 })).toMatchObject({ model: "gpt-6-luna", reasoning: "high" });
+    decisions({ follow: 0.92, task: "study", depth: "normal" });
+    expect(await route({ previous, message })).toMatchObject({ model: previous.model, reasoning: "xhigh" });
+    decisions({ task: "direct", depth: "light" });
+    expect((await route({ failedModel: "deepseek-flash" })).model).not.toBe("deepseek-flash");
+  });
+
   it("maps needs to levels the selected model actually supports and guards short image questions", async () => {
     decisions({ task: "reasoning", depth: "intensive" });
     expect(await route()).toMatchObject({ model: "gemini-4-neon", reasoning: "xhigh" });
@@ -132,7 +147,7 @@ describe("automatic model selection", () => {
     expect(await route({ regenerate: true, previous: { model: "gpt-6-luna", effort: "MEDIUM", request: "" } })).toMatchObject({ model: "gpt-6-luna", reasoning: "high" });
     decisions();
     const retry = await route({ regenerate: true, previous });
-    expect(retry.model).not.toBe(previous.model);
+    expect(retry).toMatchObject({ model: "gpt-6-luna", reasoning: "max" });
     expect(retry.modelOption.reasoningEfforts).toContain(retry.reasoning);
     decisions();
     const single = parseModelRegistry('[{"id":"deepseek-flash"}]');

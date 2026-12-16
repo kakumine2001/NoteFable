@@ -1,4 +1,5 @@
 import sharp from "sharp";
+import { decisionText } from "@/lib/decision-text";
 import { postGeminiBeta } from "@/lib/gemini-beta";
 import { optionalEnv } from "@/lib/env";
 import { logHarness } from "@/lib/harness-log";
@@ -51,7 +52,7 @@ export async function chooseImageModel(prompt: string, referenceCount: number, s
     const preview = referenceCount > 0 ? await referencePreview(reference) : undefined;
     signal?.throwIfAborted();
     timeout.throwIfAborted();
-    const text = JSON.stringify({ prompt, referenceCount });
+    const text = JSON.stringify({ prompt: decisionText(prompt), referenceCount });
     const response = await postGeminiBeta("decisions", {
       model: "gemini-decision-2",
       input: preview ? [{ type: "text", text }, preview] : text,

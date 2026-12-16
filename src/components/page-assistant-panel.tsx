@@ -27,7 +27,7 @@ import { keepRejectedDraft, savePendingDraft, takePendingDraft, takePendingDraft
 import { applyActivityEvent, type ActivityEvent } from "@/lib/chat-activity";
 import { readChatEventStream } from "@/lib/chat-stream";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
-import { reconcileTurnIds, upsertChatRowWithDone, type ChatStreamDone } from "@/lib/chat-turn-done";
+import { applyAnswerModel, reconcileTurnIds, upsertChatRowWithDone, type ChatStreamDone } from "@/lib/chat-turn-done";
 import {
   characterOutcomeDurationMs, deriveRunningCharacterActivity, deriveTurnCharacterState,
   type CharacterActivityState, type CharacterState,
@@ -1357,7 +1357,8 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       if (done && !streamFailed && done.sessionId === savedId) {
         turnDone = done;
         // 手元の発言と回答を保存済みの ID に替える（表示の key は仮の ID のまま。開き直したときと同じ操作が使える）。
-        setMessages((current) => reconcileTurnIds(current, { userId: userMessageId, assistantId }, done) ?? current);
+        setMessages((current) => reconcileTurnIds(current, { userId: userMessageId, assistantId }, done)
+          ?? applyAnswerModel(current, assistantId, done));
         setActiveTurnAssistantId((current) => (current === assistantId ? done.assistantMessageId : current));
       }
     } catch (caught) {

@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function PrivacyPage() {
   return (
-    <LegalPage title="Privacy Policy" updatedLabel="Last updated: December 16, 2026">
+    <LegalPage title="Privacy Policy">
       <LegalSection title="1. About NoteFable">
         <p>
           NoteFable is a personal AI study assistant with chat and a Workspace for your notes, slide decks and whiteboards, available at

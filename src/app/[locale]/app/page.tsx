@@ -99,7 +99,7 @@ import { failedStorageLimit, failedUploadMessage, type DetachedUploads } from "@
 import { isSelectionId, MAX_SELECTION_IDS, type PageSelection } from "@/lib/page-ai/types";
 import { detachSessionsFromProject } from "@/lib/session-organization-sync";
 import { readChatEventStream } from "@/lib/chat-stream";
-import { canReconcileTurnLocally, patchSessionsWithDone, reconcileTurnIds, type ChatStreamDone } from "@/lib/chat-turn-done";
+import { applyAnswerModel, canReconcileTurnLocally, patchSessionsWithDone, reconcileTurnIds, type ChatStreamDone } from "@/lib/chat-turn-done";
 import { deriveTurnCharacterState, type CharacterTurnOutcome } from "@/lib/characters";
 import { useDocumentHidden } from "@/lib/use-document-hidden";
 import { runTransition } from "@/lib/view-transition";
@@ -1177,10 +1177,7 @@ export default function Home() {
       } else if (sameIdentity() && done?.active && done.sessionId === resolvedSessionId && !streamFailed) {
         // Reruns and turns with files or proposals cannot always merge IDs
         // locally. Show the confirmed model even if history refresh fails.
-        updateCachedMessages(sessionKey, current => current.map(message =>
-          message.id === assistantMessageId && message.role === "ASSISTANT"
-            ? { ...message, model: done.model ?? message.model, reasoningEffort: done.reasoningEffort ?? message.reasoningEffort }
-            : message));
+        updateCachedMessages(sessionKey, current => applyAnswerModel(current, assistantMessageId, done));
       }
       return { sessionId: resolvedSessionId, streamFailed, done };
     } finally {

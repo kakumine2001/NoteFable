@@ -3596,6 +3596,24 @@ describe("chat-generated images", () => {
     expect(mocks.createMessage.mock.calls.at(-1)?.[0].data.content).toBe(answer);
   });
 
+  it("stops a disconnected Auto turn before preparing uploads or saving messages", async () => {
+    mocks.autoChat = true;
+    const controller = new AbortController();
+    try {
+      mocks.fetch.mockImplementationOnce(async () => {
+        controller.abort();
+        throw controller.signal.reason;
+      });
+      expect(JSON.parse(await post("auto", controller.signal))).toMatchObject({ turnStored: false });
+      expect(mocks.fetch).toHaveBeenCalledOnce();
+      expect(mocks.prepareAttachments).not.toHaveBeenCalled();
+      expect(mocks.createMessage).not.toHaveBeenCalled();
+      expect(mocks.refundUsage).toHaveBeenCalledExactlyOnceWith(chat);
+    } finally {
+      mocks.autoChat = false;
+    }
+  });
+
   it("routes Auto once after authorization, keeps hints ephemeral and saves the actual supported model and effort", async () => {
     mocks.autoChat = true;
     try {
