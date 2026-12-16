@@ -218,16 +218,19 @@ function searchMatch(kind: PageKind, blockId: string | null | undefined, blocks:
 }
 
 // 結果に、プロジェクト・親ページと一致した場所を足す。再順位付けの前にも、所有者と生きている版を確かめる。
-async function enrichSearchResults(userId: string, results: PageSearchResult[], terms: string[]): Promise<PageSearchResult[]> {
+async function enrichSearchResults(
+  userId: string, results: PageSearchResult[], terms: string[], beforeRanking = false,
+): Promise<PageSearchResult[]> {
   if (!results.length) return results;
   const rows = await prisma.notePage.findMany({
     where: { id: { in: results.map((result) => result.id) }, userId, deletedAt: null },
-    select: { id: true, updatedAt: true, parentId: true, projectId: true, project: { select: { name: true } }, blocks: true, canvas: { select: { segments: true } } },
+    select: { id: true, ...(beforeRanking ? { updatedAt: true } : {}), parentId: true, projectId: true, project: { select: { name: true } }, blocks: true, canvas: { select: { segments: true } } },
   });
   const byId = new Map(rows.map((row) => [row.id, row]));
   return results.flatMap(({ hitBlockId, ...result }) => {
     const row = byId.get(result.id);
-    if (!row || (row.updatedAt && row.updatedAt.toISOString() !== result.updatedAt)) return [];
+    if (beforeRanking && (!row || (row.updatedAt && row.updatedAt.toISOString() !== result.updatedAt))) return [];
+    if (!row) return { ...result, project: null, projectId: null, parentId: null };
     const segments = row.canvas?.segments;
     const blockId = hitBlockId !== undefined ? hitBlockId : terms.length ? findMatchingBlock(searchableBlocks(result.kind, row.blocks, segments), terms)?.blockId : undefined;
     const match = searchMatch(result.kind, blockId, row.blocks, segments);
@@ -247,10 +250,10 @@ export async function searchPages(
   if (!terms.length) return { results: await enrichSearchResults(userId, await searchPagesByKeyword(userId, []), []), terms, semanticUnavailable: false };
   const searchSemantic = () => semanticSearchNotes(userId, query, {
     limit: SEARCH_RESULT_LIMIT, minSimilarity: AI_SEMANTIC_THRESHOLD, maxBackfillNotes: 10, timeoutMs: 4000, signal,
-  }).catch(() => ({ hits: [], hasMoreBackfill: false, unavailable: true }));
+  });
   const [keyword, parallelHits] = await Promise.all([
     searchPagesByKeyword(userId, terms),
-    rankContext && !signal?.aborted ? searchSemantic() : null,
+    rankContext && !signal?.aborted ? searchSemantic().catch(() => ({ hits: [], hasMoreBackfill: false, unavailable: true })) : null,
   ]);
   const full = keyword.length >= SEARCH_RESULT_LIMIT;
   if (!parallelHits && full) return { results: await enrichSearchResults(userId, keyword, terms), terms, semanticUnavailable: false };
@@ -265,14 +268,15 @@ export async function searchPages(
     })
     .map((hit) => ({ id: hit.id, kind: hit.kind, title: hit.title, snippet: buildSearchSnippet(hit.chunkText || hit.title, terms), updatedAt: hit.updatedAt.toISOString(), hitBlockId: hit.blockId }));
   const pool = [...keyword, ...extra];
-  const candidates = await enrichSearchResults(userId, rankContext ? pool : pool.slice(0, SEARCH_RESULT_LIMIT), terms);
+  const candidates = await enrichSearchResults(userId, rankContext ? pool : pool.slice(0, SEARCH_RESULT_LIMIT), terms, !!rankContext);
   const scores = rankContext && candidates.length > 1
     ? await rankCandidates({ query, rank: rankContext, signal }, candidates.map(({ title, snippet }) => ({ title, text: snippet })))
     : null;
   const ordered = scores
     ? candidates.map((page, index) => ({ page, score: scores[index] })).sort((a, b) => b.score - a.score).map(({ page }) => page)
     : candidates;
-  return { results: ordered.slice(0, SEARCH_RESULT_LIMIT), terms, semanticUnavailable: Boolean(semantic.unavailable && (!full || scores)) };
+  const semanticUnavailable = full && !scores ? false : Boolean(semantic.unavailable);
+  return { results: ordered.slice(0, SEARCH_RESULT_LIMIT), terms, semanticUnavailable };
 }
 
 function args(value: unknown): Record<string, unknown> {

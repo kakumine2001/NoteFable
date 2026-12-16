@@ -167,9 +167,11 @@ describe("page tools", () => {
     it("keeps the manual keyword shortcut and restores its exact results on a malformed ranking", async () => {
       const manual = await runPageTool("search_notes", { query: "budget" }, ctx);
       expect(mocks.semanticSearch).not.toHaveBeenCalled();
+      expect(mocks.findMany.mock.calls[0][0].select).not.toHaveProperty("updatedAt");
       const rankContext = vi.fn<ContextRanker>().mockResolvedValue([1]);
       const fallback = await runPageTool("search_notes", { query: "budget" }, { ...ctx, rankContext });
       expect(rankContext).toHaveBeenCalledOnce();
+      expect(mocks.findMany.mock.calls[1][0].select.updatedAt).toBe(true);
       expect(fallback).toEqual(manual);
     });
 
