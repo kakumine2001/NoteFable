@@ -206,6 +206,7 @@ private struct PlanMeterRow: View {
                     .foregroundStyle(Sm.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(meter.countText)
+                    .environment(\.layoutDirection, .leftToRight)
                     .font(.nf(13))
                     .foregroundStyle(Sm.muted)
                     .monospacedDigit()

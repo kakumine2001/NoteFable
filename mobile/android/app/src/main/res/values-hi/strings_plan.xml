@@ -4,11 +4,9 @@
     <string name="plan_title">प्लान</string>
     <string name="plan_free">मुफ़्त</string>
     <string name="plan_messages_today">आज के संदेश</string>
-    <string name="plan_messages_period">इस अवधि के संदेश</string>
     <string name="plan_messages_month">इस महीने के संदेश</string>
     <string name="plan_images_today">आज की इमेज जनरेशन</string>
-    <string name="plan_images_period">इस अवधि की इमेज जनरेशन</string>
-    <string name="plan_images_month">इस महीने की इमेज जनरेशन</string>
+    <string name="plan_images_month">इस महीने बनाई गई इमेज</string>
     <string name="plan_renews">%1$s को अपने आप नवीनीकृत होगा।</string>
     <string name="plan_ends">Pro %1$s को समाप्त होगा।</string>
     <string name="plan_past_due">आपका पिछला भुगतान विफल रहा। Pro जारी रखने के लिए अपनी भुगतान विधि अपडेट करें।</string>

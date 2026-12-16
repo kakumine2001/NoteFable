@@ -4,11 +4,9 @@
     <string name="plan_title">Paket</string>
     <string name="plan_free">Gratis</string>
     <string name="plan_messages_today">Pesan hari ini</string>
-    <string name="plan_messages_period">Pesan periode ini</string>
     <string name="plan_messages_month">Pesan bulan ini</string>
     <string name="plan_images_today">Pembuatan gambar hari ini</string>
-    <string name="plan_images_period">Pembuatan gambar periode ini</string>
-    <string name="plan_images_month">Pembuatan gambar bulan ini</string>
+    <string name="plan_images_month">Gambar yang dibuat bulan ini</string>
     <string name="plan_renews">Diperpanjang otomatis pada %1$s.</string>
     <string name="plan_ends">Pro berakhir pada %1$s.</string>
     <string name="plan_past_due">Pembayaran terakhir Anda gagal. Perbarui metode pembayaran Anda agar tetap menggunakan Pro.</string>

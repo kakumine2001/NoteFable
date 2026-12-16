@@ -4,11 +4,9 @@
     <string name="plan_title">Gói dịch vụ</string>
     <string name="plan_free">Miễn phí</string>
     <string name="plan_messages_today">Tin nhắn hôm nay</string>
-    <string name="plan_messages_period">Tin nhắn kỳ này</string>
     <string name="plan_messages_month">Tin nhắn tháng này</string>
     <string name="plan_images_today">Tạo hình ảnh hôm nay</string>
-    <string name="plan_images_period">Tạo hình ảnh kỳ này</string>
-    <string name="plan_images_month">Tạo hình ảnh tháng này</string>
+    <string name="plan_images_month">Ảnh đã tạo trong tháng này</string>
     <string name="plan_renews">Tự động gia hạn vào %1$s.</string>
     <string name="plan_ends">Gói Pro kết thúc vào %1$s.</string>
     <string name="plan_past_due">Lần thanh toán gần nhất của bạn không thành công. Hãy cập nhật phương thức thanh toán để tiếp tục sử dụng Pro.</string>
