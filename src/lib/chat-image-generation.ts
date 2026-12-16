@@ -9,14 +9,14 @@ export const MAX_IMAGE_PROMPT_CHARS = 4_000;
 // Explicit image mode and chat share one image decision, including on retry.
 export async function generateChatImage(
   prompt: string,
-  context: { prompt: string; images: readonly ImageEditInput[] },
+  context: { prompt: string; images: readonly ImageEditInput[]; currentReference?: ImageEditInput },
   size: GenerationSize = "auto",
   quality: GenerationQuality = "auto",
   signal?: AbortSignal,
 ) {
   const request = splitQuotedMessage(prompt).body.slice(0, MAX_IMAGE_PROMPT_CHARS);
   const model = await chooseImageModel(request, context.images.length, signal,
-    context.images.length ? { buffer: context.images[0].buffer, request } : undefined);
+    context.currentReference ? { buffer: context.currentReference.buffer, request } : undefined);
   const options = { model, signal };
   let encoded: string | undefined;
   for (let attempt = 1; attempt <= 2; attempt++) {

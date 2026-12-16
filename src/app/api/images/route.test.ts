@@ -137,6 +137,23 @@ describe("image generation conversation wiring", () => {
     expect(mocks.refundUsage).toHaveBeenCalledExactlyOnceWith({ buckets: [{ key: "user:owner", kind: "image", day: "2026-01-01" }] });
   });
 
+  it("never sends a historical reference to the selector, even for a vague edit", async () => {
+    mocks.geminiKey = "test-key";
+    const buffer = Buffer.from(generatedPng, "base64");
+    setHistory([{ role: "USER", content: "private", attachments: [
+      { filename: "sensitive.png", mimeType: "image/png", size: buffer.length, imageStoragePath: "old.png" },
+    ] }]);
+    mocks.read.mockResolvedValue(buffer);
+    mocks.fetch.mockResolvedValueOnce(Response.json({ answers: { generator: { type: "choice", choice: "sunburst" } } }));
+    const res = await POST(new Request("http://localhost/api/images", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "美化一下", sessionId: "owned" }),
+    }));
+    expect(res.status).toBe(200);
+    expect(JSON.parse(JSON.parse(mocks.fetch.mock.calls[0][1].body).input)).toEqual({ prompt: "美化一下", referenceCount: 1 });
+    expect(mocks.fetch.mock.calls[1][0]).toMatch(/\/images\/edits$/);
+  });
+
   it("chooses once on the current request, sends history only to the generator and retries the same model", async () => {
     mocks.geminiKey = "test-key";
     mocks.fetch.mockResolvedValueOnce(Response.json({ answers: { generator: { type: "choice", choice: "sunburst" } } }))

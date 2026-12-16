@@ -52,6 +52,7 @@ export function withImageTool(next: ToolRunner) {
 // (which already excludes the answer being regenerated and its descendants).
 async function references(turn: PreparedChatTurn, source: Source, signal: AbortSignal) {
   const images = [];
+  let currentReference;
   let remaining = MAX_UPLOAD_TOTAL_BYTES;
   const { userMessageId, sessionId, user, imageSources } = turn;
   for (const which of source === "none" ? [] : source === "both" ? ["previous", "current"] : [source]) {
@@ -79,10 +80,12 @@ async function references(turn: PreparedChatTurn, source: Source, signal: AbortS
       }
       const buffer = await readStoredImage(imageStoragePath, remaining, signal);
       remaining -= buffer.byteLength;
-      images.push({ filename, mimeType, buffer });
+      const reference = { filename, mimeType, buffer };
+      if (current) currentReference ??= reference;
+      images.push(reference);
     }
   }
-  return images;
+  return { images, currentReference };
 }
 
 export type ChatImageAttachment = {
@@ -101,8 +104,8 @@ export async function stageChatImage(turn: PreparedChatTurn, request: Request, i
   const usage = await consumeUsage(user, "image", clientNetworkKey(request)).catch(() => { throw new Error(failed); });
   if (!usage.ok) throw new Error(usage.message);
   try {
-    const images = await references(turn, image.source, signal);
-    const { imageBuffer, imageModelId } = await generateChatImage(turn.message, { prompt: image.prompt, images }, "auto", "auto", signal);
+    const context = await references(turn, image.source, signal);
+    const { imageBuffer, imageModelId } = await generateChatImage(turn.message, { prompt: image.prompt, ...context }, "auto", "auto", signal);
     signal.throwIfAborted();
     const mimeType = "image/png";
     const id = newRowId();

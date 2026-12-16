@@ -320,7 +320,7 @@ async function generateImage(request: Request) {
     }) : [];
     const context = await buildImageContext(prompt, history, imageInputs);
 
-    const { imageBuffer, imageModelId } = await generateChatImage(prompt, context, normalizeSize(body.size), normalizeQuality(body.quality));
+    const { imageBuffer, imageModelId } = await generateChatImage(prompt, { ...context, currentReference: imageInputs[0] }, normalizeSize(body.size), normalizeQuality(body.quality));
     // 生成画像を保存し、DB には相対パスを記録する。生成はもう済んで費用も掛かっているので、容量に数えるが上限では断らない。
     const imageStoragePath = await storeFile(user, { path: newChatImagePath("image/png"), kind: "CHAT_IMAGE", buffer: imageBuffer, mimeType: "image/png" }, { enforce: false, held: true });
     storedPaths.push(imageStoragePath);

@@ -3324,6 +3324,7 @@ describe("chat-generated images", () => {
     mocks.findMessage.mockResolvedValue(null);
     mocks.createMessage.mockResolvedValue({ id: "msg" });
     mocks.consumeUsage.mockImplementation(async (_user, kind) => ({ ok: true, ticket: ticket(kind) }));
+    mocks.findAttachments.mockReset().mockResolvedValue([]);
     mocks.storeImage.mockResolvedValue("private/result.png");
     mocks.readImage.mockResolvedValue(Buffer.from(png, "base64"));
     mocks.queryRaw.mockResolvedValue([{ id: "session", locked: true }]);
