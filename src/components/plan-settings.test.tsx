@@ -61,7 +61,7 @@ describe("PlanSettings usage meters and copy", () => {
     expect(text).toContain("3 / 40");
     expect(text).toContain("Image generations today");
     expect(text).toContain("1 / 5");
-    expect(text).not.toContain("Image generations this month");
+    expect(text).not.toContain("Images generated this month");
     expect(text).not.toContain("4 / 20");
     expect(text).toContain("2,000 messages and 60 image generations a month, and 10 GB of storage. Cancel anytime.");
     // サーバーが使用量を返さない間（古い応答）は、容量の欄を出さない。
@@ -84,11 +84,11 @@ describe("PlanSettings usage meters and copy", () => {
       },
     };
     const text = collectText(PlanSettings());
-    expect(text).toContain("Image generations this month 20 / 20");
+    expect(text).toContain("Images generated this month 20 / 20");
     expect(text).toContain("Image generations today 0 / 5");
   });
 
-  it("shows both period and daily image generation meters on Pro plan", () => {
+  it("shows only monthly message and image counts on Pro, alongside storage", () => {
     state.plan = {
       plan: "pro",
       provider: "stripe",
@@ -98,17 +98,20 @@ describe("PlanSettings usage meters and copy", () => {
       canManage: true,
       manageUrl: null,
       subscription: null,
+      storage: { used: 48234496, limit: 10737418240 },
       usage: {
         chat: { used: 120, limit: 2000, period: "month", resetsAt: "2026-12-21T00:00:00Z" },
         image: { used: 12, limit: 60, period: "month", resetsAt: "2026-12-21T00:00:00Z", daily: { used: 2, limit: 10, resetsAt: "2026-11-22T00:00:00Z" } },
       },
     };
     const text = collectText(PlanSettings());
-    expect(text).toContain("Messages this period");
-    expect(text).toContain("Image generations this period");
+    expect(text).toContain("Messages this month");
+    expect(text).toContain("Images generated this month");
     expect(text).toContain("12 / 60");
-    expect(text).toContain("Image generations today");
-    expect(text).toContain("2 / 10");
+    expect(text).toContain("120 / 2000");
+    expect(text).not.toContain("Image generations today");
+    expect(text).not.toContain("2 / 10");
+    expect(text).toContain("Storage");
   });
 
   it("shows how much storage is used, with a full bar at the limit", () => {

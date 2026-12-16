@@ -82,20 +82,20 @@ export function PlanSettings() {
           {(["chat", "image"] as const).flatMap((kind) => {
             const entry = plan.usage[kind];
             const label = kind === "chat"
-              ? (entry.period === "day" ? t("Messages today") : pro ? t("Messages this period") : t("Messages this month"))
-              : (entry.period === "day" ? t("Image generations today") : pro ? t("Image generations this period") : t("Image generations this month"));
-            // 無料プランは通常「今月の画像生成」を出さず今日の分だけを表示する（月上限に達したときだけ満額バーを出して理由が分かるようにする）。Pro は今期と今日を並べる。
+              ? (entry.period === "day" ? t("Messages today") : t("Messages this month"))
+              : (entry.period === "day" ? t("Image generations today") : t("Images generated this month"));
+            // 無料プランは通常「今月の画像生成」を出さず今日の分だけを表示する（月上限に達したときだけ満額バーを出して理由が分かるようにする）。Pro は月ごとの使用量だけを表示する。
             const hideMonthlyFreeImage = kind === "image" && !pro && Boolean(entry.daily) && entry.used < entry.limit;
             const meters = hideMonthlyFreeImage
               ? []
               : [{ key: kind as string, label, used: entry.used, limit: entry.limit }];
-            if (entry.daily) meters.push({ key: `${kind}-day`, label: t("Image generations today"), used: entry.daily.used, limit: entry.daily.limit });
+            if (!pro && entry.daily) meters.push({ key: `${kind}-day`, label: t("Image generations today"), used: entry.daily.used, limit: entry.daily.limit });
             return meters.map((meter) => {
               const ratio = meter.limit ? Math.min(1, meter.used / meter.limit) : 1;
               return (
                 <div key={meter.key} className="settings-plan-meter">
                   <dt>{meter.label}</dt>
-                  <dd><span className="settings-plan-count">{meter.used} / {meter.limit}</span></dd>
+                  <dd><span className="settings-plan-count" dir="ltr">{meter.used} / {meter.limit}</span></dd>
                   <span className={`settings-plan-bar${ratio >= 1 ? " is-full" : ""}`} aria-hidden="true"><span style={{ width: `${ratio * 100}%` }} /></span>
                 </div>
               );
@@ -108,7 +108,7 @@ export function PlanSettings() {
             return (
               <div className="settings-plan-meter">
                 <dt>{t("Storage")}</dt>
-                <dd><span className="settings-plan-count">{formatStorageSize(used, tag)} / {formatStorageSize(limit, tag)}</span></dd>
+                <dd><span className="settings-plan-count" dir="ltr">{formatStorageSize(used, tag)} / {formatStorageSize(limit, tag)}</span></dd>
                 <span className={`settings-plan-bar${ratio >= 1 ? " is-full" : ""}`} aria-hidden="true"><span style={{ width: `${ratio * 100}%` }} /></span>
               </div>
             );

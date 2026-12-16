@@ -508,11 +508,9 @@
 "plan_pro" = "Pro";
 "plan_free" = "Gratis";
 "plan_messages_today" = "Pesan hari ini";
-"plan_messages_period" = "Pesan periode ini";
 "plan_messages_month" = "Pesan bulan ini";
 "plan_images_today" = "Pembuatan gambar hari ini";
-"plan_images_period" = "Pembuatan gambar periode ini";
-"plan_images_month" = "Pembuatan gambar bulan ini";
+"plan_images_month" = "Gambar yang dibuat bulan ini";
 "plan_renews" = "Diperpanjang otomatis pada %1$s.";
 "plan_ends" = "Pro berakhir pada %1$s.";
 "plan_past_due" = "Pembayaran terakhir Anda gagal. Perbarui metode pembayaran Anda agar tetap menggunakan Pro.";

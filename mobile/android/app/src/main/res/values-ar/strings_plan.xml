@@ -4,11 +4,9 @@
     <string name="plan_title">الخطة</string>
     <string name="plan_free">مجاني</string>
     <string name="plan_messages_today">الرسائل اليوم</string>
-    <string name="plan_messages_period">الرسائل في هذه الفترة</string>
     <string name="plan_messages_month">الرسائل هذا الشهر</string>
     <string name="plan_images_today">توليد الصور اليوم</string>
-    <string name="plan_images_period">توليد الصور في هذه الفترة</string>
-    <string name="plan_images_month">توليد الصور هذا الشهر</string>
+    <string name="plan_images_month">الصور التي تم إنشاؤها هذا الشهر</string>
     <string name="plan_renews">يتجدد تلقائياً في %1$s.</string>
     <string name="plan_ends">ينتهي اشتراك Pro في %1$s.</string>
     <string name="plan_past_due">فشلت عملية الدفع الأخيرة. حدّث وسيلة الدفع للاحتفاظ باشتراك Pro.</string>

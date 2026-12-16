@@ -4,10 +4,8 @@
     <string name="plan_title">方案</string>
     <string name="plan_free">免費</string>
     <string name="plan_messages_today">今天的訊息</string>
-    <string name="plan_messages_period">本期訊息</string>
     <string name="plan_messages_month">本月訊息</string>
     <string name="plan_images_today">今日圖片生成</string>
-    <string name="plan_images_period">本期圖片生成</string>
     <string name="plan_images_month">本月圖片生成</string>
     <string name="plan_renews">將於 %1$s 自動續費。</string>
     <string name="plan_ends">Pro 將於 %1$s 結束。</string>

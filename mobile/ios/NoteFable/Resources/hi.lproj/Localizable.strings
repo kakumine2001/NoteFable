@@ -508,11 +508,9 @@
 "plan_pro" = "Pro";
 "plan_free" = "मुफ़्त";
 "plan_messages_today" = "आज के संदेश";
-"plan_messages_period" = "इस अवधि के संदेश";
 "plan_messages_month" = "इस महीने के संदेश";
 "plan_images_today" = "आज की इमेज जनरेशन";
-"plan_images_period" = "इस अवधि की इमेज जनरेशन";
-"plan_images_month" = "इस महीने की इमेज जनरेशन";
+"plan_images_month" = "इस महीने बनाई गई इमेज";
 "plan_renews" = "%1$s को अपने आप नवीनीकृत होगा।";
 "plan_ends" = "Pro %1$s को समाप्त होगा।";
 "plan_past_due" = "आपका पिछला भुगतान विफल रहा। Pro जारी रखने के लिए अपनी भुगतान विधि अपडेट करें।";
