@@ -128,7 +128,10 @@ internal object LiveDictation {
                     var quietMillis = 1_800L
                     withTimeoutOrNull(8_000) {
                         while (true) {
-                            val waiting = speaking || transcript.pending || socket.queueSize() > 0
+                            // OkHttp commonly still has the end marker queued on
+                            // the first iteration. Start quiet time after drain.
+                            while (socket.queueSize() > 0) delay(30)
+                            val waiting = speaking || transcript.pending
                             val next = withTimeoutOrNull(if (waiting) 6_000 else quietMillis) {
                                 messages.receiveCatching()
                             } ?: break

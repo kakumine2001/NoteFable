@@ -205,8 +205,9 @@ describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
     socket.bufferedAmount = 4000;
     await confirm();
     await content({ turnComplete: true });
-    await act(async () => vi.advanceTimersByTimeAsync(1700));
+    await act(async () => vi.advanceTimersByTimeAsync(1420));
     socket.bufferedAmount = 0;
+    await act(async () => vi.advanceTimersByTimeAsync(280));
     await content({ inputTranscription: { text: "green" } });
     await act(async () => vi.advanceTimersByTimeAsync(500));
     expect(input().value).toBe("a green tree");

@@ -80,6 +80,10 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
   function finishAfterQuiet(delay: number) {
     clearTimeout(quiet);
     if (!speaking && !interim) {
+      if (socket?.bufferedAmount) {
+        quiet = setTimeout(() => finishAfterQuiet(1500), 50);
+        return;
+      }
       quiet = setTimeout(() => {
         if (socket?.bufferedAmount) return finishAfterQuiet(1500);
         settle({ text: final, interrupted: false });
@@ -97,9 +101,10 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
     if (flushed && !ending && !settled) {
       ending = true;
       timer = setTimeout(interrupt, 6000);
-      finishAfterQuiet(1500);
       const end = { realtimeInput: { audioStreamEnd: true } };
       send(end);
+      if (settled) return;
+      finishAfterQuiet(1500);
       // Google can miss the end marker while processing a burst of buffered
       // audio. Repeat only the marker, never the audio or the token request.
       for (const ms of [700, 1800, 3200]) {
