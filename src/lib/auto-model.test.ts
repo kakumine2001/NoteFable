@@ -56,6 +56,27 @@ describe("automatic model selection", () => {
     }
     expect(fetchMock).not.toHaveBeenCalled();
   });
+  it("does not reintroduce models without credentials or claim their capabilities", async () => {
+    const registry = parseModelRegistry('[{"id":"claude-haiku-5-5"},{"id":"gpt-6-luna"}]');
+    vi.stubEnv("OPENAI_API_KEY", "");
+    expect(publicModels(registry).autoModel).toBeUndefined();
+    expect(await route({}, registry)).toMatchObject({ automatic: false, model: "claude-haiku-5-5" });
+    const partial = parseModelRegistry('[{"id":"gpt-6-luna"},{"id":"deepseek-flash","supportsImageInput":false}]');
+    expect(publicModels(partial).autoModel?.supportsImageInput).toBe(false);
+    expect((await route({ imageCount: 1 }, partial)).model).toBe("deepseek-flash");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("separates long quotes before limiting routing context", async () => {
+    decisions({ follow: 0.8 });
+    const request = "> quoted-secret " + "q".repeat(1800) + "\n\n" + "b".repeat(600);
+    await route({ message: request, previous: { ...previous, request } });
+    const input = JSON.parse(JSON.parse(fetchMock.mock.calls[0][1].body).input);
+    expect(input.previousRequest).toMatch(/^b/);
+    expect(input.request).toMatch(/^b/);
+    expect(JSON.stringify(input)).not.toContain("quoted-secret");
+  });
+
   it("shares a single bounded request, removes quoted material, and returns only trusted hints", async () => {
     decisions({ workspace: 0.99, drawing: "board", follow: 0.02, depth: "deep" });
     const result = await route({ message: "> secret\n\nMake a mind map " + "🌍".repeat(3000), previous });
@@ -70,6 +91,18 @@ describe("automatic model selection", () => {
     expect(result.hints).toEqual({ workspace: true, drawing: "board" });
     expect(JSON.stringify(vi.mocked(console.info).mock.calls)).not.toMatch(/secret|Make a mind map|Explain this proof/);
   });
+  it("excludes private link targets from scoring without changing the visible words", async () => {
+    decisions({ p0: 3, p1: 0 });
+    await rankContext("question", [
+      { title: "Resource", text: "[@Physics](page:private123) [Board](whiteboard:hidden456#frame-0)" },
+      { title: "Another", text: "[file](/api/pages/files/private987) and https://example.com/?token=unsafe" },
+    ]);
+    const body = fetchMock.mock.calls[0][1].body;
+    expect(body).toContain("Physics");
+    expect(body).toContain("Board");
+    expect(body).not.toMatch(/private123|hidden456|private987|unsafe/);
+  });
+
   it("keeps the model on an ambiguous follow-up and inherits depth but simplifies a clear rewrite", async () => {
     decisions({ follow: 0.9, task: "reasoning", depth: "normal" }, 0.51);
     expect(await route({ previous, message: "なぜ？" })).toMatchObject({ model: previous.model, reasoning: "xhigh" });

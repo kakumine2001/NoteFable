@@ -120,6 +120,7 @@ describe("POST /api/pages/generate", () => {
   });
 
   it.each(["corrected", "unavailable", "truncated"])("repairs an Auto note once, keeping a valid draft if the correction is %s", async state => {
+    vi.stubEnv("OPENAI_API_KEY", "test");
     const judge = vi.spyOn(decisions, "decide").mockResolvedValueOnce(null)
       .mockResolvedValueOnce({ missing: { type: "noul", probability: 0.98 } });
     try {
@@ -137,6 +138,7 @@ describe("POST /api/pages/generate", () => {
       expect(mocks.refund).not.toHaveBeenCalled();
     } finally {
       judge.mockRestore();
+      vi.unstubAllEnvs();
     }
   });
 
@@ -149,6 +151,7 @@ describe("POST /api/pages/generate", () => {
       expect(mocks.generate).not.toHaveBeenCalled();
     } finally {
       judge.mockRestore();
+      vi.unstubAllEnvs();
     }
   });
 

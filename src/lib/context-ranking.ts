@@ -1,3 +1,4 @@
+import { decisionText } from "@/lib/decision-text";
 import { safeSlice } from "@/lib/page-ai/clip";
 
 // Only the caller knows whether this turn may use a ranker. The provider sees
@@ -43,13 +44,13 @@ export async function rankCandidates(
   { query, rank, signal }: ContextRanking,
   candidates: readonly { title: string; text: string }[],
 ): Promise<readonly number[] | null> {
-  const question = safeSlice(query.trim(), MAX_RANK_QUERY);
+  const question = safeSlice(decisionText(query).trim(), MAX_RANK_QUERY);
   const count = candidates.length;
   if (!question || count < 2 || count > MAX_RANK_CANDIDATES) return null;
   return tryRanking(signal, RANK_TIMEOUT_MS, async (combined) => {
     const excerpts = candidates.map(({ title, text }) => ({
-      title: safeSlice(title, MAX_RANK_TITLE),
-      text: safeSlice(text, MAX_RANK_TEXT),
+      title: safeSlice(decisionText(title), MAX_RANK_TITLE),
+      text: safeSlice(decisionText(text), MAX_RANK_TEXT),
     }));
     const scores = await rank(question, excerpts, combined);
     if (!Array.isArray(scores) || scores.length !== count) return null;

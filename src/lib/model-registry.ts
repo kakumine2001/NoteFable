@@ -1,8 +1,6 @@
 import {
   AUTO_MODEL,
   AUTO_ROLES,
-  autoOptions,
-  isAutoRequest,
   type AutoRole,
   BUILTIN_REGISTRY,
   MODEL_OPTIONS,
@@ -136,12 +134,37 @@ export function getModelRegistry(): ModelRegistry {
 }
 
 // 画面に渡してよい項目だけ（上流のモデル名やトークン上限はサーバー内部の情報）。
+const API_KEYS: Record<ModelProvider, string> = {
+  openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY", deepseek: "DEEPSEEK_API_KEY", gemini: "GEMINI_API_KEY",
+};
+
+export function usableAutoOptions(registry: ModelRegistry) {
+  return registry.options.filter(option => option.autoRole !== "manual" && !!optionalEnv(API_KEYS[option.provider]));
+}
+
+function hasAutoPreference(value: unknown, registry: ModelRegistry) {
+  return value === AUTO_MODEL && !registry.options.some(option => option.id === AUTO_MODEL);
+}
+
+export function isAutoRequest(value: unknown, registry: ModelRegistry) {
+  return hasAutoPreference(value, registry) && usableAutoOptions(registry).length > 0;
+}
+
 export function publicModels(registry: ModelRegistry = getModelRegistry()) {
+  return projectModels(registry, usableAutoOptions(registry));
+}
+
+// The offline asset is generated without deployment secrets. A live response
+// replaces it, and the server rechecks eligibility on every turn.
+export function bundledModels() {
+  return projectModels(BUILTIN_REGISTRY, MODEL_OPTIONS.filter(model => model.autoRole !== "manual"));
+}
+
+function projectModels(registry: ModelRegistry, candidates: readonly ModelOption[]) {
   // Keep the wire format for older clients. Only updated pickers opt in to
   // Auto, so legacy callers never see a synthetic provider or a new default.
-  const candidates = autoOptions(registry);
   return {
-    ...(isAutoRequest(AUTO_MODEL, registry) ? { autoModel: {
+    ...(candidates.length && hasAutoPreference(AUTO_MODEL, registry) ? { autoModel: {
       id: AUTO_MODEL, label: "Auto", provider: "auto" as const,
       supportsImageInput: candidates.some(option => option.supportsImageInput),
       supportsWebSearch: candidates.some(option => option.supportsWebSearch),

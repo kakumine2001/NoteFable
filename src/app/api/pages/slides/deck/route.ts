@@ -127,7 +127,8 @@ export async function POST(request: Request) {
         const indices = [...targets].sort((a, b) => a - b);
         const missingOutline = missingSlidesOutline(outline, indices);
         const retry = await writeSlides(missingOutline, parsed.missing.length ? timeoutMs : Math.min(timeoutMs, 18000));
-        const fixed = retry === null ? null : parseDeckReply(retry.text, missingOutline, { generateImages, minShare: 0 });
+        const requireBodyAt = new Set(indices.flatMap((index, k) => parsed.missing.includes(index) ? [] : [k]));
+        const fixed = retry === null ? null : parseDeckReply(retry.text, missingOutline, { generateImages, minShare: 0, requireBodyAt });
         if (fixed) {
           const stillMissing = new Set(fixed.missing);
           indices.forEach((index, k) => {

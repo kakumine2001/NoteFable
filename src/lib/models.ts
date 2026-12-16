@@ -162,14 +162,6 @@ export function getModelOption(
   );
 }
 
-export function autoOptions(registry: ModelRegistry) {
-  return registry.options.filter(option => option.autoRole !== "manual");
-}
-
-export function isAutoRequest(value: unknown, registry: ModelRegistry) {
-  return value === AUTO_MODEL && !registry.options.some(option => option.id === AUTO_MODEL) && autoOptions(registry).length > 0;
-}
-
 export function normalizeModel(value: FormDataEntryValue | null, registry: ModelRegistry = BUILTIN_REGISTRY) {
   // FormData から来る値は File の可能性もあるため、文字列だけをモデル ID として扱う。
   const model = typeof value === "string" ? value : registry.defaultModel;

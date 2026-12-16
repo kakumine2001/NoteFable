@@ -1,3 +1,4 @@
+import { decisionText } from "@/lib/decision-text";
 import { safeSlice, safeStart } from "@/lib/page-ai/clip";
 import { optionalEnv } from "@/lib/env";
 import { postGeminiBeta } from "@/lib/gemini-beta";
@@ -57,7 +58,7 @@ export async function decide(
   let tokens: number | undefined;
   try {
     const response = await postGeminiBeta("decisions", {
-      model: "gemini-decision-2", input: JSON.stringify(input), questions,
+      model: "gemini-decision-2", input: JSON.stringify(input, (_, value) => typeof value === "string" ? decisionText(value) : value), questions,
     }, stop);
     if (!response.ok) {
       outcome = "http_" + response.status;
@@ -88,7 +89,8 @@ export async function decide(
   }
 }
 
-export function excerpt(value: string, limit: number) {
+export function excerpt(text: string, limit: number) {
+  const value = decisionText(text);
   if (value.length <= limit) return value;
   const tail = Math.floor(limit / 4);
   const start = safeStart(value, value.length - tail);

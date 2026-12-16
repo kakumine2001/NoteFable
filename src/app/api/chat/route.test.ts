@@ -1817,6 +1817,22 @@ describe("editing a message and regenerating an answer", () => {
     return { response, text: await response.text() };
   }
 
+  it.each(["edit", "regenerate"] as const)("rejects missing Auto rerun targets before ranking or routing %o", async action => {
+    mocks.autoChat = true;
+    mocks.findMessage.mockResolvedValueOnce(null);
+    mocks.findSession.mockResolvedValueOnce({ ...defaultSession, projectId: "owned-project" });
+    try {
+      const { response } = await post({ model: "auto", [action]: "gone", message: action === "edit" ? "rewrite" : "" });
+      expect(response.status).toBe(404);
+      expect(mocks.findMessage.mock.calls[0][0].where).toMatchObject({ active: true, id: "gone", sessionId: "session" });
+      expect(mocks.refundUsage).toHaveBeenCalledOnce();
+      expect(mocks.fetch).not.toHaveBeenCalled();
+      expect(mocks.loadProjectContext).not.toHaveBeenCalled();
+    } finally {
+      mocks.autoChat = false;
+    }
+  });
+
   it("puts a normal message under the last displayed message, without reading the whole tree", async () => {
     await post({ message: "続き" });
     expect(mocks.findMessage.mock.calls[0][0]).toMatchObject({ where: { sessionId: "session", active: true }, select: { id: true } });

@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { PAGE_TIMEOUT_MS } from "@/lib/chat-page";
 import { msg } from "@/lib/i18n/translate";
-import { getModelRegistry } from "@/lib/model-registry";
-import { AUTO_MODEL, isAutoRequest, normalizeModel } from "@/lib/models";
+import { getModelRegistry, isAutoRequest } from "@/lib/model-registry";
+import { AUTO_MODEL, normalizeModel } from "@/lib/models";
 import { selectModel } from "@/lib/auto-model";
 import { noteApiError } from "@/lib/note-api";
 import { NoteValidationError, readNoteRequest } from "@/lib/note-document";

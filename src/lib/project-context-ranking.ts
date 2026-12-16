@@ -1,4 +1,5 @@
 import { MAX_RANK_CANDIDATES, MAX_RANK_QUERY, MAX_RANK_TEXT, rankCandidates, type ContextRanking } from "@/lib/context-ranking";
+import { decisionText } from "@/lib/decision-text";
 import { safeSlice, safeStart } from "@/lib/page-ai/clip";
 import { foldSearchText, termMatcher } from "@/lib/search-fold";
 
@@ -24,7 +25,9 @@ export function excerptStart(text: string, limit: number, center: number) {
 }
 
 function passages(source: ProjectSource, matchers: RegExp[]) {
-  const { title, text, limit } = source;
+  const { title, limit } = source;
+  // Mask destinations before taking windows, preserving offsets into the original.
+  const text = decisionText(source.text, true);
   const centers: number[] = [];
   if (text.length > MAX_RANK_TEXT) {
     // Search the original text with the same spelling variants as the DB.

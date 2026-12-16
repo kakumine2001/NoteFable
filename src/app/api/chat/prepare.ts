@@ -26,7 +26,6 @@ import { ANSWER_DEADLINE_MS, DRAIN_CUTOFF_MS } from "@/lib/chat-tools";
 import {
   getModelOption,
   normalizeModel,
-  isAutoRequest,
   type ModelOption,
   type ReasoningEffort,
 } from "@/lib/models";
@@ -39,7 +38,7 @@ import {
 } from "@/lib/web-search";
 import { msg, fmt } from "@/lib/i18n/translate";
 import { logHarness, safeErrorFields } from "@/lib/harness-log";
-import { getModelRegistry } from "@/lib/model-registry";
+import { getModelRegistry, isAutoRequest } from "@/lib/model-registry";
 import { selectModel, type RouteContext } from "@/lib/auto-model";
 import { rankContext } from "@/lib/rank-context";
 import { splitQuotedMessage } from "@/lib/chat-quote";
@@ -304,8 +303,15 @@ export async function prepareChatTurn(
     panel: contextNote?.kind, project: !!sessionProjectId, forceSearch: normalizeWebSearchMode(searchMode, true) === "force",
   };
   const ctx = automatic
-    ? await chatRouteContext(baseContext, sessionId, editId, regenerateId).catch(() => baseContext)
+    ? await chatRouteContext(baseContext, sessionId, editId, regenerateId).catch((error: unknown) => {
+      if (rerun) throw error;
+      return baseContext;
+    })
     : baseContext;
+  if (!ctx) {
+    await refundUsage(usageTicket);
+    return { response: NextResponse.json({ error: msg("Message not found.") }, { status: 404 }) };
+  }
   // Classification and retrieval are independent. Neither optional operation
   // should double the time to first text on a large project.
   const readProject = async (): Promise<ProjectContext | null> => {

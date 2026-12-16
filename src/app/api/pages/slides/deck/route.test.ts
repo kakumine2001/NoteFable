@@ -48,6 +48,7 @@ describe("POST /api/pages/slides/deck", () => {
   });
 
   it.each([true, false])("checks the outline once and rewrites only the flagged slide with safe fallback (success=%s)", async success => {
+    vi.stubEnv("OPENAI_API_KEY", "test");
     const judge = vi.spyOn(decisions, "decide").mockResolvedValueOnce(null).mockResolvedValueOnce({
       r0: { type: "noul", probability: 0.14 }, r1: { type: "noul", probability: 0.99 },
     });
@@ -68,6 +69,22 @@ describe("POST /api/pages/slides/deck", () => {
       expect(mocks.create).toHaveBeenCalledOnce();
     } finally {
       judge.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps an original slide and speaker notes when optional review produces a header without a body", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test");
+    const judge = vi.spyOn(decisions, "decide").mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ r0: { type: "noul", probability: 0.99 } });
+    try {
+      mocks.generate.mockResolvedValueOnce({ text: REPLY, cutOff: false });
+      mocks.generate.mockResolvedValueOnce({ text: "@@@SLIDE 光反应\n@@@BODY\n@@@NOTES\n\n@@@END", cutOff: false });
+      expect((await post({ ...topicBody, model: "auto" })).status).toBe(201);
+      expect(mocks.create.mock.calls[0][2].data.slides[1].notes).toBe("先讲光反应。");
+    } finally {
+      judge.mockRestore();
+      vi.unstubAllEnvs();
     }
   });
 
