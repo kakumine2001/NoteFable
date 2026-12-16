@@ -67,10 +67,15 @@ function resolveEntry(entry: Entry): ModelOption | null {
   const builtin = MODEL_OPTIONS.find((option) => option.id === id);
   const next: Partial<ModelOption> = builtin ? { ...builtin } : {};
 
-  if ("autoTarget" in entry) next.autoTarget = asString(entry.autoTarget, "autoTarget", id);
   if ("autoRole" in entry) {
     if (!AUTO_ROLES.includes(entry.autoRole as AutoRole)) throw new Error(`${id}: invalid autoRole`);
     next.autoRole = entry.autoRole as AutoRole;
+  }
+  if ("autoTarget" in entry) {
+    // Invalid opt-ins must fail closed for this entry, never reset the
+    // deployment to a broader built-in roster.
+    if (typeof entry.autoTarget === "string" && entry.autoTarget.trim()) next.autoTarget = entry.autoTarget.trim();
+    else next.autoRole = "manual";
   }
   if ("label" in entry) next.label = asString(entry.label, "label", id);
   if ("upstreamModel" in entry) next.upstreamModel = asString(entry.upstreamModel, "upstreamModel", id);
@@ -147,7 +152,7 @@ export function usableAutoOptions(registry: ModelRegistry) {
   });
 }
 
-export function autoTargetFor(option: ModelOption, registry: ModelRegistry) {
+function autoTargetFor(option: ModelOption, registry: ModelRegistry) {
   return option.provider + ":" + upstreamModelFor(option.id, registry.options);
 }
 

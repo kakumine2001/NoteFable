@@ -220,7 +220,25 @@ describe("automatic model selection", () => {
     expect(await selectModel(bound, id, { work: "chat", message: "manual" }))
       .toMatchObject({ upstreamModel: "revision-c", automatic: false });
     expect(await classify(roster({ enabled: false }))).toBe("gpt-6-luna");
+    for (const autoTarget of [null, " ", 42]) {
+      const invalid = parseModelRegistry(JSON.stringify([{ id, autoTarget }]));
+      expect(invalid.options.map(m => m.id)).toEqual([id]);
+      expect(publicModels(invalid).autoModel).toBeUndefined();
+    }
     expect(await classify(roster({ upstreamModel: "alias", autoTarget: "openai:alias" }))).toBe("gpt-6-luna");
+  });
+
+  it("uses an unbound legacy alias only when assigned candidates fail or cannot meet the depth", async () => {
+    const roster = parseModelRegistry(JSON.stringify([
+      { id: "gpt-6-luna", upstreamModel: "legacy" },
+      { id: "deepseek-flash", reasoningEfforts: ["low"], defaultReasoning: "low" },
+    ]));
+    decisions({ task: "study", depth: "light" });
+    expect((await route({}, roster)).model).toBe("deepseek-flash");
+    decisions({ task: "study", depth: "normal" });
+    expect(await route({ work: "slides" }, roster)).toMatchObject({ model: "gpt-6-luna", reasoning: "high" });
+    decisions({ task: "direct", depth: "light" });
+    expect((await route({ failedModel: "deepseek-flash", regenerate: true }, roster)).model).toBe("gpt-6-luna");
   });
 
   it("keeps an unassigned new model behind reviewed options and rechecks reduced capabilities", async () => {

@@ -117,8 +117,9 @@ export function candidatesFor(registry: ModelRegistry, ctx: RouteContext) {
   if (ctx.work === "chat" && candidates.some(m => m.supportsPageTools)) {
     candidates = candidates.filter(m => m.supportsPageTools);
   }
-  const assigned = candidates.filter(m => hasAutoAssignment(m, registry));
-  return assigned.length ? assigned : candidates.map(m => ({ ...m, autoRole: "general" as const }));
+  // Keep legacy aliases for missing depths and retries. They cannot retain a
+  // specialist role or take precedence over an assigned default.
+  return candidates.map(m => hasAutoAssignment(m, registry) ? m : { ...m, autoRole: undefined });
 }
 
 // Ordered pools, independent of provider IDs. An empty list uses the
@@ -141,8 +142,10 @@ const TASK_POOL: Record<Task, Record<Depth, Pool>> = {
 function select(
   registry: ModelRegistry, candidates: readonly ModelOption[], ctx: RouteContext, answers: Record<string, DecisionAnswer> | null,
 ) {
-  const previous = candidates.find(m => m.id === ctx.previous?.model);
-  const fallback = candidates.find(m => m.id === registry.defaultModel) ?? candidates[0];
+  const assigned = candidates.filter(m => m.autoRole);
+  const preferred = assigned.length ? assigned : candidates;
+  const previous = preferred.find(m => m.id === ctx.previous?.model);
+  const fallback = preferred.find(m => m.id === registry.defaultModel) ?? preferred[0];
   const task = confident(answers?.task) as Task | undefined;
   const depth = confident(answers?.depth) as Depth | undefined;
   const follow = answers?.follow;
@@ -179,10 +182,12 @@ function select(
       return meetDepth(previous, candidates, REASONING_EFFORTS.indexOf(suggested) > REASONING_EFFORTS.indexOf(next) ? suggested : next);
     }
     const alternatives = candidates.filter(m => m !== previous);
-    option = alternatives.find(m => m.autoRole === "advanced")
-      ?? alternatives.find(m => m.provider !== previous.provider && m.reasoningEfforts.includes("max") && (m.autoRole ?? "general") === "general")
-      ?? alternatives.find(m => m.provider !== previous.provider && m.reasoningEfforts.includes("max"))
-      ?? alternatives[0] ?? previous;
+    const reviewed = alternatives.filter(m => m.autoRole);
+    const retries = reviewed.length ? reviewed : alternatives;
+    option = retries.find(m => m.autoRole === "advanced")
+      ?? retries.find(m => m.provider !== previous.provider && m.reasoningEfforts.includes("max") && (m.autoRole ?? "general") === "general")
+      ?? retries.find(m => m.provider !== previous.provider && m.reasoningEfforts.includes("max"))
+      ?? retries[0] ?? previous;
     return meetDepth(option, alternatives, "max");
   } else if (previous && (continues || !task || !depth)) {
     const needsSpecialist = pool === "visual" || !!ctx.imageCount
