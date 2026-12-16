@@ -20,10 +20,12 @@ export async function reviewContent({ request, source, units, signal }: Review):
   const questions: Record<string, DecisionQuestion> = {};
   const budget = Math.min(4500, Math.floor(26000 / units.length));
   const input = units.map(({ text, expected }, index) => {
-    if (expected && text.length <= budget) {
+    if (expected) {
       questions["r" + index] = {
         type: "noul",
-        instructions: UNTRUSTED + `Does unit ${index} clearly omit a required point from its own expected content, or address a different topic? Allow paraphrases, translations and condensation.`,
+        instructions: UNTRUSTED + (text.length <= budget
+          ? `Does unit ${index} clearly omit a required point from its own expected content, or address a different topic? Allow paraphrases, translations and condensation.`
+          : `Does the visible text of unit ${index} clearly contradict its expected content or address a different topic? This is an excerpt. Do not flag omissions.`),
       };
     }
     if (source && text.trim()) {
@@ -34,10 +36,13 @@ export async function reviewContent({ request, source, units, signal }: Review):
     }
     return { index, text: excerpt(text, budget), ...(expected ? { expected: excerpt(expected, 1200) } : {}) };
   });
-  if (request.trim() && !units.some(unit => unit.expected || unit.text.length > budget)) {
+  if (request.trim() && !units.some(unit => unit.expected)) {
+    const partial = units.some(unit => unit.text.length > budget);
     questions.missing = {
       type: "noul",
-      instructions: UNTRUSTED + "Does the draft as a whole clearly omit an explicit user requirement, use the wrong language, or miss the central requested topic? Ignore style preferences that were not requested.",
+      instructions: UNTRUSTED + (partial
+        ? "Does the visible draft clearly violate an explicit requirement, use the wrong language or address a different topic? Some sections are excerpts. Do not flag omissions."
+        : "Does the draft as a whole clearly omit an explicit user requirement, use the wrong language, or miss the central requested topic? Ignore style preferences that were not requested."),
     };
   }
   const answers = await decide("review", {

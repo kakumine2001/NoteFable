@@ -18,7 +18,7 @@ export function draftReviewer(request: string, hasTimeToCorrect: () => boolean) 
     const text = readable(page);
     if (!text.trim() || (request.length < 60 && text.length < 300)) return null;
     checked.add(page.id);
-    const units = page.kind === "slides" && page.segments?.length
+    const units = page.kind === "slides" && page.segments?.length && page.segments.length <= 40
       ? page.segments.map(segment => ({ text: segment.text }))
       : [{ text }];
     const flags = await reviewContent({ request, source: original ? readable(original) : undefined, units, signal });
