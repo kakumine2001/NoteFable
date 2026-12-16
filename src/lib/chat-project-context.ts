@@ -125,7 +125,7 @@ async function olderProjectPageIds(userId: string, projectId: string, exclude: s
 
 function excerpt(source: ProjectSource, limit: number, scores?: Scores) {
   const passage = scores?.get(source);
-  const start = limit && passage?.score ? excerptStart(source.text, limit, passage.center) : 0;
+  const start = limit && passage && passage.score >= 0.5 ? excerptStart(source.text, limit, passage.center) : 0;
   const { text, truncated } = clip(source.text.slice(start), limit);
   return { text, truncated: truncated || start > 0, start };
 }

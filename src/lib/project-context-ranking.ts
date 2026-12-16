@@ -42,11 +42,14 @@ function passages(source: ProjectSource, matchers: RegExp[]) {
   }
   if (!centers.length) centers.push(0);
   const seen = new Set<string>();
+  const selectedStarts: number[] = [];
   return centers.flatMap((center) => {
     const start = excerptStart(text, MAX_RANK_TEXT, center);
+    if (selectedStarts.some(other => Math.abs(other - start) < MAX_RANK_TEXT / 4)) return [];
     const excerpt = safeSlice(text.slice(start), MAX_RANK_TEXT).trim();
     if (!excerpt || seen.has(excerpt)) return [];
     seen.add(excerpt);
+    selectedStarts.push(start);
     return [{ source, center, title, text: excerpt }];
   });
 }
