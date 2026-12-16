@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import sharp from "sharp";
 import { chooseImageModel } from "./image-routing";
 import { createImageApiEdit, createImageApiGeneration, findGeneratedImage, isRetryableImageError } from "./image-generation";
 import { MAX_GEMINI_IMAGE_TOTAL_BYTES } from "./upload-limits";
@@ -48,6 +49,31 @@ describe("image routing", () => {
     expect(Object.keys(body.questions.generator.criteria).sort()).toEqual(["flare", "nano_banana", "sunburst"]);
     expect(console.info).toHaveBeenCalledWith(expect.stringContaining('"confidence":0.81'));
     expect(console.info).not.toHaveBeenCalledWith(expect.stringContaining("图解电路"));
+  });
+
+  it.each(["", "美化一下", "Make it look better!", "綺麗にして"])("sends a single metadata-free preview for vague requests (%s)", async request => {
+    const buffer = await sharp({ create: { width: 900, height: 600, channels: 3, background: "teal" } }).png().withMetadata().toBuffer();
+    fetchMock.mockResolvedValueOnce(choice("sunburst"));
+    expect(await chooseImageModel(request || "Polish this sketch", 1, undefined, { buffer, request })).toBe("sunburst");
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const { input } = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(input).toHaveLength(2);
+    expect(input[1]).toMatchObject({ type: "image", resolution: "low", mime_type: "image/jpeg" });
+    const meta = await sharp(Buffer.from(input[1].data, "base64")).metadata();
+    expect(meta).toMatchObject({ width: 384, height: 256 });
+    expect(meta.exif).toBeUndefined();
+    expect(meta.icc).toBeUndefined();
+    expect(JSON.stringify(vi.mocked(console.info).mock.calls)).not.toContain(input[1].data);
+  });
+
+  it("excludes specific requests, unavailable previews and non-reference inputs from pixel routing", async () => {
+    for (const [request, buffer, count] of [
+      ["Make the shoes red", reference.buffer, 1], ["只改海报日期", reference.buffer, 1], ["美化一下", Buffer.alloc(0), 1], ["improve it", reference.buffer, 0],
+    ] as const) {
+      fetchMock.mockResolvedValueOnce(choice("flare"));
+      await chooseImageModel(request, count, undefined, { buffer, request });
+      expect(JSON.parse(JSON.parse(fetchMock.mock.lastCall![1].body).input)).toEqual({ prompt: request, referenceCount: count });
+    }
   });
 
   it.each(["unknown", "constructor", "__proto__", "gpt-image-2.6-sunburst"])("rejects out-of-set choice %s", async key => {

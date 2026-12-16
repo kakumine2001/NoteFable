@@ -6,8 +6,7 @@ import { msg } from "@/lib/i18n/translate";
 
 export const MAX_IMAGE_PROMPT_CHARS = 4_000;
 
-// Both explicit image mode and chat choose one model, even on retry. Only the
-// generator receives references and any expanded context, never the router.
+// Explicit image mode and chat share one image decision, including on retry.
 export async function generateChatImage(
   prompt: string,
   context: { prompt: string; images: readonly ImageEditInput[] },
@@ -15,7 +14,9 @@ export async function generateChatImage(
   quality: GenerationQuality = "auto",
   signal?: AbortSignal,
 ) {
-  const model = await chooseImageModel(splitQuotedMessage(prompt).body.slice(0, MAX_IMAGE_PROMPT_CHARS), context.images.length, signal);
+  const request = splitQuotedMessage(prompt).body.slice(0, MAX_IMAGE_PROMPT_CHARS);
+  const model = await chooseImageModel(request, context.images.length, signal,
+    context.images.length ? { buffer: context.images[0].buffer, request } : undefined);
   const options = { model, signal };
   let encoded: string | undefined;
   for (let attempt = 1; attempt <= 2; attempt++) {
