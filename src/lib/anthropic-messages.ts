@@ -7,7 +7,7 @@ import { retryableActivityId } from "@/lib/chat-activity";
 import { ANTHROPIC_HAIKU_LIMITS, type ReasoningEffort } from "@/lib/models";
 import type { WebSearchMode } from "@/lib/web-search";
 import {
-  MAX_TOOL_ROUNDS, MAX_WEB_SEARCHES_PER_ANSWER, MAX_WEB_SEARCHES_PER_REQUEST, STEP_LIMIT_MESSAGE, isNearDeadline, readToolArguments, runToolCalls, storedToolText,
+  MAX_TOOL_ROUNDS, draftRoundLimit, MAX_WEB_SEARCHES_PER_ANSWER, MAX_WEB_SEARCHES_PER_REQUEST, STEP_LIMIT_MESSAGE, isNearDeadline, readToolArguments, runToolCalls, storedToolText,
   toAnthropicToolContent, withBudgetNote, type ToolCall, type ToolDefinition, type ToolRunner,
 } from "@/lib/chat-tools";
 import { msg, fmt } from "@/lib/i18n/translate";
@@ -320,7 +320,8 @@ export async function createAnthropicStream(
         // この回答で行った Web 検索の回数（上限に達したら、検索の続き（pause_turn）をツールなしのまとめにする）。
         let webSearches = 0;
         const send = (event: object) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
-        for (let attempt = 0; attempt < MAX_TOOL_ROUNDS; attempt++) {
+        let limit = MAX_TOOL_ROUNDS;
+        for (let attempt = 0; attempt < limit; attempt++) {
           let turn!: AnthropicStreamTurn;
           for (;;) {
             // 送り直すたびに新しいターンにする（推論の要約は新しい ID で出し直し、前の分に続けない）。
@@ -381,7 +382,7 @@ export async function createAnthropicStream(
             });
             if (!runTool || !calls.length) throw new Error(msg("Claude requested an unavailable tool. Please retry."));
             // ツールなしのまとめでもまだツールを求めた：結果をモデルに見せられないので実行しない（文脈も保存しない）。
-            if (finalRequest || attempt >= MAX_TOOL_ROUNDS - 1) throw new Error(STEP_LIMIT_MESSAGE);
+            if (finalRequest || attempt >= limit - 1) throw new Error(STEP_LIMIT_MESSAGE);
             const ran = await runToolCalls(calls, runTool, send, { signal: abort.signal, outcomes: stats?.tools });
             if (abort.signal.aborted) return closeQuietly(controller);
             if (ran.some(run => run.finishAnswer)) {
@@ -389,8 +390,9 @@ export async function createAnthropicStream(
               return closeQuietly(controller);
             }
             // 期限はツールを実行したあとに見る（長いツールのあとに通常の要求を始めると、期限で切られるため）。
-            const wrapUp = attempt >= MAX_TOOL_ROUNDS - 2 || isNearDeadline(deadlineAt);
-            const runs = withBudgetNote(ran, { round: attempt, wrapUp });
+            limit = draftRoundLimit(limit, ran);
+            const wrapUp = attempt >= limit - 2 || isNearDeadline(deadlineAt);
+            const runs = withBudgetNote(ran, { round: attempt, wrapUp, limit });
             const toolMessage: Message = { role: "user", content: runs.map((run, index) => ({
               type: "tool_result", tool_use_id: calls[index].id, content: toAnthropicToolContent(run), ...(run.isError ? { is_error: true } : {}),
             })) };
@@ -413,10 +415,10 @@ export async function createAnthropicStream(
             controller.close();
             return;
           }
-          if (finalRequest || attempt >= MAX_TOOL_ROUNDS - 1) throw new Error(STEP_LIMIT_MESSAGE);
+          if (finalRequest || attempt >= limit - 1) throw new Error(STEP_LIMIT_MESSAGE);
           // 検索の続き（pause_turn）でも、最後の 1 回と、回答の検索回数が上限に達したあとはツールなしのまとめにする。ただし結果待ちの検索が残っていれば、
           // サーバーがそれを実行できるよう選択は変えない（その要求でも終わらなければ、上の行で失敗にする）。
-          const wrapUp = (attempt >= MAX_TOOL_ROUNDS - 2 || isNearDeadline(deadlineAt) || webSearches >= MAX_WEB_SEARCHES_PER_ANSWER) && !hasPendingServerTool(content);
+          const wrapUp = (attempt >= limit - 2 || isNearDeadline(deadlineAt) || webSearches >= MAX_WEB_SEARCHES_PER_ANSWER) && !hasPendingServerTool(content);
           body = { ...body, ...(body.tools ? { tool_choice: { type: wrapUp ? "none" : "auto" } } : {}), messages: [...body.messages, { role: "assistant", content }] };
           finalRequest = wrapUp;
           response = await request();

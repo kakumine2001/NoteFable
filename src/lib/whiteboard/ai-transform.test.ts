@@ -76,7 +76,7 @@ describe("selection transforms", () => {
   it("switches stroke variability and smoothing in place while keeping the pressure samples", () => {
     const original = edit({}, [{ op: "draw", elementType: "freedraw", points: [[5, 4], [100, 80]], pressures: [0.3, 0.9], ref: "p" }]);
     const { data } = edit(original.data, [{ op: "update_element", elementId: original.created.p, variability: "constant", streamline: 0.75 }]);
-    expect(data.elements[0]).toMatchObject({ pressures: [0.3, 0.9], strokeOptions: { variability: "constant", streamline: 0.75 } });
+    expect(data.elements[0]).toMatchObject({ pressures: [0.3, 0.9], strokeOptions: { variability: "constant", streamline: 0 } });
   });
   it("moves, resizes and rotates exact geometry, recenters labels, and keeps the bound arrow attached", async () => {
     const { data, created: { a, b, ab } } = await setup();

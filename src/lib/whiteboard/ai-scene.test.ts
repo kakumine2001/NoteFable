@@ -86,6 +86,17 @@ describe("editable whiteboard scenes", () => {
     expect(closed).toMatchObject({ roundness: null, polygon: true });
   });
 
+  it("keeps both endpoints of straight constant-width strokes", async () => {
+    const points = [[10, 20], [110, 20]];
+    const [pen, marker] = await draw(
+      { type: "freedraw", points, variability: "constant", streamline: 0.6 },
+      { type: "highlighter", points },
+    );
+    for (const stroke of [pen, marker]) expect(stroke).toMatchObject({
+      points: [[0, 0], [100, 0]], strokeOptions: { variability: "constant", streamline: 0 },
+    });
+  });
+
   it("creates native pressure-sensitive pen and fixed-width highlighter strokes", async () => {
     const points = [[10, 20], [30, 10], [20, 45]];
     const [pen, marker, fallback] = await draw(

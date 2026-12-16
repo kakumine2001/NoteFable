@@ -261,6 +261,14 @@ export function drawingGroups(newId: () => string) {
   };
 }
 
+export function strokeOptions(points: unknown, mode: unknown, smoothing: unknown) {
+  const variability = choice(mode, "variability", ["constant", "variable"]);
+  const streamline = numberIn(smoothing ?? 0.5, "streamline", 0, 1);
+  // Excalidraw's constant-width renderer interpolates even the last
+  // point. A two-point stroke has no intermediate samples to smooth.
+  return { variability, streamline: variability === "constant" && Array.isArray(points) && points.length === 2 ? 0 : streamline };
+}
+
 export function drawElement(input: Fields, options: {
   id: string;
   frameId: string | null;
@@ -303,10 +311,7 @@ export function drawElement(input: Fields, options: {
         && pressures.every((v) => typeof v === "number" && v >= 0 && v <= 1);
       skeleton.pressures = valid ? pressures : [];
       skeleton.simulatePressure = !valid;
-      skeleton.strokeOptions = {
-        variability: choice(input.variability ?? (highlighter ? "constant" : "variable"), "variability", ["constant", "variable"]),
-        streamline: numberIn(input.streamline ?? 0.5, "streamline", 0, 1),
-      };
+      skeleton.strokeOptions = strokeOptions(geometry.points, input.variability ?? (highlighter ? "constant" : "variable"), input.streamline);
     } else if (type === "arrow") {
       skeleton.elbowed = elbowed;
       skeleton.roundness = arrowType === "round" ? { type: 2 } : null;

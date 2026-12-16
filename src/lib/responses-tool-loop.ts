@@ -1,5 +1,5 @@
 import {
-  MAX_TOOL_ROUNDS, STEP_LIMIT_MESSAGE, isNearDeadline, readToolArguments, runToolCalls, storedToolText,
+  MAX_TOOL_ROUNDS, draftRoundLimit, STEP_LIMIT_MESSAGE, isNearDeadline, readToolArguments, runToolCalls, storedToolText,
   toResponsesToolOutput, withBudgetNote, type ToolCall, type ToolDefinition, type ToolRunner,
 } from "@/lib/chat-tools";
 import { closeQuietly } from "@/lib/sse";
@@ -77,7 +77,8 @@ export async function createResponsesToolStream({
       // いまの要求がツールなしのまとめ（tool_choice none）か。
       let finalRequest = false;
       try {
-        for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+        let limit = MAX_TOOL_ROUNDS;
+        for (let round = 0; round < limit; round++) {
           // このラウンドで受け取った内容。送り直すたびに作り直す（forward の中から書き込むので、オブジェクトにまとめる）。
           let got: { items: Item[]; output?: Item[]; completed?: StreamEvent; incomplete?: boolean } = { items: [] };
           for (;;) {
@@ -177,7 +178,7 @@ export async function createResponsesToolStream({
           }
           if (!runTool) throw new Error(msg("The model requested an unavailable tool. Please retry."));
           // ツールなしのまとめでもまだツールを求めた：結果をモデルに見せられないので実行しない（文脈も保存しない）。
-          if (finalRequest || round >= MAX_TOOL_ROUNDS - 1) throw new Error(STEP_LIMIT_MESSAGE);
+          if (finalRequest || round >= limit - 1) throw new Error(STEP_LIMIT_MESSAGE);
           const ran = await runToolCalls(calls, runTool, send, { signal: abort.signal, outcomes: stats?.tools });
           if (abort.signal.aborted) return closeQuietly(controller);
           if (ran.some(run => run.finishAnswer)) {
@@ -185,8 +186,9 @@ export async function createResponsesToolStream({
             return closeQuietly(controller);
           }
           // 期限はツールを実行したあとに見る（長いツールのあとに通常の要求を始めると、期限で切られるため）。
-          const wrapUp = round >= MAX_TOOL_ROUNDS - 2 || isNearDeadline(deadlineAt);
-          const runs = withBudgetNote(ran, { round, wrapUp });
+          limit = draftRoundLimit(limit, ran);
+          const wrapUp = round >= limit - 2 || isNearDeadline(deadlineAt);
+          const runs = withBudgetNote(ran, { round, wrapUp, limit });
           const results = runs.map((run, index) => ({ type: "function_call_output", call_id: calls[index].id, output: toResponsesToolOutput(run) }));
           // 再送時に function_call だけが残らないよう、コンテキストにも結果を組で入れる。保存する文脈には予覧の画像を残さない（本文だけ）。
           context?.push(...runs.map((run, index) => ({ type: "function_call_output", call_id: calls[index].id, output: storedToolText(run) })));

@@ -1,6 +1,6 @@
 import {
   canvasSettings, checkDrawingBounds, choice, drawingFontSize, drawingLink, convertSkeletons, drawElement, drawingBounds, drawingColor, drawingFont, drawingGroups,
-  drawingStyle, MAX_AI_TEXT_LENGTH, MAX_SCENE_ELEMENTS, nativeMindmap, nativeTemplate, numberIn, placeBlock as placeDrawing, sanitizeText, sourceText, type DRAW_TYPES,
+  drawingStyle, strokeOptions, MAX_AI_TEXT_LENGTH, MAX_SCENE_ELEMENTS, nativeMindmap, nativeTemplate, numberIn, placeBlock as placeDrawing, sanitizeText, sourceText, type DRAW_TYPES,
 } from "./ai-drawing";
 import { drawAsset, imageFields, isAsset, verifiedPageLink, type ASSET_TYPES, type WhiteboardAssets } from "./ai-assets";
 import { formulaDataOf } from "./formula";
@@ -2379,13 +2379,10 @@ function applyWhiteboardEditsAt(
         changed = true;
       }
       const style = target.type === "frame" ? {} : drawingStyle(target.type, op);
-      if (op.variability != null || op.streamline != null) {
+      if (op.variability != null || op.streamline != null || (target.type === "freedraw" && op.points != null)) {
         if (target.type !== "freedraw") throw new WhiteboardEditError("Pressure and smoothing are for pen or highlighter strokes only.");
         const options = target.strokeOptions as { variability?: string; streamline?: number } | undefined;
-        style.strokeOptions = {
-          variability: choice(op.variability ?? options?.variability ?? "variable", "variability", ["constant", "variable"]),
-          streamline: numberIn(op.streamline ?? options?.streamline ?? 0.5, "streamline", 0, 1),
-        };
+        style.strokeOptions = strokeOptions(target.points, op.variability ?? options?.variability ?? "variable", op.streamline ?? options?.streamline);
       }
       // Apply geometry once, with the whole selection and its lock checks.
       delete style.angle;
