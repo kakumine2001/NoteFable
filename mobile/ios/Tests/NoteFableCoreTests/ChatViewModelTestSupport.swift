@@ -218,6 +218,7 @@ final class ChatFakeBackend: ChatBackend {
     var sessionsHandler: @MainActor (_ call: Int) async throws -> [SessionSummary] = { _ in [] }
     var messagesHandler: (@MainActor (_ sessionId: String) async throws -> [MessageDto])?
     var models: ModelsResponse?
+    var modelsGate: ChatDeferred<Void>?
     /// `messagesHandler` 没设时，所有聊天读到的消息。
     var stored: [MessageDto] = []
     /// 设了以后按会话读，没有的会话是空的。
@@ -257,6 +258,7 @@ final class ChatFakeBackend: ChatBackend {
     }
 
     func models() async throws -> ModelsResponse {
+        if let modelsGate { try await modelsGate.value() }
         guard let models else { throw ChatTestError("404") }
         return models
     }

@@ -230,7 +230,7 @@ struct ChatComposer: View {
             )
             if let model = state.selectedModel {
                 ChatModelPill(
-                    label: model.label,
+                    label: model.selectionLabel,
                     effort: state.selectedReasoning.map { ChatReasoningText.label($0) },
                     action: onModelClick
                 )
