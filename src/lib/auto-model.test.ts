@@ -247,6 +247,20 @@ describe("automatic model selection", () => {
     expect((await route({}, larger)).model).toBe("extra");
   });
 
+  it("preserves the depth of a legacy fallback on a short follow-up only when needed", async () => {
+    const roster = parseModelRegistry(JSON.stringify([
+      { id: "gpt-6-luna", upstreamModel: "legacy" },
+      { id: "deepseek-flash", reasoningEfforts: ["low"], defaultReasoning: "low" },
+    ]));
+    const previous = { model: "gpt-6-luna", effort: "high", request: "Explain a proof" };
+    decisions({ task: "direct", depth: "light", follow: 0.95 });
+    expect(await route({ previous, message: "为什么？" }, roster)).toMatchObject({ model: previous.model, reasoning: "high" });
+    decisions({ task: "writing", depth: "light", follow: 0.95 });
+    expect(await route({ previous, message: "改成表格" }, roster)).toMatchObject({ model: "deepseek-flash", reasoning: "low" });
+    decisions({ task: "direct", depth: "light", follow: 0.01 });
+    expect(await route({ previous, message: "星期几？" }, roster)).toMatchObject({ model: "deepseek-flash", reasoning: "low" });
+  });
+
   it("keeps an unassigned new model behind reviewed options and rechecks reduced capabilities", async () => {
     const custom = { ...BUILTIN_REGISTRY.options[0], id: "new", autoRole: undefined };
     const registry = parseModelRegistry(JSON.stringify([custom, { id: "gpt-6-luna", supportsImageInput: false }]));

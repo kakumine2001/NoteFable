@@ -148,9 +148,8 @@ function select(
   registry: ModelRegistry, candidates: readonly ModelOption[], ctx: RouteContext, answers: Record<string, DecisionAnswer> | null,
 ) {
   const preferred = preferAssigned(candidates);
-  // An unbound fallback may have produced the original answer. Retry from
-  // its actual effort even if a lower-capacity assigned model is available.
-  const previous = (ctx.regenerate ? candidates : preferred).find(m => m.id === ctx.previous?.model);
+  // A legacy fallback can establish the actual depth without inheriting a specialist role.
+  const previous = candidates.find(m => m.id === ctx.previous?.model);
   const fallback = preferred.find(m => m.id === registry.defaultModel) ?? preferred[0];
   const task = confident(answers?.task) as Task | undefined;
   const depth = confident(answers?.depth) as Depth | undefined;
@@ -197,11 +196,13 @@ function select(
   } else if (previous && (continues || !task || !depth)) {
     const needsSpecialist = pool === "visual" || !!ctx.imageCount
       || (previous.autoRole === "fast" && !!(ctx.pageCount || ctx.fileCount || ctx.panel));
-    if (previous.autoRole === "advanced" || (!needsSpecialist && (depth !== "intensive" || !task))) option = previous;
+    const keepModel = previous.autoRole === "advanced" || (!needsSpecialist && (depth !== "intensive" || !task));
+    if (keepModel && preferred.includes(previous)) option = previous;
     const ambiguousFollowUp = ctx.message.length < 24 && !ctx.imageCount && !ctx.fileCount && !ctx.pageCount
       && !(task === "writing" && depth === "light");
-    if ((!depth || ambiguousFollowUp) && prior && option === previous) {
-      if (REASONING_EFFORTS.indexOf(prior) >= REASONING_EFFORTS.indexOf(EFFORTS[LEVELS[level]])) return { option, reasoning: prior };
+    if (keepModel && (!depth || ambiguousFollowUp) && prior &&
+        REASONING_EFFORTS.indexOf(prior) >= REASONING_EFFORTS.indexOf(EFFORTS[LEVELS[level]])) {
+      return meetDepth(option, candidates, prior);
     }
   }
   return meetDepth(option, candidates, EFFORTS[LEVELS[level]]);
