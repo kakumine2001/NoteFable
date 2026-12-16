@@ -183,9 +183,10 @@ struct ChatComposer: View {
             }
             ChatComposerInput(
                 text: draft,
+                preview: ScreenshotHooks.scene == .chatVoice ? mergeTranscribedText(draft, "What time should we leave for Kyoto?") : voice.preview,
                 selection: selection,
                 placeholder: placeholder,
-                readOnly: uploading || voice.state.phase != .idle,
+                readOnly: uploading || voice.state.phase != .idle || ScreenshotHooks.scene == .chatVoice,
                 focusRequest: focusRequest,
                 onTextChange: { text in
                     if voice.state.notice != nil { voice.cancel() }

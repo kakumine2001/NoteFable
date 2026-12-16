@@ -15,6 +15,33 @@ class VoiceApiTest {
     private fun MockWebServer.api() = NoteFableApi(url("/").toString().trimEnd('/'), CookieJar.NO_COOKIES)
 
     @Test
+    fun liveUsesEmptyPostAndOnlyFallsBackWhenUnavailable() = runBlocking {
+        MockWebServer().use { server ->
+            val api = server.api()
+            val url = "wss://generativelanguage.googleapis.com/ws?access_token=test"
+            server.enqueue(MockResponse().setBody("""{"url":"$url","setup":{"mode":"VERBATIM"}}"""))
+            val config = api.liveVoice()!!
+            assertEquals(url, config.url)
+            assertEquals("""{"mode":"VERBATIM"}""", config.setup.toString())
+            val request = server.takeRequest()
+            assertEquals("POST", request.method)
+            assertEquals("/api/transcribe/live", request.path)
+            assertEquals(0L, request.bodySize)
+            assertTrue(!request.getHeader("Accept-Language").isNullOrEmpty())
+            server.enqueue(MockResponse().setResponseCode(503).setBody("""{"code":"voice_batch","error":"Unavailable"}"""))
+            assertEquals(null, api.liveVoice())
+            for (status in listOf(401, 403, 429, 307, 502, 503, 504)) {
+                server.enqueue(MockResponse().setResponseCode(status))
+                val failure = runCatching { api.liveVoice() }.exceptionOrNull()
+                assertEquals(status, (failure as ApiException).status)
+            }
+            server.enqueue(MockResponse().setBody("{}"))
+            assertTrue(runCatching { api.liveVoice() }.isFailure)
+            assertEquals(10, server.requestCount)
+        }
+    }
+
+    @Test
     fun multipartVoiceUploadAndSilence() = runBlocking {
         MockWebServer().use { server ->
             val api = server.api()

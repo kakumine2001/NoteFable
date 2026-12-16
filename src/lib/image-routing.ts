@@ -36,7 +36,7 @@ export async function chooseImageModel(prompt: string, referenceCount: number, s
   let confidence: number | undefined;
   try {
     const response = await postGeminiImageRequest("decisions", {
-      model: "gemini-decision-1",
+      model: "gemini-decision-2",
       input: JSON.stringify({ prompt, referenceCount }),
       questions: {
         generator: {

@@ -551,6 +551,7 @@ describe("native third-party AI consent bridge", () => {
     expect(isThirdPartyAiApiPath("/api/chat")).toBe(true);
     expect(isThirdPartyAiApiPath("/api/images")).toBe(true);
     expect(isThirdPartyAiApiPath("/api/transcribe")).toBe(true);
+    expect(isThirdPartyAiApiPath("/api/transcribe/live")).toBe(true);
     expect(isThirdPartyAiApiPath("/api/pages/generate")).toBe(true);
     expect(isThirdPartyAiApiPath("/api/pages/diagram")).toBe(true);
     expect(isThirdPartyAiApiPath("/api/pages/images")).toBe(true);

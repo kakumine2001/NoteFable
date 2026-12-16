@@ -41,6 +41,7 @@ final class ChatComposerSelection {
 /// 输入框 + 占位文字。高度跟着内容：`ChatComposerTextView` 量出内容高度后报上来。
 struct ChatComposerInput: View {
     let text: String
+    let preview: VoiceInsertion?
     let selection: ChatComposerSelection
     let placeholder: String
     /// 上传附件期间不能改文字（网页此时输入框是只读的）；键盘不收起。
@@ -56,6 +57,7 @@ struct ChatComposerInput: View {
     var body: some View {
         ChatComposerTextView(
             text: text,
+            preview: preview,
             selection: selection,
             readOnly: readOnly,
             focusRequest: focusRequest,
@@ -70,7 +72,7 @@ struct ChatComposerInput: View {
         .frame(height: min(max(contentHeight, ChatComposerMetrics.minHeight), ChatComposerMetrics.maxHeight))
         .frame(maxWidth: .infinity)
         .overlay(alignment: .topLeading) {
-            if text.isEmpty {
+            if text.isEmpty && preview == nil {
                 Text(placeholder)
                     .font(.nf(ChatComposerMetrics.fontSize))
                     .nfLineHeight(ChatComposerMetrics.lineHeight, fontSize: ChatComposerMetrics.fontSize)
@@ -87,6 +89,7 @@ struct ChatComposerInput: View {
 
 struct ChatComposerTextView: UIViewRepresentable {
     let text: String
+    let preview: VoiceInsertion?
     let selection: ChatComposerSelection
     let readOnly: Bool
     let focusRequest: Int
@@ -135,14 +138,30 @@ struct ChatComposerTextView: UIViewRepresentable {
 
     func updateUIView(_ uiView: ChatComposerUITextView, context: Context) {
         let coordinator = context.coordinator
+        let previous = coordinator.parent
         coordinator.parent = self
+        if previous.preview == nil, preview != nil {
+            coordinator.savedRange = selection.range(in: text)
+        }
+        uiView.previewingSpeech = preview != nil
+        let displayed = preview?.text ?? text
         // ViewModel 自己改了草稿（发出后清空、上限时放回被拒的原文）：写回输入框，光标放到末尾。
         // 文字相同就不碰：输入法正在组字（中文、日文）时重设文字会打断它。
-        if uiView.text != text {
-            uiView.text = text
+        if uiView.text != displayed {
+            uiView.text = displayed
             let end = uiView.endOfDocument
             uiView.selectedTextRange = uiView.textRange(from: end, to: end)
             coordinator.reportHeight(uiView)
+        }
+        if let preview, preview != previous.preview {
+            uiView.selectedRange = NSRange(location: preview.cursor, length: 0)
+            uiView.scrollRangeToVisible(uiView.selectedRange)
+        } else if preview == nil, previous.preview != nil {
+            if previous.text == text, let range = coordinator.savedRange {
+                uiView.selectedRange = range
+                uiView.scrollRangeToVisible(range)
+            }
+            coordinator.savedRange = nil
         }
         if let insertion = selection.pending {
             selection.pending = nil
@@ -177,6 +196,7 @@ struct ChatComposerTextView: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UITextViewDelegate, NSLayoutManagerDelegate {
         var parent: ChatComposerTextView
+        var savedRange: NSRange?
         var lastFocusRequest = 0
         private var lastHeight: CGFloat = 0
 
@@ -185,6 +205,7 @@ struct ChatComposerTextView: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
+            guard !parent.readOnly else { return }
             parent.onTextChange(textView.text ?? "")
             reportHeight(textView)
         }
@@ -243,9 +264,17 @@ final class ChatComposerUITextView: UITextView {
     /// 宽度变了（第一次排版、转屏）：行数可能变了，要重新量高度。
     var onWidthChange: (() -> Void)?
     private var lastWidth: CGFloat = 0
+    var previewingSpeech = false
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // The cursor can scroll before SwiftUI grows the field to fit a large first segment.
+        if previewingSpeech, !isDragging {
+            let bottom = max(0, contentSize.height - bounds.height)
+            if contentOffset.y > bottom + 0.5 {
+                setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
+            }
+        }
         if abs(bounds.width - lastWidth) > 0.5 {
             lastWidth = bounds.width
             onWidthChange?()

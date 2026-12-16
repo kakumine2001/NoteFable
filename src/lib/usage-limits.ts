@@ -235,18 +235,22 @@ export async function usageSummary(user: UsageUser, now = new Date()): Promise<U
 
 // 何も返せずに失敗した送信は数えない。失敗しても利用者への応答は止めない。
 export async function refundUsage(ticket: UsageTicket | null | undefined) {
-  if (!ticket) return;
+  if (!ticket) return false;
+  let refunded = true;
   // 1 行ずつ、数えたときと同じ順で戻す（複数行を一度に更新するとロックの順が逆になり、同時送信とデッドロックしうる）。
   for (const bucket of ticket.buckets) {
     try {
-      await prisma.$executeRaw(Prisma.sql`
+      const rows = await prisma.$executeRaw(Prisma.sql`
         UPDATE ${table()} SET "count" = "count" - 1, "updatedAt" = now()
         WHERE "key" = ${bucket.key} AND "kind" = ${bucket.kind} AND "day" = ${bucket.day}::date AND "count" > 0
       `);
+      if (rows !== 1) refunded = false;
     } catch (error) {
+      refunded = false;
       console.warn("Failed to refund usage", error instanceof Error ? error.message : error);
     }
   }
+  return refunded;
 }
 
 async function purgeOldUsage() {

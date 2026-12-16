@@ -42,7 +42,7 @@ describe("image routing", () => {
     expect(init.headers["x-goog-api-key"]).toBe("google");
     const body = JSON.parse(init.body);
     expect(JSON.parse(body.input)).toEqual({ prompt: "图解电路", referenceCount: 2 });
-    expect(body.model).toBe("gemini-decision-1");
+    expect(body.model).toBe("gemini-decision-2");
     expect(Object.keys(body.questions)).toEqual(["generator"]);
     expect(body.questions.generator.type).toBe("choice");
     expect(Object.keys(body.questions.generator.criteria).sort()).toEqual(["flare", "nano_banana", "sunburst"]);

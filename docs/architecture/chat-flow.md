@@ -6,7 +6,30 @@
 
 ## 语音输入（#188）
 
-网页、Android 和 iOS 的聊天、项目主页和页面 AI 助手都提供语音输入。支持录音的浏览器在发送键旁显示麦克风。录音时工具栏改为取消、波形、计时和确认。确认或满 5 分钟后停止收音并转写，结果替换原选区或插入光标位置，仍是可编辑的草稿，用户点发送才进入下面的聊天流程。无声只提示未检测到语音。取消、Esc、手机返回、切换会话或工作区、关闭面板或身份变化均会释放设备、取消进行中的请求并忽略迟到的结果。嵌入编辑器沿用原生 AI 同意检查，麦克风只授权给本站。原生录音和权限处理见 [Android](android-native.md#语音输入) 和 [iOS](ios-native.md#语音输入)。
+网页、Android 和 iOS 的聊天、项目主页和页面 AI 助手都提供语音输入。支持录音的浏览器在发送键旁显示麦克风。录音时工具栏改为取消、波形、计时和确认。实时模式边说边显示临时文字，不改原草稿。确认或满 5 分钟后停止收音，结果替换原选区或插入光标位置，仍是可编辑的草稿，用户点发送才进入下面的聊天流程。无声只提示未检测到语音。取消、Esc、手机返回、切换会话或工作区、关闭面板或身份变化均会释放设备、取消进行中的请求并忽略迟到的结果。嵌入编辑器沿用原生 AI 同意检查，麦克风只授权给本站。原生录音和权限处理见 [Android](android-native.md#语音输入) 和 [iOS](ios-native.md#语音输入)。
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant Browser as Web / Android / iOS
+    participant Transcribe
+    participant UsageCounter
+    participant Gemini
+    Browser->>Transcribe: POST /api/transcribe/live（开始录音）
+    Transcribe->>UsageCounter: 身份、同意与配置检查后预扣一次
+    Transcribe->>Gemini: 请求一次性实时转写凭证
+    alt 成功签发
+        Transcribe-->>Browser: 一次性连接和固定配置
+        Browser->>Gemini: 直接流式发送 PCM
+        Gemini-->>Browser: 临时文字与已定稿片段
+        Browser->>Gemini: 确认或满五分钟，结束音频
+        Browser->>Browser: 插入可编辑草稿，取消则恢复原文
+    else 签发失败
+        Transcribe->>UsageCounter: 退还预扣次数
+    end
+```
+
+以下是设备不支持实时转写或凭证不可用时的整段转写流程。服务端仅在未预扣或已完整退还额度时返回 `503 voice_batch` 允许回退。已取得实时凭证或签发结果不明时不再整段上传，避免重复计次。两种模式共用当天额度。
 
 ```mermaid
 sequenceDiagram

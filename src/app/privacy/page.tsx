@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function PrivacyPage() {
   return (
-    <LegalPage title="Privacy Policy">
+    <LegalPage title="Privacy Policy" updatedLabel="Last updated: December 16, 2026">
       <LegalSection title="1. About NoteFable">
         <p>
           NoteFable is a personal AI study assistant with chat and a Workspace for your notes, slide decks and whiteboards, available at
@@ -127,8 +127,8 @@ export default function PrivacyPage() {
           </li>
           <li>
             <strong>Google</strong> handles optional Google sign-in, Gemini chats and image model selection. It also generates or edits images when a Google model is selected, as described above.
-            If you use the optional voice input feature, we send your audio recording to Google’s Gemini API for transcription,
-            whichever chat model you select. NoteFable does not store the audio. You can edit the transcript before sending it as a message.
+            When you start voice input, your device streams audio to Google’s Gemini API as you speak. If live transcription is unavailable, we send the recording to Google when you confirm. Canceling removes the live transcript but cannot recall audio already sent.
+            This applies whichever chat model you select. NoteFable does not store the audio. You can edit the transcript before sending it as a message.
             To display website icons for web search sources, your device also requests icons from Google using the site’s domain name.
             This request does not include the article path, search query or chat text.
           </li>

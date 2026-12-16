@@ -51,6 +51,7 @@ import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.SideEffect
@@ -1163,8 +1164,16 @@ private fun Composer(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             if (imageMode) ImageModeChip(onImageModeOff)
+            // Only the original field participates in draft sync and save/restore.
+            val displayed = if (voice.active) {
+                val spoken = voice.preview
+                remember(spoken, field.text, field.selection) {
+                    val merged = mergeTranscribedText(field.text.toString(), spoken, field.selection.min, field.selection.max)
+                    TextFieldState(merged.text, TextRange(merged.cursor))
+                }
+            } else field
             BasicTextField(
-                state = field,
+                state = displayed,
                 // 上传附件或语音录入期间不能改文字，保留插入光标（网页此时输入框是只读的）。
                 readOnly = upload != null || voice.active,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).focusRequester(focus).onFocusChanged {
@@ -1190,7 +1199,7 @@ private fun Composer(
                 lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
                 decorator = { inner ->
                     Box(Modifier.padding(start = 6.dp, top = 4.dp)) {
-                        if (input.isEmpty()) {
+                        if (displayed.text.isEmpty()) {
                             Text(
                                 placeholderOverride ?: stringResource(if (imageMode) R.string.image_hint else R.string.message_hint),
                                 color = Sm.Faint, fontSize = 16.sp, lineHeight = 24.sp,

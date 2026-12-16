@@ -7,6 +7,7 @@ interface ChatBackend {
     suspend fun sessions(): List<SessionSummary>
     suspend fun messages(sessionId: String): List<MessageDto>
     suspend fun models(): ModelsResponse
+    suspend fun liveVoice(): LiveVoiceConfig? = null
     suspend fun transcribe(audio: ByteArray, mimeType: String, filename: String): String {
         throw UnsupportedOperationException()
     }

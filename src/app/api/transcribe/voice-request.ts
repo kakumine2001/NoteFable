@@ -1,0 +1,68 @@
+import { after } from "next/server";
+import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
+import { getOrCreateUser } from "@/lib/auth";
+import { msg } from "@/lib/i18n/translate";
+import { isSameOrigin } from "@/lib/native-google-login";
+import { UPSTREAM_ERROR_SENTENCES, UpstreamError } from "@/lib/upstream-fetch";
+import { clientNetworkKey, consumeVoiceQuota, refundUsage, usageTier, type UsageTicket } from "@/lib/usage-limits";
+import { isVoiceInputConfigured } from "@/lib/voice-transcribe";
+
+const noStore = { "Cache-Control": "no-store" };
+export function fail(status: number, error: string) {
+  return Response.json({ error }, { status, headers: noStore });
+}
+
+export function checkVoiceRequest(request: Request) {
+  if (!isSameOrigin(request.headers.get("origin"), request.headers.get("host"))) return fail(403, msg("Forbidden."));
+  if (isThirdPartyAiOptedOutRequest(request)) return aiConsentRequiredResponse();
+  if (!isVoiceInputConfigured()) return fail(503, msg("Voice input is not configured."));
+
+  return null;
+}
+
+export function batchAvailable() {
+  return Response.json({ code: "voice_batch", error: msg("Could not transcribe audio. Please try again.") },
+    { status: 503, headers: noStore });
+}
+
+export async function withVoiceQuota(request: Request, deliver: () => Promise<object>, mode: "live" | "batch" = "batch") {
+  // getOrCreateUser issues the signed device cookie on a first visit or a stale account link.
+  const user = await getOrCreateUser();
+  if (request.signal.aborted) return fail(499, msg("Could not transcribe audio. Please try again."));
+
+  // Vercel may terminate an invocation on disconnect. Protect the reservation and
+  // any refund, including when the client disconnects during the database call.
+  const cleanup = Promise.withResolvers<void>();
+  after(cleanup.promise);
+  let ticket: UsageTicket | null = null;
+  try {
+    ticket = await consumeVoiceQuota(user, clientNetworkKey(request));
+    if (!ticket) {
+      const tier = usageTier(user);
+      const error = tier === "guest"
+        ? msg("You've used today's free voice inputs. Sign in for more, or try again tomorrow.")
+        : msg("You've used today's voice inputs. Try again tomorrow.");
+      return Response.json({ error, code: "voice_limit", tier }, { status: 429, headers: noStore });
+    }
+    request.signal.throwIfAborted();
+    const result = await deliver();
+    request.signal.throwIfAborted();
+    return Response.json(result, { headers: noStore });
+  } catch (error) {
+    const refunded = ticket && await refundUsage(ticket);
+    if (request.signal.aborted) return fail(499, msg("Could not transcribe audio. Please try again."));
+    if (refunded && mode === "live") return batchAvailable();
+    // Reserve 429 for NoteFable's own quota. Never expose provider details or chat-specific suggestions.
+    if (error instanceof UpstreamError) {
+      const { category } = error;
+      if (category === "config" || category === "busy" || category === "rate_limited") {
+        return fail(503, UPSTREAM_ERROR_SENTENCES[category]);
+      }
+      if (category === "timeout") return fail(504, UPSTREAM_ERROR_SENTENCES.timeout);
+      if (category === "network" || category === "server") return fail(502, UPSTREAM_ERROR_SENTENCES[category]);
+    }
+    return fail(502, msg("Could not transcribe audio. Please try again."));
+  } finally {
+    cleanup.resolve();
+  }
+}

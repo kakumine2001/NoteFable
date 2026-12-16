@@ -13,7 +13,7 @@ NoteFable 的收费只有一种：月额订阅 **Pro**，每月 ¥500（税込�
 | pro | `User.plan = PRO` | 2,000 / 账期 | 60 / 账期，且 10 / 天 | 10 GB |
 
 - “天”是日本时间的一天；免费的“月”是日本时间的自然月；Pro 的“账期”是当前订阅（Stripe / Google Play / App Store）的计费周期（`subscriptionPeriodStart`〜`subscriptionPeriodEnd`），续费时重新计算。Stripe 或 Google Play 已过账期但仍有有效权益标记时，先按自然月计。App Store 正式或沙盒订阅到期且未确认续期时立即按当前身份回到免费档，确认有效后再恢复 Pro。Pro 和免费的月计数是不同的行（`chat:pro` / `image:pro` 与 `image:month`），所以升级时免费额度的用量不带进 Pro，回到免费时也不按旧账期算。
-- 语音输入使用独立的每日额度（`VOICE_LIMITS`）。访客每人 20 次且同一网络合计 60 次，免费会员 60 次，Pro 300 次。转写不占聊天次数。[Gemini Transcribe 1](https://aistudio.google.com/docs/pricing#gemini-transcribe-1) 约 $0.0032 / 分钟，录满 5 分钟约 $0.016。
+- 语音输入使用独立的每日额度（`VOICE_LIMITS`）。访客每人 20 次且同一网络合计 60 次，免费会员 60 次，Pro 300 次。转写不占聊天次数。实时转写在交付一次性凭证时计次，之后取消仍计一次。[Gemini Transcribe Live 1](https://aistudio.google.com/docs/models/gemini-transcribe-live-1#pricing) 约 $0.0064 / 分钟，录满 5 分钟约 $0.032，实际按音频输入和文字输出计费。整段回退使用 [Gemini Transcribe 1](https://aistudio.google.com/docs/pricing#gemini-transcribe-1) 约 $0.0032 / 分钟，录满 5 分钟约 $0.016。
 - 普通聊天里要求画图会先占用一次聊天额度，实际调用生图前再检查图片额度。只交付图片时退回聊天次数，图文回答各计一次。未交付的图片退回图片额度。聊天已满时可直接使用「生成图片」。
 - 图片有两层上限：月（账期）总量和每日张数，任何一层满了就拒绝，提示句会说明是今天的还是本月的。每日上限让用户每天都能用，月总量控制成本（一张图约 ¥4–8，是聊天的几十倍）。设置的“方案”里 Pro 只显示本月消息和本月图片生成用量（按订阅续费日重置），保留存储空间，免费方案平时只显示今日图片生成（后台仍执行月总量上限，触顶时补显示满额的本月条）。
 - 同一网络的未登录用户另有共同上限：聊天 100 / 天，图片 30 / 月（未登录清 Cookie 就是新用户，图片靠这个上限兜底；登录后不受限）。网络按 IPv4 地址或 IPv6 的前 64 位计（`networkAddress`）。IPv4 映射地址的点分与十六进制写法都计入同一个 IPv4 地址。普通 IPv6 在自己的 /64 里换地址逃不掉；换 IP（代理）仍然逃得掉，没有全站的未登录总量上限。

@@ -86,6 +86,7 @@ class NoteFableApi(
     override suspend fun models(): ModelsResponse = getJson("/api/models")
 
     private val voice = VoiceApi(http)
+    override suspend fun liveVoice() = voice.liveVoice()
     override suspend fun transcribe(audio: ByteArray, mimeType: String, filename: String): String =
         voice.transcribe(audio, mimeType, filename)
 

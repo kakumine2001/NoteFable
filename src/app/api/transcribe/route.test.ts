@@ -17,6 +17,7 @@ vi.mock("@/lib/voice-transcribe", async (load) => ({
   transcribeVoice: mocks.transcribe,
 }));
 import { POST } from "./route";
+import { POST as live } from "./live/route";
 
 const origin = "https://app.notefable.com";
 // Mono 8-bit PCM. Use a real container so both signature and duration checks run.
@@ -207,5 +208,103 @@ describe("POST /api/transcribe", () => {
     expect(response.status).toBe(499);
     expect(await response.text()).not.toContain("too late");
     expect(mocks.refund).toHaveBeenCalledExactlyOnceWith(ticket);
+  });
+});
+
+describe("POST /api/transcribe/live", () => {
+  const upstream = vi.fn();
+  const liveRequest = (headers = {}, signal?: AbortSignal) => new Request(origin + "/api/transcribe/live", {
+    method: "POST", headers: { host: "app.notefable.com", ...headers }, signal,
+  });
+
+  beforeEach(() => {
+    vi.stubEnv("GEMINI_API_KEY", "private-google-key");
+    vi.stubEnv("GEMINI_BASE_URL", "");
+    vi.stubGlobal("fetch", upstream);
+    mocks.user.mockResolvedValue(guest);
+    mocks.consume.mockResolvedValue(ticket);
+  });
+
+  afterEach(() => {
+    vi.resetAllMocks();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("issues a one-use transcription-only session without revealing the server key", async () => {
+    upstream.mockResolvedValue(Response.json({ name: "auth_tokens/a+b=", extra: "private-google-key" }));
+    const start = Date.now();
+    const response = await live(liveRequest({ origin }));
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const session = await response.json();
+    expect(JSON.stringify(session)).not.toContain("private-google-key");
+    const url = new URL(session.url);
+    expect(url.origin).toBe("wss://generativelanguage.googleapis.com");
+    expect(url.pathname).toMatch(/v1beta.GenerativeService.BidiGenerateContentConstrained$/);
+    expect(url.searchParams.get("access_token")).toBe("auth_tokens/a+b=");
+    const [endpoint, options] = upstream.mock.calls[0];
+    expect(endpoint).toBe("https://generativelanguage.googleapis.com/v1beta/auth_tokens");
+    expect(options.headers["x-goog-api-key"]).toBe("private-google-key");
+    const body = JSON.parse(options.body);
+    expect(body.uses).toBe(1);
+    expect(Date.parse(body.newSessionExpireTime) - start).toBeLessThan(31_000);
+    expect(Date.parse(body.expireTime) - start).toBeLessThan(311_000);
+    expect(body.bidiGenerateContentSetup).toEqual(session.setup);
+    expect(session.setup).toEqual({
+      model: "models/gemini-transcribe-live-1",
+      inputAudioTranscription: { mode: "VERBATIM" },
+      generationConfig: { responseModalities: ["TEXT"] },
+    });
+    expect(mocks.consume).toHaveBeenCalledWith(guest, "ip:test");
+    expect(mocks.refund).not.toHaveBeenCalled();
+  });
+
+  it.each([{ origin: "https://other.example" }, { cookie: "notefable_ai_consent=denied" },
+    { "x-notefable-ai-consent": "denied" }])("blocks unauthorized requests %j", async headers => {
+    expect((await live(liveRequest(headers))).status).toBe(403);
+    expect(mocks.consume).not.toHaveBeenCalled();
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("does not route around a configured proxy", async () => {
+    vi.stubEnv("GEMINI_BASE_URL", "https://proxy.example");
+    expect((await live(liveRequest())).status).toBe(503);
+    expect(mocks.consume).not.toHaveBeenCalled();
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("rejects exhausted quota before minting credentials", async () => {
+    mocks.consume.mockResolvedValue(null);
+    const response = await live(liveRequest());
+    expect(response.status).toBe(429);
+    expect(await response.json()).toMatchObject({ code: "voice_limit", tier: "guest" });
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it.each([200, 429, 503])("refunds malformed or unavailable credentials (%i)", async status => {
+    mocks.refund.mockResolvedValue(true);
+    upstream.mockResolvedValue(Response.json({ name: "sensitive" }, { status }));
+    const response = await live(liveRequest());
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ code: "voice_batch", error: expect.any(String) });
+    expect(mocks.refund).toHaveBeenCalledWith(ticket);
+  });
+
+  it("does not authorize another charge after an incomplete refund", async () => {
+    upstream.mockRejectedValue(new Error("unavailable"));
+    mocks.refund.mockResolvedValue(false);
+    const response = await live(liveRequest());
+    expect(response.status).toBe(502);
+    expect(await response.json()).not.toHaveProperty("code");
+  });
+
+  it("refunds cancellation before credential delivery", async () => {
+    const controller = new AbortController();
+    upstream.mockImplementation(() => {
+      controller.abort();
+      return Response.json({ name: "auth_tokens/a" });
+    });
+    expect((await live(liveRequest({}, controller.signal))).status).toBe(499);
+    expect(mocks.refund).toHaveBeenCalledWith(ticket);
   });
 });

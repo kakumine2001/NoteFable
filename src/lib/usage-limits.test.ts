@@ -191,7 +191,7 @@ describe("usage limits", () => {
     mocks.execute.mockClear();
     mocks.execute.mockRejectedValueOnce(new Error("down"));
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    await expect(refundUsage(ticket)).resolves.toBeUndefined();
+    await expect(refundUsage(ticket)).resolves.toBe(false);
     expect(mocks.execute).toHaveBeenCalledTimes(2);
     await refundUsage(null);
     expect(mocks.execute).toHaveBeenCalledTimes(2);
