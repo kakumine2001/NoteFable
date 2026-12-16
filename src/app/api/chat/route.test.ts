@@ -344,11 +344,15 @@ describe("a new chat is created only together with its first message", () => {
     expect(mocks.createMessage).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["the message cannot be saved", () => mocks.createMessage.mockRejectedValueOnce(new Error("db down"))],
-    ["the chat row cannot be locked", () => mocks.queryRaw.mockRejectedValueOnce(new Error("db down"))],
-  ])("leaves no chat behind when %s after the attachments are ready", async (_, fail) => {
-    fail();
+  it("still locks an existing session before finding its parent", async () => {
+    mocks.queryRaw.mockRejectedValueOnce(new Error("db down"));
+    await expectSendFailure(post({ sessionId: "existing" }));
+    expect(mocks.createMessage).not.toHaveBeenCalled();
+    expect(mocks.refundUsage).toHaveBeenCalledWith(ticket);
+  });
+
+  it("leaves no new chat when the first message cannot be saved", async () => {
+    mocks.createMessage.mockRejectedValueOnce(new Error("db down"));
     await expectSendFailure(post());
     expect(mocks.refundUsage).toHaveBeenCalledWith(ticket);
     expect(mocks.rows.sessions).toEqual([]);
@@ -387,6 +391,8 @@ describe("a new chat is created only together with its first message", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("X-Session-Id")).toBe("session");
     await response.text();
+    expect(mocks.transactions[0]).toEqual(["session.create", "message.create"]);
+    expect(mocks.loadAttachedNotesContext).not.toHaveBeenCalled();
     expect(mocks.createSession).toHaveBeenCalledTimes(1);
     expect(mocks.createSession).toHaveBeenCalledWith({ data: { userId: "user", title: "この写真を説明して" } });
     expect(mocks.rows.sessions).toEqual([{ id: "session", userId: "user", title: "この写真を説明して" }]);
@@ -621,7 +627,7 @@ describe("a failed send leaves no empty, duplicate or half-saved turn behind", (
       expect(mocks.createMessage.mock.calls[0][0].data.notes.create).toMatchObject([{ noteId: "page1" }]);
       expect(mocks.rows).toEqual({ sessions: [], messages: [], attachments: [], notes: [] });
       expect(mocks.transactions).toEqual([
-        ["session.create", "$queryRaw", "message.findFirst", "message.create"],
+        ["session.create", "message.create"],
         ["$queryRaw", "attachment.findMany"],
       ]);
       expect(mocks.discardStoredFiles).toHaveBeenCalledWith([photo.imageStoragePath]);

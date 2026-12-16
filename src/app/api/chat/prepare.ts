@@ -559,7 +559,7 @@ export async function prepareChatTurn(
   const assistantIds = ancestorHistory.filter((item) => item.role === "ASSISTANT").map((item) => item.id);
   let failureHistoryAvailable = true;
   const [attachedNotes, failures, proposalFacts] = await Promise.all([
-    loadAttachedNotesContext(user.id, session.id, userMessage.id, completeProjectPageIds, replacedIds, coveredMessageIds).catch((error: unknown): AttachedContextNote[] => {
+    !existingSession && !pageIds.length ? [] : loadAttachedNotesContext(user.id, session.id, userMessage.id, completeProjectPageIds, replacedIds, coveredMessageIds).catch((error: unknown): AttachedContextNote[] => {
       logHarness("chat.attached_notes_unavailable", safeErrorFields(error), "error");
       return [];
     }),
