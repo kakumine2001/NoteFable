@@ -70,6 +70,8 @@ internal class VoiceInput(private val scope: CoroutineScope, private val backend
         private set
     var transcribing by mutableStateOf(false)
         private set
+    var preview by mutableStateOf("")
+        private set
     var seconds by mutableIntStateOf(0)
         private set
     var levels by mutableStateOf(emptyList<Float>())
@@ -102,27 +104,31 @@ internal class VoiceInput(private val scope: CoroutineScope, private val backend
         levels = emptyList()
         job = scope.launch {
             try {
-                val audio = VoiceRecorder.record(context, finish) { elapsed, sample ->
-                    seconds = elapsed
-                    levels = levels.takeLast(159) + sample
-                }
+                val result = VoiceRecorder.record(
+                    backend, context.cacheDir, finish,
+                    onSample = { elapsed, sample ->
+                        seconds = elapsed
+                        levels = levels.takeLast(159) + sample
+                    },
+                    onFinish = { transcribing = true },
+                    onPreview = { preview = it },
+                )
                 ensureActive()
-                if (audio.isEmpty()) {
-                    notice = VoiceNotice.Local(R.string.voice_no_speech)
-                    return@launch
+                if (result.interrupted) {
+                    notice = VoiceNotice.Local(R.string.check_connection)
+                    // An interruption must never act as confirmation.
+                    if (result.text.isBlank()) return@launch
+                    if (!transcribing) finish.await()
                 }
-                transcribing = true
-                val text = backend.transcribe(audio, "audio/mp4", "voice.m4a")
-                ensureActive()
-                if (text.isBlank()) notice = VoiceNotice.Local(R.string.voice_no_speech)
-                else insert(text)
+                if (result.text.isBlank()) notice = VoiceNotice.Local(R.string.voice_no_speech)
+                else insert(result.text)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 ensureActive()
                 notice = when {
                     error is ApiException -> VoiceNotice.Server(error.message.orEmpty())
-                    transcribing -> VoiceNotice.Local(R.string.check_connection)
+                    transcribing || error is java.io.IOException -> VoiceNotice.Local(R.string.check_connection)
                     error is SecurityException -> VoiceNotice.Local(R.string.voice_mic_denied)
                     else -> VoiceNotice.Local(R.string.voice_start_failed)
                 }
@@ -146,6 +152,7 @@ internal class VoiceInput(private val scope: CoroutineScope, private val backend
         job = null
         finishSignal = null
         requesting = false
+        preview = ""
         active = false
         transcribing = false
         levels = emptyList()
