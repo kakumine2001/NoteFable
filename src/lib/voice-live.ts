@@ -77,7 +77,10 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
   function finishAfterQuiet(delay: number) {
     clearTimeout(quiet);
     if (!speaking && !interim) {
-      quiet = setTimeout(() => settle({ text: final, interrupted: false }), delay);
+      quiet = setTimeout(() => {
+        if (socket?.bufferedAmount) return finishAfterQuiet(1500);
+        settle({ text: final, interrupted: false });
+      }, delay);
     }
   }
 
@@ -132,6 +135,10 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
             speaking = true;
             clearTimeout(quiet);
           }
+          if (message.voiceActivity?.type === "ACTIVITY_END" && speaking) {
+            speaking = false;
+            if (ending) finishAfterQuiet(1500);
+          }
           const content = message.serverContent;
           if (!content) return;
           const part = content.inputTranscription?.text;
@@ -145,9 +152,9 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
           preview(mergeTranscribedText(final, interim).text, false);
           // The trailing ACTIVITY_END may carry empty serverContent. It must
           // not cancel the finalization timer set by generationComplete.
-          if (ending && (typeof draft === "string" || typeof part === "string" ||
-            content.turnComplete || content.generationComplete)) {
-            finishAfterQuiet(content.turnComplete || content.generationComplete ? 300 : 1200);
+          if (ending && (typeof draft === "string" || typeof part === "string")) {
+            // Completion metadata may precede the actual text.
+            finishAfterQuiet(typeof part === "string" ? 400 : 1500);
           }
         } catch { interrupt(); }
       };
@@ -173,9 +180,9 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
 
   return () => {
     if (!settled) {
-      node?.port.postMessage("flush");
       // Bound the wait even if the audio thread has been suspended.
       flushTimeout = setTimeout(interrupt, 1500);
+      node?.port.postMessage("flush");
     }
     return result;
   };

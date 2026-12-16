@@ -180,6 +180,31 @@ describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
     expect(disconnect).toHaveBeenCalledOnce();
   });
 
+  it("waits for network drain and late text even after turn completion", async () => {
+    const { socket, receive, content } = mockLive();
+    await start();
+    receive({ setupComplete: {} });
+    socket.bufferedAmount = 4000;
+    await confirm();
+    await content({ turnComplete: true });
+    await act(async () => vi.advanceTimersByTimeAsync(1700));
+    socket.bufferedAmount = 0;
+    await content({ inputTranscription: { text: "green" } });
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(input().value).toBe("a green tree");
+  });
+
+  it("treats speech detection without recognized words as silence", async () => {
+    const { receive } = mockLive();
+    await start();
+    receive({ setupComplete: {} });
+    receive({ voiceActivity: { type: "ACTIVITY_START" } });
+    await confirm();
+    receive({ voiceActivity: { type: "ACTIVITY_END" } });
+    await act(async () => vi.advanceTimersByTimeAsync(1700));
+    expect(button(".voice-feedback").textContent).toBe("No speech detected.");
+  });
+
   it("cancels live previews and discards late final text", async () => {
     const { receive, content, disconnect } = mockLive();
     await start();
@@ -199,6 +224,7 @@ describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
     receive({ setupComplete: {} });
     await content({ interimInputTranscription: { text: "blue" } });
     await act(async () => socket.onclose());
+    expect(stop).toHaveBeenCalledOnce();
     expect(input().value).toBe("a red tree");
     expect(button('[role="alert"]')).toBeTruthy();
     await confirm();

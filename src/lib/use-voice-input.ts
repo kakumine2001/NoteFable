@@ -175,6 +175,11 @@ export function useVoiceInput(onTranscript: (text: string) => void, phone: boole
       if (!(await ensureNativeAiConsent())) return done(null);
       if (signal.aborted) return;
       const preparing = prepareVoicePCM(signal);
+      // Give the audio thread a short head start before opening the microphone.
+      let headStart: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([preparing, new Promise(resolve => { headStart = setTimeout(resolve, 150); })]);
+      clearTimeout(headStart);
+      if (signal.aborted) return;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       let released = false;
       let flushTimeout: ReturnType<typeof setTimeout> | undefined;
@@ -188,14 +193,10 @@ export function useVoiceInput(onTranscript: (text: string) => void, phone: boole
       if (signal.aborted) return release();
       signal.addEventListener("abort", release, { once: true });
 
-      const context = await preparing;
-      if (signal.aborted) return;
-      // MediaRecorder queues events, so handlers installed in the same task
-      // still receive every chunk, including on a very short take.
+      // Capture immediately. A late worklet cannot recover earlier speech, so
+      // keep the full local recording as the only source for that take.
       const recorder = startRecorder(stream);
-      const finishLive = context && startLiveVoice(context, stream, signal, (preview, interrupted) => {
-        if (!signal.aborted) setState(prev => ({ ...prev, preview, error: interrupted ? failed : null }));
-      }, error => done(error || failed));
+      let finishLive: ReturnType<typeof startLiveVoice> | undefined;
       let liveResult: ReturnType<NonNullable<typeof finishLive>> | undefined;
       const chunks: Blob[] = [];
       let confirmed = false;
@@ -241,6 +242,30 @@ export function useVoiceInput(onTranscript: (text: string) => void, phone: boole
         }
       }
       signal.addEventListener("abort", stopCapture, { once: true });
+      void preparing.then(context => {
+        if (!context) return;
+        if (signal.aborted || confirmed || Date.now() - started > 100) {
+          void context.close().catch(() => {});
+          return;
+        }
+        finishLive = startLiveVoice(context, stream, signal, (preview, interrupted) => {
+          if (signal.aborted) return;
+          if (interrupted && !confirmed) {
+            // Keep the partial available for explicit confirmation only.
+            recorder.onstop = null;
+            signal.removeEventListener("abort", stopCapture);
+            stopCapture();
+            release();
+            if (!preview.trim()) return done(failed);
+            current.finish = () => {
+              if (signal.aborted) return;
+              deliver.current(preview);
+              done(failed);
+            };
+          }
+          setState(prev => ({ ...prev, preview, error: interrupted ? failed : null }));
+        }, error => done(error || failed));
+      });
       current.finish = () => {
         if (confirmed || signal.aborted) return;
         if (recorder.state === "inactive") return done(microphoneError(null));
