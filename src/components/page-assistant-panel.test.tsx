@@ -843,6 +843,95 @@ describe("page assistant conversations", { timeout: 30_000 }, () => {
     expect(takePendingDraftSelection("note:page-1")).toEqual([]);
   });
 
+  it("returns from history to a running whiteboard chat and reconnects after switching boards", async () => {
+    const { PageAssistant } = await setup();
+    const board = <PageAssistant {...baseProps} pageKind="whiteboard" />;
+    const mounted = await mount(board);
+    await click(fab(mounted.container));
+    const sessions = [chat("s1", "Tiger"), chat("s2", "Other")];
+    await answer("noteId=page-1", { sessions });
+    await answer("s1/messages", { messages: conversation("square") });
+    await typeAndEnter("tiger");
+    await click(doc.querySelector('button[aria-label="Chats on this page"]')!);
+    await answer("noteId=page-1", { sessions });
+    const current = doc.querySelector<HTMLButtonElement>(".note-ai-history-item.is-current")!;
+    expect(current.disabled).toBe(false);
+    await click(current);
+    expect(messageTexts()).toContain("tiger");
+    await mounted.unmount();
+    const other = await mount(<PageAssistant {...baseProps} pageId="page-2" pageKind="whiteboard" />);
+    await click(fab(other.container));
+    await answer("noteId=page-2", { sessions: [] });
+    expect(messageTexts()).toEqual([]);
+    await other.unmount();
+    const returned = await mount(board);
+    await click(fab(returned.container));
+    expect(messageTexts()).toContain("tiger");
+    await typeAndEnter("continue");
+    expect(chatRequests()).toHaveLength(1);
+    const request = requests.find((r) => r.url === "/api/chat")!;
+    expect(request.init?.signal?.aborted).toBe(false);
+    request.answered = true;
+    request.resolve(new Response('data: "done drawing"\n\n', { headers: { "X-Session-Id": "s1" } }));
+    await flush();
+    await answer("s1/messages", { messages: conversation("tiger") });
+    expect(messageTexts()).toContain("answer: tiger");
+    await answer("noteId=", { sessions });
+    await answer("noteId=", { sessions });
+    await typeAndEnter("continue");
+    expect(chatRequests()[1]).toEqual({ sessionId: "s1", message: "continue" });
+    await returned.unmount();
+  });
+
+  it("preserves the question and unlocks retry after an unexpected save rejection", async () => {
+    const { PageAssistant } = await setup();
+    const save = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(true);
+    const mounted = await mount(<PageAssistant {...baseProps} flush={save} />);
+    await click(fab(mounted.container));
+    await answer("noteId=page-1", { sessions: [] });
+    await typeAndEnter("tiger");
+    expect(textarea().value).toBe("tiger");
+    expect(sendButton().disabled).toBe(false);
+    expect(chatRequests()).toHaveLength(0);
+    await typeAndEnter("tiger");
+    expect(chatRequests()).toHaveLength(1);
+    await mounted.unmount();
+  });
+
+  it("unlocks a reopened panel when the original session was deleted during send", async () => {
+    const { PageAssistant } = await setup();
+    const board = <PageAssistant {...baseProps} pageKind="whiteboard" />;
+    const mounted = await mount(board);
+    await click(fab(mounted.container));
+    await answer("noteId=", { sessions: [chat("s1")] });
+    await answer("s1/messages", { messages: conversation("old") });
+    await typeAndEnter("draw");
+    await mounted.unmount();
+    const returned = await mount(board);
+    await click(fab(returned.container));
+    await answer("noteId=", { sessions: [] });
+    await answer("/api/chat", { turnStored: false, code: "session_not_found", error: "Session not found." }, 404);
+    expect(messageTexts()).toEqual([]);
+    expect(textarea().value).toBe("draw");
+    expect(sendButton().disabled).toBe(false);
+    await typeAndEnter("try again");
+    expect(chatRequests()[1]).toEqual({ sessionId: null, message: "try again" });
+    await returned.unmount();
+  });
+
+  it("shows a failure instead of an invisible reply when the stream closes empty", async () => {
+    const { PageAssistant } = await setup();
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    await answer("noteId=page-1", { sessions: [] });
+    await typeAndEnter("continue");
+    const request = requests.find((r) => r.url === "/api/chat")!;
+    request.resolve(new Response("", { headers: { "X-Session-Id": "s1" } }));
+    await flush();
+    expect(messageTexts()[1]).toContain("Failed to send the request.");
+    await mounted.unmount();
+  });
+
   it("aborts an in-flight assistant stream on cross-tab switch and prevents late chunks or rejections from polluting the new account", async () => {
     const { PageAssistant } = await setup();
     const { IDENTITY_CHANGE_STORAGE_KEY } = await import("@/lib/web-identity");
