@@ -27,7 +27,8 @@ function save(file: string, data: Buffer) {
 // ICO directory with embedded PNGs for browser tabs and Windows shortcuts.
 async function favicon() {
   const sizes = [16, 32, 48];
-  const images = await Promise.all(sizes.map((size) => png(size)));
+  // Turbopack requires RGBA color type 6 for PNGs embedded in ICO.
+  const images = await Promise.all(sizes.map(async (size) => sharp(await png(size)).ensureAlpha().png().toBuffer()));
   const header = Buffer.alloc(6 + 16 * sizes.length);
   header.writeUInt16LE(1, 2);
   header.writeUInt16LE(sizes.length, 4);
