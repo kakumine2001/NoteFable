@@ -225,6 +225,33 @@ describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
     expect(input().value).toBe("a green tree");
   });
 
+  it("waits through all end retries for speech buffered before setup", async () => {
+    const { receive, content, send, port } = mockLive();
+    await start();
+    port.onmessage({ data: new Uint8Array([0, 1]).buffer });
+    await confirm();
+    receive({ setupComplete: {} });
+    await act(async () => vi.advanceTimersByTimeAsync(3450));
+    expect(send.mock.calls.filter(([json]) => JSON.parse(json).realtimeInput?.audioStreamEnd)).toHaveLength(4);
+    await content({ inputTranscription: { text: "green" } });
+    await act(async () => vi.advanceTimersByTimeAsync(1300));
+    expect(input().value).toBe("a green tree");
+    expect(button('[role="alert"]')).toBeNull();
+  });
+
+  it.each([true, false])("classifies the six-second deadline by whether speech is final (%s)", async finalized => {
+    const { receive, content } = mockLive();
+    await start();
+    receive({ setupComplete: {} });
+    await content({ interimInputTranscription: { text: "green" } });
+    await confirm();
+    await act(async () => vi.advanceTimersByTimeAsync(5300));
+    if (finalized) await content({ inputTranscription: { text: "blue" } });
+    await act(async () => vi.advanceTimersByTimeAsync(800));
+    expect(input().value).toBe(finalized ? "a blue tree" : "a green tree");
+    expect(!!button('[role="alert"]')).toBe(!finalized);
+  });
+
   it("treats speech detection without recognized words as silence", async () => {
     const { receive } = mockLive();
     await start();
@@ -232,7 +259,7 @@ describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
     receive({ voiceActivity: { type: "ACTIVITY_START" } });
     await confirm();
     receive({ voiceActivity: { type: "ACTIVITY_END" } });
-    await act(async () => vi.advanceTimersByTimeAsync(1700));
+    await act(async () => vi.advanceTimersByTimeAsync(4800));
     expect(button(".voice-feedback").textContent).toBe("No speech detected.");
   });
 

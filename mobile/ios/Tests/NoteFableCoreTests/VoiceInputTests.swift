@@ -165,6 +165,19 @@ extension VoiceInputTests {
         XCTAssertEqual(transcript.final, "One. Two. ¿Tres?")
     }
 
+    func testFinishDelayProtectsBufferedAndPendingSpeech() {
+        var transcript = LiveTranscript()
+        let quiet = Duration.milliseconds(1200)
+        XCTAssertEqual(transcript.finishDelay(speaking: false, quiet: quiet), .milliseconds(4700))
+        transcript.receive(["interimInputTranscription": ["text": "First"]])
+        XCTAssertEqual(transcript.finishDelay(speaking: false, quiet: quiet), .seconds(6))
+        transcript.receive(["inputTranscription": ["text": "First."], "interimInputTranscription": ["text": "Next"]])
+        XCTAssertEqual(transcript.finishDelay(speaking: false, quiet: quiet), .seconds(6))
+        transcript.receive(["inputTranscription": ["text": "Next."]])
+        XCTAssertEqual(transcript.finishDelay(speaking: true, quiet: quiet), .seconds(6))
+        XCTAssertEqual(transcript.finishDelay(speaking: false, quiet: quiet), quiet)
+    }
+
     func testLiveTicketAndFallbackBoundary() async throws {
         let transport = FakeTransport()
         let api = makeApi(transport)

@@ -9,7 +9,7 @@ final class LiveVoiceSession {
     private var transcript = LiveTranscript()
     private var deadline: Task<Void, Never>?
     private var speaking = false
-    private var ending = false
+    private var finishLimit: ContinuousClock.Instant?
     private var finishing = false
     private var timedOut = false
 
@@ -27,6 +27,12 @@ final class LiveVoiceSession {
         deadline?.cancel()
         socket.cancel(with: .goingAway, reason: nil)
         session.invalidateAndCancel()
+    }
+
+    private func awaitFinal(quiet: Duration) {
+        guard let finishLimit else { return }
+        let delay = transcript.finishDelay(speaking: speaking, quiet: quiet)
+        expire(after: min(delay, max(.zero, ContinuousClock.now.duration(to: finishLimit))))
     }
 
     private func expire(after delay: Duration) {
@@ -50,18 +56,16 @@ final class LiveVoiceSession {
             do {
                 while !Task.isCancelled {
                     let message = try await receive()
-                    if let activity = message["voiceActivity"]?["type"]?.stringValue {
-                        speaking = activity == "ACTIVITY_START"
-                        if ending { expire(after: speaking ? .seconds(6) : .milliseconds(1200)) }
+                    let activity = message["voiceActivity"]?["type"]?.stringValue
+                    if let activity { speaking = activity == "ACTIVITY_START" }
+                    let content = message["serverContent"]
+                    if let content {
+                        transcript.receive(content)
+                        preview(transcript.preview)
+                        if content["inputTranscription"]?["text"]?.stringValue != nil { speaking = false }
                     }
-                    guard let content = message["serverContent"] else { continue }
-                    transcript.receive(content)
-                    preview(transcript.preview)
-                    if content["inputTranscription"] != nil {
-                        speaking = false
-                        if ending { expire(after: .milliseconds(1200)) }
-                    } else if ending, content["interimInputTranscription"] != nil {
-                        expire(after: .seconds(6))
+                    if activity != nil || content?["inputTranscription"] != nil || content?["interimInputTranscription"] != nil {
+                        awaitFinal(quiet: .milliseconds(1200))
                     }
                 }
             } catch {
@@ -81,7 +85,6 @@ final class LiveVoiceSession {
                 try await socket.send(.string(payload.encodedString()))
             }
             try Task.checkCancellation()
-            ending = true
             let end = URLSessionWebSocketTask.Message.string(#"{"realtimeInput":{"audioStreamEnd":true}}"#)
             try await socket.send(end)
             // A buffered burst can arrive before Google detects speech.
@@ -96,12 +99,13 @@ final class LiveVoiceSession {
             }
             defer { retry.cancel() }
             // Silence after an already completed turn may produce no further events.
-            expire(after: speaking || !transcript.interim.isEmpty ? .seconds(6) : .milliseconds(1800))
+            finishLimit = ContinuousClock.now.advanced(by: .seconds(6))
+            awaitFinal(quiet: .milliseconds(1800))
             try await reader.value
             return transcript.final
         } catch {
             try Task.checkCancellation()
-            if timedOut && ending && !speaking && transcript.interim.isEmpty { return transcript.final }
+            if timedOut && finishLimit != nil && !speaking && transcript.interim.isEmpty { return transcript.final }
             throw error
         }
     }

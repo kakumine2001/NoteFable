@@ -27,6 +27,15 @@ final class FixtureTransportTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    func testDictationFallsBackToFixtureTranscript() async throws {
+        let catalog = FixtureCatalog(image: Self.samplePNG)
+        let api = makeApi(FixtureTransport(catalog: catalog), baseUrl: FixtureMode.baseURL)
+        let ticket = try await api.liveDictation()
+        XCTAssertNil(ticket)
+        let text = try await api.transcribe(audio: Data([1]), mimeType: "audio/mp4", filename: "voice.m4a")
+        XCTAssertEqual(text, "Can we add a coffee stop on the way to the temple?")
+    }
+
     func testScreenshotSendsRestoreUnsavedQuestionsAndListAcceptedProjectChats() async throws {
         let catalog = FixtureCatalog(image: Self.samplePNG)
         let api = makeApi(FixtureTransport(catalog: catalog), baseUrl: FixtureMode.baseURL)

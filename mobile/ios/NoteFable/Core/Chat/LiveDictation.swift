@@ -40,6 +40,12 @@ struct LiveTranscript: Equatable, Sendable {
     }
     var preview: String { join(interim) }
 
+    func finishDelay(speaking: Bool, quiet: Duration) -> Duration {
+        if speaking || !interim.isEmpty { return .seconds(6) }
+        // The last end-marker retry is at 3.2 s. Allow it time to produce text.
+        return final.isEmpty ? .milliseconds(4700) : quiet
+    }
+
     mutating func receive(_ content: JSONValue) {
         if let text = content["inputTranscription"]?["text"]?.stringValue {
             final = join(text)

@@ -89,10 +89,11 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
         quiet = setTimeout(() => finishAfterQuiet(1500), 50);
         return;
       }
+      // Leave a response window after the last end retry at 3.2 seconds.
       quiet = setTimeout(() => {
         if (socket?.bufferedAmount) return finishAfterQuiet(1500);
         settle({ text: final, interrupted: false });
-      }, delay);
+      }, final ? delay : 4700);
     }
   }
 
@@ -105,7 +106,10 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
     }
     if (flushed && !ending && !settled) {
       ending = true;
-      timer = setTimeout(interrupt, 6000);
+      timer = setTimeout(() => {
+        if (speaking || interim || socket?.bufferedAmount) return interrupt();
+        settle({ text: final, interrupted: false });
+      }, 6000);
       const end = { realtimeInput: { audioStreamEnd: true } };
       send(end);
       if (settled) return;
