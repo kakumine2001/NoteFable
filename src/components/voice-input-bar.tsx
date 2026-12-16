@@ -19,10 +19,16 @@ export function VoiceMicButton({ disabled, onStart }: { disabled: boolean; onSta
 
 export function VoiceRecordingBar({ voice }: { voice: ReturnType<typeof useVoiceInput> }) {
   const t = useT();
+  const preview = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (preview.current) preview.current.scrollTop = preview.current.scrollHeight;
+  }, [voice.preview]);
   const waiting = voice.status === "transcribing";
   const label = waiting ? t("Transcribing…") : t("Finish recording");
   return (
     <div className="voice-bar" role="group" aria-label={t("Voice input")}>
+      {voice.preview && <div ref={preview} className="voice-preview" dir="auto">{voice.preview}</div>}
+      {voice.error && <div className="voice-feedback" role="alert">{t(voice.error)}</div>}
       <button type="button" className="voice-button" onClick={voice.cancel}
         title={t("Cancel")} aria-label={t("Cancel")}>
         <X size={19} aria-hidden="true" />

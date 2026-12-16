@@ -6,6 +6,7 @@ import { isImeKeyEvent } from "@/lib/ime";
 import { ensureNativeAiConsent, inNativeApp, nativeCanUseVoiceInput } from "@/lib/native-bridge";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { identityFetch, subscribeIdentityChange } from "@/lib/web-identity";
+import { prepareVoicePCM, startLiveVoice } from "@/lib/voice-live";
 import { MAX_VOICE_AUDIO_BYTES, MAX_VOICE_DURATION_SEC } from "@/lib/voice-text";
 
 const mimeTypes = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus", "audio/ogg"];
@@ -85,10 +86,11 @@ type State = {
   pending: boolean;
   elapsedSeconds: number;
   levels: number[];
+  preview: string;
   error: string | null;
   notice: string | null;
 };
-const idle: State = { status: "idle", pending: false, elapsedSeconds: 0, levels: emptyLevels, error: null, notice: null };
+const idle: State = { status: "idle", pending: false, elapsedSeconds: 0, levels: emptyLevels, preview: "", error: null, notice: null };
 
 export function useVoiceInput(onTranscript: (text: string) => void, phone: boolean) {
   const supported = useSyncExternalStore(subscribe, supportedOnClient, unsupportedOnServer);
@@ -172,6 +174,7 @@ export function useVoiceInput(onTranscript: (text: string) => void, phone: boole
     try {
       if (!(await ensureNativeAiConsent())) return done(null);
       if (signal.aborted) return;
+      const preparing = prepareVoicePCM(signal);
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       let released = false;
       let flushTimeout: ReturnType<typeof setTimeout> | undefined;
@@ -185,9 +188,15 @@ export function useVoiceInput(onTranscript: (text: string) => void, phone: boole
       if (signal.aborted) return release();
       signal.addEventListener("abort", release, { once: true });
 
+      const context = await preparing;
+      if (signal.aborted) return;
       // MediaRecorder queues events, so handlers installed in the same task
       // still receive every chunk, including on a very short take.
       const recorder = startRecorder(stream);
+      const finishLive = context && startLiveVoice(context, stream, signal, (preview, interrupted) => {
+        if (!signal.aborted) setState(prev => ({ ...prev, preview, error: interrupted ? failed : null }));
+      });
+      let liveResult: ReturnType<NonNullable<typeof finishLive>> | undefined;
       const chunks: Blob[] = [];
       let confirmed = false;
       recorder.ondataavailable = (event) => {
@@ -197,13 +206,18 @@ export function useVoiceInput(onTranscript: (text: string) => void, phone: boole
         release();
         done(microphoneError(null));
       };
-      recorder.onstop = () => {
+      recorder.onstop = async () => {
         recorder.onstop = null;
         release();
         if (signal.aborted) return;
         // A disconnected microphone must never submit an unconfirmed recording.
         if (!confirmed) return done(microphoneError(null));
-        void transcribe(new Blob(chunks, { type: recorder.mimeType }));
+        const live = await liveResult;
+        if (signal.aborted) return;
+        if (!live) return transcribe(new Blob(chunks, { type: recorder.mimeType }));
+        if (live.text.trim()) deliver.current(live.text);
+        if (live.interrupted) return done(failed);
+        done(null, live.text.trim() ? null : msg("No speech detected."));
       };
       const started = Date.now();
       const elapsed = () => Math.min(MAX_VOICE_DURATION_SEC, Math.floor((Date.now() - started) / 1000));
@@ -231,6 +245,7 @@ export function useVoiceInput(onTranscript: (text: string) => void, phone: boole
         if (confirmed || signal.aborted) return;
         if (recorder.state === "inactive") return done(microphoneError(null));
         confirmed = true;
+        liveResult = finishLive?.();
         signal.removeEventListener("abort", stopCapture);
         // Keep tracks alive until onstop flushes the final audio chunk (Safari/WebKit),
         // but release them on cancellation or if that event never arrives.
