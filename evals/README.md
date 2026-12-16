@@ -46,6 +46,8 @@ The long-note case checks that the reader can reach the last block after the fir
 
 Provider HTTP responses are served from per-case SSE fixtures across OpenAI Responses, Anthropic Messages, DeepSeek Responses, and Google Gemini Interactions formats. The public webpage case uses a local text fixture in scripted mode and reads the IANA page in live mode. No network requests or API keys are used in scripted mode.
 
+Two additional scripted cases exercise the tool budget on all four providers. One follows nine linked lesson logs and totals the actual results. The other repeatedly reads an unchanged log and checks that the next request disables tools after the third read. These cases simulate specific provider behavior and run only offline.
+
 ```bash
 # Runs scripted mode (also safe in CI)
 npm run eval:scripted

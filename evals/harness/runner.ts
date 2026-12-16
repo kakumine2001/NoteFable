@@ -9,6 +9,7 @@ import {
   extractTelemetryFromUpstreamSse,
   extractToolResultsFromRequestBody,
   parseChatResponseSse,
+  toolsDisabledInRequest,
 } from "./sse";
 import {
   getEvalRunContext,
@@ -432,7 +433,8 @@ export async function executeEvalCase(opts: ExecuteEvalCaseOptions): Promise<Eva
       }
       cursor += 1;
       rounds += 1;
-      const sse = encodeTurnForProvider(provider, typeof turn === "function" ? turn(toolResults) : turn, rounds);
+      const reply = typeof turn === "function" ? turn(toolResults, { toolsDisabled: toolsDisabledInRequest(provider, rawBody) }) : turn;
+      const sse = encodeTurnForProvider(provider, reply, rounds);
       const telemetry = extractTelemetryFromUpstreamSse(provider, sse, rounds);
       toolCalls.push(...telemetry.toolCalls);
       tokens = mergeUsage(tokens, telemetry.usage);
