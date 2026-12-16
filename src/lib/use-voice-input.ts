@@ -195,7 +195,7 @@ export function useVoiceInput(onTranscript: (text: string) => void, phone: boole
       const recorder = startRecorder(stream);
       const finishLive = context && startLiveVoice(context, stream, signal, (preview, interrupted) => {
         if (!signal.aborted) setState(prev => ({ ...prev, preview, error: interrupted ? failed : null }));
-      });
+      }, error => done(error || failed));
       let liveResult: ReturnType<NonNullable<typeof finishLive>> | undefined;
       const chunks: Blob[] = [];
       let confirmed = false;

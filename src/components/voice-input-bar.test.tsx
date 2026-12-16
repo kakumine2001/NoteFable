@@ -186,6 +186,16 @@ describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
     expect(upload).toHaveBeenCalledOnce();
   });
 
+  it.each([403, 429])("stops on a live denial (%i) without uploading audio", async status => {
+    mockLive();
+    upload.mockReset().mockResolvedValueOnce(Response.json({ error: "Denied" }, { status }));
+    await start();
+    expect(button('[role="alert"]').textContent).toBe("Denied");
+    expect(input().value).toBe("a red tree");
+    expect(stop).toHaveBeenCalledOnce();
+    expect(upload).toHaveBeenCalledOnce();
+  });
+
   it("uses the original recording if live tokens are unavailable", async () => {
     mockLive();
     upload.mockReset().mockResolvedValueOnce(new Response(null, { status: 503 }))

@@ -22,7 +22,7 @@ export async function prepareVoicePCM(signal: AbortSignal) {
 }
 
 export function startLiveVoice(context: AudioContext, stream: MediaStream, signal: AbortSignal,
-  preview: (text: string, interrupted: boolean) => void) {
+  preview: (text: string, interrupted: boolean) => void, denied: (error?: string) => void) {
   let resolve!: (result: Result) => void;
   const result = new Promise<Result>(done => { resolve = done; });
   const request = new AbortController();
@@ -90,6 +90,12 @@ export function startLiveVoice(context: AudioContext, stream: MediaStream, signa
         method: "POST", redirect: "error", signal: request.signal,
       });
       if (settled) return;
+      if ([401, 403, 429].includes(response.status)) {
+        // Switching to batch cannot cure a consent or quota denial.
+        const detail = await response.json().catch(() => null);
+        if (!settled) denied(typeof detail?.error === "string" ? detail.error : undefined);
+        return;
+      }
       if (!response.ok) return settle(null);
       issued = true;
       const { url, setup } = await response.json();
