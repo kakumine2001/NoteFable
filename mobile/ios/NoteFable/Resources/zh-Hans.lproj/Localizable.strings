@@ -508,10 +508,8 @@
 "plan_pro" = "Pro";
 "plan_free" = "免费";
 "plan_messages_today" = "今天的消息";
-"plan_messages_period" = "本期消息";
 "plan_messages_month" = "本月消息";
 "plan_images_today" = "今日图片生成";
-"plan_images_period" = "本期图片生成";
 "plan_images_month" = "本月图片生成";
 "plan_renews" = "将于 %1$s 自动续费。";
 "plan_ends" = "Pro 将于 %1$s 结束。";

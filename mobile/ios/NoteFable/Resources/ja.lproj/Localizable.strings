@@ -508,10 +508,8 @@
 "plan_pro" = "Pro";
 "plan_free" = "無料";
 "plan_messages_today" = "今日のメッセージ";
-"plan_messages_period" = "今期のメッセージ";
 "plan_messages_month" = "今月のメッセージ";
 "plan_images_today" = "今日の画像生成";
-"plan_images_period" = "今期の画像生成";
 "plan_images_month" = "今月の画像生成";
 "plan_renews" = "%1$s に自動更新されます。";
 "plan_ends" = "Pro は %1$s に終了します。";

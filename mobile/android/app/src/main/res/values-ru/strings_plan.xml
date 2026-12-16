@@ -4,11 +4,9 @@
     <string name="plan_title">Тариф</string>
     <string name="plan_free">Бесплатно</string>
     <string name="plan_messages_today">Сообщения сегодня</string>
-    <string name="plan_messages_period">Сообщения за этот период</string>
     <string name="plan_messages_month">Сообщения в этом месяце</string>
     <string name="plan_images_today">Генерации изображений сегодня</string>
-    <string name="plan_images_period">Генерации изображений за этот период</string>
-    <string name="plan_images_month">Генерации изображений в этом месяце</string>
+    <string name="plan_images_month">Создано изображений за месяц</string>
     <string name="plan_renews">Автопродление %1$s.</string>
     <string name="plan_ends">Подписка Pro действует до %1$s.</string>
     <string name="plan_past_due">Последний платёж не прошёл. Обновите способ оплаты, чтобы сохранить подписку Pro.</string>

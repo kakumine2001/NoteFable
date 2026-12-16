@@ -508,10 +508,8 @@
 "plan_pro" = "Pro";
 "plan_free" = "무료";
 "plan_messages_today" = "오늘의 메시지";
-"plan_messages_period" = "이번 기간 메시지";
 "plan_messages_month" = "이번 달 메시지";
 "plan_images_today" = "오늘의 이미지 생성";
-"plan_images_period" = "이번 기간 이미지 생성";
 "plan_images_month" = "이번 달 이미지 생성";
 "plan_renews" = "%1$s에 자동 갱신됩니다.";
 "plan_ends" = "Pro가 %1$s에 종료됩니다.";

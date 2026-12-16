@@ -4,11 +4,9 @@
     <string name="plan_title">Plan</string>
     <string name="plan_free">Gratis</string>
     <string name="plan_messages_today">Mensajes hoy</string>
-    <string name="plan_messages_period">Mensajes en este periodo</string>
     <string name="plan_messages_month">Mensajes este mes</string>
     <string name="plan_images_today">Generación de imágenes hoy</string>
-    <string name="plan_images_period">Generación de imágenes en este periodo</string>
-    <string name="plan_images_month">Generación de imágenes este mes</string>
+    <string name="plan_images_month">Imágenes generadas este mes</string>
     <string name="plan_renews">Se renueva el %1$s.</string>
     <string name="plan_ends">Pro finaliza el %1$s.</string>
     <string name="plan_past_due">Tu último pago falló. Actualiza tu método de pago para conservar Pro.</string>
