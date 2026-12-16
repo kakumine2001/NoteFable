@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GOLDEN_CASES } from "./cases";
+import { SCRIPTED_BUDGET_CASES } from "./cases/budget";
 import { writeEvalReport } from "./harness/report";
 import {
   allowedLiveEnvNames,
@@ -154,7 +155,7 @@ if (mode === "scripted") {
       vi.restoreAllMocks();
     });
 
-    for (const evalCase of GOLDEN_CASES) {
+    for (const evalCase of [...GOLDEN_CASES, ...SCRIPTED_BUDGET_CASES]) {
       for (const modelId of SCRIPTED_MODELS) {
         it(`[${evalCase.category}] ${evalCase.id} (${modelId})`, async () => {
           const runStore = new InMemoryEvalStore();

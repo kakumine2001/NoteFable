@@ -7,7 +7,8 @@ import { refundUsage } from "@/lib/usage-limits";
 import { pageToolDefinitions } from "@/lib/page-ai/tools";
 import { withNotes, type UserTimeZone } from "@/lib/chat-turn-context";
 import type { Locale } from "@/lib/i18n/locale";
-import { MAX_DRAFT_ROUNDS, STOP_DRAIN_GRACE_MS, toolStepsLeft, WRAP_UP_MARGIN_MS } from "@/lib/chat-tools";
+import { STOP_DRAIN_GRACE_MS } from "@/lib/chat-tools";
+import { ToolBudget } from "@/lib/tool-budget";
 import { toDbReasoning } from "@/lib/models";
 import { prisma } from "@/lib/prisma";
 import { applyActivityEvent, contextActivityEvent, discardActivitySteps, parseActivityEvent, type ActivityEvent, type ActivityStep } from "@/lib/chat-activity";
@@ -252,6 +253,10 @@ export function streamChatAnswer(
       const imageGuard = new AnswerImageGuard();
       // 回答の集計（上流への要求・送り直し・トークン・ツールの結果）と、終わり方。最後に chat.answer のログ 1 行にする。
       const stats = newAnswerStats();
+      const budget = new ToolBudget({
+        deadlineAt, contextWindow: modelOption.tokenLimits?.contextWindow,
+        pendingRefs: () => workspaceRunner?.pendingRefs() ?? [],
+      });
       let outcome = "completed";
       try {
         // 前処理の間にすでに切断されていたら、上流への要求を始めずに終了する。
@@ -328,7 +333,7 @@ export function streamChatAnswer(
               userRequest: splitQuotedMessage(message).body,
               automatic: turn.automatic,
               deadlineAt,
-              canCorrectDraft: () => toolStepsLeft(stats.requests - 1, MAX_DRAFT_ROUNDS) >= 2 && deadlineAt - Date.now() > WRAP_UP_MARGIN_MS + 20_000 && !stop.signal.aborted,
+              canCorrectDraft: () => !stop.signal.aborted && budget.canCorrectDraft(),
               uiLocale,
               sessionId,
               replacedIds,
@@ -362,7 +367,7 @@ export function streamChatAnswer(
           runTool,
           signal: stop.signal,
           deadlineAt,
-          stats,
+          stats, budget,
           onProviderContext: (context) => { providerContext = context; },
         });
         if (isFirstMessage) {
@@ -667,13 +672,14 @@ export function streamChatAnswer(
       } finally {
         // Unsubmitted copies also belong to this answer on normal completion.
         // Finish releasing them while the stream is still open.
+        const progress = budget.report();
         await workspaceRunner?.close().catch((error: unknown) => logHarness("chat.draft_cleanup_failed", safeErrorFields(error), "error"));
         close();
         // 本文・タイトル・ツールの引数は書かない（数・ID・列挙値だけ）。
         logHarness("chat.answer", {
           sessionId, messageId: answerId, provider: modelOption.provider, model, upstreamModel, effort: reasoning,
           panel: Boolean(noteId), outcome, compactionRestored: restoredItems.length > 0, requests: stats.requests, retries: stats.retries, webSearches: stats.webSearches,
-          toolCalls: stats.tools, usage: stats.usage, requestIds: stats.requestIds,
+          ...progress, toolCalls: stats.tools, usage: stats.usage, requestIds: stats.requestIds,
           delivered, proposals: proposalIds.length, textChars: assistantText.length,
           // 止められたあと、実行中の提案のツールを待つ上限で打ち切ったか（そのあとに終わった提案は回答に付かない）。
           ...(drainCut ? { drainCut: true } : {}),

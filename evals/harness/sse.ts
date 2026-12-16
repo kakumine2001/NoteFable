@@ -173,6 +173,14 @@ function safeParseObject(raw: unknown): Record<string, unknown> {
   }
 }
 
+// Inspect the actual provider setting instead of depending on prompt wording.
+export function toolsDisabledInRequest(provider: ModelProvider, rawBody: string) {
+  const body = safeParseObject(rawBody);
+  if (provider === "anthropic") return safeParseObject(body.tool_choice).type === "none";
+  if (provider === "gemini") return safeParseObject(body.generation_config).tool_choice === "none";
+  return body.tool_choice === "none";
+}
+
 function flattenToolOutputContent(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";

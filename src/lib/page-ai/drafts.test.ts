@@ -489,6 +489,96 @@ describe("answer-scoped edit sessions", () => {
   });
 });
 
+describe("paired draft replacement", () => {
+  it("stages a fresh edit without publishing or changing another draft", async () => {
+    const runner = createToolRunner({
+      userId: "own", sessionId: "chat", replacedIds: [], autoApply: true, vision: false, panelPageId: page.id,
+      imageInput: { provider: "gemini", messages: [] }, focusSelection: undefined,
+      cutoffSignal: new AbortController().signal, isClosed: () => false, onProposalId: vi.fn(),
+    });
+    const first = ref(await runner("propose_note_edit", edit("First")));
+    const other = ref(await runner("propose_note_create", { title: "New", markdown: "Separate", draft: true }));
+    expect(runner.pendingRefs()).toEqual([{ ...first, kind: "note", pageId: page.id }, { ...other, kind: "note" }]);
+    const stale = runner.pendingRefs();
+    stale[0].version++;
+    expect(await runner("propose_note_edit", edit("Overwrite"), undefined, stale[0])).toMatchObject({ isError: true });
+    const replacement = ref(await runner("propose_note_edit", edit("Second"), undefined, first));
+    expect(replacement.noteId).not.toBe(first.noteId);
+    expect(replacement.version).toBe(1);
+    expect(runner.pendingRefs()).toEqual([{ ...other, kind: "note" }, { ...replacement, kind: "note", pageId: page.id }]);
+    expect(await runner("read_note", first)).toMatchObject({ isError: true });
+    expect((await runner("read_note", replacement)).content).toContain("Second");
+    expect(db.save).not.toHaveBeenCalled();
+    expect(db.apply).not.toHaveBeenCalled();
+    await runner("finish_page_draft", { ...replacement, action: "discard" });
+    expect(runner.pendingRefs()).toEqual([{ ...other, kind: "note" }]);
+    await runner.close();
+    expect(runner.pendingRefs()).toEqual([]);
+  });
+
+  it("requires the current edit revision, same owner, session, saved page and adapter, and draft true", async () => {
+    const context = ctx({ autoApply: true, panelPageId: page.id });
+    const first = ref(await runPageTool("propose_note_edit", edit("Keep me"), context));
+    const created = ref(await runPageTool("propose_note_create", { title: "New", draft: true, markdown: "New text" }, context));
+    const replace = { ...context, replacement: first };
+    for (const modification of [
+      { userId: "different" }, { sessionId: "other" }, { replacement: created }, { replacement: { ...first, version: 2 } },
+      { drafts: new PageDrafts("own", "chat") }, { replacement: { ...first, noteId: page.id } },
+    ]) {
+      expect(await runPageTool("propose_note_edit", edit("Lost"), { ...replace, ...modification })).toMatchObject({ isError: true });
+    }
+    for (const args of [{ draft: false }, { draft: null }, { noteId: "other" }, first, { version: 3 }]) {
+      expect(await runPageTool("propose_note_edit", { ...edit("Lost"), ...args }, replace)).toMatchObject({ isError: true });
+    }
+    for (const name of ["propose_note_create", "propose_slides_edit", "finish_page_draft"]) {
+      expect(await runPageTool(name, { ...edit("Lost"), action: "discard" }, replace)).toMatchObject({ isError: true });
+    }
+    expect(await runPageTool("propose_note_edit", { ...edit("Lost"), replacement: first }, context)).toMatchObject({ isError: true });
+    expect((await runPageTool("read_note", first, context)).content).toContain("Keep me");
+    expect(context.drafts!.pending).toBe(2);
+    expect(db.save).not.toHaveBeenCalled();
+    expect(db.apply).not.toHaveBeenCalled();
+  });
+
+  it("keeps a slide draft correctable after a failed replacement", async () => {
+    db.find.mockResolvedValue({ ...page, kind: "slides", blocks: [] });
+    db.canvas.mockResolvedValue({ data: { format: 1, theme: { id: "simple", mode: "light" }, slides: [{ id: "s1", layout: "bullets", elements: [] }] } });
+    const context = ctx();
+    const slides = (slideId: string, notes: string) => ({
+      noteId: page.id, version: page.version, draft: true, operations: [{ op: "update_slide", slideId, notes }],
+    });
+    const first = ref(await runPageTool("propose_slides_edit", slides("s1", "Start"), context));
+    const second = ref(await runPageTool("propose_slides_edit", { ...slides("s1", "Second"), ...first }, context));
+    const revised = { ...context, replacement: second };
+    expect(await runPageTool("propose_slides_edit", slides("missing", "Error"), revised)).toMatchObject({ isError: true });
+    const restored = ref(await finish(second, context, "undo"));
+    expect((await runPageTool("read_note", restored, context)).content).toContain("Start");
+    const fresh = ref(await runPageTool("propose_slides_edit", slides("s1", "Fresh"), { ...context, replacement: restored }));
+    expect(context.drafts!.pendingRefs()).toEqual([{ ...fresh, pageId: page.id, kind: "slides" }]);
+    expect(db.save).not.toHaveBeenCalled();
+  });
+
+  it("keeps concurrent edits protected when replacing a recovered drawing", async () => {
+    db.find.mockResolvedValue({ ...page, kind: "whiteboard", blocks: [] });
+    db.canvas.mockResolvedValue({ data: { elements: [] } });
+    const context = ctx({ autoApply: true, panelPageId: page.id, vision: false });
+    await runPageTool("read_note", { noteId: page.id }, context);
+    db.find.mockResolvedValue({ ...page, kind: "whiteboard", blocks: [], version: 5, title: "New" });
+    const pen = { op: "draw", elementType: "freedraw", points: [[0, 0], [10, 10]] };
+    const first = ref(await runPageTool("propose_whiteboard_edit", {
+      noteId: page.id, version: 4, draft: true, operations: [pen],
+    }, context));
+    const replace = { ...context, replacement: first };
+    const next = { noteId: page.id, version: 5, draft: true, operations: [{ ...pen, points: [[10, 20], [20, 30]] }] };
+    expect(await runPageTool("propose_whiteboard_edit", { ...next, title: "Overwrite" }, replace)).toMatchObject({ isError: true });
+    const second = ref(await runPageTool("propose_whiteboard_edit", next, replace));
+    expect(context.drafts!.pendingRefs()).toEqual([{ ...second, pageId: page.id, kind: "whiteboard" }]);
+    expect(db.save).not.toHaveBeenCalled();
+    expect((await finish(second, context)).events).toMatchObject([{ status: "pending", baseVersion: 5 }]);
+    expect(db.apply).not.toHaveBeenCalled();
+  });
+});
+
 describe("copied draft files", () => {
   const path = "note-files/own/11111111-1111-1111-1111-111111111111.png";
   const draft: CreateDraft = {
@@ -498,6 +588,55 @@ describe("copied draft files", () => {
     ] },
   };
   const start = (context: ToolContext) => context.drafts!.stage(PAGE_ADAPTERS.note, { kind: "CREATE", draft });
+
+  it.each(["abort", "correct", "close", "invalid", "replace"])("only releases superseded or failed replacement copies (%s)", async action => {
+    const cancellation = new AbortController();
+    const context = ctx({ signal: cancellation.signal });
+    const first = ref(await context.drafts!.stage(PAGE_ADAPTERS.note, {
+      kind: "EDIT", page, draft: { ...draft, title: undefined, changes: [] },
+    }));
+    const other = path.replace("11111111-", "22222222-");
+    const entered = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const mock = vi.spyOn(PAGE_ADAPTERS.note.edit!, "propose").mockImplementationOnce(async () => {
+      entered.resolve();
+      await resume.promise;
+      return {
+        changes: [], copiedFiles: [other], proposed: { title: "New", blocks: [{
+          id: "new", type: action === "invalid" ? "invalid" : "image", props: { url: `/api/pages/files?key=${other}`, name: "new.png" }, children: [],
+        }] },
+      };
+    });
+    try {
+      const pending = runPageTool("propose_note_edit", edit("Replace"), { ...context, replacement: first });
+      await entered.promise;
+      expect(db.discard).not.toHaveBeenCalled();
+      expect(context.drafts!.pendingRefs()).toEqual([{ ...first, kind: "note", pageId: page.id }]);
+      if (action === "abort") cancellation.abort();
+      if (action === "close") await context.drafts!.close();
+      if (action === "correct") await runPageTool("propose_note_edit", edit("Correct", first), context);
+      resume.resolve();
+      const result = await pending;
+      if (action === "replace") {
+        expect(ref(result).noteId).not.toBe(first.noteId);
+        expect(db.discard).toHaveBeenCalledExactlyOnceWith([path]);
+      } else {
+        expect(result.isError).toBe(true);
+        expect(db.discard).toHaveBeenCalledWith([other]);
+        if (action !== "close") {
+          expect(db.discard).not.toHaveBeenCalledWith([path]);
+          expect(context.drafts!.pendingRefs()).toMatchObject([{ noteId: first.noteId, version: action === "correct" ? 2 : 1 }]);
+        }
+      }
+      expect(db.save).not.toHaveBeenCalled();
+      expect(db.apply).not.toHaveBeenCalled();
+    } finally {
+      resume.resolve();
+      mock.mockRestore();
+      await context.drafts!.close();
+    }
+    expect(db.discard.mock.calls.flatMap(([paths]) => paths).sort()).toEqual([path, other]);
+  });
 
   it("reclaims unsubmitted copies on close, cancellation or discard, and rejects late writes", async () => {
     const context = ctx();

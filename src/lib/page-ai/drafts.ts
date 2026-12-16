@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { extractCanvasSegments } from "@/lib/canvas-document";
-import type { ToolDefinition, ToolRun } from "@/lib/chat-tools";
+import type { DraftRef, ToolDefinition, ToolRun } from "@/lib/chat-tools";
 import { logHarness, safeErrorFields } from "@/lib/harness-log";
 import { fmt, type Translate } from "@/lib/i18n/translate";
 import { MAX_ATTACHMENT_IMAGES_PER_PROPOSAL } from "@/lib/note-attachments";
@@ -66,6 +66,11 @@ function copied(entry: Entry) {
 
 function releasable(entry: Entry, paths: string[]) {
   return paths.filter(path => !entry.retained?.has(path));
+}
+
+function cleanupCopies(paths: string[]) {
+  return Promise.resolve().then(() => discardStoredFiles(paths))
+    .catch((error: unknown) => logHarness("chat.draft_cleanup_failed", safeErrorFields(error), "error"));
 }
 
 function checked(adapter: PageAdapter, userId: string, draft: EditDraft | CreateDraft) {
@@ -133,6 +138,13 @@ export class PageDrafts {
     return this.entries.size;
   }
 
+  pendingRefs() {
+    return Array.from(this.entries, ([noteId, entry]) => ({
+      noteId, version: current(entry).page.version, kind: current(entry).page.kind,
+      ...(entry.initial.kind === "EDIT" ? { pageId: entry.initial.page.id } : {}),
+    }));
+  }
+
   assertOwner(userId: string, sessionId: string) {
     if (this.closed || userId !== this.userId || sessionId !== this.sessionId) throw new AdapterError("Draft session unavailable.");
   }
@@ -156,13 +168,24 @@ export class PageDrafts {
     return { page: { ...current(entry).page }, previous: entry.revisions.at(-2)?.page, appendOnly: entry.initial.kind === "EDIT" && entry.initial.confirm, base: entry.initial.kind === "EDIT" ? entry.initial.page : null };
   }
 
-  async stage(adapter: PageAdapter, input: Initial, signal?: AbortSignal): Promise<ToolRun> {
+  async stage(adapter: PageAdapter, input: Initial, signal?: AbortSignal, replacement?: DraftRef): Promise<ToolRun> {
     const { draft } = input;
     try {
       if (this.closed || signal?.aborted) throw new AdapterError("This answer was stopped.");
       const base = input.kind === "EDIT" ? input.page : undefined;
       const prior = base && isDraftId(base.id) ? this.get(base.id, base.version) : undefined;
-      if (base && !prior && this.forPage(base.id)) throw new AdapterError("A draft already exists for this page. Continue that draft first.");
+      // Proposal preparation may have awaited attachment copies. Recheck the
+      // exact draft revision here before the synchronous, all-or-nothing swap.
+      const old = replacement && this.get(replacement.noteId, replacement.version);
+      if (replacement) {
+        if (!Number.isSafeInteger(replacement.version) || prior || !base || old?.initial.kind !== "EDIT" ||
+            old.initial.page.id !== base.id || old.initial.page.kind !== adapter.kind || base.kind !== adapter.kind) {
+          throw new AdapterError("Only replace the current edit draft of the same saved page.");
+        }
+        if (old.initial.confirm && input.kind === "EDIT") input = { ...input, confirm: true };
+      } else if (base && !prior && this.forPage(base.id)) {
+        throw new AdapterError("A draft already exists for this page. Continue that draft first.");
+      }
       const entry = prior ?? { initial: input, revisions: [] };
       const content = checked(adapter, this.userId, draft);
       const files = [...copied(entry), ...draft.copiedFiles ?? []];
@@ -170,11 +193,17 @@ export class PageDrafts {
         throw new AdapterError(`At most ${MAX_ATTACHMENT_IMAGES_PER_PROPOSAL} attached images can be copied into one draft, including earlier steps. Undo or discard before retrying.`);
       }
       const bytes = Buffer.byteLength(JSON.stringify(draft));
-      if (this.bytes + bytes > MAX_BYTES) throw new AdapterError("Draft memory limit reached. Submit or discard other drafts, or use smaller edits.");
+      const replacedBytes = old?.revisions.reduce((sum, revision) => sum + revision.bytes, 0) ?? 0;
+      if (this.bytes - replacedBytes + bytes > MAX_BYTES) throw new AdapterError("Draft memory limit reached. Submit or discard other drafts, or use smaller edits.");
       const id = prior ? current(prior).page.id : PREFIX + randomUUID();
       const page = snapshot(adapter, id, prior ? current(prior).page.version + 1 : 1, content, base);
       const step = { page, draft, bytes };
       const result = draftResult(adapter, step);
+      if (replacement && old) {
+        this.remove(replacement.noteId, old);
+        const unused = releasable(old, copied(old));
+        if (unused.length) this.cleanups.push(cleanupCopies(unused));
+      }
       entry.revisions.push(step);
       this.bytes += bytes;
       this.entries.set(id, entry);
@@ -281,8 +310,7 @@ export class PageDrafts {
       if (release.length) {
         // Never delay recording the proposal ID (and its undo card) behind
         // blob deletion. The stream joins these jobs after saving the answer.
-        const cleanup = Promise.resolve().then(() => discardStoredFiles(release))
-          .catch((error: unknown) => logHarness("chat.draft_cleanup_failed", safeErrorFields(error), "error"));
+        const cleanup = cleanupCopies(release);
         if (this.closed) await cleanup;
         else this.cleanups.push(cleanup);
       }

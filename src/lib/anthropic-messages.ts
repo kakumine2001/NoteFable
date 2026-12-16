@@ -2,13 +2,13 @@ import { createHash } from "node:crypto";
 import { optionalEnv, requireEnv } from "@/lib/env";
 import { closeQuietly } from "@/lib/sse";
 import { INVALID_TOOL_RESPONSE_MESSAGE } from "@/lib/tool-markup-guard";
-import { readProviderStream, retryProviderRound } from "@/lib/provider-stream";
-import { retryableActivityId } from "@/lib/chat-activity";
+import { providerRounds, readProviderStream } from "@/lib/provider-stream";
+import { ToolBudget } from "@/lib/tool-budget";
 import { ANTHROPIC_HAIKU_LIMITS, type ReasoningEffort } from "@/lib/models";
 import type { WebSearchMode } from "@/lib/web-search";
 import {
-  MAX_TOOL_ROUNDS, draftRoundLimit, MAX_WEB_SEARCHES_PER_ANSWER, MAX_WEB_SEARCHES_PER_REQUEST, STEP_LIMIT_MESSAGE, isNearDeadline, readToolArguments, runToolCalls, storedToolText,
-  toAnthropicToolContent, withBudgetNote, type ToolCall, type ToolDefinition, type ToolRunner,
+  MAX_WEB_SEARCHES_PER_REQUEST, readToolArguments, storedToolText,
+  toAnthropicToolContent, type ToolCall, type ToolDefinition, type ToolRunner,
 } from "@/lib/chat-tools";
 import { msg, fmt } from "@/lib/i18n/translate";
 import { addAnthropicUsage, failureKind, mergeAnthropicUsage, upstreamHooks, type AnswerStats, type AnthropicUsage } from "@/lib/answer-stats";
@@ -278,6 +278,7 @@ export type AnthropicStreamOptions = {
   idleTimeoutMs?: number;
   // 回答の集計（要求・送り直し・トークン・ツールの結果）。ループが書き込み、呼び出し側がログに書く。
   stats?: AnswerStats;
+  budget?: ToolBudget;
 };
 
 // 中断した pause_turn の最後に、結果がまだ無いサーバーツール（検索）の呼び出しが残っているか。
@@ -296,17 +297,17 @@ export async function createAnthropicStream(
   onContext?: (items: Record<string, unknown>[]) => void,
   runTool?: ToolRunner,
   signal?: AbortSignal,
-  { deadlineAt, idleTimeoutMs = ANTHROPIC_IDLE_TIMEOUT_MS, stats }: AnthropicStreamOptions = {},
+  { deadlineAt, idleTimeoutMs = ANTHROPIC_IDLE_TIMEOUT_MS, stats, budget = new ToolBudget({ deadlineAt }) }: AnthropicStreamOptions = {},
 ) {
   const abort = new AbortController();
   // クライアントの切断でも、上流リクエストとツールループを止める。
   if (signal?.aborted) abort.abort();
   signal?.addEventListener("abort", () => abort.abort(), { once: true });
-  const request = () => {
+  const request = (requestSignal: AbortSignal) => {
     if (stats) stats.requests += 1;
-    return requestAnthropic(body, abort.signal, { deadlineAt, ...upstreamHooks(stats) });
+    return requestAnthropic(body, requestSignal, { deadlineAt, ...upstreamHooks(stats) });
   };
-  let response = await request();
+  const initial = await request(abort.signal);
   const encoder = new TextEncoder();
   return new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -314,61 +315,37 @@ export async function createAnthropicStream(
         let answerText = "";
         let compactedContext: Message[] | undefined;
         let separateNextText = false;
-        let roundRetries = 0;
-        // いまの要求がツールなしのまとめ（tool_choice none）か。
-        let finalRequest = false;
-        // この回答で行った Web 検索の回数（上限に達したら、検索の続き（pause_turn）をツールなしのまとめにする）。
-        let webSearches = 0;
         const send = (event: object) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
-        let limit = MAX_TOOL_ROUNDS;
-        for (let attempt = 0; attempt < limit; attempt++) {
-          let turn!: AnthropicStreamTurn;
-          for (;;) {
-            // 送り直すたびに新しいターンにする（推論の要約は新しい ID で出し直し、前の分に続けない）。
-            turn = new AnthropicStreamTurn(roundRetries ? `${attempt}-${roundRetries}` : String(attempt));
-            // このラウンドで本文・出典を画面へ流したか。流したあとの失敗は送り直さない（同じ文が 2 度出るため）。
-            let visible = false;
-            // この試行で流した推論・検索の途中経過の ID。送り直すときは、呼び出し側に保存から外させる（重複して残らないように）。
-            const shown = new Set<string>();
+        let redirect: (() => void) | undefined;
+        const read = providerRounds({ provider: "anthropic", initial, request, signal: abort.signal, send, deadlineAt, budget, stats });
+        for (;;) {
+          const turn = await read(async (response, attempt) => {
+            const turn = new AnthropicStreamTurn(attempt.id);
             try {
-              try {
-                await readProviderStream<Event>("anthropic", response.body, abort.signal, (upstream) => {
-                  for (const event of turn.push(upstream)) {
-                    const type = (event as { type?: string }).type;
-                    if (type === "response.output_text.delta" || type === "response.output_text.annotation.added") visible = true;
-                    if (type === "response.output_text.delta") {
-                      // Text written before a tool call and the answer after it must not run together.
-                      if (separateNextText) {
-                        send({ type: "response.output_text.delta", delta: "\n\n" });
-                        answerText += "\n\n";
-                        separateNextText = false;
-                      }
-                      answerText += (event as { delta: string }).delta;
+              await readProviderStream<Event>("anthropic", response.body, attempt.signal, (upstream) => {
+                for (const event of turn.push(upstream)) {
+                  const type = (event as { type?: string }).type;
+                  if (type === "response.output_text.delta") {
+                    // Text written before a tool call and the answer after it must not run together.
+                    if (separateNextText) {
+                      send({ type: "response.output_text.delta", delta: "\n\n" });
+                      answerText += "\n\n";
+                      separateNextText = false;
                     }
-                    const activityId = retryableActivityId(event as Parameters<typeof retryableActivityId>[0]);
-                    if (activityId) shown.add(activityId);
-                    send(event);
+                    answerText += (event as { delta: string }).delta;
                   }
-                  return turn.completed;
-                }, idleTimeoutMs);
-              } finally {
-                // 途中で失敗した要求の分も、上流は数えている。
-                addAnthropicUsage(stats, turn.usage);
-              }
-              turn.finish();
-              break;
-            } catch (error) {
-              await retryProviderRound("anthropic", error, {
-                signal: abort.signal, visible, round: attempt, roundRetries, deadlineAt, shown, send,
-                requestId: response.headers.get("request-id") ?? undefined,
-              });
-              roundRetries += 1;
-              if (stats) stats.retries += 1;
-              response = await request();
+                  attempt.emit(event);
+                }
+                return turn.completed;
+              }, idleTimeoutMs);
+            } finally {
+              // 途中で失敗した要求の分も、上流は数えている。
+              addAnthropicUsage(stats, turn.usage);
             }
-          }
-          webSearches += turn.blocks.filter((block) => block?.type === "server_tool_use" && block.name === "web_search").length;
-          if (stats) stats.webSearches = webSearches;
+            turn.finish();
+            return turn;
+          }, redirect);
+          budget.recordSearches(turn.blocks.filter((block) => block?.type === "server_tool_use" && block.name === "web_search").length, stats);
           const compactIndex = turn.blocks.findLastIndex((block) => block?.type === "compaction");
           const reusable = turn.blocks.slice(compactIndex >= 0 ? compactIndex : 0)
             .filter((block) => block.type !== "thinking" && block.type !== "redacted_thinking" && (block.type !== "text" || block.text?.trim()));
@@ -381,31 +358,29 @@ export async function createAnthropicStream(
               return { id: String(block.id), name: String(block.name), input: block.input ?? {}, ...(argumentsError ? { argumentsError } : {}) };
             });
             if (!runTool || !calls.length) throw new Error(msg("Claude requested an unavailable tool. Please retry."));
-            // ツールなしのまとめでもまだツールを求めた：結果をモデルに見せられないので実行しない（文脈も保存しない）。
-            if (finalRequest || attempt >= limit - 1) throw new Error(STEP_LIMIT_MESSAGE);
-            const ran = await runToolCalls(calls, runTool, send, { signal: abort.signal, outcomes: stats?.tools });
+            const ran = await budget.execute(calls, runTool, send, abort.signal, stats);
             if (abort.signal.aborted) return closeQuietly(controller);
             if (ran.some(run => run.finishAnswer)) {
               send({ type: "response.completed" });
               return closeQuietly(controller);
             }
-            // 期限はツールを実行したあとに見る（長いツールのあとに通常の要求を始めると、期限で切られるため）。
-            limit = draftRoundLimit(limit, ran);
-            const wrapUp = attempt >= limit - 2 || isNearDeadline(deadlineAt);
-            const runs = withBudgetNote(ran, { round: attempt, wrapUp, limit });
-            const toolMessage: Message = { role: "user", content: runs.map((run, index) => ({
-              type: "tool_result", tool_use_id: calls[index].id, content: toAnthropicToolContent(run), ...(run.isError ? { is_error: true } : {}),
-            })) };
-            // A replayed tool_use must be followed by its tool_result, so keep the pair in the checkpoint (text only: preview images are not stored).
-            compactedContext?.push({ role: "user", content: runs.map((run, index) => ({
-              type: "tool_result", tool_use_id: calls[index].id, content: storedToolText(run), ...(run.isError ? { is_error: true } : {}),
-            })) });
             separateNextText = Boolean(answerText.trim());
-            // まとめの要求も tools は送り続ける（履歴の tool_use を有効なままにするため）。選択だけを none にする。
-            // tool_choice を変えると messages のキャッシュは読めず、履歴を書き込み料金で 1 度書き直す（回答ごとに最大 1 回、承知の上）。
-            body = { ...body, tool_choice: { type: wrapUp ? "none" : "auto" }, messages: [...body.messages, { role: "assistant", content }, toolMessage] };
-            finalRequest = wrapUp;
-            response = await request();
+            const previous = body;
+            const position = compactedContext?.length;
+            redirect = () => {
+              const runs = budget.annotate(ran);
+              const toolMessage: Message = { role: "user", content: runs.map((run, index) => ({
+                type: "tool_result", tool_use_id: calls[index].id, content: toAnthropicToolContent(run), ...(run.isError ? { is_error: true } : {}),
+              })) };
+              // Keep exactly one text-only result per signed call in the checkpoint.
+              if (compactedContext && position !== undefined) compactedContext[position] = {
+                role: "user", content: runs.map((run, index) => ({
+                  type: "tool_result", tool_use_id: calls[index].id, content: storedToolText(run), ...(run.isError ? { is_error: true } : {}),
+                })),
+              };
+              body = { ...previous, tool_choice: { type: budget.final ? "none" : "auto" }, messages: [...previous.messages, { role: "assistant", content }, toolMessage] };
+            };
+            redirect();
             continue;
           }
           if (turn.stopReason !== "pause_turn") {
@@ -415,13 +390,11 @@ export async function createAnthropicStream(
             controller.close();
             return;
           }
-          if (finalRequest || attempt >= limit - 1) throw new Error(STEP_LIMIT_MESSAGE);
-          // 検索の続き（pause_turn）でも、最後の 1 回と、回答の検索回数が上限に達したあとはツールなしのまとめにする。ただし結果待ちの検索が残っていれば、
-          // サーバーがそれを実行できるよう選択は変えない（その要求でも終わらなければ、上の行で失敗にする）。
-          const wrapUp = (attempt >= limit - 2 || isNearDeadline(deadlineAt) || webSearches >= MAX_WEB_SEARCHES_PER_ANSWER) && !hasPendingServerTool(content);
+          // Keep native search pairs intact. There is no local tool result
+          // to rewrite during a server-only continuation.
+          redirect = undefined;
+          const wrapUp = budget.pause(hasPendingServerTool(content));
           body = { ...body, ...(body.tools ? { tool_choice: { type: wrapUp ? "none" : "auto" } } : {}), messages: [...body.messages, { role: "assistant", content }] };
-          finalRequest = wrapUp;
-          response = await request();
         }
       } catch (error) {
         if (abort.signal.aborted) return closeQuietly(controller);

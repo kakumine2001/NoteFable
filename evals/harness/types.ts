@@ -181,6 +181,11 @@ export type ScriptedTurn =
       usage?: { inputTokens: number; outputTokens: number };
     };
 
+export type ScriptedResponder = (
+  results: readonly RecordedToolResult[],
+  request: { toolsDisabled: boolean },
+) => ScriptedTurn;
+
 export type EvalCase = {
   id: string;
   category: EvalCategory;
@@ -214,7 +219,7 @@ export type EvalCase = {
   // スクリプトモードで使う決定論的な応答列。
   scripted: {
     // A later turn may use a temporary draft ID returned by the real route.
-    turns: (ScriptedTurn | ((results: readonly RecordedToolResult[]) => ScriptedTurn))[];
+    turns: (ScriptedTurn | ScriptedResponder)[];
     // 既定は gpt-6-luna と claude-haiku-5-5 の両方または指定モデルで検証する。
     defaultModel?: string;
   };

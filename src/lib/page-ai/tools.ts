@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { Prisma } from "@/generated/prisma/client";
 import { listProjectSummaries } from "@/lib/chat-project-api";
-import type { ToolDefinition, ToolRun } from "@/lib/chat-tools";
+import type { DraftRef, ToolDefinition, ToolRun } from "@/lib/chat-tools";
 import { rankCandidates, type ContextRanker } from "@/lib/context-ranking";
 import { extractCanvasSegments, parseCanvasSegments, searchableBlocks } from "@/lib/canvas-document";
 import { listChatAttachments } from "@/lib/note-attachments";
@@ -148,6 +148,7 @@ export function pageToolDefinitions({ vision = false }: { vision?: boolean } = {
 // 過ぎていれば何も作らずに終わる。
 export type ToolContext = AdapterContext & {
   drafts?: PageDrafts;
+  replacement?: DraftRef;
   rankContext?: ContextRanker;
   reviewDraft?: (draft: AdapterPage, original: AdapterPage | null, signal?: AbortSignal) => Promise<string | null>;
   autoApply?: boolean;
@@ -671,7 +672,7 @@ function withResultDetails(content: string, summary: Record<string, unknown> | u
 }
 
 // 種類ごとの操作のツール。対象のページを読み、版を確かめてからアダプターに提案を作らせる。
-async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext): Promise<ToolRun> {
+async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext, appendOnly = false): Promise<ToolRun> {
   const tool = adapter.edit!.tool.name;
   const raw = args(value);
   const pageId = typeof raw.noteId === "string" ? raw.noteId.trim().slice(0, 200) : "";
@@ -679,7 +680,7 @@ async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext): 
   if (!Number.isSafeInteger(raw.version)) return toolError("version must be the integer shown by read_note.");
   const staging = raw.draft === true || isDraftId(pageId) ? activeDrafts(ctx) : undefined;
   const existing = ctx.drafts?.forPage(pageId);
-  if (existing) return toolError(`This page has an open draft. Call read_note with noteId "${existing}" to continue it, or discard it before starting again.`);
+  if (existing && !ctx.replacement) return toolError(`This page has an open draft. Call read_note with noteId "${existing}" to continue it, or discard it before starting again.`);
   const loaded = await resolvePage(ctx, pageId, true);
   if (!loaded) return toolError("Page not found.", msg("Page not found"));
   const { page } = loaded;
@@ -710,7 +711,11 @@ async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext): 
     const warnings = Array.isArray(draft.summary?.warnings) ? draft.summary.warnings.filter((item): item is string => typeof item === "string") : [];
     return toolError(["The edits change nothing.", ...warnings].join(" "));
   }
-  if (staging) return staging.stage(adapter, { kind: "EDIT", page, draft, confirm }, ctx.signal);
+  if (ctx.replacement && (confirm || appendOnly) && !appendStrokes(page, { ...page, ...draft.proposed }, page)) {
+    if (draft.copiedFiles?.length) await discardStoredFiles(draft.copiedFiles);
+    return toolError("Only independent pen strokes can replace a draft after a concurrent board edit.", msg("Page changed since it was read"));
+  }
+  if (staging) return staging.stage(adapter, { kind: "EDIT", page, draft, confirm: confirm || appendOnly }, ctx.signal, ctx.replacement);
   return publishEdit(ctx, page, draft);
 }
 
@@ -892,6 +897,22 @@ const KIND_NAMES: Record<PageKind, string> = { note: "a note", whiteboard: "a wh
 // excludeMessageIds：再生成で置き換えられる発言。まだ表示中のまま残っているので、チャットの添付を扱うツールからは外す。
 export async function runPageTool(name: string, value: unknown, ctx: ToolContext): Promise<ToolRun> {
   try {
+    const { replacement } = ctx;
+    // Only the batch executor supplies this argument. Never interpret model
+    // parameters as permission to discard a different draft or publish it.
+    if (replacement !== undefined) {
+      const adapter = allAdapters().find(item => item.edit?.tool.name === name);
+      const raw = args(value);
+      if (!adapter || raw.draft !== true || !replacement || !Number.isSafeInteger(replacement.version)) {
+        return toolError("A replacement must be a new draft edit of the same saved page.");
+      }
+      if (ctx.signal?.aborted) return answerStopped();
+      const { base, appendOnly } = activeDrafts(ctx).read(replacement.noteId, replacement.version);
+      if (!base || base.kind !== adapter.kind || base.id !== input(value, "noteId")) {
+        return toolError("The draft does not belong to this page. Check the page and draft IDs.");
+      }
+      return await runEdit(adapter, value, ctx, Boolean(appendOnly));
+    }
     if (name === "search_notes") {
       const query = input(value, "query");
       if (query === null) return { content: "query must be a string.", isError: true, label: msg("Invalid page search") };

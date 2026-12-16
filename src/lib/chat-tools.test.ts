@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  MAX_TOOL_CALLS_PER_ROUND, MAX_TOOL_ROUNDS, isNearDeadline, isReadOnlyTool, readToolArguments, runToolCalls, toolStepsLeft, withBudgetNote,
-  type ToolCall, type ToolRun,
+  MAX_READ_CALLS_PER_ROUND, MAX_TOOL_CALLS_PER_ROUND, isReadOnlyTool, readToolArguments, runToolCalls,
+  type ToolCall, type ToolRun, type ToolRunner,
 } from "./chat-tools";
 import type { ToolOutcome } from "./answer-stats";
 
@@ -77,6 +77,40 @@ describe("runToolCalls", () => {
     expect(order.indexOf("end w1")).toBeLessThan(order.indexOf("start w2"));
   });
 
+  it("reads a changed target again after its write while unrelated reads continue", async () => {
+    const gate = deferred<ToolRun>();
+    const order: string[] = [];
+    let value = "before";
+    const run = vi.fn<ToolRunner>(async (name, input) => {
+      if (name === "propose_note_edit") {
+        const result = await gate.promise;
+        value = "after";
+        return result;
+      }
+      order.push((input as { noteId: string }).noteId);
+      return done(value);
+    });
+    const pending = runToolCalls([read("a", { noteId: "p1" }), write("w"), read("b", { noteId: "p1" }), read("c")], run, () => {});
+    await Promise.resolve();
+    expect(order).toEqual(["p1", "c"]);
+    gate.resolve(done("saved"));
+    const result = await pending;
+    expect(result.map(r => r.content)).toEqual(["before", "saved", "after", "before"]);
+  });
+
+  it("does not discard the old draft when the next edit cannot run", async () => {
+    const pending = [{ noteId: "draft:d", version: 2, kind: "note", pageId: "p1" }];
+    const discard = { id: "d", name: "finish_page_draft", input: { noteId: "draft:d", version: 2, action: "discard" } };
+    const edit = write("new", { noteId: "p1", version: 1, draft: true });
+    const run = vi.fn<ToolRunner>().mockResolvedValue(done());
+    const broken = await runToolCalls([discard, { ...edit, argumentsError: "incomplete" }], run, () => {}, { pending });
+    expect(broken.map(r => r.code)).toEqual(["replacement_failed", "invalid_args"]);
+    expect(run).not.toHaveBeenCalled();
+    const capped = await runToolCalls([read("a"), read("b"), read("c"), read("d"), discard, edit], run, () => {}, { pending });
+    expect(capped.slice(-2).map(r => r.code)).toEqual(["replacement_failed", "too_many"]);
+    expect(run.mock.calls.map(([name]) => name)).toEqual(Array(4).fill("read_note"));
+  });
+
   it("aborts a slow read and keeps its timeout error even if cancellation produces a partial result", async () => {
     const cancelled = vi.fn();
     const runs = await runToolCalls([read("c1")], (_name, _args, signal) => new Promise<ToolRun>(resolve => {
@@ -140,9 +174,9 @@ describe("runToolCalls", () => {
 
   it("answers calls beyond the per-round limit without running them", async () => {
     const runTool = vi.fn(async () => done());
-    const calls = Array.from({ length: MAX_TOOL_CALLS_PER_ROUND + 1 }, (_, index) => read(`c${index}`));
+    const calls = Array.from({ length: MAX_READ_CALLS_PER_ROUND + 1 }, (_, index) => read(`c${index}`));
     const runs = await runToolCalls(calls, runTool, () => {});
-    expect(runTool).toHaveBeenCalledTimes(MAX_TOOL_CALLS_PER_ROUND);
+    expect(runTool).toHaveBeenCalledTimes(MAX_READ_CALLS_PER_ROUND);
     expect(runs.at(-1)).toMatchObject({ isError: true, label: "Skipped tool call" });
     expect(runs.at(-1)!.content).toContain("Too many tool calls");
   });
@@ -163,7 +197,7 @@ describe("tool outcomes for the answer log", () => {
       read("c3", { noteId: "missing" }),
       read("c4", { noteId: "slow" }),
       { id: "c5", name: "read_note", input: {}, argumentsError: "Unexpected token" },
-      read("c6", { noteId: "over the limit" }),
+      write("c6", { noteId: "over the limit" }),
     ], runTool, () => {}, { readTimeoutMs: 10, outcomes });
     const byCode = (code?: string) => outcomes.filter((item) => item.code === code);
     expect(outcomes).toHaveLength(6);
@@ -177,30 +211,38 @@ describe("tool outcomes for the answer log", () => {
   });
 });
 
-describe("tool budget", () => {
-  it("reserves time for submission and explicitly distinguishes expired drafts from real proposals", () => {
-    const runs = [{ content: "draft", label: "Previewed", hasDrafts: true }];
-    expect(withBudgetNote(runs, { round: MAX_TOOL_ROUNDS - 3, wrapUp: false })[0].content).toContain("finish_page_draft");
-    expect(withBudgetNote(runs, { round: 1, wrapUp: true })[0].content).toContain("left unsubmitted");
-    expect(runs[0].content).toBe("draft");
-  });
-  it("adds the steps left to the last result once few are left, and the wrap-up note on the last step", () => {
-    const runs = [done("first"), { ...done("second"), images: [{ mimeType: "image/png" as const, base64: "AAAA" }] }];
-    expect(toolStepsLeft(0)).toBe(6);
-    expect(withBudgetNote(runs, { round: 0, wrapUp: false })).toBe(runs);
-    const hinted = withBudgetNote(runs, { round: 4, wrapUp: false });
-    expect(hinted[0].content).toBe("first");
-    expect(hinted[1].content).toBe("second\n\n(Tool steps left in this answer: 2)");
-    expect(hinted[1].images).toEqual(runs[1].images);
-    const last = withBudgetNote(runs, { round: 6, wrapUp: true });
-    expect(last[1].content).toContain("This was your last tool step for this answer.");
-    expect(withBudgetNote([], { round: 6, wrapUp: true })).toEqual([]);
+describe("read concurrency", () => {
+  it("starts queued reads as soon as any earlier read finishes", async () => {
+    const slow = deferred<ToolRun>();
+    const started: string[] = [];
+    const calls = Array.from({ length: MAX_TOOL_CALLS_PER_ROUND + 1 }, (_, index) => read(String(index)));
+    const batch = runToolCalls(calls, async (_, input) => {
+      const id = (input as { noteId: string }).noteId;
+      started.push(id);
+      return id === "0" ? slow.promise : done(id);
+    }, () => {});
+    try {
+      await vi.waitFor(() => expect(started).toContain(String(MAX_TOOL_CALLS_PER_ROUND)));
+    } finally {
+      slow.resolve(done("0"));
+    }
+    expect((await batch).map(r => r.content)).toEqual(calls.map(c => c.id));
   });
 
-  it("knows when the deadline is near and which tools only read", () => {
-    expect(isNearDeadline(undefined)).toBe(false);
-    expect(isNearDeadline(Date.now() + 30_000)).toBe(true);
-    expect(isNearDeadline(Date.now() + 120_000)).toBe(false);
+  it("accepts a second wave without increasing parallelism or reordering results", async () => {
+    let active = 0;
+    let peak = 0;
+    const calls = Array.from({ length: MAX_READ_CALLS_PER_ROUND }, (_, index) => read(String(index)));
+    const runs = await runToolCalls(calls, async (_, input) => {
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+      return done((input as { noteId: string }).noteId);
+    }, () => {});
+    expect(peak).toBe(MAX_TOOL_CALLS_PER_ROUND);
+    expect(runs.map(run => run.content)).toEqual(calls.map(call => call.id));
+  });
+  it("classifies page, file and preview reads separately from mutations", () => {
     expect(["search_notes", "list_pages", "list_projects", "read_note", "list_chat_attachments", "preview_page"].every(isReadOnlyTool)).toBe(true);
     expect(["propose_note_edit", "propose_slides_create"].some(isReadOnlyTool)).toBe(false);
   });

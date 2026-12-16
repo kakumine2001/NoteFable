@@ -1,13 +1,13 @@
 import { optionalEnv, requireEnv } from "@/lib/env";
 import { closeQuietly } from "@/lib/sse";
 import { INVALID_TOOL_RESPONSE_MESSAGE } from "@/lib/tool-markup-guard";
-import { readProviderStream, retryProviderRound } from "@/lib/provider-stream";
-import { retryableActivityId } from "@/lib/chat-activity";
+import { providerRounds, readProviderStream } from "@/lib/provider-stream";
+import { ToolBudget } from "@/lib/tool-budget";
 import type { ReasoningEffort } from "@/lib/models";
 import type { WebSearchMode } from "@/lib/web-search";
 import {
-  MAX_TOOL_ROUNDS, draftRoundLimit, MAX_WEB_SEARCHES_PER_ANSWER, STEP_LIMIT_MESSAGE, isNearDeadline, readToolArguments, runToolCalls,
-  toGeminiToolResult, withBudgetNote, type ToolCall, type ToolDefinition, type ToolRunner,
+  readToolArguments,
+  toGeminiToolResult, type ToolCall, type ToolDefinition, type ToolRunner,
 } from "@/lib/chat-tools";
 import { msg } from "@/lib/i18n/translate";
 import { addGeminiUsage, failureKind, noteRequestId, upstreamHooks, type AnswerStats } from "@/lib/answer-stats";
@@ -422,6 +422,7 @@ export class GeminiStreamTurn {
 export type GeminiStreamOptions = {
   deadlineAt?: number;
   stats?: AnswerStats;
+  budget?: ToolBudget;
 };
 
 // Gemini Interactions ストリームを読み、function_call があれば実行してステートレスに続行する。
@@ -430,17 +431,17 @@ export async function createGeminiStream(
   initialBody: GeminiRequestBody,
   runTool?: ToolRunner,
   signal?: AbortSignal,
-  { deadlineAt, stats }: GeminiStreamOptions = {},
+  { deadlineAt, stats, budget = new ToolBudget({ deadlineAt }) }: GeminiStreamOptions = {},
 ) {
   let body = initialBody;
   const abort = new AbortController();
   if (signal?.aborted) abort.abort();
   signal?.addEventListener("abort", () => abort.abort(), { once: true });
-  const request = () => {
+  const request = (requestSignal: AbortSignal) => {
     if (stats) stats.requests += 1;
-    return requestGemini(body, abort.signal, { deadlineAt, ...upstreamHooks(stats) });
+    return requestGemini(body, requestSignal, { deadlineAt, ...upstreamHooks(stats) });
   };
-  let response = await request();
+  const initial = await request(abort.signal);
   const encoder = new TextEncoder();
 
   return new ReadableStream<Uint8Array>({
@@ -449,56 +450,36 @@ export async function createGeminiStream(
       try {
         let answerText = "";
         let separateNextText = false;
-        let roundRetries = 0;
-        let finalRequest = false;
-        let webSearches = 0;
-
-        let limit = MAX_TOOL_ROUNDS;
-        for (let attempt = 0; attempt < limit; attempt++) {
-          let turn!: GeminiStreamTurn;
-          for (;;) {
-            turn = new GeminiStreamTurn(roundRetries ? `${attempt}-${roundRetries}` : String(attempt));
-            let visible = false;
-            const shown = new Set<string>();
+        let redirect: (() => void) | undefined;
+        const read = providerRounds({ provider: "gemini", initial, request, signal: abort.signal, send, deadlineAt, budget, stats });
+        for (;;) {
+          const turn = await read(async (response, attempt) => {
+            const turn = new GeminiStreamTurn(attempt.id);
             try {
-              try {
-                await readProviderStream<GeminiStreamEvent>("gemini", response.body, abort.signal, (upstream) => {
-                  for (const event of turn.push(upstream)) {
-                    const type = (event as { type?: string }).type;
-                    if (type === "response.output_text.delta" || type === "response.output_text.annotation.added") visible = true;
-                    if (type === "response.output_text.delta") {
-                      if (separateNextText) {
-                        send({ type: "response.output_text.delta", delta: "\n\n" });
-                        answerText += "\n\n";
-                        separateNextText = false;
-                      }
-                      answerText += (event as { delta: string }).delta;
+              await readProviderStream<GeminiStreamEvent>("gemini", response.body, attempt.signal, (upstream) => {
+                for (const event of turn.push(upstream)) {
+                  const type = (event as { type?: string }).type;
+                  if (type === "response.output_text.delta") {
+                    if (separateNextText) {
+                      send({ type: "response.output_text.delta", delta: "\n\n" });
+                      answerText += "\n\n";
+                      separateNextText = false;
                     }
-                    const activityId = retryableActivityId(event as Parameters<typeof retryableActivityId>[0]);
-                    if (activityId) shown.add(activityId);
-                    send(event);
+                    answerText += (event as { delta: string }).delta;
                   }
-                  return turn.completed;
-                });
-              } finally {
-                addGeminiUsage(stats, turn.usage);
-                noteRequestId(stats, turn.interactionId);
-              }
-              turn.finish();
-              break;
-            } catch (error) {
-              await retryProviderRound("gemini", error, {
-                signal: abort.signal, visible, round: attempt, roundRetries, deadlineAt, shown, send,
-                requestId: turn.interactionId ?? response.headers.get("x-goog-request-id") ?? undefined,
+                  attempt.emit(event);
+                }
+                return turn.completed;
               });
-              roundRetries += 1;
-              if (stats) stats.retries += 1;
-              response = await request();
+            } finally {
+              addGeminiUsage(stats, turn.usage);
+              noteRequestId(stats, turn.interactionId);
+              attempt.requestId = turn.interactionId ?? attempt.requestId;
             }
-          }
-
-          webSearches += turn.webSearchCount();
-          if (stats) stats.webSearches = webSearches;
+            turn.finish();
+            return turn;
+          }, redirect);
+          budget.recordSearches(turn.webSearchCount(), stats);
           const calls = turn.functionCalls();
           if (!calls.length) {
             if (turn.status === "requires_action") {
@@ -508,36 +489,33 @@ export async function createGeminiStream(
             return closeQuietly(controller);
           }
           if (!runTool) throw new Error(msg("The model requested an unavailable tool. Please retry."));
-          if (finalRequest || attempt >= limit - 1) throw new Error(STEP_LIMIT_MESSAGE);
-
-          const ran = await runToolCalls(calls, runTool, send, { signal: abort.signal, outcomes: stats?.tools });
+          const ran = await budget.execute(calls, runTool, send, abort.signal, stats);
           if (abort.signal.aborted) return closeQuietly(controller);
           if (ran.some(run => run.finishAnswer)) {
             send({ type: "response.completed" });
             return closeQuietly(controller);
           }
-          limit = draftRoundLimit(limit, ran);
-          const wrapUp = attempt >= limit - 2 || isNearDeadline(deadlineAt) || webSearches >= MAX_WEB_SEARCHES_PER_ANSWER;
-          const runs = withBudgetNote(ran, { round: attempt, wrapUp, limit });
-          const results: GeminiStep[] = runs.map((run, idx) => ({
-            type: "function_result",
-            call_id: calls[idx].id,
-            name: calls[idx].name,
-            result: toGeminiToolResult(run),
-            ...(run.isError ? { is_error: true } : {}),
-          }));
-
           separateNextText = Boolean(answerText.trim());
-          body = {
-            ...body,
-            generation_config: {
-              ...body.generation_config,
-              ...(body.tools?.length ? { tool_choice: wrapUp ? "none" : "auto" } : {}),
-            },
-            input: [...body.input, ...turn.replaySteps(), ...results],
+          const previous = body;
+          const replay = turn.replaySteps();
+          redirect = () => {
+            const results: GeminiStep[] = budget.annotate(ran).map((run, idx) => ({
+              type: "function_result",
+              call_id: calls[idx].id,
+              name: calls[idx].name,
+              result: toGeminiToolResult(run),
+              ...(run.isError ? { is_error: true } : {}),
+            }));
+            body = {
+              ...previous,
+              generation_config: {
+                ...previous.generation_config,
+                ...(previous.tools?.length ? { tool_choice: budget.final ? "none" : "auto" } : {}),
+              },
+              input: [...previous.input, ...replay, ...results],
+            };
           };
-          finalRequest = wrapUp;
-          response = await request();
+          redirect();
         }
       } catch (error) {
         if (abort.signal.aborted) return closeQuietly(controller);

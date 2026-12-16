@@ -134,7 +134,7 @@ export function createToolRunner({
   const reviewDraft = automatic && userRequest && canCorrectDraft ? draftReviewer(userRequest, canCorrectDraft) : undefined;
   let translator: Promise<Translate> | undefined;
   let imageBudget: ReturnType<typeof pageImageBudgetForInput> | undefined;
-  const run: ToolRunner = async (name, args, readSignal) => {
+  const run: ToolRunner = async (name, args, readSignal, replacement) => {
     if (editToolNames.has(name)) {
       const target = (args as { noteId?: unknown } | null)?.noteId;
       const pageId = typeof target === "string" ? target.trim().slice(0, 200) : "";
@@ -152,6 +152,7 @@ export function createToolRunner({
       ...(automatic && (deadlineAt ?? Infinity) - Date.now() > 2000 ? { rankContext } : {}),
       ...(reviewDraft ? { reviewDraft } : {}),
       drafts,
+      ...(replacement !== undefined ? { replacement } : {}),
       ...(describe ? { t: await (translator ??= loadMessages(uiLocale).then(createTranslator)) } : {}),
       sessionId,
       excludeMessageIds: replacedIds,
@@ -175,5 +176,5 @@ export function createToolRunner({
     }
     return drafts.pending ? { ...run, hasDrafts: true } : run;
   };
-  return Object.assign(run, { close: () => drafts.close() });
+  return Object.assign(run, { close: () => drafts.close(), pendingRefs: () => drafts.pendingRefs() });
 }

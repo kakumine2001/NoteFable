@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { restoreCompaction, serializeCompaction } from "./chat-compaction";
 import { AnthropicStreamTurn, anthropicMessagesUrl, anthropicUserId, buildAnthropicRequest, createAnthropicStream, extractAnthropicText, toAnthropicMessages } from "./anthropic-messages";
-import { MAX_TOOL_ROUNDS, STEP_LIMIT_MESSAGE } from "./chat-tools";
+import { MAX_TOOL_ROUNDS, MAX_WEB_SEARCHES_PER_ANSWER, STEP_LIMIT_MESSAGE } from "./chat-tools";
 import { UPSTREAM_ERROR_SENTENCES, UPSTREAM_RETRY } from "./upstream-fetch";
 import { newAnswerStats } from "./answer-stats";
 
@@ -439,11 +439,11 @@ describe("Claude stream reliability and budget", () => {
     expect(runTool).toHaveBeenCalledTimes(MAX_TOOL_ROUNDS - 1);
     const sent = bodies(fetchMock);
     expect(sent).toHaveLength(MAX_TOOL_ROUNDS);
-    expect(lastResult(sent[5])).toBe("page\n\n(Tool steps left in this answer: 2)");
-    expect(sent[6].tool_choice).toEqual({ type: "auto" });
-    expect(sent[7].tool_choice).toEqual({ type: "none" });
-    expect(sent[7].tools).toEqual(toolRequest().tools);
-    expect(lastResult(sent[7])).toContain("This was your last tool step for this answer.");
+    expect(lastResult(sent.at(-3)!)).toContain("At most 2 more working steps");
+    expect(sent.at(-2)!.tool_choice).toEqual({ type: "auto" });
+    expect(sent.at(-1)!.tool_choice).toEqual({ type: "none" });
+    expect(sent.at(-1)!.tools).toEqual(toolRequest().tools);
+    expect(lastResult(sent.at(-1)!)).toContain("This was your last tool step for this answer.");
     expect(output.filter((event) => event.type === "error")).toEqual([]);
     expect(output.at(-1)).toEqual({ type: "response.completed" });
   });
@@ -463,24 +463,24 @@ describe("Claude stream reliability and budget", () => {
 
   it("caps long web-search turns: wraps up without tools when no search is waiting", async () => {
     const fetchMock = vi.fn();
-    for (let round = 0; round < MAX_TOOL_ROUNDS - 1; round++) fetchMock.mockResolvedValueOnce(pauseTurn(round, false));
+    for (let round = 0; round < MAX_WEB_SEARCHES_PER_ANSWER; round++) fetchMock.mockResolvedValueOnce(pauseTurn(round, false));
     fetchMock.mockResolvedValueOnce(textTurn("Found it."));
     vi.stubGlobal("fetch", fetchMock);
     const output = await streamEvents(await createAnthropicStream(request("auto")));
     const sent = bodies(fetchMock);
-    expect(sent[6].tool_choice).toEqual({ type: "auto" });
-    expect(sent[7].tool_choice).toEqual({ type: "none" });
+    expect(sent.at(-2)!.tool_choice).toEqual({ type: "auto" });
+    expect(sent.at(-1)!.tool_choice).toEqual({ type: "none" });
     expect(output.at(-1)).toEqual({ type: "response.completed" });
   });
 
   it("caps long web-search turns: lets a waiting search finish, then fails with the step-limit sentence", async () => {
     const fetchMock = vi.fn();
-    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) fetchMock.mockResolvedValueOnce(pauseTurn(round, true));
+    for (let round = 0; round < MAX_WEB_SEARCHES_PER_ANSWER + 1; round++) fetchMock.mockResolvedValueOnce(pauseTurn(round, true));
     vi.stubGlobal("fetch", fetchMock);
     const output = await streamEvents(await createAnthropicStream(request("auto")));
     const sent = bodies(fetchMock);
-    expect(sent).toHaveLength(MAX_TOOL_ROUNDS);
-    expect(sent[7].tool_choice).toEqual({ type: "auto" });
+    expect(sent).toHaveLength(MAX_WEB_SEARCHES_PER_ANSWER + 1);
+    expect(sent.at(-1)!.tool_choice).toEqual({ type: "auto" });
     expect(output.at(-1)).toEqual({ type: "error", error: { message: STEP_LIMIT_MESSAGE } });
   });
 
