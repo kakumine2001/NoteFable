@@ -1,9 +1,39 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="28 32 176 176">
-  <path fill="#DCD2BE" d="M82 42c18-2 36-1 52 2 24 14 43 35 52 58 2 24 3 46 1 65-2 17-15 29-32 31-27 3-56 2-82-3-16-3-29-11-35-23 7-3 12-10 14-21 3-24 5-52 8-81 2-16 10-26 22-28Z" />
-  <path fill="#EAE3D4" d="M66 56c14-10 34-12 58-9-22 4-38 14-45 31-5 13-8 34-10 62-4-25-5-53-3-84Z" />
-  <path fill="#C3B59B" d="M41 174c14 6 33 10 56 12 28 2 56 1 82-5 4-1 7-3 9-6-4 13-16 22-33 24-27 3-56 2-82-3-15-3-26-10-32-22Z" />
-  <path fill="none" d="M82 42c18-2 36-1 52 2 24 14 43 35 52 58 2 24 3 46 1 65-2 17-15 29-32 31-27 3-56 2-82-3-16-3-29-11-35-23 7-3 12-10 14-21 3-24 5-52 8-81 2-16 10-26 22-28Z" stroke="#0F172A" stroke-width="8.5" stroke-linejoin="round" />
-  <path fill="#E8612C" d="M134 44c0 22 4 39 15 49 10 9 25 12 43 9-8-24-29-45-58-58Z" stroke="#0F172A" stroke-width="8.5" stroke-linejoin="round" />
-  <path fill="#0F172A" d="M99.5 125a6.5 6.5 0 0 1 6.5 6.5v11.0a6.5 6.5 0 0 1 -13.0 0v-11.0a6.5 6.5 0 0 1 6.5 -6.5Z" />
-  <path fill="#0F172A" d="M140.5 125a6.5 6.5 0 0 1 6.5 6.5v11.0a6.5 6.5 0 0 1 -13.0 0v-11.0a6.5 6.5 0 0 1 6.5 -6.5Z" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 330 330" width="330" height="330">
+  <defs>
+    <linearGradient id="paper" x2=".6" y2="1">
+      <stop stop-color="#fff9ef"/><stop offset="1" stop-color="#eadac4"/>
+    </linearGradient>
+    <linearGradient id="fold" x2=".9" y2=".5">
+      <stop stop-color="#ffa431"/><stop offset="1" stop-color="#ff6616"/>
+    </linearGradient>
+    <linearGradient id="blue" x2="1" y2="0">
+      <stop stop-color="#119aff"/><stop offset=".65" stop-color="#007aff"/><stop offset="1" stop-color="#0059cc"/>
+    </linearGradient>
+    <filter id="shadow" x="-.3" y="-.3" width="1.6" height="1.6">
+      <feGaussianBlur stdDeviation="4"/>
+    </filter>
+    <path id="body" d="M44 194 C65 193 79 174 94 143 L139 55 Q155 19 200 27 Q222 30 243 42 Q266 74 273 145 Q269 177 241 223 Q226 257 177 251 Q112 246 67 218 Q51 208 44 194Z"/>
+    <path id="corner" d="M242 42 Q280 78 284 146 C256 144 230 126 228 104 Q225 75 242 42Z"/>
+    <path id="pen" d="M-22 -43 V-144 Q-22 -162 -2 -162 H2 Q22 -162 22 -144 V-43 L0 0Z"/>
+  </defs>
+  <path fill="#fdf1e4" d="M0 0H330V330H0Z"/>
+  <g stroke="#06152e" stroke-width="11" stroke-linejoin="round" stroke-linecap="round">
+    <use href="#body" transform="translate(0 7)" filter="url(#shadow)" opacity=".22"/>
+    <use href="#body" fill="url(#paper)"/>
+    <path fill="#fffaf1" stroke="none" d="M90 166Q106 129 144 55Q159 22 209 36Q165 37 149 71Z"/>
+    <use href="#corner" transform="translate(-1 5)" filter="url(#shadow)" opacity=".24"/>
+    <use href="#corner" fill="url(#fold)"/>
+    <path d="M157 144l-5 14m46 -3 -5 14" stroke-width="19"/>
+    <path d="M40 272 C83 241 85 271 60 309 C90 265 122 250 108 289 C95 325 149 310 191 288" stroke="#007fff" stroke-width="13" fill="none"/>
+    <g transform="translate(188 292) rotate(39)" stroke-width="9">
+      <use href="#pen" transform="translate(5 5)" filter="url(#shadow)" opacity=".28"/>
+      <use href="#pen" fill="url(#blue)" stroke="none"/>
+      <path d="M-12 -107V-56" stroke="#7edaff" stroke-width="6"/>
+      <path d="M-22 -117V-144 Q-22 -162 -2 -162 H2 Q22 -162 22 -144V-117Z" fill="#fff"/>
+      <path d="M-21 -132H21" stroke-width="8"/>
+      <path d="M-22 -43 Q-14 -52 -8 -44 Q0 -53 7 -44 Q15 -52 22 -43 L0 0Z" fill="#ffe3ad" stroke-width="7"/>
+      <path d="M-9 -17 Q0 -22 9 -17L0 0Z" stroke="none" fill="#06152e"/>
+      <use href="#pen" fill="none"/>
+    </g>
+  </g>
 </svg>
