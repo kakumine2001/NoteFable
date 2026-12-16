@@ -10,6 +10,11 @@ on:
         required: false
         type: boolean
         default: false
+      icon_only:
+        description: "只同步应用图标，保留商店文案和其他图片"
+        required: false
+        type: boolean
+        default: false
       hold:
         description: "只在勾选 apply 时有效：这次提交不送审（changesNotSentForReview），之后在 Play Console 里手动送审。不保证一直扣住：之后不带 hold 的提交（包括下一次 Android 版本发布）可能把它一起送审"
         required: false
@@ -44,6 +49,7 @@ jobs:
         env:
           ALPHA_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.ALPHA_PLAY_SERVICE_ACCOUNT_JSON }}
           APPLY: ${{ inputs.apply }}
+          ICON_ONLY: ${{ inputs.icon_only }}
           HOLD: ${{ inputs.hold }}
         run: |
           set -euo pipefail
@@ -59,6 +65,10 @@ jobs:
             fi
           elif [[ "$HOLD" == "true" ]]; then
             echo "::notice::hold has no effect without apply."
+          fi
+          if [[ "$ICON_ONLY" == "true" ]]; then
+            mode+=(--icon-only)
+            title+=" (icon only)"
           fi
           status=0
           python3 scripts/release/play-store-listing.py "${mode[@]}" 2>&1 | tee "$report" || status=$?

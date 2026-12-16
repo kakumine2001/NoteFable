@@ -849,6 +849,7 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="validate the document and images only (no network)")
     mode.add_argument("--apply", action="store_true", help="commit the changes (default: dry run)")
+    parser.add_argument("--icon-only", action="store_true", help="sync only the default listing icon")
     parser.add_argument("--hold", action="store_true", help="with --apply: don't send them for review in this commit")
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[2])
     args = parser.parse_args(argv)
@@ -861,6 +862,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         texts = load_texts(args.repo_root)
         images = load_images(args.repo_root)
+        if args.icon_only:
+            key = (DEFAULT_LANGUAGE, "icon")
+            texts = {}
+            images = {key: images[key]}
         if args.check:
             print_check(texts, images)
             return 0

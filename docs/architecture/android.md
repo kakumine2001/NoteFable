@@ -48,6 +48,7 @@ Drive 规则：
 ## Google Play 商店资料写入
 
 - 工作流：[`.github/workflows/play-store-listing.yml`](../../.github/workflows/play-store-listing.yml)（Google Play store listing），脚本 [`scripts/release/play-store-listing.py`](../../scripts/release/play-store-listing.py)（只用 Python 标准库和 openssl）。只能手动运行（Actions → Run workflow，限 `main`），`play-publish` 里的 `ALPHA_PLAY_SERVICE_ACCOUNT_JSON`（服务账号 `play-release`）只给访问 Google 的那一步。日志是公开的：脚本不打印密钥、账号邮箱和令牌。
+- 仅更换应用图标时勾选 `icon_only`（本地参数 `--icon-only`），只同步 en-US 图标，保留其他图片和文案。`apply` 和 `hold` 的送审行为不变。
 - 内容来源：应用名、简短说明、完整说明取自 [docs/play-store/listing.md](../play-store/listing.md)（18 个 Play 语言，es-419 和 es-ES 共用一节）；`mobile/android/play-store/` 的 `icon-512.png` 和 `feature-graphic-1024x500.png` 只传到默认语言 en-US；`screenshots/*.png`（en-US）及 `screenshots/<lang>/*.png`（其余 16 种语言，`es/` 由 `es-419` 和 `es-ES` 共用）按文件名排序上传到各自语言，没有本地截图目录的语言沿用默认语言。本地化大标题截图由 `scripts/release/gen-localized-store-screenshots.py` 根据 `scripts/release/store-screenshot-captions.json` 生成。
 - 默认 **dry run**：开一个编辑（edit），读取，按语言列出差异（同时写进 job summary），然后删掉编辑，不提交。
 - 勾选 `apply`：只写有差异的文字和图片，校验后提交；任何一步失败就删掉整个编辑，什么都不改。**提交就是送审**：改动进入 Google 审核，Console 里已经待送审的改动会一起送；托管发布（Managed publishing）关闭时审核通过就上线。没有差异时不提交。提交前脚本会拉取 `main`，检出的商店文档或图片和 `main` 现在的不一样就拒绝（拉取失败也拒绝），不向 Google 发任何请求：“Re-run jobs” 和排队等待的运行用的还是触发时的提交，要重新 Run workflow，不要 re-run。Google 里已经有改动在审核中时提交失败（`ERROR_IF_IN_REVIEW`，不取消正在进行的审核，例如版本审核），等审完再重新 Run workflow。提交时遇到服务器错误或断网，结果不明，先看 Console 的“发布概览”再重跑。

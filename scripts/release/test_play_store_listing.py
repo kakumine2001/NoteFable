@@ -294,6 +294,13 @@ class ImageTests(Base):
         self.assertIn("18 languages", output.getvalue())
         self.assertIn("(same text as es-ES)", output.getvalue())
 
+    def test_icon_only_excludes_all_copy_and_other_images(self) -> None:
+        with mock.patch.object(play, "print_check") as report:
+            self.assertEqual(play.main(["--check", "--icon-only", "--repo-root", str(REPO_ROOT)]), 0)
+        texts, images = report.call_args.args
+        self.assertEqual(texts, {})
+        self.assertEqual(list(images), [("en-US", "icon")])
+
     def test_hold_needs_apply(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             play.main(["--hold"])
@@ -718,7 +725,8 @@ class RepositorySetupTests(unittest.TestCase):
         self.assertIn("environment: play-publish", text)
         self.assertIn("permissions:\n  contents: read\n", text)
         self.assertEqual(text.count("secrets."), 1)
-        self.assertEqual(len(re.findall(r"default: false", text)), 2)
+        self.assertEqual(len(re.findall(r"default: false", text)), 3)
+        self.assertIn('mode+=(--icon-only)', text)
 
     def test_listing_syncs_and_releases_never_run_at_the_same_time(self) -> None:
         # Opening an edit invalidates the same account's earlier one.
