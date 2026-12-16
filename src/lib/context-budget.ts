@@ -1,7 +1,7 @@
 import { systemNote } from "@/lib/chat-turn-context";
 import { UPSTREAM_ERROR_SENTENCES, UpstreamError, type UpstreamProvider } from "@/lib/upstream-fetch";
 
-// 圧縮（compaction）の無いモデル（DeepSeek）で、会話がモデルのコンテキストに収まるように古い履歴を外す。
+// 圧縮（compaction）の無いモデル（DeepSeek / Gemini）で、会話がモデルのコンテキストに収まるように古い履歴を外す。
 // トークン数は文字数から多めに見積もる（ASCII はおよそ 4 字で 1 トークンより多め、CJK などは 1 字 1 トークン、画像は 1 枚あたり固定）。
 // 外すのは古い方から 10 件ずつ（毎回少しずつずれるとプロンプトキャッシュが効かないため）。今回の発言は決して外さない。
 
@@ -53,17 +53,22 @@ export function estimateItemTokens(item: InputItem) {
 export const DROPPED_HISTORY_NOTE = systemNote(["Earlier messages in this chat were left out because the conversation is too long for this model; ask the user if you need something from them."]);
 
 // 収まるように古い履歴を外す。今回の発言だけでも収まらなければ UpstreamError（context_too_long）で失敗にする。
-export function fitHistory({ history, current, fixedTokens, contextWindow, maxOutputTokens, provider }: {
+export function fitHistory({ history, current, currentWithoutHistoryImages, fixedTokens, contextWindow, maxOutputTokens, provider }: {
   history: InputItem[];
   current: InputItem;
-  // システム指示とツール定義の見積もり。
+  currentWithoutHistoryImages?: InputItem;
+  // システム指示、ツール定義と末尾の注記の見積もり。
   fixedTokens: number;
   contextWindow: number;
   maxOutputTokens: number;
   provider: UpstreamProvider;
-}): { history: InputItem[]; dropped: number } {
+}): { history: InputItem[]; current: InputItem; dropped: number } {
   const budget = contextWindow - reservedTokens(contextWindow, maxOutputTokens) - fixedTokens;
-  const currentTokens = estimateItemTokens(current);
+  let currentTokens = estimateItemTokens(current);
+  if (currentTokens > budget && currentWithoutHistoryImages) {
+    current = currentWithoutHistoryImages;
+    currentTokens = estimateItemTokens(current);
+  }
   if (currentTokens > budget) {
     // 今回の発言（大きな添付）だけで入りきらない。新しい会話にしても同じなので、添付を減らすよう伝える。
     throw new UpstreamError({
@@ -73,7 +78,7 @@ export function fitHistory({ history, current, fixedTokens, contextWindow, maxOu
   }
   const sizes = history.map(estimateItemTokens);
   const total = (start: number) => sizes.slice(start).reduce((sum, size) => sum + size, 0);
-  if (currentTokens + total(0) <= budget) return { history, dropped: 0 };
+  if (currentTokens + total(0) <= budget) return { history, current, dropped: 0 };
   const noteTokens = estimateItemTokens({ role: "user", content: DROPPED_HISTORY_NOTE });
   let start = 0;
   while (start < history.length) {
@@ -82,5 +87,7 @@ export function fitHistory({ history, current, fixedTokens, contextWindow, maxOu
     while (start < history.length && history[start].role !== "user") start += 1;
     if (currentTokens + noteTokens + total(start) <= budget) break;
   }
-  return { history: [{ role: "user", content: DROPPED_HISTORY_NOTE }, ...history.slice(start)], dropped: start };
+  const kept = history.slice(start);
+  if (currentTokens + noteTokens <= budget) kept.unshift({ role: "user", content: DROPPED_HISTORY_NOTE });
+  return { history: kept, current, dropped: start };
 }

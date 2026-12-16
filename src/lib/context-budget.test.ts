@@ -26,7 +26,7 @@ describe("fitHistory", () => {
 
   it("keeps the whole history when it fits", () => {
     const history = conversation(3, 100);
-    expect(fitHistory({ ...base, fixedTokens: padding(10_000), history, current: turn("user", 100) })).toEqual({ history, dropped: 0 });
+    expect(fitHistory({ ...base, fixedTokens: padding(10_000), history, current: turn("user", 100) })).toEqual({ history, current: turn("user", 100), dropped: 0 });
   });
 
   it("drops the oldest messages in chunks behind a note and keeps the current turn", () => {
@@ -39,6 +39,29 @@ describe("fitHistory", () => {
     // 次の発言で履歴が 2 件増えても、外す位置は同じ（キャッシュが効く）。
     const next = fitHistory({ ...base, fixedTokens: padding(25_000), history: [...history, turn("user", 1_000), turn("assistant", 1_000)], current: turn("user", 1_000) });
     expect(next.dropped).toBe(fitted.dropped);
+  });
+
+  it("drops an image-only result with its note, without charging for the base64 string", () => {
+    const image = { type: "input_image", image_url: "data:image/png;base64," + "A".repeat(100_000) };
+    const current = turn("user", 50);
+    const history = [{ role: "user", content: [{ type: "input_text", text: "generated image" }, image] }];
+    const budget = estimateItemTokens(history[0]) + estimateItemTokens(current);
+    expect(budget).toBeLessThan(IMAGE_TOKEN_ESTIMATE + 100);
+    expect(fitHistory({ ...base, history, current, fixedTokens: padding(budget) }).history).toEqual(history);
+    expect(fitHistory({ ...base, history, current, fixedTokens: padding(budget - 1) }).history)
+      .toEqual([{ role: "user", content: DROPPED_HISTORY_NOTE }]);
+  });
+
+  it("keeps the current upload and adjusts the visibility note if only the carried image would overflow", () => {
+    const image = { type: "input_image", image_url: "data:image/png;base64,AA==" };
+    const user = [{ type: "input_text", text: "compare" }, { ...image, image_url: "data:image/png;base64,AQ==" }];
+    const current = { role: "user", content: [{ type: "input_text", text: "visible" }, image, ...user] };
+    const currentWithoutHistoryImages = { role: "user", content: [{ type: "input_text", text: "not visible" }, ...user] };
+    const args = { ...base, current, currentWithoutHistoryImages, history: conversation(2, 1000) };
+    expect(fitHistory({ ...args, fixedTokens: padding(6500) }).current).toEqual(current);
+    const budget = estimateItemTokens(currentWithoutHistoryImages);
+    expect(fitHistory({ ...args, fixedTokens: padding(budget) })).toEqual({ current: currentWithoutHistoryImages, dropped: 4, history: [] });
+    expect(() => fitHistory({ ...args, fixedTokens: padding(budget - 1) })).toThrow(UpstreamError);
   });
 
   it("starts the kept history at a user message", () => {
@@ -71,7 +94,7 @@ describe("fitHistory", () => {
     expect(reservedTokens(128_000, 8_192)).toBe(8_192 + 25_600);
     for (const contextWindow of [128_000, 200_000]) {
       const history = conversation(3, 1_000);
-      expect(fitHistory({ history, current: turn("user", 100), fixedTokens: 5_000, contextWindow, maxOutputTokens: 64_000, provider: "openai" })).toEqual({ history, dropped: 0 });
+      expect(fitHistory({ history, current: turn("user", 100), fixedTokens: 5_000, contextWindow, maxOutputTokens: 64_000, provider: "openai" })).toEqual({ history, current: turn("user", 100), dropped: 0 });
     }
   });
 });

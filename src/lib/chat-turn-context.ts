@@ -3,7 +3,7 @@ import type { PageKind } from "@/lib/page-kinds";
 
 // チャットの入力に NoteFable が書き足す、モデル向けの短い注記と日時の文。
 // 注記は必ず利用者の発言（user）側に置き、モデルの回答（assistant）には足さない（回答に印を真似されないように）。
-// 履歴の注記は答えた時点で決まる事実だけで作り、毎回同じ文になるようにする（プロンプトキャッシュを崩さない）。
+// 履歴の注記は回答時の事実と実際に送る画像だけで決める（プロンプトキャッシュを崩さない）。
 // 変わる情報（今の時刻・提案の今の状態）は、今回の発言の末尾にだけ付ける turnTail に入れ、保存も履歴への再送もしない。
 
 // 利用者が書いた文ではないことを示す印。システム指示（buildInstructions）でこの印の意味を説明する。
@@ -56,10 +56,29 @@ function listProposals(facts: readonly ProposalFact[], max: number, describe: (f
 
 const proposalNoun = (count: number) => (count === 1 ? "this proposal" : "these proposals");
 
+type ReplyFacts = {
+  generated: number;
+  attached: number;
+  interrupted: boolean;
+  proposals: readonly ProposalFact[];
+};
+
+function generatedImageNote(lead: string, { generated, attached }: ReplyFacts) {
+  if (generated === 1) {
+    return `${lead} a generated image. ` + (attached
+      ? "It is attached below and visible to you. It can also be edited by reference."
+      : "Its pixels are not visible to you, but the image can be edited by reference.");
+  }
+  const visible = attached ? `${attached} of them ${attached === 1 ? "is" : "are"} attached below and visible to you.` : "Their pixels are not visible to you.";
+  const missing = attached > 0 && attached < generated ? " The rest are not visible to you." : "";
+  return `${lead} ${generated} generated images. ${visible}${missing} They can be edited by reference.`;
+}
+
 // 本文のある前の回答について、次の発言の先頭に足す注記。足すことが無ければ null。
-export function previousReplyNote({ image, interrupted, proposals }: { image?: boolean; interrupted: boolean; proposals: readonly ProposalFact[] }) {
+export function previousReplyNote(facts: ReplyFacts) {
+  const { generated, interrupted, proposals } = facts;
   const sentences: string[] = [];
-  if (image) sentences.push("Your previous reply included a generated image. Its pixels are not visible to you, but the image can be edited by reference.");
+  if (generated) sentences.push(generatedImageNote("Your previous reply included", facts));
   if (interrupted) sentences.push("Your previous reply was interrupted before it finished.");
   if (proposals.length) {
     sentences.push(`Your previous reply made ${proposalNoun(proposals.length)}, shown to the user as cards: ${listProposals(proposals, MAX_NOTE_PROPOSALS, describeProposal)}.`);
@@ -68,8 +87,9 @@ export function previousReplyNote({ image, interrupted, proposals }: { image?: b
 }
 
 // 本文の無い回答（画像モードの画像だけ・提案だけ・本文の前の失敗）は回答として送らず、答えた発言の後ろにこの注記を足す。
-export function blankReplyNote({ image, interrupted, proposals }: { image: boolean; interrupted: boolean; proposals: readonly ProposalFact[] }) {
-  if (image) return systemNote(["This message was answered with a generated image. Its pixels are not visible to you, but the image can be edited by reference."]);
+export function blankReplyNote(facts: ReplyFacts) {
+  const { generated, interrupted, proposals } = facts;
+  if (generated) return systemNote([generatedImageNote("This message was answered with", facts)]);
   if (proposals.length) {
     return systemNote([
       `Your reply to this message had no text and only made ${proposalNoun(proposals.length)}, shown to the user as cards: ${listProposals(proposals, MAX_NOTE_PROPOSALS, describeProposal)}.`,
@@ -159,17 +179,21 @@ export function uiLanguageLine(locale: Locale) {
   return `The user's app interface language is ${name}. Reply in the language the user writes in; when a message gives no clear sign of one (a very short message, code, quoted or pasted text, or a fixed instruction sent by an app button), reply in ${name}.`;
 }
 
-type InputPart = { type: string; text?: string; [key: string]: unknown };
+export type ImagePart = { type: "input_image"; image_url: string };
+export type ReplyNote = { text: string; images: ImagePart[] };
+type Note = string | ReplyNote | null;
+
+function noteParts(note?: Note) {
+  if (!note) return [];
+  const { text, images } = typeof note === "string" ? { text: note, images: [] } : note;
+  return [{ type: "input_text", text }, ...images];
+}
 
 // user の発言の中身（文字列または Responses の input パート）の前後に注記のパートを足す。足すものが無ければそのまま返す。
-export function withNotes(content: unknown, { before, after }: { before?: string | null; after?: string | null }): unknown {
+export function withNotes(content: unknown, { before, after }: { before?: Note; after?: Note }): unknown {
   if (!before && !after) return content;
-  const parts: InputPart[] = typeof content === "string"
+  const parts: unknown[] = typeof content === "string"
     ? [{ type: "input_text", text: content }]
-    : Array.isArray(content) ? (content as InputPart[]) : [];
-  return [
-    ...(before ? [{ type: "input_text", text: before }] : []),
-    ...parts,
-    ...(after ? [{ type: "input_text", text: after }] : []),
-  ];
+    : Array.isArray(content) ? content : [];
+  return [...noteParts(before), ...parts, ...noteParts(after)];
 }

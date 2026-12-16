@@ -7,7 +7,7 @@ import type { ToolRunner } from "@/lib/chat-tools";
 import type { AttachedContextNote } from "@/lib/chat-attached-notes";
 import type { ProjectContext } from "@/lib/chat-project-context";
 import type { ModelProvider } from "@/lib/models";
-import { MAX_CLAUDE_IMAGE_TOTAL_BYTES, MAX_GEMINI_IMAGE_TOTAL_BYTES } from "@/lib/upload-limits";
+import { MAX_CLAUDE_IMAGE_TOTAL_BYTES, MAX_DEEPSEEK_IMAGE_TOTAL_BYTES, MAX_GEMINI_IMAGE_TOTAL_BYTES } from "@/lib/upload-limits";
 import { isCanvasKind, type PageKind } from "@/lib/page-kinds";
 import { createTranslator, msg, type Translate } from "@/lib/i18n/translate";
 import type { Locale } from "@/lib/i18n/locale";
@@ -63,7 +63,7 @@ type ImageInput = { provider: ModelProvider; messages: { content: unknown }[] };
 export async function pageImageBudgetForInput({ provider, messages }: ImageInput) {
   if (provider === "openai") return createPageImageBudget();
   let bytes = provider === "gemini" ? MAX_GEMINI_IMAGE_TOTAL_BYTES :
-    provider === "anthropic" ? MAX_CLAUDE_IMAGE_TOTAL_BYTES : 30 * 1024 * 1024;
+    provider === "anthropic" ? MAX_CLAUDE_IMAGE_TOTAL_BYTES : MAX_DEEPSEEK_IMAGE_TOTAL_BYTES;
   // 画像が多いと、ツールの結果を含めた全画像に、より小さい寸法の上限が適用される。
   const edge = provider === "anthropic" ? 3000 : 4096;
   let count = 0;
