@@ -104,6 +104,98 @@ describe("VoiceMicButton, VoiceRecordingBar and useVoiceInput", () => {
     vi.unstubAllGlobals();
   });
 
+  function mockLive() {
+    const send = vi.fn();
+    const disconnect = vi.fn();
+    const socket = { readyState: 1, bufferedAmount: 0, send, close: disconnect,
+      onopen: () => {}, onclose: () => {}, onmessage: vi.fn<(event: { data: string }) => void>() };
+    const port = {
+      onmessage: vi.fn<(event: { data: ArrayBuffer | null }) => void>(),
+      postMessage() { this.onmessage({ data: null }); },
+    };
+    vi.stubGlobal("AudioContext", class extends Meter {
+      state = "running";
+      sampleRate = 48000;
+      audioWorklet = { addModule: vi.fn() };
+    });
+    vi.stubGlobal("AudioWorkletNode", class {
+      port = port;
+      connect() {}
+      disconnect() {}
+    });
+    vi.stubGlobal("WebSocket", class {
+      static OPEN = 1;
+      constructor() { return socket; }
+    });
+    const setup = { inputAudioTranscription: { mode: "VERBATIM" } };
+    upload.mockResolvedValueOnce(Response.json({ url: "wss://generativelanguage.googleapis.com/ws?token=test", setup }));
+    const receive = (message: object) => socket.onmessage({ data: JSON.stringify(message) });
+    const content = (serverContent: object) => act(async () => receive({ serverContent }));
+    return { socket, setup, port, send, disconnect, receive, content };
+  }
+
+  it("buffers PCM before setup, previews without writing and inserts only appended finals on confirmation", async () => {
+    const { socket, setup, port, send, disconnect, receive, content } = mockLive();
+    await start();
+    expect(upload).toHaveBeenCalledWith("/api/transcribe/live", expect.objectContaining({ method: "POST" }));
+    expect(upload.mock.calls[0][1].body).toBeUndefined();
+    port.onmessage({ data: new Uint8Array([0, 1]).buffer });
+    socket.onopen();
+    expect(send.mock.calls).toEqual([[JSON.stringify({ setup })]]);
+    receive({ setupComplete: {} });
+    expect(JSON.parse(send.mock.calls[1][0])).toEqual({
+      realtimeInput: { audio: { mimeType: "audio/pcm;rate=16000", data: "AAE=" } },
+    });
+    await content({ inputTranscription: { text: "dark" }, turnComplete: true });
+    await content({ interimInputTranscription: { text: " blue" } });
+    await content({ interimInputTranscription: { text: " grey" } });
+    expect(button(".voice-preview").textContent).toBe("dark grey");
+    expect(input().value).toBe("a red tree");
+    await confirm();
+    expect(JSON.parse(send.mock.calls.at(-1)![0])).toEqual({ realtimeInput: { audioStreamEnd: true } });
+    await content({ inputTranscription: { text: " green" }, turnComplete: true });
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(input().value).toBe("a dark green tree");
+    expect(disconnect).toHaveBeenCalledOnce();
+    expect(upload).toHaveBeenCalledOnce();
+  });
+
+  it("cancels live previews and discards late final text", async () => {
+    const { receive, content, disconnect } = mockLive();
+    await start();
+    receive({ setupComplete: {} });
+    await content({ interimInputTranscription: { text: "green" } });
+    await cancel();
+    await content({ inputTranscription: { text: "green" } });
+    expect(button(".voice-preview")).toBeNull();
+    expect(input().value).toBe("a red tree");
+    expect(disconnect).toHaveBeenCalledOnce();
+    expect(upload).toHaveBeenCalledOnce();
+  });
+
+  it("keeps interrupted partial text for confirmation without a second charge", async () => {
+    const { socket, receive, content } = mockLive();
+    await start();
+    receive({ setupComplete: {} });
+    await content({ interimInputTranscription: { text: "blue" } });
+    await act(async () => socket.onclose());
+    expect(input().value).toBe("a red tree");
+    expect(button('[role="alert"]')).toBeTruthy();
+    await confirm();
+    expect(input().value).toBe("a blue tree");
+    expect(upload).toHaveBeenCalledOnce();
+  });
+
+  it("uses the original recording if live tokens are unavailable", async () => {
+    mockLive();
+    upload.mockReset().mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ text: "green" }));
+    await start();
+    await confirm();
+    expect(upload.mock.calls.map(([url]) => url)).toEqual(["/api/transcribe/live", "/api/transcribe"]);
+    expect(input().value).toBe("a green tree");
+  });
+
   it("renders no microphone on the server, unsupported clients or while streaming", async () => {
     expect(renderToString(<Composer />)).not.toContain("voice-mic");
     expect(button(".voice-mic").getAttribute("aria-label")).toBe("Voice input");
