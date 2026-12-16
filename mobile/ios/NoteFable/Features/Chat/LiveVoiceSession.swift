@@ -8,13 +8,14 @@ final class LiveVoiceSession {
     private let setup: String
     private var transcript = LiveTranscript()
     private var deadline: Task<Void, Never>?
+    private var speaking = false
     private var ending = false
     private var finishing = false
     private var timedOut = false
 
     func finishRequested() {
         finishing = true
-        expire(after: 15)
+        expire(after: .seconds(15))
     }
 
     init(ticket: LiveDictationTicket) {
@@ -28,10 +29,10 @@ final class LiveVoiceSession {
         session.invalidateAndCancel()
     }
 
-    private func expire(after seconds: Int) {
+    private func expire(after delay: Duration) {
         deadline?.cancel()
         deadline = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+            do { try await Task.sleep(for: delay) } catch { return }
             self?.timedOut = true
             self?.close()
         }
@@ -40,7 +41,7 @@ final class LiveVoiceSession {
     func run(_ frames: AsyncThrowingStream<Data, Error>, preview: @escaping @MainActor (String) -> Void) async throws -> String {
         defer { close() }
         socket.resume()
-        if !finishing { expire(after: 12) }
+        if !finishing { expire(after: .seconds(12)) }
         try await socket.send(.string(setup))
         let ready = try await receive()
         guard ready["setupComplete"] != nil else { throw URLError(.badServerResponse) }
@@ -49,11 +50,18 @@ final class LiveVoiceSession {
             do {
                 while !Task.isCancelled {
                     let message = try await receive()
+                    if let activity = message["voiceActivity"]?["type"]?.stringValue {
+                        speaking = activity == "ACTIVITY_START"
+                        if ending { expire(after: speaking ? .seconds(6) : .milliseconds(1200)) }
+                    }
                     guard let content = message["serverContent"] else { continue }
                     transcript.receive(content)
                     preview(transcript.preview)
-                    if ending, content["turnComplete"]?.boolValue == true, transcript.interim.isEmpty {
-                        return
+                    if content["inputTranscription"] != nil {
+                        speaking = false
+                        if ending { expire(after: .milliseconds(500)) }
+                    } else if ending, content["interimInputTranscription"] != nil {
+                        expire(after: .seconds(6))
                     }
                 }
             } catch {
@@ -76,12 +84,12 @@ final class LiveVoiceSession {
             ending = true
             try await socket.send(.string(#"{"realtimeInput":{"audioStreamEnd":true}}"#))
             // Silence after an already completed turn may produce no further events.
-            expire(after: 4)
+            expire(after: speaking || !transcript.interim.isEmpty ? .seconds(6) : .milliseconds(1800))
             try await reader.value
             return transcript.final
         } catch {
             try Task.checkCancellation()
-            if timedOut && ending && transcript.interim.isEmpty { return transcript.final }
+            if timedOut && ending && !speaking && transcript.interim.isEmpty { return transcript.final }
             throw error
         }
     }

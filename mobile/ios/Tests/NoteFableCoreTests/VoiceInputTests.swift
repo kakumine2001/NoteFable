@@ -157,6 +157,14 @@ extension VoiceInputTests {
         XCTAssertEqual(transcript.interim, "")
     }
 
+    func testLiveEnglishSentencesWithoutProviderWhitespace() {
+        var transcript = LiveTranscript()
+        for phrase in ["One.", "Two."] {
+            transcript.receive(.object(["inputTranscription": .object(["text": .string(phrase)])]))
+        }
+        XCTAssertEqual(transcript.final, "One. Two.")
+    }
+
     func testLiveTicketAndFallbackBoundary() async throws {
         let transport = FakeTransport()
         let api = makeApi(transport)

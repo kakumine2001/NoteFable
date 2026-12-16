@@ -35,11 +35,11 @@ extension NoteFableApi {
 struct LiveTranscript: Equatable, Sendable {
     private(set) var final = ""
     private(set) var interim = ""
-    var preview: String { final + interim }
+    var preview: String { mergeTranscribedText(final, interim).text }
 
     mutating func receive(_ content: JSONValue) {
         if let text = content["inputTranscription"]?["text"]?.stringValue {
-            final += text
+            final = mergeTranscribedText(final, text).text
             interim = ""
         }
         if let text = content["interimInputTranscription"]?["text"]?.stringValue {
