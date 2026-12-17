@@ -126,21 +126,10 @@ function ContextChips({ files, notes }: { files: ContextFile[]; notes: ContextNo
   if (!total) return null;
   const limit = showAll ? total : VISIBLE_SOURCES;
   const hidden = Math.max(0, total - limit);
-  const shownFiles = files.slice(0, limit);
-  const shownNotes = notes.slice(0, Math.max(0, limit - shownFiles.length));
+  const shownNotes = notes.slice(0, limit);
+  const shownFiles = files.slice(0, Math.max(0, limit - shownNotes.length));
   return (
     <div className="chat-activity-sources">
-      {shownFiles.map((file) => (
-        <span
-          key={file.id}
-          className="chat-activity-chip"
-          title={file.truncated ? t("{title} (only the beginning was shared)", { title: file.filename }) : file.filename}
-        >
-          <FileText size={11} strokeWidth={2} aria-hidden="true" />
-          <span>{file.filename}</span>
-          {file.truncated && <span className="chat-context-partial">{t("partial")}</span>}
-        </span>
-      ))}
       {shownNotes.map((note) => (
         <button
           key={note.id}
@@ -155,6 +144,17 @@ function ContextChips({ files, notes }: { files: ContextFile[]; notes: ContextNo
           <span className={isUntitledPageTitle(note.title) ? "is-untitled" : undefined}>{displayPageTitle(note.title, t, note.kind)}</span>
           {note.truncated && <span className="chat-context-partial">{t("partial")}</span>}
         </button>
+      ))}
+      {shownFiles.map((file) => (
+        <span
+          key={file.id}
+          className="chat-activity-chip"
+          title={file.truncated ? t("{title} (only the beginning was shared)", { title: file.filename }) : file.filename}
+        >
+          <FileText size={11} strokeWidth={2} aria-hidden="true" />
+          <span>{file.filename}</span>
+          {file.truncated && <span className="chat-context-partial">{t("partial")}</span>}
+        </span>
       ))}
       {hidden > 0 && (
         <button type="button" className="chat-activity-chip chat-context-chip" onClick={() => setShowAll(true)}>

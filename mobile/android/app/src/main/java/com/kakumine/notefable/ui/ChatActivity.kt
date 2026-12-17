@@ -376,16 +376,9 @@ private fun ContextChips(files: List<ContextFile>, notes: List<ContextNote>, onO
     var showAll by rememberSaveable { mutableStateOf(false) }
     val limit = if (showAll) total else VISIBLE_SOURCES
     val hidden = maxOf(0, total - limit)
-    val shownFiles = files.take(limit)
-    val shownNotes = notes.take(maxOf(0, limit - shownFiles.size))
+    val shownNotes = notes.take(limit)
+    val shownFiles = files.take(maxOf(0, limit - shownNotes.size))
     Chips {
-        shownFiles.forEach { file ->
-            Chip(Lucide.FileText, file.filename, onClick = {}) {
-                if (file.truncated) {
-                    Text(stringResource(R.string.activity_partial), style = ChipText.copy(fontSize = 11.sp, color = Sm.Faint), maxLines = 1)
-                }
-            }
-        }
         shownNotes.forEach { note ->
             Chip(
                 icon = null,
@@ -394,6 +387,13 @@ private fun ContextChips(files: List<ContextFile>, notes: List<ContextNote>, onO
                 leading = { NoteIcon(note.icon, emojiSize = 11.sp, iconSize = 11.dp, tint = Sm.Muted, kind = note.kind) },
             ) {
                 if (note.truncated) {
+                    Text(stringResource(R.string.activity_partial), style = ChipText.copy(fontSize = 11.sp, color = Sm.Faint), maxLines = 1)
+                }
+            }
+        }
+        shownFiles.forEach { file ->
+            Chip(Lucide.FileText, file.filename, onClick = {}) {
+                if (file.truncated) {
                     Text(stringResource(R.string.activity_partial), style = ChipText.copy(fontSize = 11.sp, color = Sm.Faint), maxLines = 1)
                 }
             }

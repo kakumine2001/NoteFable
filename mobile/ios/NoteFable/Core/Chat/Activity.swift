@@ -398,6 +398,15 @@ enum Activity {
         return ChatText.take(ChatText.trim(value), utf16: maxText)
     }
 
+    private static func safeNoteIcon(_ value: JSONValue?) -> String? {
+        guard let raw = value?.stringValue.map(ChatText.trim), !raw.isEmpty else { return nil }
+        if NoteIcons.imagePath(raw) != nil { return raw }
+        if raw.count == 1, raw.unicodeScalars.contains(where: { $0.properties.isEmojiPresentation || ($0.properties.isEmoji && $0.value > 0x7F) }) {
+            return raw
+        }
+        return nil
+    }
+
     // 界面要把它做成链接，只收 http(s)。
     private static func safeUrl(_ value: JSONValue?) -> String {
         guard let raw = value?.stringValue, let url = HttpUrl.parse(raw) else { return "" }
@@ -414,13 +423,12 @@ enum Activity {
             guard !id.isEmpty, id.utf16.count <= maxContextId, note["title"]?.stringValue != nil,
                   !notes.contains(where: { $0.id == id }) else { continue }
             let title = text(note["title"])
-            let rawIcon = text(note["icon"])
             notes.append(ContextNote(
                 id: id,
                 title: title.isEmpty ? "Untitled" : title,
                 truncated: note["truncated"]?.boolValue == true,
                 kind: PageKind.of(string(note, "kind")),
-                icon: rawIcon.isEmpty ? nil : rawIcon
+                icon: safeNoteIcon(note["icon"])
             ))
             if notes.count >= maxContextNotes { break }
         }

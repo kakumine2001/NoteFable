@@ -271,7 +271,9 @@ class ActivityTest {
     @Test
     fun `preserves context note kind and icon across parse and encodeStored`() {
         val raw = """{"type":"context","id":"project-context","projectName":"Mail","hasInstructions":false,""" +
-            """"notes":[{"id":"n1","title":"Flow","kind":"whiteboard","icon":"💳"},{"id":"n2","title":"Deck","kind":"slides"}]}"""
+            """"notes":[{"id":"n1","title":"Flow","kind":"whiteboard","icon":"💳"},""" +
+            """{"id":"n2","title":"Deck","kind":"slides","icon":"upload:page-covers/user1/00000000-0000-0000-0000-000000000001.png"},""" +
+            """{"id":"n3","title":"Plain","icon":"https://evil.example/x.png"}]}"""
         val steps = apply(raw)
         val expected = listOf(
             ActivityStep.Context(
@@ -281,7 +283,8 @@ class ActivityTest {
                     false,
                     listOf(
                         ContextNote("n1", "Flow", kind = PageKind.Whiteboard, icon = "💳"),
-                        ContextNote("n2", "Deck", kind = PageKind.Slides),
+                        ContextNote("n2", "Deck", kind = PageKind.Slides, icon = "upload:page-covers/user1/00000000-0000-0000-0000-000000000001.png"),
+                        ContextNote("n3", "Plain", kind = PageKind.Note, icon = null),
                     ),
                 ),
             ),

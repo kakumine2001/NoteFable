@@ -483,12 +483,9 @@ private struct ActivityContextChips: View {
         if total > 0 {
             let limit = showAll ? total : visibleSources
             let hidden = max(0, total - limit)
-            let shownFiles = Array(files.prefix(limit))
-            let shownNotes = Array(notes.prefix(max(0, limit - shownFiles.count)))
+            let shownNotes = Array(notes.prefix(limit))
+            let shownFiles = Array(files.prefix(max(0, limit - shownNotes.count)))
             ActivityChips {
-                ForEach(shownFiles, id: \.id) { file in
-                    ActivityChip(icon: Lucide.fileText, text: file.filename, badge: file.truncated ? L("activity_partial") : nil) {}
-                }
                 ForEach(shownNotes, id: \.id) { note in
                     ActivityChip(
                         text: displayPageTitle(note.title, kind: note.kind),
@@ -497,6 +494,9 @@ private struct ActivityContextChips: View {
                     ) {
                         onOpenNote(note.id)
                     }
+                }
+                ForEach(shownFiles, id: \.id) { file in
+                    ActivityChip(icon: Lucide.fileText, text: file.filename, badge: file.truncated ? L("activity_partial") : nil) {}
                 }
                 if hidden > 0 {
                     ActivityChip(icon: nil, text: L("activity_more", String(hidden))) {

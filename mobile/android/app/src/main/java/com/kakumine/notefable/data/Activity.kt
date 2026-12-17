@@ -305,6 +305,14 @@ object Activity {
     private fun text(value: JsonElement?): String =
         (value as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.take(MAX_TEXT).orEmpty()
 
+    private fun safeNoteIcon(value: JsonElement?): String? {
+        val raw = (value as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        if (NoteIcons.imagePath(raw) != null) return raw
+        if (raw.length <= 16 && !raw.contains("://") && raw.none { it.isWhitespace() || it.isISOControl() } && raw.any { it.code > 0x7F }) return raw
+        return null
+    }
+
     // 界面要把它做成链接，只收 http(s)。
     private fun safeUrl(value: JsonElement?): String {
         val raw = (value as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return ""
@@ -321,7 +329,7 @@ object Activity {
             val id = note.string("id")?.trim().orEmpty()
             val title = note["title"] as? JsonPrimitive
             if (id.isEmpty() || id.length > MAX_CONTEXT_ID || title == null || !title.isString || notes.any { it.id == id }) continue
-            val icon = text(note["icon"]).ifEmpty { null }
+            val icon = safeNoteIcon(note["icon"])
             notes += ContextNote(id, text(title).ifEmpty { "Untitled" }, note.bool("truncated") == true, PageKind.of(note.string("kind")), icon)
             if (notes.size >= MAX_CONTEXT_NOTES) break
         }

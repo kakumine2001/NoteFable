@@ -306,7 +306,9 @@ final class ActivityTests: XCTestCase {
 
     func testPreservesContextNoteKindAndIconAcrossParseAndEncodeStored() {
         let raw = #"{"type":"context","id":"project-context","projectName":"Mail","hasInstructions":false,"# +
-            #""notes":[{"id":"n1","title":"Flow","kind":"whiteboard","icon":"💳"},{"id":"n2","title":"Deck","kind":"slides"}]}"#
+            #""notes":[{"id":"n1","title":"Flow","kind":"whiteboard","icon":"💳"},"# +
+            #"{"id":"n2","title":"Deck","kind":"slides","icon":"upload:page-covers/user1/00000000-0000-0000-0000-000000000001.png"},"# +
+            #"{"id":"n3","title":"Plain","icon":"https://evil.example/x.png"}]}"#
         let steps = apply(raw)
         let expected: [ActivityStep] = [
             .context(
@@ -316,7 +318,8 @@ final class ActivityTests: XCTestCase {
                     hasInstructions: false,
                     notes: [
                         ContextNote(id: "n1", title: "Flow", kind: .whiteboard, icon: "💳"),
-                        ContextNote(id: "n2", title: "Deck", kind: .slides),
+                        ContextNote(id: "n2", title: "Deck", kind: .slides, icon: "upload:page-covers/user1/00000000-0000-0000-0000-000000000001.png"),
+                        ContextNote(id: "n3", title: "Plain", kind: .note, icon: nil),
                     ]
                 )
             )
