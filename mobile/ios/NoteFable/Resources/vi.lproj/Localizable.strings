@@ -333,12 +333,12 @@
 "scroll_to_bottom" = "Cuộn xuống cuối";
 
 /* strings_diagram.xml */
-"diagram_draw" = "Vẽ thành sơ đồ";
-"diagram_working" = "Đang vẽ sơ đồ…";
-"diagram_description" = "AI sẽ biến nội dung này thành sơ đồ có thể chỉnh sửa trên một bảng trắng mới. Tính là 1 tin nhắn chat.";
-"diagram_done" = "Sơ đồ đã xong.";
+"diagram_draw" = "Tạo bảng trắng";
+"diagram_working" = "Đang tạo bảng trắng…";
+"diagram_description" = "AI sẽ biến nội dung này thành bảng trắng có thể chỉnh sửa. Tính là 1 tin nhắn chat.";
+"diagram_done" = "Bảng trắng đã xong.";
 "diagram_open" = "Mở bảng trắng";
-"diagram_partial" = "Tài liệu quá dài nên chỉ vẽ phần đầu.";
+"diagram_partial" = "Tài liệu quá dài nên chỉ đưa vào phần đầu.";
 "diagram_copy_source" = "Sao chép mã nguồn sơ đồ";
 
 /* strings_edit_bar.xml */

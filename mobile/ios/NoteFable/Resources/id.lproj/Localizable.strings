@@ -333,12 +333,12 @@
 "scroll_to_bottom" = "Gulir ke bawah";
 
 /* strings_diagram.xml */
-"diagram_draw" = "Gambar sebagai diagram";
-"diagram_working" = "Menggambar diagram…";
-"diagram_description" = "AI mengubah ini menjadi diagram yang bisa diedit di papan tulis baru. Ini dihitung sebagai 1 pesan chat.";
-"diagram_done" = "Diagram sudah siap.";
+"diagram_draw" = "Buat papan tulis";
+"diagram_working" = "Membuat papan tulis…";
+"diagram_description" = "AI mengubah ini menjadi papan tulis yang bisa diedit. Ini dihitung sebagai 1 pesan chat.";
+"diagram_done" = "Papan tulis sudah siap.";
 "diagram_open" = "Buka papan tulis";
-"diagram_partial" = "Materinya terlalu panjang, jadi hanya bagian awal yang digambar.";
+"diagram_partial" = "Materinya terlalu panjang, jadi hanya bagian awal yang disertakan.";
 "diagram_copy_source" = "Salin kode diagram";
 
 /* strings_edit_bar.xml */

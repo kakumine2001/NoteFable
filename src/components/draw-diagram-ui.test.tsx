@@ -127,43 +127,43 @@ function dialog(embedded = false) {
   return (lazy.type as (props: unknown) => ReactNode)(lazy.props);
 }
 
-describe("Draw as diagram in the answer menu", () => {
+describe("Generate whiteboard in the answer menu", () => {
   it("comes right after Save to page for saved answers in the main chat", () => {
     const actions = turnActions();
     const tree = answerMenu(SAVED, actions);
     const items = labels(tree);
-    expect(items.indexOf("Draw as diagram")).toBe(items.indexOf("Save to page") + 1);
-    click(byLabel(tree, "Draw as diagram"));
+    expect(items.indexOf("Generate whiteboard")).toBe(items.indexOf("Save to page") + 1);
+    click(byLabel(tree, "Generate whiteboard"));
     expect(actions.drawDiagram).toHaveBeenCalledWith(SESSION, SAVED);
   });
 
   it("is not offered for answers that are not saved yet or outside the main chat", () => {
-    expect(labels(answerMenu("2f1c9a7e-1b7a-4c1e-9a43-7f5d7c1e0b11", turnActions()))).not.toContain("Draw as diagram");
-    expect(labels(answerMenu(SAVED))).not.toContain("Draw as diagram");
+    expect(labels(answerMenu("2f1c9a7e-1b7a-4c1e-9a43-7f5d7c1e0b11", turnActions()))).not.toContain("Generate whiteboard");
+    expect(labels(answerMenu(SAVED))).not.toContain("Generate whiteboard");
   });
 
   it("shows that the diagram is being drawn", () => {
     startDiagramJob({ type: "answer", sessionId: SESSION, messageId: SAVED }, "luna");
-    expect(labels(answerMenu(SAVED, turnActions()))).toContain("Drawing a diagram…");
+    expect(labels(answerMenu(SAVED, turnActions()))).toContain("Generating whiteboard…");
   });
 });
 
-describe("Draw as diagram in the note menu", () => {
+describe("Generate whiteboard in the note menu", () => {
   it("comes right after Move to in the AI section, only for notes", () => {
     const onDrawDiagram = vi.fn();
     const tree = noteMenu(PAGE, onDrawDiagram);
     const items = labels(tree);
-    expect(items.indexOf("Draw as diagram")).toBe(items.indexOf("Move to") + 1);
-    click(byLabel(tree, "Draw as diagram"));
+    expect(items.indexOf("Generate whiteboard")).toBe(items.indexOf("Move to") + 1);
+    click(byLabel(tree, "Generate whiteboard"));
     expect(onDrawDiagram).toHaveBeenCalledTimes(1);
     // メニューは閉じてから始める。
     expect(hooks.setters[0]).toHaveBeenCalledWith(null);
-    expect(labels(noteMenu(WHITEBOARD, vi.fn()))).not.toContain("Draw as diagram");
-    expect(labels(noteMenu(PAGE))).not.toContain("Draw as diagram");
+    expect(labels(noteMenu(WHITEBOARD, vi.fn()))).not.toContain("Generate whiteboard");
+    expect(labels(noteMenu(PAGE))).not.toContain("Generate whiteboard");
   });
 });
 
-describe("Draw as diagram window", () => {
+describe("Generate whiteboard window", () => {
   const key = `answer:${SESSION}\n${SAVED}`;
 
   it("is hidden until an entry point opens it", () => {
@@ -175,8 +175,8 @@ describe("Draw as diagram window", () => {
     openDiagramDialog(key);
     const tree = dialog();
     const text = textOf(tree);
-    expect(text).toContain("AI turns this into an editable diagram on a new whiteboard. This counts as 1 chat message.");
-    expect(text).toContain("Drawing a diagram…");
+    expect(text).toContain("AI turns this into an editable whiteboard. This counts as 1 chat message.");
+    expect(text).toContain("Generating whiteboard…");
     expect(labels(tree)).toEqual(["Close"]);
     click(byLabel(tree, "Close"));
     expect(getDiagramDialog()).toBeNull();
@@ -189,7 +189,7 @@ describe("Draw as diagram window", () => {
     await settle();
     openDiagramDialog(key);
     const tree = dialog();
-    expect(textOf(tree)).toContain("The diagram is ready. Part of the material was too long, so only the first part was drawn.");
+    expect(textOf(tree)).toContain("The whiteboard is ready. Part of the material was too long, so only the first part was included.");
     expect(labels(tree)).toEqual(["Close", "Open whiteboard"]);
     dispatchEvent.mockClear();
     click(byLabel(tree, "Open whiteboard"));

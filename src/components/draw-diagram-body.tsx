@@ -89,17 +89,17 @@ export function DrawDiagramDialog({ jobKey, notice, embedded }: { jobKey: string
   return <dialog ref={ref} aria-labelledby={titleId} className="notes-dialog draw-diagram-dialog"
     onCancel={(event) => { event.preventDefault(); close(); }}
     onClick={(event) => { if (event.target === event.currentTarget) { const r = event.currentTarget.getBoundingClientRect(); if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) close(); } }}>
-    <h2 id={titleId} className="flex items-center gap-2 text-base font-semibold"><Workflow size={18} aria-hidden="true" />{t("Draw as diagram")}</h2>
+    <h2 id={titleId} className="flex items-center gap-2 text-base font-semibold"><Workflow size={18} aria-hidden="true" />{t("Generate whiteboard")}</h2>
     {done ? (
       <p role="status" className="mt-3 text-sm text-[var(--notion-muted)]">
-        {t("The diagram is ready.")}
-        {done.partial && <> {t("Part of the material was too long, so only the first part was drawn.")}</>}
+        {t("The whiteboard is ready.")}
+        {done.partial && <> {t("Part of the material was too long, so only the first part was included.")}</>}
       </p>
     ) : <>
-      <p className="mt-3 text-sm text-[var(--notion-muted)]">{t("AI turns this into an editable diagram on a new whiteboard. This counts as 1 chat message.")}</p>
+      <p className="mt-3 text-sm text-[var(--notion-muted)]">{t("AI turns this into an editable whiteboard. This counts as 1 chat message.")}</p>
       {working && <p role="status" className="mt-3 flex items-start gap-2 text-sm text-[var(--notion-muted)]">
         <LoaderCircle size={16} className="mt-0.5 shrink-0 animate-spin" aria-hidden="true" />
-        <span>{t("Drawing a diagram…")}</span>
+        <span>{t("Generating whiteboard…")}</span>
       </p>}
     </>}
     {notice && <p role="alert" className="mt-2 text-sm text-[#b91c1c]">{t(notice)}</p>}

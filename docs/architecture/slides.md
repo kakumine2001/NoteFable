@@ -99,7 +99,7 @@
 - **草稿**：`localStorage` 的 `notefable:slides-wizard:v1:<scope>:<入口>`（`scope` 来自 `GET /api/pages/slides/outline`；入口 = `new`、`new:g:<项目>`、`new:p:<页面>`、`note:<页面>`、`chat:<会话>`），存步骤、材料、设置、大纲和未拿到结果的请求；30 天过期，每个用户保留最新 10 份。关闭窗口不丢，整套建成后删除。读写失败（隐私模式等）时只是不跨刷新保存。
 - **请求**：每个入口一个状态（idle / working / done / error），关闭窗口请求继续，大纲写进草稿，整套建成派发 `notefable:page-created`（并发 `pagesChanged`）。同一内容（不含 `clientRequestId` 的请求体）还没成功时重试沿用同一个 `clientRequestId`（刷新或 WebView 重建后也是），不自动重发；404 后换新的。材料里有正开着的笔记时先保存，保存不了就不发（“Resolve the page's unsaved changes first, then ask again.”）。400 / 404 / 409 / 413 / 429 显示服务端原句，其余显示 “Could not generate slides. Try again.”。
 - **上限**：429 时网页显示 `GuestLimitPrompt` / `UpgradePrompt`（同画成图），413 时显示 `StorageLimitPrompt`；App 里发 `usageLimit`（大纲/整套 `kind: "chat"`，逐页配图 `kind: "image"`）与 `storageLimit`（不带 `pageId`）；草稿与已生成的配图均保留。
-- **网页入口**：聊天“＋”菜单 / 抽屉里 Create page 旁的 “Generate slides”（同样的显示和禁用条件）；笔记的 “…” 菜单（含分屏）和笔记 AI 面板常用按钮里 “Draw as diagram” 旁。工作区首页、空状态以及侧栏“新建”、项目和页面行“+”、幻灯片分区“+”均接入统一的 AI 生成面板（`src/components/ai-generate-panel.tsx`，见 [notes-flow.md](notes-flow.md#工作区统一-ai-生成254)），选定幻灯片类型后无损保留输入文字并直接复用本向导的 `POST /api/pages/slides/outline` 与 `/deck`、可编辑大纲及逐页配图流程。
+- **网页入口**：聊天“＋”菜单 / 抽屉里 Create page 旁的 “Generate slides”（同样的显示和禁用条件）；笔记的 “…” 菜单（含分屏）和笔记 AI 面板常用按钮里 “Generate whiteboard” 旁。工作区首页、空状态以及侧栏“新建”、项目和页面行“+”、幻灯片分区“+”均接入统一的 AI 生成面板（`src/components/ai-generate-panel.tsx`，见 [notes-flow.md](notes-flow.md#工作区统一-ai-生成254)），选定幻灯片类型后无损保留输入文字并直接复用本向导的 `POST /api/pages/slides/outline` 与 `/deck`、可编辑大纲及逐页配图流程。
 
 ### 在 App 的 WebView 里
 
