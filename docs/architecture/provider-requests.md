@@ -185,7 +185,9 @@ Gemini 4 Hydrogen（`gemini-4-hydrogen`，可由 `GEMINI_HYDROGEN_MODEL` / `NOTE
 The user is asking from inside the editor of their note "<标题>" (noteId: <id>). Unless they clearly mean something else, treat requests as being about this note: call read_note with this noteId first, then use propose_note_edit with the version it returns. Change only what was asked and leave the rest of the note as it is. The note changes only after the user applies your proposal.
 ```
 
-面板开着“自动应用”（表单字段 `autoApply=1`）时，这一句的最后一句 “The note changes only after the user applies your proposal.” 去掉，前面 Notes 工具里“只是提案”的两句换成：
+面板选择「智能确认」（表单字段 `autoApply=smart`）时，系统提示向模型说明哪些常规修改可自动写入、哪些情况必须确认，禁止拆分修改绕过确认。只有工具返回成功后才可以声称修改已应用。服务端独立检查每一步。
+
+面板选择「自动执行」（表单字段 `autoApply=1`）时，这一句的最后一句 “The note changes only after the user applies your proposal.” 去掉，前面 Notes 工具里“只是提案”的两句换成：
 
 ```text
 To change a note, call read_note first and then propose_note_edit. The user turned on auto-apply in this panel: your edits to the page open in this panel (unless it is locked) and new pages at the Workspace root, inside that page or in its project are applied right away (the previous version stays in the page history and the user can undo the change from the card); edits to other pages and new pages elsewhere stay proposals the user applies. Follow each tool result: say a page was changed or created only when the result says it was applied.
