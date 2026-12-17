@@ -333,12 +333,12 @@
 "scroll_to_bottom" = "Rolar até o final";
 
 /* strings_diagram.xml */
-"diagram_draw" = "Desenhar como diagrama";
-"diagram_working" = "Desenhando um diagrama…";
-"diagram_description" = "A IA transforma isto em um diagrama editável em um novo quadro branco. Conta como 1 mensagem de chat.";
-"diagram_done" = "O diagrama está pronto.";
+"diagram_draw" = "Gerar quadro branco";
+"diagram_working" = "Gerando quadro branco…";
+"diagram_description" = "A IA transforma isto em um quadro branco editável. Conta como 1 mensagem de chat.";
+"diagram_done" = "O quadro branco está pronto.";
 "diagram_open" = "Abrir quadro branco";
-"diagram_partial" = "O material era longo demais, então só a primeira parte foi desenhada.";
+"diagram_partial" = "O material era longo demais, então só a primeira parte foi incluída.";
 "diagram_copy_source" = "Copiar o código do diagrama";
 
 /* strings_edit_bar.xml */

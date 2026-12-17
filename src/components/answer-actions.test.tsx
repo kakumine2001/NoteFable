@@ -281,7 +281,7 @@ describe("AnswerActions lazy answer-export loading", () => {
     await flushMicrotasks();
     expect(findElement(mounted.tree, (el) => el.props?.actions === actions)).not.toBeNull();
     expect(textOf(mounted.tree)).toContain("Report answer");
-    expect(textOf(mounted.tree)).not.toContain("Draw as diagram");
+    expect(textOf(mounted.tree)).not.toContain("Generate whiteboard");
     expect(textOf(mounted.tree)).not.toContain("Save to page");
   });
 

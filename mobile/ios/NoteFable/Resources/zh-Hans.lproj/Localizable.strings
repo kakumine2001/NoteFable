@@ -333,12 +333,12 @@
 "scroll_to_bottom" = "滚动到底部";
 
 /* strings_diagram.xml */
-"diagram_draw" = "画成图";
-"diagram_working" = "正在画图…";
-"diagram_description" = "AI 会把这些内容画成可编辑的图，放进一个新白板。计入 1 次聊天额度。";
-"diagram_done" = "图画好了。";
+"diagram_draw" = "生成白板";
+"diagram_working" = "正在生成白板…";
+"diagram_description" = "AI 会把这些内容生成为可编辑的新白板。计入 1 次聊天额度。";
+"diagram_done" = "白板已生成。";
 "diagram_open" = "打开白板";
-"diagram_partial" = "材料太长，只画了前面的部分。";
+"diagram_partial" = "材料太长，只生成了前面的部分。";
 "diagram_copy_source" = "复制图的源码";
 
 /* strings_edit_bar.xml */

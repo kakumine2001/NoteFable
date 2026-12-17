@@ -480,7 +480,7 @@ export function AnswerActions({ messageId, renderKey, savedPageId, sources, cont
         {canDraw && <button type="button" role="menuitem" className="chat-menu-item" aria-busy={diagram?.status === "working"}
           onClick={() => { closeMenu(); actions?.drawDiagram(sessionId, messageId); }}>
           {diagram?.status === "working" ? <LoaderCircle size={16} className="animate-spin" aria-hidden="true" /> : <Workflow size={16} aria-hidden="true" />}
-          {diagram?.status === "working" ? t("Drawing a diagram…") : t("Draw as diagram")}
+          {diagram?.status === "working" ? t("Generating whiteboard…") : t("Generate whiteboard")}
         </button>}
         {!downloading && error?.action === "download" && chunkFailed ? <button type="button" role="menuitem" className="chat-menu-item" onClick={reloadPage}>
           <RotateCw size={16} aria-hidden="true" />{t("Reload page")}

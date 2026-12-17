@@ -136,7 +136,7 @@ export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExpor
         <hr className="chat-menu-divider" />
         {canDraw && onDrawDiagram && <button type="button" role="menuitem" className="chat-menu-item" aria-busy={diagram?.status === "working"} {...AI_CREATION_INTENT_HANDLERS} onClick={run(onDrawDiagram)}>
           {diagram?.status === "working" ? <LoaderCircle size={16} className="animate-spin" aria-hidden="true" /> : <Workflow size={16} aria-hidden="true" />}
-          {diagram?.status === "working" ? t("Drawing a diagram…") : t("Draw as diagram")}
+          {diagram?.status === "working" ? t("Generating whiteboard…") : t("Generate whiteboard")}
         </button>}
         {canGenerate && onGenerateSlides && <button type="button" role="menuitem" className="chat-menu-item" aria-haspopup="dialog" aria-busy={generating} {...AI_CREATION_INTENT_HANDLERS} onClick={run(onGenerateSlides)}>
           {generating ? <LoaderCircle size={16} className="animate-spin" aria-hidden="true" /> : <Presentation size={16} aria-hidden="true" />}
