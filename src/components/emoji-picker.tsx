@@ -1,8 +1,9 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentType, type CSSProperties, type DragEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import "@/components/emoji-picker.css";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { Upload } from "lucide-react";
@@ -18,6 +19,7 @@ import { DRAWER_MEDIA_QUERY } from "@/lib/breakpoints";
 type FullEmojiPickerProps = {
   current: string | null;
   removeLabel: string;
+  hideRemove?: boolean;
   onChange: (icon: string | null) => void;
   onClose: () => void;
 };
@@ -121,22 +123,23 @@ export function usePickerBackToClose(open: boolean, onClose: () => void) {
   useBackToClose(open && drawerLayout, onClose);
 }
 
-// 絵文字の一覧（上のバーに Random / Remove、下に絵文字の格子）。ポップオーバーの中にも、プロフィールのように画面の中にもそのまま置ける。
+// 絵文字の一覧。ポップオーバーの中にも、プロフィールのように画面の中にもそのまま置ける。
 // 選ぶと閉じ、Random は開いたまま、Remove は null を返して閉じる。
-export function EmojiPickerBody({ current, removeLabel, onChange, onClose }: {
+export function EmojiPickerBody({ current, removeLabel, hideRemove = false, onChange, onClose }: {
   current: string | null;
   removeLabel?: string;
+  hideRemove?: boolean;
   onChange: (icon: string | null) => void;
   onClose: () => void;
 }) {
   const t = useT();
   const [Loaded] = useState<ComponentType<FullEmojiPickerProps> | null>(() => loadedFullEmojiPicker);
   const Picker = Loaded ?? FullEmojiPicker;
-  return <Picker current={current} removeLabel={removeLabel ?? t("Remove")} onChange={onChange} onClose={onClose} />;
+  return <Picker current={current} removeLabel={removeLabel ?? t("Remove")} hideRemove={hideRemove} onChange={onChange} onClose={onClose} />;
 }
 
-// 絵文字の選択ポップオーバー。
-// allowUpload（ノートのアイコン）のときは Notion と同じく「Emoji / Upload」の 2 タブにし、画像もアイコンにできる。
+// Notion 風の絵文字選択ポップオーバー。
+// 上部 1 行に左タブ（allowUpload 時は Emoji / Upload）と右の Remove をすっきり配置する。
 export function EmojiPopover({ current, className, style, trigger, allowUpload = false, onChange, onClose }: {
   current: string | null;
   className: string;
@@ -150,17 +153,37 @@ export function EmojiPopover({ current, className, style, trigger, allowUpload =
   const [tab, setTab] = useState<"emoji" | "upload">("emoji");
   const emoji = isUploadedNoteIcon(current) ? null : current;
   return (
-    <Popover className={className} label={t("Choose an emoji")} style={style} trigger={trigger} onClose={onClose}>
-      {allowUpload && <div className="notes-picker-tabs emoji-picker-tabs" role="tablist">
-        {(["emoji", "upload"] as const).map((key) => (
-          <button key={key} type="button" role="tab" aria-selected={tab === key} className={tab === key ? "is-active" : ""} onClick={() => setTab(key)}>
-            {key === "emoji" ? t("Emoji") : t("Upload")}
-          </button>
-        ))}
-      </div>}
+    <Popover className={`nf-emoji-popover ${className}`} label={t("Choose an emoji")} style={style} trigger={trigger} onClose={onClose}>
+      <div className="nf-emoji-popover-header">
+        {allowUpload ? (
+          <div className="nf-emoji-tabs" role="tablist">
+            {(["emoji", "upload"] as const).map((key) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={tab === key}
+                className={`nf-emoji-tab${tab === key ? " is-active" : ""}`}
+                onClick={() => setTab(key)}
+              >
+                {key === "emoji" ? t("Emoji") : t("Upload")}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span className="nf-emoji-header-label">{t("Emoji")}</span>
+        )}
+        <button
+          type="button"
+          className="nf-emoji-remove-btn"
+          onClick={() => { onChange(null); onClose(); }}
+        >
+          {t("Remove")}
+        </button>
+      </div>
       {allowUpload && tab === "upload"
-        ? <IconUploadBody hasImage={isUploadedNoteIcon(current)} onChange={onChange} onClose={onClose} />
-        : <EmojiPickerBody current={emoji} onChange={onChange} onClose={onClose} />}
+        ? <IconUploadBody onChange={onChange} onClose={onClose} />
+        : <EmojiPickerBody current={emoji} hideRemove onChange={onChange} onClose={onClose} />}
     </Popover>
   );
 }
@@ -184,9 +207,10 @@ async function shrinkIconImage(file: File): Promise<File> {
 }
 
 // アイコン用の画像をアップロードする。カバーと同じ API・同じ保存先（形式と 4 MB の上限も同じ）。
-function IconUploadBody({ hasImage, onChange, onClose }: { hasImage: boolean; onChange: (icon: string | null) => void; onClose: () => void }) {
+function IconUploadBody({ onChange, onClose }: { onChange: (icon: string | null) => void; onClose: () => void }) {
   const t = useT();
   const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const [error, setError] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   // 選択画面を閉じた後に届いた結果で、アイコンを変えない。
@@ -219,21 +243,66 @@ function IconUploadBody({ hasImage, onChange, onClose }: { hasImage: boolean; on
     } finally { if (uploadRef.current === controller) { uploadRef.current = null; setUploading(false); } }
   }
 
+  function onDragOver(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    if (!uploading) setDragging(true);
+  }
+
+  function onDragLeave(event: DragEvent<HTMLDivElement>) {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+  }
+
+  function onDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setDragging(false);
+    if (uploading) return;
+    const file = event.dataTransfer.files?.[0];
+    if (file) void upload(file);
+  }
+
   return (
-    <div className="notes-cover-upload emoji-picker-upload">
-      <button type="button" disabled={uploading} onClick={() => fileRef.current?.click()}>
-        <Upload size={14} />{uploading ? t("Uploading…") : t("Upload an image")}
-      </button>
-      <p>{t("Square images of at least 280 × 280 pixels work best. JPEG, PNG, WebP or GIF, up to 4 MB.")}</p>
-      {hasImage && <button type="button" className="emoji-picker-upload-remove" onClick={() => { onChange(null); onClose(); }}>{t("Remove")}</button>}
-      {error && <p className="notes-cover-error" role="alert">{t(error)}</p>}
-      <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden
-        onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void upload(file); }} />
+    <div className="nf-emoji-upload">
+      <div
+        className={`nf-emoji-upload-dropzone${dragging ? " is-dragging" : ""}`}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
+      >
+        <div className="nf-emoji-upload-badge" aria-hidden="true">
+          <Upload size={18} strokeWidth={1.8} />
+        </div>
+        <button
+          type="button"
+          className="nf-emoji-upload-cta"
+          disabled={uploading}
+          onClick={() => fileRef.current?.click()}
+        >
+          {uploading ? t("Uploading…") : t("Upload an image")}
+        </button>
+        <p className="nf-emoji-upload-hint">
+          {t("Square images of at least 280 × 280 pixels work best. JPEG, PNG, WebP or GIF, up to 4 MB.")}
+        </p>
+      </div>
+      {error && <p className="nf-emoji-upload-error" role="alert">{t(error)}</p>}
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        hidden
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (file) void upload(file);
+        }}
+      />
     </div>
   );
 }
 
 export type FloatingPosition = { top: number; left: number; width: number };
+
+const POPOVER_DESKTOP_WIDTH = 472;
+const POPOVER_DESKTOP_HEIGHT = 460;
 
 // 押したボタンの位置から、画面内に収まる選択画面の位置を求める。下に入らなければボタンの上に出す。
 export function floatingPositionFor(anchor: DOMRect): FloatingPosition {
@@ -243,8 +312,8 @@ export function floatingPositionFor(anchor: DOMRect): FloatingPosition {
   const viewportLeft = viewport?.offsetLeft ?? 0;
   const viewportHeight = viewport?.height ?? window.innerHeight;
   const viewportWidth = viewport?.width ?? window.innerWidth;
-  const height = Math.min(416, viewportHeight - margin * 2);
-  const width = Math.min(408, viewportWidth - margin * 2);
+  const height = Math.min(POPOVER_DESKTOP_HEIGHT, viewportHeight - margin * 2);
+  const width = Math.min(POPOVER_DESKTOP_WIDTH, viewportWidth - margin * 2);
   const rtl = typeof document !== "undefined" && document.documentElement.dir === "rtl";
   const preferredLeft = rtl ? anchor.right - width : anchor.left;
   const left = Math.max(viewportLeft + margin, Math.min(preferredLeft, viewportLeft + viewportWidth - width - margin));
@@ -265,7 +334,7 @@ export function FloatingEmojiPopover({ position, trigger, current, allowUpload =
   onClose: () => void;
 }) {
   const [livePosition, setLivePosition] = useState(position);
-  const [availableHeight, setAvailableHeight] = useState(() => Math.max(80, (window.visualViewport?.height ?? window.innerHeight) - 60));
+  const [availableHeight, setAvailableHeight] = useState(() => Math.max(80, (window.visualViewport?.height ?? window.innerHeight) - 68));
   const closeRef = useRef(onClose);
   useEffect(() => { closeRef.current = onClose; });
   useEffect(() => {
@@ -273,7 +342,7 @@ export function FloatingEmojiPopover({ position, trigger, current, allowUpload =
     // 幅が変わったときだけ閉じる（アドレスバーの出し入れによる高さだけの変化では閉じない）。
     const reposition = () => {
       if (trigger.current) setLivePosition(floatingPositionFor(trigger.current.getBoundingClientRect()));
-      setAvailableHeight(Math.max(80, (window.visualViewport?.height ?? window.innerHeight) - 60));
+      setAvailableHeight(Math.max(80, (window.visualViewport?.height ?? window.innerHeight) - 68));
     };
     const onResize = () => { if (window.innerWidth !== width) closeRef.current(); else reposition(); };
     window.addEventListener("resize", onResize);

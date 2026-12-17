@@ -14,6 +14,7 @@ import { renderKatex, type KatexApi } from "@/lib/katex-render";
 import { isPresetCover, NOTE_COVERS, uploadedCoverPath } from "@/lib/note-document";
 import { mentionText } from "@/lib/note-mention";
 import { rewriteBlocksForShare, shareCoverUrl, shareIconUrl, sharePagePath } from "@/lib/note-share";
+import { EmojiGlyph } from "@/components/emoji-glyph";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { PublicWhiteboardViewer } from "@/components/whiteboard/public-whiteboard-viewer";
@@ -335,7 +336,7 @@ function renderBlock(block: RenderBlock, numberIndex: number, ctx: RenderContext
       return (
         <div key={block.id} className="public-note-block">
           <div className={`public-note-callout ${calloutBg === "default" ? "is-outlined" : ""}`} style={calloutStyle}>
-            <span className="public-note-callout-emoji" aria-hidden="true">{emoji}</span>
+            <span className="public-note-callout-emoji" aria-hidden="true"><EmojiGlyph emoji={emoji} /></span>
             <div className="public-note-callout-body">
               <div>{renderInline(block.content, ctx)}</div>
               {childrenNode}
