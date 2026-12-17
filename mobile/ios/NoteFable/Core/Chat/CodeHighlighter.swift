@@ -322,6 +322,12 @@ enum CodeHighlighter {
         "markdown": Spec(
             signatures: [lines(#"^#{1,6}\s+\S"#), lines(#"^\s*[\-*]\s+\S"#), ChatRegex(#"\[[^\]]+\]\([^)]+\)"#)]
         ),
+        "mermaid": Spec(
+            keywords: words("flowchart graph sequenceDiagram classDiagram stateDiagram stateDiagram-v2 erDiagram gantt pie mindmap timeline quadrantChart subgraph end participant actor loop alt else opt note class style classDef click direction TD TB BT RL LR"),
+            lineComments: [units("%%")],
+            quotes: quoteSet("\""),
+            signatures: [lines(#"^\s*(flowchart|graph|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|gantt|pie|mindmap|timeline|quadrantChart)\b"#)]
+        ),
         "php": Spec(
             keywords: words("function return if else elseif for foreach while do switch case break continue new class extends implements public private protected static echo print use namespace require include try catch throw as array isset unset empty"),
             builtIns: words("strlen count array_map json_encode var_dump"),
