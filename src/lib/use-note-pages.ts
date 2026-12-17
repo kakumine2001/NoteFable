@@ -2576,7 +2576,36 @@ export function useNotePages(
     const origin = displayedId.current;
     const epoch = identityEpochRef.current;
     const rev = getIdentityRevision();
-    const exported = await fetchExportedMarkdown(id, msg("Could not copy the page."));
+    const fetchPromise = fetchExportedMarkdown(id, msg("Could not copy the page."));
+
+    // Safari / Firefox はクリック後の非同期待ちでクリップボード権限が失効するため、
+    // ClipboardItem に Promise を渡してユーザー操作内で即座に write() を開始する。
+    if (
+      typeof navigator !== "undefined" &&
+      navigator.clipboard &&
+      typeof navigator.clipboard.write === "function" &&
+      typeof ClipboardItem !== "undefined"
+    ) {
+      let exported: { markdown: string; fileName: string } | null = null;
+      const blobPromise = fetchPromise.then((result) => {
+        exported = result;
+        if (!result) throw new Error("abort");
+        return new Blob([result.markdown], { type: "text/plain" });
+      });
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ "text/plain": blobPromise })]);
+        return true;
+      } catch {
+        if (!exported) return false;
+        const fallback = await writeClipboardText((exported as { markdown: string }).markdown);
+        if (!fallback && isIdentityActive(epoch, rev) && origin === displayedId.current) {
+          setExportError({ origin, message: msg("Could not copy the page.") });
+        }
+        return fallback;
+      }
+    }
+
+    const exported = await fetchPromise;
     if (!exported) return false;
     const copied = await writeClipboardText(exported.markdown);
     if (!copied && isIdentityActive(epoch, rev) && origin === displayedId.current) {

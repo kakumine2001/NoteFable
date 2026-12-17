@@ -105,11 +105,41 @@ describe("resolveMarkdownPaste", () => {
     expect(resolveMarkdownPaste(data)).toBeNull();
   });
 
-  it("detects common Markdown constructs without matching ordinary prose", () => {
-    expect(looksLikeMarkdown("# Heading")).toBe(true);
-    expect(looksLikeMarkdown("- one\n- two")).toBe(true);
+  it("keeps non-Markdown code snippets with comments or YAML lists as code blocks", () => {
+    const python = "# Configure logging\nimport logging\nlogging.info('ok')\n";
+    expect(resolveMarkdownPaste(makeClipboard({
+      "text/html": `<pre><code class="language-python">${python}</code></pre>`,
+      "text/plain": python,
+    }))).toBeNull();
+    expect(resolveMarkdownPaste(makeClipboard({
+      "text/html": `<pre><code>${python}</code></pre>`,
+      "text/plain": python,
+    }))).toBeNull();
+
+    const bash = "# Install dependencies\nnpm ci\nnpm test\n";
+    expect(resolveMarkdownPaste(makeClipboard({
+      "text/html": `<pre class="language-bash"><code>${bash}</code></pre>`,
+      "text/plain": bash,
+    }))).toBeNull();
+
+    const yaml = "# Services\nservices:\n- web\n- worker\n";
+    expect(resolveMarkdownPaste(makeClipboard({
+      "text/html": `<pre><code>${yaml}</code></pre>`,
+      "text/plain": yaml,
+    }))).toBeNull();
+    expect(resolveMarkdownPaste(makeClipboard({
+      "vscode-editor-data": JSON.stringify({ mode: "plaintext" }),
+      "text/plain": yaml,
+    }))).toEqual({ kind: "text", text: yaml });
+  });
+
+  it("detects common Markdown constructs without matching ordinary prose or shell/YAML snippets", () => {
+    expect(looksLikeMarkdown("# Heading\n\nParagraph with **bold** text")).toBe(true);
+    expect(looksLikeMarkdown("- [x] Done\n- [ ] Todo")).toBe(true);
     expect(looksLikeMarkdown("| a | b |\n| --- | --- |\n| 1 | 2 |")).toBe(true);
     expect(looksLikeMarkdown("See [docs](https://example.com)")).toBe(true);
+    expect(looksLikeMarkdown("# comment only\nfoo = 1")).toBe(false);
+    expect(looksLikeMarkdown("- web\n- worker")).toBe(false);
     expect(looksLikeMarkdown("Hello world")).toBe(false);
   });
 });

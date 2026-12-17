@@ -175,7 +175,9 @@ export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExpor
       <button type="button" role="menuitem" className="chat-menu-item is-danger" onClick={run(onTrash)}><Trash2 size={16} aria-hidden="true" />{t("Move to Trash")}</button>
       {error && <p role="alert" className="answer-menu-error">{localizeSystemText(error, t)}</p>}
     </AnswerMenu>}
-    {copiedTick > 0 && <div role="status" className="notes-copy-toast"><Check size={14} aria-hidden="true" /><span>{t("Copied as Markdown")}</span></div>}
+    <div role="status" aria-live="polite" className={copiedTick > 0 ? "notes-copy-toast" : "sr-only"}>
+      {copiedTick > 0 && <><Check size={14} aria-hidden="true" /><span>{t("Copied as Markdown")}</span></>}
+    </div>
     {reporting && <ReportDialog target={{ pageId: page.id }} onClose={() => setReporting(false)} />}
   </>;
 }

@@ -35,7 +35,7 @@ import { NoteIcon } from "@/components/note-icon";
 import { NoteMentionContext, createMentionSpec, formatNoteDate, type MentionPage } from "@/components/note-mention";
 import { dateMention, isNoteDate, localDate, notePageIdFromUrl, pageMention } from "@/lib/note-mention";
 import { MathEditorProvider, canInsertInlineMath, createMathBlockSpec, isInlineMathOnlySelection, markNextMathBlockAutoOpen, markNextMathInlineAutoOpen, mathInlineSpec, toggleInlineMathSelection } from "@/components/note-math";
-import { NoteMermaidRenderer } from "@/components/note-mermaid";
+import { NoteMermaidRenderer, createNoteMermaidHostStore, noteMermaidExtension } from "@/components/note-mermaid";
 import { NoteWhiteboardProvider, createWhiteboardBlockSpec, markNextWhiteboardBlockAutoOpen } from "@/components/note-whiteboard";
 import { NOTE_TEXT_BLOCKS, blockMatchesTarget, canConvertBlock, codeBlockText, selectedRootBlocks } from "@/lib/note-block-actions";
 import { BLOCK_COLORS, NoteBlockSelectionOverlay, blockSelectionExtension, convertBlocks, duplicateBlocks, paintBlocksColor, useNoteBlockSelection, type NoteBlockEditorLike } from "@/components/note-block-selection-ui";
@@ -787,9 +787,10 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
     }),
     [dir],
   );
+  const [mermaidHostStore] = useState(createNoteMermaidHostStore);
   const editor = useCreateBlockNote({
     schema,
-    extensions: [syntaxHighlighter, externalFilesGuard, noteUploadLabels(uploadQueue, t("Uploading…")), noteSourceDates, noteBlockCommands(), blockSelectionExtension(), nodeSelectionInputGuard(), mediaSelectionDecorationExtension(), notePageFindExtension()],
+    extensions: [syntaxHighlighter, externalFilesGuard, noteUploadLabels(uploadQueue, t("Uploading…")), noteSourceDates, noteBlockCommands(), blockSelectionExtension(), nodeSelectionInputGuard(), mediaSelectionDecorationExtension(), notePageFindExtension(), noteMermaidExtension(mermaidHostStore)],
     tabBehavior: "prefer-indent",
     // 表: 見出しの行・列、セルの結合と分割、セルごとの文字色・背景色（いずれも BlockNote の既定では無効）。
     tables: { headers: true, splitCells: true, cellBackgroundColor: true, cellTextColor: true },
@@ -1297,7 +1298,7 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
       onMouseDown={(event) => event.preventDefault()} onClick={() => void copyCode(codeHover.id)}>
       {copiedId === codeHover.id ? <Check size={14} strokeWidth={2} /> : <Copy size={14} strokeWidth={1.8} />}
     </button>}
-    <NoteMermaidRenderer editor={editor as never} editorWrapRef={editorWrapRef} editable={editable} theme={resolvedTheme} />
+    <NoteMermaidRenderer editor={editor as never} hostStore={mermaidHostStore} editable={editable} theme={resolvedTheme} />
     <NoteEditorTail editor={editor} editable={editable} selection={Boolean(selectedBlockIds.length || selectedMediaId)} dragged={blockSelection.didMarqueeDragRef} />
     <NoteBlockSelectionOverlay {...blockSelection.overlayProps} nativeBar={nativeEditBar && editable} />
     {activeImageGenTarget && editable && (

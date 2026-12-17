@@ -56,13 +56,18 @@ export function MermaidDiagram({
       return;
     }
     let cancelled = false;
-    void renderMermaidSvg(trimmed, activeTheme).then((result) => {
+    // ストリーミング中や連続入力中に毎回描画キューを詰まらせないよう 250ms 待つ。
+    const timer = window.setTimeout(() => {
       if (cancelled) return;
-      setState({ key: currentKey, svg: result.svg, error: result.error });
-      onStatusChange?.({ rendered: Boolean(result.svg), error: result.error });
-    });
+      void renderMermaidSvg(trimmed, activeTheme, { isCancelled: () => cancelled }).then((result) => {
+        if (cancelled) return;
+        setState({ key: currentKey, svg: result.svg, error: result.error });
+        onStatusChange?.({ rendered: Boolean(result.svg), error: result.error });
+      });
+    }, 250);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [trimmed, activeTheme, currentKey, onStatusChange]);
 

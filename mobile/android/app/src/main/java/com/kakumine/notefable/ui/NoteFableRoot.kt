@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.res.Configuration
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -1105,10 +1106,16 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                             scope.launch {
                                 val exported = notesViewModel.exportNote(pageId) ?: return@launch
                                 notesViewModel.takeExport(pageId)
-                                val clipboard = app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                if (clipboard != null) {
+                                if (notesViewModel.state.value.open?.id != pageId) return@launch
+                                val copied = runCatching {
+                                    val clipboard = app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@runCatching false
                                     clipboard.setPrimaryClip(ClipData.newPlainText("Markdown", exported.markdown))
-                                    Toast.makeText(app, R.string.copied_as_markdown, Toast.LENGTH_SHORT).show()
+                                    true
+                                }.getOrDefault(false)
+                                if (copied) {
+                                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                                        Toast.makeText(app, R.string.copied_as_markdown, Toast.LENGTH_SHORT).show()
+                                    }
                                 } else {
                                     notesViewModel.exportFailed()
                                 }
