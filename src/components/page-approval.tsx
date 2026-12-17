@@ -32,6 +32,7 @@ export function PageApproval({ mode, phone, onChange }: { mode: AutoApply; phone
     if (choice.value === true) setConfirm(true);
     else onChange(choice.value);
   }
+  const nativePicker = phone || typeof HTMLElement === "undefined" || !("showPopover" in HTMLElement.prototype);
   const className = `note-ai-auto page-approval${mode ? " is-active" : ""}`;
   const label = <>
     <span className="note-ai-auto-label">{current.label}</span>
@@ -39,7 +40,7 @@ export function PageApproval({ mode, phone, onChange }: { mode: AutoApply; phone
   </>;
 
   return <>
-    {phone ? <span className={className}>
+    {nativePicker ? <span className={className}>
       {label}
       <select ref={select} aria-label={t("AI approval")} value={current.key} onChange={event => choose(event.currentTarget.value)}>
         {options.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}
