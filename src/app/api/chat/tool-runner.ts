@@ -1,3 +1,4 @@
+import type { AutoApply } from "@/lib/ai-auto-apply";
 import sharp from "sharp";
 import { draftReviewer } from "@/lib/page-ai/draft-review";
 import { rankContext } from "@/lib/rank-context";
@@ -117,7 +118,7 @@ export function createToolRunner({
   uiLocale?: Locale;
   sessionId: string;
   replacedIds: string[];
-  autoApply: boolean;
+  autoApply: AutoApply;
   panelPageId: string | undefined;
   vision: boolean;
   imageInput: ImageInput;

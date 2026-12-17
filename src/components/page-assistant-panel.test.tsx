@@ -55,6 +55,12 @@ vi.mock("@/lib/draw-diagram-jobs", () => ({ drawNoteDiagram: () => {} }));
 vi.mock("@/lib/slides-wizard-jobs", () => ({ openSlidesWizard: () => {} }));
 vi.mock("@/lib/lazy-dialogs", () => ({
   AI_CREATION_INTENT_HANDLERS: {},
+  LazyConfirmDialog: ({ body, onConfirm, onClose }: { body: string; onConfirm: () => Promise<boolean>; onClose: () => void }) => (
+    <div role="alertdialog">{body}
+      <button type="button" data-testid="cancel" onClick={onClose} />
+      <button type="button" data-testid="enable" onClick={async () => { if (await onConfirm()) onClose(); }} />
+    </div>
+  ),
   LazyAttachPageDialog: ({ onAttach, onClose }: { onAttach: (pages: Array<{ id: string; title: string; kind: string; icon: null }>) => void; onClose: () => void }) => (
     <div data-testid="assistant-page-dialog">
       <button type="button" data-testid="assistant-pick-page" onClick={() => { onAttach([{ id: "ref-A", title: "Ref Page A", kind: "note", icon: null }]); onClose(); }}>Pick Ref A</button>
@@ -141,6 +147,7 @@ describe("page assistant conversations", { timeout: 30_000 }, () => {
     proto.setPointerCapture = () => {};
 
     vi.stubGlobal("window", win);
+    vi.stubGlobal("localStorage", win.localStorage);
     vi.stubGlobal("document", doc);
     vi.stubGlobal("HTMLElement", dom.window.HTMLElement);
     vi.stubGlobal("CustomEvent", dom.window.CustomEvent);
@@ -295,6 +302,37 @@ describe("page assistant conversations", { timeout: 30_000 }, () => {
       observer.callback([{ isIntersecting: visible, target: element } as unknown as IntersectionObserverEntry], observer as unknown as IntersectionObserver);
     }
   }
+
+  it("preserves per-kind preferences and only enables auto-execute after confirmation", async () => {
+    const key = "notefable:ai-auto-apply:v1";
+    local.set(key, JSON.stringify({ note: true, slides: true }));
+    const { PageAssistant } = await setup();
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    await answer("/api/sessions?noteId=page-1", { sessions: [] });
+    const select = doc.querySelector<HTMLSelectElement>('select[aria-label="AI approval"]')!;
+    const choose = async (mode: string) => {
+      await act(async () => {
+        // linkedom's select.value has no setter.
+        Object.defineProperty(select, "value", { configurable: true, value: mode });
+        select.dispatchEvent(makeEvent("change", { bubbles: true }));
+      });
+    };
+    expect(doc.querySelector(".page-approval .note-ai-auto-label")?.textContent).toBe("Auto-execute");
+    await choose("smart");
+    await choose("auto");
+    expect(doc.querySelector('[role="alertdialog"]')?.textContent).toContain("delete or overwrite");
+    await click(doc.querySelector('[data-testid="cancel"]')!);
+    expect(JSON.parse(local.get(key)!)).toEqual({ note: "smart", slides: true });
+    await choose("auto");
+    await click(doc.querySelector('[data-testid="enable"]')!);
+    expect(JSON.parse(local.get(key)!)).toEqual({ note: true, slides: true });
+    await choose("smart");
+    await typeAndEnter("Add a line");
+    const body = requests.find(request => request.url === "/api/chat")?.init?.body as FormData;
+    expect(body.get("autoApply")).toBe("smart");
+    await mounted.unmount();
+  });
 
   it.each([true, false])("follows a delayed answer only if the reader stayed at the bottom (%s)", async (follow) => {
     const loader = await import("@/lib/assistant-markdown-loader");

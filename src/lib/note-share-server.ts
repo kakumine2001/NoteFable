@@ -63,6 +63,19 @@ async function fetchAncestors(tx: Tx, userId: string, startParentId: string): Pr
   `);
 }
 
+// Include the page itself and any live public link that reaches it through
+// its ancestors. A missing page cannot be cleared for automatic changes.
+export async function isPrivatePage(tx: Tx, userId: string, pageId: string): Promise<boolean> {
+  const chain = await fetchAncestors(tx, userId, pageId);
+  if (chain[0]?.id !== pageId) return false;
+  for (const page of chain) {
+    if (page.id !== pageId && (!shareable(page) || leafKind(page))) break;
+    if (isShareRowActive(page) && (page.id === pageId || page.shareIncludeSubpages)) return false;
+    if (page.shareExcludeFromParent) break;
+  }
+  return true;
+}
+
 export function generateShareToken(): string {
   return randomBytes(16).toString("base64url");
 }

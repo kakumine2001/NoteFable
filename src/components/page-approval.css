@@ -1,0 +1,17 @@
+/* Let the active translation size the control. The platform select handles
+   keyboard navigation, screen readers and the native WebView picker. */
+.note-ai-tools .page-approval { position: relative; }
+.page-approval > svg { flex: none; }
+.page-approval > select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 1rem;
+}
+.page-approval:has(select:focus-visible) {
+  outline: 2px solid var(--nf-accent);
+  outline-offset: 1px;
+}

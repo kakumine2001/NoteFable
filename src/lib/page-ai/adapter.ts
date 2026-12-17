@@ -100,6 +100,8 @@ type DraftFiles = {
 };
 
 export type EditDraft = DraftFiles & {
+  // Server-only verdict. Missing never grants smart approval.
+  smartSafe?: boolean;
   title?: { before: string; after: string };
   changes: ProposalChange[];
   // Internal only. A single conversion can lose formatting in several
