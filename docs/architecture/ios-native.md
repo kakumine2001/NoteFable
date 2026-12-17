@@ -260,7 +260,7 @@ mobile/ios/
 
 ## 生成的文件
 
-这些文件由脚本从 Android / 网页的源头生成，不手改。除 `AppIcon-1024.png` 外都有 vitest 测试，生成物过期时失败；改了 `src/app/icon.svg` 要自己重跑图标脚本。
+这些文件由脚本从 Android / 网页的源头生成，不手改。除 `AppIcon-1024.png` 外都有 vitest 测试，生成物过期时失败；改了 `scripts/icon.svg` 要自己重跑图标脚本。
 
 | 文件 | 来源 | 脚本 |
 | --- | --- | --- |

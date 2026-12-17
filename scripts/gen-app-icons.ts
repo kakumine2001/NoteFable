@@ -4,7 +4,10 @@ import path from "node:path";
 import sharp from "sharp";
 
 const root = path.resolve(import.meta.dirname, "..");
-const source = readFileSync(path.join(root, "src/app/icon.svg"), "utf8");
+// Source artwork lives outside src/app on purpose: as src/app/icon.svg, Next
+// would serve it as the SVG favicon, and its cream background (needed for the
+// opaque store/installed icons) looks wrong on browser tab bars.
+const source = readFileSync(path.join(root, "scripts/icon.svg"), "utf8");
 const background = "#fdf1e4";
 
 async function png(size: number, scale = 1, transparent = false) {
@@ -25,10 +28,14 @@ function save(file: string, data: Buffer) {
 }
 
 // ICO directory with embedded PNGs for browser tabs and Windows shortcuts.
+// Transparent background: the cream square looks wrong on browser tab bars.
+// The source artwork keeps its cream background because it also feeds the
+// opaque store/installed icons (apple-icon, Play, iOS), so the favicon takes
+// the transparent render path instead of changing the source artwork.
 async function favicon() {
   const sizes = [16, 32, 48];
   // Turbopack requires RGBA color type 6 for PNGs embedded in ICO.
-  const images = await Promise.all(sizes.map(async (size) => sharp(await png(size)).ensureAlpha().png().toBuffer()));
+  const images = await Promise.all(sizes.map(async (size) => sharp(await png(size, 1, true)).ensureAlpha().png().toBuffer()));
   const header = Buffer.alloc(6 + 16 * sizes.length);
   header.writeUInt16LE(1, 2);
   header.writeUInt16LE(sizes.length, 4);

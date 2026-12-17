@@ -4,7 +4,7 @@
 
 | 文件 | 用途 | 规格 |
 | --- | --- | --- |
-| `icon-512.png` | 应用图标 | 512×512 PNG，满版方形（Play 自己加圆角），与 `src/app/icon.svg` 同一图形 |
+| `icon-512.png` | 应用图标 | 512×512 PNG，满版方形（Play 自己加圆角），与 `scripts/icon.svg` 同一图形 |
 | `feature-graphic-1024x500.png` | 置顶大图 | 1024×500 PNG |
 | `screenshots/01-…07-*.png` | 手机屏幕截图 | 1080×1920（9:16），按文件名顺序上传 |
 | `release-notes.txt` | 版本说明（`whatsnew-en-US`） | UTF-8 纯文本；仅在发版 PR 修改该文件时由 `.github/workflows/android-release.yml` 随 AAB 上传 |
