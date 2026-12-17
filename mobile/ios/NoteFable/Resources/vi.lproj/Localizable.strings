@@ -493,6 +493,8 @@
 "theme_system" = "Hệ thống";
 "theme_light" = "Sáng";
 "theme_dark" = "Tối";
+"copy_as_markdown" = "Sao chép dưới dạng Markdown";
+"copied_as_markdown" = "Đã sao chép dưới dạng Markdown";
 "export_markdown" = "Xuất Markdown";
 "import_markdown" = "Nhập Markdown";
 "note_export_failed" = "Không thể xuất trang.";

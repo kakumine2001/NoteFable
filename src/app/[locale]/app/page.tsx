@@ -2969,6 +2969,7 @@ export default function Home() {
                 onGenerateSlides={() => openSlidesWizard({ entry: { type: "note", pageId: activeSummary.id, title: activeSummary.title, icon: activeSummary.icon }, model })}
                 onImportPptx={() => importPptx(activeSummary.groupId ? { groupId: activeSummary.groupId } : undefined)}
                 onMove={() => setMovingNoteId(activeSummary.id)}
+                onCopyMarkdown={() => notes.copyPageMarkdown(activeSummary.id)}
                 onExport={() => void notes.exportPage(activeSummary.id)}
                 onTrash={() => { notes.clearTrashError(); setTrashingNoteId(activeSummary.id); }} />
             )}
@@ -3424,6 +3425,7 @@ export default function Home() {
             onOpenHistory={(id) => setHistoryNoteId(id)}
             onShareNote={(id) => setShareNoteId(id)}
             onMoveNote={(id) => setMovingNoteId(id)}
+            onCopyMarkdownNote={(id) => notes.copyPageMarkdown(id)}
             onExportNote={(id) => void notes.exportPage(id)}
             onTrashNote={(id) => { notes.clearTrashError(); setTrashingNoteId(id); }}
             onAskSelectionInChat={askSplitNoteSelectionInChat}

@@ -1,7 +1,8 @@
 "use client";
 
-import { Check, ChevronRight, Copy } from "lucide-react";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { Check, ChevronRight, Code2, Copy, Eye } from "lucide-react";
+import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
+import { MermaidDiagram } from "@/components/mermaid-diagram";
 
 // リンクの href や location.hash（"#heading-…"）から、このページ内で指している要素の id を取り出す。ページ内のリンクでなければ null。
 export function hashTargetId(href: string | null | undefined, here: string): string | null {
@@ -160,13 +161,23 @@ export function PublicCodeBlock({
   language,
   copyLabel,
   copiedLabel,
+  codeLabel = "Code",
+  previewLabel = "Preview",
 }: {
   code: string;
   language: string;
   copyLabel: string;
   copiedLabel: string;
+  codeLabel?: string;
+  previewLabel?: string;
 }) {
   const [copied, setCopied] = useState(false);
+  const isMermaid = language.trim().toLowerCase() === "mermaid";
+  const [showCode, setShowCode] = useState(false);
+  const [mermaidStatus, setMermaidStatus] = useState<{ rendered: boolean; error: string | null }>({ rendered: false, error: null });
+  const handleMermaidStatus = useCallback((next: { rendered: boolean; error: string | null }) => {
+    setMermaidStatus((prev) => (prev.rendered === next.rendered && prev.error === next.error ? prev : next));
+  }, []);
 
   async function onCopy() {
     try {
@@ -178,19 +189,36 @@ export function PublicCodeBlock({
     }
   }
 
-  const label = language && language !== "text" ? language : "Plain Text";
+  const label = isMermaid ? "Mermaid" : language && language !== "text" ? language : "Plain Text";
+  const showingDiagram = isMermaid && !showCode && mermaidStatus.rendered;
+
   return (
     <div className="public-note-code" dir="ltr">
       <div className="public-note-code-bar">
         <span className="public-note-code-lang">{label}</span>
-        <button type="button" className="public-note-code-copy" onClick={() => void onCopy()} aria-label={copied ? copiedLabel : copyLabel}>
-          {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-          <span>{copied ? copiedLabel : copyLabel}</span>
-        </button>
+        <div className="public-note-code-actions">
+          {isMermaid && mermaidStatus.rendered && (
+            <button type="button" className="public-note-code-copy" onClick={() => setShowCode((v) => !v)}>
+              {showCode ? <Eye size={14} aria-hidden="true" /> : <Code2 size={14} aria-hidden="true" />}
+              <span>{showCode ? previewLabel : codeLabel}</span>
+            </button>
+          )}
+          <button type="button" className="public-note-code-copy" onClick={() => void onCopy()} aria-label={copied ? copiedLabel : copyLabel}>
+            {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+            <span>{copied ? copiedLabel : copyLabel}</span>
+          </button>
+        </div>
       </div>
-      <pre>
-        <code>{code}</code>
-      </pre>
+      {isMermaid && !showCode && (
+        <div className={showingDiagram ? "public-note-mermaid" : "sr-only"}>
+          <MermaidDiagram code={code} onStatusChange={handleMermaidStatus} />
+        </div>
+      )}
+      {!showingDiagram && (
+        <pre>
+          <code>{code}</code>
+        </pre>
+      )}
     </div>
   );
 }

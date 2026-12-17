@@ -169,6 +169,9 @@ private struct NotePageMenuItems: View {
                     .disabled(busy)
                 }
                 if page.kind.features.markdownExport {
+                    if let onCopyMarkdown = actions.onCopyMarkdown {
+                        item("copy_as_markdown", Lucide.copy, onCopyMarkdown)
+                    }
                     item("export_markdown", Lucide.download, actions.onExport)
                 }
             }

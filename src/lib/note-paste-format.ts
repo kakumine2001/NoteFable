@@ -99,3 +99,82 @@ export function repairDraftFormatting(blocks: unknown) {
   }
   return Array.isArray(blocks) ? visit(blocks, 0) : blocks;
 }
+
+const MARKDOWN_EDITOR_MODES = new Set(["markdown", "md", "mdx", "rmd", "quarto"]);
+const PLAIN_EDITOR_MODES = new Set(["plaintext", "text"]);
+const ALLOWED_HTML_CODE_LANGS = new Set(["markdown", "md", "mdx", "plaintext", "text", "plain", "none", "nohighlight"]);
+
+export function looksLikeMarkdown(text: string): boolean {
+  const sample = text.trim();
+  if (!sample) return false;
+  // 明確に Markdown 固有の構造（コードフェンス・表・リンク・タスクリスト）は単体でも採用する。
+  if (
+    /^\s{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\s{0,3}\1\s*$/m.test(sample) ||
+    /^\s*\|?.+\|.+\r?\n\s*\|?\s*:?-{3,}:?\s*\|/m.test(sample) ||
+    /!?\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)/.test(sample) ||
+    /^\s{0,3}[-*+]\s+\[[ xX]\]\s+\S/m.test(sample)
+  ) {
+    return true;
+  }
+  // Python/Bash の # コメントや YAML のリストと誤認しないよう、弱いシグナルは 2 種類以上の組み合わせを要求する。
+  let signals = 0;
+  // 見出しの直後に空行＋非コメント行が続く（Bash/Python の先頭コメント行と区別）。
+  if (/^\s{0,3}#{1,6}\s+\S[^\n]*\r?\n\r?\n(?!\s*#)\S/m.test(sample)) signals++;
+  if (/(\*\*|__|~~)(?!\s)[^\n]+?(?<!\s)\1/.test(sample)) signals++;
+  if (/(?:^|\n)\s{0,3}[-*+]\s+\S[^\n]*\n\s{0,3}[-*+]\s+\S/.test(sample)) signals++;
+  if (/(?:^|\n)\s{0,3}\d+\.\s+\S[^\n]*\n\s{0,3}\d+\.\s+\S/.test(sample)) signals++;
+  if (/^\s{0,3}>\s+\S/m.test(sample)) signals++;
+  return signals >= 2;
+}
+
+function htmlCodeLanguage(html: string): string | null {
+  const dataLang = html.match(/data-language=["']([^"']+)["']/i)?.[1];
+  if (dataLang) return dataLang.trim().toLowerCase();
+  const classLang = html.match(/\b(?:language|lang)-([a-z0-9_+#.-]+)/i)?.[1];
+  return classLang ? classLang.trim().toLowerCase() : null;
+}
+
+function isCodeWrapperHtml(html: string): boolean {
+  const lang = htmlCodeLanguage(html);
+  if (lang && !ALLOWED_HTML_CODE_LANGS.has(lang)) return false;
+  const cleaned = html
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<\/?(?:html|head|body|meta|style|div|span)[^>]*>/gi, "")
+    .trim();
+  return /^<pre(?:\s[^>]*)?>[\s\S]*<\/pre>$/i.test(cleaned) || /^<code(?:\s[^>]*)?>[\s\S]*<\/code>$/i.test(cleaned);
+}
+
+export type MarkdownPasteOverride = { kind: "markdown" | "text"; text: string };
+
+// VS Code / Cursor などのエディターやウェブの <pre> からコピーした Markdown が、
+// BlockNote の vscode-editor-data / HTML 優先処理でコードブロック化されるのを防ぐ。
+export function resolveMarkdownPaste(
+  data: Pick<DataTransfer, "types" | "getData"> | null | undefined,
+): MarkdownPasteOverride | null {
+  if (!data) return null;
+  if (data.types.includes("blocknote/html")) return null;
+  const text = data.getData("text/plain");
+  if (!text) return null;
+
+  if (data.types.includes("vscode-editor-data")) {
+    let mode = "";
+    try {
+      const parsed = JSON.parse(data.getData("vscode-editor-data")) as { mode?: unknown };
+      if (typeof parsed?.mode === "string") mode = parsed.mode.trim().toLowerCase();
+    } catch {
+      mode = "";
+    }
+    if (MARKDOWN_EDITOR_MODES.has(mode)) return { kind: "markdown", text };
+    if (PLAIN_EDITOR_MODES.has(mode)) return { kind: looksLikeMarkdown(text) ? "markdown" : "text", text };
+    return null;
+  }
+
+  if (!data.types.includes("text/markdown")) {
+    const html = data.getData("text/html");
+    if (html && isCodeWrapperHtml(html) && looksLikeMarkdown(text)) {
+      return { kind: "markdown", text };
+    }
+  }
+
+  return null;
+}

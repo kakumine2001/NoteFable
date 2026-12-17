@@ -66,6 +66,8 @@ class NotePageMenuActions(
     val onDuplicate: () -> Unit,
     val onAddInside: () -> Unit,
     val onMove: () -> Unit,
+    /** "Copy as Markdown"：把这一篇转成 Markdown 复制到剪贴板。 */
+    val onCopyMarkdown: (() -> Unit)? = null,
     /** "Export Markdown"：把这一篇存成 .md 文件。 */
     val onExport: () -> Unit,
     val onTrash: () -> Unit,
@@ -83,7 +85,7 @@ class NotePageMenuActions(
     val onImportPptx: (() -> Unit)? = null,
 ) {
     fun withSlides(handler: (String) -> Unit) = NotePageMenuActions(
-        error, busy, onSettings, onFavorite, onDuplicate, onAddInside, onMove, onExport, onTrash, onSlides = handler,
+        error, busy, onSettings, onFavorite, onDuplicate, onAddInside, onMove, onCopyMarkdown, onExport, onTrash, onSlides = handler,
         onDrawDiagram = onDrawDiagram, drawingDiagram = drawingDiagram, onGenerateSlides = onGenerateSlides, generatingSlides = generatingSlides,
         onImportPptx = onImportPptx,
     )
@@ -223,7 +225,10 @@ fun NotePageMenuButton(
                             modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 6.dp),
                         )
                     }
-                    if (features.markdownExport) MenuItem(stringResource(R.string.export_markdown), Lucide.Download, onClick = run(actions.onExport))
+                    if (features.markdownExport) {
+                        actions.onCopyMarkdown?.let { MenuItem(stringResource(R.string.copy_as_markdown), Lucide.Copy, onClick = run(it)) }
+                        MenuItem(stringResource(R.string.export_markdown), Lucide.Download, onClick = run(actions.onExport))
+                    }
                 }
                 Divider()
                 if (page.aiUpdatedAt != null) MenuItem(stringResource(R.string.report_ai_content), FlagIcon, onClick = run { reporting = true })

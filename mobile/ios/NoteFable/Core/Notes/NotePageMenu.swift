@@ -21,6 +21,8 @@ struct NotePageMenuActions {
     var onDuplicate: () -> Void
     var onAddInside: () -> Void
     var onMove: () -> Void
+    /// "复制为 Markdown"（网页 onCopyMarkdown）。nil 时不显示。
+    var onCopyMarkdown: (() -> Void)? = nil
     /// "导出 Markdown"（网页 onExport）。
     var onExport: () -> Void
     var onTrash: () -> Void

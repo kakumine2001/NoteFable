@@ -6,6 +6,8 @@
     <string name="theme_system">システム</string>
     <string name="theme_light">ライト</string>
     <string name="theme_dark">ダーク</string>
+    <string name="copy_as_markdown">Markdown をコピー</string>
+    <string name="copied_as_markdown">Markdown をコピーしました</string>
     <string name="export_markdown">Markdown を書き出す</string>
     <string name="import_markdown">Markdown を読み込む</string>
     <string name="note_export_failed">ページを書き出せませんでした。</string>

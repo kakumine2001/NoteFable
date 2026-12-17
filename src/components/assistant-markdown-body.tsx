@@ -1,7 +1,8 @@
 "use client";
 
-import { Check, Code2, Copy } from "lucide-react";
-import { createContext, Fragment, isValidElement, memo, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { Check, Code2, Copy, Eye } from "lucide-react";
+import { createContext, Fragment, isValidElement, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { MermaidDiagram } from "@/components/mermaid-diagram";
 import { msg } from "@/lib/i18n/translate";
 import type { ComponentProps, ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
@@ -47,6 +48,7 @@ const languageLabels: Record<string, string> = {
   javascript: "JavaScript",
   json: "JSON",
   markdown: "Markdown",
+  mermaid: "Mermaid",
   php: "PHP",
   plaintext: msg("Code"),
   python: "Python",
@@ -148,12 +150,21 @@ function MarkdownCodeBlock({ children }: { children: ReactNode }) {
   // children から抽出したコード文字列。コピー時にこの値をクリップボードへ渡す。
   const code = getNodeText(children);
   const rawLanguage = getNodeLanguage(children);
+  const isMermaid = normalizeLanguage(rawLanguage) === "mermaid";
+  const [showCode, setShowCode] = useState(false);
+  const [mermaidStatus, setMermaidStatus] = useState<{ rendered: boolean; error: string | null }>({ rendered: false, error: null });
+  const handleMermaidStatus = useCallback((next: { rendered: boolean; error: string | null }) => {
+    setMermaidStatus((prev) => (prev.rendered === next.rendered && prev.error === next.error ? prev : next));
+  }, []);
   const highlighter = useSyncExternalStore(subscribeCodeHighlighter, () => codeHighlighter, () => null);
   useEffect(() => {
     if (!highlighter) loadCodeHighlighter();
   }, [highlighter]);
   const highlighted = useMemo(() => {
     const guessedLanguage = normalizeLanguage(rawLanguage) ?? guessLanguage(code);
+    if (guessedLanguage === "mermaid") {
+      return { html: null as string | null, language: "mermaid", label: "Mermaid" };
+    }
     if (highlighter) {
       const result = highlighter(code, guessedLanguage);
       return {
@@ -182,6 +193,8 @@ function MarkdownCodeBlock({ children }: { children: ReactNode }) {
     window.setTimeout(() => setCopied(false), 1200);
   }
 
+  const showingDiagram = isMermaid && !showCode && mermaidStatus.rendered;
+
   return (
     <div className="markdown-code-shell">
       <div className="markdown-code-header">
@@ -189,28 +202,49 @@ function MarkdownCodeBlock({ children }: { children: ReactNode }) {
           <Code2 size={15} strokeWidth={2.2} />
           {t(highlighted.label)}
         </span>
-        <button
-          type="button"
-          className="markdown-code-copy"
-          onClick={copyCode}
-          aria-label={copied ? t("Copied code") : t("Copy code")}
-          title={copied ? t("Copied") : t("Copy")}
-        >
-          {copied ? <Check size={18} /> : <Copy size={20} />}
-        </button>
+        <div className="markdown-code-actions">
+          {isMermaid && mermaidStatus.rendered && (
+            <button
+              type="button"
+              className="markdown-code-toggle"
+              onClick={() => setShowCode((v) => !v)}
+              aria-label={showCode ? t("Preview diagram") : t("View code")}
+              title={showCode ? t("Preview diagram") : t("View code")}
+            >
+              {showCode ? <Eye size={15} /> : <Code2 size={15} />}
+              <span>{showCode ? t("Preview") : t("Code")}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="markdown-code-copy"
+            onClick={copyCode}
+            aria-label={copied ? t("Copied code") : t("Copy code")}
+            title={copied ? t("Copied") : t("Copy")}
+          >
+            {copied ? <Check size={18} /> : <Copy size={20} />}
+          </button>
+        </div>
       </div>
-      <pre>
-        {highlighted.html !== null ? (
-          <code
-            className={`hljs language-${highlighted.language}`}
-            dangerouslySetInnerHTML={{ __html: highlighted.html }}
-          />
-        ) : (
-          <code className={`hljs language-${highlighted.language}`}>
-            {code}
-          </code>
-        )}
-      </pre>
+      {isMermaid && !showCode && (
+        <div className={showingDiagram ? "markdown-mermaid-body" : "sr-only"}>
+          <MermaidDiagram code={code} onStatusChange={handleMermaidStatus} />
+        </div>
+      )}
+      {!showingDiagram && (
+        <pre>
+          {highlighted.html !== null ? (
+            <code
+              className={`hljs language-${highlighted.language}`}
+              dangerouslySetInnerHTML={{ __html: highlighted.html }}
+            />
+          ) : (
+            <code className={`hljs language-${highlighted.language}`}>
+              {code}
+            </code>
+          )}
+        </pre>
+      )}
     </div>
   );
 }

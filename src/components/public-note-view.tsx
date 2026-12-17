@@ -77,7 +77,7 @@ type RenderContext = {
   t: Translate;
   token: string;
   locale: Locale;
-  labels: { copy: string; copied: string; download: string };
+  labels: { copy: string; copied: string; download: string; code: string; preview: string };
   whiteboardLabels: PublicWhiteboardEmbedLabels;
   embeddedWhiteboards: Record<string, PublicEmbeddedWhiteboard>;
   // 数式のあるページだけ、サーバーで読み込んだ KaTeX で描く関数が入る（数式の無いページは null）。
@@ -349,7 +349,7 @@ function renderBlock(block: RenderBlock, numberIndex: number, ctx: RenderContext
       const code = plainText(block.content);
       return (
         <div key={block.id} className="public-note-block">
-          <PublicCodeBlock code={code} language={language} copyLabel={labels.copy} copiedLabel={labels.copied} />
+          <PublicCodeBlock code={code} language={language} copyLabel={labels.copy} copiedLabel={labels.copied} codeLabel={labels.code} previewLabel={labels.preview} />
           {childrenNode}
         </div>
       );
@@ -607,7 +607,7 @@ export async function PublicNoteView({ data, locale }: { data: ResolvedPublicSha
             token,
             locale,
             t,
-            labels: { copy: t("Copy"), copied: t("Copied"), download: t("Download") },
+            labels: { copy: t("Copy"), copied: t("Copied"), download: t("Download"), code: t("Code"), preview: t("Preview") },
             whiteboardLabels: {
               loading: t("Loading whiteboard…"),
               empty: t("This whiteboard is empty."),

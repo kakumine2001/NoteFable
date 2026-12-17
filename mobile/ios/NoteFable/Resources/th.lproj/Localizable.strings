@@ -493,6 +493,8 @@
 "theme_system" = "ระบบ";
 "theme_light" = "สว่าง";
 "theme_dark" = "มืด";
+"copy_as_markdown" = "คัดลอกเป็น Markdown";
+"copied_as_markdown" = "คัดลอกเป็น Markdown แล้ว";
 "export_markdown" = "ส่งออก Markdown";
 "import_markdown" = "นำเข้า Markdown";
 "note_export_failed" = "ไม่สามารถส่งออกหน้าได้";

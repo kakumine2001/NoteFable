@@ -493,6 +493,8 @@
 "theme_system" = "Системная";
 "theme_light" = "Светлая";
 "theme_dark" = "Тёмная";
+"copy_as_markdown" = "Копировать как Markdown";
+"copied_as_markdown" = "Скопировано как Markdown";
 "export_markdown" = "Экспорт в Markdown";
 "import_markdown" = "Импорт Markdown";
 "note_export_failed" = "Не удалось экспортировать страницу.";

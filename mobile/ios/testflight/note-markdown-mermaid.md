@@ -1,0 +1,2 @@
+- Note menu: added "Copy as Markdown" next to "Export Markdown" to copy the current note's Markdown directly to the clipboard.
+- Note editor: render Mermaid code blocks as diagrams with a Code/Preview toggle, and parse pasted Markdown from code editors instead of wrapping it in a code block.

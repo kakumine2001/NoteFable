@@ -41,6 +41,7 @@ type SplitNotePaneProps = {
   onOpenHistory: (id: string) => void;
   onShareNote?: (id: string) => void;
   onMoveNote: (id: string) => void;
+  onCopyMarkdownNote?: (id: string) => boolean | void | Promise<boolean | void>;
   onExportNote: (id: string) => void;
   onTrashNote: (id: string) => void;
   onAskSelectionInChat: (selection: PageSelection) => void;
@@ -87,6 +88,7 @@ export function SplitNotePane({
   onOpenHistory,
   onShareNote,
   onMoveNote,
+  onCopyMarkdownNote,
   onExportNote,
   onTrashNote,
   onAskSelectionInChat,
@@ -301,6 +303,7 @@ export function SplitNotePane({
               onGenerateSlides={() => openSlidesWizard({ entry: { type: "note", pageId: activeSummary.id, title: activeSummary.title, icon: activeSummary.icon }, model })}
               onImportPptx={() => openPptxImport({ groupId: activeSummary.groupId })}
               onMove={() => onMoveNote(activeSummary.id)}
+              onCopyMarkdown={onCopyMarkdownNote ? () => onCopyMarkdownNote(activeSummary.id) : undefined}
               onExport={() => onExportNote(activeSummary.id)}
               onTrash={() => onTrashNote(activeSummary.id)}
             />

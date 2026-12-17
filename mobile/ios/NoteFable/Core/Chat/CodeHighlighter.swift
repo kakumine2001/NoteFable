@@ -94,7 +94,7 @@ enum CodeHighlighter {
     static let ink: UInt32 = 0xFF11_1827
 
     static let languages = [
-        "bash", "c", "cpp", "csharp", "css", "java", "javascript", "json", "markdown",
+        "bash", "c", "cpp", "csharp", "css", "java", "javascript", "json", "markdown", "mermaid",
         "php", "python", "ruby", "rust", "sql", "typescript", "xml", "yaml",
     ]
 
@@ -107,7 +107,7 @@ enum CodeHighlighter {
     // 网页 languageLabels；plaintext 用本地化的 "Code"。
     private static let languageLabels: [String: String] = [
         "bash": "Bash", "c": "C", "cpp": "C++", "csharp": "C#", "css": "CSS", "java": "Java",
-        "javascript": "JavaScript", "json": "JSON", "markdown": "Markdown", "php": "PHP", "python": "Python",
+        "javascript": "JavaScript", "json": "JSON", "markdown": "Markdown", "mermaid": "Mermaid", "php": "PHP", "python": "Python",
         "ruby": "Ruby", "rust": "Rust", "sql": "SQL", "typescript": "TypeScript", "xml": "HTML", "yaml": "YAML",
     ]
 
@@ -321,6 +321,12 @@ enum CodeHighlighter {
         ),
         "markdown": Spec(
             signatures: [lines(#"^#{1,6}\s+\S"#), lines(#"^\s*[\-*]\s+\S"#), ChatRegex(#"\[[^\]]+\]\([^)]+\)"#)]
+        ),
+        "mermaid": Spec(
+            keywords: words("flowchart graph sequenceDiagram classDiagram stateDiagram stateDiagram-v2 erDiagram gantt pie mindmap timeline quadrantChart subgraph end participant actor loop alt else opt note class style classDef click direction TD TB BT RL LR"),
+            lineComments: [units("%%")],
+            quotes: quoteSet("\""),
+            signatures: [lines(#"^\s*(flowchart|graph|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|gantt|pie|mindmap|timeline|quadrantChart)\b"#)]
         ),
         "php": Spec(
             keywords: words("function return if else elseif for foreach while do switch case break continue new class extends implements public private protected static echo print use namespace require include try catch throw as array isset unset empty"),

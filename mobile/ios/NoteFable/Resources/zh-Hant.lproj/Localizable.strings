@@ -493,6 +493,8 @@
 "theme_system" = "跟隨系統";
 "theme_light" = "淺色";
 "theme_dark" = "深色";
+"copy_as_markdown" = "複製為 Markdown";
+"copied_as_markdown" = "已複製為 Markdown";
 "export_markdown" = "匯出 Markdown";
 "import_markdown" = "匯入 Markdown";
 "note_export_failed" = "無法匯出頁面。";

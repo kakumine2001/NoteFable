@@ -77,7 +77,7 @@ private val CodeText get() = TextStyle(
 // 网页 languageLabels；plaintext 用本地化的 "Code"。
 private val LanguageLabels = mapOf(
     "bash" to "Bash", "c" to "C", "cpp" to "C++", "csharp" to "C#", "css" to "CSS", "java" to "Java",
-    "javascript" to "JavaScript", "json" to "JSON", "markdown" to "Markdown", "php" to "PHP", "python" to "Python",
+    "javascript" to "JavaScript", "json" to "JSON", "markdown" to "Markdown", "mermaid" to "Mermaid", "php" to "PHP", "python" to "Python",
     "ruby" to "Ruby", "rust" to "Rust", "sql" to "SQL", "typescript" to "TypeScript", "xml" to "HTML", "yaml" to "YAML",
 )
 
@@ -211,7 +211,7 @@ object CodeHighlighter {
     const val PLAIN = "plaintext"
 
     val languages = listOf(
-        "bash", "c", "cpp", "csharp", "css", "java", "javascript", "json", "markdown",
+        "bash", "c", "cpp", "csharp", "css", "java", "javascript", "json", "markdown", "mermaid",
         "php", "python", "ruby", "rust", "sql", "typescript", "xml", "yaml",
     )
 

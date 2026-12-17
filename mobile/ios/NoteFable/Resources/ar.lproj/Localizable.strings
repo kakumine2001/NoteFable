@@ -493,6 +493,8 @@
 "theme_system" = "النظام";
 "theme_light" = "فاتح";
 "theme_dark" = "داكن";
+"copy_as_markdown" = "نسخ بصيغة Markdown";
+"copied_as_markdown" = "تم النسخ بصيغة Markdown";
 "export_markdown" = "تصدير Markdown";
 "import_markdown" = "استيراد Markdown";
 "note_export_failed" = "تعذّر تصدير الصفحة.";

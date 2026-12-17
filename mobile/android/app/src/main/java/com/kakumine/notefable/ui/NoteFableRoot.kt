@@ -1,7 +1,12 @@
 package com.kakumine.notefable.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
+import android.content.Context
 import android.content.res.Configuration
+import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
@@ -1096,6 +1101,26 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                         onDuplicate = { notesViewModel.duplicate(open.id) },
                         onAddInside = { notesViewModel.createNote(open.id) },
                         onMove = { dialog = NotesDialogState.Move(open.id) },
+                        onCopyMarkdown = {
+                            val pageId = open.id
+                            scope.launch {
+                                val exported = notesViewModel.exportNote(pageId) ?: return@launch
+                                notesViewModel.takeExport(pageId)
+                                if (notesViewModel.state.value.open?.id != pageId) return@launch
+                                val copied = runCatching {
+                                    val clipboard = app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@runCatching false
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("Markdown", exported.markdown))
+                                    true
+                                }.getOrDefault(false)
+                                if (copied) {
+                                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                                        Toast.makeText(app, R.string.copied_as_markdown, Toast.LENGTH_SHORT).show()
+                                    }
+                                } else {
+                                    notesViewModel.exportFailed()
+                                }
+                            }
+                        },
                         onExport = { exportNote(open.id) },
                         onTrash = { notes.pages.firstOrNull { it.id == open.id }?.let { dialog = NotesDialogState.TrashNote(it) } },
                         // 画成图：先让编辑器存上（服务端读已保存的内容），存不上就提示、不开始；存上了开始（或重开同一篇的任务）并打开窗口。
