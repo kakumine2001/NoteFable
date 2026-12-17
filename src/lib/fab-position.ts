@@ -9,9 +9,9 @@ export const FAB_DRAG_THRESHOLD = 5;
 const STORAGE_KEY = "notefable:note-ai-fab";
 
 // ボタン全体が画面の中に収まるように位置を直す。
-export function clampFabPosition(position: FabPosition, size: number, viewportWidth: number, viewportHeight: number): FabPosition {
-  const clamp = (value: number, viewport: number) => Math.min(Math.max(value, FAB_MARGIN), Math.max(FAB_MARGIN, viewport - size - FAB_MARGIN));
-  return { right: clamp(position.right, viewportWidth), bottom: clamp(position.bottom, viewportHeight) };
+export function clampFabPosition(position: FabPosition, width: number, viewportWidth: number, viewportHeight: number, height = width): FabPosition {
+  const clamp = (value: number, viewport: number, size: number) => Math.min(Math.max(value, FAB_MARGIN), Math.max(FAB_MARGIN, viewport - size - FAB_MARGIN));
+  return { right: clamp(position.right, viewportWidth, width), bottom: clamp(position.bottom, viewportHeight, height) };
 }
 
 // 動かしたボタンに合わせて、パネル（PC）を出す場所を決める。ボタンが画面の下半分にあれば上へ、上半分にあれば下へ開く。

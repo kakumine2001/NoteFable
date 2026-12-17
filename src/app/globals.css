@@ -85,8 +85,8 @@
 .notes-page-header.has-cover .notes-header-inner { padding-top: 0; }
 .notes-icon-wrap { position: relative; width: fit-content; }
 .notes-icon {
-  display: grid; width: 78px; height: 78px; place-items: center; margin-inline-start: -4px;
-  border-radius: 4px; font-size: 70px; line-height: 1; transition: background-color 120ms ease;
+  display: grid; width: 84px; height: 84px; place-items: center; margin-inline-start: -4px;
+  border-radius: 12px; font-size: 76px; line-height: 1; transition: background-color 120ms ease;
   font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
 }
 .notes-icon:not(:disabled):hover { background: var(--notes-hover); }
@@ -108,9 +108,9 @@
 }
 .notes-header-controls button:hover { background: var(--notes-hover); color: var(--notes-muted); }
 .notes-title {
-  display: block; width: 100%; padding: 3px 2px; margin: 0 0 4px; border: 0; outline: 0;
+  display: block; width: 100%; padding: 3px 2px; margin: 0 0 14px; border: 0; outline: 0;
   resize: none; overflow: hidden; background: transparent;
-  font-size: 40px; font-weight: 750; letter-spacing: -0.03em; line-height: 1.2; color: var(--nf-ink);
+  font-size: 40px; font-weight: 740; letter-spacing: -0.025em; line-height: 1.2; color: var(--nf-ink);
 }
 .notes-title::placeholder { color: var(--notion-faint); }
 
@@ -461,7 +461,7 @@ dialog.signin-dialog { position: relative; width: min(calc(100% - 2rem), 25rem);
 .notes-block-editor .bn-editor { padding-inline: 0; font-size: 16px; line-height: 1.5; color: var(--notes-text); }
 .notes-block-editor .bn-editor ::selection { background: rgba(35, 131, 226, 0.28); }
 .notes-block-editor .bn-block-content { padding: 3px 2px; }
-.notes-block-editor .bn-block-outer + .bn-block-outer { margin-top: 1px; }
+.notes-block-editor .bn-block-outer + .bn-block-outer { margin-top: 3px; }
 /* 段組み（note-columns.ts）。段の間は Notion と同じくらいの余白にし、段の中のブロックは段の幅いっぱいに使う。
    段の左の余白を広めに取り、ブロックのハンドル（左に出る）が境目（幅の調整）と重ならないようにする。
    狭い画面（スマホ・App の埋め込み）では段を縦に積む。幅の調整はそのとき無効（note-columns.ts が flex-direction を見る）。 */
@@ -474,7 +474,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   .notes-block-editor .bn-block-column-list { flex-direction: column; }
   .notes-block-editor .bn-block-column-list > .bn-block-column { flex-grow: 1 !important; padding: 0; overflow-x: visible; }
 }
-.notes-block-editor .bn-inline-content { line-height: 1.5; }
+.notes-block-editor .bn-inline-content { line-height: 1.6; }
 /* Resolve punctuation from the text, but keep wrapped lines next to RTL list markers. */
 [dir="rtl"] .notes-block-editor .bn-block-content:not([data-text-alignment]) .bn-inline-content:not(code) { text-align: right; }
 [dir="rtl"] .notes-block-editor .bn-inline-content:not(code),
@@ -526,12 +526,12 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 
 /* コードブロック（Notion 風）: 薄いベージュ地・広い余白・角丸 10px。言語とコピーはホバーした時だけ右上に出す。
    BlockNote 自身の CSS は同じ詳細度で後から読み込まれるため、必ず .bn-block-content まで含めて指定する。 */
-.notes-block-editor .bn-block-content[data-content-type="codeBlock"] { direction: ltr; text-align: left; margin: 4px 0; padding: 0; border-radius: 10px; background: var(--notes-code-bg); color: var(--notes-text); }
+.notes-block-editor .bn-block-content[data-content-type="codeBlock"] { direction: ltr; text-align: left; margin: 9px 0; padding: 0; border-radius: 10px; background: var(--notes-code-bg); color: var(--notes-text); }
 .notes-block-editor .bn-block-content[data-content-type="codeBlock"] > pre {
-  width: 100%; margin: 0; padding: 32px 16px 32px 32px; border-radius: 10px;
+  width: 100%; margin: 0; padding: 32px clamp(18px, 3vw, 28px) 26px; border-radius: 10px;
   background: transparent; color: var(--notes-text);
   font-family: SFMono-Regular, Menlo, Consolas, "Liberation Mono", var(--font-geist-mono), monospace;
-  font-size: 85%; line-height: 1.5; tab-size: 2; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-size: 88%; line-height: 1.6; tab-size: 2; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .notes-block-editor .bn-block-content[data-content-type="codeBlock"] > pre code { color: inherit; background: none; font: inherit; }
 
@@ -694,31 +694,41 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 .notes-editor-tail { display: block; width: 100%; min-height: 180px; background: transparent; border: 0; cursor: text; }
 
 /* ブロック左の「+」と「⋮⋮」ハンドル */
-.notes-block-editor .bn-side-menu { gap: 0; }
-.notes-block-editor .bn-side-menu .bn-ak-button {
-  display: grid; width: 24px; height: 24px; place-items: center; padding: 0; border-radius: 4px;
-  background: transparent; box-shadow: none; color: rgba(var(--notion-ink-rgb), 0.35);
+.notes-block-editor .bn-side-menu { gap: 1px; }
+@media (prefers-reduced-motion: no-preference) {
+  .notes-block-editor .bn-side-menu { animation: motion-fade-in 100ms ease-out; }
+  .notes-block-editor .bn-side-menu .bn-ak-button { transition: background-color 100ms, color 100ms; }
 }
-.notes-block-editor .bn-side-menu .bn-ak-button:hover { background: var(--notes-hover); color: rgba(var(--notion-ink-rgb), 0.65); }
-.notes-block-editor .bn-side-menu .bn-ak-button svg { width: 18px; height: 18px; }
+.notes-block-editor .bn-side-menu .bn-ak-button {
+  display: grid; width: 28px; height: 28px; place-items: center; padding: 0; border-radius: 6px;
+  background: transparent; box-shadow: none; color: rgba(var(--notion-ink-rgb), 0.52);
+}
+.notes-block-editor .bn-side-menu .bn-ak-button:is(:hover, :focus-visible, :active) { background: var(--notes-hover); color: var(--notes-text); }
+.notes-block-editor .bn-side-menu .bn-ak-button svg { width: 20px; height: 20px; }
 
 /* スラッシュメニュー */
 .notes-slash-menu {
-  width: 324px; max-height: min(40vh, 360px); overflow-y: auto; padding: 4px 0;
-  border-radius: 10px; background: var(--notion-surface); box-shadow: rgba(15, 15, 15, 0.05) 0 0 0 1px, rgba(15, 15, 15, 0.1) 0 3px 6px, rgba(15, 15, 15, 0.2) 0 9px 24px;
+  width: min(368px, 100vw - 24px); max-height: min(46dvh, 416px); overflow-y: auto; padding: 6px;
+  scrollbar-width: thin; overscroll-behavior: contain;
+  border-radius: 12px; background: var(--notion-surface);
+  box-shadow: 0 0 0 1px var(--notion-border), 0 3px 8px #14161b0a, 0 10px 32px #14161b1a;
   font-family: var(--font-ui); color: rgb(var(--notion-ink-rgb));
 }
-.notes-slash-group { padding: 6px 14px 4px; font-size: 12px; font-weight: 500; color: rgba(var(--notion-ink-rgb), 0.65); }
+.notes-slash-group { padding: 7px 10px; font-size: 13px; font-weight: 500; color: var(--notion-muted); }
+.notes-slash-group:not(:first-child) { border-top: 1px solid var(--notion-border); margin-top: 6px; padding-top: 12px; }
 .notes-slash-item {
-  display: flex; width: calc(100% - 8px); height: 28px; align-items: center; gap: 8px; margin: 0 4px; padding-inline: 8px 10px;
-  border-radius: 6px; font-size: 14px; text-align: start; color: inherit;
+  display: flex; width: 100%; min-height: 37px; align-items: center; gap: 11px; padding-inline: 10px;
+  border-radius: 7px; font-size: 15px; text-align: start; color: inherit; scroll-margin-block: 6px;
+}
+@media (pointer: coarse) {
+  .notes-slash-item { min-height: 44px; font-size: 16px; }
 }
 .notes-slash-item:hover { background: rgba(var(--notion-ink-rgb), 0.06); }
 .notes-slash-item[aria-selected="true"] { background: rgba(var(--notion-ink-rgb), 0.08); }
 .notes-slash-icon { display: grid; width: 20px; flex-shrink: 0; place-items: center; color: rgba(var(--notion-ink-rgb), 0.75); }
-.notes-slash-icon svg { width: 18px; height: 18px; }
+.notes-slash-icon svg { width: 20px; height: 20px; }
 .notes-slash-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.notes-slash-hint { flex-shrink: 0; font-size: 12px; color: rgba(var(--notion-ink-rgb), 0.45); font-family: var(--font-geist-mono), monospace; }
+.notes-slash-hint { flex-shrink: 0; font-size: 13px; color: var(--notion-muted); font-family: var(--font-geist-mono), monospace; }
 .notes-slash-empty { padding: 6px 14px; font-size: 14px; color: rgba(var(--notion-ink-rgb), 0.45); }
 
 /* ブロックメニュー・書式ツールバー（BlockNote 標準の青いハイライトを Notion の灰色に置き換える） */
@@ -758,7 +768,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 @media (width < 40rem) {
   .notes-column { padding-inline: 24px; }
   .notes-header-inner { padding-top: 48px; }
-  .notes-title { font-size: 32px; }
+  .notes-title { font-size: 32px; margin-bottom: 10px; }
   .notes-icon { width: 60px; height: 60px; font-size: 52px; }
   .notes-page-header.has-cover .notes-icon-wrap { margin-top: -32px; }
   .notes-header-controls { opacity: 1; }

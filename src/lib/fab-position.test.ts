@@ -6,6 +6,11 @@ describe("clampFabPosition", () => {
     expect(clampFabPosition({ right: 100, bottom: 200 }, 48, 1000, 800)).toEqual({ right: 100, bottom: 200 });
   });
 
+  it("allows the wide note launcher to reach the top without clipping its left edge", () => {
+    expect(clampFabPosition({ right: 900, bottom: 900 }, 264, 1000, 800, 52))
+      .toEqual({ right: 1000 - 264 - FAB_MARGIN, bottom: 800 - 52 - FAB_MARGIN });
+  });
+
   it("pulls the button back inside every edge", () => {
     expect(clampFabPosition({ right: -50, bottom: -50 }, 48, 1000, 800)).toEqual({ right: FAB_MARGIN, bottom: FAB_MARGIN });
     expect(clampFabPosition({ right: 5000, bottom: 5000 }, 48, 1000, 800)).toEqual({ right: 1000 - 48 - FAB_MARGIN, bottom: 800 - 48 - FAB_MARGIN });
