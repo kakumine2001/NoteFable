@@ -94,15 +94,24 @@ export type RectLike = { top: number; bottom: number; left: number; right: numbe
 const VIEWPORT_MARGIN = 12;
 const FLOATING_GAP = 8;
 
-/**
- * 画像・ファイルブロックのすぐ下（収まらなければ上、どちらも収まらなければビューポート内）に
- * フローティングツールバーを中央揃えで配置する座標を計算する。
- */
+export function resizedImageWidth(
+  start: { width: number; limit: number },
+  deltaX: number,
+  side: "left" | "right",
+  centered: boolean,
+) {
+  const delta = deltaX * (side === "left" ? -1 : 1) * (centered ? 2 : 1);
+  return Math.round(Math.max(16, Math.min(start.limit, 4000, Math.max(64, start.width + delta))));
+}
+
+// Keep both side handles clear. For thumbnails and file rows, place controls outside.
 export function computeMediaToolbarPosition(
   anchor: RectLike,
   barSize: SizeBox,
   viewport: ViewportBox,
-): { top: number; left: number; placement: "above" | "below" } {
+  image = false,
+  contentBottom = anchor.bottom,
+): { top: number; left: number; placement: "above" | "below" | "inside" } {
   const minLeft = viewport.left + VIEWPORT_MARGIN;
   const maxLeft = Math.max(minLeft, viewport.left + viewport.width - barSize.width - VIEWPORT_MARGIN);
   const preferredLeft = anchor.left + anchor.width / 2 - barSize.width / 2;
@@ -110,8 +119,20 @@ export function computeMediaToolbarPosition(
 
   const minTop = viewport.top + VIEWPORT_MARGIN;
   const maxTop = Math.max(minTop, viewport.top + viewport.height - barSize.height - VIEWPORT_MARGIN);
-  const belowTop = anchor.bottom + FLOATING_GAP;
+  const belowTop = contentBottom + FLOATING_GAP;
   const aboveTop = anchor.top - barSize.height - FLOATING_GAP;
+
+  if (image) {
+    const right = Math.min(maxLeft, anchor.right - barSize.width - FLOATING_GAP);
+    const top = Math.max(minTop, anchor.top + FLOATING_GAP);
+    if (right >= Math.max(minLeft, anchor.left + FLOATING_GAP) &&
+        top <= maxTop && top + barSize.height + 24 <= anchor.top + anchor.height / 2) {
+      return { top: Math.round(top), left: Math.round(right), placement: "inside" };
+    }
+    if (anchor.top - barSize.height >= minTop) {
+      return { top: Math.round(Math.max(minTop, Math.min(maxTop, aboveTop))), left, placement: "above" };
+    }
+  }
 
   if (belowTop <= maxTop) {
     return { top: Math.round(Math.max(minTop, belowTop)), left, placement: "below" };
@@ -119,7 +140,9 @@ export function computeMediaToolbarPosition(
   if (aboveTop >= minTop) {
     return { top: Math.round(Math.min(maxTop, aboveTop)), left, placement: "above" };
   }
-  return { top: Math.round(maxTop), left, placement: "below" };
+  return image
+    ? { top: Math.round(minTop), left, placement: "inside" }
+    : { top: Math.round(maxTop), left, placement: "below" };
 }
 
 /**

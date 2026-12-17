@@ -9,6 +9,7 @@ import {
   isInsideMediaInteractionUi,
   isNodeSelectionEnterInputType,
   isNodeSelectionLike,
+  resizedImageWidth,
   sanitizeMediaUrl,
   shouldRejectNodeSelectionTransaction,
 } from "./note-media-interaction";
@@ -120,7 +121,37 @@ describe("note-media-interaction: NodeSelection input & IME guards", () => {
 describe("note-media-interaction: floating toolbar & popover positioning", () => {
   const viewport = { top: 0, left: 0, width: 390, height: 844 };
 
-  it("places toolbar below the image when space permits, centered and clamped to viewport", () => {
+  it("anchors at the top right of the actual preview, keeping handles and captions clear", () => {
+    const anchor = { top: 120, bottom: 320, left: 20, right: 370, width: 350, height: 200 };
+    const bar = { width: 240, height: 44 };
+    expect(computeMediaToolbarPosition(anchor, bar, viewport, true)).toEqual({ top: 128, left: 122, placement: "inside" });
+    expect(computeMediaToolbarPosition({ ...anchor, height: 100, bottom: 220 }, bar, viewport, true))
+      .toEqual({ top: 68, left: 75, placement: "above" });
+    expect(computeMediaToolbarPosition({ ...anchor, top: 60, height: 100, bottom: 160 }, bar, viewport, true))
+      .toEqual({ top: 12, left: 75, placement: "above" });
+    expect(computeMediaToolbarPosition({ ...anchor, top: 5, bottom: 205, width: 80, right: 100 }, bar, viewport, true, 231))
+      .toEqual({ top: 239, left: 12, placement: "below" });
+  });
+
+  it("clamps the toolbar to a scrolled split pane on a tall image", () => {
+    const pane = { top: 56, left: 400, width: 360, height: 620 };
+    expect(computeMediaToolbarPosition(
+      { top: -60, bottom: 900, left: 420, right: 760, width: 340, height: 960 },
+      { width: 240, height: 44 }, pane, true,
+    )).toEqual({ top: 68, left: 508, placement: "inside" });
+  });
+
+  it("resizes from either side, respecting centered images, column width and saved limits", () => {
+    const start = { width: 300, limit: 400 };
+    expect(resizedImageWidth(start, 20, "left", false)).toBe(280);
+    expect(resizedImageWidth(start, 20, "right", true)).toBe(340);
+    expect(resizedImageWidth(start, -100, "left", true)).toBe(400);
+    expect(resizedImageWidth(start, 500, "left", true)).toBe(64);
+    expect(resizedImageWidth({ ...start, limit: 50 }, 30, "right", false)).toBe(50);
+    expect(resizedImageWidth({ ...start, limit: 5000 }, 4500, "right", false)).toBe(4000);
+  });
+
+  it("places toolbar below the file row when space permits, centered and clamped to viewport", () => {
     const pos = computeMediaToolbarPosition(
       { top: 120, bottom: 320, left: 20, right: 370, width: 350, height: 200 },
       { width: 240, height: 44 },
@@ -129,7 +160,7 @@ describe("note-media-interaction: floating toolbar & popover positioning", () =>
     expect(pos).toEqual({ top: 328, left: 75, placement: "below" });
   });
 
-  it("flips toolbar above the image when it is near the bottom of the viewport", () => {
+  it("flips toolbar above the file row when it is near the bottom of the viewport", () => {
     const pos = computeMediaToolbarPosition(
       { top: 620, bottom: 820, left: 20, right: 370, width: 350, height: 200 },
       { width: 240, height: 44 },
@@ -138,7 +169,7 @@ describe("note-media-interaction: floating toolbar & popover positioning", () =>
     expect(pos).toEqual({ top: 568, left: 75, placement: "above" });
   });
 
-  it("clamps toolbar inside viewport when an image is taller than the screen", () => {
+  it("clamps toolbar inside viewport when a file is taller than the screen", () => {
     const pos = computeMediaToolbarPosition(
       { top: -100, bottom: 1100, left: 0, right: 390, width: 390, height: 1200 },
       { width: 240, height: 44 },

@@ -2,14 +2,16 @@
 
 import { createExtension, getNodeById } from "@blocknote/core";
 import { useDictionary } from "@blocknote/react";
-import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import { NodeSelection, Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
-import { Captions, Check, Download, Image as ImageIcon, ImageOff, Trash2, Type, Upload } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Captions, Check, Download, Ellipsis, Image as ImageIcon, ImageOff, Trash2, Type, Upload } from "lucide-react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal, flushSync } from "react-dom";
 import type { NoteBlockEditorLike } from "@/components/note-block-selection-ui";
 import { removeBlocksSafely } from "@/components/note-columns";
+import { NoteImageContext } from "@/components/note-image-block";
 import { useT } from "@/components/i18n-provider";
+import { isImeKeyEvent } from "@/lib/ime";
 import { NOTE_MEDIA_TEXT_LIMITS } from "@/lib/note-document";
 import { AI_PANEL_EVENT, isAiPanelOpen } from "@/lib/note-edit-bridge";
 import {
@@ -176,7 +178,7 @@ export const mediaSelectionDecorationExtension = createExtension(() => ({
   ],
 }));
 
-// ---- 3. モバイルタッチ時の非フォーカス選択フック ----
+// ---- 3. タッチとデスクトップの選択 ----
 
 type TouchTrack = {
   blockId: string;
@@ -186,7 +188,7 @@ type TouchTrack = {
   moved: boolean;
 };
 
-type TouchMediaOptions = {
+type MediaOptions = {
   editor: NoteBlockEditorLike;
   editable: boolean;
   editorWrapRef: RefObject<HTMLDivElement | null>;
@@ -203,13 +205,13 @@ function isLoadedMediaBlock(editor: NoteBlockEditorLike, blockId: string | null)
   return Boolean(block && (block.type === "image" || block.type === "file") && typeof block.props?.url === "string" && block.props.url.length > 0);
 }
 
-export function useTouchMediaSelection({
+export function useMediaSelection({
   editor,
   editable,
   editorWrapRef,
   selectedBlockIds,
   clearBlockSelection,
-}: TouchMediaOptions) {
+}: MediaOptions) {
   const [selectedMedia, setSelectedMedia] = useState<{ id: string; seq: number } | null>(null);
   const selectedMediaIdRef = useRef<string | null>(null);
   const selectionSeqRef = useRef(0);
@@ -274,6 +276,42 @@ export function useTouchMediaSelection({
     window.addEventListener(AI_PANEL_EVENT, onAiPanel);
     return () => window.removeEventListener(AI_PANEL_EVENT, onAiPanel);
   }, [selectMedia]);
+
+  // Mouse and keyboard select the actual node. Touch keeps its independent
+  // selection so tapping an image never needs to focus the editable document.
+  useEffect(() => {
+    const wrap = editorWrapRef.current;
+    if (!wrap || !editable || selectedBlockIds.length) return;
+    const sync = () => {
+      if (!editor.isFocused()) return;
+      const selection = editor.prosemirrorState.selection;
+      const id = isNodeSelectionLike(selection) && selection.node.type?.name === "image"
+        ? editor.getTextCursorPosition().block.id : null;
+      if (id !== selectedMediaIdRef.current) selectMedia(isLoadedMediaBlock(editor, id) ? id : null);
+    };
+    const offSelection = editor.onSelectionChange(sync);
+    const offFocus = editor.onFocusChange((_, { focused }) => { if (focused) sync(); });
+    // Clicking an already selected node after a menu took focus can otherwise
+    // leave the caret in an unrelated paragraph.
+    const onClick = (event: MouseEvent) => {
+      if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+      const id = findTouchMediaBlockId(event.target, wrap);
+      if (!id || editor.getBlock(id)?.type !== "image") return;
+      const view = editor.prosemirrorView;
+      const found = getNodeById(id, view.state.doc);
+      if (!found?.node.firstChild?.attrs.url) return;
+      const selection = NodeSelection.create(view.state.doc, found.posBeforeNode + 1);
+      if (!selection.eq(view.state.selection)) view.dispatch(view.state.tr.setSelection(selection));
+      view.focus();
+      sync();
+    };
+    wrap.addEventListener("click", onClick);
+    return () => {
+      offSelection();
+      offFocus();
+      wrap.removeEventListener("click", onClick);
+    };
+  }, [editor, editable, editorWrapRef, selectedBlockIds.length, selectMedia]);
 
   // タッチによる画像・ファイルタップを捕捉し、ソフトキーボードを出さずに選択する。
   useEffect(() => {
@@ -345,6 +383,7 @@ export function useTouchMediaSelection({
     // DevTools モバイルエミュレーションなど touchend を経由しないタッチ環境向けのフォールバック。
     const onMouseDown = (event: MouseEvent) => {
       if (lastPointerType !== "touch") return;
+      if (event.target instanceof Element && event.target.closest("button, textarea, input")) return;
       if (Date.now() - lastHandledTouchAt < 500) {
         event.preventDefault();
         event.stopPropagation();
@@ -374,34 +413,45 @@ export function useTouchMediaSelection({
     };
   }, [editor, editable, editorWrapRef, selectMedia]);
 
-  // メディア外をタップしたとき、またはマウス操作に切り替えたときに選択を解除する。
+  // メディアの外へ移動したときに選択を解除する。
   const activeMediaId = selectedMedia?.id ?? null;
   useEffect(() => {
     if (!activeMediaId) return;
     const onDocumentPointerDown = (event: PointerEvent) => {
       const current = selectedMediaIdRef.current;
       if (!current) return;
-      if (!isInsideMediaInteractionUi(event.target, current)) {
-        selectMedia(null);
-        return;
-      }
-      // iPad でマウス・トラックパッドに持ち替えて画像をクリックした場合はデスクトップ選択へ譲る。
-      if (event.pointerType !== "touch" && !(event.target instanceof Element && event.target.closest('.notes-media-toolbar, .notes-media-popover, .bn-popover-content, dialog, [role="dialog"]'))) {
+      if (!isInsideMediaInteractionUi(event.target, current)) selectMedia(null);
+    };
+    const onFocus = (event: FocusEvent) => {
+      const current = selectedMediaIdRef.current;
+      if (current && event.target !== editor.prosemirrorView.dom && !isInsideMediaInteractionUi(event.target, current)) {
         selectMedia(null);
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented && selectedMediaIdRef.current) {
+      if (event.key === "Escape" && !event.defaultPrevented && !isImeKeyEvent(event) && selectedMediaIdRef.current &&
+          !(event.target instanceof Element && event.target.closest("textarea, input, dialog, [role=dialog]"))) {
+        event.preventDefault();
+        event.stopPropagation();
+        const view = editor.prosemirrorView;
+        const { selection } = view.state;
+        if (selection instanceof NodeSelection && selection.node.type.name === "image" &&
+            editor.getTextCursorPosition().block.id === selectedMediaIdRef.current) {
+          const caret = Selection.findFrom(selection.$to, 1, true) ?? Selection.findFrom(selection.$from, -1, true);
+          if (caret) view.dispatch(view.state.tr.setSelection(caret));
+        }
         selectMedia(null);
       }
     };
     document.addEventListener("pointerdown", onDocumentPointerDown, true);
-    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("focusin", onFocus, true);
+    document.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("pointerdown", onDocumentPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("focusin", onFocus, true);
+      document.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [activeMediaId, selectMedia]);
+  }, [activeMediaId, editor, selectMedia]);
 
   const liveMedia = editable && selectedBlockIds.length === 0 ? selectedMedia : null;
   return {
@@ -411,7 +461,7 @@ export function useTouchMediaSelection({
   };
 }
 
-// ---- 4. タッチ選択時のフローティングメディアツールバー ----
+// ---- 4. フローティングメディアツールバー ----
 
 type MediaBlockData = {
   id: string;
@@ -424,7 +474,7 @@ type MediaBlockData = {
   };
 };
 
-type TouchMediaToolbarProps = {
+type NoteMediaToolbarProps = {
   editor: NoteBlockEditorLike;
   editable: boolean;
   blockId: string | null;
@@ -435,7 +485,7 @@ type TouchMediaToolbarProps = {
   renderFilePanel: (blockId: string, onUploaded: () => void) => ReactNode;
 };
 
-type SubPopover = "caption" | "rename" | "replace" | null;
+type SubPopover = "more" | "caption" | "rename" | "replace" | null;
 
 function readViewportBox(): ViewportBox {
   const vv = window.visualViewport;
@@ -454,7 +504,7 @@ function readMediaBlock(editor: NoteBlockEditorLike, blockId: string | null): Me
   return block;
 }
 
-export function TouchMediaToolbar({
+export function NoteMediaToolbar({
   editor,
   editable,
   blockId,
@@ -463,9 +513,10 @@ export function TouchMediaToolbar({
   workspaceRef,
   onClear,
   renderFilePanel,
-}: TouchMediaToolbarProps) {
+}: NoteMediaToolbarProps) {
   const t = useT();
   const dict = useDictionary();
+  const images = useContext(NoteImageContext);
   // selectionSeq に紐づけることで、blur / AI パネル等で一旦解除された後に同じ画像を再選択しても
   // 以前の Caption / Rename / Replace ポップオーバーが勝手に復活しないようにする。
   const [popoverState, setPopoverState] = useState<{ seq: number; kind: Exclude<SubPopover, null> } | null>(null);
@@ -488,7 +539,9 @@ export function TouchMediaToolbar({
   }, [editor, blockId]);
 
   const closePopover = useCallback(() => {
-    inputRef.current?.blur();
+    if (popoverRef.current?.contains(document.activeElement)) {
+      toolbarRef.current?.querySelector<HTMLButtonElement>(".is-active")?.focus({ preventScroll: true });
+    }
     setPopover(null);
   }, [setPopover]);
 
@@ -507,20 +560,17 @@ export function TouchMediaToolbar({
     return () => document.removeEventListener("pointerdown", onOutsidePopover, true);
   }, [popover, closePopover]);
 
-  const block = editable ? readMediaBlock(editor, blockId) : null;
+  const block = editable && !images?.captionId ? readMediaBlock(editor, blockId) : null;
+  const preview = block?.type === "image" && block.props.showPreview !== false;
+  const findAnchor = useCallback(() => {
+    const container = blockId && editorWrapRef.current?.querySelector<HTMLElement>(
+      `[data-node-type="blockContainer"][data-id="${CSS.escape(blockId)}"]`,
+    );
+    return container ? container.querySelector<HTMLElement>(preview ? ".bn-visual-media-wrapper" : ".bn-file-block-content-wrapper") : null;
+  }, [blockId, editorWrapRef, preview]);
 
   const updatePositions = useCallback(() => {
-    const wrap = editorWrapRef.current;
-    if (!wrap || !blockId) {
-      setToolbarPos(null);
-      setPopoverPos(null);
-      return;
-    }
-    const container = Array.from(wrap.querySelectorAll<HTMLElement>('[data-node-type="blockContainer"][data-id]'))
-      .find((el) => el.getAttribute("data-id") === blockId);
-    const anchorEl = container?.querySelector<HTMLElement>(".bn-file-block-content-wrapper")
-      ?? container?.querySelector<HTMLElement>(".bn-block-content")
-      ?? container;
+    const anchorEl = findAnchor();
     if (!anchorEl) {
       setToolbarPos(null);
       setPopoverPos(null);
@@ -528,9 +578,24 @@ export function TouchMediaToolbar({
     }
     const anchorRect = anchorEl.getBoundingClientRect();
     const viewport = readViewportBox();
+    const bounds = workspaceRef?.current?.getBoundingClientRect();
+    if (bounds) {
+      const top = Math.max(viewport.top, bounds.top);
+      const left = Math.max(viewport.left, bounds.left);
+      viewport.height = Math.min(viewport.top + viewport.height, bounds.bottom) - top;
+      viewport.width = Math.min(viewport.left + viewport.width, bounds.right) - left;
+      Object.assign(viewport, { top, left });
+    }
+    if (!popover && (anchorRect.bottom <= viewport.top || anchorRect.top >= viewport.top + viewport.height ||
+        anchorRect.right <= viewport.left || anchorRect.left >= viewport.left + viewport.width)) {
+      setToolbarPos(null);
+      return;
+    }
     const barRect = toolbarRef.current?.getBoundingClientRect();
     const barSize = { width: barRect?.width || 240, height: barRect?.height || 44 };
-    const nextBar = computeMediaToolbarPosition(anchorRect, barSize, viewport);
+    // Outside placement must clear the caption below a small preview.
+    const figure = anchorEl.closest("figure");
+    const nextBar = computeMediaToolbarPosition(anchorRect, barSize, viewport, preview, figure?.getBoundingClientRect().bottom);
     setToolbarPos({ top: nextBar.top, left: nextBar.left });
 
     if (popover) {
@@ -548,39 +613,56 @@ export function TouchMediaToolbar({
     } else {
       setPopoverPos(null);
     }
-  }, [blockId, editorWrapRef, popover]);
+  }, [findAnchor, popover, preview, workspaceRef]);
 
   useLayoutEffect(() => {
     if (!block) return;
     const frame = requestAnimationFrame(updatePositions);
-    const workspace = workspaceRef?.current;
+    const observer = new ResizeObserver(updatePositions);
+    for (const element of [findAnchor(), toolbarRef.current, popoverRef.current, workspaceRef?.current]) {
+      if (element) observer.observe(element);
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Tab" || event.shiftKey || popover) return;
+      const toolbar = toolbarRef.current;
+      const next = event.target === editor.prosemirrorView.dom
+        ? toolbar?.querySelector("button")
+        : event.target === toolbar?.lastElementChild
+          ? findAnchor()?.closest("figure")?.querySelector<HTMLButtonElement>(".bn-resize-handle.is-right, figcaption button")
+          : null;
+      if (next) {
+        event.preventDefault();
+        event.stopPropagation();
+        next.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
     const vv = window.visualViewport;
     window.addEventListener("scroll", updatePositions, true);
     window.addEventListener("resize", updatePositions);
-    workspace?.addEventListener("scroll", updatePositions, { passive: true });
     vv?.addEventListener("resize", updatePositions);
     vv?.addEventListener("scroll", updatePositions);
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("scroll", updatePositions, true);
       window.removeEventListener("resize", updatePositions);
-      workspace?.removeEventListener("scroll", updatePositions);
+      observer.disconnect();
+      document.removeEventListener("keydown", onKey, true);
       vv?.removeEventListener("resize", updatePositions);
       vv?.removeEventListener("scroll", updatePositions);
     };
-  }, [block, popover, updatePositions, workspaceRef]);
+  }, [block, editor, findAnchor, popover, updatePositions, workspaceRef]);
 
   if (!block || typeof document === "undefined") return null;
 
   const isImage = block.type === "image";
-  const canTogglePreview = isImage && "showPreview" in block.props;
-  const captionLabel = dict.formatting_toolbar.file_caption.tooltip;
+  const captionLabel = isImage ? t("Add caption") : dict.formatting_toolbar.file_caption.tooltip;
   const captionPlaceholder = dict.formatting_toolbar.file_caption.input_placeholder;
   const replaceLabel = dict.formatting_toolbar.file_replace.tooltip[block.type] || dict.formatting_toolbar.file_replace.tooltip.file;
   const renameLabel = dict.formatting_toolbar.file_rename.tooltip[block.type] || dict.formatting_toolbar.file_rename.tooltip.file;
   const renamePlaceholder = dict.formatting_toolbar.file_rename.input_placeholder[block.type] || dict.formatting_toolbar.file_rename.input_placeholder.file;
   const downloadLabel = dict.formatting_toolbar.file_download.tooltip[block.type] || dict.formatting_toolbar.file_download.tooltip.file;
-  const previewLabel = dict.formatting_toolbar.file_preview_toggle.tooltip;
+  const previewLabel = preview ? t("Hide preview") : t("Show preview");
   const deleteLabel = dict.formatting_toolbar.file_delete.tooltip[block.type] || dict.formatting_toolbar.file_delete.tooltip.file;
 
   const openPopoverAtToolbar = (kind: Exclude<SubPopover, null>) => {
@@ -607,7 +689,8 @@ export function TouchMediaToolbar({
       setPopover(null);
       return;
     }
-    openPopoverAtToolbar("replace");
+    flushSync(() => openPopoverAtToolbar("replace"));
+    popoverRef.current?.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true });
   };
 
   const handleDownload = () => {
@@ -624,7 +707,8 @@ export function TouchMediaToolbar({
   };
 
   const handleTogglePreview = () => {
-    editor.updateBlock(block.id, { props: { showPreview: !block.props.showPreview } } as never);
+    closePopover();
+    editor.updateBlock(block.id, { props: { showPreview: !preview } } as never);
   };
 
   const handleDelete = () => {
@@ -639,23 +723,30 @@ export function TouchMediaToolbar({
     <>
       <div
         ref={toolbarRef}
-        className="notes-media-toolbar"
+        className={`notes-media-toolbar${isImage ? " is-image" : ""}`}
         role="toolbar"
         aria-label={isImage ? dict.slash_menu.image.title : dict.slash_menu.file.title}
         style={toolbarPos ? { top: toolbarPos.top, left: toolbarPos.left } : { top: -9999, left: -9999, visibility: "hidden" }}
         onMouseDown={preventFocus}
       >
-        <button
+        {(!isImage || !block.props.caption) && <button
           type="button"
-          className={`notes-media-toolbar-btn ${popover === "caption" ? "is-active" : ""}`}
+          className={`notes-media-toolbar-btn ${isImage ? "is-caption" : ""} ${popover === "caption" ? "is-active" : ""}`}
           aria-label={captionLabel}
-          aria-pressed={popover === "caption"}
           title={captionLabel}
-          onMouseDown={preventFocus}
-          onClick={() => openTextPopover("caption")}
+          onClick={() => {
+            if (!isImage) return openTextPopover("caption");
+            // Keep focus inside the user gesture for the iOS keyboard.
+            flushSync(() => {
+              closePopover();
+              onClear();
+              images?.editCaption(block.id);
+            });
+          }}
         >
           <Captions size={16} aria-hidden="true" />
-        </button>
+          {isImage && <span>{captionLabel}</span>}
+        </button>}
 
         <button
           type="button"
@@ -669,7 +760,7 @@ export function TouchMediaToolbar({
           <Upload size={16} aria-hidden="true" />
         </button>
 
-        <button
+        {!isImage && <button
           type="button"
           className={`notes-media-toolbar-btn ${popover === "rename" ? "is-active" : ""}`}
           aria-label={renameLabel}
@@ -679,7 +770,7 @@ export function TouchMediaToolbar({
           onClick={() => openTextPopover("rename")}
         >
           <Type size={16} aria-hidden="true" />
-        </button>
+        </button>}
 
         <button
           type="button"
@@ -692,21 +783,20 @@ export function TouchMediaToolbar({
           <Download size={16} aria-hidden="true" />
         </button>
 
-        {canTogglePreview && (
-          <button
-            type="button"
-            className={`notes-media-toolbar-btn ${block.props.showPreview ? "is-active" : ""}`}
-            aria-label={previewLabel}
-            aria-pressed={Boolean(block.props.showPreview)}
-            title={previewLabel}
-            onMouseDown={preventFocus}
-            onClick={handleTogglePreview}
-          >
-            {block.props.showPreview ? <ImageIcon size={16} aria-hidden="true" /> : <ImageOff size={16} aria-hidden="true" />}
-          </button>
-        )}
-
-        <button
+        {isImage ? <button
+          type="button"
+          className={`notes-media-toolbar-btn ${popover === "more" || popover === "rename" ? "is-active" : ""}`}
+          aria-label={t("More options")}
+          aria-expanded={popover === "more"}
+          title={t("More options")}
+          onClick={() => {
+            if (popover === "more") return closePopover();
+            flushSync(() => openPopoverAtToolbar("more"));
+            popoverRef.current?.querySelector("button")?.focus({ preventScroll: true });
+          }}
+        >
+          <Ellipsis size={18} aria-hidden="true" />
+        </button> : <button
           type="button"
           className="notes-media-toolbar-btn is-danger"
           aria-label={deleteLabel}
@@ -715,16 +805,25 @@ export function TouchMediaToolbar({
           onClick={handleDelete}
         >
           <Trash2 size={16} aria-hidden="true" />
-        </button>
+        </button>}
       </div>
 
       {popover && (
         <div
           ref={popoverRef}
-          className={`notes-media-popover ${popover === "replace" ? "is-panel" : "is-input"}`}
+          className={`notes-media-popover ${popover === "more" ? "is-more" : popover === "replace" ? "is-panel" : "is-input"}`}
           style={popoverPos ? { top: popoverPos.top, left: popoverPos.left, maxHeight: popoverPos.maxHeight } : { top: -9999, left: -9999, visibility: "hidden" }}
         >
-          {popover === "replace" ? (
+          {popover === "more" ? (
+            <>
+              <button type="button" onClick={() => openTextPopover("rename")}><Type size={16} aria-hidden="true" />{renameLabel}</button>
+              <button type="button" onClick={handleTogglePreview}>
+                {preview ? <ImageOff size={16} aria-hidden="true" /> : <ImageIcon size={16} aria-hidden="true" />}
+                {previewLabel}
+              </button>
+              <button type="button" className="is-danger" onClick={handleDelete}><Trash2 size={16} aria-hidden="true" />{deleteLabel}</button>
+            </>
+          ) : popover === "replace" ? (
             renderFilePanel(block.id, () => setPopover(null))
           ) : (
             <form

@@ -47,7 +47,8 @@ import type { PageSelection } from "@/lib/page-ai/types";
 import { nativeCanShowEditBar } from "@/lib/native-bridge";
 import { NoteEditorTail } from "@/components/note-editor-tail";
 import { useNativeEditBar } from "@/components/note-native-edit-bar";
-import { TouchMediaToolbar, mediaSelectionDecorationExtension, nodeSelectionInputGuard, useTouchMediaSelection } from "@/components/note-media-interaction";
+import { createNoteImageBlockSpec, NoteImageProvider } from "@/components/note-image-block";
+import { NoteMediaToolbar, mediaSelectionDecorationExtension, nodeSelectionInputGuard, useMediaSelection } from "@/components/note-media-interaction";
 import type { NoteContent } from "@/types/notes";
 import { useI18n, useT } from "@/components/i18n-provider";
 import { cachedBlockNoteDictionary, fallbackBlockNoteDictionary, loadBlockNoteDictionary } from "@/lib/i18n/blocknote-locales";
@@ -136,7 +137,7 @@ const schema = BlockNoteSchema.create({
     tableOfContents: createTocBlockSpec(),
     table: defaultBlockSpecs.table,
     // Notion の /image /file に相当。アップロードしたものだけを置ける（外部 URL の埋め込みは受け付けない）。
-    image: defaultBlockSpecs.image,
+    image: createNoteImageBlockSpec(),
     file: defaultBlockSpecs.file,
     mathBlock: createMathBlockSpec(),
     whiteboard: createWhiteboardBlockSpec(),
@@ -582,7 +583,8 @@ type ToolbarEditor = Pick<Editor, "getSelection" | "getTextCursorPosition" | "is
 
 export function readFormattingToolbarState(editor: ToolbarEditor, hasAskAi: boolean) {
   const selected = editor.getSelection()?.blocks ?? [editor.getTextCursorPosition().block];
-  const media = selected.length === 1 && (selected[0].type === "image" || selected[0].type === "file");
+  // Images use the same anchored controls for keyboard, mouse and touch.
+  const media = selected.length === 1 && selected[0].type === "file";
   const { isEditable, prosemirrorState: { selection, doc } } = editor;
   const cellSelection = "$anchorCell" in selection;
   const hasContent = selected.some((block) => block.content !== undefined);
@@ -851,6 +853,7 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
   // HTML が同時に来るスクリーンショットも、実体のある画像だけを通常どおりアップロードする。
   // 子のある空段落や折りたたみ・見出しは置換しない。失敗しても元のブロックを巻き込まない。
   function insertFiles(event: ClipboardEvent | DragEvent) {
+    if (event.target instanceof HTMLTextAreaElement) return;
     const data = "clipboardData" in event ? event.clipboardData : event.dataTransfer;
     if (!editable || !editor.isEditable || !data || !isNoteFileTransfer(data)) return;
     const view = editor.prosemirrorView;
@@ -928,7 +931,7 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
     selectedMediaId,
     selectedMediaSeq,
     clearMediaSelection,
-  } = useTouchMediaSelection({
+  } = useMediaSelection({
     editor: editor as NoteBlockEditorLike,
     editable,
     editorWrapRef,
@@ -1052,6 +1055,7 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (!editable || !(event.target instanceof HTMLElement) || !event.target.closest(".bn-editor")) return;
+    if (event.target instanceof HTMLTextAreaElement) return;
     if (commands().active()) {
       if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || editor.prosemirrorView.composing) {
         event.stopPropagation();
@@ -1239,6 +1243,7 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
     onClickCapture={onClickCapture} onKeyDownCapture={onKeyDown} onMouseMove={trackCodeHover} onFocus={trackCodeHover} onMouseLeave={() => setCodeHover(null)}>
     <MathEditorProvider editor={editor} editable={editable}>
     <NoteWhiteboardProvider editor={editor} editable={editable} pages={pages} openPage={openPage}>
+    <NoteImageProvider editable={editable}>
     <BlockNoteView editor={editor} theme={resolvedTheme} editable={editable} slashMenu={false} sideMenu={false} formattingToolbar={false} filePanel={false} onChange={() => {
       // 入力ルールで未知の言語が入った場合も、保存前に Plain Text へ直す。
       const corrections: Array<() => void> = [];
@@ -1280,7 +1285,7 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
           return !items.length && editor.prosemirrorView.composing ? slashItems("") : items;
         }} />
       <SuggestionMenuController triggerCharacter="@" suggestionMenuComponent={MentionMenu} getItems={async (query) => mentionItems(query)} />
-      <TouchMediaToolbar
+      <NoteMediaToolbar
         editor={editor as NoteBlockEditorLike}
         editable={editable}
         blockId={selectedMediaId}
@@ -1291,6 +1296,7 @@ function NoteEditorBody({ blocks, onChange, uploadQueue, onUploadError, editable
         renderFilePanel={(blockId, onUploaded) => <NoteUploadTab key={blockId} blockId={blockId} onUploaded={onUploaded} fromTouch />}
       />
     </BlockNoteView>
+    </NoteImageProvider>
     </NoteWhiteboardProvider>
     </MathEditorProvider>
     {codeHover && <button type="button" className={`notes-code-copy ${copiedId === codeHover.id ? "is-copied" : ""}`} style={{ top: codeHover.top, right: codeHover.right }}
