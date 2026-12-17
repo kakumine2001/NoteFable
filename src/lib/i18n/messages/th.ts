@@ -1151,6 +1151,8 @@ export const th: Record<string, string> = {
   "Ask the AI about this whiteboard. It can read the text on it but can't change it yet.": "ถาม AI เกี่ยวกับไวท์บอร์ดนี้ได้ AI อ่านข้อความบนไวท์บอร์ดได้ แต่ยังแก้ไขไม่ได้",
   "Ask AI about this slide deck": "ถาม AI เกี่ยวกับสไลด์ชุดนี้",
   "Ask the AI about this slide deck. It can read the text on it but can't change it yet.": "ถาม AI เกี่ยวกับสไลด์ชุดนี้ได้ AI อ่านข้อความบนสไลด์ได้ แต่ยังแก้ไขไม่ได้",
+  "Review each change before it is applied.": "ตรวจสอบการเปลี่ยนแปลงแต่ละครั้งก่อนนำไปใช้",
+  "Apply changes without asking, including deletions.": "ใช้การเปลี่ยนแปลงโดยไม่ต้องถาม รวมถึงการลบเนื้อหา",
   "AI approval": "การอนุมัติการทำงานของ AI",
   "Always ask": "ถามทุกครั้ง",
   "Smart approval": "อนุมัติอัจฉริยะ",

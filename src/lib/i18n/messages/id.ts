@@ -1151,6 +1151,8 @@ export const id: Record<string, string> = {
   "Ask the AI about this whiteboard. It can read the text on it but can't change it yet.": "Tanya AI tentang papan tulis ini. AI bisa membaca teksnya, tetapi belum bisa mengubahnya.",
   "Ask AI about this slide deck": "Tanya AI tentang slide ini",
   "Ask the AI about this slide deck. It can read the text on it but can't change it yet.": "Tanya AI tentang slide ini. AI bisa membaca teksnya, tetapi belum bisa mengubahnya.",
+  "Review each change before it is applied.": "Tinjau setiap perubahan sebelum diterapkan.",
+  "Apply changes without asking, including deletions.": "Terapkan perubahan tanpa konfirmasi, termasuk penghapusan.",
   "AI approval": "Persetujuan tindakan AI",
   "Always ask": "Selalu tanya",
   "Smart approval": "Persetujuan cerdas",

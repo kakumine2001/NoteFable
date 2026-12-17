@@ -1152,6 +1152,8 @@ export const ja: Record<string, string> = {
   "Ask the AI about this whiteboard. It can read the text on it but can't change it yet.": "このホワイトボードについて AI に聞けます。AI は書かれた文字を読めますが、まだ変更はできません。",
   "Ask AI about this slide deck": "このスライドについて AI に聞く",
   "Ask the AI about this slide deck. It can read the text on it but can't change it yet.": "このスライドについて AI に聞けます。AI は書かれた文字を読めますが、まだ変更はできません。",
+  "Review each change before it is applied.": "変更を適用する前に毎回確認する。",
+  "Apply changes without asking, including deletions.": "削除を含む変更を確認なしで適用する。",
   "AI approval": "AI の承認設定",
   "Always ask": "毎回確認",
   "Smart approval": "スマート承認",

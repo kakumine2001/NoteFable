@@ -137,6 +137,7 @@ export const ruServer: Record<string, string> = {
   "Project not found. Please choose another project.": "Проект не найден. Пожалуйста, выберите другой проект.",
   "Prompt is required.": "Введите описание.",
   "Prompt is too long.": "Описание слишком длинное.",
+  "Smart approval requires review on publicly shared pages.": "В режиме умного подтверждения необходимо проверять изменения на общедоступных страницах.",
   "Proposal not found.": "Предложение не найдено.",
   "Proposed edits to “{title}”": "Предложены правки к «{title}»",
   "Proposed new note “{title}”": "Предложена новая заметка «{title}»",

@@ -528,7 +528,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
    BlockNote 自身の CSS は同じ詳細度で後から読み込まれるため、必ず .bn-block-content まで含めて指定する。 */
 .notes-block-editor .bn-block-content[data-content-type="codeBlock"] { direction: ltr; text-align: left; margin: 9px 0; padding: 0; border-radius: 10px; background: var(--notes-code-bg); color: var(--notes-text); }
 .notes-block-editor .bn-block-content[data-content-type="codeBlock"] > pre {
-  width: 100%; margin: 0; padding: 32px clamp(18px, 3vw, 28px) 26px; border-radius: 10px;
+  width: 100%; margin: 0; padding: 40px clamp(18px, 3vw, 28px) 24px; border-radius: 10px;
   background: transparent; color: var(--notes-text);
   font-family: SFMono-Regular, Menlo, Consolas, "Liberation Mono", var(--font-geist-mono), monospace;
   font-size: 88%; line-height: 1.6; tab-size: 2; white-space: pre-wrap; overflow-wrap: anywhere;
@@ -715,7 +715,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   font-family: var(--font-ui); color: rgb(var(--notion-ink-rgb));
 }
 .notes-slash-group { padding: 7px 10px; font-size: 13px; font-weight: 500; color: var(--notion-muted); }
-.notes-slash-group:not(:first-child) { border-top: 1px solid var(--notion-border); margin-top: 6px; padding-top: 12px; }
+.notes-slash-menu > div:not(:first-child) > .notes-slash-group { border-top: 1px solid var(--notion-border); margin-top: 6px; padding-top: 12px; }
 .notes-slash-item {
   display: flex; width: 100%; min-height: 37px; align-items: center; gap: 11px; padding-inline: 10px;
   border-radius: 7px; font-size: 15px; text-align: start; color: inherit; scroll-margin-block: 6px;

@@ -363,7 +363,7 @@ export async function applyProposal(userId: string, id: string, { auto = false, 
   } catch (error) {
     if (error instanceof Conflict) return editConflict(userId, row, edit!.pageId);
     // 自動適用だけが通る（画面には出ない、モデルへの結果）。提案は待確認のまま残る。
-    if (error instanceof ReviewRequired) return fail(409, "Smart approval requires review on publicly shared pages.");
+    if (error instanceof ReviewRequired) return fail(409, msg("Smart approval requires review on publicly shared pages."));
     if (error instanceof Locked) return fail(409, msg("The page was locked, so the change was not applied automatically."));
     if (error instanceof NoteValidationError) return fail(error.status, error.message);
     throw error;

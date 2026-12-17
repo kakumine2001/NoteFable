@@ -101,6 +101,7 @@ export const jaServer: Record<string, string> = {
   "Project not found. Please choose another project.": "プロジェクトが見つかりません。別のプロジェクトを選んでください。",
   "Prompt is required.": "説明を入力してください。",
   "Prompt is too long.": "説明が長すぎます。",
+  "Smart approval requires review on publicly shared pages.": "スマート承認では、公開ページの変更に確認が必要です。",
   "Proposal not found.": "提案が見つかりません。",
   "Request body is required.": "リクエストの内容が空です。",
   "Request body is too large.": "リクエストの内容が大きすぎます。",

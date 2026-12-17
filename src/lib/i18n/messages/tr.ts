@@ -1151,6 +1151,8 @@ export const tr: Record<string, string> = {
   "Ask the AI about this whiteboard. It can read the text on it but can't change it yet.": "Bu beyaz tahta hakkında yapay zekâya sorun. Üzerindeki metni okuyabilir ama henüz değiştiremez.",
   "Ask AI about this slide deck": "Bu slaytlar hakkında yapay zekâya sor",
   "Ask the AI about this slide deck. It can read the text on it but can't change it yet.": "Bu slaytlar hakkında yapay zekâya sorun. Üzerlerindeki metni okuyabilir ama henüz değiştiremez.",
+  "Review each change before it is applied.": "Her değişikliği uygulamadan önce inceleyin.",
+  "Apply changes without asking, including deletions.": "Silme dahil tüm değişiklikleri sormadan uygula.",
   "AI approval": "Yapay zekâ işlemlerini onaylama",
   "Always ask": "Her zaman sor",
   "Smart approval": "Akıllı onay",

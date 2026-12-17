@@ -137,6 +137,7 @@ export const idServer: Record<string, string> = {
   "Project not found. Please choose another project.": "Proyek tidak ditemukan. Silakan pilih proyek lain.",
   "Prompt is required.": "Deskripsi wajib diisi.",
   "Prompt is too long.": "Deskripsi terlalu panjang.",
+  "Smart approval requires review on publicly shared pages.": "Persetujuan cerdas memerlukan peninjauan perubahan pada halaman yang dibagikan secara publik.",
   "Proposal not found.": "Usulan tidak ditemukan.",
   "Proposed edits to “{title}”": "Mengusulkan editan pada “{title}”",
   "Proposed new note “{title}”": "Mengusulkan catatan baru “{title}”",

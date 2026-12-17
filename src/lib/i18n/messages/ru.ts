@@ -1151,6 +1151,8 @@ export const ru: Record<string, string> = {
   "Ask the AI about this whiteboard. It can read the text on it but can't change it yet.": "Спросите ИИ об этой доске. Он может прочитать текст на ней, но пока не может её изменить.",
   "Ask AI about this slide deck": "Спросить ИИ об этих слайдах",
   "Ask the AI about this slide deck. It can read the text on it but can't change it yet.": "Спросите ИИ об этих слайдах. Он может прочитать текст на них, но пока не может их изменить.",
+  "Review each change before it is applied.": "Проверяйте каждое изменение перед применением.",
+  "Apply changes without asking, including deletions.": "Применять изменения без подтверждения, включая удаление.",
   "AI approval": "Подтверждение действий ИИ",
   "Always ask": "Всегда спрашивать",
   "Smart approval": "Умное подтверждение",

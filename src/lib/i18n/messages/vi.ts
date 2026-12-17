@@ -1151,6 +1151,8 @@ export const vi: Record<string, string> = {
   "Ask the AI about this whiteboard. It can read the text on it but can't change it yet.": "Hỏi AI về bảng trắng này. AI đọc được chữ trên đó nhưng chưa thể thay đổi.",
   "Ask AI about this slide deck": "Hỏi AI về bản trình chiếu này",
   "Ask the AI about this slide deck. It can read the text on it but can't change it yet.": "Hỏi AI về bản trình chiếu này. AI đọc được chữ trên đó nhưng chưa thể thay đổi.",
+  "Review each change before it is applied.": "Xem lại từng thay đổi trước khi áp dụng.",
+  "Apply changes without asking, including deletions.": "Áp dụng thay đổi mà không hỏi, kể cả khi xóa nội dung.",
   "AI approval": "Phê duyệt thao tác của AI",
   "Always ask": "Luôn hỏi",
   "Smart approval": "Phê duyệt thông minh",

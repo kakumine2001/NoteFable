@@ -137,6 +137,7 @@ export const koServer: Record<string, string> = {
   "Project not found. Please choose another project.": "프로젝트를 찾을 수 없어요. 다른 프로젝트를 선택해 주세요.",
   "Prompt is required.": "설명을 입력해 주세요.",
   "Prompt is too long.": "설명이 너무 길어요.",
+  "Smart approval requires review on publicly shared pages.": "스마트 승인 모드에서는 공개 공유된 페이지의 변경 사항을 검토해야 합니다.",
   "Proposal not found.": "제안을 찾을 수 없어요.",
   "Proposed edits to “{title}”": "“{title}” 편집 제안",
   "Proposed new note “{title}”": "새 노트 “{title}” 제안",

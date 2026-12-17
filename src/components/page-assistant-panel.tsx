@@ -1766,7 +1766,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
                 onGenerateImage();
               } : undefined} />
             {onModelChange && onReasoningChange && <ModelSelect value={model} reasoning={reasoning} onModelChange={onModelChange} onReasoningChange={onReasoningChange} />}
-            {canAutoApply && <PageApproval mode={autoApplyOn} onChange={mode => {
+            {canAutoApply && <PageApproval phone={phone} mode={autoApplyOn} onChange={mode => {
               setAutoApply(mode);
               saveAutoApply(pageKind, mode);
             }} />}

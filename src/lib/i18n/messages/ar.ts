@@ -1151,6 +1151,8 @@ export const ar: Record<string, string> = {
   "Ask the AI about this whiteboard. It can read the text on it but can't change it yet.": "اسأل الذكاء الاصطناعي عن هذه السبورة. يمكنه قراءة النص المكتوب عليها، لكنه لا يستطيع تغييرها بعد.",
   "Ask AI about this slide deck": "اسأل الذكاء الاصطناعي عن هذه الشرائح",
   "Ask the AI about this slide deck. It can read the text on it but can't change it yet.": "اسأل الذكاء الاصطناعي عن هذه الشرائح. يمكنه قراءة النص المكتوب عليها، لكنه لا يستطيع تغييرها بعد.",
+  "Review each change before it is applied.": "راجع كل تغيير قبل تطبيقه.",
+  "Apply changes without asking, including deletions.": "طبّق التغييرات دون سؤال، بما في ذلك الحذف.",
   "AI approval": "الموافقة على إجراءات الذكاء الاصطناعي",
   "Always ask": "السؤال دائمًا",
   "Smart approval": "موافقة ذكية",

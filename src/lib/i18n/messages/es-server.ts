@@ -137,6 +137,7 @@ export const esServer: Record<string, string> = {
   "Project not found. Please choose another project.": "No se encontró el proyecto. Elige otro proyecto.",
   "Prompt is required.": "Escribe una descripción.",
   "Prompt is too long.": "La descripción es demasiado larga.",
+  "Smart approval requires review on publicly shared pages.": "La aprobación inteligente requiere revisar los cambios en páginas públicas.",
   "Proposal not found.": "No se encontró la propuesta.",
   "Proposed edits to “{title}”": "Se propusieron cambios en “{title}”",
   "Proposed new note “{title}”": "Se propuso la nueva nota “{title}”",

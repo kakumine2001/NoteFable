@@ -1151,6 +1151,8 @@ export const ko: Record<string, string> = {
   "Ask the AI about this whiteboard. It can read the text on it but can't change it yet.": "이 화이트보드에 대해 AI에게 물어보세요. AI는 화이트보드의 텍스트를 읽을 수 있지만 아직 변경할 수는 없습니다.",
   "Ask AI about this slide deck": "이 슬라이드에 대해 AI에게 묻기",
   "Ask the AI about this slide deck. It can read the text on it but can't change it yet.": "이 슬라이드에 대해 AI에게 물어보세요. AI는 슬라이드의 텍스트를 읽을 수 있지만 아직 변경할 수는 없습니다.",
+  "Review each change before it is applied.": "모든 변경 사항을 적용하기 전에 확인합니다.",
+  "Apply changes without asking, including deletions.": "삭제를 포함한 변경 사항을 확인 없이 적용합니다.",
   "AI approval": "AI 승인 방식",
   "Always ask": "항상 확인",
   "Smart approval": "스마트 승인",

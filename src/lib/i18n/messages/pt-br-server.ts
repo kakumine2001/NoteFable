@@ -137,6 +137,7 @@ export const ptBRServer: Record<string, string> = {
   "Project not found. Please choose another project.": "Projeto não encontrado. Escolha outro projeto.",
   "Prompt is required.": "A descrição é obrigatória.",
   "Prompt is too long.": "A descrição é longa demais.",
+  "Smart approval requires review on publicly shared pages.": "A aprovação inteligente exige a revisão de alterações em páginas públicas.",
   "Proposal not found.": "Proposta não encontrada.",
   "Proposed edits to “{title}”": "Propôs edições em “{title}”",
   "Proposed new note “{title}”": "Propôs a nova nota “{title}”",

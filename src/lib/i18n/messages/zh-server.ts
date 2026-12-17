@@ -101,6 +101,7 @@ export const zhServer: Record<string, string> = {
   "Project not found. Please choose another project.": "找不到项目，请选择其他项目。",
   "Prompt is required.": "请输入描述。",
   "Prompt is too long.": "描述太长了。",
+  "Smart approval requires review on publicly shared pages.": "智能确认模式下，公开分享的页面需要你先确认修改。",
   "Proposal not found.": "找不到该修改建议。",
   "Request body is required.": "请求内容不能为空。",
   "Request body is too large.": "请求内容太大。",

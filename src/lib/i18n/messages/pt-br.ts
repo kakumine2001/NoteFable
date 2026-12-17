@@ -1151,6 +1151,8 @@ export const ptBR: Record<string, string> = {
   "Ask the AI about this whiteboard. It can read the text on it but can't change it yet.": "Pergunte à IA sobre este quadro branco. Ela consegue ler o texto dele, mas ainda não pode alterá-lo.",
   "Ask AI about this slide deck": "Perguntar à IA sobre estes slides",
   "Ask the AI about this slide deck. It can read the text on it but can't change it yet.": "Pergunte à IA sobre estes slides. Ela consegue ler o texto deles, mas ainda não pode alterá-los.",
+  "Review each change before it is applied.": "Revise cada alteração antes de aplicá-la.",
+  "Apply changes without asking, including deletions.": "Aplique alterações sem pedir confirmação, inclusive exclusões.",
   "AI approval": "Aprovação de ações da IA",
   "Always ask": "Sempre perguntar",
   "Smart approval": "Aprovação inteligente",

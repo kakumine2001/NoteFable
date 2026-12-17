@@ -137,6 +137,7 @@ export const arServer: Record<string, string> = {
   "Project not found. Please choose another project.": "لم يتم العثور على المشروع. يرجى اختيار مشروع آخر.",
   "Prompt is required.": "يرجى إدخال الوصف.",
   "Prompt is too long.": "الوصف طويل جداً.",
+  "Smart approval requires review on publicly shared pages.": "تتطلب الموافقة الذكية مراجعة التغييرات على الصفحات المُشارَكة علنًا.",
   "Proposal not found.": "لم يتم العثور على التعديل المقترح.",
   "Proposed edits to “{title}”": "تم اقتراح تعديلات على «{title}»",
   "Proposed new note “{title}”": "تم اقتراح ملاحظة جديدة «{title}»",

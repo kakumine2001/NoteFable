@@ -1151,6 +1151,8 @@ export const es: Record<string, string> = {
   "Ask the AI about this whiteboard. It can read the text on it but can't change it yet.": "Pregunta a la IA sobre esta pizarra. Puede leer su texto, pero todavía no puede cambiarla.",
   "Ask AI about this slide deck": "Preguntar a la IA sobre estas diapositivas",
   "Ask the AI about this slide deck. It can read the text on it but can't change it yet.": "Pregunta a la IA sobre estas diapositivas. Puede leer su texto, pero todavía no puede cambiarlas.",
+  "Review each change before it is applied.": "Revisa cada cambio antes de aplicarlo.",
+  "Apply changes without asking, including deletions.": "Aplica cambios sin preguntar, incluso si eliminan contenido.",
   "AI approval": "Aprobación de la IA",
   "Always ask": "Preguntar siempre",
   "Smart approval": "Aprobación inteligente",
