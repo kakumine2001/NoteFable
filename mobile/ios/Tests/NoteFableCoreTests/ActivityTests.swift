@@ -290,18 +290,42 @@ final class ActivityTests: XCTestCase {
             #"{"id":"\#(String(repeating: "c", count: 101))","title":"long id"}"#,
             #"{"id":"d","title":"","truncated":"yes"}"#,
         ]
-        for index in 0..<20 { notes.append(#"{"id":"n\#(index)","title":"Note \#(index)"}"#) }
+        for index in 0..<30 { notes.append(#"{"id":"n\#(index)","title":"Note \#(index)"}"#) }
         let steps = apply(
             #"{"type":"context","id":"project-context","projectName":"\#(String(repeating: "P", count: 500))","hasInstructions":false,"notes":[\#(notes.joined(separator: ","))]}"#
         )
         XCTAssertEqual(steps.count, 1)
         guard case .context(_, let info)? = steps.first else { return XCTFail("not a context") }
         XCTAssertEqual(info.projectName.count, 300)
-        XCTAssertEqual(info.notes.count, 10)
+        XCTAssertEqual(info.notes.count, 25)
         XCTAssertEqual(
             Array(info.notes.prefix(2)),
             [ContextNote(id: "a", title: String(repeating: "T", count: 300)), ContextNote(id: "d", title: "Untitled")]
         )
+    }
+
+    func testPreservesContextNoteKindAndIconAcrossParseAndEncodeStored() {
+        let raw = #"{"type":"context","id":"project-context","projectName":"Mail","hasInstructions":false,"# +
+            #""notes":[{"id":"n1","title":"Flow","kind":"whiteboard","icon":"💳"},"# +
+            #"{"id":"n2","title":"Deck","kind":"slides","icon":"upload:page-covers/user1/00000000-0000-0000-0000-000000000001.png"},"# +
+            #"{"id":"n3","title":"Plain","icon":"https://evil.example/x.png"}]}"#
+        let steps = apply(raw)
+        let expected: [ActivityStep] = [
+            .context(
+                id: "project-context",
+                info: ContextInfo(
+                    projectName: "Mail",
+                    hasInstructions: false,
+                    notes: [
+                        ContextNote(id: "n1", title: "Flow", kind: .whiteboard, icon: "💳"),
+                        ContextNote(id: "n2", title: "Deck", kind: .slides, icon: "upload:page-covers/user1/00000000-0000-0000-0000-000000000001.png"),
+                        ContextNote(id: "n3", title: "Plain", kind: .note, icon: nil),
+                    ]
+                )
+            )
+        ]
+        XCTAssertEqual(steps, expected)
+        XCTAssertEqual(Activity.parseStored(Activity.encodeStored(steps)), expected)
     }
 
     func testIgnoresAContextWithNothingToShow() {

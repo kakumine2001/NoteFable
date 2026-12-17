@@ -61,6 +61,8 @@ import com.kakumine.notefable.R
 import com.kakumine.notefable.data.Activity
 import com.kakumine.notefable.data.ActivityStep
 import com.kakumine.notefable.data.ActivitySummary
+import com.kakumine.notefable.data.ContextFile
+import com.kakumine.notefable.data.ContextNote
 import com.kakumine.notefable.data.SystemTextTranslator
 import com.kakumine.notefable.data.WebAction
 import kotlinx.coroutines.delay
@@ -261,24 +263,7 @@ private fun StepRow(step: ActivityStep, systemText: SystemTextTranslator, onOpen
             )
             StepShell(Lucide.FolderOpen) {
                 StepTitle(stringResource(R.string.activity_used_project, info.projectName, used.joinToString(" + ")))
-                if (info.files.isNotEmpty() || info.notes.isNotEmpty()) {
-                    Chips {
-                        info.files.forEach { file ->
-                            Chip(Lucide.FileText, file.filename, onClick = {}) {
-                                if (file.truncated) {
-                                    Text(stringResource(R.string.activity_partial), style = ChipText.copy(fontSize = 11.sp, color = Sm.Faint), maxLines = 1)
-                                }
-                            }
-                        }
-                        info.notes.forEach { note ->
-                            Chip(Lucide.NotebookText, displayPageTitle(note.title), onClick = { onOpenNote(note.id) }) {
-                                if (note.truncated) {
-                                    Text(stringResource(R.string.activity_partial), style = ChipText.copy(fontSize = 11.sp, color = Sm.Faint), maxLines = 1)
-                                }
-                            }
-                        }
-                    }
-                }
+                ContextChips(info.files, info.notes, onOpenNote)
             }
         }
         is ActivityStep.Tool -> {
@@ -361,7 +346,13 @@ private fun Chips(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Chip(icon: List<String>?, text: String, onClick: () -> Unit, trailing: @Composable () -> Unit = {}) {
+private fun Chip(
+    icon: List<String>?,
+    text: String,
+    onClick: () -> Unit,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: @Composable () -> Unit = {},
+) {
     Row(
         Modifier.widthIn(max = 224.dp).clip(RoundedCornerShape(999.dp))
             .background(Sm.Sidebar).border(1.dp, Sm.Border, RoundedCornerShape(999.dp))
@@ -371,9 +362,43 @@ private fun Chip(icon: List<String>?, text: String, onClick: () -> Unit, trailin
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (icon != null) LucideIcon(icon, 11.dp, Sm.Muted, strokeWidth = 2f)
+        if (leading != null) leading()
+        else if (icon != null) LucideIcon(icon, 11.dp, Sm.Muted, strokeWidth = 2f)
         Text(text, style = ChipText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         trailing()
+    }
+}
+
+@Composable
+private fun ContextChips(files: List<ContextFile>, notes: List<ContextNote>, onOpenNote: (String) -> Unit) {
+    val total = files.size + notes.size
+    if (total == 0) return
+    var showAll by rememberSaveable { mutableStateOf(false) }
+    val limit = if (showAll) total else VISIBLE_SOURCES
+    val hidden = maxOf(0, total - limit)
+    val shownNotes = notes.take(limit)
+    val shownFiles = files.take(maxOf(0, limit - shownNotes.size))
+    Chips {
+        shownNotes.forEach { note ->
+            Chip(
+                icon = null,
+                text = displayPageTitle(note.title, note.kind),
+                onClick = { onOpenNote(note.id) },
+                leading = { NoteIcon(note.icon, emojiSize = 11.sp, iconSize = 11.dp, tint = Sm.Muted, kind = note.kind) },
+            ) {
+                if (note.truncated) {
+                    Text(stringResource(R.string.activity_partial), style = ChipText.copy(fontSize = 11.sp, color = Sm.Faint), maxLines = 1)
+                }
+            }
+        }
+        shownFiles.forEach { file ->
+            Chip(Lucide.FileText, file.filename, onClick = {}) {
+                if (file.truncated) {
+                    Text(stringResource(R.string.activity_partial), style = ChipText.copy(fontSize = 11.sp, color = Sm.Faint), maxLines = 1)
+                }
+            }
+        }
+        if (hidden > 0) Chip(null, stringResource(R.string.activity_more, hidden.toString()), onClick = { showAll = true })
     }
 }
 
