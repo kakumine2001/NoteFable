@@ -333,7 +333,7 @@ export function ThreadLanding() {
       <a className="tl-skip" href="#tl-main">{t("Skip to content")}</a>
 
       <header className="tl-nav tl-wrap">
-        <Link className="tl-brand" href={INTRO_HREF} aria-label={t("NoteFable home")}><Image src="/icon-192.png" alt="" width={38} height={38} /><span>NoteFable</span></Link>
+        <Link className="tl-brand" href={INTRO_HREF} aria-label={t("NoteFable home")}><Image src="/logo-transparent.png" alt="" width={38} height={38} /><span>NoteFable</span></Link>
         <Link className="tl-nav-cta" href="/app" prefetch={false}>{t("Open app")}{" "}<ArrowUpRight size={16} aria-hidden="true" /></Link>
       </header>
 
@@ -385,7 +385,7 @@ export function ThreadLanding() {
       </main>
 
       <footer className="tl-footer tl-wrap">
-        <span className="tl-brand"><Image src="/icon-192.png" alt="" width={26} height={26} /><span>NoteFable</span></span>
+        <span className="tl-brand"><Image src="/logo-transparent.png" alt="" width={26} height={26} /><span>NoteFable</span></span>
         <StoreBadges />
         <div className="tl-footer-end">
           <LanguageMenu className="tl-language" onChoose={onLandingLocale} />

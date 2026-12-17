@@ -74,7 +74,7 @@
 /* ナビ */
 .tl-nav { position: relative; z-index: 2; display: flex; min-height: clamp(72px, 7vw, 96px); align-items: center; gap: 12px; justify-content: space-between; }
 .tl-brand { display: inline-flex; align-items: center; gap: 5px; color: var(--tl-ink); font-size: clamp(20px, 2.1vw, 28px); font-weight: 700; letter-spacing: -0.055em; }
-.tl-brand img { flex: none; border-radius: 22%; }
+.tl-brand img { flex: none; }
 /* ロゴのリンクは指で押しやすい高さにする（見た目の大きさは変えない）。 */
 a.tl-brand { min-height: 44px; }
 .tl-nav-cta { display: inline-flex; min-height: 40px; align-items: center; gap: 6px; padding: 6px 14px; border: 1px solid var(--tl-line); border-radius: 10px; text-align: center; background: #fff; color: var(--tl-ink) !important; font-size: 14px; font-weight: 550; transition: border-color 160ms ease, background-color 160ms ease; }
