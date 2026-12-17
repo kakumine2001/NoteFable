@@ -11,7 +11,7 @@ async function png(size: number, scale = 1, transparent = false) {
   const width = Math.round(size * scale);
   const svg = transparent ? source.replace('fill="' + background + '"', 'fill="none"') : source;
   const artwork = sharp(Buffer.from(svg), { density: 480 }).resize(width, width);
-  if (width === size) return artwork.removeAlpha().png().toBuffer();
+  if (width === size) return (transparent ? artwork : artwork.removeAlpha()).png().toBuffer();
   const canvas = sharp({
     create: { width: size, height: size, channels: 4, background: transparent ? "#00000000" : background },
   }).composite([{ input: await artwork.png().toBuffer() }]);
@@ -53,6 +53,8 @@ async function main() {
   save("public/icon-512.png", store);
   save("mobile/android/play-store/icon-512.png", store);
   save("public/icon-maskable.png", await png(512, 0.70));
+  // Landing header/footer logo sits on the white page, so it needs a transparent background.
+  save("public/logo-transparent.png", await png(512, 1, true));
   save("mobile/ios/NoteFable/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png", await png(1024));
   // Android adaptive icons expose a 66dp safe circle inside a 108dp layer.
   save("mobile/android/app/src/main/res/drawable-nodpi/quill.png", await png(432, 0.53, true));
