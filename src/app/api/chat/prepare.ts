@@ -1,3 +1,4 @@
+import { requestedAutoApply, type AutoApply } from "@/lib/ai-auto-apply";
 import { messageLinks } from "@/lib/webpage-tool";
 import { releaseUnsavedImages, rolledBack, type TurnStored } from "@/lib/chat-send-failure";
 import { NextResponse } from "next/server";
@@ -75,7 +76,7 @@ export type PreparedChatTurn = Readonly<{
   noteSelection: boolean;
   selectionPageId: string;
   selectionIds: string[];
-  autoApply: boolean;
+  autoApply: AutoApply;
   model: string;
   upstreamModel: string;
   modelOption: ModelOption;
@@ -168,7 +169,7 @@ export async function prepareChatTurn(
   const selectionIds = noteId || selectionPageId ? parseChatSelectionIds(formData.get("selectionIds")) : [];
   if (selectionIds === null) return { response: NextResponse.json({ error: msg("Invalid request.") }, { status: 400 }) };
   // AI パネルの「自動適用」（noteId がある時だけ有効）。提案をすぐ適用し、利用者はカードから元に戻せる。
-  const autoApply = Boolean(noteId && formData.get("autoApply") === "1");
+  const autoApply = noteId ? requestedAutoApply(formData) : false;
   // クライアントから送られたモデル ID を、許可済み ID のどれかへ正規化する。
   const registry = getModelRegistry();
   const requestedModel = formData.get("model");

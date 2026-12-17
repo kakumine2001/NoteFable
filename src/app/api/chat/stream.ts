@@ -1,3 +1,4 @@
+import type { AutoApply } from "@/lib/ai-auto-apply";
 import { imageModelLabel } from "@/lib/image-model";
 import { releaseUnsavedImages } from "@/lib/chat-send-failure";
 import { imageTool, stageChatImage, withImageTool } from "./image-tool";
@@ -67,7 +68,7 @@ export type ChatInstructionOptions = {
   attachedNotes?: AttachedContextNote[];
   selection?: { text: boolean; ids: string[] } | null;
   attachedSelection?: { id: string; title: string; kind: PageKind; ids: string[] } | null;
-  autoApply?: boolean;
+  autoApply?: AutoApply;
   preview?: boolean;
   uiLocale?: Locale;
   now?: Date;

@@ -187,6 +187,17 @@ describe("chat requests made from inside a note", () => {
     const withoutNote = JSON.parse(mocks.fetch.mock.calls[0][1].body).instructions as string;
     expect(withoutNote).not.toContain("selected a specific excerpt");
   });
+  it.each([
+    [{ noteId: "note1", autoApply: "smart" }, true],
+    [{ autoApply: "smart" }, false],
+    [{ noteId: "note1", autoApply: "unknown" }, false],
+  ] as const)("only enables smart approval on explicit panel requests %j", async (fields, enabled) => {
+    await send(fields);
+    const instructions = JSON.parse(mocks.fetch.mock.calls[0][1].body).instructions as string;
+    expect(instructions.includes("Smart approval")).toBe(enabled);
+    expect(instructions).not.toContain("turned on auto-apply");
+  });
+
   it("turns on auto-apply only for requests from a page's AI panel, and tells the model its changes are applied", async () => {
     await send({ noteId: "note1", autoApply: "1" });
     const on = JSON.parse(mocks.fetch.mock.calls[0][1].body).instructions as string;

@@ -56,6 +56,72 @@ beforeEach(() => {
 });
 
 describe("answer-scoped edit sessions", () => {
+  it.each(["safe", "unsafe first", "unsafe last"])("smart approval checks every retained step (%s)", async scenario => {
+    const context = ctx({ autoApply: "smart", panelPageId: page.id });
+    const insert = { op: "insert_after", block: 1, markdown: "Added" };
+    const replace = { op: "replace", block: 1, markdown: "Overwrite" };
+    const first = ref(await runPageTool("propose_note_edit", {
+      noteId: page.id, version: page.version, draft: true, edits: [scenario === "unsafe first" ? replace : insert],
+    }, context));
+    const second = ref(await runPageTool("propose_note_edit", {
+      ...first, edits: [scenario === "unsafe last" ? replace : { op: "update_block", block: 1, textColor: "green" }],
+    }, context));
+    expect(db.apply).not.toHaveBeenCalled();
+    const submitted = await finish(second, context);
+    expect(JSON.parse(submitted.content).applied).toBe(scenario === "safe");
+    expect(db.save).toHaveBeenCalledOnce();
+    if (scenario === "safe") expect(db.apply).toHaveBeenCalledWith("own", expect.any(String), { auto: true, requirePrivate: true });
+    else expect(db.apply).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { op: "delete", block: 1 },
+    { op: "edit_inline", block: 1, match: "Original", markdown: "" },
+    { op: "insert_after", block: 1, markdown: "[Visit](https://example.com)" },
+    { op: "edit_inline", block: 1, match: "Original", link: "https://example.com" },
+  ])("holds a whole mixed proposal for review when it contains $op", async sensitive => {
+    const context = ctx({ autoApply: "smart", panelPageId: page.id });
+    const run = await runPageTool("propose_note_edit", {
+      noteId: page.id, version: page.version, edits: [sensitive, { op: "insert_after", block: 2, markdown: "Added" }],
+    }, context);
+    expect(JSON.parse(run.content)).toMatchObject({ status: "proposed", applied: false, autoApplyFailed: expect.stringContaining("review") });
+    expect(db.apply).not.toHaveBeenCalled();
+  });
+
+  it("applies an ordinary drawing but holds whiteboard deletions", async () => {
+    const { buildWhiteboardScene } = await import("@/lib/whiteboard/ai-scene");
+    const { data } = await buildWhiteboardScene({ elements: [{ type: "rectangle", x: 30, y: 30, width: 100, height: 60 }] });
+    db.find.mockResolvedValue({ ...page, kind: "whiteboard", blocks: [] });
+    db.canvas.mockResolvedValue({ data });
+    const run = (op: object) => runPageTool("propose_whiteboard_edit",
+      { noteId: page.id, version: page.version, operations: [op] }, ctx({ autoApply: "smart", panelPageId: page.id }));
+    const drawing = await run({ op: "draw", elementType: "freedraw", points: [[0, 0], [10, 10]] });
+    expect(JSON.parse(drawing.content).applied).toBe(true);
+    const deletion = await run({ op: "delete_elements", elementIds: [data.elements[0].id] });
+    expect(JSON.parse(deletion.content).applied).toBe(false);
+    expect(db.apply).toHaveBeenCalledOnce();
+  });
+
+  it("applies an added slide but holds overwrites of speaker notes", async () => {
+    db.find.mockResolvedValue({ ...page, kind: "slides", blocks: [] });
+    db.canvas.mockResolvedValue({ data: { format: 1, theme: { id: "simple", mode: "light" },
+      slides: [{ id: "s1", layout: "bullets", notes: "Original notes", elements: [] }] } });
+    const run = (op: object) => runPageTool("propose_slides_edit",
+      { noteId: page.id, version: page.version, operations: [op] }, ctx({ autoApply: "smart", panelPageId: page.id }));
+    const addition = await run({ op: "add_slide", afterSlideId: "s1", title: "Agenda", body: "- One" });
+    expect(JSON.parse(addition.content).applied).toBe(true);
+    const update = await run({ op: "update_slide", slideId: "s1", notes: "Overwrite" });
+    expect(JSON.parse(update.content).applied).toBe(false);
+    expect(db.apply).toHaveBeenCalledOnce();
+  });
+
+  it("requires smart review for a new page even at the workspace root", async () => {
+    const result = await runPageTool("propose_note_create", { title: "New", markdown: "Content" },
+      ctx({ autoApply: "smart", panelPageId: page.id }));
+    expect(JSON.parse(result.content)).toMatchObject({ applied: false, created: false, status: "proposed" });
+    expect(db.apply).not.toHaveBeenCalled();
+  });
+
   it("runs a high-confidence content check before submit and leaves a correctable draft, without writing twice", async () => {
     const reviewDraft = vi.fn().mockResolvedValueOnce("Review the requested example").mockResolvedValueOnce(null);
     const context = ctx({ reviewDraft });
