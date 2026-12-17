@@ -194,13 +194,33 @@ describe("project context activity", () => {
         { id: "b", title: 5 as unknown as string },
         { id: "c".repeat(101), title: "long id" },
         { id: "d", title: "", truncated: "yes" as unknown as boolean },
-        ...Array.from({ length: 20 }, (_, i) => ({ id: `n${i}`, title: `Note ${i}` })),
+        ...Array.from({ length: 30 }, (_, i) => ({ id: `n${i}`, title: `Note ${i}` })),
       ],
     });
     if (event?.type !== "context") throw new Error("expected a context event");
     expect(event.projectName).toHaveLength(300);
-    expect(event.notes).toHaveLength(10);
+    expect(event.notes).toHaveLength(25);
     expect(event.notes.slice(0, 2)).toEqual([{ id: "a", title: "T".repeat(300) }, { id: "d", title: "Untitled" }]);
+  });
+
+  it("preserves valid page kinds and icons, and drops invalid ones", () => {
+    const event = contextActivityEvent({
+      projectName: "Mail",
+      hasInstructions: false,
+      notes: [
+        { id: "n1", title: "Flow", kind: "whiteboard", icon: "💳" },
+        { id: "n2", title: "Deck", kind: "slides", icon: "upload:page-covers/user1/00000000-0000-0000-0000-000000000001.png" },
+        { id: "n3", title: "Bad", kind: "invalid" as never, icon: "https://evil.example/x.png" },
+      ],
+    });
+    if (event?.type !== "context") throw new Error("expected a context event");
+    expect(event.notes).toEqual([
+      { id: "n1", title: "Flow", kind: "whiteboard", icon: "💳" },
+      { id: "n2", title: "Deck", kind: "slides", icon: "upload:page-covers/user1/00000000-0000-0000-0000-000000000001.png" },
+      { id: "n3", title: "Bad" },
+    ]);
+    const steps = applyActivityEvent([], event);
+    expect(parseStoredActivity(serializeActivity(steps))).toEqual(steps);
   });
 
   it("ignores a context with nothing to show", () => {
@@ -232,5 +252,25 @@ describe("project context activity", () => {
     const done = renderToStaticMarkup(createElement(ChatActivity, { steps, isThinking: false, seconds: 2 }));
     expect(done).toContain("Thought for 2s · 2 project pages");
     expect(renderToStaticMarkup(createElement(ChatActivity, { steps: [{ ...step, notes: [] } as ProgressStep], isThinking: false, seconds: 2 }))).toContain("project instructions");
+  });
+
+  it("shows page icons/kinds and collapses long project context lists with +N more", () => {
+    const many: ProgressStep[] = [{
+      id: "project-context",
+      kind: "context",
+      projectName: "Docs",
+      hasInstructions: false,
+      notes: [
+        { id: "n1", title: "Flow", icon: "💳" },
+        { id: "n2", title: "Board", kind: "whiteboard" },
+        ...Array.from({ length: 10 }, (_, i) => ({ id: `p${i}`, title: `Page ${i}` })),
+      ],
+    }];
+    const open = renderToStaticMarkup(createElement(ChatActivity, { steps: many, isThinking: true, seconds: 1 }));
+    expect(open).toContain("Used project “Docs”: 12 reference pages");
+    expect(open).toContain("💳");
+    expect(open).toContain("kind-icon-whiteboard");
+    expect(open).toContain("+6 more");
+    expect(open.match(/<button[^>]*chat-context-chip/g)).toHaveLength(7);
   });
 });

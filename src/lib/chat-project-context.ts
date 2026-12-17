@@ -30,7 +30,7 @@ export const MAX_CONTEXT_FILES_TOTAL_CHARS = 20000;
 // Includes the optional old-page lookup and the ranker's own shorter deadline.
 const PROJECT_RANKING_TIMEOUT_MS = 1_200;
 
-export type ProjectContextNote = { id: string; kind?: PageKind; title: string; markdown: string; truncated: boolean; excerpt?: true };
+export type ProjectContextNote = { id: string; kind?: PageKind; title: string; icon?: string | null; markdown: string; truncated: boolean; excerpt?: true };
 export type ProjectContextFile = { id: string; filename: string; mimeType: string; text: string; truncated: boolean; fromChar?: number };
 export type ProjectContext = {
   projectId?: string;
@@ -79,6 +79,7 @@ type RawContextPageMeta = {
   id: string;
   kind?: unknown;
   title: string;
+  icon?: string | null;
 };
 
 type RawContextPage = RawContextPageMeta & {
@@ -99,7 +100,7 @@ async function collectWhiteboardMeta(
   for (const [id, meta] of loaded) target.set(id, meta);
 }
 
-type PageSource = ProjectSource & { id: string; kind: PageKind; titleOnly?: true };
+type PageSource = ProjectSource & { id: string; kind: PageKind; icon?: string | null; titleOnly?: true };
 type FileSource = ProjectSource & { id: string; mimeType: string; leading: number };
 type Scores = Map<ProjectSource, Passage>;
 
@@ -147,7 +148,7 @@ function packMaterials(
     const { text, truncated, start } = excerpt(page, Math.min(MAX_CONTEXT_NOTE_CHARS, remaining), scores);
     remaining -= text.length;
     notes.push({
-      id: page.id, kind: page.kind, title: page.title, markdown: text, truncated: page.titleOnly || truncated,
+      id: page.id, kind: page.kind, title: page.title, ...(page.icon ? { icon: page.icon } : {}), markdown: text, truncated: page.titleOnly || truncated,
       ...(start ? { excerpt: true } : {}),
     });
   }
@@ -178,14 +179,14 @@ export async function loadProjectContext(userId: string, projectId: string, rank
         where: { note: { userId, deletedAt: null } },
         orderBy: [{ position: "asc" }, { createdAt: "asc" }],
         take: MAX_PROJECT_NOTES,
-        select: { note: { select: { id: true, kind: true, title: true, blocks: true, canvas: { select: { segments: true } } } } },
+        select: { note: { select: { id: true, kind: true, title: true, icon: true, blocks: true, canvas: { select: { segments: true } } } } },
       },
       pages: {
         // プロジェクト内に置いた生きたページは自動で知識になる（更新が新しい順）。まず軽いメタデータだけを読む。
         where: { userId, deletedAt: null },
         orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
         take: MAX_CONTEXT_PROJECT_PAGES + 1,
-        select: { id: true, kind: true, title: true },
+        select: { id: true, kind: true, title: true, icon: true },
       },
       files: {
         orderBy: [{ position: "asc" }, { createdAt: "asc" }],
@@ -205,12 +206,13 @@ export async function loadProjectContext(userId: string, projectId: string, rank
   const whiteboards = new Map<string, WhiteboardEmbedMeta>();
   const pageSource = (page: RawContextPage): PageSource => ({
     id: page.id, kind: pageKindOf(page), title: page.title.trim() || "Untitled",
+    ...(page.icon ? { icon: page.icon } : {}),
     text: pageContextText(page, whiteboards.size ? whiteboards : undefined).trim(), limit: MAX_CONTEXT_NOTE_CHARS,
   });
   async function loadBatch(ids: string[], signal?: AbortSignal) {
     const rows = await prisma.notePage.findMany({
       where: { id: { in: ids }, userId, projectId, deletedAt: null },
-      select: { id: true, kind: true, title: true, blocks: true, canvas: { select: { segments: true } } },
+      select: { id: true, kind: true, title: true, icon: true, blocks: true, canvas: { select: { segments: true } } },
     });
     if (signal?.aborted) return [];
     const byId = new Map(rows.map((row) => [row.id, row]));
@@ -236,7 +238,11 @@ export async function loadProjectContext(userId: string, projectId: string, rank
     const batch = ownPageMetas.slice(i, i + CONTEXT_PAGE_BODY_BATCH_SIZE);
     if (remaining <= 0) {
       for (const page of batch) {
-        own.push({ id: page.id, kind: pageKindOf(page), title: page.title.trim() || "Untitled", text: "", limit: 0, titleOnly: true });
+        own.push({
+          id: page.id, kind: pageKindOf(page), title: page.title.trim() || "Untitled",
+          ...(page.icon ? { icon: page.icon } : {}),
+          text: "", limit: 0, titleOnly: true,
+        });
       }
       continue;
     }

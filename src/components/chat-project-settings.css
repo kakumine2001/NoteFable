@@ -58,4 +58,6 @@ dialog.chat-project-settings { width: min(calc(100% - 1.5rem), 34rem); padding: 
 /* 回答の途中経過に出す「使ったプロジェクト」行のノートチップ（ボタン）。 */
 .chat-activity-chip.chat-context-chip { cursor: pointer; }
 .chat-activity-chip.chat-context-chip:focus-visible { outline: 2px solid var(--notion-blue); outline-offset: 1px; }
+.chat-activity-chip > .chat-context-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 0.75rem; height: 0.75rem; font-size: 0.75rem; line-height: 1; overflow: visible; }
+.chat-activity-chip > .chat-context-icon > .note-icon-image { width: 0.75rem; height: 0.75rem; border-radius: 2px; object-fit: cover; }
 .chat-activity-chip.chat-context-chip > .chat-context-partial { flex: none; font-size: 0.6875rem; color: var(--notion-faint); }

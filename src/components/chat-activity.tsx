@@ -6,8 +6,10 @@ import "@/components/chat-project-settings.css";
 
 // 1 回の検索で 20 件近く返ることがあるため、最初は数件だけ見せる。
 const VISIBLE_SOURCES = 6;
+import { NoteIcon } from "@/components/note-icon";
+import { PageKindIcon } from "@/components/page-kind-icon";
 import { displayPageTitle, isUntitledPageTitle } from "@/lib/page-title";
-import { hostOf, splitThought, type ProgressStep } from "@/lib/chat-activity";
+import { hostOf, splitThought, type ContextFile, type ContextNote, type ProgressStep } from "@/lib/chat-activity";
 import { useExitValue } from "@/lib/use-exit-value";
 import { useT } from "@/components/i18n-provider";
 import { localizeSystemText, type Translate } from "@/lib/i18n/translate";
@@ -117,6 +119,52 @@ function SourceChips({ urls }: { urls: string[] }) {
   );
 }
 
+function ContextChips({ files, notes }: { files: ContextFile[]; notes: ContextNote[] }) {
+  const t = useT();
+  const [showAll, setShowAll] = useState(false);
+  const total = files.length + notes.length;
+  if (!total) return null;
+  const limit = showAll ? total : VISIBLE_SOURCES;
+  const hidden = Math.max(0, total - limit);
+  const shownFiles = files.slice(0, limit);
+  const shownNotes = notes.slice(0, Math.max(0, limit - shownFiles.length));
+  return (
+    <div className="chat-activity-sources">
+      {shownFiles.map((file) => (
+        <span
+          key={file.id}
+          className="chat-activity-chip"
+          title={file.truncated ? t("{title} (only the beginning was shared)", { title: file.filename }) : file.filename}
+        >
+          <FileText size={11} strokeWidth={2} aria-hidden="true" />
+          <span>{file.filename}</span>
+          {file.truncated && <span className="chat-context-partial">{t("partial")}</span>}
+        </span>
+      ))}
+      {shownNotes.map((note) => (
+        <button
+          key={note.id}
+          type="button"
+          className="chat-activity-chip chat-context-chip"
+          title={note.truncated ? t("{title} (only the beginning was shared)", { title: displayPageTitle(note.title, t, note.kind) }) : displayPageTitle(note.title, t, note.kind)}
+          onClick={() => window.dispatchEvent(new CustomEvent("notefable:open-note", { detail: { id: note.id } }))}
+        >
+          <span className="chat-context-icon" aria-hidden="true">
+            <NoteIcon icon={note.icon} fallback={<PageKindIcon kind={note.kind} size={11} strokeWidth={2} aria-hidden="true" />} />
+          </span>
+          <span className={isUntitledPageTitle(note.title) ? "is-untitled" : undefined}>{displayPageTitle(note.title, t, note.kind)}</span>
+          {note.truncated && <span className="chat-context-partial">{t("partial")}</span>}
+        </button>
+      ))}
+      {hidden > 0 && (
+        <button type="button" className="chat-activity-chip chat-context-chip" onClick={() => setShowAll(true)}>
+          {t("+{count} more", { count: hidden })}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function StepRow({ step }: { step: ProgressStep }) {
   const t = useT();
   if (step.kind === "thought") {
@@ -144,34 +192,7 @@ function StepRow({ step }: { step: ProgressStep }) {
         <span className="chat-activity-icon"><FolderOpen size={13} strokeWidth={1.9} /></span>
         <div className="min-w-0 flex-1">
           <div className="chat-activity-title">{t("Used project “{name}”: {items}", { name: step.projectName, items: used.join(" + ") })}</div>
-          {(step.notes.length > 0 || files.length > 0) && (
-            <div className="chat-activity-sources">
-              {files.map((file) => (
-                <span
-                  key={file.id}
-                  className="chat-activity-chip"
-                  title={file.truncated ? t("{title} (only the beginning was shared)", { title: file.filename }) : file.filename}
-                >
-                  <FileText size={11} strokeWidth={2} aria-hidden="true" />
-                  <span>{file.filename}</span>
-                  {file.truncated && <span className="chat-context-partial">{t("partial")}</span>}
-                </span>
-              ))}
-              {step.notes.map((note) => (
-                <button
-                  key={note.id}
-                  type="button"
-                  className="chat-activity-chip chat-context-chip"
-                  title={note.truncated ? t("{title} (only the beginning was shared)", { title: displayPageTitle(note.title, t) }) : displayPageTitle(note.title, t)}
-                  onClick={() => window.dispatchEvent(new CustomEvent("notefable:open-note", { detail: { id: note.id } }))}
-                >
-                  <NotebookText size={11} strokeWidth={2} aria-hidden="true" />
-                  <span className={isUntitledPageTitle(note.title) ? "is-untitled" : undefined}>{displayPageTitle(note.title, t)}</span>
-                  {note.truncated && <span className="chat-context-partial">{t("partial")}</span>}
-                </button>
-              ))}
-            </div>
-          )}
+          <ContextChips files={files} notes={step.notes} />
         </div>
       </li>
     );

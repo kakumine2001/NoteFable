@@ -259,13 +259,35 @@ class ActivityTest {
             add("""{"id":"b","title":5}""")
             add("""{"id":"${"c".repeat(101)}","title":"long id"}""")
             add("""{"id":"d","title":"","truncated":"yes"}""")
-            repeat(20) { add("""{"id":"n$it","title":"Note $it"}""") }
+            repeat(30) { add("""{"id":"n$it","title":"Note $it"}""") }
         }.joinToString(",")
         val step = apply("""{"type":"context","id":"project-context","projectName":"${"P".repeat(500)}","hasInstructions":false,"notes":[$notes]}""")
             .single() as ActivityStep.Context
         assertEquals(300, step.info.projectName.length)
-        assertEquals(10, step.info.notes.size)
+        assertEquals(25, step.info.notes.size)
         assertEquals(listOf(ContextNote("a", "T".repeat(300)), ContextNote("d", "Untitled")), step.info.notes.take(2))
+    }
+
+    @Test
+    fun `preserves context note kind and icon across parse and encodeStored`() {
+        val raw = """{"type":"context","id":"project-context","projectName":"Mail","hasInstructions":false,""" +
+            """"notes":[{"id":"n1","title":"Flow","kind":"whiteboard","icon":"💳"},{"id":"n2","title":"Deck","kind":"slides"}]}"""
+        val steps = apply(raw)
+        val expected = listOf(
+            ActivityStep.Context(
+                "project-context",
+                ContextInfo(
+                    "Mail",
+                    false,
+                    listOf(
+                        ContextNote("n1", "Flow", kind = PageKind.Whiteboard, icon = "💳"),
+                        ContextNote("n2", "Deck", kind = PageKind.Slides),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(expected, steps)
+        assertEquals(expected, Activity.parseStored(Activity.encodeStored(steps)))
     }
 
     @Test

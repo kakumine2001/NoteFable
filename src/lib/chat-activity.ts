@@ -1,6 +1,9 @@
 // 回答前の途中経過（推論要約、Web 検索、Notes ツールの動き）を、プロバイダー非依存の形にそろえる。
 // サーバーは上流イベントを ActivityEvent に変換して流し、クライアントは ActivityStep に積み上げて表示する。
 import { msg } from "@/lib/i18n/translate";
+import { isEmojiIcon } from "@/lib/emoji-icon";
+import { uploadedCoverPath } from "@/lib/note-document";
+import { isPageKind, type PageKind } from "@/lib/page-kinds";
 import type { PageCreateProposal, PageEditProposal } from "@/lib/page-ai/types";
 import { answerMarkdown, isFailureInfo, type FailureInfo } from "@/lib/failure-text";
 
@@ -10,7 +13,7 @@ export type WebAction =
   | { kind: "find_in_page"; url: string; pattern: string };
 
 // 回答に使ったプロジェクトの共通指示・参照ノート・資料ファイル。本文は含めず、画面に出す出典だけを持つ。
-export type ContextNote = { id: string; title: string; truncated?: boolean };
+export type ContextNote = { id: string; title: string; kind?: PageKind; icon?: string | null; truncated?: boolean };
 export type ContextFile = { id: string; filename: string; truncated?: boolean };
 export type ContextInfo = { projectName: string; hasInstructions: boolean; notes: ContextNote[]; files?: ContextFile[] };
 
@@ -64,7 +67,9 @@ type UpstreamEvent = {
 const MAX_QUERIES = 8;
 const MAX_SOURCES = 20;
 const MAX_TEXT = 300;
-const MAX_CONTEXT_NOTES = 10;
+// 手動リンク（MAX_PROJECT_NOTES = 5）+ プロジェクト内ページ（MAX_CONTEXT_PROJECT_PAGES = 20）をすべて表示できるようにする。
+const MAX_CONTEXT_NOTES = 25;
+const MAX_CONTEXT_FILES = 10;
 const MAX_CONTEXT_ID = 100;
 // プロジェクトの文脈は 1 回の回答に 1 つだけ。再送されても同じステップを置き換える。
 export const CONTEXT_STEP_ID = "project-context";
@@ -95,7 +100,15 @@ function parseContextInfo(value: unknown): ContextInfo | null {
     const note = item as Record<string, unknown> | null;
     const id = typeof note?.id === "string" ? note.id.trim() : "";
     if (!note || !id || id.length > MAX_CONTEXT_ID || typeof note.title !== "string" || notes.some((existing) => existing.id === id)) continue;
-    notes.push({ id, title: text(note.title) || "Untitled", ...(note.truncated === true ? { truncated: true } : {}) });
+    const kind = isPageKind(note.kind) ? note.kind : undefined;
+    const icon = typeof note.icon === "string" && (isEmojiIcon(note.icon) || uploadedCoverPath(note.icon) !== null) ? note.icon : undefined;
+    notes.push({
+      id,
+      title: text(note.title) || "Untitled",
+      ...(kind ? { kind } : {}),
+      ...(icon ? { icon } : {}),
+      ...(note.truncated === true ? { truncated: true } : {}),
+    });
     if (notes.length >= MAX_CONTEXT_NOTES) break;
   }
   const files: ContextFile[] = [];
@@ -104,7 +117,7 @@ function parseContextInfo(value: unknown): ContextInfo | null {
     const id = typeof file?.id === "string" ? file.id.trim() : "";
     if (!file || !id || id.length > MAX_CONTEXT_ID || typeof file.filename !== "string" || files.some((existing) => existing.id === id)) continue;
     files.push({ id, filename: text(file.filename) || "file", ...(file.truncated === true ? { truncated: true } : {}) });
-    if (files.length >= MAX_CONTEXT_NOTES) break;
+    if (files.length >= MAX_CONTEXT_FILES) break;
   }
   const hasInstructions = data.hasInstructions === true;
   if (!hasInstructions && !notes.length && !files.length) return null;
