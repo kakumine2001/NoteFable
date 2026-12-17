@@ -1,13 +1,14 @@
 "use client";
 
 import { useRef, useState, type ReactNode } from "react";
+import { EmojiGlyph } from "@/components/emoji-glyph";
 import { FloatingEmojiPopover, floatingPositionFor, usePickerBackToClose, type FloatingPosition } from "@/components/emoji-picker";
 import { useT } from "@/components/i18n-provider";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { noteIconImageUrl } from "@/lib/note-icon";
 import type { PageKind } from "@/types/notes";
 
-// ノートのアイコン。絵文字はそのまま、アップロード画像は所有者確認付きの API から読む <img> にする。
+// ノートのアイコン。絵文字はピッカーと同じローカル SVG（Twemoji）で描画し、アップロード画像は所有者確認付きの API から読む <img> にする。
 // アイコンがないときは fallback（ファイルのアイコンなど）を出す。imageUrl を渡すと、その URL の画像にする（公開ページ用）。
 // 公開ページでは、所有者 ID を含む画像のキーを渡さず、imageUrl（共有用の URL）だけを渡す（icon は絵文字か null）。
 export function NoteIcon({ icon, fallback = null, imageUrl }: { icon: string | null | undefined; fallback?: ReactNode; imageUrl?: string | null }) {
@@ -15,7 +16,7 @@ export function NoteIcon({ icon, fallback = null, imageUrl }: { icon: string | n
   // eslint-disable-next-line @next/next/no-img-element -- 所有者確認付き API から返す private 画像のため next/image の最適化は使わない
   if (src) return <img src={src} alt="" draggable={false} loading="lazy" decoding="async" className="note-icon-image" />;
   if (!icon) return <>{fallback}</>;
-  return <>{icon}</>;
+  return <EmojiGlyph emoji={icon} />;
 }
 
 // 上部バーのページ題名横のアイコン。ノート・ホワイトボード・スライドのどれでもここから絵文字 / 画像アイコンを替えられる。

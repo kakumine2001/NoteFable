@@ -11,6 +11,7 @@ import { MAX_SEARCH_QUERY_CHARS, parseSearchTerms, type ChatSearchResult, type N
 import { useI18n } from "@/components/i18n-provider";
 import type { TextDirection } from "@/lib/i18n/locale";
 import { msg } from "@/lib/i18n/translate";
+import { EmojiGlyph } from "@/components/emoji-glyph";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { creatablePageKinds, isCanvasKind, PAGE_KIND_LABELS, PAGE_KIND_SECTION_LABELS, pageKindFeatures, pageKindOf, type PageKind } from "@/lib/page-kinds";
@@ -77,7 +78,9 @@ function ResultRow({ id, index, result, terms, projectName, active, onHover, onS
   id: string; index: number; result: Result; terms: string[]; projectName?: string; active: boolean; onHover: (index: number) => void; onSelect: (result: Result) => void;
 }) {
   const { t, tag } = useI18n();
-  const icon = result.kind === "note" ? <NoteIcon icon={result.icon} fallback={<PageKindIcon kind={result.pageKind} size={16} />} /> : result.icon ?? <MessageSquareText size={16} />;
+  const icon = result.kind === "note"
+    ? <NoteIcon icon={result.icon} fallback={<PageKindIcon kind={result.pageKind} size={16} />} />
+    : result.icon ? <EmojiGlyph emoji={result.icon} /> : <MessageSquareText size={16} />;
   const page = result.kind === "note" ? result : null;
   const fileName = result.kind === "chat" ? result.attachmentName : null;
   // 添付ファイルの本文に当たったときは、話し手ではなくファイル名を示す。

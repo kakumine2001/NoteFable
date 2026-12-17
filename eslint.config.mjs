@@ -17,6 +17,8 @@ const eslintConfig = defineConfig([
     "mobile/**",
     // ホワイトボードが読む node_modules からの写し（scripts/copy-whiteboard-assets.mjs、リポジトリに入れない）。
     "public/whiteboard/**",
+    // ローカル配信用の絵文字 SVG（scripts/copy-emoji-assets.mjs、リポジトリに入れない）。
+    "public/emoji/**",
   ]),
 ]);
 

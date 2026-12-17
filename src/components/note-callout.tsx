@@ -3,6 +3,7 @@
 import { defaultProps } from "@blocknote/core";
 import { createReactBlockSpec } from "@blocknote/react";
 import { useRef, useState } from "react";
+import { EmojiGlyph } from "@/components/emoji-glyph";
 import { FloatingEmojiPopover, floatingPositionFor, usePickerBackToClose, type FloatingPosition } from "@/components/emoji-picker";
 import { useT } from "@/components/i18n-provider";
 import { DEFAULT_CALLOUT_EMOJI } from "@/lib/note-markdown";
@@ -30,7 +31,7 @@ export const createCalloutBlockSpec = createReactBlockSpec(
           onMouseDown={(event) => event.preventDefault()}
           // 編集できない間（作成・削除の処理中など）は開かない。このブロックは editable の切り替えでは描き直されないので、押した時に確かめる。
           onClick={() => setPosition(position || !trigger.current || !editor.isEditable ? null : floatingPositionFor(trigger.current.getBoundingClientRect()))}>
-          {block.props.emoji}
+          <EmojiGlyph emoji={block.props.emoji} />
         </button>
         <div className="notes-callout-text" ref={contentRef} />
         {position && <FloatingEmojiPopover position={position} trigger={trigger} current={block.props.emoji}

@@ -93,9 +93,6 @@
 /* アップロード画像のアイコン。絵文字と同じ大きさ（1em 四方）で、どこでも絵文字と並ぶ。 */
 .note-icon-image { display: inline-block; width: 1em; height: 1em; border-radius: 3px; object-fit: cover; vertical-align: -0.12em; }
 .notes-icon .note-icon-image { width: 0.92em; height: 0.92em; border-radius: 6px; }
-.emoji-picker-tabs { padding: 6px 8px 0; }
-.emoji-picker-upload { min-height: 180px; justify-content: center; }
-.emoji-picker-upload .emoji-picker-upload-remove { border: 0; color: var(--notes-muted); }
 .notes-page-header.has-cover .notes-icon-wrap { margin-top: -42px; }
 .notes-header-controls {
   display: flex; min-height: 28px; flex-wrap: wrap; gap: 2px; margin-block: 4px; margin-inline: -8px 0;
@@ -123,28 +120,7 @@
 @media (prefers-reduced-motion: reduce) {
   .notes-popover { animation: none !important; }
 }
-.notes-icon-picker { top: calc(100% + 4px); inset-inline-start: 0; width: min(408px, calc(100vw - 32px)); }
 .notes-cover-picker { inset-inline-end: max(24px, calc((100% - 708px) / 2)); top: calc(100% - 4px); width: min(420px, calc(100vw - 32px)); }
-.notes-picker-bar {
-  display: flex; min-height: 36px; align-items: center; justify-content: space-between; padding-inline: 12px 8px;
-  border-bottom: 1px solid rgba(var(--notion-ink-rgb), 0.09); font-size: 14px; font-weight: 500; color: var(--notes-text);
-}
-.notes-picker-bar button {
-  display: inline-flex; height: 28px; align-items: center; gap: 4px; padding: 0 8px;
-  border-radius: 4px; font-size: 13px; font-weight: 400; color: var(--notes-muted);
-}
-.notes-picker-bar button:hover { background: var(--notes-hover); }
-.full-emoji-picker { --emoji-picker-height: min(380px, var(--emoji-picker-available-height, calc(100dvh - 100px))); width: 100%; }
-.full-emoji-picker .EmojiPickerReact {
-  --epr-bg-color: var(--notion-surface);
-  --epr-hover-bg-color: var(--notes-hover);
-  --epr-text-color: var(--notes-text);
-  --epr-category-label-text-color: var(--notes-muted);
-  --epr-emoji-size: 24px;
-  border: 0; border-radius: 0; font-family: inherit;
-}
-.emoji-picker-current { font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
-.emoji-picker-loading { display: grid; height: min(416px, calc(100dvh - 64px)); place-items: center; color: var(--notes-muted); font-size: 14px; }
 .notes-cover-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 10px 12px 12px; }
 .notes-cover-grid button { height: 56px; border-radius: 4px; transition: opacity 120ms ease; }
 .notes-cover-grid button:hover { opacity: 0.85; }
@@ -404,7 +380,6 @@ dialog.signin-dialog { position: relative; width: min(calc(100% - 2rem), 25rem);
 .profile-name-input:focus { border-color: var(--notion-blue); outline: 2px solid rgba(35, 131, 226, 0.2); }
 .profile-email { margin-top: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--notion-muted); }
 .profile-emoji { margin: 10px -14px 0; border-top: 1px solid var(--notion-border); }
-.profile-emoji .full-emoji-picker { --emoji-picker-height: min(320px, calc(100dvh - 220px)); }
 .profile-error { margin-top: 10px; font-size: 12px; color: #b91c1c; }
 .profile-editor { margin: 10px -14px 0; border-top: 1px solid var(--notion-border); }
 .profile-editor .profile-emoji { margin: 0; border-top: 0; }

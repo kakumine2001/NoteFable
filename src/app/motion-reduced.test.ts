@@ -15,6 +15,7 @@ const WORKSPACE_STYLESHEETS = [
   "components/answer-actions.css",
   "components/answer-sources.css",
   "components/chat-project-settings.css",
+  "components/emoji-picker.css",
   "components/note-assistant.css",
   "components/note-trash-history.css",
   "components/onboarding-dialog.css",
