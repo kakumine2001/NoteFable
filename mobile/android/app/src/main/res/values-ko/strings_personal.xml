@@ -5,6 +5,8 @@
     <string name="theme_system">시스템</string>
     <string name="theme_light">라이트</string>
     <string name="theme_dark">다크</string>
+    <string name="copy_as_markdown">Markdown으로 복사</string>
+    <string name="copied_as_markdown">Markdown으로 복사됨</string>
     <string name="export_markdown">Markdown 내보내기</string>
     <string name="import_markdown">Markdown 가져오기</string>
     <string name="note_export_failed">페이지를 내보내지 못했어요.</string>

@@ -94,7 +94,7 @@ enum CodeHighlighter {
     static let ink: UInt32 = 0xFF11_1827
 
     static let languages = [
-        "bash", "c", "cpp", "csharp", "css", "java", "javascript", "json", "markdown",
+        "bash", "c", "cpp", "csharp", "css", "java", "javascript", "json", "markdown", "mermaid",
         "php", "python", "ruby", "rust", "sql", "typescript", "xml", "yaml",
     ]
 
@@ -107,7 +107,7 @@ enum CodeHighlighter {
     // 网页 languageLabels；plaintext 用本地化的 "Code"。
     private static let languageLabels: [String: String] = [
         "bash": "Bash", "c": "C", "cpp": "C++", "csharp": "C#", "css": "CSS", "java": "Java",
-        "javascript": "JavaScript", "json": "JSON", "markdown": "Markdown", "php": "PHP", "python": "Python",
+        "javascript": "JavaScript", "json": "JSON", "markdown": "Markdown", "mermaid": "Mermaid", "php": "PHP", "python": "Python",
         "ruby": "Ruby", "rust": "Rust", "sql": "SQL", "typescript": "TypeScript", "xml": "HTML", "yaml": "YAML",
     ]
 

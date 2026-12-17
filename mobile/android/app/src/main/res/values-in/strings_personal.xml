@@ -5,6 +5,8 @@
     <string name="theme_system">Sistem</string>
     <string name="theme_light">Terang</string>
     <string name="theme_dark">Gelap</string>
+    <string name="copy_as_markdown">Salin sebagai Markdown</string>
+    <string name="copied_as_markdown">Disalin sebagai Markdown</string>
     <string name="export_markdown">Ekspor Markdown</string>
     <string name="import_markdown">Impor Markdown</string>
     <string name="note_export_failed">Tidak dapat mengekspor halaman.</string>

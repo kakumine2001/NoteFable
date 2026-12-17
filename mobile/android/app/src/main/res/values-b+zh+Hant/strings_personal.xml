@@ -7,6 +7,8 @@
     <string name="theme_system">跟隨系統</string>
     <string name="theme_light">淺色</string>
     <string name="theme_dark">深色</string>
+    <string name="copy_as_markdown">複製為 Markdown</string>
+    <string name="copied_as_markdown">已複製為 Markdown</string>
     <string name="export_markdown">匯出 Markdown</string>
     <string name="import_markdown">匯入 Markdown</string>
     <string name="note_export_failed">無法匯出頁面。</string>

@@ -493,6 +493,8 @@
 "theme_system" = "Sistem";
 "theme_light" = "Terang";
 "theme_dark" = "Gelap";
+"copy_as_markdown" = "Salin sebagai Markdown";
+"copied_as_markdown" = "Disalin sebagai Markdown";
 "export_markdown" = "Ekspor Markdown";
 "import_markdown" = "Impor Markdown";
 "note_export_failed" = "Tidak dapat mengekspor halaman.";

@@ -493,6 +493,8 @@
 "theme_system" = "सिस्टम";
 "theme_light" = "लाइट";
 "theme_dark" = "डार्क";
+"copy_as_markdown" = "Markdown के रूप में कॉपी करें";
+"copied_as_markdown" = "Markdown के रूप में कॉपी किया गया";
 "export_markdown" = "Markdown एक्सपोर्ट करें";
 "import_markdown" = "Markdown इंपोर्ट करें";
 "note_export_failed" = "पेज एक्सपोर्ट नहीं हो सका।";

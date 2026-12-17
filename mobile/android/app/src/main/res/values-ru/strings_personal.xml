@@ -5,6 +5,8 @@
     <string name="theme_system">Системная</string>
     <string name="theme_light">Светлая</string>
     <string name="theme_dark">Тёмная</string>
+    <string name="copy_as_markdown">Копировать как Markdown</string>
+    <string name="copied_as_markdown">Скопировано как Markdown</string>
     <string name="export_markdown">Экспорт в Markdown</string>
     <string name="import_markdown">Импорт Markdown</string>
     <string name="note_export_failed">Не удалось экспортировать страницу.</string>

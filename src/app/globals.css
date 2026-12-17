@@ -4312,6 +4312,132 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 .notes-code-copy:hover { background: #f1f1ef; }
 .notes-code-copy.is-copied { color: #448361; }
 
+/* Mermaid 図のプレビュー（ノートエディター・公開ノート・チャット回答で共用） */
+.mermaid-diagram {
+  display: flex;
+  justify-content: center;
+  overflow-x: auto;
+  padding: 16px 12px;
+  direction: ltr;
+}
+.mermaid-diagram svg {
+  max-width: 100%;
+  height: auto;
+}
+.notes-block-editor .bn-block-content[data-content-type="codeBlock"].is-mermaid-preview > pre {
+  display: none;
+}
+.notes-block-editor .bn-block-content[data-content-type="codeBlock"] {
+  position: relative;
+}
+.notes-mermaid-host {
+  width: 100%;
+}
+.notes-mermaid-panel {
+  position: relative;
+}
+.notes-mermaid-panel.is-editing {
+  border-top: 1px solid var(--notion-border);
+}
+.notes-mermaid-panel.is-preview-only {
+  min-height: 52px;
+  padding-top: 8px;
+}
+.notes-mermaid-canvas[role="button"] {
+  cursor: pointer;
+}
+.notes-mermaid-toggle {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  background: var(--notion-surface);
+  box-shadow: rgba(15, 15, 15, 0.1) 0 0 0 1px, rgba(15, 15, 15, 0.1) 0 2px 4px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  color: rgba(var(--notion-ink-rgb), 0.72);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.notes-block-editor .bn-block-content[data-content-type="codeBlock"]:hover .notes-mermaid-toggle,
+.notes-block-editor .bn-block-content[data-content-type="codeBlock"]:focus-within .notes-mermaid-toggle {
+  opacity: 1;
+}
+.notes-mermaid-toggle:hover {
+  background: #f1f1ef;
+}
+@media (hover: none) {
+  .notes-mermaid-toggle { opacity: 1; }
+}
+.notes-mermaid-error {
+  margin: 0;
+  padding: 8px 16px 12px;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  color: #c43e3e;
+}
+.public-note-code-actions,
+.markdown-code-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.markdown-code-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: inherit;
+  opacity: 0.78;
+}
+.markdown-code-toggle:hover {
+  opacity: 1;
+  background: rgba(var(--notion-ink-rgb), 0.06);
+}
+.public-note-mermaid,
+.markdown-mermaid-body {
+  padding: 8px 12px 14px;
+  background: transparent;
+}
+:root[data-theme="dark"] .notes-mermaid-toggle {
+  background: var(--notion-surface);
+  color: var(--notion-text);
+}
+:root[data-theme="dark"] .notes-mermaid-toggle:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+:root[data-theme="dark"] .notes-mermaid-error {
+  color: #f87171;
+}
+.notes-copy-toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 90;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--notion-text);
+  color: var(--notion-surface);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+  pointer-events: none;
+}
+
 /* カバー画像・位置調整・アップロード */
 .notes-cover-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; user-select: none; pointer-events: none; }
 .notes-cover-actions { z-index: 2; }

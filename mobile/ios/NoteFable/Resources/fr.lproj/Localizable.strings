@@ -493,6 +493,8 @@
 "theme_system" = "Système";
 "theme_light" = "Clair";
 "theme_dark" = "Sombre";
+"copy_as_markdown" = "Copier en Markdown";
+"copied_as_markdown" = "Copié en Markdown";
 "export_markdown" = "Exporter en Markdown";
 "import_markdown" = "Importer du Markdown";
 "note_export_failed" = "Impossible d’exporter la page.";

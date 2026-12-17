@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateA
 import type { CanvasData } from "@/lib/canvas-document";
 import { INVALID_NOTE_BLOCK, MAX_PAGE_VERSION, NoteValidationError, validateNoteContent } from "@/lib/note-document";
 import { repairDraftFormatting } from "@/lib/note-paste-format";
+import { writeClipboardText } from "@/lib/clipboard";
 import { draftSavedIn, isNetworkSaveError, markNetworkSaveError, NoteSaveError, NoteSaveQueue, type NoteDraft, type NoteQueueHandle } from "@/lib/note-save-queue";
 import { flushCanvasEditors, flushCanvasEditorsSync } from "@/lib/canvas-flush";
 import { byPosition, OrderRefreshSync, pageProjectId, type ReorderRequest, withPageProject } from "@/lib/list-order";
@@ -2511,12 +2512,12 @@ export function useNotePages(
     } finally { if (epoch === identityEpochRef.current) reorderBusy.current=false; }
   }
 
-  async function exportPage(id: string): Promise<boolean> {
-    if (actionBusy.current) return false;
+  async function fetchExportedMarkdown(id: string, fallbackError: string): Promise<{ markdown: string; fileName: string } | null> {
+    if (actionBusy.current) return null;
     const origin = displayedId.current;
     const epoch = identityEpochRef.current;
     const rev = getIdentityRevision();
-    if (!isIdentityActive(epoch, rev)) return false;
+    if (!isIdentityActive(epoch, rev)) return null;
     actionBusy.current = true;
     setActionError("");
     setExportError(undefined);
@@ -2525,12 +2526,12 @@ export function useNotePages(
     let waiting: NoteSaveQueue | undefined;
     try {
       const ready = await flushCanvasEditors(id);
-      if (!isIdentityActive(epoch, rev)) return false;
+      if (!isIdentityActive(epoch, rev)) return null;
       const queue = queues.current.get(id);
       if (!ready || queue?.uploadIds.size) {
         if (!flushCanvasEditorsSync(id, true)) {
           if (isCurrent()) setExportError({ origin, failedUpload: queue, message: msg("Upload failed. Try again.") });
-          return false;
+          return null;
         }
         waiting = queue;
         throw new Error(msg("Wait for images to finish uploading, then try again."));
@@ -2539,27 +2540,49 @@ export function useNotePages(
         waiting = queue;
         throw new Error(msg("Resolve the unsaved draft before exporting this page."));
       }
-      if (!isIdentityActive(epoch, rev)) return false;
+      if (!isIdentityActive(epoch, rev)) return null;
       const data = await pageRequest(`/api/pages/${encodeURIComponent(id)}/export`, "GET", undefined, undefined, requestOptions);
-      if (!isIdentityActive(epoch, rev)) return false;
-      const blob = new Blob([String(data.markdown ?? "")], { type: "text/markdown;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = typeof data.fileName === "string" && data.fileName ? data.fileName : "note.md";
-      link.style.display = "none";
-      document.body.append(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-      return true;
+      if (!isIdentityActive(epoch, rev)) return null;
+      return {
+        markdown: String(data.markdown ?? ""),
+        fileName: typeof data.fileName === "string" && data.fileName ? data.fileName : "note.md",
+      };
     } catch (caught) {
       // メニューは押した時点で閉じているので、メニューの中ではなくノートの上に出す。
-      if (isCurrent()) setExportError({ origin, waiting, message: caught instanceof Error && caught.message ? caught.message : msg("Could not export the page.") });
-      return false;
+      if (isCurrent()) setExportError({ origin, waiting, message: caught instanceof Error && caught.message ? caught.message : fallbackError });
+      return null;
     } finally {
       if (epoch === identityEpochRef.current) actionBusy.current = false;
     }
+  }
+
+  async function exportPage(id: string): Promise<boolean> {
+    const exported = await fetchExportedMarkdown(id, msg("Could not export the page."));
+    if (!exported) return false;
+    const blob = new Blob([exported.markdown], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = exported.fileName;
+    link.style.display = "none";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    return true;
+  }
+
+  async function copyPageMarkdown(id: string): Promise<boolean> {
+    const origin = displayedId.current;
+    const epoch = identityEpochRef.current;
+    const rev = getIdentityRevision();
+    const exported = await fetchExportedMarkdown(id, msg("Could not copy the page."));
+    if (!exported) return false;
+    const copied = await writeClipboardText(exported.markdown);
+    if (!copied && isIdentityActive(epoch, rev) && origin === displayedId.current) {
+      setExportError({ origin, message: msg("Could not copy the page.") });
+    }
+    return copied;
   }
 
   // 選んだファイルを送る前に、数・拡張子・大きさを確かめる。合わなければ理由を出して false。
@@ -2698,5 +2721,5 @@ export function useNotePages(
     if (uploadError?.queue === active) setUploadError(undefined);
     setExportError(undefined);
   };
-  return { pages: livePages, groupError, reorder, moveNote, moveToPage, setFavorite, updateSettings, applyShareMeta: applyMeta, flushSubtree, duplicate, changeIcon, renamePage, exportPage, importMarkdown, checkImportFiles, ensureListLoaded, activeId, active: active as NoteQueueHandle | undefined, loading, listLoading, listLoaded: listLoaded || listHydrated, openingId, busy, error, actionError: visibleError, reportActionError, dismissActionError, trashError, clearTrashError: () => setTrashError(""), backupError, editorEpoch, select, prefetch, preloadList, prefetchPages, cancelPrefetch, hasCached, cancelPending, deactivate, setPageShown, create, remove, load, loadLatest };
+  return { pages: livePages, groupError, reorder, moveNote, moveToPage, setFavorite, updateSettings, applyShareMeta: applyMeta, flushSubtree, duplicate, changeIcon, renamePage, exportPage, copyPageMarkdown, importMarkdown, checkImportFiles, ensureListLoaded, activeId, active: active as NoteQueueHandle | undefined, loading, listLoading, listLoaded: listLoaded || listHydrated, openingId, busy, error, actionError: visibleError, reportActionError, dismissActionError, trashError, clearTrashError: () => setTrashError(""), backupError, editorEpoch, select, prefetch, preloadList, prefetchPages, cancelPrefetch, hasCached, cancelPending, deactivate, setPageShown, create, remove, load, loadLatest };
 }

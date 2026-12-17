@@ -176,6 +176,7 @@ function makeNotesResult(queue: NoteQueueHandle, page: NotePage): ReturnType<typ
     changeIcon: async () => true,
     renamePage: async () => true,
     exportPage: async () => true,
+    copyPageMarkdown: async () => true,
     importMarkdown: async () => [],
     checkImportFiles: () => true,
     ensureListLoaded: () => true,

@@ -99,3 +99,65 @@ export function repairDraftFormatting(blocks: unknown) {
   }
   return Array.isArray(blocks) ? visit(blocks, 0) : blocks;
 }
+
+const MARKDOWN_EDITOR_MODES = new Set(["markdown", "md", "mdx", "rmd", "quarto"]);
+const PLAIN_EDITOR_MODES = new Set(["plaintext", "text"]);
+
+export function looksLikeMarkdown(text: string): boolean {
+  const sample = text.trim();
+  if (!sample) return false;
+  return (
+    /^\s{0,3}#{1,6}\s+\S/m.test(sample) ||
+    /^\s{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\s{0,3}\1\s*$/m.test(sample) ||
+    /^\s{0,3}[-*+]\s+\[[ xX]\]\s+\S/m.test(sample) ||
+    /(?:^|\n)\s{0,3}[-*+]\s+\S[^\n]*\n\s{0,3}[-*+]\s+\S/.test(sample) ||
+    /(?:^|\n)\s{0,3}\d+\.\s+\S[^\n]*\n\s{0,3}\d+\.\s+\S/.test(sample) ||
+    /^\s{0,3}>\s+\S/m.test(sample) ||
+    /^\s*\|?.+\|.+\r?\n\s*\|?\s*:?-{3,}:?\s*\|/m.test(sample) ||
+    /!?\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)/.test(sample) ||
+    /(\*\*|__|~~)(?!\s)[^\n]+?(?<!\s)\1/.test(sample)
+  );
+}
+
+function isCodeWrapperHtml(html: string): boolean {
+  const cleaned = html
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<\/?(?:html|head|body|meta|style|div|span)[^>]*>/gi, "")
+    .trim();
+  return /^<pre(?:\s[^>]*)?>[\s\S]*<\/pre>$/i.test(cleaned) || /^<code(?:\s[^>]*)?>[\s\S]*<\/code>$/i.test(cleaned);
+}
+
+export type MarkdownPasteOverride = { kind: "markdown" | "text"; text: string };
+
+// VS Code / Cursor などのエディターやウェブの <pre> からコピーした Markdown が、
+// BlockNote の vscode-editor-data / HTML 優先処理でコードブロック化されるのを防ぐ。
+export function resolveMarkdownPaste(
+  data: Pick<DataTransfer, "types" | "getData"> | null | undefined,
+): MarkdownPasteOverride | null {
+  if (!data) return null;
+  if (data.types.includes("blocknote/html")) return null;
+  const text = data.getData("text/plain");
+  if (!text) return null;
+
+  if (data.types.includes("vscode-editor-data")) {
+    let mode = "";
+    try {
+      const parsed = JSON.parse(data.getData("vscode-editor-data")) as { mode?: unknown };
+      if (typeof parsed?.mode === "string") mode = parsed.mode.trim().toLowerCase();
+    } catch {
+      mode = "";
+    }
+    if (MARKDOWN_EDITOR_MODES.has(mode)) return { kind: "markdown", text };
+    if (PLAIN_EDITOR_MODES.has(mode)) return { kind: looksLikeMarkdown(text) ? "markdown" : "text", text };
+    return null;
+  }
+
+  if (!data.types.includes("text/markdown")) {
+    const html = data.getData("text/html");
+    if (html && isCodeWrapperHtml(html) && looksLikeMarkdown(text)) {
+      return { kind: "markdown", text };
+    }
+  }
+
+  return null;
+}

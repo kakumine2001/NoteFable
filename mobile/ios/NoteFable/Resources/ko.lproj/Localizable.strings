@@ -493,6 +493,8 @@
 "theme_system" = "시스템";
 "theme_light" = "라이트";
 "theme_dark" = "다크";
+"copy_as_markdown" = "Markdown으로 복사";
+"copied_as_markdown" = "Markdown으로 복사됨";
 "export_markdown" = "Markdown 내보내기";
 "import_markdown" = "Markdown 가져오기";
 "note_export_failed" = "페이지를 내보내지 못했어요.";

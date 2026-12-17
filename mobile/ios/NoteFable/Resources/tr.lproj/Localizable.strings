@@ -493,6 +493,8 @@
 "theme_system" = "Sistem";
 "theme_light" = "Açık";
 "theme_dark" = "Koyu";
+"copy_as_markdown" = "Markdown olarak kopyala";
+"copied_as_markdown" = "Markdown olarak kopyalandı";
 "export_markdown" = "Markdown dışa aktar";
 "import_markdown" = "Markdown içe aktar";
 "note_export_failed" = "Sayfa dışa aktarılamadı.";

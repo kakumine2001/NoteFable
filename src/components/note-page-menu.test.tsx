@@ -7,7 +7,9 @@ vi.mock("react", async (original) => {
   return {
     ...actual,
     useCallback: <T,>(fn: T) => fn,
+    useEffect: () => {},
     useId: () => "page-menu-test-id",
+    useRef: (initial: unknown) => ({ current: initial }),
     useState: (initial: unknown) => {
       if (initial === null && hooks.menuOpen) {
         hooks.menuOpen = false;
@@ -100,6 +102,7 @@ function renderMenu(page: NotePageSummary, extra?: { slidesReady?: boolean }) {
     onGenerateSlides: vi.fn(),
     onImportPptx: vi.fn(),
     onMove: vi.fn(),
+    onCopyMarkdown: vi.fn(),
     onExport: vi.fn(),
     onTrash: vi.fn(),
   });
@@ -154,6 +157,7 @@ describe("NotePageMenu reorganized grouping", () => {
       "Draw as diagram",
       "Generate slides",
       "---",
+      "Copy as Markdown",
       "Export Markdown",
       "---",
       "Report AI content",

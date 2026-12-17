@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { noteFileUrl } from "./note-file-keys";
 import { validateNoteContent } from "./note-document";
-import { flattenNoteLevel, normalizeNoteProps, repairDraftFormatting } from "./note-paste-format";
+import { flattenNoteLevel, looksLikeMarkdown, normalizeNoteProps, repairDraftFormatting, resolveMarkdownPaste } from "./note-paste-format";
 
 const text = (value: string) => ({ type: "text", text: value, styles: { bold: true } });
 const paragraph = (id: string, children: unknown[] = []) => ({ id, type: "paragraph", props: {}, content: [text(id)], children });
@@ -41,5 +41,75 @@ describe("note paste and recovery limits", () => {
     ]) {
       expect(() => validateNoteContent({ title: "", blocks: repairDraftFormatting(blocks) })).toThrow("unsupported");
     }
+  });
+});
+
+function makeClipboard(entries: Record<string, string>) {
+  return {
+    types: Object.keys(entries),
+    getData: (type: string) => entries[type] ?? "",
+  };
+}
+
+describe("resolveMarkdownPaste", () => {
+  it("parses Markdown copied from VS Code / Monaco instead of wrapping it in a code block", () => {
+    const md = "# Title\n\n- Item 1\n- Item 2\n";
+    const data = makeClipboard({
+      "vscode-editor-data": JSON.stringify({ version: 1, mode: "markdown" }),
+      "text/plain": md,
+      "text/html": "<pre><code># Title</code></pre>",
+    });
+    expect(resolveMarkdownPaste(data)).toEqual({ kind: "markdown", text: md });
+  });
+
+  it("parses Markdown copied from an untitled VS Code plaintext buffer", () => {
+    const md = "## Summary\n\n**Bold** text";
+    const data = makeClipboard({
+      "vscode-editor-data": JSON.stringify({ version: 1, mode: "plaintext" }),
+      "text/plain": md,
+    });
+    expect(resolveMarkdownPaste(data)).toEqual({ kind: "markdown", text: md });
+  });
+
+  it("keeps plain non-Markdown text from a VS Code plaintext buffer as plain text", () => {
+    const data = makeClipboard({
+      "vscode-editor-data": JSON.stringify({ version: 1, mode: "plaintext" }),
+      "text/plain": "Just a plain sentence without formatting.",
+    });
+    expect(resolveMarkdownPaste(data)).toEqual({ kind: "text", text: "Just a plain sentence without formatting." });
+  });
+
+  it("leaves non-Markdown code copied from VS Code to BlockNote default code block handling", () => {
+    const data = makeClipboard({
+      "vscode-editor-data": JSON.stringify({ version: 1, mode: "typescript" }),
+      "text/plain": "const x = 1;\n",
+    });
+    expect(resolveMarkdownPaste(data)).toBeNull();
+  });
+
+  it("parses Markdown wrapped in HTML <pre><code> from web pages", () => {
+    const md = "# Heading\n\n```mermaid\nflowchart TD\n  A --> B\n```";
+    const data = makeClipboard({
+      "text/html": `<!--StartFragment--><pre><code>${md}</code></pre><!--EndFragment-->`,
+      "text/plain": md,
+    });
+    expect(resolveMarkdownPaste(data)).toEqual({ kind: "markdown", text: md });
+  });
+
+  it("ignores internal blocknote/html clipboard payloads", () => {
+    const data = makeClipboard({
+      "blocknote/html": "<p>hello</p>",
+      "vscode-editor-data": JSON.stringify({ mode: "markdown" }),
+      "text/plain": "# Heading",
+    });
+    expect(resolveMarkdownPaste(data)).toBeNull();
+  });
+
+  it("detects common Markdown constructs without matching ordinary prose", () => {
+    expect(looksLikeMarkdown("# Heading")).toBe(true);
+    expect(looksLikeMarkdown("- one\n- two")).toBe(true);
+    expect(looksLikeMarkdown("| a | b |\n| --- | --- |\n| 1 | 2 |")).toBe(true);
+    expect(looksLikeMarkdown("See [docs](https://example.com)")).toBe(true);
+    expect(looksLikeMarkdown("Hello world")).toBe(false);
   });
 });

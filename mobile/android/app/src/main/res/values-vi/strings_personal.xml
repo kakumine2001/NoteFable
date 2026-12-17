@@ -5,6 +5,8 @@
     <string name="theme_system">Hệ thống</string>
     <string name="theme_light">Sáng</string>
     <string name="theme_dark">Tối</string>
+    <string name="copy_as_markdown">Sao chép dưới dạng Markdown</string>
+    <string name="copied_as_markdown">Đã sao chép dưới dạng Markdown</string>
     <string name="export_markdown">Xuất Markdown</string>
     <string name="import_markdown">Nhập Markdown</string>
     <string name="note_export_failed">Không thể xuất trang.</string>

@@ -5,6 +5,8 @@
     <string name="theme_system">Sistema</string>
     <string name="theme_light">Claro</string>
     <string name="theme_dark">Escuro</string>
+    <string name="copy_as_markdown">Copiar como Markdown</string>
+    <string name="copied_as_markdown">Copiado como Markdown</string>
     <string name="export_markdown">Exportar Markdown</string>
     <string name="import_markdown">Importar Markdown</string>
     <string name="note_export_failed">Não foi possível exportar a página.</string>

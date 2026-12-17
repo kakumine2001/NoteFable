@@ -1,7 +1,7 @@
 "use client";
 
-import { Copy, Download, Ellipsis, FilePlus2, Flag, FolderInput, Globe, History, LoaderCircle, Lock, Presentation, Star, StarOff, Trash2, Upload, Workflow } from "lucide-react";
-import { useCallback, useId, useState, type ReactNode } from "react";
+import { Check, ClipboardCopy, Copy, Download, Ellipsis, FilePlus2, Flag, FolderInput, Globe, History, LoaderCircle, Lock, Presentation, Star, StarOff, Trash2, Upload, Workflow } from "lucide-react";
+import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { AnswerMenu, ReportDialog } from "@/components/answer-actions";
 import { useDiagramJob } from "@/components/draw-diagram-dialog";
 import { diagramKey } from "@/lib/draw-diagram-jobs";
@@ -34,7 +34,7 @@ function ToggleItem({ icon, label, checked, onToggle }: { icon?: ReactNode; labe
 // 変更履歴・複製・サブページ・移動 → AI 変換（画成図・スライド生成、ノートだけ）→ 取り込み・書き出し → AI 報告・ゴミ箱。
 // ページの種類で出す項目を変える（PAGE_KIND_FEATURES）。
 // AI が内容を書いたページ（aiUpdatedAt あり）には「AI の内容を報告」を出す（Google Play の AI 生成コンテンツのポリシー）。
-export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExportSlides, slidesReady = true, onShare, onHistory, onFavorite, onDuplicate, onAddSubpage, onDrawDiagram, onGenerateSlides, onImportPptx, onMove, onExport, onTrash }: {
+export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExportSlides, slidesReady = true, onShare, onHistory, onFavorite, onDuplicate, onAddSubpage, onDrawDiagram, onGenerateSlides, onImportPptx, onMove, onCopyMarkdown, onExport, onTrash }: {
   page: NotePageSummary;
   busy: boolean;
   error: string;
@@ -51,6 +51,7 @@ export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExpor
   onGenerateSlides?: () => void;
   onImportPptx?: () => void;
   onMove: () => void;
+  onCopyMarkdown?: () => boolean | void | Promise<boolean | void>;
   onExport?: () => void;
   onTrash: () => void;
 }) {
@@ -58,6 +59,12 @@ export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExpor
   const id = useId();
   const [menu, setMenu] = useState<{ anchor: DOMRect; trigger: HTMLButtonElement; focusLast: boolean } | null>(null);
   const [reporting, setReporting] = useState(false);
+  const [copiedTick, setCopiedTick] = useState(0);
+  useEffect(() => {
+    if (!copiedTick) return;
+    const timer = window.setTimeout(() => setCopiedTick(0), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copiedTick]);
   const settings = pageSettingsOf(page);
   const kind = pageKindOf(page);
   const features = pageKindFeatures(kind);
@@ -70,6 +77,7 @@ export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExpor
   const generating = useSlidesJobState(canGenerate ? `note:${page.id}` : null) === "working";
   const canImportPptx = Boolean(onImportPptx && kind === "slides");
   const canSlidesExport = Boolean(onExportSlides && kind === "slides");
+  const canCopyMarkdown = Boolean(onCopyMarkdown && features.markdownExport);
   const canExport = Boolean(onExport && features.markdownExport);
   const close = useCallback(() => setMenu(null), []);
   // 操作を選んだらメニューを閉じてから実行する（ダイアログ・画面遷移と重ならないように）。
@@ -143,7 +151,7 @@ export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExpor
           {generating ? t("Generating slides…") : t("Generate slides")}
         </button>}
       </>}
-      {(canImportPptx || canSlidesExport || canExport) && <>
+      {(canImportPptx || canSlidesExport || canCopyMarkdown || canExport) && <>
         <hr className="chat-menu-divider" />
         {canImportPptx && onImportPptx && <button type="button" role="menuitem" className="chat-menu-item" aria-haspopup="dialog" {...AI_CREATION_INTENT_HANDLERS} onClick={run(onImportPptx)}>
           <Upload size={16} aria-hidden="true" />{t("Import PowerPoint")}
@@ -155,6 +163,11 @@ export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExpor
           <button type="button" role="menuitem" className="chat-menu-item" disabled={!slidesReady} onClick={run(() => onExportSlides("pptx"))}><Download size={16} aria-hidden="true" />{t("Export PowerPoint (PPTX)")}</button>
           <p className="notes-menu-note">{t("Slide transitions aren’t included in PPTX export.")}</p>
         </>}
+        {canCopyMarkdown && onCopyMarkdown && <button type="button" role="menuitem" className="chat-menu-item" onClick={run(() => {
+          void Promise.resolve(onCopyMarkdown()).then((ok) => {
+            if (ok !== false) setCopiedTick((n) => n + 1);
+          });
+        })}><ClipboardCopy size={16} aria-hidden="true" />{t("Copy as Markdown")}</button>}
         {canExport && onExport && <button type="button" role="menuitem" className="chat-menu-item" onClick={run(onExport)}><Download size={16} aria-hidden="true" />{t("Export Markdown")}</button>}
       </>}
       <hr className="chat-menu-divider" />
@@ -162,6 +175,7 @@ export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExpor
       <button type="button" role="menuitem" className="chat-menu-item is-danger" onClick={run(onTrash)}><Trash2 size={16} aria-hidden="true" />{t("Move to Trash")}</button>
       {error && <p role="alert" className="answer-menu-error">{localizeSystemText(error, t)}</p>}
     </AnswerMenu>}
+    {copiedTick > 0 && <div role="status" className="notes-copy-toast"><Check size={14} aria-hidden="true" /><span>{t("Copied as Markdown")}</span></div>}
     {reporting && <ReportDialog target={{ pageId: page.id }} onClose={() => setReporting(false)} />}
   </>;
 }

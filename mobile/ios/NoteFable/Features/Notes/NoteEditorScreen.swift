@@ -222,6 +222,16 @@ struct NoteEditorScreen: View {
         }
     }
 
+    /// 复制为 Markdown 到剪贴板（网页 copyPageMarkdown）。
+    private func copyMarkdown(_ id: String) {
+        let notes = app.notes
+        Task { @MainActor in
+            guard let note = await notes.exportPage(id), notes.state.open?.id == id else { return }
+            UIPasteboard.general.string = note.markdown
+            Toast.show(L("copied_as_markdown"))
+        }
+    }
+
     private func topBar(_ state: NotesUiState, page: NotePageSummary?) -> some View {
         let notes = app.notes
         let actions = menuActions(state)
@@ -381,6 +391,7 @@ struct NoteEditorScreen: View {
             onDuplicate: { notes.duplicate(id) },
             onAddInside: { notes.createNote(parentId: id) },
             onMove: { dialogBinding.wrappedValue = .move(pageId: id) },
+            onCopyMarkdown: { copyMarkdown(id) },
             onExport: { exportMarkdown(id) },
             onTrash: {
                 if let page = notes.state.pages.first(where: { $0.id == id }) {
