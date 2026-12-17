@@ -9,8 +9,6 @@ import Link from "next/link";
 import { useEffect, useRef, type ReactNode } from "react";
 import { LanguageMenu } from "@/components/language-menu";
 import { useModels } from "@/components/models-provider";
-import { CharacterGraphic } from "@/components/character-avatar";
-import { DEFAULT_CHARACTER_ID } from "@/lib/characters";
 import { LOCALES, type Locale, type LocalePreference } from "@/lib/i18n/locale";
 import { landingTitle } from "@/lib/i18n/landing-meta";
 import { INTRO_HREF, landingPath } from "@/lib/i18n/routing";
@@ -335,7 +333,7 @@ export function ThreadLanding() {
       <a className="tl-skip" href="#tl-main">{t("Skip to content")}</a>
 
       <header className="tl-nav tl-wrap">
-        <Link className="tl-brand" href={INTRO_HREF} aria-label={t("NoteFable home")}><CharacterGraphic characterId={DEFAULT_CHARACTER_ID} size={38} /><span>NoteFable</span></Link>
+        <Link className="tl-brand" href={INTRO_HREF} aria-label={t("NoteFable home")}><Image src="/icon-192.png" alt="" width={38} height={38} /><span>NoteFable</span></Link>
         <Link className="tl-nav-cta" href="/app" prefetch={false}>{t("Open app")}{" "}<ArrowUpRight size={16} aria-hidden="true" /></Link>
       </header>
 
@@ -387,7 +385,7 @@ export function ThreadLanding() {
       </main>
 
       <footer className="tl-footer tl-wrap">
-        <span className="tl-brand"><CharacterGraphic characterId={DEFAULT_CHARACTER_ID} size={26} /><span>NoteFable</span></span>
+        <span className="tl-brand"><Image src="/icon-192.png" alt="" width={26} height={26} /><span>NoteFable</span></span>
         <StoreBadges />
         <div className="tl-footer-end">
           <LanguageMenu className="tl-language" onChoose={onLandingLocale} />
