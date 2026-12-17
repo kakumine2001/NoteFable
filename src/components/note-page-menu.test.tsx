@@ -154,7 +154,7 @@ describe("NotePageMenu reorganized grouping", () => {
       "Add a page inside",
       "Move to",
       "---",
-      "Draw as diagram",
+      "Generate whiteboard",
       "Generate slides",
       "---",
       "Copy as Markdown",

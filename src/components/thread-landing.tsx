@@ -168,7 +168,7 @@ function useStations(): Station[] {
         <ul className="tl-chips" aria-label={t("Whiteboard")}>
           <li>{t("Mind map")}</li>
           <li>{t("Import PDF")}</li>
-          <li>{t("Draw as diagram")}</li>
+          <li>{t("Generate whiteboard")}</li>
           <li>{t("Turn into image")}</li>
         </ul>
       </div>

@@ -1645,7 +1645,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
               {/* 「画成図」はチャットへの頼み事ではない：ノートを保存してから、ノートの「…」と同じ要求と窓（DrawDiagramHost）を使う。 */}
               {pageKind === "note" && <button type="button" className="note-ai-chip" disabled={voiceActive || busy || loadingChat}
                 {...AI_CREATION_INTENT_HANDLERS}
-                onClick={() => void drawNoteDiagram(noteId, model, flush)}>{t("Draw as diagram")}</button>}
+                onClick={() => void drawNoteDiagram(noteId, model, flush)}>{t("Generate whiteboard")}</button>}
               {/* このノートを材料にした AI のスライド生成の窓（SlidesWizardHost）。保存は窓が要求の前に行う。
                   アプリの中では、窓を出し入れできるアプリにだけ出す（古いアプリは窓から戻れない）。 */}
               {pageKind === "note" && (!embedded || nativeCanShowSlidesWizard()) && <button type="button" className="note-ai-chip" disabled={voiceActive || busy || loadingChat}

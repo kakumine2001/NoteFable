@@ -24,7 +24,13 @@ sealed interface WebAction {
 }
 
 /** 回答用到的项目参考笔记（只有出处，没有正文）。 */
-data class ContextNote(val id: String, val title: String, val truncated: Boolean = false)
+data class ContextNote(
+    val id: String,
+    val title: String,
+    val truncated: Boolean = false,
+    val kind: PageKind = PageKind.Note,
+    val icon: String? = null,
+)
 
 /** 回答用到的项目知识文件（只有文件名与截断标记，没有正文）。 */
 data class ContextFile(val id: String, val filename: String, val truncated: Boolean = false)
@@ -144,7 +150,8 @@ sealed interface ActivityEvent {
 
 object Activity {
     private const val MAX_TEXT = 300
-    private const val MAX_CONTEXT_NOTES = 10
+    private const val MAX_CONTEXT_NOTES = 25
+    private const val MAX_CONTEXT_FILES = 10
     private const val MAX_CONTEXT_ID = 100
 
     /** 一次回答只有一个项目上下文步骤，重发时替换同一步。 */
@@ -243,7 +250,13 @@ object Activity {
                     put("projectName", step.info.projectName)
                     put("hasInstructions", step.info.hasInstructions)
                     put("notes", JsonArray(step.info.notes.map { note ->
-                        buildJsonObject { put("id", note.id); put("title", note.title); put("truncated", note.truncated) }
+                        buildJsonObject {
+                            put("id", note.id)
+                            put("title", note.title)
+                            if (note.kind != PageKind.Note) put("kind", note.kind.wire)
+                            note.icon?.let { put("icon", it) }
+                            put("truncated", note.truncated)
+                        }
                     }))
                     put("files", JsonArray(step.info.files.map { file ->
                         buildJsonObject { put("id", file.id); put("filename", file.filename); put("truncated", file.truncated) }
@@ -292,6 +305,14 @@ object Activity {
     private fun text(value: JsonElement?): String =
         (value as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.take(MAX_TEXT).orEmpty()
 
+    private fun safeNoteIcon(value: JsonElement?): String? {
+        val raw = (value as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        if (NoteIcons.imagePath(raw) != null) return raw
+        if (raw.length <= 16 && !raw.contains("://") && raw.none { it.isWhitespace() || it.isISOControl() } && raw.any { it.code > 0x7F }) return raw
+        return null
+    }
+
     // 界面要把它做成链接，只收 http(s)。
     private fun safeUrl(value: JsonElement?): String {
         val raw = (value as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return ""
@@ -308,7 +329,8 @@ object Activity {
             val id = note.string("id")?.trim().orEmpty()
             val title = note["title"] as? JsonPrimitive
             if (id.isEmpty() || id.length > MAX_CONTEXT_ID || title == null || !title.isString || notes.any { it.id == id }) continue
-            notes += ContextNote(id, text(title).ifEmpty { "Untitled" }, note.bool("truncated") == true)
+            val icon = safeNoteIcon(note["icon"])
+            notes += ContextNote(id, text(title).ifEmpty { "Untitled" }, note.bool("truncated") == true, PageKind.of(note.string("kind")), icon)
             if (notes.size >= MAX_CONTEXT_NOTES) break
         }
         val files = mutableListOf<ContextFile>()
@@ -320,7 +342,7 @@ object Activity {
             val name = text(filename)
             if (name.isEmpty()) continue
             files += ContextFile(id, name, file.bool("truncated") == true)
-            if (files.size >= MAX_CONTEXT_NOTES) break
+            if (files.size >= MAX_CONTEXT_FILES) break
         }
         val hasInstructions = data.bool("hasInstructions") == true
         return if (hasInstructions || notes.isNotEmpty() || files.isNotEmpty()) ContextInfo(projectName, hasInstructions, notes, files) else null

@@ -1837,7 +1837,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 .reply-header-slot[aria-hidden="true"] > div { overflow: hidden; }
 @media (prefers-reduced-motion: no-preference) {
   .reply-header-slot { transition: grid-template-rows 260ms cubic-bezier(.22,1,.36,1), opacity 260ms ease-out, transform 260ms ease-out; }
-  .reply-header-slot > div { overflow: clip; overflow-clip-margin: 3px; }
+  .reply-header-slot > div { overflow: clip; overflow-clip-margin: 10px; }
 }
 
 .notion-role-label {
@@ -2884,6 +2884,15 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
 
 .chat-activity-header:not(:disabled):hover {
   background: var(--notion-hover);
+}
+
+.chat-activity-header:focus {
+  outline: none;
+}
+
+.chat-activity-header:focus-visible {
+  outline: 2px solid var(--notion-blue);
+  outline-offset: 1px;
 }
 
 .chat-activity-header:disabled {

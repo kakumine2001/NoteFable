@@ -259,18 +259,7 @@ private struct ActivityStepRow: View {
         case .context(_, let info):
             ActivityStepShell(icon: Lucide.folderOpen) {
                 ActivityStepTitle(L("activity_used_project", info.projectName, usedText(info)))
-                if !info.files.isEmpty || !info.notes.isEmpty {
-                    ActivityChips {
-                        ForEach(info.files, id: \.id) { file in
-                            ActivityChip(icon: Lucide.fileText, text: file.filename, badge: file.truncated ? L("activity_partial") : nil) {}
-                        }
-                        ForEach(info.notes, id: \.id) { note in
-                            ActivityChip(icon: Lucide.notebookText, text: displayPageTitle(note.title), badge: note.truncated ? L("activity_partial") : nil) {
-                                onOpenNote(note.id)
-                            }
-                        }
-                    }
-                }
+                ActivityContextChips(files: info.files, notes: info.notes, onOpenNote: onOpenNote)
             }
         case .tool(_, let done, let name, let label):
             let icon = name == "list_projects" ? Lucide.folderOpen : (name == "search_notes" ? Lucide.fileSearch : Lucide.notebookText)
@@ -436,16 +425,23 @@ private struct ActivityChips<Content: View>: View {
     }
 }
 
-private struct ActivityChip: View {
-    let icon: [String]?
+private struct ActivityChip<Leading: View>: View {
+    let leading: Leading
     let text: String
     var badge: String? = nil
     let action: () -> Void
 
+    init(text: String, badge: String? = nil, @ViewBuilder leading: () -> Leading, action: @escaping () -> Void) {
+        self.leading = leading()
+        self.text = text
+        self.badge = badge
+        self.action = action
+    }
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: 4) {
-                if let icon { LucideIcon(icon, size: 11, strokeWidth: 2, color: Sm.muted) }
+                leading
                 Text(text)
                     .font(.nf(12))
                     .nfLineHeight(18.6, fontSize: 12)
@@ -466,6 +462,49 @@ private struct ActivityChip: View {
         }
         .buttonStyle(.pressable(background: Sm.sidebar, cornerRadius: 999))
         .frame(maxWidth: 224, alignment: .leading)
+    }
+}
+
+private extension ActivityChip where Leading == AnyView {
+    init(icon: [String]?, text: String, badge: String? = nil, action: @escaping () -> Void) {
+        let iconView = icon.map { AnyView(LucideIcon($0, size: 11, strokeWidth: 2, color: Sm.muted)) } ?? AnyView(EmptyView())
+        self.init(text: text, badge: badge, leading: { iconView }, action: action)
+    }
+}
+
+private struct ActivityContextChips: View {
+    let files: [ContextFile]
+    let notes: [ContextNote]
+    let onOpenNote: (String) -> Void
+    @State private var showAll = false
+
+    var body: some View {
+        let total = files.count + notes.count
+        if total > 0 {
+            let limit = showAll ? total : visibleSources
+            let hidden = max(0, total - limit)
+            let shownNotes = Array(notes.prefix(limit))
+            let shownFiles = Array(files.prefix(max(0, limit - shownNotes.count)))
+            ActivityChips {
+                ForEach(shownNotes, id: \.id) { note in
+                    ActivityChip(
+                        text: displayPageTitle(note.title, kind: note.kind),
+                        badge: note.truncated ? L("activity_partial") : nil,
+                        leading: { NoteIconGlyph(note.icon, emojiSize: 11, iconSize: 11, color: Sm.muted, kind: note.kind) }
+                    ) {
+                        onOpenNote(note.id)
+                    }
+                }
+                ForEach(shownFiles, id: \.id) { file in
+                    ActivityChip(icon: Lucide.fileText, text: file.filename, badge: file.truncated ? L("activity_partial") : nil) {}
+                }
+                if hidden > 0 {
+                    ActivityChip(icon: nil, text: L("activity_more", String(hidden))) {
+                        showAll = true
+                    }
+                }
+            }
+        }
     }
 }
 

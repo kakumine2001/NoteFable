@@ -1,0 +1,1 @@
+Show actual page icons (custom emoji, uploaded icon, or page-kind icon) on project reference page chips in the chat activity panel, and support expanding beyond 6 chips without silently capping at 10 pages.

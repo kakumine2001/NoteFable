@@ -333,12 +333,12 @@
 "scroll_to_bottom" = "En alta kaydır";
 
 /* strings_diagram.xml */
-"diagram_draw" = "Diyagram olarak çiz";
-"diagram_working" = "Diyagram çiziliyor…";
-"diagram_description" = "Yapay zekâ bunu yeni bir beyaz tahtada düzenlenebilir bir diyagrama dönüştürür. 1 sohbet mesajı olarak sayılır.";
-"diagram_done" = "Diyagram hazır.";
+"diagram_draw" = "Beyaz tahta oluştur";
+"diagram_working" = "Beyaz tahta oluşturuluyor…";
+"diagram_description" = "Yapay zekâ bunu düzenlenebilir bir beyaz tahtaya dönüştürür. 1 sohbet mesajı olarak sayılır.";
+"diagram_done" = "Beyaz tahta hazır.";
 "diagram_open" = "Beyaz tahtayı aç";
-"diagram_partial" = "İçerik çok uzun olduğu için yalnızca ilk bölüm çizildi.";
+"diagram_partial" = "İçerik çok uzun olduğu için yalnızca ilk bölüm dahil edildi.";
 "diagram_copy_source" = "Diyagram kaynağını kopyala";
 
 /* strings_edit_bar.xml */

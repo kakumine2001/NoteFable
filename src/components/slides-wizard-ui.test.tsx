@@ -464,11 +464,11 @@ describe("Generate slides entries", () => {
     });
   };
 
-  it("is in the note menu after Draw as diagram, for notes only", () => {
+  it("is in the note menu after Generate whiteboard, for notes only", () => {
     const onGenerateSlides = vi.fn();
     const tree = menu(PAGE, onGenerateSlides);
     const items = labels(tree);
-    expect(items.indexOf("Generate slides")).toBe(items.indexOf("Draw as diagram") + 1);
+    expect(items.indexOf("Generate slides")).toBe(items.indexOf("Generate whiteboard") + 1);
     click(byLabel(tree, "Generate slides"));
     expect(onGenerateSlides).toHaveBeenCalledTimes(1);
     expect(labels(menu({ ...PAGE, kind: "slides" }, vi.fn()))).not.toContain("Generate slides");

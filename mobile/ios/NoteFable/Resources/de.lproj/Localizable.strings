@@ -333,12 +333,12 @@
 "scroll_to_bottom" = "Nach unten scrollen";
 
 /* strings_diagram.xml */
-"diagram_draw" = "Als Diagramm zeichnen";
-"diagram_working" = "Diagramm wird gezeichnet …";
-"diagram_description" = "Die KI macht daraus ein bearbeitbares Diagramm auf einem neuen Whiteboard. Das zählt als 1 Chatnachricht.";
-"diagram_done" = "Das Diagramm ist fertig.";
+"diagram_draw" = "Whiteboard generieren";
+"diagram_working" = "Whiteboard wird generiert …";
+"diagram_description" = "Die KI macht daraus ein bearbeitbares Whiteboard. Das zählt als 1 Chatnachricht.";
+"diagram_done" = "Das Whiteboard ist fertig.";
 "diagram_open" = "Whiteboard öffnen";
-"diagram_partial" = "Der Inhalt war zu lang, daher wurde nur der erste Teil gezeichnet.";
+"diagram_partial" = "Der Inhalt war zu lang, daher wurde nur der erste Teil aufgenommen.";
 "diagram_copy_source" = "Diagramm-Quelltext kopieren";
 
 /* strings_edit_bar.xml */

@@ -16,6 +16,8 @@ struct ContextNote: Equatable, Sendable {
     let id: String
     let title: String
     var truncated: Bool = false
+    var kind: PageKind = .note
+    var icon: String? = nil
 }
 
 /// 回答用到的项目知识文件（只有文件名与截断标记，没有正文）。
@@ -204,7 +206,8 @@ enum ActivityEvent: Equatable, Sendable {
 
 enum Activity {
     private static let maxText = 300
-    private static let maxContextNotes = 10
+    private static let maxContextNotes = 25
+    private static let maxContextFiles = 10
     private static let maxContextId = 100
 
     /// 一次回答只有一个项目上下文步骤，重发时替换同一步。
@@ -320,7 +323,12 @@ enum Activity {
                     "kind": .string("context"),
                     "projectName": .string(info.projectName),
                     "hasInstructions": .bool(info.hasInstructions),
-                    "notes": .array(info.notes.map { .object(["id": .string($0.id), "title": .string($0.title), "truncated": .bool($0.truncated)]) }),
+                    "notes": .array(info.notes.map { note in
+                        var obj: [String: JSONValue] = ["id": .string(note.id), "title": .string(note.title), "truncated": .bool(note.truncated)]
+                        if note.kind != .note { obj["kind"] = .string(note.kind.wire) }
+                        if let icon = note.icon { obj["icon"] = .string(icon) }
+                        return .object(obj)
+                    }),
                     "files": .array(info.files.map { .object(["id": .string($0.id), "filename": .string($0.filename), "truncated": .bool($0.truncated)]) }),
                 ]))
             case .tool(let id, _, let name, let label):
@@ -390,6 +398,15 @@ enum Activity {
         return ChatText.take(ChatText.trim(value), utf16: maxText)
     }
 
+    private static func safeNoteIcon(_ value: JSONValue?) -> String? {
+        guard let raw = value?.stringValue.map(ChatText.trim), !raw.isEmpty else { return nil }
+        if NoteIcons.imagePath(raw) != nil { return raw }
+        if raw.count == 1, raw.unicodeScalars.contains(where: { $0.properties.isEmojiPresentation || ($0.properties.isEmoji && $0.value > 0x7F) }) {
+            return raw
+        }
+        return nil
+    }
+
     // 界面要把它做成链接，只收 http(s)。
     private static func safeUrl(_ value: JSONValue?) -> String {
         guard let raw = value?.stringValue, let url = HttpUrl.parse(raw) else { return "" }
@@ -406,7 +423,13 @@ enum Activity {
             guard !id.isEmpty, id.utf16.count <= maxContextId, note["title"]?.stringValue != nil,
                   !notes.contains(where: { $0.id == id }) else { continue }
             let title = text(note["title"])
-            notes.append(ContextNote(id: id, title: title.isEmpty ? "Untitled" : title, truncated: note["truncated"]?.boolValue == true))
+            notes.append(ContextNote(
+                id: id,
+                title: title.isEmpty ? "Untitled" : title,
+                truncated: note["truncated"]?.boolValue == true,
+                kind: PageKind.of(string(note, "kind")),
+                icon: safeNoteIcon(note["icon"])
+            ))
             if notes.count >= maxContextNotes { break }
         }
         var files: [ContextFile] = []
@@ -418,7 +441,7 @@ enum Activity {
             let name = text(file["filename"])
             if name.isEmpty { continue }
             files.append(ContextFile(id: id, filename: name, truncated: file["truncated"]?.boolValue == true))
-            if files.count >= maxContextNotes { break }
+            if files.count >= maxContextFiles { break }
         }
         let hasInstructions = data["hasInstructions"]?.boolValue == true
         return hasInstructions || !notes.isEmpty || !files.isEmpty

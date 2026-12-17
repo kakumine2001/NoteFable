@@ -157,11 +157,11 @@ describe("loading a project's context", () => {
     expect(query.select.pages.orderBy).toEqual([{ updatedAt: "desc" }, { id: "desc" }]);
     expect(query.select.pages.take).toBe(MAX_CONTEXT_PROJECT_PAGES + 1);
     // Initial query loads only lightweight metadata (no blocks or canvas).
-    expect(query.select.pages.select).toEqual({ id: true, kind: true, title: true });
+    expect(query.select.pages.select).toEqual({ id: true, kind: true, title: true, icon: true });
     expect(mocks.findPages).toHaveBeenCalledTimes(1);
     expect(mocks.findPages).toHaveBeenCalledWith({
       where: { id: { in: ["own1", "own2"] }, userId: "mine", projectId: "p1", deletedAt: null },
-      select: { id: true, kind: true, title: true, blocks: true, canvas: { select: { segments: true } } },
+      select: { id: true, kind: true, title: true, icon: true, blocks: true, canvas: { select: { segments: true } } },
     });
     expect(context).toEqual({
       projectId: "p1",

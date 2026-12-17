@@ -266,7 +266,13 @@ export function streamChatAnswer(
           ? contextActivityEvent({
               projectName: projectContext.projectName,
               hasInstructions: !!projectContext.instructions,
-              notes: projectContext.notes.map((item) => ({ id: item.id, title: item.title, ...(item.truncated ? { truncated: true } : {}) })),
+              notes: projectContext.notes.map((item) => ({
+                id: item.id,
+                title: item.title,
+                ...(item.kind && item.kind !== "note" ? { kind: item.kind } : {}),
+                ...(item.icon ? { icon: item.icon } : {}),
+                ...(item.truncated ? { truncated: true } : {}),
+              })),
               ...(projectContext.files?.length
                 ? { files: projectContext.files.map((item) => ({ id: item.id, filename: item.filename, ...(item.truncated ? { truncated: true } : {}) })) }
                 : {}),
