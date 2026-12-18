@@ -1241,7 +1241,7 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
   const aiPill = hasAiSlot && !embedded && !phoneViewport;
   const toolbarLayout = useMemo(() => whiteboardToolbarLayout(width, hasAiSlot, aiPill), [width, hasAiSlot, aiPill]);
   const { compact, tight } = toolbarLayout;
-  const narrow = width < 1010;
+  const narrow = width < (aiPill ? 1080 : 1010);
 
   const fitToContent = useCallback(() => {
     if (!api) return;
