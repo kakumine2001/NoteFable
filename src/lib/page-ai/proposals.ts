@@ -319,10 +319,11 @@ export async function applyProposal(userId: string, id: string, { auto = false, 
         });
         if (!current) throw new Conflict();
         if (auto && current.locked) throw new Locked();
-        if (requirePrivate && !await isPrivatePage(tx, userId, current.id)) throw new ReviewRequired();
         const version = current.version;
         // ファイルの行を先に取る（保存と同じロックの順序：ファイル → 履歴とページの行）。
         await adapter.claim(tx, userId, content, { allowExistingWhiteboards: extractNoteWhiteboardPageIds(current.blocks) });
+        // The privacy check locks page rows until commit, so it must follow the file claim.
+        if (requirePrivate && !await isPrivatePage(tx, userId, current.id)) throw new ReviewRequired();
         // 上書きする直前の状態を履歴に残す。この後の書き込みが失敗して巻き戻れば、履歴も一緒に消える。
         const snapshot = await adapter.snapshot(tx, current);
         const revisionId = await createRevision(tx, { noteId: current.id, userId, reason: "AI_EDIT", ...snapshot, version, kind: row.pageKind });
