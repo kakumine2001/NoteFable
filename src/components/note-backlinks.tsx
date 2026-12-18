@@ -1,5 +1,6 @@
 "use client";
 
+import { EmojiGlyph } from "@/components/emoji-glyph";
 import { MessageSquareText } from "lucide-react";
 import { useEffect, useId, useState, type MouseEvent } from "react";
 import { useT } from "@/components/i18n-provider";
@@ -108,7 +109,7 @@ export function NoteBacklinksSection({ pageId, embedded = false, onOpenPage, onO
         {shownChats.map((chat) => <li key={chat.id}>
           <a className="notes-backlinks-item" href={`/app?${new URLSearchParams(chat.messageId ? { chat: chat.id, message: chat.messageId } : { chat: chat.id })}`}
             onClick={(event) => handle(event, () => onOpenChat?.(chat.id, chat.messageId ?? undefined))}>
-            <span className="notes-backlinks-icon" aria-hidden="true">{chat.icon ?? <MessageSquareText size={16} strokeWidth={1.8} />}</span>
+            <span className="notes-backlinks-icon" aria-hidden="true">{chat.icon ? <EmojiGlyph emoji={chat.icon} /> : <MessageSquareText size={16} strokeWidth={1.8} />}</span>
             <span className="notes-backlinks-name">{chat.title}</span>
           </a>
         </li>)}

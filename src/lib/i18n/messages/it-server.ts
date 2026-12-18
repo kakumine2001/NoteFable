@@ -137,6 +137,7 @@ export const itServer: Record<string, string> = {
   "Project not found. Please choose another project.": "Progetto non trovato. Scegli un altro progetto.",
   "Prompt is required.": "La descrizione è obbligatoria.",
   "Prompt is too long.": "La descrizione è troppo lunga.",
+  "Smart approval requires review on publicly shared pages.": "Con l’approvazione intelligente devi verificare le modifiche alle pagine pubbliche.",
   "Proposal not found.": "Proposta non trovata.",
   "Proposed edits to “{title}”": "Modifiche proposte per “{title}”",
   "Proposed new note “{title}”": "Nuova nota proposta: “{title}”",

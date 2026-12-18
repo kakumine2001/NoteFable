@@ -1,23 +1,30 @@
-import { PAGE_KINDS, type PageKind } from "@/lib/page-kinds";
+import type { PageKind } from "@/lib/page-kinds";
 
-// AI パネルの「自動適用」の設定。このブラウザ（アプリでは WebView）に、ページの種類ごとに覚える。既定は切（提案 → 確認）。
-// 入れると /api/chat に autoApply=1 を送り、AI の編集案はすぐ適用される（ページの履歴に残り、カードから元に戻せる）。
+// Preserve the existing per-kind browser/WebView preferences and the wire
+// value used by older panels. Unknown or conflicting input grants nothing.
+export type AutoApply = boolean | "smart";
 const KEY = "notefable:ai-auto-apply:v1";
 
-function read(): Partial<Record<PageKind, boolean>> {
+export function requestedAutoApply(form: FormData): AutoApply {
+  const values = form.getAll("autoApply");
+  if (values.length !== 1) return false;
+  return values[0] === "smart" ? "smart" : values[0] === "1";
+}
+
+function read(): Partial<Record<PageKind, unknown>> {
   try {
-    const value = JSON.parse(localStorage.getItem(KEY) ?? "{}") as unknown;
-    return value && typeof value === "object" && !Array.isArray(value) ? value as Partial<Record<PageKind, boolean>> : {};
+    const value = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
   } catch {
     return {};
   }
 }
 
-export function loadAutoApply(kind: PageKind): boolean {
-  return read()[kind] === true;
+export function loadAutoApply(kind: PageKind): AutoApply {
+  const value = read()[kind];
+  return value === "smart" ? "smart" : value === true;
 }
 
-export function saveAutoApply(kind: PageKind, on: boolean) {
-  const next = Object.fromEntries(PAGE_KINDS.map((entry) => [entry, entry === kind ? on : read()[entry] === true]).filter(([, value]) => value));
-  try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* 保存できなくても、この画面の間は効く。 */ }
+export function saveAutoApply(kind: PageKind, mode: AutoApply) {
+  try { localStorage.setItem(KEY, JSON.stringify({ ...read(), [kind]: mode })); } catch { /* Session only. */ }
 }

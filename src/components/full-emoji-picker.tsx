@@ -1,9 +1,31 @@
 "use client";
 
-import EmojiPicker, { Categories, EmojiStyle, SuggestionMode, Theme } from "emoji-picker-react";
+import * as Picker from "emoji-picker-react/primitives";
+import {
+  Categories,
+  EmojiStyle,
+  SuggestionMode,
+  Theme,
+  type CategoryButtonRenderProps,
+  type SkinToneButtonRenderProps,
+} from "emoji-picker-react/primitives";
 import emojiData from "emoji-picker-react/data/emojis-en";
-import { Shuffle } from "lucide-react";
-import { useMemo } from "react";
+import {
+  Clock,
+  Flag,
+  Hash,
+  Leaf,
+  Lightbulb,
+  Plane,
+  Search,
+  Shuffle,
+  Smile,
+  Trophy,
+  Utensils,
+  X,
+} from "lucide-react";
+import { useCallback, useMemo } from "react";
+import { emojiAssetUrlFromUnified, skinToneHandAssetUrl } from "@/lib/emoji-assets";
 import { isEmojiIcon } from "@/lib/emoji-icon";
 import { useI18n } from "@/components/i18n-provider";
 import type { Locale } from "@/lib/i18n/locale";
@@ -81,13 +103,116 @@ const EMOJI_CATEGORIES = [
   { category: Categories.FLAGS, name: msg("Flags") },
 ];
 
+const CATEGORY_ICONS = {
+  [Categories.SUGGESTED]: <Clock size={16} strokeWidth={1.8} aria-hidden="true" />,
+  [Categories.SMILEYS_PEOPLE]: <Smile size={16} strokeWidth={1.8} aria-hidden="true" />,
+  [Categories.ANIMALS_NATURE]: <Leaf size={16} strokeWidth={1.8} aria-hidden="true" />,
+  [Categories.FOOD_DRINK]: <Utensils size={16} strokeWidth={1.8} aria-hidden="true" />,
+  [Categories.TRAVEL_PLACES]: <Plane size={16} strokeWidth={1.8} aria-hidden="true" />,
+  [Categories.ACTIVITIES]: <Trophy size={16} strokeWidth={1.8} aria-hidden="true" />,
+  [Categories.OBJECTS]: <Lightbulb size={16} strokeWidth={1.8} aria-hidden="true" />,
+  [Categories.SYMBOLS]: <Hash size={16} strokeWidth={1.8} aria-hidden="true" />,
+  [Categories.FLAGS]: <Flag size={16} strokeWidth={1.8} aria-hidden="true" />,
+};
+
 const randomEmojis = Object.values(emojiData.emojis).flat()
   .map((item) => String.fromCodePoint(...item.u.split("-").map((part) => parseInt(part, 16))))
   .filter(isEmojiIcon);
 
-export default function FullEmojiPicker({ current, removeLabel, onChange, onClose }: {
+function getLocalEmojiUrl(unified: string): string {
+  return emojiAssetUrlFromUnified(unified);
+}
+
+function PickerCategoryButton({ category, className, ...props }: CategoryButtonRenderProps) {
+  return (
+    <button
+      {...props}
+      title={category.name}
+      className={className ? `${className} nf-emoji-cat-btn` : "nf-emoji-cat-btn"}
+    />
+  );
+}
+
+function PickerSkinToneButton({ tone, className, children, ...props }: SkinToneButtonRenderProps) {
+  void children;
+  return (
+    <button
+      {...props}
+      className={className ? `${className} nf-emoji-tone-btn` : "nf-emoji-tone-btn"}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element -- ローカル配信の Twemoji SVG を直接使う */}
+      <img
+        src={skinToneHandAssetUrl(tone.skinTone)}
+        alt=""
+        draggable={false}
+        className="nf-emoji-tone-img"
+      />
+    </button>
+  );
+}
+
+const PICKER_COMPONENTS = {
+  CategoryButton: PickerCategoryButton,
+  SkinToneButton: PickerSkinToneButton,
+};
+
+function isCoarsePointerDevice(): boolean {
+  return typeof window !== "undefined"
+    && typeof window.matchMedia === "function"
+    && window.matchMedia("(pointer: coarse)").matches;
+}
+
+function EmojiToolbar({
+  clearLabel,
+  randomLabel,
+  onRandom,
+}: {
+  clearLabel: string;
+  randomLabel: string;
+  onRandom: () => void;
+}) {
+  const { search } = Picker.useSearchState();
+  const { clear } = Picker.useSearchActions();
+
+  return (
+    <div className="nf-emoji-toolbar">
+      <div className="nf-emoji-search-box">
+        <Search size={14} strokeWidth={1.9} className="nf-emoji-search-icon" aria-hidden="true" />
+        <Picker.SearchInput className="nf-emoji-search-input" />
+        {search.length > 0 && (
+          <button
+            type="button"
+            className="nf-emoji-search-clear"
+            aria-label={clearLabel}
+            onClick={clear}
+          >
+            <X size={13} strokeWidth={2} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      <button
+        type="button"
+        className="nf-emoji-tool-btn"
+        aria-label={randomLabel}
+        title={randomLabel}
+        onClick={onRandom}
+      >
+        <Shuffle size={15} strokeWidth={1.9} aria-hidden="true" />
+      </button>
+      <Picker.SkinTone className="nf-emoji-skin-tone" />
+    </div>
+  );
+}
+
+export default function FullEmojiPicker({
+  removeLabel,
+  hideRemove = false,
+  onChange,
+  onClose,
+}: {
   current: string | null;
   removeLabel: string;
+  hideRemove?: boolean;
   onChange: (icon: string | null) => void;
   onClose: () => void;
 }) {
@@ -116,19 +241,52 @@ export default function FullEmojiPicker({ current, removeLabel, onChange, onClos
     skinToneDark: t("Dark skin tone"),
   }), [t]);
   const resolvedEmojiData = useMemo(() => loadedEmojiData.get(locale) ?? EMOJI_DATA[locale] ?? emojiData, [locale]);
-  return <div className="full-emoji-picker">
-    <div className="notes-picker-bar">
-      <span>{t("Emoji")}{current && <span className="emoji-picker-current" aria-label={t("Current emoji")}> {current}</span>}</span>
-      <div className="flex gap-1">
-        <button type="button" onClick={() => onChange(randomEmojis[Math.floor(Math.random() * randomEmojis.length)])}><Shuffle size={13} />{t("Random")}</button>
-        <button type="button" onClick={() => { onChange(null); onClose(); }}>{removeLabel}</button>
-      </div>
+  const autoFocusSearch = useMemo(() => !isCoarsePointerDevice(), []);
+  const pickRandom = useCallback(() => {
+    onChange(randomEmojis[Math.floor(Math.random() * randomEmojis.length)]);
+  }, [onChange]);
+
+  return (
+    <div className="nf-emoji-picker-body">
+      {!hideRemove && (
+        <div className="nf-emoji-standalone-bar">
+          <button
+            type="button"
+            className="nf-emoji-remove-btn"
+            onClick={() => { onChange(null); onClose(); }}
+          >
+            {removeLabel}
+          </button>
+        </div>
+      )}
+      <Picker.Root
+        className="nf-emoji-root"
+        colorScheme={resolvedTheme === "dark" ? Theme.DARK : Theme.LIGHT}
+        emojiStyle={EmojiStyle.TWITTER}
+        getEmojiUrl={getLocalEmojiUrl}
+        suggestedEmojisMode={SuggestionMode.RECENT}
+        emojiData={resolvedEmojiData}
+        categories={categories}
+        categoryIcons={CATEGORY_ICONS}
+        components={PICKER_COMPONENTS}
+        labels={labels}
+        lazyLoadEmojis
+        autoFocusSearch={autoFocusSearch}
+        onEmojiClick={(item) => { onChange(item.emoji); onClose(); }}
+      >
+        <EmojiToolbar
+          clearLabel={labels.searchClear}
+          randomLabel={t("Random")}
+          onRandom={pickRandom}
+        />
+        <Picker.Viewport className="nf-emoji-viewport">
+          <Picker.List />
+          <Picker.Empty className="nf-emoji-empty" />
+          <Picker.Loading className="nf-emoji-loading" />
+          <Picker.LoadError className="nf-emoji-error" />
+        </Picker.Viewport>
+        <Picker.CategoryNav className="nf-emoji-category-nav" />
+      </Picker.Root>
     </div>
-    <EmojiPicker width="100%" height="var(--emoji-picker-height)" theme={resolvedTheme === "dark" ? Theme.DARK : Theme.LIGHT}
-      emojiStyle={EmojiStyle.NATIVE} suggestedEmojisMode={SuggestionMode.RECENT}
-      previewConfig={{ showPreview: false }} emojiData={resolvedEmojiData}
-      categories={categories}
-      labels={labels}
-      onEmojiClick={(item) => { onChange(item.emoji); onClose(); }} />
-  </div>;
+  );
 }

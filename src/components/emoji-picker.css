@@ -1,0 +1,703 @@
+/* Notion 風の絵文字ピッカー・アップロード画面・ローカル絵文字描画（Web / note-embed / 公開ページ共通）。
+   globals.css は layer 外なので、クラスを重ねて確実に適用する。 */
+
+/* ===== ページ・UI 共通のローカル絵文字画像（Twemoji SVG） ===== */
+.nf-emoji-img {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  object-fit: contain;
+  vertical-align: -0.125em;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.nf-emoji-fallback {
+  display: inline-block;
+  line-height: 1;
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+}
+
+.notes-icon .nf-emoji-img {
+  width: 1em;
+  height: 1em;
+  vertical-align: 0;
+}
+
+.notes-row-icon .nf-emoji-img,
+.chat-icon-button .nf-emoji-img,
+.topbar-page-icon .nf-emoji-img,
+.notes-callout-emoji .nf-emoji-img,
+.public-note-callout-emoji .nf-emoji-img,
+.note-mention-icon .nf-emoji-img,
+.notes-backlinks-icon .nf-emoji-img,
+.chat-recent-icon .nf-emoji-img,
+.project-settings-note-icon .nf-emoji-img,
+.public-note-subpage-icon .nf-emoji-img,
+.public-note-crumb-icon .nf-emoji-img {
+  vertical-align: 0;
+}
+
+.user-avatar.is-emoji img.nf-emoji-img {
+  width: 1em;
+  height: 1em;
+  object-fit: contain;
+}
+
+/* ===== ポップオーバー枠（広め・Notion 風） ===== */
+.notes-popover.notes-icon-picker {
+  top: calc(100% + 6px);
+  inset-inline-start: 0;
+  width: min(472px, calc(100vw - 32px));
+  border-radius: 12px;
+  border: 1px solid var(--notion-border);
+}
+
+.notes-popover.chat-floating-picker {
+  position: fixed;
+  z-index: 70;
+  border-radius: 12px;
+  border: 1px solid var(--notion-border);
+}
+
+.nf-emoji-popover {
+  --nf-emoji-nav-bg: var(--notion-sidebar);
+  --nf-emoji-nav-active-bg: rgba(var(--notion-ink-rgb), 0.085);
+  --nf-emoji-input-bg: rgba(var(--notion-ink-rgb), 0.045);
+  --nf-emoji-input-bg-focus: var(--notion-surface);
+  --nf-emoji-label-bg: rgba(255, 255, 255, 0.92);
+  --nf-emoji-dropzone-bg: rgba(var(--notion-ink-rgb), 0.025);
+  --nf-emoji-dropzone-active-bg: var(--nf-accent-soft);
+  display: flex;
+  flex-direction: column;
+  background: var(--notion-surface);
+  color: var(--notion-text);
+}
+
+:root[data-theme="dark"] .nf-emoji-popover,
+:root[data-theme="dark"] .nf-emoji-picker-body {
+  --nf-emoji-nav-bg: rgba(255, 255, 255, 0.035);
+  --nf-emoji-nav-active-bg: rgba(255, 255, 255, 0.12);
+  --nf-emoji-input-bg: rgba(255, 255, 255, 0.06);
+  --nf-emoji-input-bg-focus: rgba(255, 255, 255, 0.09);
+  --nf-emoji-label-bg: rgba(28, 28, 32, 0.92);
+  --nf-emoji-dropzone-bg: rgba(255, 255, 255, 0.03);
+  --nf-emoji-dropzone-active-bg: var(--nf-accent-soft);
+}
+
+/* ===== 上部タブ行（左: Emoji / Upload、右: Remove） ===== */
+.nf-emoji-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  padding-inline: 12px 8px;
+  border-bottom: 1px solid var(--notion-border);
+}
+
+.nf-emoji-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.nf-emoji-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 8px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--notion-muted);
+  white-space: nowrap;
+  transition: color 120ms ease;
+}
+
+.nf-emoji-tab:hover {
+  color: var(--notion-text);
+}
+
+.nf-emoji-tab:focus-visible {
+  outline: 2px solid var(--nf-accent-line);
+  outline-offset: -3px;
+  border-radius: 6px;
+}
+
+.nf-emoji-tab.is-active {
+  color: var(--notion-text);
+}
+
+.nf-emoji-tab.is-active::after {
+  content: "";
+  position: absolute;
+  inset-inline: 6px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--notion-text);
+}
+
+.nf-emoji-header-label {
+  padding: 0 4px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--notion-text);
+}
+
+.nf-emoji-remove-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--notion-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.nf-emoji-remove-btn:hover {
+  background: var(--notion-hover);
+  color: var(--notion-text);
+}
+
+.nf-emoji-remove-btn:focus-visible {
+  outline: 2px solid var(--nf-accent-line);
+  outline-offset: 1px;
+}
+
+/* ===== 絵文字ピッカー本体 ===== */
+.nf-emoji-picker-body {
+  --nf-emoji-nav-bg: var(--notion-sidebar);
+  --nf-emoji-nav-active-bg: rgba(var(--notion-ink-rgb), 0.085);
+  --nf-emoji-input-bg: rgba(var(--notion-ink-rgb), 0.045);
+  --nf-emoji-input-bg-focus: var(--notion-surface);
+  --nf-emoji-label-bg: rgba(255, 255, 255, 0.92);
+  --emoji-picker-height: min(416px, var(--emoji-picker-available-height, calc(100dvh - 104px)));
+  width: 100%;
+}
+
+.profile-emoji .nf-emoji-picker-body {
+  --emoji-picker-height: min(352px, calc(100dvh - 220px));
+}
+
+.emoji-picker-loading {
+  display: grid;
+  height: min(416px, var(--emoji-picker-available-height, calc(100dvh - 104px)));
+  place-items: center;
+  color: var(--notion-muted);
+  font-size: 13.5px;
+}
+
+.nf-emoji-root {
+  --epr-horizontal-padding: 12px;
+  --epr-category-padding: 0 12px;
+  --epr-category-label-padding: 0 12px;
+  --epr-category-label-height: 30px;
+  --epr-emoji-size: 26px;
+  --epr-emoji-padding: 6px;
+  --epr-emoji-fullsize: calc(var(--epr-emoji-size) + var(--epr-emoji-padding) * 2);
+  --epr-emoji-variation-picker-height: 48px;
+  width: 100%;
+  height: var(--emoji-picker-height);
+  background: var(--notion-surface);
+  color: var(--notion-text);
+  font-family: inherit;
+}
+
+/* ===== 検索・ランダム・肌色ツールバー ===== */
+.nf-emoji-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px 8px;
+  flex: none;
+}
+
+.nf-emoji-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 0%;
+  min-width: 0;
+  height: 32px;
+  border-radius: 7px;
+  border: 1px solid var(--notion-border);
+  background: var(--nf-emoji-input-bg);
+  color: var(--notion-muted);
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.nf-emoji-search-box:focus-within {
+  background: var(--nf-emoji-input-bg-focus);
+  border-color: var(--nf-accent-line);
+  box-shadow: 0 0 0 2px var(--nf-accent-soft);
+}
+
+.nf-emoji-search-icon {
+  position: absolute;
+  inset-inline-start: 9px;
+  pointer-events: none;
+  color: var(--notion-faint);
+}
+
+.nf-emoji-search-input {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding-inline: 30px 28px;
+  border: 0;
+  background: transparent;
+  color: var(--notion-text);
+  font-size: 13.5px;
+  line-height: 1.3;
+  outline: none;
+}
+
+.nf-emoji-search-input::placeholder {
+  color: var(--notion-faint);
+}
+
+.nf-emoji-search-clear {
+  position: absolute;
+  inset-inline-end: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  color: var(--notion-faint);
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.nf-emoji-search-clear:hover {
+  background: var(--notion-hover);
+  color: var(--notion-text);
+}
+
+.nf-emoji-search-clear:focus-visible {
+  outline: 2px solid var(--nf-accent-line);
+  outline-offset: -1px;
+}
+
+.nf-emoji-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 7px;
+  border: 1px solid var(--notion-border);
+  background: var(--notion-surface);
+  color: var(--notion-muted);
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+.nf-emoji-tool-btn:hover {
+  background: var(--notion-hover);
+  color: var(--notion-text);
+  border-color: var(--notion-border-strong);
+}
+
+.nf-emoji-tool-btn:focus-visible {
+  outline: 2px solid var(--nf-accent-line);
+  outline-offset: 1px;
+}
+
+/* ===== 肌色セレクター（Search + Shuffle の右隣） ===== */
+.nf-emoji-skin-tone {
+  --epr-skin-tone-size: 28px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--notion-border);
+  background: var(--notion-surface);
+  transition: border-color 110ms ease, background-color 110ms ease;
+}
+
+.nf-emoji-skin-tone:hover {
+  border-color: var(--notion-border-strong);
+}
+
+.nf-emoji-skin-tone > div {
+  padding: 0;
+  height: 28px;
+}
+
+.nf-emoji-skin-tone .nf-emoji-tone-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+  transition: transform 180ms ease-out, opacity 180ms ease-out, background-color 110ms ease;
+}
+
+.nf-emoji-skin-tone .nf-emoji-tone-btn:hover {
+  background: var(--notion-hover);
+}
+
+.nf-emoji-skin-tone .nf-emoji-tone-btn:focus-visible {
+  outline: 2px solid var(--nf-accent-line);
+  outline-offset: -1px;
+}
+
+.nf-emoji-skin-tone .nf-emoji-tone-btn[data-epr-open][data-epr-active] {
+  background: var(--nf-accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--nf-accent-line);
+}
+
+.nf-emoji-tone-img {
+  width: 18px;
+  height: 18px;
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* プロフィール設定などで単体表示するときの Remove 行 */
+.nf-emoji-standalone-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 6px 12px 0;
+}
+
+/* ===== スクロール領域とゆったりした絵文字グリッド ===== */
+.nf-emoji-viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-bottom: 8px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--notion-border-strong) transparent;
+}
+
+.nf-emoji-root [data-epr-part="list"] {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.nf-emoji-root [data-epr-part="category-label"] {
+  background: var(--nf-emoji-label-bg);
+  backdrop-filter: blur(8px);
+  color: var(--notion-muted);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+:lang(ar) .nf-emoji-root [data-epr-part="category-label"] {
+  letter-spacing: 0;
+}
+
+.nf-emoji-root [data-epr-part="emoji"] {
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background-color 100ms ease;
+}
+
+.nf-emoji-root [data-epr-part="emoji"]:hover {
+  background: var(--notion-hover);
+}
+
+.nf-emoji-root [data-epr-part="emoji"]:focus-visible {
+  outline: 2px solid var(--nf-accent-line);
+  outline-offset: -2px;
+  background: var(--notion-hover);
+}
+
+.nf-emoji-root [data-epr-part="emoji"] .epr-emoji-img {
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+
+.nf-emoji-root [data-epr-part="emoji"].epr-emoji-has-variations::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: 3px;
+  bottom: 3px;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--notion-border-strong);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.nf-emoji-root [data-epr-part="emoji"].epr-emoji-has-variations:hover::after {
+  background: var(--notion-muted);
+  opacity: 1;
+}
+
+/* 長押し時の肌色バリエーションポップアップ */
+.nf-emoji-root [data-epr-part="variation-picker"] {
+  border-radius: 10px;
+  border: 1px solid var(--notion-border-strong);
+  background: var(--notion-surface);
+  box-shadow: var(--notion-shadow);
+}
+
+/* 空状態・読み込み・エラー */
+.nf-emoji-empty,
+.nf-emoji-loading,
+.nf-emoji-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 160px;
+  padding: 24px 16px;
+  text-align: center;
+  font-size: 13.5px;
+  color: var(--notion-muted);
+}
+
+.nf-emoji-error button {
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--notion-border-strong);
+  background: var(--notion-surface);
+  color: var(--notion-text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.nf-emoji-error button:hover {
+  background: var(--notion-hover);
+}
+
+/* ===== 下部スティッキーカテゴリバー（控えめな面色） ===== */
+.nf-emoji-category-nav {
+  flex: none;
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  background: var(--nf-emoji-nav-bg);
+  border-top: 1px solid var(--notion-border);
+  padding: 5px 8px;
+  --epr-header-padding: 0;
+  --epr-category-navigation-button-size: 30px;
+}
+
+.nf-emoji-root.epr-search-active .nf-emoji-category-nav {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.nf-emoji-category-nav .epr-category-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  padding: 0;
+}
+
+.nf-emoji-category-nav .nf-emoji-cat-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 0%;
+  min-width: 28px;
+  width: auto;
+  height: 30px;
+  border-radius: 7px;
+  color: var(--notion-faint);
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.nf-emoji-category-nav .nf-emoji-cat-btn:hover {
+  background: var(--notion-hover);
+  color: var(--notion-text);
+}
+
+.nf-emoji-category-nav .nf-emoji-cat-btn[data-epr-active] {
+  background: var(--nf-emoji-nav-active-bg);
+  color: var(--notion-text);
+}
+
+.nf-emoji-category-nav .nf-emoji-cat-btn:focus-visible {
+  outline: 2px solid var(--nf-accent-line);
+  outline-offset: -1px;
+}
+
+/* ===== 洗練されたアップロード画面 ===== */
+.nf-emoji-upload {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+}
+
+.nf-emoji-upload-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 196px;
+  padding: 24px 20px;
+  border-radius: 10px;
+  border: 1.5px dashed var(--notion-border-strong);
+  background: var(--nf-emoji-dropzone-bg);
+  text-align: center;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.nf-emoji-upload-dropzone.is-dragging {
+  border-color: var(--nf-accent);
+  background: var(--nf-emoji-dropzone-active-bg);
+}
+
+.nf-emoji-upload-badge {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--notion-surface);
+  border: 1px solid var(--notion-border);
+  color: var(--notion-muted);
+}
+
+.nf-emoji-upload-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 16px;
+  border-radius: 7px;
+  border: 1px solid var(--notion-border-strong);
+  background: var(--notion-surface);
+  color: var(--notion-text);
+  font-size: 13.5px;
+  font-weight: 500;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+.nf-emoji-upload-cta:hover:not(:disabled) {
+  background: var(--notion-hover);
+  border-color: var(--notion-text);
+}
+
+.nf-emoji-upload-cta:focus-visible {
+  outline: 2px solid var(--nf-accent-line);
+  outline-offset: 2px;
+}
+
+.nf-emoji-upload-cta:disabled {
+  opacity: 0.6;
+}
+
+.nf-emoji-upload-hint {
+  max-width: 320px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--notion-muted);
+}
+
+.nf-emoji-upload-error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--nf-error-bg);
+  color: var(--nf-error-text);
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: start;
+}
+
+/* ===== 狭幅・タッチ端末 ===== */
+@media (width < 40rem), (pointer: coarse) {
+  .nf-emoji-search-input {
+    font-size: 16px;
+  }
+
+  .nf-emoji-search-box {
+    height: 36px;
+  }
+
+  .nf-emoji-tool-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .nf-emoji-skin-tone {
+    height: 36px;
+    padding: 3px;
+  }
+
+  .nf-emoji-skin-tone > div {
+    padding: 0;
+    height: 28px;
+  }
+
+  .nf-emoji-tab {
+    height: 44px;
+  }
+
+  .nf-emoji-popover-header {
+    min-height: 44px;
+  }
+
+  .nf-emoji-remove-btn {
+    height: 34px;
+    padding: 0 10px;
+  }
+
+  .nf-emoji-root {
+    --epr-emoji-size: 26px;
+    --epr-emoji-padding: 7px;
+  }
+
+  .nf-emoji-category-nav .nf-emoji-cat-btn {
+    height: 36px;
+  }
+}
+
+@media (width < 40rem) {
+  .notes-popover.notes-icon-picker {
+    inset-inline-start: -12px;
+    width: min(472px, calc(100vw - 24px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nf-emoji-tab,
+  .nf-emoji-remove-btn,
+  .nf-emoji-search-box,
+  .nf-emoji-search-clear,
+  .nf-emoji-tool-btn,
+  .nf-emoji-skin-tone,
+  .nf-emoji-skin-tone .nf-emoji-tone-btn,
+  .nf-emoji-root [data-epr-part="emoji"],
+  .nf-emoji-category-nav .nf-emoji-cat-btn,
+  .nf-emoji-upload-dropzone,
+  .nf-emoji-upload-cta {
+    transition: none !important;
+  }
+}

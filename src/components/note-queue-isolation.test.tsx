@@ -415,8 +415,9 @@ describe("note save-queue subscribed reader isolation", () => {
     expect(parentRenders).toBe(1);
     expect(view.container.querySelector("[data-title-text]")!.textContent).toBe("Board One");
     expect(view.container.querySelector<HTMLInputElement>("[data-wb-title] input")!.value).toBe("Board One");
-    expect(view.container.querySelector("[data-icon] button")!.textContent).toBe("🎨");
-    expect(view.container.querySelector("[data-split-label]")!.textContent).toBe("🎨Board One");
+    expect(view.container.querySelector("[data-icon] button [data-emoji]")!.getAttribute("data-emoji")).toBe("🎨");
+    expect(view.container.querySelector("[data-split-label] [data-emoji]")!.getAttribute("data-emoji")).toBe("🎨");
+    expect(view.container.querySelector("[data-split-label]")!.textContent).toBe("Board One");
 
     // 本文編集では 4 部品とも再描画しない（親も 0 回）。
     await act(async () => {
@@ -440,7 +441,8 @@ describe("note save-queue subscribed reader isolation", () => {
     expect(splitLabelRenders).toBe(2);
     expect(view.container.querySelector("[data-title-text]")!.textContent).toBe("Renamed Board");
     expect(view.container.querySelector<HTMLInputElement>("[data-wb-title] input")!.value).toBe("Renamed Board");
-    expect(view.container.querySelector("[data-split-label]")!.textContent).toBe("🎨Renamed Board");
+    expect(view.container.querySelector("[data-split-label] [data-emoji]")!.getAttribute("data-emoji")).toBe("🎨");
+    expect(view.container.querySelector("[data-split-label]")!.textContent).toBe("Renamed Board");
 
     // アイコン変更 -> icon を読む部品だけが更新し、title テキストと親は再描画しない。
     await act(async () => {
@@ -451,8 +453,9 @@ describe("note save-queue subscribed reader isolation", () => {
     expect(topbarTitleRenders).toBe(4);
     expect(topbarIconRenders).toBe(2);
     expect(splitLabelRenders).toBe(3);
-    expect(view.container.querySelector("[data-icon] button")!.textContent).toBe("🚀");
-    expect(view.container.querySelector("[data-split-label]")!.textContent).toBe("🚀Renamed Board");
+    expect(view.container.querySelector("[data-icon] button [data-emoji]")!.getAttribute("data-emoji")).toBe("🚀");
+    expect(view.container.querySelector("[data-split-label] [data-emoji]")!.getAttribute("data-emoji")).toBe("🚀");
+    expect(view.container.querySelector("[data-split-label]")!.textContent).toBe("Renamed Board");
 
     await act(async () => { queue.edit({ ...queue.content, title: "Untitled" }); });
     expect(view.container.querySelector("[data-title-text] .is-untitled")?.textContent).toBe("New whiteboard");
@@ -566,7 +569,7 @@ describe("note save-queue subscribed reader isolation", () => {
     expect(headerRenders).toBe(2);
     expect(tocRenders).toBe(2);
     expect(titleInput()).toBe("Updated Doc");
-    expect(view.container.querySelector(".notes-icon")!.textContent).toBe("📝");
+    expect(view.container.querySelector(".notes-icon [data-emoji]")!.getAttribute("data-emoji")).toBe("📝");
 
     // 保存失敗 -> warnings のみ更新し、親・header・TOC は再描画しない。
     await act(async () => { await queue.flush(); });

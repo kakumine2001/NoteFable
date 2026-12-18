@@ -271,6 +271,29 @@ describe("page assistant shell", () => {
     await mounted.unmount();
   });
 
+  it("shows the keyboard shortcut only on a desktop web note and toggles its visible launcher", async () => {
+    const { PageAssistant } = await loadShell();
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    const button = fab(mounted.container);
+    expect(button.getAttribute("aria-keyshortcuts")).toBe("Control+J");
+    Object.defineProperty(button, "getClientRects", { value: () => [{}] });
+    const press = async (isComposing = false) => {
+      const event = Object.assign(makeEvent("keydown", { bubbles: true, cancelable: true }), { key: "j", ctrlKey: true, isComposing });
+      await act(async () => { window.dispatchEvent(event); });
+    };
+    await press(true);
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    await press();
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    await press();
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    await mounted.rerender(<PageAssistant {...baseProps} embedded />);
+    expect(button.querySelector("kbd")).toBeNull();
+    await press();
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    await mounted.unmount();
+  });
+
   it("opens a preloaded panel in the very first commit", async () => {
     const { PageAssistant } = await loadShell();
     const mounted = await mount(<PageAssistant {...baseProps} />);

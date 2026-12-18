@@ -173,6 +173,9 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
   // 丸いボタンの要素。分割表示から戻ると別の要素になるので、本体（Chats から戻ったときの合わせ直し）には今の要素を渡す。
   const [fabElement, setFabElement] = useState<HTMLButtonElement | null>(null);
   const phone = useMediaQuery(PHONE_MEDIA_QUERY);
+  const pill = pageKind === "note" && !phone && !embedded && !anchor;
+  const [hovered, setHovered] = useState(false);
+  const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent);
   const openPanel = () => {
     setOpen(true);
     setLatched(true);
@@ -187,6 +190,19 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
     setOpen(false);
     setRevealed(false);
   }, [phone, fabElement]);
+  useEffect(() => {
+    if (!pill || hidden || !fabElement) return;
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat || event.shiftKey || event.altKey
+        || (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey)
+        || event.key.toLowerCase() !== "j") return;
+      if (document.querySelector('dialog[open], [aria-modal="true"]') || !fabElement.getClientRects().length) return;
+      event.preventDefault();
+      fabElement.click();
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [pill, hidden, fabElement, mac]);
   const markRevealed = useCallback(() => setRevealed(true), []);
   // 「Ask AI」で範囲が渡されたら（openSignal が増えたら）、パネルを開く（入力欄へのフォーカスと履歴一覧を閉じるのは本体）。
   // 分割表示で隠れている間の合図は開かずに読み捨てる。
@@ -248,7 +264,8 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
   const fabSize = (phone ? 3.5 : 3.25) * viewport.rem;
   // 画面が小さくなっても、ボタンは必ず画面の中に置く。動かした位置が、エディターの置き場所より優先。
   const placed = fabPosition ?? anchorPosition;
-  const fab = placed && clampFabPosition(placed, fabSize, viewport.width, viewport.height);
+  const fabWidth = pill ? 16.5 * viewport.rem : fabSize;
+  const fab = placed && clampFabPosition(placed, fabWidth, viewport.width, viewport.height, fabSize);
   // エディターの置き場所にいる間は、エディターの重なり順に合わせる（エディターのシート・メニューの下になる）。
   const anchored = !fabPosition && !!anchorPosition;
 
@@ -328,7 +345,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
     const dy = event.clientY - state.startY;
     if (!state.last && Math.hypot(dx, dy) < FAB_DRAG_THRESHOLD) return;
     const { width, height } = viewportSize();
-    state.last = clampFabPosition({ right: state.right - dx, bottom: state.bottom - dy }, event.currentTarget.offsetWidth, width, height);
+    state.last = clampFabPosition({ right: state.right - dx, bottom: state.bottom - dy }, event.currentTarget.offsetWidth, width, height, event.currentTarget.offsetHeight);
     setDragging(true);
     setFabPosition(state.last);
   }
@@ -368,7 +385,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
   useEffect(() => () => window.clearTimeout(perkTimerRef.current), []);
 
   // PC では、動かしたボタンのそばにパネルを開く。動かしていなければ CSS の既定位置（右下）のまま。
-  const panelWidth = Math.min(26 * viewport.rem, viewport.width - 2.5 * viewport.rem);
+  const panelWidth = Math.min(31 * viewport.rem, viewport.width - 2.5 * viewport.rem);
   const panelStyle = fab && !phone ? panelPlacement(fab, fabSize, panelWidth, viewport.width, viewport.height) : undefined;
   // 広い画面の白板スタイルパネル（終了側 12px + 幅 244px）と AI パネルが水平方向に重なるか。
   // ユーザーが AI ボタンを反対側へドラッグした場合は重ならないので、スタイルパネルを隠さない。
@@ -402,9 +419,13 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
   return (
     <>
       {!hidden && (
-        <button ref={setFabElement} type="button" className={`note-ai-fab ${open ? "is-open" : ""} ${!open && badgeCount > 0 ? "has-selection" : ""} ${perked && !open ? "is-perked" : ""} ${dragging ? "is-dragging" : ""} ${anchored ? "is-anchored" : ""}`}
-          style={fab ? { right: fab.right, bottom: fab.bottom } : undefined}
-          onPointerEnter={(event) => { if (event.pointerType !== "touch") warmPageAssistant(noteId, shouldWarmConversation, embedded); }}
+        <button ref={setFabElement} type="button" className={`note-ai-fab ${pill ? "is-pill" : ""} ${open ? "is-open" : ""} ${!open && badgeCount > 0 ? "has-selection" : ""} ${perked && !open ? "is-perked" : ""} ${dragging ? "is-dragging" : ""} ${anchored ? "is-anchored" : ""}`}
+          style={fab ? { left: "auto", right: fab.right, bottom: fab.bottom } : undefined}
+          onPointerEnter={(event) => { if (event.pointerType !== "touch") {
+            setHovered(true);
+            warmPageAssistant(noteId, shouldWarmConversation, embedded);
+          } }}
+          onPointerLeave={() => setHovered(false)}
           onFocus={() => { warmPageAssistant(noteId, shouldWarmConversation, embedded); }}
           onPointerDown={onFabPointerDown} onPointerMove={onFabPointerMove} onPointerUp={onFabPointerEnd} onPointerCancel={onFabPointerEnd}
           onClick={() => {
@@ -412,8 +433,15 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
             if (open) close();
             else openPanel();
           }}
+          aria-keyshortcuts={pill ? (mac ? "Meta+J" : "Control+J") : undefined}
           aria-label={t(panelTitle)} aria-expanded={open} title={t("Ask NoteFable")}>
-          <AppIcon size={phone ? 40 : 38} state={open ? "idle" : noteCharacterState} animated={!open} layout="fab" />
+          <AppIcon size={pill ? 44 : phone ? 40 : 38}
+            state={open ? "idle" : hovered && !dragging && noteCharacterState === "idle" ? "responding" : noteCharacterState}
+            animated={!open} layout="fab" />
+          {pill && <>
+            <span className="note-ai-fab-label">{t("Ask NoteFable")}</span>
+            <kbd dir="ltr" aria-hidden="true">{mac ? "⌘ J" : "Ctrl J"}</kbd>
+          </>}
           {!open && badgeCount > 0 && (
             <span className="note-ai-fab-badge" aria-hidden="true">
               {badgeCount}

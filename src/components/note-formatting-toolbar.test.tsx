@@ -113,8 +113,20 @@ describe("note formatting toolbar", () => {
     editor.prosemirrorState = EditorState.create({ doc, selection: new AllSelection(doc) });
     expectHidden();
   });
-  it.each(["image", "file"])("keeps all six media actions for %s", (type) => {
+  it("leaves image controls to the shared toolbar on web and embedded editors", () => {
+    editor.prosemirrorState = nodeState("image");
+    expectHidden();
+    expect(controller(true)).toBeNull();
+  });
+  it.each(["image", "file"])("retains only download when a %s is locked", (type) => {
+    editor.isEditable = false;
     editor.prosemirrorState = nodeState(type);
+    expect(Children.toArray(controls())).toHaveLength(1);
+    expect(controller()).not.toBeNull();
+    expect(controller(true)).not.toBeNull();
+  });
+  it("keeps the original file actions", () => {
+    editor.prosemirrorState = nodeState("file");
     expect(controls()).toHaveLength(6);
     expect(controller()).not.toBeNull();
     expect(controller(true)).not.toBeNull();

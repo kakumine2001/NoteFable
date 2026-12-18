@@ -220,7 +220,7 @@ export function CharacterGraphic({
   const state = useDisplayState(live ? target : "idle");
   const fab = layout === "fab",
     isHero = layout === "hero" && live;
-  const expanded = state !== "idle" && state !== "typing" && state !== "hidden";
+  const expanded = (fab || state !== "idle") && state !== "typing" && state !== "hidden";
   const propState = useExitValue(expanded ? state : null, 140);
   const frame = characterFrame(def, propState ?? state, undefined, fab);
   const palette = propPalette(dark);

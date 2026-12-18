@@ -10,9 +10,9 @@
     "postcss": "$postcss"
   },
   "scripts": {
-    "predev": "node scripts/copy-whiteboard-assets.mjs",
+    "predev": "node scripts/copy-whiteboard-assets.mjs && node scripts/copy-emoji-assets.mjs",
     "dev": "next dev",
-    "prebuild": "node scripts/copy-whiteboard-assets.mjs",
+    "prebuild": "node scripts/copy-whiteboard-assets.mjs && node scripts/copy-emoji-assets.mjs",
     "build": "prisma generate && next build",
     "start": "next start",
     "test": "vitest run",
@@ -34,6 +34,7 @@
     "@excalidraw/element": "0.18.0-2c3dcc0",
     "@excalidraw/excalidraw": "0.18.0-2c3dcc0",
     "@excalidraw/mermaid-to-excalidraw": "3.6.0",
+    "@iconify-json/twemoji": "^1.2.5",
     "@mathjax/src": "4.1.3",
     "@napi-rs/canvas": "0.1.80",
     "@prisma/adapter-pg": "^7.8.0",

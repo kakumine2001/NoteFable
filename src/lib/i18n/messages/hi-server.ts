@@ -137,6 +137,7 @@ export const hiServer: Record<string, string> = {
   "Project not found. Please choose another project.": "प्रोजेक्ट नहीं मिला। कृपया कोई दूसरा प्रोजेक्ट चुनें।",
   "Prompt is required.": "कृपया विवरण दर्ज करें।",
   "Prompt is too long.": "विवरण बहुत लंबा है।",
+  "Smart approval requires review on publicly shared pages.": "स्मार्ट स्वीकृति में सार्वजनिक रूप से शेयर किए गए पेजों के बदलावों की समीक्षा ज़रूरी है।",
   "Proposal not found.": "सुझाव नहीं मिला।",
   "Proposed edits to “{title}”": "“{title}” में बदलाव का सुझाव दिया गया",
   "Proposed new note “{title}”": "नए नोट “{title}” का सुझाव दिया गया",

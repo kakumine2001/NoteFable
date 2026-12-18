@@ -137,6 +137,7 @@ export const viServer: Record<string, string> = {
   "Project not found. Please choose another project.": "Không tìm thấy dự án. Vui lòng chọn một dự án khác.",
   "Prompt is required.": "Vui lòng nhập mô tả.",
   "Prompt is too long.": "Mô tả quá dài.",
+  "Smart approval requires review on publicly shared pages.": "Chế độ phê duyệt thông minh yêu cầu bạn xem lại các thay đổi trên trang được chia sẻ công khai.",
   "Proposal not found.": "Không tìm thấy đề xuất.",
   "Proposed edits to “{title}”": "Đã đề xuất chỉnh sửa “{title}”",
   "Proposed new note “{title}”": "Đã đề xuất tạo ghi chú mới “{title}”",

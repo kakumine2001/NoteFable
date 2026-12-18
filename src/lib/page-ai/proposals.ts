@@ -1,3 +1,4 @@
+import { isPrivatePage } from "@/lib/note-share-server";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@/generated/prisma/client";
 import { emptyCanvasData, type CanvasData } from "@/lib/canvas-document";
@@ -251,6 +252,7 @@ export type UndoResult =
 class Conflict extends Error {}
 // 自動適用の途中でページがロックされた（ロックは版を進めないので、適用の時にもう一度確かめる）。
 class Locked extends Error {}
+class ReviewRequired extends Error {}
 
 const fail = (httpStatus: number, error: string, final?: { status: ProposalStatus; pageId?: string | null; undoable?: boolean }): ProposalFailure => ({
   ok: false, httpStatus, error,
@@ -284,7 +286,7 @@ async function editConflict(userId: string, row: Row, pageId: string): Promise<A
 }
 
 // auto は AI パネルの「自動適用」（利用者が確認せずに適用した）。
-export async function applyProposal(userId: string, id: string, { auto = false, panelPageId }: { auto?: boolean; panelPageId?: string } = {}): Promise<ApplyResult> {
+export async function applyProposal(userId: string, id: string, { auto = false, panelPageId, requirePrivate }: { auto?: boolean; panelPageId?: string; requirePrivate?: boolean } = {}): Promise<ApplyResult> {
   const row = await findProposal(userId, id);
   if (!row) return fail(404, msg("Proposal not found."));
   if (row.status === "DISCARDED") return fail(409, msg("This proposal was discarded."), finalState(row));
@@ -320,6 +322,8 @@ export async function applyProposal(userId: string, id: string, { auto = false, 
         const version = current.version;
         // ファイルの行を先に取る（保存と同じロックの順序：ファイル → 履歴とページの行）。
         await adapter.claim(tx, userId, content, { allowExistingWhiteboards: extractNoteWhiteboardPageIds(current.blocks) });
+        // The privacy check locks page rows until commit, so it must follow the file claim.
+        if (requirePrivate && !await isPrivatePage(tx, userId, current.id)) throw new ReviewRequired();
         // 上書きする直前の状態を履歴に残す。この後の書き込みが失敗して巻き戻れば、履歴も一緒に消える。
         const snapshot = await adapter.snapshot(tx, current);
         const revisionId = await createRevision(tx, { noteId: current.id, userId, reason: "AI_EDIT", ...snapshot, version, kind: row.pageKind });
@@ -360,6 +364,7 @@ export async function applyProposal(userId: string, id: string, { auto = false, 
   } catch (error) {
     if (error instanceof Conflict) return editConflict(userId, row, edit!.pageId);
     // 自動適用だけが通る（画面には出ない、モデルへの結果）。提案は待確認のまま残る。
+    if (error instanceof ReviewRequired) return fail(409, msg("Smart approval requires review on publicly shared pages."));
     if (error instanceof Locked) return fail(409, msg("The page was locked, so the change was not applied automatically."));
     if (error instanceof NoteValidationError) return fail(error.status, error.message);
     throw error;

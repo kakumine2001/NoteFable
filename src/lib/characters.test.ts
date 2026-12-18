@@ -305,3 +305,11 @@ describe("character semantic state machine", () => {
     }
   });
 });
+
+it("gives the resting page assistant a pencil without changing other idle avatars", () => {
+  for (const characterId of CHARACTER_IDS) {
+    const render = (layout: "fab" | "icon") => renderToStaticMarkup(createElement(CharacterGraphic, { characterId, layout }));
+    expect(render("fab")).toContain('data-prop="pencil"');
+    expect(render("icon")).not.toContain("data-prop=");
+  }
+});

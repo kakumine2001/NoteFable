@@ -137,6 +137,7 @@ export const thServer: Record<string, string> = {
   "Project not found. Please choose another project.": "ไม่พบโปรเจกต์ กรุณาเลือกโปรเจกต์อื่น",
   "Prompt is required.": "กรุณากรอกคำอธิบาย",
   "Prompt is too long.": "คำอธิบายยาวเกินไป",
+  "Smart approval requires review on publicly shared pages.": "โหมดอนุมัติอัจฉริยะกำหนดให้คุณตรวจสอบการเปลี่ยนแปลงในหน้าที่แชร์แบบสาธารณะ",
   "Proposal not found.": "ไม่พบข้อเสนอการแก้ไข",
   "Proposed edits to “{title}”": "เสนอการแก้ไขสำหรับ “{title}”",
   "Proposed new note “{title}”": "เสนอโน้ตใหม่ “{title}”",

@@ -85,17 +85,14 @@
 .notes-page-header.has-cover .notes-header-inner { padding-top: 0; }
 .notes-icon-wrap { position: relative; width: fit-content; }
 .notes-icon {
-  display: grid; width: 78px; height: 78px; place-items: center; margin-inline-start: -4px;
-  border-radius: 4px; font-size: 70px; line-height: 1; transition: background-color 120ms ease;
+  display: grid; width: 84px; height: 84px; place-items: center; margin-inline-start: -4px;
+  border-radius: 12px; font-size: 76px; line-height: 1; transition: background-color 120ms ease;
   font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
 }
 .notes-icon:not(:disabled):hover { background: var(--notes-hover); }
 /* アップロード画像のアイコン。絵文字と同じ大きさ（1em 四方）で、どこでも絵文字と並ぶ。 */
 .note-icon-image { display: inline-block; width: 1em; height: 1em; border-radius: 3px; object-fit: cover; vertical-align: -0.12em; }
 .notes-icon .note-icon-image { width: 0.92em; height: 0.92em; border-radius: 6px; }
-.emoji-picker-tabs { padding: 6px 8px 0; }
-.emoji-picker-upload { min-height: 180px; justify-content: center; }
-.emoji-picker-upload .emoji-picker-upload-remove { border: 0; color: var(--notes-muted); }
 .notes-page-header.has-cover .notes-icon-wrap { margin-top: -42px; }
 .notes-header-controls {
   display: flex; min-height: 28px; flex-wrap: wrap; gap: 2px; margin-block: 4px; margin-inline: -8px 0;
@@ -108,9 +105,9 @@
 }
 .notes-header-controls button:hover { background: var(--notes-hover); color: var(--notes-muted); }
 .notes-title {
-  display: block; width: 100%; padding: 3px 2px; margin: 0 0 4px; border: 0; outline: 0;
+  display: block; width: 100%; padding: 3px 2px; margin: 0 0 14px; border: 0; outline: 0;
   resize: none; overflow: hidden; background: transparent;
-  font-size: 40px; font-weight: 750; letter-spacing: -0.03em; line-height: 1.2; color: var(--nf-ink);
+  font-size: 40px; font-weight: 740; letter-spacing: -0.025em; line-height: 1.2; color: var(--nf-ink);
 }
 .notes-title::placeholder { color: var(--notion-faint); }
 
@@ -123,28 +120,7 @@
 @media (prefers-reduced-motion: reduce) {
   .notes-popover { animation: none !important; }
 }
-.notes-icon-picker { top: calc(100% + 4px); inset-inline-start: 0; width: min(408px, calc(100vw - 32px)); }
 .notes-cover-picker { inset-inline-end: max(24px, calc((100% - 708px) / 2)); top: calc(100% - 4px); width: min(420px, calc(100vw - 32px)); }
-.notes-picker-bar {
-  display: flex; min-height: 36px; align-items: center; justify-content: space-between; padding-inline: 12px 8px;
-  border-bottom: 1px solid rgba(var(--notion-ink-rgb), 0.09); font-size: 14px; font-weight: 500; color: var(--notes-text);
-}
-.notes-picker-bar button {
-  display: inline-flex; height: 28px; align-items: center; gap: 4px; padding: 0 8px;
-  border-radius: 4px; font-size: 13px; font-weight: 400; color: var(--notes-muted);
-}
-.notes-picker-bar button:hover { background: var(--notes-hover); }
-.full-emoji-picker { --emoji-picker-height: min(380px, var(--emoji-picker-available-height, calc(100dvh - 100px))); width: 100%; }
-.full-emoji-picker .EmojiPickerReact {
-  --epr-bg-color: var(--notion-surface);
-  --epr-hover-bg-color: var(--notes-hover);
-  --epr-text-color: var(--notes-text);
-  --epr-category-label-text-color: var(--notes-muted);
-  --epr-emoji-size: 24px;
-  border: 0; border-radius: 0; font-family: inherit;
-}
-.emoji-picker-current { font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
-.emoji-picker-loading { display: grid; height: min(416px, calc(100dvh - 64px)); place-items: center; color: var(--notes-muted); font-size: 14px; }
 .notes-cover-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 10px 12px 12px; }
 .notes-cover-grid button { height: 56px; border-radius: 4px; transition: opacity 120ms ease; }
 .notes-cover-grid button:hover { opacity: 0.85; }
@@ -404,7 +380,6 @@ dialog.signin-dialog { position: relative; width: min(calc(100% - 2rem), 25rem);
 .profile-name-input:focus { border-color: var(--notion-blue); outline: 2px solid rgba(35, 131, 226, 0.2); }
 .profile-email { margin-top: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--notion-muted); }
 .profile-emoji { margin: 10px -14px 0; border-top: 1px solid var(--notion-border); }
-.profile-emoji .full-emoji-picker { --emoji-picker-height: min(320px, calc(100dvh - 220px)); }
 .profile-error { margin-top: 10px; font-size: 12px; color: #b91c1c; }
 .profile-editor { margin: 10px -14px 0; border-top: 1px solid var(--notion-border); }
 .profile-editor .profile-emoji { margin: 0; border-top: 0; }
@@ -461,7 +436,7 @@ dialog.signin-dialog { position: relative; width: min(calc(100% - 2rem), 25rem);
 .notes-block-editor .bn-editor { padding-inline: 0; font-size: 16px; line-height: 1.5; color: var(--notes-text); }
 .notes-block-editor .bn-editor ::selection { background: rgba(35, 131, 226, 0.28); }
 .notes-block-editor .bn-block-content { padding: 3px 2px; }
-.notes-block-editor .bn-block-outer + .bn-block-outer { margin-top: 1px; }
+.notes-block-editor .bn-block-outer + .bn-block-outer { margin-top: 3px; }
 /* 段組み（note-columns.ts）。段の間は Notion と同じくらいの余白にし、段の中のブロックは段の幅いっぱいに使う。
    段の左の余白を広めに取り、ブロックのハンドル（左に出る）が境目（幅の調整）と重ならないようにする。
    狭い画面（スマホ・App の埋め込み）では段を縦に積む。幅の調整はそのとき無効（note-columns.ts が flex-direction を見る）。 */
@@ -474,7 +449,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   .notes-block-editor .bn-block-column-list { flex-direction: column; }
   .notes-block-editor .bn-block-column-list > .bn-block-column { flex-grow: 1 !important; padding: 0; overflow-x: visible; }
 }
-.notes-block-editor .bn-inline-content { line-height: 1.5; }
+.notes-block-editor .bn-inline-content { line-height: 1.6; }
 /* Resolve punctuation from the text, but keep wrapped lines next to RTL list markers. */
 [dir="rtl"] .notes-block-editor .bn-block-content:not([data-text-alignment]) .bn-inline-content:not(code) { text-align: right; }
 [dir="rtl"] .notes-block-editor .bn-inline-content:not(code),
@@ -526,12 +501,12 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 
 /* コードブロック（Notion 風）: 薄いベージュ地・広い余白・角丸 10px。言語とコピーはホバーした時だけ右上に出す。
    BlockNote 自身の CSS は同じ詳細度で後から読み込まれるため、必ず .bn-block-content まで含めて指定する。 */
-.notes-block-editor .bn-block-content[data-content-type="codeBlock"] { direction: ltr; text-align: left; margin: 4px 0; padding: 0; border-radius: 10px; background: var(--notes-code-bg); color: var(--notes-text); }
+.notes-block-editor .bn-block-content[data-content-type="codeBlock"] { direction: ltr; text-align: left; margin: 9px 0; padding: 0; border-radius: 10px; background: var(--notes-code-bg); color: var(--notes-text); }
 .notes-block-editor .bn-block-content[data-content-type="codeBlock"] > pre {
-  width: 100%; margin: 0; padding: 32px 16px 32px 32px; border-radius: 10px;
+  width: 100%; margin: 0; padding: 40px clamp(18px, 3vw, 28px) 24px; border-radius: 10px;
   background: transparent; color: var(--notes-text);
   font-family: SFMono-Regular, Menlo, Consolas, "Liberation Mono", var(--font-geist-mono), monospace;
-  font-size: 85%; line-height: 1.5; tab-size: 2; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-size: 88%; line-height: 1.6; tab-size: 2; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .notes-block-editor .bn-block-content[data-content-type="codeBlock"] > pre code { color: inherit; background: none; font: inherit; }
 
@@ -694,31 +669,41 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 .notes-editor-tail { display: block; width: 100%; min-height: 180px; background: transparent; border: 0; cursor: text; }
 
 /* ブロック左の「+」と「⋮⋮」ハンドル */
-.notes-block-editor .bn-side-menu { gap: 0; }
-.notes-block-editor .bn-side-menu .bn-ak-button {
-  display: grid; width: 24px; height: 24px; place-items: center; padding: 0; border-radius: 4px;
-  background: transparent; box-shadow: none; color: rgba(var(--notion-ink-rgb), 0.35);
+.notes-block-editor .bn-side-menu { gap: 1px; }
+@media (prefers-reduced-motion: no-preference) {
+  .notes-block-editor .bn-side-menu { animation: motion-fade-in 100ms ease-out; }
+  .notes-block-editor .bn-side-menu .bn-ak-button { transition: background-color 100ms, color 100ms; }
 }
-.notes-block-editor .bn-side-menu .bn-ak-button:hover { background: var(--notes-hover); color: rgba(var(--notion-ink-rgb), 0.65); }
-.notes-block-editor .bn-side-menu .bn-ak-button svg { width: 18px; height: 18px; }
+.notes-block-editor .bn-side-menu .bn-ak-button {
+  display: grid; width: 28px; height: 28px; place-items: center; padding: 0; border-radius: 6px;
+  background: transparent; box-shadow: none; color: rgba(var(--notion-ink-rgb), 0.52);
+}
+.notes-block-editor .bn-side-menu .bn-ak-button:is(:hover, :focus-visible, :active) { background: var(--notes-hover); color: var(--notes-text); }
+.notes-block-editor .bn-side-menu .bn-ak-button svg { width: 20px; height: 20px; }
 
 /* スラッシュメニュー */
 .notes-slash-menu {
-  width: 324px; max-height: min(40vh, 360px); overflow-y: auto; padding: 4px 0;
-  border-radius: 10px; background: var(--notion-surface); box-shadow: rgba(15, 15, 15, 0.05) 0 0 0 1px, rgba(15, 15, 15, 0.1) 0 3px 6px, rgba(15, 15, 15, 0.2) 0 9px 24px;
+  width: min(368px, 100vw - 24px); max-height: min(46dvh, 416px); overflow-y: auto; padding: 6px;
+  scrollbar-width: thin; overscroll-behavior: contain;
+  border-radius: 12px; background: var(--notion-surface);
+  box-shadow: 0 0 0 1px var(--notion-border), 0 3px 8px #14161b0a, 0 10px 32px #14161b1a;
   font-family: var(--font-ui); color: rgb(var(--notion-ink-rgb));
 }
-.notes-slash-group { padding: 6px 14px 4px; font-size: 12px; font-weight: 500; color: rgba(var(--notion-ink-rgb), 0.65); }
+.notes-slash-group { padding: 7px 10px; font-size: 13px; font-weight: 500; color: var(--notion-muted); }
+.notes-slash-menu > div:not(:first-child) > .notes-slash-group { border-top: 1px solid var(--notion-border); margin-top: 6px; padding-top: 12px; }
 .notes-slash-item {
-  display: flex; width: calc(100% - 8px); height: 28px; align-items: center; gap: 8px; margin: 0 4px; padding-inline: 8px 10px;
-  border-radius: 6px; font-size: 14px; text-align: start; color: inherit;
+  display: flex; width: 100%; min-height: 37px; align-items: center; gap: 11px; padding-inline: 10px;
+  border-radius: 7px; font-size: 15px; text-align: start; color: inherit; scroll-margin-block: 6px;
+}
+@media (pointer: coarse) {
+  .notes-slash-item { min-height: 44px; font-size: 16px; }
 }
 .notes-slash-item:hover { background: rgba(var(--notion-ink-rgb), 0.06); }
 .notes-slash-item[aria-selected="true"] { background: rgba(var(--notion-ink-rgb), 0.08); }
 .notes-slash-icon { display: grid; width: 20px; flex-shrink: 0; place-items: center; color: rgba(var(--notion-ink-rgb), 0.75); }
-.notes-slash-icon svg { width: 18px; height: 18px; }
+.notes-slash-icon svg { width: 20px; height: 20px; }
 .notes-slash-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.notes-slash-hint { flex-shrink: 0; font-size: 12px; color: rgba(var(--notion-ink-rgb), 0.45); font-family: var(--font-geist-mono), monospace; }
+.notes-slash-hint { flex-shrink: 0; font-size: 13px; color: var(--notion-muted); font-family: var(--font-geist-mono), monospace; }
 .notes-slash-empty { padding: 6px 14px; font-size: 14px; color: rgba(var(--notion-ink-rgb), 0.45); }
 
 /* ブロックメニュー・書式ツールバー（BlockNote 標準の青いハイライトを Notion の灰色に置き換える） */
@@ -758,7 +743,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 @media (width < 40rem) {
   .notes-column { padding-inline: 24px; }
   .notes-header-inner { padding-top: 48px; }
-  .notes-title { font-size: 32px; }
+  .notes-title { font-size: 32px; margin-bottom: 10px; }
   .notes-icon { width: 60px; height: 60px; font-size: 52px; }
   .notes-page-header.has-cover .notes-icon-wrap { margin-top: -32px; }
   .notes-header-controls { opacity: 1; }
@@ -4709,7 +4694,7 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 }
 
 /* アップロード進行中の空ブロック。言語はエディターの装飾から受け取る。 */
-.notes-block-editor [data-note-upload] > .bn-file-block-content-wrapper { display: none; }
+.notes-block-editor [data-note-upload] > :is(.bn-file-block-content-wrapper, .bn-block-content) { display: none; }
 .notes-block-editor [data-note-upload]::before {
   content: attr(data-note-upload);
   /* BlockNote's empty-line placeholder normally occupies zero height. */
@@ -6895,6 +6880,67 @@ body.notes-touch-block-dragging .bn-ak-toolbar {
   box-shadow: inset 0 0 0 3px rgba(100, 160, 255, 0.45);
   pointer-events: none;
 }
+/* Keep selection and drag targets on the picture, away from its caption. */
+.notes-block-editor .notes-image { max-width: 100%; min-width: 0; }
+.notes-block-editor .notes-image .bn-file-name { overflow-wrap: anywhere; }
+.notes-block-editor .notes-image .bn-visual-media { border-radius: 6px; }
+.notes-block-editor .notes-image .bn-file-caption {
+  width: 100%; min-width: 0; contain: inline-size; padding: 5px 2px 0;
+  font-size: 14px; line-height: 1.5; color: var(--notion-muted); text-align: start;
+}
+.notes-image .bn-file-caption :is(button, textarea) {
+  display: block; width: 100%; padding: 0; margin: 0; font: inherit;
+  text-align: inherit; background: transparent; color: inherit; cursor: text;
+  white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+}
+.notes-image .bn-file-caption textarea {
+  resize: none; field-sizing: content; min-height: 1.5em; max-height: 40vh;
+  color: var(--notion-text); outline: none; scroll-margin-block: 48px;
+}
+.notes-block-editor .ProseMirror-selectednode > .bn-block-content > .notes-image::after { content: none; }
+.notes-block-editor .bn-block-outer[data-media-selected] > .bn-block > .bn-react-node-view-renderer > .bn-block-content > .notes-image > :first-child {
+  outline: 2px solid var(--notion-blue); outline-offset: 1px; border-radius: 6px;
+}
+.notes-block-editor .notes-image .bn-resize-handle {
+  display: grid; place-items: center; width: min(40px, 50%); height: min(52px, 100%);
+  background: transparent; border: 0; padding: 0; border-radius: 8px;
+  opacity: 0; pointer-events: none; touch-action: none; cursor: ew-resize;
+}
+.notes-block-editor .notes-image .bn-resize-handle.is-left { left: -7px; }
+.notes-block-editor .notes-image .bn-resize-handle.is-right { right: -7px; }
+.notes-image .bn-resize-handle::before {
+  content: ""; width: 6px; height: min(36px, 80%); border-radius: 8px;
+  background: rgba(30, 32, 35, 0.68); border: 1px solid rgba(255,255,255,0.92);
+  box-shadow: 0 1px 4px rgba(0,0,0,0.22);
+}
+.notes-image .bn-resize-handle:is(:hover, :active, :focus-visible)::before { background: var(--notion-blue); }
+.notes-block-editor .bn-block-outer[data-media-selected] > .bn-block > .bn-react-node-view-renderer > .bn-block-content > .notes-image .bn-resize-handle,
+.notes-block-editor .notes-image .bn-resize-handle:is(:focus-visible, :active) { opacity: 1; pointer-events: auto; }
+@media (hover: hover) {
+  .notes-block-editor .notes-image .bn-visual-media-wrapper:hover .bn-resize-handle { opacity: 1; pointer-events: auto; }
+}
+.notes-media-toolbar.is-image { gap: 1px; border-radius: 10px; padding: 3px; }
+.notes-media-toolbar.is-image .notes-media-toolbar-btn { width: 32px; height: 32px; border-radius: 6px; }
+.notes-media-toolbar.is-image .notes-media-toolbar-btn.is-caption {
+  flex: 0 1 auto; min-width: 0; width: auto; gap: 6px; padding-inline: 8px;
+  font-size: 13px; font-weight: 500; white-space: nowrap;
+}
+.notes-media-toolbar-btn.is-caption svg { flex: none; }
+.notes-media-toolbar-btn.is-caption span { overflow: hidden; text-overflow: ellipsis; }
+.notes-media-popover.is-more { width: min(220px, calc(100vw - 24px)); padding: 5px; }
+.notes-media-popover.is-more button {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 6px 9px;
+  border-radius: 7px; font-size: 14px; text-align: start; cursor: pointer;
+}
+.notes-media-popover.is-more button svg { flex: none; }
+.notes-media-popover.is-more button:is(:hover, :focus-visible) { background: var(--notion-hover); }
+.notes-media-popover.is-more .is-danger { color: var(--nf-error-text); }
+.notes-media-popover.is-more .is-danger:is(:hover, :focus-visible) { background: var(--nf-error-bg); }
+@media (pointer: coarse) {
+  .notes-media-toolbar.is-image .notes-media-toolbar-btn { width: 42px; height: 42px; }
+  .notes-media-popover.is-more button { min-height: 44px; }
+  .notes-image .bn-file-caption textarea { font-size: 16px; }
+}
 .notes-media-toolbar {
   position: fixed;
   z-index: 40;
@@ -6915,7 +6961,7 @@ body.notes-touch-block-dragging .bn-ak-toolbar {
 }
 .notes-media-toolbar::-webkit-scrollbar { display: none; }
 :root[data-theme="dark"] .notes-media-toolbar {
-  box-shadow: var(--notes-menu-shadow);
+  box-shadow: var(--notion-shadow);
 }
 .notes-media-toolbar-btn {
   display: inline-flex;
@@ -6957,7 +7003,7 @@ body.notes-touch-block-dragging .bn-ak-toolbar {
   animation: motion-fade-in 120ms ease-out both;
 }
 :root[data-theme="dark"] .notes-media-popover {
-  box-shadow: var(--notes-menu-shadow);
+  box-shadow: var(--notion-shadow);
 }
 .notes-media-popover-form {
   display: flex;

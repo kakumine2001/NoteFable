@@ -137,6 +137,7 @@ export const deServer: Record<string, string> = {
   "Project not found. Please choose another project.": "Projekt nicht gefunden. Bitte wähle ein anderes Projekt aus.",
   "Prompt is required.": "Eine Beschreibung ist erforderlich.",
   "Prompt is too long.": "Die Beschreibung ist zu lang.",
+  "Smart approval requires review on publicly shared pages.": "Bei intelligenter Freigabe musst du Änderungen an öffentlich geteilten Seiten prüfen.",
   "Proposal not found.": "Vorschlag nicht gefunden.",
   "Proposed edits to “{title}”": "Änderungen an „{title}“ vorgeschlagen",
   "Proposed new note “{title}”": "Neue Notiz „{title}“ vorgeschlagen",

@@ -279,6 +279,7 @@ export class PageDrafts {
     const result: Initial = initial.kind === "EDIT"
       ? { kind: "EDIT", page: initial.page, confirm: initial.confirm, draft: {
         ...common, changes: common.changes ?? [],
+        smartSafe: steps.every(step => "smartSafe" in step && step.smartSafe === true),
         title: initial.page.title === page.title ? undefined : { before: initial.page.title, after: page.title },
       } }
       : { kind: "CREATE", draft: {

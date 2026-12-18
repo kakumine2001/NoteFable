@@ -2,6 +2,8 @@
 
 > 目录：`mobile/ios/`。Bundle ID `com.kakumine.notefable`，最低 iOS 17，iPhone 与 iPad 使用同一构建。PR 检查、TestFlight 自动上传和签名见 [ios.md](ios.md)；目录约定和本机命令见 [mobile/ios/README.md](../../mobile/ios/README.md)。
 
+嵌入的笔记编辑器与网页共用图片说明、缩放、表情面板、执笔角色和三档 AI 修改权限。手机上用系统选择器切换权限，打开自动执行仍需确认。原生编辑栏显示时隐藏悬浮入口。原生导航和原生选择器继续用系统 Emoji，数据保持 Unicode。详见 [笔记编辑器](notes-flow.md)。
+
 ## 定位
 
 iOS 客户端与网页、Android 共享同一套后端 API、数据模型、核心业务能力与 17 语言文案（`Core/` 逻辑层尽量与 Android 保持对照便于同步维护），但 **UI 与交互按 iOS 原生独立设计**，不照搬网页或 Android 界面：

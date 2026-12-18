@@ -1149,6 +1149,7 @@ export function useNoteBlockSelection({
           !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey &&
           targetEl && !isBlockedElement(targetEl) &&
           editorWrapRef.current?.contains(targetEl) &&
+          !editorWrapRef.current.querySelector("[data-media-selected]") &&
           !document.querySelector("#bn-suggestion-menu, .notes-math-popover")
         ) {
           try {

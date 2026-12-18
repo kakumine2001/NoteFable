@@ -1,3 +1,5 @@
+import { routineEdit } from "./smart-approval";
+import type { AutoApply } from "@/lib/ai-auto-apply";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma } from "@/generated/prisma/client";
 import { listProjectSummaries } from "@/lib/chat-project-api";
@@ -141,7 +143,7 @@ export function pageToolDefinitions({ vision = false }: { vision?: boolean } = {
 }
 
 // ツールを実行するときの文脈。userId・sessionId はサーバーのセッションのもので、モデルの入力からは決して取らない。
-// autoApply は AI パネルの「自動適用」（提案をすぐ適用する）。vision はモデルが画像を読めるか。
+// Smart approval requires every retained draft step to be routine.
 // autoApply は AI パネルの「自動適用」。編集はそのパネルのページ（panelPageId）だけ、ロックしていなければすぐ適用する。
 // ほかのページへの編集は、自動適用のときも待確認の提案のまま。新しいページは、最上位かパネルのページの中・そのプロジェクトの中ならすぐ作る。
 // signal は、回答がこのツールを待つのをやめた（停止・期限・切断のあと、待つ上限を過ぎた）合図。そのあとにできた提案は
@@ -152,7 +154,7 @@ export type ToolContext = AdapterContext & {
   replacement?: DraftRef;
   rankContext?: ContextRanker;
   reviewDraft?: (draft: AdapterPage, original: AdapterPage | null, signal?: AbortSignal) => Promise<string | null>;
-  autoApply?: boolean;
+  autoApply?: AutoApply;
   panelPageId?: string;
   vision?: boolean;
   imageBudget?: PageImageBudget;
@@ -617,7 +619,8 @@ async function saveAndMaybeApply(
   let result: Awaited<ReturnType<typeof applyProposal>>;
   try {
     result = await applyProposal(ctx.userId, view.id, {
-      auto: true, ...(view.kind === "create_proposal" && (view.parentId || view.projectId) ? { panelPageId: ctx.panelPageId } : {}),
+      auto: true, ...(ctx.autoApply === "smart" ? { requirePrivate: true } : {}),
+      ...(view.kind === "create_proposal" && (view.parentId || view.projectId) ? { panelPageId: ctx.panelPageId } : {}),
     });
   } catch (error) {
     console.error("Failed to auto-apply a page proposal", error);
@@ -637,7 +640,7 @@ function proposalResult(kind: "edit" | "create", outcome: { applied: boolean; fa
     return JSON.stringify({
       status: "applied", applied: true,
       message: kind === "edit"
-        ? "The change was applied right away because the user turned on auto-apply. The user can undo it from the card. Briefly say what you changed."
+        ? "The change was applied right away under the user's approval settings. The user can undo it from the card. Briefly say what you changed."
         : "The page was created right away. The user can undo it from the card (it moves to Trash). Briefly say what you created.",
     });
   }
@@ -719,6 +722,7 @@ async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext, a
     if (draft.copiedFiles?.length) await discardStoredFiles(draft.copiedFiles);
     return toolError("Only independent pen strokes can replace a draft after a concurrent board edit.", msg("Page changed since it was read"));
   }
+  if (ctx.autoApply === "smart") draft.smartSafe = routineEdit(page, draft, raw);
   if (staging) return staging.stage(adapter, { kind: "EDIT", page, draft, confirm: confirm || appendOnly }, ctx.signal, ctx.replacement);
   return publishEdit(ctx, page, draft);
 }
@@ -728,9 +732,10 @@ async function publishEdit(ctx: ToolContext, page: AdapterPage, draft: EditDraft
   const own = Boolean(ctx.autoApply && ctx.panelPageId === page.id);
   const skipped = ctx.autoApply
     ? (!own ? "Auto-apply only changes the page the user has open, so this edit to another page waits for the user to apply it."
-      : page.locked ? "The page is locked, so the edit was not applied automatically and waits for the user to apply it." : undefined)
+      : page.locked ? "The page is locked, so the edit was not applied automatically and waits for the user to apply it."
+      : ctx.autoApply === "smart" && !draft.smartSafe ? "Smart approval requires the user to review this edit." : undefined)
     : undefined;
-  const outcome = await saveAndMaybeApply(ctx, { kind: "EDIT", pageKind: page.kind, page, draft }, own && !page.locked, skipped, submission);
+  const outcome = await saveAndMaybeApply(ctx, { kind: "EDIT", pageKind: page.kind, page, draft }, own && !skipped, skipped, submission);
   if (!outcome) return answerStopped();
   return {
     content: withResultDetails(proposalResult("edit", outcome), draft.summary, outcome, page.id),
@@ -787,11 +792,13 @@ async function publishCreate(adapter: PageAdapter, draft: CreateDraft, ctx: Tool
     throw error;
   };
   const { parent, project } = await resolveCreatePlacement(ctx.userId, draft, adapter.kind).catch(discardOnError);
-  const autoAllowed = ctx.autoApply && !direct ? await autoApplyCreateAllowed(prisma, ctx, parent, project?.id ?? null).catch(discardOnError) : true;
-  const skipped = ctx.autoApply && !direct && !autoAllowed
-    ? "Auto-apply only creates pages at the Workspace root or inside the page the user has open (or its project), so this new page waits for the user to apply it."
-    : undefined;
-  const apply = direct || Boolean(ctx.autoApply && autoAllowed);
+  let skipped: string | undefined;
+  if (ctx.autoApply === "smart") {
+    skipped = "Smart approval requires the user to review new pages.";
+  } else if (ctx.autoApply && !direct && !await autoApplyCreateAllowed(prisma, ctx, parent, project?.id ?? null).catch(discardOnError)) {
+    skipped = "Auto-apply only creates pages at the Workspace root or inside the page the user has open (or its project), so this new page waits for the user to apply it.";
+  }
+  const apply = !skipped && (direct || ctx.autoApply === true);
   const outcome = await saveAndMaybeApply(ctx, {
     kind: "CREATE", pageKind: adapter.kind, draft, parentTitle: parent?.title, projectId: project?.id, projectName: project?.name,
   }, apply, skipped, submission);

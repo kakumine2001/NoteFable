@@ -1,8 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isEmojiIcon } from "./emoji-icon";
 import emojiData from "emoji-picker-react/data/emojis-en";
 
-describe("isEmojiIcon", () => {
+describe.each([true, false])("isEmojiIcon (Intl.Segmenter: %s)", (supported) => {
+  if (!supported) {
+    beforeEach(() => { vi.stubGlobal("Intl", Object.create(Intl, { Segmenter: { value: undefined } })); });
+    afterEach(() => { vi.unstubAllGlobals(); });
+  }
   it("accepts every picker emoji and skin-tone variation", () => {
     for (const item of Object.values(emojiData.emojis).flat()) {
       for (const unified of [item.u, ...(item.v ?? [])]) {

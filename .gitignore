@@ -60,5 +60,8 @@ __pycache__/
 # whiteboard fonts and pdf.js worker copied from node_modules (scripts/copy-whiteboard-assets.mjs)
 /public/whiteboard/
 
+# local emoji SVGs generated from @iconify-json/twemoji (scripts/copy-emoji-assets.mjs)
+/public/emoji/
+
 # Live AI eval reports (evals/harness/report.ts)
 /evals/results/

@@ -137,6 +137,7 @@ export const trServer: Record<string, string> = {
   "Project not found. Please choose another project.": "Proje bulunamadı. Lütfen başka bir proje seçin.",
   "Prompt is required.": "Açıklama girilmelidir.",
   "Prompt is too long.": "Açıklama çok uzun.",
+  "Smart approval requires review on publicly shared pages.": "Akıllı onay modunda herkese açık sayfalardaki değişiklikleri incelemeniz gerekir.",
   "Proposal not found.": "Öneri bulunamadı.",
   "Proposed edits to “{title}”": "“{title}” için düzenleme önerildi",
   "Proposed new note “{title}”": "Yeni “{title}” notu önerildi",

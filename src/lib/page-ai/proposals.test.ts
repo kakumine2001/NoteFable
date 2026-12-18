@@ -61,6 +61,11 @@ vi.mock("@/lib/prisma", () => {
     $executeRaw: async () => 0,
     $queryRaw: async (query: { sql: string; values: unknown[] }) => {
       db.rawQueries.push({ sql: query.sql, values: [...query.values] });
+      if (query.sql.includes("WITH RECURSIVE chain AS")) {
+        const [id, userId] = query.values;
+        const current = db.pages.find(row => row.id === id && row.userId === userId && row.deletedAt === null);
+        return current ? [current, ...db.pages.filter(row => row.id === current.parentId)] : [];
+      }
       if (query.sql.includes('"ChatProject"')) {
         const [id, userId] = query.values;
         return db.projects.filter(project => project.id === id && project.userId === userId);
@@ -592,6 +597,27 @@ describe("auto-apply and undo", () => {
     expect(await undoProposal("u1", view.id)).toMatchObject({ ok: false, httpStatus: 409 });
     expect(db.pages[0].deletedAt).toBeNull();
     expect(db.proposals[0].status).toBe("APPLIED");
+  });
+
+  it("locks the full share path and refuses smart edits with an incomplete ancestor chain", async () => {
+    const pageId = seedPage({ parentId: "moved-away" });
+    const view = await saveProposal("u1", "s1", edit(pageId, 3));
+    expect(await applyProposal("u1", view.id, { auto: true, requirePrivate: true })).toMatchObject({ ok: false, httpStatus: 409 });
+    expect(db.rawQueries.some(query => query.sql.includes("FOR UPDATE OF p"))).toBe(true);
+    expect(db.proposals[0].status).toBe("PENDING");
+    expect(db.revisions).toHaveLength(0);
+  });
+
+  it.each(["direct", "inherited"])("rechecks %s public sharing at smart apply and rolls back the claim", async via => {
+    const pageId = seedPage({ parentId: "parent" });
+    db.pages.push({ id: "parent", userId: "u1", kind: "note", deletedAt: null });
+    const view = await saveProposal("u1", "s1", edit(pageId, 3));
+    Object.assign(db.pages[via === "direct" ? 0 : 1], { shareEnabled: true, shareToken: "shared", shareIncludeSubpages: true });
+    expect(await applyProposal("u1", view.id, { auto: true, requirePrivate: true })).toMatchObject({ ok: false, httpStatus: 409 });
+    expect(db.proposals[0].status).toBe("PENDING");
+    expect(db.revisions).toHaveLength(0);
+    expect(db.pages[0].version).toBe(3);
+    expect(await applyProposal("u1", view.id)).toMatchObject({ ok: true });
   });
 
   it("does not auto-apply to a page that was locked while the change was being prepared", async () => {

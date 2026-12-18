@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { EmojiGlyph } from "@/components/emoji-glyph";
 import type { AccountUser } from "@/lib/user-profile";
 
 // 利用者の顔。自分で選んだ絵文字があればそれ、なければ Google の写真、写真が出ないときは名前の頭文字。
@@ -19,7 +20,7 @@ export function UserAvatar({ user, size = 24 }: { user: Pick<AccountUser, "avata
     );
   }
   if (user.icon) {
-    return <span className="user-avatar is-emoji" style={{ ...style, fontSize: Math.round(size * 0.62) }} aria-hidden="true">{user.icon}</span>;
+    return <span className="user-avatar is-emoji" style={{ ...style, fontSize: Math.round(size * 0.62) }} aria-hidden="true"><EmojiGlyph emoji={user.icon} /></span>;
   }
   if (user.image && !brokenImages.has(user.image)) {
     return (

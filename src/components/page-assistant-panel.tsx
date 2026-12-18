@@ -49,7 +49,8 @@ import { PageKindIcon } from "@/components/page-kind-icon";
 import { ProposalHostContext, type ProposalHost } from "@/components/page-proposal";
 import { PAGE_KIND_FEATURES, type PageKind } from "@/lib/page-kinds";
 import { isSelectionId, MAX_SELECTION_IDS, type PageSelection } from "@/lib/page-ai/types";
-import { loadAutoApply, saveAutoApply } from "@/lib/ai-auto-apply";
+import { PageApproval } from "@/components/page-approval";
+import { loadAutoApply, requestedAutoApply, saveAutoApply, type AutoApply } from "@/lib/ai-auto-apply";
 import { drawNoteDiagram } from "@/lib/draw-diagram-jobs";
 import { openSlidesWizard } from "@/lib/slides-wizard-jobs";
 import { AI_CREATION_INTENT_HANDLERS, LazyAttachPageDialog } from "@/lib/lazy-dialogs";
@@ -268,7 +269,7 @@ async function streamChat(
   options: { signal: AbortSignal; isCurrent: () => boolean },
 ): Promise<{ streamFailed: boolean; done: ChatStreamDone | null }> {
   const startedAt = Date.now();
-  const canAutoApply = body.get("autoApply") === "1";
+  const canAutoApply = requestedAutoApply(body);
   try {
     const response = await identityFetch("/api/chat", { method: "POST", body, signal: options.signal });
     if (!options.isCurrent()) {
@@ -367,7 +368,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   const editable = PAGE_KIND_FEATURES[pageKind].aiEdit;
   const canAutoApply = editable && !pageLocked;
   // 「自動適用」はこのブラウザに種類ごとに覚える。既定は「提案 → 確認」。
-  const [autoApply, setAutoApply] = useState(false);
+  const [autoApply, setAutoApply] = useState<AutoApply>(false);
   useEffect(() => { queueMicrotask(() => setAutoApply(loadAutoApply(pageKind))); }, [pageKind]);
   const autoApplyOn = canAutoApply && autoApply;
   const [messages, setMessages] = useState<Message[]>([]);
@@ -1417,7 +1418,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     body.append("noteId", noteId);
     if (activeSelection || activeIds.length) body.append("noteSelection", "1");
     if (activeIds.length) body.append("selectionIds", JSON.stringify(activeIds));
-    if (autoApplyOn) body.append("autoApply", "1");
+    if (autoApplyOn) body.append("autoApply", autoApplyOn === "smart" ? "smart" : "1");
     if (target) body.append("sessionId", target);
     if (tickets.length) body.append("uploads", JSON.stringify(tickets));
     if (sentPages.length) body.append("pages", JSON.stringify(sentPages.map((page) => page.id)));
@@ -1634,6 +1635,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
         {loadingChat ? <p className="note-ai-history-empty" role="status">{t("Loading…")}</p> : messages.length === 0 ? (
           <div className="note-ai-empty">
             <p>{!editable ? t(kindText.readOnly)
+              : autoApplyOn === "smart" ? t("AI applies routine edits automatically. You review deletions, overwrites, and sensitive changes.")
               : autoApplyOn ? t("Tell the AI how to change this page. Its changes are applied right away, and you can undo them.")
               : pageKind === "note" ? t("Tell the AI how to change this note. You review its proposal before anything changes.")
               : t("Tell the AI how to change this page. You review its proposal before anything changes.")}</p>
@@ -1764,22 +1766,10 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
                 onGenerateImage();
               } : undefined} />
             {onModelChange && onReasoningChange && <ModelSelect value={model} reasoning={reasoning} onModelChange={onModelChange} onReasoningChange={onReasoningChange} />}
-            {/* 「自動適用」：モデル選択の隣に置くコンパクトなスイッチ。色だけでなくつまみの位置で ON/OFF が一目で分かる。 */}
-            {canAutoApply && (
-              <button
-                type="button"
-                role="switch"
-                aria-checked={autoApplyOn}
-                className={`note-ai-auto ${autoApplyOn ? "is-active" : ""}`}
-                title={autoApplyOn ? t("Auto-apply is on: AI changes are applied right away. You can undo them.") : t("Auto-apply AI changes (you can undo them)")}
-                onClick={() => { const next = !autoApplyOn; setAutoApply(next); saveAutoApply(pageKind, next); }}
-              >
-                <span className="note-ai-auto-label">{t("Auto-apply")}</span>
-                <span className="note-ai-auto-track" data-on={autoApplyOn} aria-hidden="true">
-                  <span className="note-ai-auto-thumb" />
-                </span>
-              </button>
-            )}
+            {canAutoApply && <PageApproval phone={phone} mode={autoApplyOn} onChange={mode => {
+              setAutoApply(mode);
+              saveAutoApply(pageKind, mode);
+            }} />}
             <VoiceComposerActions
               key={JSON.stringify([noteId, chatId, loadingChat, busy, historyOpen])}
               inputRef={inputRef}

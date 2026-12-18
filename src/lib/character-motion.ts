@@ -86,6 +86,13 @@ export function characterFrame(
     case "idle": {
       const f = 0.5 - 0.5 * cos((t * tau * 1000) / m.floatDurationMs),
         u = t % CharacterTiming.idleAccent;
+      if (fab) {
+        // Keep the pencil in hand between strokes. Hover uses the full writing pose.
+        const tilt = still ? 0 : bell(u, 1.1, 0.38) - 0.4 * bell(u, 1.55, 0.27);
+        add("pencil", 200 + 4 * tilt, 206 - 5 * f, 30 - 8 * tilt, 1.1);
+        dx = 2 * tilt;
+        dy = 3 * tilt;
+      }
       y = -m.floatAmplitude * f;
       angle = m.idleBodyTiltDeg * f;
       accent = m.idleAccentDeg * (bell(u, 1.1, 0.21) - 0.36 * bell(u, 1.42, 0.19) + 0.3 * bell(u, 1.67, 0.15));

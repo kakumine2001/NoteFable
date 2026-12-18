@@ -2,7 +2,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const preloadEmojiLocaleData = vi.hoisted(() => vi.fn(async () => {}));
-const fullPickerRender = vi.hoisted(() => vi.fn(() => "FULL_PICKER"));
+const fullPickerRender = vi.hoisted(() => vi.fn((props?: Record<string, unknown>) => {
+  void props;
+  return "FULL_PICKER";
+}));
 const dynamicFallbackRender = vi.hoisted(() => vi.fn(() => "DYNAMIC_FALLBACK"));
 
 vi.mock("next/dynamic", () => ({
@@ -12,8 +15,8 @@ vi.mock("next/dynamic", () => ({
 }));
 
 vi.mock("@/components/full-emoji-picker", () => ({
-  default: function MockFullEmojiPicker() {
-    return fullPickerRender();
+  default: function MockFullEmojiPicker(props: Record<string, unknown>) {
+    return fullPickerRender(props);
   },
   preloadEmojiLocaleData,
 }));
@@ -22,7 +25,7 @@ vi.mock("@/components/i18n-provider", () => ({
   useT: () => (key: string) => key,
 }));
 
-describe("emoji-picker idle preload", () => {
+describe("emoji-picker", () => {
   beforeEach(() => {
     vi.resetModules();
     preloadEmojiLocaleData.mockClear();
@@ -74,5 +77,45 @@ describe("emoji-picker idle preload", () => {
 
     await expect(preloadEmojiPicker("fr")).resolves.toBeUndefined();
     expect(preloadEmojiLocaleData).toHaveBeenCalledWith("fr");
+  });
+
+  it("renders tidy Emoji/Upload tabs with Remove on the right and no icon library tab or current emoji row", async () => {
+    vi.stubGlobal("window", {});
+    const { EmojiPopover, preloadEmojiPicker } = await import("./emoji-picker");
+    await preloadEmojiPicker("en");
+
+    const html = renderToStaticMarkup(
+      <EmojiPopover className="notes-icon-picker" current="📄" allowUpload onChange={() => {}} onClose={() => {}} />,
+    );
+
+    expect(html).toContain('role="tablist"');
+    expect(html).toContain(">Emoji</button>");
+    expect(html).toContain(">Upload</button>");
+    expect(html).toContain(">Remove</button>");
+    expect(html).not.toContain(">Icons</button>");
+    expect(html).not.toContain("📄");
+    expect(fullPickerRender).toHaveBeenCalledWith(expect.objectContaining({ hideRemove: true }));
+  });
+
+  it("computes wider popover bounds and clamps inside narrow viewports and RTL", async () => {
+    const { floatingPositionFor } = await import("./emoji-picker");
+
+    vi.stubGlobal("window", { innerWidth: 1280, innerHeight: 800 });
+    vi.stubGlobal("document", { documentElement: { dir: "ltr" } });
+    const desktop = floatingPositionFor({ left: 100, right: 140, top: 80, bottom: 112 } as DOMRect);
+    expect(desktop.width).toBe(472);
+    expect(desktop.left).toBe(100);
+    expect(desktop.top).toBe(118);
+
+    vi.stubGlobal("window", { innerWidth: 360, innerHeight: 640 });
+    const narrow = floatingPositionFor({ left: 280, right: 320, top: 80, bottom: 112 } as DOMRect);
+    expect(narrow.width).toBe(336);
+    expect(narrow.left).toBe(12);
+
+    vi.stubGlobal("window", { innerWidth: 1280, innerHeight: 800 });
+    vi.stubGlobal("document", { documentElement: { dir: "rtl" } });
+    const rtl = floatingPositionFor({ left: 600, right: 640, top: 80, bottom: 112 } as DOMRect);
+    expect(rtl.width).toBe(472);
+    expect(rtl.left).toBe(640 - 472);
   });
 });

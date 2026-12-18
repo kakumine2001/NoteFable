@@ -1,3 +1,4 @@
+import type { AutoApply } from "@/lib/ai-auto-apply";
 import { modelPageTitle } from "@/lib/page-title";
 import { rejectedSend } from "@/lib/chat-send-failure";
 import { logHarness, safeErrorFields } from "@/lib/harness-log";
@@ -47,7 +48,7 @@ type InstructionOptions = {
   // 分割表示の通常チャットで、添付したホワイトボード・スライドの選区 ID を添えた場合。
   attachedSelection?: { id: string; title: string; kind: PageKind; ids: string[] } | null;
   // AI パネルの「自動適用」。提案はすぐ適用され、利用者はカードから元に戻せる。
-  autoApply?: boolean;
+  autoApply?: AutoApply;
   // preview_page を渡したか（画像を読めるモデルで、描けるアダプターがあるとき）。
   preview?: boolean;
   // 利用者の画面の言語（発言の言語が分からないときに使う）。
@@ -98,7 +99,9 @@ function buildInstructions({ webSearchMode, linkCount = 0, pageTools = false, im
           "You can search and read the user's own pages (notes, whiteboards and slide decks), kept in their NoteFable Workspace, with the search_notes and read_note tools (search_notes matches by meaning as well as keywords), and browse pages with list_pages and the user's projects with list_projects. Use them when the user refers to their notes, slides, whiteboards or Workspace or asks about personal records, plans, or topics they may have saved there; skip searching for general questions unrelated to their pages, and never guess what a page says.",
           // ワークスペースには 3 種類のページがある。種類ごとの操作はアダプター（src/lib/page-ai/）が持ち、無い種類は読むだけ。
           `The user's Workspace holds three kinds of pages: notes, whiteboards and slide decks. search_notes and list_pages find all of them and show each page's kind; read_note returns structured content for whiteboards (frames, elements with IDs/types/text/groups/page links and arrow/line connections) and slide decks (theme, sections, slides with IDs/layouts, elements with IDs/roles/tables/image descriptions and speaker notes).${editTools.length ? ` Change those only with their own tools: ${editTools.join(", ")} (call read_note first and pass its version. Use precise geometry for drawings and explicit slide placement. Keep automatic layout for semantic diagrams and ordinary slide content).` : ""}${createTools.length ? ` To create new ones, use ${createTools.join(", ")}.` : ""}${readOnly.length ? ` ${capitalize(readOnly.join(" and "))} can't be changed with the tools yet: never try to edit one with propose_note_edit, and tell the user it can't be edited from chat yet.` : ""}`,
-          autoApply
+          autoApply === "smart"
+            ? "To change a note, call read_note first and then propose_note_edit. Smart approval may immediately apply routine additions, formatting or organization on the open, unlocked private page. Deletions, replacements, sensitive changes and new pages require review. Never split up changes to bypass review. Say a change was applied only if the tool result confirms it."
+            : autoApply
             // AI パネルの「自動適用」。提案はすぐ適用され、履歴にも残り、利用者はカードから元に戻せる。
             ? "To change a note, call read_note first and then propose_note_edit. The user turned on auto-apply in this panel: your edits to the page open in this panel (unless it is locked) and new pages at the Workspace root, inside that page or in its project are applied right away (the previous version stays in the page history and the user can undo the change from the card); edits to other pages and new pages elsewhere stay proposals the user applies. Follow each tool result: say a page was changed or created only when the result says it was applied."
             : "To change a note, call read_note first and then propose_note_edit. That only shows the user a proposal to review; the page changes only after they apply it, so never say a page was updated.",

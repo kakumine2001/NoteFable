@@ -2,6 +2,7 @@
 
 import { ChevronRight, MessageSquareText, MoreHorizontal, PanelLeftClose, PenLine, Plus, Search } from "lucide-react";
 import { useRef, useState, useSyncExternalStore } from "react";
+import { EmojiGlyph } from "@/components/emoji-glyph";
 import { FloatingEmojiPopover, floatingPositionFor, usePickerBackToClose, type FloatingPosition } from "@/components/emoji-picker";
 import { useRowIconPress } from "@/lib/row-icon-press";
 import { ReorderRowButton } from "@/components/reorder-row-button";
@@ -273,7 +274,7 @@ export function ChatSidebar({
           }}
         >
           {session.icon
-            ? <span className="notes-row-icon" aria-hidden="true">{session.icon}</span>
+            ? <span className="notes-row-icon" aria-hidden="true"><EmojiGlyph emoji={session.icon} /></span>
             : <MessageSquareText size={15.5} strokeWidth={1.75} className="chat-row-default-icon" aria-hidden="true" />}
         </button>
         {isRenaming ? (
