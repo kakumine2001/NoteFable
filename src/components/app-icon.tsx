@@ -13,12 +13,14 @@ export function AppIcon({
   state = "idle",
   animated = false,
   layout,
+  restingPencil,
 }: {
   size?: number;
   icon?: string | null;
   state?: CharacterState;
   animated?: boolean;
   layout?: CharacterLayout;
+  restingPencil?: boolean;
 }) {
   const saved = useAppIcon();
   const resolved = resolveAppIcon(icon === undefined ? saved : icon);
@@ -30,6 +32,7 @@ export function AppIcon({
       state={state}
       animated={animated}
       layout={layout}
+      restingPencil={restingPencil}
     />
   );
 }

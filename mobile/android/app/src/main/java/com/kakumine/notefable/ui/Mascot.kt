@@ -315,20 +315,21 @@ fun CharacterGraphic(
             while (elapsed.longValue < limit) elapsed.longValue = withFrameMillis { it } - start
         }
     }
-    val restingPencil = stage == CharacterStage.Brand || stage == CharacterStage.Chat || stage == CharacterStage.Hero
-    val hasRestingPencil = restingPencil && shown == CharacterState.Idle && state != CharacterState.Hidden
+    val drawRestingPencil = (stage == CharacterStage.Brand || stage == CharacterStage.Chat || hero) && state != CharacterState.Hidden
+    val hasRestingPencil = drawRestingPencil && shown == CharacterState.Idle
+    val heroSteady = hero && (shown == CharacterState.Idle || shown == CharacterState.Typing)
     val height = if (hero) size * 1.0625f else size
     val box = when {
         stage == CharacterStage.Brand -> CharacterViewBox(16f, 14f, 264f, 212f)
         stage == CharacterStage.Chat || shown.hasProps -> CharacterProps.stage
-        hero && hasRestingPencil -> CharacterViewBox(12f, 10f, 272f, 229.5f)
+        heroSteady -> CharacterViewBox(12f, 10f, 272f, 229.5f)
         hero -> CharacterViewBox(CharacterCatalog.HERO_VIEW_X, CharacterCatalog.HERO_VIEW_Y, CharacterCatalog.HERO_VIEW_W, CharacterCatalog.HERO_VIEW_H)
         else -> CharacterViewBox(CharacterCatalog.ICON_VIEW_X, CharacterCatalog.ICON_VIEW_Y, CharacterCatalog.ICON_VIEW_W, CharacterCatalog.ICON_VIEW_H)
     }
     val width = when {
         stage == CharacterStage.Brand -> height * (264f / 212f)
         stage == CharacterStage.Chat && hasRestingPencil -> height * (284f / 222f)
-        hero && hasRestingPencil -> height * (272f / 229.5f)
+        heroSteady -> height * (272f / 229.5f)
         shown.hasProps -> height * (box.width / box.height)
         else -> size
     }
@@ -336,7 +337,7 @@ fun CharacterGraphic(
         animateDpAsState(width, tween(220, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)), label = "avatar-width").value
     } else width
     Canvas(modifier.size(slotWidth, height)) {
-        val frame = characterFrame(characterId, shown, if (live) elapsed.longValue / 1000f else null, restingPencil = restingPencil)
+        val frame = characterFrame(characterId, shown, if (live) elapsed.longValue / 1000f else null, restingPencil = drawRestingPencil)
             .blendFrom(previous, if (live || settling) elapsed.longValue else 140L)
         history.last = frame
         val pose = frame.pose

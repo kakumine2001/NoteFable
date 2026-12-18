@@ -537,7 +537,7 @@ export function AiGenerateDialog({
             <span className="ai-gen-icon-slot" data-closed={stageVisible} aria-hidden="true">
               <span>{headerState !== null && (
                 <span className="ai-gen-header-mascot">
-                  <AppIcon size={28} animated={!stageVisible} state={headerState} layout="chat" />
+                  <AppIcon size={28} animated={!stageVisible} state={headerState} layout="chat" restingPencil={false} />
                 </span>
               )}</span>
             </span>

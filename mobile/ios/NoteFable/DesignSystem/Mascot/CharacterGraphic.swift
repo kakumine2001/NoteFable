@@ -34,8 +34,9 @@ struct CharacterGraphic: View {
         let live = enabled && !reduceMotion && scenePhase == .active
         let ticking = (live && finished != current) || (settling && !reduceMotion && scenePhase == .active)
         let hero = stage == .hero && enabled
-        let restingPencil = stage == .brand || stage == .chat || stage == .hero
-        let hasRestingPencil = restingPencil && current == .idle && state != .hidden
+        let drawRestingPencil = (stage == .brand || stage == .chat || hero) && state != .hidden
+        let hasRestingPencil = drawRestingPencil && current == .idle
+        let heroSteady = hero && (current == .idle || current == .typing)
         let art = MascotArt.art(for: id)
         let dark = colorScheme == .dark
         let height = hero ? size * 1.0625 : size
@@ -43,7 +44,7 @@ struct CharacterGraphic: View {
             CharacterViewBox(x: 16, y: 14, width: 264, height: 212)
         } else if stage == .chat || current.hasProps {
             CharacterCatalog.propViewBox
-        } else if hero && hasRestingPencil {
+        } else if heroSteady {
             CharacterViewBox(x: 12, y: 10, width: 272, height: 229.5)
         } else if hero {
             CharacterCatalog.heroViewBox
@@ -54,7 +55,7 @@ struct CharacterGraphic: View {
             height * 264 / 212
         } else if stage == .chat && hasRestingPencil {
             height * 284 / 222
-        } else if hero && hasRestingPencil {
+        } else if heroSteady {
             height * 272 / 229.5
         } else if current.hasProps {
             height * box.width / box.height
@@ -64,7 +65,7 @@ struct CharacterGraphic: View {
 
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !ticking)) { timeline in
             let elapsed = shown == current ? max(0, timeline.date.timeIntervalSince(since)) : 0
-            let frame = CharacterMotionTimeline.frame(id, current, seconds: live ? elapsed : nil, restingPencil: restingPencil)
+            let frame = CharacterMotionTimeline.frame(id, current, seconds: live ? elapsed : nil, restingPencil: drawRestingPencil)
                 .blending(from: ticking ? previous : nil, elapsed: elapsed)
             let enter = (live && !hasRestingPencil) ? 1 - pow(1 - min(1, elapsed / 0.18), 3) : 1
             Canvas { context, canvasSize in
@@ -82,7 +83,7 @@ struct CharacterGraphic: View {
             let now = Date()
             let elapsed = max(0, now.timeIntervalSince(since))
             previous = reduceMotion || state == .hidden ? nil :
-                CharacterMotionTimeline.frame(id, shown, seconds: stage == .chat && shown == .idle ? nil : elapsed, restingPencil: restingPencil)
+                CharacterMotionTimeline.frame(id, shown, seconds: stage == .chat && shown == .idle ? nil : elapsed, restingPencil: drawRestingPencil)
                     .blending(from: previous, elapsed: elapsed)
             since = now
             shown = target

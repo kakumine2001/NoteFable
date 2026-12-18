@@ -33,6 +33,7 @@ export type CharacterGraphicProps = {
   state?: CharacterState;
   hero?: boolean;
   layout?: CharacterLayout;
+  restingPencil?: boolean;
   animated?: boolean;
   className?: string;
 };
@@ -211,6 +212,7 @@ export function CharacterGraphic({
   state: target = "idle",
   hero = false,
   layout = hero ? "hero" : "icon",
+  restingPencil: restingPencilProp,
   animated = false,
   className,
 }: CharacterGraphicProps) {
@@ -224,7 +226,7 @@ export function CharacterGraphic({
   const fab = layout === "fab",
     brand = layout === "brand",
     isHero = layout === "hero" && live,
-    restingPencil = brand || layout === "chat" || layout === "hero",
+    restingPencil = restingPencilProp ?? (brand || layout === "chat" || isHero),
     hasRestingPencil = restingPencil && state === "idle" && !hidden;
   const expanded = (fab || hasRestingPencil || state !== "idle") && state !== "typing" && state !== "hidden";
   const propState = useExitValue(expanded ? state : null, 140);
@@ -279,7 +281,8 @@ export function CharacterGraphic({
     );
   }
   const height = isHero ? size * 1.0625 : size;
-  const heroPencil = isHero && (hasRestingPencil || propState === "idle");
+  // Keep Hero width/viewBox steady across idle <-> typing so the body and adjacent heading never jump.
+  const heroPencil = isHero && restingPencil && (state === "idle" || state === "typing" || propState === "idle");
   const width = brand
     ? (height * 264) / 212
     : heroPencil
@@ -383,6 +386,7 @@ function CustomCharacterImageOrFallback({
   state,
   hero,
   layout,
+  restingPencil,
   animated,
   className,
 }: {
@@ -391,6 +395,7 @@ function CustomCharacterImageOrFallback({
   state: CharacterState;
   hero: boolean;
   layout?: CharacterLayout;
+  restingPencil?: boolean;
   animated: boolean;
   className?: string;
 }) {
@@ -413,6 +418,7 @@ function CustomCharacterImageOrFallback({
         state={state}
         hero={hero || layout === "hero"}
         layout={layout}
+        restingPencil={restingPencil}
         animated={animated}
         className={className}
       />
@@ -464,6 +470,7 @@ export function ResolvedCharacterAvatar({
   state = "idle",
   hero = false,
   layout,
+  restingPencil,
   animated = false,
   className,
 }: {
@@ -472,6 +479,7 @@ export function ResolvedCharacterAvatar({
   state?: CharacterState;
   hero?: boolean;
   layout?: CharacterLayout;
+  restingPencil?: boolean;
   animated?: boolean;
   className?: string;
 }) {
@@ -483,6 +491,7 @@ export function ResolvedCharacterAvatar({
         state={state}
         hero={hero || layout === "hero"}
         layout={layout}
+        restingPencil={restingPencil}
         animated={animated}
         className={className}
       />
@@ -496,6 +505,7 @@ export function ResolvedCharacterAvatar({
       state={state}
       hero={hero || layout === "hero"}
       layout={layout}
+      restingPencil={restingPencil}
       animated={animated}
       className={className}
     />

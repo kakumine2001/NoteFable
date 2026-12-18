@@ -261,14 +261,14 @@ struct PropPath: Sendable {
     let width, opacity: Double
 }
 
-struct PropPart: Sendable {
+struct PropPart: Equatable, Sendable {
     let name: String
     let x, y, angle, sx, sy, opacity: Double
     let length: Double?
     let color: String?
 }
 
-struct MascotFrame: Sendable {
+struct MascotFrame: Equatable, Sendable {
     let pose: CharacterStatePose
     let bodyX, scaleY, joy, propX, propY: Double
     let parts: [PropPart]
