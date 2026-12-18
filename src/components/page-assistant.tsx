@@ -173,7 +173,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
   // 丸いボタンの要素。分割表示から戻ると別の要素になるので、本体（Chats から戻ったときの合わせ直し）には今の要素を渡す。
   const [fabElement, setFabElement] = useState<HTMLButtonElement | null>(null);
   const phone = useMediaQuery(PHONE_MEDIA_QUERY);
-  const pill = pageKind === "note" && !phone && !embedded && !anchor;
+  const pill = !phone && !embedded;
   const [hovered, setHovered] = useState(false);
   const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent);
   const openPanel = () => {

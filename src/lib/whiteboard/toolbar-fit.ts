@@ -33,11 +33,13 @@ export const TOOLBAR_METRICS = {
   // .whiteboard-toolbar-divider（幅 1px + 左右の margin 4px）。
   divider: 9,
   // ツールバーの外側の余白：スマホは左右 8px、広い画面は max-width: calc(100% - 24px)。
-  // 右下の AI ボタン（52px）の位置：スマホは終了側 8px、広い画面は 12px。ツールバーはその手前 12px で止める。
+  // 右下の AI ボタンの位置：丸ボタン（52px）はスマホ 8px / 広い画面 12px、PC ウェブのピル（16.5rem = 264px）も同じ余白。ツールバーはその手前で止める。
   compactInset: 8,
   compactAiReserve: 72,
+  compactPillAiReserve: 280,
   regularInset: 12,
   aiReserve: 76,
+  pillAiReserve: 288,
 } as const;
 
 function itemWidth(id: ToolbarItemId, compact: boolean) {
@@ -72,17 +74,19 @@ export type ToolbarLayout = {
   dividerBefore: number;
 };
 
-// キャンバスの幅（px）と、右下に AI ボタンがあるかから並べ方を決める。
-export function whiteboardToolbarLayout(width: number, hasAiSlot: boolean): ToolbarLayout {
+// キャンバスの幅（px）と、右下に AI ボタン（ピルか丸か）があるかから並べ方を決める。
+export function whiteboardToolbarLayout(width: number, hasAiSlot: boolean, aiPill = false): ToolbarLayout {
   const m = TOOLBAR_METRICS;
   const compact = width < 640;
   const order = compact ? COMPACT_ORDER : REGULAR_ORDER;
   const full = toolbarWidth(order, compact);
+  const regularReserve = aiPill ? m.pillAiReserve : m.aiReserve;
+  const compactReserve = aiPill ? m.compactPillAiReserve : m.compactAiReserve;
   // 中央に置いて AI ボタン（両側に同じ幅を取る）に届かなければ中央のまま。届くなら AI ボタンの手前に寄せる。
-  const tight = !compact && hasAiSlot && full > width - 2 * m.aiReserve;
+  const tight = !compact && hasAiSlot && full > width - 2 * regularReserve;
   const room = compact
-    ? width - m.compactInset - (hasAiSlot ? m.compactAiReserve : m.compactInset)
-    : tight ? width - m.aiReserve - m.regularInset : width - 2 * m.regularInset;
+    ? width - m.compactInset - (hasAiSlot ? compactReserve : m.compactInset)
+    : tight ? width - regularReserve - m.regularInset : width - 2 * m.regularInset;
   const visible = new Set<ToolbarItemId>(order);
   for (let i = PRIORITY.length - 1; i >= 0 && toolbarWidth(order.filter((id) => visible.has(id)), compact) > room; i--) {
     visible.delete(PRIORITY[i]);

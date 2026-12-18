@@ -451,7 +451,7 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
           // キャンバス上の選択が変わったことをリアルタイムに AI パネルへ同期する（分割表示時は明示の「Ask NoteFable」のみチャットへ渡す）。
           onSelectionChange={split ? undefined : handleCanvasSelectionChange}
           // 分割表示では AI ボタンを出さないので、置き場所も作らない。
-          aiSlot={split ? undefined : <span ref={setAiAnchor} className="page-ai-anchor" aria-hidden="true" />}
+          aiSlot={split ? undefined : <span ref={setAiAnchor} className={`page-ai-anchor${embedded ? "" : " is-pill"}`} aria-hidden="true" />}
           generateImageSignal={pageGenerateImageSignal}
           onConsumeGenerateImage={consumePageImageGeneration}
         />

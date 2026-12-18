@@ -70,5 +70,26 @@ describe("whiteboardToolbarLayout", () => {
     expect(at1440.visible).toEqual([...REGULAR_ORDER]);
     expect(at1440.folded).toEqual([]);
     expect(at1440.dividerBefore).toBe(6);
+
+    const at1440Pill = whiteboardToolbarLayout(1440, true, true);
+    expect(at1440Pill.compact).toBe(false);
+    expect(at1440Pill.tight).toBe(false);
+    expect(at1440Pill.visible).toEqual([...REGULAR_ORDER]);
+  });
+
+  it("reserves room for the desktop pill AI launcher without overlapping the toolbar", () => {
+    const at1000 = whiteboardToolbarLayout(1000, true, true);
+    expect(at1000.compact).toBe(false);
+    expect(at1000.tight).toBe(true);
+    expect(toolbarWidth(at1000.visible, false)).toBeLessThanOrEqual(
+      1000 - TOOLBAR_METRICS.pillAiReserve - TOOLBAR_METRICS.regularInset,
+    );
+
+    const at540 = whiteboardToolbarLayout(540, true, true);
+    expect(at540.compact).toBe(true);
+    expect(at540.tight).toBe(false);
+    expect(toolbarWidth(at540.visible, true)).toBeLessThanOrEqual(
+      540 - TOOLBAR_METRICS.compactInset - TOOLBAR_METRICS.compactPillAiReserve,
+    );
   });
 });

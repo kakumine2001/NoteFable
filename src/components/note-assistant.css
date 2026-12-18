@@ -1,4 +1,4 @@
-/* The desktop note launcher stays the same height as the movable canvas button. */
+/* The desktop page launcher stays the same height as the circular canvas button. */
 .note-ai-fab {
   position: fixed; inset-inline-end: 1.25rem; bottom: 1.25rem; z-index: 40; display: grid; width: 3.25rem; height: 3.25rem; place-items: center;
   border-radius: 999px; border: 1px solid var(--notion-border-strong); background: var(--notion-bg); color: var(--notion-text);
@@ -74,7 +74,8 @@ html.nf-slides-sheet-on .note-ai-fab:not(.is-open) { display: none; }
 
 /* ホワイトボード・スライドのエディターが空けた置き場所の目印（CanvasEditorProps.aiSlot）。ボタンと同じ大きさで、見えず、押せない。 */
 .page-ai-anchor { display: block; width: 3.25rem; height: 3.25rem; pointer-events: none; }
-@media (width < 40rem) { .page-ai-anchor { width: 3.5rem; height: 3.5rem; } }
+.page-ai-anchor.is-pill { width: 16.5rem; }
+@media (width < 40rem) { .page-ai-anchor, .page-ai-anchor.is-pill { width: 3.5rem; height: 3.5rem; } }
 /* 目印を入れたエディターの枠（.slides-ai-slot など）も押せないようにする。ボタンを動かした後や分割表示で、
    見えない枠がスライドの隅の操作を受け止めないように。 */
 :has(> .page-ai-anchor) { pointer-events: none; }

@@ -271,10 +271,13 @@ describe("page assistant shell", () => {
     await mounted.unmount();
   });
 
-  it("shows the keyboard shortcut only on a desktop web note and toggles its visible launcher", async () => {
+  it("shows the desktop pill launcher and keyboard shortcut across note, whiteboard, and slides, and stays circular when embedded", async () => {
     const { PageAssistant } = await loadShell();
+    const anchor = doc.createElement("span");
+    doc.body.appendChild(anchor);
     const mounted = await mount(<PageAssistant {...baseProps} />);
     const button = fab(mounted.container);
+    expect(button.classList.contains("is-pill")).toBe(true);
     expect(button.getAttribute("aria-keyshortcuts")).toBe("Control+J");
     Object.defineProperty(button, "getClientRects", { value: () => [{}] });
     const press = async (isComposing = false) => {
@@ -287,10 +290,23 @@ describe("page assistant shell", () => {
     expect(button.getAttribute("aria-expanded")).toBe("true");
     await press();
     expect(button.getAttribute("aria-expanded")).toBe("false");
-    await mounted.rerender(<PageAssistant {...baseProps} embedded />);
+    await mounted.rerender(<PageAssistant {...baseProps} pageKind="whiteboard" anchor={anchor} />);
+    expect(button.classList.contains("is-pill")).toBe(true);
+    expect(button.getAttribute("aria-keyshortcuts")).toBe("Control+J");
+    expect(button.querySelector("kbd")).not.toBeNull();
+    await press();
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    await press();
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    await mounted.rerender(<PageAssistant {...baseProps} pageKind="slides" anchor={anchor} />);
+    expect(button.classList.contains("is-pill")).toBe(true);
+    expect(button.querySelector("kbd")).not.toBeNull();
+    await mounted.rerender(<PageAssistant {...baseProps} pageKind="whiteboard" anchor={anchor} embedded />);
+    expect(button.classList.contains("is-pill")).toBe(false);
     expect(button.querySelector("kbd")).toBeNull();
     await press();
     expect(button.getAttribute("aria-expanded")).toBe("false");
+    anchor.remove();
     await mounted.unmount();
   });
 
