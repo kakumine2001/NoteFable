@@ -376,7 +376,7 @@ private struct DrawerPanel: View {
 
     private var header: some View {
         HStack(spacing: 0) {
-            AppIconView(icon: app.appIcon.icon, size: 22)
+            AppIconView(icon: app.appIcon.icon, size: 22, stage: .brand)
             Text(L("app_title"))
                 .font(.nf(18, weight: 680))
                 .tracking(-0.4)

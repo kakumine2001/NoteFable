@@ -2,6 +2,8 @@ import type { CharacterId, CharacterState } from "./characters";
 
 export const CHARACTER_PROP_VIEWBOX = "8 0 312 222";
 export const CHARACTER_FAB_VIEWBOX = "5 0 296 222";
+export const CHARACTER_BRAND_VIEWBOX = "16 14 264 212";
+export const CHARACTER_HERO_PENCIL_VIEWBOX = "12 10 272 229.5";
 export const DARK_BODIES: readonly CharacterId[] = ["foldie", "loop", "piko", "orbit", "velo"];
 // Loop periods and offsets in seconds. Outcomes use elapsed time without modulo.
 export const CHARACTER_TIMING = {

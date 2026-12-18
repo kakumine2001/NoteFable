@@ -306,10 +306,24 @@ describe("character semantic state machine", () => {
   });
 });
 
-it("gives the resting page assistant a pencil without changing other idle avatars", () => {
+it("gives resting fab, brand, chat and hero avatars a pencil without changing plain icon or active chat motions", () => {
   for (const characterId of CHARACTER_IDS) {
-    const render = (layout: "fab" | "icon") => renderToStaticMarkup(createElement(CharacterGraphic, { characterId, layout }));
+    const render = (layout: "fab" | "brand" | "chat" | "hero" | "icon", state: "idle" | "typing" = "idle", animated = false) =>
+      renderToStaticMarkup(createElement(CharacterGraphic, { characterId, layout, state, animated }));
     expect(render("fab")).toContain('data-prop="pencil"');
+    expect(render("brand")).toContain('data-prop="pencil"');
+    expect(render("chat")).toContain('data-prop="pencil"');
+    const heroIdle = render("hero", "idle", true);
+    const heroTyping = render("hero", "typing", true);
+    expect(heroIdle).toContain('data-prop="pencil"');
+    expect(heroIdle).toContain('viewBox="12 10 272 229.5"');
+    expect(heroTyping).not.toContain("data-prop=");
+    expect(heroTyping).toContain('viewBox="12 10 272 229.5"');
+    expect(renderToStaticMarkup(createElement(CharacterGraphic, { characterId, layout: "chat", restingPencil: false }))).not.toContain("data-prop=");
     expect(render("icon")).not.toContain("data-prop=");
+    const def = getCharacterDefinition(characterId);
+    for (const active of ["typing", "thinking", "searching", "reading", "responding", "drafting", "completed", "error"] as const) {
+      expect(characterFrame(def, active, 0.5, false, true)).toEqual(characterFrame(def, active, 0.5, false, false));
+    }
   }
 });

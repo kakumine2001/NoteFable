@@ -172,4 +172,17 @@ class CharactersTest {
         assertEquals(from.pose, to.blendFrom(from, 0).pose)
         assertEquals(to, to.blendFrom(from, 140))
     }
+
+    @Test
+    fun restingPencilOnlyAppliesInIdleWithoutAlteringActiveStates() {
+        for (id in CharacterId.entries) {
+            val idlePencil = characterFrame(id, CharacterState.Idle, restingPencil = true)
+            assertEquals(listOf("pencil"), idlePencil.parts.map { it.name })
+            assertTrue(characterFrame(id, CharacterState.Idle).parts.isEmpty())
+            for (state in CharacterState.entries) {
+                if (state == CharacterState.Idle) continue
+                assertEquals(characterFrame(id, state, 0.5f), characterFrame(id, state, 0.5f, restingPencil = true))
+            }
+        }
+    }
 }

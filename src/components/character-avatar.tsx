@@ -17,6 +17,8 @@ import {
   CHARACTER_ART,
   CHARACTER_PROP_VIEWBOX,
   CHARACTER_FAB_VIEWBOX,
+  CHARACTER_BRAND_VIEWBOX,
+  CHARACTER_HERO_PENCIL_VIEWBOX,
   DARK_BODIES,
   propPalette,
   type PropPath,
@@ -24,13 +26,14 @@ import {
 import { useExitValue } from "@/lib/use-exit-value";
 import { blendCharacterFrame, characterFrame, type CharacterFrame, type PropTransform } from "@/lib/character-motion";
 
-export type CharacterLayout = "icon" | "chat" | "fab" | "hero";
+export type CharacterLayout = "icon" | "brand" | "chat" | "fab" | "hero";
 export type CharacterGraphicProps = {
   characterId: CharacterId;
   size?: number;
   state?: CharacterState;
   hero?: boolean;
   layout?: CharacterLayout;
+  restingPencil?: boolean;
   animated?: boolean;
   className?: string;
 };
@@ -133,17 +136,18 @@ function animateCharacter(
   state: CharacterState,
   isHero: boolean,
   fab: boolean,
+  restingPencil: boolean,
   live: boolean,
   last: { current: CharacterFrame | null },
 ) {
   const previous = last.current;
   if (!live && !previous && !svg.querySelector('[data-part="body"][transform]')) {
-    last.current = characterFrame(def, "idle");
+    last.current = characterFrame(def, "idle", undefined, fab, restingPencil);
     return;
   }
   const paint = draw(svg, def);
   if (!window.matchMedia || (!live && !previous)) {
-    last.current = characterFrame(def, state, undefined, fab);
+    last.current = characterFrame(def, state, undefined, fab, restingPencil);
     paint(last.current);
     return;
   }
@@ -170,7 +174,7 @@ function animateCharacter(
   function tick(now: number) {
     if (document.hidden) return;
     const elapsed = Math.max(0, now - start);
-    const next = characterFrame(def, state, reduced.matches || !live ? undefined : elapsed / 1000, fab);
+    const next = characterFrame(def, state, reduced.matches || !live ? undefined : elapsed / 1000, fab, restingPencil);
     if (pointer && !reduced.matches) {
       next.pose.gazeX += gx;
       next.pose.gazeY += gy;
@@ -208,6 +212,7 @@ export function CharacterGraphic({
   state: target = "idle",
   hero = false,
   layout = hero ? "hero" : "icon",
+  restingPencil: restingPencilProp,
   animated = false,
   className,
 }: CharacterGraphicProps) {
@@ -219,10 +224,13 @@ export function CharacterGraphic({
   const live = animated && !hidden;
   const state = useDisplayState(live ? target : "idle");
   const fab = layout === "fab",
-    isHero = layout === "hero" && live;
-  const expanded = (fab || state !== "idle") && state !== "typing" && state !== "hidden";
+    brand = layout === "brand",
+    isHero = layout === "hero" && live,
+    restingPencil = restingPencilProp ?? (brand || layout === "chat" || isHero),
+    hasRestingPencil = restingPencil && state === "idle" && !hidden;
+  const expanded = (fab || hasRestingPencil || state !== "idle") && state !== "typing" && state !== "hidden";
   const propState = useExitValue(expanded ? state : null, 140);
-  const frame = characterFrame(def, propState ?? state, undefined, fab);
+  const frame = characterFrame(def, propState ?? state, undefined, fab, restingPencil);
   const palette = propPalette(dark);
   const rim = dark && DARK_BODIES.includes(characterId);
 
@@ -230,8 +238,8 @@ export function CharacterGraphic({
     const svg = ref.current;
     if (!svg) return;
     if (hidden) last.current = null;
-    return animateCharacter(svg, def, state, isHero, fab, live, last);
-  }, [def, live, state, isHero, fab, hidden]);
+    return animateCharacter(svg, def, state, isHero, fab, restingPencil, live, last);
+  }, [def, live, state, isHero, fab, restingPencil, hidden]);
 
   function layer(paths: readonly CharacterLayerPath[], key: string) {
     if (!paths.length) return null;
@@ -273,10 +281,29 @@ export function CharacterGraphic({
     );
   }
   const height = isHero ? size * 1.0625 : size;
-  const width = expanded ? (height * (fab ? 296 : 312)) / 222 : size;
+  // Keep Hero width/viewBox steady across idle <-> typing so the body and adjacent heading never jump.
+  const heroPencil = isHero && restingPencil && (state === "idle" || state === "typing" || propState === "idle");
+  const width = brand
+    ? (height * 264) / 212
+    : heroPencil
+      ? (height * 272) / 229.5
+      : expanded
+        ? (height * (fab ? 296 : hasRestingPencil && layout === "chat" ? 284 : 312)) / 222
+        : size;
   const nested = propState === "reading" || propState === "drafting" || propState === "searching";
   const fixedStage = layout === "chat" || fab;
   const canvasWidth = fixedStage ? (size * (fab ? 296 : 312)) / 222 : width;
+  const viewBox = brand
+    ? CHARACTER_BRAND_VIEWBOX
+    : heroPencil
+      ? CHARACTER_HERO_PENCIL_VIEWBOX
+      : expanded || fixedStage
+        ? fab
+          ? CHARACTER_FAB_VIEWBOX
+          : CHARACTER_PROP_VIEWBOX
+        : isHero
+          ? CHARACTER_HERO_VIEWBOX
+          : CHARACTER_ICON_VIEWBOX;
   const art = (
     <svg
       ref={ref}
@@ -286,15 +313,7 @@ export function CharacterGraphic({
       data-animated={live ? "true" : "false"}
       width={canvasWidth}
       height={height}
-      viewBox={
-        expanded || fixedStage
-          ? fab
-            ? CHARACTER_FAB_VIEWBOX
-            : CHARACTER_PROP_VIEWBOX
-          : isHero
-            ? CHARACTER_HERO_VIEWBOX
-            : CHARACTER_ICON_VIEWBOX
-      }
+      viewBox={viewBox}
       fill="none"
       strokeLinecap="round"
       strokeLinejoin="round"
@@ -339,7 +358,7 @@ export function CharacterGraphic({
         </g>
       </g>
       {propState !== null && !hidden && (
-        <g key={propState} className={expanded ? "nf-prop-enter" : "nf-prop-exit"}>
+        <g key={propState} className={expanded ? (hasRestingPencil && !live ? undefined : "nf-prop-enter") : "nf-prop-exit"}>
           <g transform={transform(frame.offset, 211, frame.pivotY)}>
             {nested ? prop(0) : frame.parts.map((_, i) => prop(i))}
           </g>
@@ -367,6 +386,7 @@ function CustomCharacterImageOrFallback({
   state,
   hero,
   layout,
+  restingPencil,
   animated,
   className,
 }: {
@@ -375,6 +395,7 @@ function CustomCharacterImageOrFallback({
   state: CharacterState;
   hero: boolean;
   layout?: CharacterLayout;
+  restingPencil?: boolean;
   animated: boolean;
   className?: string;
 }) {
@@ -397,6 +418,7 @@ function CustomCharacterImageOrFallback({
         state={state}
         hero={hero || layout === "hero"}
         layout={layout}
+        restingPencil={restingPencil}
         animated={animated}
         className={className}
       />
@@ -448,6 +470,7 @@ export function ResolvedCharacterAvatar({
   state = "idle",
   hero = false,
   layout,
+  restingPencil,
   animated = false,
   className,
 }: {
@@ -456,6 +479,7 @@ export function ResolvedCharacterAvatar({
   state?: CharacterState;
   hero?: boolean;
   layout?: CharacterLayout;
+  restingPencil?: boolean;
   animated?: boolean;
   className?: string;
 }) {
@@ -467,6 +491,7 @@ export function ResolvedCharacterAvatar({
         state={state}
         hero={hero || layout === "hero"}
         layout={layout}
+        restingPencil={restingPencil}
         animated={animated}
         className={className}
       />
@@ -480,6 +505,7 @@ export function ResolvedCharacterAvatar({
       state={state}
       hero={hero || layout === "hero"}
       layout={layout}
+      restingPencil={restingPencil}
       animated={animated}
       className={className}
     />
