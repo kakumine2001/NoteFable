@@ -599,6 +599,15 @@ describe("auto-apply and undo", () => {
     expect(db.proposals[0].status).toBe("APPLIED");
   });
 
+  it("locks the full share path and refuses smart edits with an incomplete ancestor chain", async () => {
+    const pageId = seedPage({ parentId: "moved-away" });
+    const view = await saveProposal("u1", "s1", edit(pageId, 3));
+    expect(await applyProposal("u1", view.id, { auto: true, requirePrivate: true })).toMatchObject({ ok: false, httpStatus: 409 });
+    expect(db.rawQueries.some(query => query.sql.includes("FOR UPDATE OF p"))).toBe(true);
+    expect(db.proposals[0].status).toBe("PENDING");
+    expect(db.revisions).toHaveLength(0);
+  });
+
   it.each(["direct", "inherited"])("rechecks %s public sharing at smart apply and rolls back the claim", async via => {
     const pageId = seedPage({ parentId: "parent" });
     db.pages.push({ id: "parent", userId: "u1", kind: "note", deletedAt: null });

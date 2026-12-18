@@ -40,7 +40,7 @@ type AncestorRow = {
 };
 
 // 再帰 CTE で任意階層の祖先鎖（親→祖父→…）を循環安全に取得する。
-async function fetchAncestors(tx: Tx, userId: string, startParentId: string): Promise<AncestorRow[]> {
+async function fetchAncestors(tx: Tx, userId: string, startParentId: string, lockForEdit = false): Promise<AncestorRow[]> {
   return tx.$queryRaw<AncestorRow[]>(Prisma.sql`
     WITH RECURSIVE chain AS (
       SELECT p."id", p."kind"::text AS "kind", p."parentId", p."title", p."icon", p."shareToken", p."shareEnabled",
@@ -56,18 +56,28 @@ async function fetchAncestors(tx: Tx, userId: string, startParentId: string): Pr
       JOIN chain c ON p."id" = c."parentId"
       WHERE p."userId" = ${userId} AND p."deletedAt" IS NULL AND NOT (p."id" = ANY(c.seen))
     )
-    SELECT "id", "kind", "parentId", "title", "icon", "shareToken", "shareEnabled",
-           "shareIncludeSubpages", "shareExpiresAt", "shareExcludeFromParent", depth
-    FROM chain
-    ORDER BY depth ASC
+    ${lockForEdit ? Prisma.sql`
+      SELECT p."id", p."kind"::text AS "kind", p."parentId", p."title", p."icon", p."shareToken", p."shareEnabled",
+             p."shareIncludeSubpages", p."shareExpiresAt", p."shareExcludeFromParent", c.depth
+      FROM chain c JOIN ${table()} p ON p."id" = c."id"
+      WHERE p."userId" = ${userId} AND p."deletedAt" IS NULL
+      ORDER BY c.depth ASC FOR UPDATE OF p
+    ` : Prisma.sql`
+      SELECT "id", "kind", "parentId", "title", "icon", "shareToken", "shareEnabled",
+             "shareIncludeSubpages", "shareExpiresAt", "shareExcludeFromParent", depth
+      FROM chain
+      ORDER BY depth ASC
+    `}
   `);
 }
 
 // Include the page itself and any live public link that reaches it through
 // its ancestors. A missing page cannot be cleared for automatic changes.
 export async function isPrivatePage(tx: Tx, userId: string, pageId: string): Promise<boolean> {
-  const chain = await fetchAncestors(tx, userId, pageId);
-  if (chain[0]?.id !== pageId) return false;
+  // Lock the actual page rows, not the recursive query's snapshot. A move
+  // or deletion while waiting can invalidate that snapshot. Fail closed.
+  const chain = await fetchAncestors(tx, userId, pageId, true);
+  if (chain[0]?.id !== pageId || chain.some((page, i) => (page.parentId ?? null) !== (chain[i + 1]?.id ?? null))) return false;
   for (const page of chain) {
     if (page.id !== pageId && (!shareable(page) || leafKind(page))) break;
     if (isShareRowActive(page) && (page.id === pageId || page.shareIncludeSubpages)) return false;

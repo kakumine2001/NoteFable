@@ -112,6 +112,10 @@ describe("answer-scoped edit sessions", () => {
     expect(JSON.parse(addition.content).applied).toBe(true);
     const update = await run({ op: "update_slide", slideId: "s1", notes: "Overwrite" });
     expect(JSON.parse(update.content).applied).toBe(false);
+    for (const metadata of [{ notes: "Replacement" }, { hidden: false }, { section: "Part 2" }, { transition: "fade" }]) {
+      const result = await run({ op: "add_element", slideId: "s1", elementType: "text", body: "Agenda", x: 100, y: 100, ...metadata });
+      expect(result.content).toContain("add_element does not use");
+    }
     expect(db.apply).toHaveBeenCalledOnce();
   });
 

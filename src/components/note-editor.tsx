@@ -583,9 +583,9 @@ type ToolbarEditor = Pick<Editor, "getSelection" | "getTextCursorPosition" | "is
 
 export function readFormattingToolbarState(editor: ToolbarEditor, hasAskAi: boolean) {
   const selected = editor.getSelection()?.blocks ?? [editor.getTextCursorPosition().block];
-  // Images use the same anchored controls for keyboard, mouse and touch.
-  const media = selected.length === 1 && selected[0].type === "file";
   const { isEditable, prosemirrorState: { selection, doc } } = editor;
+  // Only editable images have the anchored toolbar. Locked images still need Download.
+  const media = selected.length === 1 && (selected[0].type === "file" || (!isEditable && selected[0].type === "image"));
   const cellSelection = "$anchorCell" in selection;
   const hasContent = selected.some((block) => block.content !== undefined);
   const showAskAi = hasAskAi && !media && hasContent && !selection.empty && !isNodeSelectionLike(selection)
@@ -607,6 +607,7 @@ export function NoteFormattingToolbar() {
     editor, selector: () => readFormattingToolbarState(editor, Boolean(onAskAi)),
   });
   const t = useT();
+  if (media && !editor.isEditable) return <FormattingToolbar><FileDownloadButton /></FormattingToolbar>;
   if (media) return <FormattingToolbar>
     <FileCaptionButton />
     <NoteFileReplaceButton />
