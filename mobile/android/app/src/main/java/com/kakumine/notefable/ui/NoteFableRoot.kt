@@ -1453,7 +1453,7 @@ internal fun AppDrawer(
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 // 网页 NoteFableLogo：设置里换过图标就画那个表情 / 图片。
-                AppIcon(22.dp, Sm.Ink)
+                AppIcon(22.dp, Sm.Ink, stage = CharacterStage.Brand)
                 Spacer(Modifier.width(9.dp))
                 Text(stringResource(R.string.app_title), color = Sm.Ink, fontSize = 17.sp, fontWeight = FontWeight(680), letterSpacing = (-0.3).sp)
                 Spacer(Modifier.weight(1f))

@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum CharacterStage { case icon, chat, hero }
+enum CharacterStage { case icon, brand, chat, hero }
 
 struct CharacterGraphic: View {
     let id: CharacterId
@@ -34,17 +34,39 @@ struct CharacterGraphic: View {
         let live = enabled && !reduceMotion && scenePhase == .active
         let ticking = (live && finished != current) || (settling && !reduceMotion && scenePhase == .active)
         let hero = stage == .hero && enabled
+        let restingPencil = stage == .brand || stage == .chat || stage == .hero
+        let hasRestingPencil = restingPencil && current == .idle && state != .hidden
         let art = MascotArt.art(for: id)
         let dark = colorScheme == .dark
         let height = hero ? size * 1.0625 : size
-        let box = stage == .chat || current.hasProps ? CharacterCatalog.propViewBox : (hero ? CharacterCatalog.heroViewBox : CharacterCatalog.iconViewBox)
-        let width = current.hasProps ? height * box.width / box.height : size
+        let box: CharacterViewBox = if stage == .brand {
+            CharacterViewBox(x: 16, y: 14, width: 264, height: 212)
+        } else if stage == .chat || current.hasProps {
+            CharacterCatalog.propViewBox
+        } else if hero && hasRestingPencil {
+            CharacterViewBox(x: 12, y: 10, width: 272, height: 229.5)
+        } else if hero {
+            CharacterCatalog.heroViewBox
+        } else {
+            CharacterCatalog.iconViewBox
+        }
+        let width: CGFloat = if stage == .brand {
+            height * 264 / 212
+        } else if stage == .chat && hasRestingPencil {
+            height * 284 / 222
+        } else if hero && hasRestingPencil {
+            height * 272 / 229.5
+        } else if current.hasProps {
+            height * box.width / box.height
+        } else {
+            size
+        }
 
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !ticking)) { timeline in
             let elapsed = shown == current ? max(0, timeline.date.timeIntervalSince(since)) : 0
-            let frame = CharacterMotionTimeline.frame(id, current, seconds: live ? elapsed : nil)
+            let frame = CharacterMotionTimeline.frame(id, current, seconds: live ? elapsed : nil, restingPencil: restingPencil)
                 .blending(from: ticking ? previous : nil, elapsed: elapsed)
-            let enter = live ? 1 - pow(1 - min(1, elapsed / 0.18), 3) : 1
+            let enter = (live && !hasRestingPencil) ? 1 - pow(1 - min(1, elapsed / 0.18), 3) : 1
             Canvas { context, canvasSize in
                 MascotRenderer.draw(art, frame: frame, hero: hero, dark: dark, box: box, chat: stage == .chat, enter: enter, in: context, size: canvasSize)
             }
@@ -60,7 +82,7 @@ struct CharacterGraphic: View {
             let now = Date()
             let elapsed = max(0, now.timeIntervalSince(since))
             previous = reduceMotion || state == .hidden ? nil :
-                CharacterMotionTimeline.frame(id, shown, seconds: stage == .chat && shown == .idle ? nil : elapsed)
+                CharacterMotionTimeline.frame(id, shown, seconds: stage == .chat && shown == .idle ? nil : elapsed, restingPencil: restingPencil)
                     .blending(from: previous, elapsed: elapsed)
             since = now
             shown = target

@@ -102,7 +102,9 @@ describe("product-wide character touchpoints & AI reply de-branding", () => {
 
     expect(mascotHtml).toContain('data-character="quill"');
     expect(mascotHtml).toContain('data-state="idle"');
+    expect(mascotHtml).toContain('data-prop="pencil"');
     expect(logoHtml).toContain('data-character="quill"');
+    expect(logoHtml).toContain('data-prop="pencil"');
     expect(logoHtml).toContain(">NoteFable<");
     expect(iconHtml).toContain('data-character="quill"');
     expect(iconHtml).toContain('data-state="thinking"');

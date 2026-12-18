@@ -44,6 +44,7 @@ export function characterFrame(
   s: CharacterState,
   seconds?: number,
   fab = false,
+  restingPencil = false,
 ): CharacterFrame {
   const still = seconds === undefined;
   const t = still ? STILL_SECONDS[s] : seconds + (s === "responding" ? CharacterTiming.writingStart : 0);
@@ -92,6 +93,9 @@ export function characterFrame(
         add("pencil", 200 + 4 * tilt, 206 - 5 * f, 30 - 8 * tilt, 1.1);
         dx = 2 * tilt;
         dy = 3 * tilt;
+      } else if (restingPencil) {
+        const tilt = still ? 0 : bell(u, 1.1, 0.38) - 0.4 * bell(u, 1.55, 0.27);
+        add("pencil", 190 + 3.3 * tilt, 191 - 4.1 * f, 30 - 8 * tilt, 0.9);
       }
       y = -m.floatAmplitude * f;
       angle = m.idleBodyTiltDeg * f;

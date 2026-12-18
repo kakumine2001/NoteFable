@@ -40,7 +40,7 @@ private fun inkLength(i: Int, k: Float): Float {
 }
 
 // Same local coordinates and seconds as character-motion.ts. Omit seconds for reduced motion.
-fun characterFrame(id: CharacterId, state: CharacterState, seconds: Float? = null): MascotFrame {
+fun characterFrame(id: CharacterId, state: CharacterState, seconds: Float? = null, restingPencil: Boolean = false): MascotFrame {
     val m = CharacterCatalog.spec(id).motion
     val anchor = CharacterProps.anchors.getValue(id)
     val tau = 2 * PI.toFloat()
@@ -69,6 +69,10 @@ fun characterFrame(id: CharacterId, state: CharacterState, seconds: Float? = nul
         CharacterState.Idle -> {
             val f = 0.5f - 0.5f * cos(t * tau * 1000 / m.floatDurationMs)
             val u = t % CharacterTiming.idleAccent
+            if (restingPencil) {
+                val tilt = if (seconds == null) 0f else bell(u, 1.1f, 0.38f) - 0.4f * bell(u, 1.55f, 0.27f)
+                parts.add(PropPart("pencil", 190f + 3.3f * tilt, 191f - 4.1f * f, 30f - 8f * tilt, 0.9f))
+            }
             y = -m.floatAmplitude * f
             angle = m.idleBodyTiltDeg * f
             accent = m.idleAccentDeg * (bell(u, 1.1f, 0.21f) - 0.36f * bell(u, 1.42f, 0.19f) + 0.3f * bell(u, 1.67f, 0.15f))

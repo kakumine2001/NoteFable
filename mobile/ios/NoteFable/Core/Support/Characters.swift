@@ -295,7 +295,7 @@ enum CharacterMotionTimeline {
         return segment(-22, 36, 1) + Double(i - 1) * segment(-14, 28, 1) + segment(-14, 28, k)
     }
 
-    static func frame(_ id: CharacterId, _ state: CharacterState, seconds: Double? = nil) -> MascotFrame {
+    static func frame(_ id: CharacterId, _ state: CharacterState, seconds: Double? = nil, restingPencil: Bool = false) -> MascotFrame {
         let m = CharacterCatalog.spec(id).motion
         let anchor = CharacterCatalog.anchors[id]!
         let tau = 2 * Double.pi
@@ -322,6 +322,10 @@ enum CharacterMotionTimeline {
         case .idle:
             let f = 0.5 - 0.5 * cos(t * tau * 1000 / Double(m.floatDurationMs))
             let u = t.truncatingRemainder(dividingBy: CharacterTiming.idleAccent)
+            if restingPencil {
+                let tilt = seconds == nil ? 0 : bell(u, 1.1, 0.38) - 0.4 * bell(u, 1.55, 0.27)
+                add("pencil", 190 + 3.3 * tilt, 191 - 4.1 * f, 30 - 8 * tilt, 0.9)
+            }
             y = -m.floatAmplitude * f
             angle = m.idleBodyTiltDeg * f
             accent = m.idleAccentDeg * (bell(u, 1.1, 0.21) - 0.36 * bell(u, 1.42, 0.19) + 0.3 * bell(u, 1.67, 0.15))

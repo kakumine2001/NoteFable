@@ -1,0 +1,1 @@
+Check the upright NoteFable Home Screen icon on iPhone and iPad. Verify the resting pencil mascot in the sidebar header, empty chat screen, and completed chat replies while chat animations stay unchanged.

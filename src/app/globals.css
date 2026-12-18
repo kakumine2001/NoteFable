@@ -2611,8 +2611,8 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
   /* 文字・ボタンを指で押しやすい大きさにし、空の会話では見出しを余白の中央に置く。 */
   .notion-page-title.notion-empty-title { margin-block: auto; padding-top: 0; }
   .nf-empty-heading { display: flex; align-items: center; gap: 0.625rem; }
-  .nf-empty-heading .nf-mascot-stage { width: 48px; height: 51px; margin-bottom: 0; flex: none; align-items: center; justify-content: center; }
-  .nf-empty-heading .nf-mascot-stage .nf-char { width: 48px; height: 51px; }
+  .nf-empty-heading .nf-mascot-stage { min-width: 48px; height: 51px; margin-bottom: 0; flex: none; align-items: center; justify-content: center; }
+  .nf-empty-heading .nf-mascot-stage .nf-char { width: auto; height: 51px; }
   .nf-empty-heading .nf-mascot-stage .nf-mascot-custom-wrap { width: 48px !important; height: 51px !important; }
   .nf-empty-heading .nf-mascot-stage .nf-mascot-custom { width: 48px; height: 48px; }
   .nf-empty-heading h1 { min-width: 0; }

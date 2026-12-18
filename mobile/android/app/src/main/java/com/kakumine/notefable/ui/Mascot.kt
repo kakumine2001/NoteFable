@@ -228,7 +228,7 @@ private class PoseHistory {
     var last: MascotFrame? = null
 }
 
-enum class CharacterStage { Icon, Chat, Hero }
+enum class CharacterStage { Icon, Brand, Chat, Hero }
 
 private val smile by lazy { PathParser().parsePathString("M-9 3Q0-11 9 3").toPath() }
 internal val propPaths by lazy {
@@ -315,18 +315,28 @@ fun CharacterGraphic(
             while (elapsed.longValue < limit) elapsed.longValue = withFrameMillis { it } - start
         }
     }
+    val restingPencil = stage == CharacterStage.Brand || stage == CharacterStage.Chat || stage == CharacterStage.Hero
+    val hasRestingPencil = restingPencil && shown == CharacterState.Idle && state != CharacterState.Hidden
     val height = if (hero) size * 1.0625f else size
     val box = when {
+        stage == CharacterStage.Brand -> CharacterViewBox(16f, 14f, 264f, 212f)
         stage == CharacterStage.Chat || shown.hasProps -> CharacterProps.stage
+        hero && hasRestingPencil -> CharacterViewBox(12f, 10f, 272f, 229.5f)
         hero -> CharacterViewBox(CharacterCatalog.HERO_VIEW_X, CharacterCatalog.HERO_VIEW_Y, CharacterCatalog.HERO_VIEW_W, CharacterCatalog.HERO_VIEW_H)
         else -> CharacterViewBox(CharacterCatalog.ICON_VIEW_X, CharacterCatalog.ICON_VIEW_Y, CharacterCatalog.ICON_VIEW_W, CharacterCatalog.ICON_VIEW_H)
     }
-    val width = if (shown.hasProps) height * (box.width / box.height) else size
+    val width = when {
+        stage == CharacterStage.Brand -> height * (264f / 212f)
+        stage == CharacterStage.Chat && hasRestingPencil -> height * (284f / 222f)
+        hero && hasRestingPencil -> height * (272f / 229.5f)
+        shown.hasProps -> height * (box.width / box.height)
+        else -> size
+    }
     val slotWidth = if (stage == CharacterStage.Chat && !reduced) {
         animateDpAsState(width, tween(220, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)), label = "avatar-width").value
     } else width
     Canvas(modifier.size(slotWidth, height)) {
-        val frame = characterFrame(characterId, shown, if (live) elapsed.longValue / 1000f else null)
+        val frame = characterFrame(characterId, shown, if (live) elapsed.longValue / 1000f else null, restingPencil = restingPencil)
             .blendFrom(previous, if (live || settling) elapsed.longValue else 140L)
         history.last = frame
         val pose = frame.pose
@@ -342,7 +352,7 @@ fun CharacterGraphic(
                     Offset(120 - rx, 220.5f), Size(rx * 2, 13f), alpha = 0.105f + pose.bodyOffsetY * 0.003f)
             }
             drawCharacterBody(characterId, frame, dark)
-            val enter = if (live) (elapsed.longValue / 180f).coerceIn(0f, 1f) else 1f
+            val enter = if (live && !hasRestingPencil) (elapsed.longValue / 180f).coerceIn(0f, 1f) else 1f
             val opacity = 1 - (1 - enter) * (1 - enter) * (1 - enter)
             if (frame.parts.isNotEmpty() && opacity > 0f) translate(frame.propX, frame.propY) {
                 scale(0.86f + 0.14f * opacity, pivot = Offset(244f, 120f)) {

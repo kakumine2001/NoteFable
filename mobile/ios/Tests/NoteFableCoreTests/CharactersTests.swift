@@ -202,4 +202,18 @@ final class CharactersTests: XCTestCase {
         XCTAssertEqual(to.blending(from: from, elapsed: 0).pose, from.pose)
         XCTAssertEqual(to.blending(from: from, elapsed: 0.14).pose, to.pose)
     }
+
+    func testRestingPencilOnlyAppliesInIdleWithoutAlteringActiveStates() {
+        for id in CharacterId.allCases {
+            let idlePencil = CharacterMotionTimeline.frame(id, .idle, restingPencil: true)
+            XCTAssertEqual(idlePencil.parts.map(\.name), ["pencil"])
+            XCTAssertTrue(CharacterMotionTimeline.frame(id, .idle).parts.isEmpty)
+            for state in CharacterState.allCases where state != .idle {
+                XCTAssertEqual(
+                    CharacterMotionTimeline.frame(id, state, seconds: 0.5),
+                    CharacterMotionTimeline.frame(id, state, seconds: 0.5, restingPencil: true)
+                )
+            }
+        }
+    }
 }
