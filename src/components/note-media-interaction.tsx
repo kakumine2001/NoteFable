@@ -430,7 +430,7 @@ export function useMediaSelection({
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented && !isImeKeyEvent(event) && selectedMediaIdRef.current &&
-          !(event.target instanceof Element && event.target.closest("textarea, input, dialog, [role=dialog]"))) {
+          !(event.target instanceof Element && event.target.closest("textarea, input, dialog, [role=dialog], .notes-media-popover"))) {
         event.preventDefault();
         event.stopPropagation();
         const view = editor.prosemirrorView;
@@ -560,7 +560,16 @@ export function NoteMediaToolbar({
     return () => document.removeEventListener("pointerdown", onOutsidePopover, true);
   }, [popover, closePopover]);
 
-  const block = editable && !images?.captionId ? readMediaBlock(editor, blockId) : null;
+  // Removing/replacing a focused caption does not reliably fire blur.
+  useEffect(() => {
+    if (!images?.captionId) return;
+    const id = images.captionId;
+    return editor.onChange(() => {
+      if (readMediaBlock(editor, id)?.type !== "image") images.editCaption(null);
+    });
+  }, [editor, images]);
+
+  const block = editable && images?.captionId !== blockId ? readMediaBlock(editor, blockId) : null;
   const preview = block?.type === "image" && block.props.showPreview !== false;
   const findAnchor = useCallback(() => {
     const container = blockId && editorWrapRef.current?.querySelector<HTMLElement>(
@@ -811,6 +820,12 @@ export function NoteMediaToolbar({
       {popover && (
         <div
           ref={popoverRef}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || isImeKeyEvent(event.nativeEvent)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            closePopover();
+          }}
           className={`notes-media-popover ${popover === "more" ? "is-more" : popover === "replace" ? "is-panel" : "is-input"}`}
           style={popoverPos ? { top: popoverPos.top, left: popoverPos.left, maxHeight: popoverPos.maxHeight } : { top: -9999, left: -9999, visibility: "hidden" }}
         >
@@ -844,13 +859,6 @@ export function NoteMediaToolbar({
                 onChange={(event) => {
                   const value = event.currentTarget.value;
                   editor.updateBlock(block.id, { props: popover === "caption" ? { caption: value } : { name: value } } as never);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    closePopover();
-                  }
                 }}
               />
               <button

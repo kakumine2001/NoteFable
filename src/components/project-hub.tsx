@@ -1,5 +1,6 @@
 "use client";
 
+import { EmojiGlyph } from "@/components/emoji-glyph";
 import {
   ChevronRight,
   Download,
@@ -709,7 +710,7 @@ export function ProjectHub({
               <li key={session.id}>
                 <button type="button" className="project-hub-item" onClick={() => onOpenChat(session.id)}>
                   <span className="project-hub-item-emoji" aria-hidden="true">
-                    {session.icon || <MessageSquareText size={16} className="text-[var(--notion-muted)]" />}
+                    {session.icon ? <EmojiGlyph emoji={session.icon} /> : <MessageSquareText size={16} className="text-[var(--notion-muted)]" />}
                   </span>
                   <span className="min-w-0 flex-1 text-start">
                     <span className="block truncate text-[15px] font-medium text-[var(--nf-ink)]">{session.title}</span>
