@@ -591,10 +591,12 @@ button.whiteboard-mindmap-badge:hover { background: var(--notion-hover); color: 
 
 /* ---- 少し狭いキャンバス：小地図は道具のツールバーの上へ ---- */
 .whiteboard.is-narrow .whiteboard-minimap { bottom: calc(var(--wb-bottom) + 56px); }
-/* 640px 以上で、まん中に置くと右下の AI ボタンに届くとき（whiteboard-editor.tsx の is-tight）：ボタン（右端から 12 + 52px）の手前 12px まで寄せる。
+/* 640px 以上で、まん中に置くと右下の AI ボタンに届くとき（whiteboard-editor.tsx の is-tight）：ボタンの手前 12px まで寄せる。
    幅の計算は src/lib/whiteboard/toolbar-fit.ts（入り切らない道具は「その他」へ移す） */
 .whiteboard.is-tight .whiteboard-toolbar { left: auto; right: 76px; max-width: calc(100% - 88px); transform: none; }
 [dir="rtl"] .whiteboard.is-tight .whiteboard-toolbar { left: 76px; right: auto; }
+.whiteboard.is-tight.has-ai-pill .whiteboard-toolbar { right: calc(16.5rem + 24px); max-width: calc(100% - 16.5rem - 36px); }
+[dir="rtl"] .whiteboard.is-tight.has-ai-pill .whiteboard-toolbar { left: calc(16.5rem + 24px); right: auto; }
 
 /* ---- スマホ（キャンバスの幅 640px 未満・アプリの WebView） ---- */
 .whiteboard.is-compact .whiteboard-title { top: 8px; inset-inline-start: 8px; max-width: calc(100% - 64px); min-width: 0; height: 38px; }
@@ -604,6 +606,7 @@ button.whiteboard-mindmap-badge:hover { background: var(--notion-hover); color: 
    並べる道具は幅に入る分だけ（toolbar-fit.ts）、「その他」はいつも見える。ツールバーは中身の幅に合わせて開始側に寄せる。 */
 .whiteboard.is-compact .whiteboard-toolbar { left: 8px; right: auto; max-width: calc(100% - 80px); transform: none; justify-content: flex-start; }
 [dir="rtl"] .whiteboard.is-compact .whiteboard-toolbar { left: auto; right: 8px; }
+.whiteboard.is-compact.has-ai-pill .whiteboard-toolbar { max-width: calc(100% - 16.5rem - 24px); }
 .whiteboard.is-compact:not(.has-ai-slot) .whiteboard-toolbar { max-width: calc(100% - 16px); }
 .whiteboard.is-compact .whiteboard-toolbar .whiteboard-tool { width: 40px; height: 40px; }
 .whiteboard.is-compact .whiteboard-zoombar {
@@ -634,6 +637,9 @@ button.whiteboard-mindmap-badge:hover { background: var(--notion-hover); color: 
   inset-inline-start: 8px;
   inset-inline-end: 72px;
   padding: 6px;
+}
+.whiteboard.is-readonly.is-compact.has-ai-pill .whiteboard-panel.is-report-only {
+  inset-inline-end: calc(16.5rem + 16px);
 }
 .whiteboard.is-compact .whiteboard-panel.is-collapsed .whiteboard-section { display: inline-block; vertical-align: top; margin: 0 10px 4px 0; }
 [dir="rtl"] .whiteboard.is-compact .whiteboard-panel.is-collapsed .whiteboard-section { margin: 0 0 4px 10px; }

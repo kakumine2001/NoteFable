@@ -15,6 +15,7 @@ import { useTheme } from "@/lib/theme";
 import { nativeCanEditPageMeta, postToNative } from "@/lib/native-bridge";
 import { MAX_NOTE_FILE_BYTES } from "@/lib/note-file-keys";
 import { StorageLimitError } from "@/lib/usage-plans";
+import { PHONE_MEDIA_QUERY } from "@/lib/breakpoints";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { canGroupSelection, connectWhiteboardActions, type WhiteboardActions } from "@/lib/whiteboard/excalidraw-bridge";
 import { exportWhiteboard, exportWhiteboardSelectionPng, type WhiteboardExportFormat } from "@/lib/whiteboard/export";
@@ -1236,9 +1237,11 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
   }, []);
   // 下の道具のツールバー：幅に入る道具だけを並べ、残りは「その他」へ。640px 以上で、中央に置くと右下の AI ボタンに届くときは、ボタンの手前へ寄せる（tight）。
   const hasAiSlot = !!props.aiSlot;
-  const toolbarLayout = useMemo(() => whiteboardToolbarLayout(width, hasAiSlot), [width, hasAiSlot]);
+  const phoneViewport = useMediaQuery(PHONE_MEDIA_QUERY);
+  const aiPill = hasAiSlot && !embedded && !phoneViewport;
+  const toolbarLayout = useMemo(() => whiteboardToolbarLayout(width, hasAiSlot, aiPill), [width, hasAiSlot, aiPill]);
   const { compact, tight } = toolbarLayout;
-  const narrow = width < 1010;
+  const narrow = width < (aiPill ? 1080 : 1010);
 
   const fitToContent = useCallback(() => {
     if (!api) return;
@@ -1629,7 +1632,7 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
   return (
     // ツールバー・パネル・ズームのボタンを押してもフォーカスを画布から移さない。Excalidraw はキー（Delete・Ctrl+Z・矢印など）と貼り付けを
     // 自分の入れ物にフォーカスがある時だけ受けるので、ボタンがフォーカスを取ると、画布を押し直すまで効かなくなる。入力欄は除く。
-    <div ref={containerRef} className={`whiteboard${embedded ? " is-embedded" : ""}${showTitle ? " has-title" : ""}${props.aiSlot ? " has-ai-slot" : ""}${editable ? "" : " is-readonly"}${compact ? " is-compact" : narrow ? " is-narrow" : ""}${tight ? " is-tight" : ""}`} data-theme={theme}
+    <div ref={containerRef} className={`whiteboard${embedded ? " is-embedded" : ""}${showTitle ? " has-title" : ""}${props.aiSlot ? " has-ai-slot" : ""}${aiPill ? " has-ai-pill" : ""}${editable ? "" : " is-readonly"}${compact ? " is-compact" : narrow ? " is-narrow" : ""}${tight ? " is-tight" : ""}`} data-theme={theme}
       onPointerDown={(event) => {
         if (editable) return;
         const target = event.target as HTMLElement;
